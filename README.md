@@ -35,3 +35,5 @@ shared components. Release a new version and update both consumer pins together.
 
 The map artwork, presentation rules and Maki symbol data were extracted from
 Rockdev. Existing source attribution and symbol licensing comments are retained.
+
+Consumers load `@topomare/rockexplorer/styles.css` and `maplibre-gl/dist/maplibre-gl.css` once at their application boundary.

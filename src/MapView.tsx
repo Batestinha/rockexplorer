@@ -2,7 +2,6 @@ import {useEffect,useLayoutEffect,useRef,useState,type ReactNode} from 'react';
 import {Alert,Button} from 'antd';
 import {LocateFixed,Maximize} from 'lucide-react';
 import maplibregl,{type Map as LibreMap,type StyleSpecification,type GeoJSONSource} from 'maplibre-gl';
-import 'maplibre-gl/dist/maplibre-gl.css';
 import {MapCanvas} from './MapCanvas.js';
 import {useExplorerLanguage} from './ExplorerProvider.js';
 import {useMapRenderer} from './map/use-map-renderer.js';
