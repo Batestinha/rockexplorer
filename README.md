@@ -19,6 +19,13 @@ Node 22 or newer is required. Run `npm ci`, `npm run typecheck`, `npm test`, and
 the source adapter chooses PMTiles, authenticated tiles or downloaded assets.
 Application-specific discovery and editing commands remain in their applications.
 
+The renderer presents complete map views. While sources load, it retains the
+previous completed frame and follows flat-map pan, zoom and rotation. New views
+appear after rendering settles; hidden layers do not block them. Delayed loads
+keep the previous frame and offer Retry. Stale-frame clicks are suppressed.
+The browser suite covers delayed vector/DEM tiles, patterns, failed requests,
+layer toggles, style replacement and cleanup.
+
 ## Releases
 
 The repository is private. GitHub Packages scopes packages to their account

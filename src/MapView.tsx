@@ -37,7 +37,7 @@ export function MapView(props:MapViewProps){
     if(!instance.getLayer('rockexplorer-approaches'))instance.addLayer({id:'rockexplorer-approaches',type:'line',source:'rockdev-places',
       filter:['==',['geometry-type'],'LineString'],paint:{'line-color':'#d78332','line-width':4}},'rockdev-place-halo');
   };
-  useMapRenderer({container,map,active:props.active,prepare:()=>({options:{style:latest.current.style,
+  useMapRenderer({container,map,active:props.active,compositionLabels:{loading:t('Loading map…'),delayed:t('The map is taking longer than expected to load.'),retry:t('Retry')},prepare:()=>({options:{style:latest.current.style,
     center:latest.current.initialCamera?.center??[-8,39.6],zoom:latest.current.initialCamera?.zoom??6,
     bearing:latest.current.initialCamera?.bearing??0,pitch:0,maxPitch:0,attributionControl:{compact:true}},attach:instance=>{
       const report=()=>{const b=instance.getBounds(),c=instance.getCenter();

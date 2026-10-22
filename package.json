@@ -1,6 +1,6 @@
 {
   "name": "@batestinha/rockexplorer",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "Shared map, list and topo presentation for Rockdev and Rockdb",
   "type": "module",
   "license": "UNLICENSED",
@@ -35,7 +35,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
     "prepack": "npm run build",
-    "test:browser": "node test/browser/parity.mjs"
+    "test:browser": "node test/browser/parity.mjs && node test/browser/composition.mjs"
   },
   "publishConfig": {
     "registry": "https://npm.pkg.github.com"

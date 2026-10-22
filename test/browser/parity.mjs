@@ -20,8 +20,8 @@ try{
   await section.getByText('Tree',{exact:true}).click();
   await section.locator('[data-selected="true"]').first().waitFor();
   assert.equal(await section.locator('.rockexplorer-route-number').innerText(),'7');
-  assert.equal(await section.locator('.rockexplorer-map canvas').count(),1);
-  const box=await section.locator('.rockexplorer-map canvas').boundingBox();assert.ok(box.height>=250&&box.width>250);
+  assert.equal(await section.locator('.rockexplorer-map canvas.maplibregl-canvas').count(),1);
+  const box=await section.locator('.rockexplorer-map canvas.maplibregl-canvas').boundingBox();assert.ok(box.height>=250&&box.width>250);
   assert.equal(await section.getByRole('img',{name:'Numbered topo',exact:true}).evaluate(img=>img.complete&&img.naturalWidth>0),true);
  }
  assert.equal(await page.getByRole('button',{name:'Edit place',exact:true}).count(),1);

@@ -1,0 +1,28 @@
+import maplibregl,{type StyleSpecification} from 'maplibre-gl';
+import 'maplibre-gl/dist/maplibre-gl.css';
+import '../../src/styles.css';
+import {installMapComposition} from '../../src/map/map-composition.js';
+import {installOutdoorImages} from '../../src/map/outdoor-map-style.js';
+
+const style=(scene:string):StyleSpecification=>({version:8,sources:{
+  base:{type:'raster',tiles:[`${location.origin}/tiles/${scene}/base/{z}/{x}/{y}`],tileSize:256,maxzoom:0},
+  detail:{type:'vector',tiles:[`${location.origin}/tiles/${scene}/detail/{z}/{x}/{y}`],maxzoom:0},
+  dem:{type:'raster-dem',tiles:[`${location.origin}/tiles/${scene}/dem/{z}/{x}/{y}`],tileSize:256,encoding:'terrarium',maxzoom:0},
+  contours:{type:'vector',tiles:[`${location.origin}/tiles/${scene}/contours/{z}/{x}/{y}`],maxzoom:0},
+},layers:[
+  {id:'background',type:'background',paint:{'background-color':'#e8ede9'}},
+  {id:'base',type:'raster',source:'base',paint:{'raster-fade-duration':0}},
+  {id:'landcover',type:'fill',source:'detail','source-layer':'landcover',paint:{'fill-color':'#a9cc91'}},
+  {id:'hillshade',type:'hillshade',source:'dem',paint:{'hillshade-exaggeration':.85}},
+  {id:'textures',type:'fill',source:'detail','source-layer':'landcover',paint:{'fill-pattern':'rockdev-texture-forest'}},
+  {id:'contours',type:'line',source:'contours','source-layer':'contours',paint:{'line-color':'#8b694a','line-width':2}},
+]});
+const map=new maplibregl.Map({container:'map',style:style('first'),center:[0,0],zoom:2,fadeDuration:0,attributionControl:false});
+map.on('style.load',()=>installOutdoorImages(map));
+let clicks=0;
+map.on('click',()=>clicks++);
+map.on('error',()=>{}); // Transport errors deliberately exercised by this fixture.
+const release=installMapComposition(map,{maximumWaitMs:2000});
+Object.assign(window,{fixture:{map,scene:(name:string)=>map.setStyle(style(name)),clicks:()=>clicks,
+  frame:()=>document.querySelector<HTMLCanvasElement>('.rockexplorer-map-composition-frame')?.toDataURL(),
+  dispose:()=>{release();map.remove();}}});
