@@ -5,6 +5,13 @@ import type {MapCatalog} from '../src/map/presentation-types.js';
 const catalog:MapCatalog={sources:[{sourceId:'base',sourceVersion:'1',kind:'VECTOR_PMTILES',role:'VECTOR_BASEMAP',
   minimumZoom:0,maximumZoom:14,vectorSchema:'PROTOMAPS',coverage:{type:'Polygon',coordinates:[[[-10,35],[-5,35],[-5,43],[-10,43],[-10,35]]]}}]};
 describe('shared map style',()=>{
+  it('keeps topographic shade visible beyond the last archived DEM zoom',()=>{
+    const dem={...catalog.sources[0]!,sourceId:'dem',kind:'RASTER_DEM_PMTILES',role:'LIDAR_DEM',minimumZoom:5,maximumZoom:14};
+    const style=buildCatalogStyle({sources:[dem]},undefined,[],{source:()=>({type:'raster-dem',url:'pmtiles://dem.pmtiles'}),hillshade:true});
+    const sources=Object.values(style.sources);
+    expect(sources.length).toBeGreaterThan(0);
+    for(const source of sources)expect(source).toMatchObject({minzoom:5,maxzoom:14});
+  });
   it('changes tile transport without changing the presentation',()=>{
     const local=buildCatalogStyle(catalog,'base',[],{source:()=>({type:'vector',url:'pmtiles://base.pmtiles'})});
     const provider=buildCatalogStyle(catalog,'base',[],{source:()=>({type:'vector',tiles:['/api/tiles/{z}/{x}/{y}']})});

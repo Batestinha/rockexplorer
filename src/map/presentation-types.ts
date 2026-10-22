@@ -1,7 +1,7 @@
 import type {SourceSpecification} from 'maplibre-gl';
 export type PlaceKind='REGION'|'AREA'|'SECTOR'|'BOULDER'|'SEARCH_AREA';
 export type PlaceLifecycle='POTENTIAL_UNVISITED'|'BUSTED'|'DEVELOPMENT_STARTED'|'DEVELOPMENT_ADVANCED';
-export type AreaArtwork='COMPLEX_CLUSTER'|'ROCKFALL_RECEIVING'|'EXPOSED_BEDROCK';
+export type AreaArtwork='COMPLEX_CLUSTER'|'ROCKFALL_RECEIVING'|'EXPOSED_BEDROCK'|'UNCLASSIFIED';
 export type SearchAreaPresentation={origin:string;areaType?:AreaArtwork|null|undefined};
 export type CandidateMarkerPresentation={candidateKind:'CLIMBING_FEATURE'|'BOULDER'|'LOW_CLIFF'|'SCOUTING_AREA'|'CLIFF_TO_APRON';
   areaType?:AreaArtwork|undefined;status:PlaceLifecycle|'UNREVIEWED'};

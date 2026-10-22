@@ -57,7 +57,12 @@ export function buildCatalogStyle(
   const selectedOverlays = new Set(overlaySourceIds);
   const dems = selected.filter(source=>source.kind==="RASTER_DEM_PMTILES");
 
-  for(const source of selected)sources[sourceName(catalog,source)]=ports.source(source);
+  for(const source of selected){
+    const specification=ports.source(source);
+    // Overzoom the archive's last DEM tile instead of requesting absent tiles.
+    sources[sourceName(catalog,source)]=specification.type==='raster-dem'
+      ?{...specification,minzoom:source.minimumZoom,maxzoom:source.maximumZoom}:specification;
+  }
 
   const bases = selected.filter((source) => source.role === "VECTOR_BASEMAP" ||
     source.role === "SATELLITE_BASEMAP" || source.role === "IMAGERY_BASEMAP");
