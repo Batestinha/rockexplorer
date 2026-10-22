@@ -6,6 +6,8 @@ import 'maplibre-gl/dist/maplibre-gl.css';
 import {MapCanvas} from './MapCanvas.js';
 import {useExplorerLanguage} from './ExplorerProvider.js';
 import {useMapRenderer} from './map/use-map-renderer.js';
+import {installOutdoorImages} from './map/outdoor-map-style.js';
+import {installPoiIcons} from './map/map-annotations.js';
 import {installPlaceLayers} from './map/place-layers.js';
 import {geometryBounds} from './map/primitives.js';
 import type {ExplorerCamera} from './model.js';
@@ -28,6 +30,9 @@ export function MapView(props:MapViewProps){
       properties:{...feature.properties,selected:feature.properties?.id===latest.current.selectedId}}))};
     installPlaceLayers(instance,features);
     (instance.getSource('rockdev-places') as GeoJSONSource).setData(features);
+    if(!instance.getLayer('rockexplorer-context'))instance.addLayer({id:'rockexplorer-context',type:'circle',source:'rockdev-places',
+      filter:['all',['==',['geometry-type'],'Point'],['==',['get','nodeKind'],'CONTEXT']],
+      paint:{'circle-radius':['case',['get','selected'],10,6],'circle-color':'#3b7eb9','circle-stroke-color':'#fff','circle-stroke-width':2}});
     if(!instance.getLayer('rockexplorer-extents'))instance.addLayer({id:'rockexplorer-extents',type:'fill',source:'rockdev-places',
       filter:['==',['geometry-type'],'Polygon'],paint:{'fill-color':'#28896b','fill-opacity':.12,'fill-outline-color':'#28896b'}},'rockdev-place-halo');
     if(!instance.getLayer('rockexplorer-approaches'))instance.addLayer({id:'rockexplorer-approaches',type:'line',source:'rockdev-places',
@@ -39,8 +44,8 @@ export function MapView(props:MapViewProps){
       const report=()=>{const b=instance.getBounds(),c=instance.getCenter();
         latest.current.onBounds?.([Math.max(-180,b.getWest()),Math.max(-85,b.getSouth()),Math.min(180,b.getEast()),Math.min(85,b.getNorth())]);
         latest.current.onCamera?.({center:[c.lng,c.lat],zoom:instance.getZoom(),bearing:instance.getBearing(),pitch:0});};
-      instance.on('style.load',()=>{update();setRevision(n=>n+1);report();});
-      const hitLayers=['rockdev-places','rockexplorer-approaches','rockexplorer-extents'];
+      instance.on('style.load',()=>{installPoiIcons(instance);installOutdoorImages(instance);update();setRevision(n=>n+1);report();});
+      const hitLayers=['rockdev-places','rockexplorer-context','rockexplorer-approaches','rockexplorer-extents'];
       instance.on('click',event=>{const layers=hitLayers.filter(id=>instance.getLayer(id));if(!layers.length)return;
         const hit=instance.queryRenderedFeatures(event.point,{layers})[0];if(hit?.properties?.id)latest.current.onSelect(String(hit.properties.id));});
       instance.on('mousemove',event=>{const layers=hitLayers.filter(id=>instance.getLayer(id));
@@ -54,6 +59,7 @@ export function MapView(props:MapViewProps){
   useEffect(update,[props.features,props.selectedId,revision]);
   const focused=useRef<string|null|undefined>(undefined);
   useEffect(()=>{
+    if(!props.selectedId){focused.current=null;return;}
     const instance=map.current,bounds=geometryBounds(props.selectedGeometry);
     if(!instance||!bounds||focused.current===props.selectedId)return;focused.current=props.selectedId;
     if(bounds[0]===bounds[2]&&bounds[1]===bounds[3])instance.flyTo({center:[bounds[0],bounds[1]],zoom:Math.max(instance.getZoom(),14),duration:500});

@@ -12,7 +12,7 @@
 .rockexplorer-topo-routes{list-style:none;padding:0;margin:0;display:grid;gap:8px}
 .rockexplorer-route-number{display:inline-grid;place-items:center;min-width:28px;height:28px;border:3px solid;border-radius:50%;font-weight:700}
 .rockexplorer-map{position:relative;min-height:240px;height:100%;min-width:0}
-.rockexplorer-map-canvas{position:absolute;inset:0}
+.rockexplorer-map>.rockexplorer-map-canvas{position:absolute;inset:0}
 .rockexplorer-map-tools{position:absolute;inset:12px 12px auto auto;display:flex;gap:8px;z-index:2}
 .rockexplorer-map-message{position:absolute;inset:auto 12px 12px;z-index:2}
 @media(max-width:700px){.rockexplorer-list .place-inventory-desktop-table{display:none}.rockexplorer-list .place-inventory-mobile-cards{display:block}.rockexplorer-list .browse-row-actions{margin-inline-start:0}}

@@ -52,7 +52,7 @@ export function buildCatalogStyle(
   // Keep DEM sources resident so interaction-mode toggles can change terrain
   // without replacing the MapLibre instance or resetting its camera.
   const selected=catalog.sources.filter(source=>[
-    'VECTOR_BASEMAP','SATELLITE_BASEMAP','IMAGERY_BASEMAP','LIDAR_DEM','LIDAR_SLOPE','LIDAR_CONTOURS','TRAIL_OVERLAY','GEOLOGY_OVERLAY',
+    'VECTOR_BASEMAP','SATELLITE_BASEMAP','IMAGERY_BASEMAP','LIDAR_DEM','LIDAR_SLOPE','LIDAR_CONTOURS','TRAIL_OVERLAY','AUTHORITY_ROUTES','GEOLOGY_OVERLAY',
   ].includes(source.role)&&ports.available?.(source)!==false);
   const selectedOverlays = new Set(overlaySourceIds);
   const dems = selected.filter(source=>source.kind==="RASTER_DEM_PMTILES");
@@ -170,7 +170,7 @@ export function buildCatalogStyle(
 
   const overlays = selected.filter((source) => source.role === "LIDAR_SLOPE" ||
     source.role === "LIDAR_CONTOURS" || source.role === "TRAIL_OVERLAY" ||
-    source.role === "GEOLOGY_OVERLAY");
+    source.role === "GEOLOGY_OVERLAY" || source.role === "AUTHORITY_ROUTES");
   for (const overlay of overlays) {
     const source = sourceName(catalog, overlay);
     const prefix = overlayLayerPrefix(overlay.sourceId);
@@ -199,6 +199,10 @@ export function buildCatalogStyle(
         layout:{...layout,'symbol-placement':'line','symbol-spacing':300,'text-field':['concat',['to-string',['round',['get','elevation']]],' m'],
           'text-font':[MAP_FONT],'text-size':10,'text-max-angle':25},
         paint:{'text-color':'#795a3f','text-halo-color':'#fffbea','text-halo-width':1.2}});
+    } else if (overlay.role === "AUTHORITY_ROUTES") {
+      layers.push({id:`${prefix}routes`,type:'line',source,'source-layer':overlay.sourceLayer??'routes',
+        minzoom:Math.max(9,overlay.minimumZoom),layout,filter:['==',['geometry-type'],'LineString'],
+        paint:{'line-color':'#426e75','line-width':2,'line-dasharray':[3,2]}});
     } else if (overlay.role === "TRAIL_OVERLAY" && overlay.kind === "VECTOR_TRAILS_PMTILES") {
       const paths=['case',viaFerrataExpression(),annotations.viaFerratasEnabled??selectedOverlays.has(overlay.sourceId),annotations.trailsEnabled??selectedOverlays.has(overlay.sourceId)];
       layers.push(
