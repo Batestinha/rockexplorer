@@ -1,0 +1,61 @@
+import type {Map as MapLibreMap,ExpressionSpecification} from 'maplibre-gl';
+import {MARKER_SIZE,MARKER_IMAGE_CSS_PIXELS,loadPlaceArtwork,placeArtworkLoaded} from './place-artwork.js';
+import {mapMarkerKinds,lifecyclePresentation,mapMarkerImageId,markerImage} from './presentation-registry.js';
+import {MAP_FONT} from './map-annotations.js';
+/**
+ * Zoom-scaled marker size: the region size at the region zoom, the detail size from the detail zoom,
+ * selected markers 20% larger. Companion circles pass their radius as a fraction of the marker size.
+ */
+export function markerScale(selected: number, other = selected): ExpressionSpecification {
+  const { regionZoom, region, detailZoom, detail, selectedScale } = MARKER_SIZE;
+  const at = (size: number) => ["case", ["get", "selected"], size * selectedScale * selected, size * other];
+  return ["interpolate", ["linear"], ["zoom"], regionZoom, at(region), detailZoom, at(detail)] as unknown as ExpressionSpecification;
+}
+export const markerIconSize = markerScale(1 / MARKER_IMAGE_CSS_PIXELS);
+
+export function installPlaceImages(instance:MapLibreMap,replace=false){
+  for(const kind of mapMarkerKinds)for(const lifecycle of Object.keys(lifecyclePresentation) as Array<keyof typeof lifecyclePresentation>){
+    const id=mapMarkerImageId(kind,lifecycle);
+    if(!instance.hasImage(id))instance.addImage(id,markerImage(kind,lifecycle),{pixelRatio:2});
+    else if(replace)instance.updateImage(id,markerImage(kind,lifecycle));
+  }
+  if(!placeArtworkLoaded())void loadPlaceArtwork().then(()=>{if(instance.getStyle())installPlaceImages(instance,true);},()=>undefined);
+}
+export function installPlaceLayers(instance:MapLibreMap,data:GeoJSON.FeatureCollection){
+  installPlaceImages(instance);
+  if(instance.getLayer('rockdev-places'))return;
+  if(!instance.getSource('rockdev-places'))instance.addSource('rockdev-places',{type:'geojson',data});
+  instance.addLayer({
+    id: "rockdev-place-halo", type: "circle", source: "rockdev-places",
+    filter: ["==", ["get", "nodeKind"], "PLACE"],
+    paint: {
+      "circle-radius": markerScale(11 / 44, 8 / 36),
+      "circle-color": ["case", ["get", "selected"], "#102a43", "#ffffff"],
+      "circle-opacity": ["case", ["boolean", ["get", "dimmed"], false], 0.45, 1],
+    },
+  });
+  instance.addLayer({
+    id: "rockdev-places", type: "symbol", source: "rockdev-places",
+    filter: ["==", ["get", "nodeKind"], "PLACE"],
+    layout: {
+      "icon-image": ["get", "iconId"], "icon-size": markerIconSize,
+      "icon-allow-overlap": true,
+      "icon-ignore-placement": true,
+      "icon-rotation-alignment": "viewport",
+      "symbol-sort-key": ["get", "priority"],
+    },
+    paint: { "icon-opacity": ["case", ["boolean", ["get", "dimmed"], false], 0.45, 1] },
+  });
+  // Container names (as the 3D renderers already show), placed under the marker and dropped where they would collide.
+  instance.addLayer({
+    id: "rockdev-place-labels", type: "symbol", source: "rockdev-places",
+    filter: ["all", ["==", ["get", "nodeKind"], "PLACE"], ["in", ["get", "kind"], ["literal", ["REGION", "AREA", "SECTOR", "SEARCH_AREA"]]]],
+    layout: {
+      "text-field": ["get", "name"], "text-font": [MAP_FONT], "text-size": ["case", ["get", "selected"], 13, 12],
+      "text-anchor": "top", "text-offset": [0, 1.25], "text-max-width": 10, "text-padding": 2,
+      "text-optional": true, "symbol-sort-key": ["-", 0, ["get", "priority"]],
+    },
+    paint: { "text-color": "#102a43", "text-halo-color": "#ffffff", "text-halo-width": 1.5,
+      "text-opacity": ["case", ["boolean", ["get", "dimmed"], false], 0.5, 1] },
+  });
+}

@@ -1,0 +1,21 @@
+import {describe,it,expect} from 'vitest';
+import {buildCatalogStyle} from '../src/map/catalog-style.js';
+import {DEFAULT_MAP_ANNOTATIONS} from '../src/map/map-annotations.js';
+import type {MapCatalog} from '../src/map/presentation-types.js';
+const catalog:MapCatalog={sources:[{sourceId:'base',sourceVersion:'1',kind:'VECTOR_PMTILES',role:'VECTOR_BASEMAP',
+  minimumZoom:0,maximumZoom:14,vectorSchema:'PROTOMAPS',coverage:{type:'Polygon',coordinates:[[[-10,35],[-5,35],[-5,43],[-10,43],[-10,35]]]}}]};
+describe('shared map style',()=>{
+  it('changes tile transport without changing the presentation',()=>{
+    const local=buildCatalogStyle(catalog,'base',[],{source:()=>({type:'vector',url:'pmtiles://base.pmtiles'})});
+    const provider=buildCatalogStyle(catalog,'base',[],{source:()=>({type:'vector',tiles:['/api/tiles/{z}/{x}/{y}']})});
+    expect(provider.layers).toEqual(local.layers);
+    expect(provider.layers.some(layer=>layer.id==='rockdev-base:base:water')).toBe(true);
+    expect(new Set(provider.layers.map(layer=>layer.id)).size).toBe(provider.layers.length);
+  });
+  it('applies shared road visibility and excludes unavailable offline sources',()=>{
+    const ports={source:()=>({type:'vector' as const,tiles:['/tiles/{z}/{x}/{y}']})};
+    const style=buildCatalogStyle(catalog,'base',[],ports,{...DEFAULT_MAP_ANNOTATIONS,roadsEnabled:false});
+    expect(style.layers.find(layer=>layer.id.endsWith('roads-fill'))?.layout?.visibility).toBe('none');
+    expect(buildCatalogStyle(catalog,'base',[],{...ports,available:()=>false}).sources).toEqual({});
+  });
+});

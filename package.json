@@ -1,0 +1,33 @@
+{
+  "name": "@batestinha/rockexplorer",
+  "version": "1.0.0",
+  "description": "Shared map, list and topo presentation for Rockdev and Rockdb",
+  "type": "module",
+  "license": "UNLICENSED",
+  "repository": "https://github.com/Batestinha/rockexplorer",
+  "engines": { "node": ">=22" },
+  "files": ["dist", "README.md"],
+  "exports": {
+    ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" },
+    "./model": { "types": "./dist/model.d.ts", "default": "./dist/model.js" },
+    "./styles.css": "./dist/styles.css",
+    "./map/*": { "types": "./dist/map/*.d.ts", "default": "./dist/map/*.js" }
+  },
+  "sideEffects": ["**/*.css"],
+  "scripts": {
+    "build": "tsc -p tsconfig.json && node scripts/copy-assets.mjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run",
+    "prepack": "npm run build"
+  },
+  "publishConfig": { "registry": "https://npm.pkg.github.com" },
+  "peerDependencies": {
+    "react": "^19.2.0", "react-dom": "^19.2.0", "antd": "^5.29.3",
+    "lucide-react": "^1.21.0", "maplibre-gl": "5.19.0"
+  },
+  "dependencies": { "zod": "^3.25.76" },
+  "devDependencies": {
+    "@types/node": "^22.18.0", "@types/react": "^19.2.0", "@types/react-dom": "^19.2.0",
+    "typescript": "^5.9.2", "vitest": "^3.2.4"
+  }
+}

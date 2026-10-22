@@ -1,0 +1,68 @@
+import {z} from 'zod';
+
+export type ExplorerPathEntry = {id:string;name:string;kind:string};
+export type ExplorerBadge = {label:string;color?:string|undefined};
+export type ExplorerNode = {
+  id:string; parentId:string|null; name:string; kind:string;
+  path:readonly ExplorerPathEntry[]; updatedAt:string; grade:string|null;
+  description?:string|undefined; source?:string|undefined;
+  mapTargetId:string|null; mediaTargetId:string|null;
+  hasChildren:boolean; matched:boolean;
+  badges?:readonly ExplorerBadge[]|undefined;
+  thumbnail?:{url:string;alt:string}|undefined;
+};
+export type ExplorerListMode = 'tree'|'flat';
+export type ExplorerSort = 'path'|'last-edit'|'grade';
+export type ExplorerCamera = {center:[number,number];zoom:number;bearing:number;pitch:number};
+export type ExplorerState = {
+  view:'map'|'list'; query:string; mode:ExplorerListMode; sort:ExplorerSort;
+  selectedId:string|null; expandedIds:readonly string[]; camera?:ExplorerCamera|undefined;
+};
+export type ExplorerPage = {nodes:readonly ExplorerNode[];nextCursor:string|null;total?:number|undefined};
+export type ExplorerDataSource = {
+  browse(input:{query:string;mode:ExplorerListMode;sort:ExplorerSort;parentId?:string;cursor?:string;signal:AbortSignal}):Promise<ExplorerPage>;
+};
+export type ExplorerTreeItem = {id:string;name:string;kind:string;record?:ExplorerNode;children:ExplorerTreeItem[]};
+
+/** A filtered match carries its ancestry; ancestors are context, not extra matches. */
+export function explorerTree(nodes:readonly ExplorerNode[]):ExplorerTreeItem[] {
+  const items=new Map<string,ExplorerTreeItem>(),roots:ExplorerTreeItem[]=[];
+  for(const node of nodes){
+    const seen=new Set<string>();
+    const path=node.path.length?node.path:[{id:node.id,name:node.name,kind:node.kind}];
+    let parent:ExplorerTreeItem|undefined;
+    for(const part of path.slice(0,35)){
+      if(seen.has(part.id))break;
+      seen.add(part.id);
+      let item=items.get(part.id);
+      if(!item){item={id:part.id,name:part.name,kind:part.kind,children:[]};items.set(part.id,item);
+        (parent?parent.children:roots).push(item);}
+      if(part.id===node.id)item.record=node;
+      parent=item;
+    }
+  }
+  return roots;
+}
+
+export const TopoPresentationSchema=z.object({
+  schemaVersion:z.literal(1),photoId:z.string().uuid(),documentId:z.string().uuid(),revisionId:z.string().uuid(),
+  sha256:z.string().regex(/^[a-f0-9]{64}$/),
+  routes:z.array(z.object({problemId:z.string().uuid(),number:z.number().int().positive(),
+    color:z.string().regex(/^#[a-f0-9]{6}$/i),labelDrawn:z.boolean(),
+    name:z.string().max(500).nullable(),grade:z.string().max(120).nullable()}).strict()).max(256),
+}).strict().superRefine((value,ctx)=>{
+  if(new Set(value.routes.map(r=>r.problemId)).size!==value.routes.length||
+      new Set(value.routes.map(r=>r.number)).size!==value.routes.length)
+    ctx.addIssue({code:'custom',message:'Topo route identities and numbers must be unique'});
+});
+export type TopoPresentation=z.infer<typeof TopoPresentationSchema>;
+
+export type ExplorerMedia={id:string;kind:'PHOTO'|'TOPO';status:'READY'|'PENDING';sha256:string|null;revisionId:string|null;attribution:string};
+export function orderedExplorerMedia<T extends ExplorerMedia>(media:readonly T[]):T[]{
+  return [...media].sort((a,b)=>Number(b.kind==='TOPO')-Number(a.kind==='TOPO'));
+}
+export function presentationForMedia(media:ExplorerMedia,raw:unknown):TopoPresentation|undefined{
+  const parsed=TopoPresentationSchema.safeParse(raw);
+  return parsed.success&&media.kind==='TOPO'&&parsed.data.documentId===media.id&&
+    parsed.data.revisionId===media.revisionId&&parsed.data.sha256===media.sha256?parsed.data:undefined;
+}
