@@ -16,7 +16,8 @@ const items=['REGION','AREA','SECTOR','BOULDER'].map((kind,i)=>({id:'fixture-'+i
 const geo={origin:'GEOGRAPHIC',featureId:'beach',name:'Fixture beach',aliases:[],category:'beach',locality:'Sesimbra',localityRelation:'WITHIN',territory:'MAINLAND',location:{type:'Point',coordinates:[-9.09,38.44]},bounds:null,sourceSnapshotId:'fixture',importance:.5};
 const snapshot={snapshotId:'fixture',sourceUrl:'https://fixture.invalid/geography',sourceSha256:'a'.repeat(64),snapshotAt:'2026-10-22T12:00:00Z',license:'Synthetic test data',attribution:'Synthetic fixture',territories:['MAINLAND']};
 const geographic={state:'READY',entries:[geo],nextCursor:null,message:null,snapshot,coverage:'PORTUGAL'};
-const dbCsp=(await readFile(db+'/ops/images/nginx.conf','utf8')).match(/Content-Security-Policy "([^"]+)"/)[1];
+const dbPolicies=[...(await readFile(db+'/ops/images/nginx.conf','utf8')).matchAll(/Content-Security-Policy "([^"]+)"/g)].map(m=>m[1]);
+const dbCsp=dbPolicies.at(-1),workerCsp=dbPolicies.find(p=>p.includes("'unsafe-eval'"));
 const mime={'.html':'text/html','.js':'application/javascript','.css':'text/css','.png':'image/png','.svg':'image/svg+xml','.wasm':'application/wasm','.json':'application/json','.pbf':'application/x-protobuf'};
 const server=createServer(async(req,res)=>{try{
  const url=new URL(req.url,'http://fixture.local'),p=url.pathname,json=(v,status=200)=>{res.writeHead(status,{'content-type':'application/json'});res.end(JSON.stringify(v));};
@@ -34,7 +35,7 @@ const server=createServer(async(req,res)=>{try{
  if(p.startsWith('/api/'))return json({error:'Fixture request unavailable'},503);
  const build=db+'/apps/catalog-web/dist',file=resolve(build,'.'+(p==='/'?'/index.html':p));
  if(!file.startsWith(build+sep)||!(await stat(file).catch(()=>null))?.isFile()){res.writeHead(404);return res.end();}
- res.writeHead(200,{'content-type':mime[extname(file)]??'application/octet-stream','content-security-policy':dbCsp});res.end(await readFile(file));
+ res.writeHead(200,{'content-type':mime[extname(file)]??'application/octet-stream','content-security-policy':/\/navigation-worker-[\w-]+\.js$/.test(file)?workerCsp:dbCsp});res.end(await readFile(file));
 }catch(e){report.fixtureErrors.push(String(e));if(!res.headersSent)res.writeHead(500);res.end();}});
 await new Promise(r=>server.listen(0,'127.0.0.1',r));const dbBase='http://127.0.0.1:'+server.address().port;
 let browser;
