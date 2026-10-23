@@ -74,7 +74,8 @@ let browser;
 try{
  const engines=process.env.PARITY_ENGINES==='both'?['chromium','firefox']:[process.env.PARITY_ENGINES??'chromium'];
  for(const engine of engines){
-  browser=await (engine==='firefox'?firefox:chromium).launch({headless:true,...(engine==='chromium'?{executablePath:process.env.CHROMIUM_PATH??'/usr/bin/chromium-browser',args:['--no-sandbox','--use-angle=swiftshader','--enable-unsafe-swiftshader','--disable-dev-shm-usage']}:{} )});
+  browser=await (engine==='firefox'?firefox:chromium).launch({headless:process.env.PARITY_HEADED!=='yes',...(engine==='chromium'?{executablePath:process.env.CHROMIUM_PATH??'/usr/bin/chromium-browser',args:['--no-sandbox','--use-angle=swiftshader','--enable-unsafe-swiftshader','--disable-dev-shm-usage']}:{firefoxUserPrefs:{'webgl.force-enabled':true,'gfx.webrender.software':process.env.PARITY_HEADED!=='yes'}} )});
+  {const probe=await browser.newPage();assert(await probe.evaluate(()=>Boolean(document.createElement('canvas').getContext('webgl2'))),engine+' fixture requires WebGL2');await probe.close();}
   for(const mobile of (process.env.PARITY_MOBILE==='no'?[false]:[false,true]))for(const app of (process.env.PARITY_APPS?.split(',')??['rockdev','rockdb',...(reference?['reference']:[])])){
    const context=await browser.newContext({viewport:mobile?{width:390,height:844}:{width:1440,height:1000},serviceWorkers:'block',hasTouch:mobile}),page=await context.newPage(),errors=[];
    await context.addInitScript(theme=>{localStorage.setItem('topomare-ui-preferences-v1',JSON.stringify({version:1,theme,language:'en'}));},process.env.PARITY_THEME??'dark');
