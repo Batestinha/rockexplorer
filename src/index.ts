@@ -38,3 +38,4 @@ export * from './useExplorerBrowse.js';
 
 export {explorerTheme} from './explorer-theme.js';
 export {explorerPalette,explorerTypography} from './design-tokens.js';
+export * from './PlacePresentation.js';

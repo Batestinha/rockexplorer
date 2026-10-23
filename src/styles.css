@@ -325,3 +325,25 @@
 
 .explorer-tree-row > .rockexplorer-tree-heading > .rockexplorer-record{flex:1 1 160px;min-width:0}
 @media(max-width:800px),(max-width:1000px) and (max-height:500px){.explorer-row-actions{flex-basis:100%;margin-inline-start:30px!important}}
+/* Place sections and media are explorer-owned, including narrow desktop panels. */
+.rockexplorer-sections{display:flex;flex-wrap:wrap;gap:4px;min-width:0}
+.rockexplorer-breadcrumb ol{display:flex;flex-wrap:wrap;gap:4px;list-style:none;margin:0;padding:0}
+.rockexplorer-breadcrumb li{display:flex;align-items:center;min-width:0;max-width:100%;overflow-wrap:anywhere}
+.rockexplorer-breadcrumb .ant-btn{white-space:normal;height:auto;text-align:left;min-width:0;max-width:100%}
+.rockexplorer-topo-card{container-type:inline-size;min-width:0;max-width:100%;box-sizing:border-box;border:1px solid var(--rd-border);border-radius:8px;padding:12px}
+.rockexplorer-topo-layout{display:grid;grid-template-columns:minmax(0,1fr);gap:16px;min-width:0}
+.rockexplorer-topo-layout>*{min-width:0;max-width:100%;overflow-wrap:anywhere}
+.rockexplorer-topo-preview,.rockexplorer-topo-problems{display:flex;flex-direction:column;gap:12px}
+.rockexplorer-topo-actions,.rockexplorer-problem-actions,.rockexplorer-problem header{display:flex;align-items:center;flex-wrap:wrap;gap:8px;min-width:0}
+.rockexplorer-problem{display:grid;gap:8px;padding:12px 0;min-width:0;border-top:1px solid var(--rd-border);overflow-wrap:anywhere}
+.rockexplorer-problem-description{white-space:pre-wrap;margin:0!important}
+.rockexplorer-topo-card .ant-btn,.rockexplorer-problem .ant-btn{white-space:normal;height:auto;min-height:32px;max-width:100%;text-align:left;overflow-wrap:anywhere}
+.rockexplorer-topo-card .ant-tag,.rockexplorer-problem .ant-tag{white-space:normal;max-width:100%;height:auto;overflow-wrap:anywhere}
+.rockexplorer-topo-card .ant-image{width:100%;min-width:0}
+.rockexplorer-topo-card .ant-image img{width:100%;height:auto;max-width:100%;object-fit:contain}
+@container (min-width:640px){.rockexplorer-topo-layout{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}}
+.site-detail-stack{min-width:0;max-width:100%}
+.rockexplorer-place-children{display:grid;gap:8px;min-width:0}
+.rockexplorer-place-children h5{margin:0;font-size:13px}
+.rockexplorer-place-children ul{list-style:none;padding:0;margin:0;display:flex;flex-wrap:wrap;gap:4px}
+.rockexplorer-place-children .ant-btn{white-space:normal;height:auto;min-height:32px;max-width:100%;text-align:left;overflow-wrap:anywhere}

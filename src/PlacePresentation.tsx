@@ -1,0 +1,65 @@
+import {useState,type ReactNode} from 'react';
+import {Button,Typography,Collapse,Space,Tag} from 'antd';
+import {ChevronRight,Mountain} from 'lucide-react';
+import {useExplorerLanguage} from './ExplorerProvider.js';
+import {CharacteristicTags} from './CharacteristicTags.js';
+import type {ComponentProps} from 'react';
+export function SectionNavigation({label,active,items,onChange}:{label:string;active:string;
+ items:readonly {key:string;label:ReactNode}[];onChange:(key:string)=>void}){
+ return <nav className="rockexplorer-sections" aria-label={label}>{items.map(item=><Button key={item.key}
+  type={active===item.key?'primary':'text'} aria-current={active===item.key?'page':undefined} onClick={()=>onChange(item.key)}>{item.label}</Button>)}</nav>;
+}
+export function PlaceBreadcrumb({ancestors,current,onSelect}:{ancestors:readonly {placeId:string;name:string}[];current:string;onSelect:(id:string)=>void}){
+ const {t}=useExplorerLanguage();if(!ancestors.length)return null;
+ return <nav className="rockexplorer-breadcrumb" aria-label={t('Place hierarchy')}><ol>{ancestors.map(a=><li key={a.placeId}>
+  <Button type="link" size="small" onClick={()=>onSelect(a.placeId)}>{a.name}</Button><ChevronRight size={14} aria-hidden="true"/>
+ </li>)}<li aria-current="page">{current}</li></ol></nav>;
+}
+/** One media surface in both apps. The available panel width, not the viewport,
+ * determines the layout. Authoring capabilities occupy optional action slots. */
+export function TopoCard({preview,problems,actions,status,attribution}:{preview:ReactNode;problems?:ReactNode;actions?:ReactNode;status?:ReactNode;attribution?:ReactNode}){
+ return <article className="rockexplorer-topo-card"><div className="rockexplorer-topo-layout">
+  <div className="rockexplorer-topo-preview">{preview}{attribution?<small>{attribution}</small>:null}
+   {actions?<div className="rockexplorer-topo-actions">{actions}</div>:null}</div>
+  {problems||status?<div className="rockexplorer-topo-problems">{status}{problems}</div>:null}
+ </div></article>;
+}
+export function ProblemDetails({id,name,number,color,grade,description,characteristics,badges,actions,notice,onOpen}:{
+ id?:string;name:string;number?:number|undefined;color?:string|undefined;grade?:string|null|undefined;description:string;
+ characteristics?:ComponentProps<typeof CharacteristicTags>['values'];badges?:ReactNode;actions?:ReactNode;notice?:ReactNode;onOpen?:()=>void;
+}){
+ const {t}=useExplorerLanguage();return <section className="rockexplorer-problem" aria-label={name} data-problem-id={id}>
+  <header>{number?<span className="rockexplorer-route-number" style={{borderColor:color??'var(--rd-border)'}}>{number}</span>:null}
+   {onOpen?<Button type="link" onClick={onOpen}>{name}</Button>:<strong>{name}</strong>}
+   {grade?<strong>{grade}</strong>:null}{badges}</header>
+  <Typography.Paragraph className="rockexplorer-problem-description">{description||t('Not recorded')}</Typography.Paragraph>
+  <CharacteristicTags values={characteristics??[]}/>{notice}
+  {actions?<div className="rockexplorer-problem-actions">{actions}</div>:null}
+ </section>;
+}
+
+/** Standard place sections, with application-only capabilities appended. */
+export function PlaceSections({kind,active,onChange,extra=[]}:{kind:string;active:string;onChange:(key:string)=>void;extra?:readonly {key:string;label:ReactNode}[]}){
+ const {t}=useExplorerLanguage();return <SectionNavigation label={t('Place sections')} active={active} onChange={onChange} items={[
+  {key:'overview',label:t('Overview')},...(kind==='SECTOR'?[{key:'access',label:t('Access & approach')}]:[]),
+  ...(['SECTOR','BOULDER'].includes(kind)?[{key:'media',label:t('Photos & Topos')}]:[]),...extra]}/>;
+}
+export function MediaGroups({groups,expanded=false}:{groups:readonly {id:string;name:string;count:number;content:ReactNode}[];expanded?:boolean}){
+ const {t}=useExplorerLanguage();return <Collapse className="rockexplorer-media-groups" {...(expanded?{defaultActiveKey:groups.map(g=>g.id)}:{})}
+  items={groups.map(g=>({key:g.id,label:<Space wrap><Mountain size={17}/><span>{g.name}</span><Tag>{t('{count} photos',{count:g.count})}</Tag></Space>,children:g.content}))}/>;
+}
+
+type ChildPlace={placeId:string;name:string;kind:string};
+const childKinds=['REGION','AREA','SECTOR','SEARCH_AREA','BOULDER'];
+const childHeadings:Record<string,string>={REGION:'Regions',AREA:'Areas',SECTOR:'Sectors',SEARCH_AREA:'Scouting areas',BOULDER:'Boulders'};
+const childCollator=new Intl.Collator(undefined,{numeric:true,sensitivity:'base'});
+export function PlaceChildList<T extends ChildPlace>({children,onSelect,onHighlight}:{children:readonly T[];onSelect:(id:string)=>void;onHighlight:(place:T|undefined)=>void}){
+ const {t}=useExplorerLanguage(),[expanded,setExpanded]=useState<ReadonlySet<string>>(new Set());
+ if(!children.length)return null;
+ return <section className="rockexplorer-place-children" aria-label={t('Places inside')} onMouseLeave={()=>onHighlight(undefined)}>
+  {childKinds.map(kind=>{const values=children.filter(c=>c.kind===kind).sort((a,b)=>childCollator.compare(a.name,b.name));if(!values.length)return null;
+   const open=expanded.has(kind);return <div key={kind}><h5>{t(childHeadings[kind]!)} <Tag>{values.length}</Tag></h5><ul>
+    {(open?values:values.slice(0,12)).map(child=><li key={child.placeId}><Button type="link" onClick={()=>onSelect(child.placeId)} onMouseEnter={()=>onHighlight(child)} onFocus={()=>onHighlight(child)} onBlur={()=>onHighlight(undefined)}>{child.name}</Button></li>)}
+   </ul>{values.length>12?<Button size="small" type="text" onClick={()=>setExpanded(current=>{const next=new Set(current);if(open)next.delete(kind);else next.add(kind);return next;})}>{open?t('Show fewer'):t('Show all {count}',{count:values.length})}</Button>:null}</div>;})}
+ </section>;
+}

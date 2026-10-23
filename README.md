@@ -92,3 +92,13 @@ changing the shared list, panel, markers or mobile controls.
 
 Set `ROCKDEV_REFERENCE_BUILD` to that commit's production `dist` to capture the
 reference alongside both production applications in the qualification run.
+
+`PlaceSections`, `PlaceBreadcrumb`, `PlaceChildList`, `MediaGroups`, `TopoCard`
+and `ProblemDetails` own the inspector's read presentation. Applications supply
+records, authorized media and optional authoring actions. `TopoCard` uses the
+available container width, including a narrow panel on a wide monitor.
+`map/access-visibility` owns the reference sector rule: parking and approaches
+appear for the selected sector only. Adapters translate stable sector identities
+and endpoint relationships; viewport intersection and publication roots do not
+establish ownership. The applications fixture covers multiple topos, long problem
+text, panel overflow, mobile detents, and opening/closing access in both apps.
