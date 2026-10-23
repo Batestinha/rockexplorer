@@ -99,20 +99,20 @@ export function applyOutdoorMap(map:MapLibreMap,catalog:MapCatalog|undefined,pre
 export function installOutdoorImages(map:Pick<MapLibreMap,'hasImage'|'addImage'>){
   for(const [symbol,paths] of Object.entries(MAKI_PATHS)){
     const id='rockdev-maki-'+symbol;if(map.hasImage(id))continue;
-    const canvas=document.createElement('canvas');canvas.width=30;canvas.height=30;const context=canvas.getContext('2d');if(!context)continue;
+    const canvas=document.createElement('canvas');canvas.width=30;canvas.height=30;const context=canvas.getContext('2d',{willReadFrequently:true});if(!context)continue;
     context.scale(2,2);context.fillStyle='#4b5860';for(const path of paths)context.fill(new Path2D(path));
     map.addImage(id,context.getImageData(0,0,30,30),{pixelRatio:1});
   }
   for(const category of ROCKDEV_POI_CATEGORIES)for(const [icon,path] of Object.entries(OUTDOOR_PICTOGRAMS)){
     const id='rockdev-outdoor-'+category+'-'+icon;if(map.hasImage(id))continue;
-    const canvas=document.createElement('canvas');canvas.width=32;canvas.height=32;const context=canvas.getContext('2d');if(!context)continue;
+    const canvas=document.createElement('canvas');canvas.width=32;canvas.height=32;const context=canvas.getContext('2d',{willReadFrequently:true});if(!context)continue;
     context.fillStyle='#fffdf7';context.beginPath();context.roundRect(1,1,30,30,6);context.fill();
     context.strokeStyle=OUTDOOR_CATEGORY_COLORS[category];context.lineWidth=1.8;context.stroke();context.translate(2,2);context.stroke(new Path2D(path));
     map.addImage(id,context.getImageData(0,0,32,32),{pixelRatio:1});
   }
   for(const landscape of OUTDOOR_LANDSCAPES){
     const id='rockdev-texture-'+landscape.id;if(map.hasImage(id))continue;
-    const canvas=document.createElement('canvas');canvas.width=128;canvas.height=128;const context=canvas.getContext('2d');if(!context)continue;
+    const canvas=document.createElement('canvas');canvas.width=128;canvas.height=128;const context=canvas.getContext('2d',{willReadFrequently:true});if(!context)continue;
     context.scale(2,2);context.strokeStyle=landscape.ink;context.lineWidth=1.15;context.lineCap='round';context.lineJoin='round';
     for(const [x,y] of [[6,6],[38,38]] as const){context.save();context.translate(x,y);context.stroke(new Path2D(landscape.path));context.restore();}
     map.addImage(id,context.getImageData(0,0,128,128),{pixelRatio:2});

@@ -119,7 +119,7 @@ export function installPoiIcons(map: Pick<MapLibreMap, "hasImage" | "addImage">)
     const id = `rockdev-poi-${category.value}`;
     if (map.hasImage(id)) continue;
     const canvas = document.createElement("canvas"); canvas.width = 36; canvas.height = 36;
-    const context = canvas.getContext("2d"); if (!context) continue;
+    const context = canvas.getContext("2d", { willReadFrequently: true }); if (!context) continue;
     context.beginPath(); context.arc(18, 18, 15, 0, Math.PI * 2);
     context.fillStyle = "#fffdf7"; context.fill(); context.lineWidth = 2; context.strokeStyle = "#4a6674"; context.stroke();
     context.fillStyle = "#27434d"; context.font = "bold 20px sans-serif"; context.textAlign = "center"; context.textBaseline = "middle";
