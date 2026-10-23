@@ -2,6 +2,7 @@ import type {Map as MapLibreMap,ExpressionSpecification} from 'maplibre-gl';
 import {MARKER_SIZE,MARKER_IMAGE_CSS_PIXELS,loadPlaceArtwork,placeArtworkLoaded} from './place-artwork.js';
 import {mapMarkerKinds,lifecyclePresentation,mapMarkerImageId,markerImage} from './presentation-registry.js';
 import {MAP_FONT} from './map-annotations.js';
+import {installDemandImages} from './demand-images.js';
 /**
  * Zoom-scaled marker size: the region size at the region zoom, the detail size from the detail zoom,
  * selected markers 20% larger. Companion circles pass their radius as a fraction of the marker size.
@@ -13,13 +14,18 @@ export function markerScale(selected: number, other = selected): ExpressionSpeci
 }
 export const markerIconSize = markerScale(1 / MARKER_IMAGE_CSS_PIXELS);
 
+const artworkPending=new WeakSet<MapLibreMap>();
 export function installPlaceImages(instance:MapLibreMap,replace=false){
+  const factories=new Map<string,()=>ImageData>();
   for(const kind of mapMarkerKinds)for(const lifecycle of Object.keys(lifecyclePresentation) as Array<keyof typeof lifecyclePresentation>){
     const id=mapMarkerImageId(kind,lifecycle);
-    if(!instance.hasImage(id))instance.addImage(id,markerImage(kind,lifecycle),{pixelRatio:2});
-    else if(replace)instance.updateImage(id,markerImage(kind,lifecycle));
+    factories.set(id,()=>markerImage(kind,lifecycle));
   }
-  if(!placeArtworkLoaded())void loadPlaceArtwork().then(()=>{if(instance.getStyle())installPlaceImages(instance,true);},()=>undefined);
+  installDemandImages(instance,factories,replace);
+  if(!placeArtworkLoaded()&&!artworkPending.has(instance)){
+    artworkPending.add(instance);
+    void loadPlaceArtwork().then(()=>{if(instance.getStyle())installPlaceImages(instance,true);},()=>undefined).finally(()=>artworkPending.delete(instance));
+  }
 }
 export function installPlaceLayers(instance:MapLibreMap,data:GeoJSON.FeatureCollection){
   installPlaceImages(instance);
