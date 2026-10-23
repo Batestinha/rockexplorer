@@ -9,6 +9,7 @@ const style=(scene:string):StyleSpecification=>({version:8,sources:{
   detail:{type:'vector',tiles:[`${location.origin}/tiles/${scene}/detail/{z}/{x}/{y}`],maxzoom:0},
   dem:{type:'raster-dem',tiles:[`${location.origin}/tiles/${scene}/dem/{z}/{x}/{y}`],tileSize:256,encoding:'terrarium',maxzoom:0},
   contours:{type:'vector',tiles:[`${location.origin}/tiles/${scene}/contours/{z}/{x}/{y}`],maxzoom:0},
+  ...(scene.startsWith('optional')?{imagery:{type:'raster' as const,tiles:[`${location.origin}/tiles/${scene}/imagery/{z}/{x}/{y}`],tileSize:256,maxzoom:0}}:{}),
 },layers:[
   {id:'background',type:'background',paint:{'background-color':'#e8ede9'}},
   {id:'base',type:'raster',source:'base',paint:{'raster-fade-duration':0}},
@@ -16,6 +17,7 @@ const style=(scene:string):StyleSpecification=>({version:8,sources:{
   {id:'hillshade',type:'hillshade',source:'dem',paint:{'hillshade-exaggeration':.85}},
   {id:'textures',type:'fill',source:'detail','source-layer':'landcover',paint:{'fill-pattern':'rockdev-texture-forest'}},
   {id:'contours',type:'line',source:'contours','source-layer':'contours',paint:{'line-color':'#8b694a','line-width':2}},
+  ...(scene.startsWith('optional')?[{id:'imagery',type:'raster' as const,source:'imagery',metadata:{'rockexplorer:optional-underlay':true},paint:{'raster-fade-duration':0}}]:[]),
 ]});
 const map=new maplibregl.Map({container:'map',style:style('first'),center:[0,0],zoom:2,fadeDuration:0,attributionControl:false});
 map.on('style.load',()=>installOutdoorImages(map));

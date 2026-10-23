@@ -6,10 +6,10 @@ const defaultLabels:CompositionLabels = {
   loading:'Loading map…', delayed:'The map is taking longer than expected to load.', retry:'Retry',
 };
 
-/** Present complete views instead of independently arriving vector, DEM and
- * symbol layers. Keep one completed frame while the renderer prepares its next
- * view. Capture only at idle (inside MapLibre's render callback), so this needs
- * neither preserveDrawingBuffer nor a continuous canvas readback loop.
+/** Commit a complete basemap, including vectors, DEM and symbols, without
+ * waiting for optional photographic underlays. A slow imagery provider must
+ * not obscure usable geography or block interaction. Capture only when a frame
+ * becomes ready or at idle, never continuously while the camera moves.
  */
 export function installMapComposition(map:LibreMap, {
   labels=defaultLabels, maximumWaitMs=15000,
@@ -27,6 +27,25 @@ export function installMapComposition(map:LibreMap, {
   status.append(message,retry);cover.append(snapshot,status);surface.append(cover);
   const previousBusy=host.getAttribute('aria-busy');
   let frame:Frame|undefined, pending=false, disposed=false, timer:ReturnType<typeof setTimeout>|undefined;
+  let sourcesDirty=true,sourceZoom=NaN,progressive=false,requiredSources:string[]=[];
+  const dirty=()=>{sourcesDirty=true;};
+  const frameReady=()=>{
+    if(sourcesDirty||sourceZoom!==map.getZoom()){
+      const style=map.getStyle();if(!style?.layers)return false;
+      sourceZoom=map.getZoom();sourcesDirty=false;progressive=false;
+      const required=new Set<string>();
+      for(const layer of style.layers){
+        if(!('source' in layer)||layer.layout?.visibility==='none'||sourceZoom<(layer.minzoom??0)||sourceZoom>=(layer.maxzoom??25))continue;
+        if((layer.metadata as Record<string,unknown>|undefined)?.['rockexplorer:optional-underlay']===true)progressive=true;
+        else required.add(layer.source);
+      }
+      const terrain=map.getTerrain();if(terrain)required.add(terrain.source);
+      requiredSources=[...required];
+    }
+    return progressive&&requiredSources.length>0
+      ?requiredSources.every(id=>Boolean(map.getSource(id))&&map.isSourceLoaded(id))
+      :map.loaded();
+  };
 
   const moveFrame=()=>{
     if(!frame)return;
@@ -62,8 +81,14 @@ export function installMapComposition(map:LibreMap, {
     frame={width,height,pitch:map.getPitch(),corners:[map.unproject([0,0]),map.unproject([width,0]),map.unproject([0,height])]};
     return true;
   };
+  const commit=()=>{
+    if(!capture())return;
+    clearTimeout(timer);pending=false;cover.hidden=true;cover.dataset.state='ready';
+    host.setAttribute('aria-busy','false');
+  };
   const render=()=>{
-    if(!map.loaded())begin();
+    if(!frameReady())begin();
+    else if(pending)commit();
     if(pending)moveFrame();
   };
   const idle=()=>{
@@ -71,9 +96,7 @@ export function installMapComposition(map:LibreMap, {
     // loaded() excludes hidden sources. areTilesLoaded() also counts hidden
     // in-flight requests and would trap users who switch a slow layer off.
     if(disposed||!map.loaded())return;
-    if(!capture())return;
-    clearTimeout(timer);pending=false;cover.hidden=true;cover.dataset.state='ready';
-    host.setAttribute('aria-busy','false');
+    commit();
   };
   const retryLoad=(event:Event)=>{
     event.stopPropagation();
@@ -90,11 +113,11 @@ export function installMapComposition(map:LibreMap, {
   retry.addEventListener('click',retryLoad);
   surface.addEventListener('click',preventStaleHit,true);
   surface.addEventListener('contextmenu',preventStaleHit,true);
-  map.on('render',render);map.on('idle',idle);map.on('style.load',begin);
+  map.on('render',render);map.on('idle',idle);map.on('style.load',begin);map.on('styledata',dirty);
   begin();
   return ()=>{
     disposed=true;clearTimeout(timer);
-    map.off('render',render);map.off('idle',idle);map.off('style.load',begin);
+    map.off('render',render);map.off('idle',idle);map.off('style.load',begin);map.off('styledata',dirty);
     surface.removeEventListener('click',preventStaleHit,true);
     surface.removeEventListener('contextmenu',preventStaleHit,true);
     retry.removeEventListener('click',retryLoad);cover.remove();snapshot.width=0;snapshot.height=0;

@@ -24,7 +24,7 @@ export function updateRasterLayers(map:MapLibreMap,layers:readonly MapLayerDescr
     if(!map.getSource(id))map.addSource(id,{type:'raster',...(url.startsWith('pmtiles://')?{url}:{tiles:[url]}),tileSize:256,minzoom:layer.minimumZoom,maxzoom:layer.maximumZoom,
       attribution:layer.provider?.attribution??[...new Set(layer.sources.map(s=>s.attribution))].join(' · ')});
     const visible=state.visible&&layer.availability==='READY'&&(online||layer.delivery==='IMMUTABLE');
-    if(!map.getLayer(id))map.addLayer({id,type:'raster',source:id,layout:{visibility:visible?'visible':'none'},
+    if(!map.getLayer(id))map.addLayer({id,type:'raster',source:id,metadata:{'rockexplorer:optional-underlay':true},layout:{visibility:visible?'visible':'none'},
       paint:{'raster-opacity':state.opacity,'raster-fade-duration':0,...(layer.id==='lneg-rock-types'?{'raster-resampling':'nearest' as const}:{})}},before);
     else {map.setLayoutProperty(id,'visibility',visible?'visible':'none');map.setPaintProperty(id,'raster-opacity',state.opacity);map.moveLayer(id,before);}
   }

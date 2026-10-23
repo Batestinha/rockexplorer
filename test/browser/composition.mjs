@@ -39,7 +39,7 @@ try{
   const [,scene,source]=new URL(route.request().url()).pathname.split('/').slice(1);
   const k=key(scene,source);seen.add(k);
   const status=allowed.has(k)?allowed.get(k):await new Promise(resolve=>waiting.set(k,[...(waiting.get(k)??[]),resolve]));
-  await route.fulfill({status,contentType:source==='base'||source==='dem'?'image/png':'application/x-protobuf',body:status===200?assets[source]:Buffer.alloc(0)}).catch(()=>{});
+  await route.fulfill({status,contentType:['base','dem','imagery'].includes(source)?'image/png':'application/x-protobuf',body:status===200?assets[source==='imagery'?'base':source]:Buffer.alloc(0)}).catch(()=>{});
  });
  await page.goto(server.resolvedUrls.local[0]+'composition.html');
  const cover=page.locator('.rockexplorer-map-composition'),frame=page.locator('.rockexplorer-map-composition-frame');
@@ -83,6 +83,13 @@ try{
  const latestFrame=await page.evaluate(()=>window.fixture.frame());all('obsolete');
  await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
  assert.equal(await page.evaluate(()=>window.fixture.frame()),latestFrame,'obsolete requests must not replace the latest view');
+ await change('optional');all('optional');await ready();
+ assert.equal(await page.evaluate(()=>window.fixture.map.loaded()),false,'optional imagery is still in flight');
+ const beforeClicks=await page.evaluate(()=>window.fixture.clicks());await page.mouse.click(100,100);
+ assert.equal(await page.evaluate(()=>window.fixture.clicks()),beforeClicks+1,'a complete basemap remains interactive while optional imagery is slow');
+ await change('optional-core');allow('optional-core','detail');allow('optional-core','contours');allow('optional-core','dem');await sourceReady('detail');
+ assert.equal(await cover.isVisible(),true,'optional imagery must not bypass readiness of the actual basemap');
+ allow('optional-core','base');await ready();allow('optional-core','imagery');await sourceReady('imagery');await ready();
  await page.evaluate(()=>window.fixture.dispose());
  assert.equal(await cover.count(),0);assert.equal(await page.locator('#map').getAttribute('aria-busy'),null);
  assert.deepEqual(errors,[]);
