@@ -54,11 +54,18 @@ try{
  allow('first','detail');await sourceReady('detail');
  allow('first','contours');await sourceReady('contours');
  assert.equal(await cover.isVisible(),true,'partial colors, textures and contours must remain covered');
- await page.mouse.click(100,100);assert.equal(await page.evaluate(()=>window.fixture.clicks()),0,'stale frame must not select a map object');
+ await page.mouse.click(100,100);assert.equal(await page.evaluate(()=>window.fixture.clicks()),1,'coordinate input remains usable while initial tiles load');
  allow('first','dem');await ready();
  const completed=await page.evaluate(()=>window.fixture.frame());assert.ok(completed.length>1000);
- await page.mouse.click(100,100);assert.equal(await page.evaluate(()=>window.fixture.clicks()),1);
+ await page.mouse.click(100,100);assert.equal(await page.evaluate(()=>window.fixture.clicks()),2);
 
+ // Updating a ready viewport must never cover it or intercept editing clicks.
+ await page.evaluate(()=>window.fixture.map.getSource('base').setTiles([location.origin+'/tiles/pan/base/{z}/{x}/{y}']));
+ await page.waitForFunction(()=>!window.fixture.map.isSourceLoaded('base'));
+ assert.equal(await cover.isVisible(),false,'ordinary tile loading must not flash a cover');
+ const panClicks=await page.evaluate(()=>window.fixture.clicks());await page.mouse.click(140,130);
+ assert.equal(await page.evaluate(()=>window.fixture.clicks()),panClicks+1);
+ allow('pan','base');await sourceReady('base');
  await change('second');allow('second','base');allow('second','detail');allow('second','contours');
  await sourceReady('detail');assert.equal(await page.evaluate(()=>window.fixture.frame()),completed,'retain the complete frame during partial arrival');
  await page.evaluate(()=>window.fixture.map.panBy([80,0],{duration:0}));
@@ -97,6 +104,9 @@ try{
  await change('independent-core');allow('independent-core','detail');allow('independent-core','contours');allow('independent-core','dem');await sourceReady('detail');
  assert.equal(await cover.isVisible(),true,'a selected basemap must still complete before the frame is committed');
  allow('independent-core','base');await ready();all('independent');
+ await change('missing');allow('missing','base',204);allow('missing','detail');allow('missing','contours');allow('missing','dem');await ready();
+ await page.waitForTimeout(800); // Map health debounces failures for 700ms.
+ assert.equal(await page.locator('.rockexplorer-map-health').isVisible(),false,'absent raster coverage is not an image decode failure');
  await page.evaluate(()=>window.fixture.dispose());
  assert.equal(await cover.count(),0);assert.equal(await page.locator('#map').getAttribute('aria-busy'),null);
  assert.deepEqual(errors,[]);

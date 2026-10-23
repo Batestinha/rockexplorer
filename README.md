@@ -19,20 +19,24 @@ Node 22 or newer is required. Run `npm ci`, `npm run typecheck`, `npm test`, and
 the source adapter chooses PMTiles, authenticated tiles or downloaded assets.
 Application-specific discovery and editing commands remain in their applications.
 
-The renderer presents complete map views. While sources load, it retains the
-previous completed frame and follows flat-map pan, zoom and rotation. New views
-appear after rendering settles; hidden layers do not block them. Delayed loads
-keep the previous frame and offer Retry. Stale-frame clicks are suppressed.
-The browser suite covers delayed vector/DEM tiles, patterns, failed requests,
-layer toggles, style replacement and cleanup.
+The renderer composes the first frame and explicit style replacements. Ordinary
+tile, viewport and GeoJSON updates stay visible and interactive, including while
+placing approach vertices. The selected basemap can become usable before optional
+imagery, trails or contours. Empty vector coverage and absent raster tiles retain
+their transport meaning; only display terrain neutralizes transparent nodata.
+No analytical elevation, source evidence or training assets are modified.
+The browser suite covers delayed tiles, coordinate input, pan updates, style
+replacement, failed requests and cleanup.
 
 ## Workspace boundary
 
 `ExplorerWorkspace` owns the full map/list surface and common toolbar. Both apps
 use `MapControls`, `MapToolbar`, `MapLayers`, `MapLegend`, `WorkspacePanel`,
-`NavigationPanel`, `DistanceMeasurePanel`, `CoordinateDetailsPanel`, geographic
+`ExplorerPanelHost`, `NavigationPanel`, `DistanceMeasurePanel`, `CoordinateDetailsPanel`, geographic
 results and the same place symbols. Shared modules own 2D presentation, hierarchy
-expansion, hit selection, location, navigation guidance, offline search and the
+expansion and camera framing, container footprints, parking/approach and hit
+highlights, inline list pagination, panel detents and history, location, navigation
+guidance, offline search and the
 verified offline route worker lifecycle. English and Portuguese interface copy
 is shared, with app translations allowed through `ExplorerProvider`.
 
@@ -76,3 +80,15 @@ and authenticated tile URLs. Land legends, rock patterns, authored trail display
 parking markers and read-only `CharacteristicTags` share one presentation.
 `TopoViewer.onProblem` connects numbered legends to each app's problem details.
 Map-health notices track only visible layers and tiles in the current camera.
+
+## Regression reference
+
+Both applications use RockDev `eebd40cdc7ca9e326c49b50f2b524d06b494b64a`
+as the presentation and behavior reference, before the workspace expansion.
+Explicit defect corrections take precedence: unselected search-area footprints
+remain hidden and tile loading must never swallow editing clicks or flash a cover.
+Common CSS uses isolated explorer classes to prevent application styles from
+changing the shared list, panel, markers or mobile controls.
+
+Set `ROCKDEV_REFERENCE_BUILD` to that commit's production `dist` to capture the
+reference alongside both production applications in the qualification run.

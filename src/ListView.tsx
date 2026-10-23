@@ -11,7 +11,7 @@ export type ListViewProps={
   expandedIds?:ReadonlySet<string>|undefined;onExpandedIds?:(ids:ReadonlySet<string>)=>void;
   onMode:(mode:ExplorerListMode)=>void;onSort:(sort:ExplorerSort)=>void;onOpen:(node:ExplorerNode)=>void;
   onShowMap?:(id:string)=>void;onShowMedia?:(id:string)=>void;
-  mediaLabel?:string|undefined;onLoadChildren?:(node:ExplorerNode)=>void;
+  mediaLabel?:string|undefined;childHasMore?:(id:string)=>boolean;onLoadChildren?:(node:ExplorerNode)=>void;
   onLoadMore?:()=>void;onRetry?:()=>void;
   sortOptions?:readonly ExplorerSort[]|undefined;
   columns?:readonly {key:string;title:string;render:(node:ExplorerNode)=>ReactNode}[]|undefined;
@@ -29,7 +29,7 @@ export function ListView(props:ListViewProps){
     {node.mediaTargetId&&props.onShowMedia?<Button size="small" icon={<Images size={15}/>} onClick={()=>props.onShowMedia!(node.mediaTargetId!)}>{t(props.mediaLabel??'View topo')}</Button>:null}
   </Space>;
   const path=(node:ExplorerNode)=>node.path.slice(0,-1).map(p=>p.kind==='BRANCH'?t(p.name):p.name).join(' › ')||t('Root');
-  const record=(node:ExplorerNode)=><Space wrap>
+  const record=(node:ExplorerNode)=><Space wrap className="rockexplorer-record">
     {node.thumbnail?<Image width={56} height={42} style={{objectFit:'cover'}} src={node.thumbnail.url} alt={node.thumbnail.alt}/>:null}
     <Button type="link" aria-current={selected(node)?'true':undefined} onClick={()=>props.onOpen(node)}>{node.name}</Button>
     <Tag>{t(node.kind.toLowerCase().replaceAll('_',' '))}</Tag>{badges(node)}
@@ -42,38 +42,38 @@ export function ListView(props:ListViewProps){
       else setExpansion(previous=>new Map(previous).set(item.id,!expanded));
       if(!expanded&&node?.hasChildren&&!item.children.length)props.onLoadChildren?.(node);
     };
-    return <div key={item.id} className="unified-browse-tree-row" style={{paddingLeft:depth?18:0}} data-node-id={item.id} data-selected={node&&selected(node)}>
+    return <div key={item.id} className="explorer-tree-row" style={{paddingLeft:depth?18:0}} data-node-id={item.id} data-selected={node&&selected(node)}>
       <div className="rockexplorer-tree-heading"><Button type="text" size="small" disabled={!hasChildren} aria-expanded={hasChildren?expanded:undefined}
         aria-label={`${t(expanded?'Collapse':'Expand')} ${item.name}`} onClick={toggle}
         icon={hasChildren?expanded?<ChevronDown size={16}/>:<ChevronRight size={16}/>:<Dot size={16}/>}/>
         {node?record(node):<span>{item.kind==='BRANCH'?t(item.name):item.name}</span>}
         {props.filtering&&node?.matched?<Tag color="green">{t('Match')}</Tag>:null}
         {node?.grade?<Tag>{node.grade}</Tag>:null}
-        {node?<span className="browse-row-actions">{actions(node)}</span>:null}
+        {node?<span className="explorer-row-actions">{actions(node)}</span>:null}
       </div>
       {expanded?item.children.map(child=>renderTree(child,depth+1)):null}
-      {expanded&&node?.hasChildren&&!item.children.length&&(props.onLoadChildren||props.onLoadMore)?
-        <Button size="small" onClick={()=>props.onLoadChildren?props.onLoadChildren(node):props.onLoadMore?.()}>{t('Load children')}</Button>:null}
+      {expanded&&node?.hasChildren&&(!item.children.length||props.childHasMore?.(node.id))&&(props.onLoadChildren||props.onLoadMore)?
+        <Button size="small" loading={props.loading===true} onClick={()=>props.onLoadChildren?props.onLoadChildren(node):props.onLoadMore?.()}>{t('Load children')}</Button>:null}
     </div>;
   };
   const sortLabels:Record<ExplorerSort,string>={'path':'Order by place','last-edit':'Order by last edit','grade':'Order by grade'};
-  return <section className="rockexplorer-list place-inventory" hidden={props.active===false} aria-label={t('List places, photos, problems and candidates')}>
-    <div className="place-inventory-heading"><div role="status">{props.heading??(props.nodes?t('{count} records loaded').replace('{count}',String(props.nodes.length)):null)}</div>
+  return <section className="rockexplorer-list explorer-inventory" hidden={props.active===false} aria-label={t('List places, photos, problems and candidates')}>
+    <div className="explorer-inventory-heading"><div role="status">{props.heading??(props.nodes?t('{count} records loaded').replace('{count}',String(props.nodes.length)):null)}</div>
       <Space wrap><Segmented aria-label={t('List mode')} value={props.mode} options={[{value:'tree',label:t('Tree')},{value:'flat',label:t('Flat')}]}
         onChange={value=>props.onMode(value as ExplorerListMode)}/>
         <Select aria-label={t('List sort')} value={props.sort} onChange={props.onSort} options={(props.sortOptions??['path','last-edit','grade']).map(value=>({value,label:t(sortLabels[value])}))}/>
       </Space></div>
-    <div className="place-inventory-body" aria-busy={Boolean(props.loading)}>{props.notice}
+    <div className="explorer-inventory-body" aria-busy={Boolean(props.loading)}>{props.notice}
       {props.error?<Alert type="error" message={t('List unavailable')} description={props.error} action={props.onRetry?<Button onClick={props.onRetry}>{t('Retry')}</Button>:null}/>:null}
       {props.loading&&!props.nodes?<Skeleton active/>:null}
       {!props.loading&&props.nodes?.length===0?<Empty description={t('No matching records')}/>:null}
       {props.mode==='tree'?tree.map(item=>renderTree(item)):<>
-        <div className="place-inventory-mobile-cards">{props.nodes?.map(node=><article className="place-inventory-mobile-card" key={node.id} data-node-id={node.id} data-selected={selected(node)}>
+        <div className="explorer-inventory-mobile-cards">{props.nodes?.map(node=><article className="explorer-inventory-mobile-card" key={node.id} data-node-id={node.id} data-selected={selected(node)}>
           {record(node)}<Typography.Text type="secondary">{path(node)}</Typography.Text>
           {node.grade?<Tag>{node.grade}</Tag>:null}<Typography.Text type="secondary">{new Date(node.updatedAt).toLocaleString(locale)}</Typography.Text>{actions(node)}
         </article>)}</div>
-        <Table<ExplorerNode> className="place-inventory-desktop-table" rowKey="id" size="small" scroll={{x:700}} pagination={false}
-          dataSource={props.nodes?[...props.nodes]:[]} rowClassName={node=>selected(node)?'place-inventory-selected':''}
+        <Table<ExplorerNode> className="explorer-inventory-desktop-table" rowKey="id" size="small" scroll={{x:700}} pagination={false}
+          dataSource={props.nodes?[...props.nodes]:[]} rowClassName={node=>selected(node)?'explorer-inventory-selected':''}
           onRow={node=>({'data-node-id':node.id,'aria-selected':selected(node)})} columns={[
             {title:t('Record'),render:(_,node)=>record(node)},{title:t('Place path'),render:(_,node)=>path(node)},
             {title:t('Grade'),render:(_,node)=>node.grade??'—'},

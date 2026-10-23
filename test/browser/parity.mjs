@@ -32,8 +32,8 @@ try{
  for(const app of ['Rockdev','Rockdb']){
   const section=page.getByRole('region',{name:app,exact:true});
   await section.getByText('Flat',{exact:true}).click();
-  await section.locator('.place-inventory-mobile-card[data-selected="true"]').waitFor();
-  assert.equal(await section.locator('.place-inventory-desktop-table').isVisible(),false);
+  await section.locator('.explorer-inventory-mobile-card[data-selected="true"]').waitFor();
+  assert.equal(await section.locator('.explorer-inventory-desktop-table').isVisible(),false);
   assert.ok((await section.locator('.rock-type-row').first().boundingBox()).height>=44);
  }
  assert.deepEqual(errors,[]);

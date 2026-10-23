@@ -3,6 +3,8 @@ import maplibregl,{type Map as LibreMap,type MapOptions,type ControlPosition} fr
 import {installMapComposition,type CompositionLabels} from './map-composition.js';
 import {installMapHealth} from './map-health.js';
 import {useExplorerLanguage} from '../ExplorerProvider.js';
+import {explorerTileProtocol} from './tile-presentation.js';
+let tileProtocolInstalled=false;
 export type MapAttachment={options:Omit<MapOptions,'container'>;attach?:(map:LibreMap)=>void|(()=>void)};
 /** One renderer lifecycle for both applications, with application tools attached as extensions. */
 export function useMapRenderer({container,map,active=true,identity='',prepare,onError,navigationPosition='top-left',compositionLabels}:{
@@ -23,6 +25,7 @@ export function useMapRenderer({container,map,active=true,identity='',prepare,on
       try{detach?.();}finally{instance?.remove();if(map.current===instance)map.current=null;}
     };
     try{
+      if(!tileProtocolInstalled){maplibregl.addProtocol('rockexplorer-tile',explorerTileProtocol);tileProtocolInstalled=true;}
       const attachment=latest.current.prepare();
       instance=new maplibregl.Map({fadeDuration:0,...attachment.options,container:container.current});map.current=instance;
       if(latest.current.navigationPosition)instance.addControl(new maplibregl.NavigationControl({showCompass:true}),latest.current.navigationPosition);
@@ -30,7 +33,12 @@ export function useMapRenderer({container,map,active=true,identity='',prepare,on
       releaseHealth=installMapHealth(instance,t);
       releaseComposition=installMapComposition(instance,latest.current.compositionLabels?{labels:latest.current.compositionLabels}:{});
       const current=instance;
-      observer=new ResizeObserver(entries=>{if(entries.some(entry=>entry.contentRect.width>0&&entry.contentRect.height>0))current.resize();});
+      let width=container.current.clientWidth,height=container.current.clientHeight;
+      observer=new ResizeObserver(entries=>{for(const entry of entries){const next=entry.contentRect;
+        if(next.width>0&&next.height>0&&(next.width!==width||next.height!==height)){
+          width=next.width;height=next.height;current.resize();
+        }
+      }});
       observer.observe(container.current);
     }catch(error){dispose();if(latest.current.onError)latest.current.onError(error);else throw error;return;}
     return dispose;

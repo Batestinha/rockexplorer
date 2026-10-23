@@ -8,8 +8,13 @@ export function ExplorerWorkspace({map,list,panels,className='',workspaceRef,...
   const root=useRef<HTMLDivElement>(null);
   useLayoutEffect(()=>{
     const element=root.current,bar=element?.querySelector('[data-explorer-toolbar]');if(!element||!bar)return;
-    const resize=()=>element.style.setProperty('--explorer-top',`${bar.getBoundingClientRect().height+24}px`);
-    resize();const observer=new ResizeObserver(resize);observer.observe(bar);return()=>observer.disconnect();
+    const resize=()=>{
+      const height=bar.getBoundingClientRect().height;
+      element.style.setProperty('--explorer-top',`${height?height+24:12}px`);
+      element.style.setProperty('--rd-map-height',`${element.clientHeight}px`);
+      element.style.setProperty('--workspace-map-top',`${Math.round(element.getBoundingClientRect().top+window.scrollY)}px`);
+    };
+    resize();const observer=new ResizeObserver(resize);observer.observe(bar);observer.observe(element);return()=>observer.disconnect();
   },[]);
   return <div ref={root} className={`rockexplorer-workspace ${className}`} data-explorer-view={toolbar.view}>
     <ExplorerToolbar {...toolbar}/>

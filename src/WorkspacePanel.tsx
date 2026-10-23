@@ -1,3 +1,4 @@
+import {PANEL_EXPAND_EVENT} from './ExplorerPanelHost.js';
 import {useExplorerLanguage as useLanguage} from './ExplorerProvider.js';
 import {createContext,useContext,useEffect,useState,useRef,type ReactNode} from 'react';
 import {createPortal} from 'react-dom';
@@ -31,18 +32,18 @@ export function WorkspacePanel({open,title,summary,onClose,onBack,backLabel,comp
     const frame=requestAnimationFrame(()=>panel.current?.querySelector<HTMLButtonElement>('button')?.focus({preventScroll:true}));
     return()=>{cancelAnimationFrame(frame);target.scrollTop=scroll;if(origin?.isConnected)origin.focus({preventScroll:true});};
   },[open,target]);
-  return target?createPortal(<section ref={panel} className={`workspace-detail-panel ${className}${compact?' workspace-detail-panel--compact':''}`} hidden={!open} data-expanded={expanded}
+  return target?createPortal(<section ref={panel} className={`explorer-detail-panel ${className}${compact?' explorer-detail-panel--compact':''}`} hidden={!open} data-expanded={expanded}
     aria-label={typeof title==='string' ? title : t("Workspace details")}>
-    <div className="workspace-panel-heading">
-      <div className="workspace-panel-title"><Typography.Title level={4}>{title}</Typography.Title>{compact&&summary?summary:null}</div>
-      <div className="workspace-panel-heading-actions">
+    <div className="explorer-panel-heading">
+      <div className="explorer-panel-title"><Typography.Title level={4}>{title}</Typography.Title>{compact&&summary?summary:null}</div>
+      <div className="explorer-panel-heading-actions">
         {/* Back only when it leads somewhere other than Close does. */}
-        {back?<Button className="workspace-panel-back" title={label??t("Back")} onClick={back}><span>{label??t("Back")}</span></Button>:null}
-        <Button className="workspace-panel-expand" type="text" icon={expanded?<Minimize2 size={18}/>:<Maximize2 size={18}/>}
-          aria-label={t(expanded?'Reduce workspace':'Expand workspace')} aria-pressed={expanded} onClick={()=>setExpanded(value=>!value)}/>
+        {back?<Button className="explorer-panel-back" title={label??t("Back")} onClick={back}><span>{label??t("Back")}</span></Button>:null}
+        <Button className="explorer-panel-expand" type="text" icon={expanded?<Minimize2 size={18}/>:<Maximize2 size={18}/>}
+          aria-label={t(expanded?'Reduce workspace':'Expand workspace')} aria-pressed={expanded} onClick={()=>{setExpanded(value=>!value);target?.dispatchEvent(new CustomEvent(PANEL_EXPAND_EVENT,{detail:!expanded}));}}/>
         <Button type="text" icon={<X size={20}/>} aria-label={t("Close selection")} title={t("Close selection")} onClick={onClose}/>
       </div>
     </div>
-    <div className="workspace-detail-content">{children}</div>
+    <div className="explorer-detail-content">{children}</div>
   </section>,target):null;
 }

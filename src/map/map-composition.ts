@@ -92,15 +92,18 @@ export function installMapComposition(map:LibreMap, {
     host.setAttribute('aria-busy','false');
   };
   const render=()=>{
-    if(!frameReady())begin();
-    else if(pending)commit();
+    // Loading another viewport or updating GeoJSON is normal rendering, not a
+    // new composition. Re-covering the canvas here caused flashing and ate
+    // approach-editor clicks on every tile request.
+    if(!pending)return;
+    if(frameReady())commit();
     if(pending)moveFrame();
   };
   const idle=()=>{
     // A stale idle notification must never expose the next style halfway through.
     // loaded() excludes hidden sources. areTilesLoaded() also counts hidden
     // in-flight requests and would trap users who switch a slow layer off.
-    if(disposed||!map.loaded())return;
+    if(disposed||!pending||!map.loaded())return;
     commit();
   };
   const retryLoad=(event:Event)=>{
@@ -112,19 +115,14 @@ export function installMapComposition(map:LibreMap, {
     }
     map.triggerRepaint();
   };
-  const preventStaleHit=(event:Event)=>{
-    if(pending&&event.target!==retry){event.preventDefault();event.stopImmediatePropagation();}
-  };
   retry.addEventListener('click',retryLoad);
-  surface.addEventListener('click',preventStaleHit,true);
-  surface.addEventListener('contextmenu',preventStaleHit,true);
+  // Presentation must never intercept authoring input. MapLibre resolves hits
+  // against its current sources; coordinate tools can work while tiles load.
   map.on('render',render);map.on('idle',idle);map.on('style.load',begin);map.on('styledata',dirty);
   begin();
   return ()=>{
     disposed=true;clearTimeout(timer);
     map.off('render',render);map.off('idle',idle);map.off('style.load',begin);map.off('styledata',dirty);
-    surface.removeEventListener('click',preventStaleHit,true);
-    surface.removeEventListener('contextmenu',preventStaleHit,true);
     retry.removeEventListener('click',retryLoad);cover.remove();snapshot.width=0;snapshot.height=0;
     if(previousBusy===null)host.removeAttribute('aria-busy');else host.setAttribute('aria-busy',previousBusy);
   };
