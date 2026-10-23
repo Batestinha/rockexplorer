@@ -1,7 +1,7 @@
 import 'maplibre-gl/dist/maplibre-gl.css';
 import React,{useState} from 'react';
 import {createRoot} from 'react-dom/client';
-import {ExplorerProvider,ListView,MapView,TopoViewer,RockTypeTree,type ExplorerNode,type ExplorerListMode,type ExplorerSort} from '../../src/index.js';
+import {ExplorerProvider,ListView,MapView,TopoViewer,RockTypeTree,ExplorerPanelHost,WorkspacePanel,type ExplorerNode,type ExplorerListMode,type ExplorerSort} from '../../src/index.js';
 import {mapMarkerImageId} from '../../src/map/presentation-registry.js';
 import '../../src/styles.css';
 const id='11111111-1111-4111-8111-111111111111';
@@ -18,4 +18,12 @@ function Fixture({app}:{app:string}){
  <div className="rockdev-map-legend"><RockTypeTree selection={[]} onChange={()=>{}}/></div>
  <div data-action>{app==='Rockdev'?<button>Edit place</button>:<button>Download place</button>}</div></section>;
 }
-createRoot(document.getElementById('root')!).render(<ExplorerProvider t={x=>x}><main style={{display:'grid',gridTemplateColumns:'repeat(2,minmax(0,1fr))',gap:20}}><Fixture app="Rockdev"/><Fixture app="Rockdb"/></main></ExplorerProvider>);
+function PanelFixture(){
+ const [open,setOpen]=useState(false),[returns,setReturns]=useState(0);
+ return <div className="rockexplorer-workspace" style={{position:'relative',height:500}}>
+  <button onClick={()=>setOpen(true)}>Show long panel heading</button><output>{returns} returns</output>
+  <ExplorerPanelHost open={open} onClose={()=>setOpen(false)}/>
+  <WorkspacePanel open={open} title="A sector with a long descriptive name" backLabel="Voltar a Praia da Califórnia e Cabo de Ares" onBack={()=>setReturns(n=>n+1)} onClose={()=>setOpen(false)}><p>Shared panel content</p></WorkspacePanel>
+ </div>;
+}
+createRoot(document.getElementById('root')!).render(<ExplorerProvider t={x=>x}><main style={{display:'grid',gridTemplateColumns:'repeat(2,minmax(0,1fr))',gap:20}}><Fixture app="Rockdev"/><Fixture app="Rockdb"/></main><PanelFixture/></ExplorerProvider>);

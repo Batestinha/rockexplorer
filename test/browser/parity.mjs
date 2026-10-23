@@ -36,6 +36,21 @@ try{
   assert.equal(await section.locator('.explorer-inventory-desktop-table').isVisible(),false);
   assert.ok((await section.locator('.rock-type-row').first().boundingBox()).height>=44);
  }
+ await page.getByRole('button',{name:'Show long panel heading'}).click();
+ for(const width of [1440,390]){
+  await page.setViewportSize({width,height:900});
+  const panel=page.locator('.explorer-detail-panel:visible');await panel.scrollIntoViewIfNeeded();
+  const layout=await panel.evaluate(e=>{
+   const heading=e.querySelector('.explorer-panel-heading'),title=heading.querySelector('.explorer-panel-title'),back=heading.querySelector('.explorer-panel-back'),actions=heading.querySelector('.explorer-panel-heading-actions');
+   const a=title.getBoundingClientRect(),b=actions.getBoundingClientRect(),c=back.getBoundingClientRect(),h=heading.getBoundingClientRect();
+   return {overlap:a.left<b.right&&a.right>b.left&&a.top<b.bottom&&a.bottom>b.top,titleWidth:a.width,backBelow:c.top>=Math.max(a.bottom,b.bottom),fits:[a,b,c].every(r=>r.left>=h.left-1&&r.right<=h.right+1),overflow:heading.scrollWidth>heading.clientWidth+2};
+  });
+  assert(!layout.overlap&&!layout.overflow&&layout.fits&&layout.backBelow&&layout.titleWidth>140,'Long panel names and back labels must leave controls visible: '+JSON.stringify(layout));
+  await panel.getByRole('button',{name:'Voltar a Praia da Califórnia e Cabo de Ares',exact:true}).click();
+ }
+ assert.equal(await page.locator('output').innerText(),'2 returns');
+ await page.getByRole('button',{name:'Close selection',exact:true}).click();
+ assert.equal(await page.locator('.explorer-detail-panel:visible').count(),0);
  assert.deepEqual(errors,[]);
  console.log('Both adapters passed desktop/mobile list selection, map lifecycle, independent actions and revision-bound topo legend checks.');
 }finally{await browser?.close();await server.close();}

@@ -263,6 +263,17 @@ try{
     await page.locator('.rockexplorer-parking-marker').first().waitFor();
     assert.equal(await page.locator('.rockexplorer-parking-marker').count(),1);
     await page.waitForFunction(()=>document.querySelector('.rockexplorer-map-composition')?.hidden===true);
+    if(app==='rockdev'){
+      await page.evaluate(()=>{const marker=document.querySelector('.rockexplorer-parking-marker');window.parkingRefreshProbe={marker,removed:false};
+        window.parkingRefreshObserver=new MutationObserver(records=>{if(records.some(record=>[...record.removedNodes].some(node=>node===marker||node.contains?.(marker))))window.parkingRefreshProbe.removed=true;});
+        window.parkingRefreshObserver.observe(document.querySelector('.rockexplorer-workspace'),{childList:true,subtree:true});});
+      if(mobile)await page.getByRole('button',{name:'Open search',exact:true}).click();
+      const refreshed=page.waitForResponse(response=>response.url().includes('/access')&&response.request().method()==='GET'&&response.ok());
+      await page.getByRole('button',{name:'Refresh locations',exact:true}).click();await refreshed;
+      await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+      const stable=await page.evaluate(()=>{window.parkingRefreshObserver.disconnect();return !window.parkingRefreshProbe.removed&&window.parkingRefreshProbe.marker===document.querySelector('.rockexplorer-parking-marker');});
+      assert(stable,'Refreshing a sector must preserve its visible parking marker');
+    }
     const canvasPixels=await sharp(await page.locator('canvas.maplibregl-canvas').screenshot()).ensureAlpha().raw().toBuffer();
     let boundaryPixels=0;for(let n=0;n<canvasPixels.length;n+=4)if(Math.abs(canvasPixels[n]-244)<8&&Math.abs(canvasPixels[n+1]-81)<8&&Math.abs(canvasPixels[n+2]-30)<8)boundaryPixels++;
     assert(boundaryPixels>40,app+' must visibly render the sector boundary; found '+boundaryPixels+' pixels');

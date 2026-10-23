@@ -38,9 +38,9 @@ export function WorkspacePanel({open,title,summary,onClose,onBack,backLabel,comp
     aria-label={typeof title==='string' ? title : t("Workspace details")}>
     <div className="explorer-panel-heading">
       <div className="explorer-panel-title"><Typography.Title level={4}>{title}</Typography.Title>{compact&&summary?summary:null}</div>
+      {/* A destination label needs its own row, independent of the title and icon controls. */}
+      {back?<Button className="explorer-panel-back" title={label??t("Back")} onClick={back}><span>{label??t("Back")}</span></Button>:null}
       <div className="explorer-panel-heading-actions">
-        {/* Back only when it leads somewhere other than Close does. */}
-        {back?<Button className="explorer-panel-back" title={label??t("Back")} onClick={back}><span>{label??t("Back")}</span></Button>:null}
         <Button className="explorer-panel-expand" type="text" icon={expanded?<Minimize2 size={18}/>:<Maximize2 size={18}/>}
           aria-label={t(expanded?'Reduce workspace':'Expand workspace')} aria-pressed={expanded} onClick={()=>{setExpanded(value=>!value);target?.dispatchEvent(new CustomEvent(PANEL_EXPAND_EVENT,{detail:!expanded}));}}/>
         <Button type="text" icon={<X size={20}/>} aria-label={t("Close selection")} title={t("Close selection")} onClick={onClose}/>
