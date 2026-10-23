@@ -22,6 +22,8 @@ try{
   assert.equal(await section.locator('.rockexplorer-route-number').innerText(),'7');
   assert.equal(await section.locator('.rockexplorer-map canvas.maplibregl-canvas').count(),1);
   const box=await section.locator('.rockexplorer-map canvas.maplibregl-canvas').boundingBox();assert.ok(box.height>=250&&box.width>250);
+  assert.equal(await section.locator('.rock-type-row').first().evaluate(e=>getComputedStyle(e).display),'flex');
+  assert.ok((await section.locator('.rock-type-tree').boundingBox()).height<=161);
   assert.equal(await section.getByRole('img',{name:'Numbered topo',exact:true}).evaluate(img=>img.complete&&img.naturalWidth>0),true);
  }
  assert.equal(await page.getByRole('button',{name:'Edit place',exact:true}).count(),1);
@@ -32,6 +34,7 @@ try{
   await section.getByText('Flat',{exact:true}).click();
   await section.locator('.place-inventory-mobile-card[data-selected="true"]').waitFor();
   assert.equal(await section.locator('.place-inventory-desktop-table').isVisible(),false);
+  assert.ok((await section.locator('.rock-type-row').first().boundingBox()).height>=44);
  }
  assert.deepEqual(errors,[]);
  console.log('Both adapters passed desktop/mobile list selection, map lifecycle, independent actions and revision-bound topo legend checks.');

@@ -1,7 +1,7 @@
 import 'maplibre-gl/dist/maplibre-gl.css';
 import React,{useState} from 'react';
 import {createRoot} from 'react-dom/client';
-import {ExplorerProvider,ListView,MapView,TopoViewer,type ExplorerNode,type ExplorerListMode,type ExplorerSort} from '../../src/index.js';
+import {ExplorerProvider,ListView,MapView,TopoViewer,RockTypeTree,type ExplorerNode,type ExplorerListMode,type ExplorerSort} from '../../src/index.js';
 import {mapMarkerImageId} from '../../src/map/presentation-registry.js';
 import '../../src/styles.css';
 const id='11111111-1111-4111-8111-111111111111';
@@ -15,6 +15,7 @@ function Fixture({app}:{app:string}){
  return <section aria-label={app} style={{minWidth:0}}><h1>{app}</h1><ListView nodes={nodes} mode={mode} sort={sort} selectedId={selected} onMode={setMode} onSort={setSort} onOpen={n=>setSelected(n.id)} onShowMap={setSelected} onShowMedia={setSelected}/>
  <div style={{height:280,marginTop:16}}><MapView style={style} features={features} selectedId={selected} selectedGeometry={features.features[0]!.geometry} onSelect={setSelected}/></div>
  <TopoViewer url={topo} alt="Numbered topo" presentation={{schemaVersion:1,photoId:id,documentId:id,revisionId:id,sha256:'a'.repeat(64),routes:[{problemId:id,number:7,color:'#ff00e3',labelDrawn:true,name:'Historical route',grade:'6A'}]}}/>
+ <div className="rockdev-map-legend"><RockTypeTree selection={[]} onChange={()=>{}}/></div>
  <div data-action>{app==='Rockdev'?<button>Edit place</button>:<button>Download place</button>}</div></section>;
 }
 createRoot(document.getElementById('root')!).render(<ExplorerProvider t={x=>x}><main style={{display:'grid',gridTemplateColumns:'repeat(2,minmax(0,1fr))',gap:20}}><Fixture app="Rockdev"/><Fixture app="Rockdb"/></main></ExplorerProvider>);

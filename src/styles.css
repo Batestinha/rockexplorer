@@ -176,3 +176,14 @@
  .rockexplorer-workspace .rockdev-map-frame{position:absolute;inset:0;width:100%;height:100%;z-index:0}
 }
 .rockexplorer-workspace .rockdev-map-frame .site-map-surface{height:100%;min-height:0}
+
+.rock-type-filters { display:grid; gap:5px; min-width:0; margin-block:6px; }
+.rock-type-tree { max-height:160px; overflow:auto; overscroll-behavior:contain; }
+.rock-type-row { display:flex; align-items:center; gap:5px; min-height:28px; }
+.rock-type-row .ant-checkbox-wrapper { font-size:13px; min-width:0; }
+.rock-type-expand { width:24px; min-width:24px; height:28px; border:0; background:transparent; color:inherit; cursor:pointer; }
+.rock-type-swatch { display:block; width:12px; height:12px; margin-inline:6px; flex-shrink:0; border:1px solid var(--workspace-ffffff80,#ffffff80); }
+.thematic-layer-panel>div { padding:6px 0; border-bottom:1px solid var(--workspace-d9d9d9,#d9d9d9); }
+.thematic-layer-panel summary { cursor:pointer; padding:8px 0; font-weight:600; }
+.thematic-layer-panel small { display:block; font-size:12px; }
+@media(max-width:700px) { .rockdev-map-legend .rock-type-row { min-height:44px; } }
