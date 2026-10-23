@@ -13,6 +13,8 @@ let tracked=false;
 export function prepareShellInBackground(registration:ServiceWorkerRegistration){
   const start=()=>{
     const worker=registration.active;if(!worker)return;
+    // Leave the selected map layers and first interactions a quiet window.
+    worker.postMessage({type:'ROCKEXPLORER_SHELL_BUSY',milliseconds:5000});
     worker.postMessage({type:'ROCKEXPLORER_PREPARE_SHELL'});
   };
   if(registration.active)afterExplorerReady(start);

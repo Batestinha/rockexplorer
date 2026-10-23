@@ -25,6 +25,22 @@ describe('staged public offline assets',()=>{
     shell.pause(30000);const background=shell.prepareBackground();await shell.prepare();await background;
     expect(peak).toBe(2);expect(fetched.length).toBe(7);await shell.prepare();expect(fetched.length).toBe(7);
   });
+  it('reuses immutable HTTP assets but refreshes unversioned shell files',async()=>{
+    fixture();const fetcher=vi.fn(async()=>new Response('asset'));vi.stubGlobal('fetch',fetcher);
+    const shell=createOfflineShell({assets:[{url:'/index.html',core:true},{url:'/assets/main-abcdefgh.js',core:true}],cacheName:'app'});
+    await shell.install();expect(fetcher.mock.calls).toEqual([
+      ['/index.html',{credentials:'same-origin',redirect:'error',cache:'reload'}],
+      ['/assets/main-abcdefgh.js',{credentials:'same-origin',redirect:'error',cache:'force-cache'}],
+    ]);
+  });
+  it('streams foreground assets before the offline copy finishes',async()=>{
+    fixture();let finish!:()=>void;const writing=new Promise<void>(resolve=>{finish=resolve;});
+    vi.stubGlobal('caches',{open:async()=>({match:async()=>undefined,put:()=>writing})});
+    vi.stubGlobal('fetch',vi.fn(async()=>new Response('module')));
+    const shell=createOfflineShell({assets:[{url:'/assets/main-abcdefgh.js'}],cacheName:'app'}),pending:Promise<unknown>[]=[];
+    const response=await shell.fetch(new Request('https://fixture.invalid/assets/main-abcdefgh.js'),work=>pending.push(work));
+    expect(await response.text()).toBe('module');expect(pending).toHaveLength(1);finish();await Promise.all(pending);
+  });
   it('preserves pinned old chunks without reading protected or unrelated caches',async()=>{
     const stores=fixture();stores.set('app-old',new Map([['/assets/editor-abcdefgh.js',new Response('pinned')],['/index.html',new Response('old html')]]));
     stores.set('other-app',new Map([['/assets/secret-abcdefgh.js',new Response('wrong owner')]]));

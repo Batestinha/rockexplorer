@@ -117,6 +117,8 @@ try{
     await page.goto((app==='rockdev'?dev.base+'/?view=map&map=-9.09%2C38.44%2C14%2C0':dbBase+'/?lng=-9.09&lat=38.44&zoom=14'),{waitUntil:'networkidle'});
     await page.locator('.rockexplorer-toolbar').waitFor({state:'attached'});
     await page.locator('canvas.maplibregl-canvas').waitFor();
+    await page.waitForFunction(()=>performance.getEntriesByName('rockexplorer:first-useful-map').length>0);
+    assert.equal(await page.evaluate(()=>performance.getEntriesByName('rockexplorer:renderer-created').length),1,'Startup must create one native map after its catalog is ready');
     await page.screenshot({path:proof+'/'+name+'-map.png'});
     await writeFile(proof+'/'+name+'-layout.json',JSON.stringify(await page.locator('.rockexplorer-workspace').evaluate(e=>{const a=[];for(let n=e;n;n=n.parentElement){const s=getComputedStyle(n),b=n.getBoundingClientRect();a.push({class:n.className,box:{x:b.x,y:b.y,width:b.width,height:b.height},position:s.position,z:s.zIndex,display:s.display,pointer:s.pointerEvents,transform:s.transform});}return a;}),null,2));
     const toolbar=await page.locator(mobile?'[data-explorer-mobile-header]':'.rockexplorer-toolbar').boundingBox(),canvas=await page.locator('canvas.maplibregl-canvas').boundingBox();

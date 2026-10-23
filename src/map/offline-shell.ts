@@ -20,7 +20,7 @@ export function createOfflineShell({assets,cacheName,retainedCachePrefixes=[],no
     const path=new URL(url,location.origin).pathname;
     if(!urls.has(path)||path.startsWith('/api/')||path.startsWith('/platform-api/'))throw Error('Invalid offline shell asset');
     if(await cache.match(path))return;
-    const response=await fetch(path,{credentials:'same-origin',redirect:'error',cache:'reload'});
+    const response=await fetch(path,{credentials:'same-origin',redirect:'error',cache:immutable(path)?'force-cache':'reload'});
     if(!response.ok)throw Error('Offline application preparation failed');
     await cache.put(path,await normalize(response));
   };
@@ -42,11 +42,16 @@ export function createOfflineShell({assets,cacheName,retainedCachePrefixes=[],no
     pause:(milliseconds:number)=>{pausedUntil=Date.now()+Math.max(0,Math.min(milliseconds,30000));},
     has:(path:string)=>urls.has(path)||immutable(path),
     match:async(path:string)=>{const cached=await(await getCache()).match(path);return cached?normalize(cached):undefined;},
-    fetch:async(request:Request)=>{
+    fetch:async(request:Request,waitUntil?:(work:Promise<unknown>)=>void)=>{
       const cache=await getCache(),path=new URL(request.url).pathname,cached=await cache.match(path);
       if(cached)return normalize(cached);
       if(!urls.has(path)){const old=await retained(path);if(old)return old;}
-      const response=await fetch(request);if(response.ok&&urls.has(path))await cache.put(path,await normalize(response.clone()));
+      const response=await fetch(request);if(response.ok&&urls.has(path)){
+        // Stream foreground assets immediately; writing their public offline copy
+        // must not delay module parsing or compete with the next navigation.
+        const write=Promise.resolve(normalize(response.clone())).then(value=>cache.put(path,value)).catch(()=>undefined);
+        if(waitUntil)waitUntil(write);else await write;
+      }
       return normalize(response);
     },
   };
