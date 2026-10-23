@@ -12,7 +12,7 @@ const style=(scene:string):StyleSpecification=>({version:8,sources:{
   ...(scene.startsWith('optional')?{imagery:{type:'raster' as const,tiles:[`${location.origin}/tiles/${scene}/imagery/{z}/{x}/{y}`],tileSize:256,maxzoom:0}}:{}),
 },layers:[
   {id:'background',type:'background',paint:{'background-color':'#e8ede9'}},
-  {id:'base',type:'raster',source:'base',paint:{'raster-fade-duration':0}},
+  {id:scene.startsWith('independent')?'rockdev-base:fixture:raster':'base',type:'raster',source:'base',paint:{'raster-fade-duration':0}},
   {id:'landcover',type:'fill',source:'detail','source-layer':'landcover',paint:{'fill-color':'#a9cc91'}},
   {id:'hillshade',type:'hillshade',source:'dem',paint:{'hillshade-exaggeration':.85}},
   {id:'textures',type:'fill',source:'detail','source-layer':'landcover',paint:{'fill-pattern':'rockdev-texture-forest'}},

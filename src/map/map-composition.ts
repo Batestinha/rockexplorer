@@ -6,9 +6,9 @@ const defaultLabels:CompositionLabels = {
   loading:'Loading map…', delayed:'The map is taking longer than expected to load.', retry:'Retry',
 };
 
-/** Commit a complete basemap, including vectors, DEM and symbols, without
- * waiting for optional photographic underlays. A slow imagery provider must
- * not obscure usable geography or block interaction. Capture only when a frame
+/** Commit the selected basemap without waiting for independent detail layers,
+ * discovery data or photographic underlays. Terrain remains required when it
+ * changes the camera's projection. Capture only when a frame
  * becomes ready or at idle, never continuously while the camera moves.
  */
 export function installMapComposition(map:LibreMap, {
@@ -33,12 +33,17 @@ export function installMapComposition(map:LibreMap, {
     if(sourcesDirty||sourceZoom!==map.getZoom()){
       const style=map.getStyle();if(!style?.layers)return false;
       sourceZoom=map.getZoom();sourcesDirty=false;progressive=false;
-      const required=new Set<string>();
+      const required=new Set<string>(),basemap=new Set<string>();
       for(const layer of style.layers){
         if(!('source' in layer)||layer.layout?.visibility==='none'||sourceZoom<(layer.minzoom??0)||sourceZoom>=(layer.maxzoom??25))continue;
+        if(layer.id.startsWith('rockdev-base:'))basemap.add(layer.source);
         if((layer.metadata as Record<string,unknown>|undefined)?.['rockexplorer:optional-underlay']===true)progressive=true;
         else required.add(layer.source);
       }
+      // Catalog styles explicitly identify their selected basemap layers.
+      // Independent GeoJSON, contours, trails and hillshade must not postpone
+      // useful geography or freeze navigation while their data is refreshed.
+      if(basemap.size){required.clear();for(const id of basemap)required.add(id);progressive=true;}
       const terrain=map.getTerrain();if(terrain)required.add(terrain.source);
       requiredSources=[...required];
     }

@@ -90,6 +90,13 @@ try{
  await change('optional-core');allow('optional-core','detail');allow('optional-core','contours');allow('optional-core','dem');await sourceReady('detail');
  assert.equal(await cover.isVisible(),true,'optional imagery must not bypass readiness of the actual basemap');
  allow('optional-core','base');await ready();allow('optional-core','imagery');await sourceReady('imagery');await ready();
+ await change('independent');allow('independent','base');await ready();
+ assert.equal(await page.evaluate(()=>window.fixture.map.loaded()),false,'detail layers are still loading after the selected basemap is usable');
+ const beforeDetails=await page.evaluate(()=>window.fixture.clicks());await page.mouse.click(100,100);
+ assert.equal(await page.evaluate(()=>window.fixture.clicks()),beforeDetails+1);
+ await change('independent-core');allow('independent-core','detail');allow('independent-core','contours');allow('independent-core','dem');await sourceReady('detail');
+ assert.equal(await cover.isVisible(),true,'a selected basemap must still complete before the frame is committed');
+ allow('independent-core','base');await ready();all('independent');
  await page.evaluate(()=>window.fixture.dispose());
  assert.equal(await cover.count(),0);assert.equal(await page.locator('#map').getAttribute('aria-busy'),null);
  assert.deepEqual(errors,[]);
