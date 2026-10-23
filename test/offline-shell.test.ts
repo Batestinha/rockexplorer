@@ -12,6 +12,13 @@ function fixture(){
   return stores;
 }
 describe('staged public offline assets',()=>{
+  it('honors an explicit download while a background visibility check is pending',async()=>{
+    fixture();let release!:(visible:boolean)=>void;const checking=new Promise<boolean>(resolve=>{release=resolve;});
+    const fetched=vi.fn(async()=>new Response('asset'));vi.stubGlobal('fetch',fetched);
+    const shell=createOfflineShell({assets:[{url:'/assets/editor-abcdefgh.js'}],cacheName:'app',canPrepareBackground:()=>checking});
+    const background=shell.prepareBackground();await Promise.resolve();const explicit=shell.prepare();release(false);
+    await Promise.all([background,explicit]);expect(fetched).toHaveBeenCalledTimes(1);
+  });
   it('stops optional work without visible clients, resumes missing files and allows explicit offline downloads',async()=>{
     fixture();let visible=true;const fetched:string[]=[];
     vi.stubGlobal('fetch',vi.fn(async(path:string)=>{fetched.push(path);visible=false;return new Response(path);}));

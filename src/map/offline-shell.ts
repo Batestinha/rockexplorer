@@ -32,8 +32,14 @@ export function createOfflineShell({assets,cacheName,retainedCachePrefixes=[],no
         // Do not keep a hidden or closed application's worker downloading. A
         // visible client resumes from cached assets; an explicit download is
         // allowed to finish even when its tab loses focus.
-        if(optional&&!explicit&&!await canPrepareBackground())return;
+        if(optional&&!explicit){
+          const visible=await canPrepareBackground();
+          if(!explicit&&!visible)return;
+        }
         if(optional&&!explicit&&pausedUntil>Date.now()){await new Promise(resolve=>setTimeout(resolve,Math.min(250,pausedUntil-Date.now())));continue;}
+        // Another downloader may consume the final entry during the visibility
+        // await; claim the next entry only after rechecking the shared cursor.
+        if(index>=entries.length||failed)return;
         const entry=entries[index++]!;
         try{await save(cache,entry.url);}catch(error){failed=error;}
       }
