@@ -13,6 +13,18 @@ const {navigationPortugalFixture}=await import(pathToFileURL(rd+'/scripts/tests/
 const routeFixture=await navigationPortugalFixture();
 const tile=await readFile(rd+'/scripts/tests/workspace-grid-background.png');
 const items=['REGION','AREA','SECTOR','BOULDER'].map((kind,i)=>({id:'fixture-'+i,source:'ROCKDEV',sourceId:'10000000-0000-4000-8000-000000000001',subjectId:'fixture-'+i,parentId:i?'fixture-'+(i-1):null,kind,name:['Fixture region','Fixture area','Fixture sector','Fixture boulder'][i],description:'Approved fixture place',context:false,geometry:{type:'Point',coordinates:[-9.09066+i*.0001,38.44043]},extent:null,revision:1,updatedAt:'2026-10-22T12:00:00Z',details:{},rootIds:['fixture-0'],media:[],lifecycle:'DEVELOPMENT_ADVANCED',provenance:{}}));
+
+const uuid=n=>'20000000-0000-4000-8000-'+String(n).padStart(12,'0');
+const problemId=uuid(1),docId=uuid(2),revisionId=uuid(3),mediaSha='b'.repeat(64);
+const characteristics=[{key:'LANDING',valueSchemaVersion:1,resolution:'DIRECT',value:{stars:2}},{key:'HIGHBALL',valueSchemaVersion:1,resolution:'DIRECT',value:{heightMetres:6}}];
+items[3].media=[{id:docId,kind:'TOPO',status:'READY',sha256:mediaSha,revisionId,attribution:'Synthetic annotated topo',mimeType:'image/png',byteSize:tile.length}];
+items[3].details={topoPresentations:{[docId]:{schemaVersion:1,photoId:uuid(4),documentId:docId,revisionId,sha256:mediaSha,routes:[{problemId,number:1,color:'#ff00e3',labelDrawn:true,name:'Fixture problem',grade:'6A'}]}}};
+items.push({...items[3],id:'rockdev:'+items[3].sourceId+':'+problemId,subjectId:problemId,parentId:items[3].id,kind:'PROBLEM',name:'Fixture problem',description:'Start on the low rail. Finish on the rounded lip.',geometry:null,details:{gradeValue:'6A',characteristics},media:[]});
+items.push({...items[0],id:'fixture-approach',subjectId:uuid(5),parentId:null,kind:'APPROACH',name:'Fixture approach',description:'Follow the stone steps.',geometry:{type:'LineString',coordinates:[[-9.092,38.44],[-9.09,38.44043]]}});
+const parkings=[{id:uuid(6),name:'Fixture parking',notes:'Park clear of the farm gate.',capacity:8,revision:1,geometry:{type:'Point',coordinates:[-9.092,38.44]}}];
+const trails=[{id:uuid(7),name:'Fixture Rockdev trail',notes:'Rock steps above the beach.',revision:1,parts:[{coordinates:[[-9.093,38.439],[-9.091,38.440],[-9.089,38.441]],difficulty:'T2'}]}];
+const overlays=[['geology.rock-types','Rock types'],['land.classification','Land classification'],['land.ownership','Land ownership'],['icnf.composite','Protected areas'],['icnf.rnap','RNAP']].map(([key,title],index)=>({id:uuid(20+index),key,title,color:'#558bd0',status:'READY',snapshotId:uuid(40+index),featureCount:1,sourceUrl:'https://fixture.invalid/source',metadataUrl:null,license:'Synthetic fixture',acquiredAt:'2026-10-22T12:00:00Z',sourceDate:null,displayReleaseId:uuid(60+index),attribution:'Synthetic fixture',tiles:'/v2/rockdev/overlays/'+uuid(20+index)+'/'+uuid(60+index)+'/{z}/{x}/{y}.mvt',group:'CUSTOM',selectable:false,failure:null,sourceBindings:[],geologyRevision:null}));
+const mapSources=overlays.map(l=>({id:l.id,title:l.title,revision:l.displayReleaseId,kind:'vector',role:'THEMATIC_OVERLAY',minzoom:0,maxzoom:18,tileSize:256,sourceLayer:'objects',attribution:l.attribution,coverage:null,offlineAllowed:false,overlay:Object.fromEntries(['key','color','status','snapshotId','featureCount','sourceUrl','metadataUrl','license','acquiredAt','sourceDate'].map(k=>[k,l[k]]))}));
 const geo={origin:'GEOGRAPHIC',featureId:'beach',name:'Fixture beach',aliases:[],category:'beach',locality:'Sesimbra',localityRelation:'WITHIN',territory:'MAINLAND',location:{type:'Point',coordinates:[-9.09,38.44]},bounds:null,sourceSnapshotId:'fixture',importance:.5};
 const snapshot={snapshotId:'fixture',sourceUrl:'https://fixture.invalid/geography',sourceSha256:'a'.repeat(64),snapshotAt:'2026-10-22T12:00:00Z',license:'Synthetic test data',attribution:'Synthetic fixture',territories:['MAINLAND']};
 const geographic={state:'READY',entries:[geo],nextCursor:null,message:null,snapshot,coverage:'PORTUGAL'};
@@ -22,14 +34,18 @@ const mime={'.html':'text/html','.js':'application/javascript','.css':'text/css'
 const server=createServer(async(req,res)=>{try{
  const url=new URL(req.url,'http://fixture.local'),p=url.pathname,json=(v,status=200)=>{res.writeHead(status,{'content-type':'application/json'});res.end(JSON.stringify(v));};
  if(p==='/platform-api/v1/auth/session')return json({authenticated:true,user:{id:'10000000-0000-4000-8000-000000000099',displayName:'Fixture reader'}});
- if(p==='/api/v1/explorer/maps')return json({schemaVersion:1,contract:'topomare.maps-2d-provider.v1',revision:'fixture',sources:[{id:'ortofotos',revision:'fixture',title:'Fixture imagery',kind:'raster',role:'IMAGERY_BASEMAP',minzoom:0,maxzoom:22,tileSize:256,attribution:'Synthetic fixture',offlineAllowed:true}]});
+ if(p==='/api/v1/explorer/maps')return json({schemaVersion:1,contract:'topomare.maps-2d-provider.v1',revision:'fixture',sources:[{id:'ortofotos',revision:'fixture',title:'Fixture imagery',kind:'raster',role:'IMAGERY_BASEMAP',minzoom:0,maxzoom:22,tileSize:256,attribution:'Synthetic fixture',offlineAllowed:true},...mapSources]});
+ if(p==='/api/v1/explorer/trails')return json({schemaVersion:1,contract:'topomare.explorer-trails.v1',records:trails,nextCursor:null});
+ if(p==='/api/v1/explorer/parkings')return json({schemaVersion:1,contract:'topomare.explorer-parkings.v1',records:parkings,nextCursor:null});
+ if(p.startsWith('/api/v1/explorer/media/')){res.writeHead(200,{'content-type':'image/png'});return res.end(tile);}
+ if(p.startsWith('/api/v1/explorer/tiles/')&&!p.includes('/ortofotos/')){res.writeHead(204);return res.end();}
  if(p.startsWith('/api/v1/explorer/tiles/')){res.writeHead(200,{'content-type':'image/png'});return res.end(tile);}
  if(p==='/api/v1/explorer/tools')return json({schemaVersion:1,contract:'topomare.explorer-tools.v1',search:true,route:true,inspect:true});
  if(p==='/api/v1/explorer/search')return json(geographic);
  if(p==='/api/v1/explorer/route')return json(routeFixture);
  if(p==='/api/v1/explorer/detail')return json(items.find(i=>i.id===url.searchParams.get('id')));
  if(['/api/v1/explorer/items','/api/v1/explorer/map'].includes(p)){
-  const matches=p.endsWith('/map')?items:items.filter(i=>(url.searchParams.get('mode')!=='TREE'||i.parentId===(url.searchParams.get('parent')||null))&&(!url.searchParams.get('q')||i.name.toLowerCase().includes(url.searchParams.get('q').toLowerCase())));
+  const matches=url.searchParams.has('related')?items.filter(i=>i.parentId===url.searchParams.get('related')||['PARKING','APPROACH'].includes(i.kind)):p.endsWith('/map')?items:items.filter(i=>(url.searchParams.get('mode')!=='TREE'||i.parentId===(url.searchParams.get('parent')||null))&&(!url.searchParams.get('q')||i.name.toLowerCase().includes(url.searchParams.get('q').toLowerCase())));
   return json({schemaVersion:1,contract:'rockdb.explorer-page.v1',items:matches,total:matches.length,offset:0,limit:50,revision:'fixture',unlocated:0});
  }
  if(p.startsWith('/api/'))return json({error:'Fixture request unavailable'},503);
@@ -50,6 +66,8 @@ try{
    await page.route('https://browser-fixture.invalid/tiles/**',r=>r.fulfill({contentType:'image/png',body:tile}));
    await page.route('**/api/v6/rockdev/map-catalog',async r=>{const response=await r.fetch(),body=await response.json();body.navigationEnabled=true;await r.fulfill({json:body});});
    const name=engine+'-'+app+'-'+(mobile?'mobile':'desktop');
+   await page.route('**/api/v2/rockdev/overlays',r=>r.fulfill({json:{schemaVersion:2,layers:overlays}}));
+   await page.route('**/api/v2/rockdev/overlays/**',r=>r.fulfill({status:204}));
    await page.route('**/api/v4/rockdev/navigation/route',r=>r.fulfill({json:routeFixture}));
    await page.route('**/api/v6/rockdev/search?**',async r=>{const response=await r.fetch(),body=await response.json();body.geographic=geographic;await r.fulfill({json:body});});
    await page.route('**/api/v1/explorer/inspect/geology',r=>r.fulfill({json:{schemaVersion:5,contract:'topomare.rockdev.geology-context.v5',observedAt:'2026-10-22T12:00:00Z',source:'LNEG OGC API',samples:[{coordinate:[-9.1,38.4],status:'MISSING',selectedScale:null,units:[],maps:[]}]}}));
@@ -67,6 +85,16 @@ try{
     assert.ok(toolbar.width>300&&canvas.width>(mobile?350:1300)&&canvas.height>600);
     await page.locator('.rockexplorer-disclosure > summary').filter({hasText:/^Layers$/}).click();
     await page.getByRole('switch',{name:'Show approach paths',exact:true}).waitFor();
+    await page.locator('.rockexplorer-disclosure summary').filter({hasText:/^Environment$/}).click();
+    for(const label of ['Rock types','Land classification','Land ownership','Protected areas'])await page.getByRole('checkbox',{name:label,exact:true}).waitFor();
+    await page.getByRole('checkbox',{name:'Land ownership',exact:true}).check();
+    const ownership=page.locator('.thematic-layer-row').filter({has:page.getByRole('checkbox',{name:'Land ownership',exact:true})});
+    await ownership.locator('summary').click();await ownership.getByRole('checkbox',{name:'Communal',exact:true}).waitFor();
+    await page.getByRole('checkbox',{name:'Land ownership',exact:true}).uncheck();
+    if(app==='rockdb'){
+      await page.getByRole('switch',{name:'Show parking',exact:true}).waitFor();
+      await page.getByRole('switch',{name:'Show Rockdev trails',exact:true}).waitFor();
+    }
     await page.screenshot({path:proof+'/'+name+'-layers.png'});
     await page.locator('.rockexplorer-disclosure > summary').filter({hasText:/^Layers$/}).click();
     await page.locator('.rockexplorer-disclosure > summary').filter({hasText:/^Legend$/}).click();
@@ -112,6 +140,19 @@ try{
     await page.locator('.rockexplorer-views-nav').getByRole('button',{name:'Map',exact:true}).click();
     await page.locator('canvas.maplibregl-canvas').waitFor();
     assert.equal(await page.locator('.map-toolbar-3d').count(),app==='rockdb'?0:1);
+    if(app==='rockdb'){
+      await page.goto(dbBase+'/?view=map&selected=fixture-3&lng=-9.09&lat=38.44&zoom=14',{waitUntil:'networkidle'});
+      await page.locator('.rockexplorer-topo-routes').getByRole('button',{name:'Fixture problem',exact:true}).waitFor();
+      await page.getByRole('region',{name:'Problems',exact:true}).getByText('Start on the low rail. Finish on the rounded lip.',{exact:true}).waitFor();
+      await page.getByRole('region',{name:'Parking & approaches',exact:true}).getByRole('button',{name:'Fixture approach',exact:true}).waitFor();
+      await page.screenshot({path:proof+'/'+name+'-boulder-details.png'});
+      await page.locator('.rockexplorer-topo-routes').getByRole('button',{name:'Fixture problem',exact:true}).click();
+      await page.getByText('Start on the low rail. Finish on the rounded lip.',{exact:true}).waitFor();
+      await page.getByLabel('Highball · 6 m',{exact:true}).waitFor();
+      await page.screenshot({path:proof+'/'+name+'-problem-details.png'});
+      await page.getByRole('button',{name:'Close selection',exact:true}).click();
+      assert.equal(await page.locator('.rockexplorer-panel:visible').count(),0);
+    }
     assert.deepEqual(errors,[]);
     report.cases.push({name,toolbar,canvas,passed:true});
    }catch(e){await page.screenshot({path:proof+'/'+name+'-failure.png'});report.cases.push({name,passed:false,error:String(e),errors});console.log(name+' failed: '+String(e));}

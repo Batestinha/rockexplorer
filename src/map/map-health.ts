@@ -1,6 +1,18 @@
 import type {Map as LibreMap} from 'maplibre-gl';
 type Failure={source:string;tile:string;kind:'auth'|'temporary'|'invalid'};
 type ResourceEvent={sourceId?:string;sourceDataType?:string;tile?:{tileID?:{canonical?:{z:number;x:number;y:number}}};error?:unknown};
+export type HealthViewport={west:number;south:number;east:number;north:number};
+export function tileInViewport(tile:string,bounds:HealthViewport):boolean{
+  if(tile==='source')return true;
+  const [z,x,y]=tile.split('/').map(Number) as [number,number,number],n=2**z;
+  const west=x/n*360-180,east=(x+1)/n*360-180;
+  const latitude=(row:number)=>Math.atan(Math.sinh(Math.PI*(1-2*row/n)))*180/Math.PI;
+  if(latitude(y+1)>bounds.north||latitude(y)<bounds.south)return false;
+  // Wrapped worlds can cross the antimeridian or use longitudes outside ±180.
+  const right=bounds.east<bounds.west?bounds.east+360:bounds.east;
+  const wrap=Math.floor((bounds.west-west)/360);
+  return [wrap,wrap+1].some(k=>east+k*360>=bounds.west&&west+k*360<=right);
+}
 export function mapFailure(event:ResourceEvent):Failure|undefined {
   const error=event.error as {name?:string;status?:number;statusCode?:number;kind?:string;message?:string}|undefined;
   if(!event.sourceId||!error||error.name==='AbortError'||error.kind==='ABORT'||error.kind==='OFFLINE_MISS')return;
@@ -20,22 +32,26 @@ export class MapHealth {
     if(tile)this.failures.delete(`${event.sourceId}:${tile.z}/${tile.x}/${tile.y}`);
     this.failures.delete(event.sourceId+':source');
   }
-  retain(sources:ReadonlySet<string>){for(const [key,failure] of this.failures)if(!sources.has(failure.source))this.failures.delete(key);}
+  retain(sources:ReadonlySet<string>,bounds?:HealthViewport){for(const [key,failure] of this.failures)
+    if(!sources.has(failure.source)||bounds&&!tileInViewport(failure.tile,bounds))this.failures.delete(key);}
 }
 export function installMapHealth(map:LibreMap,t:(key:string)=>string){
   const model=new MapHealth(),root=map.getContainer(),notice=root.ownerDocument.createElement('div'),label=root.ownerDocument.createElement('span'),retry=root.ownerDocument.createElement('button');
   notice.className='rockexplorer-map-health';notice.setAttribute('role','status');notice.hidden=true;retry.type='button';retry.textContent=t('Retry');notice.append(label,retry);root.append(notice);
-  const visibleSources=()=>new Set((map.getStyle()?.layers??[]).filter(layer=>layer.layout?.visibility!=='none'&&'source' in layer).map(layer=>('source' in layer?layer.source:'') as string));
-  const render=()=>{model.retain(visibleSources());notice.hidden=!model.failures.size;const auth=[...model.failures.values()].some(f=>f.kind==='auth');
-    label.textContent=t(auth?'Map access expired. Sign in again to reload the layers.':'Some visible map tiles are temporarily unavailable.');retry.hidden=auth;};
+  const visibleSources=()=>new Set((map.getStyle()?.layers??[]).filter(layer=>layer.layout?.visibility!=='none'&&'source' in layer&&map.getZoom()>=(layer.minzoom??0)&&map.getZoom()<(layer.maxzoom??25)).map(layer=>('source' in layer?layer.source:'') as string));
+  const render=()=>{if(!model.failures.size&&notice.hidden)return;const b=map.getBounds();model.retain(visibleSources(),{west:b.getWest(),east:b.getEast(),south:b.getSouth(),north:b.getNorth()});
+    const hidden=!model.failures.size,auth=[...model.failures.values()].some(f=>f.kind==='auth');
+    if(notice.hidden!==hidden)notice.hidden=hidden;
+    const message=t(auth?'Map access expired. Sign in again to reload the layers.':'Some visible map tiles are temporarily unavailable.');
+    if(label.textContent!==message)label.textContent=message;if(retry.hidden!==auth)retry.hidden=auth;};
   let timer:ReturnType<typeof setTimeout>|undefined;
   const failed=(event:ResourceEvent)=>{model.fail(event);clearTimeout(timer);timer=setTimeout(render,700);};
-  const recovered=(event:ResourceEvent)=>{model.recovered(event);render();};
+  const recovered=(event:ResourceEvent)=>{if(!model.failures.size)return;model.recovered(event);render();};
   const reload=()=>{
     const ids=new Set([...model.failures.values()].filter(f=>f.kind!=='auth').map(f=>f.source));
     for(const id of ids){const source=map.getSource(id) as unknown as {tiles?:string[];url?:string;setTiles?:(tiles:string[])=>void;setUrl?:(url:string)=>void}|undefined;
       if(source?.tiles&&source.setTiles)source.setTiles([...source.tiles]);else if(source?.url&&source.setUrl)source.setUrl(source.url);}
   };
-  retry.addEventListener('click',reload);map.on('error',failed);map.on('sourcedata',recovered);map.on('styledata',render);
-  return()=>{clearTimeout(timer);retry.removeEventListener('click',reload);map.off('error',failed);map.off('sourcedata',recovered);map.off('styledata',render);notice.remove();};
+  retry.addEventListener('click',reload);map.on('error',failed);map.on('sourcedata',recovered);map.on('styledata',render);map.on('moveend',render);
+  return()=>{clearTimeout(timer);retry.removeEventListener('click',reload);map.off('error',failed);map.off('sourcedata',recovered);map.off('styledata',render);map.off('moveend',render);notice.remove();};
 }

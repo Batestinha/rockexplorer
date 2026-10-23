@@ -69,3 +69,10 @@ The map artwork, presentation rules and Maki symbol data were extracted from
 Rockdev. Existing source attribution and symbol licensing comments are retained.
 
 Consumers load `@topomare/rockexplorer/styles.css` and `maplibre-gl/dist/maplibre-gl.css` once at their application boundary.
+
+Thematic layers use `ThematicLayersPanel`, `RockTypeTree` and the native vector
+renderer in `map/native-thematic-layers`. Adapters provide published layer metadata
+and authenticated tile URLs. Land legends, rock patterns, authored trail display,
+parking markers and read-only `CharacteristicTags` share one presentation.
+`TopoViewer.onProblem` connects numbered legends to each app's problem details.
+Map-health notices track only visible layers and tiles in the current camera.

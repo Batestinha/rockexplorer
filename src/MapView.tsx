@@ -27,6 +27,7 @@ export type MapViewProps={
   tools?:ReactNode;offline?:boolean|undefined;onMapPoint?:(point:[number,number])=>boolean;
   onContextPoint?:(point:MapContextPoint)=>void;onMapHits?:(hits:MapHitCollection)=>void;cursor?:string;
   attach?:(map:LibreMap)=>void|(()=>void);onFrame?:(map:LibreMap)=>void;
+  renderRevision?:unknown;
   distancePoints?:readonly [number,number][];highlightedGeometry?:GeoJSON.Geometry|undefined;navigation?:NavigationState;onNavigationPan?:()=>void;
   locationSource?:MapLocationSource;locationStatus?:LocationStatus;locationRecenterRequest?:LocationRecenterRequest;
   onLocate?:()=>void;onLocationOff?:()=>void;
@@ -47,6 +48,8 @@ export function MapView(props:MapViewProps){
     installPlaceLayers(instance,features);(instance.getSource('rockdev-places') as GeoJSONSource).setData(features);
     if(!instance.getLayer('rockexplorer-context'))instance.addLayer({id:'rockexplorer-context',type:'circle',source:'rockdev-places',
       filter:['all',['==',['geometry-type'],'Point'],['==',['get','nodeKind'],'CONTEXT']],paint:{'circle-radius':['case',['get','selected'],10,6],'circle-color':'#3b7eb9','circle-stroke-color':'#fff','circle-stroke-width':2}});
+    if(!instance.getLayer('rockexplorer-parking'))instance.addLayer({id:'rockexplorer-parking',type:'symbol',source:'rockdev-places',
+      filter:['all',['==',['geometry-type'],'Point'],['==',['get','kind'],'PARKING']],layout:{'text-field':'P','text-font':[MAP_FONT],'text-size':12,'text-allow-overlap':true},paint:{'text-color':'white'}});
     if(!instance.getLayer('rockexplorer-extents'))instance.addLayer({id:'rockexplorer-extents',type:'fill',source:'rockdev-places',
       filter:['==',['geometry-type'],'Polygon'],paint:{'fill-color':'#28896b','fill-opacity':.12,'fill-outline-color':'#28896b'}},'rockdev-place-halo');
     if(!instance.getLayer('rockexplorer-approaches'))instance.addLayer({id:'rockexplorer-approaches',type:'line',source:'rockdev-places',
@@ -87,7 +90,11 @@ export function MapView(props:MapViewProps){
           const features=instance.queryRenderedFeatures([[event.point.x-3,event.point.y-3],[event.point.x+3,event.point.y+3]]),hits:MapHit[]=[];
           for(const feature of features.slice(0,2000)){
             if(feature.source==='rockdev-places'&&feature.properties?.id){const p=feature.properties,id=String(p.id);
-              hits.push({key:'place:'+id,id,name:String(p.name),kind:p.kind==='PARKING'?'PARKING':p.kind==='APPROACH'?'APPROACH':'PLACE',objectType:String(p.kind),geometry:feature.geometry,marker:feature.geometry.type==='Point'});
+              hits.push({key:'place:'+id,id,name:String(p.name),kind:p.kind==='PARKING'?'PARKING':p.kind==='APPROACH'?'APPROACH':'PLACE',objectType:String(p.kind),geometry:feature.geometry,marker:feature.geometry.type==='Point',properties:p});
+            }else if(feature.source==='rockdev-thematic'&&feature.properties?.authoredTrail){
+              try{const trail=JSON.parse(String(feature.properties.authoredTrail)) as {trailId:string;name:string;notes?:string;difficulty?:string;revision?:number};
+                if(typeof trail.trailId==='string')hits.push({key:'rockdev-trail:'+trail.trailId,kind:'AUTHORED_TRAIL',id:trail.trailId,name:trail.name,objectType:'Rockdev trail',context:'Rockdev',geometry:feature.geometry,properties:{notes:trail.notes,difficulty:trail.difficulty??'Unknown',revision:trail.revision}});
+              }catch{/* Ignore a malformed optional display record. */}
             }else {const hit=osmFeatureHit(feature);if(hit)hits.push(hit);}
           }
           const collection=preferMarkerHits(collectMapHits(hits,{coordinate:[event.lngLat.lng,event.lngLat.lat],zoom:Math.min(22,Math.ceil(instance.getZoom())+2),truncated:features.length>2000}));
@@ -107,7 +114,7 @@ export function MapView(props:MapViewProps){
     }}),onError:()=>setError(t('Map could not start. You can still browse the list.'))});
   const lastStyle=useRef(props.style);
   useEffect(()=>{if(lastStyle.current!==props.style){lastStyle.current=props.style;map.current?.setStyle(props.style);}},[props.style]);
-  useEffect(update,[props.features,props.featuresAt,props.selectedId,props.distancePoints,props.highlightedGeometry,props.navigation,revision]);
+  useEffect(update,[props.features,props.featuresAt,props.selectedId,props.distancePoints,props.highlightedGeometry,props.navigation,props.renderRevision,revision]);
   useEffect(()=>{if(map.current&&props.navigation)followNavigationMap(map.current,props.navigation);},[props.navigation]);
   useEffect(()=>{if(map.current)map.current.getCanvas().style.cursor=props.cursor??'';},[props.cursor]);
   const focused=useRef<string|null|undefined>(undefined);

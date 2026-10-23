@@ -12,6 +12,7 @@ export interface MapLayerControls {
   viaFerratasEnabled?:boolean;onViaFerratasEnabled?:(visible:boolean)=>void;officialRoutes?:ReactNode;
   poisEnabled:boolean;poisAvailable:boolean;onPoisEnabled:(visible:boolean)=>void;
   approachesEnabled?:boolean;onApproachesEnabled?:(visible:boolean)=>void;
+  parkingEnabled?:boolean;onParkingEnabled?:(visible:boolean)=>void;
   poiCategories?:readonly string[];onPoiCategoryChange?:(category:PoiCategory,enabled:boolean)=>void;preferenceError?:string|undefined;
   rasters:ReactNode;datasets?:ReactNode;extensions?:ReactNode;credits?:ReactNode;
 }
@@ -25,6 +26,7 @@ export function MapLayers({controls}:{controls:MapLayerControls}){
     <div className="map-legend-content">
       <section className="legend-control-section" aria-label={t('Map view')}><Typography.Text strong>{t('Map view')}</Typography.Text>{controls.view}</section>
       {section('paths','Paths & access',<>
+        {controls.onParkingEnabled?<div className="map-tool-toggle"><Typography.Text>{t('Parking · Rockdev')}</Typography.Text><Switch aria-label={t('Show parking')} checked={!!controls.parkingEnabled} onChange={controls.onParkingEnabled}/></div>:null}
         {controls.onApproachesEnabled?<div className="map-tool-toggle"><Typography.Text>{t('Approach paths · Rockdev')}</Typography.Text><Switch aria-label={t('Show approach paths')} checked={!!controls.approachesEnabled} onChange={controls.onApproachesEnabled}/></div>:null}
         {controls.roadsAvailable?<div className="map-tool-toggle"><Typography.Text>{t('Roads · OpenStreetMap')}</Typography.Text><Switch aria-label={t('Show OSM roads')} checked={!!controls.roadsEnabled} onChange={value=>controls.onRoadsEnabled?.(value)}/></div>:null}
         {controls.trailsAvailable?<div className="map-tool-toggle"><Typography.Text>{t('Trails · OpenStreetMap')}</Typography.Text><Switch aria-label={t('Show OSM trails')} checked={controls.trailsEnabled} onChange={controls.onTrailsEnabled}/></div>:null}

@@ -24,3 +24,7 @@ export * from './GeologyContextDetails.js';
 
 export {PlaceSymbol} from './PlaceSymbol.js';
 export {PlaceArtworkSymbol} from './PlaceArtworkSymbol.js';
+
+export * from './RockTypeTree.js';
+export * from './ThematicLayersPanel.js';
+export * from './CharacteristicTags.js';
