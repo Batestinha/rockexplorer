@@ -4,6 +4,10 @@ import {createRoot} from 'react-dom/client';
 import {ExplorerProvider,ListView,MapView,TopoViewer,RockTypeTree,ExplorerPanelHost,WorkspacePanel,type ExplorerNode,type ExplorerListMode,type ExplorerSort} from '../../src/index.js';
 import {mapMarkerImageId} from '../../src/map/presentation-registry.js';
 import '../../src/styles.css';
+import type {Map as LibreMap} from 'maplibre-gl';
+declare global{interface Window{accessMaps:Record<string,LibreMap>}}
+window.accessMaps={};
+const access={parkings:[],lines:[{id:'parking-link',name:'',coordinates:[[-8.01,39.6],[-8,39.6],[-7.99,39.6]] as [number,number][],connectorRanges:[[0,1]] as [number,number][]}]};
 const id='11111111-1111-4111-8111-111111111111';
 const path=[{id:'region',kind:'REGION',name:'Region'},{id,kind:'BOULDER',name:'Shared boulder'}];
 const nodes:ExplorerNode[]=[{id,parentId:'region',name:'Shared boulder',kind:'BOULDER',path,updatedAt:'2026-10-20T00:00:00Z',grade:'6A',mapTargetId:id,mediaTargetId:id,hasChildren:false,matched:true}];
@@ -13,7 +17,7 @@ const topo='data:image/svg+xml,'+encodeURIComponent('<svg xmlns="http://www.w3.o
 function Fixture({app}:{app:string}){
  const [mode,setMode]=useState<ExplorerListMode>('tree'),[sort,setSort]=useState<ExplorerSort>('path'),[selected,setSelected]=useState<string|null>(null);
  return <section aria-label={app} style={{minWidth:0}}><h1>{app}</h1><ListView nodes={nodes} mode={mode} sort={sort} selectedId={selected} onMode={setMode} onSort={setSort} onOpen={n=>setSelected(n.id)} onShowMap={setSelected} onShowMedia={setSelected}/>
- <div style={{height:280,marginTop:16}}><MapView style={style} features={features} selectedId={selected} selectedGeometry={features.features[0]!.geometry} onSelect={setSelected}/></div>
+ <div style={{height:280,marginTop:16}}><MapView style={style} features={features} access={access} initialCamera={{center:[-8,39.6],zoom:13,bearing:0,pitch:0}} attach={map=>{window.accessMaps[app]=map;}} selectedId={selected} selectedGeometry={features.features[0]!.geometry} onSelect={setSelected}/></div>
  <TopoViewer url={topo} alt="Numbered topo" presentation={{schemaVersion:1,photoId:id,documentId:id,revisionId:id,sha256:'a'.repeat(64),routes:[{problemId:id,number:7,color:'#ff00e3',labelDrawn:true,name:'Historical route',grade:'6A'}]}}/>
  <div className="rockdev-map-legend"><RockTypeTree selection={[]} onChange={()=>{}}/></div>
  <div data-action>{app==='Rockdev'?<button>Edit place</button>:<button>Download place</button>}</div></section>;

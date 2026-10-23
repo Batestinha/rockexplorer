@@ -188,6 +188,7 @@ export const portuguese:Record<string,string>={
   "Points of interest": "Pontos de interesse",
   "Potential · Human": "Potencial · Humano",
   "Potential · Machine": "Potencial · Máquina",
+  "Parking connection · internal route not mapped": "Ligação do estacionamento · percurso interno não mapeado",
   "Preferred approach": "Aproximação preferida",
   "Preview unavailable": "Pré-visualização indisponível",
   "Previous": "Anterior",

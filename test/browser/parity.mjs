@@ -25,6 +25,10 @@ try{
   assert.equal(await section.locator('.rock-type-row').first().evaluate(e=>getComputedStyle(e).display),'flex');
   assert.ok((await section.locator('.rock-type-tree').boundingBox()).height<=161);
   assert.equal(await section.getByRole('img',{name:'Numbered topo',exact:true}).evaluate(img=>img.complete&&img.naturalWidth>0),true);
+  await page.waitForFunction(app=>window.accessMaps[app]?.getLayer('rockdev-access-connector-ends'),app);
+  const access=await page.evaluate(async app=>{const map=window.accessMaps[app];return {features:(await map.getSource('rockdev-access-overlay').getData()).features,dash:map.getPaintProperty('rockdev-access-paths','line-dasharray')};},app);
+  assert.deepEqual(access.features.map(f=>f.geometry.type),['LineString','Point','LineString']);
+  assert.equal(access.features[0].properties.connector,true);assert.equal(access.features[2].properties.connector,false);assert.equal(access.dash[0],'case');
  }
  assert.equal(await page.getByRole('button',{name:'Edit place',exact:true}).count(),1);
  assert.equal(await page.getByRole('button',{name:'Download place',exact:true}).count(),1);
