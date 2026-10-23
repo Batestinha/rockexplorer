@@ -57,6 +57,9 @@ try{
  await page.mouse.click(100,100);assert.equal(await page.evaluate(()=>window.fixture.clicks()),1,'coordinate input remains usable while initial tiles load');
  allow('first','dem');await ready();
  const completed=await page.evaluate(()=>window.fixture.frame());assert.ok(completed.length>1000);
+ const colors=await frame.evaluate(canvas=>{const pixels=canvas.getContext('2d').getImageData(0,0,canvas.width,canvas.height).data,colors=new Set();
+  for(let i=0;i<pixels.length;i+=Math.max(4,Math.floor(pixels.length/1024/4)*4))colors.add((pixels[i]<<16)|(pixels[i+1]<<8)|pixels[i+2]);return colors.size;});
+ assert.ok(colors>10,'the committed snapshot must contain rendered geography, not the initial clear frame');
  await page.mouse.click(100,100);assert.equal(await page.evaluate(()=>window.fixture.clicks()),2);
 
  // Updating a ready viewport must never cover it or intercept editing clicks.

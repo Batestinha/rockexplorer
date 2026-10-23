@@ -28,6 +28,7 @@ export function installMapComposition(map:LibreMap, {
   const previousBusy=host.getAttribute('aria-busy');
   let frame:Frame|undefined, pending=false, disposed=false, timer:ReturnType<typeof setTimeout>|undefined;
   let sourcesDirty=true,sourceZoom=NaN,progressive=false,requiredSources:string[]=[];
+  let readyFrame=false;
   const dirty=()=>{sourcesDirty=true;};
   const frameReady=()=>{
     if(sourcesDirty||sourceZoom!==map.getZoom()){
@@ -65,7 +66,7 @@ export function installMapComposition(map:LibreMap, {
   };
   const begin=()=>{
     if(disposed||pending)return;
-    pending=true;cover.hidden=false;cover.dataset.state='loading';
+    pending=true;readyFrame=false;cover.hidden=false;cover.dataset.state='loading';
     message.textContent=labels.loading;retry.hidden=true;host.setAttribute('aria-busy','true');
     moveFrame();
     timer=setTimeout(()=>{
@@ -96,7 +97,12 @@ export function installMapComposition(map:LibreMap, {
     // new composition. Re-covering the canvas here caused flashing and ate
     // approach-editor clicks on every tile request.
     if(!pending)return;
-    if(frameReady())commit();
+    if(frameReady()){
+      // Source completion can precede the first rendered tile frame. Request
+      // one final paint before taking the retained snapshot; never retain the
+      // initial clear canvas as the completed map. This adds no idle captures.
+      if(readyFrame)commit();else {readyFrame=true;map.triggerRepaint();}
+    }else readyFrame=false;
     if(pending)moveFrame();
   };
   const idle=()=>{
@@ -104,7 +110,9 @@ export function installMapComposition(map:LibreMap, {
     // loaded() excludes hidden sources. areTilesLoaded() also counts hidden
     // in-flight requests and would trap users who switch a slow layer off.
     if(disposed||!pending||!map.loaded())return;
-    commit();
+    // Commit only from render, after its final paint, not the same frame
+    // that first reports source completion.
+    map.triggerRepaint();
   };
   const retryLoad=(event:Event)=>{
     event.stopPropagation();
