@@ -71,9 +71,11 @@ try{
     await page.screenshot({path:proof+'/'+name+'-legend.png'});
     await page.locator('.rockexplorer-disclosure > summary').filter({hasText:/^Legend$/}).click();
     await page.getByRole('button',{name:'Measure distance',exact:true}).click();
-    await page.locator('.maplibregl-map[aria-busy=false]').waitFor();
+    await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
+    await page.locator('.rockexplorer-map-composition[hidden]').waitFor({state:'attached'});
     await page.mouse.click(canvas.x+canvas.width*.25,canvas.y+canvas.height*.6);
-    await page.locator('.maplibregl-map[aria-busy=false]').waitFor();
+    await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
+    await page.locator('.rockexplorer-map-composition[hidden]').waitFor({state:'attached'});
     await page.mouse.click(canvas.x+canvas.width*.45,canvas.y+canvas.height*.65);
     await page.locator('.map-distance-panel').waitFor();
     await page.screenshot({path:proof+'/'+name+'-measure.png'});
@@ -81,7 +83,7 @@ try{
     await page.locator('.map-distance-panel').getByRole('button',{name:'Clear',exact:true}).click();
     await page.getByRole('button',{name:'Route',exact:true}).click();
     const route=page.locator('.rockdev-navigation-panel');
-    const tap=async(x,y)=>{await page.locator('.maplibregl-map[aria-busy=false]').waitFor();await page.mouse.click(canvas.x+canvas.width*x,canvas.y+canvas.height*y);};
+    const tap=async(x,y)=>{await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));await page.locator('.rockexplorer-map-composition[hidden]').waitFor({state:'attached'});await page.mouse.click(canvas.x+canvas.width*x,canvas.y+canvas.height*y);};
     await route.locator('[data-endpoint=origin]').getByRole('button',{name:'Choose on map',exact:true}).click();
     await tap(.5,mobile?.28:.5);
     await route.locator('[data-endpoint=destination]').getByRole('button',{name:'Choose on map',exact:true}).click();
