@@ -12,8 +12,14 @@ describe('map marker startup work',()=>{
     expect(a).not.toHaveBeenCalled();expect(b).not.toHaveBeenCalled();expect(events.listenerCount('styleimagemissing')).toBe(1);
     events.emit('styleimagemissing',{id:'visible'});events.emit('styleimagemissing',{id:'visible'});events.emit('styleimagemissing',{id:'unknown'});
     expect(a).toHaveBeenCalledTimes(1);expect(b).not.toHaveBeenCalled();expect(images.size).toBe(1);
-    installDemandImages(map,factories,true);expect(a).toHaveBeenCalledTimes(2);expect(b).not.toHaveBeenCalled();
-    images.clear();events.emit('styleimagemissing',{id:'visible'});expect(a).toHaveBeenCalledTimes(3);
+    expect(map.addImage).toHaveBeenLastCalledWith('visible',expect.anything(),{pixelRatio:2});
+    installDemandImages(map,new Map([['outdoor',b]]),false,1);
+    events.emit('styleimagemissing',{id:'outdoor'});
+    expect(map.addImage).toHaveBeenLastCalledWith('outdoor',expect.anything(),{pixelRatio:1});
+    b.mockClear();a.mockClear();
+    // Refreshing marker artwork must not redraw the independent outdoor registry.
+    installDemandImages(map,factories,true);expect(a).toHaveBeenCalledTimes(1);expect(b).not.toHaveBeenCalled();
+    images.clear();events.emit('styleimagemissing',{id:'visible'});expect(a).toHaveBeenCalledTimes(2);
     events.emit('remove');expect(events.listenerCount('styleimagemissing')).toBe(0);
   });
 });

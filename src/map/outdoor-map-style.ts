@@ -7,6 +7,7 @@ import {MAP_FONT,poiCategoryFilter} from './map-annotations.js';
 import {outdoorSources} from './outdoor-sources.js';
 import {mapRoadColor,mapWayWidth} from './map-way-paint.js';
 import {hasOsmLabels,hasCanonicalGeographicLabels} from './osm-label-capability.js';
+import {installDemandImages} from './demand-images.js';
 import {MAKI_PATHS,OSM_AMENITY_SYMBOLS,OSM_LABEL_FONT,OSM_LABEL_ITALIC_FONT} from './vocabulary.js';
 export {outdoorSources} from './outdoor-sources.js';
 export function outdoorMapLayers(catalog:MapCatalog,preferences:MapAnnotationPreferences,trails:boolean,topographic:boolean):LayerSpecification[]{
@@ -96,25 +97,27 @@ export function applyOutdoorMap(map:MapLibreMap,catalog:MapCatalog|undefined,pre
     if('filter' in layer)map.setFilter(layer.id,layer.filter);
   }
 }
-export function installOutdoorImages(map:Pick<MapLibreMap,'hasImage'|'addImage'>){
+export function installOutdoorImages(map:MapLibreMap){
+  const icons=new Map<string,()=>ImageData|undefined>(),textures=new Map<string,()=>ImageData|undefined>();
   for(const [symbol,paths] of Object.entries(MAKI_PATHS)){
-    const id='rockdev-maki-'+symbol;if(map.hasImage(id))continue;
-    const canvas=document.createElement('canvas');canvas.width=30;canvas.height=30;const context=canvas.getContext('2d',{willReadFrequently:true});if(!context)continue;
+    icons.set('rockdev-maki-'+symbol,()=>{
+    const canvas=document.createElement('canvas');canvas.width=30;canvas.height=30;const context=canvas.getContext('2d',{willReadFrequently:true});if(!context)return;
     context.scale(2,2);context.fillStyle='#4b5860';for(const path of paths)context.fill(new Path2D(path));
-    map.addImage(id,context.getImageData(0,0,30,30),{pixelRatio:1});
+    return context.getImageData(0,0,30,30);});
   }
   for(const category of ROCKDEV_POI_CATEGORIES)for(const [icon,path] of Object.entries(OUTDOOR_PICTOGRAMS)){
-    const id='rockdev-outdoor-'+category+'-'+icon;if(map.hasImage(id))continue;
-    const canvas=document.createElement('canvas');canvas.width=32;canvas.height=32;const context=canvas.getContext('2d',{willReadFrequently:true});if(!context)continue;
+    icons.set('rockdev-outdoor-'+category+'-'+icon,()=>{
+    const canvas=document.createElement('canvas');canvas.width=32;canvas.height=32;const context=canvas.getContext('2d',{willReadFrequently:true});if(!context)return;
     context.fillStyle='#fffdf7';context.beginPath();context.roundRect(1,1,30,30,6);context.fill();
     context.strokeStyle=OUTDOOR_CATEGORY_COLORS[category];context.lineWidth=1.8;context.stroke();context.translate(2,2);context.stroke(new Path2D(path));
-    map.addImage(id,context.getImageData(0,0,32,32),{pixelRatio:1});
+    return context.getImageData(0,0,32,32);});
   }
   for(const landscape of OUTDOOR_LANDSCAPES){
-    const id='rockdev-texture-'+landscape.id;if(map.hasImage(id))continue;
-    const canvas=document.createElement('canvas');canvas.width=128;canvas.height=128;const context=canvas.getContext('2d',{willReadFrequently:true});if(!context)continue;
+    textures.set('rockdev-texture-'+landscape.id,()=>{
+    const canvas=document.createElement('canvas');canvas.width=128;canvas.height=128;const context=canvas.getContext('2d',{willReadFrequently:true});if(!context)return;
     context.scale(2,2);context.strokeStyle=landscape.ink;context.lineWidth=1.15;context.lineCap='round';context.lineJoin='round';
     for(const [x,y] of [[6,6],[38,38]] as const){context.save();context.translate(x,y);context.stroke(new Path2D(landscape.path));context.restore();}
-    map.addImage(id,context.getImageData(0,0,128,128),{pixelRatio:2});
+    return context.getImageData(0,0,128,128);});
   }
+  installDemandImages(map,icons,false,1);installDemandImages(map,textures,false,2);
 }
