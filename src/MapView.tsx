@@ -1,85 +1,135 @@
 import {useEffect,useLayoutEffect,useRef,useState,type ReactNode} from 'react';
 import {Alert,Button} from 'antd';
-import {LocateFixed,Maximize} from 'lucide-react';
 import maplibregl,{type Map as LibreMap,type StyleSpecification,type GeoJSONSource} from 'maplibre-gl';
 import {MapCanvas} from './MapCanvas.js';
+import {LocationControl} from './LocationControl.js';
 import {useExplorerLanguage} from './ExplorerProvider.js';
 import {useMapRenderer} from './map/use-map-renderer.js';
 import {installOutdoorImages} from './map/outdoor-map-style.js';
-import {installPoiIcons} from './map/map-annotations.js';
+import {installPoiIcons,MAP_FONT} from './map/map-annotations.js';
 import {installPlaceLayers} from './map/place-layers.js';
 import {geometryBounds} from './map/primitives.js';
+import {attachMapLibreLocation} from './map/maplibre-location-overlay.js';
+import {applyNavigationMap,followNavigationMap} from './map/navigation-map.js';
+import type {NavigationState} from './map/navigation-controller.js';
+import type {MapLocationSource,LocationStatus} from './map/map-location-service.js';
+import type {LocationRecenterRequest} from './map/use-map-location.js';
 import type {ExplorerCamera} from './model.js';
-
+import {collectMapHits,preferMarkerHits,type MapHit,type MapHitCollection} from './map/map-hits.js';
+import {osmFeatureHit} from './map/osm-feature-hit.js';
+import type {MapContextPoint} from './MapContextMenu.js';
+import {useMobileMapContextMenu} from './map/use-mobile-context-menu.js';
 export type MapViewProps={
   style:StyleSpecification;features:GeoJSON.FeatureCollection;active?:boolean|undefined;
+  featuresAt?:(zoom:number,bounds:{west:number;south:number;east:number;north:number})=>GeoJSON.FeatureCollection;
   selectedId?:string|null|undefined;selectedGeometry?:unknown;initialCamera?:ExplorerCamera|undefined;
-  onSelect:(id:string)=>void;onCamera?:(camera:ExplorerCamera)=>void;
-  onBounds?:(bounds:[number,number,number,number])=>void;
-  tools?:ReactNode;offline?:boolean|undefined;
+  onSelect:(id:string)=>void;onCamera?:(camera:ExplorerCamera)=>void;onBounds?:(bounds:[number,number,number,number])=>void;
+  tools?:ReactNode;offline?:boolean|undefined;onMapPoint?:(point:[number,number])=>boolean;
+  onContextPoint?:(point:MapContextPoint)=>void;onMapHits?:(hits:MapHitCollection)=>void;cursor?:string;
+  attach?:(map:LibreMap)=>void|(()=>void);onFrame?:(map:LibreMap)=>void;
+  distancePoints?:readonly [number,number][];highlightedGeometry?:GeoJSON.Geometry|undefined;navigation?:NavigationState;onNavigationPan?:()=>void;
+  locationSource?:MapLocationSource;locationStatus?:LocationStatus;locationRecenterRequest?:LocationRecenterRequest;
+  onLocate?:()=>void;onLocationOff?:()=>void;
+  geographicSelection?:{name?:string;location:{coordinates:[number,number]};bounds:{west:number;south:number;east:number;north:number}|null}|undefined;
 };
 export function MapView(props:MapViewProps){
-  const {t}=useExplorerLanguage();
-  const container=useRef<HTMLDivElement>(null),map=useRef<LibreMap|null>(null),marker=useRef<maplibregl.Marker|null>(null);
-  const latest=useRef(props),[error,setError]=useState(''),[revision,setRevision]=useState(0);
+  const {t}=useExplorerLanguage(),container=useRef<HTMLDivElement>(null),map=useRef<LibreMap|null>(null);
+  const latest=useRef(props),[error,setError]=useState(''),[revision,setRevision]=useState(0),[overlap,setOverlap]=useState<{id:string;name:string}[]>([]);
+  const camera=useRef(props.initialCamera),privateCamera=useRef(false),centred=useRef(false),lastRoute=useRef<NavigationState['route']>(undefined);
+  const touch=useMobileMapContextMenu((x,y)=>{const instance=map.current;if(!instance)return;const b=instance.getContainer().getBoundingClientRect(),point=instance.unproject([x-b.left,y-b.top]);latest.current.onContextPoint?.({coordinate:[point.lng,point.lat],x,y});},element=>element.tagName==='CANVAS');
   useLayoutEffect(()=>{latest.current=props;});
   const update=()=>{
-    const instance=map.current;if(!instance?.isStyleLoaded())return;
-    const features:GeoJSON.FeatureCollection={...latest.current.features,features:latest.current.features.features.map(feature=>({...feature,
-      properties:{...feature.properties,selected:feature.properties?.id===latest.current.selectedId}}))};
-    installPlaceLayers(instance,features);
-    (instance.getSource('rockdev-places') as GeoJSONSource).setData(features);
+    const instance=map.current;if(!instance?.getLayer('background'))return;
+    const b=instance.getBounds(),p=latest.current;
+    const data=p.featuresAt?.(instance.getZoom(),{west:b.getWest(),south:b.getSouth(),east:b.getEast(),north:b.getNorth()})??p.features;
+    const features:GeoJSON.FeatureCollection={...data,features:data.features.map(feature=>({...feature,properties:{...feature.properties,
+      selected:feature.properties?.selected===true||feature.properties?.id===p.selectedId}}))};
+    installPlaceLayers(instance,features);(instance.getSource('rockdev-places') as GeoJSONSource).setData(features);
     if(!instance.getLayer('rockexplorer-context'))instance.addLayer({id:'rockexplorer-context',type:'circle',source:'rockdev-places',
-      filter:['all',['==',['geometry-type'],'Point'],['==',['get','nodeKind'],'CONTEXT']],
-      paint:{'circle-radius':['case',['get','selected'],10,6],'circle-color':'#3b7eb9','circle-stroke-color':'#fff','circle-stroke-width':2}});
+      filter:['all',['==',['geometry-type'],'Point'],['==',['get','nodeKind'],'CONTEXT']],paint:{'circle-radius':['case',['get','selected'],10,6],'circle-color':'#3b7eb9','circle-stroke-color':'#fff','circle-stroke-width':2}});
     if(!instance.getLayer('rockexplorer-extents'))instance.addLayer({id:'rockexplorer-extents',type:'fill',source:'rockdev-places',
       filter:['==',['geometry-type'],'Polygon'],paint:{'fill-color':'#28896b','fill-opacity':.12,'fill-outline-color':'#28896b'}},'rockdev-place-halo');
     if(!instance.getLayer('rockexplorer-approaches'))instance.addLayer({id:'rockexplorer-approaches',type:'line',source:'rockdev-places',
-      filter:['==',['geometry-type'],'LineString'],paint:{'line-color':'#d78332','line-width':4}},'rockdev-place-halo');
+      filter:['==',['geometry-type'],'LineString'],paint:{'line-color':'#2f855a','line-width':3}},'rockdev-place-halo');
+    const points=p.distancePoints??[],measurement:GeoJSON.FeatureCollection={type:'FeatureCollection',features:[
+      ...(points.length>1?[{type:'Feature' as const,properties:{},geometry:{type:'LineString' as const,coordinates:[...points]}}]:[]),
+      ...points.map((point,i)=>({type:'Feature' as const,properties:{label:String(i+1)},geometry:{type:'Point' as const,coordinates:point}}))]};
+    if(!instance.getSource('rockexplorer-distance')){
+      instance.addSource('rockexplorer-distance',{type:'geojson',data:measurement});
+      instance.addLayer({id:'rockexplorer-distance-line',type:'line',source:'rockexplorer-distance',filter:['==',['geometry-type'],'LineString'],paint:{'line-color':'#e11d48','line-width':3}});
+      instance.addLayer({id:'rockexplorer-distance-points',type:'circle',source:'rockexplorer-distance',filter:['==',['geometry-type'],'Point'],paint:{'circle-color':'#e11d48','circle-radius':5,'circle-stroke-color':'#fff','circle-stroke-width':2}});
+      instance.addLayer({id:'rockexplorer-distance-labels',type:'symbol',source:'rockexplorer-distance',filter:['==',['geometry-type'],'Point'],layout:{'text-field':['get','label'],'text-font':[MAP_FONT],'text-size':13,'text-offset':[0,1.3]},paint:{'text-color':'#e11d48','text-halo-color':'white','text-halo-width':2}});
+    }else (instance.getSource('rockexplorer-distance') as GeoJSONSource).setData(measurement);
+    const highlight:GeoJSON.FeatureCollection={type:'FeatureCollection',features:p.highlightedGeometry?[{type:'Feature',properties:{},geometry:p.highlightedGeometry}]:[]};
+    if(!instance.getSource('rockexplorer-hit')){
+      instance.addSource('rockexplorer-hit',{type:'geojson',data:highlight});
+      instance.addLayer({id:'rockexplorer-hit-fill',type:'fill',source:'rockexplorer-hit',filter:['==',['geometry-type'],'Polygon'],paint:{'fill-color':'#facc15','fill-opacity':.25}});
+      instance.addLayer({id:'rockexplorer-hit-line',type:'line',source:'rockexplorer-hit',filter:['!=',['geometry-type'],'Point'],paint:{'line-color':'#facc15','line-width':5}});
+      instance.addLayer({id:'rockexplorer-hit-point',type:'circle',source:'rockexplorer-hit',filter:['==',['geometry-type'],'Point'],paint:{'circle-color':'#facc15','circle-opacity':.25,'circle-radius':14,'circle-stroke-color':'#facc15','circle-stroke-width':3}});
+    }else (instance.getSource('rockexplorer-hit') as GeoJSONSource).setData(highlight);
+    if(p.navigation){applyNavigationMap(instance,p.navigation);
+      if(p.navigation.route&&p.navigation.route!==lastRoute.current&&!p.navigation.follow){const bounds=p.navigation.route.bbox;instance.fitBounds([[bounds.sw.lng,bounds.sw.lat],[bounds.ne.lng,bounds.ne.lat]],{padding:70,maxZoom:17});}lastRoute.current=p.navigation.route;}
+    p.onFrame?.(instance);
   };
   useMapRenderer({container,map,active:props.active,compositionLabels:{loading:t('Loading map…'),delayed:t('The map is taking longer than expected to load.'),retry:t('Retry')},prepare:()=>({options:{style:latest.current.style,
-    center:latest.current.initialCamera?.center??[-8,39.6],zoom:latest.current.initialCamera?.zoom??6,
-    bearing:latest.current.initialCamera?.bearing??0,pitch:0,maxPitch:0,attributionControl:{compact:true}},attach:instance=>{
-      const report=()=>{const b=instance.getBounds(),c=instance.getCenter();
+    center:camera.current?.center??[-7.87,39.6],zoom:camera.current?.zoom??6,bearing:camera.current?.bearing??0,
+    ...(!camera.current?{bounds:[[-9.56,36.95],[-6.18,42.16]] as [[number,number],[number,number]],fitBoundsOptions:{padding:36}}:{}),
+    pitch:0,maxPitch:0,attributionControl:{compact:true}},attach:instance=>{
+      let detachLocation:(()=>void)|undefined;
+      const report=()=>{const b=instance.getBounds(),c=instance.getCenter();camera.current={center:[c.lng,c.lat],zoom:instance.getZoom(),bearing:instance.getBearing(),pitch:0};
         latest.current.onBounds?.([Math.max(-180,b.getWest()),Math.max(-85,b.getSouth()),Math.min(180,b.getEast()),Math.min(85,b.getNorth())]);
-        latest.current.onCamera?.({center:[c.lng,c.lat],zoom:instance.getZoom(),bearing:instance.getBearing(),pitch:0});};
-      instance.on('style.load',()=>{installPoiIcons(instance);installOutdoorImages(instance);update();setRevision(n=>n+1);report();});
+        if(!privateCamera.current&&!latest.current.navigation?.follow)latest.current.onCamera?.(camera.current);};
+      instance.on('style.load',()=>{installPoiIcons(instance);installOutdoorImages(instance);update();detachLocation?.();
+        if(latest.current.locationSource)detachLocation=attachMapLibreLocation(instance,latest.current.locationSource);setRevision(n=>n+1);report();});
       const hitLayers=['rockdev-places','rockexplorer-context','rockexplorer-approaches','rockexplorer-extents'];
-      instance.on('click',event=>{const layers=hitLayers.filter(id=>instance.getLayer(id));if(!layers.length)return;
-        const hit=instance.queryRenderedFeatures(event.point,{layers})[0];if(hit?.properties?.id)latest.current.onSelect(String(hit.properties.id));});
-      instance.on('mousemove',event=>{const layers=hitLayers.filter(id=>instance.getLayer(id));
-        instance.getCanvas().style.cursor=layers.length&&instance.queryRenderedFeatures(event.point,{layers}).length?'pointer':'';});
-      instance.on('moveend',report);
-      instance.on('error',()=>setError(latest.current.offline?t('This layer is outside the saved coverage.'):t('Some map tiles are temporarily unavailable.')));
-      return()=>{marker.current?.remove();marker.current=null;};
-    }}),onError:error=>setError(error instanceof Error?error.message:String(error))});
+      instance.on('click',event=>{if(touch.suppressNative()||latest.current.onMapPoint?.([event.lngLat.lng,event.lngLat.lat]))return;
+        if(latest.current.onMapHits){
+          const features=instance.queryRenderedFeatures([[event.point.x-3,event.point.y-3],[event.point.x+3,event.point.y+3]]),hits:MapHit[]=[];
+          for(const feature of features.slice(0,2000)){
+            if(feature.source==='rockdev-places'&&feature.properties?.id){const p=feature.properties,id=String(p.id);
+              hits.push({key:'place:'+id,id,name:String(p.name),kind:p.kind==='PARKING'?'PARKING':p.kind==='APPROACH'?'APPROACH':'PLACE',objectType:String(p.kind),geometry:feature.geometry,marker:feature.geometry.type==='Point'});
+            }else {const hit=osmFeatureHit(feature);if(hit)hits.push(hit);}
+          }
+          const collection=preferMarkerHits(collectMapHits(hits,{coordinate:[event.lngLat.lng,event.lngLat.lat],zoom:Math.min(22,Math.ceil(instance.getZoom())+2),truncated:features.length>2000}));
+          if(collection.hits.length)latest.current.onMapHits(collection);return;
+        }
+        const layers=hitLayers.filter(id=>instance.getLayer(id));if(!layers.length)return;
+        const hits=instance.queryRenderedFeatures(event.point,{layers}),unique=new Map<string,{id:string;name:string}>();
+        for(const hit of hits)if(hit.properties?.id)unique.set(String(hit.properties.id),{id:String(hit.properties.id),name:String(hit.properties.name)});
+        if(unique.size>1){setOverlap([...unique.values()]);return;}setOverlap([]);const hit=[...unique.values()][0];if(hit)latest.current.onSelect(hit.id);});
+      instance.on('contextmenu',event=>{if(touch.suppressNative())return;const box=instance.getContainer().getBoundingClientRect();latest.current.onContextPoint?.({coordinate:[event.lngLat.lng,event.lngLat.lat],x:box.left+event.point.x,y:box.top+event.point.y});});
+      instance.on('mousemove',event=>{const layers=hitLayers.filter(id=>instance.getLayer(id));instance.getCanvas().style.cursor=latest.current.cursor||(layers.length&&instance.queryRenderedFeatures(event.point,{layers}).length?'pointer':'');});
+      const manual=(event:{originalEvent?:unknown})=>{if(event.originalEvent){privateCamera.current=false;centred.current=false;latest.current.onNavigationPan?.();}};
+      instance.on('dragstart',manual);instance.on('zoomstart',manual);instance.on('rotatestart',manual);
+      instance.on('moveend',()=>{update();report();});
+      const detach=latest.current.attach?.(instance);
+      return()=>{detachLocation?.();detach?.();};
+    }}),onError:()=>setError(t('Map could not start. You can still browse the list.'))});
   const lastStyle=useRef(props.style);
   useEffect(()=>{if(lastStyle.current!==props.style){lastStyle.current=props.style;map.current?.setStyle(props.style);}},[props.style]);
-  useEffect(update,[props.features,props.selectedId,revision]);
+  useEffect(update,[props.features,props.featuresAt,props.selectedId,props.distancePoints,props.highlightedGeometry,props.navigation,revision]);
+  useEffect(()=>{if(map.current&&props.navigation)followNavigationMap(map.current,props.navigation);},[props.navigation]);
+  useEffect(()=>{if(map.current)map.current.getCanvas().style.cursor=props.cursor??'';},[props.cursor]);
   const focused=useRef<string|null|undefined>(undefined);
-  useEffect(()=>{
-    if(!props.selectedId){focused.current=null;return;}
-    const instance=map.current,bounds=geometryBounds(props.selectedGeometry);
-    if(!instance||!bounds||focused.current===props.selectedId)return;focused.current=props.selectedId;
-    if(bounds[0]===bounds[2]&&bounds[1]===bounds[3])instance.flyTo({center:[bounds[0],bounds[1]],zoom:Math.max(instance.getZoom(),14),duration:500});
-    else instance.fitBounds([[bounds[0],bounds[1]],[bounds[2],bounds[3]]],{padding:65,maxZoom:17,duration:500});
+  useEffect(()=>{if(!props.selectedId){focused.current=null;return;}const instance=map.current,bounds=geometryBounds(props.selectedGeometry);
+    if(!instance||!bounds||focused.current===props.selectedId)return;focused.current=props.selectedId;privateCamera.current=false;centred.current=false;
+    if(bounds[0]===bounds[2]&&bounds[1]===bounds[3])instance.easeTo({center:[bounds[0],bounds[1]],zoom:Math.max(instance.getZoom(),16),duration:300});
+    else instance.fitBounds([[bounds[0],bounds[1]],[bounds[2],bounds[3]]],{padding:65,maxZoom:18,duration:350});
   },[props.selectedId,props.selectedGeometry,revision]);
-  const locate=()=>{
-    if(!navigator.geolocation){setError(t('Location is unavailable. Allow location access and try again.'));return;}
-    const expected=map.current;
-    navigator.geolocation.getCurrentPosition(position=>{const instance=map.current;if(!instance||instance!==expected)return;
-      marker.current??=new maplibregl.Marker({color:'#2878cc'});marker.current.setLngLat([position.coords.longitude,position.coords.latitude]).addTo(instance);
-      instance.flyTo({center:[position.coords.longitude,position.coords.latitude],zoom:16});
-    },()=>setError(t('Location is unavailable. Allow location access and try again.')),{enableHighAccuracy:true,timeout:15000});
-  };
-  const fit=()=>{
-    const bounds=props.features.features.map(feature=>geometryBounds(feature.geometry)).filter(b=>b!==null);if(!bounds.length)return;
-    const b=bounds.reduce((a,b)=>[Math.min(a[0],b[0]),Math.min(a[1],b[1]),Math.max(a[2],b[2]),Math.max(a[3],b[3])]);
-    map.current?.fitBounds([[b[0],b[1]],[b[2],b[3]]],{padding:60,maxZoom:16});
-  };
-  return <div className="rockexplorer-map"><MapCanvas containerRef={container} aria-label={t('Climbing places map')}/>
-    <div className="rockexplorer-map-tools">{props.tools}<Button icon={<LocateFixed size={18}/>} aria-label={t('My location')} onClick={locate}/>
-      <Button icon={<Maximize size={18}/>} aria-label={t('Show all places')} onClick={fit}/></div>
+  useEffect(()=>{const fix=props.locationRecenterRequest?.fix,instance=map.current;if(!fix||!instance)return;privateCamera.current=true;centred.current=true;
+    const pixels=Math.max(48,Math.min(instance.getContainer().clientWidth,instance.getContainer().clientHeight)*.3),m=40075016.686/512*Math.cos(fix.coordinate[1]*Math.PI/180);
+    instance.easeTo({center:fix.coordinate,zoom:fix.accuracy>50?Math.max(0,Math.min(16,Math.log2(m*pixels/fix.accuracy))):16,duration:300});
+  },[props.locationRecenterRequest,revision]);
+  useEffect(()=>{const entry=props.geographicSelection,instance=map.current;if(!entry||!instance)return;privateCamera.current=false;centred.current=false;
+    const marker=new maplibregl.Marker({color:'#315c85'}).setLngLat(entry.location.coordinates).addTo(instance);marker.getElement().setAttribute('aria-label',t('Map place')+': '+(entry.name??''));
+    if(entry.bounds){const b=entry.bounds;instance.fitBounds([[b.west,b.south],[b.east,b.north]],{padding:60,maxZoom:17,duration:500});}
+    else instance.easeTo({center:entry.location.coordinates,zoom:Math.max(instance.getZoom(),15),duration:500});
+    return()=>{marker.remove();};
+  },[props.geographicSelection,revision]);
+  return <div className="rockexplorer-map" onPointerDown={touch.onPointerDown} onPointerMove={touch.onPointerMove} onPointerUp={touch.onPointerUp} onPointerCancel={touch.onPointerCancel}><MapCanvas containerRef={container} aria-label={t('Climbing places map')}/>{props.tools}
+    {props.onLocate?<div className="workspace-location-control"><LocationControl status={props.locationStatus} onClick={()=>{
+      if(props.locationStatus==='DENIED'||props.locationStatus==='READY'&&centred.current){centred.current=false;props.onLocationOff?.();}else props.onLocate?.();}}/></div>:null}
+    {overlap.length?<section className="map-distance-panel" aria-label={t('Choose an object')}><strong>{t('Choose an object')}</strong>{overlap.map(hit=><Button key={hit.id} type="link" onClick={()=>{setOverlap([]);props.onSelect(hit.id);}}>{hit.name}</Button>)}<Button onClick={()=>setOverlap([])}>{t('Close')}</Button></section>:null}
     {error?<Alert className="rockexplorer-map-message" type="warning" message={error} closable onClose={()=>setError('')}/>:null}
   </div>;
 }

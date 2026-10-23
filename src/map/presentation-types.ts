@@ -17,6 +17,7 @@ export type MapSource={
   archiveUrl?:string|undefined;sourceLayer?:string|undefined;vectorSchema?:string|undefined;
   initialOpacity?:number|undefined;tileSize?:number|undefined;encoding?:string|undefined;
   outdoorContract?:string|undefined;labelSchema?:string|undefined;
+  resolutionClass?:string|undefined;nativeResolutionMetres?:number|undefined;terrainPurpose?:string|undefined;
 };
 export type OutdoorVectorSource=MapSource&{archiveUrl:string;outdoorContract:string};
 export type MapCatalog={sources:readonly MapSource[]};

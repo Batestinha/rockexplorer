@@ -1,6 +1,6 @@
 {
   "name": "@batestinha/rockexplorer",
-  "version": "1.0.2",
+  "version": "1.1.0",
   "description": "Shared map, list and topo presentation for Rockdev and Rockdb",
   "type": "module",
   "license": "UNLICENSED",
@@ -35,17 +35,20 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
     "prepack": "npm run build",
-    "test:browser": "node test/browser/parity.mjs && node test/browser/composition.mjs"
+    "test:browser": "node test/browser/parity.mjs && node test/browser/composition.mjs",
+    "test:applications": "node --import ../rockdev/node_modules/tsx/dist/loader.mjs test/browser/applications.mjs"
   },
   "publishConfig": {
     "registry": "https://npm.pkg.github.com"
   },
   "peerDependencies": {
+    "@stadiamaps/ferrostar": "0.57.0",
     "antd": "^5.29.3",
     "lucide-react": "^1.21.0",
     "maplibre-gl": "5.19.0",
     "react": "^19.2.0",
-    "react-dom": "^19.2.0"
+    "react-dom": "^19.2.0",
+    "routewasm": "0.3.3"
   },
   "dependencies": {
     "zod": "^3.25.76"
