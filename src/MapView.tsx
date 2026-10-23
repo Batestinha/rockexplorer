@@ -79,7 +79,7 @@ export function MapView(props:MapViewProps){
   useMapRenderer({container,map,active:props.active,compositionLabels:{loading:t('Loading map…'),delayed:t('The map is taking longer than expected to load.'),retry:t('Retry')},prepare:()=>({options:{style:latest.current.style,
     center:camera.current?.center??[-7.87,39.6],zoom:camera.current?.zoom??6,bearing:camera.current?.bearing??0,
     ...(!camera.current?{bounds:[[-9.56,36.95],[-6.18,42.16]] as [[number,number],[number,number]],fitBoundsOptions:{padding:36}}:{}),
-    pitch:0,maxPitch:0,attributionControl:{compact:true}},attach:instance=>{
+    pitch:0,maxPitch:0,attributionControl:false},attach:instance=>{
       access.current=attachAccessPresentation(instance);
       let detachLocation:(()=>void)|undefined;
       const report=()=>{const b=instance.getBounds(),c=instance.getCenter();camera.current={center:[c.lng,c.lat],zoom:instance.getZoom(),bearing:instance.getBearing(),pitch:0};

@@ -74,12 +74,14 @@ try{
   browser=await (engine==='firefox'?firefox:chromium).launch({headless:true,...(engine==='chromium'?{executablePath:process.env.CHROMIUM_PATH??'/usr/bin/chromium-browser',args:['--no-sandbox','--use-angle=swiftshader','--enable-unsafe-swiftshader','--disable-dev-shm-usage']}:{} )});
   for(const mobile of (process.env.PARITY_MOBILE==='no'?[false]:[false,true]))for(const app of (process.env.PARITY_APPS?.split(',')??['rockdev','rockdb',...(reference?['reference']:[])])){
    const context=await browser.newContext({viewport:mobile?{width:390,height:844}:{width:1440,height:1000},serviceWorkers:'block',hasTouch:mobile}),page=await context.newPage(),errors=[];
-   await context.addInitScript(()=>{localStorage.setItem('topomare-ui-preferences-v1',JSON.stringify({version:1,theme:'dark',language:'en'}));});
+   await context.addInitScript(theme=>{localStorage.setItem('topomare-ui-preferences-v1',JSON.stringify({version:1,theme,language:'en'}));},process.env.PARITY_THEME??'dark');
    page.setDefaultTimeout(30000);page.on('pageerror',e=>errors.push(e.message));page.on('response',r=>{if(r.status()>=400&&r.url().includes('/api/'))console.log(name+' HTTP '+r.status()+' '+new URL(r.url()).pathname);});page.on('console',m=>{if(['error'].includes(m.type()))console.log(app+' console: '+m.text());});
    await page.route('https://rockdevdraw.topomare.de/**',r=>{const response=drawpile.respond(r.request().url());return r.fulfill({body:response.body,contentType:response.type,headers:isolatedBrowserHeaders});});
    await page.route('https://browser-fixture.invalid/tiles/**',r=>r.fulfill({contentType:'image/png',body:tile}));
    await page.route('**/api/v6/rockdev/map-catalog',async r=>{const response=await r.fetch(),body=await response.json();body.navigationEnabled=true;await r.fulfill({json:body});});
    const name=engine+'-'+app+'-'+(mobile?'mobile':'desktop');
+   await page.route('**/api/v11/rockdev/places/*/collaboration',r=>r.fulfill({json:{sequence:0,leases:[],presence:[{actor_user_id:'5035850e-c1d8-475e-a7af-e31f15989cdd'}],activity:[]}}));
+   await page.route('**/api/v4/rockdev/actors/labels',r=>r.fulfill({json:{labels:[]}}));
    await page.route('**/api/v1/rockdev/work-feed',r=>r.fulfill({json:{contract:'rockdev.work-feed.v1',generatedAt:'2026-10-22T12:00:00Z',items:[],limited:false}}));
    await page.route('**/api/v1/rockdev/discovery/sources',r=>r.fulfill({json:{schemaVersion:1,sources:[]}}));
    await page.route('**/api/v1/rockdev/problems/without-drawing?**',r=>r.fulfill({json:{problems:[]}}));
@@ -225,8 +227,12 @@ try{
     await page.locator('.rockexplorer-topo-card').nth(1).waitFor();
     await page.waitForFunction(()=>[...document.querySelectorAll('.rockexplorer-topo img')].length===2&&[...document.querySelectorAll('.rockexplorer-topo img')].every(i=>i.complete&&i.naturalWidth>0));
     const host=page.locator('.explorer-panel-host:visible');
+    if(app==='rockdev')await page.getByLabel('Editors currently working here',{exact:true}).waitFor({state:'attached'});
     const overflow=await host.evaluate(e=>[...e.querySelectorAll('.rockexplorer-topo-card,.rockexplorer-problem,.rockexplorer-topo-card .ant-btn,.rockexplorer-topo-card .ant-tag')].filter(n=>n.scrollWidth>n.clientWidth+2).map(n=>({tag:n.tagName,class:n.className,text:n.textContent?.slice(0,60),width:n.clientWidth,scroll:n.scrollWidth})));
     assert.deepEqual(overflow,[],'all photo/problem content must fit the actual panel width');
+    const panelOverflow=await host.evaluate(e=>({width:e.clientWidth,scroll:e.scrollWidth,children:[...e.querySelectorAll('*')].filter(n=>n.clientWidth&&n.scrollWidth>n.clientWidth+2).map(n=>({tag:n.tagName,class:n.className,text:n.textContent?.slice(0,80),width:n.clientWidth,scroll:n.scrollWidth}))}));
+    await writeFile(proof+'/'+name+'-panel-overflow.json',JSON.stringify(panelOverflow,null,2));
+    assert(panelOverflow.scroll<=panelOverflow.width+2,'Entire panel must fit without horizontal scrolling: '+JSON.stringify(panelOverflow));
     assert.equal(await page.locator('.rockexplorer-problem').count(),4);
     await page.screenshot({path:proof+'/'+name+'-media-narrow.png'});
     await host.evaluate(e=>e.scrollTop=e.scrollHeight);

@@ -347,3 +347,8 @@
 .rockexplorer-place-children h5{margin:0;font-size:13px}
 .rockexplorer-place-children ul{list-style:none;padding:0;margin:0;display:flex;flex-wrap:wrap;gap:4px}
 .rockexplorer-place-children .ant-btn{white-space:normal;height:auto;min-height:32px;max-width:100%;text-align:left;overflow-wrap:anywhere}
+
+/* Capability content must obey the same panel width as shared place content. */
+.explorer-detail-content .ant-space,.explorer-detail-content .ant-space-item{min-width:0;max-width:100%}
+.explorer-detail-content .ant-tag{max-width:100%;box-sizing:border-box;white-space:normal;height:auto;overflow-wrap:anywhere}
+.explorer-panel-title .ant-typography{font-weight:600}
