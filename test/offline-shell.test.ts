@@ -1,7 +1,7 @@
 import {afterEach,describe,it,expect,vi} from 'vitest';
 import {createOfflineShell} from '../src/map/offline-shell.js';
 import {coreOfflineAssets} from '../src/map/offline-manifest.js';
-afterEach(()=>vi.unstubAllGlobals());
+afterEach(()=>{vi.unstubAllGlobals();vi.useRealTimers();});
 function fixture(){
   const stores=new Map<string,Map<string,Response>>();
   vi.stubGlobal('location',{origin:'https://fixture.invalid'});
@@ -12,6 +12,23 @@ function fixture(){
   return stores;
 }
 describe('staged public offline assets',()=>{
+  it('stops optional work without visible clients, resumes missing files and allows explicit offline downloads',async()=>{
+    fixture();let visible=true;const fetched:string[]=[];
+    vi.stubGlobal('fetch',vi.fn(async(path:string)=>{fetched.push(path);visible=false;return new Response(path);}));
+    const shell=createOfflineShell({assets:Array.from({length:6},(_,n)=>({url:`/assets/editor-${n}abcdefgh.js`})),cacheName:'app',canPrepareBackground:async()=>visible});
+    await shell.prepareBackground();expect(fetched.length).toBeGreaterThan(0);expect(fetched.length).toBeLessThanOrEqual(2);
+    const completed=fetched.length;await shell.prepareBackground();expect(fetched).toHaveLength(completed);
+    visible=true;await shell.prepareBackground();expect(fetched.length).toBeGreaterThan(completed);
+    await shell.prepare();expect(fetched).toHaveLength(6);expect(new Set(fetched).size).toBe(6);
+  });
+  it('does not let a short input pause restart downloads during the navigation quiet window',async()=>{
+    fixture();vi.useFakeTimers();const fetched=vi.fn(async()=>new Response('asset'));vi.stubGlobal('fetch',fetched);
+    const shell=createOfflineShell({assets:[{url:'/assets/editor-abcdefgh.js'}],cacheName:'app'});
+    shell.pause(15000);const preparing=shell.prepareBackground();
+    await vi.advanceTimersByTimeAsync(1000);shell.pause(1200);shell.pause(0);
+    await vi.advanceTimersByTimeAsync(13999);expect(fetched).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);await preparing;expect(fetched).toHaveBeenCalledTimes(1);
+  });
   it('follows only static HTML imports, not emitted or dynamic workflows',()=>{
     const core=coreOfflineAssets({'index.html':{file:'main.js',isEntry:true,imports:['shared'],css:['main.css']},shared:{file:'shared.js'},editor:{file:'editor.js',isEntry:true}});
     expect([...core]).toEqual(['index.html','main.js','main.css','shared.js']);

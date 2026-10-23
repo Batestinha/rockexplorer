@@ -1,8 +1,9 @@
 export type ShellAsset={url:string;revision?:string|null;core?:boolean};
 /** Public application assets only; neither API responses nor credentials enter
  * this store. Two downloads at a time, with optional work paused during input. */
-export function createOfflineShell({assets,cacheName,retainedCachePrefixes=[],normalize=(response:Response)=>response}:{
+export function createOfflineShell({assets,cacheName,retainedCachePrefixes=[],normalize=(response:Response)=>response,canPrepareBackground=async()=>true}:{
   assets:readonly ShellAsset[];cacheName:string;retainedCachePrefixes?:readonly string[];normalize?:(response:Response)=>Response|Promise<Response>;
+  canPrepareBackground?:()=>Promise<boolean>;
 }){
   const urls=new Set(assets.map(a=>new URL(a.url,location.origin).pathname));
   let pausedUntil=0,preparing:Promise<void>|undefined,explicit=false;
@@ -28,6 +29,10 @@ export function createOfflineShell({assets,cacheName,retainedCachePrefixes=[],no
     const cache=await getCache();let index=0,failed:unknown;
     await Promise.all(Array.from({length:2},async()=>{
       while(index<entries.length&&!failed){
+        // Do not keep a hidden or closed application's worker downloading. A
+        // visible client resumes from cached assets; an explicit download is
+        // allowed to finish even when its tab loses focus.
+        if(optional&&!explicit&&!await canPrepareBackground())return;
         if(optional&&!explicit&&pausedUntil>Date.now()){await new Promise(resolve=>setTimeout(resolve,Math.min(250,pausedUntil-Date.now())));continue;}
         const entry=entries[index++]!;
         try{await save(cache,entry.url);}catch(error){failed=error;}
@@ -39,7 +44,9 @@ export function createOfflineShell({assets,cacheName,retainedCachePrefixes=[],no
     install:()=>download(assets.filter(a=>a.core),false),
     prepare:()=>{explicit=true;return preparing??(preparing=download(assets,false).finally(()=>{preparing=undefined;explicit=false;}));},
     prepareBackground:()=>preparing??(preparing=download(assets,true).finally(()=>{preparing=undefined;explicit=false;})),
-    pause:(milliseconds:number)=>{pausedUntil=Date.now()+Math.max(0,Math.min(milliseconds,30000));},
+    // A pointer event must not shorten the quiet window protecting navigation
+    // or the first useful map. Explicit offline preparation still bypasses it.
+    pause:(milliseconds:number)=>{pausedUntil=Math.max(pausedUntil,Date.now()+Math.max(0,Math.min(milliseconds,30000)));},
     has:(path:string)=>urls.has(path)||immutable(path),
     match:async(path:string)=>{const cached=await(await getCache()).match(path);return cached?normalize(cached):undefined;},
     fetch:async(request:Request,waitUntil?:(work:Promise<unknown>)=>void)=>{

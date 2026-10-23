@@ -25,7 +25,10 @@ export function prepareShellInBackground(registration:ServiceWorkerRegistration)
     if(Date.now()-last<200)return;last=Date.now();navigator.serviceWorker.controller?.postMessage({type:'ROCKEXPLORER_SHELL_BUSY',milliseconds:1200});
   };
   for(const event of ['pointerdown','pointermove','wheel','keydown'])window.addEventListener(event,busy,{passive:true});
-  document.addEventListener('visibilitychange',()=>navigator.serviceWorker.controller?.postMessage({type:'ROCKEXPLORER_SHELL_BUSY',milliseconds:document.hidden?30000:0}));
+  document.addEventListener('visibilitychange',()=>{
+    if(document.hidden)navigator.serviceWorker.controller?.postMessage({type:'ROCKEXPLORER_SHELL_BUSY',milliseconds:30000});
+    else start();
+  });
 }
 /** Explicit downloads cannot claim offline readiness until every public
  * workflow dependency of this pinned release has actually been cached. */

@@ -4,6 +4,7 @@ import type {ThematicFeature} from './thematic-features.js';
 import {OUTDOOR_VISIBILITY,OUTDOOR_WAY_COLORS} from './vocabulary.js';
 import {mapWayWidth} from './map-way-paint.js';
 import {MAP_FONT} from './map-annotations.js';
+import {setMapSourceData} from './source-data.js';
 const patterns=new WeakMap<MapLibreMap,Set<string>>();
 const displayed=new WeakMap<MapLibreMap,{source:unknown;features:readonly ThematicFeature[]}>();
 export function updateThematicLayers(map:MapLibreMap,features:readonly ThematicFeature[]){
@@ -18,7 +19,7 @@ export function updateThematicLayers(map:MapLibreMap,features:readonly ThematicF
     if(f.outline?.length)items.push({type:'Feature',id:f.key+':outline',geometry:{type:'MultiLineString',coordinates:f.outline},properties});
     return items;
   })};
-  if(!map.getSource(id))map.addSource(id,{type:'geojson',data});else (map.getSource(id) as GeoJSONSource).setData(data);
+  if(!map.getSource(id))map.addSource(id,{type:'geojson',data});else setMapSourceData(map.getSource(id) as GeoJSONSource,data);
   displayed.set(map,{source:map.getSource(id),features});
   const before=map.getStyle().layers.find(l=>!l.id.startsWith('rockdev-raster-')&&!l.id.startsWith(id)&&
     (l.id.startsWith('rockdev-outdoor:')&&l.type==='line'||l.id.startsWith('rockdev-overlay:')||l.id.startsWith('rockdev-selected-footprint')||l.id.startsWith('rockdev-place')||l.id.startsWith('rockdev-detector')||

@@ -1,5 +1,6 @@
 import type {Map,GeoJSONSource} from 'maplibre-gl';
 import type {NavigationState} from './navigation-controller.js';
+import {setMapSourceData} from './source-data.js';
 const metresPerPixelAtZero=(latitude:number)=>40075016.686/512*Math.cos(Math.min(85,Math.abs(latitude))*Math.PI/180);
 export function followNavigationMap(map:Map,state:NavigationState){
   if(!state.follow||!state.position)return;
@@ -19,5 +20,5 @@ export function applyNavigationMap(map:Map,state:NavigationState){
     const before=['rockdev-selected-footprint-fill','rockdev-place-halo','rockdev-places'].find(layer=>map.getLayer(layer));
     map.addLayer({id:id+'-casing',type:'line',source:id,filter:['==',['get','kind'],'route'],paint:{'line-color':'#fffdf7','line-width':8}},before);
     map.addLayer({id:id+'-route',type:'line',source:id,filter:['==',['get','kind'],'route'],paint:{'line-color':'#be258a','line-width':5,'line-opacity':.85}},before);
-  }else (map.getSource(id) as GeoJSONSource).setData(data);
+  }else setMapSourceData(map.getSource(id) as GeoJSONSource,data);
 }
