@@ -1,0 +1,43 @@
+import {afterEach,describe,it,expect,vi} from 'vitest';
+import {createOfflineShell} from '../src/map/offline-shell.js';
+import {coreOfflineAssets} from '../src/map/offline-manifest.js';
+afterEach(()=>vi.unstubAllGlobals());
+function fixture(){
+  const stores=new Map<string,Map<string,Response>>();
+  vi.stubGlobal('location',{origin:'https://fixture.invalid'});
+  vi.stubGlobal('caches',{keys:async()=>[...stores.keys()],open:async(name:string)=>{
+    const store=stores.get(name)??new Map<string,Response>();stores.set(name,store);
+    return {match:async(path:string)=>store.get(path)?.clone(),put:async(path:string,response:Response)=>{store.set(path,response.clone());}};
+  }});
+  return stores;
+}
+describe('staged public offline assets',()=>{
+  it('follows only static HTML imports, not emitted or dynamic workflows',()=>{
+    const core=coreOfflineAssets({'index.html':{file:'main.js',isEntry:true,imports:['shared'],css:['main.css']},shared:{file:'shared.js'},editor:{file:'editor.js',isEntry:true}});
+    expect([...core]).toEqual(['index.html','main.js','main.css','shared.js']);
+  });
+  it('installs the core, caps downloads at two and verifies every optional asset before explicit readiness',async()=>{
+    fixture();let active=0,peak=0;const fetched:string[]=[];
+    vi.stubGlobal('fetch',vi.fn(async(path:string)=>{active++;peak=Math.max(peak,active);fetched.push(path);
+      await new Promise(r=>setTimeout(r,3));active--;return new Response(path);}));
+    const assets=[{url:'/index.html',core:true},...Array.from({length:6},(_,n)=>({url:`/assets/editor-${n}abcdefgh.js`}))];
+    const shell=createOfflineShell({assets,cacheName:'app-new'});await shell.install();expect(fetched).toEqual(['/index.html']);
+    shell.pause(30000);const background=shell.prepareBackground();await shell.prepare();await background;
+    expect(peak).toBe(2);expect(fetched.length).toBe(7);await shell.prepare();expect(fetched.length).toBe(7);
+  });
+  it('preserves pinned old chunks without reading protected or unrelated caches',async()=>{
+    const stores=fixture();stores.set('app-old',new Map([['/assets/editor-abcdefgh.js',new Response('pinned')],['/index.html',new Response('old html')]]));
+    stores.set('other-app',new Map([['/assets/secret-abcdefgh.js',new Response('wrong owner')]]));
+    vi.stubGlobal('fetch',vi.fn(async()=>new Response('missing',{status:404})));
+    const shell=createOfflineShell({assets:[],cacheName:'app-new',retainedCachePrefixes:['app-']});
+    expect(await(await shell.fetch(new Request('https://fixture.invalid/assets/editor-abcdefgh.js'))).text()).toBe('pinned');
+    expect((await shell.fetch(new Request('https://fixture.invalid/assets/secret-abcdefgh.js'))).status).toBe(404);
+    expect(shell.has('/api/secret')).toBe(false);expect(shell.has('/index.html')).toBe(false);
+    expect(await shell.match('/index.html')).toBeUndefined();
+  });
+  it('does not report readiness after a failed dependency and retries only missing files',async()=>{
+    fixture();let available=false;const fetcher=vi.fn(async(path:string)=>new Response(path,{status:available||path==='/index.html'?200:503}));vi.stubGlobal('fetch',fetcher);
+    const shell=createOfflineShell({assets:[{url:'/index.html',core:true},{url:'/assets/editor-abcdefgh.js'}],cacheName:'app'});
+    await shell.install();await expect(shell.prepare()).rejects.toThrow('preparation failed');available=true;await shell.prepare();expect(fetcher.mock.calls.map(c=>c[0])).toEqual(['/index.html','/assets/editor-abcdefgh.js','/assets/editor-abcdefgh.js']);
+  });
+});

@@ -1,9 +1,11 @@
 import type {GeoJSONSource} from 'maplibre-gl';
-const rendered=new WeakMap<GeoJSONSource,string>();
+const rendered=new WeakMap<GeoJSONSource,{data:GeoJSON.FeatureCollection;identity:string;revision:string|number|undefined}>();
 /** Unchanged display records must not rebuild worker tiles on status updates. */
-export function setMapSourceData(source:GeoJSONSource|undefined,data:GeoJSON.FeatureCollection){
+export function setMapSourceData(source:GeoJSONSource|undefined,data:GeoJSON.FeatureCollection,revision?:string|number){
   if(!source)return;
+  const previous=rendered.get(source);
+  if(previous&&(previous.data===data||revision!==undefined&&previous.revision===revision))return;
   const identity=JSON.stringify(data);
-  if(rendered.get(source)===identity)return;
-  source.setData(data);rendered.set(source,identity);
+  if(previous?.identity!==identity)source.setData(data);
+  rendered.set(source,{data,identity,revision});
 }

@@ -30,7 +30,7 @@ export const explorerTileProtocol:AddProtocolAction=async(request,controller)=>{
   const bytes=new Uint8Array(length);let offset=0;for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.byteLength;}
   signal.throwIfAborted();
   if(kind!=='display-terrain')return {data:bytes.buffer};
-  const image=await displayTerrainImage(bytes);
+  const image=await displayTerrainImage(bytes,signal);
   if(signal.aborted){image.close();signal.throwIfAborted();}
   return {data:image};
 };

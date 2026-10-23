@@ -1,3 +1,4 @@
+import {retainDisplayTerrainDecoder} from '../../src/map/display-terrain-decoder.js';
 import {explorerTileProtocol,presentationTileUrl} from '../../src/map/tile-presentation.js';
 import {installMapHealth} from '../../src/map/map-health.js';
 import maplibregl,{type StyleSpecification} from 'maplibre-gl';
@@ -7,10 +8,11 @@ import {installMapComposition} from '../../src/map/map-composition.js';
 import {installOutdoorImages} from '../../src/map/outdoor-map-style.js';
 
 maplibregl.addProtocol('rockexplorer-tile',explorerTileProtocol);
+const releaseDecoder=retainDisplayTerrainDecoder();
 const style=(scene:string):StyleSpecification=>({version:8,sources:{
   base:{type:'raster',tiles:[scene==='missing'?presentationTileUrl(`${location.origin}/tiles/${scene}/base/{z}/{x}/{y}`,'raster'):`${location.origin}/tiles/${scene}/base/{z}/{x}/{y}`],tileSize:256,maxzoom:0},
   detail:{type:'vector',tiles:[`${location.origin}/tiles/${scene}/detail/{z}/{x}/{y}`],maxzoom:0},
-  dem:{type:'raster-dem',tiles:[`${location.origin}/tiles/${scene}/dem/{z}/{x}/{y}`],tileSize:256,encoding:'terrarium',maxzoom:0},
+  dem:{type:'raster-dem',tiles:[presentationTileUrl(`${location.origin}/tiles/${scene}/dem/{z}/{x}/{y}`,'display-terrain')],tileSize:256,encoding:'terrarium',maxzoom:0},
   contours:{type:'vector',tiles:[`${location.origin}/tiles/${scene}/contours/{z}/{x}/{y}`],maxzoom:0},
   ...(scene.startsWith('optional')?{imagery:{type:'raster' as const,tiles:[`${location.origin}/tiles/${scene}/imagery/{z}/{x}/{y}`],tileSize:256,maxzoom:0}}:{}),
 },layers:[
@@ -31,4 +33,4 @@ const releaseHealth=installMapHealth(map,key=>key);
 const release=installMapComposition(map,{maximumWaitMs:5000});
 Object.assign(window,{fixture:{map,scene:(name:string)=>map.setStyle(style(name)),clicks:()=>clicks,
   frame:()=>document.querySelector<HTMLCanvasElement>('.rockexplorer-map-composition-frame')?.toDataURL(),
-  dispose:()=>{releaseHealth();release();map.remove();}}});
+  dispose:()=>{releaseHealth();release();map.remove();releaseDecoder();}}});

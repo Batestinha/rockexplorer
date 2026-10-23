@@ -20,6 +20,8 @@ export function WorkspacePanel({open,title,summary,onClose,onBack,backLabel,comp
 }) {
   const {t}=useLanguage();
   const [expanded,setExpanded]=useState(false);
+  const [visited,setVisited]=useState(open);
+  useEffect(()=>{if(open)setVisited(true);},[open]);
   const [target,setTarget]=useState<HTMLElement|null>(null);
   useEffect(()=>setTarget(document.getElementById('workspace-context')),[]);
   const panel=useRef<HTMLElement>(null);
@@ -32,7 +34,7 @@ export function WorkspacePanel({open,title,summary,onClose,onBack,backLabel,comp
     const frame=requestAnimationFrame(()=>panel.current?.querySelector<HTMLButtonElement>('button')?.focus({preventScroll:true}));
     return()=>{cancelAnimationFrame(frame);target.scrollTop=scroll;if(origin?.isConnected)origin.focus({preventScroll:true});};
   },[open,target]);
-  return target?createPortal(<section ref={panel} className={`explorer-detail-panel ${className}${compact?' explorer-detail-panel--compact':''}`} hidden={!open} data-expanded={expanded}
+  return target&&(open||visited)?createPortal(<section ref={panel} className={`explorer-detail-panel ${className}${compact?' explorer-detail-panel--compact':''}`} hidden={!open} data-expanded={expanded}
     aria-label={typeof title==='string' ? title : t("Workspace details")}>
     <div className="explorer-panel-heading">
       <div className="explorer-panel-title"><Typography.Title level={4}>{title}</Typography.Title>{compact&&summary?summary:null}</div>

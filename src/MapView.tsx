@@ -45,14 +45,19 @@ export function MapView(props:MapViewProps){
   const access=useRef<ReturnType<typeof attachAccessPresentation>|undefined>(undefined);
   const latest=useRef(props),[error,setError]=useState(''),[revision,setRevision]=useState(0),[overlap,setOverlap]=useState<{id:string;name:string}[]>([]);
   const camera=useRef(props.initialCamera),privateCamera=useRef(false),centred=useRef(false),lastRoute=useRef<NavigationState['route']>(undefined);
+  const placeData=useRef<{input:MapViewProps['featuresAt']|MapViewProps['features'];camera:string;selected:MapViewProps['selectedId'];data:GeoJSON.FeatureCollection}|undefined>(undefined);
   const touch=useMobileMapContextMenu((x,y)=>{const instance=map.current;if(!instance)return;const b=instance.getContainer().getBoundingClientRect(),point=instance.unproject([x-b.left,y-b.top]);latest.current.onContextPoint?.({coordinate:[point.lng,point.lat],x,y});},element=>element.tagName==='CANVAS');
   useLayoutEffect(()=>{latest.current=props;});
   const update=()=>{
     const instance=map.current;if(!instance?.getLayer('background'))return;
     const b=instance.getBounds(),p=latest.current;
-    const data=p.featuresAt?.(instance.getZoom(),{west:b.getWest(),south:b.getSouth(),east:b.getEast(),north:b.getNorth()})??p.features;
-    const features:GeoJSON.FeatureCollection={...data,features:data.features.map(feature=>({...feature,properties:{...feature.properties,
-      selected:feature.properties?.selected===true||feature.properties?.id===p.selectedId}}))};
+    const input=p.featuresAt??p.features,view=[instance.getZoom(),b.getWest(),b.getSouth(),b.getEast(),b.getNorth()].join(',');
+    if(placeData.current?.input!==input||placeData.current.camera!==view||placeData.current.selected!==p.selectedId){
+      const data=p.featuresAt?.(instance.getZoom(),{west:b.getWest(),south:b.getSouth(),east:b.getEast(),north:b.getNorth()})??p.features;
+      placeData.current={input,camera:view,selected:p.selectedId,data:{...data,features:data.features.map(feature=>({...feature,properties:{...feature.properties,
+        selected:feature.properties?.selected===true||feature.properties?.id===p.selectedId}}))}};
+    }
+    const features=placeData.current.data;
     installPlaceLayers(instance,features);setMapSourceData(instance.getSource('rockdev-places') as GeoJSONSource,features);
     updateContainerFootprints(instance,p.footprints??[]);
     access.current?.update(p.access??{parkings:[],lines:[]},{interactive:!p.cursor,parkingLabel:t('Parking'),onParking:parking=>{
@@ -112,7 +117,7 @@ export function MapView(props:MapViewProps){
         for(const hit of hits)if(hit.properties?.id)unique.set(String(hit.properties.id),{id:String(hit.properties.id),name:String(hit.properties.name)});
         if(unique.size>1){setOverlap([...unique.values()]);return;}setOverlap([]);const hit=[...unique.values()][0];if(hit)latest.current.onSelect(hit.id);});
       instance.on('contextmenu',event=>{if(touch.suppressNative())return;const box=instance.getContainer().getBoundingClientRect();latest.current.onContextPoint?.({coordinate:[event.lngLat.lng,event.lngLat.lat],x:box.left+event.point.x,y:box.top+event.point.y});});
-      instance.on('mousemove',event=>{const layers=hitLayers.filter(id=>instance.getLayer(id));instance.getCanvas().style.cursor=latest.current.cursor||(layers.length&&instance.queryRenderedFeatures(event.point,{layers}).length?'pointer':'');});
+      instance.on('mousemove',event=>{if(instance.isMoving())return;const layers=hitLayers.filter(id=>instance.getLayer(id));instance.getCanvas().style.cursor=latest.current.cursor||(layers.length&&instance.queryRenderedFeatures(event.point,{layers}).length?'pointer':'');});
       const manual=(event:{originalEvent?:unknown})=>{if(event.originalEvent){privateCamera.current=false;centred.current=false;latest.current.onNavigationPan?.();}};
       instance.on('dragstart',manual);instance.on('zoomstart',manual);instance.on('rotatestart',manual);
       instance.on('moveend',()=>{update();report();});

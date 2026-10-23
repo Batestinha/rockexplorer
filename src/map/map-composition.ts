@@ -1,4 +1,5 @@
 import type {LngLat, Map as LibreMap} from 'maplibre-gl';
+import {markExplorerMilestone} from './performance.js';
 
 type Frame = {width:number; height:number; pitch:number; corners:[LngLat,LngLat,LngLat]};
 export type CompositionLabels = {loading:string; delayed:string; retry:string};
@@ -29,6 +30,7 @@ export function installMapComposition(map:LibreMap, {
   let frame:Frame|undefined, pending=false, disposed=false, timer:ReturnType<typeof setTimeout>|undefined;
   let sourcesDirty=true,sourceZoom=NaN,progressive=false,requiredSources:string[]=[];
   let readyFrame=false;
+  let firstUsefulMap=false,lastSelectedLayers='';
   const dirty=()=>{sourcesDirty=true;};
   const frameReady=()=>{
     if(sourcesDirty||sourceZoom!==map.getZoom()){
@@ -91,6 +93,7 @@ export function installMapComposition(map:LibreMap, {
     if(!capture())return;
     clearTimeout(timer);pending=false;cover.hidden=true;cover.dataset.state='ready';
     host.setAttribute('aria-busy','false');
+    if(!firstUsefulMap){firstUsefulMap=true;markExplorerMilestone(host,'first-useful-map');}
   };
   const render=()=>{
     // Loading another viewport or updating GeoJSON is normal rendering, not a
@@ -106,6 +109,10 @@ export function installMapComposition(map:LibreMap, {
     if(pending)moveFrame();
   };
   const idle=()=>{
+    if(!disposed&&firstUsefulMap&&map.loaded()){
+      const selected=(map.getStyle()?.layers??[]).filter(layer=>layer.layout?.visibility!=='none').map(layer=>layer.id).join('\n');
+      if(selected!==lastSelectedLayers){lastSelectedLayers=selected;markExplorerMilestone(host,'selected-layers-ready');}
+    }
     // A stale idle notification must never expose the next style halfway through.
     // loaded() excludes hidden sources. areTilesLoaded() also counts hidden
     // in-flight requests and would trap users who switch a slow layer off.

@@ -21,7 +21,7 @@ export function updateThematicLayers(map:MapLibreMap,features:readonly ThematicF
   if(!map.getSource(id))map.addSource(id,{type:'geojson',data});else (map.getSource(id) as GeoJSONSource).setData(data);
   displayed.set(map,{source:map.getSource(id),features});
   const before=map.getStyle().layers.find(l=>!l.id.startsWith('rockdev-raster-')&&!l.id.startsWith(id)&&
-    (l.id.startsWith('rockdev-outdoor:')&&l.type==='line'||l.id.startsWith('rockdev-overlay:')||l.id.startsWith('rockdev-place')||l.id.startsWith('rockdev-detector')||
+    (l.id.startsWith('rockdev-outdoor:')&&l.type==='line'||l.id.startsWith('rockdev-overlay:')||l.id.startsWith('rockdev-selected-footprint')||l.id.startsWith('rockdev-place')||l.id.startsWith('rockdev-detector')||
       l.id.includes('annotation')||l.type==='symbol'))?.id;
   if(!map.getLayer(id+'-fill'))map.addLayer({id:id+'-fill',type:'fill',source:id,filter:['all',['==',['geometry-type'],'Polygon'],['==',['get','mixed'],false]],layout:{'fill-sort-key':['get','stack']},
     paint:{'fill-color':['get','color'],'fill-opacity':['get','opacity']}},before);

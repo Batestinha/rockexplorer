@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {createRequire} from 'node:module';
 import {createServer} from 'node:http';
 import {readFile,stat,mkdir,writeFile} from 'node:fs/promises';
 import {resolve,extname,sep} from 'node:path';
@@ -26,8 +27,10 @@ items.push({...items[3],id:'rockdev:'+items[3].sourceId+':'+problemId,subjectId:
 items.push({...items[0],id:'rockdev:'+sourceId+':'+uuid(5),subjectId:uuid(5),parentId:null,kind:'APPROACH',name:'Fixture approach',description:'Follow the stone steps.',details:{sectors:[items[2].subjectId],parkingId:uuid(6),preferred:true},geometry:{type:'LineString',coordinates:[[-9.092,38.44],[-9.09,38.44043]]}});
 items.push({...items[0],id:'rockdev:'+sourceId+':'+uuid(6),subjectId:uuid(6),parentId:null,kind:'PARKING',name:'Fixture parking',description:'Park clear of the gate.',details:{places:[items[2].subjectId]},geometry:{type:'Point',coordinates:[-9.092,38.44]}});
 const {RockdevPlaceMediaResponseV5Schema,RockdevPreviewAuthorizationV2Schema}=await import(pathToFileURL(rd+'/packages/contracts/dist/index.js'));
+const sharp=createRequire(rd+'/package.json')('sharp');
 const {phoneSector,phoneAccess}=await import(pathToFileURL(rd+'/scripts/tests/workspace-phone-fixtures.mjs'));
 const {mediaFixture}=await import('./media-fixture.mjs');
+items[2].extent={type:'MultiPolygon',coordinates:[phoneSector.footprint.coordinates]};
 const richMedia=mediaFixture({schema:RockdevPlaceMediaResponseV5Schema,boulderId:'30000000-0000-4000-8000-000000000099',uuid,presentation:items[3].details.topoPresentations[docId],characteristics,time:'2026-10-22T12:00:00Z'});
 items[3].media=richMedia.presentations.map(p=>({id:p.documentId,kind:'TOPO',status:'READY',sha256:mediaSha,revisionId,attribution:'Synthetic annotated topo',mimeType:'image/png',byteSize:tile.length}));
 items[3].details.topoPresentations=Object.fromEntries(richMedia.presentations.map(p=>[p.documentId,p]));
@@ -99,7 +102,7 @@ try{
    for(const [pattern,value] of [['**/api/v1/explorer/inspect/icnf',icnf],['**/api/v1/rockdev/icnf-overlay/identify',icnf],['**/api/v1/explorer/inspect/classification',land],['**/api/v1/explorer/inspect/ownership',land],['**/api/v1/rockdev/land-context',land],['**/api/v1/explorer/inspect/cadastral',parcels],['**/api/v1/rockdev/cadastral-context',parcels]])await page.route(pattern,r=>r.fulfill({json:value}));
    try{
     if(app==='reference'){
-      await page.goto(reference.base+'/?view=map&map=-9.09%2C38.44%2C14',{waitUntil:'networkidle'});
+      await page.goto(reference.base+'/?view=map&map=-9.09%2C38.44%2C14%2C0',{waitUntil:'networkidle'});
       await page.locator('canvas.maplibregl-canvas').waitFor();
       await page.screenshot({path:proof+'/'+name+'-map.png'});
       const nav=page.locator(mobile?'.workspace-mobile-view-switch':'.workspace-view-tabs');
@@ -109,7 +112,8 @@ try{
       report.cases.push({name,reference:'eebd40cdc7ca9e326c49b50f2b524d06b494b64a',passed:true});
       await context.close();continue;
     }
-    await page.goto((app==='rockdev'?dev.base+'/?view=map&map=-9.09%2C38.44%2C14':dbBase+'/?lng=-9.09&lat=38.44&zoom=14'),{waitUntil:'networkidle'});
+    if(process.env.PARITY_OVERLAYS_ONLY!=='yes'){
+    await page.goto((app==='rockdev'?dev.base+'/?view=map&map=-9.09%2C38.44%2C14%2C0':dbBase+'/?lng=-9.09&lat=38.44&zoom=14'),{waitUntil:'networkidle'});
     await page.locator('.rockexplorer-toolbar').waitFor({state:'attached'});
     await page.locator('canvas.maplibregl-canvas').waitFor();
     await page.screenshot({path:proof+'/'+name+'-map.png'});
@@ -194,7 +198,8 @@ try{
       const list=page.getByRole('region',{name:'List places, photos, problems and candidates',exact:true}).first();
       await list.getByText('Tree',{exact:true}).click();
       const root=list.locator('[data-node-id="'+dbId(0)+'"]').first();await root.waitFor();
-      await root.getByRole('button',{name:'Load children',exact:true}).click();
+      // The shared root page already carries the same expanded ancestry as Rockdev.
+      if(await root.getByRole('button',{name:'Load children',exact:true}).count())await root.getByRole('button',{name:'Load children',exact:true}).first().click();
       await root.locator('[data-node-id="'+dbId(1)+'"]').waitFor();
       await root.getByRole('button',{name:'Collapse Fixture region',exact:true}).click();
       await root.getByRole('button',{name:'Expand Fixture region',exact:true}).click();
@@ -202,7 +207,15 @@ try{
       await page.getByRole('button',{name:'Refresh locations',exact:true}).click();
       await root.locator('[data-node-id="'+dbId(1)+'"]').waitFor();
     }
+    await page.locator('.rockexplorer-list-surface').waitFor();
+    const listSurface=page.locator('.rockexplorer-list-surface');
+    const listMetrics=await listSurface.evaluate(e=>({width:e.clientWidth,scroll:e.scrollWidth,frame:getComputedStyle(e).display,body:getComputedStyle(e.querySelector('.rockexplorer-list-surface-body')).overflowY}));
+    assert.equal(listMetrics.frame,'flex');assert(listMetrics.scroll<=listMetrics.width+2,'list must fit the viewport');
     await page.screenshot({path:proof+'/'+name+'-list.png'});
+    const recordList=page.locator('.rockexplorer-list:visible');
+    await recordList.getByText('Flat',{exact:true}).click();
+    await page.screenshot({path:proof+'/'+name+'-list-flat.png'});
+    await recordList.getByText('Tree',{exact:true}).click();
     await page.locator('.rockexplorer-views-nav:visible').getByRole('button',{name:'Map',exact:true}).click();
     await page.locator('canvas.maplibregl-canvas').waitFor();
     assert.equal(await page.locator('.map-toolbar-3d').count(),app==='rockdb'?0:1);
@@ -223,7 +236,7 @@ try{
       await page.getByRole('button',{name:'Close selection',exact:true}).click();
       await page.locator('.explorer-panel-host').waitFor({state:'hidden'});
     }
-    await page.goto(app==='rockdev'?dev.base+'/?view=map&place=30000000-0000-4000-8000-000000000099&tab=media&map=-9.09%2C38.44%2C17':dbBase+'/?view=map&selected='+dbId(3)+'&tab=media&lng=-9.09&lat=38.44&zoom=17',{waitUntil:'networkidle'});
+    await page.goto(app==='rockdev'?dev.base+'/?view=map&place=30000000-0000-4000-8000-000000000099&tab=media&map=-9.09%2C38.44%2C17%2C0':dbBase+'/?view=map&selected='+dbId(3)+'&tab=media&lng=-9.09&lat=38.44&zoom=17',{waitUntil:'networkidle'});
     await page.locator('.rockexplorer-topo-card').nth(1).waitFor();
     await page.waitForFunction(()=>[...document.querySelectorAll('.rockexplorer-topo img')].length===2&&[...document.querySelectorAll('.rockexplorer-topo img')].every(i=>i.complete&&i.naturalWidth>0));
     const host=page.locator('.explorer-panel-host:visible');
@@ -241,17 +254,22 @@ try{
     else await host.getByRole('button',{name:'Expand workspace',exact:true}).click();
     await host.evaluate(e=>e.scrollTop=0);
     await page.screenshot({path:proof+'/'+name+'-media-expanded.png'});
-    const sectorUrl=app==='rockdev'?dev.base+'/?view=map&place='+phoneSector.placeId+'&map=-9.09%2C38.44%2C14':dbBase+'/?view=map&selected='+dbId(2)+'&lng=-9.09&lat=38.44&zoom=14';
+    }
+    const sectorUrl=app==='rockdev'?dev.base+'/?view=map&place='+phoneSector.placeId+'&map=-9.09%2C38.44%2C14%2C0':dbBase+'/?view=map&selected='+dbId(2)+'&lng=-9.09&lat=38.44&zoom=14';
     await page.goto(sectorUrl,{waitUntil:'networkidle'});
     await page.locator('.rockexplorer-parking-marker').first().waitFor();
     assert.equal(await page.locator('.rockexplorer-parking-marker').count(),1);
+    await page.waitForFunction(()=>document.querySelector('.rockexplorer-map-composition')?.hidden===true);
+    const canvasPixels=await sharp(await page.locator('canvas.maplibregl-canvas').screenshot()).ensureAlpha().raw().toBuffer();
+    let boundaryPixels=0;for(let n=0;n<canvasPixels.length;n+=4)if(Math.abs(canvasPixels[n]-244)<8&&Math.abs(canvasPixels[n+1]-81)<8&&Math.abs(canvasPixels[n+2]-30)<8)boundaryPixels++;
+    assert(boundaryPixels>40,app+' must visibly render the sector boundary; found '+boundaryPixels+' pixels');
     await page.screenshot({path:proof+'/'+name+'-sector-access.png'});
     await page.locator('.explorer-panel-host:visible').getByRole('button',{name:'Close selection',exact:true}).click();
     await page.waitForFunction(()=>document.querySelectorAll('.rockexplorer-parking-marker').length===0);
     await page.screenshot({path:proof+'/'+name+'-sector-closed.png'});
     assert.deepEqual(errors,[]);
-    report.cases.push({name,toolbar,canvas,passed:true});
-   }catch(e){await page.screenshot({path:proof+'/'+name+'-failure.png'});report.cases.push({name,passed:false,error:String(e),errors});console.log(name+' failed: '+String(e));}
+    report.cases.push({name,passed:true});
+   }catch(e){await writeFile(proof+'/'+name+'-map-state.json',JSON.stringify(await page.evaluate(()=>{const canvas=document.querySelector('canvas.maplibregl-canvas');let node=canvas;for(;node;node=node.parentElement){const key=Object.keys(node).find(k=>k.startsWith('__reactFiber$'));let fiber=key&&node[key];for(;fiber;fiber=fiber.return){for(let hook=fiber.memoizedState;hook;hook=hook.next){const map=hook.memoizedState?.current;if(map?.getStyle&&map?.getSource){return {zoom:map.getZoom(),center:map.getCenter(),layers:map.getStyle().layers.map(l=>({id:l.id,type:l.type,source:l.source,paint:l.paint})),footprints:map.getSource('rockdev-selected-footprint')?._data,places:map.getSource('rockdev-places')?._data};}}}}return null;}),null,2));await page.screenshot({path:proof+'/'+name+'-failure.png'});report.cases.push({name,passed:false,error:String(e),errors});console.log(name+' failed: '+String(e));}
    await context.close();
   }
   await browser.close();browser=undefined;
