@@ -48,6 +48,8 @@ try{
  const sourceReady=source=>page.waitForFunction(id=>window.fixture.map.isSourceLoaded(id),source);
  const change=async scene=>{await page.evaluate(name=>window.fixture.scene(name),scene);await pending();};
  await pending();
+ assert.equal(await cover.getByRole('status').count(),0,'loading keeps aria-busy without a visible or announced toast');
+ assert.equal(await page.locator('#map').getAttribute('aria-busy'),'true');
  allow('first','base');await sourceReady('base');
  allow('first','detail');await sourceReady('detail');
  allow('first','contours');await sourceReady('contours');
