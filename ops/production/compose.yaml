@@ -43,7 +43,7 @@ services:
     pids_limit: 160
     mem_limit: 768m
     cpus: 1
-    tmpfs: [/tmp:rw,noexec,nosuid,nodev,size=64m,mode=1777]
+    tmpfs: ["/tmp:rw,noexec,nosuid,nodev,size=64m,mode=1777"]
     environment:
       ROCKEXPLORER_DATABASE_URL_FILE: /run/secrets/api-database-url
       ROCKEXPLORER_PROVIDER_CREDENTIALS_FILE: /run/secrets/provider-credentials
@@ -85,7 +85,7 @@ services:
     read_only: true
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
-    tmpfs: [/tmp:rw,noexec,nosuid,nodev,size=64m,mode=1777]
+    tmpfs: ["/tmp:rw,noexec,nosuid,nodev,size=64m,mode=1777"]
     pids_limit: 160
     mem_limit: 768m
     cpus: 1
@@ -101,7 +101,7 @@ services:
     pids_limit: 180
     mem_limit: 1536m
     cpus: 1
-    tmpfs: [/tmp:rw,noexec,nosuid,nodev,size=128m,mode=1777]
+    tmpfs: ["/tmp:rw,noexec,nosuid,nodev,size=128m,mode=1777"]
     environment: &processor_environment
       ROCKEXPLORER_DATABASE_URL_FILE: /run/secrets/worker-database-url
       ROCKEXPLORER_ARTIFACT_ROOT: /geography/artifacts
