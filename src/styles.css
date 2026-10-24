@@ -40,6 +40,7 @@
   .rockexplorer-workspace .rockexplorer-map-controls{right:8px;bottom:var(--explorer-bottom);width:min(340px,calc(100% - 64px))}
   .rockexplorer-workspace .rockexplorer-list-view{inset:var(--explorer-top) 8px 8px;padding:12px}
   .rockexplorer-workspace .rockdev-navigation-panel,.rockexplorer-workspace .map-distance-panel,.rockexplorer-workspace .map-tool-hint{top:auto;bottom:var(--explorer-bottom);left:8px;right:64px;max-height:55dvh;width:auto;max-width:none}
+  .rockexplorer-workspace:has(.rockexplorer-panel-switches>details[open]) .workspace-location-control{display:none}
   .rockexplorer-workspace .workspace-location-control{right:8px}.rockexplorer-workspace .map-tool-toggle,.rockexplorer-workspace .legend-filter-row{min-height:44px}
 }
 .rockexplorer-list[hidden]{display:none}
