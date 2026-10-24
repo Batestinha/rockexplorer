@@ -131,7 +131,15 @@ volumes:
   geography_work: {external: true, name: topomare-rockexplorer-work-v1}
   database_data: {external: true, name: '${ROCKEXPLORER_DATABASE_VOLUME:?exact owned database volume}'}
 networks:
-  database: {internal: true, name: rockexplorer-database}
-  app: {internal: true, name: rockexplorer-app}
-  outbound: {name: rockexplorer-outbound}
+  database:
+    internal: true
+    name: rockexplorer-database
+    ipam: {config: [{subnet: '${ROCKEXPLORER_DATABASE_SUBNET:?reserved private database subnet}'}]}
+  app:
+    internal: true
+    name: rockexplorer-app
+    ipam: {config: [{subnet: '${ROCKEXPLORER_APP_SUBNET:?reserved private application subnet}'}]}
+  outbound:
+    name: rockexplorer-outbound
+    ipam: {config: [{subnet: '${ROCKEXPLORER_OUTBOUND_SUBNET:?reserved outbound subnet}'}]}
   providers: {external: true, name: '${ROCKEXPLORER_PROVIDER_NETWORK:?existing provider network}'}
