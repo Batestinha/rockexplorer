@@ -17,7 +17,7 @@ export async function verifyFile(root:string,key:string,sha256:string,byteSize:n
   const hash=createHash('sha256');for await(const chunk of createReadStream(path))hash.update(chunk);if(hash.digest('hex')!==sha256)throw Error('Publication artifact checksum differs');return path;
 }
 export async function importPublication(pool:DatabasePool,raw:unknown,packetRoot:string,roots:Record<GeographicPublication['artifacts'][number]['kind'],string>){
-  const publication=GeographicPublicationSchema.parse(raw),manifestSha=createHash('sha256').update(canonicalJson(publication)).digest('hex'),config=ConfigurationSchema.parse(publication.configuration);
+  const publication=GeographicPublicationSchema.parse(raw),manifestSha=createHash('sha256').update(canonicalJson(publication)).digest('hex'),config='configuration' in publication?ConfigurationSchema.parse(publication.configuration):null;
   const seen=(await pool.query('SELECT manifest_sha256 FROM rockexplorer.publication_imports WHERE id=$1',[publication.id])).rows[0];
   if(seen){if(seen.manifest_sha256!==manifestSha)throw Error('Publication ID was reused');return {id:publication.id,sha256:manifestSha,replayed:true};}
   const paths=new Map<string,string>();
@@ -37,6 +37,11 @@ export async function importPublication(pool:DatabasePool,raw:unknown,packetRoot
       const copy=client.query(copyFrom(`COPY ${stage}(${columns}) FROM STDIN WITH(FORMAT csv)`));
       async function* parts(){for(const file of table.files)for await(const chunk of createReadStream(paths.get(file.file)!))yield chunk;}
       await pipeline(Readable.from(parts()),copy);
+      if(publication.contract==='topomare.geography-imagery-publication.v1'){
+        if(table.table==='imagery_source_manifests'&&(await client.query(`SELECT 1 FROM ${stage} WHERE modality<>'VISUAL' LIMIT 1`)).rowCount)throw Error('Private analysis imagery cannot be published');
+        if(table.table==='imagery_publications'&&(await client.query(`SELECT 1 FROM ${stage} WHERE modality<>'VISUAL' OR receipt->>'status' IS DISTINCT FROM 'COMPLETED' LIMIT 1`)).rowCount)throw Error('Only completed VISUAL imagery can be published');
+        if(table.table==='imagery_overview_publications'&&(await client.query(`SELECT 1 FROM ${stage} s WHERE NOT EXISTS(SELECT 1 FROM rockexplorer.imagery_publications p WHERE p.revision=s.parent_revision AND p.modality='VISUAL' AND p.receipt->>'status'='COMPLETED') LIMIT 1`)).rowCount)throw Error('Overview requires its approved display publication');
+      }
       const count=Number((await client.query(`SELECT count(*)::text n FROM ${stage}`)).rows[0].n);if(count!==table.rows)throw Error('Publication row count differs');
       const identity=pk.map(n=>`t.${quote(n)}=s.${quote(n)}`).join(' AND '),same=table.columns.map(n=>`t.${quote(n)}::text IS NOT DISTINCT FROM s.${quote(n)}::text`).join(' AND ');
       if(!mutable.has(table.table)&&(await client.query(`SELECT 1 FROM ${destination} t JOIN ${stage} s ON ${identity} WHERE NOT(${same}) LIMIT 1`)).rowCount)throw Error('Published geographic history was changed');
@@ -51,10 +56,10 @@ export async function importPublication(pool:DatabasePool,raw:unknown,packetRoot
       if(prior&&(prior.sha256!==artifact.sha256||Number(prior.byte_size)!==artifact.byteSize))throw Error('Retained artifact identity was changed');
       await client.query('INSERT INTO rockexplorer.artifact_inventory(kind,key,sha256,byte_size) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING',[artifact.kind,artifact.key,artifact.sha256,artifact.byteSize]);
     }
-    const json=canonicalJson(config),sha=createHash('sha256').update(json).digest('hex'),previous=(await client.query('SELECT sha256 FROM rockexplorer.dataset_configuration WHERE id=$1 AND revision=$2',[config.id,config.revision])).rows[0];
+    if(config){const json=canonicalJson(config),sha=createHash('sha256').update(json).digest('hex'),previous=(await client.query('SELECT sha256 FROM rockexplorer.dataset_configuration WHERE id=$1 AND revision=$2',[config.id,config.revision])).rows[0];
     if(previous&&previous.sha256!==sha)throw Error('Dataset configuration revision was changed');
     await client.query('INSERT INTO rockexplorer.dataset_configuration(id,revision,sha256,body) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING',[config.id,config.revision,sha,json]);
-    await client.query('INSERT INTO rockexplorer.active_configuration(singleton,id,revision) VALUES(true,$1,$2) ON CONFLICT(singleton) DO UPDATE SET id=excluded.id,revision=excluded.revision',[config.id,config.revision]);
+    await client.query('INSERT INTO rockexplorer.active_configuration(singleton,id,revision) VALUES(true,$1,$2) ON CONFLICT(singleton) DO UPDATE SET id=excluded.id,revision=excluded.revision',[config.id,config.revision]);}
     await client.query('INSERT INTO rockexplorer.publication_imports(id,producer,manifest_sha256,manifest) VALUES($1,$2,$3,$4)',[publication.id,publication.producer,manifestSha,canonicalJson(publication)]);
     await client.query('COMMIT');return {id:publication.id,sha256:manifestSha,replayed:false};
   }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}

@@ -49,7 +49,7 @@ export function prepareOutdoorDeployment(input:{previous:unknown;outdoorReceipt:
       sha256:navigation.dataset.bundle.sha256,byteSize:navigation.dataset.bundle.byteSize,
       acquisitionUrl:origin+'/acquisition/navigation-'+navigation.dataset.bundle.sha256+'.nav'}]:[])];
   const source=OutdoorVectorSourceV1Schema.parse({sourceId,sourceVersion:'outdoor-'+outdoor.archive.sha256.slice(0,32),
-    kind:'VECTOR_PMTILES',role:'VECTOR_BASEMAP',vectorSchema:'ROCKEXPLORER_OUTDOOR_V1',outdoorContract:'topomare.rockdev.outdoor-vector.v1',
+    kind:'VECTOR_PMTILES',role:'VECTOR_BASEMAP',vectorSchema:'ROCKDEV_OUTDOOR_V1',outdoorContract:'topomare.rockdev.outdoor-vector.v1',
     ...(outdoor.labelSchema?{labelSchema:outdoor.labelSchema}:{}),
     title:'Portugal · outdoor detail',coverage:previous.catalog.territory,defaultPriority:90,minimumZoom:outdoor.minimumZoom,maximumZoom:outdoor.maximumZoom,
     osmTimestamp:outdoor.source.snapshotAt,archiveUrl:origin+'/maps/'+outdoor.archive.fileName,

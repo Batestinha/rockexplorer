@@ -1,3 +1,4 @@
+import {GeographicApproachNetwork} from './approach-network.js';
 import {registerRetainedAssets} from './retained-assets.js';
 import {ConfigurationSchema} from './configuration.js';
 import {freezeGeographicPack} from './offline-freeze.js';
@@ -36,6 +37,7 @@ export function buildServer(input:ServerInput){
   const pool=input.pool,config=input.configuration,layers=new MapLayerService(pool),search=new GeographicSearchService(pool),land=new LandContextService(pool),cadastre=new CadastralContextService(pool),appearance=new RockdevMapAppearanceService(pool);
   const global=new GeographyService(config.geography,input.globalMapRoot,input.geoapifyKey,pool),navigation=input.navigationOrigin?new NavigationService(input.navigationOrigin,fetch,config.national.territory):undefined;
   const tiles=new NationalTileService(config.national,new NationalTileCache(pool,input.cacheRoot),{archiveRoot:input.archiveRoot,publishedImagery:{candidates:(revision,z,x,y)=>layers.imageryCandidates(revision,z,x,y)}});
+  const network=new GeographicApproachNetwork(pool,input.archiveRoot);
   const landOverlays=new LandOverlayService(land),overlayCache=overlayDisplayTileCache(pool);
   const read=<T>(fn:(client:PoolClient)=>Promise<T>)=>budgetMapRead(pool,async()=>{const c=await pool.connect();try{await c.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');await c.query('SET LOCAL statement_timeout=15000');const result=await fn(c);await c.query('COMMIT');return result;}catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}},AbortSignal.timeout(20000));
   server.setErrorHandler((error,request,reply)=>{
@@ -80,6 +82,9 @@ export function buildServer(input:ServerInput){
     const revision=(i:number)=>args[i]===undefined?undefined:z.string().regex(/^[0-9]{1,18}$/u).parse(args[i]);
     let result:unknown;
     switch(operation){
+      case 'network.current':result=await network.current();break;
+      case 'network.manifest':result=await network.manifest(args[0]);break;
+      case 'network.shard':result=(await network.shard(args[0],args[1])).bytes;break;
       case 'packs.freeze':result=await freezeGeographicPack(pool,args[0],z.boolean().parse(args[1]),revision(2)??'0');break;
       case 'packs.search':result=await read(c=>loadGeographicRegion(c,args[0],GeographicSearchSnapshotSchema.parse(args[1])));break;
       case 'packs.imageryTile':{

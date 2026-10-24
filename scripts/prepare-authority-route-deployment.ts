@@ -24,7 +24,7 @@ export function prepareAuthorityRouteDeployment(input:{previous:unknown;receipts
   const sources=receipts.map(r=>{const {west:w,south:s,east:e,north:n}=r.bounds;
     if(r.snapshot.evidence.url!==origin+'/maps/'+r.evidence.fileName)throw Error('Retained evidence origin differs');
     return AuthorityRouteSourceSchema.parse({sourceId:'authority-routes-'+r.snapshot.sourceKey,sourceVersion:'authority-'+r.archive.sha256.slice(0,32),
-      title:r.snapshot.authority+' · official walking routes',kind:'VECTOR_PMTILES',role:'AUTHORITY_ROUTES',vectorSchema:'ROCKEXPLORER_AUTHORITY_ROUTES_V1',sourceLayer:'authority_routes',
+      title:r.snapshot.authority+' · official walking routes',kind:'VECTOR_PMTILES',role:'AUTHORITY_ROUTES',vectorSchema:'ROCKDEV_AUTHORITY_ROUTES_V1',sourceLayer:'authority_routes',
       coverage:{type:'Polygon',coordinates:[[[w,s],[e,s],[e,n],[w,n],[w,s]]]},minimumZoom:0,maximumZoom:14,defaultPriority:70,
       archiveUrl:origin+'/maps/'+r.archive.fileName,archiveSha256:r.archive.sha256,archiveByteSize:r.archive.byteSize,authorityRouteSnapshot:r.snapshot,
       attribution:{text:r.attribution,url:r.snapshot.evidenceUrl},rights:{viewAllowed:true,offlineAllowed:true,analysisAllowed:false,redistributionAllowed:true,

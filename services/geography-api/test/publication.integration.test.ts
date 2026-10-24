@@ -5,6 +5,7 @@ import {readFile,mkdtemp,mkdir,writeFile,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {captureGeographyRecovery,restoreGeographyRecovery} from '../src/recovery.js';
+import {GeographicApproachNetwork} from '../src/approach-network.js';
 import {importQuotaHandoff} from '../src/quota-handoff.js';
 import {migrate} from '../src/migrate.js';
 import {importPublication} from '../src/publication-import.js';
@@ -36,11 +37,25 @@ describe.skipIf(!url)('independent geography publication',()=>{
     expect(Number((await pool.query("SELECT requests FROM rockexplorer.geographic_search_usage WHERE day='2026-10-24'")).rows[0].requests)).toBe(132);
     await expect(importQuotaHandoff(pool,{...packet,usage:[{...packet.usage[0],requests:121}]})).rejects.toThrow(/identity/u);
   });
+  it('resolves the current authoring network only from its owned runtime state',async()=>{expect(await new GeographicApproachNetwork(pool,root).current()).toBeNull();await expect(new GeographicApproachNetwork(pool,root).manifest('../foreign')).rejects.toThrow();});
   it('reports an empty public acquisition queue without private inputs',async()=>{expect(await pendingSourceWork(pool)).toBe(false);});
   it('fails before activation when a checksum differs',async()=>{const p=await packet();await writeFile(join(root,p.tables[0]!.files[0]!.file),'corrupted');await expect(importPublication(pool,p,root,roots())).rejects.toThrow(/size|checksum/u);expect((await pool.query('SELECT 1 FROM rockexplorer.active_configuration')).rowCount).toBe(0);});
   it('atomically imports and replays the frozen edition without changing its history',async()=>{const p=await packet();expect(await importPublication(pool,p,root,roots())).toMatchObject({id:p.id,replayed:false});expect(await importPublication(pool,p,root,roots())).toMatchObject({id:p.id,replayed:true});expect((await pool.query('SELECT region_color FROM rockexplorer.map_appearance_revisions')).rows).toEqual([{region_color:'#A855F7'}]);});
   it('rejects a new packet that attempts to change an existing published revision',async()=>{const p=await packet('#123456');await expect(importPublication(pool,p,root,roots())).rejects.toThrow(/history/u);expect((await pool.query('SELECT region_color FROM rockexplorer.map_appearance_revisions')).rows[0].region_color).toBe('#A855F7');expect((await pool.query('SELECT 1 FROM rockexplorer.publication_imports')).rowCount).toBe(1);});
   it('never accepts foreign application tables',async()=>{const p=await packet();p.tables[0]!.table='users';await expect(importPublication(pool,p,root,roots())).rejects.toThrow(/unowned/u);});
+  it('accepts recurring imagery without resetting geographic configuration or appearance',async()=>{
+    const before=(await pool.query('SELECT * FROM rockexplorer.active_configuration')).rows;
+    const columns={imagery_source_manifests:['manifest_sha256','source_id','source_version','modality','territory','manifest','geography','created_by','created_at'],imagery_publications:['revision','job_id','scan_job_id','source_sha256','modality','native_crs','cell_x','cell_y','native_resolution','valid_core_pixels','total_core_pixels','geography','receipt','created_at'],imagery_overview_publications:['revision','parent_revision','job_id','receipt','created_at']};
+    const publication={schemaVersion:1,contract:'topomare.geography-imagery-publication.v1',id:randomUUID(),producer:'rockdev',createdAt:new Date().toISOString(),tables:Object.entries(columns).map(([table,columns])=>({table,columns,rows:0,files:[]})),artifacts:[]};
+    expect(await importPublication(pool,publication,root,roots())).toMatchObject({replayed:false});
+    expect((await pool.query('SELECT * FROM rockexplorer.active_configuration')).rows).toEqual(before);
+    expect((await pool.query('SELECT region_color FROM rockexplorer.map_appearance_revisions')).rows[0].region_color).toBe('#A855F7');
+    await expect(importPublication(pool,{...publication,id:randomUUID(),tables:[...publication.tables.slice(0,2),{...publication.tables[2],table:'map_appearance_revisions'}]},root,roots())).rejects.toThrow(/imagery/i);
+    const bytes=Buffer.from('"'+['a'.repeat(64),'private-source','v1','LIDAR','MAINLAND','{}','SRID=4326;POLYGON((-9 38,-8 38,-8 39,-9 38))',randomUUID(),'2026-01-01T00:00:00Z'].join('","')+'"\n'),hash=sha(bytes);await writeFile(join(root,hash+'.part'),bytes);
+    const malicious={...publication,id:randomUUID(),tables:[{...publication.tables[0],rows:1,files:[{file:hash+'.part',sha256:hash,byteSize:bytes.length}]},...publication.tables.slice(1)]};
+    await expect(importPublication(pool,malicious,root,roots())).rejects.toThrow(/Private analysis/);
+    expect((await pool.query('SELECT 1 FROM rockexplorer.imagery_source_manifests')).rowCount).toBe(0);
+  });
   it('activates and rolls back a frozen configuration atomically, with a fenced lease',async()=>{
     const id=randomUUID(),versionId=randomUUID(),check=randomUUID(),token=randomUUID(),fingerprint='f'.repeat(64);
     const claim={key:'fixture-refresh',versionId,token,fingerprint,stage:'publish',checkpoint:{},evidence:{},state:'PUBLISHING'};
