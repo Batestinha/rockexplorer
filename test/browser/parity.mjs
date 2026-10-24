@@ -34,6 +34,9 @@ try{
   await page.mouse.move(hoverPoint.x,hoverPoint.y);
   await page.waitForFunction(app=>JSON.stringify(window.accessMaps[app].getFilter('rockdev-access-hover')).includes('parking-link'),app);
   assert.equal(await page.evaluate(app=>window.accessMaps[app].getPaintProperty('rockdev-access-hover','line-color'),app),'#22d3ee');
+  await section.locator('[data-refresh-access]').evaluate(button=>button.click());
+  await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+  assert((await page.evaluate(app=>JSON.stringify(window.accessMaps[app].getFilter('rockdev-access-hover')),app)).includes('parking-link'),'Background refresh must preserve hover under a stationary pointer');
   await page.mouse.move(2,2);
   await page.waitForFunction(app=>!JSON.stringify(window.accessMaps[app].getFilter('rockdev-access-hover')).includes('parking-link'),app);
  }

@@ -303,7 +303,12 @@ try{
       const route=data.features.find(f=>f.geometry.type==='LineString');if(!route)throw Error('Zoom must reveal sector approaches');
       const points=route.geometry.coordinates,point=points[Math.floor(points.length/2)],p=map.project(point),r=map.getCanvas().getBoundingClientRect();
       return {id:route.properties.lineId,x:r.left+p.x,y:r.top+p.y};});
-    if(!mobile){await page.mouse.move(access.x,access.y);await page.waitForFunction(id=>JSON.stringify(window.zoomParityMap.getFilter('rockdev-access-hover')).includes(id),access.id);}
+    if(!mobile){await page.mouse.move(access.x,access.y);await page.waitForFunction(id=>JSON.stringify(window.zoomParityMap.getFilter('rockdev-access-hover')).includes(id),access.id);
+      await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+      const pixels=await sharp(await page.locator('canvas.maplibregl-canvas').screenshot()).ensureAlpha().raw().toBuffer();
+      let highlighted=0;for(let n=0;n<pixels.length;n+=4)if(Math.abs(pixels[n]-34)<10&&Math.abs(pixels[n+1]-211)<10&&Math.abs(pixels[n+2]-238)<10)highlighted++;
+      assert(highlighted>40,app+' must paint the approach hover highlight, including after viewport refresh: '+highlighted);
+    }
     await page.screenshot({path:proof+'/'+name+'-zoom-open-access.png'});
     await page.evaluate(()=>window.zoomParityMap.jumpTo({zoom:15}));
     await page.waitForFunction(()=>document.querySelectorAll('.rockexplorer-parking-marker').length===0);

@@ -64,7 +64,7 @@ export function attachAccessPresentation(map:LibreMap){
     update(data:ExplorerAccess,next:AccessActions={}){
       actions=next;lines=data.lines;
       const changed=data!==previous;previous=data;
-      if(actions.interactive===false||changed)clearHover();
+      if(actions.interactive===false||hovered&&!lines.some(line=>line.id===hovered))clearHover();
       if(changed||!map.getSource(ACCESS_SOURCE)){
         const features:GeoJSON.FeatureCollection={type:'FeatureCollection',features:lines.flatMap(accessLineFeatures)};
         const source=map.getSource(ACCESS_SOURCE) as GeoJSONSource|undefined;
@@ -82,6 +82,9 @@ export function attachAccessPresentation(map:LibreMap){
             'text-font':[MAP_FONT],'text-allow-overlap':false,'text-ignore-placement':false,'text-padding':4},paint:{'text-color':'#172b36','text-halo-color':'#ffffff','text-halo-width':2}});
         }
       }
+      // Background viewport/owner refreshes can replace equivalent records
+      // while the pointer is stationary. Retain the highlighted route identity.
+      if(changed&&hovered){const id=hovered;hovered=undefined;highlight(id);}
       const current=new Set(data.parkings.map(p=>p.id));
       for(const [id,value] of markers)if(!current.has(id)){value.marker.remove();markers.delete(id);}
       for(const parking of data.parkings){

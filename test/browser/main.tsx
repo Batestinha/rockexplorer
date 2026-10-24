@@ -17,8 +17,10 @@ const style={version:8 as const,sources:{},layers:[{id:'background',type:'backgr
 const topo='data:image/svg+xml,'+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="300" height="180"><rect width="300" height="180" fill="#867764"/><path d="M70 155 Q130 70 65 20" fill="none" stroke="#ff00e3" stroke-width="5"/><circle cx="65" cy="20" r="14" fill="white"/><text x="65" y="25" text-anchor="middle">7</text></svg>');
 function Fixture({app}:{app:string}){
  const [mode,setMode]=useState<ExplorerListMode>('tree'),[sort,setSort]=useState<ExplorerSort>('path'),[selected,setSelected]=useState<string|null>(null);
+ const [visibleAccess,setVisibleAccess]=useState(access);
  return <section aria-label={app} style={{minWidth:0}}><h1>{app}</h1><ListView nodes={nodes} mode={mode} sort={sort} selectedId={selected} onMode={setMode} onSort={setSort} onOpen={n=>setSelected(n.id)} onShowMap={setSelected} onShowMedia={setSelected}/>
- <div style={{height:280,marginTop:16}}><MapView style={style} features={features} access={access} initialCamera={{center:[-8,39.6],zoom:13,bearing:0,pitch:0}} attach={map=>{window.accessMaps[app]=map;}} selectedId={selected} selectedGeometry={features.features[0]!.geometry} onSelect={setSelected}/></div>
+ <button data-refresh-access onClick={()=>setVisibleAccess({...access,lines:access.lines.map(line=>({...line}))})}>Refresh approach data</button>
+ <div style={{height:280,marginTop:16}}><MapView style={style} features={features} access={visibleAccess} initialCamera={{center:[-8,39.6],zoom:13,bearing:0,pitch:0}} attach={map=>{window.accessMaps[app]=map;}} selectedId={selected} selectedGeometry={features.features[0]!.geometry} onSelect={setSelected}/></div>
  <TopoViewer url={topo} alt="Numbered topo" presentation={{schemaVersion:1,photoId:id,documentId:id,revisionId:id,sha256:'a'.repeat(64),routes:[{problemId:id,number:7,color:'#ff00e3',labelDrawn:true,name:'Historical route',grade:'6A'}]}}/>
  <div className="rockdev-map-legend"><RockTypeTree selection={[]} onChange={()=>{}}/></div>
  <div data-action>{app==='Rockdev'?<button>Edit place</button>:<button>Download place</button>}</div></section>;
