@@ -1,4 +1,4 @@
-import {useEffect,useRef,useState,type ReactNode} from 'react';
+import {useEffect,useLayoutEffect,useRef,useState,type ReactNode} from 'react';
 import {useExplorerLanguage} from './ExplorerProvider.js';
 import {MobilePanelResizeHandle} from './MobilePanelResizeHandle.js';
 import type {SheetDetent} from './mobile-sheet.js';
@@ -8,6 +8,14 @@ export function ExplorerPanelHost({open,children,className='',detent,onDetentCha
 }){
   const {t}=useExplorerLanguage(),host=useRef<HTMLElement>(null),[local,setLocal]=useState<SheetDetent>('intermediate');
   const current=detent??local,latest=useRef({onDetentChange,onClose});latest.current={onDetentChange,onClose};
+  // App tools can use a wider host than place details. Keep map controls beside
+  // the actual panel without coupling shared layout to any app's tool classes.
+  useLayoutEffect(()=>{const element=host.current,workspace=element?.closest<HTMLElement>('.rockexplorer-workspace');
+    if(!element||!workspace)return;
+    const resize=()=>workspace.style.setProperty('--explorer-panel-right',`${element.getBoundingClientRect().width+32}px`);
+    resize();const observer=new ResizeObserver(resize);observer.observe(element);
+    return()=>{observer.disconnect();workspace.style.removeProperty('--explorer-panel-right');};
+  },[]);
   const change=(next:SheetDetent)=>{if(latest.current.onDetentChange)latest.current.onDetentChange(next);else if(next==='closed')latest.current.onClose?.();else setLocal(next);};
   useEffect(()=>{const element=host.current;if(!element)return;
     const resize=(event:Event)=>change((event as CustomEvent<boolean>).detail?'near-full':'intermediate');

@@ -1,3 +1,5 @@
+import {ProblemDescription} from './ProblemDescription.js';
+import type {ProblemReference} from './problem-reference-text.js';
 import {useState,type ReactNode} from 'react';
 import {Button,Typography,Collapse,Space,Tag} from 'antd';
 import {ChevronRight,Mountain} from 'lucide-react';
@@ -24,15 +26,16 @@ export function TopoCard({preview,problems,actions,status,attribution}:{preview:
   {problems||status?<div className="rockexplorer-topo-problems">{status}{problems}</div>:null}
  </div></article>;
 }
-export function ProblemDetails({id,name,number,color,grade,description,characteristics,badges,actions,notice,onOpen}:{
+export function ProblemDetails({id,name,number,color,grade,description,characteristics,badges,actions,notice,onOpen,references,onReference}:{
  id?:string;name:string;number?:number|undefined;color?:string|undefined;grade?:string|null|undefined;description:string;
+ references?:readonly ProblemReference[]|undefined;onReference?:((id:string)=>void)|undefined;
  characteristics?:ComponentProps<typeof CharacteristicTags>['values'];badges?:ReactNode;actions?:ReactNode;notice?:ReactNode;onOpen?:()=>void;
 }){
  const {t}=useExplorerLanguage();return <section className="rockexplorer-problem" aria-label={name} data-problem-id={id}>
   <header>{number?<span className="rockexplorer-route-number" style={{borderColor:color??'var(--rd-border)'}}>{number}</span>:null}
    {onOpen?<Button type="link" onClick={onOpen}>{name}</Button>:<strong>{name}</strong>}
    {grade?<strong>{grade}</strong>:null}{badges}</header>
-  <Typography.Paragraph className="rockexplorer-problem-description">{description||t('Not recorded')}</Typography.Paragraph>
+  <Typography.Paragraph className="rockexplorer-problem-description">{description?<ProblemDescription value={description} references={references} onReference={onReference}/>:t('Not recorded')}</Typography.Paragraph>
   <CharacteristicTags values={characteristics??[]}/>{notice}
   {actions?<div className="rockexplorer-problem-actions">{actions}</div>:null}
  </section>;

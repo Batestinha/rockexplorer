@@ -63,6 +63,11 @@ try{
   assert(!layout.overlap&&!layout.overflow&&layout.fits&&layout.backBelow&&layout.titleWidth>140,'Long panel names and back labels must leave controls visible: '+JSON.stringify(layout));
   await panel.getByRole('button',{name:'Voltar a Praia da Califórnia e Cabo de Ares',exact:true}).click();
  }
+ await page.setViewportSize({width:1440,height:900});
+ await page.getByRole('button',{name:'Change panel width'}).click();
+ await page.waitForFunction(()=>{const host=document.querySelector('.fixture-wide-panel'),tools=document.querySelector('[data-fixture-map-tools]');return tools.getBoundingClientRect().right<=host.getBoundingClientRect().left-8;});
+ await page.getByRole('button',{name:'Change panel width'}).click();
+ await page.waitForFunction(()=>{const host=document.querySelector('[data-explorer-panel-host]'),tools=document.querySelector('[data-fixture-map-tools]');return tools.getBoundingClientRect().right<=host.getBoundingClientRect().left-8;});
  assert.equal(await page.locator('output').first().innerText(),'2 returns');
  await page.getByRole('button',{name:'Close selection',exact:true}).click();
  assert.equal(await page.locator('.explorer-detail-panel:visible').count(),0);

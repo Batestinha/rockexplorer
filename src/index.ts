@@ -40,3 +40,6 @@ export {explorerTheme} from './explorer-theme.js';
 export {explorerPalette,explorerTypography} from './design-tokens.js';
 export * from './PlacePresentation.js';
 export * from './ListSurface.js';
+
+export * from './ProblemDescription.js';
+export * from './problem-reference-text.js';

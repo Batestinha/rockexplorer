@@ -26,10 +26,13 @@ function Fixture({app}:{app:string}){
  <div data-action>{app==='Rockdev'?<button>Edit place</button>:<button>Download place</button>}</div></section>;
 }
 function PanelFixture(){
- const [open,setOpen]=useState(false),[returns,setReturns]=useState(0);
+ const [open,setOpen]=useState(false),[returns,setReturns]=useState(0),[wide,setWide]=useState(false);
  return <div className="rockexplorer-workspace" style={{position:'relative',height:500}}>
   <button onClick={()=>setOpen(true)}>Show long panel heading</button><output>{returns} returns</output>
-  <ExplorerPanelHost open={open} onClose={()=>setOpen(false)}/>
+  <button onClick={()=>setWide(v=>!v)}>Change panel width</button>
+  <div data-fixture-map-tools style={{position:"absolute",right:"var(--explorer-right,16px)",top:70,width:100,height:40}}>Map controls</div>
+  <ExplorerPanelHost open={open} className={wide?"fixture-wide-panel":""} onClose={()=>setOpen(false)}/>
+  <style>{`.fixture-wide-panel{width:58%!important}`}</style>
   <WorkspacePanel open={open} title="A sector with a long descriptive name" backLabel="Voltar a Praia da Califórnia e Cabo de Ares" onBack={()=>setReturns(n=>n+1)} onClose={()=>setOpen(false)}><p>Shared panel content</p></WorkspacePanel>
  </div>;
 }

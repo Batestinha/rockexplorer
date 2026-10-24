@@ -1,8 +1,7 @@
 .rockexplorer-list{min-width:0;display:flex;flex-direction:column;gap:12px}
 .rockexplorer-workspace{--explorer-selection:#e1efe6;--rd-surface:#fff;--rd-border:#cbd7ce;--rd-text:#18382c;--rd-secondary:#53675c;--rd-primary:#146345;--rd-primary-text:#fff;--explorer-top:68px;--explorer-right:12px;--explorer-bottom:12px;--rd-inset-top:var(--explorer-top);--rd-inset-left:12px;--rd-inset-right:var(--explorer-right);position:relative;height:100%;min-height:0;overflow:hidden;color:var(--rd-text);background:var(--rd-surface)}
 :root[data-theme=dark] .rockexplorer-workspace{--explorer-selection:#294b38;--rd-surface:#172820;--rd-border:#496355;--rd-text:#e4eee8;--rd-secondary:#b4c7bc;--rd-primary:#83d6aa;--rd-primary-text:#10271b}
-.rockexplorer-workspace:has(.explorer-detail-panel:not([hidden])){--explorer-right:384px}
-.rockexplorer-workspace:has(.explorer-detail-panel[data-expanded=true]:not([hidden])){--explorer-right:60%}
+.rockexplorer-workspace:has(.explorer-panel-host:not([hidden])){--explorer-right:var(--explorer-panel-right,384px)}
 .rockexplorer-workspace .rockexplorer-toolbar{position:absolute;inset:12px 12px auto;display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:8px;box-sizing:border-box;background:var(--rd-surface);border:1px solid var(--rd-border);border-radius:12px;z-index:30;box-shadow:0 6px 20px #0b1f1630}
 .rockexplorer-views-nav{display:flex;gap:4px;flex:none}
 .rockexplorer-workspace .rockexplorer-search{flex:1 1 180px;width:auto;min-width:120px;height:36px;background:var(--rd-surface)}
@@ -36,7 +35,7 @@
 .explorer-detail-panel[hidden]{display:none}.explorer-detail-panel{padding:12px;color:var(--rd-text)}.explorer-panel-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;margin-bottom:12px}.explorer-panel-title{min-width:0}.explorer-panel-title .ant-typography{margin:0;font-size:18px}.explorer-panel-heading-actions{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:4px}.explorer-detail-content{overflow-wrap:anywhere}
 .navigation-panel-heading{display:flex;justify-content:space-between;align-items:center;padding:10px 12px}.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 @media(max-width:800px),(max-width:1000px) and (max-height:500px){
-  .rockexplorer-workspace:has(.explorer-detail-panel:not([hidden])){--explorer-right:8px;--explorer-bottom:calc(var(--explorer-sheet-height,50dvh) + 8px)}
+  .rockexplorer-workspace:has(.explorer-panel-host:not([hidden])){--explorer-right:8px;--explorer-bottom:calc(var(--explorer-sheet-height,50dvh) + 8px)}
   .rockexplorer-workspace .rockexplorer-toolbar{inset:8px 8px auto;gap:4px;padding:6px}.rockexplorer-workspace .rockexplorer-search{order:5;flex-basis:100%;height:40px}.rockexplorer-workspace .rockexplorer-toolbar>.ant-btn{min-height:36px}.rockexplorer-views-nav{margin-right:auto}
   .rockexplorer-workspace .rockexplorer-map-controls{right:8px;bottom:var(--explorer-bottom);width:min(340px,calc(100% - 64px))}
   .rockexplorer-workspace .rockexplorer-list-view{inset:var(--explorer-top) 8px 8px;padding:12px}
@@ -362,3 +361,5 @@
 
 /* Approach hover must release the cursor to placement and drawing tools. */
 .maplibregl-canvas.rockexplorer-approach-hover{cursor:pointer!important}
+
+.rockexplorer-problem-reference.ant-btn{display:inline;height:auto;padding:0;white-space:normal;vertical-align:baseline;font:inherit}
