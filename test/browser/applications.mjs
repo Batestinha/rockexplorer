@@ -45,6 +45,9 @@ const geo={origin:'GEOGRAPHIC',featureId:'beach',name:'Fixture beach',aliases:[]
 const snapshot={snapshotId:'fixture',sourceUrl:'https://fixture.invalid/geography',sourceSha256:'a'.repeat(64),snapshotAt:'2026-10-22T12:00:00Z',license:'Synthetic test data',attribution:'Synthetic fixture',territories:['MAINLAND']};
 const sharedAppearance={schemaVersion:1,revision:7,containerColors:{REGION:'#7C3AED',AREA:'#06B6D4',SECTOR:'#E11D48'},updatedAt:'2026-10-24T12:00:00Z',updatedBy:null};
 const geographic={state:'READY',entries:[geo],nextCursor:null,message:null,snapshot,coverage:'PORTUGAL'};
+const geographyProfile={schemaVersion:1,id:'fixture',revision:'1',title:'Fixture geography',workingArea:'WORLD',initialCamera:{center:[-9.09,38.44],zoom:12,bearing:0,pitch:0},regions:[{id:'MAINLAND',label:'Portugal',countryCode:'PT'}],search:{provider:'LOCAL',coverage:'WORLD'},regional:{coverage:'WORLD',maps:true,searchDownloads:true,routing:true,inspection:true,access:true}};
+const {aliases:_aliases,importance:_importance,sourceSnapshotId:_sourceSnapshotId,...globalGeo}=geo;
+const globalGeographic={...geographic,schemaVersion:2,contract:'topomare.geographic-search.v2',coverage:'WORLD',snapshot:{attribution:snapshot.attribution,snapshotAt:snapshot.snapshotAt},provider:{id:'fixture',attribution:'Synthetic fixture',observedAt:snapshot.snapshotAt,kind:'SNAPSHOT'},entries:[{...globalGeo,regionLabel:'Portugal'}]};
 const dbPolicies=[...(await readFile(db+'/ops/images/nginx.conf','utf8')).matchAll(/Content-Security-Policy "([^"]+)"/g)].map(m=>m[1]);
 const dbCsp=dbPolicies.at(-1),workerCsp=dbPolicies.find(p=>p.includes("'unsafe-eval'"));
 const mime={'.html':'text/html','.js':'application/javascript','.css':'text/css','.png':'image/png','.svg':'image/svg+xml','.wasm':'application/wasm','.json':'application/json','.pbf':'application/x-protobuf'};
@@ -60,7 +63,7 @@ const server=createServer(async(req,res)=>{try{
  if(p==='/api/v1/explorer/map-appearance')return json(sharedAppearance);
  if(['/api/v1/explorer/tools','/api/v2/explorer/tools'].includes(p))return json({schemaVersion:1,contract:'topomare.explorer-tools.v1',search:true,route:true,inspect:true});
  if(p==='/api/v1/explorer/search')return json(geographic);
- if(p==='/api/v2/explorer/search')return json({...geographic,schemaVersion:2,contract:'topomare.geographic-search.v2',coverage:'WORLD',snapshot:{attribution:snapshot.attribution,snapshotAt:snapshot.snapshotAt},provider:{id:'fixture',attribution:'Synthetic fixture',observedAt:snapshot.snapshotAt,kind:'SNAPSHOT'},entries:[{...geo,regionLabel:'Portugal'}]});
+ if(p==='/api/v2/explorer/search')return json(globalGeographic);
  if(p==='/api/v1/explorer/route')return json(routeFixture);
  if(p==='/api/v1/explorer/detail')return json(items.find(i=>i.id===url.searchParams.get('id')));
  if(['/api/v1/explorer/items','/api/v1/explorer/map'].includes(p)){
@@ -93,6 +96,7 @@ try{
    });
    await page.route('**/api/v6/rockdev/map-catalog',async r=>{const response=await r.fetch(),body=await response.json();body.navigationEnabled=true;await r.fulfill({json:body});});
    const name=engine+'-'+app+'-'+(mobile?'mobile':'desktop');
+   await page.route('**/api/v1/rockdev/geography',r=>r.fulfill({json:geographyProfile}));
    await page.route('**/api/v11/rockdev/places/*/collaboration',r=>r.fulfill({json:{sequence:0,leases:[],presence:[{actor_user_id:'5035850e-c1d8-475e-a7af-e31f15989cdd'}],activity:[]}}));
    await page.route('**/api/v1/rockdev/map-appearance',r=>r.fulfill({json:sharedAppearance}));
    await page.route('**/api/v4/rockdev/actors/labels',r=>r.fulfill({json:{labels:[]}}));
