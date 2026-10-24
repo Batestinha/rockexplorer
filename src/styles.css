@@ -53,7 +53,7 @@
 .rockexplorer-list .explorer-row-actions{margin-inline-start:auto}
 .rockexplorer-topo{margin:0;display:flex;flex-direction:column;gap:12px}
 .rockexplorer-topo .ant-image,.rockexplorer-topo img{max-width:100%;object-fit:contain}
-.rockexplorer-topo-routes{list-style:none;padding:0;margin:0;display:grid;gap:8px}
+.rockexplorer-topo-routes{list-style:none;padding:0;margin:0;display:grid;gap:2px}
 .rockexplorer-route-number{display:inline-grid;place-items:center;min-width:28px;height:28px;border:3px solid;border-radius:50%;font-weight:700}
 .rockexplorer-map{position:relative;min-height:240px;height:100%;min-width:0}
 .rockexplorer-map>.rockexplorer-map-canvas{position:absolute;inset:0}
@@ -337,12 +337,12 @@
 .rockexplorer-topo-layout>*{min-width:0;max-width:100%;overflow-wrap:anywhere}
 .rockexplorer-topo-preview,.rockexplorer-topo-problems{display:flex;flex-direction:column;gap:12px}
 .rockexplorer-topo-actions,.rockexplorer-problem-actions,.rockexplorer-problem header{display:flex;align-items:center;flex-wrap:wrap;gap:8px;min-width:0}
-.rockexplorer-problem{display:grid;gap:8px;padding:12px 0;min-width:0;border-top:1px solid var(--rd-border);overflow-wrap:anywhere}
+.rockexplorer-problem{display:grid;gap:4px;padding:8px 0;min-width:0;border-top:1px solid var(--rd-border);overflow-wrap:anywhere}
 .rockexplorer-problem-description{white-space:pre-wrap;margin:0!important}
-.rockexplorer-problem-title{display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 8px;flex:1;min-width:0}
+.rockexplorer-problem-title{display:flex;align-items:baseline;flex-wrap:wrap;gap:2px 6px;flex:1;min-width:0}
 .rockexplorer-problem header{flex-wrap:nowrap;align-items:flex-start}
 .rockexplorer-problem header>.rockexplorer-route-number{flex:none}
-.rockexplorer-problem-body{display:grid;gap:8px;min-width:0}
+.rockexplorer-problem-body{display:grid;gap:4px;min-width:0}
 .rockexplorer-problem[data-numbered="true"] .rockexplorer-problem-body{margin-inline-start:36px}
 .rockexplorer-problem-menu.ant-btn{flex:none;width:32px;min-width:32px;min-height:32px;padding:4px}
 .rockexplorer-topo-routes>li:first-child>.rockexplorer-problem{border-top:0}
@@ -351,6 +351,9 @@
 .rockexplorer-topo-card .ant-tag,.rockexplorer-problem .ant-tag{white-space:normal;max-width:100%;height:auto;overflow-wrap:anywhere}
 .rockexplorer-topo-card .ant-image{width:100%;min-width:0}
 .rockexplorer-topo-card .ant-image img{width:100%;height:auto;max-width:100%;object-fit:contain}
+.rockexplorer-topo-actions{gap:4px}
+.rockexplorer-topo-actions .ant-btn-icon-only{width:32px;min-width:32px;height:32px;padding:4px;display:inline-flex;align-items:center;justify-content:center}
+@media(pointer:coarse){.rockexplorer-topo-actions .ant-btn-icon-only{width:44px;min-width:44px;height:44px}}
 @container (min-width:640px){.rockexplorer-topo-layout{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}}
 .site-detail-stack{min-width:0;max-width:100%}
 .rockexplorer-place-children{display:grid;gap:8px;min-width:0}

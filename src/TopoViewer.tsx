@@ -23,8 +23,9 @@ export function TopoViewer({url,alt,presentation,problems=[],pending=false,error
       !error?<Skeleton.Image active/>:null}
     {error||failed?<Alert type="warning" message={t('Preview unavailable')} description={error} action={onRetry?<Button onClick={()=>{setFailed(false);onRetry();}}>{t('Retry preview')}</Button>:null}/>:null}
     {pending?<Typography.Text type="secondary">{t('Updating preview…')}</Typography.Text>:null}
+    {actions?<div className="rockexplorer-topo-actions" role="group" aria-label={t('Photo actions')}>{actions}</div>:null}
     {rows.length?<figcaption><ol className="rockexplorer-topo-routes">{rows.map(row=><li key={row.id} value={row.number}>
       <ProblemDetails {...row}/>
-    </li>)}</ol></figcaption>:null}{actions}
+    </li>)}</ol></figcaption>:null}
   </figure>;
 }

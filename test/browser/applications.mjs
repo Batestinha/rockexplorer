@@ -118,6 +118,18 @@ try{
       const link=rows.first().locator('.rockexplorer-problem-reference');await link.click();
       const target=page.locator('[data-problem-id="'+uuid(101)+'"]');assert.equal(await target.evaluate(e=>document.activeElement===e),true);assert(await target.evaluate(e=>e.getAnimations().length>0));assert(!await link.innerText().then(t=>t.startsWith('@')));
       if(app==='rockdev'){
+        const photo=host.locator('.rockexplorer-topo-card').first(),actions=photo.getByRole('group',{name:'Photo actions',exact:true});
+        // Reference navigation scrolls smoothly: measure ordering in one frame.
+        const {controls,actionsBottom,firstProblemTop}=await photo.evaluate(photo=>{
+          const actions=photo.querySelector('.rockexplorer-topo-actions');
+          return {controls:['Add problem','Open topo editor','Replace photo'].map(name=>actions.querySelector(`[aria-label="${name}"]`).getBoundingClientRect().toJSON()),
+            actionsBottom:actions.getBoundingClientRect().bottom,firstProblemTop:photo.querySelector('.rockexplorer-problem').getBoundingClientRect().top};
+        });
+        assert(controls.every(b=>b&&Math.abs(b.y-controls[0].y)<2),'Photo actions must fit on one compact row');
+        assert(actionsBottom<=firstProblemTop,'Photo actions precede the problem list');
+        if(mobile)assert(controls.every(b=>b.width>=44&&b.height>=44),'Compact actions keep usable touch targets');
+        await actions.getByRole('button',{name:'Replace photo',exact:true}).click();await page.getByRole('dialog',{name:'Replace photo',exact:true}).waitFor();
+        await page.getByRole('dialog',{name:'Replace photo',exact:true}).getByRole('button',{name:'Close',exact:true}).click();
         await rows.first().getByRole('button',{name:'Actions for Fixture problem',exact:true}).click();
         await page.getByRole('menuitem',{name:'Edit problem',exact:true}).waitFor();await page.getByRole('menuitem',{name:'Archive problem',exact:true}).waitFor();
         await page.screenshot({path:proof+'/'+name+'-problem-menu.png'});await page.keyboard.press('Escape');
