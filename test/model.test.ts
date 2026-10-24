@@ -27,6 +27,12 @@ describe('shared exploration model',()=>{
     expect(presentationForMedia(media,{...legend,sha256:'b'.repeat(64)})).toBeUndefined();
     expect(presentationForMedia({...media,revisionId:null},legend)).toBeUndefined();
   });
+  it('shares explicit photo order between topographs and originals',()=>{
+    const base={status:'READY' as const,sha256:'a'.repeat(64),revisionId:null,attribution:''};
+    const media=[{...base,id:'p1',kind:'PHOTO' as const},{...base,id:'t1',kind:'TOPO' as const},
+      {...base,id:'p2',kind:'PHOTO' as const},{...base,id:'t2',kind:'TOPO' as const}];
+    expect(orderedExplorerMedia(media,['p2','t2','p1','t1']).map(m=>m.id)).toEqual(['t2','t1','p2','p1']);
+  });
   it('keeps unlocated items out of map bounds and bounds tile enumeration',()=>{
     expect(geometryBounds(null)).toBeNull();
     expect(geometryBounds({type:'Point',coordinates:[-8,40]})).toEqual([-8,40,-8,40]);

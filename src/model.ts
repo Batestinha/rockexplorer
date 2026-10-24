@@ -58,8 +58,10 @@ export const TopoPresentationSchema=z.object({
 export type TopoPresentation=z.infer<typeof TopoPresentationSchema>;
 
 export type ExplorerMedia={id:string;kind:'PHOTO'|'TOPO';status:'READY'|'PENDING';sha256:string|null;revisionId:string|null;attribution:string};
-export function orderedExplorerMedia<T extends ExplorerMedia>(media:readonly T[]):T[]{
-  return [...media].sort((a,b)=>Number(b.kind==='TOPO')-Number(a.kind==='TOPO'));
+export function orderedExplorerMedia<T extends ExplorerMedia>(media:readonly T[],order:readonly string[]=[]):T[]{
+  const rank=new Map(order.map((id,index)=>[id,index]));
+  return [...media].sort((a,b)=>Number(b.kind==='TOPO')-Number(a.kind==='TOPO')||
+    (rank.get(a.id)??Infinity)-(rank.get(b.id)??Infinity));
 }
 export function presentationForMedia(media:ExplorerMedia,raw:unknown):TopoPresentation|undefined{
   const parsed=TopoPresentationSchema.safeParse(raw);
