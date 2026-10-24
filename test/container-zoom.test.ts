@@ -1,0 +1,36 @@
+import {describe,it,expect} from 'vitest';
+import {hierarchyContext,type FootprintPlace} from '../src/map/container-footprints.js';
+import {buildMapNodesV1,MAP_PLACE_EXPANSION_ZOOMS} from '../src/map/hierarchy.js';
+import {sectorAccess} from '../src/map/access-visibility.js';
+const place=(placeId:string,kind:FootprintPlace['kind'],parentPlaceId:string|null):FootprintPlace=>({placeId,kind,parentPlaceId,name:placeId,labelPoint:{coordinates:[-9,38]},location:{coordinates:[-9,38]},footprint:{type:'Polygon',coordinates:[[[-9.01,37.99],[-8.99,37.99],[-8.99,38.01],[-9.01,37.99]]]}});
+const places=[place('r','REGION',null),place('a','AREA','r'),place('s','SECTOR','a'),place('b','BOULDER','s'),place('s2','SECTOR','a'),place('search','SEARCH_AREA',null)],ids=new Set(places.map(p=>p.placeId));
+describe('zoom-driven container overlays',()=>{
+ it('opens and closes boundaries and owned access with the existing marker thresholds',()=>{
+  for(const [zoom,footprints,sectors,markers] of [
+   [6,[],[],['r','search']],
+   [MAP_PLACE_EXPANSION_ZOOMS.REGION,[],[],['r','search']],
+   [13,['r'],[],['a','search']],
+   [15,['r','a'],[],['s','s2','search']],
+   [17,['r','a','s','s2'],['s','s2'],['b','s2','search']],
+   [15,['r','a'],[],['s','s2','search']],
+   [6,[],[],['r','search']],
+  ] as const){
+   const context=hierarchyContext(places,undefined,ids,zoom);
+   expect(context.footprints.map(f=>f.place.placeId)).toEqual(footprints);expect(context.accessSectorIds).toEqual(sectors);
+   expect(buildMapNodesV1(places,zoom).map(n=>n.kind==='PLACE'?n.placeId:n.key)).toEqual(markers);
+   const data=sectorAccess({parkings:[{id:'parking',ownerSectorIds:['s']}],lines:[{id:'approach',ownerSectorIds:['s']}]},null,context.accessSectorIds);
+   expect(data.parkings.length).toBe(sectors.length?1:0);expect(data.lines.length).toBe(sectors.length?1:0);
+  }
+ });
+ it('keeps manual browsing, boulder ancestry, filters and hidden search areas consistent',()=>{
+  const context=hierarchyContext(places,'b',ids,6);
+  expect(context.accessSectorIds).toEqual(['s']);expect(context.footprints.some(f=>f.place.placeId==='search')).toBe(false);
+  expect(hierarchyContext(places,undefined,new Set(['r','a','s2']),17).accessSectorIds).toEqual(['s2']);
+  expect(hierarchyContext(places,'a',ids,18).accessSectorIds).toEqual([]);
+  expect(hierarchyContext(places,'s',new Set(['b']),14).accessSectorIds).toEqual(['s']);
+ });
+ it('does not request remote-sector access when panning outside its bounds',()=>{
+  const context=hierarchyContext(places,undefined,ids,18,{west:0,south:40,east:1,north:41});
+  expect(context.accessSectorIds).toEqual([]);expect(context.footprints).toEqual([]);
+ });
+});

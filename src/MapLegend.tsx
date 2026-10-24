@@ -31,8 +31,8 @@ export function MapLegend({content,open,onOpenChange}:{content:ExplorerLegendCon
   const sections=[
     content.objects?section('Places',content.objects):null,
     paths?section('Paths & access',<>
-      {content.approaches?<>{row(line('#2f855a',undefined,3),t('Approach path · Rockdev'))}{row(line('#f59e0b',undefined,5),t('Preferred approach'))}
-        {row(<svg width="34" height="12" aria-hidden="true"><path d="M0 6H27" stroke="#2f855a" strokeWidth="3" strokeDasharray="2 4"/><circle cx="28" cy="6" r="4" fill="#fff" stroke="#2f855a" strokeWidth="2"/></svg>,t('Parking connection · internal route not mapped'))}</>:null}
+      {content.approaches?<>{row(line(APPROACH_COLOR,undefined,4),t('Approach path · Rockdev'))}{row(line(PREFERRED_APPROACH_COLOR,undefined,5),t('Preferred approach'))}
+        {row(<svg width="34" height="12" aria-hidden="true"><path d="M0 6H27" stroke={APPROACH_COLOR} strokeWidth="3" strokeDasharray="2 4"/><circle cx="28" cy="6" r="4" fill="#fff" stroke={APPROACH_COLOR} strokeWidth="2"/></svg>,t('Parking connection · internal route not mapped'))}</>:null}
       {content.rockdevTrails?row(line(OUTDOOR_NEUTRAL,'5 3'),t('Rockdev trail · dashed, coloured by difficulty')):null}
       {content.osmTrails&&!content.outdoor?Object.values(trailPresentation).map(item=>row(line(item.color,item.dash[1]?'4 3':undefined),t(item.label),item.label)):null}
       {content.viaFerratas?row(line(OUTDOOR_VIA_FERRATA.color),t(OUTDOOR_VIA_FERRATA.label)):null}
@@ -60,3 +60,4 @@ export function MapLegend({content,open,onOpenChange}:{content:ExplorerLegendCon
     <div className="map-key-content">{sections.length?sections:<Typography.Text type="secondary">{t('Nothing on the map needs a key here. Zoom in or turn on layers.')}</Typography.Text>}</div>
   </ExplorerDisclosure>;
 }
+import {APPROACH_COLOR,PREFERRED_APPROACH_COLOR} from './map/access-presentation.js';

@@ -30,6 +30,7 @@ export type MapViewProps={
   featuresAt?:(zoom:number,bounds:{west:number;south:number;east:number;north:number})=>GeoJSON.FeatureCollection;
   selectedId?:string|null|undefined;selectedGeometry?:unknown;initialCamera?:ExplorerCamera|undefined;
   onSelect:(id:string)=>void;onCamera?:(camera:ExplorerCamera)=>void;onBounds?:(bounds:[number,number,number,number])=>void;
+  onZoom?:(zoom:number)=>void;
   tools?:ReactNode;offline?:boolean|undefined;onMapPoint?:(point:[number,number])=>boolean;
   onContextPoint?:(point:MapContextPoint)=>void;onMapHits?:(hits:MapHitCollection)=>void;cursor?:string;
   attach?:(map:LibreMap)=>void|(()=>void);onFrame?:(map:LibreMap)=>void;
@@ -89,6 +90,7 @@ export function MapView(props:MapViewProps){
       let detachLocation:(()=>void)|undefined;
       const report=()=>{const b=instance.getBounds(),c=instance.getCenter();camera.current={center:[c.lng,c.lat],zoom:instance.getZoom(),bearing:instance.getBearing(),pitch:0};
         latest.current.onBounds?.([Math.max(-180,b.getWest()),Math.max(-85,b.getSouth()),Math.min(180,b.getEast()),Math.min(85,b.getNorth())]);
+        latest.current.onZoom?.(camera.current.zoom);
         if(!privateCamera.current&&!latest.current.navigation?.follow)latest.current.onCamera?.(camera.current);};
       instance.on('style.load',()=>{installPoiIcons(instance);installOutdoorImages(instance);update();detachLocation?.();
         if(latest.current.locationSource)detachLocation=attachMapLibreLocation(instance,latest.current.locationSource);setRevision(n=>n+1);report();});

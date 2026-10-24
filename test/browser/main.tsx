@@ -5,6 +5,7 @@ import {ExplorerProvider,ListView,MapView,TopoViewer,RockTypeTree,ExplorerPanelH
 import {mapMarkerImageId} from '../../src/map/presentation-registry.js';
 import '../../src/styles.css';
 import type {Map as LibreMap} from 'maplibre-gl';
+import {useContainerAccess} from '../../src/map/use-container-access.js';
 declare global{interface Window{accessMaps:Record<string,LibreMap>}}
 window.accessMaps={};
 const access={parkings:[],lines:[{id:'parking-link',name:'',coordinates:[[-8.01,39.6],[-8,39.6],[-7.99,39.6]] as [number,number][],connectorRanges:[[0,1]] as [number,number][]}]};
@@ -30,4 +31,17 @@ function PanelFixture(){
   <WorkspacePanel open={open} title="A sector with a long descriptive name" backLabel="Voltar a Praia da Califórnia e Cabo de Ares" onBack={()=>setReturns(n=>n+1)} onClose={()=>setOpen(false)}><p>Shared panel content</p></WorkspacePanel>
  </div>;
 }
-createRoot(document.getElementById('root')!).render(<ExplorerProvider t={x=>x}><main style={{display:'grid',gridTemplateColumns:'repeat(2,minmax(0,1fr))',gap:20}}><Fixture app="Rockdev"/><Fixture app="Rockdb"/></main><PanelFixture/></ExplorerProvider>);
+const accessProbe={active:0,peak:0,requests:0,aborted:0};
+function AccessLoadingFixture(){
+ const [ids,setIds]=useState<string[]>([]),[revision,setRevision]=useState(0);
+ const data=useContainerAccess(ids,async(id,signal)=>{
+  accessProbe.requests++;accessProbe.active++;accessProbe.peak=Math.max(accessProbe.peak,accessProbe.active);
+  try{return await new Promise<string>((resolve,reject)=>{const timer=setTimeout(()=>{signal.removeEventListener('abort',abort);resolve(id);},200);
+   const abort=()=>{clearTimeout(timer);accessProbe.aborted++;reject(new Error('Aborted'));};signal.addEventListener('abort',abort,{once:true});});}
+  finally{accessProbe.active--;}
+ },revision);
+ Object.assign(window,{accessProbe});
+ return <section aria-label="Access requests"><button onClick={()=>setIds(['a','b','c'])}>Open sectors</button><button onClick={()=>setIds([])}>Close sectors</button>
+  <button onClick={()=>setRevision(n=>n+1)}>Refresh access</button><output>{data.values.join(',')}</output></section>;
+}
+createRoot(document.getElementById('root')!).render(<ExplorerProvider t={x=>x}><main style={{display:'grid',gridTemplateColumns:'repeat(2,minmax(0,1fr))',gap:20}}><Fixture app="Rockdev"/><Fixture app="Rockdb"/></main><PanelFixture/><AccessLoadingFixture/></ExplorerProvider>);

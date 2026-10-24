@@ -40,6 +40,28 @@ function markerPoint(place: HierarchyPlace): Point | null {
   return point ? point.coordinates as Point : null;
 }
 
+/** The same open/closed decision for markers, boundaries and sector access.
+ * An empty sector can still open its access even without loaded boulders. */
+export function isMapContainerOpen(place:HierarchyPlace,zoom:number,opened?:ReadonlySet<string>):boolean {
+  if(place.kind==='BOULDER')return false;
+  const level=Number(Math.max(0,Math.min(MAX_ZOOM,zoom)).toFixed(5));
+  return opened?opened.has(place.placeId):level>MAP_PLACE_EXPANSION_ZOOMS[place.kind]||!markerPoint(place);
+}
+export function openMapContainerIds(places:readonly HierarchyPlace[],zoom:number,expansion?:MapHierarchyExpansion):Set<string>{
+  const byId=new Map(places.map(p=>[p.placeId,p])),children=new Map<string,HierarchyPlace[]>();
+  for(const place of places)if(place.parentPlaceId&&byId.has(place.parentPlaceId)){
+    const list=children.get(place.parentPlaceId)??[];list.push(place);children.set(place.parentPlaceId,list);
+  }
+  const opened=expansion?new Set(expansion.openContainerIds):undefined,result=new Set<string>(),visited=new Set<string>();
+  const visit=(place:HierarchyPlace)=>{
+    if(visited.has(place.placeId))return;visited.add(place.placeId);
+    if(!isMapContainerOpen(place,zoom,opened))return;
+    result.add(place.placeId);for(const child of children.get(place.placeId)??[])visit(child);
+  };
+  for(const place of places)if(!place.parentPlaceId||!byId.has(place.parentPlaceId))visit(place);
+  return result;
+}
+
 /** Shared named hierarchy for connected, saved, 2D and 3D maps. Apply filters first.
  * COUNT_GROUP remains readable for compatibility; place feeds never emit one.
  */
@@ -83,7 +105,6 @@ export function buildMapNodesV1(places: readonly HierarchyPlace[], zoom: number,
   };
   // The shared camera URL stores five decimals. Match that precision so a
   // renderer round trip cannot cross a boundary through floating point noise.
-  const level = Number(Math.max(0,Math.min(MAX_ZOOM,zoom)).toFixed(5));
   const opened=expansion?new Set(expansion.openContainerIds):undefined;
   const nodes:MapNodeV1[]=[];
   const visited=new Set<string>();
@@ -91,7 +112,7 @@ export function buildMapNodesV1(places: readonly HierarchyPlace[], zoom: number,
     if (visited.has(place.placeId)) return; visited.add(place.placeId);
     const descendants=children.get(place.placeId) ?? [];
     const threshold=place.kind==='BOULDER'?Infinity:MAP_PLACE_EXPANSION_ZOOMS[place.kind];
-    if (descendants.length && (opened?opened.has(place.placeId):level>threshold || !markerPoint(place))) {
+    if (descendants.length && isMapContainerOpen(place,zoom,opened)) {
       for (const child of descendants) visit(child);
       return;
     }

@@ -97,8 +97,14 @@ reference alongside both production applications in the qualification run.
 and `ProblemDetails` own the inspector's read presentation. Applications supply
 records, authorized media and optional authoring actions. `TopoCard` uses the
 available container width, including a narrow panel on a wide monitor.
-`map/access-visibility` owns the reference sector rule: parking and approaches
-appear for the selected sector only. Adapters translate stable sector identities
-and endpoint relationships; viewport intersection and publication roots do not
-establish ownership. The applications fixture covers multiple topos, long problem
-text, panel overflow, mobile detents, and opening/closing access in both apps.
+`map/container-footprints` and `map/access-visibility` apply the marker hierarchy
+to boundaries and sector access. Zooming past the existing region, area and sector
+thresholds reveals their polygons; an opened sector also reveals its linked parking
+and approaches. Explicit browsing keeps its selected branch open. Search-area
+polygons still require selection. Adapters translate stable ownership identities;
+proximity and publication roots never establish ownership. `useContainerAccess`
+limits requests to two at a time, aborts collapsed sectors and retains a bounded
+session cache. Approach lines use contrasting outlines and shared hover layers;
+hover updates filters without rebuilding geometry or requesting data.
+The applications fixture covers multiple topos, long problem text, panel overflow,
+mobile detents, and opening/closing access by selection and zoom in both apps.

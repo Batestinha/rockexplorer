@@ -82,6 +82,12 @@ try{
    page.setDefaultTimeout(30000);page.on('pageerror',e=>errors.push(e.message));page.on('response',r=>{if(r.status()>=400&&r.url().includes('/api/'))console.log(name+' HTTP '+r.status()+' '+new URL(r.url()).pathname);});page.on('console',m=>{if(['error'].includes(m.type()))console.log(app+' console: '+m.text());});
    await page.route('https://rockdevdraw.topomare.de/**',r=>{const response=drawpile.respond(r.request().url());return r.fulfill({body:response.body,contentType:response.type,headers:isolatedBrowserHeaders});});
    await page.route('https://browser-fixture.invalid/tiles/**',r=>r.fulfill({contentType:'image/png',body:tile}));
+   for(const path of ['/api/v7/rockdev/places/viewport','/api/v1/rockdev/map-nodes/viewport'])await page.route('**'+path+'?**',async route=>{
+     const response=await route.fetch(),body=await response.json();
+     body.places=[...body.places.filter(p=>p.placeId!==phoneSector.placeId),phoneSector];
+     if(body.nodes){const {buildMapNodesV1}=await import(pathToFileURL(rd+'/packages/contracts/dist/index.js'));body.nodes=buildMapNodesV1(body.places,Number(new URL(route.request().url()).searchParams.get('zoom')??17));}
+     await route.fulfill({json:body});
+   });
    await page.route('**/api/v6/rockdev/map-catalog',async r=>{const response=await r.fetch(),body=await response.json();body.navigationEnabled=true;await r.fulfill({json:body});});
    const name=engine+'-'+app+'-'+(mobile?'mobile':'desktop');
    await page.route('**/api/v11/rockdev/places/*/collaboration',r=>r.fulfill({json:{sequence:0,leases:[],presence:[{actor_user_id:'5035850e-c1d8-475e-a7af-e31f15989cdd'}],activity:[]}}));
@@ -111,7 +117,7 @@ try{
       await page.locator('.place-inventory:not([hidden])').waitFor();
       await page.screenshot({path:proof+'/'+name+'-list.png'});
       report.cases.push({name,reference:'eebd40cdc7ca9e326c49b50f2b524d06b494b64a',passed:true});
-      await context.close();continue;
+      await page.unrouteAll({behavior:'ignoreErrors'});await context.close();continue;
     }
     if(process.env.PARITY_OVERLAYS_ONLY!=='yes'){
     await page.goto((app==='rockdev'?dev.base+'/?view=map&map=-9.09%2C38.44%2C14%2C0':dbBase+'/?lng=-9.09&lat=38.44&zoom=14'),{waitUntil:'networkidle'});
@@ -279,12 +285,34 @@ try{
     assert(boundaryPixels>40,app+' must visibly render the sector boundary; found '+boundaryPixels+' pixels');
     await page.screenshot({path:proof+'/'+name+'-sector-access.png'});
     await page.locator('.explorer-panel-host:visible').getByRole('button',{name:'Close selection',exact:true}).click();
+    await page.evaluate(()=>{
+      let node=document.querySelector('canvas.maplibregl-canvas');
+      for(;node;node=node.parentElement){const key=Object.keys(node).find(k=>k.startsWith('__reactFiber$'));let fiber=key&&node[key];
+        for(;fiber;fiber=fiber.return)for(let hook=fiber.memoizedState;hook;hook=hook.next){const map=hook.memoizedState?.current;
+          if(map?.getStyle&&map?.getSource){window.zoomParityMap=map;map.jumpTo({center:[-9.09,38.44],zoom:15});return;}
+        }
+      }throw Error('No mounted map');
+    });
     await page.waitForFunction(()=>document.querySelectorAll('.rockexplorer-parking-marker').length===0);
+    await page.waitForFunction(async()=>!(await window.zoomParityMap.getSource('rockdev-selected-footprint').getData()).features.some(f=>f.properties.kind==='SECTOR'));
     await page.screenshot({path:proof+'/'+name+'-sector-closed.png'});
+    await page.evaluate(()=>window.zoomParityMap.jumpTo({zoom:17}));
+    await page.waitForFunction(()=>document.querySelectorAll('.rockexplorer-parking-marker').length===1);
+    await page.waitForFunction(async()=>(await window.zoomParityMap.getSource('rockdev-selected-footprint').getData()).features.some(f=>f.properties.kind==='SECTOR'));
+    const access=await page.evaluate(async()=>{const map=window.zoomParityMap,data=await map.getSource('rockdev-access-overlay').getData();
+      const route=data.features.find(f=>f.geometry.type==='LineString');if(!route)throw Error('Zoom must reveal sector approaches');
+      const points=route.geometry.coordinates,point=points[Math.floor(points.length/2)],p=map.project(point),r=map.getCanvas().getBoundingClientRect();
+      return {id:route.properties.lineId,x:r.left+p.x,y:r.top+p.y};});
+    if(!mobile){await page.mouse.move(access.x,access.y);await page.waitForFunction(id=>JSON.stringify(window.zoomParityMap.getFilter('rockdev-access-hover')).includes(id),access.id);}
+    await page.screenshot({path:proof+'/'+name+'-zoom-open-access.png'});
+    await page.evaluate(()=>window.zoomParityMap.jumpTo({zoom:15}));
+    await page.waitForFunction(()=>document.querySelectorAll('.rockexplorer-parking-marker').length===0);
+    await page.waitForFunction(async()=>(await window.zoomParityMap.getSource('rockdev-access-overlay').getData()).features.length===0);
+    await page.screenshot({path:proof+'/'+name+'-zoom-closed-access.png'});
     assert.deepEqual(errors,[]);
     report.cases.push({name,passed:true});
    }catch(e){await writeFile(proof+'/'+name+'-map-state.json',JSON.stringify(await page.evaluate(()=>{const canvas=document.querySelector('canvas.maplibregl-canvas');let node=canvas;for(;node;node=node.parentElement){const key=Object.keys(node).find(k=>k.startsWith('__reactFiber$'));let fiber=key&&node[key];for(;fiber;fiber=fiber.return){for(let hook=fiber.memoizedState;hook;hook=hook.next){const map=hook.memoizedState?.current;if(map?.getStyle&&map?.getSource){return {zoom:map.getZoom(),center:map.getCenter(),layers:map.getStyle().layers.map(l=>({id:l.id,type:l.type,source:l.source,paint:l.paint})),footprints:map.getSource('rockdev-selected-footprint')?._data,places:map.getSource('rockdev-places')?._data};}}}}return null;}),null,2));await page.screenshot({path:proof+'/'+name+'-failure.png'});report.cases.push({name,passed:false,error:String(e),errors});console.log(name+' failed: '+String(e));}
-   await context.close();
+   await page.unrouteAll({behavior:'ignoreErrors'});await context.close();
   }
   await browser.close();browser=undefined;
  }

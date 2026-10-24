@@ -1,5 +1,6 @@
 import type {Map as LibreMap,GeoJSONSource} from 'maplibre-gl';
-import {mapHierarchyExpansion,type HierarchyPlace,type MapHierarchyExpansion} from './hierarchy.js';
+import {mapHierarchyExpansion,openMapContainerIds,type HierarchyPlace,type MapHierarchyExpansion,type MapNodeViewportBoundsV1} from './hierarchy.js';
+import {geometryBounds} from './primitives.js';
 import {setMapSourceData} from './source-data.js';
 
 export type ContainerBoundaryColors={REGION:string;AREA:string;SECTOR:string};
@@ -11,12 +12,19 @@ export type MapContainerFootprint<T extends FootprintPlace=FootprintPlace>={plac
 /** Selection opens one branch. Search-area boundaries belong only to that
  * selected area; their markers remain available for discovery. */
 export function hierarchyContext<T extends FootprintPlace>(places:readonly T[],selectedId:string|undefined,
-  eligibleIds:ReadonlySet<string>):{expansion:MapHierarchyExpansion|undefined;footprints:MapContainerFootprint<T>[]} {
-  const expansion=mapHierarchyExpansion(places,selectedId),opened=new Set(expansion?.openContainerIds),active=expansion?.openContainerIds.at(-1);
+  eligibleIds:ReadonlySet<string>,zoom=0,viewport?:MapNodeViewportBoundsV1):{expansion:MapHierarchyExpansion|undefined;footprints:MapContainerFootprint<T>[];accessSectorIds:string[]} {
+  const expansion=mapHierarchyExpansion(places,selectedId),opened=openMapContainerIds(places,zoom,expansion),active=expansion?.openContainerIds.at(-1);
+  const openedParents=new Set(places.filter(place=>opened.has(place.placeId)).map(place=>place.parentPlaceId));
+  const inView=(place:T)=>{
+    if(!viewport)return true;
+    const bounds=geometryBounds(place.footprint??{type:'Point',coordinates:place.labelPoint?.coordinates??place.location?.coordinates});
+    return !!bounds&&bounds[0]<=viewport.east&&bounds[2]>=viewport.west&&bounds[1]<=viewport.north&&bounds[3]>=viewport.south;
+  };
   return {expansion,footprints:places.filter(place=>place.kind!=='BOULDER'&&
     (place.kind==='SEARCH_AREA'?place.placeId===selectedId:
-      !!expansion&&(place.parentPlaceId===null||opened.has(place.parentPlaceId)||opened.has(place.placeId))))
-    .map(place=>({place,active:place.placeId===active,interactive:eligibleIds.has(place.placeId)&&!opened.has(place.placeId)}))};
+      expansion?(place.parentPlaceId===null||opened.has(place.parentPlaceId)||opened.has(place.placeId)):opened.has(place.placeId)&&eligibleIds.has(place.placeId)&&inView(place)))
+    .map(place=>({place,active:expansion?place.placeId===active:!openedParents.has(place.placeId),interactive:eligibleIds.has(place.placeId)&&!opened.has(place.placeId)})),
+    accessSectorIds:places.filter(place=>place.kind==='SECTOR'&&opened.has(place.placeId)&&(expansion||eligibleIds.has(place.placeId)&&inView(place))).map(place=>place.placeId).sort()};
 }
 export function containerFootprintStyle(kind:string,active:boolean,colors:ContainerBoundaryColors=DEFAULT_CONTAINER_BOUNDARY_COLORS){
   const level=kind==='REGION'?0:kind==='AREA'?1:kind==='SECTOR'?2:0;

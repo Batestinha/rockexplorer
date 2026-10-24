@@ -29,6 +29,13 @@ try{
   const access=await page.evaluate(async app=>{const map=window.accessMaps[app];return {features:(await map.getSource('rockdev-access-overlay').getData()).features,dash:map.getPaintProperty('rockdev-access-paths','line-dasharray')};},app);
   assert.deepEqual(access.features.map(f=>f.geometry.type),['LineString','Point','LineString']);
   assert.equal(access.features[0].properties.connector,true);assert.equal(access.features[2].properties.connector,false);assert.equal(access.dash[0],'case');
+  await section.locator('canvas.maplibregl-canvas').scrollIntoViewIfNeeded();
+  const hoverPoint=await page.evaluate(app=>{const map=window.accessMaps[app],p=map.project([-7.9998,39.6]),r=map.getCanvas().getBoundingClientRect();return {x:r.left+p.x,y:r.top+p.y};},app);
+  await page.mouse.move(hoverPoint.x,hoverPoint.y);
+  await page.waitForFunction(app=>JSON.stringify(window.accessMaps[app].getFilter('rockdev-access-hover')).includes('parking-link'),app);
+  assert.equal(await page.evaluate(app=>window.accessMaps[app].getPaintProperty('rockdev-access-hover','line-color'),app),'#22d3ee');
+  await page.mouse.move(2,2);
+  await page.waitForFunction(app=>!JSON.stringify(window.accessMaps[app].getFilter('rockdev-access-hover')).includes('parking-link'),app);
  }
  assert.equal(await page.getByRole('button',{name:'Edit place',exact:true}).count(),1);
  assert.equal(await page.getByRole('button',{name:'Download place',exact:true}).count(),1);
@@ -52,9 +59,23 @@ try{
   assert(!layout.overlap&&!layout.overflow&&layout.fits&&layout.backBelow&&layout.titleWidth>140,'Long panel names and back labels must leave controls visible: '+JSON.stringify(layout));
   await panel.getByRole('button',{name:'Voltar a Praia da Califórnia e Cabo de Ares',exact:true}).click();
  }
- assert.equal(await page.locator('output').innerText(),'2 returns');
+ assert.equal(await page.locator('output').first().innerText(),'2 returns');
  await page.getByRole('button',{name:'Close selection',exact:true}).click();
  assert.equal(await page.locator('.explorer-detail-panel:visible').count(),0);
+ const requests=page.getByRole('region',{name:'Access requests'});
+ await requests.getByRole('button',{name:'Open sectors',exact:true}).click();
+ await page.waitForFunction(()=>document.querySelector('[aria-label="Access requests"] output')?.textContent==='a,b,c');
+ assert.deepEqual(await page.evaluate(()=>({peak:window.accessProbe.peak,requests:window.accessProbe.requests})),{peak:2,requests:3});
+ await requests.getByRole('button',{name:'Close sectors'}).click();await requests.getByRole('button',{name:'Open sectors',exact:true}).click();
+ assert.equal(await requests.locator('output').textContent(),'a,b,c');
+ await requests.getByRole('button',{name:'Refresh access'}).click();
+ await page.waitForFunction(()=>window.accessProbe.active===2);
+ // Existing markers remain during refresh, then disappear immediately on collapse.
+ assert.equal(await requests.locator('output').textContent(),'a,b,c');
+ await requests.getByRole('button',{name:'Close sectors'}).click();
+ await page.waitForFunction(()=>window.accessProbe.active===0);
+ assert.equal(await requests.locator('output').textContent(),'');
+ assert.equal(await page.evaluate(()=>window.accessProbe.aborted),2);
  assert.deepEqual(errors,[]);
  console.log('Both adapters passed desktop/mobile list selection, map lifecycle, independent actions and revision-bound topo legend checks.');
 }finally{await browser?.close();await server.close();}

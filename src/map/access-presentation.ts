@@ -2,12 +2,16 @@ import maplibregl,{type Map as LibreMap,type GeoJSONSource,type MapMouseEvent} f
 import {MAP_FONT} from './map-annotations.js';
 import {setMapSourceData} from './source-data.js';
 export type ExplorerParkingMarker={id:string;name:string;coordinate:[number,number];properties?:Record<string,unknown>|undefined};
-export type ExplorerApproachLine={id:string;name:string;coordinates:[number,number][];connectorRanges?:readonly (readonly [number,number])[]|undefined;preferred?:boolean|undefined;properties?:Record<string,unknown>|undefined};
+export type ExplorerApproachLine={id:string;name:string;coordinates:[number,number][];routeIds?:readonly string[]|undefined;connectorRanges?:readonly (readonly [number,number])[]|undefined;preferred?:boolean|undefined;properties?:Record<string,unknown>|undefined};
 export type ExplorerAccess={parkings:readonly ExplorerParkingMarker[];lines:readonly ExplorerApproachLine[]};
 export type AccessActions={onParking?:(parking:ExplorerParkingMarker)=>void;onLine?:(line:ExplorerApproachLine,event:MapMouseEvent)=>void;
   interactive?:boolean;parkingLabel?:string};
 export const ACCESS_SOURCE='rockdev-access-overlay';
 export const ACCESS_PATH_LAYER='rockdev-access-paths';
+export const ACCESS_HOVER_LAYER='rockdev-access-hover';
+export const APPROACH_COLOR='#7c3aed';
+export const PREFERRED_APPROACH_COLOR='#e58b00';
+export const APPROACH_HOVER_COLOR='#22d3ee';
 export function readConnectorRanges(value:unknown,vertices:number):[number,number][]{
   if(!Array.isArray(value)||value.length>128)return [];
   const ranges:[number,number][]=[];let previous=0;
@@ -34,22 +38,46 @@ export function accessLineFeatures(line:ExplorerApproachLine):GeoJSON.Feature[]{
 export function attachAccessPresentation(map:LibreMap){
   const markers=new Map<string,{marker:maplibregl.Marker;button:HTMLButtonElement;label:HTMLSpanElement;parking:ExplorerParkingMarker}>();
   let previous:ExplorerAccess|undefined,actions:AccessActions={},lines:readonly ExplorerApproachLine[]=[];
+  let hovered:string|undefined,frame=0,pointer:MapMouseEvent['point']|undefined;
+  const highlight=(id:string|undefined)=>{
+    if(id===hovered)return;hovered=id;
+    const selected=lines.find(line=>line.id===id),routes=new Set(selected?.routeIds??[]);
+    const ids=selected?lines.filter(line=>line.id===id||line.routeIds?.some(route=>routes.has(route))).map(line=>line.id):[];
+    for(const layer of [ACCESS_HOVER_LAYER+'-halo',ACCESS_HOVER_LAYER,ACCESS_HOVER_LAYER+'-ends'])if(map.getLayer(layer))map.setFilter(layer,
+      ['all',['in',['get','lineId'],['literal',ids]],layer.endsWith('-ends')?['==',['get','connectorEnd'],true]:['==',['geometry-type'],'LineString']]);
+    if(id)map.getCanvas().style.cursor='pointer';
+  };
+  const clearHover=()=>{if(frame)cancelAnimationFrame(frame);frame=0;pointer=undefined;highlight(undefined);};
+  const hover=(event:MapMouseEvent)=>{
+    if(!lines.length||actions.interactive===false||map.isMoving()){clearHover();return;}pointer=event.point;
+    if(!frame)frame=requestAnimationFrame(()=>{frame=0;
+      const feature=pointer&&map.getLayer(ACCESS_PATH_LAYER)?map.queryRenderedFeatures(pointer,{layers:[ACCESS_PATH_LAYER]})[0]:undefined;
+      highlight(typeof feature?.properties?.lineId==='string'?feature.properties.lineId:undefined);
+    });
+  };
   const click=(event:MapMouseEvent)=>{if(actions.interactive===false||!actions.onLine||!map.getLayer(ACCESS_PATH_LAYER))return;
     const hit=map.queryRenderedFeatures(event.point,{layers:[ACCESS_PATH_LAYER]})[0],line=lines.find(p=>p.id===hit?.properties?.lineId);
     if(line)actions.onLine(line,event);};
   map.on('click',click);
+  map.on('mousemove',hover);map.on('mouseout',clearHover);map.on('movestart',clearHover);
   return {
     update(data:ExplorerAccess,next:AccessActions={}){
       actions=next;lines=data.lines;
       const changed=data!==previous;previous=data;
+      if(actions.interactive===false||changed)clearHover();
       if(changed||!map.getSource(ACCESS_SOURCE)){
         const features:GeoJSON.FeatureCollection={type:'FeatureCollection',features:lines.flatMap(accessLineFeatures)};
         const source=map.getSource(ACCESS_SOURCE) as GeoJSONSource|undefined;
         if(source)setMapSourceData(source,features);else{
           map.addSource(ACCESS_SOURCE,{type:'geojson',data:features});
-          map.addLayer({id:'rockdev-access-path-casing',type:'line',source:ACCESS_SOURCE,paint:{'line-color':'#ffffff','line-opacity':.86,'line-width':['case',['boolean',['get','preferred'],false],8,6],'line-dasharray':['case',['boolean',['get','connector'],false],['literal',[1,2]],['literal',[1,0]]]}});
-          map.addLayer({id:ACCESS_PATH_LAYER,type:'line',source:ACCESS_SOURCE,paint:{'line-color':['case',['boolean',['get','preferred'],false],'#f59e0b','#2f855a'],'line-width':['case',['boolean',['get','preferred'],false],5,3],'line-dasharray':['case',['boolean',['get','connector'],false],['literal',[1,2]],['literal',[1,0]]]}});
-          map.addLayer({id:'rockdev-access-connector-ends',type:'circle',source:ACCESS_SOURCE,filter:['==',['get','connectorEnd'],true],paint:{'circle-radius':5,'circle-color':'#fff','circle-stroke-width':2,'circle-stroke-color':['case',['boolean',['get','preferred'],false],'#f59e0b','#2f855a']}});
+          const dash:maplibregl.ExpressionSpecification=['case',['boolean',['get','connector'],false],['literal',[1,2]],['literal',[1,0]]];
+          const color:maplibregl.ExpressionSpecification=['case',['boolean',['get','preferred'],false],PREFERRED_APPROACH_COLOR,APPROACH_COLOR];
+          map.addLayer({id:'rockdev-access-path-casing',type:'line',source:ACCESS_SOURCE,paint:{'line-color':'#ffffff','line-opacity':.95,'line-width':['case',['boolean',['get','preferred'],false],9,8],'line-dasharray':dash}});
+          map.addLayer({id:ACCESS_PATH_LAYER,type:'line',source:ACCESS_SOURCE,paint:{'line-color':color,'line-width':['case',['boolean',['get','preferred'],false],5,4],'line-dasharray':dash}});
+          map.addLayer({id:'rockdev-access-connector-ends',type:'circle',source:ACCESS_SOURCE,filter:['==',['get','connectorEnd'],true],paint:{'circle-radius':5,'circle-color':'#fff','circle-stroke-width':2,'circle-stroke-color':color}});
+          for(const [id,width,paintColor,opacity] of [[ACCESS_HOVER_LAYER+'-halo',13,'#fff',.9],[ACCESS_HOVER_LAYER,7,APPROACH_HOVER_COLOR,1]] as const)
+            map.addLayer({id,type:'line',source:ACCESS_SOURCE,filter:['==',['get','lineId'],''],paint:{'line-color':paintColor,'line-width':width,'line-opacity':opacity,'line-dasharray':dash}});
+          map.addLayer({id:ACCESS_HOVER_LAYER+'-ends',type:'circle',source:ACCESS_SOURCE,filter:['==',['get','lineId'],''],paint:{'circle-radius':6,'circle-color':'#fff','circle-stroke-width':3,'circle-stroke-color':APPROACH_HOVER_COLOR}});
           map.addLayer({id:'rockdev-access-path-labels',type:'symbol',source:ACCESS_SOURCE,layout:{'symbol-placement':'line-center','text-field':['get','label'],'text-size':13,'text-offset':[0,-1],
             'text-font':[MAP_FONT],'text-allow-overlap':false,'text-ignore-placement':false,'text-padding':4},paint:{'text-color':'#172b36','text-halo-color':'#ffffff','text-halo-width':2}});
         }
@@ -69,6 +97,6 @@ export function attachAccessPresentation(map:LibreMap){
         value.button.style.pointerEvents=actions.interactive===false?'none':'';
       }
     },
-    dispose(){map.off('click',click);for(const value of markers.values())value.marker.remove();markers.clear();},
+    dispose(){clearHover();map.off('click',click);map.off('mousemove',hover);map.off('mouseout',clearHover);map.off('movestart',clearHover);for(const value of markers.values())value.marker.remove();markers.clear();},
   };
 }
