@@ -45,7 +45,8 @@ export function attachAccessPresentation(map:LibreMap){
     const ids=selected?lines.filter(line=>line.id===id||line.routeIds?.some(route=>routes.has(route))).map(line=>line.id):[];
     for(const layer of [ACCESS_HOVER_LAYER+'-halo',ACCESS_HOVER_LAYER,ACCESS_HOVER_LAYER+'-ends'])if(map.getLayer(layer))map.setFilter(layer,
       ['all',['in',['get','lineId'],['literal',ids]],layer.endsWith('-ends')?['==',['get','connectorEnd'],true]:['==',['geometry-type'],'LineString']]);
-    if(id)map.getCanvas().style.cursor='pointer';
+    // Own only this hover override; leave the application's drawing/hit cursor intact.
+    map.getCanvas().classList.toggle('rockexplorer-approach-hover',Boolean(id));
   };
   const clearHover=()=>{if(frame)cancelAnimationFrame(frame);frame=0;pointer=undefined;highlight(undefined);};
   const hover=(event:MapMouseEvent)=>{

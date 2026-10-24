@@ -359,3 +359,6 @@
 .rockexplorer-list-surface[hidden]{display:none}
 .rockexplorer-list-surface-body{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain}
 .rockexplorer-list-surface>.explore-quick-views{flex-shrink:0;max-width:100%;overflow:auto}
+
+/* Approach hover must release the cursor to placement and drawing tools. */
+.maplibregl-canvas.rockexplorer-approach-hover{cursor:pointer!important}

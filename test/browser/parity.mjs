@@ -39,6 +39,7 @@ try{
   assert((await page.evaluate(app=>JSON.stringify(window.accessMaps[app].getFilter('rockdev-access-hover')),app)).includes('parking-link'),'Background refresh must preserve hover under a stationary pointer');
   await page.mouse.move(2,2);
   await page.waitForFunction(app=>!JSON.stringify(window.accessMaps[app].getFilter('rockdev-access-hover')).includes('parking-link'),app);
+  assert.equal(await page.evaluate(app=>window.accessMaps[app].getCanvas().classList.contains('rockexplorer-approach-hover'),app),false,'Leaving an approach must release its cursor override');
  }
  assert.equal(await page.getByRole('button',{name:'Edit place',exact:true}).count(),1);
  assert.equal(await page.getByRole('button',{name:'Download place',exact:true}).count(),1);
