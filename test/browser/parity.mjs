@@ -25,10 +25,10 @@ try{
   assert.equal(await section.locator('.rock-type-row').first().evaluate(e=>getComputedStyle(e).display),'flex');
   assert.ok((await section.locator('.rock-type-tree').boundingBox()).height<=161);
   assert.equal(await section.getByRole('img',{name:'Numbered topo',exact:true}).evaluate(img=>img.complete&&img.naturalWidth>0),true);
-  await page.waitForFunction(app=>window.accessMaps[app]?.getLayer('rockdev-access-connector-ends'),app);
+  await page.waitForFunction(app=>window.accessMaps[app]?.getLayer('rockdev-access-paths'),app);
   const access=await page.evaluate(async app=>{const map=window.accessMaps[app];return {features:(await map.getSource('rockdev-access-overlay').getData()).features,dash:map.getPaintProperty('rockdev-access-paths','line-dasharray')};},app);
-  assert.deepEqual(access.features.map(f=>f.geometry.type),['LineString','Point','LineString']);
-  assert.equal(access.features[0].properties.connector,true);assert.equal(access.features[2].properties.connector,false);assert.equal(access.dash[0],'case');
+  assert.deepEqual(access.features.map(f=>f.geometry.type),['LineString','LineString']);
+  assert(access.features.every(f=>f.geometry.type==='LineString'),'Normal approaches must not display point handles');assert.equal(access.features[0].properties.connector,true);assert.equal(access.features[1].properties.connector,false);assert.equal(access.dash[0],'case');
   await section.locator('canvas.maplibregl-canvas').scrollIntoViewIfNeeded();
   const hoverPoint=await page.evaluate(app=>{const map=window.accessMaps[app],p=map.project([-7.9998,39.6]),r=map.getCanvas().getBoundingClientRect();return {x:r.left+p.x,y:r.top+p.y};},app);
   await page.mouse.move(hoverPoint.x,hoverPoint.y+8);
