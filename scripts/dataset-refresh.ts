@@ -1,3 +1,4 @@
+import {pendingOverlayDisplays} from '../services/geography-api/src/overlay-display-builder.js';
 import type {DatabasePool} from '../services/geography-api/src/database.js';
 import {mkdir,realpath,readFile} from 'node:fs/promises';
 import {isAbsolute,resolve} from 'node:path';
@@ -12,7 +13,7 @@ import {buildDatasetStage,privateDatabase,refreshStageResources} from './lib/dat
 import {prepareDatasetPublication,stageDatasetPublication,activateDatasetPublication,finishDatasetPublication} from './lib/dataset-refresh-publication.js';
 
 const action=process.argv[2],inputFile=process.argv[3],credential=process.env.ROCKEXPLORER_DATABASE_URL_FILE,root=process.env.ROCKEXPLORER_REFRESH_ROOT;
-if(!credential||!root||!isAbsolute(root)||root==='/'||!isAbsolute(credential))throw Error('Owned refresh directory and private Rockdev database file required');
+if(!credential||!root||!isAbsolute(root)||root==='/'||!isAbsolute(credential))throw Error('Owned refresh directory and private Rockexplorer database file required');
 const connectionString=await privateDatabase(credential);
 if(process.getuid?.()===0){process.setgroups!([]);process.setgid!(62014);process.setuid!(62014);}
 await mkdir(root,{recursive:true,mode:0o700});if(await realpath(root)!==root)throw Error('Refresh root must not be a symlink');
@@ -54,7 +55,9 @@ async function main(){
       AND (refresh_deferred_until IS NULL OR refresh_deferred_until<=clock_timestamp())
       AND (state='PENDING' OR state='BUILDING' AND claim_until<clock_timestamp() OR state IN ('READY','FAILED') AND next_refresh_at<=clock_timestamp())
       ORDER BY requested_at,key LIMIT 1`)).rows[0];
-    return land?{kind:'land',key:land.key,stage:'land',memoryMiB:768,growthGiB:land.key==='dgt-cadastro'?48:4}:{kind:'idle'};
+    if(land)return {kind:'land',key:land.key,stage:'land',memoryMiB:768,growthGiB:land.key==='dgt-cadastro'?48:4};
+    if(await pendingOverlayDisplays(pool))return {kind:'overlays',key:'geology',stage:'overlays',memoryMiB:1536,growthGiB:8};
+    return {kind:'idle'};
   }
   if(action==='defer'){
     const request=z.object({key:DatasetRefreshKeySchema,reason:z.string().min(1).max(2000)}).strict().parse(await boundedJson(inputFile!,8192));

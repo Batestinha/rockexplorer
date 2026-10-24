@@ -1,3 +1,8 @@
+import {registerRetainedAssets} from './retained-assets.js';
+import {ConfigurationSchema} from './configuration.js';
+import {freezeGeographicPack} from './offline-freeze.js';
+import {loadGeographicRegion} from '@topomare/geography-map-delivery';
+import {GeographicSearchSnapshotSchema} from '@topomare/geography-contracts';
 import {datasetRefreshStatus,requestDatasetCheck} from './dataset-refresh-service.js';
 import {registerArchives} from './archives.js';
 import Fastify,{type FastifyServerOptions} from 'fastify';
@@ -41,12 +46,14 @@ export function buildServer(input:ServerInput){
   server.get('/health/live',async()=>({status:'ok',service:'rockexplorer'}));
   server.get('/health/ready',async()=>{if(!(await pool.query('SELECT 1 FROM rockexplorer.active_configuration WHERE singleton AND revision=$1',[config.revision])).rowCount)throw Error('geography_configuration_changed');return {status:'ok',revision:config.revision};});
   registerArchives(server,input,authenticate,layers);
+  registerRetainedAssets(server,input,authenticate);
   registerMapProvider({server,pool,authenticate,catalog:config.national,archiveRoot:input.archiveRoot,tiles,layers,global,...(navigation?{navigation}:{})});
   server.get('/v1/geography',{onRequest:authenticate},async()=>publicGeography(global.profile));
   server.get('/v1/catalog',{onRequest:authenticate},async()=>config.national);
   server.get('/v2/manifest',{onRequest:authenticate},async request=>{
+    const local=global.manifest();if(!global.profile.regional?.maps)return local;
     const regional=await server.inject({method:'GET',url:'/v1/manifest',headers:{authorization:request.headers.authorization!}});
-    const local=global.manifest();if(regional.statusCode!==200){if(local.sources.length)return local;throw new ProjectionError('regional_manifest_unavailable',503);}
+    if(regional.statusCode!==200){if(local.sources.length)return local;throw new ProjectionError('regional_manifest_unavailable',503);}
     const sources=regional.json<{sources:Array<{id:string;role:string;outdoorContract?:string}>}>().sources;
     return {...local,sources:[...local.sources,...sources.filter(s=>!global.owns(s.id)&&(s.role!=='VECTOR_BASEMAP'||Boolean(s.outdoorContract)||!local.sources.length))]};
   });
@@ -58,12 +65,13 @@ export function buildServer(input:ServerInput){
       entries:result.entries.map(({aliases,importance,sourceSnapshotId,...entry})=>({...entry,regionLabel:global.profile.regions.find(r=>r.id===entry.territory)?.label??entry.territory}))});
   });
   const opts={onRequest:authenticate};
-  server.get('/v1/tools/capabilities',opts,async()=>({schemaVersion:1,contract:'topomare.explorer-tools.v1',search:true,route:Boolean(navigation),inspect:true}));
+  server.get('/v1/tools/capabilities',opts,async()=>({schemaVersion:1,contract:'topomare.explorer-tools.v1',search:true,route:Boolean(navigation&&global.profile.regional?.routing),inspect:Boolean(global.profile.regional?.inspection)}));
   server.get('/v1/tools/search',opts,async request=>search.geographic(GeographicSearchQuerySchema.parse(request.query)));
-  server.get('/v1/tools/search-region',opts,async request=>search.offlineRegion('geography',request.query));
-  server.post('/v1/tools/route',{...opts,bodyLimit:4096},async request=>{if(!navigation)throw new ProjectionError('navigation_unavailable',503);return navigation.route(request.body);});
+  server.get('/v1/tools/search-region',opts,async request=>{if(!global.profile.regional?.searchDownloads)throw new ProjectionError('offline_search_unavailable',422);return search.offlineRegion('geography',request.query);});
+  server.post('/v1/tools/route',{...opts,bodyLimit:4096},async request=>{if(!navigation)throw new ProjectionError('navigation_unavailable',503);const body=z.object({origin:z.tuple([z.number(),z.number()]),destination:z.tuple([z.number(),z.number()])}).passthrough().parse(request.body);if(!global.profile.regional?.routing||!global.regionalAt(body.origin)||!global.regionalAt(body.destination))throw new ProjectionError('routing_outside_coverage',422);return navigation.route(request.body);});
   server.post('/v1/tools/inspect/:section',{...opts,bodyLimit:8192},async request=>{
     const section=z.enum(['icnf','classification','ownership','cadastral','geology']).parse((request.params as {section:string}).section),body=section==='icnf'?IcnfIdentifyRequestSchema.parse(request.body):CoordinateContextRequestSchema.parse(request.body);
+    if(!global.profile.regional?.inspection||!global.regionalAt(body.coordinate))throw new ProjectionError('inspection_outside_coverage',422);
     if(section==='cadastral')return cadastre.context(body,AbortSignal.timeout(15000));if(section==='classification'||section==='ownership')return land.context({...body,section});if(section==='geology')return layers.lneg.context({coordinates:[body.coordinate]});return read(c=>identifyIcnf(c,body));
   });
   const Rpc=z.object({args:z.array(z.unknown()).max(12)}).strict();
@@ -72,6 +80,20 @@ export function buildServer(input:ServerInput){
     const revision=(i:number)=>args[i]===undefined?undefined:z.string().regex(/^[0-9]{1,18}$/u).parse(args[i]);
     let result:unknown;
     switch(operation){
+      case 'packs.freeze':result=await freezeGeographicPack(pool,args[0],z.boolean().parse(args[1]),revision(2)??'0');break;
+      case 'packs.search':result=await read(c=>loadGeographicRegion(c,args[0],GeographicSearchSnapshotSchema.parse(args[1])));break;
+      case 'packs.imageryTile':{
+        const a=z.object({catalogVersion:z.string().max(240),sourceId:z.string().max(240),sourceVersion:z.string().max(240),revision:z.string().regex(/^[0-9]{1,18}$/u),z:z.number().int().min(0).max(24),x:z.number().int().nonnegative(),y:z.number().int().nonnegative(),bounds:z.object({west:z.number().min(-180).max(180),south:z.number().min(-85).max(85),east:z.number().min(-180).max(180),north:z.number().min(-85).max(85)}).strict()}).strict().parse(args[0]);
+        if(a.x>=2**a.z||a.y>=2**a.z||a.bounds.west>=a.bounds.east||a.bounds.south>=a.bounds.north)throw new ProjectionError('invalid_tile',400);
+        const row=(await pool.query("SELECT body FROM rockexplorer.dataset_configuration WHERE body->'national'->>'catalogVersion'=$1 ORDER BY created_at DESC LIMIT 1",[a.catalogVersion])).rows[0];
+        if(!row)throw new ProjectionError('frozen_map_revision_unavailable',404);
+        const frozen=ConfigurationSchema.parse(row.body).national;
+        const service=new NationalTileService(frozen,{get:async()=>undefined,put:async()=>undefined},{archiveRoot:input.archiveRoot,extent:a.bounds,offlineOnly:true,recordProvenance:true,publishedImagery:{candidates:(r,z,x,y)=>layers.imageryCandidates(r,z,x,y)}});
+        const tile=await service.browserTile(a.sourceId,a.sourceVersion,a.z,a.x,a.y,a.revision);
+        if(!tile.complete||!tile.resolvedSources)throw new ProjectionError('partial_provider_outage',503);
+        const provenance=JSON.stringify(tile.resolvedSources);if(Buffer.byteLength(provenance)>8192)throw new ProjectionError('imagery_provenance_too_large',503);
+        reply.header('x-geography-imagery-sources',provenance);result=tile.bytes;break;
+      }
       case 'national.tile':{const a=z.tuple([z.string().regex(/^[A-Za-z0-9._-]{1,240}$/u),z.string().regex(/^[A-Za-z0-9._-]{1,240}$/u),z.number().int().min(0).max(24),z.number().int().nonnegative(),z.number().int().nonnegative(),z.string().optional()]).parse(args);if(a[3]>=2**a[2]||a[4]>=2**a[2])throw new ProjectionError('invalid_tile',400);const tile=await tiles.browserTile(...a);reply.header('x-rockdev-imagery',tile.complete?'complete':'partial');if(tile.diagnostics)reply.header('x-rockdev-imagery-diagnostics',JSON.stringify(tile.diagnostics));result=tile.bytes;break;}
       case 'datasets.status':await authorize(request,'datasets.manage');result=await datasetRefreshStatus(pool);break;
       case 'datasets.request':await authorize(request,'datasets.manage');result=await requestDatasetCheck(pool,args[0],args[1],z.string().uuid().parse(args[2]));break;

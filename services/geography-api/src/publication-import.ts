@@ -46,6 +46,11 @@ export async function importPublication(pool:DatabasePool,raw:unknown,packetRoot
       for(const column of metadata.filter(c=>c.is_identity==='YES'))await client.query(`SELECT setval(pg_get_serial_sequence($1,$2),greatest(coalesce((SELECT max(${quote(column.column_name)}) FROM ${destination}),0),1),coalesce((SELECT max(${quote(column.column_name)}) FROM ${destination}),0)>0)`,['rockexplorer.'+table.table,column.column_name]);
     }
     await client.query("SELECT setval(pg_get_serial_sequence('rockexplorer.imagery_publications','revision'),greatest(coalesce((SELECT max(revision) FROM rockexplorer.imagery_publications),0),coalesce((SELECT max(revision) FROM rockexplorer.imagery_overview_publications),0),1),true)");
+    for(const artifact of publication.artifacts){
+      const prior=(await client.query('SELECT sha256,byte_size FROM rockexplorer.artifact_inventory WHERE kind=$1 AND key=$2',[artifact.kind,artifact.key])).rows[0];
+      if(prior&&(prior.sha256!==artifact.sha256||Number(prior.byte_size)!==artifact.byteSize))throw Error('Retained artifact identity was changed');
+      await client.query('INSERT INTO rockexplorer.artifact_inventory(kind,key,sha256,byte_size) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING',[artifact.kind,artifact.key,artifact.sha256,artifact.byteSize]);
+    }
     const json=canonicalJson(config),sha=createHash('sha256').update(json).digest('hex'),previous=(await client.query('SELECT sha256 FROM rockexplorer.dataset_configuration WHERE id=$1 AND revision=$2',[config.id,config.revision])).rows[0];
     if(previous&&previous.sha256!==sha)throw Error('Dataset configuration revision was changed');
     await client.query('INSERT INTO rockexplorer.dataset_configuration(id,revision,sha256,body) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING',[config.id,config.revision,sha,json]);

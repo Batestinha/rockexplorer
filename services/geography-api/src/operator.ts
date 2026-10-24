@@ -1,4 +1,6 @@
 import pg from 'pg';
+import {captureGeographyRecovery,restoreGeographyRecovery} from './recovery.js';
+import {importQuotaHandoff} from './quota-handoff.js';
 import {readFile,open} from 'node:fs/promises';
 import {constants} from 'node:fs';
 import {resolve,isAbsolute} from 'node:path';
@@ -9,12 +11,21 @@ import {z} from 'zod';
 const action=process.argv[2],pool=new pg.Pool({connectionString:(await privateFile(process.env.ROCKEXPLORER_DATABASE_URL_FILE,4096)).trim(),max:2});
 try{
   if(action==='migrate'){await migrate(pool,resolve(import.meta.dirname,'../../../db/migrations'));console.info(JSON.stringify({action,status:'complete'}));}
+  else if(action==='capture'||action==='restore'){
+    const directory=process.argv[3];if(!directory||!isAbsolute(directory))throw Error('An absolute recovery directory is required');
+    const connection=(await privateFile(process.env.ROCKEXPLORER_DATABASE_URL_FILE,4096)).trim();
+    if(action==='capture')console.info(JSON.stringify(await captureGeographyRecovery(connection,directory)));
+    else {const root=(name:string)=>{const path=process.env[name];if(!path||!isAbsolute(path))throw Error('Owned recovery root required');return path;};
+      console.info(JSON.stringify(await restoreGeographyRecovery(connection,directory,{ARCHIVE:root('ROCKEXPLORER_ARCHIVE_ROOT'),GLOBAL_ARCHIVE:root('ROCKEXPLORER_GLOBAL_MAP_ROOT'),ARTIFACT:root('ROCKEXPLORER_ARTIFACT_ROOT'),NAVIGATION:root('ROCKEXPLORER_ARCHIVE_ROOT')})));}
+  }
   else if(action==='import'){
     const directory=process.argv[3];if(!directory||!isAbsolute(directory))throw Error('An absolute publication directory is required');
     const handle=await open(resolve(directory,'manifest.json'),constants.O_RDONLY|constants.O_NOFOLLOW);let manifest:unknown;
     try{const stat=await handle.stat();if(!stat.isFile()||stat.size>128*1024**2)throw Error('Publication manifest exceeds its bound');manifest=JSON.parse(await handle.readFile('utf8'));}finally{await handle.close();}
     const root=(name:string)=>{const path=process.env[name];if(!path||!isAbsolute(path))throw Error('Missing owned artifact root');return path;};
     console.info(JSON.stringify(await importPublication(pool,manifest,directory,{ARCHIVE:root('ROCKEXPLORER_ARCHIVE_ROOT'),GLOBAL_ARCHIVE:root('ROCKEXPLORER_GLOBAL_MAP_ROOT'),ARTIFACT:root('ROCKEXPLORER_ARTIFACT_ROOT'),NAVIGATION:root('ROCKEXPLORER_ARCHIVE_ROOT')})));
+  }else if(action==='quota-handoff'){
+    console.info(JSON.stringify(await importQuotaHandoff(pool,JSON.parse(await privateFile(process.argv[3],1024*1024)))));
   }else if(action==='roles'){
     const definitions=z.array(z.object({role:z.enum(['rockexplorer_api','rockexplorer_worker']),passwordFile:z.string()}).strict()).length(2).refine(entries=>new Set(entries.map(e=>e.role)).size===2).parse(JSON.parse(await privateFile(process.argv[3])));
     const client=await pool.connect();try{await client.query('BEGIN');
@@ -32,6 +43,6 @@ try{
       await client.query('GRANT UPDATE(next_refresh_at) ON rockexplorer.geographic_sources TO rockexplorer_api');
       await client.query('COMMIT');console.info(JSON.stringify({action,status:'complete'}));
     }catch(e){await client.query('ROLLBACK');throw e;}finally{client.release();}
-  }else throw Error('Use migrate, import, or roles');
+  }else throw Error('Use migrate, import, quota-handoff, roles, capture, or restore');
 }catch(error){console.error(JSON.stringify({action,status:'failed',error:error instanceof Error?error.message:'operator_failed'}));process.exitCode=1;}
 finally{await pool.end();}

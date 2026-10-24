@@ -304,6 +304,15 @@ export async function seedClassificationDetail(db:DiscoveryDatabase,id:string,in
   return true;
 }
 
+const overlayFingerprint=(input:Input)=>discoveryDigest({processingVersion:1,
+        ...(input.layer.key==='land.classification'?{precisionMethod:'area-merged-coverage-v1',minimumRegionTileUnits:4,protectedCellBoundaries:true}:
+          {precisionMethod:'shared-linework-v1',precisionTileUnits:4}),
+        ...(input.composite?{linearPrecisionMethod:'merged-grid-v1'}:{}),key:input.layer.key,snapshot:input.layer.snapshotId,bindings:input.bindings});
+export async function pendingOverlayDisplays(pool:DatabasePool){
+  for(const input of await inputs(pool))if(!(await pool.query(`SELECT 1 FROM rockexplorer.overlay_display_activation a JOIN rockexplorer.overlay_display_releases r ON r.id=a.release_id WHERE a.layer_id=$1 AND r.fingerprint=$2`,[input.layer.id,overlayFingerprint(input)])).rowCount)return true;
+  return false;
+}
+
 export async function refreshOverlayDisplays(pool:DatabasePool,signal?:AbortSignal,options:{activate?:boolean;layerKeys?:readonly string[]}={}){
   const lock=await pool.connect();let locked=false;const releases:{layerId:string;releaseId:string}[]=[];
   const land=new LandContextService(pool),geology=new PublishedGeologyService(pool);
@@ -316,10 +325,7 @@ export async function refreshOverlayDisplays(pool:DatabasePool,signal?:AbortSign
     const available=await inputs(pool);
     if(options.layerKeys?.some(key=>!available.some(input=>input.layer.key===key)))throw Error('Requested display layer is unavailable');
     for(const input of available.filter(input=>!options.layerKeys||options.layerKeys.includes(input.layer.key))){
-      signal?.throwIfAborted();const fingerprint=discoveryDigest({processingVersion:1,
-        ...(input.layer.key==='land.classification'?{precisionMethod:'area-merged-coverage-v1',minimumRegionTileUnits:4,protectedCellBoundaries:true}:
-          {precisionMethod:'shared-linework-v1',precisionTileUnits:4}),
-        ...(input.composite?{linearPrecisionMethod:'merged-grid-v1'}:{}),key:input.layer.key,snapshot:input.layer.snapshotId,bindings:input.bindings});
+      signal?.throwIfAborted();const fingerprint=overlayFingerprint(input);
       try{
         const id=await discoveryTransaction(pool,async db=>{
           await db.query("SET LOCAL statement_timeout='60s'");await db.query("SET LOCAL work_mem='8MB'");

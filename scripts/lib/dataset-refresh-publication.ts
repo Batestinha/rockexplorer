@@ -1,3 +1,5 @@
+import {recordGeographicArtifact} from '../../services/geography-api/src/artifact-inventory.js';
+import {configuration,ConfigurationSchema} from '../../services/geography-api/src/configuration.js';
 import {randomUUID,createHash} from 'node:crypto';
 import {constants} from 'node:fs';
 import {mkdir,writeFile,open,copyFile,link,unlink} from 'node:fs/promises';
@@ -82,10 +84,12 @@ export async function prepareDatasetPublication(pool:pg.Pool,claim:BuildClaim,ro
     rollback.geologyId=current.release_id;
   }else if(!['orthophotos','lidar'].includes(claim.key))throw Error('Unknown dataset publication');
   const next=RockdevGeospatialDeploymentManifestSchema.parse(manifest);
+  const previousConfiguration=await configuration(pool),nextConfiguration=ConfigurationSchema.parse({...previousConfiguration,revision:'refresh-'+id,national:next.catalog});
+  await save(join(directory,'configuration-before.json'),previousConfiguration);await save(join(directory,'configuration.json'),nextConfiguration);
   for(const a of next.artifacts){const source=paths.get(a.fileName);if(source)await retainRefreshFile(source,join(directory,'archives',a.fileName),a);}
   const plan={schemaVersion:1,id,versionId:claim.versionId,key:claim.key,createdAt:at,
     previousManifestSha256:sha(previous),nextManifestSha256:sha(next),mapChanged:next.catalog.catalogVersion!==previous.catalog.catalogVersion,
-    catalogVersion:next.catalog.catalogVersion,activation,rollback,sourcePublishedAt,imported:claim.checkpoint.imported!==false};
+    catalogVersion:next.catalog.catalogVersion,previousConfigurationSha256:sha(previousConfiguration),nextConfigurationSha256:sha(nextConfiguration),activation,rollback,sourcePublishedAt,imported:claim.checkpoint.imported!==false};
   await save(join(directory,'previous-manifest.json'),previous);await save(join(directory,'manifest.json'),next);await save(join(directory,'publication.json'),plan);
   const owned=await pool.query(`UPDATE rockexplorer.dataset_refresh_jobs SET state='PUBLISHING',checkpoint=checkpoint||jsonb_build_object('publicationId',$3::text)
     WHERE version_id=$1 AND claim_token=$2 AND claim_until>clock_timestamp()`,[claim.versionId,claim.token,id]);
@@ -98,19 +102,19 @@ export async function stageDatasetPublication(pool:pg.Pool,claim:BuildClaim,root
   const mapRoot=process.env.ROCKEXPLORER_MAP_DATA_ROOT!,work=join(root,'versions',claim.versionId),manifest=RockdevGeospatialDeploymentManifestSchema.parse(await boundedJson(join(directory,'manifest.json'),8*1024**2));
   if(sha(manifest)!==plan.nextManifestSha256)throw Error('Prepared catalog was altered');
   for(const a of manifest.artifacts){if(!plan.mapChanged||!manifest.changedArtifactIds.includes(a.artifactId))continue;
-    await retainRefreshFile(join(directory,'archives',a.fileName),join(mapRoot,a.fileName),a);}
+    await retainRefreshFile(join(directory,'archives',a.fileName),join(mapRoot,a.fileName),a);await recordGeographicArtifact(pool,{kind:a.fileName.endsWith('.nav')?'NAVIGATION':'ARCHIVE',key:a.fileName,sha256:a.sha256,byteSize:a.byteSize});}
   if(claim.key==='osm-portugal'){
     const id=z.string().parse(plan.activation.geographic.approachReleaseId),source=join(work,'approach-map'),prefix=join('approach-network',id);
     const network=ApproachNetworkManifestSchema.parse(await boundedJson(join(source,prefix,'manifest.json'),8*1024**2));
     if(network.source.sha256!==plan.activation.geographic.sourceSha256)throw Error('Approach network is not the candidate OSM snapshot');
-    for(const a of network.shards)await retainRefreshFile(join(source,a.path),join(mapRoot,a.path),a);
+    for(const a of network.shards){await retainRefreshFile(join(source,a.path),join(mapRoot,a.path),a);await recordGeographicArtifact(pool,{kind:'ARCHIVE',key:a.path,sha256:a.sha256,byteSize:a.byteSize});}
     for(const name of ['manifest.json','build-receipt.json'])await retainRefreshFile(join(source,prefix,name),join(mapRoot,prefix,name),await fileBinding(join(source,prefix,name)));
     await pool.query(`INSERT INTO rockexplorer.approach_network_releases(release_id,manifest_sha256,manifest) VALUES($1,$2,$3) ON CONFLICT DO NOTHING`,[id,sha(network),canonicalJson(network)]);
     if((await pool.query('SELECT manifest_sha256 FROM rockexplorer.approach_network_releases WHERE release_id=$1',[id])).rows[0]?.manifest_sha256!==sha(network))throw Error('Prepared approach network conflicts with a retained version');
   }
   if(claim.key==='geology'){
     const source=z.string().parse(plan.activation.geologyDirectory),release=GeologyDataReleaseSchema.parse(await boundedJson(join(source,'release.json'))),storeRoot=process.env.ROCKEXPLORER_ARTIFACT_ROOT!;
-    for(const artifact of [release.artifact,release.sourceEvidence])await retainRefreshFile(join(source,'artifacts',artifact.key),join(storeRoot,artifact.key),artifact);
+    for(const artifact of [release.artifact,release.sourceEvidence]){await retainRefreshFile(join(source,'artifacts',artifact.key),join(storeRoot,artifact.key),artifact);await recordGeographicArtifact(pool,{...artifact,kind:'ARTIFACT'});}
     await importGeologyDataRelease(pool,release,new DiscoveryArtifactStore(storeRoot));
   }
   return {staged:true,publicationId};
@@ -118,13 +122,29 @@ export async function stageDatasetPublication(pool:pg.Pool,claim:BuildClaim,root
 export async function activateDatasetPublication(pool:pg.Pool,claim:BuildClaim,root:string,publicationId:string,rollback=false){
   const plan=z.record(z.any()).parse(await boundedJson(join(root,'publications',z.string().uuid().parse(publicationId),'publication.json')));
   if(plan.versionId!==claim.versionId)throw Error('Publication belongs to another candidate');const activation=rollback?plan.rollback:plan.activation;
-  if(activation.geographic)await activateGeographicSnapshot(pool,activation.geographic);
+  const directory=join(root,'publications',publicationId),before=ConfigurationSchema.parse(await boundedJson(join(directory,'configuration-before.json'),16*1024**2)),next=ConfigurationSchema.parse(await boundedJson(join(directory,'configuration.json'),16*1024**2));
+  if(sha(before)!==plan.previousConfigurationSha256||sha(next)!==plan.nextConfigurationSha256)throw Error('Publication configuration changed');
+  const expected=rollback?next:before,target=rollback?before:next,db=await pool.connect();
+  try{await db.query('BEGIN');await db.query("SELECT pg_advisory_xact_lock(hashtextextended('rockexplorer:publication-import',0))");
+    const owned=(await db.query(`SELECT 1 FROM rockexplorer.dataset_refresh_jobs j JOIN rockexplorer.dataset_refresh_versions v ON v.id=j.version_id JOIN rockexplorer.dataset_refresh_schedules s ON s.key=v.key
+      WHERE j.version_id=$1 AND j.claim_token=$2 AND j.claim_until>clock_timestamp() AND (s.observed_fingerprint=v.fingerprint OR $3) FOR UPDATE OF j`,[claim.versionId,claim.token,rollback])).rowCount;
+    if(!owned)throw Error('Publication lease expired or source superseded');
+    const active=(await db.query('SELECT id,revision FROM rockexplorer.active_configuration WHERE singleton FOR UPDATE')).rows[0];
+    if(active?.id!==target.id||active?.revision!==target.revision){
+      if(active?.id!==expected.id||active?.revision!==expected.revision)throw Error('Concurrent geographic configuration prevents activation');
+  if(activation.geographic)await activateGeographicSnapshot(pool,activation.geographic,db);
   if(activation.geologyId)await activateGeologyDataRelease(pool,z.string().uuid().parse(activation.geologyId),
-    z.string().uuid().parse(rollback?plan.activation.geologyId:plan.rollback.geologyId));
+    z.string().uuid().parse(rollback?plan.activation.geologyId:plan.rollback.geologyId),db);
+      await db.query('INSERT INTO rockexplorer.dataset_configuration(id,revision,sha256,body) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING',[target.id,target.revision,sha(target),canonicalJson(target)]);
+      const binding=(await db.query('SELECT sha256 FROM rockexplorer.dataset_configuration WHERE id=$1 AND revision=$2',[target.id,target.revision])).rows[0];if(binding.sha256!==sha(target))throw Error('Geographic configuration identity changed');
+      await db.query('UPDATE rockexplorer.active_configuration SET id=$1,revision=$2 WHERE singleton',[target.id,target.revision]);
+    }
   if(rollback){
-    await pool.query(`INSERT INTO rockexplorer.dataset_refresh_publications(id,version_id,action,receipt)
+    await db.query(`INSERT INTO rockexplorer.dataset_refresh_publications(id,version_id,action,receipt)
       VALUES($1,$2,'ROLLBACK',$3)`,[randomUUID(),claim.versionId,canonicalJson({publicationId,restored:activation})]);
   }
+    await db.query('COMMIT');
+  }catch(error){await db.query('ROLLBACK');throw error;}finally{db.release();}
   return {activated:true,rollback,publicationId};
 }
 export async function finishDatasetPublication(pool:pg.Pool,claim:BuildClaim,root:string,publicationId:string,release:unknown){

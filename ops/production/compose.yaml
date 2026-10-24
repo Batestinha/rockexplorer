@@ -52,6 +52,7 @@ services:
       ROCKEXPLORER_GEOAPIFY_KEY_FILE: /run/secrets/geoapify-key
       ROCKEXPLORER_ARTIFACT_ROOT: /geography/artifacts
       ROCKEXPLORER_ARCHIVE_ROOT: /geography/archives
+      ROCKEXPLORER_MAP_DATA_ROOT: /geography/archives
       ROCKEXPLORER_GLOBAL_MAP_ROOT: /geography/global
       ROCKEXPLORER_CACHE_ROOT: /cache
       ROCKEXPLORER_NAVIGATION_ORIGIN: http://navigation:8002
@@ -63,8 +64,8 @@ services:
       - {source: tls_cert, target: tls-cert, uid: "62014", gid: "62014", mode: 0444}
       - {source: geoapify_key, target: geoapify-key, uid: "62014", gid: "62014", mode: 0400}
     volumes:
-      - {type: bind, source: '${ROCKEXPLORER_DATA_ROOT:?owned geography data root}', target: /geography, read_only: true}
-      - {type: bind, source: '${ROCKEXPLORER_CACHE_ROOT:?owned geography cache root}', target: /cache}
+      - {type: volume, source: geography_data, target: /geography, read_only: true, volume: {nocopy: true}}
+      - {type: volume, source: geography_cache, target: /cache, volume: {nocopy: true}}
     ports: ["127.0.0.1:${ROCKEXPLORER_HEALTH_PORT:?private health port}:8081"]
     networks:
       database: {}
@@ -105,6 +106,7 @@ services:
       ROCKEXPLORER_DATABASE_URL_FILE: /run/secrets/worker-database-url
       ROCKEXPLORER_ARTIFACT_ROOT: /geography/artifacts
       ROCKEXPLORER_ARCHIVE_ROOT: /geography/archives
+      ROCKEXPLORER_MAP_DATA_ROOT: /geography/archives
       ROCKEXPLORER_GLOBAL_MAP_ROOT: /geography/global
       ROCKEXPLORER_REFRESH_ROOT: /work
       ROCKEXPLORER_PUBLIC_MAP_ORIGIN: https://rockexplorer:8443
@@ -112,8 +114,8 @@ services:
     secrets:
       - {source: worker_database_url, target: worker-database-url, uid: "62014", gid: "62014", mode: 0400}
     volumes:
-      - {type: bind, source: '${ROCKEXPLORER_DATA_ROOT:?owned geography data root}', target: /geography}
-      - {type: bind, source: '${ROCKEXPLORER_WORK_ROOT:?owned bounded work root}', target: /work}
+      - {type: volume, source: geography_data, target: /geography, volume: {nocopy: true}}
+      - {type: volume, source: geography_work, target: /work, volume: {nocopy: true}}
     networks: [database, outbound]
 secrets:
   database_password: {file: '${ROCKEXPLORER_DATABASE_PASSWORD_FILE:?private owner password}'}
@@ -124,6 +126,9 @@ secrets:
   tls_cert: {file: '${ROCKEXPLORER_TLS_CERT_FILE:?TLS certificate}'}
   geoapify_key: {file: '${ROCKEXPLORER_GEOAPIFY_KEY_FILE:?private geographic search capability}'}
 volumes:
+  geography_data: {external: true, name: topomare-rockexplorer-geography-v1}
+  geography_cache: {external: true, name: topomare-rockexplorer-cache-v1}
+  geography_work: {external: true, name: topomare-rockexplorer-work-v1}
   database_data: {external: true, name: '${ROCKEXPLORER_DATABASE_VOLUME:?exact owned database volume}'}
 networks:
   database: {internal: true, name: rockexplorer-database}

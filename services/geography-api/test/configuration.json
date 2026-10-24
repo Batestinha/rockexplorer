@@ -119,6 +119,14 @@
       "coverage": "WORLD",
       "dailyLimit": 10,
       "requestsPerSecond": 1
+    },
+    "regional": {
+      "coverage": "WORLD",
+      "maps": true,
+      "searchDownloads": true,
+      "routing": true,
+      "inspection": true,
+      "access": true
     }
   }
 }

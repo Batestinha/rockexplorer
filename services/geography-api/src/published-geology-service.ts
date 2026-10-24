@@ -128,8 +128,8 @@ export async function importGeologyDataRelease(pool:DatabasePool,raw:unknown,sto
     return {id,revision:row.revision,replayed:false};
   });
 }
-export async function activateGeologyDataRelease(pool:DatabasePool,id:string,expectedPrevious?:string){
-  return discoveryTransaction(pool,async db=>{
+export async function activateGeologyDataRelease(pool:DatabasePool,id:string,expectedPrevious?:string,transaction?:import('pg').PoolClient){
+  const work=async(db:import('pg').PoolClient)=>{
     await db.query("SELECT pg_advisory_xact_lock(hashtext('rockdev-geology-data-activation'))");
     const release=(await db.query<{revision:string}>('SELECT revision::text FROM rockexplorer.geology_data_releases WHERE id=$1',[id])).rows[0];
     if(!release)throw Error('Geology release has not been retained');
@@ -137,5 +137,5 @@ export async function activateGeologyDataRelease(pool:DatabasePool,id:string,exp
     if(expectedPrevious!==undefined&&current?.release_id!==expectedPrevious&&current?.release_id!==id)throw Error('Active geology changed; reprepare the publication');
     if(current?.release_id!==id)await db.query('INSERT INTO rockexplorer.geology_data_activations(release_id) VALUES($1)',[id]);
     return {id,revision:release.revision};
-  });
+  };return transaction?work(transaction):discoveryTransaction(pool,work);
 }

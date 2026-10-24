@@ -23,7 +23,9 @@ async function verify(artifact:DiscoveryArtifact,signal:AbortSignal){
   const path=resolve(store,artifact.key),info=await lstat(path);
   if(await realpath(path)!==path||!info.isFile()||info.size!==artifact.byteSize)throw Error('Artifact identity changed');
   const hash=createHash('sha256');for await(const chunk of createReadStream(path)){signal.throwIfAborted();hash.update(chunk);}
-  if(hash.digest('hex')!==artifact.sha256)throw Error('Artifact checksum changed');return path;
+  if(hash.digest('hex')!==artifact.sha256)throw Error('Artifact checksum changed');
+  await pool.query("INSERT INTO rockexplorer.artifact_inventory(kind,key,sha256,byte_size) VALUES('ARTIFACT',$1,$2,$3) ON CONFLICT DO NOTHING",[artifact.key,artifact.sha256,artifact.byteSize]);
+  const retained=(await pool.query("SELECT sha256,byte_size FROM rockexplorer.artifact_inventory WHERE kind='ARTIFACT' AND key=$1",[artifact.key])).rows[0];if(retained.sha256!==artifact.sha256||Number(retained.byte_size)!==artifact.byteSize)throw Error('Artifact inventory identity changed');return path;
 }
 async function pass(){
   // Session lock spans acquisition, verification and publication, so two worker

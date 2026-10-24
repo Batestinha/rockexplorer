@@ -4,6 +4,14 @@
 ARG NODE_IMAGE
 ARG GEOSPATIAL_IMAGE
 ARG NAVIGATION_IMAGE
+ARG POSTGRES_TOOLS_IMAGE
+FROM ${POSTGRES_TOOLS_IMAGE} AS postgres-tools
+USER 0:0
+RUN mkdir -p /geography-pg-tools/bin /geography-pg-tools/lib \
+ && cp /usr/lib/postgresql/17/bin/pg_dump /usr/lib/postgresql/17/bin/pg_restore /geography-pg-tools/bin/ \
+ && ldd /geography-pg-tools/bin/pg_dump /geography-pg-tools/bin/pg_restore | awk '/=> \// {print $3}' | sort -u > /tmp/pg-tool-libraries \
+ && while read -r library; do case "$library" in */libc.so.6|*/libm.so.6|*/libpthread.so.0|*/libdl.so.2) ;; *) cp -L "$library" /geography-pg-tools/lib/ ;; esac; done < /tmp/pg-tool-libraries
+
 FROM ${NODE_IMAGE} AS build
 WORKDIR /workspace
 COPY package.json package-lock.json tsconfig.backend.json tsconfig.processing.json ./
@@ -38,6 +46,10 @@ USER 0:0
 RUN rm -rf /workspace /app /src
 WORKDIR /workspace
 COPY --from=build /workspace/ /workspace/
+COPY --from=postgres-tools /geography-pg-tools/ /opt/rockexplorer-postgres/
+COPY --chmod=0555 ops/images/postgres-tool /usr/local/bin/pg_dump
+COPY --chmod=0555 ops/images/postgres-tool /usr/local/bin/pg_restore
+RUN pg_dump --version && pg_restore --version
 ARG SOURCE_COMMIT
 ARG SOURCE_TREE
 LABEL org.opencontainers.image.revision=${SOURCE_COMMIT} de.topomare.source.tree=${SOURCE_TREE} de.topomare.rockexplorer.source-tree=${SOURCE_TREE}
