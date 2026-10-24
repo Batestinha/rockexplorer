@@ -1,0 +1,67 @@
+import {beforeAll,afterAll,describe,it,expect} from 'vitest';
+import pg from 'pg';
+import {randomUUID,createHash} from 'node:crypto';
+import {readFile,mkdtemp,writeFile,rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {migrate} from '../src/migrate.js';
+import {importPublication} from '../src/publication-import.js';
+import {ConfigurationSchema} from '../src/configuration.js';
+import {runSourcePass} from '../src/source-worker.js';
+import {acquireScanningSource} from '../src/scanning-source-adapters.js';
+import {buildServer} from '../src/server.js';
+const fixtureText=await readFile(new URL('./configuration.json',import.meta.url),'utf8');
+const url=process.env.GEOGRAPHY_TEST_DATABASE_URL;
+describe.skipIf(!url)('independent geography publication',()=>{
+  const database='geography_it_'+randomUUID().replaceAll('-','');let pool:pg.Pool,admin:pg.Pool,root:string;
+  const configuration=ConfigurationSchema.parse(JSON.parse(fixtureText));
+  beforeAll(async()=>{admin=new pg.Pool({connectionString:url!});await admin.query(`CREATE DATABASE "${database}"`);console.info(JSON.stringify({testDatabaseCreated:database}));const connection=new URL(url!);connection.pathname='/'+database;pool=new pg.Pool({connectionString:connection.href,max:4});root=await mkdtemp(join(tmpdir(),'geography-publication-'));console.info(JSON.stringify({testDirectoryCreated:root}));await migrate(pool,new URL('../../../db/migrations',import.meta.url).pathname);},30000);
+  afterAll(async()=>{await pool?.end();if(admin){await admin.query(`DROP DATABASE IF EXISTS "${database}"`);await admin.end();console.info(JSON.stringify({testDatabaseRemoved:database}));}if(root)await rm(root,{recursive:true,force:true});});
+  const sha=(b:Buffer)=>createHash('sha256').update(b).digest('hex');
+  async function packet(color='#A855F7'){
+    const bytes=Buffer.from(`1,${color},#22D3EE,#F4511E,2026-01-01T00:00:00Z,,,\n`),hash=sha(bytes);await writeFile(join(root,hash+'.part'),bytes);
+    return {schemaVersion:1,contract:'topomare.geography-publication.v1',id:randomUUID(),producer:'rockdev',createdAt:'2026-01-01T00:00:00.000Z',configuration,tables:[{table:'map_appearance_revisions',columns:['revision','region_color','area_color','sector_color','updated_at','actor_user_id','mutation_id','request_sha256'],rows:1,files:[{file:hash+'.part',sha256:hash,byteSize:bytes.length}]}],artifacts:[]};
+  }
+  const roots=()=>({ARCHIVE:root,GLOBAL_ARCHIVE:root,ARTIFACT:root,NAVIGATION:root});
+  it('fails before activation when a checksum differs',async()=>{const p=await packet();await writeFile(join(root,p.tables[0]!.files[0]!.file),'corrupted');await expect(importPublication(pool,p,root,roots())).rejects.toThrow(/size|checksum/u);expect((await pool.query('SELECT 1 FROM rockexplorer.active_configuration')).rowCount).toBe(0);});
+  it('atomically imports and replays the frozen edition without changing its history',async()=>{const p=await packet();expect(await importPublication(pool,p,root,roots())).toMatchObject({id:p.id,replayed:false});expect(await importPublication(pool,p,root,roots())).toMatchObject({id:p.id,replayed:true});expect((await pool.query('SELECT region_color FROM rockexplorer.map_appearance_revisions')).rows).toEqual([{region_color:'#A855F7'}]);});
+  it('rejects a new packet that attempts to change an existing published revision',async()=>{const p=await packet('#123456');await expect(importPublication(pool,p,root,roots())).rejects.toThrow(/history/u);expect((await pool.query('SELECT region_color FROM rockexplorer.map_appearance_revisions')).rows[0].region_color).toBe('#A855F7');expect((await pool.query('SELECT 1 FROM rockexplorer.publication_imports')).rowCount).toBe(1);});
+  it('never accepts foreign application tables',async()=>{const p=await packet();p.tables[0]!.table='users';await expect(importPublication(pool,p,root,roots())).rejects.toThrow(/unowned/u);});
+  it('enforces the separate Rockdb read credential before database access and appearance changes',async()=>{
+    const rockdb='b'.repeat(48),rockdev='d'.repeat(48),server=buildServer({pool,configuration,credentials:[{client:'rockdb',sha256:sha(Buffer.from(rockdb)),permissions:['read']},{client:'rockdev',sha256:sha256(rockdev),permissions:['read','appearance.write']}],archiveRoot:root,globalMapRoot:root,cacheRoot:root});
+    function sha256(v:string){return sha(Buffer.from(v));}
+    try{
+      expect((await server.inject({url:'/v1/map-appearance'})).statusCode).toBe(401);
+      expect((await server.inject({url:'/v1/map-appearance',headers:{authorization:'Bearer '+rockdb,cookie:'session=blocked'}})).statusCode).toBe(401);
+      expect((await server.inject({url:'/v1/map-appearance',headers:{authorization:'Bearer '+rockdb}})).json()).toMatchObject({revision:1,containerColors:{REGION:'#A855F7'}});
+      const command={expectedRevision:1,mutationId:randomUUID(),containerColors:{REGION:'#123456',AREA:'#654321',SECTOR:'#112233'}},request={method:'POST' as const,url:'/v1/rpc/appearance.update',payload:{args:[randomUUID(),command]}};
+      expect((await server.inject({...request,headers:{authorization:'Bearer '+rockdb}})).statusCode).toBe(403);
+      expect((await server.inject({...request,headers:{authorization:'Bearer '+rockdev}})).json()).toMatchObject({revision:2,containerColors:command.containerColors});
+      expect((await server.inject({url:'/v2/manifest',headers:{authorization:'Bearer '+rockdb}})).json()).toMatchObject({contract:'topomare.maps-2d-provider.v2',sources:[{id:'ortofotos'}]});
+    }finally{await server.close();}
+  });
+
+  it('publishes public source pages atomically and retains the last complete edition on failure',async()=>{
+    const source=randomUUID(),actor=randomUUID();
+    await pool.query(`INSERT INTO rockexplorer.geographic_sources(id,key,label,adapter_key,adapter_kind,adapter_config,created_by)
+      VALUES($1,'fixture-source','Public fixture','geojson-http','STRUCTURED_FILE','{"url":"https://example.org/places.geojson"}',$2)`,[source,actor]);
+    await pool.query("INSERT INTO rockexplorer.source_publication_policies(source_id,definition,manifest_version,publication_allowed) VALUES($1,'{}',1,true)",[source]);
+    const document={type:'FeatureCollection',features:[{type:'Feature',id:'one',geometry:{type:'Point',coordinates:[-8,40]},properties:{name:'Original'}}]};
+    const acquire:typeof acquireScanningSource=(adapter,signal,_read,sink)=>acquireScanningSource(adapter,signal,async()=>({value:document,sha256:'a'.repeat(64),byteSize:120}),sink);
+    expect(await runSourcePass(pool,new AbortController().signal,acquire)).toBe(true);
+    const previous=(await pool.query('SELECT active_snapshot_id FROM rockexplorer.geographic_sources WHERE id=$1',[source])).rows[0].active_snapshot_id;
+    expect((await pool.query('SELECT name FROM rockexplorer.source_features WHERE snapshot_id=$1',[previous])).rows).toEqual([{name:'Original'}]);
+    await pool.query("UPDATE rockexplorer.geographic_sources SET next_refresh_at='epoch' WHERE id=$1",[source]);
+    await expect(runSourcePass(pool,new AbortController().signal,async()=>{throw Error('Incomplete upstream page');})).rejects.toThrow('Incomplete');
+    expect((await pool.query('SELECT active_snapshot_id FROM rockexplorer.geographic_sources WHERE id=$1',[source])).rows[0].active_snapshot_id).toBe(previous);
+    expect((await pool.query('SELECT count(*)::int n FROM rockexplorer.source_staged_features')).rows[0].n).toBe(0);
+    await pool.query("UPDATE rockexplorer.geographic_sources SET next_refresh_at='epoch' WHERE id=$1",[source]);
+    await pool.query('UPDATE rockexplorer.source_publication_policies SET publication_allowed=false WHERE source_id=$1',[source]);
+    expect(await runSourcePass(pool,new AbortController().signal,acquire)).toBe(false);
+  });
+  it('reports stale appearance mutations as conflicts',async()=>{
+    const token='c'.repeat(48),server=buildServer({pool,configuration,credentials:[{client:'rockdev',sha256:sha(Buffer.from(token)),permissions:['read','appearance.write']},{client:'rockdb',sha256:sha(Buffer.from('b'.repeat(48))),permissions:['read']}],archiveRoot:root,globalMapRoot:root,cacheRoot:root});
+    try{expect((await server.inject({method:'POST',url:'/v1/rpc/appearance.update',headers:{authorization:'Bearer '+token},payload:{args:[randomUUID(),{expectedRevision:1,mutationId:randomUUID(),containerColors:{REGION:'#123456',AREA:'#654321',SECTOR:'#112233'}}]}})).statusCode).toBe(409);}
+    finally{await server.close();}
+  });
+});

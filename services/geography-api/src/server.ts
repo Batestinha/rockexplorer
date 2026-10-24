@@ -1,0 +1,117 @@
+import {datasetRefreshStatus,requestDatasetCheck} from './dataset-refresh-service.js';
+import {registerArchives} from './archives.js';
+import Fastify,{type FastifyServerOptions} from 'fastify';
+import {z} from 'zod';
+import {createHash} from 'node:crypto';
+import {GeographicSearchQuerySchema,GlobalGeographicResultSchema,publicGeography,CoordinateContextRequestSchema,IcnfIdentifyRequestSchema} from '@topomare/geography-contracts';
+import {NationalTileCache,NationalTileService} from '@topomare/geography-map-delivery';
+import type {DatabasePool} from './database.js';
+import type {Configuration} from './configuration.js';
+import {providerAuthorization,type ProviderCredentials} from './provider-auth.js';
+import {registerMapProvider} from './map-provider.js';
+import {MapLayerService} from './map-layer-service.js';
+import {GeographyService} from './geography-service.js';
+import {GeographicSearchService} from './geographic-search-service.js';
+import {NavigationService} from './navigation-service.js';
+import {LandContextService,landDatasetStatus,requestLandRefresh} from './land-context-service.js';
+import {CadastralContextService} from './cadastral-context-service.js';
+import {RockdevMapAppearanceService} from './map-appearance-service.js';
+import {icnfCatalog,icnfTile,identifyIcnf} from './icnf-overlay-service.js';
+import {overlayDisplayCatalog,overlayDisplayTile,overlayDisplayTileCache} from './overlay-display-service.js';
+import {overlayCatalog,searchOverlayFeatures,identifyOverlayObjects,resolveOverlayObject,overlayTile} from './overlay-service.js';
+import {landOverlayCatalog,LandOverlayService,isLandOverlay} from './land-overlay-service.js';
+import {budgetMapRead} from './map-read-budget.js';
+import {ProjectionError} from './errors.js';
+import type {PoolClient} from 'pg';
+
+export type ServerInput={pool:DatabasePool;configuration:Configuration;credentials:ProviderCredentials;archiveRoot:string;globalMapRoot:string;cacheRoot:string;geoapifyKey?:string;navigationOrigin?:string;serverOptions?:FastifyServerOptions;tls?:{key:string;cert:string}};
+export function buildServer(input:ServerInput){
+  const server=Fastify({...input.serverOptions,...(input.tls?{https:input.tls}:{}),logger:false,bodyLimit:256*1024,requestTimeout:65000});
+  const authorize=providerAuthorization(input.credentials),authenticate=async(request:Parameters<typeof authorize>[0])=>{await authorize(request);};
+  const pool=input.pool,config=input.configuration,layers=new MapLayerService(pool),search=new GeographicSearchService(pool),land=new LandContextService(pool),cadastre=new CadastralContextService(pool),appearance=new RockdevMapAppearanceService(pool);
+  const global=new GeographyService(config.geography,input.globalMapRoot,input.geoapifyKey,pool),navigation=input.navigationOrigin?new NavigationService(input.navigationOrigin,fetch,config.national.territory):undefined;
+  const tiles=new NationalTileService(config.national,new NationalTileCache(pool,input.cacheRoot),{archiveRoot:input.archiveRoot,publishedImagery:{candidates:(revision,z,x,y)=>layers.imageryCandidates(revision,z,x,y)}});
+  const landOverlays=new LandOverlayService(land),overlayCache=overlayDisplayTileCache(pool);
+  const read=<T>(fn:(client:PoolClient)=>Promise<T>)=>budgetMapRead(pool,async()=>{const c=await pool.connect();try{await c.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');await c.query('SET LOCAL statement_timeout=15000');const result=await fn(c);await c.query('COMMIT');return result;}catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}},AbortSignal.timeout(20000));
+  server.setErrorHandler((error,request,reply)=>{
+    const e=error as Error&{code?:string;status?:number;statusCode?:number};const status=error instanceof z.ZodError?400:e.status??e.statusCode??503;
+    return reply.code(status>=400&&status<=599?status:503).header('cache-control','no-store').send({error:error instanceof z.ZodError?'invalid_geography_request':e.code??(status<500?e.message:'geography_unavailable')});
+  });
+  server.addHook('onClose',async()=>layers.geology.close());
+  server.get('/health/live',async()=>({status:'ok',service:'rockexplorer'}));
+  server.get('/health/ready',async()=>{if(!(await pool.query('SELECT 1 FROM rockexplorer.active_configuration WHERE singleton AND revision=$1',[config.revision])).rowCount)throw Error('geography_configuration_changed');return {status:'ok',revision:config.revision};});
+  registerArchives(server,input,authenticate,layers);
+  registerMapProvider({server,pool,authenticate,catalog:config.national,archiveRoot:input.archiveRoot,tiles,layers,global,...(navigation?{navigation}:{})});
+  server.get('/v1/geography',{onRequest:authenticate},async()=>publicGeography(global.profile));
+  server.get('/v1/catalog',{onRequest:authenticate},async()=>config.national);
+  server.get('/v2/manifest',{onRequest:authenticate},async request=>{
+    const regional=await server.inject({method:'GET',url:'/v1/manifest',headers:{authorization:request.headers.authorization!}});
+    const local=global.manifest();if(regional.statusCode!==200){if(local.sources.length)return local;throw new ProjectionError('regional_manifest_unavailable',503);}
+    const sources=regional.json<{sources:Array<{id:string;role:string;outdoorContract?:string}>}>().sources;
+    return {...local,sources:[...local.sources,...sources.filter(s=>!global.owns(s.id)&&(s.role!=='VECTOR_BASEMAP'||Boolean(s.outdoorContract)||!local.sources.length))]};
+  });
+  server.get('/v2/search',{onRequest:authenticate},async request=>{
+    const q=GeographicSearchQuerySchema.parse(request.query);if(global.profile.search.provider==='GEOAPIFY')return global.search(q);
+    const result=await search.geographic(q);return GlobalGeographicResultSchema.parse({...result,schemaVersion:2,contract:'topomare.geographic-search.v2',coverage:global.profile.search.coverage,
+      snapshot:result.snapshot?{attribution:result.snapshot.attribution,snapshotAt:result.snapshot.snapshotAt}:null,
+      provider:{id:'local',attribution:result.snapshot?.attribution??'',observedAt:new Date().toISOString(),kind:'SNAPSHOT'},
+      entries:result.entries.map(({aliases,importance,sourceSnapshotId,...entry})=>({...entry,regionLabel:global.profile.regions.find(r=>r.id===entry.territory)?.label??entry.territory}))});
+  });
+  const opts={onRequest:authenticate};
+  server.get('/v1/tools/capabilities',opts,async()=>({schemaVersion:1,contract:'topomare.explorer-tools.v1',search:true,route:Boolean(navigation),inspect:true}));
+  server.get('/v1/tools/search',opts,async request=>search.geographic(GeographicSearchQuerySchema.parse(request.query)));
+  server.get('/v1/tools/search-region',opts,async request=>search.offlineRegion('geography',request.query));
+  server.post('/v1/tools/route',{...opts,bodyLimit:4096},async request=>{if(!navigation)throw new ProjectionError('navigation_unavailable',503);return navigation.route(request.body);});
+  server.post('/v1/tools/inspect/:section',{...opts,bodyLimit:8192},async request=>{
+    const section=z.enum(['icnf','classification','ownership','cadastral','geology']).parse((request.params as {section:string}).section),body=section==='icnf'?IcnfIdentifyRequestSchema.parse(request.body):CoordinateContextRequestSchema.parse(request.body);
+    if(section==='cadastral')return cadastre.context(body,AbortSignal.timeout(15000));if(section==='classification'||section==='ownership')return land.context({...body,section});if(section==='geology')return layers.lneg.context({coordinates:[body.coordinate]});return read(c=>identifyIcnf(c,body));
+  });
+  const Rpc=z.object({args:z.array(z.unknown()).max(12)}).strict();
+  server.post('/v1/rpc/:operation',opts,async(request,reply)=>{
+    const operation=z.string().regex(/^[a-z][a-zA-Z.]{0,79}$/u).parse((request.params as {operation:string}).operation),args=Rpc.parse(request.body).args.map(value=>value===null?undefined:value);
+    const revision=(i:number)=>args[i]===undefined?undefined:z.string().regex(/^[0-9]{1,18}$/u).parse(args[i]);
+    let result:unknown;
+    switch(operation){
+      case 'national.tile':{const a=z.tuple([z.string().regex(/^[A-Za-z0-9._-]{1,240}$/u),z.string().regex(/^[A-Za-z0-9._-]{1,240}$/u),z.number().int().min(0).max(24),z.number().int().nonnegative(),z.number().int().nonnegative(),z.string().optional()]).parse(args);if(a[3]>=2**a[2]||a[4]>=2**a[2])throw new ProjectionError('invalid_tile',400);const tile=await tiles.browserTile(...a);reply.header('x-rockdev-imagery',tile.complete?'complete':'partial');if(tile.diagnostics)reply.header('x-rockdev-imagery-diagnostics',JSON.stringify(tile.diagnostics));result=tile.bytes;break;}
+      case 'datasets.status':await authorize(request,'datasets.manage');result=await datasetRefreshStatus(pool);break;
+      case 'datasets.request':await authorize(request,'datasets.manage');result=await requestDatasetCheck(pool,args[0],args[1],z.string().uuid().parse(args[2]));break;
+      case 'appearance.read':result=await appearance.read();break;
+      case 'appearance.update':await authorize(request,'appearance.write');result=await appearance.update(z.string().uuid().parse(args[0]),args[1]);break;
+      case 'search.geographic':result=await search.geographic(GeographicSearchQuerySchema.parse(args[0]));break;
+      case 'search.offlineRegion':result=await search.offlineRegion('geography',args[0]);break;
+      case 'layers.revision':result=await layers.revision();break;
+      case 'layers.catalog':result=await layers.catalog(args[0]);break;
+      case 'layers.freezeImagery':{const bounds=z.object({west:z.number(),south:z.number(),east:z.number(),north:z.number()}).strict().parse(args[0]);result=await layers.freezeImagery(bounds,revision(1)!,z.boolean().parse(args[2]));break;}
+      case 'layers.tile':{const a=z.tuple([z.string().max(80),z.string().regex(/^[0-9]{1,18}$/u),z.number().int().min(0).max(24),z.number().int().nonnegative(),z.number().int().nonnegative(),z.boolean(),z.string().optional()]).parse(args);result=await layers.tile(...a);break;}
+      case 'layers.inspect':{const a=z.tuple([z.string().max(80),z.string().regex(/^[0-9]{1,18}$/u),z.array(z.tuple([z.number().min(-180).max(180),z.number().min(-85).max(85)])).max(64),z.string().optional()]).parse(args);result=await layers.inspect(...a);break;}
+      case 'geology.current':result=await layers.geology.current(revision(0));break;
+      case 'geology.tile':result=await layers.geology.tile(args[0],revision(1));break;
+      case 'geology.vectorTile':result=await layers.geology.vectorTile(args[0],revision(1));break;
+      case 'lneg.layer':result=await layers.lneg.layer();break;
+      case 'lneg.current':result=await layers.lneg.current();break;
+      case 'lneg.context':result=await layers.lneg.context(args[0],revision(1));break;
+      case 'lneg.legends':result=await layers.lneg.legends(args[0]);break;
+      case 'lneg.map':result=await layers.lneg.map(z.string().max(120).parse(args[0]),revision(1)!);break;
+      case 'lneg.outline':result=await layers.lneg.outline(z.string().max(120).parse(args[0]),z.string().max(200).parse(args[1]),revision(2));break;
+      case 'land.context':result=await land.context(args[0]);break;
+      case 'land.status':result=await landDatasetStatus(pool,z.union([z.literal(1),z.literal(2)]).parse(args[0]));break;
+      case 'land.refresh':await authorize(request,'datasets.manage');result=await requestLandRefresh(pool,args[0],z.string().uuid().parse(args[1]),z.union([z.literal(1),z.literal(2)]).parse(args[2]));break;
+      case 'cadastre.context':result=await cadastre.context(args[0],AbortSignal.timeout(15000));break;
+      case 'icnf.catalog':result=await read(icnfCatalog);break;
+      case 'icnf.identify':result=await read(c=>identifyIcnf(c,args[0]));break;
+      case 'icnf.tile':result=await read(c=>icnfTile(c,args[0]));break;
+      case 'overlays.displayCatalog':result=await read(overlayDisplayCatalog);break;
+      case 'overlays.displayTile':{const tile=await read(c=>overlayDisplayTile(c,args[0],args[1],true,overlayCache));reply.header('x-rockdev-map-detail',String(tile.detail));result=tile.bytes;break;}
+      case 'overlays.catalog':result=await read(async c=>{const base=await overlayCatalog(c);return {...base,layers:[...await landOverlayCatalog(c),...base.layers]};});break;
+      case 'overlays.features':result=await read(c=>searchOverlayFeatures(c,args[0]));break;
+      case 'overlays.identify':result=await read(c=>identifyOverlayObjects(c,args[0],layers.geology));break;
+      case 'overlays.object':result=await read(async c=>(await resolveOverlayObject(c,args[0],layers.geology)).detail);break;
+      case 'overlays.tile':result=await read(c=>isLandOverlay((args[0] as {sourceId?:string})?.sourceId)?landOverlays.tile(c,args[0],AbortSignal.timeout(15000)):overlayTile(c,args[0]));break;
+      default:throw new ProjectionError('geography_operation_not_found',404);
+    }
+    reply.header('cache-control','private, no-store');
+    if(Buffer.isBuffer(result))return reply.type('application/octet-stream').header('x-content-sha256',createHash('sha256').update(result).digest('hex')).send(result);
+    return reply.send(result??null);
+  });
+  return server;
+}

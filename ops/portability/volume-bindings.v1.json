@@ -1,0 +1,8 @@
+{
+  "schemaVersion":"topomare.volume-bindings.v1",
+  "service":"rockexplorer",
+  "dataPolicy":"restore-authoritative",
+  "bindings":[
+    {"volume":"topomare-rockexplorer-postgres-v1","path":"/var/lib/topomare/rockexplorer/postgres","class":"state","uid":999,"gid":999,"mode":"0700"}
+  ]
+}

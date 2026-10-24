@@ -1,0 +1,16 @@
+services:
+  source-worker:
+    extends: {file: compose.yaml, service: operator}
+    profiles: [heavy]
+    command: [services/geography-api/dist/processor.js, sources]
+    mem_limit: 768m
+  overlay-worker:
+    extends: {file: compose.yaml, service: operator}
+    profiles: [heavy]
+    command: [services/geography-api/dist/processor.js, overlays]
+    mem_limit: 1536m
+  land-worker:
+    extends: {file: compose.yaml, service: operator}
+    profiles: [heavy]
+    command: [services/land-data-worker/dist/main.js]
+    mem_limit: 768m

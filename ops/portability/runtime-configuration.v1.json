@@ -1,0 +1,15 @@
+{
+  "schemaVersion": "topomare.runtime-configuration.v1",
+  "service": "rockexplorer",
+  "runtimeEnvironment": "/etc/topomare/rockexplorer/runtime.env",
+  "secretRoot": "/etc/topomare/rockexplorer/secrets",
+  "composeFiles": [
+    "ops/production/compose.yaml",
+    "ops/production/compose.heavy.yaml"
+  ],
+  "composeProfiles": [
+    "core"
+  ],
+  "dataPolicy": "restore-authoritative",
+  "volumeBindingsFile": "ops/portability/volume-bindings.v1.json"
+}
