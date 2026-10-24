@@ -43,3 +43,4 @@ export * from './ListSurface.js';
 
 export * from './ProblemDescription.js';
 export * from './problem-reference-text.js';
+export * from './AccessPresentation.js';

@@ -372,3 +372,18 @@
 .maplibregl-canvas.rockexplorer-approach-hover{cursor:pointer!important}
 
 .rockexplorer-problem-reference.ant-btn{display:inline;height:auto;padding:0;white-space:normal;vertical-align:baseline;font:inherit}
+.rockexplorer-access-card { min-width:0; border:1px solid var(--rd-border); border-radius:10px; padding:12px; margin-block:8px; overflow-wrap:anywhere; }
+.rockexplorer-access-card > header { display:flex; align-items:flex-start; gap:8px; margin-bottom:8px; }
+.rockexplorer-access-card > header > strong,.rockexplorer-access-card > header > .ant-btn-link { flex:1; min-width:0; white-space:normal; text-align:start; height:auto; padding:0; }
+.rockexplorer-access-card > header > .ant-btn:not(.ant-btn-link) { flex:none; min-width:36px; min-height:36px; }
+.rockexplorer-access-card--approach { border-width:0; border-top-width:1px; border-radius:0; padding:12px 0 0; margin-block:12px 0; }
+.rockexplorer-access-route { margin-bottom:8px; }
+.rockexplorer-access-summary { display:grid; gap:5px; margin:8px 0; font-size:.9rem; }
+.rockexplorer-access-summary > div { display:flex; flex-wrap:wrap; align-items:baseline; justify-content:space-between; gap:2px 8px; }
+.rockexplorer-access-summary dt { color:var(--rd-muted); }
+.rockexplorer-access-summary dd { margin:0; font-weight:600; font-variant-numeric:tabular-nums; }
+.rockexplorer-access-card details > summary { cursor:pointer; padding-block:8px; }
+.rockexplorer-access-card p { white-space:pre-wrap; }
+@media (pointer:coarse) { .rockexplorer-access-card > header > .ant-btn:not(.ant-btn-link) { min-width:44px; min-height:44px; } }
+.rockexplorer-access-ratings { display:flex; flex-wrap:wrap; gap:4px; margin-block:6px; }
+.rockexplorer-access-ratings .ant-tag { margin:0; white-space:normal; }
