@@ -26,7 +26,7 @@ try{
   const close=()=>closing??=(async()=>{clearInterval(timer);await Promise.all([server.close(),health.close()]);await pool.end();})();
   const timer=setInterval(()=>{if(polling||closing)return;polling=true;
     void pool.query('SELECT revision FROM rockexplorer.active_configuration WHERE singleton')
-      .then(async result=>{if(result.rows[0]?.revision!==config.revision)await close();})
+      .then(async result=>{if(result.rows[0]?.revision!==config.revision){await close();process.exitCode=75;}})
       .catch(()=>{}).finally(()=>{polling=false;});
   },30000);timer.unref();
   process.once('SIGTERM',()=>void close());process.once('SIGINT',()=>void close());

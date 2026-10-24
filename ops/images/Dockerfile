@@ -37,9 +37,9 @@ ARG SOURCE_COMMIT
 ARG SOURCE_TREE
 LABEL org.opencontainers.image.revision=${SOURCE_COMMIT} de.topomare.source.tree=${SOURCE_TREE} de.topomare.rockexplorer.source-tree=${SOURCE_TREE}
 USER 62014:62014
-RUN node --check services/geography-api/dist/main.js
+RUN node --check services/geography-api/dist/catalog-supervisor.js
 ENTRYPOINT ["node"]
-CMD ["services/geography-api/dist/main.js"]
+CMD ["services/geography-api/dist/catalog-supervisor.js"]
 
 FROM ${GEOSPATIAL_IMAGE} AS operator
 USER 0:0
