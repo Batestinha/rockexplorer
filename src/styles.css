@@ -380,6 +380,8 @@
 .rockexplorer-access-card > header > strong,.rockexplorer-access-card > header > .ant-btn-link { flex:1; min-width:0; white-space:normal; text-align:start; height:auto; padding:0; }
 .rockexplorer-access-card > header > .ant-btn:not(.ant-btn-link) { flex:none; min-width:36px; min-height:36px; }
 .rockexplorer-access-card--approach { border-width:0; border-top-width:1px; border-radius:0; padding:12px 0 0; margin-block:12px 0; }
+.rockexplorer-access-card--parking > .rockexplorer-access-card--approach,
+.rockexplorer-access-card--unassigned > .rockexplorer-access-card--approach { margin-inline-start:12px; padding-inline-start:12px; border-inline-start:2px solid var(--rd-border); }
 .rockexplorer-access-route { margin-bottom:8px; }
 .rockexplorer-access-summary { display:grid; gap:5px; margin:8px 0; font-size:.9rem; }
 .rockexplorer-access-summary > div { display:flex; flex-wrap:wrap; align-items:baseline; justify-content:space-between; gap:2px 8px; }
