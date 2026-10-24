@@ -16,7 +16,7 @@ import {useMapRenderer} from './map/use-map-renderer.js';
 import {installOutdoorImages} from './map/outdoor-map-style.js';
 import {installPoiIcons,MAP_FONT} from './map/map-annotations.js';
 import {installPlaceLayers} from './map/place-layers.js';
-import {geometryBounds} from './map/primitives.js';
+import {geometryBounds,normalizeMapBounds} from './map/primitives.js';
 import {attachMapLibreLocation} from './map/maplibre-location-overlay.js';
 import {applyNavigationMap,followNavigationMap} from './map/navigation-map.js';
 import type {NavigationState} from './map/navigation-controller.js';
@@ -86,13 +86,12 @@ export function MapView(props:MapViewProps){
     p.onFrame?.(instance);
   };
   useMapRenderer({container,map,active:props.active,compositionLabels:{loading:t('Loading map…'),delayed:t('The map is taking longer than expected to load.'),retry:t('Retry')},prepare:()=>({options:{style:latest.current.style,
-    center:camera.current?.center??[-7.87,39.6],zoom:camera.current?.zoom??6,bearing:camera.current?.bearing??0,
-    ...(!camera.current?{bounds:[[-9.56,36.95],[-6.18,42.16]] as [[number,number],[number,number]],fitBoundsOptions:{padding:36}}:{}),
+    center:camera.current?.center??[0,20],zoom:camera.current?.zoom??2,bearing:camera.current?.bearing??0,
     pitch:0,maxPitch:0,attributionControl:false},attach:instance=>{
       access.current=attachAccessPresentation(instance);
       let detachLocation:(()=>void)|undefined;
-      const report=()=>{const b=instance.getBounds(),c=instance.getCenter();camera.current={center:[c.lng,c.lat],zoom:instance.getZoom(),bearing:instance.getBearing(),pitch:0};
-        latest.current.onBounds?.([Math.max(-180,b.getWest()),Math.max(-85,b.getSouth()),Math.min(180,b.getEast()),Math.min(85,b.getNorth())],mapHierarchyViewport(instance,latest.current.hierarchyPlaces??[]));
+      const report=()=>{const b=instance.getBounds(),c=instance.getCenter();camera.current={center:[c.wrap().lng,c.lat],zoom:instance.getZoom(),bearing:instance.getBearing(),pitch:0};
+        latest.current.onBounds?.(normalizeMapBounds([b.getWest(),b.getSouth(),b.getEast(),b.getNorth()]),mapHierarchyViewport(instance,latest.current.hierarchyPlaces??[]));
         latest.current.onZoom?.(camera.current.zoom);
         if(!privateCamera.current&&!latest.current.navigation?.follow)latest.current.onCamera?.(camera.current);};
       instance.on('style.load',()=>{installPoiIcons(instance);installOutdoorImages(instance);update();detachLocation?.();

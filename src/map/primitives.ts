@@ -16,13 +16,24 @@ export function geometryBounds(geometry:unknown):[number,number,number,number]|n
   };visit(geometry.coordinates);return bounds;
 }
 /** Deterministic bounded tile plan, also used to estimate and resume downloads. */
+export function normalizeMapBounds(bounds:readonly [number,number,number,number]):[number,number,number,number]{
+  const [west,south,east,north]=bounds;
+  if(!bounds.every(Number.isFinite)||west>=east||south>=north)throw Error('Invalid map bounds');
+  const wrap=(n:number)=>((n+180)%360+360)%360-180;
+  return [east-west>=360?-180:wrap(west),Math.max(-85.05112878,south),east-west>=360?180:wrap(east),Math.min(85.05112878,north)];
+}
 export function planTiles(bounds:readonly [number,number,number,number],minzoom:number,maxzoom:number,maximum=12000){
-  const [w,s,e,n]=bounds;if(!bounds.every(Number.isFinite)||w< -180||e>180||s< -85.051129||n>85.051129||w>=e||s>=n)throw Error('Invalid map bounds');
+  const [w,s,e,n]=bounds;if(!bounds.every(Number.isFinite)||w< -180||w>180||e< -180||e>180||s< -85.051129||n>85.051129||w===e||s>=n)throw Error('Invalid map bounds');
   if(!Number.isInteger(minzoom)||!Number.isInteger(maxzoom)||minzoom<0||maxzoom>24||minzoom>maxzoom||!Number.isSafeInteger(maximum)||maximum<1)throw Error('Invalid map zoom range');
-  const plan:Array<{z:number;x:number;y:number}>=[];const latitudeY=(lat:number,count:number)=>(1-Math.asinh(Math.tan(lat*Math.PI/180))/Math.PI)/2*count;
+  const plan:Array<{z:number;x:number;y:number}>=[],seen=new Set<string>();
+  const latitudeY=(lat:number,count:number)=>(1-Math.asinh(Math.tan(lat*Math.PI/180))/Math.PI)/2*count;
   for(let z=minzoom;z<=maxzoom;z++){const count=2**z,clamp=(v:number)=>Math.max(0,Math.min(count-1,Math.floor(v)));
-    const x0=clamp((w+180)/360*count),x1=clamp((e+180)/360*count),y0=clamp(latitudeY(n,count)),y1=clamp(latitudeY(s,count));
-    if(plan.length+(x1-x0+1)*(y1-y0+1)>maximum)throw Error('Choose a smaller area or a lower detail level');
-    for(let x=x0;x<=x1;x++)for(let y=y0;y<=y1;y++)plan.push({z,x,y});
+    const y0=clamp(latitudeY(n,count)),y1=clamp(latitudeY(s,count));
+    for(const [west,east] of w<e?[[w,e]]:[[w,180],[-180,e]]){
+      const x0=clamp((west!+180)/360*count),x1=clamp((east!+180)/360*count);
+      if((x1-x0+1)*(y1-y0+1)>maximum)throw Error('Choose a smaller area or a lower detail level');
+      for(let x=x0;x<=x1;x++)for(let y=y0;y<=y1;y++){const key=z+'/'+x+'/'+y;if(seen.has(key))continue;
+        if(plan.length>=maximum)throw Error('Choose a smaller area or a lower detail level');seen.add(key);plan.push({z,x,y});}
+    }
   }return plan;
 }
