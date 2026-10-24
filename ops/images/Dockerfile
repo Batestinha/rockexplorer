@@ -21,7 +21,8 @@ COPY scripts/ scripts/
 COPY db/ db/
 RUN npm ci --ignore-scripts --no-audit --no-fund \
  && npm run build:geography && npm run build -w @topomare/geography-land-worker \
- && node_modules/.bin/tsc -p tsconfig.processing.json
+ && node_modules/.bin/tsc -p tsconfig.processing.json \
+ && chmod -R a+rX /workspace
 
 FROM ${NODE_IMAGE} AS api
 WORKDIR /workspace
@@ -36,6 +37,7 @@ ARG SOURCE_COMMIT
 ARG SOURCE_TREE
 LABEL org.opencontainers.image.revision=${SOURCE_COMMIT} de.topomare.source.tree=${SOURCE_TREE} de.topomare.rockexplorer.source-tree=${SOURCE_TREE}
 USER 62014:62014
+RUN node --check services/geography-api/dist/main.js
 ENTRYPOINT ["node"]
 CMD ["services/geography-api/dist/main.js"]
 
@@ -54,6 +56,9 @@ ARG SOURCE_COMMIT
 ARG SOURCE_TREE
 LABEL org.opencontainers.image.revision=${SOURCE_COMMIT} de.topomare.source.tree=${SOURCE_TREE} de.topomare.rockexplorer.source-tree=${SOURCE_TREE}
 USER 62014:62014
+RUN node --check services/geography-api/dist/operator.js \
+ && node --check services/geography-api/dist/processor.js \
+ && node --check services/land-data-worker/dist/main.js
 ENTRYPOINT ["node"]
 CMD ["services/geography-api/dist/operator.js"]
 
