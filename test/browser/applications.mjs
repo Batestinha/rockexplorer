@@ -124,10 +124,20 @@ try{
       }else assert.equal(await host.locator('.rockexplorer-problem-menu').count(),0);
       const overflow=await host.evaluate(e=>[...e.querySelectorAll('.rockexplorer-topo-card,.rockexplorer-problem,.rockexplorer-topo-card .ant-btn')].filter(n=>n.clientWidth&&n.scrollWidth>n.clientWidth+2).map(n=>({text:n.textContent?.slice(0,50),width:n.clientWidth,scroll:n.scrollWidth})));
       assert.deepEqual(overflow,[]);await rows.first().scrollIntoViewIfNeeded();await page.screenshot({path:proof+'/'+name+'-problem-rows.png'});
-      const sectorUrl=app==='rockdev'?dev.base+'/?view=map&place='+phoneSector.placeId+'&map=-9.09%2C38.44%2C17%2C0':dbBase+'/?view=map&selected='+dbId(2)+'&lng=-9.09&lat=38.44&zoom=17';
+      const sectorUrl=app==='rockdev'?dev.base+'/?view=map&place='+phoneSector.placeId+'&map=-9.091%2C38.439%2C16%2C0':dbBase+'/?view=map&selected='+dbId(2)+'&lng=-9.09&lat=38.44&zoom=17';
       await page.goto(sectorUrl,{waitUntil:'networkidle'});await page.locator('.rockexplorer-parking-marker').first().waitFor();
       await page.locator('.rockexplorer-parking-marker').first().click();
       assert.equal(await page.locator('.explorer-panel-host:visible').getByRole('button',{name:'Open details',exact:true}).count(),0,'Owned parking must open its real details directly');
+      if(app==='rockdev'){
+        const parking=page.locator('.rockexplorer-access-card--parking').first();await parking.waitFor();
+        if(mobile){const sheet=page.locator('.explorer-panel-host:visible .explorer-panel-resize-handle');await sheet.focus();await sheet.press('ArrowUp');}
+        await parking.scrollIntoViewIfNeeded();assert.equal(await parking.locator('.rockexplorer-access-card--approach').count(),1,'An approach belongs inside its parking card');
+        assert.equal(await parking.getByRole('button',{name:'Edit',exact:true}).count(),0);await parking.getByRole('button',{name:'Route to here',exact:true}).waitFor();
+        const approach=parking.locator('.rockexplorer-access-card--approach');assert.equal(await approach.locator('.rockexplorer-access-ratings .ant-tag').count(),3);
+        await approach.getByRole('button',{name:'Ratings',exact:true}).click();await page.getByRole('dialog',{name:'Approach ratings',exact:true}).waitFor();
+        assert.equal(await page.getByRole('dialog').getByRole('combobox').count(),3);await page.screenshot({path:proof+'/'+name+'-ratings.png'});await page.getByRole('dialog').getByRole('button',{name:'Close',exact:true}).click();
+        const overflow=await parking.evaluate(e=>e.scrollWidth>e.clientWidth+2);assert.equal(overflow,false);await parking.scrollIntoViewIfNeeded();
+      }else await page.locator('.explorer-panel-host:visible').getByText('Park clear of the gate.',{exact:true}).waitFor();
       await page.screenshot({path:proof+'/'+name+'-parking-details.png'});
       report.cases.push({name,mediaRows:4,referenceJump:true,directParking:true,passed:true});await context.close();continue;
     }
