@@ -108,6 +108,29 @@ try{
    const parcels={schemaVersion:1,status:'NO_MATCH',observedAt:'2026-10-22T12:00:00Z',sourceUrl:'https://snic.dgterritorio.gov.pt/',viewerUrl:'https://snic.dgterritorio.gov.pt/',message:null,parcels:[]};
    for(const [pattern,value] of [['**/api/v1/explorer/inspect/icnf',icnf],['**/api/v1/rockdev/icnf-overlay/identify',icnf],['**/api/v1/explorer/inspect/classification',land],['**/api/v1/explorer/inspect/ownership',land],['**/api/v1/rockdev/land-context',land],['**/api/v1/explorer/inspect/cadastral',parcels],['**/api/v1/rockdev/cadastral-context',parcels]])await page.route(pattern,r=>r.fulfill({json:value}));
    try{
+    if(process.env.PARITY_MEDIA_ONLY==='yes'){
+      await page.goto(app==='rockdev'?dev.base+'/?view=map&place=30000000-0000-4000-8000-000000000099&tab=media&map=-9.09%2C38.44%2C17%2C0':dbBase+'/?view=map&selected='+dbId(3)+'&tab=media&lng=-9.09&lat=38.44&zoom=17',{waitUntil:'networkidle'});
+      const host=page.locator('.explorer-panel-host:visible');await page.locator('.rockexplorer-topo-card').nth(1).waitFor();
+      await page.waitForFunction(()=>[...document.querySelectorAll('.rockexplorer-topo img')].length===2&&[...document.querySelectorAll('.rockexplorer-topo img')].every(i=>i.complete&&i.naturalWidth));
+      if(mobile){await host.locator('.explorer-panel-resize-handle').focus();await host.locator('.explorer-panel-resize-handle').press('ArrowUp');}
+      const rows=host.locator('.rockexplorer-topo-routes .rockexplorer-problem');assert.equal(await rows.count(),4);assert.equal(await host.locator('.rockexplorer-problem').count(),4);
+      for(const row of await rows.all()){assert.equal(await row.locator('.rockexplorer-route-number').count(),1);assert.equal(await row.locator('.rockexplorer-problem-description').count(),1);assert(await row.locator('.rockexplorer-problem-body').innerText());}
+      const link=rows.first().locator('.rockexplorer-problem-reference');await link.click();
+      const target=page.locator('[data-problem-id="'+uuid(101)+'"]');assert.equal(await target.evaluate(e=>document.activeElement===e),true);assert(await target.evaluate(e=>e.getAnimations().length>0));assert(!await link.innerText().then(t=>t.startsWith('@')));
+      if(app==='rockdev'){
+        await rows.first().getByRole('button',{name:'Actions for Fixture problem',exact:true}).click();
+        await page.getByRole('menuitem',{name:'Edit problem',exact:true}).waitFor();await page.getByRole('menuitem',{name:'Archive problem',exact:true}).waitFor();
+        await page.screenshot({path:proof+'/'+name+'-problem-menu.png'});await page.keyboard.press('Escape');
+      }else assert.equal(await host.locator('.rockexplorer-problem-menu').count(),0);
+      const overflow=await host.evaluate(e=>[...e.querySelectorAll('.rockexplorer-topo-card,.rockexplorer-problem,.rockexplorer-topo-card .ant-btn')].filter(n=>n.clientWidth&&n.scrollWidth>n.clientWidth+2).map(n=>({text:n.textContent?.slice(0,50),width:n.clientWidth,scroll:n.scrollWidth})));
+      assert.deepEqual(overflow,[]);await rows.first().scrollIntoViewIfNeeded();await page.screenshot({path:proof+'/'+name+'-problem-rows.png'});
+      const sectorUrl=app==='rockdev'?dev.base+'/?view=map&place='+phoneSector.placeId+'&map=-9.09%2C38.44%2C17%2C0':dbBase+'/?view=map&selected='+dbId(2)+'&lng=-9.09&lat=38.44&zoom=17';
+      await page.goto(sectorUrl,{waitUntil:'networkidle'});await page.locator('.rockexplorer-parking-marker').first().waitFor();
+      await page.locator('.rockexplorer-parking-marker').first().click();
+      assert.equal(await page.locator('.explorer-panel-host:visible').getByRole('button',{name:'Open details',exact:true}).count(),0,'Owned parking must open its real details directly');
+      await page.screenshot({path:proof+'/'+name+'-parking-details.png'});
+      report.cases.push({name,mediaRows:4,referenceJump:true,directParking:true,passed:true});await context.close();continue;
+    }
     if(app==='reference'){
       await page.goto(reference.base+'/?view=map&map=-9.09%2C38.44%2C14%2C0',{waitUntil:'networkidle'});
       await page.locator('canvas.maplibregl-canvas').waitFor();

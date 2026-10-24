@@ -26,3 +26,10 @@ export function exploreMapNode(map:LibreMap,node:MapNodeV1,options:{fitBounds?:b
   }
   map.easeTo({...camera,zoom:Math.max(camera.zoom??map.getZoom(),node.nextExpansionZoom),duration:350});
 }
+
+/** Sector framing includes its access geometry, independent of either adapter. */
+export function includeAccessBounds(node:MapNodeV1,points:readonly [number,number][]):MapNodeV1{
+ let [[w,s],[e,n]]=node.bounds;
+ for(const [x,y] of points){if(!Number.isFinite(x)||!Number.isFinite(y))continue;w=Math.min(w,x);s=Math.min(s,y);e=Math.max(e,x);n=Math.max(n,y);}
+ return {...node,bounds:[[w,s],[e,n]]};
+}

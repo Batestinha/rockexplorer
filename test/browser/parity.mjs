@@ -31,7 +31,7 @@ try{
   assert.equal(access.features[0].properties.connector,true);assert.equal(access.features[2].properties.connector,false);assert.equal(access.dash[0],'case');
   await section.locator('canvas.maplibregl-canvas').scrollIntoViewIfNeeded();
   const hoverPoint=await page.evaluate(app=>{const map=window.accessMaps[app],p=map.project([-7.9998,39.6]),r=map.getCanvas().getBoundingClientRect();return {x:r.left+p.x,y:r.top+p.y};},app);
-  await page.mouse.move(hoverPoint.x,hoverPoint.y);
+  await page.mouse.move(hoverPoint.x,hoverPoint.y+8);
   await page.waitForFunction(app=>JSON.stringify(window.accessMaps[app].getFilter('rockdev-access-hover')).includes('parking-link'),app);
   assert.equal(await page.evaluate(app=>window.accessMaps[app].getPaintProperty('rockdev-access-hover','line-color'),app),'#22d3ee');
   await section.locator('[data-refresh-access]').evaluate(button=>button.click());

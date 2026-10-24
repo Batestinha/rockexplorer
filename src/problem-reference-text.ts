@@ -7,7 +7,7 @@ export function displayProblemReferences(value:string,references:readonly Proble
   let text='',position=0;const mentions:ProblemMention[]=[];
   for(const match of value.matchAll(token)){
     text+=value.slice(position,match.index);const id=match[1]!.toLowerCase(),start=text.length;
-    text+='@'+(byId.get(id)?.name||unavailable);mentions.push({id,start,end:text.length});position=match.index!+match[0].length;
+    text+=(byId.get(id)?.name||unavailable);mentions.push({id,start,end:text.length});position=match.index!+match[0].length;
   }
   return {text:text+value.slice(position),mentions};
 }

@@ -133,7 +133,8 @@ export function MapView(props:MapViewProps){
   useEffect(()=>{if(map.current)map.current.getCanvas().style.cursor=props.cursor??'';},[props.cursor]);
   const focused=useRef<string|null|undefined>(undefined);
   useEffect(()=>{if(!props.selectedId){focused.current=null;return;}const instance=map.current,bounds=geometryBounds(props.selectedGeometry);
-    if(!instance||!bounds||focused.current===props.selectedId)return;focused.current=props.selectedId;privateCamera.current=false;centred.current=false;
+    const focusKey=props.selectedId+':'+JSON.stringify(props.selectionNode?.node.bounds??bounds);
+    if(!instance||!bounds||focused.current===focusKey)return;focused.current=focusKey;privateCamera.current=false;centred.current=false;
     if(props.selectionNode){exploreMapNode(instance,props.selectionNode.node,{fitBounds:true,...(props.selectionNode.maximumZoom!==undefined?{maximumZoom:props.selectionNode.maximumZoom}:{})});return;}
     if(bounds[0]===bounds[2]&&bounds[1]===bounds[3])instance.easeTo({center:[bounds[0],bounds[1]],zoom:Math.max(instance.getZoom(),16),duration:300});
     else instance.fitBounds([[bounds[0],bounds[1]],[bounds[2],bounds[3]]],{padding:65,maxZoom:18,duration:350});

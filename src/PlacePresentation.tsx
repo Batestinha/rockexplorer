@@ -1,8 +1,8 @@
 import {ProblemDescription} from './ProblemDescription.js';
 import type {ProblemReference} from './problem-reference-text.js';
 import {useState,type ReactNode} from 'react';
-import {Button,Typography,Collapse,Space,Tag} from 'antd';
-import {ChevronRight,Mountain} from 'lucide-react';
+import {Button,Typography,Collapse,Space,Tag,Dropdown} from 'antd';
+import {ChevronRight,Mountain,EllipsisVertical} from 'lucide-react';
 import {useExplorerLanguage} from './ExplorerProvider.js';
 import {CharacteristicTags} from './CharacteristicTags.js';
 import type {ComponentProps} from 'react';
@@ -26,18 +26,28 @@ export function TopoCard({preview,problems,actions,status,attribution}:{preview:
   {problems||status?<div className="rockexplorer-topo-problems">{status}{problems}</div>:null}
  </div></article>;
 }
-export function ProblemDetails({id,name,number,color,grade,description,characteristics,badges,actions,notice,onOpen,references,onReference}:{
- id?:string;name:string;number?:number|undefined;color?:string|undefined;grade?:string|null|undefined;description:string;
+export type ProblemMenuAction={key:string;label:string;icon?:ReactNode;disabled?:boolean;danger?:boolean;onSelect:()=>void};
+export type ProblemDetailsProps={
+ id?:string;name:string;number?:number|undefined;color?:string|undefined;grade?:string|null|undefined;description?:string|undefined;
  references?:readonly ProblemReference[]|undefined;onReference?:((id:string)=>void)|undefined;
- characteristics?:ComponentProps<typeof CharacteristicTags>['values'];badges?:ReactNode;actions?:ReactNode;notice?:ReactNode;onOpen?:()=>void;
-}){
- const {t}=useExplorerLanguage();return <section className="rockexplorer-problem" aria-label={name} data-problem-id={id}>
+ characteristics?:ComponentProps<typeof CharacteristicTags>['values'];badges?:ReactNode;actions?:ReactNode;notice?:ReactNode;onOpen?:(()=>void)|undefined;
+ menuActions?:readonly ProblemMenuAction[]|undefined;
+};
+export type TopoProblemDetails=ProblemDetailsProps&{id:string};
+export function ProblemDetails({id,name,number,color,grade,description,characteristics,badges,actions,notice,onOpen,references,onReference,menuActions}:ProblemDetailsProps){
+ const {t}=useExplorerLanguage();return <section className="rockexplorer-problem" aria-label={name} data-problem-id={id} data-numbered={Boolean(number)}>
   <header>{number?<span className="rockexplorer-route-number" style={{borderColor:color??'var(--rd-border)'}}>{number}</span>:null}
-   {onOpen?<Button type="link" onClick={onOpen}>{name}</Button>:<strong>{name}</strong>}
-   {grade?<strong>{grade}</strong>:null}{badges}</header>
-  <Typography.Paragraph className="rockexplorer-problem-description">{description?<ProblemDescription value={description} references={references} onReference={onReference}/>:t('Not recorded')}</Typography.Paragraph>
-  <CharacteristicTags values={characteristics??[]}/>{notice}
-  {actions?<div className="rockexplorer-problem-actions">{actions}</div>:null}
+   <div className="rockexplorer-problem-title">{onOpen?<Button type="link" onClick={onOpen}>{name}</Button>:<strong>{name}</strong>}
+   {grade?<strong>{grade}</strong>:null}</div>
+   {menuActions?.length?<Dropdown trigger={['click']} menu={{items:menuActions.map(({onSelect,...item})=>({...item,onClick:onSelect}))}}>
+    <Button className="rockexplorer-problem-menu" type="text" aria-label={t('Actions for {name}',{name})} icon={<EllipsisVertical size={18}/>}/>
+   </Dropdown>:null}</header>
+  {description!==undefined||characteristics!==undefined||badges||notice||actions?<div className="rockexplorer-problem-body">
+   {badges?<div className="rockexplorer-problem-badges">{badges}</div>:null}
+   {description!==undefined?<Typography.Paragraph className="rockexplorer-problem-description">{description?<ProblemDescription value={description} references={references} onReference={onReference}/>:t('Not recorded')}</Typography.Paragraph>:null}
+   {characteristics!==undefined?<CharacteristicTags values={characteristics}/>:null}{notice}
+   {actions?<div className="rockexplorer-problem-actions">{actions}</div>:null}
+  </div>:null}
  </section>;
 }
 

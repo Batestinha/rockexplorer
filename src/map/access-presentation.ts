@@ -52,7 +52,7 @@ export function attachAccessPresentation(map:LibreMap){
   const hover=(event:MapMouseEvent)=>{
     if(!lines.length||actions.interactive===false||map.isMoving()){clearHover();return;}pointer=event.point;
     if(!frame)frame=requestAnimationFrame(()=>{frame=0;
-      const feature=pointer&&map.getLayer(ACCESS_PATH_LAYER)?map.queryRenderedFeatures(pointer,{layers:[ACCESS_PATH_LAYER]})[0]:undefined;
+      const feature=pointer&&map.getLayer(ACCESS_PATH_LAYER)?map.queryRenderedFeatures([[pointer.x-10,pointer.y-10],[pointer.x+10,pointer.y+10]],{layers:[ACCESS_PATH_LAYER]})[0]:undefined;
       highlight(typeof feature?.properties?.lineId==='string'?feature.properties.lineId:undefined);
     });
   };
