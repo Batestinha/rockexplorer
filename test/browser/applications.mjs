@@ -174,6 +174,30 @@ try{
     await writeFile(proof+'/'+name+'-layout.json',JSON.stringify(await page.locator('.rockexplorer-workspace').evaluate(e=>{const a=[];for(let n=e;n;n=n.parentElement){const s=getComputedStyle(n),b=n.getBoundingClientRect();a.push({class:n.className,box:{x:b.x,y:b.y,width:b.width,height:b.height},position:s.position,z:s.zIndex,display:s.display,pointer:s.pointerEvents,transform:s.transform});}return a;}),null,2));
     const toolbar=await page.locator(mobile?'[data-explorer-mobile-header]':'.rockexplorer-toolbar').boundingBox(),canvas=await page.locator('canvas.maplibregl-canvas').boundingBox();
     assert.ok(toolbar.width>300&&canvas.width>(mobile?350:1300)&&canvas.height>600);
+    if(mobile){
+      for(const viewport of [{width:390,height:844},{width:844,height:390}]){
+        await page.setViewportSize(viewport);
+        await page.waitForFunction(()=>{const canvas=document.querySelector('canvas.maplibregl-canvas')?.getBoundingClientRect();return canvas?.top===0&&canvas?.height===innerHeight;});
+        const floating=await page.evaluate(()=>{
+          const canvas=document.querySelector('canvas.maplibregl-canvas'),header=document.querySelector('[data-explorer-mobile-header]');
+          const map=canvas.getBoundingClientRect(),bar=header.getBoundingClientRect();
+          return {map:{x:map.x,y:map.y,width:map.width,height:map.height},header:{x:bar.x,y:bar.y,bottom:bar.bottom},
+            topGap:document.elementFromPoint(innerWidth/2,2)===canvas,
+            sideGap:document.elementFromPoint(2,bar.y+bar.height/2)===canvas,
+            controlsTop:document.querySelector('.rockexplorer-map-controls').getBoundingClientRect().top};
+        });
+        assert.deepEqual(floating.map,{x:0,y:0,...viewport},'Map must fill the viewport behind the floating header');
+        assert(floating.topGap&&floating.sideGap,'The map must receive input in the gaps around the header');
+        assert(floating.controlsTop>=floating.header.bottom+8,'Map tools must clear the floating header');
+        await page.getByRole('button',{name:'Open search',exact:true}).click();
+        await page.waitForFunction(()=>{const bar=document.querySelector('[data-explorer-toolbar]').getBoundingClientRect(),tools=document.querySelector('.rockexplorer-map-controls').getBoundingClientRect();return tools.top>=bar.bottom+8;});
+        const search=await page.locator('[data-explorer-toolbar]').boundingBox();
+        assert(search.y>=floating.header.bottom+8,'Search must open below the header');
+        await page.screenshot({path:proof+'/'+name+'-floating-'+viewport.width+'-search.png'});
+        await page.getByRole('button',{name:'Close search',exact:true}).click();
+      }
+      await page.setViewportSize({width:390,height:844});
+    }
     if(process.env.PARITY_LAYOUT_ONLY==='yes'){
       if(mobile)assert.equal(await page.locator('.rockexplorer-toolbar').isVisible(),false);
       await page.locator('.rockexplorer-views-nav:visible').getByRole('button',{name:'List',exact:true}).click();

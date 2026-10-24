@@ -8,13 +8,20 @@ export function ExplorerWorkspace({map,list,panels,className='',workspaceRef,...
   const root=useRef<HTMLDivElement>(null);
   useLayoutEffect(()=>{
     const element=root.current,bar=element?.querySelector('[data-explorer-toolbar]');if(!element||!bar)return;
+    const header=document.getElementById('app-shell-mobile-navigation')?.closest('header');
+    const compact=window.matchMedia('(max-width:800px), (max-width:1000px) and (max-height:500px)');
     const resize=()=>{
-      const height=bar.getBoundingClientRect().height;
-      element.style.setProperty('--explorer-top',`${height?height+24:12}px`);
+      const top=element.getBoundingClientRect().top;
+      const headerBottom=compact.matches&&header?Math.max(0,header.getBoundingClientRect().bottom-top):0;
+      element.style.setProperty('--explorer-header-bottom',`${headerBottom}px`);
+      const toolbar=bar.getBoundingClientRect();
+      element.style.setProperty('--explorer-top',`${Math.max(headerBottom,toolbar.height?toolbar.bottom-top:0)+12}px`);
       element.style.setProperty('--rd-map-height',`${element.clientHeight}px`);
       element.style.setProperty('--workspace-map-top',`${Math.round(element.getBoundingClientRect().top+window.scrollY)}px`);
     };
-    resize();const observer=new ResizeObserver(resize);observer.observe(bar);observer.observe(element);return()=>observer.disconnect();
+    resize();const observer=new ResizeObserver(resize);observer.observe(bar);observer.observe(element);if(header)observer.observe(header);
+    window.addEventListener('resize',resize);
+    return()=>{observer.disconnect();window.removeEventListener('resize',resize);};
   },[]);
   return <div ref={root} className={`rockexplorer-workspace ${className}`} data-explorer-view={toolbar.view}>
     <ExplorerToolbar {...toolbar}/>
