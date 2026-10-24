@@ -13,7 +13,7 @@ export type MapContainerFootprint<T extends FootprintPlace=FootprintPlace>={plac
  * selected area; their markers remain available for discovery. */
 export function hierarchyContext<T extends FootprintPlace>(places:readonly T[],selectedId:string|undefined,
   eligibleIds:ReadonlySet<string>,zoom=0,viewport?:MapNodeViewportBoundsV1):{expansion:MapHierarchyExpansion|undefined;footprints:MapContainerFootprint<T>[];accessSectorIds:string[]} {
-  const expansion=mapHierarchyExpansion(places,selectedId),opened=openMapContainerIds(places,zoom,expansion),active=expansion?.openContainerIds.at(-1);
+  const expansion=mapHierarchyExpansion(places,selectedId),opened=openMapContainerIds(places,zoom,expansion,viewport),active=expansion?.openContainerIds.at(-1);
   const openedParents=new Set(places.filter(place=>opened.has(place.placeId)).map(place=>place.parentPlaceId));
   const inView=(place:T)=>{
     if(!viewport)return true;

@@ -85,6 +85,30 @@ try{
  await page.waitForFunction(()=>window.accessProbe.active===0);
  assert.equal(await requests.locator('output').textContent(),'');
  assert.equal(await page.evaluate(()=>window.accessProbe.aborted),2);
+ for(const width of [1440,650]){
+  await page.setViewportSize({width,height:1000});
+  for(const app of ['Rockdev','Rockdb']){
+   const result=await page.evaluate(async({app,moduleRoot})=>{
+    const {exploreMapNode,mapHierarchyViewport}=await import(moduleRoot+'/map/selection-camera.ts');
+    const {hierarchyContext}=await import(moduleRoot+'/map/container-footprints.ts');
+    const {buildMapNodesV1}=await import(moduleRoot+'/map/hierarchy.ts');
+    const map=window.accessMaps[app];
+    const sector={placeId:'zoom-sector',name:'Sector',kind:'SECTOR',parentPlaceId:null,labelPoint:{coordinates:[-8,39.6]},footprint:{type:'Polygon',coordinates:[[[-8.002,39.599],[-7.998,39.599],[-7.998,39.601],[-8.002,39.599]]]}};
+    const boulder={placeId:'zoom-boulder',name:'Boulder',kind:'BOULDER',parentPlaceId:'zoom-sector',location:{coordinates:[-8,39.6]}};
+    const places=[sector,boulder],ids=new Set(places.map(p=>p.placeId));
+    const node={kind:'PLACE',key:'zoom-sector',placeId:'zoom-sector',point:[-8,39.6],bounds:[[-8.004,39.598],[-7.998,39.602]],nextExpansionZoom:17,children:[],underlyingPlaceCount:2,immediateMemberCount:1};
+    map.jumpTo({center:[-8,39.6],zoom:15});
+    await new Promise(resolve=>{map.once('moveend',resolve);exploreMapNode(map,node,{fitBounds:true,maximumZoom:18});});
+    const clicked=map.getZoom(),view=mapHierarchyViewport(map,places);
+    const opened=hierarchyContext(places,undefined,ids,clicked,view),closed=hierarchyContext(places,undefined,ids,clicked-.01,view);
+    return {clicked,threshold:view.sectorOpeningZooms['zoom-sector'],opened:opened.accessSectorIds,closed:closed.accessSectorIds,
+      openMarkers:buildMapNodesV1(places,clicked,view).map(n=>n.placeId),closedMarkers:buildMapNodesV1(places,clicked-.01,view).map(n=>n.placeId)};
+   },{app,moduleRoot:'/@fs'+fileURLToPath(new URL('../../src',import.meta.url))});
+   assert(Math.abs(result.clicked-result.threshold)<.00001,JSON.stringify(result));
+   assert.deepEqual(result.opened,['zoom-sector']);assert.deepEqual(result.closed,[]);
+   assert.deepEqual(result.openMarkers,['zoom-boulder']);assert.deepEqual(result.closedMarkers,['zoom-sector']);
+  }
+ }
  assert.deepEqual(errors,[]);
  console.log('Both adapters passed desktop/mobile list selection, map lifecycle, independent actions and revision-bound topo legend checks.');
 }finally{await browser?.close();await server.close();}

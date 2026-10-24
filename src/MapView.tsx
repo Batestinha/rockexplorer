@@ -1,8 +1,10 @@
+import type {FootprintPlace} from './map/container-footprints.js';
+import type {MapNodeViewportBoundsV1} from './map/hierarchy.js';
 import {updateHitHighlight} from './map/hit-highlight.js';
 import {setMapSourceData} from './map/source-data.js';
 import {attachAccessPresentation,ACCESS_SOURCE,ACCESS_PATH_LAYER,type ExplorerAccess} from './map/access-presentation.js';
 import {updateContainerFootprints,CONTAINER_SOURCE,type MapContainerFootprint} from './map/container-footprints.js';
-import {exploreMapNode} from './map/selection-camera.js';
+import {exploreMapNode,mapHierarchyViewport} from './map/selection-camera.js';
 import type {MapNodeV1} from './map/hierarchy.js';
 import {useEffect,useLayoutEffect,useRef,useState,type ReactNode} from 'react';
 import {Alert,Button} from 'antd';
@@ -27,9 +29,10 @@ import type {MapContextPoint} from './MapContextMenu.js';
 import {useMobileMapContextMenu} from './map/use-mobile-context-menu.js';
 export type MapViewProps={
   style:StyleSpecification;features:GeoJSON.FeatureCollection;active?:boolean|undefined;
-  featuresAt?:(zoom:number,bounds:{west:number;south:number;east:number;north:number})=>GeoJSON.FeatureCollection;
+  hierarchyPlaces?:readonly FootprintPlace[];
+  featuresAt?:(zoom:number,bounds:MapNodeViewportBoundsV1)=>GeoJSON.FeatureCollection;
   selectedId?:string|null|undefined;selectedGeometry?:unknown;initialCamera?:ExplorerCamera|undefined;
-  onSelect:(id:string)=>void;onCamera?:(camera:ExplorerCamera)=>void;onBounds?:(bounds:[number,number,number,number])=>void;
+  onSelect:(id:string)=>void;onCamera?:(camera:ExplorerCamera)=>void;onBounds?:(bounds:[number,number,number,number],viewport?:MapNodeViewportBoundsV1)=>void;
   onZoom?:(zoom:number)=>void;
   tools?:ReactNode;offline?:boolean|undefined;onMapPoint?:(point:[number,number])=>boolean;
   onContextPoint?:(point:MapContextPoint)=>void;onMapHits?:(hits:MapHitCollection)=>void;cursor?:string;
@@ -54,7 +57,7 @@ export function MapView(props:MapViewProps){
     const b=instance.getBounds(),p=latest.current;
     const input=p.featuresAt??p.features,view=[instance.getZoom(),b.getWest(),b.getSouth(),b.getEast(),b.getNorth()].join(',');
     if(placeData.current?.input!==input||placeData.current.camera!==view||placeData.current.selected!==p.selectedId){
-      const data=p.featuresAt?.(instance.getZoom(),{west:b.getWest(),south:b.getSouth(),east:b.getEast(),north:b.getNorth()})??p.features;
+      const data=p.featuresAt?.(instance.getZoom(),mapHierarchyViewport(instance,p.hierarchyPlaces??[]))??p.features;
       placeData.current={input,camera:view,selected:p.selectedId,data:{...data,features:data.features.map(feature=>({...feature,properties:{...feature.properties,
         selected:feature.properties?.selected===true||feature.properties?.id===p.selectedId}}))}};
     }
@@ -89,7 +92,7 @@ export function MapView(props:MapViewProps){
       access.current=attachAccessPresentation(instance);
       let detachLocation:(()=>void)|undefined;
       const report=()=>{const b=instance.getBounds(),c=instance.getCenter();camera.current={center:[c.lng,c.lat],zoom:instance.getZoom(),bearing:instance.getBearing(),pitch:0};
-        latest.current.onBounds?.([Math.max(-180,b.getWest()),Math.max(-85,b.getSouth()),Math.min(180,b.getEast()),Math.min(85,b.getNorth())]);
+        latest.current.onBounds?.([Math.max(-180,b.getWest()),Math.max(-85,b.getSouth()),Math.min(180,b.getEast()),Math.min(85,b.getNorth())],mapHierarchyViewport(instance,latest.current.hierarchyPlaces??[]));
         latest.current.onZoom?.(camera.current.zoom);
         if(!privateCamera.current&&!latest.current.navigation?.follow)latest.current.onCamera?.(camera.current);};
       instance.on('style.load',()=>{installPoiIcons(instance);installOutdoorImages(instance);update();detachLocation?.();
@@ -129,6 +132,11 @@ export function MapView(props:MapViewProps){
   const lastStyle=useRef(props.style);
   useEffect(()=>{if(lastStyle.current!==props.style){lastStyle.current=props.style;map.current?.setStyle(props.style);}},[props.style]);
   useEffect(update,[props.features,props.featuresAt,props.selectedId,props.distancePoints,props.highlightedGeometry,props.navigation,props.renderRevision,props.access,props.footprints,revision]);
+  useEffect(()=>{
+    const instance=map.current;if(!instance)return;
+    const view=mapHierarchyViewport(instance,props.hierarchyPlaces??[]);
+    latest.current.onBounds?.([view.west,view.south,view.east,view.north],view);
+  },[props.hierarchyPlaces,revision]);
   useEffect(()=>{if(map.current&&props.navigation)followNavigationMap(map.current,props.navigation);},[props.navigation]);
   useEffect(()=>{if(map.current)map.current.getCanvas().style.cursor=props.cursor??'';},[props.cursor]);
   const focused=useRef<string|null|undefined>(undefined);
