@@ -391,3 +391,5 @@
 @media (pointer:coarse) { .rockexplorer-access-card > header > .ant-btn:not(.ant-btn-link) { min-width:44px; min-height:44px; } }
 .rockexplorer-access-ratings { display:flex; flex-wrap:wrap; gap:4px; margin-block:6px; }
 .rockexplorer-access-ratings .ant-tag { margin:0; white-space:normal; }
+
+.legend-container-boundary{display:inline-block;width:14px;height:10px;margin-left:8px;border:2px solid;box-shadow:0 0 0 1px var(--rd-text),inset 0 0 0 1px var(--rd-text);vertical-align:middle}

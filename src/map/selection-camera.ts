@@ -1,13 +1,16 @@
 import type {Map as LibreMap} from 'maplibre-gl';
 import {MAP_PLACE_EXPANSION_ZOOMS,type MapNodeV1,type MapNodeViewportBoundsV1,type HierarchyPlace} from './hierarchy.js';
 import {geometryBounds} from './primitives.js';
+import type {FootprintPlace} from './container-footprints.js';
 type KnownFrame={bounds:MapNodeV1['bounds'];padding:{left:number;right:number;top:number;bottom:number};width:number;height:number};
 const exploredBounds=new WeakMap<LibreMap,Map<string,KnownFrame>>();
 function framing(map:LibreMap,bottomInset?:number){
   const canvas=map.getCanvas(),mobile=window.matchMedia('(max-width:800px), (max-width:1000px) and (max-height:500px)').matches;
   const panel=map.getContainer().closest('.rockexplorer-workspace')?.querySelector<HTMLElement>('[data-explorer-panel-host]:not([hidden])');
-  const bottom=bottomInset??(mobile&&panel?panel.getBoundingClientRect().height+4:0);
-  return {canvas,mobile,bottom,padding:mobile?{left:24,right:24,top:40,bottom:Math.min(bottom+24,canvas.clientHeight*.45)}:
+  const bottom=bottomInset??(mobile&&panel?panel.getBoundingClientRect().height:0);
+  const workspace=map.getContainer().closest('.rockexplorer-workspace');
+  const chromeTop=workspace?Number.parseFloat(getComputedStyle(workspace).getPropertyValue('--explorer-top'))||0:0;
+  return {canvas,mobile,bottom,padding:mobile?{left:24,right:24,top:Math.max(40,chromeTop+12),bottom:Math.min(bottom+24,canvas.clientHeight*.45)}:
     {left:48,right:Math.min(440,canvas.clientWidth*.4),top:56,bottom:56}};
 }
 /** Use the same fitted camera for automatic opening as for clicking. Retain
@@ -26,6 +29,17 @@ export function mapHierarchyViewport(map:LibreMap,places:readonly (HierarchyPlac
 }
 export function containerExploreMaximumZoom(kind:keyof typeof MAP_PLACE_EXPANSION_ZOOMS){
   return kind==='SEARCH_AREA'?18:Math.min(18,MAP_PLACE_EXPANSION_ZOOMS[kind]+2);
+}
+/** Build the same click target for every adapter, including multipart boundaries. */
+export function containerSelection(place:FootprintPlace,accessPoints:readonly [number,number][]=[]){
+  if(place.kind==='BOULDER')return undefined;
+  const bounds=geometryBounds(place.footprint??{type:'Point',coordinates:place.labelPoint?.coordinates??place.location?.coordinates});
+  if(!bounds)return undefined;
+  const [west,south,east,north]=bounds;
+  const node:MapNodeV1={kind:'PLACE',key:`place:${place.placeId}`,placeId:place.placeId,
+    point:[(west+east)/2,(south+north)/2],bounds:[[west,south],[east,north]],
+    immediateMemberCount:1,underlyingPlaceCount:1,children:[],nextExpansionZoom:Math.floor(MAP_PLACE_EXPANSION_ZOOMS[place.kind])+1};
+  return {node:place.kind==='SECTOR'?includeAccessBounds(node,accessPoints):node,maximumZoom:containerExploreMaximumZoom(place.kind)};
 }
 /** The reference RockDev camera policy, shared by both application adapters. */
 export function exploreMapNode(map:LibreMap,node:MapNodeV1,options:{fitBounds?:boolean;maximumZoom?:number;bottomInset?:number}={}){
