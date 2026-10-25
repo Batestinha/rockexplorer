@@ -1,12 +1,12 @@
 import {createReadStream,constants} from 'node:fs';
 import {open,realpath,lstat} from 'node:fs/promises';
 import {createHash} from 'node:crypto';
-import {resolve,sep} from 'node:path';
+import {resolve,sep,basename} from 'node:path';
 import {Readable} from 'node:stream';
 import {pipeline} from 'node:stream/promises';
 import {from as copyFrom} from 'pg-copy-streams';
 import {GeographicPublicationSchema,canonicalJson,type GeographicPublication} from '@topomare/geography-contracts';
-import {ConfigurationSchema} from './configuration.js';
+import {ConfigurationSchema,type Configuration} from './configuration.js';
 import {publicationTables} from './publication-tables.js';
 import type {DatabasePool} from './database.js';
 const quote=(name:string)=>{if(!/^[a-z][a-z0-9_]{0,80}$/u.test(name))throw Error('Invalid publication identifier');return '"'+name+'"';};
@@ -16,10 +16,24 @@ export async function verifyFile(root:string,key:string,sha256:string,byteSize:n
   const info=await lstat(path);if(!info.isFile()||info.isSymbolicLink()||info.size!==byteSize)throw Error('Publication artifact size differs');
   const hash=createHash('sha256');for await(const chunk of createReadStream(path))hash.update(chunk);if(hash.digest('hex')!==sha256)throw Error('Publication artifact checksum differs');return path;
 }
+export async function verifyHostedArchives(pool:DatabasePool,hosted:Configuration['national']['coverage'][number]['hosted'],artifacts:GeographicPublication['artifacts'],root:string){
+  const declared=new Map(artifacts.filter(a=>a.kind==='ARCHIVE').map(a=>[a.key,a]));
+  const checked=new Map<string,string>();
+  for(const archive of hosted){
+    const key=basename(new URL(archive.archiveUrl).pathname),identity=archive.archiveSha256+':'+archive.archiveByteSize;
+    if(checked.has(key)){if(checked.get(key)!==identity)throw Error('Hosted archive identity differs');continue;}
+    checked.set(key,identity);
+    const entry=declared.get(key),retained=entry?null:(await pool.query("SELECT sha256,byte_size FROM rockexplorer.artifact_inventory WHERE kind='ARCHIVE' AND key=$1",[key])).rows[0];
+    if((entry?.sha256??retained?.sha256)!==archive.archiveSha256||Number(entry?.byteSize??retained?.byte_size)!==archive.archiveByteSize)throw Error('Hosted archive is missing from the verified publication inventory: '+key);
+    // Declared files are verified below; retained files must still exist with their frozen identity.
+    if(!entry)await verifyFile(root,key,archive.archiveSha256,archive.archiveByteSize);
+  }
+}
 export async function importPublication(pool:DatabasePool,raw:unknown,packetRoot:string,roots:Record<GeographicPublication['artifacts'][number]['kind'],string>){
   const publication=GeographicPublicationSchema.parse(raw),manifestSha=createHash('sha256').update(canonicalJson(publication)).digest('hex'),config='configuration' in publication?ConfigurationSchema.parse(publication.configuration):null;
   const seen=(await pool.query('SELECT manifest_sha256 FROM rockexplorer.publication_imports WHERE id=$1',[publication.id])).rows[0];
   if(seen){if(seen.manifest_sha256!==manifestSha)throw Error('Publication ID was reused');return {id:publication.id,sha256:manifestSha,replayed:true};}
+  if(config)await verifyHostedArchives(pool,config.national.coverage.flatMap(source=>source.hosted),publication.artifacts,roots.ARCHIVE);
   const paths=new Map<string,string>();
   for(const table of publication.tables){if(!Object.hasOwn(publicationTables,table.table))throw Error('Publication contains an unowned table');for(const file of table.files){if(file.file!==file.sha256+'.part')throw Error('Unbound publication part');if(!paths.has(file.file))paths.set(file.file,await verifyFile(packetRoot,file.file,file.sha256,file.byteSize));}}
   for(const artifact of publication.artifacts)await verifyFile(roots[artifact.kind],artifact.key,artifact.sha256,artifact.byteSize);
