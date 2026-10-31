@@ -1,5 +1,6 @@
 import type {OutdoorVectorSource,MapCatalog} from './vocabulary.js';
 import type {FilterSpecification} from 'maplibre-gl';
+import {displayedSourceMinimumZoom} from './source-zoom.js';
 
 export function outdoorSources(catalog:MapCatalog|undefined):OutdoorVectorSource[]{
   return catalog?.sources.filter((source):source is OutdoorVectorSource=>'outdoorContract' in source)??[];
@@ -14,5 +15,5 @@ export function outdoorSources(catalog:MapCatalog|undefined):OutdoorVectorSource
 export function outsideOutdoorFilter(catalog:MapCatalog,filter?:unknown,minimumZoom=0):FilterSpecification|undefined {
   const sources=outdoorSources(catalog);if(!sources.length)return filter as FilterSpecification|undefined;
   return ['all',...(filter?[filter]:[]),...sources.map(source=>['any',
-    ['<',['zoom'],Math.max(source.minimumZoom??0,minimumZoom)],['>',['distance',source.coverage],0]])] as FilterSpecification;
+    ['<',['zoom'],Math.max(displayedSourceMinimumZoom(source),minimumZoom)],['>',['distance',source.coverage],0]])] as FilterSpecification;
 }

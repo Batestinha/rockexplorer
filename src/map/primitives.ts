@@ -22,6 +22,14 @@ export function normalizeMapBounds(bounds:readonly [number,number,number,number]
   const wrap=(n:number)=>((n+180)%360+360)%360-180;
   return [east-west>=360?-180:wrap(west),Math.max(-85.05112878,south),east-west>=360?180:wrap(east),Math.min(85.05112878,north)];
 }
+/** A wrapped map may cover several copies of the earth. Provider queries use
+ * one world or at most two ordered boxes on either side of the dateline. */
+export function mapQueryBounds(bounds:readonly [number,number,number,number],maximumLatitude=85.05112878):Array<[number,number,number,number]>{
+  const [w,s,e,n]=normalizeMapBounds(bounds),south=Math.max(-maximumLatitude,s),north=Math.min(maximumLatitude,n);
+  if(south>=north)return [];
+  return (w<e?[[w,south,e,north]]:[[w,south,180,north],[-180,south,e,north]])
+    .filter(box=>box[0]!<box[2]!) as Array<[number,number,number,number]>;
+}
 export function planTiles(bounds:readonly [number,number,number,number],minzoom:number,maxzoom:number,maximum=12000){
   const [w,s,e,n]=bounds;if(!bounds.every(Number.isFinite)||w< -180||w>180||e< -180||e>180||s< -85.051129||n>85.051129||w===e||s>=n)throw Error('Invalid map bounds');
   if(!Number.isInteger(minzoom)||!Number.isInteger(maxzoom)||minzoom<0||maxzoom>24||minzoom>maxzoom||!Number.isSafeInteger(maximum)||maximum<1)throw Error('Invalid map zoom range');

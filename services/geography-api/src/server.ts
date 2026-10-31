@@ -1,4 +1,5 @@
 import {GeographicApproachNetwork} from './approach-network.js';
+import {archiveMapCatalog} from './map-catalog.js';
 import {registerRetainedAssets} from './retained-assets.js';
 import {ConfigurationSchema} from './configuration.js';
 import {freezeGeographicPack} from './offline-freeze.js';
@@ -51,7 +52,7 @@ export function buildServer(input:ServerInput){
   registerRetainedAssets(server,input,authenticate);
   registerMapProvider({server,pool,authenticate,catalog:config.national,archiveRoot:input.archiveRoot,tiles,layers,global,...(navigation?{navigation}:{})});
   server.get('/v1/geography',{onRequest:authenticate},async()=>publicGeography(global.profile));
-  server.get('/v1/catalog',{onRequest:authenticate},async()=>config.national);
+  server.get('/v1/catalog',{onRequest:authenticate},async()=>archiveMapCatalog(config));
   server.get('/v2/manifest',{onRequest:authenticate},async request=>{
     const local=global.manifest();if(!global.profile.regional?.maps)return local;
     const regional=await server.inject({method:'GET',url:'/v1/manifest',headers:{authorization:request.headers.authorization!}});
