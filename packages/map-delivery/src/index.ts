@@ -229,7 +229,41 @@ export async function clipTileToExtent(data:Buffer,extent:TileExtent,z:number,x:
   return sharp(pixels,{raw:{width:SIZE,height:SIZE,channels:4}}).png().toBuffer();
 }
 
+/** The original cache key for an orthophoto tile. Kept as the reference for {@link TileKeyCache}. */
+export function referenceTileKey(fields:Record<string,unknown>,z:number,x:number,y:number):string {
+  return createHash("sha256").update(canonicalJson({...fields,z,x,y})).digest("hex");
+}
+
+/**
+ * Produces exactly {@link referenceTileKey} without re-serializing the candidate
+ * coverage (about 1.5 MB of geometry, ~85 ms of CPU) for every tile request.
+ * Canonical JSON sorts keys, and "x", "y", "z" sort after every other field, so
+ * the serialized key is always <fields without the closing brace> followed by
+ * ',"x":X,"y":Y,"z":Z}'. The SHA-256 state over that prefix is kept per field set
+ * and copied for each tile.
+ */
+export class TileKeyCache {
+  private readonly prefixes=new Map<string,ReturnType<typeof createHash>>();
+  private readonly ids=new WeakMap<object,number>();
+  private nextId=0;
+  constructor(private readonly maximumEntries=256){}
+  private id(value:object){let id=this.ids.get(value);if(id===undefined){id=this.nextId++;this.ids.set(value,id);}return id;}
+  key(fields:Record<string,unknown>&{sources:readonly object[]},z:number,x:number,y:number):string {
+    for(const name of Object.keys(fields))if(name>="x")throw new Error("tile key fields must sort before x, y and z");
+    if(![z,x,y].every(n=>Number.isSafeInteger(n)&&n>=0))throw new Error("tile coordinates must be non-negative integers");
+    const {sources,...rest}=fields;
+    const identity=JSON.stringify([sources.map(source=>this.id(source)),canonicalJson(rest)]);
+    let prefix=this.prefixes.get(identity);
+    if(prefix)this.prefixes.delete(identity);
+    else {const json=canonicalJson(fields);prefix=createHash("sha256").update(json.slice(0,-1));}
+    this.prefixes.set(identity,prefix);
+    while(this.prefixes.size>this.maximumEntries)this.prefixes.delete(this.prefixes.keys().next().value!);
+    return prefix.copy().update(`,"x":${x},"y":${y},"z":${z}}`).digest("hex");
+  }
+}
+
 export class NationalTileService {
+  private readonly keys=new TileKeyCache();
   private readonly pending=new Map<string,Promise<TileDelivery>>();
   private activeRenders=0;
   private readonly recent=new Map<string,Buffer>();
@@ -284,8 +318,8 @@ export class NationalTileService {
     const candidates=coverageAtTile(source?[source]:this.catalog.coverage,z,x,y).filter(s=>(!this.options.offlineOnly||
       s.rights.offlineAllowed&&s.rights.redistributionAllowed)&&(!extent||
       polygonBounds(s.coverage).some(b=>boundsIntersect(b,[extent.west,extent.south,extent.east,extent.north]))));
-    const key=createHash("sha256").update(canonicalJson({deliveryVersion:5,policy:ORTHOPHOTO_SELECTION_POLICY,localPublicationRevision:localPublicationRevision??null,revision,sourceId,z,x,y,sources:candidates,
-      ...(extent?{extent}:{} )})).digest("hex");
+    const key=this.keys.key({deliveryVersion:5,policy:ORTHOPHOTO_SELECTION_POLICY,localPublicationRevision:localPublicationRevision??null,revision,sourceId,sources:candidates,
+      ...(extent?{extent}:{} )},z,x,y);
     return {key,candidates,sourceVersion};
   }
   /** Interactive renders are queued or running. Background warming yields to them. */
