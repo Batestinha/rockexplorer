@@ -1,7 +1,7 @@
 export * from './geology-vector.js';
 import { createHash,randomUUID } from "node:crypto";
 import { constants } from "node:fs";
-import { mkdir, open, rename, statfs, unlink } from "node:fs/promises";
+import { lstat, mkdir, open, rename, statfs, unlink } from "node:fs/promises";
 import { basename, join } from "node:path";
 import sharp from "sharp";
 export * from './lneg-composite.js';
@@ -11,11 +11,15 @@ import { canonicalJson, coverageAtTile, boundsIntersect, polygonBounds, tileBoun
 import type { Pool as DatabasePool } from "pg";
 
 const SIZE=256, MAX_BYTES=8*1024*1024, GIB=1024**3;
+/** Provider renders (WMS fetch, reprojection, composition) running at once. */
+export const MAX_ACTIVE_RENDERS=8;
+/** Unused tiles are retired after this many days; capacity and the disk reserve still apply. */
+export const TILE_CACHE_RETENTION_DAYS=180;
 const ALLOWED_HOSTS=new Set(["cartografia.dgterritorio.gov.pt","geoportal-irig.madeira.gov.pt","ambiente.azores.gov.pt"]);
 export class NationalTileError extends Error {
   constructor(readonly code:string, readonly status:number,readonly diagnostics?:ImageryTileDiagnostics) { super(code); }
 }
-export interface TileCache { get(key:string):Promise<Buffer|undefined>; put(key:string,data:Buffer):Promise<void> }
+export interface TileCache { get(key:string):Promise<Buffer|undefined>; put(key:string,data:Buffer):Promise<void>; has?(key:string):Promise<boolean> }
 export interface TileDelivery { bytes:Buffer; complete:boolean;diagnostics?:ImageryTileDiagnostics;resolvedSources?:ResolvedImagerySource[] }
 export type ImageryNoDataReason='outside_reviewed_coverage'|'subpixel_coverage'|'unsupported_scale';
 export type ImageryNoDataNotice={sourceId:string;sourceVersion:string;reason:ImageryNoDataReason};
@@ -67,6 +71,12 @@ export class NationalTileCache implements TileCache {
     } catch(error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined; throw error; }
     finally { await handle?.close(); }
   }
+  /** A completed cached tile exists. Does not refresh its last use. */
+  async has(key:string):Promise<boolean> {
+    if (!/^[a-f0-9]{64}$/u.test(key)) throw new Error("invalid cache key");
+    try {const metadata=await lstat(join(this.root,key));return metadata.isFile()&&metadata.size>0&&metadata.size<=MAX_BYTES;}
+    catch(error) {if ((error as NodeJS.ErrnoException).code === "ENOENT") return false; throw error;}
+  }
   async put(key:string,data:Buffer):Promise<void> {
     if (!/^[a-f0-9]{64}$/u.test(key) || !data.length || data.length>MAX_BYTES) throw new Error("invalid cache tile");
     if (data.length>this.maximumBytes) return;
@@ -87,8 +97,8 @@ export class NationalTileCache implements TileCache {
         await unlink(path).catch(e=>{if(e.code!=="ENOENT")throw e;});
       await client.query("DELETE FROM rockexplorer.national_tile_cache WHERE cache_key=$1",[key]);
       const usage=(await client.query<{bytes:string;expired:string}>(`SELECT coalesce(sum(byte_size),0)::text AS bytes,
-        coalesce(sum(byte_size) FILTER(WHERE last_used_at<clock_timestamp()-interval '7 days'
-          AND (pinned_until IS NULL OR pinned_until<clock_timestamp())),0)::text expired FROM rockexplorer.national_tile_cache`)).rows[0]!;
+        coalesce(sum(byte_size) FILTER(WHERE last_used_at<clock_timestamp()-make_interval(days=>$1)
+          AND (pinned_until IS NULL OR pinned_until<clock_timestamp())),0)::text expired FROM rockexplorer.national_tile_cache`,[TILE_CACHE_RETENTION_DAYS])).rows[0]!;
       const total=Number(usage.bytes);
       let disk=await statfs(this.root);
       let required=Math.max(Number(usage.expired),total+data.length-this.maximumBytes,Math.ceil(disk.blocks*disk.bsize*0.2)-disk.bavail*disk.bsize+data.length);
@@ -97,7 +107,7 @@ export class NationalTileCache implements TileCache {
           WHERE pinned_until IS NULL OR pinned_until<clock_timestamp() ORDER BY last_used_at LIMIT 1000 FOR UPDATE`);
         const planned:typeof oldest.rows=[];let plannedBytes=0;
         for(const row of oldest.rows){planned.push(row);plannedBytes+=Number(row.byte_size);if(plannedBytes>=required)break;}
-        const operationId=randomUUID(),evidence={policy:'TILE_CACHE_SEVEN_DAYS_AND_CAPACITY_V1',files:planned};
+        const operationId=randomUUID(),evidence={policy:'TILE_CACHE_180_DAYS_AND_CAPACITY_V1',files:planned};
         if(planned.length){
           await client.query(`INSERT INTO rockexplorer.storage_retention_events(operation_id,action,scope,object_key,evidence,evidence_sha256)
             VALUES($1,'AUTHORIZED','RETIRED_MAP_CACHE',$2,$3,$4)`,[operationId,`national-cache/${operationId}`,evidence,createHash('sha256').update(canonicalJson(evidence)).digest('hex')]);
@@ -231,7 +241,7 @@ export class NationalTileService {
     this.recent.set(key,bytes);this.recentBytes+=bytes.length;
     while(this.recent.size>128||this.recentBytes>16*1024**2){const oldest=this.recent.keys().next().value!;
       this.recentBytes-=this.recent.get(oldest)!.length;this.recent.delete(oldest);}
-    if(this.writes.has(key)||this.writes.size>=64||this.writeBytes+bytes.length>8*1024**2)return;
+    if(this.writes.has(key)||this.writes.size>=512||this.writeBytes+bytes.length>64*1024**2)return;
     this.writes.set(key,bytes);this.writeBytes+=bytes.length;
     if(!this.writing)void this.persist();
   }
@@ -257,7 +267,7 @@ export class NationalTileService {
     if(!delivery.complete)throw new NationalTileError("partial_provider_outage",503);
     return delivery.bytes;
   }
-  async browserTile(sourceId:string,revision:string,z:number,x:number,y:number,localPublicationRevision?:string):Promise<TileDelivery> {
+  private resolve(sourceId:string,revision:string,z:number,x:number,y:number,localPublicationRevision?:string) {
     tileBounds(z,x,y);
     if(localPublicationRevision!==undefined&&(!/^[0-9]{1,18}$/u.test(localPublicationRevision)||sourceId!=='ortofotos'))
       throw new NationalTileError('invalid_local_publication_revision',400);
@@ -276,10 +286,27 @@ export class NationalTileService {
       polygonBounds(s.coverage).some(b=>boundsIntersect(b,[extent.west,extent.south,extent.east,extent.north]))));
     const key=createHash("sha256").update(canonicalJson({deliveryVersion:5,policy:ORTHOPHOTO_SELECTION_POLICY,localPublicationRevision:localPublicationRevision??null,revision,sourceId,z,x,y,sources:candidates,
       ...(extent?{extent}:{} )})).digest("hex");
+    return {key,candidates,sourceVersion};
+  }
+  /** Interactive renders are queued or running. Background warming yields to them. */
+  busy():boolean {return this.activeRenders>0||this.pending.size>0||this.renderQueue.length>0;}
+  /** Fill the shared cache ahead of the first viewer. Never replaces a cached tile. */
+  async warmTile(sourceId:string,revision:string,z:number,x:number,y:number,localPublicationRevision?:string):Promise<'cached'|'stored'|'partial'|'uncovered'> {
+    const {key,candidates,sourceVersion}=this.resolve(sourceId,revision,z,x,y,localPublicationRevision);
+    if(!candidates.length)return 'uncovered';
+    if(this.recent.has(key)||await this.cache.has?.(key))return 'cached';
+    const pending=this.pending.get(key);if(pending){await pending.catch(()=>undefined);return 'cached';}
+    const result=await this.queuedRender(candidates,z,x,y,localPublicationRevision,{sourceId,sourceVersion});
+    if(!result.complete)return 'partial';
+    await this.cache.put(key,result.bytes);
+    return 'stored';
+  }
+  async browserTile(sourceId:string,revision:string,z:number,x:number,y:number,localPublicationRevision?:string):Promise<TileDelivery> {
+    const {key,candidates,sourceVersion}=this.resolve(sourceId,revision,z,x,y,localPublicationRevision);
     const recent=this.options.recordProvenance?undefined:this.recent.get(key);if(recent)return {bytes:recent,complete:true};
     const pending=this.pending.get(key);if(pending)return pending;
     // A viewport routinely requests dozens of tiles. Bound waiting work while
-    // keeping only four decoded images/provider requests active at a time.
+    // keeping MAX_ACTIVE_RENDERS decoded images/provider requests active at a time.
     if(this.pending.size>=128) throw new NationalTileError("tile_capacity_busy",429);
     const work=(async()=>{
       const hit=this.options.recordProvenance?undefined:await this.cache.get(key).catch(()=>undefined);if(hit)return {bytes:hit,complete:true};
@@ -290,7 +317,7 @@ export class NationalTileService {
     this.pending.set(key,work);return work;
   }
   private async queuedRender(sources:RockdevCoverageV4[],z:number,x:number,y:number,localPublicationRevision:string|undefined,identity:{sourceId:string;sourceVersion:string}):Promise<TileDelivery> {
-    if(this.activeRenders>=4)await new Promise<void>((resolve,reject)=>{
+    if(this.activeRenders>=MAX_ACTIVE_RENDERS)await new Promise<void>((resolve,reject)=>{
       const ready=()=>{clearTimeout(timer);resolve();};
       const timer=setTimeout(()=>{const index=this.renderQueue.indexOf(ready);if(index>=0)this.renderQueue.splice(index,1);
         reject(new NationalTileError('tile_capacity_busy',429));},10000);

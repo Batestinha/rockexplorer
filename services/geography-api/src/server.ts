@@ -29,6 +29,7 @@ import {overlayCatalog,searchOverlayFeatures,identifyOverlayObjects,resolveOverl
 import {landOverlayCatalog,LandOverlayService,isLandOverlay} from './land-overlay-service.js';
 import {budgetMapRead} from './map-read-budget.js';
 import {ProjectionError} from './errors.js';
+import {ImageryWarmer} from './imagery-warmer.js';
 import type {PoolClient} from 'pg';
 
 export type ServerInput={pool:DatabasePool;configuration:Configuration;credentials:ProviderCredentials;archiveRoot:string;globalMapRoot:string;cacheRoot:string;geoapifyKey?:string;navigationOrigin?:string;serverOptions?:FastifyServerOptions;tls?:{key:string;cert:string}};
@@ -38,6 +39,7 @@ export function buildServer(input:ServerInput){
   const pool=input.pool,config=input.configuration,layers=new MapLayerService(pool),search=new GeographicSearchService(pool),land=new LandContextService(pool),cadastre=new CadastralContextService(pool),appearance=new RockdevMapAppearanceService(pool);
   const global=new GeographyService(config.geography,input.globalMapRoot,input.geoapifyKey,pool),navigation=input.navigationOrigin?new NavigationService(input.navigationOrigin,fetch,config.national.territory):undefined;
   const tiles=new NationalTileService(config.national,new NationalTileCache(pool,input.cacheRoot),{archiveRoot:input.archiveRoot,publishedImagery:{candidates:(revision,z,x,y)=>layers.imageryCandidates(revision,z,x,y)}});
+  const warmer=new ImageryWarmer(tiles,()=>layers.revision());
   const network=new GeographicApproachNetwork(pool,input.archiveRoot);
   const landOverlays=new LandOverlayService(land),overlayCache=overlayDisplayTileCache(pool);
   const read=<T>(fn:(client:PoolClient)=>Promise<T>)=>budgetMapRead(pool,async()=>{const c=await pool.connect();try{await c.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');await c.query('SET LOCAL statement_timeout=15000');const result=await fn(c);await c.query('COMMIT');return result;}catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}},AbortSignal.timeout(20000));
@@ -100,6 +102,8 @@ export function buildServer(input:ServerInput){
         const provenance=JSON.stringify(tile.resolvedSources);if(Buffer.byteLength(provenance)>8192)throw new ProjectionError('imagery_provenance_too_large',503);
         reply.header('x-geography-imagery-sources',provenance);result=tile.bytes;break;
       }
+      case 'national.warm':result=warmer.enqueue(args[0]);break;
+      case 'national.warmStatus':result=warmer.status();break;
       case 'national.tile':{const a=z.tuple([z.string().regex(/^[A-Za-z0-9._-]{1,240}$/u),z.string().regex(/^[A-Za-z0-9._-]{1,240}$/u),z.number().int().min(0).max(24),z.number().int().nonnegative(),z.number().int().nonnegative(),z.string().optional()]).parse(args);if(a[3]>=2**a[2]||a[4]>=2**a[2])throw new ProjectionError('invalid_tile',400);const tile=await tiles.browserTile(...a);reply.header('x-rockdev-imagery',tile.complete?'complete':'partial');if(tile.diagnostics)reply.header('x-rockdev-imagery-diagnostics',JSON.stringify(tile.diagnostics));result=tile.bytes;break;}
       case 'datasets.status':await authorize(request,'datasets.manage');result=await datasetRefreshStatus(pool);break;
       case 'datasets.request':await authorize(request,'datasets.manage');result=await requestDatasetCheck(pool,args[0],args[1],z.string().uuid().parse(args[2]));break;
