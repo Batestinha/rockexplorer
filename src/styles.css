@@ -10,6 +10,9 @@
 .rockexplorer-map-view[hidden],.rockexplorer-list-view[hidden]{display:none}
 .rockexplorer-workspace .rockexplorer-list-view{position:absolute;inset:var(--explorer-top) var(--explorer-right) 12px 12px;overflow:auto;padding:16px;border:1px solid var(--rd-border);border-radius:12px;background:var(--rd-surface)}
 .rockexplorer-workspace .rockexplorer-list-view .explorer-inventory{height:auto;min-height:0;max-height:none;border:0;padding:0;background:transparent}
+/* ListSurface's body owns list scrolling. The inventory is auto-height here, so its own body must not be a
+   scroll container: with overscroll-behavior:contain it swallowed every touch and wheel scroll. */
+.rockexplorer-workspace .rockexplorer-list-view .explorer-inventory-body{overflow:visible;overscroll-behavior:auto}
 .rockexplorer-workspace .rockexplorer-list-view .explore-list{height:100%;display:flex;flex-direction:column;min-height:0}
 .rockexplorer-workspace .rockexplorer-list-view .explore-list-body{flex:1;min-height:0;overflow:auto}
 .rockexplorer-workspace .rockexplorer-map-view>.rockdev-results,.rockexplorer-workspace .rockexplorer-map-view>.rockdev-results>div,.rockexplorer-workspace .rockdev-map-frame,.rockexplorer-workspace .rockdev-map-frame>[data-map-renderer]{position:absolute;inset:0;height:100%;min-height:0}
