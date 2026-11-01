@@ -30,7 +30,7 @@ export function ExplorerToolbar(props:ExplorerToolbarProps){
   <div className="rockexplorer-toolbar" data-explorer-toolbar hidden={Boolean(mobile&&!searchOpen)}>
     {!mobile?props.leading:null}{!mobile?views:null}
     <Input className="rockexplorer-search" allowClear prefix={<Search size={17} aria-hidden="true"/>}
-      aria-label={t('Search places, towns, beaches and points of interest')} placeholder={t('Search places, towns, beaches and POIs')}
+      aria-label={t('Search places, points of interest or coordinates')} placeholder={t('Search places, POIs or coordinates')}
       maxLength={240} value={props.query} onChange={event=>props.onQuery(event.target.value)}/>
     <Button aria-label={t('Refresh locations')} icon={<RefreshCw size={16}/>} loading={props.loading===true} onClick={props.onRefresh}/>
     <Button icon={<Filter size={16}/>} aria-expanded={props.filtersOpen} onClick={props.onFilters}>{t('Filters')}</Button>
