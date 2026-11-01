@@ -33,6 +33,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.json && node scripts/copy-assets.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
+    "pretest": "npm run build:geography",
     "test": "vitest run",
     "prepack": "npm run build",
     "test:browser": "node test/browser/parity.mjs && node test/browser/composition.mjs",
