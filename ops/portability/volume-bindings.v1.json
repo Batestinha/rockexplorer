@@ -1,0 +1,39 @@
+{
+  "schemaVersion": "topomare.volume-bindings.v1",
+  "service": "rockexplorer",
+  "dataPolicy": "restore-authoritative",
+  "bindings": [
+    {
+      "volume": "topomare-rockexplorer-postgres-v1",
+      "path": "/var/lib/topomare/rockexplorer/postgres",
+      "class": "state",
+      "uid": 999,
+      "gid": 999,
+      "mode": "0700"
+    },
+    {
+      "volume": "topomare-rockexplorer-geography-v1",
+      "path": "/srv/topomare-hot/apps/rockexplorer/geography",
+      "class": "hot",
+      "uid": 62014,
+      "gid": 62014,
+      "mode": "0750"
+    },
+    {
+      "volume": "topomare-rockexplorer-cache-v1",
+      "path": "/srv/topomare-hot/apps/rockexplorer/cache",
+      "class": "hot",
+      "uid": 62014,
+      "gid": 62014,
+      "mode": "0750"
+    },
+    {
+      "volume": "topomare-rockexplorer-work-v1",
+      "path": "/srv/topomare-hot/apps/rockexplorer/release-builds",
+      "class": "hot",
+      "uid": 62014,
+      "gid": 62014,
+      "mode": "0750"
+    }
+  ]
+}

@@ -43,21 +43,27 @@ const overlays=[['geology.rock-types','Rock types'],['land.classification','Land
 const mapSources=overlays.map(l=>({id:l.id,title:l.title,revision:l.displayReleaseId,kind:'vector',role:'THEMATIC_OVERLAY',minzoom:0,maxzoom:18,tileSize:256,sourceLayer:'objects',attribution:l.attribution,coverage:null,offlineAllowed:false,overlay:Object.fromEntries(['key','color','status','snapshotId','featureCount','sourceUrl','metadataUrl','license','acquiredAt','sourceDate'].map(k=>[k,l[k]]))}));
 const geo={origin:'GEOGRAPHIC',featureId:'beach',name:'Fixture beach',aliases:[],category:'beach',locality:'Sesimbra',localityRelation:'WITHIN',territory:'MAINLAND',location:{type:'Point',coordinates:[-9.09,38.44]},bounds:null,sourceSnapshotId:'fixture',importance:.5};
 const snapshot={snapshotId:'fixture',sourceUrl:'https://fixture.invalid/geography',sourceSha256:'a'.repeat(64),snapshotAt:'2026-10-22T12:00:00Z',license:'Synthetic test data',attribution:'Synthetic fixture',territories:['MAINLAND']};
+const sharedAppearance={schemaVersion:1,revision:7,containerColors:{REGION:'#7C3AED',AREA:'#06B6D4',SECTOR:'#E11D48'},updatedAt:'2026-10-24T12:00:00Z',updatedBy:null};
 const geographic={state:'READY',entries:[geo],nextCursor:null,message:null,snapshot,coverage:'PORTUGAL'};
+const geographyProfile={schemaVersion:1,id:'fixture',revision:'1',title:'Fixture geography',workingArea:'WORLD',initialCamera:{center:[-9.09,38.44],zoom:12,bearing:0,pitch:0},regions:[{id:'MAINLAND',label:'Portugal',countryCode:'PT'}],search:{provider:'LOCAL',coverage:'WORLD'},regional:{coverage:'WORLD',maps:true,searchDownloads:true,routing:true,inspection:true,access:true}};
+const {aliases:_aliases,importance:_importance,sourceSnapshotId:_sourceSnapshotId,...globalGeo}=geo;
+const globalGeographic={...geographic,schemaVersion:2,contract:'topomare.geographic-search.v2',coverage:'WORLD',snapshot:{attribution:snapshot.attribution,snapshotAt:snapshot.snapshotAt},provider:{id:'fixture',attribution:'Synthetic fixture',observedAt:snapshot.snapshotAt,kind:'SNAPSHOT'},entries:[{...globalGeo,regionLabel:'Portugal'}]};
 const dbPolicies=[...(await readFile(db+'/ops/images/nginx.conf','utf8')).matchAll(/Content-Security-Policy "([^"]+)"/g)].map(m=>m[1]);
 const dbCsp=dbPolicies.at(-1),workerCsp=dbPolicies.find(p=>p.includes("'unsafe-eval'"));
 const mime={'.html':'text/html','.js':'application/javascript','.css':'text/css','.png':'image/png','.svg':'image/svg+xml','.wasm':'application/wasm','.json':'application/json','.pbf':'application/x-protobuf'};
 const server=createServer(async(req,res)=>{try{
  const url=new URL(req.url,'http://fixture.local'),p=url.pathname,json=(v,status=200)=>{res.writeHead(status,{'content-type':'application/json'});res.end(JSON.stringify(v));};
  if(p==='/platform-api/v1/auth/session')return json({authenticated:true,user:{id:'10000000-0000-4000-8000-000000000099',displayName:'Fixture reader'}});
- if(p==='/api/v1/explorer/maps')return json({schemaVersion:1,contract:'topomare.maps-2d-provider.v1',revision:'fixture',sources:[{id:'ortofotos',revision:'fixture',title:'Fixture imagery',kind:'raster',role:'IMAGERY_BASEMAP',minzoom:0,maxzoom:22,tileSize:256,attribution:'Synthetic fixture',offlineAllowed:true},...mapSources]});
+ if(['/api/v1/explorer/maps','/api/v2/explorer/maps'].includes(p))return json({schemaVersion:1,contract:'topomare.maps-2d-provider.v1',revision:'fixture',sources:[{id:'ortofotos',revision:'fixture',title:'Fixture imagery',kind:'raster',role:'IMAGERY_BASEMAP',minzoom:0,maxzoom:22,tileSize:256,attribution:'Synthetic fixture',offlineAllowed:true},...mapSources]});
  if(p==='/api/v1/explorer/trails')return json({schemaVersion:1,contract:'topomare.explorer-trails.v1',records:trails,nextCursor:null});
  if(p==='/api/v1/explorer/parkings')return json({schemaVersion:1,contract:'topomare.explorer-parkings.v1',records:parkings,nextCursor:null});
  if(p.startsWith('/api/v1/explorer/media/')){res.writeHead(200,{'content-type':'image/png'});return res.end(tile);}
  if(p.startsWith('/api/v1/explorer/tiles/')&&!p.includes('/ortofotos/')){res.writeHead(204);return res.end();}
  if(p.startsWith('/api/v1/explorer/tiles/')){res.writeHead(200,{'content-type':'image/png'});return res.end(tile);}
- if(p==='/api/v1/explorer/tools')return json({schemaVersion:1,contract:'topomare.explorer-tools.v1',search:true,route:true,inspect:true});
+ if(p==='/api/v1/explorer/map-appearance')return json(sharedAppearance);
+ if(['/api/v1/explorer/tools','/api/v2/explorer/tools'].includes(p))return json({schemaVersion:1,contract:'topomare.explorer-tools.v1',search:true,route:true,inspect:true});
  if(p==='/api/v1/explorer/search')return json(geographic);
+ if(p==='/api/v2/explorer/search')return json(globalGeographic);
  if(p==='/api/v1/explorer/route')return json(routeFixture);
  if(p==='/api/v1/explorer/detail')return json(items.find(i=>i.id===url.searchParams.get('id')));
  if(['/api/v1/explorer/items','/api/v1/explorer/map'].includes(p)){
@@ -90,7 +96,9 @@ try{
    });
    await page.route('**/api/v6/rockdev/map-catalog',async r=>{const response=await r.fetch(),body=await response.json();body.navigationEnabled=true;await r.fulfill({json:body});});
    const name=engine+'-'+app+'-'+(mobile?'mobile':'desktop');
+   await page.route('**/api/v1/rockdev/geography',r=>r.fulfill({json:geographyProfile}));
    await page.route('**/api/v11/rockdev/places/*/collaboration',r=>r.fulfill({json:{sequence:0,leases:[],presence:[{actor_user_id:'5035850e-c1d8-475e-a7af-e31f15989cdd'}],activity:[]}}));
+   await page.route('**/api/v1/rockdev/map-appearance',r=>r.fulfill({json:sharedAppearance}));
    await page.route('**/api/v4/rockdev/actors/labels',r=>r.fulfill({json:{labels:[]}}));
    await page.route('**/api/v1/rockdev/work-feed',r=>r.fulfill({json:{contract:'rockdev.work-feed.v1',generatedAt:'2026-10-22T12:00:00Z',items:[],limited:false}}));
    await page.route('**/api/v1/rockdev/discovery/sources',r=>r.fulfill({json:{schemaVersion:1,sources:[]}}));
@@ -174,6 +182,30 @@ try{
     await writeFile(proof+'/'+name+'-layout.json',JSON.stringify(await page.locator('.rockexplorer-workspace').evaluate(e=>{const a=[];for(let n=e;n;n=n.parentElement){const s=getComputedStyle(n),b=n.getBoundingClientRect();a.push({class:n.className,box:{x:b.x,y:b.y,width:b.width,height:b.height},position:s.position,z:s.zIndex,display:s.display,pointer:s.pointerEvents,transform:s.transform});}return a;}),null,2));
     const toolbar=await page.locator(mobile?'[data-explorer-mobile-header]':'.rockexplorer-toolbar').boundingBox(),canvas=await page.locator('canvas.maplibregl-canvas').boundingBox();
     assert.ok(toolbar.width>300&&canvas.width>(mobile?350:1300)&&canvas.height>600);
+    if(mobile){
+      for(const viewport of [{width:390,height:844},{width:844,height:390}]){
+        await page.setViewportSize(viewport);
+        await page.waitForFunction(()=>{const canvas=document.querySelector('canvas.maplibregl-canvas')?.getBoundingClientRect();return canvas?.top===0&&canvas?.height===innerHeight;});
+        const floating=await page.evaluate(()=>{
+          const canvas=document.querySelector('canvas.maplibregl-canvas'),header=document.querySelector('[data-explorer-mobile-header]');
+          const map=canvas.getBoundingClientRect(),bar=header.getBoundingClientRect();
+          return {map:{x:map.x,y:map.y,width:map.width,height:map.height},header:{x:bar.x,y:bar.y,bottom:bar.bottom},
+            topGap:document.elementFromPoint(innerWidth/2,2)===canvas,
+            sideGap:document.elementFromPoint(2,bar.y+bar.height/2)===canvas,
+            controlsTop:document.querySelector('.rockexplorer-map-controls').getBoundingClientRect().top};
+        });
+        assert.deepEqual(floating.map,{x:0,y:0,...viewport},'Map must fill the viewport behind the floating header');
+        assert(floating.topGap&&floating.sideGap,'The map must receive input in the gaps around the header');
+        assert(floating.controlsTop>=floating.header.bottom+8,'Map tools must clear the floating header');
+        await page.getByRole('button',{name:'Open search',exact:true}).click();
+        await page.waitForFunction(()=>{const bar=document.querySelector('[data-explorer-toolbar]').getBoundingClientRect(),tools=document.querySelector('.rockexplorer-map-controls').getBoundingClientRect();return tools.top>=bar.bottom+8;});
+        const search=await page.locator('[data-explorer-toolbar]').boundingBox();
+        assert(search.y>=floating.header.bottom+8,'Search must open below the header');
+        await page.screenshot({path:proof+'/'+name+'-floating-'+viewport.width+'-search.png'});
+        await page.getByRole('button',{name:'Close search',exact:true}).click();
+      }
+      await page.setViewportSize({width:390,height:844});
+    }
     if(process.env.PARITY_LAYOUT_ONLY==='yes'){
       if(mobile)assert.equal(await page.locator('.rockexplorer-toolbar').isVisible(),false);
       await page.locator('.rockexplorer-views-nav:visible').getByRole('button',{name:'List',exact:true}).click();
@@ -326,7 +358,7 @@ try{
       assert(stable,'Refreshing a sector must preserve its visible parking marker');
     }
     const canvasPixels=await sharp(await page.locator('canvas.maplibregl-canvas').screenshot()).ensureAlpha().raw().toBuffer();
-    let boundaryPixels=0;for(let n=0;n<canvasPixels.length;n+=4)if(Math.abs(canvasPixels[n]-244)<8&&Math.abs(canvasPixels[n+1]-81)<8&&Math.abs(canvasPixels[n+2]-30)<8)boundaryPixels++;
+    let boundaryPixels=0;for(let n=0;n<canvasPixels.length;n+=4)if(Math.abs(canvasPixels[n]-225)<8&&Math.abs(canvasPixels[n+1]-29)<8&&Math.abs(canvasPixels[n+2]-72)<8)boundaryPixels++;
     assert(boundaryPixels>40,app+' must visibly render the sector boundary; found '+boundaryPixels+' pixels');
     await page.screenshot({path:proof+'/'+name+'-sector-access.png'});
     await page.locator('.explorer-panel-host:visible').getByRole('button',{name:'Close selection',exact:true}).click();
@@ -359,6 +391,21 @@ try{
     await page.waitForFunction(()=>document.querySelectorAll('.rockexplorer-parking-marker').length===0);
     await page.waitForFunction(async()=>(await window.zoomParityMap.getSource('rockdev-access-overlay').getData()).features.length===0);
     await page.screenshot({path:proof+'/'+name+'-zoom-closed-access.png'});
+    const directClick=await page.evaluate(async targetId=>{
+      const map=window.zoomParityMap,data=await map.getSource('rockdev-places').getData();
+      const sector=data.features.find(f=>f.properties.id===targetId);
+      if(!sector)throw Error('Zooming out must restore a clickable sector marker');
+      const point=map.project(sector.geometry.coordinates),box=map.getCanvas().getBoundingClientRect();
+      return {id:sector.properties.id,x:box.left+point.x,y:box.top+point.y};
+    },app==='rockdev'?phoneSector.placeId:dbId(2));
+    if(mobile)await page.touchscreen.tap(directClick.x,directClick.y);else await page.mouse.click(directClick.x,directClick.y);
+    await page.locator('.explorer-panel-host:visible').waitFor();
+    await page.waitForFunction(async color=>(await window.zoomParityMap.getSource('rockdev-selected-footprint').getData()).features.some(f=>f.properties.kind==='SECTOR'&&f.properties.active&&f.properties.color===color),sharedAppearance.containerColors.SECTOR);
+    await page.evaluate(()=>window.zoomParityMap.jumpTo({zoom:12}));
+    await page.waitForFunction(async()=>(await window.zoomParityMap.getSource('rockdev-selected-footprint').getData()).features.some(f=>f.properties.kind==='SECTOR'&&f.properties.active));
+    await page.screenshot({path:proof+'/'+name+'-clicked-sector-context.png'});
+    await page.locator('.explorer-panel-host:visible').getByRole('button',{name:'Close selection',exact:true}).click();
+    await page.waitForFunction(async()=>!(await window.zoomParityMap.getSource('rockdev-selected-footprint').getData()).features.some(f=>f.properties.kind==='SECTOR'));
     assert.deepEqual(errors,[]);
     report.cases.push({name,passed:true});
    }catch(e){await writeFile(proof+'/'+name+'-map-state.json',JSON.stringify(await page.evaluate(()=>{const canvas=document.querySelector('canvas.maplibregl-canvas');let node=canvas;for(;node;node=node.parentElement){const key=Object.keys(node).find(k=>k.startsWith('__reactFiber$'));let fiber=key&&node[key];for(;fiber;fiber=fiber.return){for(let hook=fiber.memoizedState;hook;hook=hook.next){const map=hook.memoizedState?.current;if(map?.getStyle&&map?.getSource){return {zoom:map.getZoom(),center:map.getCenter(),layers:map.getStyle().layers.map(l=>({id:l.id,type:l.type,source:l.source,paint:l.paint})),footprints:map.getSource('rockdev-selected-footprint')?._data,places:map.getSource('rockdev-places')?._data};}}}}return null;}),null,2));await page.screenshot({path:proof+'/'+name+'-failure.png'});report.cases.push({name,passed:false,error:String(e),errors});console.log(name+' failed: '+String(e));}

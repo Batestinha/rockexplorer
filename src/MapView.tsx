@@ -3,7 +3,7 @@ import type {MapNodeViewportBoundsV1} from './map/hierarchy.js';
 import {updateHitHighlight} from './map/hit-highlight.js';
 import {setMapSourceData} from './map/source-data.js';
 import {attachAccessPresentation,ACCESS_SOURCE,ACCESS_PATH_LAYER,type ExplorerAccess} from './map/access-presentation.js';
-import {updateContainerFootprints,CONTAINER_SOURCE,type MapContainerFootprint} from './map/container-footprints.js';
+import {updateContainerFootprints,CONTAINER_SOURCE,type MapContainerFootprint,type ContainerBoundaryColors} from './map/container-footprints.js';
 import {exploreMapNode,mapHierarchyViewport} from './map/selection-camera.js';
 import type {MapNodeV1} from './map/hierarchy.js';
 import {useEffect,useLayoutEffect,useRef,useState,type ReactNode} from 'react';
@@ -16,7 +16,7 @@ import {useMapRenderer} from './map/use-map-renderer.js';
 import {installOutdoorImages} from './map/outdoor-map-style.js';
 import {installPoiIcons,MAP_FONT} from './map/map-annotations.js';
 import {installPlaceLayers} from './map/place-layers.js';
-import {geometryBounds} from './map/primitives.js';
+import {geometryBounds,normalizeMapBounds} from './map/primitives.js';
 import {attachMapLibreLocation} from './map/maplibre-location-overlay.js';
 import {applyNavigationMap,followNavigationMap} from './map/navigation-map.js';
 import type {NavigationState} from './map/navigation-controller.js';
@@ -38,6 +38,7 @@ export type MapViewProps={
   onContextPoint?:(point:MapContextPoint)=>void;onMapHits?:(hits:MapHitCollection)=>void;cursor?:string;
   attach?:(map:LibreMap)=>void|(()=>void);onFrame?:(map:LibreMap)=>void;
   renderRevision?:unknown;access?:ExplorerAccess|undefined;footprints?:readonly MapContainerFootprint[]|undefined;
+  containerColors?:ContainerBoundaryColors|undefined;highlightedColor?:string|undefined;
   selectionNode?:{node:MapNodeV1;maximumZoom?:number}|undefined;
   distancePoints?:readonly [number,number][];highlightedGeometry?:GeoJSON.Geometry|undefined;navigation?:NavigationState;onNavigationPan?:()=>void;
   locationSource?:MapLocationSource;locationStatus?:LocationStatus;locationRecenterRequest?:LocationRecenterRequest;
@@ -63,7 +64,7 @@ export function MapView(props:MapViewProps){
     }
     const features=placeData.current.data;
     installPlaceLayers(instance,features);setMapSourceData(instance.getSource('rockdev-places') as GeoJSONSource,features);
-    updateContainerFootprints(instance,p.footprints??[]);
+    updateContainerFootprints(instance,p.footprints??[],p.containerColors);
     access.current?.update(p.access??{parkings:[],lines:[]},{interactive:!p.cursor,parkingLabel:t('Parking'),onParking:parking=>{
       const point=parking.coordinate;if(latest.current.onMapPoint?.(point))return;
       const hit:MapHit={key:'parking:'+parking.id,id:parking.id,name:parking.name,kind:'PARKING',objectType:'Parking',
@@ -80,19 +81,18 @@ export function MapView(props:MapViewProps){
       instance.addLayer({id:'rockexplorer-distance-points',type:'circle',source:'rockexplorer-distance',filter:['==',['geometry-type'],'Point'],paint:{'circle-color':'#e11d48','circle-radius':5,'circle-stroke-color':'#fff','circle-stroke-width':2}});
       instance.addLayer({id:'rockexplorer-distance-labels',type:'symbol',source:'rockexplorer-distance',filter:['==',['geometry-type'],'Point'],layout:{'text-field':['get','label'],'text-font':[MAP_FONT],'text-size':13,'text-offset':[0,1.3]},paint:{'text-color':'#e11d48','text-halo-color':'white','text-halo-width':2}});
     }else setMapSourceData(instance.getSource('rockexplorer-distance') as GeoJSONSource,measurement);
-    updateHitHighlight(instance,p.highlightedGeometry);
+    updateHitHighlight(instance,p.highlightedGeometry,p.highlightedColor);
     if(p.navigation){applyNavigationMap(instance,p.navigation);
       if(p.navigation.route&&p.navigation.route!==lastRoute.current&&!p.navigation.follow){const bounds=p.navigation.route.bbox;instance.fitBounds([[bounds.sw.lng,bounds.sw.lat],[bounds.ne.lng,bounds.ne.lat]],{padding:70,maxZoom:17});}lastRoute.current=p.navigation.route;}
     p.onFrame?.(instance);
   };
   useMapRenderer({container,map,active:props.active,compositionLabels:{loading:t('Loading map…'),delayed:t('The map is taking longer than expected to load.'),retry:t('Retry')},prepare:()=>({options:{style:latest.current.style,
-    center:camera.current?.center??[-7.87,39.6],zoom:camera.current?.zoom??6,bearing:camera.current?.bearing??0,
-    ...(!camera.current?{bounds:[[-9.56,36.95],[-6.18,42.16]] as [[number,number],[number,number]],fitBoundsOptions:{padding:36}}:{}),
+    center:camera.current?.center??[0,20],zoom:camera.current?.zoom??2,bearing:camera.current?.bearing??0,
     pitch:0,maxPitch:0,attributionControl:false},attach:instance=>{
       access.current=attachAccessPresentation(instance);
       let detachLocation:(()=>void)|undefined;
-      const report=()=>{const b=instance.getBounds(),c=instance.getCenter();camera.current={center:[c.lng,c.lat],zoom:instance.getZoom(),bearing:instance.getBearing(),pitch:0};
-        latest.current.onBounds?.([Math.max(-180,b.getWest()),Math.max(-85,b.getSouth()),Math.min(180,b.getEast()),Math.min(85,b.getNorth())],mapHierarchyViewport(instance,latest.current.hierarchyPlaces??[]));
+      const report=()=>{const b=instance.getBounds(),c=instance.getCenter();camera.current={center:[c.wrap().lng,c.lat],zoom:instance.getZoom(),bearing:instance.getBearing(),pitch:0};
+        latest.current.onBounds?.(normalizeMapBounds([b.getWest(),b.getSouth(),b.getEast(),b.getNorth()]),mapHierarchyViewport(instance,latest.current.hierarchyPlaces??[]));
         latest.current.onZoom?.(camera.current.zoom);
         if(!privateCamera.current&&!latest.current.navigation?.follow)latest.current.onCamera?.(camera.current);};
       instance.on('style.load',()=>{installPoiIcons(instance);installOutdoorImages(instance);update();detachLocation?.();
@@ -131,7 +131,7 @@ export function MapView(props:MapViewProps){
     }}),onError:()=>setError(t('Map could not start. You can still browse the list.'))});
   const lastStyle=useRef(props.style);
   useEffect(()=>{if(lastStyle.current!==props.style){lastStyle.current=props.style;map.current?.setStyle(props.style);}},[props.style]);
-  useEffect(update,[props.features,props.featuresAt,props.selectedId,props.distancePoints,props.highlightedGeometry,props.navigation,props.renderRevision,props.access,props.footprints,revision]);
+  useEffect(update,[props.features,props.featuresAt,props.selectedId,props.distancePoints,props.highlightedGeometry,props.highlightedColor,props.containerColors,props.navigation,props.renderRevision,props.access,props.footprints,revision]);
   useEffect(()=>{
     const instance=map.current;if(!instance)return;
     const view=mapHierarchyViewport(instance,props.hierarchyPlaces??[]);

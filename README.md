@@ -108,3 +108,30 @@ session cache. Approach lines use contrasting outlines and shared hover layers;
 hover updates filters without rebuilding geometry or requesting data.
 The applications fixture covers multiple topos, long problem text, panel overflow,
 mobile detents, and opening/closing access by selection and zoom in both apps.
+
+
+## Shared geographic service
+
+`services/geography-api` owns published geography, search, map appearance,
+coordinate inspection, navigation and public source processing. It has its own
+PostGIS schema and artifact directories. Both application APIs use the same
+versioned `@topomare/geography-client` artifact after their Platform authorization.
+Browser code never receives the private provider credential.
+
+`npm run build:geography` builds the backend and land worker;
+`npm run typecheck:processing` checks the retained data processors.
+`GEOGRAPHY_TEST_DATABASE_URL=... npm run test:geography` includes fresh isolated
+PostGIS databases, which the tests remove by their recorded names.
+
+Initial handoff uses the producer's `export-geography-publication.ts` and the
+owned operator's `import` command. Checksummed CSV chunks, published IDs,
+revisions, original numbers, rights and attribution cross this boundary. The
+consumer receives no producer database credential. Retain source publications
+and the signed release receipt for rollback. Activate only after all listed
+artifacts have been retained and verified in the new namespace.
+
+The core Compose profile exposes an internal HTTPS provider and a loopback-only
+health port. The database, provider credentials, cache, archives and processing
+root belong to Rockexplorer. The operator image runs bounded source acquisition,
+overlay derivation and dataset refresh under the host's storage and work leases.
+Climbing authoring, media and private discovery state stay in their owning apps.

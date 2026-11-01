@@ -1,8 +1,17 @@
 # Rockexplorer
 
-This repository owns the shared map, list, navigation and topo presentation used
-by Rockdev and Rockdb. Application adapters own data access, credentials, offline
-stores and editing commands. Do not import either application's contracts or APIs.
+This repository owns the shared map, list, navigation and topo presentation and
+the shared geographic service used by Rockdev and Rockdb. Geographic datasets,
+published map layers, coordinate inspection, search, navigation assets, common
+map processing and map appearance belong here. The service has its own database,
+credentials and artifact namespace. Accept producer publications only through
+versioned, authenticated, hash-verified boundaries; never read an application's
+database or mutable storage. Legacy wire identifiers remain compatible.
+
+Application adapters own climbing data access, authorization, offline stores and
+editing commands. Platform owns identity. Presentation code must not import the
+backend or either application's contracts or APIs. Geographic backend packages
+must not depend on Rockdev or Rockdb packages.
 
 Use strict TypeScript and accessible React controls. Preserve common presentation
 in this repository; expose capabilities for application-specific actions. Run

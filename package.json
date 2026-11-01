@@ -1,6 +1,6 @@
 {
   "name": "@batestinha/rockexplorer",
-  "version": "1.4.17",
+  "version": "1.5.2",
   "description": "Shared map, list and topo presentation for Rockdev and Rockdb",
   "type": "module",
   "license": "UNLICENSED",
@@ -36,7 +36,10 @@
     "test": "vitest run",
     "prepack": "npm run build",
     "test:browser": "node test/browser/parity.mjs && node test/browser/composition.mjs",
-    "test:applications": "node --import ../rockdev/node_modules/tsx/dist/loader.mjs test/browser/applications.mjs"
+    "test:applications": "node --import ../rockdev/node_modules/tsx/dist/loader.mjs test/browser/applications.mjs",
+    "build:geography": "npm run build -w @topomare/geography-contracts && npm run build -w @topomare/geography-client && npm run build -w @topomare/geography-map-delivery && npm run build -w @topomare/rockexplorer-geography-api && npm run build -w @topomare/geography-land-worker",
+    "test:geography": "vitest run services/geography-api packages/geography-contracts packages/map-delivery scripts/test",
+    "typecheck:processing": "tsc -p tsconfig.processing.json"
   },
   "publishConfig": {
     "registry": "https://npm.pkg.github.com"
@@ -59,6 +62,11 @@
     "@types/react-dom": "^19.2.0",
     "playwright-core": "^1.63.0",
     "typescript": "^5.9.2",
-    "vitest": "^3.2.4"
-  }
+    "vitest": "^3.2.4",
+    "tsx": "^4.20.6"
+  },
+  "workspaces": [
+    "packages/*",
+    "services/*"
+  ]
 }

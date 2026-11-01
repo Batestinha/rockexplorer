@@ -1,0 +1,145 @@
+name: rockexplorer
+services:
+  database:
+    image: ${ROCKEXPLORER_DATABASE_IMAGE:?immutable PostGIS image required}
+    pull_policy: never
+    profiles: [core]
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: rockexplorer_owner
+      POSTGRES_DB: rockexplorer
+      POSTGRES_PASSWORD_FILE: /run/secrets/database-password
+    secrets:
+      - source: database_password
+        target: database-password
+        uid: "999"
+        gid: "999"
+        mode: 0400
+    volumes:
+      - type: volume
+        source: database_data
+        target: /var/lib/postgresql/data
+        volume: {nocopy: true}
+    networks: [database]
+    healthcheck:
+      test: [CMD-SHELL, "pg_isready -h 127.0.0.1 -U rockexplorer_owner -d rockexplorer"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+    stop_grace_period: 60s
+    pids_limit: 160
+    mem_limit: 768m
+    cpus: 1
+    security_opt: [no-new-privileges:true]
+  api:
+    image: ${ROCKEXPLORER_API_IMAGE:?immutable geography API image required}
+    pull_policy: never
+    profiles: [core]
+    restart: unless-stopped
+    user: "62014:62014"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 160
+    mem_limit: 768m
+    cpus: 1
+    tmpfs: ["/tmp:rw,noexec,nosuid,nodev,size=64m,mode=1777"]
+    environment:
+      ROCKEXPLORER_DATABASE_URL_FILE: /run/secrets/api-database-url
+      ROCKEXPLORER_PROVIDER_CREDENTIALS_FILE: /run/secrets/provider-credentials
+      ROCKEXPLORER_TLS_KEY_FILE: /run/secrets/tls-key
+      ROCKEXPLORER_TLS_CERT_FILE: /run/secrets/tls-cert
+      ROCKEXPLORER_GEOAPIFY_KEY_FILE: /run/secrets/geoapify-key
+      ROCKEXPLORER_ARTIFACT_ROOT: /geography/artifacts
+      ROCKEXPLORER_ARCHIVE_ROOT: /geography/archives
+      ROCKEXPLORER_MAP_DATA_ROOT: /geography/archives
+      ROCKEXPLORER_GLOBAL_MAP_ROOT: /geography/global
+      ROCKEXPLORER_CACHE_ROOT: /cache
+      ROCKEXPLORER_NAVIGATION_ORIGIN: http://navigation:8002
+      NODE_OPTIONS: --max-old-space-size=512
+    secrets:
+      - {source: api_database_url, target: api-database-url, uid: "62014", gid: "62014", mode: 0400}
+      - {source: provider_credentials, target: provider-credentials, uid: "62014", gid: "62014", mode: 0400}
+      - {source: tls_key, target: tls-key, uid: "62014", gid: "62014", mode: 0400}
+      - {source: tls_cert, target: tls-cert, uid: "62014", gid: "62014", mode: 0444}
+      - {source: geoapify_key, target: geoapify-key, uid: "62014", gid: "62014", mode: 0400}
+    volumes:
+      - {type: volume, source: geography_data, target: /geography, read_only: true, volume: {nocopy: true}}
+      - {type: volume, source: geography_cache, target: /cache, volume: {nocopy: true}}
+    ports: ["127.0.0.1:${ROCKEXPLORER_HEALTH_PORT:?private health port}:8081"]
+    networks:
+      database: {}
+      app: {}
+      providers: {aliases: [rockexplorer]}
+      outbound: {}
+    depends_on:
+      database: {condition: service_healthy}
+  navigation:
+    image: ${ROCKEXPLORER_NAVIGATION_IMAGE:?immutable Valhalla runtime image required}
+    pull_policy: never
+    profiles: [core]
+    restart: unless-stopped
+    user: "62014:62014"
+    entrypoint: []
+    command: [valhalla_service, /graph/config.json, "1"]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs: ["/tmp:rw,noexec,nosuid,nodev,size=64m,mode=1777"]
+    pids_limit: 160
+    mem_limit: 768m
+    cpus: 1
+    networks: [app]
+  operator:
+    image: ${ROCKEXPLORER_OPERATOR_IMAGE:?immutable geographic operator image required}
+    pull_policy: never
+    profiles: [operator]
+    user: "62014:62014"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 180
+    mem_limit: 1536m
+    cpus: 1
+    tmpfs: ["/tmp:rw,noexec,nosuid,nodev,size=128m,mode=1777"]
+    environment: &processor_environment
+      ROCKEXPLORER_DATABASE_URL_FILE: /run/secrets/worker-database-url
+      ROCKEXPLORER_ARTIFACT_ROOT: /geography/artifacts
+      ROCKEXPLORER_ARCHIVE_ROOT: /geography/archives
+      ROCKEXPLORER_MAP_DATA_ROOT: /geography/archives
+      ROCKEXPLORER_GLOBAL_MAP_ROOT: /geography/global
+      ROCKEXPLORER_REFRESH_ROOT: /work
+      ROCKEXPLORER_PUBLIC_MAP_ORIGIN: https://rockexplorer:8443
+      ROCKEXPLORER_REFRESH_PYTHON: /opt/geospatial/bin/python
+    secrets:
+      - {source: worker_database_url, target: worker-database-url, uid: "62014", gid: "62014", mode: 0400}
+    volumes:
+      - {type: volume, source: geography_data, target: /geography, volume: {nocopy: true}}
+      - {type: volume, source: geography_work, target: /work, volume: {nocopy: true}}
+    networks: [database, outbound]
+secrets:
+  database_password: {file: '${ROCKEXPLORER_DATABASE_PASSWORD_FILE:?private owner password}'}
+  api_database_url: {file: '${ROCKEXPLORER_API_DATABASE_URL_FILE:?private API database credential}'}
+  worker_database_url: {file: '${ROCKEXPLORER_WORKER_DATABASE_URL_FILE:?private worker database credential}'}
+  provider_credentials: {file: '${ROCKEXPLORER_PROVIDER_CREDENTIALS_FILE:?private provider credentials}'}
+  tls_key: {file: '${ROCKEXPLORER_TLS_KEY_FILE:?private TLS key}'}
+  tls_cert: {file: '${ROCKEXPLORER_TLS_CERT_FILE:?TLS certificate}'}
+  geoapify_key: {file: '${ROCKEXPLORER_GEOAPIFY_KEY_FILE:?private geographic search capability}'}
+volumes:
+  geography_data: {external: true, name: topomare-rockexplorer-geography-v1}
+  geography_cache: {external: true, name: topomare-rockexplorer-cache-v1}
+  geography_work: {external: true, name: topomare-rockexplorer-work-v1}
+  database_data: {external: true, name: '${ROCKEXPLORER_DATABASE_VOLUME:?exact owned database volume}'}
+networks:
+  database:
+    internal: true
+    name: rockexplorer-database
+    ipam: {config: [{subnet: '${ROCKEXPLORER_DATABASE_SUBNET:?reserved private database subnet}'}]}
+  app:
+    internal: true
+    name: rockexplorer-app
+    ipam: {config: [{subnet: '${ROCKEXPLORER_APP_SUBNET:?reserved private application subnet}'}]}
+  outbound:
+    name: rockexplorer-outbound
+    ipam: {config: [{subnet: '${ROCKEXPLORER_OUTBOUND_SUBNET:?reserved outbound subnet}'}]}
+  providers: {external: true, name: '${ROCKEXPLORER_PROVIDER_NETWORK:?existing provider network}'}

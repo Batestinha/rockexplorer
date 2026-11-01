@@ -1,4 +1,5 @@
 import type {StyleSpecification} from 'maplibre-gl';
+import {displayedSourceMinimumZoom} from './source-zoom.js';
 import type {MapCatalog,MapSource,MapStylePorts} from './presentation-types.js';
 import {OUTDOOR_LAND_COLORS,viaFerrataExpression} from './vocabulary.js';
 import {outdoorMapLayers,outdoorSources} from './outdoor-map-style.js';
@@ -47,6 +48,7 @@ export function buildCatalogStyle(
     layers: [{ id: "background", type: "background", paint: { "background-color": "#e8ede9" } }],
   };
   if (!catalog) return style as unknown as StyleSpecification;
+  catalog={...catalog,sources:catalog.sources.map(source=>({...source,minimumZoom:displayedSourceMinimumZoom(source)}))};
   const sources = style.sources as Record<string, unknown>;
   const layers = style.layers as Record<string, unknown>[];
   // Keep DEM sources resident so interaction-mode toggles can change terrain
@@ -58,7 +60,7 @@ export function buildCatalogStyle(
   const dems = selected.filter(source=>source.kind==="RASTER_DEM_PMTILES");
 
   for(const source of selected){
-    const specification=ports.source(source);
+    const specification={...ports.source(source),minzoom:source.minimumZoom,maxzoom:source.maximumZoom};
     // Overzoom the archive's last DEM tile instead of requesting absent tiles.
     sources[sourceName(catalog,source)]=specification.type==='raster-dem'
       ?{...specification,minzoom:source.minimumZoom,maxzoom:source.maximumZoom}:specification;
@@ -87,7 +89,9 @@ export function buildCatalogStyle(
           paint: { "fill-color": ['match',['get','kind'],...Object.entries({...OUTDOOR_LAND_COLORS,crop:OUTDOOR_LAND_COLORS.farmland,barren:OUTDOOR_LAND_COLORS.bare_rock}).flat(),'#e6e0cb'], "fill-opacity": 1 } },
         { id: `${prefix}landuse`, type: "fill", source, "source-layer": "landuse", layout,
           filter: ['==', ['geometry-type'], 'Polygon'],
-          paint: { "fill-color": "#e4e2d5", "fill-opacity": 0.58 } },
+          paint: { "fill-color": ['match',['get','kind'],...Object.entries({...OUTDOOR_LAND_COLORS,
+            cropland:OUTDOOR_LAND_COLORS.farmland,crop:OUTDOOR_LAND_COLORS.farmland,
+            barren:OUTDOOR_LAND_COLORS.bare_rock,nature_reserve:OUTDOOR_LAND_COLORS.wood}).flat(),'#e4e2d5'], "fill-opacity": 1 } },
         { id: `${prefix}water`, type: "fill", source, "source-layer": "water", layout,
           filter: ['==', ['geometry-type'], 'Polygon'],
           paint: { "fill-color": "#a9cfdf" } },

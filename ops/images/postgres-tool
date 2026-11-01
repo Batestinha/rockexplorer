@@ -1,0 +1,3 @@
+#!/bin/sh
+set -eu
+exec env LD_LIBRARY_PATH=/opt/rockexplorer-postgres/lib /opt/rockexplorer-postgres/bin/"${0##*/}" "$@"

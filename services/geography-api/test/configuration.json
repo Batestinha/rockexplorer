@@ -1,0 +1,132 @@
+{
+  "schemaVersion": 1,
+  "id": "test",
+  "revision": "fixture-1",
+  "national": {
+    "schemaVersion": 4,
+    "contract": "topomare.rockdev.map-catalog.v4",
+    "catalogVersion": "fixture-1",
+    "generatedAt": "2026-01-01T00:00:00.000Z",
+    "territory": {
+      "type": "Polygon",
+      "coordinates": [
+        [
+          [
+            -10,
+            36
+          ],
+          [
+            -6,
+            36
+          ],
+          [
+            -6,
+            43
+          ],
+          [
+            -10,
+            43
+          ],
+          [
+            -10,
+            36
+          ]
+        ]
+      ]
+    },
+    "use": "NON_COMMERCIAL",
+    "coverage": [],
+    "sources": [
+      {
+        "sourceId": "ortofotos",
+        "sourceVersion": "national-e09b0d7cc38866b49a3d1e31a5fe1499",
+        "title": "Ortofotos \u00b7 Portugal",
+        "role": "IMAGERY_BASEMAP",
+        "coverage": {
+          "type": "MultiPolygon",
+          "coordinates": [
+            [
+              [
+                [
+                  -31.7,
+                  29.7
+                ],
+                [
+                  -6.1,
+                  29.7
+                ],
+                [
+                  -6.1,
+                  42.2
+                ],
+                [
+                  -31.7,
+                  42.2
+                ],
+                [
+                  -31.7,
+                  29.7
+                ]
+              ]
+            ]
+          ]
+        },
+        "minimumZoom": 0,
+        "maximumZoom": 22,
+        "defaultPriority": 1000,
+        "attribution": {
+          "text": "\u00a9 DGT \u00b7 Governo Regional da Madeira \u00b7 SRAAC/GRA",
+          "url": "https://www.dgterritorio.gov.pt/novo-catalogo-de-ortofotos-de-portugal-continental-no-centro-de-dados-da-dgt"
+        },
+        "rights": {
+          "viewAllowed": true,
+          "offlineAllowed": false,
+          "analysisAllowed": false,
+          "redistributionAllowed": false,
+          "licenseUrl": "https://www.dgterritorio.gov.pt/novo-catalogo-de-ortofotos-de-portugal-continental-no-centro-de-dados-da-dgt",
+          "reviewedAt": "2026-09-13T00:00:00.000Z",
+          "basisSha256": "ad6a89d3ffd266fe2c3b650b75b02e59df3d20440cfc98756cafed0abff86cb2",
+          "useRestrictions": [
+            "NON_COMMERCIAL"
+          ]
+        },
+        "kind": "XYZ_RASTER",
+        "urlTemplate": "https://maps.example.test/{z}/{x}/{y}.png",
+        "tileSize": 256,
+        "mosaic": true
+      }
+    ]
+  },
+  "geography": {
+    "schemaVersion": 1,
+    "id": "test",
+    "revision": "fixture-1",
+    "title": "Test geography",
+    "workingArea": "WORLD",
+    "initialCamera": {
+      "center": [
+        -9,
+        38
+      ],
+      "zoom": 8,
+      "bearing": 0,
+      "pitch": 0
+    },
+    "regions": [],
+    "maps": [],
+    "search": {
+      "provider": "LOCAL",
+      "coverage": "WORLD",
+      "dailyLimit": 10,
+      "requestsPerSecond": 1
+    },
+    "regional": {
+      "coverage": "WORLD",
+      "maps": true,
+      "searchDownloads": true,
+      "routing": true,
+      "inspection": true,
+      "access": true
+    }
+  }
+}

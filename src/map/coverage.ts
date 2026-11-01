@@ -18,6 +18,7 @@ export function mapSourceCoversViewport(
   source: CoverageSource,
   bounds: { west: number; south: number; east: number; north: number },
 ): boolean {
+  if(bounds.west>bounds.east)return mapSourceCoversViewport(source,{...bounds,east:180})&&mapSourceCoversViewport(source,{...bounds,west:-180});
   if (!(bounds.west < bounds.east && bounds.south < bounds.north)) return false;
   const corners: [number, number][] = [
     [bounds.west, bounds.south],
@@ -41,6 +42,7 @@ export function mapSourceIntersectsViewport(
   source: CoverageSource,
   bounds: { west: number; south: number; east: number; north: number },
 ): boolean {
+  if(bounds.west>bounds.east)return mapSourceIntersectsViewport(source,{...bounds,east:180})||mapSourceIntersectsViewport(source,{...bounds,west:-180});
   if (!(bounds.west < bounds.east && bounds.south < bounds.north)) return false;
   const corners: [number, number][] = [[bounds.west,bounds.south],[bounds.west,bounds.north],
     [bounds.east,bounds.south],[bounds.east,bounds.north]];

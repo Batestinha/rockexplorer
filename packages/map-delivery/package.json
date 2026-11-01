@@ -1,0 +1,27 @@
+{
+  "name": "@topomare/geography-map-delivery",
+  "dependencies": {
+    "@topomare/geography-contracts": "0.1.0",
+    "@mapbox/vector-tile": "^2.0.5",
+    "pbf": "^4.0.1",
+    "pg": "^8.22.0",
+    "pmtiles": "4.4.0",
+    "sharp": "0.35.4"
+  },
+  "devDependencies": {
+    "@types/pg": "^8.15.5"
+  },
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  }
+}

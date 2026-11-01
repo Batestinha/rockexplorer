@@ -2,9 +2,24 @@ import {describe,it,expect} from 'vitest';
 import {hierarchyContext,type FootprintPlace} from '../src/map/container-footprints.js';
 import {buildMapNodesV1,MAP_PLACE_EXPANSION_ZOOMS} from '../src/map/hierarchy.js';
 import {sectorAccess} from '../src/map/access-visibility.js';
+import {containerSelection,containerExploreMaximumZoom} from '../src/map/selection-camera.js';
+import {containerFootprintGeoJson} from '../src/map/container-footprints.js';
 const place=(placeId:string,kind:FootprintPlace['kind'],parentPlaceId:string|null):FootprintPlace=>({placeId,kind,parentPlaceId,name:placeId,labelPoint:{coordinates:[-9,38]},location:{coordinates:[-9,38]},footprint:{type:'Polygon',coordinates:[[[-9.01,37.99],[-8.99,37.99],[-8.99,38.01],[-9.01,37.99]]]}});
 const places=[place('r','REGION',null),place('a','AREA','r'),place('s','SECTOR','a'),place('b','BOULDER','s'),place('s2','SECTOR','a'),place('search','SEARCH_AREA',null)],ids=new Set(places.map(p=>p.placeId));
 describe('zoom-driven container overlays',()=>{
+ it.each(['REGION','AREA','SECTOR','SEARCH_AREA'] as const)('shares %s click framing and active polygon colors across adapters',kind=>{
+  const selected=place('selected',kind,null);
+  selected.footprint={type:'MultiPolygon',coordinates:[[[[-9.1,38],[-9,38],[-9,38.1],[-9.1,38]]],[[[-8.9,38],[-8.8,38],[-8.8,38.1],[-8.9,38]]]]};
+  const selection=containerSelection(selected,[[-9.2,37.9]]);
+  expect(selection?.node.bounds).toEqual(kind==='SECTOR'?[[-9.2,37.9],[-8.8,38.1]]:[[-9.1,38],[-8.8,38.1]]);
+  expect(selection?.maximumZoom).toBe(containerExploreMaximumZoom(kind));
+  const colors={REGION:'#7C3AED',AREA:'#06B6D4',SECTOR:'#E11D48'};
+  for(const zoom of [6,13,15,18,6]){
+   const context=hierarchyContext([selected],'selected',new Set(['selected']),zoom);
+   const polygon=containerFootprintGeoJson(context.footprints,colors).features[0]!;
+   expect(polygon.properties).toMatchObject({active:true,interactive:false,color:kind==='SEARCH_AREA'?'#FACC15':colors[kind],opacity:.12,width:3});
+  }
+ });
  it('opens and closes boundaries and owned access with the existing marker thresholds',()=>{
   for(const [zoom,footprints,sectors,markers] of [
    [6,[],[],['r','search']],

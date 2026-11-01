@@ -1,0 +1,11 @@
+# Digest-bound native graph publication; source and old graph receipts remain retained.
+ARG BASE_IMAGE
+FROM ${BASE_IMAGE} AS navigation
+ARG SOURCE_COMMIT
+ARG SOURCE_TREE
+LABEL org.opencontainers.image.revision=${SOURCE_COMMIT} de.topomare.source.tree=${SOURCE_TREE} de.topomare.rockexplorer.source-tree=${SOURCE_TREE}
+COPY --link --chown=62014:62014 native/config.json native/graph-receipt.json /graph/
+COPY --link --chown=62014:62014 native/tiles/ /graph/tiles/
+USER 62014:62014
+ENTRYPOINT []
+CMD ["valhalla_service", "/graph/config.json", "1"]
