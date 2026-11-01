@@ -1,8 +1,10 @@
 import maplibregl,{type Map as LibreMap,type GeoJSONSource,type MapMouseEvent} from 'maplibre-gl';
 import {MAP_FONT} from './map-annotations.js';
 import {setMapSourceData} from './source-data.js';
+import {clipLineAtArrival} from './approach-clip.js';
 export type ExplorerParkingMarker={id:string;name:string;coordinate:[number,number];properties?:Record<string,unknown>|undefined};
-export type ExplorerApproachLine={id:string;name:string;coordinates:[number,number][];routeIds?:readonly string[]|undefined;connectorRanges?:readonly (readonly [number,number])[]|undefined;preferred?:boolean|undefined;properties?:Record<string,unknown>|undefined};
+/** arrival: where the approach first reaches its sector (from the owning app). The line is drawn only up to it. */
+export type ExplorerApproachLine={id:string;name:string;coordinates:[number,number][];arrival?:[number,number]|undefined;routeIds?:readonly string[]|undefined;connectorRanges?:readonly (readonly [number,number])[]|undefined;preferred?:boolean|undefined;properties?:Record<string,unknown>|undefined};
 export type ExplorerAccess={parkings:readonly ExplorerParkingMarker[];lines:readonly ExplorerApproachLine[]};
 export type AccessActions={onParking?:(parking:ExplorerParkingMarker)=>void;onLine?:(line:ExplorerApproachLine,event:MapMouseEvent)=>void;
   interactive?:boolean;parkingLabel?:string};
@@ -20,9 +22,14 @@ export function readConnectorRanges(value:unknown,vertices:number):[number,numbe
     ranges.push([from,to]);previous=to;
   }return ranges;
 }
-export function accessLineFeatures(line:ExplorerApproachLine):GeoJSON.Feature[]{
+export function accessLineFeatures(input:ExplorerApproachLine):GeoJSON.Feature[]{
+  const clipped=input.arrival?clipLineAtArrival(input.coordinates,input.arrival):undefined;
+  // Ranges are read against the authored vertices, then cut at the arrival vertex.
+  const ranges=readConnectorRanges(input.connectorRanges,input.coordinates.length).flatMap(([from,to]):[number,number][]=>
+    !clipped?.reached?[[from,to]]:from>=clipped.lastVertex?[]:[[from,Math.min(to,clipped.lastVertex)]]);
+  const line=clipped?.reached?{...input,coordinates:clipped.coordinates}:input;
   const pieces:{coordinates:[number,number][];connector:boolean}[]=[];let cursor=0;
-  for(const [from,to] of readConnectorRanges(line.connectorRanges,line.coordinates.length)){
+  for(const [from,to] of ranges){
     if(from>cursor)pieces.push({coordinates:line.coordinates.slice(cursor,from+1),connector:false});
     pieces.push({coordinates:line.coordinates.slice(from,to+1),connector:true});cursor=to;
   }
