@@ -42,7 +42,8 @@ export function MapLegend({content,open,onOpenChange}:{content:ExplorerLegendCon
   const row=(symbol:ReactNode,label:ReactNode,key?:string)=><span className="legend-row" key={key}>{symbol}<span>{label}</span></span>;
   const paths=content.approaches||content.osmTrails||content.rockdevTrails||content.viaFerratas||content.officialRoutes;
   const graded=content.osmTrails||content.rockdevTrails;
-  const sections=[
+  // A closed legend builds nothing, so it costs nothing on each map update.
+  const sections=!open?[]:[
     content.objects?section('Places',content.objects):null,
     paths?section('Paths & access',<>
       {content.approaches?<>{row(line(APPROACH_COLOR,undefined,4),t('Approach path · Rockdev'))}{row(line(PREFERRED_APPROACH_COLOR,undefined,5),t('Preferred approach'))}
@@ -74,7 +75,7 @@ export function MapLegend({content,open,onOpenChange}:{content:ExplorerLegendCon
     content.extensions,
   ].filter(Boolean);
   return <ExplorerDisclosure className="rockdev-map-key" title="Legend" label="Map legend" open={open} onOpenChange={onOpenChange}>
-    <div className="map-key-content">{sections.length?sections:<Typography.Text type="secondary">{t('Nothing on the map needs a key here. Zoom in or turn on layers.')}</Typography.Text>}</div>
+    <div className="map-key-content">{!open?null:sections.length?sections:<Typography.Text type="secondary">{t('Nothing on the map needs a key here. Zoom in or turn on layers.')}</Typography.Text>}</div>
   </ExplorerDisclosure>;
 }
 import {APPROACH_COLOR,PREFERRED_APPROACH_COLOR} from './map/access-presentation.js';

@@ -24,7 +24,8 @@ export function MapLayers({controls}:{controls:MapLayerControls}){
     <summary>{t(title)}</summary>{content}</details>;
   return <ExplorerDisclosure className="rockdev-map-legend" title="Layers" label="Map legend and controls" open={controls.open} onOpenChange={controls.onOpenChange}>
     <div className="map-legend-content">
-      <section className="legend-control-section" aria-label={t('Map view')}><Typography.Text strong>{t('Map view')}</Typography.Text>{controls.view}</section>
+      {/* A closed panel renders nothing but its credits: every control here would otherwise re-render with each map update. */}
+      {controls.open?<><section className="legend-control-section" aria-label={t('Map view')}><Typography.Text strong>{t('Map view')}</Typography.Text>{controls.view}</section>
       {section('paths','Paths & access',<>
         {controls.onParkingEnabled?<div className="map-tool-toggle"><Typography.Text>{t('Parking · Rockdev')}</Typography.Text><Switch aria-label={t('Show parking')} checked={!!controls.parkingEnabled} onChange={controls.onParkingEnabled}/></div>:null}
         {controls.onApproachesEnabled?<div className="map-tool-toggle"><Typography.Text>{t('Approach paths · Rockdev')}</Typography.Text><Switch aria-label={t('Show approach paths')} checked={!!controls.approachesEnabled} onChange={controls.onApproachesEnabled}/></div>:null}
@@ -40,7 +41,7 @@ export function MapLayers({controls}:{controls:MapLayerControls}){
           <Checkbox aria-label={t(category.label)} checked={controls.poiCategories?.includes(category.value)??false} onChange={event=>controls.onPoiCategoryChange?.(category.value,event.target.checked)}/><span>{t(category.label)}</span></label>)}</div>:null}
         {controls.preferenceError?<p role="status">{controls.preferenceError}</p>:null}{controls.rasters}{controls.datasets}
       </>)}
-      {controls.extensions}<Typography.Text type="secondary">{t('Which places appear is set in Filters.')}</Typography.Text>{controls.credits}
+      {controls.extensions}<Typography.Text type="secondary">{t('Which places appear is set in Filters.')}</Typography.Text></>:null}{controls.credits}
     </div>
   </ExplorerDisclosure>;
 }
