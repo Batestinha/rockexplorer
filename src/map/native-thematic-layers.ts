@@ -8,7 +8,9 @@ export type NativeThematicLayer={layer:OverlayLayerV2;state:OverlayLayerState;ca
 export type NativeThematicReport={statuses:Record<string,ThematicLayerStatus>;categories:Record<string,string[]>;filteredEmpty:Record<string,boolean>};
 const prefix='rockdev-native-thematic:',patternPrefix='rockdev-native-rock-stripes:';
 const suffixes=['-fill','-mixed','-line','-points'] as const;
-const sourceId=(item:NativeThematicLayer,retry:number)=>`${prefix}${item.layer.id}:${item.layer.displayReleaseId}:${retry}`;
+const sourceBase=(item:NativeThematicLayer,retry:number)=>`${prefix}${item.layer.id}:${item.layer.displayReleaseId}:${retry}`;
+// Tiles that change (ICNF's chosen datasets) get their own source, so the old one can stay until the new one is ready.
+const sourceId=(item:NativeThematicLayer,retry:number)=>{const query=item.layer.tiles?.split('?')[1];return sourceBase(item,retry)+(query?':'+query:'');};
 
 export function nativeThematicMatches(item:NativeThematicLayer,properties:Record<string,unknown>){
   if(item.layer.key==='geology.rock-types')return String(properties.rockTypeIds??'').split(',').some(id=>item.rockTypes.includes(id));
@@ -37,6 +39,8 @@ export class NativeThematicLayers {
   private owned=new Map<string,string>();
   private images=new Set<string>();
   private failed=new Set<string>();
+  private replaces=new Map<string,string>();
+  private replacing=new Set<string>();
   private timer:ReturnType<typeof setTimeout>|undefined;
   private lastReport='';
   private notify:(report:NativeThematicReport)=>void=()=>{};
@@ -67,6 +71,7 @@ export class NativeThematicLayers {
     if(this.timer===undefined)this.timer=setTimeout(()=>{this.timer=undefined;this.report();},150);
   };
   private report(){
+    this.settleReplacements();
     const report:NativeThematicReport={statuses:{},categories:{},filteredEmpty:{}};
     for(const item of this.layers){
       const id=sourceId(item,this.retry);if(!this.map.getSource(id))continue;
@@ -81,7 +86,16 @@ export class NativeThematicLayers {
     this.layers=layers;this.retry=retry;this.notify=notify;
     const desired=new Set(layers.map(item=>sourceId(item,retry)));
     let changed=false;
-    for(const id of this.owned.keys())if(!desired.has(id))this.remove(id);
+    // An overlay whose tiles changed keeps drawing until its replacement has loaded, so it never flashes.
+    for(const id of [...this.owned.keys()]){
+      if(desired.has(id))continue;
+      const next=layers.find(item=>id===sourceBase(item,retry)||id.startsWith(sourceBase(item,retry)+':'));
+      if(!next){this.remove(id);continue;}
+      const target=sourceId(next,retry),pending=this.replaces.get(id);
+      if(pending){ // Overtaken before it loaded: drop it, and keep what is on screen until the newest is ready.
+        this.remove(id);if(pending!==target){this.replaces.set(target,pending);this.replacing.add(pending);}else this.replacing.delete(pending);
+      }else if(!this.replacing.has(id)){this.replaces.set(target,id);this.replacing.add(id);}
+    }
     const before=this.map.getStyle().layers.find(l=>l.id.startsWith('rockdev-thematic')||!l.id.startsWith(prefix)&&!l.id.startsWith('rockdev-raster-')&&
       (l.id.startsWith('rockdev-outdoor:')&&l.type==='line'||l.id.startsWith('rockdev-overlay:')||l.id.startsWith('rockdev-selected-footprint')||l.id.startsWith('rockdev-place')||l.id.startsWith('rockdev-detector')||l.id.includes('annotation')||l.type==='symbol'))?.id;
     for(const item of [...layers].sort((a,b)=>thematicStack(a.layer.key)-thematicStack(b.layer.key))){
@@ -92,11 +106,6 @@ export class NativeThematicLayers {
         // Same-origin API cookies retain the ordinary rockdev.view gate. A
         // display release is immutable, and the API rechecks publication access.
         this.map.addSource(id,{type:'vector',tiles:[this.origin+this.tileUrl(item.layer)],minzoom:0,maxzoom:18});
-      }
-      else{
-        // The ICNF overlay changes its tiles when its datasets change, keeping this same source.
-        const source=this.map.getSource(id) as unknown as {tiles?:string[];setTiles?:(tiles:string[])=>void},url=this.origin+this.tileUrl(item.layer);
-        if(source.tiles?.[0]!==url)source.setTiles?.([url]);
       }
       const selected=nativeThematicFilter(item),color=nativeThematicColor(item);
       const fill:ExpressionSpecification=['all',selected,['==',['geometry-type'],'Polygon'],['!=',['get','mixed'],true]];
@@ -116,9 +125,8 @@ export class NativeThematicLayers {
           paint:{'circle-color':color,'circle-radius':5,'circle-stroke-color':'#ffffff','circle-stroke-width':1}},before);
       }else{
         for(const [suffix,filter] of [['-fill',fill],['-mixed',mixed],['-line',line],['-points',points]] as const)this.map.setFilter(id+suffix,filter);
-        this.map.setPaintProperty(id+'-fill','fill-opacity',item.state.opacity);
-        this.map.setPaintProperty(id+'-mixed','fill-opacity',item.state.opacity);
       }
+      this.reveal(id,item.state.opacity,!this.replaces.has(id));
       this.owned.set(id,signature);
     }
     // Reestablish category order when enabling a lower layer after an upper one.
@@ -126,9 +134,26 @@ export class NativeThematicLayers {
       for(const suffix of suffixes)this.map.moveLayer(sourceId(item,retry)+suffix,before);
     this.scheduleReport();
   }
+  private reveal(id:string,opacity:number,visible:boolean){
+    for(const [suffix,property,value] of [['-fill','fill-opacity',opacity],['-mixed','fill-opacity',opacity],['-line','line-opacity',.85],['-points','circle-opacity',1],['-points','circle-stroke-opacity',1]] as const){
+      if(!this.map.getLayer(id+suffix))continue;
+      this.map.setPaintProperty(id+suffix,property,visible?value:0,{validate:false});
+      if(!visible)this.map.setPaintProperty(id+suffix,`${property}-transition`,{duration:0},{validate:false});
+    }
+  }
+  /** Swap in one step once the new tiles are ready, or if they fail, so an error cannot pin the old overlay. */
+  private settleReplacements(){
+    for(const [next,old] of [...this.replaces]){
+      if(!this.map.getSource(next)||!this.map.isSourceLoaded(next)&&!this.failed.has(next))continue;
+      const item=this.layers.find(layer=>sourceId(layer,this.retry)===next);
+      this.replaces.delete(next);this.replacing.delete(old);if(item)this.reveal(next,item.state.opacity,true);
+      this.remove(old);
+    }
+  }
   private remove(id:string){
     for(const suffix of suffixes)if(this.map.getLayer(id+suffix))this.map.removeLayer(id+suffix);
     if(this.map.getSource(id))this.map.removeSource(id);this.owned.delete(id);this.failed.delete(id);
+    for(const [next,old] of [...this.replaces])if(next===id||old===id){this.replaces.delete(next);this.replacing.delete(old);}
   }
   dispose(){
     clearTimeout(this.timer);this.map.off('styleimagemissing',this.imageMissing);this.map.off('sourcedata',this.sourceChanged);
