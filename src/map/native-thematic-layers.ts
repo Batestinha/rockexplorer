@@ -93,6 +93,11 @@ export class NativeThematicLayers {
         // display release is immutable, and the API rechecks publication access.
         this.map.addSource(id,{type:'vector',tiles:[this.origin+this.tileUrl(item.layer)],minzoom:0,maxzoom:18});
       }
+      else{
+        // The ICNF overlay changes its tiles when its datasets change, keeping this same source.
+        const source=this.map.getSource(id) as unknown as {tiles?:string[];setTiles?:(tiles:string[])=>void},url=this.origin+this.tileUrl(item.layer);
+        if(source.tiles?.[0]!==url)source.setTiles?.([url]);
+      }
       const selected=nativeThematicFilter(item),color=nativeThematicColor(item);
       const fill:ExpressionSpecification=['all',selected,['==',['geometry-type'],'Polygon'],['!=',['get','mixed'],true]];
       const mixed:ExpressionSpecification=['all',selected,['==',['geometry-type'],'Polygon'],['==',['get','mixed'],true]];
