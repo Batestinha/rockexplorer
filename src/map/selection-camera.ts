@@ -11,7 +11,7 @@ function framing(map:LibreMap,bottomInset?:number){
   const workspace=map.getContainer().closest('.rockexplorer-workspace');
   const chromeTop=workspace?Number.parseFloat(getComputedStyle(workspace).getPropertyValue('--explorer-top'))||0:0;
   return {canvas,mobile,bottom,padding:mobile?{left:24,right:24,top:Math.max(40,chromeTop+12),bottom:Math.min(bottom+24,canvas.clientHeight*.45)}:
-    {left:48,right:Math.min(440,canvas.clientWidth*.4),top:56,bottom:56}};
+    {left:72,right:Math.min(440,canvas.clientWidth*.4),top:88,bottom:72}};
 }
 /** Use the same fitted camera for automatic opening as for clicking. Retain
  * observed access bounds while browsing, without fetching closed-sector data. */

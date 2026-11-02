@@ -75,10 +75,10 @@ export const MARKER_IMAGE_SCALE=MARKER_IMAGE_PIXELS/40;
 /** Legend, filter, search-result and panel symbols share one size. Larger rows wrap labels on phones. */
 export const LEGEND_SYMBOL_SIZE=48;
 /**
- * Displayed marker size in CSS px: 44 at region zoom, where dense clusters would collide,
- * growing through zoom 18, where a single boulder is read up close. Selected markers are 20% larger.
+ * Displayed marker size in CSS px: 44 at region zoom, where a marker stands for a whole place, shrinking
+ * through zoom 18, where neighbouring boulders must stay distinct. Selected markers are 20% larger.
  */
-export const MARKER_SIZE={regionZoom:11,region:44,detailZoom:18,detail:96,selectedScale:1.2} as const;
+export const MARKER_SIZE={regionZoom:11,region:44,detailZoom:18,detail:28,selectedScale:1.2} as const;
 /** Size at a whole zoom level, for renderers that rebuild markers when it changes. */
 export function markerDisplaySize(zoom:number,selected=false) {
   const {regionZoom,region,detailZoom,detail,selectedScale}=MARKER_SIZE;
