@@ -1,4 +1,5 @@
 import {osmGeographicMaximumZoomExpression,viaFerrataExpression,OUTDOOR_VIA_FERRATA} from './vocabulary.js';
+import {MAP_OBJECT_ZOOMS} from './zoom-levels.js';
 import {OUTDOOR_DIFFICULTIES,OUTDOOR_WAY_COLORS,OUTDOOR_LAND_COLORS,OUTDOOR_LANDSCAPES,OUTDOOR_VISIBILITY,OUTDOOR_PICTOGRAMS,OUTDOOR_CATEGORY_COLORS,OUTDOOR_PAVED_SURFACES,OUTDOOR_UNPAVED_SURFACES,
   ROCKDEV_POI_CATEGORIES,outdoorPoiCategoryExpression,outdoorWayZoomExpression,type MapCatalog} from './vocabulary.js';
 import type {LayerSpecification,Map as MapLibreMap} from 'maplibre-gl';
@@ -18,7 +19,7 @@ export function outdoorMapLayers(catalog:MapCatalog,preferences:MapAnnotationPre
     const expanded=hasOsmLabels(source);
     const geographicFallback=!hasCanonicalGeographicLabels(source)&&catalog.sources.some(s=>!('outdoorContract' in s)&&s.kind==='VECTOR_PMTILES'&&s.vectorSchema==='PROTOMAPS');
     const name=`rockdev-map-${source.sourceId}`,prefix=`rockdev-outdoor:${source.sourceId}:`;
-    const layer=(id:string,type:string,sourceLayer:string,paint:unknown,layout:unknown={},filter?:unknown,minzoom=10)=>{
+    const layer=(id:string,type:string,sourceLayer:string,paint:unknown,layout:unknown={},filter?:unknown,minzoom:number=MAP_OBJECT_ZOOMS.outdoorDetail)=>{
       layers.push({id:prefix+id,type,source:name,'source-layer':sourceLayer,minzoom,paint,layout,...(filter?{filter}:{})});};
     const visible=(enabled:boolean)=>({visibility:enabled?'visible':'none'});
     const polygon=['==',['geometry-type'],'Polygon'],line=['==',['geometry-type'],'LineString'],point=['==',['geometry-type'],'Point'];
@@ -28,22 +29,22 @@ export function outdoorMapLayers(catalog:MapCatalog,preferences:MapAnnotationPre
     const landPolygon=['all',polygon,['any',['has','landuse'],['==',['get','leisure'],'park'],
       ['in',['get','natural'],['literal',[...Object.keys(OUTDOOR_LAND_COLORS),'shingle','beach','fell','glacier']]]]];
     const seasonal=['any',['==',['get','intermittent'],'yes'],['all',['has','seasonal'],['!=',['get','seasonal'],'no']]];
-    layer('landcover','fill','landcover',{'fill-color':['match',landKind,...Object.entries(OUTDOOR_LAND_COLORS).flat(),'#e6e0cb'],'fill-opacity':1},visible(true),landPolygon,7);
+    layer('landcover','fill','landcover',{'fill-color':['match',landKind,...Object.entries(OUTDOOR_LAND_COLORS).flat(),'#e6e0cb'],'fill-opacity':1},visible(true),landPolygon);
     for(const {id,kinds} of OUTDOOR_LANDSCAPES)
       layer('texture-'+id,'fill','landcover',{'fill-pattern':'rockdev-texture-'+id,
-        'fill-opacity':['interpolate',['linear'],['zoom'],12,.45,14,.72]},visible(topographic),['all',polygon,['in',landKind,['literal',kinds]]],12);
-    layer('water','fill','water',{'fill-color':'#a9d2dd','fill-opacity':.85},{},polygon,7);
-    layer('seasonal-water','line','water',{'line-color':'#519db5','line-width':1,'line-dasharray':[3,3]},{},['all',polygon,seasonal],12);
+        'fill-opacity':['interpolate',['linear'],['zoom'],13,.45,15,.72]},visible(topographic),['all',polygon,['in',landKind,['literal',kinds]]],MAP_OBJECT_ZOOMS.landTextures);
+    layer('water','fill','water',{'fill-color':'#a9d2dd','fill-opacity':.85},{},polygon);
+    layer('seasonal-water','line','water',{'line-color':'#519db5','line-width':1,'line-dasharray':[3,3]},{},['all',polygon,seasonal],MAP_OBJECT_ZOOMS.seasonalWater);
     layer('waterways','line','water',{'line-color':'#519db5','line-width':['interpolate',['linear'],['zoom'],8,.5,16,1.7],
-      'line-dasharray':['case',seasonal,['literal',[3,3]],['literal',[1,0]]]},{},line,9);
+      'line-dasharray':['case',seasonal,['literal',[3,3]],['literal',[1,0]]]},{},line);
     layer('boundaries','line','boundaries',{'line-color':['case',['==',['get','boundary'],'protected_area'],'#7a9470','#9b849b'],'line-width':.8,'line-dasharray':[5,3]},{},
       ['all',line,['>=',['zoom'],['case',['==',['get','boundary'],'administrative'],
-        ['step',['to-number',['get','admin_level'],10],6,5,9,7,11,9,13],9]]],8);
-    layer('buildings','fill','buildings',{'fill-color':'#d5c5b8','fill-outline-color':'#ac9b8e'},{},polygon,13);
-    layer('infrastructure','line','infrastructure',{'line-color':'#77746c','line-width':1.2,'line-dasharray':[5,2]},{},line,12);
-    layer('natural-lines','line','natural',{'line-color':'#8d8273','line-width':1.5,'line-dasharray':[4,1]},{},line,12);
-    layer('barriers','line','barriers',{'line-color':'#817b73','line-width':1,'line-dasharray':[2,2]},{},line,15);
-    layer('gates','symbol','barriers',{}, {'icon-image':'rockdev-maki-entrance','icon-size':.7},point,15);
+        ['step',['to-number',['get','admin_level'],10],6,5,9,7,11,9,13],9]]]);
+    layer('buildings','fill','buildings',{'fill-color':'#d5c5b8','fill-outline-color':'#ac9b8e'},{},polygon,MAP_OBJECT_ZOOMS.buildings);
+    layer('infrastructure','line','infrastructure',{'line-color':'#77746c','line-width':1.2,'line-dasharray':[5,2]},{},line,MAP_OBJECT_ZOOMS.infrastructure);
+    layer('natural-lines','line','natural',{'line-color':'#8d8273','line-width':1.5,'line-dasharray':[4,1]},{},line,MAP_OBJECT_ZOOMS.naturalLines);
+    layer('barriers','line','barriers',{'line-color':'#817b73','line-width':1,'line-dasharray':[2,2]},{},line,MAP_OBJECT_ZOOMS.barriers);
+    layer('gates','symbol','barriers',{}, {'icon-image':'rockdev-maki-entrance','icon-size':.7},point,MAP_OBJECT_ZOOMS.gates);
     // Historical archives put highway=via_ferrata in roads. Both archive
     // layouts use the trail control, independently of road visibility.
     for(const sourceKind of ['roads','trails'])for(const ferrata of [false,true]){
@@ -57,7 +58,7 @@ export function outdoorMapLayers(catalog:MapCatalog,preferences:MapAnnotationPre
         'line-width':mapWayWidth(['get','highway'],true),'line-dasharray':['match',['get','tracktype'],'grade1',['literal',[1,0]],'grade2',['literal',[8,1]],'grade3',['literal',[5,1]],'grade4',['literal',[3,2]],'grade5',['literal',[1,2]],['literal',[1,0]]]},visible(enabled),way,ferrata||sourceKind==='trails'?10:6);
       layer(kind,'line',sourceKind,{'line-color':ferrata?OUTDOOR_VIA_FERRATA.color:['match',['get','sac_scale'],...OUTDOOR_DIFFICULTIES.flatMap(item=>[item.tag,item.color]),sourceKind==='trails'?'#826a50':mapRoadColor(['get','highway'])],
         'line-width':width,'line-dasharray':!ferrata&&sourceKind==='roads'?[1,0]:['match',['get','trail_visibility'],['excellent','good'],['literal',OUTDOOR_VISIBILITY.clear],['intermediate','bad','horrible','no'],['literal',OUTDOOR_VISIBILITY.faint],['literal',OUTDOOR_VISIBILITY.unknown]]},visible(enabled),way,ferrata||sourceKind==='trails'?10:6);
-      layer(kind+'-labels','symbol',sourceKind,labelPaint,{...labels,...visible(!expanded&&enabled&&preferences.namesEnabled),'symbol-placement':'line'},['all',line,tagged,['has','name']],14);
+      layer(kind+'-labels','symbol',sourceKind,labelPaint,{...labels,...visible(!expanded&&enabled&&preferences.namesEnabled),'symbol-placement':'line'},['all',line,tagged,['has','name']],sourceKind==='roads'&&!ferrata?MAP_OBJECT_ZOOMS.streetNames:MAP_OBJECT_ZOOMS.trailNames);
     }
     const sourceName=['case',['!=',['coalesce',['get','name'],''],''],['get','name'],['coalesce',['get','name:pt'],'']];
     const sourceKind=['coalesce',['get','kind_detail'],['get','kind'],['get','amenity'],['get','tourism'],['get','natural'],''];
@@ -66,7 +67,7 @@ export function outdoorMapLayers(catalog:MapCatalog,preferences:MapAnnotationPre
     layer('poi-symbols','symbol','pois',{}, {...visible(!expanded&&preferences.poisEnabled),
       'icon-image':['concat','rockdev-maki-',['match',sourceKind,...Object.entries(OSM_AMENITY_SYMBOLS).flat(),'']],
       'icon-size':.75,'icon-padding':4,'icon-pitch-alignment':'viewport','icon-rotation-alignment':'viewport'},
-      ['all',poiCategoryFilter(preferences.poiCategories),['==',sourceName,''],['in',sourceKind,['literal',Object.keys(OSM_AMENITY_SYMBOLS)]],['<=',['coalesce',['get','min_zoom'],15],['zoom']]],10);
+      ['all',poiCategoryFilter(preferences.poiCategories),['==',sourceName,''],['in',sourceKind,['literal',Object.keys(OSM_AMENITY_SYMBOLS)]],['<=',['coalesce',['get','min_zoom'],15],['zoom']]],MAP_OBJECT_ZOOMS.unnamedPois);
     const group=['get','label_group'],text=['get','label_text'];
     const controls=['all',['<=',['get','display_min_zoom'],['zoom']],['<',['zoom'],['min',['get','display_max_zoom'],osmGeographicMaximumZoomExpression()]],
       ...(geographicFallback?[['==',osmGeographicMaximumZoomExpression(),24]]:[]),
@@ -79,11 +80,11 @@ export function outdoorMapLayers(catalog:MapCatalog,preferences:MapAnnotationPre
           'text-size':12,'text-max-width':14,'text-padding':4,'text-keep-upright':true,'text-pitch-alignment':'viewport',
           'text-offset':['case',['==',['get','label_class'],'address'],['literal',[0,2.3]],['literal',[0,0]]],
           'symbol-placement':placement,'symbol-sort-key':['get','priority'],'text-max-angle':35,'symbol-spacing':300},
-        ['all',controls,['!=',text,''],...(sourceLayer==='label_lines'?[['!=',['get','label_class'],'boundary'],['!', ['has','boundary']],['==',osmGeographicMaximumZoomExpression(),24]]:[])],0);
+        ['all',controls,['!=',text,''],...(sourceLayer==='label_lines'?[['!=',['get','label_class'],'boundary'],['!', ['has','boundary']],['==',osmGeographicMaximumZoomExpression(),24]]:[])]);
       layer(sourceLayer+'-symbols','symbol',sourceLayer,{},
         {...visible(expanded&&preferences.poisEnabled),'icon-image':['concat','rockdev-maki-',['get','symbol']],
           'icon-size':.75,'icon-padding':4,'icon-pitch-alignment':'viewport','icon-rotation-alignment':'viewport','symbol-sort-key':['get','priority']},
-        ['all',controls,['==',group,'pois'],['==',text,''],['has','symbol']],6);
+        ['all',controls,['==',group,'pois'],['==',text,''],['has','symbol']],MAP_OBJECT_ZOOMS.unnamedPois);
     }
   }
   return layers as unknown as LayerSpecification[];
