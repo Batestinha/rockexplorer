@@ -20,6 +20,17 @@ describe('zoom-driven container overlays',()=>{
    expect(polygon.properties).toMatchObject({active:true,interactive:false,color:kind==='SEARCH_AREA'?'#FACC15':colors[kind],opacity:.12,width:3});
   }
  });
+ it('fades sibling sectors only when a sector is explicitly opened, and keeps them clickable',()=>{
+  const of=(context:ReturnType<typeof hierarchyContext>,id:string)=>context.footprints.find(f=>f.place.placeId===id);
+  const opened=hierarchyContext(places,'s',ids,17);
+  expect(of(opened,'s')).toMatchObject({active:true});expect(of(opened,'s')?.faded).toBeUndefined();
+  expect(of(opened,'s2')).toMatchObject({faded:true,interactive:true});expect(of(opened,'a')?.faded).toBe(true);expect(of(opened,'r')?.faded).toBe(true);
+  const insideOpened=hierarchyContext(places,'b',ids,17);expect(of(insideOpened,'s2')?.faded).toBe(true);
+  const zoomed=hierarchyContext(places,undefined,ids,17);expect(zoomed.footprints.some(f=>f.faded)).toBe(false);
+  const area=hierarchyContext(places,'a',ids,15);expect(area.footprints.some(f=>f.faded)).toBe(false);
+  const properties=Object.fromEntries(containerFootprintGeoJson(opened.footprints).features.map(f=>[f.properties!.placeId,f.properties!]));
+  expect(properties.s2).toMatchObject({lineOpacity:.3,width:1});expect(properties.s).toMatchObject({lineOpacity:1,width:3});
+ });
  it('opens and closes boundaries and owned access with the existing marker thresholds',()=>{
   for(const [zoom,footprints,sectors,markers] of [
    [6,[],[],['r','search']],

@@ -1,5 +1,5 @@
-import {describe,it,expect} from 'vitest';
-import {MapHealth,mapFailure,tileInViewport} from '../src/map/map-health.js';
+import {describe,it,expect,vi} from 'vitest';
+import {MapHealth,installMapHealth,mapFailure,tileInViewport} from '../src/map/map-health.js';
 const tile=(sourceId:string,x:number)=>({sourceId,tile:{tileID:{canonical:{z:10,x,y:3}}}});
 describe('visible map failures',()=>{
  it('drops failures outside the current camera while keeping failures in view',()=>{
@@ -22,5 +22,19 @@ describe('visible map failures',()=>{
  it('keeps authentication failure distinct and bounds diagnostic memory',()=>{
   expect(mapFailure({...tile('base',1),error:{status:403}})?.kind).toBe('auth');const model=new MapHealth();
   for(let x=0;x<1000;x++)model.fail({...tile('base',x),error:{status:503}});expect(model.failures.size).toBe(64);
+ });
+ it('does not serialize the map style for tile events while a failure is showing',()=>{
+  vi.useFakeTimers();try{
+   const handlers=new Map<string,(event:never)=>void>();let styleReads=0;const element=(tag:string)=>({tag,hidden:false,textContent:'',className:'',type:'',setAttribute(){},append(){},addEventListener(){},removeEventListener(){},remove(){}});
+   const root={ownerDocument:{createElement:element},append(){}};
+   const map={getContainer:()=>root,getZoom:()=>10,getBounds:()=>({getWest:()=>-180,getEast:()=>180,getSouth:()=>-85,getNorth:()=>85}),getSource:()=>undefined,
+    getStyle:()=>{styleReads++;return {layers:[{id:'a',source:'base'}]};},on:(name:string,handler:(event:never)=>void)=>handlers.set(name,handler),off(){}};
+   installMapHealth(map as never,key=>key);
+   handlers.get('error')!({sourceId:'base',tile:{tileID:{canonical:{z:1,x:0,y:0}}},error:{status:503}} as never);vi.advanceTimersByTime(700);
+   const after=styleReads;expect(after).toBe(1);
+   for(let x=1;x<50;x++)handlers.get('sourcedata')!({sourceId:'base',sourceDataType:'content',tile:{tileID:{canonical:{z:10,x,y:3}}}} as never);
+   vi.advanceTimersByTime(700);handlers.get('moveend')!(undefined as never);expect(styleReads).toBe(after);
+   handlers.get('styledata')!(undefined as never);expect(styleReads).toBe(after+1);
+  }finally{vi.useRealTimers();}
  });
 });

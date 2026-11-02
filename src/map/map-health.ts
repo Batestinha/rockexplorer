@@ -38,7 +38,10 @@ export class MapHealth {
 export function installMapHealth(map:LibreMap,t:(key:string)=>string){
   const model=new MapHealth(),root=map.getContainer(),notice=root.ownerDocument.createElement('div'),label=root.ownerDocument.createElement('span'),retry=root.ownerDocument.createElement('button');
   notice.className='rockexplorer-map-health';notice.setAttribute('role','status');notice.hidden=true;retry.type='button';retry.textContent=t('Retry');notice.append(label,retry);root.append(notice);
-  const visibleSources=()=>new Set((map.getStyle()?.layers??[]).filter(layer=>layer.layout?.visibility!=='none'&&'source' in layer&&map.getZoom()>=(layer.minzoom??0)&&map.getZoom()<(layer.maxzoom??25)).map(layer=>('source' in layer?layer.source:'') as string));
+  // getStyle() serializes every layer: reuse it until the style or zoom changes, never once per tile.
+  let visible:{zoom:number;sources:Set<string>}|undefined;
+  const readVisibleSources=()=>new Set((map.getStyle()?.layers??[]).filter(layer=>layer.layout?.visibility!=='none'&&'source' in layer&&map.getZoom()>=(layer.minzoom??0)&&map.getZoom()<(layer.maxzoom??25)).map(layer=>('source' in layer?layer.source:'') as string));
+  const visibleSources=()=>{const zoom=map.getZoom();if(visible?.zoom!==zoom)visible={zoom,sources:readVisibleSources()};return visible.sources;};
   const render=()=>{if(!model.failures.size&&notice.hidden)return;const b=map.getBounds();model.retain(visibleSources(),{west:b.getWest(),east:b.getEast(),south:b.getSouth(),north:b.getNorth()});
     const hidden=!model.failures.size,auth=[...model.failures.values()].some(f=>f.kind==='auth');
     if(notice.hidden!==hidden)notice.hidden=hidden;
@@ -46,12 +49,13 @@ export function installMapHealth(map:LibreMap,t:(key:string)=>string){
     if(label.textContent!==message)label.textContent=message;if(retry.hidden!==auth)retry.hidden=auth;};
   let timer:ReturnType<typeof setTimeout>|undefined;
   const failed=(event:ResourceEvent)=>{model.fail(event);clearTimeout(timer);timer=setTimeout(render,700);};
-  const recovered=(event:ResourceEvent)=>{if(!model.failures.size)return;model.recovered(event);render();};
+  const recovered=(event:ResourceEvent)=>{const before=model.failures.size;if(!before)return;model.recovered(event);if(model.failures.size!==before){clearTimeout(timer);timer=setTimeout(render,700);}};
+  const styleChanged=()=>{visible=undefined;render();};
   const reload=()=>{
     const ids=new Set([...model.failures.values()].filter(f=>f.kind!=='auth').map(f=>f.source));
     for(const id of ids){const source=map.getSource(id) as unknown as {tiles?:string[];url?:string;setTiles?:(tiles:string[])=>void;setUrl?:(url:string)=>void}|undefined;
       if(source?.tiles&&source.setTiles)source.setTiles([...source.tiles]);else if(source?.url&&source.setUrl)source.setUrl(source.url);}
   };
-  retry.addEventListener('click',reload);map.on('error',failed);map.on('sourcedata',recovered);map.on('styledata',render);map.on('moveend',render);
-  return()=>{clearTimeout(timer);retry.removeEventListener('click',reload);map.off('error',failed);map.off('sourcedata',recovered);map.off('styledata',render);map.off('moveend',render);notice.remove();};
+  retry.addEventListener('click',reload);map.on('error',failed);map.on('sourcedata',recovered);map.on('styledata',styleChanged);map.on('moveend',render);
+  return()=>{clearTimeout(timer);retry.removeEventListener('click',reload);map.off('error',failed);map.off('sourcedata',recovered);map.off('styledata',styleChanged);map.off('moveend',render);notice.remove();};
 }
