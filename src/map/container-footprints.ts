@@ -15,9 +15,9 @@ export function hierarchyContext<T extends FootprintPlace>(places:readonly T[],s
   eligibleIds:ReadonlySet<string>,zoom=0,viewport?:MapNodeViewportBoundsV1):{expansion:MapHierarchyExpansion|undefined;footprints:MapContainerFootprint<T>[];accessSectorIds:string[]} {
   const expansion=mapHierarchyExpansion(places,selectedId),opened=openMapContainerIds(places,zoom,expansion,viewport),active=expansion?.openContainerIds.at(-1);
   const openedParents=new Set(places.filter(place=>opened.has(place.placeId)).map(place=>place.parentPlaceId));
-  // Explicitly opening a sector highlights it by fading its siblings; sectors opened by zooming stay equal.
+  // Explicitly opening a sector highlights it by fading every other boundary; sectors opened by zooming stay equal.
   const activeSector=places.find(place=>place.placeId===active&&place.kind==='SECTOR');
-  const faded=(place:T)=>Boolean(activeSector&&place.kind==='SECTOR'&&place.placeId!==activeSector.placeId&&place.parentPlaceId===activeSector.parentPlaceId);
+  const faded=(place:T)=>Boolean(activeSector&&place.placeId!==activeSector.placeId&&place.kind!=='SEARCH_AREA');
   const inView=(place:T)=>{
     if(!viewport)return true;
     const bounds=geometryBounds(place.footprint??{type:'Point',coordinates:place.labelPoint?.coordinates??place.location?.coordinates});

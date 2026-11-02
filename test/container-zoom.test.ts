@@ -24,7 +24,7 @@ describe('zoom-driven container overlays',()=>{
   const of=(context:ReturnType<typeof hierarchyContext>,id:string)=>context.footprints.find(f=>f.place.placeId===id);
   const opened=hierarchyContext(places,'s',ids,17);
   expect(of(opened,'s')).toMatchObject({active:true});expect(of(opened,'s')?.faded).toBeUndefined();
-  expect(of(opened,'s2')).toMatchObject({faded:true,interactive:true});
+  expect(of(opened,'s2')).toMatchObject({faded:true,interactive:true});expect(of(opened,'a')?.faded).toBe(true);expect(of(opened,'r')?.faded).toBe(true);
   const insideOpened=hierarchyContext(places,'b',ids,17);expect(of(insideOpened,'s2')?.faded).toBe(true);
   const zoomed=hierarchyContext(places,undefined,ids,17);expect(zoomed.footprints.some(f=>f.faded)).toBe(false);
   const area=hierarchyContext(places,'a',ids,15);expect(area.footprints.some(f=>f.faded)).toBe(false);
