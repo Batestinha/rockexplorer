@@ -645,8 +645,8 @@ export const ROCK_TYPE_TREE:readonly RockTypeTaxon[]=[
   },
   {
     "id": "unclassified",
-    "name": "Unclassified geology / deposits",
-    "portuguese": "Geologia não classificada / depósitos",
+    "name": "Non-rock materials",
+    "portuguese": "Materiais não rochosos",
     "color": "#969b99"
   }
 ];

@@ -40,10 +40,14 @@ export function installMapHealth(map:LibreMap,t:(key:string)=>string){
   notice.className='rockexplorer-map-health';notice.setAttribute('role','status');notice.hidden=true;retry.type='button';retry.textContent=t('Retry');notice.append(label,retry);root.append(notice);
   // getStyle() serializes every layer: reuse it until the style or zoom changes, never once per tile.
   let visible:{zoom:number;sources:Set<string>}|undefined;
+  // A busy moment clears by itself: load failed tiles again before bothering anyone.
+  let automaticRetries=0,retryTimer:ReturnType<typeof setTimeout>|undefined;
   const readVisibleSources=()=>new Set((map.getStyle()?.layers??[]).filter(layer=>layer.layout?.visibility!=='none'&&'source' in layer&&map.getZoom()>=(layer.minzoom??0)&&map.getZoom()<(layer.maxzoom??25)).map(layer=>('source' in layer?layer.source:'') as string));
   const visibleSources=()=>{const zoom=map.getZoom();if(visible?.zoom!==zoom)visible={zoom,sources:readVisibleSources()};return visible.sources;};
   const render=()=>{if(!model.failures.size&&notice.hidden)return;const b=map.getBounds();model.retain(visibleSources(),{west:b.getWest(),east:b.getEast(),south:b.getSouth(),north:b.getNorth()});
     const hidden=!model.failures.size,auth=[...model.failures.values()].some(f=>f.kind==='auth');
+    if(hidden){automaticRetries=0;clearTimeout(retryTimer);}
+    else if(!auth&&automaticRetries<2){automaticRetries++;clearTimeout(retryTimer);retryTimer=setTimeout(reload,automaticRetries*3000);if(!notice.hidden)notice.hidden=true;return;}
     if(notice.hidden!==hidden)notice.hidden=hidden;
     const message=t(auth?'Map access expired. Sign in again to reload the layers.':'Some visible map tiles are temporarily unavailable.');
     if(label.textContent!==message)label.textContent=message;if(retry.hidden!==auth)retry.hidden=auth;};
@@ -57,5 +61,5 @@ export function installMapHealth(map:LibreMap,t:(key:string)=>string){
       if(source?.tiles&&source.setTiles)source.setTiles([...source.tiles]);else if(source?.url&&source.setUrl)source.setUrl(source.url);}
   };
   retry.addEventListener('click',reload);map.on('error',failed);map.on('sourcedata',recovered);map.on('styledata',styleChanged);map.on('moveend',render);
-  return()=>{clearTimeout(timer);retry.removeEventListener('click',reload);map.off('error',failed);map.off('sourcedata',recovered);map.off('styledata',styleChanged);map.off('moveend',render);notice.remove();};
+  return()=>{clearTimeout(timer);clearTimeout(retryTimer);retry.removeEventListener('click',reload);map.off('error',failed);map.off('sourcedata',recovered);map.off('styledata',styleChanged);map.off('moveend',render);notice.remove();};
 }

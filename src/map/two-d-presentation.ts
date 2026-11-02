@@ -2,7 +2,7 @@ import type {Map as LibreMap} from 'maplibre-gl';
 import type {MapSource} from './presentation-types.js';
 import {mapSourceCoversViewport,mapSourceIntersectsViewport} from './coverage.js';
 export type ExplorerUnderlay={id:string;visible:boolean;opacity:number};
-export type ExplorerRasterLayer={id:string;tiles:string;minimumZoom:number;maximumZoom:number;availability:string;delivery:string;vectorSourceLayer?:string|null|undefined;provider?:{attribution:string}|null|undefined;sources:readonly {attribution:string}[]};
+export type ExplorerRasterLayer={visibleRockTypes?:readonly string[]|undefined;id:string;tiles:string;minimumZoom:number;maximumZoom:number;availability:string;delivery:string;vectorSourceLayer?:string|null|undefined;provider?:{attribution:string}|null|undefined;sources:readonly {attribution:string}[]};
 export function twoDPresentation(sources:readonly MapSource[],basemap:'TOPOGRAPHIC'|'PLAIN',underlays:readonly ExplorerUnderlay[],trails:boolean,viaFerratas=trails){
   return {overlaySourceIds:sources.filter(source=>(trails||viaFerratas)&&(source.role==='TRAIL_OVERLAY'||'outdoorContract' in source)||basemap==='TOPOGRAPHIC'&&source.role==='LIDAR_CONTOURS').map(s=>s.sourceId),
     hillshadeEnabled:basemap==='TOPOGRAPHIC'&&!underlays.some(layer=>layer.visible&&layer.opacity>=1)};

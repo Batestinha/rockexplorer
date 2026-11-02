@@ -1,4 +1,4 @@
-import type {Map as MapLibreMap,RasterTileSource} from 'maplibre-gl';
+import type {ExpressionSpecification,FilterSpecification,Map as MapLibreMap,RasterTileSource} from 'maplibre-gl';
 import type {ExplorerRasterLayer as MapLayerDescriptor,ExplorerUnderlay as MapLayerState} from './two-d-presentation.js';
 
 /** Raster order is independent of operational vectors, which always stay above it. */
@@ -30,14 +30,22 @@ export function updateRasterLayers(map:MapLibreMap,layers:readonly MapLayerDescr
   }
 }
 
+/** Undefined shows every unit. Tiles from before unit classes existed stay visible rather than vanish. */
+function geologyFilter(kind:'fill'|'boundary',rockTypes:readonly string[]|undefined):FilterSpecification{
+  const part:ExpressionSpecification=['==',['get','kind'],kind];
+  if(!rockTypes)return part;
+  const selected:ExpressionSpecification=rockTypes.length?['any',...rockTypes.map(id=>['in',`,${id},`,['to-string',['get','rockTypeIds']]] as ExpressionSpecification)] as ExpressionSpecification:['literal',false] as ExpressionSpecification;
+  return ['all',part,['case',['has','rockTypeIds'],selected,true]] as ExpressionSpecification;
+}
 function updateGeologyVectorLayer(map:MapLibreMap,layer:MapLayerDescriptor,id:string,url:string,state:MapLayerState,online:boolean,before:string|undefined){
   if(!map.getSource(id))map.addSource(id,{type:'vector',...(url.startsWith('pmtiles://')?{url}:{tiles:[url]}),minzoom:layer.minimumZoom,maxzoom:layer.maximumZoom,
     attribution:layer.provider?.attribution??''});
   const visibility=state.visible&&layer.availability==='READY'&&(online||layer.delivery==='IMMUTABLE')?'visible':'none';
-  if(!map.getLayer(id))map.addLayer({id,type:'fill',source:id,'source-layer':layer.vectorSourceLayer!,filter:['==',['get','kind'],'fill'],
+  if(!map.getLayer(id))map.addLayer({id,type:'fill',source:id,'source-layer':layer.vectorSourceLayer!,filter:geologyFilter('fill',layer.visibleRockTypes),
     layout:{visibility},paint:{'fill-color':['get','color'],'fill-opacity':state.opacity,'fill-antialias':false}},before);
-  if(!map.getLayer(id+'-boundary'))map.addLayer({id:id+'-boundary',type:'line',source:id,'source-layer':layer.vectorSourceLayer!,filter:['==',['get','kind'],'boundary'],
+  if(!map.getLayer(id+'-boundary'))map.addLayer({id:id+'-boundary',type:'line',source:id,'source-layer':layer.vectorSourceLayer!,filter:geologyFilter('boundary',layer.visibleRockTypes),
     layout:{visibility},paint:{'line-color':'#49564d','line-width':.65,'line-opacity':state.opacity}},before);
   for(const suffix of ['', '-boundary']){map.setLayoutProperty(id+suffix,'visibility',visibility);map.moveLayer(id+suffix,before);}
   map.setPaintProperty(id,'fill-opacity',state.opacity);map.setPaintProperty(id+'-boundary','line-opacity',state.opacity);
+  map.setFilter(id,geologyFilter('fill',layer.visibleRockTypes));map.setFilter(id+'-boundary',geologyFilter('boundary',layer.visibleRockTypes));
 }

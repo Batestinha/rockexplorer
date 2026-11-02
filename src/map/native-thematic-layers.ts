@@ -40,7 +40,7 @@ export class NativeThematicLayers {
   private timer:ReturnType<typeof setTimeout>|undefined;
   private lastReport='';
   private notify:(report:NativeThematicReport)=>void=()=>{};
-  constructor(private readonly map:MapLibreMap,private readonly origin=window.location.origin,private readonly tileUrl:(layer:OverlayLayerV2)=>string=layer=>'/api'+layer.tiles+'?budget=500000'){
+  constructor(private readonly map:MapLibreMap,private readonly origin=window.location.origin,private readonly tileUrl:(layer:OverlayLayerV2)=>string=layer=>'/api'+layer.tiles+(layer.tiles?.includes('?')?'&':'?')+'budget=500000'){
     map.on('styleimagemissing',this.imageMissing);
     map.on('sourcedata',this.sourceChanged);
     map.on('sourcedataloading',this.sourceLoading);

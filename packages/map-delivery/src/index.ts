@@ -293,7 +293,7 @@ export class NationalTileService {
   private readonly probes=new Map<string,Promise<Buffer>>();
   constructor(readonly catalog:RockdevNationalMapCatalog,private readonly cache:TileCache,
     private readonly options:{fetch?:typeof fetch;archiveRoot?:string;extent?:TileExtent;publishedImagery?:PublishedImageryProvider;recordProvenance?:boolean;offlineOnly?:boolean;
-      health?:(source:RockdevCoverageV4,failure:string|null)=>Promise<void>}={}) {}
+      health?:(source:RockdevCoverageV4,failure:string|null)=>Promise<void>;finishImagery?:(bytes:Buffer,z:number,x:number,y:number)=>Promise<Buffer>}={}) {}
   providerHealth():Record<string,{failure:string;retryAt:number}> {return Object.fromEntries(this.health);}
   async tile(sourceId:string,revision:string,z:number,x:number,y:number,localPublicationRevision?:string):Promise<Buffer> {
     const delivery=await this.browserTile(sourceId,revision,z,x,y,localPublicationRevision);
@@ -335,7 +335,12 @@ export class NationalTileService {
     await this.cache.put(key,result.bytes);
     return 'stored';
   }
+  /** Delivery-only finishing keeps the stored tile, its key and warmed work unchanged. */
   async browserTile(sourceId:string,revision:string,z:number,x:number,y:number,localPublicationRevision?:string):Promise<TileDelivery> {
+    const delivery=await this.storedTile(sourceId,revision,z,x,y,localPublicationRevision);
+    return sourceId==='ortofotos'&&this.options.finishImagery?{...delivery,bytes:await this.options.finishImagery(delivery.bytes,z,x,y)}:delivery;
+  }
+  private async storedTile(sourceId:string,revision:string,z:number,x:number,y:number,localPublicationRevision?:string):Promise<TileDelivery> {
     const {key,candidates,sourceVersion}=this.resolve(sourceId,revision,z,x,y,localPublicationRevision);
     const recent=this.options.recordProvenance?undefined:this.recent.get(key);if(recent)return {bytes:recent,complete:true};
     const pending=this.pending.get(key);if(pending)return pending;

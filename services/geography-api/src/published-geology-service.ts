@@ -1,6 +1,7 @@
 import {GEOLOGY_VECTOR_TILE_SQL,geologicalUnitColor} from '@topomare/geography-map-delivery';
 import {publishedTileBounds} from '@topomare/geography-map-delivery';
 import {GeologyDataReleaseSchema,RockTypeTileCoordinateSchema,type GeologyDataRelease,type LnegBoundsSchema,type RockTypeTileV1} from '@topomare/geography-contracts';
+import {classifyRockTypeUnit} from '@topomare/geography-contracts';
 import type {z} from 'zod';
 import type {DatabasePool} from './database.js';
 import {DiscoveryArtifactStore} from './discovery-artifact-store.js';
@@ -85,7 +86,7 @@ export class PublishedGeologyService {
           if(scale<minimumScale)continue;
           const coverage=await snapshot.forBounds({west,south,east,north},scale);
           for(const feature of coverage.features){
-            const record={geometry:feature.geometry,...feature.unit,unitId:feature.unit.collectionId+':'+feature.unit.featureId,color:geologicalUnitColor(feature.unit)};
+            const record={geometry:feature.geometry,...feature.unit,unitId:feature.unit.collectionId+':'+feature.unit.featureId,rockTypeIds:`,${classifyRockTypeUnit(feature.unit).join(',')},`,color:geologicalUnitColor(feature.unit)};
             bytes+=Buffer.byteLength(JSON.stringify(record));
             if(bytes>32*1024**2||features.length>=16000)discoveryFail('geology_vector_budget','Geology tile exceeds its source bound');
             features.push(record);
