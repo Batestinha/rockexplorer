@@ -28,6 +28,23 @@ describe('staged public offline assets',()=>{
     visible=true;await shell.prepareBackground();expect(fetched.length).toBeGreaterThan(completed);
     await shell.prepare();expect(fetched).toHaveLength(6);expect(new Set(fetched).size).toBe(6);
   });
+  it('stops optional downloads while an update is in progress, but never an explicit one',async()=>{
+    fixture();const registration:{installing:unknown;waiting:unknown}={installing:null,waiting:null};vi.stubGlobal('registration',registration);
+    const fetched:string[]=[];vi.stubGlobal('fetch',vi.fn(async(path:string)=>{fetched.push(path);registration.installing={};return new Response(path);}));
+    const shell=createOfflineShell({assets:Array.from({length:8},(_,n)=>({url:`/assets/editor-${n}abcdefgh.js`})),cacheName:'app'});
+    await shell.prepareBackground();expect(fetched.length).toBeGreaterThan(0);expect(fetched.length).toBeLessThanOrEqual(2);const stopped=fetched.length;
+    registration.installing=null;registration.waiting={};await shell.prepareBackground();expect(fetched).toHaveLength(stopped);
+    await shell.prepare();expect(fetched).toHaveLength(8);
+  });
+  it('reuses an unchanged unversioned file from the previous version and refetches a changed one',async()=>{
+    fixture();const fetched:string[]=[];vi.stubGlobal('fetch',vi.fn(async(path:string)=>{fetched.push(path);return new Response('from network '+fetched.length);}));
+    const old=createOfflineShell({assets:[{url:'/fonts/a.pbf',revision:'1'},{url:'/fonts/b.pbf',revision:'1'},{url:'/fonts/none.pbf'}],cacheName:'app-1',retainedCachePrefixes:['app-']});await old.prepare();expect(fetched).toHaveLength(3);
+    const kept=await(await old.match('/fonts/a.pbf'))!.text();
+    const next=createOfflineShell({assets:[{url:'/fonts/a.pbf',revision:'1'},{url:'/fonts/b.pbf',revision:'2'},{url:'/fonts/none.pbf'}],cacheName:'app-2',retainedCachePrefixes:['app-']});await next.prepare();
+    expect(fetched.slice(3)).toEqual(['/fonts/b.pbf','/fonts/none.pbf']);
+    expect(await(await next.match('/fonts/a.pbf'))!.text()).toBe(kept);
+    const third=createOfflineShell({assets:[{url:'/fonts/a.pbf',revision:'1'}],cacheName:'app-3',retainedCachePrefixes:['app-']});await third.prepare();expect(fetched).toHaveLength(5);
+  });
   it('does not let a short input pause restart downloads during the navigation quiet window',async()=>{
     fixture();vi.useFakeTimers();const fetched=vi.fn(async()=>new Response('asset'));vi.stubGlobal('fetch',fetched);
     const shell=createOfflineShell({assets:[{url:'/assets/editor-abcdefgh.js'}],cacheName:'app'});

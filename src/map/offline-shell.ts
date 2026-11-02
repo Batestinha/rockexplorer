@@ -1,11 +1,14 @@
 export type ShellAsset={url:string;revision?:string|null;core?:boolean};
+const SHELL_REVISION_HEADER='x-rockexplorer-shell-revision';
+const updateInProgress=()=>{const registration=(globalThis as {registration?:{installing?:unknown;waiting?:unknown}}).registration;return Boolean(registration?.installing||registration?.waiting);};
 /** Public application assets only; neither API responses nor credentials enter
  * this store. Two downloads at a time, with optional work paused during input. */
 export function createOfflineShell({assets,cacheName,retainedCachePrefixes=[],normalize=(response:Response)=>response,canPrepareBackground=async()=>true}:{
   assets:readonly ShellAsset[];cacheName:string;retainedCachePrefixes?:readonly string[];normalize?:(response:Response)=>Response|Promise<Response>;
   canPrepareBackground?:()=>Promise<boolean>;
 }){
-  const urls=new Set(assets.map(a=>new URL(a.url,location.origin).pathname));
+  const revisions=new Map(assets.map(a=>[new URL(a.url,location.origin).pathname,a.revision??undefined]));
+  const urls=new Set(revisions.keys());
   let pausedUntil=0,preparing:Promise<void>|undefined,explicit=false;
   // Only content-addressed public assets may be served from older releases.
   // Never fall back to old HTML, protected records, or another application's cache.
@@ -16,19 +19,37 @@ export function createOfflineShell({assets,cacheName,retainedCachePrefixes=[],no
       const response=await(await caches.open(name)).match(path,{ignoreSearch:true});if(response)return normalize(response);
     }
   };
+  // Each copy records the revision it was stored under, so an update reuses only
+  // unversioned files whose content is unchanged, such as map fonts.
+  const stamped=async(path:string,response:Response)=>{
+    const value=await normalize(response),revision=revisions.get(path);if(!revision)return value;
+    const headers=new Headers(value.headers);headers.set(SHELL_REVISION_HEADER,revision);
+    return new Response(value.body,{status:value.status,statusText:value.statusText,headers});
+  };
+  const unchanged=async(path:string)=>{
+    const revision=revisions.get(path);if(!revision)return;
+    for(const name of await caches.keys())if(name!==cacheName&&retainedCachePrefixes.some(prefix=>name.startsWith(prefix))){
+      const response=await(await caches.open(name)).match(path);if(response?.headers.get(SHELL_REVISION_HEADER)===revision)return response;
+    }
+  };
   const getCache=()=>caches.open(cacheName);
   const save=async(cache:Cache,url:string)=>{
     const path=new URL(url,location.origin).pathname;
     if(!urls.has(path)||path.startsWith('/api/')||path.startsWith('/platform-api/'))throw Error('Invalid offline shell asset');
     if(await cache.match(path))return;
+    const previous=await retained(path)??await unchanged(path);
+    if(previous){await cache.put(path,await stamped(path,previous));return;}
     const response=await fetch(path,{credentials:'same-origin',redirect:'error',cache:immutable(path)?'force-cache':'reload'});
     if(!response.ok)throw Error('Offline application preparation failed');
-    await cache.put(path,await normalize(response));
+    await cache.put(path,await stamped(path,response));
   };
   const download=async(entries:readonly ShellAsset[],optional:boolean)=>{
     const cache=await getCache();let index=0,failed:unknown;
     await Promise.all(Array.from({length:2},async()=>{
       while(index<entries.length&&!failed){
+        // A busy worker delays its replacement's activation even after
+        // skipWaiting, so optional work yields to any update in progress.
+        if(optional&&!explicit&&updateInProgress())return;
         // Do not keep a hidden or closed application's worker downloading. A
         // visible client resumes from cached assets; an explicit download is
         // allowed to finish even when its tab loses focus.
@@ -62,7 +83,7 @@ export function createOfflineShell({assets,cacheName,retainedCachePrefixes=[],no
       const response=await fetch(request);if(response.ok&&urls.has(path)){
         // Stream foreground assets immediately; writing their public offline copy
         // must not delay module parsing or compete with the next navigation.
-        const write=Promise.resolve(normalize(response.clone())).then(value=>cache.put(path,value)).catch(()=>undefined);
+        const write=Promise.resolve(stamped(path,response.clone())).then(value=>cache.put(path,value)).catch(()=>undefined);
         if(waitUntil)waitUntil(write);else await write;
       }
       return normalize(response);
