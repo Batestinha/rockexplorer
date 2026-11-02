@@ -2,8 +2,6 @@ import sharp from 'sharp';
 import type {DatabasePool} from './database.js';
 import {budgetOverlayTileRead} from './map-read-budget.js';
 import {MemoryBoundedCache} from './memory-bounded-cache.js';
-/** Close zooms keep the photo's sea: rocks and tidal boulders lie beyond the mapped shore. */
-export const IMAGERY_CLIP_MAX_ZOOM=15;
 const SIZE=256;
 type Mask={kind:'pass'}|{kind:'empty'}|{kind:'mask';png:Buffer};
 const MASK_SQL=`WITH box AS NOT MATERIALIZED(SELECT ST_TileEnvelope($2,$3,$4) g)
@@ -61,7 +59,7 @@ export class ImageryLandClip {
     const mask=await buildMask(rows);this.masks.set(key,mask,mask.kind==='mask'?mask.png.length+128:128);return mask;
   }
   async apply(bytes:Buffer,z:number,x:number,y:number):Promise<Buffer>{
-    if(z>IMAGERY_CLIP_MAX_ZOOM||!bytes.length)return bytes;
+    if(!bytes.length)return bytes;
     try{return await clipToMask(bytes,await this.mask(z,x,y));}catch{return bytes;}
   }
 }

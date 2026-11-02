@@ -28,7 +28,12 @@ describe('imagery land clip',()=>{
   const bytes=await photo();expect(await clipToMask(bytes,{kind:'pass'})).toBe(bytes);
   const failing=new ImageryLandClip({query:async()=>{throw Error('down');}} as never);
   expect(await failing.apply(bytes,12,1900,1600)).toBe(bytes);
-  expect(await failing.apply(bytes,16,1900,1600)).toBe(bytes);
+ });
+ it('cuts at every zoom, including the closest',async()=>{
+  const pool={query:async(sql:string)=>({rows:sql.includes('ST_Extent')?[{id:'m',extent:'BOX(-9.79 36.73,-6.18 42.15)'}]:[{kind:'land',svg:leftHalf}]})};
+  const z=19,n=2**z,x=Math.floor((-9.1+180)/360*n),y=Math.floor((1-Math.asinh(Math.tan(38.44*Math.PI/180))/Math.PI)/2*n);
+  const clipped=await new ImageryLandClip(pool as never).apply(await photo(),z,x,y);
+  expect(await alphaAt(clipped,200,100)).toBe(0);expect(await alphaAt(clipped,50,100)).toBe(255);
  });
  it('leaves tiles beyond the mask, such as Madeira, alone without reading parts',async()=>{
   let reads=0;const pool={query:async(sql:string)=>{reads++;return {rows:sql.includes('ST_Extent')?[{id:'m',extent:'BOX(-9.79 36.73,-6.18 42.15)'}]:[]};}};
