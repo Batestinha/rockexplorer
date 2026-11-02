@@ -1,4 +1,5 @@
 import type {StyleSpecification} from 'maplibre-gl';
+import {MAP_OBJECT_ZOOMS} from './zoom-levels.js';
 import {displayedSourceMinimumZoom} from './source-zoom.js';
 import type {MapCatalog,MapSource,MapStylePorts} from './presentation-types.js';
 import {OUTDOOR_LAND_COLORS,viaFerrataExpression} from './vocabulary.js';
@@ -98,7 +99,7 @@ export function buildCatalogStyle(
         { id: `${prefix}water-lines`, type: 'line', source, 'source-layer': 'water', layout,
           filter: ['==', ['geometry-type'], 'LineString'],
           paint: {'line-color':'#8dbdd2','line-width':['interpolate',['linear'],['zoom'],7,0.5,14,1.8]} },
-        { id: `${prefix}buildings`, type: "fill", source, "source-layer": "buildings", minzoom: 11, layout,
+        { id: `${prefix}buildings`, type: "fill", source, "source-layer": "buildings", minzoom: MAP_OBJECT_ZOOMS.buildings, layout,
           filter: ['==', ['geometry-type'], 'Polygon'],
           paint: { "fill-color": "#d4ccc1", "fill-outline-color": "#c1b8aa" } },
         { id: `${prefix}boundaries`, type: "line", source, "source-layer": "boundaries", layout,
@@ -128,7 +129,7 @@ export function buildCatalogStyle(
           paint: { "fill-color": "#a9cfdf" } },
         { id: `${prefix}waterway`, type: "line", source, "source-layer": "waterway", layout,
           paint: { "line-color": "#8dbdd2", "line-width": 1.2 } },
-        { id: `${prefix}buildings`, type: "fill", source, "source-layer": "building", minzoom: 13, layout,
+        { id: `${prefix}buildings`, type: "fill", source, "source-layer": "building", minzoom: MAP_OBJECT_ZOOMS.buildings, layout,
           filter: ['==', ['geometry-type'], 'Polygon'],
           paint: { "fill-color": "#d4ccc1", "fill-outline-color": "#c1b8aa" } },
         { id: `${prefix}boundaries`, type: "line", source, "source-layer": "boundary", layout,
@@ -203,14 +204,14 @@ export function buildCatalogStyle(
           "line-width": ["interpolate", ["linear"], ["zoom"], 8, ["case",["==",["get","interval"],100],0.35,0.25],11,["case",["==",["get","interval"],100],0.6,0.35],17,["case",["==",["get","interval"],100],1.6,0.8]],
         },
       });
-      layers.push({id:`${prefix}contour-labels`,type:'symbol',source,'source-layer':overlay.sourceLayer??'contours',minzoom:11,
+      layers.push({id:`${prefix}contour-labels`,type:'symbol',source,'source-layer':overlay.sourceLayer??'contours',minzoom:MAP_OBJECT_ZOOMS.contourLabels,
         filter:['all',['has','elevation'],['>=',['coalesce',['get','interval'],0],50]],
         layout:{...layout,'symbol-placement':'line','symbol-spacing':300,'text-field':['concat',['to-string',['round',['get','elevation']]],' m'],
           'text-font':[MAP_FONT],'text-size':10,'text-max-angle':25},
         paint:{'text-color':'#795a3f','text-halo-color':'#fffbea','text-halo-width':1.2}});
     } else if (overlay.role === "AUTHORITY_ROUTES") {
       layers.push({id:`${prefix}routes`,type:'line',source,'source-layer':overlay.sourceLayer??'routes',
-        minzoom:Math.max(9,overlay.minimumZoom),layout,filter:['==',['geometry-type'],'LineString'],
+        minzoom:Math.max(MAP_OBJECT_ZOOMS.officialRoutes,overlay.minimumZoom),layout,filter:['==',['geometry-type'],'LineString'],
         paint:{'line-color':'#426e75','line-width':2,'line-dasharray':[3,2]}});
     } else if (overlay.role === "TRAIL_OVERLAY" && overlay.kind === "VECTOR_TRAILS_PMTILES") {
       const paths=['case',viaFerrataExpression(),annotations.viaFerratasEnabled??selectedOverlays.has(overlay.sourceId),annotations.trailsEnabled??selectedOverlays.has(overlay.sourceId)];
@@ -218,7 +219,7 @@ export function buildCatalogStyle(
         {
           id: `${prefix}casing`, type: "line", source, layout,
           filter:paths,
-          "source-layer": overlay.sourceLayer, minzoom: overlay.minimumZoom,
+          "source-layer": overlay.sourceLayer, minzoom: Math.max(MAP_OBJECT_ZOOMS.trails,overlay.minimumZoom),
           paint: {
             "line-color": ["case",
               ["in", ["get", "accessClass"], ["literal", ["PRIVATE", "PROHIBITED"]]],
@@ -230,7 +231,7 @@ export function buildCatalogStyle(
         {
           id: `${prefix}trails`, type: "line", source, layout,
           filter:paths,
-          "source-layer": overlay.sourceLayer, minzoom: overlay.minimumZoom,
+          "source-layer": overlay.sourceLayer, minzoom: Math.max(MAP_OBJECT_ZOOMS.trails,overlay.minimumZoom),
           paint: {
             "line-color": ["match", ["get", "trailClass"],
               "TRACK", trailPresentation.TRACK.color,
@@ -252,7 +253,7 @@ export function buildCatalogStyle(
         },
         {
           id: `${prefix}labels`, type: "symbol", source,
-          "source-layer": overlay.sourceLayer, minzoom: 15,
+          "source-layer": overlay.sourceLayer, minzoom: MAP_OBJECT_ZOOMS.trailNames,
           filter: ['all',["has", "name"],paths],
           layout: {
             ...layout,

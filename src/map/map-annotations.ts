@@ -1,4 +1,5 @@
 import {OSM_AMENITY_SYMBOLS,osmGeographicMaximumZoomExpression} from './vocabulary.js';
+import {MAP_OBJECT_ZOOMS} from './zoom-levels.js';
 import {hasOsmLabels,hasCanonicalGeographicLabels} from './osm-label-capability.js';
 import {outsideOutdoorFilter} from './outdoor-sources.js';
 import {OUTDOOR_POI_GROUPS,outdoorPoiCategory,outdoorPoiCategoryExpression} from './vocabulary.js';
@@ -61,14 +62,14 @@ export function mapAnnotationLayers(catalog: MapCatalog, preferences: MapAnnotat
       {id:`${prefix}roads-fill`,type:'line',source:name,'source-layer':'roads',minzoom:OSM_ROAD_MIN_ZOOM,
         filter:roadFilter,layout:{...visibility(!!preferences.roadsEnabled),'line-cap':'round','line-join':'round'},
         paint:{'line-color':mapRoadColor(highway),'line-width':mapWayWidth(highway)}});
-    layers.push({ id: `${prefix}buildings-3d`, type: "fill-extrusion", source: name, "source-layer": "buildings", minzoom: 15,
+    layers.push({ id: `${prefix}buildings-3d`, type: "fill-extrusion", source: name, "source-layer": "buildings", minzoom: MAP_OBJECT_ZOOMS.buildings3d,
       filter: ["==", ["geometry-type"], "Polygon"], layout: visibility(preferences.buildingsEnabled),
       paint: { "fill-extrusion-color": "#c9c6be", "fill-extrusion-opacity": 1, "fill-extrusion-vertical-gradient": false,
         "fill-extrusion-height": ["let", "base", ["max", 0, ["to-number", ["get", "min_height"], 0]],
           "height", ["to-number", ["get", "height"], 0],
           ["case", [">", ["var", "height"], ["var", "base"]], ["var", "height"], ["+", ["var", "base"], 6]]],
         "fill-extrusion-base": ["max", 0, ["to-number", ["get", "min_height"], 0]] } });
-    layers.push({ id: `${prefix}street-names`, type: "symbol", source: name, "source-layer": "roads", minzoom: 13,
+    layers.push({ id: `${prefix}street-names`, type: "symbol", source: name, "source-layer": "roads", minzoom: MAP_OBJECT_ZOOMS.streetNames,
       filter: ["all",["any",["!=",["coalesce",["get","name"],""],""],["!=",["coalesce",["get","name:pt"],""],""]],roadFilter], layout: { ...labelLayout, ...visibility(preferences.namesEnabled&&!!preferences.roadsEnabled), "symbol-placement": "line",
         "text-rotation-alignment": "map", "text-size": 11, "text-max-angle": 35, "symbol-spacing": 300 }, paint: labelPaint });
     layers.push({ id: `${prefix}place-names`, type: "symbol", source: name, "source-layer": "places",
@@ -76,13 +77,13 @@ export function mapAnnotationLayers(catalog: MapCatalog, preferences: MapAnnotat
       layout: { ...labelLayout, ...visibility(preferences.namesEnabled),
         "text-size": ["interpolate", ["linear"], ["zoom"], 4, 11, 10, 14, 16, 16], "text-max-width": 12,
         "text-padding": 4 }, paint: labelPaint });
-    layers.push({ id: `${prefix}poi-labels`, type: "symbol", source: name, "source-layer": "pois", minzoom: 10,
+    layers.push({ id: `${prefix}poi-labels`, type: "symbol", source: name, "source-layer": "pois", minzoom: MAP_OBJECT_ZOOMS.namedPois,
       filter: ["all", ["any",["!=",["coalesce",["get","name"],""],""],["!=",["coalesce",["get","name:pt"],""],""]], ["<=", ["coalesce", ["get", "min_zoom"], 15], ["zoom"]], poiCategoryFilter(preferences.poiCategories)],
       layout: { ...labelLayout, ...visibility(preferences.poisEnabled&&preferences.namesEnabled), "text-size": 11, "text-max-width": 13,
         "text-variable-anchor": ["top", "bottom", "left", "right"], "text-radial-offset": 0.75, "text-padding": 3,
         "text-anchor":"center" }, paint: labelPaint });
     // Useful unnamed facilities still have a discoverable icon at close zoom.
-    layers.push({ id: `${prefix}poi-icons`, type: "symbol", source: name, "source-layer": "pois", minzoom: 16,
+    layers.push({ id: `${prefix}poi-icons`, type: "symbol", source: name, "source-layer": "pois", minzoom: MAP_OBJECT_ZOOMS.unnamedPois,
       filter: ["all", ["all",["==",["coalesce",["get","name"],""],""],["==",["coalesce",["get","name:pt"],""],""]], ["in",["coalesce",["get","kind_detail"],["get","kind"],""],["literal",Object.keys(OSM_AMENITY_SYMBOLS)]], poiCategoryFilter(preferences.poiCategories)],
       layout: { ...visibility(preferences.poisEnabled), "symbol-sort-key": ["coalesce", ["get", "min_zoom"], 99],
         "icon-image": ["concat","rockdev-maki-",["match",["coalesce",["get","kind_detail"],["get","kind"],""],...Object.entries(OSM_AMENITY_SYMBOLS).flat(),""]] as unknown as ExpressionSpecification,

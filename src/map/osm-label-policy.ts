@@ -1,4 +1,5 @@
 import {outdoorPoiCategory,outdoorWayFacts} from './outdoor-presentation.js';
+import {MAP_OBJECT_ZOOMS} from './zoom-levels.js';
 export const OSM_LABEL_SCHEMA='topomare.rockdev.osm-labels.v1';
 export const OSM_LABEL_REFERENCE='674f29971997da2a310e935ff5bcfa654881c2c8';
 export const OSM_LABEL_LIMIT_3D=250;
@@ -119,6 +120,6 @@ export function osmLabelVisible(p:Record<string,unknown>,zoom:number,controls:{n
   const group=String(p.label_group??(p.category?'pois':'names')),text=osmLabelText(p);
   if(group==='roads'&&!controls.roads||group==='trails'&&!controls.trails)return false;
   if(group==='pois'&&(!controls.pois||!controls.poiCategories.includes(String(p.category??outdoorPoiCategory(osmAmenityKind(p),p)))))return false;
-  return text?controls.names:group==='pois'&&Boolean(p.symbol??OSM_AMENITY_SYMBOLS[osmAmenityKind(p)]);
+  return text?controls.names:zoom>=MAP_OBJECT_ZOOMS.unnamedPois&&group==='pois'&&Boolean(p.symbol??OSM_AMENITY_SYMBOLS[osmAmenityKind(p)]);
 }
 export function osmLabelStyle(p:Record<string,unknown>){return OSM_LABEL_COVERAGE[p.label_class as OsmLabelClass]??OSM_LABEL_COVERAGE.poi;}
