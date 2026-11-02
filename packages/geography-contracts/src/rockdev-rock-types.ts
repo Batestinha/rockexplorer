@@ -53,7 +53,7 @@ export const RockTypeSelectionSchema=z.array(z.string().refine(id=>ids.has(id),'
   .refine(values=>new Set(values).size===values.length,'Rock types must be unique');
 
 const SPECIFIC_ROCK_TERMS:readonly (readonly [RegExp,string])[]=[
-  [/\bort(?:h?o)gn[ea]iss/u,'gneiss'],[/\bmetaquartzovaques?\b/u,'metagreywacke'],[/\bquar?tzofilitos?\b/u,'phyllite'],
+  [/\bort(?:h?o)gn[ea]iss/u,'gneiss'],[/\bmetaquartzovaques?\b/u,'metagreywacke'],[/\bquart?zofilitos?\b/u,'phyllite'],
   [/\bliditos?\b/u,'chert'],[/\b(tufitos?|metatufos?|piroclastos?)\b/u,'tuff'],
 ];
 
