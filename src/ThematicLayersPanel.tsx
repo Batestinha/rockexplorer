@@ -15,10 +15,9 @@ export function ThematicLayersPanel({model,online,canAdmin}:{model:ThematicContr
     return <>{layers.map(layer=>{const state=model.states.find(s=>s.id===layer.id)!,land=landOverlayDefinition(layer.key);return <div key={layer.id} className="thematic-layer-row">
       <Checkbox checked={state.visible} disabled={!layer.tiles} onChange={e=>model.change({...state,visible:e.target.checked})}>{t(layer.title)}</Checkbox>
       {state.visible?<Slider aria-label={t('Fill opacity')} min={0} max={1} step={.05} value={state.opacity} onChange={opacity=>model.change({...state,opacity})}/>:null}
-      {state.visible&&model.statuses[layer.id]==='LOADING'?<p role="status">{t('Loading map layer…')}</p>:null}
-      {state.visible&&model.filteredEmpty[layer.id]?<p role="status">{t('No selected categories in this area.')}</p>:null}
-      {state.visible&&model.statuses[layer.id]==='EMPTY'?<p role="status">{t(land?.key==='land.ownership'?
-        'No ownership evidence in this area. Ownership remains unknown.':'No mapped data in this area.')}</p>:null}
+      {/* One reserved line: a status appearing above a list would move every checkbox under the pointer. */}
+      {state.visible?(()=>{const status=t(model.statuses[layer.id]==='LOADING'?'Loading map layer…':model.filteredEmpty[layer.id]?'No selected categories in this area.':model.statuses[layer.id]==='EMPTY'?(land?.key==='land.ownership'?'No ownership evidence in this area. Ownership remains unknown.':'No mapped data in this area.'):'');
+        return <p role="status" className="thematic-status" title={status||undefined}>{status}</p>;})():null}
       {state.visible&&model.statuses[layer.id]==='ERROR'?<p role="alert">{t('Map layer could not load.')}
         <Button size="small" onClick={model.retry}>{t('Retry')}</Button></p>:null}
       {state.visible&&layer.key==='icnf.composite'&&model.icnfDatasets&&datasets.length?<details className="icnf-datasets"><summary>{t('Datasets')} · {model.icnfDatasets.selected.length}/{datasets.length}</summary>

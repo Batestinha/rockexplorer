@@ -7,7 +7,24 @@ import {MIXED_ROCK_COLOR,rockPatternPixels} from './rock-type-pattern.js';
 export type NativeThematicLayer={layer:OverlayLayerV2;state:OverlayLayerState;categories:readonly string[];rockTypes:readonly string[]};
 export type NativeThematicReport={statuses:Record<string,ThematicLayerStatus>;categories:Record<string,string[]>;filteredEmpty:Record<string,boolean>};
 const prefix='rockdev-native-thematic:',patternPrefix='rockdev-native-rock-stripes:';
+const hatchPrefix='rockdev-native-hatch:';
 const suffixes=['-fill','-mixed','-line','-points'] as const;
+/** Stripes let what lies beneath show between them; each overlay leans its own way so two of them cross instead of merging. */
+export function hatchPixels(color:string,direction:number){
+  const size=24,width=7,data=new Uint8ClampedArray(size*size*4),rgb=[1,3,5].map(i=>parseInt(color.slice(i,i+2),16));
+  for(let y=0;y<size;y++)for(let x=0;x<size;x++){
+    const at=(y*size+x)*4,step=direction?x+y:x-y+size;
+    data[at]=rgb[0]!;data[at+1]=rgb[1]!;data[at+2]=rgb[2]!;data[at+3]=step%size<width?255:0;
+  }
+  return {width:size,height:size,data};
+}
+/** The lowest area overlay stays solid. Anything above it, or above the geological map, is hatched. */
+export function hatchedOverlays(layers:readonly NativeThematicLayer[],underlay:boolean){
+  const stacks=layers.map(item=>thematicStack(item.layer.key)),lowest=Math.min(...stacks);
+  return new Set(layers.filter((_,index)=>underlay||stacks[index]!>lowest).map(item=>item.layer.id));
+}
+// Stripes cover less of the map than a fill, so the same slider value needs more strength to read as clearly.
+const hatchOpacity=(opacity:number)=>Math.min(1,opacity*3.5);
 const sourceBase=(item:NativeThematicLayer,retry:number)=>`${prefix}${item.layer.id}:${item.layer.displayReleaseId}:${retry}`;
 // Tiles that change (ICNF's chosen datasets) get their own source, so the old one can stay until the new one is ready.
 const sourceId=(item:NativeThematicLayer,retry:number)=>{const query=item.layer.tiles?.split('?')[1];return sourceBase(item,retry)+(query?':'+query:'');};
@@ -39,6 +56,7 @@ export class NativeThematicLayers {
   private owned=new Map<string,string>();
   private images=new Set<string>();
   private failed=new Set<string>();
+  private hatched=new Map<string,boolean>();
   private replaces=new Map<string,string>();
   private replacing=new Set<string>();
   private timer:ReturnType<typeof setTimeout>|undefined;
@@ -53,6 +71,11 @@ export class NativeThematicLayers {
     map.on('idle',this.scheduleReport);
   }
   private imageMissing=(event:{id:string})=>{
+    if(event.id.startsWith(hatchPrefix)&&!this.map.hasImage(event.id)){
+      const [direction,color]=event.id.slice(hatchPrefix.length).split(':');
+      if(/^#[0-9a-f]{6}$/iu.test(color??'')){this.map.addImage(event.id,hatchPixels(color!,Number(direction)));this.images.add(event.id);}
+      return;
+    }
     if(!event.id.startsWith(patternPrefix)||this.map.hasImage(event.id))return;
     const ids=event.id.slice(patternPrefix.length).split(',');
     if(!ids.length||ids.some(id=>!ROCK_TYPE_LEAVES.some(t=>t.id===id)))return;
@@ -82,7 +105,8 @@ export class NativeThematicLayers {
     }
     const key=JSON.stringify(report);if(key!==this.lastReport){this.lastReport=key;this.notify(report);}
   }
-  update(layers:readonly NativeThematicLayer[],retry:number,notify:(report:NativeThematicReport)=>void){
+  update(layers:readonly NativeThematicLayer[],retry:number,notify:(report:NativeThematicReport)=>void,underlay=false){
+    const hatched=hatchedOverlays(layers,underlay);
     this.layers=layers;this.retry=retry;this.notify=notify;
     const desired=new Set(layers.map(item=>sourceId(item,retry)));
     let changed=false;
@@ -99,7 +123,7 @@ export class NativeThematicLayers {
     const before=this.map.getStyle().layers.find(l=>l.id.startsWith('rockdev-thematic')||!l.id.startsWith(prefix)&&!l.id.startsWith('rockdev-raster-')&&
       (l.id.startsWith('rockdev-outdoor:')&&l.type==='line'||l.id.startsWith('rockdev-overlay:')||l.id.startsWith('rockdev-selected-footprint')||l.id.startsWith('rockdev-place')||l.id.startsWith('rockdev-detector')||l.id.includes('annotation')||l.type==='symbol'))?.id;
     for(const item of [...layers].sort((a,b)=>thematicStack(a.layer.key)-thematicStack(b.layer.key))){
-      const id=sourceId(item,retry),signature=JSON.stringify(item);
+      const id=sourceId(item,retry),hatch=hatched.has(item.layer.id),signature=JSON.stringify(item)+hatch;
       if(this.owned.get(id)===signature&&this.map.getSource(id))continue;
       changed=true;
       if(!this.map.getSource(id)){
@@ -126,6 +150,9 @@ export class NativeThematicLayers {
       }else{
         for(const [suffix,filter] of [['-fill',fill],['-mixed',mixed],['-line',line],['-points',points]] as const)this.map.setFilter(id+suffix,filter);
       }
+      const pattern:ExpressionSpecification=['concat',hatchPrefix,String(thematicStack(item.layer.key)%2)+':',color as ExpressionSpecification];
+      this.map.setPaintProperty(id+'-fill','fill-pattern',hatch?pattern:undefined);
+      this.hatched.set(id,hatch);
       this.reveal(id,item.state.opacity,!this.replaces.has(id));
       this.owned.set(id,signature);
     }
@@ -135,7 +162,7 @@ export class NativeThematicLayers {
     this.scheduleReport();
   }
   private reveal(id:string,opacity:number,visible:boolean){
-    for(const [suffix,property,value] of [['-fill','fill-opacity',opacity],['-mixed','fill-opacity',opacity],['-line','line-opacity',.85],['-points','circle-opacity',1],['-points','circle-stroke-opacity',1]] as const){
+    for(const [suffix,property,value] of [['-fill','fill-opacity',this.hatched.get(id)?hatchOpacity(opacity):opacity],['-mixed','fill-opacity',opacity],['-line','line-opacity',.85],['-points','circle-opacity',1],['-points','circle-stroke-opacity',1]] as const){
       if(!this.map.getLayer(id+suffix))continue;
       this.map.setPaintProperty(id+suffix,property,visible?value:0,{validate:false});
       if(!visible)this.map.setPaintProperty(id+suffix,`${property}-transition`,{duration:0},{validate:false});
