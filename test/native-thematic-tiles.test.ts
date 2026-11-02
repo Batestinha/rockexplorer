@@ -60,3 +60,8 @@ it('colours a geological unit by its first rock type, whatever map scale it came
  expect(geologyUnitColor(',granite,schist,')).toBe(geologyUnitColor(',granite,'));expect(geologyUnitColor(',granite,')).not.toBe('#969b99');
  expect(geologyUnitColor('')).toBe('#969b99');
 });
+it('classifies rocks the same way as Rockdev',async()=>{
+ const {classifyRockTypeUnit}=await import('../packages/geography-contracts/src/rockdev-rock-types.js');
+ expect(classifyRockTypeUnit({name:'Ortognaisses graníticos',lithology:null})).toEqual(['gneiss']);
+ expect(classifyRockTypeUnit({name:'Areias eólicas',lithology:null})).toEqual(['unclassified']);
+});
