@@ -4,7 +4,7 @@ import {Button,Checkbox,Input,Space} from 'antd';
 import {ROCK_TYPE_TREE,ROCK_TYPE_LEAVES,rockTypeLeaves,toggleRockType,type RockTypeTaxon} from './map/rock-types.js';
 import {useExplorerLanguage as useLanguage} from './ExplorerProvider.js';
 const normalize=(text:string)=>text.normalize('NFKD').replace(/\p{M}/gu,'').toLowerCase();
-export function RockTypeTree({selection,onChange}:{selection:readonly string[];onChange:(selection:string[])=>void}){
+export function RockTypeTree({selection,onChange,note='Striped units contain mixed rocks. Filters affect shading only.'}:{selection:readonly string[];onChange:(selection:string[])=>void;note?:string|undefined}){
   const {language,t}=useLanguage();
   const [query,setQuery]=useState(''),[expanded,setExpanded]=useState<string[]>([]);
   const selected=new Set(selection),search=normalize(query.trim());
@@ -28,6 +28,6 @@ export function RockTypeTree({selection,onChange}:{selection:readonly string[];o
     <Space size="small"><Button size="small" onClick={()=>onChange(ROCK_TYPE_LEAVES.map(leaf=>leaf.id))}>{t("All")}</Button>
       <Button size="small" onClick={()=>onChange([])}>{t("None")}</Button><small>{t("{count} selected",{count:selection.length})}</small></Space>
     <div className="rock-type-tree">{ROCK_TYPE_TREE.map(node=>render(node,0))}</div>
-    <small>{t("Striped units contain mixed rocks. Filters affect shading only.")}</small>
+    <small>{t(note)}</small>
   </section>;
 }
