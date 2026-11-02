@@ -1,4 +1,4 @@
-import {Alert,Button,Checkbox,Slider,Space} from 'antd';
+import {Alert,Button,Checkbox,Slider,Space,Switch,Typography} from 'antd';
 import type {ThematicLayer,ThematicLayerState} from './map/thematic-types.js';
 import {useExplorerLanguage} from './ExplorerProvider.js';
 import {landOverlayDefinition} from './map/land-overlays.js';
@@ -13,7 +13,8 @@ export function ThematicLayersPanel({model,online,canAdmin}:{model:ThematicContr
   const {t}=useExplorerLanguage(),tm=t,available=availableMapOverlays(model.layers),datasets=available.filter(l=>l.key.startsWith('icnf.')&&l.key!=='icnf.composite');
   const render=(layers:typeof model.layers)=>{
     return <>{layers.map(layer=>{const state=model.states.find(s=>s.id===layer.id)!,land=landOverlayDefinition(layer.key);return <div key={layer.id} className="thematic-layer-row">
-      <Checkbox checked={state.visible} disabled={!layer.tiles} onChange={e=>model.change({...state,visible:e.target.checked})}>{t(layer.title)}</Checkbox>
+      <div className="map-tool-toggle"><Typography.Text strong>{t(layer.title)}</Typography.Text>
+        <Switch size="small" aria-label={t('Show {layer}',{layer:t(layer.title)})} checked={state.visible} disabled={!layer.tiles} onChange={visible=>model.change({...state,visible})}/></div>
       {state.visible?<Slider aria-label={t('Fill opacity')} min={0} max={1} step={.05} value={state.opacity} onChange={opacity=>model.change({...state,opacity})}/>:null}
       {/* One reserved line: a status appearing above a list would move every checkbox under the pointer. */}
       {state.visible?(()=>{const status=t(model.statuses[layer.id]==='LOADING'?'Loading map layer…':model.filteredEmpty[layer.id]?'No selected categories in this area.':model.statuses[layer.id]==='EMPTY'?(land?.key==='land.ownership'?'No ownership evidence in this area. Ownership remains unknown.':'No mapped data in this area.'):'');

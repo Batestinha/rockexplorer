@@ -1,12 +1,18 @@
 import {ExplorerDisclosure} from './ExplorerDisclosure.js';
-import {Typography} from 'antd';
-import type {ReactNode} from 'react';
+import {Switch,Typography} from 'antd';
+import {useState,type ReactNode} from 'react';
 import {OSM_ROAD_CASING} from './map/osm-roads.js';
 import {OUTDOOR_ROAD_COLORS,OUTDOOR_DIFFICULTIES,OUTDOOR_LANDSCAPES,OUTDOOR_NEUTRAL,OUTDOOR_VIA_FERRATA,OUTDOOR_VISIBILITY,OUTDOOR_OFFICIAL_ROUTE,OUTDOOR_WAY_COLORS} from './map/vocabulary.js';
 import {trailPresentation} from './map/presentation-registry.js';
 import {useExplorerLanguage} from './ExplorerProvider.js';
+export interface LegendToggle {checked:boolean;onChange:(checked:boolean)=>void}
+export interface LegendGroup {key:string;title:string;body:ReactNode;toggle?:LegendToggle|undefined}
 export interface ExplorerLegendContent {
-  objects?:ReactNode;extensions?:ReactNode;
+  objects?:ReactNode;
+  /** Sections an application adds before the paths, and after the map's own sections. */
+  groups?:readonly LegendGroup[];lateGroups?:readonly LegendGroup[];
+  /** With a toggle, a section stays in the legend while off, so it can be turned back on. */
+  trailsToggle?:LegendToggle|undefined;roadsToggle?:LegendToggle|undefined;
   approaches:boolean;osmTrails:boolean;rockdevTrails:boolean;roads:boolean;viaFerratas:boolean;officialRoutes:boolean;
   outdoor:boolean;pois:boolean;rasters:readonly {id:string;title:string;units?:string|null|undefined;legend:readonly {value:string|number;color:string}[]}[];
 }
@@ -35,44 +41,50 @@ const SURFACE_LEGEND=[
   {label:'Edge: surface not mapped',color:OUTDOOR_WAY_COLORS.unknown},
   {label:'Edge: private or no access',color:OUTDOOR_WAY_COLORS.restricted},
 ] as const;
-/** The map legend: read-only, and built only from what the map currently shows. */
+const SECTIONS_KEY='rockexplorer-legend-sections-v1';
+/** The map legend. Every section collapses; toggles change the same settings as Layers and Filters. */
 export function MapLegend({content,open,onOpenChange}:{content:ExplorerLegendContent;open:boolean;onOpenChange:(open:boolean)=>void}){
   const {t}=useExplorerLanguage();
-  const section=(title:string,children:ReactNode)=><section className="map-key-section" aria-label={t(title)}><Typography.Text strong>{t(title)}</Typography.Text>{children}</section>;
+  const [closed,setClosed]=useState<Record<string,boolean>>(()=>{try{return JSON.parse(sessionStorage.getItem(SECTIONS_KEY)??'null')??{};}catch{return {};}});
+  const section=({key,title,body,toggle}:LegendGroup)=><details className="map-key-section" key={key} data-legend-section={key} aria-label={t(title)} open={closed[key]!==true}
+    onToggle={event=>{const isClosed=!event.currentTarget.open;if((closed[key]===true)===isClosed)return;const next={...closed,[key]:isClosed};setClosed(next);try{sessionStorage.setItem(SECTIONS_KEY,JSON.stringify(next));}catch{}}}>
+    <summary><Typography.Text strong>{t(title)}</Typography.Text>
+      {toggle?<span className="map-key-switch" onClick={event=>{event.preventDefault();event.stopPropagation();}}><Switch size="small" aria-label={t('Show {layer}',{layer:t(title)})} checked={toggle.checked} onChange={toggle.onChange}/></span>:null}</summary>
+    <div className="map-key-body" data-off={toggle&&!toggle.checked?'true':undefined}>{body}</div></details>;
   const row=(symbol:ReactNode,label:ReactNode,key?:string)=><span className="legend-row" key={key}>{symbol}<span>{label}</span></span>;
-  const paths=content.approaches||content.osmTrails||content.rockdevTrails||content.viaFerratas||content.officialRoutes;
-  const graded=content.osmTrails||content.rockdevTrails;
+  const trailsOn=!!content.trailsToggle;
+  const graded=content.osmTrails||content.rockdevTrails||trailsOn;
+  const paths=content.approaches||graded||content.viaFerratas||content.officialRoutes;
+  const roads=content.roads||!!content.roadsToggle;
   // A closed legend builds nothing, so it costs nothing on each map update.
   const sections=!open?[]:[
-    content.objects?section('Places',content.objects):null,
-    paths?section('Paths & access',<>
-      {content.approaches?<>{row(line(APPROACH_COLOR,undefined,4),t('Approach path · Rockdev'))}{row(line(PREFERRED_APPROACH_COLOR,undefined,5),t('Preferred approach'))}
-        {row(<svg width="34" height="12" aria-hidden="true"><path d="M0 6H27" stroke={APPROACH_COLOR} strokeWidth="3" strokeDasharray="2 4"/><circle cx="28" cy="6" r="4" fill="#fff" stroke={APPROACH_COLOR} strokeWidth="2"/></svg>,t('Parking connection · internal route not mapped'))}</>:null}
+    content.objects?section({key:'places',title:'Places',body:content.objects}):null,
+    ...(content.groups??[]).map(section),
+    paths?section({key:'paths',title:'Trails & paths',toggle:content.trailsToggle,body:<>
+      {graded?<>
+        {OUTDOOR_DIFFICULTIES.map(item=><span className="legend-row legend-row--explained" key={item.tag}>{line(item.color)}<span>{t(item.label)}<small>{t(sacDefinitions[item.grade]!)}</small></span></span>)}
+        {row(line(OUTDOOR_NEUTRAL),t('Unrated path'))}
+        <Typography.Paragraph type="secondary">{t('Grades follow the SAC hiking scale and describe mapped tags; they do not guarantee access or route suitability.')}</Typography.Paragraph></>:null}
       {content.rockdevTrails?row(line(OUTDOOR_NEUTRAL,'5 3'),t('Rockdev trail · dashed, coloured by difficulty')):null}
       {content.osmTrails&&!content.outdoor?Object.values(trailPresentation).map(item=>row(line(item.color,item.dash[1]?'4 3':undefined),t(item.label),item.label)):null}
+      {content.outdoor&&graded?Object.entries(OUTDOOR_VISIBILITY).map(([name,dash])=>row(line(OUTDOOR_NEUTRAL,dash.join(' '),2),t('Trail visibility: {value}',{value:t(name)}),name)):null}
       {content.viaFerratas?row(line(OUTDOOR_VIA_FERRATA.color),t(OUTDOOR_VIA_FERRATA.label)):null}
       {content.officialRoutes?row(<OfficialRouteSwatch/>,t('Official routes · published by the responsible authority; coverage is incomplete')):null}
-      {content.outdoor&&content.osmTrails?Object.entries(OUTDOOR_VISIBILITY).map(([name,dash])=>row(line(OUTDOOR_NEUTRAL,dash.join(' '),2),t('Trail visibility: {value}',{value:t(name)}),name)):null}
-    </>):null,
-    content.roads?section('Roads',<>
+      {content.approaches?<>{row(line(APPROACH_COLOR,undefined,4),t('Approach path · Rockdev'))}{row(line(PREFERRED_APPROACH_COLOR,undefined,5),t('Preferred approach'))}
+        {row(<svg width="34" height="12" aria-hidden="true"><path d="M0 6H27" stroke={APPROACH_COLOR} strokeWidth="3" strokeDasharray="2 4"/><circle cx="28" cy="6" r="4" fill="#fff" stroke={APPROACH_COLOR} strokeWidth="2"/></svg>,t('Parking connection · internal route not mapped'))}</>:null}
+    </>}):null,
+    roads?section({key:'roads',title:'Roads',toggle:content.roadsToggle,body:<>
       {ROAD_LEGEND.map(road=>row(roadLine(road.color,OSM_ROAD_CASING,road.width),t(road.label),road.label))}
       {content.outdoor?<>{SURFACE_LEGEND.map(surface=>row(roadLine(OUTDOOR_ROAD_COLORS.other,surface.color,2),t(surface.label),surface.label))}
         <Typography.Paragraph type="secondary">{t('Width indicates road or path scale. The outer pattern shows track quality; the centre pattern shows trail visibility. Missing tags remain unknown.')}</Typography.Paragraph></>:null}
-    </>):null,
-    graded?section('Difficulty (SAC hiking scale)',<>
-      {OUTDOOR_DIFFICULTIES.map(item=>row(line(item.color),t(item.label),item.tag))}
-      {row(line(OUTDOOR_NEUTRAL),t('Unrated path'))}
-      <details className="map-key-definitions"><summary>{t('What each grade means')}</summary>
-        <dl>{OUTDOOR_DIFFICULTIES.map(item=><div key={item.tag}><dt>{t(item.label)}</dt><dd>{t(sacDefinitions[item.grade]!)}</dd></div>)}</dl>
-        <Typography.Paragraph type="secondary">{t('Grades describe mapped tags; they do not guarantee access or route suitability.')}</Typography.Paragraph>
-      </details></>):null,
-    content.outdoor?section('Landscape',<>
+    </>}):null,
+    content.outdoor?section({key:'landscape',title:'Landscape',body:<>
       {OUTDOOR_LANDSCAPES.map(landscape=>row(<svg width="34" height="26" viewBox="0 0 34 26" aria-hidden="true"><rect width="34" height="26" rx="3" fill={landscape.color}/>
         <path transform="translate(7 3)" d={landscape.path} fill="none" stroke={landscape.ink} strokeWidth="1.15" strokeLinecap="round" strokeLinejoin="round"/></svg>,t(landscape.label),landscape.id))}
-      <Typography.Paragraph type="secondary">{t('Brown contours show elevations in metres.')}</Typography.Paragraph></>):null,
-    ...content.rasters.filter(layer=>layer.legend.length).map(layer=>section(layer.title,<div className="map-key-ramp">
-      {layer.legend.map(stop=>row(<i className="map-key-ramp-swatch" style={{background:stop.color}}/>,`${stop.value}${layer.units??''}`,String(stop.value)))}</div>)),
-    content.extensions,
+      <Typography.Paragraph type="secondary">{t('Brown contours show elevations in metres.')}</Typography.Paragraph></>}):null,
+    ...content.rasters.filter(layer=>layer.legend.length).map(layer=>section({key:'raster:'+layer.id,title:layer.title,body:<div className="map-key-ramp">
+      {layer.legend.map(stop=>row(<i className="map-key-ramp-swatch" style={{background:stop.color}}/>,`${stop.value}${layer.units??''}`,String(stop.value)))}</div>})),
+    ...(content.lateGroups??[]).map(section),
   ].filter(Boolean);
   return <ExplorerDisclosure className="rockdev-map-key" title="Legend" label="Map legend" open={open} onOpenChange={onOpenChange}>
     <div className="map-key-content">{!open?null:sections.length?sections:<Typography.Text type="secondary">{t('Nothing on the map needs a key here. Zoom in or turn on layers.')}</Typography.Text>}</div>

@@ -308,5 +308,9 @@ export const portuguese:Record<string,string>={
   "Keep the app visible during guidance.": "Mantenha a aplicação visível durante a navegação.",
   "Guidance is paused while the app is in the background": "A navegação está em pausa enquanto a aplicação está em segundo plano",
   "Some visible map tiles are temporarily unavailable.": "Alguns mosaicos visíveis do mapa estão temporariamente indisponíveis.",
-  "Map access expired. Sign in again to reload the layers.": "O acesso ao mapa expirou. Inicie sessão novamente para carregar as camadas."
+  "Map access expired. Sign in again to reload the layers.": "O acesso ao mapa expirou. Inicie sessão novamente para carregar as camadas.",
+  'Show {layer}':'Mostrar {layer}',
+  'Trails & paths':'Trilhos e caminhos',
+  'Lifecycle stages':'Fases do ciclo de vida',
+  'Grades follow the SAC hiking scale and describe mapped tags; they do not guarantee access or route suitability.':'Os graus seguem a escala SAC e descrevem etiquetas cartografadas; não garantem acesso nem adequação do percurso.',
 };

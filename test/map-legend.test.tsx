@@ -14,6 +14,12 @@ describe('map legend',()=>{
   expect(legend({outdoor:false})).not.toContain('Edge: paved');
   expect(legend({roads:false})).not.toContain('Motorway');
  });
+ it('explains each grade beside it, with sections that collapse and toggles that keep them available',()=>{
+  const html=legend({roads:false,osmTrails:false,trailsToggle:{checked:false,onChange(){}},roadsToggle:{checked:false,onChange(){}}});
+  for(const label of ['Trails &amp; paths','Well-trodden path, flat or gently sloped','Motorway','Show Roads'])expect(html).toContain(label);
+  expect(html).not.toContain('What each grade means');expect(html).not.toContain('Difficulty (SAC');
+  expect(html.match(/data-off="true"/g)?.length).toBe(2);expect(html).toContain('<details class="map-key-section"');
+ });
  it('builds nothing while closed',()=>{
   expect(renderToStaticMarkup(<MapLegend open={false} onOpenChange={()=>{}} content={content}/>)).not.toContain('Motorway');
  });
