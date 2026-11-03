@@ -21,6 +21,9 @@ export const RENDER_QUEUE_WAIT_MS=30000;
 // Refused or unanswered connections come and go at the provider. One spaced
 // retry rides those out without adding much load to a struggling server.
 export const PROVIDER_CONNECT_RETRY_MS=5000;
+// A viewport tries several editions on one host, one after another. Once the host stops
+// accepting connections, skip it briefly so saved overview pixels reach the viewer at once.
+export const PROVIDER_CONNECT_COOLDOWN_MS=15000;
 /** Unused tiles are retired after this many days; capacity and the disk reserve still apply. */
 export const TILE_CACHE_RETENTION_DAYS=180;
 const ALLOWED_HOSTS=new Set(["cartografia.dgterritorio.gov.pt","geoportal-irig.madeira.gov.pt","ambiente.azores.gov.pt"]);
@@ -299,8 +302,9 @@ export class NationalTileService {
   private readonly health=new Map<string,{failure:string;retryAt:number}>();
   private readonly tileFailures=new Map<string,{sourceId:string;failure:string;retryAt:number}>();
   private readonly probes=new Map<string,Promise<Buffer>>();
+  private readonly hostCooldowns=new Map<string,number>();
   constructor(readonly catalog:RockdevNationalMapCatalog,private readonly cache:TileCache,
-    private readonly options:{fetch?:typeof fetch;archiveRoot?:string;extent?:TileExtent;publishedImagery?:PublishedImageryProvider;recordProvenance?:boolean;offlineOnly?:boolean;connectRetryMs?:number;
+    private readonly options:{fetch?:typeof fetch;archiveRoot?:string;extent?:TileExtent;publishedImagery?:PublishedImageryProvider;recordProvenance?:boolean;offlineOnly?:boolean;connectRetryMs?:number;connectCooldownMs?:number;
       health?:(source:RockdevCoverageV4,failure:string|null)=>Promise<void>;finishImagery?:(bytes:Buffer,z:number,x:number,y:number)=>Promise<Buffer>}={}) {}
   providerHealth():Record<string,{failure:string;retryAt:number}> {return Object.fromEntries(this.health);}
   async tile(sourceId:string,revision:string,z:number,x:number,y:number,localPublicationRevision?:string):Promise<Buffer> {
@@ -510,11 +514,18 @@ export class NationalTileService {
     try{return await work;}finally{this.probes.delete(key);}
   }
   private async providerResponse(url:URL):Promise<Response> {
+    const unreachable=()=>Object.assign(new TypeError('provider host cooling down'),{cause:{code:'UND_ERR_CONNECT_TIMEOUT'}});
+    if((this.hostCooldowns.get(url.hostname)??0)>Date.now())throw unreachable();
     const request=()=>(this.options.fetch??fetch)(url,{redirect:"error",signal:AbortSignal.timeout(PROVIDER_REQUEST_MS)});
+    const failedToConnect=(error:unknown)=>/CONNECT_TIMEOUT|ETIMEDOUT|ECONNREFUSED|ECONNRESET/u.test((error as {cause?:{code?:string}}).cause?.code??"");
     try{return await request();}catch(error) {
-      if(!/CONNECT_TIMEOUT|ETIMEDOUT|ECONNREFUSED|ECONNRESET/u.test((error as {cause?:{code?:string}}).cause?.code??""))throw error;
+      if(!failedToConnect(error))throw error;
       await new Promise(resolve=>setTimeout(resolve,this.options.connectRetryMs??PROVIDER_CONNECT_RETRY_MS));
-      return request();
+      if((this.hostCooldowns.get(url.hostname)??0)>Date.now())throw unreachable();
+      try{return await request();}catch(retry) {
+        if(failedToConnect(retry))this.hostCooldowns.set(url.hostname,Date.now()+(this.options.connectCooldownMs??PROVIDER_CONNECT_COOLDOWN_MS));
+        throw retry;
+      }
     }
   }
   private async requestOnline(source:RockdevCoverageV4,z:number,x:number,y:number):Promise<Buffer> {

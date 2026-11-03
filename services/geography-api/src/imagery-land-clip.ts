@@ -8,14 +8,10 @@ type Mask={kind:'pass'}|{kind:'empty'}|{kind:'mask';png:Buffer};
 const MASK_SQL=`WITH box AS NOT MATERIALIZED(SELECT ST_TileEnvelope($2,$3,$4) g)
   SELECT kind,ST_AsSVG(ST_AsMVTGeom(geometry,box.g,${SIZE},8,true),0,1) svg FROM rockexplorer.icnf_terrestrial_mask_parts p,box
   WHERE mask_id=$1 AND p.geometry&&box.g ORDER BY kind LIMIT 30000`;
-/** How far past the official boundary imagery may reach, in map units (about 80 m in Portugal).
- * The map's water sets the coast; this only stops imagery running on into Spain. */
-const BOUNDARY_MARGIN=100;
-const LAND_SQL=`WITH box AS NOT MATERIALIZED(SELECT ST_TileEnvelope($2,$3,$4) g)
-  SELECT 'land' kind,ST_AsSVG(ST_AsMVTGeom(ST_Buffer(geometry,${BOUNDARY_MARGIN}),box.g,${SIZE},8,true),0,1) svg FROM rockexplorer.icnf_terrestrial_mask_parts p,box
-  WHERE mask_id=$1 AND kind='land' AND p.geometry&&ST_Expand(box.g,${BOUNDARY_MARGIN}) LIMIT 30000`;
 const ACTIVE_MASK_SQL=`SELECT r.terrestrial_mask_id id,(SELECT ST_Extent(ST_Transform(geometry,4326))::text FROM rockexplorer.icnf_terrestrial_mask_parts m WHERE m.mask_id=r.terrestrial_mask_id AND kind='water') extent
   FROM rockexplorer.icnf_overlay_activation a JOIN rockexplorer.icnf_overlay_releases r ON r.id=a.release_id WHERE a.singleton LIMIT 1`;
+// ST_AsSVG negates y, and maskSvg flips it back.
+const WHOLE_TILE=`M 0 0 L ${SIZE} 0 L ${SIZE} -${SIZE} L 0 -${SIZE} Z`;
 type Query=Pick<DatabasePool,'query'>;
 export type MaskRow={kind:string;svg:string|null};
 /** Land drawn white, then water drawn black: parts need no union, which fails on national geometry. */
@@ -42,9 +38,9 @@ export async function clipToMask(bytes:Buffer,mask:Mask):Promise<Buffer>{
   const alpha=await sharp({create:{width,height,channels:3,background:{r:0,g:0,b:0}}}).joinChannel(coverage,{raw:{width,height,channels:1}}).png().toBuffer();
   return image.ensureAlpha().composite([{input:alpha,blend:'dest-in'}]).png({compressionLevel:6}).toBuffer();
 }
-/** Cuts imagery at delivery where the map itself draws water, so a photo never stops short of the
- * land the map shows. Without a map water source it falls back to the official land mask, which
- * sits up to about 40 m inside the drawn coast. A mask failure serves the photo. */
+/** Cuts imagery at delivery where the map itself draws water and nowhere else, so every part of
+ * the land the map shows keeps its photo. Without a map water source it falls back to the official
+ * land mask, which sits up to about 40 m inside the drawn coast. A mask failure serves the photo. */
 export class ImageryLandClip {
   private readonly masks=new MemoryBoundedCache<Mask>(48*1024**2,8192,6*60*60_000);
   private active:Promise<{id:string;extent:{west:number;south:number;east:number;north:number}}|undefined>|undefined;
@@ -57,14 +53,21 @@ export class ImageryLandClip {
       return {id:row.id,extent:{west:Number(m[1]),south:Number(m[2]),east:Number(m[3]),north:Number(m[4])}};
     })().catch(error=>{this.active=undefined;throw error;});
   }
+  private async waterMask(reader:Pick<MapWaterReader,'paths'>,z:number,x:number,y:number):Promise<Mask>{
+    const key=`map-water:${z}/${x}/${y}`,hit=this.masks.get(key);if(hit)return hit;
+    const water=await reader.paths(z,x,y);
+    const mask=water.length?await buildMask([{kind:'land',svg:WHOLE_TILE}],water):{kind:'pass'} as const;
+    this.masks.set(key,mask,mask.kind==='mask'?mask.png.length+128:128);return mask;
+  }
   private async mask(z:number,x:number,y:number):Promise<Mask>{
+    if(this.mapWater)return this.waterMask(this.mapWater,z,x,y);
     const active=await this.activeMask();if(!active)return {kind:'pass'};
     const bounds=tileLonLatBounds(z,x,y),e=active.extent;
     // Azores and Madeira are outside the mainland mask and keep their photos.
     if(bounds.east<e.west||bounds.west>e.east||bounds.north<e.south||bounds.south>e.north)return {kind:'pass'};
-    const key=`${active.id}:${this.mapWater?'map':'official'}:${z}/${x}/${y}`,hit=this.masks.get(key);if(hit)return hit;
-    const rows=await budgetOverlayTileRead(this.pool,async()=>(await (this.pool as Query).query<MaskRow>(this.mapWater?LAND_SQL:MASK_SQL,[active.id,z,x,y])).rows,AbortSignal.timeout(20000));
-    const mask=await buildMask(rows,await this.mapWater?.paths(z,x,y));this.masks.set(key,mask,mask.kind==='mask'?mask.png.length+128:128);return mask;
+    const key=`${active.id}:${z}/${x}/${y}`,hit=this.masks.get(key);if(hit)return hit;
+    const rows=await budgetOverlayTileRead(this.pool,async()=>(await (this.pool as Query).query<MaskRow>(MASK_SQL,[active.id,z,x,y])).rows,AbortSignal.timeout(20000));
+    const mask=await buildMask(rows);this.masks.set(key,mask,mask.kind==='mask'?mask.png.length+128:128);return mask;
   }
   async apply(bytes:Buffer,z:number,x:number,y:number):Promise<Buffer>{
     if(!bytes.length)return bytes;
