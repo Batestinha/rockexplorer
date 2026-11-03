@@ -41,6 +41,12 @@ const SURFACE_LEGEND=[
   {label:'Edge: surface not mapped',color:OUTDOOR_WAY_COLORS.unknown},
   {label:'Edge: private or no access',color:OUTDOOR_WAY_COLORS.restricted},
 ] as const;
+/** One legend entry with its own toggle, the same in every application. */
+export function LegendToggleRow({symbol,label,title,checked,onChange}:{symbol:ReactNode;label:string;title?:string|undefined;checked:boolean;onChange:(checked:boolean)=>void}){
+  const {t}=useExplorerLanguage();
+  return <div className="map-tool-toggle legend-toggle-row"><span className="legend-row">{symbol}<span {...(title?{title}:{})}>{label}</span></span>
+    <Switch size="small" aria-label={t('Show {layer}',{layer:title??label})} checked={checked} onChange={onChange}/></div>;
+}
 const SECTIONS_KEY='rockexplorer-legend-sections-v1';
 /** The map legend. Every section collapses; toggles change the same settings as Layers and Filters. */
 export function MapLegend({content,open,onOpenChange}:{content:ExplorerLegendContent;open:boolean;onOpenChange:(open:boolean)=>void}){
