@@ -21,7 +21,7 @@ const service=(editions:Record<string,Answer>)=>{
   });
   const put=vi.fn(async()=>undefined);
   const catalog={sources:[{sourceId:'ortofotos',sourceVersion:'r',kind:'XYZ_RASTER',mosaic:true,minimumZoom:14,maximumZoom:19}],
-    coverage:[edition('e2025','2025-01-01'),edition('e2021','2021-01-01'),edition('e2018','2018-01-01')].filter(e=>e.sourceId in editions)} as never;
+    coverage:[edition('e2025','2025-01-01'),edition('e2021','2021-01-01'),edition('e2018','2018-01-01'),edition('e2005','2005-01-01')].filter(e=>e.sourceId in editions)} as never;
   return {fetcher,put,tiles:new NationalTileService(catalog,{get:async()=>undefined,put} as never,{fetch:fetcher as never,connectRetryMs:1,connectCooldownMs:1})};
 };
 const reds=async(bytes:Buffer)=>{const {data}=await sharp(bytes).ensureAlpha().raw().toBuffer({resolveWithObject:true});const seen=new Set<number>();for(let i=0;i<data.length;i+=4)if(data[i+3])seen.add(data[i]!);return [...seen].sort((a,b)=>a-b);};
@@ -72,6 +72,10 @@ describe('editions behind coarse filler',()=>{
   });
   it('prefers the more detailed edition when every edition looks flat',async()=>{
     const {tiles}=service({e2025:blocks(10,25),e2018:blocks(20,5)});
+    expect(await reds((await tiles.browserTile('ortofotos','r',z,x,y)).bytes)).toEqual([20]);
+  });
+  it('stays on the newest clear improvement instead of a more detailed older photo',async()=>{
+    const {tiles}=service({e2025:blocks(10,25),e2018:blocks(20,5),e2005:photo(30)});
     expect(await reds((await tiles.browserTile('ortofotos','r',z,x,y)).bytes)).toEqual([20]);
   });
   it('saves the tile when an edition between them has no photo',async()=>{
