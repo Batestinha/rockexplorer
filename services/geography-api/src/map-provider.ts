@@ -20,13 +20,13 @@ const Hash=z.string().regex(/^[a-f0-9]{64}$/u);
 const Key=z.string().regex(/^[A-Za-z0-9._-]{1,240}$/u);
 const tileParams=z.object({id:Key,revision:Key,z:z.coerce.number().int().min(0).max(22),x:z.coerce.number().int().nonnegative(),y:z.coerce.number().int().nonnegative()}).strict();
 export function registerMapProvider(input:{server:FastifyInstance;pool:DatabasePool;authenticate:(request:FastifyRequest)=>Promise<void>;catalog?:RockdevNationalMapCatalog;
-  archiveRoot?:string;tiles?:NationalTileService;layers:MapLayerService;global?:GeographyService;navigation?:NavigationService}){
+  cadastre?:CadastralContextService;archiveRoot?:string;tiles?:NationalTileService;layers:MapLayerService;global?:GeographyService;navigation?:NavigationService}){
   const base='/v1',archives=new Map<string,PMTiles>();
   const opts={onRequest:input.authenticate};
   const appearance=new RockdevMapAppearanceService(input.pool);
   input.server.get(base+'/map-appearance',opts,async(_request,reply)=>
     reply.header('cache-control','private, no-store').send(await appearance.read()));
-  const overlayCache=overlayDisplayTileCache(input.pool),cadastre=new CadastralContextService(input.pool);
+  const overlayCache=overlayDisplayTileCache(input.pool),cadastre=input.cadastre??new CadastralContextService(input.pool);
   const readOverlay=<T>(read:(client:import('pg').PoolClient)=>Promise<T>)=>budgetOverlayRead(input.pool,async()=>{
     const client=await input.pool.connect();try{await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');await client.query('SET LOCAL statement_timeout=10000');
       const value=await read(client);await client.query('COMMIT');return value;

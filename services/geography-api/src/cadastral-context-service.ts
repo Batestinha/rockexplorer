@@ -1,5 +1,7 @@
 import {DatabaseSync} from 'node:sqlite';
 import {gunzipSync} from 'node:zlib';
+import {mkdir,readFile,rename,writeFile} from 'node:fs/promises';
+import {join} from 'node:path';
 import {z} from 'zod';
 import {CADASTRAL_SOURCE,CoordinateContextRequestSchema,CadastralContextSchema,CadastralReleaseSchema,
   RockdevGeoJsonAreaSchema,geologyContains,type CadastralRelease} from '@topomare/geography-contracts';
@@ -12,7 +14,7 @@ import {MemoryBoundedCache} from './memory-bounded-cache.js';
 export const CADASTRAL_OVERLAY_ID=discoveryUuid('rockdev:cadastral-overlay:1');
 export const CADASTRAL_MINIMUM_ZOOM=13;
 const CADASTRAL_TILE_SQL=`WITH box AS(SELECT ST_TileEnvelope($2,$3,$4) g),
-  input AS(SELECT ST_Boundary(ST_Transform(ST_SetSRID(ST_GeomFromGeoJSON(r.geometry),4326),3857)) g FROM json_to_recordset($1::json) r(geometry json)),
+  input AS(SELECT ST_Boundary(ST_Transform(ST_SetSRID(ST_GeomFromGeoJSON(r.geometry),4326),3857)) g FROM json_to_recordset($1::json) r(geometry text)),
   tile AS(SELECT ''::text category,''::text "rockTypeIds",false mixed,'boundary' kind,ST_AsMVTGeom(input.g,box.g,4096,16,true) geom FROM input,box)
   SELECT coalesce(ST_AsMVT(tile,'objects',4096,'geom'),'') bytes FROM tile WHERE geom IS NOT NULL`;
 const tileBounds=(z:number,x:number,y:number)=>{const n=2**z,lat=(row:number)=>Math.atan(Math.sinh(Math.PI*(1-2*row/n)))*180/Math.PI;return {west:x/n*360-180,east:(x+1)/n*360-180,south:lat(y+1),north:lat(y)};};
@@ -33,7 +35,15 @@ export class CadastralContextService {
     // Retain the inexpensive immutable path/size check on every use.
     return this.store.path(shard.artifact);
   }
-  private tiles=new MemoryBoundedCache<Buffer>(32*1024**2,1024,30*60_000);
+  private tiles=new MemoryBoundedCache<Buffer>(64*1024**2,4096,30*60_000);
+  private tileStore:string|undefined;
+  /** Parcel tiles change only with a new download, so they are kept on disk across restarts. Checking the
+   * large download files ahead of time spares the first viewer from waiting on it. */
+  async prepare(root:string){
+    this.tileStore=root;await mkdir(root,{recursive:true});
+    const row=await this.active();if(row)for(const shard of row.release.shards as CadastralRelease['shards'])await this.path(shard);
+  }
+  private keepTile(file:string|undefined,tile:Buffer){if(!file)return;const partial=`${file}.${process.pid}.tmp`;void writeFile(partial,tile).then(()=>rename(partial,file)).catch(()=>undefined);}
   private async active(){
     const row=(await this.pool.query(`SELECT r.id,r.manifest,s.state,s.failure,s.next_refresh_at FROM rockexplorer.land_data_sources s
       JOIN rockexplorer.land_data_releases r ON r.id=s.active_release_id WHERE s.key='dgt-cadastro' AND s.enabled`)).rows[0];
@@ -53,8 +63,16 @@ export class CadastralContextService {
     const p=z.object({sourceId:z.string().uuid(),releaseId:z.string().uuid(),z:z.coerce.number().int().min(0).max(22),x:z.coerce.number().int().nonnegative(),y:z.coerce.number().int().nonnegative()}).strict().parse(raw);
     if(p.z<CADASTRAL_MINIMUM_ZOOM)return Buffer.alloc(0);
     const key=`${p.releaseId}:${p.z}/${p.x}/${p.y}`,hit=this.tiles.get(key);if(hit)return hit;
+    const file=this.tileStore?join(this.tileStore,`${p.releaseId}-${p.z}-${p.x}-${p.y}.mvt`):undefined;
+    const saved=file?await readFile(file).catch(()=>undefined):undefined;
+    if(saved){this.tiles.set(key,saved,saved.length+128);return saved;}
+    const pending=this.pendingTiles.get(key);if(pending)return pending;
+    const work=this.buildTile(p,key,file).finally(()=>this.pendingTiles.delete(key));this.pendingTiles.set(key,work);return work;
+  }
+  private pendingTiles=new Map<string,Promise<Buffer>>();
+  private async buildTile(p:{releaseId:string;z:number;x:number;y:number},key:string,file:string|undefined):Promise<Buffer>{
     const row=await this.active();if(!row||row.id!==p.releaseId)return Buffer.alloc(0);
-    const b=tileBounds(p.z,p.x,p.y),features:{geometry:unknown}[]=[],seen=new Set<number>();let bytes=0;
+    const b=tileBounds(p.z,p.x,p.y),features:string[]=[],seen=new Set<number>();let bytes=0;
     for(const shard of row.release.shards as CadastralRelease['shards']){
       const s=shard.bounds;if(b.east<s[0]||b.west>s[2]||b.north<s[1]||b.south>s[3])continue;
       const db=new DatabaseSync(await this.path(shard),{readOnly:true});
@@ -63,12 +81,12 @@ export class CadastralContextService {
         for(const part of db.prepare(`SELECT p.id,p.geometry FROM part_bounds i JOIN parts p ON p.id=i.id WHERE i.west<=? AND i.east>=? AND i.south<=? AND i.north>=? ORDER BY p.id LIMIT 8001`).iterate(b.east,b.west,b.north,b.south)){
           if(seen.size>=8000)return Buffer.alloc(0);seen.add(Number(part.id));
           const packet=gunzipSync(part.geometry as Uint8Array,{maxOutputLength:1024**2}).toString('utf8');bytes+=packet.length;
-          if(bytes>16*1024**2)return Buffer.alloc(0);features.push({geometry:JSON.parse(packet)});
+          if(bytes>16*1024**2)return Buffer.alloc(0);features.push(`{"geometry":${packet}}`);
         }
       }finally{db.close();}
     }
-    const tile=features.length?Buffer.from((await this.pool.query<{bytes:Buffer}>(CADASTRAL_TILE_SQL,[JSON.stringify(features),p.z,p.x,p.y])).rows[0]?.bytes??Buffer.alloc(0)):Buffer.alloc(0);
-    this.tiles.set(key,tile,tile.length+128);return tile;
+    const tile=features.length?Buffer.from((await this.pool.query<{bytes:Buffer}>(CADASTRAL_TILE_SQL,[`[${features.join(',')}]`,p.z,p.x,p.y])).rows[0]?.bytes??Buffer.alloc(0)):Buffer.alloc(0);
+    this.tiles.set(key,tile,tile.length+128);this.keepTile(file,tile);return tile;
   }
   async context(raw:unknown,signal:AbortSignal){
     const {coordinate}=CoordinateContextRequestSchema.parse(raw),[x,y]=coordinate;
