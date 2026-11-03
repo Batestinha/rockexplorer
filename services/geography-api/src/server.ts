@@ -1,3 +1,4 @@
+import {join} from 'node:path';
 import {GeographicApproachNetwork} from './approach-network.js';
 import {archiveMapCatalog} from './map-catalog.js';
 import {registerRetainedAssets} from './retained-assets.js';
@@ -50,7 +51,8 @@ export function buildServer(input:ServerInput){
     const e=error as Error&{code?:string;status?:number;statusCode?:number};const status=error instanceof z.ZodError?400:e.status??e.statusCode??503;
     return reply.code(status>=400&&status<=599?status:503).header('cache-control','no-store').send({error:error instanceof z.ZodError?'invalid_geography_request':e.code??(status<500?e.message:'geography_unavailable')});
   });
-  server.addHook('onClose',async()=>layers.geology.close());
+  const lowZoomTiles=new AbortController(),lowZoomStart=setTimeout(()=>{void layers.geology.prepareLowZoomTiles(join(input.cacheRoot,'geology-tiles'),lowZoomTiles.signal).catch(()=>{});},60_000);lowZoomStart.unref();
+  server.addHook('onClose',async()=>{clearTimeout(lowZoomStart);lowZoomTiles.abort();await layers.geology.close();});
   server.get('/health/live',async()=>({status:'ok',service:'rockexplorer'}));
   server.get('/health/ready',async()=>{if(!(await pool.query('SELECT 1 FROM rockexplorer.active_configuration WHERE singleton AND revision=$1',[config.revision])).rowCount)throw Error('geography_configuration_changed');return {status:'ok',revision:config.revision};});
   registerArchives(server,input,authenticate,layers);
