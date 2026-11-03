@@ -8,6 +8,8 @@ export type NativeThematicLayer={layer:OverlayLayerV2;state:OverlayLayerState;ca
 export type NativeThematicReport={statuses:Record<string,ThematicLayerStatus>;categories:Record<string,string[]>;filteredEmpty:Record<string,boolean>};
 const prefix='rockdev-native-thematic:',patternPrefix='rockdev-native-rock-stripes:';
 const hatchPrefix='rockdev-native-hatch:';
+// Parcels are outlines only, and too many to show before this zoom.
+const OUTLINE_KEY='land.cadastre',OUTLINE_MINIMUM_ZOOM=13;
 const suffixes=['-fill','-mixed','-line','-points'] as const;
 /** Stripes let what lies beneath show between them; each overlay leans its own way so two of them cross instead of merging. */
 export function hatchPixels(color:string,direction:number){
@@ -18,13 +20,12 @@ export function hatchPixels(color:string,direction:number){
   }
   return {width:size,height:size,data};
 }
-/** The lowest area overlay stays solid. Anything above it, or above the geological map, is hatched. */
-export function hatchedOverlays(layers:readonly NativeThematicLayer[],underlay:boolean){
-  const stacks=layers.map(item=>thematicStack(item.layer.key)),lowest=Math.min(...stacks);
-  return new Set(layers.filter((_,index)=>underlay||stacks[index]!>lowest).map(item=>item.layer.id));
-}
+/** One rule whatever else is on: designation overlays are always striped with a border; land classification and rock types stay solid, because their colours are the information. */
+export const overlayIsHatched=(key:string)=>key.startsWith('icnf.')||key==='land.ownership';
 // Stripes cover less of the map than a fill, so the same slider value needs more strength to read as clearly.
 const hatchOpacity=(opacity:number)=>Math.min(1,opacity*3.5);
+// A solid overlay sharing the map keeps enough strength to read through what lies around it.
+const OVERLAPPED_SOLID_OPACITY=.6;
 const sourceBase=(item:NativeThematicLayer,retry:number)=>`${prefix}${item.layer.id}:${item.layer.displayReleaseId}:${retry}`;
 // Tiles that change (ICNF's chosen datasets) get their own source, so the old one can stay until the new one is ready.
 const sourceId=(item:NativeThematicLayer,retry:number)=>{const query=item.layer.tiles?.split('?')[1];return sourceBase(item,retry)+(query?':'+query:'');};
@@ -57,6 +58,8 @@ export class NativeThematicLayers {
   private images=new Set<string>();
   private failed=new Set<string>();
   private hatched=new Map<string,boolean>();
+  private strokedSolid=new Set<string>();
+  private outlineOnly=new Set<string>();
   private replaces=new Map<string,string>();
   private replacing=new Set<string>();
   private timer:ReturnType<typeof setTimeout>|undefined;
@@ -101,12 +104,11 @@ export class NativeThematicLayers {
       const features=this.map.querySourceFeatures(id,{sourceLayer:'objects'});
       report.categories[item.layer.id]=[...new Set(features.map(f=>String(f.properties.category??'UNKNOWN')))].sort();
       report.filteredEmpty[item.layer.id]=features.length>0&&!features.some(f=>nativeThematicMatches(item,f.properties));
-      report.statuses[item.layer.id]=this.failed.has(id)?'ERROR':!this.map.isSourceLoaded(id)?'LOADING':features.length?'READY':'EMPTY';
+      report.statuses[item.layer.id]=item.layer.key===OUTLINE_KEY&&this.map.getZoom()<OUTLINE_MINIMUM_ZOOM?'ZOOM_IN':this.failed.has(id)?'ERROR':!this.map.isSourceLoaded(id)?'LOADING':features.length?'READY':'EMPTY';
     }
     const key=JSON.stringify(report);if(key!==this.lastReport){this.lastReport=key;this.notify(report);}
   }
   update(layers:readonly NativeThematicLayer[],retry:number,notify:(report:NativeThematicReport)=>void,underlay=false){
-    const hatched=hatchedOverlays(layers,underlay);
     this.layers=layers;this.retry=retry;this.notify=notify;
     const desired=new Set(layers.map(item=>sourceId(item,retry)));
     let changed=false;
@@ -123,13 +125,13 @@ export class NativeThematicLayers {
     const before=this.map.getStyle().layers.find(l=>l.id.startsWith('rockdev-thematic')||!l.id.startsWith(prefix)&&!l.id.startsWith('rockdev-raster-')&&
       (l.id.startsWith('rockdev-outdoor:')&&l.type==='line'||l.id.startsWith('rockdev-overlay:')||l.id.startsWith('rockdev-selected-footprint')||l.id.startsWith('rockdev-place')||l.id.startsWith('rockdev-detector')||l.id.includes('annotation')||l.type==='symbol'))?.id;
     for(const item of [...layers].sort((a,b)=>thematicStack(a.layer.key)-thematicStack(b.layer.key))){
-      const id=sourceId(item,retry),hatch=hatched.has(item.layer.id),signature=JSON.stringify(item)+hatch;
+      const id=sourceId(item,retry),hatch=overlayIsHatched(item.layer.key),signature=JSON.stringify(item)+hatch+(underlay||layers.length>1);
       if(this.owned.get(id)===signature&&this.map.getSource(id))continue;
       changed=true;
       if(!this.map.getSource(id)){
         // Same-origin API cookies retain the ordinary rockdev.view gate. A
         // display release is immutable, and the API rechecks publication access.
-        this.map.addSource(id,{type:'vector',tiles:[this.origin+this.tileUrl(item.layer)],minzoom:0,maxzoom:18});
+        this.map.addSource(id,{type:'vector',tiles:[this.origin+this.tileUrl(item.layer)],minzoom:item.layer.key===OUTLINE_KEY?OUTLINE_MINIMUM_ZOOM:0,maxzoom:18});
       }
       const selected=nativeThematicFilter(item),color=nativeThematicColor(item);
       const fill:ExpressionSpecification=['all',selected,['==',['geometry-type'],'Polygon'],['!=',['get','mixed'],true]];
@@ -152,7 +154,11 @@ export class NativeThematicLayers {
       }
       const pattern:ExpressionSpecification=['concat',hatchPrefix,String(thematicStack(item.layer.key)%2)+':',color as ExpressionSpecification];
       this.map.setPaintProperty(id+'-fill','fill-pattern',hatch?pattern:undefined);
+      const solidOverlapped=!hatch&&(underlay||layers.length>1)&&item.layer.key==='land.classification';
+      if(solidOverlapped)this.strokedSolid.add(id);else this.strokedSolid.delete(id);
+      this.map.setPaintProperty(id+'-line','line-width',hatch||solidOverlapped?2:1.5);
       this.hatched.set(id,hatch);
+      if(item.layer.key===OUTLINE_KEY)this.outlineOnly.add(id);
       this.reveal(id,item.state.opacity,!this.replaces.has(id));
       this.owned.set(id,signature);
     }
@@ -162,7 +168,7 @@ export class NativeThematicLayers {
     this.scheduleReport();
   }
   private reveal(id:string,opacity:number,visible:boolean){
-    for(const [suffix,property,value] of [['-fill','fill-opacity',this.hatched.get(id)?hatchOpacity(opacity):opacity],['-mixed','fill-opacity',opacity],['-line','line-opacity',.85],['-points','circle-opacity',1],['-points','circle-stroke-opacity',1]] as const){
+    for(const [suffix,property,value] of [['-fill','fill-opacity',this.hatched.get(id)?hatchOpacity(opacity):this.strokedSolid.has(id)?Math.max(opacity,OVERLAPPED_SOLID_OPACITY):opacity],['-mixed','fill-opacity',opacity],['-line','line-opacity',this.outlineOnly.has(id)?Math.min(1,opacity*2.2):this.hatched.get(id)||this.strokedSolid.has(id)?1:.85],['-points','circle-opacity',1],['-points','circle-stroke-opacity',1]] as const){
       if(!this.map.getLayer(id+suffix))continue;
       this.map.setPaintProperty(id+suffix,property,visible?value:0,{validate:false});
       if(!visible)this.map.setPaintProperty(id+suffix,`${property}-transition`,{duration:0},{validate:false});

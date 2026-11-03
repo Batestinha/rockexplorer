@@ -1,9 +1,12 @@
-import {createHash} from 'node:crypto';
+import {lnegOfficialColour} from './lneg-official-colours.js';
+import {ROCK_TYPE_TREE,classifyRockTypeUnit} from '@topomare/geography-contracts';
 import type {LnegUnit} from '@topomare/geography-contracts';
 /** Stable display colours identify source units, not inferred rock classes. */
-export function geologicalUnitColor(unit:Pick<LnegUnit,'name'|'lithology'|'age'>){
-  const hash=createHash('sha256').update(JSON.stringify([unit.name,unit.lithology,unit.age])).digest();
-  return '#'+[0,1,2].map(i=>(140+Math.floor(hash[i]!*.4)).toString(16).padStart(2,'0')).join('');
+const leafColours=new Map<string,string>();
+const collect=(node:typeof ROCK_TYPE_TREE[number])=>{if(node.children)node.children.forEach(collect);else if(node.color)leafColours.set(node.id,node.color);};ROCK_TYPE_TREE.forEach(collect);
+/** LNEG's own colour for the unit; units it publishes none for use their rock's colour. */
+export function geologicalUnitColor(unit:Pick<LnegUnit,'scale'|'featureId'|'name'|'lithology'>){
+  return lnegOfficialColour(unit.scale,unit.featureId)??leafColours.get(classifyRockTypeUnit(unit)[0]!)??'#969b99';
 }
 /** Clip before masking coarser coverage. Lines are source boundaries, never the
  * rectangular tile edge. All scales come from the same immutable source release. */

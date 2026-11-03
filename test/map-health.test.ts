@@ -23,7 +23,7 @@ describe('visible map failures',()=>{
   expect(mapFailure({...tile('base',1),error:{status:403}})?.kind).toBe('auth');const model=new MapHealth();
   for(let x=0;x<1000;x++)model.fail({...tile('base',x),error:{status:503}});expect(model.failures.size).toBe(64);
  });
- it('reloads failed tiles twice by itself before showing the notice',()=>{
+ it('keeps reloading failed tiles quietly for about two minutes before showing the notice',()=>{
   vi.useFakeTimers();try{
    const handlers=new Map<string,(event:never)=>void>();const shown:unknown[]=[];let reloads=0;
    const element=(tag:string)=>({tag,hidden:false,textContent:'',className:'',type:'',setAttribute(){},append(){},addEventListener(){},removeEventListener(){},remove(){}});
@@ -32,9 +32,8 @@ describe('visible map failures',()=>{
     getSource:()=>({tiles:['t'],setTiles(){reloads++;}}),getStyle:()=>({layers:[{id:'a',source:'overlay'}]}),on:(name:string,handler:(event:never)=>void)=>handlers.set(name,handler),off(){}};
    installMapHealth(map as never,key=>key);const notice=shown[0] as {hidden:boolean};
    const fail=()=>{handlers.get('error')!({sourceId:'overlay',tile:{tileID:{canonical:{z:1,x:0,y:0}}},error:{status:503}} as never);vi.advanceTimersByTime(700);};
-   fail();expect(notice.hidden).toBe(true);vi.advanceTimersByTime(3000);expect(reloads).toBe(1);
-   fail();expect(notice.hidden).toBe(true);vi.advanceTimersByTime(6000);expect(reloads).toBe(2);
-   fail();expect(notice.hidden).toBe(false);
+   for(const [index,seconds] of [3,8,15,30,60].entries()){fail();expect(notice.hidden).toBe(true);vi.advanceTimersByTime(seconds*1000);expect(reloads).toBe(index+1);}
+   fail();expect(notice.hidden).toBe(false);vi.advanceTimersByTime(60000);expect(reloads).toBe(6);
   }finally{vi.useRealTimers();}
  });
  it('never retries for expired access',()=>{
@@ -60,4 +59,22 @@ describe('visible map failures',()=>{
    handlers.get('styledata')!(undefined as never);expect(styleReads).toBe(after+1);
   }finally{vi.useRealTimers();}
  });
+});
+it('names a slow orthophoto service, and auth comes first',async()=>{
+ const {healthMessage}=await import('../src/map/map-health.js');
+ const imagery={source:'rockdev-raster-ortofotos',tile:'9/1/1',kind:'temporary' as const},other={source:'rockdev-raster-x',tile:'9/1/1',kind:'temporary' as const};
+ expect(healthMessage([imagery])).toContain('orthophoto');
+ expect(healthMessage([imagery,other])).toContain('temporarily unavailable');
+ expect(healthMessage([{...imagery,kind:'auth'},other])).toContain('Sign in');
+});
+it('keeps a failed tile out of the draw list while it reloads',()=>{
+ vi.useFakeTimers();try{
+  const handlers=new Map<string,(event:never)=>void>(),tile={state:'errored'};let stateAtReload='';
+  const element=(tag:string)=>({tag,hidden:false,textContent:'',className:'',type:'',setAttribute(){},append(){},addEventListener(){},removeEventListener(){},remove(){}});
+  const map={style:{tileManagers:{overlay:{_tiles:{a:tile}}}},getContainer:()=>({ownerDocument:{createElement:element},append(){}}),getZoom:()=>10,getBounds:()=>({getWest:()=>-180,getEast:()=>180,getSouth:()=>-85,getNorth:()=>85}),
+   getSource:()=>({tiles:['t'],setTiles(){stateAtReload=tile.state;}}),getStyle:()=>({layers:[{id:'a',source:'overlay'}]}),on:(name:string,handler:(event:never)=>void)=>handlers.set(name,handler),off(){}};
+  installMapHealth(map as never,key=>key);
+  handlers.get('error')!({sourceId:'overlay',tile:{tileID:{canonical:{z:1,x:0,y:0}}},error:{status:503}} as never);vi.advanceTimersByTime(3700);
+  expect(stateAtReload).toBe('loading');
+ }finally{vi.useRealTimers();}
 });

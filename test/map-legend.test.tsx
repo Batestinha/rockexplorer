@@ -1,6 +1,6 @@
 import {renderToStaticMarkup} from 'react-dom/server';
 import {describe,it,expect} from 'vitest';
-import {MapLegend,type ExplorerLegendContent} from '../src/MapLegend.js';
+import {LegendToggleRow,MapLegend,type ExplorerLegendContent} from '../src/MapLegend.js';
 import {MapLayers} from '../src/MapLayers.js';
 const content:ExplorerLegendContent={approaches:false,osmTrails:false,rockdevTrails:false,roads:true,viaFerratas:false,officialRoutes:false,outdoor:true,pois:true,rasters:[]};
 const legend=(change:Partial<ExplorerLegendContent>={})=>renderToStaticMarkup(<MapLegend open onOpenChange={()=>{}} content={{...content,...change}}/>);
@@ -19,6 +19,10 @@ describe('map legend',()=>{
   for(const label of ['Trails &amp; paths','Well-trodden path, flat or gently sloped','Motorway','Show Roads'])expect(html).toContain(label);
   expect(html).not.toContain('What each grade means');expect(html).not.toContain('Difficulty (SAC');
   expect(html.match(/data-off="true"/g)?.length).toBe(2);expect(html).toContain('<details class="map-key-section"');
+ });
+ it('gives an entry its own named toggle',()=>{
+  const html=renderToStaticMarkup(<LegendToggleRow symbol={<i/>} label="Rock cluster" title="Rock cluster · LiDAR" checked onChange={()=>{}}/>);
+  expect(html).toContain('aria-label="Show Rock cluster · LiDAR"');expect(html).toContain('aria-checked="true"');
  });
  it('builds nothing while closed',()=>{
   expect(renderToStaticMarkup(<MapLegend open={false} onOpenChange={()=>{}} content={content}/>)).not.toContain('Motorway');

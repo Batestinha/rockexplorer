@@ -17,7 +17,7 @@ export function ThematicLayersPanel({model,online,canAdmin}:{model:ThematicContr
         <Switch size="small" aria-label={t('Show {layer}',{layer:t(layer.title)})} checked={state.visible} disabled={!layer.tiles} onChange={visible=>model.change({...state,visible})}/></div>
       {state.visible?<Slider aria-label={t('Fill opacity')} min={0} max={1} step={.05} value={state.opacity} onChange={opacity=>model.change({...state,opacity})}/>:null}
       {/* One reserved line: a status appearing above a list would move every checkbox under the pointer. */}
-      {state.visible?(()=>{const status=t(model.statuses[layer.id]==='LOADING'?'Loading map layer…':model.filteredEmpty[layer.id]?'No selected categories in this area.':model.statuses[layer.id]==='EMPTY'?(land?.key==='land.ownership'?'No ownership evidence in this area. Ownership remains unknown.':'No mapped data in this area.'):'');
+      {state.visible?(()=>{const status=t(model.statuses[layer.id]==='ZOOM_IN'?'Zoom in to see parcels.':model.statuses[layer.id]==='LOADING'?'Loading map layer…':model.filteredEmpty[layer.id]?'No selected categories in this area.':model.statuses[layer.id]==='EMPTY'?(land?.key==='land.ownership'?'No ownership evidence in this area. Ownership remains unknown.':'No mapped data in this area.'):'');
         return <p role="status" className="thematic-status" title={status||undefined}>{status}</p>;})():null}
       {state.visible&&model.statuses[layer.id]==='ERROR'?<p role="alert">{t('Map layer could not load.')}
         <Button size="small" onClick={model.retry}>{t('Retry')}</Button></p>:null}

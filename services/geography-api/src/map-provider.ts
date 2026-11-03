@@ -1,3 +1,4 @@
+import {CADASTRAL_OVERLAY_ID,CadastralContextService} from './cadastral-context-service.js';
 import type {GeographyService} from './geography-service.js';
 import {RockdevMapAppearanceService} from './map-appearance-service.js';
 import type {NavigationService} from './navigation-service.js';
@@ -25,7 +26,7 @@ export function registerMapProvider(input:{server:FastifyInstance;pool:DatabaseP
   const appearance=new RockdevMapAppearanceService(input.pool);
   input.server.get(base+'/map-appearance',opts,async(_request,reply)=>
     reply.header('cache-control','private, no-store').send(await appearance.read()));
-  const overlayCache=overlayDisplayTileCache(input.pool);
+  const overlayCache=overlayDisplayTileCache(input.pool),cadastre=new CadastralContextService(input.pool);
   const readOverlay=<T>(read:(client:import('pg').PoolClient)=>Promise<T>)=>budgetOverlayRead(input.pool,async()=>{
     const client=await input.pool.connect();try{await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');await client.query('SET LOCAL statement_timeout=10000');
       const value=await read(client);await client.query('COMMIT');return value;
@@ -47,7 +48,7 @@ export function registerMapProvider(input:{server:FastifyInstance;pool:DatabaseP
   input.server.get(base+'/manifest',opts,async(_request,reply)=>{
     if(!input.catalog)return reply.code(503).send({error:'map_provider_unavailable'});
     const geology=await input.layers.lneg.layer();
-    const overlays=await readOverlay(overlayDisplayCatalog);
+    const base=await readOverlay(overlayDisplayCatalog),parcels=await cadastre.overlayLayer(),overlays=parcels?{...base,layers:[...base.layers,parcels]}:base;
     return reply.header('cache-control','private, no-store').send({schemaVersion:1,contract:'topomare.maps-2d-provider.v1',
       revision:input.catalog.catalogVersion,sources:[...await Promise.all(allowed().map(async s=>{
         let labelMetadata;
@@ -78,13 +79,16 @@ export function registerMapProvider(input:{server:FastifyInstance;pool:DatabaseP
     const p=tileParams.parse(request.params);if(p.x>=2**p.z||p.y>=2**p.z)return reply.code(400).send({error:'invalid_tile'});
     let bytes:Buffer|undefined,type='image/png',complete=true;
     if(input.global?.owns(p.id)){const tile=await input.global.tile(`${p.id}/${p.revision}/${p.z}/${p.x}/${p.y}`);if(tile){bytes=tile.bytes;type=tile.type;}}
+    else if(p.id===CADASTRAL_OVERLAY_ID){bytes=await cadastre.overlayTile({sourceId:p.id,releaseId:p.revision,z:p.z,x:p.x,y:p.y});type='application/x-protobuf';}
     else if(z.string().uuid().safeParse(p.id).success&&z.string().uuid().safeParse(p.revision).success){
       const tile=await readOverlay(db=>overlayDisplayTile(db,{sourceId:p.id,releaseId:p.revision,z:p.z,x:p.x,y:p.y},{budget:500000},true,overlayCache));
       bytes=tile.bytes;type='application/x-protobuf';reply.header('x-rockdev-map-detail',String(tile.detail));
     }else if(p.id==='lneg-geological-sheets'){
-      const revision=/^vector-([0-9]{1,18})$/u.exec(p.revision)?.[1];
-      if(!revision)return reply.code(404).send({error:'map_revision_unavailable'});
-      bytes=await geologyVectorPng(await input.layers.geology.vectorTile({z:p.z,x:p.x,y:p.y},revision));
+      // vector- is drawn here for saved areas; mvt- leaves colours and rock filters to the map.
+      const match=/^(vector|mvt2?)-([0-9]{1,18})$/u.exec(p.revision);
+      if(!match)return reply.code(404).send({error:'map_revision_unavailable'});
+      const unitTile=await input.layers.geology.vectorTile({z:p.z,x:p.x,y:p.y},match[2]!);
+      if(match[1]!=='vector'){bytes=unitTile;type='application/x-protobuf';}else bytes=await geologyVectorPng(unitTile);
     }
     else{const source=allowed().find(s=>s.sourceId===p.id&&('archiveSha256' in s?s.archiveSha256:s.sourceVersion)===p.revision);
       if(!source)return reply.code(404).send({error:'map_revision_unavailable'});
