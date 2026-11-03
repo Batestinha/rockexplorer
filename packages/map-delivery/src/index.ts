@@ -12,6 +12,7 @@ import type { Pool as DatabasePool } from "pg";
 
 const SIZE=256, MAX_BYTES=8*1024*1024, GIB=1024**3;
 /** Provider renders (WMS fetch, reprojection, composition) running at once. */
+export {MapWaterReader,mapWaterPaths,type MapWaterSource} from "./map-water.js";
 export const MAX_ACTIVE_RENDERS=8;
 // DGT routinely takes 17-31 s per tile. The render is not tied to the viewer's
 // request, so a slow answer is still saved for the next viewer.
