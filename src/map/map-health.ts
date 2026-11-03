@@ -35,6 +35,12 @@ export class MapHealth {
   retain(sources:ReadonlySet<string>,bounds?:HealthViewport){for(const [key,failure] of this.failures)
     if(!sources.has(failure.source)||bounds&&!tileInViewport(failure.tile,bounds))this.failures.delete(key);}
 }
+// A slow imagery provider usually recovers by itself: try again quietly for about two minutes before saying anything.
+const AUTOMATIC_RETRY_SECONDS=[3,8,15,30,60],SHOWN_RETRY_SECONDS=60;
+export function healthMessage(failures:readonly Failure[]){
+  if(failures.some(f=>f.kind==='auth'))return 'Map access expired. Sign in again to reload the layers.';
+  return failures.length&&failures.every(f=>f.source.endsWith('ortofotos'))?'The orthophoto service is slow right now. Retrying automatically.':'Some visible map tiles are temporarily unavailable.';
+}
 export function installMapHealth(map:LibreMap,t:(key:string)=>string){
   const model=new MapHealth(),root=map.getContainer(),notice=root.ownerDocument.createElement('div'),label=root.ownerDocument.createElement('span'),retry=root.ownerDocument.createElement('button');
   notice.className='rockexplorer-map-health';notice.setAttribute('role','status');notice.hidden=true;retry.type='button';retry.textContent=t('Retry');notice.append(label,retry);root.append(notice);
@@ -47,9 +53,10 @@ export function installMapHealth(map:LibreMap,t:(key:string)=>string){
   const render=()=>{if(!model.failures.size&&notice.hidden)return;const b=map.getBounds();model.retain(visibleSources(),{west:b.getWest(),east:b.getEast(),south:b.getSouth(),north:b.getNorth()});
     const hidden=!model.failures.size,auth=[...model.failures.values()].some(f=>f.kind==='auth');
     if(hidden){automaticRetries=0;clearTimeout(retryTimer);}
-    else if(!auth&&automaticRetries<2){automaticRetries++;clearTimeout(retryTimer);retryTimer=setTimeout(reload,automaticRetries*3000);if(!notice.hidden)notice.hidden=true;return;}
+    else if(!auth&&automaticRetries<AUTOMATIC_RETRY_SECONDS.length){clearTimeout(retryTimer);retryTimer=setTimeout(reload,AUTOMATIC_RETRY_SECONDS[automaticRetries]!*1000);automaticRetries++;if(!notice.hidden)notice.hidden=true;return;}
+    else if(!auth){clearTimeout(retryTimer);retryTimer=setTimeout(reload,SHOWN_RETRY_SECONDS*1000);}
     if(notice.hidden!==hidden)notice.hidden=hidden;
-    const message=t(auth?'Map access expired. Sign in again to reload the layers.':'Some visible map tiles are temporarily unavailable.');
+    const message=t(healthMessage([...model.failures.values()]));
     if(label.textContent!==message)label.textContent=message;if(retry.hidden!==auth)retry.hidden=auth;};
   let timer:ReturnType<typeof setTimeout>|undefined;
   const failed=(event:ResourceEvent)=>{model.fail(event);clearTimeout(timer);timer=setTimeout(render,700);};

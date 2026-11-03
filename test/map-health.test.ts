@@ -61,3 +61,10 @@ describe('visible map failures',()=>{
   }finally{vi.useRealTimers();}
  });
 });
+it('names a slow orthophoto service, and auth comes first',async()=>{
+ const {healthMessage}=await import('../src/map/map-health.js');
+ const imagery={source:'rockdev-raster-ortofotos',tile:'9/1/1',kind:'temporary' as const},other={source:'rockdev-raster-x',tile:'9/1/1',kind:'temporary' as const};
+ expect(healthMessage([imagery])).toContain('orthophoto');
+ expect(healthMessage([imagery,other])).toContain('temporarily unavailable');
+ expect(healthMessage([{...imagery,kind:'auth'},other])).toContain('Sign in');
+});
