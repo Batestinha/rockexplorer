@@ -2,6 +2,8 @@ import {ROCK_TYPE_LEAVES} from './rock-types.js';
 const colors=new Map(ROCK_TYPE_LEAVES.map(t=>[t.id,t.color!]));
 export const MIXED_ROCK_COLOR='#b7a594';
 export const rockTypeColor=(types:readonly string[])=>types.length>1?MIXED_ROCK_COLOR:colors.get(types[0]??'')??'#969b99';
+/** A unit's colour comes from its rock, not its name, so the same rock keeps its colour on every source scale. */
+export const geologyUnitColor=(rockTypeIds:string)=>colors.get(rockTypeIds.split(',').find(Boolean)??'')??'#969b99';
 export const rockPatternId=(types:readonly string[])=>'rockdev-rock-stripes:'+types.join(',');
 /** A small style texture, never a raster representation of the geological data. */
 export function rockPatternPixels(types:readonly string[]){

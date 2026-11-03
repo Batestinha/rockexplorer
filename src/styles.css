@@ -110,7 +110,12 @@
 .route-guidance-actions:empty { display:none; }
 
 .map-key-content { display:grid; gap:12px; padding:10px; overflow-wrap:anywhere; }
-.map-key-section { display:grid; gap:4px; }
+.map-key-section > summary { display:flex; align-items:center; gap:8px; min-height:28px; cursor:pointer; }
+.map-key-section > summary .map-key-switch { margin-inline-start:auto; display:inline-flex; }
+.map-key-body { display:grid; gap:4px; padding-top:4px; }
+.map-key-body[data-off] { opacity:.5; }
+.legend-row--explained small { display:block; font-size:12px; line-height:1.3; color:var(--rd-secondary); }
+.rockexplorer-workspace .legend-row--explained { align-items:flex-start; }
 .map-key-section + .map-key-section { padding-top:10px; border-top:1px solid var(--rd-border); }
 .map-key-section .ant-typography { margin-bottom:2px; }
 .map-key-object-group { display:grid; gap:4px; padding-block:8px; }
@@ -186,6 +191,7 @@
 .thematic-layer-panel>div { padding:6px 0; border-bottom:1px solid var(--workspace-d9d9d9,#d9d9d9); }
 .thematic-layer-panel summary { cursor:pointer; padding:8px 0; font-weight:600; }
 .thematic-layer-panel small { display:block; font-size:12px; }
+.thematic-status { height:18px; margin:0; font-size:12px; line-height:18px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; opacity:.75; }
 @media(max-width:700px) { .rockdev-map-legend .rock-type-row { min-height:44px; } }
 /* Shared reference presentation: applications provide content, never offsets. */
 .rockexplorer-toolbar[hidden]{display:none!important}
@@ -396,3 +402,4 @@
 .rockexplorer-access-ratings .ant-tag { margin:0; white-space:normal; }
 
 .legend-container-boundary{display:inline-block;width:14px;height:10px;margin-left:8px;border:2px solid;box-shadow:0 0 0 1px var(--rd-text),inset 0 0 0 1px var(--rd-text);vertical-align:middle}
+.icnf-datasets{margin:4px 0 8px}.icnf-dataset-list{display:grid;gap:2px;margin-top:6px;max-height:220px;overflow:auto}

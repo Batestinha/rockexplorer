@@ -59,6 +59,37 @@ export const DISPLAY_TILE_SQL=`WITH box AS NOT MATERIALIZED(SELECT ST_TileEnvelo
     GROUP BY category,rock_type_ids,mixed,kind)
   SELECT (SELECT count(*)::int FROM input) parts,(SELECT vertices FROM budget) vertices,
     coalesce((SELECT ST_AsMVT(tile,'objects',4096,'geom') FROM tile WHERE geom IS NOT NULL),'') tile`;
+// Only the chosen ICNF datasets, merged for this tile. Clipping to the published
+// composite keeps its land-only edge, and its coverage is what "all on" draws.
+export const ICNF_SUBSET_TILE_SQL=`WITH box AS NOT MATERIALIZED(SELECT ST_TileEnvelope($3,$4,$5) g,40075016.686/power(2,$3)/4096 grid),
+  composite AS MATERIALIZED(SELECT min(category) category,ST_UnaryUnion(ST_Collect(ST_Intersection(p.geometry,box.g)),max(box.grid)) g
+    FROM rockexplorer.overlay_display_parts p,box WHERE release_id=$2 AND zoom_band=$6 AND kind='fill' AND p.geometry&&box.g),
+  input AS MATERIALIZED(SELECT kind,geometry FROM rockexplorer.overlay_display_parts p,box
+    WHERE release_id=ANY($1::uuid[]) AND zoom_band=$6 AND p.geometry&&box.g LIMIT 30001),
+  merged AS MATERIALIZED(SELECT 'fill' kind,ST_Intersection(ST_UnaryUnion(ST_Collect(ST_Intersection(i.geometry,box.g)),max(box.grid)),(SELECT g FROM composite),max(box.grid)) g
+    FROM input i,box WHERE kind='fill' AND (SELECT count(*) FROM input)<=30000),
+  lines AS MATERIALIZED(SELECT kind,CASE WHEN kind='point' THEN ST_Collect(i.geometry) ELSE ST_Intersection(ST_Collect(i.geometry),(SELECT g FROM composite)) END g
+    FROM input i WHERE kind<>'fill' AND (SELECT count(*) FROM input)<=30000 GROUP BY kind),
+  encoded AS MATERIALIZED(SELECT (SELECT category FROM composite) category,''::text "rockTypeIds",false mixed,s.kind,ST_AsMVTGeom(s.g,box.g,4096,0,true) geom
+    FROM (SELECT kind,g FROM merged UNION ALL SELECT kind,g FROM lines) s,box WHERE s.g IS NOT NULL AND NOT ST_IsEmpty(s.g)),
+  budget AS(SELECT coalesce(sum(ST_NPoints(geom)),0)::int vertices FROM encoded),
+  tile AS(SELECT category,"rockTypeIds",mixed,kind,ST_CollectionExtract(geom,CASE WHEN kind='fill' THEN 3 WHEN kind='point' THEN 1 ELSE 2 END) geom
+    FROM encoded WHERE geom IS NOT NULL AND NOT ST_IsEmpty(geom) AND (SELECT vertices FROM budget)<=$7)
+  SELECT (SELECT count(*)::int FROM input) parts,(SELECT vertices FROM budget) vertices,
+    coalesce((SELECT ST_AsMVT(tile,'objects',4096,'geom') FROM tile WHERE geom IS NOT NULL),'') tile`;
+const IcnfSources=z.string().regex(/^icnf\.[a-z-]{1,40}(,icnf\.[a-z-]{1,40}){0,31}$/u);
+async function icnfSubsetReleases(db:DiscoveryDatabase,compositeRelease:string,sources:string){
+  const keys=[...new Set(IcnfSources.parse(sources).split(','))].sort();
+  const composite=(await db.query(`SELECT 1 FROM rockexplorer.overlay_display_activation a JOIN rockexplorer.overlay_display_releases r ON r.id=a.release_id
+    WHERE r.id=$1 AND r.descriptor->>'key'='icnf.composite'`,[compositeRelease])).rowCount;
+  if(!composite||keys.includes('icnf.composite'))discoveryFail('overlay_object_unavailable','Only the ICNF overlay can choose its datasets');
+  const rows=(await db.query<{id:string;source_bindings:unknown}>(`SELECT r.id,r.source_bindings FROM rockexplorer.overlay_display_activation a
+    JOIN rockexplorer.overlay_display_releases r ON r.id=a.release_id WHERE r.descriptor->>'key'=ANY($1::text[]) ORDER BY r.descriptor->>'key'`,[keys])).rows;
+  if(rows.length!==keys.length)discoveryFail('overlay_object_unavailable','An ICNF dataset is unavailable');
+  for(const row of rows)if(!(await displaySourceHealth(db,OverlaySourceBindingSchema.array().parse(row.source_bindings))).allowed)
+    discoveryFail('overlay_object_unavailable','An ICNF dataset is no longer permitted');
+  return {keys,ids:rows.map(row=>row.id)};
+}
 /** Every response is a complete layer at the selected detail. Budget pressure
  * chooses a coarser complete derivation; it never truncates the feature list. */
 export type DisplayTile={bytes:Buffer;detail:number};
@@ -72,24 +103,26 @@ const sharedTileCaches=new WeakMap<object,OverlayDisplayTileCache>();
 export function overlayDisplayTileCache(database:object){let cache=sharedTileCaches.get(database);if(!cache){cache=new OverlayDisplayTileCache();sharedTileCaches.set(database,cache);}return cache;}
 export async function overlayDisplayTile(db:DiscoveryDatabase,raw:unknown,query:unknown={},validate=true,cache?:OverlayDisplayTileCache){
   const p=Tile.parse(raw),q=z.object({detail:z.coerce.number().int().min(0).max(18).optional(),
-    budget:z.coerce.number().int().min(128).max(500000).default(50000)}).strict().parse(query);
+    budget:z.coerce.number().int().min(128).max(500000).default(50000),sources:z.string().max(1400).optional()}).strict().parse(query);
   if(p.x>=2**p.z||p.y>=2**p.z)discoveryFail('overlay_tile_coordinate','Invalid display tile coordinate');
   if(validate){
     const row=(await db.query('SELECT source_bindings FROM rockexplorer.overlay_display_releases WHERE id=$1 AND layer_id=$2',[p.releaseId,p.sourceId])).rows[0];
     if(!row||!(await displaySourceHealth(db,OverlaySourceBindingSchema.array().parse(row.source_bindings))).allowed)
       discoveryFail('overlay_object_unavailable','Display release is no longer permitted');
   }
+  const subset=q.sources?await icnfSubsetReleases(db,p.releaseId,q.sources):undefined;
   const levels=OVERLAY_DETAIL_LEVELS.filter(n=>n<=Math.min(p.z,q.detail??p.z)).reverse();
   let configured=false;
   for(const detail of levels){
     // Cache by immutable tile/detail, independent of a caller's allowance.
     // Coarse 3D retries and overlapping cameras reuse both successful geometry
     // and the bounded metadata saying a finer tile cannot fit.
-    const key=[p.sourceId,p.releaseId,p.z,p.x,p.y,detail].join(':');
+    const key=[p.sourceId,p.releaseId,p.z,p.x,p.y,detail,...(subset?.keys??[])].join(':');
     let result=cache?.get(key);
     if(!result){
       if(!configured){await db.query("SET LOCAL work_mem='32MB'");configured=true;}
-      result=(await db.query<DisplayTileCandidate>(DISPLAY_TILE_SQL,[p.releaseId,p.z,p.x,p.y,detail,cache?500000:q.budget])).rows[0]!;
+      result=(subset?await db.query<DisplayTileCandidate>(ICNF_SUBSET_TILE_SQL,[subset.ids,p.releaseId,p.z,p.x,p.y,detail,cache?500000:q.budget]):
+        await db.query<DisplayTileCandidate>(DISPLAY_TILE_SQL,[p.releaseId,p.z,p.x,p.y,detail,cache?500000:q.budget])).rows[0]!;
       cache?.set(key,result,result.tile.length+256);
     }
     if(result.parts<=30000&&result.vertices<=q.budget&&result.tile.length<=2*1024**2)return {bytes:result.tile,detail};

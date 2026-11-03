@@ -23,6 +23,29 @@ describe('visible map failures',()=>{
   expect(mapFailure({...tile('base',1),error:{status:403}})?.kind).toBe('auth');const model=new MapHealth();
   for(let x=0;x<1000;x++)model.fail({...tile('base',x),error:{status:503}});expect(model.failures.size).toBe(64);
  });
+ it('reloads failed tiles twice by itself before showing the notice',()=>{
+  vi.useFakeTimers();try{
+   const handlers=new Map<string,(event:never)=>void>();const shown:unknown[]=[];let reloads=0;
+   const element=(tag:string)=>({tag,hidden:false,textContent:'',className:'',type:'',setAttribute(){},append(){},addEventListener(){},removeEventListener(){},remove(){}});
+   const root={ownerDocument:{createElement:element},append(child:{className?:string}){shown.push(child);}};
+   const map={getContainer:()=>root,getZoom:()=>10,getBounds:()=>({getWest:()=>-180,getEast:()=>180,getSouth:()=>-85,getNorth:()=>85}),
+    getSource:()=>({tiles:['t'],setTiles(){reloads++;}}),getStyle:()=>({layers:[{id:'a',source:'overlay'}]}),on:(name:string,handler:(event:never)=>void)=>handlers.set(name,handler),off(){}};
+   installMapHealth(map as never,key=>key);const notice=shown[0] as {hidden:boolean};
+   const fail=()=>{handlers.get('error')!({sourceId:'overlay',tile:{tileID:{canonical:{z:1,x:0,y:0}}},error:{status:503}} as never);vi.advanceTimersByTime(700);};
+   fail();expect(notice.hidden).toBe(true);vi.advanceTimersByTime(3000);expect(reloads).toBe(1);
+   fail();expect(notice.hidden).toBe(true);vi.advanceTimersByTime(6000);expect(reloads).toBe(2);
+   fail();expect(notice.hidden).toBe(false);
+  }finally{vi.useRealTimers();}
+ });
+ it('never retries for expired access',()=>{
+  vi.useFakeTimers();try{
+   const handlers=new Map<string,(event:never)=>void>();const shown:unknown[]=[];
+   const element=()=>({hidden:false,textContent:'',className:'',type:'',setAttribute(){},append(){},addEventListener(){},removeEventListener(){},remove(){}});
+   const map={getContainer:()=>({ownerDocument:{createElement:element},append(child:unknown){shown.push(child);}}),getZoom:()=>10,getBounds:()=>({getWest:()=>-180,getEast:()=>180,getSouth:()=>-85,getNorth:()=>85}),getSource:()=>undefined,getStyle:()=>({layers:[{id:'a',source:'o'}]}),on:(name:string,handler:(event:never)=>void)=>handlers.set(name,handler),off(){}};
+   installMapHealth(map as never,key=>key);handlers.get('error')!({sourceId:'o',error:{status:403}} as never);vi.advanceTimersByTime(700);
+   expect((shown[0] as {hidden:boolean}).hidden).toBe(false);
+  }finally{vi.useRealTimers();}
+ });
  it('does not serialize the map style for tile events while a failure is showing',()=>{
   vi.useFakeTimers();try{
    const handlers=new Map<string,(event:never)=>void>();let styleReads=0;const element=(tag:string)=>({tag,hidden:false,textContent:'',className:'',type:'',setAttribute(){},append(){},addEventListener(){},removeEventListener(){},remove(){}});

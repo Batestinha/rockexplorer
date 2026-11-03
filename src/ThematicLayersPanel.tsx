@@ -1,22 +1,31 @@
-import {Alert,Button,Checkbox,Slider,Space} from 'antd';
+import {Alert,Button,Checkbox,Slider,Space,Switch,Typography} from 'antd';
 import type {ThematicLayer,ThematicLayerState} from './map/thematic-types.js';
 import {useExplorerLanguage} from './ExplorerProvider.js';
 import {landOverlayDefinition} from './map/land-overlays.js';
 import {RockTypeTree} from './RockTypeTree.js';
-export interface ThematicControlsModel {layers:readonly ThematicLayer[];states:readonly ThematicLayerState[];change:(state:ThematicLayerState)=>void;statuses:Record<string,string>;filteredEmpty:Record<string,boolean>;rockTypes:{selection:readonly string[];setSelection:(selection:string[])=>void};retry:()=>void;setCategories:(layer:ThematicLayer,values:string[])=>void;categories:(layer:ThematicLayer)=>readonly string[];availableCategories:(layer:ThematicLayer)=>Set<string>;limited:boolean;error?:string|undefined;}
+export interface ThematicControlsModel {layers:readonly ThematicLayer[];states:readonly ThematicLayerState[];change:(state:ThematicLayerState)=>void;statuses:Record<string,string>;filteredEmpty:Record<string,boolean>;rockTypes:{selection:readonly string[];setSelection:(selection:string[])=>void};retry:()=>void;setCategories:(layer:ThematicLayer,values:string[])=>void;categories:(layer:ThematicLayer)=>readonly string[];availableCategories:(layer:ThematicLayer)=>Set<string>;limited:boolean;error?:string|undefined;
+  /** Datasets chosen for the ICNF overlay. Without it, datasets remain separate advanced layers. */
+  icnfDatasets?:{selected:readonly string[];set:(keys:string[])=>void}|undefined;
+  /** Rock types filter the geological map instead of drawing their own layer. */
+  rockTypesOnGeologicalMap?:boolean|undefined;}
 const availableMapOverlays=(layers:readonly ThematicLayer[])=>layers.filter(l=>l.tiles&&l.snapshotId&&l.featureCount>0&&['READY','STALE'].includes(l.status));
 export function ThematicLayersPanel({model,online,canAdmin}:{model:ThematicControlsModel;online:boolean;canAdmin:boolean}){
-  const {t}=useExplorerLanguage(),tm=t,available=availableMapOverlays(model.layers);
+  const {t}=useExplorerLanguage(),tm=t,available=availableMapOverlays(model.layers),datasets=available.filter(l=>l.key.startsWith('icnf.')&&l.key!=='icnf.composite');
   const render=(layers:typeof model.layers)=>{
     return <>{layers.map(layer=>{const state=model.states.find(s=>s.id===layer.id)!,land=landOverlayDefinition(layer.key);return <div key={layer.id} className="thematic-layer-row">
-      <Checkbox checked={state.visible} disabled={!layer.tiles} onChange={e=>model.change({...state,visible:e.target.checked})}>{t(layer.title)}</Checkbox>
+      <div className="map-tool-toggle"><Typography.Text strong>{t(layer.title)}</Typography.Text>
+        <Switch size="small" aria-label={t('Show {layer}',{layer:t(layer.title)})} checked={state.visible} disabled={!layer.tiles} onChange={visible=>model.change({...state,visible})}/></div>
       {state.visible?<Slider aria-label={t('Fill opacity')} min={0} max={1} step={.05} value={state.opacity} onChange={opacity=>model.change({...state,opacity})}/>:null}
-      {state.visible&&model.statuses[layer.id]==='LOADING'?<p role="status">{t('Loading map layer…')}</p>:null}
-      {state.visible&&model.filteredEmpty[layer.id]?<p role="status">{t('No selected categories in this area.')}</p>:null}
-      {state.visible&&model.statuses[layer.id]==='EMPTY'?<p role="status">{t(land?.key==='land.ownership'?
-        'No ownership evidence in this area. Ownership remains unknown.':'No mapped data in this area.')}</p>:null}
+      {/* One reserved line: a status appearing above a list would move every checkbox under the pointer. */}
+      {state.visible?(()=>{const status=t(model.statuses[layer.id]==='LOADING'?'Loading map layer…':model.filteredEmpty[layer.id]?'No selected categories in this area.':model.statuses[layer.id]==='EMPTY'?(land?.key==='land.ownership'?'No ownership evidence in this area. Ownership remains unknown.':'No mapped data in this area.'):'');
+        return <p role="status" className="thematic-status" title={status||undefined}>{status}</p>;})():null}
       {state.visible&&model.statuses[layer.id]==='ERROR'?<p role="alert">{t('Map layer could not load.')}
         <Button size="small" onClick={model.retry}>{t('Retry')}</Button></p>:null}
+      {state.visible&&layer.key==='icnf.composite'&&model.icnfDatasets&&datasets.length?<details className="icnf-datasets"><summary>{t('Datasets')} · {model.icnfDatasets.selected.length}/{datasets.length}</summary>
+        <Space><Button size="small" onClick={()=>model.icnfDatasets!.set(datasets.map(d=>d.key))}>{t('All')}</Button><Button size="small" onClick={()=>model.icnfDatasets!.set([])}>{t('None')}</Button></Space>
+        <div className="icnf-dataset-list">{datasets.map(d=><div key={d.id}><Checkbox checked={model.icnfDatasets!.selected.includes(d.key)} onChange={e=>model.icnfDatasets!.set(e.target.checked?[...model.icnfDatasets!.selected,d.key]:model.icnfDatasets!.selected.filter(k=>k!==d.key))}>{t(d.title)}</Checkbox></div>)}</div>
+        {!model.icnfDatasets.selected.length?<small>{t('No datasets selected.')}</small>:null}
+      </details>:null}
       {state.visible?<details><summary>{t(land?'Legend & source':'Source details')}</summary><Space direction="vertical">
         {layer.key==='geology.rock-types'?<RockTypeTree selection={model.rockTypes.selection} onChange={model.rockTypes.setSelection}/>:null}
         {land?<><Space><Button size="small" onClick={()=>model.setCategories(layer,Object.keys(land.colors))}>{t('All')}</Button>
@@ -36,8 +45,8 @@ export function ThematicLayersPanel({model,online,canAdmin}:{model:ThematicContr
     {!available.length?<p>{t('No map overlays are available.')}</p>:null}
     {canAdmin&&!available.length?<small>{t('Configure sources in Administration → Datasets.')}</small>:null}
     {render(available.filter(l=>l.key==='icnf.composite'))}
-    {render(available.filter(l=>!l.key.startsWith('icnf.')))}
-    {available.some(l=>l.key.startsWith('icnf.')&&l.key!=='icnf.composite')?<details><summary>{t('Advanced · individual datasets')}</summary>{render(available.filter(l=>l.key.startsWith('icnf.')&&l.key!=='icnf.composite'))}</details>:null}
+    {render(available.filter(l=>!l.key.startsWith('icnf.')&&!(model.rockTypesOnGeologicalMap&&l.key==='geology.rock-types')))}
+    {!model.icnfDatasets&&datasets.length?<details><summary>{t('Advanced · individual datasets')}</summary>{render(datasets)}</details>:null}
     {model.limited?<Alert type="info" message={t('Some layers are using a simpler complete overview.')}/>:null}
     {model.error?<Alert type="error" message={tm(model.error)}/>:null}
   </div>;

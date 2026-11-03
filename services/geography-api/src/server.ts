@@ -1,3 +1,4 @@
+import {join} from 'node:path';
 import {GeographicApproachNetwork} from './approach-network.js';
 import {archiveMapCatalog} from './map-catalog.js';
 import {registerRetainedAssets} from './retained-assets.js';
@@ -27,7 +28,8 @@ import {icnfCatalog,icnfTile,identifyIcnf} from './icnf-overlay-service.js';
 import {overlayDisplayCatalog,overlayDisplayTile,overlayDisplayTileCache} from './overlay-display-service.js';
 import {overlayCatalog,searchOverlayFeatures,identifyOverlayObjects,resolveOverlayObject,overlayTile} from './overlay-service.js';
 import {landOverlayCatalog,LandOverlayService,isLandOverlay} from './land-overlay-service.js';
-import {budgetMapRead} from './map-read-budget.js';
+import {budgetMapRead,budgetOverlayTileRead} from './map-read-budget.js';
+import {ImageryLandClip} from './imagery-land-clip.js';
 import {ProjectionError} from './errors.js';
 import {ImageryWarmer} from './imagery-warmer.js';
 import type {PoolClient} from 'pg';
@@ -38,16 +40,19 @@ export function buildServer(input:ServerInput){
   const authorize=providerAuthorization(input.credentials),authenticate=async(request:Parameters<typeof authorize>[0])=>{await authorize(request);};
   const pool=input.pool,config=input.configuration,layers=new MapLayerService(pool),search=new GeographicSearchService(pool),land=new LandContextService(pool),cadastre=new CadastralContextService(pool),appearance=new RockdevMapAppearanceService(pool);
   const global=new GeographyService(config.geography,input.globalMapRoot,input.geoapifyKey,pool),navigation=input.navigationOrigin?new NavigationService(input.navigationOrigin,fetch,config.national.territory):undefined;
-  const tiles=new NationalTileService(config.national,new NationalTileCache(pool,input.cacheRoot),{archiveRoot:input.archiveRoot,publishedImagery:{candidates:(revision,z,x,y)=>layers.imageryCandidates(revision,z,x,y)}});
+  const landClip=new ImageryLandClip(pool);
+  const tiles=new NationalTileService(config.national,new NationalTileCache(pool,input.cacheRoot),{archiveRoot:input.archiveRoot,finishImagery:(bytes,z,x,y)=>landClip.apply(bytes,z,x,y),publishedImagery:{candidates:(revision,z,x,y)=>layers.imageryCandidates(revision,z,x,y)}});
   const warmer=new ImageryWarmer(tiles,()=>layers.revision());
   const network=new GeographicApproachNetwork(pool,input.archiveRoot);
   const landOverlays=new LandOverlayService(land),overlayCache=overlayDisplayTileCache(pool);
-  const read=<T>(fn:(client:PoolClient)=>Promise<T>)=>budgetMapRead(pool,async()=>{const c=await pool.connect();try{await c.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');await c.query('SET LOCAL statement_timeout=15000');const result=await fn(c);await c.query('COMMIT');return result;}catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}},AbortSignal.timeout(20000));
+  const budgeted=<T>(budget:typeof budgetMapRead,fn:(client:PoolClient)=>Promise<T>)=>budget(pool,async()=>{const c=await pool.connect();try{await c.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');await c.query('SET LOCAL statement_timeout=15000');const result=await fn(c);await c.query('COMMIT');return result;}catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}},AbortSignal.timeout(20000));
+  const read=<T>(fn:(client:PoolClient)=>Promise<T>)=>budgeted(budgetMapRead,fn);
   server.setErrorHandler((error,request,reply)=>{
     const e=error as Error&{code?:string;status?:number;statusCode?:number};const status=error instanceof z.ZodError?400:e.status??e.statusCode??503;
     return reply.code(status>=400&&status<=599?status:503).header('cache-control','no-store').send({error:error instanceof z.ZodError?'invalid_geography_request':e.code??(status<500?e.message:'geography_unavailable')});
   });
-  server.addHook('onClose',async()=>layers.geology.close());
+  const lowZoomTiles=new AbortController(),lowZoomStart=setTimeout(()=>{void layers.geology.prepareLowZoomTiles(join(input.cacheRoot,'geology-tiles'),lowZoomTiles.signal).catch(()=>{});},60_000);lowZoomStart.unref();
+  server.addHook('onClose',async()=>{clearTimeout(lowZoomStart);lowZoomTiles.abort();await layers.geology.close();});
   server.get('/health/live',async()=>({status:'ok',service:'rockexplorer'}));
   server.get('/health/ready',async()=>{if(!(await pool.query('SELECT 1 FROM rockexplorer.active_configuration WHERE singleton AND revision=$1',[config.revision])).rowCount)throw Error('geography_configuration_changed');return {status:'ok',revision:config.revision};});
   registerArchives(server,input,authenticate,layers);
@@ -133,7 +138,7 @@ export function buildServer(input:ServerInput){
       case 'icnf.identify':result=await read(c=>identifyIcnf(c,args[0]));break;
       case 'icnf.tile':result=await read(c=>icnfTile(c,args[0]));break;
       case 'overlays.displayCatalog':result=await read(overlayDisplayCatalog);break;
-      case 'overlays.displayTile':{const tile=await read(c=>overlayDisplayTile(c,args[0],args[1],true,overlayCache));reply.header('x-rockdev-map-detail',String(tile.detail));result=tile.bytes;break;}
+      case 'overlays.displayTile':{const tile=await budgeted(budgetOverlayTileRead,c=>overlayDisplayTile(c,args[0],args[1],true,overlayCache));reply.header('x-rockdev-map-detail',String(tile.detail));result=tile.bytes;break;}
       case 'overlays.catalog':result=await read(async c=>{const base=await overlayCatalog(c);return {...base,layers:[...await landOverlayCatalog(c),...base.layers]};});break;
       case 'overlays.features':result=await read(c=>searchOverlayFeatures(c,args[0]));break;
       case 'overlays.identify':result=await read(c=>identifyOverlayObjects(c,args[0],layers.geology));break;

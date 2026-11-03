@@ -1,6 +1,9 @@
 import {GEOLOGY_VECTOR_TILE_SQL,geologicalUnitColor} from '@topomare/geography-map-delivery';
 import {publishedTileBounds} from '@topomare/geography-map-delivery';
 import {GeologyDataReleaseSchema,RockTypeTileCoordinateSchema,type GeologyDataRelease,type LnegBoundsSchema,type RockTypeTileV1} from '@topomare/geography-contracts';
+import {classifyRockTypeUnit} from '@topomare/geography-contracts';
+import {mkdir,readFile,rename,writeFile} from 'node:fs/promises';
+import {join} from 'node:path';
 import type {z} from 'zod';
 import type {DatabasePool} from './database.js';
 import {DiscoveryArtifactStore} from './discovery-artifact-store.js';
@@ -10,6 +13,14 @@ import type {LnegScale} from './lneg-ogc-coverage.js';
 import {MemoryBoundedCache} from './memory-bounded-cache.js';
 
 type Release={revision:string;packet:GeologyDataRelease};
+// Bump when the same data release is drawn differently, so saved tiles are not reused.
+const LOW_ZOOM_TILE_VERSION='display-2',LOW_ZOOM_MAXIMUM=9;
+/** Every tile touching the bounds at a zoom. */
+export function tilesCovering([west,south,east,north]:readonly number[],z:number):{z:number;x:number;y:number}[]{
+  const n=2**z,column=(lon:number)=>Math.min(n-1,Math.floor((lon+180)/360*n)),row=(lat:number)=>Math.min(n-1,Math.floor((1-Math.asinh(Math.tan(lat*Math.PI/180))/Math.PI)/2*n));
+  const tiles=[];for(let x=column(west!);x<=column(east!);x++)for(let y=row(north!);y<=row(south!);y++)tiles.push({z,x,y});
+  return tiles;
+}
 export class PublishedGeologyService {
   private readonly snapshots=new Map<string,{snapshot:GeologySnapshot;readers:number}>();
   private readonly opening=new Map<string,Promise<GeologySnapshot>>();
@@ -23,7 +34,23 @@ export class PublishedGeologyService {
   private readonly tileWaiting:Array<()=>void>=[];
   private pointActive=false;
   private readonly pointWaiting:Array<()=>void>=[];
+  private tileStore:string|undefined;
   constructor(private readonly db:Pick<DatabasePool,'query'>,private readonly store=new DiscoveryArtifactStore()){}
+  /** Low-zoom tiles cover many units and take seconds to build, so they are kept on disk and built ahead of the first
+   * viewer, one at a time with gaps. A failed tile is simply built on request as before. */
+  async prepareLowZoomTiles(root:string,signal:AbortSignal,pauseMs=1500){
+    this.tileStore=root;await mkdir(root,{recursive:true});
+    const release=await this.current();if(!release)return;
+    const bounds=await this.read(async snapshot=>snapshot.bounds,release.revision);
+    for(const z of [8,LOW_ZOOM_MAXIMUM])for(const tile of tilesCovering(bounds,z)){
+      if(signal.aborted)return;
+      try{await this.vectorTile(tile,release.revision);}catch{/* Built on request instead. */}
+      await new Promise<void>(resolve=>{const timer=setTimeout(resolve,pauseMs);signal.addEventListener('abort',()=>{clearTimeout(timer);resolve();},{once:true});});
+    }
+  }
+  private storedTilePath(sha256:string,z:number,x:number,y:number){
+    return this.tileStore&&z<=LOW_ZOOM_MAXIMUM?join(this.tileStore,`${LOW_ZOOM_TILE_VERSION}-${sha256}-${z}-${x}-${y}.mvt`):undefined;
+  }
   close(){for(const entry of this.snapshots.values())entry.snapshot.close();this.snapshots.clear();}
   async current(revision?:string):Promise<Release|null>{
     const result=revision?await this.db.query<{revision:string;manifest:unknown}>(
@@ -76,25 +103,30 @@ export class PublishedGeologyService {
     if(this.pendingVectors.size>=32)discoveryFail('geology_queue_full','Geology reads are busy; retry shortly');
     const work=(async()=>{
       if(this.vectorActive>=2)await new Promise<void>(resolve=>this.vectorWaiting.push(resolve));else this.vectorActive++;
-      try{return await this.read(async snapshot=>{
+      const stored=this.storedTilePath(release.packet.artifact.sha256,z,x,y);
+      const keep=async(tile:Buffer)=>{if(!stored)return;const partial=`${stored}.${process.pid}.tmp`;try{await writeFile(partial,tile);await rename(partial,stored);}catch{/* The disk is an optimisation. */}};
+      try{
+        if(stored){const saved=await readFile(stored).catch(()=>undefined);if(saved){this.vectorCache.set(key,saved,saved.length+128);return saved;}}
+        return await this.read(async snapshot=>{
         const [west,south,east,north]=publishedTileBounds(z,x,y),features=[];let bytes=0;
         // Display generalization is explicit by zoom; point inspection always
         // uses the finest source. Coarser coverage fills genuine source gaps.
-        const minimumScale=z>=12?50000:z>=10?200000:1000000;
+        // One change of source only, at z12: the 1:1M and 1:200k maps disagree on about a fifth of the land.
+        const minimumScale=z>=12?50000:200000;
         for(const scale of [1000000,200000,50000] as const){
           if(scale<minimumScale)continue;
           const coverage=await snapshot.forBounds({west,south,east,north},scale);
           for(const feature of coverage.features){
-            const record={geometry:feature.geometry,...feature.unit,unitId:feature.unit.collectionId+':'+feature.unit.featureId,color:geologicalUnitColor(feature.unit)};
+            const record={geometry:feature.geometry,...feature.unit,unitId:feature.unit.collectionId+':'+feature.unit.featureId,rockTypeIds:`,${classifyRockTypeUnit(feature.unit).join(',')},`,color:geologicalUnitColor(feature.unit)};
             bytes+=Buffer.byteLength(JSON.stringify(record));
             if(bytes>32*1024**2||features.length>=16000)discoveryFail('geology_vector_budget','Geology tile exceeds its source bound');
             features.push(record);
           }
         }
-        if(!features.length){const empty=Buffer.alloc(0);this.vectorCache.set(key,empty,64);return empty;}
+        if(!features.length){const empty=Buffer.alloc(0);this.vectorCache.set(key,empty,64);await keep(empty);return empty;}
         const result=(await this.db.query<{bytes:Buffer}>(GEOLOGY_VECTOR_TILE_SQL,[JSON.stringify(features),z,x,y])).rows[0]!.bytes;
         if(result.length>4*1024**2)discoveryFail('geology_vector_budget','Geology tile exceeds its display bound');
-        this.vectorCache.set(key,result,result.length+128);return result;
+        this.vectorCache.set(key,result,result.length+128);await keep(result);return result;
       },release.revision);}finally{const next=this.vectorWaiting.shift();if(next)next();else this.vectorActive--;}
     })();
     this.pendingVectors.set(key,work);try{return await work;}finally{this.pendingVectors.delete(key);}

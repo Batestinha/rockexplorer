@@ -5,9 +5,9 @@ afterEach(()=>{vi.unstubAllGlobals();vi.useRealTimers();});
 function fixture(){
   const stores=new Map<string,Map<string,Response>>();
   vi.stubGlobal('location',{origin:'https://fixture.invalid'});
-  vi.stubGlobal('caches',{keys:async()=>[...stores.keys()],open:async(name:string)=>{
+  vi.stubGlobal('caches',{keys:async()=>[...stores.keys()],delete:async(name:string)=>stores.delete(name),open:async(name:string)=>{
     const store=stores.get(name)??new Map<string,Response>();stores.set(name,store);
-    return {match:async(path:string)=>store.get(path)?.clone(),put:async(path:string,response:Response)=>{store.set(path,response.clone());}};
+    return {keys:async()=>[...store.keys()].map(path=>({url:'https://fixture.invalid'+path})),match:async(path:string)=>store.get(path)?.clone(),put:async(path:string,response:Response)=>{store.set(path,response.clone());}};
   }});
   return stores;
 }
@@ -44,6 +44,29 @@ describe('staged public offline assets',()=>{
     expect(fetched.slice(3)).toEqual(['/fonts/b.pbf','/fonts/none.pbf']);
     expect(await(await next.match('/fonts/a.pbf'))!.text()).toBe(kept);
     const third=createOfflineShell({assets:[{url:'/fonts/a.pbf',revision:'1'}],cacheName:'app-3',retainedCachePrefixes:['app-']});await third.prepare();expect(fetched).toHaveLength(5);
+  });
+  describe('old version cleanup',()=>{
+    const seed=(stores:Map<string,Map<string,Response>>,...names:string[])=>{for(const name of names)stores.set(name,new Map([['/fonts/a.pbf',new Response('old')]]));};
+    const assets=[{url:'/fonts/a.pbf',revision:'1'},{url:'/assets/editor-abcdefgh.js'}];
+    const shell=()=>createOfflineShell({assets,cacheName:'app-4',retainedCachePrefixes:['app-','legacy-']});
+    it('keeps only the newest previous version once the download is complete',async()=>{
+      const stores=fixture();seed(stores,'legacy-1','app-1','app-2','app-3');vi.stubGlobal('fetch',vi.fn(async(path:string)=>new Response(path)));
+      await shell().prepare();expect([...stores.keys()]).toEqual(['app-3','app-4']);
+    });
+    it('keeps one more version while the download is incomplete, and never another app or cache',async()=>{
+      const stores=fixture();seed(stores,'app-1','other-1','app-2','app-3');
+      await shell().cleanup();expect([...stores.keys()]).toEqual(['other-1','app-2','app-3','app-4']);
+    });
+    it('reuses a file from the kept version before removing the older ones',async()=>{
+      const stores=fixture();seed(stores,'app-1','app-2','app-3');const fetched=vi.fn(async(path:string)=>new Response(path));vi.stubGlobal('fetch',fetched);
+      const old=createOfflineShell({assets,cacheName:'app-3'});stores.delete('app-3');await old.prepare();const next=shell();await next.cleanup();
+      fetched.mockClear();await next.prepare();expect(fetched).not.toHaveBeenCalled();expect(await(await next.match('/fonts/a.pbf'))!.text()).toBe('/fonts/a.pbf');
+    });
+    it('leaves everything alone while a newer version is installing, and survives storage errors',async()=>{
+      const stores=fixture();seed(stores,'app-1','app-2','app-3');vi.stubGlobal('registration',{installing:{},waiting:null});
+      await shell().cleanup();expect(stores.has('app-1')).toBe(true);
+      vi.stubGlobal('registration',{installing:null,waiting:null});vi.stubGlobal('caches',{keys:async()=>{throw Error('blocked');}});await expect(shell().cleanup()).resolves.toBeUndefined();
+    });
   });
   it('does not let a short input pause restart downloads during the navigation quiet window',async()=>{
     fixture();vi.useFakeTimers();const fetched=vi.fn(async()=>new Response('asset'));vi.stubGlobal('fetch',fetched);

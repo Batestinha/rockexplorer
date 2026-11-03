@@ -33,6 +33,16 @@ export function createOfflineShell({assets,cacheName,retainedCachePrefixes=[],no
     }
   };
   const getCache=()=>caches.open(cacheName);
+  // Old versions' files are removed once they can't be useful. The newest previous
+  // version stays: an open tab may still load from it. An incomplete download keeps
+  // one more, since its missing files can still be reused from there.
+  const cleanup=async()=>{try{
+    if(updateInProgress())return;
+    const others=(await caches.keys()).filter(name=>name!==cacheName&&retainedCachePrefixes.some(prefix=>name.startsWith(prefix)));
+    const saved=new Set((await(await getCache()).keys()).map(request=>new URL(request.url,location.origin).pathname));
+    const kept=[...urls].every(path=>saved.has(path))?1:2;
+    await Promise.all(others.slice(0,Math.max(0,others.length-kept)).map(name=>caches.delete(name)));
+  }catch{/* Storage is best effort: the next activation or download tries again. */}};
   const save=async(cache:Cache,url:string)=>{
     const path=new URL(url,location.origin).pathname;
     if(!urls.has(path)||path.startsWith('/api/')||path.startsWith('/platform-api/'))throw Error('Invalid offline shell asset');
@@ -69,8 +79,9 @@ export function createOfflineShell({assets,cacheName,retainedCachePrefixes=[],no
   };
   return {
     install:()=>download(assets.filter(a=>a.core),false),
-    prepare:()=>{explicit=true;return preparing??(preparing=download(assets,false).finally(()=>{preparing=undefined;explicit=false;}));},
-    prepareBackground:()=>preparing??(preparing=download(assets,true).finally(()=>{preparing=undefined;explicit=false;})),
+    prepare:()=>{explicit=true;return preparing??(preparing=download(assets,false).then(cleanup).finally(()=>{preparing=undefined;explicit=false;}));},
+    prepareBackground:()=>preparing??(preparing=download(assets,true).then(cleanup).finally(()=>{preparing=undefined;explicit=false;})),
+    cleanup,
     // A pointer event must not shorten the quiet window protecting navigation
     // or the first useful map. Explicit offline preparation still bypasses it.
     pause:(milliseconds:number)=>{pausedUntil=Math.max(pausedUntil,Date.now()+Math.max(0,Math.min(milliseconds,30000)));},

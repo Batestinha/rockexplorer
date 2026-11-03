@@ -14,6 +14,13 @@ export function PlaceDetailContent({children}:{children:ReactNode}){
 /** Back for every panel when something sits beneath it in the panel stack; a panel's own Back takes precedence. */
 export const PanelBackContext=createContext<{label:string;onBack:()=>void}|undefined>(undefined);
 
+/** Someone typing keeps their caret: a panel opening or closing elsewhere never takes it. */
+const NON_TEXT_INPUTS=new Set(['button','checkbox','color','file','image','radio','range','reset','submit']);
+export function isTyping(active:Element|null=document.activeElement){
+  if(!(active instanceof HTMLElement))return false;
+  return active.isContentEditable||active.tagName==='TEXTAREA'||active.tagName==='SELECT'||(active.tagName==='INPUT'&&!NON_TEXT_INPUTS.has((active as HTMLInputElement).type));
+}
+
 /** One contextual surface alongside the persistent map; a bottom sheet on phones. */
 export function WorkspacePanel({open,title,summary,onClose,onBack,backLabel,compact=false,className='',children}:{
   open:boolean;title:ReactNode;summary?:ReactNode;onClose:()=>void;onBack?:()=>void;backLabel?:string;compact?:boolean;className?:string;children:ReactNode;
@@ -31,8 +38,8 @@ export function WorkspacePanel({open,title,summary,onClose,onBack,backLabel,comp
     if(!open||!target)return;
     const origin=document.activeElement instanceof HTMLElement?document.activeElement:null,scroll=target.scrollTop;
     target.scrollTop=0;
-    const frame=requestAnimationFrame(()=>panel.current?.querySelector<HTMLButtonElement>('button')?.focus({preventScroll:true}));
-    return()=>{cancelAnimationFrame(frame);target.scrollTop=scroll;if(origin?.isConnected)origin.focus({preventScroll:true});};
+    const frame=requestAnimationFrame(()=>{if(!isTyping())panel.current?.querySelector<HTMLButtonElement>('button')?.focus({preventScroll:true});});
+    return()=>{cancelAnimationFrame(frame);target.scrollTop=scroll;if(origin?.isConnected&&!isTyping())origin.focus({preventScroll:true});};
   },[open,target]);
   return target&&(open||visited)?createPortal(<section ref={panel} className={`explorer-detail-panel ${className}${compact?' explorer-detail-panel--compact':''}`} hidden={!open} data-expanded={expanded}
     aria-label={typeof title==='string' ? title : t("Workspace details")}>
