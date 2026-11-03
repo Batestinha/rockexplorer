@@ -1,3 +1,4 @@
+import {coarseFillScores} from './coarse-fill.js';
 export * from './geology-vector.js';
 import { createHash,randomUUID } from "node:crypto";
 import { constants } from "node:fs";
@@ -5,6 +6,7 @@ import { lstat, mkdir, open, rename, statfs, unlink } from "node:fs/promises";
 import { basename, join } from "node:path";
 import sharp from "sharp";
 export * from './lneg-composite.js';
+export * from './coarse-fill.js';
 import { PMTiles } from "pmtiles";
 import { canonicalJson, coverageAtTile, boundsIntersect, polygonBounds, tileBounds,compareOrthophotoQuality,ORTHOPHOTO_SELECTION_POLICY,
   type ResolvedImagerySource,type RockdevCoverageV4, type RockdevGeoJsonArea, type RockdevNationalMapCatalog } from "@topomare/geography-contracts";
@@ -330,7 +332,7 @@ export class NationalTileService {
     const candidates=coverageAtTile(source?[source]:this.catalog.coverage,z,x,y).filter(s=>(!this.options.offlineOnly||
       s.rights.offlineAllowed&&s.rights.redistributionAllowed)&&(!extent||
       polygonBounds(s.coverage).some(b=>boundsIntersect(b,[extent.west,extent.south,extent.east,extent.north]))));
-    const key=this.keys.key({deliveryVersion:5,policy:ORTHOPHOTO_SELECTION_POLICY,localPublicationRevision:localPublicationRevision??null,revision,sourceId,sources:candidates,
+    const key=this.keys.key({deliveryVersion:6,policy:ORTHOPHOTO_SELECTION_POLICY,localPublicationRevision:localPublicationRevision??null,revision,sourceId,sources:candidates,
       ...(extent?{extent}:{} )},z,x,y);
     return {key,candidates,sourceVersion};
   }
@@ -397,6 +399,10 @@ export class NationalTileService {
   }
   private async render(sources:ImageryCandidate[],z:number,x:number,y:number,localPublicationRevision:string|undefined,notices:ImageryNoDataNotice[]):Promise<TileDelivery> {
     const result=Buffer.alloc(SIZE*SIZE*4),resolvedSources:ResolvedImagerySource[]=[];let failed=false,contributed=false,emptyOnly=true;
+    // Coarse provider filler waits here: a sharper edition may replace it, and the
+    // most detailed one fills whatever none does.
+    const filler=Buffer.alloc(SIZE*SIZE*4),fillerScores=new Float32Array(SIZE*SIZE).fill(Infinity),fillerOwners=new Uint8Array(SIZE*SIZE);
+    const fillerSources:ImageryCandidate[]=[];
     const diagnostics:ImageryTileDiagnostics={policy:ORTHOPHOTO_SELECTION_POLICY,tile:[z,x,y],localPublicationRevision:localPublicationRevision??null,
       failures:[],contributions:[],retryAfterSeconds:null,notices};
     // Native resolution, then acquisition date; local wins equivalent quality.
@@ -416,11 +422,24 @@ export class NationalTileService {
         failed ||= !delivery.complete;let ownsPixel=false;
         if(!delivery.complete)diagnostics.failures.push({sourceId:source.sourceId,sourceVersion:source.sourceVersion,reason:'partial_source_outage'});
         if(!delivery.complete)emptyOnly=false;
+        const coarse=source.local?undefined:coarseFillScores(pixels,SIZE);
+        if(coarse)fillerSources.push(source);
         for(let i=0;i<result.length;i+=4) if(result[i+3]===0 && coverageMask[i+3]!>0 && pixels[i+3]!>0) {
+          const score=coarse?.[i/4];
+          if(score){
+            if(score<fillerScores[i/4]!){
+              pixels.copy(filler,i,i,i+4);filler[i+3]=Math.round(pixels[i+3]!*coverageMask[i+3]!/255);
+              fillerScores[i/4]=score;fillerOwners[i/4]=fillerSources.length-1;
+            }
+            continue;
+          }
           pixels.copy(result,i,i,i+4);result[i+3]=Math.round(pixels[i+3]!*coverageMask[i+3]!/255);contributed=true;ownsPixel=true;
         }
         if(ownsPixel){diagnostics.contributions.push(source.sourceId);resolvedSources.push({sourceId:source.sourceId,sourceVersion:source.sourceVersion,origin:source.origin});}
       } catch(error) {
+        // An older edition with no photo here changes nothing when filler already covers the gap.
+        if(error instanceof NationalTileError&&error.code==='provider_empty_image'&&
+          coverageMask.every((n,i)=>i%4!==3||n===0||result[i]!>0||filler[i]!>0))continue;
         failed=true;
         diagnostics.failures.push({sourceId:source.sourceId,sourceVersion:source.sourceVersion,reason:error instanceof NationalTileError?error.code:'local_imagery_unavailable'});
         if(!(error instanceof NationalTileError&&error.code==='provider_empty_image')){
@@ -429,6 +448,11 @@ export class NationalTileService {
         }
       }
     }
+    const fillerUsed=new Set<ImageryCandidate>();
+    for(let i=0;i<result.length;i+=4) if(result[i+3]===0&&filler[i+3]!>0){
+      filler.copy(result,i,i,i+4);contributed=true;fillerUsed.add(fillerSources[fillerOwners[i/4]!]!);
+    }
+    for(const source of fillerUsed){diagnostics.contributions.push(source.sourceId);resolvedSources.push({sourceId:source.sourceId,sourceVersion:source.sourceVersion,origin:source.origin});}
     // A transparent WMS response can be an ocean or source-boundary gap. Show
     // transparency in the browser without caching it as durable missing data.
     // Transport, decode and HTTP failures still surface as 503.
