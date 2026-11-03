@@ -18,5 +18,5 @@ export function searchOfflineGeography<T extends OfflineEntry>(query:GeographicQ
  const prior=query.geographicCursor?.startsWith(prefix)?query.geographicCursor.slice(prefix.length):undefined,start=prior?matches.findIndex(m=>m.entry.featureId===prior)+1:0;
  if(query.geographicCursor&&(!prior||start===0))throw Error('Downloaded search changed. Refresh the results.');
  const entries=matches.slice(start,start+query.limit).map(m=>m.entry);
- return {state:'READY',entries,nextCursor:start+query.limit<matches.length?prefix+entries.at(-1)!.featureId:null,snapshot:null,coverage:'DOWNLOADED',message:`Searching ${regions.length} downloaded map region${regions.length===1?'':'s'}.`};
+ return {state:'READY',entries,nextCursor:start+query.limit<matches.length?prefix+entries.at(-1)!.featureId:null,snapshot:null,coverage:'DOWNLOADED',message:regions.length===1?'Searching 1 downloaded map region.':`Searching ${regions.length} downloaded map regions.`};
 }

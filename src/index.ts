@@ -36,6 +36,8 @@ export * from './mobile-sheet.js';
 export * from './panel-navigation.js';
 export * from './useBrowsePage.js';
 export * from './useExplorerBrowse.js';
+export * from './useRouteTool.js';
+export * from './useGeographicSearch.js';
 
 export {explorerTheme} from './explorer-theme.js';
 export {explorerPalette,explorerTypography} from './design-tokens.js';
