@@ -23,7 +23,7 @@ describe('visible map failures',()=>{
   expect(mapFailure({...tile('base',1),error:{status:403}})?.kind).toBe('auth');const model=new MapHealth();
   for(let x=0;x<1000;x++)model.fail({...tile('base',x),error:{status:503}});expect(model.failures.size).toBe(64);
  });
- it('reloads failed tiles twice by itself before showing the notice',()=>{
+ it('keeps reloading failed tiles quietly for about two minutes before showing the notice',()=>{
   vi.useFakeTimers();try{
    const handlers=new Map<string,(event:never)=>void>();const shown:unknown[]=[];let reloads=0;
    const element=(tag:string)=>({tag,hidden:false,textContent:'',className:'',type:'',setAttribute(){},append(){},addEventListener(){},removeEventListener(){},remove(){}});
@@ -32,9 +32,8 @@ describe('visible map failures',()=>{
     getSource:()=>({tiles:['t'],setTiles(){reloads++;}}),getStyle:()=>({layers:[{id:'a',source:'overlay'}]}),on:(name:string,handler:(event:never)=>void)=>handlers.set(name,handler),off(){}};
    installMapHealth(map as never,key=>key);const notice=shown[0] as {hidden:boolean};
    const fail=()=>{handlers.get('error')!({sourceId:'overlay',tile:{tileID:{canonical:{z:1,x:0,y:0}}},error:{status:503}} as never);vi.advanceTimersByTime(700);};
-   fail();expect(notice.hidden).toBe(true);vi.advanceTimersByTime(3000);expect(reloads).toBe(1);
-   fail();expect(notice.hidden).toBe(true);vi.advanceTimersByTime(6000);expect(reloads).toBe(2);
-   fail();expect(notice.hidden).toBe(false);
+   for(const [index,seconds] of [3,8,15,30,60].entries()){fail();expect(notice.hidden).toBe(true);vi.advanceTimersByTime(seconds*1000);expect(reloads).toBe(index+1);}
+   fail();expect(notice.hidden).toBe(false);vi.advanceTimersByTime(60000);expect(reloads).toBe(6);
   }finally{vi.useRealTimers();}
  });
  it('never retries for expired access',()=>{

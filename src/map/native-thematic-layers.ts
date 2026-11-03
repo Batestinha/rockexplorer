@@ -152,6 +152,7 @@ export class NativeThematicLayers {
       }
       const pattern:ExpressionSpecification=['concat',hatchPrefix,String(thematicStack(item.layer.key)%2)+':',color as ExpressionSpecification];
       this.map.setPaintProperty(id+'-fill','fill-pattern',hatch?pattern:undefined);
+      this.map.setPaintProperty(id+'-line','line-width',hatch?2:1.5);
       this.hatched.set(id,hatch);
       this.reveal(id,item.state.opacity,!this.replaces.has(id));
       this.owned.set(id,signature);
@@ -162,7 +163,7 @@ export class NativeThematicLayers {
     this.scheduleReport();
   }
   private reveal(id:string,opacity:number,visible:boolean){
-    for(const [suffix,property,value] of [['-fill','fill-opacity',this.hatched.get(id)?hatchOpacity(opacity):opacity],['-mixed','fill-opacity',opacity],['-line','line-opacity',.85],['-points','circle-opacity',1],['-points','circle-stroke-opacity',1]] as const){
+    for(const [suffix,property,value] of [['-fill','fill-opacity',this.hatched.get(id)?hatchOpacity(opacity):opacity],['-mixed','fill-opacity',opacity],['-line','line-opacity',this.hatched.get(id)?1:.85],['-points','circle-opacity',1],['-points','circle-stroke-opacity',1]] as const){
       if(!this.map.getLayer(id+suffix))continue;
       this.map.setPaintProperty(id+suffix,property,visible?value:0,{validate:false});
       if(!visible)this.map.setPaintProperty(id+suffix,`${property}-transition`,{duration:0},{validate:false});
