@@ -65,3 +65,8 @@ it('classifies rocks the same way as Rockdev',async()=>{
  expect(classifyRockTypeUnit({name:'Ortognaisses graníticos',lithology:null})).toEqual(['gneiss']);
  expect(classifyRockTypeUnit({name:'Areias eólicas',lithology:null})).toEqual(['unclassified']);
 });
+it('draws parcels as outlines from zoom 13 and says so below it',()=>{
+ const f=fixture(),parcels={layer:{id:'parcels',displayReleaseId:'r',key:'land.cadastre',title:'Registos',color:'#ffb703',tiles:'/c'},state:{id:'parcels',visible:true,opacity:.45},categories:[],rockTypes:[]} as never;
+ f.run(parcels);const [id]=[...f.sources.keys()];
+ expect((f.sources.get(id!) as unknown as {minzoom:number}).minzoom).toBe(13);expect(f.paint.get(id+'-fill|fill-pattern')).toBeUndefined();expect(f.paint.get(id+'-line|line-opacity')).toBeCloseTo(.99);
+});

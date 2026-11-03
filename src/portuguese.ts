@@ -314,4 +314,5 @@ export const portuguese:Record<string,string>={
   'Lifecycle stages':'Fases do ciclo de vida',
   'Grades follow the SAC hiking scale and describe mapped tags; they do not guarantee access or route suitability.':'Os graus seguem a escala SAC e descrevem etiquetas cartografadas; não garantem acesso nem adequação do percurso.',
   "The orthophoto service is slow right now. Retrying automatically.":"O serviço de ortofotos está lento neste momento. A tentar novamente automaticamente.",
+  "Zoom in to see parcels.":"Aproxime para ver os prédios.",
 };

@@ -5,6 +5,17 @@ import {CADASTRAL_SOURCE,CoordinateContextRequestSchema,CadastralContextSchema,C
   RockdevGeoJsonAreaSchema,geologyContains,type CadastralRelease} from '@topomare/geography-contracts';
 import type {DatabasePool} from './database.js';
 import {DiscoveryArtifactStore} from './discovery-artifact-store.js';
+import {discoveryUuid} from './discovery-support.js';
+import {MemoryBoundedCache} from './memory-bounded-cache.js';
+
+/** Parcel outlines come from the same immutable download as point lookups, so the map follows its refresh. */
+export const CADASTRAL_OVERLAY_ID=discoveryUuid('rockdev:cadastral-overlay:1');
+export const CADASTRAL_MINIMUM_ZOOM=13;
+const CADASTRAL_TILE_SQL=`WITH box AS(SELECT ST_TileEnvelope($2,$3,$4) g),
+  input AS(SELECT ST_Boundary(ST_Transform(ST_SetSRID(ST_GeomFromGeoJSON(r.geometry),4326),3857)) g FROM json_to_recordset($1::json) r(geometry json)),
+  tile AS(SELECT ''::text category,''::text "rockTypeIds",false mixed,'boundary' kind,ST_AsMVTGeom(input.g,box.g,4096,16,true) geom FROM input,box)
+  SELECT coalesce(ST_AsMVT(tile,'objects',4096,'geom'),'') bytes FROM tile WHERE geom IS NOT NULL`;
+const tileBounds=(z:number,x:number,y:number)=>{const n=2**z,lat=(row:number)=>Math.atan(Math.sinh(Math.PI*(1-2*row/n)))*180/Math.PI;return {west:x/n*360-180,east:(x+1)/n*360-180,south:lat(y+1),north:lat(y)};};
 
 /** Only immutable local data is consulted. No network dependency or fallback. */
 export class CadastralContextService {
@@ -21,6 +32,43 @@ export class CadastralContextService {
     await pending;
     // Retain the inexpensive immutable path/size check on every use.
     return this.store.path(shard.artifact);
+  }
+  private tiles=new MemoryBoundedCache<Buffer>(32*1024**2,1024,30*60_000);
+  private async active(){
+    const row=(await this.pool.query(`SELECT r.id,r.manifest,s.state,s.failure,s.next_refresh_at FROM rockexplorer.land_data_sources s
+      JOIN rockexplorer.land_data_releases r ON r.id=s.active_release_id WHERE s.key='dgt-cadastro' AND s.enabled`)).rows[0];
+    return row?{...row,release:CadastralReleaseSchema.parse(row.manifest)}:undefined;
+  }
+  /** The map layer for the active download: the same stale rule as coordinate lookups. */
+  async overlayLayer(){
+    const row=await this.active();if(!row)return undefined;
+    const stale=row.state==='FAILED'||Boolean(row.failure)||!row.next_refresh_at||new Date(row.next_refresh_at)<=this.now();
+    return {id:CADASTRAL_OVERLAY_ID,key:'land.cadastre',title:'Registos cadastrais',group:'PLANNING' as const,color:'#ffb703',snapshotId:row.id as string,
+      status:stale?'STALE' as const:'READY' as const,failure:row.failure??null,selectable:false,sourceUrl:CADASTRAL_SOURCE.url,metadataUrl:CADASTRAL_SOURCE.metadataUrl,
+      attribution:CADASTRAL_SOURCE.title,license:'Source attribution and source-specific reuse terms apply.',acquiredAt:row.release.acquiredAt,sourceDate:null,
+      featureCount:row.release.shards.reduce((sum:number,shard:{featureCount:number})=>sum+shard.featureCount,0),
+      tiles:`/v2/rockdev/overlays/${CADASTRAL_OVERLAY_ID}/${row.id}/tiles/{z}/{x}/{y}.mvt`,displayReleaseId:row.id as string,sourceBindings:[],geologyRevision:null};
+  }
+  async overlayTile(raw:unknown):Promise<Buffer>{
+    const p=z.object({sourceId:z.string().uuid(),releaseId:z.string().uuid(),z:z.coerce.number().int().min(0).max(22),x:z.coerce.number().int().nonnegative(),y:z.coerce.number().int().nonnegative()}).strict().parse(raw);
+    if(p.z<CADASTRAL_MINIMUM_ZOOM)return Buffer.alloc(0);
+    const key=`${p.releaseId}:${p.z}/${p.x}/${p.y}`,hit=this.tiles.get(key);if(hit)return hit;
+    const row=await this.active();if(!row||row.id!==p.releaseId)return Buffer.alloc(0);
+    const b=tileBounds(p.z,p.x,p.y),features:{geometry:unknown}[]=[],seen=new Set<number>();let bytes=0;
+    for(const shard of row.release.shards as CadastralRelease['shards']){
+      const s=shard.bounds;if(b.east<s[0]||b.west>s[2]||b.north<s[1]||b.south>s[3])continue;
+      const db=new DatabaseSync(await this.path(shard),{readOnly:true});
+      try{
+        db.exec('PRAGMA query_only=ON; PRAGMA trusted_schema=OFF; PRAGMA cache_size=-2048');
+        for(const part of db.prepare(`SELECT p.id,p.geometry FROM part_bounds i JOIN parts p ON p.id=i.id WHERE i.west<=? AND i.east>=? AND i.south<=? AND i.north>=? ORDER BY p.id LIMIT 8001`).iterate(b.east,b.west,b.north,b.south)){
+          if(seen.size>=8000)return Buffer.alloc(0);seen.add(Number(part.id));
+          const packet=gunzipSync(part.geometry as Uint8Array,{maxOutputLength:1024**2}).toString('utf8');bytes+=packet.length;
+          if(bytes>16*1024**2)return Buffer.alloc(0);features.push({geometry:JSON.parse(packet)});
+        }
+      }finally{db.close();}
+    }
+    const tile=features.length?Buffer.from((await this.pool.query<{bytes:Buffer}>(CADASTRAL_TILE_SQL,[JSON.stringify(features),p.z,p.x,p.y])).rows[0]?.bytes??Buffer.alloc(0)):Buffer.alloc(0);
+    this.tiles.set(key,tile,tile.length+128);return tile;
   }
   async context(raw:unknown,signal:AbortSignal){
     const {coordinate}=CoordinateContextRequestSchema.parse(raw),[x,y]=coordinate;
@@ -64,7 +112,7 @@ export class CadastralContextService {
     }catch(error){
       signal.throwIfAborted();
       return CadastralContextSchema.parse({...common,observedAt,status:'UNAVAILABLE',
-        message:'No usable complete local cadastral snapshot is available. Open SNIC or retry after acquisition.',parcels:[]});
+        message:'No usable complete local cadastral snapshot is available. Retry after acquisition.',parcels:[]});
     }
   }
 }

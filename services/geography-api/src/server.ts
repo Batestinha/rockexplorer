@@ -22,7 +22,7 @@ import {GeographyService} from './geography-service.js';
 import {GeographicSearchService} from './geographic-search-service.js';
 import {NavigationService} from './navigation-service.js';
 import {LandContextService,landDatasetStatus,requestLandRefresh} from './land-context-service.js';
-import {CadastralContextService} from './cadastral-context-service.js';
+import {CADASTRAL_OVERLAY_ID,CadastralContextService} from './cadastral-context-service.js';
 import {RockdevMapAppearanceService} from './map-appearance-service.js';
 import {icnfCatalog,icnfTile,identifyIcnf} from './icnf-overlay-service.js';
 import {overlayDisplayCatalog,overlayDisplayTile,overlayDisplayTileCache} from './overlay-display-service.js';
@@ -137,8 +137,8 @@ export function buildServer(input:ServerInput){
       case 'icnf.catalog':result=await read(icnfCatalog);break;
       case 'icnf.identify':result=await read(c=>identifyIcnf(c,args[0]));break;
       case 'icnf.tile':result=await read(c=>icnfTile(c,args[0]));break;
-      case 'overlays.displayCatalog':result=await read(overlayDisplayCatalog);break;
-      case 'overlays.displayTile':{const tile=await budgeted(budgetOverlayTileRead,c=>overlayDisplayTile(c,args[0],args[1],true,overlayCache));reply.header('x-rockdev-map-detail',String(tile.detail));result=tile.bytes;break;}
+      case 'overlays.displayCatalog':{const base=await read(overlayDisplayCatalog),parcels=await cadastre.overlayLayer();result=parcels?{...base,layers:[...base.layers,parcels]}:base;break;}
+      case 'overlays.displayTile':{if((args[0] as {sourceId?:string})?.sourceId===CADASTRAL_OVERLAY_ID){result=await cadastre.overlayTile(args[0]);break;}const tile=await budgeted(budgetOverlayTileRead,c=>overlayDisplayTile(c,args[0],args[1],true,overlayCache));reply.header('x-rockdev-map-detail',String(tile.detail));result=tile.bytes;break;}
       case 'overlays.catalog':result=await read(async c=>{const base=await overlayCatalog(c);return {...base,layers:[...await landOverlayCatalog(c),...base.layers]};});break;
       case 'overlays.features':result=await read(c=>searchOverlayFeatures(c,args[0]));break;
       case 'overlays.identify':result=await read(c=>identifyOverlayObjects(c,args[0],layers.geology));break;
