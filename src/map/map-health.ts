@@ -64,6 +64,9 @@ export function installMapHealth(map:LibreMap,t:(key:string)=>string){
   const styleChanged=()=>{visible=undefined;render();};
   const reload=()=>{
     const ids=new Set([...model.failures.values()].filter(f=>f.kind!=='auth').map(f=>f.source));
+    // MapLibre would mark a failed tile as reloading and try to draw it with no image yet, which aborts the frame.
+    const managers=(map as unknown as {style?:{tileManagers?:Record<string,{_tiles?:Record<string,{state:string}>}>;sourceCaches?:Record<string,{_tiles?:Record<string,{state:string}>}>}}).style;
+    for(const id of ids)for(const tile of Object.values((managers?.tileManagers??managers?.sourceCaches)?.[id]?._tiles??{}))if(tile.state==='errored')tile.state='loading';
     for(const id of ids){const source=map.getSource(id) as unknown as {tiles?:string[];url?:string;setTiles?:(tiles:string[])=>void;setUrl?:(url:string)=>void}|undefined;
       if(source?.tiles&&source.setTiles)source.setTiles([...source.tiles]);else if(source?.url&&source.setUrl)source.setUrl(source.url);}
   };

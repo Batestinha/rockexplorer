@@ -14,7 +14,7 @@ import {MemoryBoundedCache} from './memory-bounded-cache.js';
 
 type Release={revision:string;packet:GeologyDataRelease};
 // Bump when the same data release is drawn differently, so saved tiles are not reused.
-const LOW_ZOOM_TILE_VERSION='display-2',LOW_ZOOM_MAXIMUM=9;
+const LOW_ZOOM_TILE_VERSION='display-3',LOW_ZOOM_MAXIMUM=9;
 /** Every tile touching the bounds at a zoom. */
 export function tilesCovering([west,south,east,north]:readonly number[],z:number):{z:number;x:number;y:number}[]{
   const n=2**z,column=(lon:number)=>Math.min(n-1,Math.floor((lon+180)/360*n)),row=(lat:number)=>Math.min(n-1,Math.floor((1-Math.asinh(Math.tan(lat*Math.PI/180))/Math.PI)/2*n));

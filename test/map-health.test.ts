@@ -67,3 +67,14 @@ it('names a slow orthophoto service, and auth comes first',async()=>{
  expect(healthMessage([imagery,other])).toContain('temporarily unavailable');
  expect(healthMessage([{...imagery,kind:'auth'},other])).toContain('Sign in');
 });
+it('keeps a failed tile out of the draw list while it reloads',()=>{
+ vi.useFakeTimers();try{
+  const handlers=new Map<string,(event:never)=>void>(),tile={state:'errored'};let stateAtReload='';
+  const element=(tag:string)=>({tag,hidden:false,textContent:'',className:'',type:'',setAttribute(){},append(){},addEventListener(){},removeEventListener(){},remove(){}});
+  const map={style:{tileManagers:{overlay:{_tiles:{a:tile}}}},getContainer:()=>({ownerDocument:{createElement:element},append(){}}),getZoom:()=>10,getBounds:()=>({getWest:()=>-180,getEast:()=>180,getSouth:()=>-85,getNorth:()=>85}),
+   getSource:()=>({tiles:['t'],setTiles(){stateAtReload=tile.state;}}),getStyle:()=>({layers:[{id:'a',source:'overlay'}]}),on:(name:string,handler:(event:never)=>void)=>handlers.set(name,handler),off(){}};
+  installMapHealth(map as never,key=>key);
+  handlers.get('error')!({sourceId:'overlay',tile:{tileID:{canonical:{z:1,x:0,y:0}}},error:{status:503}} as never);vi.advanceTimersByTime(3700);
+  expect(stateAtReload).toBe('loading');
+ }finally{vi.useRealTimers();}
+});

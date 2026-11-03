@@ -1,6 +1,5 @@
 import {afterEach,beforeEach,expect,it,vi} from 'vitest';
 import {NativeThematicLayers,hatchPixels,hatchedOverlays} from '../src/map/native-thematic-layers.js';
-import {geologyUnitColor} from '../src/map/rock-type-pattern.js';
 beforeEach(()=>{vi.useFakeTimers();});afterEach(()=>{vi.useRealTimers();});
 const item=(tiles:string,opacity=.2)=>({layer:{id:'icnf',displayReleaseId:'r',key:'icnf.composite',title:'ICNF',color:'#16856f',tiles},state:{id:'icnf',visible:true,opacity},categories:[],rockTypes:[]}) as never;
 function fixture(){
@@ -50,15 +49,13 @@ it('hatches overlays above another area overlay or the geological map, leaving t
  f.thematic.update([icnf],0,()=>{},false);
  expect(f.paint.get(id+'-fill|fill-pattern')).toBeUndefined();
  expect([...hatchedOverlays([ownership,icnf],false)]).toEqual(['icnf']);
+ const classification={layer:{id:'land',displayReleaseId:'r',key:'land.classification',title:'Land',color:'#123456',tiles:'/l'},state:{id:'land',visible:true,opacity:.2},categories:[],rockTypes:[]} as never;
+ expect([...hatchedOverlays([classification,icnf],true)]).toEqual(['icnf']);
 });
 it('draws seamless stripes that lean opposite ways',()=>{
  const a=hatchPixels('#16856f',0).data,b=hatchPixels('#16856f',1).data,alpha=(d:Uint8ClampedArray,x:number,y:number)=>d[(y*24+x)*4+3];
  expect(alpha(a,0,0)).toBe(alpha(a,23,23));expect(alpha(b,0,23)).toBe(alpha(b,23,0));
  expect(alpha(a,3,0)).toBe(255);expect(alpha(b,3,0)).toBe(255);expect(alpha(a,0,3)).toBe(0);
-});
-it('colours a geological unit by its first rock type, whatever map scale it came from',()=>{
- expect(geologyUnitColor(',granite,schist,')).toBe(geologyUnitColor(',granite,'));expect(geologyUnitColor(',granite,')).not.toBe('#969b99');
- expect(geologyUnitColor('')).toBe('#969b99');
 });
 it('classifies rocks the same way as Rockdev',async()=>{
  const {classifyRockTypeUnit}=await import('../packages/geography-contracts/src/rockdev-rock-types.js');

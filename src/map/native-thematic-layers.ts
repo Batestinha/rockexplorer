@@ -18,13 +18,15 @@ export function hatchPixels(color:string,direction:number){
   }
   return {width:size,height:size,data};
 }
-/** The lowest area overlay stays solid. Anything above it, or above the geological map, is hatched. */
+/** Land classification is always solid: its colours are the information. Other overlays above an area overlay, or above the geological map, are hatched. */
 export function hatchedOverlays(layers:readonly NativeThematicLayer[],underlay:boolean){
   const stacks=layers.map(item=>thematicStack(item.layer.key)),lowest=Math.min(...stacks);
-  return new Set(layers.filter((_,index)=>underlay||stacks[index]!>lowest).map(item=>item.layer.id));
+  return new Set(layers.filter((item,index)=>item.layer.key!=='land.classification'&&(underlay||stacks[index]!>lowest)).map(item=>item.layer.id));
 }
 // Stripes cover less of the map than a fill, so the same slider value needs more strength to read as clearly.
 const hatchOpacity=(opacity:number)=>Math.min(1,opacity*3.5);
+// A solid overlay sharing the map keeps enough strength to read through what lies around it.
+const OVERLAPPED_SOLID_OPACITY=.6;
 const sourceBase=(item:NativeThematicLayer,retry:number)=>`${prefix}${item.layer.id}:${item.layer.displayReleaseId}:${retry}`;
 // Tiles that change (ICNF's chosen datasets) get their own source, so the old one can stay until the new one is ready.
 const sourceId=(item:NativeThematicLayer,retry:number)=>{const query=item.layer.tiles?.split('?')[1];return sourceBase(item,retry)+(query?':'+query:'');};
@@ -57,6 +59,7 @@ export class NativeThematicLayers {
   private images=new Set<string>();
   private failed=new Set<string>();
   private hatched=new Map<string,boolean>();
+  private strokedSolid=new Set<string>();
   private replaces=new Map<string,string>();
   private replacing=new Set<string>();
   private timer:ReturnType<typeof setTimeout>|undefined;
@@ -123,7 +126,7 @@ export class NativeThematicLayers {
     const before=this.map.getStyle().layers.find(l=>l.id.startsWith('rockdev-thematic')||!l.id.startsWith(prefix)&&!l.id.startsWith('rockdev-raster-')&&
       (l.id.startsWith('rockdev-outdoor:')&&l.type==='line'||l.id.startsWith('rockdev-overlay:')||l.id.startsWith('rockdev-selected-footprint')||l.id.startsWith('rockdev-place')||l.id.startsWith('rockdev-detector')||l.id.includes('annotation')||l.type==='symbol'))?.id;
     for(const item of [...layers].sort((a,b)=>thematicStack(a.layer.key)-thematicStack(b.layer.key))){
-      const id=sourceId(item,retry),hatch=hatched.has(item.layer.id),signature=JSON.stringify(item)+hatch;
+      const id=sourceId(item,retry),hatch=hatched.has(item.layer.id),signature=JSON.stringify(item)+hatch+(underlay||layers.length>1);
       if(this.owned.get(id)===signature&&this.map.getSource(id))continue;
       changed=true;
       if(!this.map.getSource(id)){
@@ -152,7 +155,9 @@ export class NativeThematicLayers {
       }
       const pattern:ExpressionSpecification=['concat',hatchPrefix,String(thematicStack(item.layer.key)%2)+':',color as ExpressionSpecification];
       this.map.setPaintProperty(id+'-fill','fill-pattern',hatch?pattern:undefined);
-      this.map.setPaintProperty(id+'-line','line-width',hatch?2:1.5);
+      const solidOverlapped=!hatch&&(underlay||layers.length>1)&&item.layer.key==='land.classification';
+      if(solidOverlapped)this.strokedSolid.add(id);else this.strokedSolid.delete(id);
+      this.map.setPaintProperty(id+'-line','line-width',hatch||solidOverlapped?2:1.5);
       this.hatched.set(id,hatch);
       this.reveal(id,item.state.opacity,!this.replaces.has(id));
       this.owned.set(id,signature);
@@ -163,7 +168,7 @@ export class NativeThematicLayers {
     this.scheduleReport();
   }
   private reveal(id:string,opacity:number,visible:boolean){
-    for(const [suffix,property,value] of [['-fill','fill-opacity',this.hatched.get(id)?hatchOpacity(opacity):opacity],['-mixed','fill-opacity',opacity],['-line','line-opacity',this.hatched.get(id)?1:.85],['-points','circle-opacity',1],['-points','circle-stroke-opacity',1]] as const){
+    for(const [suffix,property,value] of [['-fill','fill-opacity',this.hatched.get(id)?hatchOpacity(opacity):this.strokedSolid.has(id)?Math.max(opacity,OVERLAPPED_SOLID_OPACITY):opacity],['-mixed','fill-opacity',opacity],['-line','line-opacity',this.hatched.get(id)||this.strokedSolid.has(id)?1:.85],['-points','circle-opacity',1],['-points','circle-stroke-opacity',1]] as const){
       if(!this.map.getLayer(id+suffix))continue;
       this.map.setPaintProperty(id+suffix,property,visible?value:0,{validate:false});
       if(!visible)this.map.setPaintProperty(id+suffix,`${property}-transition`,{duration:0},{validate:false});
