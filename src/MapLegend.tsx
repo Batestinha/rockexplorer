@@ -28,6 +28,8 @@ const sacDefinitions:Record<number,string>={
 };
 const line=(color:string,dash?:string,width=3)=><svg width="34" height="12" viewBox="0 0 34 12" aria-hidden="true"><path d="M0 6H34" stroke={color} strokeWidth={width} {...(dash?{strokeDasharray:dash}:{})}/></svg>;
 
+// A pale edge keeps the darkest grades readable on a dark panel.
+const gradeLine=(color:string)=><svg width="34" height="12" viewBox="0 0 34 12" aria-hidden="true"><path d="M0 6H34" stroke="#fff" strokeOpacity=".7" strokeWidth="5"/><path d="M0 6H34" stroke={color} strokeWidth="3"/></svg>;
 const roadLine=(color:string,edge:string,width:number)=><svg width="34" height="12" viewBox="0 0 34 12" aria-hidden="true"><path d="M0 6H34" stroke={edge} strokeWidth={width+2}/><path d="M0 6H34" stroke={color} strokeWidth={width}/></svg>;
 const ROAD_LEGEND=[
   {label:'Motorway',color:OUTDOOR_ROAD_COLORS.motorway,width:4},
@@ -68,7 +70,7 @@ export function MapLegend({content,open,onOpenChange}:{content:ExplorerLegendCon
     ...(content.groups??[]).map(section),
     paths?section({key:'paths',title:'Trails & paths',toggle:content.trailsToggle,body:<>
       {graded?<>
-        {OUTDOOR_DIFFICULTIES.map(item=><span className="legend-row legend-row--explained" key={item.tag}>{line(item.color)}<span>{t(item.label)}<small>{t(sacDefinitions[item.grade]!)}</small></span></span>)}
+        {OUTDOOR_DIFFICULTIES.map(item=><span className="legend-row legend-row--explained" key={item.tag}>{gradeLine(item.color)}<span>{t(item.label)}<small>{t(sacDefinitions[item.grade]!)}</small></span></span>)}
         {row(line(OUTDOOR_NEUTRAL),t('Unrated path'))}
         <Typography.Paragraph type="secondary">{t('Grades follow the SAC hiking scale and describe mapped tags; they do not guarantee access or route suitability.')}</Typography.Paragraph></>:null}
       {content.rockdevTrails?row(line(OUTDOOR_NEUTRAL,'5 3'),t('Rockdev trail · dashed, coloured by difficulty')):null}
