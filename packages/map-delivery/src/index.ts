@@ -1,4 +1,4 @@
-import {coarseFillScores} from './coarse-fill.js';
+import {COARSE_FILL_CLEAR_IMPROVEMENT,coarseFillScores} from './coarse-fill.js';
 export * from './geology-vector.js';
 import { createHash,randomUUID } from "node:crypto";
 import { constants } from "node:fs";
@@ -332,7 +332,7 @@ export class NationalTileService {
     const candidates=coverageAtTile(source?[source]:this.catalog.coverage,z,x,y).filter(s=>(!this.options.offlineOnly||
       s.rights.offlineAllowed&&s.rights.redistributionAllowed)&&(!extent||
       polygonBounds(s.coverage).some(b=>boundsIntersect(b,[extent.west,extent.south,extent.east,extent.north]))));
-    const key=this.keys.key({deliveryVersion:6,policy:ORTHOPHOTO_SELECTION_POLICY,localPublicationRevision:localPublicationRevision??null,revision,sourceId,sources:candidates,
+    const key=this.keys.key({deliveryVersion:7,policy:ORTHOPHOTO_SELECTION_POLICY,localPublicationRevision:localPublicationRevision??null,revision,sourceId,sources:candidates,
       ...(extent?{extent}:{} )},z,x,y);
     return {key,candidates,sourceVersion};
   }
@@ -399,9 +399,10 @@ export class NationalTileService {
   }
   private async render(sources:ImageryCandidate[],z:number,x:number,y:number,localPublicationRevision:string|undefined,notices:ImageryNoDataNotice[]):Promise<TileDelivery> {
     const result=Buffer.alloc(SIZE*SIZE*4),resolvedSources:ResolvedImagerySource[]=[];let failed=false,contributed=false,emptyOnly=true;
-    // Coarse provider filler waits here: a sharper edition may replace it, and the
-    // most detailed one fills whatever none does.
-    const filler=Buffer.alloc(SIZE*SIZE*4),fillerScores=new Float32Array(SIZE*SIZE).fill(Infinity),fillerOwners=new Uint8Array(SIZE*SIZE);
+    // Coarse provider filler waits here. A sharper edition replaces it, and it fills
+    // whatever none improves. The newest clear improvement stays, because each
+    // further edition adds another colour seam for a small gain.
+    const filler=Buffer.alloc(SIZE*SIZE*4),fillerScores=new Float32Array(SIZE*SIZE).fill(Infinity),fillerOwners=new Uint8Array(SIZE*SIZE),fillerSettled=new Uint8Array(SIZE*SIZE);
     const fillerSources:ImageryCandidate[]=[];
     const diagnostics:ImageryTileDiagnostics={policy:ORTHOPHOTO_SELECTION_POLICY,tile:[z,x,y],localPublicationRevision:localPublicationRevision??null,
       failures:[],contributions:[],retryAfterSeconds:null,notices};
@@ -425,11 +426,13 @@ export class NationalTileService {
         const coarse=source.local?undefined:coarseFillScores(pixels,SIZE);
         if(coarse)fillerSources.push(source);
         for(let i=0;i<result.length;i+=4) if(result[i+3]===0 && coverageMask[i+3]!>0 && pixels[i+3]!>0) {
+          if(fillerSettled[i/4])continue;
           const score=coarse?.[i/4];
           if(score){
-            if(score<fillerScores[i/4]!){
+            const first=fillerScores[i/4]===Infinity;
+            if(first||score<fillerScores[i/4]!-COARSE_FILL_CLEAR_IMPROVEMENT){
               pixels.copy(filler,i,i,i+4);filler[i+3]=Math.round(pixels[i+3]!*coverageMask[i+3]!/255);
-              fillerScores[i/4]=score;fillerOwners[i/4]=fillerSources.length-1;
+              fillerScores[i/4]=score;fillerOwners[i/4]=fillerSources.length-1;fillerSettled[i/4]=first?0:1;
             }
             continue;
           }

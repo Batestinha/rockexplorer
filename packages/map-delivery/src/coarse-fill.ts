@@ -5,6 +5,8 @@ const MINIMUM_FILLER_CELLS=20;
 const MAXIMUM_HOLE_CELLS=8;
 /** Measured on DGT tiles 11-03: filler 0.64-1, real photos mostly below 0.4. */
 export const COARSE_FILL_IDENTICAL_SHARE=.6;
+/** How far below the newest edition's score an older one must be to replace it. */
+export const COARSE_FILL_CLEAR_IMPROVEMENT=.05;
 
 /**
  * Scores pixels where a provider stretched very coarse filler over a gap in its
