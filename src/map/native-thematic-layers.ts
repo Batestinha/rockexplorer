@@ -18,11 +18,8 @@ export function hatchPixels(color:string,direction:number){
   }
   return {width:size,height:size,data};
 }
-/** Land classification is always solid: its colours are the information. Other overlays above an area overlay, or above the geological map, are hatched. */
-export function hatchedOverlays(layers:readonly NativeThematicLayer[],underlay:boolean){
-  const stacks=layers.map(item=>thematicStack(item.layer.key)),lowest=Math.min(...stacks);
-  return new Set(layers.filter((item,index)=>item.layer.key!=='land.classification'&&(underlay||stacks[index]!>lowest)).map(item=>item.layer.id));
-}
+/** One rule whatever else is on: designation overlays are always striped with a border; land classification and rock types stay solid, because their colours are the information. */
+export const overlayIsHatched=(key:string)=>key.startsWith('icnf.')||key==='land.ownership';
 // Stripes cover less of the map than a fill, so the same slider value needs more strength to read as clearly.
 const hatchOpacity=(opacity:number)=>Math.min(1,opacity*3.5);
 // A solid overlay sharing the map keeps enough strength to read through what lies around it.
@@ -109,7 +106,6 @@ export class NativeThematicLayers {
     const key=JSON.stringify(report);if(key!==this.lastReport){this.lastReport=key;this.notify(report);}
   }
   update(layers:readonly NativeThematicLayer[],retry:number,notify:(report:NativeThematicReport)=>void,underlay=false){
-    const hatched=hatchedOverlays(layers,underlay);
     this.layers=layers;this.retry=retry;this.notify=notify;
     const desired=new Set(layers.map(item=>sourceId(item,retry)));
     let changed=false;
@@ -126,7 +122,7 @@ export class NativeThematicLayers {
     const before=this.map.getStyle().layers.find(l=>l.id.startsWith('rockdev-thematic')||!l.id.startsWith(prefix)&&!l.id.startsWith('rockdev-raster-')&&
       (l.id.startsWith('rockdev-outdoor:')&&l.type==='line'||l.id.startsWith('rockdev-overlay:')||l.id.startsWith('rockdev-selected-footprint')||l.id.startsWith('rockdev-place')||l.id.startsWith('rockdev-detector')||l.id.includes('annotation')||l.type==='symbol'))?.id;
     for(const item of [...layers].sort((a,b)=>thematicStack(a.layer.key)-thematicStack(b.layer.key))){
-      const id=sourceId(item,retry),hatch=hatched.has(item.layer.id),signature=JSON.stringify(item)+hatch+(underlay||layers.length>1);
+      const id=sourceId(item,retry),hatch=overlayIsHatched(item.layer.key),signature=JSON.stringify(item)+hatch+(underlay||layers.length>1);
       if(this.owned.get(id)===signature&&this.map.getSource(id))continue;
       changed=true;
       if(!this.map.getSource(id)){
