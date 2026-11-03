@@ -1,3 +1,4 @@
+import type {MapWaterReader} from '@topomare/geography-map-delivery';
 import sharp from 'sharp';
 import type {DatabasePool} from './database.js';
 import {budgetOverlayTileRead} from './map-read-budget.js';
@@ -9,20 +10,22 @@ const MASK_SQL=`WITH box AS NOT MATERIALIZED(SELECT ST_TileEnvelope($2,$3,$4) g)
   WHERE mask_id=$1 AND p.geometry&&box.g ORDER BY kind LIMIT 30000`;
 const ACTIVE_MASK_SQL=`SELECT r.terrestrial_mask_id id,(SELECT ST_Extent(ST_Transform(geometry,4326))::text FROM rockexplorer.icnf_terrestrial_mask_parts m WHERE m.mask_id=r.terrestrial_mask_id AND kind='water') extent
   FROM rockexplorer.icnf_overlay_activation a JOIN rockexplorer.icnf_overlay_releases r ON r.id=a.release_id WHERE a.singleton LIMIT 1`;
+// ST_AsSVG negates y, and maskSvg flips it back.
+const WHOLE_TILE=`M 0 0 L ${SIZE} 0 L ${SIZE} -${SIZE} L 0 -${SIZE} Z`;
 type Query=Pick<DatabasePool,'query'>;
 export type MaskRow={kind:string;svg:string|null};
 /** Land drawn white, then water drawn black: parts need no union, which fails on national geometry. */
-export function maskSvg(rows:readonly MaskRow[]){
+export function maskSvg(rows:readonly MaskRow[],mapWater:readonly string[]=[]){
   const paths=rows.flatMap(row=>row.svg?[`<path d="${row.svg}" fill="${row.kind==='water'?'#000':'#fff'}" fill-rule="evenodd"/>`]:[]);
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${SIZE}" height="${SIZE}" viewBox="0 0 ${SIZE} ${SIZE}"><rect width="${SIZE}" height="${SIZE}" fill="#000"/><g transform="scale(1,-1)">${paths.join('')}</g></svg>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${SIZE}" height="${SIZE}" viewBox="0 0 ${SIZE} ${SIZE}"><rect width="${SIZE}" height="${SIZE}" fill="#000"/><g transform="scale(1,-1)">${paths.join('')}</g>${mapWater.map(d=>`<path d="${d}" fill="#000" fill-rule="evenodd"/>`).join('')}</svg>`;
 }
 export function tileLonLatBounds(z:number,x:number,y:number){
   const n=2**z,latitude=(row:number)=>Math.atan(Math.sinh(Math.PI*(1-2*row/n)))*180/Math.PI;
   return {west:x/n*360-180,east:(x+1)/n*360-180,north:latitude(y),south:latitude(y+1)};
 }
-export async function buildMask(rows:readonly MaskRow[]):Promise<Mask>{
+export async function buildMask(rows:readonly MaskRow[],mapWater:readonly string[]=[]):Promise<Mask>{
   if(!rows.length)return {kind:'empty'};
-  const {data}=await sharp(Buffer.from(maskSvg(rows))).greyscale().raw().toBuffer({resolveWithObject:true});
+  const {data}=await sharp(Buffer.from(maskSvg(rows,mapWater))).greyscale().raw().toBuffer({resolveWithObject:true});
   let min=255,max=0;for(const value of data){if(value<min)min=value;if(value>max)max=value;}
   if(min===255)return {kind:'pass'};if(max===0)return {kind:'empty'};
   return {kind:'mask',png:await sharp(data,{raw:{width:SIZE,height:SIZE,channels:1}}).png({compressionLevel:3}).toBuffer()};
@@ -35,12 +38,13 @@ export async function clipToMask(bytes:Buffer,mask:Mask):Promise<Buffer>{
   const alpha=await sharp({create:{width,height,channels:3,background:{r:0,g:0,b:0}}}).joinChannel(coverage,{raw:{width,height,channels:1}}).png().toBuffer();
   return image.ensureAlpha().composite([{input:alpha,blend:'dest-in'}]).png({compressionLevel:6}).toBuffer();
 }
-/** Cuts imagery to the land at delivery, so coast and border follow the land instead of
- * source cells, and the map's own water shows everywhere. A mask failure serves the photo. */
+/** Cuts imagery at delivery where the map itself draws water and nowhere else, so every part of
+ * the land the map shows keeps its photo. Without a map water source it falls back to the official
+ * land mask, which sits up to about 40 m inside the drawn coast. A mask failure serves the photo. */
 export class ImageryLandClip {
   private readonly masks=new MemoryBoundedCache<Mask>(48*1024**2,8192,6*60*60_000);
   private active:Promise<{id:string;extent:{west:number;south:number;east:number;north:number}}|undefined>|undefined;
-  constructor(private readonly pool:DatabasePool){}
+  constructor(private readonly pool:DatabasePool,private readonly mapWater?:Pick<MapWaterReader,'paths'>){}
   private activeMask(){
     return this.active??=(async()=>{
       const row=(await (this.pool as Query).query<{id:string;extent:string|null}>(ACTIVE_MASK_SQL)).rows[0];
@@ -49,7 +53,14 @@ export class ImageryLandClip {
       return {id:row.id,extent:{west:Number(m[1]),south:Number(m[2]),east:Number(m[3]),north:Number(m[4])}};
     })().catch(error=>{this.active=undefined;throw error;});
   }
+  private async waterMask(reader:Pick<MapWaterReader,'paths'>,z:number,x:number,y:number):Promise<Mask>{
+    const key=`map-water:${z}/${x}/${y}`,hit=this.masks.get(key);if(hit)return hit;
+    const water=await reader.paths(z,x,y);
+    const mask=water.length?await buildMask([{kind:'land',svg:WHOLE_TILE}],water):{kind:'pass'} as const;
+    this.masks.set(key,mask,mask.kind==='mask'?mask.png.length+128:128);return mask;
+  }
   private async mask(z:number,x:number,y:number):Promise<Mask>{
+    if(this.mapWater)return this.waterMask(this.mapWater,z,x,y);
     const active=await this.activeMask();if(!active)return {kind:'pass'};
     const bounds=tileLonLatBounds(z,x,y),e=active.extent;
     // Azores and Madeira are outside the mainland mask and keep their photos.

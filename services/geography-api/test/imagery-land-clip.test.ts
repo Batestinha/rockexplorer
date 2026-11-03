@@ -35,6 +35,19 @@ describe('imagery land clip',()=>{
   const clipped=await new ImageryLandClip(pool as never).apply(await photo(),z,x,y);
   expect(await alphaAt(clipped,200,100)).toBe(0);expect(await alphaAt(clipped,50,100)).toBe(255);
  });
+ it('cuts only where the map draws water, without reading the official mask',async()=>{
+  let reads=0;const pool={query:async()=>{reads++;return {rows:[]};}};
+  const clipped=await new ImageryLandClip(pool as never,{paths:async()=>['M0 0L128 0L128 256L0 256Z']}).apply(await photo(),15,15500,12600);
+  expect(await alphaAt(clipped,50,100)).toBe(0);expect(await alphaAt(clipped,200,100)).toBe(255);expect(reads).toBe(0);
+ });
+ it('keeps the whole photo on a tile with no map water',async()=>{
+  const bytes=await photo();
+  expect(await new ImageryLandClip({} as never,{paths:async()=>[]}).apply(bytes,15,15500,12600)).toBe(bytes);
+ });
+ it('serves the photo when the map water cannot be read',async()=>{
+  const bytes=await photo();
+  expect(await new ImageryLandClip({} as never,{paths:async()=>{throw Error('archive');}}).apply(bytes,15,15500,12600)).toBe(bytes);
+ });
  it('leaves tiles beyond the mask, such as Madeira, alone without reading parts',async()=>{
   let reads=0;const pool={query:async(sql:string)=>{reads++;return {rows:sql.includes('ST_Extent')?[{id:'m',extent:'BOX(-9.79 36.73,-6.18 42.15)'}]:[]};}};
   const bytes=await photo(),clip=new ImageryLandClip(pool as never);

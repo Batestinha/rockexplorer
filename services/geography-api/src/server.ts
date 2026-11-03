@@ -12,7 +12,7 @@ import Fastify,{type FastifyServerOptions} from 'fastify';
 import {z} from 'zod';
 import {createHash} from 'node:crypto';
 import {GeographicSearchQuerySchema,GlobalGeographicResultSchema,publicGeography,CoordinateContextRequestSchema,IcnfIdentifyRequestSchema} from '@topomare/geography-contracts';
-import {NationalTileCache,NationalTileService} from '@topomare/geography-map-delivery';
+import {MapWaterReader,NationalTileCache,NationalTileService} from '@topomare/geography-map-delivery';
 import type {DatabasePool} from './database.js';
 import type {Configuration} from './configuration.js';
 import {providerAuthorization,type ProviderCredentials} from './provider-auth.js';
@@ -40,7 +40,8 @@ export function buildServer(input:ServerInput){
   const authorize=providerAuthorization(input.credentials),authenticate=async(request:Parameters<typeof authorize>[0])=>{await authorize(request);};
   const pool=input.pool,config=input.configuration,layers=new MapLayerService(pool),search=new GeographicSearchService(pool),land=new LandContextService(pool),cadastre=new CadastralContextService(pool),appearance=new RockdevMapAppearanceService(pool);
   const global=new GeographyService(config.geography,input.globalMapRoot,input.geoapifyKey,pool),navigation=input.navigationOrigin?new NavigationService(input.navigationOrigin,fetch,config.national.territory):undefined;
-  const landClip=new ImageryLandClip(pool);
+  const mapWaterSources=config.national.sources.flatMap(s=>s.role==='VECTOR_BASEMAP'&&'archiveUrl' in s&&'archiveSha256' in s&&'archiveByteSize' in s?[s]:[]);
+  const landClip=new ImageryLandClip(pool,input.archiveRoot&&mapWaterSources.length?new MapWaterReader(mapWaterSources,input.archiveRoot):undefined);
   const tiles=new NationalTileService(config.national,new NationalTileCache(pool,input.cacheRoot),{archiveRoot:input.archiveRoot,finishImagery:(bytes,z,x,y)=>landClip.apply(bytes,z,x,y),publishedImagery:{candidates:(revision,z,x,y)=>layers.imageryCandidates(revision,z,x,y)}});
   const warmer=new ImageryWarmer(tiles,()=>layers.revision());
   const network=new GeographicApproachNetwork(pool,input.archiveRoot);

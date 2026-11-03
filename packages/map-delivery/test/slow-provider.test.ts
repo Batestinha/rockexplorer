@@ -10,9 +10,9 @@ const z=14,x=7780,y=6293;
 const png=()=>sharp({create:{width:256,height:256,channels:4,background:{r:90,g:120,b:60,alpha:1}}}).png().toBuffer();
 const answer=async()=>new Response(new Uint8Array(await png()),{headers:{'content-type':'image/png'}});
 const refused=()=>Object.assign(new TypeError('fetch failed'),{cause:{code:'UND_ERR_CONNECT_TIMEOUT'}});
-const service=(fetcher:typeof fetch)=>{
+const service=(fetcher:typeof fetch,connectCooldownMs=60000)=>{
   const put=vi.fn(async()=>undefined);
-  return {put,tiles:new NationalTileService(catalog,{get:async()=>undefined,put} as never,{fetch:fetcher,connectRetryMs:1})};
+  return {put,tiles:new NationalTileService(catalog,{get:async()=>undefined,put} as never,{fetch:fetcher,connectRetryMs:1,connectCooldownMs})};
 };
 
 describe('slow and unreachable imagery providers',()=>{
@@ -32,6 +32,20 @@ describe('slow and unreachable imagery providers',()=>{
     const {tiles,put}=service(fetcher as never);
     await expect(tiles.browserTile('dgt','v1',z,x,y)).rejects.toMatchObject({code:'provider_connect_timeout',status:503});
     expect(fetcher).toHaveBeenCalledTimes(2);expect(put).not.toHaveBeenCalled();
+  });
+  it('skips a host that stopped accepting connections, so other tiles fail at once',async()=>{
+    const fetcher=vi.fn().mockRejectedValue(refused());
+    const {tiles}=service(fetcher as never);
+    await expect(tiles.browserTile('dgt','v1',z,x,y)).rejects.toMatchObject({code:'provider_connect_timeout'});
+    await expect(tiles.browserTile('dgt','v1',z,x+1,y)).rejects.toMatchObject({code:'provider_connect_timeout'});
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  });
+  it('tries the host again once the cooldown ends',async()=>{
+    const fetcher=vi.fn().mockRejectedValueOnce(refused()).mockRejectedValueOnce(refused()).mockImplementationOnce(answer);
+    const {tiles}=service(fetcher as never,1);
+    await expect(tiles.browserTile('dgt','v1',z,x,y)).rejects.toMatchObject({code:'provider_connect_timeout'});
+    await new Promise(resolve=>setTimeout(resolve,5));
+    expect((await tiles.browserTile('dgt','v1',z,x+1,y)).complete).toBe(true);
   });
   it('does not retry an answered request',async()=>{
     const fetcher=vi.fn(async()=>new Response('no',{status:500}));
