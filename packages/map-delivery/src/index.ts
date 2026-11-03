@@ -13,6 +13,13 @@ import type { Pool as DatabasePool } from "pg";
 const SIZE=256, MAX_BYTES=8*1024*1024, GIB=1024**3;
 /** Provider renders (WMS fetch, reprojection, composition) running at once. */
 export const MAX_ACTIVE_RENDERS=8;
+// DGT routinely takes 17-31 s per tile. The render is not tied to the viewer's
+// request, so a slow answer is still saved for the next viewer.
+export const PROVIDER_REQUEST_MS=45000;
+export const RENDER_QUEUE_WAIT_MS=30000;
+// Refused or unanswered connections come and go at the provider. One spaced
+// retry rides those out without adding much load to a struggling server.
+export const PROVIDER_CONNECT_RETRY_MS=5000;
 /** Unused tiles are retired after this many days; capacity and the disk reserve still apply. */
 export const TILE_CACHE_RETENTION_DAYS=180;
 const ALLOWED_HOSTS=new Set(["cartografia.dgterritorio.gov.pt","geoportal-irig.madeira.gov.pt","ambiente.azores.gov.pt"]);
@@ -292,7 +299,7 @@ export class NationalTileService {
   private readonly tileFailures=new Map<string,{sourceId:string;failure:string;retryAt:number}>();
   private readonly probes=new Map<string,Promise<Buffer>>();
   constructor(readonly catalog:RockdevNationalMapCatalog,private readonly cache:TileCache,
-    private readonly options:{fetch?:typeof fetch;archiveRoot?:string;extent?:TileExtent;publishedImagery?:PublishedImageryProvider;recordProvenance?:boolean;offlineOnly?:boolean;
+    private readonly options:{fetch?:typeof fetch;archiveRoot?:string;extent?:TileExtent;publishedImagery?:PublishedImageryProvider;recordProvenance?:boolean;offlineOnly?:boolean;connectRetryMs?:number;
       health?:(source:RockdevCoverageV4,failure:string|null)=>Promise<void>;finishImagery?:(bytes:Buffer,z:number,x:number,y:number)=>Promise<Buffer>}={}) {}
   providerHealth():Record<string,{failure:string;retryAt:number}> {return Object.fromEntries(this.health);}
   async tile(sourceId:string,revision:string,z:number,x:number,y:number,localPublicationRevision?:string):Promise<Buffer> {
@@ -359,7 +366,7 @@ export class NationalTileService {
     if(this.activeRenders>=MAX_ACTIVE_RENDERS)await new Promise<void>((resolve,reject)=>{
       const ready=()=>{clearTimeout(timer);resolve();};
       const timer=setTimeout(()=>{const index=this.renderQueue.indexOf(ready);if(index>=0)this.renderQueue.splice(index,1);
-        reject(new NationalTileError('tile_capacity_busy',429));},10000);
+        reject(new NationalTileError('tile_capacity_busy',429));},RENDER_QUEUE_WAIT_MS);
       this.renderQueue.push(ready);
     });
     else this.activeRenders++;
@@ -501,9 +508,17 @@ export class NationalTileService {
     this.probes.set(key,work);
     try{return await work;}finally{this.probes.delete(key);}
   }
+  private async providerResponse(url:URL):Promise<Response> {
+    const request=()=>(this.options.fetch??fetch)(url,{redirect:"error",signal:AbortSignal.timeout(PROVIDER_REQUEST_MS)});
+    try{return await request();}catch(error) {
+      if(!/CONNECT_TIMEOUT|ETIMEDOUT|ECONNREFUSED|ECONNRESET/u.test((error as {cause?:{code?:string}}).cause?.code??""))throw error;
+      await new Promise(resolve=>setTimeout(resolve,this.options.connectRetryMs??PROVIDER_CONNECT_RETRY_MS));
+      return request();
+    }
+  }
   private async requestOnline(source:RockdevCoverageV4,z:number,x:number,y:number):Promise<Buffer> {
     try {
-      const response=await (this.options.fetch??fetch)(wmsRequest(source.online!,z,x,y),{redirect:"error",signal:AbortSignal.timeout(15000)});
+      const response=await this.providerResponse(wmsRequest(source.online!,z,x,y));
       const result=await reprojectWms(await boundedImage(response),source.online!.spatialReference,z,x,y);
       // A fully transparent provider response inside declared coverage is not
       // durable evidence that no photography exists at this location.
