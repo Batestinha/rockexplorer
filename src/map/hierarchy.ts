@@ -5,6 +5,8 @@ export type MapNodeV1={key:string;point:[number,number];bounds:[[number,number],
 export const MAP_PLACE_EXPANSION_ZOOMS = {
   REGION: 12.60469, AREA: 14.84809, SECTOR: 16.85221, SEARCH_AREA: 12.60469,
 } as const;
+/** Boulders are too many to name on the map until it is this close. */
+export const MAP_BOULDER_LABEL_MINIMUM_ZOOM = 18;
 export const MAP_NODE_COLLISION_PIXELS = 44;
 const MAX_ZOOM = 22;
 type Point = [number, number];
