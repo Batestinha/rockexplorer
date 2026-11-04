@@ -1,6 +1,6 @@
 {
   "name": "@batestinha/rockexplorer",
-  "version": "1.5.30",
+  "version": "1.5.31",
   "description": "Shared map, list and topo presentation for Rockdev and Rockdb",
   "type": "module",
   "license": "UNLICENSED",
@@ -20,6 +20,10 @@
     "./model": {
       "types": "./dist/model.d.ts",
       "default": "./dist/model.js"
+    },
+    "./source-subject": {
+      "types": "./dist/source-subject.d.ts",
+      "default": "./dist/source-subject.js"
     },
     "./styles.css": "./dist/styles.css",
     "./map/*": {
