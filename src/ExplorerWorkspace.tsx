@@ -2,9 +2,10 @@ import {useLayoutEffect,useRef,type ReactNode,type Ref} from 'react';
 import {ExplorerToolbar,type ExplorerToolbarProps} from './ExplorerToolbar.js';
 export type ExplorerWorkspaceProps=ExplorerToolbarProps&{
   map:ReactNode;list:ReactNode;panels?:ReactNode;className?:string;workspaceRef?:Ref<HTMLDivElement>;
+  /** Turn-by-turn guidance is showing: phones hide the toolbar, map controls and panels around it. */navigating?:boolean|undefined;
 };
 /** The common browse surface. Both views stay mounted to preserve camera and list position. */
-export function ExplorerWorkspace({map,list,panels,className='',workspaceRef,...toolbar}:ExplorerWorkspaceProps){
+export function ExplorerWorkspace({map,list,panels,className='',workspaceRef,navigating=false,...toolbar}:ExplorerWorkspaceProps){
   const root=useRef<HTMLDivElement>(null);
   useLayoutEffect(()=>{
     const element=root.current,bar=element?.querySelector('[data-explorer-toolbar]');if(!element||!bar)return;
@@ -23,7 +24,7 @@ export function ExplorerWorkspace({map,list,panels,className='',workspaceRef,...
     window.addEventListener('resize',resize);
     return()=>{observer.disconnect();window.removeEventListener('resize',resize);};
   },[]);
-  return <div ref={root} className={`rockexplorer-workspace ${className}`} data-explorer-view={toolbar.view}>
+  return <div ref={root} className={`rockexplorer-workspace ${className}`} data-explorer-view={toolbar.view} data-navigating={navigating?'true':undefined}>
     <ExplorerToolbar {...toolbar}/>
     <div ref={workspaceRef} className="rockexplorer-view-frame">
       <div className="rockexplorer-map-view" hidden={toolbar.view!=='map'}>{map}</div>

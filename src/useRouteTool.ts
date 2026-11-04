@@ -20,7 +20,7 @@ export function useRouteTool(navigation:Navigation,{available=true,active=true}:
   const {t}=useExplorerLanguage();
   const [open,setOpenState]=useState(false),[picking,setPicking]=useState<RoutePickTarget>();
   const latest=useRef(navigation);latest.current=navigation;
-  const guiding=navigation.state.phase==='NAVIGATING';
+  const guiding=navigation.state.phase==='NAVIGATING',navigating=guiding||navigation.state.phase==='ARRIVED';
   const setOpen=useCallback((value:boolean)=>{setOpenState(value);if(!value)setPicking(undefined);},[]);
   const routeFrom=useCallback((coordinate:Coordinate)=>{latest.current.setOrigin(coordinate);setOpenState(true);},[]);
   const routeTo=useCallback((coordinate:Coordinate)=>{latest.current.setDestination(coordinate);setOpenState(true);},[]);
@@ -47,5 +47,9 @@ export function useRouteTool(navigation:Navigation,{available=true,active=true}:
     toolbarActive:open?['route' as const]:[],
     /** Spread into NavigationPanel. */
     panel:{navigation,open,onOpenChange:setOpen,picking,onPick:setPicking},
+    /** Guidance or arrival is showing: mount NavigationView and let phones hide the chrome around it. */
+    navigating,immersive:navigating,
+    /** Spread into NavigationView. */
+    view:{navigation,immersive:navigating},
   };
 }

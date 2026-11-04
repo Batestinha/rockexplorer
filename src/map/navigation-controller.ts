@@ -12,7 +12,14 @@ export interface NavigationState {
   /** The upcoming maneuver, for a turn arrow beside the instruction. */
   // A step's visual instruction describes the maneuver that ends it; its text matches the arrow.
   maneuver?:{type?:string|undefined;modifier?:string|undefined;text?:string|undefined}|undefined;
-  voiceAvailable?:boolean|undefined;
+  /** The maneuver after the upcoming one, for a "then" preview. */
+  then?:{type?:string|undefined;modifier?:string|undefined;text?:string|undefined}|undefined;
+  secondary?:string|undefined;
+  /** The fix snapped to the route, with the course along it, for the puck and the follow camera. */
+  snappedPosition?:[number,number]|undefined;course?:number|undefined;speed?:number|undefined;
+  voiceAvailable?:boolean|undefined;voice?:boolean|undefined;
+  /** Incremented by overview(): the map shows the whole route until the next recenter. */
+  overview?:number|undefined;
 }
 export interface NavigationProvider {route(request:NavigationRequest,signal:AbortSignal):Promise<Uint8Array>;stop():void}
 export const NAVIGATION_CONFIG:SerializableNavigationControllerConfig={
@@ -24,7 +31,9 @@ export const NAVIGATION_CONFIG:SerializableNavigationControllerConfig={
     {DistanceFromStep:{distance:50,minimumHorizontalAccuracy:25,calculationPolicy:'WhileOnRoute'}},
   ]}},
   arrivalStepAdvanceCondition:{DistanceToEndOfStep:{distance:25,minimumHorizontalAccuracy:25}},
-  routeDeviationTracking:{StaticThreshold:{minimumHorizontalAccuracy:25,maxAcceptableDeviation:35}},snappedLocationCourseFiltering:'Raw',
+  routeDeviationTracking:{StaticThreshold:{minimumHorizontalAccuracy:25,maxAcceptableDeviation:35}},
+  // The snapped course follows the route, so heading-up stays steady where the GPS course is noisy or absent.
+  snappedLocationCourseFiltering:'SnapToRoute',
 };
 export class NavigationController {
   state:NavigationState={phase:'IDLE',pending:false,follow:false};
@@ -72,7 +81,7 @@ export class NavigationController {
   start(voice=false){
     if(!this.session||!this.request||this.state.pending||this.watch!==undefined)return;
     if(!this.geolocation){this.update({error:'This browser does not provide location access'});return;}
-    this.voice=voice;this.spoken.clear();this.update({phase:'NAVIGATING',follow:true,locationStatus:'WAITING',error:undefined});
+    this.voice=voice;this.spoken.clear();this.update({phase:'NAVIGATING',follow:true,locationStatus:'WAITING',error:undefined,voice});
     document.addEventListener?.('visibilitychange',this.visibility);void this.keepAwake();
     const generation=++this.watchGeneration;
     const current=()=>generation===this.watchGeneration&&this.state.phase==='NAVIGATING';
@@ -80,7 +89,9 @@ export class NavigationController {
       if(!current()||document.visibilityState==='hidden')return;
       if(Date.now()-position.timestamp>30_000){this.update({locationStatus:'WAITING',error:'Waiting for a fresh location'});return;}
       const c=position.coords;
-      try{this.fix({coordinates:{lng:c.longitude,lat:c.latitude},horizontalAccuracy:c.accuracy,courseOverGround:undefined,speed:undefined,
+      const course=c.heading!==null&&Number.isFinite(c.heading)&&c.heading>=0&&c.heading<360?{degrees:c.heading,accuracy:undefined}:undefined;
+      const speed=c.speed!==null&&Number.isFinite(c.speed)&&c.speed>=0?{value:c.speed,accuracy:undefined}:undefined;
+      try{this.fix({coordinates:{lng:c.longitude,lat:c.latitude},horizontalAccuracy:c.accuracy,courseOverGround:course,speed,
         timestamp:{secs_since_epoch:Math.floor(position.timestamp/1000),nanos_since_epoch:Math.floor(position.timestamp%1000)*1_000_000}});}
       catch{this.update({locationStatus:'WAITING',error:'Guidance could not process this location. Stop and calculate a new route.'});}
     },error=>{if(current()&&document.visibilityState!=='hidden')this.update({locationStatus:'WAITING',error:error.code===1?'Location permission is required for navigation':'Location is unavailable; guidance will resume with a fresh fix'});},
@@ -97,15 +108,17 @@ export class NavigationController {
     const position:[number,number]=[lng,lat];
     if(accuracy>50){
       this.deviationFixes=0;
-      this.update({position,horizontalAccuracy:accuracy,locationStatus:'APPROXIMATE',error:'Location accuracy is low; waiting before advancing guidance'});return;
+      this.update({position,horizontalAccuracy:accuracy,locationStatus:'APPROXIMATE',snappedPosition:undefined,error:'Location accuracy is low; waiting before advancing guidance'});return;
     }
     const state=(this.navState?this.session.updateUserLocation(location,this.navState):this.session.getInitialState(location)) as SerializableNavState;
     this.navState=state;const trip=state.tripState;
     this.update({position,horizontalAccuracy:accuracy,locationStatus:'TRACKING',error:undefined});
     if('Complete' in trip){this.finish();return;}
     if(!('Navigating' in trip))return;
-    const n=trip.Navigating;
-    this.update({progress:n.progress,instruction:n.remainingSteps[0]?.instruction,maneuver:maneuverOf(n.remainingSteps[0]),error:undefined});
+    const n=trip.Navigating,snapped=n.snappedUserLocation;
+    this.update({progress:n.progress,instruction:n.remainingSteps[0]?.instruction,maneuver:maneuverOf(n.remainingSteps[0]),then:maneuverOf(n.remainingSteps[1]),
+      secondary:n.visualInstruction?.secondaryContent?.text,snappedPosition:[snapped.coordinates.lng,snapped.coordinates.lat],
+      course:snapped.courseOverGround?.degrees??location.courseOverGround?.degrees,speed:location.speed?.value,error:undefined});
     if(this.voice&&n.spokenInstruction&&!this.spoken.has(n.spokenInstruction.utteranceId)&&typeof speechSynthesis!=='undefined'){
       const voices=speechSynthesis.getVoices().filter(voice=>navigator.onLine||voice.localService);
       const voice=voices.find(voice=>voice.lang===this.request?.language)??voices.find(voice=>voice.lang.startsWith(this.request!.language.slice(0,2)));
@@ -121,6 +134,9 @@ export class NavigationController {
     }
   }
   follow(value:boolean){this.update({follow:value});}
+  /** Show the whole route; following resumes with follow(true). */
+  overview(){this.update({follow:false,overview:(this.state.overview??0)+1});}
+  setVoice(value:boolean){this.voice=value;this.update({voice:value});if(!value&&typeof speechSynthesis!=='undefined')speechSynthesis.cancel();}
   private release(){
     this.watchGeneration++;
     this.generation++;this.abort?.abort();this.abort=undefined;

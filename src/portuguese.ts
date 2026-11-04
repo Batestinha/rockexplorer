@@ -342,4 +342,9 @@ export const portuguese:Record<string,string>={
   "Downloaded search unavailable": "A pesquisa nos dados descarregados não está disponível",
   "Download a map region to search its places and POIs offline.": "Descarregue uma região do mapa para pesquisar os seus locais e pontos de interesse offline.",
   "Searching 1 downloaded map region.": "A pesquisar 1 região do mapa descarregada.",
+  "Then": "Depois",
+  "Overview": "Vista geral",
+  "Done": "Concluir",
+  "Guidance": "Navegação",
+  "Route progress": "Progresso do itinerário",
 };

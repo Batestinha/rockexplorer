@@ -48,7 +48,14 @@ one route at a time. An application contributes only its authenticated route cal
 (`RouteTransportError` carries the HTTP status) and its navigation store.
 `map/offline-navigation-worker` serves saved assets inside the application's routing
 worker, and `map/ferrostar-loader` instantiates the guidance runtime from the
-application-resolved asset URL. Rockdev adds its 3D and editing tools as
+application-resolved asset URL.
+`NavigationView` is the turn-by-turn view: the next maneuver and the one after it,
+progress, Recenter, Overview, voice and Stop. `useRouteTool` reports `navigating` and
+`immersive`; the application mounts the view beside `NavigationPanel`, passes
+`allowPitch` and `navigationMode` to its map, and sets `navigating` on
+`ExplorerWorkspace` so phones hide the chrome around guidance. The follow camera
+(`map/navigation-camera`) keeps the snapped puck in the lower third, heading-up and
+pitched for precise fixes, north-up and flat for coarse ones. Rockdev adds its 3D and editing tools as
 extensions. RockDB has only the 2D tools and its approved catalog records. Common
 components never request either app's APIs directly. A map request failure must
 leave the list usable, and sparse/empty tiles do not become global map failures.

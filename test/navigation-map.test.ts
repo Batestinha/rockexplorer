@@ -1,31 +1,42 @@
 import {describe,expect,it,vi} from 'vitest';
 import type {Map} from 'maplibre-gl';
-import {applyNavigationMap,followNavigationMap} from '../src/map/navigation-map.js';
-import type {NavigationState} from '../src/navigation-controller.js';
+import {applyNavigationMap,followNavigationMap,overviewNavigationMap} from '../src/map/navigation-map.js';
+import {NAVIGATION_PITCH,NAVIGATION_ZOOM} from '../src/map/navigation-camera.js';
+import type {NavigationState} from '../src/map/navigation-controller.js';
 const state:NavigationState={phase:'NAVIGATING',pending:false,follow:true,position:[-9.1,38.4],horizontalAccuracy:1200,locationStatus:'APPROXIMATE'};
-describe('navigation location display',()=>{
-  it('fits approximate location uncertainty and resumes street-level follow only for an accurate fix',()=>{
-    const easeTo=vi.fn(),map={easeTo,getZoom:()=>17,getContainer:()=>({clientWidth:390,clientHeight:784})} as unknown as Map;
-    followNavigationMap(map,state);
-    const coarse=easeTo.mock.calls[0]![0];expect(coarse.center).toEqual(state.position);
-    expect(coarse.zoom).toBeGreaterThan(10);expect(coarse.zoom).toBeLessThan(14);
-    followNavigationMap(map,{...state,position:[-9.11,38.41],horizontalAccuracy:5,locationStatus:'TRACKING'});
-    expect(easeTo.mock.calls[1]![0]).toMatchObject({center:[-9.11,38.41],zoom:17});
-    followNavigationMap(map,{...state,follow:false});followNavigationMap(map,{...state,position:undefined});
+const container=()=>({clientWidth:390,clientHeight:784,getBoundingClientRect:()=>({top:0,bottom:784,left:0,right:390,height:784,width:390}),ownerDocument:{querySelectorAll:()=>[]}});
+function fakeMap(maxPitch=60){
+  const easeTo=vi.fn(),fitBounds=vi.fn();let data:GeoJSON.FeatureCollection|undefined;const layers:unknown[][]=[],images=new Set<string>();
+  const source={setData:(next:GeoJSON.FeatureCollection)=>{data=next;}};
+  const map={easeTo,fitBounds,getZoom:()=>17,getBearing:()=>0,getMaxPitch:()=>maxPitch,getContainer:container,getStyle:()=>({}),
+    getSource:()=>data?source:undefined,getLayer:(id:string)=>layers.some(l=>(l[0] as {id:string}).id===id)||['rockdev-places'].includes(id),
+    addSource:(_id:string,value:{data:GeoJSON.FeatureCollection})=>{data=value.data;},addLayer:(...args:unknown[])=>layers.push(args),
+    hasImage:(id:string)=>images.has(id),addImage:(id:string)=>images.add(id),loadImage:vi.fn(async()=>({data:{width:56,height:56,data:new Uint8Array(0)}}))} as unknown as Map;
+  return {map,easeTo,fitBounds,layers,get data(){return data;}};
+}
+describe('navigation map',()=>{
+  it('fits a coarse fix north-up and flat, then follows a precise fix heading-up and pitched within the map limit',()=>{
+    const {map,easeTo}=fakeMap(60);
+    followNavigationMap(map,state,{mode:'walking'});
+    const coarse=easeTo.mock.calls[0]![0];expect(coarse.center).toEqual(state.position);expect(coarse.zoom).toBeGreaterThan(10);expect(coarse.zoom).toBeLessThan(14);expect(coarse.pitch).toBe(0);expect(coarse.bearing).toBe(0);
+    followNavigationMap(map,{...state,snappedPosition:[-9.11,38.41],position:[-9.1101,38.41],horizontalAccuracy:5,locationStatus:'TRACKING',course:90,speed:1.5},{mode:'walking'});
+    expect(easeTo.mock.calls[1]![0]).toMatchObject({center:[-9.11,38.41],zoom:NAVIGATION_ZOOM.walking,bearing:45,pitch:NAVIGATION_PITCH});
+    const flat=fakeMap(0);followNavigationMap(flat.map,{...state,snappedPosition:[-9.11,38.41],horizontalAccuracy:5,locationStatus:'TRACKING',course:90,speed:1.5});
+    expect(flat.easeTo.mock.calls[0]![0].pitch).toBe(0);
+    followNavigationMap(map,{...state,follow:false});followNavigationMap(map,{...state,position:undefined});followNavigationMap(map,{...state,locationStatus:'WAITING'});
     expect(easeTo).toHaveBeenCalledTimes(2);
   });
-  it('preserves the route while shared location owns the position and accuracy artwork',()=>{
-    let data:GeoJSON.FeatureCollection|undefined;
-    const source={setData:(next:GeoJSON.FeatureCollection)=>{data=next;}},layers:unknown[][]=[];
-    const map={getSource:()=>data?source:undefined,getLayer:()=>true,
-      addSource:(_id:string,value:{data:GeoJSON.FeatureCollection})=>{data=value.data;},
-      addLayer:(...args:unknown[])=>layers.push(args)} as unknown as Map;
-    const route={geometry:[{lng:-9.1,lat:38.4},{lng:-9.11,lat:38.41}]} as NonNullable<NavigationState['route']>;
+  it('draws the route and, while tracking, the snapped puck with its course',async()=>{
+    const fake=fakeMap(),{map,layers}=fake;
+    const route={geometry:[{lng:-9.1,lat:38.4},{lng:-9.11,lat:38.41}],bbox:{sw:{lng:-9.11,lat:38.4},ne:{lng:-9.1,lat:38.41}}} as unknown as NonNullable<NavigationState['route']>;
     applyNavigationMap(map,{...state,route});
-    expect(data!.features).toHaveLength(1);expect(data!.features[0]!.geometry).toEqual({type:'LineString',coordinates:[[-9.1,38.4],[-9.11,38.41]]});
+    expect(fake.data!.features.map(f=>f.properties!.kind)).toEqual(['route']);
     expect(layers.map(layer=>(layer[0] as {id:string}).id)).toEqual(['rockdev-navigation-casing','rockdev-navigation-route']);
-    applyNavigationMap(map,{...state,route,position:[-9.2,38.5],locationStatus:'WAITING'});
-    expect(data!.features).toHaveLength(1);expect(layers).toHaveLength(2);
-    applyNavigationMap(map,{phase:'IDLE',pending:false,follow:false});expect(data!.features).toEqual([]);
+    applyNavigationMap(map,{...state,route,snappedPosition:[-9.105,38.405],course:270,horizontalAccuracy:5,locationStatus:'TRACKING'});
+    await new Promise(r=>setTimeout(r,0));
+    expect(fake.data!.features.map(f=>f.properties!.kind)).toEqual(['route','puck']);expect(fake.data!.features[1]!.properties!.course).toBe(270);
+    expect(layers.map(layer=>(layer[0] as {id:string}).id)).toContain('rockdev-navigation-puck');
+    applyNavigationMap(map,{phase:'IDLE',pending:false,follow:false});expect(fake.data!.features).toEqual([]);
+    overviewNavigationMap(map,{...state,route});expect(fake.fitBounds).toHaveBeenCalledWith([[-9.11,38.4],[-9.1,38.41]],expect.objectContaining({bearing:0,pitch:0}));
   });
 });
