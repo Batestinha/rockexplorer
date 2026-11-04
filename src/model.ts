@@ -19,6 +19,8 @@ export type ExplorerState = {
   selectedId:string|null; expandedIds:readonly string[]; camera?:ExplorerCamera|undefined;
 };
 export type ExplorerPage = {nodes:readonly ExplorerNode[];nextCursor:string|null;total?:number|undefined};
+/** The list and the results panel follow the search query; the map does not.
+ * Searching narrows what is listed, never which places are drawn (see useExplorerMapItems). */
 export type ExplorerDataSource = {
   browse(input:{query:string;mode:ExplorerListMode;sort:ExplorerSort;parentId?:string;cursor?:string;signal:AbortSignal}):Promise<ExplorerPage>;
 };

@@ -11,6 +11,7 @@ export * from './MapToolbar.js';
 export * from './MapControls.js';
 export * from './DistanceMeasurePanel.js';
 export * from './NavigationPanel.js';
+export * from './NavigationView.js';
 export * from './MapLayers.js';
 export * from './MapLegend.js';
 export * from './ExplorerDisclosure.js';
@@ -36,6 +37,8 @@ export * from './mobile-sheet.js';
 export * from './panel-navigation.js';
 export * from './useBrowsePage.js';
 export * from './useExplorerBrowse.js';
+export * from './useExplorerMapItems.js';
+export * from './OfflineAreaPanel.js';
 export * from './useRouteTool.js';
 export * from './useGeographicSearch.js';
 

@@ -9,6 +9,16 @@ Use `ExplorerProvider`, `ExplorerWorkspace`, `ListView`, `MapView` and `TopoView
 `@topomare/rockexplorer/styles.css`. Rockdev attaches its development tools through
 the same `useMapRenderer` lifecycle and shared map style/layer modules.
 `ExplorerNode` and `ExplorerState` are the application-independent UI boundary.
+Search text narrows the list and the results panel only; the map keeps every place
+in view (`useExplorerMapItems` takes the map's filters, never the query).
+`map/offline-area` and `OfflineAreaPanel` are the workflow for saving a map area
+offline: tile planning per source and detail level, size and storage checks, the
+download run with integrity checks and resume, and the panel that offers the choices
+and lists saved areas; an application supplies its sources, extra assets and the
+store that keeps the bytes. Guidebook PDFs stay application-specific.
+`map/offline-key` is the offline store key policy both applications follow: a
+non-extractable browser key opens saved data without a PIN, a PIN may be chosen,
+and records from before the device key convert on their next PIN unlock.
 Topo legends are accepted only when their document, revision and rendered-image
 digest match the image being displayed.
 
@@ -48,7 +58,14 @@ one route at a time. An application contributes only its authenticated route cal
 (`RouteTransportError` carries the HTTP status) and its navigation store.
 `map/offline-navigation-worker` serves saved assets inside the application's routing
 worker, and `map/ferrostar-loader` instantiates the guidance runtime from the
-application-resolved asset URL. Rockdev adds its 3D and editing tools as
+application-resolved asset URL.
+`NavigationView` is the turn-by-turn view: the next maneuver and the one after it,
+progress, Recenter, Overview, voice and Stop. `useRouteTool` reports `navigating` and
+`immersive`; the application mounts the view beside `NavigationPanel`, passes
+`allowPitch` and `navigationMode` to its map, and sets `navigating` on
+`ExplorerWorkspace` so phones hide the chrome around guidance. The follow camera
+(`map/navigation-camera`) keeps the snapped puck in the lower third, heading-up and
+pitched for precise fixes, north-up and flat for coarse ones. Rockdev adds its 3D and editing tools as
 extensions. RockDB has only the 2D tools and its approved catalog records. Common
 components never request either app's APIs directly. A map request failure must
 leave the list usable, and sparse/empty tiles do not become global map failures.
