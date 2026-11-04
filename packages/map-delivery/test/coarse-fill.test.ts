@@ -33,6 +33,13 @@ describe('coarse provider filler detection',()=>{
     expect(share(coarseFillScores(photo(10),SIZE))).toBe(0);
     expect(share(coarseFillScores(empty(),SIZE))).toBe(0);
   });
+  it('does not mistake a photo stretched beyond its native detail for filler',async()=>{
+    // Each photo pixel doubled, as the provider does at zoom 20: about 0.5 identical neighbours, plus smooth ground.
+    const doubled=Buffer.alloc(SIZE*SIZE*4);for(let row=0;row<SIZE;row++)for(let col=0;col<SIZE;col++){const i=(row*SIZE+col)*4,n=(row>>2)*SIZE+(col>>2);doubled[i]=10;doubled[i+1]=(n*7)%251;doubled[i+2]=(n*11)%241;doubled[i+3]=255;}
+    expect(share(coarseFillScores(doubled,SIZE,17))).toBe(1);
+    expect(share(coarseFillScores(doubled,SIZE,21))).toBe(0);
+    expect(share(coarseFillScores(blocks(10),SIZE,21))).toBe(1);
+  });
   it('ignores small flat patches such as a roof',()=>{
     const roof=photo(10);for(let row=32;row<64;row++)blocks(10).copy(roof,(row*SIZE+32)*4,(row*SIZE+32)*4,(row*SIZE+96)*4);
     expect(share(coarseFillScores(roof,SIZE))).toBe(0);
