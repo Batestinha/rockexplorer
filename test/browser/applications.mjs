@@ -228,11 +228,13 @@ try{
     await page.locator('.rockexplorer-disclosure > summary').filter({hasText:/^Layers$/}).click();
     await page.getByRole('switch',{name:'Show approach paths',exact:true}).waitFor();
     await page.locator('.rockexplorer-disclosure summary').filter({hasText:/^Environment$/}).click();
-    for(const label of ['Rock types','Land classification','Land ownership','Protected areas'])await page.getByRole('checkbox',{name:label,exact:true}).waitFor();
-    await page.getByRole('checkbox',{name:'Land ownership',exact:true}).check();
-    const ownership=page.locator('.thematic-layer-row').filter({has:page.getByRole('checkbox',{name:'Land ownership',exact:true})});
+    // Thematic layers are switches ("Show <layer>"); their legends stay checkboxes.
+    for(const label of ['Rock types','Land classification','Land ownership','Protected areas'])await page.getByRole('switch',{name:'Show '+label,exact:true}).waitFor();
+    const ownershipSwitch=page.getByRole('switch',{name:'Show Land ownership',exact:true});
+    await ownershipSwitch.click();await page.waitForFunction(()=>document.querySelector('[role=switch][aria-label="Show Land ownership"]')?.getAttribute('aria-checked')==='true');
+    const ownership=page.locator('.thematic-layer-row').filter({has:page.getByRole('switch',{name:'Show Land ownership',exact:true})});
     await ownership.locator('summary').click();await ownership.getByRole('checkbox',{name:'Communal',exact:true}).waitFor();
-    await page.getByRole('checkbox',{name:'Land ownership',exact:true}).uncheck();
+    await ownershipSwitch.click();await page.waitForFunction(()=>document.querySelector('[role=switch][aria-label="Show Land ownership"]')?.getAttribute('aria-checked')==='false');
     if(app==='rockdb'){
       await page.getByRole('switch',{name:'Show parking',exact:true}).waitFor();
       await page.getByRole('switch',{name:'Show Rockdev trails',exact:true}).waitFor();
