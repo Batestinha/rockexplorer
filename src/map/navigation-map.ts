@@ -7,9 +7,13 @@ const SOURCE='rockdev-navigation',PUCK_IMAGE='rockexplorer-navigation-puck';
 /** A white disc with a blue arrow; rotated to the course on the map plane. */
 export const NAVIGATION_PUCK_SVG='data:image/svg+xml,'+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="56" height="56" viewBox="0 0 56 56"><circle cx="28" cy="28" r="24" fill="#fff" stroke="#1677ff" stroke-width="3"/><path d="M28 12 L40 38 L28 32 L16 38 Z" fill="#1677ff"/></svg>');
 const loading=new WeakSet<Map>();
+/** Browsers decode an SVG through an image element, not through createImageBitmap, which MapLibre's loadImage uses. */
+export function loadPuckImage(url=NAVIGATION_PUCK_SVG,create:()=>HTMLImageElement=()=>new Image()):Promise<HTMLImageElement>{
+  return new Promise((resolve,reject)=>{const image=create();image.onload=()=>resolve(image);image.onerror=()=>reject(Error('Navigation puck image failed'));image.src=url;});
+}
 function ensurePuck(map:Map){
   if(map.hasImage(PUCK_IMAGE)||loading.has(map))return;loading.add(map);
-  map.loadImage(NAVIGATION_PUCK_SVG).then(image=>{if(map.getStyle()&&!map.hasImage(PUCK_IMAGE))map.addImage(PUCK_IMAGE,image.data,{pixelRatio:2});addPuckLayer(map);}).catch(()=>loading.delete(map));
+  loadPuckImage().then(image=>{if(map.getStyle()&&!map.hasImage(PUCK_IMAGE))map.addImage(PUCK_IMAGE,image,{pixelRatio:2});addPuckLayer(map);}).catch(()=>loading.delete(map));
 }
 function addPuckLayer(map:Map){
   if(!map.getSource(SOURCE)||map.getLayer(SOURCE+'-puck')||!map.hasImage(PUCK_IMAGE))return;

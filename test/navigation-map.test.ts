@@ -1,6 +1,6 @@
 import {describe,expect,it,vi} from 'vitest';
 import type {Map} from 'maplibre-gl';
-import {applyNavigationMap,followNavigationMap,overviewNavigationMap} from '../src/map/navigation-map.js';
+import {applyNavigationMap,followNavigationMap,loadPuckImage,overviewNavigationMap} from '../src/map/navigation-map.js';
 import {NAVIGATION_PITCH,NAVIGATION_ZOOM} from '../src/map/navigation-camera.js';
 import type {NavigationState} from '../src/map/navigation-controller.js';
 const state:NavigationState={phase:'NAVIGATING',pending:false,follow:true,position:[-9.1,38.4],horizontalAccuracy:1200,locationStatus:'APPROXIMATE'};
@@ -11,9 +11,11 @@ function fakeMap(maxPitch=60){
   const map={easeTo,fitBounds,getZoom:()=>17,getBearing:()=>0,getMaxPitch:()=>maxPitch,getContainer:container,getStyle:()=>({}),
     getSource:()=>data?source:undefined,getLayer:(id:string)=>layers.some(l=>(l[0] as {id:string}).id===id)||['rockdev-places'].includes(id),
     addSource:(_id:string,value:{data:GeoJSON.FeatureCollection})=>{data=value.data;},addLayer:(...args:unknown[])=>layers.push(args),
-    hasImage:(id:string)=>images.has(id),addImage:(id:string)=>images.add(id),loadImage:vi.fn(async()=>({data:{width:56,height:56,data:new Uint8Array(0)}}))} as unknown as Map;
+    hasImage:(id:string)=>images.has(id),addImage:(id:string)=>images.add(id)} as unknown as Map;
   return {map,easeTo,fitBounds,layers,get data(){return data;}};
 }
+class FakeImage{onload:(()=>void)|null=null;onerror:(()=>void)|null=null;set src(_value:string){queueMicrotask(()=>this.onload?.());}}
+vi.stubGlobal('Image',FakeImage);
 describe('navigation map',()=>{
   it('fits a coarse fix north-up and flat, then follows a precise fix heading-up and pitched within the map limit',()=>{
     const {map,easeTo}=fakeMap(60);
@@ -34,7 +36,8 @@ describe('navigation map',()=>{
     expect(layers.map(layer=>(layer[0] as {id:string}).id)).toEqual(['rockdev-navigation-casing','rockdev-navigation-route']);
     applyNavigationMap(map,{...state,route,snappedPosition:[-9.105,38.405],course:270,horizontalAccuracy:5,locationStatus:'TRACKING'});
     await new Promise(r=>setTimeout(r,0));
-    expect(fake.data!.features.map(f=>f.properties!.kind)).toEqual(['route','puck']);expect(fake.data!.features[1]!.properties!.course).toBe(270);
+    expect(fake.data!.features.map(f=>f.properties!.kind)).toEqual(['route','puck']);
+    await expect(loadPuckImage('data:image/svg+xml,x',()=>new FakeImage() as unknown as HTMLImageElement)).resolves.toBeInstanceOf(FakeImage);expect(fake.data!.features[1]!.properties!.course).toBe(270);
     expect(layers.map(layer=>(layer[0] as {id:string}).id)).toContain('rockdev-navigation-puck');
     applyNavigationMap(map,{phase:'IDLE',pending:false,follow:false});expect(fake.data!.features).toEqual([]);
     overviewNavigationMap(map,{...state,route});expect(fake.fitBounds).toHaveBeenCalledWith([[-9.11,38.4],[-9.1,38.41]],expect.objectContaining({bearing:0,pitch:0}));
