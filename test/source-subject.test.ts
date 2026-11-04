@@ -1,0 +1,48 @@
+import {describe,expect,it} from 'vitest';
+import {sourceSubjectPlace,type SourceSubjectFact} from '../src/source-subject.js';
+
+const place=(x:number,y:number,metres:number|null,sequence:number,extra:Record<string,unknown>={}):SourceSubjectFact=>({sequence,subjectKind:'boulder',field:'spatial_observation',
+  value:{role:'subject_position',normalized:{geometry:{type:'Point',coordinates:[x,y]}},positionalUncertainty:metres===null?null:{horizontalMetres:metres},raw:{basis:'source_geometry'},extent:null,...extra}});
+const fact=(field:string,value:unknown,sequence=1,subjectKind='boulder'):SourceSubjectFact=>({sequence,subjectKind,field,value});
+
+describe('a place from a source',()=>{
+ it('is where its most exact position says, whichever arrived last',()=>{
+  const found=sourceSubjectPlace([place(1,1,10,1),place(2,2,73.5,2),place(3,3,3000,3)]);
+  expect(found.position?.coordinates).toEqual([1,1]);expect(found.positionUncertaintyMetres).toBe(10);
+ });
+ it('takes the latest of equally exact positions',()=>{
+  expect(sourceSubjectPlace([place(1,1,10,1),place(2,2,10,2)]).position?.coordinates).toEqual([2,2]);
+ });
+ it('treats a printed coordinate as exact and an unstated calculation as least exact',()=>{
+  const printed=place(1,1,null,1,{raw:{basis:'printed_coordinates'}});
+  expect(sourceSubjectPlace([printed,place(2,2,10,2)]).position?.coordinates).toEqual([1,1]);
+  expect(sourceSubjectPlace([place(1,1,null,1),place(2,2,3000,2)]).position?.coordinates).toEqual([2,2]);
+ });
+ it('never puts a boulder at a reference point, but a sector may start at one',()=>{
+  const reference=place(9,9,1,5,{role:'area_reference'});
+  expect(sourceSubjectPlace([reference]).position).toBeNull();
+  expect(sourceSubjectPlace([{...reference,subjectKind:'sector'}]).position?.coordinates).toEqual([9,9]);
+  expect(sourceSubjectPlace([{...reference,subjectKind:'sector'},{...place(1,1,3000,1),subjectKind:'sector'}]).position?.coordinates).toEqual([1,1]);
+ });
+ it('is called what is printed, then by its label, then by what it is',()=>{
+  expect(sourceSubjectPlace([fact('name','Bikini'),fact('source_label','J')]).name).toBe('Bikini');
+  expect(sourceSubjectPlace([fact('source_name','Printed')]).name).toBe('Printed');
+  expect(sourceSubjectPlace([fact('source_label','A')]).name).toBe('Boulder A');
+  expect(sourceSubjectPlace([fact('map_position',{})]).name).toBe('Unnamed boulder');
+  expect(sourceSubjectPlace([fact('name',{type:'source_alternatives',value:null})]).name).toBe('Unnamed boulder');
+ });
+ it('belongs to what its latest relation says, then what its position says',()=>{
+  const relation=(id:string,sequence:number)=>fact('subject_relation',{relation:'parent',targetSourceSubjectId:id},sequence);
+  expect(sourceSubjectPlace([relation('a',2),relation('z',1)]).parentId).toBe('a');
+  expect(sourceSubjectPlace([place(1,1,1,1,{subject:{parentSourceSubjectId:'s'}})]).parentId).toBe('s');
+  expect(sourceSubjectPlace([fact('name','x')]).parentId).toBeNull();
+ });
+ it('ignores what has been retracted',()=>{
+  expect(sourceSubjectPlace([{...place(1,1,1,2),operation:'retract'},place(2,2,50,1)]).position?.coordinates).toEqual([2,2]);
+ });
+ it('takes a stated boundary before the extent of its position',()=>{
+  const polygon={type:'Polygon',coordinates:[]},extent={type:'Polygon',coordinates:[[[0,0]]]};
+  expect(sourceSubjectPlace([place(1,1,1,1,{extent})]).footprint).toEqual(extent);
+  expect(sourceSubjectPlace([place(1,1,1,1,{extent}),{...fact('spatial_observation',{role:'boundary',normalized:{geometry:polygon}},2)}]).footprint).toEqual(polygon);
+ });
+});
