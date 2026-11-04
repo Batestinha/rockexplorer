@@ -9,6 +9,8 @@ Use `ExplorerProvider`, `ExplorerWorkspace`, `ListView`, `MapView` and `TopoView
 `@topomare/rockexplorer/styles.css`. Rockdev attaches its development tools through
 the same `useMapRenderer` lifecycle and shared map style/layer modules.
 `ExplorerNode` and `ExplorerState` are the application-independent UI boundary.
+Search text narrows the list and the results panel only; the map keeps every place
+in view (`useExplorerMapItems` takes the map's filters, never the query).
 Topo legends are accepted only when their document, revision and rendered-image
 digest match the image being displayed.
 
