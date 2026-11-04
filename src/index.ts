@@ -38,6 +38,7 @@ export * from './panel-navigation.js';
 export * from './useBrowsePage.js';
 export * from './useExplorerBrowse.js';
 export * from './useExplorerMapItems.js';
+export * from './OfflineAreaPanel.js';
 export * from './useRouteTool.js';
 export * from './useGeographicSearch.js';
 

@@ -11,6 +11,11 @@ the same `useMapRenderer` lifecycle and shared map style/layer modules.
 `ExplorerNode` and `ExplorerState` are the application-independent UI boundary.
 Search text narrows the list and the results panel only; the map keeps every place
 in view (`useExplorerMapItems` takes the map's filters, never the query).
+`map/offline-area` and `OfflineAreaPanel` are the workflow for saving a map area
+offline: tile planning per source and detail level, size and storage checks, the
+download run with integrity checks and resume, and the panel that offers the choices
+and lists saved areas; an application supplies its sources, extra assets and the
+store that keeps the bytes. Guidebook PDFs stay application-specific.
 `map/offline-key` is the offline store key policy both applications follow: a
 non-extractable browser key opens saved data without a PIN, a PIN may be chosen,
 and records from before the device key convert on their next PIN unlock.
