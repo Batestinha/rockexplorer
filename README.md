@@ -11,6 +11,9 @@ the same `useMapRenderer` lifecycle and shared map style/layer modules.
 `ExplorerNode` and `ExplorerState` are the application-independent UI boundary.
 Search text narrows the list and the results panel only; the map keeps every place
 in view (`useExplorerMapItems` takes the map's filters, never the query).
+`map/offline-key` is the offline store key policy both applications follow: a
+non-extractable browser key opens saved data without a PIN, a PIN may be chosen,
+and records from before the device key convert on their next PIN unlock.
 Topo legends are accepted only when their document, revision and rendered-image
 digest match the image being displayed.
 
