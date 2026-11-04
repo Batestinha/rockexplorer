@@ -1,5 +1,6 @@
 import {RouteWasmClient} from 'routewasm/client';
 import type {NavigationRequest} from './navigation-types.js';
+import {NAVIGATION_WORKER_READY} from './offline-navigation-worker.js';
 export type NavigationDataset={datasetId:string;runtimeSha256:string;engineVersion:string;coverage:{west:number;south:number;east:number;north:number};assets:readonly {path:string;sha256:string;byteSize:number}[]};
 export const navigationCovers=(dataset:NavigationDataset,point:readonly[number,number])=>point[0]>=dataset.coverage.west&&point[0]<=dataset.coverage.east&&point[1]>=dataset.coverage.south&&point[1]<=dataset.coverage.north;
 export function abortableNavigation<T>(operation:Promise<T>,signal:AbortSignal):Promise<T>{
@@ -22,7 +23,7 @@ export async function offlineNavigationRoute(request:NavigationRequest,signal:Ab
  signal.throwIfAborted();const worker=createWorker(),terminate=()=>worker.terminate();signal.addEventListener('abort',terminate,{once:true});
  try{
   await abortableNavigation(new Promise<void>((resolve,reject)=>{
-   const ready=(event:MessageEvent)=>{if(event.data?.type==='ROCKDEV_ROUTING_READY'){cleanup();resolve();}},error=(event:ErrorEvent)=>{cleanup();reject(Error(event.message||'Routing worker could not load'));};
+   const ready=(event:MessageEvent)=>{if(event.data?.type===NAVIGATION_WORKER_READY){cleanup();resolve();}},error=(event:ErrorEvent)=>{cleanup();reject(Error(event.message||'Routing worker could not load'));};
    const cleanup=()=>{worker.removeEventListener('message',ready);worker.removeEventListener('error',error);};worker.addEventListener('message',ready);worker.addEventListener('error',error);
   }),signal);
   const client=new RouteWasmClient({worker}),base=new URL('/offline-navigation/'+area.id+'/',location.origin).href;

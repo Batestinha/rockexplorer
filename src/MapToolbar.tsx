@@ -6,7 +6,7 @@ export type MapToolKey='route'|'measure'|'inspect';
 export function MapToolbar({active,routeAvailable,onTool,extension}:{active:readonly MapToolKey[];routeAvailable:boolean;onTool:(tool:MapToolKey)=>void;extension?:ReactNode}){
   const {t}=useExplorerLanguage();
   const hover=typeof window!=='undefined'&&window.matchMedia?.('(hover: hover) and (pointer: fine)').matches===true;
-  const tools=[...(routeAvailable?[{key:'route' as const,label:'Route',Icon:Navigation}]:[]),
+  const tools=[...(routeAvailable?[{key:'route' as const,label:'Route planner',Icon:Navigation}]:[]),
     {key:'measure' as const,label:'Measure distance',Icon:Ruler},{key:'inspect' as const,label:'Inspect a point',Icon:Info}];
   return <div className="map-toolbar rockexplorer-tool-buttons" role="toolbar" aria-label={t('Map tools')}>
     {tools.map(({key,label,Icon})=>{const button=<Button key={key} aria-label={t(label)} aria-pressed={active.includes(key)}

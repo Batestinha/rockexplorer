@@ -53,8 +53,8 @@ export function NavigationPanel({navigation,searchSelection,open:requestedOpen,o
           onClick={()=>onPick?.(picking===target?undefined:target)}>{t(picking===target?'Cancel':'Choose on map')}</Button></div></div></li>;
   const steps=state.route?.steps??[];
   const eta=state.progress?new Date(Date.now()+state.progress.durationRemaining*1000).toLocaleTimeString(dateLocale,{hour:'2-digit',minute:'2-digit'}):undefined;
-  return <section className="rockdev-navigation-panel" data-phase={state.phase} aria-label={t('Route')}>
-    <div className="navigation-panel-heading"><strong>{t('Route')}</strong>
+  return <section className="rockdev-navigation-panel" data-phase={state.phase} aria-label={t('Route planner')}>
+    <div className="navigation-panel-heading"><strong>{t('Route planner')}</strong>
       <Button type="text" size="small" icon={<X size={16}/>} aria-label={t('Close route')} onClick={()=>setOpen(false)}/></div>
     <div className="navigation-panel-content">
     {!guiding&&state.phase!=='ARRIVED'?<>

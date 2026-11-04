@@ -41,7 +41,14 @@ verified offline route worker lifecycle. English and Portuguese interface copy
 is shared, with app translations allowed through `ExplorerProvider`.
 
 Adapters provide authorized records, tile URLs, geographic inspection providers,
-route transport and saved asset access. Rockdev adds its 3D and editing tools as
+route transport and saved asset access. `map/navigation-provider` owns the routing
+policy: online first while connected, verified downloaded data after a transport
+failure, authorization and request errors reported as they are, bounded answers and
+one route at a time. An application contributes only its authenticated route call
+(`RouteTransportError` carries the HTTP status) and its navigation store.
+`map/offline-navigation-worker` serves saved assets inside the application's routing
+worker, and `map/ferrostar-loader` instantiates the guidance runtime from the
+application-resolved asset URL. Rockdev adds its 3D and editing tools as
 extensions. RockDB has only the 2D tools and its approved catalog records. Common
 components never request either app's APIs directly. A map request failure must
 leave the list usable, and sparse/empty tiles do not become global map failures.

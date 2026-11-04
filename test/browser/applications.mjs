@@ -253,7 +253,7 @@ try{
     await page.screenshot({path:proof+'/'+name+'-measure.png'});
     await page.keyboard.press('Escape');
     await page.locator('.map-distance-panel').getByRole('button',{name:'Clear',exact:true}).click();
-    await page.getByRole('button',{name:'Route',exact:true}).click();
+    await page.getByRole('button',{name:'Route planner',exact:true}).click();
     const route=page.locator('.rockdev-navigation-panel');
     const tap=async(x,y)=>{await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));await page.locator('canvas.maplibregl-canvas').waitFor();await page.mouse.click(canvas.x+canvas.width*x,canvas.y+canvas.height*y);};
     await route.locator('[data-endpoint=origin]').getByRole('button',{name:'Choose on map',exact:true}).click();
