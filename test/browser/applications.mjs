@@ -228,11 +228,14 @@ try{
     await page.locator('.rockexplorer-disclosure > summary').filter({hasText:/^Layers$/}).click();
     await page.getByRole('switch',{name:'Show approach paths',exact:true}).waitFor();
     await page.locator('.rockexplorer-disclosure summary').filter({hasText:/^Environment$/}).click();
-    for(const label of ['Rock types','Land classification','Land ownership','Protected areas'])await page.getByRole('checkbox',{name:label,exact:true}).waitFor();
-    await page.getByRole('checkbox',{name:'Land ownership',exact:true}).check();
-    const ownership=page.locator('.thematic-layer-row').filter({has:page.getByRole('checkbox',{name:'Land ownership',exact:true})});
+    // Thematic layers are switches ("Show <layer>"); their legends stay checkboxes.
+    // Rock types filter the geological map online instead of being their own layer, so they are not a switch here.
+    for(const label of ['Land classification','Land ownership','Protected areas'])await page.getByRole('switch',{name:'Show '+label,exact:true}).waitFor();
+    const ownershipSwitch=page.getByRole('switch',{name:'Show Land ownership',exact:true});
+    await ownershipSwitch.click();await page.waitForFunction(()=>document.querySelector('[role=switch][aria-label="Show Land ownership"]')?.getAttribute('aria-checked')==='true');
+    const ownership=page.locator('.thematic-layer-row').filter({has:page.getByRole('switch',{name:'Show Land ownership',exact:true})});
     await ownership.locator('summary').click();await ownership.getByRole('checkbox',{name:'Communal',exact:true}).waitFor();
-    await page.getByRole('checkbox',{name:'Land ownership',exact:true}).uncheck();
+    await ownershipSwitch.click();await page.waitForFunction(()=>document.querySelector('[role=switch][aria-label="Show Land ownership"]')?.getAttribute('aria-checked')==='false');
     if(app==='rockdb'){
       await page.getByRole('switch',{name:'Show parking',exact:true}).waitFor();
       await page.getByRole('switch',{name:'Show Rockdev trails',exact:true}).waitFor();
@@ -273,10 +276,10 @@ try{
     await page.screenshot({path:proof+'/'+name+'-inspection.png'});
     await details.getByRole('button',{name:'Close selection',exact:true}).click();
     if(mobile)await page.getByRole('button',{name:'Open search',exact:true}).click();
-    await page.getByRole('textbox',{name:'Search places, towns, beaches and points of interest',exact:true}).fill('beach');
+    await page.getByRole('textbox',{name:'Search places, points of interest or coordinates',exact:true}).fill('beach');
     await page.getByRole('button',{name:/Fixture beach/}).click();
     await page.screenshot({path:proof+'/'+name+'-search.png'});
-    await page.getByRole('textbox',{name:'Search places, towns, beaches and points of interest',exact:true}).fill('');
+    await page.getByRole('textbox',{name:'Search places, points of interest or coordinates',exact:true}).fill('');
     await page.locator('.rockexplorer-views-nav:visible').getByRole('button',{name:'List',exact:true}).click();
     await page.locator('.rockexplorer-list-view:not([hidden])').waitFor();
     if(app==='rockdb'){
@@ -309,12 +312,12 @@ try{
       await page.goto(dbBase+'/?view=map&selected='+dbId(3)+'&lng=-9.09&lat=38.44&zoom=14',{waitUntil:'networkidle'});
       await page.getByRole('navigation',{name:'Place sections'}).getByRole('button',{name:'Photos & Topos',exact:true}).click();
       await page.locator('.rockexplorer-topo-routes').getByRole('button',{name:'Fixture problem',exact:true}).first().waitFor();
-      await page.locator('.rockexplorer-problem').getByText('Start on the low rail. Finish on the rounded lip.',{exact:true}).first().waitFor();
+      await page.locator('.rockexplorer-problem').getByText('Start on the low rail. Finish on the rounded lip. See Fixture problem.',{exact:true}).first().waitFor();
       await page.screenshot({path:proof+'/'+name+'-boulder-details.png'});
       await page.locator('.rockexplorer-topo-routes').getByRole('button',{name:'Fixture problem',exact:true}).first().click();
       await page.locator('.explorer-panel-title').getByRole('heading',{name:'Fixture problem',exact:true}).waitFor();
-      await page.getByText('Start on the low rail. Finish on the rounded lip.',{exact:true}).first().waitFor();
-      await page.getByLabel('Highball · 6 m',{exact:true}).waitFor();
+      await page.getByText('Start on the low rail. Finish on the rounded lip. See Fixture problem.',{exact:true}).first().waitFor();
+      await page.getByRole('region',{name:'Characteristics'}).getByLabel('Highball · 6 m',{exact:true}).waitFor();
       await page.screenshot({path:proof+'/'+name+'-problem-details.png'});
       await page.getByRole('button',{name:'Previous object',exact:true}).click();
       await page.getByRole('navigation',{name:'Place sections'}).getByRole('button',{name:'Photos & Topos',exact:true}).click();

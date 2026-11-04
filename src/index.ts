@@ -42,6 +42,8 @@ export * from './OfflineAreaPanel.js';
 export * from './useRouteTool.js';
 export * from './useGeographicSearch.js';
 
+/** The shared Portuguese table, so an application's own translator can honour it before any fallback of its own. */
+export {portuguese as explorerPortuguese} from './portuguese.js';
 export {explorerTheme} from './explorer-theme.js';
 export {explorerPalette,explorerTypography} from './design-tokens.js';
 export * from './PlacePresentation.js';
