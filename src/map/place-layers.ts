@@ -28,7 +28,7 @@ export function installPlaceImages(instance:MapLibreMap,replace=false){
     void loadPlaceArtwork().then(()=>{if(instance.getStyle())installPlaceImages(instance,true);},()=>undefined).finally(()=>artworkPending.delete(instance));
   }
 }
-export function installPlaceLayers(instance:MapLibreMap,data:GeoJSON.FeatureCollection,iconScale=1){
+export function installPlaceLayers(instance:MapLibreMap,data:GeoJSON.FeatureCollection){
   installPlaceImages(instance);
   if(instance.getLayer('rockdev-places'))return;
   if(!instance.getSource('rockdev-places'))instance.addSource('rockdev-places',{type:'geojson',data});
@@ -45,7 +45,7 @@ export function installPlaceLayers(instance:MapLibreMap,data:GeoJSON.FeatureColl
     id: "rockdev-places", type: "symbol", source: "rockdev-places",
     filter: ["==", ["get", "nodeKind"], "PLACE"],
     layout: {
-      "icon-image": ["get", "iconId"], "icon-size": iconScale===1?markerIconSize:markerScale(iconScale/MARKER_IMAGE_CSS_PIXELS),
+      "icon-image": ["get", "iconId"], "icon-size": markerIconSize,
       "icon-allow-overlap": true,
       "icon-ignore-placement": true,
       "icon-rotation-alignment": "viewport",
