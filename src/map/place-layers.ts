@@ -1,5 +1,6 @@
 import type {Map as MapLibreMap,ExpressionSpecification} from 'maplibre-gl';
 import {MARKER_SIZE,MARKER_IMAGE_CSS_PIXELS,loadPlaceArtwork,placeArtworkLoaded} from './place-artwork.js';
+import {MAP_BOULDER_LABEL_MINIMUM_ZOOM} from './hierarchy.js';
 import {mapMarkerKinds,lifecyclePresentation,mapMarkerImageId,markerImage} from './presentation-registry.js';
 import {MAP_FONT} from './map-annotations.js';
 import {installDemandImages} from './demand-images.js';
@@ -53,15 +54,17 @@ export function installPlaceLayers(instance:MapLibreMap,data:GeoJSON.FeatureColl
     paint: { "icon-opacity": ["case", ["boolean", ["get", "dimmed"], false], 0.45, 1] },
   });
   // Container names (as the 3D renderers already show), placed under the marker and dropped where they would collide.
-  instance.addLayer({
-    id: "rockdev-place-labels", type: "symbol", source: "rockdev-places",
-    filter: ["all", ["==", ["get", "nodeKind"], "PLACE"], ["in", ["get", "kind"], ["literal", ["REGION", "AREA", "SECTOR", "SEARCH_AREA"]]]],
+  const labels={type:"symbol" as const,source:"rockdev-places",
     layout: {
       "text-field": ["get", "name"], "text-font": [MAP_FONT], "text-size": ["case", ["get", "selected"], 13, 12],
-      "text-anchor": "top", "text-offset": [0, 1.25], "text-max-width": 10, "text-padding": 2,
+      "text-anchor": "top" as const, "text-offset": [0, 1.25], "text-max-width": 10, "text-padding": 2,
       "text-optional": true, "symbol-sort-key": ["-", 0, ["get", "priority"]],
     },
     paint: { "text-color": "#102a43", "text-halo-color": "#ffffff", "text-halo-width": 1.5,
       "text-opacity": ["case", ["boolean", ["get", "dimmed"], false], 0.5, 1] },
-  });
+  } as const;
+  instance.addLayer({...labels,id:"rockdev-place-labels",
+    filter: ["all", ["==", ["get", "nodeKind"], "PLACE"], ["in", ["get", "kind"], ["literal", ["REGION", "AREA", "SECTOR", "SEARCH_AREA"]]]]} as never);
+  instance.addLayer({...labels,id:"rockdev-boulder-labels",minzoom:MAP_BOULDER_LABEL_MINIMUM_ZOOM,
+    filter: ["all", ["==", ["get", "nodeKind"], "PLACE"], ["==", ["get", "kind"], "BOULDER"]]} as never);
 }

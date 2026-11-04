@@ -18,6 +18,6 @@ describe('place artwork',()=>{
   });
  it('shrinks markers as the map zooms in so close neighbours stay distinct',()=>{
   for(let zoom=11;zoom<18;zoom++)expect(markerDisplaySize(zoom+1)).toBeLessThan(markerDisplaySize(zoom));
-  expect(markerDisplaySize(6)).toBe(44);expect(markerDisplaySize(18)).toBe(28);expect(markerDisplaySize(22)).toBe(28);expect(markerDisplaySize(18,true)).toBe(34);
+  expect(markerDisplaySize(6)).toBe(53);expect(markerDisplaySize(18)).toBe(34);expect(markerDisplaySize(22)).toBe(34);expect(markerDisplaySize(18,true)).toBe(41);
  });
 });

@@ -332,7 +332,7 @@ export class NationalTileService {
     const candidates=coverageAtTile(source?[source]:this.catalog.coverage,z,x,y).filter(s=>(!this.options.offlineOnly||
       s.rights.offlineAllowed&&s.rights.redistributionAllowed)&&(!extent||
       polygonBounds(s.coverage).some(b=>boundsIntersect(b,[extent.west,extent.south,extent.east,extent.north]))));
-    const key=this.keys.key({deliveryVersion:7,policy:ORTHOPHOTO_SELECTION_POLICY,localPublicationRevision:localPublicationRevision??null,revision,sourceId,sources:candidates,
+    const key=this.keys.key({deliveryVersion:8,policy:ORTHOPHOTO_SELECTION_POLICY,localPublicationRevision:localPublicationRevision??null,revision,sourceId,sources:candidates,
       ...(extent?{extent}:{} )},z,x,y);
     return {key,candidates,sourceVersion};
   }
@@ -423,7 +423,7 @@ export class NationalTileService {
         failed ||= !delivery.complete;let ownsPixel=false;
         if(!delivery.complete)diagnostics.failures.push({sourceId:source.sourceId,sourceVersion:source.sourceVersion,reason:'partial_source_outage'});
         if(!delivery.complete)emptyOnly=false;
-        const coarse=source.local?undefined:coarseFillScores(pixels,SIZE);
+        const coarse=source.local?undefined:coarseFillScores(pixels,SIZE,z);
         if(coarse)fillerSources.push(source);
         for(let i=0;i<result.length;i+=4) if(result[i+3]===0 && coverageMask[i+3]!>0 && pixels[i+3]!>0) {
           if(fillerSettled[i/4])continue;

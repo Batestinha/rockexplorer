@@ -3,8 +3,13 @@ const CELL=16;
 const MINIMUM_FILLER_CELLS=20;
 /** A cell holding a block edge scores low. Inside filler it is filler too. */
 const MAXIMUM_HOLE_CELLS=8;
-/** Measured on DGT tiles 11-03: filler 0.64-1, real photos mostly below 0.4. */
+/** Measured on DGT tiles 11-03: filler 0.64-1, real photos mostly below 0.4 through zoom 19. */
 export const COARSE_FILL_IDENTICAL_SHARE=.6;
+/** Beyond its native detail the provider stretches real photos as well, so their
+ * neighbours repeat too: measured up to 0.69 at zoom 20 and 0.84 at zoom 21. */
+export function coarseFillIdenticalShare(zoom:number){
+  return zoom<=19?COARSE_FILL_IDENTICAL_SHARE:zoom===20?.8:zoom===21?.88:.94;
+}
 /** How far below the newest edition's score an older one must be to replace it. */
 export const COARSE_FILL_CLEAR_IMPROVEMENT=.05;
 
@@ -17,7 +22,8 @@ export const COARSE_FILL_CLEAR_IMPROVEMENT=.05;
  * One value per pixel: the 16 px cell's share of identical neighbours, or 0
  * when the cell looks like a photo. Transparent pixels never count.
  */
-export function coarseFillScores(rgba:Buffer,size:number):Float32Array {
+export function coarseFillScores(rgba:Buffer,size:number,zoom=0):Float32Array {
+  const threshold=coarseFillIdenticalShare(zoom);
   const columns=Math.ceil(size/CELL),cells=new Float32Array(columns*columns);
   for(let row=0;row<columns;row++)for(let column=0;column<columns;column++) {
     const top=row*CELL,left=column*CELL,bottom=Math.min(size,top+CELL),right=Math.min(size,left+CELL);
@@ -32,7 +38,7 @@ export function coarseFillScores(rgba:Buffer,size:number):Float32Array {
       if(x+1<right)compare(i,i+4);
       if(y+1<bottom)compare(i,i+size*4);
     }
-    if(pairs&&identical/pairs>COARSE_FILL_IDENTICAL_SHARE)cells[row*columns+column]=identical/pairs;
+    if(pairs&&identical/pairs>threshold)cells[row*columns+column]=identical/pairs;
   }
   const neighbours=(cell:number)=>{const column=cell%columns;
     return [column>0?cell-1:-1,column+1<columns?cell+1:-1,cell-columns,cell+columns].filter(next=>next>=0&&next<cells.length);};
