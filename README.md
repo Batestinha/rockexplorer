@@ -6,8 +6,20 @@ editing actions. This package has no dependency on either application's APIs or
 contracts.
 
 Use `ExplorerProvider`, `ExplorerWorkspace`, `ListView`, `MapView` and `TopoViewer`, and import
-`@topomare/rockexplorer/styles.css`. Rockdev attaches its development tools through
-the same `useMapRenderer` lifecycle and shared map style/layer modules.
+`@topomare/rockexplorer/styles.css`. `MapView` composes the map for both applications:
+renderer lifecycle, place markers with node-aware selection and the overlap fan,
+hits, camera handoff and viewport reporting, location, guidance, access, container
+footprints, highlight, search marker, draft marker, context menu, raster tile
+recovery and localized controls. An application adds only its own layers through
+`onStyleReady`, `attach` and `onFrame`, consumes clicks through `onMapPoint` and
+`onUnhandledClick`, and expresses one-off camera moves as `frameRequests`,
+`focusRequests` and `exploreNode`. Rockdev's `PlaceMap` is such an adapter.
+`map/pmtiles-protocol` is the `pmtiles://` protocol with persisted ranges and
+archives read from an offline bundle file; `map/offline-bundle` reads the bundle
+container (normalized USTAR, PMTiles headers, hashing in a worker);
+`map/offline-bundle-store` keeps bundles in origin-private storage with resumable
+range downloads; `map/offline-sources` says which sources are mounted offline.
+What a bundle means and how its manifest is verified stays with the application.
 `ExplorerNode` and `ExplorerState` are the application-independent UI boundary.
 Search text narrows the list and the results panel only; the map keeps every place
 in view (`useExplorerMapItems` takes the map's filters, never the query).
