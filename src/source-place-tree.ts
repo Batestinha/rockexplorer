@@ -46,6 +46,8 @@ const STAGED=new Set(['region','area','sector','boulder']);
 const autoName=(kind:string,key:string)=>{let hash=2166136261;
   for(const char of key){hash^=char.charCodeAt(0);hash=Math.imul(hash,16777619);}
   return `${kind.charAt(0).toUpperCase()}${kind.slice(1)} ${(hash>>>0).toString(16).padStart(8,'0')}`;};
+/** Two spellings of one name: case, accents and punctuation aside. */
+const sameName=(name:string)=>name.normalize('NFD').replace(/\p{M}/gu,'').toLocaleLowerCase().replace(/[^\p{L}\p{N}]+/gu,'');
 export const sourcePlaceId=(ref:SourcePlaceRef)=>`${ref.sourceId}:${ref.subjectId}`;
 const metresBetween=(a:readonly number[],b:readonly number[])=>{
   const toRadians=Math.PI/180,mid=(a[1]!+b[1]!)/2*toRadians;
@@ -175,15 +177,33 @@ export function sourcePlaceTree(input:readonly SourceSubjectFacts[],options:{aut
   // sketch happened to put it. Two sectors that both hold boulders in different areas stay two.
   const keptSectors:typeof subjects=[];
   for(const subject of subjects.filter(item=>item.kind==='sector'&&!item.auto)){
-    const name=subject.place.name.toLocaleLowerCase(),area=areaOf(subject.key),region=regionOf(area);
+    const name=sameName(subject.place.name),area=areaOf(subject.key),region=regionOf(area);
     const same=area?keptSectors.find(other=>{
-      if(other.place.name.toLocaleLowerCase()!==name)return false;
+      if(sameName(other.place.name)!==name)return false;
       const otherArea=areaOf(other.key);
       if(otherArea===area)return true;
       return region!==null&&regionOf(otherArea)===region&&(!holdsBoulders(other.key)||!holdsBoulders(subject.key));
     }):undefined;
     if(same){standsFor.set(subject.key,same.key);groups.set(same.key,[...(groups.get(same.key)??[same.key]),subject.key]);}
     else{keptSectors.push(subject);groups.set(subject.key,[subject.key]);}
+  }
+  // A heading that only joins the names of other sectors there is not a sector of its own: guides print one over a page
+  // showing several. What was filed under it goes to the nearest of them, and the heading goes with the first.
+  for(const heading of keptSectors){
+    if(standsFor.has(heading.key)||!/[&,;]/.test(heading.place.name))continue;
+    const region=regionOf(areaOf(heading.key));
+    const parts=heading.place.name.split(/\s*[&,;]\s*/).filter(Boolean).map(part=>keptSectors.find(other=>other!==heading&&!standsFor.has(other.key)&&sameName(other.place.name)===sameName(part)
+      &&(areaOf(other.key)===areaOf(heading.key)||(region!==null&&regionOf(areaOf(other.key))===region))));
+    if(parts.length<2||parts.some(part=>!part))continue;
+    const targets=[...new Set(parts as typeof keptSectors)],members=groups.get(heading.key)??[heading.key];
+    for(const child of subjects.filter(item=>{const up=parentOf.get(item.key);return up&&members.includes(up);})){
+      const here=reach(child.key),nearest=here.length?targets.map(target=>({key:target.key,metres:gap(here,reach(target.key))})).sort((a,b)=>a.metres-b.metres||a.key.localeCompare(b.key))[0]:undefined;
+      parentOf.set(child.key,nearest&&Number.isFinite(nearest.metres)?nearest.key:targets[0]!.key);
+    }
+    for(const member of members)standsFor.set(member,targets[0]!.key);
+    groups.set(targets[0]!.key,[...(groups.get(targets[0]!.key)??[targets[0]!.key]),...members]);
+    groups.delete(heading.key);
+    pointsUnder=collectPoints();
   }
   // An empty sector called what an area in its region is called is that area's heading, not a sector.
   for(const sector of keptSectors){
