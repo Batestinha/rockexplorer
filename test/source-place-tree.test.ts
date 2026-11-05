@@ -106,6 +106,14 @@ describe('the source place tree',()=>{
     const areaOf=(name:string)=>apart.find(item=>item.id===find(apart,name).parentId)!;
     expect(areaOf('Stated One').id).toBe(areaOf('Stated Two').id);expect(areaOf('Stated One').auto).toBe(true);
   });
+  it('keeps a marker inside its outline when a neighbour takes the middle of its ground',()=>{
+    const ring3=[place('a','r','region','R'),place('a','x','area','X','r'),place('a','u','sector','Round','x'),place('a','c','sector','Core','x'),
+      ...[[-9.001,38],[-9,38.001],[-8.999,38],[-9,37.999]].map((at,i)=>place('a','u'+i,'boulder','Round'+i,'u',at as [number,number])),
+      ...[[-9.0001,38],[-8.9999,38],[-9,38.0001],[-9,37.9999]].map((at,i)=>place('a','c'+i,'boulder','Core'+i,'c',at as [number,number]))];
+    const tree=sourcePlaceTree(ring3),round=find(tree,'Round'),r=(round.footprint as any).coordinates[0] as number[][],at=round.position!.coordinates;
+    let c=false;for(let i=0,j=r.length-1;i<r.length;j=i++){const a=r[i]!,b=r[j]!;if((a[1]!>at[1])!==(b[1]!>at[1])&&at[0]<(b[0]!-a[0]!)*(at[1]-a[1]!)/(b[1]!-a[1]!)+a[0]!)c=!c;}
+    expect(c).toBe(true);
+  });
   it('keeps a boulder directly in an area in that area, under a sector made for it',()=>{
     const tree=sourcePlaceTree([place('a','r','region','R'),place('a','x','area','X','r',[-9,38]),place('a','b','boulder','In Area','x',[-9,38])]);
     const sector=tree.find(item=>item.id===find(tree,'In Area').parentId)!;
@@ -173,6 +181,7 @@ describe('the source place tree',()=>{
     expect(both).toBeLessThan(6);
     expect(find(tree,'w00').parentId).toBe(find(tree,'West').id);expect(find(tree,'e22').parentId).toBe(find(tree,'East').id);
     expect(ring('Far').length).toBeGreaterThan(8);
+    for(const name of ['West','East','Far']){const at=find(tree,name).position!.coordinates;expect(inside(ring(name),at[0],at[1]),name).toBe(true);}
   });
   it('reaches the same tree whatever order the subjects come in',()=>{
     const subjects=[place('a','r','region','R'),place('a','x','area','A','r'),place('a','b','boulder','B','x',[-9,38]),place('b','r','region','R'),place('b','x','area','A','r',[-9,38])];
