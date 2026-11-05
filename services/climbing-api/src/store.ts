@@ -29,7 +29,8 @@ export class ClimbingStore{
     return {records:await this.readProjection(records,visibilities),next:rows.length>limit?records.at(-1)!.id:null};
   }
   private async readProjection(records:ClimbingRecord[],visibilities:readonly Visibility[]){
-    const references=[...new Set(records.flatMap(record=>[...record.sectorIds,...record.media.flatMap(media=>media.problemIds)]))];
+    const references=[...new Set(records.flatMap(record=>[...record.sectorIds,...record.media.flatMap(media=>[
+      ...media.problemIds,...media.presentation?.routes.map(route=>route.problemId)??[]])]))];
     const readable=new Set((await this.pool.query('SELECT id FROM climbing.readable_ids($1::text[]) WHERE id=ANY($2::text[])',[visibilities,references])).rows.map(row=>row.id as string));
     return records.map(record=>{
       const media=record.media.filter(media=>media.status!=='ARCHIVED'&&(!media.visibility||visibilities.includes(media.visibility))&&media.problemIds.every(id=>readable.has(id))&&
@@ -40,16 +41,14 @@ export class ClimbingStore{
   }
   async changes(visibilities:readonly Visibility[],after:string,limit=250){
     if(!/^\d{1,19}$/u.test(after)||!Number.isSafeInteger(limit)||limit<1||limit>1000)throw Error('Invalid change cursor');
-    const rows=(await this.pool.query(`SELECT change.sequence::text,change.record_id,change.revision,change.state,
-      current.state#>>'{record,visibility}' current_visibility,current.state#>>'{record,stage}' current_stage,
-      current.id IN(SELECT id FROM climbing.readable_ids($3::text[])) AND NOT EXISTS(
-        SELECT 1 FROM jsonb_array_elements_text(jsonb_build_array(change.state#>'{record,parentId}',change.state#>'{record,parkingId}') ||
-          coalesce(change.state#>'{record,segmentIds}','[]'::jsonb)) reference
-        WHERE reference IS NOT NULL AND reference NOT IN(SELECT id FROM climbing.readable_ids($3::text[]))) current_readable
+    const rows=(await this.pool.query(`SELECT change.sequence::text,change.record_id,current.revision,current.state,
+      current.id IN(SELECT id FROM climbing.readable_ids($3::text[])) current_readable
       FROM climbing.changes change JOIN climbing.records current ON current.id=change.record_id
       WHERE change.sequence>$1::bigint ORDER BY change.sequence LIMIT $2`,[after,limit,visibilities])).rows;
+    // This feed refreshes caches from current authorized projections. Historical
+    // revisions can contain a subsequently private photo or topo and must never
+    // be replayed as public content. Immutable history stays in the owner store.
     // Withdrawal events carry only an identity the audience previously saw.
-    // Private history is never returned through a public change feed.
     const ids=rows.map(row=>row.record_id as string);
     const previousVisible=new Set((await this.pool.query(`SELECT DISTINCT record_id FROM climbing.changes
       WHERE record_id=ANY($1::text[]) AND sequence<=$2::bigint AND read_audiences && $3::text[]`,
@@ -107,9 +106,9 @@ export class ClimbingStore{
       }
       const next=new Map([...current,...changed]);assertClimbingGraph([...next.values()].map(state=>state.record));
       const dependants=(await client.query(`WITH RECURSIVE affected(id) AS (
-        SELECT record_id FROM climbing.structural_references WHERE target_id=ANY($1::text[])
-        UNION SELECT r.record_id FROM climbing.structural_references r JOIN affected a ON a.id=r.target_id
-      ) SELECT r.id,r.state,climbing.record_audiences(r.id) audiences FROM affected a JOIN climbing.records r ON r.id=a.id
+        SELECT record_id FROM climbing.read_dependencies WHERE target_id=ANY($1::text[])
+        UNION SELECT r.record_id FROM climbing.read_dependencies r JOIN affected a ON a.id=r.target_id
+      ) SELECT r.id,r.state,climbing.record_audiences(r.id) audiences,climbing.projection_scope(r.id) projection_scope FROM affected a JOIN climbing.records r ON r.id=a.id
         ORDER BY r.id`,[[...changed.keys()]])).rows;
       let sequence='0';
       for(const state of changed.values()){
@@ -121,8 +120,8 @@ export class ClimbingStore{
       // as descendants affected by an ordinary visibility edit.
       for(const dependant of dependants){
         if(changed.has(dependant.id))continue;
-        const audiences=(await client.query('SELECT climbing.record_audiences($1) audiences',[dependant.id])).rows[0].audiences;
-        if(canonicalValue(audiences)===canonicalValue(dependant.audiences))continue;
+        const scope=(await client.query('SELECT climbing.record_audiences($1) audiences,climbing.projection_scope($1) projection_scope',[dependant.id])).rows[0];
+        if(canonicalValue(scope.audiences)===canonicalValue(dependant.audiences)&&canonicalValue(scope.projection_scope)===canonicalValue(dependant.projection_scope))continue;
         const child=RecordStateSchema.parse(dependant.state);child.record.revision++;
         await client.query('UPDATE climbing.records SET revision=$2,state=$3,updated_at=clock_timestamp() WHERE id=$1',
           [child.record.id,child.record.revision,JSON.stringify(child)]);
@@ -148,7 +147,7 @@ export class ClimbingStore{
     const references=new Set<string>();
     for(const fields of [state.record,state.corrections,...state.contributions.map(c=>c.fields)]){
       for(const id of [fields.parentId,fields.sectorId,fields.parkingId,...fields.sectorIds??[],...fields.segmentIds??[],
-        ...fields.media?.flatMap(m=>m.problemIds)??[]])if(id)references.add(id);
+        ...fields.media?.flatMap(m=>[...m.problemIds,...m.presentation?.routes.map(r=>r.problemId)??[]])??[]])if(id)references.add(id);
     }
     const aliases=(await client.query('SELECT alias,record_id FROM climbing.aliases WHERE alias=ANY($1::text[]) AND alias<>record_id',[[...references]])).rows;
     for(const row of aliases)state=replaceRecordReferences(state,row.alias as string,row.record_id as string);
@@ -203,9 +202,9 @@ export class ClimbingStore{
       const state=await this.normalizeAliases(client,result.state),record=state.record;
       await this.validateReferences(client,record);
       const dependants=unchanged?[]:(await client.query(`WITH RECURSIVE affected(id) AS (
-        SELECT record_id FROM climbing.structural_references WHERE target_id=$1
-        UNION SELECT r.record_id FROM climbing.structural_references r JOIN affected a ON a.id=r.target_id
-      ) SELECT r.id,r.state,climbing.record_audiences(r.id) audiences FROM affected a JOIN climbing.records r ON r.id=a.id
+        SELECT record_id FROM climbing.read_dependencies WHERE target_id=$1
+        UNION SELECT r.record_id FROM climbing.read_dependencies r JOIN affected a ON a.id=r.target_id
+      ) SELECT r.id,r.state,climbing.record_audiences(r.id) audiences,climbing.projection_scope(r.id) projection_scope FROM affected a JOIN climbing.records r ON r.id=a.id
         WHERE r.id<>$1 ORDER BY r.id`,[record.id])).rows;
       if(!unchanged)await client.query(`INSERT INTO climbing.records(id,revision,state) VALUES($1,$2,$3)
         ON CONFLICT(id) DO UPDATE SET revision=excluded.revision,state=excluded.state,updated_at=clock_timestamp()`,[record.id,record.revision,JSON.stringify(state)]);
@@ -222,8 +221,8 @@ export class ClimbingStore{
       // Access changes cascade through the change feed too, so a previously
       // downloaded child is evicted when an ancestor or shared segment is hidden.
       for(const dependant of dependants){
-        const audiences=(await client.query('SELECT climbing.record_audiences($1) audiences',[dependant.id])).rows[0].audiences;
-        if(canonicalValue(audiences)===canonicalValue(dependant.audiences))continue;
+        const scope=(await client.query('SELECT climbing.record_audiences($1) audiences,climbing.projection_scope($1) projection_scope',[dependant.id])).rows[0];
+        if(canonicalValue(scope.audiences)===canonicalValue(dependant.audiences)&&canonicalValue(scope.projection_scope)===canonicalValue(dependant.projection_scope))continue;
         const child=RecordStateSchema.parse(dependant.state);child.record.revision++;
         await client.query('UPDATE climbing.records SET revision=$2,state=$3,updated_at=clock_timestamp() WHERE id=$1',
           [child.record.id,child.record.revision,JSON.stringify(child)]);

@@ -143,13 +143,23 @@ ordering discrepancy before cutover. A fresh synchronized export and checked
 read/write adapters remain release gates. No production climbing database has
 been populated or made authoritative.
 
-Current checks include 324 shared/service unit cases qualified across the full
-run and a focused rerun of the existing PBKDF timeout, both browser fixtures,
-12 isolated PostgreSQL core tests, and three new client tests plus a regression
-preserving independent development evidence after source withdrawal. Platform's
+Current checks: all 330 shared/service unit tests pass in one bounded-worker run
+(32 integration/environment cases skipped there), both browser fixtures pass,
+and all 14 isolated PostgreSQL core tests pass. These include the typed client,
+independent development evidence after source withdrawal and cache visibility
+regressions. Platform's
 35 authorization/route-isolation tests and API typecheck pass. Client transport
 forwards the original human credential, validates bounded responses and fails
 closed; application adapters do not yet use it.
+
+The pending 1.8 shared artifact resolves grade and description text from the
+latest current scalar claim for the authorized audience. Structured alternatives
+remain evidence. The converter uses retained import baselines to distinguish
+source values from local corrections and never attributes native media or topo
+metadata to a guidebook. Schema version 4 tracks projection dependencies, so
+hiding a climb refreshes any containing topo and hiding a sector removes its
+parking link from saved records. The change feed returns current authorized
+projections, never formerly public media or historical private content.
 
 ### Application deployment, 2026-11-05
 

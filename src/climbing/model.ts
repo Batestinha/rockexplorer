@@ -103,6 +103,8 @@ export const ClimbingRecordSchema=z.object({
   if(record.kind==='BOULDER'&&!record.parentId&&!['BUSTED','ARCHIVED'].includes(record.stage))
     issue('An active boulder must belong to a sector');
   if(new Set(record.characteristics.map(c=>c.key)).size!==record.characteristics.length)issue('Characteristic keys must be unique');
+  for(const media of record.media)if(media.presentation?.routes.some(route=>!media.problemIds.includes(route.problemId)))
+    issue('Topo routes must be included in the media problem references');
 });
 export type ClimbingRecord=z.infer<typeof ClimbingRecordSchema>;
 export type RecordFields=Omit<ClimbingRecord,'id'|'revision'>;

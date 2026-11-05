@@ -5,7 +5,7 @@
 
 export interface SourceSubjectFact {sequence:number;subjectKind:string;field:string;value:unknown;operation?:string}
 export interface SourceSubjectPlace {
-  subjectKind:string|undefined;name:string;parentId:string|null;
+  subjectKind:string|undefined;name:string;description:string;grade:string|null;parentId:string|null;
   position:{type:'Point';coordinates:[number,number]}|null;positionUncertaintyMetres:number|null;positionSequence:number|null;
   /** How far off the position may be: a printed coordinate counts as exact, a position that states nothing as unknown. */
   positionMetres:number|null;
@@ -42,7 +42,7 @@ export function sourceSubjectPlace(facts:readonly SourceSubjectFact[]):SourceSub
   const parentId:string|null=stated?record(stated.value).targetSourceSubjectId
     :spatial.find(({value})=>typeof record(value.subject).parentSourceSubjectId==='string')?.value.subject.parentSourceSubjectId??null;
   const metres=position?record(position.value.positionalUncertainty).horizontalMetres:undefined;
-  return {subjectKind,name,parentId,position:position?record(position.value.normalized).geometry:null,
+  return {subjectKind,name,description:text('description')??text('notes')??'',grade:text('grade'),parentId,position:position?record(position.value.normalized).geometry:null,
     positionUncertaintyMetres:typeof metres==='number'?metres:null,positionSequence:position?.fact.sequence??null,
     positionMetres:position?effectiveMetres(position.value):null,
     footprint:boundary?record(boundary.value.normalized).geometry:position?.value.extent??null};
@@ -57,6 +57,10 @@ const KIND=`(array_agg(subject_kind ORDER BY sequence DESC))[1]`;
 /** Aggregate expressions over upserted facts of one subject, with columns subject_kind, field, fact and sequence. */
 export const sourceSubjectSql={
   name:`coalesce(${text('name')},${text('source_name')},upper(left(${KIND},1))||substr(${KIND},2)||' '||${text('source_label')},'Unnamed '||${KIND})`,
+  // Structured alternatives remain provenance, never JSON masquerading as a
+  // description or grade. Each audience resolves its own current visible claims.
+  description:`coalesce(${text('description')},${text('notes')},'')`,
+  grade:text('grade'),
   parentId:`coalesce((array_agg(fact#>>'{value,targetSourceSubjectId}' ORDER BY sequence DESC) FILTER(WHERE field='subject_relation' AND fact#>>'{value,relation}'='parent' AND fact#>>'{value,targetSourceSubjectId}' IS NOT NULL))[1],
     (array_agg(fact#>>'{value,subject,parentSourceSubjectId}' ORDER BY sequence DESC) FILTER(WHERE field='spatial_observation' AND fact#>>'{value,subject,parentSourceSubjectId}' IS NOT NULL))[1])`,
   position:`(array_agg(fact#>'{value,normalized,geometry}' ORDER BY ${POSITION_ORDER}) FILTER(WHERE ${POSITION_FILTER}))[1]`,

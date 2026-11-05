@@ -45,4 +45,12 @@ describe('a place from a source',()=>{
   expect(sourceSubjectPlace([place(1,1,1,1,{extent})]).footprint).toEqual(extent);
   expect(sourceSubjectPlace([place(1,1,1,1,{extent}),{...fact('spatial_observation',{role:'boundary',normalized:{geometry:polygon}},2)}]).footprint).toEqual(polygon);
  });
+ it('selects current scalar grades and descriptions in sequence order while retaining structured alternatives as evidence',()=>{
+  const facts=[fact('grade','7a+',2),fact('grade','6b+',4),fact('grade',{type:'source_alternatives',values:['6c','7a']},5),
+    fact('description',{type:'not_available'},6),fact('description','  Stand start  ',3),fact('notes','Fallback note',7)];
+  expect(sourceSubjectPlace(facts)).toMatchObject({grade:'6b+',description:'Stand start'});
+  expect(sourceSubjectPlace([...facts].reverse())).toMatchObject({grade:'6b+',description:'Stand start'});
+  expect(sourceSubjectPlace([fact('grade',{type:'source_alternatives',values:['6c','7a']}),fact('description',{type:'not_available'}),fact('notes',' Note ')])).toMatchObject({grade:null,description:'Note'});
+  expect(sourceSubjectPlace([{...fact('grade','8a',99),operation:'retract'},fact('grade','6a',1)])).toMatchObject({grade:'6a'});
+ });
 });

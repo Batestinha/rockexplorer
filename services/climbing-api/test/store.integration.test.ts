@@ -27,6 +27,7 @@ suite('climbing database transactions',()=>{
     await pool.query(await readFile(new URL('../../../db/climbing/001_core.sql',import.meta.url),'utf8'));
     await pool.query(await readFile(new URL('../../../db/climbing/002_backfill.sql',import.meta.url),'utf8'));
     await pool.query(await readFile(new URL('../../../db/climbing/003_read_scope.sql',import.meta.url),'utf8'));
+    await pool.query(await readFile(new URL('../../../db/climbing/004_projection_scope.sql',import.meta.url),'utf8'));
     store=new ClimbingStore(pool);
   });
   afterAll(async()=>{await pool?.end();if(admin&&database){await admin.query(`DROP DATABASE ${database}`);await admin.end();}});
@@ -105,6 +106,36 @@ suite('climbing database transactions',()=>{
     await expect(store.edit(actor,region,{mutationId:randomUUID(),expectedRevision:1,patch:{kind:'PARKING'},reset:[]})).rejects.toThrow(/children/u);
     expect((await store.record(region,['MEMBERS'])).kind).toBe('REGION');
   });
+  it('refreshes cached topo and parking fields when a referenced record becomes private',async()=>{
+    const sector=randomUUID(),boulder=randomUUID(),problem=randomUUID(),parking=randomUUID();
+    await store.create(actor,randomUUID(),{...record(sector,'SECTOR'),visibility:'PUBLIC'});
+    await store.create(actor,randomUUID(),{...record(boulder,'BOULDER',sector),visibility:'PUBLIC'});
+    await store.create(actor,randomUUID(),{...record(problem,'PROBLEM',boulder),visibility:'PUBLIC'});
+    await store.create(actor,randomUUID(),{...record(parking,'PARKING'),visibility:'PUBLIC',sectorIds:[sector]});
+    const before=await store.edit(actor,boulder,{mutationId:randomUUID(),expectedRevision:1,reset:[],patch:{media:[{
+      id:'formerly-visible-topo',kind:'TOPO',assetId:'published-topo',revision:1,problemIds:[problem]}]}});
+    expect((await store.record(boulder,['PUBLIC'])).media).toHaveLength(1);
+    const hidden=await store.edit(actor,problem,{mutationId:randomUUID(),expectedRevision:1,reset:[],patch:{visibility:'PRIVATE'}});
+    const changes=(await store.changes(['PUBLIC'],before.sequence)).changes;
+    expect(changes).toContainEqual(expect.objectContaining({id:boulder,record:expect.objectContaining({revision:3,media:[]})}));
+    await store.edit(actor,sector,{mutationId:randomUUID(),expectedRevision:1,reset:[],patch:{visibility:'PRIVATE'}});
+    expect((await store.changes(['PUBLIC'],hidden.sequence)).changes)
+      .toContainEqual(expect.objectContaining({id:parking,record:expect.objectContaining({sectorIds:[]})}));
+  });
+  it('never replays previously public media or historically private text into a current public cache',async()=>{
+    const id=randomUUID();
+    const created=await store.create(actor,randomUUID(),{...record(id),visibility:'PRIVATE',description:'Historical private explanation',
+      media:[{id:'private-photo',kind:'PHOTO',assetId:'must-not-leak',revision:1,problemIds:[],visibility:'PUBLIC'}]});
+    await store.edit(actor,id,{mutationId:randomUUID(),expectedRevision:1,reset:[],patch:{visibility:'PUBLIC',description:'Published explanation',media:[]}});
+    const feed=await store.changes(['PUBLIC'],String(BigInt(created.sequence)-1n));
+    expect(feed.changes.filter(c=>c.id===id).every(c=>c.record?.description==='Published explanation'&&c.record.media.length===0)).toBe(true);
+    expect(JSON.stringify(feed)).not.toContain('Historical private explanation');expect(JSON.stringify(feed)).not.toContain('must-not-leak');
+    const photo=await store.edit(actor,id,{mutationId:randomUUID(),expectedRevision:2,reset:[],patch:{media:[{
+      id:'withdrawn-photo',kind:'PHOTO',assetId:'formerly-public',revision:1,problemIds:[],visibility:'PUBLIC'}]}});
+    await store.edit(actor,id,{mutationId:randomUUID(),expectedRevision:3,reset:[],patch:{media:[{
+      id:'withdrawn-photo',kind:'PHOTO',assetId:'formerly-public',revision:1,problemIds:[],visibility:'PRIVATE'}]}});
+    expect(JSON.stringify(await store.changes(['PUBLIC'],String(BigInt(photo.sequence)-1n)))).not.toContain('formerly-public');
+  });
   it('merges aliases, children and retained source references in one replayable transaction',async()=>{
     const first=randomUUID(),second=randomUUID(),child=randomUUID();
     await store.create(actor,randomUUID(),record(first),['legacy-first']);
@@ -149,7 +180,7 @@ suite('climbing database transactions',()=>{
     await admin.query(`CREATE DATABASE ${isolated}`);url.pathname='/'+isolated;
     const db=new pg.Pool({connectionString:url.href});
     try{
-      for(const file of ['001_core.sql','002_backfill.sql','003_read_scope.sql'])await db.query(await readFile(new URL('../../../db/climbing/'+file,import.meta.url),'utf8'));
+      for(const file of ['001_core.sql','002_backfill.sql','003_read_scope.sql','004_projection_scope.sql'])await db.query(await readFile(new URL('../../../db/climbing/'+file,import.meta.url),'utf8'));
       const hash=(v:unknown)=>createHash('sha256').update(canonicalValue(v)).digest('hex');
       const payload={id:'old-region',name:'Synthetic place'},original={origin:'rockdev',id:'old-region',revision:'7',payload,sha256:hash(payload)};
       const snapshot={snapshotId:randomUUID(),capturedAt:new Date().toISOString(),origins:[{application:'rockdev',watermark:'test-only',recordCount:1,exportSha256:hash([original])}],

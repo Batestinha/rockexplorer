@@ -139,7 +139,8 @@ export function replaceRecordReferences(state:RecordState,sourceId:string,target
     const result={...input};
     for(const key of ['parentId','sectorId','parkingId'] as const)if(Object.hasOwn(result,key))result[key]=replace(result[key]??null);
     for(const key of ['sectorIds','segmentIds'] as const)if(result[key])result[key]=[...new Set(result[key]!.map(id=>replace(id)!))];
-    if(result.media)result.media=result.media.map(media=>({...media,problemIds:[...new Set(media.problemIds.map(id=>replace(id)!))]}));
+    if(result.media)result.media=result.media.map(media=>({...media,problemIds:[...new Set(media.problemIds.map(id=>replace(id)!))],
+      ...(media.presentation?{presentation:{...media.presentation,routes:media.presentation.routes.map(route=>({...route,problemId:replace(route.problemId)!}))}}:{})}));
     return result;
   };
   return {...state,record:ClimbingRecordSchema.parse({...state.record,...fields(state.record)}),

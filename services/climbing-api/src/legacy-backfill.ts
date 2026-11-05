@@ -197,21 +197,25 @@ export function convertLegacyExports(rockdev:Export,rockdb:Export,snapshotId:str
     const group=current.get(key);if(!group)continue;
     const active=group.filter(f=>f.operation==='upsert'),source=key.split(':')[0]!,subject=key.slice(source.length+1);
     const resolved=sourceSubjectPlace(group.map(f=>({sequence:Number(f.sequence),subjectKind:f.subject_kind,field:f.field,value:f.fact.value,operation:f.operation})));
-    const sourceFields=fields(entry.state.record);
+    // Native media, topo metadata and editor characteristics are never source
+    // claims. Preserve them as independent corrections, not copied imports.
+    const sourceFields=fields(base(id,entry.state.record.kind,resolved.name));
     sourceFields.name=resolved.name;sourceFields.sources=[{sourceId:source,subjectId:subject}];
     sourceFields.spatial={point:resolved.position,footprint:polygon(resolved.footprint),horizontalUncertaintyMetres:resolved.positionUncertaintyMetres,
       precision:resolved.position?resolved.positionUncertaintyMetres!==null&&resolved.positionUncertaintyMetres<=10?'PRECISE':'APPROXIMATE':'UNKNOWN',
       evidenceIds:active.filter(f=>f.field==='spatial_observation').map(f=>f.revision_id)};
     if(resolved.parentId){const parent=sourceIds.get(sourceKey(source,resolved.parentId));if(!parent)throw Error('A source parent is not covered');sourceFields.parentId=parent;}
     const sourcePlace=db('places').find(p=>sourceIds.get(p.id)===id);
+    if(!resolved.parentId&&sourcePlace?.parent_id)sourceFields.parentId=sourceIds.get(sourcePlace.parent_id)??null;
+    sourceFields.generated=Boolean(sourcePlace?.auto);
     // The owner tree identifies established places. A bare map marker can have
     // approved evidence but no place/name; keep it without creating a climb.
     const establishedSubject=sourcePlace||nativeIds.has(id);
     sourceFields.stage=active.length?(establishedSubject?'DEVELOPMENT_ADVANCED':'POTENTIAL_UNVISITED'):'ARCHIVED';
     sourceFields.visibility=active.some(f=>f.visibility==='PRIVATE')?'PRIVATE':active.some(f=>f.visibility==='MEMBERS')?'MEMBERS':'PUBLIC';
     if(!establishedSubject)sourceFields.visibility='PRIVATE';
-    const description=active.filter(f=>f.field==='description'&&typeof f.fact.value==='string').sort((a,b)=>Number(b.sequence)-Number(a.sequence))[0];
-    sourceFields.description=description?.fact.value??'';
+    sourceFields.description=resolved.description;
+    sourceFields.grade=sourceFields.kind==='PROBLEM'&&resolved.grade?{system:'UNSPECIFIED',value:resolved.grade}:null;
     sourceFields.establishment=active.filter(f=>f.field==='spatial_observation').map(f=>{
       const fact=ReviewedFactRevisionV1Schema.parse(f.fact),spatial=SourceSpatialObservationV1Schema.parse(fact.value),geometry=spatial.normalized?.geometry;
       return {id:fact.revisionId,origin:fact.derivation.origin==='SCANNER'?'SCANNER' as const:fact.derivation.origin==='FIELD'?'FIELD' as const:'SOURCE' as const,
@@ -228,6 +232,14 @@ export function convertLegacyExports(rockdev:Export,rockdb:Export,snapshotId:str
     entry.state.record.establishment.push(...sourceFields.establishment);
     if(active.length){entry.state.record.visibility=sourceFields.visibility;
       const native=bindings.find(b=>b.record_id===id&&b.source_id===source&&b.source_subject_id===subject);
+      // The owner retained its last imported baseline. Equality means this is
+      // still an imported value; a different value is a deliberate local edit.
+      // Missing baselines are preserved conservatively, never guessed away.
+      if(!nativeIds.has(id)||native?.baseline&&entry.state.record.description===native.baseline.description)
+        entry.state.record.description=sourceFields.description;
+      if(sourceFields.kind==='PROBLEM'&&(!nativeIds.has(id)||native?.baseline&&
+        canonicalValue(entry.state.record.grade?.value??null)===canonicalValue(native.baseline.grade)))
+        entry.state.record.grade=sourceFields.grade;
       const nativePlace=containers.get(id)??boulders.get(id),publishedNode=db('nodes').find(n=>n.id===id);
       if(sourcePlace&&!publishedNode?.provenance?.humanEdited&&(!nativePlace?.last_human_editor_id||
         canonicalValue(entry.state.record.spatial.point)===canonicalValue(native?.baseline?.location))){
@@ -322,7 +334,7 @@ export function convertLegacyExports(rockdev:Export,rockdb:Export,snapshotId:str
     record.establishment=record.establishment.filter((e,i,a)=>a.findIndex(x=>x.id===e.id)===i);
     const active=entry.state.contributions.filter(c=>!c.withdrawn).sort((a,b)=>a.key.localeCompare(b.key));
     entry.state.createdByHuman=!entry.state.contributions.length;
-    const resolved=active.at(-1)?.fields;
+    const resolved=active[0]?.fields;
     const corrections:Record<string,unknown>={};
     for(const [key,value] of Object.entries(fields(record))){
       if(!resolved||canonicalValue(value)!==canonicalValue(resolved[key as keyof RecordFields]))corrections[key]=value;

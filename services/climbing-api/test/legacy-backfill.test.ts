@@ -1,6 +1,7 @@
 import {describe,it,expect} from 'vitest';
 import {convertLegacyExports,parseLegacyExport} from '../src/legacy-backfill.js';
 import {learningSupport} from '../../../src/climbing/learning.js';
+import {contribute} from '../../../src/climbing/record-state.js';
 const id=(n:number)=>`00000000-0000-4000-8000-${String(n).padStart(12,'0')}`;
 const header=(application:string)=>({type:'header',application,capturedAt:'2026-11-05T12:00:00Z',watermark:'1:1:',producerId:id(99)});
 const exported=(application:'rockdev'|'rockdb',rows:{type:string;data:Record<string,unknown>}[])=>
@@ -80,5 +81,26 @@ describe('owner export migration',()=>{
     }}}]),empty(),id(100));
     expect(plan.snapshot.entries.find(e=>e.state.record.id===id(3))!.state.record.pathSections).toEqual([section]);
     expect(plan.snapshot.entries.find(e=>e.state.record.id===id(4))!.state.record.approachPreference).toEqual({preferred:true,tier:1,revision:3});
+  });
+  it('distinguishes source text from human corrections and never attributes editor media to a guidebook',()=>{
+    const source=id(30),subject=id(31),gradeRevision=id(32),descriptionRevision=id(33);
+    const evidence=(field:string,value:unknown,sequence:number,revision:string)=>[
+      {type:'facts',data:{source_id:source,source_subject_id:subject,revision_id:revision,sequence,
+        subject_kind:'problem',field,operation:'upsert',visibility:'MEMBERS',received_at:'2026-11-05T11:00:00Z',fact:{value}}},
+      {type:'heads',data:{source_id:source,observation_id:revision,revision_id:revision}},
+    ];
+    const db=exported('rockdb',[...evidence('grade','6b+',2,gradeRevision),...evidence('description','Source correction',3,descriptionRevision)]);
+    const rows=[container(1),{type:'problems',data:{id:id(2),boulder_id:id(1),name:'Human name',description:'Old source text',grade:'7a+',revision:1}},
+      {type:'bindings',data:{source_id:source,source_subject_id:subject,record_id:id(2),baseline:{name:'Printed name',description:'Old source text',grade:'7a+'}}}];
+    const state=convertLegacyExports(exported('rockdev',rows),db,id(100)).snapshot.entries.find(e=>e.state.record.id===id(2))!.state;
+    expect(state.record).toMatchObject({name:'Human name',description:'Source correction',grade:{value:'6b+'}});
+    expect(state.corrections).not.toHaveProperty('description');expect(state.corrections).not.toHaveProperty('grade');
+    expect(state.contributions[0]!.fields).toMatchObject({media:[],characteristics:[]});
+    expect(state.contributions[0]!.fields).not.toHaveProperty('presentation');
+    const incoming={...state.contributions[0]!,revision:4,fields:{...state.contributions[0]!.fields,description:'Another correction'}};
+    expect(contribute(state,incoming).record).toMatchObject({name:'Human name',description:'Another correction'});
+    rows[1]!.data.description='Human explanation';
+    const human=convertLegacyExports(exported('rockdev',rows),db,id(101)).snapshot.entries.find(e=>e.state.record.id===id(2))!.state;
+    expect(contribute(human,incoming).record.description).toBe('Human explanation');
   });
 });
