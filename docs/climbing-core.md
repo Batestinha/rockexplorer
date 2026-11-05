@@ -109,7 +109,7 @@ Application reads, edits, source delivery and specialist/offline adapters still
 need their checked authority switch. Existing application-owned tables remain
 authoritative until that switch; running a shadow core is not the cutover.
 
-### Backfill qualification in progress
+### Backfill qualification
 
 The operator accepts private, repeatable-read NDJSON exports produced by each
 owner's `scripts/export-climbing-core.sql`. `convert`, `plan`, `backfill` and
@@ -120,21 +120,56 @@ take precedence over retired bindings; a former container converted to a landmar
 keeps its identity without absorbing its former containing area. Drawn and
 undrawn versions of the same problem preserve both histories under one ID.
 
-An initial disposable restore accounted for 4,062 identities, 14,741 aliases and
-109,464 original rows. Comparison against 3,248 current viewer items found no
-parent or media mismatches among resolved records. It exposed lost source display
-positions, legacy fallback route names and missing visibility for shared approach
-segments; the converter now addresses those cases. The corrected full comparison
-and a fresh synchronized export remain release gates. Five existing low cliffs
-also retain their actual subtype instead of the legacy viewer's generic boulder
-label. No production climbing database has been populated or made authoritative.
+The third disposable restore accounts for 4,062 identities, 14,741 aliases and
+109,464 original rows; all records, aliases and retained originals match their
+snapshot hashes. Snapshot `37609a15-a4c7-4ce3-819e-4a8ddf064c1b` has SHA-256
+`d125fb813aedc61139035d2daa59fdc2041075cc0da3d4f4e7fa957d8963021d`.
+All 3,248 exported viewer items resolve uniquely. Names, point positions,
+footprints, media identities and media metadata agree. The six additional visible
+records are the retained path segments underlying approaches; those components
+are not independent viewer list entries. Shared approach presentation reproduces
+all six displayed approach lines within 1e-8 degrees while preserving authored
+geometry, path evidence and sector preference. Five low cliffs retain their real
+subtype, and approaches now identify their owning sector. Bare map annotations
+remain private; unpublished media do not become published during conversion.
 
-Current checks: 319 shared/service unit tests pass (29 environment-dependent
-tests skipped in that command), both browser fixtures pass, and all 11 isolated
-PostgreSQL core tests pass. Platform's 35 authorization/route-isolation tests and
-API typecheck pass. Application release builds are underway from Rockdev
-`f66e59a7`, RockDB `5809408` and ingestion `e931868b`; Platform authorization is
-committed as `3e17c16e`.
+The wider comparison found 43 grade-string disagreements and 20 description
+disagreements, plus 126 structured grade alternatives that the viewer exposed as
+raw values. For all 43 grade strings, the core agrees with the latest approved
+scalar source claim. The viewer's unordered aggregate can select another claim.
+These are not permission to overwrite a human correction: all claims and
+original payloads remain retained, and shared resolution must replace that
+ordering discrepancy before cutover. A fresh synchronized export and checked
+read/write adapters remain release gates. No production climbing database has
+been populated or made authoritative.
+
+Current checks include 324 shared/service unit cases qualified across the full
+run and a focused rerun of the existing PBKDF timeout, both browser fixtures,
+12 isolated PostgreSQL core tests, and three new client tests plus a regression
+preserving independent development evidence after source withdrawal. Platform's
+35 authorization/route-isolation tests and API typecheck pass. Client transport
+forwards the original human credential, validates bounded responses and fails
+closed; application adapters do not yet use it.
+
+### Application deployment, 2026-11-05
+
+Rockdev `f66e59a7`, RockDB `5809408`, ingestion `e931868b` and Platform
+`3e17c16e` have been built from recorded trees and activated. Rockdev migrations
+360 and 361 applied; all 366 immutable migration files verify. RockDB's 45
+migrations verify without a schema change. Isolated image checks and live
+application health, protected-route denial and static-asset checks pass.
+Ingestion's qualified code image passed 18 tests and was activated through its
+direct-release controller, retaining all 626 waiting jobs and its parser runtime.
+Platform's dedicated climbing authorization boundary is deployed; it retains
+existing identity and grants. Its explicit readiness and private-boundary checks
+are recorded separately from application Docker health checks.
+
+Release receipts and narrow rollback backups are retained on strongsidecar under
+`/var/lib/topomare/releases/rx-core-20261105`, owned by the Topomare application
+release coordinator. Backups remain until the authority cutover is accepted and
+its rollback window closes, no earlier than 2026-12-05; receipts remain as service
+history. These deployments add the agreed learning and shared-definition changes.
+The broader record-ownership cutover is still pending.
 
 Before builds, exact unused, unshared BuildKit cache records were removed under
 the host storage lock. This reclaimed 81,601,601,536 bytes (76 GiB) on strongsidecar's
@@ -169,9 +204,8 @@ Service images, persistent data, releases and the shared builder were preserved.
   identical package checksum. Rebuilt RockDB API, web, media and operator images
   pass their isolated smoke checks, including the packaged climbing definitions.
 
-Live backfill parity and application production releases are not qualified by
-these development checks. No application deployment or authority cutover has
-occurred.
+These development checks are supplemented by the application release checks
+above. They do not qualify the still-pending authority cutover.
 
 ### Registry credential incident and recovery
 
@@ -207,10 +241,12 @@ consumers replace this release. Both have SHA-256
 `71bef2684a75acc33ae52860e4015d1fb7aba006e703261eada0e1165eebe83c` and were built
 from shared-package commit `2ed678a7d81183a02737448b61b8a9d8b2948007`.
 
-After verification, both disposable PostGIS containers, all six validation
+In the earlier implementation pass, both disposable PostGIS containers, all six validation
 images, the task builder and its volume/cache, remote staging, temporary
 credentials, local task npm cache, installed test dependencies and task build
 outputs were removed. Existing shared images, the shared builder/cache,
 production services and persistent data were preserved. The implementation
-commits are Rockdev `a41c64e9`, RockDB `d566531`, Rockingest `e931868b` and
-Platform `effe9265`, on the migration branch recorded above.
+commits for that pass were Rockdev `a41c64e9`, RockDB `d566531`, Rockingest
+`e931868b` and Platform `effe9265`. The current deployment pass has its own
+explicitly recorded temporary builder, two disposable databases and staging
+directory; those resources remain needed while cutover qualification continues.

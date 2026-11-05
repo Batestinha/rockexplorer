@@ -5,6 +5,7 @@ import {RecordStateSchema,canonicalValue,replaceRecordReferences,type RecordStat
 import {SourceSpatialObservationV1Schema,ReviewedFactRevisionV1Schema} from '../../../dist/climbing/spatial-observations.js';
 import {sourceSubjectPlace} from '../../../dist/source-subject.js';
 import {TopoPresentationSchema} from '../../../dist/model.js';
+import {ApproachSectionSchema,joinApproachCoordinates} from '../../../dist/climbing/approach-network.js';
 import {planBackfill,type ClimbingSnapshot} from './backfill.js';
 import {canonicalHash as hash} from './canonical-hash.js';
 
@@ -48,6 +49,7 @@ function originalId(type:string,data:Data):string{
   if(['bindings','areaAliases'].includes(type))return `${type}:${data.source_id}:${data.source_subject_id}`;
   if(type==='characteristics')return `${type}:${data.subject_id}:${data.key}`;
   if(type==='parkingLinks')return `${type}:${data.parking_id}:${data.place_id}`;
+  if(type==='positionEvidence')return `${type}:${data.place_id}:${data.geometry_revision}`;
   if(type==='places')return `${type}:${data.audience}:${data.id}`;
   if(type==='facts')return `${type}:${data.source_id}:${data.revision_id}`;
   if(type==='heads')return `${type}:${data.source_id}:${data.observation_id}`;
@@ -151,12 +153,10 @@ export function convertLegacyExports(rockdev:Export,rockdb:Export,snapshotId:str
   for(const row of rd('approaches')){
     const a=row.payload as Data,origin={origin:'rockdev' as const,id:'approaches:'+row.id};
     for(const segment of a.segments as Data[]){
-      const coordinates:number[][]=[];
-      for(const section of segment.sections as Data[])for(const coordinate of section.coordinates as number[][]){
-        if(!coordinates.length||canonicalValue(coordinates.at(-1))!==canonicalValue(coordinate))coordinates.push(coordinate);
-      }
+      const pathSections=z.array(ApproachSectionSchema).parse(segment.sections);
+      const coordinates=joinApproachCoordinates(pathSections.map(section=>section.coordinates));
       const record={...base(segment.segmentId,'PATH_SEGMENT',a.name||'Approach segment'),revision:revision(segment.revision),
-        stage:row.retired_at?'ARCHIVED' as const:'DEVELOPMENT_ADVANCED' as const,line:{type:'LineString' as const,coordinates:coordinates as [number,number][]}};
+        stage:row.retired_at?'ARCHIVED' as const:'DEVELOPMENT_ADVANCED' as const,line:{type:'LineString' as const,coordinates},pathSections};
       if(entries.has(record.id)){if(canonicalValue(fields(entries.get(record.id)!.state.record))!==canonicalValue(fields(record)))throw Error('Conflicting shared segment');}
       else add(record,[origin]);
     }
@@ -167,6 +167,7 @@ export function convertLegacyExports(rockdev:Export,rockdb:Export,snapshotId:str
       const owner=active[0]??all[0];if(!owner)throw Error('A legacy path has no owning sector');
       const record={...base(path.pathId,'APPROACH',a.name||'Approach'),parentId:owner.sectorId,sectorId:owner.sectorId,
         parkingId:a.parkingId??null,segmentIds:path.segmentIds,description:path.notes??'',
+        approachPreference:{preferred:owner.preferred??false,tier:owner.preferenceTier??null,revision:revision(owner.preferenceRevision)},
         revision:revision(path.geometryRevision,path.notesRevision,path.characteristicsRevision,a.membershipRevision,a.identityRevision),
         stage:row.retired_at||path.retiredAt||!active.length?'ARCHIVED' as const:'DEVELOPMENT_ADVANCED' as const};
       record.characteristics=(path.characteristics as Data[]).filter(c=>c.status==='ACTIVE'&&c.geometryRevision===path.geometryRevision)
@@ -202,8 +203,13 @@ export function convertLegacyExports(rockdev:Export,rockdb:Export,snapshotId:str
       precision:resolved.position?resolved.positionUncertaintyMetres!==null&&resolved.positionUncertaintyMetres<=10?'PRECISE':'APPROXIMATE':'UNKNOWN',
       evidenceIds:active.filter(f=>f.field==='spatial_observation').map(f=>f.revision_id)};
     if(resolved.parentId){const parent=sourceIds.get(sourceKey(source,resolved.parentId));if(!parent)throw Error('A source parent is not covered');sourceFields.parentId=parent;}
-    sourceFields.stage=active.length?'DEVELOPMENT_ADVANCED':'ARCHIVED';
+    const sourcePlace=db('places').find(p=>sourceIds.get(p.id)===id);
+    // The owner tree identifies established places. A bare map marker can have
+    // approved evidence but no place/name; keep it without creating a climb.
+    const establishedSubject=sourcePlace||nativeIds.has(id);
+    sourceFields.stage=active.length?(establishedSubject?'DEVELOPMENT_ADVANCED':'POTENTIAL_UNVISITED'):'ARCHIVED';
     sourceFields.visibility=active.some(f=>f.visibility==='PRIVATE')?'PRIVATE':active.some(f=>f.visibility==='MEMBERS')?'MEMBERS':'PUBLIC';
+    if(!establishedSubject)sourceFields.visibility='PRIVATE';
     const description=active.filter(f=>f.field==='description'&&typeof f.fact.value==='string').sort((a,b)=>Number(b.sequence)-Number(a.sequence))[0];
     sourceFields.description=description?.fact.value??'';
     sourceFields.establishment=active.filter(f=>f.field==='spatial_observation').map(f=>{
@@ -222,8 +228,7 @@ export function convertLegacyExports(rockdev:Export,rockdb:Export,snapshotId:str
     entry.state.record.establishment.push(...sourceFields.establishment);
     if(active.length){entry.state.record.visibility=sourceFields.visibility;
       const native=bindings.find(b=>b.record_id===id&&b.source_id===source&&b.source_subject_id===subject);
-      const nativePlace=containers.get(id)??boulders.get(id),publishedNode=db('nodes').find(n=>n.id===id),
-        sourcePlace=db('places').find(p=>sourceIds.get(p.id)===id);
+      const nativePlace=containers.get(id)??boulders.get(id),publishedNode=db('nodes').find(n=>n.id===id);
       if(sourcePlace&&!publishedNode?.provenance?.humanEdited&&(!nativePlace?.last_human_editor_id||
         canonicalValue(entry.state.record.spatial.point)===canonicalValue(native?.baseline?.location))){
         entry.state.record.spatial.point=point(sourcePlace.position);
@@ -245,10 +250,12 @@ export function convertLegacyExports(rockdev:Export,rockdb:Export,snapshotId:str
   for(const submission of submissions.values()){
     const entry=entries.get(submission.boulder_id);if(!entry)throw Error('A photo submission has no climbing owner');
     const photo=[...photos.values()].find(p=>p.submission_id===submission.id),blob=photo&&media.get(photo.blob_id);
+    const node=db('nodes').find(n=>n.id===submission.boulder_id),publishedMedia=node?.media?.some((m:Data)=>m.id===(photo?.id??submission.id));
     const archived=Boolean(submission.archived_at||photo?.deleted_at||photo&&photo.publication_state!=='ACTIVE');
     const ready=blob&&!blob.purged_at&&Number(blob.byte_size)<=64*1024*1024;
     entry.state.record.media.push({id:photo?.id??submission.id,assetId:photo?.id??submission.id,kind:'PHOTO',provider:'ROCKDEV',revision:1,
       versionId:null,problemIds:[],sha256:ready?blob.sha256:null,byteSize:ready?Number(blob.byte_size):null,mimeType:ready?blob.mime_type:null,
+      visibility:publishedMedia?'MEMBERS':'PRIVATE',
       status:archived?'ARCHIVED':ready?'READY':'PENDING',attribution:`Rockdev · ${submission.source_kind}`});
   }
   for(const drawing of drawings.values()){
@@ -260,6 +267,7 @@ export function convertLegacyExports(rockdev:Export,rockdb:Export,snapshotId:str
     // A PNG checksum alone cannot make an empty drawing a ready topo.
     const ready=publishedMedia?.status==='READY'&&rev?.verified&&publishedMedia.sha256===rev.rendered_png_sha256;
     const reference:ClimbingRecord['media'][number]={id:drawing.id,assetId:drawing.id,kind:'TOPO',provider:'ROCKDEV',revision:revision(rev?.revision_number,drawing.lifecycle_revision),
+      visibility:publishedMedia?'MEMBERS':'PRIVATE',
       versionId:ready?rev.id:null,problemIds:[...lines.values()].filter(l=>l.drawing_document_id===drawing.id&&!l.archived_at&&l.state==='ACTIVE').map(l=>l.id),
       sha256:ready?rev.rendered_png_sha256:null,byteSize:ready?Number(rev.rendered_png_byte_size):null,mimeType:ready?'image/png':null,
       status:archived?'ARCHIVED':ready?'READY':'PENDING',attribution:'Rockdev · verified drawing revision'};
@@ -274,11 +282,30 @@ export function convertLegacyExports(rockdev:Export,rockdb:Export,snapshotId:str
       numberingRevision:Number(presentation?.numbering_revision??0),numberingPending:Number(numbering?.revision??0)!==Number(presentation?.numbering_revision??0),
       stableCode:null,photoId:null,documentId:null};
   }
+  const positionEvidence=new Map(rd('positionEvidence').map(position=>[`${position.place_id}:${position.geometry_revision}`,position]));
+  const latestStage=new Map<string,Data>();
+  for(const decision of rd('stageDecisions')){
+    const previous=latestStage.get(decision.place_id);
+    if(!previous||new Date(decision.created_at).getTime()>new Date(previous.created_at).getTime()||
+      decision.created_at===previous.created_at&&decision.id>previous.id)latestStage.set(decision.place_id,decision);
+  }
   for(const decision of rd('stageDecisions')){
     const entry=entries.get(decision.place_id);if(!entry)throw Error('Development evidence has no climbing identity');
+    const native=boulders.get(decision.place_id),measurement=native&&positionEvidence.get(`${native.id}:${native.geometry_revision}`);
+    const latest=latestStage.get(decision.place_id)===decision&&decision.lifecycle===entry.state.record.stage;
+    const retained=latest&&measurement&&canonicalValue(measurement.location)===canonicalValue(entry.state.record.spatial.point)?measurement:undefined;
+    const parent=native&&containers.get(native.parent_place_id);
+    // Only the latest still-current development decision can use its current
+    // measured position or explicitly curated containing area. Historical
+    // decisions retain unknown accuracy; moving a point cannot inherit it.
+    if(retained){entry.state.record.spatial.horizontalUncertaintyMetres=retained.horizontal_uncertainty_metres;
+      entry.state.record.spatial.evidenceIds.push(`position:${retained.place_id}:${retained.geometry_revision}`);}
+    const containingArea=latest&&parent?.footprint_mode==='CURATED'&&!parent.tombstoned_at?polygon(parent.footprint):null;
     entry.state.record.establishment.push({id:decision.id,origin:'DEVELOPMENT',independent:true,scannerDerived:false,uncertain:decision.presence==='UNCERTAIN',
-      withdrawn:false,presence:decision.presence==='UNCERTAIN'?'UNKNOWN':decision.presence,position:null,horizontalUncertaintyMetres:null,
-      citationId:decision.mutation_id,revision:Math.floor(new Date(decision.created_at).getTime())});
+      withdrawn:false,presence:decision.presence==='UNCERTAIN'?'UNKNOWN':decision.presence,position:retained?point(retained.location):null,
+      horizontalUncertaintyMetres:retained?.horizontal_uncertainty_metres??null,containingArea,
+      citationId:decision.mutation_id+(retained?`:position:${retained.mutation_id}`:'')+(containingArea?`:sector:${parent!.id}:geometry:${parent!.geometry_revision}`:''),
+      revision:Math.max(Math.floor(new Date(decision.created_at).getTime()),retained?Math.floor(new Date(retained.created_at).getTime()):0)});
   }
   // A projection's ancestors are published context, as in the existing viewer.
   const pending=[...published],visited=new Set<string>();
@@ -324,7 +351,7 @@ export function convertLegacyExports(rockdev:Export,rockdb:Export,snapshotId:str
       if(['containers','boulders','problems','topoLines','parkings','landmarks'].includes(type))return data.id;
       if(type==='approaches')return owners.get('rockdev:approaches:'+data.id);
       if(['bindings','areaAliases'].includes(type))return data.record_id;
-      if(['stageDecisions','readiness'].includes(type))return data.place_id;
+      if(['stageDecisions','positionEvidence','readiness'].includes(type))return data.place_id;
       if(type==='characteristics')return entries.has(data.subject_id)?data.subject_id:undefined;
       if(type==='parkingLinks')return data.parking_id;
       if(['photoSubmissions','presentations','numbering','photoOrders'].includes(type))return data.boulder_id;

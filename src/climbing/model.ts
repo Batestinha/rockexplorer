@@ -1,6 +1,7 @@
 import {z} from 'zod';
 import {CharacteristicMutationValueSchema} from './characteristics.js';
 import {TopoPresentationSchema} from '../model.js';
+import {ApproachSectionSchema,joinApproachCoordinates} from './approach-network.js';
 
 /** IDs are opaque and permanent. Old links are aliases, never display names. */
 export const RecordIdSchema=z.string().min(1).max(512).regex(/^[^\s\x00-\x1f\x7f]+$/u);
@@ -50,6 +51,7 @@ const Ids=z.array(RecordIdSchema).max(4096).refine(ids=>new Set(ids).size===ids.
 export const MediaReferenceSchema=z.object({
   id:RecordIdSchema,kind:z.enum(['PHOTO','TOPO']),assetId:RecordIdSchema,
   revision:RevisionSchema,problemIds:Ids,
+  visibility:VisibilitySchema.optional(),
   provider:z.enum(['ROCKDEV','ROCKINGEST','CATALOG']).optional(),
   versionId:RecordIdSchema.nullable().optional(),sha256:z.string().regex(/^[a-f0-9]{64}$/u).nullable().optional(),
   byteSize:z.number().int().positive().safe().nullable().optional(),mimeType:z.string().min(1).max(200).nullable().optional(),
@@ -72,6 +74,9 @@ export const ClimbingRecordSchema=z.object({
   // Parking is many-to-many; a complete approach belongs to one sector.
   sectorIds:Ids,sectorId:RecordIdSchema.nullable(),parkingId:RecordIdSchema.nullable(),
   segmentIds:Ids,line:LineSchema.nullable(),
+  pathSections:z.array(ApproachSectionSchema).min(1).max(512).optional(),
+  approachPreference:z.object({preferred:z.boolean(),tier:z.number().int().positive().safe().nullable(),
+    revision:RevisionSchema}).strict().optional(),
   presentation:z.object({mediaOrder:Ids,numberingRevision:RevisionSchema,numberingPending:z.boolean(),
     stableCode:z.string().max(240).nullable(),photoId:RecordIdSchema.nullable(),documentId:RecordIdSchema.nullable(),
   }).strict().optional(),
@@ -86,6 +91,14 @@ export const ClimbingRecordSchema=z.object({
   if(record.kind!=='PARKING'&&record.sectorIds.length)issue('Only parking has many sector links');
   if(record.kind==='PATH_SEGMENT'&&!record.line)issue('A path segment needs a line');
   if(record.kind!=='PATH_SEGMENT'&&record.line)issue('Only path segments store authored lines');
+  if(record.pathSections){
+    if(record.kind!=='PATH_SEGMENT')issue('Only path segments retain authored sections');
+    else try{
+      const joined=joinApproachCoordinates(record.pathSections.map(section=>section.coordinates));
+      if(JSON.stringify(joined)!==JSON.stringify(record.line?.coordinates))issue('Retained sections must reproduce the authored line');
+    }catch{issue('Retained sections must form a continuous authored line');}
+  }
+  if(record.approachPreference&&record.kind!=='APPROACH')issue('Only a complete approach has a sector preference');
   if(record.kind!=='PROBLEM'&&record.grade)issue('Only a problem has a climbing grade');
   if(record.kind==='BOULDER'&&!record.parentId&&!['BUSTED','ARCHIVED'].includes(record.stage))
     issue('An active boulder must belong to a sector');

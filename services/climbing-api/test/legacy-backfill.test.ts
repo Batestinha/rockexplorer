@@ -1,5 +1,6 @@
 import {describe,it,expect} from 'vitest';
 import {convertLegacyExports,parseLegacyExport} from '../src/legacy-backfill.js';
+import {learningSupport} from '../../../src/climbing/learning.js';
 const id=(n:number)=>`00000000-0000-4000-8000-${String(n).padStart(12,'0')}`;
 const header=(application:string)=>({type:'header',application,capturedAt:'2026-11-05T12:00:00Z',watermark:'1:1:',producerId:id(99)});
 const exported=(application:'rockdev'|'rockdb',rows:{type:string;data:Record<string,unknown>}[])=>
@@ -43,5 +44,41 @@ describe('owner export migration',()=>{
     expect(()=>convertLegacyExports(exported('rockdev',[container(1,'AREA',id(2))]),empty(),id(100))).toThrow(/relationship/);
     expect(()=>convertLegacyExports(exported('rockdev',[container(1),{type:'unexpected',data:{id:id(2)}}]),empty(),id(100))).toThrow(/Unsupported legacy/);
     expect(()=>parseLegacyExport(JSON.stringify(header('rockdb')),'rockdev')).toThrow();
+  });
+  it('retains measured uncertainty and never transfers it to a moved point',()=>{
+    const location={type:'Point',coordinates:[-9,38]},rows=[container(1),
+      {type:'boulders',data:{id:id(2),name:'Boulder',parent_place_id:id(1),location,geometry_revision:4,standalone_lifecycle:'DEVELOPMENT_ADVANCED'}},
+      {type:'stageDecisions',data:{id:id(3),place_id:id(2),mutation_id:id(4),lifecycle:'DEVELOPMENT_ADVANCED',presence:'PRESENT',created_at:'2026-11-05T10:00:00Z'}},
+      {type:'positionEvidence',data:{place_id:id(2),geometry_revision:4,mutation_id:id(5),location,horizontal_uncertainty_metres:120,created_at:'2026-11-05T11:00:00Z'}},
+    ];
+    const plan=convertLegacyExports(exported('rockdev',rows),empty(),id(100)),record=plan.snapshot.entries.find(e=>e.state.record.id===id(2))!;
+    expect(record.originals.map(o=>o.id)).toContain(`positionEvidence:${id(2)}:4`);
+    expect(learningSupport(record.state.record)).toMatchObject({object:{eligible:false},area:{eligible:true,region:{radiusMetres:120}}});
+    rows[3]!.data={...rows[3]!.data,geometry_revision:3} as typeof rows[3]['data'];
+    const moved=convertLegacyExports(exported('rockdev',rows),empty(),id(101)).snapshot.entries.find(e=>e.state.record.id===id(2))!;
+    expect(learningSupport(moved.state.record)).toMatchObject({object:{eligible:false},area:{eligible:false}});
+    expect(moved.originals.map(o=>o.id)).toContain(`positionEvidence:${id(2)}:3`);
+  });
+  it('retains a map annotation without inventing an established named climb',()=>{
+    const source=id(30),subject=id(31),revision=id(32),observation=id(33);
+    const db=exported('rockdb',[
+      {type:'facts',data:{source_id:source,source_subject_id:subject,revision_id:revision,sequence:1,
+        subject_kind:'problem',field:'map_position',operation:'upsert',visibility:'MEMBERS',received_at:'2026-11-05T11:00:00Z',
+        fact:{value:{type:'topo_feature',kind:'map_marker',label:'15'}}}},
+      {type:'heads',data:{source_id:source,observation_id:observation,revision_id:revision}},
+    ]);
+    const plan=convertLegacyExports(exported('rockdev',[]),db,id(100)),record=plan.snapshot.entries[0]!;
+    expect(record.state.record).toMatchObject({stage:'POTENTIAL_UNVISITED',visibility:'PRIVATE'});
+    expect(record.originals).toHaveLength(2);
+  });
+  it('retains authored path sections and the owning sector preference',()=>{
+    const section={mode:'FREE',coordinates:[[-9,38],[-9.001,38.001]]};
+    const plan=convertLegacyExports(exported('rockdev',[container(1),{type:'approaches',data:{id:id(2),payload:{
+      approachId:id(2),name:'Approach',parkingId:null,segments:[{segmentId:id(3),revision:2,sections:[section]}],
+      paths:[{pathId:id(4),segmentIds:[id(3)],notes:'Stay on the marked path',characteristics:[],geometryRevision:2}],
+      owners:[{pathId:id(4),sectorId:id(1),preferred:true,preferenceTier:1,preferenceRevision:3}],
+    }}}]),empty(),id(100));
+    expect(plan.snapshot.entries.find(e=>e.state.record.id===id(3))!.state.record.pathSections).toEqual([section]);
+    expect(plan.snapshot.entries.find(e=>e.state.record.id===id(4))!.state.record.approachPreference).toEqual({preferred:true,tier:1,revision:3});
   });
 });

@@ -54,7 +54,7 @@ function resolved(state:RecordState):ClimbingRecord{
     fields.visibility=[fields.visibility,...active.map(c=>c.fields.visibility)]
       .sort((a,b)=>restrictiveness[b]-restrictiveness[a])[0]!;
   }else if(!state.createdByHuman){
-    fields.establishment=[];fields.sources=[];
+    fields.establishment=state.corrections.establishment??[];fields.sources=[];
     if(!Object.hasOwn(state.corrections,'spatial'))fields.spatial={point:null,footprint:null,horizontalUncertaintyMetres:null,precision:'UNKNOWN',evidenceIds:[]};
     if(!Object.hasOwn(state.corrections,'description'))fields.description='';
     if(!Object.hasOwn(state.corrections,'characteristics'))fields.characteristics=[];

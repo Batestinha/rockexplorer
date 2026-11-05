@@ -34,6 +34,14 @@ describe('one effective record',()=>{
     state=editRecord(state,{mutationId,expectedRevision:3,patch:{},reset:['description']});
     expect(state.record.description).toBe('Book notes');
   });
+  it('keeps independently confirmed development evidence when its source is withdrawn',()=>{
+    const first=newSourceRecord('native-id',contribution()),human=record();
+    human.establishment[0]={...human.establishment[0]!,id:'field-confirmation',origin:'DEVELOPMENT',citationId:'human-stage-decision',revision:2};
+    const corrected=editRecord(first,edit(1,{stage:human.stage,spatial:human.spatial,establishment:human.establishment}));
+    const withdrawn=contribute(corrected,{...contribution(2),withdrawn:true});
+    expect(withdrawn.record.establishment).toEqual(human.establishment);
+    expect(learningEligibility(withdrawn.record)).toMatchObject({eligible:true,evidence:{id:'field-confirmation'}});
+  });
   it('rejects stale edits, source regressions and changing an already delivered revision',()=>{
     const state=newSourceRecord('native-id',contribution(3));
     expect(()=>editRecord(state,edit(0,{name:'Lost update'}))).toThrow(/record changed/u);

@@ -1,0 +1,69 @@
+import {z} from 'zod';
+import {ClimbingRecordSchema,RecordIdSchema,type ClimbingRecord} from './model.js';
+import {EditSchema,MergeSchema,type Edit,type Merge} from './record-state.js';
+
+const Sequence=z.string().regex(/^\d{1,19}$/u);
+const Receipt=z.object({record:ClimbingRecordSchema,sequence:Sequence,replayed:z.boolean()}).strict();
+const Page=z.object({records:z.array(ClimbingRecordSchema).max(250),next:RecordIdSchema.nullable()}).strict();
+export class ClimbingTransportError extends Error{
+  constructor(readonly status:number,readonly code:string){super(code);}
+}
+
+/** One transport for both applications. The credential is the original human
+ * credential encoded by the application; it is never an asserted actor or a
+ * locally calculated grant. Platform validates it on every core operation. */
+export class ClimbingClient{
+  private readonly origin:string;
+  constructor(origin:string,private readonly token:string,private readonly transport:typeof fetch=fetch){
+    const url=new URL(origin);
+    if(url.protocol!=='https:'||url.username||url.password||url.pathname!=='/'||url.search||url.hash||
+      !/^[A-Za-z0-9_-]{43}$/u.test(token))throw Error('Invalid climbing service configuration');
+    this.origin=url.origin;
+  }
+  private async request<T>(credential:string,method:'GET'|'POST'|'PATCH',path:string,schema:z.ZodType<T>,body?:unknown,signal?:AbortSignal):Promise<T>{
+    if(!/^[A-Za-z0-9_-]{1,32768}$/u.test(credential))throw new ClimbingTransportError(401,'authorization_required');
+    const controller=new AbortController(),abort=()=>controller.abort();
+    const timer=setTimeout(abort,15000);signal?.addEventListener('abort',abort,{once:true});
+    if(signal?.aborted)abort();
+    try{
+      const response=await this.transport(this.origin+path,{method,redirect:'error',cache:'no-store',signal:controller.signal,
+        headers:{authorization:'Bearer '+this.token,'x-topomare-climbing-credential':credential,accept:'application/json',
+          ...(body===undefined?{}:{'content-type':'application/json'})},...(body===undefined?{}:{body:JSON.stringify(body)})});
+      if(!response.ok){
+        await response.body?.cancel();
+        const status=[400,401,403,404,409,413,422].includes(response.status)?response.status:503;
+        throw new ClimbingTransportError(status,status===409?'climbing_conflict':status===503?'climbing_unavailable':'climbing_request_rejected');
+      }
+      if(!response.headers.get('content-type')?.toLowerCase().startsWith('application/json'))throw new Error('Unexpected response type');
+      const maximum=16*1024*1024,reader=response.body?.getReader();if(!reader)throw Error('Missing climbing response');
+      const chunks:Uint8Array[]=[];let size=0;
+      try{while(true){const next=await reader.read();if(next.done)break;size+=next.value.byteLength;
+        if(size>maximum)throw Error('Climbing response exceeds bound');chunks.push(next.value);}}
+      finally{await reader.cancel().catch(()=>undefined);reader.releaseLock();}
+      const bytes=new Uint8Array(size);let offset=0;for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.byteLength;}
+      return schema.parse(JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes)));
+    }catch(error){
+      if(error instanceof ClimbingTransportError)throw error;
+      if(signal?.aborted)throw error;
+      throw new ClimbingTransportError(503,'climbing_unavailable');
+    }finally{clearTimeout(timer);signal?.removeEventListener('abort',abort);}
+  }
+  record(credential:string,id:string,signal?:AbortSignal){
+    return this.request(credential,'GET','/v1/climbing/records/'+encodeURIComponent(RecordIdSchema.parse(id)),ClimbingRecordSchema,undefined,signal);
+  }
+  page(credential:string,input:{after?:string;limit?:number}={},signal?:AbortSignal){
+    const query=z.object({after:RecordIdSchema.optional(),limit:z.number().int().min(1).max(250).default(100)}).strict().parse(input);
+    const params=new URLSearchParams({limit:String(query.limit)});if(query.after)params.set('after',query.after);
+    return this.request(credential,'GET','/v1/climbing/records?'+params,Page,undefined,signal);
+  }
+  create(credential:string,mutationId:string,record:ClimbingRecord,signal?:AbortSignal){
+    return this.request(credential,'POST','/v1/climbing/records',Receipt,
+      {mutationId:z.string().uuid().parse(mutationId),record:ClimbingRecordSchema.parse(record)},signal);
+  }
+  edit(credential:string,id:string,edit:Edit,signal?:AbortSignal){
+    return this.request(credential,'PATCH','/v1/climbing/records/'+encodeURIComponent(RecordIdSchema.parse(id)),Receipt,EditSchema.parse(edit),signal);
+  }
+  merge(credential:string,merge:Merge,signal?:AbortSignal){
+    return this.request(credential,'POST','/v1/climbing/merges',Receipt,MergeSchema.parse(merge),signal);
+  }
+}

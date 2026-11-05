@@ -85,6 +85,10 @@ suite('climbing database transactions',()=>{
       id:'secret-topo',kind:'TOPO',assetId:'private-asset',revision:1,problemIds:[problem]}]}});
     expect((await store.record(visible,['PUBLIC'])).media).toEqual([]);
     expect((await store.record(visible,['PUBLIC','PRIVATE'])).media).toHaveLength(1);
+    await store.edit(actor,visible,{mutationId:randomUUID(),expectedRevision:2,reset:[],patch:{media:[{
+      id:'draft-photo',kind:'PHOTO',assetId:'private-photo',revision:1,problemIds:[],visibility:'PRIVATE'}]}});
+    expect((await store.record(visible,['PUBLIC'])).media).toEqual([]);
+    expect((await store.record(visible,['PUBLIC','PRIVATE'])).media).toHaveLength(1);
   });
   it('withdraws and restores cached descendants when their parent audience changes',async()=>{
     const parent=randomUUID(),child=randomUUID();
@@ -124,6 +128,21 @@ suite('climbing database transactions',()=>{
     await expect(store.merge(actor,merge)).rejects.toThrow(/conflicting human field/u);
     expect((await store.record(second,['MEMBERS'])).name).toBe('Second');
     expect((await store.merge(actor,{...merge,choices:{name:'SOURCE'}})).record.name).toBe('Second');
+  });
+  it('withdraws unchanged target descendants when a merge restricts their ancestor',async()=>{
+    const source=randomUUID(),target=randomUUID(),child=randomUUID(),grandchild=randomUUID();
+    await store.create(actor,randomUUID(),{...record(source,'SECTOR'),visibility:'PRIVATE'});
+    await store.create(actor,randomUUID(),{...record(target,'SECTOR'),visibility:'PUBLIC'});
+    await store.create(actor,randomUUID(),{...record(child,'BOULDER',target),visibility:'PUBLIC'});
+    const before=await store.create(actor,randomUUID(),{...record(grandchild,'PROBLEM',child),visibility:'PUBLIC'});
+    await store.merge(actor,{mutationId:randomUUID(),sourceId:source,targetId:target,expectedSourceRevision:1,expectedTargetRevision:1,
+      choices:{visibility:'SOURCE'}});
+    const changes=(await store.changes(['PUBLIC'],before.sequence)).changes;
+    for(const id of [target,child,grandchild]){
+      expect(changes).toContainEqual(expect.objectContaining({id,record:null}));
+      await expect(store.record(id,['PUBLIC'])).rejects.toThrow(/unavailable/u);
+    }
+    expect((await store.record(child,['PRIVATE','PUBLIC'])).revision).toBe(2);
   });
   it('imports a complete checked snapshot once and rejects omissions or changed originals',async()=>{
     const isolated='backfill_test_'+randomUUID().replaceAll('-',''),url=new URL(connectionString!);

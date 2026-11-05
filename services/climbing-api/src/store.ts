@@ -32,7 +32,7 @@ export class ClimbingStore{
     const references=[...new Set(records.flatMap(record=>[...record.sectorIds,...record.media.flatMap(media=>media.problemIds)]))];
     const readable=new Set((await this.pool.query('SELECT id FROM climbing.readable_ids($1::text[]) WHERE id=ANY($2::text[])',[visibilities,references])).rows.map(row=>row.id as string));
     return records.map(record=>{
-      const media=record.media.filter(media=>media.status!=='ARCHIVED'&&media.problemIds.every(id=>readable.has(id))&&
+      const media=record.media.filter(media=>media.status!=='ARCHIVED'&&(!media.visibility||visibilities.includes(media.visibility))&&media.problemIds.every(id=>readable.has(id))&&
         (media.presentation?.routes.every(route=>readable.has(route.problemId))??true)),ids=new Set(media.map(m=>m.id));
       return {...record,sectorIds:record.sectorIds.filter(id=>readable.has(id)),media,
         ...(record.presentation?{presentation:{...record.presentation,mediaOrder:record.presentation.mediaOrder.filter(id=>ids.has(id))}}:{})};
@@ -106,10 +106,27 @@ export class ClimbingStore{
         if(canonicalValue(rewritten)!==canonicalValue(state))changed.set(id,{...rewritten,record:{...rewritten.record,revision:state.record.revision+1}});
       }
       const next=new Map([...current,...changed]);assertClimbingGraph([...next.values()].map(state=>state.record));
+      const dependants=(await client.query(`WITH RECURSIVE affected(id) AS (
+        SELECT record_id FROM climbing.structural_references WHERE target_id=ANY($1::text[])
+        UNION SELECT r.record_id FROM climbing.structural_references r JOIN affected a ON a.id=r.target_id
+      ) SELECT r.id,r.state,climbing.record_audiences(r.id) audiences FROM affected a JOIN climbing.records r ON r.id=a.id
+        ORDER BY r.id`,[[...changed.keys()]])).rows;
       let sequence='0';
       for(const state of changed.values()){
         await client.query('UPDATE climbing.records SET revision=$2,state=$3,updated_at=clock_timestamp() WHERE id=$1',
           [state.record.id,state.record.revision,JSON.stringify(state)]);
+      }
+      // A merge can change the target's audience without rewriting its existing
+      // descendants. Their saved copies need the same withdrawal/restore events
+      // as descendants affected by an ordinary visibility edit.
+      for(const dependant of dependants){
+        if(changed.has(dependant.id))continue;
+        const audiences=(await client.query('SELECT climbing.record_audiences($1) audiences',[dependant.id])).rows[0].audiences;
+        if(canonicalValue(audiences)===canonicalValue(dependant.audiences))continue;
+        const child=RecordStateSchema.parse(dependant.state);child.record.revision++;
+        await client.query('UPDATE climbing.records SET revision=$2,state=$3,updated_at=clock_timestamp() WHERE id=$1',
+          [child.record.id,child.record.revision,JSON.stringify(child)]);
+        changed.set(child.record.id,child);
       }
       for(const state of changed.values()){
         sequence=(await client.query(`INSERT INTO climbing.changes(record_id,revision,operation,actor,decision_id,mutation_id,state)
