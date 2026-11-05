@@ -1,0 +1,78 @@
+import {describe,it,expect,vi} from 'vitest';
+import {createHash,randomUUID} from 'node:crypto';
+import {climbingDecisionBody,type ClimbingAuthorizationRequest,type ClimbingAuthorizationResponse} from '@topomare/climbing-authorization';
+import {ClimbingRecordSchema} from '../../../src/climbing/model.js';
+import {PlatformAuthorization,AuthorizationFailure,type AuthorizationProvider} from '../src/authorization.js';
+import {createClimbingServer,type CoreStore} from '../src/server.js';
+
+const editorToken=Buffer.alloc(32,1).toString('base64url'),viewerToken=Buffer.alloc(32,2).toString('base64url');
+const user=randomUUID(),decisionId=randomUUID();
+const clients=[{id:'rockdev' as const,tokenSha256:createHash('sha256').update(editorToken).digest('hex')},
+  {id:'rockdb' as const,tokenSha256:createHash('sha256').update(viewerToken).digest('hex')}];
+const headers=(token=editorToken)=>({authorization:'Bearer '+token,
+  'x-topomare-climbing-credential':Buffer.from(JSON.stringify({kind:'BEARER',authorization:'Bearer synthetic-human'})).toString('base64url')});
+const record=ClimbingRecordSchema.parse({id:'region',revision:1,kind:'REGION',name:'Place',description:'',parentId:null,visibility:'MEMBERS',
+  stage:'DEVELOPMENT_ADVANCED',generated:false,spatial:{point:null,footprint:null,horizontalUncertaintyMetres:null,precision:'UNKNOWN',evidenceIds:[]},
+  sources:[],characteristics:[],media:[],establishment:[],grade:null,sectorIds:[],sectorId:null,parkingId:null,segmentIds:[],line:null});
+function fixture(){
+  const store={record:vi.fn(async()=>record),page:vi.fn(async()=>({records:[record],next:null})),changes:vi.fn(async()=>({changes:[],next:'0',hasMore:false})),
+    create:vi.fn(async()=>({record,sequence:'1',replayed:false})),edit:vi.fn(async()=>({record,sequence:'2',replayed:false})),
+    merge:vi.fn(async()=>({record,sequence:'3',replayed:false}))} satisfies CoreStore;
+  const authorization:AuthorizationProvider={authorize:vi.fn(async input=>({contract:'topomare.climbing.authorization.v1',requestId:randomUUID(),
+    allowed:true,actor:{id:user,displayName:'Test'},visibilities:input.application==='catalog'?['PUBLIC','MEMBERS']:['PUBLIC','MEMBERS','PRIVATE'],
+    evidence:{decisionId,issuedAt:new Date().toISOString(),expiresAt:new Date(Date.now()+60000).toISOString(),decisionSha256:'a'.repeat(64)}}))};
+  return {store,authorization,server:createClimbingServer({store,authorization,clients})};
+}
+describe('climbing service authority boundary',()=>{
+  it('rejects missing, mixed and forged machine credentials before any data observation',async()=>{
+    const {server,store,authorization}=fixture();try{
+      for(const h of [{},{...headers(),cookie:'session=x'},headers(Buffer.alloc(32,3).toString('base64url'))]){
+        expect((await server.inject({method:'GET',url:'/v1/climbing/records',headers:h})).statusCode).toBe(401);
+      }
+      expect(store.page).not.toHaveBeenCalled();expect(authorization.authorize).not.toHaveBeenCalled();
+    }finally{await server.close();}
+  });
+  it('uses Platform scope for the viewer and denies viewer mutations',async()=>{
+    const {server,store}=fixture();try{
+      expect((await server.inject({method:'GET',url:'/v1/climbing/records',headers:headers(viewerToken)})).statusCode).toBe(200);
+      expect(store.page).toHaveBeenCalledWith(['PUBLIC','MEMBERS'],'',100);
+      expect((await server.inject({method:'PATCH',url:'/v1/climbing/records/region',headers:headers(viewerToken),payload:{}})).statusCode).toBe(403);
+      expect(store.edit).not.toHaveBeenCalled();
+    }finally{await server.close();}
+  });
+  it('records the verified actor and binds the exact edit bytes; outage fails closed',async()=>{
+    const {server,store,authorization}=fixture();try{
+      const edit={mutationId:randomUUID(),expectedRevision:1,patch:{name:'Corrected'},reset:[]};
+      const result=await server.inject({method:'PATCH',url:'/v1/climbing/records/region',headers:headers(),payload:edit});
+      expect(result.statusCode).toBe(200);expect(store.edit).toHaveBeenCalledWith({id:user,decisionId},'region',edit);
+      expect(authorization.authorize).toHaveBeenCalledWith(expect.objectContaining({application:'rockdev',permission:'rockdev.curate',method:'PATCH',bodySha256:expect.stringMatching(/^[a-f0-9]{64}$/u)}));
+      vi.mocked(authorization.authorize).mockRejectedValue(new AuthorizationFailure(503));
+      expect((await server.inject({method:'GET',url:'/v1/climbing/records',headers:headers()})).statusCode).toBe(503);
+      expect(store.page).not.toHaveBeenCalled();
+    }finally{await server.close();}
+  });
+});
+
+describe('Platform decision verification',()=>{
+  const input={application:'catalog' as const,credential:{kind:'BEARER' as const,authorization:'Bearer synthetic-human'},method:'GET' as const,
+    path:'/v1/climbing/records',permission:'catalog.view' as const,bodySha256:'a'.repeat(64)};
+  function provider(change:(value:ClimbingAuthorizationResponse)=>void=()=>{}){
+    const fetcher=vi.fn(async(_url:unknown,init:RequestInit)=>{
+      const request=JSON.parse(init.body as string) as ClimbingAuthorizationRequest;
+      const response:ClimbingAuthorizationResponse={contract:'topomare.climbing.authorization.v1',requestId:request.requestId,allowed:true,
+        actor:{id:user,displayName:'Test'},visibilities:['PUBLIC','MEMBERS'],evidence:{decisionId,issuedAt:new Date().toISOString(),
+          expiresAt:new Date(Date.now()+60000).toISOString(),decisionSha256:'0'.repeat(64)}};
+      response.evidence.decisionSha256=createHash('sha256').update(climbingDecisionBody(request,response)).digest('hex');change(response);
+      return new Response(JSON.stringify(response),{headers:{'content-type':'application/json'}});
+    }) as unknown as typeof fetch;
+    return new PlatformAuthorization('http://platform.test',editorToken,fetcher);
+  }
+  it('accepts a fresh request-bound decision',async()=>{expect((await provider().authorize(input)).actor.id).toBe(user);});
+  it('rejects replayed, altered or expired decisions',async()=>{
+    for(const change of [(r:ClimbingAuthorizationResponse)=>{r.requestId=randomUUID();},
+      (r:ClimbingAuthorizationResponse)=>{if(r.allowed)r.visibilities.push('PRIVATE');},
+      (r:ClimbingAuthorizationResponse)=>{r.evidence.expiresAt='2000-01-01T00:00:00.000Z';}]){
+      await expect(provider(change).authorize(input)).rejects.toMatchObject({status:503});
+    }
+  });
+});

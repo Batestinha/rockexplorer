@@ -1,0 +1,80 @@
+import {constants} from 'node:fs';
+import {open,readFile,unlink} from 'node:fs/promises';
+import {isAbsolute} from 'node:path';
+import pg from 'pg';
+import {z} from 'zod';
+import {installBackfill,planBackfill} from './backfill.js';
+import {parseLegacyExport,convertLegacyExports} from './legacy-backfill.js';
+import {canonicalHash} from './canonical-hash.js';
+import {canonicalValue} from '../../../dist/climbing/record-state.js';
+
+async function privateInput(path:string,maximum:number){
+  if(!isAbsolute(path))throw Error('An absolute private input path is required');
+  const fd=await open(path,constants.O_RDONLY|constants.O_NOFOLLOW);
+  try{const st=await fd.stat();if(!st.isFile()||st.size<1||st.size>maximum||(st.mode&0o077)!==0)throw Error('Invalid private input');
+    return await fd.readFile('utf8');}finally{await fd.close();}
+}
+const command=z.enum(['migrate','convert','plan','backfill','compare']).parse(process.argv[2]);
+let pool:pg.Pool|undefined;
+try{
+  if(command==='convert'){
+    const rd=parseLegacyExport(await privateInput(z.string().parse(process.argv[3]),512*1024*1024),'rockdev');
+    const db=parseLegacyExport(await privateInput(z.string().parse(process.argv[4]),512*1024*1024),'rockdb');
+    const plan=convertLegacyExports(rd,db,z.string().uuid().parse(process.argv[5])),path=z.string().parse(process.argv[6]);
+    if(!isAbsolute(path))throw Error('An absolute new snapshot path is required');
+    const fd=await open(path,constants.O_WRONLY|constants.O_CREAT|constants.O_EXCL|constants.O_NOFOLLOW,0o600);
+    try{await fd.writeFile(JSON.stringify(plan.snapshot));await fd.sync();}
+    catch(error){await unlink(path);throw error;}finally{await fd.close();}
+    console.info(JSON.stringify(plan.receipt));
+  }else if(command==='plan'){
+    const plan=planBackfill(JSON.parse(await privateInput(z.string().parse(process.argv[3]),512*1024*1024)));
+    console.info(JSON.stringify(plan.receipt));
+  }else{
+    pool=new pg.Pool({connectionString:(await privateInput(z.string().parse(process.env.CLIMBING_DATABASE_URL_FILE),4096)).trim(),max:1,
+      connectionTimeoutMillis:5000,query_timeout:60000});
+    if(command==='migrate'){
+      const exists=(await pool.query("SELECT to_regclass('climbing.migrations') relation")).rows[0].relation;
+      let version=exists?Number((await pool.query('SELECT max(version) version FROM climbing.migrations')).rows[0].version):0;
+      for(const [next,file] of [[1,'001_core.sql'],[2,'002_backfill.sql'],[3,'003_read_scope.sql']] as const)if(version<next){
+        await pool.query(await readFile(new URL('../../../db/climbing/'+file,import.meta.url),'utf8'));version=next;
+      }
+      console.info(JSON.stringify({schema:'climbing',version}));
+    }else{
+      const input=JSON.parse(await privateInput(z.string().parse(process.argv[3]),512*1024*1024));
+      if(command==='backfill')console.info(JSON.stringify(await installBackfill(pool,input,z.string().regex(/^[a-f0-9]{64}$/u).parse(process.argv[4]))));
+      else{
+        const plan=planBackfill(input);
+        const receipt=(await pool.query('SELECT snapshot_sha256,receipt FROM climbing.backfills WHERE snapshot_id=$1',[plan.snapshot.snapshotId])).rows[0];
+        if(receipt?.snapshot_sha256!==plan.receipt.snapshotSha256)throw Error('Snapshot receipt mismatch');
+        let compared=0;
+        for(const entry of plan.snapshot.entries){
+          const row=(await pool.query('SELECT state FROM climbing.records WHERE id=$1',[entry.state.record.id])).rows[0];
+          if(JSON.stringify(row?.state)!==JSON.stringify(entry.state)){
+            // PostgreSQL jsonb key order is intentionally immaterial.
+            if(canonicalValue(row?.state)!==canonicalValue(entry.state))throw Error('Record comparison mismatch');
+          }
+          compared++;
+        }
+        if(Number((await pool.query('SELECT count(*) n FROM climbing.records')).rows[0].n)!==compared)throw Error('Unexpected core records');
+        const aliases=(await pool.query('SELECT alias,record_id FROM climbing.aliases ORDER BY alias COLLATE "C"')).rows.map(r=>[r.alias,r.record_id]);
+        if(canonicalHash(aliases)!==plan.receipt.aliasesSha256)throw Error('Alias comparison mismatch');
+        const originals=new Map([...plan.snapshot.entries.flatMap(e=>e.originals.map(o=>({...o,recordId:e.state.record.id}))),
+          ...plan.snapshot.supportingOriginals.map(o=>({...o,recordId:null}))].map(o=>[o.origin+':'+o.id,o]));
+        let origin='',legacy='',originalsCompared=0;
+        while(true){
+          const rows=(await pool.query(`SELECT record_id,origin,legacy_id,legacy_revision,payload_sha256,payload FROM climbing.imported_records
+            WHERE (origin COLLATE "C",legacy_id COLLATE "C")>($1 COLLATE "C",$2 COLLATE "C") ORDER BY origin COLLATE "C",legacy_id COLLATE "C" LIMIT 1000`,[origin,legacy])).rows;
+          if(!rows.length)break;
+          for(const row of rows){const expected=originals.get(row.origin+':'+row.legacy_id);
+            if(!expected||expected.recordId!==row.record_id||expected.revision!==row.legacy_revision||expected.sha256!==row.payload_sha256||
+              canonicalHash(row.payload)!==expected.sha256)throw Error('Original evidence comparison mismatch');
+            originalsCompared++;origin=row.origin;legacy=row.legacy_id;
+          }
+        }
+        if(originalsCompared!==originals.size)throw Error('Missing original evidence');
+        console.info(JSON.stringify({snapshotId:plan.snapshot.snapshotId,compared,aliasesCompared:aliases.length,originalsCompared,matched:true}));
+      }
+    }
+  }
+}catch(error){console.error(JSON.stringify({event:'climbing-operator-failed',reason:error instanceof Error?error.message:'Operation failed'}));process.exitCode=1;}
+finally{await pool?.end();}

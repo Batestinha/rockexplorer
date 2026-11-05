@@ -1,0 +1,83 @@
+import {createHash,timingSafeEqual} from 'node:crypto';
+import Fastify,{type FastifyRequest} from 'fastify';
+import {z,ZodError} from 'zod';
+import {ClimbingCredentialSchema,type ClimbingPermission} from '@topomare/climbing-authorization';
+import {ClimbingRecordSchema,RecordIdSchema} from '../../../dist/climbing/model.js';
+import {EditSchema,MergeSchema,CoreConflict,canonicalValue} from '../../../dist/climbing/record-state.js';
+import {ClimbingStore,CoreUnavailable} from './store.js';
+import {AuthorizationFailure,type AuthorizationProvider} from './authorization.js';
+
+export const ClientsSchema=z.array(z.object({id:z.enum(['rockdev','rockdb']),tokenSha256:z.string().regex(/^[a-f0-9]{64}$/u)}).strict())
+  .min(1).max(2).refine(values=>new Set(values.map(v=>v.id)).size===values.length&&new Set(values.map(v=>v.tokenSha256)).size===values.length);
+export type CoreStore=Pick<ClimbingStore,'record'|'page'|'changes'|'create'|'edit'|'merge'>;
+const digest=(value:unknown)=>createHash('sha256').update(canonicalValue(value)).digest('hex');
+const Params=z.object({id:RecordIdSchema}).strict();
+
+export function createClimbingServer(input:{store:CoreStore;authorization:AuthorizationProvider;
+  clients:z.infer<typeof ClientsSchema>;ready?:()=>Promise<void>;tls?:{key:string;cert:string}}){
+  const clients=ClientsSchema.parse(input.clients);
+  const server=Fastify({logger:{redact:['req.headers.authorization','req.headers.cookie','req.headers.x-topomare-climbing-credential']},
+    bodyLimit:2*1024*1024,requestTimeout:30000,connectionTimeout:10000,trustProxy:false,...(input.tls?{https:input.tls}:{})});
+  const service=(request:FastifyRequest)=>{
+    const header=request.headers.authorization;
+    if(request.headers.cookie||typeof header!=='string'||!/^Bearer [A-Za-z0-9_-]{43}$/u.test(header))throw new AuthorizationFailure(401);
+    const actual=createHash('sha256').update(header.slice(7)).digest();
+    const client=clients.find(c=>timingSafeEqual(actual,Buffer.from(c.tokenSha256,'hex')));
+    if(!client)throw new AuthorizationFailure(401);return client.id;
+  };
+  const authorize=async(request:FastifyRequest,permission?:ClimbingPermission)=>{
+    const caller=service(request),application=caller==='rockdev'?'rockdev':'catalog';
+    if(caller==='rockdb'&&request.method!=='GET')throw new AuthorizationFailure(403);
+    const raw=request.headers['x-topomare-climbing-credential'];
+    if(typeof raw!=='string'||raw.length>32768||!/^[-_a-zA-Z0-9]+$/u.test(raw))throw new AuthorizationFailure(401);
+    let credential;
+    try{credential=ClimbingCredentialSchema.parse(JSON.parse(Buffer.from(raw,'base64url').toString('utf8')));}
+    catch{throw new AuthorizationFailure(401);}
+    const decision=await input.authorization.authorize({application,credential,
+      method:request.method as 'GET'|'POST'|'PATCH',path:request.url,
+      permission:permission??(application==='rockdev'?'rockdev.view':'catalog.view'),bodySha256:digest(request.body??null)});
+    return {actor:{id:decision.actor.id,decisionId:decision.evidence.decisionId},visibilities:decision.visibilities};
+  };
+  server.addHook('onRequest',async(_request,reply)=>{reply.header('cache-control','no-store');});
+  server.setErrorHandler((error,_request,reply)=>{
+    if(error instanceof AuthorizationFailure)return reply.code(error.status).send({error:'authorization_required'});
+    if(error instanceof CoreUnavailable)return reply.code(404).send({error:'record_unavailable'});
+    if(error instanceof CoreConflict)return reply.code(409).send({error:error.code});
+    if(error instanceof ZodError)return reply.code(400).send({error:'invalid_climbing_request'});
+    // Database errors and private record values never become an API error body.
+    return reply.code(500).send({error:'climbing_operation_failed'});
+  });
+  server.get('/health/live',async()=>({status:'ok',service:'rockexplorer-climbing'}));
+  server.get('/health/ready',async(_request,reply)=>{
+    try{await input.ready?.();return {status:'ok',service:'rockexplorer-climbing'};}
+    catch{return reply.code(503).send({status:'unavailable'});}
+  });
+  server.get('/v1/climbing/records',async request=>{
+    const auth=await authorize(request),q=z.object({after:z.string().max(512).default(''),limit:z.coerce.number().int().min(1).max(250).default(100)}).strict().parse(request.query);
+    return input.store.page(auth.visibilities,q.after,q.limit);
+  });
+  server.get('/v1/climbing/records/:id',async request=>{
+    const auth=await authorize(request),{id}=Params.parse(request.params);return input.store.record(id,auth.visibilities);
+  });
+  server.get('/v1/climbing/changes',async request=>{
+    const auth=await authorize(request),q=z.object({after:z.string().regex(/^\d{1,19}$/u).default('0'),limit:z.coerce.number().int().min(1).max(250).default(100)}).strict().parse(request.query);
+    return input.store.changes(auth.visibilities,q.after,q.limit);
+  });
+  server.post('/v1/climbing/records',async request=>{
+    // Authentication precedes payload validation and any database observation.
+    const auth=await authorize(request,'rockdev.curate');
+    const body=z.object({mutationId:z.string().uuid(),record:ClimbingRecordSchema}).strict().parse(request.body);
+    return input.store.create(auth.actor,body.mutationId,body.record);
+  });
+  server.patch('/v1/climbing/records/:id',async request=>{
+    const auth=await authorize(request,'rockdev.curate'),{id}=Params.parse(request.params),edit=EditSchema.parse(request.body);
+    // Resolve availability before editing; a saved alias is the same identity.
+    await input.store.record(id,auth.visibilities);return input.store.edit(auth.actor,id,edit);
+  });
+  server.post('/v1/climbing/merges',async request=>{
+    const auth=await authorize(request,'rockdev.curate'),merge=MergeSchema.parse(request.body);
+    await input.store.record(merge.sourceId,auth.visibilities);await input.store.record(merge.targetId,auth.visibilities);
+    return input.store.merge(auth.actor,merge);
+  });
+  return server;
+}

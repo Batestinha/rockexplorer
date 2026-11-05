@@ -1,5 +1,6 @@
 import {z} from 'zod';
 import {CharacteristicMutationValueSchema} from './characteristics.js';
+import {TopoPresentationSchema} from '../model.js';
 
 /** IDs are opaque and permanent. Old links are aliases, never display names. */
 export const RecordIdSchema=z.string().min(1).max(512).regex(/^[^\s\x00-\x1f\x7f]+$/u);
@@ -13,9 +14,17 @@ const RingSchema=z.array(CoordinateSchema).min(4).max(65_536).refine(ring=>{
 export const PolygonSchema=z.object({type:z.literal('Polygon'),coordinates:z.array(RingSchema).min(1).max(128)}).strict();
 export const VisibilitySchema=z.enum(['PRIVATE','MEMBERS','PUBLIC']);
 export type Visibility=z.infer<typeof VisibilitySchema>;
-export const DevelopmentStageSchema=z.enum(['POTENTIAL_UNVISITED','DEVELOPMENT_STARTED','DEVELOPMENT_ADVANCED','BUSTED','ARCHIVED']);
-export const ClimbingKindSchema=z.enum(['REGION','AREA','SECTOR','BOULDER','LOW_CLIFF','PROBLEM','PARKING','APPROACH','PATH_SEGMENT']);
+export const DevelopmentStageSchema=z.enum(['POTENTIAL_UNVISITED','SCOUTED','DEVELOPMENT_STARTED','DEVELOPMENT_ADVANCED','BUSTED','ARCHIVED']);
+export const ClimbingKindSchema=z.enum(['REGION','AREA','SECTOR','SEARCH_AREA','PLACE','BOULDER','LOW_CLIFF','PROBLEM','PARKING','APPROACH','PATH_SEGMENT']);
 export type ClimbingKind=z.infer<typeof ClimbingKindSchema>;
+/** Nested source containers keep their stated identity. Search areas are leads,
+ * never evidence that every candidate inside them is a climbing boulder. */
+export const PARENT_KINDS:Record<ClimbingKind,readonly ClimbingKind[]>={
+  REGION:['REGION'],AREA:['REGION','AREA'],SECTOR:['REGION','AREA','SECTOR'],
+  SEARCH_AREA:['REGION','AREA','SECTOR','SEARCH_AREA'],PLACE:['REGION','AREA','SECTOR','PLACE'],BOULDER:['SECTOR','SEARCH_AREA'],
+  LOW_CLIFF:['SECTOR','SEARCH_AREA'],PROBLEM:['BOULDER','LOW_CLIFF','SECTOR','AREA'],
+  PARKING:['REGION','AREA','SECTOR'],APPROACH:['SECTOR'],PATH_SEGMENT:['REGION','AREA','SECTOR'],
+};
 export const SourceReferenceSchema=z.object({sourceId:RecordIdSchema,subjectId:RecordIdSchema}).strict();
 export const SpatialEvidenceSchema=z.object({
   point:PointSchema.nullable(),footprint:PolygonSchema.nullable(),
@@ -41,6 +50,11 @@ const Ids=z.array(RecordIdSchema).max(4096).refine(ids=>new Set(ids).size===ids.
 export const MediaReferenceSchema=z.object({
   id:RecordIdSchema,kind:z.enum(['PHOTO','TOPO']),assetId:RecordIdSchema,
   revision:RevisionSchema,problemIds:Ids,
+  provider:z.enum(['ROCKDEV','ROCKINGEST','CATALOG']).optional(),
+  versionId:RecordIdSchema.nullable().optional(),sha256:z.string().regex(/^[a-f0-9]{64}$/u).nullable().optional(),
+  byteSize:z.number().int().positive().safe().nullable().optional(),mimeType:z.string().min(1).max(200).nullable().optional(),
+  status:z.enum(['READY','PENDING','ARCHIVED']).optional(),attribution:z.string().max(2000).optional(),
+  presentation:TopoPresentationSchema.optional(),
 }).strict();
 
 /** One record shape is used by the editor, viewer, imports and offline storage.
@@ -58,6 +72,9 @@ export const ClimbingRecordSchema=z.object({
   // Parking is many-to-many; a complete approach belongs to one sector.
   sectorIds:Ids,sectorId:RecordIdSchema.nullable(),parkingId:RecordIdSchema.nullable(),
   segmentIds:Ids,line:LineSchema.nullable(),
+  presentation:z.object({mediaOrder:Ids,numberingRevision:RevisionSchema,numberingPending:z.boolean(),
+    stableCode:z.string().max(240).nullable(),photoId:RecordIdSchema.nullable(),documentId:RecordIdSchema.nullable(),
+  }).strict().optional(),
 }).strict().superRefine((record,ctx)=>{
   const issue=(message:string)=>ctx.addIssue({code:'custom',message});
   if(record.parentId===record.id)issue('A record cannot parent itself');
@@ -70,7 +87,8 @@ export const ClimbingRecordSchema=z.object({
   if(record.kind==='PATH_SEGMENT'&&!record.line)issue('A path segment needs a line');
   if(record.kind!=='PATH_SEGMENT'&&record.line)issue('Only path segments store authored lines');
   if(record.kind!=='PROBLEM'&&record.grade)issue('Only a problem has a climbing grade');
-  if(record.kind==='BOULDER'&&!record.parentId)issue('A boulder must belong to a sector');
+  if(record.kind==='BOULDER'&&!record.parentId&&!['BUSTED','ARCHIVED'].includes(record.stage))
+    issue('An active boulder must belong to a sector');
   if(new Set(record.characteristics.map(c=>c.key)).size!==record.characteristics.length)issue('Characteristic keys must be unique');
 });
 export type ClimbingRecord=z.infer<typeof ClimbingRecordSchema>;
@@ -89,9 +107,13 @@ export function assertClimbingGraph(records:readonly ClimbingRecord[]):void{
   };
   for(const record of records){
     ClimbingRecordSchema.parse(record);
+    if(record.stage==='ARCHIVED'){
+      for(const id of [record.parentId,record.sectorId,record.parkingId,...record.sectorIds,...record.segmentIds,...record.media.flatMap(m=>m.problemIds)])
+        if(id&&!byId.has(id))throw Error('Missing historical climbing relationship: '+id);
+      continue;
+    }
     if(record.parentId){
-      const parents:Partial<Record<ClimbingKind,ClimbingKind[]>>={REGION:['REGION'],AREA:['REGION'],SECTOR:['AREA'],BOULDER:['SECTOR'],LOW_CLIFF:['SECTOR'],PROBLEM:['BOULDER','LOW_CLIFF','SECTOR'],APPROACH:['SECTOR']};
-      requireKind(record.parentId,parents[record.kind]??['REGION','AREA','SECTOR']);
+      requireKind(record.parentId,PARENT_KINDS[record.kind]);
       const visited=new Set([record.id]);let parent:string|null=record.parentId;
       while(parent){if(visited.has(parent))throw Error('Climbing hierarchy cycle');visited.add(parent);parent=byId.get(parent)?.parentId??null;}
     }

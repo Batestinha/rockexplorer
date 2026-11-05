@@ -95,13 +95,52 @@ geographic partitions and scan jobs are retained together in model snapshots;
 source corrections, withdrawals and scanner withdrawals invalidate dependencies.
 This additional learning does not qualify or activate the six modular detectors.
 
-The climbing database/store is a separately tested foundation for revisions,
-aliases, contributions, human corrections and audience-filtered changes. It has
-no public HTTP entrypoint. Platform authorization, production backfill/comparison,
-complete legacy record coverage, merge handling and switching application reads
-and writes remain required before the core becomes authoritative. The new editor
+The climbing database/store now has a separate TLS HTTP service, a Platform-owned
+authorization boundary, merge handling, checked owner-export conversion and
+transactional backfill. The API forwards the original human credential to
+Platform and binds each decision to the application, operation and command hash.
+It does not accept caller-supplied actors or visibility. Structural audience
+checks precede pagination; scope changes also evict affected descendants from
+saved change-feed caches. The new editor
 action creates one approach per sector while sharing segments; enforcing that
 rule for historical and offline writes is still part of the authority migration.
+
+Application reads, edits, source delivery and specialist/offline adapters still
+need their checked authority switch. Existing application-owned tables remain
+authoritative until that switch; running a shadow core is not the cutover.
+
+### Backfill qualification in progress
+
+The operator accepts private, repeatable-read NDJSON exports produced by each
+owner's `scripts/export-climbing-core.sql`. `convert`, `plan`, `backfill` and
+`compare` preserve every exported row and checksum, validate the full relationship
+closure, and require the reviewed snapshot hash. Supporting assets retain their
+own provenance without acquiring an invented climbing identity. Recorded aliases
+take precedence over retired bindings; a former container converted to a landmark
+keeps its identity without absorbing its former containing area. Drawn and
+undrawn versions of the same problem preserve both histories under one ID.
+
+An initial disposable restore accounted for 4,062 identities, 14,741 aliases and
+109,464 original rows. Comparison against 3,248 current viewer items found no
+parent or media mismatches among resolved records. It exposed lost source display
+positions, legacy fallback route names and missing visibility for shared approach
+segments; the converter now addresses those cases. The corrected full comparison
+and a fresh synchronized export remain release gates. Five existing low cliffs
+also retain their actual subtype instead of the legacy viewer's generic boulder
+label. No production climbing database has been populated or made authoritative.
+
+Current checks: 319 shared/service unit tests pass (29 environment-dependent
+tests skipped in that command), both browser fixtures pass, and all 11 isolated
+PostgreSQL core tests pass. Platform's 35 authorization/route-isolation tests and
+API typecheck pass. Application release builds are underway from Rockdev
+`f66e59a7`, RockDB `5809408` and ingestion `e931868b`; Platform authorization is
+committed as `3e17c16e`.
+
+Before builds, exact unused, unshared BuildKit cache records were removed under
+the host storage lock. This reclaimed 81,601,601,536 bytes (76 GiB) on strongsidecar's
+hot SSD. The platform-owned cleanup receipt is
+`/var/lib/topomare/storage-reclamation/rx-cutover-20261105/buildkit-cache.json`.
+Service images, persistent data, releases and the shared builder were preserved.
 
 ### Verification on the migration branch
 

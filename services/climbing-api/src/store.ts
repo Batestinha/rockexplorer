@@ -1,15 +1,15 @@
 import {createHash} from 'node:crypto';
 import type {Pool,PoolClient} from 'pg';
-import {ClimbingRecordSchema,RecordIdSchema,assertClimbingGraph,type ClimbingRecord,type Visibility} from '../../../dist/climbing/model.js';
+import {ClimbingRecordSchema,RecordIdSchema,PARENT_KINDS,assertClimbingGraph,type ClimbingRecord,type Visibility} from '../../../dist/climbing/model.js';
 import {RecordStateSchema,contribute,editRecord,newHumanRecord,newSourceRecord,canonicalValue,CoreConflict,
-  type Contribution,type Edit,type RecordState} from '../../../dist/climbing/record-state.js';
+  MergeSchema,mergeRecordStates,replaceRecordReferences,type Merge,type Contribution,type Edit,type RecordState} from '../../../dist/climbing/record-state.js';
 import {learningSupport} from '../../../dist/climbing/learning.js';
 
 export type CoreActor={id:string;decisionId:string};
 export type CoreReceipt={record:ClimbingRecord;sequence:string;replayed:boolean};
 const digest=(value:unknown)=>createHash('sha256').update(canonicalValue(value)).digest('hex');
 export class CoreUnavailable extends Error{}
-const visible=`state#>>'{record,visibility}'=ANY($1::text[]) AND state#>>'{record,stage}'<>'ARCHIVED'`;
+const visible=`id IN(SELECT id FROM climbing.readable_ids($1::text[]))`;
 
 /** This pool belongs only to the climbing service. Applications never receive
  * its credentials. A write, its aliases, history and acknowledgement commit once. */
@@ -19,33 +19,49 @@ export class ClimbingStore{
     RecordIdSchema.parse(id);
     const row=(await this.pool.query(`SELECT state->'record' record FROM climbing.records WHERE id=
       coalesce((SELECT record_id FROM climbing.aliases WHERE alias=$2),$2) AND ${visible}`,[visibilities,id])).rows[0];
-    if(!row)throw new CoreUnavailable('Record unavailable');return ClimbingRecordSchema.parse(row.record);
+    if(!row)throw new CoreUnavailable('Record unavailable');return (await this.readProjection([ClimbingRecordSchema.parse(row.record)],visibilities))[0]!;
   }
   async page(visibilities:readonly Visibility[],after='',limit=250){
     if(!Number.isSafeInteger(limit)||limit<1||limit>1000)throw Error('Invalid page limit');
     const rows=(await this.pool.query(`SELECT state->'record' record FROM climbing.records
       WHERE ${visible} AND id COLLATE "C">$2 COLLATE "C" ORDER BY id COLLATE "C" LIMIT $3`,[visibilities,after,limit+1])).rows;
     const records=rows.slice(0,limit).map(row=>ClimbingRecordSchema.parse(row.record));
-    return {records,next:rows.length>limit?records.at(-1)!.id:null};
+    return {records:await this.readProjection(records,visibilities),next:rows.length>limit?records.at(-1)!.id:null};
+  }
+  private async readProjection(records:ClimbingRecord[],visibilities:readonly Visibility[]){
+    const references=[...new Set(records.flatMap(record=>[...record.sectorIds,...record.media.flatMap(media=>media.problemIds)]))];
+    const readable=new Set((await this.pool.query('SELECT id FROM climbing.readable_ids($1::text[]) WHERE id=ANY($2::text[])',[visibilities,references])).rows.map(row=>row.id as string));
+    return records.map(record=>{
+      const media=record.media.filter(media=>media.status!=='ARCHIVED'&&media.problemIds.every(id=>readable.has(id))&&
+        (media.presentation?.routes.every(route=>readable.has(route.problemId))??true)),ids=new Set(media.map(m=>m.id));
+      return {...record,sectorIds:record.sectorIds.filter(id=>readable.has(id)),media,
+        ...(record.presentation?{presentation:{...record.presentation,mediaOrder:record.presentation.mediaOrder.filter(id=>ids.has(id))}}:{})};
+    });
   }
   async changes(visibilities:readonly Visibility[],after:string,limit=250){
     if(!/^\d{1,19}$/u.test(after)||!Number.isSafeInteger(limit)||limit<1||limit>1000)throw Error('Invalid change cursor');
     const rows=(await this.pool.query(`SELECT change.sequence::text,change.record_id,change.revision,change.state,
-      current.state#>>'{record,visibility}' current_visibility,current.state#>>'{record,stage}' current_stage
+      current.state#>>'{record,visibility}' current_visibility,current.state#>>'{record,stage}' current_stage,
+      current.id IN(SELECT id FROM climbing.readable_ids($3::text[])) AND NOT EXISTS(
+        SELECT 1 FROM jsonb_array_elements_text(jsonb_build_array(change.state#>'{record,parentId}',change.state#>'{record,parkingId}') ||
+          coalesce(change.state#>'{record,segmentIds}','[]'::jsonb)) reference
+        WHERE reference IS NOT NULL AND reference NOT IN(SELECT id FROM climbing.readable_ids($3::text[]))) current_readable
       FROM climbing.changes change JOIN climbing.records current ON current.id=change.record_id
-      WHERE change.sequence>$1::bigint ORDER BY change.sequence LIMIT $2`,[after,limit])).rows;
+      WHERE change.sequence>$1::bigint ORDER BY change.sequence LIMIT $2`,[after,limit,visibilities])).rows;
     // Withdrawal events carry only an identity the audience previously saw.
     // Private history is never returned through a public change feed.
     const ids=rows.map(row=>row.record_id as string);
     const previousVisible=new Set((await this.pool.query(`SELECT DISTINCT record_id FROM climbing.changes
-      WHERE record_id=ANY($1::text[]) AND sequence<=$2::bigint AND state#>>'{record,visibility}'=ANY($3::text[])`,
+      WHERE record_id=ANY($1::text[]) AND sequence<=$2::bigint AND read_audiences && $3::text[]`,
       [ids,rows.at(-1)?.sequence??after,visibilities])).rows.map(row=>row.record_id as string));
     const changes=rows.flatMap((row):{sequence:string;id:string;revision:number;record:ClimbingRecord|null;learning:ReturnType<typeof learningSupport>|null}[]=>{
       const state=RecordStateSchema.parse(row.state),record=state.record;
-      return visibilities.includes(row.current_visibility)&&row.current_stage!=='ARCHIVED'&&visibilities.includes(record.visibility)&&record.stage!=='ARCHIVED'
+      return row.current_readable&&visibilities.includes(record.visibility)&&record.stage!=='ARCHIVED'
         ?[{sequence:row.sequence as string,id:record.id,revision:record.revision,record,learning:learningSupport(record)}]
         :previousVisible.has(record.id)?[{sequence:row.sequence as string,id:record.id,revision:record.revision,record:null,learning:null}]:[];
     });
+    const projected=await this.readProjection(changes.flatMap(change=>change.record?[change.record]:[]),visibilities);
+    let index=0;for(const change of changes)if(change.record)change.record=projected[index++]!;
     return {changes,next:rows.at(-1)?.sequence??after,hasMore:rows.length===limit};
   }
   async create(actor:CoreActor,mutationId:string,record:ClimbingRecord,aliases:string[]=[]){
@@ -68,9 +84,58 @@ export class ClimbingStore{
       return {state:editRecord(current,edit),operation:'EDIT',aliases:[]};
     });
   }
+  async merge(actor:CoreActor,input:Merge):Promise<CoreReceipt>{
+    const request=MergeSchema.parse(input),sha=digest({operation:'MERGE',...request}),client=await this.pool.connect();
+    try{
+      await client.query('BEGIN');await client.query("SET LOCAL statement_timeout='30s'");
+      await client.query("SELECT pg_advisory_xact_lock(hashtextextended('climbing:write',0))");
+      const prior=(await client.query('SELECT request_sha256,response FROM climbing.mutations WHERE actor=$1 AND mutation_id=$2',[actor.id,request.mutationId])).rows[0];
+      if(prior){if(prior.request_sha256!==sha)throw new CoreConflict('DELIVERY_CONFLICT','The mutation identity already describes another request');
+        await client.query('COMMIT');return {...prior.response,replayed:true} as CoreReceipt;}
+      const rows=(await client.query('SELECT state FROM climbing.records ORDER BY id LIMIT 50001')).rows;
+      if(rows.length>50000)throw Error('Merge exceeds the transaction bound');
+      const current=new Map(rows.map(row=>{const state=RecordStateSchema.parse(row.state);return [state.record.id,state];}));
+      const source=current.get(request.sourceId),target=current.get(request.targetId);
+      if(!source||!target||source.record.stage==='ARCHIVED'||target.record.stage==='ARCHIVED')throw new CoreUnavailable('Record unavailable');
+      const merged=replaceRecordReferences(mergeRecordStates(target,source,request),request.sourceId,request.targetId);
+      const changed=new Map<string,RecordState>();changed.set(request.targetId,merged);
+      changed.set(request.sourceId,{...source,record:{...source.record,stage:'ARCHIVED',revision:source.record.revision+1},
+        corrections:{...source.corrections,stage:'ARCHIVED'}});
+      for(const [id,state] of current){if(changed.has(id))continue;
+        const rewritten=replaceRecordReferences(state,request.sourceId,request.targetId);
+        if(canonicalValue(rewritten)!==canonicalValue(state))changed.set(id,{...rewritten,record:{...rewritten.record,revision:state.record.revision+1}});
+      }
+      const next=new Map([...current,...changed]);assertClimbingGraph([...next.values()].map(state=>state.record));
+      let sequence='0';
+      for(const state of changed.values()){
+        await client.query('UPDATE climbing.records SET revision=$2,state=$3,updated_at=clock_timestamp() WHERE id=$1',
+          [state.record.id,state.record.revision,JSON.stringify(state)]);
+      }
+      for(const state of changed.values()){
+        sequence=(await client.query(`INSERT INTO climbing.changes(record_id,revision,operation,actor,decision_id,mutation_id,state)
+          VALUES($1,$2,'MERGE',$3,$4,$5,$6) RETURNING sequence::text`,
+          [state.record.id,state.record.revision,actor.id,actor.decisionId,request.mutationId,JSON.stringify(state)])).rows[0].sequence as string;
+      }
+      await client.query('UPDATE climbing.aliases SET record_id=$2 WHERE record_id=$1',[request.sourceId,request.targetId]);
+      const response={record:merged.record,sequence,replayed:false};
+      await client.query('INSERT INTO climbing.mutations(actor,mutation_id,request_sha256,response) VALUES($1,$2,$3,$4)',
+        [actor.id,request.mutationId,sha,JSON.stringify(response)]);
+      await client.query('COMMIT');return response;
+    }catch(error){await client.query('ROLLBACK').catch(()=>undefined);throw error;}finally{client.release();}
+  }
   private async load(client:PoolClient,id:string):Promise<RecordState|undefined>{
     const row=(await client.query(`SELECT state FROM climbing.records WHERE id=coalesce((SELECT record_id FROM climbing.aliases WHERE alias=$1),$1)`,[id])).rows[0];
     return row?RecordStateSchema.parse(row.state):undefined;
+  }
+  private async normalizeAliases(client:PoolClient,state:RecordState):Promise<RecordState>{
+    const references=new Set<string>();
+    for(const fields of [state.record,state.corrections,...state.contributions.map(c=>c.fields)]){
+      for(const id of [fields.parentId,fields.sectorId,fields.parkingId,...fields.sectorIds??[],...fields.segmentIds??[],
+        ...fields.media?.flatMap(m=>m.problemIds)??[]])if(id)references.add(id);
+    }
+    const aliases=(await client.query('SELECT alias,record_id FROM climbing.aliases WHERE alias=ANY($1::text[]) AND alias<>record_id',[[...references]])).rows;
+    for(const row of aliases)state=replaceRecordReferences(state,row.alias as string,row.record_id as string);
+    return state;
   }
   private async validateReferences(client:PoolClient,record:ClimbingRecord){
     const found=new Map([[record.id,record]]),pending=[record];
@@ -88,12 +153,15 @@ export class ClimbingStore{
     // existing dependants, which are not in the forward reference closure.
     const dependants=(await client.query(`SELECT state->'record' record FROM climbing.records
       WHERE id<>$1 AND (state#>>'{record,parentId}'=$1 OR state#>>'{record,parkingId}'=$1
-        OR state#>'{record,sectorIds}' ? $1 OR state#>'{record,segmentIds}' ? $1)`,[record.id])).rows;
+        OR state#>'{record,sectorIds}' ? $1 OR state#>'{record,segmentIds}' ? $1
+        OR EXISTS(SELECT 1 FROM jsonb_array_elements(state#>'{record,media}') media WHERE media->'problemIds' ? $1))`,[record.id])).rows;
     for(const row of dependants){const dependant=ClimbingRecordSchema.parse(row.record);
-      if(dependant.parentId===record.id){const parents:Record<string,string[]>={AREA:['REGION'],SECTOR:['AREA'],BOULDER:['SECTOR'],LOW_CLIFF:['SECTOR'],PROBLEM:['BOULDER','LOW_CLIFF','SECTOR'],APPROACH:['SECTOR']};
-        if(!(parents[dependant.kind]??['REGION']).includes(record.kind))throw Error('A kind change would invalidate existing children');}
+      if(dependant.stage==='ARCHIVED')continue;
+      if(dependant.parentId===record.id&&!PARENT_KINDS[dependant.kind].includes(record.kind))
+        throw Error('A kind change would invalidate existing children');
       if(dependant.parkingId===record.id&&record.kind!=='PARKING'||dependant.sectorIds.includes(record.id)&&record.kind!=='SECTOR'||
         dependant.segmentIds.includes(record.id)&&record.kind!=='PATH_SEGMENT')throw Error('A kind change would invalidate existing access');
+      if(dependant.media.some(media=>media.problemIds.includes(record.id))&&record.kind!=='PROBLEM')throw Error('A kind change would invalidate existing topo references');
       // Revalidate every complete path using a changed shared segment.
       if(dependant.segmentIds.includes(record.id)){
         const segmentRows=(await client.query("SELECT state->'record' record FROM climbing.records WHERE id=ANY($1::text[])",[dependant.segmentIds])).rows;
@@ -114,8 +182,14 @@ export class ClimbingStore{
       const previous=(await client.query('SELECT request_sha256,response FROM climbing.mutations WHERE actor=$1 AND mutation_id=$2',[actor.id,mutationId])).rows[0];
       if(previous){if(previous.request_sha256!==sha)throw new CoreConflict('DELIVERY_CONFLICT','The mutation identity already describes another request');
         await client.query('COMMIT');return {...previous.response,replayed:true} as CoreReceipt;}
-      const {state,operation,aliases,unchanged}=await action(client),record=state.record;
+      const result=await action(client),{operation,aliases,unchanged}=result;
+      const state=await this.normalizeAliases(client,result.state),record=state.record;
       await this.validateReferences(client,record);
+      const dependants=unchanged?[]:(await client.query(`WITH RECURSIVE affected(id) AS (
+        SELECT record_id FROM climbing.structural_references WHERE target_id=$1
+        UNION SELECT r.record_id FROM climbing.structural_references r JOIN affected a ON a.id=r.target_id
+      ) SELECT r.id,r.state,climbing.record_audiences(r.id) audiences FROM affected a JOIN climbing.records r ON r.id=a.id
+        WHERE r.id<>$1 ORDER BY r.id`,[record.id])).rows;
       if(!unchanged)await client.query(`INSERT INTO climbing.records(id,revision,state) VALUES($1,$2,$3)
         ON CONFLICT(id) DO UPDATE SET revision=excluded.revision,state=excluded.state,updated_at=clock_timestamp()`,[record.id,record.revision,JSON.stringify(state)]);
       for(const alias of new Set([record.id,...aliases])){
@@ -127,7 +201,20 @@ export class ClimbingStore{
       const row=unchanged?(await client.query('SELECT sequence::text FROM climbing.changes WHERE record_id=$1 ORDER BY revision DESC LIMIT 1',[record.id])).rows[0]:
         (await client.query(`INSERT INTO climbing.changes(record_id,revision,operation,actor,decision_id,mutation_id,state)
           VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING sequence::text`,[record.id,record.revision,operation,actor.id,actor.decisionId,mutationId,JSON.stringify(state)])).rows[0];
-      const response={record,sequence:row.sequence as string,replayed:Boolean(unchanged)};
+      let sequence=row.sequence as string;
+      // Access changes cascade through the change feed too, so a previously
+      // downloaded child is evicted when an ancestor or shared segment is hidden.
+      for(const dependant of dependants){
+        const audiences=(await client.query('SELECT climbing.record_audiences($1) audiences',[dependant.id])).rows[0].audiences;
+        if(canonicalValue(audiences)===canonicalValue(dependant.audiences))continue;
+        const child=RecordStateSchema.parse(dependant.state);child.record.revision++;
+        await client.query('UPDATE climbing.records SET revision=$2,state=$3,updated_at=clock_timestamp() WHERE id=$1',
+          [child.record.id,child.record.revision,JSON.stringify(child)]);
+        sequence=(await client.query(`INSERT INTO climbing.changes(record_id,revision,operation,actor,decision_id,mutation_id,state)
+          VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING sequence::text`,
+          [child.record.id,child.record.revision,operation,actor.id,actor.decisionId,mutationId,JSON.stringify(child)])).rows[0].sequence as string;
+      }
+      const response={record,sequence,replayed:Boolean(unchanged)};
       await client.query('INSERT INTO climbing.mutations(actor,mutation_id,request_sha256,response) VALUES($1,$2,$3,$4)',[actor.id,mutationId,sha,JSON.stringify(response)]);
       await client.query('COMMIT');return response;
     }catch(error){await client.query('ROLLBACK').catch(()=>undefined);throw error;}finally{client.release();}

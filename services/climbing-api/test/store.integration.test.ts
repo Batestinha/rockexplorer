@@ -5,6 +5,9 @@ import pg from 'pg';
 import {ClimbingStore} from '../src/store.js';
 import {ClimbingRecordSchema,type ClimbingRecord} from '../../../src/climbing/model.js';
 import type {Contribution} from '../../../src/climbing/record-state.js';
+import {newHumanRecord,canonicalValue} from '../../../src/climbing/record-state.js';
+import {createHash} from 'node:crypto';
+import {planBackfill,installBackfill} from '../src/backfill.js';
 
 const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
 const suite=connectionString?describe:describe.skip;
@@ -22,6 +25,8 @@ suite('climbing database transactions',()=>{
     admin=new pg.Pool({connectionString});database='core_test_'+randomUUID().replaceAll('-','');
     await admin.query(`CREATE DATABASE ${database}`);url.pathname='/'+database;pool=new pg.Pool({connectionString:url.href});
     await pool.query(await readFile(new URL('../../../db/climbing/001_core.sql',import.meta.url),'utf8'));
+    await pool.query(await readFile(new URL('../../../db/climbing/002_backfill.sql',import.meta.url),'utf8'));
+    await pool.query(await readFile(new URL('../../../db/climbing/003_read_scope.sql',import.meta.url),'utf8'));
     store=new ClimbingStore(pool);
   });
   afterAll(async()=>{await pool?.end();if(admin&&database){await admin.query(`DROP DATABASE ${database}`);await admin.end();}});
@@ -64,10 +69,80 @@ suite('climbing database transactions',()=>{
     await expect(store.record(id,['MEMBERS'])).rejects.toThrow(/unavailable/u);
     await expect(store.create(actor,randomUUID(),record(randomUUID(),'BOULDER','missing-sector'))).rejects.toThrow(/relationship/u);
   });
+  it('filters hidden ancestors, parking links and topo routes before returning viewer records',async()=>{
+    const secret=randomUUID(),visible=randomUUID(),child=randomUUID(),parking=randomUUID(),problem=randomUUID();
+    await store.create(actor,randomUUID(),{...record(secret,'SECTOR'),visibility:'PRIVATE'});
+    await store.create(actor,randomUUID(),{...record(visible,'SECTOR'),visibility:'PUBLIC'});
+    const created=await store.create(actor,randomUUID(),{...record(child,'BOULDER',secret),visibility:'PUBLIC'});
+    await expect(store.record(child,['PUBLIC'])).rejects.toThrow(/unavailable/u);
+    expect((await store.page(['PUBLIC'])).records.some(r=>r.id===child)).toBe(false);
+    const feed=await store.changes(['PUBLIC'],String(BigInt(created.sequence)-1n));
+    expect(feed.changes.some(c=>c.id===child)).toBe(false);
+    await store.create(actor,randomUUID(),{...record(parking,'PARKING'),visibility:'PUBLIC',sectorIds:[secret,visible]});
+    expect((await store.record(parking,['PUBLIC'])).sectorIds).toEqual([visible]);
+    await store.create(actor,randomUUID(),{...record(problem,'PROBLEM',visible),visibility:'PRIVATE'});
+    await store.edit(actor,visible,{mutationId:randomUUID(),expectedRevision:1,reset:[],patch:{media:[{
+      id:'secret-topo',kind:'TOPO',assetId:'private-asset',revision:1,problemIds:[problem]}]}});
+    expect((await store.record(visible,['PUBLIC'])).media).toEqual([]);
+    expect((await store.record(visible,['PUBLIC','PRIVATE'])).media).toHaveLength(1);
+  });
+  it('withdraws and restores cached descendants when their parent audience changes',async()=>{
+    const parent=randomUUID(),child=randomUUID();
+    await store.create(actor,randomUUID(),{...record(parent,'SECTOR'),visibility:'PUBLIC'});
+    const created=await store.create(actor,randomUUID(),{...record(child,'BOULDER',parent),visibility:'PUBLIC'});
+    const hidden=await store.edit(actor,parent,{mutationId:randomUUID(),expectedRevision:1,reset:[],patch:{visibility:'PRIVATE'}});
+    expect((await store.changes(['PUBLIC'],created.sequence)).changes).toContainEqual(expect.objectContaining({id:child,record:null}));
+    await store.edit(actor,parent,{mutationId:randomUUID(),expectedRevision:2,reset:[],patch:{visibility:'PUBLIC'}});
+    expect((await store.changes(['PUBLIC'],hidden.sequence)).changes).toContainEqual(expect.objectContaining({id:child,record:expect.objectContaining({id:child})}));
+  });
   it('checks the existing children when a parent changes kind',async()=>{
     const region=randomUUID(),area=randomUUID();await store.create(actor,randomUUID(),record(region));
     await store.create(actor,randomUUID(),record(area,'AREA',region));
     await expect(store.edit(actor,region,{mutationId:randomUUID(),expectedRevision:1,patch:{kind:'PARKING'},reset:[]})).rejects.toThrow(/children/u);
     expect((await store.record(region,['MEMBERS'])).kind).toBe('REGION');
+  });
+  it('merges aliases, children and retained source references in one replayable transaction',async()=>{
+    const first=randomUUID(),second=randomUUID(),child=randomUUID();
+    await store.create(actor,randomUUID(),record(first),['legacy-first']);
+    await store.create(actor,randomUUID(),record(second),['legacy-second']);
+    const {id:_id,revision:_revision,...fields}=record(child,'AREA',second);
+    await store.contribution(actor,randomUUID(),child,{key:'source-area',revision:1,withdrawn:false,fields,claimIds:['evidence']});
+    const merge={mutationId:randomUUID(),sourceId:second,targetId:first,expectedSourceRevision:1,expectedTargetRevision:1,choices:{}};
+    const receipt=await store.merge(actor,merge);expect(receipt.record.id).toBe(first);
+    expect((await store.merge(actor,merge)).replayed).toBe(true);
+    for(const alias of [second,'legacy-first','legacy-second'])expect((await store.record(alias,['MEMBERS'])).id).toBe(first);
+    expect((await store.record(child,['MEMBERS'])).parentId).toBe(first);
+    await store.contribution(actor,randomUUID(),child,{key:'source-area',revision:2,withdrawn:false,fields,claimIds:['new-evidence']});
+    expect((await store.record(child,['MEMBERS'])).parentId).toBe(first);
+    expect((await pool.query("SELECT state#>>'{record,stage}' stage FROM climbing.records WHERE id=$1",[second])).rows[0].stage).toBe('ARCHIVED');
+  });
+  it('requires a deliberate resolution for conflicting human corrections',async()=>{
+    const first=randomUUID(),second=randomUUID();
+    await store.create(actor,randomUUID(),{...record(first),name:'First'});
+    await store.create(actor,randomUUID(),{...record(second),name:'Second'});
+    const merge={mutationId:randomUUID(),sourceId:second,targetId:first,expectedSourceRevision:1,expectedTargetRevision:1,choices:{}};
+    await expect(store.merge(actor,merge)).rejects.toThrow(/conflicting human field/u);
+    expect((await store.record(second,['MEMBERS'])).name).toBe('Second');
+    expect((await store.merge(actor,{...merge,choices:{name:'SOURCE'}})).record.name).toBe('Second');
+  });
+  it('imports a complete checked snapshot once and rejects omissions or changed originals',async()=>{
+    const isolated='backfill_test_'+randomUUID().replaceAll('-',''),url=new URL(connectionString!);
+    await admin.query(`CREATE DATABASE ${isolated}`);url.pathname='/'+isolated;
+    const db=new pg.Pool({connectionString:url.href});
+    try{
+      for(const file of ['001_core.sql','002_backfill.sql','003_read_scope.sql'])await db.query(await readFile(new URL('../../../db/climbing/'+file,import.meta.url),'utf8'));
+      const hash=(v:unknown)=>createHash('sha256').update(canonicalValue(v)).digest('hex');
+      const payload={id:'old-region',name:'Synthetic place'},original={origin:'rockdev',id:'old-region',revision:'7',payload,sha256:hash(payload)};
+      const snapshot={snapshotId:randomUUID(),capturedAt:new Date().toISOString(),origins:[{application:'rockdev',watermark:'test-only',recordCount:1,exportSha256:hash([original])}],
+        entries:[{state:newHumanRecord(record('region')),aliases:['old-region'],originals:[original]}]};
+      const plan=planBackfill(snapshot);
+      await expect(installBackfill(db,snapshot,'0'.repeat(64))).rejects.toThrow(/reviewed plan/u);
+      expect(await installBackfill(db,snapshot,plan.receipt.snapshotSha256)).toMatchObject({records:1,aliases:2,replayed:false});
+      expect(await installBackfill(db,snapshot,plan.receipt.snapshotSha256)).toMatchObject({records:1,replayed:true});
+      expect((await new ClimbingStore(db).record('old-region',['MEMBERS'])).id).toBe('region');
+      expect(()=>planBackfill({...snapshot,entries:[]})).toThrow(/complete declared export/u);
+      const changed=structuredClone(snapshot);changed.entries[0]!.originals[0]!.payload.name='Altered';
+      expect(()=>planBackfill(changed)).toThrow(/checksum/u);
+    }finally{await db.end();await admin.query(`DROP DATABASE ${isolated}`);}
   });
 });

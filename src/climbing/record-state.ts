@@ -23,6 +23,11 @@ export const EditSchema=z.object({mutationId:z.string().uuid(),expectedRevision:
     ctx.addIssue({code:'custom',message:'A field can be changed or reset once per edit'});
 });
 export type Edit=z.infer<typeof EditSchema>;
+export const MergeSchema=z.object({mutationId:z.string().uuid(),sourceId:RecordIdSchema,targetId:RecordIdSchema,
+  expectedSourceRevision:RevisionSchema,expectedTargetRevision:RevisionSchema,
+  choices:z.record(FieldSchema,z.enum(['SOURCE','TARGET'])),
+}).strict().refine(value=>value.sourceId!==value.targetId,'A merge needs two different identities');
+export type Merge=z.infer<typeof MergeSchema>;
 
 /** Stable serialization for equality, idempotency and change detection. */
 export function canonicalValue(value:unknown):string{
@@ -98,4 +103,45 @@ export function sourceConflicts(state:RecordState){
     const claims=active.map(c=>({contribution:c.key,value:c.fields[field]}));
     return new Set(claims.map(c=>canonicalValue(c.value))).size>1?[{field,claims,corrected:Object.hasOwn(state.corrections,field)}]:[];
   });
+}
+
+/** A merge never silently chooses between independently authored values. Source
+ * claims remain separate and both identities continue to resolve afterwards. */
+export function mergeRecordStates(target:RecordState,source:RecordState,input:Merge):RecordState{
+  const request=MergeSchema.parse(input);
+  if(target.record.id!==request.targetId||source.record.id!==request.sourceId||
+    target.record.revision!==request.expectedTargetRevision||source.record.revision!==request.expectedSourceRevision)
+    throw new CoreConflict('REVISION_CONFLICT','A merge input changed');
+  if(target.record.kind!==source.record.kind)throw new CoreConflict('DELIVERY_CONFLICT','A merge must preserve record kind');
+  const corrections:Record<string,unknown>={...target.corrections};
+  for(const [field,value] of Object.entries(source.corrections)){
+    const key=field as keyof RecordFields;
+    if(Object.hasOwn(corrections,key)&&canonicalValue(corrections[key])!==canonicalValue(value)&&!request.choices[key])
+      throw new CoreConflict('DELIVERY_CONFLICT','A merge must resolve conflicting human field: '+key);
+    if(!Object.hasOwn(corrections,key)||request.choices[key]==='SOURCE')corrections[key]=value;
+  }
+  const contributions=new Map(target.contributions.map(c=>[c.key,c]));
+  for(const c of source.contributions){const previous=contributions.get(c.key);
+    if(previous?.revision===c.revision&&canonicalValue(previous)!==canonicalValue(c))
+      throw new CoreConflict('DELIVERY_CONFLICT','A source revision has conflicting contents');
+    if(!previous||previous.revision<c.revision)contributions.set(c.key,c);
+  }
+  const next:RecordState={record:target.record,createdByHuman:target.createdByHuman||source.createdByHuman,
+    corrections:RecordFieldsSchema.partial().strict().parse(corrections),contributions:[...contributions.values()]};
+  return {...next,record:resolved(next)};
+}
+
+/** Relationships in retained source inputs and human overrides move with a
+ * merged identity too, so a later source refresh cannot resurrect an alias. */
+export function replaceRecordReferences(state:RecordState,sourceId:string,targetId:string):RecordState{
+  const replace=(value:string|null)=>value===sourceId?targetId:value;
+  const fields=(input:RecordState['corrections']):RecordState['corrections']=>{
+    const result={...input};
+    for(const key of ['parentId','sectorId','parkingId'] as const)if(Object.hasOwn(result,key))result[key]=replace(result[key]??null);
+    for(const key of ['sectorIds','segmentIds'] as const)if(result[key])result[key]=[...new Set(result[key]!.map(id=>replace(id)!))];
+    if(result.media)result.media=result.media.map(media=>({...media,problemIds:[...new Set(media.problemIds.map(id=>replace(id)!))]}));
+    return result;
+  };
+  return {...state,record:ClimbingRecordSchema.parse({...state.record,...fields(state.record)}),
+    corrections:fields(state.corrections),contributions:state.contributions.map(c=>({...c,fields:RecordFieldsSchema.parse(fields(c.fields))}))};
 }
