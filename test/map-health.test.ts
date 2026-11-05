@@ -32,7 +32,11 @@ describe('visible map failures',()=>{
     getSource:()=>({tiles:['t'],setTiles(){reloads++;}}),getStyle:()=>({layers:[{id:'a',source:'overlay'}]}),on:(name:string,handler:(event:never)=>void)=>handlers.set(name,handler),off(){}};
    installMapHealth(map as never,key=>key);const notice=shown[0] as {hidden:boolean};
    const fail=()=>{handlers.get('error')!({sourceId:'overlay',tile:{tileID:{canonical:{z:1,x:0,y:0}}},error:{status:503}} as never);vi.advanceTimersByTime(700);};
-   for(const [index,seconds] of [3,8,15,30,60].entries()){fail();expect(notice.hidden).toBe(true);vi.advanceTimersByTime(seconds*1000);expect(reloads).toBe(index+1);}
+   for(const [index,seconds] of [3,8,15,30,60].entries()){
+    fail();for(let n=0;n<10;n++)handlers.get('styledata')!(undefined as never);
+    expect(notice.hidden).toBe(true);expect(reloads).toBe(index);
+    vi.advanceTimersByTime(seconds*1000);expect(reloads).toBe(index+1);
+   }
    fail();expect(notice.hidden).toBe(false);vi.advanceTimersByTime(60000);expect(reloads).toBe(6);
   }finally{vi.useRealTimers();}
  });

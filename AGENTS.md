@@ -8,8 +8,13 @@ credentials and artifact namespace. Accept producer publications only through
 versioned, authenticated, hash-verified boundaries; never read an application's
 database or mutable storage. Legacy wire identifiers remain compatible.
 
-Application adapters own climbing data access, authorization, offline stores and
-editing commands. Platform owns identity. Presentation code must not import the
+Rockexplorer also owns the shared climbing model, source-claim semantics, stable
+identities, corrections, relationships, lifecycle, media/topo references and
+learning eligibility. Its climbing service and database are separate from the
+geography service. Rockdev is the editor and RockDB the viewer. Application
+adapters transport authorized commands and maintain offline caches; they must not
+invent independent climbing rules. See docs/climbing-core.md for the staged
+migration and its actual cutover status. Platform owns identity. Presentation code must not import the
 backend or either application's contracts or APIs. Geographic backend packages
 must not depend on Rockdev or Rockdb packages.
 

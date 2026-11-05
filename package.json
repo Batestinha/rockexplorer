@@ -1,7 +1,7 @@
 {
   "name": "@batestinha/rockexplorer",
-  "version": "1.6.8",
-  "description": "Shared map, list and topo presentation for Rockdev and Rockdb",
+  "version": "1.7.0",
+  "description": "Shared climbing model, services and presentation for Rockdev and Rockdb",
   "type": "module",
   "license": "UNLICENSED",
   "repository": "https://github.com/Batestinha/rockexplorer",
@@ -10,6 +10,7 @@
   },
   "files": [
     "dist",
+    "schemas/climbing",
     "README.md"
   ],
   "exports": {
@@ -25,9 +26,13 @@
       "types": "./dist/source-subject.d.ts",
       "default": "./dist/source-subject.js"
     },
-"./source-place-tree": {
+    "./source-place-tree": {
       "types": "./dist/source-place-tree.d.ts",
       "default": "./dist/source-place-tree.js"
+    },
+    "./climbing/*": {
+      "types": "./dist/climbing/*.d.ts",
+      "default": "./dist/climbing/*.js"
     },
     "./styles.css": "./dist/styles.css",
     "./map/*": {
@@ -41,6 +46,9 @@
   "scripts": {
     "build": "tsc -p tsconfig.json && node scripts/copy-assets.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
+    "schemas:climbing": "npm run build && node scripts/climbing-schemas.mjs",
+    "schemas:climbing:check": "node scripts/climbing-schemas.mjs --check",
+    "build:climbing": "npm run build && npm run build -w @topomare/rockexplorer-climbing-api",
     "pretest": "npm run build:geography",
     "test": "vitest run",
     "prepack": "npm run build",
@@ -73,7 +81,8 @@
     "playwright-core": "^1.63.0",
     "tsx": "^4.20.6",
     "typescript": "^5.9.2",
-    "vitest": "^3.2.4"
+    "vitest": "^3.2.4",
+    "zod-to-json-schema": "^3.25.1"
   },
   "workspaces": [
     "packages/*",

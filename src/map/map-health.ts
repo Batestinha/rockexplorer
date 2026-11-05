@@ -43,6 +43,9 @@ export function healthMessage(failures:readonly Failure[]){
 }
 export function installMapHealth(map:LibreMap,t:(key:string)=>string){
   const model=new MapHealth(),root=map.getContainer(),notice=root.ownerDocument.createElement('div'),label=root.ownerDocument.createElement('span'),retry=root.ownerDocument.createElement('button');
+  const failedSources=new Map<string,string>();
+  const sourceKey=(id:string)=>{const source=map.getSource(id) as {url?:string;tiles?:string[]}|undefined;
+    return JSON.stringify([source?.url??null,source?.tiles??null]);};
   notice.className='rockexplorer-map-health';notice.setAttribute('role','status');notice.hidden=true;retry.type='button';retry.textContent=t('Retry');notice.append(label,retry);root.append(notice);
   // getStyle() serializes every layer: reuse it until the style or zoom changes, never once per tile.
   let visible:{zoom:number;sources:Set<string>}|undefined;
@@ -52,16 +55,28 @@ export function installMapHealth(map:LibreMap,t:(key:string)=>string){
   const visibleSources=()=>{const zoom=map.getZoom();if(visible?.zoom!==zoom)visible={zoom,sources:readVisibleSources()};return visible.sources;};
   const render=()=>{if(!model.failures.size&&notice.hidden)return;const b=map.getBounds();model.retain(visibleSources(),{west:b.getWest(),east:b.getEast(),south:b.getSouth(),north:b.getNorth()});
     const hidden=!model.failures.size,auth=[...model.failures.values()].some(f=>f.kind==='auth');
-    if(hidden){automaticRetries=0;clearTimeout(retryTimer);}
-    else if(!auth&&automaticRetries<AUTOMATIC_RETRY_SECONDS.length){clearTimeout(retryTimer);retryTimer=setTimeout(reload,AUTOMATIC_RETRY_SECONDS[automaticRetries]!*1000);automaticRetries++;if(!notice.hidden)notice.hidden=true;return;}
-    else if(!auth){clearTimeout(retryTimer);retryTimer=setTimeout(reload,SHOWN_RETRY_SECONDS*1000);}
+    if(auth){clearTimeout(retryTimer);retryTimer=undefined;}
+    if(hidden){automaticRetries=0;clearTimeout(retryTimer);retryTimer=undefined;}
+    else if(!auth&&automaticRetries<AUTOMATIC_RETRY_SECONDS.length){
+      if(!retryTimer)retryTimer=setTimeout(()=>{retryTimer=undefined;automaticRetries++;reload();},AUTOMATIC_RETRY_SECONDS[automaticRetries]!*1000);
+      if(!notice.hidden)notice.hidden=true;return;
+    }
+    else if(!auth&&!retryTimer)retryTimer=setTimeout(()=>{retryTimer=undefined;reload();},SHOWN_RETRY_SECONDS*1000);
     if(notice.hidden!==hidden)notice.hidden=hidden;
     const message=t(healthMessage([...model.failures.values()]));
     if(label.textContent!==message)label.textContent=message;if(retry.hidden!==auth)retry.hidden=auth;};
   let timer:ReturnType<typeof setTimeout>|undefined;
-  const failed=(event:ResourceEvent)=>{model.fail(event);clearTimeout(timer);timer=setTimeout(render,700);};
+  const failed=(event:ResourceEvent)=>{model.fail(event);if(event.sourceId&&mapFailure(event))failedSources.set(event.sourceId,sourceKey(event.sourceId));clearTimeout(timer);timer=setTimeout(render,700);};
   const recovered=(event:ResourceEvent)=>{const before=model.failures.size;if(!before)return;model.recovered(event);if(model.failures.size!==before){clearTimeout(timer);timer=setTimeout(render,700);}};
-  const styleChanged=()=>{visible=undefined;render();};
+  const styleChanged=()=>{visible=undefined;
+    // A replacement style can reuse a source ID with entirely different tiles.
+    // Its health must not inherit a failure from the previous tile generation.
+    for(const [source,key] of failedSources)if(sourceKey(source)!==key){
+      for(const [id,failure] of model.failures)if(failure.source===source)model.failures.delete(id);
+      failedSources.delete(source);
+    }
+    render();
+  };
   const reload=()=>{
     const ids=new Set([...model.failures.values()].filter(f=>f.kind!=='auth').map(f=>f.source));
     // MapLibre would mark a failed tile as reloading and try to draw it with no image yet, which aborts the frame.

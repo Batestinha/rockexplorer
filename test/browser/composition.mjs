@@ -109,7 +109,7 @@ try{
  allow('independent-core','base');await ready();all('independent');
  await change('missing');allow('missing','base',204);allow('missing','detail');allow('missing','contours');allow('missing','dem');await ready();
  await page.waitForTimeout(800); // Map health debounces failures for 700ms.
- assert.equal(await page.locator('.rockexplorer-map-health').isVisible(),false,'absent raster coverage is not an image decode failure');
+ assert.equal(await page.locator('.rockexplorer-map-health').isVisible(),false,'absent raster coverage is not an image decode failure: '+JSON.stringify(await page.evaluate(()=>window.fixture.resourceErrors)));
  await page.evaluate(()=>window.fixture.dispose());
  assert.equal(await cover.count(),0);assert.equal(await page.locator('#map').getAttribute('aria-busy'),null);
  assert.deepEqual(errors,[]);

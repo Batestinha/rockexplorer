@@ -1,0 +1,101 @@
+import {z} from 'zod';
+import {ClimbingRecordSchema,RecordFieldsSchema,RecordIdSchema,RecordPatchSchema,RevisionSchema,
+  type ClimbingRecord,type RecordFields,type RecordPatch,type Visibility} from './model.js';
+
+const FieldSchema=RecordFieldsSchema.keyof();
+export const ContributionSchema=z.object({
+  key:RecordIdSchema,revision:RevisionSchema,withdrawn:z.boolean(),
+  fields:RecordFieldsSchema,claimIds:z.array(RecordIdSchema).max(4096),
+}).strict();
+export type Contribution=z.infer<typeof ContributionSchema>;
+export const RecordStateSchema=z.object({
+  record:ClimbingRecordSchema,createdByHuman:z.boolean(),
+  contributions:z.array(ContributionSchema).max(4096),
+  // Presence of a key is the override. Null is a meaningful human correction.
+  corrections:RecordFieldsSchema.partial().strict(),
+}).strict();
+export type RecordState=z.infer<typeof RecordStateSchema>;
+export const EditSchema=z.object({mutationId:z.string().uuid(),expectedRevision:RevisionSchema,
+  patch:RecordFieldsSchema.partial().strict(),reset:z.array(FieldSchema).max(32),
+}).strict().superRefine((edit,ctx)=>{
+  if(!Object.keys(edit.patch).length&&!edit.reset.length)ctx.addIssue({code:'custom',message:'An edit must change a field'});
+  if(new Set(edit.reset).size!==edit.reset.length||edit.reset.some(key=>Object.hasOwn(edit.patch,key)))
+    ctx.addIssue({code:'custom',message:'A field can be changed or reset once per edit'});
+});
+export type Edit=z.infer<typeof EditSchema>;
+
+/** Stable serialization for equality, idempotency and change detection. */
+export function canonicalValue(value:unknown):string{
+  if(value===null||typeof value!=='object')return JSON.stringify(value)??'null';
+  if(Array.isArray(value))return '['+value.map(canonicalValue).join(',')+']';
+  return '{'+Object.keys(value).sort().map(key=>JSON.stringify(key)+':'+canonicalValue((value as Record<string,unknown>)[key])).join(',')+'}';
+}
+export class CoreConflict extends Error{
+  constructor(readonly code:'REVISION_CONFLICT'|'DELIVERY_CONFLICT'|'SOURCE_REVISION_CONFLICT',message:string){super(message);}
+}
+const restrictiveness:Record<Visibility,number>={PUBLIC:0,MEMBERS:1,PRIVATE:2};
+function resolved(state:RecordState):ClimbingRecord{
+  const active=state.contributions.filter(c=>!c.withdrawn).sort((a,b)=>a.key.localeCompare(b.key));
+  // Resolution is deterministic and does not depend on transport arrival order.
+  // Conflicting source values remain in contributions; a correction selects one.
+  const {id:_id,revision:_revision,...base}=state.record;
+  const fields=RecordFieldsSchema.parse({...base,...active[0]?.fields,...state.corrections});
+  if(active.length){
+    if(!Object.hasOwn(state.corrections,'sources'))fields.sources=active.flatMap(c=>c.fields.sources)
+      .filter((s,i,all)=>all.findIndex(other=>other.sourceId===s.sourceId&&other.subjectId===s.subjectId)===i);
+    if(!Object.hasOwn(state.corrections,'establishment'))fields.establishment=active.flatMap(c=>c.fields.establishment);
+    // Never publish a private source merely because another source is public.
+    // Publication is a distinct, authorized human command.
+    fields.visibility=[fields.visibility,...active.map(c=>c.fields.visibility)]
+      .sort((a,b)=>restrictiveness[b]-restrictiveness[a])[0]!;
+  }else if(!state.createdByHuman){
+    fields.establishment=[];fields.sources=[];
+    if(!Object.hasOwn(state.corrections,'spatial'))fields.spatial={point:null,footprint:null,horizontalUncertaintyMetres:null,precision:'UNKNOWN',evidenceIds:[]};
+    if(!Object.hasOwn(state.corrections,'description'))fields.description='';
+    if(!Object.hasOwn(state.corrections,'characteristics'))fields.characteristics=[];
+    if(!Object.hasOwn(state.corrections,'media'))fields.media=[];
+    if(!Object.hasOwn(state.corrections,'grade'))fields.grade=null;
+    if(!Object.keys(state.corrections).length)fields.stage='ARCHIVED';
+    else {if(!Object.hasOwn(state.corrections,'stage'))fields.stage='POTENTIAL_UNVISITED';
+      if(!Object.hasOwn(state.corrections,'visibility'))fields.visibility='PRIVATE';}
+  }
+  return ClimbingRecordSchema.parse({...fields,id:state.record.id,revision:state.record.revision+1});
+}
+export function newHumanRecord(record:ClimbingRecord):RecordState{
+  const parsed=ClimbingRecordSchema.parse(record),{id:_id,revision:_revision,...fields}=parsed;
+  return {record:{...parsed,revision:1},createdByHuman:true,contributions:[],corrections:fields};
+}
+export function newSourceRecord(id:string,contribution:Contribution):RecordState{
+  const c=ContributionSchema.parse(contribution);
+  if(c.withdrawn)throw Error('A withdrawn contribution cannot create a record');
+  const record=ClimbingRecordSchema.parse({id,revision:0,...c.fields});
+  const state={record,createdByHuman:false,contributions:[c],corrections:{}};
+  return {...state,record:resolved(state)};
+}
+export function contribute(state:RecordState,input:Contribution):RecordState{
+  const contribution=ContributionSchema.parse(input),previous=state.contributions.find(c=>c.key===contribution.key);
+  if(previous){
+    if(previous.revision===contribution.revision){
+      if(canonicalValue(previous)!==canonicalValue(contribution))throw new CoreConflict('DELIVERY_CONFLICT','A source revision cannot change its contents');
+      return state;
+    }
+    if(contribution.revision<previous.revision)throw new CoreConflict('SOURCE_REVISION_CONFLICT','The source contribution is older than its current revision');
+  }
+  const next={...state,contributions:[...state.contributions.filter(c=>c.key!==contribution.key),contribution]};
+  return {...next,record:resolved(next)};
+}
+export function editRecord(state:RecordState,input:Edit):RecordState{
+  const edit=EditSchema.parse(input);
+  if(edit.expectedRevision!==state.record.revision)throw new CoreConflict('REVISION_CONFLICT','The record changed; compare the saved edit with its current revision');
+  if(edit.reset.length&&!state.contributions.some(c=>!c.withdrawn))throw new CoreConflict('SOURCE_REVISION_CONFLICT','There is no current source value to restore');
+  const corrections:RecordPatch={...state.corrections,...edit.patch};
+  for(const key of edit.reset)delete corrections[key];
+  const next={...state,corrections};return {...next,record:resolved(next)};
+}
+export function sourceConflicts(state:RecordState){
+  const active=state.contributions.filter(c=>!c.withdrawn),fields=Object.keys(RecordFieldsSchema.shape) as (keyof RecordFields)[];
+  return fields.flatMap(field=>{
+    const claims=active.map(c=>({contribution:c.key,value:c.fields[field]}));
+    return new Set(claims.map(c=>canonicalValue(c.value))).size>1?[{field,claims,corrected:Object.hasOwn(state.corrections,field)}]:[];
+  });
+}

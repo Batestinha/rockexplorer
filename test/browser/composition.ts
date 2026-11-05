@@ -28,9 +28,10 @@ const map=new maplibregl.Map({container:'map',style:style('first'),center:[0,0],
 map.on('style.load',()=>installOutdoorImages(map));
 let clicks=0;
 map.on('click',()=>clicks++);
-map.on('error',()=>{}); // Transport errors deliberately exercised by this fixture.
+const resourceErrors:{source?:string;status?:number;name?:string;message?:string}[]=[];
+map.on('error',event=>{if(resourceErrors.length<50)resourceErrors.push({source:event.sourceId,status:event.error?.status,name:event.error?.name,message:event.error?.message});});
 const releaseHealth=installMapHealth(map,key=>key);
 const release=installMapComposition(map,{maximumWaitMs:5000});
-Object.assign(window,{fixture:{map,scene:(name:string)=>map.setStyle(style(name)),clicks:()=>clicks,
+Object.assign(window,{fixture:{map,resourceErrors,scene:(name:string)=>map.setStyle(style(name)),clicks:()=>clicks,
   frame:()=>document.querySelector<HTMLCanvasElement>('.rockexplorer-map-composition-frame')?.toDataURL(),
   dispose:()=>{releaseHealth();release();map.remove();releaseDecoder();}}});

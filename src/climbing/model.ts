@@ -1,0 +1,115 @@
+import {z} from 'zod';
+import {CharacteristicMutationValueSchema} from './characteristics.js';
+
+/** IDs are opaque and permanent. Old links are aliases, never display names. */
+export const RecordIdSchema=z.string().min(1).max(512).regex(/^[^\s\x00-\x1f\x7f]+$/u);
+export const RevisionSchema=z.number().int().nonnegative().safe();
+export const CoordinateSchema=z.tuple([z.number().finite().min(-180).max(180),z.number().finite().min(-90).max(90)]);
+export const PointSchema=z.object({type:z.literal('Point'),coordinates:CoordinateSchema}).strict();
+export const LineSchema=z.object({type:z.literal('LineString'),coordinates:z.array(CoordinateSchema).min(2).max(65_536)}).strict();
+const RingSchema=z.array(CoordinateSchema).min(4).max(65_536).refine(ring=>{
+  const first=ring[0]!,last=ring[ring.length-1]!;return first[0]===last[0]&&first[1]===last[1];
+},'A polygon ring must be closed');
+export const PolygonSchema=z.object({type:z.literal('Polygon'),coordinates:z.array(RingSchema).min(1).max(128)}).strict();
+export const VisibilitySchema=z.enum(['PRIVATE','MEMBERS','PUBLIC']);
+export type Visibility=z.infer<typeof VisibilitySchema>;
+export const DevelopmentStageSchema=z.enum(['POTENTIAL_UNVISITED','DEVELOPMENT_STARTED','DEVELOPMENT_ADVANCED','BUSTED','ARCHIVED']);
+export const ClimbingKindSchema=z.enum(['REGION','AREA','SECTOR','BOULDER','LOW_CLIFF','PROBLEM','PARKING','APPROACH','PATH_SEGMENT']);
+export type ClimbingKind=z.infer<typeof ClimbingKindSchema>;
+export const SourceReferenceSchema=z.object({sourceId:RecordIdSchema,subjectId:RecordIdSchema}).strict();
+export const SpatialEvidenceSchema=z.object({
+  point:PointSchema.nullable(),footprint:PolygonSchema.nullable(),
+  horizontalUncertaintyMetres:z.number().finite().nonnegative().max(20_000_000).nullable(),
+  precision:z.enum(['PRECISE','APPROXIMATE','UNKNOWN']),
+  evidenceIds:z.array(RecordIdSchema).max(1000),
+}).strict().superRefine((spatial,ctx)=>{
+  if(spatial.precision==='PRECISE'&&(!spatial.point||spatial.horizontalUncertaintyMetres===null))
+    ctx.addIssue({code:'custom',message:'A precise position needs a point and measured or documented uncertainty'});
+});
+export const EstablishmentEvidenceSchema=z.object({
+  id:RecordIdSchema,origin:z.enum(['SOURCE','FIELD','DEVELOPMENT','SCANNER']),
+  independent:z.boolean(),scannerDerived:z.boolean(),uncertain:z.boolean(),
+  withdrawn:z.boolean(),presence:z.enum(['PRESENT','ABSENT','UNKNOWN']),
+  position:PointSchema.nullable(),horizontalUncertaintyMetres:z.number().finite().nonnegative().nullable(),
+  // A source-stated containing area, not a generated display outline.
+  containingArea:PolygonSchema.nullable().optional(),
+  confidenceLevel:z.number().positive().max(1).nullable().optional(),
+  citationId:RecordIdSchema,revision:RevisionSchema,
+}).strict();
+export type EstablishmentEvidence=z.infer<typeof EstablishmentEvidenceSchema>;
+const Ids=z.array(RecordIdSchema).max(4096).refine(ids=>new Set(ids).size===ids.length,'References must be unique');
+export const MediaReferenceSchema=z.object({
+  id:RecordIdSchema,kind:z.enum(['PHOTO','TOPO']),assetId:RecordIdSchema,
+  revision:RevisionSchema,problemIds:Ids,
+}).strict();
+
+/** One record shape is used by the editor, viewer, imports and offline storage.
+ * A missing measurement stays null; source evidence is retained separately. */
+export const ClimbingRecordSchema=z.object({
+  id:RecordIdSchema,revision:RevisionSchema,kind:ClimbingKindSchema,
+  name:z.string().trim().min(1).max(240),description:z.string().max(100_000),
+  parentId:RecordIdSchema.nullable(),visibility:VisibilitySchema,stage:DevelopmentStageSchema,
+  generated:z.boolean(),spatial:SpatialEvidenceSchema,
+  sources:z.array(SourceReferenceSchema).max(4096),
+  characteristics:z.array(CharacteristicMutationValueSchema).max(32),
+  media:z.array(MediaReferenceSchema).max(4096),
+  establishment:z.array(EstablishmentEvidenceSchema).max(4096),
+  grade:z.object({system:z.string().min(1).max(100),value:z.string().min(1).max(100)}).strict().nullable(),
+  // Parking is many-to-many; a complete approach belongs to one sector.
+  sectorIds:Ids,sectorId:RecordIdSchema.nullable(),parkingId:RecordIdSchema.nullable(),
+  segmentIds:Ids,line:LineSchema.nullable(),
+}).strict().superRefine((record,ctx)=>{
+  const issue=(message:string)=>ctx.addIssue({code:'custom',message});
+  if(record.parentId===record.id)issue('A record cannot parent itself');
+  if(record.kind==='APPROACH'){
+    if(!record.sectorId||record.sectorIds.length||record.parentId!==record.sectorId)
+      issue('A complete approach has exactly one owning sector, also its parent');
+    if(record.line)issue('An approach resolves its line from ordered shared segments');
+  }else if(record.sectorId||record.parkingId||record.segmentIds.length)issue('Only an approach has an owner, parking and segment references');
+  if(record.kind!=='PARKING'&&record.sectorIds.length)issue('Only parking has many sector links');
+  if(record.kind==='PATH_SEGMENT'&&!record.line)issue('A path segment needs a line');
+  if(record.kind!=='PATH_SEGMENT'&&record.line)issue('Only path segments store authored lines');
+  if(record.kind!=='PROBLEM'&&record.grade)issue('Only a problem has a climbing grade');
+  if(record.kind==='BOULDER'&&!record.parentId)issue('A boulder must belong to a sector');
+  if(new Set(record.characteristics.map(c=>c.key)).size!==record.characteristics.length)issue('Characteristic keys must be unique');
+});
+export type ClimbingRecord=z.infer<typeof ClimbingRecordSchema>;
+export type RecordFields=Omit<ClimbingRecord,'id'|'revision'>;
+export const RecordFieldsSchema=ClimbingRecordSchema.innerType().omit({id:true,revision:true});
+export const RecordPatchSchema=RecordFieldsSchema.partial().strict().refine(patch=>Object.keys(patch).length>0,'An edit must change a field');
+export type RecordPatch=z.infer<typeof RecordPatchSchema>;
+
+/** Check references against the complete transaction, before committing any part. */
+export function assertClimbingGraph(records:readonly ClimbingRecord[]):void{
+  const byId=new Map(records.map(record=>[record.id,record]));
+  if(byId.size!==records.length)throw Error('Duplicate record identity');
+  const requireKind=(id:string,kinds:readonly ClimbingKind[])=>{
+    const found=byId.get(id);if(!found||!kinds.includes(found.kind))throw Error('Missing or invalid climbing relationship: '+id);
+    return found;
+  };
+  for(const record of records){
+    ClimbingRecordSchema.parse(record);
+    if(record.parentId){
+      const parents:Partial<Record<ClimbingKind,ClimbingKind[]>>={REGION:['REGION'],AREA:['REGION'],SECTOR:['AREA'],BOULDER:['SECTOR'],LOW_CLIFF:['SECTOR'],PROBLEM:['BOULDER','LOW_CLIFF','SECTOR'],APPROACH:['SECTOR']};
+      requireKind(record.parentId,parents[record.kind]??['REGION','AREA','SECTOR']);
+      const visited=new Set([record.id]);let parent:string|null=record.parentId;
+      while(parent){if(visited.has(parent))throw Error('Climbing hierarchy cycle');visited.add(parent);parent=byId.get(parent)?.parentId??null;}
+    }
+    for(const id of record.sectorIds)requireKind(id,['SECTOR']);
+    if(record.sectorId)requireKind(record.sectorId,['SECTOR']);
+    if(record.parkingId)requireKind(record.parkingId,['PARKING']);
+    for(const id of record.segmentIds)requireKind(id,['PATH_SEGMENT']);
+    for(const media of record.media)for(const id of media.problemIds)requireKind(id,['PROBLEM']);
+    if(record.kind==='APPROACH'){
+      let end:[number,number]|undefined;
+      for(const id of record.segmentIds){const points=byId.get(id)!.line!.coordinates;
+        if(end&&(end[0]!==points[0]![0]||end[1]!==points[0]![1]))throw Error('Approach segments must form a continuous ordered path');
+        end=points[points.length-1]!;
+      }
+    }
+  }
+}
+
+export function canReadRecord(record:ClimbingRecord,visibilities:readonly Visibility[]):boolean{
+  return visibilities.includes(record.visibility)&&record.stage!=='ARCHIVED';
+}
