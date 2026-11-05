@@ -129,6 +129,26 @@ describe('the source place tree',()=>{
     for(const name of ['R','A','Vazio','B'])expect(find(tree,name).stage).toBe('DEVELOPMENT_ADVANCED');
     for(const name of ['Linha','Marco'])expect(find(tree,name).stage).toBeNull();
   });
+  it('sends what is under a heading joining other sectors to the nearest of them, whatever the spelling',()=>{
+    const tree=sourcePlaceTree([place('a','r','region','R'),place('a','x','area','X','r'),
+      place('a','h','sector','ONE, TWÖ & Three','x'),place('a','b1','boulder','Near One','h',[-9,38]),place('a','b2','boulder','Near Two','h',[-9.01,38]),place('a','l','problem','Direct','h'),
+      place('b','r','region','R'),place('b','x','area','X','r'),place('b','s1','sector','One','x'),place('b','o','boulder','At One','s1',[-9.0001,38]),
+      place('b','s2','sector','Two','x'),place('b','t','boulder','At Two','s2',[-9.0101,38]),place('b','s3','sector','Three','x'),place('b','e','boulder','At Three','s3',[-9.05,38])]);
+    expect(tree.find(item=>item.kind==='sector'&&item.name.includes('&'))).toBeUndefined();
+    expect(find(tree,'Near One').parentId).toBe(find(tree,'One').id);expect(find(tree,'Near Two').parentId).toBe(find(tree,'Two').id);
+    expect(tree.filter(item=>item.kind==='sector')).toHaveLength(3);
+    expect(find(tree,'Direct').parentId).toBe(find(tree,'One').id);
+    expect(find(tree,'One').subjects).toContainEqual({sourceId:'a',subjectId:'h'});
+    expect(find(tree,'One').boulderCount).toBe(2);
+  });
+  it('keeps a heading that names something no sector is called, and a comma inside an ordinary name',()=>{
+    const tree=sourcePlaceTree([place('a','r','region','R'),place('a','x','area','X','r'),place('a','h','sector','One & Nowhere','x'),place('a','s','sector','One','x'),place('a','b','boulder','B','h',[-9,38])]);
+    expect(find(tree,'One & Nowhere').kind).toBe('sector');expect(find(tree,'B').parentId).toBe(find(tree,'One & Nowhere').id);
+  });
+  it('treats case, accents and punctuation as one spelling of a sector',()=>{
+    const tree=sourcePlaceTree([place('a','r','region','R'),place('a','x','area','X','r'),place('a','s','sector','Satã - Satã','x'),place('b','r','region','R'),place('b','x','area','X','r'),place('b','s','sector','SATA SATA','x')]);
+    expect(tree.filter(item=>item.kind==='sector')).toHaveLength(1);
+  });
   it('reaches the same tree whatever order the subjects come in',()=>{
     const subjects=[place('a','r','region','R'),place('a','x','area','A','r'),place('a','b','boulder','B','x',[-9,38]),place('b','r','region','R'),place('b','x','area','A','r',[-9,38])];
     expect(sourcePlaceTree([...subjects].reverse())).toEqual(sourcePlaceTree(subjects));
