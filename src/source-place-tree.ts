@@ -172,7 +172,7 @@ export function sourcePlaceTree(input:readonly SourceSubjectFacts[]):SourcePlace
     // The subject holding the boulders says where the place belongs, and a printed heading in capitals gives way to a written name.
     const holder=members.find(key=>pointsUnder.get(key)?.length)??subject.key;
     const name=members.map(key=>byKey.get(key)!.place.name).find(text=>!shout(text))??subject.place.name;
-    return {sourceId:subject.sourceId,subjectId:subject.subjectId,id:subject.key,kind:subject.kind,stage:STAGED.has(subject.kind)?SOURCE_PLACE_STAGE:null,name,parentId:resolve(parentOf.get(holder)??null),
+    return {sourceId:subject.sourceId,subjectId:subject.subjectId,id:subject.key,kind:subject.kind,stage:(STAGED.has(subject.kind)?SOURCE_PLACE_STAGE:null) as SourcePlace['stage'],name,parentId:resolve(parentOf.get(holder)??null),
       position,
       footprint:points.length?outlineAround(points):statedShape??(CONTAINERS.has(subject.kind)&&mentionsPoint(position)?outlineAround([position.coordinates],UNPLACED_OUTLINE_METRES):null),boulderCount:points.length,
       subjects:members.map(key=>({sourceId:byKey.get(key)!.sourceId,subjectId:byKey.get(key)!.subjectId}))};
