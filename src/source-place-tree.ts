@@ -1,0 +1,120 @@
+/** The one tree of places from guidebook sources. It is built once, from the reviewed facts, and
+ * every application reads the result, so they cannot disagree about what exists, what it is called,
+ * what it belongs to, where it is or how it is drawn. Applications add their own layers on top. */
+import {sourceSubjectPlace,type SourceSubjectFact} from './source-subject.js';
+
+export interface SourcePlaceRef {sourceId:string;subjectId:string}
+export interface SourceSubjectFacts extends SourcePlaceRef {facts:readonly SourceSubjectFact[]}
+export type SourcePlacePoint={type:'Point';coordinates:[number,number]};
+export type SourcePlacePolygon={type:'Polygon';coordinates:[number,number][][]};
+export interface SourcePlace extends SourcePlaceRef {
+  /** Stable while the subject that first stated this place stands. */
+  id:string;kind:string;name:string;parentId:string|null;
+  position:SourcePlacePoint|null;footprint:unknown|null;
+  /** The boulders the marker and outline were worked out from; none means a source's own statement. */
+  boulderCount:number;
+  /** Every subject that states this place, the first one first. */
+  subjects:SourcePlaceRef[];
+}
+
+/** One region or area named by several sources, when they are this close. */
+export const SAME_PLACE_METRES:Readonly<Record<string,number>>=Object.freeze({region:100_000,area:5_000});
+/** How far an outline stands off the boulders it is drawn around. */
+export const OUTLINE_MARGIN_METRES=2;
+const OUTLINE_POINTS=32,MAX_HOPS=8;
+const CONTAINERS=new Set(['region','area','sector']);
+
+export const sourcePlaceId=(ref:SourcePlaceRef)=>`${ref.sourceId}:${ref.subjectId}`;
+const metresBetween=(a:readonly number[],b:readonly number[])=>{
+  const toRadians=Math.PI/180,mid=(a[1]!+b[1]!)/2*toRadians;
+  return Math.hypot((a[0]!-b[0]!)*111_320*Math.cos(mid),(a[1]!-b[1]!)*110_540);
+};
+const closedRing=(ring:readonly unknown[])=>Array.isArray(ring)&&ring.length>=4;
+const mentionsPoint=(value:unknown):value is SourcePlacePoint=>{
+  const point=value as SourcePlacePoint|null;
+  return point?.type==='Point'&&Number.isFinite(point.coordinates?.[0])&&Number.isFinite(point.coordinates?.[1]);
+};
+
+/** Andrew's monotone chain, on metres around the first point so a degree of longitude is not a degree of latitude. */
+function convexHull(points:readonly [number,number][]):[number,number][]{
+  const sorted=[...new Map(points.map(p=>[p.join(),p] as const)).values()].sort((a,b)=>a[0]-b[0]||a[1]-b[1]);
+  if(sorted.length<3)return sorted;
+  const turn=(o:[number,number],a:[number,number],b:[number,number])=>(a[0]-o[0])*(b[1]-o[1])-(a[1]-o[1])*(b[0]-o[0]);
+  const half=(list:[number,number][])=>{const out:[number,number][]=[];
+    for(const p of list){while(out.length>=2&&turn(out[out.length-2]!,out[out.length-1]!,p)<=0)out.pop();out.push(p);}
+    out.pop();return out;};
+  return [...half(sorted),...half([...sorted].reverse())];
+}
+/** Everything within the margin of these points, always a polygon, also for one boulder. */
+export function outlineAround(points:readonly [number,number][],margin=OUTLINE_MARGIN_METRES):SourcePlacePolygon|null{
+  if(!points.length)return null;
+  const lat=points.reduce((sum,p)=>sum+p[1],0)/points.length,mx=111_320*Math.cos(lat*Math.PI/180),my=110_540;
+  const local=points.map(p=>[p[0]*mx,p[1]*my] as [number,number]);
+  const circled=local.flatMap(p=>Array.from({length:OUTLINE_POINTS},(_,i)=>{const angle=2*Math.PI*i/OUTLINE_POINTS;
+    return [p[0]+margin*Math.cos(angle),p[1]+margin*Math.sin(angle)] as [number,number];}));
+  const ring=convexHull(circled).map(p=>[Number((p[0]/mx).toFixed(8)),Number((p[1]/my).toFixed(8))] as [number,number]);
+  return {type:'Polygon',coordinates:[[...ring,ring[0]!]]};
+}
+
+/** Builds the tree. The result depends only on the facts, never on what was read before or in which order subjects are given. */
+export function sourcePlaceTree(input:readonly SourceSubjectFacts[]):SourcePlace[]{
+  const subjects=input.flatMap(subject=>{const place=sourceSubjectPlace(subject.facts);
+    if(!place.subjectKind)return [];
+    const first=Math.min(...subject.facts.map(fact=>fact.sequence));
+    return [{sourceId:subject.sourceId,subjectId:subject.subjectId,key:sourcePlaceId(subject),first,place,kind:place.subjectKind}];
+  }).sort((a,b)=>a.first-b.first||a.key.localeCompare(b.key));
+  const byKey=new Map(subjects.map(subject=>[subject.key,subject]));
+  const statedParent=(subject:typeof subjects[number])=>subject.place.parentId?byKey.get(`${subject.sourceId}:${subject.place.parentId}`):undefined;
+
+  // A sector never sits inside a sector: it belongs to whatever is above the outermost one.
+  const parentOf=new Map<string,string|null>();
+  for(const subject of subjects){
+    let up=statedParent(subject);
+    if(subject.kind==='sector')for(let hops=0;up?.kind==='sector'&&hops<MAX_HOPS;hops++)up=statedParent(up);
+    parentOf.set(subject.key,up?up.key:null);
+  }
+
+  // Where a subject's boulders are decides whether two sources mean one place.
+  const pointsUnder=new Map<string,[number,number][]>();
+  for(const subject of subjects)if(subject.kind==='boulder'&&mentionsPoint(subject.place.position)){
+    let at=parentOf.get(subject.key)??null;
+    for(let hops=0;at&&hops<MAX_HOPS;hops++){
+      pointsUnder.set(at,[...(pointsUnder.get(at)??[]),subject.place.position.coordinates]);at=parentOf.get(at)??null;}
+  }
+  const centreOf=(points:readonly [number,number][]):[number,number]=>[points.reduce((sum,p)=>sum+p[0],0)/points.length,points.reduce((sum,p)=>sum+p[1],0)/points.length];
+  const whereIs=(key:string)=>{const points=pointsUnder.get(key);
+    if(points?.length)return centreOf(points);
+    const position=byKey.get(key)?.place.position;return mentionsPoint(position)?position.coordinates:null;};
+
+  // Regions first, because an area's own place does not depend on which region it joined.
+  const standsFor=new Map<string,string>(),groups=new Map<string,string[]>();
+  for(const kind of ['region','area'] as const){
+    const kept:typeof subjects=[];
+    for(const subject of subjects.filter(item=>item.kind===kind)){
+      const here=whereIs(subject.key),name=subject.place.name.toLocaleLowerCase();
+      const same=kept.find(other=>{
+        if(other.place.name.toLocaleLowerCase()!==name)return false;
+        if((groups.get(other.key)??[]).some(key=>byKey.get(key)!.sourceId===subject.sourceId))return false;
+        const there=whereIs(other.key);
+        return !here||!there||metresBetween(here,there)<=SAME_PLACE_METRES[kind]!;
+      });
+      if(same){standsFor.set(subject.key,same.key);groups.get(same.key)!.push(subject.key);}
+      else{kept.push(subject);groups.set(subject.key,[subject.key]);}
+    }
+  }
+  const resolve=(key:string|null)=>key?standsFor.get(key)??key:null;
+
+  // Markers and outlines come from every boulder of every subject that became one place.
+  const pointsOf=new Map<string,[number,number][]>();
+  for(const [key,points] of pointsUnder){const target=resolve(key)!;pointsOf.set(target,[...(pointsOf.get(target)??[]),...points]);}
+  return subjects.filter(subject=>!standsFor.has(subject.key)).map(subject=>{
+    const points=CONTAINERS.has(subject.kind)?pointsOf.get(subject.key)??[]:[];
+    const own=subject.place.position,members=groups.get(subject.key)??[subject.key];
+    const stated=members.map(key=>byKey.get(key)!.place).find(place=>mentionsPoint(place.position)) ;
+    const statedShape=members.map(key=>byKey.get(key)!.place.footprint).find(shape=>(shape as SourcePlacePolygon|null)?.type==='Polygon'&&closedRing((shape as SourcePlacePolygon).coordinates?.[0]??[]))??null;
+    return {sourceId:subject.sourceId,subjectId:subject.subjectId,id:subject.key,kind:subject.kind,name:subject.place.name,parentId:resolve(parentOf.get(subject.key)??null),
+      position:points.length?{type:'Point' as const,coordinates:centreOf(points)}:mentionsPoint(own)?own:stated?.position??null,
+      footprint:points.length?outlineAround(points):statedShape,boulderCount:points.length,
+      subjects:members.map(key=>({sourceId:byKey.get(key)!.sourceId,subjectId:byKey.get(key)!.subjectId}))};
+  }).sort((a,b)=>a.id.localeCompare(b.id));
+}
