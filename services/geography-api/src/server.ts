@@ -117,6 +117,7 @@ export function buildServer(input:ServerInput){
       case 'appearance.read':result=await appearance.read();break;
       case 'appearance.update':await authorize(request,'appearance.write');result=await appearance.update(z.string().uuid().parse(args[0]),args[1]);break;
       case 'search.geographic':result=await search.geographic(GeographicSearchQuerySchema.parse(args[0]));break;
+      case 'search.nameNear':result={name:await search.nameNear(z.number().parse(args[0]),z.number().parse(args[1]),z.array(z.string().max(40)).max(20).parse(args[2]),z.number().positive().max(100_000).parse(args[3]))};break;
       case 'search.offlineRegion':result=await search.offlineRegion('geography',args[0]);break;
       case 'layers.revision':result=await layers.revision();break;
       case 'layers.catalog':result=await layers.catalog(args[0]);break;

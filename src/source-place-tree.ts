@@ -15,12 +15,22 @@ export interface SourcePlace extends SourcePlaceRef {
   position:SourcePlacePoint|null;footprint:unknown|null;
   /** The boulders the marker and outline were worked out from; none means a source's own statement. */
   boulderCount:number;
+  /** No source states this place: the tree created it so that a boulder has somewhere to belong. */
+  auto:boolean;
   /** Every subject that states this place, the first one first. */
   subjects:SourcePlaceRef[];
 }
 
 /** One region or area named by several sources, when they are this close. */
 export const SAME_PLACE_METRES:Readonly<Record<string,number>>=Object.freeze({region:100_000,area:5_000});
+/** How far an outline stands off the boulders it is drawn around. */
+/** How close something with no parent must be to join a place of the level above, or to group with others like it. */
+export const GROUPING_METRES:Readonly<Record<'boulder'|'sector'|'area',number>>=Object.freeze({boulder:100,sector:2_000,area:5_000});
+/** Where a created area or region looks for its name on a general map. */
+export const AUTO_NAME_SEARCH:Readonly<Record<'area'|'region',{categories:readonly string[];metres:number}>>=Object.freeze({
+  area:{categories:['bay','beach','cape','cliff','peak','locality','hamlet','village','neighbourhood'],metres:1_500},
+  region:{categories:['city','town'],metres:30_000},
+});
 /** How far an outline stands off the boulders it is drawn around. */
 /** What no source places goes to the nearest place of the level above, when one is this close. */
 export const NEAREST_PARENT_METRES:Readonly<Record<string,number>>=Object.freeze({area:100_000,sector:5_000,boulder:1_000});
@@ -33,6 +43,9 @@ const CONTAINERS=new Set(['region','area','sector']);
 /** Every place a source names is known ground, whether or not its boulders are placed yet. */
 export const SOURCE_PLACE_STAGE='DEVELOPMENT_ADVANCED';
 const STAGED=new Set(['region','area','sector','boulder']);
+const autoName=(kind:string,key:string)=>{let hash=2166136261;
+  for(const char of key){hash^=char.charCodeAt(0);hash=Math.imul(hash,16777619);}
+  return `${kind.charAt(0).toUpperCase()}${kind.slice(1)} ${(hash>>>0).toString(16).padStart(8,'0')}`;};
 export const sourcePlaceId=(ref:SourcePlaceRef)=>`${ref.sourceId}:${ref.subjectId}`;
 const metresBetween=(a:readonly number[],b:readonly number[])=>{
   const toRadians=Math.PI/180,mid=(a[1]!+b[1]!)/2*toRadians;
@@ -66,11 +79,11 @@ export function outlineAround(points:readonly [number,number][],margin=OUTLINE_M
 }
 
 /** Builds the tree. The result depends only on the facts, never on what was read before or in which order subjects are given. */
-export function sourcePlaceTree(input:readonly SourceSubjectFacts[]):SourcePlace[]{
+export function sourcePlaceTree(input:readonly SourceSubjectFacts[],options:{autoNames?:ReadonlyMap<string,string>}={}):SourcePlace[]{
   const subjects=input.flatMap(subject=>{const place=sourceSubjectPlace(subject.facts);
     if(!place.subjectKind)return [];
     const first=Math.min(...subject.facts.map(fact=>fact.sequence));
-    return [{sourceId:subject.sourceId,subjectId:subject.subjectId,key:sourcePlaceId(subject),first,place,kind:place.subjectKind}];
+    return [{sourceId:subject.sourceId,subjectId:subject.subjectId,key:sourcePlaceId(subject),first,place,kind:place.subjectKind as string,auto:false}];
   }).sort((a,b)=>a.first-b.first||a.key.localeCompare(b.key));
   const byKey=new Map(subjects.map(subject=>[subject.key,subject]));
   const statedParent=(subject:typeof subjects[number])=>subject.place.parentId?byKey.get(`${subject.sourceId}:${subject.place.parentId}`):undefined;
@@ -97,18 +110,44 @@ export function sourcePlaceTree(input:readonly SourceSubjectFacts[]):SourcePlace
   const whereIs=(key:string)=>{const points=pointsUnder.get(key);
     if(points?.length)return centreOf(points);
     const position=byKey.get(key)?.place.position;return mentionsPoint(position)?position.coordinates:null;};
-  /** What no source places goes to the nearest place that can hold it, so nothing is left outside the tree. */
-  const adopt=(childKind:string,parentKind:string,resolveKey:(key:string)=>string)=>{
-    const candidates=subjects.filter(item=>item.kind===parentKind&&resolveKey(item.key)===item.key);
-    for(const subject of subjects.filter(item=>item.kind===childKind&&!parentOf.get(item.key))){
-      const here=whereIs(subject.key);if(!here)continue;
-      const nearest=candidates.flatMap(item=>{const there=whereIs(item.key);return there?[{key:item.key,metres:metresBetween(here,there)}]:[];})
-        .filter(item=>item.metres<=NEAREST_PARENT_METRES[childKind]!).sort((a,b)=>a.metres-b.metres||a.key.localeCompare(b.key))[0];
-      if(nearest)parentOf.set(subject.key,nearest.key);
+  const reach=(key:string):[number,number][]=>{const points=pointsUnder.get(key);
+    if(points?.length)return points;
+    const at=whereIs(key);return at?[at]:[];};
+  const gap=(a:readonly [number,number][],b:readonly [number,number][])=>{let least=Infinity;
+    for(const p of a)for(const q of b){const metres=metresBetween(p,q);if(metres<least)least=metres;}return least;};
+  /** What has no parent joins a nearby place of the level above when within distance. Whatever is left groups with its
+   * neighbours under a place created for them. Places a source states never merge by distance: only created ones are
+   * worked out here, afresh on every build, so they merge as soon as they come within reach. */
+  const gatherLevel=(childKind:'boulder'|'sector'|'area',parentKind:'sector'|'area'|'region',current:(key:string)=>string)=>{
+    const isStray=(item:typeof subjects[number])=>{const up=parentOf.get(item.key);return !up||byKey.get(up)?.kind!==parentKind;};
+    const children=subjects.filter(item=>item.kind===childKind&&current(item.key)===item.key);
+    const strays=children.filter(isStray),placed=children.filter(item=>!isStray(item));
+    if(!strays.length)return;
+    const seen=new Set<string>(),metres=GROUPING_METRES[childKind];
+    for(const stray of strays){
+      if(seen.has(stray.key))continue;
+      const members=[stray],pending=[stray];seen.add(stray.key);
+      while(pending.length){const points=reach(pending.pop()!.key);
+        for(const other of strays)if(!seen.has(other.key)&&gap(points,reach(other.key))<=metres){seen.add(other.key);members.push(other);pending.push(other);}}
+      // The nearest placed neighbour of any member says where the whole group goes.
+      const nearest=placed.flatMap(other=>{const least=Math.min(...members.map(member=>gap(reach(member.key),reach(other.key))));
+        return least<=metres?[{key:other.key,least}]:[];}).sort((a,b)=>a.least-b.least||a.key.localeCompare(b.key))[0];
+      let parent=nearest?parentOf.get(nearest.key):undefined;
+      if(!parent){
+        const first=members.reduce((a,b)=>a.first<b.first||(a.first===b.first&&a.key.localeCompare(b.key)<=0)?a:b);
+        const subjectId=`auto-${parentKind}:${first.subjectId}`,key=`${first.sourceId}:${subjectId}`;
+        const made={sourceId:first.sourceId,subjectId,key,first:first.first,kind:parentKind as string,auto:true,
+          place:{...first.place,subjectKind:parentKind,name:options.autoNames?.get(key)??autoName(parentKind,key),parentId:null,position:null,positionUncertaintyMetres:null,positionSequence:null,footprint:null}};
+        subjects.push(made);byKey.set(key,made);
+        // What a member already belongs to above the missing level still holds: a boulder directly in an area gets its sector in that area.
+        parentOf.set(key,members.map(member=>parentOf.get(member.key)).find(Boolean)??null);
+        parent=key;
+      }
+      for(const member of members)parentOf.set(member.key,parent);
     }
+    pointsUnder=collectPoints();
   };
-  adopt('boulder','sector',key=>key);adopt('sector','area',key=>key);
-  pointsUnder=collectPoints();
+  gatherLevel('boulder','sector',key=>key);
 
   // Regions first, because an area's own place does not depend on which region it joined.
   const standsFor=new Map<string,string>(),groups=new Map<string,string[]>();
@@ -127,7 +166,6 @@ export function sourcePlaceTree(input:readonly SourceSubjectFacts[]):SourcePlace
     }
   }
   const resolve=(key:string|null)=>key?standsFor.get(key)??key:null;
-  adopt('area','region',key=>resolve(key)!);
   const areaOf=(key:string)=>resolve(parentOf.get(key)??null);
   const regionOf=(area:string|null)=>area?resolve(parentOf.get(area)??null):null;
   const holdsBoulders=(key:string)=>(groups.get(key)??[key]).some(member=>pointsUnder.get(member)?.length);
@@ -136,7 +174,7 @@ export function sourcePlaceTree(input:readonly SourceSubjectFacts[]):SourcePlace
   // area or for a sector nothing is known to be in within the region, is the same sector wherever a
   // sketch happened to put it. Two sectors that both hold boulders in different areas stay two.
   const keptSectors:typeof subjects=[];
-  for(const subject of subjects.filter(item=>item.kind==='sector')){
+  for(const subject of subjects.filter(item=>item.kind==='sector'&&!item.auto)){
     const name=subject.place.name.toLocaleLowerCase(),area=areaOf(subject.key),region=regionOf(area);
     const same=area?keptSectors.find(other=>{
       if(other.place.name.toLocaleLowerCase()!==name)return false;
@@ -157,6 +195,8 @@ export function sourcePlaceTree(input:readonly SourceSubjectFacts[]):SourcePlace
     groups.set(area.key,[...(groups.get(area.key)??[area.key]),...(groups.get(sector.key)??[sector.key])]);
     groups.delete(sector.key);
   }
+  gatherLevel('sector','area',key=>resolve(key)!);
+  gatherLevel('area','region',key=>resolve(key)!);
   const shout=(name:string)=>name===name.toLocaleUpperCase()&&name!==name.toLocaleLowerCase();
 
   // Markers and outlines come from every boulder of every subject that became one place.
@@ -172,7 +212,7 @@ export function sourcePlaceTree(input:readonly SourceSubjectFacts[]):SourcePlace
     // The subject holding the boulders says where the place belongs, and a printed heading in capitals gives way to a written name.
     const holder=members.find(key=>pointsUnder.get(key)?.length)??subject.key;
     const name=members.map(key=>byKey.get(key)!.place.name).find(text=>!shout(text))??subject.place.name;
-    return {sourceId:subject.sourceId,subjectId:subject.subjectId,id:subject.key,kind:subject.kind,stage:(STAGED.has(subject.kind)?SOURCE_PLACE_STAGE:null) as SourcePlace['stage'],name,parentId:resolve(parentOf.get(holder)??null),
+    return {sourceId:subject.sourceId,subjectId:subject.subjectId,id:subject.key,kind:subject.kind,stage:(STAGED.has(subject.kind)?SOURCE_PLACE_STAGE:null) as SourcePlace['stage'],auto:subject.auto,name,parentId:resolve(parentOf.get(holder)??null),
       position,
       footprint:points.length?outlineAround(points):statedShape??(CONTAINERS.has(subject.kind)&&mentionsPoint(position)?outlineAround([position.coordinates],UNPLACED_OUTLINE_METRES):null),boulderCount:points.length,
       subjects:members.map(key=>({sourceId:byKey.get(key)!.sourceId,subjectId:byKey.get(key)!.subjectId}))};

@@ -95,6 +95,25 @@ export class GeographicSearchService {
     finally { client.release(); }
   }
 
+  /** The nearest place of these categories on a general map, to name a place nobody named. */
+  async nameNear(longitude: number, latitude: number, categories: readonly string[], metres: number): Promise<string | null> {
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
+      await client.query("SET LOCAL statement_timeout='5s'");
+      const snapshot = await activeSnapshot(client);
+      const row = (await client.query<{ name: string }>(`SELECT name FROM rockexplorer.geographic_search_entries
+        WHERE snapshot_id=$1 AND category=ANY($2::text[]) AND ST_DWithin(location::geography,ST_SetSRID(ST_Point($3,$4),4326)::geography,$5)
+        ORDER BY ST_Distance(location::geography,ST_SetSRID(ST_Point($3,$4),4326)::geography),feature_id LIMIT 1`,
+        [snapshot.snapshotId, [...categories], longitude, latitude, metres])).rows[0];
+      await client.query("COMMIT");
+      return row?.name ?? null;
+    } catch (error) {
+      await client.query("ROLLBACK").catch(() => undefined);
+      throw error;
+    } finally { client.release(); }
+  }
+
   async offlineRegion(_actorUserId: string, rawBounds: unknown) {
     const bounds = GeographicOfflineRequestSchema.parse(rawBounds), client = await this.pool.connect();
     try {
