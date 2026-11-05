@@ -20,6 +20,8 @@ export interface SourcePlace extends SourcePlaceRef {
 /** One region or area named by several sources, when they are this close. */
 export const SAME_PLACE_METRES:Readonly<Record<string,number>>=Object.freeze({region:100_000,area:5_000});
 /** How far an outline stands off the boulders it is drawn around. */
+/** What no source places goes to the nearest place of the level above, when one is this close. */
+export const NEAREST_PARENT_METRES:Readonly<Record<string,number>>=Object.freeze({area:100_000,sector:5_000,boulder:1_000});
 export const OUTLINE_MARGIN_METRES=2;
 /** A place with a position but no boulders or stated shape yet is drawn this far around it. */
 export const UNPLACED_OUTLINE_METRES=25;
@@ -76,17 +78,32 @@ export function sourcePlaceTree(input:readonly SourceSubjectFacts[]):SourcePlace
     parentOf.set(subject.key,up?up.key:null);
   }
 
-  // Where a subject's boulders are decides whether two sources mean one place.
-  const pointsUnder=new Map<string,[number,number][]>();
-  for(const subject of subjects)if(subject.kind==='boulder'&&mentionsPoint(subject.place.position)){
-    let at=parentOf.get(subject.key)??null;
-    for(let hops=0;at&&hops<MAX_HOPS;hops++){
-      pointsUnder.set(at,[...(pointsUnder.get(at)??[]),subject.place.position.coordinates]);at=parentOf.get(at)??null;}
-  }
   const centreOf=(points:readonly [number,number][]):[number,number]=>[points.reduce((sum,p)=>sum+p[0],0)/points.length,points.reduce((sum,p)=>sum+p[1],0)/points.length];
+  const collectPoints=()=>{
+    const under=new Map<string,[number,number][]>();
+    for(const subject of subjects)if(subject.kind==='boulder'&&mentionsPoint(subject.place.position)){
+      let at=parentOf.get(subject.key)??null;
+      for(let hops=0;at&&hops<MAX_HOPS;hops++){under.set(at,[...(under.get(at)??[]),subject.place.position.coordinates]);at=parentOf.get(at)??null;}
+    }
+    return under;
+  };
+  let pointsUnder=collectPoints();
+  // Where a subject's boulders are decides whether two sources mean one place, and what is nearest.
   const whereIs=(key:string)=>{const points=pointsUnder.get(key);
     if(points?.length)return centreOf(points);
     const position=byKey.get(key)?.place.position;return mentionsPoint(position)?position.coordinates:null;};
+  /** What no source places goes to the nearest place that can hold it, so nothing is left outside the tree. */
+  const adopt=(childKind:string,parentKind:string,resolveKey:(key:string)=>string)=>{
+    const candidates=subjects.filter(item=>item.kind===parentKind&&resolveKey(item.key)===item.key);
+    for(const subject of subjects.filter(item=>item.kind===childKind&&!parentOf.get(item.key))){
+      const here=whereIs(subject.key);if(!here)continue;
+      const nearest=candidates.flatMap(item=>{const there=whereIs(item.key);return there?[{key:item.key,metres:metresBetween(here,there)}]:[];})
+        .filter(item=>item.metres<=NEAREST_PARENT_METRES[childKind]!).sort((a,b)=>a.metres-b.metres||a.key.localeCompare(b.key))[0];
+      if(nearest)parentOf.set(subject.key,nearest.key);
+    }
+  };
+  adopt('boulder','sector',key=>key);adopt('sector','area',key=>key);
+  pointsUnder=collectPoints();
 
   // Regions first, because an area's own place does not depend on which region it joined.
   const standsFor=new Map<string,string>(),groups=new Map<string,string[]>();
@@ -105,8 +122,40 @@ export function sourcePlaceTree(input:readonly SourceSubjectFacts[]):SourcePlace
     }
   }
   const resolve=(key:string|null)=>key?standsFor.get(key)??key:null;
+  adopt('area','region',key=>resolve(key)!);
+  const areaOf=(key:string)=>resolve(parentOf.get(key)??null);
+  const regionOf=(area:string|null)=>area?resolve(parentOf.get(area)??null):null;
+  const holdsBoulders=(key:string)=>(groups.get(key)??[key]).some(member=>pointsUnder.get(member)?.length);
+
+  // Sources print one sector's boulders in one file and only its name in another. The name, in the same
+  // area or for a sector nothing is known to be in within the region, is the same sector wherever a
+  // sketch happened to put it. Two sectors that both hold boulders in different areas stay two.
+  const keptSectors:typeof subjects=[];
+  for(const subject of subjects.filter(item=>item.kind==='sector')){
+    const name=subject.place.name.toLocaleLowerCase(),area=areaOf(subject.key),region=regionOf(area);
+    const same=area?keptSectors.find(other=>{
+      if(other.place.name.toLocaleLowerCase()!==name)return false;
+      const otherArea=areaOf(other.key);
+      if(otherArea===area)return true;
+      return region!==null&&regionOf(otherArea)===region&&(!holdsBoulders(other.key)||!holdsBoulders(subject.key));
+    }):undefined;
+    if(same){standsFor.set(subject.key,same.key);groups.set(same.key,[...(groups.get(same.key)??[same.key]),subject.key]);}
+    else{keptSectors.push(subject);groups.set(subject.key,[subject.key]);}
+  }
+  // An empty sector called what an area in its region is called is that area's heading, not a sector.
+  for(const sector of keptSectors){
+    if(standsFor.has(sector.key)||holdsBoulders(sector.key))continue;
+    const name=sector.place.name.toLocaleLowerCase(),region=regionOf(areaOf(sector.key));
+    const area=subjects.find(item=>item.kind==='area'&&!standsFor.has(item.key)&&item.place.name.toLocaleLowerCase()===name&&(region===null||regionOf(item.key)===region));
+    if(!area)continue;
+    for(const member of groups.get(sector.key)??[sector.key])standsFor.set(member,area.key);
+    groups.set(area.key,[...(groups.get(area.key)??[area.key]),...(groups.get(sector.key)??[sector.key])]);
+    groups.delete(sector.key);
+  }
+  const shout=(name:string)=>name===name.toLocaleUpperCase()&&name!==name.toLocaleLowerCase();
 
   // Markers and outlines come from every boulder of every subject that became one place.
+  pointsUnder=collectPoints();
   const pointsOf=new Map<string,[number,number][]>();
   for(const [key,points] of pointsUnder){const target=resolve(key)!;pointsOf.set(target,[...(pointsOf.get(target)??[]),...points]);}
   return subjects.filter(subject=>!standsFor.has(subject.key)).map(subject=>{
@@ -115,7 +164,10 @@ export function sourcePlaceTree(input:readonly SourceSubjectFacts[]):SourcePlace
     const stated=members.map(key=>byKey.get(key)!.place).find(place=>mentionsPoint(place.position)) ;
     const statedShape=members.map(key=>byKey.get(key)!.place.footprint).find(shape=>(shape as SourcePlacePolygon|null)?.type==='Polygon'&&closedRing((shape as SourcePlacePolygon).coordinates?.[0]??[]))??null;
     const position:SourcePlacePoint|null=points.length?{type:'Point',coordinates:centreOf(points)}:mentionsPoint(own)?own:mentionsPoint(stated?.position)?stated.position:null;
-    return {sourceId:subject.sourceId,subjectId:subject.subjectId,id:subject.key,kind:subject.kind,name:subject.place.name,parentId:resolve(parentOf.get(subject.key)??null),
+    // The subject holding the boulders says where the place belongs, and a printed heading in capitals gives way to a written name.
+    const holder=members.find(key=>pointsUnder.get(key)?.length)??subject.key;
+    const name=members.map(key=>byKey.get(key)!.place.name).find(text=>!shout(text))??subject.place.name;
+    return {sourceId:subject.sourceId,subjectId:subject.subjectId,id:subject.key,kind:subject.kind,name,parentId:resolve(parentOf.get(holder)??null),
       position,
       footprint:points.length?outlineAround(points):statedShape??(CONTAINERS.has(subject.kind)&&mentionsPoint(position)?outlineAround([position.coordinates],UNPLACED_OUTLINE_METRES):null),boulderCount:points.length,
       subjects:members.map(key=>({sourceId:byKey.get(key)!.sourceId,subjectId:byKey.get(key)!.subjectId}))};
