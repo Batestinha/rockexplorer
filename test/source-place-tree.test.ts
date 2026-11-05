@@ -22,7 +22,7 @@ describe('the source place tree',()=>{
     const far=sourcePlaceTree([place('a','r','region','Costa',undefined,[-9,38]),place('b','r','region','Costa',undefined,[-7,41])]);
     expect(far.filter(item=>item.kind==='region')).toHaveLength(2);
     const same=sourcePlaceTree([place('a','x','area','Outeiro',undefined,[-9,38]),place('a','y','area','Outeiro',undefined,[-9,38.001])]);
-    expect(same).toHaveLength(2);
+    expect(same.filter(item=>item.kind==='area')).toHaveLength(2);
   });
   it('merges areas only when close, judged by their boulders rather than a stated point',()=>{
     const tree=sourcePlaceTree([place('a','x','area','Pedra',undefined,[-8,38]),place('a','s','sector','S1','x'),place('a','b','boulder','B1','s',[-9,38]),
@@ -47,13 +47,13 @@ describe('the source place tree',()=>{
     const shape={type:'Polygon',coordinates:[[[0,0],[1,0],[1,1],[0,0]]]};
     const empty=place('a','s','sector','Vazio',undefined,[-9,38]);
     (empty.facts as any[]).push({sequence:++sequence,subjectKind:'sector',field:'spatial_observation',value:{role:'boundary',normalized:{geometry:shape}}});
-    const item=sourcePlaceTree([empty])[0]!;
+    const item=find(sourcePlaceTree([empty]),'Vazio');
     expect(item.position!.coordinates).toEqual([-9,38]);expect(item.footprint).toEqual(shape);expect(item.boulderCount).toBe(0);
   });
   it('draws a place with only a position around that position, so every application shows the same',()=>{
-    const item=sourcePlaceTree([place('a','s','sector','So ponto',undefined,[-9,38])])[0]!;
+    const item=find(sourcePlaceTree([place('a','s','sector','So ponto',undefined,[-9,38])]),'So ponto');
     expect((item.footprint as any).type).toBe('Polygon');expect(item.boulderCount).toBe(0);
-    expect(sourcePlaceTree([place('a','s','sector','Sem nada')])[0]!.footprint).toBeNull();
+    expect(find(sourcePlaceTree([place('a','s','sector','Sem nada')]),'Sem nada').footprint).toBeNull();
   });
   it('makes one sector of the same name in one area, however far apart two sketches put them',()=>{
     const tree=sourcePlaceTree([place('a','x','area','Area'),place('a','s','sector','KATANA','x'),place('a','b','boulder','B1','s',[-9,38]),
@@ -80,13 +80,42 @@ describe('the source place tree',()=>{
     expect(find(tree,'B').parentId).toBe(sector.id);
     expect(sector.parentId).toBe(find(tree,'Y').id);
   });
-  it('gives what no source places to the nearest place above it, when one is close',()=>{
-    const tree=sourcePlaceTree([place('a','r','region','Near',undefined,[-9,38]),place('b','x','area','Lost',undefined,[-9.1,38]),place('c','s','sector','Alone',undefined,[-9.1001,38]),place('d','b','boulder','Stray',undefined,[-9.1002,38]),
-      place('e','far','area','Far',undefined,[-1,50])]);
-    expect(find(tree,'Lost').parentId).toBe(find(tree,'Near').id);
-    expect(find(tree,'Alone').parentId).toBe(find(tree,'Lost').id);
-    expect(find(tree,'Stray').parentId).toBe(find(tree,'Alone').id);
-    expect(find(tree,'Far').parentId).toBeNull();
+  it('lets a stray boulder join a sector within distance, whose area and region it then shares',()=>{
+    const tree=sourcePlaceTree([place('a','r','region','R'),place('a','x','area','X','r'),place('a','s','sector','S','x'),place('a','b','boulder','Held','s',[-9,38]),
+      place('b','o','boulder','Stray',undefined,[-9.0005,38])]);
+    expect(find(tree,'Stray').parentId).toBe(find(tree,'S').id);
+    expect(tree.filter(item=>item.auto)).toHaveLength(0);
+  });
+  it('gives a stray boulder with nothing in reach its own sector, area and region, never leaving it without',()=>{
+    const tree=sourcePlaceTree([place('a','r','region','R'),place('a','x','area','X','r'),place('a','s','sector','S','x'),place('a','b','boulder','Held','s',[-9,38]),
+      place('b','o','boulder','Far',undefined,[-7,41]),place('c','n','boulder','No position')]);
+    for(const name of ['Far','No position']){
+      const sector=tree.find(item=>item.id===find(tree,name).parentId)!,area=tree.find(item=>item.id===sector.parentId)!,region=tree.find(item=>item.id===area.parentId)!;
+      expect([sector.kind,area.kind,region.kind]).toEqual(['sector','area','region']);
+      expect([sector.auto,area.auto,region.auto]).toEqual([true,true,true]);
+      expect(sector.stage).toBe('DEVELOPMENT_ADVANCED');
+    }
+    expect(find(tree,'Far').parentId).not.toBe(find(tree,'No position').parentId);
+  });
+  it('merges created containers by distance, but never places a source states',()=>{
+    const together=sourcePlaceTree([place('a','one','boulder','One',undefined,[-7,41]),place('b','two','boulder','Two',undefined,[-7.0005,41])]);
+    expect(find(together,'One').parentId).toBe(find(together,'Two').parentId);
+    expect(together.filter(item=>item.kind==='sector')).toHaveLength(1);
+    const apart=sourcePlaceTree([place('a','s1','sector','Stated One',undefined,[-7,41]),place('b','s2','sector','Stated Two',undefined,[-7.0002,41])]);
+    expect(apart.filter(item=>item.kind==='sector').map(item=>item.name).sort()).toEqual(['Stated One','Stated Two']);
+    const areaOf=(name:string)=>apart.find(item=>item.id===find(apart,name).parentId)!;
+    expect(areaOf('Stated One').id).toBe(areaOf('Stated Two').id);expect(areaOf('Stated One').auto).toBe(true);
+  });
+  it('keeps a boulder directly in an area in that area, under a sector made for it',()=>{
+    const tree=sourcePlaceTree([place('a','r','region','R'),place('a','x','area','X','r',[-9,38]),place('a','b','boulder','In Area','x',[-9,38])]);
+    const sector=tree.find(item=>item.id===find(tree,'In Area').parentId)!;
+    expect(sector.kind).toBe('sector');expect(sector.auto).toBe(true);expect(sector.parentId).toBe(find(tree,'X').id);
+  });
+  it('names a created place from what it is told, and keeps its identity when another boulder joins',()=>{
+    const first=place('a','one','boulder','One',undefined,[-7,41]),later=place('b','two','boulder','Two',undefined,[-7.0005,41]);
+    const alone=sourcePlaceTree([first]),sectorId=find(alone,'One').parentId!,areaId=alone.find(item=>item.id===sectorId)!.parentId!;
+    const named=sourcePlaceTree([first,later],{autoNames:new Map([[areaId,'Vila']])});
+    expect(find(named,'One').parentId).toBe(sectorId);expect(named.find(item=>item.id===areaId)!.name).toBe('Vila');
   });
   it('reads an empty sector named after an area as that area\'s heading',()=>{
     const tree=sourcePlaceTree([place('a','r','region','R'),place('a','x','area','Monte','r',[-9,38]),place('a','h','sector','MONTE','x',[-9,38]),place('a','p','problem','Linha','h'),
