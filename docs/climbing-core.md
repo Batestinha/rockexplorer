@@ -109,17 +109,69 @@ rule for historical and offline writes is still part of the authority migration.
 - Core storage: six PostgreSQL transaction tests, plus 22 core/area-learning tests.
 - Rockdev: 248 contract tests and 817 API unit tests pass; 14 environment-dependent
   tests are skipped by that unit command. API and web typechecks pass. The web
-  typecheck needs a 3 GiB Node heap for this checkout.
+  typecheck needs a 3 GiB Node heap for this checkout. The full workspace build
+  passes in the guarded container build. Rebuilt API and web images pass runtime
+  checks for learning imports, health, retired writes, PWA and isolation headers.
 - RockDB: 87 contract tests, 92 API unit tests and all workspace typechecks pass.
+  All 39 database integration tests pass with a fresh disposable database per
+  suite, as do 45 immutable migrations, replay and seven SQL boundary fixtures.
+  The combined suite exposes existing fixture interference; the scope test now
+  distinguishes source subjects from their generated containing areas.
 - Ingestion: 18 generated-schema, access-reading and delivery-contract tests pass
   in an isolated container.
 - Disposable PostGIS: all 366 migration files through `361_area_learning_evidence`
   apply to an empty database with the repository's synthetic historical boundary
   fixture. Replaying the migration runner applies zero files. Four learning
-  workflow tests and all 19 source-import workflow tests pass.
+  workflow tests and all 19 source-import workflow tests pass. A later area
+  regression also verifies dependencies when candidate measurements and retained
+  scan coverage come from different scans; all four learning workflows pass.
 - Frontend regression checks cover offline journals, shared approach drafts and
-  Portuguese UI messages. Both consumers use an identical package checksum.
+  Portuguese UI messages. Both web production builds pass. Both consumers use an
+  identical package checksum. Rebuilt RockDB API, web, media and operator images
+  pass their isolated smoke checks, including the packaged climbing definitions.
 
-Production images, live backfill parity, full RockDB database integration and
-rebuilt-image smoke tests are not qualified by these development checks. No
-production deployment or authority cutover has occurred.
+Live backfill parity and application production releases are not qualified by
+these development checks. No application deployment or authority cutover has
+occurred.
+
+### Registry credential incident and recovery
+
+Buildx's verbose builder inspection unexpectedly included its embedded registry
+client private key in the task log. That diagnostic is disabled. The user
+explicitly authorized rotation on 2026-11-05. The registry now trusts a replacement
+client authority; Docker and the existing shared builder use the replacement
+publisher credential. The old credential and anonymous requests were rejected by
+TLS. The new credential succeeded through Docker and through the shared builder's
+credential files. The shared builder retained its existing cache and volume.
+Temporary private keys and the previous registry container were removed.
+
+The persistent owner is Topomare's registry service. Its replacement container is
+`5a5efab015e151d77063ec2ad062363c3c8b16a960d9f42e05a495a94ed20bd6`, running
+the unchanged registry image `sha256:1bc3f1a4432290d5ac3341603f15bf99c5b2feb4a9e3195e530aadc66fbcc65e`.
+On `strongsidecar`, the non-secret audit receipt is
+`/etc/topomare/rockingest/secrets/local-registry/registry-client-rotation-20261105-core.json`.
+The new authority files are `client-ca-20261105-core.crt` and
+`client-ca-20261105-core.key` in that directory; its public issued certificate is
+`client-20261105-core.crt`. Docker's active pair remains at
+`/etc/docker/certs.d/169.254.74.1:5055/client.cert` and `client.key`; the existing
+shared builder's pair remains under `/var/lib/buildkit/topomare-registry/` in its
+persistent volume. These service credentials remain until their next authorized
+rotation. The publisher certificate expires on 2027-11-05 at 18:49 UTC. The audit
+receipt remains as service history. No credential bytes are retained in this
+repository.
+
+The two application-owned release artifacts remain at
+`rockdev/vendor/rockexplorer/rockexplorer-1.7.0-71bef2684a75acc3.tgz` and
+`rockdb/vendor/rockexplorer/rockexplorer-1.7.0-71bef2684a75acc3.tgz`, relative to
+the containing workspace. They are pinned dependencies, retained until the
+consumers replace this release. Both have SHA-256
+`71bef2684a75acc33ae52860e4015d1fb7aba006e703261eada0e1165eebe83c` and were built
+from shared-package commit `2ed678a7d81183a02737448b61b8a9d8b2948007`.
+
+After verification, both disposable PostGIS containers, all six validation
+images, the task builder and its volume/cache, remote staging, temporary
+credentials, local task npm cache, installed test dependencies and task build
+outputs were removed. Existing shared images, the shared builder/cache,
+production services and persistent data were preserved. The implementation
+commits are Rockdev `a41c64e9`, RockDB `d566531`, Rockingest `e931868b` and
+Platform `effe9265`, on the migration branch recorded above.
