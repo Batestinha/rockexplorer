@@ -82,7 +82,7 @@ repositories. No core authority switch has been performed.
 The shared package now owns characteristics, approved source-fact envelopes,
 structured access claims, learning eligibility and bounded area-bag learning.
 Rockdev and RockDB re-export those definitions for existing callers and pin the
-same 1.7.0 artifact. Rockingest validates its structured claims using generated
+same 1.8.1 artifact. Rockingest validates its structured claims using generated
 JSON schemas with a checksum manifest. Existing clients keep their wire formats.
 
 Rockdev preserves explicit position accuracy for direct and reconciled Mergin
@@ -143,7 +143,7 @@ ordering discrepancy before cutover. A fresh synchronized export and checked
 read/write adapters remain release gates. No production climbing database has
 been populated or made authoritative.
 
-Current checks: all 330 shared/service unit tests pass in one bounded-worker run
+Current checks: all 333 shared/service unit tests pass in one bounded-worker run
 (32 integration/environment cases skipped there), both browser fixtures pass,
 and all 14 isolated PostgreSQL core tests pass. These include the typed client,
 independent development evidence after source withdrawal and cache visibility
@@ -152,7 +152,7 @@ regressions. Platform's
 forwards the original human credential, validates bounded responses and fails
 closed; application adapters do not yet use it.
 
-The pending 1.8.1 shared artifact resolves grade and description text from the
+The deployed 1.8.1 shared artifact resolves grade and description text from the
 latest current scalar claim for the authorized audience. Structured alternatives
 remain evidence. The converter uses retained import baselines to distinguish
 source values from local corrections and never attributes native media or topo
@@ -167,6 +167,10 @@ records, 14,741 aliases and 109,464 originals under schema 4. Snapshot
 Consumer checks found an import-order cycle in the first 1.8 candidate; 1.8.1
 moves point primitives below the record/path modules and tests each independent
 entry in a fresh process. The 1.8 candidate was not deployed to either consumer.
+The subsequent converter fix keeps withdrawn source defaults out of editor
+corrections, allowing a later approved revision to revive a source-only record.
+It passes the converter suite but needs the final synchronized backfill; the
+fourth disposable snapshot predates that fix.
 
 ### Application deployment, 2026-11-05
 
@@ -180,6 +184,21 @@ direct-release controller, retaining all 626 waiting jobs and its parser runtime
 Platform's dedicated climbing authorization boundary is deployed; it retains
 existing identity and grants. Its explicit readiness and private-boundary checks
 are recorded separately from application Docker health checks.
+
+The shared-package follow-up is now live: Rockdev `392b097f` and RockDB `1a2ea3b`
+both consume package 1.8.1 from Rockexplorer `871f0e8`, artifact SHA-256
+`2d48d1ba8e1a159f47d0ff40257abf2d2e8c6e66a5b6d986130688afd201ecf7`.
+All eight changed role images pass isolated checks, including independent path
+module imports. The same 366/45 migration files verify with no new migration.
+Live readiness, protected-route denial and browser assets pass for both apps.
+Receipts and the previous image configuration are in the `shared-1.8.1` child of
+the retained release directory below.
+
+The next intake boundary can verify existing producer approvals against Platform
+and obtain fresh seals from Rockingest or Rockdev, retaining their exact source
+and reviewer bindings. Eight focused authorization/proof tests and the backend
+build pass. Platform `9154d8f0` adds the dedicated producer-approval route but is
+not yet deployed. These intake modules are not yet a running delivery path.
 
 Release receipts and narrow rollback backups are retained on strongsidecar under
 `/var/lib/topomare/releases/rx-core-20261105`, owned by the Topomare application
