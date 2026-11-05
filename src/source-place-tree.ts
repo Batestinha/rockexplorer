@@ -10,6 +10,8 @@ export type SourcePlacePolygon={type:'Polygon';coordinates:[number,number][][]};
 export interface SourcePlace extends SourcePlaceRef {
   /** Stable while the subject that first stated this place stands. */
   id:string;kind:string;name:string;parentId:string|null;
+  /** How far along a place is. A source's places are known ground; what a source does not locate on the ground has none. */
+  stage:typeof SOURCE_PLACE_STAGE|null;
   position:SourcePlacePoint|null;footprint:unknown|null;
   /** The boulders the marker and outline were worked out from; none means a source's own statement. */
   boulderCount:number;
@@ -28,6 +30,9 @@ export const UNPLACED_OUTLINE_METRES=25;
 const OUTLINE_POINTS=32,MAX_HOPS=8;
 const CONTAINERS=new Set(['region','area','sector']);
 
+/** Every place a source names is known ground, whether or not its boulders are placed yet. */
+export const SOURCE_PLACE_STAGE='DEVELOPMENT_ADVANCED';
+const STAGED=new Set(['region','area','sector','boulder']);
 export const sourcePlaceId=(ref:SourcePlaceRef)=>`${ref.sourceId}:${ref.subjectId}`;
 const metresBetween=(a:readonly number[],b:readonly number[])=>{
   const toRadians=Math.PI/180,mid=(a[1]!+b[1]!)/2*toRadians;
@@ -167,7 +172,7 @@ export function sourcePlaceTree(input:readonly SourceSubjectFacts[]):SourcePlace
     // The subject holding the boulders says where the place belongs, and a printed heading in capitals gives way to a written name.
     const holder=members.find(key=>pointsUnder.get(key)?.length)??subject.key;
     const name=members.map(key=>byKey.get(key)!.place.name).find(text=>!shout(text))??subject.place.name;
-    return {sourceId:subject.sourceId,subjectId:subject.subjectId,id:subject.key,kind:subject.kind,name,parentId:resolve(parentOf.get(holder)??null),
+    return {sourceId:subject.sourceId,subjectId:subject.subjectId,id:subject.key,kind:subject.kind,stage:STAGED.has(subject.kind)?SOURCE_PLACE_STAGE:null,name,parentId:resolve(parentOf.get(holder)??null),
       position,
       footprint:points.length?outlineAround(points):statedShape??(CONTAINERS.has(subject.kind)&&mentionsPoint(position)?outlineAround([position.coordinates],UNPLACED_OUTLINE_METRES):null),boulderCount:points.length,
       subjects:members.map(key=>({sourceId:byKey.get(key)!.sourceId,subjectId:byKey.get(key)!.subjectId}))};

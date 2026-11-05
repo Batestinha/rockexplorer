@@ -95,6 +95,11 @@ describe('the source place tree',()=>{
     expect(find(tree,'Linha').parentId).toBe(find(tree,'Monte').id);
     expect(find(tree,'Monte').subjects).toContainEqual({sourceId:'a',subjectId:'h'});
   });
+  it('gives every place one stage, with or without boulders, and none to what is not a place on the ground',()=>{
+    const tree=sourcePlaceTree([place('a','r','region','R'),place('a','x','area','A','r'),place('a','s','sector','Vazio','x'),place('a','b','boulder','B','s',[-9,38]),place('a','p','problem','Linha','b'),place('a','l','place','Marco','x')]);
+    for(const name of ['R','A','Vazio','B'])expect(find(tree,name).stage).toBe('DEVELOPMENT_ADVANCED');
+    for(const name of ['Linha','Marco'])expect(find(tree,name).stage).toBeNull();
+  });
   it('reaches the same tree whatever order the subjects come in',()=>{
     const subjects=[place('a','r','region','R'),place('a','x','area','A','r'),place('a','b','boulder','B','x',[-9,38]),place('b','r','region','R'),place('b','x','area','A','r',[-9,38])];
     expect(sourcePlaceTree([...subjects].reverse())).toEqual(sourcePlaceTree(subjects));
