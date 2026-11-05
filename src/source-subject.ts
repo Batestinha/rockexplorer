@@ -7,6 +7,8 @@ export interface SourceSubjectFact {sequence:number;subjectKind:string;field:str
 export interface SourceSubjectPlace {
   subjectKind:string|undefined;name:string;parentId:string|null;
   position:{type:'Point';coordinates:[number,number]}|null;positionUncertaintyMetres:number|null;positionSequence:number|null;
+  /** How far off the position may be: a printed coordinate counts as exact, a position that states nothing as unknown. */
+  positionMetres:number|null;
   /** The polygon a source gives for the subject, or the extent stated with its position. */
   footprint:unknown|null;
 }
@@ -42,6 +44,7 @@ export function sourceSubjectPlace(facts:readonly SourceSubjectFact[]):SourceSub
   const metres=position?record(position.value.positionalUncertainty).horizontalMetres:undefined;
   return {subjectKind,name,parentId,position:position?record(position.value.normalized).geometry:null,
     positionUncertaintyMetres:typeof metres==='number'?metres:null,positionSequence:position?.fact.sequence??null,
+    positionMetres:position?effectiveMetres(position.value):null,
     footprint:boundary?record(boundary.value.normalized).geometry:position?.value.extent??null};
 }
 

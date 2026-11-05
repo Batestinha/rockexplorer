@@ -15,6 +15,8 @@ export interface SourcePlace extends SourcePlaceRef {
   position:SourcePlacePoint|null;footprint:unknown|null;
   /** The boulders the marker and outline were worked out from; none means a source's own statement. */
   boulderCount:number;
+  /** Its position is only roughly known, so a person should not walk to it expecting to find it there. */
+  approximate:boolean;
   /** No source states this place: the tree created it so that a boulder has somewhere to belong. */
   auto:boolean;
   /** Every subject that states this place, the first one first. */
@@ -35,6 +37,9 @@ export const AUTO_NAME_SEARCH:Readonly<Record<'area'|'region',{categories:readon
 /** What no source places goes to the nearest place of the level above, when one is this close. */
 export const NEAREST_PARENT_METRES:Readonly<Record<string,number>>=Object.freeze({area:100_000,sector:5_000,boulder:1_000});
 export const OUTLINE_MARGIN_METRES=2;
+/** A position good to within this is trusted to shape a place. Rougher ones say which place, not where in it. */
+export const TRUSTED_POSITION_METRES=100;
+const BORDER_GRID_CELLS=320;
 /** A place with a position but no boulders or stated shape yet is drawn this far around it. */
 export const UNPLACED_OUTLINE_METRES=25;
 const OUTLINE_POINTS=32,MAX_HOPS=8;
@@ -78,6 +83,82 @@ export function outlineAround(points:readonly [number,number][],margin=OUTLINE_M
     return [p[0]+margin*Math.cos(angle),p[1]+margin*Math.sin(angle)] as [number,number];}));
   const ring=convexHull(circled).map(p=>[Number((p[0]/mx).toFixed(8)),Number((p[1]/my).toFixed(8))] as [number,number]);
   return {type:'Polygon',coordinates:[[...ring,ring[0]!]]};
+}
+
+const inRing=(ring:readonly number[][],x:number,y:number)=>{let inside=false;
+  for(let i=0,j=ring.length-1;i<ring.length;j=i++){const a=ring[i]!,b=ring[j]!;
+    if((a[1]!>y)!==(b[1]!>y)&&x<(b[0]!-a[0]!)*(y-a[1]!)/(b[1]!-a[1]!)+a[0]!)inside=!inside;}
+  return inside;};
+const ringOf=(place:SourcePlace)=>(place.footprint as SourcePlacePolygon|null)?.coordinates?.[0]??[];
+const boxOf=(ring:readonly number[][])=>[Math.min(...ring.map(p=>p[0]!)),Math.min(...ring.map(p=>p[1]!)),Math.max(...ring.map(p=>p[0]!)),Math.max(...ring.map(p=>p[1]!))] as const;
+const boxesMeet=(a:readonly number[],b:readonly number[])=>a[0]!<=b[2]!&&b[0]!<=a[2]!&&a[1]!<=b[3]!&&b[1]!<=a[3]!;
+function simplified(ring:readonly [number,number][],tolerance:number):[number,number][]{
+  if(ring.length<4)return [...ring];
+  const keep=new Array(ring.length).fill(false);keep[0]=keep[ring.length-1]=true;
+  const stack:[number,number][]=[[0,ring.length-1]];
+  while(stack.length){const [from,to]=stack.pop()!,a=ring[from]!,b=ring[to]!,length=Math.hypot(b[0]-a[0],b[1]-a[1])||1;let worst=-1,at=-1;
+    for(let i=from+1;i<to;i++){const p=ring[i]!,d=Math.abs((b[0]-a[0])*(a[1]-p[1])-(a[0]-p[0])*(b[1]-a[1]))/length;if(d>worst){worst=d;at=i;}}
+    if(worst>tolerance){keep[at]=true;stack.push([from,at],[at,to]);}}
+  return ring.filter((_,i)=>keep[i]);
+}
+const crosses=(ring:readonly [number,number][])=>{
+  const side=(a:number[],b:number[],c:number[])=>Math.sign((b[0]!-a[0]!)*(c[1]!-a[1]!)-(b[1]!-a[1]!)*(c[0]!-a[0]!));
+  for(let i=0;i<ring.length-1;i++)for(let j=i+2;j<ring.length-1;j++){if(i===0&&j===ring.length-2)continue;
+    const a=ring[i]!,b=ring[i+1]!,c=ring[j]!,d=ring[j+1]!;
+    if(side(a,b,c)!==side(a,b,d)&&side(c,d,a)!==side(c,d,b))return true;}
+  return false;};
+/** Places a source states never merge, so where their outlines overlap the outlines give way: the ground goes to whichever
+ * has the nearest boulder. Only the drawing changes, never what belongs to what, and an outline with no neighbour stays as it is. */
+function giveWayAtBorders(places:SourcePlace[],points:ReadonlyMap<string,readonly [number,number][]>){
+  const shapes=places.filter(place=>ringOf(place).length>3&&(points.get(place.id)?.length??0)>0).map(place=>({place,ring:ringOf(place),box:boxOf(ringOf(place))}));
+  const seen=new Set<number>();
+  for(let start=0;start<shapes.length;start++){
+    if(seen.has(start))continue;
+    const cluster=[start],pending=[start];seen.add(start);
+    while(pending.length){const a=shapes[pending.pop()!]!;
+      shapes.forEach((b,index)=>{if(!seen.has(index)&&boxesMeet(a.box,b.box)&&(a.ring.some(p=>inRing(b.ring,p[0]!,p[1]!))||b.ring.some(p=>inRing(a.ring,p[0]!,p[1]!)))){seen.add(index);cluster.push(index);pending.push(index);}});}
+    if(cluster.length<2)continue;
+    const members=cluster.map(index=>shapes[index]!),west=Math.min(...members.map(m=>m.box[0])),south=Math.min(...members.map(m=>m.box[1])),east=Math.max(...members.map(m=>m.box[2])),north=Math.max(...members.map(m=>m.box[3]));
+    const lat=(south+north)/2,mx=111_320*Math.cos(lat*Math.PI/180),my=110_540,span=Math.max((east-west)*mx,(north-south)*my),cell=Math.max(1,span/BORDER_GRID_CELLS);
+    const columns=Math.ceil((east-west)*mx/cell)+3,rows=Math.ceil((north-south)*my/cell)+3,owner=new Int32Array(columns*rows).fill(-1);
+    for(let row=0;row<rows;row++)for(let column=0;column<columns;column++){
+      const x=west+(column-1)*cell/mx,y=south+(row-1)*cell/my;let best=-1,bestMetres=Infinity;
+      members.forEach((m,index)=>{if(x<m.box[0]||x>m.box[2]||y<m.box[1]||y>m.box[3]||!inRing(m.ring,x,y))return;
+        for(const p of points.get(m.place.id)!){const metres=Math.hypot((p[0]-x)*mx,(p[1]-y)*my);if(metres<bestMetres){bestMetres=metres;best=index;}}});
+      owner[row*columns+column]=best;}
+    members.forEach((m,index)=>{
+      // The largest piece it keeps, traced around its edge.
+      const label=new Int32Array(columns*rows).fill(0);let next=0,largest=0,largestSize=0;
+      for(let at=0;at<owner.length;at++)if(owner[at]===index&&!label[at]){next++;let size=0;const todo=[at];label[at]=next;
+        while(todo.length){const here=todo.pop()!,r=Math.floor(here/columns),c=here%columns;size++;
+          for(const [dr,dc] of [[1,0],[-1,0],[0,1],[0,-1]] as const){const nr=r+dr,nc=c+dc,there=nr*columns+nc;if(nr>=0&&nr<rows&&nc>=0&&nc<columns&&owner[there]===index&&!label[there]){label[there]=next;todo.push(there);}}}
+        if(size>largestSize){largestSize=size;largest=next;}}
+      if(!largest)return;
+      const inside=(r:number,c:number)=>r>=0&&r<rows&&c>=0&&c<columns&&label[r*columns+c]===largest;
+      // Every cell side with outside beyond it, each pointing so the piece lies on its left, then followed round from the lowest corner.
+      const leaving=new Map<number,number[]>(),key=(r:number,c:number)=>r*(columns+2)+c;
+      const addSide=(r1:number,c1:number,r2:number,c2:number)=>{const from=key(r1,c1);leaving.set(from,[...(leaving.get(from)??[]),key(r2,c2)]);};
+      let lowest=Infinity;
+      for(let r=0;r<rows;r++)for(let c=0;c<columns;c++){if(!inside(r,c))continue;
+        if(!inside(r-1,c)){addSide(r,c,r,c+1);lowest=Math.min(lowest,key(r,c));}
+        if(!inside(r,c+1))addSide(r,c+1,r+1,c+1);
+        if(!inside(r+1,c))addSide(r+1,c+1,r+1,c);
+        if(!inside(r,c-1))addSide(r+1,c,r,c);}
+      const corners:[number,number][]=[];let at=lowest,previous=lowest-1;
+      do{corners.push([Math.floor(at/(columns+2)),at%(columns+2)]);
+        const options=leaving.get(at)??[];if(!options.length)break;
+        // Where two corners touch, keep turning left so the walk stays on one piece's edge.
+        const heading=[Math.floor(at/(columns+2))-Math.floor(previous/(columns+2)),at%(columns+2)-previous%(columns+2)];
+        const chosen=options.length===1?options[0]!:options.slice().sort((a,b)=>{const turn=(t:number)=>{const dr=Math.floor(t/(columns+2))-Math.floor(at/(columns+2)),dc=t%(columns+2)-at%(columns+2);return heading[1]!*dr-heading[0]!*dc;};return turn(b)-turn(a);})[0]!;
+        leaving.set(at,options.filter(o=>o!==chosen));previous=at;at=chosen;
+      }while(at!==lowest&&corners.length<columns*rows*4);
+      const walked=corners.map(([r,c])=>[west+(c-1.5)*cell/mx,south+(r-1.5)*cell/my] as [number,number]);walked.push(walked[0]!);
+      // A loop has no ends to simplify between, so it is cut at its far side.
+      const far=walked.reduce((best,p,i)=>Math.hypot(p[0]-walked[0]![0],p[1]-walked[0]![1])>Math.hypot(walked[best]![0]-walked[0]![0],walked[best]![1]-walked[0]![1])?i:best,0);
+      const ring=[...simplified(walked.slice(0,far+1),cell*1.5/mx).slice(0,-1),...simplified(walked.slice(far),cell*1.5/mx)].map(p=>[Number(p[0].toFixed(8)),Number(p[1].toFixed(8))] as [number,number]);
+      if(ring.length>=4&&!crosses(ring))m.place.footprint={type:'Polygon',coordinates:[ring]};
+    });
+  }
 }
 
 /** Builds the tree. The result depends only on the facts, never on what was read before or in which order subjects are given. */
@@ -219,12 +300,19 @@ export function sourcePlaceTree(input:readonly SourceSubjectFacts[],options:{aut
   gatherLevel('area','region',key=>resolve(key)!);
   const shout=(name:string)=>name===name.toLocaleUpperCase()&&name!==name.toLocaleLowerCase();
 
-  // Markers and outlines come from every boulder of every subject that became one place.
+  // Markers and outlines come from every boulder of every subject that became one place, and where a place
+  // has boulders located well, only from those: a rough one must not stretch it across its neighbours.
   pointsUnder=collectPoints();
+  const trustedOf=new Map<string,[number,number][]>();
+  for(const subject of subjects)if(subject.kind==='boulder'&&mentionsPoint(subject.place.position)&&(subject.place.positionMetres??Infinity)<=TRUSTED_POSITION_METRES){
+    let at=parentOf.get(subject.key)??null;
+    for(let hops=0;at&&hops<MAX_HOPS;hops++){const target=resolve(at)!;trustedOf.set(target,[...(trustedOf.get(target)??[]),subject.place.position.coordinates]);at=parentOf.get(at)??null;}
+  }
   const pointsOf=new Map<string,[number,number][]>();
   for(const [key,points] of pointsUnder){const target=resolve(key)!;pointsOf.set(target,[...(pointsOf.get(target)??[]),...points]);}
-  return subjects.filter(subject=>!standsFor.has(subject.key)).map(subject=>{
-    const points=CONTAINERS.has(subject.kind)?pointsOf.get(subject.key)??[]:[];
+  const result:SourcePlace[]=subjects.filter(subject=>!standsFor.has(subject.key)).map(subject=>{
+    const every=CONTAINERS.has(subject.kind)?pointsOf.get(subject.key)??[]:[];
+    const trusted=trustedOf.get(subject.key)??[],points=trusted.length?trusted:every;
     const own=subject.place.position,members=groups.get(subject.key)??[subject.key];
     const stated=members.map(key=>byKey.get(key)!.place).find(place=>mentionsPoint(place.position)) ;
     const statedShape=members.map(key=>byKey.get(key)!.place.footprint).find(shape=>(shape as SourcePlacePolygon|null)?.type==='Polygon'&&closedRing((shape as SourcePlacePolygon).coordinates?.[0]??[]))??null;
@@ -234,7 +322,12 @@ export function sourcePlaceTree(input:readonly SourceSubjectFacts[],options:{aut
     const name=members.map(key=>byKey.get(key)!.place.name).find(text=>!shout(text))??subject.place.name;
     return {sourceId:subject.sourceId,subjectId:subject.subjectId,id:subject.key,kind:subject.kind,stage:(STAGED.has(subject.kind)?SOURCE_PLACE_STAGE:null) as SourcePlace['stage'],auto:subject.auto,name,parentId:resolve(parentOf.get(holder)??null),
       position,
-      footprint:points.length?outlineAround(points):statedShape??(CONTAINERS.has(subject.kind)&&mentionsPoint(position)?outlineAround([position.coordinates],UNPLACED_OUTLINE_METRES):null),boulderCount:points.length,
+      footprint:points.length?outlineAround(points):statedShape??(CONTAINERS.has(subject.kind)&&mentionsPoint(position)?outlineAround([position.coordinates],UNPLACED_OUTLINE_METRES):null),boulderCount:every.length,
+      approximate:subject.kind==='boulder'?(subject.place.positionMetres??Infinity)>TRUSTED_POSITION_METRES:CONTAINERS.has(subject.kind)&&every.length>0&&!trusted.length,
       subjects:members.map(key=>({sourceId:byKey.get(key)!.sourceId,subjectId:byKey.get(key)!.subjectId}))};
   }).sort((a,b)=>a.id.localeCompare(b.id));
+  const shaped=new Map(result.filter(place=>place.boulderCount>0).map(place=>[place.id,trustedOf.get(place.id)?.length?trustedOf.get(place.id)!:pointsOf.get(place.id)??[]]));
+  giveWayAtBorders(result.filter(place=>place.kind==='sector'&&shaped.has(place.id)),shaped);
+  giveWayAtBorders(result.filter(place=>place.kind==='area'&&shaped.has(place.id)),shaped);
+  return result;
 }
