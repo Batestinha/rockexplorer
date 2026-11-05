@@ -2,12 +2,12 @@ import {z} from 'zod';
 import {CharacteristicMutationValueSchema} from './characteristics.js';
 import {TopoPresentationSchema} from '../model.js';
 import {ApproachSectionSchema,joinApproachCoordinates} from './approach-network.js';
+import {CoordinateSchema,PointSchema} from './source-common.js';
+export {CoordinateSchema,PointSchema} from './source-common.js';
 
 /** IDs are opaque and permanent. Old links are aliases, never display names. */
 export const RecordIdSchema=z.string().min(1).max(512).regex(/^[^\s\x00-\x1f\x7f]+$/u);
 export const RevisionSchema=z.number().int().nonnegative().safe();
-export const CoordinateSchema=z.tuple([z.number().finite().min(-180).max(180),z.number().finite().min(-90).max(90)]);
-export const PointSchema=z.object({type:z.literal('Point'),coordinates:CoordinateSchema}).strict();
 export const LineSchema=z.object({type:z.literal('LineString'),coordinates:z.array(CoordinateSchema).min(2).max(65_536)}).strict();
 const RingSchema=z.array(CoordinateSchema).min(4).max(65_536).refine(ring=>{
   const first=ring[0]!,last=ring[ring.length-1]!;return first[0]===last[0]&&first[1]===last[1];

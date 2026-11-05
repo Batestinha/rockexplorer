@@ -152,7 +152,7 @@ regressions. Platform's
 forwards the original human credential, validates bounded responses and fails
 closed; application adapters do not yet use it.
 
-The pending 1.8 shared artifact resolves grade and description text from the
+The pending 1.8.1 shared artifact resolves grade and description text from the
 latest current scalar claim for the authorized audience. Structured alternatives
 remain evidence. The converter uses retained import baselines to distinguish
 source values from local corrections and never attributes native media or topo
@@ -160,6 +160,13 @@ metadata to a guidebook. Schema version 4 tracks projection dependencies, so
 hiding a climb refreshes any containing topo and hiding a sector removes its
 parking link from saved records. The change feed returns current authorized
 projections, never formerly public media or historical private content.
+The fourth restore, including corrected source baselines, matches all 4,062
+records, 14,741 aliases and 109,464 originals under schema 4. Snapshot
+`cb16ea5c-43ec-48ba-a12f-24d60570c45c` has SHA-256
+`22f20c0c9a9c5d4b366057502e3f3d4a78144fc3ec448cf1d2e117de2480bb76`.
+Consumer checks found an import-order cycle in the first 1.8 candidate; 1.8.1
+moves point primitives below the record/path modules and tests each independent
+entry in a fresh process. The 1.8 candidate was not deployed to either consumer.
 
 ### Application deployment, 2026-11-05
 
