@@ -50,6 +50,11 @@ describe('the source place tree',()=>{
     const item=sourcePlaceTree([empty])[0]!;
     expect(item.position!.coordinates).toEqual([-9,38]);expect(item.footprint).toEqual(shape);expect(item.boulderCount).toBe(0);
   });
+  it('draws a place with only a position around that position, so every application shows the same',()=>{
+    const item=sourcePlaceTree([place('a','s','sector','So ponto',undefined,[-9,38])])[0]!;
+    expect((item.footprint as any).type).toBe('Polygon');expect(item.boulderCount).toBe(0);
+    expect(sourcePlaceTree([place('a','s','sector','Sem nada')])[0]!.footprint).toBeNull();
+  });
   it('reaches the same tree whatever order the subjects come in',()=>{
     const subjects=[place('a','r','region','R'),place('a','x','area','A','r'),place('a','b','boulder','B','x',[-9,38]),place('b','r','region','R'),place('b','x','area','A','r',[-9,38])];
     expect(sourcePlaceTree([...subjects].reverse())).toEqual(sourcePlaceTree(subjects));

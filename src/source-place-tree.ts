@@ -21,6 +21,8 @@ export interface SourcePlace extends SourcePlaceRef {
 export const SAME_PLACE_METRES:Readonly<Record<string,number>>=Object.freeze({region:100_000,area:5_000});
 /** How far an outline stands off the boulders it is drawn around. */
 export const OUTLINE_MARGIN_METRES=2;
+/** A place with a position but no boulders or stated shape yet is drawn this far around it. */
+export const UNPLACED_OUTLINE_METRES=25;
 const OUTLINE_POINTS=32,MAX_HOPS=8;
 const CONTAINERS=new Set(['region','area','sector']);
 
@@ -112,9 +114,10 @@ export function sourcePlaceTree(input:readonly SourceSubjectFacts[]):SourcePlace
     const own=subject.place.position,members=groups.get(subject.key)??[subject.key];
     const stated=members.map(key=>byKey.get(key)!.place).find(place=>mentionsPoint(place.position)) ;
     const statedShape=members.map(key=>byKey.get(key)!.place.footprint).find(shape=>(shape as SourcePlacePolygon|null)?.type==='Polygon'&&closedRing((shape as SourcePlacePolygon).coordinates?.[0]??[]))??null;
+    const position:SourcePlacePoint|null=points.length?{type:'Point',coordinates:centreOf(points)}:mentionsPoint(own)?own:mentionsPoint(stated?.position)?stated.position:null;
     return {sourceId:subject.sourceId,subjectId:subject.subjectId,id:subject.key,kind:subject.kind,name:subject.place.name,parentId:resolve(parentOf.get(subject.key)??null),
-      position:points.length?{type:'Point' as const,coordinates:centreOf(points)}:mentionsPoint(own)?own:stated?.position??null,
-      footprint:points.length?outlineAround(points):statedShape,boulderCount:points.length,
+      position,
+      footprint:points.length?outlineAround(points):statedShape??(CONTAINERS.has(subject.kind)&&mentionsPoint(position)?outlineAround([position.coordinates],UNPLACED_OUTLINE_METRES):null),boulderCount:points.length,
       subjects:members.map(key=>({sourceId:byKey.get(key)!.sourceId,subjectId:byKey.get(key)!.subjectId}))};
   }).sort((a,b)=>a.id.localeCompare(b.id));
 }
