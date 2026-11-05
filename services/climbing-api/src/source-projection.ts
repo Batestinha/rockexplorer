@@ -1,0 +1,174 @@
+import type {PoolClient} from 'pg';
+import {sourcePlaceTree,type SourcePlace} from '../../../dist/source-place-tree.js';
+import {sourceSubjectPlace} from '../../../dist/source-subject.js';
+import {PARENT_KINDS,PolygonSchema,type ClimbingKind,type Visibility} from '../../../dist/climbing/model.js';
+import {RecordStateSchema,canonicalValue,contribute,newSourceRecord,type RecordState,type Contribution} from '../../../dist/climbing/record-state.js';
+import {ReviewedFactRevisionV1Schema,type ReviewedFactsEnvelope} from '../../../dist/climbing/spatial-observations.js';
+import {ClimbingStore,type CoreActor,type SourceContribution} from './store.js';
+import {emptySourceFields,sourceRecordContribution,sourceRecordKind,type CurrentSourceFact} from './source-record.js';
+import {canonicalHash} from './canonical-hash.js';
+import {sourceAccessContributions} from './source-access.js';
+
+export type SourceHead=CurrentSourceFact&{sourceSystem:'CLIMBING_INGEST'|'ROCKDEV';sourceId:string};
+type Group={producer:SourceHead['sourceSystem'];sourceId:string;subjectId:string;key:string;bare:string;rows:CurrentSourceFact[];visibility:Visibility};
+const rank:Record<Visibility,number>={PUBLIC:0,MEMBERS:1,PRIVATE:2};
+const prefix=(producer:SourceHead['sourceSystem'])=>producer==='ROCKDEV'?'rockdev':'climbing_ingest';
+const identity=(value:string)=>{const h=canonicalHash(value);return `${h.slice(0,8)}-${h.slice(8,12)}-5${h.slice(13,16)}-a${h.slice(17,20)}-${h.slice(20,32)}`;};
+const treeFields=new Set(['name','source_name','source_label','subject_relation','spatial_observation']);
+const scalarFacts=(rows:readonly CurrentSourceFact[])=>rows.map(r=>({sequence:r.sequence,subjectKind:r.fact.subjectKind,field:r.fact.field,value:r.fact.value,operation:r.fact.operation}));
+
+/** One identity map for every audience. Topology is computed from authorized
+ * inputs before deriving positions or outlines. A public container cannot gain
+ * geometry from a members-only or private boulder. Existing aliases always win
+ * over a new grouping suggestion; only an explicit core merge redirects them. */
+export function planSourceProjection(heads:readonly SourceHead[],states:ReadonlyMap<string,RecordState>,retainedAliases:ReadonlyMap<string,string>){
+  const groups=new Map<string,Group>();
+  for(const row of heads){
+    const subject=row.fact.sourceSubjectId,bare=row.sourceId+':'+subject,key=prefix(row.sourceSystem)+':'+bare;
+    let group=groups.get(key);
+    if(!group){group={producer:row.sourceSystem,sourceId:row.sourceId,subjectId:subject,key,bare,rows:[],visibility:'PUBLIC'};groups.set(key,group);}
+    group.rows.push(row);
+    if(row.fact.operation==='upsert'&&rank[row.fact.visibility]>rank[group.visibility])group.visibility=row.fact.visibility;
+  }
+  for(const group of groups.values())group.rows.sort((a,b)=>a.sequence-b.sequence);
+  const through=heads.reduce((maximum,h)=>Math.max(maximum,h.sequence),1),ids=new Map<string,string>(),aliases=new Map(retainedAliases);
+  const known=(key:string)=>aliases.get(key)??(states.has(key)?key:undefined);
+  for(const group of groups.values()){
+    const existing=known(group.key)??(group.producer==='CLIMBING_INGEST'?known(group.bare):known(group.subjectId));
+    if(existing)ids.set(group.key,existing);
+  }
+  const placesBySubject=new Map<Visibility,Map<string,SourcePlace>>();
+  const chosenPlaces=new Map<string,{place:SourcePlace;visibility:Visibility}>();
+  const autoNames=new Map<string,string>();
+  for(const [alias,id] of aliases){const record=states.get(id)?.record;if(record?.generated)autoNames.set(alias.replace(/^climbing_ingest:/u,''),record.name);}
+  for(const visibility of ['PUBLIC','MEMBERS','PRIVATE'] as const){
+    const subjects=[...groups.values()].filter(g=>g.producer==='CLIMBING_INGEST'&&rank[g.visibility]<=rank[visibility]).flatMap(group=>{
+      const facts=scalarFacts(group.rows).filter(f=>f.operation==='upsert'&&treeFields.has(f.field));
+      // Low cliffs use the same grouping distance as boulders while retaining
+      // their own kind on the permanent record.
+      for(const fact of facts)fact.subjectKind=({crag:'sector',wall:'sector',low_cliff:'boulder',route:'problem',pitch:'problem'} as Record<string,string>)[fact.subjectKind]??fact.subjectKind;
+      return facts.length?[{sourceId:group.sourceId,subjectId:group.subjectId,facts}]:[];
+    });
+    const tree=sourcePlaceTree(subjects,{autoNames}),bySubject=new Map<string,SourcePlace>();
+    for(const place of tree){
+      if(!chosenPlaces.has(place.id))chosenPlaces.set(place.id,{place,visibility});
+      for(const subject of place.subjects)bySubject.set(subject.sourceId+':'+subject.subjectId,place);
+      const key='climbing_ingest:'+place.id;
+      const id=known(key)??known(place.id)??place.subjects.map(s=>ids.get('climbing_ingest:'+s.sourceId+':'+s.subjectId)).find(Boolean)??identity('climbing-source:'+place.id);
+      if(!ids.has(key))ids.set(key,id);
+      for(const subject of place.subjects){const ref='climbing_ingest:'+subject.sourceId+':'+subject.subjectId;if(!ids.has(ref))ids.set(ref,id);}
+    }
+    placesBySubject.set(visibility,bySubject);
+  }
+  for(const group of groups.values())if(!ids.has(group.key))ids.set(group.key,
+    group.producer==='ROCKDEV'&&/^[a-f0-9-]{36}$/u.test(group.subjectId)?group.subjectId:identity('climbing-source:'+group.key));
+  const kindById=new Map([...states].map(([id,state])=>[id,state.record.kind]));
+  const kinds=new Map<string,ClimbingKind>();
+  for(const group of groups.values()){
+    const resolved=sourceSubjectPlace(scalarFacts(group.rows)),place=placesBySubject.get(group.visibility)?.get(group.bare);
+    const stated=resolved.subjectKind??group.rows.at(-1)?.fact.subjectKind;
+    // A source photo/topo is retained evidence about a place, not an extra
+    // physical climbing identity. Its protected bytes retain their owner.
+    if(!stated||['topo','photo','map','document'].includes(stated))continue;
+    let kind:ClimbingKind;
+    try{kind=sourceRecordKind(stated==='low_cliff'?stated:place?.kind??stated);}
+    catch{continue;} // Other source subjects remain evidence, never invented climbing places.
+    const id=ids.get(group.key)!;
+    kinds.set(group.key,kind);if(!kindById.has(id))kindById.set(id,kind);
+  }
+  for(const {place} of chosenPlaces.values())if(place.auto)kindById.set(ids.get('climbing_ingest:'+place.id)!,sourceRecordKind(place.kind));
+  const ref=(group:Group,subject:string)=>ids.get(prefix(group.producer)+':'+group.sourceId+':'+subject)??known(prefix(group.producer)+':'+group.sourceId+':'+subject)??
+    (group.producer==='ROCKDEV'?known(subject):known(group.sourceId+':'+subject));
+  const outputs=new Map<string,SourceContribution>(),generatedKeys=new Set<string>();
+  const put=(id:string,claim:Contribution,additional:string[])=>{
+    const previous=states.get(id)?.contributions.find(c=>c.key===claim.key);
+    const value={...claim,revision:previous?.revision??claim.revision};
+    const outputKey=id+'\0'+claim.key;outputs.delete(outputKey);
+    if(previous&&canonicalValue(previous)===canonicalValue(value))return;
+    claim.revision=Math.max(through,claim.revision,(previous?.revision??0)+1);
+    outputs.set(outputKey,{id,contribution:claim,aliases:additional.filter(alias=>!known(alias)||known(alias)===id)});
+  };
+  for(const group of groups.values()){
+    const id=ids.get(group.key)!,kind=kinds.get(group.key);if(!kind)continue;
+    const resolved=sourceSubjectPlace(scalarFacts(group.rows)),place=placesBySubject.get(group.visibility)?.get(group.bare);
+    const stated=resolved.parentId?ref(group,resolved.parentId):undefined;
+    const generated=place?.parentId?ids.get('climbing_ingest:'+place.parentId):undefined;
+    const supports=(parent:string|undefined)=>parent&&kindById.has(parent)&&PARENT_KINDS[kind].includes(kindById.get(parent)!);
+    let parentId=supports(stated)?stated!:supports(generated)?generated!:null;
+    if(!parentId&&kind==='BOULDER'&&group.rows.some(row=>row.fact.operation==='upsert')){
+      const previous=states.get(id)?.record.parentId;
+      if(supports(previous??undefined)){
+        parentId=previous!;
+        for(const claim of states.get(parentId)?.contributions??[])if(claim.key.startsWith('source_context:'))generatedKeys.add(claim.key);
+      }
+      else{
+        // An unlocated lead can exist without a named source place. Its private
+        // generated container is organizational context, never evidence of an
+        // established sector or of boulders at an invented coordinate.
+        const alias='source_context:'+prefix(group.producer)+':'+group.sourceId+':unplaced-source-leads',key=alias;
+        parentId=known(alias)??identity(key);generatedKeys.add(key);
+        const fields=emptySourceFields('SECTOR','Unlocated source leads');fields.generated=true;
+        if(!outputs.has(parentId+'\0'+key))put(parentId,{key,revision:through,withdrawn:false,fields,claimIds:[]},[alias]);
+      }
+    }
+    const established=Boolean(place)||group.producer==='ROCKDEV';
+    const contribution=sourceRecordContribution({key:group.key,sourceId:group.sourceId,subjectId:group.subjectId,kind,parentId,rows:group.rows,
+      established,...(place?{display:{point:place.position,footprint:PolygonSchema.nullable().parse(place.footprint)}}:{})});
+    put(id,contribution,[group.key,...(group.producer==='CLIMBING_INGEST'?[group.bare]:[])]);
+    if(kind==='SECTOR')for(const access of sourceAccessContributions({key:group.key,sourceId:group.sourceId,subjectId:group.subjectId,
+      sectorId:id,visibility:group.visibility,rows:group.rows,identity:key=>known(key)??identity(key)})){
+      generatedKeys.add(access.contribution.key);put(access.id,access.contribution,access.aliases);
+    }
+  }
+  for(const {place,visibility} of chosenPlaces.values()){
+    if(!place.auto)continue;
+    const id=ids.get('climbing_ingest:'+place.id)!,kind=sourceRecordKind(place.kind),key='source_topology:'+place.id;
+    generatedKeys.add(key);
+    const fields=emptySourceFields(kind,place.name);fields.generated=true;fields.stage='DEVELOPMENT_ADVANCED';fields.visibility=visibility;
+    fields.parentId=place.parentId?ids.get('climbing_ingest:'+place.parentId)??null:null;
+    fields.spatial={point:place.position,footprint:PolygonSchema.nullable().parse(place.footprint),horizontalUncertaintyMetres:null,
+      precision:place.position?'APPROXIMATE':'UNKNOWN',evidenceIds:[]};
+    put(id,{key,revision:through,withdrawn:false,fields,claimIds:[]},[place.id,'climbing_ingest:'+place.id]);
+  }
+  for(const [id,state] of states)for(const contribution of state.contributions)
+    if(['source_topology:','source_context:','source_access:'].some(prefix=>contribution.key.startsWith(prefix))&&!contribution.withdrawn&&!generatedKeys.has(contribution.key))
+      put(id,{...contribution,withdrawn:true,revision:through},[]);
+  const next=new Map(states);
+  for(const output of outputs.values()){
+    const before=next.get(output.id);
+    next.set(output.id,before?contribute(before,output.contribution):newSourceRecord(output.id,output.contribution));
+  }
+  // Independent work remains reachable when its source-only ancestry loses its
+  // evidence. Retain that ancestry as private, unlocated organizational context;
+  // do not retain withdrawn positions or invent established development.
+  for(const state of next.values())if(state.record.stage!=='ARCHIVED'&&(state.createdByHuman||Object.keys(state.corrections).length)){
+    const seen=new Set<string>();let parent=state.record.parentId;
+    while(parent&&!seen.has(parent)){
+      seen.add(parent);const ancestor=next.get(parent),before=states.get(parent);if(!ancestor)break;
+      if(ancestor.record.stage==='ARCHIVED'&&before?.record.stage!=='ARCHIVED'&&!Object.hasOwn(ancestor.corrections,'stage')){
+        const fields=emptySourceFields(ancestor.record.kind,ancestor.record.name);fields.generated=ancestor.record.generated;fields.parentId=ancestor.record.parentId;
+        const claim={key:'source_context:retained:'+parent,revision:through,withdrawn:false,fields,claimIds:[]};
+        put(parent,claim,[]);
+      }
+      parent=ancestor.record.parentId;
+    }
+  }
+  return [...outputs.values()].sort((a,b)=>a.id.localeCompare(b.id)||a.contribution.key.localeCompare(b.contribution.key));
+}
+
+export class SourceProjector{
+  constructor(private readonly store:ClimbingStore){}
+  async project(client:PoolClient,input:{payload:ReviewedFactsEnvelope;subjects:string[];actor:CoreActor}){
+    const rows=(await client.query('SELECT source_system,source_id,sequence,received_at,fact FROM climbing.current_source_facts ORDER BY sequence LIMIT 100001')).rows;
+    if(rows.length>100000)throw Error('Source projection exceeds its fact bound');
+    const recordRows=(await client.query('SELECT state FROM climbing.records LIMIT 50001')).rows;
+    if(recordRows.length>50000)throw Error('Source projection exceeds its record bound');
+    const aliasRows=(await client.query('SELECT alias,record_id FROM climbing.aliases LIMIT 250001')).rows;
+    if(aliasRows.length>250000)throw Error('Source projection exceeds its alias bound');
+    const states=new Map(recordRows.map(row=>{const state=RecordStateSchema.parse(row.state);return [state.record.id,state];}));
+    const heads=rows.map(row=>({sourceSystem:row.source_system as SourceHead['sourceSystem'],sourceId:row.source_id as string,
+      sequence:Number(row.sequence),receivedAt:new Date(row.received_at).toISOString(),fact:ReviewedFactRevisionV1Schema.parse(row.fact)}));
+    const aliases=new Map<string,string>(aliasRows.map(row=>[row.alias,row.record_id]));
+    await this.store.projectSources(client,input.actor,input.payload.idempotencyKey,planSourceProjection(heads,states,aliases));
+  }
+}

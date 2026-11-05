@@ -224,6 +224,29 @@ revision can continue its original chain. This rehearsal includes the withdrawn
 source-default correction, but still uses the earlier exports; a synchronized
 final export is required before authority changes.
 
+The runtime source mapper now resolves permanent identities and source topology
+inside the same transaction as intake. Structured access creates parking,
+single-sector approaches and authored segments. It computes each audience's
+topology from that audience's inputs. Unnamed leads stay private and unlocated;
+withdrawals remove their source evidence. Independent editor work retains enough
+private, unlocated context to remain reachable after its source hierarchy is
+withdrawn. Development observations supplement current source observations rather
+than freezing a copy of them. The operator now uses this same resolver for source
+baselines, so generated geometry cannot become a fabricated editor correction.
+
+The sixth snapshot preserves all 4,062 identities, 14,741 aliases and 109,464
+originals. Snapshot `d3f9a18b-a3c4-4a57-9ef7-5e9d119351d7` has SHA-256
+`00e52ce36c02f1640172b43be8cad729b79479f0a983ffa479c566dd33feebdb`.
+Its runtime projection is already stable: a full source refresh requires zero
+record changes. Against the fifth snapshot, names, parents, stages, coordinates,
+grades, media and characteristics agree. Only evidence ordering and current
+references to withdrawn sources differ; their immutable history remains retained.
+The focused run passes 58 unit tests. Nine PostgreSQL source tests pass, including
+the complete mapper, rollback, replay and independent approximate field evidence
+after withdrawal. Production startup now requires the private intake provider and
+producer configuration. This code is not yet deployed; consumer adapters,
+legacy delivery compatibility and the synchronized final backfill remain gates.
+
 Release receipts and narrow rollback backups are retained on strongsidecar under
 `/var/lib/topomare/releases/rx-core-20261105`, owned by the Topomare application
 release coordinator. Backups remain until the authority cutover is accepted and

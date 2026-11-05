@@ -4,8 +4,16 @@ import {isAbsolute} from 'node:path';
 import pg from 'pg';
 import {z} from 'zod';
 import {PlatformAuthorization} from './authorization.js';
-import {ClientsSchema,createClimbingServer} from './server.js';
+import {ClientsSchema,ProducerClientsSchema,createClimbingServer} from './server.js';
 import {ClimbingStore} from './store.js';
+import {PlatformSourceApproval} from './source-authorization.js';
+import {HttpSourceProof} from './source-proof.js';
+import {SourceFactLedger} from './source-ledger.js';
+import {SourceProjector} from './source-projection.js';
+import {SourceIntake} from './source-intake.js';
+
+const Provider=z.object({origin:z.string().url(),token:z.string().min(32).max(4096)}).strict();
+const SourceConfiguration=z.object({clients:ProducerClientsSchema,providers:z.object({rockingest:Provider,rockdev:Provider,archive:Provider}).strict()}).strict();
 
 async function privateFile(name:string,maximum=65536){
   const path=process.env[name];if(!path||!isAbsolute(path))throw Error('Missing private configuration');
@@ -21,9 +29,13 @@ try{
     if(version!==5)throw Error('Climbing migration mismatch');};await ready();
   const certPath=process.env.CLIMBING_TLS_CERT_FILE;if(!certPath||!isAbsolute(certPath))throw Error('Missing TLS certificate');
   const tls={key:await privateFile('CLIMBING_TLS_KEY_FILE'),cert:await readFile(certPath,'utf8')};
-  const server=createClimbingServer({store:new ClimbingStore(pool),ready,tls,
+  const platformOrigin=z.string().url().parse(process.env.CLIMBING_PLATFORM_ORIGIN),platformToken=await privateFile('CLIMBING_PLATFORM_TOKEN_FILE',256);
+  const sources=SourceConfiguration.parse(JSON.parse(await privateFile('CLIMBING_SOURCES_FILE'))),store=new ClimbingStore(pool),projector=new SourceProjector(store);
+  const intake=new SourceIntake(new SourceFactLedger(pool,(client,input)=>projector.project(client,input)),
+    new PlatformSourceApproval(platformOrigin,platformToken),new HttpSourceProof(sources.providers));
+  const server=createClimbingServer({store,ready,tls,
     clients:ClientsSchema.parse(JSON.parse(await privateFile('CLIMBING_CLIENTS_FILE'))),
-    authorization:new PlatformAuthorization(z.string().url().parse(process.env.CLIMBING_PLATFORM_ORIGIN),await privateFile('CLIMBING_PLATFORM_TOKEN_FILE',256))});
+    authorization:new PlatformAuthorization(platformOrigin,platformToken),sourceIntake:{clients:sources.clients,service:intake}});
   let closing:Promise<void>|undefined;const close=()=>closing??=(async()=>{await server.close();await pool!.end();})();
   process.once('SIGTERM',()=>void close());process.once('SIGINT',()=>void close());
   await server.listen({host:'0.0.0.0',port:z.coerce.number().int().min(1).max(65535).parse(process.env.CLIMBING_PORT??8443)});

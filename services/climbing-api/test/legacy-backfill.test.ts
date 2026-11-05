@@ -97,7 +97,7 @@ describe('owner export migration',()=>{
     expect(state.corrections).not.toHaveProperty('description');expect(state.corrections).not.toHaveProperty('grade');
     expect(state.contributions[0]!.fields).toMatchObject({media:[],characteristics:[]});
     expect(state.contributions[0]!.fields).not.toHaveProperty('presentation');
-    const incoming={...state.contributions[0]!,revision:4,fields:{...state.contributions[0]!.fields,description:'Another correction'}};
+    const incoming={...state.contributions[0]!,revision:state.contributions[0]!.revision+1,fields:{...state.contributions[0]!.fields,description:'Another correction'}};
     expect(contribute(state,incoming).record).toMatchObject({name:'Human name',description:'Another correction'});
     rows[1]!.data.description='Human explanation';
     const human=convertLegacyExports(exported('rockdev',rows),db,id(101)).snapshot.entries.find(e=>e.state.record.id===id(2))!.state;

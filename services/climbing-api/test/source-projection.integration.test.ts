@@ -1,0 +1,55 @@
+import {randomUUID} from 'node:crypto';
+import {readFile} from 'node:fs/promises';
+import {beforeAll,afterAll,describe,it,expect} from 'vitest';
+import pg from 'pg';
+import {ClimbingStore} from '../src/store.js';
+import {SourceProjector} from '../src/source-projection.js';
+import {SourceFactLedger,type DeliveryAuthority} from '../src/source-ledger.js';
+import {canonicalHash} from '../src/canonical-hash.js';
+import {reviewedFactHashInput} from '../../../src/climbing/spatial-observations.js';
+import {sourcePayload,sourcePointValue} from './source-fixtures.js';
+
+const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
+(connectionString?describe:describe.skip)('source projection owner transaction',()=>{
+  let admin:pg.Pool,pool:pg.Pool,database:string;
+  beforeAll(async()=>{
+    const url=new URL(connectionString!);
+    if(!['127.0.0.1','localhost'].includes(url.hostname)||url.pathname!=='/climbing_test')throw Error('Isolated synthetic database required');
+    admin=new pg.Pool({connectionString});database='projection_test_'+randomUUID().replaceAll('-','');
+    await admin.query(`CREATE DATABASE ${database}`);url.pathname='/'+database;pool=new pg.Pool({connectionString:url.href});
+    for(const file of ['001_core.sql','002_backfill.sql','003_read_scope.sql','004_projection_scope.sql','005_source_ledger.sql'])
+      await pool.query(await readFile(new URL('../../../db/climbing/'+file,import.meta.url),'utf8'));
+  });
+  afterAll(async()=>{await pool?.end();if(admin&&database){await admin.query(`DROP DATABASE ${database}`);await admin.end();}});
+  it('commits the whole hierarchy once, retains independent approximate evidence, and rolls back failed projections',async()=>{
+    const store=new ClimbingStore(pool),projector=new SourceProjector(store),payload=sourcePayload();
+    payload.facts.push({...structuredClone(payload.facts[0]!),observationId:'source-position',revisionId:randomUUID(),field:'spatial_observation',value:sourcePointValue('boulder',[-8,39],120)});
+    for(const fact of payload.facts){fact.factSha256=canonicalHash(reviewedFactHashInput(fact));fact.approval.factSha256=fact.factSha256;}
+    const authorizationId=randomUUID(),authority:DeliveryAuthority={kind:'HUMAN',authorizationId,
+      actor:{id:payload.submittedByUserId,decisionId:authorizationId},
+      recheck:async()=>({evidenceSha256:'a'.repeat(64),sources:[{sourceDocumentId:payload.sourceDocumentId,sha256:payload.sourceSha256}]})};
+    const failure=new SourceFactLedger(pool,async(client,input)=>{await projector.project(client,input);throw Error('Synthetic failure after projection');});
+    await expect(failure.receive(payload,authority)).rejects.toThrow('Synthetic failure after projection');
+    expect((await pool.query('SELECT count(*)::int n FROM climbing.records')).rows[0].n).toBe(0);
+    expect((await pool.query('SELECT count(*)::int n FROM climbing.source_revisions')).rows[0].n).toBe(0);
+    const ledger=new SourceFactLedger(pool,(client,input)=>projector.project(client,input));
+    const receipt=await ledger.receive(payload,authority);expect(await ledger.receive(payload,authority)).toEqual(receipt);
+    const page=await store.page(['MEMBERS']);expect(page.records).toHaveLength(4);
+    const boulder=page.records.find(r=>r.kind==='BOULDER')!;
+    const alias='climbing_ingest:'+payload.sourceId+':boulder';expect((await store.record(alias,['MEMBERS'])).id).toBe(boulder.id);
+    const field={...boulder.establishment[0]!,id:'field:'+randomUUID(),origin:'DEVELOPMENT' as const,citationId:'retained-field-visit'};
+    await store.edit(authority.actor,boulder.id,{mutationId:randomUUID(),expectedRevision:boulder.revision,reset:[],patch:{
+      name:'Field name',stage:'DEVELOPMENT_ADVANCED',spatial:boulder.spatial,establishment:[field]}});
+    const withdrawal=structuredClone(payload);withdrawal.idempotencyKey=randomUUID();
+    for(const fact of withdrawal.facts){fact.previousRevisionId=fact.revisionId;fact.revisionId=randomUUID();fact.revision++;
+      fact.operation='retract';fact.value=null;fact.retractionReason='Source withdrawn';
+      fact.factSha256=canonicalHash(reviewedFactHashInput(fact));fact.approval.factSha256=fact.factSha256;}
+    await ledger.receive(withdrawal,authority);
+    await expect(store.record(alias,['MEMBERS'])).rejects.toThrow(/unavailable/u);
+    const retained=await store.record(alias,['PUBLIC','MEMBERS','PRIVATE']);
+    expect(retained).toMatchObject({id:boulder.id,name:'Field name',stage:'DEVELOPMENT_ADVANCED',establishment:[field]});
+    const changes=await store.changes(['PUBLIC','MEMBERS','PRIVATE'],'0');
+    expect(changes.changes.find(c=>c.id===boulder.id)!.learning).toMatchObject({object:{eligible:false},area:{eligible:true,region:{radiusMetres:120}}});
+    expect((await store.page(['PUBLIC','MEMBERS','PRIVATE'])).records).toHaveLength(4);
+  });
+});

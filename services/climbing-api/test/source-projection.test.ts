@@ -1,0 +1,95 @@
+import {randomUUID} from 'node:crypto';
+import {describe,it,expect} from 'vitest';
+import {planSourceProjection,type SourceHead} from '../src/source-projection.js';
+import {newSourceRecord,contribute,type RecordState} from '../../../src/climbing/record-state.js';
+import {assertClimbingGraph,type Visibility} from '../../../src/climbing/model.js';
+import {sourcePayload,sourcePointValue} from './source-fixtures.js';
+
+function heads(subject='boulder',visibility:Visibility='MEMBERS',coordinates:[number,number]=[-8,39],start=1,sourceId=randomUUID()):SourceHead[]{
+  const p=sourcePayload(),fact={...p.facts[0]!,sourceSubjectId:subject,visibility};
+  const base={sourceSystem:'CLIMBING_INGEST' as const,sourceId,receivedAt:'2026-11-05T12:00:00Z'};
+  return [{...base,sequence:start,fact},{...base,sequence:start+1,fact:{...fact,field:'spatial_observation',observationId:'position:'+subject,
+    revisionId:randomUUID(),value:sourcePointValue(subject,coordinates)}}];
+}
+function apply(plan:ReturnType<typeof planSourceProjection>,previous:ReadonlyMap<string,RecordState>=new Map()){
+  const states=new Map(previous),aliases=new Map<string,string>();
+  for(const item of plan){const before=states.get(item.id);states.set(item.id,before?contribute(before,item.contribution):newSourceRecord(item.id,item.contribution));
+    for(const alias of [item.id,...item.aliases])aliases.set(alias,item.id);}
+  assertClimbingGraph([...states.values()].map(s=>s.record));return {states,aliases};
+}
+describe('canonical source topology',()=>{
+  it('creates one permanent boulder with its generated hierarchy independent of fact array order',()=>{
+    const input=heads(),first=planSourceProjection(input,new Map(),new Map());
+    expect(planSourceProjection([...input].reverse(),new Map(),new Map())).toEqual(first);
+    const {states,aliases}=apply(first),boulder=[...states.values()].find(s=>s.record.kind==='BOULDER')!.record;
+    expect(states.get(boulder.parentId!)!.record.kind).toBe('SECTOR');expect(states.size).toBe(4);
+    expect(aliases.get('climbing_ingest:'+input[0]!.sourceId+':boulder')).toBe(boulder.id);
+    expect(boulder.spatial.horizontalUncertaintyMetres).toBe(80);
+    expect(planSourceProjection(input,states,aliases)).toEqual([]);
+  });
+  it('does not let hidden positions change a public generated outline or marker',()=>{
+    const sourceId=randomUUID(),publicInput=heads('public','PUBLIC',[-8,39],1,sourceId);
+    const publicPlan=planSourceProjection(publicInput,new Map(),new Map());
+    const both=planSourceProjection([...publicInput,...heads('hidden','PRIVATE',[-8.0002,39.0001],3,sourceId)],new Map(),new Map());
+    const visible=(plan:typeof both)=>plan.filter(p=>p.contribution.fields.visibility==='PUBLIC');
+    const projected=visible(both).map(p=>({id:p.id,fields:p.contribution.fields}));
+    expect(projected).toEqual(visible(publicPlan).map(p=>({id:p.id,fields:p.contribution.fields})));
+    const {states}=apply(both);expect([...states.values()].filter(s=>s.record.kind==='BOULDER')).toHaveLength(2);
+  });
+  it('preserves aliases and a human correction through a later source revision',()=>{
+    const input=heads(),initial=apply(planSourceProjection(input,new Map(),new Map()));
+    const id=initial.aliases.get('climbing_ingest:'+input[0]!.sourceId+':boulder')!,state=initial.states.get(id)!;
+    state.corrections.name='Editor spelling';state.record.name='Editor spelling';
+    const updated=structuredClone(input);updated[0]!.sequence=3;updated[0]!.fact.value='New source spelling';updated[0]!.fact.revisionId=randomUUID();
+    const next=apply(planSourceProjection(updated,initial.states,initial.aliases),initial.states);
+    expect(next.states.get(id)!.record.name).toBe('Editor spelling');
+    expect([...next.states.values()].filter(s=>s.record.kind==='BOULDER')).toHaveLength(1);
+  });
+  it('withdraws source-only objects and generated context without deleting their identities',()=>{
+    const input=heads(),initial=apply(planSourceProjection(input,new Map(),new Map()));
+    const withdrawn=input.map((row,i)=>({...row,sequence:i+3,fact:{...row.fact,operation:'retract' as const,value:null,retractionReason:'Source withdrawn',revisionId:randomUUID()}}));
+    const next=apply(planSourceProjection(withdrawn,initial.states,initial.aliases),initial.states);
+    expect(next.states.size).toBe(initial.states.size);expect([...next.states.values()].every(s=>s.record.stage==='ARCHIVED')).toBe(true);
+  });
+  it('retains an unnamed boulder lead privately without inventing an established location',()=>{
+    const input=heads().slice(0,1);input[0]!.fact.field='map_position';input[0]!.fact.value={label:'15'};
+    const initial=apply(planSourceProjection(input,new Map(),new Map()));
+    expect(initial.states.size).toBe(2);
+    expect([...initial.states.values()].every(s=>s.record.visibility==='PRIVATE'&&s.record.stage==='POTENTIAL_UNVISITED'&&
+      s.record.establishment.length===0&&s.record.spatial.point===null)).toBe(true);
+    expect(planSourceProjection(input,initial.states,initial.aliases)).toEqual([]);
+    const withdrawn=input.map(row=>({...row,sequence:2,fact:{...row.fact,operation:'retract' as const,value:null,retractionReason:'Withdrawn'}}));
+    const next=apply(planSourceProjection(withdrawn,initial.states,initial.aliases),initial.states);
+    expect([...next.states.values()].every(s=>s.record.stage==='ARCHIVED')).toBe(true);
+  });
+  it('keeps independent editor work reachable after its source-only hierarchy is withdrawn',()=>{
+    const input=heads(),initial=apply(planSourceProjection(input,new Map(),new Map()));
+    const boulder=[...initial.states.values()].find(s=>s.record.kind==='BOULDER')!;
+    boulder.corrections.name='Editor name';boulder.record.name='Editor name';
+    const withdrawn=input.map((row,i)=>({...row,sequence:i+3,fact:{...row.fact,operation:'retract' as const,value:null,retractionReason:'Source withdrawn'}}));
+    const next=apply(planSourceProjection(withdrawn,initial.states,initial.aliases),initial.states);
+    expect(next.states.get(boulder.record.id)!.record.name).toBe('Editor name');
+    for(const state of next.states.values())expect(state.record).toMatchObject({stage:'POTENTIAL_UNVISITED',visibility:'PRIVATE',
+      establishment:[],spatial:{point:null,footprint:null}});
+    expect(planSourceProjection(withdrawn,next.states,initial.aliases)).toEqual([]);
+  });
+  it('structures source access into an owning sector, parking, approach and authored segment',()=>{
+    const input=heads('sector').slice(0,1);input[0]!.fact.subjectKind='sector';
+    const route={...input[0]!,sequence:2,fact:{...input[0]!.fact,field:'approach_route',observationId:'printed-access',revisionId:randomUUID(),
+      value:{schemaVersion:1,name:'Northern approach',parking:{name:'Lower parking',point:[-8,39],where:'By the bridge'},
+        directions:'Follow the signed path',minutes:10,metres:400,steepnessStars:2,safetyStars:1,
+        line:{type:'LineString',coordinates:[[-8,39],[-8.001,39.002]]},lineOrigin:'linked-map'}}};
+    input.push(route);const initial=apply(planSourceProjection(input,new Map(),new Map()));
+    const records=[...initial.states.values()].map(s=>s.record),approach=records.find(r=>r.kind==='APPROACH')!;
+    expect(approach).toMatchObject({name:'Northern approach',description:'Follow the signed path',parentId:approach.sectorId,segmentIds:expect.any(Array)});
+    expect(approach.segmentIds).toHaveLength(1);
+    expect(initial.states.get(approach.parkingId!)!.record.sectorIds).toEqual([approach.sectorId]);
+    expect(records.every(r=>!r.establishment.length)).toBe(true);
+    expect(planSourceProjection(input,initial.states,initial.aliases)).toEqual([]);
+    const revised=structuredClone(input);revised[1]!.sequence=3;revised[1]!.fact.operation='retract';revised[1]!.fact.value=null;
+    const next=apply(planSourceProjection(revised,initial.states,initial.aliases),initial.states);
+    expect(next.states.get(approach.id)!.record.stage).toBe('ARCHIVED');
+    expect(next.states.get(approach.parkingId!)!.record.stage).toBe('ARCHIVED');
+    expect(next.states.get(approach.segmentIds[0]!)!.record.stage).toBe('ARCHIVED');
+  });
+});

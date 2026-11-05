@@ -42,6 +42,15 @@ describe('one effective record',()=>{
     expect(withdrawn.record.establishment).toEqual(human.establishment);
     expect(learningEligibility(withdrawn.record)).toMatchObject({eligible:true,evidence:{id:'field-confirmation'}});
   });
+  it('refreshes source observations alongside independent development observations',()=>{
+    const first=newSourceRecord('native-id',contribution()),human={...record().establishment[0]!,id:'field-confirmation',origin:'DEVELOPMENT' as const};
+    const corrected=editRecord(first,edit(1,{establishment:[human]}));
+    const incoming=contribution(2);incoming.fields.establishment=[{...incoming.fields.establishment[0]!,id:'updated-source',horizontalUncertaintyMetres:150}];
+    const next=contribute(corrected,incoming);
+    expect(next.record.establishment.map(e=>e.id)).toEqual(['field-confirmation','updated-source']);
+    expect(next.record.establishment.find(e=>e.id==='updated-source')!.horizontalUncertaintyMetres).toBe(150);
+    expect(contribute(next,{...incoming,revision:3,withdrawn:true}).record.establishment).toEqual([human]);
+  });
   it('rejects stale edits, source regressions and changing an already delivered revision',()=>{
     const state=newSourceRecord('native-id',contribution(3));
     expect(()=>editRecord(state,edit(0,{name:'Lost update'}))).toThrow(/record changed/u);

@@ -1,13 +1,14 @@
 import {z} from 'zod';
 import {ClimbingRecordSchema,PointSchema,PolygonSchema,type ClimbingRecord,type RecordFields} from '../../../dist/climbing/model.js';
 import {CharacteristicMutationValueSchema} from '../../../dist/climbing/characteristics.js';
-import {RecordStateSchema,canonicalValue,replaceRecordReferences,type RecordState,type Contribution} from '../../../dist/climbing/record-state.js';
+import {RecordStateSchema,canonicalValue,resolveRecordState,replaceRecordReferences,type RecordState,type Contribution} from '../../../dist/climbing/record-state.js';
 import {SourceSpatialObservationV1Schema,ReviewedFactRevisionV1Schema} from '../../../dist/climbing/spatial-observations.js';
 import {sourceSubjectPlace} from '../../../dist/source-subject.js';
 import {TopoPresentationSchema} from '../../../dist/model.js';
 import {ApproachSectionSchema,joinApproachCoordinates} from '../../../dist/climbing/approach-network.js';
 import {planBackfill,type ClimbingSnapshot} from './backfill.js';
 import {canonicalHash as hash} from './canonical-hash.js';
+import {planSourceProjection,type SourceHead} from './source-projection.js';
 
 // These are the operator's immutable, owner-produced exports, not an application
 // database connection or a new runtime transport. Every input row is retained.
@@ -326,6 +327,21 @@ export function convertLegacyExports(rockdev:Export,rockdb:Export,snapshotId:str
     entry.state.record.visibility='MEMBERS';
     for(const target of [entry.state.record.parentId,entry.state.record.parkingId,...entry.state.record.segmentIds])if(target)pending.push(target);
   }
+  // Use the runtime source resolver for imported claim baselines too. Generated
+  // display outlines and parents are source results, not human overrides that
+  // would freeze the old tree on its first subsequent delivery.
+  const sourceHeads:SourceHead[]=[...current.values()].flat().map(row=>({sourceSystem:row.source_system??'CLIMBING_INGEST',
+    sourceId:row.source_id,sequence:Number(row.sequence),receivedAt:new Date(row.received_at).toISOString(),
+    fact:{...row.fact,sourceSubjectId:row.source_subject_id,subjectKind:row.subject_kind,field:row.field,
+      operation:row.operation,visibility:row.visibility,revisionId:row.revision_id}}));
+  const sourceAliases=new Map<string,string>();
+  for(const [key,id] of sourceIds){sourceAliases.set(key,id);sourceAliases.set('climbing_ingest:'+key,id);}
+  for(const entry of entries.values())for(const alias of [entry.state.record.id,...entry.aliases])sourceAliases.set(alias,entry.state.record.id);
+  for(const planned of planSourceProjection(sourceHeads,new Map([...entries].map(([id,entry])=>[id,entry.state])),sourceAliases)){
+    const entry=entries.get(planned.id);if(!entry)throw Error('Source topology is absent from the owner export');
+    entry.state.contributions=entry.state.contributions.filter(c=>c.key!==planned.contribution.key).concat(planned.contribution);
+    entry.aliases.push(...planned.aliases);
+  }
   for(const entry of entries.values()){
     const record=entry.state.record;
     if(nativeIds.has(record.id)||rd('parkings').some(p=>p.id===record.id)||record.kind==='APPROACH')entry.aliases.push(`rockdev:${rockdev.header.producerId}:${record.id}`);
@@ -341,13 +357,16 @@ export function convertLegacyExports(rockdev:Export,rockdb:Export,snapshotId:str
     }
     // Combined claim arrays are reducer results, not editor overrides.
     if(active.length){delete corrections.sources;
-      const development=record.establishment.some(e=>e.origin==='DEVELOPMENT');if(!development)delete corrections.establishment;}
+      const development=record.establishment.filter(e=>e.origin==='DEVELOPMENT');
+      if(development.length)corrections.establishment=development;else delete corrections.establishment;}
     // A source-only subject withdrawn before migration has no independent
     // editor state. Its archived defaults are not human overrides; a future
     // approved revision must be able to establish that same identity again.
-    if(!active.length&&entry.state.contributions.length&&!nativeIds.has(record.id))
+    if(entry.state.contributions.length&&!nativeIds.has(record.id))
       for(const key of Object.keys(corrections))delete corrections[key];
-    entry.state=RecordStateSchema.parse({...entry.state,record,corrections});entry.aliases=[...new Set(entry.aliases)];
+    const state={...entry.state,record,corrections};
+    entry.state=RecordStateSchema.parse({...state,record:{...resolveRecordState(state),revision:record.revision}});
+    entry.aliases=[...new Set(entry.aliases)];
   }
   for(const [oldId,target] of redirects){const id=redirected(target),entry=entries.get(id);if(!entry)throw Error('A legacy redirect has no target');
     if(entries.get(oldId)?.state.record.stage!=='ARCHIVED')throw Error('A legacy redirect would hide an active identity');

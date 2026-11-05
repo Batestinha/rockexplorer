@@ -86,7 +86,9 @@ export class ClimbingStore{
     const rows=(await client.query('SELECT state FROM climbing.records ORDER BY id LIMIT 50001')).rows;
     if(rows.length>50000)throw Error('Source graph exceeds its transaction bound');
     const current=new Map(rows.map(row=>{const state=RecordStateSchema.parse(row.state);return [state.record.id,state];}));
-    const aliases=new Map<string,string>((await client.query('SELECT alias,record_id FROM climbing.aliases')).rows.map(row=>[row.alias,row.record_id]));
+    const aliasRows=(await client.query('SELECT alias,record_id FROM climbing.aliases LIMIT 250001')).rows;
+    if(aliasRows.length>250000)throw Error('Source aliases exceed their transaction bound');
+    const aliases=new Map<string,string>(aliasRows.map(row=>[row.alias,row.record_id]));
     const adopted=new Map<string,string>(),changed=new Map<string,RecordState>();
     for(const input of inputs){
       const id=aliases.get(input.id)??input.id;RecordIdSchema.parse(id);

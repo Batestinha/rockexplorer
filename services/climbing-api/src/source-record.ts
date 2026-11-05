@@ -29,7 +29,7 @@ export function sourceRecordContribution(input:{key:string;sourceId:string;subje
   const uncertainty=canonicalValue(point)===canonicalValue(resolved.position)?resolved.positionUncertaintyMetres:null;
   fields.spatial={point,footprint,horizontalUncertaintyMetres:uncertainty,
     precision:point?uncertainty!==null&&uncertainty<=10?'PRECISE':'APPROXIMATE':'UNKNOWN',
-    evidenceIds:active.filter(r=>r.fact.field==='spatial_observation').map(r=>r.fact.revisionId)};
+    evidenceIds:active.filter(r=>r.fact.field==='spatial_observation').map(r=>r.fact.revisionId).sort()};
   fields.stage=active.length?(input.established?'DEVELOPMENT_ADVANCED':'POTENTIAL_UNVISITED'):'ARCHIVED';
   fields.visibility=input.established?(active.some(r=>r.fact.visibility==='PRIVATE')?'PRIVATE':active.some(r=>r.fact.visibility==='MEMBERS')?'MEMBERS':'PUBLIC'):'PRIVATE';
   fields.description=resolved.description;
@@ -57,7 +57,7 @@ export function sourceRecordContribution(input:{key:string;sourceId:string;subje
       position:geometry?.type==='Point'?geometry:null,horizontalUncertaintyMetres:spatial.positionalUncertainty?.horizontalMetres??null,
       containingArea:spatial.extent??(geometry?.type==='Polygon'?geometry:null),confidenceLevel:spatial.positionalUncertainty?.confidenceLevel??null,
       citationId:fact.observationId,revision:new Date(receivedAt).getTime()};
-  });
+  }).sort((a,b)=>a.id.localeCompare(b.id));
   return {key:input.key,revision:Math.max(1,...rows.map(r=>r.sequence)),withdrawn:!active.length,
     fields:RecordFieldsSchema.parse(fields),claimIds:rows.map(r=>r.fact.revisionId)};
 }

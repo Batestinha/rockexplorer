@@ -39,7 +39,7 @@ export class CoreConflict extends Error{
   constructor(readonly code:'REVISION_CONFLICT'|'DELIVERY_CONFLICT'|'SOURCE_REVISION_CONFLICT',message:string){super(message);}
 }
 const restrictiveness:Record<Visibility,number>={PUBLIC:0,MEMBERS:1,PRIVATE:2};
-function resolved(state:RecordState):ClimbingRecord{
+export function resolveRecordState(state:RecordState):ClimbingRecord{
   const active=state.contributions.filter(c=>!c.withdrawn).sort((a,b)=>a.key.localeCompare(b.key));
   // Resolution is deterministic and does not depend on transport arrival order.
   // Conflicting source values remain in contributions; a correction selects one.
@@ -48,7 +48,12 @@ function resolved(state:RecordState):ClimbingRecord{
   if(active.length){
     if(!Object.hasOwn(state.corrections,'sources'))fields.sources=active.flatMap(c=>c.fields.sources)
       .filter((s,i,all)=>all.findIndex(other=>other.sourceId===s.sourceId&&other.subjectId===s.subjectId)===i);
-    if(!Object.hasOwn(state.corrections,'establishment'))fields.establishment=active.flatMap(c=>c.fields.establishment);
+    // Independent development observations supplement source observations. They
+    // must not freeze the source's old coordinates or survive its retraction as
+    // though an editor had independently observed them. An explicit correction
+    // to an observation with the same ID still wins, including a withdrawal.
+    fields.establishment=[...new Map([...active.flatMap(c=>c.fields.establishment),...state.corrections.establishment??[]]
+      .map(evidence=>[evidence.id,evidence])).values()].sort((a,b)=>a.id.localeCompare(b.id));
     // Never publish a private source merely because another source is public.
     // Publication is a distinct, authorized human command.
     fields.visibility=[fields.visibility,...active.map(c=>c.fields.visibility)]
@@ -75,7 +80,7 @@ export function newSourceRecord(id:string,contribution:Contribution):RecordState
   if(c.withdrawn)throw Error('A withdrawn contribution cannot create a record');
   const record=ClimbingRecordSchema.parse({id,revision:0,...c.fields});
   const state={record,createdByHuman:false,contributions:[c],corrections:{}};
-  return {...state,record:resolved(state)};
+  return {...state,record:resolveRecordState(state)};
 }
 export function contribute(state:RecordState,input:Contribution):RecordState{
   const contribution=ContributionSchema.parse(input),previous=state.contributions.find(c=>c.key===contribution.key);
@@ -87,7 +92,7 @@ export function contribute(state:RecordState,input:Contribution):RecordState{
     if(contribution.revision<previous.revision)throw new CoreConflict('SOURCE_REVISION_CONFLICT','The source contribution is older than its current revision');
   }
   const next={...state,contributions:[...state.contributions.filter(c=>c.key!==contribution.key),contribution]};
-  return {...next,record:resolved(next)};
+  return {...next,record:resolveRecordState(next)};
 }
 export function editRecord(state:RecordState,input:Edit):RecordState{
   const edit=EditSchema.parse(input);
@@ -95,7 +100,7 @@ export function editRecord(state:RecordState,input:Edit):RecordState{
   if(edit.reset.length&&!state.contributions.some(c=>!c.withdrawn))throw new CoreConflict('SOURCE_REVISION_CONFLICT','There is no current source value to restore');
   const corrections:RecordPatch={...state.corrections,...edit.patch};
   for(const key of edit.reset)delete corrections[key];
-  const next={...state,corrections};return {...next,record:resolved(next)};
+  const next={...state,corrections};return {...next,record:resolveRecordState(next)};
 }
 export function sourceConflicts(state:RecordState){
   const active=state.contributions.filter(c=>!c.withdrawn),fields=Object.keys(RecordFieldsSchema.shape) as (keyof RecordFields)[];
@@ -128,7 +133,7 @@ export function mergeRecordStates(target:RecordState,source:RecordState,input:Me
   }
   const next:RecordState={record:target.record,createdByHuman:target.createdByHuman||source.createdByHuman,
     corrections:RecordFieldsSchema.partial().strict().parse(corrections),contributions:[...contributions.values()]};
-  return {...next,record:resolved(next)};
+  return {...next,record:resolveRecordState(next)};
 }
 
 /** Relationships in retained source inputs and human overrides move with a
