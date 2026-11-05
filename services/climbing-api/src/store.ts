@@ -7,6 +7,7 @@ import {learningSupport} from '../../../dist/climbing/learning.js';
 
 export type CoreActor={id:string;decisionId:string};
 export type CoreReceipt={record:ClimbingRecord;sequence:string;replayed:boolean};
+export type SourceContribution={id:string;contribution:Contribution;aliases:string[]};
 const digest=(value:unknown)=>createHash('sha256').update(canonicalValue(value)).digest('hex');
 export class CoreUnavailable extends Error{}
 const visible=`id IN(SELECT id FROM climbing.readable_ids($1::text[]))`;
@@ -76,6 +77,61 @@ export class ClimbingStore{
       return {state:current?contribute(current,contribution):newSourceRecord(id,contribution),
         operation:current?'CONTRIBUTE':'CREATE',aliases,unchanged:current?.contributions.some(c=>canonicalValue(c)===canonicalValue(contribution))??false};
     });
+  }
+  /** Called only inside the owner's source-ledger transaction, holding the
+   * climbing write lock. Parents, children and generated access components are
+   * checked as one graph, so producer array order cannot create half a tree. */
+  async projectSources(client:PoolClient,actor:CoreActor,mutationId:string,inputs:readonly SourceContribution[]){
+    if(inputs.length>5000)throw Error('Source projection exceeds its transaction bound');
+    const rows=(await client.query('SELECT state FROM climbing.records ORDER BY id LIMIT 50001')).rows;
+    if(rows.length>50000)throw Error('Source graph exceeds its transaction bound');
+    const current=new Map(rows.map(row=>{const state=RecordStateSchema.parse(row.state);return [state.record.id,state];}));
+    const aliases=new Map<string,string>((await client.query('SELECT alias,record_id FROM climbing.aliases')).rows.map(row=>[row.alias,row.record_id]));
+    const adopted=new Map<string,string>(),changed=new Map<string,RecordState>();
+    for(const input of inputs){
+      const id=aliases.get(input.id)??input.id;RecordIdSchema.parse(id);
+      for(const alias of new Set([id,...input.aliases])){
+        RecordIdSchema.parse(alias);
+        const owner=aliases.get(alias)??adopted.get(alias)??(current.has(alias)?alias:undefined);
+        if(owner&&owner!==id)throw new CoreConflict('DELIVERY_CONFLICT','A source alias belongs to another record');
+        if(!aliases.has(alias))adopted.set(alias,id);
+      }
+      const before=changed.get(id)??current.get(id),claim=input.contribution;
+      const next=before?contribute(before,claim):claim.withdrawn?RecordStateSchema.parse({
+        record:{...claim.fields,id,revision:1,stage:'ARCHIVED'},createdByHuman:false,contributions:[claim],corrections:{}}):newSourceRecord(id,claim);
+      if(next!==before)changed.set(id,{...next,record:{...next.record,revision:(current.get(id)?.record.revision??0)+1}});
+    }
+    for(const [alias,id] of adopted)aliases.set(alias,id);
+    for(const [id,initial] of changed){
+      let state=initial;
+      const references=new Set<string>();
+      for(const fields of [state.record,state.corrections,...state.contributions.map(c=>c.fields)])
+        for(const ref of [fields.parentId,fields.sectorId,fields.parkingId,...fields.sectorIds??[],...fields.segmentIds??[],
+          ...fields.media?.flatMap(m=>[...m.problemIds,...m.presentation?.routes.map(r=>r.problemId)??[]])??[]])if(ref)references.add(ref);
+      for(const ref of references){const target=aliases.get(ref);if(target&&target!==ref)state=replaceRecordReferences(state,ref,target);}
+      changed.set(id,state);
+    }
+    assertClimbingGraph([...new Map([...current,...changed]).values()].map(state=>state.record));
+    const dependants=(await client.query(`WITH RECURSIVE affected(id) AS (
+      SELECT record_id FROM climbing.read_dependencies WHERE target_id=ANY($1::text[])
+      UNION SELECT r.record_id FROM climbing.read_dependencies r JOIN affected a ON a.id=r.target_id
+    ) SELECT r.id,r.state,climbing.record_audiences(r.id) audiences,climbing.projection_scope(r.id) projection_scope
+      FROM affected a JOIN climbing.records r ON r.id=a.id ORDER BY r.id`,[[...changed.keys()]])).rows;
+    for(const state of changed.values())await client.query(`INSERT INTO climbing.records(id,revision,state) VALUES($1,$2,$3)
+      ON CONFLICT(id) DO UPDATE SET revision=excluded.revision,state=excluded.state,updated_at=clock_timestamp()`,
+      [state.record.id,state.record.revision,JSON.stringify(state)]);
+    for(const dependant of dependants){
+      if(changed.has(dependant.id))continue;
+      const scope=(await client.query('SELECT climbing.record_audiences($1) audiences,climbing.projection_scope($1) projection_scope',[dependant.id])).rows[0];
+      if(canonicalValue(scope.audiences)===canonicalValue(dependant.audiences)&&canonicalValue(scope.projection_scope)===canonicalValue(dependant.projection_scope))continue;
+      const state=RecordStateSchema.parse(dependant.state);state.record.revision++;
+      await client.query('UPDATE climbing.records SET revision=$2,state=$3,updated_at=clock_timestamp() WHERE id=$1',
+        [state.record.id,state.record.revision,JSON.stringify(state)]);changed.set(state.record.id,state);
+    }
+    for(const [alias,id] of adopted)await client.query('INSERT INTO climbing.aliases(alias,record_id) VALUES($1,$2)',[alias,id]);
+    for(const state of changed.values())await client.query(`INSERT INTO climbing.changes(record_id,revision,operation,actor,decision_id,mutation_id,state)
+      VALUES($1,$2,$3,$4,$5,$6,$7)`,[state.record.id,state.record.revision,current.has(state.record.id)?'CONTRIBUTE':'CREATE',
+      actor.id,actor.decisionId,mutationId,JSON.stringify(state)]);
   }
   async edit(actor:CoreActor,id:string,edit:Edit){
     return this.mutate(actor,edit.mutationId,{operation:'EDIT',id,edit},async client=>{

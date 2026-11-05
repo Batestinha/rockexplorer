@@ -1,0 +1,48 @@
+import {randomUUID} from 'node:crypto';
+import {describe,it,expect} from 'vitest';
+import {sourceRecordContribution,type CurrentSourceFact} from '../src/source-record.js';
+import {sourcePayload} from './source-fixtures.js';
+import {learningSupport} from '../../../src/climbing/learning.js';
+import {SourceSpatialObservationV1Schema} from '../../../src/climbing/spatial-observations.js';
+
+function fixture(){
+  const p=sourcePayload(),name=p.facts[0]!;
+  const spatial=SourceSpatialObservationV1Schema.parse({schemaVersion:1,contract:'source.spatial-observation.v1',
+    subject:{sourceSubjectId:name.sourceSubjectId,kind:'boulder',parentSourceSubjectId:'sector'},role:'subject_position',
+    raw:{basis:'source_geometry',coordinateText:null,geometryText:'source point',precisionText:null,uncertaintyText:'within 80 metres',extentText:null,
+      relativeLocation:null,crs:'EPSG:4326',datum:'WGS84',axisOrder:'longitude_latitude'},
+    normalized:{crs:'EPSG:4326',geometry:{type:'Point',coordinates:[-8,39]}},sourcePrecision:null,
+    positionalUncertainty:{horizontalMetres:80,confidenceLevel:0.95,method:'stated by source'},extent:null,
+    normalization:{recipeVersion:'test',software:'test',softwareVersion:'1',operation:'identity',grids:[],warnings:[]},
+    unknownReasons:{crs:null,datum:null,axisOrder:null,sourcePrecision:'not stated',positionalUncertainty:null,normalization:null,extent:'not stated'}});
+  const rows:CurrentSourceFact[]=[{sequence:1,receivedAt:'2026-11-05T12:00:00Z',fact:name},
+    {sequence:2,receivedAt:'2026-11-05T12:01:00Z',fact:{...name,revisionId:randomUUID(),observationId:'position',field:'spatial_observation',value:spatial}}];
+  return {rows,input:{key:'climbing_ingest:'+p.sourceId+':'+name.sourceSubjectId,sourceId:p.sourceId,subjectId:name.sourceSubjectId,kind:'BOULDER' as const,parentId:'sector',rows,established:true}};
+}
+describe('source to canonical record resolution',()=>{
+  it('keeps approximate source positions as bounded area evidence, never precise object labels',()=>{
+    const {input}=fixture(),contribution=sourceRecordContribution(input),support=learningSupport(contribution.fields);
+    expect(contribution.fields.spatial).toMatchObject({precision:'APPROXIMATE',horizontalUncertaintyMetres:80});
+    expect(support.object.eligible).toBe(false);expect(support.area).toMatchObject({eligible:true,region:{type:'POSITION_UNCERTAINTY',radiusMetres:80}});
+    expect(contribution.fields.media).toEqual([]);
+  });
+  it('does not turn a display outline or a moved display point into measurement evidence',()=>{
+    const {input}=fixture();
+    const display={point:{type:'Point' as const,coordinates:[-8.01,39] as [number,number]},
+      footprint:{type:'Polygon' as const,coordinates:[[[-8.02,38.99],[-7.99,38.99],[-7.99,39.01],[-8.02,38.99]]] as [number,number][][]}};
+    const contribution=sourceRecordContribution({...input,display});
+    expect(contribution.fields.spatial.horizontalUncertaintyMetres).toBe(null);
+    expect(contribution.fields.establishment[0]).toMatchObject({position:{type:'Point',coordinates:[-8,39]},containingArea:null});
+    expect(learningSupport(contribution.fields).area.eligible).toBe(false);
+  });
+  it('uses current scalar claims, keeps all claim identities and normalizes retained editor characteristics',()=>{
+    const {input,rows}=fixture(),base=rows[0]!;
+    const extra=(field:string,value:unknown,sequence:number)=>({...base,sequence,fact:{...base.fact,field,value,revisionId:randomUUID(),observationId:field+sequence}});
+    const contribution=sourceRecordContribution({...input,kind:'PROBLEM',parentId:'boulder',rows:[...rows,
+      extra('grade','6B',3),extra('grade',{alternatives:['6B','6C']},4),extra('description','Printed description',5),
+      extra('characteristic:HIGHBALL',{key:'HIGHBALL',valueSchemaVersion:1,payload:{heightMetres:6},source:'FIELD'},6)]});
+    expect(contribution.fields.grade).toEqual({system:'UNSPECIFIED',value:'6B'});
+    expect(contribution.fields.description).toBe('Printed description');expect(contribution.claimIds).toHaveLength(6);
+    expect(contribution.fields.characteristics).toEqual([{key:'HIGHBALL',valueSchemaVersion:1,value:{heightMetres:6}}]);
+  });
+});

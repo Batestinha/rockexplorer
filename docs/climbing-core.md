@@ -196,9 +196,33 @@ the retained release directory below.
 
 The next intake boundary can verify existing producer approvals against Platform
 and obtain fresh seals from Rockingest or Rockdev, retaining their exact source
-and reviewer bindings. Eight focused authorization/proof tests and the backend
-build pass. Platform `9154d8f0` adds the dedicated producer-approval route but is
-not yet deployed. These intake modules are not yet a running delivery path.
+and reviewer bindings. Nineteen focused boundary, authorization, proof and intake
+tests and the backend build pass. Platform `9154d8f0` adds the dedicated
+producer-approval route but is not yet deployed. These intake modules are not
+yet a running delivery path.
+
+Schema 5 adds immutable source revision and delivery ledgers. Fact heads,
+canonical record changes, visibility-dependent cache events and the receipt can
+commit in one transaction. Current approval and source proof are checked after
+acquiring the write lock, including on replay. Automatic derivations record
+`service:rockingest` as their actor rather than attributing a new decision to the
+person named in a historical envelope. Producer credentials are distinct from
+editor and viewer credentials. The existing versioned delivery envelopes remain
+unchanged. Twenty-two PostgreSQL transaction tests pass; three source-mapping
+tests cover approximate area evidence, generated display geometry and retained
+editor characteristics. The complete source-tree mapper and application adapters
+remain activation gates.
+
+The fifth disposable restore also imports the full predecessor history from
+hash-checked owner exports: 62,578 source revisions and 28,436 current heads,
+through sequence 62,608. These match the retained originals, alongside all 4,062
+records and 14,741 aliases. Snapshot `40236346-9889-48e5-9e6e-1a6fb561fa3f`
+has SHA-256 `17ad2a1294f08ebb7a416a515e77451c995bf4874404cfafd690f5de4b262109`.
+The rehearsal caught and fixed the source export envelope handling and collects
+table statistics before checking the full predecessor graph. A subsequent source
+revision can continue its original chain. This rehearsal includes the withdrawn
+source-default correction, but still uses the earlier exports; a synchronized
+final export is required before authority changes.
 
 Release receipts and narrow rollback backups are retained on strongsidecar under
 `/var/lib/topomare/releases/rx-core-20261105`, owned by the Topomare application

@@ -28,6 +28,7 @@ suite('climbing database transactions',()=>{
     await pool.query(await readFile(new URL('../../../db/climbing/002_backfill.sql',import.meta.url),'utf8'));
     await pool.query(await readFile(new URL('../../../db/climbing/003_read_scope.sql',import.meta.url),'utf8'));
     await pool.query(await readFile(new URL('../../../db/climbing/004_projection_scope.sql',import.meta.url),'utf8'));
+    await pool.query(await readFile(new URL('../../../db/climbing/005_source_ledger.sql',import.meta.url),'utf8'));
     store=new ClimbingStore(pool);
   });
   afterAll(async()=>{await pool?.end();if(admin&&database){await admin.query(`DROP DATABASE ${database}`);await admin.end();}});
@@ -180,7 +181,7 @@ suite('climbing database transactions',()=>{
     await admin.query(`CREATE DATABASE ${isolated}`);url.pathname='/'+isolated;
     const db=new pg.Pool({connectionString:url.href});
     try{
-      for(const file of ['001_core.sql','002_backfill.sql','003_read_scope.sql','004_projection_scope.sql'])await db.query(await readFile(new URL('../../../db/climbing/'+file,import.meta.url),'utf8'));
+      for(const file of ['001_core.sql','002_backfill.sql','003_read_scope.sql','004_projection_scope.sql','005_source_ledger.sql'])await db.query(await readFile(new URL('../../../db/climbing/'+file,import.meta.url),'utf8'));
       const hash=(v:unknown)=>createHash('sha256').update(canonicalValue(v)).digest('hex');
       const payload={id:'old-region',name:'Synthetic place'},original={origin:'rockdev',id:'old-region',revision:'7',payload,sha256:hash(payload)};
       const snapshot={snapshotId:randomUUID(),capturedAt:new Date().toISOString(),origins:[{application:'rockdev',watermark:'test-only',recordCount:1,exportSha256:hash([original])}],

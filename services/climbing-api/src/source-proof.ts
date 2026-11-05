@@ -40,19 +40,20 @@ export class HttpSourceProof implements SourceProofProvider{
   constructor(input:{rockingest:Endpoint;rockdev:Endpoint;archive:Endpoint},private readonly transport:typeof fetch=fetch){
     this.rockingest=endpoint(input.rockingest);this.rockdev=endpoint(input.rockdev);this.archive=endpoint(input.archive);
   }
-  private async request(provider:Endpoint,path:string,maximum:number,body?:unknown){
-    const signal=AbortSignal.timeout(10000);
+  private async request(provider:Endpoint,path:string,maximum:number,deadline:AbortSignal,body?:unknown){
+    const signal=AbortSignal.any([deadline,AbortSignal.timeout(10000)]);
     return boundedJson(await this.transport(provider.origin+path,{method:body===undefined?'GET':'POST',redirect:'error',signal,
       headers:{authorization:'Bearer '+provider.token,accept:'application/json','content-type':'application/json','cache-control':'no-store'},
       ...(body===undefined?{}:{body:JSON.stringify(body)})}),maximum,signal);
   }
   async verify(authorizationId:string,payload:ReviewedFactsEnvelope):Promise<SourceProof>{
     const binding={authorizationId,payloadSha256:canonicalHash(payload),idempotencyKey:payload.idempotencyKey};
+    const deadline=AbortSignal.timeout(30000);
     try{
       const proof=payload.sourceSystem==='ROCKDEV'
-        ?RockdevReviewSealV1Schema.parse(await this.request(this.rockdev,'/internal/v1/reviewed-facts/seal',8192,
+        ?RockdevReviewSealV1Schema.parse(await this.request(this.rockdev,'/internal/v1/reviewed-facts/seal',8192,deadline,
           {...binding,schemaVersion:1,contract:'rockdev.review-seal.request.v1'}))
-        :RockingestApprovalSealV2Schema.parse(await this.request(this.rockingest,'/internal/v2/approval-seal',128*1024,
+        :RockingestApprovalSealV2Schema.parse(await this.request(this.rockingest,'/internal/v2/approval-seal',128*1024,deadline,
           {...binding,schemaVersion:2,contract:'rockingest.approval-seal.request.v2'}));
       const {evidenceSha256,...unsigned}=proof,now=Date.now(),generated=Date.parse(proof.generatedAt),expires=Date.parse(proof.expiresAt);
       if(canonicalHash(unsigned)!==evidenceSha256||proof.authorizationId!==authorizationId||proof.payloadSha256!==binding.payloadSha256||
@@ -74,11 +75,12 @@ export class HttpSourceProof implements SourceProofProvider{
         proof.sources.some(s=>!expected.has(s.sourceDocumentId))||
         !proof.sources.some(s=>s.sourceDocumentId===payload.sourceDocumentId&&s.sha256===payload.sourceSha256))throw new SourceProofFailure();
       for(const source of proof.sources){
-        const receipt=CopyReceipt.parse(await this.request(this.archive,'/v1/source-copies/'+source.sourceDocumentId+'/receipt?sha256='+source.sha256,4096));
+        const receipt=CopyReceipt.parse(await this.request(this.archive,'/v1/source-copies/'+source.sourceDocumentId+'/receipt?sha256='+source.sha256,4096,deadline));
         const {receiptSha256,...original}=receipt;
         if(receipt.sourceDocumentId!==source.sourceDocumentId||receipt.sha256!==source.sha256||
           receipt.objectKey!=='source-copies/objects/'+source.sha256||canonicalHash(original)!==receiptSha256)throw new SourceProofFailure();
       }
+      if(Date.now()>=expires)throw new SourceProofFailure();
       return {evidenceSha256,sources:proof.sources};
     }catch(error){if(error instanceof SourceProofFailure)throw error;throw new SourceProofFailure();}
   }

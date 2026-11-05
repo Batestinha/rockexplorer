@@ -7,6 +7,7 @@ import {installBackfill,planBackfill} from './backfill.js';
 import {parseLegacyExport,convertLegacyExports} from './legacy-backfill.js';
 import {canonicalHash} from './canonical-hash.js';
 import {canonicalValue} from '../../../dist/climbing/record-state.js';
+import {compareSourceHistory} from './source-import.js';
 
 async function privateInput(path:string,maximum:number){
   if(!isAbsolute(path))throw Error('An absolute private input path is required');
@@ -35,7 +36,7 @@ try{
     if(command==='migrate'){
       const exists=(await pool.query("SELECT to_regclass('climbing.migrations') relation")).rows[0].relation;
       let version=exists?Number((await pool.query('SELECT max(version) version FROM climbing.migrations')).rows[0].version):0;
-      for(const [next,file] of [[1,'001_core.sql'],[2,'002_backfill.sql'],[3,'003_read_scope.sql'],[4,'004_projection_scope.sql']] as const)if(version<next){
+      for(const [next,file] of [[1,'001_core.sql'],[2,'002_backfill.sql'],[3,'003_read_scope.sql'],[4,'004_projection_scope.sql'],[5,'005_source_ledger.sql']] as const)if(version<next){
         await pool.query(await readFile(new URL('../../../db/climbing/'+file,import.meta.url),'utf8'));version=next;
       }
       console.info(JSON.stringify({schema:'climbing',version}));
@@ -72,7 +73,9 @@ try{
           }
         }
         if(originalsCompared!==originals.size)throw Error('Missing original evidence');
-        console.info(JSON.stringify({snapshotId:plan.snapshot.snapshotId,compared,aliasesCompared:aliases.length,originalsCompared,matched:true}));
+        const client=await pool.connect();let sourceHistory;
+        try{sourceHistory=await compareSourceHistory(client,plan.snapshot.snapshotId);}finally{client.release();}
+        console.info(JSON.stringify({snapshotId:plan.snapshot.snapshotId,compared,aliasesCompared:aliases.length,originalsCompared,sourceHistory,matched:true}));
       }
     }
   }

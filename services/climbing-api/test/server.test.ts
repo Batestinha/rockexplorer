@@ -4,6 +4,7 @@ import {climbingDecisionBody,type ClimbingAuthorizationRequest,type ClimbingAuth
 import {ClimbingRecordSchema} from '../../../src/climbing/model.js';
 import {PlatformAuthorization,AuthorizationFailure,type AuthorizationProvider} from '../src/authorization.js';
 import {createClimbingServer,type CoreStore} from '../src/server.js';
+import {sourcePayload} from './source-fixtures.js';
 
 const editorToken=Buffer.alloc(32,1).toString('base64url'),viewerToken=Buffer.alloc(32,2).toString('base64url');
 const user=randomUUID(),decisionId=randomUUID();
@@ -14,14 +15,14 @@ const headers=(token=editorToken)=>({authorization:'Bearer '+token,
 const record=ClimbingRecordSchema.parse({id:'region',revision:1,kind:'REGION',name:'Place',description:'',parentId:null,visibility:'MEMBERS',
   stage:'DEVELOPMENT_ADVANCED',generated:false,spatial:{point:null,footprint:null,horizontalUncertaintyMetres:null,precision:'UNKNOWN',evidenceIds:[]},
   sources:[],characteristics:[],media:[],establishment:[],grade:null,sectorIds:[],sectorId:null,parkingId:null,segmentIds:[],line:null});
-function fixture(){
+function fixture(sourceIntake?:Parameters<typeof createClimbingServer>[0]['sourceIntake']){
   const store={record:vi.fn(async()=>record),page:vi.fn(async()=>({records:[record],next:null})),changes:vi.fn(async()=>({changes:[],next:'0',hasMore:false})),
     create:vi.fn(async()=>({record,sequence:'1',replayed:false})),edit:vi.fn(async()=>({record,sequence:'2',replayed:false})),
     merge:vi.fn(async()=>({record,sequence:'3',replayed:false}))} satisfies CoreStore;
   const authorization:AuthorizationProvider={authorize:vi.fn(async input=>({contract:'topomare.climbing.authorization.v1',requestId:randomUUID(),
     allowed:true,actor:{id:user,displayName:'Test'},visibilities:input.application==='catalog'?['PUBLIC','MEMBERS']:['PUBLIC','MEMBERS','PRIVATE'],
     evidence:{decisionId,issuedAt:new Date().toISOString(),expiresAt:new Date(Date.now()+60000).toISOString(),decisionSha256:'a'.repeat(64)}}))};
-  return {store,authorization,server:createClimbingServer({store,authorization,clients})};
+  return {store,authorization,server:createClimbingServer({store,authorization,clients,...(sourceIntake?{sourceIntake}:{})})};
 }
 describe('climbing service authority boundary',()=>{
   it('rejects missing, mixed and forged machine credentials before any data observation',async()=>{
@@ -49,6 +50,22 @@ describe('climbing service authority boundary',()=>{
       vi.mocked(authorization.authorize).mockRejectedValue(new AuthorizationFailure(503));
       expect((await server.inject({method:'GET',url:'/v1/climbing/records',headers:headers()})).statusCode).toBe(503);
       expect(store.page).not.toHaveBeenCalled();
+    }finally{await server.close();}
+  });
+  it('isolates producer intake credentials from editor, viewer and human credentials before parsing',async()=>{
+    const token=Buffer.alloc(32,7).toString('base64url'),payload=sourcePayload();
+    const service={receive:vi.fn(async()=>({schemaVersion:2 as const,contract:'catalog.approved-delivery.receipt.v2' as const,id:randomUUID(),
+      payloadSha256:'a'.repeat(64),idempotencyKey:payload.idempotencyKey,receivedAt:new Date().toISOString(),revisionIds:payload.facts.map(f=>f.revisionId),through:1}))};
+    const {server,store,authorization}=fixture({clients:[{id:'rockingest',tokenSha256:createHash('sha256').update(token).digest('hex')}],service});
+    try{
+      for(const requestHeaders of [headers(),headers(viewerToken),{authorization:'Bearer '+token,cookie:'human=session'},headers(token)])
+        expect((await server.inject({method:'POST',url:'/v2/catalog/approved-deliveries',headers:{...requestHeaders,'content-type':'application/json'},payload:'invalid json'})).statusCode).toBe(401);
+      expect((await server.inject({method:'POST',url:'/v1/catalog/reviewed-deliveries',headers:{authorization:'Bearer '+token},payload:{}})).statusCode).toBe(401);
+      expect(service.receive).not.toHaveBeenCalled();expect(authorization.authorize).not.toHaveBeenCalled();expect(store.create).not.toHaveBeenCalled();
+      const delivery={schemaVersion:2,contract:'catalog.approved-delivery.v2',authorizationId:randomUUID(),payload};
+      expect((await server.inject({method:'POST',url:'/v2/catalog/approved-deliveries',headers:{authorization:'Bearer '+token},payload:delivery})).statusCode).toBe(200);
+      expect(service.receive).toHaveBeenCalledWith('rockingest','HUMAN',delivery);
+      expect((await server.inject({method:'GET',url:'/v1/climbing/records',headers:headers(token)})).statusCode).toBe(401);
     }finally{await server.close();}
   });
 });

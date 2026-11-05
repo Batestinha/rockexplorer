@@ -6,16 +6,25 @@ import {ClimbingRecordSchema,RecordIdSchema} from '../../../dist/climbing/model.
 import {EditSchema,MergeSchema,CoreConflict,canonicalValue} from '../../../dist/climbing/record-state.js';
 import {ClimbingStore,CoreUnavailable} from './store.js';
 import {AuthorizationFailure,type AuthorizationProvider} from './authorization.js';
+import type {SourceIntake} from './source-intake.js';
+import {SourceAuthorizationFailure} from './source-authorization.js';
+import {SourceProofFailure} from './source-proof.js';
+import {SourceLedgerConflict} from './source-ledger.js';
 
 export const ClientsSchema=z.array(z.object({id:z.enum(['rockdev','rockdb']),tokenSha256:z.string().regex(/^[a-f0-9]{64}$/u)}).strict())
   .min(1).max(2).refine(values=>new Set(values.map(v=>v.id)).size===values.length&&new Set(values.map(v=>v.tokenSha256)).size===values.length);
 export type CoreStore=Pick<ClimbingStore,'record'|'page'|'changes'|'create'|'edit'|'merge'>;
+export const ProducerClientsSchema=z.array(z.object({id:z.enum(['rockingest','rockdev']),tokenSha256:z.string().regex(/^[a-f0-9]{64}$/u)}).strict())
+  .min(1).max(2).refine(values=>new Set(values.map(v=>v.id)).size===values.length&&new Set(values.map(v=>v.tokenSha256)).size===values.length);
 const digest=(value:unknown)=>createHash('sha256').update(canonicalValue(value)).digest('hex');
 const Params=z.object({id:RecordIdSchema}).strict();
 
 export function createClimbingServer(input:{store:CoreStore;authorization:AuthorizationProvider;
-  clients:z.infer<typeof ClientsSchema>;ready?:()=>Promise<void>;tls?:{key:string;cert:string}}){
+  clients:z.infer<typeof ClientsSchema>;ready?:()=>Promise<void>;tls?:{key:string;cert:string};
+  sourceIntake?:{clients:z.infer<typeof ProducerClientsSchema>;service:Pick<SourceIntake,'receive'>}}){
   const clients=ClientsSchema.parse(input.clients);
+  const producers=input.sourceIntake?ProducerClientsSchema.parse(input.sourceIntake.clients):[];
+  if(producers.some(producer=>clients.some(client=>client.tokenSha256===producer.tokenSha256)))throw Error('Producer and application credentials must differ');
   const server=Fastify({logger:{redact:['req.headers.authorization','req.headers.cookie','req.headers.x-topomare-climbing-credential']},
     bodyLimit:2*1024*1024,requestTimeout:30000,connectionTimeout:10000,trustProxy:false,...(input.tls?{https:input.tls}:{})});
   const service=(request:FastifyRequest)=>{
@@ -43,6 +52,9 @@ export function createClimbingServer(input:{store:CoreStore;authorization:Author
     if(error instanceof AuthorizationFailure)return reply.code(error.status).send({error:'authorization_required'});
     if(error instanceof CoreUnavailable)return reply.code(404).send({error:'record_unavailable'});
     if(error instanceof CoreConflict)return reply.code(409).send({error:error.code});
+    if(error instanceof SourceAuthorizationFailure)return reply.code(error.status).send({error:'source_approval_unavailable'});
+    if(error instanceof SourceProofFailure)return reply.code(error.status).send({error:'source_evidence_unavailable'});
+    if(error instanceof SourceLedgerConflict)return reply.code(error.status).send({error:error.code});
     if(error instanceof ZodError)return reply.code(400).send({error:'invalid_climbing_request'});
     // Database errors and private record values never become an API error body.
     return reply.code(500).send({error:'climbing_operation_failed'});
@@ -52,6 +64,17 @@ export function createClimbingServer(input:{store:CoreStore;authorization:Author
     try{await input.ready?.();return {status:'ok',service:'rockexplorer-climbing'};}
     catch{return reply.code(503).send({status:'unavailable'});}
   });
+  if(input.sourceIntake)for(const [path,producer,mode] of [
+    ['/v2/catalog/approved-deliveries','rockingest','HUMAN'],
+    ['/v2/catalog/system-deliveries','rockingest','SYSTEM'],
+    ['/v1/catalog/reviewed-deliveries','rockdev','HUMAN'],
+  ] as const)server.post(path,{onRequest:async request=>{
+    const header=request.headers.authorization;
+    if(request.headers.cookie||request.headers['x-topomare-climbing-credential']||typeof header!=='string'||!/^Bearer [A-Za-z0-9_-]{43}$/u.test(header))
+      throw new AuthorizationFailure(401);
+    const expected=producers.find(client=>client.id===producer),actual=createHash('sha256').update(header.slice(7)).digest();
+    if(!expected||!timingSafeEqual(actual,Buffer.from(expected.tokenSha256,'hex')))throw new AuthorizationFailure(401);
+  }},async request=>input.sourceIntake!.service.receive(producer,mode,request.body));
   server.get('/v1/climbing/records',async request=>{
     const auth=await authorize(request),q=z.object({after:z.string().max(512).default(''),limit:z.coerce.number().int().min(1).max(250).default(100)}).strict().parse(request.query);
     return input.store.page(auth.visibilities,q.after,q.limit);
