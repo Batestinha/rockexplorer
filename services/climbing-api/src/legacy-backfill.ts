@@ -342,6 +342,11 @@ export function convertLegacyExports(rockdev:Export,rockdb:Export,snapshotId:str
     // Combined claim arrays are reducer results, not editor overrides.
     if(active.length){delete corrections.sources;
       const development=record.establishment.some(e=>e.origin==='DEVELOPMENT');if(!development)delete corrections.establishment;}
+    // A source-only subject withdrawn before migration has no independent
+    // editor state. Its archived defaults are not human overrides; a future
+    // approved revision must be able to establish that same identity again.
+    if(!active.length&&entry.state.contributions.length&&!nativeIds.has(record.id))
+      for(const key of Object.keys(corrections))delete corrections[key];
     entry.state=RecordStateSchema.parse({...entry.state,record,corrections});entry.aliases=[...new Set(entry.aliases)];
   }
   for(const [oldId,target] of redirects){const id=redirected(target),entry=entries.get(id);if(!entry)throw Error('A legacy redirect has no target');
