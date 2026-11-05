@@ -1,6 +1,6 @@
 {
   "name": "@batestinha/rockexplorer",
-  "version": "1.6.6",
+  "version": "1.6.7",
   "description": "Shared map, list and topo presentation for Rockdev and Rockdb",
   "type": "module",
   "license": "UNLICENSED",

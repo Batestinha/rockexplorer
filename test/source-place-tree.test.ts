@@ -149,6 +149,31 @@ describe('the source place tree',()=>{
     const tree=sourcePlaceTree([place('a','r','region','R'),place('a','x','area','X','r'),place('a','s','sector','Satã - Satã','x'),place('b','r','region','R'),place('b','x','area','X','r'),place('b','s','sector','SATA SATA','x')]);
     expect(tree.filter(item=>item.kind==='sector')).toHaveLength(1);
   });
+  it('keeps a rough boulder from stretching a place that has boulders located well, and says which are rough',()=>{
+    const rough=(subject:string,name:string,at:[number,number],parent:string,metres:number)=>{const made=place('a',subject,'boulder',name,parent,at);(made.facts as any[]).find(f=>f.field==='spatial_observation').value.positionalUncertainty={horizontalMetres:metres};return made;};
+    const tree=sourcePlaceTree([place('a','r','region','R'),place('a','x','area','X','r'),place('a','s','sector','S','x'),place('a','e','sector','All Rough','x'),
+      rough('b1','Good One',[-9,38],'s',10),rough('b2','Good Two',[-9.0005,38],'s',10),rough('b3','Rough','s' as any && [-9.05,38] as any,'s',3000),rough('b4','Only Rough',[-8.5,38],'e',3000)]);
+    const sector=find(tree,'S'),west=Math.min(...(sector.footprint as any).coordinates[0].map((p:number[])=>p[0]));
+    expect(west).toBeGreaterThan(-9.002);expect(sector.boulderCount).toBe(3);
+    expect(sector.position!.coordinates[0]).toBeCloseTo(-9.00025,4);
+    expect(find(tree,'Rough').approximate).toBe(true);expect(find(tree,'Good One').approximate).toBe(false);
+    expect(sector.approximate).toBe(false);expect(find(tree,'All Rough').approximate).toBe(true);
+  });
+  it('treats a printed coordinate as located well',()=>{
+    const printed=place('a','p','boulder','Printed',undefined,[-9,38]);const fact=(printed.facts as any[]).find(f=>f.field==='spatial_observation');fact.value.positionalUncertainty=null;fact.value.raw={basis:'printed_coordinates'};
+    expect(find(sourcePlaceTree([printed]),'Printed').approximate).toBe(false);
+  });
+  it('makes overlapping outlines give way, without moving anything between places',()=>{
+    const boulders=(prefix:string,parent:string,from:number)=>[0,1,2].flatMap(i=>[0,1,2].map(j=>place('a',`${prefix}${i}${j}`,'boulder',`${prefix}${i}${j}`,parent,[from+i*.0004,38+j*.0004])));
+    const tree=sourcePlaceTree([place('a','r','region','R'),place('a','x','area','X','r'),place('a','s1','sector','West','x'),place('a','s2','sector','East','x'),
+      ...boulders('w','s1',-9),...boulders('e','s2',-8.9994),place('a','lone','sector','Far','x'),place('a','z','boulder','Far Rock','lone',[-8.9,38])]);
+    const ring=(name:string)=>(find(tree,name).footprint as any).coordinates[0] as number[][];
+    const inside=(r:number[][],x:number,y:number)=>{let c=false;for(let i=0,j=r.length-1;i<r.length;j=i++){const a=r[i]!,b=r[j]!;if((a[1]!>y)!==(b[1]!>y)&&x<(b[0]!-a[0]!)*(y-a[1]!)/(b[1]!-a[1]!)+a[0]!)c=!c;}return c;};
+    let both=0;for(let x=-9.001;x<-8.997;x+=.00005)for(let y=37.999;y<38.002;y+=.00005)if(inside(ring('West'),x,y)&&inside(ring('East'),x,y))both++;
+    expect(both).toBeLessThan(6);
+    expect(find(tree,'w00').parentId).toBe(find(tree,'West').id);expect(find(tree,'e22').parentId).toBe(find(tree,'East').id);
+    expect(ring('Far').length).toBeGreaterThan(8);
+  });
   it('reaches the same tree whatever order the subjects come in',()=>{
     const subjects=[place('a','r','region','R'),place('a','x','area','A','r'),place('a','b','boulder','B','x',[-9,38]),place('b','r','region','R'),place('b','x','area','A','r',[-9,38])];
     expect(sourcePlaceTree([...subjects].reverse())).toEqual(sourcePlaceTree(subjects));
