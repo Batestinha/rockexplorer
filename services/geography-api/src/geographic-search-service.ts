@@ -103,7 +103,9 @@ export class GeographicSearchService {
       await client.query("SET LOCAL statement_timeout='5s'");
       const snapshot = await activeSnapshot(client);
       const row = (await client.query<{ name: string }>(`SELECT name FROM rockexplorer.geographic_search_entries
-        WHERE snapshot_id=$1 AND category=ANY($2::text[]) AND ST_DWithin(location::geography,ST_SetSRID(ST_Point($3,$4),4326)::geography,$5)
+        WHERE snapshot_id=$1 AND category=ANY($2::text[])
+          AND location && ST_MakeEnvelope($3::float8-$5::float8/(111320*cos(radians($4::float8))),$4::float8-$5::float8/110540,$3::float8+$5::float8/(111320*cos(radians($4::float8))),$4::float8+$5::float8/110540,4326)
+          AND ST_DWithin(location::geography,ST_SetSRID(ST_Point($3,$4),4326)::geography,$5)
         ORDER BY ST_Distance(location::geography,ST_SetSRID(ST_Point($3,$4),4326)::geography),feature_id LIMIT 1`,
         [snapshot.snapshotId, [...categories], longitude, latitude, metres])).rows[0];
       await client.query("COMMIT");
