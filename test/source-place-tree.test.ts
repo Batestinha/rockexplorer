@@ -55,6 +55,46 @@ describe('the source place tree',()=>{
     expect((item.footprint as any).type).toBe('Polygon');expect(item.boulderCount).toBe(0);
     expect(sourcePlaceTree([place('a','s','sector','Sem nada')])[0]!.footprint).toBeNull();
   });
+  it('makes one sector of the same name in one area, however far apart two sketches put them',()=>{
+    const tree=sourcePlaceTree([place('a','x','area','Area'),place('a','s','sector','KATANA','x'),place('a','b','boulder','B1','s',[-9,38]),
+      place('b','x','area','Area',undefined,[-9,38]),place('b','s','sector','Katana','x',[-9.03,38]),place('b','b','boulder','B2','s',[-9.0001,38])]);
+    const sectors=tree.filter(item=>item.kind==='sector');
+    expect(sectors).toHaveLength(1);expect(sectors[0]!.name).toBe('Katana');expect(sectors[0]!.boulderCount).toBe(2);
+    for(const name of ['B1','B2'])expect(find(tree,name).parentId).toBe(sectors[0]!.id);
+  });
+  it('joins an empty sector to its name in the region, and keeps two with boulders in different areas apart',()=>{
+    const tree=sourcePlaceTree([place('a','r','region','R'),place('a','x','area','X','r',[-9,38]),place('a','y','area','Y','r',[-9.1,38]),place('a','z','area','Z','r',[-9.2,38]),
+      place('a','s1','sector','Caos','x'),place('a','b1','boulder','B1','s1',[-9,38]),
+      place('a','s2','sector','Caos','y'),place('a','b2','boulder','B2','s2',[-9.1,38]),
+      place('b','s3','sector','Caos','n'),place('b','n','area','Z','r2'),place('b','r2','region','R'),
+      place('a','s4','sector','Vazio','x',[-9,38]),place('a','s5','sector','Vazio','z',[-9.2,38])]);
+    expect(tree.filter(item=>item.name==='Caos')).toHaveLength(2);
+    expect(tree.filter(item=>item.name==='Vazio')).toHaveLength(1);
+    const owner=tree.filter(item=>item.name==='Caos').find(item=>item.subjects.length===2)!;
+    expect(owner.boulderCount).toBe(1);
+  });
+  it('keeps the place of the sector holding the boulders when an empty one came first',()=>{
+    const tree=sourcePlaceTree([place('a','r','region','R'),place('a','x','area','X','r',[-9,38]),place('a','y','area','Y','r',[-9.1,38]),
+      place('a','e','sector','Mito','x',[-9,38]),place('b','r','region','R'),place('b','y','area','Y','r'),place('b','s','sector','Mito','y'),place('b','b','boulder','B','s',[-9.1,38])]);
+    const sector=find(tree,'Mito');
+    expect(find(tree,'B').parentId).toBe(sector.id);
+    expect(sector.parentId).toBe(find(tree,'Y').id);
+  });
+  it('gives what no source places to the nearest place above it, when one is close',()=>{
+    const tree=sourcePlaceTree([place('a','r','region','Near',undefined,[-9,38]),place('b','x','area','Lost',undefined,[-9.1,38]),place('c','s','sector','Alone',undefined,[-9.1001,38]),place('d','b','boulder','Stray',undefined,[-9.1002,38]),
+      place('e','far','area','Far',undefined,[-1,50])]);
+    expect(find(tree,'Lost').parentId).toBe(find(tree,'Near').id);
+    expect(find(tree,'Alone').parentId).toBe(find(tree,'Lost').id);
+    expect(find(tree,'Stray').parentId).toBe(find(tree,'Alone').id);
+    expect(find(tree,'Far').parentId).toBeNull();
+  });
+  it('reads an empty sector named after an area as that area\'s heading',()=>{
+    const tree=sourcePlaceTree([place('a','r','region','R'),place('a','x','area','Monte','r',[-9,38]),place('a','h','sector','MONTE','x',[-9,38]),place('a','p','problem','Linha','h'),
+      place('a','w','area','Other','r',[-9.1,38]),place('a','s','sector','Other','w',[-9.1,38]),place('a','b','boulder','B','s',[-9.1,38])]);
+    expect(tree.filter(item=>item.kind==='sector').map(item=>item.name)).toEqual(['Other']);
+    expect(find(tree,'Linha').parentId).toBe(find(tree,'Monte').id);
+    expect(find(tree,'Monte').subjects).toContainEqual({sourceId:'a',subjectId:'h'});
+  });
   it('reaches the same tree whatever order the subjects come in',()=>{
     const subjects=[place('a','r','region','R'),place('a','x','area','A','r'),place('a','b','boulder','B','x',[-9,38]),place('b','r','region','R'),place('b','x','area','A','r',[-9,38])];
     expect(sourcePlaceTree([...subjects].reverse())).toEqual(sourcePlaceTree(subjects));
