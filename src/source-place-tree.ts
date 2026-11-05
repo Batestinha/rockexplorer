@@ -156,7 +156,14 @@ function giveWayAtBorders(places:SourcePlace[],points:ReadonlyMap<string,readonl
       // A loop has no ends to simplify between, so it is cut at its far side.
       const far=walked.reduce((best,p,i)=>Math.hypot(p[0]-walked[0]![0],p[1]-walked[0]![1])>Math.hypot(walked[best]![0]-walked[0]![0],walked[best]![1]-walked[0]![1])?i:best,0);
       const ring=[...simplified(walked.slice(0,far+1),cell*1.5/mx).slice(0,-1),...simplified(walked.slice(far),cell*1.5/mx)].map(p=>[Number(p[0].toFixed(8)),Number(p[1].toFixed(8))] as [number,number]);
-      if(ring.length>=4&&!crosses(ring))m.place.footprint={type:'Polygon',coordinates:[ring]};
+      if(ring.length<4||crosses(ring))return;
+      m.place.footprint={type:'Polygon',coordinates:[ring]};
+      // A marker always sits inside its own outline: at the middle if that is still its own ground, otherwise at its nearest boulder there.
+      const middle=m.place.position?.coordinates;
+      if(middle&&!inRing(ring,middle[0],middle[1])){
+        const own=points.get(m.place.id)!.filter(p=>inRing(ring,p[0],p[1])).sort((a,b)=>Math.hypot(a[0]-middle[0],a[1]-middle[1])-Math.hypot(b[0]-middle[0],b[1]-middle[1]))[0];
+        if(own)m.place.position={type:'Point',coordinates:own};else m.place.footprint={type:'Polygon',coordinates:[m.ring as [number,number][]]};
+      }
     });
   }
 }
