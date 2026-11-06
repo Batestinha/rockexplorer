@@ -58,16 +58,16 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
     const raw=(await pool.query('SELECT state FROM climbing.records WHERE id=$1',[id])).rows[0].state;
     expect(raw.record.spatial.footprint).toEqual(polygon);expect(raw.contributions[0].fields.spatial.footprint).toEqual(polygon);
   });
-  it('invalidates both parent outlines when moving a member and includes nested-sector members',async()=>{
+  it('invalidates both parent outlines when moving a member and their area and region',async()=>{
     const area=await create(record('AREA',region));
     const first=await create(record('SECTOR',area)),second=await create(record('SECTOR',area));
-    const nested=await create(record('SECTOR',first)),member=boulder(nested,-8);await create(member);
+    const member=boulder(first,-8);await create(member);
     expect(await covers((await store.record(first,scopes)).spatial.footprint,member.spatial.point)).toBe(true);
     const previous=(await pool.query('SELECT max(sequence)::text n FROM climbing.changes')).rows[0].n;
     const firstRevision=(await store.record(first,scopes)).revision,secondRevision=(await store.record(second,scopes)).revision;
     await store.edit(actor,member.id,{mutationId:randomUUID(),expectedRevision:1,reset:[],patch:{parentId:second,spatial:{...member.spatial,point:point(-7.99)}}});
     const next=await store.replica('rockdev-cache',previous,250);
-    expect(next.entries.map(r=>r.id)).toEqual(expect.arrayContaining([first,second,nested,member.id,area,region]));
+    expect(next.entries.map(r=>r.id)).toEqual(expect.arrayContaining([first,second,member.id,area,region]));
     expect((await store.record(first,scopes)).revision).toBe(firstRevision+1);
     expect((await store.record(second,scopes)).revision).toBe(secondRevision+1);
     expect((await store.record(first,scopes)).spatial.footprint).toBeNull();
@@ -138,8 +138,7 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
     for(let i=0;i<2;i++){
       const a=record('AREA',root.id);a.spatial={...a.spatial,footprint:box(-1+i*0.001,50,0.0001)};await create(a);ids.push(a.id);
       const s=record('SECTOR',a.id);s.spatial={...s.spatial,footprint:box(-1+i*0.001,50,0.003)};await create(s);ids.push(s.id);
-      const nested=await create(record('SECTOR',s.id));ids.push(nested);
-      for(const offset of [-0.002,0,0.002])await create(boulder(nested,-1+i*0.001, 'PUBLIC',50+offset));
+      for(const offset of [-0.002,0,0.002])await create(boulder(s.id,-1+i*0.001, 'PUBLIC',50+offset));
     }
     const all=(await store.page(scopes,'',1000)).records,byId=new Map(all.map(r=>[r.id,r]));
     for(const id of ids){const child=byId.get(id)!,parent=child.parentId?byId.get(child.parentId):undefined;

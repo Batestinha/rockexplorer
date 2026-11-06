@@ -4,7 +4,7 @@ import {createHash} from 'node:crypto';
 import {zodToJsonSchema} from 'zod-to-json-schema';
 import {ServedByParkingClaimSchema,ApproachClaimSchema,SourceCharacteristicClaimSchema} from '../dist/climbing/source-claims.js';
 import {CLIMBING_CHARACTERISTIC_REGISTRY} from '../dist/climbing/characteristic-registry.js';
-import {DevelopmentStageSchema} from '../dist/climbing/model.js';
+import {DevelopmentStageSchema,PARENT_KINDS} from '../dist/climbing/model.js';
 import {SourceSpatialObservationV1Schema,SourceSubjectRelationV1Schema,ClimbingDisciplineFactV1Schema} from '../dist/climbing/spatial-observations.js';
 
 const directory=new URL('../schemas/climbing/',import.meta.url),check=process.argv.includes('--check');
@@ -35,8 +35,10 @@ for(const [field,definition] of Object.entries(definitions)){
 }
 const registry=JSON.stringify(CLIMBING_CHARACTERISTIC_REGISTRY,null,2)+'\n';
 const registryName='rockexplorer.characteristics.json';hashes[registryName]=createHash('sha256').update(registry).digest('hex');
+const hierarchy=JSON.stringify({schemaVersion:1,containerKinds:['REGION','AREA','SECTOR'],parentKinds:PARENT_KINDS},null,2)+'\n';
+const hierarchyName='rockexplorer.hierarchy.json';hashes[hierarchyName]=createHash('sha256').update(hierarchy).digest('hex');
 const manifest=JSON.stringify({owner:'Batestinha/rockexplorer',generator:'scripts/climbing-schemas.mjs',claims,files:hashes},null,2)+'\n';
-for(const [name,body] of [[registryName,registry],['manifest.json',manifest]]){
+for(const [name,body] of [[registryName,registry],[hierarchyName,hierarchy],['manifest.json',manifest]]){
   if(check){if(await readFile(new URL(name,directory),'utf8')!==body)throw Error('Generated climbing metadata is stale: '+name);}
   else await writeFile(new URL(name,directory),body);
 }

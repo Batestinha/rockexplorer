@@ -9,7 +9,7 @@ function record(id:string,kind:ClimbingRecord['kind'],parentId:string|null=null)
     spatial:{point:null,footprint:null,precision:'UNKNOWN',horizontalUncertaintyMetres:null,evidenceIds:[]},
     sources:[],characteristics:[],media:[],establishment:[],grade:null,sectorIds:[],sectorId:null,parkingId:null,segmentIds:[],line:null});
 }
-const records=()=>[record('root','REGION'),record('nested','REGION','root'),record('sector','SECTOR','nested'),
+const records=()=>[record('root','REGION'),record('nested','AREA','root'),record('sector','SECTOR','nested'),
   record('cliff','LOW_CLIFF','sector'),record('unlocated:source','PLACE','nested')];
 function index(rows:ClimbingRecord[],epoch='one'){
   return new ClimbingEditorPlacesIndex(new ClimbingExplorerIndex(rows.map(record=>({record,updatedAt:'2026-11-06T00:00:00.000Z'})),

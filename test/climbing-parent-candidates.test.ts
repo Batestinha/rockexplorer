@@ -22,18 +22,20 @@ describe('owner parent choices',()=>{
     const incompatible=await parentCandidates(index(rows),{kind:'BOULDER',longitude:0,latitude:0,selectedParentPlaceId:'search'},measure);
     expect(incompatible.recommendation?.parentPlaceId).toBe('sector');
   });
-  it('supports nested regions, excludes cycles, and preserves unknown geometry',async()=>{
-    const rows=[record('root','REGION'),record('child','REGION','root'),record('grandchild','REGION','child'),record('other','REGION')];
+  it('offers no parent for a region and only regions for an area',async()=>{
+    const rows=[record('root','REGION'),record('child','AREA','root'),record('grandchild','SECTOR','child'),record('other','REGION')];
     const measure:ParentMeasurements=async rows=>rows.map(r=>({id:r.id,covers:false,distanceMetres:null}));
     const result=await parentCandidates(index(rows),{kind:'REGION',longitude:0,latitude:0,childPlaceId:'child'},measure);
-    expect(result.candidates.map(c=>c.placeId).sort()).toEqual(['other','root']);expect(result.recommendation).toBeUndefined();
-    expect(result.candidates.every(c=>c.distanceMetres===null&&c.containmentStatus==='UNLOCATED')).toBe(true);
+    expect(result.candidates).toEqual([]);expect(result.recommendation).toBeUndefined();
+    const area=await parentCandidates(index(rows),{kind:'AREA',longitude:0,latitude:0,childPlaceId:'child'},measure);
+    expect(area.candidates.map(c=>c.placeId).sort()).toEqual(['other','root']);
+    expect(area.candidates.every(c=>c.distanceMetres===null&&c.containmentStatus==='UNLOCATED')).toBe(true);
     expect((await parentCandidates(index(rows),{kind:'REGION',longitude:0,latitude:0,childPlaceId:'unavailable'},measure)).candidates).toEqual([]);
   });
   it('ranks deepest covering candidates before nearer outlines and rejects incomplete measurements',async()=>{
-    const rows=[record('root','REGION'),record('area','AREA','root'),record('nested','AREA','area')];
+    const rows=[record('root','REGION'),record('area','AREA','root'),record('nested','AREA','root')];
     const page=await parentCandidates(index(rows),{kind:'SECTOR',longitude:0,latitude:0,limit:1},async rows=>rows.map(r=>({id:r.id,covers:true,distanceMetres:0})));
-    expect(page.recommendation).toMatchObject({parentPlaceId:'nested',basis:'DEEPEST_COVERING'});
+    expect(page.recommendation).toMatchObject({parentPlaceId:'area',basis:'DEEPEST_COVERING'});
     await expect(parentCandidates(index(rows),{kind:'SECTOR',longitude:0,latitude:0},async()=>[])).rejects.toThrow(/Incomplete/);
   });
 });

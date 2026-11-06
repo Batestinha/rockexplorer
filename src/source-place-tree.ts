@@ -178,11 +178,19 @@ export function sourcePlaceTree(input:readonly SourceSubjectFacts[],options:{aut
   const byKey=new Map(subjects.map(subject=>[subject.key,subject]));
   const statedParent=(subject:typeof subjects[number])=>subject.place.parentId?byKey.get(`${subject.sourceId}:${subject.place.parentId}`):undefined;
 
-  // A sector never sits inside a sector: it belongs to whatever is above the outermost one.
+  // Source headings can nest or skip levels. Only the immediate canonical
+  // level is a parent; missing levels are completed below without new evidence.
   const parentOf=new Map<string,string|null>();
   for(const subject of subjects){
     let up=statedParent(subject);
-    if(subject.kind==='sector')for(let hops=0;up?.kind==='sector'&&hops<MAX_HOPS;hops++)up=statedParent(up);
+    if(subject.kind==='region')up=undefined;
+    else if(subject.kind==='area'||subject.kind==='sector'){
+      const allowed=subject.kind==='area'?['region']:['area','region'];
+      const seen=new Set([subject.key]);
+      while(up&&!allowed.includes(up.kind)){
+        if(seen.has(up.key)){up=undefined;break;}seen.add(up.key);up=statedParent(up);
+      }
+    }
     parentOf.set(subject.key,up?up.key:null);
   }
 

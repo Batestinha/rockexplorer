@@ -37,6 +37,7 @@ suite('climbing database transactions',()=>{
     await pool.query(await readFile(new URL('../../../db/climbing/007_editor_evidence.sql',import.meta.url),'utf8'));
     await pool.query(await readFile(new URL('../../../db/climbing/008_grouping.sql',import.meta.url),'utf8'));
     await pool.query(await readFile(new URL('../../../db/climbing/009_media_providers.sql',import.meta.url),'utf8'));
+    await pool.query(await readFile(new URL('../../../db/climbing/010_container_levels.sql',import.meta.url),'utf8'));
     store=new ClimbingStore(pool);
     // Scope tests share public organizational ancestry; each tested sector
     // still owns its own audience, lifecycle and children.
@@ -46,6 +47,20 @@ suite('climbing database transactions',()=>{
     ]});
   });
   afterAll(async()=>{await pool?.end();if(admin&&database){await admin.query(`DROP DATABASE ${database}`);await admin.end();}});
+  it('rejects every incompatible container parent atomically through commands and the database',async()=>{
+    const sector=randomUUID();await store.create(actor,randomUUID(),record(sector,'SECTOR'));
+    for(const [kind,parentId] of [['REGION',hierarchyRegion],['AREA',hierarchyArea],['SECTOR',hierarchyRegion],['SECTOR',sector]] as const){
+      const id=randomUUID();
+      await expect(store.create(actor,randomUUID(),record(id,kind,parentId))).rejects.toMatchObject({code:'DELIVERY_CONFLICT'});
+      expect((await pool.query('SELECT 1 FROM climbing.records WHERE id=$1',[id])).rowCount).toBe(0);
+    }
+    await expect(store.edit(actor,sector,{mutationId:randomUUID(),expectedRevision:1,patch:{parentId:hierarchyRegion},reset:[]}))
+      .rejects.toMatchObject({code:'DELIVERY_CONFLICT'});
+    // A changed parent's kind also validates its existing children at commit.
+    await expect(pool.query("UPDATE climbing.records SET state=jsonb_set(state,'{record,kind}','\"AREA\"') WHERE id=$1",[hierarchyRegion]))
+      .rejects.toMatchObject({code:'23514'});
+    expect((await store.record(sector,['MEMBERS','PUBLIC'])).parentId).toBe(hierarchyArea);
+  });
   it('reports effective cross-app access through private and archived parents',async()=>{
     const sector=randomUUID(),boulder=randomUUID();
     await store.batch(actor,{mutationId:randomUUID(),commands:[
@@ -321,7 +336,7 @@ suite('climbing database transactions',()=>{
     expect((await pool.query('SELECT count(*)::int n FROM climbing.mutations WHERE mutation_id=$1',[mutationId])).rows[0].n).toBe(0);
     await expect(store.batch(actor,{mutationId,commands:[{operation:'EDIT',id:one,
       edit:{expectedRevision:1,patch:{parentId:two},reset:[]}},{operation:'EDIT',id:two,
-      edit:{expectedRevision:1,patch:{parentId:one},reset:[]}}]})).rejects.toThrow(/cycle/u);
+      edit:{expectedRevision:1,patch:{parentId:one},reset:[]}}]})).rejects.toThrow(/immediate parent level/u);
     expect((await store.record(one,['PUBLIC','MEMBERS'])).parentId).toBeNull();expect((await store.record(two,['PUBLIC','MEMBERS'])).parentId).toBeNull();
   });
   it('preserves human edits through source replay and withdrawal',async()=>{

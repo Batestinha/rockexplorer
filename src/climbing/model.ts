@@ -21,10 +21,11 @@ export type Visibility=z.infer<typeof VisibilitySchema>;
 export const DevelopmentStageSchema=z.enum(['POTENTIAL_UNVISITED','SCOUTED','DEVELOPMENT_STARTED','DEVELOPMENT_ADVANCED','BUSTED','ARCHIVED']);
 export const ClimbingKindSchema=z.enum(['REGION','AREA','SECTOR','SEARCH_AREA','PLACE','BOULDER','LOW_CLIFF','PROBLEM','PARKING','APPROACH','PATH_SEGMENT']);
 export type ClimbingKind=z.infer<typeof ClimbingKindSchema>;
-/** Nested source containers keep their stated identity. Search areas are leads,
- * never evidence that every candidate inside them is a climbing boulder. */
+/** The organizational hierarchy has exactly three levels. Source terminology
+ * remains evidence; it cannot add extra canonical container levels. Search
+ * areas are leads, not physical parents. */
 export const PARENT_KINDS:Record<ClimbingKind,readonly ClimbingKind[]>={
-  REGION:['REGION'],AREA:['REGION','AREA'],SECTOR:['REGION','AREA','SECTOR'],
+  REGION:[],AREA:['REGION'],SECTOR:['AREA'],
   SEARCH_AREA:['REGION','AREA','SECTOR','SEARCH_AREA'],PLACE:['REGION','AREA','SECTOR','PLACE'],BOULDER:['SECTOR'],
   LOW_CLIFF:['SECTOR'],PROBLEM:['BOULDER','LOW_CLIFF','SECTOR','AREA'],
   PARKING:['REGION','AREA','SECTOR'],APPROACH:['SECTOR'],PATH_SEGMENT:['REGION','AREA','SECTOR'],
@@ -134,6 +135,11 @@ export function assertClimbingGraph(records:readonly ClimbingRecord[]):void{
   };
   for(const record of records){
     ClimbingRecordSchema.parse(record);
+    if(record.kind==='REGION'&&record.parentId)throw Error('A region must be top-level');
+    if(record.kind==='AREA'||record.kind==='SECTOR'){
+      if(!record.parentId)throw Error('Every area needs a region and every sector needs an area');
+      requireKind(record.parentId,PARENT_KINDS[record.kind]);
+    }
     if(record.kind==='BOULDER'||record.kind==='LOW_CLIFF'){
       if(!record.parentId)throw Error('Every boulder and low cliff needs a sector, area and region');
       let ancestor=requireKind(record.parentId,['SECTOR']);

@@ -49,7 +49,7 @@ describe('climbing service authority boundary',()=>{
       }
       expect(store.explorer).not.toHaveBeenCalled();expect(store.parentCandidates).not.toHaveBeenCalled();
       const parents=await server.inject({method:'GET',url:'/v1/climbing/editor/parent-candidates?kind=REGION&longitude=0&latitude=0',headers:headers()});
-      expect(parents.statusCode).toBe(200);expect(parents.json().candidates).toMatchObject([{placeId:'region',distanceMetres:null}]);
+      expect(parents.statusCode).toBe(200);expect(parents.json().candidates).toEqual([]);
       expect(store.parentCandidates).toHaveBeenCalledWith(['PUBLIC','MEMBERS','PRIVATE'],{kind:'REGION',longitude:'0',latitude:'0'});
       const detail=await server.inject({method:'GET',url:'/v1/climbing/editor/place?id=old-region',headers:headers()});
       expect(detail.statusCode).toBe(200);expect(detail.json().place.record).toEqual(record);

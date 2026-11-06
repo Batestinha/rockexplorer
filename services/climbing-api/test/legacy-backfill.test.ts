@@ -18,9 +18,9 @@ describe('owner export migration',()=>{
     expect(plan.snapshot.groupingPolicy).toEqual({schemaVersion:1,revision:7,distances:{sectorMetres:60,areaMetres:600,regionMetres:6000},
       updatedAt:policy.updated_at,updatedBy:id(70)});
     expect(plan.snapshot.supportingOriginals.find(o=>o.id==='groupingPolicies:7')?.payload.data).toEqual(policy);
-    const state=plan.snapshot.entries[0]!.state;
+    const state=plan.snapshot.entries.find(e=>e.state.record.id===id(1))!.state;
     expect(state).toMatchObject({generatedByOwner:true,createdByHuman:false,
-      derivations:{parentId:null,spatial:{point:null,footprint:null},grouping:{membership:'AUTOMATIC',nameComponents:['North','South']}}});
+      derivations:{parentId:expect.any(String),spatial:{point:null,footprint:null},grouping:{membership:'AUTOMATIC',nameComponents:['North','South']}}});
     expect(state.corrections).not.toHaveProperty('spatial');expect(state.corrections).not.toHaveProperty('parentId');
     expect(state.record.name).toBe('Place 1');
   });
@@ -123,7 +123,7 @@ describe('owner export migration',()=>{
         subject_kind:'sector',field:'name',operation:'retract',visibility:'MEMBERS',received_at:'2026-11-05T11:00:00Z',fact:{value:null}}},
       {type:'heads',data:{source_id:source,observation_id:revision,revision_id:revision}},
     ]);
-    const entry=convertLegacyExports(exported('rockdev',[]),db,id(100)).snapshot.entries[0]!;
+    const entry=convertLegacyExports(exported('rockdev',[]),db,id(100)).snapshot.entries.find(e=>e.state.contributions.length)!;
     expect(entry.state.record.stage).toBe('ARCHIVED');expect(entry.state.corrections).toEqual({});
     const previous=entry.state.contributions[0]!;
     const restored=contribute(entry.state,{...previous,revision:3,withdrawn:false,fields:{...previous.fields,

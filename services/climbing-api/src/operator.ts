@@ -11,6 +11,7 @@ import {compareSourceHistory} from './source-import.js';
 import {refreshSectorOutlines} from './refresh-sector-outlines.js';
 import {repairAutomaticGrouping} from './repair-grouping.js';
 import {restoreAccessMetadata} from './restore-access-metadata.js';
+import {repairContainerHierarchy} from './repair-container-hierarchy.js';
 
 async function privateInput(path:string,maximum:number){
   if(!isAbsolute(path))throw Error('An absolute private input path is required');
@@ -18,7 +19,7 @@ async function privateInput(path:string,maximum:number){
   try{const st=await fd.stat();if(!st.isFile()||st.size<1||st.size>maximum||(st.mode&0o077)!==0)throw Error('Invalid private input');
     return await fd.readFile('utf8');}finally{await fd.close();}
 }
-const command=z.enum(['migrate','convert','plan','backfill','compare','refresh-sector-outlines','repair-grouping','restore-access-metadata']).parse(process.argv[2]);
+const command=z.enum(['migrate','convert','plan','backfill','compare','refresh-sector-outlines','repair-grouping','repair-container-hierarchy','restore-access-metadata']).parse(process.argv[2]);
 let pool:pg.Pool|undefined;
 try{
   if(command==='convert'){
@@ -39,7 +40,7 @@ try{
     if(command==='migrate'){
       const exists=(await pool.query("SELECT to_regclass('climbing.migrations') relation")).rows[0].relation;
       let version=exists?Number((await pool.query('SELECT max(version) version FROM climbing.migrations')).rows[0].version):0;
-      for(const [next,file] of [[1,'001_core.sql'],[2,'002_backfill.sql'],[3,'003_read_scope.sql'],[4,'004_projection_scope.sql'],[5,'005_source_ledger.sql'],[6,'006_editor_archive.sql'],[7,'007_editor_evidence.sql'],[8,'008_grouping.sql'],[9,'009_media_providers.sql']] as const)if(version<next){
+      for(const [next,file] of [[1,'001_core.sql'],[2,'002_backfill.sql'],[3,'003_read_scope.sql'],[4,'004_projection_scope.sql'],[5,'005_source_ledger.sql'],[6,'006_editor_archive.sql'],[7,'007_editor_evidence.sql'],[8,'008_grouping.sql'],[9,'009_media_providers.sql'],[10,'010_container_levels.sql']] as const)if(version<next){
         await pool.query(await readFile(new URL('../../../db/climbing/'+file,import.meta.url),'utf8'));version=next;
       }
       console.info(JSON.stringify({schema:'climbing',version}));
@@ -47,6 +48,8 @@ try{
       console.info(JSON.stringify(await refreshSectorOutlines(pool,z.string().uuid().parse(process.argv[3]))));
     }else if(command==='repair-grouping'){
       console.info(JSON.stringify(await repairAutomaticGrouping(pool,z.string().uuid().parse(process.argv[3]),z.string().uuid().parse(process.argv[4]))));
+    }else if(command==='repair-container-hierarchy'){
+      console.info(JSON.stringify(await repairContainerHierarchy(pool,z.string().uuid().parse(process.argv[3]))));
     }else if(command==='restore-access-metadata'){
       console.info(JSON.stringify(await restoreAccessMetadata(pool,z.string().uuid().parse(process.argv[3]),process.argv[4])));
     }else{

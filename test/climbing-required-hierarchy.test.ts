@@ -2,6 +2,7 @@ import {describe,it,expect} from 'vitest';
 import {assertClimbingGraph,type ClimbingRecord} from '../src/climbing/model.js';
 import {completePhysicalHierarchy} from '../services/climbing-api/src/physical-hierarchy.js';
 import {newHumanRecord} from '../src/climbing/record-state.js';
+import {strictContainerHierarchy} from '../services/climbing-api/src/repair-container-hierarchy.js';
 const record=(id:string,kind:ClimbingRecord['kind'],parentId:string|null=null):ClimbingRecord=>({
   id,kind,parentId,revision:1,name:id,description:'',visibility:'PRIVATE',stage:'SCOUTED',generated:false,
   spatial:{point:null,footprint:null,precision:'UNKNOWN',horizontalUncertaintyMetres:null,evidenceIds:[]},
@@ -9,6 +10,24 @@ const record=(id:string,kind:ClimbingRecord['kind'],parentId:string|null=null):C
 });
 const identity=(kind:string,parts:readonly string[])=>kind+':'+parts.join(':');
 describe('mandatory physical hierarchy',()=>{
+  it('forbids nested and skipped container levels, including empty and archived containers',()=>{
+    const r=record('r','REGION'),a=record('a','AREA','r'),s=record('s','SECTOR','a');
+    for(const stage of ['SCOUTED','ARCHIVED'] as const)for(const [kind,parent] of [
+      ['REGION','r'],['AREA','a'],['AREA','s'],['SECTOR','r'],['SECTOR','s'],['SECTOR',null],['AREA',null],
+    ] as const)expect(()=>assertClimbingGraph([r,a,s,{...record('invalid',kind,parent),stage}])).toThrow();
+    expect(()=>assertClimbingGraph([r,a,s,record('b','BOULDER','s')])).not.toThrow();
+  });
+  it('repairs retained nested source sectors without changing identities, boulders or evidence',()=>{
+    const rows=[record('r','REGION'),record('a','AREA','r'),record('outer','SECTOR','a'),
+      record('inner','SECTOR','outer'),record('b','BOULDER','inner'),{...record('old','AREA'),stage:'ARCHIVED' as const}];
+    const before=new Map(rows.map(r=>[r.id,newHumanRecord(r)]));
+    const after=new Map([...before,...strictContainerHierarchy(before)]);
+    expect(after.get('inner')!.record.parentId).toBe('a');expect(after.get('b')!.record).toEqual(before.get('b')!.record);
+    expect(before.get('inner')!.record.parentId).toBe('outer');
+    expect(after.get(after.get('old')!.record.parentId!)!.record).toMatchObject({kind:'REGION',stage:'ARCHIVED',establishment:[]});
+    expect(strictContainerHierarchy(after).size).toBe(0);
+    assertClimbingGraph([...after.values()].map(s=>s.record));
+  });
   it.each(['BOULDER','LOW_CLIFF'] as const)('requires complete ancestry for every %s at every stage and precision',kind=>{
     for(const stage of ['POTENTIAL_UNVISITED','SCOUTED','DEVELOPMENT_STARTED','DEVELOPMENT_ADVANCED','BUSTED','ARCHIVED'] as const){
       const b={...record('b',kind),stage},s=record('s','SECTOR'),a=record('a','AREA'),r=record('r','REGION');

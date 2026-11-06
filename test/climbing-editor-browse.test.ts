@@ -13,10 +13,10 @@ function index(records:ClimbingRecord[],epoch='one'){
   return new ClimbingEditorBrowseIndex(new ClimbingExplorerIndex(records.map(record=>({record,updatedAt:'2026-11-06T00:00:00.000Z'})),
     new Map([['old-region','region']]),epoch));
 }
-function fixture(){return [record('region','REGION'),record('nested','REGION','region'),record('sector','SECTOR','nested'),
+function fixture(){return [record('region','REGION'),record('nested','AREA','region'),record('sector','SECTOR','nested'),
   record('boulder','LOW_CLIFF','sector'),record('problem','PROBLEM','boulder'),record('other','PROBLEM','boulder')];}
 describe('editor inventory reads the shared graph',()=>{
-  it('retains nested regions, unlocated landmarks, opaque IDs and an independent scouted stage',()=>{
+  it('retains regions and areas, unlocated landmarks, opaque IDs and an independent scouted stage',()=>{
     const records=fixture();records[3]!.stage='SCOUTED';records[3]!.name='Falésia';
     records.push(record('source:landmark','PLACE','nested'));
     expect(index(records).nodes({q:'falesia',stage:'SCOUTED'})).toMatchObject([{nodeId:'place:boulder',kind:'BOULDER',stage:'SCOUTED'}]);

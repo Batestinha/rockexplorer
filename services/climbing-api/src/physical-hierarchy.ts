@@ -30,18 +30,6 @@ export function completePhysicalHierarchy(input:ReadonlyMap<string,RecordState>,
     put({record:{...fields,id,revision:1},createdByHuman:false,generatedByOwner:true,contributions:[],corrections:{},derivations:fields});
     return id;
   };
-  const top=(id:string,kind:'SECTOR'|'AREA'):ClimbingRecord=>{
-    const initial=states.get(id)?.record;const seen=new Set<string>();
-    if(!initial||initial.kind!==kind)throw Error('Required hierarchy container is missing');
-    let record:ClimbingRecord=initial;
-    while(record.parentId){
-      if(seen.has(record.id))throw Error('Climbing hierarchy cycle');seen.add(record.id);
-      const next:ClimbingRecord|undefined=states.get(record.parentId)?.record;
-      if(!next)throw Error('Required hierarchy ancestor is missing');
-      if(next.kind!==kind)break;record=next;
-    }
-    return record;
-  };
   for(const state of input.values()){
     const record=state.record;if(record.kind!=='BOULDER'&&record.kind!=='LOW_CLIFF')continue;
     let sector=record.parentId?states.get(record.parentId)?.record:undefined;
@@ -54,15 +42,21 @@ export function completePhysicalHierarchy(input:ReadonlyMap<string,RecordState>,
       }
       const id=container('SECTOR',record,ancestor?.id??null);parent(record.id,id);sector=states.get(id)!.record;
     }
-    const sectorRoot=top(sector.id,'SECTOR');
-    let area=sectorRoot.parentId?states.get(sectorRoot.parentId)?.record:undefined;
+  }
+  // Empty and archived containers obey the same hierarchy as occupied ones.
+  for(const {record:sector} of [...states.values()].filter(s=>s.record.kind==='SECTOR')){
+    let area=sector.parentId?states.get(sector.parentId)?.record:undefined;
+    if(sector.parentId&&!area)throw Error('Missing climbing relationship: '+sector.parentId);
     if(area?.kind!=='AREA'){
-      if(area&&area.kind!=='REGION')throw Error('A boulder sector must belong to an area');
-      const id=container('AREA',sectorRoot,area?.id??null);parent(sectorRoot.id,id);area=states.get(id)!.record;
+      if(area&&area.kind!=='REGION')throw new CoreConflict('DELIVERY_CONFLICT','A sector can only belong to an area');
+      const id=container('AREA',sector,area?.id??null);parent(sector.id,id);area=states.get(id)!.record;
     }
-    const areaRoot=top(area.id,'AREA'),region=areaRoot.parentId?states.get(areaRoot.parentId)?.record:undefined;
-    if(!region)parent(areaRoot.id,container('REGION',areaRoot,null));
-    else if(region.kind!=='REGION')throw Error('A boulder area must belong to a region');
+  }
+  for(const {record:area} of [...states.values()].filter(s=>s.record.kind==='AREA')){
+    const region=area.parentId?states.get(area.parentId)?.record:undefined;
+    if(area.parentId&&!region)throw Error('Missing climbing relationship: '+area.parentId);
+    if(!region)parent(area.id,container('REGION',area,null));
+    else if(region.kind!=='REGION')throw new CoreConflict('DELIVERY_CONFLICT','An area can only belong to a region');
   }
   return changed;
 }

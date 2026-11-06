@@ -18,6 +18,20 @@ function apply(plan:ReturnType<typeof planSourceProjection>,previous:ReadonlyMap
   assertClimbingGraph([...states.values()].map(s=>s.record));return {states,aliases};
 }
 describe('canonical source topology',()=>{
+  it('projects nested source headings only under the immediate canonical parent kind',()=>{
+    const source=randomUUID(),input:SourceHead[]=[];
+    for(const [subject,kind,parent] of [['r','region',null],['a','area','r'],['outer','sector','a'],['inner','sector','outer'],['b','boulder','inner']] as const){
+      const rows=heads(subject,'MEMBERS',[-8,39],input.length+1,source);
+      for(const row of rows)row.fact.subjectKind=kind;
+      if(parent)rows.push({...rows[0]!,sequence:input.length+3,fact:{...rows[0]!.fact,field:'subject_relation',observationId:'parent:'+subject,
+        revisionId:randomUUID(),value:{schemaVersion:1,contract:'source.subject-relation.v1',relation:'parent',targetSourceSubjectId:parent}}});
+      input.push(...rows);
+    }
+    const first=apply(planSourceProjection(input,new Map(),new Map()));
+    const get=(subject:string)=>first.states.get(first.aliases.get('climbing_ingest:'+source+':'+subject)!)!.record;
+    expect(get('inner').parentId).toBe(get('a').id);expect(get('b').parentId).toBe(get('inner').id);
+    expect(planSourceProjection(input,first.states,first.aliases)).toEqual([]);
+  });
   it('creates one permanent boulder with its generated hierarchy independent of fact array order',()=>{
     const input=heads(),first=planSourceProjection(input,new Map(),new Map());
     expect(planSourceProjection([...input].reverse(),new Map(),new Map())).toEqual(first);

@@ -322,6 +322,14 @@ export class ClimbingStore{
   }
   private async persistGraph(client:PoolClient,actor:CoreActor,mutationId:string,current:Map<string,RecordState>,
     changed:Map<string,RecordState>,adopted:Map<string,string>,operation:string,identitySeed=mutationId){
+    // Reject an explicitly incompatible container parent before the automatic
+    // grouper can fill missing context. This applies to every command path.
+    const proposed=new Map([...current,...changed]);
+    for(const {record} of changed.values())if(record.parentId&&['REGION','AREA','SECTOR'].includes(record.kind)){
+      const parent=proposed.get(record.parentId)?.record;
+      if(record.kind==='REGION'||parent?.kind!==(record.kind==='AREA'?'REGION':'AREA'))
+        throw new CoreConflict('DELIVERY_CONFLICT','Containers require the immediate parent level: region, area, sector');
+    }
     const redirects=new Map<string,string>();
     const policy=(await client.query('SELECT policy FROM climbing.grouping_policy_revisions ORDER BY revision DESC LIMIT 1')).rows[0];
     if(policy){
@@ -342,7 +350,8 @@ export class ClimbingStore{
     // Revisions for neighbouring display outlines are owner-side cache
     // invalidations. They do not authorize the caller to edit hidden siblings.
     invalidateSectorOutlines(current,changed);
-    assertClimbingGraph([...new Map([...current,...changed]).values()].map(state=>state.record));
+    try{assertClimbingGraph([...new Map([...current,...changed]).values()].map(state=>state.record));}
+    catch(error){throw new CoreConflict('DELIVERY_CONFLICT',error instanceof Error?error.message:'Invalid climbing hierarchy');}
     const dependants=(await client.query(`WITH RECURSIVE affected(id) AS (
       SELECT record_id FROM climbing.read_dependencies WHERE target_id=ANY($1::text[])
       UNION SELECT r.record_id FROM climbing.read_dependencies r JOIN affected a ON a.id=r.target_id
