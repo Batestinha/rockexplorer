@@ -597,3 +597,23 @@ inverted-bounds fixture, corrected with explicit antimeridian coverage. These
 reads are prepared, not active authority. Structural commands, specialist
 synchronization, fresh backfill and live cross-application verification remain
 required before the application ownership switch.
+
+Rockdev `1dd7330b` and RockDB `96bfda1` now pin immutable 1.10.0,
+SHA-256 `62daa8d6375d648511cf10b7d64751b250eb72ecb34b0c4280b227a46be62cf6`.
+Both application API/web typechecks pass. The editor web suite passed 921 tests
+before the two fixture/translation corrections; all 22 affected regression
+checks and ten final HTTP/UI checks then passed. RockDB's 85 contract tests pass.
+Application images and authority activation still await the remaining write paths.
+
+### Current characteristic applicability unified, 2026-11-06
+
+The current owner registry uses canonical kinds, including LOW_CLIFF for tide
+dependence and APPROACH for walking ratings. Field edits, whole-record edits,
+creation and source contributions share that applicability check. Ingestion
+consumes its generated definitions and source-kind aliases, so a low-cliff tide
+claim no longer disagrees with the editor. The historical signed v1 registry
+and hash are unchanged; withdrawals of historical claims remain possible.
+Thirty-three owner tests and ten registry/browse checks pass. Rockingest
+`bc785c5e` passes all seven generated-claim tests in an isolated container using
+the qualified engine runtime. That ingestion follow-up is committed but not
+activated; the running engine remains `5ddaef98` until the next qualified release.

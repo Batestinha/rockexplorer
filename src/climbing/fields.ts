@@ -1,6 +1,7 @@
 import {z} from 'zod';
 import {ClimbingRecordSchema,RevisionSchema,type ClimbingRecord,type RecordPatch} from './model.js';
 import {CharacteristicMutationValueSchema} from './characteristics.js';
+import {climbingCharacteristicAppliesTo} from './characteristic-registry.js';
 import {canonicalValue,CoreConflict} from './record-state.js';
 
 const Basis={mutationId:z.string().uuid(),expectedRevision:RevisionSchema};
@@ -23,9 +24,7 @@ export function fieldValue(record:ClimbingRecord,target:FieldTarget):unknown{
     if(record.kind!=='PROBLEM')throw new CoreConflict('DELIVERY_CONFLICT','Only a problem has a grade');
     return record.grade;
   }
-  const allowed=target.key==='TIDE_DEPENDENT'?['AREA','SECTOR','BOULDER','LOW_CLIFF','PROBLEM']:
-    target.key.startsWith('APPROACH_')?['APPROACH']:['PROBLEM'];
-  if(!allowed.includes(record.kind))throw new CoreConflict('DELIVERY_CONFLICT','Characteristic does not apply to this record');
+  if(!climbingCharacteristicAppliesTo(target.key,record.kind))throw new CoreConflict('DELIVERY_CONFLICT','Characteristic does not apply to this record');
   return record.characteristics.find(value=>value.key===target.key)??null;
 }
 /** Editing one field can coexist with an unrelated edit. Its retained owner

@@ -3,7 +3,7 @@ import {fileURLToPath} from 'node:url';
 import {createHash} from 'node:crypto';
 import {zodToJsonSchema} from 'zod-to-json-schema';
 import {ServedByParkingClaimSchema,ApproachClaimSchema,SourceCharacteristicClaimSchema} from '../dist/climbing/source-claims.js';
-import {CHARACTERISTIC_REGISTRY_DOCUMENT} from '../dist/climbing/characteristics.js';
+import {CLIMBING_CHARACTERISTIC_REGISTRY} from '../dist/climbing/characteristic-registry.js';
 import {DevelopmentStageSchema} from '../dist/climbing/model.js';
 import {SourceSpatialObservationV1Schema,SourceSubjectRelationV1Schema,ClimbingDisciplineFactV1Schema} from '../dist/climbing/spatial-observations.js';
 
@@ -33,7 +33,7 @@ for(const [field,definition] of Object.entries(definitions)){
   if(check){if(await readFile(new URL(name,directory),'utf8')!==body)throw Error('Generated climbing schema is stale: '+name);}
   else await writeFile(new URL(name,directory),body);
 }
-const registry=JSON.stringify(CHARACTERISTIC_REGISTRY_DOCUMENT,null,2)+'\n';
+const registry=JSON.stringify(CLIMBING_CHARACTERISTIC_REGISTRY,null,2)+'\n';
 const registryName='rockexplorer.characteristics.json';hashes[registryName]=createHash('sha256').update(registry).digest('hex');
 const manifest=JSON.stringify({owner:'Batestinha/rockexplorer',generator:'scripts/climbing-schemas.mjs',claims,files:hashes},null,2)+'\n';
 for(const [name,body] of [[registryName,registry],['manifest.json',manifest]]){

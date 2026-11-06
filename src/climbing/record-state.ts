@@ -1,4 +1,5 @@
 import {z} from 'zod';
+import {assertClimbingCharacteristics} from './characteristic-registry.js';
 import {ClimbingRecordSchema,RecordFieldsSchema,RecordIdSchema,RecordPatchSchema,RevisionSchema,
   PointSchema,PolygonSchema,DevelopmentStageSchema,type ClimbingRecord,type RecordFields,type RecordPatch,type Visibility} from './model.js';
 
@@ -98,10 +99,12 @@ export function resolveRecordState(state:RecordState):ClimbingRecord{
 }
 export function newHumanRecord(record:ClimbingRecord):RecordState{
   const parsed=ClimbingRecordSchema.parse(record),{id:_id,revision:_revision,...fields}=parsed;
+  assertClimbingCharacteristics(parsed.kind,parsed.characteristics);
   return {record:{...parsed,revision:1},createdByHuman:true,contributions:[],corrections:fields};
 }
 export function newSourceRecord(id:string,contribution:Contribution):RecordState{
   const c=ContributionSchema.parse(contribution);
+  assertClimbingCharacteristics(c.fields.kind,c.fields.characteristics);
   if(c.withdrawn)throw Error('A withdrawn contribution cannot create a record');
   const record=ClimbingRecordSchema.parse({id,revision:0,...c.fields});
   const state={record,createdByHuman:false,contributions:[c],corrections:{}};
@@ -109,6 +112,7 @@ export function newSourceRecord(id:string,contribution:Contribution):RecordState
 }
 export function contribute(state:RecordState,input:Contribution):RecordState{
   const contribution=ContributionSchema.parse(input),previous=state.contributions.find(c=>c.key===contribution.key);
+  if(!contribution.withdrawn)assertClimbingCharacteristics(contribution.fields.kind,contribution.fields.characteristics);
   if(previous){
     if(previous.revision===contribution.revision){
       if(canonicalValue(previous)!==canonicalValue(contribution))throw new CoreConflict('DELIVERY_CONFLICT','A source revision cannot change its contents');
@@ -125,7 +129,10 @@ export function editRecord(state:RecordState,input:Edit):RecordState{
   if(edit.reset.length&&!state.contributions.some(c=>!c.withdrawn))throw new CoreConflict('SOURCE_REVISION_CONFLICT','There is no current source value to restore');
   const corrections:RecordPatch={...state.corrections,...edit.patch};
   for(const key of edit.reset)delete corrections[key];
-  const next={...state,corrections};return {...next,record:resolveRecordState(next)};
+  const next={...state,corrections},record=resolveRecordState(next);
+  if(['kind','characteristics'].some(key=>Object.hasOwn(edit.patch,key)||edit.reset.includes(key as keyof RecordFields)))
+    assertClimbingCharacteristics(record.kind,record.characteristics);
+  return {...next,record};
 }
 export function observeRecord(state:RecordState,input:Observe,actorId:string,recordedAt:number,evidenceId:string):RecordState{
   const request=ObserveSchema.parse(input),value=request.observation;

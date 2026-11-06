@@ -1,8 +1,9 @@
 import { z } from "zod";
 import {
-  CHARACTERISTIC_DEFINITIONS, CharacteristicKeySchema,
+  CharacteristicKeySchema,
   type CharacteristicKey, type CharacteristicReadValue,
 } from "./characteristics.js";
+import {CLIMBING_CHARACTERISTIC_DEFINITIONS as CHARACTERISTIC_DEFINITIONS} from './characteristic-registry.js';
 
 export const CHARACTERISTIC_FILTER_CATALOG_CONTRACT = "topomare.characteristics.filter-catalog.v1" as const;
 export type CharacteristicFacet = {
@@ -37,7 +38,7 @@ export const CHARACTERISTIC_FILTER_CATALOG = {
 export function characteristicFiltersRequireRemoteSubjects(filters:CharacteristicFilterQueryV2):boolean{
   return filters.some(filter=>{
     const applies=CHARACTERISTIC_DEFINITIONS[filter.key].appliesTo as readonly string[];
-    return applies.every(scope=>scope==="PROBLEM"||scope==="APPROACH_ROUTE");
+    return applies.every(scope=>scope==="PROBLEM"||scope==="APPROACH");
   });
 }
 
@@ -90,8 +91,8 @@ export function matchesCharacteristicPath(input:{
     both:[] as CharacteristicFilterQueryV2,approach:[] as CharacteristicFilterQueryV2};
   for(const filter of filters){
     const applies=CHARACTERISTIC_DEFINITIONS[filter.key].appliesTo as readonly string[];
-    if(applies.includes("APPROACH_ROUTE"))scoped.approach.push(filter);
-    else if(applies.includes("PROBLEM")&&applies.some(kind=>["AREA","SECTOR","BOULDER"].includes(kind)))scoped.both.push(filter);
+    if(applies.includes("APPROACH"))scoped.approach.push(filter);
+    else if(applies.includes("PROBLEM")&&applies.some(kind=>["AREA","SECTOR","BOULDER","LOW_CLIFF"].includes(kind)))scoped.both.push(filter);
     else if(applies.includes("PROBLEM"))scoped.problem.push(filter);
     else scoped.place.push(filter);
   }

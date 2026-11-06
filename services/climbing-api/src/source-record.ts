@@ -1,14 +1,14 @@
 import {ClimbingKindSchema,DevelopmentStageSchema,RecordFieldsSchema,PolygonSchema,type ClimbingKind,type RecordFields} from '../../../dist/climbing/model.js';
 import {SourceSpatialObservationV1Schema,type ReviewedFactRevisionV1} from '../../../dist/climbing/spatial-observations.js';
 import {CharacteristicMutationValueSchema} from '../../../dist/climbing/characteristics.js';
+import {assertClimbingCharacteristics,canonicalSourceKind} from '../../../dist/climbing/characteristic-registry.js';
 import {SourceCharacteristicClaimSchema} from '../../../dist/climbing/source-claims.js';
 import {sourceSubjectPlace,type SourceSubjectFact} from '../../../dist/source-subject.js';
 import {z} from 'zod';
 import {canonicalValue,type Contribution} from '../../../dist/climbing/record-state.js';
 
 export type CurrentSourceFact={sequence:number;receivedAt:string;fact:ReviewedFactRevisionV1};
-export const sourceRecordKind=(value:string):ClimbingKind=>ClimbingKindSchema.parse(
-  ({crag:'SECTOR',wall:'SECTOR',route:'PROBLEM',pitch:'PROBLEM'} as Record<string,string>)[value.toLowerCase()]??value.toUpperCase());
+export const sourceRecordKind=(value:string):ClimbingKind=>ClimbingKindSchema.parse(canonicalSourceKind(value));
 const ProblemValue=z.object({name:z.string().max(240).nullable(),description:z.string().max(100_000).nullable(),
   gradeValue:z.string().max(100).nullable(),gradeSystem:z.string().max(100).nullable()}).passthrough();
 const ParkingValue=z.object({name:z.string().min(1).max(240),notes:z.string().max(100_000).nullable(),placeSourceId:z.string().min(1).max(240)}).passthrough();
@@ -75,6 +75,7 @@ export function sourceRecordContribution(input:{key:string;sourceId:string;subje
     }
   }
   fields.characteristics=[...characteristics.values()].sort((a,b)=>a.key.localeCompare(b.key));
+  assertClimbingCharacteristics(fields.kind,fields.characteristics);
   const boulderingArea=['AREA','SECTOR'].includes(input.kind)&&active.some(({fact})=>fact.field==='climbing_discipline'&&!fact.uncertain&&
     !fact.derivation.scannerDerived&&fact.derivation.origin!=='SCANNER'&&(fact.value as {disciplines:string[]}).disciplines.includes('bouldering'));
   fields.establishment=active.filter(r=>r.fact.field==='spatial_observation').map(({fact,receivedAt})=>{
