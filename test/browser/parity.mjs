@@ -112,8 +112,9 @@ try{
  for(const width of [1440,390]){
   await page.setViewportSize({width,height:844});
   const search=page.getByRole('region',{name:'Search visibility'});await search.scrollIntoViewIfNeeded();
-  const position=await search.evaluate(el=>({top:el.getBoundingClientRect().top,poi:el.querySelector('[aria-label="Places & POIs"]')?.getBoundingClientRect().bottom}));
-  assert(position.poi-position.top<700,'An empty inventory must leave the geographic result reachable in the first screen');
+  const position=await search.evaluate(el=>({top:el.getBoundingClientRect().top,poi:el.querySelector('[aria-label="Places & POIs"] .ant-list-item button')?.getBoundingClientRect().bottom}));
+  assert(position.poi-position.top<275,'An empty inventory must leave the first POI visible inside a mobile map panel: '+JSON.stringify(position));
+  assert.equal(await search.getByLabel('List mode').isVisible(),false);
   await search.getByRole('button',{name:'Town POI',exact:true}).click();assert.equal(await search.locator('output').textContent(),'Town POI');
   await search.getByText('Places & POIs',{exact:true}).first().click();
   assert.equal(await search.locator('.rockexplorer-list').count(),0);

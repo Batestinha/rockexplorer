@@ -387,6 +387,11 @@
 .rockexplorer-search-records{min-width:0;max-height:420px;overflow:auto}
 .rockexplorer-search-results .explorer-inventory{height:auto;min-height:0;max-height:none;border:0;padding:0;background:transparent}
 .rockexplorer-search-results .explorer-inventory-body{overflow:visible;overscroll-behavior:auto}
+/* Search uses its own scope and fixed result order. Inventory controls and a large
+ * empty illustration otherwise push the first POI below a mobile map panel. */
+.rockexplorer-search-results .explorer-inventory-heading>.ant-space{display:none}
+.rockexplorer-search-results .explorer-inventory .ant-empty{margin-block:8px}
+.rockexplorer-search-results .explorer-inventory .ant-empty-image{display:none}
 
 /* Approach hover must release the cursor to placement and drawing tools. */
 .maplibregl-canvas.rockexplorer-approach-hover{cursor:pointer!important}
