@@ -712,6 +712,12 @@ One earlier 3D configuration request returned 503; independent provider checks
 and three subsequent authenticated requests succeeded. This was not classified
 as a persistent failure or hidden from the retained browser evidence.
 
+At the follow-up audit at 11:45 UTC, production ingestion had already added 57
+source revisions. The owner held 4,917 records and 15,910 aliases, and both app
+caches had advanced together to sequence 5,060. The physical-record audit still
+found zero incomplete hierarchies. This confirms live source deliveries and
+consumer refresh beyond the installed snapshot.
+
 Post-activation verification passed 427 unit tests, typecheck, both shared
 desktop/mobile browser fixtures and 41 PostgreSQL integration checks. The latter
 include orphan rejection with no record or receipt committed, rollback of an
@@ -737,3 +743,12 @@ sanitized qualification evidence are service release history and remain until
 the corresponding release is retired. Working repositories under
 `/home/sidecar/place-facts-20261103` remain the task's unpublished source and must
 be retained until the commits are integrated or explicitly retired.
+
+Task build/test stages, the task BuildKit builder and its exact cache volume, and
+both disposable PostgreSQL containers are removed after qualification. Their
+cleanup receipt and relocated image metadata, executed procedures and rehearsal
+recovery evidence are under the service release directory above. Local private
+qualification evidence remains at `/home/sidecar/.cache/rx-cutover-20261105`,
+owned by this cutover until the corresponding release is retired; its `exports`
+subdirectory follows the 2026-12-06 recovery expiry. Exact retained paths and
+removal conditions are recorded in `resource-retention.json` there.
