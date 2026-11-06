@@ -9,6 +9,7 @@ import {ApproachSectionSchema,joinApproachCoordinates} from '../../../dist/climb
 import {planBackfill,type ClimbingSnapshot} from './backfill.js';
 import {canonicalHash as hash} from './canonical-hash.js';
 import {planSourceProjection,type SourceHead} from './source-projection.js';
+import {GroupingPolicySchema} from '../../../dist/climbing/grouping.js';
 
 // These are the operator's immutable, owner-produced exports, not an application
 // database connection or a new runtime transport. Every input row is retained.
@@ -55,7 +56,7 @@ function originalId(type:string,data:Data):string{
   if(type==='facts')return `${type}:${data.source_id}:${data.revision_id}`;
   if(type==='heads')return `${type}:${data.source_id}:${data.observation_id}`;
   const key=({numbering:'boulder_id',photoOrders:'boulder_id',problemNumbers:'problem_id',presentedRevisions:'drawing_document_id',
-    readiness:'place_id',labels:'source_id',projection:'singleton'} as Record<string,string>)[type]??'id';
+    readiness:'place_id',labels:'source_id',projection:'singleton',groupingPolicies:'revision'} as Record<string,string>)[type]??'id';
   if(data[key]==null)throw Error('Missing legacy row identity for '+type);return type+':'+String(data[key]);
 }
 
@@ -112,13 +113,16 @@ export function convertLegacyExports(rockdev:Export,rockdb:Export,snapshotId:str
   for(const row of containers.values()){
     const record={...base(row.id,row.kind,row.name),revision:revision(row.aggregate_revision),parentId:row.parent_id,
       description:row.notes??'',stage:row.tombstoned_at||row.catalog_archived_at?'ARCHIVED' as const:stage(row.lifecycle),
-      generated:row.grouping_mode==='AUTOMATIC'};
+      generated:row.grouping_mode==='AUTOMATIC',...(['REGION','AREA','SECTOR'].includes(row.kind)?{
+        grouping:{membership:row.source_kind==='CATALOG'?'EXPLICIT' as const:row.grouping_mode==='AUTOMATIC'?'AUTOMATIC' as const:'EXPLICIT' as const,
+          nameComponents:Array.isArray(row.name_components)?row.name_components:[]}}:{})};
     record.spatial.point=point(row.label_point);record.spatial.footprint=polygon(row.footprint);add(record);
   }
   for(const row of boulders.values()){
     const record={...base(row.id,row.feature_kind??'BOULDER',row.name),revision:revision(row.aggregate_revision),parentId:row.parent_place_id,
       description:row.notes??'',stage:row.tombstoned_at||row.archived_at?'ARCHIVED' as const:stage(row.standalone_lifecycle),
-      generated:row.creation_origin==='DETECTOR'||Boolean(row.originating_candidate_id)};
+      generated:row.creation_origin==='DETECTOR'||Boolean(row.originating_candidate_id),
+      grouping:{membership:row.membership_mode==='AUTOMATIC'?'AUTOMATIC' as const:'EXPLICIT' as const,nameComponents:[]}};
     record.spatial.point=point(row.location);
     if(typeof row.horizontal_uncertainty_metres==='number')record.spatial.horizontalUncertaintyMetres=row.horizontal_uncertainty_metres;
     add(record);
@@ -364,7 +368,19 @@ export function convertLegacyExports(rockdev:Export,rockdb:Export,snapshotId:str
     // approved revision must be able to establish that same identity again.
     if(entry.state.contributions.length&&!nativeIds.has(record.id))
       for(const key of Object.keys(corrections))delete corrections[key];
-    const state={...entry.state,record,corrections};
+    const derivations:RecordState['corrections']={};
+    if(record.grouping){derivations.grouping=record.grouping;delete corrections.grouping;
+      if(record.grouping.membership==='AUTOMATIC'){
+        derivations.parentId=record.parentId;delete corrections.parentId;
+        const native=containers.get(record.id);
+        if(native&&native.source_kind!=='CATALOG'&&native.footprint_mode==='AUTOMATIC'){
+          derivations.spatial=record.spatial;delete corrections.spatial;
+        }
+      }
+    }
+    const generatedByOwner=record.generated&&containers.has(record.id)&&!entry.state.contributions.length;
+    const state={...entry.state,record,corrections,...(Object.keys(derivations).length?{derivations}:{}),
+      ...(generatedByOwner?{generatedByOwner:true,createdByHuman:false}:{})};
     entry.state=RecordStateSchema.parse({...state,record:{...resolveRecordState(state),revision:record.revision}});
     entry.aliases=[...new Set(entry.aliases)];
   }
@@ -395,7 +411,7 @@ export function convertLegacyExports(rockdev:Export,rockdb:Export,snapshotId:str
       if(type==='drawings')return boulderForPhoto(data.photo_id);
       if(['presentedRevisions','drawingRevisions'].includes(type)){const drawing=drawings.get(data.drawing_document_id);return drawing&&boulderForPhoto(drawing.photo_id);}
       if(type==='problemNumbers')return entries.has(data.problem_id)?data.problem_id:undefined;
-      if(['header','media'].includes(type))return undefined;
+      if(['header','media','groupingPolicies'].includes(type))return undefined;
     }
     throw Error('Unsupported legacy export section: '+application+'/'+type);
   }
@@ -414,5 +430,9 @@ export function convertLegacyExports(rockdev:Export,rockdb:Export,snapshotId:str
   }
   const snapshot:ClimbingSnapshot={snapshotId,capturedAt:new Date(Math.max(new Date(rockdev.header.capturedAt).getTime(),new Date(rockdb.header.capturedAt).getTime())).toISOString(),
     origins,entries:[...entries.values()].sort((a,b)=>a.state.record.id.localeCompare(b.state.record.id)),supportingOriginals};
+  const policy=rd('groupingPolicies').sort((a,b)=>Number(a.revision)-Number(b.revision)).at(-1);
+  if(policy)snapshot.groupingPolicy=GroupingPolicySchema.parse({schemaVersion:1,revision:Number(policy.revision),
+    distances:{sectorMetres:policy.sector_metres,areaMetres:policy.area_metres,regionMetres:policy.region_metres},
+    updatedAt:policy.updated_at,updatedBy:policy.actor_user_id??null});
   return planBackfill(snapshot);
 }

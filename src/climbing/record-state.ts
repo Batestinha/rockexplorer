@@ -1,5 +1,6 @@
 import {z} from 'zod';
 import {assertClimbingCharacteristics} from './characteristic-registry.js';
+import {PositionCommandSchema,StageCommandSchema,GeometryCommandSchema,ReparentCommandSchema,RadiusCommandSchema,CreatePlaceCommandSchema} from './place-command.js';
 import {ClimbingRecordSchema,RecordFieldsSchema,RecordIdSchema,RecordPatchSchema,RevisionSchema,
   PointSchema,PolygonSchema,DevelopmentStageSchema,type ClimbingRecord,type RecordFields,type RecordPatch,type Visibility} from './model.js';
 
@@ -11,7 +12,11 @@ export const ContributionSchema=z.object({
 export type Contribution=z.infer<typeof ContributionSchema>;
 export const RecordStateSchema=z.object({
   record:ClimbingRecordSchema,createdByHuman:z.boolean(),
+  generatedByOwner:z.boolean().optional(),
+  derivedAccessId:RecordIdSchema.optional(),
   contributions:z.array(ContributionSchema).max(4096),
+  // Owner-computed grouping is neither a source assertion nor a human edit.
+  derivations:RecordFieldsSchema.partial().strict().optional(),
   // Presence of a key is the override. Null is a meaningful human correction.
   corrections:RecordFieldsSchema.partial().strict(),
 }).strict();
@@ -44,8 +49,9 @@ export const ClimbingCommandSchema=z.discriminatedUnion('operation',[
   z.object({operation:z.literal('CREATE'),record:ClimbingRecordSchema}).strict(),
   z.object({operation:z.literal('EDIT'),id:RecordIdSchema,edit:EditSchema.innerType().omit({mutationId:true}).superRefine(validateEdit)}).strict(),
   z.object({operation:z.literal('OBSERVE'),id:RecordIdSchema,observation:ObserveSchema.omit({mutationId:true})}).strict(),
+  PositionCommandSchema,StageCommandSchema,GeometryCommandSchema,ReparentCommandSchema,RadiusCommandSchema,CreatePlaceCommandSchema,
 ]);
-export const ClimbingCommandBatchSchema=z.object({mutationId:z.string().uuid(),commands:z.array(ClimbingCommandSchema).min(1).max(100)}).strict()
+export const ClimbingCommandBatchSchema=z.object({mutationId:z.string().uuid(),reason:z.string().max(2000).optional(),commands:z.array(ClimbingCommandSchema).min(1).max(100)}).strict()
   .refine(batch=>new Set(batch.commands.map(command=>command.operation==='CREATE'?command.record.id:command.id)).size===batch.commands.length,
     'A batch changes each identity once');
 export type ClimbingCommandBatch=z.infer<typeof ClimbingCommandBatchSchema>;
@@ -70,7 +76,16 @@ export function resolveRecordState(state:RecordState):ClimbingRecord{
   // Resolution is deterministic and does not depend on transport arrival order.
   // Conflicting source values remain in contributions; a correction selects one.
   const {id:_id,revision:_revision,...base}=state.record;
-  const fields=RecordFieldsSchema.parse({...base,...active[0]?.fields,...state.corrections});
+  const stated=active[0]?.fields;
+  // Display grouping can fill an unstated parent/boundary, but cannot overwrite
+  // a later source-stated identity, stage or geometry. Retain the derivation so
+  // withdrawing that source can restore independently generated owner work.
+  const completed=stated&&!stated.generated&&!state.derivedAccessId?{
+    ...state.derivations,...stated,
+    ...(stated.parentId===null&&state.derivations?.parentId?{parentId:state.derivations.parentId}:{}),
+    ...(!stated.spatial.point&&!stated.spatial.footprint&&state.derivations?.spatial?{spatial:state.derivations.spatial}:{}),
+  }:{...stated,...state.derivations};
+  const fields=RecordFieldsSchema.parse({...base,...completed,...state.corrections});
   if(active.length){
     if(!Object.hasOwn(state.corrections,'sources'))fields.sources=active.flatMap(c=>c.fields.sources)
       .filter((s,i,all)=>all.findIndex(other=>other.sourceId===s.sourceId&&other.subjectId===s.subjectId)===i);
@@ -84,7 +99,7 @@ export function resolveRecordState(state:RecordState):ClimbingRecord{
     // Publication is a distinct, authorized human command.
     fields.visibility=[fields.visibility,...active.map(c=>c.fields.visibility)]
       .sort((a,b)=>restrictiveness[b]-restrictiveness[a])[0]!;
-  }else if(!state.createdByHuman){
+  }else if(!state.createdByHuman&&!state.generatedByOwner){
     fields.establishment=state.corrections.establishment??[];fields.sources=[];
     if(!Object.hasOwn(state.corrections,'spatial'))fields.spatial={point:null,footprint:null,horizontalUncertaintyMetres:null,precision:'UNKNOWN',evidenceIds:[]};
     if(!Object.hasOwn(state.corrections,'description'))fields.description='';
@@ -100,7 +115,9 @@ export function resolveRecordState(state:RecordState):ClimbingRecord{
 export function newHumanRecord(record:ClimbingRecord):RecordState{
   const parsed=ClimbingRecordSchema.parse(record),{id:_id,revision:_revision,...fields}=parsed;
   assertClimbingCharacteristics(parsed.kind,parsed.characteristics);
-  return {record:{...parsed,revision:1},createdByHuman:true,contributions:[],corrections:fields};
+  const grouping=!parsed.grouping&&parsed.parentId&&['BOULDER','LOW_CLIFF'].includes(parsed.kind)?
+    {membership:'EXPLICIT' as const,nameComponents:[]}:parsed.grouping;
+  return {record:{...parsed,...(grouping?{grouping}:{}),revision:1},createdByHuman:true,contributions:[],corrections:{...fields,...(grouping?{grouping}:{})}};
 }
 export function newSourceRecord(id:string,contribution:Contribution):RecordState{
   const c=ContributionSchema.parse(contribution);
@@ -128,6 +145,9 @@ export function editRecord(state:RecordState,input:Edit):RecordState{
   if(edit.expectedRevision!==state.record.revision)throw new CoreConflict('REVISION_CONFLICT','The record changed; compare the saved edit with its current revision');
   if(edit.reset.length&&!state.contributions.some(c=>!c.withdrawn))throw new CoreConflict('SOURCE_REVISION_CONFLICT','There is no current source value to restore');
   const corrections:RecordPatch={...state.corrections,...edit.patch};
+  if(['REGION','AREA','SECTOR','BOULDER','LOW_CLIFF'].includes(state.record.kind)&&
+    (Object.hasOwn(edit.patch,'parentId')||Object.hasOwn(edit.patch,'spatial')&&['REGION','AREA','SECTOR'].includes(state.record.kind)))
+    corrections.grouping={...state.record.grouping,nameComponents:state.record.grouping?.nameComponents??[],membership:'EXPLICIT'};
   for(const key of edit.reset)delete corrections[key];
   const next={...state,corrections},record=resolveRecordState(next);
   if(['kind','characteristics'].some(key=>Object.hasOwn(edit.patch,key)||edit.reset.includes(key as keyof RecordFields)))
@@ -146,7 +166,7 @@ export function observeRecord(state:RecordState,input:Observe,actorId:string,rec
     citationId:'actor:'+actorId+':observed:'+value.observedAt,revision:recordedAt};
   const patch:RecordPatch={establishment:[...(state.corrections.establishment??[]),evidence],...(value.stage?{stage:value.stage}:{})};
   if(value.position)patch.spatial={...state.record.spatial,point:value.position,horizontalUncertaintyMetres:value.horizontalUncertaintyMetres,
-    precision:value.horizontalUncertaintyMetres!==null&&value.horizontalUncertaintyMetres<=10?'PRECISE':'APPROXIMATE',evidenceIds:[id]};
+    precision:value.horizontalUncertaintyMetres===null?'UNKNOWN':value.horizontalUncertaintyMetres<=10?'PRECISE':'APPROXIMATE',evidenceIds:[id]};
   return editRecord(state,{mutationId:request.mutationId,expectedRevision:request.expectedRevision,patch,reset:[]});
 }
 export function sourceConflicts(state:RecordState){
@@ -179,6 +199,8 @@ export function mergeRecordStates(target:RecordState,source:RecordState,input:Me
     if(!previous||previous.revision<c.revision)contributions.set(c.key,c);
   }
   const next:RecordState={record:target.record,createdByHuman:target.createdByHuman||source.createdByHuman,
+    ...(target.generatedByOwner||source.generatedByOwner?{generatedByOwner:true}:{}),
+    ...(target.derivations?{derivations:target.derivations}:{}),
     corrections:RecordFieldsSchema.partial().strict().parse(corrections),contributions:[...contributions.values()]};
   return {...next,record:resolveRecordState(next)};
 }
@@ -196,5 +218,7 @@ export function replaceRecordReferences(state:RecordState,sourceId:string,target
     return result;
   };
   return {...state,record:ClimbingRecordSchema.parse({...state.record,...fields(state.record)}),
+    ...(state.derivedAccessId?{derivedAccessId:replace(state.derivedAccessId)!}:{}),
+    ...(state.derivations?{derivations:fields(state.derivations)}:{}),
     corrections:fields(state.corrections),contributions:state.contributions.map(c=>({...c,fields:RecordFieldsSchema.parse(fields(c.fields))}))};
 }

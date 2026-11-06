@@ -1,0 +1,57 @@
+import {type ClimbingRecord,type RecordPatch} from './model.js';
+import {PlaceCommandSchema,type PlaceCommand} from './place-command.js';
+import {CoreConflict,editRecord,observeRecord,type RecordState} from './record-state.js';
+
+/** No adapter supplies derived geometry, observations or current field values.
+ * An advanced/busted physical stage is a retained human development decision;
+ * an area stage alone never asserts that its whole display polygon is evidence. */
+export function applyPlaceCommand(state:RecordState,raw:PlaceCommand,context:{mutationId:string;actorId:string;
+  recordedAt:number;evidenceId:string;records:ReadonlyMap<string,RecordState>;radiusFootprint?:ClimbingRecord['spatial']['footprint']}):RecordState{
+  const command=PlaceCommandSchema.parse(raw),record=state.record;
+  if(command.id!==record.id)throw new CoreConflict('REVISION_CONFLICT','The saved identity changed; refresh its canonical record');
+  if(command.expectedRevision!==record.revision)throw new CoreConflict('REVISION_CONFLICT','The record changed; compare the saved edit with its current revision');
+  const physical=record.kind==='BOULDER'||record.kind==='LOW_CLIFF';
+  const edit=(patch:RecordPatch)=>editRecord(state,{mutationId:context.mutationId,expectedRevision:command.expectedRevision,patch,reset:[]});
+  if(command.operation==='POSITION'){
+    if(!physical)throw new CoreConflict('DELIVERY_CONFLICT','A physical position belongs to a boulder or low cliff');
+    if(command.observedAt&&Date.parse(command.observedAt)>context.recordedAt+30_000)
+      throw new CoreConflict('DELIVERY_CONFLICT','The observation time is in the future');
+    return edit({spatial:{...record.spatial,point:command.position,horizontalUncertaintyMetres:command.horizontalUncertaintyMetres,
+      precision:command.horizontalUncertaintyMetres===null?'UNKNOWN':command.horizontalUncertaintyMetres<=10?'PRECISE':'APPROXIMATE',
+      evidenceIds:[],measurement:{method:command.method,observedAt:command.observedAt}}});
+  }
+  if(command.operation==='STAGE'){
+    if(physical&&['DEVELOPMENT_ADVANCED','BUSTED'].includes(command.stage))return observeRecord(state,{
+      mutationId:context.mutationId,expectedRevision:command.expectedRevision,observation:{origin:'DEVELOPMENT',
+        presence:command.stage==='DEVELOPMENT_ADVANCED'?'PRESENT':'ABSENT',position:record.spatial.point,
+        horizontalUncertaintyMetres:record.spatial.point?record.spatial.horizontalUncertaintyMetres:null,containingArea:null,
+        observedAt:command.observedAt??new Date(context.recordedAt).toISOString(),stage:command.stage}},
+      context.actorId,context.recordedAt,context.evidenceId);
+    return edit({stage:command.stage});
+  }
+  if(command.operation==='GEOMETRY'){
+    if(!['REGION','AREA','SECTOR','SEARCH_AREA','PLACE','PARKING'].includes(record.kind))
+      throw new CoreConflict('DELIVERY_CONFLICT','This kind does not have an editable display boundary');
+    return edit({spatial:{point:command.point,footprint:command.footprint,precision:'UNKNOWN',horizontalUncertaintyMetres:null,evidenceIds:[]}});
+  }
+  if(command.operation==='SEARCH_AREA_RADIUS'){
+    if(record.kind!=='SEARCH_AREA'||!context.radiusFootprint)throw new CoreConflict('DELIVERY_CONFLICT','A search radius needs a checked circular search area');
+    return edit({spatial:{...record.spatial,footprint:context.radiusFootprint}});
+  }
+  if(command.parentId){const parent=context.records.get(command.parentId)?.record;
+    if(!parent||parent.revision!==command.expectedParentRevision||['ARCHIVED','BUSTED'].includes(parent.stage))
+      throw new CoreConflict('REVISION_CONFLICT','The selected parent changed or is unavailable');
+  }else if(command.expectedParentRevision!==null)throw new CoreConflict('DELIVERY_CONFLICT','A parent revision needs a parent');
+  const grouped=['REGION','AREA','SECTOR','BOULDER','LOW_CLIFF'].includes(record.kind);
+  if(command.membership==='AUTOMATIC'&&(!grouped||command.parentId!==null))
+    throw new CoreConflict('DELIVERY_CONFLICT','Automatic membership lets the owner choose a grouped parent');
+  if(record.kind==='APPROACH'&&!command.parentId)throw new CoreConflict('DELIVERY_CONFLICT','An approach needs its owning sector');
+  const next=edit({parentId:command.parentId,...(record.kind==='APPROACH'?{sectorId:command.parentId}:{})});
+  if(grouped){
+    const grouping={membership:command.membership,nameComponents:record.grouping?.nameComponents??[]};
+    next.record={...next.record,grouping};next.corrections={...next.corrections,grouping};
+    if(command.membership==='AUTOMATIC'){delete next.corrections.parentId;
+      next.derivations={...next.derivations,parentId:null};}
+  }
+  return next;
+}

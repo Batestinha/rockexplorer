@@ -42,6 +42,7 @@ export const ClimbingEditorAncestorSchema=z.object({placeId:RecordIdSchema,name:
   kind:ClimbingEditorPlaceKindSchema,lifecycle:DevelopmentStageSchema}).strict();
 export const ClimbingEditorPlaceDetailSchema=z.object({schemaVersion:z.literal(1),contract:z.literal('rockexplorer.editor-place.v1'),
   requestedId:RecordIdSchema,place:ClimbingEditorPlaceSchema,ancestorChain:z.array(ClimbingEditorAncestorSchema).max(34),revision:z.string()}).strict();
+export const ClimbingEditorPlaceMutationSchema=z.object({place:ClimbingEditorPlaceSchema,replayed:z.boolean(),sequence:z.string().regex(/^\d{1,19}$/u)}).strict();
 export const ClimbingEditorPlacesQuerySchema=ClimbingEditorBrowseQuerySchema.omit({mode:true,records:true,parentNodeId:true,landmarks:true}).extend({
   view:z.enum(['VIEWPORT','CHILDREN','TREE','INVENTORY']).default('INVENTORY'),
   parent:RecordIdSchema.optional(),root:RecordIdSchema.optional(),maximumDepth:z.coerce.number().int().min(0).max(34).default(34),

@@ -9,6 +9,7 @@ import {MediaAttachSchema,ClimbingMediaDownloadSchema,type MediaAttach} from './
 import {FieldEditSchema,type FieldEdit} from './fields.js';
 import {ClimbingEditorBrowseQuerySchema,ClimbingEditorBrowsePageSchema} from './editor-browse.js';
 import {ClimbingEditorPlacesQuerySchema,ClimbingEditorPlacesPageSchema,ClimbingEditorPlaceDetailSchema} from './editor-places.js';
+import {GroupingPolicySchema,GroupingPreviewRequestSchema,GroupingPreviewSchema,GroupingApplySchema,GroupingReceiptSchema} from './grouping.js';
 
 const Sequence=z.string().regex(/^\d{1,19}$/u);
 const Receipt=z.object({record:ClimbingRecordSchema,sequence:Sequence,replayed:z.boolean()}).strict();
@@ -164,5 +165,14 @@ export class ClimbingClient{
   }
   batch(credential:string,batch:ClimbingCommandBatch,signal?:AbortSignal){
     return this.request(credential,'POST','/v1/climbing/commands',BatchReceipt,ClimbingCommandBatchSchema.parse(batch),signal);
+  }
+  groupingPolicy(credential:string,signal?:AbortSignal){
+    return this.request(credential,'GET','/v1/climbing/grouping-policy',GroupingPolicySchema,undefined,signal);
+  }
+  previewGrouping(credential:string,input:z.input<typeof GroupingPreviewRequestSchema>,signal?:AbortSignal){
+    return this.request(credential,'POST','/v1/climbing/grouping-policy/preview',GroupingPreviewSchema,GroupingPreviewRequestSchema.parse(input),signal);
+  }
+  applyGrouping(credential:string,input:z.input<typeof GroupingApplySchema>,signal?:AbortSignal){
+    return this.request(credential,'POST','/v1/climbing/grouping-policy',GroupingReceiptSchema,GroupingApplySchema.parse(input),signal);
   }
 }

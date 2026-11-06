@@ -4,6 +4,7 @@ import {RecordIdSchema,assertClimbingGraph} from '../../../dist/climbing/model.j
 import {RecordStateSchema,canonicalValue} from '../../../dist/climbing/record-state.js';
 import {canonicalHash as hash} from './canonical-hash.js';
 import {importSourceHistory} from './source-import.js';
+import {GroupingPolicySchema} from '../../../dist/climbing/grouping.js';
 
 const OriginalSchema=z.object({origin:z.enum(['rockdev','rockdb']),id:RecordIdSchema,revision:z.string().min(1).max(512),
   payload:z.record(z.unknown()),sha256:z.string().regex(/^[a-f0-9]{64}$/u)}).strict();
@@ -18,6 +19,7 @@ export const ClimbingSnapshotSchema=z.object({
   // Assets and export metadata have no climbing identity of their own. Retain
   // them independently instead of inventing a place or attaching them arbitrarily.
   supportingOriginals:z.array(OriginalSchema).max(100000).default([]),
+  groupingPolicy:GroupingPolicySchema.optional(),
 }).strict();
 export type ClimbingSnapshot=z.infer<typeof ClimbingSnapshotSchema>;
 
@@ -95,6 +97,9 @@ export async function installBackfill(pool:Pool,input:unknown,expectedSha256:str
       (record_id,origin,legacy_id,legacy_revision,payload_sha256,payload,snapshot_id) VALUES(NULL,$1,$2,$3,$4,$5,$6)`,
       [original.origin,original.id,original.revision,original.sha256,JSON.stringify(original.payload),snapshot.snapshotId]);
     for(const [alias,id] of plan.aliases)await client.query('INSERT INTO climbing.aliases(alias,record_id) VALUES($1,$2)',[alias,id]);
+    if(snapshot.groupingPolicy)await client.query(`INSERT INTO climbing.grouping_policy_revisions
+      (revision,policy,actor,mutation_id,source_snapshot_id) VALUES($1,$2,'migration:climbing-core',$3,$3)`,
+      [snapshot.groupingPolicy.revision,JSON.stringify(snapshot.groupingPolicy),snapshot.snapshotId]);
     await importSourceHistory(client,snapshot.snapshotId);
     const records=(await client.query("SELECT state->'record' record FROM climbing.records ORDER BY id COLLATE \"C\"")).rows.map(r=>r.record);
     const aliases=(await client.query('SELECT alias,record_id FROM climbing.aliases ORDER BY alias COLLATE "C"')).rows.map(r=>[r.alias,r.record_id]);

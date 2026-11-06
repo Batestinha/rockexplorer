@@ -1,0 +1,39 @@
+import {z} from 'zod';
+import {RecordIdSchema,RevisionSchema,PointSchema,PolygonSchema,DevelopmentStageSchema,type ClimbingRecord} from './model.js';
+
+const Basis={id:RecordIdSchema,expectedRevision:RevisionSchema};
+/** Small semantic commands keep a saved request independent of later reads.
+ * The owner combines them with the checked revision inside its transaction. */
+export const PositionCommandSchema=z.object({...Basis,operation:z.literal('POSITION'),position:PointSchema,
+  horizontalUncertaintyMetres:z.number().finite().nonnegative().max(20_000_000).nullable(),
+  method:z.enum(['MANUAL','GPS','MERGIN']),observedAt:z.string().datetime({offset:true}).nullable()}).strict();
+export const StageCommandSchema=z.object({...Basis,operation:z.literal('STAGE'),stage:DevelopmentStageSchema,
+  observedAt:z.string().datetime({offset:true}).nullable()}).strict();
+export const GeometryCommandSchema=z.object({...Basis,operation:z.literal('GEOMETRY'),
+  point:PointSchema.nullable(),footprint:PolygonSchema.nullable()}).strict();
+export const ReparentCommandSchema=z.object({...Basis,operation:z.literal('REPARENT'),parentId:RecordIdSchema.nullable(),
+  expectedParentRevision:RevisionSchema.nullable(),membership:z.enum(['AUTOMATIC','EXPLICIT'])}).strict();
+export const SearchAreaRadiusSchema=z.number().int().min(5).max(500);
+export const RadiusCommandSchema=z.object({...Basis,operation:z.literal('SEARCH_AREA_RADIUS'),radiusMetres:SearchAreaRadiusSchema}).strict();
+export const CreatePlaceCommandSchema=z.object({operation:z.literal('CREATE_PLACE'),id:RecordIdSchema,
+  kind:z.enum(['BOULDER','LOW_CLIFF','SEARCH_AREA']),name:z.string().trim().min(1).max(240),description:z.string().max(100_000),
+  parentId:RecordIdSchema.nullable(),expectedParentRevision:RevisionSchema.nullable(),position:PointSchema.nullable(),
+  horizontalUncertaintyMetres:z.number().finite().nonnegative().max(20_000_000).nullable(),
+  method:z.enum(['MANUAL','GPS','MERGIN']),observedAt:z.string().datetime({offset:true}).nullable(),
+  radiusMetres:SearchAreaRadiusSchema.nullable()}).strict();
+export function placeCreationRecord(raw:z.infer<typeof CreatePlaceCommandSchema>):ClimbingRecord{
+  const input=CreatePlaceCommandSchema.parse(raw);
+  if(input.kind==='SEARCH_AREA'&&(!input.position||input.radiusMetres===null)||input.kind!=='SEARCH_AREA'&&input.radiusMetres!==null||
+    !input.position&&input.horizontalUncertaintyMetres!==null||(input.parentId===null)!==(input.expectedParentRevision===null))
+    throw new z.ZodError([{code:'custom',path:[],message:'Invalid place creation geometry or parent basis'}]);
+  return {id:input.id,revision:1,kind:input.kind,name:input.name,description:input.description,parentId:input.parentId,
+    visibility:'PRIVATE',stage:'POTENTIAL_UNVISITED',generated:false,
+    spatial:{point:input.position,footprint:null,horizontalUncertaintyMetres:input.horizontalUncertaintyMetres,
+      precision:input.horizontalUncertaintyMetres===null?'UNKNOWN':input.horizontalUncertaintyMetres<=10?'PRECISE':'APPROXIMATE',evidenceIds:[],
+      ...(input.position?{measurement:{method:input.method,observedAt:input.observedAt}}:{})},
+    sources:[],characteristics:[],establishment:[],media:[],grade:null,sectorIds:[],sectorId:null,parkingId:null,segmentIds:[],line:null};
+}
+export const PlaceCommandSchema=z.discriminatedUnion('operation',[
+  PositionCommandSchema,StageCommandSchema,GeometryCommandSchema,ReparentCommandSchema,RadiusCommandSchema,
+]);
+export type PlaceCommand=z.infer<typeof PlaceCommandSchema>;

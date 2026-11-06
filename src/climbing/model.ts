@@ -32,6 +32,7 @@ export const SpatialEvidenceSchema=z.object({
   horizontalUncertaintyMetres:z.number().finite().nonnegative().max(20_000_000).nullable(),
   precision:z.enum(['PRECISE','APPROXIMATE','UNKNOWN']),
   evidenceIds:z.array(RecordIdSchema).max(1000),
+  measurement:z.object({method:z.enum(['MANUAL','GPS','MERGIN']),observedAt:z.string().datetime({offset:true}).nullable()}).strict().optional(),
 }).strict().superRefine((spatial,ctx)=>{
   if(spatial.precision==='PRECISE'&&(!spatial.point||spatial.horizontalUncertaintyMetres===null))
     ctx.addIssue({code:'custom',message:'A precise position needs a point and measured or documented uncertainty'});
@@ -70,6 +71,8 @@ export const ClimbingRecordSchema=z.object({
   name:z.string().trim().min(1).max(240),description:z.string().max(100_000),
   parentId:RecordIdSchema.nullable(),visibility:VisibilitySchema,stage:DevelopmentStageSchema,
   generated:z.boolean(),spatial:SpatialEvidenceSchema,
+  grouping:z.object({membership:z.enum(['AUTOMATIC','EXPLICIT']),
+    nameComponents:z.array(z.string().trim().min(1).max(240)).max(4096)}).strict().optional(),
   sources:z.array(SourceReferenceSchema).max(4096),
   characteristics:z.array(CharacteristicMutationValueSchema).max(32),
   media:z.array(MediaReferenceSchema).max(4096),
@@ -104,8 +107,8 @@ export const ClimbingRecordSchema=z.object({
   }
   if(record.approachPreference&&record.kind!=='APPROACH')issue('Only a complete approach has a sector preference');
   if(record.kind!=='PROBLEM'&&record.grade)issue('Only a problem has a climbing grade');
-  if(record.kind==='BOULDER'&&!record.parentId&&!['BUSTED','ARCHIVED'].includes(record.stage))
-    issue('An active boulder must belong to a sector');
+  if(record.grouping&&!['REGION','AREA','SECTOR','BOULDER','LOW_CLIFF'].includes(record.kind))issue('Only grouped climbing places carry grouping metadata');
+  if(record.grouping?.nameComponents.length&&!['REGION','AREA','SECTOR'].includes(record.kind))issue('Only containers retain combined names');
   if(new Set(record.characteristics.map(c=>c.key)).size!==record.characteristics.length)issue('Characteristic keys must be unique');
   for(const media of record.media)if(media.presentation?.routes.some(route=>!media.problemIds.includes(route.problemId)))
     issue('Topo routes must be included in the media problem references');
@@ -131,6 +134,10 @@ export function assertClimbingGraph(records:readonly ClimbingRecord[]):void{
         if(id&&!byId.has(id))throw Error('Missing historical climbing relationship: '+id);
       continue;
     }
+    // A position command can supply its automatically generated sector in the
+    // same transaction. Unlocated saved work does not need an invented parent.
+    if(record.kind==='BOULDER'&&record.spatial.point&&!record.parentId&&record.stage!=='BUSTED')
+      throw Error('An active located boulder must belong to a sector');
     if(record.parentId){
       requireKind(record.parentId,PARENT_KINDS[record.kind]);
       const visited=new Set([record.id]);let parent:string|null=record.parentId;

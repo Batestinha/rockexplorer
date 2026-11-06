@@ -11,6 +11,19 @@ const container=(n:number,kind='SECTOR',parent:string|null=null)=>({type:'contai
 const empty=()=>exported('rockdb',[]);
 
 describe('owner export migration',()=>{
+  it('imports the actual grouping policy and keeps automatic geometry separate from human corrections',()=>{
+    const original={...container(1),data:{...container(1).data,grouping_mode:'AUTOMATIC',footprint_mode:'AUTOMATIC',source_kind:'DIRECT',name_components:['North','South']}};
+    const policy={revision:7,sector_metres:60,area_metres:600,region_metres:6000,updated_at:'2026-11-05T12:00:00Z',actor_user_id:id(70)};
+    const plan=convertLegacyExports(exported('rockdev',[original,{type:'groupingPolicies',data:policy}]),empty(),id(100));
+    expect(plan.snapshot.groupingPolicy).toEqual({schemaVersion:1,revision:7,distances:{sectorMetres:60,areaMetres:600,regionMetres:6000},
+      updatedAt:policy.updated_at,updatedBy:id(70)});
+    expect(plan.snapshot.supportingOriginals.find(o=>o.id==='groupingPolicies:7')?.payload.data).toEqual(policy);
+    const state=plan.snapshot.entries[0]!.state;
+    expect(state).toMatchObject({generatedByOwner:true,createdByHuman:false,
+      derivations:{parentId:null,spatial:{point:null,footprint:null},grouping:{membership:'AUTOMATIC',nameComponents:['North','South']}}});
+    expect(state.corrections).not.toHaveProperty('spatial');expect(state.corrections).not.toHaveProperty('parentId');
+    expect(state.record.name).toBe('Place 1');
+  });
   it('preserves one problem when an undrawn identity acquires a topo and retains both original rows',()=>{
     const data=exported('rockdev',[container(1),{type:'boulders',data:{id:id(2),name:'Boulder',parent_place_id:id(1),
       location:{type:'Point',coordinates:[-9,38]},standalone_lifecycle:'DEVELOPMENT_ADVANCED'}},

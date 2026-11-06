@@ -1,6 +1,6 @@
 import {createHash} from 'node:crypto';
 import type {Pool,PoolClient} from 'pg';
-import {ClimbingRecordSchema,RecordIdSchema,PARENT_KINDS,assertClimbingGraph,type ClimbingRecord,type Visibility} from '../../../dist/climbing/model.js';
+import {ClimbingRecordSchema,RecordIdSchema,assertClimbingGraph,type ClimbingRecord,type Visibility} from '../../../dist/climbing/model.js';
 import {RecordStateSchema,contribute,editRecord,observeRecord,newHumanRecord,newSourceRecord,canonicalValue,CoreConflict,
   MergeSchema,ClimbingCommandBatchSchema,mergeRecordStates,replaceRecordReferences,type Merge,type Contribution,type Edit,type Observe,type RecordState,type ClimbingCommandBatch} from '../../../dist/climbing/record-state.js';
 import {learningSupport} from '../../../dist/climbing/learning.js';
@@ -10,6 +10,11 @@ import {canonicalHash} from './canonical-hash.js';
 import {ClimbingReplicaSchema,type ClimbingReplicaConsumer} from '../../../dist/climbing/replica.js';
 import {MediaAttachSchema,type MediaAttach,type MediaProof} from '../../../dist/climbing/media.js';
 import {FieldEditSchema,fieldPatch,type FieldEdit} from '../../../dist/climbing/fields.js';
+import {GroupingPolicySchema,GroupingPreviewRequestSchema,GroupingPreviewSchema,GroupingApplySchema,GroupingReceiptSchema} from '../../../dist/climbing/grouping.js';
+import {reconcileAutomaticGrouping,groupingChanges} from './grouping.js';
+import {PostgisGroupingGeometry} from './grouping-geometry.js';
+import {applyPlaceCommand} from '../../../dist/climbing/place-command-state.js';
+import {placeCreationRecord} from '../../../dist/climbing/place-command.js';
 
 export type CoreActor={id:string;decisionId:string;scope?:readonly Visibility[];authorizations?:{permission:string;decisionId:string}[]};
 export type CoreReceipt={record:ClimbingRecord;sequence:string;replayed:boolean};
@@ -22,6 +27,70 @@ const visible=(includeArchived:boolean)=>`id IN(SELECT id FROM climbing.${includ
  * its credentials. A write, its aliases, history and acknowledgement commit once. */
 export class ClimbingStore{
   constructor(private readonly pool:Pool){}
+  async groupingPolicy(db:Pick<PoolClient,'query'>=this.pool){
+    const row=(await db.query('SELECT policy FROM climbing.grouping_policy_revisions ORDER BY revision DESC LIMIT 1')).rows[0];
+    if(!row)throw new CoreUnavailable('Grouping policy unavailable');return GroupingPolicySchema.parse(row.policy);
+  }
+  private groupingIdentity(seed:string){return (kind:string,parts:readonly string[])=>{const h=digest(['grouping',seed,kind,...parts]);
+    return `${h.slice(0,8)}-${h.slice(8,12)}-5${h.slice(13,16)}-a${h.slice(17,20)}-${h.slice(20,32)}`;};}
+  private groupingSeed(stateSha256:string,distances:unknown){return digest(['grouping-policy',stateSha256,distances]);}
+  private editorEdit(actor:CoreActor,before:RecordState,edit:Edit){
+    const next=editRecord(before,edit);
+    if(edit.patch.stage&&!Object.hasOwn(edit.patch,'establishment')&&['BOULDER','LOW_CLIFF'].includes(next.record.kind)&&['DEVELOPMENT_ADVANCED','BUSTED'].includes(edit.patch.stage)){
+      const observed=applyPlaceCommand(next,{operation:'STAGE',id:next.record.id,expectedRevision:next.record.revision,
+        stage:edit.patch.stage,observedAt:null},{mutationId:edit.mutationId,actorId:actor.id,recordedAt:Date.now(),
+        evidenceId:'field:'+digest([edit.mutationId,next.record.id]),records:new Map()});
+      return {...observed,record:{...observed.record,revision:next.record.revision}};
+    }
+    return next;
+  }
+  private humanState(actor:CoreActor,mutationId:string,record:ClimbingRecord){
+    const state=newHumanRecord(record);
+    if(['BOULDER','LOW_CLIFF'].includes(record.kind)&&['DEVELOPMENT_ADVANCED','BUSTED'].includes(record.stage)&&!record.establishment.length){
+      const observed=applyPlaceCommand(state,{operation:'STAGE',id:record.id,expectedRevision:1,stage:record.stage,observedAt:null},
+        {mutationId,actorId:actor.id,recordedAt:Date.now(),evidenceId:'field:'+digest([mutationId,record.id]),records:new Map()});
+      return {...observed,record:{...observed.record,revision:1}};
+    }
+    return state;
+  }
+  async previewGrouping(actor:CoreActor,raw:unknown){
+    const request=GroupingPreviewRequestSchema.parse(raw),client=await this.pool.connect();
+    try{
+      await client.query('BEGIN');await client.query("SET LOCAL statement_timeout='30s'");
+      await client.query("SELECT pg_advisory_xact_lock(hashtextextended('climbing:write',0))");
+      const policy=await this.groupingPolicy(client);
+      if(policy.revision!==request.expectedRevision)throw new CoreConflict('REVISION_CONFLICT','Grouping policy changed');
+      const current=await this.loadGraph(client),stateSha256=digest([...current.values()]);
+      const changed=await reconcileAutomaticGrouping(current,request.distances,new PostgisGroupingGeometry(client),
+        this.groupingIdentity(this.groupingSeed(stateSha256,request.distances)));
+      await this.authorizeWrite(client,actor,[...changed.values()].map(s=>s.record),new Set([...changed.keys()].filter(id=>!current.has(id))));
+      assertClimbingGraph([...new Map([...current,...changed]).values()].map(s=>s.record));
+      const result=GroupingPreviewSchema.parse({schemaVersion:1,...request,stateSha256,changes:groupingChanges(current,changed)});
+      await client.query('ROLLBACK');return result;
+    }catch(error){await client.query('ROLLBACK').catch(()=>undefined);throw error;}finally{client.release();}
+  }
+  async applyGrouping(actor:CoreActor,raw:unknown){
+    const request=GroupingApplySchema.parse(raw),sha=digest({operation:'GROUPING_POLICY',...request}),client=await this.pool.connect();
+    try{
+      await client.query('BEGIN');await client.query("SET LOCAL statement_timeout='30s'");
+      await client.query("SELECT pg_advisory_xact_lock(hashtextextended('climbing:write',0))");
+      const previous=(await client.query('SELECT request_sha256,response FROM climbing.mutations WHERE actor=$1 AND mutation_id=$2',[actor.id,request.mutationId])).rows[0];
+      if(previous){if(previous.request_sha256!==sha)throw new CoreConflict('DELIVERY_CONFLICT','The mutation identity already describes another request');
+        const receipt=GroupingReceiptSchema.parse(previous.response);await client.query('COMMIT');return receipt;}
+      const before=await this.groupingPolicy(client),current=await this.loadGraph(client);
+      if(before.revision!==request.expectedRevision||digest([...current.values()])!==request.stateSha256)
+        throw new CoreConflict('REVISION_CONFLICT','Places or grouping policy changed; preview again');
+      const policy=GroupingPolicySchema.parse({...before,revision:before.revision+1,distances:request.distances,updatedAt:new Date().toISOString(),updatedBy:actor.id});
+      await client.query('INSERT INTO climbing.grouping_policy_revisions(revision,policy,actor,mutation_id) VALUES($1,$2,$3,$4)',
+        [policy.revision,JSON.stringify(policy),actor.id,request.mutationId]);
+      const changed=new Map<string,RecordState>();
+      await this.persistGraph(client,actor,request.mutationId,current,changed,new Map(),'GROUPING_POLICY',this.groupingSeed(request.stateSha256,request.distances));
+      const response=GroupingReceiptSchema.parse({schemaVersion:1,mutationId:request.mutationId,policy,changes:groupingChanges(current,changed)});
+      await client.query('INSERT INTO climbing.mutations(actor,mutation_id,request_sha256,response,authorization_decisions) VALUES($1,$2,$3,$4,$5)',
+        [actor.id,request.mutationId,sha,JSON.stringify(response),JSON.stringify(actor.authorizations??[])]);
+      await client.query('COMMIT');return response;
+    }catch(error){await client.query('ROLLBACK').catch(()=>undefined);throw error;}finally{client.release();}
+  }
   async record(id:string,visibilities:readonly Visibility[],includeArchived=false):Promise<ClimbingRecord>{
     RecordIdSchema.parse(id);
     const row=(await this.pool.query(`SELECT state->'record' record FROM climbing.records WHERE id=
@@ -153,7 +222,7 @@ export class ClimbingStore{
     return this.mutate(actor,mutationId,{operation:'CREATE',record,aliases},async client=>{
       const parsed=ClimbingRecordSchema.parse(record);
       if(await this.load(client,parsed.id))throw new CoreConflict('DELIVERY_CONFLICT','The identity already exists');
-      return {state:newHumanRecord(parsed),operation:'CREATE',aliases};
+      return {state:this.humanState(actor,mutationId,parsed),operation:'CREATE',aliases};
     });
   }
   async contribution(actor:CoreActor,mutationId:string,id:string,contribution:Contribution,aliases:string[]=[]){
@@ -168,9 +237,7 @@ export class ClimbingStore{
    * checked as one graph, so producer array order cannot create half a tree. */
   async projectSources(client:PoolClient,actor:CoreActor,mutationId:string,inputs:readonly SourceContribution[]){
     if(inputs.length>5000)throw Error('Source projection exceeds its transaction bound');
-    const rows=(await client.query('SELECT state FROM climbing.records ORDER BY id LIMIT 50001')).rows;
-    if(rows.length>50000)throw Error('Source graph exceeds its transaction bound');
-    const current=new Map(rows.map(row=>{const state=RecordStateSchema.parse(row.state);return [state.record.id,state];}));
+    const current=await this.loadGraph(client);
     const aliasRows=(await client.query('SELECT alias,record_id FROM climbing.aliases LIMIT 250001')).rows;
     if(aliasRows.length>250000)throw Error('Source aliases exceed their transaction bound');
     const aliases=new Map<string,string>(aliasRows.map(row=>[row.alias,row.record_id]));
@@ -192,7 +259,7 @@ export class ClimbingStore{
     for(const [id,initial] of changed){
       let state=initial;
       const references=new Set<string>();
-      for(const fields of [state.record,state.corrections,...state.contributions.map(c=>c.fields)])
+      for(const fields of [state.record,state.corrections,...(state.derivations?[state.derivations]:[]),...state.contributions.map(c=>c.fields)])
         for(const ref of [fields.parentId,fields.sectorId,fields.parkingId,...fields.sectorIds??[],...fields.segmentIds??[],
           ...fields.media?.flatMap(m=>[...m.problemIds,...m.presentation?.routes.map(r=>r.problemId)??[]])??[]])if(ref)references.add(ref);
       for(const ref of references){const target=aliases.get(ref);if(target&&target!==ref)state=replaceRecordReferences(state,ref,target);}
@@ -201,12 +268,23 @@ export class ClimbingStore{
     await this.persistGraph(client,actor,mutationId,current,changed,adopted,'CONTRIBUTE');
   }
   private async persistGraph(client:PoolClient,actor:CoreActor,mutationId:string,current:Map<string,RecordState>,
-    changed:Map<string,RecordState>,adopted:Map<string,string>,operation:'EDIT'|'CONTRIBUTE'){
+    changed:Map<string,RecordState>,adopted:Map<string,string>,operation:string,identitySeed=mutationId){
+    const redirects=new Map<string,string>();
+    const policy=(await client.query('SELECT policy FROM climbing.grouping_policy_revisions ORDER BY revision DESC LIMIT 1')).rows[0];
+    if(policy){
+      const grouped=await reconcileAutomaticGrouping(new Map([...current,...changed]),GroupingPolicySchema.parse(policy.policy).distances,
+        new PostgisGroupingGeometry(client),this.groupingIdentity(identitySeed),redirects);
+      for(const [id,state] of grouped){
+        changed.set(id,{...state,record:{...state.record,revision:(current.get(id)?.record.revision??0)+1}});
+        if(!current.has(id))adopted.set(id,id);
+      }
+    }
     // Adding an alias changes what consumers must resolve, even when every
     // scalar source value stayed the same. Give replicas a retained event.
-    for(const id of adopted.values())if(!changed.has(id)&&current.has(id)){
+    for(const id of [...adopted.values(),...redirects.values()])if(!changed.has(id)&&current.has(id)){
       const before=current.get(id)!;changed.set(id,{...before,record:{...before.record,revision:before.record.revision+1}});
     }
+    await this.authorizeWrite(client,actor,[...changed.values()].map(state=>state.record),new Set([...changed.keys()].filter(id=>!current.has(id))));
     assertClimbingGraph([...new Map([...current,...changed]).values()].map(state=>state.record));
     const dependants=(await client.query(`WITH RECURSIVE affected(id) AS (
       SELECT record_id FROM climbing.read_dependencies WHERE target_id=ANY($1::text[])
@@ -224,7 +302,8 @@ export class ClimbingStore{
       await client.query('UPDATE climbing.records SET revision=$2,state=$3,updated_at=clock_timestamp() WHERE id=$1',
         [state.record.id,state.record.revision,JSON.stringify(state)]);changed.set(state.record.id,state);
     }
-    for(const [alias,id] of adopted)await client.query('INSERT INTO climbing.aliases(alias,record_id) VALUES($1,$2)',[alias,id]);
+    for(const [alias,id] of adopted)await client.query('INSERT INTO climbing.aliases(alias,record_id) VALUES($1,$2)',[alias,redirects.get(id)??id]);
+    for(const [from,to] of redirects)await client.query('UPDATE climbing.aliases SET record_id=$2 WHERE record_id=$1',[from,to]);
     for(const state of changed.values())await client.query(`INSERT INTO climbing.changes(record_id,revision,operation,actor,decision_id,mutation_id,state)
       VALUES($1,$2,$3,$4,$5,$6,$7)`,[state.record.id,state.record.revision,current.has(state.record.id)?operation:'CREATE',
       actor.id,actor.decisionId,mutationId,JSON.stringify(state)]);
@@ -240,20 +319,29 @@ export class ClimbingStore{
       if(previous){if(previous.request_sha256!==sha)throw new CoreConflict('DELIVERY_CONFLICT','The mutation identity already describes another request');
         await this.authorizeWrite(client,actor,previous.response.records);
         await client.query('COMMIT');return {...previous.response,replayed:true};}
-      const rows=(await client.query('SELECT state FROM climbing.records LIMIT 50001')).rows;
-      if(rows.length>50000)throw Error('Climbing graph exceeds its transaction bound');
-      const current=new Map(rows.map(row=>{const state=RecordStateSchema.parse(row.state);return [state.record.id,state];}));
+      const current=await this.loadGraph(client);
       const changed=new Map<string,RecordState>(),adopted=new Map<string,string>();
       for(const command of batch.commands){
         let state:RecordState;
-        if(command.operation==='CREATE'){
-          if(await this.load(client,command.record.id))throw new CoreConflict('DELIVERY_CONFLICT','The identity already exists');
-          state=newHumanRecord(command.record);adopted.set(state.record.id,state.record.id);
+        if(command.operation==='CREATE'||command.operation==='CREATE_PLACE'){
+          const record=command.operation==='CREATE'?command.record:placeCreationRecord(command);
+          if(await this.load(client,record.id))throw new CoreConflict('DELIVERY_CONFLICT','The identity already exists');
+          if(command.operation==='CREATE_PLACE'){
+            if(command.parentId){const parent=(changed.get(command.parentId)??current.get(command.parentId))?.record;
+              if(!parent||parent.revision!==command.expectedParentRevision||['ARCHIVED','BUSTED'].includes(parent.stage))
+                throw new CoreConflict('REVISION_CONFLICT','The selected parent changed or is unavailable');}
+            if(command.observedAt&&Date.parse(command.observedAt)>Date.now()+30_000)throw new CoreConflict('DELIVERY_CONFLICT','The observation time is in the future');
+            if(command.kind==='SEARCH_AREA')record.spatial.footprint=await new PostgisGroupingGeometry(client).searchRadius(record,command.radiusMetres!,true);
+          }
+          state=this.humanState(actor,batch.mutationId,record);adopted.set(state.record.id,state.record.id);
         }else{
           const before=await this.loadForEdit(client,command.id);
           state=command.operation==='OBSERVE'?observeRecord(before,{...command.observation,mutationId:batch.mutationId},actor.id,Date.now(),
-            'field:'+digest([batch.mutationId,before.record.id])):
-            editRecord(before,{...command.edit,mutationId:batch.mutationId});
+            'field:'+digest([batch.mutationId,before.record.id])):command.operation==='EDIT'?
+            this.editorEdit(actor,before,{...command.edit,mutationId:batch.mutationId}):applyPlaceCommand(before,command,
+              {mutationId:batch.mutationId,actorId:actor.id,recordedAt:Date.now(),evidenceId:'field:'+digest([batch.mutationId,before.record.id]),
+                records:new Map([...current,...changed]),...(command.operation==='SEARCH_AREA_RADIUS'?
+                  {radiusFootprint:await new PostgisGroupingGeometry(client).searchRadius(before.record,command.radiusMetres)}:{})});
         }
         state=await this.normalizeAliases(client,state);
         if(changed.has(state.record.id))throw new CoreConflict('DELIVERY_CONFLICT','A batch changes each identity once');
@@ -261,19 +349,19 @@ export class ClimbingStore{
       }
       const requested=[...changed.keys()];
       await this.authorizeWrite(client,actor,[...changed.values()].map(s=>s.record),
-        new Set(batch.commands.filter(c=>c.operation==='CREATE').map(c=>c.record.id)));
+        new Set(batch.commands.flatMap(c=>c.operation==='CREATE'?[c.record.id]:c.operation==='CREATE_PLACE'?[c.id]:[])));
       await this.persistGraph(client,actor,batch.mutationId,current,changed,adopted,'EDIT');
       const sequence=(await client.query('SELECT max(sequence)::text sequence FROM climbing.changes')).rows[0].sequence as string;
       const response={records:requested.map(id=>changed.get(id)!.record),sequence,replayed:false};
-      await client.query('INSERT INTO climbing.mutations(actor,mutation_id,request_sha256,response,authorization_decisions) VALUES($1,$2,$3,$4,$5)',
-        [actor.id,batch.mutationId,sha,JSON.stringify(response),JSON.stringify(actor.authorizations??[])]);
+      await client.query('INSERT INTO climbing.mutations(actor,mutation_id,request_sha256,response,authorization_decisions,request) VALUES($1,$2,$3,$4,$5,$6)',
+        [actor.id,batch.mutationId,sha,JSON.stringify(response),JSON.stringify(actor.authorizations??[]),JSON.stringify(batch)]);
       await client.query('COMMIT');return response;
     }catch(error){await client.query('ROLLBACK').catch(()=>undefined);throw error;}finally{client.release();}
   }
   async edit(actor:CoreActor,id:string,edit:Edit){
     return this.mutate(actor,edit.mutationId,{operation:'EDIT',id,edit},async client=>{
       const current=await this.loadForEdit(client,id);
-      return {state:editRecord(current,edit),operation:'EDIT',aliases:[]};
+      return {state:this.editorEdit(actor,current,edit),operation:'EDIT',aliases:[]};
     });
   }
   async field(actor:CoreActor,id:string,raw:FieldEdit){
@@ -317,9 +405,7 @@ export class ClimbingStore{
       if(prior){if(prior.request_sha256!==sha)throw new CoreConflict('DELIVERY_CONFLICT','The mutation identity already describes another request');
         await this.authorizeWrite(client,actor,[prior.response.record]);
         await client.query('COMMIT');return {...prior.response,replayed:true} as CoreReceipt;}
-      const rows=(await client.query('SELECT state FROM climbing.records ORDER BY id LIMIT 50001')).rows;
-      if(rows.length>50000)throw Error('Merge exceeds the transaction bound');
-      const current=new Map(rows.map(row=>{const state=RecordStateSchema.parse(row.state);return [state.record.id,state];}));
+      const current=await this.loadGraph(client);
       const source=current.get(request.sourceId),target=current.get(request.targetId);
       if(!source||!target||source.record.stage==='ARCHIVED'||target.record.stage==='ARCHIVED')throw new CoreUnavailable('Record unavailable');
       const merged=replaceRecordReferences(mergeRecordStates(target,source,request),request.sourceId,request.targetId);
@@ -330,37 +416,10 @@ export class ClimbingStore{
         const rewritten=replaceRecordReferences(state,request.sourceId,request.targetId);
         if(canonicalValue(rewritten)!==canonicalValue(state))changed.set(id,{...rewritten,record:{...rewritten.record,revision:state.record.revision+1}});
       }
-      const next=new Map([...current,...changed]);assertClimbingGraph([...next.values()].map(state=>state.record));
-      await this.authorizeWrite(client,actor,[...changed.values()].map(s=>s.record));
-      const dependants=(await client.query(`WITH RECURSIVE affected(id) AS (
-        SELECT record_id FROM climbing.read_dependencies WHERE target_id=ANY($1::text[])
-        UNION SELECT r.record_id FROM climbing.read_dependencies r JOIN affected a ON a.id=r.target_id
-      ) SELECT r.id,r.state,climbing.record_audiences(r.id) audiences,climbing.projection_scope(r.id) projection_scope FROM affected a JOIN climbing.records r ON r.id=a.id
-        ORDER BY r.id`,[[...changed.keys()]])).rows;
-      let sequence='0';
-      for(const state of changed.values()){
-        await client.query('UPDATE climbing.records SET revision=$2,state=$3,updated_at=clock_timestamp() WHERE id=$1',
-          [state.record.id,state.record.revision,JSON.stringify(state)]);
-      }
-      // A merge can change the target's audience without rewriting its existing
-      // descendants. Their saved copies need the same withdrawal/restore events
-      // as descendants affected by an ordinary visibility edit.
-      for(const dependant of dependants){
-        if(changed.has(dependant.id))continue;
-        const scope=(await client.query('SELECT climbing.record_audiences($1) audiences,climbing.projection_scope($1) projection_scope',[dependant.id])).rows[0];
-        if(canonicalValue(scope.audiences)===canonicalValue(dependant.audiences)&&canonicalValue(scope.projection_scope)===canonicalValue(dependant.projection_scope))continue;
-        const child=RecordStateSchema.parse(dependant.state);child.record.revision++;
-        await client.query('UPDATE climbing.records SET revision=$2,state=$3,updated_at=clock_timestamp() WHERE id=$1',
-          [child.record.id,child.record.revision,JSON.stringify(child)]);
-        changed.set(child.record.id,child);
-      }
-      for(const state of changed.values()){
-        sequence=(await client.query(`INSERT INTO climbing.changes(record_id,revision,operation,actor,decision_id,mutation_id,state)
-          VALUES($1,$2,'MERGE',$3,$4,$5,$6) RETURNING sequence::text`,
-          [state.record.id,state.record.revision,actor.id,actor.decisionId,request.mutationId,JSON.stringify(state)])).rows[0].sequence as string;
-      }
+      await this.persistGraph(client,actor,request.mutationId,current,changed,new Map(),'MERGE');
+      const sequence=(await client.query('SELECT max(sequence)::text sequence FROM climbing.changes')).rows[0].sequence as string;
       await client.query('UPDATE climbing.aliases SET record_id=$2 WHERE record_id=$1',[request.sourceId,request.targetId]);
-      const response={record:merged.record,sequence,replayed:false};
+      const response={record:changed.get(request.targetId)!.record,sequence,replayed:false};
       await client.query('INSERT INTO climbing.mutations(actor,mutation_id,request_sha256,response,authorization_decisions) VALUES($1,$2,$3,$4,$5)',
         [actor.id,request.mutationId,sha,JSON.stringify(response),JSON.stringify(actor.authorizations??[])]);
       await client.query('COMMIT');return response;
@@ -377,9 +436,15 @@ export class ClimbingStore{
     if(state.record.id!==id)throw new CoreConflict('REVISION_CONFLICT','The saved identity changed; refresh its canonical record');
     return state;
   }
+  private async loadGraph(client:PoolClient):Promise<Map<string,RecordState>>{
+    const bound=(await client.query('SELECT count(*)::int count,coalesce(sum(pg_column_size(state)),0)::text bytes FROM climbing.records')).rows[0];
+    if(bound.count>50000||Number(bound.bytes)>64*1024*1024)throw Error('Climbing graph exceeds its transaction bound');
+    const rows=(await client.query('SELECT state FROM climbing.records ORDER BY id')).rows;
+    return new Map(rows.map(row=>{const state=RecordStateSchema.parse(row.state);return [state.record.id,state];}));
+  }
   private async normalizeAliases(client:PoolClient,state:RecordState):Promise<RecordState>{
     const references=new Set<string>();
-    for(const fields of [state.record,state.corrections,...state.contributions.map(c=>c.fields)]){
+    for(const fields of [state.record,state.corrections,...(state.derivations?[state.derivations]:[]),...state.contributions.map(c=>c.fields)]){
       for(const id of [fields.parentId,fields.sectorId,fields.parkingId,...fields.sectorIds??[],...fields.segmentIds??[],
         ...fields.media?.flatMap(m=>[...m.problemIds,...m.presentation?.routes.map(r=>r.problemId)??[]])??[]])if(id)references.add(id);
     }
@@ -393,43 +458,10 @@ export class ClimbingStore{
       throw new CoreUnavailable('Record unavailable');
     const ids=[...new Set(records.flatMap(record=>[record.id,record.parentId,record.sectorId,record.parkingId,
       ...record.sectorIds,...record.segmentIds,...record.media.flatMap(media=>media.problemIds)]).filter((id):id is string=>Boolean(id)&&!created.has(id!)))];
-    const readable=new Set((await client.query(`SELECT id FROM climbing.editor_readable_ids($1::text[]) WHERE id=ANY($2::text[])`,[actor.scope,ids])).rows.map(row=>row.id));
+    const readable=new Set((await client.query(`SELECT wanted.id FROM unnest($2::text[]) wanted(id) WHERE
+      coalesce((SELECT record_id FROM climbing.aliases WHERE alias=wanted.id),wanted.id)
+      IN(SELECT id FROM climbing.editor_readable_ids($1::text[]))`,[actor.scope,ids])).rows.map(row=>row.id));
     if(ids.some(id=>!readable.has(id)))throw new CoreUnavailable('Record unavailable');
-  }
-  private async validateReferences(client:PoolClient,record:ClimbingRecord){
-    const found=new Map([[record.id,record]]),pending=[record];
-    while(pending.length){
-      const current=pending.pop()!;
-      const ids=[current.parentId,current.sectorId,current.parkingId,...current.segmentIds,...current.sectorIds,...current.media.flatMap(m=>m.problemIds)]
-        .filter((id):id is string=>Boolean(id)&&!found.has(id!));
-      if(!ids.length)continue;
-      const rows=(await client.query("SELECT state->'record' record FROM climbing.records WHERE id=ANY($1::text[])",[ids])).rows;
-      for(const row of rows){const related=ClimbingRecordSchema.parse(row.record);if(!found.has(related.id)){found.set(related.id,related);pending.push(related);}}
-      if(found.size>50_000)throw Error('Climbing relationship closure exceeds the transaction bound');
-    }
-    assertClimbingGraph([...found.values()]);
-    // Changing the kind of a parent or shared component must also respect its
-    // existing dependants, which are not in the forward reference closure.
-    const dependants=(await client.query(`SELECT state->'record' record FROM climbing.records
-      WHERE id<>$1 AND (state#>>'{record,parentId}'=$1 OR state#>>'{record,parkingId}'=$1
-        OR state#>'{record,sectorIds}' ? $1 OR state#>'{record,segmentIds}' ? $1
-        OR EXISTS(SELECT 1 FROM jsonb_array_elements(state#>'{record,media}') media WHERE media->'problemIds' ? $1))`,[record.id])).rows;
-    for(const row of dependants){const dependant=ClimbingRecordSchema.parse(row.record);
-      if(dependant.stage==='ARCHIVED')continue;
-      if(dependant.parentId===record.id&&!PARENT_KINDS[dependant.kind].includes(record.kind))
-        throw Error('A kind change would invalidate existing children');
-      if(dependant.parkingId===record.id&&record.kind!=='PARKING'||dependant.sectorIds.includes(record.id)&&record.kind!=='SECTOR'||
-        dependant.segmentIds.includes(record.id)&&record.kind!=='PATH_SEGMENT')throw Error('A kind change would invalidate existing access');
-      if(dependant.media.some(media=>media.problemIds.includes(record.id))&&record.kind!=='PROBLEM')throw Error('A kind change would invalidate existing topo references');
-      // Revalidate every complete path using a changed shared segment.
-      if(dependant.segmentIds.includes(record.id)){
-        const segmentRows=(await client.query("SELECT state->'record' record FROM climbing.records WHERE id=ANY($1::text[])",[dependant.segmentIds])).rows;
-        const segments=new Map(segmentRows.map(s=>{const segment=ClimbingRecordSchema.parse(s.record);return [segment.id,segment];}));segments.set(record.id,record);
-        let end:[number,number]|undefined;
-        for(const id of dependant.segmentIds){const points=segments.get(id)!.line!.coordinates;
-          if(end&&(end[0]!==points[0]![0]||end[1]!==points[0]![1]))throw Error('A segment edit would disconnect a complete approach');end=points.at(-1)!;}
-      }
-    }
   }
   private async mutate(actor:CoreActor,mutationId:string,request:unknown,
     action:(client:PoolClient)=>Promise<{state:RecordState;operation:string;aliases:string[];unchanged?:boolean;evidence?:unknown}>):Promise<CoreReceipt>{
@@ -445,37 +477,17 @@ export class ClimbingStore{
       const result=await action(client),{operation,aliases,unchanged}=result;
       const state=await this.normalizeAliases(client,result.state),record=state.record;
       await this.authorizeWrite(client,actor,[record],new Set(operation==='CREATE'?[record.id]:[]));
-      await this.validateReferences(client,record);
-      const dependants=unchanged?[]:(await client.query(`WITH RECURSIVE affected(id) AS (
-        SELECT record_id FROM climbing.read_dependencies WHERE target_id=$1
-        UNION SELECT r.record_id FROM climbing.read_dependencies r JOIN affected a ON a.id=r.target_id
-      ) SELECT r.id,r.state,climbing.record_audiences(r.id) audiences,climbing.projection_scope(r.id) projection_scope FROM affected a JOIN climbing.records r ON r.id=a.id
-        WHERE r.id<>$1 ORDER BY r.id`,[record.id])).rows;
-      if(!unchanged)await client.query(`INSERT INTO climbing.records(id,revision,state) VALUES($1,$2,$3)
-        ON CONFLICT(id) DO UPDATE SET revision=excluded.revision,state=excluded.state,updated_at=clock_timestamp()`,[record.id,record.revision,JSON.stringify(state)]);
+      const current=await this.loadGraph(client);
+      const changed=new Map<string,RecordState>(unchanged?[]:[[record.id,state]]),adopted=new Map<string,string>();
       for(const alias of new Set([record.id,...aliases])){
         RecordIdSchema.parse(alias);
         const owner=(await client.query('SELECT record_id FROM climbing.aliases WHERE alias=$1 UNION SELECT id record_id FROM climbing.records WHERE id=$1',[alias])).rows;
         if(owner.some(row=>row.record_id!==record.id))throw new CoreConflict('DELIVERY_CONFLICT','An existing identity belongs to another record');
-        await client.query('INSERT INTO climbing.aliases(alias,record_id) VALUES($1,$2) ON CONFLICT(alias) DO NOTHING',[alias,record.id]);
+        if(!(await client.query('SELECT 1 FROM climbing.aliases WHERE alias=$1',[alias])).rowCount)adopted.set(alias,record.id);
       }
-      const row=unchanged?(await client.query('SELECT sequence::text FROM climbing.changes WHERE record_id=$1 ORDER BY revision DESC LIMIT 1',[record.id])).rows[0]:
-        (await client.query(`INSERT INTO climbing.changes(record_id,revision,operation,actor,decision_id,mutation_id,state)
-          VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING sequence::text`,[record.id,record.revision,operation,actor.id,actor.decisionId,mutationId,JSON.stringify(state)])).rows[0];
-      let sequence=row.sequence as string;
-      // Access changes cascade through the change feed too, so a previously
-      // downloaded child is evicted when an ancestor or shared segment is hidden.
-      for(const dependant of dependants){
-        const scope=(await client.query('SELECT climbing.record_audiences($1) audiences,climbing.projection_scope($1) projection_scope',[dependant.id])).rows[0];
-        if(canonicalValue(scope.audiences)===canonicalValue(dependant.audiences)&&canonicalValue(scope.projection_scope)===canonicalValue(dependant.projection_scope))continue;
-        const child=RecordStateSchema.parse(dependant.state);child.record.revision++;
-        await client.query('UPDATE climbing.records SET revision=$2,state=$3,updated_at=clock_timestamp() WHERE id=$1',
-          [child.record.id,child.record.revision,JSON.stringify(child)]);
-        sequence=(await client.query(`INSERT INTO climbing.changes(record_id,revision,operation,actor,decision_id,mutation_id,state)
-          VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING sequence::text`,
-          [child.record.id,child.record.revision,operation,actor.id,actor.decisionId,mutationId,JSON.stringify(child)])).rows[0].sequence as string;
-      }
-      const response={record,sequence,replayed:Boolean(unchanged)};
+      await this.persistGraph(client,actor,mutationId,current,changed,adopted,operation);
+      const sequence=(await client.query('SELECT max(sequence)::text sequence FROM climbing.changes')).rows[0].sequence as string;
+      const response={record:changed.get(record.id)?.record??record,sequence,replayed:Boolean(unchanged)};
       await client.query('INSERT INTO climbing.mutations(actor,mutation_id,request_sha256,response,authorization_decisions,provider_evidence) VALUES($1,$2,$3,$4,$5,$6)',
         [actor.id,mutationId,sha,JSON.stringify(response),JSON.stringify(actor.authorizations??[]),result.evidence?JSON.stringify(result.evidence):null]);
       await client.query('COMMIT');return response;

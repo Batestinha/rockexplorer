@@ -17,7 +17,11 @@ const record=ClimbingRecordSchema.parse({id:'region',revision:1,kind:'REGION',na
   stage:'DEVELOPMENT_ADVANCED',generated:false,spatial:{point:null,footprint:null,horizontalUncertaintyMetres:null,precision:'UNKNOWN',evidenceIds:[]},
   sources:[],characteristics:[],media:[],establishment:[],grade:null,sectorIds:[],sectorId:null,parkingId:null,segmentIds:[],line:null});
 function fixture(sourceIntake?:Parameters<typeof createClimbingServer>[0]['sourceIntake'],maintenanceClients?:Parameters<typeof createClimbingServer>[0]['maintenanceClients']){
+  const policy={schemaVersion:1 as const,revision:1,distances:{sectorMetres:50,areaMetres:500,regionMetres:5000},updatedAt:new Date().toISOString(),updatedBy:null};
+  const changes={SECTOR:{created:0,retired:0,movedMembers:0},AREA:{created:0,retired:0,movedMembers:0},REGION:{created:0,retired:0,movedMembers:0}};
   const store={record:vi.fn(async()=>record),page:vi.fn(async()=>({records:[record],next:null})),changes:vi.fn(async()=>({changes:[],next:'0',hasMore:false})),
+    groupingPolicy:vi.fn(async()=>policy),previewGrouping:vi.fn(async()=>({schemaVersion:1 as const,expectedRevision:1,distances:policy.distances,stateSha256:'a'.repeat(64),changes})),
+    applyGrouping:vi.fn(async()=>({schemaVersion:1 as const,mutationId:randomUUID(),policy,changes})),
     explorer:vi.fn(async()=>new ClimbingExplorerIndex([{record,updatedAt:new Date().toISOString()}],new Map([['old-region','region']]),'1')),
     evidence:vi.fn(async()=>({id:record.id,revision:record.revision,facts:[]})),
     replica:vi.fn(async()=>({consumer:'rockdb-community' as const,through:'0',hasMore:false,entries:[]})),
@@ -158,6 +162,17 @@ describe('climbing service authority boundary',()=>{
       const invalid={...batch,commands:[{...batch.commands[0]!,edit:{...batch.commands[0]!.edit,reset:['name']}}]};
       expect((await server.inject({method:'POST',url:'/v1/climbing/commands',headers:headers(),payload:invalid})).statusCode).toBe(400);
       expect(store.batch).toHaveBeenCalledTimes(1);
+    }finally{await server.close();}
+  });
+  it('requires a current administrator decision for a grouping preview or change',async()=>{
+    const {server,store,authorization}=fixture();try{
+      const request={expectedRevision:1,distances:{sectorMetres:50,areaMetres:500,regionMetres:5000}};
+      expect((await server.inject({method:'POST',url:'/v1/climbing/grouping-policy/preview',headers:headers(),payload:request})).statusCode).toBe(200);
+      expect(authorization.authorize).toHaveBeenCalledWith(expect.objectContaining({permission:'rockdev.admin',path:'/v1/climbing/grouping-policy/preview'}));
+      vi.mocked(authorization.authorize).mockRejectedValue(new AuthorizationFailure(403));
+      expect((await server.inject({method:'POST',url:'/v1/climbing/grouping-policy',headers:headers(),
+        payload:{...request,mutationId:randomUUID(),stateSha256:'a'.repeat(64)}})).statusCode).toBe(403);
+      expect(store.applyGrouping).not.toHaveBeenCalled();
     }finally{await server.close();}
   });
   it('isolates producer intake credentials from editor, viewer and human credentials before parsing',async()=>{

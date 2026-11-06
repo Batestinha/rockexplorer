@@ -617,3 +617,30 @@ Thirty-three owner tests and ten registry/browse checks pass. Rockingest
 `bc785c5e` passes all seven generated-claim tests in an isolated container using
 the qualified engine runtime. That ingestion follow-up is committed but not
 activated; the running engine remains `5ddaef98` until the next qualified release.
+
+### Owner grouping and structural commands prepared, 2026-11-06
+
+Shared 1.11.0 adds atomic place creation, positioning, stage, boundary, radius
+and parent commands. The owner retains the submitted command and reason, checks
+saved revisions, and groups physical places in its own PostGIS transaction.
+Human geometry and explicit membership remain pinned. Stated source containers
+keep their identities and geometry; later source assertions supersede generated
+display values while human corrections remain above both. Advanced and busted
+physical decisions retain independent development observations with their actual
+uncertainty, including bounded approximate positions suitable for area learning.
+
+Schema 8 imports the actual grouping distances with the checked snapshot.
+Administrator previews bind the complete current place and access state; apply
+rejects a stale preview and is replayable. Group merges retain names and redirect
+unambiguous saved aliases. Splits preserve parking links and derive a complete
+approach per sector using the same segments. Those approaches follow later edits
+to their origin, preserve independent corrections, and coalesce identical derived
+copies on a later merge. Generated boundaries never become training observations.
+
+The full unit run passes 416 tests, both browser fixtures pass, and follow-up
+resolution, authorization and command checks pass. The PostgreSQL qualification
+checks 37 transactions, including policy preview/apply, aliases, source withdrawal,
+access scope and command replay. Rockdev's existing place and grouping controls
+are being connected to these commands. This is still preparation: specialist
+Mergin/Drawpile synchronization, remaining compatibility transports, a fresh
+backfill and live cross-application acceptance must precede authority activation.

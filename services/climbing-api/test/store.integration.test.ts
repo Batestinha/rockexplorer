@@ -31,6 +31,7 @@ suite('climbing database transactions',()=>{
     await pool.query(await readFile(new URL('../../../db/climbing/005_source_ledger.sql',import.meta.url),'utf8'));
     await pool.query(await readFile(new URL('../../../db/climbing/006_editor_archive.sql',import.meta.url),'utf8'));
     await pool.query(await readFile(new URL('../../../db/climbing/007_editor_evidence.sql',import.meta.url),'utf8'));
+    await pool.query(await readFile(new URL('../../../db/climbing/008_grouping.sql',import.meta.url),'utf8'));
     store=new ClimbingStore(pool);
   });
   afterAll(async()=>{await pool?.end();if(admin&&database){await admin.query(`DROP DATABASE ${database}`);await admin.end();}});
@@ -71,7 +72,7 @@ suite('climbing database transactions',()=>{
   });
   it('commits field observations once with the verified actor and retained uncertainty',async()=>{
     const sector=randomUUID(),id=randomUUID();await store.create(actor,randomUUID(),record(sector,'SECTOR'));
-    await store.create(actor,randomUUID(),record(id,'BOULDER',sector));
+    await store.create(actor,randomUUID(),{...record(id,'BOULDER',sector),stage:'POTENTIAL_UNVISITED'});
     const scope={...actor,scope:['MEMBERS'] as const},request={mutationId:randomUUID(),expectedRevision:1,observation:{origin:'DEVELOPMENT' as const,
       presence:'PRESENT' as const,position:{type:'Point' as const,coordinates:[-8,40] as [number,number]},horizontalUncertaintyMetres:250,
       containingArea:null,observedAt:new Date().toISOString(),stage:'DEVELOPMENT_ADVANCED' as const}};
@@ -242,7 +243,7 @@ suite('climbing database transactions',()=>{
   it('checks the existing children when a parent changes kind',async()=>{
     const region=randomUUID(),area=randomUUID();await store.create(actor,randomUUID(),record(region));
     await store.create(actor,randomUUID(),record(area,'AREA',region));
-    await expect(store.edit(actor,region,{mutationId:randomUUID(),expectedRevision:1,patch:{kind:'PARKING'},reset:[]})).rejects.toThrow(/children/u);
+    await expect(store.edit(actor,region,{mutationId:randomUUID(),expectedRevision:1,patch:{kind:'PARKING'},reset:[]})).rejects.toThrow(/climbing relationship/u);
     expect((await store.record(region,['MEMBERS'])).kind).toBe('REGION');
   });
   it('refreshes cached topo and parking fields when a referenced record becomes private',async()=>{
