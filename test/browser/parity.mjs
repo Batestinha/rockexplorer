@@ -105,7 +105,7 @@ try{
       openMarkers:buildMapNodesV1(places,clicked,view).map(n=>n.placeId),closedMarkers:buildMapNodesV1(places,clicked-.01,view).map(n=>n.placeId)};
    },{app,moduleRoot:'/@fs'+fileURLToPath(new URL('../../src',import.meta.url))});
    assert(Math.abs(result.clicked-result.threshold)<.00001,JSON.stringify(result));
-   assert.deepEqual(result.opened,['zoom-sector']);assert.deepEqual(result.closed,[]);
+   assert.deepEqual(result.opened,['zoom-sector'],JSON.stringify({app,width,...result}));assert.deepEqual(result.closed,[]);
    assert.deepEqual(result.openMarkers,['zoom-boulder']);assert.deepEqual(result.closedMarkers,['zoom-sector']);
   }
  }

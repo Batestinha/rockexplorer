@@ -17,7 +17,10 @@ export function accessOwnerContext(records:readonly ApproachRecordV3[]):z.infer<
  * the owner; external generic edits invalidate the affected bases safely. */
 export function projectAccess(records:readonly ClimbingRecord[],includeArchived=false){
   const all=new Map(records.map(record=>[record.id,record])),groups=new Map<string,ClimbingRecord[]>();
-  for(const record of records)if(record.kind==='APPROACH'&&(includeArchived||record.stage!=='ARCHIVED')){
+  // A source can describe access before it supplies a traced route. Those
+  // canonical records remain in explorer/workspace evidence, but have no
+  // complete path for the geometry editor to resolve yet.
+  for(const record of records)if(record.kind==='APPROACH'&&record.segmentIds.length&&(includeArchived||record.stage!=='ARCHIVED')){
     const id=accessGroupId(record),group=groups.get(id)??[];group.push(record);groups.set(id,group);
   }
   // A generic canonical correction can change one path's name or parking.

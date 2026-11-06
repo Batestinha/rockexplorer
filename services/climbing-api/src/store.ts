@@ -118,11 +118,11 @@ export class ClimbingStore{
       await client.query('COMMIT');return response;
     }catch(error){await client.query('ROLLBACK').catch(()=>undefined);throw error;}finally{client.release();}
   }
-  async record(id:string,visibilities:readonly Visibility[],includeArchived=false):Promise<ClimbingRecord>{
+  async record(id:string,visibilities:readonly Visibility[],includeArchived=false,purpose:'DISPLAY'|'AUTHORIZATION'='DISPLAY'):Promise<ClimbingRecord>{
     RecordIdSchema.parse(id);
     const row=(await this.pool.query(`SELECT state->'record' record FROM climbing.records WHERE id=
       coalesce((SELECT record_id FROM climbing.aliases WHERE alias=$2),$2) AND ${visible(includeArchived)}`,[visibilities,id])).rows[0];
-    if(!row)throw new CoreUnavailable('Record unavailable');return (await this.readProjection([ClimbingRecordSchema.parse(row.record)],visibilities,includeArchived))[0]!;
+    if(!row)throw new CoreUnavailable('Record unavailable');return (await this.readProjection([ClimbingRecordSchema.parse(row.record)],visibilities,includeArchived,this.pool,purpose==='DISPLAY'))[0]!;
   }
   async page(visibilities:readonly Visibility[],after='',limit=250,includeArchived=false){
     if(!Number.isSafeInteger(limit)||limit<1||limit>1000)throw Error('Invalid page limit');
@@ -131,11 +131,11 @@ export class ClimbingStore{
     const records=rows.slice(0,limit).map(row=>ClimbingRecordSchema.parse(row.record));
     return {records:await this.readProjection(records,visibilities,includeArchived),next:rows.length>limit?records.at(-1)!.id:null};
   }
-  private async readProjection(records:ClimbingRecord[],visibilities:readonly Visibility[],includeArchived=false,db:Pick<PoolClient,'query'>=this.pool){
+  private async readProjection(records:ClimbingRecord[],visibilities:readonly Visibility[],includeArchived=false,db:Pick<PoolClient,'query'>=this.pool,drawOutlines=true){
     const references=[...new Set(records.flatMap(record=>[...record.sectorIds,...record.media.flatMap(media=>[
       ...media.problemIds,...media.presentation?.routes.map(route=>route.problemId)??[]])]))];
     const readable=new Set((await db.query(`SELECT id FROM climbing.${includeArchived?'editor_readable_ids':'readable_ids'}($1::text[]) WHERE id=ANY($2::text[])`,[visibilities,references])).rows.map(row=>row.id as string));
-    const outlined=await sectorOutlines(db,records,visibilities,includeArchived,this.pool);
+    const outlined=drawOutlines?await sectorOutlines(db,records,visibilities,includeArchived,this.pool):records;
     return outlined.map(record=>{
       const media=record.media.filter(media=>media.status!=='ARCHIVED'&&(!media.visibility||visibilities.includes(media.visibility))&&media.problemIds.every(id=>readable.has(id))&&
         (media.presentation?.routes.every(route=>readable.has(route.problemId))??true)),ids=new Set(media.map(m=>m.id));
@@ -427,7 +427,8 @@ export class ClimbingStore{
       const current=await this.loadGraph(client),records=new Map([...current].map(([id,state])=>[id,state.record]));
       const readable=actor.scope?new Set<string>((await client.query('SELECT id FROM climbing.editor_readable_ids($1::text[])',[actor.scope])).rows.map(row=>row.id)):undefined;
       const scope=actor.scope??['PUBLIC','MEMBERS','PRIVATE'],sectors=[...records.values()].filter(r=>r.kind==='SECTOR'&&scope.includes(r.visibility));
-      const displayed=await sectorOutlines(client,sectors,scope),shapes=new Map(displayed.map(r=>[r.id,r.spatial.footprint]));
+      const displayed=command.operation==='CREATE_PARKING'?[]:await sectorOutlines(client,sectors,scope,false,this.pool),
+        shapes=new Map(displayed.map(r=>[r.id,r.spatial.footprint]));
       const reduced=reduceAccessCommand(records,command,actor.id,new Date().toISOString(),shapes,readable),changed=new Map<string,RecordState>(),adopted=new Map<string,string>();
       for(const [id,record] of reduced.changed){
         const before=current.get(id);

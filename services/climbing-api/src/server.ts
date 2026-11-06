@@ -223,18 +223,18 @@ export function createClimbingServer(input:{store:CoreStore;authorization:Author
     const auth=await authorize(request),{id}=Params.parse(request.params),edit=EditSchema.parse(request.body);
     // Resolve visibility before editing; the store binds revisions to the
     // canonical identity retained with the draft.
-    const before=await input.store.record(id,auth.visibilities,true);
+    const before=await input.store.record(id,auth.visibilities,true,'AUTHORIZATION');
     await permissions(request,auth,editPermissions(before,edit));return input.store.edit(auth.actor,id,edit);
   });
   server.post('/v1/climbing/records/:id/observations',async request=>{
     const auth=await authorize(request,'rockdev.location.transition'),{id}=Params.parse(request.params),observation=ObserveSchema.parse(request.body);
-    const before=await input.store.record(id,auth.visibilities,true);
+    const before=await input.store.record(id,auth.visibilities,true,'AUTHORIZATION');
     if(observation.observation.position)await permissions(request,auth,positionPermissions(before,observation.observation.position));
     return input.store.observe(auth.actor,id,observation);
   });
   server.post('/v1/climbing/records/:id/fields',async request=>{
     const auth=await authorize(request),{id}=Params.parse(request.params),edit=FieldEditSchema.parse(request.body),
-      before=await input.store.record(id,auth.visibilities,true);
+      before=await input.store.record(id,auth.visibilities,true,'AUTHORIZATION');
     fieldValue(before,edit);
     await permissions(request,auth,[before.kind==='PROBLEM'?'rockdev.topo.draw':
       edit.field==='NAME'||edit.field==='CHARACTERISTIC'&&edit.key==='TIDE_DEPENDENT'?'rockdev.location.transition':'rockdev.curate']);
@@ -242,7 +242,7 @@ export function createClimbingServer(input:{store:CoreStore;authorization:Author
   });
   server.post('/v1/climbing/records/:id/media',async request=>{
     const auth=await authorize(request),{id}=Params.parse(request.params),media=MediaAttachSchema.parse(request.body);
-    const before=await input.store.record(id,auth.visibilities,true);
+    const before=await input.store.record(id,auth.visibilities,true,'AUTHORIZATION');
     await permissions(request,auth,[media.versionId?'rockdev.topo.draw':'rockdev.photo.add',
       ...(media.visibility!=='PRIVATE'||before.media.some(m=>m.assetId===media.assetId&&m.visibility!=='PRIVATE')?['rockdev.curate' as const]:[])]);
     if(!input.mediaProof)throw new SourceProofFailure();
@@ -250,7 +250,7 @@ export function createClimbingServer(input:{store:CoreStore;authorization:Author
   });
   server.post('/v1/climbing/merges',async request=>{
     const auth=await authorize(request,'rockdev.curate'),merge=MergeSchema.parse(request.body);
-    await input.store.record(merge.sourceId,auth.visibilities,true);await input.store.record(merge.targetId,auth.visibilities,true);
+    await input.store.record(merge.sourceId,auth.visibilities,true,'AUTHORIZATION');await input.store.record(merge.targetId,auth.visibilities,true,'AUTHORIZATION');
     return input.store.merge(auth.actor,merge);
   });
   server.post('/v1/climbing/access/commands',async request=>{
@@ -263,7 +263,7 @@ export function createClimbingServer(input:{store:CoreStore;authorization:Author
     for(const command of batch.commands){
       if(command.operation==='CREATE')required.push(...createPermissions(command.record));
       else if(command.operation==='CREATE_PLACE')required.push(...createPermissions(placeCreationRecord(command)));
-      else{const before=await input.store.record(command.id,auth.visibilities,true);
+      else{const before=await input.store.record(command.id,auth.visibilities,true,'AUTHORIZATION');
         if(command.operation==='EDIT')required.push(...editPermissions(before,command.edit));
         else if(command.operation==='PROBLEM_LIFECYCLE'||command.operation==='PHOTO_ORDER')required.push('rockdev.topo.draw');
         else if(command.operation==='OBSERVE'){required.push('rockdev.location.transition');

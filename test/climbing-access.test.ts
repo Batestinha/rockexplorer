@@ -4,6 +4,8 @@ import {reduceAccessCommand} from '../src/climbing/access-state.js';
 import {accessRecord,projectAccess,accessOwnerContext} from '../src/climbing/access-projection.js';
 import {assertClimbingGraph,type ClimbingRecord} from '../src/climbing/model.js';
 import type {AccessCommand} from '../src/climbing/access-command.js';
+import {ClimbingExplorerIndex} from '../src/climbing/explorer.js';
+import {ClimbingEditorPlacesIndex} from '../src/climbing/editor-places.js';
 
 const now='2026-11-06T12:00:00Z',actor=randomUUID(),mutation=()=>({mutationId:randomUUID(),observedAt:now});
 function fixture(){
@@ -27,6 +29,19 @@ function fixture(){
   return {records,apply,view,a,b,parking,group,segment,pathA,pathB,create};
 }
 describe('owner access commands',()=>{
+  it('keeps source access descriptions without a traced path readable without blocking parking or mapped routes',()=>{
+    const f=fixture(),description={...accessRecord(randomUUID(),'APPROACH','Source access','MEMBERS'),
+      parentId:f.a.id,sectorId:f.a.id,description:'Walk through the gate; the source gives no traced route.'};
+    f.records.set(description.id,description);assertClimbingGraph([...f.records.values()]);
+    expect(f.view().approaches).toHaveLength(1);
+    const index=new ClimbingExplorerIndex([...f.records.values()].map(record=>({record,updatedAt:now})),new Map(),'source-access');
+    expect(index.item(description.id)?.description).toBe(description.description);
+    expect(new ClimbingEditorPlacesIndex(index).workspace().access).toContainEqual(description);
+    const parking=randomUUID();f.apply({operation:'CREATE_PARKING',request:{...mutation(),parkingId:parking,
+      name:'Another parking',placeIds:[f.a.id],location:{type:'Point',coordinates:[-8.02,40]},provenance:{source:'MANUAL'}}});
+    expect(f.view().parkings.some(p=>p.parkingId===parking)).toBe(true);
+    expect(f.records.get(description.id)).toEqual(description);
+  });
   it('creates one canonical path per Sector and shared segments, with parking expanded to its Sectors',()=>{
     const f=fixture();expect(f.records.get(f.parking)?.sectorIds.sort()).toEqual([f.a.id,f.b.id].sort());
     expect(f.view().approaches).toHaveLength(1);

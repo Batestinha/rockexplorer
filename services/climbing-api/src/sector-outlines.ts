@@ -41,8 +41,8 @@ export function invalidateSectorOutlines(current:ReadonlyMap<string,RecordState>
   }
   // A member moving may change the shared edge on either side. Saved maps need
   // normal revisions for all affected sibling families, not only its parent.
-  for(const {record} of after.values())if(container(record)&&families.has(JSON.stringify([record.kind,record.parentId])))affected.add(record.id);
-  for(let grew=true;grew;){grew=false;for(const {record} of after.values())if(container(record)&&record.parentId&&affected.has(record.parentId)&&!affected.has(record.id)){affected.add(record.id);grew=true;}}
+  for(const {record} of after.values())if(container(record)&&measured.has(record.id)&&families.has(JSON.stringify([record.kind,record.parentId])))affected.add(record.id);
+  for(let grew=true;grew;){grew=false;for(const {record} of after.values())if(container(record)&&measured.has(record.id)&&record.parentId&&affected.has(record.parentId)&&!affected.has(record.id)){affected.add(record.id);grew=true;}}
   for(const id of affected)if(!changed.has(id)){
     const before=current.get(id);if(before)changed.set(id,{...before,record:{...before.record,revision:before.record.revision+1}});
   }
