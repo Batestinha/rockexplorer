@@ -42,7 +42,7 @@ export function parseLegacyLines(lines:Iterable<string>,application:Export['appl
       if(header||rows.length)throw Error('An export must have exactly one leading header');
       header=z.object({type:z.literal('header'),application:z.literal(application),capturedAt:z.string(),watermark:z.string().min(1)}).passthrough().parse(value);
     }else{if(!header||!value.data)throw Error('Malformed export row');rows.push({type:value.type,data:value.data});}
-    if(rows.length>100000)throw Error('Legacy export exceeds its row bound');
+    if(rows.length>200000)throw Error('Legacy export exceeds its row bound');
   }
   if(!header)throw Error('Missing export header');return {application,header,rows};
 }
