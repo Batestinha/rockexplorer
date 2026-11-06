@@ -752,3 +752,46 @@ qualification evidence remains at `/home/sidecar/.cache/rx-cutover-20261105`,
 owned by this cutover until the corresponding release is retired; its `exports`
 subdirectory follows the 2026-12-06 recovery expiry. Exact retained paths and
 removal conditions are recorded in `resource-retention.json` there.
+
+## Sector outline containment — deployed 2026-11-06
+
+The climbing API now derives each displayed sector outline from its retained
+boundary and the known positions of its authorized boulders and low cliffs,
+including approximate positions and members of nested sectors. A sufficient
+existing boundary is preserved; otherwise a buffered envelope contains the
+boundary and every member position. Overlapping sector outlines are allowed.
+Unlocated members remain unlocated. Source polygons, coordinate accuracy,
+corrections and training observations remain unchanged in the owner state.
+Permission filtering happens before outline calculation, so hidden member
+positions do not enlarge another audience's derived outline.
+
+Changes to a located member's position, membership, visibility or archived state
+invalidate its affected sector revisions in the ordinary owner change feed.
+The owner projection supplies record/detail reads, explorer views and Rockdev's
+replica. An owner-only, replayable release operation refreshed all 442 retained
+sector revisions after activation; both app caches reached sequence 5,536.
+The applications continue using the same shared 1.12.0 artifact and schema 8.
+
+Source `eeb297aa4aa95109b495eee02dcda4e4d000c04d` was activated at 12:20 UTC as
+`169.254.74.1:5055/topomare/rx-sector-outline-20261106-climbing-api@sha256:e4cc10538dfe3f92be43374e6c918b7d9a9afcafd4fabbdaad2a627489f77003`.
+The production audit found zero outside positions among all 913 located, active
+physical records. For Penoita / Parque de Merendas, 18 of 19 located boulders
+were outside the former source polygon; all 19 are inside the displayed outline
+now. Fresh machine-browser reads verified identical owner, editor and viewer
+outlines and all 19 member positions. Typecheck, 427 unit tests, both shared
+browser fixtures and 45 PostgreSQL checks passed. The latter cover approximate
+and hidden positions, moves, reparenting, nested sectors, archival, date-line
+crossing and replayable cache refresh without changing retained evidence.
+
+One earlier browser run recorded an orthophoto 503 from a Platform authorization
+provider timeout and browser errors. Its outline checks passed; the final fresh
+run passed all checks without errors. Earlier test-query failures are retained
+with their diagnosis: parent selection requires TREE mode, whereas the test
+initially requested every boulder in FLAT mode.
+
+Release receipts, qualification evidence and the exact cleanup receipt are owned
+by Rockexplorer at `/var/lib/topomare/releases/rx-sector-outline-20261106` on
+strongsidecar and retained until release retirement. The prior runtime
+configuration and sector-state snapshot there expire on 2026-12-06. Local
+qualification evidence is at `/home/sidecar/.cache/rx-sector-outline-20261106`,
+with exact retained resources and removal conditions in `resource-retention.json`.
