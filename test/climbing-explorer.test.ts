@@ -1,0 +1,61 @@
+import {describe,it,expect} from 'vitest';
+import {ClimbingRecordSchema,type ClimbingRecord} from '../src/climbing/model.js';
+import {ClimbingExplorerIndex,ClimbingExplorerItemSchema,ClimbingExplorerQuerySchema,explorerReference,explorerRelated} from '../src/climbing/explorer.js';
+
+function record(id:string,kind:ClimbingRecord['kind'],parentId:string|null=null):ClimbingRecord{
+  return ClimbingRecordSchema.parse({id,revision:1,kind,parentId,name:id,description:'',visibility:'PUBLIC',stage:'DEVELOPMENT_ADVANCED',
+    generated:false,spatial:{point:null,footprint:null,precision:'UNKNOWN',horizontalUncertaintyMetres:null,evidenceIds:[]},
+    sources:[],characteristics:[],media:[],establishment:[],grade:null,sectorIds:[],sectorId:kind==='APPROACH'?parentId:null,parkingId:null,segmentIds:[],
+    line:kind==='PATH_SEGMENT'?{type:'LineString',coordinates:[[0,0],[1,0]]}:null});
+}
+function fixture(){
+  const region=record('region','REGION'),sector=record('sector','SECTOR','region'),other=record('other','SECTOR','region'),
+    boulder=record('boulder','LOW_CLIFF','sector'),problem=record('problem','PROBLEM','boulder'),
+    parking={...record('parking','PARKING'),sectorIds:['sector','other']},segment={...record('segment','PATH_SEGMENT'),
+      line:{type:'LineString' as const,coordinates:[[0,0],[1,0]] as [number,number][]}},
+    approach={...record('approach','APPROACH','sector'),sectorId:'sector',parkingId:'parking',segmentIds:['segment']};
+  problem.grade={system:'FONT',value:'6A'};
+  sector.spatial.footprint={type:'Polygon',coordinates:[[[0.7,-0.1],[1.1,-0.1],[1.1,0.1],[0.7,0.1],[0.7,-0.1]]]};
+  const records=[region,sector,other,boulder,problem,parking,segment,approach];
+  const aliases=new Map([['old-problem','problem'],['old-sector','sector'],['rockdev:project:problem','problem']]);
+  return {records,aliases,index:new ClimbingExplorerIndex(records.map(record=>({record,updatedAt:'2026-11-05T00:00:00.000Z'})),aliases,'7')};
+}
+describe('shared climbing explorer',()=>{
+  it('resolves saved links, paths and child counts to one identity',()=>{
+    const {index}=fixture(),item=index.item('old-problem')!;
+    expect(ClimbingExplorerItemSchema.parse(item)).toMatchObject({id:'problem',kind:'PROBLEM',details:{gradeValue:'6A'},source:'ROCKDEV'});
+    expect(item.path.map(p=>p.id)).toEqual(['region','sector','boulder','problem']);
+    expect(index.item('boulder')).toMatchObject({kind:'LOW_CLIFF',hasChildren:true,hasProblems:true});
+    expect(index.page({within:'old-sector'}).items.map(i=>i.id).sort()).toEqual(['approach','boulder','problem','sector']);
+    expect(index.page({within:'unavailable'})).toMatchObject({items:[],total:0,unlocated:0});
+    expect(index.aliasesFor('old-problem')).toEqual(['old-problem','problem','rockdev:project:problem']);
+  });
+  it('shares parking, gives approaches one owner and clips only their displayed line',()=>{
+    const {index,records}=fixture();
+    expect(index.page({related:'other'}).items.map(i=>i.id)).toEqual(['parking']);
+    expect(index.page({related:'sector'}).items.map(i=>i.id)).toEqual(['approach','boulder','parking']);
+    const geometry=index.item('approach')?.geometry;
+    expect(geometry?.type).toBe('LineString');
+    if(geometry?.type==='LineString'){expect(geometry.coordinates[0]).toEqual([0,0]);expect(geometry.coordinates[1]![0]).toBeCloseTo(0.7,12);}
+    expect(records.find(r=>r.id==='segment')?.line?.coordinates).toEqual([[0,0],[1,0]]);
+    expect(index.page({}).items.some(i=>i.kind==='PATH_SEGMENT')).toBe(false);
+  });
+  it('includes offscreen ancestry and serving access in an offline selection',()=>{
+    const {index}=fixture(),snapshot=index.snapshot({within:'boulder'});
+    expect(snapshot.items.map(i=>i.id)).toEqual(['approach','boulder','parking','problem','region','sector']);
+    expect(snapshot.items.some(i=>i.id==='other')).toBe(false);
+  });
+  it('handles a line crossing the viewport and rejects malformed bounds',()=>{
+    const {index}=fixture();
+    expect(index.page({bounds:'0.2,-0.1,0.3,0.1'}).items.map(i=>i.id)).toEqual(['approach']);
+    expect(index.page({bounds:'0.2,0.2,0.3,0.3'}).items).toEqual([]);
+    expect(()=>ClimbingExplorerQuerySchema.parse({bounds:'181,0,182,1'})).toThrow();
+  });
+  it('keeps old downloads readable while core references stay canonical',()=>{
+    const {index}=fixture(),parking=index.item('parking')!,sector=index.item('sector')!;
+    expect(explorerReference(parking,'sector')).toBe('sector');
+    expect(explorerRelated(parking,sector)).toBe(true);
+    expect(explorerRelated(parking,index.item('region')!)).toBe(false);
+    expect(explorerReference({source:'ROCKDEV',sourceId:'legacy-project',provenance:{}},'sector')).toBe('rockdev:legacy-project:sector');
+  });
+});

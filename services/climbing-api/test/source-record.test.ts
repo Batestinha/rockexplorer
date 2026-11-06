@@ -45,4 +45,25 @@ describe('source to canonical record resolution',()=>{
     expect(contribution.fields.description).toBe('Printed description');expect(contribution.claimIds).toHaveLength(6);
     expect(contribution.fields.characteristics).toEqual([{key:'HIGHBALL',valueSchemaVersion:1,value:{heightMetres:6}}]);
   });
+  it('uses source-stated bouldering-area evidence and withdraws that meaning when its discipline claim changes',()=>{
+    const {input,rows}=fixture(),spatial=SourceSpatialObservationV1Schema.parse(rows[1]!.fact.value);
+    const polygon={type:'Polygon' as const,coordinates:[[[-8,39],[-7.999,39],[-7.999,39.001],[-8,39]]] as [number,number][][]};
+    spatial.subject.kind='sector';spatial.role='boundary';spatial.normalized!.geometry=polygon;
+    rows.forEach(row=>row.fact.subjectKind='sector');rows[1]!.fact.value=spatial;
+    rows.push({...rows[0]!,sequence:3,fact:{...rows[0]!.fact,field:'climbing_discipline',value:{disciplines:['bouldering']}}});
+    const values=()=>sourceRecordContribution({...input,kind:'SECTOR',parentId:null}).fields;
+    expect(learningSupport(values())).toMatchObject({object:{eligible:false},area:{eligible:true,region:{type:'STATED_AREA',polygon}}});
+    rows[2]!.fact.value={disciplines:['trad']};expect(learningSupport(values()).area.eligible).toBe(false);
+  });
+  it('resolves retained development problem and parking values without turning access into climbing evidence',()=>{
+    const {input,rows}=fixture();rows[0]!.fact.field='climbing_problem';rows[0]!.fact.value={name:'Field problem',description:'Sit start',gradeValue:'6B',gradeSystem:'FONT'};
+    const problem=sourceRecordContribution({...input,kind:'PROBLEM',rows:rows.slice(0,1)}).fields;
+    expect(problem).toMatchObject({name:'Field problem',description:'Sit start',grade:{system:'FONT',value:'6B'}});
+    rows[0]!.fact.subjectKind='parking';rows[0]!.fact.field='access_context';rows[0]!.fact.value={name:'Bridge parking',notes:'By the bridge',placeSourceId:'sector'};
+    const spatial=SourceSpatialObservationV1Schema.parse(rows[1]!.fact.value);spatial.subject.kind='parking';spatial.role='parking';
+    rows[1]!.fact.subjectKind='parking';rows[1]!.fact.value=spatial;
+    const parking=sourceRecordContribution({...input,kind:'PARKING'}).fields;
+    expect(parking).toMatchObject({name:'Bridge parking',description:'By the bridge',spatial:{point:{coordinates:[-8,39]}}});
+    expect(learningSupport(parking)).toMatchObject({object:{eligible:false},area:{eligible:false}});
+  });
 });

@@ -5,7 +5,7 @@ import {PARENT_KINDS,PolygonSchema,type ClimbingKind,type Visibility} from '../.
 import {RecordStateSchema,canonicalValue,contribute,newSourceRecord,type RecordState,type Contribution} from '../../../dist/climbing/record-state.js';
 import {ReviewedFactRevisionV1Schema,type ReviewedFactsEnvelope} from '../../../dist/climbing/spatial-observations.js';
 import {ClimbingStore,type CoreActor,type SourceContribution} from './store.js';
-import {emptySourceFields,sourceRecordContribution,sourceRecordKind,type CurrentSourceFact} from './source-record.js';
+import {emptySourceFields,sourceRecordContribution,sourceRecordKind,sourceScalarFacts,type CurrentSourceFact} from './source-record.js';
 import {canonicalHash} from './canonical-hash.js';
 import {sourceAccessContributions} from './source-access.js';
 
@@ -15,7 +15,7 @@ const rank:Record<Visibility,number>={PUBLIC:0,MEMBERS:1,PRIVATE:2};
 const prefix=(producer:SourceHead['sourceSystem'])=>producer==='ROCKDEV'?'rockdev':'climbing_ingest';
 const identity=(value:string)=>{const h=canonicalHash(value);return `${h.slice(0,8)}-${h.slice(8,12)}-5${h.slice(13,16)}-a${h.slice(17,20)}-${h.slice(20,32)}`;};
 const treeFields=new Set(['name','source_name','source_label','subject_relation','spatial_observation']);
-const scalarFacts=(rows:readonly CurrentSourceFact[])=>rows.map(r=>({sequence:r.sequence,subjectKind:r.fact.subjectKind,field:r.fact.field,value:r.fact.value,operation:r.fact.operation}));
+const scalarFacts=sourceScalarFacts;
 
 /** One identity map for every audience. Topology is computed from authorized
  * inputs before deriving positions or outlines. A public container cannot gain
@@ -114,6 +114,11 @@ export function planSourceProjection(heads:readonly SourceHead[],states:Readonly
     const established=Boolean(place)||group.producer==='ROCKDEV';
     const contribution=sourceRecordContribution({key:group.key,sourceId:group.sourceId,subjectId:group.subjectId,kind,parentId,rows:group.rows,
       established,...(place?{display:{point:place.position,footprint:PolygonSchema.nullable().parse(place.footprint)}}:{})});
+    if(kind==='PARKING'){
+      contribution.fields.parentId=null;
+      contribution.fields.sectorIds=[...new Set(group.rows.filter(row=>row.fact.operation==='upsert'&&row.fact.field==='access_context')
+        .map(row=>ref(group,(row.fact.value as {placeSourceId:string}).placeSourceId)).filter((id):id is string=>Boolean(id)&&kindById.get(id!)==='SECTOR'))].sort();
+    }
     put(id,contribution,[group.key,...(group.producer==='CLIMBING_INGEST'?[group.bare]:[])]);
     if(kind==='SECTOR')for(const access of sourceAccessContributions({key:group.key,sourceId:group.sourceId,subjectId:group.subjectId,
       sectorId:id,visibility:group.visibility,rows:group.rows,identity:key=>known(key)??identity(key)})){

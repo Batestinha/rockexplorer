@@ -27,4 +27,25 @@ describe('shared climbing transport',()=>{
     await expect(client.edit('encoded','id',{mutationId:'00000000-0000-4000-8000-000000000001',expectedRevision:1,patch:{name:'New name'},reset:[]}))
       .rejects.toMatchObject({status:409,code:'climbing_conflict'});
   });
+  it('carries an authorized cache eviction without retaining a historical record or training label',async()=>{
+    const value={changes:[{sequence:'42',id:'saved-record',revision:7,record:null,learning:null}],next:'43',hasMore:false};
+    const transport=vi.fn<typeof fetch>().mockResolvedValueOnce(new Response(JSON.stringify(value),{headers:{'content-type':'application/json'}}))
+      .mockResolvedValueOnce(new Response(JSON.stringify({...value,changes:[{...value.changes[0],learning:{eligible:true}}]}),{headers:{'content-type':'application/json'}}));
+    const client=new ClimbingClient('https://climbing.internal','a'.repeat(43),transport);
+    expect(await client.changes('encoded',{after:'41',limit:20})).toEqual(value);
+    expect(String(transport.mock.calls[0]![0])).toContain('/v1/climbing/changes?after=41&limit=20');
+    await expect(client.changes('encoded')).rejects.toMatchObject({status:503});
+  });
+  it('bounds saved-reference requests and rejects a substituted identity response',async()=>{
+    const transport=vi.fn<typeof fetch>().mockImplementation(async input=>{
+      const ids=JSON.parse(new URL(String(input)).searchParams.get('ids')!) as string[];
+      return new Response(JSON.stringify({revision:'snapshot',items:ids.map(id=>({id,record:null}))}),{headers:{'content-type':'application/json'}});
+    });
+    const client=new ClimbingClient('https://climbing.internal','a'.repeat(43),transport),ids=Array.from({length:60},(_,i)=>'legacy:'+i+':'+':'.repeat(200));
+    expect((await client.resolve('encoded',ids)).map(item=>item.id)).toEqual(ids);
+    expect(transport.mock.calls.length).toBeGreaterThan(1);
+    expect(transport.mock.calls.every(([url])=>new URL(String(url)).pathname.length+new URL(String(url)).search.length<=1900)).toBe(true);
+    transport.mockResolvedValueOnce(new Response(JSON.stringify({revision:'snapshot',items:[{id:'another',record:null}]}),{headers:{'content-type':'application/json'}}));
+    await expect(client.resolve('encoded',['requested'])).rejects.toMatchObject({status:503});
+  });
 });

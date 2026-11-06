@@ -82,6 +82,26 @@ describe('origin independent learning',()=>{
     place.establishment[0]!.containingArea={type:'Polygon',coordinates:[[[-8,40],[-7.998,40],[-7.998,40.002],[-8,40]]]};
     const support=learningSupport(place);expect(support.object.eligible).toBe(false);expect(support.area).toMatchObject({eligible:true,region:{type:'STATED_AREA'}});
   });
+  it('uses a bounded established bouldering area without inventing individual boulder coordinates',()=>{
+    const place=record('sector','SECTOR'),observation=place.establishment[0]!;
+    observation.containingArea={type:'Polygon',coordinates:[[[-8,40],[-7.998,40],[-7.998,40.002],[-8,40]]]};
+    expect(learningSupport(place).area.eligible).toBe(false);
+    observation.boulderingPresence='AT_LEAST_ONE';
+    expect(learningSupport(place)).toMatchObject({object:{eligible:false},area:{eligible:true,meaning:'AT_LEAST_ONE_PRESENT',instanceLabels:'UNKNOWN'}});
+    observation.containingArea=null;expect(learningSupport(place).area.eligible).toBe(false);
+    place.kind='PARKING';expect(learningSupport(place).area.eligible).toBe(false);
+  });
+  it('retains a current area measurement when its display marker moves inside it, but respects later absence',()=>{
+    const place=record('sector','SECTOR'),boundary={...place.establishment[0]!,boulderingPresence:'AT_LEAST_ONE' as const,
+      containingArea:{type:'Polygon' as const,coordinates:[[[-8,40],[-7.998,40],[-7.998,40.002],[-8,40.002],[-8,40]]] as [number,number][][]}};
+    place.spatial.point={type:'Point',coordinates:[-7.999,40.001]};
+    place.establishment=[boundary,{...boundary,id:'newer-unlocated',revision:2,position:null,containingArea:null}];
+    expect(learningSupport(place).area).toMatchObject({eligible:true,evidence:{id:boundary.id}});
+    place.establishment.push({...boundary,id:'absence',revision:3,presence:'ABSENT'});
+    expect(learningSupport(place).area.eligible).toBe(false);
+    place.establishment.pop();place.spatial.point.coordinates=[-7.99,40.01];
+    expect(learningSupport(place).area.eligible).toBe(false);
+  });
   it('does not invent an uncertainty area or retain one after withdrawal',()=>{
     const place=record();place.spatial.horizontalUncertaintyMetres=null;place.establishment[0]!.horizontalUncertaintyMetres=null;
     expect(learningSupport(place).area.eligible).toBe(false);

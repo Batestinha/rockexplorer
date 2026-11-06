@@ -260,6 +260,33 @@ hot SSD. The platform-owned cleanup receipt is
 `/var/lib/topomare/storage-reclamation/rx-cutover-20261105/buildkit-cache.json`.
 Service images, persistent data, releases and the shared builder were preserved.
 
+### Shared editor and viewer adapters, 2026-11-06
+
+Package 1.9.0 adds an atomic editor command batch, authorized archive reads,
+current source-evidence reads, saved-reference resolution and one explorer query
+and presentation implementation. Hierarchy, counts, aliases, media, clipped
+approaches and offline selection closure are resolved from one authorized owner
+snapshot. Visibility changes invalidate its opaque snapshot token. The viewer
+transport is being connected; community/background work and the editor's
+specialist adapters still need their checked switch. These changes are not live.
+
+Explicit bouldering sectors/areas can now supply bounded presence evidence from
+source-stated polygons. A generated display marker may move within that polygon
+without erasing its meaning; a marker outside it or subsequent contrary evidence
+does not preserve the label. The retained-source rehearsal admits 30 such areas
+and rejects three without usable bounds. Development facts preserve measured
+accuracy, actual stages and low-cliff/parking kinds. Ingestion consumes the same
+generated registry, including spatial claims, relations and disciplines.
+
+Qualification: 370 tests pass in the complete shared unit run, with 45 database
+or environment cases skipped there. Twenty-seven isolated PostgreSQL tests pass;
+both browser fixtures pass with the installed Chromium. Subsequent explorer
+reference/transport checks pass separately. Ingestion's generated-schema and
+spatial checks pass 20 tests. The full-data source projection ran in about nine
+seconds with 468 MiB peak RSS. Schema 6 adds editor archive reads; the retained
+sixth backfill predates this schema and the area evidence update. A synchronized
+final conversion/restore and all consumer workflows remain activation gates.
+
 ### Verification on the migration branch
 
 - Shared package: 307 unit tests; browser parity and composition fixtures pass.

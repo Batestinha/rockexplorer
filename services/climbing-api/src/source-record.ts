@@ -1,13 +1,35 @@
-import {ClimbingKindSchema,RecordFieldsSchema,PolygonSchema,type ClimbingKind,type RecordFields} from '../../../dist/climbing/model.js';
+import {ClimbingKindSchema,DevelopmentStageSchema,RecordFieldsSchema,PolygonSchema,type ClimbingKind,type RecordFields} from '../../../dist/climbing/model.js';
 import {SourceSpatialObservationV1Schema,type ReviewedFactRevisionV1} from '../../../dist/climbing/spatial-observations.js';
 import {CharacteristicMutationValueSchema} from '../../../dist/climbing/characteristics.js';
 import {SourceCharacteristicClaimSchema} from '../../../dist/climbing/source-claims.js';
-import {sourceSubjectPlace} from '../../../dist/source-subject.js';
+import {sourceSubjectPlace,type SourceSubjectFact} from '../../../dist/source-subject.js';
+import {z} from 'zod';
 import {canonicalValue,type Contribution} from '../../../dist/climbing/record-state.js';
 
 export type CurrentSourceFact={sequence:number;receivedAt:string;fact:ReviewedFactRevisionV1};
 export const sourceRecordKind=(value:string):ClimbingKind=>ClimbingKindSchema.parse(
   ({crag:'SECTOR',wall:'SECTOR',route:'PROBLEM',pitch:'PROBLEM'} as Record<string,string>)[value.toLowerCase()]??value.toUpperCase());
+const ProblemValue=z.object({name:z.string().max(240).nullable(),description:z.string().max(100_000).nullable(),
+  gradeValue:z.string().max(100).nullable(),gradeSystem:z.string().max(100).nullable()}).passthrough();
+const ParkingValue=z.object({name:z.string().min(1).max(240),notes:z.string().max(100_000).nullable(),placeSourceId:z.string().min(1).max(240)}).passthrough();
+/** Older reviewed-development payloads bundled scalar fields in one fact. Keep
+ * the signed fact intact and resolve its values in this one owner adapter. */
+export function sourceScalarFacts(rows:readonly CurrentSourceFact[]):SourceSubjectFact[]{
+  return rows.flatMap(({sequence,fact}):SourceSubjectFact[]=>{
+    const value={sequence,subjectKind:fact.subjectKind,field:fact.field,value:fact.value,operation:fact.operation};
+    if(fact.operation!=='upsert')return [value];
+    if(fact.field==='climbing_problem'){
+      const problem=ProblemValue.parse(fact.value);
+      return [value,...[['name',problem.name],['description',problem.description],['grade',problem.gradeValue],['grade_system',problem.gradeSystem]]
+        .flatMap(([field,text])=>text?[{...value,field:field!,value:text}]:[])];
+    }
+    if(fact.field==='access_context'){
+      const parking=ParkingValue.parse(fact.value);
+      return [value,{...value,field:'name',value:parking.name},{...value,field:'description',value:parking.notes??''}];
+    }
+    return [value];
+  });
+}
 export function emptySourceFields(kind:ClimbingKind,name:string):RecordFields{
   return {kind,name,description:'',parentId:null,visibility:'PRIVATE',stage:'POTENTIAL_UNVISITED',generated:false,
     spatial:{point:null,footprint:null,horizontalUncertaintyMetres:null,precision:'UNKNOWN',evidenceIds:[]},
@@ -21,7 +43,7 @@ export function sourceRecordContribution(input:{key:string;sourceId:string;subje
   rows:readonly CurrentSourceFact[];established:boolean;generated?:boolean;
   display?:Pick<RecordFields['spatial'],'point'|'footprint'>}):Contribution{
   const rows=[...input.rows].sort((a,b)=>a.sequence-b.sequence),active=rows.filter(r=>r.fact.operation==='upsert');
-  const resolved=sourceSubjectPlace(rows.map(r=>({sequence:r.sequence,subjectKind:r.fact.subjectKind,field:r.fact.field,value:r.fact.value,operation:r.fact.operation})));
+  const scalar=sourceScalarFacts(rows),resolved=sourceSubjectPlace(scalar);
   const fields=emptySourceFields(input.kind,resolved.name);
   fields.parentId=input.parentId;fields.generated=input.generated??false;
   fields.sources=[{sourceId:input.sourceId,subjectId:input.subjectId}];
@@ -31,9 +53,13 @@ export function sourceRecordContribution(input:{key:string;sourceId:string;subje
     precision:point?uncertainty!==null&&uncertainty<=10?'PRECISE':'APPROXIMATE':'UNKNOWN',
     evidenceIds:active.filter(r=>r.fact.field==='spatial_observation').map(r=>r.fact.revisionId).sort()};
   fields.stage=active.length?(input.established?'DEVELOPMENT_ADVANCED':'POTENTIAL_UNVISITED'):'ARCHIVED';
+  const statedStage=active.filter(row=>row.fact.field==='development_stage').at(-1);
+  if(statedStage)fields.stage=DevelopmentStageSchema.parse(statedStage.fact.value);
   fields.visibility=input.established?(active.some(r=>r.fact.visibility==='PRIVATE')?'PRIVATE':active.some(r=>r.fact.visibility==='MEMBERS')?'MEMBERS':'PUBLIC'):'PRIVATE';
   fields.description=resolved.description;
   fields.grade=fields.kind==='PROBLEM'&&resolved.grade?{system:'UNSPECIFIED',value:resolved.grade}:null;
+  if(fields.grade){const system=scalar.filter(f=>f.operation==='upsert'&&f.field==='grade_system'&&typeof f.value==='string').at(-1)?.value;
+    if(typeof system==='string'&&system.trim())fields.grade.system=system.trim();}
   const characteristics=new Map<string,RecordFields['characteristics'][number]>();
   for(const {fact} of active){
     if(fact.field==='characteristic'){
@@ -49,13 +75,16 @@ export function sourceRecordContribution(input:{key:string;sourceId:string;subje
     }
   }
   fields.characteristics=[...characteristics.values()].sort((a,b)=>a.key.localeCompare(b.key));
+  const boulderingArea=['AREA','SECTOR'].includes(input.kind)&&active.some(({fact})=>fact.field==='climbing_discipline'&&!fact.uncertain&&
+    !fact.derivation.scannerDerived&&fact.derivation.origin!=='SCANNER'&&(fact.value as {disciplines:string[]}).disciplines.includes('bouldering'));
   fields.establishment=active.filter(r=>r.fact.field==='spatial_observation').map(({fact,receivedAt})=>{
     const spatial=SourceSpatialObservationV1Schema.parse(fact.value),geometry=spatial.normalized?.geometry;
+    const containingArea=spatial.extent??(geometry?.type==='Polygon'?geometry:null);
     return {id:fact.revisionId,origin:fact.derivation.origin==='SCANNER'?'SCANNER' as const:fact.derivation.origin==='FIELD'?'FIELD' as const:'SOURCE' as const,
       independent:['subject_position','area_reference','boundary'].includes(spatial.role)&&fact.derivation.origin!=='SCANNER'&&!fact.derivation.scannerDerived,
       scannerDerived:fact.derivation.scannerDerived,uncertain:fact.uncertain,withdrawn:false,presence:'PRESENT' as const,
       position:geometry?.type==='Point'?geometry:null,horizontalUncertaintyMetres:spatial.positionalUncertainty?.horizontalMetres??null,
-      containingArea:spatial.extent??(geometry?.type==='Polygon'?geometry:null),confidenceLevel:spatial.positionalUncertainty?.confidenceLevel??null,
+      containingArea,...(boulderingArea&&containingArea?{boulderingPresence:'AT_LEAST_ONE' as const}:{}),confidenceLevel:spatial.positionalUncertainty?.confidenceLevel??null,
       citationId:fact.observationId,revision:new Date(receivedAt).getTime()};
   }).sort((a,b)=>a.id.localeCompare(b.id));
   return {key:input.key,revision:Math.max(1,...rows.map(r=>r.sequence)),withdrawn:!active.length,

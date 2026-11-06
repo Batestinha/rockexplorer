@@ -1,10 +1,21 @@
 import {z} from 'zod';
 import {ClimbingRecordSchema,RecordIdSchema,type ClimbingRecord} from './model.js';
-import {EditSchema,MergeSchema,type Edit,type Merge} from './record-state.js';
+import {EditSchema,MergeSchema,ClimbingCommandBatchSchema,canonicalValue,type Edit,type Merge,type ClimbingCommandBatch} from './record-state.js';
+import {learningSupport} from './learning.js';
+import {ClimbingExplorerQuerySchema,ClimbingExplorerPageSchema,ClimbingExplorerItemSchema,ClimbingExplorerSnapshotSchema,ClimbingExplorerResolutionSchema} from './explorer.js';
+import {ClimbingEvidenceSchema} from './evidence.js';
 
 const Sequence=z.string().regex(/^\d{1,19}$/u);
 const Receipt=z.object({record:ClimbingRecordSchema,sequence:Sequence,replayed:z.boolean()}).strict();
+const BatchReceipt=z.object({records:z.array(ClimbingRecordSchema).min(1).max(100),sequence:Sequence,replayed:z.boolean()}).strict();
 const Page=z.object({records:z.array(ClimbingRecordSchema).max(250),next:RecordIdSchema.nullable()}).strict();
+const Change=z.object({sequence:Sequence,id:RecordIdSchema,revision:z.number().int().nonnegative().safe(),
+  record:ClimbingRecordSchema.nullable(),learning:z.unknown()}).strict().superRefine((change,ctx)=>{
+  if(change.record&&(change.record.id!==change.id||change.record.revision!==change.revision)||
+    canonicalValue(change.learning)!==canonicalValue(change.record?learningSupport(change.record):null))
+    ctx.addIssue({code:'custom',message:'A change must describe its authorized current record'});
+}).transform(change=>({...change,learning:change.record?learningSupport(change.record):null}));
+const Changes=z.object({changes:z.array(Change).max(250),next:Sequence,hasMore:z.boolean()}).strict();
 export class ClimbingTransportError extends Error{
   constructor(readonly status:number,readonly code:string){super(code);}
 }
@@ -35,7 +46,7 @@ export class ClimbingClient{
         throw new ClimbingTransportError(status,status===409?'climbing_conflict':status===503?'climbing_unavailable':'climbing_request_rejected');
       }
       if(!response.headers.get('content-type')?.toLowerCase().startsWith('application/json'))throw new Error('Unexpected response type');
-      const maximum=16*1024*1024,reader=response.body?.getReader();if(!reader)throw Error('Missing climbing response');
+      const maximum=32*1024*1024,reader=response.body?.getReader();if(!reader)throw Error('Missing climbing response');
       const chunks:Uint8Array[]=[];let size=0;
       try{while(true){const next=await reader.read();if(next.done)break;size+=next.value.byteLength;
         if(size>maximum)throw Error('Climbing response exceeds bound');chunks.push(next.value);}}
@@ -48,13 +59,53 @@ export class ClimbingClient{
       throw new ClimbingTransportError(503,'climbing_unavailable');
     }finally{clearTimeout(timer);signal?.removeEventListener('abort',abort);}
   }
+  explorerPage(credential:string,query:unknown={},signal?:AbortSignal){
+    return this.request(credential,'GET','/v1/climbing/explorer?'+this.explorerQuery(query),ClimbingExplorerPageSchema,undefined,signal);
+  }
+  explorerDetail(credential:string,id:string,signal?:AbortSignal){
+    return this.request(credential,'GET','/v1/climbing/explorer/detail?'+new URLSearchParams({id:RecordIdSchema.parse(id)}),ClimbingExplorerItemSchema,undefined,signal);
+  }
+  explorerSnapshot(credential:string,query:unknown={},signal?:AbortSignal){
+    return this.request(credential,'GET','/v1/climbing/explorer/snapshot?'+this.explorerQuery(query),ClimbingExplorerSnapshotSchema,undefined,signal);
+  }
+  aliases(credential:string,id:string,signal?:AbortSignal){
+    return this.request(credential,'GET','/v1/climbing/explorer/aliases?'+new URLSearchParams({id:RecordIdSchema.parse(id)}),
+      z.object({id:RecordIdSchema,aliases:z.array(RecordIdSchema).max(250000)}).strict(),undefined,signal);
+  }
+  async resolve(credential:string,raw:readonly string[],signal?:AbortSignal){
+    const ids=[...new Set(z.array(RecordIdSchema).max(1000).parse(raw))],results:z.infer<typeof ClimbingExplorerResolutionSchema>['items']=[];
+    const path=(values:string[])=>'/v1/climbing/explorer/resolve?'+new URLSearchParams({ids:JSON.stringify(values)});
+    for(let offset=0;offset<ids.length;){
+      const batch:string[]=[];
+      while(offset<ids.length&&batch.length<40&&path([...batch,ids[offset]!]).length<=1900)batch.push(ids[offset++]!);
+      if(!batch.length)throw new ClimbingTransportError(400,'climbing_reference_too_long');
+      const response=await this.request(credential,'GET',path(batch),ClimbingExplorerResolutionSchema,undefined,signal);
+      if(response.items.length!==batch.length||response.items.some((item,i)=>item.id!==batch[i]))throw new ClimbingTransportError(503,'climbing_unavailable');
+      results.push(...response.items);
+    }
+    return results;
+  }
+  private explorerQuery(query:unknown){
+    return new URLSearchParams(Object.entries(ClimbingExplorerQuerySchema.parse(query)).filter(([,value])=>value!==undefined).map(([key,value])=>[key,String(value)]));
+  }
   record(credential:string,id:string,signal?:AbortSignal){
     return this.request(credential,'GET','/v1/climbing/records/'+encodeURIComponent(RecordIdSchema.parse(id)),ClimbingRecordSchema,undefined,signal);
   }
-  page(credential:string,input:{after?:string;limit?:number}={},signal?:AbortSignal){
-    const query=z.object({after:RecordIdSchema.optional(),limit:z.number().int().min(1).max(250).default(100)}).strict().parse(input);
+  evidence(credential:string,id:string,signal?:AbortSignal){
+    return this.request(credential,'GET','/v1/climbing/records/'+encodeURIComponent(RecordIdSchema.parse(id))+'/evidence',ClimbingEvidenceSchema,undefined,signal);
+  }
+  editorRecord(credential:string,id:string,signal?:AbortSignal){
+    return this.request(credential,'GET','/v1/climbing/records/'+encodeURIComponent(RecordIdSchema.parse(id))+'?includeArchived=true',ClimbingRecordSchema,undefined,signal);
+  }
+  page(credential:string,input:{after?:string;limit?:number;includeArchived?:boolean}={},signal?:AbortSignal){
+    const query=z.object({after:RecordIdSchema.optional(),limit:z.number().int().min(1).max(250).default(100),includeArchived:z.boolean().default(false)}).strict().parse(input);
     const params=new URLSearchParams({limit:String(query.limit)});if(query.after)params.set('after',query.after);
+    if(query.includeArchived)params.set('includeArchived','true');
     return this.request(credential,'GET','/v1/climbing/records?'+params,Page,undefined,signal);
+  }
+  changes(credential:string,input:{after?:string;limit?:number}={},signal?:AbortSignal){
+    const query=z.object({after:Sequence.default('0'),limit:z.number().int().min(1).max(250).default(100)}).strict().parse(input);
+    return this.request(credential,'GET','/v1/climbing/changes?'+new URLSearchParams({after:query.after,limit:String(query.limit)}),Changes,undefined,signal);
   }
   create(credential:string,mutationId:string,record:ClimbingRecord,signal?:AbortSignal){
     return this.request(credential,'POST','/v1/climbing/records',Receipt,
@@ -65,5 +116,8 @@ export class ClimbingClient{
   }
   merge(credential:string,merge:Merge,signal?:AbortSignal){
     return this.request(credential,'POST','/v1/climbing/merges',Receipt,MergeSchema.parse(merge),signal);
+  }
+  batch(credential:string,batch:ClimbingCommandBatch,signal?:AbortSignal){
+    return this.request(credential,'POST','/v1/climbing/commands',BatchReceipt,ClimbingCommandBatchSchema.parse(batch),signal);
   }
 }

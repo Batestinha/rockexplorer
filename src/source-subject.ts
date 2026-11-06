@@ -34,7 +34,7 @@ export function sourceSubjectPlace(facts:readonly SourceSubjectFact[]):SourceSub
   const name=text('name')||text('source_name')||(label?`${kindName} ${label}`:`Unnamed ${subjectKind??'place'}`);
   const spatial=active.filter(fact=>fact.field==='spatial_observation').map(fact=>({fact,value:record(fact.value)}));
   const container=CONTAINERS.includes(subjectKind??'');
-  const position=spatial.filter(({value})=>geometryType(value)==='Point'&&(value.role==='subject_position'||container&&value.role==='area_reference'))
+  const position=spatial.filter(({value})=>geometryType(value)==='Point'&&(value.role==='subject_position'||container&&value.role==='area_reference'||subjectKind==='parking'&&value.role==='parking'))
     .sort((a,b)=>Number(b.value.role==='subject_position')-Number(a.value.role==='subject_position')
       ||effectiveMetres(a.value)-effectiveMetres(b.value)||b.fact.sequence-a.fact.sequence)[0];
   const boundary=spatial.find(({value})=>geometryType(value)==='Polygon'&&['boundary','subject_position'].includes(value.role));
@@ -49,7 +49,7 @@ export function sourceSubjectPlace(facts:readonly SourceSubjectFact[]):SourceSub
 }
 
 const CONTAINERS_SQL=CONTAINERS.map(kind=>`'${kind}'`).join(',');
-const POSITION_FILTER=`field='spatial_observation' AND fact#>>'{value,normalized,geometry,type}'='Point' AND (fact#>>'{value,role}'='subject_position' OR subject_kind IN(${CONTAINERS_SQL}) AND fact#>>'{value,role}'='area_reference')`;
+const POSITION_FILTER=`field='spatial_observation' AND fact#>>'{value,normalized,geometry,type}'='Point' AND (fact#>>'{value,role}'='subject_position' OR subject_kind IN(${CONTAINERS_SQL}) AND fact#>>'{value,role}'='area_reference' OR subject_kind='parking' AND fact#>>'{value,role}'='parking')`;
 const POSITION_ORDER=`fact#>>'{value,role}'='subject_position' DESC,coalesce((fact#>>'{value,positionalUncertainty,horizontalMetres}')::float8,CASE WHEN fact#>>'{value,raw,basis}'='printed_coordinates' THEN 0 ELSE ${UNKNOWN_METRES} END),sequence DESC`;
 const text=(field:string)=>`nullif(btrim((array_agg(fact->>'value' ORDER BY sequence DESC) FILTER(WHERE field='${field}' AND jsonb_typeof(fact->'value')='string'))[1]),'')`;
 const KIND=`(array_agg(subject_kind ORDER BY sequence DESC))[1]`;

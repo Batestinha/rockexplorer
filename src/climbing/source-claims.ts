@@ -1,6 +1,6 @@
 import {z} from 'zod';
 import {CharacteristicMutationValueSchema,CHARACTERISTIC_DEFINITIONS} from './characteristics.js';
-import {LineSchema,CoordinateSchema} from './model.js';
+import {LineSchema,CoordinateSchema,DevelopmentStageSchema} from './model.js';
 
 export const ParkingClaimSchema=z.object({name:z.string().trim().min(1).max(240),
   point:CoordinateSchema.nullable(),where:z.string().max(10_000).nullable()}).strict();
@@ -24,14 +24,15 @@ export const SourceCharacteristicClaimSchema=z.discriminatedUnion('key',[
   CharacteristicMutationValueSchema.options[4].extend(ClaimMetadata).strict(),
 ]);
 
-export const CORE_SOURCE_FIELDS=['served_by_parking','approach_route','characteristic'] as const;
+export const CORE_SOURCE_FIELDS=['served_by_parking','approach_route','characteristic','development_stage'] as const;
 /** Unknown source fields remain evidence; known shared fields must be usable. */
 export function validateCoreSourceClaim(subjectKind:string,field:string,value:unknown):void{
   const kind=subjectKind.toUpperCase(),placeKind=['WALL','CRAG'].includes(kind)?'SECTOR':['ROUTE','PITCH'].includes(kind)?'PROBLEM':kind;
   if(field==='served_by_parking'||field==='approach_route'){
     if(placeKind!=='SECTOR')throw Error('Access belongs to a sector');
     (field==='served_by_parking'?ServedByParkingClaimSchema:ApproachClaimSchema).parse(value);
-  }else if(field==='characteristic'){
+  }else if(field==='development_stage')DevelopmentStageSchema.parse(value);
+  else if(field==='characteristic'){
     const claim=SourceCharacteristicClaimSchema.parse(value);
     const key=claim.key as keyof typeof CHARACTERISTIC_DEFINITIONS;
     if(!(CHARACTERISTIC_DEFINITIONS[key].appliesTo as readonly string[]).includes(placeKind))

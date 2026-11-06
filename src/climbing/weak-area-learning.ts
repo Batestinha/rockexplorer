@@ -2,7 +2,7 @@ import {z} from 'zod';
 
 export const WeakAreaBagSchema=z.object({
   placeId:z.string().min(1),evidenceKey:z.string().min(1),evidenceSha256:z.string().regex(/^[a-f0-9]{64}$/u),
-  kind:z.enum(['BOULDER','LOW_CLIFF']),spatialGroup:z.string(),partition:z.enum(['TRAIN','VALIDATION','TEST','BUFFER']),
+  kind:z.enum(['BOULDER','LOW_CLIFF','SECTOR','AREA']),spatialGroup:z.string(),partition:z.enum(['TRAIN','VALIDATION','TEST','BUFFER']),
   confidenceLevel:z.number().positive().max(1).nullable(),
   scanJobIds:z.array(z.string().uuid()).min(1).max(1024),
   candidates:z.array(z.object({id:z.string().uuid(),sourceSha256:z.string().regex(/^[a-f0-9]{64}$/u),

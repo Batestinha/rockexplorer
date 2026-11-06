@@ -1,0 +1,174 @@
+import {z} from 'zod';
+import {ClimbingRecordSchema,RecordIdSchema,PointSchema,LineSchema,PolygonSchema,DevelopmentStageSchema,type ClimbingRecord} from './model.js';
+import {approachGeometry} from './access-presentation.js';
+import {mapSourceIntersectsViewport} from '../map/coverage.js';
+import {lineMetres} from '../map/approach-clip.js';
+import {approachDistanceCharacteristic} from './characteristics.js';
+
+const BooleanQuery=z.union([z.boolean(),z.enum(['true','false']).transform(value=>value==='true')]);
+export const ClimbingExplorerQuerySchema=z.object({
+  q:z.string().max(240).default(''),source:z.enum(['ROCKDEV','CLIMBING_INGEST','ROCKEXPLORER']).optional(),
+  kind:z.string().regex(/^[A-Z_]{1,40}$/u).optional(),parent:RecordIdSchema.optional(),within:RecordIdSchema.optional(),related:RecordIdSchema.optional(),
+  mode:z.enum(['TREE','FLAT']).default('FLAT'),sort:z.enum(['NAME','UPDATED','GRADE']).default('NAME'),
+  limit:z.coerce.number().int().min(1).max(5000).default(100),offset:z.coerce.number().int().min(0).max(1_000_000).default(0),
+  hideEmptyBoulders:BooleanQuery.default(false),bounds:z.string().regex(/^-?[\d.]+,-?[\d.]+,-?[\d.]+,-?[\d.]+$/u).optional(),
+}).strict().superRefine((q,ctx)=>{if(q.bounds){const [w,s,e,n]=q.bounds.split(',').map(Number) as [number,number,number,number];
+  if(![w,s,e,n].every(Number.isFinite)||w< -180||w>180||e< -180||e>180||s< -90||n>90||w===e||s>=n)
+    ctx.addIssue({code:'custom',message:'Invalid map bounds'});}});
+export const ClimbingExplorerItemSchema=z.object({
+  id:RecordIdSchema,parentId:RecordIdSchema.nullable(),kind:z.string(),name:z.string(),description:z.string(),
+  // These fields preserve provenance for old callers; neither is an identity.
+  source:z.enum(['ROCKDEV','CLIMBING_INGEST','ROCKEXPLORER']),sourceId:RecordIdSchema,subjectId:RecordIdSchema,
+  context:z.boolean(),geometry:z.union([PointSchema,LineSchema,PolygonSchema]).nullable(),extent:PolygonSchema.nullable(),
+  revision:z.number().int().nonnegative().safe(),updatedAt:z.string().datetime({offset:true}),
+  details:z.record(z.unknown()),rootIds:z.array(RecordIdSchema),lifecycle:DevelopmentStageSchema,
+  media:z.array(z.object({id:RecordIdSchema,kind:z.enum(['PHOTO','TOPO']),sha256:z.string().nullable(),byteSize:z.number().nullable(),
+    mimeType:z.string().nullable(),status:z.enum(['READY','PENDING']),revisionId:RecordIdSchema.nullable(),attribution:z.string()}).strict()),
+  provenance:z.record(z.unknown()),path:z.array(z.object({id:RecordIdSchema,name:z.string(),kind:z.string()}).strict()).max(35),
+  hasChildren:z.boolean(),hasProblems:z.boolean(),
+}).strict();
+export type ClimbingExplorerItem=z.infer<typeof ClimbingExplorerItemSchema>;
+export const ClimbingExplorerPageSchema=z.object({schemaVersion:z.literal(1),contract:z.literal('rockexplorer.explorer-page.v1'),
+  items:z.array(ClimbingExplorerItemSchema).max(5000),total:z.number().int().nonnegative(),unlocated:z.number().int().nonnegative(),
+  offset:z.number().int().nonnegative(),limit:z.number().int().positive(),revision:z.string()}).strict();
+export const ClimbingExplorerSnapshotSchema=z.object({schemaVersion:z.literal(1),contract:z.literal('rockexplorer.explorer-snapshot.v1'),
+  items:z.array(ClimbingExplorerItemSchema).max(10000),revision:z.string(),createdAt:z.string().datetime(),
+  coverage:ClimbingExplorerQuerySchema}).strict();
+export const ClimbingExplorerResolutionSchema=z.object({revision:z.string(),items:z.array(z.object({
+  id:RecordIdSchema,record:ClimbingExplorerItemSchema.nullable()}).strict()).max(40)}).strict();
+export type ClimbingExplorerEntry={record:ClimbingRecord;updatedAt:string};
+export class ClimbingExplorerBoundError extends Error{}
+
+/** Saved application projections carried producer-local references. New owner
+ * responses carry permanent IDs directly. Keep old offline downloads readable. */
+export function explorerReference(item:{source:string;sourceId:string;provenance:Record<string,unknown>},id:string){
+  return item.provenance.owner==='ROCKEXPLORER'?id:`${item.source.toLowerCase()}:${item.sourceId}:${id}`;
+}
+export function explorerRelated(item:{id:string;parentId:string|null;kind:string;details:Record<string,unknown>;rootIds:string[];provenance:Record<string,unknown>},
+  owner:{id:string;rootIds:string[]}){
+  if(item.parentId===owner.id)return true;
+  if(!['PARKING','APPROACH'].includes(item.kind))return false;
+  if(item.provenance.owner==='ROCKEXPLORER'){
+    const ids=item.kind==='PARKING'?item.details.places:item.details.sectors;
+    return Array.isArray(ids)&&ids.includes(owner.id);
+  }
+  return item.rootIds.some(id=>owner.rootIds.includes(id));
+}
+
+/** The owner supplies an already authorized, structurally closed graph. Both
+ * applications use this presentation and query logic. Aliases are never names,
+ * and no matching by coordinates or text creates an identity. */
+export class ClimbingExplorerIndex{
+  readonly records:ReadonlyMap<string,ClimbingRecord>;
+  private readonly entries:Map<string,ClimbingExplorerEntry>;
+  private readonly children=new Map<string,string[]>();
+  private readonly aliasesById=new Map<string,string[]>();
+  private readonly items=new Map<string,ClimbingExplorerItem>();
+  constructor(entries:readonly ClimbingExplorerEntry[],private readonly aliases:ReadonlyMap<string,string>,readonly revision:string){
+    if(entries.length>50000||aliases.size>250000)throw Error('Climbing explorer exceeds its bound');
+    this.entries=new Map(entries.map(entry=>[entry.record.id,entry]));
+    if(this.entries.size!==entries.length)throw Error('Duplicate explorer identity');
+    this.records=new Map(entries.map(({record})=>[record.id,record]));
+    for(const {record} of entries){
+      ClimbingRecordSchema.parse(record);
+      if(record.parentId){if(!this.records.has(record.parentId))throw Error('Explorer graph is not closed');
+        this.children.set(record.parentId,[...this.children.get(record.parentId)??[],record.id]);}
+    }
+    for(const [alias,id] of aliases)if(this.records.has(id))this.aliasesById.set(id,[...this.aliasesById.get(id)??[],alias]);
+  }
+  resolve(id:string){const canonical=this.aliases.get(id)??id;return this.records.has(canonical)?canonical:null;}
+  aliasesFor(id:string){const canonical=this.resolve(id);return canonical?[...new Set([canonical,...this.aliasesById.get(canonical)??[]])].sort():[];}
+  item(raw:string):ClimbingExplorerItem|null{
+    const id=this.resolve(raw);if(!id)return null;
+    const cached=this.items.get(id);if(cached)return cached;
+    const {record:r,updatedAt}=this.entries.get(id)!,path:ClimbingExplorerItem['path']=[],seen=new Set<string>();
+    let ancestor:ClimbingRecord|undefined=r;
+    while(ancestor){if(seen.has(ancestor.id)||path.length>=35)throw Error('Invalid explorer hierarchy');
+      seen.add(ancestor.id);path.unshift({id:ancestor.id,name:ancestor.name,kind:ancestor.kind});ancestor=ancestor.parentId?this.records.get(ancestor.parentId):undefined;}
+    const native=this.aliasesFor(id).map(alias=>/^rockdev:([^:]+):(.+)$/u.exec(alias)).find(Boolean),sourceRef=r.sources[0];
+    const source=native?'ROCKDEV':sourceRef?'CLIMBING_INGEST':'ROCKEXPLORER';
+    const geometry=r.kind==='APPROACH'?approachGeometry(r,this.records):r.kind==='PATH_SEGMENT'?r.line:r.spatial.point;
+    const distance=geometry?.type==='LineString'?lineMetres(geometry.coordinates):null;
+    const topo=[...r.media,...(r.parentId?this.records.get(r.parentId)?.media??[]:[])].flatMap(media=>
+      media.presentation?.routes.filter(route=>route.problemId===r.id).map(route=>({media,route}))??[])[0];
+    const media=r.media.filter(m=>m.status!=='ARCHIVED').map(m=>({id:m.id,kind:m.kind,sha256:m.sha256??null,
+      byteSize:m.byteSize??null,mimeType:m.mimeType??null,status:m.status==='READY'&&m.sha256&&m.byteSize&&m.mimeType?'READY' as const:'PENDING' as const,
+      revisionId:m.versionId??null,attribution:m.attribution??''}));
+    const direct=this.children.get(id)??[],details:Record<string,unknown>={
+      approximate:r.spatial.precision!=='PRECISE',horizontalUncertaintyMetres:r.spatial.horizontalUncertaintyMetres,
+      grade:r.grade?.value??null,gradeValue:r.grade?.value??null,gradeSystem:r.grade?.system??null,
+      characteristics:[...r.characteristics.map(value=>({...value,resolution:'DIRECT'})),
+        ...(r.kind==='APPROACH'&&distance&&distance<=100000?[{key:'APPROACH_DISTANCE',valueSchemaVersion:1,resolution:'DERIVED',value:approachDistanceCharacteristic(distance)}]:[])],
+      ...(r.kind==='PARKING'?{places:r.sectorIds}:{}),
+      ...(r.kind==='APPROACH'?{sectors:[r.sectorId],parkingId:r.parkingId,segmentIds:r.segmentIds,
+        preferred:r.approachPreference?.preferred??false,tier:r.approachPreference?.tier??null,distanceMetres:distance}:{}),
+      ...(r.presentation?{mediaOrder:r.presentation.mediaOrder,stableCode:r.presentation.stableCode,
+        photoId:r.presentation.photoId,documentId:r.presentation.documentId,numberingPending:r.presentation.numberingPending}:{}),
+      topoPresentations:Object.fromEntries(r.media.flatMap(m=>m.presentation?[[m.id,m.presentation]]:[])),
+      ...(r.kind==='PROBLEM'&&(r.presentation?.documentId||topo)?{topoId:r.presentation?.documentId??topo?.media.id,
+        ...(topo?{number:topo.route.number}:{})}:{}),
+    };
+    const item:ClimbingExplorerItem={id:r.id,parentId:r.parentId,kind:r.kind,name:r.name,description:r.description,
+      source,sourceId:native?.[1]??sourceRef?.sourceId??r.id,subjectId:native?.[2]??sourceRef?.subjectId??r.id,
+      context:r.generated,geometry,extent:r.spatial.footprint,revision:r.revision,updatedAt,details,media,
+      rootIds:path.filter(p=>['REGION','AREA','SECTOR'].includes(p.kind)).map(p=>p.id),lifecycle:r.stage,
+      provenance:{owner:'ROCKEXPLORER',sources:r.sources,generated:r.generated,aliases:this.aliasesFor(id)},path,
+      hasChildren:direct.some(child=>this.records.get(child)?.kind!=='PATH_SEGMENT'),
+      hasProblems:direct.some(child=>this.records.get(child)?.kind==='PROBLEM')};
+    this.items.set(id,item);return item;
+  }
+  page(raw:unknown){
+    const q=ClimbingExplorerQuerySchema.parse(raw),parent=q.parent?this.resolve(q.parent):null,
+      within=q.within?this.resolve(q.within):null,related=q.related?this.resolve(q.related):null;
+    const items=(q.parent&&!parent||q.within&&!within||q.related&&!related)?[]:[...this.records.keys()].flatMap(id=>{
+      const item=this.item(id)!;if(item.kind==='PATH_SEGMENT')return [];
+      if(q.q&&!`${item.name} ${item.description}`.toLowerCase().includes(q.q.toLowerCase()))return [];
+      if(q.kind&&item.kind!==q.kind||q.source&&item.source!==q.source&&!(q.source==='CLIMBING_INGEST'&&this.records.get(id)!.sources.length))return [];
+      if(q.mode==='TREE'&&(item.parentId!==parent||!parent&&['PARKING','APPROACH'].includes(item.kind)))return [];
+      if(q.hideEmptyBoulders&&['BOULDER','LOW_CLIFF'].includes(item.kind)&&!item.hasProblems)return [];
+      if(within&&!item.path.some(p=>p.id===within))return [];
+      if(related){const r=this.records.get(id)!;
+        if(item.parentId!==related&&!(r.kind==='PARKING'&&r.sectorIds.includes(related))&&!(r.kind==='APPROACH'&&r.sectorId===related))return [];}
+      if(q.bounds&&!intersects(item,q.bounds.split(',').map(Number) as [number,number,number,number]))return [];
+      return [item];
+    });
+    const compare=(a:string,b:string)=>a<b?-1:a>b?1:0;
+    items.sort((a,b)=>(q.sort==='UPDATED'?compare(b.updatedAt,a.updatedAt):q.sort==='GRADE'?
+      compare(typeof a.details.gradeValue==='string'?a.details.gradeValue:'\uffff',typeof b.details.gradeValue==='string'?b.details.gradeValue:'\uffff'):0)||
+      compare(a.name.toLowerCase(),b.name.toLowerCase())||compare(a.id,b.id));
+    return {schemaVersion:1 as const,contract:'rockexplorer.explorer-page.v1' as const,items:items.slice(q.offset,q.offset+q.limit),
+      total:items.length,unlocated:items.filter(i=>!i.geometry).length,offset:q.offset,limit:q.limit,revision:this.revision};
+  }
+  snapshot(raw:unknown){
+    const q=ClimbingExplorerQuerySchema.parse(raw),page=this.page({...q,mode:'FLAT',offset:0,limit:5000,hideEmptyBoulders:false});
+    if(page.total>5000)throw new ClimbingExplorerBoundError('Explorer snapshot exceeds its bound');
+    const selected=new Set(page.items.flatMap(item=>item.path.map(p=>p.id)));
+    // Access is included because it serves an included sector, never merely
+    // because it shares a broad region with the selected place.
+    for(const r of this.records.values()){
+      if(r.kind==='PARKING'&&r.sectorIds.some(id=>selected.has(id)))selected.add(r.id);
+      if(r.kind==='APPROACH'&&r.sectorId&&selected.has(r.sectorId)){selected.add(r.id);if(r.parkingId)selected.add(r.parkingId);}
+    }
+    for(const id of [...selected])for(const p of this.item(id)?.path??[])selected.add(p.id);
+    if(selected.size>10000)throw new ClimbingExplorerBoundError('Explorer snapshot exceeds its bound');
+    return {schemaVersion:1 as const,contract:'rockexplorer.explorer-snapshot.v1' as const,
+      items:[...selected].sort().flatMap(id=>this.item(id)??[]),revision:this.revision,createdAt:new Date().toISOString(),coverage:q};
+  }
+}
+
+function intersects(item:ClimbingExplorerItem,[west,south,east,north]:[number,number,number,number]):boolean{
+  if(west>east)return intersects(item,[west,south,180,north])||intersects(item,[-180,south,east,north]);
+  const geometry=item.extent??item.geometry;if(!geometry)return false;
+  if(geometry.type==='Polygon')return mapSourceIntersectsViewport({coverage:geometry},{west,south,east,north});
+  const inside=([x,y]:[number,number])=>x>=west&&x<=east&&y>=south&&y<=north;
+  if(geometry.type==='Point')return inside(geometry.coordinates);
+  for(let i=1;i<geometry.coordinates.length;i++){
+    const a=geometry.coordinates[i-1]!,b=geometry.coordinates[i]!;if(inside(a)||inside(b))return true;
+    // Liang–Barsky clipping includes lines crossing a viewport without a vertex inside.
+    let low=0,high=1;const dx=b[0]-a[0],dy=b[1]-a[1];
+    for(const [p,q] of [[-dx,a[0]-west],[dx,east-a[0]],[-dy,a[1]-south],[dy,north-a[1]]] as [number,number][]){
+      if(p===0){if(q<0){low=1;high=0;break;}}else if(p<0)low=Math.max(low,q/p);else high=Math.min(high,q/p);}
+    if(low<=high)return true;
+  }
+  return false;
+}

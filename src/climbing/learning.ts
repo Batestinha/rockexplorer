@@ -1,4 +1,5 @@
 import type {ClimbingRecord,EstablishmentEvidence} from './model.js';
+import {mapAreaCoversPoint} from '../map/coverage.js';
 
 export const LEARNING_POSITION_TOLERANCE_METRES=10;
 export const MAXIMUM_AREA_LEARNING_RADIUS_METRES=5_000;
@@ -48,33 +49,38 @@ export type AreaLearningSupport={eligible:true;kind:'AREA_PRESENCE';evidence:Est
  * The core carries geometry and uncertainty; a learner must check source
  * coverage and keep the entire area within one geographic evaluation partition. */
 export function areaLearningSupport(record:Pick<ClimbingRecord,'kind'|'stage'|'spatial'|'establishment'>):AreaLearningSupport{
-  if(!['BOULDER','LOW_CLIFF'].includes(record.kind)||record.stage!=='DEVELOPMENT_ADVANCED')
+  const area=['SECTOR','AREA'].includes(record.kind);
+  if(!['BOULDER','LOW_CLIFF','SECTOR','AREA'].includes(record.kind)||record.stage!=='DEVELOPMENT_ADVANCED')
     return {eligible:false,reason:'NOT_ESTABLISHED_PHYSICAL_PLACE'};
-  const current=record.establishment.filter(e=>e.independent&&!e.scannerDerived&&e.origin!=='SCANNER'&&!e.uncertain&&!e.withdrawn)
-    .sort((a,b)=>b.revision-a.revision||a.id.localeCompare(b.id))[0];
-  if(!current||current.presence!=='PRESENT')return {eligible:false,reason:'NO_CURRENT_INDEPENDENT_PRESENCE'};
-  const common={eligible:true as const,kind:'AREA_PRESENCE' as const,evidence:current,confidenceLevel:current.confidenceLevel??null,
-    meaning:'AT_LEAST_ONE_PRESENT' as const,instanceLabels:'UNKNOWN' as const};
-  if(current.position&&record.spatial.point&&(current.position.coordinates[0]!==record.spatial.point.coordinates[0]||
-    current.position.coordinates[1]!==record.spatial.point.coordinates[1]))return {eligible:false,reason:'NO_CURRENT_INDEPENDENT_PRESENCE'};
-  if(current.containingArea){
-    let west=180,east=-180,south=90,north=-90;
-    for(const ring of current.containingArea.coordinates)for(const [longitude,latitude] of ring){
-      west=Math.min(west,longitude);east=Math.max(east,longitude);south=Math.min(south,latitude);north=Math.max(north,latitude);}
-    const latitudeSpan=north-south,longitudeSpan=east-west;
-    // Conservative bound; no worldwide or antimeridian-crossing bag is silently
-    // turned into a useful local label. Such evidence remains retained.
-    const midLatitude=(north+south)/2;
-    if(latitudeSpan*111_320>MAXIMUM_AREA_LEARNING_RADIUS_METRES*2||longitudeSpan>180||
-      longitudeSpan*111_320*Math.cos(midLatitude*Math.PI/180)>MAXIMUM_AREA_LEARNING_RADIUS_METRES*2)
-      return {eligible:false,reason:'AREA_TOO_BROAD'};
-    return {...common,region:{type:'STATED_AREA',polygon:current.containingArea}};
+  const observations=record.establishment.filter(e=>e.independent&&!e.scannerDerived&&e.origin!=='SCANNER'&&!e.uncertain&&!e.withdrawn)
+    .sort((a,b)=>b.revision-a.revision||a.id.localeCompare(b.id));
+  if(observations[0]?.presence!=='PRESENT')return {eligible:false,reason:'NO_CURRENT_INDEPENDENT_PRESENCE'};
+  const contradiction=observations.find(e=>e.presence!=='PRESENT');let tooBroad=false;
+  // Distinct current observations can supply different measurements. A newer
+  // unlocated statement does not erase a still-current stated boundary. An
+  // explicit later absence or unknown presence does invalidate earlier labels.
+  for(const current of observations.filter(e=>e.presence==='PRESENT'&&(!contradiction||e.revision>contradiction.revision))){
+    if(area&&(current.boulderingPresence!=='AT_LEAST_ONE'||!current.containingArea))continue;
+    const common={eligible:true as const,kind:'AREA_PRESENCE' as const,evidence:current,confidenceLevel:current.confidenceLevel??null,
+      meaning:'AT_LEAST_ONE_PRESENT' as const,instanceLabels:'UNKNOWN' as const};
+    if(current.containingArea){
+      let west=180,east=-180,south=90,north=-90;
+      for(const ring of current.containingArea.coordinates)for(const [longitude,latitude] of ring){
+        west=Math.min(west,longitude);east=Math.max(east,longitude);south=Math.min(south,latitude);north=Math.max(north,latitude);}
+      const latitudeSpan=north-south,longitudeSpan=east-west,midLatitude=(north+south)/2;
+      if(latitudeSpan*111_320>MAXIMUM_AREA_LEARNING_RADIUS_METRES*2||longitudeSpan>180||
+        longitudeSpan*111_320*Math.cos(midLatitude*Math.PI/180)>MAXIMUM_AREA_LEARNING_RADIUS_METRES*2){tooBroad=true;continue;}
+      // A sector's display marker may move within its stated area as the map is
+      // grouped. A moved point outside that area cannot reuse its old label.
+      if(record.spatial.point&&!mapAreaCoversPoint(current.containingArea,record.spatial.point.coordinates))continue;
+      return {...common,region:{type:'STATED_AREA',polygon:current.containingArea}};
+    }
+    const point=current.position,shown=record.spatial.point,radius=current.horizontalUncertaintyMetres;
+    if(!point||!shown||point.coordinates[0]!==shown.coordinates[0]||point.coordinates[1]!==shown.coordinates[1]||radius===null||radius<=0)continue;
+    if(radius>MAXIMUM_AREA_LEARNING_RADIUS_METRES){tooBroad=true;continue;}
+    return {...common,region:{type:'POSITION_UNCERTAINTY',point,radiusMetres:radius}};
   }
-  const point=current.position,shown=record.spatial.point,radius=current.horizontalUncertaintyMetres;
-  if(!point||!shown||point.coordinates[0]!==shown.coordinates[0]||point.coordinates[1]!==shown.coordinates[1]||radius===null||radius<=0)
-    return {eligible:false,reason:'NO_BOUNDED_AREA'};
-  if(radius>MAXIMUM_AREA_LEARNING_RADIUS_METRES)return {eligible:false,reason:'AREA_TOO_BROAD'};
-  return {...common,region:{type:'POSITION_UNCERTAINTY',point,radiusMetres:radius}};
+  return {eligible:false,reason:tooBroad?'AREA_TOO_BROAD':'NO_BOUNDED_AREA'};
 }
 
 export function learningSupport(record:Pick<ClimbingRecord,'kind'|'stage'|'spatial'|'establishment'>){

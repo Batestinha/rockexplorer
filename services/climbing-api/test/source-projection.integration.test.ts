@@ -37,6 +37,10 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
     const page=await store.page(['MEMBERS']);expect(page.records).toHaveLength(4);
     const boulder=page.records.find(r=>r.kind==='BOULDER')!;
     const alias='climbing_ingest:'+payload.sourceId+':boulder';expect((await store.record(alias,['MEMBERS'])).id).toBe(boulder.id);
+    const evidence=await store.evidence(alias,['MEMBERS']);
+    expect(evidence.id).toBe(boulder.id);expect(evidence.facts.map(f=>f.fact.revisionId).sort()).toEqual(payload.facts.map(f=>f.revisionId).sort());
+    expect(evidence.facts.every(f=>f.sourceSystem==='CLIMBING_INGEST'&&f.sourceId===payload.sourceId)).toBe(true);
+    await expect(store.evidence(alias,[])).rejects.toThrow(/unavailable/u);
     const field={...boulder.establishment[0]!,id:'field:'+randomUUID(),origin:'DEVELOPMENT' as const,citationId:'retained-field-visit'};
     await store.edit(authority.actor,boulder.id,{mutationId:randomUUID(),expectedRevision:boulder.revision,reset:[],patch:{
       name:'Field name',stage:'DEVELOPMENT_ADVANCED',spatial:boulder.spatial,establishment:[field]}});
@@ -48,6 +52,7 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
     await expect(store.record(alias,['MEMBERS'])).rejects.toThrow(/unavailable/u);
     const retained=await store.record(alias,['PUBLIC','MEMBERS','PRIVATE']);
     expect(retained).toMatchObject({id:boulder.id,name:'Field name',stage:'DEVELOPMENT_ADVANCED',establishment:[field]});
+    expect((await store.evidence(alias,['PUBLIC','MEMBERS','PRIVATE'])).facts).toEqual([]);
     const changes=await store.changes(['PUBLIC','MEMBERS','PRIVATE'],'0');
     expect(changes.changes.find(c=>c.id===boulder.id)!.learning).toMatchObject({object:{eligible:false},area:{eligible:true,region:{radiusMetres:120}}});
     expect((await store.page(['PUBLIC','MEMBERS','PRIVATE'])).records).toHaveLength(4);

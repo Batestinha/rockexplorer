@@ -43,6 +43,9 @@ export const EstablishmentEvidenceSchema=z.object({
   position:PointSchema.nullable(),horizontalUncertaintyMetres:z.number().finite().nonnegative().nullable(),
   // A source-stated containing area, not a generated display outline.
   containingArea:PolygonSchema.nullable().optional(),
+  // Explicit evidence that a stated area contains bouldering. A generic sector,
+  // parking marker or generated display polygon cannot assert this meaning.
+  boulderingPresence:z.literal('AT_LEAST_ONE').optional(),
   confidenceLevel:z.number().positive().max(1).nullable().optional(),
   citationId:RecordIdSchema,revision:RevisionSchema,
 }).strict();

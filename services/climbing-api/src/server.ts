@@ -3,7 +3,8 @@ import Fastify,{type FastifyRequest} from 'fastify';
 import {z,ZodError} from 'zod';
 import {ClimbingCredentialSchema,type ClimbingPermission} from '@topomare/climbing-authorization';
 import {ClimbingRecordSchema,RecordIdSchema} from '../../../dist/climbing/model.js';
-import {EditSchema,MergeSchema,CoreConflict,canonicalValue} from '../../../dist/climbing/record-state.js';
+import {ClimbingExplorerBoundError} from '../../../dist/climbing/explorer.js';
+import {EditSchema,MergeSchema,ClimbingCommandBatchSchema,CoreConflict,canonicalValue} from '../../../dist/climbing/record-state.js';
 import {ClimbingStore,CoreUnavailable} from './store.js';
 import {AuthorizationFailure,type AuthorizationProvider} from './authorization.js';
 import type {SourceIntake} from './source-intake.js';
@@ -13,11 +14,12 @@ import {SourceLedgerConflict} from './source-ledger.js';
 
 export const ClientsSchema=z.array(z.object({id:z.enum(['rockdev','rockdb']),tokenSha256:z.string().regex(/^[a-f0-9]{64}$/u)}).strict())
   .min(1).max(2).refine(values=>new Set(values.map(v=>v.id)).size===values.length&&new Set(values.map(v=>v.tokenSha256)).size===values.length);
-export type CoreStore=Pick<ClimbingStore,'record'|'page'|'changes'|'create'|'edit'|'merge'>;
+export type CoreStore=Pick<ClimbingStore,'record'|'page'|'changes'|'create'|'edit'|'merge'|'batch'|'explorer'|'evidence'>;
 export const ProducerClientsSchema=z.array(z.object({id:z.enum(['rockingest','rockdev']),tokenSha256:z.string().regex(/^[a-f0-9]{64}$/u)}).strict())
   .min(1).max(2).refine(values=>new Set(values.map(v=>v.id)).size===values.length&&new Set(values.map(v=>v.tokenSha256)).size===values.length);
 const digest=(value:unknown)=>createHash('sha256').update(canonicalValue(value)).digest('hex');
 const Params=z.object({id:RecordIdSchema}).strict();
+const IncludeArchived=z.enum(['true','false']).default('false').transform(value=>value==='true');
 
 export function createClimbingServer(input:{store:CoreStore;authorization:AuthorizationProvider;
   clients:z.infer<typeof ClientsSchema>;ready?:()=>Promise<void>;tls?:{key:string;cert:string};
@@ -45,13 +47,14 @@ export function createClimbingServer(input:{store:CoreStore;authorization:Author
     const decision=await input.authorization.authorize({application,credential,
       method:request.method as 'GET'|'POST'|'PATCH',path:request.url,
       permission:permission??(application==='rockdev'?'rockdev.view':'catalog.view'),bodySha256:digest(request.body??null)});
-    return {actor:{id:decision.actor.id,decisionId:decision.evidence.decisionId},visibilities:decision.visibilities};
+    return {application,actor:{id:decision.actor.id,decisionId:decision.evidence.decisionId},visibilities:decision.visibilities};
   };
   server.addHook('onRequest',async(_request,reply)=>{reply.header('cache-control','no-store');});
   server.setErrorHandler((error,_request,reply)=>{
     if(error instanceof AuthorizationFailure)return reply.code(error.status).send({error:'authorization_required'});
     if(error instanceof CoreUnavailable)return reply.code(404).send({error:'record_unavailable'});
     if(error instanceof CoreConflict)return reply.code(409).send({error:error.code});
+    if(error instanceof ClimbingExplorerBoundError)return reply.code(413).send({error:'snapshot_too_large'});
     if(error instanceof SourceAuthorizationFailure)return reply.code(error.status).send({error:'source_approval_unavailable'});
     if(error instanceof SourceProofFailure)return reply.code(error.status).send({error:'source_evidence_unavailable'});
     if(error instanceof SourceLedgerConflict)return reply.code(error.status).send({error:error.code});
@@ -76,15 +79,44 @@ export function createClimbingServer(input:{store:CoreStore;authorization:Author
     if(!expected||!timingSafeEqual(actual,Buffer.from(expected.tokenSha256,'hex')))throw new AuthorizationFailure(401);
   }},async request=>input.sourceIntake!.service.receive(producer,mode,request.body));
   server.get('/v1/climbing/records',async request=>{
-    const auth=await authorize(request),q=z.object({after:z.string().max(512).default(''),limit:z.coerce.number().int().min(1).max(250).default(100)}).strict().parse(request.query);
-    return input.store.page(auth.visibilities,q.after,q.limit);
+    const auth=await authorize(request),q=z.object({after:z.string().max(512).default(''),limit:z.coerce.number().int().min(1).max(250).default(100),includeArchived:IncludeArchived}).strict().parse(request.query);
+    if(q.includeArchived&&auth.application!=='rockdev')throw new AuthorizationFailure(403);
+    return input.store.page(auth.visibilities,q.after,q.limit,q.includeArchived);
   });
   server.get('/v1/climbing/records/:id',async request=>{
-    const auth=await authorize(request),{id}=Params.parse(request.params);return input.store.record(id,auth.visibilities);
+    const auth=await authorize(request),{id}=Params.parse(request.params),q=z.object({includeArchived:IncludeArchived}).strict().parse(request.query);
+    if(q.includeArchived&&auth.application!=='rockdev')throw new AuthorizationFailure(403);
+    return input.store.record(id,auth.visibilities,q.includeArchived);
+  });
+  server.get('/v1/climbing/records/:id/evidence',async request=>{
+    const auth=await authorize(request),{id}=Params.parse(request.params);return input.store.evidence(id,auth.visibilities);
   });
   server.get('/v1/climbing/changes',async request=>{
     const auth=await authorize(request),q=z.object({after:z.string().regex(/^\d{1,19}$/u).default('0'),limit:z.coerce.number().int().min(1).max(250).default(100)}).strict().parse(request.query);
     return input.store.changes(auth.visibilities,q.after,q.limit);
+  });
+  server.get('/v1/climbing/explorer',async request=>{
+    const auth=await authorize(request);return (await input.store.explorer(auth.visibilities)).page(request.query);
+  });
+  server.get('/v1/climbing/explorer/detail',async request=>{
+    const auth=await authorize(request),{id}=z.object({id:RecordIdSchema}).strict().parse(request.query);
+    const item=(await input.store.explorer(auth.visibilities)).item(id);if(!item)throw new CoreUnavailable('Record unavailable');return item;
+  });
+  server.get('/v1/climbing/explorer/snapshot',async request=>{
+    const auth=await authorize(request),snapshot=(await input.store.explorer(auth.visibilities)).snapshot(request.query);
+    if(Buffer.byteLength(JSON.stringify(snapshot))>30*1024*1024)throw new ClimbingExplorerBoundError('Explorer snapshot exceeds its bound');
+    return snapshot;
+  });
+  server.get('/v1/climbing/explorer/aliases',async request=>{
+    const auth=await authorize(request),{id}=z.object({id:RecordIdSchema}).strict().parse(request.query);
+    const index=await input.store.explorer(auth.visibilities),canonical=index.resolve(id);
+    if(!canonical)throw new CoreUnavailable('Record unavailable');return {id:canonical,aliases:index.aliasesFor(id)};
+  });
+  server.get('/v1/climbing/explorer/resolve',async request=>{
+    const auth=await authorize(request),q=z.object({ids:z.string().max(1800)}).strict().parse(request.query);
+    let raw:unknown;try{raw=JSON.parse(q.ids);}catch{throw new ZodError([]);}
+    const ids=z.array(RecordIdSchema).min(1).max(40).parse(raw),index=await input.store.explorer(auth.visibilities);
+    return {revision:index.revision,items:ids.map(id=>({id,record:index.item(id)}))};
   });
   server.post('/v1/climbing/records',async request=>{
     // Authentication precedes payload validation and any database observation.
@@ -95,12 +127,17 @@ export function createClimbingServer(input:{store:CoreStore;authorization:Author
   server.patch('/v1/climbing/records/:id',async request=>{
     const auth=await authorize(request,'rockdev.curate'),{id}=Params.parse(request.params),edit=EditSchema.parse(request.body);
     // Resolve availability before editing; a saved alias is the same identity.
-    await input.store.record(id,auth.visibilities);return input.store.edit(auth.actor,id,edit);
+    await input.store.record(id,auth.visibilities,true);return input.store.edit(auth.actor,id,edit);
   });
   server.post('/v1/climbing/merges',async request=>{
     const auth=await authorize(request,'rockdev.curate'),merge=MergeSchema.parse(request.body);
-    await input.store.record(merge.sourceId,auth.visibilities);await input.store.record(merge.targetId,auth.visibilities);
+    await input.store.record(merge.sourceId,auth.visibilities,true);await input.store.record(merge.targetId,auth.visibilities,true);
     return input.store.merge(auth.actor,merge);
+  });
+  server.post('/v1/climbing/commands',async request=>{
+    const auth=await authorize(request,'rockdev.curate'),batch=ClimbingCommandBatchSchema.parse(request.body);
+    for(const command of batch.commands)if(command.operation==='EDIT')await input.store.record(command.id,auth.visibilities,true);
+    return input.store.batch(auth.actor,batch);
   });
   return server;
 }

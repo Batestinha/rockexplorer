@@ -2,6 +2,7 @@ import {describe,it,expect,vi} from 'vitest';
 import {createHash,randomUUID} from 'node:crypto';
 import {climbingDecisionBody,type ClimbingAuthorizationRequest,type ClimbingAuthorizationResponse} from '@topomare/climbing-authorization';
 import {ClimbingRecordSchema} from '../../../src/climbing/model.js';
+import {ClimbingExplorerIndex} from '../../../src/climbing/explorer.js';
 import {PlatformAuthorization,AuthorizationFailure,type AuthorizationProvider} from '../src/authorization.js';
 import {createClimbingServer,type CoreStore} from '../src/server.js';
 import {sourcePayload} from './source-fixtures.js';
@@ -17,8 +18,10 @@ const record=ClimbingRecordSchema.parse({id:'region',revision:1,kind:'REGION',na
   sources:[],characteristics:[],media:[],establishment:[],grade:null,sectorIds:[],sectorId:null,parkingId:null,segmentIds:[],line:null});
 function fixture(sourceIntake?:Parameters<typeof createClimbingServer>[0]['sourceIntake']){
   const store={record:vi.fn(async()=>record),page:vi.fn(async()=>({records:[record],next:null})),changes:vi.fn(async()=>({changes:[],next:'0',hasMore:false})),
+    explorer:vi.fn(async()=>new ClimbingExplorerIndex([{record,updatedAt:new Date().toISOString()}],new Map([['old-region','region']]),'1')),
+    evidence:vi.fn(async()=>({id:record.id,revision:record.revision,facts:[]})),
     create:vi.fn(async()=>({record,sequence:'1',replayed:false})),edit:vi.fn(async()=>({record,sequence:'2',replayed:false})),
-    merge:vi.fn(async()=>({record,sequence:'3',replayed:false}))} satisfies CoreStore;
+    merge:vi.fn(async()=>({record,sequence:'3',replayed:false})),batch:vi.fn(async()=>({records:[record],sequence:'4',replayed:false}))} satisfies CoreStore;
   const authorization:AuthorizationProvider={authorize:vi.fn(async input=>({contract:'topomare.climbing.authorization.v1',requestId:randomUUID(),
     allowed:true,actor:{id:user,displayName:'Test'},visibilities:input.application==='catalog'?['PUBLIC','MEMBERS']:['PUBLIC','MEMBERS','PRIVATE'],
     evidence:{decisionId,issuedAt:new Date().toISOString(),expiresAt:new Date(Date.now()+60000).toISOString(),decisionSha256:'a'.repeat(64)}}))};
@@ -36,9 +39,23 @@ describe('climbing service authority boundary',()=>{
   it('uses Platform scope for the viewer and denies viewer mutations',async()=>{
     const {server,store}=fixture();try{
       expect((await server.inject({method:'GET',url:'/v1/climbing/records',headers:headers(viewerToken)})).statusCode).toBe(200);
-      expect(store.page).toHaveBeenCalledWith(['PUBLIC','MEMBERS'],'',100);
+      expect(store.page).toHaveBeenCalledWith(['PUBLIC','MEMBERS'],'',100,false);
+      expect((await server.inject({method:'GET',url:'/v1/climbing/records?includeArchived=true',headers:headers(viewerToken)})).statusCode).toBe(403);
+      expect((await server.inject({method:'GET',url:'/v1/climbing/records/region?includeArchived=true',headers:headers(viewerToken)})).statusCode).toBe(403);
+      expect(store.page).toHaveBeenCalledTimes(1);expect(store.record).not.toHaveBeenCalled();
       expect((await server.inject({method:'PATCH',url:'/v1/climbing/records/region',headers:headers(viewerToken),payload:{}})).statusCode).toBe(403);
       expect(store.edit).not.toHaveBeenCalled();
+    }finally{await server.close();}
+  });
+  it('authorizes shared explorer reads and resolves old links without trusting caller scope',async()=>{
+    const {server,store,authorization}=fixture();try{
+      const result=await server.inject({method:'GET',url:'/v1/climbing/explorer/detail?id=old-region',headers:headers(viewerToken)});
+      expect(result.statusCode).toBe(200);expect(result.json().id).toBe('region');
+      expect(store.explorer).toHaveBeenCalledWith(['PUBLIC','MEMBERS']);
+      expect((await server.inject({method:'GET',url:'/v1/climbing/explorer?visibility=PRIVATE',headers:headers(viewerToken)})).statusCode).toBe(400);
+      vi.mocked(authorization.authorize).mockRejectedValue(new AuthorizationFailure(403));store.explorer.mockClear();
+      expect((await server.inject({method:'GET',url:'/v1/climbing/explorer/snapshot',headers:headers(viewerToken)})).statusCode).toBe(403);
+      expect(store.explorer).not.toHaveBeenCalled();
     }finally{await server.close();}
   });
   it('records the verified actor and binds the exact edit bytes; outage fails closed',async()=>{
@@ -50,6 +67,19 @@ describe('climbing service authority boundary',()=>{
       vi.mocked(authorization.authorize).mockRejectedValue(new AuthorizationFailure(503));
       expect((await server.inject({method:'GET',url:'/v1/climbing/records',headers:headers()})).statusCode).toBe(503);
       expect(store.page).not.toHaveBeenCalled();
+    }finally{await server.close();}
+  });
+  it('authorizes an atomic editor batch and rejects inconsistent edits before the owner transaction',async()=>{
+    const {server,store,authorization}=fixture();try{
+      const batch={mutationId:randomUUID(),commands:[{operation:'EDIT',id:'region',edit:{expectedRevision:1,patch:{name:'Updated'},reset:[]}}]};
+      expect((await server.inject({method:'POST',url:'/v1/climbing/commands',headers:headers(viewerToken),payload:batch})).statusCode).toBe(403);
+      expect(store.batch).not.toHaveBeenCalled();
+      expect((await server.inject({method:'POST',url:'/v1/climbing/commands',headers:headers(),payload:batch})).statusCode).toBe(200);
+      expect(store.batch).toHaveBeenCalledWith({id:user,decisionId},batch);
+      expect(authorization.authorize).toHaveBeenCalledWith(expect.objectContaining({permission:'rockdev.curate',method:'POST',path:'/v1/climbing/commands'}));
+      const invalid={...batch,commands:[{...batch.commands[0]!,edit:{...batch.commands[0]!.edit,reset:['name']}}]};
+      expect((await server.inject({method:'POST',url:'/v1/climbing/commands',headers:headers(),payload:invalid})).statusCode).toBe(400);
+      expect(store.batch).toHaveBeenCalledTimes(1);
     }finally{await server.close();}
   });
   it('isolates producer intake credentials from editor, viewer and human credentials before parsing',async()=>{

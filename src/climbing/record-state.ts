@@ -15,14 +15,23 @@ export const RecordStateSchema=z.object({
   corrections:RecordFieldsSchema.partial().strict(),
 }).strict();
 export type RecordState=z.infer<typeof RecordStateSchema>;
-export const EditSchema=z.object({mutationId:z.string().uuid(),expectedRevision:RevisionSchema,
-  patch:RecordFieldsSchema.partial().strict(),reset:z.array(FieldSchema).max(32),
-}).strict().superRefine((edit,ctx)=>{
+const validateEdit=(edit:{patch:RecordPatch;reset:(keyof RecordFields)[]},ctx:z.RefinementCtx)=>{
   if(!Object.keys(edit.patch).length&&!edit.reset.length)ctx.addIssue({code:'custom',message:'An edit must change a field'});
   if(new Set(edit.reset).size!==edit.reset.length||edit.reset.some(key=>Object.hasOwn(edit.patch,key)))
     ctx.addIssue({code:'custom',message:'A field can be changed or reset once per edit'});
-});
+};
+export const EditSchema=z.object({mutationId:z.string().uuid(),expectedRevision:RevisionSchema,
+  patch:RecordFieldsSchema.partial().strict(),reset:z.array(FieldSchema).max(32),
+}).strict().superRefine(validateEdit);
 export type Edit=z.infer<typeof EditSchema>;
+export const ClimbingCommandSchema=z.discriminatedUnion('operation',[
+  z.object({operation:z.literal('CREATE'),record:ClimbingRecordSchema}).strict(),
+  z.object({operation:z.literal('EDIT'),id:RecordIdSchema,edit:EditSchema.innerType().omit({mutationId:true}).superRefine(validateEdit)}).strict(),
+]);
+export const ClimbingCommandBatchSchema=z.object({mutationId:z.string().uuid(),commands:z.array(ClimbingCommandSchema).min(1).max(100)}).strict()
+  .refine(batch=>new Set(batch.commands.map(command=>command.operation==='CREATE'?command.record.id:command.id)).size===batch.commands.length,
+    'A batch changes each identity once');
+export type ClimbingCommandBatch=z.infer<typeof ClimbingCommandBatchSchema>;
 export const MergeSchema=z.object({mutationId:z.string().uuid(),sourceId:RecordIdSchema,targetId:RecordIdSchema,
   expectedSourceRevision:RevisionSchema,expectedTargetRevision:RevisionSchema,
   choices:z.record(FieldSchema,z.enum(['SOURCE','TARGET'])),
