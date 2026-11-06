@@ -487,3 +487,45 @@ returned with their revision. Saved aliases still resolve on reads. This prevent
 a merge from applying a saved draft against a different record's revision counter;
 all 34 owner/PostgreSQL tests pass. The initial 1.9.4 image is a staged artifact
 and must be superseded by this backend fix before authority activation.
+
+### Private production runtime prepared, 2026-11-06
+
+Rockdev `d8e27996` commits the field/offline adapter and RockDB `cf4f0ef` pins the
+same 1.9.4 shared artifact. Neither application is using the climbing authority
+yet. Nine database editor workflows pass, including rejection of an invalid
+offline value without blocking another retained operation; Rockdev's 248
+contract tests and both RockDB API/web typechecks also pass.
+
+The separate production climbing database is now at schema 7. Container
+`9ca67adb13ba8ad7ca9c981a7ac0cc9771288d49685d43f321578a2bd5966f00`
+uses volume `rockexplorer-climbing-postgres`, backed by
+`/var/lib/topomare/rockexplorer-climbing/postgres`, on the private
+`rockexplorer-climbing-database` network (`10.253.23.0/28`). The runtime role can
+write climbing records but cannot create schema objects, import migration
+snapshots or update immutable history. The separate migration credential stays
+with the operator. No application has either database credential.
+
+The first migration attempt found unreadable bundled SQL files under the
+restricted operator UID. No database was reset. Image packaging now assigns
+those files to that UID and verifies readability during its build. The corrected
+source is `5d54e80d7ca6985ba5dd03e6f5bcc224d358915a`, tree
+`376ba92d076c45544188aa884e95f6962f11b886`, image
+`169.254.74.1:5055/topomare/rx-core-20261105-climbing-api@sha256:692f91c2cd116269d54fb7ade83c1e329358bf5a912c1629e28519184d733137`.
+Private API container
+`9aa3bba782baf9d5c0be82a0534443709236f3b02a49ad42c1c299976dc3e80c`
+passes HTTPS readiness, rejects anonymous reads, requires an original human
+credential, rejects producer reads and replica writes, and returns the expected
+empty read-only replica. It has no host port. The database is still empty; a
+fresh checked backfill and application authority activation remain pending.
+
+Runtime configuration is `/etc/topomare/rockexplorer-climbing/runtime.env`;
+private service material is in that directory's `secrets/` and `pki/` directories.
+The service certificate expires on 2027-11-06. New human transport, replica and
+producer credentials are separate and remain uninstalled in the applications.
+The Compose release is retained under
+`/opt/topomare/rockexplorer-climbing/releases/64b4a37855b5d81c2ac14a763c5277af46f87922/`.
+Rockexplorer owns these persistent service resources until service retirement.
+Non-secret provisioning, image/configuration comparison, migration failure and
+readiness receipts are retained under
+`/var/lib/topomare/releases/rx-core-20261105/climbing-*`; the previous image
+environment is retained for rollback through the accepted cutover window.
