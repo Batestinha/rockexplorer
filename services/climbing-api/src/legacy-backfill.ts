@@ -1,7 +1,7 @@
 import {z} from 'zod';
 import {ClimbingRecordSchema,PointSchema,PolygonSchema,type ClimbingRecord,type RecordFields} from '../../../dist/climbing/model.js';
 import {CharacteristicMutationValueSchema} from '../../../dist/climbing/characteristics.js';
-import {RecordStateSchema,canonicalValue,resolveRecordState,replaceRecordReferences,type RecordState,type Contribution} from '../../../dist/climbing/record-state.js';
+import {RecordStateSchema,canonicalValue,resolveRecordState,replaceRecordReferences,newSourceRecord,type RecordState,type Contribution} from '../../../dist/climbing/record-state.js';
 import {SourceSpatialObservationV1Schema,ReviewedFactRevisionV1Schema} from '../../../dist/climbing/spatial-observations.js';
 import {sourceSubjectPlace} from '../../../dist/source-subject.js';
 import {TopoPresentationSchema} from '../../../dist/model.js';
@@ -347,7 +347,16 @@ export function convertLegacyExports(rockdev:Export,rockdb:Export,snapshotId:str
   for(const [key,id] of sourceIds){sourceAliases.set(key,id);sourceAliases.set('climbing_ingest:'+key,id);}
   for(const entry of entries.values())for(const alias of [entry.state.record.id,...entry.aliases])sourceAliases.set(alias,entry.state.record.id);
   for(const planned of planSourceProjection(sourceHeads,new Map([...entries].map(([id,entry])=>[id,entry.state])),sourceAliases)){
-    const entry=entries.get(planned.id);if(!entry)throw Error('Source topology is absent from the owner export');
+    let entry=entries.get(planned.id);
+    if(!entry){
+      // Final approved heads may be ahead of the old viewer's asynchronous
+      // tree. Recompute their organizational context from the complete retained
+      // export instead of requiring that stale projection to have caught up.
+      if(!planned.contribution.fields.generated||!['REGION','AREA','SECTOR'].includes(planned.contribution.fields.kind)||planned.contribution.withdrawn)
+        throw Error('Source identity is absent from the owner export');
+      entry={state:newSourceRecord(planned.id,planned.contribution),aliases:[],originals:[],derivedFrom:[{origin:'rockdb',id:'header'}]};
+      entries.set(planned.id,entry);
+    }
     entry.state.contributions=entry.state.contributions.filter(c=>c.key!==planned.contribution.key).concat(planned.contribution);
     entry.aliases.push(...planned.aliases);
   }
