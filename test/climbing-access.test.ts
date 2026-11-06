@@ -29,6 +29,18 @@ function fixture(){
   return {records,apply,view,a,b,parking,group,segment,pathA,pathB,create};
 }
 describe('owner access commands',()=>{
+  it('edits notes without moving a retained source path to its parking, while new geometry must connect',()=>{
+    const f=fixture(),parking=f.records.get(f.parking)!;
+    f.records.set(parking.id,{...parking,spatial:{...parking.spatial,point:{type:'Point',coordinates:[-8.0101,40]}}});
+    const before=f.view().approaches[0]!,coordinates=structuredClone(before.paths[0]!.coordinates);
+    f.apply({operation:'PATH',id:f.group,pathId:f.pathA,request:{...mutation(),selectedSectorIds:[f.a.id],
+      ownerContext:f.view().ownerContext,notes:{expectedRevision:1,value:'Retain the source route'}}});
+    expect(f.view().approaches[0]!.paths.find(p=>p.pathId===f.pathA)!.coordinates).toEqual(coordinates);
+    expect(f.records.get(parking.id)).toEqual({...parking,spatial:{...parking.spatial,point:{type:'Point',coordinates:[-8.0101,40]}}});
+    expect(()=>f.apply({operation:'SEGMENT',id:f.group,segmentId:f.segment,request:{...mutation(),expectedSegmentRevision:1,
+      selectedOwners:[{sectorId:f.a.id,pathId:f.pathA}],ownerContext:f.view().ownerContext,
+      sections:[{mode:'FREE',coordinates:[[-8.01,40],[-8.005,40.0001],[-8,40]]}]}})).toThrow(/start at its parking/);
+  });
   it('keeps source access descriptions without a traced path readable without blocking parking or mapped routes',()=>{
     const f=fixture(),description={...accessRecord(randomUUID(),'APPROACH','Source access','MEMBERS'),
       parentId:f.a.id,sectorId:f.a.id,description:'Walk through the gate; the source gives no traced route.'};

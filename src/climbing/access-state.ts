@@ -50,13 +50,14 @@ export function reduceAccessCommand(records:ReadonlyMap<string,ClimbingRecord>,r
     const parking=record.parkingId?get(record.parkingId,'PARKING'):undefined;
     for(const owner of record.owners.filter(o=>!o.retiredAt)){
       const sector=get(owner.sectorId,'SECTOR'),path=record.paths.find(p=>p.pathId===owner.pathId)!;
+      const old=previous?.paths.find(p=>p.pathId===path.pathId),unchanged=old&&canonicalJson(old.coordinates)===canonicalJson(path.coordinates)&&
+        previous?.owners.some(o=>o.sectorId===owner.sectorId&&o.pathId===owner.pathId);
       if(parking&&(!parking.sectorIds.includes(sector.id)||!parking.spatial.point||
-        canonicalJson(path.coordinates[0])!==canonicalJson(parking.spatial.point.coordinates)))
+        canonicalJson(path.coordinates[0])!==canonicalJson(parking.spatial.point.coordinates)&&
+          !(unchanged&&previous?.parkingId===record.parkingId)))
         fail('invalid_endpoint','Every complete path must start at its parking and that parking must serve its Sector');
       const final=path.coordinates.at(-1)!;
       const shape=sectorShapes.get(sector.id)??sector.spatial.footprint,bound=shape&&pointReachesSector(shape,final);
-      const old=previous?.paths.find(p=>p.pathId===path.pathId),unchanged=old&&canonicalJson(old.coordinates)===canonicalJson(path.coordinates)&&
-        previous?.owners.some(o=>o.sectorId===owner.sectorId&&o.pathId===owner.pathId);
       if(!bound&&!unchanged)fail('invalid_endpoint','Finish each approach inside its owning Sector or on its boundary');
       const arrival=shape&&bound?approachSectorArrival(shape,path.coordinates)?.coordinate??final:final;
       path.sectorBindings=[{sectorId:sector.id,geometryRevision:sector.revision,coordinate:arrival,status:bound?'BOUND':'NEEDS_REVIEW'}];
