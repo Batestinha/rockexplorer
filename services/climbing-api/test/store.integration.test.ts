@@ -35,6 +35,18 @@ suite('climbing database transactions',()=>{
     store=new ClimbingStore(pool);
   });
   afterAll(async()=>{await pool?.end();if(admin&&database){await admin.query(`DROP DATABASE ${database}`);await admin.end();}});
+  it('binds source review to the current authorized revision, including retained archived corrections',async()=>{
+    const id=randomUUID(),{id:_,revision:__,...fields}=record(id,'PLACE'),claim:Contribution={key:'review-source',revision:1,withdrawn:false,fields,claimIds:[]};
+    await store.contribution(actor,randomUUID(),id,claim);
+    await store.edit(actor,id,{mutationId:randomUUID(),expectedRevision:1,patch:{name:'Field spelling'},reset:[]});
+    const review=await store.sourceReview(id,['MEMBERS']);
+    expect(review).toMatchObject({id,revision:2,evidence:{id,revision:2}});
+    expect(review.fields.find(f=>f.field==='name')).toMatchObject({currentValue:'Field spelling',sourceValue:'Synthetic place',corrected:true});
+    await expect(store.sourceReview(id,['PUBLIC'])).rejects.toThrow(/unavailable/i);
+    await store.edit(actor,id,{mutationId:randomUUID(),expectedRevision:2,patch:{stage:'ARCHIVED'},reset:[]});
+    expect((await store.sourceReview(id,['MEMBERS'])).revision).toBe(3);
+    await expect(store.evidence(id,['MEMBERS'])).rejects.toThrow(/unavailable/i);
+  });
   it('edits a retained field basis alongside unrelated edits and rejects stale or invented bases',async()=>{
     const id=randomUUID();await store.create(actor,randomUUID(),record(id));
     const name={mutationId:randomUUID(),expectedRevision:1,field:'NAME' as const,value:'Canonical name'};

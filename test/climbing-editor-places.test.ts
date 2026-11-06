@@ -62,4 +62,10 @@ describe('shared editor place presentation',()=>{
     expect(index(rows).page({view:'CHILDREN',parent:'nested'},hash).places).toEqual([]);
     expect(index(rows).page({view:'CHILDREN',parent:'nested',archive:'ARCHIVED'},hash).places).toHaveLength(2);
   });
+  it('presents navigation entries without native UUID, nesting or coordinate assumptions',()=>{
+    const owner=index(records()),page=owner.list({view:'CHILDREN',parent:'nested'},hash);
+    expect(page.places).toMatchObject([{placeId:'sector',hasChildren:true},{placeId:'unlocated:source',kind:'PLACE',location:null,hasChildren:false}]);
+    expect(page.places[1]!.breadcrumbs.map(p=>p.placeId)).toEqual(['root','nested']);
+    expect(owner.list({view:'CHILDREN',parent:'sector'},hash).places[0]).toMatchObject({placeId:'cliff',featureKind:'LOW_CLIFF',hasChildren:false});
+  });
 });

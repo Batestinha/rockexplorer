@@ -15,6 +15,8 @@ import {reconcileAutomaticGrouping,groupingChanges} from './grouping.js';
 import {PostgisGroupingGeometry} from './grouping-geometry.js';
 import {applyPlaceCommand} from '../../../dist/climbing/place-command-state.js';
 import {placeCreationRecord} from '../../../dist/climbing/place-command.js';
+import {parentCandidates} from '../../../dist/climbing/parent-candidates.js';
+import {sourceReview} from '../../../dist/climbing/source-review.js';
 
 export type CoreActor={id:string;decisionId:string;scope?:readonly Visibility[];authorizations?:{permission:string;decisionId:string}[]};
 export type CoreReceipt={record:ClimbingRecord;sequence:string;replayed:boolean};
@@ -27,6 +29,18 @@ const visible=(includeArchived:boolean)=>`id IN(SELECT id FROM climbing.${includ
  * its credentials. A write, its aliases, history and acknowledgement commit once. */
 export class ClimbingStore{
   constructor(private readonly pool:Pool){}
+  async parentCandidates(visibilities:readonly Visibility[],raw:unknown){
+    const index=await this.explorer(visibilities),geometry=new PostgisGroupingGeometry(this.pool);
+    return parentCandidates(index,raw,(records,point)=>geometry.parentMeasurements(records,point));
+  }
+  async sourceReview(id:string,visibilities:readonly Visibility[]){
+    const evidence=await this.evidence(id,visibilities,true);
+    const row=(await this.pool.query(`SELECT state FROM climbing.records WHERE id=$2 AND ${visible(true)}`,[visibilities,evidence.id])).rows[0];
+    if(!row)throw new CoreUnavailable('Source review unavailable');
+    const state=RecordStateSchema.parse(row.state);
+    if(state.record.revision!==evidence.revision)throw new CoreConflict('REVISION_CONFLICT','Source evidence changed; refresh the record');
+    return sourceReview(state,evidence,visibilities);
+  }
   async groupingPolicy(db:Pick<PoolClient,'query'>=this.pool){
     const row=(await db.query('SELECT policy FROM climbing.grouping_policy_revisions ORDER BY revision DESC LIMIT 1')).rows[0];
     if(!row)throw new CoreUnavailable('Grouping policy unavailable');return GroupingPolicySchema.parse(row.policy);
@@ -140,12 +154,12 @@ export class ClimbingStore{
       await client.query('COMMIT');return result;
     }catch(error){await client.query('ROLLBACK').catch(()=>undefined);throw error;}finally{client.release();}
   }
-  async evidence(id:string,visibilities:readonly Visibility[]){
+  async evidence(id:string,visibilities:readonly Visibility[],includeArchived=false){
     RecordIdSchema.parse(id);const client=await this.pool.connect();
     try{
       await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');await client.query("SET LOCAL statement_timeout='15s'");
       const row=(await client.query(`SELECT id,revision,state FROM climbing.records WHERE id=
-        coalesce((SELECT record_id FROM climbing.aliases WHERE alias=$2),$2) AND ${visible(false)}`,[visibilities,id])).rows[0];
+        coalesce((SELECT record_id FROM climbing.aliases WHERE alias=$2),$2) AND ${visible(includeArchived)}`,[visibilities,id])).rows[0];
       if(!row)throw new CoreUnavailable('Record unavailable');
       const state=RecordStateSchema.parse(row.state),contributions=state.contributions.filter(c=>!c.withdrawn),
         ids=[...new Set(contributions.flatMap(c=>c.claimIds))];

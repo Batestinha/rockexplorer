@@ -7,6 +7,11 @@ continues to own identity and authorization.
 
 ## Invariants
 
+- Every boulder and low cliff has a sector, area and region, including unlocated,
+  busted and archived records. Search areas are discovery context, not physical
+  parents. Located creations can be grouped atomically; an unlocated editor
+  creation must select a sector. Migration preserves otherwise orphaned history
+  under explicit unlocated organizational containers; these add no observations.
 - An object has one permanent identity. Existing source, development, publication,
   media, logbook and offline identities remain resolvable aliases. Publishing
   changes visibility; it does not create a second object.
@@ -46,6 +51,13 @@ continues to own identity and authorization.
   cannot; it must never silently manufacture a different published record.
 
 ## Migration and verification
+
+On 2026-11-06 the user requested activation now, with wider workflow testing and
+repairs after activation. The 1.12.0 cutover release adds mandatory ancestry,
+shared parent selection, source review and complete editor lists. It is not live
+until the deployment receipt records backfill installation and both applications'
+authority configuration. Legacy canonical writers are fenced at activation;
+unconnected specialist workflows retain their work and return a retryable error.
 
 The migration preserves the running applications until an independently checked
 backfill agrees with existing authorized reads. A successful package build is

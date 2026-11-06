@@ -15,6 +15,7 @@ const PathPart=ClimbingEditorBrowsePathPartSchema;
 export const ClimbingEditorBrowseQuerySchema=z.object({
   mode:z.enum(['TREE','FLAT']).default('TREE'),records:z.enum(['ALL','PLACES','CANDIDATES']).optional(),
   landmarks:z.literal('INCLUDE').optional(),parentNodeId:NodeId.optional(),q:z.string().trim().max(240).default(''),
+  placesOnly:z.union([z.literal(true),z.literal('true').transform(()=>true as const)]).optional(),
   kind:z.enum(['REGION','AREA','SECTOR','BOULDER','SEARCH_AREA','PLACE','LOW_CLIFF','CLIFF_TO_APRON','PHOTO','PROBLEM','CANDIDATE']).optional(),
   stage:z.string().trim().min(1).max(80).optional(),
   includeBusted:z.union([z.boolean(),z.enum(['true','false']).transform(v=>v==='true')]).optional(),
@@ -133,6 +134,7 @@ export class ClimbingEditorBrowseIndex{
         for(const part of node.path)matching.add(part.nodeId);
     }
     return [...this.entries.values()].filter(({node,record,lineage,featureKind})=>{
+      if(q.placesOnly&&(node.kind==='PHOTO'||node.kind==='PROBLEM'))return false;
       if(node.kind==='LANDMARK'&&q.landmarks!=='INCLUDE')return false;
       if(parent&&node.parentNodeId!==parent)return false;
       if(q.kind&&q.kind!==node.kind&&q.kind!==featureKind)return false;

@@ -8,8 +8,10 @@ import {ClimbingReplicaSchema,type ClimbingReplicaConsumer} from './replica.js';
 import {MediaAttachSchema,ClimbingMediaDownloadSchema,type MediaAttach} from './media.js';
 import {FieldEditSchema,type FieldEdit} from './fields.js';
 import {ClimbingEditorBrowseQuerySchema,ClimbingEditorBrowsePageSchema} from './editor-browse.js';
-import {ClimbingEditorPlacesQuerySchema,ClimbingEditorPlacesPageSchema,ClimbingEditorPlaceDetailSchema} from './editor-places.js';
+import {ClimbingEditorPlacesQuerySchema,ClimbingEditorPlacesPageSchema,ClimbingEditorPlaceDetailSchema,ClimbingEditorPlaceListSchema} from './editor-places.js';
 import {GroupingPolicySchema,GroupingPreviewRequestSchema,GroupingPreviewSchema,GroupingApplySchema,GroupingReceiptSchema} from './grouping.js';
+import {ParentCandidatesQuerySchema,ParentCandidatesSchema} from './parent-candidates.js';
+import {ClimbingSourceReviewSchema} from './source-review.js';
 
 const Sequence=z.string().regex(/^\d{1,19}$/u);
 const Receipt=z.object({record:ClimbingRecordSchema,sequence:Sequence,replayed:z.boolean()}).strict();
@@ -92,6 +94,20 @@ export class ClimbingClient{
     const result=await this.request(credential,'GET','/v1/climbing/editor/place?'+new URLSearchParams({id:RecordIdSchema.parse(id)}),
       ClimbingEditorPlaceDetailSchema,undefined,signal);
     if(result.requestedId!==id)throw new ClimbingTransportError(503,'climbing_unavailable');return result;
+  }
+  parentCandidates(credential:string,raw:unknown,signal?:AbortSignal){
+    const query=ParentCandidatesQuerySchema.parse(raw),parameters=new URLSearchParams();
+    for(const [key,value] of Object.entries(query))if(value!==undefined)parameters.set(key,String(value));
+    return this.request(credential,'GET','/v1/climbing/editor/parent-candidates?'+parameters,ParentCandidatesSchema,undefined,signal);
+  }
+  sourceReview(credential:string,id:string,signal?:AbortSignal){
+    return this.request(credential,'GET','/v1/climbing/editor/source?'+new URLSearchParams({id:RecordIdSchema.parse(id)}),ClimbingSourceReviewSchema,undefined,signal);
+  }
+  editorPlaceList(credential:string,raw:unknown,signal?:AbortSignal){
+    const query=ClimbingEditorPlacesQuerySchema.parse(raw),parameters=new URLSearchParams();
+    for(const [key,value] of Object.entries(query))if(value!==undefined)
+      parameters.set(key,key==='characteristicFilters'?JSON.stringify(value):String(value));
+    return this.request(credential,'GET','/v1/climbing/editor/place-list?'+parameters,ClimbingEditorPlaceListSchema,undefined,signal);
   }
   explorerDetail(credential:string,id:string,signal?:AbortSignal){
     return this.request(credential,'GET','/v1/climbing/explorer/detail?'+new URLSearchParams({id:RecordIdSchema.parse(id)}),ClimbingExplorerItemSchema,undefined,signal);

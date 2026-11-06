@@ -45,6 +45,10 @@ export function applyPlaceCommand(state:RecordState,raw:PlaceCommand,context:{mu
   const grouped=['REGION','AREA','SECTOR','BOULDER','LOW_CLIFF'].includes(record.kind);
   if(command.membership==='AUTOMATIC'&&(!grouped||command.parentId!==null))
     throw new CoreConflict('DELIVERY_CONFLICT','Automatic membership lets the owner choose a grouped parent');
+  if(physical&&command.membership==='EXPLICIT'&&!command.parentId)
+    throw new CoreConflict('DELIVERY_CONFLICT','A boulder or low cliff needs a sector');
+  if(physical&&command.parentId&&context.records.get(command.parentId)?.record.kind!=='SECTOR')
+    throw new CoreConflict('DELIVERY_CONFLICT','A boulder or low cliff needs a sector');
   if(record.kind==='APPROACH'&&!command.parentId)throw new CoreConflict('DELIVERY_CONFLICT','An approach needs its owning sector');
   const next=edit({parentId:command.parentId,...(record.kind==='APPROACH'?{sectorId:command.parentId}:{})});
   if(grouped){

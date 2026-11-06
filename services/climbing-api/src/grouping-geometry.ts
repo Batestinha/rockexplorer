@@ -3,6 +3,7 @@ import {PointSchema,PolygonSchema,type ClimbingRecord} from '../../../dist/climb
 import type {GroupEdge,GroupKind} from '../../../dist/climbing/grouping.js';
 import type {GroupingGeometry} from './grouping.js';
 import {CoreConflict} from '../../../dist/climbing/record-state.js';
+import type {ParentMeasurement} from '../../../dist/climbing/parent-candidates.js';
 
 type Shape=NonNullable<ClimbingRecord['spatial']['point']|ClimbingRecord['spatial']['footprint']>;
 const shape=(record:ClimbingRecord):Shape=>{
@@ -39,6 +40,18 @@ function nearby(a:Bounds,b:Bounds,metres:number):boolean{
  * boxes reduce work; WGS84 geography decides every accepted distance. */
 export class PostgisGroupingGeometry implements GroupingGeometry{
   constructor(private readonly client:Pick<PoolClient,'query'>){}
+  async parentMeasurements(records:readonly ClimbingRecord[],point:NonNullable<ClimbingRecord['spatial']['point']>):Promise<ParentMeasurement[]>{
+    if(records.length>50_000)throw Error('Parent geometry exceeds its bound');
+    if(!records.length)return [];
+    const rows=(await this.client.query<{id:string;distance:number|null;footprint:boolean}>(`WITH members AS(
+      SELECT id,geometry,footprint FROM jsonb_to_recordset($1::jsonb) member(id text,geometry jsonb,footprint boolean)
+    ) SELECT id,footprint,CASE WHEN geometry IS NULL OR geometry='null'::jsonb THEN NULL
+      ELSE ST_Distance(ST_SetSRID(ST_GeomFromGeoJSON(geometry),4326)::geography,
+        ST_SetSRID(ST_GeomFromGeoJSON($2),4326)::geography) END distance FROM members`,
+      [boundedJson(records.map(record=>({id:record.id,geometry:record.spatial.footprint??record.spatial.point,footprint:record.spatial.footprint!==null}))),boundedJson(point)])).rows;
+    return rows.map(row=>({id:row.id,covers:row.footprint&&row.distance!==null&&Number(row.distance)===0,
+      distanceMetres:row.distance===null?null:Number(row.distance)}));
+  }
   async searchRadius(record:ClimbingRecord,metres:number,creating=false){
     if(record.kind!=='SEARCH_AREA'||!record.spatial.point||!creating&&!record.spatial.footprint)
       throw new CoreConflict('DELIVERY_CONFLICT','A search radius needs a located circular search area');

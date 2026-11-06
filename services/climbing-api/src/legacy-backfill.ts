@@ -10,6 +10,7 @@ import {planBackfill,type ClimbingSnapshot} from './backfill.js';
 import {canonicalHash as hash} from './canonical-hash.js';
 import {planSourceProjection,type SourceHead} from './source-projection.js';
 import {GroupingPolicySchema} from '../../../dist/climbing/grouping.js';
+import {completePhysicalHierarchy} from './physical-hierarchy.js';
 
 // These are the operator's immutable, owner-produced exports, not an application
 // database connection or a new runtime transport. Every input row is retained.
@@ -209,7 +210,11 @@ export function convertLegacyExports(rockdev:Export,rockdb:Export,snapshotId:str
     sourceFields.spatial={point:resolved.position,footprint:polygon(resolved.footprint),horizontalUncertaintyMetres:resolved.positionUncertaintyMetres,
       precision:resolved.position?resolved.positionUncertaintyMetres!==null&&resolved.positionUncertaintyMetres<=10?'PRECISE':'APPROXIMATE':'UNKNOWN',
       evidenceIds:active.filter(f=>f.field==='spatial_observation').map(f=>f.revision_id)};
-    if(resolved.parentId){const parent=sourceIds.get(sourceKey(source,resolved.parentId));if(!parent)throw Error('A source parent is not covered');sourceFields.parentId=parent;}
+    if(resolved.parentId){const parent=sourceIds.get(sourceKey(source,resolved.parentId));if(!parent)throw Error('A source parent is not covered');
+      // The old owner may have explicitly collapsed a source container into
+      // this identity. Its original relation stays in the retained fact; it
+      // cannot become a self-parent in the canonical contribution.
+      sourceFields.parentId=parent===id?null:parent;}
     const sourcePlace=db('places').find(p=>sourceIds.get(p.id)===id);
     if(!resolved.parentId&&sourcePlace?.parent_id)sourceFields.parentId=sourceIds.get(sourcePlace.parent_id)??null;
     sourceFields.generated=Boolean(sourcePlace?.auto);
@@ -427,6 +432,18 @@ export function convertLegacyExports(rockdev:Export,rockdb:Export,snapshotId:str
     }
     originals.sort((a,b)=>a.id<b.id?-1:a.id>b.id?1:0);
     origins.push({application:exported.application,watermark:exported.header.watermark,recordCount:originals.length,exportSha256:hash(originals)});
+  }
+  const hierarchy=completePhysicalHierarchy(new Map([...entries].map(([id,entry])=>[id,entry.state])),
+    (kind,parts)=>uuid('climbing-hierarchy:'+kind+':'+parts.join(':')),true);
+  for(const [id,state] of hierarchy)if(entries.has(id))entries.get(id)!.state=state;
+  for(const [id,state] of hierarchy){
+    if(entries.has(id))continue;
+    // Every generated organizational container is traceable to retained input.
+    const child=[...entries.values()].find(entry=>entry.state.record.parentId===id);
+    const original=child?.originals[0];
+    const derivedFrom=original?[{origin:original.origin,id:original.id}]:child?.derivedFrom??[];
+    if(!derivedFrom.length)throw Error('Required hierarchy has no retained origin');
+    entries.set(id,{state,aliases:[],originals:[],derivedFrom});
   }
   const snapshot:ClimbingSnapshot={snapshotId,capturedAt:new Date(Math.max(new Date(rockdev.header.capturedAt).getTime(),new Date(rockdb.header.capturedAt).getTime())).toISOString(),
     origins,entries:[...entries.values()].sort((a,b)=>a.state.record.id.localeCompare(b.state.record.id)),supportingOriginals};

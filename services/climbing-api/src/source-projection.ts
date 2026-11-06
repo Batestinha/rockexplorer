@@ -93,9 +93,9 @@ export function planSourceProjection(heads:readonly SourceHead[],states:Readonly
     const resolved=sourceSubjectPlace(scalarFacts(group.rows)),place=placesBySubject.get(group.visibility)?.get(group.bare);
     const stated=resolved.parentId?ref(group,resolved.parentId):undefined;
     const generated=place?.parentId?ids.get('climbing_ingest:'+place.parentId):undefined;
-    const supports=(parent:string|undefined)=>parent&&kindById.has(parent)&&PARENT_KINDS[kind].includes(kindById.get(parent)!);
+    const supports=(parent:string|undefined)=>parent&&parent!==id&&kindById.has(parent)&&PARENT_KINDS[kind].includes(kindById.get(parent)!);
     let parentId=supports(stated)?stated!:supports(generated)?generated!:null;
-    if(!parentId&&kind==='BOULDER'&&group.rows.some(row=>row.fact.operation==='upsert')){
+    if(!parentId&&(kind==='BOULDER'||kind==='LOW_CLIFF')&&group.rows.some(row=>row.fact.operation==='upsert')){
       const previous=states.get(id)?.record.parentId;
       if(supports(previous??undefined)){
         parentId=previous!;
@@ -130,7 +130,13 @@ export function planSourceProjection(heads:readonly SourceHead[],states:Readonly
     const id=ids.get('climbing_ingest:'+place.id)!,kind=sourceRecordKind(place.kind),key='source_topology:'+place.id;
     generatedKeys.add(key);
     const fields=emptySourceFields(kind,place.name);fields.generated=true;fields.stage='DEVELOPMENT_ADVANCED';fields.visibility=visibility;
-    fields.parentId=place.parentId?ids.get('climbing_ingest:'+place.parentId)??null:null;
+    let parent=place.parentId;const seen=new Set<string>();
+    while(parent){
+      if(seen.has(parent))throw Error('Source container cycle');seen.add(parent);
+      const target=ids.get('climbing_ingest:'+parent);
+      if(target&&target!==id){fields.parentId=target;break;}
+      parent=chosenPlaces.get(parent)?.place.parentId??null;
+    }
     fields.spatial={point:place.position,footprint:PolygonSchema.nullable().parse(place.footprint),horizontalUncertaintyMetres:null,
       precision:place.position?'APPROXIMATE':'UNKNOWN',evidenceIds:[]};
     put(id,{key,revision:through,withdrawn:false,fields,claimIds:[]},[place.id,'climbing_ingest:'+place.id]);

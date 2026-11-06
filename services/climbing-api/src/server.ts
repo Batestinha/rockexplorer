@@ -22,7 +22,7 @@ import {placeCreationRecord} from '../../../dist/climbing/place-command.js';
 
 export const ClientsSchema=z.array(z.object({id:z.enum(['rockdev','rockdb']),tokenSha256:z.string().regex(/^[a-f0-9]{64}$/u)}).strict())
   .min(1).max(2).refine(values=>new Set(values.map(v=>v.id)).size===values.length&&new Set(values.map(v=>v.tokenSha256)).size===values.length);
-export type CoreStore=Pick<ClimbingStore,'record'|'page'|'changes'|'create'|'edit'|'field'|'observe'|'attachMedia'|'merge'|'batch'|'explorer'|'evidence'|'replica'|'groupingPolicy'|'previewGrouping'|'applyGrouping'>;
+export type CoreStore=Pick<ClimbingStore,'record'|'page'|'changes'|'create'|'edit'|'field'|'observe'|'attachMedia'|'merge'|'batch'|'explorer'|'evidence'|'replica'|'groupingPolicy'|'previewGrouping'|'applyGrouping'|'parentCandidates'|'sourceReview'>;
 export const MaintenanceClientsSchema=z.array(z.object({id:z.enum(['rockdev-cache','rockdb-community']),tokenSha256:z.string().regex(/^[a-f0-9]{64}$/u)}).strict())
   .min(1).max(2).refine(values=>new Set(values.map(v=>v.id)).size===values.length&&new Set(values.map(v=>v.tokenSha256)).size===values.length);
 export const ProducerClientsSchema=z.array(z.object({id:z.enum(['rockingest','rockdev']),tokenSha256:z.string().regex(/^[a-f0-9]{64}$/u)}).strict())
@@ -146,11 +146,24 @@ export function createClimbingServer(input:{store:CoreStore;authorization:Author
     if(Buffer.byteLength(JSON.stringify(page))>30*1024*1024)throw new ClimbingExplorerBoundError('Editor map page exceeds its bound');
     return page;
   });
+  server.get('/v1/climbing/editor/place-list',async request=>{
+    const auth=await authorize(request);if(auth.application!=='rockdev')throw new AuthorizationFailure(403);
+    const query=ClimbingEditorPlacesQuerySchema.parse(request.query);
+    return new ClimbingEditorPlacesIndex(await input.store.explorer(auth.visibilities,query.archive!=='ACTIVE')).list(query,digest);
+  });
   server.get('/v1/climbing/editor/place',async request=>{
     const auth=await authorize(request);if(auth.application!=='rockdev')throw new AuthorizationFailure(403);
     const {id}=z.object({id:RecordIdSchema}).strict().parse(request.query);
     const result=new ClimbingEditorPlacesIndex(await input.store.explorer(auth.visibilities,true)).detail(id);
     if(!result)throw new CoreUnavailable('Place unavailable');return result;
+  });
+  server.get('/v1/climbing/editor/parent-candidates',async request=>{
+    const auth=await authorize(request);if(auth.application!=='rockdev')throw new AuthorizationFailure(403);
+    return input.store.parentCandidates(auth.visibilities,request.query);
+  });
+  server.get('/v1/climbing/editor/source',async request=>{
+    const auth=await authorize(request);if(auth.application!=='rockdev')throw new AuthorizationFailure(403);
+    const {id}=z.object({id:RecordIdSchema}).strict().parse(request.query);return input.store.sourceReview(id,auth.visibilities);
   });
   server.get('/v1/climbing/media/:sha256',async request=>{
     const auth=await authorize(request),{sha256}=z.object({sha256:z.string().regex(/^[a-f0-9]{64}$/u)}).strict().parse(request.params);

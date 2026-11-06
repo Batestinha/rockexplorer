@@ -2,6 +2,7 @@ import {describe,it,expect,vi} from 'vitest';
 import {createHash,randomUUID} from 'node:crypto';
 import {climbingDecisionBody,type ClimbingAuthorizationRequest,type ClimbingAuthorizationResponse} from '@topomare/climbing-authorization';
 import {ClimbingRecordSchema} from '../../../src/climbing/model.js';
+import {parentCandidates} from '../../../src/climbing/parent-candidates.js';
 import {ClimbingExplorerIndex} from '../../../src/climbing/explorer.js';
 import {PlatformAuthorization,AuthorizationFailure,type AuthorizationProvider} from '../src/authorization.js';
 import {createClimbingServer,type CoreStore} from '../src/server.js';
@@ -20,6 +21,9 @@ function fixture(sourceIntake?:Parameters<typeof createClimbingServer>[0]['sourc
   const policy={schemaVersion:1 as const,revision:1,distances:{sectorMetres:50,areaMetres:500,regionMetres:5000},updatedAt:new Date().toISOString(),updatedBy:null};
   const changes={SECTOR:{created:0,retired:0,movedMembers:0},AREA:{created:0,retired:0,movedMembers:0},REGION:{created:0,retired:0,movedMembers:0}};
   const store={record:vi.fn(async()=>record),page:vi.fn(async()=>({records:[record],next:null})),changes:vi.fn(async()=>({changes:[],next:'0',hasMore:false})),
+    parentCandidates:vi.fn(async()=>parentCandidates(new ClimbingExplorerIndex([{record,updatedAt:new Date().toISOString()}],new Map(),'1'),
+      {kind:'REGION',longitude:0,latitude:0},async rows=>rows.map(r=>({id:r.id,covers:false,distanceMetres:null})))),
+    sourceReview:vi.fn(async()=>({id:record.id,revision:record.revision,evidence:{id:record.id,revision:record.revision,facts:[]},sources:[],fields:[]})),
     groupingPolicy:vi.fn(async()=>policy),previewGrouping:vi.fn(async()=>({schemaVersion:1 as const,expectedRevision:1,distances:policy.distances,stateSha256:'a'.repeat(64),changes})),
     applyGrouping:vi.fn(async()=>({schemaVersion:1 as const,mutationId:randomUUID(),policy,changes})),
     explorer:vi.fn(async()=>new ClimbingExplorerIndex([{record,updatedAt:new Date().toISOString()}],new Map([['old-region','region']]),'1')),
@@ -38,10 +42,13 @@ function fixture(sourceIntake?:Parameters<typeof createClimbingServer>[0]['sourc
 describe('climbing service authority boundary',()=>{
   it('serves editor map and detail from the same authorized owner graph, including archive, before any application lookup',async()=>{
     const {server,store,authorization}=fixture();try{
-      for(const path of ['/v1/climbing/editor/places','/v1/climbing/editor/place?id=old-region']){
+      for(const path of ['/v1/climbing/editor/places','/v1/climbing/editor/place?id=old-region','/v1/climbing/editor/parent-candidates?kind=REGION&longitude=0&latitude=0','/v1/climbing/editor/place-list','/v1/climbing/editor/source?id=region']){
         expect((await server.inject({method:'GET',url:path,headers:headers(viewerToken)})).statusCode).toBe(403);
       }
-      expect(store.explorer).not.toHaveBeenCalled();
+      expect(store.explorer).not.toHaveBeenCalled();expect(store.parentCandidates).not.toHaveBeenCalled();
+      const parents=await server.inject({method:'GET',url:'/v1/climbing/editor/parent-candidates?kind=REGION&longitude=0&latitude=0',headers:headers()});
+      expect(parents.statusCode).toBe(200);expect(parents.json().candidates).toMatchObject([{placeId:'region',distanceMetres:null}]);
+      expect(store.parentCandidates).toHaveBeenCalledWith(['PUBLIC','MEMBERS','PRIVATE'],{kind:'REGION',longitude:'0',latitude:'0'});
       const detail=await server.inject({method:'GET',url:'/v1/climbing/editor/place?id=old-region',headers:headers()});
       expect(detail.statusCode).toBe(200);expect(detail.json().place.record).toEqual(record);
       expect(store.explorer).toHaveBeenCalledWith(['PUBLIC','MEMBERS','PRIVATE'],true);

@@ -67,6 +67,14 @@ export const ClimbingEditorMapNodeSchema=z.discriminatedUnion('kind',[
 export const ClimbingEditorPlacesPageSchema=z.object({schemaVersion:z.literal(1),contract:z.literal('rockexplorer.editor-places.v1'),
   places:z.array(ClimbingEditorPlaceSchema).max(5000),nodes:z.array(ClimbingEditorMapNodeSchema).max(5000),
   parentPlaceId:RecordIdSchema.nullable(),truncated:z.boolean(),nextCursor:z.string().max(512).nullable(),revision:z.string()}).strict();
+export const ClimbingEditorPlaceListEntrySchema=z.object({placeId:RecordIdSchema,name:z.string(),kind:ClimbingEditorPlaceKindSchema,
+  source:z.literal('ROCKEXPLORER'),featureKind:z.enum(['BOULDER','LOW_CLIFF']).nullable(),lifecycle:DevelopmentStageSchema,
+  parentPlaceId:RecordIdSchema.nullable(),depth:z.number().int().min(0).max(34),location:PointSchema.nullable(),hasChildren:z.boolean(),
+  characteristics:z.array(ClimbingCharacteristicReadSchema).max(32),breadcrumbs:z.array(z.object({placeId:RecordIdSchema,name:z.string(),
+    kind:ClimbingEditorPlaceKindSchema.exclude(['BOULDER'])}).strict()).max(34)}).strict();
+export const ClimbingEditorPlaceListSchema=z.object({schemaVersion:z.literal(1),contract:z.literal('rockexplorer.editor-place-list.v1'),
+  places:z.array(ClimbingEditorPlaceListEntrySchema).max(5000),parentPlaceId:RecordIdSchema.nullable(),
+  nextCursor:z.string().max(512).nullable(),revision:z.string()}).strict();
 
 const physical=(r:ClimbingRecord)=>r.kind==='BOULDER'||r.kind==='LOW_CLIFF';
 const placeKind=(r:ClimbingRecord)=>physical(r)?'BOULDER' as const:ClimbingEditorPlaceKindSchema.parse(r.kind);
@@ -106,6 +114,21 @@ export class ClimbingEditorPlacesIndex{
     return ClimbingEditorPlaceDetailSchema.parse({schemaVersion:1,contract:'rockexplorer.editor-place.v1',requestedId:id,place,revision:this.index.revision,
       ancestorChain:this.index.item(place.placeId)!.path.slice(0,-1).map(part=>{
         const parent=this.index.records.get(part.id)!;return {placeId:parent.id,name:parent.name,kind:placeKind(parent),lifecycle:parent.stage};})});
+  }
+  list(raw:unknown,scopeHash:(value:unknown)=>string){
+    const query=ClimbingEditorPlacesQuerySchema.parse(raw),page=this.page(query,scopeHash),parents=new Set<string>();
+    for(const record of this.index.records.values())if(isPlace(record)&&record.parentId){
+      const lineage=this.index.item(record.id)!.path.map(part=>this.index.records.get(part.id)!);
+      if(query.includeBusted!==true&&query.stage!=='BUSTED'&&lineage.some(r=>r.stage==='BUSTED'))continue;
+      const archived=lineage.some(r=>r.stage==='ARCHIVED');if(query.archive!=='ALL'&&(query.archive==='ARCHIVED')!==archived)continue;
+      parents.add(record.parentId);
+    }
+    return ClimbingEditorPlaceListSchema.parse({schemaVersion:1,contract:'rockexplorer.editor-place-list.v1',
+      parentPlaceId:page.parentPlaceId,nextCursor:page.nextCursor,revision:page.revision,
+      places:page.places.map(place=>({placeId:place.placeId,name:place.name,kind:place.kind,source:place.source,
+        featureKind:place.kind==='BOULDER'?place.featureKind:null,lifecycle:place.lifecycle,parentPlaceId:place.parentPlaceId,depth:place.depth,
+        location:place.kind==='BOULDER'?place.location:place.labelPoint,hasChildren:parents.has(place.placeId),characteristics:place.characteristics,
+        breadcrumbs:this.detail(place.placeId)!.ancestorChain.map(({placeId,name,kind})=>({placeId,name,kind}))}))});
   }
   page(raw:unknown,scopeHash:(value:unknown)=>string){
     const query=ClimbingEditorPlacesQuerySchema.parse(raw),{cursor,...scope}=query,hash=scopeHash(scope);

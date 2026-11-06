@@ -1,6 +1,7 @@
 import {ClimbingRecordSchema,type ClimbingRecord,type RecordFields} from '../../../dist/climbing/model.js';
 import {canonicalValue,replaceRecordReferences,type RecordState} from '../../../dist/climbing/record-state.js';
 import {planGroups,GroupingDistancesSchema,type GroupingDistances,type GroupKind,type GroupEdge} from '../../../dist/climbing/grouping.js';
+import {completePhysicalHierarchy} from './physical-hierarchy.js';
 
 type Spatial=ClimbingRecord['spatial'];
 export interface GroupingGeometry{
@@ -110,6 +111,7 @@ export async function reconcileAutomaticGrouping(input:ReadonlyMap<string,Record
     }
   }
   for(const [from,to] of redirects)for(const [id,state] of states)states.set(id,replaceRecordReferences(state,from,to));
+  for(const [id,state] of completePhysicalHierarchy(states,identity))states.set(id,state);
   const changed=new Map<string,RecordState>();
   for(const [id,state] of states)if(canonicalValue(state)!==canonicalValue(input.get(id))){
     ClimbingRecordSchema.parse(state.record);changed.set(id,state);

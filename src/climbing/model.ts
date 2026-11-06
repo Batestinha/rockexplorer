@@ -22,8 +22,8 @@ export type ClimbingKind=z.infer<typeof ClimbingKindSchema>;
  * never evidence that every candidate inside them is a climbing boulder. */
 export const PARENT_KINDS:Record<ClimbingKind,readonly ClimbingKind[]>={
   REGION:['REGION'],AREA:['REGION','AREA'],SECTOR:['REGION','AREA','SECTOR'],
-  SEARCH_AREA:['REGION','AREA','SECTOR','SEARCH_AREA'],PLACE:['REGION','AREA','SECTOR','PLACE'],BOULDER:['SECTOR','SEARCH_AREA'],
-  LOW_CLIFF:['SECTOR','SEARCH_AREA'],PROBLEM:['BOULDER','LOW_CLIFF','SECTOR','AREA'],
+  SEARCH_AREA:['REGION','AREA','SECTOR','SEARCH_AREA'],PLACE:['REGION','AREA','SECTOR','PLACE'],BOULDER:['SECTOR'],
+  LOW_CLIFF:['SECTOR'],PROBLEM:['BOULDER','LOW_CLIFF','SECTOR','AREA'],
   PARKING:['REGION','AREA','SECTOR'],APPROACH:['SECTOR'],PATH_SEGMENT:['REGION','AREA','SECTOR'],
 };
 export const SourceReferenceSchema=z.object({sourceId:RecordIdSchema,subjectId:RecordIdSchema}).strict();
@@ -129,15 +129,24 @@ export function assertClimbingGraph(records:readonly ClimbingRecord[]):void{
   };
   for(const record of records){
     ClimbingRecordSchema.parse(record);
+    if(record.kind==='BOULDER'||record.kind==='LOW_CLIFF'){
+      if(!record.parentId)throw Error('Every boulder and low cliff needs a sector, area and region');
+      let ancestor=requireKind(record.parentId,['SECTOR']);
+      const seen=new Set([record.id]);let area=false,region=false;
+      while(true){
+        if(seen.has(ancestor.id))throw Error('Climbing hierarchy cycle');seen.add(ancestor.id);
+        if(ancestor.kind==='AREA')area=true;
+        if(ancestor.kind==='REGION'){if(!area)throw Error('A boulder sector must belong to an area before its region');region=true;}
+        if(!ancestor.parentId)break;
+        ancestor=requireKind(ancestor.parentId,PARENT_KINDS[ancestor.kind]);
+      }
+      if(!area||!region)throw Error('Every boulder and low cliff needs a sector, area and region');
+    }
     if(record.stage==='ARCHIVED'){
       for(const id of [record.parentId,record.sectorId,record.parkingId,...record.sectorIds,...record.segmentIds,...record.media.flatMap(m=>m.problemIds)])
         if(id&&!byId.has(id))throw Error('Missing historical climbing relationship: '+id);
       continue;
     }
-    // A position command can supply its automatically generated sector in the
-    // same transaction. Unlocated saved work does not need an invented parent.
-    if(record.kind==='BOULDER'&&record.spatial.point&&!record.parentId&&record.stage!=='BUSTED')
-      throw Error('An active located boulder must belong to a sector');
     if(record.parentId){
       requireKind(record.parentId,PARENT_KINDS[record.kind]);
       const visited=new Set([record.id]);let parent:string|null=record.parentId;

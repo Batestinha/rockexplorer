@@ -39,6 +39,15 @@ suite('owner grouping geography',()=>{
     expect((await pool.query('SELECT ST_Covers(ST_GeomFromGeoJSON($1),ST_GeomFromGeoJSON($2)) covers',
       [JSON.stringify(area.get('area')!.footprint),JSON.stringify(first.get('sector')!.footprint)])).rows[0].covers).toBe(true);
   });
+  it('measures parent outlines across the date line and retains absent coordinates',async()=>{
+    const boundary=(await geometry.envelopes([{id:'parent',members:[record('east',179.9999,0),record('west',-179.9999,0)]}],'SECTOR')).get('parent')!;
+    const parent={...record('parent',179.9999,0),kind:'SECTOR' as const,spatial:{...record('parent',0).spatial,...boundary}},
+      unlocated={...record('unknown',0),spatial:{point:null,footprint:null,precision:'UNKNOWN' as const,horizontalUncertaintyMetres:null,evidenceIds:[]}};
+    const measured=await geometry.parentMeasurements([parent,unlocated],{type:'Point',coordinates:[180,0]});
+    expect(measured).toEqual([{id:'parent',covers:true,distanceMetres:0},{id:'unknown',covers:false,distanceMetres:null}]);
+    const far=await geometry.parentMeasurements([parent],{type:'Point',coordinates:[0,0]});
+    expect(far[0]!.covers).toBe(false);expect(far[0]!.distanceMetres).toBeGreaterThan(19_000_000);
+  });
   it('commits positioning and all generated parents atomically, with one replayable receipt',async()=>{
     const database='grouping_test_'+randomUUID().replaceAll('-',''),url=new URL(connectionString!);url.pathname='/'+database;
     await pool.query(`CREATE DATABASE ${database}`);const isolated=new pg.Pool({connectionString:url.href,max:2});
