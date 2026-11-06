@@ -463,3 +463,27 @@ focused field/server unit tests pass. The full unit run passed 387 tests with
 51 environment skips; its one PIN-derivation timeout passed on a bounded,
 single-worker rerun (all three offline-key tests).
 Both browser parity fixtures also pass using the installed Chromium executable.
+
+Shared 1.9.4 is retained as `rockexplorer-1.9.4-6578babbb7dc467e.tgz`,
+SHA-256 `6578babbb7dc467ecb298d0861b26b1db5b0b7d82e068ce79227a97fe0a701de`,
+from commit `890595a7c232f00f53d36994fa1aaa7eb5bfd696`, tree
+`bbb14a6782dcf1910341294ebe66fadfab4ed40d`. Both consumers pin this artifact.
+Rockdev's existing field and offline routes now forward the original credential,
+retain an immutable owner basis and command before dispatch, and recover a lost
+owner acknowledgement after a field lease expires. Access is checked again on
+replay. Existing leases, events and Mergin projection receipts remain intact.
+Problem grade edits preserve the owner's grading system. This covers metadata
+fields, not yet the structural or specialist synchronization paths.
+
+All nine editor/PostgreSQL workflow tests pass, including both existing HTTP API
+instances and offline batches, saved drafts, source conflicts, response loss,
+revocation, and problem/parent projection. Rockdev's 821 API unit tests pass with
+14 environment skips, and API/web typechecks pass. Its 369 migrations apply,
+replay, and verify on the task database. RockDB's API typecheck and 87 contract
+tests pass against the same artifact.
+
+A follow-up backend check requires mutation targets to use the canonical ID
+returned with their revision. Saved aliases still resolve on reads. This prevents
+a merge from applying a saved draft against a different record's revision counter;
+all 34 owner/PostgreSQL tests pass. The initial 1.9.4 image is a staged artifact
+and must be superseded by this backend fix before authority activation.

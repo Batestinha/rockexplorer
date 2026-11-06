@@ -250,7 +250,7 @@ export class ClimbingStore{
           if(await this.load(client,command.record.id))throw new CoreConflict('DELIVERY_CONFLICT','The identity already exists');
           state=newHumanRecord(command.record);adopted.set(state.record.id,state.record.id);
         }else{
-          const before=await this.load(client,command.id);if(!before)throw new CoreUnavailable('Record unavailable');
+          const before=await this.loadForEdit(client,command.id);
           state=command.operation==='OBSERVE'?observeRecord(before,{...command.observation,mutationId:batch.mutationId},actor.id,Date.now(),
             'field:'+digest([batch.mutationId,before.record.id])):
             editRecord(before,{...command.edit,mutationId:batch.mutationId});
@@ -272,14 +272,14 @@ export class ClimbingStore{
   }
   async edit(actor:CoreActor,id:string,edit:Edit){
     return this.mutate(actor,edit.mutationId,{operation:'EDIT',id,edit},async client=>{
-      const current=await this.load(client,id);if(!current)throw new CoreUnavailable('Record unavailable');
+      const current=await this.loadForEdit(client,id);
       return {state:editRecord(current,edit),operation:'EDIT',aliases:[]};
     });
   }
   async field(actor:CoreActor,id:string,raw:FieldEdit){
     const edit=FieldEditSchema.parse(raw);
     return this.mutate(actor,edit.mutationId,{operation:'FIELD',id,edit},async client=>{
-      const current=await this.load(client,id);if(!current)throw new CoreUnavailable('Record unavailable');
+      const current=await this.loadForEdit(client,id);
       const row=(await client.query('SELECT state FROM climbing.changes WHERE record_id=$1 AND revision=$2',
         [current.record.id,edit.expectedRevision])).rows[0];
       if(!row)throw new CoreConflict('REVISION_CONFLICT','The saved owner revision is unavailable');
@@ -290,14 +290,14 @@ export class ClimbingStore{
   }
   async observe(actor:CoreActor,id:string,observation:Observe){
     return this.mutate(actor,observation.mutationId,{operation:'OBSERVE',id,observation},async client=>{
-      const current=await this.load(client,id);if(!current)throw new CoreUnavailable('Record unavailable');
+      const current=await this.loadForEdit(client,id);
       return {state:observeRecord(current,observation,actor.id,Date.now(),'field:'+digest([observation.mutationId,current.record.id])),operation:'OBSERVE',aliases:[]};
     });
   }
   async attachMedia(actor:CoreActor,id:string,raw:MediaAttach,verify:()=>Promise<MediaProof>){
     const request=MediaAttachSchema.parse(raw);
     return this.mutate(actor,request.mutationId,{operation:'MEDIA',id,request},async client=>{
-      const current=await this.load(client,id);if(!current)throw new CoreUnavailable('Record unavailable');
+      const current=await this.loadForEdit(client,id);
       if(current.record.revision!==request.expectedRevision)throw new CoreConflict('REVISION_CONFLICT','The record changed');
       const proof=await verify(),binding=await this.load(client,proof.placeId);
       if(binding?.record.id!==current.record.id)throw new CoreConflict('DELIVERY_CONFLICT','The provider asset belongs to another climbing record');
@@ -369,6 +369,13 @@ export class ClimbingStore{
   private async load(client:PoolClient,id:string):Promise<RecordState|undefined>{
     const row=(await client.query(`SELECT state FROM climbing.records WHERE id=coalesce((SELECT record_id FROM climbing.aliases WHERE alias=$1),$1)`,[id])).rows[0];
     return row?RecordStateSchema.parse(row.state):undefined;
+  }
+  private async loadForEdit(client:PoolClient,id:string):Promise<RecordState>{
+    const state=await this.load(client,id);if(!state)throw new CoreUnavailable('Record unavailable');
+    // Reads resolve every retained alias. A write uses the canonical ID returned
+    // with its basis, so a merge cannot reinterpret another record's counter.
+    if(state.record.id!==id)throw new CoreConflict('REVISION_CONFLICT','The saved identity changed; refresh its canonical record');
+    return state;
   }
   private async normalizeAliases(client:PoolClient,state:RecordState):Promise<RecordState>{
     const references=new Set<string>();

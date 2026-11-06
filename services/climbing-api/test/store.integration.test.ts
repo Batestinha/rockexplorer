@@ -45,6 +45,15 @@ suite('climbing database transactions',()=>{
     await expect(store.field(actor,id,{...name,mutationId:randomUUID(),expectedRevision:99})).rejects.toMatchObject({code:'REVISION_CONFLICT'});
     expect((await store.record(id,['MEMBERS'])).revision).toBe(3);
   });
+  it('never reinterprets a merged identity as another record with the same revision counter',async()=>{
+    const source=randomUUID(),target=randomUUID();
+    await store.create(actor,randomUUID(),record(source));await store.create(actor,randomUUID(),record(target));
+    await store.merge(actor,{mutationId:randomUUID(),sourceId:source,targetId:target,expectedSourceRevision:1,expectedTargetRevision:1,choices:{}});
+    const current=await store.record(source,['MEMBERS']);expect(current.id).toBe(target);
+    await expect(store.field(actor,source,{mutationId:randomUUID(),expectedRevision:1,field:'NAME',value:'Old draft'})).rejects.toMatchObject({code:'REVISION_CONFLICT'});
+    await expect(store.edit(actor,source,{mutationId:randomUUID(),expectedRevision:current.revision,patch:{name:'Ambiguous draft'},reset:[]})).rejects.toMatchObject({code:'REVISION_CONFLICT'});
+    expect((await store.field(actor,current.id,{mutationId:randomUUID(),expectedRevision:current.revision,field:'NAME',value:'Reviewed survivor'})).record.name).toBe('Reviewed survivor');
+  });
   it('attaches immutable media only to its owner, retains proof, and removes human access when hidden',async()=>{
     const id=randomUUID(),other=randomUUID(),asset=randomUUID(),sha='f'.repeat(64),now=Date.now();
     await store.create(actor,randomUUID(),record(id,'SECTOR'),['native:'+id]);await store.create(actor,randomUUID(),record(other,'SECTOR'));

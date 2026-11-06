@@ -166,7 +166,8 @@ export function createClimbingServer(input:{store:CoreStore;authorization:Author
   });
   server.patch('/v1/climbing/records/:id',async request=>{
     const auth=await authorize(request),{id}=Params.parse(request.params),edit=EditSchema.parse(request.body);
-    // Resolve availability before editing; a saved alias is the same identity.
+    // Resolve visibility before editing; the store binds revisions to the
+    // canonical identity retained with the draft.
     const before=await input.store.record(id,auth.visibilities,true);
     await permissions(request,auth,editPermissions(before,edit));return input.store.edit(auth.actor,id,edit);
   });
