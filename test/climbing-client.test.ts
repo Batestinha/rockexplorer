@@ -2,6 +2,14 @@ import {describe,it,expect,vi} from 'vitest';
 import {ClimbingClient} from '../src/climbing/client.js';
 
 describe('shared climbing transport',()=>{
+  it('keeps maintenance transport credential-only and verifies the returned consumer',async()=>{
+    const transport=vi.fn<typeof fetch>().mockResolvedValueOnce(new Response(JSON.stringify({consumer:'rockdb-community',through:'4',hasMore:false,entries:[]}),{headers:{'content-type':'application/json'}}))
+      .mockResolvedValueOnce(new Response(JSON.stringify({consumer:'rockdev-cache',through:'4',hasMore:false,entries:[]}),{headers:{'content-type':'application/json'}}));
+    const client=new ClimbingClient('https://climbing.internal','a'.repeat(43),transport);
+    await client.replica('rockdb-community');
+    expect(transport.mock.calls[0]![1]?.headers).not.toHaveProperty('x-topomare-climbing-credential');
+    await expect(client.replica('rockdb-community')).rejects.toMatchObject({status:503,code:'climbing_replica_mismatch'});
+  });
   it('forwards the exact original credential over the private service boundary',async()=>{
     const transport=vi.fn<typeof fetch>().mockResolvedValue(new Response(JSON.stringify({records:[],next:null}),{headers:{'content-type':'application/json'}}));
     const credential=Buffer.from(JSON.stringify({kind:'BROWSER_SESSION',cookie:'session=original',host:'rockdev.test',csrf:'original-csrf'})).toString('base64url');

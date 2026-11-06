@@ -66,6 +66,30 @@ suite('climbing database transactions',()=>{
     expect(after.page({within:parent})).toMatchObject({items:[],total:0,unlocated:0});
     expect(after.item(child)).toBeNull();
   });
+  it('exports current replicas with archive availability and only community-needed fields',async()=>{
+    const parent=randomUUID(),child=randomUUID();
+    await store.batch(actor,{mutationId:randomUUID(),commands:[{operation:'CREATE',record:{...record(parent,'SECTOR'),description:'Private field notes'}},
+      {operation:'CREATE',record:record(child,'PROBLEM',parent)}]});
+    const before=await store.replica('rockdb-community','0',250);
+    expect(before.consumer).toBe('rockdb-community');
+    const value=before.entries.find(e=>e.id===parent)!;
+    expect(value).toMatchObject({available:true});expect(value).not.toHaveProperty('record');expect(value).not.toHaveProperty('description');
+    await store.edit(actor,parent,{mutationId:randomUUID(),expectedRevision:1,reset:[],patch:{stage:'ARCHIVED'}});
+    const after=await store.replica('rockdev-cache',before.through,250);
+    expect(after.entries.filter(e=>e.id===parent||e.id===child).every(e=>!e.available)).toBe(true);
+    expect(after.entries.find(e=>e.id===parent)).toMatchObject({record:{stage:'ARCHIVED',description:'Private field notes'}});
+    expect(after.entries.find(e=>e.id===child)).toMatchObject({record:{stage:'DEVELOPMENT_ADVANCED'}});
+  });
+  it('emits a replica revision when an unchanged source adopts another saved alias',async()=>{
+    const id=randomUUID(),{id:_id,revision:_revision,...fields}=record(id),contribution:Contribution={key:'test-source:'+id,revision:1,withdrawn:false,fields,claimIds:[]};
+    await store.contribution(actor,randomUUID(),id,contribution);
+    const before=await store.replica('rockdev-cache','0',250),client=await pool.connect();
+    try{await client.query('BEGIN');await client.query("SELECT pg_advisory_xact_lock(hashtextextended('climbing:write',0))");
+      await store.projectSources(client,actor,randomUUID(),[{id,contribution,aliases:['new-saved-link:'+id]}]);await client.query('COMMIT');
+    }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
+    const after=await store.replica('rockdev-cache',before.through,250),changed=after.entries.find(e=>e.id===id)!;
+    expect(changed).toMatchObject({revision:2});expect(changed.aliases).toContain('new-saved-link:'+id);
+  });
   it('creates an editor hierarchy as one replayable command even when children precede parents',async()=>{
     const sector=randomUUID(),boulder=randomUUID(),mutationId=randomUUID();
     const commands=[{operation:'CREATE' as const,record:record(boulder,'BOULDER',sector)},

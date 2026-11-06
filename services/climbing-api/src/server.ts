@@ -14,7 +14,9 @@ import {SourceLedgerConflict} from './source-ledger.js';
 
 export const ClientsSchema=z.array(z.object({id:z.enum(['rockdev','rockdb']),tokenSha256:z.string().regex(/^[a-f0-9]{64}$/u)}).strict())
   .min(1).max(2).refine(values=>new Set(values.map(v=>v.id)).size===values.length&&new Set(values.map(v=>v.tokenSha256)).size===values.length);
-export type CoreStore=Pick<ClimbingStore,'record'|'page'|'changes'|'create'|'edit'|'merge'|'batch'|'explorer'|'evidence'>;
+export type CoreStore=Pick<ClimbingStore,'record'|'page'|'changes'|'create'|'edit'|'merge'|'batch'|'explorer'|'evidence'|'replica'>;
+export const MaintenanceClientsSchema=z.array(z.object({id:z.enum(['rockdev-cache','rockdb-community']),tokenSha256:z.string().regex(/^[a-f0-9]{64}$/u)}).strict())
+  .min(1).max(2).refine(values=>new Set(values.map(v=>v.id)).size===values.length&&new Set(values.map(v=>v.tokenSha256)).size===values.length);
 export const ProducerClientsSchema=z.array(z.object({id:z.enum(['rockingest','rockdev']),tokenSha256:z.string().regex(/^[a-f0-9]{64}$/u)}).strict())
   .min(1).max(2).refine(values=>new Set(values.map(v=>v.id)).size===values.length&&new Set(values.map(v=>v.tokenSha256)).size===values.length);
 const digest=(value:unknown)=>createHash('sha256').update(canonicalValue(value)).digest('hex');
@@ -23,9 +25,12 @@ const IncludeArchived=z.enum(['true','false']).default('false').transform(value=
 
 export function createClimbingServer(input:{store:CoreStore;authorization:AuthorizationProvider;
   clients:z.infer<typeof ClientsSchema>;ready?:()=>Promise<void>;tls?:{key:string;cert:string};
+  maintenanceClients?:z.infer<typeof MaintenanceClientsSchema>;
   sourceIntake?:{clients:z.infer<typeof ProducerClientsSchema>;service:Pick<SourceIntake,'receive'>}}){
   const clients=ClientsSchema.parse(input.clients);
   const producers=input.sourceIntake?ProducerClientsSchema.parse(input.sourceIntake.clients):[];
+  const maintenance=input.maintenanceClients?MaintenanceClientsSchema.parse(input.maintenanceClients):[];
+  if(maintenance.some(m=>[...clients,...producers].some(c=>c.tokenSha256===m.tokenSha256)))throw Error('Maintenance credentials must be distinct');
   if(producers.some(producer=>clients.some(client=>client.tokenSha256===producer.tokenSha256)))throw Error('Producer and application credentials must differ');
   const server=Fastify({logger:{redact:['req.headers.authorization','req.headers.cookie','req.headers.x-topomare-climbing-credential']},
     bodyLimit:2*1024*1024,requestTimeout:30000,connectionTimeout:10000,trustProxy:false,...(input.tls?{https:input.tls}:{})});
@@ -66,6 +71,15 @@ export function createClimbingServer(input:{store:CoreStore;authorization:Author
   server.get('/health/ready',async(_request,reply)=>{
     try{await input.ready?.();return {status:'ok',service:'rockexplorer-climbing'};}
     catch{return reply.code(503).send({status:'unavailable'});}
+  });
+  if(maintenance.length)server.get('/internal/v1/climbing/replica',async request=>{
+    const header=request.headers.authorization;
+    if(request.headers.cookie||request.headers['x-topomare-climbing-credential']||typeof header!=='string'||!/^Bearer [A-Za-z0-9_-]{43}$/u.test(header))
+      throw new AuthorizationFailure(401);
+    const sha=createHash('sha256').update(header.slice(7)).digest(),caller=maintenance.find(c=>timingSafeEqual(sha,Buffer.from(c.tokenSha256,'hex')));
+    if(!caller)throw new AuthorizationFailure(401);
+    const q=z.object({after:z.string().regex(/^\d{1,19}$/u).default('0'),limit:z.coerce.number().int().min(1).max(250).default(100)}).strict().parse(request.query);
+    return input.store.replica(caller.id,q.after,q.limit);
   });
   if(input.sourceIntake)for(const [path,producer,mode] of [
     ['/v2/catalog/approved-deliveries','rockingest','HUMAN'],

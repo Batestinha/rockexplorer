@@ -7,6 +7,7 @@ import {learningSupport} from '../../../dist/climbing/learning.js';
 import {ClimbingExplorerIndex} from '../../../dist/climbing/explorer.js';
 import {ClimbingEvidenceSchema} from '../../../dist/climbing/evidence.js';
 import {canonicalHash} from './canonical-hash.js';
+import {ClimbingReplicaSchema,type ClimbingReplicaConsumer} from '../../../dist/climbing/replica.js';
 
 export type CoreActor={id:string;decisionId:string};
 export type CoreReceipt={record:ClimbingRecord;sequence:string;replayed:boolean};
@@ -121,6 +122,31 @@ export class ClimbingStore{
     let index=0;for(const change of changes)if(change.record)change.record=projected[index++]!;
     return {changes,next:rows.at(-1)?.sequence??after,hasMore:rows.length===limit};
   }
+  async replica(consumer:ClimbingReplicaConsumer,after:string,limit=100){
+    if(!/^\d{1,19}$/u.test(after)||!Number.isSafeInteger(limit)||limit<1||limit>250)throw Error('Invalid replica cursor');
+    const client=await this.pool.connect(),scopes:Visibility[]=['PUBLIC','MEMBERS','PRIVATE'];
+    try{
+      await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');await client.query("SET LOCAL statement_timeout='15s'");
+      const events=(await client.query('SELECT sequence::text,record_id FROM climbing.changes WHERE sequence>$1::bigint ORDER BY sequence LIMIT $2',[after,limit])).rows;
+      const ids=[...new Set(events.map(event=>event.record_id as string))];
+      const bound=(await client.query('SELECT coalesce(sum(pg_column_size(state)),0)::text bytes FROM climbing.records WHERE id=ANY($1::text[])',[ids])).rows[0];
+      if(Number(bound.bytes)>24*1024*1024)throw Error('Replica page exceeds its bound');
+      const rows=(await client.query(`SELECT id,state->'record' record,id IN(SELECT id FROM climbing.readable_ids($2::text[])) available
+        FROM climbing.records WHERE id=ANY($1::text[]) ORDER BY id COLLATE "C"`,[ids,scopes])).rows;
+      const aliases=(await client.query('SELECT alias,record_id FROM climbing.aliases WHERE record_id=ANY($1::text[]) ORDER BY alias COLLATE "C" LIMIT 250001',[ids])).rows;
+      if(aliases.length>250000)throw Error('Replica aliases exceed their bound');
+      const byId=new Map<string,string[]>();for(const row of aliases){
+        const values=byId.get(row.record_id)??[];values.push(row.alias);byId.set(row.record_id,values);
+      }
+      const entries=rows.map(row=>{
+        const record=ClimbingRecordSchema.parse(row.record),common={id:record.id,revision:record.revision,available:Boolean(row.available),aliases:byId.get(record.id)??[]};
+        return consumer==='rockdev-cache'?{...common,record}:{...common,kind:record.kind,visibility:record.visibility,stage:record.stage,grade:record.grade};
+      });
+      const result=ClimbingReplicaSchema.parse({consumer,through:events.at(-1)?.sequence??after,hasMore:events.length===limit,entries});
+      if(Buffer.byteLength(JSON.stringify(result))>30*1024*1024)throw Error('Replica page exceeds its bound');
+      await client.query('COMMIT');return result;
+    }catch(error){await client.query('ROLLBACK').catch(()=>undefined);throw error;}finally{client.release();}
+  }
   async create(actor:CoreActor,mutationId:string,record:ClimbingRecord,aliases:string[]=[]){
     return this.mutate(actor,mutationId,{operation:'CREATE',record,aliases},async client=>{
       const parsed=ClimbingRecordSchema.parse(record);
@@ -174,6 +200,11 @@ export class ClimbingStore{
   }
   private async persistGraph(client:PoolClient,actor:CoreActor,mutationId:string,current:Map<string,RecordState>,
     changed:Map<string,RecordState>,adopted:Map<string,string>,operation:'EDIT'|'CONTRIBUTE'){
+    // Adding an alias changes what consumers must resolve, even when every
+    // scalar source value stayed the same. Give replicas a retained event.
+    for(const id of adopted.values())if(!changed.has(id)&&current.has(id)){
+      const before=current.get(id)!;changed.set(id,{...before,record:{...before.record,revision:before.record.revision+1}});
+    }
     assertClimbingGraph([...new Map([...current,...changed]).values()].map(state=>state.record));
     const dependants=(await client.query(`WITH RECURSIVE affected(id) AS (
       SELECT record_id FROM climbing.read_dependencies WHERE target_id=ANY($1::text[])

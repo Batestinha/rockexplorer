@@ -1,0 +1,23 @@
+import {z} from 'zod';
+import {ClimbingRecordSchema,ClimbingKindSchema,RecordIdSchema,RevisionSchema,VisibilitySchema,DevelopmentStageSchema} from './model.js';
+
+const Common={id:RecordIdSchema,revision:RevisionSchema,available:z.boolean(),aliases:z.array(RecordIdSchema).max(250000)};
+const Cursor={through:z.string().regex(/^\d{1,19}$/u),hasMore:z.boolean()};
+/** Specialist replicas are disposable owner projections. The community worker
+ * gets only the identity and grade fields it needs; it cannot edit records or
+ * use this credential to authorize a human read. */
+export const ClimbingReplicaSchema=z.discriminatedUnion('consumer',[
+  z.object({consumer:z.literal('rockdev-cache'),...Cursor,entries:z.array(z.object({...Common,record:ClimbingRecordSchema}).strict()).max(250)}).strict(),
+  z.object({consumer:z.literal('rockdb-community'),...Cursor,entries:z.array(z.object({...Common,
+    kind:ClimbingKindSchema,visibility:VisibilitySchema,stage:DevelopmentStageSchema,
+    grade:ClimbingRecordSchema.innerType().shape.grade}).strict()).max(250)}).strict(),
+]).superRefine((value,ctx)=>{
+  if(new Set(value.entries.map(entry=>entry.id)).size!==value.entries.length)
+    ctx.addIssue({code:z.ZodIssueCode.custom,message:'Replica identities must be unique'});
+  if(value.consumer==='rockdev-cache')for(const entry of value.entries){
+    if(entry.id!==entry.record.id||entry.revision!==entry.record.revision)
+      ctx.addIssue({code:z.ZodIssueCode.custom,message:'Replica identity and revision must match its record'});
+  }
+});
+export type ClimbingReplica=z.infer<typeof ClimbingReplicaSchema>;
+export type ClimbingReplicaConsumer=ClimbingReplica['consumer'];

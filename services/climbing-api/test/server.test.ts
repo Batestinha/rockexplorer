@@ -16,18 +16,34 @@ const headers=(token=editorToken)=>({authorization:'Bearer '+token,
 const record=ClimbingRecordSchema.parse({id:'region',revision:1,kind:'REGION',name:'Place',description:'',parentId:null,visibility:'MEMBERS',
   stage:'DEVELOPMENT_ADVANCED',generated:false,spatial:{point:null,footprint:null,horizontalUncertaintyMetres:null,precision:'UNKNOWN',evidenceIds:[]},
   sources:[],characteristics:[],media:[],establishment:[],grade:null,sectorIds:[],sectorId:null,parkingId:null,segmentIds:[],line:null});
-function fixture(sourceIntake?:Parameters<typeof createClimbingServer>[0]['sourceIntake']){
+function fixture(sourceIntake?:Parameters<typeof createClimbingServer>[0]['sourceIntake'],maintenanceClients?:Parameters<typeof createClimbingServer>[0]['maintenanceClients']){
   const store={record:vi.fn(async()=>record),page:vi.fn(async()=>({records:[record],next:null})),changes:vi.fn(async()=>({changes:[],next:'0',hasMore:false})),
     explorer:vi.fn(async()=>new ClimbingExplorerIndex([{record,updatedAt:new Date().toISOString()}],new Map([['old-region','region']]),'1')),
     evidence:vi.fn(async()=>({id:record.id,revision:record.revision,facts:[]})),
+    replica:vi.fn(async()=>({consumer:'rockdb-community' as const,through:'0',hasMore:false,entries:[]})),
     create:vi.fn(async()=>({record,sequence:'1',replayed:false})),edit:vi.fn(async()=>({record,sequence:'2',replayed:false})),
     merge:vi.fn(async()=>({record,sequence:'3',replayed:false})),batch:vi.fn(async()=>({records:[record],sequence:'4',replayed:false}))} satisfies CoreStore;
   const authorization:AuthorizationProvider={authorize:vi.fn(async input=>({contract:'topomare.climbing.authorization.v1',requestId:randomUUID(),
     allowed:true,actor:{id:user,displayName:'Test'},visibilities:input.application==='catalog'?['PUBLIC','MEMBERS']:['PUBLIC','MEMBERS','PRIVATE'],
     evidence:{decisionId,issuedAt:new Date().toISOString(),expiresAt:new Date(Date.now()+60000).toISOString(),decisionSha256:'a'.repeat(64)}}))};
-  return {store,authorization,server:createClimbingServer({store,authorization,clients,...(sourceIntake?{sourceIntake}:{})})};
+  return {store,authorization,server:createClimbingServer({store,authorization,clients,...(sourceIntake?{sourceIntake}:{}),...(maintenanceClients?{maintenanceClients}:{})})};
 }
 describe('climbing service authority boundary',()=>{
+  it('isolates read-only maintenance from human and producer authority',async()=>{
+    const token=Buffer.alloc(32,8).toString('base64url'),{server,store,authorization}=fixture(undefined,[
+      {id:'rockdb-community',tokenSha256:createHash('sha256').update(token).digest('hex')},
+    ]);
+    try{
+      for(const h of [headers(),headers(viewerToken),headers(token),{authorization:'Bearer '+token,cookie:'session=human'}])
+        expect((await server.inject({method:'GET',url:'/internal/v1/climbing/replica',headers:h})).statusCode).toBe(401);
+      expect(store.replica).not.toHaveBeenCalled();
+      expect((await server.inject({method:'GET',url:'/internal/v1/climbing/replica?after=7&limit=20',headers:{authorization:'Bearer '+token}})).statusCode).toBe(200);
+      expect(store.replica).toHaveBeenCalledWith('rockdb-community','7',20);expect(authorization.authorize).not.toHaveBeenCalled();
+      expect((await server.inject({method:'GET',url:'/v1/climbing/records',headers:headers(token)})).statusCode).toBe(401);
+      expect((await server.inject({method:'POST',url:'/v1/climbing/records',headers:headers(token),payload:{}})).statusCode).toBe(401);
+      expect(store.create).not.toHaveBeenCalled();
+    }finally{await server.close();}
+  });
   it('rejects missing, mixed and forged machine credentials before any data observation',async()=>{
     const {server,store,authorization}=fixture();try{
       for(const h of [{},{...headers(),cookie:'session=x'},headers(Buffer.alloc(32,3).toString('base64url'))]){

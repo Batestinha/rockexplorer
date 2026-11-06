@@ -72,9 +72,11 @@ export class ClimbingExplorerIndex{
     for(const {record} of entries){
       ClimbingRecordSchema.parse(record);
       if(record.parentId){if(!this.records.has(record.parentId))throw Error('Explorer graph is not closed');
-        this.children.set(record.parentId,[...this.children.get(record.parentId)??[],record.id]);}
+        const children=this.children.get(record.parentId)??[];children.push(record.id);this.children.set(record.parentId,children);}
     }
-    for(const [alias,id] of aliases)if(this.records.has(id))this.aliasesById.set(id,[...this.aliasesById.get(id)??[],alias]);
+    for(const [alias,id] of aliases)if(this.records.has(id)){
+      const values=this.aliasesById.get(id)??[];values.push(alias);this.aliasesById.set(id,values);
+    }
   }
   resolve(id:string){const canonical=this.aliases.get(id)??id;return this.records.has(canonical)?canonical:null;}
   aliasesFor(id:string){const canonical=this.resolve(id);return canonical?[...new Set([canonical,...this.aliasesById.get(canonical)??[]])].sort():[];}

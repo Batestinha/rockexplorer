@@ -4,6 +4,7 @@ import {EditSchema,MergeSchema,ClimbingCommandBatchSchema,canonicalValue,type Ed
 import {learningSupport} from './learning.js';
 import {ClimbingExplorerQuerySchema,ClimbingExplorerPageSchema,ClimbingExplorerItemSchema,ClimbingExplorerSnapshotSchema,ClimbingExplorerResolutionSchema} from './explorer.js';
 import {ClimbingEvidenceSchema} from './evidence.js';
+import {ClimbingReplicaSchema,type ClimbingReplicaConsumer} from './replica.js';
 
 const Sequence=z.string().regex(/^\d{1,19}$/u);
 const Receipt=z.object({record:ClimbingRecordSchema,sequence:Sequence,replayed:z.boolean()}).strict();
@@ -31,14 +32,15 @@ export class ClimbingClient{
       !/^[A-Za-z0-9_-]{43}$/u.test(token))throw Error('Invalid climbing service configuration');
     this.origin=url.origin;
   }
-  private async request<T>(credential:string,method:'GET'|'POST'|'PATCH',path:string,schema:z.ZodType<T>,body?:unknown,signal?:AbortSignal):Promise<T>{
-    if(!/^[A-Za-z0-9_-]{1,32768}$/u.test(credential))throw new ClimbingTransportError(401,'authorization_required');
+  private async request<T>(credential:string|undefined,method:'GET'|'POST'|'PATCH',path:string,schema:z.ZodType<T>,body?:unknown,signal?:AbortSignal):Promise<T>{
+    if(credential===undefined?method!=='GET'||!/^\/internal\/v1\/climbing\/replica(?:\?|$)/u.test(path):!/^[A-Za-z0-9_-]{1,32768}$/u.test(credential))
+      throw new ClimbingTransportError(401,'authorization_required');
     const controller=new AbortController(),abort=()=>controller.abort();
     const timer=setTimeout(abort,15000);signal?.addEventListener('abort',abort,{once:true});
     if(signal?.aborted)abort();
     try{
       const response=await this.transport(this.origin+path,{method,redirect:'error',cache:'no-store',signal:controller.signal,
-        headers:{authorization:'Bearer '+this.token,'x-topomare-climbing-credential':credential,accept:'application/json',
+        headers:{authorization:'Bearer '+this.token,...(credential?{'x-topomare-climbing-credential':credential}:{}),accept:'application/json',
           ...(body===undefined?{}:{'content-type':'application/json'})},...(body===undefined?{}:{body:JSON.stringify(body)})});
       if(!response.ok){
         await response.body?.cancel();
@@ -58,6 +60,13 @@ export class ClimbingClient{
       if(signal?.aborted)throw error;
       throw new ClimbingTransportError(503,'climbing_unavailable');
     }finally{clearTimeout(timer);signal?.removeEventListener('abort',abort);}
+  }
+  async replica(consumer:ClimbingReplicaConsumer,input:{after?:string;limit?:number}={},signal?:AbortSignal){
+    const query=z.object({after:Sequence.default('0'),limit:z.number().int().min(1).max(250).default(100)}).strict().parse(input);
+    const value=await this.request(undefined,'GET','/internal/v1/climbing/replica?'+new URLSearchParams({after:query.after,limit:String(query.limit)}),ClimbingReplicaSchema,undefined,signal);
+    if(value.consumer!==consumer||BigInt(value.through)<BigInt(query.after)||
+      (value.hasMore||value.entries.length>0)&&value.through===query.after)
+      throw new ClimbingTransportError(503,'climbing_replica_mismatch');return value;
   }
   explorerPage(credential:string,query:unknown={},signal?:AbortSignal){
     return this.request(credential,'GET','/v1/climbing/explorer?'+this.explorerQuery(query),ClimbingExplorerPageSchema,undefined,signal);

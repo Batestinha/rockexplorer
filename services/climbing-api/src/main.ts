@@ -4,7 +4,7 @@ import {isAbsolute} from 'node:path';
 import pg from 'pg';
 import {z} from 'zod';
 import {PlatformAuthorization} from './authorization.js';
-import {ClientsSchema,ProducerClientsSchema,createClimbingServer} from './server.js';
+import {ClientsSchema,ProducerClientsSchema,MaintenanceClientsSchema,createClimbingServer} from './server.js';
 import {ClimbingStore} from './store.js';
 import {PlatformSourceApproval} from './source-authorization.js';
 import {HttpSourceProof} from './source-proof.js';
@@ -35,6 +35,7 @@ try{
     new PlatformSourceApproval(platformOrigin,platformToken),new HttpSourceProof(sources.providers));
   const server=createClimbingServer({store,ready,tls,
     clients:ClientsSchema.parse(JSON.parse(await privateFile('CLIMBING_CLIENTS_FILE'))),
+    ...(process.env.CLIMBING_MAINTENANCE_CLIENTS_FILE?{maintenanceClients:MaintenanceClientsSchema.parse(JSON.parse(await privateFile('CLIMBING_MAINTENANCE_CLIENTS_FILE')))}:{}),
     authorization:new PlatformAuthorization(platformOrigin,platformToken),sourceIntake:{clients:sources.clients,service:intake}});
   let closing:Promise<void>|undefined;const close=()=>closing??=(async()=>{await server.close();await pool!.end();})();
   process.once('SIGTERM',()=>void close());process.once('SIGINT',()=>void close());
