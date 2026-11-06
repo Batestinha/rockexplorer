@@ -197,9 +197,9 @@ the retained release directory below.
 The next intake boundary can verify existing producer approvals against Platform
 and obtain fresh seals from Rockingest or Rockdev, retaining their exact source
 and reviewer bindings. Nineteen focused boundary, authorization, proof and intake
-tests and the backend build pass. Platform `9154d8f0` adds the dedicated
-producer-approval route but is not yet deployed. These intake modules are not
-yet a running delivery path.
+tests and the backend build pass. Platform `9154d8f0` adds the dedicated producer-approval route and is now
+deployed (2026-11-06). Its readiness and both producer authentication boundaries
+pass live checks. These intake modules are not yet a running core delivery path.
 
 Schema 5 adds immutable source revision and delivery ledgers. Fact heads,
 canonical record changes, visibility-dependent cache events and the receipt can
@@ -412,3 +412,39 @@ again. Rockdev precise core-evidence learning also passes all six database
 workflow tests and its API typecheck; 368 Rockdev migrations apply and replay.
 The producer/editor/media adapters and production authority activation remain
 pending until their integration checks and synchronized backfill complete.
+
+### Media adapters and Platform follow-up, 2026-11-06
+
+Rockdev `44dc8880` and RockDB `2af767e` pin shared 1.9.3 from
+`35a8df1229297efc8e27cbb4b7e09fc93c812421`, tree
+`0a5b76707d84a2ffe9308e978cec8e6faf2596b2`. The immutable artifact is
+`rockexplorer-1.9.3-53563eed81297925.tgz`, SHA-256
+`53563eed812979257727dd87284ec25f0dc41230e7d6c4aa6fb7be1bc054b45b`.
+These application commits are not deployed. Rockdev proves native photo bytes
+and exact presented drawing revisions through its private provider. RockDB
+authorizes media against the owner's current graph before serving cached bytes.
+Frozen collections retain the authorized provider reference; downloads and
+guidebooks can recover that exact revision without retaining human credentials.
+
+Validation: both API and web typechecks pass; Rockdev's 248 contract tests and
+four focused API tests pass, as does its native media/PostGIS integration test.
+RockDB's 97 API unit, 87 contract and 65 web tests pass. All 47 RockDB migrations
+apply on an empty disposable database, replay, and verify; three collection
+integration tests include exact media-reference retention and owner isolation.
+
+Platform source `9154d8f04ae3d8fddac3efff413d320d40a3f360` is now live as
+`169.254.74.1:5055/topomare/rx-core-20261105-platform-api@sha256:5849e372409dc5a7a9c78623695a2c7b723d8e484e80edb138e2b0046db221e5`.
+The image-only configuration comparison and isolated runtime import pass. The
+first startup probe caused an automatic rollback; a bounded readiness wait then
+passed, as did both private source-approval routes. Container
+`1ca3600e3baf8e54a2aadfda26d3e17ea8751445f1440b3da83e94cb892c2efe`
+was verified at 2026-11-06 01:44 UTC. Receipts and the previous image environment
+are retained under `/var/lib/topomare/releases/rx-core-20261105/platform-approval-*`.
+No grants, credentials or database schema changed in this Platform follow-up.
+A bounded read-only ingestion query found 1,617 deliveries, all V2 and delivered;
+there was no queued legacy V1 delivery at that check.
+
+Remaining activation gates include the existing editor and offline command paths,
+specialist record synchronization, source-topo/proposal compatibility, a fresh
+synchronized backfill, separate production climbing runtime and credentials,
+application image rollout, and live cross-application verification.
