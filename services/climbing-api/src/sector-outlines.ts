@@ -1,29 +1,41 @@
 import type {PoolClient} from 'pg';
-import {PointSchema,PolygonSchema,type ClimbingRecord,type Visibility} from '../../../dist/climbing/model.js';
+import {PointSchema,FootprintSchema,type ClimbingRecord,type Visibility} from '../../../dist/climbing/model.js';
 import {canonicalValue,type RecordState} from '../../../dist/climbing/record-state.js';
+
+type OutlineRow={id:string;point:unknown;footprint:unknown};
+type OutlineEntry={key:string;rows:Promise<OutlineRow[]>};
+const outlineCache=new WeakMap<object,Map<string,OutlineEntry>>();
 
 /** A moved/withdrawn/new member changes its sector's presentation even when a
  * retained authored polygon stays the same. Emit the normal revision/feed event
  * so saved maps and offline consumers invalidate that derived outline. */
 export function invalidateSectorOutlines(current:ReadonlyMap<string,RecordState>,changed:Map<string,RecordState>):void{
-  const after=new Map([...current,...changed]),affected=new Set<string>();
-  const ancestors=(record:ClimbingRecord|undefined,graph:ReadonlyMap<string,RecordState>)=>{
-    let parent=record?.parentId;const seen=new Set<string>();
-    while(parent&&!seen.has(parent)){seen.add(parent);const state=graph.get(parent);
-      if(!state||state.record.kind!=='SECTOR')break;affected.add(parent);parent=state.record.parentId;}
+  const after=new Map([...current,...changed]),affected=new Set<string>(),families=new Set<string>();
+  const container=(r:ClimbingRecord|undefined)=>r&&['SECTOR','AREA','REGION'].includes(r.kind);
+  const visit=(record:ClimbingRecord|undefined,graph:ReadonlyMap<string,RecordState>)=>{
+    let r=record;const seen=new Set<string>();
+    while(r&&!seen.has(r.id)){
+      seen.add(r.id);if(container(r)){affected.add(r.id);families.add(JSON.stringify([r.kind,r.parentId]));}
+      r=r.parentId?graph.get(r.parentId)?.record:undefined;
+    }
   };
   for(const [id,next] of changed){
     const previous=current.get(id)?.record,record=next.record;
-    const relevant=(r:ClimbingRecord|undefined)=>r&&['BOULDER','LOW_CLIFF','SECTOR'].includes(r.kind);
-    if(!relevant(record)&&!relevant(previous))continue;
-    if(record.kind!=='SECTOR'&&previous?.kind!=='SECTOR'&&!record.spatial.point&&!previous?.spatial.point)continue;
+    const physical=(r:ClimbingRecord|undefined)=>r&&['BOULDER','LOW_CLIFF'].includes(r.kind);
+    if(!container(record)&&!container(previous)&&!physical(record)&&!physical(previous))continue;
+    if(!container(record)&&!container(previous)&&!record.spatial.point&&!previous?.spatial.point)continue;
+    if(!previous&&!record.spatial.point&&!record.spatial.footprint)continue;
     const signature=(r:ClimbingRecord|undefined)=>r&&[r.kind,r.parentId,r.stage==='ARCHIVED',r.visibility,
-      r.kind==='BOULDER'||r.kind==='LOW_CLIFF'?r.spatial.point:null];
+      r.spatial.point,container(r)?r.spatial.footprint:null];
     if(canonicalValue(signature(previous))===canonicalValue(signature(record)))continue;
-    ancestors(previous,current);ancestors(record,after);
+    visit(previous,current);visit(record,after);
   }
+  // A member moving may change the shared edge on either side. Saved maps need
+  // normal revisions for all affected sibling families, not only its parent.
+  for(const {record} of after.values())if(container(record)&&families.has(JSON.stringify([record.kind,record.parentId])))affected.add(record.id);
+  for(let grew=true;grew;){grew=false;for(const {record} of after.values())if(container(record)&&record.parentId&&affected.has(record.parentId)&&!affected.has(record.id)){affected.add(record.id);grew=true;}}
   for(const id of affected)if(!changed.has(id)){
-    const before=current.get(id)!;changed.set(id,{...before,record:{...before.record,revision:before.record.revision+1}});
+    const before=current.get(id);if(before)changed.set(id,{...before,record:{...before.record,revision:before.record.revision+1}});
   }
 }
 
@@ -34,47 +46,169 @@ export function invalidateSectorOutlines(current:ReadonlyMap<string,RecordState>
  */
 export async function sectorOutlines(db:Pick<PoolClient,'query'>,records:readonly ClimbingRecord[],
   visibilities:readonly Visibility[],includeArchived=false):Promise<ClimbingRecord[]>{
-  const sectors=records.filter(r=>r.kind==='SECTOR');if(!sectors.length)return [...records];
-  const input=JSON.stringify(sectors.map(r=>({id:r.id,point:r.spatial.point,footprint:r.spatial.footprint})));
-  if(Buffer.byteLength(input)>32*1024*1024)throw Error('Sector outlines exceed their input bound');
-  const rows=(await db.query<{id:string;point:unknown;footprint:unknown}>(`WITH RECURSIVE
+  const containers=records.filter(r=>['SECTOR','AREA','REGION'].includes(r.kind));if(!containers.length)return [...records];
+  if(containers.length>50_000)throw Error('Place outlines exceed their input bound');
+  const readable=includeArchived?'editor_readable_ids':'readable_ids',scope=JSON.stringify([[...visibilities].sort(),includeArchived]);
+  // Cache only display inputs. Source delivery receipts and unrelated metadata
+  // must not make every pan/detail request rebuild the same complete geometry.
+  const fingerprint=async()=>(await db.query<{key:string}>(`WITH visible AS(
+    SELECT id,state->'record' r FROM climbing.records WHERE id IN(SELECT id FROM climbing.${readable}($1::text[]))
+  ) SELECT md5(coalesce(jsonb_agg(jsonb_build_array(id,r->'kind',r->'parentId',r->'generated',r->'sources',r->'grouping',
+    CASE WHEN (r->>'generated')::boolean AND r->'sources'='[]'::jsonb AND coalesce(r#>>'{grouping,membership}','AUTOMATIC')='AUTOMATIC'
+      AND r->>'kind' IN('SECTOR','AREA','REGION') THEN NULL ELSE r->'spatial' END) ORDER BY id)::text,'[]')) key
+    FROM visible WHERE r->>'kind' IN('SECTOR','AREA','REGION','BOULDER','LOW_CLIFF')`,[visibilities])).rows[0]!.key;
+  const key=await fingerprint(),cache=outlineCache.get(db)??new Map<string,OutlineEntry>();outlineCache.set(db,cache);
+  let entry=cache.get(scope);
+  if(entry?.key!==key){
+  // Resolve every sibling in the authorized scope, even for a single-record or
+  // paged read. Camera bounds and response pagination never change the borders.
+  // Voronoi cells belong to member positions, not container centroids. A shared
+  // approximate coordinate splits its cell into deterministic wedges meeting at
+  // that exact point, so every owner contains it without positive-area overlap.
+  const compute=async()=>(await db.query<OutlineRow>(`WITH RECURSIVE
     visible AS MATERIALIZED (
       SELECT id,state->'record' r FROM climbing.records
-      WHERE id IN(SELECT id FROM climbing.${includeArchived?'editor_readable_ids':'readable_ids'}($2::text[]))
+      WHERE id IN(SELECT id FROM climbing.${readable}($1::text[]))
+    ), siblings AS (
+      SELECT v.id,v.r,coalesce(v.r->>'parentId','')||':'||(v.r->>'kind') family,
+        (v.r->>'generated')::boolean AND v.r->'sources'='[]'::jsonb AND
+          coalesce(v.r#>>'{grouping,membership}','AUTOMATIC')='AUTOMATIC' automatic
+      FROM visible v WHERE v.r->>'kind' IN('SECTOR','AREA','REGION')
     ), ancestry AS (
       SELECT id member,r->>'parentId' parent,ST_SetSRID(ST_GeomFromGeoJSON(r->'spatial'->'point'),4326) point,1 depth
       FROM visible WHERE r->>'kind' IN('BOULDER','LOW_CLIFF') AND r->'spatial'->'point'<>'null'::jsonb
       UNION ALL SELECT a.member,p.r->>'parentId',a.point,a.depth+1
-      FROM ancestry a JOIN visible p ON p.id=a.parent WHERE p.r->>'kind'='SECTOR' AND a.depth<35
-    ), wanted AS (
-      SELECT id,ST_SetSRID(ST_GeomFromGeoJSON(point),4326) label,
-        ST_SetSRID(ST_GeomFromGeoJSON(footprint),4326) original
-      FROM jsonb_to_recordset($1::jsonb) x(id text,point jsonb,footprint jsonb)
+      FROM ancestry a JOIN visible p ON p.id=a.parent WHERE a.depth<35
     ), members AS (
-      SELECT w.id,w.label,w.original,ST_Collect(a.point ORDER BY a.member) points
-      FROM wanted w JOIN ancestry a ON a.parent=w.id GROUP BY w.id,w.label,w.original
+      SELECT s.id,s.family,CASE WHEN s.automatic THEN NULL
+        ELSE ST_SetSRID(ST_GeomFromGeoJSON(NULLIF(s.r->'spatial'->'point','null'::jsonb)),4326) END label,
+        CASE WHEN s.automatic THEN NULL
+          ELSE ST_SetSRID(ST_GeomFromGeoJSON(NULLIF(s.r->'spatial'->'footprint','null'::jsonb)),4326) END original,
+        ST_Collect(a.point ORDER BY a.member) FILTER(WHERE a.point IS NOT NULL) points
+      FROM siblings s LEFT JOIN ancestry a ON a.parent=s.id GROUP BY s.id,s.family,s.r,s.automatic
+    ), authored_ancestry AS (
+      SELECT m.id member,v.r->>'parentId' parent,coalesce(m.original,CASE WHEN m.points IS NULL THEN m.label END) shape,1 depth
+      FROM members m JOIN visible v USING(id)
+      UNION ALL SELECT a.member,p.r->>'parentId',a.shape,a.depth+1
+      FROM authored_ancestry a JOIN visible p ON p.id=a.parent WHERE a.depth<35
     ), combined AS (
-      SELECT *,CASE WHEN original IS NULL THEN points ELSE ST_Collect(original,points) END all_geometry FROM members
-    ), normalized AS (
-      SELECT *,ST_XMax(Box3D(all_geometry))-ST_XMin(Box3D(all_geometry))>180 shifted FROM combined
+      SELECT m.*,ST_Collect(ARRAY[m.original,m.points,ST_Collect(a.shape),
+        CASE WHEN m.original IS NULL AND m.points IS NULL AND ST_Collect(a.shape) IS NULL THEN m.label END]) geometry,
+        EXISTS(SELECT 1 FROM siblings child WHERE child.r->>'parentId'=m.id) children
+      FROM members m LEFT JOIN authored_ancestry a ON a.parent=m.id GROUP BY m.id,m.family,m.label,m.original,m.points
     ), checked AS (
-      SELECT *,CASE WHEN shifted THEN ST_ShiftLongitude(original) ELSE original END boundary,
-        CASE WHEN shifted THEN ST_ShiftLongitude(points) ELSE points END positions,
-        CASE WHEN shifted THEN ST_ShiftLongitude(all_geometry) ELSE all_geometry END geometry FROM normalized
+      SELECT *,ST_XMax(Box3D(geometry))-ST_XMin(Box3D(geometry))>180 shifted FROM combined WHERE NOT ST_IsEmpty(geometry)
+    ), envelopes AS (
+      SELECT *,CASE WHEN original IS NOT NULL AND NOT children AND (points IS NULL OR ST_Covers(
+          CASE WHEN shifted THEN ST_ShiftLongitude(original) ELSE original END,
+          CASE WHEN shifted THEN ST_ShiftLongitude(points) ELSE points END))
+        THEN CASE WHEN shifted THEN ST_ShiftLongitude(original) ELSE original END
+        ELSE ST_Buffer(ST_ConvexHull(CASE WHEN shifted THEN ST_ShiftLongitude(geometry) ELSE geometry END),0.000225) END envelope
+      FROM checked
     ), expanded AS (
-      SELECT *,CASE WHEN boundary IS NOT NULL AND ST_Covers(boundary,positions) THEN boundary
-        ELSE ST_Buffer(ST_ConvexHull(geometry)::geography,25)::geometry END outline FROM checked
-    ), local AS (
-      SELECT *,CASE WHEN ST_XMax(Box3D(outline))-ST_XMin(Box3D(outline))>180
-        THEN ST_ShiftLongitude(outline) ELSE outline END footprint FROM expanded
+      SELECT *,ST_CollectionExtract(ST_WrapX(ST_WrapX(envelope,180,-360),-180,360),3) outline FROM envelopes
+    ), family_geometry AS (
+      SELECT family,ST_Collect(outline) geometry FROM expanded GROUP BY family
+    ), families AS (
+      SELECT *,ST_XMax(Box3D(geometry))-ST_XMin(Box3D(geometry))>180 AND
+        ST_XMax(Box3D(geometry))-ST_XMin(Box3D(geometry))>ST_XMax(Box3D(ST_ShiftLongitude(geometry)))-ST_XMin(Box3D(ST_ShiftLongitude(geometry))) shifted FROM family_geometry
+    ), local AS MATERIALIZED (
+      SELECT e.id,e.family,e.label,e.points,v.r->>'parentId' parent,f.shifted,
+        CASE WHEN f.shifted THEN ST_UnaryUnion(ST_ShiftLongitude(e.outline)) ELSE e.outline END outline,
+        coalesce(e.points,ST_PointOnSurface(e.outline)) seeds
+      FROM expanded e JOIN families f USING(family) JOIN visible v ON v.id=e.id
+    ), crowded AS (
+      SELECT DISTINCT a.family FROM local a JOIN local b ON a.family=b.family AND a.id<b.id
+      WHERE a.outline && b.outline AND ST_Area(ST_Intersection(a.outline,b.outline))>0
+    ), seed_owners AS (
+      SELECT DISTINCT l.id,l.parent,p.geom canonical FROM local l CROSS JOIN LATERAL ST_Dump(l.seeds) p
+    ), ranked_owners AS (
+      SELECT *,row_number() OVER(PARTITION BY canonical,parent ORDER BY id) n,
+        count(*) OVER(PARTITION BY canonical,parent) siblings FROM seed_owners
+    ), spans AS (
+      SELECT r.id,r.parent,r.canonical,2*pi()*(r.n-1)/r.siblings low,2*pi()*r.n/r.siblings high,1 depth
+      FROM ranked_owners r WHERE r.parent IS NULL OR NOT EXISTS(
+        SELECT 1 FROM seed_owners p WHERE p.id=r.parent AND p.canonical=r.canonical)
+      UNION ALL SELECT c.id,c.parent,c.canonical,p.low+(p.high-p.low)*(c.n-1)/c.siblings,
+        p.low+(p.high-p.low)*c.n/c.siblings,p.depth+1 FROM ranked_owners c
+        JOIN spans p ON p.id=c.parent AND p.canonical=c.canonical WHERE p.depth<35
+    ), sites AS (
+      SELECT l.family,p.canonical,CASE WHEN l.shifted THEN ST_ShiftLongitude(p.canonical) ELSE p.canonical END point,
+        array_agg(DISTINCT l.id ORDER BY l.id) owners
+      FROM local l JOIN crowded c USING(family) JOIN seed_owners p ON p.id=l.id GROUP BY l.family,l.shifted,p.canonical
+    ), diagrams AS (
+      SELECT s.family,CASE WHEN count(*)=1 THEN ST_Envelope(ST_Collect(l.outline))
+        ELSE ST_VoronoiPolygons(ST_Collect(s.point),0,ST_Envelope(ST_Collect(l.outline))) END cells
+      FROM sites s JOIN (SELECT family,ST_Collect(outline) outline FROM local GROUP BY family) l USING(family) GROUP BY s.family
+    ), cells AS (
+      SELECT d.family,p.geom cell FROM diagrams d CROSS JOIN LATERAL ST_Dump(d.cells) p
+    ), territories AS (
+      SELECT s.family,s.point,s.canonical,s.owners,c.cell,
+        greatest(ST_XMax(Box3D(c.cell))-ST_XMin(Box3D(c.cell)),ST_YMax(Box3D(c.cell))-ST_YMin(Box3D(c.cell)))*4 radius
+      FROM sites s JOIN cells c ON c.family=s.family AND ST_Covers(c.cell,s.point)
+    ), pieces AS (
+      SELECT owner.id,CASE WHEN cardinality(t.owners)=1 THEN t.cell ELSE ST_Intersection(t.cell,
+        ST_MakePolygon(ST_MakeLine(ARRAY[t.point]||ARRAY(
+          SELECT ST_SetSRID(ST_MakePoint(ST_X(t.point)+t.radius*cos(span.low+(span.high-span.low)*step/16.0),
+            ST_Y(t.point)+t.radius*sin(span.low+(span.high-span.low)*step/16.0)),4326)
+          FROM generate_series(0,16) step ORDER BY step)||ARRAY[t.point]))) END piece
+      FROM territories t CROSS JOIN LATERAL unnest(t.owners) WITH ORDINALITY owner(id,n)
+      JOIN spans span ON span.id=owner.id AND span.canonical=t.canonical
+    ), territories_by_owner AS (
+      SELECT id,ST_UnaryUnion(ST_Collect(piece)) territory FROM pieces GROUP BY id
+    ), clipped AS (
+      SELECT l.*,CASE WHEN t.territory IS NULL THEN l.outline
+        ELSE ST_CollectionExtract(ST_Intersection(l.outline,t.territory),3) END footprint
+      FROM local l LEFT JOIN territories_by_owner t USING(id)
+    ), nested AS (
+      SELECT c.id,c.parent,c.shifted,c.footprint,1 depth FROM clipped c
+      WHERE c.parent IS NULL OR NOT EXISTS(SELECT 1 FROM clipped p WHERE p.id=c.parent)
+      UNION ALL SELECT c.id,c.parent,p.shifted,CASE WHEN ST_Covers(p.footprint,
+        CASE WHEN c.shifted<>p.shifted THEN ST_UnaryUnion(ST_ShiftLongitude(c.footprint)) ELSE c.footprint END)
+        THEN CASE WHEN c.shifted<>p.shifted THEN ST_UnaryUnion(ST_ShiftLongitude(c.footprint)) ELSE c.footprint END
+        ELSE ST_CollectionExtract(ST_Intersection(p.footprint,
+        CASE WHEN c.shifted<>p.shifted THEN ST_UnaryUnion(ST_ShiftLongitude(c.footprint)) ELSE c.footprint END),3) END,p.depth+1
+      FROM clipped c JOIN nested p ON p.id=c.parent WHERE p.depth<35
     ), labels AS (
-      SELECT id,footprint,CASE WHEN label IS NOT NULL AND ST_Covers(footprint,
-        CASE WHEN shifted THEN ST_ShiftLongitude(label) ELSE label END)
-        THEN CASE WHEN shifted THEN ST_ShiftLongitude(label) ELSE label END ELSE ST_PointOnSurface(footprint) END point
-      FROM local
-    ) SELECT id,ST_AsGeoJSON(CASE WHEN ST_X(point)>180 THEN ST_ShiftLongitude(point) ELSE point END,15)::jsonb point,
-      ST_AsGeoJSON(CASE WHEN ST_XMax(Box3D(footprint))>180 THEN ST_ShiftLongitude(footprint) ELSE footprint END,15)::jsonb footprint
-      FROM labels`,[input,visibilities])).rows;
-  const byId=new Map(rows.map(row=>[row.id,{point:PointSchema.parse(row.point),footprint:PolygonSchema.parse(row.footprint)}]));
-  return records.map(record=>{const shape=byId.get(record.id);return shape?{...record,spatial:{...record.spatial,...shape}}:record;});
+      SELECT c.id,n.shifted,n.footprint,coalesce(c.label,CASE WHEN c.shifted THEN ST_ShiftLongitude(ST_PointOnSurface(c.outline))
+        ELSE ST_PointOnSurface(c.outline) END) point FROM clipped c JOIN nested n USING(id)
+    ), wrapped AS MATERIALIZED (
+      SELECT l.id,c.parent,n.depth,l.point,
+        ST_CollectionExtract(ST_WrapX(ST_WrapX(l.footprint,180,-360),-180,360),3) footprint
+      FROM labels l JOIN clipped c USING(id) JOIN nested n USING(id) WHERE NOT ST_IsEmpty(l.footprint)
+    ), linework AS (
+      SELECT ST_UnaryUnion(ST_Collect(ST_Boundary(footprint))) geometry FROM wrapped
+    ), faces AS MATERIALIZED (
+      SELECT row_number() OVER() face,p.geom geometry,ST_PointOnSurface(p.geom) point
+      FROM (SELECT ST_Polygonize(geometry) geometry FROM linework) network CROSS JOIN LATERAL ST_Dump(network.geometry) p
+    ), owners AS (
+      SELECT DISTINCT ON(f.face) f.face,w.id,w.parent,f.geometry FROM faces f JOIN wrapped w
+        ON w.footprint&&f.point AND ST_Covers(w.footprint,f.point)
+      ORDER BY f.face,w.depth DESC,w.id
+    ), inherited_faces AS (
+      SELECT face,id,parent,geometry,1 depth FROM owners
+      UNION ALL SELECT f.face,p.id,p.parent,f.geometry,f.depth+1 FROM inherited_faces f JOIN wrapped p ON p.id=f.parent WHERE f.depth<35
+    ), assembled AS (
+      SELECT id,ST_UnaryUnion(ST_Collect(geometry)) footprint FROM inherited_faces GROUP BY id
+    ) SELECT a.id,ST_AsGeoJSON(w.point,17)::jsonb point,
+      ST_AsGeoJSON(CASE WHEN ST_Equals(a.footprint,w.footprint) THEN w.footprint ELSE a.footprint END,17)::jsonb footprint
+      FROM assembled a JOIN wrapped w USING(id)`,[visibilities])).rows;
+    const installed={key,rows:Promise.resolve([] as OutlineRow[])};
+    installed.rows=(async()=>{
+      try{
+        const rows=await compute();
+        if(await fingerprint()!==key&&cache.get(scope)===installed)cache.delete(scope);
+        return rows;
+      }catch(error){if(cache.get(scope)===installed)cache.delete(scope);throw error;}
+    })();
+    entry=installed;cache.set(scope,entry);
+    if(cache.size>16)cache.delete(cache.keys().next().value!);
+  }
+  const rows=await entry.rows;
+  const byId=new Map(rows.map(row=>[row.id,{point:PointSchema.parse(row.point),footprint:FootprintSchema.parse(row.footprint)}]));
+  return records.map(record=>{
+    const shape=byId.get(record.id);if(shape)return {...record,spatial:{...record.spatial,...structuredClone(shape)}};
+    return ['SECTOR','AREA','REGION'].includes(record.kind)&&record.generated&&!record.sources.length&&record.grouping?.membership!=='EXPLICIT'
+      ?{...record,spatial:{...record.spatial,point:null,footprint:null}}:record;
+  });
 }

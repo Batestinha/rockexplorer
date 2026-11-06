@@ -2,7 +2,7 @@ import {describe,it,expect} from 'vitest';
 import {ClimbingRecordSchema,assertClimbingGraph,type ClimbingRecord} from '../../../dist/climbing/model.js';
 import {canonicalValue,newHumanRecord,resolveRecordState,contribute,type RecordState} from '../../../dist/climbing/record-state.js';
 import {learningSupport} from '../../../dist/climbing/learning.js';
-import {reconcileAutomaticGrouping,type GroupingGeometry} from '../src/grouping.js';
+import {reconcileAutomaticGrouping,geographicChanges,type GroupingGeometry} from '../src/grouping.js';
 const distances={sectorMetres:50,areaMetres:500,regionMetres:5000};
 const identity=(kind:string,parts:readonly string[])=>kind.toLowerCase()+':'+parts.join(',');
 function state(id:string,kind:ClimbingRecord['kind'],parentId:string|null=null,x=0):RecordState{
@@ -31,6 +31,28 @@ const geometry:GroupingGeometry={
 };
 const records=(states:Map<string,RecordState>)=>[...states.values()].map(s=>s.record);
 describe('owner regrouping transaction plan',()=>{
+  it('retains existing mixed-visibility hierarchy during unrelated publication and keeps private coordinates out of its stored geometry',async()=>{
+    const root=validState('region','REGION'),area=validState('area','AREA','region'),sector=validState('sector','SECTOR','area');
+    const shared=validState('shared','BOULDER','sector'),hidden=validState('hidden','BOULDER','sector',0.1);
+    for(const s of [root,area,sector,shared]){s.record.visibility='MEMBERS';s.corrections.visibility='MEMBERS';}
+    const before=new Map([root,area,sector,shared,hidden].map(s=>[s.record.id,s]));
+    const renamed={...hidden,record:{...hidden.record,name:'New source label'}};
+    const scope=geographicChanges(before,new Map([['hidden',renamed]]));expect(scope.size).toBe(0);
+    const after=new Map([...before,...await reconcileAutomaticGrouping(before,distances,geometry,identity,new Map(),scope)]);
+    expect([...after.keys()].sort()).toEqual([...before.keys()].sort());
+    for(const [id,s] of before)expect(after.get(id)!.record.parentId).toBe(s.record.parentId);
+    for(const id of ['region','area','sector'])expect(after.get(id)!.record.spatial.point).toEqual(shared.record.spatial.point);
+    // Explicit policy reconciliation also preserves this valid mixed audience membership.
+    const regrouped=await reconcileAutomaticGrouping(after,distances,geometry,identity);
+    expect(regrouped.get('hidden')?.record.parentId??after.get('hidden')!.record.parentId).toBe('sector');
+  });
+  it('does not regroup a distant unrelated member when a different place receives a new position',async()=>{
+    const sector=validState('sector','SECTOR'),a=validState('a','BOULDER','sector'),b=validState('b','BOULDER','sector',0.1);
+    const before=new Map([sector,a,b].map(s=>[s.record.id,s]));
+    const after=new Map([...before,...await reconcileAutomaticGrouping(before,distances,geometry,identity,new Map(),new Set())]);
+    expect(after.get('a')!.record.parentId).toBe('sector');expect(after.get('b')!.record.parentId).toBe('sector');
+    expect(records(after).filter(r=>r.kind==='SECTOR')).toHaveLength(1);
+  });
   it('groups a newly positioned place without turning derived boundaries into observations or advanced stages',async()=>{
     const boulder=validState('boulder','BOULDER');boulder.record.grouping={membership:'AUTOMATIC',nameComponents:[]};
     const before=new Map([[boulder.record.id,boulder]]),changed=await reconcileAutomaticGrouping(before,distances,geometry,identity),after=new Map([...before,...changed]);

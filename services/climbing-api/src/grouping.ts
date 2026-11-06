@@ -1,6 +1,6 @@
 import {ClimbingRecordSchema,type ClimbingRecord,type RecordFields} from '../../../dist/climbing/model.js';
 import {canonicalValue,replaceRecordReferences,type RecordState} from '../../../dist/climbing/record-state.js';
-import {planGroups,GroupingDistancesSchema,type GroupingDistances,type GroupKind,type GroupEdge} from '../../../dist/climbing/grouping.js';
+import {planGroups,visibilityRank,GroupingDistancesSchema,type GroupingDistances,type GroupKind,type GroupEdge} from '../../../dist/climbing/grouping.js';
 import {completePhysicalHierarchy} from './physical-hierarchy.js';
 
 type Spatial=ClimbingRecord['spatial'];
@@ -12,6 +12,11 @@ export type GroupingIdentity=(kind:string,parts:readonly string[])=>string;
 const groupKinds=['SECTOR','AREA','REGION'] as const;
 const physical=(record:ClimbingRecord)=>record.kind==='BOULDER'||record.kind==='LOW_CLIFF';
 const active=(record:ClimbingRecord)=>!['BUSTED','ARCHIVED'].includes(record.stage);
+/** Routine publication must not reinterpret the membership of unrelated work. */
+export function geographicChanges(before:ReadonlyMap<string,RecordState>,changed:ReadonlyMap<string,RecordState>):Set<string>{
+  const signature=(r:ClimbingRecord|undefined)=>r&&[r.kind,r.parentId,r.visibility,active(r),r.spatial.point,r.spatial.footprint];
+  return new Set([...changed].filter(([id,state])=>canonicalValue(signature(before.get(id)?.record))!==canonicalValue(signature(state.record))).map(([id])=>id));
+}
 export function groupingChanges(before:ReadonlyMap<string,RecordState>,changed:ReadonlyMap<string,RecordState>){
   const result={SECTOR:{created:0,retired:0,movedMembers:0},AREA:{created:0,retired:0,movedMembers:0},REGION:{created:0,retired:0,movedMembers:0}};
   for(const [id,state] of changed){const r=state.record,prior=before.get(id)?.record;
@@ -29,9 +34,15 @@ export function groupingChanges(before:ReadonlyMap<string,RecordState>,changed:R
  * an observation, changes a physical position, or infers a development stage.
  * Source containers and authored membership remain fixed. */
 export async function reconcileAutomaticGrouping(input:ReadonlyMap<string,RecordState>,rawDistances:GroupingDistances,
-  geometry:GroupingGeometry,identity:GroupingIdentity,redirects=new Map<string,string>()):Promise<Map<string,RecordState>>{
+  geometry:GroupingGeometry,identity:GroupingIdentity,redirects=new Map<string,string>(),scope?:ReadonlySet<string>,
+  previous:ReadonlyMap<string,RecordState>=input):Promise<Map<string,RecordState>>{
   if(input.size>50_000)throw Error('Grouping exceeds its record bound');
-  const distances=GroupingDistancesSchema.parse(rawDistances),states=new Map(input);
+  const distances=GroupingDistancesSchema.parse(rawDistances),states=new Map(input),mutable=scope?new Set(scope):undefined;
+  const reshape=new Set<string>();
+  for(const id of scope??[])for(const graph of [previous,input]){
+    let next:string|null=id;const seen=new Set<string>();
+    while(next&&!seen.has(next)){seen.add(next);reshape.add(next);next=graph.get(next)?.record.parentId??null;}
+  }
   // A sector split derives complete approaches from one retained approach.
   // Later source/author changes still reach those copies; a copy's own human
   // corrections remain independent. Archived copies keep their history.
@@ -70,12 +81,14 @@ export async function reconcileAutomaticGrouping(input:ReadonlyMap<string,Record
     const members=candidates.filter(record=>!record.parentId||containerIds.has(record.parentId)).map(record=>({
       id:record.id,parentId:record.parentId,visibility:record.visibility,
       pinned:Boolean(record.parentId&&(!automatic.has(record.parentId)||record.grouping?.membership==='EXPLICIT'||
+        mutable&&!mutable.has(record.id)||
+        visibilityRank[states.get(record.parentId)!.record.visibility]<visibilityRank[record.visibility]||
         !record.generated&&!physical(record)&&record.sources.length)),
     }));
     const eligible=new Set(members.map(m=>m.id)),records=candidates.filter(r=>eligible.has(r.id));
     const metres=kind==='SECTOR'?distances.sectorMetres:kind==='AREA'?distances.areaMetres:distances.regionMetres;
     const plan=planGroups(kind,members,containers.map(r=>({id:r.id,name:r.name,visibility:r.visibility,automatic:automatic.has(r.id),
-      nameComponents:r.grouping?.nameComponents[0]===r.name?r.grouping.nameComponents:[]})),await geometry.edges(records,metres),identity);
+      nameComponents:r.grouping?.nameComponents[0]===r.name?r.grouping.nameComponents:[]})),members.some(m=>!m.pinned)?await geometry.edges(records,metres):[],identity);
     const successors=new Map<string,Set<string>>();
     for(const group of plan.groups)for(const member of group.members){const old=states.get(member)!.record.parentId;
       if(old){const next=successors.get(old)??new Set<string>();next.add(group.id);successors.set(old,next);}}
@@ -90,14 +103,20 @@ export async function reconcileAutomaticGrouping(input:ReadonlyMap<string,Record
       const {id:_id,revision:_revision,...fields}=record;
       states.set(record.id,{record,createdByHuman:false,generatedByOwner:true,contributions:[],corrections:{},derivations:fields});
       automatic.add(record.id);
+      mutable?.add(record.id);
     }
-    for(const move of plan.moved)replace(move.id,{parentId:move.to});
-    const shaped=plan.groups.filter(group=>automatic.has(group.id));
-    const envelopes=await geometry.envelopes(shaped.map(group=>({id:group.id,members:group.members.map(id=>states.get(id)!.record)})),kind);
+    for(const move of plan.moved){replace(move.id,{parentId:move.to});reshape.add(move.to);if(move.from)reshape.add(move.from);}
+    const shaped=plan.groups.filter(group=>automatic.has(group.id)&&(!mutable||group.created||reshape.has(group.id)||group.members.some(id=>mutable.has(id))));
+    const shapeInputs=shaped.map(group=>({id:group.id,members:group.members.map(id=>states.get(id)!.record)
+      .filter(member=>visibilityRank[member.visibility]<=visibilityRank[states.get(group.id)!.record.visibility])}));
+    const envelopes=await geometry.envelopes(shapeInputs.filter(group=>group.members.length),kind);
     for(const group of shaped){
-      const record=states.get(group.id)!.record,envelope=envelopes.get(group.id);if(!envelope)throw Error('Missing generated group boundary');
-      replace(group.id,{spatial:{...envelope,precision:'UNKNOWN',horizontalUncertaintyMetres:null,evidenceIds:[]},
+      const record=states.get(group.id)!.record,envelope=envelopes.get(group.id);
+      // A private child can belong to a public/member place, but its coordinates
+      // cannot become that parent's persisted public geometry.
+      replace(group.id,{spatial:{...(envelope??{point:null,footprint:null}),precision:'UNKNOWN',horizontalUncertaintyMetres:null,evidenceIds:[]},
         ...(group.names.length?{name:group.names[0]!}:{}),grouping:{membership:'AUTOMATIC',nameComponents:group.names}});
+      if(canonicalValue(record.spatial)!==canonicalValue(states.get(group.id)!.record.spatial))mutable?.add(group.id);
     }
     if(kind==='SECTOR')transferAccess(states,successors,replace,identity,redirects);
     const occupied=new Set([...states.values()].filter(s=>active(s.record)&&s.record.parentId).map(s=>s.record.parentId!));

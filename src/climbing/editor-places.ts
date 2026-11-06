@@ -1,5 +1,5 @@
 import {z} from 'zod';
-import {ClimbingRecordSchema,RecordIdSchema,PointSchema,PolygonSchema,DevelopmentStageSchema,type ClimbingRecord} from './model.js';
+import {ClimbingRecordSchema,RecordIdSchema,PointSchema,FootprintSchema,DevelopmentStageSchema,type ClimbingRecord} from './model.js';
 import {ClimbingExplorerIndex,ClimbingExplorerBoundError,explorerIntersects} from './explorer.js';
 import {ClimbingEditorBrowseIndex,ClimbingEditorBrowseQuerySchema,ClimbingCharacteristicReadSchema,EditorBrowseCursorError} from './editor-browse.js';
 import {buildMapNodesV1,MAP_PLACE_EXPANSION_ZOOMS} from '../map/hierarchy.js';
@@ -32,7 +32,7 @@ export type ClimbingEditorPlace=ClimbingEditorPlaceCommon&(
     originatingCandidateId:null;notes:string});
 export const ClimbingEditorPlaceSchema:z.ZodType<ClimbingEditorPlace>=z.discriminatedUnion('kind',[
   z.object({...Common,kind:z.enum(['REGION','AREA','SECTOR','SEARCH_AREA','PLACE']),labelPoint:PointSchema.nullable(),
-    footprint:PolygonSchema.nullable(),revealChildrenAtZoom:z.number().min(0).max(22),
+    footprint:FootprintSchema.nullable(),revealChildrenAtZoom:z.number().min(0).max(22),
     groupCounts:z.object({eligible:z.number().int().nonnegative(),advanced:z.number().int().nonnegative()}).strict(),
   }).strict(),
   z.object({...Common,kind:z.literal('BOULDER'),featureKind:z.enum(['BOULDER','LOW_CLIFF']),location:PointSchema.nullable(),
@@ -67,6 +67,11 @@ export const ClimbingEditorMapNodeSchema=z.discriminatedUnion('kind',[
 export const ClimbingEditorPlacesPageSchema=z.object({schemaVersion:z.literal(1),contract:z.literal('rockexplorer.editor-places.v1'),
   places:z.array(ClimbingEditorPlaceSchema).max(5000),nodes:z.array(ClimbingEditorMapNodeSchema).max(5000),
   parentPlaceId:RecordIdSchema.nullable(),truncated:z.boolean(),nextCursor:z.string().max(512).nullable(),revision:z.string()}).strict();
+export const ClimbingEditorWorkspaceSchema=z.object({
+  revision:z.string(),places:z.array(ClimbingEditorPlaceSchema).max(50_000),
+  access:z.array(ClimbingRecordSchema).max(50_000).default([]),
+  problems:z.array(z.object({record:ClimbingRecordSchema.refine(record=>record.kind==='PROBLEM'),updatedAt:z.string().datetime({offset:true})}).strict()).max(50_000),
+}).strict();
 export const ClimbingEditorPlaceListEntrySchema=z.object({placeId:RecordIdSchema,name:z.string(),kind:ClimbingEditorPlaceKindSchema,
   source:z.literal('ROCKEXPLORER'),featureKind:z.enum(['BOULDER','LOW_CLIFF']).nullable(),lifecycle:DevelopmentStageSchema,
   parentPlaceId:RecordIdSchema.nullable(),depth:z.number().int().min(0).max(34),location:PointSchema.nullable(),hasChildren:z.boolean(),
@@ -82,6 +87,14 @@ const isPlace=(r:ClimbingRecord)=>physical(r)||ClimbingEditorPlaceKindSchema.saf
 export class ClimbingEditorPlacesIndex{
   private readonly places=new Map<string,ClimbingEditorPlace>();
   private readonly counts=new Map<string,{eligible:number;advanced:number}>();
+  workspace(){
+    const places=[...this.index.records.values()].filter(isPlace).map(record=>this.place(record.id)!);
+    const problems=[...this.index.records.values()].filter(record=>record.kind==='PROBLEM')
+      .map(record=>({record,updatedAt:this.index.item(record.id)!.updatedAt}));
+    if(places.length>50_000||problems.length>50_000)throw new ClimbingExplorerBoundError('Editor workspace exceeds its bound');
+    const access=[...this.index.records.values()].filter(record=>['APPROACH','PARKING','PATH_SEGMENT'].includes(record.kind));
+    return ClimbingEditorWorkspaceSchema.parse({revision:this.index.revision,places,problems,access});
+  }
   constructor(private readonly index:ClimbingExplorerIndex){
     for(const r of index.records.values())if(physical(r)){
       const path=index.item(r.id)!.path,active=!path.some(p=>['BUSTED','ARCHIVED'].includes(index.records.get(p.id)!.stage));

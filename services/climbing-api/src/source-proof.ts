@@ -18,7 +18,7 @@ function endpoint(value:Endpoint):Endpoint{
     value.token.length<32||value.token.length>4096||/[\s\x00-\x1f\x7f]/u.test(value.token))throw Error('Invalid evidence provider configuration');
   return {origin:url.origin,token:value.token};
 }
-async function boundedJson(response:Response,maximum:number,signal:AbortSignal){
+export async function boundedJson(response:Response,maximum:number,signal:AbortSignal){
   if(!response.ok||response.headers.get('content-type')?.split(';')[0]!=='application/json'){
     await response.body?.cancel();throw new SourceProofFailure();
   }

@@ -8,10 +8,13 @@ import {ClimbingReplicaSchema,type ClimbingReplicaConsumer} from './replica.js';
 import {MediaAttachSchema,ClimbingMediaDownloadSchema,type MediaAttach} from './media.js';
 import {FieldEditSchema,type FieldEdit} from './fields.js';
 import {ClimbingEditorBrowseQuerySchema,ClimbingEditorBrowsePageSchema} from './editor-browse.js';
-import {ClimbingEditorPlacesQuerySchema,ClimbingEditorPlacesPageSchema,ClimbingEditorPlaceDetailSchema,ClimbingEditorPlaceListSchema} from './editor-places.js';
+import {ClimbingEditorPlacesQuerySchema,ClimbingEditorPlacesPageSchema,ClimbingEditorPlaceDetailSchema,ClimbingEditorPlaceListSchema,ClimbingEditorWorkspaceSchema} from './editor-places.js';
 import {GroupingPolicySchema,GroupingPreviewRequestSchema,GroupingPreviewSchema,GroupingApplySchema,GroupingReceiptSchema} from './grouping.js';
 import {ParentCandidatesQuerySchema,ParentCandidatesSchema} from './parent-candidates.js';
 import {ClimbingSourceReviewSchema} from './source-review.js';
+import {AccessCommandSchema,type AccessCommand} from './access-command.js';
+import {ApproachMutationResponseV3Schema} from './access-v3.js';
+import {ClimbingSharingSchema} from './sharing.js';
 
 const Sequence=z.string().regex(/^\d{1,19}$/u);
 const Receipt=z.object({record:ClimbingRecordSchema,sequence:Sequence,replayed:z.boolean()}).strict();
@@ -32,6 +35,9 @@ export class ClimbingTransportError extends Error{
  * credential encoded by the application; it is never an asserted actor or a
  * locally calculated grant. Platform validates it on every core operation. */
 export class ClimbingClient{
+  sharing(credential:string,id:string,signal?:AbortSignal){
+    return this.request(credential,'GET','/v1/climbing/editor/sharing/'+encodeURIComponent(RecordIdSchema.parse(id)),ClimbingSharingSchema,undefined,signal);
+  }
   private readonly origin:string;
   constructor(origin:string,private readonly token:string,private readonly transport:typeof fetch=fetch){
     const url=new URL(origin);
@@ -39,7 +45,7 @@ export class ClimbingClient{
       !/^[A-Za-z0-9_-]{43}$/u.test(token))throw Error('Invalid climbing service configuration');
     this.origin=url.origin;
   }
-  private async request<T>(credential:string|undefined,method:'GET'|'POST'|'PATCH',path:string,schema:z.ZodType<T>,body?:unknown,signal?:AbortSignal):Promise<T>{
+  private async request<T>(credential:string|undefined,method:'GET'|'POST'|'PATCH',path:string,schema:z.ZodType<T,z.ZodTypeDef,unknown>,body?:unknown,signal?:AbortSignal):Promise<T>{
     if(credential===undefined?method!=='GET'||!/^\/internal\/v1\/climbing\/replica(?:\?|$)/u.test(path):!/^[A-Za-z0-9_-]{1,32768}$/u.test(credential))
       throw new ClimbingTransportError(401,'authorization_required');
     const controller=new AbortController(),abort=()=>controller.abort();
@@ -89,6 +95,12 @@ export class ClimbingClient{
     for(const [key,value] of Object.entries(query))if(value!==undefined)
       parameters.set(key,key==='characteristicFilters'?JSON.stringify(value):String(value));
     return this.request(credential,'GET','/v1/climbing/editor/places?'+parameters,ClimbingEditorPlacesPageSchema,undefined,signal);
+  }
+  editorWorkspace(credential:string,signal?:AbortSignal){
+    return this.request(credential,'GET','/v1/climbing/editor/workspace',ClimbingEditorWorkspaceSchema,undefined,signal);
+  }
+  access(credential:string,command:AccessCommand,signal?:AbortSignal){
+    return this.request(credential,'POST','/v1/climbing/access/commands',ApproachMutationResponseV3Schema,AccessCommandSchema.parse(command),signal);
   }
   async editorPlace(credential:string,id:string,signal?:AbortSignal){
     const result=await this.request(credential,'GET','/v1/climbing/editor/place?'+new URLSearchParams({id:RecordIdSchema.parse(id)}),

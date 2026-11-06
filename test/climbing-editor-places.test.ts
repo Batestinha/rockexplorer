@@ -16,6 +16,13 @@ function index(rows:ClimbingRecord[],epoch='one'){
     new Map([['saved-cliff','cliff']]),epoch));
 }
 describe('shared editor place presentation',()=>{
+  it('exports places and problems from one owner snapshot, including archived and unlocated records',()=>{
+    const rows=records(),problem=record('problem','PROBLEM','cliff');problem.stage='ARCHIVED';rows.push(problem);
+    const snapshot=index(rows,'workspace-revision').workspace();
+    expect(snapshot.revision).toBe('workspace-revision');
+    expect(snapshot.places.find(place=>place.placeId==='unlocated:source')?.record.spatial.point).toBeNull();
+    expect(snapshot.problems).toEqual([{record:problem,updatedAt:'2026-11-06T00:00:00.000Z'}]);
+  });
   it('keeps canonical identity, independent lifecycle, nesting and unknown position without inventing native metadata',()=>{
     const rows=records();rows[3]!.spatial={point:{type:'Point',coordinates:[-9,38]},footprint:null,precision:'APPROXIMATE',horizontalUncertaintyMetres:250,evidenceIds:['claim']};
     rows[2]!.characteristics=[{key:'TIDE_DEPENDENT',valueSchemaVersion:1,value:{}}];

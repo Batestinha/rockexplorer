@@ -8,14 +8,16 @@ import {GroupingPolicySchema} from '../../../dist/climbing/grouping.js';
 
 const OriginalSchema=z.object({origin:z.enum(['rockdev','rockdb']),id:RecordIdSchema,revision:z.string().min(1).max(512),
   payload:z.record(z.unknown()),sha256:z.string().regex(/^[a-f0-9]{64}$/u)}).strict();
+const SnapshotEntrySchema=z.object({state:RecordStateSchema,aliases:z.array(RecordIdSchema).max(4096),
+  originals:z.array(OriginalSchema).max(4096),
+  derivedFrom:z.array(z.object({origin:z.enum(['rockdev','rockdb']),id:RecordIdSchema}).strict()).max(4096).default([]),
+}).strict();
+const Entry:z.ZodType<z.output<typeof SnapshotEntrySchema>,z.ZodTypeDef,z.input<typeof SnapshotEntrySchema>>=SnapshotEntrySchema;
 export const ClimbingSnapshotSchema=z.object({
   snapshotId:z.string().uuid(),capturedAt:z.string().datetime(),
   origins:z.array(z.object({application:z.enum(['rockdev','rockdb']),watermark:z.string().min(1).max(512),
     recordCount:z.number().int().nonnegative().max(200000),exportSha256:z.string().regex(/^[a-f0-9]{64}$/u)}).strict()).min(1).max(2),
-  entries:z.array(z.object({state:RecordStateSchema,aliases:z.array(RecordIdSchema).max(4096),
-    originals:z.array(OriginalSchema).max(4096),
-    derivedFrom:z.array(z.object({origin:z.enum(['rockdev','rockdb']),id:RecordIdSchema}).strict()).max(4096).default([]),
-  }).strict()).max(50000),
+  entries:z.array(Entry).max(50000),
   // Assets and export metadata have no climbing identity of their own. Retain
   // them independently instead of inventing a place or attaching them arbitrarily.
   supportingOriginals:z.array(OriginalSchema).max(200000).default([]),

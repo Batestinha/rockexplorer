@@ -3,11 +3,15 @@ import {ClimbingRecordSchema,ClimbingKindSchema,RecordIdSchema,RevisionSchema,Vi
 
 const Common={id:RecordIdSchema,revision:RevisionSchema,available:z.boolean(),aliases:z.array(RecordIdSchema).max(250000)};
 const Cursor={through:z.string().regex(/^\d{1,19}$/u),hasMore:z.boolean()};
+export const ClimbingReplicaProvenanceSchema=z.object({sequence:z.string().regex(/^\d{1,19}$/u),
+  actor:z.string().min(1).max(512),decisionId:z.string().min(1).max(512),mutationId:z.string().uuid(),
+  occurredAt:z.string().datetime({offset:true})}).strict();
 /** Specialist replicas are disposable owner projections. The community worker
  * gets only the identity and grade fields it needs; it cannot edit records or
  * use this credential to authorize a human read. */
 export const ClimbingReplicaSchema=z.discriminatedUnion('consumer',[
-  z.object({consumer:z.literal('rockdev-cache'),...Cursor,entries:z.array(z.object({...Common,record:ClimbingRecordSchema}).strict()).max(250)}).strict(),
+  z.object({consumer:z.literal('rockdev-cache'),...Cursor,entries:z.array(z.object({...Common,record:ClimbingRecordSchema,
+    provenance:ClimbingReplicaProvenanceSchema.optional()}).strict()).max(250)}).strict(),
   z.object({consumer:z.literal('rockdb-community'),...Cursor,entries:z.array(z.object({...Common,
     kind:ClimbingKindSchema,visibility:VisibilitySchema,stage:DevelopmentStageSchema,
     grade:ClimbingRecordSchema.innerType().shape.grade}).strict()).max(250)}).strict(),

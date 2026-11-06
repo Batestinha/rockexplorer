@@ -25,7 +25,9 @@ suite('owner grouping geography',()=>{
     expect(edges[0]!.metres).toBeGreaterThan(17);expect(edges[0]!.metres).toBeLessThan(18);
     const dateline=await geometry.edges([record('east',179.9999,0),record('west',-179.9999,0)],50);
     expect(dateline).toHaveLength(1);expect(dateline[0]!.metres).toBeGreaterThan(22);expect(dateline[0]!.metres).toBeLessThan(23);
-    expect(await geometry.edges([rows[0]!,{...rows[1]!,visibility:'PUBLIC'}],50)).toEqual([]);
+    // Geometry is independent of access. The grouping planner checks whether
+    // each candidate membership preserves the child's existing audience.
+    expect(await geometry.edges([rows[0]!,{...rows[1]!,visibility:'PUBLIC'}],50)).toEqual(edges);
     const boundary=(await geometry.envelopes([{id:'date-line',members:[record('east',179.9999,0),record('west',-179.9999,0)]}],'SECTOR')).get('date-line')!;
     expect(Math.abs(boundary.point.coordinates[0])).toBeGreaterThan(179.99);
     expect((await pool.query('SELECT ST_Area(ST_GeomFromGeoJSON($1)::geography) area',[JSON.stringify(boundary.footprint)])).rows[0].area).toBeLessThan(10_000);

@@ -1,5 +1,5 @@
 import {z} from 'zod';
-import {RecordIdSchema,RevisionSchema,PointSchema,PolygonSchema,DevelopmentStageSchema,type ClimbingRecord} from './model.js';
+import {RecordIdSchema,RevisionSchema,PointSchema,FootprintSchema,DevelopmentStageSchema,type ClimbingRecord} from './model.js';
 
 const Basis={id:RecordIdSchema,expectedRevision:RevisionSchema};
 /** Small semantic commands keep a saved request independent of later reads.
@@ -10,7 +10,7 @@ export const PositionCommandSchema=z.object({...Basis,operation:z.literal('POSIT
 export const StageCommandSchema=z.object({...Basis,operation:z.literal('STAGE'),stage:DevelopmentStageSchema,
   observedAt:z.string().datetime({offset:true}).nullable()}).strict();
 export const GeometryCommandSchema=z.object({...Basis,operation:z.literal('GEOMETRY'),
-  point:PointSchema.nullable(),footprint:PolygonSchema.nullable()}).strict();
+  point:PointSchema.nullable(),footprint:FootprintSchema.nullable()}).strict();
 export const ReparentCommandSchema=z.object({...Basis,operation:z.literal('REPARENT'),parentId:RecordIdSchema.nullable(),
   expectedParentRevision:RevisionSchema.nullable(),membership:z.enum(['AUTOMATIC','EXPLICIT'])}).strict();
 export const SearchAreaRadiusSchema=z.number().int().min(5).max(500);

@@ -1,0 +1,81 @@
+import {randomUUID} from 'node:crypto';
+import type {Pool} from 'pg';
+import {MediaChangesSchema,MediaSnapshotProofSchema,type MediaSnapshotContent} from '../../../dist/climbing/media.js';
+import {canonicalHash} from './canonical-hash.js';
+import {boundedJson,SourceProofFailure} from './source-proof.js';
+import type {ClimbingStore} from './store.js';
+
+type Provider=MediaSnapshotContent['provider'];
+type Endpoint={origin:string;token:string};
+export class HttpMediaSnapshots{
+  constructor(private readonly endpoints:Partial<Record<Provider,Endpoint|undefined>>,private readonly transport:typeof fetch=fetch){
+    for(const endpoint of Object.values(endpoints)){
+      if(!endpoint)continue;
+      const url=new URL(endpoint.origin);
+      if(!['http:','https:'].includes(url.protocol)||url.pathname!=='/'||url.search||url.hash||url.username||url.password||
+        endpoint.token.length<32||endpoint.token.length>4096||/[\s\x00-\x1f\x7f]/u.test(endpoint.token))throw Error('Invalid media provider');
+    }
+  }
+  providers(){return (Object.keys(this.endpoints) as Provider[]).filter(provider=>this.endpoints[provider]!==undefined);}
+  private async request(provider:Provider,path:string,body?:unknown){
+    const endpoint=this.endpoints[provider];if(!endpoint)throw new SourceProofFailure();
+    const signal=AbortSignal.timeout(10000);
+    return boundedJson(await this.transport(endpoint.origin+'/v1/providers/rockdb-explorer/'+path,{
+      method:body?'POST':'GET',redirect:'error',signal,headers:{authorization:'Bearer '+endpoint.token,'content-type':'application/json','cache-control':'no-store'},
+      ...(body?{body:JSON.stringify(body)}:{})}),4*1024*1024,signal);
+  }
+  async changes(provider:Provider,after:string){
+    if(!/^\d{1,19}$/u.test(after))throw Error('Invalid media cursor');
+    const result=MediaChangesSchema.parse(await this.request(provider,'climbing-media-changes?after='+after+'&limit=20'));
+    let previous=BigInt(after);
+    for(const entry of result.entries){if(BigInt(entry.sequence)<=previous)throw new SourceProofFailure();previous=BigInt(entry.sequence);}
+    if(BigInt(result.through)!==previous||result.hasMore&&!result.entries.length)throw new SourceProofFailure();
+    return result;
+  }
+  async snapshot(provider:Provider,placeId:string){
+    const requestId=randomUUID(),proof=MediaSnapshotProofSchema.parse(await this.request(provider,'climbing-media-snapshot',{requestId,placeId}));
+    const {proofSha256,...unsigned}=proof,now=Date.now(),issued=Date.parse(proof.issuedAt),expires=Date.parse(proof.expiresAt);
+    if(proof.requestId!==requestId||proof.content.provider!==provider||proof.content.placeId!==placeId||canonicalHash(unsigned)!==proofSha256||
+      issued>now+30000||issued<now-120000||expires<=now||expires<=issued||expires-issued>120000)throw new SourceProofFailure();
+    return proof;
+  }
+}
+
+export class MediaSynchronization{
+  constructor(private readonly pool:Pool,private readonly store:Pick<ClimbingStore,'syncProviderMedia'>,private readonly provider:HttpMediaSnapshots){}
+  async poll(stopped:()=>boolean=()=>false){
+    let more=false,failure:unknown;
+    for(const provider of this.provider.providers()){
+      if(stopped())break;
+      const client=await this.pool.connect();let locked=false;
+      try{
+        locked=Boolean((await client.query("SELECT pg_try_advisory_lock(hashtextextended($1,0)) locked",['climbing:media:'+provider])).rows[0].locked);
+        if(!locked)continue;
+        await client.query('INSERT INTO climbing.media_provider_cursors(provider) VALUES($1) ON CONFLICT DO NOTHING',[provider]);
+        let after=(await client.query('SELECT through::text FROM climbing.media_provider_cursors WHERE provider=$1',[provider])).rows[0].through as string;
+        const page=await this.provider.changes(provider,after);
+        for(const entry of page.entries){
+          if(stopped())break;
+          const snapshot=await this.provider.snapshot(provider,entry.placeId);
+          if(BigInt(snapshot.content.revision)<BigInt(entry.sequence))throw new SourceProofFailure();
+          await this.store.syncProviderMedia(snapshot.content,()=>this.provider.snapshot(provider,entry.placeId));
+          const updated=await client.query(`UPDATE climbing.media_provider_cursors SET through=$3,refreshed_at=clock_timestamp()
+            WHERE provider=$1 AND through=$2`,[provider,after,entry.sequence]);
+          if(updated.rowCount!==1)throw Error('Media provider cursor changed');after=entry.sequence;
+        }
+        more||=page.hasMore;
+      }catch(error){failure??=error;}finally{
+        try{if(locked)await client.query("SELECT pg_advisory_unlock(hashtextextended($1,0))",['climbing:media:'+provider]);}
+        finally{client.release();}
+      }
+    }
+    if(failure)throw failure;
+    return more;
+  }
+}
+export function startMediaSynchronization(service:MediaSynchronization,onError:(error:unknown)=>void){
+  let stopped=false,timer:ReturnType<typeof setTimeout>|undefined,pending:Promise<void>|undefined;
+  const run=async()=>{let more=false;try{more=await service.poll(()=>stopped);}catch(error){onError(error);}
+    if(!stopped){timer=setTimeout(()=>{pending=run();},more?100:5000);timer.unref();}};
+  pending=run();return async()=>{stopped=true;if(timer)clearTimeout(timer);await pending;};
+}

@@ -41,4 +41,13 @@ describe('owner geographic grouping',()=>{
     expect(result.groups).toEqual([{id:'group',members:['private'],created:false,names:['Protected name']},
       {id:'new:public',members:['public'],created:true,names:[]}]);
   });
+  it('lets a private member join a visible existing sector without publishing protected anchors',()=>{
+    const shared={...member('shared','sector',true),visibility:'MEMBERS' as const};
+    const sector={...container('sector',false,'Beach'),visibility:'MEMBERS' as const};
+    expect(planGroups('SECTOR',[shared,member('private')],[sector],[{a:'shared',b:'private',metres:1}],identity).groups)
+      .toEqual([{id:'sector',members:['private','shared'],created:false,names:['Beach']}]);
+    const hidden=member('hidden','sector',true),publicMember={...member('public'),visibility:'PUBLIC' as const};
+    expect(planGroups('SECTOR',[hidden,publicMember],[sector],[{a:'hidden',b:'public',metres:1}],identity).groups)
+      .toEqual([{id:'sector',members:['hidden'],created:false,names:['Beach']},{id:'new:public',members:['public'],created:true,names:[]}]);
+  });
 });

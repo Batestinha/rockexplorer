@@ -1,23 +1,26 @@
 import {createHash} from 'node:crypto';
 import type {Pool,PoolClient} from 'pg';
 import {ClimbingRecordSchema,RecordIdSchema,assertClimbingGraph,type ClimbingRecord,type Visibility} from '../../../dist/climbing/model.js';
-import {RecordStateSchema,contribute,editRecord,observeRecord,newHumanRecord,newSourceRecord,canonicalValue,CoreConflict,
-  MergeSchema,ClimbingCommandBatchSchema,mergeRecordStates,replaceRecordReferences,type Merge,type Contribution,type Edit,type Observe,type RecordState,type ClimbingCommandBatch} from '../../../dist/climbing/record-state.js';
+import {RecordStateSchema,contribute,editRecord,observeRecord,problemLifecycle,orderPhotos,newHumanRecord,newSourceRecord,canonicalValue,CoreConflict,
+  MergeSchema,ClimbingCommandBatchSchema,mergeRecordStates,replaceRecordReferences,resolveRecordState,type Merge,type Contribution,type Edit,type Observe,type RecordState,type ClimbingCommandBatch} from '../../../dist/climbing/record-state.js';
 import {learningSupport} from '../../../dist/climbing/learning.js';
 import {ClimbingExplorerIndex} from '../../../dist/climbing/explorer.js';
 import {ClimbingEvidenceSchema} from '../../../dist/climbing/evidence.js';
 import {canonicalHash} from './canonical-hash.js';
 import {ClimbingReplicaSchema,type ClimbingReplicaConsumer} from '../../../dist/climbing/replica.js';
-import {MediaAttachSchema,type MediaAttach,type MediaProof} from '../../../dist/climbing/media.js';
+import {MediaAttachSchema,MediaSnapshotContentSchema,type MediaSnapshotContent,type MediaSnapshotProof,type MediaAttach,type MediaProof} from '../../../dist/climbing/media.js';
 import {FieldEditSchema,fieldPatch,type FieldEdit} from '../../../dist/climbing/fields.js';
 import {GroupingPolicySchema,GroupingPreviewRequestSchema,GroupingPreviewSchema,GroupingApplySchema,GroupingReceiptSchema} from '../../../dist/climbing/grouping.js';
-import {reconcileAutomaticGrouping,groupingChanges} from './grouping.js';
+import {reconcileAutomaticGrouping,groupingChanges,geographicChanges} from './grouping.js';
 import {PostgisGroupingGeometry} from './grouping-geometry.js';
 import {applyPlaceCommand} from '../../../dist/climbing/place-command-state.js';
 import {placeCreationRecord} from '../../../dist/climbing/place-command.js';
+import {AccessCommandSchema,type AccessCommand} from '../../../dist/climbing/access-command.js';
+import {reduceAccessCommand} from '../../../dist/climbing/access-state.js';
 import {parentCandidates} from '../../../dist/climbing/parent-candidates.js';
 import {sourceReview} from '../../../dist/climbing/source-review.js';
 import {sectorOutlines,invalidateSectorOutlines} from './sector-outlines.js';
+import {ClimbingSharingSchema} from '../../../dist/climbing/sharing.js';
 
 export type CoreActor={id:string;decisionId:string;scope?:readonly Visibility[];authorizations?:{permission:string;decisionId:string}[]};
 export type CoreReceipt={record:ClimbingRecord;sequence:string;replayed:boolean};
@@ -30,6 +33,14 @@ const visible=(includeArchived:boolean)=>`id IN(SELECT id FROM climbing.${includ
  * its credentials. A write, its aliases, history and acknowledgement commit once. */
 export class ClimbingStore{
   constructor(private readonly pool:Pool){}
+  async sharing(id:string,visibilities:readonly Visibility[]){
+    RecordIdSchema.parse(id);
+    const row=(await this.pool.query(`SELECT id,revision,state#>>'{record,stage}' stage,climbing.record_audiences(id) audiences
+      FROM climbing.records WHERE id=coalesce((SELECT record_id FROM climbing.aliases WHERE alias=$2),$2)
+      AND ${visible(true)}`,[visibilities,id])).rows[0];
+    if(!row)throw new CoreUnavailable('Record unavailable');
+    return ClimbingSharingSchema.parse({...row,revision:Number(row.revision)});
+  }
   async parentCandidates(visibilities:readonly Visibility[],raw:unknown){
     const index=await this.explorer(visibilities),geometry=new PostgisGroupingGeometry(this.pool);
     return parentCandidates(index,raw,(records,point)=>geometry.parentMeasurements(records,point));
@@ -218,8 +229,11 @@ export class ClimbingStore{
       const ids=[...new Set(events.map(event=>event.record_id as string))];
       const bound=(await client.query('SELECT coalesce(sum(pg_column_size(state)),0)::text bytes FROM climbing.records WHERE id=ANY($1::text[])',[ids])).rows[0];
       if(Number(bound.bytes)>24*1024*1024)throw Error('Replica page exceeds its bound');
-      const rows=(await client.query(`SELECT id,state->'record' record,id IN(SELECT id FROM climbing.readable_ids($2::text[])) available
-        FROM climbing.records WHERE id=ANY($1::text[]) ORDER BY id COLLATE "C"`,[ids,scopes])).rows;
+      const rows=(await client.query(`SELECT id,state->'record' record,id IN(SELECT id FROM climbing.readable_ids($2::text[])) available,
+        (SELECT jsonb_build_object('sequence',c.sequence::text,'actor',c.actor,'decisionId',c.decision_id,
+          'mutationId',c.mutation_id,'occurredAt',c.created_at) FROM climbing.changes c
+          WHERE c.record_id=r.id AND c.revision=r.revision ORDER BY c.sequence DESC LIMIT 1) provenance
+        FROM climbing.records r WHERE id=ANY($1::text[]) ORDER BY id COLLATE "C"`,[ids,scopes])).rows;
       const aliases=(await client.query('SELECT alias,record_id FROM climbing.aliases WHERE record_id=ANY($1::text[]) ORDER BY alias COLLATE "C" LIMIT 250001',[ids])).rows;
       if(aliases.length>250000)throw Error('Replica aliases exceed their bound');
       const byId=new Map<string,string[]>();for(const row of aliases){
@@ -229,7 +243,7 @@ export class ClimbingStore{
       const projected=consumer==='rockdev-cache'?await sectorOutlines(client,records,scopes):records;
       const entries=rows.map((row,i)=>{
         const record=projected[i]!,common={id:record.id,revision:record.revision,available:Boolean(row.available),aliases:byId.get(record.id)??[]};
-        return consumer==='rockdev-cache'?{...common,record}:{...common,kind:record.kind,visibility:record.visibility,stage:record.stage,grade:record.grade};
+        return consumer==='rockdev-cache'?{...common,record,...(row.provenance?{provenance:row.provenance}:{})}:{...common,kind:record.kind,visibility:record.visibility,stage:record.stage,grade:record.grade};
       });
       const result=ClimbingReplicaSchema.parse({consumer,through:events.at(-1)?.sequence??after,hasMore:events.length===limit,entries});
       if(Buffer.byteLength(JSON.stringify(result))>30*1024*1024)throw Error('Replica page exceeds its bound');
@@ -291,7 +305,8 @@ export class ClimbingStore{
     const policy=(await client.query('SELECT policy FROM climbing.grouping_policy_revisions ORDER BY revision DESC LIMIT 1')).rows[0];
     if(policy){
       const grouped=await reconcileAutomaticGrouping(new Map([...current,...changed]),GroupingPolicySchema.parse(policy.policy).distances,
-        new PostgisGroupingGeometry(client),this.groupingIdentity(identitySeed),redirects);
+        new PostgisGroupingGeometry(client),this.groupingIdentity(identitySeed),redirects,
+        operation==='GROUPING_POLICY'?undefined:geographicChanges(current,changed),current);
       for(const [id,state] of grouped){
         changed.set(id,{...state,record:{...state.record,revision:(current.get(id)?.record.revision??0)+1}});
         if(!current.has(id))adopted.set(id,id);
@@ -302,8 +317,10 @@ export class ClimbingStore{
     for(const id of [...adopted.values(),...redirects.values()])if(!changed.has(id)&&current.has(id)){
       const before=current.get(id)!;changed.set(id,{...before,record:{...before.record,revision:before.record.revision+1}});
     }
-    invalidateSectorOutlines(current,changed);
     await this.authorizeWrite(client,actor,[...changed.values()].map(state=>state.record),new Set([...changed.keys()].filter(id=>!current.has(id))));
+    // Revisions for neighbouring display outlines are owner-side cache
+    // invalidations. They do not authorize the caller to edit hidden siblings.
+    invalidateSectorOutlines(current,changed);
     assertClimbingGraph([...new Map([...current,...changed]).values()].map(state=>state.record));
     const dependants=(await client.query(`WITH RECURSIVE affected(id) AS (
       SELECT record_id FROM climbing.read_dependencies WHERE target_id=ANY($1::text[])
@@ -355,7 +372,7 @@ export class ClimbingStore{
           state=this.humanState(actor,batch.mutationId,record);adopted.set(state.record.id,state.record.id);
         }else{
           const before=await this.loadForEdit(client,command.id);
-          state=command.operation==='OBSERVE'?observeRecord(before,{...command.observation,mutationId:batch.mutationId},actor.id,Date.now(),
+          state=command.operation==='PHOTO_ORDER'?orderPhotos(before,command):command.operation==='PROBLEM_LIFECYCLE'?problemLifecycle(before,command):command.operation==='OBSERVE'?observeRecord(before,{...command.observation,mutationId:batch.mutationId},actor.id,Date.now(),
             'field:'+digest([batch.mutationId,before.record.id])):command.operation==='EDIT'?
             this.editorEdit(actor,before,{...command.edit,mutationId:batch.mutationId}):applyPlaceCommand(before,command,
               {mutationId:batch.mutationId,actorId:actor.id,recordedAt:Date.now(),evidenceId:'field:'+digest([batch.mutationId,before.record.id]),
@@ -375,6 +392,37 @@ export class ClimbingStore{
       await client.query('INSERT INTO climbing.mutations(actor,mutation_id,request_sha256,response,authorization_decisions,request) VALUES($1,$2,$3,$4,$5,$6)',
         [actor.id,batch.mutationId,sha,JSON.stringify(response),JSON.stringify(actor.authorizations??[]),JSON.stringify(batch)]);
       await client.query('COMMIT');return response;
+    }catch(error){await client.query('ROLLBACK').catch(()=>undefined);throw error;}finally{client.release();}
+  }
+  async access(actor:CoreActor,raw:AccessCommand){
+    const command=AccessCommandSchema.parse(raw),request={operation:'ACCESS',command},sha=digest(request),mutationId=command.request.mutationId;
+    const client=await this.pool.connect();
+    try{
+      await client.query('BEGIN');await client.query("SET LOCAL statement_timeout='30s'");
+      await client.query("SELECT pg_advisory_xact_lock(hashtextextended('climbing:write',0))");
+      const previous=(await client.query('SELECT request_sha256,response FROM climbing.mutations WHERE actor=$1 AND mutation_id=$2',[actor.id,mutationId])).rows[0];
+      if(previous){if(previous.request_sha256!==sha)throw new CoreConflict('DELIVERY_CONFLICT','The operation identity already describes another request');
+        await this.authorizeWrite(client,actor,previous.response.records);await client.query('COMMIT');return {...previous.response.result,replayed:true};}
+      const current=await this.loadGraph(client),records=new Map([...current].map(([id,state])=>[id,state.record]));
+      const readable=actor.scope?new Set<string>((await client.query('SELECT id FROM climbing.editor_readable_ids($1::text[])',[actor.scope])).rows.map(row=>row.id)):undefined;
+      const scope=actor.scope??['PUBLIC','MEMBERS','PRIVATE'],sectors=[...records.values()].filter(r=>r.kind==='SECTOR'&&scope.includes(r.visibility));
+      const displayed=await sectorOutlines(client,sectors,scope),shapes=new Map(displayed.map(r=>[r.id,r.spatial.footprint]));
+      const reduced=reduceAccessCommand(records,command,actor.id,new Date().toISOString(),shapes,readable),changed=new Map<string,RecordState>(),adopted=new Map<string,string>();
+      for(const [id,record] of reduced.changed){
+        const before=current.get(id);
+        if(before){const {id:_,revision:__,...fields}=record;
+          const patch=Object.fromEntries(Object.entries(fields).filter(([key,value])=>canonicalValue(value)!==canonicalValue(before.record[key as keyof ClimbingRecord])));
+          changed.set(id,editRecord(before,{mutationId,expectedRevision:before.record.revision,patch,reset:[]}));
+        }else{changed.set(id,newHumanRecord(record));adopted.set(id,id);}
+      }
+      if(changed.size)await this.persistGraph(client,actor,mutationId,current,changed,adopted,'EDIT');
+      const retained=new Map([...reduced.required].flatMap(id=>{const state=current.get(id);return state?[[id,state.record] as const]:[]}));
+      for(const [id,state] of changed)retained.set(id,state.record);
+      const response={records:[...retained.values()],result:reduced.result};
+      await this.authorizeWrite(client,actor,response.records,new Set(adopted.keys()));
+      await client.query('INSERT INTO climbing.mutations(actor,mutation_id,request_sha256,response,authorization_decisions,request) VALUES($1,$2,$3,$4,$5,$6)',
+        [actor.id,mutationId,sha,JSON.stringify(response),JSON.stringify(actor.authorizations??[]),JSON.stringify(request)]);
+      await client.query('COMMIT');return reduced.result;
     }catch(error){await client.query('ROLLBACK').catch(()=>undefined);throw error;}finally{client.release();}
   }
   async edit(actor:CoreActor,id:string,edit:Edit){
@@ -399,6 +447,24 @@ export class ClimbingStore{
     return this.mutate(actor,observation.mutationId,{operation:'OBSERVE',id,observation},async client=>{
       const current=await this.loadForEdit(client,id);
       return {state:observeRecord(current,observation,actor.id,Date.now(),'field:'+digest([observation.mutationId,current.record.id])),operation:'OBSERVE',aliases:[]};
+    });
+  }
+  /** Only the owner's private provider poller calls this. Provider evidence can
+   * refresh bytes and route presentation, never assert a human correction or
+   * change publication scope, climbing identity, coordinates or development. */
+  async syncProviderMedia(raw:MediaSnapshotContent,verify:()=>Promise<MediaSnapshotProof>){
+    const input=MediaSnapshotContentSchema.parse(raw),hash=canonicalHash(input);
+    const identity=canonicalHash(['media-provider',input.provider,input.placeId,input.revision]);
+    const mutationId=`${identity.slice(0,8)}-${identity.slice(8,12)}-5${identity.slice(13,16)}-a${identity.slice(17,20)}-${identity.slice(20,32)}`;
+    return this.mutate({id:'service:media:'+input.provider,decisionId:'provider:'+hash},mutationId,{operation:'MEDIA_PROVIDER',content:input},async client=>{
+      const proof=await verify();if(canonicalHash(proof.content)!==hash)throw new CoreConflict('SOURCE_REVISION_CONFLICT','Media changed during synchronization');
+      const current=await this.load(client,input.placeId);if(!current)throw new CoreUnavailable('Media owner unavailable');
+      const previous=current.providerMedia?.find(snapshot=>snapshot.provider===input.provider&&snapshot.placeId===input.placeId);
+      if(previous&&BigInt(previous.revision)>BigInt(input.revision))return {state:current,operation:'MEDIA',aliases:[],unchanged:true};
+      if(input.assetIds.some(id=>current.record.media.some(media=>media.id===id&&media.provider&&media.provider!==input.provider)))
+        throw new CoreConflict('DELIVERY_CONFLICT','Media identity belongs to another provider');
+      const state={...current,providerMedia:[...(current.providerMedia??[]).filter(snapshot=>snapshot.provider!==input.provider||snapshot.placeId!==input.placeId),input]};
+      return {state:{...state,record:resolveRecordState(state)},operation:'MEDIA',aliases:[],evidence:proof};
     });
   }
   async attachMedia(actor:CoreActor,id:string,raw:MediaAttach,verify:()=>Promise<MediaProof>){

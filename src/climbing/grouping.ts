@@ -24,6 +24,7 @@ export type GroupKind='SECTOR'|'AREA'|'REGION';
 export type GroupMember={id:string;parentId:string|null;pinned:boolean;visibility:Visibility};
 export type GroupContainer={id:string;name:string;nameComponents:readonly string[];automatic:boolean;visibility:Visibility};
 export type GroupEdge={a:string;b:string;metres:number};
+export const visibilityRank:Record<Visibility,number>={PUBLIC:0,MEMBERS:1,PRIVATE:2};
 export type GroupPlan={groups:{id:string;members:string[];created:boolean;names:string[]}[];
   moved:{id:string;from:string|null;to:string}[];retired:{id:string;successors:string[]}[]};
 
@@ -48,7 +49,11 @@ export function planGroups(kind:GroupKind,rawMembers:readonly GroupMember[],rawC
     // A private location or authored name must not shape a public aggregate.
     // Explicit source membership is retained, but does not offer its protected
     // parent as a destination for a newly public free member.
-    return a.visibility===b.visibility&&[a,b].every(member=>!member.pinned||byContainer.get(member.parentId!)!.visibility===member.visibility);
+    if(a.pinned&&b.pinned)return false;
+    if(!a.pinned&&!b.pinned)return a.visibility===b.visibility;
+    const anchor=a.pinned?a:b,free=a.pinned?b:a,parent=byContainer.get(anchor.parentId!)!;
+    return visibilityRank[anchor.visibility]<=visibilityRank[free.visibility]&&
+      visibilityRank[parent.visibility]<=visibilityRank[free.visibility];
   }).sort((a,b)=>a.metres-b.metres||a.a.localeCompare(b.a)||a.b.localeCompare(b.b));
   const adjacent=new Map(members.filter(m=>!m.pinned).map(m=>[m.id,[] as string[]]));
   for(const edge of edges)if(!pinned.has(edge.a)&&!pinned.has(edge.b)){

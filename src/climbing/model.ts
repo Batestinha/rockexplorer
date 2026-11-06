@@ -3,6 +3,7 @@ import {CharacteristicMutationValueSchema} from './characteristics.js';
 import {TopoPresentationSchema} from '../model.js';
 import {ApproachSectionSchema,joinApproachCoordinates} from './approach-network.js';
 import {CoordinateSchema,PointSchema} from './source-common.js';
+import {AccessMetadataSchema} from './access-metadata.js';
 export {CoordinateSchema,PointSchema} from './source-common.js';
 
 /** IDs are opaque and permanent. Old links are aliases, never display names. */
@@ -13,6 +14,8 @@ const RingSchema=z.array(CoordinateSchema).min(4).max(65_536).refine(ring=>{
   const first=ring[0]!,last=ring[ring.length-1]!;return first[0]===last[0]&&first[1]===last[1];
 },'A polygon ring must be closed');
 export const PolygonSchema=z.object({type:z.literal('Polygon'),coordinates:z.array(RingSchema).min(1).max(128)}).strict();
+export const MultiPolygonSchema=z.object({type:z.literal('MultiPolygon'),coordinates:z.array(PolygonSchema.shape.coordinates).min(1).max(4096)}).strict();
+export const FootprintSchema=z.union([PolygonSchema,MultiPolygonSchema]);
 export const VisibilitySchema=z.enum(['PRIVATE','MEMBERS','PUBLIC']);
 export type Visibility=z.infer<typeof VisibilitySchema>;
 export const DevelopmentStageSchema=z.enum(['POTENTIAL_UNVISITED','SCOUTED','DEVELOPMENT_STARTED','DEVELOPMENT_ADVANCED','BUSTED','ARCHIVED']);
@@ -28,7 +31,7 @@ export const PARENT_KINDS:Record<ClimbingKind,readonly ClimbingKind[]>={
 };
 export const SourceReferenceSchema=z.object({sourceId:RecordIdSchema,subjectId:RecordIdSchema}).strict();
 export const SpatialEvidenceSchema=z.object({
-  point:PointSchema.nullable(),footprint:PolygonSchema.nullable(),
+  point:PointSchema.nullable(),footprint:FootprintSchema.nullable(),
   horizontalUncertaintyMetres:z.number().finite().nonnegative().max(20_000_000).nullable(),
   precision:z.enum(['PRECISE','APPROXIMATE','UNKNOWN']),
   evidenceIds:z.array(RecordIdSchema).max(1000),
@@ -82,6 +85,7 @@ export const ClimbingRecordSchema=z.object({
   sectorIds:Ids,sectorId:RecordIdSchema.nullable(),parkingId:RecordIdSchema.nullable(),
   segmentIds:Ids,line:LineSchema.nullable(),
   pathSections:z.array(ApproachSectionSchema).min(1).max(512).optional(),
+  access:AccessMetadataSchema.optional(),
   approachPreference:z.object({preferred:z.boolean(),tier:z.number().int().positive().safe().nullable(),
     revision:RevisionSchema}).strict().optional(),
   presentation:z.object({mediaOrder:Ids,numberingRevision:RevisionSchema,numberingPending:z.boolean(),
@@ -106,6 +110,7 @@ export const ClimbingRecordSchema=z.object({
     }catch{issue('Retained sections must form a continuous authored line');}
   }
   if(record.approachPreference&&record.kind!=='APPROACH')issue('Only a complete approach has a sector preference');
+  if(record.access&&!['SECTOR','PARKING','APPROACH','PATH_SEGMENT'].includes(record.kind))issue('Access metadata belongs to access records and sector preferences');
   if(record.kind!=='PROBLEM'&&record.grade)issue('Only a problem has a climbing grade');
   if(record.grouping&&!['REGION','AREA','SECTOR','BOULDER','LOW_CLIFF'].includes(record.kind))issue('Only grouped climbing places carry grouping metadata');
   if(record.grouping?.nameComponents.length&&!['REGION','AREA','SECTOR'].includes(record.kind))issue('Only containers retain combined names');

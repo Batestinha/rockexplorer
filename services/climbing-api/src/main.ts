@@ -12,6 +12,7 @@ import {SourceFactLedger} from './source-ledger.js';
 import {SourceProjector} from './source-projection.js';
 import {SourceIntake} from './source-intake.js';
 import {HttpMediaProof} from './media-proof.js';
+import {HttpMediaSnapshots,MediaSynchronization,startMediaSynchronization} from './media-sync.js';
 
 const Provider=z.object({origin:z.string().url(),token:z.string().min(32).max(4096)}).strict();
 const SourceConfiguration=z.object({clients:ProducerClientsSchema,providers:z.object({rockingest:Provider,rockdev:Provider,archive:Provider}).strict()}).strict();
@@ -24,10 +25,10 @@ async function privateFile(name:string,maximum=65536){
 }
 let pool:pg.Pool|undefined;
 try{
-  pool=new pg.Pool({connectionString:await privateFile('CLIMBING_DATABASE_URL_FILE',4096),max:8,
+  pool=new pg.Pool({connectionString:await privateFile('CLIMBING_DATABASE_URL_FILE',4096),max:8,options:'-c jit=off',
     connectionTimeoutMillis:5000,query_timeout:30000,idleTimeoutMillis:30000});
   const ready=async()=>{const version=(await pool!.query('SELECT max(version)::int version FROM climbing.migrations')).rows[0]?.version;
-    if(version!==8)throw Error('Climbing migration mismatch');
+    if(version!==9)throw Error('Climbing migration mismatch');
     await pool!.query('SELECT postgis_version()');};await ready();
   const certPath=process.env.CLIMBING_TLS_CERT_FILE;if(!certPath||!isAbsolute(certPath))throw Error('Missing TLS certificate');
   const tls={key:await privateFile('CLIMBING_TLS_KEY_FILE'),cert:await readFile(certPath,'utf8')};
@@ -35,13 +36,16 @@ try{
   const sources=SourceConfiguration.parse(JSON.parse(await privateFile('CLIMBING_SOURCES_FILE'))),store=new ClimbingStore(pool),projector=new SourceProjector(store);
   const intake=new SourceIntake(new SourceFactLedger(pool,(client,input)=>projector.project(client,input)),
     new PlatformSourceApproval(platformOrigin,platformToken),new HttpSourceProof(sources.providers));
+  const mediaProviders=z.object({ROCKDEV:Provider,ROCKINGEST:Provider.optional(),CATALOG:Provider.optional()}).strict()
+    .parse(JSON.parse(await privateFile('CLIMBING_MEDIA_PROVIDERS_FILE')));
   const server=createClimbingServer({store,ready,tls,
-    mediaProof:new HttpMediaProof(z.object({ROCKDEV:Provider,ROCKINGEST:Provider.optional(),CATALOG:Provider.optional()}).strict()
-      .parse(JSON.parse(await privateFile('CLIMBING_MEDIA_PROVIDERS_FILE')))),
+    mediaProof:new HttpMediaProof(mediaProviders),
     clients:ClientsSchema.parse(JSON.parse(await privateFile('CLIMBING_CLIENTS_FILE'))),
     ...(process.env.CLIMBING_MAINTENANCE_CLIENTS_FILE?{maintenanceClients:MaintenanceClientsSchema.parse(JSON.parse(await privateFile('CLIMBING_MAINTENANCE_CLIENTS_FILE')))}:{}),
     authorization:new PlatformAuthorization(platformOrigin,platformToken),sourceIntake:{clients:sources.clients,service:intake}});
-  let closing:Promise<void>|undefined;const close=()=>closing??=(async()=>{await server.close();await pool!.end();})();
-  process.once('SIGTERM',()=>void close());process.once('SIGINT',()=>void close());
   await server.listen({host:'0.0.0.0',port:z.coerce.number().int().min(1).max(65535).parse(process.env.CLIMBING_PORT??8443)});
+  const stopMedia=startMediaSynchronization(new MediaSynchronization(pool,store,new HttpMediaSnapshots(mediaProviders)),
+    ()=>console.error(JSON.stringify({event:'climbing-media-sync-retained-for-retry'})));
+  let closing:Promise<void>|undefined;const close=()=>closing??=(async()=>{await stopMedia();await server.close();await pool!.end();})();
+  process.once('SIGTERM',()=>void close());process.once('SIGINT',()=>void close());
 }catch{await pool?.end();console.error(JSON.stringify({event:'climbing-startup-failed'}));process.exitCode=1;}

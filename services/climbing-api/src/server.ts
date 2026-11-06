@@ -19,10 +19,12 @@ import {ClimbingEditorBrowseIndex,ClimbingEditorBrowseQuerySchema,EditorBrowseCu
 import {ClimbingEditorPlacesIndex,ClimbingEditorPlacesQuerySchema} from '../../../dist/climbing/editor-places.js';
 import {GroupingPreviewRequestSchema,GroupingApplySchema} from '../../../dist/climbing/grouping.js';
 import {placeCreationRecord} from '../../../dist/climbing/place-command.js';
+import {AccessCommandSchema} from '../../../dist/climbing/access-command.js';
+import {RockdevSharedApproachError} from '../../../dist/climbing/access-errors.js';
 
 export const ClientsSchema=z.array(z.object({id:z.enum(['rockdev','rockdb']),tokenSha256:z.string().regex(/^[a-f0-9]{64}$/u)}).strict())
   .min(1).max(2).refine(values=>new Set(values.map(v=>v.id)).size===values.length&&new Set(values.map(v=>v.tokenSha256)).size===values.length);
-export type CoreStore=Pick<ClimbingStore,'record'|'page'|'changes'|'create'|'edit'|'field'|'observe'|'attachMedia'|'merge'|'batch'|'explorer'|'evidence'|'replica'|'groupingPolicy'|'previewGrouping'|'applyGrouping'|'parentCandidates'|'sourceReview'>;
+export type CoreStore=Pick<ClimbingStore,'record'|'page'|'changes'|'create'|'edit'|'field'|'observe'|'attachMedia'|'merge'|'batch'|'access'|'explorer'|'evidence'|'replica'|'groupingPolicy'|'previewGrouping'|'applyGrouping'|'parentCandidates'|'sourceReview'|'sharing'>;
 export const MaintenanceClientsSchema=z.array(z.object({id:z.enum(['rockdev-cache','rockdb-community']),tokenSha256:z.string().regex(/^[a-f0-9]{64}$/u)}).strict())
   .min(1).max(2).refine(values=>new Set(values.map(v=>v.id)).size===values.length&&new Set(values.map(v=>v.tokenSha256)).size===values.length);
 export const ProducerClientsSchema=z.array(z.object({id:z.enum(['rockingest','rockdev']),tokenSha256:z.string().regex(/^[a-f0-9]{64}$/u)}).strict())
@@ -78,6 +80,8 @@ export function createClimbingServer(input:{store:CoreStore;authorization:Author
     if(error instanceof AuthorizationFailure)return reply.code(error.status).send({error:'authorization_required'});
     if(error instanceof CoreUnavailable)return reply.code(404).send({error:'record_unavailable'});
     if(error instanceof CoreConflict)return reply.code(409).send({error:error.code});
+    if(error instanceof RockdevSharedApproachError)return reply.code(['revision_conflict','missing_owner_context','idempotency_conflict','no_change'].includes(error.code)?409:
+      ['resource_not_found','resource_unavailable'].includes(error.code)?404:422).send({error:error.code});
     if(error instanceof EditorBrowseCursorError)return reply.code(409).send({error:'browse_changed'});
     if(error instanceof ClimbingExplorerBoundError)return reply.code(413).send({error:'snapshot_too_large'});
     if(error instanceof SourceAuthorizationFailure)return reply.code(error.status).send({error:'source_approval_unavailable'});
@@ -145,6 +149,17 @@ export function createClimbingServer(input:{store:CoreStore;authorization:Author
     const page=index.page(query,digest);
     if(Buffer.byteLength(JSON.stringify(page))>30*1024*1024)throw new ClimbingExplorerBoundError('Editor map page exceeds its bound');
     return page;
+  });
+  server.get('/v1/climbing/editor/workspace',async request=>{
+    const auth=await authorize(request);if(auth.application!=='rockdev')throw new AuthorizationFailure(403);
+    z.object({}).strict().parse(request.query);
+    const workspace=new ClimbingEditorPlacesIndex(await input.store.explorer(auth.visibilities,true)).workspace();
+    if(Buffer.byteLength(JSON.stringify(workspace))>30*1024*1024)throw new ClimbingExplorerBoundError('Editor workspace exceeds its bound');
+    return workspace;
+  });
+  server.get('/v1/climbing/editor/sharing/:id',async request=>{
+    const auth=await authorize(request);if(auth.application!=='rockdev')throw new AuthorizationFailure(403);
+    return input.store.sharing(Params.parse(request.params).id,auth.visibilities);
   });
   server.get('/v1/climbing/editor/place-list',async request=>{
     const auth=await authorize(request);if(auth.application!=='rockdev')throw new AuthorizationFailure(403);
@@ -236,6 +251,10 @@ export function createClimbingServer(input:{store:CoreStore;authorization:Author
     await input.store.record(merge.sourceId,auth.visibilities,true);await input.store.record(merge.targetId,auth.visibilities,true);
     return input.store.merge(auth.actor,merge);
   });
+  server.post('/v1/climbing/access/commands',async request=>{
+    const auth=await authorize(request,'rockdev.curate');if(auth.application!=='rockdev')throw new AuthorizationFailure(403);
+    return input.store.access(auth.actor,AccessCommandSchema.parse(request.body));
+  });
   server.post('/v1/climbing/commands',async request=>{
     const auth=await authorize(request),batch=ClimbingCommandBatchSchema.parse(request.body);
     const required:ClimbingPermission[]=[];
@@ -244,6 +263,7 @@ export function createClimbingServer(input:{store:CoreStore;authorization:Author
       else if(command.operation==='CREATE_PLACE')required.push(...createPermissions(placeCreationRecord(command)));
       else{const before=await input.store.record(command.id,auth.visibilities,true);
         if(command.operation==='EDIT')required.push(...editPermissions(before,command.edit));
+        else if(command.operation==='PROBLEM_LIFECYCLE'||command.operation==='PHOTO_ORDER')required.push('rockdev.topo.draw');
         else if(command.operation==='OBSERVE'){required.push('rockdev.location.transition');
           if(command.observation.observation.position)required.push(...positionPermissions(before,command.observation.observation.position));}
         else required.push(...placeCommandPermissions(before,command));

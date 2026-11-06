@@ -1,5 +1,5 @@
 import {z} from 'zod';
-import {ClimbingRecordSchema,RecordIdSchema,PointSchema,LineSchema,PolygonSchema,DevelopmentStageSchema,type ClimbingRecord} from './model.js';
+import {ClimbingRecordSchema,RecordIdSchema,PointSchema,LineSchema,FootprintSchema,DevelopmentStageSchema,type ClimbingRecord} from './model.js';
 import {approachGeometry} from './access-presentation.js';
 import {mapSourceIntersectsViewport} from '../map/coverage.js';
 import {lineMetres} from '../map/approach-clip.js';
@@ -20,7 +20,7 @@ export const ClimbingExplorerItemSchema=z.object({
   id:RecordIdSchema,parentId:RecordIdSchema.nullable(),kind:z.string(),name:z.string(),description:z.string(),
   // These fields preserve provenance for old callers; neither is an identity.
   source:z.enum(['ROCKDEV','CLIMBING_INGEST','ROCKEXPLORER']),sourceId:RecordIdSchema,subjectId:RecordIdSchema,
-  context:z.boolean(),geometry:z.union([PointSchema,LineSchema,PolygonSchema]).nullable(),extent:PolygonSchema.nullable(),
+  context:z.boolean(),geometry:z.union([PointSchema,LineSchema,FootprintSchema]).nullable(),extent:FootprintSchema.nullable(),
   revision:z.number().int().nonnegative().safe(),updatedAt:z.string().datetime({offset:true}),
   details:z.record(z.unknown()),rootIds:z.array(RecordIdSchema),lifecycle:DevelopmentStageSchema,
   media:z.array(z.object({id:RecordIdSchema,kind:z.enum(['PHOTO','TOPO']),sha256:z.string().nullable(),byteSize:z.number().nullable(),
@@ -191,7 +191,7 @@ export class ClimbingExplorerIndex{
 export function explorerIntersects(item:ClimbingExplorerItem,[west,south,east,north]:[number,number,number,number]):boolean{
   if(west>east)return explorerIntersects(item,[west,south,180,north])||explorerIntersects(item,[-180,south,east,north]);
   const geometry=item.extent??item.geometry;if(!geometry)return false;
-  if(geometry.type==='Polygon')return mapSourceIntersectsViewport({coverage:geometry},{west,south,east,north});
+  if(geometry.type==='Polygon'||geometry.type==='MultiPolygon')return mapSourceIntersectsViewport({coverage:geometry},{west,south,east,north});
   const inside=([x,y]:[number,number])=>x>=west&&x<=east&&y>=south&&y<=north;
   if(geometry.type==='Point')return inside(geometry.coordinates);
   for(let i=1;i<geometry.coordinates.length;i++){

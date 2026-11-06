@@ -21,6 +21,8 @@ function fixture(sourceIntake?:Parameters<typeof createClimbingServer>[0]['sourc
   const policy={schemaVersion:1 as const,revision:1,distances:{sectorMetres:50,areaMetres:500,regionMetres:5000},updatedAt:new Date().toISOString(),updatedBy:null};
   const changes={SECTOR:{created:0,retired:0,movedMembers:0},AREA:{created:0,retired:0,movedMembers:0},REGION:{created:0,retired:0,movedMembers:0}};
   const store={record:vi.fn(async()=>record),page:vi.fn(async()=>({records:[record],next:null})),changes:vi.fn(async()=>({changes:[],next:'0',hasMore:false})),
+    sharing:vi.fn(async()=>({id:record.id,revision:record.revision,stage:record.stage,audiences:['PUBLIC','MEMBERS','PRIVATE'] as ('PUBLIC'|'MEMBERS'|'PRIVATE')[]})),
+    access:vi.fn(async()=>{throw Error('No access command in this fixture');}),
     parentCandidates:vi.fn(async()=>parentCandidates(new ClimbingExplorerIndex([{record,updatedAt:new Date().toISOString()}],new Map(),'1'),
       {kind:'REGION',longitude:0,latitude:0},async rows=>rows.map(r=>({id:r.id,covers:false,distanceMetres:null})))),
     sourceReview:vi.fn(async()=>({id:record.id,revision:record.revision,evidence:{id:record.id,revision:record.revision,facts:[]},sources:[],fields:[]})),

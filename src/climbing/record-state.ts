@@ -1,4 +1,7 @@
 import {z} from 'zod';
+import {MediaSnapshotContentSchema} from './media.js';
+import {ProblemLifecycleCommandSchema} from './problem-command.js';
+import {PhotoOrderCommandSchema} from './topo-numbering.js';
 import {assertClimbingCharacteristics} from './characteristic-registry.js';
 import {PositionCommandSchema,StageCommandSchema,GeometryCommandSchema,ReparentCommandSchema,RadiusCommandSchema,CreatePlaceCommandSchema} from './place-command.js';
 import {ClimbingRecordSchema,RecordFieldsSchema,RecordIdSchema,RecordPatchSchema,RevisionSchema,
@@ -19,6 +22,9 @@ export const RecordStateSchema=z.object({
   derivations:RecordFieldsSchema.partial().strict().optional(),
   // Presence of a key is the override. Null is a meaningful human correction.
   corrections:RecordFieldsSchema.partial().strict(),
+  providerMedia:z.array(MediaSnapshotContentSchema).max(4096).optional(),
+  suppressedMediaIds:z.array(RecordIdSchema).max(4096).optional(),
+  beforeArchiveStage:DevelopmentStageSchema.exclude(['ARCHIVED']).optional(),
 }).strict();
 export type RecordState=z.infer<typeof RecordStateSchema>;
 const validateEdit=(edit:{patch:RecordPatch;reset:(keyof RecordFields)[]},ctx:z.RefinementCtx)=>{
@@ -50,6 +56,7 @@ export const ClimbingCommandSchema=z.discriminatedUnion('operation',[
   z.object({operation:z.literal('EDIT'),id:RecordIdSchema,edit:EditSchema.innerType().omit({mutationId:true}).superRefine(validateEdit)}).strict(),
   z.object({operation:z.literal('OBSERVE'),id:RecordIdSchema,observation:ObserveSchema.omit({mutationId:true})}).strict(),
   PositionCommandSchema,StageCommandSchema,GeometryCommandSchema,ReparentCommandSchema,RadiusCommandSchema,CreatePlaceCommandSchema,
+  ProblemLifecycleCommandSchema,PhotoOrderCommandSchema,
 ]);
 export const ClimbingCommandBatchSchema=z.object({mutationId:z.string().uuid(),reason:z.string().max(2000).optional(),commands:z.array(ClimbingCommandSchema).min(1).max(100)}).strict()
   .refine(batch=>new Set(batch.commands.map(command=>command.operation==='CREATE'?command.record.id:command.id)).size===batch.commands.length,
@@ -110,6 +117,18 @@ export function resolveRecordState(state:RecordState):ClimbingRecord{
     else {if(!Object.hasOwn(state.corrections,'stage'))fields.stage='POTENTIAL_UNVISITED';
       if(!Object.hasOwn(state.corrections,'visibility'))fields.visibility='PRIVATE';}
   }
+  if(state.providerMedia?.length){
+    const managed=new Set(state.providerMedia.flatMap(snapshot=>snapshot.assetIds)),suppressed=new Set(state.suppressedMediaIds??[]);
+    const choices=new Map((state.corrections.media??[]).map(media=>[media.id,media]));
+    const available=state.providerMedia.flatMap(snapshot=>snapshot.media).filter(media=>!suppressed.has(media.id)).map(media=>{
+      const visibility=choices.get(media.id)?.visibility;
+      return {...media,...(visibility?{visibility}:{})};
+    });
+    fields.media=[...new Map([...fields.media.filter(media=>!managed.has(media.id)),...available].map(media=>[media.id,media])).values()];
+    fields.presentation??={mediaOrder:[],numberingRevision:0,numberingPending:false,stableCode:null,photoId:null,documentId:null};
+    if(fields.presentation){const ids=new Set(fields.media.map(media=>media.id)),order=fields.presentation.mediaOrder.filter(id=>ids.has(id));
+      fields.presentation={...fields.presentation,mediaOrder:[...order,...fields.media.map(media=>media.id).filter(id=>!order.includes(id))]};}
+  }
   return ClimbingRecordSchema.parse({...fields,id:state.record.id,revision:state.record.revision+1});
 }
 export function newHumanRecord(record:ClimbingRecord):RecordState{
@@ -118,6 +137,27 @@ export function newHumanRecord(record:ClimbingRecord):RecordState{
   const grouping=!parsed.grouping&&parsed.parentId&&['BOULDER','LOW_CLIFF'].includes(parsed.kind)?
     {membership:'EXPLICIT' as const,nameComponents:[]}:parsed.grouping;
   return {record:{...parsed,...(grouping?{grouping}:{}),revision:1},createdByHuman:true,contributions:[],corrections:{...fields,...(grouping?{grouping}:{})}};
+}
+export function problemLifecycle(state:RecordState,raw:z.infer<typeof ProblemLifecycleCommandSchema>):RecordState{
+  const command=ProblemLifecycleCommandSchema.parse(raw);
+  if(state.record.kind!=='PROBLEM')throw new CoreConflict('DELIVERY_CONFLICT','A problem lifecycle command requires a problem');
+  if(state.record.revision!==command.expectedRevision)throw new CoreConflict('REVISION_CONFLICT','The problem changed since this action was saved');
+  if((command.action==='ARCHIVE')===(state.record.stage==='ARCHIVED'))return state;
+  const next={...state,...(command.action==='ARCHIVE'&&state.record.stage!=='ARCHIVED'?{beforeArchiveStage:state.record.stage}:{}),
+    corrections:{...state.corrections,stage:command.action==='ARCHIVE'?'ARCHIVED' as const:state.beforeArchiveStage??'POTENTIAL_UNVISITED' as const}};
+  return {...next,record:resolveRecordState(next)};
+}
+export function orderPhotos(state:RecordState,raw:z.infer<typeof PhotoOrderCommandSchema>):RecordState{
+  const command=PhotoOrderCommandSchema.parse(raw),record=state.record;
+  if(!['BOULDER','LOW_CLIFF'].includes(record.kind))throw new CoreConflict('DELIVERY_CONFLICT','Photo order requires a physical place');
+  if(record.revision!==command.expectedRevision)throw new CoreConflict('REVISION_CONFLICT','The photos changed since this order was saved');
+  const photos=record.media.filter(media=>media.provider===command.provider&&media.kind==='PHOTO'&&media.status==='READY').map(media=>media.id);
+  if(canonicalValue([...photos].sort())!==canonicalValue([...command.photoIds].sort()))
+    throw new CoreConflict('REVISION_CONFLICT','The current photos differ from the saved order');
+  const presentation=record.presentation??{mediaOrder:[],numberingRevision:0,numberingPending:false,stableCode:null,photoId:null,documentId:null};
+  const next={...state,corrections:{...state.corrections,presentation:{...presentation,
+    mediaOrder:[...command.photoIds,...presentation.mediaOrder.filter(id=>!photos.includes(id))]}}};
+  return {...next,record:resolveRecordState(next)};
 }
 export function newSourceRecord(id:string,contribution:Contribution):RecordState{
   const c=ContributionSchema.parse(contribution);
@@ -149,7 +189,14 @@ export function editRecord(state:RecordState,input:Edit):RecordState{
     (Object.hasOwn(edit.patch,'parentId')||Object.hasOwn(edit.patch,'spatial')&&['REGION','AREA','SECTOR'].includes(state.record.kind)))
     corrections.grouping={...state.record.grouping,nameComponents:state.record.grouping?.nameComponents??[],membership:'EXPLICIT'};
   for(const key of edit.reset)delete corrections[key];
-  const next={...state,corrections},record=resolveRecordState(next);
+  let suppressedMediaIds=state.suppressedMediaIds;
+  if(edit.reset.includes('media'))suppressedMediaIds=[];
+  if(edit.patch.media&&state.providerMedia?.length){
+    const retained=new Set(edit.patch.media.map(media=>media.id)),managed=new Set(state.providerMedia.flatMap(snapshot=>snapshot.assetIds));
+    suppressedMediaIds=[...new Set([...(suppressedMediaIds??[]).filter(id=>!retained.has(id)),
+      ...state.record.media.filter(media=>managed.has(media.id)&&!retained.has(media.id)).map(media=>media.id)])];
+  }
+  const next={...state,corrections,...(suppressedMediaIds?{suppressedMediaIds}:{})},record=resolveRecordState(next);
   if(['kind','characteristics'].some(key=>Object.hasOwn(edit.patch,key)||edit.reset.includes(key as keyof RecordFields)))
     assertClimbingCharacteristics(record.kind,record.characteristics);
   return {...next,record};
@@ -199,8 +246,15 @@ export function mergeRecordStates(target:RecordState,source:RecordState,input:Me
     if(!previous||previous.revision<c.revision)contributions.set(c.key,c);
   }
   const next:RecordState={record:target.record,createdByHuman:target.createdByHuman||source.createdByHuman,
+    ...((request.choices.stage==='SOURCE'?source:target).beforeArchiveStage?
+      {beforeArchiveStage:(request.choices.stage==='SOURCE'?source:target).beforeArchiveStage!}:{}),
     ...(target.generatedByOwner||source.generatedByOwner?{generatedByOwner:true}:{}),
     ...(target.derivations?{derivations:target.derivations}:{}),
+    ...((target.providerMedia?.length||source.providerMedia?.length)?{providerMedia:[...new Map(
+      [...target.providerMedia??[],...source.providerMedia??[]].sort((a,b)=>BigInt(a.revision)<BigInt(b.revision)?-1:1)
+        .map(snapshot=>[snapshot.provider+':'+snapshot.placeId,snapshot])).values()]}:{}),
+    ...((target.suppressedMediaIds?.length||source.suppressedMediaIds?.length)?{suppressedMediaIds:[...new Set([
+      ...target.suppressedMediaIds??[],...source.suppressedMediaIds??[]])]}:{}),
     corrections:RecordFieldsSchema.partial().strict().parse(corrections),contributions:[...contributions.values()]};
   return {...next,record:resolveRecordState(next)};
 }
@@ -220,5 +274,6 @@ export function replaceRecordReferences(state:RecordState,sourceId:string,target
   return {...state,record:ClimbingRecordSchema.parse({...state.record,...fields(state.record)}),
     ...(state.derivedAccessId?{derivedAccessId:replace(state.derivedAccessId)!}:{}),
     ...(state.derivations?{derivations:fields(state.derivations)}:{}),
+    ...(state.providerMedia?{providerMedia:state.providerMedia.map(snapshot=>({...snapshot,media:fields({media:snapshot.media}).media!}))}:{}),
     corrections:fields(state.corrections),contributions:state.contributions.map(c=>({...c,fields:RecordFieldsSchema.parse(fields(c.fields))}))};
 }

@@ -759,7 +759,9 @@ The climbing API now derives each displayed sector outline from its retained
 boundary and the known positions of its authorized boulders and low cliffs,
 including approximate positions and members of nested sectors. A sufficient
 existing boundary is preserved; otherwise a buffered envelope contains the
-boundary and every member position. Overlapping sector outlines are allowed.
+boundary and every member position. This deployed implementation can produce
+overlapping sector outlines; the missing neighbour adjustment is an outstanding
+regression against the previously accepted plan, not an accepted final rule.
 Unlocated members remain unlocated. Source polygons, coordinate accuracy,
 corrections and training observations remain unchanged in the owner state.
 Permission filtering happens before outline calculation, so hidden member
@@ -795,3 +797,115 @@ strongsidecar and retained until release retirement. The prior runtime
 configuration and sector-state snapshot there expire on 2026-12-06. Local
 qualification evidence is at `/home/sidecar/.cache/rx-sector-outline-20261106`,
 with exact retained resources and removal conditions in `resource-retention.json`.
+
+## Active completion plan — 2026-11-06, partially deployed
+
+The authority switch and containment release above are live. The following work
+is still part of the authorized ownership completion, including deployment and
+post-cutover repair. A milestone does not complete this plan.
+
+1. **Native photos, Drawpile and problem editing — qualified draft, not deployed.**
+   Bind native artifacts to canonical places/problems, publish authenticated
+   immutable media snapshots, and render the shared owner's numbering. Keep
+   replacement receipts and native evidence without requiring a retired Catalog
+   publication. Validate new owner-only places, replacement/retry, shared problem
+   lifecycle, privacy, metadata edits and complete render promotion under the
+   real runtime database role. Owner-only upload, replacement/retry, collaboration, offline fields, source-topo
+   binding and native projection PostgreSQL scenarios pass under the actual
+   service roles. Immutable-image and live qualification remain.
+2. **Offline and Mergin — implementation in progress.** Export one authorized
+   owner workspace, retain its exact field bases, transport original human
+   credentials on replay and keep field-project/file receipts in Rockdev.
+   Complete approaches, parking, undrawn problems and remaining specialist read
+   and write paths. Test saved drafts, competing changes, outages and retries.
+3. **Rockingest and RockDB delivery — active V2 repair deployed.** Rockingest
+   `5fd11eb2` repaired the withdrawal proof against the retained original payload;
+   `60b4c07c` / engine schema 37 repaired overview indexes and polling. At 16:29
+   UTC all 2,585 retained deliveries were delivered with no waiting batches.
+   Predecessor retries drained through their existing exact approvals; no lineage
+   bypass or reinterpretation was used. The 18:00 audit found all 2,708 retained batches delivered, all using V2;
+   Catalog has no V1 deliveries, proposals or managed links. All 937 owner media
+   references use ROCKDEV. The obsolete publication gates are therefore retired
+   with explicit 410 responses instead of endless 503 retries. Guidebook photos
+   use the existing native-photo path, now qualified against owner-only source
+   problems; unused ROCKINGEST/CATALOG provider types need no runtime adapter.
+   Original evidence and current producer approvals are retained.
+4. **Stable source lifecycle — deployed and browser checked.** A completed source remains
+   ready for review or reviewed while delivery retries and supplemental map,
+   access or topo refinement show separate activity. A new source version or
+   explicit recheck names its scope/reason and retains existing review decisions
+   and availability. Backend completion and 29 UI checks passed; the live sources
+   page loads and refreshes. The later user report for
+   `mito-alentejano-croqui-ocr.pdf` confirmed unintended capture starvation from
+   13:56. `8b043c71` / schema 38 adds the missing active-subject fact index.
+   Optional photo cleanup also admitted two CPU cores at load 6 while primary
+   capture required load below 3.5. `0c75c7ae`, deployed at 17:16 UTC, makes
+   cleanup use the host's actual admission limit and yield between model windows
+   when a new source has runnable primary work, retaining unfinished pages.
+   Three isolated database/worker checks and the immutable-image checks passed.
+   Capture resumed automatically: the file and page completed and interpretation
+   reached verification. At 18:00 it had 27 facts and a third correction pass
+   running; final review readiness remains under observation. The
+   optional cleanup timer was resumed after deployment; processing is enabled.
+5. **Fixed geographic place pins — draft fix, not live.** Remove the shared map's
+   relocation of an off-screen container marker to a visible descendant. A
+   camera change may affect visibility or expansion, never the saved marker
+   coordinate. Check pan, zoom, bearing and pitch in both apps and saved maps;
+   compare the same place's geographic coordinate across camera states.
+6. **Neighbour-adjusted display borders — qualified draft, not deployed.** Restore the
+   accepted give-way behaviour for sibling sector/area outlines and include
+   sibling regions under the latest clarification. Qualify zero positive-area
+   sibling intersections together with complete member containment, including
+   approximate and coincident positions, nested context and visibility scopes.
+   Every parent display outline must also contain every child's complete outline,
+   recursively through sectors, areas and regions. Descendant-point containment
+   alone is insufficient. Include the live Barco sector
+   `7a85fc50-b0f2-5947-91e8-a0eddde82828` / Penha area
+   `6f652cfc-6cec-5542-b2a8-476f44751b12` regression in release acceptance.
+   Investigate and repair source-triggered hierarchy fragmentation across mixed
+   visibility levels. In mutation `f75d2930-dc19-5037-8dc4-fe4809c0841a`, the
+   existing private sector `3c410c6d-71db-44a1-b0d1-16d2d0e6880e` moved out of
+   Praias da Arrabida area `4a000bf0-24bc-45ab-977e-23da66e17cd8` into new area
+   `296fadbe-f3c0-5f83-ac60-7ad823d58c0a` and region
+   `60527502-9df1-5b42-ae7f-06c8bc434ab5`. Preserve valid geographic membership
+   and private access together; qualify existing mixed-visibility hierarchies.
+   Include Sesimbra: five private boulders (including Mini-Teto
+   `36be8ae7-0a69-4f4a-aee5-186a73e64f30`) moved out of Praia da California
+   `9b59bc77-ed9c-4207-8b04-1cbefd2e367e` into newly generated sectors
+   `3b29bd53-20b2-5802-a25c-80d57996346d` and
+   `2ef44c94-75b6-57bd-a5ba-e319f5d98e3d`. K0's sector
+   `b3c781c5-d772-4885-bf45-4cd50b92a6b7` moved out of Forte do Cavalo into
+   generated area `c5067758-8e34-50a8-afb8-370e9e14c34c`. Use retained migration
+   states to recover the previous memberships, preserving later human edits.
+   Keep membership, actual coordinates, source boundaries and training evidence
+   intact; parent/child containment is distinct from sibling overlap. The Nov 6
+   containment requirement does not withdraw the earlier neighbour-border rule.
+7. **Synchronized release and acceptance — pending.** Publish the same immutable
+   shared artifact to both consumers, apply qualified owner/native migrations,
+   deploy, exercise live authorized cross-app workflows and fix failures. Audit
+   orphan rejection, containment, sibling overlap, fixed pins, delivery drain,
+   media, offline recovery and both precise/bounded-area learning. Update this
+   record with actual results and remove exact task-owned temporary resources.
+
+The 1.13.0 draft also moves approach/parking editing and revision checks into the
+owner, preserves multipart outlines in editors, and exposes effective access
+through inherited restrictions in the RockDB panel instead of a second approval.
+Mergin remains a native field-file projection; retired direct field authors are
+not re-enabled. Its worker retains the original owner event and uses a null human
+actor for service changes. The native GeoPackage preserves old projection rows
+and unlocated places. A read-only restore plan found 93 access records whose
+original revisions can be restored from 62 retained originals without overwriting
+later edits. This plan and the seven hierarchy repairs still await deployment.
+Full shared qualification: 509 tests passed, 18 unrelated geography integration
+tests skipped for unavailable dedicated fixtures. The required climbing PostGIS
+suites ran, including access, hierarchy, source delivery and display containment.
+
+Historical basis for items 5–6: Claude session
+`45cf2af2-d8eb-4d31-9fd8-7ced30b442d4`, Nov 5 14:03 UTC user request for malleable
+sector/area borders; 14:04 proposal assigning overlapping ground to neighbouring
+sectors' nearest boulders without changing membership; 14:07 user agreement.
+At 15:03 the user reported sector containers that “actually shift locations,
+also undesireable”; the 15:29 saved handoff explicitly says “confirm markers stop
+shifting.” The original pin report arrived mid-turn and is retained in queue
+operations/API request text as well as Claude's history, not a standalone user
+turn. No earlier separate requirement for global region non-overlap was found.

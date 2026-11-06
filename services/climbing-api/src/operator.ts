@@ -9,6 +9,8 @@ import {canonicalHash} from './canonical-hash.js';
 import {canonicalValue} from '../../../dist/climbing/record-state.js';
 import {compareSourceHistory} from './source-import.js';
 import {refreshSectorOutlines} from './refresh-sector-outlines.js';
+import {repairAutomaticGrouping} from './repair-grouping.js';
+import {restoreAccessMetadata} from './restore-access-metadata.js';
 
 async function privateInput(path:string,maximum:number){
   if(!isAbsolute(path))throw Error('An absolute private input path is required');
@@ -16,7 +18,7 @@ async function privateInput(path:string,maximum:number){
   try{const st=await fd.stat();if(!st.isFile()||st.size<1||st.size>maximum||(st.mode&0o077)!==0)throw Error('Invalid private input');
     return await fd.readFile('utf8');}finally{await fd.close();}
 }
-const command=z.enum(['migrate','convert','plan','backfill','compare','refresh-sector-outlines']).parse(process.argv[2]);
+const command=z.enum(['migrate','convert','plan','backfill','compare','refresh-sector-outlines','repair-grouping','restore-access-metadata']).parse(process.argv[2]);
 let pool:pg.Pool|undefined;
 try{
   if(command==='convert'){
@@ -33,16 +35,20 @@ try{
     console.info(JSON.stringify(plan.receipt));
   }else{
     pool=new pg.Pool({connectionString:(await privateInput(z.string().parse(process.env.CLIMBING_DATABASE_URL_FILE),4096)).trim(),max:1,
-      connectionTimeoutMillis:5000,query_timeout:60000});
+      connectionTimeoutMillis:5000,query_timeout:60000,options:'-c jit=off'});
     if(command==='migrate'){
       const exists=(await pool.query("SELECT to_regclass('climbing.migrations') relation")).rows[0].relation;
       let version=exists?Number((await pool.query('SELECT max(version) version FROM climbing.migrations')).rows[0].version):0;
-      for(const [next,file] of [[1,'001_core.sql'],[2,'002_backfill.sql'],[3,'003_read_scope.sql'],[4,'004_projection_scope.sql'],[5,'005_source_ledger.sql'],[6,'006_editor_archive.sql'],[7,'007_editor_evidence.sql'],[8,'008_grouping.sql']] as const)if(version<next){
+      for(const [next,file] of [[1,'001_core.sql'],[2,'002_backfill.sql'],[3,'003_read_scope.sql'],[4,'004_projection_scope.sql'],[5,'005_source_ledger.sql'],[6,'006_editor_archive.sql'],[7,'007_editor_evidence.sql'],[8,'008_grouping.sql'],[9,'009_media_providers.sql']] as const)if(version<next){
         await pool.query(await readFile(new URL('../../../db/climbing/'+file,import.meta.url),'utf8'));version=next;
       }
       console.info(JSON.stringify({schema:'climbing',version}));
     }else if(command==='refresh-sector-outlines'){
       console.info(JSON.stringify(await refreshSectorOutlines(pool,z.string().uuid().parse(process.argv[3]))));
+    }else if(command==='repair-grouping'){
+      console.info(JSON.stringify(await repairAutomaticGrouping(pool,z.string().uuid().parse(process.argv[3]),z.string().uuid().parse(process.argv[4]))));
+    }else if(command==='restore-access-metadata'){
+      console.info(JSON.stringify(await restoreAccessMetadata(pool,z.string().uuid().parse(process.argv[3]),process.argv[4])));
     }else{
       const input=JSON.parse(await privateInput(z.string().parse(process.argv[3]),512*1024*1024));
       if(command==='backfill')console.info(JSON.stringify(await installBackfill(pool,input,z.string().regex(/^[a-f0-9]{64}$/u).parse(process.argv[4]))));

@@ -89,32 +89,27 @@ export function buildMapNodesV1(places: readonly HierarchyPlace[], zoom: number,
   const inside = (point:Point) => !viewport ||
     (viewport.west>viewport.east?point[0]>=viewport.west||point[0]<=viewport.east:point[0]>=viewport.west&&point[0]<=viewport.east)&&
     point[1]>=viewport.south && point[1]<=viewport.north;
-  const measurements = new Map<string,{count:number;anchor:Point|null;bounds:[Point,Point]|null}>();
+  const measurements = new Map<string,{count:number;anchor:Point|null;bounds:[Point,Point]|null;visible:boolean}>();
   const measuring = new Set<string>();
-  const measure = (place:HierarchyPlace): {count:number;anchor:Point|null;bounds:[Point,Point]|null} => {
+  const measure = (place:HierarchyPlace): {count:number;anchor:Point|null;bounds:[Point,Point]|null;visible:boolean} => {
     const known = measurements.get(place.placeId); if (known) return known;
-    if (measuring.has(place.placeId)) return {count:0,anchor:null,bounds:null};
+    if (measuring.has(place.placeId)) return {count:0,anchor:null,bounds:null,visible:false};
     measuring.add(place.placeId);
     const point = markerPoint(place);
-    const own = point && inside(point) ? point : null;
-    let count=1, anchor=own, anchorDistance=Infinity;
+    let count=1,visible=Boolean(point&&inside(point));
     let bounds:[Point,Point]|null=point?[[...point],[...point]]:null;
     for (const child of children.get(place.placeId) ?? []) {
       const next=measure(child); count+=next.count;
-      // A container outside the viewport remains named, anchored at the visible
-      // descendant nearest its own label point (stable while panning), instead of
-      // skipping directly to that descendant's level.
-      if (!own && next.anchor) {
-        const distance = point ? (next.anchor[0]-point[0])**2+(next.anchor[1]-point[1])**2 : 0;
-        if (distance < anchorDistance) { anchor=next.anchor; anchorDistance=distance; }
-      }
+      visible ||= next.visible;
       if (next.bounds) bounds=bounds?[
         [Math.min(bounds[0][0],next.bounds[0][0]),Math.min(bounds[0][1],next.bounds[0][1])],
         [Math.max(bounds[1][0],next.bounds[1][0]),Math.max(bounds[1][1],next.bounds[1][1])],
       ]:next.bounds;
     }
     measuring.delete(place.placeId);
-    const result={count,anchor,bounds}; measurements.set(place.placeId,result); return result;
+    // Visibility can change with the camera; the geographic pin cannot. An
+    // off-screen label stays off-screen instead of impersonating a descendant.
+    const result={count,anchor:point,bounds,visible}; measurements.set(place.placeId,result); return result;
   };
   // The shared camera URL stores five decimals. Match that precision so a
   // renderer round trip cannot cross a boundary through floating point noise.
@@ -129,7 +124,7 @@ export function buildMapNodesV1(places: readonly HierarchyPlace[], zoom: number,
       for (const child of descendants) visit(child);
       return;
     }
-    const measured=measure(place); if (!measured.anchor || !measured.bounds) return;
+    const measured=measure(place); if (!measured.visible || !measured.anchor || !measured.bounds) return;
     nodes.push({kind:'PLACE',key:`place:${place.placeId}`,placeId:place.placeId,
       point:measured.anchor,bounds:measured.bounds,immediateMemberCount:Math.max(1,descendants.length),
       underlyingPlaceCount:measured.count,

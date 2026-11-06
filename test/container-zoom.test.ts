@@ -7,6 +7,15 @@ import {containerFootprintGeoJson} from '../src/map/container-footprints.js';
 const place=(placeId:string,kind:FootprintPlace['kind'],parentPlaceId:string|null):FootprintPlace=>({placeId,kind,parentPlaceId,name:placeId,labelPoint:{coordinates:[-9,38]},location:{coordinates:[-9,38]},footprint:{type:'Polygon',coordinates:[[[-9.01,37.99],[-8.99,37.99],[-8.99,38.01],[-9.01,37.99]]]}});
 const places=[place('r','REGION',null),place('a','AREA','r'),place('s','SECTOR','a'),place('b','BOULDER','s'),place('s2','SECTOR','a'),place('search','SEARCH_AREA',null)],ids=new Set(places.map(p=>p.placeId));
 describe('zoom-driven container overlays',()=>{
+ it('keeps geographic pins fixed when the camera shows different parts of their sector',()=>{
+  const sector=place('fixed','SECTOR',null),left=place('left','BOULDER','fixed'),right=place('right','BOULDER','fixed');
+  left.location={coordinates:[-9.1,38]};right.location={coordinates:[-8.9,38]};
+  for(const zoom of [12,15,18])for(const [west,east] of [[-9.12,-9.08],[-9.02,-8.98],[-8.92,-8.88]]){
+   const nodes=buildMapNodesV1([sector,left,right],zoom,{west:west!,east:east!,south:37.99,north:38.01},{openContainerIds:[]});
+   expect(nodes).toHaveLength(1);expect(nodes[0]).toMatchObject({placeId:'fixed',point:[-9,38]});
+  }
+  expect(buildMapNodesV1([sector,left,right],15,{west:0,east:1,south:40,north:41})).toEqual([]);
+ });
  it.each(['REGION','AREA','SECTOR','SEARCH_AREA'] as const)('shares %s click framing and active polygon colors across adapters',kind=>{
   const selected=place('selected',kind,null);
   selected.footprint={type:'MultiPolygon',coordinates:[[[[-9.1,38],[-9,38],[-9,38.1],[-9.1,38]]],[[[-8.9,38],[-8.8,38],[-8.8,38.1],[-8.9,38]]]]};

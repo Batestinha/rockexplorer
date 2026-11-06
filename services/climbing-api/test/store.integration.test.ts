@@ -8,6 +8,8 @@ import type {Contribution} from '../../../src/climbing/record-state.js';
 import {newHumanRecord,canonicalValue} from '../../../src/climbing/record-state.js';
 import {createHash} from 'node:crypto';
 import {planBackfill,installBackfill} from '../src/backfill.js';
+import {repairAutomaticGrouping} from '../src/repair-grouping.js';
+import {projectAccess} from '../../../src/climbing/access-projection.js';
 
 const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
 const suite=connectionString?describe:describe.skip;
@@ -24,7 +26,7 @@ suite('climbing database transactions',()=>{
     const url=new URL(connectionString!);
     if(!['127.0.0.1','localhost'].includes(url.hostname)||url.pathname!=='/climbing_test')throw Error('An isolated climbing_test database is required');
     admin=new pg.Pool({connectionString});database='core_test_'+randomUUID().replaceAll('-','');
-    await admin.query(`CREATE DATABASE ${database}`);url.pathname='/'+database;pool=new pg.Pool({connectionString:url.href});
+    await admin.query(`CREATE DATABASE ${database}`);url.pathname='/'+database;pool=new pg.Pool({connectionString:url.href,options:'-c jit=off'});
     await pool.query('CREATE EXTENSION postgis');
     await pool.query(await readFile(new URL('../../../db/climbing/001_core.sql',import.meta.url),'utf8'));
     await pool.query(await readFile(new URL('../../../db/climbing/002_backfill.sql',import.meta.url),'utf8'));
@@ -34,6 +36,7 @@ suite('climbing database transactions',()=>{
     await pool.query(await readFile(new URL('../../../db/climbing/006_editor_archive.sql',import.meta.url),'utf8'));
     await pool.query(await readFile(new URL('../../../db/climbing/007_editor_evidence.sql',import.meta.url),'utf8'));
     await pool.query(await readFile(new URL('../../../db/climbing/008_grouping.sql',import.meta.url),'utf8'));
+    await pool.query(await readFile(new URL('../../../db/climbing/009_media_providers.sql',import.meta.url),'utf8'));
     store=new ClimbingStore(pool);
     // Scope tests share public organizational ancestry; each tested sector
     // still owns its own audience, lifecycle and children.
@@ -43,6 +46,99 @@ suite('climbing database transactions',()=>{
     ]});
   });
   afterAll(async()=>{await pool?.end();if(admin&&database){await admin.query(`DROP DATABASE ${database}`);await admin.end();}});
+  it('reports effective cross-app access through private and archived parents',async()=>{
+    const sector=randomUUID(),boulder=randomUUID();
+    await store.batch(actor,{mutationId:randomUUID(),commands:[
+      {operation:'CREATE',record:{...record(sector,'SECTOR'),visibility:'PRIVATE'}},
+      {operation:'CREATE',record:{...record(boulder,'BOULDER',sector),visibility:'PUBLIC'}},
+    ]});
+    expect(await store.sharing(boulder,['PUBLIC','MEMBERS','PRIVATE'])).toMatchObject({id:boulder,audiences:['PRIVATE']});
+    await expect(store.sharing(boulder,['PUBLIC','MEMBERS'])).rejects.toThrow(/unavailable/u);
+    await store.edit(actor,sector,{mutationId:randomUUID(),expectedRevision:1,patch:{stage:'ARCHIVED'},reset:[]});
+    expect(await store.sharing(boulder,['PUBLIC','MEMBERS','PRIVATE'])).toMatchObject({id:boulder,audiences:[]});
+  });
+  it('commits owner access atomically, replays acknowledgements, accepts unchanged saves and rechecks private dependencies',async()=>{
+    const owner={id:randomUUID(),decisionId:'synthetic-access',scope:['PUBLIC','MEMBERS','PRIVATE'] as const};
+    const sector=randomUUID(),parking=randomUUID(),group=randomUUID(),path=randomUUID(),segment=randomUUID(),observedAt=new Date().toISOString();
+    await store.batch(owner,{mutationId:randomUUID(),commands:[{operation:'CREATE',record:{...record(sector,'SECTOR'),
+      spatial:{point:{type:'Point',coordinates:[-8,40]},footprint:{type:'Polygon',coordinates:[[[-8.001,39.999],[-7.999,39.999],[-7.999,40.001],[-8.001,40.001],[-8.001,39.999]]]},
+        precision:'UNKNOWN',horizontalUncertaintyMetres:null,evidenceIds:[]}}}]});
+    await store.access(owner,{operation:'CREATE_PARKING',request:{mutationId:randomUUID(),observedAt,parkingId:parking,
+      name:'Synthetic parking',placeIds:[sector],location:{type:'Point',coordinates:[-8.01,40]},provenance:{source:'MANUAL'}}});
+    const create={operation:'CREATE' as const,request:{mutationId:randomUUID(),observedAt,approachId:group,name:'Synthetic walk',parkingId:parking,
+      segments:[{segmentId:segment,sections:[{mode:'FREE' as const,coordinates:[[-8.01,40],[-8,40]] as [number,number][]}]}],
+      paths:[{pathId:path,segmentIds:[segment],notes:'',characteristics:[]}],owners:[{sectorId:sector,pathId:path}]}};
+    const accepted=await store.access(owner,create);expect(await store.access(owner,create)).toEqual({...accepted,replayed:true});
+    const noChange={operation:'UPDATE_PARKING' as const,id:parking,request:{mutationId:randomUUID(),observedAt,expectedRevision:1,
+      name:'Synthetic parking',notes:'',placeIds:[sector],location:{type:'Point' as const,coordinates:[-8.01,40] as [number,number]},provenance:{source:'MANUAL' as const},ownerContext:[]}};
+    const unchanged=await store.access(owner,noChange);expect(unchanged.revisions.parking).toBe(1);
+    expect(await store.access(owner,noChange)).toEqual({...unchanged,replayed:true});
+    const a=await store.record(path,owner.scope),s=await store.record(segment,owner.scope),p=await store.record(parking,owner.scope);
+    const view=projectAccess([a,s,p]);
+    const patch={operation:'PATH' as const,id:group,pathId:path,request:{mutationId:randomUUID(),observedAt,selectedSectorIds:[sector],
+      ownerContext:view.ownerContext,notes:{expectedRevision:1,value:'Keep the gate closed'}}};
+    expect((await store.access(owner,patch)).revisions['notes:'+path]).toBe(2);
+    await expect(store.access(owner,{...patch,request:{...patch.request,mutationId:randomUUID()}})).rejects.toThrow(/changed/);
+    const current=await store.record(sector,owner.scope);
+    await store.edit(owner,sector,{mutationId:randomUUID(),expectedRevision:current.revision,patch:{visibility:'PRIVATE'},reset:[]});
+    const limited={...owner,scope:['PUBLIC','MEMBERS'] as const};
+    await expect(store.access(limited,create)).rejects.toThrow(/unavailable/i);
+    await expect(store.access(limited,{...patch,request:{...patch.request,mutationId:randomUUID(),notes:{expectedRevision:2,value:'Hidden edit'}}})).rejects.toThrow(/unavailable/i);
+    expect((await store.record(path,owner.scope)).description).toBe('Keep the gate closed');
+  });
+  it('repairs a proven unrelated regrouping once while preserving later human edits and every original event',async()=>{
+    const sector=randomUUID(),other=randomUUID(),eligible=randomUUID(),reassigned=randomUUID();
+    await store.batch(actor,{mutationId:randomUUID(),commands:[
+      {operation:'CREATE',record:record(sector,'SECTOR')},{operation:'CREATE',record:record(other,'SECTOR')},
+      ...[eligible,reassigned].map(id=>({operation:'CREATE' as const,record:{...record(id,'BOULDER',sector),visibility:'PRIVATE' as const}}))]});
+    const bad=randomUUID(),root=randomUUID(),area=randomUUID(),split=randomUUID();
+    // Reproduce the old source-triggered transaction in immutable history.
+    for(const [id,kind,parentId] of [[root,'REGION',null],[area,'AREA',root],[split,'SECTOR',area]] as const){
+      const r={...record(id,kind,parentId),revision:1,visibility:'PRIVATE' as const,generated:true,grouping:{membership:'AUTOMATIC' as const,nameComponents:[]}};
+      const {id:_id,revision:_revision,...fields}=r;
+      const state={record:r,createdByHuman:false,generatedByOwner:true,contributions:[],corrections:{},derivations:fields};
+      await pool.query('INSERT INTO climbing.records(id,revision,state) VALUES($1,1,$2)',[id,JSON.stringify(state)]);
+      await pool.query('INSERT INTO climbing.aliases(alias,record_id) VALUES($1,$1)',[id]);
+      await pool.query(`INSERT INTO climbing.changes(record_id,revision,operation,actor,decision_id,mutation_id,state)
+        VALUES($1,1,'CREATE','service:rockingest','synthetic-source',$2,$3)`,[id,bad,JSON.stringify(state)]);
+    }
+    for(const id of [eligible,reassigned]){
+      const state=(await pool.query('SELECT state FROM climbing.records WHERE id=$1',[id])).rows[0].state;
+      delete state.corrections.parentId;state.derivations={...state.derivations,parentId:split};state.record.parentId=split;state.record.revision++;
+      await pool.query('UPDATE climbing.records SET revision=$2,state=$3 WHERE id=$1',[id,state.record.revision,JSON.stringify(state)]);
+      await pool.query(`INSERT INTO climbing.changes(record_id,revision,operation,actor,decision_id,mutation_id,state)
+        VALUES($1,$2,'CONTRIBUTE','service:rockingest','synthetic-source',$3,$4)`,[id,state.record.revision,bad,JSON.stringify(state)]);
+    }
+    await store.edit(actor,eligible,{mutationId:randomUUID(),expectedRevision:2,patch:{name:'Human name retained'},reset:[]});
+    await store.edit(actor,reassigned,{mutationId:randomUUID(),expectedRevision:2,patch:{parentId:other},reset:[]});
+    const mutation=randomUUID(),first=await repairAutomaticGrouping(pool,bad,mutation),again=await repairAutomaticGrouping(pool,bad,mutation);
+    expect(first.restored).toEqual([expect.objectContaining({id:eligible,from:split,to:sector})]);
+    expect(first.skipped).toEqual([expect.objectContaining({id:reassigned})]);
+    expect([...first.retired].sort()).toEqual([root,area,split].sort());expect(again).toEqual({...first,replayed:true});
+    expect(await store.record(eligible,['PRIVATE','MEMBERS','PUBLIC'])).toMatchObject({parentId:sector,name:'Human name retained'});
+    expect(await store.record(reassigned,['PRIVATE','MEMBERS','PUBLIC'])).toMatchObject({parentId:other});
+    expect((await pool.query('SELECT count(*)::int n FROM climbing.changes WHERE mutation_id=$1',[bad])).rows[0].n).toBe(5);
+    expect((await pool.query('SELECT record_id FROM climbing.aliases WHERE alias=$1',[split])).rows[0].record_id).toBe(split);
+    expect((await pool.query('SELECT state#>>\'{record,stage}\' stage FROM climbing.records WHERE id=$1',[split])).rows[0].stage).toBe('ARCHIVED');
+    const count=(await pool.query('SELECT count(*)::int n FROM climbing.changes')).rows[0].n;
+    await expect(repairAutomaticGrouping(pool,bad,randomUUID())).rejects.toThrow(/eligible/u);
+    expect((await pool.query('SELECT count(*)::int n FROM climbing.changes')).rows[0].n).toBe(count);
+  });
+  it('archives and restores the shared problem independently of its native drawing, with revision checks and replay',async()=>{
+    const sector=randomUUID(),boulder=randomUUID(),problem=randomUUID();
+    await store.batch(actor,{mutationId:randomUUID(),commands:[
+      {operation:'CREATE',record:record(sector,'SECTOR')},{operation:'CREATE',record:record(boulder,'BOULDER',sector)},
+      {operation:'CREATE',record:record(problem,'PROBLEM',boulder)}]});
+    const command={mutationId:randomUUID(),commands:[{operation:'PROBLEM_LIFECYCLE' as const,id:problem,expectedRevision:1,action:'ARCHIVE' as const}]};
+    const archived=await store.batch(actor,command);expect(archived.records[0]).toMatchObject({id:problem,stage:'ARCHIVED',parentId:boulder,revision:2});
+    expect(await store.batch(actor,command)).toEqual({...archived,replayed:true});
+    await expect(store.batch(actor,{mutationId:randomUUID(),commands:[{operation:'PROBLEM_LIFECYCLE',id:problem,expectedRevision:1,action:'RESTORE'}]}))
+      .rejects.toThrow(/changed/i);
+    const restored=await store.batch(actor,{mutationId:randomUUID(),commands:[{operation:'PROBLEM_LIFECYCLE',id:problem,expectedRevision:2,action:'RESTORE'}]});
+    expect(restored.records[0]).toMatchObject({stage:'DEVELOPMENT_ADVANCED',parentId:boulder});
+    await expect(store.batch(actor,{mutationId:randomUUID(),commands:[{operation:'PROBLEM_LIFECYCLE',id:boulder,expectedRevision:1,action:'ARCHIVE'}]}))
+      .rejects.toThrow(/requires a problem/i);
+  });
   it('binds source review to the current authorized revision, including retained archived corrections',async()=>{
     const id=randomUUID(),{id:_,revision:__,...fields}=record(id,'PLACE'),claim:Contribution={key:'review-source',revision:1,withdrawn:false,fields,claimIds:[]};
     await store.contribution(actor,randomUUID(),id,claim);
@@ -90,6 +186,25 @@ suite('climbing database transactions',()=>{
     expect((await store.explorer(['PUBLIC','MEMBERS'])).media(sha)).toBeNull();
     await expect(store.attachMedia({...actor,scope:['PUBLIC','MEMBERS']},id,request,async()=>proof)).rejects.toThrow(/unavailable/u);
   });
+  it('synchronizes provider snapshots once while preserving owner visibility and retained evidence',async()=>{
+    const id=randomUUID(),native='native:'+id,asset=randomUUID();
+    await store.create(actor,randomUUID(),{...record(id,'SECTOR'),visibility:'PRIVATE'},[native]);
+    const content={provider:'ROCKDEV' as const,placeId:native,revision:'1',assetIds:[asset],media:[{
+      id:asset,assetId:asset,provider:'ROCKDEV' as const,kind:'PHOTO' as const,revision:1,versionId:null,status:'READY' as const,
+      sha256:'d'.repeat(64),byteSize:42,mimeType:'image/jpeg',problemIds:[]}]};
+    const proof={requestId:randomUUID(),content,issuedAt:new Date().toISOString(),expiresAt:new Date(Date.now()+60000).toISOString(),proofSha256:'f'.repeat(64)};
+    const first=await store.syncProviderMedia(content,async()=>proof);
+    expect(first.record).toMatchObject({id,visibility:'PRIVATE',media:[{assetId:asset}]});
+    expect(await store.syncProviderMedia(content,async()=>{throw Error('Replay must not request new evidence');})).toEqual({...first,replayed:true});
+    expect((await store.explorer(['PUBLIC','MEMBERS'])).media('d'.repeat(64))).toBeNull();
+    expect((await pool.query("SELECT actor,provider_evidence FROM climbing.mutations WHERE actor='service:media:ROCKDEV' AND provider_evidence->'content'->>'placeId'=$1",[native])).rows)
+      .toEqual([{actor:'service:media:ROCKDEV',provider_evidence:proof}]);
+    await expect(store.syncProviderMedia({...content,media:[]},async()=>({...proof,content:{...content,media:[]}}))).rejects.toMatchObject({code:'DELIVERY_CONFLICT'});
+    const removed={...content,revision:'2',media:[]};
+    expect((await store.syncProviderMedia(removed,async()=>({...proof,content:removed}))).record.media).toEqual([]);
+    const changed={...content,revision:'3'};
+    await expect(store.syncProviderMedia(changed,async()=>proof)).rejects.toMatchObject({code:'SOURCE_REVISION_CONFLICT'});
+  });
   it('commits field observations once with the verified actor and retained uncertainty',async()=>{
     const sector=randomUUID(),id=randomUUID();await store.create(actor,randomUUID(),record(sector,'SECTOR'));
     await store.create(actor,randomUUID(),{...record(id,'BOULDER',sector),stage:'POTENTIAL_UNVISITED'});
@@ -100,8 +215,9 @@ suite('climbing database transactions',()=>{
     expect(replay).toEqual({...first,replayed:true});expect(first.record.establishment).toHaveLength(1);
     expect(first.record.establishment[0]?.citationId).toContain('actor:synthetic-editor:');
     expect(first.record.spatial).toMatchObject({precision:'APPROXIMATE',horizontalUncertaintyMetres:250});
-    expect((await pool.query('SELECT operation,actor FROM climbing.changes WHERE mutation_id=$1',[request.mutationId])).rows)
-      .toEqual([{operation:'OBSERVE',actor:actor.id},{operation:'OBSERVE',actor:actor.id}]);
+    const changes=(await pool.query('SELECT record_id,operation,actor FROM climbing.changes WHERE mutation_id=$1',[request.mutationId])).rows;
+    expect(changes.map(r=>r.record_id)).toEqual(expect.arrayContaining([id,sector,hierarchyArea,hierarchyRegion]));
+    expect(changes.every(r=>r.operation==='OBSERVE'&&r.actor===actor.id)).toBe(true);
   });
   it('checks target and relationship scope inside writes and again on replay',async()=>{
     const hidden=randomUUID(),id=randomUUID();await store.create(actor,randomUUID(),{...record(hidden,'SECTOR'),visibility:'PRIVATE'});
@@ -353,8 +469,9 @@ suite('climbing database transactions',()=>{
   it('imports a complete checked snapshot once and rejects omissions or changed originals',async()=>{
     const isolated='backfill_test_'+randomUUID().replaceAll('-',''),url=new URL(connectionString!);
     await admin.query(`CREATE DATABASE ${isolated}`);url.pathname='/'+isolated;
-    const db=new pg.Pool({connectionString:url.href});
+    const db=new pg.Pool({connectionString:url.href,options:'-c jit=off'});
     try{
+      await db.query('CREATE EXTENSION postgis');
       for(const file of ['001_core.sql','002_backfill.sql','003_read_scope.sql','004_projection_scope.sql','005_source_ledger.sql'])await db.query(await readFile(new URL('../../../db/climbing/'+file,import.meta.url),'utf8'));
       const hash=(v:unknown)=>createHash('sha256').update(canonicalValue(v)).digest('hex');
       const payload={id:'old-region',name:'Synthetic place'},original={origin:'rockdev',id:'old-region',revision:'7',payload,sha256:hash(payload)};

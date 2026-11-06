@@ -14,7 +14,7 @@ type Bounds={south:number;north:number;longitude:number;span:number};
 const boundedJson=(value:unknown)=>{const json=JSON.stringify(value);
   if(Buffer.byteLength(json)>32*1024*1024)throw Error('Grouping geometry exceeds its byte bound');return json;};
 function bounds(geometry:Shape):Bounds{
-  const points=geometry.type==='Point'?[geometry.coordinates]:geometry.coordinates.flat(),origin=points[0]![0];
+  const points=geometry.type==='Point'?[geometry.coordinates]:geometry.type==='Polygon'?geometry.coordinates.flat():geometry.coordinates.flat(2),origin=points[0]![0];
   let west=Infinity,east=-Infinity,south=90,north=-90;
   for(const [longitude,latitude] of points){
     const unwrapped=origin+((longitude-origin+540)%360)-180;
@@ -74,7 +74,7 @@ export class PostgisGroupingGeometry implements GroupingGeometry{
     if(records.length>10_000)throw Error('Grouping geometry exceeds its member bound');
     const geometries=records.map(record=>({id:record.id,geometry:shape(record)})),boxes=geometries.map(row=>bounds(row.geometry));
     const pairs:{a:string;b:string}[]=[];
-    for(let a=0;a<records.length;a++)for(let b=a+1;b<records.length;b++)if(records[a]!.visibility===records[b]!.visibility&&nearby(boxes[a]!,boxes[b]!,metres)){
+    for(let a=0;a<records.length;a++)for(let b=a+1;b<records.length;b++)if(nearby(boxes[a]!,boxes[b]!,metres)){
       pairs.push({a:records[a]!.id,b:records[b]!.id});if(pairs.length>100_000)throw Error('Grouping geometry exceeds its pair bound');
     }
     if(!pairs.length)return [];

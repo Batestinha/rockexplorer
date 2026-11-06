@@ -1,0 +1,85 @@
+import type {ClimbingRecord} from './model.js';
+import {ApproachRecordV3Schema,type ApproachRecordV3,type ApproachOwnerContextV3Schema} from './access-v3.js';
+import {RockdevParkingRecordSchema} from './access-legacy.js';
+import {resolveApproachPathV3} from './access-model.js';
+import {RockdevSharedApproachError} from './access-errors.js';
+import type {z} from 'zod';
+import {approachSectorArrival,pointReachesSector} from '../map/approach-clip.js';
+
+export const accessGroupId=(record:ClimbingRecord)=>record.access?.groupId??record.id;
+const currentMetadata=(r:ClimbingRecord)=>r.access?.basisRevision===r.revision?r.access:undefined;
+export function accessOwnerContext(records:readonly ApproachRecordV3[]):z.infer<typeof ApproachOwnerContextV3Schema>[]{
+  return records.flatMap(record=>record.owners.filter(owner=>!owner.retiredAt).map(owner=>({sectorId:owner.sectorId,
+    approachId:record.approachId,pathId:owner.pathId,geometryRevision:record.paths.find(path=>path.pathId===owner.pathId)!.geometryRevision,
+    membershipRevision:owner.membershipRevision,preferenceRevision:owner.preferenceRevision})));
+}
+/** A compatibility view of owner records. Its component bases are retained by
+ * the owner; external generic edits invalidate the affected bases safely. */
+export function projectAccess(records:readonly ClimbingRecord[],includeArchived=false){
+  const all=new Map(records.map(record=>[record.id,record])),groups=new Map<string,ClimbingRecord[]>();
+  for(const record of records)if(record.kind==='APPROACH'&&(includeArchived||record.stage!=='ARCHIVED')){
+    const id=accessGroupId(record),group=groups.get(id)??[];group.push(record);groups.set(id,group);
+  }
+  // A generic canonical correction can change one path's name or parking.
+  // Keep that correction readable as its own group; an unrelated approach must
+  // never disappear because another group's identity diverged. Existing saved
+  // component bases become stale through currentMetadata, as for any edit.
+  for(const [id,paths] of [...groups]){
+    const partitions=new Map<string,ClimbingRecord[]>();
+    for(const path of paths){const key=JSON.stringify([path.name,path.parkingId]),part=partitions.get(key)??[];
+      part.push(path);partitions.set(key,part);}
+    if(partitions.size<2)continue;
+    const parts=[...partitions.values()].map(part=>part.sort((a,b)=>a.id.localeCompare(b.id)));
+    const retained=parts.find(part=>part.some(path=>path.id===id))??
+      parts.find(part=>part.some(path=>currentMetadata(path)))??parts.sort((a,b)=>a[0]!.id.localeCompare(b[0]!.id))[0]!;
+    groups.set(id,retained);
+    for(const part of parts)if(part!==retained)groups.set(part[0]!.id,part);
+  }
+  const approaches:ApproachRecordV3[]=[];
+  for(const [id,paths] of groups){
+    paths.sort((a,b)=>a.id.localeCompare(b.id));
+    const segmentIds=[...new Set(paths.flatMap(path=>path.segmentIds))].sort();
+    if(segmentIds.some(segmentId=>!all.has(segmentId)))continue;
+    const segments=segmentIds.map(segmentId=>{const r=all.get(segmentId)!;
+      if(r.kind!=='PATH_SEGMENT'||!r.line)throw new RockdevSharedApproachError('invalid_geometry','An approach segment is unavailable');
+      return {segmentId,revision:currentMetadata(r)?.segmentRevision??r.revision,
+        sections:r.pathSections??[{mode:'FREE' as const,coordinates:r.line.coordinates}],
+        ...(r.stage==='ARCHIVED'&&r.access?.retiredAt?{retiredAt:r.access.retiredAt}:{})};
+    });
+    const first=paths[0]!,identityRevision=Math.max(...paths.map(r=>currentMetadata(r)?.identityRevision??r.revision)),
+      membershipRevision=Math.max(...paths.map(r=>currentMetadata(r)?.membershipRevision??r.revision));
+    const owners=paths.map(r=>({sectorId:r.sectorId!,approachId:id,pathId:r.id,
+      membershipRevision:currentMetadata(r)?.membershipRevision??r.revision,preferenceTier:r.approachPreference?.tier??null,
+      preferenceRevision:r.approachPreference?.revision??1,preferred:r.approachPreference?.preferred??false,
+      ...(r.stage==='ARCHIVED'&&r.access?.retiredAt?{retiredAt:r.access.retiredAt}:{})}));
+    approaches.push(ApproachRecordV3Schema.parse({approachId:id,name:first.name,parkingId:first.parkingId,identityRevision,membershipRevision,
+      segments,paths:paths.map(r=>{const meta=currentMetadata(r)?.path;
+        const geometryRevision=meta?.geometryRevision??r.revision;
+        const resolved=resolveApproachPathV3({segments},{segmentIds:r.segmentIds}),sector=r.sectorId?all.get(r.sectorId):undefined;
+        const shape=sector?.spatial.footprint,final=resolved.coordinates.at(-1)!,bound=Boolean(shape&&pointReachesSector(shape,final));
+        const sectorBindings=sector?[{sectorId:sector.id,geometryRevision:sector.revision,
+          coordinate:shape&&bound?approachSectorArrival(shape,resolved.coordinates)?.coordinate??final:final,status:bound?'BOUND':'NEEDS_REVIEW'}]:meta?.sectorBindings;
+        return {pathId:r.id,segmentIds:r.segmentIds,notes:r.description,geometryRevision,
+          notesRevision:meta?.notesRevision??r.revision,characteristicsRevision:meta?.characteristicsRevision??r.revision,
+          ...resolved,
+          characteristics:meta?.characteristics??r.characteristics.filter(c=>['APPROACH_SAFETY','APPROACH_STEEPNESS'].includes(c.key))
+            .map(c=>({...c,geometryRevision,status:'ACTIVE',actorUserId:null,observedAt:null})),
+          ...(meta?.exposure!==undefined?{exposure:meta.exposure}:{}),...(meta?.distanceRating!==undefined?{distanceRating:meta.distanceRating}:{}),
+          ...(sectorBindings?{sectorBindings}:{}),
+          ...(r.stage==='ARCHIVED'&&r.access?.retiredAt?{retiredAt:r.access.retiredAt}:{})};}),owners,
+      ...(paths.every(r=>r.stage==='ARCHIVED')&&first.access?.retiredAt?{retiredAt:first.access.retiredAt}:{})}));
+  }
+  const parkings=records.filter(r=>r.kind==='PARKING'&&r.spatial.point&&(includeArchived||r.stage!=='ARCHIVED')).map(r=>
+    RockdevParkingRecordSchema.parse({parkingId:r.id,name:r.name,location:r.spatial.point,notes:r.description,
+      provenance:r.access?.parking?.provenance??{source:'UNKNOWN'},placeIds:r.sectorIds,aggregateRevision:r.revision,
+      geometryRevision:currentMetadata(r)?.parking?.geometryRevision??r.revision,
+      ...(r.access?.parking?.capacity?{capacity:r.access.parking.capacity}:{}),
+      ...(r.stage==='ARCHIVED'&&r.access?.retiredAt?{tombstonedAt:r.access.retiredAt}:{})}));
+  return {approaches,parkings,ownerContext:accessOwnerContext(approaches)};
+}
+
+export function accessRecord(id:string,kind:ClimbingRecord['kind'],name:string,visibility:ClimbingRecord['visibility']):ClimbingRecord{
+  return {id,revision:1,kind,name,description:'',parentId:null,visibility,stage:'DEVELOPMENT_ADVANCED',generated:false,
+    spatial:{point:null,footprint:null,precision:'UNKNOWN',horizontalUncertaintyMetres:null,evidenceIds:[]},
+    sources:[],characteristics:[],media:[],establishment:[],grade:null,sectorIds:[],sectorId:null,parkingId:null,segmentIds:[],line:null};
+}
