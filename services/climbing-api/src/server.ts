@@ -4,17 +4,20 @@ import {z,ZodError} from 'zod';
 import {ClimbingCredentialSchema,type ClimbingPermission} from '@topomare/climbing-authorization';
 import {ClimbingRecordSchema,RecordIdSchema} from '../../../dist/climbing/model.js';
 import {ClimbingExplorerBoundError} from '../../../dist/climbing/explorer.js';
-import {EditSchema,MergeSchema,ClimbingCommandBatchSchema,CoreConflict,canonicalValue} from '../../../dist/climbing/record-state.js';
+import {EditSchema,ObserveSchema,MergeSchema,ClimbingCommandBatchSchema,CoreConflict,canonicalValue} from '../../../dist/climbing/record-state.js';
 import {ClimbingStore,CoreUnavailable} from './store.js';
 import {AuthorizationFailure,type AuthorizationProvider} from './authorization.js';
 import type {SourceIntake} from './source-intake.js';
 import {SourceAuthorizationFailure} from './source-authorization.js';
 import {SourceProofFailure} from './source-proof.js';
 import {SourceLedgerConflict} from './source-ledger.js';
+import {createPermissions,editPermissions} from './editor-policy.js';
+import {MediaAttachSchema} from '../../../dist/climbing/media.js';
+import type {MediaProofProvider} from './media-proof.js';
 
 export const ClientsSchema=z.array(z.object({id:z.enum(['rockdev','rockdb']),tokenSha256:z.string().regex(/^[a-f0-9]{64}$/u)}).strict())
   .min(1).max(2).refine(values=>new Set(values.map(v=>v.id)).size===values.length&&new Set(values.map(v=>v.tokenSha256)).size===values.length);
-export type CoreStore=Pick<ClimbingStore,'record'|'page'|'changes'|'create'|'edit'|'merge'|'batch'|'explorer'|'evidence'|'replica'>;
+export type CoreStore=Pick<ClimbingStore,'record'|'page'|'changes'|'create'|'edit'|'observe'|'attachMedia'|'merge'|'batch'|'explorer'|'evidence'|'replica'>;
 export const MaintenanceClientsSchema=z.array(z.object({id:z.enum(['rockdev-cache','rockdb-community']),tokenSha256:z.string().regex(/^[a-f0-9]{64}$/u)}).strict())
   .min(1).max(2).refine(values=>new Set(values.map(v=>v.id)).size===values.length&&new Set(values.map(v=>v.tokenSha256)).size===values.length);
 export const ProducerClientsSchema=z.array(z.object({id:z.enum(['rockingest','rockdev']),tokenSha256:z.string().regex(/^[a-f0-9]{64}$/u)}).strict())
@@ -26,6 +29,7 @@ const IncludeArchived=z.enum(['true','false']).default('false').transform(value=
 export function createClimbingServer(input:{store:CoreStore;authorization:AuthorizationProvider;
   clients:z.infer<typeof ClientsSchema>;ready?:()=>Promise<void>;tls?:{key:string;cert:string};
   maintenanceClients?:z.infer<typeof MaintenanceClientsSchema>;
+  mediaProof?:MediaProofProvider;
   sourceIntake?:{clients:z.infer<typeof ProducerClientsSchema>;service:Pick<SourceIntake,'receive'>}}){
   const clients=ClientsSchema.parse(input.clients);
   const producers=input.sourceIntake?ProducerClientsSchema.parse(input.sourceIntake.clients):[];
@@ -52,7 +56,17 @@ export function createClimbingServer(input:{store:CoreStore;authorization:Author
     const decision=await input.authorization.authorize({application,credential,
       method:request.method as 'GET'|'POST'|'PATCH',path:request.url,
       permission:permission??(application==='rockdev'?'rockdev.view':'catalog.view'),bodySha256:digest(request.body??null)});
-    return {application,actor:{id:decision.actor.id,decisionId:decision.evidence.decisionId},visibilities:decision.visibilities};
+    return {application,actor:{id:decision.actor.id,decisionId:decision.evidence.decisionId,scope:decision.visibilities,
+      authorizations:[{permission:permission??(application==='rockdev'?'rockdev.view':'catalog.view'),decisionId:decision.evidence.decisionId}]},visibilities:decision.visibilities};
+  };
+  const permissions=async(request:FastifyRequest,auth:Awaited<ReturnType<typeof authorize>>,required:readonly ClimbingPermission[])=>{
+    for(const permission of new Set(required)){
+      const decision=await authorize(request,permission);
+      if(decision.actor.id!==auth.actor.id||canonicalValue([...decision.visibilities].sort())!==canonicalValue([...auth.visibilities].sort()))
+        throw new AuthorizationFailure(503);
+      auth.actor.decisionId=decision.actor.decisionId;
+      auth.actor.authorizations.push(...decision.actor.authorizations);
+    }
   };
   server.addHook('onRequest',async(_request,reply)=>{reply.header('cache-control','no-store');});
   server.setErrorHandler((error,_request,reply)=>{
@@ -112,6 +126,11 @@ export function createClimbingServer(input:{store:CoreStore;authorization:Author
   server.get('/v1/climbing/explorer',async request=>{
     const auth=await authorize(request);return (await input.store.explorer(auth.visibilities)).page(request.query);
   });
+  server.get('/v1/climbing/media/:sha256',async request=>{
+    const auth=await authorize(request),{sha256}=z.object({sha256:z.string().regex(/^[a-f0-9]{64}$/u)}).strict().parse(request.params);
+    const media=(await input.store.explorer(auth.visibilities)).media(sha256);
+    if(!media)throw new CoreUnavailable('Media unavailable');return media;
+  });
   server.get('/v1/climbing/explorer/detail',async request=>{
     const auth=await authorize(request),{id}=z.object({id:RecordIdSchema}).strict().parse(request.query);
     const item=(await input.store.explorer(auth.visibilities)).item(id);if(!item)throw new CoreUnavailable('Record unavailable');return item;
@@ -139,14 +158,30 @@ export function createClimbingServer(input:{store:CoreStore;authorization:Author
   });
   server.post('/v1/climbing/records',async request=>{
     // Authentication precedes payload validation and any database observation.
-    const auth=await authorize(request,'rockdev.curate');
+    const auth=await authorize(request);
     const body=z.object({mutationId:z.string().uuid(),record:ClimbingRecordSchema}).strict().parse(request.body);
+    await permissions(request,auth,createPermissions(body.record));
     return input.store.create(auth.actor,body.mutationId,body.record);
   });
   server.patch('/v1/climbing/records/:id',async request=>{
-    const auth=await authorize(request,'rockdev.curate'),{id}=Params.parse(request.params),edit=EditSchema.parse(request.body);
+    const auth=await authorize(request),{id}=Params.parse(request.params),edit=EditSchema.parse(request.body);
     // Resolve availability before editing; a saved alias is the same identity.
-    await input.store.record(id,auth.visibilities,true);return input.store.edit(auth.actor,id,edit);
+    const before=await input.store.record(id,auth.visibilities,true);
+    await permissions(request,auth,editPermissions(before,edit));return input.store.edit(auth.actor,id,edit);
+  });
+  server.post('/v1/climbing/records/:id/observations',async request=>{
+    const auth=await authorize(request,'rockdev.location.transition'),{id}=Params.parse(request.params),observation=ObserveSchema.parse(request.body);
+    await input.store.record(id,auth.visibilities,true);
+    if(observation.observation.position)await permissions(request,auth,['rockdev.boulder.add']);
+    return input.store.observe(auth.actor,id,observation);
+  });
+  server.post('/v1/climbing/records/:id/media',async request=>{
+    const auth=await authorize(request),{id}=Params.parse(request.params),media=MediaAttachSchema.parse(request.body);
+    const before=await input.store.record(id,auth.visibilities,true);
+    await permissions(request,auth,[media.versionId?'rockdev.topo.draw':'rockdev.photo.add',
+      ...(media.visibility!=='PRIVATE'||before.media.some(m=>m.assetId===media.assetId&&m.visibility!=='PRIVATE')?['rockdev.curate' as const]:[])]);
+    if(!input.mediaProof)throw new SourceProofFailure();
+    return input.store.attachMedia(auth.actor,id,media,()=>input.mediaProof!.verify(media));
   });
   server.post('/v1/climbing/merges',async request=>{
     const auth=await authorize(request,'rockdev.curate'),merge=MergeSchema.parse(request.body);
@@ -154,8 +189,16 @@ export function createClimbingServer(input:{store:CoreStore;authorization:Author
     return input.store.merge(auth.actor,merge);
   });
   server.post('/v1/climbing/commands',async request=>{
-    const auth=await authorize(request,'rockdev.curate'),batch=ClimbingCommandBatchSchema.parse(request.body);
-    for(const command of batch.commands)if(command.operation==='EDIT')await input.store.record(command.id,auth.visibilities,true);
+    const auth=await authorize(request),batch=ClimbingCommandBatchSchema.parse(request.body);
+    const required:ClimbingPermission[]=[];
+    for(const command of batch.commands){
+      if(command.operation==='CREATE')required.push(...createPermissions(command.record));
+      else{const before=await input.store.record(command.id,auth.visibilities,true);
+        if(command.operation==='EDIT')required.push(...editPermissions(before,command.edit));
+        else{required.push('rockdev.location.transition');if(command.observation.observation.position)required.push('rockdev.boulder.add');}
+      }
+    }
+    await permissions(request,auth,required);
     return input.store.batch(auth.actor,batch);
   });
   return server;

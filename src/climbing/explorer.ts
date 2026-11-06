@@ -4,6 +4,7 @@ import {approachGeometry} from './access-presentation.js';
 import {mapSourceIntersectsViewport} from '../map/coverage.js';
 import {lineMetres} from '../map/approach-clip.js';
 import {approachDistanceCharacteristic} from './characteristics.js';
+import {ClimbingMediaDownloadSchema} from './media.js';
 
 const BooleanQuery=z.union([z.boolean(),z.enum(['true','false']).transform(value=>value==='true')]);
 export const ClimbingExplorerQuerySchema=z.object({
@@ -23,7 +24,8 @@ export const ClimbingExplorerItemSchema=z.object({
   revision:z.number().int().nonnegative().safe(),updatedAt:z.string().datetime({offset:true}),
   details:z.record(z.unknown()),rootIds:z.array(RecordIdSchema),lifecycle:DevelopmentStageSchema,
   media:z.array(z.object({id:RecordIdSchema,kind:z.enum(['PHOTO','TOPO']),sha256:z.string().nullable(),byteSize:z.number().nullable(),
-    mimeType:z.string().nullable(),status:z.enum(['READY','PENDING']),revisionId:RecordIdSchema.nullable(),attribution:z.string()}).strict()),
+    mimeType:z.string().nullable(),status:z.enum(['READY','PENDING']),revisionId:RecordIdSchema.nullable(),attribution:z.string(),
+    provider:z.enum(['ROCKDEV','ROCKINGEST','CATALOG']).optional(),assetId:RecordIdSchema.optional()}).strict()),
   provenance:z.record(z.unknown()),path:z.array(z.object({id:RecordIdSchema,name:z.string(),kind:z.string()}).strict()).max(35),
   hasChildren:z.boolean(),hasProblems:z.boolean(),
 }).strict();
@@ -83,6 +85,13 @@ export class ClimbingExplorerIndex{
   }
   resolve(id:string){const canonical=this.aliases.get(id)??id;return this.records.has(canonical)?canonical:null;}
   aliasesFor(id:string){const canonical=this.resolve(id);return canonical?[...new Set([canonical,...this.aliasesById.get(canonical)??[]])].sort():[];}
+  media(sha:string){
+    for(const record of this.records.values())for(const media of record.media)if(media.sha256===sha&&media.status==='READY'){
+      const parsed=ClimbingMediaDownloadSchema.safeParse({provider:media.provider,assetId:media.assetId,versionId:media.versionId??null,
+        sha256:sha,byteSize:media.byteSize,mimeType:media.mimeType});if(parsed.success)return parsed.data;
+    }
+    return null;
+  }
   item(raw:string):ClimbingExplorerItem|null{
     const id=this.resolve(raw);if(!id)return null;
     const cached=this.items.get(id);if(cached)return cached;
@@ -98,7 +107,7 @@ export class ClimbingExplorerIndex{
       media.presentation?.routes.filter(route=>route.problemId===r.id).map(route=>({media,route}))??[])[0];
     const media=r.media.filter(m=>m.status!=='ARCHIVED').map(m=>({id:m.id,kind:m.kind,sha256:m.sha256??null,
       byteSize:m.byteSize??null,mimeType:m.mimeType??null,status:m.status==='READY'&&m.sha256&&m.byteSize&&m.mimeType?'READY' as const:'PENDING' as const,
-      revisionId:m.versionId??null,attribution:m.attribution??''}));
+      revisionId:m.versionId??null,attribution:m.attribution??'',...(m.provider?{provider:m.provider,assetId:m.assetId}:{})}));
     const direct=this.children.get(id)??[],details:Record<string,unknown>={
       approximate:r.spatial.precision!=='PRECISE',horizontalUncertaintyMetres:r.spatial.horizontalUncertaintyMetres,
       grade:r.grade?.value??null,gradeValue:r.grade?.value??null,gradeSystem:r.grade?.system??null,
@@ -109,7 +118,9 @@ export class ClimbingExplorerIndex{
         preferred:r.approachPreference?.preferred??false,tier:r.approachPreference?.tier??null,distanceMetres:distance}:{}),
       ...(r.presentation?{mediaOrder:r.presentation.mediaOrder,stableCode:r.presentation.stableCode,
         photoId:r.presentation.photoId,documentId:r.presentation.documentId,numberingPending:r.presentation.numberingPending}:{}),
-      topoPresentations:Object.fromEntries(r.media.flatMap(m=>m.presentation?[[m.id,m.presentation]]:[])),
+      topoPresentations:Object.fromEntries(r.media.flatMap(m=>m.presentation?[[m.id,{...m.presentation,
+        routes:m.presentation.routes.map(route=>{const problem=this.records.get(route.problemId);return {...route,
+          name:problem?.name??null,grade:problem?.grade?[problem.grade.system,problem.grade.value].join(' '):null};})}]]:[])),
       ...(r.kind==='PROBLEM'&&(r.presentation?.documentId||topo)?{topoId:r.presentation?.documentId??topo?.media.id,
         ...(topo?{number:topo.route.number}:{})}:{}),
     };

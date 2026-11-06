@@ -393,3 +393,22 @@ commits for that pass were Rockdev `a41c64e9`, RockDB `d566531`, Rockingest
 `e931868b` and Platform `effe9265`. The current deployment pass has its own
 explicitly recorded temporary builder, two disposable databases and staging
 directory; those resources remain needed while cutover qualification continues.
+
+### Editor evidence qualification, 2026-11-06
+
+Shared 1.9.3 adds human field observations (including bounded approximate area
+presence), granular existing Platform permissions, transaction-bound record and
+reference visibility checks, and request-bound immutable media-provider proofs.
+Source provenance and drawing metadata cannot be forged through ordinary edits.
+Schema 7 retains verified permission decisions and media proofs with mutations.
+Explorer media reads require the owner's current authorized graph; topo numbering
+remains bound to its rendered revision while names and grades come from current
+canonical problems. These changes are not yet live.
+
+Validation: shared/backend builds, 384 full-suite unit tests (50 environment skips),
+32 PostgreSQL integration tests, and both browser fixtures pass. After the final
+topo and metadata safeguards, the 17 focused tests and both browser fixtures pass
+again. Rockdev precise core-evidence learning also passes all six database
+workflow tests and its API typecheck; 368 Rockdev migrations apply and replay.
+The producer/editor/media adapters and production authority activation remain
+pending until their integration checks and synchronized backfill complete.

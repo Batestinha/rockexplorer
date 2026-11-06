@@ -1,6 +1,6 @@
 import {describe,it,expect} from 'vitest';
 import {assertClimbingGraph,ClimbingRecordSchema,type ClimbingRecord} from '../src/climbing/model.js';
-import {contribute,editRecord,newSourceRecord,type Contribution} from '../src/climbing/record-state.js';
+import {contribute,editRecord,observeRecord,newSourceRecord,type Contribution} from '../src/climbing/record-state.js';
 import {learningEligibility,learningExamples,learningSupport,stageLearningEvidence} from '../src/climbing/learning.js';
 import {validateCoreSourceClaim} from '../src/climbing/source-claims.js';
 
@@ -17,6 +17,20 @@ function contribution(revision=1,name='Book name'):Contribution{const {id:_id,re
 const edit=(expectedRevision:number,patch:Record<string,unknown>)=>({mutationId,expectedRevision,patch,reset:[]}) as Parameters<typeof editRecord>[1];
 
 describe('one effective record',()=>{
+  it('records real field evidence without copying source claims into human corrections',()=>{
+    const first=newSourceRecord('native-id',contribution()),time=Date.parse('2026-11-06T01:00:00Z');
+    const observation={origin:'FIELD' as const,presence:'PRESENT' as const,position:{type:'Point' as const,coordinates:[-8,40] as [number,number]},
+      horizontalUncertaintyMetres:200,containingArea:null,observedAt:'2026-11-05T12:00:00Z',stage:'DEVELOPMENT_ADVANCED' as const};
+    const observed=observeRecord(first,{mutationId,expectedRevision:1,observation},'opaque-human',time,'field:one');
+    expect(observed.corrections.establishment).toHaveLength(1);
+    expect(observed.corrections.establishment![0]).toMatchObject({origin:'FIELD',revision:time,citationId:'actor:opaque-human:observed:2026-11-05T12:00:00Z'});
+    expect(learningSupport(observed.record)).toMatchObject({object:{eligible:false},area:{eligible:true,region:{radiusMetres:200}}});
+    const retained=contribute(observed,{...contribution(2),withdrawn:true});
+    expect(retained.record.establishment.map(e=>e.id)).toEqual(['field:one']);
+    const unknown=observeRecord(retained,{mutationId,expectedRevision:retained.record.revision,observation:{...observation,presence:'UNKNOWN',stage:undefined}},'opaque-human',time+1,'field:two');
+    expect(learningSupport(unknown.record)).toMatchObject({object:{eligible:false},area:{eligible:false}});
+    expect(()=>observeRecord(first,{mutationId,expectedRevision:0,observation},'opaque-human',time,'field:three')).toThrow(/record changed/u);
+  });
   it('preserves a human correction through source changes, replay and withdrawal',()=>{
     const first=newSourceRecord('native-id',contribution());
     const corrected=editRecord(first,edit(1,{name:'Field name'}));

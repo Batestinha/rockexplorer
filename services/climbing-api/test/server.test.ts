@@ -22,6 +22,8 @@ function fixture(sourceIntake?:Parameters<typeof createClimbingServer>[0]['sourc
     evidence:vi.fn(async()=>({id:record.id,revision:record.revision,facts:[]})),
     replica:vi.fn(async()=>({consumer:'rockdb-community' as const,through:'0',hasMore:false,entries:[]})),
     create:vi.fn(async()=>({record,sequence:'1',replayed:false})),edit:vi.fn(async()=>({record,sequence:'2',replayed:false})),
+    observe:vi.fn(async()=>({record,sequence:'2',replayed:false})),
+    attachMedia:vi.fn(async()=>({record,sequence:'2',replayed:false})),
     merge:vi.fn(async()=>({record,sequence:'3',replayed:false})),batch:vi.fn(async()=>({records:[record],sequence:'4',replayed:false}))} satisfies CoreStore;
   const authorization:AuthorizationProvider={authorize:vi.fn(async input=>({contract:'topomare.climbing.authorization.v1',requestId:randomUUID(),
     allowed:true,actor:{id:user,displayName:'Test'},visibilities:input.application==='catalog'?['PUBLIC','MEMBERS']:['PUBLIC','MEMBERS','PRIVATE'],
@@ -29,6 +31,23 @@ function fixture(sourceIntake?:Parameters<typeof createClimbingServer>[0]['sourc
   return {store,authorization,server:createClimbingServer({store,authorization,clients,...(sourceIntake?{sourceIntake}:{}),...(maintenanceClients?{maintenanceClients}:{})})};
 }
 describe('climbing service authority boundary',()=>{
+  it('uses existing granular grants and rejects rewritten provenance before a mutation',async()=>{
+    const {server,store,authorization}=fixture();try{
+      const stage={mutationId:randomUUID(),expectedRevision:1,patch:{stage:'DEVELOPMENT_STARTED'},reset:[]};
+      expect((await server.inject({method:'PATCH',url:'/v1/climbing/records/region',headers:headers(),payload:stage})).statusCode).toBe(200);
+      expect(authorization.authorize).toHaveBeenCalledWith(expect.objectContaining({permission:'rockdev.location.transition'}));
+      expect(vi.mocked(authorization.authorize).mock.calls.some(([input])=>input.permission==='rockdev.curate')).toBe(false);
+      store.edit.mockClear();
+      for(const patch of [{sources:[]},{generated:true},{establishment:[]},{media:[]}]){
+        expect((await server.inject({method:'PATCH',url:'/v1/climbing/records/region',headers:headers(),payload:{...stage,patch}})).statusCode).toBe(409);
+      }
+      expect(store.edit).not.toHaveBeenCalled();
+      const observation={mutationId:randomUUID(),expectedRevision:1,observation:{origin:'FIELD',presence:'PRESENT',position:null,
+        horizontalUncertaintyMetres:null,containingArea:null,observedAt:new Date().toISOString()}};
+      expect((await server.inject({method:'POST',url:'/v1/climbing/records/region/observations',headers:headers(),payload:observation})).statusCode).toBe(200);
+      expect(store.observe).toHaveBeenCalledWith(expect.objectContaining({id:user,scope:['PUBLIC','MEMBERS','PRIVATE']}),'region',observation);
+    }finally{await server.close();}
+  });
   it('isolates read-only maintenance from human and producer authority',async()=>{
     const token=Buffer.alloc(32,8).toString('base64url'),{server,store,authorization}=fixture(undefined,[
       {id:'rockdb-community',tokenSha256:createHash('sha256').update(token).digest('hex')},
@@ -78,7 +97,7 @@ describe('climbing service authority boundary',()=>{
     const {server,store,authorization}=fixture();try{
       const edit={mutationId:randomUUID(),expectedRevision:1,patch:{name:'Corrected'},reset:[]};
       const result=await server.inject({method:'PATCH',url:'/v1/climbing/records/region',headers:headers(),payload:edit});
-      expect(result.statusCode).toBe(200);expect(store.edit).toHaveBeenCalledWith({id:user,decisionId},'region',edit);
+      expect(result.statusCode).toBe(200);expect(store.edit).toHaveBeenCalledWith(expect.objectContaining({id:user,decisionId,scope:['PUBLIC','MEMBERS','PRIVATE']}),'region',edit);
       expect(authorization.authorize).toHaveBeenCalledWith(expect.objectContaining({application:'rockdev',permission:'rockdev.curate',method:'PATCH',bodySha256:expect.stringMatching(/^[a-f0-9]{64}$/u)}));
       vi.mocked(authorization.authorize).mockRejectedValue(new AuthorizationFailure(503));
       expect((await server.inject({method:'GET',url:'/v1/climbing/records',headers:headers()})).statusCode).toBe(503);
@@ -91,7 +110,7 @@ describe('climbing service authority boundary',()=>{
       expect((await server.inject({method:'POST',url:'/v1/climbing/commands',headers:headers(viewerToken),payload:batch})).statusCode).toBe(403);
       expect(store.batch).not.toHaveBeenCalled();
       expect((await server.inject({method:'POST',url:'/v1/climbing/commands',headers:headers(),payload:batch})).statusCode).toBe(200);
-      expect(store.batch).toHaveBeenCalledWith({id:user,decisionId},batch);
+      expect(store.batch).toHaveBeenCalledWith(expect.objectContaining({id:user,decisionId}),batch);
       expect(authorization.authorize).toHaveBeenCalledWith(expect.objectContaining({permission:'rockdev.curate',method:'POST',path:'/v1/climbing/commands'}));
       const invalid={...batch,commands:[{...batch.commands[0]!,edit:{...batch.commands[0]!.edit,reset:['name']}}]};
       expect((await server.inject({method:'POST',url:'/v1/climbing/commands',headers:headers(),payload:invalid})).statusCode).toBe(400);

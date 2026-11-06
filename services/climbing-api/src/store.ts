@@ -1,15 +1,16 @@
 import {createHash} from 'node:crypto';
 import type {Pool,PoolClient} from 'pg';
 import {ClimbingRecordSchema,RecordIdSchema,PARENT_KINDS,assertClimbingGraph,type ClimbingRecord,type Visibility} from '../../../dist/climbing/model.js';
-import {RecordStateSchema,contribute,editRecord,newHumanRecord,newSourceRecord,canonicalValue,CoreConflict,
-  MergeSchema,ClimbingCommandBatchSchema,mergeRecordStates,replaceRecordReferences,type Merge,type Contribution,type Edit,type RecordState,type ClimbingCommandBatch} from '../../../dist/climbing/record-state.js';
+import {RecordStateSchema,contribute,editRecord,observeRecord,newHumanRecord,newSourceRecord,canonicalValue,CoreConflict,
+  MergeSchema,ClimbingCommandBatchSchema,mergeRecordStates,replaceRecordReferences,type Merge,type Contribution,type Edit,type Observe,type RecordState,type ClimbingCommandBatch} from '../../../dist/climbing/record-state.js';
 import {learningSupport} from '../../../dist/climbing/learning.js';
 import {ClimbingExplorerIndex} from '../../../dist/climbing/explorer.js';
 import {ClimbingEvidenceSchema} from '../../../dist/climbing/evidence.js';
 import {canonicalHash} from './canonical-hash.js';
 import {ClimbingReplicaSchema,type ClimbingReplicaConsumer} from '../../../dist/climbing/replica.js';
+import {MediaAttachSchema,type MediaAttach,type MediaProof} from '../../../dist/climbing/media.js';
 
-export type CoreActor={id:string;decisionId:string};
+export type CoreActor={id:string;decisionId:string;scope?:readonly Visibility[];authorizations?:{permission:string;decisionId:string}[]};
 export type CoreReceipt={record:ClimbingRecord;sequence:string;replayed:boolean};
 export type SourceContribution={id:string;contribution:Contribution;aliases:string[]};
 const digest=(value:unknown)=>createHash('sha256').update(canonicalValue(value)).digest('hex');
@@ -236,6 +237,7 @@ export class ClimbingStore{
       await client.query("SELECT pg_advisory_xact_lock(hashtextextended('climbing:write',0))");
       const previous=(await client.query('SELECT request_sha256,response FROM climbing.mutations WHERE actor=$1 AND mutation_id=$2',[actor.id,batch.mutationId])).rows[0];
       if(previous){if(previous.request_sha256!==sha)throw new CoreConflict('DELIVERY_CONFLICT','The mutation identity already describes another request');
+        await this.authorizeWrite(client,actor,previous.response.records);
         await client.query('COMMIT');return {...previous.response,replayed:true};}
       const rows=(await client.query('SELECT state FROM climbing.records LIMIT 50001')).rows;
       if(rows.length>50000)throw Error('Climbing graph exceeds its transaction bound');
@@ -248,18 +250,22 @@ export class ClimbingStore{
           state=newHumanRecord(command.record);adopted.set(state.record.id,state.record.id);
         }else{
           const before=await this.load(client,command.id);if(!before)throw new CoreUnavailable('Record unavailable');
-          state=editRecord(before,{...command.edit,mutationId:batch.mutationId});
+          state=command.operation==='OBSERVE'?observeRecord(before,{...command.observation,mutationId:batch.mutationId},actor.id,Date.now(),
+            'field:'+digest([batch.mutationId,before.record.id])):
+            editRecord(before,{...command.edit,mutationId:batch.mutationId});
         }
         state=await this.normalizeAliases(client,state);
         if(changed.has(state.record.id))throw new CoreConflict('DELIVERY_CONFLICT','A batch changes each identity once');
         changed.set(state.record.id,state);
       }
       const requested=[...changed.keys()];
+      await this.authorizeWrite(client,actor,[...changed.values()].map(s=>s.record),
+        new Set(batch.commands.filter(c=>c.operation==='CREATE').map(c=>c.record.id)));
       await this.persistGraph(client,actor,batch.mutationId,current,changed,adopted,'EDIT');
       const sequence=(await client.query('SELECT max(sequence)::text sequence FROM climbing.changes')).rows[0].sequence as string;
       const response={records:requested.map(id=>changed.get(id)!.record),sequence,replayed:false};
-      await client.query('INSERT INTO climbing.mutations(actor,mutation_id,request_sha256,response) VALUES($1,$2,$3,$4)',
-        [actor.id,batch.mutationId,sha,JSON.stringify(response)]);
+      await client.query('INSERT INTO climbing.mutations(actor,mutation_id,request_sha256,response,authorization_decisions) VALUES($1,$2,$3,$4,$5)',
+        [actor.id,batch.mutationId,sha,JSON.stringify(response),JSON.stringify(actor.authorizations??[])]);
       await client.query('COMMIT');return response;
     }catch(error){await client.query('ROLLBACK').catch(()=>undefined);throw error;}finally{client.release();}
   }
@@ -269,6 +275,26 @@ export class ClimbingStore{
       return {state:editRecord(current,edit),operation:'EDIT',aliases:[]};
     });
   }
+  async observe(actor:CoreActor,id:string,observation:Observe){
+    return this.mutate(actor,observation.mutationId,{operation:'OBSERVE',id,observation},async client=>{
+      const current=await this.load(client,id);if(!current)throw new CoreUnavailable('Record unavailable');
+      return {state:observeRecord(current,observation,actor.id,Date.now(),'field:'+digest([observation.mutationId,current.record.id])),operation:'OBSERVE',aliases:[]};
+    });
+  }
+  async attachMedia(actor:CoreActor,id:string,raw:MediaAttach,verify:()=>Promise<MediaProof>){
+    const request=MediaAttachSchema.parse(raw);
+    return this.mutate(actor,request.mutationId,{operation:'MEDIA',id,request},async client=>{
+      const current=await this.load(client,id);if(!current)throw new CoreUnavailable('Record unavailable');
+      if(current.record.revision!==request.expectedRevision)throw new CoreConflict('REVISION_CONFLICT','The record changed');
+      const proof=await verify(),binding=await this.load(client,proof.placeId);
+      if(binding?.record.id!==current.record.id)throw new CoreConflict('DELIVERY_CONFLICT','The provider asset belongs to another climbing record');
+      const existing=current.record.media.find(media=>media.id===proof.media.id);
+      if(existing?.provider&&existing.provider!==request.provider)throw new CoreConflict('DELIVERY_CONFLICT','The media identity belongs to another provider');
+      const media=[...current.record.media.filter(media=>media.id!==proof.media.id),{...proof.media,visibility:request.visibility}];
+      return {state:editRecord(current,{mutationId:request.mutationId,expectedRevision:request.expectedRevision,patch:{media},reset:[]}),
+        operation:'MEDIA',aliases:[],evidence:proof};
+    });
+  }
   async merge(actor:CoreActor,input:Merge):Promise<CoreReceipt>{
     const request=MergeSchema.parse(input),sha=digest({operation:'MERGE',...request}),client=await this.pool.connect();
     try{
@@ -276,6 +302,7 @@ export class ClimbingStore{
       await client.query("SELECT pg_advisory_xact_lock(hashtextextended('climbing:write',0))");
       const prior=(await client.query('SELECT request_sha256,response FROM climbing.mutations WHERE actor=$1 AND mutation_id=$2',[actor.id,request.mutationId])).rows[0];
       if(prior){if(prior.request_sha256!==sha)throw new CoreConflict('DELIVERY_CONFLICT','The mutation identity already describes another request');
+        await this.authorizeWrite(client,actor,[prior.response.record]);
         await client.query('COMMIT');return {...prior.response,replayed:true} as CoreReceipt;}
       const rows=(await client.query('SELECT state FROM climbing.records ORDER BY id LIMIT 50001')).rows;
       if(rows.length>50000)throw Error('Merge exceeds the transaction bound');
@@ -291,6 +318,7 @@ export class ClimbingStore{
         if(canonicalValue(rewritten)!==canonicalValue(state))changed.set(id,{...rewritten,record:{...rewritten.record,revision:state.record.revision+1}});
       }
       const next=new Map([...current,...changed]);assertClimbingGraph([...next.values()].map(state=>state.record));
+      await this.authorizeWrite(client,actor,[...changed.values()].map(s=>s.record));
       const dependants=(await client.query(`WITH RECURSIVE affected(id) AS (
         SELECT record_id FROM climbing.read_dependencies WHERE target_id=ANY($1::text[])
         UNION SELECT r.record_id FROM climbing.read_dependencies r JOIN affected a ON a.id=r.target_id
@@ -320,8 +348,8 @@ export class ClimbingStore{
       }
       await client.query('UPDATE climbing.aliases SET record_id=$2 WHERE record_id=$1',[request.sourceId,request.targetId]);
       const response={record:merged.record,sequence,replayed:false};
-      await client.query('INSERT INTO climbing.mutations(actor,mutation_id,request_sha256,response) VALUES($1,$2,$3,$4)',
-        [actor.id,request.mutationId,sha,JSON.stringify(response)]);
+      await client.query('INSERT INTO climbing.mutations(actor,mutation_id,request_sha256,response,authorization_decisions) VALUES($1,$2,$3,$4,$5)',
+        [actor.id,request.mutationId,sha,JSON.stringify(response),JSON.stringify(actor.authorizations??[])]);
       await client.query('COMMIT');return response;
     }catch(error){await client.query('ROLLBACK').catch(()=>undefined);throw error;}finally{client.release();}
   }
@@ -338,6 +366,15 @@ export class ClimbingStore{
     const aliases=(await client.query('SELECT alias,record_id FROM climbing.aliases WHERE alias=ANY($1::text[]) AND alias<>record_id',[[...references]])).rows;
     for(const row of aliases)state=replaceRecordReferences(state,row.alias as string,row.record_id as string);
     return state;
+  }
+  private async authorizeWrite(client:PoolClient,actor:CoreActor,records:readonly ClimbingRecord[],created:ReadonlySet<string>=new Set()){
+    if(!actor.scope)return; // Authenticated source producers use their separate approval boundary.
+    if(records.some(record=>!actor.scope!.includes(record.visibility)||record.media.some(media=>media.visibility&&!actor.scope!.includes(media.visibility))))
+      throw new CoreUnavailable('Record unavailable');
+    const ids=[...new Set(records.flatMap(record=>[record.id,record.parentId,record.sectorId,record.parkingId,
+      ...record.sectorIds,...record.segmentIds,...record.media.flatMap(media=>media.problemIds)]).filter((id):id is string=>Boolean(id)&&!created.has(id!)))];
+    const readable=new Set((await client.query(`SELECT id FROM climbing.editor_readable_ids($1::text[]) WHERE id=ANY($2::text[])`,[actor.scope,ids])).rows.map(row=>row.id));
+    if(ids.some(id=>!readable.has(id)))throw new CoreUnavailable('Record unavailable');
   }
   private async validateReferences(client:PoolClient,record:ClimbingRecord){
     const found=new Map([[record.id,record]]),pending=[record];
@@ -375,7 +412,7 @@ export class ClimbingStore{
     }
   }
   private async mutate(actor:CoreActor,mutationId:string,request:unknown,
-    action:(client:PoolClient)=>Promise<{state:RecordState;operation:string;aliases:string[];unchanged?:boolean}>):Promise<CoreReceipt>{
+    action:(client:PoolClient)=>Promise<{state:RecordState;operation:string;aliases:string[];unchanged?:boolean;evidence?:unknown}>):Promise<CoreReceipt>{
     const client=await this.pool.connect(),sha=digest(request);
     try{
       await client.query('BEGIN');await client.query("SET LOCAL statement_timeout='30s'");
@@ -383,9 +420,11 @@ export class ClimbingStore{
       await client.query("SELECT pg_advisory_xact_lock(hashtextextended('climbing:write',0))");
       const previous=(await client.query('SELECT request_sha256,response FROM climbing.mutations WHERE actor=$1 AND mutation_id=$2',[actor.id,mutationId])).rows[0];
       if(previous){if(previous.request_sha256!==sha)throw new CoreConflict('DELIVERY_CONFLICT','The mutation identity already describes another request');
+        await this.authorizeWrite(client,actor,[previous.response.record]);
         await client.query('COMMIT');return {...previous.response,replayed:true} as CoreReceipt;}
       const result=await action(client),{operation,aliases,unchanged}=result;
       const state=await this.normalizeAliases(client,result.state),record=state.record;
+      await this.authorizeWrite(client,actor,[record],new Set(operation==='CREATE'?[record.id]:[]));
       await this.validateReferences(client,record);
       const dependants=unchanged?[]:(await client.query(`WITH RECURSIVE affected(id) AS (
         SELECT record_id FROM climbing.read_dependencies WHERE target_id=$1
@@ -417,7 +456,8 @@ export class ClimbingStore{
           [child.record.id,child.record.revision,operation,actor.id,actor.decisionId,mutationId,JSON.stringify(child)])).rows[0].sequence as string;
       }
       const response={record,sequence,replayed:Boolean(unchanged)};
-      await client.query('INSERT INTO climbing.mutations(actor,mutation_id,request_sha256,response) VALUES($1,$2,$3,$4)',[actor.id,mutationId,sha,JSON.stringify(response)]);
+      await client.query('INSERT INTO climbing.mutations(actor,mutation_id,request_sha256,response,authorization_decisions,provider_evidence) VALUES($1,$2,$3,$4,$5,$6)',
+        [actor.id,mutationId,sha,JSON.stringify(response),JSON.stringify(actor.authorizations??[]),result.evidence?JSON.stringify(result.evidence):null]);
       await client.query('COMMIT');return response;
     }catch(error){await client.query('ROLLBACK').catch(()=>undefined);throw error;}finally{client.release();}
   }

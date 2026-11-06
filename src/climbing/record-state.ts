@@ -1,6 +1,6 @@
 import {z} from 'zod';
 import {ClimbingRecordSchema,RecordFieldsSchema,RecordIdSchema,RecordPatchSchema,RevisionSchema,
-  type ClimbingRecord,type RecordFields,type RecordPatch,type Visibility} from './model.js';
+  PointSchema,PolygonSchema,DevelopmentStageSchema,type ClimbingRecord,type RecordFields,type RecordPatch,type Visibility} from './model.js';
 
 const FieldSchema=RecordFieldsSchema.keyof();
 export const ContributionSchema=z.object({
@@ -24,9 +24,25 @@ export const EditSchema=z.object({mutationId:z.string().uuid(),expectedRevision:
   patch:RecordFieldsSchema.partial().strict(),reset:z.array(FieldSchema).max(32),
 }).strict().superRefine(validateEdit);
 export type Edit=z.infer<typeof EditSchema>;
+/** A person's observation is distinct from editing an imported source claim.
+ * The owner supplies its identity, actor citation and ordering at commit time. */
+export const FieldObservationSchema=z.object({
+  origin:z.enum(['FIELD','DEVELOPMENT']),presence:z.enum(['PRESENT','ABSENT','UNKNOWN']),
+  position:PointSchema.nullable(),horizontalUncertaintyMetres:z.number().finite().nonnegative().max(20_000_000).nullable(),
+  containingArea:PolygonSchema.nullable(),boulderingPresence:z.literal('AT_LEAST_ONE').optional(),
+  observedAt:z.string().datetime({offset:true}),stage:DevelopmentStageSchema.optional(),
+}).strict().superRefine((value,ctx)=>{
+  if(!value.position&&value.horizontalUncertaintyMetres!==null)ctx.addIssue({code:'custom',message:'An accuracy needs a measured point'});
+  if(value.boulderingPresence&&(value.presence!=='PRESENT'||!value.containingArea))ctx.addIssue({code:'custom',message:'Area presence needs a stated boundary'});
+  if(value.stage==='DEVELOPMENT_ADVANCED'&&value.presence!=='PRESENT'||value.stage==='BUSTED'&&value.presence!=='ABSENT')
+    ctx.addIssue({code:'custom',message:'Development stage and observed presence must agree'});
+});
+export const ObserveSchema=z.object({mutationId:z.string().uuid(),expectedRevision:RevisionSchema,observation:FieldObservationSchema}).strict();
+export type Observe=z.infer<typeof ObserveSchema>;
 export const ClimbingCommandSchema=z.discriminatedUnion('operation',[
   z.object({operation:z.literal('CREATE'),record:ClimbingRecordSchema}).strict(),
   z.object({operation:z.literal('EDIT'),id:RecordIdSchema,edit:EditSchema.innerType().omit({mutationId:true}).superRefine(validateEdit)}).strict(),
+  z.object({operation:z.literal('OBSERVE'),id:RecordIdSchema,observation:ObserveSchema.omit({mutationId:true})}).strict(),
 ]);
 export const ClimbingCommandBatchSchema=z.object({mutationId:z.string().uuid(),commands:z.array(ClimbingCommandSchema).min(1).max(100)}).strict()
   .refine(batch=>new Set(batch.commands.map(command=>command.operation==='CREATE'?command.record.id:command.id)).size===batch.commands.length,
@@ -110,6 +126,21 @@ export function editRecord(state:RecordState,input:Edit):RecordState{
   const corrections:RecordPatch={...state.corrections,...edit.patch};
   for(const key of edit.reset)delete corrections[key];
   const next={...state,corrections};return {...next,record:resolveRecordState(next)};
+}
+export function observeRecord(state:RecordState,input:Observe,actorId:string,recordedAt:number,evidenceId:string):RecordState{
+  const request=ObserveSchema.parse(input),value=request.observation;
+  if(!['BOULDER','LOW_CLIFF','AREA','SECTOR'].includes(state.record.kind))
+    throw new CoreConflict('DELIVERY_CONFLICT','Presence observations belong to physical objects or bouldering areas');
+  if(Date.parse(value.observedAt)>recordedAt+30_000)throw new CoreConflict('DELIVERY_CONFLICT','The observation time is in the future');
+  const id=RecordIdSchema.parse(evidenceId);
+  const evidence={id,origin:value.origin,independent:true,scannerDerived:false,uncertain:false,withdrawn:false,
+    presence:value.presence,position:value.position,horizontalUncertaintyMetres:value.horizontalUncertaintyMetres,containingArea:value.containingArea,
+    ...(value.boulderingPresence?{boulderingPresence:value.boulderingPresence}:{}),
+    citationId:'actor:'+actorId+':observed:'+value.observedAt,revision:recordedAt};
+  const patch:RecordPatch={establishment:[...(state.corrections.establishment??[]),evidence],...(value.stage?{stage:value.stage}:{})};
+  if(value.position)patch.spatial={...state.record.spatial,point:value.position,horizontalUncertaintyMetres:value.horizontalUncertaintyMetres,
+    precision:value.horizontalUncertaintyMetres!==null&&value.horizontalUncertaintyMetres<=10?'PRECISE':'APPROXIMATE',evidenceIds:[id]};
+  return editRecord(state,{mutationId:request.mutationId,expectedRevision:request.expectedRevision,patch,reset:[]});
 }
 export function sourceConflicts(state:RecordState){
   const active=state.contributions.filter(c=>!c.withdrawn),fields=Object.keys(RecordFieldsSchema.shape) as (keyof RecordFields)[];

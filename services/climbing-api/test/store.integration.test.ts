@@ -30,9 +30,47 @@ suite('climbing database transactions',()=>{
     await pool.query(await readFile(new URL('../../../db/climbing/004_projection_scope.sql',import.meta.url),'utf8'));
     await pool.query(await readFile(new URL('../../../db/climbing/005_source_ledger.sql',import.meta.url),'utf8'));
     await pool.query(await readFile(new URL('../../../db/climbing/006_editor_archive.sql',import.meta.url),'utf8'));
+    await pool.query(await readFile(new URL('../../../db/climbing/007_editor_evidence.sql',import.meta.url),'utf8'));
     store=new ClimbingStore(pool);
   });
   afterAll(async()=>{await pool?.end();if(admin&&database){await admin.query(`DROP DATABASE ${database}`);await admin.end();}});
+  it('attaches immutable media only to its owner, retains proof, and removes human access when hidden',async()=>{
+    const id=randomUUID(),other=randomUUID(),asset=randomUUID(),sha='f'.repeat(64),now=Date.now();
+    await store.create(actor,randomUUID(),record(id,'SECTOR'),['native:'+id]);await store.create(actor,randomUUID(),record(other,'SECTOR'));
+    const request={mutationId:randomUUID(),expectedRevision:1,provider:'ROCKDEV' as const,assetId:asset,versionId:null,visibility:'MEMBERS' as const};
+    const proof={requestId:randomUUID(),placeId:'native:'+id,media:{id:asset,assetId:asset,provider:'ROCKDEV' as const,kind:'PHOTO' as const,
+      revision:1,problemIds:[],versionId:null,status:'READY' as const,sha256:sha,byteSize:42,mimeType:'image/jpeg'},
+      issuedAt:new Date(now).toISOString(),expiresAt:new Date(now+60000).toISOString(),proofSha256:'a'.repeat(64)};
+    await expect(store.attachMedia(actor,other,request,async()=>proof)).rejects.toThrow(/another climbing record/u);
+    const result=await store.attachMedia({...actor,scope:['MEMBERS']},id,request,async()=>proof);
+    expect(result.record.media).toHaveLength(1);expect((await store.explorer(['MEMBERS'])).media(sha)).toMatchObject({assetId:asset,byteSize:42});
+    expect((await pool.query('SELECT provider_evidence FROM climbing.mutations WHERE mutation_id=$1',[request.mutationId])).rows[0].provider_evidence).toEqual(proof);
+    await store.edit(actor,id,{mutationId:randomUUID(),expectedRevision:2,patch:{visibility:'PRIVATE'},reset:[]});
+    expect((await store.explorer(['MEMBERS'])).media(sha)).toBeNull();
+    await expect(store.attachMedia({...actor,scope:['MEMBERS']},id,request,async()=>proof)).rejects.toThrow(/unavailable/u);
+  });
+  it('commits field observations once with the verified actor and retained uncertainty',async()=>{
+    const sector=randomUUID(),id=randomUUID();await store.create(actor,randomUUID(),record(sector,'SECTOR'));
+    await store.create(actor,randomUUID(),record(id,'BOULDER',sector));
+    const scope={...actor,scope:['MEMBERS'] as const},request={mutationId:randomUUID(),expectedRevision:1,observation:{origin:'DEVELOPMENT' as const,
+      presence:'PRESENT' as const,position:{type:'Point' as const,coordinates:[-8,40] as [number,number]},horizontalUncertaintyMetres:250,
+      containingArea:null,observedAt:new Date().toISOString(),stage:'DEVELOPMENT_ADVANCED' as const}};
+    const first=await store.observe(scope,id,request),replay=await store.observe(scope,id,request);
+    expect(replay).toEqual({...first,replayed:true});expect(first.record.establishment).toHaveLength(1);
+    expect(first.record.establishment[0]?.citationId).toContain('actor:synthetic-editor:');
+    expect(first.record.spatial).toMatchObject({precision:'APPROXIMATE',horizontalUncertaintyMetres:250});
+    expect((await pool.query('SELECT operation,actor FROM climbing.changes WHERE mutation_id=$1',[request.mutationId])).rows)
+      .toEqual([{operation:'OBSERVE',actor:actor.id}]);
+  });
+  it('checks target and relationship scope inside writes and again on replay',async()=>{
+    const hidden=randomUUID(),id=randomUUID();await store.create(actor,randomUUID(),{...record(hidden,'SECTOR'),visibility:'PRIVATE'});
+    const scope={...actor,scope:['MEMBERS'] as const};
+    await expect(store.create(scope,randomUUID(),record(id,'BOULDER',hidden))).rejects.toThrow(/unavailable/u);
+    await expect(store.edit(scope,hidden,{mutationId:randomUUID(),expectedRevision:1,patch:{visibility:'MEMBERS'},reset:[]})).rejects.toThrow(/unavailable/u);
+    const mutation=randomUUID(),input=record(id);await store.create(scope,mutation,input);
+    await store.edit(actor,id,{mutationId:randomUUID(),expectedRevision:1,patch:{visibility:'PRIVATE'},reset:[]});
+    await expect(store.create(scope,mutation,input)).rejects.toThrow(/unavailable/u);
+  });
   it('commits one immutable acknowledgement and resolves old aliases',async()=>{
     const id=randomUUID(),mutation=randomUUID(),input=record(id);
     const first=await store.create(actor,mutation,input,['legacy:'+id]);

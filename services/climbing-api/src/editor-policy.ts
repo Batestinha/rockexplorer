@@ -1,0 +1,31 @@
+import type {ClimbingPermission} from '@topomare/climbing-authorization';
+import type {ClimbingRecord} from '../../../dist/climbing/model.js';
+import {CoreConflict,canonicalValue,type Edit} from '../../../dist/climbing/record-state.js';
+
+const immutableEvidence=new Set(['sources','generated','establishment']);
+/** Core-owned semantics select the existing Platform permission. An editor
+ * transport cannot turn a position edit into a publication or provenance edit. */
+export function createPermissions(record:ClimbingRecord):ClimbingPermission[]{
+  if(record.sources.length||record.establishment.length||record.media.length||record.generated||record.presentation)
+    throw new CoreConflict('DELIVERY_CONFLICT','Source and media evidence use their verified intake; field evidence uses an observation');
+  const permissions:ClimbingPermission[]=[record.kind==='REGION'?'rockdev.admin':
+    ['BOULDER','LOW_CLIFF','PROBLEM'].includes(record.kind)?'rockdev.boulder.add':'rockdev.location.create'];
+  if(record.visibility!=='PRIVATE')permissions.push('rockdev.curate');
+  if(record.stage!=='POTENTIAL_UNVISITED')permissions.push('rockdev.location.transition');
+  return permissions;
+}
+export function editPermissions(before:ClimbingRecord,edit:Pick<Edit,'patch'|'reset'>):ClimbingPermission[]{
+  const fields=[...new Set([...Object.keys(edit.patch),...edit.reset])];
+  if(fields.some(field=>immutableEvidence.has(field)))
+    throw new CoreConflict('DELIVERY_CONFLICT','Retained provenance cannot be rewritten through an ordinary edit');
+  if(fields.includes('media'))throw new CoreConflict('DELIVERY_CONFLICT','Media changes require a verified provider receipt');
+  if(fields.includes('presentation')){
+    const prior=before.presentation,next=edit.patch.presentation;
+    if(!prior||!next||edit.reset.includes('presentation')||
+      canonicalValue({...prior,mediaOrder:[]})!==canonicalValue({...next,mediaOrder:[]})||
+      next.mediaOrder.some(id=>!before.media.some(media=>media.id===id&&media.status!=='ARCHIVED')))
+      throw new CoreConflict('DELIVERY_CONFLICT','Drawing metadata requires a verified provider receipt');
+  }
+  return [...new Set(fields.map((field):ClimbingPermission=>field==='stage'?'rockdev.location.transition':
+    field==='spatial'&&['BOULDER','LOW_CLIFF'].includes(before.kind)?'rockdev.boulder.add':'rockdev.curate'))];
+}

@@ -49,7 +49,7 @@ export function explorerTree(nodes:readonly ExplorerNode[]):ExplorerTreeItem[] {
 export const TopoPresentationSchema=z.object({
   schemaVersion:z.literal(1),photoId:z.string().uuid(),documentId:z.string().uuid(),revisionId:z.string().uuid(),
   sha256:z.string().regex(/^[a-f0-9]{64}$/),
-  routes:z.array(z.object({problemId:z.string().uuid(),number:z.number().int().positive(),
+  routes:z.array(z.object({problemId:z.string().min(1).max(512),number:z.number().int().positive(),
     color:z.string().regex(/^#[a-f0-9]{6}$/i),labelDrawn:z.boolean(),
     name:z.string().max(500).nullable(),grade:z.string().max(120).nullable()}).strict()).max(256),
 }).strict().superRefine((value,ctx)=>{

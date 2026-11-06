@@ -1,10 +1,11 @@
 import {z} from 'zod';
 import {ClimbingRecordSchema,RecordIdSchema,type ClimbingRecord} from './model.js';
-import {EditSchema,MergeSchema,ClimbingCommandBatchSchema,canonicalValue,type Edit,type Merge,type ClimbingCommandBatch} from './record-state.js';
+import {EditSchema,ObserveSchema,MergeSchema,ClimbingCommandBatchSchema,canonicalValue,type Edit,type Observe,type Merge,type ClimbingCommandBatch} from './record-state.js';
 import {learningSupport} from './learning.js';
 import {ClimbingExplorerQuerySchema,ClimbingExplorerPageSchema,ClimbingExplorerItemSchema,ClimbingExplorerSnapshotSchema,ClimbingExplorerExportPageSchema,ClimbingExplorerResolutionSchema} from './explorer.js';
 import {ClimbingEvidenceSchema} from './evidence.js';
 import {ClimbingReplicaSchema,type ClimbingReplicaConsumer} from './replica.js';
+import {MediaAttachSchema,ClimbingMediaDownloadSchema,type MediaAttach} from './media.js';
 
 const Sequence=z.string().regex(/^\d{1,19}$/u);
 const Receipt=z.object({record:ClimbingRecordSchema,sequence:Sequence,replayed:z.boolean()}).strict();
@@ -84,6 +85,9 @@ export class ClimbingClient{
     return this.request(credential,'GET','/v1/climbing/explorer/aliases?'+new URLSearchParams({id:RecordIdSchema.parse(id)}),
       z.object({id:RecordIdSchema,aliases:z.array(RecordIdSchema).max(250000)}).strict(),undefined,signal);
   }
+  media(credential:string,sha256:string,signal?:AbortSignal){
+    return this.request(credential,'GET','/v1/climbing/media/'+z.string().regex(/^[a-f0-9]{64}$/u).parse(sha256),ClimbingMediaDownloadSchema,undefined,signal);
+  }
   async resolve(credential:string,raw:readonly string[],signal?:AbortSignal){
     const ids=[...new Set(z.array(RecordIdSchema).max(1000).parse(raw))],results:z.infer<typeof ClimbingExplorerResolutionSchema>['items']=[];
     const path=(values:string[])=>'/v1/climbing/explorer/resolve?'+new URLSearchParams({ids:JSON.stringify(values)});
@@ -125,6 +129,12 @@ export class ClimbingClient{
   }
   edit(credential:string,id:string,edit:Edit,signal?:AbortSignal){
     return this.request(credential,'PATCH','/v1/climbing/records/'+encodeURIComponent(RecordIdSchema.parse(id)),Receipt,EditSchema.parse(edit),signal);
+  }
+  observe(credential:string,id:string,observation:Observe,signal?:AbortSignal){
+    return this.request(credential,'POST','/v1/climbing/records/'+encodeURIComponent(RecordIdSchema.parse(id))+'/observations',Receipt,ObserveSchema.parse(observation),signal);
+  }
+  attachMedia(credential:string,id:string,media:MediaAttach,signal?:AbortSignal){
+    return this.request(credential,'POST','/v1/climbing/records/'+encodeURIComponent(RecordIdSchema.parse(id))+'/media',Receipt,MediaAttachSchema.parse(media),signal);
   }
   merge(credential:string,merge:Merge,signal?:AbortSignal){
     return this.request(credential,'POST','/v1/climbing/merges',Receipt,MergeSchema.parse(merge),signal);
