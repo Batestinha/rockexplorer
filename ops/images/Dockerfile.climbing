@@ -25,11 +25,11 @@ COPY --from=build /workspace/services/climbing-api/package.json services/climbin
 RUN npm ci --ignore-scripts --omit=dev --no-audit --no-fund --workspace @topomare/rockexplorer-climbing-api --include-workspace-root=false
 COPY --from=build /workspace/dist/ dist/
 COPY --from=build /workspace/services/climbing-api/dist/ services/climbing-api/dist/
-COPY --from=build /workspace/db/climbing/ db/climbing/
+COPY --from=build --chown=62014:62014 /workspace/db/climbing/ db/climbing/
 ARG SOURCE_COMMIT
 ARG SOURCE_TREE
 LABEL org.opencontainers.image.revision=${SOURCE_COMMIT} de.topomare.source.tree=${SOURCE_TREE} de.topomare.service="rockexplorer-climbing"
 USER 62014:62014
-RUN node --check services/climbing-api/dist/main.js && node --input-type=module -e "await import('./services/climbing-api/dist/store.js'); await import('./services/climbing-api/dist/server.js')"
+RUN node --check services/climbing-api/dist/main.js && node --input-type=module -e "await import('./services/climbing-api/dist/store.js'); await import('./services/climbing-api/dist/server.js'); const fs=await import('node:fs/promises'); for(const file of await fs.readdir('db/climbing')) if(file.endsWith('.sql')) await fs.readFile('db/climbing/'+file,'utf8')"
 ENTRYPOINT ["node"]
 CMD ["services/climbing-api/dist/main.js"]
