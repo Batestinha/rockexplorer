@@ -11,6 +11,8 @@ export const lifecyclePresentation: Record<PlaceLifecycle, {
   label: string; color: string; glyph: string;
 }> = {
   POTENTIAL_UNVISITED: { label: "Potential · Human", color: "#1677ff", glyph: "?" },
+  SCOUTED: { label: "Scouted", color: "#08979c", glyph: "✓" },
+  ARCHIVED: { label: "Archived", color: "#595959", glyph: "−" },
   BUSTED: { label: "Busted", color: "#737373", glyph: "×" },
   DEVELOPMENT_STARTED: { label: "In development · early", color: "#d46b08", glyph: "◆" },
   DEVELOPMENT_ADVANCED: { label: "In development · advanced", color: "#237804", glyph: "★" },
@@ -22,6 +24,7 @@ export const placeKindPresentation: Record<PlaceKind, { label: string; badge: st
   SECTOR: { label: "Sector", badge: "S" },
   BOULDER: { label: "Boulder", badge: "B" },
   SEARCH_AREA: { label: "Search area", badge: "⌕" },
+  PLACE: { label: "Place", badge: "P" },
 };
 
 // Every direct candidate is presented as a boulder, whichever pipeline or
@@ -77,12 +80,12 @@ export const RESTRICTED_TRAIL_CASING = "#9d1c1c";
 
 /** Saved places draw containers as lettered circles and physical places and
  * search areas with their artwork. */
-export type MapMarkerKey = "REGION" | "AREA" | "SECTOR" | PlaceArtworkKey;
-export const mapMarkerKinds = ["REGION", "AREA", "SECTOR", ...placeArtworkKeys] as const satisfies readonly MapMarkerKey[];
+export type MapMarkerKey = "REGION" | "AREA" | "SECTOR" | "PLACE" | PlaceArtworkKey;
+export const mapMarkerKinds = ["REGION", "AREA", "SECTOR", "PLACE", ...placeArtworkKeys] as const satisfies readonly MapMarkerKey[];
 
 /** The marker a saved place is drawn with. */
 export function placeMarkerKey(place: { kind: PlaceKind; prospect?: Parameters<typeof placeArtwork>[0]["prospect"] }): MapMarkerKey {
-  return place.kind === "REGION" || place.kind === "AREA" || place.kind === "SECTOR" ? place.kind : placeArtwork(place)!;
+  return place.kind === "REGION" || place.kind === "AREA" || place.kind === "SECTOR" || place.kind === "PLACE" ? place.kind : placeArtwork(place)!;
 }
 
 export function mapMarkerImageId(kind: MapMarkerKey, lifecycle: PlaceLifecycle): string {
@@ -92,7 +95,7 @@ export function mapMarkerImageId(kind: MapMarkerKey, lifecycle: PlaceLifecycle):
 export function markerImage(kind: MapMarkerKey, lifecycle: PlaceLifecycle): ImageData {
   const presentation = lifecyclePresentation[lifecycle];
   const badge = { color: presentation.color, glyph: presentation.glyph, ink: "#ffffff" };
-  if (kind !== "REGION" && kind !== "AREA" && kind !== "SECTOR") return placeMarkerImage(kind, badge);
+  if (kind !== "REGION" && kind !== "AREA" && kind !== "SECTOR" && kind !== "PLACE") return placeMarkerImage(kind, badge);
   const size = MARKER_IMAGE_PIXELS;
   const canvas = document.createElement("canvas");
   canvas.width = size;

@@ -1,7 +1,7 @@
 import {z} from 'zod';
 import {ClimbingExplorerIndex} from './explorer.js';
 import {RecordIdSchema,type ClimbingRecord} from './model.js';
-import {CharacteristicReadValueSchema} from './characteristics.js';
+import {CharacteristicReadValueSchema,type CharacteristicReadValue} from './characteristics.js';
 import {CharacteristicFilterQueryParameterV2Schema,matchesCharacteristicPath,type CharacteristicFilterValue} from './characteristic-filters.js';
 
 /** Presentation of the shared records in the existing editor inventory. Photo
@@ -15,7 +15,7 @@ const PathPart=ClimbingEditorBrowsePathPartSchema;
 export const ClimbingEditorBrowseQuerySchema=z.object({
   mode:z.enum(['TREE','FLAT']).default('TREE'),records:z.enum(['ALL','PLACES','CANDIDATES']).optional(),
   landmarks:z.literal('INCLUDE').optional(),parentNodeId:NodeId.optional(),q:z.string().trim().max(240).default(''),
-  kind:z.enum(['REGION','AREA','SECTOR','BOULDER','SEARCH_AREA','LOW_CLIFF','CLIFF_TO_APRON','PHOTO','PROBLEM','CANDIDATE']).optional(),
+  kind:z.enum(['REGION','AREA','SECTOR','BOULDER','SEARCH_AREA','PLACE','LOW_CLIFF','CLIFF_TO_APRON','PHOTO','PROBLEM','CANDIDATE']).optional(),
   stage:z.string().trim().min(1).max(80).optional(),
   includeBusted:z.union([z.boolean(),z.enum(['true','false']).transform(v=>v==='true')]).optional(),
   archive:z.enum(['ACTIVE','ARCHIVED','ALL']).default('ACTIVE'),sort:z.enum(['PATH_ASC','LAST_EDIT_DESC','GRADE_ASC']).default('PATH_ASC'),
@@ -25,9 +25,9 @@ export const ClimbingEditorBrowseQuerySchema=z.object({
 export type ClimbingEditorBrowseQuery=z.infer<typeof ClimbingEditorBrowseQuerySchema>;
 // sourceSubject is a permanent owner ID. Historical native DTOs used UUIDs,
 // but source aliases and canonical IDs must never be rewritten to fit a widget.
-const sourceIdentity=<S extends z.AnyZodObject>(option:S)=>option.extend({sourceSubject:z.object({
+const sourceIdentity=<S extends z.ZodRawShape>(option:z.ZodObject<S>)=>option.extend({sourceSubject:z.object({
   kind:z.enum(['PLACE','PROBLEM','APPROACH_ROUTE']),subjectId:RecordIdSchema}).strict()});
-const ReadValue=z.union([sourceIdentity(CharacteristicReadValueSchema.options[0]),sourceIdentity(CharacteristicReadValueSchema.options[1]),
+export const ClimbingCharacteristicReadSchema:z.ZodType<CharacteristicReadValue>=z.union([sourceIdentity(CharacteristicReadValueSchema.options[0]),sourceIdentity(CharacteristicReadValueSchema.options[1]),
   sourceIdentity(CharacteristicReadValueSchema.options[2]),sourceIdentity(CharacteristicReadValueSchema.options[3]),
   sourceIdentity(CharacteristicReadValueSchema.options[4]),sourceIdentity(CharacteristicReadValueSchema.options[5])]);
 export const ClimbingEditorBrowseNodeSchema=z.object({
@@ -35,7 +35,7 @@ export const ClimbingEditorBrowseNodeSchema=z.object({
   placeId:RecordIdSchema.nullable(),candidateId:RecordIdSchema.nullable(),photoId:RecordIdSchema.nullable(),
   problemId:RecordIdSchema.nullable(),mapPlaceId:RecordIdSchema.nullable(),stage:z.string(),archiveState:z.enum(['ACTIVE','ARCHIVED']),
   lastEditedAt:z.string().datetime({offset:true}),grade:z.string().nullable(),description:z.string().nullable(),
-  characteristics:z.array(ReadValue).max(32),matched:z.boolean(),hasChildren:z.boolean(),
+  characteristics:z.array(ClimbingCharacteristicReadSchema).max(32),matched:z.boolean(),hasChildren:z.boolean(),
 }).strict().superRefine((node,ctx)=>{
   if(node.path.at(-1)?.nodeId!==node.nodeId||(node.path.at(-2)?.nodeId??null)!==node.parentNodeId)
     ctx.addIssue({code:'custom',message:'The path must end with this node and its parent'});

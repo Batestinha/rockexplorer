@@ -8,6 +8,7 @@ import {ClimbingReplicaSchema,type ClimbingReplicaConsumer} from './replica.js';
 import {MediaAttachSchema,ClimbingMediaDownloadSchema,type MediaAttach} from './media.js';
 import {FieldEditSchema,type FieldEdit} from './fields.js';
 import {ClimbingEditorBrowseQuerySchema,ClimbingEditorBrowsePageSchema} from './editor-browse.js';
+import {ClimbingEditorPlacesQuerySchema,ClimbingEditorPlacesPageSchema,ClimbingEditorPlaceDetailSchema} from './editor-places.js';
 
 const Sequence=z.string().regex(/^\d{1,19}$/u);
 const Receipt=z.object({record:ClimbingRecordSchema,sequence:Sequence,replayed:z.boolean()}).strict();
@@ -80,6 +81,17 @@ export class ClimbingClient{
       parameters.set(key,key==='characteristicFilters'?JSON.stringify(value):String(value));
     return this.request(credential,'GET','/v1/climbing/editor/browse?'+parameters,ClimbingEditorBrowsePageSchema,undefined,signal);
   }
+  editorPlaces(credential:string,raw:unknown={},signal?:AbortSignal){
+    const query=ClimbingEditorPlacesQuerySchema.parse(raw),parameters=new URLSearchParams();
+    for(const [key,value] of Object.entries(query))if(value!==undefined)
+      parameters.set(key,key==='characteristicFilters'?JSON.stringify(value):String(value));
+    return this.request(credential,'GET','/v1/climbing/editor/places?'+parameters,ClimbingEditorPlacesPageSchema,undefined,signal);
+  }
+  async editorPlace(credential:string,id:string,signal?:AbortSignal){
+    const result=await this.request(credential,'GET','/v1/climbing/editor/place?'+new URLSearchParams({id:RecordIdSchema.parse(id)}),
+      ClimbingEditorPlaceDetailSchema,undefined,signal);
+    if(result.requestedId!==id)throw new ClimbingTransportError(503,'climbing_unavailable');return result;
+  }
   explorerDetail(credential:string,id:string,signal?:AbortSignal){
     return this.request(credential,'GET','/v1/climbing/explorer/detail?'+new URLSearchParams({id:RecordIdSchema.parse(id)}),ClimbingExplorerItemSchema,undefined,signal);
   }
@@ -104,7 +116,7 @@ export class ClimbingClient{
     const path=(values:string[])=>'/v1/climbing/explorer/resolve?'+new URLSearchParams({ids:JSON.stringify(values)});
     for(let offset=0;offset<ids.length;){
       const batch:string[]=[];
-      while(offset<ids.length&&batch.length<40&&path([...batch,ids[offset]!]).length<=1900)batch.push(ids[offset++]!);
+      while(offset<ids.length&&batch.length<40&&path([...batch,ids[offset]!]).length<=16000)batch.push(ids[offset++]!);
       if(!batch.length)throw new ClimbingTransportError(400,'climbing_reference_too_long');
       const response=await this.request(credential,'GET',path(batch),ClimbingExplorerResolutionSchema,undefined,signal);
       if(response.items.length!==batch.length||response.items.some((item,i)=>item.id!==batch[i]))throw new ClimbingTransportError(503,'climbing_unavailable');

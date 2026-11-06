@@ -16,6 +16,7 @@ import {MediaAttachSchema} from '../../../dist/climbing/media.js';
 import {FieldEditSchema,fieldValue} from '../../../dist/climbing/fields.js';
 import type {MediaProofProvider} from './media-proof.js';
 import {ClimbingEditorBrowseIndex,ClimbingEditorBrowseQuerySchema,EditorBrowseCursorError} from '../../../dist/climbing/editor-browse.js';
+import {ClimbingEditorPlacesIndex,ClimbingEditorPlacesQuerySchema} from '../../../dist/climbing/editor-places.js';
 
 export const ClientsSchema=z.array(z.object({id:z.enum(['rockdev','rockdb']),tokenSha256:z.string().regex(/^[a-f0-9]{64}$/u)}).strict())
   .min(1).max(2).refine(values=>new Set(values.map(v=>v.id)).size===values.length&&new Set(values.map(v=>v.tokenSha256)).size===values.length);
@@ -39,7 +40,7 @@ export function createClimbingServer(input:{store:CoreStore;authorization:Author
   if(maintenance.some(m=>[...clients,...producers].some(c=>c.tokenSha256===m.tokenSha256)))throw Error('Maintenance credentials must be distinct');
   if(producers.some(producer=>clients.some(client=>client.tokenSha256===producer.tokenSha256)))throw Error('Producer and application credentials must differ');
   const server=Fastify({logger:{redact:['req.headers.authorization','req.headers.cookie','req.headers.x-topomare-climbing-credential']},
-    bodyLimit:2*1024*1024,requestTimeout:30000,connectionTimeout:10000,trustProxy:false,...(input.tls?{https:input.tls}:{})});
+    bodyLimit:2*1024*1024,routerOptions:{maxParamLength:8192},requestTimeout:30000,connectionTimeout:10000,trustProxy:false,...(input.tls?{https:input.tls}:{})});
   const service=(request:FastifyRequest)=>{
     const header=request.headers.authorization;
     if(request.headers.cookie||typeof header!=='string'||!/^Bearer [A-Za-z0-9_-]{43}$/u.test(header))throw new AuthorizationFailure(401);
@@ -135,6 +136,20 @@ export function createClimbingServer(input:{store:CoreStore;authorization:Author
     const index=await input.store.explorer(auth.visibilities,query.archive!=='ACTIVE');
     return new ClimbingEditorBrowseIndex(index).page(query,digest);
   });
+  server.get('/v1/climbing/editor/places',async request=>{
+    const auth=await authorize(request);if(auth.application!=='rockdev')throw new AuthorizationFailure(403);
+    const query=ClimbingEditorPlacesQuerySchema.parse(request.query);
+    const index=new ClimbingEditorPlacesIndex(await input.store.explorer(auth.visibilities,query.archive!=='ACTIVE'));
+    const page=index.page(query,digest);
+    if(Buffer.byteLength(JSON.stringify(page))>30*1024*1024)throw new ClimbingExplorerBoundError('Editor map page exceeds its bound');
+    return page;
+  });
+  server.get('/v1/climbing/editor/place',async request=>{
+    const auth=await authorize(request);if(auth.application!=='rockdev')throw new AuthorizationFailure(403);
+    const {id}=z.object({id:RecordIdSchema}).strict().parse(request.query);
+    const result=new ClimbingEditorPlacesIndex(await input.store.explorer(auth.visibilities,true)).detail(id);
+    if(!result)throw new CoreUnavailable('Place unavailable');return result;
+  });
   server.get('/v1/climbing/media/:sha256',async request=>{
     const auth=await authorize(request),{sha256}=z.object({sha256:z.string().regex(/^[a-f0-9]{64}$/u)}).strict().parse(request.params);
     const media=(await input.store.explorer(auth.visibilities)).media(sha256);
@@ -160,7 +175,7 @@ export function createClimbingServer(input:{store:CoreStore;authorization:Author
     return page;
   });
   server.get('/v1/climbing/explorer/resolve',async request=>{
-    const auth=await authorize(request),q=z.object({ids:z.string().max(1800)}).strict().parse(request.query);
+    const auth=await authorize(request),q=z.object({ids:z.string().max(16000)}).strict().parse(request.query);
     let raw:unknown;try{raw=JSON.parse(q.ids);}catch{throw new ZodError([]);}
     const ids=z.array(RecordIdSchema).min(1).max(40).parse(raw),index=await input.store.explorer(auth.visibilities);
     return {revision:index.revision,items:ids.map(id=>({id,record:index.item(id)}))};

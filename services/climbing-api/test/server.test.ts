@@ -32,6 +32,25 @@ function fixture(sourceIntake?:Parameters<typeof createClimbingServer>[0]['sourc
   return {store,authorization,server:createClimbingServer({store,authorization,clients,...(sourceIntake?{sourceIntake}:{}),...(maintenanceClients?{maintenanceClients}:{})})};
 }
 describe('climbing service authority boundary',()=>{
+  it('serves editor map and detail from the same authorized owner graph, including archive, before any application lookup',async()=>{
+    const {server,store,authorization}=fixture();try{
+      for(const path of ['/v1/climbing/editor/places','/v1/climbing/editor/place?id=old-region']){
+        expect((await server.inject({method:'GET',url:path,headers:headers(viewerToken)})).statusCode).toBe(403);
+      }
+      expect(store.explorer).not.toHaveBeenCalled();
+      const detail=await server.inject({method:'GET',url:'/v1/climbing/editor/place?id=old-region',headers:headers()});
+      expect(detail.statusCode).toBe(200);expect(detail.json().place.record).toEqual(record);
+      expect(store.explorer).toHaveBeenCalledWith(['PUBLIC','MEMBERS','PRIVATE'],true);
+      const page=await server.inject({method:'GET',url:'/v1/climbing/editor/places?view=CHILDREN',headers:headers()});
+      expect(page.statusCode).toBe(200);expect(page.json().places).toMatchObject([{placeId:'region'}]);
+      const longAlias='source:'+ '岩'.repeat(150);
+      expect((await server.inject({method:'GET',url:'/v1/climbing/records/'+encodeURIComponent(longAlias),headers:headers()})).statusCode).toBe(200);
+      expect(store.record).toHaveBeenCalledWith(longAlias,['PUBLIC','MEMBERS','PRIVATE'],false);
+      store.explorer.mockClear();vi.mocked(authorization.authorize).mockRejectedValue(new AuthorizationFailure(403));
+      expect((await server.inject({method:'GET',url:'/v1/climbing/editor/places',headers:headers()})).statusCode).toBe(403);
+      expect(store.explorer).not.toHaveBeenCalled();
+    }finally{await server.close();}
+  });
   it('keeps editor inventory and archived records behind the original editor credential',async()=>{
     const {server,store,authorization}=fixture();try{
       expect((await server.inject({method:'GET',url:'/v1/climbing/editor/browse',headers:headers(viewerToken)})).statusCode).toBe(403);

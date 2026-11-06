@@ -575,3 +575,25 @@ binding, with a 16 KiB bound. The owner pins Platform's authorization package
 credentials and schema are unchanged; the image-only rollback and deployment
 receipts are `platform-editor-query-final-*` in the retained release directory.
 The application authority switch remains pending.
+
+### Owner place, map and detail reads prepared, 2026-11-06
+
+Shared 1.10.0 adds the connected editor place/detail projection alongside the
+inventory. It retains the canonical record, opaque IDs and saved aliases,
+nested regions, unlocated places, SCOUTED/ARCHIVED stages, source uncertainty,
+and direct characteristic provenance. Map pages filter before limiting and
+retain complete ancestry; continuations bind the exact authorized snapshot.
+No native table is queried as a fallback when the owner denies or is unavailable.
+The existing Rockdev map, children, tree and detail routes forward the original
+credential to the owner when configured. Historical offline codecs remain
+readable; the active UI accepts the shared projection. One shared map hierarchy
+implementation now serves both applications, including antimeridian viewports.
+The UI resolves a saved alias to its returned canonical identity before commands.
+
+The owner build, 400 unit tests and both browser parity fixtures pass (52 tests
+require their separate database environment). Editor HTTP, map hierarchy and
+web type checks pass; its full web suite found a missing translation and an old
+inverted-bounds fixture, corrected with explicit antimeridian coverage. These
+reads are prepared, not active authority. Structural commands, specialist
+synchronization, fresh backfill and live cross-application verification remain
+required before the application ownership switch.

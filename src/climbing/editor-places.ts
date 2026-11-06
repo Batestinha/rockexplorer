@@ -1,0 +1,147 @@
+import {z} from 'zod';
+import {ClimbingRecordSchema,RecordIdSchema,PointSchema,PolygonSchema,DevelopmentStageSchema,type ClimbingRecord} from './model.js';
+import {ClimbingExplorerIndex,ClimbingExplorerBoundError,explorerIntersects} from './explorer.js';
+import {ClimbingEditorBrowseIndex,ClimbingEditorBrowseQuerySchema,ClimbingCharacteristicReadSchema,EditorBrowseCursorError} from './editor-browse.js';
+import {buildMapNodesV1,MAP_PLACE_EXPANSION_ZOOMS} from '../map/hierarchy.js';
+import type {CharacteristicReadValue} from './characteristics.js';
+
+/** Shared presentation of canonical places for the editor. Field names retained
+ * by existing widgets are views, not another model: the exact record accompanies
+ * the view and every revision is the owner's revision. Historical saved codecs
+ * remain in their applications and never constrain this active representation. */
+export const ClimbingEditorPlaceKindSchema=z.enum(['REGION','AREA','SECTOR','SEARCH_AREA','PLACE','BOULDER']);
+const Revision=z.number().int().nonnegative().safe();
+const Management=z.object({renameMode:z.literal('DIRECT'),deletion:z.union([
+  z.object({status:z.literal('ALLOWED'),blockers:z.tuple([])}).strict(),
+  z.object({status:z.literal('BLOCKED'),blockers:z.tuple([z.literal('ALREADY_DELETED')])}).strict(),
+])}).strict();
+const Common={placeId:RecordIdSchema,name:z.string().min(1).max(240),parentPlaceId:RecordIdSchema.nullable(),
+  depth:z.number().int().min(0).max(34),lifecycle:DevelopmentStageSchema,source:z.literal('ROCKEXPLORER'),
+  aggregateRevision:Revision,geometryRevision:Revision,management:Management,
+  createdAt:z.null(),updatedAt:z.string().datetime({offset:true}),record:ClimbingRecordSchema,
+  characteristics:z.array(ClimbingCharacteristicReadSchema).max(32)};
+export type ClimbingEditorPlaceCommon={placeId:string;name:string;parentPlaceId:string|null;depth:number;
+  lifecycle:ClimbingRecord['stage'];source:'ROCKEXPLORER';aggregateRevision:number;geometryRevision:number;
+  management:{renameMode:'DIRECT';deletion:{status:'ALLOWED';blockers:[]}|{status:'BLOCKED';blockers:['ALREADY_DELETED']}};
+  createdAt:null;updatedAt:string;record:ClimbingRecord;characteristics:CharacteristicReadValue[]};
+export type ClimbingEditorPlace=ClimbingEditorPlaceCommon&(
+  {kind:'REGION'|'AREA'|'SECTOR'|'SEARCH_AREA'|'PLACE';labelPoint:ClimbingRecord['spatial']['point'];
+    footprint:ClimbingRecord['spatial']['footprint'];
+    revealChildrenAtZoom:number;groupCounts:{eligible:number;advanced:number}}|
+  {kind:'BOULDER';featureKind:'BOULDER'|'LOW_CLIFF';location:ClimbingRecord['spatial']['point'];positionSource:'ROCKEXPLORER'|null;
+    originatingCandidateId:null;notes:string});
+export const ClimbingEditorPlaceSchema:z.ZodType<ClimbingEditorPlace>=z.discriminatedUnion('kind',[
+  z.object({...Common,kind:z.enum(['REGION','AREA','SECTOR','SEARCH_AREA','PLACE']),labelPoint:PointSchema.nullable(),
+    footprint:PolygonSchema.nullable(),revealChildrenAtZoom:z.number().min(0).max(22),
+    groupCounts:z.object({eligible:z.number().int().nonnegative(),advanced:z.number().int().nonnegative()}).strict(),
+  }).strict(),
+  z.object({...Common,kind:z.literal('BOULDER'),featureKind:z.enum(['BOULDER','LOW_CLIFF']),location:PointSchema.nullable(),
+    positionSource:z.literal('ROCKEXPLORER').nullable(),originatingCandidateId:z.null(),notes:z.string().max(100000)}).strict(),
+]);
+export const ClimbingEditorAncestorSchema=z.object({placeId:RecordIdSchema,name:z.string(),
+  kind:ClimbingEditorPlaceKindSchema,lifecycle:DevelopmentStageSchema}).strict();
+export const ClimbingEditorPlaceDetailSchema=z.object({schemaVersion:z.literal(1),contract:z.literal('rockexplorer.editor-place.v1'),
+  requestedId:RecordIdSchema,place:ClimbingEditorPlaceSchema,ancestorChain:z.array(ClimbingEditorAncestorSchema).max(34),revision:z.string()}).strict();
+export const ClimbingEditorPlacesQuerySchema=ClimbingEditorBrowseQuerySchema.omit({mode:true,records:true,parentNodeId:true,landmarks:true}).extend({
+  view:z.enum(['VIEWPORT','CHILDREN','TREE','INVENTORY']).default('INVENTORY'),
+  parent:RecordIdSchema.optional(),root:RecordIdSchema.optional(),maximumDepth:z.coerce.number().int().min(0).max(34).default(34),
+  west:z.coerce.number().min(-180).max(180).optional(),south:z.coerce.number().min(-90).max(90).optional(),
+  east:z.coerce.number().min(-180).max(180).optional(),north:z.coerce.number().min(-90).max(90).optional(),
+  zoom:z.coerce.number().min(0).max(22).default(0),limit:z.coerce.number().int().min(1).max(5000).default(1000),
+}).strict().superRefine((q,ctx)=>{
+  const bounds=[q.west,q.south,q.east,q.north],count=bounds.filter(n=>n!==undefined).length;
+  if(count!==0&&(count!==4||q.west===q.east||q.south!>=q.north!)||q.view==='VIEWPORT'&&count!==4)
+    ctx.addIssue({code:'custom',message:'Map bounds must be complete and nonempty'});
+});
+export type ClimbingEditorPlacesQuery=z.infer<typeof ClimbingEditorPlacesQuerySchema>;
+const Coordinate=z.tuple([z.number(),z.number()]);
+const NodeCommon={key:z.string(),point:Coordinate,bounds:z.tuple([Coordinate,Coordinate]),
+  immediateMemberCount:z.number().int().positive(),underlyingPlaceCount:z.number().int().positive(),
+  children:z.array(z.object({key:z.string(),placeId:RecordIdSchema,name:z.string(),kind:ClimbingEditorPlaceKindSchema,
+    point:Coordinate,underlyingPlaceCount:z.number().int().positive()}).strict()),nextExpansionZoom:z.number().int().min(0).max(22).nullable()};
+export const ClimbingEditorMapNodeSchema=z.discriminatedUnion('kind',[
+  z.object({...NodeCommon,kind:z.literal('PLACE'),placeId:RecordIdSchema}).strict(),
+  z.object({...NodeCommon,kind:z.literal('COUNT_GROUP')}).strict(),
+]);
+export const ClimbingEditorPlacesPageSchema=z.object({schemaVersion:z.literal(1),contract:z.literal('rockexplorer.editor-places.v1'),
+  places:z.array(ClimbingEditorPlaceSchema).max(5000),nodes:z.array(ClimbingEditorMapNodeSchema).max(5000),
+  parentPlaceId:RecordIdSchema.nullable(),truncated:z.boolean(),nextCursor:z.string().max(512).nullable(),revision:z.string()}).strict();
+
+const physical=(r:ClimbingRecord)=>r.kind==='BOULDER'||r.kind==='LOW_CLIFF';
+const placeKind=(r:ClimbingRecord)=>physical(r)?'BOULDER' as const:ClimbingEditorPlaceKindSchema.parse(r.kind);
+const isPlace=(r:ClimbingRecord)=>physical(r)||ClimbingEditorPlaceKindSchema.safeParse(r.kind).success;
+export class ClimbingEditorPlacesIndex{
+  private readonly places=new Map<string,ClimbingEditorPlace>();
+  private readonly counts=new Map<string,{eligible:number;advanced:number}>();
+  constructor(private readonly index:ClimbingExplorerIndex){
+    for(const r of index.records.values())if(physical(r)){
+      const path=index.item(r.id)!.path,active=!path.some(p=>['BUSTED','ARCHIVED'].includes(index.records.get(p.id)!.stage));
+      if(!active)continue;
+      for(const part of path.slice(0,-1)){const counts=this.counts.get(part.id)??{eligible:0,advanced:0};
+        counts.eligible++;if(r.stage==='DEVELOPMENT_ADVANCED')counts.advanced++;this.counts.set(part.id,counts);}
+    }
+  }
+  place(raw:string):ClimbingEditorPlace|null{
+    const id=this.index.resolve(raw),r=id?this.index.records.get(id):undefined;if(!r||!isPlace(r))return null;
+    const known=this.places.get(r.id);if(known)return known;
+    const item=this.index.item(r.id)!,lineage=item.path.map(p=>this.index.records.get(p.id)!);
+    const values=new Map<string,z.infer<typeof ClimbingCharacteristicReadSchema>>();
+    for(const value of r.characteristics){
+      values.set(value.key,ClimbingCharacteristicReadSchema.parse({...value,resolution:'DIRECT',
+        sourceSubject:{kind:'PLACE',subjectId:r.id}}));
+    }
+    const common={placeId:r.id,name:r.name,parentPlaceId:r.parentId,depth:lineage.length-1,lifecycle:r.stage,source:'ROCKEXPLORER',
+      aggregateRevision:r.revision,geometryRevision:r.revision,createdAt:null,updatedAt:item.updatedAt,record:r,characteristics:[...values.values()],
+      management:{renameMode:'DIRECT',deletion:r.stage==='ARCHIVED'?{status:'BLOCKED',blockers:['ALREADY_DELETED']}:{status:'ALLOWED',blockers:[]}}};
+    const result=ClimbingEditorPlaceSchema.parse(physical(r)?{...common,kind:'BOULDER',featureKind:r.kind,location:r.spatial.point,
+      positionSource:r.spatial.point?'ROCKEXPLORER':null,originatingCandidateId:null,notes:r.description}:
+      {...common,kind:placeKind(r),labelPoint:r.spatial.point,footprint:r.spatial.footprint,
+        revealChildrenAtZoom:MAP_PLACE_EXPANSION_ZOOMS[r.kind as Exclude<ClimbingEditorPlace['kind'],'BOULDER'>],
+        groupCounts:this.counts.get(r.id)??{eligible:0,advanced:0}});
+    this.places.set(r.id,result);return result;
+  }
+  detail(id:string){
+    const place=this.place(id);if(!place)return null;
+    return ClimbingEditorPlaceDetailSchema.parse({schemaVersion:1,contract:'rockexplorer.editor-place.v1',requestedId:id,place,revision:this.index.revision,
+      ancestorChain:this.index.item(place.placeId)!.path.slice(0,-1).map(part=>{
+        const parent=this.index.records.get(part.id)!;return {placeId:parent.id,name:parent.name,kind:placeKind(parent),lifecycle:parent.stage};})});
+  }
+  page(raw:unknown,scopeHash:(value:unknown)=>string){
+    const query=ClimbingEditorPlacesQuerySchema.parse(raw),{cursor,...scope}=query,hash=scopeHash(scope);
+    let offset=0;
+    if(cursor){try{const saved=z.object({epoch:z.string(),scope:z.string(),offset:z.number().int().min(0).max(100000)}).strict()
+      .parse(JSON.parse(decodeURIComponent(cursor)));if(saved.epoch!==this.index.revision||saved.scope!==hash)throw Error();offset=saved.offset;
+    }catch{throw new EditorBrowseCursorError('Places changed; refresh the view');}}
+    const parent=query.parent?this.index.resolve(query.parent):null,root=query.root?this.index.resolve(query.root):null;
+    const unavailable=query.parent&&!parent||query.root&&!root;
+    const nodes=unavailable?[]:new ClimbingEditorBrowseIndex(this.index).nodes({q:query.q,kind:query.kind,stage:query.stage,
+      includeBusted:query.includeBusted,archive:query.archive,sort:query.sort,characteristicFilters:query.characteristicFilters,landmarks:'INCLUDE'});
+    const bounds=query.west===undefined?undefined:[query.west,query.south!,query.east!,query.north!] as [number,number,number,number];
+    const selected=new Set<string>();
+    for(const node of nodes){
+      const id=node.mapPlaceId;if(!id||selected.has(id))continue;
+      const item=this.index.item(id)!;
+      if(query.view==='CHILDREN'&&item.parentId!==parent)continue;
+      const depth=root?item.path.findIndex(p=>p.id===root):-1;
+      if(root&&depth<0||query.view==='TREE'&&item.path.length-1-(root?depth:0)>query.maximumDepth)continue;
+      if(bounds&&!explorerIntersects(item,bounds))continue;
+      if(this.place(id))selected.add(id);
+    }
+    const ids=[...selected],slice=ids.slice(offset,offset+query.limit),result=new Map<string,ClimbingEditorPlace>();
+    // A map page carries complete parent context. Never orphan a marker by
+    // truncating its ancestor chain or invent coordinates for an unlocated place.
+    let consumed=0;
+    for(const id of slice){const closure=query.view==='VIEWPORT'?this.index.item(id)!.path.map(p=>p.id):[id];
+      const extra=closure.filter(id=>!result.has(id)&&this.place(id));
+      if(result.size+extra.length>query.limit)break;
+      for(const id of extra)result.set(id,this.place(id)!);consumed++;
+    }
+    const next=offset+consumed,more=next<ids.length;
+    if(more&&consumed===0)throw new ClimbingExplorerBoundError('Place limit cannot contain the required parent context');
+    const places=[...result.values()];
+    return ClimbingEditorPlacesPageSchema.parse({schemaVersion:1,contract:'rockexplorer.editor-places.v1',places,
+      nodes:query.view==='VIEWPORT'?buildMapNodesV1(places,query.zoom,{west:query.west!,south:query.south!,east:query.east!,north:query.north!}):[],
+      parentPlaceId:parent,revision:this.index.revision,truncated:more,
+      nextCursor:more?encodeURIComponent(JSON.stringify({epoch:this.index.revision,scope:hash,offset:next})):null});
+  }
+}

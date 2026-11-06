@@ -63,7 +63,9 @@ describe('shared climbing transport',()=>{
     const client=new ClimbingClient('https://climbing.internal','a'.repeat(43),transport),ids=Array.from({length:60},(_,i)=>'legacy:'+i+':'+':'.repeat(200));
     expect((await client.resolve('encoded',ids)).map(item=>item.id)).toEqual(ids);
     expect(transport.mock.calls.length).toBeGreaterThan(1);
-    expect(transport.mock.calls.every(([url])=>new URL(String(url)).pathname.length+new URL(String(url)).search.length<=1900)).toBe(true);
+    expect(transport.mock.calls.every(([url])=>new URL(String(url)).pathname.length+new URL(String(url)).search.length<=16000)).toBe(true);
+    const unicode='source:'+ '岩'.repeat(500);
+    expect((await client.resolve('encoded',[unicode]))[0]?.id).toBe(unicode);
     transport.mockResolvedValueOnce(new Response(JSON.stringify({revision:'snapshot',items:[{id:'another',record:null}]}),{headers:{'content-type':'application/json'}}));
     await expect(client.resolve('encoded',['requested'])).rejects.toMatchObject({status:503});
   });

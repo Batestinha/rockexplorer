@@ -145,7 +145,7 @@ export class ClimbingExplorerIndex{
       if(within&&!item.path.some(p=>p.id===within))return [];
       if(related){const r=this.records.get(id)!;
         if(item.parentId!==related&&!(r.kind==='PARKING'&&r.sectorIds.includes(related))&&!(r.kind==='APPROACH'&&r.sectorId===related))return [];}
-      if(q.bounds&&!intersects(item,q.bounds.split(',').map(Number) as [number,number,number,number]))return [];
+      if(q.bounds&&!explorerIntersects(item,q.bounds.split(',').map(Number) as [number,number,number,number]))return [];
       return [item];
     });
     const compare=(a:string,b:string)=>a<b?-1:a>b?1:0;
@@ -188,8 +188,8 @@ export class ClimbingExplorerIndex{
   }
 }
 
-function intersects(item:ClimbingExplorerItem,[west,south,east,north]:[number,number,number,number]):boolean{
-  if(west>east)return intersects(item,[west,south,180,north])||intersects(item,[-180,south,east,north]);
+export function explorerIntersects(item:ClimbingExplorerItem,[west,south,east,north]:[number,number,number,number]):boolean{
+  if(west>east)return explorerIntersects(item,[west,south,180,north])||explorerIntersects(item,[-180,south,east,north]);
   const geometry=item.extent??item.geometry;if(!geometry)return false;
   if(geometry.type==='Polygon')return mapSourceIntersectsViewport({coverage:geometry},{west,south,east,north});
   const inside=([x,y]:[number,number])=>x>=west&&x<=east&&y>=south&&y<=north;
