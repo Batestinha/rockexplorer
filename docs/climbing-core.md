@@ -289,6 +289,39 @@ final conversion/restore and all consumer workflows remain activation gates.
 
 ### Verification on the migration branch
 
+The next prepared package is 1.9.2, from `56a31202`, SHA-256
+`862d8abe66010ad354396989c8bcb7000fabdfa1a318d89e8934317cadedf2f1`.
+Both consumer checkouts pin that same immutable archive. It adds separate,
+read-only maintenance credentials: Rockdev receives canonical specialist records;
+RockDB's community worker receives only identities, aliases, availability, kind
+and grade. Maintenance credentials cannot authorize human reads or edits.
+Replica cursors, record revisions and derived inputs commit together. Archive
+dependencies and newly adopted aliases are included in the owner change feed.
+
+RockDB `859d4423` connects explorer reads, saved links, logbooks and community
+grade computation to the owner. Existing entries, curator controls and official
+beta history retain their original references and resolve through owner aliases.
+Collection contents are captured under the original human authorization, across
+bounded pages with one checked owner revision. Background media and guidebook
+work never retains the human credential. A database regression freezes 6,001
+problems without truncation and rejects a changing snapshot atomically.
+
+Rockdev's prepared migration 362 adds a disposable specialist cache and accepts
+canonical sector/area training labels without inventing boulders. The scanner
+uses the shared eligibility rule, requires complete assessed coverage and stops
+using unavailable or stale area evidence. Five database learning tests pass,
+including non-UUID area identity, archive withdrawal and stale replay. All 367
+migrations apply in the isolated database and verify on replay. Precise object
+learning, the existing editor workflows and specialist command adapters still
+need their checked authority switch; neither application has enabled the core
+configuration in production.
+
+Current package checks: 375 unit tests, 29 isolated PostgreSQL tests and both
+browser fixtures pass. RockDB's 95 API unit tests, 87 contract tests, 65 web tests,
+API/web typechecks, seven logbook/community database tests and three collection
+database tests pass. Its new migration 46 applies to empty isolated databases.
+These checks qualify prepared adapters, not the production ownership cutover.
+
 - Shared package: 307 unit tests; browser parity and composition fixtures pass.
 - Core storage: six PostgreSQL transaction tests, plus 22 core/area-learning tests.
 - Rockdev: 248 contract tests and 817 API unit tests pass; 14 environment-dependent
