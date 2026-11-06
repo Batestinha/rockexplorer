@@ -43,8 +43,10 @@ export function createClimbingServer(input:{store:CoreStore;authorization:Author
   const maintenance=input.maintenanceClients?MaintenanceClientsSchema.parse(input.maintenanceClients):[];
   if(maintenance.some(m=>[...clients,...producers].some(c=>c.tokenSha256===m.tokenSha256)))throw Error('Maintenance credentials must be distinct');
   if(producers.some(producer=>clients.some(client=>client.tokenSha256===producer.tokenSha256)))throw Error('Producer and application credentials must differ');
+  // A socket inactivity timer must not discard the acknowledgement while an
+  // owner transaction is still running. Request bodies and SQL remain bounded.
   const server=Fastify({logger:{redact:['req.headers.authorization','req.headers.cookie','req.headers.x-topomare-climbing-credential']},
-    bodyLimit:2*1024*1024,routerOptions:{maxParamLength:8192},requestTimeout:30000,connectionTimeout:10000,trustProxy:false,...(input.tls?{https:input.tls}:{})});
+    bodyLimit:2*1024*1024,routerOptions:{maxParamLength:8192},requestTimeout:30000,connectionTimeout:0,trustProxy:false,...(input.tls?{https:input.tls}:{})});
   const service=(request:FastifyRequest)=>{
     const header=request.headers.authorization;
     if(request.headers.cookie||typeof header!=='string'||!/^Bearer [A-Za-z0-9_-]{43}$/u.test(header))throw new AuthorizationFailure(401);

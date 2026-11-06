@@ -12,6 +12,12 @@ const outlineCache=new WeakMap<object,Map<string,OutlineEntry>>();
 export function invalidateSectorOutlines(current:ReadonlyMap<string,RecordState>,changed:Map<string,RecordState>):void{
   const after=new Map([...current,...changed]),affected=new Set<string>(),families=new Set<string>();
   const container=(r:ClimbingRecord|undefined)=>r&&['SECTOR','AREA','REGION'].includes(r.kind);
+  const measured=new Set<string>();
+  for(const graph of [current,after])for(const {record} of graph.values()){
+    if(!record.spatial.point&&(!container(record)||!record.spatial.footprint))continue;
+    let r:ClimbingRecord|undefined=record;const seen=new Set<string>();
+    while(r&&!seen.has(r.id)){seen.add(r.id);measured.add(r.id);r=r.parentId?graph.get(r.parentId)?.record:undefined;}
+  }
   const visit=(record:ClimbingRecord|undefined,graph:ReadonlyMap<string,RecordState>)=>{
     let r=record;const seen=new Set<string>();
     while(r&&!seen.has(r.id)){
@@ -23,6 +29,9 @@ export function invalidateSectorOutlines(current:ReadonlyMap<string,RecordState>
     const previous=current.get(id)?.record,record=next.record;
     const physical=(r:ClimbingRecord|undefined)=>r&&['BOULDER','LOW_CLIFF'].includes(r.kind);
     if(!container(record)&&!container(previous)&&!physical(record)&&!physical(previous))continue;
+    // An entirely unlocated branch has no display territory to change. Its
+    // lifecycle or visibility must not invalidate every other root's outline.
+    if(!measured.has(id))continue;
     if(!container(record)&&!container(previous)&&!record.spatial.point&&!previous?.spatial.point)continue;
     if(!previous&&!record.spatial.point&&!record.spatial.footprint)continue;
     const signature=(r:ClimbingRecord|undefined)=>r&&[r.kind,r.parentId,r.stage==='ARCHIVED',r.visibility,
@@ -45,7 +54,7 @@ export function invalidateSectorOutlines(current:ReadonlyMap<string,RecordState>
  * Physical positions, uncertainty, source claims and training evidence stay intact.
  */
 export async function sectorOutlines(db:Pick<PoolClient,'query'>,records:readonly ClimbingRecord[],
-  visibilities:readonly Visibility[],includeArchived=false):Promise<ClimbingRecord[]>{
+  visibilities:readonly Visibility[],includeArchived=false,cacheOwner:object=db):Promise<ClimbingRecord[]>{
   const containers=records.filter(r=>['SECTOR','AREA','REGION'].includes(r.kind));if(!containers.length)return [...records];
   if(containers.length>50_000)throw Error('Place outlines exceed their input bound');
   const readable=includeArchived?'editor_readable_ids':'readable_ids',scope=JSON.stringify([[...visibilities].sort(),includeArchived]);
@@ -57,7 +66,7 @@ export async function sectorOutlines(db:Pick<PoolClient,'query'>,records:readonl
     CASE WHEN (r->>'generated')::boolean AND r->'sources'='[]'::jsonb AND coalesce(r#>>'{grouping,membership}','AUTOMATIC')='AUTOMATIC'
       AND r->>'kind' IN('SECTOR','AREA','REGION') THEN NULL ELSE r->'spatial' END) ORDER BY id)::text,'[]')) key
     FROM visible WHERE r->>'kind' IN('SECTOR','AREA','REGION','BOULDER','LOW_CLIFF')`,[visibilities])).rows[0]!.key;
-  const key=await fingerprint(),cache=outlineCache.get(db)??new Map<string,OutlineEntry>();outlineCache.set(db,cache);
+  const key=await fingerprint(),cache=outlineCache.get(cacheOwner)??new Map<string,OutlineEntry>();outlineCache.set(cacheOwner,cache);
   let entry=cache.get(scope);
   if(entry?.key!==key){
   // Resolve every sibling in the authorized scope, even for a single-record or

@@ -275,6 +275,22 @@ suite('climbing database transactions',()=>{
     expect(after.entries.find(e=>e.id===parent)).toMatchObject({record:{stage:'ARCHIVED',description:'Private field notes'}});
     expect(after.entries.find(e=>e.id===child)).toMatchObject({record:{stage:'DEVELOPMENT_ADVANCED'}});
   });
+  it('refreshes concurrent audience snapshots after archiving an unlocated branch without invalidating unrelated outlines',async()=>{
+    const root=randomUUID(),area=randomUUID(),sector=randomUUID(),boulder=randomUUID();
+    await store.batch(actor,{mutationId:randomUUID(),commands:[
+      {operation:'CREATE',record:record(root)},{operation:'CREATE',record:record(area,'AREA',root)},
+      {operation:'CREATE',record:record(sector,'SECTOR',area)},{operation:'CREATE',record:record(boulder,'BOULDER',sector)},
+    ]});
+    const unrelated=await store.record(hierarchyRegion,['PUBLIC','MEMBERS']);
+    const scopes=[['PUBLIC','MEMBERS'],['PUBLIC','MEMBERS','PRIVATE']] as const;
+    await Promise.all(scopes.flatMap(scope=>[false,true].map(archived=>store.explorer(scope,archived))));
+    await store.edit(actor,root,{mutationId:randomUUID(),expectedRevision:1,patch:{stage:'ARCHIVED',visibility:'PRIVATE'},reset:[]});
+    const [members,privateActive,privateArchive]=await Promise.all([
+      store.explorer(scopes[0],true),store.explorer(scopes[1]),store.explorer(scopes[1],true)]);
+    expect(members.item(boulder)).toBeNull();expect(privateActive.item(boulder)).toBeNull();
+    expect(privateArchive.item(boulder)?.path.map(p=>p.id)).toEqual([root,area,sector,boulder]);
+    expect((await store.record(hierarchyRegion,['PUBLIC','MEMBERS'])).revision).toBe(unrelated.revision);
+  });
   it('emits a replica revision when an unchanged source adopts another saved alias',async()=>{
     const id=randomUUID(),{id:_id,revision:_revision,...fields}=record(id),contribution:Contribution={key:'test-source:'+id,revision:1,withdrawn:false,fields,claimIds:[]};
     await store.contribution(actor,randomUUID(),id,contribution);
@@ -467,8 +483,10 @@ suite('climbing database transactions',()=>{
     expect((await store.record(child,['PRIVATE','PUBLIC'])).revision).toBe(2);
   });
   it('paginates both replicas in numeric sequence order without skipping digit boundaries or gaps',async()=>{
-    const expected=(await pool.query('SELECT c.sequence::text,c.record_id FROM climbing.changes c ORDER BY c.sequence')).rows;
-    expect(expected.length).toBeGreaterThan(100);
+    const expected=(await pool.query(`SELECT c.sequence::text,c.record_id FROM climbing.changes c
+      JOIN climbing.records r ON r.id=c.record_id AND r.revision=c.revision ORDER BY c.sequence`)).rows;
+    expect(expected.length).toBeGreaterThan(10);
+    expect(new Set(expected.map(e=>e.sequence.length)).size).toBeGreaterThan(1);
     for(const consumer of ['rockdev-cache','rockdb-community'] as const){
       let after='0';const seen=new Set<string>();
       for(let offset=0;offset<expected.length;offset+=7){
@@ -479,8 +497,20 @@ suite('climbing database transactions',()=>{
         page.entries.forEach(e=>seen.add(e.id));after=page.through;
       }
       expect([...seen].sort()).toEqual([...new Set(expected.map(e=>e.record_id))].sort());
+      expect([...seen].sort()).toEqual((await pool.query('SELECT id FROM climbing.records ORDER BY id')).rows.map(r=>r.id));
       expect(await store.replica(consumer,after,7)).toMatchObject({through:after,hasMore:false,entries:[]});
     }
+  });
+  it('compacts repeated history and redelivers an already consumed identity after a later edit',async()=>{
+    const id=randomUUID(),after=(await pool.query('SELECT max(sequence)::text cursor FROM climbing.changes')).rows[0].cursor;
+    await store.create(actor,randomUUID(),record(id));
+    await store.edit(actor,id,{mutationId:randomUUID(),expectedRevision:1,patch:{name:'Current projection'},reset:[]});
+    const page=await store.replica('rockdev-cache',after,1);
+    expect(page.entries).toHaveLength(1);expect(page.entries[0]).toMatchObject({id,revision:2,record:{name:'Current projection'}});
+    expect((await store.replica('rockdev-cache',page.through,1)).entries).toEqual([]);
+    await store.edit(actor,id,{mutationId:randomUUID(),expectedRevision:2,patch:{stage:'ARCHIVED'},reset:[]});
+    expect((await store.replica('rockdev-cache',page.through,1)).entries).toEqual([
+      expect.objectContaining({id,revision:3,available:false,record:expect.objectContaining({stage:'ARCHIVED'})})]);
   });
   it('imports a complete checked snapshot once and rejects omissions or changed originals',async()=>{
     const isolated='backfill_test_'+randomUUID().replaceAll('-',''),url=new URL(connectionString!);

@@ -32,6 +32,7 @@ const visible=(includeArchived:boolean)=>`id IN(SELECT id FROM climbing.${includ
 /** This pool belongs only to the climbing service. Applications never receive
  * its credentials. A write, its aliases, history and acknowledgement commit once. */
 export class ClimbingStore{
+  private readonly explorerCache=new Map<string,{sequence:string;value:Promise<ClimbingExplorerIndex>}>();
   constructor(private readonly pool:Pool){}
   async sharing(id:string,visibilities:readonly Visibility[]){
     RecordIdSchema.parse(id);
@@ -134,7 +135,7 @@ export class ClimbingStore{
     const references=[...new Set(records.flatMap(record=>[...record.sectorIds,...record.media.flatMap(media=>[
       ...media.problemIds,...media.presentation?.routes.map(route=>route.problemId)??[]])]))];
     const readable=new Set((await db.query(`SELECT id FROM climbing.${includeArchived?'editor_readable_ids':'readable_ids'}($1::text[]) WHERE id=ANY($2::text[])`,[visibilities,references])).rows.map(row=>row.id as string));
-    const outlined=await sectorOutlines(db,records,visibilities,includeArchived);
+    const outlined=await sectorOutlines(db,records,visibilities,includeArchived,this.pool);
     return outlined.map(record=>{
       const media=record.media.filter(media=>media.status!=='ARCHIVED'&&(!media.visibility||visibilities.includes(media.visibility))&&media.problemIds.every(id=>readable.has(id))&&
         (media.presentation?.routes.every(route=>readable.has(route.problemId))??true)),ids=new Set(media.map(m=>m.id));
@@ -149,6 +150,22 @@ export class ClimbingStore{
     try{
       await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
       await client.query("SET LOCAL statement_timeout='15s'");
+      // Authorization still runs for every request. Reuse only an identical
+      // audience/archive projection at the exact committed owner epoch, and
+      // share concurrent builds so opening several widgets cannot multiply it.
+      const sequence=(await client.query('SELECT coalesce(max(sequence),0)::text sequence FROM climbing.changes')).rows[0].sequence as string;
+      const scope=JSON.stringify([[...new Set(visibilities)].sort(),includeArchived]);
+      let cached=this.explorerCache.get(scope);
+      if(cached?.sequence!==sequence){
+        cached={sequence,value:this.explorerSnapshot(client,visibilities,includeArchived,sequence)};
+        this.explorerCache.set(scope,cached);
+      }
+      let result:ClimbingExplorerIndex;
+      try{result=await cached.value;}catch(error){if(this.explorerCache.get(scope)===cached)this.explorerCache.delete(scope);throw error;}
+      await client.query('COMMIT');return result;
+    }catch(error){await client.query('ROLLBACK').catch(()=>undefined);throw error;}finally{client.release();}
+  }
+  private async explorerSnapshot(client:PoolClient,visibilities:readonly Visibility[],includeArchived:boolean,sequence:string){
       const bound=(await client.query(`SELECT count(*)::int count,coalesce(sum(pg_column_size(state)),0)::text bytes
         FROM climbing.records WHERE ${visible(includeArchived)}`,[visibilities])).rows[0];
       if(bound.count>50000||Number(bound.bytes)>64*1024*1024)throw Error('Climbing explorer exceeds its bound');
@@ -160,12 +177,9 @@ export class ClimbingStore{
       if(aliases.length>250000)throw Error('Climbing explorer aliases exceed their bound');
       // An eviction must change the snapshot token even when its last readable
       // record has disappeared. This is an opaque owner epoch, not a count.
-      const sequence=(await client.query('SELECT coalesce(max(sequence),0)::text sequence FROM climbing.changes')).rows[0].sequence as string;
       const revision=canonicalHash({sequence,visibilities:[...visibilities].sort(),includeArchived});
-      const result=new ClimbingExplorerIndex(projected.map((record,i)=>({record,updatedAt:new Date(rows[i]!.updated_at).toISOString()})),
+      return new ClimbingExplorerIndex(projected.map((record,i)=>({record,updatedAt:new Date(rows[i]!.updated_at).toISOString()})),
         new Map(aliases.map(row=>[row.alias as string,row.record_id as string])),revision);
-      await client.query('COMMIT');return result;
-    }catch(error){await client.query('ROLLBACK').catch(()=>undefined);throw error;}finally{client.release();}
   }
   async evidence(id:string,visibilities:readonly Visibility[],includeArchived=false){
     RecordIdSchema.parse(id);const client=await this.pool.connect();
@@ -227,7 +241,12 @@ export class ClimbingStore{
       await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');await client.query("SET LOCAL statement_timeout='15s'");
       // Qualify the bigint column: the unqualified output name is text and
       // would sort 100 before 11, permanently skipping records at page edges.
-      const events=(await client.query('SELECT change.sequence::text,change.record_id FROM climbing.changes change WHERE change.sequence>$1::bigint ORDER BY change.sequence LIMIT $2',[after,limit])).rows;
+      // Replicas consume current projections, not historical revisions. One
+      // current event per identity makes a rebuild proportional to the records
+      // it must restore; later edits still acquire a sequence above its cursor.
+      const events=(await client.query(`SELECT change.sequence::text,change.record_id FROM climbing.changes change
+        JOIN climbing.records current ON current.id=change.record_id AND current.revision=change.revision
+        WHERE change.sequence>$1::bigint ORDER BY change.sequence LIMIT $2`,[after,limit])).rows;
       const ids=[...new Set(events.map(event=>event.record_id as string))];
       const bound=(await client.query('SELECT coalesce(sum(pg_column_size(state)),0)::text bytes FROM climbing.records WHERE id=ANY($1::text[])',[ids])).rows[0];
       if(Number(bound.bytes)>24*1024*1024)throw Error('Replica page exceeds its bound');
@@ -242,7 +261,7 @@ export class ClimbingStore{
         const values=byId.get(row.record_id)??[];values.push(row.alias);byId.set(row.record_id,values);
       }
       const records=rows.map(row=>ClimbingRecordSchema.parse(row.record));
-      const projected=consumer==='rockdev-cache'?await sectorOutlines(client,records,scopes):records;
+      const projected=consumer==='rockdev-cache'?await sectorOutlines(client,records,scopes,false,this.pool):records;
       const entries=rows.map((row,i)=>{
         const record=projected[i]!,common={id:record.id,revision:record.revision,available:Boolean(row.available),aliases:byId.get(record.id)??[]};
         return consumer==='rockdev-cache'?{...common,record,...(row.provenance?{provenance:row.provenance}:{})}:{...common,kind:record.kind,visibility:record.visibility,stage:record.stage,grade:record.grade};
