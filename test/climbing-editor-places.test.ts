@@ -16,6 +16,16 @@ function index(rows:ClimbingRecord[],epoch='one'){
     new Map([['saved-cliff','cliff']]),epoch));
 }
 describe('shared editor place presentation',()=>{
+  it('exports each canonical identity once when a merged record remains in archived history',()=>{
+    const rows=records(),retired=record('merged-cliff','LOW_CLIFF','sector');retired.stage='ARCHIVED';rows.push(retired);
+    const owner=new ClimbingEditorPlacesIndex(new ClimbingExplorerIndex(rows.map(record=>({record,updatedAt:'2026-11-06T00:00:00.000Z'})),
+      new Map([['merged-cliff','cliff']]),'merged-workspace'));
+    expect(owner.detail('merged-cliff')?.place.placeId).toBe('cliff');
+    const workspace=owner.workspace();
+    expect(workspace.places.filter(place=>place.placeId==='cliff')).toHaveLength(1);
+    expect(new Set(workspace.places.map(place=>place.placeId)).size).toBe(workspace.places.length);
+    expect(workspace.places.some(place=>place.placeId==='merged-cliff')).toBe(false);
+  });
   it('exports places and problems from one owner snapshot, including archived and unlocated records',()=>{
     const rows=records(),problem=record('problem','PROBLEM','cliff');problem.stage='ARCHIVED';rows.push(problem);
     const snapshot=index(rows,'workspace-revision').workspace();

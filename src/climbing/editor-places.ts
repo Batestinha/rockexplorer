@@ -88,11 +88,14 @@ export class ClimbingEditorPlacesIndex{
   private readonly places=new Map<string,ClimbingEditorPlace>();
   private readonly counts=new Map<string,{eligible:number;advanced:number}>();
   workspace(){
-    const places=[...this.index.records.values()].filter(isPlace).map(record=>this.place(record.id)!);
-    const problems=[...this.index.records.values()].filter(record=>record.kind==='PROBLEM')
+    // Merged records remain in history and their IDs resolve to the survivor.
+    // A workspace supplies one editable base per canonical identity.
+    const current=[...this.index.records.values()].filter(record=>this.index.resolve(record.id)===record.id);
+    const places=current.filter(isPlace).map(record=>this.place(record.id)!);
+    const problems=current.filter(record=>record.kind==='PROBLEM')
       .map(record=>({record,updatedAt:this.index.item(record.id)!.updatedAt}));
     if(places.length>50_000||problems.length>50_000)throw new ClimbingExplorerBoundError('Editor workspace exceeds its bound');
-    const access=[...this.index.records.values()].filter(record=>['APPROACH','PARKING','PATH_SEGMENT'].includes(record.kind));
+    const access=current.filter(record=>['APPROACH','PARKING','PATH_SEGMENT'].includes(record.kind));
     return ClimbingEditorWorkspaceSchema.parse({revision:this.index.revision,places,problems,access});
   }
   constructor(private readonly index:ClimbingExplorerIndex){
