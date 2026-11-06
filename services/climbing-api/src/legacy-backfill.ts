@@ -352,9 +352,14 @@ export function convertLegacyExports(rockdev:Export,rockdb:Export,snapshotId:str
       // Final approved heads may be ahead of the old viewer's asynchronous
       // tree. Recompute their organizational context from the complete retained
       // export instead of requiring that stale projection to have caught up.
-      if(!planned.contribution.fields.generated||!['REGION','AREA','SECTOR'].includes(planned.contribution.fields.kind)||planned.contribution.withdrawn)
-        throw Error('Source identity is absent from the owner export');
-      entry={state:newSourceRecord(planned.id,planned.contribution),aliases:[],originals:[],derivedFrom:[{origin:'rockdb',id:'header'}]};
+      if(planned.contribution.withdrawn)throw Error('A withdrawn source identity is absent from the owner export');
+      const references=planned.contribution.fields.sources.flatMap(source=>planned.contribution.claimIds.flatMap(claim=>{
+        const fact=factByRevision.get(sourceKey(source.sourceId,claim));
+        return fact?[{origin:'rockdb' as const,id:originalId('facts',fact)}]:[];
+      }));
+      if(planned.contribution.claimIds.length&&!references.length)throw Error('New source context has no retained claim');
+      entry={state:newSourceRecord(planned.id,planned.contribution),aliases:[],originals:[],
+        derivedFrom:references.length?references:[{origin:'rockdb',id:'header'}]};
       entries.set(planned.id,entry);
     }
     entry.state.contributions=entry.state.contributions.filter(c=>c.key!==planned.contribution.key).concat(planned.contribution);
