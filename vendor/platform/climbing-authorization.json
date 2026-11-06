@@ -1,8 +1,8 @@
 {
   "owner": "platform",
   "package": "@topomare/climbing-authorization",
-  "version": "1.0.0",
-  "file": "climbing-authorization-1.0.0-78de6baff008a97b.tgz",
-  "sha256": "78de6baff008a97bb0da22b81bcd7c099132eff02c725dcb2043613c6b906436",
-  "sourceCommit": "3e17c16e2850fa03cbfe7bb653d2213d7c9f1d45"
+  "version": "1.0.1",
+  "file": "climbing-authorization-1.0.1-0049d22c54a6978d.tgz",
+  "sha256": "0049d22c54a6978d770370d7583b399bad63ed386e543a570aa982065775464d",
+  "sourceCommit": "1cf1feb08470d9a839b841bdfc7a7f0010dd7e8f"
 }

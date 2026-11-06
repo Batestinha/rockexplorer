@@ -174,6 +174,11 @@ describe('Platform decision verification',()=>{
     return new PlatformAuthorization('http://platform.test',editorToken,fetcher);
   }
   it('accepts a fresh request-bound decision',async()=>{expect((await provider().authorize(input)).actor.id).toBe(user);});
+  it('verifies the complete bounded encoded search rather than dropping its long query',async()=>{
+    const path='/v1/climbing/editor/browse?q='+encodeURIComponent('岩'.repeat(240))+'&cursor='+'a'.repeat(400);
+    expect(path.length).toBeGreaterThan(2048);
+    expect((await provider().authorize({...input,path})).actor.id).toBe(user);
+  });
   it('rejects replayed, altered or expired decisions',async()=>{
     for(const change of [(r:ClimbingAuthorizationResponse)=>{r.requestId=randomUUID();},
       (r:ClimbingAuthorizationResponse)=>{if(r.allowed)r.visibilities.push('PRIVATE');},
