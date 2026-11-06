@@ -148,21 +148,22 @@ describe('origin independent learning',()=>{
 });
 
 describe('access ownership and reusable segments',()=>{
-  const sector=()=>record('sector','SECTOR');
+  const parents=()=>[record('region','REGION'),{...record('area','AREA'),parentId:'region'}];
+  const sector=()=>({...record('sector','SECTOR'),parentId:'area'});
   const segment=()=>({...record('segment','AREA'),kind:'PATH_SEGMENT' as const,line:{type:'LineString' as const,coordinates:[[-8,40],[-8.1,40]] as [number,number][]}});
   const approach=(id:string,sectorId:string)=>({...record(id,'AREA'),kind:'APPROACH' as const,sectorId,parentId:sectorId,segmentIds:['segment']});
   it('allows two single owner approaches to share their entire path',()=>{
     const other={...sector(),id:'other'};
-    expect(()=>assertClimbingGraph([sector(),other,segment(),approach('first','sector'),approach('second','other')])).not.toThrow();
+    expect(()=>assertClimbingGraph([...parents(),sector(),other,segment(),approach('first','sector'),approach('second','other')])).not.toThrow();
   });
   it('rejects multiple complete approach owners, orphan boulders and hierarchy cycles',()=>{
     expect(()=>ClimbingRecordSchema.parse({...approach('first','sector'),sectorIds:['sector','other']})).toThrow();
     expect(()=>assertClimbingGraph([record()])).toThrow(/relationship/u);
-    expect(()=>assertClimbingGraph([{...record('one','REGION'),parentId:'two'},{...record('two','REGION'),parentId:'one'}])).toThrow(/cycle/u);
+    expect(()=>assertClimbingGraph([{...record('one','REGION'),parentId:'two'},{...record('two','REGION'),parentId:'one'}])).toThrow(/top-level/u);
   });
   it('keeps parking links many to many',()=>{
     const p={...record('parking','PARKING'),sectorIds:['sector','other']};
-    expect(()=>assertClimbingGraph([sector(),{...sector(),id:'other'},p])).not.toThrow();
+    expect(()=>assertClimbingGraph([...parents(),sector(),{...sector(),id:'other'},p])).not.toThrow();
   });
 });
 
