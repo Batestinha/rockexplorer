@@ -23,6 +23,7 @@ function fixture(sourceIntake?:Parameters<typeof createClimbingServer>[0]['sourc
     replica:vi.fn(async()=>({consumer:'rockdb-community' as const,through:'0',hasMore:false,entries:[]})),
     create:vi.fn(async()=>({record,sequence:'1',replayed:false})),edit:vi.fn(async()=>({record,sequence:'2',replayed:false})),
     observe:vi.fn(async()=>({record,sequence:'2',replayed:false})),
+    field:vi.fn(async()=>({record,sequence:'2',replayed:false})),
     attachMedia:vi.fn(async()=>({record,sequence:'2',replayed:false})),
     merge:vi.fn(async()=>({record,sequence:'3',replayed:false})),batch:vi.fn(async()=>({records:[record],sequence:'4',replayed:false}))} satisfies CoreStore;
   const authorization:AuthorizationProvider={authorize:vi.fn(async input=>({contract:'topomare.climbing.authorization.v1',requestId:randomUUID(),
@@ -31,6 +32,17 @@ function fixture(sourceIntake?:Parameters<typeof createClimbingServer>[0]['sourc
   return {store,authorization,server:createClimbingServer({store,authorization,clients,...(sourceIntake?{sourceIntake}:{}),...(maintenanceClients?{maintenanceClients}:{})})};
 }
 describe('climbing service authority boundary',()=>{
+  it('authorizes a field edit with its existing editor grant and rejects viewer writes',async()=>{
+    const {server,store,authorization}=fixture();try{
+      const payload={mutationId:randomUUID(),expectedRevision:1,field:'NAME',value:'Edited place'};
+      expect((await server.inject({method:'POST',url:'/v1/climbing/records/region/fields',headers:headers(),payload})).statusCode).toBe(200);
+      expect(authorization.authorize).toHaveBeenCalledWith(expect.objectContaining({permission:'rockdev.location.transition',bodySha256:expect.any(String)}));
+      expect(store.field).toHaveBeenCalledWith(expect.objectContaining({id:user}),'region',payload);
+      store.field.mockClear();
+      expect((await server.inject({method:'POST',url:'/v1/climbing/records/region/fields',headers:headers(viewerToken),payload})).statusCode).toBe(403);
+      expect(store.field).not.toHaveBeenCalled();
+    }finally{await server.close();}
+  });
   it('uses existing granular grants and rejects rewritten provenance before a mutation',async()=>{
     const {server,store,authorization}=fixture();try{
       const stage={mutationId:randomUUID(),expectedRevision:1,patch:{stage:'DEVELOPMENT_STARTED'},reset:[]};

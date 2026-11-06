@@ -448,3 +448,18 @@ Remaining activation gates include the existing editor and offline command paths
 specialist record synchronization, source-topo/proposal compatibility, a fresh
 synchronized backfill, separate production climbing runtime and credentials,
 application image rollout, and live cross-application verification.
+
+### Retained editor bases, 2026-11-06
+
+The owner accepts a field command against the exact retained revision the editor
+saw. Edits to unrelated fields can coexist; a changed value in the edited field
+produces a conflict. Characteristics merge by key. The shared client transports
+these commands with the original human credential. The private production
+Compose template separates API and migration credentials and the climbing
+database, and exposes no host port. Neither change activates production authority.
+
+Validation: shared/backend builds, 33 PostgreSQL integration tests and all 13
+focused field/server unit tests pass. The full unit run passed 387 tests with
+51 environment skips; its one PIN-derivation timeout passed on a bounded,
+single-worker rerun (all three offline-key tests).
+Both browser parity fixtures also pass using the installed Chromium executable.

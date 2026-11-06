@@ -1,0 +1,41 @@
+import {z} from 'zod';
+import {ClimbingRecordSchema,RevisionSchema,type ClimbingRecord,type RecordPatch} from './model.js';
+import {CharacteristicMutationValueSchema} from './characteristics.js';
+import {canonicalValue,CoreConflict} from './record-state.js';
+
+const Basis={mutationId:z.string().uuid(),expectedRevision:RevisionSchema};
+const values=ClimbingRecordSchema.innerType().shape;
+export const FieldEditSchema=z.discriminatedUnion('field',[
+  z.object({...Basis,field:z.literal('NAME'),value:values.name}).strict(),
+  z.object({...Basis,field:z.literal('DESCRIPTION'),value:values.description}).strict(),
+  z.object({...Basis,field:z.literal('GRADE'),value:values.grade}).strict(),
+  z.object({...Basis,field:z.literal('CHARACTERISTIC'),key:z.enum(['LANDING','HIGHBALL','TIDE_DEPENDENT','APPROACH_STEEPNESS','APPROACH_SAFETY']),
+    value:CharacteristicMutationValueSchema.nullable()}).strict(),
+]).superRefine((edit,ctx)=>{if(edit.field==='CHARACTERISTIC'&&edit.value&&edit.value.key!==edit.key)
+  ctx.addIssue({code:'custom',message:'Characteristic value must match the edited key'});});
+export type FieldEdit=z.infer<typeof FieldEditSchema>;
+export type FieldTarget=FieldEdit extends infer Edit?Edit extends FieldEdit?Omit<Edit,'value'|'expectedRevision'|'mutationId'>:never:never;
+
+export function fieldValue(record:ClimbingRecord,target:FieldTarget):unknown{
+  if(target.field==='NAME')return record.name;
+  if(target.field==='DESCRIPTION')return record.description;
+  if(target.field==='GRADE'){
+    if(record.kind!=='PROBLEM')throw new CoreConflict('DELIVERY_CONFLICT','Only a problem has a grade');
+    return record.grade;
+  }
+  const allowed=target.key==='TIDE_DEPENDENT'?['AREA','SECTOR','BOULDER','LOW_CLIFF','PROBLEM']:
+    target.key.startsWith('APPROACH_')?['APPROACH']:['PROBLEM'];
+  if(!allowed.includes(record.kind))throw new CoreConflict('DELIVERY_CONFLICT','Characteristic does not apply to this record');
+  return record.characteristics.find(value=>value.key===target.key)??null;
+}
+/** Editing one field can coexist with an unrelated edit. Its retained owner
+ * revision proves the value the editor saw; source provenance stays untouched. */
+export function fieldPatch(current:ClimbingRecord,basis:ClimbingRecord,edit:FieldEdit):RecordPatch{
+  if(current.id!==basis.id||basis.revision!==edit.expectedRevision||current.revision<basis.revision||
+    current.kind!==basis.kind||canonicalValue(fieldValue(current,edit))!==canonicalValue(fieldValue(basis,edit)))
+    throw new CoreConflict('REVISION_CONFLICT','This field changed after the draft began');
+  if(edit.field==='NAME')return {name:edit.value};
+  if(edit.field==='DESCRIPTION')return {description:edit.value};
+  if(edit.field==='GRADE')return {grade:edit.value};
+  return {characteristics:[...current.characteristics.filter(value=>value.key!==edit.key),...(edit.value?[edit.value]:[])]};
+}

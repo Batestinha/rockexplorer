@@ -1,0 +1,31 @@
+# Private climbing owner
+
+This runtime is separate from geography and the application databases. The API
+uses its own runtime database credential. The operator alone receives the owner
+credential. Neither credential is mounted into Rockdev, RockDB or Rockingest.
+
+Build `ops/images/Dockerfile.climbing` from a clean recorded commit through the
+host's guarded builder, then pin its digest in the release environment. The same
+image runs the API and the one-shot operator. Provision the external volume,
+private database subnet, service TLS certificate, provider CA bundle and private
+configuration files before starting the `core` profile. Host secret files must
+have the documented UID and mode because Compose bind mounts retain host modes.
+
+Start only `database`, run the `operator` profile's migration command, install
+the runtime role grants, and restore the checked owner-export snapshot using the
+operator's `backfill` and `compare` commands. Mount the specific private snapshot
+and database credential into that one-shot container; do not mount another
+service's storage or database. Then start `api` and verify HTTPS readiness and
+negative authentication checks before setting either application's climbing origin.
+
+Human transports, read-only replicas and source producers use separate capability
+hashes. Source intake also verifies Platform's original approval and fresh
+producer proof. Media providers prove immutable native assets; the climbing owner
+controls their association and visibility. Enabling the origin in an application
+is an authority change and requires the editor, viewer, offline and source paths
+to be qualified against a fresh synchronized backfill first.
+
+Retain the exact snapshot hash, source watermarks, alias comparison, image digests,
+private configuration backup and activation receipt under the host release owner.
+After activation, rollback must preserve core changes made since that boundary;
+switching to stale legacy writers would lose those accepted changes.

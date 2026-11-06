@@ -13,11 +13,12 @@ import {SourceProofFailure} from './source-proof.js';
 import {SourceLedgerConflict} from './source-ledger.js';
 import {createPermissions,editPermissions} from './editor-policy.js';
 import {MediaAttachSchema} from '../../../dist/climbing/media.js';
+import {FieldEditSchema,fieldValue} from '../../../dist/climbing/fields.js';
 import type {MediaProofProvider} from './media-proof.js';
 
 export const ClientsSchema=z.array(z.object({id:z.enum(['rockdev','rockdb']),tokenSha256:z.string().regex(/^[a-f0-9]{64}$/u)}).strict())
   .min(1).max(2).refine(values=>new Set(values.map(v=>v.id)).size===values.length&&new Set(values.map(v=>v.tokenSha256)).size===values.length);
-export type CoreStore=Pick<ClimbingStore,'record'|'page'|'changes'|'create'|'edit'|'observe'|'attachMedia'|'merge'|'batch'|'explorer'|'evidence'|'replica'>;
+export type CoreStore=Pick<ClimbingStore,'record'|'page'|'changes'|'create'|'edit'|'field'|'observe'|'attachMedia'|'merge'|'batch'|'explorer'|'evidence'|'replica'>;
 export const MaintenanceClientsSchema=z.array(z.object({id:z.enum(['rockdev-cache','rockdb-community']),tokenSha256:z.string().regex(/^[a-f0-9]{64}$/u)}).strict())
   .min(1).max(2).refine(values=>new Set(values.map(v=>v.id)).size===values.length&&new Set(values.map(v=>v.tokenSha256)).size===values.length);
 export const ProducerClientsSchema=z.array(z.object({id:z.enum(['rockingest','rockdev']),tokenSha256:z.string().regex(/^[a-f0-9]{64}$/u)}).strict())
@@ -174,6 +175,14 @@ export function createClimbingServer(input:{store:CoreStore;authorization:Author
     await input.store.record(id,auth.visibilities,true);
     if(observation.observation.position)await permissions(request,auth,['rockdev.boulder.add']);
     return input.store.observe(auth.actor,id,observation);
+  });
+  server.post('/v1/climbing/records/:id/fields',async request=>{
+    const auth=await authorize(request),{id}=Params.parse(request.params),edit=FieldEditSchema.parse(request.body),
+      before=await input.store.record(id,auth.visibilities,true);
+    fieldValue(before,edit);
+    await permissions(request,auth,[before.kind==='PROBLEM'?'rockdev.topo.draw':
+      edit.field==='NAME'||edit.field==='CHARACTERISTIC'&&edit.key==='TIDE_DEPENDENT'?'rockdev.location.transition':'rockdev.curate']);
+    return input.store.field(auth.actor,id,edit);
   });
   server.post('/v1/climbing/records/:id/media',async request=>{
     const auth=await authorize(request),{id}=Params.parse(request.params),media=MediaAttachSchema.parse(request.body);

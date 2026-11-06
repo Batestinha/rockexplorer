@@ -9,6 +9,7 @@ import {ClimbingEvidenceSchema} from '../../../dist/climbing/evidence.js';
 import {canonicalHash} from './canonical-hash.js';
 import {ClimbingReplicaSchema,type ClimbingReplicaConsumer} from '../../../dist/climbing/replica.js';
 import {MediaAttachSchema,type MediaAttach,type MediaProof} from '../../../dist/climbing/media.js';
+import {FieldEditSchema,fieldPatch,type FieldEdit} from '../../../dist/climbing/fields.js';
 
 export type CoreActor={id:string;decisionId:string;scope?:readonly Visibility[];authorizations?:{permission:string;decisionId:string}[]};
 export type CoreReceipt={record:ClimbingRecord;sequence:string;replayed:boolean};
@@ -273,6 +274,18 @@ export class ClimbingStore{
     return this.mutate(actor,edit.mutationId,{operation:'EDIT',id,edit},async client=>{
       const current=await this.load(client,id);if(!current)throw new CoreUnavailable('Record unavailable');
       return {state:editRecord(current,edit),operation:'EDIT',aliases:[]};
+    });
+  }
+  async field(actor:CoreActor,id:string,raw:FieldEdit){
+    const edit=FieldEditSchema.parse(raw);
+    return this.mutate(actor,edit.mutationId,{operation:'FIELD',id,edit},async client=>{
+      const current=await this.load(client,id);if(!current)throw new CoreUnavailable('Record unavailable');
+      const row=(await client.query('SELECT state FROM climbing.changes WHERE record_id=$1 AND revision=$2',
+        [current.record.id,edit.expectedRevision])).rows[0];
+      if(!row)throw new CoreConflict('REVISION_CONFLICT','The saved owner revision is unavailable');
+      const basis=RecordStateSchema.parse(row.state).record,patch=fieldPatch(current.record,basis,edit);
+      return {state:editRecord(current,{mutationId:edit.mutationId,expectedRevision:current.record.revision,patch,reset:[]}),
+        operation:'EDIT',aliases:[]};
     });
   }
   async observe(actor:CoreActor,id:string,observation:Observe){

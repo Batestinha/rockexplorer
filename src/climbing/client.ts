@@ -6,6 +6,7 @@ import {ClimbingExplorerQuerySchema,ClimbingExplorerPageSchema,ClimbingExplorerI
 import {ClimbingEvidenceSchema} from './evidence.js';
 import {ClimbingReplicaSchema,type ClimbingReplicaConsumer} from './replica.js';
 import {MediaAttachSchema,ClimbingMediaDownloadSchema,type MediaAttach} from './media.js';
+import {FieldEditSchema,type FieldEdit} from './fields.js';
 
 const Sequence=z.string().regex(/^\d{1,19}$/u);
 const Receipt=z.object({record:ClimbingRecordSchema,sequence:Sequence,replayed:z.boolean()}).strict();
@@ -87,6 +88,9 @@ export class ClimbingClient{
   }
   media(credential:string,sha256:string,signal?:AbortSignal){
     return this.request(credential,'GET','/v1/climbing/media/'+z.string().regex(/^[a-f0-9]{64}$/u).parse(sha256),ClimbingMediaDownloadSchema,undefined,signal);
+  }
+  field(credential:string,id:string,edit:FieldEdit,signal?:AbortSignal){
+    return this.request(credential,'POST','/v1/climbing/records/'+encodeURIComponent(RecordIdSchema.parse(id))+'/fields',Receipt,FieldEditSchema.parse(edit),signal);
   }
   async resolve(credential:string,raw:readonly string[],signal?:AbortSignal){
     const ids=[...new Set(z.array(RecordIdSchema).max(1000).parse(raw))],results:z.infer<typeof ClimbingExplorerResolutionSchema>['items']=[];

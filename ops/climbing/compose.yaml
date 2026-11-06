@@ -1,0 +1,111 @@
+name: rockexplorer-climbing
+services:
+  database:
+    image: ${CLIMBING_DATABASE_IMAGE:?immutable PostgreSQL image required}
+    pull_policy: never
+    profiles: [core]
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: climbing_owner
+      POSTGRES_DB: climbing
+      POSTGRES_PASSWORD_FILE: /run/secrets/database-password
+    secrets:
+      - {source: database_password, target: database-password, uid: "999", gid: "999", mode: 0400}
+    volumes:
+      - {type: volume, source: database_data, target: /var/lib/postgresql/data, volume: {nocopy: true}}
+    networks: [database]
+    healthcheck:
+      test: [CMD-SHELL, "pg_isready -h 127.0.0.1 -U climbing_owner -d climbing"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    stop_grace_period: 60s
+    pids_limit: 160
+    mem_limit: 1536m
+    cpus: 1
+    security_opt: [no-new-privileges:true]
+  api:
+    image: ${CLIMBING_API_IMAGE:?immutable climbing API image required}
+    pull_policy: never
+    profiles: [core]
+    restart: unless-stopped
+    user: "62014:62014"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 160
+    mem_limit: 1536m
+    cpus: 2
+    tmpfs: ["/tmp:rw,noexec,nosuid,nodev,size=64m,mode=1777"]
+    environment:
+      CLIMBING_DATABASE_URL_FILE: /run/secrets/api-database-url
+      CLIMBING_CLIENTS_FILE: /run/secrets/clients
+      CLIMBING_MAINTENANCE_CLIENTS_FILE: /run/secrets/maintenance-clients
+      CLIMBING_SOURCES_FILE: /run/secrets/sources
+      CLIMBING_MEDIA_PROVIDERS_FILE: /run/secrets/media-providers
+      CLIMBING_PLATFORM_ORIGIN: ${CLIMBING_PLATFORM_ORIGIN:?private Platform origin required}
+      CLIMBING_PLATFORM_TOKEN_FILE: /run/secrets/platform-token
+      CLIMBING_TLS_KEY_FILE: /run/secrets/tls-key
+      CLIMBING_TLS_CERT_FILE: /run/secrets/tls-cert
+      NODE_EXTRA_CA_CERTS: /run/secrets/ca-certificates
+      NODE_OPTIONS: --max-old-space-size=1024
+    secrets:
+      - {source: api_database_url, target: api-database-url, uid: "62014", gid: "62014", mode: 0400}
+      - {source: clients, target: clients, uid: "62014", gid: "62014", mode: 0400}
+      - {source: maintenance_clients, target: maintenance-clients, uid: "62014", gid: "62014", mode: 0400}
+      - {source: sources, target: sources, uid: "62014", gid: "62014", mode: 0400}
+      - {source: media_providers, target: media-providers, uid: "62014", gid: "62014", mode: 0400}
+      - {source: platform_token, target: platform-token, uid: "62014", gid: "62014", mode: 0400}
+      - {source: tls_key, target: tls-key, uid: "62014", gid: "62014", mode: 0400}
+      - {source: tls_cert, target: tls-cert, uid: "62014", gid: "62014", mode: 0444}
+      - {source: ca_certificates, target: ca-certificates, uid: "62014", gid: "62014", mode: 0444}
+    networks:
+      database: {}
+      providers: {aliases: [rockexplorer-climbing]}
+    depends_on:
+      database: {condition: service_healthy}
+    healthcheck:
+      test: [CMD, node, --input-type=module, -e, "const r=await fetch('https://rockexplorer-climbing:8443/health/ready',{signal:AbortSignal.timeout(3000)});process.exit(r.ok?0:1)"]
+      interval: 10s
+      timeout: 5s
+      start_period: 15s
+      retries: 6
+    stop_grace_period: 30s
+  operator:
+    image: ${CLIMBING_API_IMAGE:?immutable climbing API image required}
+    pull_policy: never
+    profiles: [operator]
+    user: "62014:62014"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 128
+    mem_limit: 3g
+    cpus: 2
+    environment:
+      CLIMBING_DATABASE_URL_FILE: /run/secrets/owner-database-url
+      NODE_OPTIONS: --max-old-space-size=2560
+    secrets:
+      - {source: owner_database_url, target: owner-database-url, uid: "62014", gid: "62014", mode: 0400}
+    command: [services/climbing-api/dist/operator.js, migrate]
+    networks: [database]
+secrets:
+  database_password: {file: '${CLIMBING_DATABASE_PASSWORD_FILE:?private owner password required}'}
+  api_database_url: {file: '${CLIMBING_API_DATABASE_URL_FILE:?private runtime credential required}'}
+  owner_database_url: {file: '${CLIMBING_OWNER_DATABASE_URL_FILE:?private migration credential required}'}
+  clients: {file: '${CLIMBING_CLIENTS_FILE:?human transport capability hashes required}'}
+  maintenance_clients: {file: '${CLIMBING_MAINTENANCE_CLIENTS_FILE:?replica capability hashes required}'}
+  sources: {file: '${CLIMBING_SOURCES_FILE:?producer capabilities and evidence providers required}'}
+  media_providers: {file: '${CLIMBING_MEDIA_PROVIDERS_FILE:?immutable media providers required}'}
+  platform_token: {file: '${CLIMBING_PLATFORM_TOKEN_FILE:?private Platform capability required}'}
+  tls_key: {file: '${CLIMBING_TLS_KEY_FILE:?private TLS key required}'}
+  tls_cert: {file: '${CLIMBING_TLS_CERT_FILE:?TLS certificate required}'}
+  ca_certificates: {file: '${CLIMBING_CA_CERTIFICATES_FILE:?private provider CA bundle required}'}
+volumes:
+  database_data: {external: true, name: '${CLIMBING_DATABASE_VOLUME:?exact climbing database volume required}'}
+networks:
+  database:
+    name: rockexplorer-climbing-database
+    internal: true
+    ipam: {config: [{subnet: '${CLIMBING_DATABASE_SUBNET:?reserved private database subnet required}'}]}
+  providers: {external: true, name: '${CLIMBING_PROVIDER_NETWORK:?existing private provider network required}'}

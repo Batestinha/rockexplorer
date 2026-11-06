@@ -34,6 +34,17 @@ suite('climbing database transactions',()=>{
     store=new ClimbingStore(pool);
   });
   afterAll(async()=>{await pool?.end();if(admin&&database){await admin.query(`DROP DATABASE ${database}`);await admin.end();}});
+  it('edits a retained field basis alongside unrelated edits and rejects stale or invented bases',async()=>{
+    const id=randomUUID();await store.create(actor,randomUUID(),record(id));
+    const name={mutationId:randomUUID(),expectedRevision:1,field:'NAME' as const,value:'Canonical name'};
+    const first=await store.field(actor,id,name);
+    const other=await store.field(actor,id,{mutationId:randomUUID(),expectedRevision:1,field:'DESCRIPTION',value:'Concurrent independent text'});
+    expect(other.record).toMatchObject({revision:3,name:'Canonical name',description:'Concurrent independent text'});
+    expect(await store.field(actor,id,name)).toEqual({...first,replayed:true});
+    await expect(store.field(actor,id,{...name,mutationId:randomUUID(),value:'Stale name'})).rejects.toMatchObject({code:'REVISION_CONFLICT'});
+    await expect(store.field(actor,id,{...name,mutationId:randomUUID(),expectedRevision:99})).rejects.toMatchObject({code:'REVISION_CONFLICT'});
+    expect((await store.record(id,['MEMBERS'])).revision).toBe(3);
+  });
   it('attaches immutable media only to its owner, retains proof, and removes human access when hidden',async()=>{
     const id=randomUUID(),other=randomUUID(),asset=randomUUID(),sha='f'.repeat(64),now=Date.now();
     await store.create(actor,randomUUID(),record(id,'SECTOR'),['native:'+id]);await store.create(actor,randomUUID(),record(other,'SECTOR'));
