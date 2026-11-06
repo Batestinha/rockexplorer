@@ -553,3 +553,25 @@ to Platform. This prepares the existing Rockdev browse/search routes for the
 owner; it does not activate the still-incomplete map, structural and specialist
 paths. Full shared tests passed 393 cases with 52 environment skips, and both
 browser parity fixtures passed; the final cursor transport check is targeted.
+
+Rockdev `2f823919` and RockDB `a7c293f` pin the same immutable 1.9.5 artifact,
+SHA-256 `0a84d071e7e9f270ad21c037a63e907fe08f13d30d1899bf45e4ec89b3f6d1d7`.
+The existing editor browse/search routes use owner records when configured;
+unreviewed scanner candidates remain a separate native branch. Mixed pages retain
+both continuations without skipping records. The final 23 owner checks, seven
+adapter/filter tests, 238 editor compatibility tests, native media/PostGIS test,
+and 14 native authorization-provider tests pass. Both application API/web
+typechecks pass; the editor web check needs a bounded 3 GiB Node heap on this
+host. RockDB's 85 contract tests in `packages/contracts/test` pass as well.
+
+Platform `2acbb9b079ca645bd7b4582166bd20e55e5a8391` is live as
+`169.254.74.1:5055/topomare/rx-core-20261105-platform-api@sha256:691e53490b58177ad277546a793d71504990387b9c12e411e5ae6e7af9c3f6ef`.
+Container `e0237eb09c817f7fc3ccce8234d8c3153da5f49dacda4a2446eba7c31dd1258d`
+passed readiness and private producer boundaries at 2026-11-06 03:35 UTC.
+A 2,279-byte encoded query passes parsing and correctly denies an invalid
+session. Both authorization transports retain the exact query in their decision
+binding, with a 16 KiB bound. The owner pins Platform's authorization package
+1.0.1. Twenty-eight authorization and 96 route-boundary tests pass. Grants,
+credentials and schema are unchanged; the image-only rollback and deployment
+receipts are `platform-editor-query-final-*` in the retained release directory.
+The application authority switch remains pending.
