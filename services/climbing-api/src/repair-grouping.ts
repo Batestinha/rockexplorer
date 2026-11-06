@@ -6,12 +6,23 @@ import {visibilityRank} from '../../../dist/climbing/grouping.js';
 import {canonicalHash} from './canonical-hash.js';
 import {invalidateSectorOutlines} from './sector-outlines.js';
 
+/** The old grouper normalized generated container precision to UNKNOWN without
+ * moving its point or changing evidence. That normalization does not prevent
+ * repairing an unrelated parent change; every measurement remains untouched. */
+export function sameGroupingMeasurement(before:RecordState,after:RecordState){
+  const a=before.record,b=after.record;
+  if(canonicalValue(a.spatial)===canonicalValue(b.spatial))return true;
+  return a.kind===b.kind&&['REGION','AREA','SECTOR'].includes(a.kind)&&a.generated&&b.generated&&
+    a.spatial.precision==='APPROXIMATE'&&b.spatial.precision==='UNKNOWN'&&
+    canonicalValue({...a.spatial,precision:'UNKNOWN'})===canonicalValue(b.spatial);
+}
+
 /** Restore only the proven unrelated membership changes of one retained source
  * mutation. Current human work, evidence, aliases and the original event remain
  * intact. The operator names both the bad mutation and the repair identity. */
 export async function repairAutomaticGrouping(pool:Pool,sourceMutation:string,mutationId:string){
   z.string().uuid().parse(sourceMutation);z.string().uuid().parse(mutationId);
-  const actor='service:rockexplorer:grouping-repair',request={operation:'REPAIR_UNRELATED_GROUPING',algorithm:1,sourceMutation},sha=canonicalHash(request);
+  const actor='service:rockexplorer:grouping-repair',request={operation:'REPAIR_UNRELATED_GROUPING',algorithm:2,sourceMutation},sha=canonicalHash(request);
   const db=await pool.connect();
   try{
     await db.query('BEGIN');await db.query("SET LOCAL statement_timeout='30s'");
@@ -37,10 +48,11 @@ export async function repairAutomaticGrouping(pool:Pool,sourceMutation:string,mu
       if(!from||!to||from===to||!created.has(from)||!parent||
         visibilityRank[parent.record.visibility]>=visibilityRank[before.record.visibility]||
         canonicalValue(before.contributions)!==canonicalValue(after.contributions)||
-        canonicalValue(before.record.spatial)!==canonicalValue(after.record.spatial))continue;
+        !sameGroupingMeasurement(before,after))continue;
       if(event.later_parent_change||state.record.parentId!==from||
         canonicalValue(state.corrections.parentId)!==canonicalValue(after.corrections.parentId)||
-        canonicalValue(state.record.grouping)!==canonicalValue(after.record.grouping)||parent.record.stage==='ARCHIVED'){
+        canonicalValue(state.record.grouping)!==canonicalValue(after.record.grouping)||
+        canonicalValue(state.record.spatial)!==canonicalValue(after.record.spatial)||parent.record.stage==='ARCHIVED'){
         skipped.push({id:state.record.id,reason:'Subsequent membership or parent lifecycle changed'});continue;
       }
       const corrections={...state.corrections};delete corrections.parentId;
