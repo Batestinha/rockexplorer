@@ -12,11 +12,15 @@ configuration files before starting the `core` profile. Host secret files must
 have the documented UID and mode because Compose bind mounts retain host modes.
 
 Start only `database`, run the `operator` profile's migration command, install
-the runtime role grants, and restore the checked owner-export snapshot using the
+the runtime role grants in `runtime-grants.sql`, and restore the checked owner-export snapshot using the
 operator's `backfill` and `compare` commands. Mount the specific private snapshot
 and database credential into that one-shot container; do not mount another
 service's storage or database. Then start `api` and verify HTTPS readiness and
 negative authentication checks before setting either application's climbing origin.
+
+Qualify readiness and a geography calculation using the runtime role itself.
+Its search path includes the protected `public` schema containing PostGIS;
+`SET ROLE` on an owner connection does not test the login's search-path setting.
 
 Human transports, read-only replicas and source producers use separate capability
 hashes. Source intake also verifies Platform's original approval and fresh

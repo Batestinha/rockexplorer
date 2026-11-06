@@ -1,0 +1,27 @@
+-- Run through the immutable operator container as the database owner, after
+-- creating the separate LOGIN role and applying migrations. Credentials are
+-- provisioned separately and must never be included in this file.
+BEGIN;
+REVOKE ALL ON DATABASE climbing FROM PUBLIC;
+GRANT CONNECT ON DATABASE climbing TO climbing_runtime;
+REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+REVOKE ALL ON SCHEMA climbing FROM PUBLIC;
+GRANT USAGE ON SCHEMA climbing,public TO climbing_runtime;
+GRANT SELECT ON ALL TABLES IN SCHEMA climbing TO climbing_runtime;
+GRANT INSERT,UPDATE ON climbing.records,climbing.aliases,climbing.source_heads TO climbing_runtime;
+GRANT INSERT ON climbing.changes,climbing.mutations,climbing.source_deliveries,
+  climbing.source_revisions,climbing.grouping_policy_revisions TO climbing_runtime;
+GRANT INSERT,UPDATE,DELETE ON climbing.structural_references,climbing.projection_references TO climbing_runtime;
+GRANT USAGE,SELECT ON ALL SEQUENCES IN SCHEMA climbing TO climbing_runtime;
+REVOKE ALL ON ALL FUNCTIONS IN SCHEMA climbing FROM PUBLIC;
+GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA climbing TO climbing_runtime;
+-- PostGIS is installed in public. Neither this role nor PUBLIC may create
+-- objects there; include it so geography types, operators and functions resolve.
+ALTER ROLE climbing_runtime SET search_path=pg_catalog,climbing,public;
+DO $$ BEGIN
+ IF has_schema_privilege('climbing_runtime','public','CREATE') OR
+    has_schema_privilege('climbing_runtime','climbing','CREATE') THEN
+   RAISE EXCEPTION 'The runtime role must not create schema objects';
+ END IF;
+END $$;
+COMMIT;

@@ -644,3 +644,17 @@ access scope and command replay. Rockdev's existing place and grouping controls
 are being connected to these commands. This is still preparation: specialist
 Mergin/Drawpile synchronization, remaining compatibility transports, a fresh
 backfill and live cross-application acceptance must precede authority activation.
+
+Core image 1.11.0 from `e540cdf7e53311e096dc4155cf9f0d6ced9a85cd` is now
+healthy in private production, at digest
+`sha256:06c0f39e027862920152a1283c5ffb395e6fcd3591bdb8697c04ddd2d6d87699`.
+Container `644da19b4a0d586d8439bd5e99808ead121d4740c05c2e917adeb0892335ad33`
+uses schema 8. The initial startup exposed a missing PostGIS search path in the
+restricted runtime login. The protected `public` extension schema is now in its
+path; the role still cannot create schema objects, import snapshots, or rewrite
+history. Readiness, geography calculations, empty replica and all negative
+credential checks pass using that actual login. Its configuration is recorded in
+`ops/climbing/runtime-grants.sql`. The activation receipt is
+`/var/lib/topomare/releases/rx-core-20261105/climbing-1.11.0-live.json`; the prior
+private environment and database dump are retained there until 2026-12-06.
+The database remains empty and neither application's authority has switched.
