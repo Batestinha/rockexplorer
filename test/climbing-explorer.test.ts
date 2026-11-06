@@ -45,6 +45,18 @@ describe('shared climbing explorer',()=>{
     expect(snapshot.items.map(i=>i.id)).toEqual(['approach','boulder','parking','problem','region','sector']);
     expect(snapshot.items.some(i=>i.id==='other')).toBe(false);
   });
+  it('exports more than 5000 problems in complete, stable, bounded pages',()=>{
+    const {records,aliases}=fixture();
+    records.push(...Array.from({length:6001},(_,i)=>record('large-problem-'+i,'PROBLEM','boulder')));
+    const index=new ClimbingExplorerIndex(records.map(record=>({record,updatedAt:'2026-11-05T00:00:00.000Z'})),aliases,'stable-export');
+    expect(()=>index.snapshot({within:'old-sector'})).toThrow(/bound/u);
+    const first=index.exportPage({within:'old-sector',limit:5000}),second=index.exportPage({within:'old-sector',offset:first.next!,limit:5000});
+    const items=[...first.items,...second.items];
+    expect(first.total).toBe(6007);expect(items).toHaveLength(first.total);expect(new Set(items.map(item=>item.id)).size).toBe(first.total);
+    expect(items.filter(item=>item.kind==='PROBLEM')).toHaveLength(6002);
+    expect(items.some(item=>item.id==='parking')).toBe(true);expect(items.some(item=>item.id==='other')).toBe(false);
+    expect(second).toMatchObject({next:null,revision:'stable-export'});
+  });
   it('handles a line crossing the viewport and rejects malformed bounds',()=>{
     const {index}=fixture();
     expect(index.page({bounds:'0.2,-0.1,0.3,0.1'}).items.map(i=>i.id)).toEqual(['approach']);

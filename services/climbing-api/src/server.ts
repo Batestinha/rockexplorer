@@ -126,6 +126,11 @@ export function createClimbingServer(input:{store:CoreStore;authorization:Author
     const index=await input.store.explorer(auth.visibilities),canonical=index.resolve(id);
     if(!canonical)throw new CoreUnavailable('Record unavailable');return {id:canonical,aliases:index.aliasesFor(id)};
   });
+  server.get('/v1/climbing/explorer/export',async request=>{
+    const auth=await authorize(request),page=(await input.store.explorer(auth.visibilities)).exportPage(request.query);
+    if(Buffer.byteLength(JSON.stringify(page))>30*1024*1024)throw new ClimbingExplorerBoundError('Explorer export page exceeds its bound');
+    return page;
+  });
   server.get('/v1/climbing/explorer/resolve',async request=>{
     const auth=await authorize(request),q=z.object({ids:z.string().max(1800)}).strict().parse(request.query);
     let raw:unknown;try{raw=JSON.parse(q.ids);}catch{throw new ZodError([]);}

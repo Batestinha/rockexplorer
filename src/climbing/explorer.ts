@@ -34,6 +34,9 @@ export const ClimbingExplorerPageSchema=z.object({schemaVersion:z.literal(1),con
 export const ClimbingExplorerSnapshotSchema=z.object({schemaVersion:z.literal(1),contract:z.literal('rockexplorer.explorer-snapshot.v1'),
   items:z.array(ClimbingExplorerItemSchema).max(10000),revision:z.string(),createdAt:z.string().datetime(),
   coverage:ClimbingExplorerQuerySchema}).strict();
+export const ClimbingExplorerExportPageSchema=z.object({schemaVersion:z.literal(1),contract:z.literal('rockexplorer.explorer-export-page.v1'),
+  items:z.array(ClimbingExplorerItemSchema).max(5000),revision:z.string(),createdAt:z.string().datetime(),
+  offset:z.number().int().nonnegative(),total:z.number().int().nonnegative(),next:z.number().int().nonnegative().nullable()}).strict();
 export const ClimbingExplorerResolutionSchema=z.object({revision:z.string(),items:z.array(z.object({
   id:RecordIdSchema,record:ClimbingExplorerItemSchema.nullable()}).strict()).max(40)}).strict();
 export type ClimbingExplorerEntry={record:ClimbingRecord;updatedAt:string};
@@ -141,10 +144,14 @@ export class ClimbingExplorerIndex{
     return {schemaVersion:1 as const,contract:'rockexplorer.explorer-page.v1' as const,items:items.slice(q.offset,q.offset+q.limit),
       total:items.length,unlocated:items.filter(i=>!i.geometry).length,offset:q.offset,limit:q.limit,revision:this.revision};
   }
-  snapshot(raw:unknown){
-    const q=ClimbingExplorerQuerySchema.parse(raw),page=this.page({...q,mode:'FLAT',offset:0,limit:5000,hideEmptyBoulders:false});
-    if(page.total>5000)throw new ClimbingExplorerBoundError('Explorer snapshot exceeds its bound');
-    const selected=new Set(page.items.flatMap(item=>item.path.map(p=>p.id)));
+  private selection(raw:unknown,maximum:number){
+    const q=ClimbingExplorerQuerySchema.parse(raw),selected=new Set<string>();
+    for(let offset=0;;offset+=5000){
+      const page=this.page({...q,mode:'FLAT',offset,limit:5000,hideEmptyBoulders:false});
+      if(page.total>maximum)throw new ClimbingExplorerBoundError('Explorer snapshot exceeds its bound');
+      for(const item of page.items)for(const p of item.path)selected.add(p.id);
+      if(offset+page.items.length>=page.total)break;
+    }
     // Access is included because it serves an included sector, never merely
     // because it shares a broad region with the selected place.
     for(const r of this.records.values()){
@@ -152,9 +159,21 @@ export class ClimbingExplorerIndex{
       if(r.kind==='APPROACH'&&r.sectorId&&selected.has(r.sectorId)){selected.add(r.id);if(r.parkingId)selected.add(r.parkingId);}
     }
     for(const id of [...selected])for(const p of this.item(id)?.path??[])selected.add(p.id);
-    if(selected.size>10000)throw new ClimbingExplorerBoundError('Explorer snapshot exceeds its bound');
+    return [...selected].sort();
+  }
+  snapshot(raw:unknown){
+    const q=ClimbingExplorerQuerySchema.parse(raw),selected=this.selection(q,5000);
+    if(selected.length>10000)throw new ClimbingExplorerBoundError('Explorer snapshot exceeds its bound');
     return {schemaVersion:1 as const,contract:'rockexplorer.explorer-snapshot.v1' as const,
-      items:[...selected].sort().flatMap(id=>this.item(id)??[]),revision:this.revision,createdAt:new Date().toISOString(),coverage:q};
+      items:selected.flatMap(id=>this.item(id)??[]),revision:this.revision,createdAt:new Date().toISOString(),coverage:q};
+  }
+  /** Paginated owner closure for large collections. Callers retain pages only
+   * when every page has the same authorized revision, never a mixed snapshot. */
+  exportPage(raw:unknown){
+    const q=ClimbingExplorerQuerySchema.parse(raw),selected=this.selection(q,50000),end=Math.min(q.offset+q.limit,selected.length);
+    return {schemaVersion:1 as const,contract:'rockexplorer.explorer-export-page.v1' as const,
+      items:selected.slice(q.offset,end).flatMap(id=>this.item(id)??[]),revision:this.revision,createdAt:new Date().toISOString(),
+      offset:q.offset,total:selected.length,next:end<selected.length?end:null};
   }
 }
 

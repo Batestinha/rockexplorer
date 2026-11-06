@@ -2,7 +2,7 @@ import {z} from 'zod';
 import {ClimbingRecordSchema,RecordIdSchema,type ClimbingRecord} from './model.js';
 import {EditSchema,MergeSchema,ClimbingCommandBatchSchema,canonicalValue,type Edit,type Merge,type ClimbingCommandBatch} from './record-state.js';
 import {learningSupport} from './learning.js';
-import {ClimbingExplorerQuerySchema,ClimbingExplorerPageSchema,ClimbingExplorerItemSchema,ClimbingExplorerSnapshotSchema,ClimbingExplorerResolutionSchema} from './explorer.js';
+import {ClimbingExplorerQuerySchema,ClimbingExplorerPageSchema,ClimbingExplorerItemSchema,ClimbingExplorerSnapshotSchema,ClimbingExplorerExportPageSchema,ClimbingExplorerResolutionSchema} from './explorer.js';
 import {ClimbingEvidenceSchema} from './evidence.js';
 import {ClimbingReplicaSchema,type ClimbingReplicaConsumer} from './replica.js';
 
@@ -76,6 +76,9 @@ export class ClimbingClient{
   }
   explorerSnapshot(credential:string,query:unknown={},signal?:AbortSignal){
     return this.request(credential,'GET','/v1/climbing/explorer/snapshot?'+this.explorerQuery(query),ClimbingExplorerSnapshotSchema,undefined,signal);
+  }
+  explorerExportPage(credential:string,query:unknown={},signal?:AbortSignal){
+    return this.request(credential,'GET','/v1/climbing/explorer/export?'+this.explorerQuery(query),ClimbingExplorerExportPageSchema,undefined,signal);
   }
   aliases(credential:string,id:string,signal?:AbortSignal){
     return this.request(credential,'GET','/v1/climbing/explorer/aliases?'+new URLSearchParams({id:RecordIdSchema.parse(id)}),
