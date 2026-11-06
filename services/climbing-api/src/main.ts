@@ -28,7 +28,7 @@ try{
   pool=new pg.Pool({connectionString:await privateFile('CLIMBING_DATABASE_URL_FILE',4096),max:8,options:'-c jit=off',
     connectionTimeoutMillis:5000,query_timeout:30000,idleTimeoutMillis:30000});
   const ready=async()=>{const version=(await pool!.query('SELECT max(version)::int version FROM climbing.migrations')).rows[0]?.version;
-    if(version!==9)throw Error('Climbing migration mismatch');
+    if(version!==10)throw Error('Climbing migration mismatch');
     await pool!.query('SELECT postgis_version()');};await ready();
   const certPath=process.env.CLIMBING_TLS_CERT_FILE;if(!certPath||!isAbsolute(certPath))throw Error('Missing TLS certificate');
   const tls={key:await privateFile('CLIMBING_TLS_KEY_FILE'),cert:await readFile(certPath,'utf8')};
