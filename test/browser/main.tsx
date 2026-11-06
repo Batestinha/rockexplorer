@@ -6,6 +6,7 @@ import {mapMarkerImageId} from '../../src/map/presentation-registry.js';
 import '../../src/styles.css';
 import type {Map as LibreMap} from 'maplibre-gl';
 import {useContainerAccess} from '../../src/map/use-container-access.js';
+import {SearchResults,GeographicResults} from '../../src/index.js';
 declare global{interface Window{accessMaps:Record<string,LibreMap>}}
 window.accessMaps={};
 const access={parkings:[],lines:[{id:'parking-link',name:'',coordinates:[[-8.01,39.6],[-8,39.6],[-7.99,39.6]] as [number,number][],connectorRanges:[[0,1]] as [number,number][]}]};
@@ -49,4 +50,12 @@ function AccessLoadingFixture(){
  return <section aria-label="Access requests"><button onClick={()=>setIds(['a','b','c'])}>Open sectors</button><button onClick={()=>setIds([])}>Close sectors</button>
   <button onClick={()=>setRevision(n=>n+1)}>Refresh access</button><output>{data.values.join(',')}</output></section>;
 }
-createRoot(document.getElementById('root')!).render(<ExplorerProvider t={x=>x}><main style={{display:'grid',gridTemplateColumns:'repeat(2,minmax(0,1fr))',gap:20}}><Fixture app="Rockdev"/><Fixture app="Rockdb"/></main><PanelFixture/><AccessLoadingFixture/></ExplorerProvider>);
+function SearchFixture(){
+ const [selected,setSelected]=useState('');
+ return <section aria-label="Search visibility" style={{maxWidth:350}}><SearchResults
+  records={<ListView nodes={[]} mode="flat" sort="path" onMode={()=>{}} onSort={()=>{}} onOpen={()=>{}}/>}
+  geography={<GeographicResults loading={false} query="Town" onRetry={()=>{}} onSelect={entry=>setSelected(entry.name)}
+    group={{state:'READY',entries:[{featureId:'town',name:'Town POI',category:'city',locality:null,localityRelation:'UNKNOWN',location:{type:'Point',coordinates:[-8,39]},bounds:null}],nextCursor:null,message:null,snapshot:null}}/>}/>
+  <output>{selected}</output></section>;
+}
+createRoot(document.getElementById('root')!).render(<ExplorerProvider t={x=>x}><main style={{display:'grid',gridTemplateColumns:'repeat(2,minmax(0,1fr))',gap:20}}><Fixture app="Rockdev"/><Fixture app="Rockdb"/></main><PanelFixture/><AccessLoadingFixture/><SearchFixture/></ExplorerProvider>);

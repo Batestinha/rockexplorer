@@ -382,6 +382,11 @@
 .rockexplorer-list-surface[hidden]{display:none}
 .rockexplorer-list-surface-body{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain}
 .rockexplorer-list-surface>.explore-quick-views{flex-shrink:0;max-width:100%;overflow:auto}
+.rockexplorer-search-results{display:grid;gap:12px;min-width:0}
+.rockexplorer-search-groups{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:16px;align-items:start}
+.rockexplorer-search-records{min-width:0;max-height:420px;overflow:auto}
+.rockexplorer-search-results .explorer-inventory{height:auto;min-height:0;max-height:none;border:0;padding:0;background:transparent}
+.rockexplorer-search-results .explorer-inventory-body{overflow:visible;overscroll-behavior:auto}
 
 /* Approach hover must release the cursor to placement and drawing tools. */
 .maplibregl-canvas.rockexplorer-approach-hover{cursor:pointer!important}

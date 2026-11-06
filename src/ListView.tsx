@@ -67,7 +67,7 @@ export function ListView(props:ListViewProps){
       {props.error?<Alert type="error" message={t('List unavailable')} description={props.error} action={props.onRetry?<Button onClick={props.onRetry}>{t('Retry')}</Button>:null}/>:null}
       {props.loading&&!props.nodes?<Skeleton active/>:null}
       {!props.loading&&props.nodes?.length===0?<Empty description={t('No matching records')}/>:null}
-      {props.mode==='tree'?tree.map(item=>renderTree(item)):<>
+      {props.mode==='tree'?tree.map(item=>renderTree(item)):props.nodes?.length?<>
         <div className="explorer-inventory-mobile-cards">{props.nodes?.map(node=><article className="explorer-inventory-mobile-card" key={node.id} data-node-id={node.id} data-selected={selected(node)}>
           {record(node)}<Typography.Text type="secondary">{path(node)}</Typography.Text>
           {node.grade?<Tag>{node.grade}</Tag>:null}<Typography.Text type="secondary">{new Date(node.updatedAt).toLocaleString(locale)}</Typography.Text>{actions(node)}
@@ -81,7 +81,7 @@ export function ListView(props:ListViewProps){
             {title:t('Last edit'),render:(_,node)=>new Date(node.updatedAt).toLocaleString(locale)},
             {title:t('Actions'),render:(_,node)=>actions(node)},
           ]}/>
-      </>}
+      </>:null}
       {props.onLoadMore?<Button loading={Boolean(props.loading)} onClick={props.onLoadMore}>{t('Load more results')}</Button>:null}
       {props.footer}
     </div>

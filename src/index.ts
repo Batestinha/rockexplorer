@@ -18,6 +18,7 @@ export * from './ExplorerDisclosure.js';
 export * from './WorkspacePanel.js';
 export * from './CoordinateDetailsPanel.js';
 export * from './GeographicResults.js';
+export * from './SearchResults.js';
 export * from './map/coordinate-search.js';
 export * from './LocationControl.js';
 export * from './MapHitChooser.js';

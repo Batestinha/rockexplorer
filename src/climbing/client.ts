@@ -49,7 +49,10 @@ export class ClimbingClient{
     if(credential===undefined?method!=='GET'||!/^\/internal\/v1\/climbing\/replica(?:\?|$)/u.test(path):!/^[A-Za-z0-9_-]{1,32768}$/u.test(credential))
       throw new ClimbingTransportError(401,'authorization_required');
     const controller=new AbortController(),abort=()=>controller.abort();
-    const timer=setTimeout(abort,15000);signal?.addEventListener('abort',abort,{once:true});
+    // Owner transactions allow a bounded 30-second database operation. A client
+    // must not report failure at 15 seconds while that same command commits.
+    // Keep room for authorization and connection admission; caller aborts win.
+    const timer=setTimeout(abort,method==='GET'?30000:60000);signal?.addEventListener('abort',abort,{once:true});
     if(signal?.aborted)abort();
     try{
       const response=await this.transport(this.origin+path,{method,redirect:'error',cache:'no-store',signal:controller.signal,

@@ -109,6 +109,16 @@ try{
    assert.deepEqual(result.openMarkers,['zoom-boulder']);assert.deepEqual(result.closedMarkers,['zoom-sector']);
   }
  }
+ for(const width of [1440,390]){
+  await page.setViewportSize({width,height:844});
+  const search=page.getByRole('region',{name:'Search visibility'});await search.scrollIntoViewIfNeeded();
+  const position=await search.evaluate(el=>({top:el.getBoundingClientRect().top,poi:el.querySelector('[aria-label="Places & POIs"]')?.getBoundingClientRect().bottom}));
+  assert(position.poi-position.top<700,'An empty inventory must leave the geographic result reachable in the first screen');
+  await search.getByRole('button',{name:'Town POI',exact:true}).click();assert.equal(await search.locator('output').textContent(),'Town POI');
+  await search.getByText('Places & POIs',{exact:true}).first().click();
+  assert.equal(await search.locator('.rockexplorer-list').count(),0);
+  await search.getByText('All',{exact:true}).click();
+ }
  assert.deepEqual(errors,[]);
  console.log('Both adapters passed desktop/mobile list selection, map lifecycle, independent actions and revision-bound topo legend checks.');
 }finally{await browser?.close();await server.close();}

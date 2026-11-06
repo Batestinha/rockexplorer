@@ -2,6 +2,24 @@ import {describe,it,expect,vi} from 'vitest';
 import {ClimbingClient} from '../src/climbing/client.js';
 
 describe('shared climbing transport',()=>{
+  it('waits for bounded owner writes and still honors an explicit caller cancellation',async()=>{
+    vi.useFakeTimers();
+    try{
+      const transport=vi.fn<typeof fetch>().mockImplementation((_url,options)=>new Promise((resolve,reject)=>{
+        const timer=setTimeout(()=>resolve(new Response('{}',{status:409})),25000);
+        options?.signal?.addEventListener('abort',()=>{clearTimeout(timer);reject(new Error('aborted'));},{once:true});
+      }));
+      const client=new ClimbingClient('https://climbing.internal','a'.repeat(43),transport);
+      const edit={mutationId:'00000000-0000-4000-8000-000000000001',expectedRevision:1,patch:{name:'New name'},reset:[]};
+      const pending=client.edit('encoded','id',edit).catch(error=>error);
+      await vi.advanceTimersByTimeAsync(16000);
+      expect(transport.mock.calls[0]![1]?.signal?.aborted).toBe(false);
+      await vi.advanceTimersByTimeAsync(9000);
+      expect(await pending).toMatchObject({status:409,code:'climbing_conflict'});
+      const controller=new AbortController(),cancelled=client.edit('encoded','id',edit,controller.signal).catch(error=>error);
+      controller.abort();expect((await cancelled).message).toBe('aborted');
+    }finally{vi.useRealTimers();}
+  });
   it('serializes editor filters and keeps the original credential on archived inventory reads',async()=>{
     const transport=vi.fn<typeof fetch>().mockResolvedValue(Response.json({schemaVersion:1,contract:'rockexplorer.editor-browse.v1',
       mode:'TREE',nodes:[],nextCursor:null,startCursor:'initial',continuations:[],revision:'one',filterCatalogVersion:1}));
