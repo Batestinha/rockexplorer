@@ -7,6 +7,7 @@ import {ClimbingEvidenceSchema} from './evidence.js';
 import {ClimbingReplicaSchema,type ClimbingReplicaConsumer} from './replica.js';
 import {MediaAttachSchema,ClimbingMediaDownloadSchema,type MediaAttach} from './media.js';
 import {FieldEditSchema,type FieldEdit} from './fields.js';
+import {ClimbingEditorBrowseQuerySchema,ClimbingEditorBrowsePageSchema} from './editor-browse.js';
 
 const Sequence=z.string().regex(/^\d{1,19}$/u);
 const Receipt=z.object({record:ClimbingRecordSchema,sequence:Sequence,replayed:z.boolean()}).strict();
@@ -72,6 +73,12 @@ export class ClimbingClient{
   }
   explorerPage(credential:string,query:unknown={},signal?:AbortSignal){
     return this.request(credential,'GET','/v1/climbing/explorer?'+this.explorerQuery(query),ClimbingExplorerPageSchema,undefined,signal);
+  }
+  editorBrowse(credential:string,raw:unknown={},signal?:AbortSignal){
+    const query=ClimbingEditorBrowseQuerySchema.parse(raw),parameters=new URLSearchParams();
+    for(const [key,value] of Object.entries(query))if(value!==undefined)
+      parameters.set(key,key==='characteristicFilters'?JSON.stringify(value):String(value));
+    return this.request(credential,'GET','/v1/climbing/editor/browse?'+parameters,ClimbingEditorBrowsePageSchema,undefined,signal);
   }
   explorerDetail(credential:string,id:string,signal?:AbortSignal){
     return this.request(credential,'GET','/v1/climbing/explorer/detail?'+new URLSearchParams({id:RecordIdSchema.parse(id)}),ClimbingExplorerItemSchema,undefined,signal);

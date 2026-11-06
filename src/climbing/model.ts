@@ -59,6 +59,7 @@ export const MediaReferenceSchema=z.object({
   versionId:RecordIdSchema.nullable().optional(),sha256:z.string().regex(/^[a-f0-9]{64}$/u).nullable().optional(),
   byteSize:z.number().int().positive().safe().nullable().optional(),mimeType:z.string().min(1).max(200).nullable().optional(),
   status:z.enum(['READY','PENDING','ARCHIVED']).optional(),attribution:z.string().max(2000).optional(),
+  capturedAt:z.string().datetime({offset:true}).optional(),
   presentation:TopoPresentationSchema.optional(),
 }).strict();
 

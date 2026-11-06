@@ -2,6 +2,17 @@ import {describe,it,expect,vi} from 'vitest';
 import {ClimbingClient} from '../src/climbing/client.js';
 
 describe('shared climbing transport',()=>{
+  it('serializes editor filters and keeps the original credential on archived inventory reads',async()=>{
+    const transport=vi.fn<typeof fetch>().mockResolvedValue(Response.json({schemaVersion:1,contract:'rockexplorer.editor-browse.v1',
+      mode:'TREE',nodes:[],nextCursor:null,startCursor:'initial',continuations:[],revision:'one',filterCatalogVersion:1}));
+    const client=new ClimbingClient('https://climbing.internal','a'.repeat(43),transport);
+    const filters=[{key:'LANDING',facetId:'stars',value:[2,3]}];
+    await client.editorBrowse('original_credential',{archive:'ALL',characteristicFilters:filters});
+    const [url,options]=transport.mock.calls[0]!;
+    expect(JSON.parse(new URL(String(url)).searchParams.get('characteristicFilters')!)).toEqual(filters);
+    expect(new URL(String(url)).searchParams.get('archive')).toBe('ALL');
+    expect(options?.headers).toHaveProperty('x-topomare-climbing-credential','original_credential');
+  });
   it('keeps maintenance transport credential-only and verifies the returned consumer',async()=>{
     const transport=vi.fn<typeof fetch>().mockResolvedValueOnce(new Response(JSON.stringify({consumer:'rockdb-community',through:'4',hasMore:false,entries:[]}),{headers:{'content-type':'application/json'}}))
       .mockResolvedValueOnce(new Response(JSON.stringify({consumer:'rockdev-cache',through:'4',hasMore:false,entries:[]}),{headers:{'content-type':'application/json'}}));

@@ -1,0 +1,162 @@
+import {z} from 'zod';
+import {ClimbingExplorerIndex} from './explorer.js';
+import {RecordIdSchema,type ClimbingRecord} from './model.js';
+import {CharacteristicReadValueSchema} from './characteristics.js';
+import {CharacteristicFilterQueryParameterV2Schema,matchesCharacteristicPath,type CharacteristicFilterValue} from './characteristic-filters.js';
+
+/** Presentation of the shared records in the existing editor inventory. Photo
+ * branches are media references, never a second climbing hierarchy. Discovery
+ * candidates remain in their specialist service until a person creates a place. */
+const NodeId=z.string().min(1).max(1040).regex(/^(?:place|photo|problem|candidate|landmark):[^\s\x00-\x1f\x7f]+$|^branch:(?:ungrouped|candidates)$/u);
+export const ClimbingEditorBrowseKindSchema=z.enum(['REGION','AREA','SECTOR','BOULDER','SEARCH_AREA','PHOTO','PROBLEM','CANDIDATE','LANDMARK','BRANCH']);
+const Kinds=ClimbingEditorBrowseKindSchema;
+export const ClimbingEditorBrowsePathPartSchema=z.object({nodeId:NodeId,name:z.string(),kind:Kinds}).strict();
+const PathPart=ClimbingEditorBrowsePathPartSchema;
+export const ClimbingEditorBrowseQuerySchema=z.object({
+  mode:z.enum(['TREE','FLAT']).default('TREE'),records:z.enum(['ALL','PLACES','CANDIDATES']).optional(),
+  landmarks:z.literal('INCLUDE').optional(),parentNodeId:NodeId.optional(),q:z.string().trim().max(240).default(''),
+  kind:z.enum(['REGION','AREA','SECTOR','BOULDER','SEARCH_AREA','LOW_CLIFF','CLIFF_TO_APRON','PHOTO','PROBLEM','CANDIDATE']).optional(),
+  stage:z.string().trim().min(1).max(80).optional(),
+  includeBusted:z.union([z.boolean(),z.enum(['true','false']).transform(v=>v==='true')]).optional(),
+  archive:z.enum(['ACTIVE','ARCHIVED','ALL']).default('ACTIVE'),sort:z.enum(['PATH_ASC','LAST_EDIT_DESC','GRADE_ASC']).default('PATH_ASC'),
+  characteristicFilters:CharacteristicFilterQueryParameterV2Schema,
+  cursor:z.string().min(1).max(512).optional(),limit:z.coerce.number().int().min(1).max(100).default(50),
+}).strict();
+export type ClimbingEditorBrowseQuery=z.infer<typeof ClimbingEditorBrowseQuerySchema>;
+// sourceSubject is a permanent owner ID. Historical native DTOs used UUIDs,
+// but source aliases and canonical IDs must never be rewritten to fit a widget.
+const sourceIdentity=<S extends z.AnyZodObject>(option:S)=>option.extend({sourceSubject:z.object({
+  kind:z.enum(['PLACE','PROBLEM','APPROACH_ROUTE']),subjectId:RecordIdSchema}).strict()});
+const ReadValue=z.union([sourceIdentity(CharacteristicReadValueSchema.options[0]),sourceIdentity(CharacteristicReadValueSchema.options[1]),
+  sourceIdentity(CharacteristicReadValueSchema.options[2]),sourceIdentity(CharacteristicReadValueSchema.options[3]),
+  sourceIdentity(CharacteristicReadValueSchema.options[4]),sourceIdentity(CharacteristicReadValueSchema.options[5])]);
+export const ClimbingEditorBrowseNodeSchema=z.object({
+  nodeId:NodeId,parentNodeId:NodeId.nullable(),kind:Kinds,name:z.string(),path:z.array(PathPart).max(38),
+  placeId:RecordIdSchema.nullable(),candidateId:RecordIdSchema.nullable(),photoId:RecordIdSchema.nullable(),
+  problemId:RecordIdSchema.nullable(),mapPlaceId:RecordIdSchema.nullable(),stage:z.string(),archiveState:z.enum(['ACTIVE','ARCHIVED']),
+  lastEditedAt:z.string().datetime({offset:true}),grade:z.string().nullable(),description:z.string().nullable(),
+  characteristics:z.array(ReadValue).max(32),matched:z.boolean(),hasChildren:z.boolean(),
+}).strict().superRefine((node,ctx)=>{
+  if(node.path.at(-1)?.nodeId!==node.nodeId||(node.path.at(-2)?.nodeId??null)!==node.parentNodeId)
+    ctx.addIssue({code:'custom',message:'The path must end with this node and its parent'});
+});
+export type ClimbingEditorBrowseNode=z.infer<typeof ClimbingEditorBrowseNodeSchema>;
+export const ClimbingEditorBrowsePageSchema=z.object({schemaVersion:z.literal(1),contract:z.literal('rockexplorer.editor-browse.v1'),
+  mode:z.enum(['TREE','FLAT']),nodes:z.array(ClimbingEditorBrowseNodeSchema).max(100),nextCursor:z.string().max(512).nullable(),
+  startCursor:z.string().max(512),continuations:z.array(z.string().max(512)).max(100),revision:z.string(),filterCatalogVersion:z.literal(1)}).strict()
+  .refine(page=>page.nodes.length===page.continuations.length,'Every row has its exact continuation');
+export class EditorBrowseCursorError extends Error{}
+type Node=ClimbingEditorBrowseNode;
+type Entry={node:Node;record:ClimbingRecord;lineage:ClimbingRecord[];featureKind:string};
+const cmp=(a:string,b:string)=>a<b?-1:a>b?1:0;
+const normalized=(value:string)=>value.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase();
+const kind=(record:ClimbingRecord):Node['kind']=>record.kind==='LOW_CLIFF'?'BOULDER':record.kind==='PLACE'?'LANDMARK':
+  record.kind as Node['kind'];
+const identity=(record:ClimbingRecord)=>(record.kind==='PROBLEM'?'problem:':record.kind==='PLACE'?'landmark:':'place:')+record.id;
+const pathOrder=(node:Node)=>node.path.map(p=>(p.kind==='BRANCH'?'~ ':'')+p.name);
+export function compareEditorBrowseNodes(a:Node,b:Node,sort:ClimbingEditorBrowseQuery['sort']){
+  if(sort==='LAST_EDIT_DESC')return cmp(b.lastEditedAt,a.lastEditedAt)||cmp(a.nodeId,b.nodeId);
+  if(sort==='GRADE_ASC'&&a.grade!==b.grade)return a.grade===null?1:b.grade===null?-1:cmp(a.grade,b.grade);
+  const x=pathOrder(a),y=pathOrder(b);
+  for(let i=0;i<Math.min(x.length,y.length);i++){const result=cmp(x[i]!,y[i]!);if(result)return result;}
+  return x.length-y.length||cmp(a.nodeId,b.nodeId);
+}
+
+export class ClimbingEditorBrowseIndex{
+  private readonly entries=new Map<string,Entry>();
+  private readonly approaches=new Map<string,{values:CharacteristicFilterValue[];lineage:ClimbingRecord[]}[]>();
+  constructor(private readonly index:ClimbingExplorerIndex){
+    for(const record of index.records.values()){
+      if(record.kind==='PATH_SEGMENT'||record.kind==='PARKING'||record.kind==='APPROACH')continue;
+      const item=index.item(record.id)!,lineage=item.path.map(p=>index.records.get(p.id)!);
+      const path=lineage.map(r=>({nodeId:identity(r),name:r.name,kind:kind(r)}));
+      if(lineage[0]?.kind!=='REGION')path.unshift({nodeId:'branch:ungrouped',name:'Ungrouped',kind:'BRANCH'});
+      const mapRecord=record.kind==='PROBLEM'?lineage.slice(0,-1).at(-1):record;
+      const node:Node={nodeId:identity(record),parentNodeId:path.at(-2)?.nodeId??null,kind:kind(record),name:record.name,path,
+        placeId:mapRecord?.id??null,candidateId:null,photoId:null,problemId:record.kind==='PROBLEM'?record.id:null,
+        mapPlaceId:mapRecord?.id??null,stage:record.stage,archiveState:lineage.some(r=>r.stage==='ARCHIVED')?'ARCHIVED':'ACTIVE',
+        lastEditedAt:item.updatedAt,grade:record.grade?[record.grade.system,record.grade.value].join(' '):null,
+        description:record.description||null,characteristics:record.characteristics.map(value=>({...value,resolution:'DIRECT',
+          sourceSubject:{kind:record.kind==='PROBLEM'?'PROBLEM':'PLACE',subjectId:record.id}})),matched:true,hasChildren:false};
+      this.entries.set(node.nodeId,{node,record,lineage,featureKind:record.kind});
+    }
+    const photoOwners=new Map<string,number>();
+    for(const record of index.records.values())for(const media of record.media)if(media.kind==='PHOTO'&&media.status!=='ARCHIVED')
+      photoOwners.set(media.assetId,(photoOwners.get(media.assetId)??0)+1);
+    for(const record of index.records.values()){
+      if(record.kind==='APPROACH'&&record.sectorId){
+        const item=index.item(record.id)!,values=item.details.characteristics as CharacteristicFilterValue[];
+        const all=this.approaches.get(record.sectorId)??[];
+        all.push({values,lineage:item.path.map(p=>index.records.get(p.id)!)});this.approaches.set(record.sectorId,all);
+      }
+      const parent=this.entries.get(identity(record));if(!parent)continue;
+      for(const media of record.media){
+        if(media.kind!=='PHOTO'||media.status==='ARCHIVED')continue;
+        const name=media.capturedAt?'Photo '+media.capturedAt.slice(0,10):'Photo',
+          id='photo:'+(photoOwners.get(media.assetId)!>1?record.id+':':'')+media.assetId;
+        const path=[...parent.node.path,{nodeId:id,name,kind:'PHOTO' as const}];
+        if(this.entries.has(id))throw Error('Duplicate photo reference');
+        if(this.entries.size>=100000)throw Error('Editor inventory exceeds its bound');
+        const node:Node={...parent.node,nodeId:id,parentNodeId:parent.node.nodeId,kind:'PHOTO',name,path,
+          photoId:media.assetId,problemId:null,characteristics:[],description:null,grade:null,
+          lastEditedAt:media.capturedAt??parent.node.lastEditedAt,hasChildren:false};
+        this.entries.set(id,{...parent,node,featureKind:'PHOTO'});
+      }
+    }
+    for(const entry of this.entries.values()){
+      const photoId=entry.record.kind==='PROBLEM'?entry.record.presentation?.photoId:null;
+      const photo=photoId?this.entries.get('photo:'+(photoOwners.get(photoId)!>1?entry.record.parentId+':':'')+photoId):undefined;
+      if(photo&&photo.record.id===entry.record.parentId){
+        entry.node.photoId=photoId!;entry.node.parentNodeId=photo.node.nodeId;
+        entry.node.path=[...photo.node.path,entry.node.path.at(-1)!];
+      }
+      if(entry.node.parentNodeId){const parent=this.entries.get(entry.node.parentNodeId);if(parent)parent.node.hasChildren=true;}
+    }
+  }
+  nodes(raw:unknown){
+    const q=ClimbingEditorBrowseQuerySchema.parse(raw),busted=q.includeBusted===true||q.stage==='BUSTED';
+    if(q.records==='CANDIDATES')return [];
+    let parent=q.parentNodeId;
+    if(parent&&!this.entries.has(parent)&&!parent.startsWith('branch:')){
+      const id=this.index.resolve(parent.slice(parent.indexOf(':')+1)),record=id?this.index.records.get(id):undefined;
+      if(record)parent=identity(record);
+    }
+    const eligible=(lineage:ClimbingRecord[])=>
+      (busted||!lineage.some(r=>r.stage==='BUSTED'))&&(q.archive!=='ACTIVE'||!lineage.some(r=>r.stage==='ARCHIVED'));
+    const matching=new Set<string>();
+    if(q.characteristicFilters.length)for(const {node,record,lineage} of this.entries.values()){
+      if(!eligible(lineage))continue;
+      const approaches=lineage.filter(r=>r.kind==='SECTOR').flatMap(r=>this.approaches.get(r.id)??[])
+        .filter(a=>eligible(a.lineage)).map(a=>a.values);
+      if(matchesCharacteristicPath({places:lineage.filter(r=>r.kind!=='PROBLEM').map(r=>r.characteristics),
+        problems:record.kind==='PROBLEM'?[record.characteristics]:[],approaches},q.characteristicFilters))
+        for(const part of node.path)matching.add(part.nodeId);
+    }
+    return [...this.entries.values()].filter(({node,record,lineage,featureKind})=>{
+      if(node.kind==='LANDMARK'&&q.landmarks!=='INCLUDE')return false;
+      if(parent&&node.parentNodeId!==parent)return false;
+      if(q.kind&&q.kind!==node.kind&&q.kind!==featureKind)return false;
+      if(q.stage&&q.stage!==node.stage&&!(q.stage==='ARCHIVED'&&node.archiveState==='ARCHIVED'))return false;
+      if(!busted&&lineage.some(r=>r.stage==='BUSTED'))return false;
+      if(q.archive!=='ALL'&&node.archiveState!==q.archive)return false;
+      if(q.q&&!normalized([node.name,node.description,node.grade,record.presentation?.stableCode,
+        ...record.characteristics.map(value=>value.key.replaceAll('_',' '))].filter(Boolean).join(' ')).includes(normalized(q.q)))return false;
+      if(q.characteristicFilters.length&&!matching.has(node.nodeId))return false;
+      return true;
+    }).map(entry=>entry.node).sort((a,b)=>compareEditorBrowseNodes(a,b,q.sort));
+  }
+  page(raw:unknown,scopeHash:(value:unknown)=>string){
+    const q=ClimbingEditorBrowseQuerySchema.parse(raw),{cursor,...scope}=q,hash=scopeHash(scope);
+    let offset=0;
+    if(cursor){try{const saved=z.object({epoch:z.string(),scope:z.string(),offset:z.number().int().nonnegative().max(100000)}).strict()
+      .parse(JSON.parse(decodeURIComponent(cursor)));
+      if(saved.epoch!==this.index.revision||saved.scope!==hash)throw Error();offset=saved.offset;
+    }catch{throw new EditorBrowseCursorError('Browse changed; refresh the list');}}
+    const nodes=this.nodes(q),end=offset+q.limit;
+    const cursorAt=(offset:number)=>encodeURIComponent(JSON.stringify({epoch:this.index.revision,scope:hash,offset}));
+    return ClimbingEditorBrowsePageSchema.parse({schemaVersion:1,contract:'rockexplorer.editor-browse.v1',mode:q.mode,
+      nodes:nodes.slice(offset,end),nextCursor:end<nodes.length?cursorAt(end):null,
+      startCursor:cursorAt(offset),continuations:nodes.slice(offset,end).map((_,i)=>cursorAt(offset+i+1)),
+      revision:this.index.revision,filterCatalogVersion:1});
+  }
+}

@@ -32,6 +32,18 @@ function fixture(sourceIntake?:Parameters<typeof createClimbingServer>[0]['sourc
   return {store,authorization,server:createClimbingServer({store,authorization,clients,...(sourceIntake?{sourceIntake}:{}),...(maintenanceClients?{maintenanceClients}:{})})};
 }
 describe('climbing service authority boundary',()=>{
+  it('keeps editor inventory and archived records behind the original editor credential',async()=>{
+    const {server,store,authorization}=fixture();try{
+      expect((await server.inject({method:'GET',url:'/v1/climbing/editor/browse',headers:headers(viewerToken)})).statusCode).toBe(403);
+      expect(store.explorer).not.toHaveBeenCalled();
+      const result=await server.inject({method:'GET',url:'/v1/climbing/editor/browse?archive=ALL',headers:headers()});
+      expect(result.statusCode).toBe(200);expect(result.json().nodes).toMatchObject([{nodeId:'place:region'}]);
+      expect(store.explorer).toHaveBeenCalledWith(['PUBLIC','MEMBERS','PRIVATE'],true);
+      vi.mocked(authorization.authorize).mockRejectedValue(new AuthorizationFailure(403));store.explorer.mockClear();
+      expect((await server.inject({method:'GET',url:'/v1/climbing/editor/browse',headers:headers()})).statusCode).toBe(403);
+      expect(store.explorer).not.toHaveBeenCalled();
+    }finally{await server.close();}
+  });
   it('authorizes a field edit with its existing editor grant and rejects viewer writes',async()=>{
     const {server,store,authorization}=fixture();try{
       const payload={mutationId:randomUUID(),expectedRevision:1,field:'NAME',value:'Edited place'};

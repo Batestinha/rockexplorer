@@ -15,6 +15,7 @@ import {createPermissions,editPermissions} from './editor-policy.js';
 import {MediaAttachSchema} from '../../../dist/climbing/media.js';
 import {FieldEditSchema,fieldValue} from '../../../dist/climbing/fields.js';
 import type {MediaProofProvider} from './media-proof.js';
+import {ClimbingEditorBrowseIndex,ClimbingEditorBrowseQuerySchema,EditorBrowseCursorError} from '../../../dist/climbing/editor-browse.js';
 
 export const ClientsSchema=z.array(z.object({id:z.enum(['rockdev','rockdb']),tokenSha256:z.string().regex(/^[a-f0-9]{64}$/u)}).strict())
   .min(1).max(2).refine(values=>new Set(values.map(v=>v.id)).size===values.length&&new Set(values.map(v=>v.tokenSha256)).size===values.length);
@@ -74,6 +75,7 @@ export function createClimbingServer(input:{store:CoreStore;authorization:Author
     if(error instanceof AuthorizationFailure)return reply.code(error.status).send({error:'authorization_required'});
     if(error instanceof CoreUnavailable)return reply.code(404).send({error:'record_unavailable'});
     if(error instanceof CoreConflict)return reply.code(409).send({error:error.code});
+    if(error instanceof EditorBrowseCursorError)return reply.code(409).send({error:'browse_changed'});
     if(error instanceof ClimbingExplorerBoundError)return reply.code(413).send({error:'snapshot_too_large'});
     if(error instanceof SourceAuthorizationFailure)return reply.code(error.status).send({error:'source_approval_unavailable'});
     if(error instanceof SourceProofFailure)return reply.code(error.status).send({error:'source_evidence_unavailable'});
@@ -126,6 +128,12 @@ export function createClimbingServer(input:{store:CoreStore;authorization:Author
   });
   server.get('/v1/climbing/explorer',async request=>{
     const auth=await authorize(request);return (await input.store.explorer(auth.visibilities)).page(request.query);
+  });
+  server.get('/v1/climbing/editor/browse',async request=>{
+    const auth=await authorize(request);if(auth.application!=='rockdev')throw new AuthorizationFailure(403);
+    const query=ClimbingEditorBrowseQuerySchema.parse(request.query);
+    const index=await input.store.explorer(auth.visibilities,query.archive!=='ACTIVE');
+    return new ClimbingEditorBrowseIndex(index).page(query,digest);
   });
   server.get('/v1/climbing/media/:sha256',async request=>{
     const auth=await authorize(request),{sha256}=z.object({sha256:z.string().regex(/^[a-f0-9]{64}$/u)}).strict().parse(request.params);

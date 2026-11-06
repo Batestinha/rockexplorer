@@ -268,7 +268,7 @@ export function convertLegacyExports(rockdev:Export,rockdb:Export,snapshotId:str
     const ready=blob&&!blob.purged_at&&Number(blob.byte_size)<=64*1024*1024;
     entry.state.record.media.push({id:photo?.id??submission.id,assetId:photo?.id??submission.id,kind:'PHOTO',provider:'ROCKDEV',revision:1,
       versionId:null,problemIds:[],sha256:ready?blob.sha256:null,byteSize:ready?Number(blob.byte_size):null,mimeType:ready?blob.mime_type:null,
-      visibility:publishedMedia?'MEMBERS':'PRIVATE',
+      visibility:publishedMedia?'MEMBERS':'PRIVATE',...(submission.captured_at?{capturedAt:new Date(submission.captured_at).toISOString()}:{}),
       status:archived?'ARCHIVED':ready?'READY':'PENDING',attribution:`Rockdev · ${submission.source_kind}`});
   }
   for(const drawing of drawings.values()){

@@ -529,3 +529,27 @@ Non-secret provisioning, image/configuration comparison, migration failure and
 readiness receipts are retained under
 `/var/lib/topomare/releases/rx-core-20261105/climbing-*`; the previous image
 environment is retained for rollback through the accepted cutover window.
+
+### Shared editor inventory and ingestion follow-up, 2026-11-06
+
+Rockingest `5ddaef98` is now active through its direct-release controller. Its
+engine and two inference workers use image
+`sha256:0d4d4da26c98a652b772efd4c90c7502fbecf25dfb36d6c99df77741b9229b02`.
+The unchanged API and the three updated workers are healthy. The controller
+retained all 626 waiting jobs, registered the new parser baseline, and ran no
+migration. Six generated-schema tests passed inside the immutable image.
+The deployment receipt is `rockingest-claims-active.json` under the release
+directory above. Ingestion delivery still uses its existing compatible boundary.
+
+Shared 1.9.5 adds an editor inventory projection and the characteristic filter
+catalog. Browse paths, stages, archive filtering, problem text, photo associations
+and pagination come from one authorized owner snapshot. Independent problem or
+approach characteristics cannot be combined into a false match. Nested regions,
+unlocated landmarks and opaque canonical IDs remain intact. Every continuation
+is bound to its filters and owner epoch. Photo capture times are retained from
+native evidence during backfill and may be supplied by a verified media proof.
+The private inventory endpoint is editor-only and forwards original credentials
+to Platform. This prepares the existing Rockdev browse/search routes for the
+owner; it does not activate the still-incomplete map, structural and specialist
+paths. Full shared tests passed 393 cases with 52 environment skips, and both
+browser parity fixtures passed; the final cursor transport check is targeted.
