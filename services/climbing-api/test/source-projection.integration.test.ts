@@ -8,6 +8,7 @@ import {SourceFactLedger,type DeliveryAuthority} from '../src/source-ledger.js';
 import {canonicalHash} from '../src/canonical-hash.js';
 import {reviewedFactHashInput} from '../../../src/climbing/spatial-observations.js';
 import {sourcePayload,sourcePointValue} from './source-fixtures.js';
+import {assertClimbingGraph} from '../../../src/climbing/model.js';
 
 const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
 (connectionString?describe:describe.skip)('source projection owner transaction',()=>{
@@ -17,8 +18,12 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
     if(!['127.0.0.1','localhost'].includes(url.hostname)||url.pathname!=='/climbing_test')throw Error('Isolated synthetic database required');
     admin=new pg.Pool({connectionString});database='projection_test_'+randomUUID().replaceAll('-','');
     await admin.query(`CREATE DATABASE ${database}`);url.pathname='/'+database;pool=new pg.Pool({connectionString:url.href});
+    await pool.query('CREATE EXTENSION postgis');
     for(const file of ['001_core.sql','002_backfill.sql','003_read_scope.sql','004_projection_scope.sql','005_source_ledger.sql','006_editor_archive.sql','007_editor_evidence.sql','008_grouping.sql'])
       await pool.query(await readFile(new URL('../../../db/climbing/'+file,import.meta.url),'utf8'));
+    const policy={schemaVersion:1,revision:1,distances:{sectorMetres:50,areaMetres:500,regionMetres:5000},updatedAt:new Date().toISOString(),updatedBy:null};
+    await pool.query('INSERT INTO climbing.grouping_policy_revisions(revision,policy,actor,mutation_id) VALUES(1,$1,$2,$3)',
+      [JSON.stringify(policy),'synthetic-policy',randomUUID()]);
   });
   afterAll(async()=>{await pool?.end();if(admin&&database){await admin.query(`DROP DATABASE ${database}`);await admin.end();}});
   it('commits the whole hierarchy once, retains independent approximate evidence, and rolls back failed projections',async()=>{
@@ -56,5 +61,26 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
     const changes=await store.changes(['PUBLIC','MEMBERS','PRIVATE'],'0');
     expect(changes.changes.find(c=>c.id===boulder.id)!.learning).toMatchObject({object:{eligible:false},area:{eligible:true,region:{radiusMetres:120}}});
     expect((await store.page(['PUBLIC','MEMBERS','PRIVATE'])).records).toHaveLength(4);
+  });
+  it('retains an unlocated source lead with complete ancestry, then withdraws its empty generated context',async()=>{
+    const store=new ClimbingStore(pool),projector=new SourceProjector(store),payload=sourcePayload();
+    const fact=payload.facts[0]!;fact.field='map_position';fact.value={label:'15'};
+    fact.factSha256=canonicalHash(reviewedFactHashInput(fact));fact.approval.factSha256=fact.factSha256;
+    const authorizationId=randomUUID(),authority:DeliveryAuthority={kind:'HUMAN',authorizationId,
+      actor:{id:payload.submittedByUserId,decisionId:authorizationId},
+      recheck:async()=>({evidenceSha256:'a'.repeat(64),sources:[{sourceDocumentId:payload.sourceDocumentId,sha256:payload.sourceSha256}]})};
+    const ledger=new SourceFactLedger(pool,(client,input)=>projector.project(client,input));
+    const receipt=await ledger.receive(payload,authority);expect(await ledger.receive(payload,authority)).toEqual(receipt);
+    const alias='climbing_ingest:'+payload.sourceId+':boulder',boulder=await store.record(alias,['PRIVATE']);
+    const ancestry=[boulder];let parent=boulder.parentId;
+    while(parent){const next=await store.record(parent,['PRIVATE']);ancestry.push(next);parent=next.parentId;}
+    expect(ancestry.map(r=>r.kind)).toEqual(['BOULDER','SECTOR','AREA','REGION']);assertClimbingGraph(ancestry);
+    expect(ancestry.every(r=>r.visibility==='PRIVATE'&&r.stage==='POTENTIAL_UNVISITED'&&r.establishment.length===0&&r.spatial.point===null)).toBe(true);
+    payload.idempotencyKey=randomUUID();fact.previousRevisionId=fact.revisionId;fact.revisionId=randomUUID();fact.revision++;
+    fact.operation='retract';fact.value=null;fact.retractionReason='Withdrawn';
+    fact.factSha256=canonicalHash(reviewedFactHashInput(fact));fact.approval.factSha256=fact.factSha256;
+    await ledger.receive(payload,authority);
+    for(const r of ancestry){await expect(store.record(r.id,['PRIVATE'])).rejects.toThrow(/unavailable/u);
+      expect((await store.record(r.id,['PRIVATE'],true)).stage).toBe('ARCHIVED');}
   });
 });

@@ -5,6 +5,13 @@ rules. Rockdev edits those records, RockDB reads them, and Rockingest contribute
 source evidence. Geography remains a separate Rockexplorer service. Platform
 continues to own identity and authorization.
 
+Live status, 2026-11-06: the authority cutover is active. Rockdev and RockDB
+use the shared owner, with current caches and their former canonical writers
+fenced. The imported graph contains 4,890 records; all 1,129 boulders and 11 low
+cliffs have a sector, area and region. This includes 162 unlocated physical
+records. The cutover is complete; specialist workflow integration is not yet
+complete. See the activation record at the end of this document.
+
 ## Invariants
 
 - Every boulder and low cliff has a sector, area and region, including unlocated,
@@ -54,15 +61,15 @@ continues to own identity and authorization.
 
 On 2026-11-06 the user requested activation now, with wider workflow testing and
 repairs after activation. The 1.12.0 cutover release adds mandatory ancestry,
-shared parent selection, source review and complete editor lists. It is not live
-until the deployment receipt records backfill installation and both applications'
-authority configuration. Legacy canonical writers are fenced at activation;
-unconnected specialist workflows retain their work and return a retryable error.
+shared parent selection, source review and complete editor lists. The checked
+backfill was installed and both applications activated at 11:33 UTC. Legacy
+canonical writers are fenced; unconnected specialist workflows retain their
+work and return a retryable error.
 
-The migration preserves the running applications until an independently checked
-backfill agrees with existing authorized reads. A successful package build is
-not an ownership cutover. A release must record the exact migration, old and new
-images, backfill counts and aliases, comparison results, and rollback boundary.
+The release records the exact migrations, old and new images, backfill counts
+and aliases, comparison results and recovery boundary. Now that the owner is
+live, recovery must preserve all subsequent owner changes; simply restarting
+the old application writers would create competing authority.
 
 1. Move shared semantic definitions and reducers into this repository. Both
    applications and ingestion consume the same pinned release. Eliminate copied
@@ -82,6 +89,9 @@ images, backfill counts and aliases, comparison results, and rollback boundary.
    superseded authority and task-owned temporary resources.
 
 ## Implementation record
+
+The entries below retain the preparation history. Statements that activation
+was pending describe their recorded milestone, not the current live status.
 
 Work starts from Rockexplorer a8163d74, Rockdev db498677, RockDB ef218fcb,
 Rockingest 69c67d95 and Platform 1a101918. The stopped Claude checkouts were clean.
@@ -670,3 +680,60 @@ credential checks pass using that actual login. Its configuration is recorded in
 `/var/lib/topomare/releases/rx-core-20261105/climbing-1.11.0-live.json`; the prior
 private environment and database dump are retained there until 2026-12-06.
 The database remains empty and neither application's authority has switched.
+
+### Authority activated and mandatory hierarchy verified, 2026-11-06
+
+Core schema 8 is live from `9c2593f9a9c5005b46745a76ba4082ce6dbe2118`,
+image `sha256:bd67b3568b5e8381db66ab8e6bfc8872ef47c870181243fc894820266c03f5e9`.
+Rockdev `0aa9dbcb62a1c9ce94f4478118ffe96489bbfd88` and RockDB
+`4a012c4cb2b42fd268d12d37ca42e6e244021b5a` are active with the same immutable
+shared 1.12.0 artifact, SHA-256
+`07d984caf421039a6e091193f42b215ff13809b40f71bfc576818ce01c4d8a52`.
+Rockdev migrations 362–365 and RockDB migrations 046–047 are installed. Fourteen
+Rockdev tables reject legacy canonical writes once owner configuration is active.
+The activated application images, previous configurations and receipts live at
+`/var/lib/topomare/releases/rx-core-20261105/authority-1.12.0` on strongsidecar.
+
+The final frozen exports retain 17,115 Rockdev rows and 138,683 RockDB rows.
+Snapshot `64cddac4-3218-48e8-8ab3-e6870a5c1462`, SHA-256
+`85f22d11a54cf88c90835d925cebc5883a65a90f035cfd58fc100e2271d1f16c`, installed
+4,890 records, 15,863 aliases, all 155,798 originals and 105,441 immutable source
+revisions. Operator-only follow-ups handle the measured export size and current
+source/access facts ahead of the legacy asynchronous tree. Original claim bytes
+and source provenance are preserved.
+
+The live audit found zero incomplete hierarchies among 1,140 physical records.
+Both app caches reached owner sequence 4,890 and were ready and current. All
+seven activated containers were running, with every configured health check
+healthy. Anonymous data requests returned 401. Fresh machine-monitor browser
+reads passed shared lists and details in both apps; three existing boulders had
+identical IDs, names and parents and complete region/area/sector ancestry.
+One earlier 3D configuration request returned 503; independent provider checks
+and three subsequent authenticated requests succeeded. This was not classified
+as a persistent failure or hidden from the retained browser evidence.
+
+Post-activation verification passed 427 unit tests, typecheck, both shared
+desktop/mobile browser fixtures and 41 PostgreSQL integration checks. The latter
+include orphan rejection with no record or receipt committed, rollback of an
+invalid reparenting batch, atomic grouping of a located creation, and unlocated
+source leads with complete organizational ancestry and no fabricated evidence.
+Withdrawal also archives their empty generated context. Test fixtures now use
+complete ancestry and realistic public/member visibility; search areas are
+explicitly excluded from boulder parent choices.
+
+Remaining integration work: specialist Mergin, Drawpile, photo/topo and some
+offline writes still use native record paths and can receive the intentional
+write-fence error. Source-topo imports retain their pending rows and retry;
+the observed photo-numbering trigger is fenced. Older proposal/approved-V1
+transports and ROCKINGEST/CATALOG media providers still need owner adapters.
+This release does not claim complete end-to-end specialist acceptance. Precise
+object and bounded approximate-area learning remain supported; mandatory
+organizational ancestry never supplies training observations by itself.
+
+Recovery exports, database backups and previous private configuration are owned
+by the climbing cutover under the release path above, retained until
+2026-12-06T00:00:00Z. Immutable image/artifact metadata, deployment receipts and
+sanitized qualification evidence are service release history and remain until
+the corresponding release is retired. Working repositories under
+`/home/sidecar/place-facts-20261103` remain the task's unpublished source and must
+be retained until the commits are integrated or explicitly retired.

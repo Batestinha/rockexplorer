@@ -7,17 +7,20 @@ const record=(id:string,kind:ClimbingRecord['kind'],parentId:string|null=null):C
   spatial:{point:null,footprint:null,precision:'UNKNOWN',horizontalUncertaintyMetres:null,evidenceIds:[]},
   sources:[],characteristics:[],establishment:[],media:[],grade:null,sectorIds:[],sectorId:null,parkingId:null,segmentIds:[],line:null});
 const index=(records:ClimbingRecord[])=>new ClimbingExplorerIndex(records.map(record=>({record,updatedAt:'2026-11-06T00:00:00Z'})),
-  new Map([['saved:parent','search']]),'epoch');
+  new Map([['saved:parent','selected-sector']]),'epoch');
 describe('owner parent choices',()=>{
   it('filters blocked ancestry and incompatible kinds before geometry or limits, and resolves a selected alias',async()=>{
     const root=record('root','REGION'),blocked={...record('blocked','AREA','root'),stage:'BUSTED' as const},
-      rows=[root,blocked,record('private-under-blocked','SECTOR','blocked'),record('sector','SECTOR','root'),record('search','SEARCH_AREA','root')];
+      rows=[root,blocked,record('private-under-blocked','SECTOR','blocked'),record('area','AREA','root'),
+        record('sector','SECTOR','area'),record('selected-sector','SECTOR','area'),record('search','SEARCH_AREA','root')];
     const measure=vi.fn<ParentMeasurements>(async rows=>rows.map(r=>({id:r.id,covers:r.id==='sector',distanceMetres:r.id==='sector'?0:90})));
     const page=await parentCandidates(index(rows),{kind:'BOULDER',longitude:0,latitude:0,selectedParentPlaceId:'saved:parent',limit:1},measure);
-    expect(measure.mock.calls[0]![0].map(r=>r.id)).toEqual(['sector','search']);
-    expect(page.candidates.map(c=>c.placeId)).toEqual(['search']);
-    expect(page.recommendation).toEqual({parentPlaceId:'search',basis:'SELECTED_CONTEXT',outsideFootprint:true});
-    expect(page.candidates[0]!.breadcrumbs.map(c=>c.placeId)).toEqual(['root','search']);
+    expect(measure.mock.calls[0]![0].map(r=>r.id)).toEqual(['sector','selected-sector']);
+    expect(page.candidates.map(c=>c.placeId)).toEqual(['selected-sector']);
+    expect(page.recommendation).toEqual({parentPlaceId:'selected-sector',basis:'SELECTED_CONTEXT',outsideFootprint:true});
+    expect(page.candidates[0]!.breadcrumbs.map(c=>c.placeId)).toEqual(['root','area','selected-sector']);
+    const incompatible=await parentCandidates(index(rows),{kind:'BOULDER',longitude:0,latitude:0,selectedParentPlaceId:'search'},measure);
+    expect(incompatible.recommendation?.parentPlaceId).toBe('sector');
   });
   it('supports nested regions, excludes cycles, and preserves unknown geometry',async()=>{
     const rows=[record('root','REGION'),record('child','REGION','root'),record('grandchild','REGION','child'),record('other','REGION')];

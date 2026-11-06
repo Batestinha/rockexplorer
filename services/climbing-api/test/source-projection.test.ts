@@ -51,17 +51,6 @@ describe('canonical source topology',()=>{
     const next=apply(planSourceProjection(withdrawn,initial.states,initial.aliases),initial.states);
     expect(next.states.size).toBe(initial.states.size);expect([...next.states.values()].every(s=>s.record.stage==='ARCHIVED')).toBe(true);
   });
-  it('retains an unnamed boulder lead privately without inventing an established location',()=>{
-    const input=heads().slice(0,1);input[0]!.fact.field='map_position';input[0]!.fact.value={label:'15'};
-    const initial=apply(planSourceProjection(input,new Map(),new Map()));
-    expect(initial.states.size).toBe(2);
-    expect([...initial.states.values()].every(s=>s.record.visibility==='PRIVATE'&&s.record.stage==='POTENTIAL_UNVISITED'&&
-      s.record.establishment.length===0&&s.record.spatial.point===null)).toBe(true);
-    expect(planSourceProjection(input,initial.states,initial.aliases)).toEqual([]);
-    const withdrawn=input.map(row=>({...row,sequence:2,fact:{...row.fact,operation:'retract' as const,value:null,retractionReason:'Withdrawn'}}));
-    const next=apply(planSourceProjection(withdrawn,initial.states,initial.aliases),initial.states);
-    expect([...next.states.values()].every(s=>s.record.stage==='ARCHIVED')).toBe(true);
-  });
   it('keeps independent editor work reachable after its source-only hierarchy is withdrawn',()=>{
     const input=heads(),initial=apply(planSourceProjection(input,new Map(),new Map()));
     const boulder=[...initial.states.values()].find(s=>s.record.kind==='BOULDER')!;

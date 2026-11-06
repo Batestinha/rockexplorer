@@ -60,7 +60,11 @@ suite('owner grouping geography',()=>{
         [JSON.stringify(policy),'synthetic-policy',randomUUID()]);
       const store=new ClimbingStore(isolated),actor={id:'synthetic-editor',decisionId:'synthetic-decision',scope:['PRIVATE'] as const};
       const id=randomUUID(),unlocated={...record(id,-8),parentId:null,spatial:{...record(id,-8).spatial,point:null}};
-      await store.create(actor,randomUUID(),unlocated);
+      const rejected=randomUUID();await expect(store.create(actor,rejected,unlocated)).rejects.toThrow(/select a sector/u);
+      expect((await isolated.query('SELECT count(*)::int n FROM climbing.records')).rows[0].n).toBe(0);
+      expect((await isolated.query('SELECT count(*)::int n FROM climbing.mutations WHERE mutation_id=$1',[rejected])).rows[0].n).toBe(0);
+      const positioned=await store.create(actor,randomUUID(),{...unlocated,spatial:record(id,-8).spatial});
+      expect(positioned.record.parentId).not.toBeNull();
       const mutation={mutationId:randomUUID(),expectedRevision:1,observation:{origin:'FIELD' as const,presence:'PRESENT' as const,
         position:{type:'Point' as const,coordinates:[-8,40] as [number,number]},horizontalUncertaintyMetres:100,containingArea:null,
         observedAt:new Date().toISOString(),stage:'DEVELOPMENT_ADVANCED' as const}};
@@ -68,7 +72,7 @@ suite('owner grouping geography',()=>{
       expect(replay).toEqual({...result,replayed:true});expect(result.record.parentId).not.toBeNull();
       const rows=(await isolated.query('SELECT state FROM climbing.records ORDER BY id')).rows;
       expect(rows).toHaveLength(4);expect(rows.filter(row=>row.state.generatedByOwner)).toHaveLength(3);
-      expect((await isolated.query('SELECT count(*)::int n FROM climbing.changes WHERE mutation_id=$1',[mutation.mutationId])).rows[0].n).toBe(4);
+      expect((await isolated.query('SELECT count(*)::int n FROM climbing.changes WHERE mutation_id=$1',[mutation.mutationId])).rows[0].n).toBe(1);
       const before=(await isolated.query('SELECT max(sequence)::text sequence FROM climbing.changes')).rows[0].sequence;
       await expect(store.observe(actor,id,{...mutation,mutationId:randomUUID()})).rejects.toMatchObject({code:'REVISION_CONFLICT'});
       expect((await isolated.query('SELECT max(sequence)::text sequence FROM climbing.changes')).rows[0].sequence).toBe(before);
