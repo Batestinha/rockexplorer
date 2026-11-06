@@ -466,6 +466,22 @@ suite('climbing database transactions',()=>{
     }
     expect((await store.record(child,['PRIVATE','PUBLIC'])).revision).toBe(2);
   });
+  it('paginates both replicas in numeric sequence order without skipping digit boundaries or gaps',async()=>{
+    const expected=(await pool.query('SELECT c.sequence::text,c.record_id FROM climbing.changes c ORDER BY c.sequence')).rows;
+    expect(expected.length).toBeGreaterThan(100);
+    for(const consumer of ['rockdev-cache','rockdb-community'] as const){
+      let after='0';const seen=new Set<string>();
+      for(let offset=0;offset<expected.length;offset+=7){
+        const events=expected.slice(offset,offset+7),page=await store.replica(consumer,after,7);
+        expect(page.through).toBe(events.at(-1)!.sequence);
+        expect(page.entries.map(e=>e.id).sort()).toEqual([...new Set(events.map(e=>e.record_id))].sort());
+        expect(page.hasMore).toBe(events.length===7);
+        page.entries.forEach(e=>seen.add(e.id));after=page.through;
+      }
+      expect([...seen].sort()).toEqual([...new Set(expected.map(e=>e.record_id))].sort());
+      expect(await store.replica(consumer,after,7)).toMatchObject({through:after,hasMore:false,entries:[]});
+    }
+  });
   it('imports a complete checked snapshot once and rejects omissions or changed originals',async()=>{
     const isolated='backfill_test_'+randomUUID().replaceAll('-',''),url=new URL(connectionString!);
     await admin.query(`CREATE DATABASE ${isolated}`);url.pathname='/'+isolated;

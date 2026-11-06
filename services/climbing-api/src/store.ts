@@ -183,7 +183,7 @@ export class ClimbingStore{
         AND fact->>'visibility'=ANY($2::text[]) AND fact->>'operation'='upsert'
         AND EXISTS(SELECT 1 FROM jsonb_to_recordset($3::jsonb) AS source("sourceId" text,"subjectId" text)
           WHERE source."sourceId"=facts.source_id::text AND source."subjectId"=facts.source_subject_id)
-        ORDER BY sequence LIMIT 5001`,[ids,visibilities,JSON.stringify(state.record.sources)])).rows;
+        ORDER BY facts.sequence LIMIT 5001`,[ids,visibilities,JSON.stringify(state.record.sources)])).rows;
       if(rows.length>5000)throw Error('Climbing evidence exceeds its bound');
       const retained=rows.filter(row=>{
         const key=(row.source_system==='ROCKDEV'?'rockdev':'climbing_ingest')+':'+row.source_id+':'+row.fact.sourceSubjectId;
@@ -225,7 +225,9 @@ export class ClimbingStore{
     const client=await this.pool.connect(),scopes:Visibility[]=['PUBLIC','MEMBERS','PRIVATE'];
     try{
       await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');await client.query("SET LOCAL statement_timeout='15s'");
-      const events=(await client.query('SELECT sequence::text,record_id FROM climbing.changes WHERE sequence>$1::bigint ORDER BY sequence LIMIT $2',[after,limit])).rows;
+      // Qualify the bigint column: the unqualified output name is text and
+      // would sort 100 before 11, permanently skipping records at page edges.
+      const events=(await client.query('SELECT change.sequence::text,change.record_id FROM climbing.changes change WHERE change.sequence>$1::bigint ORDER BY change.sequence LIMIT $2',[after,limit])).rows;
       const ids=[...new Set(events.map(event=>event.record_id as string))];
       const bound=(await client.query('SELECT coalesce(sum(pg_column_size(state)),0)::text bytes FROM climbing.records WHERE id=ANY($1::text[])',[ids])).rows[0];
       if(Number(bound.bytes)>24*1024*1024)throw Error('Replica page exceeds its bound');
