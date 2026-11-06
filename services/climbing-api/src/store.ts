@@ -17,6 +17,7 @@ import {applyPlaceCommand} from '../../../dist/climbing/place-command-state.js';
 import {placeCreationRecord} from '../../../dist/climbing/place-command.js';
 import {parentCandidates} from '../../../dist/climbing/parent-candidates.js';
 import {sourceReview} from '../../../dist/climbing/source-review.js';
+import {sectorOutlines,invalidateSectorOutlines} from './sector-outlines.js';
 
 export type CoreActor={id:string;decisionId:string;scope?:readonly Visibility[];authorizations?:{permission:string;decisionId:string}[]};
 export type CoreReceipt={record:ClimbingRecord;sequence:string;replayed:boolean};
@@ -39,7 +40,7 @@ export class ClimbingStore{
     if(!row)throw new CoreUnavailable('Source review unavailable');
     const state=RecordStateSchema.parse(row.state);
     if(state.record.revision!==evidence.revision)throw new CoreConflict('REVISION_CONFLICT','Source evidence changed; refresh the record');
-    return sourceReview(state,evidence,visibilities);
+    return sourceReview({...state,record:(await this.readProjection([state.record],visibilities,true))[0]!},evidence,visibilities);
   }
   async groupingPolicy(db:Pick<PoolClient,'query'>=this.pool){
     const row=(await db.query('SELECT policy FROM climbing.grouping_policy_revisions ORDER BY revision DESC LIMIT 1')).rows[0];
@@ -122,7 +123,8 @@ export class ClimbingStore{
     const references=[...new Set(records.flatMap(record=>[...record.sectorIds,...record.media.flatMap(media=>[
       ...media.problemIds,...media.presentation?.routes.map(route=>route.problemId)??[]])]))];
     const readable=new Set((await db.query(`SELECT id FROM climbing.${includeArchived?'editor_readable_ids':'readable_ids'}($1::text[]) WHERE id=ANY($2::text[])`,[visibilities,references])).rows.map(row=>row.id as string));
-    return records.map(record=>{
+    const outlined=await sectorOutlines(db,records,visibilities,includeArchived);
+    return outlined.map(record=>{
       const media=record.media.filter(media=>media.status!=='ARCHIVED'&&(!media.visibility||visibilities.includes(media.visibility))&&media.problemIds.every(id=>readable.has(id))&&
         (media.presentation?.routes.every(route=>readable.has(route.problemId))??true)),ids=new Set(media.map(m=>m.id));
       return {...record,sectorIds:record.sectorIds.filter(id=>readable.has(id)),media,
@@ -223,8 +225,10 @@ export class ClimbingStore{
       const byId=new Map<string,string[]>();for(const row of aliases){
         const values=byId.get(row.record_id)??[];values.push(row.alias);byId.set(row.record_id,values);
       }
-      const entries=rows.map(row=>{
-        const record=ClimbingRecordSchema.parse(row.record),common={id:record.id,revision:record.revision,available:Boolean(row.available),aliases:byId.get(record.id)??[]};
+      const records=rows.map(row=>ClimbingRecordSchema.parse(row.record));
+      const projected=consumer==='rockdev-cache'?await sectorOutlines(client,records,scopes):records;
+      const entries=rows.map((row,i)=>{
+        const record=projected[i]!,common={id:record.id,revision:record.revision,available:Boolean(row.available),aliases:byId.get(record.id)??[]};
         return consumer==='rockdev-cache'?{...common,record}:{...common,kind:record.kind,visibility:record.visibility,stage:record.stage,grade:record.grade};
       });
       const result=ClimbingReplicaSchema.parse({consumer,through:events.at(-1)?.sequence??after,hasMore:events.length===limit,entries});
@@ -298,6 +302,7 @@ export class ClimbingStore{
     for(const id of [...adopted.values(),...redirects.values()])if(!changed.has(id)&&current.has(id)){
       const before=current.get(id)!;changed.set(id,{...before,record:{...before.record,revision:before.record.revision+1}});
     }
+    invalidateSectorOutlines(current,changed);
     await this.authorizeWrite(client,actor,[...changed.values()].map(state=>state.record),new Set([...changed.keys()].filter(id=>!current.has(id))));
     assertClimbingGraph([...new Map([...current,...changed]).values()].map(state=>state.record));
     const dependants=(await client.query(`WITH RECURSIVE affected(id) AS (

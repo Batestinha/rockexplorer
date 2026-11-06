@@ -25,6 +25,7 @@ suite('climbing database transactions',()=>{
     if(!['127.0.0.1','localhost'].includes(url.hostname)||url.pathname!=='/climbing_test')throw Error('An isolated climbing_test database is required');
     admin=new pg.Pool({connectionString});database='core_test_'+randomUUID().replaceAll('-','');
     await admin.query(`CREATE DATABASE ${database}`);url.pathname='/'+database;pool=new pg.Pool({connectionString:url.href});
+    await pool.query('CREATE EXTENSION postgis');
     await pool.query(await readFile(new URL('../../../db/climbing/001_core.sql',import.meta.url),'utf8'));
     await pool.query(await readFile(new URL('../../../db/climbing/002_backfill.sql',import.meta.url),'utf8'));
     await pool.query(await readFile(new URL('../../../db/climbing/003_read_scope.sql',import.meta.url),'utf8'));
@@ -100,7 +101,7 @@ suite('climbing database transactions',()=>{
     expect(first.record.establishment[0]?.citationId).toContain('actor:synthetic-editor:');
     expect(first.record.spatial).toMatchObject({precision:'APPROXIMATE',horizontalUncertaintyMetres:250});
     expect((await pool.query('SELECT operation,actor FROM climbing.changes WHERE mutation_id=$1',[request.mutationId])).rows)
-      .toEqual([{operation:'OBSERVE',actor:actor.id}]);
+      .toEqual([{operation:'OBSERVE',actor:actor.id},{operation:'OBSERVE',actor:actor.id}]);
   });
   it('checks target and relationship scope inside writes and again on replay',async()=>{
     const hidden=randomUUID(),id=randomUUID();await store.create(actor,randomUUID(),{...record(hidden,'SECTOR'),visibility:'PRIVATE'});

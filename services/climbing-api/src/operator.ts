@@ -8,6 +8,7 @@ import {parseLegacyExport,convertLegacyExports} from './legacy-backfill.js';
 import {canonicalHash} from './canonical-hash.js';
 import {canonicalValue} from '../../../dist/climbing/record-state.js';
 import {compareSourceHistory} from './source-import.js';
+import {refreshSectorOutlines} from './refresh-sector-outlines.js';
 
 async function privateInput(path:string,maximum:number){
   if(!isAbsolute(path))throw Error('An absolute private input path is required');
@@ -15,7 +16,7 @@ async function privateInput(path:string,maximum:number){
   try{const st=await fd.stat();if(!st.isFile()||st.size<1||st.size>maximum||(st.mode&0o077)!==0)throw Error('Invalid private input');
     return await fd.readFile('utf8');}finally{await fd.close();}
 }
-const command=z.enum(['migrate','convert','plan','backfill','compare']).parse(process.argv[2]);
+const command=z.enum(['migrate','convert','plan','backfill','compare','refresh-sector-outlines']).parse(process.argv[2]);
 let pool:pg.Pool|undefined;
 try{
   if(command==='convert'){
@@ -40,6 +41,8 @@ try{
         await pool.query(await readFile(new URL('../../../db/climbing/'+file,import.meta.url),'utf8'));version=next;
       }
       console.info(JSON.stringify({schema:'climbing',version}));
+    }else if(command==='refresh-sector-outlines'){
+      console.info(JSON.stringify(await refreshSectorOutlines(pool,z.string().uuid().parse(process.argv[3]))));
     }else{
       const input=JSON.parse(await privateInput(z.string().parse(process.argv[3]),512*1024*1024));
       if(command==='backfill')console.info(JSON.stringify(await installBackfill(pool,input,z.string().regex(/^[a-f0-9]{64}$/u).parse(process.argv[4]))));
