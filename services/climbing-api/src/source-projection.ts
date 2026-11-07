@@ -83,7 +83,10 @@ export function planSourceProjection(heads:readonly SourceHead[],states:Readonly
   const ref=(group:Group,subject:string)=>ids.get(prefix(group.producer)+':'+group.sourceId+':'+subject)??known(prefix(group.producer)+':'+group.sourceId+':'+subject)??
     (group.producer==='ROCKDEV'?known(subject):known(group.sourceId+':'+subject));
   const outputs=new Map<string,SourceContribution>(),generatedKeys=new Set<string>();
-  const put=(id:string,claim:Contribution,additional:string[])=>{
+  const put=(target:string,claim:Contribution,additional:string[])=>{
+    // A record id that became an alias of another record contributes to that record,
+    // as the store will apply it, so its revision is computed against the right state.
+    const id=aliases.get(target)??target;
     const previous=states.get(id)?.contributions.find(c=>c.key===claim.key);
     const value={...claim,revision:previous?.revision??claim.revision};
     const outputKey=id+'\0'+claim.key;outputs.delete(outputKey);
