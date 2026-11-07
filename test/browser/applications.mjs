@@ -29,7 +29,7 @@ items.push({...items[0],id:'rockdev:'+sourceId+':'+uuid(6),subjectId:uuid(6),par
 const {RockdevPlaceMediaResponseV5Schema,RockdevPreviewAuthorizationV2Schema}=await import(pathToFileURL(rd+'/packages/contracts/dist/index.js'));
 const sharp=createRequire(rd+'/package.json')('sharp');
 const {phoneSector,phoneAccess}=await import(pathToFileURL(rd+'/scripts/tests/workspace-phone-fixtures.mjs'));
-const accessArea={...phoneSector,placeId:phoneSector.parentPlaceId,parentPlaceId:null,kind:'AREA',depth:1,name:'Fixture access area'};
+const accessArea={...phoneSector,placeId:phoneSector.parentPlaceId,parentPlaceId:null,kind:'AREA',depth:0,name:'Fixture access area'};
 const areaParking={id:uuid(10),name:'Imported area parking',notes:'Park beside the village square',sources:[],placeIds:[accessArea.placeId]};
 const areaAccess={...phoneAccess,placeId:accessArea.placeId,placeKind:'AREA',preferenceRevision:null,parkings:[],approaches:[],ownerContext:[],unmapped:{parkings:[areaParking],approaches:[]}};
 phoneAccess.unmapped={parkings:[{id:uuid(8),name:'Unlocated imported parking',notes:'Park by the gate',sources:[],placeIds:[phoneSector.placeId]}],
@@ -360,7 +360,7 @@ try{
     await host.evaluate(e=>e.scrollTop=0);
     await page.screenshot({path:proof+'/'+name+'-media-expanded.png'});
     }
-    const areaUrl=app==='rockdev'?dev.base+'/?view=list&place='+accessArea.placeId+'&tab=access':dbBase+'/?view=list&selected='+dbId(1)+'&tab=access';
+    const areaUrl=app==='rockdev'?dev.base+'/?view=browse&place='+accessArea.placeId+'&tab=access':dbBase+'/?view=list&selected='+dbId(1)+'&tab=access';
     await page.goto(areaUrl,{waitUntil:'networkidle'});
     await page.getByText(areaParking.notes,{exact:true}).waitFor();
     await page.getByRole('navigation',{name:'Place sections'}).getByRole('button',{name:'Parking',exact:true}).waitFor();
