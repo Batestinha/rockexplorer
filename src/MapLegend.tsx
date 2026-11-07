@@ -5,6 +5,7 @@ import {OSM_ROAD_CASING} from './map/osm-roads.js';
 import {OUTDOOR_ROAD_COLORS,OUTDOOR_DIFFICULTIES,OUTDOOR_LANDSCAPES,OUTDOOR_NEUTRAL,OUTDOOR_VIA_FERRATA,OUTDOOR_VISIBILITY,OUTDOOR_OFFICIAL_ROUTE,OUTDOOR_WAY_COLORS} from './map/vocabulary.js';
 import {trailPresentation} from './map/presentation-registry.js';
 import {useExplorerLanguage} from './ExplorerProvider.js';
+import {ParkingPinSymbol} from './PlaceSymbol.js';
 export interface LegendToggle {checked:boolean;onChange:(checked:boolean)=>void}
 export interface LegendGroup {key:string;title:string;body:ReactNode;toggle?:LegendToggle|undefined}
 export interface ExplorerLegendContent {
@@ -54,7 +55,7 @@ export function SectorAccessLegend({parking=true,approaches=true,parkingToggle,a
   const {t}=useExplorerLanguage();
   const row=(symbol:ReactNode,label:string,toggle?:LegendToggle)=>toggle?<LegendToggleRow symbol={symbol} label={t(label)} {...toggle}/>:<span className="legend-row">{symbol}<span>{t(label)}</span></span>;
   return <div className="legend-sector-access" role="group" aria-label={t('Sector access')}>
-    {parking||parkingToggle?row(<span className="legend-parking-symbol" aria-hidden="true">P</span>,'Parking',parkingToggle):null}
+    {parking||parkingToggle?row(<ParkingPinSymbol size={32}/>,'Parking',parkingToggle):null}
     {approaches||approachesToggle?<>
       {row(line(APPROACH_COLOR,undefined,4),'Approach path · Rockdev',approachesToggle)}
       {row(line(PREFERRED_APPROACH_COLOR,undefined,5),'Preferred approach')}

@@ -2,6 +2,7 @@ import type {Map as LibreMap,GeoJSONSource} from 'maplibre-gl';
 import {mapHierarchyExpansion,openMapContainerIds,type HierarchyPlace,type MapHierarchyExpansion,type MapNodeViewportBoundsV1} from './hierarchy.js';
 import {geometryBounds} from './primitives.js';
 import {setMapSourceData} from './source-data.js';
+import {sketchPresentation} from './place-artwork.js';
 
 export type ContainerBoundaryColors={REGION:string;AREA:string;SECTOR:string};
 export const DEFAULT_CONTAINER_BOUNDARY_COLORS:ContainerBoundaryColors=Object.freeze({REGION:'#A855F7',AREA:'#22D3EE',SECTOR:'#F4511E'});
@@ -61,5 +62,5 @@ export function updateContainerFootprints(map:LibreMap,footprints:readonly MapCo
     layout:{'line-sort-key':['get','order']},paint:{'line-color':['get','color'],'line-width':['get','width'],'line-opacity':['get','lineOpacity']}},before);
   // A place whose boulders are only placed by a guide's sketch is outlined with a dashed line: the drawing is right, the ground is not surveyed.
   map.addLayer({id:CONTAINER_SOURCE+'-sketch',type:'line',source:CONTAINER_SOURCE,filter:['==',['get','sketch'],true],
-    layout:{'line-sort-key':['get','order']},paint:{'line-color':['get','color'],'line-width':['get','width'],'line-opacity':['get','lineOpacity'],'line-dasharray':[2,2]}},before);
+    layout:{'line-sort-key':['get','order']},paint:{'line-color':['get','color'],'line-width':['get','width'],'line-opacity':['get','lineOpacity'],'line-dasharray':[...sketchPresentation.dash]}},before);
 }

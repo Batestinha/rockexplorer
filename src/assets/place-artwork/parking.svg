@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40" viewBox="0 0 40 40" role="img" aria-labelledby="parking-pin-title parking-pin-desc" preserveAspectRatio="xMidYMid meet" version="1.1">
+  <title id="parking-pin-title">Parking pin</title>
+  <desc id="parking-pin-desc">Dark map pin with a white letter P, marking where to park for a sector. Its tip stands on the parking spot.</desc>
+  <path d="M20 38.5C20 38.5 7.5 25.5 7.5 15.5A12.5 12.5 0 0 1 32.5 15.5C32.5 25.5 20 38.5 20 38.5Z" fill="#1f2937" stroke="#ffffff" stroke-width="2" stroke-linejoin="round"/>
+  <path d="M16 22.5V9.5H21.5A4 4 0 0 1 21.5 17.5H16" fill="none" stroke="#ffffff" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

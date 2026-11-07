@@ -14,6 +14,7 @@ export * from './NavigationPanel.js';
 export * from './NavigationView.js';
 export * from './MapLayers.js';
 export * from './MapLegend.js';
+export * from './legend-content.js';
 export * from './ExplorerDisclosure.js';
 export * from './WorkspacePanel.js';
 export * from './CoordinateDetailsPanel.js';
@@ -25,7 +26,7 @@ export * from './MapHitChooser.js';
 export * from './MapContextMenu.js';
 export * from './GeologyContextDetails.js';
 
-export {PlaceSymbol} from './PlaceSymbol.js';
+export {PlaceSymbol,ParkingPinSymbol,SketchRingSymbol,SketchOutlineSymbol} from './PlaceSymbol.js';
 export {PlaceArtworkSymbol} from './PlaceArtworkSymbol.js';
 
 export * from './RockTypeTree.js';

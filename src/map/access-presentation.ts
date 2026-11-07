@@ -2,6 +2,7 @@ import maplibregl,{type Map as LibreMap,type GeoJSONSource,type MapMouseEvent} f
 import {MAP_FONT} from './map-annotations.js';
 import {setMapSourceData} from './source-data.js';
 import {clipLineAtArrival} from './approach-clip.js';
+import {parkingPinPresentation} from './place-artwork.js';
 export type ExplorerParkingMarker={id:string;name:string;coordinate:[number,number];properties?:Record<string,unknown>|undefined};
 /** arrival: where the approach first reaches its sector (from the owning app). The line is drawn only up to it. */
 export type ExplorerApproachLine={id:string;name:string;coordinates:[number,number][];arrival?:[number,number]|undefined;routeIds?:readonly string[]|undefined;connectorRanges?:readonly (readonly [number,number])[]|undefined;preferred?:boolean|undefined;properties?:Record<string,unknown>|undefined};
@@ -96,9 +97,11 @@ export function attachAccessPresentation(map:LibreMap){
       for(const parking of data.parkings){
         let value=markers.get(parking.id);
         if(!value){
-          const button=document.createElement('button'),label=document.createElement('span');button.type='button';button.className='rockexplorer-parking-marker';button.textContent='P';
-          label.className='rockexplorer-parking-label';button.append(label);
-          value={button,label,parking,marker:new maplibregl.Marker({element:button}).setLngLat(parking.coordinate).addTo(map)};markers.set(parking.id,value);
+          // The same parking pin the legend shows; its tip stands on the parking spot.
+          const button=document.createElement('button'),pin=document.createElement('img'),label=document.createElement('span');button.type='button';button.className='rockexplorer-parking-marker';
+          pin.className='rockexplorer-parking-pin';pin.src=parkingPinPresentation.url;pin.alt='';pin.draggable=false;
+          label.className='rockexplorer-parking-label';button.append(pin,label);
+          value={button,label,parking,marker:new maplibregl.Marker({element:button,anchor:'bottom'}).setLngLat(parking.coordinate).addTo(map)};markers.set(parking.id,value);
           button.addEventListener('click',event=>{event.stopPropagation();const item=markers.get(parking.id);if(item&&actions.interactive!==false)actions.onParking?.(item.parking);});
         }
         if(value.parking!==parking)value.marker.setLngLat(parking.coordinate);value.parking=parking;

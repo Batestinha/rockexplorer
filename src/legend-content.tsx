@@ -1,0 +1,100 @@
+import {Typography} from 'antd';
+import type {ReactNode} from 'react';
+import {useExplorerLanguage} from './ExplorerProvider.js';
+import {LegendToggleRow,SectorAccessLegend,type ExplorerLegendContent,type LegendGroup,type LegendToggle} from './MapLegend.js';
+import {PlaceSymbol,SketchOutlineSymbol,SketchRingSymbol} from './PlaceSymbol.js';
+import {lifecyclePresentation,placeKindPresentation} from './map/presentation-registry.js';
+import type {PlaceLifecycle} from './map/vocabulary.js';
+
+/**
+ * The legend content both applications build. Each application supplies the state it has (which
+ * kinds are shown, which switches it offers, its boundary colours) and appends its own groups; the
+ * rows, symbols, wording and order of everything both apps show come from here.
+ */
+export type LegendPlaceKind='BOULDER'|'SECTOR'|'AREA'|'REGION';
+export const LEGEND_PLACE_KINDS:readonly LegendPlaceKind[]=['BOULDER','SECTOR','AREA','REGION'];
+export type LegendContainerKind=Exclude<LegendPlaceKind,'BOULDER'>;
+export const LEGEND_PLACES_DESCRIPTION='Boulders and the sectors, areas and regions that organise them.';
+export const LEGEND_LIFECYCLE_DESCRIPTION='The picture and ring colour identify the object. The small badge shows its review or lifecycle stage.';
+export const SKETCH_RING_LABEL="Placed by the guide's sketch, not surveyed";
+export const SKETCH_OUTLINE_LABEL='Sector placed only by its sketch';
+
+export interface PlacesLegendOptions {
+  /** Group title and introduction; the shared wording unless an application has a reason to differ. */
+  title?:string|undefined;description?:string|undefined;
+  /** Kinds shown as rows, in this order. */
+  kinds?:readonly LegendPlaceKind[]|undefined;
+  /** The group's own switch, and one per kind, when the application lets people hide them. */
+  toggle?:LegendToggle|undefined;kindToggle?:((kind:LegendPlaceKind)=>LegendToggle|undefined)|undefined;
+  /** Boundary colours of containers whose footprints the map draws. */
+  containerColors?:Partial<Record<LegendContainerKind,string>>|undefined;
+  /** Sector access rows: shown (true), hidden (false) or shown with a switch. */
+  parking?:boolean|LegendToggle|undefined;approaches?:boolean|LegendToggle|undefined;
+  /** The sketch tier: grey ring and dashed outline rows. On unless the map never shows sketch placements. */
+  sketch?:boolean|undefined;
+  /** Application notes appended after the rows, such as how container markers behave. */
+  footer?:ReactNode;
+}
+export interface LifecycleLegendOptions {
+  description?:string|undefined;
+  /** Stages in display order; the shared lifecycle table unless the application shows more. */
+  stages?:readonly {key:string;label:string;color:string;glyph:ReactNode}[]|undefined;
+  toggle?:LegendToggle|undefined;stageToggle?:((key:string)=>LegendToggle|undefined)|undefined;
+}
+export interface ExplorerLegendInput extends Omit<ExplorerLegendContent,'groups'|'objects'> {
+  /** The places group; false when the map shows no places. */
+  places?:PlacesLegendOptions|false|undefined;
+  /** The lifecycle group, after the places and the application's groups; false to leave it out. */
+  lifecycle?:LifecycleLegendOptions|false|undefined;
+  /** Application groups placed between the places and the lifecycle stages. */
+  groups?:readonly LegendGroup[]|undefined;
+}
+
+const toggleOf=(value:boolean|LegendToggle|undefined):LegendToggle|undefined=>typeof value==='object'?value:undefined;
+const shown=(value:boolean|LegendToggle|undefined,fallback:boolean)=>value===undefined?fallback:value!==false;
+
+function PlacesLegendBody(options:PlacesLegendOptions) {
+  const {t}=useExplorerLanguage();
+  const kinds=options.kinds??LEGEND_PLACE_KINDS,colors=options.containerColors??{},sketch=options.sketch!==false;
+  const row=(symbol:ReactNode,label:string,toggle?:LegendToggle)=>toggle?<LegendToggleRow symbol={symbol} label={label} {...toggle}/>:<span className="legend-row">{symbol}<span>{label}</span></span>;
+  return <>
+    <Typography.Paragraph type="secondary">{t(options.description??LEGEND_PLACES_DESCRIPTION)}</Typography.Paragraph>
+    {kinds.map(kind=>{
+      const color=kind==='BOULDER'?undefined:colors[kind];
+      return <div key={kind} data-legend-kind={kind}>
+        {row(<><PlaceSymbol kind={kind} badge={false}/>{color?<i className="legend-container-boundary" aria-hidden="true" data-container-boundary={kind} style={{borderColor:color}}/>:null}</>,t(placeKindPresentation[kind].label),options.kindToggle?.(kind))}
+        {kind==='BOULDER'&&sketch?<div className="legend-sub-rows"><span className="legend-row"><SketchRingSymbol/><span>{t(SKETCH_RING_LABEL)}</span></span></div>:null}
+        {kind==='SECTOR'&&sketch?<div className="legend-sub-rows"><span className="legend-row"><SketchOutlineSymbol color={color}/><span>{t(SKETCH_OUTLINE_LABEL)}</span></span></div>:null}
+        {kind==='SECTOR'&&(shown(options.parking,true)||shown(options.approaches,true))?<SectorAccessLegend parking={shown(options.parking,true)} approaches={shown(options.approaches,true)} parkingToggle={toggleOf(options.parking)} approachesToggle={toggleOf(options.approaches)}/>:null}
+      </div>;})}
+    {options.footer}
+  </>;
+}
+/** The places group: kinds, boundaries, the sketch tier and sector access, the same in every application. */
+export function placesLegendGroup(options:PlacesLegendOptions={}):LegendGroup {
+  return {key:'places',title:options.title??'Places',toggle:options.toggle,body:<PlacesLegendBody {...options}/>};
+}
+
+export const lifecycleLegendStages=(Object.entries(lifecyclePresentation) as [PlaceLifecycle,typeof lifecyclePresentation[PlaceLifecycle]][]).map(([key,item])=>({key,...item}));
+function LifecycleLegendBody(options:LifecycleLegendOptions) {
+  const {t}=useExplorerLanguage();
+  return <>
+    <Typography.Paragraph type="secondary">{t(options.description??LEGEND_LIFECYCLE_DESCRIPTION)}</Typography.Paragraph>
+    {(options.stages??lifecycleLegendStages).map(stage=>{
+      const symbol=<span className="legend-symbol" style={{background:stage.color}}>{stage.glyph}</span>,toggle=options.stageToggle?.(stage.key);
+      return toggle?<LegendToggleRow key={stage.key} symbol={symbol} label={t(stage.label)} {...toggle}/>:<span className="legend-row" key={stage.key}>{symbol}<span>{t(stage.label)}</span></span>;})}
+  </>;
+}
+/** The lifecycle badges, explained once in the same words in every application. */
+export function lifecycleLegendGroup(options:LifecycleLegendOptions={}):LegendGroup {
+  return {key:'lifecycle',title:'Lifecycle stages',toggle:options.toggle,body:<LifecycleLegendBody {...options}/>};
+}
+
+/** Build the legend's content: places, the application's groups, lifecycle stages, then the map's own sections. */
+export function explorerLegendContent({places={},lifecycle={},groups=[],...rest}:ExplorerLegendInput):ExplorerLegendContent {
+  return {...rest,groups:[
+    ...(places===false?[]:[placesLegendGroup(places)]),
+    ...groups,
+    ...(lifecycle===false?[]:[lifecycleLegendGroup(lifecycle)]),
+  ]};
+}

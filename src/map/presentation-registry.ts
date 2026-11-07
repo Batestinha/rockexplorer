@@ -1,4 +1,4 @@
-import { MARKER_IMAGE_PIXELS, MARKER_IMAGE_SCALE, candidateArtwork, drawStageBadge, placeArtwork, placeArtworkKeys, placeArtworkPresentation, placeMarkerImage, type PlaceArtworkKey } from "./place-artwork.js";
+import { MARKER_IMAGE_PIXELS, MARKER_IMAGE_SCALE, candidateArtwork, drawStageBadge, parkingMarkerImage, placeArtwork, placeArtworkKeys, placeArtworkPresentation, placeMarkerImage, type PlaceArtworkKey } from "./place-artwork.js";
 import type {
   CandidateMarkerPresentation,
   PlaceKind,
@@ -79,9 +79,10 @@ export const restrictedAccess = new Set<TrailAccessClass>(["PRIVATE", "PROHIBITE
 export const RESTRICTED_TRAIL_CASING = "#9d1c1c";
 
 /** Saved places draw containers as lettered circles and physical places and
- * search areas with their artwork. */
-export type MapMarkerKey = "REGION" | "AREA" | "SECTOR" | "PLACE" | PlaceArtworkKey;
-export const mapMarkerKinds = ["REGION", "AREA", "SECTOR", "PLACE", ...placeArtworkKeys] as const satisfies readonly MapMarkerKey[];
+ * search areas with their artwork. PARKING is the parking pin, the same artwork
+ * the legend shows; it carries no lifecycle badge. */
+export type MapMarkerKey = "REGION" | "AREA" | "SECTOR" | "PLACE" | "PARKING" | PlaceArtworkKey;
+export const mapMarkerKinds = ["REGION", "AREA", "SECTOR", "PLACE", "PARKING", ...placeArtworkKeys] as const satisfies readonly MapMarkerKey[];
 
 /** The marker a saved place is drawn with. */
 export function placeMarkerKey(place: { kind: PlaceKind; prospect?: Parameters<typeof placeArtwork>[0]["prospect"] }): MapMarkerKey {
@@ -93,6 +94,7 @@ export function mapMarkerImageId(kind: MapMarkerKey, lifecycle: PlaceLifecycle):
 }
 
 export function markerImage(kind: MapMarkerKey, lifecycle: PlaceLifecycle): ImageData {
+  if (kind === "PARKING") return parkingMarkerImage();
   const presentation = lifecyclePresentation[lifecycle];
   const badge = { color: presentation.color, glyph: presentation.glyph, ink: "#ffffff" };
   if (kind !== "REGION" && kind !== "AREA" && kind !== "SECTOR" && kind !== "PLACE") return placeMarkerImage(kind, badge);

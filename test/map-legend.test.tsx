@@ -2,6 +2,9 @@ import {renderToStaticMarkup} from 'react-dom/server';
 import {describe,it,expect} from 'vitest';
 import {SectorAccessLegend,LegendToggleRow,MapLegend,type ExplorerLegendContent} from '../src/MapLegend.js';
 import {MapLayers} from '../src/MapLayers.js';
+import {explorerLegendContent,placesLegendGroup,SKETCH_OUTLINE_LABEL,SKETCH_RING_LABEL} from '../src/legend-content.js';
+import {ExplorerProvider} from '../src/ExplorerProvider.js';
+import {parkingPinPresentation} from '../src/map/place-artwork.js';
 const content:ExplorerLegendContent={approaches:false,osmTrails:false,rockdevTrails:false,roads:true,viaFerratas:false,officialRoutes:false,outdoor:true,pois:true,rasters:[]};
 const legend=(change:Partial<ExplorerLegendContent>={})=>renderToStaticMarkup(<MapLegend open onOpenChange={()=>{}} content={{...content,...change}}/>);
 describe('map legend',()=>{
@@ -29,6 +32,29 @@ describe('map legend',()=>{
  it('gives an entry its own named toggle',()=>{
   const html=renderToStaticMarkup(<LegendToggleRow symbol={<i/>} label="Rock cluster" title="Rock cluster · LiDAR" checked onChange={()=>{}}/>);
   expect(html).toContain('aria-label="Show Rock cluster · LiDAR"');expect(html).toContain('aria-checked="true"');
+ });
+ it('builds the same places, lifecycle and path sections for every application, with its groups in between',()=>{
+  const html=legend(explorerLegendContent({...content,approaches:true,osmTrails:true,
+    places:{kinds:['BOULDER','SECTOR','AREA','REGION'],containerColors:{SECTOR:'#F4511E'},parking:{checked:true,onChange(){}},approaches:true,footer:<p>app note</p>},
+    groups:[{key:'opportunities',title:'Opportunities',body:<i/>}]}));
+  const order=['data-legend-section="places"','Boulders and the sectors','data-legend-kind="BOULDER"',SKETCH_RING_LABEL.replace("'",'&#x27;'),'data-legend-kind="SECTOR"',SKETCH_OUTLINE_LABEL,'Sector access','Approach path · Rockdev','app note',
+    'data-legend-section="opportunities"','data-legend-section="lifecycle"','Potential · Human','data-legend-section="paths"'];
+  const positions=order.map(label=>html.indexOf(label));
+  expect(positions.every(index=>index>=0)).toBe(true);
+  expect(positions).toEqual([...positions].sort((a,b)=>a-b));
+  expect(html).toContain('data-container-boundary="SECTOR"');expect(html).toContain('data-sketch="ring"');expect(html).toContain('data-sketch="outline"');
+  expect(html).toContain('aria-label="Show Parking"');expect(html.match(/aria-label="Show Approach path/g)).toBeNull();
+ });
+ it('draws the legend parking row with the same pin artwork the map marker uses',()=>{
+  const html=renderToStaticMarkup(<SectorAccessLegend/>);
+  expect(html).toContain('data-artwork="PARKING"');expect(html).toContain(parkingPinPresentation.url.slice(0,40));
+  expect(html).not.toContain('legend-parking-symbol');expect(parkingPinPresentation.svg).toContain('<svg');
+ });
+ it('leaves the sketch tier out when a map never shows it, and translates it otherwise',()=>{
+  const plain=legend(explorerLegendContent({...content,places:{sketch:false},lifecycle:false}));
+  expect(plain).not.toContain('data-sketch=');expect(plain).not.toContain('Lifecycle stages');
+  const pt=renderToStaticMarkup(<ExplorerProvider t={key=>key} locale="pt-PT"><MapLegend open onOpenChange={()=>{}} content={{...content,groups:[placesLegendGroup()]}}/></ExplorerProvider>);
+  expect(pt).toContain('Posicionado pelo esboço do guia');expect(pt).toContain('Setor posicionado apenas pelo seu esboço');expect(pt).toContain('Estacionamento');
  });
  it('builds nothing while closed',()=>{
   expect(renderToStaticMarkup(<MapLegend open={false} onOpenChange={()=>{}} content={content}/>)).not.toContain('Motorway');

@@ -1,6 +1,6 @@
 import type {PlaceKind,PlaceLifecycle} from './map/vocabulary.js';
 import {PlaceArtworkSymbol} from './PlaceArtworkSymbol.js';
-import {LEGEND_SYMBOL_SIZE,placeArtwork} from './map/place-artwork.js';
+import {LEGEND_SYMBOL_SIZE,parkingPinPresentation,placeArtwork,sketchPresentation} from './map/place-artwork.js';
 import {lifecyclePresentation,placeKindPresentation} from './map/presentation-registry.js';
 
 /** Legend rows pass badge={false} so Sector, Area and Region stay plain letters. Map markers still pass a lifecycle. */
@@ -14,4 +14,24 @@ export function PlaceSymbol({kind,lifecycle,prospect,size=LEGEND_SYMBOL_SIZE,bad
     {stageBadge?<><circle cx="33" cy="32" r="6" fill={stageBadge.color} stroke="white" strokeWidth="1.8"/>
       <text x="33" y="32.5" dominantBaseline="central" textAnchor="middle" fill="white" fontFamily="sans-serif" fontSize="10" fontWeight="bold">{stageBadge.glyph}</text></>:null}
   </svg>;
+}
+
+/** The parking pin, the same SVG the map marker and the 3D marker bitmaps draw. */
+export function ParkingPinSymbol({size=LEGEND_SYMBOL_SIZE}:{size?:number}) {
+  return <img className="legend-parking-pin place-artwork-symbol" data-artwork="PARKING" aria-hidden="true" alt="" src={parkingPinPresentation.url} width={size} height={size} draggable={false}/>;
+}
+/**
+ * A marker placed by a guide's sketch: the plain marker with the grey ring the map draws just outside it.
+ * The ring is drawn at the map's radius relative to the marker box, so the row matches the map.
+ */
+export function SketchRingSymbol({kind='BOULDER',size=LEGEND_SYMBOL_SIZE}:{kind?:PlaceKind;size?:number}) {
+  const box=40,ring=box*sketchPresentation.ringScale,pad=Math.ceil(ring-box/2)+sketchPresentation.ringWidth,view=box+pad*2;
+  return <svg className="legend-sketch-ring" data-sketch="ring" aria-hidden="true" width={size} height={size} viewBox={`${-pad} ${-pad} ${view} ${view}`}>
+    <PlaceSymbol kind={kind} badge={false} size={box}/>
+    <circle cx={box/2} cy={box/2} r={ring} fill="none" stroke={sketchPresentation.ring} strokeWidth={sketchPresentation.ringWidth*1.4} strokeOpacity=".95"/>
+  </svg>;
+}
+/** A container outlined only by its sketch: the dashed boundary the map draws, in the container's colour. */
+export function SketchOutlineSymbol({color}:{color?:string|undefined}) {
+  return <i className="legend-container-boundary" data-dashed="true" data-sketch="outline" aria-hidden="true" style={{borderColor:color??sketchPresentation.ring,marginLeft:0}}/>;
 }

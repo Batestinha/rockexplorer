@@ -1,14 +1,25 @@
 import type {AreaArtwork,CandidateMarkerPresentation,PlaceKind,SearchAreaPresentation} from './vocabulary.js';
-import {boulderSvg,rockClusterSvg,rockfallReceivingSvg,weatheredBedrockSvg} from './place-artwork-svg.js';
+import {boulderSvg,parkingSvg,rockClusterSvg,rockfallReceivingSvg,weatheredBedrockSvg} from './place-artwork-svg.js';
 
 /** One short shared URL per artwork; data URLs only where object URLs are unavailable. */
-function artworkUrl(svg:string) {
+export function artworkUrl(svg:string) {
   if(typeof URL.createObjectURL==='function'&&typeof Blob!=='undefined')
     try{return URL.createObjectURL(new Blob([svg],{type:'image/svg+xml'}));}catch{/* fall through */}
   return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
 }
 const boulderUrl=artworkUrl(boulderSvg),rockClusterUrl=artworkUrl(rockClusterSvg),
   rockfallReceivingUrl=artworkUrl(rockfallReceivingSvg),weatheredBedrockUrl=artworkUrl(weatheredBedrockSvg);
+
+/**
+ * The parking pin: one SVG, drawn by the legend row, the 2D map marker and the marker bitmaps the 3D
+ * renderers use. Its tip stands on the parking spot, so renderers anchor it at the bottom centre.
+ */
+export const parkingPinPresentation={label:'Parking',color:'#1f2937',ink:'#ffffff',svg:parkingSvg,url:artworkUrl(parkingSvg),
+  /** Geometry inside the 40-unit marker box: head centre and radius, and the tip the pin stands on. */
+  head:{cx:20,cy:15.5,r:12.5},tip:{x:20,y:38.5}} as const;
+
+/** How sketch-placed objects differ on the map: a grey ring just outside a marker, and a dashed container outline. */
+export const sketchPresentation={ring:'#64748b',ringScale:0.56,ringWidth:2,dash:[2,2]} as const;
 
 /**
  * One marker artwork per presented type. Every direct candidate, from any
@@ -47,17 +58,21 @@ export function placeArtwork(place:{kind:PlaceKind;prospect?:SearchAreaPresentat
 export const markerGeometry={plate:{cx:19,cy:18,r:16},art:{cx:19,cy:18.5,width:26,height:24},
   badge:{cx:33,cy:32,r:6},magnifier:{cx:27,cy:12,r:5.5,handle:[[23.1,15.9],[18.5,20.5]] as const}} as const;
 
-const images=new Map<PlaceArtworkKey,HTMLImageElement>();
+const images=new Map<PlaceArtworkKey|'PARKING',HTMLImageElement>();
 let loading:Promise<void>|undefined;
+async function decodeArtwork(url:string) {
+  const image=new Image();image.decoding='async';image.src=url;
+  await image.decode();return image;
+}
 /** Decode every artwork once. Markers drawn before this resolves show the plate only. */
 export function loadPlaceArtwork():Promise<void> {
-  loading??=Promise.all(placeArtworkKeys.map(async key=>{
-    const image=new Image();image.decoding='async';image.src=placeArtworkPresentation[key].url;
-    await image.decode();images.set(key,image);
-  })).then(()=>undefined,error=>{loading=undefined;throw error;});
+  loading??=Promise.all([
+    ...placeArtworkKeys.map(async key=>{images.set(key,await decodeArtwork(placeArtworkPresentation[key].url));}),
+    (async()=>{images.set('PARKING',await decodeArtwork(parkingPinPresentation.url));})(),
+  ]).then(()=>undefined,error=>{loading=undefined;throw error;});
   return loading;
 }
-export const placeArtworkLoaded=()=>images.size===placeArtworkKeys.length;
+export const placeArtworkLoaded=()=>images.size===placeArtworkKeys.length+1;
 /** Part of renderer image-cache keys, so plates drawn before decoding are replaced. */
 export const artworkRevision=()=>placeArtworkLoaded()?'art':'plate';
 
@@ -109,12 +124,36 @@ function drawMagnifier(context:CanvasRenderingContext2D) {
   context.restore();
 }
 
-/** 120×120 bitmap of the 40-unit geometry, used by MapLibre, Google 3D and Cesium. */
-export function placeMarkerImage(key:PlaceArtworkKey,badge?:{color:string;glyph:string;ink:string}):ImageData {
+function markerCanvas() {
   const canvas=document.createElement('canvas');canvas.width=MARKER_IMAGE_PIXELS;canvas.height=MARKER_IMAGE_PIXELS;
   const context=canvas.getContext('2d',{willReadFrequently:true});
   if(!context)throw new Error('Browser cannot draw place markers');
   context.scale(MARKER_IMAGE_SCALE,MARKER_IMAGE_SCALE);
+  return context;
+}
+function markerPixels(context:CanvasRenderingContext2D):ImageData {
+  const pixels=context.getImageData(0,0,MARKER_IMAGE_PIXELS,MARKER_IMAGE_PIXELS);
+  // Always return a distinct buffer; MapLibre may retain and mutate its view.
+  return new ImageData(new Uint8ClampedArray(pixels.data),MARKER_IMAGE_PIXELS,MARKER_IMAGE_PIXELS);
+}
+
+/**
+ * 120×120 bitmap of the parking pin in the 40-unit box, for renderers that draw bitmaps (Cesium, Google 3D).
+ * Before the SVG is decoded the pin's head is drawn plain, as place markers show their plate only.
+ */
+export function parkingMarkerImage():ImageData {
+  const context=markerCanvas(),image=images.get('PARKING'),{head,color,ink}=parkingPinPresentation;
+  context.save();
+  context.shadowColor='rgba(16,42,67,.45)';context.shadowBlur=2.5;context.shadowOffsetY=1;
+  if(image)context.drawImage(image,0,0,40,40);
+  else{context.beginPath();context.arc(head.cx,head.cy,head.r,0,Math.PI*2);context.fillStyle=color;context.fill();context.strokeStyle=ink;context.lineWidth=2;context.stroke();}
+  context.restore();
+  return markerPixels(context);
+}
+
+/** 120×120 bitmap of the 40-unit geometry, used by MapLibre, Google 3D and Cesium. */
+export function placeMarkerImage(key:PlaceArtworkKey,badge?:{color:string;glyph:string;ink:string}):ImageData {
+  const context=markerCanvas();
   const presentation=placeArtworkPresentation[key],{cx,cy,r}=markerGeometry.plate;
   context.save();
   context.shadowColor='rgba(16,42,67,.45)';context.shadowBlur=2.5;context.shadowOffsetY=1;
@@ -130,7 +169,5 @@ export function placeMarkerImage(key:PlaceArtworkKey,badge?:{color:string;glyph:
   context.strokeStyle=presentation.ring;context.lineWidth=2.5;context.stroke();
   if(presentation.magnifier)drawMagnifier(context);
   if(badge)drawStageBadge(context,badge);
-  const pixels=context.getImageData(0,0,MARKER_IMAGE_PIXELS,MARKER_IMAGE_PIXELS);
-  // Always return a distinct buffer; MapLibre may retain and mutate its view.
-  return new ImageData(new Uint8ClampedArray(pixels.data),MARKER_IMAGE_PIXELS,MARKER_IMAGE_PIXELS);
+  return markerPixels(context);
 }

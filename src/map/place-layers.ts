@@ -1,5 +1,5 @@
 import type {Map as MapLibreMap,ExpressionSpecification} from 'maplibre-gl';
-import {MARKER_SIZE,MARKER_IMAGE_CSS_PIXELS,loadPlaceArtwork,placeArtworkLoaded} from './place-artwork.js';
+import {MARKER_SIZE,MARKER_IMAGE_CSS_PIXELS,loadPlaceArtwork,placeArtworkLoaded,sketchPresentation} from './place-artwork.js';
 import {MAP_BOULDER_LABEL_MINIMUM_ZOOM} from './hierarchy.js';
 import {mapMarkerKinds,lifecyclePresentation,mapMarkerImageId,markerImage} from './presentation-registry.js';
 import {MAP_FONT} from './map-annotations.js';
@@ -60,10 +60,10 @@ export function installPlaceLayers(instance:MapLibreMap,data:GeoJSON.FeatureColl
     id: "rockdev-place-sketch-ring", type: "circle", source: "rockdev-places",
     filter: ["all", ["==", ["get", "nodeKind"], "PLACE"], ["==", ["get", "sketch"], true]],
     paint: {
-      "circle-radius": markerScale(0.56),
+      "circle-radius": markerScale(sketchPresentation.ringScale),
       "circle-opacity": 0,
-      "circle-stroke-color": "#64748b",
-      "circle-stroke-width": 2,
+      "circle-stroke-color": sketchPresentation.ring,
+      "circle-stroke-width": sketchPresentation.ringWidth,
       "circle-stroke-opacity": ["case", ["boolean", ["get", "dimmed"], false], 0.45, 0.95],
     },
   });
