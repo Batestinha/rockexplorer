@@ -27,31 +27,6 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
       [JSON.stringify(policy),'synthetic-policy',randomUUID()]);
   });
   afterAll(async()=>{await pool?.end();if(admin&&database){await admin.query(`DROP DATABASE ${database}`);await admin.end();}});
-  it('previews and repairs retained parking subjects once through the owner change feed',async()=>{
-    const store=new ClimbingStore(pool),projector=new SourceProjector(store),payload=sourcePayload();
-    const fact=payload.facts[0]!;fact.subjectKind='place';fact.sourceSubjectId='parking';fact.value='Source parking';
-    const position=sourcePointValue('parking',[-8,39]);position.role='parking';position.subject.kind='place';
-    payload.facts.push({...structuredClone(fact),field:'spatial_observation',observationId:'parking-position',revisionId:randomUUID(),value:position});
-    for(const f of payload.facts){f.factSha256=canonicalHash(reviewedFactHashInput(f));f.approval.factSha256=f.factSha256;}
-    const authorizationId=randomUUID(),actor={id:payload.submittedByUserId,decisionId:authorizationId};
-    const ledger=new SourceFactLedger(pool,(client,input)=>projector.project(client,input));
-    await ledger.receive(payload,{kind:'HUMAN',authorizationId,actor,
-      recheck:async()=>({evidenceSha256:'a'.repeat(64),sources:[{sourceDocumentId:payload.sourceDocumentId,sha256:payload.sourceSha256}]})});
-    const alias='climbing_ingest:'+payload.sourceId+':parking',parking=await store.record(alias,['PUBLIC','MEMBERS','PRIVATE']);
-    await store.edit(actor,parking.id,{mutationId:randomUUID(),expectedRevision:parking.revision,reset:[],patch:{name:'Retained human name'}});
-    const old=(await pool.query('SELECT state FROM climbing.records WHERE id=$1',[parking.id])).rows[0].state;
-    old.record.kind='PLACE';for(const c of old.contributions)c.fields.kind='PLACE';
-    await pool.query('UPDATE climbing.records SET state=$2 WHERE id=$1',[parking.id,JSON.stringify(old)]);
-    const mutation=randomUUID(),preview=await repairSourceAccess(pool,mutation);
-    expect(preview.applied).toBe(false);expect(preview.changes).toContainEqual(expect.objectContaining({id:parking.id,from:'PLACE',to:'PARKING'}));
-    expect((await store.record(alias,['PUBLIC','MEMBERS','PRIVATE'])).kind).toBe('PLACE');
-    await expect(repairSourceAccess(pool,mutation,'0'.repeat(64))).rejects.toThrow('snapshot changed');
-    const result=await repairSourceAccess(pool,mutation,preview.planSha256);
-    expect(result.applied).toBe(true);expect((await repairSourceAccess(pool,mutation,preview.planSha256)).replayed).toBe(true);
-    expect(await store.record(alias,['PUBLIC','MEMBERS','PRIVATE'])).toMatchObject({id:parking.id,kind:'PARKING',name:'Retained human name'});
-    expect((await repairSourceAccess(pool,randomUUID())).changes).toEqual([]);
-    expect(Number((await pool.query('SELECT count(*) n FROM climbing.changes WHERE mutation_id=$1',[mutation])).rows[0].n)).toBeGreaterThan(0);
-  });
   it('commits the whole hierarchy once, retains independent approximate evidence, and rolls back failed projections',async()=>{
     const store=new ClimbingStore(pool),projector=new SourceProjector(store),payload=sourcePayload();
     payload.facts.push({...structuredClone(payload.facts[0]!),observationId:'source-position',revisionId:randomUUID(),field:'spatial_observation',value:sourcePointValue('boulder',[-8,39],120)});
@@ -109,4 +84,30 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
     for(const r of ancestry){await expect(store.record(r.id,['PRIVATE'])).rejects.toThrow(/unavailable/u);
       expect((await store.record(r.id,['PRIVATE'],true)).stage).toBe('ARCHIVED');}
   });
+  it('previews and repairs retained parking subjects once through the owner change feed',async()=>{
+    const store=new ClimbingStore(pool),projector=new SourceProjector(store),payload=sourcePayload();
+    const fact=payload.facts[0]!;fact.subjectKind='place';fact.sourceSubjectId='parking';fact.value='Source parking';
+    const point=sourcePointValue('parking',[-8,39]),position={...point,role:'parking' as const,subject:{...point.subject,kind:'place' as const}};
+    payload.facts.push({...structuredClone(fact),field:'spatial_observation',observationId:'parking-position',revisionId:randomUUID(),value:position});
+    for(const f of payload.facts){f.factSha256=canonicalHash(reviewedFactHashInput(f));f.approval.factSha256=f.factSha256;}
+    const authorizationId=randomUUID(),actor={id:payload.submittedByUserId,decisionId:authorizationId};
+    const ledger=new SourceFactLedger(pool,(client,input)=>projector.project(client,input));
+    await ledger.receive(payload,{kind:'HUMAN',authorizationId,actor,
+      recheck:async()=>({evidenceSha256:'a'.repeat(64),sources:[{sourceDocumentId:payload.sourceDocumentId,sha256:payload.sourceSha256}]})});
+    const alias='climbing_ingest:'+payload.sourceId+':parking',parking=await store.record(alias,['PUBLIC','MEMBERS','PRIVATE']);
+    await store.edit(actor,parking.id,{mutationId:randomUUID(),expectedRevision:parking.revision,reset:[],patch:{name:'Retained human name'}});
+    const old=(await pool.query('SELECT state FROM climbing.records WHERE id=$1',[parking.id])).rows[0].state;
+    old.record.kind='PLACE';for(const c of old.contributions)c.fields.kind='PLACE';
+    await pool.query('UPDATE climbing.records SET state=$2 WHERE id=$1',[parking.id,JSON.stringify(old)]);
+    const mutation=randomUUID(),preview=await repairSourceAccess(pool,mutation);
+    expect(preview.applied).toBe(false);expect(preview.changes).toContainEqual(expect.objectContaining({id:parking.id,from:'PLACE',to:'PARKING'}));
+    expect((await store.record(alias,['PUBLIC','MEMBERS','PRIVATE'])).kind).toBe('PLACE');
+    await expect(repairSourceAccess(pool,mutation,'0'.repeat(64))).rejects.toThrow('snapshot changed');
+    const result=await repairSourceAccess(pool,mutation,preview.planSha256);
+    expect(result.applied).toBe(true);expect((await repairSourceAccess(pool,mutation,preview.planSha256)).replayed).toBe(true);
+    expect(await store.record(alias,['PUBLIC','MEMBERS','PRIVATE'])).toMatchObject({id:parking.id,kind:'PARKING',name:'Retained human name'});
+    expect((await repairSourceAccess(pool,randomUUID())).changes).toEqual([]);
+    expect(Number((await pool.query('SELECT count(*) n FROM climbing.changes WHERE mutation_id=$1',[mutation])).rows[0].n)).toBeGreaterThan(0);
+  });
+
 });
