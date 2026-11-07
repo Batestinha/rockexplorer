@@ -5,13 +5,14 @@ rules. Rockdev edits those records, RockDB reads them, and Rockingest contribute
 source evidence. Geography remains a separate Rockexplorer service. Platform
 continues to own identity and authorization.
 
-Live status, 2026-11-06: the authority cutover is active. Rockdev and RockDB
+Live status, 2026-11-07: the authority cutover is active. Rockdev and RockDB
 use the shared owner, with current caches and their former canonical writers
 fenced. The 22:33 UTC owner audit covered 5,407 records with valid hierarchy,
 including archived records. Owner schema 10 enforces immediate parent types;
 Mito's formerly nested sectors now belong to their existing area. The authority
-cutover is complete. Specialist workflow rollout and live acceptance are tracked
-in the completion record at the end of this document.
+cutover is complete. App acceptance and all 396 native source-topo imports pass.
+Mergin field sync remains incomplete; its historical backlog and receipt issue
+are recorded at the end of this document.
 
 ## Invariants
 
@@ -803,7 +804,7 @@ configuration and sector-state snapshot there expire on 2026-12-06. Local
 qualification evidence is at `/home/sidecar/.cache/rx-sector-outline-20261106`,
 with exact retained resources and removal conditions in `resource-retention.json`.
 
-## Ownership completion — 6 November 2026
+## Live ownership and remaining field sync — 7 November 2026
 
 The canonical authority switch is live. Rockexplorer owns identity, hierarchy,
 source evidence, lifecycle, access, corrections, media references, presentation
@@ -811,12 +812,14 @@ and learning eligibility. Rockdev edits those records; RockDB views them.
 Rockingest contributes evidence and retains extraction and review provenance.
 Native Drawpile, Mergin and media services retain their artifacts and receipts.
 
-Both applications use the identical immutable `1.13.3` artifact
-`rockexplorer-1.13.3-1e5230d91efd346b.tgz` (SHA-256
-`1e5230d91efd346b467bb1fe45600abd7373dff2683d4893c902b3998daf95ac`).
+Both applications use the identical immutable `1.13.4` artifact
+`rockexplorer-1.13.4-69b90067b006e8e3.tgz` (SHA-256
+`69b90067b006e8e3e929e71ac62834e3ace834f5e5fe94c090f5541e9ab22a91`).
 The owner service is `44f278ab`, schema 10; Rockdev application images are
-`0cdc02ac`, and RockDB is `04dfeee3`, schema 47. Native migrations through 377
-and Platform `a82c90f5` shared-search authorization are live.
+`bc58bc24`, and RockDB is `21101a66`, schema 47. Native migrations through 379
+and Platform shared-search authorization are live. The final Rockdev release is
+`rx-native-capacity-20261107-rockdev`, signed digest
+`8d6808fb773e0820dd7433b45ab25d3406135a4e72292e2be93ee546b55f9abb`.
 
 Completed live checks:
 
@@ -851,27 +854,46 @@ all 3,199 retained deliveries are delivered, with no new revisions or field
 projection jobs from the affected source after activation. Earlier extraction,
 coordinate and review-readiness repairs remain included.
 
-All fifteen interrupted source drawing commands have succeeded through the
-retained recovery journal, including commands with an earlier native success
-receipt. There are no failed source-topo imports. Desktop POI search passes in
-both applications; final mobile layout and normal-page offline export checks
-remain in progress. An isolated browser export returns a valid workspace, but
-normal-page export timed out under load and is receiving a performance repair. The owner workspace now exports merged
-identities once; native migration 376 also removes duplicated problem numbers
-from the retained native view. Migration 375 treats a stale owner replica as a
-retryable dependency and permits recovery of migrated native references.
+All 396 source-topo imports are applied, with none pending or failed. Drawpile
+had exhausted both its file descriptors and its 512 retained-session allowance.
+The deployed server uses a persistent 65,536 file limit and an admin HTTP poll
+loop that supports high descriptors; the retained-session allowance is 1,024.
+Five exhausted provisions and nine dependent layer commands subsequently
+succeeded. Recovery grants preserve the original attempt policy, failure events
+and native receipts; each distinct verified repair permits one extra attempt.
+The final audit also confirms that the native services are healthy.
 
-The Mergin publisher applies the upgraded GeoPackage schema and retains exact
-snapshot/marker receipts. Its native schema and foreign keys pass read-only
-verification. It is catching up on the pre-fix structural projection backlog;
-that background catch-up is not a completed sync. The historical field-v5 echo
-cursor gap is retained rather than bypassed or rewritten. Retired direct field
-writers and Catalog publication gates remain disabled.
+POI search passes in both applications on desktop and mobile, in map and list
+views, with matching provider identities and result order. The shared search
+surface keeps the first geographic result visible after loading. Normal-page
+offline export passes complete schema and snapshot-hash validation (2,451 places,
+972 native problems and 10 approaches in the checked snapshot); the measured
+browser export took about 69 seconds. Workspace assembly avoids revalidating
+intermediate versions and exports merged identities once. Native migration 376
+removes duplicated problem numbers from the retained native view. Migration 375
+treats a stale owner replica as a retryable dependency and permits recovery of
+migrated native references.
+
+The Mergin publisher applies the upgraded GeoPackage schema and retains its
+snapshots and marker receipts. Its native schema and foreign keys pass read-only
+verification. At 01:18 UTC it had verified 3,116 publications, with 54,343 pending
+or publishing (including six retry errors) and one historical failed publication.
+The backlog is advancing, but this is not completed field sync. The historical
+field-v5 echo cursor remains at version 92: retained markers can be attributed
+to a later project version instead of their original publication version. That
+receipt discrepancy remains unresolved and requires an append-only correction;
+the cursor and original receipts have not been bypassed or rewritten. Retired
+direct field writers and Catalog publication gates remain disabled.
 
 Release, recovery and acceptance evidence is retained on strongsidecar under
 `/var/lib/topomare/releases/rx-ownership-completion-20261106`. Recovery backups
 expire on 2026-12-06; deployment artifacts and receipts remain until the release
-is retired. Exact task cleanup is recorded there when final acceptance finishes.
+is retired. Exact cleanup receipts there record removal of both task builders,
+their cache volumes, the disposable PostgreSQL container and staging directories.
+The independent read-only monitor remains owned by the existing monitoring
+service. The retained Rockingest review-readiness recovery dump is
+`/srv/topomare-data/rockingest-migration-backups/5fd11eb23650f41f3fb4915ed931d02cb50e2f89-review-readiness.dump`;
+it shares the 2026-12-06 recovery-backup expiry.
 
 Historical basis for fixed pins and neighbour-adjusted outlines: Claude session
 `45cf2af2-d8eb-4d31-9fd8-7ced30b442d4`, Nov 5 14:03 UTC user request for malleable
@@ -882,7 +904,3 @@ also undesireable”; the 15:29 saved handoff explicitly says “confirm markers
 shifting.” The original pin report arrived mid-turn and is retained in queue
 operations/API request text as well as Claude's history, not a standalone user
 turn. No earlier separate requirement for global region non-overlap was found.
-
-The prepared 1.13.4 presentation patch compacts empty climbing search results
-inside the shared search surface so the first geographic result remains visible
-in a mobile map panel. Both consumers must install the same immutable artifact.
