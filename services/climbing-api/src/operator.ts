@@ -15,6 +15,7 @@ import {repairContainerHierarchy} from './repair-container-hierarchy.js';
 import {repairSourceAccess} from './repair-source-access.js';
 import {repairSourceIntegrity} from './repair-source-integrity.js';
 import {repairAccessParents} from './repair-access-parents.js';
+import {approachNetworkFromEnvironment} from './approach-network-client.js';
 
 async function privateInput(path:string,maximum:number){
   if(!isAbsolute(path))throw Error('An absolute private input path is required');
@@ -54,7 +55,9 @@ try{
     }else if(command==='repair-container-hierarchy'){
       console.info(JSON.stringify(await repairContainerHierarchy(pool,z.string().uuid().parse(process.argv[3]))));
     }else if(command==='repair-source-access'){
-      console.info(JSON.stringify(await repairSourceAccess(pool,z.string().uuid().parse(process.argv[3]),process.argv[4])));
+      // The same CLIMBING_GEOGRAPHY_* configuration as the API re-snaps imported lines onto the current network release.
+      const approachNetwork=await approachNetworkFromEnvironment((name,maximum)=>privateInput(z.string().parse(process.env[name]),maximum));
+      console.info(JSON.stringify(await repairSourceAccess(pool,z.string().uuid().parse(process.argv[3]),process.argv[4],approachNetwork)));
     }else if(command==='repair-source-integrity'){
       console.info(JSON.stringify(await repairSourceIntegrity(pool,z.string().uuid().parse(process.argv[3]),process.argv[4])));
     }else if(command==='repair-access-parents'){

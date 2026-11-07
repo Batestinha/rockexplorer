@@ -13,6 +13,7 @@ import {SourceProjector} from './source-projection.js';
 import {SourceIntake} from './source-intake.js';
 import {HttpMediaProof} from './media-proof.js';
 import {HttpMediaSnapshots,MediaSynchronization,startMediaSynchronization} from './media-sync.js';
+import {approachNetworkFromEnvironment} from './approach-network-client.js';
 
 const Provider=z.object({origin:z.string().url(),token:z.string().min(32).max(4096)}).strict();
 const SourceConfiguration=z.object({clients:ProducerClientsSchema,providers:z.object({rockingest:Provider,rockdev:Provider,archive:Provider}).strict()}).strict();
@@ -33,7 +34,9 @@ try{
   const certPath=process.env.CLIMBING_TLS_CERT_FILE;if(!certPath||!isAbsolute(certPath))throw Error('Missing TLS certificate');
   const tls={key:await privateFile('CLIMBING_TLS_KEY_FILE'),cert:await readFile(certPath,'utf8')};
   const platformOrigin=z.string().url().parse(process.env.CLIMBING_PLATFORM_ORIGIN),platformToken=await privateFile('CLIMBING_PLATFORM_TOKEN_FILE',256);
-  const sources=SourceConfiguration.parse(JSON.parse(await privateFile('CLIMBING_SOURCES_FILE'))),store=new ClimbingStore(pool),projector=new SourceProjector(store);
+  const sources=SourceConfiguration.parse(JSON.parse(await privateFile('CLIMBING_SOURCES_FILE'))),store=new ClimbingStore(pool);
+  // CLIMBING_GEOGRAPHY_ORIGIN + CLIMBING_GEOGRAPHY_TOKEN_FILE: the geography service and the owner's own `climbing` credential there.
+  const projector=new SourceProjector(store,await approachNetworkFromEnvironment(privateFile));
   const intake=new SourceIntake(new SourceFactLedger(pool,(client,input)=>projector.project(client,input)),
     new PlatformSourceApproval(platformOrigin,platformToken),new HttpSourceProof(sources.providers));
   const mediaProviders=z.object({ROCKDEV:Provider,ROCKINGEST:Provider.optional(),CATALOG:Provider.optional()}).strict()

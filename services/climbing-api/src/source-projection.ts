@@ -8,6 +8,9 @@ import {ClimbingStore,type CoreActor,type SourceContribution} from './store.js';
 import {emptySourceFields,sourceRecordContribution,sourceRecordKind,sourceScalarFacts,type CurrentSourceFact} from './source-record.js';
 import {canonicalHash} from './canonical-hash.js';
 import {reusablePathSegments,sourceAccessContributions} from './source-access.js';
+import {ApproachClaimSchema} from '../../../dist/climbing/source-claims.js';
+import type {ApproachCoordinate} from '../../../dist/climbing/approach-network.js';
+import type {ImportApproachNetwork,ImportApproachRouter} from './approach-network-client.js';
 import {resolveSourceParents,sourceEvidenceTree} from './source-integrity.js';
 
 export type SourceHead=CurrentSourceFact&{sourceSystem:'CLIMBING_INGEST'|'ROCKDEV';sourceId:string};
@@ -22,7 +25,17 @@ const scalarFacts=sourceScalarFacts;
  * inputs before deriving positions or outlines. A public container cannot gain
  * geometry from a members-only or private boulder. Existing aliases always win
  * over a new grouping suggestion; only an explicit core merge redirects them. */
-export function planSourceProjection(heads:readonly SourceHead[],states:ReadonlyMap<string,RecordState>,retainedAliases:ReadonlyMap<string,string>){
+export type SourceProjectionOptions={
+  /** The current OSM approach network, prepared for `importedApproachLines(heads)`; imported lines route over it like drawn ones. */
+  approachNetwork?:ImportApproachRouter|undefined};
+/** The linked-map lines of every retained approach claim: what the approach network must be prepared for before planning. */
+export function importedApproachLines(heads:readonly SourceHead[]):ApproachCoordinate[][]{
+  const lines:ApproachCoordinate[][]=[];
+  for(const head of heads){if(head.fact.operation!=='upsert'||head.fact.field!=='approach_route')continue;
+    const claim=ApproachClaimSchema.safeParse(head.fact.value);if(claim.success&&claim.data.line)lines.push(claim.data.line.coordinates);}
+  return lines;
+}
+export function planSourceProjection(heads:readonly SourceHead[],states:ReadonlyMap<string,RecordState>,retainedAliases:ReadonlyMap<string,string>,options:SourceProjectionOptions={}){
   const groups=new Map<string,Group>();
   for(const row of heads){
     const subject=row.fact.sourceSubjectId,bare=row.sourceId+':'+subject,key=prefix(row.sourceSystem)+':'+bare;
@@ -160,7 +173,8 @@ export function planSourceProjection(heads:readonly SourceHead[],states:Readonly
     if(kind==='APPROACH')contribution.fields.sectorId=statedSector(id,parents);
     put(id,contribution,[group.key,...(group.producer==='CLIMBING_INGEST'?[group.bare]:[])]);
     if(kind==='SECTOR')for(const access of sourceAccessContributions({key:group.key,sourceId:group.sourceId,subjectId:group.subjectId,
-      sectorId:id,parentId:accessParent(id),visibility:group.visibility,rows:group.rows,identity:key=>known(key)??identity(key),segments})){
+      sectorId:id,parentId:accessParent(id),visibility:group.visibility,rows:group.rows,identity:key=>known(key)??identity(key),segments,
+      ...(options.approachNetwork?{network:options.approachNetwork}:{})})){
       generatedKeys.add(access.contribution.key);put(access.id,access.contribution,access.aliases);
     }
   }
@@ -207,7 +221,8 @@ export function planSourceProjection(heads:readonly SourceHead[],states:Readonly
 }
 
 export class SourceProjector{
-  constructor(private readonly store:ClimbingStore){}
+  /** Without an approach network, imported lines only reuse authored trails; the owner reports that once at startup. */
+  constructor(private readonly store:ClimbingStore,private readonly approachNetwork?:ImportApproachNetwork){}
   async project(client:PoolClient,input:{payload:ReviewedFactsEnvelope;subjects:string[];actor:CoreActor}){
     const rows=(await client.query('SELECT source_system,source_id,sequence,received_at,fact FROM climbing.current_source_facts ORDER BY sequence LIMIT 100001')).rows;
     if(rows.length>100000)throw Error('Source projection exceeds its fact bound');
@@ -219,6 +234,8 @@ export class SourceProjector{
     const heads=rows.map(row=>({sourceSystem:row.source_system as SourceHead['sourceSystem'],sourceId:row.source_id as string,
       sequence:Number(row.sequence),receivedAt:new Date(row.received_at).toISOString(),fact:ReviewedFactRevisionV1Schema.parse(row.fact)}));
     const aliases=new Map<string,string>(aliasRows.map(row=>[row.alias,row.record_id]));
-    await this.store.projectSources(client,input.actor,input.payload.idempotencyKey,planSourceProjection(heads,states,aliases));
+    // Network shards are fetched (and cached per process) before the plan, which stays synchronous.
+    const approachNetwork=this.approachNetwork?await this.approachNetwork.forLines(importedApproachLines(heads)):undefined;
+    await this.store.projectSources(client,input.actor,input.payload.idempotencyKey,planSourceProjection(heads,states,aliases,{approachNetwork}));
   }
 }

@@ -45,6 +45,9 @@ services:
       CLIMBING_MEDIA_PROVIDERS_FILE: /run/secrets/media-providers
       CLIMBING_PLATFORM_ORIGIN: ${CLIMBING_PLATFORM_ORIGIN:?private Platform origin required}
       CLIMBING_PLATFORM_TOKEN_FILE: /run/secrets/platform-token
+      # The approach network (trails) the geography service serves; imported approaches follow it like drawn ones.
+      CLIMBING_GEOGRAPHY_ORIGIN: ${CLIMBING_GEOGRAPHY_ORIGIN:?private geography origin required}
+      CLIMBING_GEOGRAPHY_TOKEN_FILE: /run/secrets/geography-token
       CLIMBING_TLS_KEY_FILE: /run/secrets/tls-key
       CLIMBING_TLS_CERT_FILE: /run/secrets/tls-cert
       NODE_EXTRA_CA_CERTS: /run/secrets/ca-certificates
@@ -56,6 +59,7 @@ services:
       - {source: sources, target: sources, uid: "62014", gid: "62014", mode: 0400}
       - {source: media_providers, target: media-providers, uid: "62014", gid: "62014", mode: 0400}
       - {source: platform_token, target: platform-token, uid: "62014", gid: "62014", mode: 0400}
+      - {source: geography_token, target: geography-token, uid: "62014", gid: "62014", mode: 0400}
       - {source: tls_key, target: tls-key, uid: "62014", gid: "62014", mode: 0400}
       - {source: tls_cert, target: tls-cert, uid: "62014", gid: "62014", mode: 0444}
       - {source: ca_certificates, target: ca-certificates, uid: "62014", gid: "62014", mode: 0444}
@@ -98,6 +102,7 @@ secrets:
   sources: {file: '${CLIMBING_SOURCES_FILE:?producer capabilities and evidence providers required}'}
   media_providers: {file: '${CLIMBING_MEDIA_PROVIDERS_FILE:?immutable media providers required}'}
   platform_token: {file: '${CLIMBING_PLATFORM_TOKEN_FILE:?private Platform capability required}'}
+  geography_token: {file: '${CLIMBING_GEOGRAPHY_TOKEN_FILE:?private geography provider credential required}'}
   tls_key: {file: '${CLIMBING_TLS_KEY_FILE:?private TLS key required}'}
   tls_cert: {file: '${CLIMBING_TLS_CERT_FILE:?TLS certificate required}'}
   ca_certificates: {file: '${CLIMBING_CA_CERTIFICATES_FILE:?private provider CA bundle required}'}

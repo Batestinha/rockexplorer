@@ -93,6 +93,10 @@ export function resolveRecordState(state:RecordState):ClimbingRecord{
     ...(!stated.spatial.point&&!stated.spatial.footprint&&state.derivations?.spatial?{spatial:state.derivations.spatial}:{}),
   }:{...stated,...state.derivations};
   const fields=RecordFieldsSchema.parse({...base,...completed,...state.corrections});
+  // Retained sections belong to whoever states the line: a contribution that states a
+  // line without sections (an import whose network was unavailable) clears sections it
+  // stated earlier instead of keeping ones that no longer reproduce the line.
+  if(stated&&!Object.hasOwn(stated,'pathSections')&&!Object.hasOwn(state.corrections,'pathSections')&&!Object.hasOwn(state.derivations??{},'pathSections'))delete fields.pathSections;
   if(active.length){
     if(!Object.hasOwn(state.corrections,'sources'))fields.sources=active.flatMap(c=>c.fields.sources)
       .filter((s,i,all)=>all.findIndex(other=>other.sourceId===s.sourceId&&other.subjectId===s.subjectId)===i);

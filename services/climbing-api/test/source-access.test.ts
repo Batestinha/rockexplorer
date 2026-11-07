@@ -1,9 +1,12 @@
-import {randomUUID} from 'node:crypto';
+import {createHash,randomUUID} from 'node:crypto';
 import {describe,it,expect} from 'vitest';
 import {snapLineToSegments,nearestOnLine} from '../src/approach-snap.js';
+import {ImportApproachNetwork,type ApproachNetworkSource} from '../src/approach-network-client.js';
 import {reusablePathSegments,sourceAccessContributions} from '../src/source-access.js';
-import {planSourceProjection,type SourceHead} from '../src/source-projection.js';
-import {approachMetres,type ApproachCoordinate} from '../../../src/climbing/approach-network.js';
+import {importedApproachLines,planSourceProjection,type SourceHead} from '../src/source-projection.js';
+import {canonicalJson} from '../../../src/map/canonical-json.js';
+import {ApproachNetworkManifestSchema,ApproachNetworkShardSchema,approachMetres,joinApproachCoordinates,type ApproachCoordinate} from '../../../src/climbing/approach-network.js';
+import {routeApproachLine} from '../../../src/climbing/approach-pathfinding.js';
 import {accessRecord} from '../../../src/climbing/access-projection.js';
 import {assertClimbingGraph,type ClimbingRecord} from '../../../src/climbing/model.js';
 import {contribute,newHumanRecord,newSourceRecord,type RecordState} from '../../../src/climbing/record-state.js';
@@ -148,5 +151,124 @@ describe('source access contributions',()=>{
     expect(next.states.get(approach.id)!.record.segmentIds).toEqual([drawn.id]);
     expect(next.states.get(copy)!.record.stage).toBe('ARCHIVED');
     expect(planSourceProjection(heads,next.states,new Map([...aliases,...first.aliases]))).toEqual([]);
+  });
+});
+
+const sha=(value:string|Buffer)=>createHash('sha256').update(value).digest('hex');
+/** A pinned OSM release with one residential way from 100 m to 300 m east of the test origin, served by a counting fake of the geography RPC. */
+function networkFixture(){
+  const shard=ApproachNetworkShardSchema.parse({schemaVersion:1,contract:'topomare.rockdev.approach-network-shard.v1',releaseId:'osm-test-release',shardId:'cell-1',
+    bounds:[-9,39,-7,41],edges:[{edgeId:'way-1',wayId:'1',fromNode:'1',toNode:'2',nodeIds:['1','2'],coordinates:[at(100,0),at(300,0)],direction:'BOTH',tags:{highway:'residential',surface:'asphalt'}}]});
+  const bytes=Buffer.from(canonicalJson(shard));
+  const manifest=ApproachNetworkManifestSchema.parse({schemaVersion:1,contract:'topomare.rockdev.approach-network.v1',releaseId:shard.releaseId,createdAt:'2026-11-07T00:00:00Z',
+    source:{kind:'OSM_HIGHWAY',snapshot:'test-snapshot',sha256:'c'.repeat(64),license:'ODbL-1.0',attribution:'OpenStreetMap contributors'},
+    shards:[{shardId:shard.shardId,bounds:shard.bounds,sha256:sha(bytes),byteSize:bytes.length,path:'approach-network/osm-test-release/cell-1.json'}]});
+  const binding={releaseId:manifest.releaseId,manifestSha256:sha(canonicalJson(manifest))},calls={current:0,manifest:0,shard:0};
+  const served={current:binding as typeof binding|null,manifestSha256:binding.manifestSha256,bytes};
+  const source:ApproachNetworkSource={
+    async current(){calls.current++;return served.current;},
+    async manifest(releaseId){calls.manifest++;if(releaseId!==manifest.releaseId)throw Error('network_release_unavailable');return {manifest,sha256:served.manifestSha256};},
+    async shard(releaseId,shardId){calls.shard++;if(releaseId!==shard.releaseId||shardId!==shard.shardId)throw Error('network_shard_unavailable');return served.bytes;}};
+  const events:Record<string,unknown>[]=[];
+  return {shard,manifest,binding,served,source,calls,events,network:new ImportApproachNetwork(source,event=>events.push(event))};
+}
+// Drawn 3 m beside the mapped way for its middle, with a free start and a free finish.
+const importedLine=()=>[at(0,40),at(95,3),at(200,3),at(305,3),at(400,40)];
+
+describe('imported approaches follow the OSM network',()=>{
+  it('fetches, verifies and caches the current release, then routes a line exactly as the shared drawing rules do',async()=>{
+    const f=networkFixture(),line=importedLine();
+    const router=(await f.network.forLines([line]))!;
+    expect(router.binding).toEqual(f.binding);
+    const sections=router.route(line,10)!;
+    expect(sections.map(s=>s.mode)).toEqual(['FREE','FOLLOW','FREE']);
+    expect(sections).toEqual(routeApproachLine([f.shard],f.binding,line,10));
+    const followed=sections[1]!;if(followed.mode!=='FOLLOW')throw Error('Expected a Follow section');
+    expect(followed.network).toEqual(f.binding);expect(followed.radiusMetres).toBe(10);expect(followed.anchors).toEqual([line[1],line[2],line[3]]);
+    expect(followed.steps.map(s=>s.edgeId)).toEqual(['way-1','way-1']);
+    const joined=joinApproachCoordinates(sections.map(s=>s.coordinates));
+    expect(joined[0]).toEqual(line[0]);expect(joined.at(-1)).toEqual(line.at(-1));
+    expect(joined.some(c=>approachMetres(c,at(100,0))<0.01)&&joined.some(c=>approachMetres(c,at(300,0))<0.01)).toBe(true);
+    // Nothing mapped within the radius: the line stays as drawn.
+    expect(router.route([at(0,500),at(200,500)],10)).toEqual([{mode:'FREE',coordinates:[at(0,500),at(200,500)]}]);
+    // The second run re-reads only which release is current; manifest and shard come from the process cache.
+    await f.network.forLines([line,[at(0,500),at(200,500)]]);
+    expect(f.calls).toEqual({current:2,manifest:1,shard:1});expect(f.events).toEqual([]);
+  });
+  it('keeps lines free, and says so, when there is no release, the service fails or its bytes do not match',async()=>{
+    const f=networkFixture(),line=importedLine();
+    f.served.current=null;
+    expect(await f.network.forLines([line])).toBeUndefined();expect(await f.network.forLines([line])).toBeUndefined();
+    expect(f.events).toEqual([{event:'climbing-approach-network-missing'}]);
+    f.source.current=async()=>{throw Error('fetch failed');};
+    expect(await f.network.forLines([line])).toBeUndefined();
+    expect(f.events.at(-1)).toMatchObject({event:'climbing-approach-network-unavailable'});
+    const tampered=networkFixture();tampered.served.bytes=Buffer.from(tampered.served.bytes.toString().replace('asphalt','aspholt'));
+    const router=(await tampered.network.forLines([line]))!;
+    expect(tampered.events).toEqual([{event:'climbing-approach-network-shard-unavailable',shardId:'cell-1',reason:'Pinned approach network shard integrity'}]);
+    expect(router.route(line,10)).toBeUndefined();
+    const altered=networkFixture();altered.served.manifestSha256='d'.repeat(64);
+    expect(await altered.network.forLines([line])).toBeUndefined();
+    expect(altered.events).toEqual([{event:'climbing-approach-network-unavailable',reason:'Pinned approach network manifest digest does not match'}]);
+    // A slow service cannot hold a delivery: once the run's fetch budget is spent, lines whose shards are not cached yet wait for the next replay.
+    const slow=networkFixture();let clock=0;
+    const late=(await slow.network.forLines([line,[at(0,500),at(200,500)]],()=>{clock+=20_000;return clock;}))!;
+    expect(slow.calls.shard).toBe(0);expect(late.route(line,10)).toBeUndefined();
+    expect(slow.events).toEqual([{event:'climbing-approach-lines-after-network-time-budget',lines:2}]);
+    expect((await slow.network.forLines([line]))!.route(line,10)?.map(s=>s.mode)).toEqual(['FREE','FOLLOW','FREE']);
+  });
+  it('stores a routed stretch as the editor stores a drawn segment: Follow sections bound to the release, Free elsewhere, line = joined sections',async()=>{
+    const f=networkFixture(),line=importedLine(),router=(await f.network.forLines([line]))!;
+    const rows=sourceFacts('sector','guide',line).map(({sequence,receivedAt,fact})=>({sequence,receivedAt,fact}));
+    const made=sourceAccessContributions({key:'climbing_ingest:guide:sector',sourceId:'guide',subjectId:'sector',sectorId:'sector-id',parentId:'area-id',
+      visibility:'MEMBERS',rows,identity:key=>key,network:router});
+    const approach=made.find(m=>m.contribution.fields.kind==='APPROACH')!.contribution.fields,segments=made.filter(m=>m.contribution.fields.kind==='PATH_SEGMENT');
+    expect(segments).toHaveLength(1);
+    const segment=segments[0]!.contribution.fields;expect(approach.segmentIds).toEqual([segments[0]!.id]);
+    expect(segment.pathSections?.map(s=>s.mode)).toEqual(['FREE','FOLLOW','FREE']);
+    expect(segment.pathSections![1]).toMatchObject({mode:'FOLLOW',network:f.binding,radiusMetres:10});
+    expect(segment.line?.coordinates).toEqual(joinApproachCoordinates(segment.pathSections!.map(s=>s.coordinates)));
+    // A line with no mapped path within the radius is stored exactly as before: the plain line, no sections.
+    const far=[at(0,500),at(100,500),at(200,560)];
+    const plain=sourceAccessContributions({key:'climbing_ingest:guide:sector',sourceId:'guide',subjectId:'sector',sectorId:'sector-id',parentId:'area-id',
+      visibility:'MEMBERS',rows:sourceFacts('sector','guide',far).map(({sequence,receivedAt,fact})=>({sequence,receivedAt,fact})),identity:key=>key,network:router})
+      .find(m=>m.contribution.fields.kind==='PATH_SEGMENT')!.contribution.fields;
+    expect(plain.pathSections).toBeUndefined();expect(plain.line?.coordinates).toEqual(far);
+  });
+  it('reuses an authored trail first and routes only the remaining stretch, joined to the trail\'s exact end',async()=>{
+    const f=networkFixture(),line=[at(-100,3),at(0,3),at(95,3),at(200,3),at(305,3)],router=(await f.network.forLines([line]))!;
+    const region=accessRecord(randomUUID(),'REGION','Region','PUBLIC'),area={...accessRecord(randomUUID(),'AREA','Area','PUBLIC'),parentId:region.id};
+    const sector={...accessRecord(randomUUID(),'SECTOR','Sector','PUBLIC'),parentId:area.id};
+    const authored={...accessRecord(randomUUID(),'PATH_SEGMENT','Trail','PUBLIC'),line:{type:'LineString' as const,coordinates:[at(-100,0),at(0,0)]}};
+    const states=new Map<string,RecordState>([region,area,sector,authored].map(human)),segments=reusablePathSegments(states);
+    const rows=sourceFacts('sector','guide',line).map(({sequence,receivedAt,fact})=>({sequence,receivedAt,fact}));
+    const made=sourceAccessContributions({key:'climbing_ingest:guide:sector',sourceId:'guide',subjectId:'sector',sectorId:sector.id,parentId:area.id,
+      visibility:'MEMBERS',rows,identity:key=>key,segments,network:router});
+    const approach=made.find(m=>m.contribution.fields.kind==='APPROACH')!.contribution.fields,fresh=made.filter(m=>m.contribution.fields.kind==='PATH_SEGMENT');
+    expect(fresh).toHaveLength(1);expect(approach.segmentIds).toEqual([authored.id,fresh[0]!.id]);
+    const stretch=fresh[0]!.contribution.fields;
+    expect(stretch.line?.coordinates[0]).toEqual(at(0,0));expect(stretch.line?.coordinates.at(-1)).toEqual(at(305,3));
+    expect(stretch.pathSections?.map(s=>s.mode)).toEqual(['FREE','FOLLOW']);
+    expect(stretch.pathSections![1]).toMatchObject({mode:'FOLLOW',network:f.binding,anchors:[at(95,3),at(200,3),at(305,3)]});
+  });
+  it('plans imported approaches over the network as a valid graph, converges on replay, and names the lines to prepare',async()=>{
+    const f=networkFixture(),line=importedLine();
+    const region=accessRecord(randomUUID(),'REGION','Region','PUBLIC'),area={...accessRecord(randomUUID(),'AREA','Area','PUBLIC'),parentId:region.id};
+    const sector={...accessRecord(randomUUID(),'SECTOR','Sector','PUBLIC'),parentId:area.id};
+    const base=new Map<string,RecordState>([region,area,sector].map(human)),heads=sourceFacts('sector','guide',line),aliases=new Map([['climbing_ingest:guide:sector',sector.id]]);
+    expect(importedApproachLines(heads)).toEqual([line]);
+    const router=(await f.network.forLines(importedApproachLines(heads)))!;
+    const first=apply(planSourceProjection(heads,base,aliases,{approachNetwork:router}),base);
+    const approach=[...first.states.values()].find(s=>s.record.kind==='APPROACH')!.record,segment=first.states.get(approach.segmentIds[0]!)!.record;
+    expect(segment.pathSections?.map(s=>s.mode)).toEqual(['FREE','FOLLOW','FREE']);
+    expect(segment.pathSections![1]).toMatchObject({mode:'FOLLOW',network:f.binding});
+    const all=new Map([...aliases,...first.aliases]);
+    expect(planSourceProjection(heads,first.states,all,{approachNetwork:router})).toEqual([]);
+    // Without the network (unconfigured or unreachable) the same facts plan the plain line again; the next replay with it restores the routing.
+    const unrouted=planSourceProjection(heads,first.states,all);
+    expect(unrouted.map(p=>p.contribution.fields.kind)).toEqual(['PATH_SEGMENT']);
+    expect(unrouted[0]!.contribution.fields.pathSections).toBeUndefined();
+    const back=apply(unrouted,first.states);
+    expect(planSourceProjection(heads,back.states,all,{approachNetwork:router}).map(p=>p.contribution.fields.pathSections?.length)).toEqual([3]);
   });
 });

@@ -925,10 +925,10 @@ default snap radius (10 m) along an editor-authored PATH_SEGMENT for the
 segment's whole length and in its direction, the approach references that
 segment in `segmentIds`; only the trail-less stretches become new segments,
 joined to the followed segment's exact endpoints. Segments made by any source
-import are never followed by another import, so replays converge. The OSM
-approach network is not consulted by the owner (it lives in the geography
-service and the pathfinding in Rockdev contracts), so imported lines do not get
-FOLLOW sections.
+import are never followed by another import, so replays converge. The
+trail-less stretches are then routed over the OSM approach network with the
+editor's own rules (see the next section); until that network is configured for
+the owner they stay free lines.
 
 One-off repair for records created before the rule, run after deploying the
 owner and before any further write (until it runs, graph validation rejects
@@ -950,3 +950,77 @@ the new parent and imported lines reuse existing trails. Rockdev must run a
 Rockexplorer release with this model before the repair: its API parses owner
 records with `ClimbingRecordSchema`, and the previous schema rejected an
 approach whose parent is not its sector.
+
+### Imported approaches follow the OSM network like drawn ones, 2026-11-07
+
+One pathfinding for every author. The editor's Follow paths code moved from
+Rockdev contracts into the shared package as `src/climbing/approach-pathfinding.ts`
+(`@topomare/rockexplorer/climbing/approach-pathfinding`; Rockdev's
+`packages/contracts/src/approach-pathfinding.ts` re-exports it). Besides
+`snapApproach`, `nearestApproachEdge`, `prepareApproachNetwork` and
+`approachEdgeFragment` it now holds the drawing rules the Rockdev worker applied
+on its own, so the editor and the owner's imports cannot drift:
+
+- `SNAP_TO_PATH_METRES = 8`: an automatic point snaps to a mapped path only when
+  the nearest edge is within `min(8, radius)` metres (`projectApproachAnchors`,
+  `classifyApproachAnchors`); an explicit SNAP/NEW choice wins. The radius is the
+  author's snap radius, `DEFAULT_APPROACH_SNAP_RADIUS_METRES = 10` for imports and
+  for an editor without a preference.
+- `routeApproachAnchors`: consecutive snapped points are routed as one Follow
+  section over the pinned release (`followApproachAnchors` = `snapApproach` plus
+  the stored limits: 128 anchors, 16,384 coordinates, 8,192 steps per section);
+  every other point is kept as drawn in a Free section; a single snapped point
+  between new-trail points is new trail; at most 128 sections. A run longer than
+  128 points is split into chained Follow sections sharing the point where the
+  drawing is closest to the path. With `onFailure:'THROW'` (the editor) a failing
+  point is reported by its index in the whole drawing; with `'FREE'` (imports,
+  which nobody is watching) the leg into a point the network cannot connect or
+  cover stays as drawn and the rest is still routed.
+- `routeApproachLine`: the whole rule for a drawn or imported line, used by the
+  owner.
+
+The owner (`services/climbing-api`) reads the network from the geography service
+through `approach-network-client.ts`: the same `network.current`,
+`network.manifest` and `network.shard` RPC Rockdev's API uses, manifest and shard
+digests verified, cached per process (4 manifests, 64 MiB of shard bytes, 4
+prepared selections; one projection run holds at most 64 MiB of shards and
+spends at most 15 s fetching, each call bounded to 10 s, so a delivery holding
+the owner's write lock never waits long for trails; lines beyond either budget
+are reported and stay free until the next replay finds their shards cached).
+`SourceProjector.project` and `repair-source-access` fetch the shards for every
+retained `approach_route` line (`importedApproachLines`) before planning; the plan
+itself stays synchronous and deterministic for a release. `sourceAccessContributions`
+first reuses authored PATH_SEGMENTs as before, then routes each new stretch with
+`routeApproachLine`; a stretch that follows a mapped path is stored as the editor
+stores a drawn segment: `pathSections` (FOLLOW sections bound to
+`{releaseId, manifestSha256}` with their anchors, steps, connectors and radius;
+FREE sections elsewhere) and `line` = the joined section coordinates. A stretch
+with nothing within the radius keeps the plain line, so existing records do not
+churn. Imported FREE sections carry no authored path metadata (the import has no
+path facts); the editor adds its own when it edits them.
+
+Configuration (both or neither; the owner reports
+`climbing-approach-network-unconfigured` once and keeps the authored-trail-only
+behaviour without them):
+
+- `CLIMBING_GEOGRAPHY_ORIGIN`: the geography service's private HTTPS origin, as
+  Rockdev's `ROCKEXPLORER_PROVIDER_ORIGIN`.
+- `CLIMBING_GEOGRAPHY_TOKEN_FILE`: a private file (mode 0600) holding the owner's
+  own bearer token, 43–256 URL-safe characters. The geography service must list
+  its SHA-256 under the new provider client `climbing` with permission `read`
+  only (`services/geography-api/src/provider-auth.ts`, file
+  `ROCKEXPLORER_PROVIDER_CREDENTIALS_FILE`); the token must differ from every
+  other provider credential.
+
+Operator (same environment as the API, plus `CLIMBING_DATABASE_URL_FILE`):
+
+```
+node services/climbing-api/dist/operator.js repair-source-access <uuid>              # preview: changes, planSha256, network binding used
+node services/climbing-api/dist/operator.js repair-source-access <uuid> <planSha256>  # apply: parents, trail reuse and OSM routing
+```
+
+The preview response names the network release the plan was made against;
+apply refuses when the snapshot (facts, records or release) changed in between.
+When the geography service publishes a new release, the next source delivery or
+repair re-snaps imported lines onto it, since the plan is recomputed from the
+retained facts each time.

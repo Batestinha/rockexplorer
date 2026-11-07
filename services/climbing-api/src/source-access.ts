@@ -1,11 +1,12 @@
 import {ApproachClaimSchema,ServedByParkingClaimSchema,type ParkingClaimSchema} from '../../../dist/climbing/source-claims.js';
 import type {Visibility} from '../../../dist/climbing/model.js';
 import type {Contribution,RecordState} from '../../../dist/climbing/record-state.js';
-import {DEFAULT_APPROACH_SNAP_RADIUS_METRES} from '../../../dist/climbing/approach-network.js';
+import {DEFAULT_APPROACH_SNAP_RADIUS_METRES,joinApproachCoordinates,type ApproachCoordinate} from '../../../dist/climbing/approach-network.js';
 import type {z} from 'zod';
 import {emptySourceFields,type CurrentSourceFact} from './source-record.js';
 import {canonicalHash} from './canonical-hash.js';
 import {snapLineToSegments,type SnapCandidate} from './approach-snap.js';
+import type {ImportApproachRouter} from './approach-network-client.js';
 
 export type ReusableSegment=SnapCandidate&{visibility:Visibility};
 const rank:Record<Visibility,number>={PUBLIC:0,MEMBERS:1,PRIVATE:2};
@@ -27,14 +28,29 @@ export function reusablePathSegments(states:ReadonlyMap<string,RecordState>):Reu
  * parking live beside the sector, under its area or region. An imported line
  * follows existing authored trails within the snap radius, as the editor's
  * Follow paths flow does, and only its trail-less stretches become new segments.
+ * Those stretches are routed over the current OSM approach network with the
+ * editor's own rules (`routeApproachLine`): vertices within the snap distance
+ * of a mapped path become Follow sections bound to the network release, the
+ * rest stays Free, exactly as a manually drawn segment is stored. Without a
+ * network (unconfigured, unreachable, no coverage) a stretch stays a free line
+ * and the next replay routes it.
  * Similar parking names or lines are not sufficient evidence to merge
  * independently stated objects; explicit editor links can share parking and
  * segments afterwards. */
 export function sourceAccessContributions(input:{key:string;sourceId:string;subjectId:string;sectorId:string;parentId:string|null;
   visibility:Visibility;rows:readonly CurrentSourceFact[];identity:(key:string)=>string;
-  segments?:readonly ReusableSegment[];snapRadiusMetres?:number}){
+  segments?:readonly ReusableSegment[];snapRadiusMetres?:number;network?:ImportApproachRouter}){
   const result:{id:string;contribution:Contribution;aliases:string[]}[]=[];
   const candidates=(input.segments??[]).filter(s=>rank[s.visibility]<=rank[input.visibility]);
+  const radius=input.snapRadiusMetres??DEFAULT_APPROACH_SNAP_RADIUS_METRES;
+  /** A new stretch routed over the OSM network the way the editor routes a drawing. Only a stretch
+   * that actually follows a mapped path retains sections; the plain line is otherwise unchanged. */
+  const routed=(line:ApproachCoordinate[])=>{
+    const sections=input.network?.route(line,radius);
+    if(!sections||!sections.some(s=>s.mode==='FOLLOW'))return undefined;
+    const coordinates=joinApproachCoordinates(sections.map(s=>s.coordinates));
+    return coordinates.length<=65_536?{sections,coordinates}:undefined;
+  };
   for(const {fact,sequence} of input.rows){
     if(fact.operation!=='upsert'||!['served_by_parking','approach_route'].includes(fact.field))continue;
     const key=(role:string)=>'source_access:'+canonicalHash([input.key,fact.observationId,role]);
@@ -59,10 +75,12 @@ export function sourceAccessContributions(input:{key:string;sourceId:string;subj
       value.parkingId=claim.parking?parking(claim.parking):null;
       if(claim.line){
         let made=0;
-        value.segmentIds=snapLineToSegments(claim.line.coordinates,candidates,input.snapRadiusMetres??DEFAULT_APPROACH_SNAP_RADIUS_METRES).map(part=>{
+        value.segmentIds=snapLineToSegments(claim.line.coordinates,candidates,radius).map(part=>{
           if(part.kind==='EXISTING')return part.segmentId;
           // The first new stretch keeps the identity an unsnapped import always had.
-          const segment=fields('PATH_SEGMENT',claim.name??'Approach segment');segment.line={type:'LineString',coordinates:part.coordinates};
+          const segment=fields('PATH_SEGMENT',claim.name??'Approach segment'),network=routed(part.coordinates);
+          segment.line={type:'LineString',coordinates:network?network.coordinates:part.coordinates};
+          if(network)segment.pathSections=network.sections;
           return put(made++?`segment:${made-1}`:'segment',segment);
         });
       }
