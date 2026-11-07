@@ -39,10 +39,6 @@ export function installPlaceLayers(instance:MapLibreMap,data:GeoJSON.FeatureColl
       "circle-radius": markerScale(11 / 44, 8 / 36),
       "circle-color": ["case", ["get", "selected"], "#102a43", "#ffffff"],
       "circle-opacity": ["case", ["boolean", ["get", "dimmed"], false], 0.45, 1],
-      // A sketch-placed marker wears a grey ring: it is drawn where the guide's sketch puts it, not where it was found.
-      "circle-stroke-color": "#64748b",
-      "circle-stroke-width": ["case", ["boolean", ["get", "sketch"], false], 2, 0],
-      "circle-stroke-opacity": ["case", ["boolean", ["get", "dimmed"], false], 0.45, 1],
     },
   });
   instance.addLayer({
@@ -56,6 +52,20 @@ export function installPlaceLayers(instance:MapLibreMap,data:GeoJSON.FeatureColl
       "symbol-sort-key": ["get", "priority"],
     },
     paint: { "icon-opacity": ["case", ["boolean", ["get", "dimmed"], false], 0.45, ["boolean", ["get", "sketch"], false], 0.7, 1] },
+  });
+  // A sketch-placed marker wears a grey ring just outside its icon: it is drawn where the guide's
+  // sketch puts it, not where it was found. The ring sits above the icon layer; the halo under it
+  // is hidden by the icon, so a stroke there would never show.
+  instance.addLayer({
+    id: "rockdev-place-sketch-ring", type: "circle", source: "rockdev-places",
+    filter: ["all", ["==", ["get", "nodeKind"], "PLACE"], ["==", ["get", "sketch"], true]],
+    paint: {
+      "circle-radius": markerScale(0.56),
+      "circle-opacity": 0,
+      "circle-stroke-color": "#64748b",
+      "circle-stroke-width": 2,
+      "circle-stroke-opacity": ["case", ["boolean", ["get", "dimmed"], false], 0.45, 0.95],
+    },
   });
   // Container names (as the 3D renderers already show), placed under the marker and dropped where they would collide.
   const labels={type:"symbol" as const,source:"rockdev-places",
