@@ -29,10 +29,14 @@ items.push({...items[0],id:'rockdev:'+sourceId+':'+uuid(6),subjectId:uuid(6),par
 const {RockdevPlaceMediaResponseV5Schema,RockdevPreviewAuthorizationV2Schema}=await import(pathToFileURL(rd+'/packages/contracts/dist/index.js'));
 const sharp=createRequire(rd+'/package.json')('sharp');
 const {phoneSector,phoneAccess}=await import(pathToFileURL(rd+'/scripts/tests/workspace-phone-fixtures.mjs'));
+const accessArea={...phoneSector,placeId:phoneSector.parentPlaceId,parentPlaceId:null,kind:'AREA',depth:1,name:'Fixture access area'};
+const areaParking={id:uuid(10),name:'Imported area parking',notes:'Park beside the village square',sources:[],placeIds:[accessArea.placeId]};
+const areaAccess={...phoneAccess,placeId:accessArea.placeId,placeKind:'AREA',preferenceRevision:null,parkings:[],approaches:[],ownerContext:[],unmapped:{parkings:[areaParking],approaches:[]}};
 phoneAccess.unmapped={parkings:[{id:uuid(8),name:'Unlocated imported parking',notes:'Park by the gate',sources:[],placeIds:[phoneSector.placeId]}],
   approaches:[{id:uuid(9),name:'Imported directions',notes:'Follow the wall to the sector',sources:[],sectorId:phoneSector.placeId,parkingId:uuid(8),estimate:{minutes:5,metres:300,lineOrigin:null}}]};
 items.push({...items[0],id:'rockdev:'+sourceId+':'+uuid(8),subjectId:uuid(8),kind:'PARKING',name:'Unlocated imported parking',description:'Park by the gate',geometry:null,details:{places:[items[2].subjectId]}});
 items.push({...items[0],id:'rockdev:'+sourceId+':'+uuid(9),subjectId:uuid(9),kind:'APPROACH',name:'Imported directions',description:'Follow the wall to the sector',geometry:null,details:{sectors:[items[2].subjectId],parkingId:uuid(8),sourceAccess:{minutes:5,metres:300,lineOrigin:null}}});
+items.push({...items[0],id:'rockdev:'+sourceId+':'+uuid(10),subjectId:uuid(10),parentId:items[1].id,kind:'PARKING',name:areaParking.name,description:areaParking.notes,geometry:null,details:{places:[items[1].subjectId]}});
 const {mediaFixture}=await import('./media-fixture.mjs');
 items[2].extent={type:'MultiPolygon',coordinates:[phoneSector.footprint.coordinates]};
 const richMedia=mediaFixture({schema:RockdevPlaceMediaResponseV5Schema,boulderId:'30000000-0000-4000-8000-000000000099',uuid,presentation:items[3].details.topoPresentations[docId],characteristics,time:'2026-10-22T12:00:00Z'});
@@ -71,7 +75,8 @@ const server=createServer(async(req,res)=>{try{
  if(p==='/api/v1/explorer/route')return json(routeFixture);
  if(p==='/api/v1/explorer/detail')return json(items.find(i=>i.id===url.searchParams.get('id')));
  if(['/api/v1/explorer/items','/api/v1/explorer/map'].includes(p)){
-  const matches=url.searchParams.has('related')?items.filter(i=>i.parentId===url.searchParams.get('related')||['PARKING','APPROACH'].includes(i.kind)):p.endsWith('/map')?items:items.filter(i=>(url.searchParams.get('mode')!=='TREE'||i.parentId===(url.searchParams.get('parent')||null))&&(!url.searchParams.get('q')||i.name.toLowerCase().includes(url.searchParams.get('q').toLowerCase())));
+  const related=items.find(i=>i.id===url.searchParams.get('related'));
+  const matches=related?items.filter(i=>i.parentId===related.id||i.kind==='PARKING'&&i.details.places?.includes(related.subjectId)||i.kind==='APPROACH'&&i.details.sectors?.includes(related.subjectId)):p.endsWith('/map')?items:items.filter(i=>(url.searchParams.get('mode')!=='TREE'||i.parentId===(url.searchParams.get('parent')||null))&&(!url.searchParams.get('q')||i.name.toLowerCase().includes(url.searchParams.get('q').toLowerCase())));
   return json({schemaVersion:1,contract:'rockdb.explorer-page.v1',items:matches,total:matches.length,offset:0,limit:50,revision:'fixture',unlocated:0});
  }
  if(p.startsWith('/api/'))return json({error:'Fixture request unavailable'},503);
@@ -101,6 +106,8 @@ try{
    await page.route('**/api/v6/rockdev/map-catalog',async r=>{const response=await r.fetch(),body=await response.json();body.navigationEnabled=true;await r.fulfill({json:body});});
    const name=engine+'-'+app+'-'+(mobile?'mobile':'desktop');
    await page.route('**/api/v1/rockdev/geography',r=>r.fulfill({json:geographyProfile}));
+   await page.route('**/api/v5/rockdev/places/'+accessArea.placeId+'?**',r=>r.fulfill({json:{schemaVersion:6,contract:'topomare.rockdev.place-detail.v6',place:accessArea,ancestorChain:[],capabilities:Object.fromEntries(['rename','lifecycle','position','geometry'].map(key=>[key,{transport:'DIRECT'}]))}}));
+   await page.route('**/api/v5/rockdev/places/'+accessArea.placeId+'/access**',r=>r.fulfill({json:areaAccess}));
    await page.route('**/api/v11/rockdev/places/*/collaboration',r=>r.fulfill({json:{sequence:0,leases:[],presence:[{actor_user_id:'5035850e-c1d8-475e-a7af-e31f15989cdd'}],activity:[]}}));
    await page.route('**/api/v1/rockdev/map-appearance',r=>r.fulfill({json:sharedAppearance}));
    await page.route('**/api/v4/rockdev/actors/labels',r=>r.fulfill({json:{labels:[]}}));
@@ -114,6 +121,7 @@ try{
    await page.route('**/api/v2/rockdev/overlays/**',r=>r.fulfill({status:204}));
    await page.route('**/api/v4/rockdev/navigation/route',r=>r.fulfill({json:routeFixture}));
    await page.route('**/api/v6/rockdev/search?**',async r=>{const response=await r.fetch(),body=await response.json();body.geographic=geographic;await r.fulfill({json:body});});
+   await page.route('**/api/v2/rockdev/geographic-search?**',r=>r.fulfill({json:globalGeographic}));
    await page.route('**/api/v1/explorer/inspect/geology',r=>r.fulfill({json:{schemaVersion:5,contract:'topomare.rockdev.geology-context.v5',observedAt:'2026-10-22T12:00:00Z',source:'LNEG OGC API',samples:[{coordinate:[-9.1,38.4],status:'MISSING',selectedScale:null,units:[],maps:[]}]}}));
    const icnf={schemaVersion:1,releaseId:null,status:'READY',sources:[],expectedSources:0,items:[],nextCursor:null};
    const land={schemaVersion:1,classification:{status:'NO_MATCH',records:[],estimate:'UNCERTAIN',ruleVersion:1,message:null},ownership:{status:'NO_MATCH',category:'UNKNOWN',evidence:[],message:null}};
@@ -176,7 +184,7 @@ try{
       report.cases.push({name,reference:'eebd40cdc7ca9e326c49b50f2b524d06b494b64a',passed:true});
       await page.unrouteAll({behavior:'ignoreErrors'});await context.close();continue;
     }
-    if(process.env.PARITY_OVERLAYS_ONLY!=='yes'){
+    if(process.env.PARITY_OVERLAYS_ONLY!=='yes'&&process.env.PARITY_ACCESS_ONLY!=='yes'){
     await page.goto((app==='rockdev'?dev.base+'/?view=map&map=-9.09%2C38.44%2C14%2C0':dbBase+'/?lng=-9.09&lat=38.44&zoom=14'),{waitUntil:'networkidle'});
     await page.locator('.rockexplorer-toolbar').waitFor({state:'attached'});
     await page.locator('canvas.maplibregl-canvas').waitFor();
@@ -352,8 +360,22 @@ try{
     await host.evaluate(e=>e.scrollTop=0);
     await page.screenshot({path:proof+'/'+name+'-media-expanded.png'});
     }
+    const areaUrl=app==='rockdev'?dev.base+'/?view=list&place='+accessArea.placeId+'&tab=access':dbBase+'/?view=list&selected='+dbId(1)+'&tab=access';
+    await page.goto(areaUrl,{waitUntil:'networkidle'});
+    await page.getByText(areaParking.notes,{exact:true}).waitFor();
+    await page.getByRole('navigation',{name:'Place sections'}).getByRole('button',{name:'Parking',exact:true}).waitFor();
+    await page.screenshot({path:proof+'/'+name+'-area-parking.png'});
     const sectorUrl=app==='rockdev'?dev.base+'/?view=map&place='+phoneSector.placeId+'&map=-9.09%2C38.44%2C14%2C0':dbBase+'/?view=map&selected='+dbId(2)+'&lng=-9.09&lat=38.44&zoom=14';
     await page.goto(sectorUrl,{waitUntil:'networkidle'});
+    if(process.env.PARITY_ACCESS_ONLY==='yes'){
+      await page.locator('.rockexplorer-disclosure > summary').filter({hasText:/^Legend$/}).click();
+      const sectorAccess=page.getByRole('group',{name:'Sector access',exact:true});await sectorAccess.waitFor();
+      for(const label of ['Parking','Approach path · Rockdev','Preferred approach','Parking connection · internal route not mapped'])
+        assert.equal(await sectorAccess.getByText(label,{exact:true}).count(),1);
+      assert.equal(await page.getByRole('switch',{name:'Show Place',exact:true}).count(),0);
+      await page.screenshot({path:proof+'/'+name+'-legend.png'});
+      await page.locator('.rockexplorer-disclosure > summary').filter({hasText:/^Legend$/}).click();
+    }
     await page.locator('.rockexplorer-parking-marker').first().waitFor();
     assert.equal(await page.locator('.rockexplorer-parking-marker').count(),1);
     await page.waitForFunction(()=>document.querySelector('.rockexplorer-map-composition')?.hidden===true);
@@ -367,6 +389,7 @@ try{
       await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
       const stable=await page.evaluate(()=>{window.parkingRefreshObserver.disconnect();return !window.parkingRefreshProbe.removed&&window.parkingRefreshProbe.marker===document.querySelector('.rockexplorer-parking-marker');});
       assert(stable,'Refreshing a sector must preserve its visible parking marker');
+      if(mobile)await page.getByRole('button',{name:'Close search',exact:true}).click();
     }
     const canvasPixels=await sharp(await page.locator('canvas.maplibregl-canvas').screenshot()).ensureAlpha().raw().toBuffer();
     let boundaryPixels=0;for(let n=0;n<canvasPixels.length;n+=4)if(Math.abs(canvasPixels[n]-225)<8&&Math.abs(canvasPixels[n+1]-29)<8&&Math.abs(canvasPixels[n+2]-72)<8)boundaryPixels++;
