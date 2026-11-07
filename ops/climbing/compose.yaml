@@ -88,11 +88,17 @@ services:
     cpus: 2
     environment:
       CLIMBING_DATABASE_URL_FILE: /run/secrets/owner-database-url
+      # Repairs re-route imported approaches over the same trail network the API uses.
+      CLIMBING_GEOGRAPHY_ORIGIN: ${CLIMBING_GEOGRAPHY_ORIGIN:?private geography origin required}
+      CLIMBING_GEOGRAPHY_TOKEN_FILE: /run/secrets/geography-token
+      NODE_EXTRA_CA_CERTS: /run/secrets/ca-certificates
       NODE_OPTIONS: --max-old-space-size=2560
     secrets:
       - {source: owner_database_url, target: owner-database-url, uid: "62014", gid: "62014", mode: 0400}
+      - {source: geography_token, target: geography-token, uid: "62014", gid: "62014", mode: 0400}
+      - {source: ca_certificates, target: ca-certificates, uid: "62014", gid: "62014", mode: 0444}
     command: [services/climbing-api/dist/operator.js, migrate]
-    networks: [database]
+    networks: [database, providers]
 secrets:
   database_password: {file: '${CLIMBING_DATABASE_PASSWORD_FILE:?private owner password required}'}
   api_database_url: {file: '${CLIMBING_API_DATABASE_URL_FILE:?private runtime credential required}'}
