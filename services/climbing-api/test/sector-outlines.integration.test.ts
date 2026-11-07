@@ -117,6 +117,24 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
     // A narrow read resolves the same complete sibling neighbourhood.
     expect((await store.record(sectors[0]!,scopes)).spatial).toEqual(rows[0]!.spatial);
   });
+  it('keeps sectors of different areas off each other\'s ground and inside their own area',async()=>{
+    const areas=await Promise.all([1,2].map(async()=>create(record('AREA',region))));
+    const sectors=await Promise.all(areas.map(async a=>create(record('SECTOR',a))));
+    // Two guides placed their sectors on the same ground: interleaved boulders along one line.
+    const positions=[[-8.0004,-8.0002,-8.0000],[-8.0003,-8.0001,-7.9999]];
+    for(let i=0;i<sectors.length;i++)for(const x of positions[i]!)await create(boulder(sectors[i]!,x,'PUBLIC',40+i*0.00005));
+    const rows=await Promise.all(sectors.map(id=>store.record(id,scopes))),parents=await Promise.all(areas.map(id=>store.record(id,scopes)));
+    for(let i=0;i<rows.length;i++){
+      for(const x of positions[i]!)expect(await covers(rows[i]!.spatial.footprint,point(x,40+i*0.00005))).toBe(true);
+      expect(await covers(parents[i]!.spatial.footprint,rows[i]!.spatial.footprint)).toBe(true);
+    }
+    const overlap=Number((await pool.query(`SELECT ST_Area(ST_Intersection(ST_GeomFromGeoJSON($1),ST_GeomFromGeoJSON($2))) area`,
+      [JSON.stringify(rows[0]!.spatial.footprint),JSON.stringify(rows[1]!.spatial.footprint)])).rows[0].area);
+    expect(overlap).toBeLessThan(1e-20);
+    const areaOverlap=Number((await pool.query(`SELECT ST_Area(ST_Intersection(ST_GeomFromGeoJSON($1),ST_GeomFromGeoJSON($2))) area`,
+      [JSON.stringify(parents[0]!.spatial.footprint),JSON.stringify(parents[1]!.spatial.footprint)])).rows[0].area);
+    expect(areaOverlap).toBeLessThan(1e-20);
+  });
   it('adjusts area and region siblings and retains saved pin coordinates',async()=>{
     const roots=[await create(record('REGION',null)),await create(record('REGION',null))],areas:string[]=[],points:unknown[]=[];
     for(let i=0;i<roots.length;i++){

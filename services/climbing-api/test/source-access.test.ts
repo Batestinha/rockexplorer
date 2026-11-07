@@ -156,9 +156,9 @@ describe('source access contributions',()=>{
 
 const sha=(value:string|Buffer)=>createHash('sha256').update(value).digest('hex');
 /** A pinned OSM release with one residential way from 100 m to 300 m east of the test origin, served by a counting fake of the geography RPC. */
-function networkFixture(){
+function networkFixture(extraEdges:object[]=[]){
   const shard=ApproachNetworkShardSchema.parse({schemaVersion:1,contract:'topomare.rockdev.approach-network-shard.v1',releaseId:'osm-test-release',shardId:'cell-1',
-    bounds:[-9,39,-7,41],edges:[{edgeId:'way-1',wayId:'1',fromNode:'1',toNode:'2',nodeIds:['1','2'],coordinates:[at(100,0),at(300,0)],direction:'BOTH',tags:{highway:'residential',surface:'asphalt'}}]});
+    bounds:[-9,39,-7,41],edges:[{edgeId:'way-1',wayId:'1',fromNode:'1',toNode:'2',nodeIds:['1','2'],coordinates:[at(100,0),at(300,0)],direction:'BOTH',tags:{highway:'residential',surface:'asphalt'}},...extraEdges]});
   const bytes=Buffer.from(canonicalJson(shard));
   const manifest=ApproachNetworkManifestSchema.parse({schemaVersion:1,contract:'topomare.rockdev.approach-network.v1',releaseId:shard.releaseId,createdAt:'2026-11-07T00:00:00Z',
     source:{kind:'OSM_HIGHWAY',snapshot:'test-snapshot',sha256:'c'.repeat(64),license:'ODbL-1.0',attribution:'OpenStreetMap contributors'},
@@ -270,5 +270,42 @@ describe('imported approaches follow the OSM network',()=>{
     expect(unrouted[0]!.contribution.fields.pathSections).toBeUndefined();
     const back=apply(unrouted,first.states);
     expect(planSourceProjection(heads,back.states,all,{approachNetwork:router}).map(p=>p.contribution.fields.pathSections?.length)).toEqual([3]);
+  });
+  it('completes access a source states but does not place: the named parking goes on the nearest road, the described approach is walked to the sector\'s border',async()=>{
+    // A residential road along y=0 and a footpath leaving it at its western end towards the boulders.
+    const f=networkFixture([{edgeId:'way-2',wayId:'2',fromNode:'1',toNode:'3',nodeIds:['1','3'],coordinates:[at(100,0),at(100,200)],direction:'BOTH',tags:{highway:'path'}}]);
+    const region=accessRecord(randomUUID(),'REGION','Region','PUBLIC'),area={...accessRecord(randomUUID(),'AREA','Area','PUBLIC'),parentId:region.id};
+    const sector={...accessRecord(randomUUID(),'SECTOR','Sector','PUBLIC'),parentId:area.id};
+    const rock=(east:number,north:number)=>({...accessRecord(randomUUID(),'BOULDER','Rock','PUBLIC'),parentId:sector.id,
+      spatial:{point:{type:'Point' as const,coordinates:at(east,north)},footprint:null,precision:'APPROXIMATE' as const,horizontalUncertaintyMetres:30,evidenceIds:[]}});
+    const base=new Map<string,RecordState>([region,area,sector,rock(180,240),rock(200,260),rock(220,240)].map(human));
+    const heads=sourceFacts('sector','guide',null);
+    (heads[1]!.fact.value as {parking:{point:unknown}}).parking.point=null; // the guide names the parking but prints no coordinates
+    const aliases=new Map([['climbing_ingest:guide:sector',sector.id]]);
+    // The first projection knows no access record yet, so it holds no shards for it: the parking stays unplaced, the approach without a path.
+    const first=apply(planSourceProjection(heads,base,aliases,{approachNetwork:(await f.network.forLines(importedApproachLines(heads,base)))!}),base);
+    const parkingId=[...first.states.values()].find(s=>s.record.kind==='PARKING')!.record.id,approachId=[...first.states.values()].find(s=>s.record.kind==='APPROACH')!.record.id;
+    expect(first.states.get(parkingId)!.record.spatial.point).toBeNull();expect(first.states.get(approachId)!.record.segmentIds).toEqual([]);
+    const all=new Map([...aliases,...first.aliases]);
+    // The next projection holds the shards around that sector and completes what the source stated.
+    const anchors=importedApproachLines(heads,first.states);expect(anchors).toHaveLength(2);
+    const router=(await f.network.forLines(anchors))!;
+    const second=apply(planSourceProjection(heads,first.states,all,{approachNetwork:router}),first.states);
+    const parking=second.states.get(parkingId)!.record,approach=second.states.get(approachId)!.record;
+    expect(parking.generated).toBe(true);expect(parking.spatial.precision).toBe('APPROXIMATE');
+    expect(approachMetres(parking.spatial.point!.coordinates,at(200,0))).toBeLessThan(1); // the road point nearest the boulders
+    expect(approach.segmentIds).toHaveLength(1);
+    const segment=second.states.get(approach.segmentIds[0]!)!.record;
+    expect(segment.kind).toBe('PATH_SEGMENT');expect(segment.generated).toBe(true);expect(segment.pathSections).toBeUndefined();
+    const line=segment.line!.coordinates;
+    expect(approachMetres(line[0]!,parking.spatial.point!.coordinates)).toBeLessThan(1); // from the parking
+    expect(line.some(p=>approachMetres(p,at(100,200))<1)).toBe(true); // along the footpath
+    expect(approachMetres(line.at(-1)!,at(190,230))).toBeLessThan(60); // to the sector's border, not into it
+    expect(approachMetres(line.at(-1)!,at(200,250))).toBeGreaterThan(20);
+    assertClimbingGraph([...second.states.values()].map(s=>s.record));
+    expect(planSourceProjection(heads,second.states,new Map([...all,...second.aliases]),{approachNetwork:router})).toEqual([]);
+    // A sector whose source states no access gets none.
+    const silent=sourceFacts('sector','guide',null).slice(0,1);
+    expect(planSourceProjection(silent,base,aliases,{approachNetwork:router}).map(p=>p.contribution.fields.kind)).not.toContain('PARKING');
   });
 });

@@ -814,12 +814,33 @@ the morning's sketch-tier decision only for fits anchored on a geocoded locality
 a lone landmark (1–3 km, 25–31 km for the tiled Urso guide placed in Covilhã);
 sketch arrangements anchored on the sector's own located position stay as SKETCH.
 
-Still open from the same decision: generating a parking and an approach for an
-imported sector that states none (the owner reports `sector_without_parking` and
-`sector_without_approach` meanwhile), binding the 228 problems whose source files
-them under a sector or area to their boulders (needs the source read again, not a
-guess), and partitioning displayed outlines across different parentages (the
-display already keeps siblings apart; foreign overlap is reported).
+Follow-up, same evening (1.13.11):
+
+- Displayed outlines partition the ground among all containers of a kind, not only
+  siblings (`sector-outlines.ts`: the Voronoi family is the kind), and each child is
+  still clipped to its parent, so sectors or areas of different parentage never
+  overlap and no child is larger than its parent. Member moves invalidate every
+  measured container of that kind.
+- Access a source states but does not place is completed over the mapped way
+  network (`access-completion.ts`, run inside `planSourceProjection` when the network
+  is configured): a parking the source names without coordinates is put on the
+  nearest drivable road (residential, service, unclassified, tertiary, secondary,
+  living street) within 2 km of its sector's fixed ground, marked `generated` and
+  APPROXIMATE (150 m) and reported as `parking_placed_by_owner`; an approach the
+  source describes without a line is walked from that parking over the network to
+  the way nearest the sector (600 m) and finished at the sector's border, as one
+  generated PATH_SEGMENT (plain line, no sections), reported as
+  `approach_walked_by_owner`. Nothing is made for a sector whose source states no
+  access. The projection holds the shards around such sectors
+  (`accessCompletionAnchors`), so completion lands on the delivery after the access
+  record first exists, and `repair-source-access` applies it to retained records.
+- `operator.js reset-corrections <uuid> <field> <id,...>` is the editor's reset run by
+  the owner, used once for the four Penoita sectors whose hull outlines survived in
+  migration-written spatial corrections.
+- On the producer side, `problem_homes` (Rockingest) reads the page that lists a
+  problem filed under a sector or area once more, asking only which of the boulders
+  that page shows holds it; the answer is a parent relation delivered like the
+  engine's other readings, and the owner's parent rule puts the problem on its boulder.
 
 ## Sector outline containment — deployed 2026-11-06
 

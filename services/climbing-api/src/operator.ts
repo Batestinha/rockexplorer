@@ -17,6 +17,7 @@ import {repairSourceIntegrity} from './repair-source-integrity.js';
 import {repairAccessParents} from './repair-access-parents.js';
 import {approachNetworkFromEnvironment} from './approach-network-client.js';
 import {summarizeImportFindings} from './import-findings.js';
+import {resetCorrections} from './reset-corrections.js';
 
 async function privateInput(path:string,maximum:number){
   if(!isAbsolute(path))throw Error('An absolute private input path is required');
@@ -24,7 +25,7 @@ async function privateInput(path:string,maximum:number){
   try{const st=await fd.stat();if(!st.isFile()||st.size<1||st.size>maximum||(st.mode&0o077)!==0)throw Error('Invalid private input');
     return await fd.readFile('utf8');}finally{await fd.close();}
 }
-const command=z.enum(['migrate','convert','plan','backfill','compare','refresh-sector-outlines','repair-grouping','repair-container-hierarchy','restore-access-metadata','repair-source-access','repair-source-integrity','repair-access-parents','import-findings']).parse(process.argv[2]);
+const command=z.enum(['migrate','convert','plan','backfill','compare','refresh-sector-outlines','repair-grouping','repair-container-hierarchy','restore-access-metadata','repair-source-access','repair-source-integrity','repair-access-parents','import-findings','reset-corrections']).parse(process.argv[2]);
 let pool:pg.Pool|undefined;
 try{
   if(command==='convert'){
@@ -61,6 +62,10 @@ try{
       console.info(JSON.stringify(await repairSourceAccess(pool,z.string().uuid().parse(process.argv[3]),process.argv[4],approachNetwork)));
     }else if(command==='repair-source-integrity'){
       console.info(JSON.stringify(await repairSourceIntegrity(pool,z.string().uuid().parse(process.argv[3]),process.argv[4])));
+    }else if(command==='reset-corrections'){
+      // The editor's reset, run by the owner: drop one field's human correction on the named records so the
+      // source resolution shows again. reset-corrections <mutation-uuid> <field> <record-id>[,<record-id>...]
+      console.info(JSON.stringify(await resetCorrections(pool,z.string().uuid().parse(process.argv[3]),z.string().parse(process.argv[4]),z.string().parse(process.argv[5]).split(','))));
     }else if(command==='import-findings'){
       // What imports still lack, by reason and by source: the same rows the API serves editors and producers.
       console.info(JSON.stringify(await summarizeImportFindings(pool)));

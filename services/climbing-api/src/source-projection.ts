@@ -13,6 +13,7 @@ import type {ApproachCoordinate} from '../../../dist/climbing/approach-network.j
 import type {ImportApproachNetwork,ImportApproachRouter} from './approach-network-client.js';
 import {resolveSourceParents,sourceEvidenceTree} from './source-integrity.js';
 import {evaluateImportPolicy} from './import-policy.js';
+import {OWNER_PLACED_PARKING_METRES,accessCompletionAnchors,completeSourceAccess} from './access-completion.js';
 
 export type SourceHead=CurrentSourceFact&{sourceSystem:'CLIMBING_INGEST'|'ROCKDEV';sourceId:string};
 type Group={producer:SourceHead['sourceSystem'];sourceId:string;subjectId:string;key:string;bare:string;rows:CurrentSourceFact[];visibility:Visibility};
@@ -32,10 +33,12 @@ export type SourceProjectionOptions={
   /** The current OSM approach network, prepared for `importedApproachLines(heads)`; imported lines route over it like drawn ones. */
   approachNetwork?:ImportApproachRouter|undefined};
 /** The linked-map lines of every retained approach claim: what the approach network must be prepared for before planning. */
-export function importedApproachLines(heads:readonly SourceHead[]):ApproachCoordinate[][]{
+export function importedApproachLines(heads:readonly SourceHead[],states?:ReadonlyMap<string,RecordState>):ApproachCoordinate[][]{
   const lines:ApproachCoordinate[][]=[];
   for(const head of heads){if(head.fact.operation!=='upsert'||head.fact.field!=='approach_route')continue;
     const claim=ApproachClaimSchema.safeParse(head.fact.value);if(claim.success&&claim.data.line)lines.push(claim.data.line.coordinates);}
+  // Stated access without geometry is completed over the network too: hold the shards around those sectors.
+  if(states)lines.push(...accessCompletionAnchors(states));
   return lines;
 }
 export function planSourceProjection(heads:readonly SourceHead[],states:ReadonlyMap<string,RecordState>,retainedAliases:ReadonlyMap<string,string>,options:SourceProjectionOptions={}){
@@ -204,18 +207,38 @@ export function planSourceProjection(heads:readonly SourceHead[],states:Readonly
       precision:place.position?'APPROXIMATE':'UNKNOWN',evidenceIds:[]};
     put(id,{key,revision:through,withdrawn:false,fields,claimIds:[]},[place.id,'climbing_ingest:'+place.id]);
   }
+  const previewOf=()=>{
+    const preview=new Map(states);
+    for(const {target,claim} of queue){
+      const id=aliases.get(target)??target,before=preview.get(id);
+      const value={...claim,revision:Math.max(through,claim.revision,(before?.contributions.find(c=>c.key===claim.key)?.revision??0)+1)};
+      if(before)preview.set(id,contribute(before,value));else if(!value.withdrawn)preview.set(id,newSourceRecord(id,value));
+    }
+    return preview;
+  };
+  // Access a source states but does not place is completed over the mapped way network: a named
+  // parking goes on the nearest drivable road to its sector, a described approach is walked from
+  // that parking to the sector's border. Nothing is made for a sector whose source states no access.
+  if(options.approachNetwork){
+    const completion=completeSourceAccess({claims:queue,preview:previewOf(),network:options.approachNetwork,resolve:target=>aliases.get(target)??target,identity:key=>known(key)??identity(key)});
+    for(const item of queue){
+      const id=aliases.get(item.target)??item.target;
+      const parking=completion.parkings.get(id);
+      if(parking&&item.claim.fields.kind==='PARKING'&&!item.claim.withdrawn&&!item.claim.fields.spatial.point)
+        item.claim={...item.claim,fields:{...item.claim.fields,generated:true,spatial:{...item.claim.fields.spatial,point:{type:'Point',coordinates:parking.point},
+          precision:'APPROXIMATE',horizontalUncertaintyMetres:OWNER_PLACED_PARKING_METRES,evidenceIds:[]}}};
+      const walked=completion.approaches.get(id);
+      if(walked&&item.claim.fields.kind==='APPROACH'&&!item.claim.withdrawn&&!item.claim.fields.segmentIds.length)
+        item.claim={...item.claim,fields:{...item.claim.fields,segmentIds:walked.segmentIds}};
+    }
+    for(const segment of completion.segments){generatedKeys.add(segment.key);put(segment.id,segment.contribution,segment.aliases);}
+  }
   for(const [id,state] of states)for(const contribution of state.contributions)
     if(['source_topology:','source_context:','source_access:'].some(prefix=>contribution.key.startsWith(prefix))&&!contribution.withdrawn&&!generatedKeys.has(contribution.key))
       put(id,{...contribution,withdrawn:true,revision:through},[]);
   // What falls short of a complete import stays a private draft. The policy reads the
   // planned graph; a person's visibility correction on the record still wins over the cap.
-  const preview=new Map(states);
-  for(const {target,claim} of queue){
-    const id=aliases.get(target)??target,before=preview.get(id);
-    const value={...claim,revision:Math.max(through,claim.revision,(before?.contributions.find(c=>c.key===claim.key)?.revision??0)+1)};
-    if(before)preview.set(id,contribute(before,value));else if(!value.withdrawn)preview.set(id,newSourceRecord(id,value));
-  }
-  const policy=evaluateImportPolicy(preview);
+  const policy=evaluateImportPolicy(previewOf());
   for(const item of queue){
     const id=aliases.get(item.target)??item.target;
     if(!policy.held.has(id)||!CAPPED_KEYS.some(prefix=>item.claim.key.startsWith(prefix))||item.claim.withdrawn||item.claim.fields.visibility==='PRIVATE')continue;
@@ -261,7 +284,7 @@ export class SourceProjector{
       sequence:Number(row.sequence),receivedAt:new Date(row.received_at).toISOString(),fact:ReviewedFactRevisionV1Schema.parse(row.fact)}));
     const aliases=new Map<string,string>(aliasRows.map(row=>[row.alias,row.record_id]));
     // Network shards are fetched (and cached per process) before the plan, which stays synchronous.
-    const approachNetwork=this.approachNetwork?await this.approachNetwork.forLines(importedApproachLines(heads)):undefined;
+    const approachNetwork=this.approachNetwork?await this.approachNetwork.forLines(importedApproachLines(heads,states)):undefined;
     await this.store.projectSources(client,input.actor,input.payload.idempotencyKey,planSourceProjection(heads,states,aliases,{approachNetwork}));
   }
 }

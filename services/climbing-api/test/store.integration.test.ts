@@ -388,7 +388,7 @@ suite('climbing database transactions',()=>{
     const rejected=randomUUID();await expect(store.batch(actor,{mutationId:rejected,commands:[
       {operation:'EDIT',id,edit:{expectedRevision:1,patch:{name:'Uncommitted'},reset:[]}},
       {operation:'EDIT',id:sector,edit:{expectedRevision:1,patch:{parentId:null},reset:[]}},
-    ]})).rejects.toThrow(/Every area needs a region and every sector needs an area/u);
+    ]})).rejects.toThrow(/Every area needs a region and every sector needs an area|Every boulder and low cliff needs a sector, area and region/u);
     expect((await store.record(id,['PUBLIC','MEMBERS']))).toMatchObject({revision:1,name:'Synthetic place',parentId:sector});
     expect((await store.record(sector,['PUBLIC','MEMBERS'])).parentId).toBe(hierarchyArea);
     expect((await pool.query('SELECT count(*)::int n FROM climbing.mutations WHERE mutation_id=$1',[rejected])).rows[0].n).toBe(0);

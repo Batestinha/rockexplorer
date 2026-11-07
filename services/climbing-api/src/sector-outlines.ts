@@ -21,7 +21,7 @@ export function invalidateSectorOutlines(current:ReadonlyMap<string,RecordState>
   const visit=(record:ClimbingRecord|undefined,graph:ReadonlyMap<string,RecordState>)=>{
     let r=record;const seen=new Set<string>();
     while(r&&!seen.has(r.id)){
-      seen.add(r.id);if(container(r)){affected.add(r.id);families.add(JSON.stringify([r.kind,r.parentId]));}
+      seen.add(r.id);if(container(r)){affected.add(r.id);families.add(r.kind);}
       r=r.parentId?graph.get(r.parentId)?.record:undefined;
     }
   };
@@ -41,7 +41,7 @@ export function invalidateSectorOutlines(current:ReadonlyMap<string,RecordState>
   }
   // A member moving may change the shared edge on either side. Saved maps need
   // normal revisions for all affected sibling families, not only its parent.
-  for(const {record} of after.values())if(container(record)&&measured.has(record.id)&&families.has(JSON.stringify([record.kind,record.parentId])))affected.add(record.id);
+  for(const {record} of after.values())if(container(record)&&measured.has(record.id)&&families.has(record.kind))affected.add(record.id);
   for(let grew=true;grew;){grew=false;for(const {record} of after.values())if(container(record)&&measured.has(record.id)&&record.parentId&&affected.has(record.parentId)&&!affected.has(record.id)){affected.add(record.id);grew=true;}}
   for(const id of affected)if(!changed.has(id)){
     const before=current.get(id);if(before)changed.set(id,{...before,record:{...before.record,revision:before.record.revision+1}});
@@ -52,6 +52,9 @@ export function invalidateSectorOutlines(current:ReadonlyMap<string,RecordState>
  * outside its sector. Resolve the displayed outline from the current authorized
  * membership. Hidden coordinates must never enlarge an audience's outline.
  * Physical positions, uncertainty, source claims and training evidence stay intact.
+ * Containers of one kind partition the ground among their members' Voronoi cells
+ * whatever their parentage, so two sectors of different areas never overlap, and
+ * each child is then clipped to its parent, so no child is larger than its parent.
  */
 export async function sectorOutlines(db:Pick<PoolClient,'query'>,records:readonly ClimbingRecord[],
   visibilities:readonly Visibility[],includeArchived=false,cacheOwner:object=db):Promise<ClimbingRecord[]>{
@@ -79,7 +82,9 @@ export async function sectorOutlines(db:Pick<PoolClient,'query'>,records:readonl
       SELECT id,state->'record' r FROM climbing.records
       WHERE id IN(SELECT id FROM climbing.${readable}($1::text[]))
     ), siblings AS (
-      SELECT v.id,v.r,coalesce(v.r->>'parentId','')||':'||(v.r->>'kind') family,
+      -- Every container of one kind shares one partition: sectors of different areas, like siblings,
+      -- never cover the same ground. Nesting below then keeps each child inside its parent.
+      SELECT v.id,v.r,(v.r->>'kind') family,
         (v.r->>'generated')::boolean AND v.r->'sources'='[]'::jsonb AND
           coalesce(v.r#>>'{grouping,membership}','AUTOMATIC')='AUTOMATIC' automatic
       FROM visible v WHERE v.r->>'kind' IN('SECTOR','AREA','REGION')

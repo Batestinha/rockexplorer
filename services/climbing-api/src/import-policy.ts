@@ -21,6 +21,7 @@ export const IMPORT_FINDING_CODES=[
   'boulder_without_problems','boulder_unplaced','boulder_sketch_position',
   'sector_without_boulders','sector_without_parking','sector_without_approach','sector_overlaps_foreign_sector',
   'container_without_content','approach_without_path','approach_without_parking','parking_inside_sector','parking_unplaced',
+  'parking_placed_by_owner','approach_walked_by_owner',
 ] as const;
 export type ImportFindingCode=typeof IMPORT_FINDING_CODES[number];
 /** Findings that keep the record a private draft until they are resolved. */
@@ -128,10 +129,12 @@ export function evaluateImportPolicy(states:ReadonlyMap<string,RecordState>):Imp
     const state=states.get(id)!,record=active.get(id);if(!record||!imported(state))continue;
     if(record.kind==='APPROACH'){
       if(!record.segmentIds.length)note(record,'approach_without_path');
+      else if(record.segmentIds.every(id=>active.get(id)?.generated))note(record,'approach_walked_by_owner',{segmentIds:record.segmentIds});
       if(!record.parkingId)note(record,'approach_without_parking');
     }
     if(record.kind==='PARKING'){
       if(!record.spatial.point){note(record,'parking_unplaced');continue;}
+      if(record.generated)note(record,'parking_placed_by_owner',{horizontalUncertaintyMetres:record.spatial.horizontalUncertaintyMetres});
       const [x,y]=record.spatial.point.coordinates;
       const inside=[...grounds].filter(([,ring])=>inRing(ring,x,y)).map(([sector])=>sector);
       if(inside.length)note(record,'parking_inside_sector',{sectorIds:inside});

@@ -4,7 +4,7 @@ import {z} from 'zod';
 import {canonicalJson} from '../../../dist/map/canonical-json.js';
 import {ApproachNetworkManifestSchema,ApproachNetworkShardSchema,approachNetworkShardsForAnchors,
   type ApproachCoordinate,type ApproachNetworkManifest,type ApproachNetworkShard,type ApproachSection} from '../../../dist/climbing/approach-network.js';
-import {MAXIMUM_FOLLOW_ANCHORS,prepareApproachNetwork,routeApproachLine,
+import {MAXIMUM_FOLLOW_ANCHORS,nearestApproachEdge,prepareApproachNetwork,routeApproachLine,snapApproach,ApproachSnapError,
   type ApproachNetworkBinding,type ApproachNetworkPrepared} from '../../../dist/climbing/approach-pathfinding.js';
 
 const digest=(bytes:string|Buffer)=>createHash('sha256').update(bytes).digest('hex');
@@ -57,8 +57,16 @@ export class GeographyApproachNetworkClient implements ApproachNetworkSource{
   async shard(releaseId:string,shardId:string){return this.call('network.shard',[releaseId,shardId],16*1024**2);}
 }
 
-/** Routes one imported line over the network release it was prepared for. */
-export type ImportApproachRouter={binding:ApproachNetworkBinding;route(line:readonly ApproachCoordinate[],radiusMetres:number):ApproachSection[]|undefined};
+/** Roads a car reaches a parking by. Paths, tracks and steps are walked, not driven to. */
+export const DRIVABLE_HIGHWAYS:ReadonlySet<string>=new Set(['residential','service','unclassified','tertiary','tertiary_link','secondary','secondary_link','living_street']);
+/** Routes one imported line over the network release it was prepared for; connects a parking to
+ * a sector over it; finds the nearest mapped way (or drivable road) to a point. */
+export type ImportApproachRouter={binding:ApproachNetworkBinding;
+  route(line:readonly ApproachCoordinate[],radiusMetres:number):ApproachSection[]|undefined;
+  /** The shortest walk between two points each within `radiusMetres` of a mapped way, or nothing. */
+  connect(from:ApproachCoordinate,to:ApproachCoordinate,radiusMetres:number):{coordinates:ApproachCoordinate[];distanceMetres:number}|undefined;
+  /** The nearest point on a mapped way (a drivable road when `drivable`) within `radiusMetres`, or nothing. */
+  nearest(point:ApproachCoordinate,radiusMetres:number,drivable:boolean):{coordinate:ApproachCoordinate;distanceMetres:number;highway:string}|undefined};
 type Log=(event:Record<string,unknown>)=>void;
 /** The same selection bounds Rockdev applies to one Follow section, per imported line; one run of the projection keeps at most a Rockdev selection of shard bytes. */
 const LINE_SHARDS=256,LINE_BYTES=64*1024**2,RUN_BYTES=64*1024**2,CACHE_BYTES=64*1024**2,MANIFESTS=4,PREPARED=4;
@@ -129,15 +137,33 @@ export class ImportApproachNetwork{
     if(skipped)this.log({event:'climbing-approach-lines-beyond-network-budget',lines:skipped});
     if(late)this.log({event:'climbing-approach-lines-after-network-time-budget',lines:late});
     const prepared=new Map<string,ApproachNetworkPrepared>(),log=this.log,releaseId=manifest.releaseId;
+    const selection=(line:readonly ApproachCoordinate[])=>{
+      const descriptors=ImportApproachNetwork.descriptors(manifest,line),shards:ApproachNetworkShard[]=[];
+      for(const descriptor of descriptors){const shard=held.get(`${releaseId}:${descriptor.shardId}`);if(!shard)return undefined;shards.push(shard);}
+      if(!shards.length)return undefined;
+      const key=descriptors.map(d=>d.shardId).join(',');let network=prepared.get(key);
+      if(!network){network=prepareApproachNetwork(shards);while(prepared.size>=PREPARED)prepared.delete(prepared.keys().next().value!);prepared.set(key,network);}
+      return {shards,network};
+    };
     return {binding,route(line,radiusMetres){
       try{
-        const descriptors=ImportApproachNetwork.descriptors(manifest,line),shards:ApproachNetworkShard[]=[];
-        for(const descriptor of descriptors){const shard=held.get(`${releaseId}:${descriptor.shardId}`);if(!shard)return undefined;shards.push(shard);}
-        if(!shards.length)return undefined;
-        const key=descriptors.map(d=>d.shardId).join(',');let network=prepared.get(key);
-        if(!network){network=prepareApproachNetwork(shards);while(prepared.size>=PREPARED)prepared.delete(prepared.keys().next().value!);prepared.set(key,network);}
-        return routeApproachLine(shards,binding!,line,radiusMetres,{prepared:network});
+        const held=selection(line);if(!held)return undefined;
+        return routeApproachLine(held.shards,binding!,line,radiusMetres,{prepared:held.network});
       }catch(error){log({event:'climbing-approach-line-unrouted',reason:reason(error)});return undefined;}
+    },connect(from,to,radiusMetres){
+      try{
+        const held=selection([from,to]);if(!held)return undefined;
+        const result=snapApproach(held.shards,[from,to],radiusMetres,{prepared:held.network});
+        return {coordinates:result.coordinates,distanceMetres:result.distanceMetres};
+      }catch(error){if(!(error instanceof ApproachSnapError))log({event:'climbing-approach-connection-unrouted',reason:reason(error)});return undefined;}
+    },nearest(point,radiusMetres,drivable){
+      try{
+        const held=selection([point,point]);if(!held)return undefined;
+        const edges=drivable?held.network.edges.filter(edge=>DRIVABLE_HIGHWAYS.has(edge.tags.highway??'')):held.network.edges;
+        if(!edges.length)return undefined;
+        const found=nearestApproachEdge(point,edges,radiusMetres);
+        return {coordinate:found.coordinate,distanceMetres:found.distance,highway:found.edge.tags.highway??''};
+      }catch(error){if(!(error instanceof ApproachSnapError))log({event:'climbing-approach-nearest-unavailable',reason:reason(error)});return undefined;}
     }};
   }
 }
