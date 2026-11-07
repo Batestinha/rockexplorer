@@ -27,7 +27,8 @@ export async function repairSourceAccess(pool:Pool,mutationId:string,expectedSha
     const heads:SourceHead[]=rows.map(row=>({sourceSystem:row.source_system,sourceId:row.source_id,sequence:Number(row.sequence),
       receivedAt:new Date(row.received_at).toISOString(),fact:ReviewedFactRevisionV1Schema.parse(row.fact)}));
     const aliases=new Map<string,string>(aliasRows.map(row=>[row.alias,row.record_id]));
-    const plan=planSourceProjection(heads,states,aliases).filter(p=>['PARKING','APPROACH','PATH_SEGMENT'].includes(p.contribution.fields.kind));
+    const plan=planSourceProjection(heads,states,aliases).filter(p=>['PARKING','APPROACH','PATH_SEGMENT'].includes(p.contribution.fields.kind)&&
+      (p.contribution.key.startsWith('climbing_ingest:')||p.contribution.key.startsWith('source_access:')));
     const planSha256=canonicalHash({plan,revisions:[...states].map(([id,state])=>[id,state.record.revision])});
     const changes=plan.map(p=>({id:p.id,from:states.get(p.id)?.record.kind??null,to:p.contribution.fields.kind,
       name:p.contribution.fields.name,withdrawn:p.contribution.withdrawn}));
