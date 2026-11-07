@@ -44,7 +44,7 @@ export function mapHitHighlightColor(hit:{kind:string;objectType:string}|undefin
 export function containerFootprintGeoJson(footprints:readonly MapContainerFootprint[],colors?:ContainerBoundaryColors):GeoJSON.FeatureCollection {
   return {type:'FeatureCollection',features:orderedContainerFootprints(footprints).flatMap(({place,active,interactive,faded})=>place.footprint?[{
     type:'Feature',id:place.placeId,geometry:place.footprint,
-    properties:{id:place.placeId,placeId:place.placeId,name:place.name,kind:place.kind,active,interactive,...containerFootprintStyle(place.kind,active,colors,faded)},
+    properties:{id:place.placeId,placeId:place.placeId,name:place.name,kind:place.kind,active,interactive,sketch:Boolean(place.sketch),...containerFootprintStyle(place.kind,active,colors,faded)},
   }]:[])};
 }
 export const CONTAINER_SOURCE='rockdev-selected-footprint';
@@ -57,6 +57,9 @@ export function updateContainerFootprints(map:LibreMap,footprints:readonly MapCo
     layout:{'fill-sort-key':['get','order']},paint:{'fill-color':['get','color'],'fill-opacity':['get','opacity']}},before);
   map.addLayer({id:CONTAINER_SOURCE+'-casing',type:'line',source:CONTAINER_SOURCE,
     layout:{'line-sort-key':['get','order']},paint:{'line-color':CONTAINER_BOUNDARY_CASING,'line-width':['+',['get','width'],2],'line-opacity':['get','lineOpacity']}},before);
-  map.addLayer({id:CONTAINER_SOURCE+'-line',type:'line',source:CONTAINER_SOURCE,
+  map.addLayer({id:CONTAINER_SOURCE+'-line',type:'line',source:CONTAINER_SOURCE,filter:['!=',['get','sketch'],true],
     layout:{'line-sort-key':['get','order']},paint:{'line-color':['get','color'],'line-width':['get','width'],'line-opacity':['get','lineOpacity']}},before);
+  // A place whose boulders are only placed by a guide's sketch is outlined with a dashed line: the drawing is right, the ground is not surveyed.
+  map.addLayer({id:CONTAINER_SOURCE+'-sketch',type:'line',source:CONTAINER_SOURCE,filter:['==',['get','sketch'],true],
+    layout:{'line-sort-key':['get','order']},paint:{'line-color':['get','color'],'line-width':['get','width'],'line-opacity':['get','lineOpacity'],'line-dasharray':[2,2]}},before);
 }

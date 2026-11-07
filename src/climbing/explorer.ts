@@ -109,7 +109,7 @@ export class ClimbingExplorerIndex{
       byteSize:m.byteSize??null,mimeType:m.mimeType??null,status:m.status==='READY'&&m.sha256&&m.byteSize&&m.mimeType?'READY' as const:'PENDING' as const,
       revisionId:m.versionId??null,attribution:m.attribution??'',...(m.provider?{provider:m.provider,assetId:m.assetId}:{})}));
     const direct=this.children.get(id)??[],details:Record<string,unknown>={
-      approximate:r.spatial.precision!=='PRECISE',horizontalUncertaintyMetres:r.spatial.horizontalUncertaintyMetres,
+      approximate:r.spatial.precision!=='PRECISE',sketch:r.spatial.precision==='SKETCH',horizontalUncertaintyMetres:r.spatial.horizontalUncertaintyMetres,
       grade:r.grade?.value??null,gradeValue:r.grade?.value??null,gradeSystem:r.grade?.system??null,
       characteristics:[...r.characteristics.map(value=>({...value,resolution:'DIRECT'})),
         ...(r.kind==='APPROACH'&&distance&&distance<=100000?[{key:'APPROACH_DISTANCE',valueSchemaVersion:1,resolution:'DERIVED',value:approachDistanceCharacteristic(distance)}]:[])],

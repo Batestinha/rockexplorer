@@ -7,6 +7,8 @@ export interface SourceSubjectFact {sequence:number;subjectKind:string;field:str
 export interface SourceSubjectPlace {
   subjectKind:string|undefined;name:string;description:string;grade:string|null;parentId:string|null;
   position:{type:'Point';coordinates:[number,number]}|null;positionUncertaintyMetres:number|null;positionSequence:number|null;
+  /** The position is only the sketch's arrangement around a known anchor, so its scale and direction are guesses. */
+  positionSketch:boolean;
   /** How far off the position may be: a printed coordinate counts as exact, a position that states nothing as unknown. */
   positionMetres:number|null;
   /** The polygon a source gives for the subject, or the extent stated with its position. */
@@ -24,6 +26,13 @@ function effectiveMetres(value:Record<string,any>){
   return typeof stated==='number'?stated:record(value.raw).basis==='printed_coordinates'?0:UNKNOWN_METRES;
 }
 function geometryType(value:Record<string,any>){return record(record(value.normalized).geometry).type;}
+export const SKETCH_WARNING='sketch_arrangement_only';
+/** A position the producer marks as the sketch's arrangement only, or one too rough to say where in a place something is. */
+export function sketchOnly(value:Record<string,any>){
+  const warnings=record(value.normalization).warnings;
+  return Array.isArray(warnings)&&warnings.includes(SKETCH_WARNING)||effectiveMetres(value)>SKETCH_METRES;
+}
+export const SKETCH_METRES=100;
 
 export function sourceSubjectPlace(facts:readonly SourceSubjectFact[]):SourceSubjectPlace{
   const active=facts.filter(fact=>(fact.operation??'upsert')==='upsert').sort((a,b)=>b.sequence-a.sequence);
@@ -44,6 +53,7 @@ export function sourceSubjectPlace(facts:readonly SourceSubjectFact[]):SourceSub
   const metres=position?record(position.value.positionalUncertainty).horizontalMetres:undefined;
   return {subjectKind,name,description:text('description')??text('notes')??'',grade:text('grade'),parentId,position:position?record(position.value.normalized).geometry:null,
     positionUncertaintyMetres:typeof metres==='number'?metres:null,positionSequence:position?.fact.sequence??null,
+    positionSketch:position?sketchOnly(position.value):false,
     positionMetres:position?effectiveMetres(position.value):null,
     footprint:boundary?record(boundary.value.normalized).geometry:position?.value.extent??null};
 }
@@ -64,6 +74,8 @@ export const sourceSubjectSql={
   parentId:`coalesce((array_agg(fact#>>'{value,targetSourceSubjectId}' ORDER BY sequence DESC) FILTER(WHERE field='subject_relation' AND fact#>>'{value,relation}'='parent' AND fact#>>'{value,targetSourceSubjectId}' IS NOT NULL))[1],
     (array_agg(fact#>>'{value,subject,parentSourceSubjectId}' ORDER BY sequence DESC) FILTER(WHERE field='spatial_observation' AND fact#>>'{value,subject,parentSourceSubjectId}' IS NOT NULL))[1])`,
   position:`(array_agg(fact#>'{value,normalized,geometry}' ORDER BY ${POSITION_ORDER}) FILTER(WHERE ${POSITION_FILTER}))[1]`,
+  positionSketch:`coalesce((array_agg(coalesce(fact#>'{value,normalization,warnings}','[]'::jsonb) ? '${SKETCH_WARNING}'
+    OR coalesce((fact#>>'{value,positionalUncertainty,horizontalMetres}')::float8,CASE WHEN fact#>>'{value,raw,basis}'='printed_coordinates' THEN 0 ELSE ${UNKNOWN_METRES} END)>${SKETCH_METRES} ORDER BY ${POSITION_ORDER}) FILTER(WHERE ${POSITION_FILTER}))[1],false)`,
   footprint:`coalesce((array_agg(fact#>'{value,normalized,geometry}' ORDER BY sequence DESC) FILTER(WHERE field='spatial_observation' AND fact#>>'{value,normalized,geometry,type}'='Polygon' AND fact#>>'{value,role}' IN('boundary','subject_position')))[1],
     nullif((array_agg(fact#>'{value,extent}' ORDER BY ${POSITION_ORDER}) FILTER(WHERE ${POSITION_FILTER}))[1],'null'::jsonb))`,
 };

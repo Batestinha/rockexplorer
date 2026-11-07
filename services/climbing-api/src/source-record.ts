@@ -55,8 +55,9 @@ export function sourceRecordContribution(input:{key:string;sourceId:string;subje
   fields.sources=[{sourceId:input.sourceId,subjectId:input.subjectId}];
   const point=input.display?input.display.point:resolved.position,footprint=input.display?input.display.footprint:PolygonSchema.nullable().parse(resolved.footprint);
   const uncertainty=canonicalValue(point)===canonicalValue(resolved.position)?resolved.positionUncertaintyMetres:null;
+  const sketch=canonicalValue(point)===canonicalValue(resolved.position)&&resolved.positionSketch;
   fields.spatial={point,footprint,horizontalUncertaintyMetres:uncertainty,
-    precision:point?uncertainty!==null&&uncertainty<=10?'PRECISE':'APPROXIMATE':'UNKNOWN',
+    precision:point?sketch?'SKETCH':uncertainty!==null&&uncertainty<=10?'PRECISE':'APPROXIMATE':'UNKNOWN',
     evidenceIds:active.filter(r=>r.fact.field==='spatial_observation').map(r=>r.fact.revisionId).sort()};
   fields.stage=active.length?(input.established?'DEVELOPMENT_ADVANCED':'POTENTIAL_UNVISITED'):'ARCHIVED';
   const statedStage=active.filter(row=>row.fact.field==='development_stage').at(-1);

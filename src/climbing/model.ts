@@ -35,7 +35,8 @@ export const SourceReferenceSchema=z.object({sourceId:RecordIdSchema,subjectId:R
 export const SpatialEvidenceSchema=z.object({
   point:PointSchema.nullable(),footprint:FootprintSchema.nullable(),
   horizontalUncertaintyMetres:z.number().finite().nonnegative().max(20_000_000).nullable(),
-  precision:z.enum(['PRECISE','APPROXIMATE','UNKNOWN']),
+  /** SKETCH: the arrangement of a guide's sketch around a known anchor; it says which place, roughly, not where in it. */
+  precision:z.enum(['PRECISE','APPROXIMATE','SKETCH','UNKNOWN']),
   evidenceIds:z.array(RecordIdSchema).max(1000),
   measurement:z.object({method:z.enum(['MANUAL','GPS','MERGIN']),observedAt:z.string().datetime({offset:true}).nullable()}).strict().optional(),
 }).strict().superRefine((spatial,ctx)=>{

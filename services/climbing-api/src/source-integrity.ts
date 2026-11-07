@@ -16,6 +16,30 @@ export function unsupportedSourceGuess({fact}:CurrentSourceFact):boolean{
 /** Choose a more specific asserted parent only when all other candidates are
  * its ancestors. Page order, delivery order and geographic proximity convey no
  * relationship authority. Conflicting branches remain unresolved. */
+const plainName=(text:string)=>text.normalize('NFD').replace(/\p{M}/gu,'').toLocaleLowerCase().replace(/[^\p{L}\p{N}]+/gu,'');
+const HEADING_SPLIT=/\s*[&,;]\s*|\s+\be\b\s+|\s+\band\b\s+/iu;
+
+/** Sector headings that only join other sectors' names, each with the sectors it names, per source.
+ * A guide prints "ÉDEN, CANAL & ARCA" over three sectors' pages: a rock filed under the heading
+ * and under Arca is in Arca, the heading standing over it. */
+export function sectorHeadings(subjects:readonly SourceSubjectFacts[]):Map<string,Set<string>>{
+  const sectors=new Map<string,{source:string;subject:string;name:string}>();
+  for(const subject of subjects){
+    const place=sourceSubjectPlace(subject.facts);
+    if(place.subjectKind==='sector')sectors.set(subject.sourceId+':'+subject.subjectId,{source:subject.sourceId,subject:subject.subjectId,name:place.name});
+  }
+  const byName=new Map<string,Set<string>>();
+  for(const [key,sector] of sectors){const name=sector.source+':'+plainName(sector.name);byName.set(name,(byName.get(name)??new Set()).add(key));}
+  const over=new Map<string,Set<string>>();
+  for(const [key,sector] of sectors){
+    const pieces=sector.name.split(HEADING_SPLIT).filter(Boolean);
+    if(pieces.length<2)continue;
+    const parts=pieces.map(piece=>new Set([...byName.get(sector.source+':'+plainName(piece))??[]].filter(other=>other!==key)));
+    if(parts.every(found=>found.size))over.set(key,new Set(parts.flatMap(found=>[...found])));
+  }
+  return over;
+}
+
 export function resolveSourceParents(subjects:readonly SourceSubjectFacts[]):SourceSubjectFacts[]{
   const edges=new Map<string,Set<string>>(),key=(source:string,subject:string)=>source+':'+subject;
   for(const subject of subjects){
@@ -25,10 +49,14 @@ export function resolveSourceParents(subjects:readonly SourceSubjectFacts[]):Sou
     const embedded=active.filter(f=>f.field==='spatial_observation').map(f=>(f.value as {subject?:{parentSourceSubjectId?:string}})?.subject?.parentSourceSubjectId);
     edges.set(key(subject.sourceId,subject.subjectId),new Set((explicit.length?explicit:embedded).filter((p):p is string=>Boolean(p))));
   }
+  // A heading stands over the sectors it names: from each of them, the heading is reachable as an ancestor.
+  const above=new Map<string,Set<string>>();
+  for(const [heading,parts] of sectorHeadings(subjects))for(const part of parts)above.set(part,(above.get(part)??new Set()).add(heading.split(':').slice(1).join(':')));
   const reaches=(source:string,from:string,target:string)=>{
     const seen=new Set<string>(),pending=[from];
     while(pending.length){const at=pending.pop()!;if(at===target)return true;if(seen.has(at))continue;seen.add(at);
-      for(const parent of edges.get(key(source,at))??[])pending.push(parent);}
+      for(const parent of edges.get(key(source,at))??[])pending.push(parent);
+      for(const heading of above.get(key(source,at))??[])pending.push(heading);}
     return false;
   };
   return subjects.map(subject=>{

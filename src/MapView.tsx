@@ -159,7 +159,7 @@ export function MapView(props:MapViewProps){
       instance.on('style.load',()=>{installPoiIcons(instance);installOutdoorImages(instance);update();detachLocation?.();
         if(latest.current.locationSource)detachLocation=attachMapLibreLocation(instance,latest.current.locationSource);
         localizeMapControls(instance.getContainer(),labels.current);latest.current.onStyleReady?.(instance);setRevision(n=>n+1);report();});
-      const hitLayers=['rockdev-places',ACCESS_PATH_LAYER,CONTAINER_SOURCE+'-fill',CONTAINER_SOURCE+'-line'];
+      const hitLayers=['rockdev-places',ACCESS_PATH_LAYER,CONTAINER_SOURCE+'-fill',CONTAINER_SOURCE+'-line',CONTAINER_SOURCE+'-sketch'];
       instance.on('click',event=>{if(touch.suppressNative())return;
         const coordinate:[number,number]=[event.lngLat.lng,event.lngLat.lat],detail={point:event.point,originalEvent:event.originalEvent};
         latest.current.onContextPoint?.(undefined);

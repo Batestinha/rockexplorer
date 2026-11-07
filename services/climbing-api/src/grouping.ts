@@ -68,7 +68,7 @@ export async function reconcileAutomaticGrouping(input:ReadonlyMap<string,Record
   for(const kind of groupKinds){
     const childKind=kind==='SECTOR'?'BOULDER':kind==='AREA'?'SECTOR':'AREA';
     const candidates=[...states.values()].map(s=>s.record).filter(r=>available(r)&&
-      (childKind==='BOULDER'?physical(r):r.kind===childKind)&&(childKind==='BOULDER'?r.spatial.point:r.spatial.footprint||r.spatial.point));
+      (childKind==='BOULDER'?physical(r):r.kind===childKind)&&(childKind==='BOULDER'?r.spatial.point&&r.spatial.precision!=='SKETCH':r.spatial.footprint||r.spatial.point));
     const candidateIds=new Set(candidates.map(r=>r.id));
     const containers=[...states.values()].map(s=>s.record).filter(r=>r.kind===kind&&available(r));
     const containerIds=new Set(containers.map(r=>r.id));
