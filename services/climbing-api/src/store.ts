@@ -7,6 +7,7 @@ import {learningSupport} from '../../../dist/climbing/learning.js';
 import {ClimbingExplorerIndex} from '../../../dist/climbing/explorer.js';
 import {ClimbingEvidenceSchema} from '../../../dist/climbing/evidence.js';
 import {canonicalHash} from './canonical-hash.js';
+import {humanCorrectedPositions} from './corrected-positions.js';
 import {ClimbingReplicaSchema,type ClimbingReplicaConsumer} from '../../../dist/climbing/replica.js';
 import {MediaAttachSchema,MediaSnapshotContentSchema,type MediaSnapshotContent,type MediaSnapshotProof,type MediaAttach,type MediaProof} from '../../../dist/climbing/media.js';
 import {FieldEditSchema,fieldPatch,type FieldEdit} from '../../../dist/climbing/fields.js';
@@ -53,6 +54,18 @@ export class ClimbingStore{
     const state=RecordStateSchema.parse(row.state);
     if(state.record.revision!==evidence.revision)throw new CoreConflict('REVISION_CONFLICT','Source evidence changed; refresh the record');
     return sourceReview({...state,record:(await this.readProjection([state.record],visibilities,true))[0]!},evidence,visibilities);
+  }
+  /** Points people gave the records of one source, for that source's producer.
+   * The time is the first change of the run of revisions that share the current
+   * corrected point, so a later unrelated edit does not look like a move. */
+  async correctedPositions(sourceId:string){
+    const rows=(await this.pool.query(`SELECT r.state,coalesce((SELECT min(c.created_at) FROM climbing.changes c WHERE c.record_id=r.id
+        AND c.revision>coalesce((SELECT max(p.revision) FROM climbing.changes p WHERE p.record_id=r.id
+          AND p.state#>'{corrections,spatial,point}' IS DISTINCT FROM r.state#>'{corrections,spatial,point}'),0)),r.updated_at) corrected_at
+      FROM climbing.records r WHERE r.state#>'{record,sources}' @> $1::jsonb AND r.state#>'{corrections,spatial,point}' IS NOT NULL
+        AND r.state#>>'{record,stage}'<>'ARCHIVED' ORDER BY r.id LIMIT 50001`,[JSON.stringify([{sourceId}])])).rows;
+    if(rows.length>50000)throw Error('Corrected positions exceed their record bound');
+    return humanCorrectedPositions(sourceId,rows.map(row=>({state:RecordStateSchema.parse(row.state),correctedAt:new Date(row.corrected_at).toISOString()})));
   }
   async groupingPolicy(db:Pick<PoolClient,'query'>=this.pool){
     const row=(await db.query('SELECT policy FROM climbing.grouping_policy_revisions ORDER BY revision DESC LIMIT 1')).rows[0];

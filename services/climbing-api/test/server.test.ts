@@ -26,6 +26,7 @@ function fixture(sourceIntake?:Parameters<typeof createClimbingServer>[0]['sourc
     parentCandidates:vi.fn(async()=>parentCandidates(new ClimbingExplorerIndex([{record,updatedAt:new Date().toISOString()}],new Map(),'1'),
       {kind:'REGION',longitude:0,latitude:0},async rows=>rows.map(r=>({id:r.id,covers:false,distanceMetres:null})))),
     sourceReview:vi.fn(async()=>({id:record.id,revision:record.revision,evidence:{id:record.id,revision:record.revision,facts:[]},sources:[],fields:[]})),
+    correctedPositions:vi.fn(async()=>[]),
     groupingPolicy:vi.fn(async()=>policy),previewGrouping:vi.fn(async()=>({schemaVersion:1 as const,expectedRevision:1,distances:policy.distances,stateSha256:'a'.repeat(64),changes})),
     applyGrouping:vi.fn(async()=>({schemaVersion:1 as const,mutationId:randomUUID(),policy,changes})),
     explorer:vi.fn(async()=>new ClimbingExplorerIndex([{record,updatedAt:new Date().toISOString()}],new Map([['old-region','region']]),'1')),

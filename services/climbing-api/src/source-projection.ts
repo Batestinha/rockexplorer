@@ -119,7 +119,7 @@ export function planSourceProjection(heads:readonly SourceHead[],states:Readonly
     }
     const established=Boolean(place)||group.producer==='ROCKDEV';
     const contribution=sourceRecordContribution({key:group.key,sourceId:group.sourceId,subjectId:group.subjectId,kind,parentId,rows:group.rows,
-      established,...(place?{display:{point:place.position,footprint:PolygonSchema.nullable().parse(place.footprint)}}:{})});
+      established,...(place?{display:{point:place.position,footprint:PolygonSchema.nullable().parse(place.footprint),sketch:place.sketch}}:{})});
     if(kind==='PARKING'){
       contribution.fields.spatial.footprint=null;
       contribution.fields.sectorIds=[...new Set([...(parentId&&kindById.get(parentId)==='SECTOR'?[parentId]:[]),...group.rows.filter(row=>row.fact.operation==='upsert'&&row.fact.field==='access_context')

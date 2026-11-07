@@ -47,7 +47,7 @@ export function emptySourceFields(kind:ClimbingKind,name:string):RecordFields{
  * Native media, topo ink and editor corrections are never copied into a claim. */
 export function sourceRecordContribution(input:{key:string;sourceId:string;subjectId:string;kind:ClimbingKind;parentId:string|null;
   rows:readonly CurrentSourceFact[];established:boolean;generated?:boolean;
-  display?:Pick<RecordFields['spatial'],'point'|'footprint'>}):Contribution{
+  display?:Pick<RecordFields['spatial'],'point'|'footprint'>&{sketch?:boolean|undefined}}):Contribution{
   const rows=[...input.rows].sort((a,b)=>a.sequence-b.sequence),active=rows.filter(r=>r.fact.operation==='upsert'&&!unsupportedSourceGuess(r));
   const scalar=sourceScalarFacts(rows),resolved=sourceSubjectPlace(scalar);
   const fields=emptySourceFields(input.kind,resolved.name);
@@ -55,7 +55,8 @@ export function sourceRecordContribution(input:{key:string;sourceId:string;subje
   fields.sources=[{sourceId:input.sourceId,subjectId:input.subjectId}];
   const point=input.display?input.display.point:resolved.position,footprint=input.display?input.display.footprint:PolygonSchema.nullable().parse(resolved.footprint);
   const uncertainty=canonicalValue(point)===canonicalValue(resolved.position)?resolved.positionUncertaintyMetres:null;
-  const sketch=canonicalValue(point)===canonicalValue(resolved.position)&&resolved.positionSketch;
+  // A container shown where its sketch-placed boulders are is itself only sketch-placed (the tree says so).
+  const sketch=input.display?Boolean(input.display.sketch)||canonicalValue(point)===canonicalValue(resolved.position)&&resolved.positionSketch:resolved.positionSketch;
   fields.spatial={point,footprint,horizontalUncertaintyMetres:uncertainty,
     precision:point?sketch?'SKETCH':uncertainty!==null&&uncertainty<=10?'PRECISE':'APPROXIMATE':'UNKNOWN',
     evidenceIds:active.filter(r=>r.fact.field==='spatial_observation').map(r=>r.fact.revisionId).sort()};

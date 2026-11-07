@@ -21,10 +21,11 @@ import {GroupingPreviewRequestSchema,GroupingApplySchema} from '../../../dist/cl
 import {placeCreationRecord} from '../../../dist/climbing/place-command.js';
 import {AccessCommandSchema} from '../../../dist/climbing/access-command.js';
 import {RockdevSharedApproachError} from '../../../dist/climbing/access-errors.js';
+import {SourceIdParamSchema} from './corrected-positions.js';
 
 export const ClientsSchema=z.array(z.object({id:z.enum(['rockdev','rockdb']),tokenSha256:z.string().regex(/^[a-f0-9]{64}$/u)}).strict())
   .min(1).max(2).refine(values=>new Set(values.map(v=>v.id)).size===values.length&&new Set(values.map(v=>v.tokenSha256)).size===values.length);
-export type CoreStore=Pick<ClimbingStore,'record'|'page'|'changes'|'create'|'edit'|'field'|'observe'|'attachMedia'|'merge'|'batch'|'access'|'explorer'|'evidence'|'replica'|'groupingPolicy'|'previewGrouping'|'applyGrouping'|'parentCandidates'|'sourceReview'|'sharing'>;
+export type CoreStore=Pick<ClimbingStore,'record'|'page'|'changes'|'create'|'edit'|'field'|'observe'|'attachMedia'|'merge'|'batch'|'access'|'explorer'|'evidence'|'replica'|'groupingPolicy'|'previewGrouping'|'applyGrouping'|'parentCandidates'|'sourceReview'|'sharing'|'correctedPositions'>;
 export const MaintenanceClientsSchema=z.array(z.object({id:z.enum(['rockdev-cache','rockdb-community']),tokenSha256:z.string().regex(/^[a-f0-9]{64}$/u)}).strict())
   .min(1).max(2).refine(values=>new Set(values.map(v=>v.id)).size===values.length&&new Set(values.map(v=>v.tokenSha256)).size===values.length);
 export const ProducerClientsSchema=z.array(z.object({id:z.enum(['rockingest','rockdev']),tokenSha256:z.string().regex(/^[a-f0-9]{64}$/u)}).strict())
@@ -107,17 +108,25 @@ export function createClimbingServer(input:{store:CoreStore;authorization:Author
     const q=z.object({after:z.string().regex(/^\d{1,19}$/u).default('0'),limit:z.coerce.number().int().min(1).max(250).default(100)}).strict().parse(request.query);
     return input.store.replica(caller.id,q.after,q.limit);
   });
-  if(input.sourceIntake)for(const [path,producer,mode] of [
-    ['/v2/catalog/approved-deliveries','rockingest','HUMAN'],
-    ['/v2/catalog/system-deliveries','rockingest','SYSTEM'],
-    ['/v1/catalog/reviewed-deliveries','rockdev','HUMAN'],
-  ] as const)server.post(path,{onRequest:async request=>{
+  const producerRequest=(producer:'rockingest'|'rockdev')=>async(request:FastifyRequest)=>{
     const header=request.headers.authorization;
     if(request.headers.cookie||request.headers['x-topomare-climbing-credential']||typeof header!=='string'||!/^Bearer [A-Za-z0-9_-]{43}$/u.test(header))
       throw new AuthorizationFailure(401);
     const expected=producers.find(client=>client.id===producer),actual=createHash('sha256').update(header.slice(7)).digest();
     if(!expected||!timingSafeEqual(actual,Buffer.from(expected.tokenSha256,'hex')))throw new AuthorizationFailure(401);
-  }},async request=>input.sourceIntake!.service.receive(producer,mode,request.body));
+  };
+  if(input.sourceIntake)for(const [path,producer,mode] of [
+    ['/v2/catalog/approved-deliveries','rockingest','HUMAN'],
+    ['/v2/catalog/system-deliveries','rockingest','SYSTEM'],
+    ['/v1/catalog/reviewed-deliveries','rockdev','HUMAN'],
+  ] as const)server.post(path,{onRequest:producerRequest(producer)},async request=>input.sourceIntake!.service.receive(producer,mode,request.body));
+  // The producer reads back the points people gave its records, so its next
+  // drawing fit is anchored on them instead of contradicting them.
+  if(input.sourceIntake)server.get('/v1/climbing/sources/:sourceId/corrected-positions',{onRequest:producerRequest('rockingest')},async request=>{
+    const {sourceId}=z.object({sourceId:SourceIdParamSchema}).strict().parse(request.params);
+    z.object({}).strict().parse(request.query);
+    return {sourceId,positions:await input.store.correctedPositions(sourceId)};
+  });
   server.get('/v1/climbing/records',async request=>{
     const auth=await authorize(request),q=z.object({after:z.string().max(512).default(''),limit:z.coerce.number().int().min(1).max(250).default(100),includeArchived:IncludeArchived}).strict().parse(request.query);
     if(q.includeArchived&&auth.application!=='rockdev')throw new AuthorizationFailure(403);
