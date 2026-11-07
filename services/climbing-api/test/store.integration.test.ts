@@ -38,6 +38,7 @@ suite('climbing database transactions',()=>{
     await pool.query(await readFile(new URL('../../../db/climbing/008_grouping.sql',import.meta.url),'utf8'));
     await pool.query(await readFile(new URL('../../../db/climbing/009_media_providers.sql',import.meta.url),'utf8'));
     await pool.query(await readFile(new URL('../../../db/climbing/010_container_levels.sql',import.meta.url),'utf8'));
+    await pool.query(await readFile(new URL('../../../db/climbing/011_import_findings.sql',import.meta.url),'utf8'));
     store=new ClimbingStore(pool);
     // Scope tests share public organizational ancestry; each tested sector
     // still owns its own audience, lifecycle and children.

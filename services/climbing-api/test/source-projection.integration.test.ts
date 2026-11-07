@@ -20,7 +20,7 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
     admin=new pg.Pool({connectionString});database='projection_test_'+randomUUID().replaceAll('-','');
     await admin.query(`CREATE DATABASE ${database}`);url.pathname='/'+database;pool=new pg.Pool({connectionString:url.href});
     await pool.query('CREATE EXTENSION postgis');
-    for(const file of ['001_core.sql','002_backfill.sql','003_read_scope.sql','004_projection_scope.sql','005_source_ledger.sql','006_editor_archive.sql','007_editor_evidence.sql','008_grouping.sql'])
+    for(const file of ['001_core.sql','002_backfill.sql','003_read_scope.sql','004_projection_scope.sql','005_source_ledger.sql','006_editor_archive.sql','007_editor_evidence.sql','008_grouping.sql','009_media_providers.sql','010_container_levels.sql','011_import_findings.sql'])
       await pool.query(await readFile(new URL('../../../db/climbing/'+file,import.meta.url),'utf8'));
     const policy={schemaVersion:1,revision:1,distances:{sectorMetres:50,areaMetres:500,regionMetres:5000},updatedAt:new Date().toISOString(),updatedBy:null};
     await pool.query('INSERT INTO climbing.grouping_policy_revisions(revision,policy,actor,mutation_id) VALUES(1,$1,$2,$3)',
@@ -40,10 +40,18 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
     expect((await pool.query('SELECT count(*)::int n FROM climbing.source_revisions')).rows[0].n).toBe(0);
     const ledger=new SourceFactLedger(pool,(client,input)=>projector.project(client,input));
     const receipt=await ledger.receive(payload,authority);expect(await ledger.receive(payload,authority)).toEqual(receipt);
-    const page=await store.page(['MEMBERS']);expect(page.records).toHaveLength(4);
+    // A boulder without a problem is below the minimum an import must bring: it and its generated
+    // context are held as private drafts, and the reasons are on record for the editor and the producer.
+    expect((await store.page(['MEMBERS'])).records).toHaveLength(0);
+    const page=await store.page(['PRIVATE','MEMBERS']);expect(page.records).toHaveLength(4);
     const boulder=page.records.find(r=>r.kind==='BOULDER')!;
-    const alias='climbing_ingest:'+payload.sourceId+':boulder';expect((await store.record(alias,['MEMBERS'])).id).toBe(boulder.id);
-    const evidence=await store.evidence(alias,['MEMBERS']);
+    expect((await pool.query('SELECT code FROM climbing.import_findings ORDER BY code')).rows.map(r=>r.code)).toEqual(
+      ['boulder_sketch_position','boulder_without_problems','container_without_content','container_without_content','sector_without_approach','sector_without_boulders','sector_without_parking']);
+    const listed=await store.importFindings({sourceId:payload.sourceId,code:'boulder_without_problems'},['PRIVATE','MEMBERS']);
+    expect(listed).toMatchObject({count:1,findings:[{recordId:boulder.id,kind:'BOULDER',visibility:'PRIVATE',holding:true}]});
+    expect((await store.importFindings({},['MEMBERS'])).count).toBe(0);
+    const alias='climbing_ingest:'+payload.sourceId+':boulder';expect((await store.record(alias,['PRIVATE','MEMBERS'])).id).toBe(boulder.id);
+    const evidence=await store.evidence(alias,['PRIVATE','MEMBERS']);
     expect(evidence.id).toBe(boulder.id);expect(evidence.facts.map(f=>f.fact.revisionId).sort()).toEqual(payload.facts.map(f=>f.revisionId).sort());
     expect(evidence.facts.every(f=>f.sourceSystem==='CLIMBING_INGEST'&&f.sourceId===payload.sourceId)).toBe(true);
     await expect(store.evidence(alias,[])).rejects.toThrow(/unavailable/u);
@@ -56,6 +64,8 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
       fact.factSha256=canonicalHash(reviewedFactHashInput(fact));fact.approval.factSha256=fact.factSha256;}
     await ledger.receive(withdrawal,authority);
     await expect(store.record(alias,['MEMBERS'])).rejects.toThrow(/unavailable/u);
+    // The boulder a person worked on stands; its retained private context is only still reported for the access it lacks.
+    expect((await pool.query('SELECT code FROM climbing.import_findings ORDER BY code')).rows.map(r=>r.code)).toEqual(['sector_without_approach','sector_without_parking']);
     const retained=await store.record(alias,['PUBLIC','MEMBERS','PRIVATE']);
     expect(retained).toMatchObject({id:boulder.id,name:'Field name',stage:'DEVELOPMENT_ADVANCED',establishment:[field]});
     expect((await store.evidence(alias,['PUBLIC','MEMBERS','PRIVATE'])).facts).toEqual([]);

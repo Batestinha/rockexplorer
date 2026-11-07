@@ -40,6 +40,12 @@ describe('a place from a source',()=>{
  it('ignores what has been retracted',()=>{
   expect(sourceSubjectPlace([{...place(1,1,1,2),operation:'retract'},place(2,2,50,1)]).position?.coordinates).toEqual([2,2]);
  });
+ it('does not place a container by a position or extent calculated from its boulders',()=>{
+  const calculated={normalization:{recipeVersion:'source-sketch-georeference-v1'},extent:{type:'Polygon',coordinates:[[[0,0],[1,0],[1,1],[0,0]]]}};
+  expect(sourceSubjectPlace([{...place(1,1,50,1,calculated),subjectKind:'sector'}])).toMatchObject({position:null,footprint:null});
+  expect(sourceSubjectPlace([{...place(1,1,50,1,calculated),subjectKind:'sector'},{...place(2,2,80,2),subjectKind:'sector'}]).position?.coordinates).toEqual([2,2]);
+  expect(sourceSubjectPlace([place(1,1,50,1,calculated)])).toMatchObject({position:{coordinates:[1,1]},positionUncertaintyMetres:50});
+ });
  it('takes a stated boundary before the extent of its position',()=>{
   const polygon={type:'Polygon',coordinates:[]},extent={type:'Polygon',coordinates:[[[0,0]]]};
   expect(sourceSubjectPlace([place(1,1,1,1,{extent})]).footprint).toEqual(extent);

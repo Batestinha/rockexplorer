@@ -11,7 +11,7 @@ GRANT SELECT ON ALL TABLES IN SCHEMA climbing TO climbing_runtime;
 GRANT INSERT,UPDATE ON climbing.records,climbing.aliases,climbing.source_heads TO climbing_runtime;
 GRANT INSERT ON climbing.changes,climbing.mutations,climbing.source_deliveries,
   climbing.source_revisions,climbing.grouping_policy_revisions TO climbing_runtime;
-GRANT INSERT,UPDATE,DELETE ON climbing.structural_references,climbing.projection_references TO climbing_runtime;
+GRANT INSERT,UPDATE,DELETE ON climbing.structural_references,climbing.projection_references,climbing.import_findings TO climbing_runtime;
 GRANT USAGE,SELECT ON ALL SEQUENCES IN SCHEMA climbing TO climbing_runtime;
 REVOKE ALL ON ALL FUNCTIONS IN SCHEMA climbing FROM PUBLIC;
 GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA climbing TO climbing_runtime;

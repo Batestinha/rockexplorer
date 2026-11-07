@@ -759,6 +759,68 @@ owned by this cutover until the corresponding release is retired; its `exports`
 subdirectory follows the 2026-12-06 recovery expiry. Exact retained paths and
 removal conditions are recorded in `resource-retention.json` there.
 
+### Imports stand to the editor's rules, 2026-11-07
+
+Decision (user, 2026-11-07 evening): an import follows exactly the rules a Rockdev
+creation follows. A problem is owned by a boulder and carries a description or a
+topo; a boulder owns problems and is owned by a sector; a sector owns boulders, the
+parking that serves it and the approaches from that parking to its border, and is
+owned by an area; areas are owned by regions. Problems and boulders are the minimum
+an import must bring; the owner creates the levels above when a source states none.
+No child is larger than its parent, sectors or areas of different parentage never
+cover the same ground, and no parking stands inside a sector. Geographic placement
+is paramount: what the pipeline cannot place it leaves unplaced rather than drawn
+somewhere, because LiDAR learning runs against imports.
+
+`services/climbing-api/src/import-policy.ts` judges the complete planned graph on
+every source projection (`planSourceProjection` queues its claims, evaluates the
+policy, then commits). A record that falls short of the minimum is held back as a
+private draft: its import claims are capped to `PRIVATE`, so only editors see it,
+and the reason is recorded. Holding findings: `problem_without_boulder`,
+`problem_without_description_or_topo`, `boulder_without_problems`,
+`sector_without_boulders`, `container_without_content`, `parking_inside_sector`.
+Reported but not holding: `boulder_unplaced`, `boulder_sketch_position`,
+`sector_without_parking`, `sector_without_approach`, `sector_overlaps_foreign_sector`,
+`approach_without_path`, `approach_without_parking`, `parking_unplaced`. A person's
+own records are never held or reported, and count as content for the imported
+container they sit in; a person's visibility correction on a held record stands,
+because corrections resolve over contributions. Ground rules are judged on
+positions the source fixes (PRECISE or APPROXIMATE), never on SKETCH arrangements:
+a sector's ground is the outline around its fixed boulders (`outlineAround`, 25 m),
+a parking inside any sector's ground is held, and two sectors of different areas
+whose grounds overlap are reported (siblings are already kept apart by the display).
+
+Findings live in `climbing.import_findings` (schema 11), rebuilt inside the same
+transaction as the records they describe. Editors read them at
+`GET /v1/climbing/editor/import-findings` (`code`, `sourceId`, `limit`), the ingest
+producer reads its own at `GET /v1/climbing/sources/:sourceId/import-findings`, and
+`operator.js import-findings` prints the counts by reason and by source. Replaying
+the projection after a rule change is `repair-source-integrity`, as before.
+
+Calculated container positions are not evidence. The producer's sketch
+georeference (`source-sketch-georeference-v1`) works a sector's or area's marker
+and extent out from its boulders; `sourceSubjectPlace` and its SQL twin now ignore
+such facts for containers, so a marker or outline can never outlive the boulders
+it came from (five live sectors still showed hulls of withdrawn points). The owner
+derives container markers and outlines from members, as it already did when any
+member was placed. Boulders keep their own calculated positions.
+
+On the producer side (Rockingest `place_positions`), a sketch position less sure
+than `PLACEABLE_METRES` (500 m) is no longer delivered, positions already delivered
+beyond it are withdrawn (`retract_unplaceable`, note `UNPLACEABLE`), calculated
+sector and area positions are withdrawn once none of their boulders is placed
+(`STALE_CONTAINER`), and container observations carry no extent. This supersedes
+the morning's sketch-tier decision only for fits anchored on a geocoded locality or
+a lone landmark (1–3 km, 25–31 km for the tiled Urso guide placed in Covilhã);
+sketch arrangements anchored on the sector's own located position stay as SKETCH.
+
+Still open from the same decision: generating a parking and an approach for an
+imported sector that states none (the owner reports `sector_without_parking` and
+`sector_without_approach` meanwhile), binding the 228 problems whose source files
+them under a sector or area to their boulders (needs the source read again, not a
+guess), and partitioning displayed outlines across different parentages (the
+display already keeps siblings apart; foreign overlap is reported).
+
 ## Sector outline containment — deployed 2026-11-06
 
 The climbing API now derives each displayed sector outline from its retained

@@ -33,6 +33,13 @@ export function sketchOnly(value:Record<string,any>){
   return Array.isArray(warnings)&&warnings.includes(SKETCH_WARNING)||effectiveMetres(value)>SKETCH_METRES;
 }
 export const SKETCH_METRES=100;
+/** The producer's recipe for positions worked out from a sketch: a boulder's own marker may be placed that way,
+ * but a container's position and extent calculated from its boulders are not evidence of where the container is.
+ * The owner works a container's marker and outline out from its members itself, so they never outlive them. */
+export const CALCULATED_RECIPE='source-sketch-georeference-v1';
+export function calculatedContainerPosition(subjectKind:string|undefined,value:Record<string,any>){
+  return CONTAINERS.includes(subjectKind??'')&&record(value.normalization).recipeVersion===CALCULATED_RECIPE;
+}
 
 export function sourceSubjectPlace(facts:readonly SourceSubjectFact[]):SourceSubjectPlace{
   const active=facts.filter(fact=>(fact.operation??'upsert')==='upsert').sort((a,b)=>b.sequence-a.sequence);
@@ -41,7 +48,8 @@ export function sourceSubjectPlace(facts:readonly SourceSubjectFact[]):SourceSub
   const label=text('source_label');
   const kindName=subjectKind?subjectKind.charAt(0).toUpperCase()+subjectKind.slice(1):'Place';
   const name=text('name')||text('source_name')||(label?`${kindName} ${label}`:`Unnamed ${subjectKind??'place'}`);
-  const spatial=active.filter(fact=>fact.field==='spatial_observation').map(fact=>({fact,value:record(fact.value)}));
+  const spatial=active.filter(fact=>fact.field==='spatial_observation').map(fact=>({fact,value:record(fact.value)}))
+    .filter(({value})=>!calculatedContainerPosition(subjectKind,value));
   const container=CONTAINERS.includes(subjectKind??'');
   const position=spatial.filter(({value})=>geometryType(value)==='Point'&&(value.role==='subject_position'||container&&value.role==='area_reference'||subjectKind==='parking'&&value.role==='parking'))
     .sort((a,b)=>Number(b.value.role==='subject_position')-Number(a.value.role==='subject_position')
@@ -59,7 +67,8 @@ export function sourceSubjectPlace(facts:readonly SourceSubjectFact[]):SourceSub
 }
 
 const CONTAINERS_SQL=CONTAINERS.map(kind=>`'${kind}'`).join(',');
-const POSITION_FILTER=`field='spatial_observation' AND fact#>>'{value,normalized,geometry,type}'='Point' AND (fact#>>'{value,role}'='subject_position' OR subject_kind IN(${CONTAINERS_SQL}) AND fact#>>'{value,role}'='area_reference' OR subject_kind='parking' AND fact#>>'{value,role}'='parking')`;
+const NOT_CALCULATED_CONTAINER=`NOT (subject_kind IN(${CONTAINERS_SQL}) AND fact#>>'{value,normalization,recipeVersion}'='${CALCULATED_RECIPE}')`;
+const POSITION_FILTER=`field='spatial_observation' AND ${NOT_CALCULATED_CONTAINER} AND fact#>>'{value,normalized,geometry,type}'='Point' AND (fact#>>'{value,role}'='subject_position' OR subject_kind IN(${CONTAINERS_SQL}) AND fact#>>'{value,role}'='area_reference' OR subject_kind='parking' AND fact#>>'{value,role}'='parking')`;
 const POSITION_ORDER=`fact#>>'{value,role}'='subject_position' DESC,coalesce((fact#>>'{value,positionalUncertainty,horizontalMetres}')::float8,CASE WHEN fact#>>'{value,raw,basis}'='printed_coordinates' THEN 0 ELSE ${UNKNOWN_METRES} END),sequence DESC`;
 const text=(field:string)=>`nullif(btrim((array_agg(fact->>'value' ORDER BY sequence DESC) FILTER(WHERE field='${field}' AND jsonb_typeof(fact->'value')='string'))[1]),'')`;
 const KIND=`(array_agg(subject_kind ORDER BY sequence DESC))[1]`;
@@ -76,6 +85,6 @@ export const sourceSubjectSql={
   position:`(array_agg(fact#>'{value,normalized,geometry}' ORDER BY ${POSITION_ORDER}) FILTER(WHERE ${POSITION_FILTER}))[1]`,
   positionSketch:`coalesce((array_agg(coalesce(fact#>'{value,normalization,warnings}','[]'::jsonb) ? '${SKETCH_WARNING}'
     OR coalesce((fact#>>'{value,positionalUncertainty,horizontalMetres}')::float8,CASE WHEN fact#>>'{value,raw,basis}'='printed_coordinates' THEN 0 ELSE ${UNKNOWN_METRES} END)>${SKETCH_METRES} ORDER BY ${POSITION_ORDER}) FILTER(WHERE ${POSITION_FILTER}))[1],false)`,
-  footprint:`coalesce((array_agg(fact#>'{value,normalized,geometry}' ORDER BY sequence DESC) FILTER(WHERE field='spatial_observation' AND fact#>>'{value,normalized,geometry,type}'='Polygon' AND fact#>>'{value,role}' IN('boundary','subject_position')))[1],
+  footprint:`coalesce((array_agg(fact#>'{value,normalized,geometry}' ORDER BY sequence DESC) FILTER(WHERE field='spatial_observation' AND ${NOT_CALCULATED_CONTAINER} AND fact#>>'{value,normalized,geometry,type}'='Polygon' AND fact#>>'{value,role}' IN('boundary','subject_position')))[1],
     nullif((array_agg(fact#>'{value,extent}' ORDER BY ${POSITION_ORDER}) FILTER(WHERE ${POSITION_FILTER}))[1],'null'::jsonb))`,
 };

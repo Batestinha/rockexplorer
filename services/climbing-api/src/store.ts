@@ -21,6 +21,7 @@ import {reduceAccessCommand} from '../../../dist/climbing/access-state.js';
 import {parentCandidates} from '../../../dist/climbing/parent-candidates.js';
 import {sourceReview} from '../../../dist/climbing/source-review.js';
 import {sectorOutlines,invalidateSectorOutlines} from './sector-outlines.js';
+import {refreshImportFindings,listImportFindings} from './import-findings.js';
 import {ClimbingSharingSchema} from '../../../dist/climbing/sharing.js';
 
 export type CoreActor={id:string;decisionId:string;scope?:readonly Visibility[];authorizations?:{permission:string;decisionId:string}[]};
@@ -332,7 +333,11 @@ export class ClimbingStore{
       changed.set(id,state);
     }
     await this.persistGraph(client,actor,mutationId,current,changed,adopted,'CONTRIBUTE');
+    // The findings describe the graph as committed, including owner grouping and generated context.
+    await refreshImportFindings(client,new Map([...current,...changed]));
   }
+  /** What imports still lack, for editors (what they may read) or one source's producer. */
+  async importFindings(raw:unknown,visibilities:readonly Visibility[]|null){return listImportFindings(this.pool,raw,visibilities);}
   private async persistGraph(client:PoolClient,actor:CoreActor,mutationId:string,current:Map<string,RecordState>,
     changed:Map<string,RecordState>,adopted:Map<string,string>,operation:string,identitySeed=mutationId){
     // Reject an explicitly incompatible container parent before the automatic

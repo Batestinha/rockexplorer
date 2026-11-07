@@ -12,6 +12,7 @@ import {ApproachClaimSchema} from '../../../dist/climbing/source-claims.js';
 import type {ApproachCoordinate} from '../../../dist/climbing/approach-network.js';
 import type {ImportApproachNetwork,ImportApproachRouter} from './approach-network-client.js';
 import {resolveSourceParents,sourceEvidenceTree} from './source-integrity.js';
+import {evaluateImportPolicy} from './import-policy.js';
 
 export type SourceHead=CurrentSourceFact&{sourceSystem:'CLIMBING_INGEST'|'ROCKDEV';sourceId:string};
 type Group={producer:SourceHead['sourceSystem'];sourceId:string;subjectId:string;key:string;bare:string;rows:CurrentSourceFact[];visibility:Visibility};
@@ -19,6 +20,8 @@ const rank:Record<Visibility,number>={PUBLIC:0,MEMBERS:1,PRIVATE:2};
 const prefix=(producer:SourceHead['sourceSystem'])=>producer==='ROCKDEV'?'rockdev':'climbing_ingest';
 const identity=(value:string)=>{const h=canonicalHash(value);return `${h.slice(0,8)}-${h.slice(8,12)}-5${h.slice(13,16)}-a${h.slice(17,20)}-${h.slice(20,32)}`;};
 const treeFields=new Set(['name','source_name','source_label','subject_relation','spatial_observation']);
+/** Claims the owner may hold back as private drafts: what a source import or the owner's own context states. Reviewed field work (Rockdev) is a person's. */
+const CAPPED_KEYS=['climbing_ingest:','source_topology:','source_context:','source_access:'];
 const scalarFacts=sourceScalarFacts;
 
 /** One identity map for every audience. Topology is computed from authorized
@@ -130,7 +133,14 @@ export function planSourceProjection(heads:readonly SourceHead[],states:Readonly
     return null;
   };
   const outputs=new Map<string,SourceContribution>(),generatedKeys=new Set<string>();
+  type Queued={target:string;claim:Contribution;additional:string[]};
+  // Claims are queued until the whole plan is known: the import policy judges each
+  // record by what the complete graph will hold, then every claim is committed in order.
+  const queue:Queued[]=[];let committing=false;
   const put=(target:string,claim:Contribution,additional:string[])=>{
+    if(committing)commit({target,claim,additional});else queue.push({target,claim,additional});
+  };
+  const commit=({target,claim,additional}:Queued)=>{
     // A record id that became an alias of another record contributes to that record,
     // as the store will apply it, so its revision is computed against the right state.
     const id=aliases.get(target)??target;
@@ -197,6 +207,22 @@ export function planSourceProjection(heads:readonly SourceHead[],states:Readonly
   for(const [id,state] of states)for(const contribution of state.contributions)
     if(['source_topology:','source_context:','source_access:'].some(prefix=>contribution.key.startsWith(prefix))&&!contribution.withdrawn&&!generatedKeys.has(contribution.key))
       put(id,{...contribution,withdrawn:true,revision:through},[]);
+  // What falls short of a complete import stays a private draft. The policy reads the
+  // planned graph; a person's visibility correction on the record still wins over the cap.
+  const preview=new Map(states);
+  for(const {target,claim} of queue){
+    const id=aliases.get(target)??target,before=preview.get(id);
+    const value={...claim,revision:Math.max(through,claim.revision,(before?.contributions.find(c=>c.key===claim.key)?.revision??0)+1)};
+    if(before)preview.set(id,contribute(before,value));else if(!value.withdrawn)preview.set(id,newSourceRecord(id,value));
+  }
+  const policy=evaluateImportPolicy(preview);
+  for(const item of queue){
+    const id=aliases.get(item.target)??item.target;
+    if(!policy.held.has(id)||!CAPPED_KEYS.some(prefix=>item.claim.key.startsWith(prefix))||item.claim.withdrawn||item.claim.fields.visibility==='PRIVATE')continue;
+    item.claim={...item.claim,fields:{...item.claim.fields,visibility:'PRIVATE'}};
+  }
+  committing=true;
+  for(const item of queue)commit(item);
   const next=new Map(states);
   for(const output of outputs.values()){
     const before=next.get(output.id);

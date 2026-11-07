@@ -25,7 +25,7 @@ import {SourceIdParamSchema} from './corrected-positions.js';
 
 export const ClientsSchema=z.array(z.object({id:z.enum(['rockdev','rockdb']),tokenSha256:z.string().regex(/^[a-f0-9]{64}$/u)}).strict())
   .min(1).max(2).refine(values=>new Set(values.map(v=>v.id)).size===values.length&&new Set(values.map(v=>v.tokenSha256)).size===values.length);
-export type CoreStore=Pick<ClimbingStore,'record'|'page'|'changes'|'create'|'edit'|'field'|'observe'|'attachMedia'|'merge'|'batch'|'access'|'explorer'|'evidence'|'replica'|'groupingPolicy'|'previewGrouping'|'applyGrouping'|'parentCandidates'|'sourceReview'|'sharing'|'correctedPositions'>;
+export type CoreStore=Pick<ClimbingStore,'record'|'page'|'changes'|'create'|'edit'|'field'|'observe'|'attachMedia'|'merge'|'batch'|'access'|'explorer'|'evidence'|'replica'|'groupingPolicy'|'previewGrouping'|'applyGrouping'|'parentCandidates'|'sourceReview'|'sharing'|'correctedPositions'|'importFindings'>;
 export const MaintenanceClientsSchema=z.array(z.object({id:z.enum(['rockdev-cache','rockdb-community']),tokenSha256:z.string().regex(/^[a-f0-9]{64}$/u)}).strict())
   .min(1).max(2).refine(values=>new Set(values.map(v=>v.id)).size===values.length&&new Set(values.map(v=>v.tokenSha256)).size===values.length);
 export const ProducerClientsSchema=z.array(z.object({id:z.enum(['rockingest','rockdev']),tokenSha256:z.string().regex(/^[a-f0-9]{64}$/u)}).strict())
@@ -127,6 +127,12 @@ export function createClimbingServer(input:{store:CoreStore;authorization:Author
     z.object({}).strict().parse(request.query);
     return {sourceId,positions:await input.store.correctedPositions(sourceId)};
   });
+  // The producer reads what the owner found wanting in its own records, so it can read the source again for it.
+  if(input.sourceIntake)server.get('/v1/climbing/sources/:sourceId/import-findings',{onRequest:producerRequest('rockingest')},async request=>{
+    const {sourceId}=z.object({sourceId:SourceIdParamSchema}).strict().parse(request.params);
+    const q=z.object({code:z.string().max(80).optional(),limit:z.string().max(5).optional()}).strict().parse(request.query);
+    return input.store.importFindings({...q,sourceId},null);
+  });
   server.get('/v1/climbing/records',async request=>{
     const auth=await authorize(request),q=z.object({after:z.string().max(512).default(''),limit:z.coerce.number().int().min(1).max(250).default(100),includeArchived:IncludeArchived}).strict().parse(request.query);
     if(q.includeArchived&&auth.application!=='rockdev')throw new AuthorizationFailure(403);
@@ -186,6 +192,11 @@ export function createClimbingServer(input:{store:CoreStore;authorization:Author
   server.get('/v1/climbing/editor/parent-candidates',async request=>{
     const auth=await authorize(request);if(auth.application!=='rockdev')throw new AuthorizationFailure(403);
     return input.store.parentCandidates(auth.visibilities,request.query);
+  });
+  // What imports still lack before they show beyond the editor, so a person can complete them.
+  server.get('/v1/climbing/editor/import-findings',async request=>{
+    const auth=await authorize(request);if(auth.application!=='rockdev')throw new AuthorizationFailure(403);
+    return input.store.importFindings(request.query,auth.visibilities);
   });
   server.get('/v1/climbing/editor/source',async request=>{
     const auth=await authorize(request);if(auth.application!=='rockdev')throw new AuthorizationFailure(403);

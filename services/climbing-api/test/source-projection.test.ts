@@ -18,6 +18,31 @@ function apply(plan:ReturnType<typeof planSourceProjection>,previous:ReadonlyMap
   assertClimbingGraph([...states.values()].map(s=>s.record));return {states,aliases};
 }
 describe('canonical source topology',()=>{
+  it('holds an incomplete import as a private draft until its source completes it, unless a person published it',()=>{
+    const source=randomUUID(),input:SourceHead[]=[];
+    const relation=(subject:string,parent:string,kind:string,sequence:number):SourceHead=>({...input[0]!,sequence,fact:{...input[0]!.fact,subjectKind:kind,sourceSubjectId:subject,
+      field:'subject_relation',observationId:'parent:'+subject,revisionId:randomUUID(),value:{schemaVersion:1,contract:'source.subject-relation.v1',relation:'parent',targetSourceSubjectId:parent}}});
+    const text=(subject:string,field:string,value:string,kind:string,sequence:number):SourceHead=>({...input[0]!,sequence,fact:{...input[0]!.fact,subjectKind:kind,sourceSubjectId:subject,
+      field,observationId:field+':'+subject,revisionId:randomUUID(),value}});
+    input.push(...heads('rock','MEMBERS',[-8,39],1,source));
+    input.push(text('climb','name','Climb','problem',3),relation('climb','rock','problem',4));
+    // The problem names no description or topo yet: it, its boulder and their generated context stay private.
+    const first=apply(planSourceProjection(input,new Map(),new Map()));
+    const get=(states:typeof first.states,subject:string)=>states.get(first.aliases.get('climbing_ingest:'+source+':'+subject)!)!;
+    expect(get(first.states,'climb').record.visibility).toBe('PRIVATE');expect(get(first.states,'rock').record.visibility).toBe('PRIVATE');
+    expect([...first.states.values()].filter(s=>s.record.kind==='SECTOR').map(s=>s.record.visibility)).toEqual(['PRIVATE']);
+    expect(planSourceProjection(input,first.states,first.aliases)).toEqual([]);
+    // Once the source says how the problem is climbed, the import stands and the source's own visibility returns.
+    const described=[...input,text('climb','description','Sit start on the arete.','problem',5)];
+    const second=apply(planSourceProjection(described,first.states,first.aliases),first.states);
+    expect(get(second.states,'climb').record.visibility).toBe('MEMBERS');expect(get(second.states,'rock').record.visibility).toBe('MEMBERS');
+    expect([...second.states.values()].filter(s=>s.record.kind==='SECTOR').map(s=>s.record.visibility)).toEqual(['MEMBERS']);
+    expect(planSourceProjection(described,second.states,first.aliases)).toEqual([]);
+    // A person's publication decision is a correction and is never undone by the policy.
+    const rock=get(first.states,'rock');rock.corrections.visibility='PUBLIC';rock.record.visibility='PUBLIC';
+    const republished=apply(planSourceProjection(input,first.states,first.aliases),first.states);
+    expect(get(republished.states,'rock').record.visibility).toBe('PUBLIC');
+  });
   it('repairs explicit parking places in place, retaining aliases and corrections without changing sector parking references',()=>{
     const input=heads('parking');for(const row of input)row.fact.subjectKind='place';
     const first=apply(planSourceProjection(input,new Map(),new Map()));
