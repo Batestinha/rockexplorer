@@ -833,7 +833,11 @@ Follow-up, same evening (1.13.11):
   `approach_walked_by_owner`. Nothing is made for a sector whose source states no
   access. The projection holds the shards around such sectors
   (`accessCompletionAnchors`), so completion lands on the delivery after the access
-  record first exists, and `repair-source-access` applies it to retained records.
+  record first exists, and `repair-source-access` applies it to retained records. The
+  API keeps the network budgets small (64 MiB per run and cache, 15 s of fetching) so
+  a delivery never waits long; the operator's replay runs with
+  `CLIMBING_APPROACH_NETWORK_RUN_MIB`, `_CACHE_MIB` and `_FETCH_SECONDS` widened
+  (512 MiB, 300 s), since the first live replay left 121 sectors beyond the budget.
 - `operator.js reset-corrections <uuid> <field> <id,...>` is the editor's reset run by
   the owner, used once for the four Penoita sectors whose hull outlines survived in
   migration-written spatial corrections.

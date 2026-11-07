@@ -69,9 +69,12 @@ export type ImportApproachRouter={binding:ApproachNetworkBinding;
   nearest(point:ApproachCoordinate,radiusMetres:number,drivable:boolean):{coordinate:ApproachCoordinate;distanceMetres:number;highway:string}|undefined};
 type Log=(event:Record<string,unknown>)=>void;
 /** The same selection bounds Rockdev applies to one Follow section, per imported line; one run of the projection keeps at most a Rockdev selection of shard bytes. */
-const LINE_SHARDS=256,LINE_BYTES=64*1024**2,RUN_BYTES=64*1024**2,CACHE_BYTES=64*1024**2,MANIFESTS=4,PREPARED=4;
-/** Fetching for one projection run stops after this; lines still waiting keep free stretches until the next replay finds their shards cached. */
-const RUN_FETCH_BUDGET_MS=15_000;
+const LINE_SHARDS=256,LINE_BYTES=64*1024**2,MANIFESTS=4,PREPARED=4;
+/** Bytes of shards one projection run may hold, bytes the process keeps cached, and how long one run may spend fetching.
+ * The API keeps the defaults so a delivery holding the owner's write lock never waits long; the operator's replay,
+ * which completes the access of every sector at once, runs with larger ones. */
+export type ApproachNetworkBudget={runBytes:number;cacheBytes:number;fetchMs:number};
+export const DEFAULT_APPROACH_NETWORK_BUDGET:ApproachNetworkBudget={runBytes:64*1024**2,cacheBytes:64*1024**2,fetchMs:15_000};
 const reason=(error:unknown)=>error instanceof ApproachNetworkUnavailable?error.code:error instanceof Error?error.message.slice(0,200):'unknown';
 
 /** Verified, bounded per-process cache of the geography service's approach
@@ -83,7 +86,10 @@ export class ImportApproachNetwork{
   private readonly manifests=new Map<string,ApproachNetworkManifest>();
   private readonly shards=new Map<string,{shard:ApproachNetworkShard;bytes:number}>();private shardBytes=0;
   private reportedMissing=false;
-  constructor(private readonly source:ApproachNetworkSource,private readonly log:Log=event=>console.error(JSON.stringify(event))){}
+  private readonly budget:ApproachNetworkBudget;
+  constructor(private readonly source:ApproachNetworkSource,private readonly log:Log=event=>console.error(JSON.stringify(event)),budget:Partial<ApproachNetworkBudget>={}){
+    this.budget={...DEFAULT_APPROACH_NETWORK_BUDGET,...budget};
+  }
   async manifest(binding:ApproachNetworkBinding):Promise<ApproachNetworkManifest>{
     const key=`${binding.releaseId}:${binding.manifestSha256}`,cached=this.manifests.get(key);if(cached)return cached;
     const reply=await this.source.manifest(binding.releaseId),manifest=ApproachNetworkManifestSchema.parse(reply.manifest);
@@ -100,7 +106,7 @@ export class ImportApproachNetwork{
     if(bytes.length!==descriptor.byteSize||digest(bytes)!==descriptor.sha256)throw Error('Pinned approach network shard integrity');
     const shard=ApproachNetworkShardSchema.parse(JSON.parse(bytes.toString('utf8')));
     if(shard.releaseId!==manifest.releaseId||shard.shardId!==shardId||canonicalJson(shard.bounds)!==canonicalJson(descriptor.bounds))throw Error('Pinned network shard identity differs');
-    while(this.shardBytes+bytes.length>CACHE_BYTES&&this.shards.size){const oldest=this.shards.keys().next().value!;this.shardBytes-=this.shards.get(oldest)!.bytes;this.shards.delete(oldest);}
+    while(this.shardBytes+bytes.length>this.budget.cacheBytes&&this.shards.size){const oldest=this.shards.keys().next().value!;this.shardBytes-=this.shards.get(oldest)!.bytes;this.shards.delete(oldest);}
     this.shards.set(key,{shard,bytes:bytes.length});this.shardBytes+=bytes.length;return shard;
   }
   /** The shards a line's vertices select, as the editor selects them for a Follow section of up to 128 points. */
@@ -115,7 +121,7 @@ export class ImportApproachNetwork{
    * release, or when the service cannot be reached, imports keep their lines
    * free this time and the next replay routes them. */
   async forLines(lines:readonly (readonly ApproachCoordinate[])[],now:()=>number=Date.now):Promise<ImportApproachRouter|undefined>{
-    const deadline=now()+RUN_FETCH_BUDGET_MS;
+    const deadline=now()+this.budget.fetchMs;
     let binding:ApproachNetworkBinding|null;
     try{binding=await this.source.current();}catch(error){this.log({event:'climbing-approach-network-unavailable',reason:reason(error)});return undefined;}
     if(!binding){if(!this.reportedMissing)this.log({event:'climbing-approach-network-missing'});this.reportedMissing=true;return undefined;}
@@ -126,7 +132,7 @@ export class ImportApproachNetwork{
       if(line.length<2)continue;
       const descriptors=ImportApproachNetwork.descriptors(manifest,line),bytes=descriptors.reduce((sum,d)=>sum+d.byteSize,0);
       const missing=descriptors.filter(d=>!held.has(this.shardKey(manifest.releaseId,d.shardId))),added=missing.reduce((sum,d)=>sum+d.byteSize,0);
-      if(descriptors.length>LINE_SHARDS||bytes>LINE_BYTES||heldBytes+added>RUN_BYTES){skipped++;continue;}
+      if(descriptors.length>LINE_SHARDS||bytes>LINE_BYTES||heldBytes+added>this.budget.runBytes){skipped++;continue;}
       // Cached shards cost nothing; only shards still to fetch are subject to the run's time budget.
       if(missing.some(d=>!this.shards.has(this.shardKey(manifest.releaseId,d.shardId)))&&now()>deadline){late++;continue;}
       for(const descriptor of descriptors){const key=this.shardKey(manifest.releaseId,descriptor.shardId);if(held.has(key))continue;
@@ -176,8 +182,14 @@ export class ImportApproachNetwork{
 export async function approachNetworkFromEnvironment(readPrivate:(name:string,maximum:number)=>Promise<string>,
   log:Log=event=>console.error(JSON.stringify(event))):Promise<ImportApproachNetwork|undefined>{
   const origin=process.env.CLIMBING_GEOGRAPHY_ORIGIN,tokenFile=process.env.CLIMBING_GEOGRAPHY_TOKEN_FILE;
+  // CLIMBING_APPROACH_NETWORK_RUN_MIB / _CACHE_MIB / _FETCH_SECONDS widen the budgets for the operator's replays (1–1024 MiB, 1–600 s).
+  const number=(name:string,fallback:number,scale:number,max:number)=>{const raw=process.env[name];if(raw===undefined)return fallback;
+    const value=z.coerce.number().int().min(1).max(max).parse(raw)*scale;return value;};
+  const budget:ApproachNetworkBudget={runBytes:number('CLIMBING_APPROACH_NETWORK_RUN_MIB',DEFAULT_APPROACH_NETWORK_BUDGET.runBytes,1024**2,1024),
+    cacheBytes:number('CLIMBING_APPROACH_NETWORK_CACHE_MIB',DEFAULT_APPROACH_NETWORK_BUDGET.cacheBytes,1024**2,1024),
+    fetchMs:number('CLIMBING_APPROACH_NETWORK_FETCH_SECONDS',DEFAULT_APPROACH_NETWORK_BUDGET.fetchMs,1000,600)};
   if(Boolean(origin)!==Boolean(tokenFile))throw Error('The approach network needs both CLIMBING_GEOGRAPHY_ORIGIN and CLIMBING_GEOGRAPHY_TOKEN_FILE');
   if(!origin||!tokenFile){log({event:'climbing-approach-network-unconfigured'});return undefined;}
   if(!isAbsolute(tokenFile))throw Error('CLIMBING_GEOGRAPHY_TOKEN_FILE must be an absolute path');
-  return new ImportApproachNetwork(new GeographyApproachNetworkClient({origin,token:(await readPrivate('CLIMBING_GEOGRAPHY_TOKEN_FILE',512)).trim()}),log);
+  return new ImportApproachNetwork(new GeographyApproachNetworkClient({origin,token:(await readPrivate('CLIMBING_GEOGRAPHY_TOKEN_FILE',512)).trim()}),log,budget);
 }
