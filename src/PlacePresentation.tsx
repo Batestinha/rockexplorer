@@ -54,7 +54,7 @@ export function ProblemDetails({id,name,number,color,grade,description,character
 /** Standard place sections, with application-only capabilities appended. */
 export function PlaceSections({kind,active,onChange,extra=[]}:{kind:string;active:string;onChange:(key:string)=>void;extra?:readonly {key:string;label:ReactNode}[]}){
  const {t}=useExplorerLanguage();return <SectionNavigation label={t('Place sections')} active={active} onChange={onChange} items={[
-  {key:'overview',label:t('Overview')},...(kind==='SECTOR'?[{key:'access',label:t('Access & approach')}]:[]),
+  {key:'overview',label:t('Overview')},...(kind==='SECTOR'?[{key:'access',label:t('Access & approach')}]:['AREA','REGION'].includes(kind)?[{key:'access',label:t('Parking')}]:[]),
   ...(['SECTOR','BOULDER'].includes(kind)?[{key:'media',label:t('Photos & Topos')}]:[]),...extra]}/>;
 }
 export function MediaGroups({groups,expanded=false}:{groups:readonly {id:string;name:string;count:number;content:ReactNode}[];expanded?:boolean}){

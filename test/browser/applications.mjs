@@ -29,6 +29,10 @@ items.push({...items[0],id:'rockdev:'+sourceId+':'+uuid(6),subjectId:uuid(6),par
 const {RockdevPlaceMediaResponseV5Schema,RockdevPreviewAuthorizationV2Schema}=await import(pathToFileURL(rd+'/packages/contracts/dist/index.js'));
 const sharp=createRequire(rd+'/package.json')('sharp');
 const {phoneSector,phoneAccess}=await import(pathToFileURL(rd+'/scripts/tests/workspace-phone-fixtures.mjs'));
+phoneAccess.unmapped={parkings:[{id:uuid(8),name:'Unlocated imported parking',notes:'Park by the gate',sources:[],placeIds:[phoneSector.placeId]}],
+  approaches:[{id:uuid(9),name:'Imported directions',notes:'Follow the wall to the sector',sources:[],sectorId:phoneSector.placeId,parkingId:uuid(8),estimate:{minutes:5,metres:300,lineOrigin:null}}]};
+items.push({...items[0],id:'rockdev:'+sourceId+':'+uuid(8),subjectId:uuid(8),kind:'PARKING',name:'Unlocated imported parking',description:'Park by the gate',geometry:null,details:{places:[items[2].subjectId]}});
+items.push({...items[0],id:'rockdev:'+sourceId+':'+uuid(9),subjectId:uuid(9),kind:'APPROACH',name:'Imported directions',description:'Follow the wall to the sector',geometry:null,details:{sectors:[items[2].subjectId],parkingId:uuid(8),sourceAccess:{minutes:5,metres:300,lineOrigin:null}}});
 const {mediaFixture}=await import('./media-fixture.mjs');
 items[2].extent={type:'MultiPolygon',coordinates:[phoneSector.footprint.coordinates]};
 const richMedia=mediaFixture({schema:RockdevPlaceMediaResponseV5Schema,boulderId:'30000000-0000-4000-8000-000000000099',uuid,presentation:items[3].details.topoPresentations[docId],characteristics,time:'2026-10-22T12:00:00Z'});
@@ -243,6 +247,10 @@ try{
     await page.screenshot({path:proof+'/'+name+'-layers.png'});
     await page.locator('.rockexplorer-disclosure > summary').filter({hasText:/^Layers$/}).click();
     await page.locator('.rockexplorer-disclosure > summary').filter({hasText:/^Legend$/}).click();
+    const sectorAccess=page.getByRole('group',{name:'Sector access',exact:true});await sectorAccess.waitFor();
+    for(const label of ['Parking','Approach path · Rockdev','Preferred approach','Parking connection · internal route not mapped'])
+      assert.equal(await sectorAccess.getByText(label,{exact:true}).count(),1);
+    assert.equal(await page.getByRole('switch',{name:'Show Place',exact:true}).count(),0);
     await page.screenshot({path:proof+'/'+name+'-legend.png'});
     await page.locator('.rockexplorer-disclosure > summary').filter({hasText:/^Legend$/}).click();
     await page.getByRole('button',{name:'Measure distance',exact:true}).click();
@@ -364,6 +372,13 @@ try{
     let boundaryPixels=0;for(let n=0;n<canvasPixels.length;n+=4)if(Math.abs(canvasPixels[n]-225)<8&&Math.abs(canvasPixels[n+1]-29)<8&&Math.abs(canvasPixels[n+2]-72)<8)boundaryPixels++;
     assert(boundaryPixels>40,app+' must visibly render the sector boundary; found '+boundaryPixels+' pixels');
     await page.screenshot({path:proof+'/'+name+'-sector-access.png'});
+    if(app==='rockdev')await page.locator('.rockexplorer-parking-marker').first().click();
+    else await page.getByRole('button',{name:'Access & approach',exact:true}).click();
+    await page.getByText('Follow the wall to the sector',{exact:true}).waitFor();
+    await page.getByText('Route not mapped',{exact:true}).waitFor();
+    await page.getByText('Location not mapped',{exact:true}).waitFor();
+    await page.screenshot({path:proof+'/'+name+'-imported-access.png'});
+    await page.goto(sectorUrl,{waitUntil:'networkidle'});await page.locator('.rockexplorer-parking-marker').first().waitFor();
     await page.locator('.explorer-panel-host:visible').getByRole('button',{name:'Close selection',exact:true}).click();
     await page.evaluate(()=>{
       let node=document.querySelector('canvas.maplibregl-canvas');
