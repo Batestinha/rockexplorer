@@ -304,6 +304,11 @@ describe('imported approaches follow the OSM network',()=>{
     expect(approachMetres(line.at(-1)!,at(200,250))).toBeGreaterThan(20);
     assertClimbingGraph([...second.states.values()].map(s=>s.record));
     expect(planSourceProjection(heads,second.states,new Map([...all,...second.aliases]),{approachNetwork:router})).toEqual([]);
+    // A road running through the boulders is not a parking: nothing is placed inside the sector's ground.
+    const through=networkFixture([{edgeId:'way-3',wayId:'3',fromNode:'7',toNode:'8',nodeIds:['7','8'],coordinates:[at(150,250),at(250,250)],direction:'BOTH',tags:{highway:'service'}}]);
+    const throughRouter=(await through.network.forLines(anchors))!;
+    const notPlaced=apply(planSourceProjection(heads,first.states,all,{approachNetwork:throughRouter}),first.states);
+    expect(notPlaced.states.get(parkingId)!.record.spatial.point).toBeNull();
     // A sector whose source states no access gets none.
     const silent=sourceFacts('sector','guide',null).slice(0,1);
     expect(planSourceProjection(silent,base,aliases,{approachNetwork:router}).map(p=>p.contribution.fields.kind)).not.toContain('PARKING');

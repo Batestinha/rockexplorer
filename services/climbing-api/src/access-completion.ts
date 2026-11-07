@@ -106,6 +106,8 @@ export function completeSourceAccess(input:{claims:readonly QueuedClaim[];previe
     if(claim.fields.spatial.point)continue;
     const ground=[...claim.fields.sectorIds].sort().map(sector=>grounds.get(sector)).find(Boolean);if(!ground)continue;
     const road=input.network.nearest(ground.centroid,PARKING_ROAD_REACH_METRES,true);if(!road)continue;
+    // A road through the boulders is not where people park: no parking is placed inside a sector's ground.
+    if(inRing(ground.ring,road.coordinate[0],road.coordinate[1]))continue;
     result.parkings.set(id,{point:road.coordinate,highway:road.highway});break;
   }
   // Approaches a source states without a line: walked over the mapped ways from the parking to the sector's border.
