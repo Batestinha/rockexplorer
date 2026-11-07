@@ -1,6 +1,6 @@
 import {useCallback,useEffect,useMemo,useRef,useState} from 'react';
 
-/** Only open sectors are requested. Two workers, cancellation and a bounded
+/** Only open containers are requested. Two workers, cancellation and a bounded
  * session cache prevent camera changes from creating request storms. */
 export function useContainerAccess<T>(ids:readonly string[],load:(id:string,signal:AbortSignal)=>Promise<T>,revision:unknown){
   const cache=useRef(new Map<string,{value:T;revision:unknown}>()),loader=useRef(load),[version,setVersion]=useState(0),[failed,setFailed]=useState<string[]>([]);

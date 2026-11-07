@@ -32,6 +32,7 @@ export function sourceAccessContributions(input:{key:string;sourceId:string;subj
     else{
       const claim=ApproachClaimSchema.parse(fact.value),value=fields('APPROACH',claim.name??'Approach');
       value.parentId=input.sectorId;value.sectorId=input.sectorId;value.description=claim.directions??'';
+      value.sourceAccess={minutes:claim.minutes,metres:claim.metres,lineOrigin:claim.lineOrigin};
       value.parkingId=claim.parking?parking(claim.parking):null;
       if(claim.line){const segment=fields('PATH_SEGMENT',claim.name??'Approach segment');segment.line=claim.line;
         value.segmentIds=[put('segment',segment)];}

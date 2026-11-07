@@ -49,6 +49,19 @@ export function LegendToggleRow({symbol,label,title,checked,onChange}:{symbol:Re
   return <div className="map-tool-toggle legend-toggle-row"><span className="legend-row">{symbol}<span {...(title?{title}:{})}>{label}</span></span>
     <Switch size="small" aria-label={t('Show {layer}',{layer:title??label})} checked={checked} onChange={onChange}/></div>;
 }
+/** Sector access uses the same symbols in both applications, nested under its owner. */
+export function SectorAccessLegend({parking=true,approaches=true,parkingToggle,approachesToggle}:{parking?:boolean;approaches?:boolean;parkingToggle?:LegendToggle|undefined;approachesToggle?:LegendToggle|undefined}){
+  const {t}=useExplorerLanguage();
+  const row=(symbol:ReactNode,label:string,toggle?:LegendToggle)=>toggle?<LegendToggleRow symbol={symbol} label={t(label)} {...toggle}/>:<span className="legend-row">{symbol}<span>{t(label)}</span></span>;
+  return <div className="legend-sector-access" role="group" aria-label={t('Sector access')}>
+    {parking||parkingToggle?row(<span className="legend-parking-symbol" aria-hidden="true">P</span>,'Parking',parkingToggle):null}
+    {approaches||approachesToggle?<>
+      {row(line(APPROACH_COLOR,undefined,4),'Approach path · Rockdev',approachesToggle)}
+      {row(line(PREFERRED_APPROACH_COLOR,undefined,5),'Preferred approach')}
+      {row(<svg width="34" height="12" aria-hidden="true"><path d="M0 6H27" stroke={APPROACH_COLOR} strokeWidth="3" strokeDasharray="2 4"/><circle cx="28" cy="6" r="4" fill="#fff" stroke={APPROACH_COLOR} strokeWidth="2"/></svg>,'Parking connection · internal route not mapped')}
+    </>:null}
+  </div>;
+}
 const SECTIONS_KEY='rockexplorer-legend-sections-v1';
 /** The map legend. Every section collapses; toggles change the same settings as Layers and Filters. */
 export function MapLegend({content,open,onOpenChange}:{content:ExplorerLegendContent;open:boolean;onOpenChange:(open:boolean)=>void}){
@@ -62,7 +75,7 @@ export function MapLegend({content,open,onOpenChange}:{content:ExplorerLegendCon
   const row=(symbol:ReactNode,label:ReactNode,key?:string)=><span className="legend-row" key={key}>{symbol}<span>{label}</span></span>;
   const trailsOn=!!content.trailsToggle;
   const graded=content.osmTrails||content.rockdevTrails||trailsOn;
-  const paths=content.approaches||graded||content.viaFerratas||content.officialRoutes;
+  const paths=graded||content.viaFerratas||content.officialRoutes;
   const roads=content.roads||!!content.roadsToggle;
   // A closed legend builds nothing, so it costs nothing on each map update.
   const sections=!open?[]:[
@@ -78,8 +91,6 @@ export function MapLegend({content,open,onOpenChange}:{content:ExplorerLegendCon
       {content.outdoor&&graded?Object.entries(OUTDOOR_VISIBILITY).map(([name,dash])=>row(line(OUTDOOR_NEUTRAL,dash.join(' '),2),t('Trail visibility: {value}',{value:t(name)}),name)):null}
       {content.viaFerratas?row(line(OUTDOOR_VIA_FERRATA.color),t(OUTDOOR_VIA_FERRATA.label)):null}
       {content.officialRoutes?row(<OfficialRouteSwatch/>,t('Official routes · published by the responsible authority; coverage is incomplete')):null}
-      {content.approaches?<>{row(line(APPROACH_COLOR,undefined,4),t('Approach path · Rockdev'))}{row(line(PREFERRED_APPROACH_COLOR,undefined,5),t('Preferred approach'))}
-        {row(<svg width="34" height="12" aria-hidden="true"><path d="M0 6H27" stroke={APPROACH_COLOR} strokeWidth="3" strokeDasharray="2 4"/><circle cx="28" cy="6" r="4" fill="#fff" stroke={APPROACH_COLOR} strokeWidth="2"/></svg>,t('Parking connection · internal route not mapped'))}</>:null}
     </>}):null,
     roads?section({key:'roads',title:'Roads',toggle:content.roadsToggle,body:<>
       {ROAD_LEGEND.map(road=>row(roadLine(road.color,OSM_ROAD_CASING,road.width),t(road.label),road.label))}

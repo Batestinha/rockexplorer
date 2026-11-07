@@ -115,7 +115,7 @@ export class ClimbingExplorerIndex{
         ...(r.kind==='APPROACH'&&distance&&distance<=100000?[{key:'APPROACH_DISTANCE',valueSchemaVersion:1,resolution:'DERIVED',value:approachDistanceCharacteristic(distance)}]:[])],
       ...(r.kind==='PARKING'?{places:r.sectorIds}:{}),
       ...(r.kind==='APPROACH'?{sectors:[r.sectorId],parkingId:r.parkingId,segmentIds:r.segmentIds,
-        preferred:r.approachPreference?.preferred??false,tier:r.approachPreference?.tier??null,distanceMetres:distance}:{}),
+        ...(r.sourceAccess?{sourceAccess:r.sourceAccess}:{}),preferred:r.approachPreference?.preferred??false,tier:r.approachPreference?.tier??null,distanceMetres:distance}:{}),
       ...(r.presentation?{mediaOrder:r.presentation.mediaOrder,stableCode:r.presentation.stableCode,
         photoId:r.presentation.photoId,documentId:r.presentation.documentId,numberingPending:r.presentation.numberingPending}:{}),
       topoPresentations:Object.fromEntries(r.media.flatMap(m=>m.presentation?[[m.id,{...m.presentation,

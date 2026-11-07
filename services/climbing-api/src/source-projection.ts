@@ -74,7 +74,7 @@ export function planSourceProjection(heads:readonly SourceHead[],states:Readonly
     try{kind=sourceRecordKind(stated==='low_cliff'?stated:place?.kind??stated);}
     catch{continue;} // Other source subjects remain evidence, never invented climbing places.
     const id=ids.get(group.key)!;
-    kinds.set(group.key,kind);if(!kindById.has(id))kindById.set(id,kind);
+    kinds.set(group.key,kind);kindById.set(id,states.get(id)?.corrections.kind??kind);
   }
   for(const {place} of chosenPlaces.values())if(place.auto)kindById.set(ids.get('climbing_ingest:'+place.id)!,sourceRecordKind(place.kind));
   const ref=(group:Group,subject:string)=>ids.get(prefix(group.producer)+':'+group.sourceId+':'+subject)??known(prefix(group.producer)+':'+group.sourceId+':'+subject)??
@@ -115,9 +115,9 @@ export function planSourceProjection(heads:readonly SourceHead[],states:Readonly
     const contribution=sourceRecordContribution({key:group.key,sourceId:group.sourceId,subjectId:group.subjectId,kind,parentId,rows:group.rows,
       established,...(place?{display:{point:place.position,footprint:PolygonSchema.nullable().parse(place.footprint)}}:{})});
     if(kind==='PARKING'){
-      contribution.fields.parentId=null;
-      contribution.fields.sectorIds=[...new Set(group.rows.filter(row=>row.fact.operation==='upsert'&&row.fact.field==='access_context')
-        .map(row=>ref(group,(row.fact.value as {placeSourceId:string}).placeSourceId)).filter((id):id is string=>Boolean(id)&&kindById.get(id!)==='SECTOR'))].sort();
+      contribution.fields.spatial.footprint=null;
+      contribution.fields.sectorIds=[...new Set([...(parentId&&kindById.get(parentId)==='SECTOR'?[parentId]:[]),...group.rows.filter(row=>row.fact.operation==='upsert'&&row.fact.field==='access_context')
+        .map(row=>ref(group,(row.fact.value as {placeSourceId:string}).placeSourceId)).filter((id):id is string=>Boolean(id)&&kindById.get(id!)==='SECTOR')])].sort();
     }
     put(id,contribution,[group.key,...(group.producer==='CLIMBING_INGEST'?[group.bare]:[])]);
     if(kind==='SECTOR')for(const access of sourceAccessContributions({key:group.key,sourceId:group.sourceId,subjectId:group.subjectId,

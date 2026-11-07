@@ -46,6 +46,7 @@ describe('owner access commands',()=>{
       parentId:f.a.id,sectorId:f.a.id,description:'Walk through the gate; the source gives no traced route.'};
     f.records.set(description.id,description);assertClimbingGraph([...f.records.values()]);
     expect(f.view().approaches).toHaveLength(1);
+    expect(f.view().unmapped.approaches).toContainEqual(expect.objectContaining({id:description.id,notes:description.description,sectorId:f.a.id}));
     const index=new ClimbingExplorerIndex([...f.records.values()].map(record=>({record,updatedAt:now})),new Map(),'source-access');
     expect(index.item(description.id)?.description).toBe(description.description);
     expect(new ClimbingEditorPlacesIndex(index).workspace().access).toContainEqual(description);

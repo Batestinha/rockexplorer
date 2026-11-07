@@ -4,6 +4,7 @@ import {TopoPresentationSchema} from '../model.js';
 import {ApproachSectionSchema,joinApproachCoordinates} from './approach-network.js';
 import {CoordinateSchema,PointSchema} from './source-common.js';
 import {AccessMetadataSchema} from './access-metadata.js';
+import {SourceAccessEstimateSchema} from './access-notes.js';
 export {CoordinateSchema,PointSchema} from './source-common.js';
 
 /** IDs are opaque and permanent. Old links are aliases, never display names. */
@@ -87,6 +88,7 @@ export const ClimbingRecordSchema=z.object({
   segmentIds:Ids,line:LineSchema.nullable(),
   pathSections:z.array(ApproachSectionSchema).min(1).max(512).optional(),
   access:AccessMetadataSchema.optional(),
+  sourceAccess:SourceAccessEstimateSchema.optional(),
   approachPreference:z.object({preferred:z.boolean(),tier:z.number().int().positive().safe().nullable(),
     revision:RevisionSchema}).strict().optional(),
   presentation:z.object({mediaOrder:Ids,numberingRevision:RevisionSchema,numberingPending:z.boolean(),
@@ -111,6 +113,7 @@ export const ClimbingRecordSchema=z.object({
     }catch{issue('Retained sections must form a continuous authored line');}
   }
   if(record.approachPreference&&record.kind!=='APPROACH')issue('Only a complete approach has a sector preference');
+  if(record.sourceAccess&&record.kind!=='APPROACH')issue('Source access estimates belong to approaches');
   if(record.access&&!['SECTOR','PARKING','APPROACH','PATH_SEGMENT'].includes(record.kind))issue('Access metadata belongs to access records and sector preferences');
   if(record.kind!=='PROBLEM'&&record.grade)issue('Only a problem has a climbing grade');
   if(record.grouping&&!['REGION','AREA','SECTOR','BOULDER','LOW_CLIFF'].includes(record.kind))issue('Only grouped climbing places carry grouping metadata');

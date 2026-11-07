@@ -145,6 +145,18 @@ hover updates filters without rebuilding geometry or requesting data.
 The applications fixture covers multiple topos, long problem text, panel overflow,
 mobile detents, and opening/closing access by selection and zoom in both apps.
 
+All sectors open automatically above the shared zoom cutoff `16.85221`,
+independent of footprint, viewport size and previous camera fitting. Explicit
+selection still opens a branch. Generic `PLACE` records remain evidence and
+hierarchy context but emit no map pins or boundaries. Parking and the three
+approach symbols belong under Sector in the shared legend.
+
+Access descriptions do not require geometry: the owner projects unlocated
+parking and untraced approach directions separately from editable mapped paths.
+Source duration and distance estimates remain distinct from calculated length.
+Generic source places explicitly identified as parking become `PARKING` under
+their existing identity; a sector's parking reference never changes its kind.
+
 
 ## Shared geographic service
 

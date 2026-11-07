@@ -5,6 +5,7 @@ import {displayedSourceMinimumZoom} from '../src/map/source-zoom.js';
 import {osmLabelVisible} from '../src/map/osm-label-policy.js';
 import {MAP_OBJECT_ZOOMS,MAP_ZOOM_LEVELS} from '../src/map/zoom-levels.js';
 import {fittedZoom,sectorOpeningViewport} from '../src/map/selection-camera.js';
+import {buildMapNodesV1,isMapContainerOpen,MAP_PLACE_EXPANSION_ZOOMS} from '../src/map/hierarchy.js';
 import type {MapCatalog} from '../src/map/presentation-types.js';
 const coverage={type:'Polygon' as const,coordinates:[[[-10,36],[-6,36],[-6,43],[-10,43],[-10,36]]]};
 const common={sourceVersion:'1',maximumZoom:16,coverage};
@@ -59,14 +60,22 @@ describe('sector fit without a map engine',()=>{
   expect(fittedZoom([[0,0],[1e-9,1e-9]],512,512,padding,18)).toBe(18);
   expect(fittedZoom([[0,0],[1,1]],100,100,{left:60,right:60,top:0,bottom:0},18)).toBeUndefined();
  });
- it('opens large sectors earlier than small ones, and only those in view',()=>{
-  vi.stubGlobal('window',{matchMedia:()=>({matches:false})});
-  const sector=(placeId:string,span:number,west=-9)=>({placeId,parentPlaceId:null,name:placeId,kind:'SECTOR' as const,
-   footprint:{type:'Polygon' as const,coordinates:[[[west,38],[west+span,38],[west+span,38+span],[west,38+span],[west,38]]]}});
-  const view={west:-9.5,south:37.5,east:-8.5,north:38.5,zoom:14};
-  const {sectorOpeningZooms:zooms}=sectorOpeningViewport(view,[sector('big',.01),sector('small',.0005),sector('far',.01,20)],{width:1200,height:800});
-  expect(zooms.big).toBeLessThan(zooms.small!);expect(zooms.small).toBeLessThanOrEqual(18);expect(zooms.far).toBeUndefined();
-  expect(sectorOpeningViewport({...view,zoom:11},[sector('big',.01)],{width:1200,height:800}).sectorOpeningZooms).toEqual({});
-  vi.unstubAllGlobals();
+ it('opens every sector at the same zoom, independent of footprint, screen size, and former fitted thresholds',()=>{
+  const point={coordinates:[-9,38] as [number,number]},cutoff=MAP_PLACE_EXPANSION_ZOOMS.SECTOR;
+  for(const span of [.0005,.01,1])for(const width of [390,1200]){
+   const sector={placeId:'sector',parentPlaceId:null,name:'Sector',kind:'SECTOR' as const,labelPoint:point,
+    footprint:{type:'Polygon' as const,coordinates:[[[-9,38],[-9+span,38],[-9+span,38+span],[-9,38+span],[-9,38]]]}};
+   const view=sectorOpeningViewport({west:-10,south:37,east:-7,north:40},[sector],{width,height:800});
+   expect(view.sectorOpeningZooms).toEqual({});
+   expect(isMapContainerOpen(sector,cutoff,undefined,{...view,sectorOpeningZooms:{sector:12}})).toBe(false);
+   expect(isMapContainerOpen(sector,cutoff+.00001,undefined,view)).toBe(true);
+   expect(isMapContainerOpen({...sector,labelPoint:null},cutoff)).toBe(false);
+   expect(isMapContainerOpen(sector,12,new Set(['sector']))).toBe(true);
+  }
+ });
+ it('never emits a generic place pin and keeps its descendants reachable',()=>{
+  const generic={placeId:'place',parentPlaceId:null,name:'Generic',kind:'PLACE' as const,labelPoint:{coordinates:[-9,38] as [number,number]}};
+  const boulder={placeId:'boulder',parentPlaceId:'place',name:'Boulder',kind:'BOULDER' as const,location:generic.labelPoint};
+  for(const zoom of [6,15,18])expect(buildMapNodesV1([generic,boulder],zoom).map(n=>n.kind==='PLACE'&&n.placeId)).toEqual(['boulder']);
  });
 });

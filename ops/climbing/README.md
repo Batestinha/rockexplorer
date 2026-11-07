@@ -33,3 +33,10 @@ Retain the exact snapshot hash, source watermarks, alias comparison, image diges
 private configuration backup and activation receipt under the host release owner.
 After activation, rollback must preserve core changes made since that boundary;
 switching to stale legacy writers would lose those accepted changes.
+
+`operator.js repair-source-access <mutation-uuid>` previews a bounded replay of
+retained parking and approach facts. Passing the returned plan SHA-256 as the
+next argument applies that exact snapshot through the owner store and change
+feed. Reusing the mutation UUID returns its receipt. The repair retains record
+IDs, aliases, source claims and human corrections. Deploy consumers that accept
+the optional `sourceAccess` and `unmapped` fields before applying it.

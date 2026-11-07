@@ -18,6 +18,20 @@ function apply(plan:ReturnType<typeof planSourceProjection>,previous:ReadonlyMap
   assertClimbingGraph([...states.values()].map(s=>s.record));return {states,aliases};
 }
 describe('canonical source topology',()=>{
+  it('repairs explicit parking places in place, retaining aliases and corrections without changing sector parking references',()=>{
+    const input=heads('parking');for(const row of input)row.fact.subjectKind='place';
+    const first=apply(planSourceProjection(input,new Map(),new Map()));
+    const id=first.aliases.get('climbing_ingest:'+input[0]!.sourceId+':parking')!,state=first.states.get(id)!;
+    expect(state.record.kind).toBe('PLACE');state.corrections.name='Editor parking name';state.record.name='Editor parking name';
+    const revised=structuredClone(input),position=revised[1]!;
+    position.sequence=3;position.fact.value={...sourcePointValue('parking',[-8,39]),role:'parking'};
+    const next=apply(planSourceProjection(revised,first.states,first.aliases),first.states),parking=next.states.get(id)!.record;
+    expect(parking).toMatchObject({kind:'PARKING',name:'Editor parking name',establishment:[],spatial:{point:{coordinates:[-8,39]},footprint:null}});
+    expect(planSourceProjection(revised,next.states,first.aliases)).toEqual([]);
+    for(const row of revised)row.fact.subjectKind='sector';
+    const sector=apply(planSourceProjection(revised,new Map(),new Map()));
+    expect([...sector.states.values()].some(s=>s.record.kind==='PARKING')).toBe(false);
+  });
   it('projects nested source headings only under the immediate canonical parent kind',()=>{
     const source=randomUUID(),input:SourceHead[]=[];
     for(const [subject,kind,parent] of [['r','region',null],['a','area','r'],['outer','sector','a'],['inner','sector','outer'],['b','boulder','inner']] as const){
@@ -86,6 +100,7 @@ describe('canonical source topology',()=>{
     const records=[...initial.states.values()].map(s=>s.record),approach=records.find(r=>r.kind==='APPROACH')!;
     expect(approach).toMatchObject({name:'Northern approach',description:'Follow the signed path',parentId:approach.sectorId,segmentIds:expect.any(Array)});
     expect(approach.segmentIds).toHaveLength(1);
+    expect(approach.sourceAccess).toEqual({minutes:10,metres:400,lineOrigin:'linked-map'});
     expect(initial.states.get(approach.parkingId!)!.record.sectorIds).toEqual([approach.sectorId]);
     expect(records.every(r=>!r.establishment.length)).toBe(true);
     expect(planSourceProjection(input,initial.states,initial.aliases)).toEqual([]);

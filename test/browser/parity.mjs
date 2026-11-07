@@ -91,7 +91,7 @@ try{
    const result=await page.evaluate(async({app,moduleRoot})=>{
     const {exploreMapNode,mapHierarchyViewport}=await import(moduleRoot+'/map/selection-camera.ts');
     const {hierarchyContext}=await import(moduleRoot+'/map/container-footprints.ts');
-    const {buildMapNodesV1}=await import(moduleRoot+'/map/hierarchy.ts');
+    const {buildMapNodesV1,MAP_PLACE_EXPANSION_ZOOMS}=await import(moduleRoot+'/map/hierarchy.ts');
     const map=window.accessMaps[app];
     const sector={placeId:'zoom-sector',name:'Sector',kind:'SECTOR',parentPlaceId:null,labelPoint:{coordinates:[-8,39.6]},footprint:{type:'Polygon',coordinates:[[[-8.002,39.599],[-7.998,39.599],[-7.998,39.601],[-8.002,39.599]]]}};
     const boulder={placeId:'zoom-boulder',name:'Boulder',kind:'BOULDER',parentPlaceId:'zoom-sector',location:{coordinates:[-8,39.6]}};
@@ -100,11 +100,13 @@ try{
     map.jumpTo({center:[-8,39.6],zoom:15});
     await new Promise(resolve=>{map.once('moveend',resolve);exploreMapNode(map,node,{fitBounds:true,maximumZoom:18});});
     const clicked=map.getZoom(),view=mapHierarchyViewport(map,places);
-    const opened=hierarchyContext(places,undefined,ids,clicked,view),closed=hierarchyContext(places,undefined,ids,clicked-.01,view);
-    return {clicked,threshold:view.sectorOpeningZooms['zoom-sector'],opened:opened.accessSectorIds,closed:closed.accessSectorIds,
-      openMarkers:buildMapNodesV1(places,clicked,view).map(n=>n.placeId),closedMarkers:buildMapNodesV1(places,clicked-.01,view).map(n=>n.placeId)};
+    const cutoff=MAP_PLACE_EXPANSION_ZOOMS.SECTOR;
+    const opened=hierarchyContext(places,undefined,ids,cutoff+.001,view),closed=hierarchyContext(places,undefined,ids,cutoff,view);
+    const selected=hierarchyContext(places,'zoom-sector',ids,clicked,view);
+    return {clicked,selected:selected.accessSectorIds,threshold:cutoff,opened:opened.accessSectorIds,closed:closed.accessSectorIds,
+      openMarkers:buildMapNodesV1(places,cutoff+.001,view).map(n=>n.placeId),closedMarkers:buildMapNodesV1(places,cutoff,view).map(n=>n.placeId)};
    },{app,moduleRoot:'/@fs'+fileURLToPath(new URL('../../src',import.meta.url))});
-   assert(Math.abs(result.clicked-result.threshold)<.00001,JSON.stringify(result));
+   assert.equal(result.threshold,16.85221);assert.deepEqual(result.selected,['zoom-sector']);
    assert.deepEqual(result.opened,['zoom-sector'],JSON.stringify({app,width,...result}));assert.deepEqual(result.closed,[]);
    assert.deepEqual(result.openMarkers,['zoom-boulder']);assert.deepEqual(result.closedMarkers,['zoom-sector']);
   }

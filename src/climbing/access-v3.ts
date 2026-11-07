@@ -1,3 +1,4 @@
+import {UnmappedAccessSchema} from './access-notes.js';
 import {z} from 'zod';
 import {OptionalPathNameSchema,PatchPathNameSchema} from './path-name.js';
 import {IsoDateTimeSchema,UuidSchema} from './source-common.js';
@@ -104,6 +105,7 @@ export const ApproachMutationResponseV3Schema=z.object({schemaVersion:z.literal(
 export const RockdevHistoricalApproachV3Schema=z.object({route:RockdevApproachRouteRecordSchema,
   disposition:z.enum(['SECTOR_REASSIGNMENT_REQUIRED','NEEDS_REPAIR','RETIRED_HISTORY']),reassignedApproachId:UuidSchema.optional()}).strict();
 export const RockdevAccessPlaceResponseV3Schema=z.object({schemaVersion:z.literal(3),contract:z.literal(ROCKDEV_ACCESS_V3_CONTRACT),
+  unmapped:UnmappedAccessSchema.optional(),
   placeId:UuidSchema,placeKind:z.enum(['REGION','AREA','SECTOR','BOULDER','SEARCH_AREA']),parkings:z.array(RockdevParkingRecordSchema).max(1000),
   approaches:z.array(ApproachRecordV3Schema).max(1000),ownerContext:Contexts,historicalRoutes:z.array(RockdevHistoricalApproachV3Schema).max(2000).optional(),
   network:ApproachNetworkBindingSchema.nullable(),snapRadiusMetres:z.number().finite().min(1).max(100),preferenceRevision:Revision.nullable(),

@@ -3,6 +3,24 @@ import {Button,Dropdown,Tag} from 'antd';
 import {EllipsisVertical,Navigation} from 'lucide-react';
 import {useExplorerLanguage} from './ExplorerProvider.js';
 import type {ProblemMenuAction} from './PlacePresentation.js';
+import type {UnmappedAccess} from './climbing/access-notes.js';
+
+/** Written access is useful even before a location or path has been surveyed. */
+export function UnmappedAccessCards({access}:{access:UnmappedAccess}){
+ const {t}=useExplorerLanguage();
+ return <>
+  {access.approaches.map(approach=><AccessCard key={approach.id} id={`access-path-${approach.id}`} kind="approach" name={approach.name}>
+    <Tag>{t('Route not mapped')}</Tag>
+    {approach.notes?<p style={{whiteSpace:'pre-wrap'}}>{approach.notes}</p>:null}
+    {approach.estimate?.minutes!=null?<p>{t('Source estimate')}: {approach.estimate.minutes} min</p>:null}
+    {approach.estimate?.metres!=null?<p>{t('Source estimate')}: {approach.estimate.metres} m</p>:null}
+    {approach.parkingId?<p>{t('Parking')}: {access.parkings.find(p=>p.id===approach.parkingId)?.name??t('See parking details')}</p>:null}
+  </AccessCard>)}
+  {access.parkings.map(parking=><AccessCard key={parking.id} id={`access-parking-${parking.id}`} kind="parking" name={parking.name}>
+    <Tag>{t('Location not mapped')}</Tag>{parking.notes?<p style={{whiteSpace:'pre-wrap'}}>{parking.notes}</p>:null}
+  </AccessCard>)}
+ </>;
+}
 
 /** Shared parking and approach surface; adapters provide data and permitted actions. */
 export function AccessCard({id,name,kind,children,actions,onOpen,onRoute}:{id?:string;name:string;kind:'parking'|'approach'|'unassigned';

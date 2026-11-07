@@ -15,8 +15,12 @@ const ParkingValue=z.object({name:z.string().min(1).max(240),notes:z.string().ma
 /** Older reviewed-development payloads bundled scalar fields in one fact. Keep
  * the signed fact intact and resolve its values in this one owner adapter. */
 export function sourceScalarFacts(rows:readonly CurrentSourceFact[]):SourceSubjectFact[]{
+  // A parking symbol extracted as a generic place is an access object. A
+  // parking reference on a sector, area or boulder does not change that kind.
+  const parking=rows.some(({fact})=>fact.operation==='upsert'&&fact.subjectKind==='place'&&fact.field==='spatial_observation'&&
+    (fact.value as {role?:string})?.role==='parking');
   return rows.flatMap(({sequence,fact}):SourceSubjectFact[]=>{
-    const value={sequence,subjectKind:fact.subjectKind,field:fact.field,value:fact.value,operation:fact.operation};
+    const value={sequence,subjectKind:parking&&fact.subjectKind==='place'?'parking':fact.subjectKind,field:fact.field,value:fact.value,operation:fact.operation};
     if(fact.operation!=='upsert')return [value];
     if(fact.field==='climbing_problem'){
       const problem=ProblemValue.parse(fact.value);
@@ -78,7 +82,7 @@ export function sourceRecordContribution(input:{key:string;sourceId:string;subje
   assertClimbingCharacteristics(fields.kind,fields.characteristics);
   const boulderingArea=['AREA','SECTOR'].includes(input.kind)&&active.some(({fact})=>fact.field==='climbing_discipline'&&!fact.uncertain&&
     !fact.derivation.scannerDerived&&fact.derivation.origin!=='SCANNER'&&(fact.value as {disciplines:string[]}).disciplines.includes('bouldering'));
-  fields.establishment=active.filter(r=>r.fact.field==='spatial_observation').map(({fact,receivedAt})=>{
+  fields.establishment=active.filter(r=>input.kind!=='PARKING'&&r.fact.field==='spatial_observation').map(({fact,receivedAt})=>{
     const spatial=SourceSpatialObservationV1Schema.parse(fact.value),geometry=spatial.normalized?.geometry;
     const containingArea=spatial.extent??(geometry?.type==='Polygon'?geometry:null);
     return {id:fact.revisionId,origin:fact.derivation.origin==='SCANNER'?'SCANNER' as const:fact.derivation.origin==='FIELD'?'FIELD' as const:'SOURCE' as const,
