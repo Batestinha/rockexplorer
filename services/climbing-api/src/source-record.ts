@@ -6,6 +6,7 @@ import {SourceCharacteristicClaimSchema} from '../../../dist/climbing/source-cla
 import {sourceSubjectPlace,type SourceSubjectFact} from '../../../dist/source-subject.js';
 import {z} from 'zod';
 import {canonicalValue,type Contribution} from '../../../dist/climbing/record-state.js';
+import {unsupportedSourceGuess} from './source-integrity.js';
 
 export type CurrentSourceFact={sequence:number;receivedAt:string;fact:ReviewedFactRevisionV1};
 export const sourceRecordKind=(value:string):ClimbingKind=>ClimbingKindSchema.parse(canonicalSourceKind(value));
@@ -15,6 +16,7 @@ const ParkingValue=z.object({name:z.string().min(1).max(240),notes:z.string().ma
 /** Older reviewed-development payloads bundled scalar fields in one fact. Keep
  * the signed fact intact and resolve its values in this one owner adapter. */
 export function sourceScalarFacts(rows:readonly CurrentSourceFact[]):SourceSubjectFact[]{
+  rows=rows.filter(row=>!unsupportedSourceGuess(row));
   // A parking symbol extracted as a generic place is an access object. A
   // parking reference on a sector, area or boulder does not change that kind.
   const parking=rows.some(({fact})=>fact.operation==='upsert'&&fact.subjectKind==='place'&&fact.field==='spatial_observation'&&
@@ -46,7 +48,7 @@ export function emptySourceFields(kind:ClimbingKind,name:string):RecordFields{
 export function sourceRecordContribution(input:{key:string;sourceId:string;subjectId:string;kind:ClimbingKind;parentId:string|null;
   rows:readonly CurrentSourceFact[];established:boolean;generated?:boolean;
   display?:Pick<RecordFields['spatial'],'point'|'footprint'>}):Contribution{
-  const rows=[...input.rows].sort((a,b)=>a.sequence-b.sequence),active=rows.filter(r=>r.fact.operation==='upsert');
+  const rows=[...input.rows].sort((a,b)=>a.sequence-b.sequence),active=rows.filter(r=>r.fact.operation==='upsert'&&!unsupportedSourceGuess(r));
   const scalar=sourceScalarFacts(rows),resolved=sourceSubjectPlace(scalar);
   const fields=emptySourceFields(input.kind,resolved.name);
   fields.parentId=input.parentId;fields.generated=input.generated??false;

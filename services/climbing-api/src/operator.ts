@@ -13,6 +13,7 @@ import {repairAutomaticGrouping} from './repair-grouping.js';
 import {restoreAccessMetadata} from './restore-access-metadata.js';
 import {repairContainerHierarchy} from './repair-container-hierarchy.js';
 import {repairSourceAccess} from './repair-source-access.js';
+import {repairSourceIntegrity} from './repair-source-integrity.js';
 
 async function privateInput(path:string,maximum:number){
   if(!isAbsolute(path))throw Error('An absolute private input path is required');
@@ -20,7 +21,7 @@ async function privateInput(path:string,maximum:number){
   try{const st=await fd.stat();if(!st.isFile()||st.size<1||st.size>maximum||(st.mode&0o077)!==0)throw Error('Invalid private input');
     return await fd.readFile('utf8');}finally{await fd.close();}
 }
-const command=z.enum(['migrate','convert','plan','backfill','compare','refresh-sector-outlines','repair-grouping','repair-container-hierarchy','restore-access-metadata','repair-source-access']).parse(process.argv[2]);
+const command=z.enum(['migrate','convert','plan','backfill','compare','refresh-sector-outlines','repair-grouping','repair-container-hierarchy','restore-access-metadata','repair-source-access','repair-source-integrity']).parse(process.argv[2]);
 let pool:pg.Pool|undefined;
 try{
   if(command==='convert'){
@@ -53,6 +54,8 @@ try{
       console.info(JSON.stringify(await repairContainerHierarchy(pool,z.string().uuid().parse(process.argv[3]))));
     }else if(command==='repair-source-access'){
       console.info(JSON.stringify(await repairSourceAccess(pool,z.string().uuid().parse(process.argv[3]),process.argv[4])));
+    }else if(command==='repair-source-integrity'){
+      console.info(JSON.stringify(await repairSourceIntegrity(pool,z.string().uuid().parse(process.argv[3]),process.argv[4])));
     }else if(command==='restore-access-metadata'){
       console.info(JSON.stringify(await restoreAccessMetadata(pool,z.string().uuid().parse(process.argv[3]),process.argv[4])));
     }else{

@@ -1,6 +1,6 @@
 import type {PoolClient} from 'pg';
-import {sourcePlaceTree,type SourcePlace} from '../../../dist/source-place-tree.js';
-import {sourceSubjectPlace} from '../../../dist/source-subject.js';
+import type {SourcePlace} from '../../../dist/source-place-tree.js';
+import {sourceSubjectPlace,type SourceSubjectFact} from '../../../dist/source-subject.js';
 import {PARENT_KINDS,PolygonSchema,type ClimbingKind,type Visibility} from '../../../dist/climbing/model.js';
 import {RecordStateSchema,canonicalValue,contribute,newSourceRecord,type RecordState,type Contribution} from '../../../dist/climbing/record-state.js';
 import {ReviewedFactRevisionV1Schema,type ReviewedFactsEnvelope} from '../../../dist/climbing/spatial-observations.js';
@@ -8,6 +8,7 @@ import {ClimbingStore,type CoreActor,type SourceContribution} from './store.js';
 import {emptySourceFields,sourceRecordContribution,sourceRecordKind,sourceScalarFacts,type CurrentSourceFact} from './source-record.js';
 import {canonicalHash} from './canonical-hash.js';
 import {sourceAccessContributions} from './source-access.js';
+import {resolveSourceParents,sourceEvidenceTree} from './source-integrity.js';
 
 export type SourceHead=CurrentSourceFact&{sourceSystem:'CLIMBING_INGEST'|'ROCKDEV';sourceId:string};
 type Group={producer:SourceHead['sourceSystem'];sourceId:string;subjectId:string;key:string;bare:string;rows:CurrentSourceFact[];visibility:Visibility};
@@ -38,18 +39,20 @@ export function planSourceProjection(heads:readonly SourceHead[],states:Readonly
     if(existing)ids.set(group.key,existing);
   }
   const placesBySubject=new Map<Visibility,Map<string,SourcePlace>>();
+  const resolvedBySubject=new Map<Visibility,Map<string,SourceSubjectFact[]>>();
   const chosenPlaces=new Map<string,{place:SourcePlace;visibility:Visibility}>();
   const autoNames=new Map<string,string>();
   for(const [alias,id] of aliases){const record=states.get(id)?.record;if(record?.generated)autoNames.set(alias.replace(/^climbing_ingest:/u,''),record.name);}
   for(const visibility of ['PUBLIC','MEMBERS','PRIVATE'] as const){
-    const subjects=[...groups.values()].filter(g=>g.producer==='CLIMBING_INGEST'&&rank[g.visibility]<=rank[visibility]).flatMap(group=>{
+    const subjects=resolveSourceParents([...groups.values()].filter(g=>g.producer==='CLIMBING_INGEST'&&rank[g.visibility]<=rank[visibility]).flatMap(group=>{
       const facts=scalarFacts(group.rows).filter(f=>f.operation==='upsert'&&treeFields.has(f.field));
       // Low cliffs use the same grouping distance as boulders while retaining
       // their own kind on the permanent record.
       for(const fact of facts)fact.subjectKind=({crag:'sector',wall:'sector',low_cliff:'boulder',route:'problem',pitch:'problem'} as Record<string,string>)[fact.subjectKind]??fact.subjectKind;
       return facts.length?[{sourceId:group.sourceId,subjectId:group.subjectId,facts}]:[];
-    });
-    const tree=sourcePlaceTree(subjects,{autoNames}),bySubject=new Map<string,SourcePlace>();
+    }));
+    resolvedBySubject.set(visibility,new Map(subjects.map(subject=>[subject.sourceId+':'+subject.subjectId,[...subject.facts]])));
+    const tree=sourceEvidenceTree(subjects,autoNames),bySubject=new Map<string,SourcePlace>();
     for(const place of tree){
       if(!chosenPlaces.has(place.id))chosenPlaces.set(place.id,{place,visibility});
       for(const subject of place.subjects)bySubject.set(subject.sourceId+':'+subject.subjectId,place);
@@ -65,7 +68,7 @@ export function planSourceProjection(heads:readonly SourceHead[],states:Readonly
   const kindById=new Map([...states].map(([id,state])=>[id,state.record.kind]));
   const kinds=new Map<string,ClimbingKind>();
   for(const group of groups.values()){
-    const resolved=sourceSubjectPlace(scalarFacts(group.rows)),place=placesBySubject.get(group.visibility)?.get(group.bare);
+    const resolved=sourceSubjectPlace(resolvedBySubject.get(group.visibility)?.get(group.bare)??scalarFacts(group.rows)),place=placesBySubject.get(group.visibility)?.get(group.bare);
     const stated=resolved.subjectKind??group.rows.at(-1)?.fact.subjectKind;
     // A source photo/topo is retained evidence about a place, not an extra
     // physical climbing identity. Its protected bytes retain their owner.
@@ -90,7 +93,7 @@ export function planSourceProjection(heads:readonly SourceHead[],states:Readonly
   };
   for(const group of groups.values()){
     const id=ids.get(group.key)!,kind=kinds.get(group.key);if(!kind)continue;
-    const resolved=sourceSubjectPlace(scalarFacts(group.rows)),place=placesBySubject.get(group.visibility)?.get(group.bare);
+    const resolved=sourceSubjectPlace(resolvedBySubject.get(group.visibility)?.get(group.bare)??scalarFacts(group.rows)),place=placesBySubject.get(group.visibility)?.get(group.bare);
     const stated=resolved.parentId?ref(group,resolved.parentId):undefined;
     const generated=place?.parentId?ids.get('climbing_ingest:'+place.parentId):undefined;
     const supports=(parent:string|undefined)=>parent&&parent!==id&&kindById.has(parent)&&PARENT_KINDS[kind].includes(kindById.get(parent)!);
