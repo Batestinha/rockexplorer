@@ -6,8 +6,9 @@ import type {CurrentSourceFact} from './source-record.js';
  * nearest sector as evidence. Keep the signed history, but do not use those
  * automatic guesses to establish a location or a relationship. */
 export function unsupportedSourceGuess({fact}:CurrentSourceFact):boolean{
-  if(fact.approval.kind!=='system_derivation')return false;
-  if(fact.derivation.recipe.split('/')[0]!=='source-sketch-georeference-v1'||fact.field!=='spatial_observation')return false;
+  // Legacy export rows carry no approval or derivation: nothing automatic guessed them.
+  if(fact.approval?.kind!=='system_derivation')return false;
+  if(fact.derivation?.recipe?.split('/')[0]!=='source-sketch-georeference-v1'||fact.field!=='spatial_observation')return false;
   const operation=(fact.value as {normalization?:{operation?:string}}|null)?.normalization?.operation??'';
   return ['its own place','its place within the sector is not known','the boulders the guide locates beside it',
     'the map the guide links to, which places others in this sector'].some(text=>operation.includes(text));
