@@ -70,7 +70,8 @@ export function sourceSubjectPlace(facts:readonly SourceSubjectFact[]):SourceSub
 }
 
 const CONTAINERS_SQL=CONTAINERS.map(kind=>`'${kind}'`).join(',');
-const NOT_CALCULATED_CONTAINER=`NOT (subject_kind IN(${DERIVED_CONTAINERS.map(kind=>`'${kind}'`).join(',')}) AND fact#>>'{value,normalization,recipeVersion}'='${CALCULATED_RECIPE}')`;
+// coalesce: a fact without a normalization block must not vanish into SQL's unknown.
+const NOT_CALCULATED_CONTAINER=`NOT (subject_kind IN(${DERIVED_CONTAINERS.map(kind=>`'${kind}'`).join(',')}) AND coalesce(fact#>>'{value,normalization,recipeVersion}','')='${CALCULATED_RECIPE}')`;
 const POSITION_FILTER=`field='spatial_observation' AND ${NOT_CALCULATED_CONTAINER} AND fact#>>'{value,normalized,geometry,type}'='Point' AND (fact#>>'{value,role}'='subject_position' OR subject_kind IN(${CONTAINERS_SQL}) AND fact#>>'{value,role}'='area_reference' OR subject_kind='parking' AND fact#>>'{value,role}'='parking')`;
 const POSITION_ORDER=`fact#>>'{value,role}'='subject_position' DESC,coalesce((fact#>>'{value,positionalUncertainty,horizontalMetres}')::float8,CASE WHEN fact#>>'{value,raw,basis}'='printed_coordinates' THEN 0 ELSE ${UNKNOWN_METRES} END),sequence DESC`;
 const text=(field:string)=>`nullif(btrim((array_agg(fact->>'value' ORDER BY sequence DESC) FILTER(WHERE field='${field}' AND jsonb_typeof(fact->'value')='string'))[1]),'')`;
