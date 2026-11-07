@@ -36,11 +36,14 @@ export function resolveSourceParents(subjects:readonly SourceSubjectFacts[]):Sou
     const winners=candidates.filter(candidate=>!reaches(subject.sourceId,candidate,subject.subjectId)&&
       candidates.every(other=>other===candidate||reaches(subject.sourceId,candidate,other)&&!reaches(subject.sourceId,other,candidate)));
     const parent=winners.length===1?winners[0]:null;
+    // The subject keeps the kind its source stated, even when its only remaining
+    // facts were relations: a boulder with no evidence left is an unlocated
+    // boulder, not a generic place and not its stale previous projection.
+    const subjectKind=sourceSubjectPlace(subject.facts).subjectKind??'place';
     const facts=subject.facts.filter(f=>!(f.field==='subject_relation'&&(f.value as {relation?:string})?.relation==='parent')).map(f=>
       f.field==='spatial_observation'&&f.operation==='upsert'?{...f,value:{...(f.value as object),subject:{
         ...(f.value as {subject:object}).subject,parentSourceSubjectId:null}}}:f);
-    if(parent)facts.push({sequence:Math.max(0,...facts.map(f=>f.sequence))+1,operation:'upsert',
-      subjectKind:sourceSubjectPlace(facts).subjectKind??'place',field:'subject_relation',
+    facts.push({sequence:Math.max(0,...facts.map(f=>f.sequence))+1,operation:'upsert',subjectKind,field:'subject_relation',
       value:{relation:'parent',targetSourceSubjectId:parent}});
     return {...subject,facts};
   });

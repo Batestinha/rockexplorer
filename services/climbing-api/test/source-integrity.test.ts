@@ -20,6 +20,13 @@ describe('source relationship integrity',()=>{
       expect(resolved(input)).toBe('rock');expect(resolved(input.reverse())).toBe('rock');
     }
   });
+  it('keeps the stated kind when only relation facts remain, resolved or not',()=>{
+    const only=(id:string,kind:string,parents:string[])=>{const made=subject(id,kind,parents);made.facts=made.facts.filter(f=>f.field!=='name');return made;};
+    const resolvedRock=resolveSourceParents([subject('sector','sector'),only('rock','boulder',['sector'])]).find(s=>s.subjectId==='rock')!;
+    expect(sourceSubjectPlace(resolvedRock.facts)).toMatchObject({subjectKind:'boulder',parentId:'sector'});
+    const torn=resolveSourceParents([subject('a','sector'),subject('b','sector'),only('rock','boulder',['a','b'])]).find(s=>s.subjectId==='rock')!;
+    expect(sourceSubjectPlace(torn.facts)).toMatchObject({subjectKind:'boulder',parentId:null});
+  });
   it('does not choose between conflicting rocks or cyclic claims',()=>{
     const input=[subject('a','boulder',['sector']),subject('b','boulder',['sector']),subject('sector','sector'),subject('climb','problem',['a','b','sector'])];
     expect(resolved(input)).toBeNull();
