@@ -1,5 +1,5 @@
 import {describe,it,expect} from 'vitest';
-import {assertClimbingGraph,ClimbingRecordSchema,type ClimbingRecord} from '../src/climbing/model.js';
+import {assertClimbingGraph,accessParentId,ClimbingRecordSchema,PARENT_KINDS,type ClimbingRecord} from '../src/climbing/model.js';
 import {contribute,editRecord,observeRecord,newSourceRecord,type Contribution} from '../src/climbing/record-state.js';
 import {learningEligibility,learningExamples,learningSupport,stageLearningEvidence} from '../src/climbing/learning.js';
 import {validateCoreSourceClaim} from '../src/climbing/source-claims.js';
@@ -151,10 +151,22 @@ describe('access ownership and reusable segments',()=>{
   const parents=()=>[record('region','REGION'),{...record('area','AREA'),parentId:'region'}];
   const sector=()=>({...record('sector','SECTOR'),parentId:'area'});
   const segment=()=>({...record('segment','AREA'),kind:'PATH_SEGMENT' as const,line:{type:'LineString' as const,coordinates:[[-8,40],[-8.1,40]] as [number,number][]}});
-  const approach=(id:string,sectorId:string)=>({...record(id,'AREA'),kind:'APPROACH' as const,sectorId,parentId:sectorId,segmentIds:['segment']});
+  const approach=(id:string,sectorId:string,parentId:string|null='area')=>({...record(id,'AREA'),kind:'APPROACH' as const,sectorId,parentId,segmentIds:['segment']});
   it('allows two single owner approaches to share their entire path',()=>{
     const other={...sector(),id:'other'};
     expect(()=>assertClimbingGraph([...parents(),sector(),other,segment(),approach('first','sector'),approach('second','other')])).not.toThrow();
+    expect(()=>assertClimbingGraph([...parents(),sector(),segment(),approach('first','sector',null)])).not.toThrow();
+  });
+  it('keeps approaches and parking beside their sector, under its area or region, never inside it',()=>{
+    expect(()=>assertClimbingGraph([...parents(),sector(),segment(),approach('first','sector','sector')])).toThrow(/beside their sector/u);
+    expect(()=>assertClimbingGraph([...parents(),sector(),{...record('parking','PARKING'),parentId:'sector',sectorIds:['sector']}])).toThrow(/beside their sector/u);
+    expect(()=>assertClimbingGraph([...parents(),sector(),{...record('parking','PARKING'),parentId:'region',sectorIds:['sector']}])).not.toThrow();
+    expect(PARENT_KINDS.APPROACH).toEqual(['REGION','AREA']);expect(PARENT_KINDS.PARKING).toEqual(['REGION','AREA']);
+    const graph=new Map([...parents(),sector()].map(r=>[r.id,r]));
+    expect(accessParentId('sector',id=>graph.get(id))).toBe('area');
+    graph.set('area',{...graph.get('area')!,kind:'SEARCH_AREA'});
+    expect(accessParentId('sector',id=>graph.get(id))).toBe('region');
+    expect(accessParentId('missing',id=>graph.get(id))).toBeNull();
   });
   it('rejects multiple complete approach owners, orphan boulders and hierarchy cycles',()=>{
     expect(()=>ClimbingRecordSchema.parse({...approach('first','sector'),sectorIds:['sector','other']})).toThrow();

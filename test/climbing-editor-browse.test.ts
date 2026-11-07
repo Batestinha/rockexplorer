@@ -7,7 +7,7 @@ const digest=(value:unknown)=>createHash('sha256').update(JSON.stringify(value))
 function record(id:string,kind:ClimbingRecord['kind'],parentId:string|null=null):ClimbingRecord{
   return ClimbingRecordSchema.parse({id,kind,parentId,revision:1,name:id,description:'',visibility:'PRIVATE',stage:'DEVELOPMENT_ADVANCED',generated:false,
     spatial:{point:null,footprint:null,precision:'UNKNOWN',horizontalUncertaintyMetres:null,evidenceIds:[]},
-    sources:[],characteristics:[],media:[],establishment:[],grade:null,sectorIds:[],sectorId:kind==='APPROACH'?parentId:null,parkingId:null,segmentIds:[],line:null});
+    sources:[],characteristics:[],media:[],establishment:[],grade:null,sectorIds:[],sectorId:kind==='APPROACH'?'sector':null,parkingId:null,segmentIds:[],line:null});
 }
 function index(records:ClimbingRecord[],epoch='one'){
   return new ClimbingEditorBrowseIndex(new ClimbingExplorerIndex(records.map(record=>({record,updatedAt:'2026-11-06T00:00:00.000Z'})),
@@ -31,11 +31,12 @@ describe('editor inventory reads the shared graph',()=>{
     const filters=[{key:'HIGHBALL'},{key:'LANDING',facetId:'stars',value:[3]}];
     expect(index(records).nodes({characteristicFilters:filters})).toEqual([]);
     problem.characteristics.push({key:'LANDING',valueSchemaVersion:1,value:{stars:3}});
-    const second=record('second-sector','SECTOR','nested'),approach=record('walk','APPROACH','second-sector');
+    // An approach lives beside its sector under the area; it serves the sector it names.
+    const second=record('second-sector','SECTOR','nested'),approach={...record('walk','APPROACH','nested'),sectorId:'second-sector'};
     approach.characteristics=[{key:'APPROACH_SAFETY',valueSchemaVersion:1,value:{stars:3}}];records.push(second,approach);
     const withAccess=[...filters,{key:'APPROACH_SAFETY',facetId:'stars',value:[3]}];
     expect(index(records).nodes({characteristicFilters:withAccess})).toEqual([]);
-    approach.parentId=approach.sectorId='sector';
+    approach.sectorId='sector';
     expect(index(records).nodes({characteristicFilters:withAccess}).map(n=>n.nodeId)).toEqual([
       'place:region','place:nested','place:sector','place:boulder','problem:problem']);
   });

@@ -24,13 +24,24 @@ export const ClimbingKindSchema=z.enum(['REGION','AREA','SECTOR','SEARCH_AREA','
 export type ClimbingKind=z.infer<typeof ClimbingKindSchema>;
 /** The organizational hierarchy has exactly three levels. Source terminology
  * remains evidence; it cannot add extra canonical container levels. Search
- * areas are leads, not physical parents. */
+ * areas are leads, not physical parents. Approaches and parking lead to a
+ * sector, so they live beside it under its area or region, never inside it. */
 export const PARENT_KINDS:Record<ClimbingKind,readonly ClimbingKind[]>={
   REGION:[],AREA:['REGION'],SECTOR:['AREA'],
   SEARCH_AREA:['REGION','AREA','SECTOR','SEARCH_AREA'],PLACE:['REGION','AREA','SECTOR','PLACE'],BOULDER:['SECTOR'],
   LOW_CLIFF:['SECTOR'],PROBLEM:['BOULDER','LOW_CLIFF','SECTOR','AREA'],
-  PARKING:['REGION','AREA','SECTOR'],APPROACH:['SECTOR'],PATH_SEGMENT:['REGION','AREA','SECTOR'],
+  PARKING:['REGION','AREA'],APPROACH:['REGION','AREA'],PATH_SEGMENT:['REGION','AREA','SECTOR'],
 };
+/** Where an approach or parking of this sector belongs: the sector's nearest
+ * ancestor that may hold access records, or none when the sector is unplaced. */
+export function accessParentId(sectorId:string|null,record:(id:string)=>Pick<ClimbingRecord,'id'|'kind'|'parentId'>|undefined,
+  kind:'APPROACH'|'PARKING'='APPROACH'):string|null{
+  const seen=new Set<string>();let current=sectorId?record(sectorId):undefined;
+  while(current&&!seen.has(current.id)){seen.add(current.id);
+    const parent=current.parentId?record(current.parentId):undefined;
+    if(parent&&PARENT_KINDS[kind].includes(parent.kind))return parent.id;current=parent;}
+  return null;
+}
 export const SourceReferenceSchema=z.object({sourceId:RecordIdSchema,subjectId:RecordIdSchema}).strict();
 export const SpatialEvidenceSchema=z.object({
   point:PointSchema.nullable(),footprint:FootprintSchema.nullable(),
@@ -84,7 +95,8 @@ export const ClimbingRecordSchema=z.object({
   media:z.array(MediaReferenceSchema).max(4096),
   establishment:z.array(EstablishmentEvidenceSchema).max(4096),
   grade:z.object({system:z.string().min(1).max(100),value:z.string().min(1).max(100)}).strict().nullable(),
-  // Parking is many-to-many; a complete approach belongs to one sector.
+  // Parking is many-to-many; a complete approach belongs to one sector. Both
+  // are parented beside that sector (its area or region), never inside it.
   sectorIds:Ids,sectorId:RecordIdSchema.nullable(),parkingId:RecordIdSchema.nullable(),
   segmentIds:Ids,line:LineSchema.nullable(),
   pathSections:z.array(ApproachSectionSchema).min(1).max(512).optional(),
@@ -99,8 +111,7 @@ export const ClimbingRecordSchema=z.object({
   const issue=(message:string)=>ctx.addIssue({code:'custom',message});
   if(record.parentId===record.id)issue('A record cannot parent itself');
   if(record.kind==='APPROACH'){
-    if(!record.sectorId||record.sectorIds.length||record.parentId!==record.sectorId)
-      issue('A complete approach has exactly one owning sector, also its parent');
+    if(!record.sectorId||record.sectorIds.length)issue('A complete approach has exactly one owning sector');
     if(record.line)issue('An approach resolves its line from ordered shared segments');
   }else if(record.sectorId||record.parkingId||record.segmentIds.length)issue('Only an approach has an owner, parking and segment references');
   if(record.kind!=='PARKING'&&record.sectorIds.length)issue('Only parking has many sector links');
@@ -163,6 +174,8 @@ export function assertClimbingGraph(records:readonly ClimbingRecord[]):void{
       continue;
     }
     if(record.parentId){
+      if((record.kind==='APPROACH'||record.kind==='PARKING')&&byId.get(record.parentId)?.kind==='SECTOR')
+        throw Error('Approaches and parking belong beside their sector, under its area or region: '+record.id);
       requireKind(record.parentId,PARENT_KINDS[record.kind]);
       const visited=new Set([record.id]);let parent:string|null=record.parentId;
       while(parent){if(visited.has(parent))throw Error('Climbing hierarchy cycle');visited.add(parent);parent=byId.get(parent)?.parentId??null;}

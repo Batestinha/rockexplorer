@@ -1,4 +1,4 @@
-import {type ClimbingRecord,type RecordPatch} from './model.js';
+import {accessParentId,type ClimbingRecord,type RecordPatch} from './model.js';
 import {PlaceCommandSchema,type PlaceCommand} from './place-command.js';
 import {CoreConflict,editRecord,observeRecord,type RecordState} from './record-state.js';
 
@@ -49,8 +49,14 @@ export function applyPlaceCommand(state:RecordState,raw:PlaceCommand,context:{mu
     throw new CoreConflict('DELIVERY_CONFLICT','A boulder or low cliff needs a sector');
   if(physical&&command.parentId&&context.records.get(command.parentId)?.record.kind!=='SECTOR')
     throw new CoreConflict('DELIVERY_CONFLICT','A boulder or low cliff needs a sector');
-  if(record.kind==='APPROACH'&&!command.parentId)throw new CoreConflict('DELIVERY_CONFLICT','An approach needs its owning sector');
-  const next=edit({parentId:command.parentId,...(record.kind==='APPROACH'?{sectorId:command.parentId}:{})});
+  // Access records lead to a sector and live beside it. Reparenting one onto a
+  // sector changes which sector it serves; its parent becomes that sector's area
+  // or region. Reparenting onto an area or region only moves it.
+  const target=command.parentId?context.records.get(command.parentId)?.record:undefined;
+  if(record.kind==='APPROACH'&&!target)throw new CoreConflict('DELIVERY_CONFLICT','An approach needs its owning sector');
+  const access=(record.kind==='APPROACH'||record.kind==='PARKING')&&target?.kind==='SECTOR';
+  const next=edit(access?{parentId:accessParentId(target!.id,id=>context.records.get(id)?.record,record.kind as 'APPROACH'|'PARKING'),
+    ...(record.kind==='APPROACH'?{sectorId:target!.id}:{sectorIds:[...new Set([...record.sectorIds,target!.id])].sort()})}:{parentId:command.parentId});
   if(grouped){
     const grouping={membership:command.membership,nameComponents:record.grouping?.nameComponents??[]};
     next.record={...next.record,grouping};next.corrections={...next.corrections,grouping};

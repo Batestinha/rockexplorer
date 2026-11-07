@@ -5,7 +5,7 @@ import {approachComponentIdentity,approachConflict,RockdevSharedApproachError} f
 import {createApproachRecordV3,editApproachIdentityV3,editApproachMembershipV3,editApproachPathV3,editApproachSegmentV3,
   retireApproachV3,connectApproachParkingV3,requireApproachOwnerContextV3} from './access-model.js';
 import {joinApproachCoordinates} from './approach-network.js';
-import {ClimbingRecordSchema,type ClimbingRecord} from './model.js';
+import {ClimbingRecordSchema,accessParentId,type ClimbingRecord} from './model.js';
 import {canonicalJson} from '../map/canonical-json.js';
 import type {z} from 'zod';
 import {approachSectorArrival,pointReachesSector} from '../map/approach-clip.js';
@@ -97,7 +97,8 @@ export function reduceAccessCommand(records:ReadonlyMap<string,ClimbingRecord>,r
       if(before&&before.kind!=='APPROACH')fail('idempotency_conflict','A path identity belongs to another record');
       const r=before??accessRecord(path.pathId,'APPROACH',record.name??`Approach · ${sector.name}`,sector.visibility);
       const {geometryRevision,notesRevision,characteristicsRevision,characteristics,exposure,distanceRating,sectorBindings}=path;
-      save({...r,name:record.name??`Approach · ${sector.name}`,parentId:sector.id,sectorId:sector.id,parkingId:record.parkingId,
+      // A complete approach leads to its sector and lives beside it, under the sector's area or region.
+      save({...r,name:record.name??`Approach · ${sector.name}`,parentId:accessParentId(sector.id,id=>all().get(id)),sectorId:sector.id,parkingId:record.parkingId,
         segmentIds:path.segmentIds,description:path.notes,stage:record.retiredAt?'ARCHIVED':r.stage,
         characteristics:characteristics.filter(c=>c.status==='ACTIVE'&&c.geometryRevision===geometryRevision)
           .map(({key,valueSchemaVersion,value})=>({key,valueSchemaVersion,value})),

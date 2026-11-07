@@ -904,3 +904,49 @@ also undesireable”; the 15:29 saved handoff explicitly says “confirm markers
 shifting.” The original pin report arrived mid-turn and is retained in queue
 operations/API request text as well as Claude's history, not a standalone user
 turn. No earlier separate requirement for global region non-overlap was found.
+
+### Access beside its sector and imported approaches on existing trails, 2026-11-07
+
+An approach leads from one parking (`parkingId`) to one sector (`sectorId`);
+parking serves many sectors (`sectorIds`). Neither lives inside a sector any
+more: `PARENT_KINDS` allows only REGION or AREA as their parent, and the graph
+check rejects a SECTOR parent for APPROACH and PARKING. The editor's access
+commands, the owner regrouper, the legacy conversion and source imports all place
+them under the sector's nearest area or region (`accessParentId` in
+`src/climbing/model.ts`). REPARENT onto a sector now changes the sector an
+approach serves (or adds a sector to a parking) and puts it beside that sector;
+REPARENT onto an area or region only moves it. Explorer `within` and the editor
+browse filters still treat access as belonging to the sector it serves.
+
+Imported approach lines (`approach_route` claims with a linked-map `line`) now
+follow existing trails the way the editor's Follow paths flow does
+(`services/climbing-api/src/approach-snap.ts`): where the line runs within the
+default snap radius (10 m) along an editor-authored PATH_SEGMENT for the
+segment's whole length and in its direction, the approach references that
+segment in `segmentIds`; only the trail-less stretches become new segments,
+joined to the followed segment's exact endpoints. Segments made by any source
+import are never followed by another import, so replays converge. The OSM
+approach network is not consulted by the owner (it lives in the geography
+service and the pathfinding in Rockdev contracts), so imported lines do not get
+FOLLOW sections.
+
+One-off repair for records created before the rule, run after deploying the
+owner and before any further write (until it runs, graph validation rejects
+every write while a SECTOR-parented access record exists):
+
+```
+node services/climbing-api/dist/operator.js repair-access-parents <uuid>            # preview: moves + planSha256
+node services/climbing-api/dist/operator.js repair-access-parents <uuid> <planSha256> # apply
+node services/climbing-api/dist/operator.js repair-source-access <uuid>              # preview replay of imported access
+node services/climbing-api/dist/operator.js repair-source-access <uuid> <planSha256>  # apply: parents + trail reuse
+```
+
+`CLIMBING_DATABASE_URL_FILE` must point at the owner's private connection file.
+The first command moves every APPROACH/PARKING parented by a sector to that
+sector's area or region, keeping the sector link (the parking gains the sector
+in `sectorIds`), and keeps current access component bases current. The second
+replays retained source access facts so imported approaches and parking take
+the new parent and imported lines reuse existing trails. Rockdev must run a
+Rockexplorer release with this model before the repair: its API parses owner
+records with `ClimbingRecordSchema`, and the previous schema rejected an
+approach whose parent is not its sector.

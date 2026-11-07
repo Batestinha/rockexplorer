@@ -48,4 +48,17 @@ describe('owner place commands',()=>{
     expect(automatic.corrections).not.toHaveProperty('parentId');
     expect({...resolveRecordState(automatic),revision:automatic.record.revision}).toEqual(automatic.record);
   });
+  it('reparents an approach onto a sector by changing the sector it serves, and onto an area by moving it beside that sector',()=>{
+    const region=newHumanRecord(record('region','REGION')),area=newHumanRecord({...record('area','AREA'),parentId:'region'});
+    const sector=newHumanRecord({...record('sector','SECTOR'),parentId:'area'}),other=newHumanRecord({...record('other','SECTOR'),parentId:'area'});
+    const approach=newHumanRecord({...record('walk','APPROACH'),parentId:'area',sectorId:'sector'});
+    const graph=context([region,area,sector,other]);
+    const served=applyPlaceCommand(approach,{operation:'REPARENT',id:'walk',expectedRevision:1,parentId:'other',expectedParentRevision:1,membership:'EXPLICIT'},graph);
+    expect(served.record).toMatchObject({parentId:'area',sectorId:'other'});
+    const moved=applyPlaceCommand(served,{operation:'REPARENT',id:'walk',expectedRevision:2,parentId:'region',expectedParentRevision:1,membership:'EXPLICIT'},graph);
+    expect(moved.record).toMatchObject({parentId:'region',sectorId:'other'});
+    const parking=newHumanRecord({...record('lot','PARKING'),sectorIds:['sector']});
+    const linked=applyPlaceCommand(parking,{operation:'REPARENT',id:'lot',expectedRevision:1,parentId:'other',expectedParentRevision:1,membership:'EXPLICIT'},graph);
+    expect(linked.record).toMatchObject({parentId:'area',sectorIds:['other','sector']});
+  });
 });

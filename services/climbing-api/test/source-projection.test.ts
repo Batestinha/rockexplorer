@@ -98,7 +98,10 @@ describe('canonical source topology',()=>{
         line:{type:'LineString',coordinates:[[-8,39],[-8.001,39.002]]},lineOrigin:'linked-map'}}};
     input.push(route);const initial=apply(planSourceProjection(input,new Map(),new Map()));
     const records=[...initial.states.values()].map(s=>s.record),approach=records.find(r=>r.kind==='APPROACH')!;
-    expect(approach).toMatchObject({name:'Northern approach',description:'Follow the signed path',parentId:approach.sectorId,segmentIds:expect.any(Array)});
+    expect(approach).toMatchObject({name:'Northern approach',description:'Follow the signed path',segmentIds:expect.any(Array)});
+    // The approach lives beside its sector, under the sector's parent (none here), never inside it.
+    expect(approach.parentId).toBe(initial.states.get(approach.sectorId!)!.record.parentId);expect(approach.parentId).not.toBe(approach.sectorId);
+    expect(initial.states.get(approach.parkingId!)!.record.parentId).toBe(approach.parentId);
     expect(approach.segmentIds).toHaveLength(1);
     expect(approach.sourceAccess).toEqual({minutes:10,metres:400,lineOrigin:'linked-map'});
     expect(initial.states.get(approach.parkingId!)!.record.sectorIds).toEqual([approach.sectorId]);

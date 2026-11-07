@@ -1,5 +1,5 @@
 import {z} from 'zod';
-import {ClimbingRecordSchema,PointSchema,PolygonSchema,type ClimbingRecord,type RecordFields} from '../../../dist/climbing/model.js';
+import {ClimbingRecordSchema,PointSchema,PolygonSchema,accessParentId,type ClimbingRecord,type RecordFields} from '../../../dist/climbing/model.js';
 import {CharacteristicMutationValueSchema} from '../../../dist/climbing/characteristics.js';
 import {RecordStateSchema,canonicalValue,resolveRecordState,replaceRecordReferences,newSourceRecord,type RecordState,type Contribution} from '../../../dist/climbing/record-state.js';
 import {SourceSpatialObservationV1Schema,ReviewedFactRevisionV1Schema} from '../../../dist/climbing/spatial-observations.js';
@@ -171,7 +171,8 @@ export function convertLegacyExports(rockdev:Export,rockdb:Export,snapshotId:str
       const all=(a.owners as Data[]).filter(o=>o.pathId===path.pathId);
       if(active.length>1)throw Error('A complete legacy path has several owners; an explicit split is required');
       const owner=active[0]??all[0];if(!owner)throw Error('A legacy path has no owning sector');
-      const record={...base(path.pathId,'APPROACH',a.name||'Approach'),parentId:owner.sectorId,sectorId:owner.sectorId,
+      // A complete approach lives beside its owning sector, under the sector's area or region.
+      const record={...base(path.pathId,'APPROACH',a.name||'Approach'),parentId:accessParentId(owner.sectorId,id=>entries.get(id)?.state.record),sectorId:owner.sectorId,
         parkingId:a.parkingId??null,segmentIds:path.segmentIds,description:path.notes??'',
         approachPreference:{preferred:owner.preferred??false,tier:owner.preferenceTier??null,revision:revision(owner.preferenceRevision)},
         revision:revision(path.geometryRevision,path.notesRevision,path.characteristicsRevision,a.membershipRevision,a.identityRevision),

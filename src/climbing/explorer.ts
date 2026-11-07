@@ -142,7 +142,9 @@ export class ClimbingExplorerIndex{
       if(q.kind&&item.kind!==q.kind||q.source&&item.source!==q.source&&!(q.source==='CLIMBING_INGEST'&&this.records.get(id)!.sources.length))return [];
       if(q.mode==='TREE'&&(item.parentId!==parent||!parent&&['PARKING','APPROACH'].includes(item.kind)))return [];
       if(q.hideEmptyBoulders&&['BOULDER','LOW_CLIFF'].includes(item.kind)&&!item.hasProblems)return [];
-      if(within&&!item.path.some(p=>p.id===within))return [];
+      // Access lives beside its sector; it is still within the sector it serves.
+      if(within&&!item.path.some(p=>p.id===within)){const r=this.records.get(id)!;
+        if(!(r.kind==='PARKING'&&r.sectorIds.includes(within))&&!(r.kind==='APPROACH'&&r.sectorId===within))return [];}
       if(related){const r=this.records.get(id)!;
         if(item.parentId!==related&&!(r.kind==='PARKING'&&r.sectorIds.includes(related))&&!(r.kind==='APPROACH'&&r.sectorId===related))return [];}
       if(q.bounds&&!explorerIntersects(item,q.bounds.split(',').map(Number) as [number,number,number,number]))return [];

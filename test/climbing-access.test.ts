@@ -43,7 +43,7 @@ describe('owner access commands',()=>{
   });
   it('keeps source access descriptions without a traced path readable without blocking parking or mapped routes',()=>{
     const f=fixture(),description={...accessRecord(randomUUID(),'APPROACH','Source access','MEMBERS'),
-      parentId:f.a.id,sectorId:f.a.id,description:'Walk through the gate; the source gives no traced route.'};
+      parentId:f.records.get(f.a.id)!.parentId,sectorId:f.a.id,description:'Walk through the gate; the source gives no traced route.'};
     f.records.set(description.id,description);assertClimbingGraph([...f.records.values()]);
     expect(f.view().approaches).toHaveLength(1);
     expect(f.view().unmapped.approaches).toContainEqual(expect.objectContaining({id:description.id,notes:description.description,sectorId:f.a.id}));
@@ -58,7 +58,9 @@ describe('owner access commands',()=>{
   it('creates one canonical path per Sector and shared segments, with parking expanded to its Sectors',()=>{
     const f=fixture();expect(f.records.get(f.parking)?.sectorIds.sort()).toEqual([f.a.id,f.b.id].sort());
     expect(f.view().approaches).toHaveLength(1);
-    for(const id of [f.pathA,f.pathB])expect(f.records.get(id)?.parentId).toBe(f.records.get(id)?.sectorId);
+    // Each complete approach lives beside its sector, under the sector's area.
+    for(const id of [f.pathA,f.pathB]){const path=f.records.get(id)!;
+      expect(path.parentId).toBe(f.records.get(path.sectorId!)!.parentId);expect(path.parentId).not.toBe(path.sectorId);}
     expect(f.view().approaches[0]?.paths.every(p=>p.sectorBindings?.[0]?.status==='BOUND')).toBe(true);
   });
   it('accepts a shared complete path and gives each Sector a stable association without duplicating its geometry',()=>{

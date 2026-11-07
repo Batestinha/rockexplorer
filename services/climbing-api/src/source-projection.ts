@@ -7,7 +7,7 @@ import {ReviewedFactRevisionV1Schema,type ReviewedFactsEnvelope} from '../../../
 import {ClimbingStore,type CoreActor,type SourceContribution} from './store.js';
 import {emptySourceFields,sourceRecordContribution,sourceRecordKind,sourceScalarFacts,type CurrentSourceFact} from './source-record.js';
 import {canonicalHash} from './canonical-hash.js';
-import {sourceAccessContributions} from './source-access.js';
+import {reusablePathSegments,sourceAccessContributions} from './source-access.js';
 import {resolveSourceParents,sourceEvidenceTree} from './source-integrity.js';
 
 export type SourceHead=CurrentSourceFact&{sourceSystem:'CLIMBING_INGEST'|'ROCKDEV';sourceId:string};
@@ -65,6 +65,7 @@ export function planSourceProjection(heads:readonly SourceHead[],states:Readonly
   }
   for(const group of groups.values())if(!ids.has(group.key))ids.set(group.key,
     group.producer==='ROCKDEV'&&/^[a-f0-9-]{36}$/u.test(group.subjectId)?group.subjectId:identity('climbing-source:'+group.key));
+  const segments=reusablePathSegments(states);
   const kindById=new Map([...states].map(([id,state])=>[id,state.record.kind]));
   const kinds=new Map<string,ClimbingKind>();
   for(const group of groups.values()){
@@ -82,6 +83,39 @@ export function planSourceProjection(heads:readonly SourceHead[],states:Readonly
   for(const {place} of chosenPlaces.values())if(place.auto)kindById.set(ids.get('climbing_ingest:'+place.id)!,sourceRecordKind(place.kind));
   const ref=(group:Group,subject:string)=>ids.get(prefix(group.producer)+':'+group.sourceId+':'+subject)??known(prefix(group.producer)+':'+group.sourceId+':'+subject)??
     (group.producer==='ROCKDEV'?known(subject):known(group.sourceId+':'+subject));
+  const autoById=new Map([...chosenPlaces.values()].filter(({place})=>place.auto).map(({place})=>[ids.get('climbing_ingest:'+place.id)!,place]));
+  const autoParent=(id:string)=>{const place=autoById.get(id);if(!place)return undefined;
+    let parent=place.parentId;const seen=new Set<string>();
+    while(parent&&!seen.has(parent)){seen.add(parent);const target=ids.get('climbing_ingest:'+parent);if(target&&target!==id)return target;parent=chosenPlaces.get(parent)?.place.parentId??null;}
+    return null;};
+  const groupById=new Map<string,Group>();for(const group of groups.values())if(kinds.has(group.key)&&!groupById.has(ids.get(group.key)!))groupById.set(ids.get(group.key)!,group);
+  const statedParents=(group:Group)=>{
+    const resolved=sourceSubjectPlace(resolvedBySubject.get(group.visibility)?.get(group.bare)??scalarFacts(group.rows)),place=placesBySubject.get(group.visibility)?.get(group.bare);
+    return {stated:resolved.parentId?ref(group,resolved.parentId):undefined,generated:place?.parentId?ids.get('climbing_ingest:'+place.parentId):undefined,place};
+  };
+  const supports=(id:string,kind:ClimbingKind,parent:string|undefined)=>Boolean(parent&&parent!==id&&kindById.has(parent)&&PARENT_KINDS[kind].includes(kindById.get(parent)!));
+  // Access records name the sector they serve and live beside it, under the sector's area or region.
+  const statedSector=(id:string,parents:{stated:string|undefined;generated:string|undefined})=>[parents.stated,parents.generated].find(p=>p&&p!==id&&kindById.get(p)==='SECTOR')??null;
+  const accessParents=new Map<string,string|null>();
+  const accessParent=(sectorId:string):string|null=>{
+    if(accessParents.has(sectorId))return accessParents.get(sectorId)!;
+    accessParents.set(sectorId,null);
+    const group=groupById.get(sectorId),state=states.get(sectorId);
+    let parent=group?resolveParent(group):autoParent(sectorId)??state?.record.parentId??null;
+    // Where the sector actually sits wins over where the source files it: a human
+    // correction, then owner grouping when the source states no parent.
+    if(state&&Object.hasOwn(state.corrections,'parentId'))parent=state.corrections.parentId??null;
+    else if(state&&parent===null&&state.derivations?.parentId)parent=state.derivations.parentId;
+    const result=parent&&kindById.has(parent)&&PARENT_KINDS.APPROACH.includes(kindById.get(parent)!)?parent:null;
+    accessParents.set(sectorId,result);return result;
+  };
+  const resolveParent=(group:Group):string|null=>{
+    const id=ids.get(group.key)!,kind=kinds.get(group.key)!,parents=statedParents(group);
+    if(supports(id,kind,parents.stated))return parents.stated!;
+    if(supports(id,kind,parents.generated))return parents.generated!;
+    if(kind==='PARKING'||kind==='APPROACH'){const sector=statedSector(id,parents);if(sector)return accessParent(sector);}
+    return null;
+  };
   const outputs=new Map<string,SourceContribution>(),generatedKeys=new Set<string>();
   const put=(target:string,claim:Contribution,additional:string[])=>{
     // A record id that became an alias of another record contributes to that record,
@@ -96,14 +130,11 @@ export function planSourceProjection(heads:readonly SourceHead[],states:Readonly
   };
   for(const group of groups.values()){
     const id=ids.get(group.key)!,kind=kinds.get(group.key);if(!kind)continue;
-    const resolved=sourceSubjectPlace(resolvedBySubject.get(group.visibility)?.get(group.bare)??scalarFacts(group.rows)),place=placesBySubject.get(group.visibility)?.get(group.bare);
-    const stated=resolved.parentId?ref(group,resolved.parentId):undefined;
-    const generated=place?.parentId?ids.get('climbing_ingest:'+place.parentId):undefined;
-    const supports=(parent:string|undefined)=>parent&&parent!==id&&kindById.has(parent)&&PARENT_KINDS[kind].includes(kindById.get(parent)!);
-    let parentId=supports(stated)?stated!:supports(generated)?generated!:null;
+    const parents=statedParents(group),place=parents.place;
+    let parentId=resolveParent(group);
     if(!parentId&&(kind==='BOULDER'||kind==='LOW_CLIFF')&&group.rows.some(row=>row.fact.operation==='upsert')){
       const previous=states.get(id)?.record.parentId;
-      if(supports(previous??undefined)){
+      if(supports(id,kind,previous??undefined)){
         parentId=previous!;
         for(const claim of states.get(parentId)?.contributions??[])if(claim.key.startsWith('source_context:'))generatedKeys.add(claim.key);
       }
@@ -122,12 +153,14 @@ export function planSourceProjection(heads:readonly SourceHead[],states:Readonly
       established,...(place?{display:{point:place.position,footprint:PolygonSchema.nullable().parse(place.footprint),sketch:place.sketch}}:{})});
     if(kind==='PARKING'){
       contribution.fields.spatial.footprint=null;
-      contribution.fields.sectorIds=[...new Set([...(parentId&&kindById.get(parentId)==='SECTOR'?[parentId]:[]),...group.rows.filter(row=>row.fact.operation==='upsert'&&row.fact.field==='access_context')
+      const sector=statedSector(id,parents);
+      contribution.fields.sectorIds=[...new Set([...(sector?[sector]:[]),...group.rows.filter(row=>row.fact.operation==='upsert'&&row.fact.field==='access_context')
         .map(row=>ref(group,(row.fact.value as {placeSourceId:string}).placeSourceId)).filter((id):id is string=>Boolean(id)&&kindById.get(id!)==='SECTOR')])].sort();
     }
+    if(kind==='APPROACH')contribution.fields.sectorId=statedSector(id,parents);
     put(id,contribution,[group.key,...(group.producer==='CLIMBING_INGEST'?[group.bare]:[])]);
     if(kind==='SECTOR')for(const access of sourceAccessContributions({key:group.key,sourceId:group.sourceId,subjectId:group.subjectId,
-      sectorId:id,visibility:group.visibility,rows:group.rows,identity:key=>known(key)??identity(key)})){
+      sectorId:id,parentId:accessParent(id),visibility:group.visibility,rows:group.rows,identity:key=>known(key)??identity(key),segments})){
       generatedKeys.add(access.contribution.key);put(access.id,access.contribution,access.aliases);
     }
   }

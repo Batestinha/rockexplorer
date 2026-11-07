@@ -77,8 +77,8 @@ describe('owner regrouping transaction plan',()=>{
   });
   it('retains parking and creates one approach per sector after a split, sharing its exact path segments',async()=>{
     const sector=validState('old','SECTOR'),a=validState('a','BOULDER','old'),b=validState('b','BOULDER','old',0.01);
-    const parking=validState('parking','PARKING'),path=validState('segment','PATH_SEGMENT'),approach=validState('approach','APPROACH','old');
-    parking.record.sectorIds=['old'];parking.corrections.sectorIds=['old'];
+    const parking=validState('parking','PARKING'),path=validState('segment','PATH_SEGMENT'),approach=validState('approach','APPROACH');
+    parking.record.sectorIds=['old'];parking.corrections.sectorIds=['old'];approach.record.sectorId='old';approach.corrections.sectorId='old';
     approach.record.segmentIds=['segment'];approach.corrections.segmentIds=['segment'];approach.record.parkingId='parking';approach.corrections.parkingId='parking';
     const before=new Map([sector,a,b,parking,path,approach].map(s=>[s.record.id,s]));
     const changed=await reconcileAutomaticGrouping(before,distances,geometry,identity),after=new Map([...before,...changed]);

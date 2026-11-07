@@ -15,13 +15,13 @@ describe('canonical approach presentation',()=>{
     const segment=record('shared','PATH_SEGMENT',{line:{type:'LineString',coordinates:[[0,0.5],[6,0.5]]}});
     const graph=new Map([first,second,segment].map(r=>[r.id,r]));
     for(const [sector,end] of [['first',2],['second',4]] as const){
-      const approach=record('approach-'+sector,'APPROACH',{parentId:sector,sectorId:sector,segmentIds:['shared']});
+      const approach=record('approach-'+sector,'APPROACH',{sectorId:sector,segmentIds:['shared']});
       expect(approachGeometry(approach,graph)?.coordinates.at(-1)).toEqual([end,0.5]);
     }
     expect(segment.line!.coordinates.at(-1)).toEqual([6,0.5]);
   });
   it('does not resolve a complete approach through hidden or missing shared references',()=>{
-    const owner=record('owner','SECTOR'),approach=record('approach','APPROACH',{parentId:'owner',sectorId:'owner',segmentIds:['hidden']});
+    const owner=record('owner','SECTOR'),approach=record('approach','APPROACH',{sectorId:'owner',segmentIds:['hidden']});
     expect(approachGeometry(approach,new Map([[owner.id,owner]]))).toBeNull();
   });
 });

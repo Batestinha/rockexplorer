@@ -86,9 +86,10 @@ export class ClimbingEditorBrowseIndex{
       photoOwners.set(media.assetId,(photoOwners.get(media.assetId)??0)+1);
     for(const record of index.records.values()){
       if(record.kind==='APPROACH'&&record.sectorId){
+        // An approach lives beside its sector; its lineage for filtering is the sector it serves.
         const item=index.item(record.id)!,values=item.details.characteristics as CharacteristicFilterValue[];
-        const all=this.approaches.get(record.sectorId)??[];
-        all.push({values,lineage:item.path.map(p=>index.records.get(p.id)!)});this.approaches.set(record.sectorId,all);
+        const sector=index.item(record.sectorId),all=this.approaches.get(record.sectorId)??[];
+        all.push({values,lineage:[...(sector?.path??[]).map(p=>index.records.get(p.id)!),record]});this.approaches.set(record.sectorId,all);
       }
       const parent=this.entries.get(identity(record));if(!parent)continue;
       for(const media of record.media){

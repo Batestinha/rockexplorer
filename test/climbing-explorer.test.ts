@@ -5,7 +5,7 @@ import {ClimbingExplorerIndex,ClimbingExplorerItemSchema,ClimbingExplorerQuerySc
 function record(id:string,kind:ClimbingRecord['kind'],parentId:string|null=null):ClimbingRecord{
   return ClimbingRecordSchema.parse({id,revision:1,kind,parentId,name:id,description:'',visibility:'PUBLIC',stage:'DEVELOPMENT_ADVANCED',
     generated:false,spatial:{point:null,footprint:null,precision:'UNKNOWN',horizontalUncertaintyMetres:null,evidenceIds:[]},
-    sources:[],characteristics:[],media:[],establishment:[],grade:null,sectorIds:[],sectorId:kind==='APPROACH'?parentId:null,parkingId:null,segmentIds:[],
+    sources:[],characteristics:[],media:[],establishment:[],grade:null,sectorIds:[],sectorId:kind==='APPROACH'?'sector':null,parkingId:null,segmentIds:[],
     line:kind==='PATH_SEGMENT'?{type:'LineString',coordinates:[[0,0],[1,0]]}:null});
 }
 function fixture(){
@@ -13,7 +13,7 @@ function fixture(){
     boulder=record('boulder','LOW_CLIFF','sector'),problem=record('problem','PROBLEM','boulder'),
     parking={...record('parking','PARKING'),sectorIds:['sector','other']},segment={...record('segment','PATH_SEGMENT'),
       line:{type:'LineString' as const,coordinates:[[0,0],[1,0]] as [number,number][]}},
-    approach={...record('approach','APPROACH','sector'),sectorId:'sector',parkingId:'parking',segmentIds:['segment']};
+    approach={...record('approach','APPROACH','region'),sectorId:'sector',parkingId:'parking',segmentIds:['segment']};
   problem.grade={system:'FONT',value:'6A'};
   sector.spatial.footprint={type:'Polygon',coordinates:[[[0.7,-0.1],[1.1,-0.1],[1.1,0.1],[0.7,0.1],[0.7,-0.1]]]};
   const records=[region,sector,other,boulder,problem,parking,segment,approach];
@@ -36,7 +36,8 @@ describe('shared climbing explorer',()=>{
     expect(ClimbingExplorerItemSchema.parse(item)).toMatchObject({id:'problem',kind:'PROBLEM',details:{gradeValue:'6A'},source:'ROCKDEV'});
     expect(item.path.map(p=>p.id)).toEqual(['region','sector','boulder','problem']);
     expect(index.item('boulder')).toMatchObject({kind:'LOW_CLIFF',hasChildren:true,hasProblems:true});
-    expect(index.page({within:'old-sector'}).items.map(i=>i.id).sort()).toEqual(['approach','boulder','problem','sector']);
+    // Access serving the sector is within it, although it lives beside it under the sector's parent.
+    expect(index.page({within:'old-sector'}).items.map(i=>i.id).sort()).toEqual(['approach','boulder','parking','problem','sector']);
     expect(index.page({within:'unavailable'})).toMatchObject({items:[],total:0,unlocated:0});
     expect(index.aliasesFor('old-problem')).toEqual(['old-problem','problem','rockdev:project:problem']);
   });

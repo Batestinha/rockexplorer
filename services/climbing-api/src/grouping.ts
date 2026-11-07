@@ -1,4 +1,4 @@
-import {ClimbingRecordSchema,type ClimbingRecord,type RecordFields} from '../../../dist/climbing/model.js';
+import {ClimbingRecordSchema,accessParentId,type ClimbingRecord,type RecordFields} from '../../../dist/climbing/model.js';
 import {canonicalValue,replaceRecordReferences,type RecordState} from '../../../dist/climbing/record-state.js';
 import {planGroups,visibilityRank,GroupingDistancesSchema,type GroupingDistances,type GroupKind,type GroupEdge} from '../../../dist/climbing/grouping.js';
 import {completePhysicalHierarchy} from './physical-hierarchy.js';
@@ -38,7 +38,7 @@ export async function reconcileAutomaticGrouping(input:ReadonlyMap<string,Record
   previous:ReadonlyMap<string,RecordState>=input):Promise<Map<string,RecordState>>{
   if(input.size>50_000)throw Error('Grouping exceeds its record bound');
   const distances=GroupingDistancesSchema.parse(rawDistances),states=new Map(input),mutable=scope?new Set(scope):undefined;
-  const reshape=new Set<string>();
+  const reshape=new Set<string>(),touchedAccess=new Set<string>();
   for(const id of scope??[])for(const graph of [previous,input]){
     let next:string|null=id;const seen=new Set<string>();
     while(next&&!seen.has(next)){seen.add(next);reshape.add(next);next=graph.get(next)?.record.parentId??null;}
@@ -118,7 +118,7 @@ export async function reconcileAutomaticGrouping(input:ReadonlyMap<string,Record
         ...(group.names.length?{name:group.names[0]!}:{}),grouping:{membership:'AUTOMATIC',nameComponents:group.names}});
       if(canonicalValue(record.spatial)!==canonicalValue(states.get(group.id)!.record.spatial))mutable?.add(group.id);
     }
-    if(kind==='SECTOR')transferAccess(states,successors,replace,identity,redirects);
+    if(kind==='SECTOR')for(const id of transferAccess(states,successors,replace,identity,redirects))touchedAccess.add(id);
     const occupied=new Set([...states.values()].filter(s=>active(s.record)&&s.record.parentId).map(s=>s.record.parentId!));
     for(const retired of plan.retired){
       if(!occupied.has(retired.id)){
@@ -131,6 +131,16 @@ export async function reconcileAutomaticGrouping(input:ReadonlyMap<string,Record
   }
   for(const [from,to] of redirects)for(const [id,state] of states)states.set(id,replaceRecordReferences(state,from,to));
   for(const [id,state] of completePhysicalHierarchy(states,identity))states.set(id,state);
+  // An approach lives beside the sector it serves. Once the hierarchy is complete,
+  // a regrouped approach whose parent is not an ancestor of its sector moves
+  // under that sector's area or region; a parent already above it is kept.
+  const ancestors=(id:string)=>{const result=new Set<string>();let parent=states.get(id)?.record.parentId;
+    while(parent&&!result.has(parent)){result.add(parent);parent=states.get(parent)?.record.parentId;}return result;};
+  for(const id of touchedAccess){const state=states.get(id);
+    if(!state||!active(state.record)||state.record.kind!=='APPROACH'||!state.record.sectorId)continue;
+    if(!state.record.parentId||!ancestors(state.record.sectorId).has(state.record.parentId))
+      replace(id,{parentId:accessParentId(state.record.sectorId,ref=>states.get(ref)?.record)});
+  }
   const changed=new Map<string,RecordState>();
   for(const [id,state] of states)if(canonicalValue(state)!==canonicalValue(input.get(id))){
     ClimbingRecordSchema.parse(state.record);changed.set(id,state);
@@ -142,8 +152,11 @@ export async function reconcileAutomaticGrouping(input:ReadonlyMap<string,Record
  * retaining the same shared segments. A merge preserves each named approach.
  * Crossing an audience boundary never publishes previously protected access. */
 function transferAccess(states:Map<string,RecordState>,mapping:ReadonlyMap<string,ReadonlySet<string>>,
-  replace:(id:string,patch:Partial<RecordFields>)=>void,identity:GroupingIdentity,redirects:Map<string,string>){
+  replace:(id:string,patch:Partial<RecordFields>)=>void,identity:GroupingIdentity,redirects:Map<string,string>):Set<string>{
   const contents=({id:_id,revision:_revision,parentId:_parent,sectorId:_sector,...fields}:ClimbingRecord)=>canonicalValue(fields);
+  // An approach lives beside the sector it serves; its final parent is settled
+  // by the caller once the container hierarchy is complete.
+  const beside=(sector:string)=>accessParentId(sector,id=>states.get(id)?.record),touched=new Set<string>();
   const targets=(sector:string)=>{
     const before=states.get(sector)!.record;
     return [...mapping.get(sector)??[sector]].filter(id=>states.get(id)?.record.visibility===before.visibility).sort();
@@ -158,12 +171,12 @@ function transferAccess(states:Map<string,RecordState>,mapping:ReadonlyMap<strin
     if(record.kind!=='APPROACH'||!record.sectorId||!mapping.has(record.sectorId))continue;
     const next=targets(record.sectorId);if(!next.length)continue;
     const primary=next.includes(record.sectorId)?record.sectorId:next[0]!;
-    replace(record.id,{sectorId:primary,parentId:primary});
+    replace(record.id,{sectorId:primary});touched.add(record.id);
     for(const sector of next)if(sector!==primary){
       const origin=state.derivedAccessId??record.id;
       if([...states.values()].some(s=>active(s.record)&&s.record.kind==='APPROACH'&&s.record.sectorId===sector&&
         (s.derivedAccessId??s.record.id)===origin&&contents(s.record)===contents(record)))continue;
-      const id=identity('APPROACH',[record.id,sector]);
+      const id=identity('APPROACH',[record.id,sector]);touched.add(id);
       const existing=states.get(id);
       if(existing){
         if(existing.record.kind!=='APPROACH'||existing.record.sectorId!==sector||
@@ -172,13 +185,15 @@ function transferAccess(states:Map<string,RecordState>,mapping:ReadonlyMap<strin
       }
       const {id:_id,revision:_revision,...fields}=record;
       const corrections=state.derivedAccessId?{...state.corrections}:{};delete corrections.parentId;delete corrections.sectorId;
-      states.set(id,{record:{...record,id,revision:1,parentId:sector,sectorId:sector},createdByHuman:false,generatedByOwner:true,
-        derivedAccessId:origin,contributions:state.contributions,corrections,derivations:{...fields,parentId:sector,sectorId:sector}});
+      states.set(id,{record:{...record,id,revision:1,parentId:beside(sector),sectorId:sector},createdByHuman:false,generatedByOwner:true,
+        derivedAccessId:origin,contributions:state.contributions,corrections,derivations:{...fields,parentId:beside(sector),sectorId:sector}});
     }
   }
   const families=new Map<string,RecordState[]>();
+  // Copies of one approach for one sector are the same approach; their parents
+  // beside that sector are settled later and do not tell them apart.
   for(const state of states.values())if(active(state.record)&&state.record.kind==='APPROACH'){
-    const {id:_id,revision:_revision,...fields}=state.record;
+    const {id:_id,revision:_revision,parentId:_parent,...fields}=state.record;
     const key=canonicalValue([state.derivedAccessId??state.record.id,fields]),members=families.get(key)??[];
     members.push(state);families.set(key,members);
   }
@@ -188,4 +203,5 @@ function transferAccess(states:Map<string,RecordState>,mapping:ReadonlyMap<strin
       replace(redundant.record.id,{stage:'ARCHIVED'});redirects.set(redundant.record.id,family[0]!.record.id);
     }
   }
+  return touched;
 }

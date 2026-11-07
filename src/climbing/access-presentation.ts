@@ -4,7 +4,7 @@ import {approachSectorArrival,clipLineAtArrival} from '../map/approach-clip.js';
 /** Resolve only the authorized graph. Authored sections stay unchanged; the
  * displayed complete approach ends on its single owning sector's boundary. */
 export function approachGeometry(record:ClimbingRecord,records:ReadonlyMap<string,ClimbingRecord>){
-  if(record.kind!=='APPROACH'||!record.sectorId||record.parentId!==record.sectorId)return null;
+  if(record.kind!=='APPROACH'||!record.sectorId)return null;
   const owner=records.get(record.sectorId);
   if(!owner||owner.kind!=='SECTOR'||owner.stage==='ARCHIVED')return null;
   const coordinates:[number,number][]=[];
