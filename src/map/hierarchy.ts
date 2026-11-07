@@ -1,7 +1,7 @@
 import type {PlaceKind} from './presentation-types.js';
 export type HierarchyPlace={placeId:string;parentPlaceId:string|null;name:string;kind:PlaceKind;location?:{coordinates:[number,number]}|null|undefined;labelPoint?:{coordinates:[number,number]}|null|undefined;
   /** The position is only a guide sketch's arrangement around an anchor: drawn so, but not surveyed. */
-  sketch?:boolean};
+  sketch?:boolean|undefined};
 export type MapNodeV1={key:string;point:[number,number];bounds:[[number,number],[number,number]];immediateMemberCount:number;underlyingPlaceCount:number;children:{key:string;placeId:string;name:string;kind:PlaceKind;point:[number,number];underlyingPlaceCount:number}[];nextExpansionZoom:number|null}&({kind:'PLACE';placeId:string}|{kind:'COUNT_GROUP'});
 // Keep each named container visible through the user-selected fractional zoom.
 export const MAP_PLACE_EXPANSION_ZOOMS = {
