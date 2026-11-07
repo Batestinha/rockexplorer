@@ -46,6 +46,25 @@ describe('source relationship integrity',()=>{
     expect(context.subjectId).not.toBe('sector');
     expect(tree.find(p=>p.subjectId==='rock')!.parentId).toBe('guide:sector');
   });
+  it('keeps each source\'s unassigned context apart even when names and regions coincide',()=>{
+    // Two guides of one region each hold a boulder nothing files under a sector. Their made-up
+    // "Unassigned boulders" sectors share a name, but context is never merged by name with anything.
+    const guide=(sourceId:string,lon:number)=>{
+      const made=(id:string,kind:string,parents:string[]=[])=>({...subject(id,kind,parents),sourceId});
+      const rock=made('rock','boulder',['area']);
+      rock.facts=[...rock.facts,{sequence:9,subjectKind:'boulder',field:'spatial_observation',value:sourcePointValue('rock',[lon,39]),operation:'upsert'}];
+      const area=made('area','area',['region']);area.facts=area.facts.map(f=>f.field==='name'?{...f,value:`Area ${sourceId}`}:f);
+      return [made('region','region'),area,rock];
+    };
+    const tree=sourceEvidenceTree(resolveSourceParents([...guide('one',-8),...guide('two',-8.001)]),new Map());
+    const parents=['one','two'].map(sourceId=>tree.find(p=>p.sourceId===sourceId&&p.subjectId==='rock')!.parentId);
+    expect(new Set(parents).size).toBe(2);
+    for(const [index,sourceId] of ['one','two'].entries()){
+      const context=tree.find(p=>p.id===parents[index])!;
+      expect(context).toMatchObject({auto:true,sourceId,kind:'sector',name:'Unassigned boulders',parentId:`${sourceId}:area`});
+    }
+    expect(tree.filter(p=>p.kind==='area').map(p=>p.id).sort()).toEqual(['one:area','two:area']);
+  });
   it('excludes only identifiable automatic scatter and preserves a human reviewed measurement',()=>{
     const fact=sourcePayload().facts[0]!;fact.field='spatial_observation';fact.derivation.recipe='source-sketch-georeference-v1/reviewed-source-revisions-v1';
     fact.value=sourcePointValue('rock',[-8,39],300);

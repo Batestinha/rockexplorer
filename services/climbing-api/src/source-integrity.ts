@@ -66,7 +66,7 @@ export function sourceEvidenceTree(subjects:readonly SourceSubjectFacts[],autoNa
       if(!contexts.has(key)){
         const facts:SourceSubjectFact[]=[{sequence,subjectKind:kind,field:'name',value:name,operation:'upsert'}];
         if(parentId)facts.push({sequence,subjectKind:kind,field:'subject_relation',operation:'upsert',value:{relation:'parent',targetSourceSubjectId:parentId}});
-        contexts.set(key,{sourceId:subject.sourceId,subjectId:id,facts});
+        contexts.set(key,{sourceId:subject.sourceId,subjectId:id,facts,auto:true});
       }
       return id;
     };

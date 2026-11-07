@@ -4,7 +4,9 @@
 import {sourceSubjectPlace,type SourceSubjectFact} from './source-subject.js';
 
 export interface SourcePlaceRef {sourceId:string;subjectId:string}
-export interface SourceSubjectFacts extends SourcePlaceRef {facts:readonly SourceSubjectFact[]}
+export interface SourceSubjectFacts extends SourcePlaceRef {facts:readonly SourceSubjectFact[];
+  /** Organizational context a caller made up (never source evidence): it is never merged by name with anything. */
+  auto?:boolean}
 export type SourcePlacePoint={type:'Point';coordinates:[number,number]};
 export type SourcePlacePolygon={type:'Polygon';coordinates:[number,number][][]};
 export interface SourcePlace extends SourcePlaceRef {
@@ -173,7 +175,7 @@ export function sourcePlaceTree(input:readonly SourceSubjectFacts[],options:{aut
   const subjects=input.flatMap(subject=>{const place=sourceSubjectPlace(subject.facts);
     if(!place.subjectKind)return [];
     const first=Math.min(...subject.facts.map(fact=>fact.sequence));
-    return [{sourceId:subject.sourceId,subjectId:subject.subjectId,key:sourcePlaceId(subject),first,place,kind:place.subjectKind as string,auto:false}];
+    return [{sourceId:subject.sourceId,subjectId:subject.subjectId,key:sourcePlaceId(subject),first,place,kind:place.subjectKind as string,auto:subject.auto===true}];
   }).sort((a,b)=>a.first-b.first||a.key.localeCompare(b.key));
   const byKey=new Map(subjects.map(subject=>[subject.key,subject]));
   const statedParent=(subject:typeof subjects[number])=>subject.place.parentId?byKey.get(`${subject.sourceId}:${subject.place.parentId}`):undefined;
@@ -251,7 +253,7 @@ export function sourcePlaceTree(input:readonly SourceSubjectFacts[],options:{aut
   const standsFor=new Map<string,string>(),groups=new Map<string,string[]>();
   for(const kind of ['region','area'] as const){
     const kept:typeof subjects=[];
-    for(const subject of subjects.filter(item=>item.kind===kind)){
+    for(const subject of subjects.filter(item=>item.kind===kind&&!item.auto)){
       const here=whereIs(subject.key),name=subject.place.name.toLocaleLowerCase();
       const same=kept.find(other=>{
         if(other.place.name.toLocaleLowerCase()!==name)return false;
