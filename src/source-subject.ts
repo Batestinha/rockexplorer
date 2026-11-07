@@ -37,8 +37,11 @@ export const SKETCH_METRES=100;
  * but a container's position and extent calculated from its boulders are not evidence of where the container is.
  * The owner works a container's marker and outline out from its members itself, so they never outlive them. */
 export const CALCULATED_RECIPE='source-sketch-georeference-v1';
+/** The containers whose calculated positions are derived from their boulders. A landmark (place) or parking
+ * marked on a sketch is placed like a boulder: its own mark, not a derivation from members. */
+const DERIVED_CONTAINERS=['region','area','sector','crag','wall'];
 export function calculatedContainerPosition(subjectKind:string|undefined,value:Record<string,any>){
-  return CONTAINERS.includes(subjectKind??'')&&record(value.normalization).recipeVersion===CALCULATED_RECIPE;
+  return DERIVED_CONTAINERS.includes(subjectKind??'')&&record(value.normalization).recipeVersion===CALCULATED_RECIPE;
 }
 
 export function sourceSubjectPlace(facts:readonly SourceSubjectFact[]):SourceSubjectPlace{
@@ -67,7 +70,7 @@ export function sourceSubjectPlace(facts:readonly SourceSubjectFact[]):SourceSub
 }
 
 const CONTAINERS_SQL=CONTAINERS.map(kind=>`'${kind}'`).join(',');
-const NOT_CALCULATED_CONTAINER=`NOT (subject_kind IN(${CONTAINERS_SQL}) AND fact#>>'{value,normalization,recipeVersion}'='${CALCULATED_RECIPE}')`;
+const NOT_CALCULATED_CONTAINER=`NOT (subject_kind IN(${DERIVED_CONTAINERS.map(kind=>`'${kind}'`).join(',')}) AND fact#>>'{value,normalization,recipeVersion}'='${CALCULATED_RECIPE}')`;
 const POSITION_FILTER=`field='spatial_observation' AND ${NOT_CALCULATED_CONTAINER} AND fact#>>'{value,normalized,geometry,type}'='Point' AND (fact#>>'{value,role}'='subject_position' OR subject_kind IN(${CONTAINERS_SQL}) AND fact#>>'{value,role}'='area_reference' OR subject_kind='parking' AND fact#>>'{value,role}'='parking')`;
 const POSITION_ORDER=`fact#>>'{value,role}'='subject_position' DESC,coalesce((fact#>>'{value,positionalUncertainty,horizontalMetres}')::float8,CASE WHEN fact#>>'{value,raw,basis}'='printed_coordinates' THEN 0 ELSE ${UNKNOWN_METRES} END),sequence DESC`;
 const text=(field:string)=>`nullif(btrim((array_agg(fact->>'value' ORDER BY sequence DESC) FILTER(WHERE field='${field}' AND jsonb_typeof(fact->'value')='string'))[1]),'')`;

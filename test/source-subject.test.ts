@@ -45,6 +45,8 @@ describe('a place from a source',()=>{
   expect(sourceSubjectPlace([{...place(1,1,50,1,calculated),subjectKind:'sector'}])).toMatchObject({position:null,footprint:null});
   expect(sourceSubjectPlace([{...place(1,1,50,1,calculated),subjectKind:'sector'},{...place(2,2,80,2),subjectKind:'sector'}]).position?.coordinates).toEqual([2,2]);
   expect(sourceSubjectPlace([place(1,1,50,1,calculated)])).toMatchObject({position:{coordinates:[1,1]},positionUncertaintyMetres:50});
+  // A landmark or parking marked on the sketch is placed by its own mark, like a boulder.
+  expect(sourceSubjectPlace([{...place(1,1,50,1,calculated),subjectKind:'place'}]).position?.coordinates).toEqual([1,1]);
  });
  it('takes a stated boundary before the extent of its position',()=>{
   const polygon={type:'Polygon',coordinates:[]},extent={type:'Polygon',coordinates:[[[0,0]]]};
