@@ -72,8 +72,12 @@ export function sourceEvidenceTree(subjects:readonly SourceSubjectFacts[],autoNa
     };
     let area=parent?.subjectKind==='area'?place.parentId:null;
     if(!area){
-      const region=parent?.subjectKind==='region'?place.parentId:make('region','unassigned-region',null,'Unassigned source region');
-      area=make('area','unassigned-area:'+region,region,'Unassigned source area');
+      // A source that states one area (or one region) files its stray boulders there; only a
+      // source stating none gets made-up context, and that context is its own, never shared.
+      const stated=(kind:string)=>{const found=input.filter(s=>s.sourceId===subject.sourceId&&byKey.get(s.sourceId+':'+s.subjectId)?.subjectKind===kind);
+        return found.length===1?found[0]!.subjectId:null;};
+      const region=parent?.subjectKind==='region'?place.parentId:stated('region')??make('region','unassigned-region',null,'Unassigned source region');
+      area=stated('area')??make('area','unassigned-area:'+region,region,'Unassigned source area');
     }
     const sector=make('sector','unassigned-sector:'+area,area,'Unassigned boulders');
     subject.facts=subject.facts.filter(f=>!(f.field==='subject_relation'&&(f.value as {relation?:string})?.relation==='parent'));

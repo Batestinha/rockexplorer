@@ -64,6 +64,12 @@ describe('source relationship integrity',()=>{
       expect(context).toMatchObject({auto:true,sourceId,kind:'sector',name:'Unassigned boulders',parentId:`${sourceId}:area`});
     }
     expect(tree.filter(p=>p.kind==='area').map(p=>p.id).sort()).toEqual(['one:area','two:area']);
+    // A boulder filed under nothing at all still goes to its source's one stated area, not to made-up context.
+    const stray=subject('stray','boulder');
+    const alone=sourceEvidenceTree(resolveSourceParents([subject('region','region'),subject('area','area',['region']),stray]),new Map());
+    const context=alone.find(p=>p.id===alone.find(p=>p.subjectId==='stray')!.parentId)!;
+    expect(context).toMatchObject({auto:true,kind:'sector',parentId:'guide:area'});
+    expect(alone.filter(p=>p.kind!=='sector').map(p=>p.subjectId).sort()).toEqual(['area','region','stray']);
   });
   it('excludes only identifiable automatic scatter and preserves a human reviewed measurement',()=>{
     const fact=sourcePayload().facts[0]!;fact.field='spatial_observation';fact.derivation.recipe='source-sketch-georeference-v1/reviewed-source-revisions-v1';
