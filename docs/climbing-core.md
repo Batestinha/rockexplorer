@@ -863,6 +863,40 @@ Follow-up, same evening (1.13.11):
   that page shows holds it; the answer is a parent relation delivered like the
   engine's other readings, and the owner's parent rule puts the problem on its boulder.
 
+## Sector outlines follow their boulders, in one piece — 2026-11-08 (1.13.16)
+
+Imported sector outlines had stopped looking like their boulders and some came out
+in several pieces (Satã - Satã, Peter Pan, Vivendas, Campo Base N). There were three
+causes. Every located boulder shaped its sector, including sketch arrangements
+placed kilometres off and rough guesses. A stored source polygon (an earlier
+calculation of the sector, never a survey) was merged into a convex hull padded by
+about 25 m. And the Voronoi partition cut sectors wherever another sector's cells
+reached, even where no other outline stood. `sector-outlines.ts` now works as follows:
+
+- The place a boulder stands in decides which of its boulders shape it: the well
+  located ones (not SKETCH, uncertainty ≤ `TRUSTED_POSITION_METRES` = 100 m) when it
+  has any, otherwise all of them. Places above take what their own places took.
+- An imported container (non-empty `sources`) with located members ignores its stored
+  polygon. A polygon only stands for a place nobody located, or one a person made.
+- A sector's ground is the Delaunay triangles between near neighbours (edges up to
+  `SECTOR_SPAN_METRES` = 60 m, or three times the median spacing), plus
+  `SECTOR_MARGIN_METRES` (15 m) round every boulder. A group standing apart is joined
+  to the largest by a narrow strip, so the sector follows its boulders and is always
+  one piece. Areas and regions keep the padded convex hull of what they contain.
+- Only ground two outlines both cover is shared out by the member Voronoi cells.
+  Places with located boulders share overlaps among themselves; a place nobody
+  located keeps only ground none of them claims.
+- Where the partition or the parent clip still splits a place, it keeps the piece
+  that holds most of its boulders, then the largest. Slivers from face assembly are
+  dropped, while date-line halves are kept.
+
+Measured on the live data (members view): multi-part sectors went from 8 to 0, and
+the mean sector outline from 41 448 m² to 3 942 m². Four well located boulders now
+stand just outside their sector, because their sector and a neighbour's interleave
+(three western Pico boulders 400 m from the rest, past Vietcong's, and one Baixa
+Tensão boulder 8 m from a Parque de Merendas one). `refresh-sector-outlines` is
+algorithm 3.
+
 ## Sector outline containment — deployed 2026-11-06
 
 The climbing API now derives each displayed sector outline from its retained

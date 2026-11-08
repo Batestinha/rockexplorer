@@ -5,7 +5,7 @@ import {canonicalHash} from './canonical-hash.js';
  * event when the presentation algorithm changes, without rewriting evidence. */
 export async function refreshSectorOutlines(pool:Pool,mutationId:string){
   const client=await pool.connect(),actor='service:rockexplorer:sector-outlines';
-  const request={operation:'REFRESH_SECTOR_OUTLINES',algorithm:2},sha=canonicalHash(request);
+  const request={operation:'REFRESH_SECTOR_OUTLINES',algorithm:3},sha=canonicalHash(request);
   try{
     await client.query('BEGIN');await client.query("SET LOCAL statement_timeout='30s'");
     await client.query("SELECT pg_advisory_xact_lock(hashtextextended('climbing:write',0))");
@@ -19,9 +19,9 @@ export async function refreshSectorOutlines(pool:Pool,mutationId:string){
         state=jsonb_set(state,'{record,revision}',to_jsonb(revision+1)),updated_at=clock_timestamp()
       WHERE state#>>'{record,kind}' IN('SECTOR','AREA','REGION') RETURNING id,revision,state
     ) INSERT INTO climbing.changes(record_id,revision,operation,actor,decision_id,mutation_id,state)
-      SELECT id,revision,'EDIT',$1,'release:recursive-neighbour-outline-v2',$2,state FROM updated ORDER BY id
+      SELECT id,revision,'EDIT',$1,'release:connected-member-outline-v3',$2,state FROM updated ORDER BY id
       RETURNING sequence::text`,[actor,mutationId])).rows;
-    const response={mutationId,algorithm:2,containers:events.length,through:events.at(-1)?.sequence??null,replayed:false};
+    const response={mutationId,algorithm:3,containers:events.length,through:events.at(-1)?.sequence??null,replayed:false};
     await client.query('INSERT INTO climbing.mutations(actor,mutation_id,request_sha256,response,request) VALUES($1,$2,$3,$4,$5)',
       [actor,mutationId,sha,JSON.stringify(response),JSON.stringify(request)]);
     await client.query('COMMIT');return response;

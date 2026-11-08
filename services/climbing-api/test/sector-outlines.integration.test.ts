@@ -104,10 +104,12 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
   it('gives overlapping siblings their own member cells, including coincident approximate positions',async()=>{
     const area=await create(record('AREA',region));
     const sectors=await Promise.all([1,2,3].map(async()=>create(record('SECTOR',area))));
-    const positions=[[-8.0002,-7.9998],[-8],[-8]];
+    // Their ground overlaps; two share one approximate coordinate.
+    const positions=[[-8.0004,-8.0002],[-8],[-8]];
     for(let i=0;i<sectors.length;i++)for(const x of positions[i]!)await create(boulder(sectors[i]!,x));
     const rows=await Promise.all(sectors.map(id=>store.record(id,scopes)));
     for(let i=0;i<rows.length;i++){
+      expect(rows[i]!.spatial.footprint?.type).toBe('Polygon');
       for(const x of positions[i]!)expect(await covers(rows[i]!.spatial.footprint,point(x))).toBe(true);
       for(let j=i+1;j<rows.length;j++)expect(Number((await pool.query(`SELECT ST_Area(ST_Intersection(
         ST_GeomFromGeoJSON($1),ST_GeomFromGeoJSON($2))) area`,[JSON.stringify(rows[i]!.spatial.footprint),JSON.stringify(rows[j]!.spatial.footprint)])).rows[0].area)).toBeLessThan(1e-20);
@@ -169,6 +171,68 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
       expect(await covers(byId.get(member.parentId!)!.spatial.footprint,member.spatial.point)).toBe(true);
     expect((await pool.query('SELECT state#>\'{record,spatial,footprint}\' shape FROM climbing.records WHERE id=$1',[root.id])).rows[0].shape)
       .toEqual(box(-1,50,0.0001));
+  });
+  const precise=(parent:string,x:number,y:number)=>{const r=record('BOULDER',parent);
+    return {...r,spatial:{...r.spatial,point:point(x,y),precision:'PRECISE' as const,horizontalUncertaintyMetres:10}};};
+  const imported=async(parent:string,footprint:unknown=null)=>{const sector=record('SECTOR',parent);
+    sector.spatial={...sector.spatial,footprint:footprint as ClimbingRecord['spatial']['footprint']};const {id,revision:_,...fields}=sector;
+    await store.contribution(actor,randomUUID(),id,{key:'synthetic-guidebook-'+id,revision:1,withdrawn:false,fields:{...fields,sources:[{sourceId:randomUUID(),subjectId:randomUUID()}]},claimIds:[]});
+    return id;};
+  const metric=async(sql:string,...shapes:unknown[])=>Number((await pool.query(sql,shapes.map(shape=>JSON.stringify(shape)))).rows[0].value);
+  const pieces=(shape:unknown)=>metric('SELECT ST_NumGeometries(ST_GeomFromGeoJSON($1)) value',shape);
+  const squareMetres=(shape:unknown)=>metric('SELECT ST_Area(ST_GeomFromGeoJSON($1)::geography) value',shape);
+  it('shapes an imported sector by its boulders, not by a stored polygon or a padded convex hull',async()=>{
+    const area=await create(record('AREA',region)),y=41;
+    const stated=await imported(area,{type:'Polygon',coordinates:[[[-5.01,y-0.01],[-4.99,y-0.01],[-4.99,y+0.01],[-5.01,y+0.01],[-5.01,y-0.01]]]});
+    // An L of boulders 10 m apart: two arms of 200 m.
+    const step=10/(111_320*Math.cos(y*Math.PI/180)),lat=10/110_540,spots:[number,number][]=[];
+    for(let i=0;i<=20;i++)spots.push([-5+i*step,y]);for(let i=1;i<=20;i++)spots.push([-5,y+i*lat]);
+    for(const [x,yy] of spots)await create(precise(stated,x,yy));
+    const footprint=(await store.record(stated,scopes)).spatial.footprint;
+    for(const [x,yy] of spots)expect(await covers(footprint,point(x,yy))).toBe(true);
+    expect(await pieces(footprint)).toBe(1);
+    // The stated polygon is about 4.9 km²; the convex hull of the L alone is 20 000 m².
+    expect(await squareMetres(footprint)).toBeLessThan(15_000);
+  });
+  it('keeps a sector in one piece when a rough boulder of it stands among a neighbour\'s boulders',async()=>{
+    const area=await create(record('AREA',region)),y=42;
+    const own=await imported(area),neighbour=await imported(area);
+    const dx=(metres:number)=>metres/(111_320*Math.cos(y*Math.PI/180));
+    for(let i=0;i<5;i++)await create(precise(own,-6+dx(i*10),y));
+    for(let i=0;i<5;i++)await create(precise(neighbour,-6+dx(100+i*10),y));
+    const stray=record('BOULDER',own);
+    await create({...stray,spatial:{...stray.spatial,point:point(-6+dx(120),y),precision:'APPROXIMATE' as const,horizontalUncertaintyMetres:null}});
+    const sketch=record('BOULDER',own);
+    await create({...sketch,spatial:{...sketch.spatial,point:point(-6+dx(3000),y),precision:'SKETCH' as const,horizontalUncertaintyMetres:3000}});
+    const [mine,theirs]=await Promise.all([own,neighbour].map(id=>store.record(id,scopes)));
+    expect(await pieces(mine.spatial.footprint)).toBe(1);expect(await pieces(theirs.spatial.footprint)).toBe(1);
+    for(let i=0;i<5;i++){expect(await covers(mine.spatial.footprint,point(-6+dx(i*10),y))).toBe(true);
+      expect(await covers(theirs.spatial.footprint,point(-6+dx(100+i*10),y))).toBe(true);}
+    expect(await covers(mine.spatial.footprint,point(-6+dx(3000),y))).toBe(false);
+    expect(await covers(mine.spatial.footprint,mine.spatial.point)).toBe(true);
+  });
+  it('joins boulder groups of one sector that stand apart into one piece of ground',async()=>{
+    const area=await create(record('AREA',region)),y=43,sector=await imported(area);
+    const dx=(metres:number)=>metres/(111_320*Math.cos(y*Math.PI/180)),spots=[0,10,20,400,410,420].map(m=>-4+dx(m));
+    for(const x of spots)await create(precise(sector,x,y));
+    const footprint=(await store.record(sector,scopes)).spatial.footprint;
+    expect(await pieces(footprint)).toBe(1);
+    for(const x of spots)expect(await covers(footprint,point(x,y))).toBe(true);
+    // A strip, not a hull: far less than the 420 m × 30 m box around them.
+    expect(await squareMetres(footprint)).toBeLessThan(420*30);
+  });
+  it('never lets the stated polygon of a sector nobody located cut through another sector\'s boulders',async()=>{
+    const area=await create(record('AREA',region)),y=44,located=await imported(area);
+    const dx=(metres:number)=>metres/(111_320*Math.cos(y*Math.PI/180)),spots=[0,10,20,30,40].map(m=>-3+dx(m));
+    for(const x of spots)await create(precise(located,x,y));
+    const empty=record('SECTOR',area);
+    empty.spatial={...empty.spatial,point:point(-3+dx(20),y),footprint:{type:'Polygon',coordinates:[[[-3+dx(15),y-0.0001],[-3+dx(60),y-0.0001],[-3+dx(60),y+0.0001],[-3+dx(15),y+0.0001],[-3+dx(15),y-0.0001]]]}};
+    await create(empty);
+    const [shape,other]=await Promise.all([located,empty.id].map(id=>store.record(id,scopes)));
+    expect(await pieces(shape.spatial.footprint)).toBe(1);
+    for(const x of spots)expect(await covers(shape.spatial.footprint,point(x,y))).toBe(true);
+    if(other.spatial.footprint)expect(await metric('SELECT ST_Area(ST_Intersection(ST_GeomFromGeoJSON($1),ST_GeomFromGeoJSON($2))) value',
+      shape.spatial.footprint,other.spatial.footprint)).toBeLessThan(1e-20);
   });
   it('refreshes existing caches once through the audited change feed while retaining all evidence',async()=>{
     const before=(await pool.query("SELECT id,state FROM climbing.records WHERE state#>>'{record,kind}' IN('SECTOR','AREA','REGION') ORDER BY id")).rows;

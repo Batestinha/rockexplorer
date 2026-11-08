@@ -3,6 +3,34 @@ import {PointSchema,FootprintSchema,type ClimbingRecord,type Visibility} from '.
 import {canonicalValue,type RecordState} from '../../../dist/climbing/record-state.js';
 
 type OutlineRow={id:string;point:unknown;footprint:unknown};
+
+/** A boulder further from the rest of its sector than this, or than three times their usual spacing, is reached by a
+ * narrow strip, not by spreading the sector over the ground between them. */
+export const SECTOR_SPAN_METRES=60;
+/** How far a sector's ground reaches beyond its outermost boulders. */
+export const SECTOR_MARGIN_METRES=15;
+/** A position good to within this shapes a place; rougher ones only say which place a boulder is in. */
+export const TRUSTED_POSITION_METRES=100;
+/** The ground a sector's boulders stand on: the triangles between near neighbours, a margin round every boulder, and
+ * a strip joining any group that stands apart to the largest one, so a sector is always one piece that follows its
+ * boulders rather than a padded convex hull. `points` is the sector's multipoint. */
+const HUGGING_SHAPE=`WITH pts AS (SELECT DISTINCT ON(ST_AsBinary(d.geom)) d.geom g FROM ST_Dump(points) d),
+  near AS (SELECT (SELECT min(ST_Distance(a.g::geography,b.g::geography)) FROM pts b WHERE NOT ST_Equals(a.g,b.g)) metres FROM pts a),
+  span AS (SELECT greatest(${SECTOR_SPAN_METRES},3*coalesce(percentile_cont(.5) WITHIN GROUP(ORDER BY metres),0)) metres FROM near),
+  triangles AS (SELECT t.geom FROM ST_Dump(ST_DelaunayTriangles(ST_Collect(ARRAY(SELECT g FROM pts)))) t,span
+    WHERE greatest(ST_Distance(ST_PointN(ST_ExteriorRing(t.geom),1)::geography,ST_PointN(ST_ExteriorRing(t.geom),2)::geography),
+      ST_Distance(ST_PointN(ST_ExteriorRing(t.geom),2)::geography,ST_PointN(ST_ExteriorRing(t.geom),3)::geography),
+      ST_Distance(ST_PointN(ST_ExteriorRing(t.geom),3)::geography,ST_PointN(ST_ExteriorRing(t.geom),1)::geography))<=span.metres),
+  body AS (SELECT ST_UnaryUnion(ST_Collect(ARRAY(SELECT geom FROM triangles)||ARRAY(
+    SELECT ST_Buffer(g::geography,${SECTOR_MARGIN_METRES},'quad_segs=4')::geometry FROM pts))) geometry),
+  pieces AS (SELECT d.geom,row_number() OVER(ORDER BY ST_Area(d.geom) DESC,ST_AsBinary(d.geom)) n FROM body,ST_Dump(body.geometry) d),
+  joined AS (SELECT ST_UnaryUnion(ST_Collect(ARRAY(SELECT geom FROM pieces)||ARRAY(
+    SELECT ST_Buffer(ST_ShortestLine(p.geom,main.geom)::geography,${SECTOR_MARGIN_METRES}/2.0,'quad_segs=4')::geometry
+    FROM pieces p,pieces main WHERE main.n=1 AND p.n>1))) geometry)
+  SELECT ST_CollectionExtract(ST_MakeValid(geometry),3) FROM joined`;
+/** The one piece of a possibly split outline that holds most of the place's seeds, the largest on a tie. */
+const mainPiece=(shape:string,seeds:string)=>`(SELECT d.geom FROM ST_Dump(${shape}) d ORDER BY
+  (SELECT count(*) FROM ST_Dump(${seeds}) s WHERE ST_Covers(d.geom,s.geom)) DESC,ST_Area(d.geom) DESC,ST_AsBinary(d.geom) LIMIT 1)`;
 type OutlineEntry={key:string;rows:Promise<OutlineRow[]>};
 const outlineCache=new WeakMap<object,Map<string,OutlineEntry>>();
 
@@ -88,17 +116,26 @@ export async function sectorOutlines(db:Pick<PoolClient,'query'>,records:readonl
         (v.r->>'generated')::boolean AND v.r->'sources'='[]'::jsonb AND
           coalesce(v.r#>>'{grouping,membership}','AUTOMATIC')='AUTOMATIC' automatic
       FROM visible v WHERE v.r->>'kind' IN('SECTOR','AREA','REGION')
-    ), ancestry AS (
-      SELECT id member,r->>'parentId' parent,ST_SetSRID(ST_GeomFromGeoJSON(r->'spatial'->'point'),4326) point,1 depth
+    ), located AS (
+      SELECT id,r->>'parentId' parent,ST_SetSRID(ST_GeomFromGeoJSON(r->'spatial'->'point'),4326) point,
+        -- Well located: a sketch arrangement or a rough guess says which place, not where in it.
+        coalesce(r->'spatial'->>'precision','')<>'SKETCH' AND coalesce(coalesce((r->'spatial'->>'horizontalUncertaintyMetres')::float8,
+          CASE WHEN r->'spatial'->>'precision'='PRECISE' THEN 0 END)<=${TRUSTED_POSITION_METRES},false) trusted
       FROM visible WHERE r->>'kind' IN('BOULDER','LOW_CLIFF') AND r->'spatial'->'point'<>'null'::jsonb
-      UNION ALL SELECT a.member,p.r->>'parentId',a.point,a.depth+1
+    ), ancestry AS (
+      -- The place a boulder stands in decides which of its boulders shape it: the well located ones when it has
+      -- any, otherwise all of them. Every place above takes what its own places took.
+      SELECT id member,parent,point,trusted OR NOT bool_or(trusted) OVER(PARTITION BY parent) shaping,1 depth FROM located
+      UNION ALL SELECT a.member,p.r->>'parentId',a.point,a.shaping,a.depth+1
       FROM ancestry a JOIN visible p ON p.id=a.parent WHERE a.depth<35
     ), members AS (
-      SELECT s.id,s.family,CASE WHEN s.automatic THEN NULL
+      SELECT s.id,s.family,CASE WHEN s.automatic OR (s.r->'sources'<>'[]'::jsonb AND count(a.point)>0) THEN NULL
         ELSE ST_SetSRID(ST_GeomFromGeoJSON(NULLIF(s.r->'spatial'->'point','null'::jsonb)),4326) END label,
-        CASE WHEN s.automatic THEN NULL
+        -- An imported place's stored polygon is only a calculation from an earlier reading of its boulders,
+        -- so once boulders are located they alone shape it; a polygon stands only for a place nobody located.
+        CASE WHEN s.automatic OR (s.r->'sources'<>'[]'::jsonb AND count(a.point)>0) THEN NULL
           ELSE ST_SetSRID(ST_GeomFromGeoJSON(NULLIF(s.r->'spatial'->'footprint','null'::jsonb)),4326) END original,
-        ST_Collect(a.point ORDER BY a.member) FILTER(WHERE a.point IS NOT NULL) points
+        ST_Collect(a.point ORDER BY a.member) FILTER(WHERE a.shaping) points
       FROM siblings s LEFT JOIN ancestry a ON a.parent=s.id GROUP BY s.id,s.family,s.r,s.automatic
     ), authored_ancestry AS (
       SELECT m.id member,v.r->>'parentId' parent,coalesce(m.original,CASE WHEN m.points IS NULL THEN m.label END) shape,1 depth
@@ -117,6 +154,7 @@ export async function sectorOutlines(db:Pick<PoolClient,'query'>,records:readonl
           CASE WHEN shifted THEN ST_ShiftLongitude(original) ELSE original END,
           CASE WHEN shifted THEN ST_ShiftLongitude(points) ELSE points END))
         THEN CASE WHEN shifted THEN ST_ShiftLongitude(original) ELSE original END
+        WHEN family='SECTOR' AND points IS NOT NULL AND original IS NULL AND NOT shifted THEN (${HUGGING_SHAPE})
         ELSE ST_Buffer(ST_ConvexHull(CASE WHEN shifted THEN ST_ShiftLongitude(geometry) ELSE geometry END),0.000225) END envelope
       FROM checked
     ), expanded AS (
@@ -127,7 +165,7 @@ export async function sectorOutlines(db:Pick<PoolClient,'query'>,records:readonl
       SELECT *,ST_XMax(Box3D(geometry))-ST_XMin(Box3D(geometry))>180 AND
         ST_XMax(Box3D(geometry))-ST_XMin(Box3D(geometry))>ST_XMax(Box3D(ST_ShiftLongitude(geometry)))-ST_XMin(Box3D(ST_ShiftLongitude(geometry))) shifted FROM family_geometry
     ), local AS MATERIALIZED (
-      SELECT e.id,e.family,e.label,e.points,v.r->>'parentId' parent,f.shifted,
+      SELECT e.id,e.family,e.label,e.points,e.points IS NOT NULL located,v.r->>'parentId' parent,f.shifted,
         CASE WHEN f.shifted THEN ST_UnaryUnion(ST_ShiftLongitude(e.outline)) ELSE e.outline END outline,
         coalesce(e.points,ST_PointOnSurface(e.outline)) seeds
       FROM expanded e JOIN families f USING(family) JOIN visible v ON v.id=e.id
@@ -147,19 +185,21 @@ export async function sectorOutlines(db:Pick<PoolClient,'query'>,records:readonl
         p.low+(p.high-p.low)*c.n/c.siblings,p.depth+1 FROM ranked_owners c
         JOIN spans p ON p.id=c.parent AND p.canonical=c.canonical WHERE p.depth<35
     ), sites AS (
-      SELECT l.family,p.canonical,CASE WHEN l.shifted THEN ST_ShiftLongitude(p.canonical) ELSE p.canonical END point,
+      -- Places with located boulders share their overlaps among themselves; a place nobody located only keeps
+      -- ground none of them claims, so its stated polygon never cuts through boulders on the ground.
+      SELECT l.family,l.located,p.canonical,CASE WHEN l.shifted THEN ST_ShiftLongitude(p.canonical) ELSE p.canonical END point,
         array_agg(DISTINCT l.id ORDER BY l.id) owners
-      FROM local l JOIN crowded c USING(family) JOIN seed_owners p ON p.id=l.id GROUP BY l.family,l.shifted,p.canonical
+      FROM local l JOIN crowded c USING(family) JOIN seed_owners p ON p.id=l.id GROUP BY l.family,l.located,l.shifted,p.canonical
     ), diagrams AS (
-      SELECT s.family,CASE WHEN count(*)=1 THEN ST_Envelope(ST_Collect(l.outline))
+      SELECT s.family,s.located,CASE WHEN count(*)=1 THEN ST_Envelope(ST_Collect(l.outline))
         ELSE ST_VoronoiPolygons(ST_Collect(s.point),0,ST_Envelope(ST_Collect(l.outline))) END cells
-      FROM sites s JOIN (SELECT family,ST_Collect(outline) outline FROM local GROUP BY family) l USING(family) GROUP BY s.family
+      FROM sites s JOIN (SELECT family,ST_Collect(outline) outline FROM local GROUP BY family) l USING(family) GROUP BY s.family,s.located
     ), cells AS (
-      SELECT d.family,p.geom cell FROM diagrams d CROSS JOIN LATERAL ST_Dump(d.cells) p
+      SELECT d.family,d.located,p.geom cell FROM diagrams d CROSS JOIN LATERAL ST_Dump(d.cells) p
     ), territories AS (
       SELECT s.family,s.point,s.canonical,s.owners,c.cell,
         greatest(ST_XMax(Box3D(c.cell))-ST_XMin(Box3D(c.cell)),ST_YMax(Box3D(c.cell))-ST_YMin(Box3D(c.cell)))*4 radius
-      FROM sites s JOIN cells c ON c.family=s.family AND ST_Covers(c.cell,s.point)
+      FROM sites s JOIN cells c ON c.family=s.family AND c.located=s.located AND ST_Covers(c.cell,s.point)
     ), pieces AS (
       SELECT owner.id,CASE WHEN cardinality(t.owners)=1 THEN t.cell ELSE ST_Intersection(t.cell,
         ST_MakePolygon(ST_MakeLine(ARRAY[t.point]||ARRAY(
@@ -170,10 +210,22 @@ export async function sectorOutlines(db:Pick<PoolClient,'query'>,records:readonl
       JOIN spans span ON span.id=owner.id AND span.canonical=t.canonical
     ), territories_by_owner AS (
       SELECT id,ST_UnaryUnion(ST_Collect(piece)) territory FROM pieces GROUP BY id
+    ), neighbours AS (
+      -- Only ground two outlines both cover is shared out, so a sector is never cut where nobody else stands.
+      SELECT a.id,ST_UnaryUnion(ST_Collect(b.outline) FILTER(WHERE b.located=a.located)) same,
+        ST_UnaryUnion(ST_Collect(b.outline) FILTER(WHERE b.located)) located
+      FROM local a JOIN local b ON a.family=b.family AND a.id<>b.id AND a.outline&&b.outline AND ST_Intersects(a.outline,b.outline)
+      GROUP BY a.id
+    ), partitioned AS (
+      SELECT l.*,ST_CollectionExtract(CASE WHEN n.id IS NULL THEN l.outline ELSE
+        (WITH kept AS (SELECT CASE WHEN n.same IS NULL THEN l.outline ELSE ST_Union(
+          ST_CollectionExtract(ST_Intersection(l.outline,coalesce(t.territory,l.outline)),3),
+          ST_Difference(l.outline,n.same)) END geometry)
+        SELECT CASE WHEN l.located OR n.located IS NULL THEN geometry ELSE ST_Difference(geometry,n.located) END FROM kept) END,3) cut
+      FROM local l LEFT JOIN territories_by_owner t USING(id) LEFT JOIN neighbours n USING(id)
     ), clipped AS (
-      SELECT l.*,CASE WHEN t.territory IS NULL THEN l.outline
-        ELSE ST_CollectionExtract(ST_Intersection(l.outline,t.territory),3) END footprint
-      FROM local l LEFT JOIN territories_by_owner t USING(id)
+      -- A place is one piece of ground: where the partition leaves islands it keeps the piece holding most of its boulders.
+      SELECT p.*,${mainPiece('p.cut','p.seeds')} footprint FROM partitioned p
     ), nested AS (
       SELECT c.id,c.parent,c.shifted,c.footprint,1 depth FROM clipped c
       WHERE c.parent IS NULL OR NOT EXISTS(SELECT 1 FROM clipped p WHERE p.id=c.parent)
@@ -183,13 +235,18 @@ export async function sectorOutlines(db:Pick<PoolClient,'query'>,records:readonl
         ELSE ST_CollectionExtract(ST_Intersection(p.footprint,
         CASE WHEN c.shifted<>p.shifted THEN ST_UnaryUnion(ST_ShiftLongitude(c.footprint)) ELSE c.footprint END),3) END,p.depth+1
       FROM clipped c JOIN nested p ON p.id=c.parent WHERE p.depth<35
+    ), whole AS (
+      SELECT n.id,n.parent,n.shifted,n.depth,${mainPiece('n.footprint','c.seeds')} footprint FROM nested n JOIN clipped c USING(id)
     ), labels AS (
-      SELECT c.id,n.shifted,n.footprint,coalesce(c.label,CASE WHEN c.shifted THEN ST_ShiftLongitude(ST_PointOnSurface(c.outline))
-        ELSE ST_PointOnSurface(c.outline) END) point FROM clipped c JOIN nested n USING(id)
+      -- A pin someone placed stays; a calculated one is the middle of the outline, or a point inside it when the middle is not.
+      SELECT c.id,n.shifted,n.footprint,coalesce(c.label,(SELECT CASE WHEN c.shifted THEN ST_ShiftLongitude(inside) ELSE inside END
+        FROM (SELECT CASE WHEN ST_Covers(shape,ST_Centroid(shape)) THEN ST_Centroid(shape) ELSE ST_PointOnSurface(shape) END inside
+          FROM (SELECT CASE WHEN n.footprint IS NULL OR ST_IsEmpty(n.footprint) THEN c.outline ELSE n.footprint END shape) shape) inside)) point
+      FROM clipped c JOIN whole n USING(id)
     ), wrapped AS MATERIALIZED (
       SELECT l.id,c.parent,n.depth,l.point,
         ST_CollectionExtract(ST_WrapX(ST_WrapX(l.footprint,180,-360),-180,360),3) footprint
-      FROM labels l JOIN clipped c USING(id) JOIN nested n USING(id) WHERE NOT ST_IsEmpty(l.footprint)
+      FROM labels l JOIN clipped c USING(id) JOIN whole n USING(id) WHERE NOT ST_IsEmpty(l.footprint)
     ), linework AS (
       SELECT ST_UnaryUnion(ST_Collect(ST_Boundary(footprint))) geometry FROM wrapped
     ), faces AS MATERIALIZED (
@@ -205,7 +262,10 @@ export async function sectorOutlines(db:Pick<PoolClient,'query'>,records:readonl
     ), assembled AS (
       SELECT id,ST_UnaryUnion(ST_Collect(geometry)) footprint FROM inherited_faces GROUP BY id
     ) SELECT a.id,ST_AsGeoJSON(w.point,17)::jsonb point,
-      ST_AsGeoJSON(CASE WHEN ST_Equals(a.footprint,w.footprint) THEN w.footprint ELSE a.footprint END,17)::jsonb footprint
+      -- Assembling faces can leave slivers along shared edges; they are not ground (halves wrapped at the date line are).
+      ST_AsGeoJSON(CASE WHEN ST_Equals(a.footprint,w.footprint) THEN w.footprint ELSE coalesce((SELECT ST_Multi(ST_Collect(d.geom))
+        FROM ST_Dump(a.footprint) d WHERE ST_NumGeometries(a.footprint)>1 AND ST_Area(d.geom)>=ST_Area(a.footprint)/1000
+        HAVING count(*)<ST_NumGeometries(a.footprint)),a.footprint) END,17)::jsonb footprint
       FROM assembled a JOIN wrapped w USING(id)`,[visibilities])).rows;
     const installed={key,rows:Promise.resolve([] as OutlineRow[])};
     installed.rows=(async()=>{
