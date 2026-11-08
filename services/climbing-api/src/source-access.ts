@@ -37,9 +37,19 @@ export function reusablePathSegments(states:ReadonlyMap<string,RecordState>):Reu
  * Similar parking names or lines are not sufficient evidence to merge
  * independently stated objects; explicit editor links can share parking and
  * segments afterwards. */
+/** Parkings already planned in this projection, by their source identity: one source's
+ * parking stated for several sectors (served_by_parking on each, or an approach's parking)
+ * is one PARKING serving all of them, as the editor models it (many-to-many). */
+export type PlannedParkings=Map<string,{id:string;contribution:Contribution}>;
+const plain=(text:string|null)=>(text??'').normalize('NFC').replace(/\s+/gu,' ').trim().toLocaleLowerCase('pt');
+/** The same parking in one source: the same name, the same description of where it is and the same printed point. */
+export const sourceParkingKey=(sourceId:string,claim:z.infer<typeof ParkingClaimSchema>)=>
+  'source_access:'+canonicalHash([sourceId,'parking',plain(claim.name),plain(claim.where),claim.point??null]);
 export function sourceAccessContributions(input:{key:string;sourceId:string;subjectId:string;sectorId:string;parentId:string|null;
   visibility:Visibility;rows:readonly CurrentSourceFact[];identity:(key:string)=>string;
-  segments?:readonly ReusableSegment[];snapRadiusMetres?:number;network?:ImportApproachRouter}){
+  segments?:readonly ReusableSegment[];snapRadiusMetres?:number;network?:ImportApproachRouter;
+  /** Shared across the sectors of one projection; without it each statement keeps its own parking (older callers). */
+  parkings?:PlannedParkings;known?:(key:string)=>string|undefined}){
   const result:{id:string;contribution:Contribution;aliases:string[]}[]=[];
   const candidates=(input.segments??[]).filter(s=>rank[s.visibility]<=rank[input.visibility]);
   const radius=input.snapRadiusMetres??DEFAULT_APPROACH_SNAP_RADIUS_METRES;
@@ -62,10 +72,24 @@ export function sourceAccessContributions(input:{key:string;sourceId:string;subj
       return id;
     };
     const parking=(claim:z.infer<typeof ParkingClaimSchema>)=>{
+      const shared=input.parkings?sourceParkingKey(input.sourceId,claim):undefined,held=shared?input.parkings!.get(shared):undefined;
+      if(held){
+        // Another sector of this source already stated this parking: it serves this sector too.
+        const c=held.contribution;
+        if(!c.fields.sectorIds.includes(input.sectorId))c.fields.sectorIds=[...c.fields.sectorIds,input.sectorId].sort();
+        if(!c.claimIds.includes(fact.revisionId))c.claimIds=[...c.claimIds,fact.revisionId].sort();
+        c.revision=Math.max(c.revision,sequence);
+        return held.id;
+      }
       const value=fields('PARKING',claim.name);value.description=claim.where??'';value.sectorIds=[input.sectorId];value.parentId=input.parentId;
       value.spatial.point=claim.point?{type:'Point',coordinates:claim.point}:null;
       value.spatial.precision=claim.point?'APPROXIMATE':'UNKNOWN';
-      return put('parking',value);
+      if(!shared)return put('parking',value);
+      // The record keeps the identity this sector's statement had before parkings were shared, so its history and corrections stay.
+      const id=input.known?.(shared)??input.known?.(key('parking'))??input.identity(shared);
+      const contribution:Contribution={key:shared,revision:sequence,withdrawn:false,fields:value,claimIds:[fact.revisionId]};
+      result.push({id,contribution,aliases:[shared]});input.parkings!.set(shared,{id,contribution});
+      return id;
     };
     if(fact.field==='served_by_parking')parking(ServedByParkingClaimSchema.parse(fact.value).parking);
     else{

@@ -102,6 +102,24 @@ describe('source access contributions',()=>{
     expect(parking).toMatchObject({parentId:'area-id',sectorIds:['sector-id']});
     expect(made.filter(m=>m.contribution.fields.kind==='PATH_SEGMENT')).toHaveLength(1);
   });
+  it('makes one parking for the sectors a source says it serves, and keeps differently placed parkings apart',()=>{
+    const region=accessRecord(randomUUID(),'REGION','Region','PUBLIC'),area={...accessRecord(randomUUID(),'AREA','Area','PUBLIC'),parentId:region.id};
+    const [a,b,c]=['A','B','C'].map(name=>({...accessRecord(randomUUID(),'SECTOR','Sector '+name,'PUBLIC'),parentId:area.id}));
+    const base=new Map<string,RecordState>([region,area,a!,b!,c!].map(human));
+    const aliases=new Map([['climbing_ingest:guide:a',a!.id],['climbing_ingest:guide:b',b!.id],['climbing_ingest:guide:c',c!.id]]);
+    // Sectors A and B are served by the same printed parking; C names a parking of the same name elsewhere.
+    const elsewhere=sourceFacts('c','guide',null);(elsewhere[1]!.fact.value as {parking:{point:unknown}}).parking.point=at(900,0);
+    const heads=[...sourceFacts('a','guide',null),...sourceFacts('b','guide',null),...elsewhere];
+    const first=apply(planSourceProjection(heads,base,aliases),base);
+    const parkings=[...first.states.values()].filter(s=>s.record.kind==='PARKING'&&s.record.stage!=='ARCHIVED').map(s=>s.record);
+    expect(parkings).toHaveLength(2);
+    const shared=parkings.find(p=>p.sectorIds.length===2)!,apart=parkings.find(p=>p.sectorIds.length===1)!;
+    expect(shared.sectorIds).toEqual([a!.id,b!.id].sort());expect(apart.sectorIds).toEqual([c!.id]);
+    // Both approaches leave from the one shared parking.
+    const approaches=[...first.states.values()].filter(s=>s.record.kind==='APPROACH').map(s=>s.record);
+    expect(approaches.filter(r=>r.parkingId===shared.id).map(r=>r.sectorId).sort()).toEqual([a!.id,b!.id].sort());
+    expect(planSourceProjection(heads,first.states,new Map([...aliases,...first.aliases]))).toEqual([]);
+  });
   it('joins an imported approach to its parking pin with a parking connection where the line starts elsewhere',()=>{
     const region=accessRecord(randomUUID(),'REGION','Region','PUBLIC'),area={...accessRecord(randomUUID(),'AREA','Area','PUBLIC'),parentId:region.id};
     const sector={...accessRecord(randomUUID(),'SECTOR','Sector','PUBLIC'),parentId:area.id};

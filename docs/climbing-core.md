@@ -844,6 +844,12 @@ Follow-up, same evening (1.13.11):
   one Free section classified `OFF_PATH` with the `parking-attachment` source, the
   same shape Rockdev's editor makes when a parking is attached to a drawn path. It is
   drawn dotted as "Parking connection · internal route not mapped", never as a trail.
+- A parking one source states for several sectors (a `served_by_parking` on each,
+  or an approach's parking) is one PARKING serving all of them: parkings of one
+  source are keyed by their normalized name, `where` and printed point
+  (`sourceParkingKey`). The record keeps the identity of the first sector's earlier
+  statement; the duplicates the per-statement keys made are withdrawn on replay.
+  Same-named parkings at different points or places stay separate.
 - `operator.js reset-corrections <uuid> <field> <id,...>` is the editor's reset run by
   the owner, used once for the four Penoita sectors whose hull outlines survived in
   migration-written spatial corrections.

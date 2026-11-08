@@ -7,7 +7,7 @@ import {ReviewedFactRevisionV1Schema,type ReviewedFactsEnvelope} from '../../../
 import {ClimbingStore,type CoreActor,type SourceContribution} from './store.js';
 import {emptySourceFields,sourceRecordContribution,sourceRecordKind,sourceScalarFacts,type CurrentSourceFact} from './source-record.js';
 import {canonicalHash} from './canonical-hash.js';
-import {reusablePathSegments,sourceAccessContributions} from './source-access.js';
+import {reusablePathSegments,sourceAccessContributions,type PlannedParkings} from './source-access.js';
 import {ApproachClaimSchema} from '../../../dist/climbing/source-claims.js';
 import type {ApproachCoordinate} from '../../../dist/climbing/approach-network.js';
 import type {ImportApproachNetwork,ImportApproachRouter} from './approach-network-client.js';
@@ -87,7 +87,7 @@ export function planSourceProjection(heads:readonly SourceHead[],states:Readonly
   }
   for(const group of groups.values())if(!ids.has(group.key))ids.set(group.key,
     group.producer==='ROCKDEV'&&/^[a-f0-9-]{36}$/u.test(group.subjectId)?group.subjectId:identity('climbing-source:'+group.key));
-  const segments=reusablePathSegments(states);
+  const segments=reusablePathSegments(states),plannedParkings:PlannedParkings=new Map();
   const kindById=new Map([...states].map(([id,state])=>[id,state.record.kind]));
   const kinds=new Map<string,ClimbingKind>();
   for(const group of groups.values()){
@@ -203,7 +203,7 @@ export function planSourceProjection(heads:readonly SourceHead[],states:Readonly
     put(id,contribution,[group.key,...(group.producer==='CLIMBING_INGEST'?[group.bare]:[])]);
     if(kind==='SECTOR')for(const access of sourceAccessContributions({key:group.key,sourceId:group.sourceId,subjectId:group.subjectId,
       sectorId:id,parentId:accessParent(id),visibility:group.visibility,rows:group.rows,identity:key=>known(key)??identity(key),segments,
-      ...(options.approachNetwork?{network:options.approachNetwork}:{})})){
+      parkings:plannedParkings,known,...(options.approachNetwork?{network:options.approachNetwork}:{})})){
       generatedKeys.add(access.contribution.key);put(access.id,access.contribution,access.aliases);
     }
   }
