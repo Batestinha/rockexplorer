@@ -838,6 +838,12 @@ Follow-up, same evening (1.13.11):
   a delivery never waits long; the operator's replay runs with
   `CLIMBING_APPROACH_NETWORK_RUN_MIB`, `_CACHE_MIB` and `_FETCH_SECONDS` widened
   (512 MiB, 300 s), since the first live replay left 121 sectors beyond the budget.
+- An imported approach that does not start at its parking pin (≥ 1 m away) is joined
+  to it by a parking connection (`connectParkings`, with or without the network): a
+  generated PATH_SEGMENT "Parking connection" placed first in the approach, holding
+  one Free section classified `OFF_PATH` with the `parking-attachment` source, the
+  same shape Rockdev's editor makes when a parking is attached to a drawn path. It is
+  drawn dotted as "Parking connection · internal route not mapped", never as a trail.
 - `operator.js reset-corrections <uuid> <field> <id,...>` is the editor's reset run by
   the owner, used once for the four Penoita sectors whose hull outlines survived in
   migration-written spatial corrections.

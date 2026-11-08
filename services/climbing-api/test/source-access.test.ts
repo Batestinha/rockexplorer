@@ -7,7 +7,8 @@ import {importedApproachLines,planSourceProjection,type SourceHead} from '../src
 import {canonicalJson} from '../../../src/map/canonical-json.js';
 import {ApproachNetworkManifestSchema,ApproachNetworkShardSchema,approachMetres,joinApproachCoordinates,type ApproachCoordinate} from '../../../src/climbing/approach-network.js';
 import {routeApproachLine} from '../../../src/climbing/approach-pathfinding.js';
-import {accessRecord} from '../../../src/climbing/access-projection.js';
+import {accessRecord,projectAccess} from '../../../src/climbing/access-projection.js';
+import {approachConnectorRanges} from '../../../src/climbing/path-endpoints.js';
 import {assertClimbingGraph,type ClimbingRecord} from '../../../src/climbing/model.js';
 import {contribute,newHumanRecord,newSourceRecord,type RecordState} from '../../../src/climbing/record-state.js';
 import {sourcePayload} from './source-fixtures.js';
@@ -101,6 +102,31 @@ describe('source access contributions',()=>{
     expect(parking).toMatchObject({parentId:'area-id',sectorIds:['sector-id']});
     expect(made.filter(m=>m.contribution.fields.kind==='PATH_SEGMENT')).toHaveLength(1);
   });
+  it('joins an imported approach to its parking pin with a parking connection where the line starts elsewhere',()=>{
+    const region=accessRecord(randomUUID(),'REGION','Region','PUBLIC'),area={...accessRecord(randomUUID(),'AREA','Area','PUBLIC'),parentId:region.id};
+    const sector={...accessRecord(randomUUID(),'SECTOR','Sector','PUBLIC'),parentId:area.id};
+    const base=new Map<string,RecordState>([region,area,sector].map(human)),aliases=new Map([['climbing_ingest:guide:sector',sector.id]]);
+    // The parking is printed at (0,0); the linked map's trail starts 80 m east of it.
+    const heads=sourceFacts('sector','guide',[at(80,0),at(200,0),at(200,150)]);
+    const first=apply(planSourceProjection(heads,base,aliases),base);
+    const approach=[...first.states.values()].find(s=>s.record.kind==='APPROACH')!.record;
+    const parking=[...first.states.values()].find(s=>s.record.kind==='PARKING')!.record;
+    expect(approach.segmentIds).toHaveLength(2);
+    const connection=first.states.get(approach.segmentIds[0]!)!.record,trail=first.states.get(approach.segmentIds[1]!)!.record;
+    expect(connection.generated).toBe(true);expect(connection.name).toBe('Parking connection');
+    expect(connection.line!.coordinates).toEqual([parking.spatial.point!.coordinates,trail.line!.coordinates[0]]);
+    expect(connection.pathSections).toHaveLength(1);
+    expect(connection.pathSections![0]).toMatchObject({mode:'FREE',path:{classification:'OFF_PATH',segmentId:connection.id,
+      sources:[{sourceId:'parking-attachment',recordedAt:'2026-11-07T12:00:00.000Z'}]}});
+    // The joined path is continuous from the pin, and Rockdev reads the first stretch as a connector.
+    const projected=projectAccess([...first.states.values()].map(s=>s.record)).approaches[0]!;
+    expect(projected.paths[0]!.coordinates[0]).toEqual(parking.spatial.point!.coordinates);
+    expect(approachConnectorRanges(projected.paths[0]!.segmentIds.flatMap(id=>projected.segments.find(s=>s.segmentId===id)!.sections))).toEqual([[0,1]]);
+    // Replays converge; an approach that already starts at its parking gets no connection.
+    expect(planSourceProjection(heads,first.states,new Map([...aliases,...first.aliases]))).toEqual([]);
+    const direct=apply(planSourceProjection(sourceFacts('sector','guide',[at(0,0),at(200,0)]),base,aliases),base);
+    expect([...direct.states.values()].find(s=>s.record.kind==='APPROACH')!.record.segmentIds).toHaveLength(1);
+  });
   it('follows an editor-authored trail and makes new segments only for the uncovered stretches',()=>{
     const region=accessRecord(randomUUID(),'REGION','Region','PUBLIC'),area={...accessRecord(randomUUID(),'AREA','Area','PUBLIC'),parentId:region.id};
     const sector={...accessRecord(randomUUID(),'SECTOR','Sector','PUBLIC'),parentId:area.id};
@@ -148,7 +174,9 @@ describe('source access contributions',()=>{
     const drawn={...accessRecord(randomUUID(),'PATH_SEGMENT','Trail','PUBLIC'),line:{type:'LineString' as const,coordinates:[at(0,2),at(200,2)]}};
     const withTrail=new Map([...first.states,human(drawn)]);
     const next=apply(planSourceProjection(heads,withTrail,new Map([...aliases,...first.aliases])),withTrail);
-    expect(next.states.get(approach.id)!.record.segmentIds).toEqual([drawn.id]);
+    // The editor's trail starts 2 m from the parking pin: a parking connection joins them.
+    const [joint,...followed]=next.states.get(approach.id)!.record.segmentIds;
+    expect(followed).toEqual([drawn.id]);expect(next.states.get(joint!)!.record.name).toBe('Parking connection');
     expect(next.states.get(copy)!.record.stage).toBe('ARCHIVED');
     expect(planSourceProjection(heads,next.states,new Map([...aliases,...first.aliases]))).toEqual([]);
   });
@@ -259,7 +287,9 @@ describe('imported approaches follow the OSM network',()=>{
     expect(importedApproachLines(heads)).toEqual([line]);
     const router=(await f.network.forLines(importedApproachLines(heads)))!;
     const first=apply(planSourceProjection(heads,base,aliases,{approachNetwork:router}),base);
-    const approach=[...first.states.values()].find(s=>s.record.kind==='APPROACH')!.record,segment=first.states.get(approach.segmentIds[0]!)!.record;
+    // The line starts 40 m from the parking pin: a parking connection comes first, then the routed stretch.
+    const approach=[...first.states.values()].find(s=>s.record.kind==='APPROACH')!.record,segment=first.states.get(approach.segmentIds[1]!)!.record;
+    expect(approach.segmentIds).toHaveLength(2);expect(first.states.get(approach.segmentIds[0]!)!.record.name).toBe('Parking connection');
     expect(segment.pathSections?.map(s=>s.mode)).toEqual(['FREE','FOLLOW','FREE']);
     expect(segment.pathSections![1]).toMatchObject({mode:'FOLLOW',network:f.binding});
     const all=new Map([...aliases,...first.aliases]);

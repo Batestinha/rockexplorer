@@ -129,3 +129,45 @@ export function completeSourceAccess(input:{claims:readonly QueuedClaim[];previe
   }
   return result;
 }
+
+/** Where an imported approach does not start at its parking pin, the gap is drawn
+ * as the editor's parking connection: one Free section classified OFF_PATH, the
+ * same shape Rockdev makes when an editor attaches a parking to a drawn path, so
+ * it renders as "Parking connection · internal route not mapped" and is never
+ * taken for a walked trail. The source states the parking and the walk; it does
+ * not state how the two meet. */
+export const PARKING_CONNECTION_SOURCE='parking-attachment';
+export const PARKING_CONNECTION_NAME='Parking connection';
+export const PARKING_CONNECTION_NOTES='Diagrammatic parking connection; the internal walking route is not mapped.';
+/** Closer than this the approach already starts at the parking. */
+export const PARKING_CONNECTION_MIN_METRES=1;
+const startOf=(record:ClimbingRecord|undefined):Point|undefined=>{
+  if(!record||record.kind!=='PATH_SEGMENT')return undefined;
+  return (record.pathSections?.[0]?.coordinates[0]??record.line?.coordinates[0]) as Point|undefined;
+};
+export const isParkingConnection=(record:ClimbingRecord|undefined)=>Boolean(record?.pathSections?.length===1&&
+  record.pathSections[0]!.mode==='FREE'&&record.pathSections[0]!.path?.classification==='OFF_PATH'&&
+  record.pathSections[0]!.path.sources.some(source=>source.sourceId===PARKING_CONNECTION_SOURCE));
+export function connectParkings(input:{claims:readonly QueuedClaim[];preview:ReadonlyMap<string,RecordState>;
+  resolve:(target:string)=>string;identity:(key:string)=>string;recordedAt:(claimIds:readonly string[])=>string}):AccessCompletion{
+  const result:AccessCompletion={segments:[],approaches:new Map(),parkings:new Map()};
+  for(const {target,claim} of input.claims){
+    const fields=claim.fields;
+    if(claim.withdrawn||fields.kind!=='APPROACH'||!fields.segmentIds.length||!fields.parkingId)continue;
+    const id=input.resolve(target);if(result.approaches.has(id))continue;
+    const first=input.preview.get(input.resolve(fields.segmentIds[0]!))?.record;
+    if(isParkingConnection(first))continue;
+    const parking=input.preview.get(input.resolve(fields.parkingId))?.record.spatial.point?.coordinates as Point|undefined,start=startOf(first);
+    if(!parking||!start||approachMetres(parking,start)<PARKING_CONNECTION_MIN_METRES)continue;
+    const key='source_access:'+canonicalHash([claim.key,'parking-connection']),segmentId=input.identity(key);
+    const coordinates:Point[]=[[parking[0],parking[1]],[start[0],start[1]]];
+    const segment={...emptySourceFields('PATH_SEGMENT',PARKING_CONNECTION_NAME),generated:true,visibility:fields.visibility,stage:'DEVELOPMENT_ADVANCED' as const,
+      sources:fields.sources,parentId:fields.parentId,line:{type:'LineString' as const,coordinates},
+      pathSections:[{mode:'FREE' as const,coordinates,path:{schemaVersion:1 as const,segmentId,revision:1,classification:'OFF_PATH' as const,
+        sources:[{sourceId:PARKING_CONNECTION_SOURCE,edition:'original',kind:'UNKNOWN' as const,permission:'UNKNOWN' as const,recordedAt:input.recordedAt(claim.claimIds)}],
+        evidence:{method:'UNKNOWN' as const,notes:PARKING_CONNECTION_NOTES,photoIds:[]},attributes:{},derivedFrom:[]}}]};
+    result.segments.push({id:segmentId,key,contribution:{key,revision:claim.revision,withdrawn:false,fields:segment,claimIds:claim.claimIds},aliases:[key]});
+    result.approaches.set(id,{segmentIds:[segmentId,...fields.segmentIds]});
+  }
+  return result;
+}

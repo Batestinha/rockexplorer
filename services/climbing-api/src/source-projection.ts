@@ -13,7 +13,7 @@ import type {ApproachCoordinate} from '../../../dist/climbing/approach-network.j
 import type {ImportApproachNetwork,ImportApproachRouter} from './approach-network-client.js';
 import {resolveSourceParents,sourceEvidenceTree} from './source-integrity.js';
 import {evaluateImportPolicy} from './import-policy.js';
-import {OWNER_PLACED_PARKING_METRES,accessCompletionAnchors,completeSourceAccess} from './access-completion.js';
+import {OWNER_PLACED_PARKING_METRES,accessCompletionAnchors,completeSourceAccess,connectParkings} from './access-completion.js';
 import {outlineAround} from '../../../dist/source-place-tree.js';
 
 export type SourceHead=CurrentSourceFact&{sourceSystem:'CLIMBING_INGEST'|'ROCKDEV';sourceId:string};
@@ -248,6 +248,17 @@ export function planSourceProjection(heads:readonly SourceHead[],states:Readonly
         item.claim={...item.claim,fields:{...item.claim.fields,segmentIds:walked.segmentIds}};
     }
     for(const segment of completion.segments){generatedKeys.add(segment.key);put(segment.id,segment.contribution,segment.aliases);}
+  }
+  // An imported approach that does not start at its parking pin is joined to it by a parking connection.
+  {
+    const received=new Map(heads.map(head=>[head.fact.revisionId,head.receivedAt]));
+    const connected=connectParkings({claims:queue,preview:previewOf(),resolve:target=>aliases.get(target)??target,identity:key=>known(key)??identity(key),
+      recordedAt:claimIds=>new Date(claimIds.map(id=>received.get(id)).filter((at):at is string=>Boolean(at)).sort()[0]??0).toISOString()});
+    for(const item of queue){
+      const joined=connected.approaches.get(aliases.get(item.target)??item.target);
+      if(joined&&item.claim.fields.kind==='APPROACH'&&!item.claim.withdrawn)item.claim={...item.claim,fields:{...item.claim.fields,segmentIds:joined.segmentIds}};
+    }
+    for(const segment of connected.segments){generatedKeys.add(segment.key);put(segment.id,segment.contribution,segment.aliases);}
   }
   for(const [id,state] of states)for(const contribution of state.contributions)
     if(['source_topology:','source_context:','source_access:','source_whereabouts:'].some(prefix=>contribution.key.startsWith(prefix))&&!contribution.withdrawn&&!generatedKeys.has(contribution.key))
