@@ -31,6 +31,16 @@ describe('shared climbing explorer',()=>{
     const index=new ClimbingExplorerIndex(records.map(record=>({record,updatedAt:'2026-11-05T00:00:00.000Z'})),aliases,'8');
     expect(index.item('boulder')!.details.topoPresentations).toMatchObject({drawing:{routes:[{number:3,name:'Current name',grade:'FONT 6A'}]}});
   });
+  it('shows the guide\'s printed number and a grade without a stated system as its value alone',()=>{
+    const {records,aliases}=fixture(),boulder=records.find(r=>r.id==='boulder')!,problem=records.find(r=>r.id==='problem')!;
+    problem.grade={system:'UNSPECIFIED',value:'7b'};
+    boulder.media=[{id:'drawing',kind:'TOPO',assetId:'drawing',status:'READY',revision:1,problemIds:['problem'],
+      presentation:{schemaVersion:1,photoId:'00000000-0000-4000-8000-000000000001',documentId:'00000000-0000-4000-8000-000000000002',
+        revisionId:'00000000-0000-4000-8000-000000000003',sha256:'a'.repeat(64),
+        routes:[{problemId:'problem',number:3,label:'1',color:'#ffffff',labelDrawn:true,name:null,grade:null}]}}];
+    const index=new ClimbingExplorerIndex(records.map(record=>({record,updatedAt:'2026-11-05T00:00:00.000Z'})),aliases,'8');
+    expect(index.item('boulder')!.details.topoPresentations).toMatchObject({drawing:{routes:[{number:3,label:'1',grade:'7b'}]}});
+  });
   it('resolves saved links, paths and child counts to one identity',()=>{
     const {index}=fixture(),item=index.item('old-problem')!;
     expect(ClimbingExplorerItemSchema.parse(item)).toMatchObject({id:'problem',kind:'PROBLEM',details:{gradeValue:'6A'},source:'ROCKDEV'});

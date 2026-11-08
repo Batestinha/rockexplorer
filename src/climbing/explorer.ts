@@ -120,9 +120,9 @@ export class ClimbingExplorerIndex{
         photoId:r.presentation.photoId,documentId:r.presentation.documentId,numberingPending:r.presentation.numberingPending}:{}),
       topoPresentations:Object.fromEntries(r.media.flatMap(m=>m.presentation?[[m.id,{...m.presentation,
         routes:m.presentation.routes.map(route=>{const problem=this.records.get(route.problemId);return {...route,
-          name:problem?.name??null,grade:problem?.grade?[problem.grade.system,problem.grade.value].join(' '):null};})}]]:[])),
+          name:problem?.name??null,grade:problem?.grade?shownGrade(problem.grade):null};})}]]:[])),
       ...(r.kind==='PROBLEM'&&(r.presentation?.documentId||topo)?{topoId:r.presentation?.documentId??topo?.media.id,
-        ...(topo?{number:topo.route.number}:{})}:{}),
+        ...(topo?{number:topo.route.number,...(topo.route.label!==undefined?{label:topo.route.label}:{})}:{})}:{}),
     };
     const item:ClimbingExplorerItem={id:r.id,parentId:r.parentId,kind:r.kind,name:r.name,description:r.description,
       source,sourceId:native?.[1]??sourceRef?.sourceId??r.id,subjectId:native?.[2]??sourceRef?.subjectId??r.id,
@@ -205,4 +205,9 @@ export function explorerIntersects(item:ClimbingExplorerItem,[west,south,east,no
     if(low<=high)return true;
   }
   return false;
+}
+
+/** A grade as people read it: a source that states no system shows its value alone, never the placeholder. */
+export function shownGrade(grade:{system:string;value:string}){
+  return grade.system==='UNSPECIFIED'?grade.value:[grade.system,grade.value].join(' ');
 }

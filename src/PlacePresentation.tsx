@@ -28,15 +28,17 @@ export function TopoCard({preview,problems,actions,status,attribution}:{preview:
 }
 export type ProblemMenuAction={key:string;label:string;icon?:ReactNode;disabled?:boolean;danger?:boolean;onSelect:()=>void};
 export type ProblemDetailsProps={
- id?:string;name:string;number?:number|undefined;color?:string|undefined;grade?:string|null|undefined;description?:string|undefined;
+ id?:string;name:string;number?:number|undefined;
+ /** The guide's printed number, shown in place of the counted one. */
+ label?:string|undefined;color?:string|undefined;grade?:string|null|undefined;description?:string|undefined;
  references?:readonly ProblemReference[]|undefined;onReference?:((id:string)=>void)|undefined;
  characteristics?:ComponentProps<typeof CharacteristicTags>['values'];badges?:ReactNode;actions?:ReactNode;notice?:ReactNode;onOpen?:(()=>void)|undefined;
  menuActions?:readonly ProblemMenuAction[]|undefined;
 };
 export type TopoProblemDetails=ProblemDetailsProps&{id:string};
-export function ProblemDetails({id,name,number,color,grade,description,characteristics,badges,actions,notice,onOpen,references,onReference,menuActions}:ProblemDetailsProps){
- const {t}=useExplorerLanguage();return <section className="rockexplorer-problem" aria-label={name} data-problem-id={id} data-numbered={Boolean(number)}>
-  <header>{number?<span className="rockexplorer-route-number" style={{borderColor:color??'var(--rd-border)'}}>{number}</span>:null}
+export function ProblemDetails({id,name,number,label,color,grade,description,characteristics,badges,actions,notice,onOpen,references,onReference,menuActions}:ProblemDetailsProps){
+ const {t}=useExplorerLanguage();return <section className="rockexplorer-problem" aria-label={name} data-problem-id={id} data-numbered={Boolean(label??number)}>
+  <header>{label??number?<span className="rockexplorer-route-number" style={{borderColor:color??'var(--rd-border)'}}>{label??number}</span>:null}
    <div className="rockexplorer-problem-title">{onOpen?<Button type="link" onClick={onOpen}>{name}</Button>:<strong>{name}</strong>}
    {grade?<strong>{grade}</strong>:null}</div>
    {menuActions?.length?<Dropdown trigger={['click']} menu={{items:menuActions.map(({onSelect,...item})=>({...item,onClick:onSelect}))}}>

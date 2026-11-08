@@ -12,7 +12,7 @@ export function TopoViewer({url,alt,presentation,problems=[],pending=false,error
   const details=new Map(problems.map(problem=>[problem.id,problem]));
   const rows:TopoProblemDetails[]=[...(presentation?.routes??[])].sort((a,b)=>a.number-b.number).map(route=>({
     ...details.get(route.problemId),id:route.problemId,name:details.get(route.problemId)?.name??route.name??t('Unnamed problem'),
-    number:route.number,color:route.color,grade:route.grade,
+    number:route.number,...(route.label!==undefined?{label:route.label}:{}),color:route.color,grade:route.grade,
     onOpen:details.get(route.problemId)?.onOpen??(onProblem?()=>onProblem(route.problemId):undefined),
     notice:!route.labelDrawn?<><Typography.Text type="secondary">{t('Route line not drawn')}</Typography.Text>{details.get(route.problemId)?.notice}</>:details.get(route.problemId)?.notice,
   }));
