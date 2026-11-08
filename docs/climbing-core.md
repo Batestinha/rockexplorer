@@ -875,6 +875,22 @@ Follow-up, same evening (1.13.11):
   that page shows holds it; the answer is a parent relation delivered like the
   engine's other readings, and the owner's parent rule puts the problem on its boulder.
 
+## Printed coordinates shape sectors; archived places never stretch an outline — 2026-11-08 (1.13.21)
+
+Two corrections to the rules below.
+
+- A boulder position with no stated uncertainty now shapes its sector like any well
+  located one. Most such positions are coordinates the guide prints (Graciosa, Twilight
+  and Mito itself stood outside Mito); 1.13.16 had treated them as rough guesses. SKETCH
+  positions and positions with a stated uncertainty above `TRUSTED_POSITION_METRES` still
+  do not shape. A far printed straggler is still left out by `SECTOR_JOIN_METRES`.
+- The editor reads places with archived ones included. That scope used to shape outlines
+  from archived boulders and old archived sectors too, so Rockdev's detail view drew
+  stretched areas (Malveira 2.2 km² instead of 0.26 km²) that RockDB and Rockdev's own map
+  never showed. A place in use now has the same outline and marker in every scope; only a
+  place whose members are all archived takes its outline from them, so the editor can
+  still find it. `refresh-sector-outlines` algorithm 4 republishes the changed outlines.
+
 ## Sector outlines follow their boulders, in one piece — 2026-11-08 (1.13.16)
 
 Imported sector outlines had stopped looking like their boulders and some came out

@@ -94,6 +94,19 @@ export async function sectorOutlines(db:Pick<PoolClient,'query'>,records:readonl
   visibilities:readonly Visibility[],includeArchived=false,cacheOwner:object=db):Promise<ClimbingRecord[]>{
   const containers=records.filter(r=>['SECTOR','AREA','REGION'].includes(r.kind));if(!containers.length)return [...records];
   if(containers.length>50_000)throw Error('Place outlines exceed their input bound');
+  // A place in use has one outline everywhere. The editor also sees archived places, but what was archived
+  // never stretches or cuts a place in use, so those keep the outline every other reader gets; only a place
+  // whose every member was archived takes its outline from them, so the editor can still find it.
+  const active=await outlineShapes(db,visibilities,false,cacheOwner);
+  const editor=includeArchived?await outlineShapes(db,visibilities,true,cacheOwner):active;
+  return records.map(record=>{
+    const shape=record.stage==='ARCHIVED'?editor.get(record.id):active.get(record.id)??editor.get(record.id);
+    if(shape)return {...record,spatial:{...record.spatial,...structuredClone(shape)}};
+    return ['SECTOR','AREA','REGION'].includes(record.kind)&&record.generated&&!record.sources.length&&record.grouping?.membership!=='EXPLICIT'
+      ?{...record,spatial:{...record.spatial,point:null,footprint:null}}:record;
+  });
+}
+async function outlineShapes(db:Pick<PoolClient,'query'>,visibilities:readonly Visibility[],includeArchived:boolean,cacheOwner:object){
   const readable=includeArchived?'editor_readable_ids':'readable_ids',scope=JSON.stringify([[...visibilities].sort(),includeArchived]);
   // Cache only display inputs. Source delivery receipts and unrelated metadata
   // must not make every pan/detail request rebuild the same complete geometry.
@@ -124,9 +137,10 @@ export async function sectorOutlines(db:Pick<PoolClient,'query'>,records:readonl
       FROM visible v WHERE v.r->>'kind' IN('SECTOR','AREA','REGION')
     ), located AS (
       SELECT id,r->>'parentId' parent,ST_SetSRID(ST_GeomFromGeoJSON(r->'spatial'->'point'),4326) point,
-        -- Well located: a sketch arrangement or a rough guess says which place, not where in it.
-        coalesce(r->'spatial'->>'precision','')<>'SKETCH' AND coalesce(coalesce((r->'spatial'->>'horizontalUncertaintyMetres')::float8,
-          CASE WHEN r->'spatial'->>'precision'='PRECISE' THEN 0 END)<=${TRUSTED_POSITION_METRES},false) trusted
+        -- Well located: a sketch arrangement or a stated rough guess says which place, not where in it. A position
+        -- with no stated uncertainty is usually a coordinate the guide prints, so it shapes; a far stray is left out below.
+        coalesce(r->'spatial'->>'precision','')<>'SKETCH' AND
+          coalesce((r->'spatial'->>'horizontalUncertaintyMetres')::float8,0)<=${TRUSTED_POSITION_METRES} trusted
       FROM visible WHERE r->>'kind' IN('BOULDER','LOW_CLIFF') AND r->'spatial'->'point'<>'null'::jsonb
     ), ancestry AS (
       -- The place a boulder stands in decides which of its boulders shape it: the well located ones when it has
@@ -285,10 +299,5 @@ export async function sectorOutlines(db:Pick<PoolClient,'query'>,records:readonl
     if(cache.size>16)cache.delete(cache.keys().next().value!);
   }
   const rows=await entry.rows;
-  const byId=new Map(rows.map(row=>[row.id,{point:PointSchema.parse(row.point),footprint:FootprintSchema.parse(row.footprint)}]));
-  return records.map(record=>{
-    const shape=byId.get(record.id);if(shape)return {...record,spatial:{...record.spatial,...structuredClone(shape)}};
-    return ['SECTOR','AREA','REGION'].includes(record.kind)&&record.generated&&!record.sources.length&&record.grouping?.membership!=='EXPLICIT'
-      ?{...record,spatial:{...record.spatial,point:null,footprint:null}}:record;
-  });
+  return new Map(rows.map(row=>[row.id,{point:PointSchema.parse(row.point),footprint:FootprintSchema.parse(row.footprint)}]));
 }
