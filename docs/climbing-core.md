@@ -875,6 +875,30 @@ Follow-up, same evening (1.13.11):
   that page shows holds it; the answer is a parent relation delivered like the
   engine's other readings, and the owner's parent rule puts the problem on its boulder.
 
+## Every boulder lies inside its sector; rough ones drawn provisionally near their anchor — 2026-11-08 (1.13.22)
+
+A guide groups boulders into a sector because they stand together. A boulder its guide
+puts in a sector is therefore inside that sector's outline, and a position that says it
+stands far away is a bad reading, not the boulder's whereabouts. This replaces the
+straggler rule of 1.13.17 (`SECTOR_JOIN_METRES`) and the trusted-position filter of
+1.13.16 (`TRUSTED_POSITION_METRES`), which hid such boulders outside their sector:
+
+- A rough position (SKETCH, or stated uncertainty above `ROUGH_POSITION_METRES` = 100 m)
+  is drawn provisionally near its place's anchor: the place's really located boulders,
+  else the place's own stated anchor, else the middle of its rough boulders. The rough
+  boulders keep their sketched arrangement, shrunk round the anchor until the farthest is
+  within `PROVISIONAL_REACH_METRES` (60 m) of the anchor's spread. They stay on the map,
+  marked SKETCH (not the real position). The record's evidence keeps the calculation.
+- Every located boulder shapes its sector, which joins all its groups by strips. Where a
+  neighbour's partition still cuts a piece holding one of its boulders, the piece is
+  kept; only empty pieces are dropped.
+- `boulder_position_contradicts_sector` (import finding, not holding) raises the
+  nonsense instead of hiding it: a stated position more than `CONTRADICTION_METRES`
+  (50 m) from every boulder of its sector and nearer another sector's, or a calculation
+  more than 100 m beyond its anchor's reach.
+- `refresh-sector-outlines` algorithm 5 also republishes rough boulders, and a change to
+  a place's outline bumps its rough boulders, since their drawn position follows it.
+
 ## Printed coordinates shape sectors; archived places never stretch an outline — 2026-11-08 (1.13.21)
 
 Two corrections to the rules below.
