@@ -34,5 +34,17 @@ export function topoNumberingPlan(place:ClimbingRecord,raw:readonly NativeTopoPh
     offset+=lines.length;return result;
   });
   const undrawn=problems.filter(problem=>problem.stage!=='ARCHIVED'&&!drawn.has(problem.id)).map(problem=>problem.id).sort();
-  return {placeId:place.id,photos:rendered,undrawn};
+  const labels=printedLabels(problems);
+  return {placeId:place.id,photos:rendered,undrawn,...(labels?{labels}:{})};
+}
+
+/** The guide's own numbers, when the guide numbers every problem on the boulder and no two alike.
+ * One problem without a printed number (one a person added, say) keeps the whole boulder sequential,
+ * so a printed "3" and a counted 3 never meet on one boulder. */
+export function printedLabels(problems:readonly ClimbingRecord[]):Record<string,string>|undefined{
+  const live=problems.filter(problem=>problem.stage!=='ARCHIVED');
+  if(!live.length||live.some(problem=>!problem.printedLabel))return undefined;
+  const labels=live.map(problem=>problem.printedLabel!.trim());
+  if(new Set(labels).size!==labels.length)return undefined;
+  return Object.fromEntries(live.map((problem,index)=>[problem.id,labels[index]!]).sort(([a],[b])=>a!.localeCompare(b!)));
 }

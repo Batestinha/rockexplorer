@@ -65,6 +65,7 @@ export function sourceRecordContribution(input:{key:string;sourceId:string;subje
   if(statedStage)fields.stage=DevelopmentStageSchema.parse(statedStage.fact.value);
   fields.visibility=input.established?(active.some(r=>r.fact.visibility==='PRIVATE')?'PRIVATE':active.some(r=>r.fact.visibility==='MEMBERS')?'MEMBERS':'PUBLIC'):'PRIVATE';
   fields.description=resolved.description;
+  if(fields.kind==='PROBLEM')fields.printedLabel=resolved.label&&resolved.label.length<=24?resolved.label:null;
   fields.grade=fields.kind==='PROBLEM'&&resolved.grade?{system:'UNSPECIFIED',value:resolved.grade}:null;
   if(fields.grade){const system=scalar.filter(f=>f.operation==='upsert'&&f.field==='grade_system'&&typeof f.value==='string').at(-1)?.value;
     if(typeof system==='string'&&system.trim())fields.grade.system=system.trim();}

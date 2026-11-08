@@ -51,10 +51,13 @@ export const TopoPresentationSchema=z.object({
   sha256:z.string().regex(/^[a-f0-9]{64}$/),
   routes:z.array(z.object({problemId:z.string().min(1).max(512),number:z.number().int().positive(),
     color:z.string().regex(/^#[a-f0-9]{6}$/i),labelDrawn:z.boolean(),
+    /** The guide's printed number drawn in place of the sequential one. */
+    label:z.string().min(1).max(24).optional(),
     name:z.string().max(500).nullable(),grade:z.string().max(120).nullable()}).strict()).max(256),
 }).strict().superRefine((value,ctx)=>{
   if(new Set(value.routes.map(r=>r.problemId)).size!==value.routes.length||
-      new Set(value.routes.map(r=>r.number)).size!==value.routes.length)
+      new Set(value.routes.map(r=>r.number)).size!==value.routes.length||
+      new Set(value.routes.flatMap(r=>r.label===undefined?[]:[r.label])).size!==value.routes.filter(r=>r.label!==undefined).length)
     ctx.addIssue({code:'custom',message:'Topo route identities and numbers must be unique'});
 });
 export type TopoPresentation=z.infer<typeof TopoPresentationSchema>;

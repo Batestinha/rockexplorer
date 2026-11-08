@@ -6,6 +6,8 @@
 export interface SourceSubjectFact {sequence:number;subjectKind:string;field:string;value:unknown;operation?:string}
 export interface SourceSubjectPlace {
   subjectKind:string|undefined;name:string;description:string;grade:string|null;parentId:string|null;
+  /** The mark the guide prints for the subject, such as a problem's number ("1", "2'"); null when it prints none. */
+  label:string|null;
   position:{type:'Point';coordinates:[number,number]}|null;positionUncertaintyMetres:number|null;positionSequence:number|null;
   /** The position is only the sketch's arrangement around a known anchor, so its scale and direction are guesses. */
   positionSketch:boolean;
@@ -62,7 +64,7 @@ export function sourceSubjectPlace(facts:readonly SourceSubjectFact[]):SourceSub
   const parentId:string|null=stated?record(stated.value).targetSourceSubjectId
     :spatial.find(({value})=>typeof record(value.subject).parentSourceSubjectId==='string')?.value.subject.parentSourceSubjectId??null;
   const metres=position?record(position.value.positionalUncertainty).horizontalMetres:undefined;
-  return {subjectKind,name,description:text('description')??text('notes')??'',grade:text('grade'),parentId,position:position?record(position.value.normalized).geometry:null,
+  return {subjectKind,name,description:text('description')??text('notes')??'',grade:text('grade'),label,parentId,position:position?record(position.value.normalized).geometry:null,
     positionUncertaintyMetres:typeof metres==='number'?metres:null,positionSequence:position?.fact.sequence??null,
     positionSketch:position?sketchOnly(position.value):false,
     positionMetres:position?effectiveMetres(position.value):null,
@@ -84,6 +86,7 @@ export const sourceSubjectSql={
   // description or grade. Each audience resolves its own current visible claims.
   description:`coalesce(${text('description')},${text('notes')},'')`,
   grade:text('grade'),
+  label:text('source_label'),
   parentId:`coalesce((array_agg(fact#>>'{value,targetSourceSubjectId}' ORDER BY sequence DESC) FILTER(WHERE field='subject_relation' AND fact#>>'{value,relation}'='parent' AND fact#>>'{value,targetSourceSubjectId}' IS NOT NULL))[1],
     (array_agg(fact#>>'{value,subject,parentSourceSubjectId}' ORDER BY sequence DESC) FILTER(WHERE field='spatial_observation' AND fact#>>'{value,subject,parentSourceSubjectId}' IS NOT NULL))[1])`,
   position:`(array_agg(fact#>'{value,normalized,geometry}' ORDER BY ${POSITION_ORDER}) FILTER(WHERE ${POSITION_FILTER}))[1]`,

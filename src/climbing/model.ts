@@ -95,6 +95,8 @@ export const ClimbingRecordSchema=z.object({
   media:z.array(MediaReferenceSchema).max(4096),
   establishment:z.array(EstablishmentEvidenceSchema).max(4096),
   grade:z.object({system:z.string().min(1).max(100),value:z.string().min(1).max(100)}).strict().nullable(),
+  /** The number a guide prints beside a problem ("1", "2'"); topos show it when every drawn problem on the boulder has one. */
+  printedLabel:z.string().trim().min(1).max(24).nullable().optional(),
   // Parking is many-to-many; a complete approach belongs to one sector. Both
   // are parented beside that sector (its area or region), never inside it.
   sectorIds:Ids,sectorId:RecordIdSchema.nullable(),parkingId:RecordIdSchema.nullable(),

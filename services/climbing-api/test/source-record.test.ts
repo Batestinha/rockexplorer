@@ -35,6 +35,13 @@ describe('source to canonical record resolution',()=>{
     expect(contribution.fields.establishment[0]).toMatchObject({position:{type:'Point',coordinates:[-8,39]},containingArea:null});
     expect(learningSupport(contribution.fields).area.eligible).toBe(false);
   });
+  it('gives a problem the number the guide prints beside it, and only a problem',()=>{
+    const {input,rows}=fixture(),base=rows[0]!;
+    const labelled=[...rows,{...base,sequence:3,fact:{...base.fact,field:'source_label',value:'4',revisionId:randomUUID(),observationId:'label'}}];
+    expect(sourceRecordContribution({...input,kind:'PROBLEM',rows:labelled}).fields.printedLabel).toBe('4');
+    expect(sourceRecordContribution({...input,kind:'PROBLEM'}).fields.printedLabel).toBeNull();
+    expect(sourceRecordContribution({...input,rows:labelled}).fields).not.toHaveProperty('printedLabel');
+  });
   it('uses current scalar claims, keeps all claim identities and normalizes retained editor characteristics',()=>{
     const {input,rows}=fixture(),base=rows[0]!;
     const extra=(field:string,value:unknown,sequence:number)=>({...base,sequence,fact:{...base.fact,field,value,revisionId:randomUUID(),observationId:field+sequence}});
