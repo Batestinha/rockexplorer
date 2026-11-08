@@ -90,6 +90,14 @@ describe('origin independent learning',()=>{
       region:{type:'POSITION_UNCERTAINTY',radiusMetres:1000}});
     expect(place.stage).toBe('DEVELOPMENT_ADVANCED');
   });
+  it('never turns a sketch arrangement into an area bag',()=>{
+    const place=record();place.spatial.precision='SKETCH';place.spatial.horizontalUncertaintyMetres=1000;
+    place.establishment[0]!.horizontalUncertaintyMetres=1000;
+    expect(learningEligibility(place)).toEqual({eligible:false,reason:'POSITION_APPROXIMATE'});
+    expect(learningSupport(place).area).toEqual({eligible:false,reason:'POSITION_SKETCH'});
+    place.spatial.precision='APPROXIMATE';
+    expect(learningSupport(place).area).toMatchObject({eligible:true,region:{type:'POSITION_UNCERTAINTY',radiusMetres:1000}});
+  });
   it('uses a stated containing polygon even when an individual coordinate is unknown',()=>{
     const place=record();place.spatial.point=null;place.spatial.precision='UNKNOWN';place.spatial.horizontalUncertaintyMetres=null;
     place.establishment[0]!.position=null;place.establishment[0]!.horizontalUncertaintyMetres=null;

@@ -42,7 +42,7 @@ export type AreaLearningSupport={eligible:true;kind:'AREA_PRESENCE';evidence:Est
   region:{type:'POSITION_UNCERTAINTY';point:NonNullable<ClimbingRecord['spatial']['point']>;radiusMetres:number}|
     {type:'STATED_AREA';polygon:NonNullable<EstablishmentEvidence['containingArea']>};
   confidenceLevel:number|null;meaning:'AT_LEAST_ONE_PRESENT';instanceLabels:'UNKNOWN'}|
-  {eligible:false;reason:'NOT_ESTABLISHED_PHYSICAL_PLACE'|'NO_CURRENT_INDEPENDENT_PRESENCE'|'NO_BOUNDED_AREA'|'AREA_TOO_BROAD'};
+  {eligible:false;reason:'NOT_ESTABLISHED_PHYSICAL_PLACE'|'NO_CURRENT_INDEPENDENT_PRESENCE'|'NO_BOUNDED_AREA'|'AREA_TOO_BROAD'|'POSITION_SKETCH'};
 
 /** A coarse location is a positive bag: some object in its supported area is a
  * climbing boulder. It never labels every candidate or the surrounding terrain.
@@ -55,7 +55,7 @@ export function areaLearningSupport(record:Pick<ClimbingRecord,'kind'|'stage'|'s
   const observations=record.establishment.filter(e=>e.independent&&!e.scannerDerived&&e.origin!=='SCANNER'&&!e.uncertain&&!e.withdrawn)
     .sort((a,b)=>b.revision-a.revision||a.id.localeCompare(b.id));
   if(observations[0]?.presence!=='PRESENT')return {eligible:false,reason:'NO_CURRENT_INDEPENDENT_PRESENCE'};
-  const contradiction=observations.find(e=>e.presence!=='PRESENT');let tooBroad=false;
+  const contradiction=observations.find(e=>e.presence!=='PRESENT');let tooBroad=false,sketch=false;
   // Distinct current observations can supply different measurements. A newer
   // unlocated statement does not erase a still-current stated boundary. An
   // explicit later absence or unknown presence does invalidate earlier labels.
@@ -77,10 +77,13 @@ export function areaLearningSupport(record:Pick<ClimbingRecord,'kind'|'stage'|'s
     }
     const point=current.position,shown=record.spatial.point,radius=current.horizontalUncertaintyMetres;
     if(!point||!shown||point.coordinates[0]!==shown.coordinates[0]||point.coordinates[1]!==shown.coordinates[1]||radius===null||radius<=0)continue;
+    // A sketch arrangement says where a page was fitted, not where the rock is: the
+    // bag would cover a kilometre of ground in which a boulder is present anyway.
+    if(record.spatial.precision==='SKETCH'){sketch=true;continue;}
     if(radius>MAXIMUM_AREA_LEARNING_RADIUS_METRES){tooBroad=true;continue;}
     return {...common,region:{type:'POSITION_UNCERTAINTY',point,radiusMetres:radius}};
   }
-  return {eligible:false,reason:tooBroad?'AREA_TOO_BROAD':'NO_BOUNDED_AREA'};
+  return {eligible:false,reason:sketch?'POSITION_SKETCH':tooBroad?'AREA_TOO_BROAD':'NO_BOUNDED_AREA'};
 }
 
 export function learningSupport(record:Pick<ClimbingRecord,'kind'|'stage'|'spatial'|'establishment'>){
