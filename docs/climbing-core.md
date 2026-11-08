@@ -881,8 +881,12 @@ reached, even where no other outline stood. `sector-outlines.ts` now works as fo
 - A sector's ground is the Delaunay triangles between near neighbours (edges up to
   `SECTOR_SPAN_METRES` = 60 m, or three times the median spacing), plus
   `SECTOR_MARGIN_METRES` (15 m) round every boulder. A group standing apart is joined
-  to the largest by a narrow strip, so the sector follows its boulders and is always
-  one piece. Areas and regions keep the padded convex hull of what they contain.
+  to the group holding most boulders by a narrow strip, so the sector follows its
+  boulders and is always one piece. A straggler group further than
+  `SECTOR_JOIN_METRES` (150 m) is not joined (1.13.17): it keeps its marker but
+  would otherwise run a long strip across other places, as Campo Base N's lone
+  sketch boulder did beside Satã - Satã. Areas and regions keep the padded convex
+  hull of what they contain.
 - Only ground two outlines both cover is shared out by the member Voronoi cells.
   Places with located boulders share overlaps among themselves; a place nobody
   located keeps only ground none of them claims.
@@ -891,10 +895,11 @@ reached, even where no other outline stood. `sector-outlines.ts` now works as fo
   dropped, while date-line halves are kept.
 
 Measured on the live data (members view): multi-part sectors went from 8 to 0, and
-the mean sector outline from 41 448 m² to 3 942 m². Four well located boulders now
-stand just outside their sector, because their sector and a neighbour's interleave
-(three western Pico boulders 400 m from the rest, past Vietcong's, and one Baixa
-Tensão boulder 8 m from a Parque de Merendas one). `refresh-sector-outlines` is
+the mean sector outline from 41 448 m² to 3 636 m². Eight well located boulders now
+stand outside their sector: stragglers further than 150 m from its main group, or
+where their sector and a neighbour's interleave (three western Pico boulders 400 m
+from the rest, past Vietcong's, and one Baixa Tensão boulder 8 m from a Parque de
+Merendas one). `refresh-sector-outlines` is
 algorithm 3.
 
 ## Sector outline containment — deployed 2026-11-06

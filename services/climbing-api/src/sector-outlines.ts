@@ -7,13 +7,16 @@ type OutlineRow={id:string;point:unknown;footprint:unknown};
 /** A boulder further from the rest of its sector than this, or than three times their usual spacing, is reached by a
  * narrow strip, not by spreading the sector over the ground between them. */
 export const SECTOR_SPAN_METRES=60;
+/** A group of a sector's boulders standing further than this from its main group is a straggler: it keeps its
+ * marker but is not joined into the sector's ground, where it would run a long strip across other places. */
+export const SECTOR_JOIN_METRES=150;
 /** How far a sector's ground reaches beyond its outermost boulders. */
 export const SECTOR_MARGIN_METRES=15;
 /** A position good to within this shapes a place; rougher ones only say which place a boulder is in. */
 export const TRUSTED_POSITION_METRES=100;
 /** The ground a sector's boulders stand on: the triangles between near neighbours, a margin round every boulder, and
- * a strip joining any group that stands apart to the largest one, so a sector is always one piece that follows its
- * boulders rather than a padded convex hull. `points` is the sector's multipoint. */
+ * a strip joining any group that stands apart (within SECTOR_JOIN_METRES) to the group holding most boulders, so a
+ * sector is always one piece that follows its boulders rather than a padded convex hull. `points` is the sector's multipoint. */
 const HUGGING_SHAPE=`WITH pts AS (SELECT DISTINCT ON(ST_AsBinary(d.geom)) d.geom g FROM ST_Dump(points) d),
   near AS (SELECT (SELECT min(ST_Distance(a.g::geography,b.g::geography)) FROM pts b WHERE NOT ST_Equals(a.g,b.g)) metres FROM pts a),
   span AS (SELECT greatest(${SECTOR_SPAN_METRES},3*coalesce(percentile_cont(.5) WITHIN GROUP(ORDER BY metres),0)) metres FROM near),
@@ -23,10 +26,13 @@ const HUGGING_SHAPE=`WITH pts AS (SELECT DISTINCT ON(ST_AsBinary(d.geom)) d.geom
       ST_Distance(ST_PointN(ST_ExteriorRing(t.geom),3)::geography,ST_PointN(ST_ExteriorRing(t.geom),1)::geography))<=span.metres),
   body AS (SELECT ST_UnaryUnion(ST_Collect(ARRAY(SELECT geom FROM triangles)||ARRAY(
     SELECT ST_Buffer(g::geography,${SECTOR_MARGIN_METRES},'quad_segs=4')::geometry FROM pts))) geometry),
-  pieces AS (SELECT d.geom,row_number() OVER(ORDER BY ST_Area(d.geom) DESC,ST_AsBinary(d.geom)) n FROM body,ST_Dump(body.geometry) d),
-  joined AS (SELECT ST_UnaryUnion(ST_Collect(ARRAY(SELECT geom FROM pieces)||ARRAY(
-    SELECT ST_Buffer(ST_ShortestLine(p.geom,main.geom)::geography,${SECTOR_MARGIN_METRES}/2.0,'quad_segs=4')::geometry
-    FROM pieces p,pieces main WHERE main.n=1 AND p.n>1))) geometry)
+  pieces AS (SELECT d.geom,row_number() OVER(ORDER BY (SELECT count(*) FROM pts WHERE ST_Covers(d.geom,pts.g)) DESC,
+    ST_Area(d.geom) DESC,ST_AsBinary(d.geom)) n FROM body,ST_Dump(body.geometry) d),
+  near_pieces AS (SELECT p.geom,p.n,main.geom main FROM pieces p,pieces main WHERE main.n=1
+    AND (p.n=1 OR ST_Distance(p.geom::geography,main.geom::geography)<=${SECTOR_JOIN_METRES})),
+  joined AS (SELECT ST_UnaryUnion(ST_Collect(ARRAY(SELECT geom FROM near_pieces)||ARRAY(
+    SELECT ST_Buffer(ST_ShortestLine(geom,main)::geography,${SECTOR_MARGIN_METRES}/2.0,'quad_segs=4')::geometry
+    FROM near_pieces WHERE n>1))) geometry)
   SELECT ST_CollectionExtract(ST_MakeValid(geometry),3) FROM joined`;
 /** The one piece of a possibly split outline that holds most of the place's seeds, the largest on a tie. */
 const mainPiece=(shape:string,seeds:string)=>`(SELECT d.geom FROM ST_Dump(${shape}) d ORDER BY

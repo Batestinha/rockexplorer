@@ -84,11 +84,11 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
     s.spatial={...s.spatial,point:point(-20),footprint:{type:'Polygon',coordinates:[[[-20.01,39.99],[-19.99,39.99],[-19.99,40.01],[-20.01,40.01],[-20.01,39.99]]]}};
     await create(s);await create(boulder(s.id,-20,'PRIVATE'));
     expect((await store.record(s.id,['PUBLIC'])).spatial).toMatchObject({point:null,footprint:null});
-    await create(boulder(s.id,-21));
+    await create(boulder(s.id,-20.001));
     const visible=await store.record(s.id,['PUBLIC']);
-    expect(await covers(visible.spatial.footprint,point(-21))).toBe(true);
+    expect(await covers(visible.spatial.footprint,point(-20.001))).toBe(true);
     expect(await covers(visible.spatial.footprint,point(-20))).toBe(false);
-    expect(visible.spatial.point!.coordinates[0]).toBeCloseTo(-21,4);
+    expect(visible.spatial.point!.coordinates[0]).toBeCloseTo(-20.001,4);
     expect(await covers((await store.record(s.id,scopes)).spatial.footprint,point(-20))).toBe(true);
   });
   it('preserves sufficient authored boundaries and handles single points and date-line crossing',async()=>{
@@ -104,8 +104,8 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
   it('gives overlapping siblings their own member cells, including coincident approximate positions',async()=>{
     const area=await create(record('AREA',region));
     const sectors=await Promise.all([1,2,3].map(async()=>create(record('SECTOR',area))));
-    // Their ground overlaps; two share one approximate coordinate.
-    const positions=[[-8.0004,-8.0002],[-8],[-8]];
+    // Their ground overlaps; two share one approximate coordinate. (Kept clear of the other fixtures' ground.)
+    const positions=[[-9.0004,-9.0002],[-9],[-9]];
     for(let i=0;i<sectors.length;i++)for(const x of positions[i]!)await create(boulder(sectors[i]!,x));
     const rows=await Promise.all(sectors.map(id=>store.record(id,scopes)));
     for(let i=0;i<rows.length;i++){
@@ -123,7 +123,7 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
     const areas=await Promise.all([1,2].map(async()=>create(record('AREA',region))));
     const sectors=await Promise.all(areas.map(async a=>create(record('SECTOR',a))));
     // Two guides placed their sectors on the same ground: interleaved boulders along one line.
-    const positions=[[-8.0004,-8.0002,-8.0000],[-8.0003,-8.0001,-7.9999]];
+    const positions=[[-8.5004,-8.5002,-8.5000],[-8.5003,-8.5001,-8.4999]];
     for(let i=0;i<sectors.length;i++)for(const x of positions[i]!)await create(boulder(sectors[i]!,x,'PUBLIC',40+i*0.00005));
     const rows=await Promise.all(sectors.map(id=>store.record(id,scopes))),parents=await Promise.all(areas.map(id=>store.record(id,scopes)));
     for(let i=0;i<rows.length;i++){
@@ -213,13 +213,16 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
   });
   it('joins boulder groups of one sector that stand apart into one piece of ground',async()=>{
     const area=await create(record('AREA',region)),y=43,sector=await imported(area);
-    const dx=(metres:number)=>metres/(111_320*Math.cos(y*Math.PI/180)),spots=[0,10,20,400,410,420].map(m=>-4+dx(m));
+    const dx=(metres:number)=>metres/(111_320*Math.cos(y*Math.PI/180)),spots=[0,10,20,30,140,150,160].map(m=>-4+dx(m));
     for(const x of spots)await create(precise(sector,x,y));
+    // A straggler a kilometre away keeps its marker but is not strung onto the sector.
+    await create(precise(sector,-4+dx(1200),y));
     const footprint=(await store.record(sector,scopes)).spatial.footprint;
     expect(await pieces(footprint)).toBe(1);
     for(const x of spots)expect(await covers(footprint,point(x,y))).toBe(true);
-    // A strip, not a hull: far less than the 420 m × 30 m box around them.
-    expect(await squareMetres(footprint)).toBeLessThan(420*30);
+    expect(await covers(footprint,point(-4+dx(1200),y))).toBe(false);
+    // A strip, not a hull: far less than the 160 m × 30 m box around the joined groups.
+    expect(await squareMetres(footprint)).toBeLessThan(160*30);
   });
   it('never lets the stated polygon of a sector nobody located cut through another sector\'s boulders',async()=>{
     const area=await create(record('AREA',region)),y=44,located=await imported(area);
