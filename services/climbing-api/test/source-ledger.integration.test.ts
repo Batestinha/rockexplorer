@@ -114,6 +114,17 @@ suite('atomic source intake',()=>{
     const missing=successor(third,'Skipped');missing.facts=[missing.facts[0]!];missing.facts[0]!.revision++;rehash(missing.facts[0]!);
     await expect(ledger.receive(missing,authority(missing))).rejects.toMatchObject({code:'fact_predecessor_missing'});
   });
+  it('refuses a delivery whose predecessor has not arrived before the write lock and proof recheck',async()=>{
+    const first=payload();await ledger.receive(first,authority(first));
+    const missing=successor(successor(first,'Revision two'),'Revision three');missing.facts=[missing.facts[0]!];
+    let rechecked=0;const a=authority(missing),recheck=a.recheck;a.recheck=async()=>{rechecked++;return recheck();};
+    await expect(ledger.receive(missing,a)).rejects.toMatchObject({code:'fact_predecessor_missing'});
+    expect(rechecked).toBe(0);
+    // Its predecessor in the same delivery is not missing.
+    const second=successor(first,'Revision two'),third=successor(second,'Revision three');third.facts.push(second.facts[0]!);
+    const b=authority(third);let accepted=0;const bRecheck=b.recheck;b.recheck=async()=>{accepted++;return bRecheck();};
+    await ledger.receive(third,b);expect(accepted).toBe(1);
+  });
   it('rejects unknown ancestry, lineage erasure and changed observation identity',async()=>{
     const first=payload();first.facts[0]!.derivation.scannerDerived=true;rehash(first.facts[0]!);await ledger.receive(first,authority(first));
     const erased=successor(first,'No lineage');erased.facts[0]!.derivation.scannerDerived=false;rehash(erased.facts[0]!);
