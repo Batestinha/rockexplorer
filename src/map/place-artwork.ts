@@ -28,8 +28,8 @@ export const sketchPresentation={ring:'#64748b',ringScale:0.56,ringWidth:2,dash:
  */
 export type PlaceArtworkKey='BOULDER'|'MACHINE_BOULDER'|AreaArtwork|'MANUAL_SEARCH_AREA'|'GUIDE_WHEREABOUTS';
 export const placeArtworkKeys=['BOULDER','MACHINE_BOULDER','COMPLEX_CLUSTER','ROCKFALL_RECEIVING','EXPOSED_BEDROCK','UNCLASSIFIED','MANUAL_SEARCH_AREA','GUIDE_WHEREABOUTS'] as const satisfies readonly PlaceArtworkKey[];
-/** The legend row for a sector drawn only by where the guide's sketch hangs: the ring is the size of the doubt. */
-export const WHEREABOUTS_LABEL='Rough whereabouts from the guide · its boulders are not placed';
+/** Kept for applications that still draw a generated whereabouts search area; sectors now carry their own sketch placement. */
+export const WHEREABOUTS_LABEL='Drawn where the guide\'s sketch hangs · the real position is not known';
 
 export const placeArtworkPresentation:Record<PlaceArtworkKey,{label:string;ring:string;url:string;magnifier:boolean}>={
   BOULDER:{label:'Boulder',ring:'#1766b4',url:boulderUrl,magnifier:false},

@@ -23,7 +23,7 @@ const prefix=(producer:SourceHead['sourceSystem'])=>producer==='ROCKDEV'?'rockde
 const identity=(value:string)=>{const h=canonicalHash(value);return `${h.slice(0,8)}-${h.slice(8,12)}-5${h.slice(13,16)}-a${h.slice(17,20)}-${h.slice(20,32)}`;};
 const treeFields=new Set(['name','source_name','source_label','subject_relation','spatial_observation']);
 /** Claims the owner may hold back as private drafts: what a source import or the owner's own context states. Reviewed field work (Rockdev) is a person's. */
-const CAPPED_KEYS=['climbing_ingest:','source_topology:','source_context:','source_access:','source_whereabouts:'];
+const CAPPED_KEYS=['climbing_ingest:','source_topology:','source_context:','source_access:'];
 /** The producer's mark on an observation that only says which place a sector is in, not where in it. */
 export const WHEREABOUTS_WARNING='whereabouts_only';
 const scalarFacts=sourceScalarFacts;
@@ -187,24 +187,20 @@ export function planSourceProjection(heads:readonly SourceHead[],states:Readonly
         .map(row=>ref(group,(row.fact.value as {placeSourceId:string}).placeSourceId)).filter((id):id is string=>Boolean(id)&&kindById.get(id!)==='SECTOR')])].sort();
     }
     if(kind==='APPROACH')contribution.fields.sectorId=statedSector(id,parents);
-    put(id,contribution,[group.key,...(group.producer==='CLIMBING_INGEST'?[group.bare]:[])]);
-    // A sector whose boulders the sketch cannot place still has whereabouts: the owner draws them as a
-    // generated search area under the sector, a dashed ring the size of the doubt, never as a position.
+    // A sector whose boulders the sketch only arranges around a rough anchor still has whereabouts: the sector itself
+    // is drawn there as a sketch placement the size of the doubt, its boulders inside, and nothing of it is a position.
     const whereabouts=kind==='SECTOR'?group.rows.filter(row=>row.fact.operation==='upsert'&&row.fact.field==='spatial_observation'&&
       ((row.fact.value as {normalization?:{warnings?:string[]}})?.normalization?.warnings??[]).includes(WHEREABOUTS_WARNING)).sort((a,b)=>b.sequence-a.sequence)[0]:undefined;
     const where=whereabouts?(whereabouts.fact.value as {normalized?:{geometry?:{type:string;coordinates:[number,number]}};positionalUncertainty?:{horizontalMetres?:number}}):undefined;
-    // A sector another source has already placed by its boulders needs no whereabouts ring.
+    // A sector another source has already placed by its boulders needs no whereabouts.
     const fixedAlready=[...states.values()].some(s=>s.record.parentId===id&&s.record.stage!=='ARCHIVED'&&['BOULDER','LOW_CLIFF'].includes(s.record.kind)&&
       s.record.spatial.point&&['PRECISE','APPROXIMATE'].includes(s.record.spatial.precision));
-    if(whereabouts&&!fixedAlready&&where?.normalized?.geometry?.type==='Point'&&typeof where.positionalUncertainty?.horizontalMetres==='number'){
-      const key='source_whereabouts:'+group.key,areaId=known(key)??identity(key),radius=where.positionalUncertainty.horizontalMetres;
-      const fields=emptySourceFields('SEARCH_AREA',(contribution.fields.name+' · whereabouts from the guide').slice(0,240));
-      fields.generated=true;fields.visibility=contribution.fields.visibility;fields.parentId=id;fields.sources=[{sourceId:group.sourceId,subjectId:group.subjectId}];
-      fields.description=`Where the guide's sketch puts this sector, to within about ${radius>=1000?(radius/1000).toFixed(radius>=10000?0:1)+' km':Math.round(radius)+' m'}. Its boulders are not placed.`;
-      fields.spatial={point:{type:'Point',coordinates:where.normalized.geometry.coordinates},footprint:PolygonSchema.nullable().parse(outlineAround([where.normalized.geometry.coordinates],radius)),
-        horizontalUncertaintyMetres:radius,precision:'SKETCH',evidenceIds:[whereabouts.fact.revisionId]};
-      generatedKeys.add(key);put(areaId,{key,revision:whereabouts.sequence,withdrawn:false,fields,claimIds:[whereabouts.fact.revisionId]},[key]);
+    if(whereabouts&&!fixedAlready&&!contribution.fields.spatial.point&&where?.normalized?.geometry?.type==='Point'&&typeof where.positionalUncertainty?.horizontalMetres==='number'){
+      const radius=where.positionalUncertainty.horizontalMetres;
+      contribution.fields.spatial={point:{type:'Point',coordinates:where.normalized.geometry.coordinates},footprint:PolygonSchema.nullable().parse(outlineAround([where.normalized.geometry.coordinates],radius)),
+        horizontalUncertaintyMetres:radius,precision:'SKETCH',evidenceIds:[...new Set([...contribution.fields.spatial.evidenceIds,whereabouts.fact.revisionId])].sort()};
     }
+    put(id,contribution,[group.key,...(group.producer==='CLIMBING_INGEST'?[group.bare]:[])]);
     if(kind==='SECTOR')for(const access of sourceAccessContributions({key:group.key,sourceId:group.sourceId,subjectId:group.subjectId,
       sectorId:id,parentId:accessParent(id),visibility:group.visibility,rows:group.rows,identity:key=>known(key)??identity(key),segments,
       ...(options.approachNetwork?{network:options.approachNetwork}:{})})){

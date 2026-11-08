@@ -18,32 +18,32 @@ function apply(plan:ReturnType<typeof planSourceProjection>,previous:ReadonlyMap
   assertClimbingGraph([...states.values()].map(s=>s.record));return {states,aliases};
 }
 describe('canonical source topology',()=>{
-  it('draws a sector\'s whereabouts as a generated search area under it, private with the sector, gone when withdrawn',()=>{
+  it('draws a sector where its sketch hangs, as a sketch placement the size of the doubt, gone when withdrawn',()=>{
     const source=randomUUID(),input=heads('sector','MEMBERS',[-8,39],1,source);
     for(const row of input)row.fact.subjectKind='sector';
-    // The sketch could not place the boulders; it only says the sector is within 1.8 km of the village it hangs from.
+    // The sketch only arranges the boulders around the village it hangs from: the sector is within 1.8 km of it.
     const value={...sourcePointValue('sector',[-8.01,39.01],1800),role:'area_reference' as const};
     value.subject.kind='sector' as never;value.normalization={...value.normalization,recipeVersion:'source-sketch-georeference-v1',warnings:['sketch_arrangement_only','whereabouts_only']};
     input[1]!.fact.value=value;
     const first=apply(planSourceProjection(input,new Map(),new Map()));
-    const sector=[...first.states.values()].find(s=>s.record.kind==='SECTOR')!.record,area=[...first.states.values()].find(s=>s.record.kind==='SEARCH_AREA')!.record;
-    expect(sector.spatial.point).toBeNull();expect(sector.spatial.footprint).toBeNull(); // whereabouts are not a position
-    expect(area).toMatchObject({parentId:sector.id,generated:true,spatial:{precision:'SKETCH',horizontalUncertaintyMetres:1800,point:{coordinates:[-8.01,39.01]}}});
-    expect(area.spatial.footprint?.type).toBe('Polygon');expect(area.name).toContain('whereabouts');
-    expect(area.visibility).toBe('PRIVATE'); // the sector has no acceptable boulder, so it and its whereabouts are drafts
-    expect(sector.establishment).toEqual([]);
+    const sector=[...first.states.values()].find(s=>s.record.kind==='SECTOR')!.record;
+    expect([...first.states.values()].some(s=>s.record.kind==='SEARCH_AREA')).toBe(false); // no generated search area any more
+    expect(sector.spatial).toMatchObject({precision:'SKETCH',horizontalUncertaintyMetres:1800,point:{coordinates:[-8.01,39.01]}});
+    expect(sector.spatial.footprint?.type).toBe('Polygon'); // the circle of the doubt, drawn dashed
+    expect(sector.visibility).toBe('PRIVATE'); // the sector has no acceptable boulder, so it is a draft
+    expect(sector.establishment).toEqual([]); // whereabouts establish nothing
     expect(planSourceProjection(input,first.states,first.aliases)).toEqual([]);
     const withdrawn=input.map((row,i)=>({...row,sequence:i+3,fact:{...row.fact,operation:'retract' as const,value:null,retractionReason:'A boulder is placed now',revisionId:randomUUID()}}));
     const next=apply(planSourceProjection(withdrawn,first.states,first.aliases),first.states);
-    expect(next.states.get(area.id)!.record.stage).toBe('ARCHIVED');
-    // A sector some other source already placed by its boulders gets no ring from a rough sketch of it.
+    expect(next.states.get(sector.id)!.record.stage).toBe('ARCHIVED');
+    // A sector some other source already placed by its boulders is not moved by a rough sketch of it.
     const placed=new Map(first.states),base=first.states.get(sector.id)!.contributions.find(c=>!c.withdrawn)!.fields;
     const rock=newSourceRecord('rock-elsewhere',{key:'climbing_ingest:other:rock',revision:1,withdrawn:false,claimIds:[],
       fields:{...base,kind:'BOULDER',name:'Rock',parentId:sector.id,generated:false,sources:[{sourceId:'other',subjectId:'rock'}],establishment:[],
         spatial:{point:{type:'Point',coordinates:[-8.0101,39.0101]},footprint:null,horizontalUncertaintyMetres:20,precision:'APPROXIMATE',evidenceIds:[]}}});
     placed.set(rock.record.id,rock);
     const again=planSourceProjection(input,placed,first.aliases);
-    expect(again.some(p=>p.id===area.id&&p.contribution.withdrawn)).toBe(true);
+    expect(again.find(p=>p.id===sector.id)?.contribution.fields.spatial.point).toBeNull();
   });
   it('holds an incomplete import as a private draft until its source completes it, unless a person published it',()=>{
     const source=randomUUID(),input:SourceHead[]=[];

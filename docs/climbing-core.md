@@ -841,21 +841,21 @@ Follow-up, same evening (1.13.11):
 - `operator.js reset-corrections <uuid> <field> <id,...>` is the editor's reset run by
   the owner, used once for the four Penoita sectors whose hull outlines survived in
   migration-written spatial corrections.
-- Whereabouts (user, 2026-11-08: "show up on the map anyways, but clearly marked
-  as rough"): a sketch too rough to place boulders (beyond 500 m) but anchored within
-  5 km now gives its sector *whereabouts*, delivered by the engine as an
-  `area_reference` observation on the sector marked `whereabouts_only`, with the
-  anchor's doubt as its radius. The owner never treats it as a position: the
-  sector keeps no point and no outline, no establishment evidence is recorded, and
-  instead a generated SEARCH_AREA child is projected (`source_whereabouts:` claim,
-  precision SKETCH, circular footprint the size of the doubt, as private as its
-  sector), reported as `sector_whereabouts_only`. The shared map marks it with the
-  `GUIDE_WHEREABOUTS` artwork and a dashed grey ring (legend: "Rough whereabouts
-  from the guide · its boulders are not placed"); below the sector's expansion
-  zoom the sector's own marker stands on it. The engine withdraws it once a boulder
-  of the sector is placed, and the owner's withdrawal follows. Search areas being
-  discovery context, the scanner can treat the ring as a hint; it never enters
-  learning. The engine also tries the guide's own area name as a locality anchor
+- Whereabouts (user, 2026-11-08, revised the same day: "still draw the boulders
+  inside the sector; use a sector, not a search area; keep them visual only, saying
+  the real position is wrong"): a sketch anchored rougher than 500 m but within 5 km
+  keeps its boulders' sketch positions (precision SKETCH, uncertainty the anchor's
+  doubt, arranged as drawn around the anchor) and the engine delivers the sector's
+  *whereabouts* as an `area_reference` observation marked `whereabouts_only`. The
+  owner projects that onto the sector itself: point at the anchor, a circular
+  footprint the size of the doubt, precision SKETCH, no establishment evidence, no
+  generated search area. The policy reports `sector_whereabouts_only` while no
+  boulder of the sector has a precise or approximate position. On the shared map the
+  sector is the dashed sketch outline and its boulders carry the grey sketch ring;
+  the legend and the place panels say the real position is not known. Nothing of it
+  enters learning: object learning needs PRECISE positions and area bags refuse
+  SKETCH (`POSITION_SKETCH`). Positions anchored beyond 5 km are still withdrawn
+  (`UNPLACEABLE`) and the boulders listed unplaced. The engine also tries the guide's own area name as a locality anchor
   and keeps the tighter of that and the places the page names (Covilhã, 25 km,
   versus "Pedra do Urso", 1 km).
 - On the producer side, `problem_homes` (Rockingest) reads the page that lists a

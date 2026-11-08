@@ -111,8 +111,9 @@ export function evaluateImportPolicy(states:ReadonlyMap<string,RecordState>):Imp
     if(!imported(state))continue;
     const boulders=of(id,[...PHYSICAL]),ready=boulders.filter(acceptable);
     if(!ready.length)note(record,'sector_without_boulders',{boulders:boulders.length});
-    const whereabouts=of(id,['SEARCH_AREA']).find(a=>a.generated&&a.sources.length&&a.spatial.precision==='SKETCH');
-    if(whereabouts)note(record,'sector_whereabouts_only',{searchAreaId:whereabouts.id,horizontalUncertaintyMetres:whereabouts.spatial.horizontalUncertaintyMetres});
+    // A sector drawn where the guide's sketch hangs, its boulders arranged inside: a picture of the guide, not a position.
+    if(record.spatial.precision==='SKETCH'&&record.spatial.footprint&&!boulders.some(b=>b.spatial.point&&['PRECISE','APPROXIMATE'].includes(b.spatial.precision)))
+      note(record,'sector_whereabouts_only',{horizontalUncertaintyMetres:record.spatial.horizontalUncertaintyMetres,sketchBoulders:boulders.filter(b=>b.spatial.precision==='SKETCH').length});
     if(!parkingBySector.has(id))note(record,'sector_without_parking');
     if(!approachBySector.has(id))note(record,'sector_without_approach');
   }

@@ -84,10 +84,16 @@ describe('import policy',()=>{
     const siblings=evaluateImportPolicy(graph(...shared,...cluster('sa',0),...cluster('sc',0.0005)));
     expect(siblings.findings.filter(f=>f.code==='sector_overlaps_foreign_sector')).toEqual([]);
   });
-  it('reports a sector drawn only by its whereabouts, and never holds the search area itself',()=>{
-    const states=graph(...complete(),imported('where','SEARCH_AREA','s',{generated:true,...at(-8.01,39.01,'SKETCH')}));
+  it('reports a sector drawn only where its sketch hangs, with its boulders arranged inside, and never holds it for that',()=>{
+    const circle={type:'Polygon' as const,coordinates:[[[-8.02,39],[-8,39.02],[-7.98,39],[-8,38.98],[-8.02,39]]]};
+    const base=complete().filter(s=>!['b','p','s'].includes(s.record.id));
+    const states=graph(...base,imported('s','SECTOR','a',{spatial:{point:{type:'Point',coordinates:[-8,39]},footprint:circle,horizontalUncertaintyMetres:1800,precision:'SKETCH',evidenceIds:[]}}),
+      imported('b','BOULDER','s',at(-8.001,39,'SKETCH')),imported('p','PROBLEM','b',{description:'Sit start.'}));
     const policy=evaluateImportPolicy(states);
-    expect(codes(policy,'s')).toEqual(['sector_whereabouts_only']);expect(codes(policy,'where')).toEqual([]);expect(policy.held.size).toBe(0);
+    expect(codes(policy,'s')).toEqual(['sector_whereabouts_only']);expect(codes(policy,'b')).toEqual(['boulder_sketch_position']);expect(policy.held.size).toBe(0);
+    // Once a boulder of it is placed for real, the sector is no longer only whereabouts.
+    const fixed=graph(...states.values(),imported('b2','BOULDER','s',at(-8.0005,39)),imported('p2','PROBLEM','b2',{description:'d'}));
+    expect(codes(evaluateImportPolicy(fixed),'s')).toEqual([]);
   });
   it('ignores archived records and gives a stable, sorted result',()=>{
     const states=graph(...complete(),{...imported('old','PROBLEM','s',{description:'gone'}),record:{...imported('old','PROBLEM','s').record,stage:'ARCHIVED'}});

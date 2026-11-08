@@ -54,7 +54,7 @@ describe('map legend',()=>{
   const plain=legend(explorerLegendContent({...content,places:{sketch:false},lifecycle:false}));
   expect(plain).not.toContain('data-sketch=');expect(plain).not.toContain('Lifecycle stages');
   const pt=renderToStaticMarkup(<ExplorerProvider t={key=>key} locale="pt-PT"><MapLegend open onOpenChange={()=>{}} content={{...content,groups:[placesLegendGroup()]}}/></ExplorerProvider>);
-  expect(pt).toContain('Posicionado pelo esboço do guia');expect(pt).toContain('Setor posicionado apenas pelo seu esboço');expect(pt).toContain('Estacionamento');
+  expect(pt).toContain('Desenhado a partir do esboço do guia');expect(pt).toContain('Setor desenhado onde o seu esboço se apoia');expect(pt).toContain('Estacionamento');
  });
  it('builds nothing while closed',()=>{
   expect(renderToStaticMarkup(<MapLegend open={false} onOpenChange={()=>{}} content={content}/>)).not.toContain('Motorway');
