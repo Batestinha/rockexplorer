@@ -193,7 +193,10 @@ export function planSourceProjection(heads:readonly SourceHead[],states:Readonly
     const whereabouts=kind==='SECTOR'?group.rows.filter(row=>row.fact.operation==='upsert'&&row.fact.field==='spatial_observation'&&
       ((row.fact.value as {normalization?:{warnings?:string[]}})?.normalization?.warnings??[]).includes(WHEREABOUTS_WARNING)).sort((a,b)=>b.sequence-a.sequence)[0]:undefined;
     const where=whereabouts?(whereabouts.fact.value as {normalized?:{geometry?:{type:string;coordinates:[number,number]}};positionalUncertainty?:{horizontalMetres?:number}}):undefined;
-    if(whereabouts&&where?.normalized?.geometry?.type==='Point'&&typeof where.positionalUncertainty?.horizontalMetres==='number'){
+    // A sector another source has already placed by its boulders needs no whereabouts ring.
+    const fixedAlready=[...states.values()].some(s=>s.record.parentId===id&&s.record.stage!=='ARCHIVED'&&['BOULDER','LOW_CLIFF'].includes(s.record.kind)&&
+      s.record.spatial.point&&['PRECISE','APPROXIMATE'].includes(s.record.spatial.precision));
+    if(whereabouts&&!fixedAlready&&where?.normalized?.geometry?.type==='Point'&&typeof where.positionalUncertainty?.horizontalMetres==='number'){
       const key='source_whereabouts:'+group.key,areaId=known(key)??identity(key),radius=where.positionalUncertainty.horizontalMetres;
       const fields=emptySourceFields('SEARCH_AREA',(contribution.fields.name+' · whereabouts from the guide').slice(0,240));
       fields.generated=true;fields.visibility=contribution.fields.visibility;fields.parentId=id;fields.sources=[{sourceId:group.sourceId,subjectId:group.subjectId}];

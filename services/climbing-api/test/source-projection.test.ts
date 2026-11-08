@@ -36,6 +36,14 @@ describe('canonical source topology',()=>{
     const withdrawn=input.map((row,i)=>({...row,sequence:i+3,fact:{...row.fact,operation:'retract' as const,value:null,retractionReason:'A boulder is placed now',revisionId:randomUUID()}}));
     const next=apply(planSourceProjection(withdrawn,first.states,first.aliases),first.states);
     expect(next.states.get(area.id)!.record.stage).toBe('ARCHIVED');
+    // A sector some other source already placed by its boulders gets no ring from a rough sketch of it.
+    const placed=new Map(first.states),base=first.states.get(sector.id)!.contributions.find(c=>!c.withdrawn)!.fields;
+    const rock=newSourceRecord('rock-elsewhere',{key:'climbing_ingest:other:rock',revision:1,withdrawn:false,claimIds:[],
+      fields:{...base,kind:'BOULDER',name:'Rock',parentId:sector.id,generated:false,sources:[{sourceId:'other',subjectId:'rock'}],establishment:[],
+        spatial:{point:{type:'Point',coordinates:[-8.0101,39.0101]},footprint:null,horizontalUncertaintyMetres:20,precision:'APPROXIMATE',evidenceIds:[]}}});
+    placed.set(rock.record.id,rock);
+    const again=planSourceProjection(input,placed,first.aliases);
+    expect(again.some(p=>p.id===area.id&&p.contribution.withdrawn)).toBe(true);
   });
   it('holds an incomplete import as a private draft until its source completes it, unless a person published it',()=>{
     const source=randomUUID(),input:SourceHead[]=[];
