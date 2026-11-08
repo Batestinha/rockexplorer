@@ -2,14 +2,18 @@ import type {Pool} from 'pg';
 import {z} from 'zod';
 import {RecordStateSchema} from '../../../dist/climbing/record-state.js';
 import {ReviewedFactRevisionV1Schema} from '../../../dist/climbing/spatial-observations.js';
-import {planSourceProjection,type SourceHead} from './source-projection.js';
+import {importedApproachLines,planSourceProjection,type SourceHead} from './source-projection.js';
+import type {ImportApproachNetwork} from './approach-network-client.js';
 import {ClimbingStore} from './store.js';
 import {canonicalHash} from './canonical-hash.js';
 
 /** Replay retained facts through the owner after source-integrity rules change.
  * Preview and apply bind the same graph/fact snapshot. No source or human
- * evidence is rewritten, and the normal change feed records every revision. */
-export async function repairSourceIntegrity(pool:Pool,mutationId:string,expectedSha256?:string){
+ * evidence is rewritten, and the normal change feed records every revision.
+ * The replay sees the approach network the API's deliveries see: without it, the
+ * owner's road placement of unplaced parkings and the network-routed stretches of
+ * imported approaches would be planned away and come back on the next delivery. */
+export async function repairSourceIntegrity(pool:Pool,mutationId:string,expectedSha256?:string,approachNetwork?:ImportApproachNetwork){
   z.string().uuid().parse(mutationId);
   if(expectedSha256)z.string().regex(/^[a-f0-9]{64}$/u).parse(expectedSha256);
   const db=await pool.connect(),actor={id:'service:rockexplorer:source-integrity-repair',decisionId:'user:import-integrity-20261107'};
@@ -27,14 +31,15 @@ export async function repairSourceIntegrity(pool:Pool,mutationId:string,expected
     const heads:SourceHead[]=rows.map(row=>({sourceSystem:row.source_system,sourceId:row.source_id,sequence:Number(row.sequence),
       receivedAt:new Date(row.received_at).toISOString(),fact:ReviewedFactRevisionV1Schema.parse(row.fact)}));
     const aliases=new Map<string,string>(aliasRows.map(row=>[row.alias,row.record_id]));
-    const plan=planSourceProjection(heads,states,aliases);
+    const network=approachNetwork?await approachNetwork.forLines(importedApproachLines(heads,states)):undefined;
+    const plan=planSourceProjection(heads,states,aliases,{approachNetwork:network});
     const planSha256=canonicalHash({plan,revisions:[...states].map(([id,state])=>[id,state.record.revision])});
     const changes=plan.map(p=>({id:p.id,from:states.get(p.id)?.record.kind??null,to:p.contribution.fields.kind,
       name:p.contribution.fields.name,withdrawn:p.contribution.withdrawn,
       parentBefore:states.get(p.id)?.record.parentId??null,parentAfter:p.contribution.fields.parentId,
       pointBefore:states.get(p.id)?.record.spatial.point??null,pointAfter:p.contribution.fields.spatial.point,
       correctionsPreserved:Object.keys(states.get(p.id)?.corrections??{})}));
-    const response={mutationId,planSha256,changes,applied:Boolean(expectedSha256),replayed:false};
+    const response={mutationId,planSha256,changes,network:network?.binding??null,applied:Boolean(expectedSha256),replayed:false};
     if(!expectedSha256){await db.query('ROLLBACK');return response;}
     if(planSha256!==expectedSha256)throw Error('Integrity repair snapshot changed; preview again');
     await new ClimbingStore(pool).projectSources(db,actor,mutationId,plan);

@@ -61,7 +61,8 @@ try{
       const approachNetwork=await approachNetworkFromEnvironment((name,maximum)=>privateInput(z.string().parse(process.env[name]),maximum));
       console.info(JSON.stringify(await repairSourceAccess(pool,z.string().uuid().parse(process.argv[3]),process.argv[4],approachNetwork)));
     }else if(command==='repair-source-integrity'){
-      console.info(JSON.stringify(await repairSourceIntegrity(pool,z.string().uuid().parse(process.argv[3]),process.argv[4])));
+      const approachNetwork=await approachNetworkFromEnvironment((name,maximum)=>privateInput(z.string().parse(process.env[name]),maximum));
+      console.info(JSON.stringify(await repairSourceIntegrity(pool,z.string().uuid().parse(process.argv[3]),process.argv[4],approachNetwork)));
     }else if(command==='reset-corrections'){
       // The editor's reset, run by the owner: drop one field's human correction on the named records so the
       // source resolution shows again. reset-corrections <mutation-uuid> <field> <record-id>[,<record-id>...]
