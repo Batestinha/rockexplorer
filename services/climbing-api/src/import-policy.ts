@@ -21,7 +21,7 @@ export const IMPORT_FINDING_CODES=[
   'boulder_without_problems','boulder_unplaced','boulder_sketch_position',
   'sector_without_boulders','sector_without_parking','sector_without_approach','sector_overlaps_foreign_sector',
   'container_without_content','approach_without_path','approach_without_parking','parking_inside_sector','parking_unplaced',
-  'parking_placed_by_owner','approach_walked_by_owner',
+  'parking_placed_by_owner','approach_walked_by_owner','sector_whereabouts_only',
 ] as const;
 export type ImportFindingCode=typeof IMPORT_FINDING_CODES[number];
 /** Findings that keep the record a private draft until they are resolved. */
@@ -111,6 +111,8 @@ export function evaluateImportPolicy(states:ReadonlyMap<string,RecordState>):Imp
     if(!imported(state))continue;
     const boulders=of(id,[...PHYSICAL]),ready=boulders.filter(acceptable);
     if(!ready.length)note(record,'sector_without_boulders',{boulders:boulders.length});
+    const whereabouts=of(id,['SEARCH_AREA']).find(a=>a.generated&&a.sources.length&&a.spatial.precision==='SKETCH');
+    if(whereabouts)note(record,'sector_whereabouts_only',{searchAreaId:whereabouts.id,horizontalUncertaintyMetres:whereabouts.spatial.horizontalUncertaintyMetres});
     if(!parkingBySector.has(id))note(record,'sector_without_parking');
     if(!approachBySector.has(id))note(record,'sector_without_approach');
   }

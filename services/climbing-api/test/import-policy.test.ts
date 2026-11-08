@@ -84,6 +84,11 @@ describe('import policy',()=>{
     const siblings=evaluateImportPolicy(graph(...shared,...cluster('sa',0),...cluster('sc',0.0005)));
     expect(siblings.findings.filter(f=>f.code==='sector_overlaps_foreign_sector')).toEqual([]);
   });
+  it('reports a sector drawn only by its whereabouts, and never holds the search area itself',()=>{
+    const states=graph(...complete(),imported('where','SEARCH_AREA','s',{generated:true,...at(-8.01,39.01,'SKETCH')}));
+    const policy=evaluateImportPolicy(states);
+    expect(codes(policy,'s')).toEqual(['sector_whereabouts_only']);expect(codes(policy,'where')).toEqual([]);expect(policy.held.size).toBe(0);
+  });
   it('ignores archived records and gives a stable, sorted result',()=>{
     const states=graph(...complete(),{...imported('old','PROBLEM','s',{description:'gone'}),record:{...imported('old','PROBLEM','s').record,stage:'ARCHIVED'}});
     const policy=evaluateImportPolicy(states);

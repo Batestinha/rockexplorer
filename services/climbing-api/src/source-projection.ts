@@ -14,6 +14,7 @@ import type {ImportApproachNetwork,ImportApproachRouter} from './approach-networ
 import {resolveSourceParents,sourceEvidenceTree} from './source-integrity.js';
 import {evaluateImportPolicy} from './import-policy.js';
 import {OWNER_PLACED_PARKING_METRES,accessCompletionAnchors,completeSourceAccess} from './access-completion.js';
+import {outlineAround} from '../../../dist/source-place-tree.js';
 
 export type SourceHead=CurrentSourceFact&{sourceSystem:'CLIMBING_INGEST'|'ROCKDEV';sourceId:string};
 type Group={producer:SourceHead['sourceSystem'];sourceId:string;subjectId:string;key:string;bare:string;rows:CurrentSourceFact[];visibility:Visibility};
@@ -22,7 +23,9 @@ const prefix=(producer:SourceHead['sourceSystem'])=>producer==='ROCKDEV'?'rockde
 const identity=(value:string)=>{const h=canonicalHash(value);return `${h.slice(0,8)}-${h.slice(8,12)}-5${h.slice(13,16)}-a${h.slice(17,20)}-${h.slice(20,32)}`;};
 const treeFields=new Set(['name','source_name','source_label','subject_relation','spatial_observation']);
 /** Claims the owner may hold back as private drafts: what a source import or the owner's own context states. Reviewed field work (Rockdev) is a person's. */
-const CAPPED_KEYS=['climbing_ingest:','source_topology:','source_context:','source_access:'];
+const CAPPED_KEYS=['climbing_ingest:','source_topology:','source_context:','source_access:','source_whereabouts:'];
+/** The producer's mark on an observation that only says which place a sector is in, not where in it. */
+export const WHEREABOUTS_WARNING='whereabouts_only';
 const scalarFacts=sourceScalarFacts;
 
 /** One identity map for every audience. Topology is computed from authorized
@@ -185,6 +188,20 @@ export function planSourceProjection(heads:readonly SourceHead[],states:Readonly
     }
     if(kind==='APPROACH')contribution.fields.sectorId=statedSector(id,parents);
     put(id,contribution,[group.key,...(group.producer==='CLIMBING_INGEST'?[group.bare]:[])]);
+    // A sector whose boulders the sketch cannot place still has whereabouts: the owner draws them as a
+    // generated search area under the sector, a dashed ring the size of the doubt, never as a position.
+    const whereabouts=kind==='SECTOR'?group.rows.filter(row=>row.fact.operation==='upsert'&&row.fact.field==='spatial_observation'&&
+      ((row.fact.value as {normalization?:{warnings?:string[]}})?.normalization?.warnings??[]).includes(WHEREABOUTS_WARNING)).sort((a,b)=>b.sequence-a.sequence)[0]:undefined;
+    const where=whereabouts?(whereabouts.fact.value as {normalized?:{geometry?:{type:string;coordinates:[number,number]}};positionalUncertainty?:{horizontalMetres?:number}}):undefined;
+    if(whereabouts&&where?.normalized?.geometry?.type==='Point'&&typeof where.positionalUncertainty?.horizontalMetres==='number'){
+      const key='source_whereabouts:'+group.key,areaId=known(key)??identity(key),radius=where.positionalUncertainty.horizontalMetres;
+      const fields=emptySourceFields('SEARCH_AREA',(contribution.fields.name+' · whereabouts from the guide').slice(0,240));
+      fields.generated=true;fields.visibility=contribution.fields.visibility;fields.parentId=id;fields.sources=[{sourceId:group.sourceId,subjectId:group.subjectId}];
+      fields.description=`Where the guide's sketch puts this sector, to within about ${radius>=1000?(radius/1000).toFixed(radius>=10000?0:1)+' km':Math.round(radius)+' m'}. Its boulders are not placed.`;
+      fields.spatial={point:{type:'Point',coordinates:where.normalized.geometry.coordinates},footprint:PolygonSchema.nullable().parse(outlineAround([where.normalized.geometry.coordinates],radius)),
+        horizontalUncertaintyMetres:radius,precision:'SKETCH',evidenceIds:[whereabouts.fact.revisionId]};
+      generatedKeys.add(key);put(areaId,{key,revision:whereabouts.sequence,withdrawn:false,fields,claimIds:[whereabouts.fact.revisionId]},[key]);
+    }
     if(kind==='SECTOR')for(const access of sourceAccessContributions({key:group.key,sourceId:group.sourceId,subjectId:group.subjectId,
       sectorId:id,parentId:accessParent(id),visibility:group.visibility,rows:group.rows,identity:key=>known(key)??identity(key),segments,
       ...(options.approachNetwork?{network:options.approachNetwork}:{})})){
@@ -234,14 +251,16 @@ export function planSourceProjection(heads:readonly SourceHead[],states:Readonly
     for(const segment of completion.segments){generatedKeys.add(segment.key);put(segment.id,segment.contribution,segment.aliases);}
   }
   for(const [id,state] of states)for(const contribution of state.contributions)
-    if(['source_topology:','source_context:','source_access:'].some(prefix=>contribution.key.startsWith(prefix))&&!contribution.withdrawn&&!generatedKeys.has(contribution.key))
+    if(['source_topology:','source_context:','source_access:','source_whereabouts:'].some(prefix=>contribution.key.startsWith(prefix))&&!contribution.withdrawn&&!generatedKeys.has(contribution.key))
       put(id,{...contribution,withdrawn:true,revision:through},[]);
   // What falls short of a complete import stays a private draft. The policy reads the
   // planned graph; a person's visibility correction on the record still wins over the cap.
   const policy=evaluateImportPolicy(previewOf());
   for(const item of queue){
     const id=aliases.get(item.target)??item.target;
-    if(!policy.held.has(id)||!CAPPED_KEYS.some(prefix=>item.claim.key.startsWith(prefix))||item.claim.withdrawn||item.claim.fields.visibility==='PRIVATE')continue;
+    // A whereabouts search area is as private as the sector it stands for.
+    const held=policy.held.has(id)||item.claim.key.startsWith('source_whereabouts:')&&Boolean(item.claim.fields.parentId&&policy.held.has(aliases.get(item.claim.fields.parentId)??item.claim.fields.parentId));
+    if(!held||!CAPPED_KEYS.some(prefix=>item.claim.key.startsWith(prefix))||item.claim.withdrawn||item.claim.fields.visibility==='PRIVATE')continue;
     item.claim={...item.claim,fields:{...item.claim.fields,visibility:'PRIVATE'}};
   }
   committing=true;

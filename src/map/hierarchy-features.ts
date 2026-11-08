@@ -8,7 +8,8 @@ export function hierarchyFeatures<T extends HierarchyPlace&{lifecycle:string}>(p
     type: "FeatureCollection",
     features: buildMapNodesV1(places, zoom,viewport,expansion).flatMap((node) => {
       const place = node.kind === "PLACE" ? byId.get(node.placeId) : undefined;
-      if (node.kind === "PLACE" && (!place||place.kind==='SEARCH_AREA')) return [];
+      // Search areas are discovery context the applications draw themselves, except a guide's whereabouts, which the shared map marks.
+      if (node.kind === "PLACE" && (!place||place.kind==='SEARCH_AREA'&&!place.sketch)) return [];
       return [{
         type: "Feature" as const, id: node.key,
         geometry: {type:"Point" as const, coordinates:node.point},

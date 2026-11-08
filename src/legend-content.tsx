@@ -1,3 +1,4 @@
+import {sketchPresentation,WHEREABOUTS_LABEL} from './map/place-artwork.js';
 import {Typography} from 'antd';
 import type {ReactNode} from 'react';
 import {useExplorerLanguage} from './ExplorerProvider.js';
@@ -18,6 +19,7 @@ export const LEGEND_PLACES_DESCRIPTION='Boulders and the sectors, areas and regi
 export const LEGEND_LIFECYCLE_DESCRIPTION='The picture and ring colour identify the object. The small badge shows its review or lifecycle stage.';
 export const SKETCH_RING_LABEL="Placed by the guide's sketch, not surveyed";
 export const SKETCH_OUTLINE_LABEL='Sector placed only by its sketch';
+export {WHEREABOUTS_LABEL} from './map/place-artwork.js';
 
 export interface PlacesLegendOptions {
   /** Group title and introduction; the shared wording unless an application has a reason to differ. */
@@ -64,7 +66,8 @@ function PlacesLegendBody(options:PlacesLegendOptions) {
       return <div key={kind} data-legend-kind={kind}>
         {row(<><PlaceSymbol kind={kind} badge={false}/>{color?<i className="legend-container-boundary" aria-hidden="true" data-container-boundary={kind} style={{borderColor:color}}/>:null}</>,t(placeKindPresentation[kind].label),options.kindToggle?.(kind))}
         {kind==='BOULDER'&&sketch?<div className="legend-sub-rows"><span className="legend-row"><SketchRingSymbol/><span>{t(SKETCH_RING_LABEL)}</span></span></div>:null}
-        {kind==='SECTOR'&&sketch?<div className="legend-sub-rows"><span className="legend-row"><SketchOutlineSymbol color={color}/><span>{t(SKETCH_OUTLINE_LABEL)}</span></span></div>:null}
+        {kind==='SECTOR'&&sketch?<div className="legend-sub-rows"><span className="legend-row"><SketchOutlineSymbol color={color}/><span>{t(SKETCH_OUTLINE_LABEL)}</span></span>
+          <span className="legend-row"><SketchOutlineSymbol color={sketchPresentation.ring}/><span>{t(WHEREABOUTS_LABEL)}</span></span></div>:null}
         {kind==='SECTOR'&&(shown(options.parking,true)||shown(options.approaches,true))?<SectorAccessLegend parking={shown(options.parking,true)} approaches={shown(options.approaches,true)} parkingToggle={toggleOf(options.parking)} approachesToggle={toggleOf(options.approaches)}/>:null}
       </div>;})}
     {options.footer}

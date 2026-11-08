@@ -18,6 +18,25 @@ function apply(plan:ReturnType<typeof planSourceProjection>,previous:ReadonlyMap
   assertClimbingGraph([...states.values()].map(s=>s.record));return {states,aliases};
 }
 describe('canonical source topology',()=>{
+  it('draws a sector\'s whereabouts as a generated search area under it, private with the sector, gone when withdrawn',()=>{
+    const source=randomUUID(),input=heads('sector','MEMBERS',[-8,39],1,source);
+    for(const row of input)row.fact.subjectKind='sector';
+    // The sketch could not place the boulders; it only says the sector is within 1.8 km of the village it hangs from.
+    const value={...sourcePointValue('sector',[-8.01,39.01],1800),role:'area_reference' as const};
+    value.subject.kind='sector' as never;value.normalization={...value.normalization,recipeVersion:'source-sketch-georeference-v1',warnings:['sketch_arrangement_only','whereabouts_only']};
+    input[1]!.fact.value=value;
+    const first=apply(planSourceProjection(input,new Map(),new Map()));
+    const sector=[...first.states.values()].find(s=>s.record.kind==='SECTOR')!.record,area=[...first.states.values()].find(s=>s.record.kind==='SEARCH_AREA')!.record;
+    expect(sector.spatial.point).toBeNull();expect(sector.spatial.footprint).toBeNull(); // whereabouts are not a position
+    expect(area).toMatchObject({parentId:sector.id,generated:true,spatial:{precision:'SKETCH',horizontalUncertaintyMetres:1800,point:{coordinates:[-8.01,39.01]}}});
+    expect(area.spatial.footprint?.type).toBe('Polygon');expect(area.name).toContain('whereabouts');
+    expect(area.visibility).toBe('PRIVATE'); // the sector has no acceptable boulder, so it and its whereabouts are drafts
+    expect(sector.establishment).toEqual([]);
+    expect(planSourceProjection(input,first.states,first.aliases)).toEqual([]);
+    const withdrawn=input.map((row,i)=>({...row,sequence:i+3,fact:{...row.fact,operation:'retract' as const,value:null,retractionReason:'A boulder is placed now',revisionId:randomUUID()}}));
+    const next=apply(planSourceProjection(withdrawn,first.states,first.aliases),first.states);
+    expect(next.states.get(area.id)!.record.stage).toBe('ARCHIVED');
+  });
   it('holds an incomplete import as a private draft until its source completes it, unless a person published it',()=>{
     const source=randomUUID(),input:SourceHead[]=[];
     const relation=(subject:string,parent:string,kind:string,sequence:number):SourceHead=>({...input[0]!,sequence,fact:{...input[0]!.fact,subjectKind:kind,sourceSubjectId:subject,

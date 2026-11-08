@@ -86,7 +86,9 @@ export function sourceRecordContribution(input:{key:string;sourceId:string;subje
   assertClimbingCharacteristics(fields.kind,fields.characteristics);
   const boulderingArea=['AREA','SECTOR'].includes(input.kind)&&active.some(({fact})=>fact.field==='climbing_discipline'&&!fact.uncertain&&
     !fact.derivation.scannerDerived&&fact.derivation.origin!=='SCANNER'&&(fact.value as {disciplines:string[]}).disciplines.includes('bouldering'));
-  fields.establishment=active.filter(r=>input.kind!=='PARKING'&&r.fact.field==='spatial_observation').map(({fact,receivedAt})=>{
+  // Whereabouts say which place a sector is in, not where anything is: they are drawn, never counted as evidence.
+  fields.establishment=active.filter(r=>input.kind!=='PARKING'&&r.fact.field==='spatial_observation'&&
+    !((r.fact.value as {normalization?:{warnings?:string[]}})?.normalization?.warnings??[]).includes('whereabouts_only')).map(({fact,receivedAt})=>{
     const spatial=SourceSpatialObservationV1Schema.parse(fact.value),geometry=spatial.normalized?.geometry;
     const containingArea=spatial.extent??(geometry?.type==='Polygon'?geometry:null);
     return {id:fact.revisionId,origin:fact.derivation.origin==='SCANNER'?'SCANNER' as const:fact.derivation.origin==='FIELD'?'FIELD' as const:'SOURCE' as const,

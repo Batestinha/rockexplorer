@@ -26,8 +26,10 @@ export const sketchPresentation={ring:'#64748b',ringScale:0.56,ringWidth:2,dash:
  * pipeline, is a boulder. A magnifying glass identifies every opportunity;
  * saved development boulders keep their plain artwork.
  */
-export type PlaceArtworkKey='BOULDER'|'MACHINE_BOULDER'|AreaArtwork|'MANUAL_SEARCH_AREA';
-export const placeArtworkKeys=['BOULDER','MACHINE_BOULDER','COMPLEX_CLUSTER','ROCKFALL_RECEIVING','EXPOSED_BEDROCK','UNCLASSIFIED','MANUAL_SEARCH_AREA'] as const satisfies readonly PlaceArtworkKey[];
+export type PlaceArtworkKey='BOULDER'|'MACHINE_BOULDER'|AreaArtwork|'MANUAL_SEARCH_AREA'|'GUIDE_WHEREABOUTS';
+export const placeArtworkKeys=['BOULDER','MACHINE_BOULDER','COMPLEX_CLUSTER','ROCKFALL_RECEIVING','EXPOSED_BEDROCK','UNCLASSIFIED','MANUAL_SEARCH_AREA','GUIDE_WHEREABOUTS'] as const satisfies readonly PlaceArtworkKey[];
+/** The legend row for a sector drawn only by where the guide's sketch hangs: the ring is the size of the doubt. */
+export const WHEREABOUTS_LABEL='Rough whereabouts from the guide · its boulders are not placed';
 
 export const placeArtworkPresentation:Record<PlaceArtworkKey,{label:string;ring:string;url:string;magnifier:boolean}>={
   BOULDER:{label:'Boulder',ring:'#1766b4',url:boulderUrl,magnifier:false},
@@ -37,6 +39,7 @@ export const placeArtworkPresentation:Record<PlaceArtworkKey,{label:string;ring:
   EXPOSED_BEDROCK:{label:'Exposed bedrock',ring:'#2f6f3e',url:weatheredBedrockUrl,magnifier:true},
   UNCLASSIFIED:{label:'Imported search area',ring:'#475569',url:boulderUrl,magnifier:true},
   MANUAL_SEARCH_AREA:{label:'Search area · created by hand',ring:'#475569',url:boulderUrl,magnifier:true},
+  GUIDE_WHEREABOUTS:{label:WHEREABOUTS_LABEL,ring:sketchPresentation.ring,url:boulderUrl,magnifier:true},
 };
 
 const AREA_KINDS=new Set<string>(['SCOUTING_AREA','CLIFF_TO_APRON']);
@@ -47,9 +50,11 @@ export function candidateArtwork(candidate:{candidateKind:CandidateMarkerPresent
 }
 /** Saved search areas carry their prospect on the current place contract. */
 export const placeProspect=(place:object):SearchAreaPresentation|undefined=>(place as {prospect?:SearchAreaPresentation}).prospect;
-export function placeArtwork(place:{kind:PlaceKind;prospect?:SearchAreaPresentation|undefined}):PlaceArtworkKey|undefined {
+export function placeArtwork(place:{kind:PlaceKind;prospect?:SearchAreaPresentation|undefined;sketch?:boolean|undefined}):PlaceArtworkKey|undefined {
   if(place.kind==='BOULDER')return 'BOULDER';
   if(place.kind!=='SEARCH_AREA')return undefined;
+  // A search area the owner made from a guide's rough sketch anchor: whereabouts, not a prospect anyone chose.
+  if(place.sketch)return 'GUIDE_WHEREABOUTS';
   if(!place.prospect||place.prospect.origin==='MANUAL')return 'MANUAL_SEARCH_AREA';
   return place.prospect.areaType??'UNCLASSIFIED';
 }

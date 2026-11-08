@@ -25,7 +25,7 @@ export function hierarchyContext<T extends FootprintPlace>(places:readonly T[],s
     return !!bounds&&bounds[0]<=viewport.east&&bounds[2]>=viewport.west&&bounds[1]<=viewport.north&&bounds[3]>=viewport.south;
   };
   return {expansion,footprints:places.filter(place=>place.kind!=='BOULDER'&&place.kind!=='PLACE'&&
-    (place.kind==='SEARCH_AREA'?place.placeId===selectedId:
+    (place.kind==='SEARCH_AREA'?place.placeId===selectedId||Boolean(place.sketch)&&inView(place):
       expansion?(place.parentPlaceId===null||opened.has(place.parentPlaceId)||opened.has(place.placeId)):opened.has(place.placeId)&&eligibleIds.has(place.placeId)&&inView(place)))
     .map(place=>({place,active:expansion?place.placeId===active:!openedParents.has(place.placeId),interactive:eligibleIds.has(place.placeId)&&!opened.has(place.placeId),...(faded(place)?{faded:true}:{})})),
     parkingPlaceIds:places.filter(place=>['REGION','AREA','SECTOR'].includes(place.kind)&&opened.has(place.placeId)&&(expansion||eligibleIds.has(place.placeId)&&inView(place))).map(place=>place.placeId).sort(),
@@ -45,7 +45,9 @@ export function mapHitHighlightColor(hit:{kind:string;objectType:string}|undefin
 export function containerFootprintGeoJson(footprints:readonly MapContainerFootprint[],colors?:ContainerBoundaryColors):GeoJSON.FeatureCollection {
   return {type:'FeatureCollection',features:orderedContainerFootprints(footprints).flatMap(({place,active,interactive,faded})=>place.footprint?[{
     type:'Feature',id:place.placeId,geometry:place.footprint,
-    properties:{id:place.placeId,placeId:place.placeId,name:place.name,kind:place.kind,active,interactive,sketch:Boolean(place.sketch),...containerFootprintStyle(place.kind,active,colors,faded)},
+    properties:{id:place.placeId,placeId:place.placeId,name:place.name,kind:place.kind,active,interactive,sketch:Boolean(place.sketch),...containerFootprintStyle(place.kind,active,colors,faded),
+      // A guide's whereabouts ring is grey and dashed, the size of the doubt: it is not a boundary anyone drew.
+      ...(place.kind==='SEARCH_AREA'&&place.sketch?{color:sketchPresentation.ring,opacity:.04,lineOpacity:.9,width:1.5}:{})},
   }]:[])};
 }
 export const CONTAINER_SOURCE='rockdev-selected-footprint';
