@@ -32,6 +32,25 @@ function orderedFacts(payload:ReviewedFactsEnvelope):ReviewedFactRevisionV1[]{
  * the same owner transaction. There is no successful accept-only fallback. */
 export class SourceFactLedger{
   constructor(private readonly pool:Pool,private readonly project:SourceProjection){}
+  private async refuseMissingPredecessor(payload:{sourceSystem:string;sourceId:string;idempotencyKey:string},
+    ordered:ReviewedFactRevisionV1[]){
+    const replay=(await this.pool.query(`SELECT payload_sha256 FROM climbing.source_deliveries
+      WHERE source_system=$1 AND source_id=$2 AND idempotency_key=$3`,[payload.sourceSystem,payload.sourceId,payload.idempotencyKey])).rows[0];
+    if(replay)return;
+    const heads=new Map<string,number>();
+    for(const fact of ordered){
+      if((await this.pool.query(`SELECT 1 FROM climbing.source_revisions WHERE source_system=$1 AND source_id=$2 AND revision_id=$3`,
+        [payload.sourceSystem,payload.sourceId,fact.revisionId])).rowCount)continue;
+      let revision=heads.get(fact.observationId);
+      if(revision===undefined){
+        const previous=(await this.pool.query(`SELECT revision FROM climbing.current_source_facts
+          WHERE source_system=$1 AND source_id=$2 AND observation_id=$3`,[payload.sourceSystem,payload.sourceId,fact.observationId])).rows[0];
+        revision=previous?Number(previous.revision):0;
+      }
+      if(fact.revision>revision+1)fail('fact_predecessor_missing');
+      heads.set(fact.observationId,Math.max(revision,fact.revision));
+    }
+  }
   async receive(raw:ReviewedFactsEnvelope,authority:DeliveryAuthority){
     const payload=raw.sourceSystem==='ROCKDEV'?RockdevReviewedFactsV1Schema.parse(raw):ApprovedFactsEnvelopeV2Schema.parse(raw);
     const hash=canonicalHash(payload);
@@ -41,7 +60,15 @@ export class SourceFactLedger{
       fail('delivery_system_authority_mismatch',400);
     if(authority.actor.decisionId!==authority.authorizationId)fail('delivery_decision_mismatch',400);
     for(const fact of payload.facts)if(canonicalHash(reviewedFactHashInput(fact))!==fact.factSha256)fail('fact_hash_mismatch',400);
-    const ordered=orderedFacts(payload),client=await this.pool.connect();
+    const ordered=orderedFacts(payload);
+    // A delivery whose earlier revision has not arrived is refused below in any
+    // case, but only after the global write lock and the remote proof recheck.
+    // The producer retries such deliveries until the predecessor lands, so the
+    // refusal used to hold every owner write for seconds each time (48 refusals
+    // in 20 min, 2026-11-08). Refuse it before the lock when it is already
+    // certain; the locked checks below still decide every accepted delivery.
+    await this.refuseMissingPredecessor(payload,ordered);
+    const client=await this.pool.connect();
     try{
       await client.query('BEGIN');await client.query("SET LOCAL statement_timeout='30s'");
       await client.query("SELECT pg_advisory_xact_lock(hashtextextended('climbing:write',0))");
