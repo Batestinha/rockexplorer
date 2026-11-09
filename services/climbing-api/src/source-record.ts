@@ -53,10 +53,13 @@ export function sourceRecordContribution(input:{key:string;sourceId:string;subje
   const fields=emptySourceFields(input.kind,resolved.name);
   fields.parentId=input.parentId;fields.generated=input.generated??false;
   fields.sources=[{sourceId:input.sourceId,subjectId:input.subjectId}];
-  const point=input.display?input.display.point:resolved.position,footprint=input.display?input.display.footprint:PolygonSchema.nullable().parse(resolved.footprint);
+  // A place is shown where its boulders are; until any are located, at the position the source states for it
+  // (a printed coordinate is the anchor its sketch-placed contents are drawn round).
+  const shown=input.display&&(input.display.point||!resolved.position)?input.display:undefined;
+  const point=shown?shown.point:resolved.position,footprint=shown?shown.footprint:PolygonSchema.nullable().parse(resolved.footprint);
   const uncertainty=canonicalValue(point)===canonicalValue(resolved.position)?resolved.positionUncertaintyMetres:null;
   // A container shown where its sketch-placed boulders are is itself only sketch-placed (the tree says so).
-  const sketch=input.display?Boolean(input.display.sketch)||canonicalValue(point)===canonicalValue(resolved.position)&&resolved.positionSketch:resolved.positionSketch;
+  const sketch=shown?Boolean(shown.sketch)||canonicalValue(point)===canonicalValue(resolved.position)&&resolved.positionSketch:resolved.positionSketch;
   fields.spatial={point,footprint,horizontalUncertaintyMetres:uncertainty,
     precision:point?sketch?'SKETCH':uncertainty!==null&&uncertainty<=10?'PRECISE':'APPROXIMATE':'UNKNOWN',
     evidenceIds:active.filter(r=>r.fact.field==='spatial_observation').map(r=>r.fact.revisionId).sort()};

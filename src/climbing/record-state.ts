@@ -1,4 +1,5 @@
 import {z} from 'zod';
+import {normalizeGrade} from './grade-normalize.js';
 import {MediaSnapshotContentSchema} from './media.js';
 import {ProblemLifecycleCommandSchema} from './problem-command.js';
 import {PhotoOrderCommandSchema} from './topo-numbering.js';
@@ -93,6 +94,8 @@ export function resolveRecordState(state:RecordState):ClimbingRecord{
     ...(!stated.spatial.point&&!stated.spatial.footprint&&state.derivations?.spatial?{spatial:state.derivations.spatial}:{}),
   }:{...stated,...state.derivations};
   const fields=RecordFieldsSchema.parse({...base,...completed,...state.corrections});
+  // Every boulder grade reads as Font; what the source or the editor stated stays in contributions and corrections.
+  fields.grade=normalizeGrade(fields.grade);
   // Retained sections belong to whoever states the line: a contribution that states a
   // line without sections (an import whose network was unavailable) clears sections it
   // stated earlier instead of keeping ones that no longer reproduce the line.
@@ -140,7 +143,7 @@ export function newHumanRecord(record:ClimbingRecord):RecordState{
   assertClimbingCharacteristics(parsed.kind,parsed.characteristics);
   const grouping=!parsed.grouping&&parsed.parentId&&['BOULDER','LOW_CLIFF'].includes(parsed.kind)?
     {membership:'EXPLICIT' as const,nameComponents:[]}:parsed.grouping;
-  return {record:{...parsed,...(grouping?{grouping}:{}),revision:1},createdByHuman:true,contributions:[],corrections:{...fields,...(grouping?{grouping}:{})}};
+  return {record:{...parsed,...(grouping?{grouping}:{}),grade:normalizeGrade(parsed.grade),revision:1},createdByHuman:true,contributions:[],corrections:{...fields,...(grouping?{grouping}:{})}};
 }
 export function problemLifecycle(state:RecordState,raw:z.infer<typeof ProblemLifecycleCommandSchema>):RecordState{
   const command=ProblemLifecycleCommandSchema.parse(raw);

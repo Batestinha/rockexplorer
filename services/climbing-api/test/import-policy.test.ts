@@ -32,11 +32,12 @@ describe('import policy',()=>{
     expect(policy.held.has('s')).toBe(false);
     const alone=graph(imported('r','REGION',null),imported('a','AREA','r'),imported('s','SECTOR','a'),imported('b','BOULDER','s',at(-8,39)),imported('p','PROBLEM','b'));
     const held=evaluateImportPolicy(alone);
+    // A named problem with no description or topo is reported, never held: the guide states it exists.
     expect(codes(held,'p')).toEqual(['problem_without_description_or_topo']);
-    expect(codes(held,'b')).toEqual(['boulder_without_problems']);
-    expect(codes(held,'s')).toEqual(['sector_without_approach','sector_without_boulders','sector_without_parking']);
-    expect(codes(held,'a')).toEqual(['container_without_content']);expect(codes(held,'r')).toEqual(['container_without_content']);
-    expect([...held.held.keys()].sort()).toEqual(['a','b','p','r','s']);
+    expect(codes(held,'b')).toEqual([]);
+    expect(codes(held,'s')).toEqual(['sector_without_approach','sector_without_parking']);
+    expect(codes(held,'a')).toEqual([]);expect(codes(held,'r')).toEqual([]);
+    expect([...held.held.keys()].sort()).toEqual([]);
   });
   it('takes a topo on the boulder as the problem\'s description',()=>{
     const topo={id:'t',kind:'TOPO' as const,assetId:'t',revision:1,problemIds:['p'],status:'READY' as const};

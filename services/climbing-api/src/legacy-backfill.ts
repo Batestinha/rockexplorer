@@ -1,4 +1,5 @@
 import {z} from 'zod';
+import {normalizeGrade} from '../../../dist/climbing/grade-normalize.js';
 import {ClimbingRecordSchema,PointSchema,PolygonSchema,accessParentId,type ClimbingRecord,type RecordFields} from '../../../dist/climbing/model.js';
 import {CharacteristicMutationValueSchema} from '../../../dist/climbing/characteristics.js';
 import {RecordStateSchema,canonicalValue,resolveRecordState,replaceRecordReferences,newSourceRecord,type RecordState,type Contribution} from '../../../dist/climbing/record-state.js';
@@ -11,6 +12,7 @@ import {canonicalHash as hash} from './canonical-hash.js';
 import {planSourceProjection,type SourceHead} from './source-projection.js';
 import {GroupingPolicySchema} from '../../../dist/climbing/grouping.js';
 import {completePhysicalHierarchy} from './physical-hierarchy.js';
+const fontValue=(value:unknown)=>typeof value==='string'&&value?normalizeGrade({system:'UNSPECIFIED',value}).value:value??null;
 
 // These are the operator's immutable, owner-produced exports, not an application
 // database connection or a new runtime transport. Every input row is retained.
@@ -147,7 +149,7 @@ export function convertLegacyExports(rockdev:Export,rockdb:Export,snapshotId:str
       description:(activeLine?line.description:undrawn?.description)??'',
       stage:(!activeLine&&(!undrawn||undrawn.archived_at))?'ARCHIVED' as const:'DEVELOPMENT_ADVANCED' as const};
     const gradeValue=activeLine?line.grade_value:undrawn?.grade??line?.grade_value;
-    if(gradeValue)record.grade={system:line?.grade_system??'UNSPECIFIED',value:gradeValue};
+    if(gradeValue)record.grade=normalizeGrade({system:line?.grade_system??'UNSPECIFIED',value:gradeValue});
     record.presentation={mediaOrder:[],numberingRevision:0,numberingPending:false,stableCode:line?.stable_code??null,
       photoId:drawing?.photo_id??null,documentId:drawing?.id??undrawn?.drawing_document_id??null};add(record);
   }
@@ -249,8 +251,9 @@ export function convertLegacyExports(rockdev:Export,rockdb:Export,snapshotId:str
       if(!nativeIds.has(id)||native?.baseline&&entry.state.record.description===native.baseline.description)
         entry.state.record.description=sourceFields.description;
       if(sourceFields.kind==='PROBLEM'&&(!nativeIds.has(id)||native?.baseline&&
-        canonicalValue(entry.state.record.grade?.value??null)===canonicalValue(native.baseline.grade)))
-        entry.state.record.grade=sourceFields.grade;
+        // Records resolve to Font: compare grades as read, so a lower-case baseline still counts as the imported value.
+        canonicalValue(fontValue(entry.state.record.grade?.value))===canonicalValue(fontValue(native.baseline.grade))))
+        entry.state.record.grade=normalizeGrade(sourceFields.grade);
       const nativePlace=containers.get(id)??boulders.get(id),publishedNode=db('nodes').find(n=>n.id===id);
       if(sourcePlace&&!publishedNode?.provenance?.humanEdited&&(!nativePlace?.last_human_editor_id||
         canonicalValue(entry.state.record.spatial.point)===canonicalValue(native?.baseline?.location))){
@@ -377,7 +380,10 @@ export function convertLegacyExports(rockdev:Export,rockdb:Export,snapshotId:str
     const resolved=active[0]?.fields;
     const corrections:Record<string,unknown>={};
     for(const [key,value] of Object.entries(fields(record))){
-      if(!resolved||canonicalValue(value)!==canonicalValue(resolved[key as keyof RecordFields]))corrections[key]=value;
+      // A grade that only reads as Font of what the source printed is the source's grade, not an editor's correction.
+      const same=key==='grade'&&resolved?canonicalValue(normalizeGrade(value as RecordFields['grade']))===canonicalValue(normalizeGrade(resolved.grade)):
+        resolved&&canonicalValue(value)===canonicalValue(resolved[key as keyof RecordFields]);
+      if(!same)corrections[key]=value;
     }
     // Combined claim arrays are reducer results, not editor overrides.
     if(active.length){delete corrections.sources;

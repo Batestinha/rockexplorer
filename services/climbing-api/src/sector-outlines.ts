@@ -9,6 +9,8 @@ type OutlineRow={id:string;point:unknown;footprint:unknown};
 export const SECTOR_SPAN_METRES=60;
 /** How far a sector's ground reaches beyond its outermost boulders. */
 export const SECTOR_MARGIN_METRES=15;
+/** Where a sector must hug its boulders, no neck of its ground is narrower than twice this. */
+export const CLOSING_METRES=25;
 /** A boulder position rougher than this (or a sketch placement) says which place it is in, not where in it. */
 export const ROUGH_POSITION_METRES=100;
 /** How far beyond its anchor a place's rough boulders may be drawn. A guide groups boulders that stand together, so
@@ -16,7 +18,7 @@ export const ROUGH_POSITION_METRES=100;
  * sketched arrangement, drawn smaller round the anchor, and stay marked as provisional. */
 export const PROVISIONAL_REACH_METRES=60;
 /** Used only where a sector's hull would take in another place's boulder. The ground a sector's boulders stand on: the triangles between near neighbours, a margin round every boulder, and
- * a strip joining every group that stands apart to the group holding most boulders, so a sector holds all of its
+ * a lobe joining every group that stands apart to the group holding most boulders, rounded so no narrow neck remains, so a sector holds all of its
  * boulders in one piece that follows them rather than a padded convex hull. `points` is the sector's multipoint. */
 const HUGGING_SHAPE=`WITH pts AS (SELECT DISTINCT ON(ST_AsBinary(d.geom)) d.geom g FROM ST_Dump(points) d),
   near AS (SELECT (SELECT min(ST_Distance(a.g::geography,b.g::geography)) FROM pts b WHERE NOT ST_Equals(a.g,b.g)) metres FROM pts a),
@@ -30,10 +32,14 @@ const HUGGING_SHAPE=`WITH pts AS (SELECT DISTINCT ON(ST_AsBinary(d.geom)) d.geom
   pieces AS (SELECT d.geom,row_number() OVER(ORDER BY (SELECT count(*) FROM pts WHERE ST_Covers(d.geom,pts.g)) DESC,
     ST_Area(d.geom) DESC,ST_AsBinary(d.geom)) n FROM body,ST_Dump(body.geometry) d),
   near_pieces AS (SELECT p.geom,p.n,main.geom main FROM pieces p,pieces main WHERE main.n=1),
+  -- A group standing apart joins the main body by a lobe as wide as itself (never a narrow strip), and the whole is
+  -- closed so no neck is left narrower than the closing: one rounded piece of ground.
   joined AS (SELECT ST_UnaryUnion(ST_Collect(ARRAY(SELECT geom FROM near_pieces)||ARRAY(
-    SELECT ST_Buffer(ST_ShortestLine(geom,main)::geography,${SECTOR_MARGIN_METRES}/2.0,'quad_segs=4')::geometry
+    SELECT ST_ConvexHull(ST_Collect(geom,ST_Intersection(main,ST_Buffer(ST_ClosestPoint(main,geom)::geography,
+      greatest(${SECTOR_MARGIN_METRES},sqrt(ST_Area(geom::geography)/pi())),'quad_segs=8')::geometry)))
     FROM near_pieces WHERE n>1))) geometry)
-  SELECT ST_CollectionExtract(ST_MakeValid(geometry),3) FROM joined`;
+  SELECT ST_CollectionExtract(ST_MakeValid(ST_Buffer(ST_Buffer(geometry::geography,${CLOSING_METRES},'quad_segs=8')::geometry::geography,
+    -${CLOSING_METRES},'quad_segs=8')::geometry),3) FROM joined`;
 /** The pieces of a possibly split outline that hold any of the place's own boulders (never dropped: a boulder lies
  * inside its sector), or the largest piece when none does. Empty pieces cut off by a neighbour are not its ground. */
 const seededPieces=(shape:string,seeds:string)=>`(SELECT CASE WHEN count(*) FILTER(WHERE piece_.seeded)>0
@@ -157,17 +163,23 @@ async function outlineShapes(db:Pick<PoolClient,'query'>,visibilities:readonly V
       -- What anchors a place's rough boulders: its really located boulders, else the place's own stated anchor,
       -- else the middle of the rough boulders themselves.
       SELECT g.parent,coalesce(ST_Collect(g.point) FILTER(WHERE NOT g.rough),
-          ST_SetSRID(ST_GeomFromGeoJSON(NULLIF(p.r->'spatial'->'point','null'::jsonb)),4326),ST_Centroid(ST_Collect(g.point))) anchor
+          ST_SetSRID(ST_GeomFromGeoJSON(NULLIF(p.r->'spatial'->'point','null'::jsonb)),4326),
+          -- The median, not the centroid: one boulder thrown kilometres out must not drag the anchor after it.
+          ST_GeometricMedian(ST_Collect(g.point))) anchor,
+        bool_or(NOT g.rough) located
       FROM given g LEFT JOIN visible p ON p.id=g.parent GROUP BY g.parent,p.r HAVING bool_or(g.rough)
     ), shrink AS (
-      SELECT a.parent,c.middle,
-        coalesce((SELECT max(ST_Distance(c.middle::geography,d.geom::geography)) FROM ST_Dump(a.anchor) d),0)+${PROVISIONAL_REACH_METRES} allowed,
-        (SELECT max(ST_Distance(c.middle::geography,g.point::geography)) FROM given g WHERE g.parent=a.parent AND g.rough) reach
+      -- With located boulders the anchor is their spread. With none, the sketch's own layout is the best there is:
+      -- its core (twice the median distance from the middle) stays as drawn, and only boulders beyond it move in.
+      SELECT a.parent,c.middle,CASE WHEN a.located
+          THEN coalesce((SELECT max(ST_Distance(c.middle::geography,d.geom::geography)) FROM ST_Dump(a.anchor) d),0)
+          ELSE coalesce((SELECT 2*percentile_cont(.5) WITHIN GROUP(ORDER BY ST_Distance(c.middle::geography,g.point::geography))
+            FROM given g WHERE g.parent=a.parent AND g.rough),0) END+${PROVISIONAL_REACH_METRES} allowed
       FROM anchors a CROSS JOIN LATERAL (SELECT ST_Centroid(a.anchor) middle) c
     ), located AS (
-      SELECT g.id,g.parent,g.rough,g.point given,CASE WHEN g.rough AND s.reach>s.allowed THEN
-        ST_Translate(ST_Scale(ST_Translate(g.point,-ST_X(s.middle),-ST_Y(s.middle)),s.allowed/s.reach,s.allowed/s.reach),
-          ST_X(s.middle),ST_Y(s.middle)) ELSE g.point END point
+      SELECT g.id,g.parent,g.rough,g.point given,CASE WHEN g.rough AND ST_Distance(s.middle::geography,g.point::geography)>s.allowed THEN
+        -- Pulled in along its own bearing to the edge of what the anchor allows; nearer boulders keep their places.
+        ST_Project(s.middle::geography,s.allowed,ST_Azimuth(s.middle,g.point))::geometry ELSE g.point END point
       FROM given g LEFT JOIN shrink s ON s.parent=g.parent
     ), ancestry AS (
       -- A guide puts boulders in one sector because they stand together, so every located boulder lies inside its

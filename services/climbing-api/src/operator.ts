@@ -9,6 +9,7 @@ import {canonicalHash} from './canonical-hash.js';
 import {canonicalValue} from '../../../dist/climbing/record-state.js';
 import {compareSourceHistory} from './source-import.js';
 import {refreshSectorOutlines} from './refresh-sector-outlines.js';
+import {refreshGrades} from './refresh-grades.js';
 import {repairAutomaticGrouping} from './repair-grouping.js';
 import {restoreAccessMetadata} from './restore-access-metadata.js';
 import {repairContainerHierarchy} from './repair-container-hierarchy.js';
@@ -25,7 +26,7 @@ async function privateInput(path:string,maximum:number){
   try{const st=await fd.stat();if(!st.isFile()||st.size<1||st.size>maximum||(st.mode&0o077)!==0)throw Error('Invalid private input');
     return await fd.readFile('utf8');}finally{await fd.close();}
 }
-const command=z.enum(['migrate','convert','plan','backfill','compare','refresh-sector-outlines','repair-grouping','repair-container-hierarchy','restore-access-metadata','repair-source-access','repair-source-integrity','repair-access-parents','import-findings','reset-corrections']).parse(process.argv[2]);
+const command=z.enum(['migrate','convert','plan','backfill','compare','refresh-sector-outlines','refresh-grades','repair-grouping','repair-container-hierarchy','restore-access-metadata','repair-source-access','repair-source-integrity','repair-access-parents','import-findings','reset-corrections']).parse(process.argv[2]);
 let pool:pg.Pool|undefined;
 try{
   if(command==='convert'){
@@ -52,6 +53,8 @@ try{
       console.info(JSON.stringify({schema:'climbing',version}));
     }else if(command==='refresh-sector-outlines'){
       console.info(JSON.stringify(await refreshSectorOutlines(pool,z.string().uuid().parse(process.argv[3]))));
+    }else if(command==='refresh-grades'){
+      console.info(JSON.stringify(await refreshGrades(pool,z.string().uuid().parse(process.argv[3]))));
     }else if(command==='repair-grouping'){
       console.info(JSON.stringify(await repairAutomaticGrouping(pool,z.string().uuid().parse(process.argv[3]),z.string().uuid().parse(process.argv[4]))));
     }else if(command==='repair-container-hierarchy'){

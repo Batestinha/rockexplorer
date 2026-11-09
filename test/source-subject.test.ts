@@ -24,6 +24,13 @@ describe('a place from a source',()=>{
   expect(sourceSubjectPlace([{...reference,subjectKind:'sector'}]).position?.coordinates).toEqual([9,9]);
   expect(sourceSubjectPlace([{...reference,subjectKind:'sector'},{...place(1,1,3000,1),subjectKind:'sector'}]).position?.coordinates).toEqual([1,1]);
  });
+ it('anchors a place on a coordinate its sheet prints without saying what it marks, never a boulder, and after anything specific',()=>{
+  const printed=place(5,5,null,1,{role:'unknown',raw:{basis:'printed_coordinates'}});
+  expect(sourceSubjectPlace([printed]).position).toBeNull();
+  expect(sourceSubjectPlace([{...printed,subjectKind:'area'}]).position?.coordinates).toEqual([5,5]);
+  expect(sourceSubjectPlace([{...printed,subjectKind:'area'},{...place(9,9,500,2,{role:'area_reference'}),subjectKind:'area'}]).position?.coordinates).toEqual([9,9]);
+  expect(sourceSubjectPlace([{...place(5,5,null,1,{role:'unknown'}),subjectKind:'area'}]).position).toBeNull();
+ });
  it('keeps the mark the guide prints, the latest one, and none when it prints none',()=>{
   expect(sourceSubjectPlace([fact('source_label','1',1,'problem'),fact('source_label'," 2' ",2,'problem')]).label).toBe("2'");
   expect(sourceSubjectPlace([fact('name','Obélix',1,'problem')]).label).toBeNull();

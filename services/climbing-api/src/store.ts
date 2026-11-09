@@ -160,22 +160,26 @@ export class ClimbingStore{
   /** Counts, paths, aliases, media and access all come from one authorized
    * snapshot. Application-side pagination cannot race a visibility change. */
   async explorer(visibilities:readonly Visibility[],includeArchived=false){
+    // Authorization still runs for every request. Reuse only an identical audience/archive projection at the exact
+    // committed owner epoch, and share concurrent builds so opening several widgets cannot multiply it. A request
+    // waiting for a shared build holds no connection: only the build does, so a burst cannot drain the pool.
+    const sequence=(await this.pool.query('SELECT coalesce(max(sequence),0)::text sequence FROM climbing.changes')).rows[0].sequence as string;
+    const scope=JSON.stringify([[...new Set(visibilities)].sort(),includeArchived]);
+    let cached=this.explorerCache.get(scope);
+    if(cached?.sequence!==sequence){
+      cached={sequence,value:this.buildExplorer(visibilities,includeArchived)};
+      this.explorerCache.set(scope,cached);
+    }
+    try{return await cached.value;}catch(error){if(this.explorerCache.get(scope)===cached)this.explorerCache.delete(scope);throw error;}
+  }
+  /** One authorized snapshot, read at the epoch its own transaction sees. */
+  private async buildExplorer(visibilities:readonly Visibility[],includeArchived:boolean){
     const client=await this.pool.connect();
     try{
       await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
       await client.query("SET LOCAL statement_timeout='15s'");
-      // Authorization still runs for every request. Reuse only an identical
-      // audience/archive projection at the exact committed owner epoch, and
-      // share concurrent builds so opening several widgets cannot multiply it.
       const sequence=(await client.query('SELECT coalesce(max(sequence),0)::text sequence FROM climbing.changes')).rows[0].sequence as string;
-      const scope=JSON.stringify([[...new Set(visibilities)].sort(),includeArchived]);
-      let cached=this.explorerCache.get(scope);
-      if(cached?.sequence!==sequence){
-        cached={sequence,value:this.explorerSnapshot(client,visibilities,includeArchived,sequence)};
-        this.explorerCache.set(scope,cached);
-      }
-      let result:ClimbingExplorerIndex;
-      try{result=await cached.value;}catch(error){if(this.explorerCache.get(scope)===cached)this.explorerCache.delete(scope);throw error;}
+      const result=await this.explorerSnapshot(client,visibilities,includeArchived,sequence);
       await client.query('COMMIT');return result;
     }catch(error){await client.query('ROLLBACK').catch(()=>undefined);throw error;}finally{client.release();}
   }

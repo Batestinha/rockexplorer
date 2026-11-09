@@ -29,8 +29,9 @@ export const IMPORT_FINDING_CODES=[
 export const CONTRADICTION_METRES=50;
 export type ImportFindingCode=typeof IMPORT_FINDING_CODES[number];
 /** Findings that keep the record a private draft until they are resolved. */
+// A problem a guide names (and usually grades) exists even without a description or topo: that is reported, not held.
 export const HOLDING_CODES:ReadonlySet<ImportFindingCode>=new Set<ImportFindingCode>([
-  'problem_without_boulder','problem_without_description_or_topo','boulder_without_problems',
+  'problem_without_boulder','boulder_without_problems',
   'sector_without_boulders','container_without_content','parking_inside_sector']);
 export type ImportFinding={recordId:string;code:ImportFindingCode;detail:Record<string,unknown>};
 export type ImportPolicy={

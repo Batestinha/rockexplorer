@@ -209,5 +209,6 @@ export function explorerIntersects(item:ClimbingExplorerItem,[west,south,east,no
 
 /** A grade as people read it: a source that states no system shows its value alone, never the placeholder. */
 export function shownGrade(grade:{system:string;value:string}){
-  return grade.system==='UNSPECIFIED'?grade.value:[grade.system,grade.value].join(' ');
+  // Font is the house scale (every boulder grade resolves to it), so it is shown bare, as unspecified grades were.
+  return grade.system==='UNSPECIFIED'||grade.system==='Font'?grade.value:[grade.system,grade.value].join(' ');
 }

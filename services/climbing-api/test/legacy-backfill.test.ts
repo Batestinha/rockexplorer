@@ -37,7 +37,7 @@ describe('owner export migration',()=>{
     const plan=convertLegacyExports(data,empty(),id(100)),problem=plan.snapshot.entries.find(e=>e.state.record.id===id(3))!;
     expect(plan.receipt.originals).toBe(9);expect(plan.receipt.counts.PROBLEM).toBe(1);
     expect(problem.originals.map(o=>o.id)).toEqual(['problems:'+id(3),'topoLines:'+id(3)]);
-    expect(problem.state.record).toMatchObject({name:'Corrected route name',parentId:id(2),grade:{system:'FONT',value:'6a'}});
+    expect(problem.state.record).toMatchObject({name:'Corrected route name',parentId:id(2),grade:{system:'Font',value:'6A'}});
     expect(plan.snapshot.entries.find(e=>e.state.record.id===id(2))!.state.record.spatial)
       .toMatchObject({precision:'APPROXIMATE',horizontalUncertaintyMetres:null});
   });
@@ -106,7 +106,7 @@ describe('owner export migration',()=>{
     const rows=[container(1),{type:'problems',data:{id:id(2),boulder_id:id(1),name:'Human name',description:'Old source text',grade:'7a+',revision:1}},
       {type:'bindings',data:{source_id:source,source_subject_id:subject,record_id:id(2),baseline:{name:'Printed name',description:'Old source text',grade:'7a+'}}}];
     const state=convertLegacyExports(exported('rockdev',rows),db,id(100)).snapshot.entries.find(e=>e.state.record.id===id(2))!.state;
-    expect(state.record).toMatchObject({name:'Human name',description:'Source correction',grade:{value:'6b+'}});
+    expect(state.record).toMatchObject({name:'Human name',description:'Source correction',grade:{system:'Font',value:'6B+'}});
     expect(state.corrections).not.toHaveProperty('description');expect(state.corrections).not.toHaveProperty('grade');
     expect(state.contributions[0]!.fields).toMatchObject({media:[],characteristics:[]});
     expect(state.contributions[0]!.fields).not.toHaveProperty('presentation');

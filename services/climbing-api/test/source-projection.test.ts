@@ -52,19 +52,19 @@ describe('canonical source topology',()=>{
     const text=(subject:string,field:string,value:string,kind:string,sequence:number):SourceHead=>({...input[0]!,sequence,fact:{...input[0]!.fact,subjectKind:kind,sourceSubjectId:subject,
       field,observationId:field+':'+subject,revisionId:randomUUID(),value}});
     input.push(...heads('rock','MEMBERS',[-8,39],1,source));
-    input.push(text('climb','name','Climb','problem',3),relation('climb','rock','problem',4));
-    // The problem names no description or topo yet: it, its boulder and their generated context stay private.
+    // A boulder with no problem yet: it and its generated context stay private.
     const first=apply(planSourceProjection(input,new Map(),new Map()));
-    const get=(states:typeof first.states,subject:string)=>states.get(first.aliases.get('climbing_ingest:'+source+':'+subject)!)!;
-    expect(get(first.states,'climb').record.visibility).toBe('PRIVATE');expect(get(first.states,'rock').record.visibility).toBe('PRIVATE');
+    const known=new Map(first.aliases);
+    const get=(states:typeof first.states,subject:string)=>states.get(known.get('climbing_ingest:'+source+':'+subject)!)!;
+    expect(get(first.states,'rock').record.visibility).toBe('PRIVATE');
     expect([...first.states.values()].filter(s=>s.record.kind==='SECTOR').map(s=>s.record.visibility)).toEqual(['PRIVATE']);
     expect(planSourceProjection(input,first.states,first.aliases)).toEqual([]);
-    // Once the source says how the problem is climbed, the import stands and the source's own visibility returns.
-    const described=[...input,text('climb','description','Sit start on the arete.','problem',5)];
-    const second=apply(planSourceProjection(described,first.states,first.aliases),first.states);
+    // Once the source names a problem on it, the import stands, even before a description or topo: the guide says it exists.
+    const named=[...input,text('climb','name','Climb','problem',3),relation('climb','rock','problem',4)];
+    const second=apply(planSourceProjection(named,first.states,first.aliases),first.states);for(const [a,id] of second.aliases)known.set(a,id);
     expect(get(second.states,'climb').record.visibility).toBe('MEMBERS');expect(get(second.states,'rock').record.visibility).toBe('MEMBERS');
     expect([...second.states.values()].filter(s=>s.record.kind==='SECTOR').map(s=>s.record.visibility)).toEqual(['MEMBERS']);
-    expect(planSourceProjection(described,second.states,first.aliases)).toEqual([]);
+    expect(planSourceProjection(named,second.states,known)).toEqual([]);
     // A person's publication decision is a correction and is never undone by the policy.
     const rock=get(first.states,'rock');rock.corrections.visibility='PUBLIC';rock.record.visibility='PUBLIC';
     const republished=apply(planSourceProjection(input,first.states,first.aliases),first.states);

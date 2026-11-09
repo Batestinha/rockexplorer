@@ -92,7 +92,12 @@ export function createClimbingServer(input:{store:CoreStore;authorization:Author
     if(error instanceof SourceProofFailure)return reply.code(error.status).send({error:'source_evidence_unavailable'});
     if(error instanceof SourceLedgerConflict)return reply.code(error.status).send({error:error.code});
     if(error instanceof ZodError)return reply.code(400).send({error:'invalid_climbing_request'});
-    // Database errors and private record values never become an API error body.
+    // Database errors and private record values never become an API error body. The log keeps the kind of failure
+    // (class, PostgreSQL code, the start of its message, where it was thrown) so an operator can find it.
+    const failure=error as {name?:unknown;code?:unknown;message?:unknown;stack?:unknown};
+    _request.log.error({failure:{name:String(failure?.name??'Error'),code:typeof failure?.code==='string'?failure.code:undefined,
+      message:String(failure?.message??'').slice(0,240),at:String(failure?.stack??'').split('\n').slice(1,4).map(line=>line.trim())}},
+      'climbing operation failed');
     return reply.code(500).send({error:'climbing_operation_failed'});
   });
   server.get('/health/live',async()=>({status:'ok',service:'rockexplorer-climbing'}));

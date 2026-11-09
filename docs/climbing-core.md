@@ -1247,3 +1247,18 @@ An imported sector used to hug its boulders: a 15 m disc round each, the triangl
 ## Merge with the topo preview fix — 2026-11-09 (1.13.29)
 
 1.13.29 is 1.13.28 together with main's topo preview fix (PR #40, published there as 1.13.21: the retry stays under its message). The owner service is unchanged from 1.13.28.
+
+## Every boulder grade reads as Font — 2026-11-09 (1.13.31)
+
+User rule: every problem grade is a Font boulder grade with capital letters, even where the guide prints lower case (6a → 6A, 7b+ → 7B+, 6b/c → 6B/C, 7c/8a → 7C/8A, 6c/+ → 6C/+); otherwise it reads like French sport. V-scale converts to Font by the standard Hueco table (user, 11-09): VB 3, V0- 4-, V0 4, V0+ 4+, V1 5, V2 5+, V3 6A, V3/4 6A+, V4 6B, V4/5 6B+, V5 6C, V5/6 6C+, V6 7A, V7 7A+, V8 7B, V8/9 7B+, V9 7C, V10 7C+, V11 8A, V12 8A+, V13 8B, V14 8B+, V15 8C, V16 8C+, V17 9A. Roman numerals read as Font (III 3, III+ 3+, IV 4, IV+ 4+, V 5, V+ 5+). A trailing dot or degree sign is dropped; annotations stay as printed ("V1 CS" → "5 CS", "7A+/7A(drop-off)").
+
+`normalizeGrade` (src/climbing/grade-normalize.ts) applies when the effective record is resolved (`resolveRecordState`, `newHumanRecord`) and in the legacy backfill. Contributions, corrections and Rockingest facts keep the printed grade. A value that is not a boulder grade (aid grades A0/A1, "6c/A1 (7a+/b)") stays exactly as printed, system included; an explicitly stated other system is left alone. Font grades are shown bare, as unspecified grades were. The owner operator command `refresh-grades` republishes stored records once (decision `release:font-grades-v1`), writing exactly what resolving each record gives. On the 11-09 owner database 1,619 of 1,681 graded records change and none is left unrecognised.
+
+## Anchored sketches, named problems, steadier editor reads — 2026-11-09 (1.13.32)
+
+- A problem a guide names (and usually grades) is published even without a description or topo; `problem_without_description_or_topo` is still reported but no longer holds it, its boulder or their containers as private drafts.
+- A coordinate printed on a place's sheet that the source does not tie to anything in particular (role `unknown`, basis `printed_coordinates`) anchors a region, area or sector when nothing more specific does; a boulder is never placed by it. A place in the source tree with no located boulders is shown at the position its source states.
+- Rough boulders: with located siblings the anchor is still their spread. A sector with none keeps the sketch's own layout (twice the median distance from its median point, plus 60 m); only boulders beyond that are pulled in, along their own bearing. The anchor of rough boulders alone is their geometric median, so one boulder thrown kilometres out cannot drag it.
+- The explorer snapshot is built on its own connection; requests waiting for a shared build no longer hold one, so a burst of editor reads cannot drain the pool (11-09 10:56 "climbing_unavailable").
+- Unexpected failures are logged with their class, PostgreSQL code, the start of the message and where they were thrown; the reply body is unchanged.
+- Where a sector must still hug its boulders (its hull would take in another place's boulder), a group standing apart joins the main body by a lobe as wide as the group, not a 15 m strip, and the ground is closed by 25 m so no neck narrower than 50 m remains: one rounded piece (Vouzela, Baixa Tensão). Outline refresh algorithm 7.
