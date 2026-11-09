@@ -7,16 +7,17 @@ type OutlineRow={id:string;point:unknown;footprint:unknown};
 /** A boulder further from the rest of its sector than this, or than three times their usual spacing, is reached by a
  * narrow strip, not by spreading the sector over the ground between them. */
 export const SECTOR_SPAN_METRES=60;
-/** A group of a sector's boulders standing further than this from its main group is a straggler: it keeps its
- * marker but is not joined into the sector's ground, where it would run a long strip across other places. */
-export const SECTOR_JOIN_METRES=150;
 /** How far a sector's ground reaches beyond its outermost boulders. */
 export const SECTOR_MARGIN_METRES=15;
-/** A position good to within this shapes a place; rougher ones only say which place a boulder is in. */
-export const TRUSTED_POSITION_METRES=100;
-/** The ground a sector's boulders stand on: the triangles between near neighbours, a margin round every boulder, and
- * a strip joining any group that stands apart (within SECTOR_JOIN_METRES) to the group holding most boulders, so a
- * sector is always one piece that follows its boulders rather than a padded convex hull. `points` is the sector's multipoint. */
+/** A boulder position rougher than this (or a sketch placement) says which place it is in, not where in it. */
+export const ROUGH_POSITION_METRES=100;
+/** How far beyond its anchor a place's rough boulders may be drawn. A guide groups boulders that stand together, so
+ * a rough position further out is a bad calculation, not the boulder's whereabouts: the rough boulders keep their
+ * sketched arrangement, drawn smaller round the anchor, and stay marked as provisional. */
+export const PROVISIONAL_REACH_METRES=60;
+/** Used only where a sector's hull would take in another place's boulder. The ground a sector's boulders stand on: the triangles between near neighbours, a margin round every boulder, and
+ * a strip joining every group that stands apart to the group holding most boulders, so a sector holds all of its
+ * boulders in one piece that follows them rather than a padded convex hull. `points` is the sector's multipoint. */
 const HUGGING_SHAPE=`WITH pts AS (SELECT DISTINCT ON(ST_AsBinary(d.geom)) d.geom g FROM ST_Dump(points) d),
   near AS (SELECT (SELECT min(ST_Distance(a.g::geography,b.g::geography)) FROM pts b WHERE NOT ST_Equals(a.g,b.g)) metres FROM pts a),
   span AS (SELECT greatest(${SECTOR_SPAN_METRES},3*coalesce(percentile_cont(.5) WITHIN GROUP(ORDER BY metres),0)) metres FROM near),
@@ -28,15 +29,18 @@ const HUGGING_SHAPE=`WITH pts AS (SELECT DISTINCT ON(ST_AsBinary(d.geom)) d.geom
     SELECT ST_Buffer(g::geography,${SECTOR_MARGIN_METRES},'quad_segs=4')::geometry FROM pts))) geometry),
   pieces AS (SELECT d.geom,row_number() OVER(ORDER BY (SELECT count(*) FROM pts WHERE ST_Covers(d.geom,pts.g)) DESC,
     ST_Area(d.geom) DESC,ST_AsBinary(d.geom)) n FROM body,ST_Dump(body.geometry) d),
-  near_pieces AS (SELECT p.geom,p.n,main.geom main FROM pieces p,pieces main WHERE main.n=1
-    AND (p.n=1 OR ST_Distance(p.geom::geography,main.geom::geography)<=${SECTOR_JOIN_METRES})),
+  near_pieces AS (SELECT p.geom,p.n,main.geom main FROM pieces p,pieces main WHERE main.n=1),
   joined AS (SELECT ST_UnaryUnion(ST_Collect(ARRAY(SELECT geom FROM near_pieces)||ARRAY(
     SELECT ST_Buffer(ST_ShortestLine(geom,main)::geography,${SECTOR_MARGIN_METRES}/2.0,'quad_segs=4')::geometry
     FROM near_pieces WHERE n>1))) geometry)
   SELECT ST_CollectionExtract(ST_MakeValid(geometry),3) FROM joined`;
-/** The one piece of a possibly split outline that holds most of the place's seeds, the largest on a tie. */
-const mainPiece=(shape:string,seeds:string)=>`(SELECT d.geom FROM ST_Dump(${shape}) d ORDER BY
-  (SELECT count(*) FROM ST_Dump(${seeds}) s WHERE ST_Covers(d.geom,s.geom)) DESC,ST_Area(d.geom) DESC,ST_AsBinary(d.geom) LIMIT 1)`;
+/** The pieces of a possibly split outline that hold any of the place's own boulders (never dropped: a boulder lies
+ * inside its sector), or the largest piece when none does. Empty pieces cut off by a neighbour are not its ground. */
+const seededPieces=(shape:string,seeds:string)=>`(SELECT CASE WHEN count(*) FILTER(WHERE piece_.seeded)>0
+    THEN ST_UnaryUnion(ST_Collect(piece_.geom) FILTER(WHERE piece_.seeded))
+    ELSE (array_agg(piece_.geom ORDER BY ST_Area(piece_.geom) DESC,ST_AsBinary(piece_.geom)))[1] END
+  FROM (SELECT part_.geom,EXISTS(SELECT 1 FROM ST_Dump(${seeds}) seed_ WHERE ST_Covers(part_.geom,seed_.geom)) seeded
+    FROM ST_Dump(${shape}) part_) piece_)`;
 type OutlineEntry={key:string;rows:Promise<OutlineRow[]>};
 const outlineCache=new WeakMap<object,Map<string,OutlineEntry>>();
 
@@ -77,6 +81,10 @@ export function invalidateSectorOutlines(current:ReadonlyMap<string,RecordState>
   // normal revisions for all affected sibling families, not only its parent.
   for(const {record} of after.values())if(container(record)&&measured.has(record.id)&&families.has(record.kind))affected.add(record.id);
   for(let grew=true;grew;){grew=false;for(const {record} of after.values())if(container(record)&&measured.has(record.id)&&record.parentId&&affected.has(record.parentId)&&!affected.has(record.id)){affected.add(record.id);grew=true;}}
+  // A rough boulder is drawn near its place's anchor, so it moves on the map whenever that place's outline may.
+  const rough=(r:ClimbingRecord)=>['BOULDER','LOW_CLIFF'].includes(r.kind)&&Boolean(r.spatial.point)&&
+    (r.spatial.precision==='SKETCH'||(r.spatial.horizontalUncertaintyMetres??0)>ROUGH_POSITION_METRES);
+  for(const {record} of after.values())if(rough(record)&&record.parentId&&affected.has(record.parentId))affected.add(record.id);
   for(const id of affected)if(!changed.has(id)){
     const before=current.get(id);if(before)changed.set(id,{...before,record:{...before.record,revision:before.record.revision+1}});
   }
@@ -92,8 +100,26 @@ export function invalidateSectorOutlines(current:ReadonlyMap<string,RecordState>
  */
 export async function sectorOutlines(db:Pick<PoolClient,'query'>,records:readonly ClimbingRecord[],
   visibilities:readonly Visibility[],includeArchived=false,cacheOwner:object=db):Promise<ClimbingRecord[]>{
-  const containers=records.filter(r=>['SECTOR','AREA','REGION'].includes(r.kind));if(!containers.length)return [...records];
+  const containers=records.filter(r=>['SECTOR','AREA','REGION'].includes(r.kind));
+  // A rough boulder alone still needs the outlines: they work out the anchor it is drawn near.
+  if(!containers.length&&!records.some(r=>['BOULDER','LOW_CLIFF'].includes(r.kind)&&r.spatial.point&&
+    (r.spatial.precision==='SKETCH'||(r.spatial.horizontalUncertaintyMetres??0)>ROUGH_POSITION_METRES)))return [...records];
   if(containers.length>50_000)throw Error('Place outlines exceed their input bound');
+  // A place in use has one outline everywhere. The editor also sees archived places, but what was archived
+  // never stretches or cuts a place in use, so those keep the outline every other reader gets; only a place
+  // whose every member was archived takes its outline from them, so the editor can still find it.
+  const active=await outlineShapes(db,visibilities,false,cacheOwner);
+  const editor=includeArchived?await outlineShapes(db,visibilities,true,cacheOwner):active;
+  return records.map(record=>{
+    const shape=record.stage==='ARCHIVED'?editor.get(record.id):active.get(record.id)??editor.get(record.id);
+    // A rough boulder drawn nearer its anchor is shown as provisional: a sketch placement, not its real position.
+    if(shape&&!('footprint' in shape))return {...record,spatial:{...record.spatial,point:structuredClone(shape.point),precision:'SKETCH'}};
+    if(shape)return {...record,spatial:{...record.spatial,...structuredClone(shape)}};
+    return ['SECTOR','AREA','REGION'].includes(record.kind)&&record.generated&&!record.sources.length&&record.grouping?.membership!=='EXPLICIT'
+      ?{...record,spatial:{...record.spatial,point:null,footprint:null}}:record;
+  });
+}
+async function outlineShapes(db:Pick<PoolClient,'query'>,visibilities:readonly Visibility[],includeArchived:boolean,cacheOwner:object){
   const readable=includeArchived?'editor_readable_ids':'readable_ids',scope=JSON.stringify([[...visibilities].sort(),includeArchived]);
   // Cache only display inputs. Source delivery receipts and unrelated metadata
   // must not make every pan/detail request rebuild the same complete geometry.
@@ -122,16 +148,31 @@ export async function sectorOutlines(db:Pick<PoolClient,'query'>,records:readonl
         (v.r->>'generated')::boolean AND v.r->'sources'='[]'::jsonb AND
           coalesce(v.r#>>'{grouping,membership}','AUTOMATIC')='AUTOMATIC' automatic
       FROM visible v WHERE v.r->>'kind' IN('SECTOR','AREA','REGION')
-    ), located AS (
+    ), given AS (
       SELECT id,r->>'parentId' parent,ST_SetSRID(ST_GeomFromGeoJSON(r->'spatial'->'point'),4326) point,
-        -- Well located: a sketch arrangement or a rough guess says which place, not where in it.
-        coalesce(r->'spatial'->>'precision','')<>'SKETCH' AND coalesce(coalesce((r->'spatial'->>'horizontalUncertaintyMetres')::float8,
-          CASE WHEN r->'spatial'->>'precision'='PRECISE' THEN 0 END)<=${TRUSTED_POSITION_METRES},false) trusted
+        coalesce(r->'spatial'->>'precision','')='SKETCH' OR
+          coalesce((r->'spatial'->>'horizontalUncertaintyMetres')::float8,0)>${ROUGH_POSITION_METRES} rough
       FROM visible WHERE r->>'kind' IN('BOULDER','LOW_CLIFF') AND r->'spatial'->'point'<>'null'::jsonb
+    ), anchors AS (
+      -- What anchors a place's rough boulders: its really located boulders, else the place's own stated anchor,
+      -- else the middle of the rough boulders themselves.
+      SELECT g.parent,coalesce(ST_Collect(g.point) FILTER(WHERE NOT g.rough),
+          ST_SetSRID(ST_GeomFromGeoJSON(NULLIF(p.r->'spatial'->'point','null'::jsonb)),4326),ST_Centroid(ST_Collect(g.point))) anchor
+      FROM given g LEFT JOIN visible p ON p.id=g.parent GROUP BY g.parent,p.r HAVING bool_or(g.rough)
+    ), shrink AS (
+      SELECT a.parent,c.middle,
+        coalesce((SELECT max(ST_Distance(c.middle::geography,d.geom::geography)) FROM ST_Dump(a.anchor) d),0)+${PROVISIONAL_REACH_METRES} allowed,
+        (SELECT max(ST_Distance(c.middle::geography,g.point::geography)) FROM given g WHERE g.parent=a.parent AND g.rough) reach
+      FROM anchors a CROSS JOIN LATERAL (SELECT ST_Centroid(a.anchor) middle) c
+    ), located AS (
+      SELECT g.id,g.parent,g.rough,g.point given,CASE WHEN g.rough AND s.reach>s.allowed THEN
+        ST_Translate(ST_Scale(ST_Translate(g.point,-ST_X(s.middle),-ST_Y(s.middle)),s.allowed/s.reach,s.allowed/s.reach),
+          ST_X(s.middle),ST_Y(s.middle)) ELSE g.point END point
+      FROM given g LEFT JOIN shrink s ON s.parent=g.parent
     ), ancestry AS (
-      -- The place a boulder stands in decides which of its boulders shape it: the well located ones when it has
-      -- any, otherwise all of them. Every place above takes what its own places took.
-      SELECT id member,parent,point,trusted OR NOT bool_or(trusted) OVER(PARTITION BY parent) shaping,1 depth FROM located
+      -- A guide puts boulders in one sector because they stand together, so every located boulder lies inside its
+      -- sector, however rough its position. A position far from its siblings is wrong data to correct, never hidden.
+      SELECT id member,parent,point,true shaping,1 depth FROM located
       UNION ALL SELECT a.member,p.r->>'parentId',a.point,a.shaping,a.depth+1
       FROM ancestry a JOIN visible p ON p.id=a.parent WHERE a.depth<35
     ), members AS (
@@ -160,7 +201,14 @@ export async function sectorOutlines(db:Pick<PoolClient,'query'>,records:readonl
           CASE WHEN shifted THEN ST_ShiftLongitude(original) ELSE original END,
           CASE WHEN shifted THEN ST_ShiftLongitude(points) ELSE points END))
         THEN CASE WHEN shifted THEN ST_ShiftLongitude(original) ELSE original END
-        WHEN family='SECTOR' AND points IS NOT NULL AND original IS NULL AND NOT shifted THEN (${HUGGING_SHAPE})
+        -- A sector is drawn like an area: its boulders' hull with the sector margin. Only where that hull would take in
+        -- another place's boulder does it hug its own boulders instead.
+        WHEN family='SECTOR' AND points IS NOT NULL AND original IS NULL AND NOT shifted THEN CASE WHEN EXISTS(
+            SELECT 1 FROM located l WHERE l.parent IS DISTINCT FROM checked.id
+              AND l.point && ST_Expand(ST_Envelope(checked.points),0.001)
+              AND ST_DWithin(l.point::geography,ST_ConvexHull(checked.points)::geography,${SECTOR_MARGIN_METRES}))
+          THEN (${HUGGING_SHAPE})
+          ELSE ST_Buffer(ST_ConvexHull(points)::geography,${SECTOR_MARGIN_METRES},'quad_segs=8')::geometry END
         ELSE ST_Buffer(ST_ConvexHull(CASE WHEN shifted THEN ST_ShiftLongitude(geometry) ELSE geometry END),0.000225) END envelope
       FROM checked
     ), expanded AS (
@@ -230,8 +278,8 @@ export async function sectorOutlines(db:Pick<PoolClient,'query'>,records:readonl
         SELECT CASE WHEN l.located OR n.located IS NULL THEN geometry ELSE ST_Difference(geometry,n.located) END FROM kept) END,3) cut
       FROM local l LEFT JOIN territories_by_owner t USING(id) LEFT JOIN neighbours n USING(id)
     ), clipped AS (
-      -- A place is one piece of ground: where the partition leaves islands it keeps the piece holding most of its boulders.
-      SELECT p.*,${mainPiece('p.cut','p.seeds')} footprint FROM partitioned p
+      -- Where the partition leaves islands a place keeps every piece holding one of its boulders, and no empty ones.
+      SELECT p.*,${seededPieces('p.cut','p.seeds')} footprint FROM partitioned p
     ), nested AS (
       SELECT c.id,c.parent,c.shifted,c.footprint,1 depth FROM clipped c
       WHERE c.parent IS NULL OR NOT EXISTS(SELECT 1 FROM clipped p WHERE p.id=c.parent)
@@ -242,7 +290,7 @@ export async function sectorOutlines(db:Pick<PoolClient,'query'>,records:readonl
         CASE WHEN c.shifted<>p.shifted THEN ST_UnaryUnion(ST_ShiftLongitude(c.footprint)) ELSE c.footprint END),3) END,p.depth+1
       FROM clipped c JOIN nested p ON p.id=c.parent WHERE p.depth<35
     ), whole AS (
-      SELECT n.id,n.parent,n.shifted,n.depth,${mainPiece('n.footprint','c.seeds')} footprint FROM nested n JOIN clipped c USING(id)
+      SELECT n.id,n.parent,n.shifted,n.depth,${seededPieces('n.footprint','c.seeds')} footprint FROM nested n JOIN clipped c USING(id)
     ), labels AS (
       -- A pin someone placed stays; a calculated one is the middle of the outline, or a point inside it when the middle is not.
       SELECT c.id,n.shifted,n.footprint,coalesce(c.label,(SELECT CASE WHEN c.shifted THEN ST_ShiftLongitude(inside) ELSE inside END
@@ -272,7 +320,9 @@ export async function sectorOutlines(db:Pick<PoolClient,'query'>,records:readonl
       ST_AsGeoJSON(CASE WHEN ST_Equals(a.footprint,w.footprint) THEN w.footprint ELSE coalesce((SELECT ST_Multi(ST_Collect(d.geom))
         FROM ST_Dump(a.footprint) d WHERE ST_NumGeometries(a.footprint)>1 AND ST_Area(d.geom)>=ST_Area(a.footprint)/1000
         HAVING count(*)<ST_NumGeometries(a.footprint)),a.footprint) END,17)::jsonb footprint
-      FROM assembled a JOIN wrapped w USING(id)`,[visibilities])).rows;
+      FROM assembled a JOIN wrapped w USING(id)
+      -- Rough boulders drawn nearer their anchor than their calculation put them.
+      UNION ALL SELECT id,ST_AsGeoJSON(point,17)::jsonb,NULL FROM located WHERE NOT ST_Equals(point,given)`,[visibilities])).rows;
     const installed={key,rows:Promise.resolve([] as OutlineRow[])};
     installed.rows=(async()=>{
       try{
@@ -285,10 +335,6 @@ export async function sectorOutlines(db:Pick<PoolClient,'query'>,records:readonl
     if(cache.size>16)cache.delete(cache.keys().next().value!);
   }
   const rows=await entry.rows;
-  const byId=new Map(rows.map(row=>[row.id,{point:PointSchema.parse(row.point),footprint:FootprintSchema.parse(row.footprint)}]));
-  return records.map(record=>{
-    const shape=byId.get(record.id);if(shape)return {...record,spatial:{...record.spatial,...structuredClone(shape)}};
-    return ['SECTOR','AREA','REGION'].includes(record.kind)&&record.generated&&!record.sources.length&&record.grouping?.membership!=='EXPLICIT'
-      ?{...record,spatial:{...record.spatial,point:null,footprint:null}}:record;
-  });
+  return new Map(rows.map(row=>[row.id,row.footprint===null?{point:PointSchema.parse(row.point)}
+    :{point:PointSchema.parse(row.point),footprint:FootprintSchema.parse(row.footprint)}]));
 }

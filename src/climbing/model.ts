@@ -146,8 +146,10 @@ export type RecordPatch=z.infer<typeof RecordPatchSchema>;
 export function assertClimbingGraph(records:readonly ClimbingRecord[]):void{
   const byId=new Map(records.map(record=>[record.id,record]));
   if(byId.size!==records.length)throw Error('Duplicate record identity');
-  const requireKind=(id:string,kinds:readonly ClimbingKind[])=>{
-    const found=byId.get(id);if(!found||!kinds.includes(found.kind))throw Error('Missing or invalid climbing relationship: '+id);
+  // The message names who holds the reference and what it expected, so a refused delivery can be traced.
+  const requireKind=(id:string,kinds:readonly ClimbingKind[],from:ClimbingRecord,field:string)=>{
+    const found=byId.get(id);if(!found||!kinds.includes(found.kind))throw Error('Missing or invalid climbing relationship: '+id+
+      ` (${from.kind} ${from.id} ${field} needs ${kinds.join(' or ')}, found ${found?found.kind:'nothing'})`);
     return found;
   };
   for(const record of records){
@@ -155,18 +157,18 @@ export function assertClimbingGraph(records:readonly ClimbingRecord[]):void{
     if(record.kind==='REGION'&&record.parentId)throw Error('A region must be top-level');
     if(record.kind==='AREA'||record.kind==='SECTOR'){
       if(!record.parentId)throw Error('Every area needs a region and every sector needs an area');
-      requireKind(record.parentId,PARENT_KINDS[record.kind]);
+      requireKind(record.parentId,PARENT_KINDS[record.kind],record,'parentId');
     }
     if(record.kind==='BOULDER'||record.kind==='LOW_CLIFF'){
       if(!record.parentId)throw Error('Every boulder and low cliff needs a sector, area and region');
-      let ancestor=requireKind(record.parentId,['SECTOR']);
+      let ancestor=requireKind(record.parentId,['SECTOR'],record,'parentId');
       const seen=new Set([record.id]);let area=false,region=false;
       while(true){
         if(seen.has(ancestor.id))throw Error('Climbing hierarchy cycle');seen.add(ancestor.id);
         if(ancestor.kind==='AREA')area=true;
         if(ancestor.kind==='REGION'){if(!area)throw Error('A boulder sector must belong to an area before its region');region=true;}
         if(!ancestor.parentId)break;
-        ancestor=requireKind(ancestor.parentId,PARENT_KINDS[ancestor.kind]);
+        ancestor=requireKind(ancestor.parentId,PARENT_KINDS[ancestor.kind],ancestor,'parentId');
       }
       if(!area||!region)throw Error('Every boulder and low cliff needs a sector, area and region');
     }
@@ -178,15 +180,15 @@ export function assertClimbingGraph(records:readonly ClimbingRecord[]):void{
     if(record.parentId){
       if((record.kind==='APPROACH'||record.kind==='PARKING')&&byId.get(record.parentId)?.kind==='SECTOR')
         throw Error('Approaches and parking belong beside their sector, under its area or region: '+record.id);
-      requireKind(record.parentId,PARENT_KINDS[record.kind]);
+      requireKind(record.parentId,PARENT_KINDS[record.kind],record,'parentId');
       const visited=new Set([record.id]);let parent:string|null=record.parentId;
       while(parent){if(visited.has(parent))throw Error('Climbing hierarchy cycle');visited.add(parent);parent=byId.get(parent)?.parentId??null;}
     }
-    for(const id of record.sectorIds)requireKind(id,['SECTOR']);
-    if(record.sectorId)requireKind(record.sectorId,['SECTOR']);
-    if(record.parkingId)requireKind(record.parkingId,['PARKING']);
-    for(const id of record.segmentIds)requireKind(id,['PATH_SEGMENT']);
-    for(const media of record.media)for(const id of media.problemIds)requireKind(id,['PROBLEM']);
+    for(const id of record.sectorIds)requireKind(id,['SECTOR'],record,'sectorIds');
+    if(record.sectorId)requireKind(record.sectorId,['SECTOR'],record,'sectorId');
+    if(record.parkingId)requireKind(record.parkingId,['PARKING'],record,'parkingId');
+    for(const id of record.segmentIds)requireKind(id,['PATH_SEGMENT'],record,'segmentIds');
+    for(const media of record.media)for(const id of media.problemIds)requireKind(id,['PROBLEM'],record,'media');
     if(record.kind==='APPROACH'){
       let end:[number,number]|undefined;
       for(const id of record.segmentIds){const points=byId.get(id)!.line!.coordinates;

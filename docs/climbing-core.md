@@ -875,6 +875,46 @@ Follow-up, same evening (1.13.11):
   that page shows holds it; the answer is a parent relation delivered like the
   engine's other readings, and the owner's parent rule puts the problem on its boulder.
 
+## Every boulder lies inside its sector; rough ones drawn provisionally near their anchor — 2026-11-08 (1.13.22)
+
+A guide groups boulders into a sector because they stand together. A boulder its guide
+puts in a sector is therefore inside that sector's outline, and a position that says it
+stands far away is a bad reading, not the boulder's whereabouts. This replaces the
+straggler rule of 1.13.17 (`SECTOR_JOIN_METRES`) and the trusted-position filter of
+1.13.16 (`TRUSTED_POSITION_METRES`), which hid such boulders outside their sector:
+
+- A rough position (SKETCH, or stated uncertainty above `ROUGH_POSITION_METRES` = 100 m)
+  is drawn provisionally near its place's anchor: the place's really located boulders,
+  else the place's own stated anchor, else the middle of its rough boulders. The rough
+  boulders keep their sketched arrangement, shrunk round the anchor until the farthest is
+  within `PROVISIONAL_REACH_METRES` (60 m) of the anchor's spread. They stay on the map,
+  marked SKETCH (not the real position). The record's evidence keeps the calculation.
+- Every located boulder shapes its sector, which joins all its groups by strips. Where a
+  neighbour's partition still cuts a piece holding one of its boulders, the piece is
+  kept; only empty pieces are dropped.
+- `boulder_position_contradicts_sector` (import finding, not holding) raises the
+  nonsense instead of hiding it: a stated position more than `CONTRADICTION_METRES`
+  (50 m) from every boulder of its sector and nearer another sector's, or a calculation
+  more than 100 m beyond its anchor's reach.
+- `refresh-sector-outlines` algorithm 5 also republishes rough boulders, and a change to
+  a place's outline bumps its rough boulders, since their drawn position follows it.
+
+## Printed coordinates shape sectors; archived places never stretch an outline — 2026-11-08 (1.13.21)
+
+Two corrections to the rules below.
+
+- A boulder position with no stated uncertainty now shapes its sector like any well
+  located one. Most such positions are coordinates the guide prints (Graciosa, Twilight
+  and Mito itself stood outside Mito); 1.13.16 had treated them as rough guesses. SKETCH
+  positions and positions with a stated uncertainty above `TRUSTED_POSITION_METRES` still
+  do not shape. A far printed straggler is still left out by `SECTOR_JOIN_METRES`.
+- The editor reads places with archived ones included. That scope used to shape outlines
+  from archived boulders and old archived sectors too, so Rockdev's detail view drew
+  stretched areas (Malveira 2.2 km² instead of 0.26 km²) that RockDB and Rockdev's own map
+  never showed. A place in use now has the same outline and marker in every scope; only a
+  place whose members are all archived takes its outline from them, so the editor can
+  still find it. `refresh-sector-outlines` algorithm 4 republishes the changed outlines.
+
 ## Sector outlines follow their boulders, in one piece — 2026-11-08 (1.13.16)
 
 Imported sector outlines had stopped looking like their boulders and some came out
@@ -1179,3 +1219,31 @@ apply refuses when the snapshot (facts, records or release) changed in between.
 When the geography service publishes a new release, the next source delivery or
 repair re-snaps imported lines onto it, since the plan is recomputed from the
 retained facts each time.
+
+## Refusals name their rule; slower API healthcheck — 2026-11-09 (1.13.23)
+
+A 409 reply now carries the conflict's message beside its code (`{error, message}`), so a producer whose delivery is refused can see which hierarchy or identity rule fired. The API healthcheck runs every 30 s instead of 10 s (2 retries, 75 s start period probed every 5 s), with the same time to unhealthy.
+
+## Relationship refusals name the holder — 2026-11-09 (1.13.24)
+
+"Missing or invalid climbing relationship: <id>" now also says which record holds the reference, through which field, the kind it needs and the kind it found, so a refused delivery can be traced to the record that breaks the hierarchy.
+
+## A folded sector no longer decides its area's kind — 2026-11-09 (1.13.25)
+
+When a source folds a sector into its same-named area, the sector's subject keeps its key (so its withdrawal lands) but aliases to the area. Before, that fully withdrawn subject still told the import plan the record was a SECTOR, so parkings and approaches of the source took the area as their sector and the owner refused the delivery (Monte Rodel, "PARKING … sectorIds needs SECTOR, found AREA"). A subject the source has withdrawn entirely no longer says what kind the record it aliases to is.
+
+## Faster source deliveries — 2026-11-09 (1.13.26)
+
+Each delivery re-plans every source under the climbing write lock. The plan asked, for every source subject, whether another source had already placed its sector by scanning all records; that is now one pass per plan. On the 11-09 production graph (30,234 facts, 5,638 records) the plan takes 3.5 s instead of 8.0 s locally (about 12–16 s → 6–7 s on the host), with byte-identical output. The approach network is already kept warm by the API (34–47 ms once its shards are cached), so it needed no change.
+
+## Routes found once per network release — 2026-11-09 (1.13.27)
+
+After 1.13.26 most of a delivery's plan was spent routing every source's access over the approach network again (nearest edges, shortest walks, preparing shard graphs), although a pinned network release and the same question always give the same answer. The API now keeps prepared shard graphs and the answers to route, connect and nearest questions for the process, keyed by release, selected shards and question (answers bounded to 64 MiB, least recently used dropped). Callers get their own copy.
+
+## Sectors shaped like everything else — 2026-11-09 (1.13.28)
+
+An imported sector used to hug its boulders: a 15 m disc round each, the triangles between near neighbours, and a 15 m strip to every group standing apart. Outlying groups came out as bulbs on narrow strips, unlike areas and regions. A sector is now drawn the way areas are: its boulders' convex hull with the 15 m sector margin. Where that hull would take in another place's boulder, the sector hugs its own boulders as before. Overlaps between sibling hulls are shared out by the same member cells as for areas, so sectors never merge or cover each other. Outline refresh algorithm 6 republishes containers and rough boulders.
+
+## Merge with the topo preview fix — 2026-11-09 (1.13.29)
+
+1.13.29 is 1.13.28 together with main's topo preview fix (PR #40, published there as 1.13.21: the retry stays under its message). The owner service is unchanged from 1.13.28.

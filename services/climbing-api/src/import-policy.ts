@@ -1,6 +1,7 @@
 import type {ClimbingRecord} from '../../../dist/climbing/model.js';
 import type {RecordState} from '../../../dist/climbing/record-state.js';
 import {outlineAround} from '../../../dist/source-place-tree.js';
+import {ROUGH_POSITION_METRES,PROVISIONAL_REACH_METRES} from './sector-outlines.js';
 
 /** What an import must bring before the owner shows it to anyone but an editor.
  *
@@ -21,8 +22,11 @@ export const IMPORT_FINDING_CODES=[
   'boulder_without_problems','boulder_unplaced','boulder_sketch_position',
   'sector_without_boulders','sector_without_parking','sector_without_approach','sector_overlaps_foreign_sector',
   'container_without_content','approach_without_path','approach_without_parking','parking_inside_sector','parking_unplaced',
-  'parking_placed_by_owner','approach_walked_by_owner','sector_whereabouts_only',
+  'parking_placed_by_owner','approach_walked_by_owner','sector_whereabouts_only','boulder_position_contradicts_sector',
 ] as const;
+/** A stated boulder position this far from every other boulder of its sector, and nearer another sector's, contradicts
+ * the guide's grouping: a misread coordinate or a wrong sector, raised so the reading is checked. */
+export const CONTRADICTION_METRES=50;
 export type ImportFindingCode=typeof IMPORT_FINDING_CODES[number];
 /** Findings that keep the record a private draft until they are resolved. */
 export const HOLDING_CODES:ReadonlySet<ImportFindingCode>=new Set<ImportFindingCode>([
@@ -98,6 +102,32 @@ export function evaluateImportPolicy(states:ReadonlyMap<string,RecordState>):Imp
     if(!ready.length)note(record,'boulder_without_problems',{problems:problems.length});
     if(!record.spatial.point)note(record,'boulder_unplaced');
     else if(record.spatial.precision==='SKETCH')note(record,'boulder_sketch_position',{horizontalUncertaintyMetres:record.spatial.horizontalUncertaintyMetres});
+  }
+  // A guide groups boulders that stand together. A position that says otherwise is an alarm about the reading.
+  const placed=[...active.values()].filter(r=>PHYSICAL.has(r.kind)&&r.spatial.point&&r.parentId);
+  const rough=(r:ClimbingRecord)=>r.spatial.precision==='SKETCH'||(r.spatial.horizontalUncertaintyMetres??0)>ROUGH_POSITION_METRES;
+  const at=(r:ClimbingRecord)=>r.spatial.point!.coordinates as Point;
+  const metres=(a:Point,b:Point)=>Math.hypot((a[0]-b[0])*111_320*Math.cos((a[1]+b[1])/360*Math.PI),(a[1]-b[1])*110_540);
+  const placedBy=new Map<string,ClimbingRecord[]>();for(const r of placed)placedBy.set(r.parentId!,[...(placedBy.get(r.parentId!)??[]),r]);
+  for(const boulder of placed){
+    if(!imported(states.get(boulder.id)!))continue;
+    const p=at(boulder),fixed=(placedBy.get(boulder.parentId!)??[]).filter(o=>o.id!==boulder.id&&!rough(o));
+    if(!rough(boulder)){
+      if(!fixed.length)continue;
+      const own=Math.min(...fixed.map(o=>metres(p,at(o))));if(own<=CONTRADICTION_METRES)continue;
+      let other:ClimbingRecord|undefined,otherMetres=own;
+      for(const o of placed)if(o.parentId!==boulder.parentId&&!rough(o)&&Math.abs(at(o)[1]-p[1])<0.01){const m=metres(p,at(o));if(m<otherMetres){otherMetres=m;other=o;}}
+      if(other)note(boulder,'boulder_position_contradicts_sector',{reading:'stated',ownMetres:Math.round(own),
+        otherSectorId:other.parentId,otherMetres:Math.round(otherMetres)});
+      continue;
+    }
+    const parent=active.get(boulder.parentId!),anchor=fixed.length?fixed.map(at):parent?.spatial.point?[parent.spatial.point.coordinates as Point]:[];
+    if(!anchor.length)continue;
+    const middle:Point=[anchor.reduce((t,a)=>t+a[0],0)/anchor.length,anchor.reduce((t,a)=>t+a[1],0)/anchor.length];
+    const allowed=Math.max(...anchor.map(a=>metres(middle,a)))+PROVISIONAL_REACH_METRES,distance=metres(middle,p);
+    // Drawn near the anchor either way; only a calculation well beyond any sector's size is an alarm about the reading.
+    if(distance>allowed+ROUGH_POSITION_METRES)note(boulder,'boulder_position_contradicts_sector',{reading:'calculated',metres:Math.round(distance),
+      allowedMetres:Math.round(allowed),horizontalUncertaintyMetres:boulder.spatial.horizontalUncertaintyMetres});
   }
   const parkingBySector=new Map<string,ClimbingRecord[]>(),approachBySector=new Map<string,ClimbingRecord[]>();
   for(const record of active.values()){

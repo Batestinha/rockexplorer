@@ -95,6 +95,22 @@ describe('import policy',()=>{
     const fixed=graph(...states.values(),imported('b2','BOULDER','s',at(-8.0005,39)),imported('p2','PROBLEM','b2',{description:'d'}));
     expect(codes(evaluateImportPolicy(fixed),'s')).toEqual([]);
   });
+  it('raises a boulder whose position contradicts its sector, stated or calculated, without holding it',()=>{
+    const metresEast=(x:number,m:number)=>x+m/(111_320*Math.cos(39*Math.PI/180));
+    const base=complete();
+    // Sector s2 next door; boulder b sits 10 m from it but 400 m from s's other boulder: a misread coordinate or a wrong sector.
+    const states=graph(...base,imported('s2','SECTOR','a'),imported('n','BOULDER','s2',at(metresEast(-8,410),39)),imported('pn','PROBLEM','n',{description:'d'}),
+      imported('b0','BOULDER','s',at(metresEast(-8,400),39)),imported('p0','PROBLEM','b0',{description:'d'}),
+      // A sketch calculation 2 km out from s's located boulders.
+      imported('k','BOULDER','s',{spatial:{point:{type:'Point',coordinates:[metresEast(-8,2000),39]},footprint:null,precision:'SKETCH',horizontalUncertaintyMetres:1500,evidenceIds:[]}}),
+      imported('pk','PROBLEM','k',{description:'d'}));
+    const policy=evaluateImportPolicy(states);
+    expect(codes(policy,'b0')).toEqual(['boulder_position_contradicts_sector']);
+    expect(policy.findings.find(f=>f.recordId==='b0')!.detail).toMatchObject({reading:'stated',otherSectorId:'s2'});
+    expect(codes(policy,'k')).toEqual(['boulder_position_contradicts_sector','boulder_sketch_position']);
+    expect(policy.findings.find(f=>f.recordId==='k'&&f.code==='boulder_position_contradicts_sector')!.detail).toMatchObject({reading:'calculated'});
+    expect(codes(policy,'b')).toEqual([]);expect(policy.held.has('b0')).toBe(false);expect(policy.held.has('k')).toBe(false);
+  });
   it('ignores archived records and gives a stable, sorted result',()=>{
     const states=graph(...complete(),{...imported('old','PROBLEM','s',{description:'gone'}),record:{...imported('old','PROBLEM','s').record,stage:'ARCHIVED'}});
     const policy=evaluateImportPolicy(states);

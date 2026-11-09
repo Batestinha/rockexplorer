@@ -20,7 +20,7 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
   const create=async(r:ClimbingRecord)=>{await store.create(actor,randomUUID(),r);return r.id;};
   const boulder=(parent:string,x:number|null,visibility:ClimbingRecord['visibility']='PUBLIC',y=40)=>{
     const r=record('BOULDER',parent);return {...r,visibility,spatial:{...r.spatial,point:x===null?null:point(x,y),
-      precision:'APPROXIMATE' as const,horizontalUncertaintyMetres:250}};
+      precision:'APPROXIMATE' as const,horizontalUncertaintyMetres:50}};
   };
   const covers=async(footprint:unknown,p:unknown,shift=false)=>Boolean((await pool.query(
     `SELECT ST_Covers(${shift?'ST_ShiftLongitude(ST_GeomFromGeoJSON($1))':'ST_GeomFromGeoJSON($1)'},
@@ -49,7 +49,7 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
     expect(await covers(privateRecord.spatial.footprint,point(-7.95))).toBe(true);
     const retained=(await pool.query('SELECT state FROM climbing.records WHERE id=$1',[outside.id])).rows[0].state.record.spatial;
     expect((await store.record(outside.id,scopes)).spatial).toEqual(retained);
-    expect(retained).toMatchObject({point:outside.spatial.point,precision:'APPROXIMATE',horizontalUncertaintyMetres:250});
+    expect(retained).toMatchObject({point:outside.spatial.point,precision:'APPROXIMATE',horizontalUncertaintyMetres:50});
     expect((await store.record(unknown.id,scopes)).spatial.point).toBeNull();
     expect((await store.explorer(['PUBLIC'])).item(id)?.extent).toEqual(publicRecord.spatial.footprint);
     expect((await store.page(['PUBLIC'],'',250)).records.find(r=>r.id===id)?.spatial).toEqual(publicRecord.spatial);
@@ -181,7 +181,7 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
   const metric=async(sql:string,...shapes:unknown[])=>Number((await pool.query(sql,shapes.map(shape=>JSON.stringify(shape)))).rows[0].value);
   const pieces=(shape:unknown)=>metric('SELECT ST_NumGeometries(ST_GeomFromGeoJSON($1)) value',shape);
   const squareMetres=(shape:unknown)=>metric('SELECT ST_Area(ST_GeomFromGeoJSON($1)::geography) value',shape);
-  it('shapes an imported sector by its boulders, not by a stored polygon or a padded convex hull',async()=>{
+  it('shapes an imported sector by its boulders, as their hull with the sector margin, not by a stored polygon',async()=>{
     const area=await create(record('AREA',region)),y=41;
     const stated=await imported(area,{type:'Polygon',coordinates:[[[-5.01,y-0.01],[-4.99,y-0.01],[-4.99,y+0.01],[-5.01,y+0.01],[-5.01,y-0.01]]]});
     // An L of boulders 10 m apart: two arms of 200 m.
@@ -191,38 +191,52 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
     const footprint=(await store.record(stated,scopes)).spatial.footprint;
     for(const [x,yy] of spots)expect(await covers(footprint,point(x,yy))).toBe(true);
     expect(await pieces(footprint)).toBe(1);
-    // The stated polygon is about 4.9 km²; the convex hull of the L alone is 20 000 m².
-    expect(await squareMetres(footprint)).toBeLessThan(15_000);
+    // The stated polygon is about 4.9 km². Drawn like an area: the L's hull (20 000 m²) with a 15 m margin, about 31 000 m².
+    const size=await squareMetres(footprint);expect(size).toBeGreaterThan(28_000);expect(size).toBeLessThan(34_000);
   });
-  it('keeps a sector in one piece when a rough boulder of it stands among a neighbour\'s boulders',async()=>{
-    const area=await create(record('AREA',region)),y=42;
-    const own=await imported(area),neighbour=await imported(area);
-    const dx=(metres:number)=>metres/(111_320*Math.cos(y*Math.PI/180));
+  it('draws a sector\'s far rough boulders provisionally near its anchor, in their arrangement and inside it',async()=>{
+    const area=await create(record('AREA',region)),y=42,own=await imported(area);
+    const dx=(metres:number)=>metres/(111_320*Math.cos(y*Math.PI/180)),dy=(metres:number)=>metres/110_540;
     for(let i=0;i<5;i++)await create(precise(own,-6+dx(i*10),y));
-    for(let i=0;i<5;i++)await create(precise(neighbour,-6+dx(100+i*10),y));
-    const stray=record('BOULDER',own);
-    await create({...stray,spatial:{...stray.spatial,point:point(-6+dx(120),y),precision:'APPROXIMATE' as const,horizontalUncertaintyMetres:null}});
-    const sketch=record('BOULDER',own);
-    await create({...sketch,spatial:{...sketch.spatial,point:point(-6+dx(3000),y),precision:'SKETCH' as const,horizontalUncertaintyMetres:3000}});
-    const [mine,theirs]=await Promise.all([own,neighbour].map(id=>store.record(id,scopes)));
-    expect(await pieces(mine.spatial.footprint)).toBe(1);expect(await pieces(theirs.spatial.footprint)).toBe(1);
-    for(let i=0;i<5;i++){expect(await covers(mine.spatial.footprint,point(-6+dx(i*10),y))).toBe(true);
-      expect(await covers(theirs.spatial.footprint,point(-6+dx(100+i*10),y))).toBe(true);}
-    expect(await covers(mine.spatial.footprint,point(-6+dx(3000),y))).toBe(false);
-    expect(await covers(mine.spatial.footprint,mine.spatial.point)).toBe(true);
+    // A sketch calibration gone wrong puts two boulders kilometres out, one east and one north of the sector.
+    const east=record('BOULDER',own),north=record('BOULDER',own);
+    await create({...east,spatial:{...east.spatial,point:point(-6+dx(3000),y),precision:'SKETCH' as const,horizontalUncertaintyMetres:3000}});
+    await create({...north,spatial:{...north.spatial,point:point(-6+dx(20),y+dy(2000)),precision:'APPROXIMATE' as const,horizontalUncertaintyMetres:900}});
+    const sector=await store.record(own,scopes),[e,n]=await Promise.all([east.id,north.id].map(id=>store.record(id,scopes)));
+    const middle=point(-6+dx(20),y),away=(p:unknown)=>metric('SELECT ST_Distance(ST_GeomFromGeoJSON($1)::geography,ST_GeomFromGeoJSON($2)::geography) value',p,middle);
+    // Within the anchor's spread (20 m) and the provisional reach, marked as a sketch placement, still on the map.
+    for(const b of [e,n]){expect(b.spatial.point).not.toBeNull();expect(await away(b.spatial.point)).toBeLessThanOrEqual(81);
+      expect(b.spatial.precision).toBe('SKETCH');expect(await covers(sector.spatial.footprint,b.spatial.point)).toBe(true);}
+    // The sketch's arrangement survives: east stays east, north stays north.
+    expect(e.spatial.point!.coordinates[0]).toBeGreaterThan(-6+dx(40));expect(n.spatial.point!.coordinates[1]).toBeGreaterThan(y+dy(10));
+    expect(await pieces(sector.spatial.footprint)).toBe(1);
+    for(let i=0;i<5;i++)expect(await covers(sector.spatial.footprint,point(-6+dx(i*10),y))).toBe(true);
+    // The evidence keeps what the reading calculated.
+    expect((await pool.query("SELECT state#>'{record,spatial,point}' p FROM climbing.records WHERE id=$1",[east.id])).rows[0].p).toEqual(point(-6+dx(3000),y));
   });
   it('joins boulder groups of one sector that stand apart into one piece of ground',async()=>{
     const area=await create(record('AREA',region)),y=43,sector=await imported(area);
     const dx=(metres:number)=>metres/(111_320*Math.cos(y*Math.PI/180)),spots=[0,10,20,30,140,150,160].map(m=>-4+dx(m));
     for(const x of spots)await create(precise(sector,x,y));
-    // A straggler a kilometre away keeps its marker but is not strung onto the sector.
+    // A boulder the guide places in this sector lies inside it, even a kilometre out (an alarm, not a hidden marker).
     await create(precise(sector,-4+dx(1200),y));
     const footprint=(await store.record(sector,scopes)).spatial.footprint;
     expect(await pieces(footprint)).toBe(1);
-    for(const x of spots)expect(await covers(footprint,point(x,y))).toBe(true);
-    expect(await covers(footprint,point(-4+dx(1200),y))).toBe(false);
-    // A strip, not a hull: far less than the 160 m × 30 m box around the joined groups.
-    expect(await squareMetres(footprint)).toBeLessThan(160*30);
+    for(const x of [...spots,-4+dx(1200)])expect(await covers(footprint,point(x,y))).toBe(true);
+    // Their hull with the sector margin: a smooth band 30 m wide, no bulbs joined by narrow strips.
+    const size=await squareMetres(footprint);expect(size).toBeGreaterThan(1200*30*0.95);expect(size).toBeLessThan(1200*30+Math.PI*15*15+2000);
+  });
+  it('hugs its own boulders only where its hull would take in another sector\'s boulder',async()=>{
+    const area=await create(record('AREA',region)),y=48,bent=await imported(area),beside=await imported(area);
+    const dx=(metres:number)=>metres/(111_320*Math.cos(y*Math.PI/180)),dy=(metres:number)=>metres/110_540;
+    // An L of boulders with another sector's boulder standing in its corner, 60 m from either arm.
+    const spots:[number,number][]=[];for(let i=0;i<=10;i++)spots.push([-2+dx(i*10),y]);for(let i=1;i<=10;i++)spots.push([-2,y+dy(i*10)]);
+    for(const [x,yy] of spots)await create(precise(bent,x,yy));
+    const corner=point(-2+dx(60),y+dy(60));await create({...precise(beside,-2+dx(60),y+dy(60))});
+    const footprint=(await store.record(bent,scopes)).spatial.footprint;
+    for(const [x,yy] of spots)expect(await covers(footprint,point(x,yy))).toBe(true);
+    expect(await covers(footprint,corner)).toBe(false);
+    expect(await pieces(footprint)).toBe(1);
   });
   it('never lets the stated polygon of a sector nobody located cut through another sector\'s boulders',async()=>{
     const area=await create(record('AREA',region)),y=44,located=await imported(area);
@@ -237,12 +251,44 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
     if(other.spatial.footprint)expect(await metric('SELECT ST_Area(ST_Intersection(ST_GeomFromGeoJSON($1),ST_GeomFromGeoJSON($2))) value',
       shape.spatial.footprint,other.spatial.footprint)).toBeLessThan(1e-20);
   });
+  it('lets a printed coordinate with no stated uncertainty shape its sector beside the precise boulders',async()=>{
+    const area=await create(record('AREA',region)),y=45,sector=await imported(area);
+    const dx=(metres:number)=>metres/(111_320*Math.cos(y*Math.PI/180));
+    for(let i=0;i<4;i++)await create(precise(sector,-2+dx(i*10),y));
+    const printed=record('BOULDER',sector),far=record('BOULDER',sector);
+    await create({...printed,spatial:{...printed.spatial,point:point(-2+dx(80),y),precision:'APPROXIMATE' as const,horizontalUncertaintyMetres:null}});
+    await create({...far,spatial:{...far.spatial,point:point(-2+dx(1500),y),precision:'APPROXIMATE' as const,horizontalUncertaintyMetres:null}});
+    const footprint=(await store.record(sector,scopes)).spatial.footprint;
+    expect(await pieces(footprint)).toBe(1);
+    expect(await covers(footprint,point(-2+dx(80),y))).toBe(true);
+    expect(await covers(footprint,point(-2+dx(1500),y))).toBe(true);
+  });
+  it('gives the editor the same outline for a place in use, whatever was archived beside it',async()=>{
+    const ownRegion=await create(record('REGION',null)),area=await create(record('AREA',ownRegion)),y=46;
+    const dx=(metres:number)=>metres/(111_320*Math.cos(y*Math.PI/180));
+    const sector=await imported(area);for(let i=0;i<4;i++)await create(precise(sector,-1+dx(i*10),y));
+    const old=record('SECTOR',area);
+    await create({...old,stage:'ARCHIVED',spatial:{...old.spatial,point:point(-1+dx(2000),y-0.02)}});
+    const archivedBoulder=precise(old.id,-1+dx(2000),y-0.02);await create({...archivedBoulder,stage:'ARCHIVED'});
+    const reader=new Map((await store.page(scopes,'',1000,false)).records.map(r=>[r.id,r]));
+    const editor=new Map((await store.page(scopes,'',1000,true)).records.map(r=>[r.id,r]));
+    expect(editor.has(old.id)).toBe(true);
+    for(const id of [area,ownRegion,sector]){
+      expect(editor.get(id)!.spatial.footprint).toEqual(reader.get(id)!.spatial.footprint);
+      expect(editor.get(id)!.spatial.point).toEqual(reader.get(id)!.spatial.point);
+    }
+    expect(await covers(editor.get(area)!.spatial.footprint,point(-1+dx(2000),y-0.02))).toBe(false);
+  });
   it('refreshes existing caches once through the audited change feed while retaining all evidence',async()=>{
     const before=(await pool.query("SELECT id,state FROM climbing.records WHERE state#>>'{record,kind}' IN('SECTOR','AREA','REGION') ORDER BY id")).rows;
+    const rough=(await pool.query(`SELECT count(*)::int n FROM climbing.records WHERE state#>>'{record,kind}' IN('BOULDER','LOW_CLIFF')
+      AND jsonb_typeof(state#>'{record,spatial,point}')='object' AND (state#>>'{record,spatial,precision}'='SKETCH'
+        OR coalesce((state#>>'{record,spatial,horizontalUncertaintyMetres}')::float8,0)>100)`)).rows[0].n;
     const mutation=randomUUID(),first=await refreshSectorOutlines(pool,mutation),again=await refreshSectorOutlines(pool,mutation);
-    expect(first.containers).toBe(before.length);expect(again).toEqual({...first,replayed:true});
+    // Rough boulders are republished with the outlines: they are drawn near the anchor the outlines work out.
+    expect(first.containers).toBe(before.length+rough);expect(again).toEqual({...first,replayed:true});
     const after=(await pool.query("SELECT id,state FROM climbing.records WHERE state#>>'{record,kind}' IN('SECTOR','AREA','REGION') ORDER BY id")).rows;
     after.forEach((row,i)=>expect(row.state).toEqual({...before[i].state,record:{...before[i].state.record,revision:before[i].state.record.revision+1}}));
-    expect((await pool.query('SELECT count(*)::int n FROM climbing.changes WHERE mutation_id=$1',[mutation])).rows[0].n).toBe(before.length);
+    expect((await pool.query('SELECT count(*)::int n FROM climbing.changes WHERE mutation_id=$1',[mutation])).rows[0].n).toBe(before.length+rough);
   });
 });

@@ -100,7 +100,10 @@ export function planSourceProjection(heads:readonly SourceHead[],states:Readonly
     try{kind=sourceRecordKind(stated==='low_cliff'?stated:place?.kind??stated);}
     catch{continue;} // Other source subjects remain evidence, never invented climbing places.
     const id=ids.get(group.key)!;
-    kinds.set(group.key,kind);kindById.set(id,states.get(id)?.corrections.kind??kind);
+    kinds.set(group.key,kind);
+    // A subject the source has withdrawn entirely (a sector folded into its same-named area) keeps its
+    // key for the withdrawal, but no longer says what the record it aliases to is.
+    if(group.rows.some(row=>row.fact.operation==='upsert')||!kindById.has(id))kindById.set(id,states.get(id)?.corrections.kind??kind);
   }
   for(const {place} of chosenPlaces.values())if(place.auto)kindById.set(ids.get('climbing_ingest:'+place.id)!,sourceRecordKind(place.kind));
   const ref=(group:Group,subject:string)=>ids.get(prefix(group.producer)+':'+group.sourceId+':'+subject)??known(prefix(group.producer)+':'+group.sourceId+':'+subject)??
@@ -157,6 +160,9 @@ export function planSourceProjection(heads:readonly SourceHead[],states:Readonly
     claim.revision=Math.max(through,claim.revision,(previous?.revision??0)+1);
     outputs.set(outputKey,{id,contribution:claim,aliases:additional.filter(alias=>!known(alias)||known(alias)===id)});
   };
+  // Sectors another source has already placed by their boulders, found once rather than per subject.
+  const fixedSectors=new Set([...states.values()].filter(({record:r})=>r.parentId&&r.stage!=='ARCHIVED'&&['BOULDER','LOW_CLIFF'].includes(r.kind)&&
+    r.spatial.point&&['PRECISE','APPROXIMATE'].includes(r.spatial.precision)).map(({record:r})=>r.parentId!));
   for(const group of groups.values()){
     const id=ids.get(group.key)!,kind=kinds.get(group.key);if(!kind)continue;
     const parents=statedParents(group),place=parents.place;
@@ -193,8 +199,7 @@ export function planSourceProjection(heads:readonly SourceHead[],states:Readonly
       ((row.fact.value as {normalization?:{warnings?:string[]}})?.normalization?.warnings??[]).includes(WHEREABOUTS_WARNING)).sort((a,b)=>b.sequence-a.sequence)[0]:undefined;
     const where=whereabouts?(whereabouts.fact.value as {normalized?:{geometry?:{type:string;coordinates:[number,number]}};positionalUncertainty?:{horizontalMetres?:number}}):undefined;
     // A sector another source has already placed by its boulders needs no whereabouts.
-    const fixedAlready=[...states.values()].some(s=>s.record.parentId===id&&s.record.stage!=='ARCHIVED'&&['BOULDER','LOW_CLIFF'].includes(s.record.kind)&&
-      s.record.spatial.point&&['PRECISE','APPROXIMATE'].includes(s.record.spatial.precision));
+    const fixedAlready=fixedSectors.has(id);
     if(whereabouts&&!fixedAlready&&!contribution.fields.spatial.point&&where?.normalized?.geometry?.type==='Point'&&typeof where.positionalUncertainty?.horizontalMetres==='number'){
       const radius=where.positionalUncertainty.horizontalMetres;
       contribution.fields.spatial={point:{type:'Point',coordinates:where.normalized.geometry.coordinates},footprint:PolygonSchema.nullable().parse(outlineAround([where.normalized.geometry.coordinates],radius)),

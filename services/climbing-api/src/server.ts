@@ -82,7 +82,8 @@ export function createClimbingServer(input:{store:CoreStore;authorization:Author
   server.setErrorHandler((error,_request,reply)=>{
     if(error instanceof AuthorizationFailure)return reply.code(error.status).send({error:'authorization_required'});
     if(error instanceof CoreUnavailable)return reply.code(404).send({error:'record_unavailable'});
-    if(error instanceof CoreConflict)return reply.code(409).send({error:error.code});
+    // The reason names the rule that refused it, so a producer can act on it.
+    if(error instanceof CoreConflict)return reply.code(409).send({error:error.code,message:error.message});
     if(error instanceof RockdevSharedApproachError)return reply.code(['revision_conflict','missing_owner_context','idempotency_conflict','no_change'].includes(error.code)?409:
       ['resource_not_found','resource_unavailable'].includes(error.code)?404:422).send({error:error.code});
     if(error instanceof EditorBrowseCursorError)return reply.code(409).send({error:'browse_changed'});
