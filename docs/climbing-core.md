@@ -1243,3 +1243,7 @@ After 1.13.26 most of a delivery's plan was spent routing every source's access 
 ## Sectors shaped like everything else — 2026-11-09 (1.13.28)
 
 An imported sector used to hug its boulders: a 15 m disc round each, the triangles between near neighbours, and a 15 m strip to every group standing apart. Outlying groups came out as bulbs on narrow strips, unlike areas and regions. A sector is now drawn the way areas are: its boulders' convex hull with the 15 m sector margin. Where that hull would take in another place's boulder, the sector hugs its own boulders as before. Overlaps between sibling hulls are shared out by the same member cells as for areas, so sectors never merge or cover each other. Outline refresh algorithm 6 republishes containers and rough boulders.
+
+## Merge with the topo preview fix — 2026-11-09 (1.13.29)
+
+1.13.29 is 1.13.28 together with main's topo preview fix (PR #40, published there as 1.13.21: the retry stays under its message). The owner service is unchanged from 1.13.28.
