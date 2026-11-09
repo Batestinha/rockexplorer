@@ -1285,3 +1285,7 @@ The outline cache's fingerprint reads every container and boulder (about 165 ms 
 
 - `GET /v1/climbing/sources/:id/corrected-positions` read every corrected record's whole change history on every producer call (about 15 ms per record, 0.4–0.9 s per call). When a record's corrected point was set can only change with the record, so the time is now kept per record and revision and read again only for records that changed. Same output.
 - Health checks: the API is probed every 60 s (start period 60 s, probed every 5 s until healthy, 3 retries); the database every 30 s (start period 120 s, probed every 2 s until healthy, 4 retries), about two minutes to unhealthy as before.
+
+## A lost database connection is not fatal — 2026-11-09 (1.13.37)
+
+The owner's database pool had no `error` listener, so the database ending an idle connection (the owner DB recreation of 11-09 20:53) ended the API process until its restart policy brought it back. The pool now logs `climbing-database-idle-connection-lost` and carries on; checked against a throwaway database by terminating an idle backend.
