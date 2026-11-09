@@ -28,6 +28,9 @@ let pool:pg.Pool|undefined;
 try{
   pool=new pg.Pool({connectionString:await privateFile('CLIMBING_DATABASE_URL_FILE',4096),max:8,options:'-c jit=off',
     connectionTimeoutMillis:5000,query_timeout:30000,idleTimeoutMillis:30000});
+  // An idle connection the database ends (a restart, an administrator command) is dropped from the pool and logged;
+  // without a listener the pool's 'error' event ends the whole process (11-09, owner DB recreation).
+  pool.on('error',error=>console.error(JSON.stringify({event:'climbing-database-idle-connection-lost',reason:error.message.slice(0,200)})));
   const ready=async()=>{const version=(await pool!.query('SELECT max(version)::int version FROM climbing.migrations')).rows[0]?.version;
     if(version!==11)throw Error('Climbing migration mismatch');
     await pool!.query('SELECT postgis_version()');};await ready();
