@@ -1270,3 +1270,7 @@ User rule: every problem grade is a Font boulder grade with capital letters, eve
 - Media synchronization backs off a failing provider (5 s doubling to 5 min) and logs why, instead of retrying every 5 s.
 - `repair-source-integrity` previews without the write lock and applies when the changes are the ones reviewed (nothing left to do is success), so deliveries no longer force previews again or producer pauses.
 - A displayed approach drops short snapping hooks and, when it stops short of its sector, is joined to the sector's current outline from where it comes nearest (gaps up to 150 m).
+
+## Outline fingerprint once per change — 2026-11-09 (1.13.34)
+
+The outline cache's fingerprint reads every container and boulder (about 165 ms of database time) and ran on every replica page and editor snapshot, often twice. Every record change writes a change row, so the fingerprint is now computed once per change sequence and scope and reused until the sequence moves.
