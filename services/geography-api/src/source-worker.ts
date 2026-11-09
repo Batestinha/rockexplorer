@@ -5,12 +5,7 @@ import {acquireScanningSource,scanningSourceAdapters} from './scanning-source-ad
 import {parseScanningSourceFeature,hashScanningSourceFeature} from './scanning-source-feature-codec.js';
 
 type Claim={id:string;source_id:string;source_revision:string;adapter:Parameters<typeof acquireScanningSource>[0];reason:string;requested_by:string|null;claim_token:string;attempt:number};
-export async function pendingSourceWork(pool:Pick<DatabasePool,'query'>){
-  return Boolean((await pool.query(`SELECT EXISTS(SELECT 1 FROM rockexplorer.geographic_sources s JOIN rockexplorer.source_publication_policies p ON p.source_id=s.id
-    WHERE s.enabled AND p.publication_allowed AND s.adapter_key=ANY($1::text[]) AND (
-      ((s.next_refresh_at IS NULL OR s.next_refresh_at<=clock_timestamp()) AND NOT EXISTS(SELECT 1 FROM rockexplorer.source_jobs j WHERE j.source_id=s.id AND j.state IN ('PENDING','RUNNING')))
-      OR EXISTS(SELECT 1 FROM rockexplorer.source_jobs j WHERE j.source_id=s.id AND j.state IN ('PENDING','RUNNING') AND (j.claim_until IS NULL OR j.claim_until<clock_timestamp())))) pending`,[[...scanningSourceAdapters.keys()]])).rows[0]?.pending);
-}
+export {pendingSourceWork} from './pending-source-work.js';
 /** Public, permission-registered geography only. Claims and staged pages are
  * separate from immutable snapshots, so partial or failed acquisitions cannot
  * become visible through the provider. */
