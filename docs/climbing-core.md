@@ -1231,3 +1231,7 @@ A 409 reply now carries the conflict's message beside its code (`{error, message
 ## A folded sector no longer decides its area's kind — 2026-11-09 (1.13.25)
 
 When a source folds a sector into its same-named area, the sector's subject keeps its key (so its withdrawal lands) but aliases to the area. Before, that fully withdrawn subject still told the import plan the record was a SECTOR, so parkings and approaches of the source took the area as their sector and the owner refused the delivery (Monte Rodel, "PARKING … sectorIds needs SECTOR, found AREA"). A subject the source has withdrawn entirely no longer says what kind the record it aliases to is.
+
+## Faster source deliveries — 2026-11-09 (1.13.26)
+
+Each delivery re-plans every source under the climbing write lock. The plan asked, for every source subject, whether another source had already placed its sector by scanning all records; that is now one pass per plan. On the 11-09 production graph (30,234 facts, 5,638 records) the plan takes 3.5 s instead of 8.0 s locally (about 12–16 s → 6–7 s on the host), with byte-identical output. The approach network is already kept warm by the API (34–47 ms once its shards are cached), so it needed no change.
