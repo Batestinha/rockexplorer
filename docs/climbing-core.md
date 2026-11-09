@@ -1247,3 +1247,9 @@ An imported sector used to hug its boulders: a 15 m disc round each, the triangl
 ## Merge with the topo preview fix — 2026-11-09 (1.13.29)
 
 1.13.29 is 1.13.28 together with main's topo preview fix (PR #40, published there as 1.13.21: the retry stays under its message). The owner service is unchanged from 1.13.28.
+
+## Every boulder grade reads as Font — 2026-11-09 (1.13.31)
+
+User rule: every problem grade is a Font boulder grade with capital letters, even where the guide prints lower case (6a → 6A, 7b+ → 7B+, 6b/c → 6B/C, 7c/8a → 7C/8A, 6c/+ → 6C/+); otherwise it reads like French sport. V-scale converts to Font (VB 3, V0 4, V0+ 4+, V1 5, V2 5+, V3 6A, V4 6B, V5 6C, V6 7A, V7 7A+, V8 7B) and Roman numerals read as Font (III 3, IV 4, IV+ 4+, V 5, V+ 5+). Suggested extensions, pending user confirmation: V0- 3+, V9 7C, V10 7C+, V11 8A, V12 8A+, V13 8B, V14 8B+, V15 8C, V16 8C+, V17 9A, III+ 3+. A trailing dot or degree sign is dropped; annotations stay as printed ("V1 CS" → "5 CS", "7A+/7A(drop-off)").
+
+`normalizeGrade` (src/climbing/grade-normalize.ts) applies when the effective record is resolved (`resolveRecordState`, `newHumanRecord`) and in the legacy backfill. Contributions, corrections and Rockingest facts keep the printed grade. A value that is not a boulder grade (aid grades A0/A1, "6c/A1 (7a+/b)") stays exactly as printed, system included; an explicitly stated other system is left alone. Font grades are shown bare, as unspecified grades were. The owner operator command `refresh-grades` republishes stored records once (decision `release:font-grades-v1`), writing exactly what resolving each record gives. On the 11-09 owner database 1,619 of 1,681 graded records change and none is left unrecognised.
