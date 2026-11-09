@@ -1219,3 +1219,7 @@ apply refuses when the snapshot (facts, records or release) changed in between.
 When the geography service publishes a new release, the next source delivery or
 repair re-snaps imported lines onto it, since the plan is recomputed from the
 retained facts each time.
+
+## Refusals name their rule; slower API healthcheck — 2026-11-09 (1.13.23)
+
+A 409 reply now carries the conflict's message beside its code (`{error, message}`), so a producer whose delivery is refused can see which hierarchy or identity rule fired. The API healthcheck runs every 30 s instead of 10 s (2 retries, 75 s start period probed every 5 s), with the same time to unhealthy.
