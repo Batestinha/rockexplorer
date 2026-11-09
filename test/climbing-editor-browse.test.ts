@@ -63,4 +63,11 @@ describe('editor inventory reads the shared graph',()=>{
     expect(nodes[0]!.path.at(-2)).toEqual({nodeId:'photo:photo',kind:'PHOTO',name:'Photo 2026-10-01'});
     expect(index(records).nodes({parentNodeId:'place:boulder'}).find(n=>n.photoId==='photo')?.hasChildren).toBe(true);
   });
+
+  it('shows a grade a source printed without a system as its value alone',()=>{
+    const records=fixture(),problem=records[4]!;
+    problem.grade={system:'UNSPECIFIED',value:'7c'};
+    const node=index(records).nodes({}).find(n=>n.problemId===problem.id);
+    expect(node?.grade).toBe('7c');
+  });
 });
