@@ -1262,3 +1262,11 @@ User rule: every problem grade is a Font boulder grade with capital letters, eve
 - The explorer snapshot is built on its own connection; requests waiting for a shared build no longer hold one, so a burst of editor reads cannot drain the pool (11-09 10:56 "climbing_unavailable").
 - Unexpected failures are logged with their class, PostgreSQL code, the start of the message and where they were thrown; the reply body is unchanged.
 - Where a sector must still hug its boulders (its hull would take in another place's boulder), a group standing apart joins the main body by a lobe as wide as the group, not a 15 m strip, and the ground is closed by 25 m so no neck narrower than 50 m remains: one rounded piece (Vouzela, Baixa Tensão). Outline refresh algorithm 7.
+
+## Less CPU for the editor map, steadier replays, approaches that meet their sector — 2026-11-09 (1.13.33)
+
+- Every owner delivery invalidated the editor's explorer snapshot, and the next pan rebuilt it whole (6 s for the active view, 12 s with archived places). A snapshot is now still served for up to two minutes when only service deliveries changed the graph since it was built; a person's edit still shows at once.
+- One editor places index per snapshot, and the serialized viewport pages (last 64 queries) and the 8 MB workspace it answers, are kept with it: panning or reopening the workspace no longer rebuilds or serializes again, and each body is serialized once instead of twice.
+- Media synchronization backs off a failing provider (5 s doubling to 5 min) and logs why, instead of retrying every 5 s.
+- `repair-source-integrity` previews without the write lock and applies when the changes are the ones reviewed (nothing left to do is success), so deliveries no longer force previews again or producer pauses.
+- A displayed approach drops short snapping hooks and, when it stops short of its sector, is joined to the sector's current outline from where it comes nearest (gaps up to 150 m).

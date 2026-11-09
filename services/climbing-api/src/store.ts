@@ -34,7 +34,11 @@ const visible=(includeArchived:boolean)=>`id IN(SELECT id FROM climbing.${includ
 /** This pool belongs only to the climbing service. Applications never receive
  * its credentials. A write, its aliases, history and acknowledgement commit once. */
 export class ClimbingStore{
-  private readonly explorerCache=new Map<string,{sequence:string;value:Promise<ClimbingExplorerIndex>}>();
+  private readonly explorerCache=new Map<string,{sequence:string;builtAt:number;settled:boolean;value:Promise<ClimbingExplorerIndex>}>();
+  /** How long a snapshot is still served when only service deliveries changed the graph since it was built. A
+   * person's edit always shows at once; an import shows within this, instead of every delivery rebuilding the
+   * whole snapshot while someone pans the editor map. */
+  static readonly SERVICE_STALENESS_MS=120_000;
   constructor(private readonly pool:Pool){}
   async sharing(id:string,visibilities:readonly Visibility[]){
     RecordIdSchema.parse(id);
@@ -166,9 +170,15 @@ export class ClimbingStore{
     const sequence=(await this.pool.query('SELECT coalesce(max(sequence),0)::text sequence FROM climbing.changes')).rows[0].sequence as string;
     const scope=JSON.stringify([[...new Set(visibilities)].sort(),includeArchived]);
     let cached=this.explorerCache.get(scope);
+    if(cached&&cached.sequence!==sequence&&cached.settled&&Date.now()-cached.builtAt<ClimbingStore.SERVICE_STALENESS_MS&&
+      !(await this.pool.query(`SELECT EXISTS(SELECT 1 FROM climbing.changes WHERE sequence>$1::bigint AND sequence<=$2::bigint
+        AND actor NOT LIKE 'service:%') human`,[cached.sequence,sequence])).rows[0].human)
+      return cached.value;
     if(cached?.sequence!==sequence){
-      cached={sequence,value:this.buildExplorer(visibilities,includeArchived)};
-      this.explorerCache.set(scope,cached);
+      const entry:{sequence:string;builtAt:number;settled:boolean;value:Promise<ClimbingExplorerIndex>}=
+        {sequence,builtAt:Date.now(),settled:false,value:this.buildExplorer(visibilities,includeArchived)};
+      entry.value.then(()=>{entry.settled=true;},()=>undefined);
+      cached=entry;this.explorerCache.set(scope,cached);
     }
     try{return await cached.value;}catch(error){if(this.explorerCache.get(scope)===cached)this.explorerCache.delete(scope);throw error;}
   }
