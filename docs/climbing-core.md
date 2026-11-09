@@ -1223,3 +1223,7 @@ retained facts each time.
 ## Refusals name their rule; slower API healthcheck — 2026-11-09 (1.13.23)
 
 A 409 reply now carries the conflict's message beside its code (`{error, message}`), so a producer whose delivery is refused can see which hierarchy or identity rule fired. The API healthcheck runs every 30 s instead of 10 s (2 retries, 75 s start period probed every 5 s), with the same time to unhealthy.
+
+## Relationship refusals name the holder — 2026-11-09 (1.13.24)
+
+"Missing or invalid climbing relationship: <id>" now also says which record holds the reference, through which field, the kind it needs and the kind it found, so a refused delivery can be traced to the record that breaks the hierarchy.
