@@ -1,5 +1,5 @@
 import {z} from 'zod';
-import {ClimbingExplorerIndex} from './explorer.js';
+import {ClimbingExplorerIndex,shownGrade} from './explorer.js';
 import {RecordIdSchema,type ClimbingRecord} from './model.js';
 import {CharacteristicReadValueSchema,type CharacteristicReadValue} from './characteristics.js';
 import {CharacteristicFilterQueryParameterV2Schema,matchesCharacteristicPath,type CharacteristicFilterValue} from './characteristic-filters.js';
@@ -76,7 +76,7 @@ export class ClimbingEditorBrowseIndex{
       const node:Node={nodeId:identity(record),parentNodeId:path.at(-2)?.nodeId??null,kind:kind(record),name:record.name,path,
         placeId:mapRecord?.id??null,candidateId:null,photoId:null,problemId:record.kind==='PROBLEM'?record.id:null,
         mapPlaceId:mapRecord?.id??null,stage:record.stage,archiveState:lineage.some(r=>r.stage==='ARCHIVED')?'ARCHIVED':'ACTIVE',
-        lastEditedAt:item.updatedAt,grade:record.grade?[record.grade.system,record.grade.value].join(' '):null,
+        lastEditedAt:item.updatedAt,grade:record.grade?shownGrade(record.grade):null,
         description:record.description||null,characteristics:record.characteristics.map(value=>({...value,resolution:'DIRECT',
           sourceSubject:{kind:record.kind==='PROBLEM'?'PROBLEM':'PLACE',subjectId:record.id}})),matched:true,hasChildren:false};
       this.entries.set(node.nodeId,{node,record,lineage,featureKind:record.kind});
