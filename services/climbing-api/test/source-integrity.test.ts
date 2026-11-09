@@ -95,6 +95,8 @@ describe('source relationship integrity',()=>{
     expect(apply()).toEqual([]);
     states.get(id)!.corrections.parentId=aliases.get('climbing_ingest:guide:sector')!;
     states.get(id)!.record.parentId=states.get(id)!.corrections.parentId!;
-    expect(apply()).toEqual([]);expect(states.get(id)!.record.parentId).toBe(aliases.get('climbing_ingest:guide:sector'));
+    // A problem filed under the sector is held as a draft (problem_without_boulder), so one pass may change visibility;
+    // after that the person's parent correction stands and nothing churns.
+    apply();expect(apply()).toEqual([]);expect(states.get(id)!.record.parentId).toBe(aliases.get('climbing_ingest:guide:sector'));
   });
 });

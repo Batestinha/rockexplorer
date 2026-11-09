@@ -214,6 +214,23 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
     // The evidence keeps what the reading calculated.
     expect((await pool.query("SELECT state#>'{record,spatial,point}' p FROM climbing.records WHERE id=$1",[east.id])).rows[0].p).toEqual(point(-6+dx(3000),y));
   });
+  it('keeps a sketch-only sector as its sketch draws it and pulls in only a far outlier',async()=>{
+    const area=await create(record('AREA',region)),y=49,own=await imported(area);
+    const dx=(metres:number)=>metres/(111_320*Math.cos(y*Math.PI/180)),dy=(metres:number)=>metres/110_540;
+    const sketch=(x:number,yy:number)=>{const b=record('BOULDER',own);
+      return {...b,spatial:{...b.spatial,point:point(x,yy),precision:'SKETCH' as const,horizontalUncertaintyMetres:1000}};};
+    // Ten boulders the sketch spreads over 180 m, none located, and one the calculation threw 3 km out.
+    const core=Array.from({length:10},(_,i)=>sketch(-1.5+dx(i*20),y+dy((i%3)*30)));
+    for(const b of core)await create(b);
+    const far=sketch(-1.5+dx(3000),y);await create(far);
+    const sector=await store.record(own,scopes);
+    for(const b of core){const shown=await store.record(b.id,scopes);expect(shown.spatial.point).toEqual(b.spatial.point);}
+    const pulled=(await store.record(far.id,scopes)).spatial.point!;
+    expect(pulled.coordinates[0]).toBeGreaterThan(-1.5+dx(180));expect(pulled.coordinates[0]).toBeLessThan(-1.5+dx(400));
+    expect(await covers(sector.spatial.footprint,pulled)).toBe(true);
+    // Drawn round the sketch's own spread like any sector, not squashed into a 60 m circle.
+    expect(await squareMetres(sector.spatial.footprint)).toBeGreaterThan(180*60);
+  });
   it('joins boulder groups of one sector that stand apart into one piece of ground',async()=>{
     const area=await create(record('AREA',region)),y=43,sector=await imported(area);
     const dx=(metres:number)=>metres/(111_320*Math.cos(y*Math.PI/180)),spots=[0,10,20,30,140,150,160].map(m=>-4+dx(m));

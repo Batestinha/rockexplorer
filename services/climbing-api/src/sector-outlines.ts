@@ -157,17 +157,23 @@ async function outlineShapes(db:Pick<PoolClient,'query'>,visibilities:readonly V
       -- What anchors a place's rough boulders: its really located boulders, else the place's own stated anchor,
       -- else the middle of the rough boulders themselves.
       SELECT g.parent,coalesce(ST_Collect(g.point) FILTER(WHERE NOT g.rough),
-          ST_SetSRID(ST_GeomFromGeoJSON(NULLIF(p.r->'spatial'->'point','null'::jsonb)),4326),ST_Centroid(ST_Collect(g.point))) anchor
+          ST_SetSRID(ST_GeomFromGeoJSON(NULLIF(p.r->'spatial'->'point','null'::jsonb)),4326),
+          -- The median, not the centroid: one boulder thrown kilometres out must not drag the anchor after it.
+          ST_GeometricMedian(ST_Collect(g.point))) anchor,
+        bool_or(NOT g.rough) located
       FROM given g LEFT JOIN visible p ON p.id=g.parent GROUP BY g.parent,p.r HAVING bool_or(g.rough)
     ), shrink AS (
-      SELECT a.parent,c.middle,
-        coalesce((SELECT max(ST_Distance(c.middle::geography,d.geom::geography)) FROM ST_Dump(a.anchor) d),0)+${PROVISIONAL_REACH_METRES} allowed,
-        (SELECT max(ST_Distance(c.middle::geography,g.point::geography)) FROM given g WHERE g.parent=a.parent AND g.rough) reach
+      -- With located boulders the anchor is their spread. With none, the sketch's own layout is the best there is:
+      -- its core (twice the median distance from the middle) stays as drawn, and only boulders beyond it move in.
+      SELECT a.parent,c.middle,CASE WHEN a.located
+          THEN coalesce((SELECT max(ST_Distance(c.middle::geography,d.geom::geography)) FROM ST_Dump(a.anchor) d),0)
+          ELSE coalesce((SELECT 2*percentile_cont(.5) WITHIN GROUP(ORDER BY ST_Distance(c.middle::geography,g.point::geography))
+            FROM given g WHERE g.parent=a.parent AND g.rough),0) END+${PROVISIONAL_REACH_METRES} allowed
       FROM anchors a CROSS JOIN LATERAL (SELECT ST_Centroid(a.anchor) middle) c
     ), located AS (
-      SELECT g.id,g.parent,g.rough,g.point given,CASE WHEN g.rough AND s.reach>s.allowed THEN
-        ST_Translate(ST_Scale(ST_Translate(g.point,-ST_X(s.middle),-ST_Y(s.middle)),s.allowed/s.reach,s.allowed/s.reach),
-          ST_X(s.middle),ST_Y(s.middle)) ELSE g.point END point
+      SELECT g.id,g.parent,g.rough,g.point given,CASE WHEN g.rough AND ST_Distance(s.middle::geography,g.point::geography)>s.allowed THEN
+        -- Pulled in along its own bearing to the edge of what the anchor allows; nearer boulders keep their places.
+        ST_Project(s.middle::geography,s.allowed,ST_Azimuth(s.middle,g.point))::geometry ELSE g.point END point
       FROM given g LEFT JOIN shrink s ON s.parent=g.parent
     ), ancestry AS (
       -- A guide puts boulders in one sector because they stand together, so every located boulder lies inside its
