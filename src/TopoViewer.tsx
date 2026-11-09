@@ -21,7 +21,9 @@ export function TopoViewer({url,alt,presentation,problems=[],pending=false,error
   return <figure className="rockexplorer-topo">
     {url?<Image src={url} alt={alt} className="boulder-photo" referrerPolicy="no-referrer" onError={()=>setFailed(true)} preview={{mask:t('Open large viewer')}}/>:
       !error?<Skeleton.Image active/>:null}
-    {error||failed?<Alert type="warning" message={t('Preview unavailable')} description={error} action={onRetry?<Button onClick={()=>{setFailed(false);onRetry();}}>{t('Retry preview')}</Button>:null}/>:null}
+    {/* The retry sits under the message: beside it, a long translated label squeezed the text to one letter per line on phones. */}
+    {error||failed?<Alert type="warning" message={t('Preview unavailable')} description={<>{error?<div>{error}</div>:null}
+      {onRetry?<Button size="small" style={{marginTop:8}} onClick={()=>{setFailed(false);onRetry();}}>{t('Retry preview')}</Button>:null}</>}/>:null}
     {pending?<Typography.Text type="secondary">{t('Updating preview…')}</Typography.Text>:null}
     {actions?<div className="rockexplorer-topo-actions" role="group" aria-label={t('Photo actions')}>{actions}</div>:null}
     {rows.length?<figcaption><ol className="rockexplorer-topo-routes">{rows.map(row=><li key={row.id} value={row.number}>
