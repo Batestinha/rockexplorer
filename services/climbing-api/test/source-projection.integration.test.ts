@@ -10,6 +10,7 @@ import {reviewedFactHashInput} from '../../../src/climbing/spatial-observations.
 import {sourcePayload,sourcePointValue} from './source-fixtures.js';
 import {assertClimbingGraph} from '../../../src/climbing/model.js';
 import {repairSourceAccess} from '../src/repair-source-access.js';
+import {repairSourceIntegrity} from '../src/repair-source-integrity.js';
 
 const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
 (connectionString?describe:describe.skip)('source projection owner transaction',()=>{
@@ -120,4 +121,31 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
     expect(Number((await pool.query('SELECT count(*) n FROM climbing.changes WHERE mutation_id=$1',[mutation])).rows[0].n)).toBeGreaterThan(0);
   });
 
+  it('applies a reviewed integrity replay although unrelated deliveries landed after the preview',async()=>{
+    const store=new ClimbingStore(pool),projector=new SourceProjector(store);
+    const ledger=new SourceFactLedger(pool,(client,input)=>projector.project(client,input));
+    const deliver=async(payload:ReturnType<typeof sourcePayload>)=>{
+      for(const f of payload.facts){f.factSha256=canonicalHash(reviewedFactHashInput(f));f.approval.factSha256=f.factSha256;}
+      const authorizationId=randomUUID();
+      await ledger.receive(payload,{kind:'HUMAN',authorizationId,actor:{id:payload.submittedByUserId,decisionId:authorizationId},
+        recheck:async()=>({evidenceSha256:'a'.repeat(64),sources:[{sourceDocumentId:payload.sourceDocumentId,sha256:payload.sourceSha256}]})});};
+    const first=sourcePayload();await deliver(first);
+    const alias='climbing_ingest:'+first.sourceId+':boulder',boulder=await store.record(alias,['PUBLIC','MEMBERS','PRIVATE']);
+    // The stored contribution drifts from what the source states; the replay restores it.
+    const old=(await pool.query('SELECT state FROM climbing.records WHERE id=$1',[boulder.id])).rows[0].state;
+    for(const c of old.contributions)if(c.key===alias)c.fields.name='Drifted';
+    await pool.query('UPDATE climbing.records SET state=$2 WHERE id=$1',[boulder.id,JSON.stringify(old)]);
+    const mutation=randomUUID(),preview=await repairSourceIntegrity(pool,mutation);
+    expect(preview.applied).toBe(false);expect(preview.changes.some((c:{id:string})=>c.id===boulder.id)).toBe(true);
+    // A wrong review is refused while there is something to apply.
+    await expect(repairSourceIntegrity(pool,randomUUID(),'0'.repeat(64))).rejects.toThrow('differ from the reviewed preview');
+    // Another source is delivered between preview and apply. Every delivery re-plans all sources, so it already
+    // restored the drift: apply finds nothing left and succeeds without asking for a new preview.
+    const other=sourcePayload();for(const f of other.facts)if(f.field==='name')f.value='Unrelated boulder far away';
+    await deliver(other);
+    const result=await repairSourceIntegrity(pool,mutation,preview.planSha256);expect(result.changes).toEqual([]);
+    expect(result.applied).toBe(true);expect((await repairSourceIntegrity(pool,mutation,preview.planSha256)).replayed).toBe(true);
+    expect((await pool.query('SELECT state FROM climbing.records WHERE id=$1',[boulder.id])).rows[0].state.contributions
+      .find((c:{key:string})=>c.key===alias).fields.name).not.toBe('Drifted');
+  });
 });

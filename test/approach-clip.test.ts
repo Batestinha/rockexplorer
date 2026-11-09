@@ -1,5 +1,5 @@
 import {describe,it,expect} from 'vitest';
-import {approachSectorArrival,clipLineAtArrival,lineMetres,pointReachesSector,type SectorPolygon} from '../src/map/approach-clip.js';
+import {approachSectorArrival,clipLineAtArrival,lineMetres,meetSectorEdge,pointReachesSector,withoutSpurs,type SectorPolygon} from '../src/map/approach-clip.js';
 import {accessLineFeatures} from '../src/map/access-presentation.js';
 
 // Sector: lon -8.999..-8.99, lat 38..38.01. The approach comes from the west along lat 38.005.
@@ -47,5 +47,25 @@ describe('clipping a drawn line at its arrival',()=>{
     expect((features.at(-1)!.geometry as GeoJSON.LineString).coordinates.at(-1)).toEqual(arrival);
     const whole=accessLineFeatures({id:'route',name:'Approach',coordinates:path,connectorRanges:[[0,1]]});
     expect((whole.at(-1)!.geometry as GeoJSON.LineString).coordinates.at(-1)).toEqual(path.at(-1));
+  });
+});
+
+describe('approach ends shown as walked',()=>{
+  const m=(metres:number)=>metres/111_320;
+  it('drops a short hook where snapping turned back on itself, and keeps a real switchback',()=>{
+    // East 100 m, a 6 m hook back west, then on east: the hook goes.
+    const hooked:[number,number][]=[[-9,38],[-9+m(100),38],[-9+m(94),38+m(1)],[-9+m(200),38]];
+    const cleaned=withoutSpurs(hooked);expect(cleaned).toHaveLength(3);
+    for(let i=1;i<cleaned.length;i++)expect(cleaned[i]![0]).toBeGreaterThan(cleaned[i-1]![0]);
+    // A switchback with 40 m legs stays.
+    const switchback:[number,number][]=[[-9,38],[-9+m(40),38+m(5)],[-9,38+m(10)],[-9+m(40),38+m(15)]];
+    expect(withoutSpurs(switchback)).toHaveLength(4);
+  });
+  it('meets the sector edge when the path stops short, from where it comes nearest',()=>{
+    // Stops 0.001 deg (about 88 m) west of the sector after wandering back.
+    const short:[number,number][]=[[-9.002,38.005],[-9.0005,38.005],[-9.0008,38.0052]];
+    const met=meetSectorEdge(sector,short)!;
+    expect(met.at(-1)).toEqual([-8.999,38.005]);expect(met).toHaveLength(3);
+    expect(meetSectorEdge(sector,[[-9.1,38.005],[-9.05,38.005]])).toBeUndefined();
   });
 });

@@ -1262,3 +1262,21 @@ User rule: every problem grade is a Font boulder grade with capital letters, eve
 - The explorer snapshot is built on its own connection; requests waiting for a shared build no longer hold one, so a burst of editor reads cannot drain the pool (11-09 10:56 "climbing_unavailable").
 - Unexpected failures are logged with their class, PostgreSQL code, the start of the message and where they were thrown; the reply body is unchanged.
 - Where a sector must still hug its boulders (its hull would take in another place's boulder), a group standing apart joins the main body by a lobe as wide as the group, not a 15 m strip, and the ground is closed by 25 m so no neck narrower than 50 m remains: one rounded piece (Vouzela, Baixa Tensão). Outline refresh algorithm 7.
+
+## Less CPU for the editor map, steadier replays, approaches that meet their sector — 2026-11-09 (1.13.33)
+
+- Every owner delivery invalidated the editor's explorer snapshot, and the next pan rebuilt it whole (6 s for the active view, 12 s with archived places). A snapshot is now still served for up to two minutes when only service deliveries changed the graph since it was built; a person's edit still shows at once.
+- One editor places index per snapshot, and the serialized viewport pages (last 64 queries) and the 8 MB workspace it answers, are kept with it: panning or reopening the workspace no longer rebuilds or serializes again, and each body is serialized once instead of twice.
+- Media synchronization backs off a failing provider (5 s doubling to 5 min) and logs why, instead of retrying every 5 s.
+- `repair-source-integrity` previews without the write lock and applies when the changes are the ones reviewed (nothing left to do is success), so deliveries no longer force previews again or producer pauses.
+- A displayed approach drops short snapping hooks and, when it stops short of its sector, is joined to the sector's current outline from where it comes nearest (gaps up to 150 m).
+
+## Outline fingerprint once per change — 2026-11-09 (1.13.34)
+
+The outline cache's fingerprint reads every container and boulder (about 165 ms of database time) and ran on every replica page and editor snapshot, often twice. Every record change writes a change row, so the fingerprint is now computed once per change sequence and scope and reused until the sequence moves.
+
+## Grade chips and background work in the shared UI — 2026-11-09 (1.13.35)
+
+- A grade is never shown as part of a problem's name: `GradeChip` puts it after the name as a small rounded chip (user, 11-09) in topo legends, place panels and the list views.
+- `BackgroundWorkChip` shows what an application is running in its header: "Background · N running" with a dot, and "Held back while the apps are in use" while people use the apps. Clicking opens the tasks grouped by activity (title, stage, progress, state chip, started-ago, link). It reads `GET /platform-api/v1/background-work?source=<rockdev|catalog>` (contract `topomare.background-work.v1`, mirrored here), polls every 30 s while the page is visible and every 10 s while open, never in hidden tabs, backs off on errors and hides on 401/403. Mount it in Rockdev's AppShell actions and RockDB's header actions.
+- Applications vendoring this version also get 1.13.33's approach display: hooks dropped and approaches meeting their sector's current edge.

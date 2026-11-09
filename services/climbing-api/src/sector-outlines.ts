@@ -48,6 +48,7 @@ const seededPieces=(shape:string,seeds:string)=>`(SELECT CASE WHEN count(*) FILT
   FROM (SELECT part_.geom,EXISTS(SELECT 1 FROM ST_Dump(${seeds}) seed_ WHERE ST_Covers(part_.geom,seed_.geom)) seeded
     FROM ST_Dump(${shape}) part_) piece_)`;
 type OutlineEntry={key:string;rows:Promise<OutlineRow[]>};
+const fingerprints=new WeakMap<object,Map<string,{sequence:string;key:string}>>();
 const outlineCache=new WeakMap<object,Map<string,OutlineEntry>>();
 
 /** A moved/withdrawn/new member changes its sector's presentation even when a
@@ -129,7 +130,14 @@ async function outlineShapes(db:Pick<PoolClient,'query'>,visibilities:readonly V
   const readable=includeArchived?'editor_readable_ids':'readable_ids',scope=JSON.stringify([[...visibilities].sort(),includeArchived]);
   // Cache only display inputs. Source delivery receipts and unrelated metadata
   // must not make every pan/detail request rebuild the same complete geometry.
-  const fingerprint=async()=>(await db.query<{key:string}>(`WITH visible AS(
+  // The fingerprint reads every container and boulder (about 165 ms of database time). Every record change writes a
+  // change row, so it can only differ when the change sequence has moved: compute it once per sequence and scope.
+  const memo=fingerprints.get(cacheOwner)??new Map<string,{sequence:string;key:string}>();fingerprints.set(cacheOwner,memo);
+  const fingerprint=async()=>{
+    const sequence=(await db.query<{sequence:string}>('SELECT coalesce(max(sequence),0)::text sequence FROM climbing.changes')).rows[0]!.sequence;
+    const known=memo.get(scope);if(known?.sequence===sequence)return known.key;
+    const key=await fullFingerprint();memo.set(scope,{sequence,key});return key;};
+  const fullFingerprint=async()=>(await db.query<{key:string}>(`WITH visible AS(
     SELECT id,state->'record' r FROM climbing.records WHERE id IN(SELECT id FROM climbing.${readable}($1::text[]))
   ) SELECT md5(coalesce(jsonb_agg(jsonb_build_array(id,r->'kind',r->'parentId',r->'generated',r->'sources',r->'grouping',
     CASE WHEN (r->>'generated')::boolean AND r->'sources'='[]'::jsonb AND coalesce(r#>>'{grouping,membership}','AUTOMATIC')='AUTOMATIC'

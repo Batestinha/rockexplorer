@@ -48,7 +48,8 @@ try{
     authorization:new PlatformAuthorization(platformOrigin,platformToken),sourceIntake:{clients:sources.clients,service:intake}});
   await server.listen({host:'0.0.0.0',port:z.coerce.number().int().min(1).max(65535).parse(process.env.CLIMBING_PORT??8443)});
   const stopMedia=startMediaSynchronization(new MediaSynchronization(pool,store,new HttpMediaSnapshots(mediaProviders)),
-    ()=>console.error(JSON.stringify({event:'climbing-media-sync-retained-for-retry'})));
+    error=>console.error(JSON.stringify({event:'climbing-media-sync-retained-for-retry',
+      reason:error instanceof Error?error.constructor.name+': '+error.message.slice(0,200):'unknown'})));
   let closing:Promise<void>|undefined;const close=()=>closing??=(async()=>{await stopMedia();await server.close();await pool!.end();})();
   process.once('SIGTERM',()=>void close());process.once('SIGINT',()=>void close());
 }catch{await pool?.end();console.error(JSON.stringify({event:'climbing-startup-failed'}));process.exitCode=1;}

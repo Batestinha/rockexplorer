@@ -1,5 +1,5 @@
 import {createHash,timingSafeEqual} from 'node:crypto';
-import Fastify,{type FastifyRequest} from 'fastify';
+import Fastify,{type FastifyReply,type FastifyRequest} from 'fastify';
 import {z,ZodError} from 'zod';
 import {ClimbingCredentialSchema,type ClimbingPermission} from '@topomare/climbing-authorization';
 import {ClimbingRecordSchema,RecordIdSchema} from '../../../dist/climbing/model.js';
@@ -165,20 +165,36 @@ export function createClimbingServer(input:{store:CoreStore;authorization:Author
     const index=await input.store.explorer(auth.visibilities,query.archive!=='ACTIVE');
     return new ClimbingEditorBrowseIndex(index).page(query,digest);
   });
-  server.get('/v1/climbing/editor/places',async request=>{
+  // One places index per explorer snapshot, and the serialized pages and workspace it answers, so panning the editor
+  // map or reopening the workspace does not rebuild or re-serialize what the same snapshot already gave.
+  const editorPlaces=new WeakMap<object,{index:ClimbingEditorPlacesIndex;pages:Map<string,string>;workspace?:string}>();
+  const placesFor=(explorer:object)=>{let entry=editorPlaces.get(explorer);
+    if(!entry){entry={index:new ClimbingEditorPlacesIndex(explorer as ConstructorParameters<typeof ClimbingEditorPlacesIndex>[0]),pages:new Map()};editorPlaces.set(explorer,entry);}
+    return entry;};
+  const json=(reply:FastifyReply,body:string)=>reply.type('application/json; charset=utf-8').send(body);
+  server.get('/v1/climbing/editor/places',async(request,reply)=>{
     const auth=await authorize(request);if(auth.application!=='rockdev')throw new AuthorizationFailure(403);
     const query=ClimbingEditorPlacesQuerySchema.parse(request.query);
-    const index=new ClimbingEditorPlacesIndex(await input.store.explorer(auth.visibilities,query.archive!=='ACTIVE'));
-    const page=index.page(query,digest);
-    if(Buffer.byteLength(JSON.stringify(page))>30*1024*1024)throw new ClimbingExplorerBoundError('Editor map page exceeds its bound');
-    return page;
+    const places=placesFor(await input.store.explorer(auth.visibilities,query.archive!=='ACTIVE')),key=canonicalValue(query);
+    let body=places.pages.get(key);
+    if(body===undefined){
+      body=JSON.stringify(places.index.page(query,digest));
+      if(Buffer.byteLength(body)>30*1024*1024)throw new ClimbingExplorerBoundError('Editor map page exceeds its bound');
+      while(places.pages.size>=64)places.pages.delete(places.pages.keys().next().value!);
+      places.pages.set(key,body);
+    }
+    return json(reply,body);
   });
-  server.get('/v1/climbing/editor/workspace',async request=>{
+  server.get('/v1/climbing/editor/workspace',async(request,reply)=>{
     const auth=await authorize(request);if(auth.application!=='rockdev')throw new AuthorizationFailure(403);
     z.object({}).strict().parse(request.query);
-    const workspace=new ClimbingEditorPlacesIndex(await input.store.explorer(auth.visibilities,true)).workspace();
-    if(Buffer.byteLength(JSON.stringify(workspace))>30*1024*1024)throw new ClimbingExplorerBoundError('Editor workspace exceeds its bound');
-    return workspace;
+    const places=placesFor(await input.store.explorer(auth.visibilities,true));
+    if(places.workspace===undefined){
+      const body=JSON.stringify(places.index.workspace());
+      if(Buffer.byteLength(body)>30*1024*1024)throw new ClimbingExplorerBoundError('Editor workspace exceeds its bound');
+      places.workspace=body;
+    }
+    return json(reply,places.workspace);
   });
   server.get('/v1/climbing/editor/sharing/:id',async request=>{
     const auth=await authorize(request);if(auth.application!=='rockdev')throw new AuthorizationFailure(403);
@@ -187,12 +203,12 @@ export function createClimbingServer(input:{store:CoreStore;authorization:Author
   server.get('/v1/climbing/editor/place-list',async request=>{
     const auth=await authorize(request);if(auth.application!=='rockdev')throw new AuthorizationFailure(403);
     const query=ClimbingEditorPlacesQuerySchema.parse(request.query);
-    return new ClimbingEditorPlacesIndex(await input.store.explorer(auth.visibilities,query.archive!=='ACTIVE')).list(query,digest);
+    return placesFor(await input.store.explorer(auth.visibilities,query.archive!=='ACTIVE')).index.list(query,digest);
   });
   server.get('/v1/climbing/editor/place',async request=>{
     const auth=await authorize(request);if(auth.application!=='rockdev')throw new AuthorizationFailure(403);
     const {id}=z.object({id:RecordIdSchema}).strict().parse(request.query);
-    const result=new ClimbingEditorPlacesIndex(await input.store.explorer(auth.visibilities,true)).detail(id);
+    const result=placesFor(await input.store.explorer(auth.visibilities,true)).index.detail(id);
     if(!result)throw new CoreUnavailable('Place unavailable');return result;
   });
   server.get('/v1/climbing/editor/parent-candidates',async request=>{

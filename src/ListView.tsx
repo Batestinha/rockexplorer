@@ -1,3 +1,4 @@
+import {GradeChip} from './PlacePresentation.js';
 import {useMemo,useState,type ReactNode} from 'react';
 import {Alert,Button,Empty,Image,Segmented,Select,Skeleton,Space,Table,Tag,Typography} from 'antd';
 import {ChevronDown,ChevronRight,Dot,Images,MapPin} from 'lucide-react';
@@ -48,7 +49,7 @@ export function ListView(props:ListViewProps){
         icon={hasChildren?expanded?<ChevronDown size={16}/>:<ChevronRight size={16}/>:<Dot size={16}/>}/>
         {node?record(node):<span>{item.kind==='BRANCH'?t(item.name):item.name}</span>}
         {props.filtering&&node?.matched?<Tag color="green">{t('Match')}</Tag>:null}
-        {node?.grade?<Tag>{node.grade}</Tag>:null}
+        {node?.grade?<GradeChip grade={node.grade}/>:null}
         {node?<span className="explorer-row-actions">{actions(node)}</span>:null}
       </div>
       {expanded?item.children.map(child=>renderTree(child,depth+1)):null}
@@ -70,13 +71,13 @@ export function ListView(props:ListViewProps){
       {props.mode==='tree'?tree.map(item=>renderTree(item)):props.nodes?.length?<>
         <div className="explorer-inventory-mobile-cards">{props.nodes?.map(node=><article className="explorer-inventory-mobile-card" key={node.id} data-node-id={node.id} data-selected={selected(node)}>
           {record(node)}<Typography.Text type="secondary">{path(node)}</Typography.Text>
-          {node.grade?<Tag>{node.grade}</Tag>:null}<Typography.Text type="secondary">{new Date(node.updatedAt).toLocaleString(locale)}</Typography.Text>{actions(node)}
+          {node.grade?<GradeChip grade={node.grade}/>:null}<Typography.Text type="secondary">{new Date(node.updatedAt).toLocaleString(locale)}</Typography.Text>{actions(node)}
         </article>)}</div>
         <Table<ExplorerNode> className="explorer-inventory-desktop-table" rowKey="id" size="small" scroll={{x:700}} pagination={false}
           dataSource={props.nodes?[...props.nodes]:[]} rowClassName={node=>selected(node)?'explorer-inventory-selected':''}
           onRow={node=>({'data-node-id':node.id,'aria-selected':selected(node)})} columns={[
             {title:t('Record'),render:(_,node)=>record(node)},{title:t('Place path'),render:(_,node)=>path(node)},
-            {title:t('Grade'),render:(_,node)=>node.grade??'—'},
+            {title:t('Grade'),render:(_,node)=>node.grade?<GradeChip grade={node.grade}/>:'—'},
             ...(props.columns??[]).map(column=>({key:column.key,title:column.title,render:(_:unknown,node:ExplorerNode)=>column.render(node)})),
             {title:t('Last edit'),render:(_,node)=>new Date(node.updatedAt).toLocaleString(locale)},
             {title:t('Actions'),render:(_,node)=>actions(node)},
