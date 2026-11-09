@@ -70,10 +70,11 @@ services:
       database: {condition: service_healthy}
     healthcheck:
       test: [CMD, node, --input-type=module, -e, "const r=await fetch('https://rockexplorer-climbing:8443/health/ready',{signal:AbortSignal.timeout(3000)});process.exit(r.ok?0:1)"]
-      interval: 10s
+      interval: 30s
       timeout: 5s
-      start_period: 15s
-      retries: 6
+      start_period: 75s
+      start_interval: 5s
+      retries: 2
     stop_grace_period: 30s
   operator:
     image: ${CLIMBING_API_IMAGE:?immutable climbing API image required}
