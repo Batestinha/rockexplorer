@@ -9,6 +9,8 @@ type OutlineRow={id:string;point:unknown;footprint:unknown};
 export const SECTOR_SPAN_METRES=60;
 /** How far a sector's ground reaches beyond its outermost boulders. */
 export const SECTOR_MARGIN_METRES=15;
+/** Where a sector must hug its boulders, no neck of its ground is narrower than twice this. */
+export const CLOSING_METRES=25;
 /** A boulder position rougher than this (or a sketch placement) says which place it is in, not where in it. */
 export const ROUGH_POSITION_METRES=100;
 /** How far beyond its anchor a place's rough boulders may be drawn. A guide groups boulders that stand together, so
@@ -16,7 +18,7 @@ export const ROUGH_POSITION_METRES=100;
  * sketched arrangement, drawn smaller round the anchor, and stay marked as provisional. */
 export const PROVISIONAL_REACH_METRES=60;
 /** Used only where a sector's hull would take in another place's boulder. The ground a sector's boulders stand on: the triangles between near neighbours, a margin round every boulder, and
- * a strip joining every group that stands apart to the group holding most boulders, so a sector holds all of its
+ * a lobe joining every group that stands apart to the group holding most boulders, rounded so no narrow neck remains, so a sector holds all of its
  * boulders in one piece that follows them rather than a padded convex hull. `points` is the sector's multipoint. */
 const HUGGING_SHAPE=`WITH pts AS (SELECT DISTINCT ON(ST_AsBinary(d.geom)) d.geom g FROM ST_Dump(points) d),
   near AS (SELECT (SELECT min(ST_Distance(a.g::geography,b.g::geography)) FROM pts b WHERE NOT ST_Equals(a.g,b.g)) metres FROM pts a),
@@ -30,10 +32,14 @@ const HUGGING_SHAPE=`WITH pts AS (SELECT DISTINCT ON(ST_AsBinary(d.geom)) d.geom
   pieces AS (SELECT d.geom,row_number() OVER(ORDER BY (SELECT count(*) FROM pts WHERE ST_Covers(d.geom,pts.g)) DESC,
     ST_Area(d.geom) DESC,ST_AsBinary(d.geom)) n FROM body,ST_Dump(body.geometry) d),
   near_pieces AS (SELECT p.geom,p.n,main.geom main FROM pieces p,pieces main WHERE main.n=1),
+  -- A group standing apart joins the main body by a lobe as wide as itself (never a narrow strip), and the whole is
+  -- closed so no neck is left narrower than the closing: one rounded piece of ground.
   joined AS (SELECT ST_UnaryUnion(ST_Collect(ARRAY(SELECT geom FROM near_pieces)||ARRAY(
-    SELECT ST_Buffer(ST_ShortestLine(geom,main)::geography,${SECTOR_MARGIN_METRES}/2.0,'quad_segs=4')::geometry
+    SELECT ST_ConvexHull(ST_Collect(geom,ST_Intersection(main,ST_Buffer(ST_ClosestPoint(main,geom)::geography,
+      greatest(${SECTOR_MARGIN_METRES},sqrt(ST_Area(geom::geography)/pi())),'quad_segs=8')::geometry)))
     FROM near_pieces WHERE n>1))) geometry)
-  SELECT ST_CollectionExtract(ST_MakeValid(geometry),3) FROM joined`;
+  SELECT ST_CollectionExtract(ST_MakeValid(ST_Buffer(ST_Buffer(geometry::geography,${CLOSING_METRES},'quad_segs=8')::geometry::geography,
+    -${CLOSING_METRES},'quad_segs=8')::geometry),3) FROM joined`;
 /** The pieces of a possibly split outline that hold any of the place's own boulders (never dropped: a boulder lies
  * inside its sector), or the largest piece when none does. Empty pieces cut off by a neighbour are not its ground. */
 const seededPieces=(shape:string,seeds:string)=>`(SELECT CASE WHEN count(*) FILTER(WHERE piece_.seeded)>0
