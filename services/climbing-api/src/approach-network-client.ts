@@ -69,7 +69,7 @@ export type ImportApproachRouter={binding:ApproachNetworkBinding;
   nearest(point:ApproachCoordinate,radiusMetres:number,drivable:boolean):{coordinate:ApproachCoordinate;distanceMetres:number;highway:string}|undefined};
 type Log=(event:Record<string,unknown>)=>void;
 /** The same selection bounds Rockdev applies to one Follow section, per imported line; one run of the projection keeps at most a Rockdev selection of shard bytes. */
-const LINE_SHARDS=256,LINE_BYTES=64*1024**2,MANIFESTS=4,PREPARED=4;
+const LINE_SHARDS=256,LINE_BYTES=64*1024**2,MANIFESTS=4,PREPARED=4,ANSWER_BYTES=64*1024**2;
 /** Bytes of shards one projection run may hold, bytes the process keeps cached, and how long one run may spend fetching.
  * The API keeps the defaults so a delivery holding the owner's write lock never waits long; the operator's replay,
  * which completes the access of every sector at once, runs with larger ones. */
@@ -85,6 +85,10 @@ const reason=(error:unknown)=>error instanceof ApproachNetworkUnavailable?error.
 export class ImportApproachNetwork{
   private readonly manifests=new Map<string,ApproachNetworkManifest>();
   private readonly shards=new Map<string,{shard:ApproachNetworkShard;bytes:number}>();private shardBytes=0;
+  // A pinned release's shards never change, so a prepared selection and every route over it are the same in
+  // every delivery. Both are kept for the process; a route is found once instead of once per delivery.
+  private readonly prepared=new Map<string,ApproachNetworkPrepared>();
+  private readonly answers=new Map<string,{value:unknown;bytes:number}>();private answerBytes=0;
   private reportedMissing=false;
   private readonly budget:ApproachNetworkBudget;
   constructor(private readonly source:ApproachNetworkSource,private readonly log:Log=event=>console.error(JSON.stringify(event)),budget:Partial<ApproachNetworkBudget>={}){
@@ -142,33 +146,51 @@ export class ImportApproachNetwork{
     }
     if(skipped)this.log({event:'climbing-approach-lines-beyond-network-budget',lines:skipped});
     if(late)this.log({event:'climbing-approach-lines-after-network-time-budget',lines:late});
-    const prepared=new Map<string,ApproachNetworkPrepared>(),log=this.log,releaseId=manifest.releaseId;
+    const prepared=this.prepared,answers=this.answers,log=this.log,releaseId=manifest.releaseId,self=this;
     const selection=(line:readonly ApproachCoordinate[])=>{
       const descriptors=ImportApproachNetwork.descriptors(manifest,line),shards:ApproachNetworkShard[]=[];
       for(const descriptor of descriptors){const shard=held.get(`${releaseId}:${descriptor.shardId}`);if(!shard)return undefined;shards.push(shard);}
       if(!shards.length)return undefined;
-      const key=descriptors.map(d=>d.shardId).join(',');let network=prepared.get(key);
-      if(!network){network=prepareApproachNetwork(shards);while(prepared.size>=PREPARED)prepared.delete(prepared.keys().next().value!);prepared.set(key,network);}
-      return {shards,network};
+      const key=releaseId+':'+descriptors.map(d=>d.shardId).join(',');let network=prepared.get(key);
+      if(!network){network=prepareApproachNetwork(shards);while(prepared.size>=PREPARED)prepared.delete(prepared.keys().next().value!);}
+      else prepared.delete(key);
+      prepared.set(key,network);
+      return {shards,network,key};
+    };
+    // The answer depends only on the release, the shards selected and the question; callers get their own copy.
+    const remember=<T>(selected:string,question:unknown,answer:()=>T):T=>{
+      const key=selected+'|'+JSON.stringify(question);
+      const found=answers.get(key);
+      if(found){answers.delete(key);answers.set(key,found);return structuredClone(found.value as T);}
+      const value=answer(),bytes=2*(key.length+(value===undefined?0:JSON.stringify(value).length));
+      while(answers.size&&self.answerBytes+bytes>ANSWER_BYTES){const oldest=answers.keys().next().value!;self.answerBytes-=answers.get(oldest)!.bytes;answers.delete(oldest);}
+      if(bytes<=ANSWER_BYTES){answers.set(key,{value,bytes});self.answerBytes+=bytes;}
+      return structuredClone(value);
     };
     return {binding,route(line,radiusMetres){
       try{
         const held=selection(line);if(!held)return undefined;
-        return routeApproachLine(held.shards,binding!,line,radiusMetres,{prepared:held.network});
+        return remember(held.key,['route',line,radiusMetres],()=>{
+          try{return routeApproachLine(held.shards,binding!,line,radiusMetres,{prepared:held.network});}
+          catch(error){log({event:'climbing-approach-line-unrouted',reason:reason(error)});return undefined;}});
       }catch(error){log({event:'climbing-approach-line-unrouted',reason:reason(error)});return undefined;}
     },connect(from,to,radiusMetres){
       try{
         const held=selection([from,to]);if(!held)return undefined;
-        const result=snapApproach(held.shards,[from,to],radiusMetres,{prepared:held.network});
-        return {coordinates:result.coordinates,distanceMetres:result.distanceMetres};
+        return remember(held.key,['connect',from,to,radiusMetres],()=>{
+          try{const result=snapApproach(held.shards,[from,to],radiusMetres,{prepared:held.network});
+            return {coordinates:result.coordinates,distanceMetres:result.distanceMetres};}
+          catch(error){if(!(error instanceof ApproachSnapError))log({event:'climbing-approach-connection-unrouted',reason:reason(error)});return undefined;}});
       }catch(error){if(!(error instanceof ApproachSnapError))log({event:'climbing-approach-connection-unrouted',reason:reason(error)});return undefined;}
     },nearest(point,radiusMetres,drivable){
       try{
         const held=selection([point,point]);if(!held)return undefined;
-        const edges=drivable?held.network.edges.filter(edge=>DRIVABLE_HIGHWAYS.has(edge.tags.highway??'')):held.network.edges;
-        if(!edges.length)return undefined;
-        const found=nearestApproachEdge(point,edges,radiusMetres);
-        return {coordinate:found.coordinate,distanceMetres:found.distance,highway:found.edge.tags.highway??''};
+        return remember(held.key,['nearest',point,radiusMetres,drivable],()=>{
+          try{const edges=drivable?held.network.edges.filter(edge=>DRIVABLE_HIGHWAYS.has(edge.tags.highway??'')):held.network.edges;
+            if(!edges.length)return undefined;
+            const found=nearestApproachEdge(point,edges,radiusMetres);
+            return {coordinate:found.coordinate,distanceMetres:found.distance,highway:found.edge.tags.highway??''};}
+          catch(error){if(!(error instanceof ApproachSnapError))log({event:'climbing-approach-nearest-unavailable',reason:reason(error)});return undefined;}});
       }catch(error){if(!(error instanceof ApproachSnapError))log({event:'climbing-approach-nearest-unavailable',reason:reason(error)});return undefined;}
     }};
   }

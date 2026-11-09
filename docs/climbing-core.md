@@ -1235,3 +1235,7 @@ When a source folds a sector into its same-named area, the sector's subject keep
 ## Faster source deliveries — 2026-11-09 (1.13.26)
 
 Each delivery re-plans every source under the climbing write lock. The plan asked, for every source subject, whether another source had already placed its sector by scanning all records; that is now one pass per plan. On the 11-09 production graph (30,234 facts, 5,638 records) the plan takes 3.5 s instead of 8.0 s locally (about 12–16 s → 6–7 s on the host), with byte-identical output. The approach network is already kept warm by the API (34–47 ms once its shards are cached), so it needed no change.
+
+## Routes found once per network release — 2026-11-09 (1.13.27)
+
+After 1.13.26 most of a delivery's plan was spent routing every source's access over the approach network again (nearest edges, shortest walks, preparing shard graphs), although a pinned network release and the same question always give the same answer. The API now keeps prepared shard graphs and the answers to route, connect and nearest questions for the process, keyed by release, selected shards and question (answers bounded to 64 MiB, least recently used dropped). Callers get their own copy.
