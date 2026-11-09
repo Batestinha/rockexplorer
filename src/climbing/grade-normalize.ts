@@ -6,18 +6,17 @@
 export type Grade={system:string;value:string};
 export const FONT_SYSTEM='Font';
 
+/** The standard Hueco → Font table (user, 11-09), including the in-between grades. */
 const V_SCALE:Record<string,string>={
-  VB:'3','V0':'4','V0+':'4+',V1:'5',V2:'5+',V3:'6A',V4:'6B',V5:'6C',V6:'7A',V7:'7A+',V8:'7B',
-  // Suggested, pending user confirmation:
-  'V0-':'3+',V9:'7C',V10:'7C+',V11:'8A',V12:'8A+',V13:'8B',V14:'8B+',V15:'8C',V16:'8C+',V17:'9A',
+  VB:'3','V0-':'4-','V0':'4','V0+':'4+',V1:'5',V2:'5+',V3:'6A','V3/4':'6A+',V4:'6B','V4/5':'6B+',V5:'6C','V5/6':'6C+',
+  V6:'7A',V7:'7A+',V8:'7B','V8/9':'7B+',V9:'7C',V10:'7C+',V11:'8A',V12:'8A+',V13:'8B',V14:'8B+',V15:'8C',V16:'8C+',V17:'9A',
 };
-const ROMAN:Record<string,string>={III:'3',IV:'4','IV+':'4+',V:'5','V+':'5+',
-  // Suggested, pending user confirmation:
-  'III+':'3+'};
+/** Roman numerals read as Font (user, 11-09); III+ follows the same rule. */
+const ROMAN:Record<string,string>={III:'3','III+':'3+',IV:'4','IV+':'4+',V:'5','V+':'5+'};
 /** Systems whose values are read as boulder grades. Any other explicitly stated system is left as stated. */
 const READABLE=new Set(['','UNSPECIFIED','FONT','FONTAINEBLEAU','FB','V','V-SCALE','HUECO']);
 
-const FONT_PART='[3-9](?:[abcABC])?\\+?';
+const FONT_PART='[3-9](?:[abcABC])?[+-]?';
 const FONT=new RegExp(`^${FONT_PART}(?:/(?:${FONT_PART}|[abcABC]\\+?|\\+))*$`);
 const PAREN=/^(.*?)(\(.*\))$/s;
 
@@ -29,7 +28,7 @@ function token(raw:string):string|undefined{
   if(!cleaned)return undefined;
   if(Object.hasOwn(ROMAN,cleaned))return ROMAN[cleaned];
   const v=cleaned.toUpperCase();
-  if(/^V(?:B|\d{1,2}[+-]?)$/.test(v)&&Object.hasOwn(V_SCALE,v))return V_SCALE[v];
+  if(/^V(?:B|\d{1,2}[+-]?|\d\/\d)$/.test(v)&&Object.hasOwn(V_SCALE,v))return V_SCALE[v];
   if(FONT.test(cleaned))return cleaned.toUpperCase();
   return undefined;
 }

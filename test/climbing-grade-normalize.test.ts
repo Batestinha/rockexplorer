@@ -17,7 +17,7 @@ describe('every boulder grade reads as Font with capital letters',()=>{
   it('converts the V-scale, keeping annotations such as a sit start',()=>{
     for(const [given,want] of [['VB','3'],['V0','4'],['V0+','4+'],['V1','5'],['V2','5+'],['V3','6A'],['V4','6B'],['V5','6C'],
       ['V6','7A'],['V7','7A+'],['V8','7B'],['V9','7C'],['V10','7C+'],['V11','8A'],['V12','8A+'],['V13','8B'],['V14','8B+'],
-      ['V15','8C'],['V16','8C+'],['V17','9A'],['V0-','3+'],['V1 CS','5 CS'],['CS V6','CS 7A'],['V3 CS','6A CS']] as const)
+      ['V15','8C'],['V16','8C+'],['V17','9A'],['V0-','4-'],['V3/4','6A+'],['V4/5','6B+'],['V5/6','6C+'],['V8/9','7B+'],['V1 CS','5 CS'],['CS V6','CS 7A'],['V3 CS','6A CS']] as const)
       expect(read(given)).toEqual(font(want));
   });
   it('reads Roman numerals as Font, with or without a degree sign; bare V is five, not the V-scale',()=>{
