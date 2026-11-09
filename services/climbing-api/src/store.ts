@@ -63,14 +63,30 @@ export class ClimbingStore{
   /** Points people gave the records of one source, for that source's producer.
    * The time is the first change of the run of revisions that share the current
    * corrected point, so a later unrelated edit does not look like a move. */
+  /** When each record's current corrected point was given, by record and revision: it can only change when the record
+   * does, so the change history (about 15 ms per record) is read once per revision, not on every producer call. */
+  private readonly correctionTimes=new Map<string,string>();
   async correctedPositions(sourceId:string){
-    const rows=(await this.pool.query(`SELECT r.state,coalesce((SELECT min(c.created_at) FROM climbing.changes c WHERE c.record_id=r.id
-        AND c.revision>coalesce((SELECT max(p.revision) FROM climbing.changes p WHERE p.record_id=r.id
-          AND p.state#>'{corrections,spatial,point}' IS DISTINCT FROM r.state#>'{corrections,spatial,point}'),0)),r.updated_at) corrected_at
-      FROM climbing.records r WHERE r.state#>'{record,sources}' @> $1::jsonb AND r.state#>'{corrections,spatial,point}' IS NOT NULL
+    const rows=(await this.pool.query(`SELECT r.id,r.revision::text revision,r.state,r.updated_at FROM climbing.records r
+      WHERE r.state#>'{record,sources}' @> $1::jsonb AND r.state#>'{corrections,spatial,point}' IS NOT NULL
         AND r.state#>>'{record,stage}'<>'ARCHIVED' ORDER BY r.id LIMIT 50001`,[JSON.stringify([{sourceId}])])).rows;
     if(rows.length>50000)throw Error('Corrected positions exceed their record bound');
-    return humanCorrectedPositions(sourceId,rows.map(row=>({state:RecordStateSchema.parse(row.state),correctedAt:new Date(row.corrected_at).toISOString()})));
+    const key=(row:{id:string;revision:string})=>row.id+'@'+row.revision;
+    const missing=rows.filter(row=>!this.correctionTimes.has(key(row)));
+    if(missing.length){
+      // The time is the first change of the run of revisions that share the current corrected point, so a later
+      // unrelated edit does not look like a move.
+      const times=(await this.pool.query(`SELECT r.id,r.revision::text revision,coalesce((SELECT min(c.created_at) FROM climbing.changes c WHERE c.record_id=r.id
+          AND c.revision>coalesce((SELECT max(p.revision) FROM climbing.changes p WHERE p.record_id=r.id
+            AND p.state#>'{corrections,spatial,point}' IS DISTINCT FROM r.state#>'{corrections,spatial,point}'),0)),r.updated_at) corrected_at
+        FROM climbing.records r WHERE r.id=ANY($1::text[])`,[missing.map(row=>row.id)])).rows;
+      for(const row of times){
+        while(this.correctionTimes.size>=20_000)this.correctionTimes.delete(this.correctionTimes.keys().next().value!);
+        this.correctionTimes.set(key(row),new Date(row.corrected_at).toISOString());
+      }
+    }
+    return humanCorrectedPositions(sourceId,rows.map(row=>({state:RecordStateSchema.parse(row.state),
+      correctedAt:this.correctionTimes.get(key(row))??new Date(row.updated_at).toISOString()})));
   }
   async groupingPolicy(db:Pick<PoolClient,'query'>=this.pool){
     const row=(await db.query('SELECT policy FROM climbing.grouping_policy_revisions ORDER BY revision DESC LIMIT 1')).rows[0];
