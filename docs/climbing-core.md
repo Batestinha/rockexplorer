@@ -1274,3 +1274,9 @@ User rule: every problem grade is a Font boulder grade with capital letters, eve
 ## Outline fingerprint once per change — 2026-11-09 (1.13.34)
 
 The outline cache's fingerprint reads every container and boulder (about 165 ms of database time) and ran on every replica page and editor snapshot, often twice. Every record change writes a change row, so the fingerprint is now computed once per change sequence and scope and reused until the sequence moves.
+
+## Grade chips and background work in the shared UI — 2026-11-09 (1.13.35)
+
+- A grade is never shown as part of a problem's name: `GradeChip` puts it after the name as a small rounded chip (user, 11-09) in topo legends, place panels and the list views.
+- `BackgroundWorkChip` shows what an application is running in its header: "Background · N running" with a dot, and "Held back while the apps are in use" while people use the apps. Clicking opens the tasks grouped by activity (title, stage, progress, state chip, started-ago, link). It reads `GET /platform-api/v1/background-work?source=<rockdev|catalog>` (contract `topomare.background-work.v1`, mirrored here), polls every 30 s while the page is visible and every 10 s while open, never in hidden tabs, backs off on errors and hides on 401/403. Mount it in Rockdev's AppShell actions and RockDB's header actions.
+- Applications vendoring this version also get 1.13.33's approach display: hooks dropped and approaches meeting their sector's current edge.
