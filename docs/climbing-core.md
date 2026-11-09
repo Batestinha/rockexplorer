@@ -1227,3 +1227,7 @@ A 409 reply now carries the conflict's message beside its code (`{error, message
 ## Relationship refusals name the holder — 2026-11-09 (1.13.24)
 
 "Missing or invalid climbing relationship: <id>" now also says which record holds the reference, through which field, the kind it needs and the kind it found, so a refused delivery can be traced to the record that breaks the hierarchy.
+
+## A folded sector no longer decides its area's kind — 2026-11-09 (1.13.25)
+
+When a source folds a sector into its same-named area, the sector's subject keeps its key (so its withdrawal lands) but aliases to the area. Before, that fully withdrawn subject still told the import plan the record was a SECTOR, so parkings and approaches of the source took the area as their sector and the owner refused the delivery (Monte Rodel, "PARKING … sectorIds needs SECTOR, found AREA"). A subject the source has withdrawn entirely no longer says what kind the record it aliases to is.

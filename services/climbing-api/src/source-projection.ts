@@ -100,7 +100,10 @@ export function planSourceProjection(heads:readonly SourceHead[],states:Readonly
     try{kind=sourceRecordKind(stated==='low_cliff'?stated:place?.kind??stated);}
     catch{continue;} // Other source subjects remain evidence, never invented climbing places.
     const id=ids.get(group.key)!;
-    kinds.set(group.key,kind);kindById.set(id,states.get(id)?.corrections.kind??kind);
+    kinds.set(group.key,kind);
+    // A subject the source has withdrawn entirely (a sector folded into its same-named area) keeps its
+    // key for the withdrawal, but no longer says what the record it aliases to is.
+    if(group.rows.some(row=>row.fact.operation==='upsert')||!kindById.has(id))kindById.set(id,states.get(id)?.corrections.kind??kind);
   }
   for(const {place} of chosenPlaces.values())if(place.auto)kindById.set(ids.get('climbing_ingest:'+place.id)!,sourceRecordKind(place.kind));
   const ref=(group:Group,subject:string)=>ids.get(prefix(group.producer)+':'+group.sourceId+':'+subject)??known(prefix(group.producer)+':'+group.sourceId+':'+subject)??
