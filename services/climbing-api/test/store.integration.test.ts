@@ -155,6 +155,25 @@ suite('climbing database transactions',()=>{
     await expect(store.batch(actor,{mutationId:randomUUID(),commands:[{operation:'PROBLEM_LIFECYCLE',id:boulder,expectedRevision:1,action:'ARCHIVE'}]}))
       .rejects.toThrow(/requires a problem/i);
   });
+  it('dates a corrected position by the edit that set it, across calls, unrelated edits and a later move',async()=>{
+    const id=randomUUID(),source=randomUUID(),{id:_,revision:__,...base}=record(id,'PLACE');
+    const at=(x:number)=>({...base.spatial,point:{type:'Point' as const,coordinates:[x,39] as [number,number]},precision:'APPROXIMATE' as const});
+    const fields={...base,sources:[{sourceId:source,subjectId:'printed-place'}],spatial:at(-8)};
+    await store.contribution(actor,randomUUID(),id,{key:'corrected-'+id,revision:1,withdrawn:false,fields,claimIds:[]});
+    await store.edit(actor,id,{mutationId:randomUUID(),expectedRevision:1,patch:{spatial:at(-8.001)},reset:[]});
+    const first=await store.correctedPositions(source);
+    expect(first).toEqual([expect.objectContaining({subjectId:'printed-place',point:[-8.001,39]})]);
+    expect(await store.correctedPositions(source)).toEqual(first);
+    // An unrelated edit is not a move: the time stays that of the edit that set the point.
+    await new Promise(resolve=>setTimeout(resolve,20));
+    await store.edit(actor,id,{mutationId:randomUUID(),expectedRevision:2,patch:{name:'Renamed place'},reset:[]});
+    expect((await store.correctedPositions(source))[0]!.correctedAt).toBe(first[0]!.correctedAt);
+    // A new point is a new correction with its own time.
+    await new Promise(resolve=>setTimeout(resolve,20));
+    await store.edit(actor,id,{mutationId:randomUUID(),expectedRevision:3,patch:{spatial:at(-8.002)},reset:[]});
+    const moved=(await store.correctedPositions(source))[0]!;
+    expect(moved.point).toEqual([-8.002,39]);expect(Date.parse(moved.correctedAt)).toBeGreaterThan(Date.parse(first[0]!.correctedAt));
+  });
   it('binds source review to the current authorized revision, including retained archived corrections',async()=>{
     const id=randomUUID(),{id:_,revision:__,...fields}=record(id,'PLACE'),claim:Contribution={key:'review-source',revision:1,withdrawn:false,fields,claimIds:[]};
     await store.contribution(actor,randomUUID(),id,claim);

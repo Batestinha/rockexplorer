@@ -1280,3 +1280,8 @@ The outline cache's fingerprint reads every container and boulder (about 165 ms 
 - A grade is never shown as part of a problem's name: `GradeChip` puts it after the name as a small rounded chip (user, 11-09) in topo legends, place panels and the list views.
 - `BackgroundWorkChip` shows what an application is running in its header: "Background · N running" with a dot, and "Held back while the apps are in use" while people use the apps. Clicking opens the tasks grouped by activity (title, stage, progress, state chip, started-ago, link). It reads `GET /platform-api/v1/background-work?source=<rockdev|catalog>` (contract `topomare.background-work.v1`, mirrored here), polls every 30 s while the page is visible and every 10 s while open, never in hidden tabs, backs off on errors and hides on 401/403. Mount it in Rockdev's AppShell actions and RockDB's header actions.
 - Applications vendoring this version also get 1.13.33's approach display: hooks dropped and approaches meeting their sector's current edge.
+
+## Cheaper corrected positions, calmer health checks — 2026-11-09 (1.13.36)
+
+- `GET /v1/climbing/sources/:id/corrected-positions` read every corrected record's whole change history on every producer call (about 15 ms per record, 0.4–0.9 s per call). When a record's corrected point was set can only change with the record, so the time is now kept per record and revision and read again only for records that changed. Same output.
+- Health checks: the API is probed every 60 s (start period 60 s, probed every 5 s until healthy, 3 retries); the database every 30 s (start period 120 s, probed every 2 s until healthy, 4 retries), about two minutes to unhealthy as before.

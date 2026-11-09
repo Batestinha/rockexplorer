@@ -16,9 +16,11 @@ services:
     networks: [database]
     healthcheck:
       test: [CMD-SHELL, "pg_isready -h 127.0.0.1 -U climbing_owner -d climbing"]
-      interval: 5s
+      interval: 30s
       timeout: 3s
-      retries: 20
+      retries: 4
+      start_period: 120s
+      start_interval: 2s
     stop_grace_period: 60s
     pids_limit: 160
     mem_limit: 1536m
@@ -70,11 +72,11 @@ services:
       database: {condition: service_healthy}
     healthcheck:
       test: [CMD, node, --input-type=module, -e, "const r=await fetch('https://rockexplorer-climbing:8443/health/ready',{signal:AbortSignal.timeout(3000)});process.exit(r.ok?0:1)"]
-      interval: 30s
+      interval: 60s
       timeout: 5s
-      start_period: 75s
+      start_period: 60s
       start_interval: 5s
-      retries: 2
+      retries: 3
     stop_grace_period: 30s
   operator:
     image: ${CLIMBING_API_IMAGE:?immutable climbing API image required}
