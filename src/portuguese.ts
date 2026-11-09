@@ -80,6 +80,7 @@ export const portuguese:Record<string,string>={
   "Geographic search unavailable.": "A pesquisa geográfica não está disponível.",
   "Geology": "Geologia",
   "Grade": "Grau",
+  "Grade {grade}": "Grau {grade}",
   "Grades describe mapped tags; they do not guarantee access or route suitability.": "Os graus descrevem as etiquetas cartografadas; não garantem o acesso nem a adequação do percurso.",
   "Grassland & meadows": "Prados e pastagens",
   "Guidance could not process this location. Stop and calculate a new route.": "Não foi possível processar esta localização. Pare e calcule um novo itinerário.",

@@ -453,3 +453,9 @@
 .legend-sub-rows+.legend-sector-access,.legend-sector-access+.legend-sub-rows{margin-top:-4px}
 .legend-parking-pin{display:block;flex-shrink:0;filter:drop-shadow(0 1px 1.5px #0006)}
 .legend-container-boundary[data-dashed]{border-style:dashed}
+
+/* Short states beside a name: a grade, a background-work count. Never glued to the text before them. */
+.rockexplorer-chip{display:inline-flex;align-items:center;flex:none;min-height:20px;padding:0 8px;border-radius:999px;
+  border:1px solid var(--rd-border);background:var(--rd-surface);color:var(--rd-text);font-size:12px;font-weight:600;
+  line-height:18px;white-space:nowrap;font-variant-numeric:tabular-nums;vertical-align:middle}
+.rockexplorer-problem-title .rockexplorer-grade-chip{margin-inline-start:2px}
