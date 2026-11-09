@@ -71,3 +71,36 @@ export function clipLineAtArrival<T extends ApproachPoint>(coordinates:readonly 
 export function lineMetres(coordinates:readonly ApproachPoint[]){
   let total=0;for(let i=1;i<coordinates.length;i++)total+=metres(coordinates[i-1]!,coordinates[i]!);return total;
 }
+
+/** Drop short spurs: a vertex with a leg under `spurMetres` where the path turns back on itself (sharper than
+ * `angleDegrees`). Snapping an imported line to the way network leaves such hooks at its ends; a real switchback has
+ * longer legs and stays. The first and last vertices are kept. */
+export function withoutSpurs(coordinates:readonly ApproachPoint[],spurMetres=15,angleDegrees=60):[number,number][]{
+  const line=coordinates.map(c=>[c[0]!,c[1]!] as [number,number]);
+  for(let changed=true;changed&&line.length>2;){
+    changed=false;
+    for(let i=1;i<line.length-1;i++){
+      const a=line[i-1]!,p=line[i]!,b=line[i+1]!,ap=metres(a,p),pb=metres(p,b);
+      if(Math.min(ap,pb)>spurMetres||!ap||!pb){if(ap&&pb)continue;line.splice(i,1);changed=true;break;}
+      const x=Math.cos(p[1]*Math.PI/180),ux=(a[0]-p[0])*x,uy=a[1]-p[1],vx=(b[0]-p[0])*x,vy=b[1]-p[1];
+      const angle=Math.acos(Math.max(-1,Math.min(1,(ux*vx+uy*vy)/Math.hypot(ux,uy)/Math.hypot(vx,vy))))*180/Math.PI;
+      if(angle<angleDegrees){line.splice(i,1);changed=true;break;}
+    }
+  }
+  return line;
+}
+/** A path that stops short of its sector: cut where it comes nearest the border and join it there by the shortest
+ * straight step, so the approach always meets the sector's current edge. Gaps wider than `maxGapMetres` are left. */
+export function meetSectorEdge(polygon:SectorPolygon,coordinates:readonly ApproachPoint[],maxGapMetres=150):[number,number][]|undefined{
+  const rings=polygon.type==='MultiPolygon'?polygon.coordinates.flat():polygon.coordinates;
+  if(coordinates.length<2||!rings.length)return undefined;
+  let best:{vertex:number;distance:number;edge:[number,number]}|undefined;
+  for(let i=0;i<coordinates.length;i++){
+    for(const ring of rings){const found=ring.length>1?project(ring,coordinates[i]!):undefined;
+      if(found&&(!best||found.distance<best.distance-1e-6))best={vertex:i,distance:found.distance,edge:found.coordinate};}
+  }
+  if(!best||best.distance>maxGapMetres)return undefined;
+  const kept=coordinates.slice(0,best.vertex+1).map(c=>[c[0]!,c[1]!] as [number,number]);
+  if(best.distance>1e-3)kept.push(best.edge);
+  return kept.length>=2?kept:undefined;
+}

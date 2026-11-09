@@ -1,5 +1,5 @@
 import type {ClimbingRecord} from './model.js';
-import {approachSectorArrival,clipLineAtArrival} from '../map/approach-clip.js';
+import {approachSectorArrival,clipLineAtArrival,meetSectorEdge,withoutSpurs} from '../map/approach-clip.js';
 
 /** Resolve only the authorized graph. Authored sections stay unchanged; the
  * displayed complete approach ends on its single owning sector's boundary. */
@@ -17,8 +17,12 @@ export function approachGeometry(record:ClimbingRecord,records:ReadonlyMap<strin
     coordinates.push(...(coordinates.length?points.slice(1):points));
   }
   if(coordinates.length<2)return null;
-  const polygon=owner.spatial.footprint,arrival=polygon&&approachSectorArrival(polygon,coordinates);
-  if(arrival){const clipped=clipLineAtArrival(coordinates,arrival.coordinate);
+  // Hooks left by snapping the ends to the way network are not part of the walk.
+  const walk=withoutSpurs(coordinates);
+  const polygon=owner.spatial.footprint,arrival=polygon&&approachSectorArrival(polygon,walk);
+  if(arrival){const clipped=clipLineAtArrival(walk,arrival.coordinate);
     if(clipped.reached&&clipped.coordinates.length>=2)return {type:'LineString' as const,coordinates:clipped.coordinates};}
-  return {type:'LineString' as const,coordinates};
+  // A path that stops short meets the sector's current edge, wherever the outline now runs.
+  const met=polygon&&!arrival?meetSectorEdge(polygon,walk):undefined;
+  return {type:'LineString' as const,coordinates:met??walk};
 }
