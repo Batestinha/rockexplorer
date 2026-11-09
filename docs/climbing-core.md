@@ -1239,3 +1239,7 @@ Each delivery re-plans every source under the climbing write lock. The plan aske
 ## Routes found once per network release — 2026-11-09 (1.13.27)
 
 After 1.13.26 most of a delivery's plan was spent routing every source's access over the approach network again (nearest edges, shortest walks, preparing shard graphs), although a pinned network release and the same question always give the same answer. The API now keeps prepared shard graphs and the answers to route, connect and nearest questions for the process, keyed by release, selected shards and question (answers bounded to 64 MiB, least recently used dropped). Callers get their own copy.
+
+## Sectors shaped like everything else — 2026-11-09 (1.13.28)
+
+An imported sector used to hug its boulders: a 15 m disc round each, the triangles between near neighbours, and a 15 m strip to every group standing apart. Outlying groups came out as bulbs on narrow strips, unlike areas and regions. A sector is now drawn the way areas are: its boulders' convex hull with the 15 m sector margin. Where that hull would take in another place's boulder, the sector hugs its own boulders as before. Overlaps between sibling hulls are shared out by the same member cells as for areas, so sectors never merge or cover each other. Outline refresh algorithm 6 republishes containers and rough boulders.

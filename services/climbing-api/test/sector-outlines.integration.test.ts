@@ -181,7 +181,7 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
   const metric=async(sql:string,...shapes:unknown[])=>Number((await pool.query(sql,shapes.map(shape=>JSON.stringify(shape)))).rows[0].value);
   const pieces=(shape:unknown)=>metric('SELECT ST_NumGeometries(ST_GeomFromGeoJSON($1)) value',shape);
   const squareMetres=(shape:unknown)=>metric('SELECT ST_Area(ST_GeomFromGeoJSON($1)::geography) value',shape);
-  it('shapes an imported sector by its boulders, not by a stored polygon or a padded convex hull',async()=>{
+  it('shapes an imported sector by its boulders, as their hull with the sector margin, not by a stored polygon',async()=>{
     const area=await create(record('AREA',region)),y=41;
     const stated=await imported(area,{type:'Polygon',coordinates:[[[-5.01,y-0.01],[-4.99,y-0.01],[-4.99,y+0.01],[-5.01,y+0.01],[-5.01,y-0.01]]]});
     // An L of boulders 10 m apart: two arms of 200 m.
@@ -191,8 +191,8 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
     const footprint=(await store.record(stated,scopes)).spatial.footprint;
     for(const [x,yy] of spots)expect(await covers(footprint,point(x,yy))).toBe(true);
     expect(await pieces(footprint)).toBe(1);
-    // The stated polygon is about 4.9 km²; the convex hull of the L alone is 20 000 m².
-    expect(await squareMetres(footprint)).toBeLessThan(15_000);
+    // The stated polygon is about 4.9 km². Drawn like an area: the L's hull (20 000 m²) with a 15 m margin, about 31 000 m².
+    const size=await squareMetres(footprint);expect(size).toBeGreaterThan(28_000);expect(size).toBeLessThan(34_000);
   });
   it('draws a sector\'s far rough boulders provisionally near its anchor, in their arrangement and inside it',async()=>{
     const area=await create(record('AREA',region)),y=42,own=await imported(area);
@@ -223,8 +223,20 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
     const footprint=(await store.record(sector,scopes)).spatial.footprint;
     expect(await pieces(footprint)).toBe(1);
     for(const x of [...spots,-4+dx(1200)])expect(await covers(footprint,point(x,y))).toBe(true);
-    // Strips, not a hull: far less than the 1200 m × 30 m box around them all.
-    expect(await squareMetres(footprint)).toBeLessThan(1200*30*0.75);
+    // Their hull with the sector margin: a smooth band 30 m wide, no bulbs joined by narrow strips.
+    const size=await squareMetres(footprint);expect(size).toBeGreaterThan(1200*30*0.95);expect(size).toBeLessThan(1200*30+Math.PI*15*15+2000);
+  });
+  it('hugs its own boulders only where its hull would take in another sector\'s boulder',async()=>{
+    const area=await create(record('AREA',region)),y=48,bent=await imported(area),beside=await imported(area);
+    const dx=(metres:number)=>metres/(111_320*Math.cos(y*Math.PI/180)),dy=(metres:number)=>metres/110_540;
+    // An L of boulders with another sector's boulder standing in its corner, 60 m from either arm.
+    const spots:[number,number][]=[];for(let i=0;i<=10;i++)spots.push([-2+dx(i*10),y]);for(let i=1;i<=10;i++)spots.push([-2,y+dy(i*10)]);
+    for(const [x,yy] of spots)await create(precise(bent,x,yy));
+    const corner=point(-2+dx(60),y+dy(60));await create({...precise(beside,-2+dx(60),y+dy(60))});
+    const footprint=(await store.record(bent,scopes)).spatial.footprint;
+    for(const [x,yy] of spots)expect(await covers(footprint,point(x,yy))).toBe(true);
+    expect(await covers(footprint,corner)).toBe(false);
+    expect(await pieces(footprint)).toBe(1);
   });
   it('never lets the stated polygon of a sector nobody located cut through another sector\'s boulders',async()=>{
     const area=await create(record('AREA',region)),y=44,located=await imported(area);

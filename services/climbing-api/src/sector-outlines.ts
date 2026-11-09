@@ -15,7 +15,7 @@ export const ROUGH_POSITION_METRES=100;
  * a rough position further out is a bad calculation, not the boulder's whereabouts: the rough boulders keep their
  * sketched arrangement, drawn smaller round the anchor, and stay marked as provisional. */
 export const PROVISIONAL_REACH_METRES=60;
-/** The ground a sector's boulders stand on: the triangles between near neighbours, a margin round every boulder, and
+/** Used only where a sector's hull would take in another place's boulder. The ground a sector's boulders stand on: the triangles between near neighbours, a margin round every boulder, and
  * a strip joining every group that stands apart to the group holding most boulders, so a sector holds all of its
  * boulders in one piece that follows them rather than a padded convex hull. `points` is the sector's multipoint. */
 const HUGGING_SHAPE=`WITH pts AS (SELECT DISTINCT ON(ST_AsBinary(d.geom)) d.geom g FROM ST_Dump(points) d),
@@ -201,7 +201,14 @@ async function outlineShapes(db:Pick<PoolClient,'query'>,visibilities:readonly V
           CASE WHEN shifted THEN ST_ShiftLongitude(original) ELSE original END,
           CASE WHEN shifted THEN ST_ShiftLongitude(points) ELSE points END))
         THEN CASE WHEN shifted THEN ST_ShiftLongitude(original) ELSE original END
-        WHEN family='SECTOR' AND points IS NOT NULL AND original IS NULL AND NOT shifted THEN (${HUGGING_SHAPE})
+        -- A sector is drawn like an area: its boulders' hull with the sector margin. Only where that hull would take in
+        -- another place's boulder does it hug its own boulders instead.
+        WHEN family='SECTOR' AND points IS NOT NULL AND original IS NULL AND NOT shifted THEN CASE WHEN EXISTS(
+            SELECT 1 FROM located l WHERE l.parent IS DISTINCT FROM checked.id
+              AND l.point && ST_Expand(ST_Envelope(checked.points),0.001)
+              AND ST_DWithin(l.point::geography,ST_ConvexHull(checked.points)::geography,${SECTOR_MARGIN_METRES}))
+          THEN (${HUGGING_SHAPE})
+          ELSE ST_Buffer(ST_ConvexHull(points)::geography,${SECTOR_MARGIN_METRES},'quad_segs=8')::geometry END
         ELSE ST_Buffer(ST_ConvexHull(CASE WHEN shifted THEN ST_ShiftLongitude(geometry) ELSE geometry END),0.000225) END envelope
       FROM checked
     ), expanded AS (
