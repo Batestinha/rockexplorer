@@ -9,6 +9,9 @@ import {ProviderCredentialsSchema} from './provider-auth.js';
 import {buildServer} from './server.js';
 const required=(name:string)=>{const value=process.env[name];if(!value||!isAbsolute(value))throw Error(name+' must be an absolute path');return value;};
 const pool=new pg.Pool({connectionString:(await privateFile(process.env.ROCKEXPLORER_DATABASE_URL_FILE,4096)).trim(),max:12,query_timeout:20000,connectionTimeoutMillis:5000,idleTimeoutMillis:30000});
+// An idle connection the database ends (a restart, an administrator command) is dropped from the pool and logged;
+// without a listener the pool's 'error' event ends the whole process.
+pool.on('error',error=>console.error(JSON.stringify({event:'rockexplorer-database-idle-connection-lost',reason:error.message.slice(0,200)})));
 try{
   const config=await configuration(pool),credentials=ProviderCredentialsSchema.parse(JSON.parse(await privateFile(process.env.ROCKEXPLORER_PROVIDER_CREDENTIALS_FILE)));
   const tlsKey=await privateFile(process.env.ROCKEXPLORER_TLS_KEY_FILE),tlsCert=await readFile(required('ROCKEXPLORER_TLS_CERT_FILE'),'utf8');
