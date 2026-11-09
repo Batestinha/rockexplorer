@@ -459,3 +459,13 @@
   border:1px solid var(--rd-border);background:var(--rd-surface);color:var(--rd-text);font-size:12px;font-weight:600;
   line-height:18px;white-space:nowrap;font-variant-numeric:tabular-nums;vertical-align:middle}
 .rockexplorer-problem-title .rockexplorer-grade-chip{margin-inline-start:2px}
+.rockexplorer-chip-dot{width:8px;height:8px;border-radius:50%;margin-inline-end:6px;background:currentColor;flex:none}
+.rockexplorer-chip[data-tone="running"]{border-color:color-mix(in srgb,var(--rd-primary) 45%,var(--rd-border));color:var(--rd-primary-text,var(--rd-primary))}
+.rockexplorer-chip[data-tone="attention"]{border-color:#d4380d;color:#d4380d}
+.rockexplorer-chip[data-tone="waiting"],.rockexplorer-chip[data-tone="idle"],.rockexplorer-chip[data-tone="done"]{color:var(--rd-secondary)}
+.rockexplorer-background-button.ant-btn{display:inline-flex;flex-direction:column;align-items:flex-start;height:auto;padding:2px 6px;gap:2px}
+.rockexplorer-background-held{font-size:11px;color:var(--rd-secondary);line-height:1.2}
+.rockexplorer-background-work{display:grid;gap:10px;max-width:min(420px,calc(100vw - 32px));max-height:60vh;overflow:auto}
+.rockexplorer-background-group{display:grid;gap:6px}
+.rockexplorer-background-task{display:grid;gap:2px;padding:6px 0;border-top:1px solid var(--rd-border)}
+.rockexplorer-background-task-title{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0;overflow-wrap:anywhere}
