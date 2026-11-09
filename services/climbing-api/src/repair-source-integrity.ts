@@ -18,8 +18,11 @@ export async function repairSourceIntegrity(pool:Pool,mutationId:string,expected
   if(expectedSha256)z.string().regex(/^[a-f0-9]{64}$/u).parse(expectedSha256);
   const db=await pool.connect(),actor={id:'service:rockexplorer:source-integrity-repair',decisionId:'user:import-integrity-20261107'};
   try{
-    await db.query('BEGIN');await db.query("SET LOCAL statement_timeout='60s'");
-    await db.query("SELECT pg_advisory_xact_lock(hashtextextended('climbing:write',0))");
+    // A preview reads one consistent snapshot without the write lock, so deliveries keep flowing while it plans. Apply
+    // plans again under the lock and goes ahead when the changes are the ones reviewed, whatever else was delivered.
+    if(expectedSha256){await db.query('BEGIN');await db.query("SET LOCAL statement_timeout='60s'");
+      await db.query("SELECT pg_advisory_xact_lock(hashtextextended('climbing:write',0))");}
+    else{await db.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');await db.query("SET LOCAL statement_timeout='60s'");}
     const prior=(await db.query('SELECT response FROM climbing.mutations WHERE actor=$1 AND mutation_id=$2',[actor.id,mutationId])).rows[0];
     if(prior){if(expectedSha256&&prior.response.planSha256!==expectedSha256)throw Error('Integrity repair identity already used');
       await db.query('COMMIT');return {...prior.response,replayed:true};}
@@ -33,7 +36,8 @@ export async function repairSourceIntegrity(pool:Pool,mutationId:string,expected
     const aliases=new Map<string,string>(aliasRows.map(row=>[row.alias,row.record_id]));
     const network=approachNetwork?await approachNetwork.forLines(importedApproachLines(heads,states)):undefined;
     const plan=planSourceProjection(heads,states,aliases,{approachNetwork:network});
-    const planSha256=canonicalHash({plan,revisions:[...states].map(([id,state])=>[id,state.record.revision])});
+    // What the replay would change, not when: revision numbers and claim lists move with every unrelated delivery.
+    const planSha256=canonicalHash(plan.map(p=>({id:p.id,key:p.contribution.key,withdrawn:p.contribution.withdrawn,fields:p.contribution.fields,aliases:[...p.aliases].sort()})));
     const changes=plan.map(p=>({id:p.id,from:states.get(p.id)?.record.kind??null,to:p.contribution.fields.kind,
       name:p.contribution.fields.name,withdrawn:p.contribution.withdrawn,
       parentBefore:states.get(p.id)?.record.parentId??null,parentAfter:p.contribution.fields.parentId,
@@ -41,7 +45,11 @@ export async function repairSourceIntegrity(pool:Pool,mutationId:string,expected
       correctionsPreserved:Object.keys(states.get(p.id)?.corrections??{})}));
     const response={mutationId,planSha256,changes,network:network?.binding??null,applied:Boolean(expectedSha256),replayed:false};
     if(!expectedSha256){await db.query('ROLLBACK');return response;}
-    if(planSha256!==expectedSha256)throw Error('Integrity repair snapshot changed; preview again');
+    // Every delivery re-plans all sources, so deliveries after the preview may already have applied the reviewed
+    // changes: nothing left is success, and only different changes call for a new preview.
+    if(plan.length&&planSha256!==expectedSha256)throw Error('Integrity repair changes differ from the reviewed preview; preview again');
+    // The mutation records what was reviewed, so replaying it with the same review is recognised.
+    if(!plan.length)response.planSha256=expectedSha256;
     await new ClimbingStore(pool).projectSources(db,actor,mutationId,plan);
     const request={operation:'REPAIR_SOURCE_INTEGRITY',algorithm:1,planSha256};
     await db.query('INSERT INTO climbing.mutations(actor,mutation_id,request_sha256,response,request) VALUES($1,$2,$3,$4,$5)',
