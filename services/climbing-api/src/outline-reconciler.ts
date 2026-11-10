@@ -18,8 +18,10 @@ export type OutlineReconciliation={
   marks:number;
   /** Records given a revision because their displayed shape changed. */
   bumped:number;
-  /** Records whose stored shape row was written: new, moved, removed, or re-noded within the tolerance. */
-  shapes:number;
+  /** Published shapes that appeared, disappeared, or moved beyond the tolerance (their records are bumped). */
+  added:number;removed:number;moved:number;
+  /** Shapes recomputed with a different hash but within the tolerance of what was published (no bump). */
+  renoded:number;
   /** The change sequence the snapshot covered. */
   through:string|null;
   mutationId:string|null;
@@ -31,11 +33,14 @@ export type OutlineReconciliation={
  * shapes last published. Only records whose shape differs get a revision, under the write lock, in the same
  * transaction that stores their new hashes and clears the marks the snapshot covered. A crash anywhere before that
  * commit changes nothing, so the next pass recomputes the same answer. The first pass on an empty table only seeds.
- * `force` runs a pass with no marks: after a release that changed how outlines are drawn. */
-export async function reconcileOutlines(pool:Pool,options:{scope?:readonly Visibility[];force?:boolean;afterCompute?:()=>Promise<void>|void}={}):Promise<OutlineReconciliation>{
+ * `force` runs a pass with no marks: after a release that changed how outlines are drawn. `publishAll` also bumps
+ * every displayed shape, seeded or not: for caches that may hold shapes this table never saw. */
+export async function reconcileOutlines(pool:Pool,options:{scope?:readonly Visibility[];force?:boolean;publishAll?:boolean;
+  afterCompute?:()=>Promise<void>|void}={}):Promise<OutlineReconciliation>{
   const started=performance.now(),visibilities=options.scope??REPLICA_OUTLINE_SCOPE,scope=outlineScopeKey(visibilities);
   const result=(outcome:OutlineReconciliation['outcome'],fields:Partial<OutlineReconciliation>={}):OutlineReconciliation=>
-    ({outcome,marks:0,bumped:0,shapes:0,through:null,mutationId:null,computeMs:0,...fields,durationMs:Math.round(performance.now()-started)});
+    ({outcome,marks:0,bumped:0,added:0,removed:0,moved:0,renoded:0,through:null,mutationId:null,computeMs:0,...fields,
+      durationMs:Math.round(performance.now()-started)});
   const client:PoolClient=await pool.connect();let locked=false,broken:Error|undefined;
   try{
     // Single flight across owner processes; the lock is the session's, so a lost connection releases it.
@@ -46,7 +51,7 @@ export async function reconcileOutlines(pool:Pool,options:{scope?:readonly Visib
       coalesce((SELECT max(sequence) FROM climbing.changes),0)::text through,
       coalesce((SELECT array_agg(id::text ORDER BY id) FROM (SELECT id FROM climbing.outline_dirty ORDER BY id LIMIT 100000) d),'{}') marks,
       EXISTS(SELECT 1 FROM climbing.outline_watermarks WHERE scope=$1) seeded`,[scope])).rows[0]!;
-    if(snapshot.seeded&&!snapshot.marks.length&&!options.force){await client.query('COMMIT');return result('idle',{through:snapshot.through});}
+    if(snapshot.seeded&&!snapshot.marks.length&&!options.force&&!options.publishAll){await client.query('COMMIT');return result('idle',{through:snapshot.through});}
     const computeStarted=performance.now();
     const shapes=await displayedShapes(client,visibilities);
     const stored=new Map((await client.query<{record_id:string;shape_sha256:string}>(
@@ -65,10 +70,13 @@ export async function reconcileOutlines(pool:Pool,options:{scope?:readonly Visib
     await client.query('COMMIT');
     const computeMs=Math.round(performance.now()-computeStarted);
     await options.afterCompute?.();
-    const changed=[...added,...removed,...moved].sort(),renoded=recomputed.filter(id=>!moved.has(id));
+    const renoded=options.publishAll?[]:recomputed.filter(id=>!moved.has(id));
+    if(options.publishAll)for(const id of recomputed)moved.add(id);
+    const unchanged=options.publishAll?[...shapes.keys()].filter(id=>stored.get(id)===shapes.get(id)!.sha256):[];
+    const changed=[...added,...removed,...moved,...unchanged].sort();
     let mutationId:string|null=null,bumped=0;
     await client.query('BEGIN');await client.query("SET LOCAL statement_timeout='30s'");
-    if(snapshot.seeded&&changed.length){
+    if((snapshot.seeded||options.publishAll)&&changed.length){
       // Brief: one statement over the records whose shape moved. A record rewritten since the snapshot is still
       // bumped; the extra revision is harmless and its own write has already left a mark for the next pass.
       await client.query("SELECT pg_advisory_xact_lock(hashtextextended('climbing:write',0))");
@@ -86,7 +94,7 @@ export async function reconcileOutlines(pool:Pool,options:{scope?:readonly Visib
     }
     if(removed.length)await client.query('DELETE FROM climbing.outline_shapes WHERE scope=$1 AND record_id=ANY($2::text[])',[scope,removed]);
     // Published shapes change only with the revision that publishes them, so small re-nodings never add up to a move.
-    const published=[...added,...moved];
+    const published=[...added,...moved,...unchanged];
     if(published.length)await client.query(`INSERT INTO climbing.outline_shapes(scope,record_id,shape_sha256,point,footprint)
       SELECT $1,n.id,n.sha256,n.point,n.footprint FROM jsonb_to_recordset($2::jsonb) n(id text,sha256 text,point jsonb,footprint jsonb)
       ON CONFLICT(scope,record_id) DO UPDATE SET shape_sha256=excluded.shape_sha256,point=excluded.point,footprint=excluded.footprint`,
@@ -99,7 +107,8 @@ export async function reconcileOutlines(pool:Pool,options:{scope?:readonly Visib
     // Only the marks the snapshot saw: one made during the compute stays and causes the next pass.
     if(snapshot.marks.length)await client.query('DELETE FROM climbing.outline_dirty WHERE id=ANY($1::bigint[])',[snapshot.marks]);
     await client.query('COMMIT');
-    return result(snapshot.seeded?'reconciled':'seeded',{marks:snapshot.marks.length,bumped,shapes:changed.length+renoded.length,
+    return result(snapshot.seeded?'reconciled':'seeded',{marks:snapshot.marks.length,bumped,
+      added:added.length,removed:removed.length,moved:moved.size+unchanged.length,renoded:renoded.length,
       through:snapshot.through,mutationId,computeMs});
   }catch(error){
     await client.query('ROLLBACK').catch(()=>undefined);throw error;

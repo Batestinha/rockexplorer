@@ -52,7 +52,9 @@ try{
       }
       console.info(JSON.stringify({schema:'climbing',version}));
     }else if(command==='refresh-sector-outlines'){
-      console.info(JSON.stringify(await refreshSectorOutlines(pool,z.string().uuid().parse(process.argv[3]))));
+      // `refresh-sector-outlines <mutation-uuid> [all]`: a forced outline pass; `all` republishes every shape.
+      console.info(JSON.stringify(await refreshSectorOutlines(pool,z.string().uuid().parse(process.argv[3]),
+        {all:z.enum(['all']).optional().parse(process.argv[4])==='all'})));
     }else if(command==='refresh-grades'){
       console.info(JSON.stringify(await refreshGrades(pool,z.string().uuid().parse(process.argv[3]))));
     }else if(command==='repair-grouping'){

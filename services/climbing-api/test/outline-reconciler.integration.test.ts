@@ -3,6 +3,7 @@ import {readFile} from 'node:fs/promises';
 import {beforeAll,afterAll,describe,it,expect} from 'vitest';
 import pg from 'pg';
 import {ClimbingStore} from '../src/store.js';
+import {refreshSectorOutlines} from '../src/refresh-sector-outlines.js';
 import {markOutlinesDirty} from '../src/sector-outlines.js';
 import {reconcileOutlines,startOutlineReconciler,outlinePassDue,OUTLINE_SCHEDULE,type OutlineReconciliation} from '../src/outline-reconciler.js';
 import {ClimbingRecordSchema,type ClimbingRecord} from '../../../src/climbing/model.js';
@@ -73,7 +74,7 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
   it('seeds the published shapes on first use without bumping, and clears the marks made before',async()=>{
     expect(await marks()).toBeGreaterThan(0);
     const seed=await reconcileOutlines(pool);
-    expect(seed).toMatchObject({outcome:'seeded',bumped:0,mutationId:null,shapes:6});
+    expect(seed).toMatchObject({outcome:'seeded',bumped:0,mutationId:null,added:6,removed:0,moved:0});
     expect((await pool.query('SELECT count(*)::int n FROM climbing.outline_shapes WHERE footprint IS NULL')).rows[0].n).toBe(1);
     expect(await reconcilerChanges()).toBe(0);expect(await marks()).toBe(0);
     expect(await reconcileOutlines(pool)).toMatchObject({outcome:'idle',bumped:0});
@@ -84,14 +85,14 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
     // The write itself rewrites only the moved boulder; the neighbours follow once reconciled.
     expect((await store.replica('rockdev-cache',before,250)).entries.map(entry=>entry.id)).toEqual([b1]);
     const pass=await reconcileOutlines(pool);
-    expect(pass).toMatchObject({outcome:'reconciled',marks:1,bumped:3});
+    expect(pass).toMatchObject({outcome:'reconciled',marks:1,bumped:3,added:0,removed:0,moved:3});
     expect(await bumpedBy(pass)).toEqual(chain());
     expect((await store.replica('rockdev-cache',before,250)).entries.map(entry=>entry.id).sort()).toEqual([b1,...chain()].sort());
     expect(await reconcileOutlines(pool)).toMatchObject({outcome:'idle'});
   });
   it('bumps nothing when a boulder moves inside its sector\'s hull or changes visibility',async()=>{
     await move(inner,-8.0005,40.0004);
-    expect(await reconcileOutlines(pool)).toMatchObject({outcome:'reconciled',marks:1,bumped:0,shapes:0,mutationId:null});
+    expect(await reconcileOutlines(pool)).toMatchObject({outcome:'reconciled',marks:1,bumped:0,added:0,removed:0,moved:0,mutationId:null});
     // The replica serves every visibility in one projection, so a visibility change leaves every shape as it was.
     await edit(inner,{visibility:'PRIVATE'});
     expect(await reconcileOutlines(pool)).toMatchObject({outcome:'reconciled',marks:1,bumped:0});
@@ -151,6 +152,25 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
     expect(await reconcileOutlines(pool)).toMatchObject({outcome:'idle'});
     const forced=await reconcileOutlines(pool,{force:true});
     expect(forced).toMatchObject({outcome:'reconciled',marks:0});expect(await bumpedBy(forced)).toEqual(chain());
+    expect(await reconcileOutlines(pool,{force:true})).toMatchObject({outcome:'reconciled',bumped:0});
+  });
+  it('refreshes as a forced pass, idempotent by mutation, and republishes every shape only when asked',async()=>{
+    const records=async()=>(await pool.query('SELECT id,state FROM climbing.records ORDER BY id')).rows;
+    const before=await records(),mutation=randomUUID();
+    const first=await refreshSectorOutlines(pool,mutation),again=await refreshSectorOutlines(pool,mutation);
+    expect(first).toMatchObject({outcome:'reconciled',containers:0,all:false});expect(again).toEqual({...first,replayed:true});
+    expect(await records()).toEqual(before);
+    await expect(refreshSectorOutlines(pool,mutation,{all:true})).rejects.toThrow(/already used/u);
+    // Republishing everything rewrites revisions only, never evidence.
+    const all=await refreshSectorOutlines(pool,randomUUID(),{all:true});
+    const shapes=(await pool.query<{n:number}>('SELECT count(*)::int n FROM climbing.outline_shapes')).rows[0]!.n;
+    expect(all).toMatchObject({outcome:'reconciled',all:true});expect(all.containers).toBe(shapes);
+    const after=new Map((await records()).map(row=>[row.id,row.state]));
+    for(const row of before){const state=after.get(row.id),bumped=state.record.revision!==row.state.record.revision;
+      expect(state).toEqual(bumped?{...row.state,record:{...row.state.record,revision:row.state.record.revision+1}}:row.state);}
+    // Before anything was published (an empty table), `all` seeds and bumps every shape too.
+    await pool.query('DELETE FROM climbing.outline_shapes');await pool.query('DELETE FROM climbing.outline_watermarks');
+    expect(await refreshSectorOutlines(pool,randomUUID(),{all:true})).toMatchObject({outcome:'seeded',containers:shapes,added:shapes});
     expect(await reconcileOutlines(pool,{force:true})).toMatchObject({outcome:'reconciled',bumped:0});
   });
 });

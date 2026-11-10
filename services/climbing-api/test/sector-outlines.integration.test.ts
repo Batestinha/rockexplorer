@@ -302,16 +302,22 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
     }
     expect(await covers(editor.get(area)!.spatial.footprint,point(-1+dx(2000),y-0.02))).toBe(false);
   });
-  it('refreshes existing caches once through the audited change feed while retaining all evidence',async()=>{
+  it('refreshes existing caches through the audited change feed, once, while retaining all evidence',async()=>{
     const before=(await pool.query("SELECT id,state FROM climbing.records WHERE state#>>'{record,kind}' IN('SECTOR','AREA','REGION') ORDER BY id")).rows;
     const rough=(await pool.query(`SELECT count(*)::int n FROM climbing.records WHERE state#>>'{record,kind}' IN('BOULDER','LOW_CLIFF')
       AND jsonb_typeof(state#>'{record,spatial,point}')='object' AND (state#>>'{record,spatial,precision}'='SKETCH'
         OR coalesce((state#>>'{record,spatial,horizontalUncertaintyMetres}')::float8,0)>100)`)).rows[0].n;
-    const mutation=randomUUID(),first=await refreshSectorOutlines(pool,mutation),again=await refreshSectorOutlines(pool,mutation);
-    // Rough boulders are republished with the outlines: they are drawn near the anchor the outlines work out.
-    expect(first.containers).toBe(before.length+rough);expect(again).toEqual({...first,replayed:true});
+    expect(rough).toBeGreaterThan(0);
+    // `all` republishes every displayed outline and rough boulder; a plain refresh then finds nothing left to publish.
+    const mutation=randomUUID(),first=await refreshSectorOutlines(pool,mutation,{all:true}),again=await refreshSectorOutlines(pool,mutation,{all:true});
+    const shapes=(await pool.query('SELECT count(*)::int n FROM climbing.outline_shapes')).rows[0].n;
+    // Places whose outline disappeared since the last publish are bumped too (and no longer published).
+    expect(first.containers).toBe(shapes+first.removed);expect(shapes).toBeGreaterThan(0);expect(shapes).toBeLessThanOrEqual(before.length+rough);
+    expect(again).toEqual({...first,replayed:true});
     const after=(await pool.query("SELECT id,state FROM climbing.records WHERE state#>>'{record,kind}' IN('SECTOR','AREA','REGION') ORDER BY id")).rows;
-    after.forEach((row,i)=>expect(row.state).toEqual({...before[i].state,record:{...before[i].state.record,revision:before[i].state.record.revision+1}}));
-    expect((await pool.query('SELECT count(*)::int n FROM climbing.changes WHERE mutation_id=$1',[mutation])).rows[0].n).toBe(before.length+rough);
+    after.forEach((row,i)=>expect(row.state.record.revision-before[i].state.record.revision).toBeLessThanOrEqual(1));
+    after.forEach((row,i)=>expect(row.state).toEqual({...before[i].state,record:{...before[i].state.record,revision:row.state.record.revision}}));
+    expect((await pool.query('SELECT count(*)::int n FROM climbing.changes WHERE mutation_id=$1',[first.reconciliation])).rows[0].n).toBe(first.containers);
+    expect(await refreshSectorOutlines(pool,randomUUID())).toMatchObject({containers:0});
   });
 });
