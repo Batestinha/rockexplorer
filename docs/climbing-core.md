@@ -1324,3 +1324,10 @@ Shared presentation only. There is no owner API or schema change, so the consume
 - `BackgroundWorkChip` (#55) says "Held back so the apps stay responsive" only while the host actually caps the background lane (`interactive.backgroundCpuQuotaPercent` set). Since topomare-platform #72 that happens only while people use the apps and the apps are starving. Otherwise, with work running, it says "Running at full speed". Before this, it said "Held back while the apps are in use" whenever someone browsed.
 - Container opens (#56, user 2026-11-10) frame the displayed footprint plus the container's parkings and approach starts (`accessFramePoints`), for every container kind, and always ease to that frame, zooming in or out. A sector without parkings fits exactly its borders, and a point-only container without parkings gets its expansion zoom (17 for a sector). The expansion zoom is no longer forced: the opened container's members show by selection, through the adapters' `hierarchyExpansion`. Adapters: rockdev#110 (parkings only) and rockdb#55 (parkings and line starts, plus `hierarchyExpansion`).
 
+## Original guide maps on a place's Overview — 2026-11-10 (1.13.40)
+
+Shared presentation only, on top of owner schema 14 (1.13.39). There is no owner API or schema change.
+
+- `sourceMapViews(media, url)` turns a record's SOURCE_MAP references into one view per map: the figure (the cropped map), or the page when the map fills it, with its full page, citation and order. A map without its PAGE reference is not shown.
+- `SourceMaps` renders them read-only, for an Overview tab: the figure with its citation, the full printed page in the image viewer (zoom and pan), and a named "Full page" control for phones. With no maps it renders nothing.
+- Each place shows only its own maps (user, 2026-11-10). The consumer passes the place's own media and the byte URL of each reference: RockDB reads its own CATALOG store, and Rockdev reads `GET /v1/rockdev-projections/source-maps/:assetId/:sha256` from RockDB.
