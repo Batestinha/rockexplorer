@@ -6,12 +6,15 @@ import {canonicalHash} from './canonical-hash.js';
 import type {CoreActor} from './store.js';
 import type {SourceProof} from './source-proof.js';
 
+/** A refused delivery says which fact it refused and why, so a producer's revision fork can be traced (2026-11-10). */
+export type SourceLedgerConflictDetail={sourceSystem:string;sourceId:string;idempotencyKey:string;observationId?:string;revisionId?:string;
+  sourceSubjectId?:string;field?:string;revision?:number;expectedPreviousRevisionId?:string|null;currentRevisionId?:string|null;currentRevision?:number|null};
 export class SourceLedgerConflict extends Error{
-  constructor(readonly code:string,readonly status:400|409=409){super(code);}
+  constructor(readonly code:string,readonly status:400|409=409,readonly detail?:SourceLedgerConflictDetail){super(code);}
 }
 export type DeliveryAuthority={kind:'HUMAN'|'SYSTEM';authorizationId:string;actor:CoreActor;recheck:()=>Promise<SourceProof>};
 export type SourceProjection=(client:PoolClient,input:{payload:ReviewedFactsEnvelope;subjects:string[];actor:CoreActor})=>Promise<void>;
-const fail=(code:string,status:400|409=409):never=>{throw new SourceLedgerConflict(code,status);};
+const fail=(code:string,status:400|409=409,detail?:SourceLedgerConflictDetail):never=>{throw new SourceLedgerConflict(code,status,detail);};
 
 /** A payload's dependency order is independent of the producer's array order.
  * Unknown external predecessors are still rejected by the transaction below. */
@@ -47,7 +50,9 @@ export class SourceFactLedger{
           WHERE source_system=$1 AND source_id=$2 AND observation_id=$3`,[payload.sourceSystem,payload.sourceId,fact.observationId])).rows[0];
         revision=previous?Number(previous.revision):0;
       }
-      if(fact.revision>revision+1)fail('fact_predecessor_missing');
+      if(fact.revision>revision+1)fail('fact_predecessor_missing',409,{sourceSystem:payload.sourceSystem,sourceId:payload.sourceId,
+        idempotencyKey:payload.idempotencyKey,observationId:fact.observationId,revisionId:fact.revisionId,sourceSubjectId:fact.sourceSubjectId,
+        field:fact.field,revision:fact.revision,expectedPreviousRevisionId:fact.previousRevisionId??null,currentRevisionId:null,currentRevision:revision});
       heads.set(fact.observationId,Math.max(revision,fact.revision));
     }
   }
@@ -81,15 +86,19 @@ export class SourceFactLedger{
         await client.query('COMMIT');return ApprovedDeliveryReceiptV2Schema.parse(existing.receipt);}
       const id=randomUUID(),receivedAt=new Date().toISOString(),subjects=new Set<string>();
       for(const fact of ordered){
+        const at=(current?:{revision_id?:string;revision?:string|number}|undefined):SourceLedgerConflictDetail=>({sourceSystem:payload.sourceSystem,
+          sourceId:payload.sourceId,idempotencyKey:payload.idempotencyKey,observationId:fact.observationId,revisionId:fact.revisionId,
+          sourceSubjectId:fact.sourceSubjectId,field:fact.field,revision:fact.revision,expectedPreviousRevisionId:fact.previousRevisionId??null,
+          currentRevisionId:current?.revision_id??null,currentRevision:current?.revision===undefined?null:Number(current.revision)});
         const duplicate=(await client.query(`SELECT fact_sha256 FROM climbing.source_revisions
           WHERE source_system=$1 AND source_id=$2 AND revision_id=$3`,[payload.sourceSystem,payload.sourceId,fact.revisionId])).rows[0];
-        if(duplicate){if(duplicate.fact_sha256!==fact.factSha256)fail('fact_revision_conflict');continue;}
+        if(duplicate){if(duplicate.fact_sha256!==fact.factSha256)fail('fact_revision_conflict',409,{...at({revision_id:fact.revisionId}),currentRevisionId:fact.revisionId});continue;}
         const previous=(await client.query(`SELECT * FROM climbing.current_source_facts
           WHERE source_system=$1 AND source_id=$2 AND observation_id=$3`,[payload.sourceSystem,payload.sourceId,fact.observationId])).rows[0];
-        if(!previous&&fact.revision!==1)fail('fact_predecessor_missing');
+        if(!previous&&fact.revision!==1)fail('fact_predecessor_missing',409,at());
         if(previous&&(Number(previous.revision)+1!==fact.revision||previous.revision_id!==fact.previousRevisionId))
-          fail(fact.revision>Number(previous.revision)+1?'fact_predecessor_missing':'fact_revision_conflict');
-        if(previous&&(previous.source_subject_id!==fact.sourceSubjectId||previous.field!==fact.field))fail('fact_identity_conflict');
+          fail(fact.revision>Number(previous.revision)+1?'fact_predecessor_missing':'fact_revision_conflict',409,at(previous));
+        if(previous&&(previous.source_subject_id!==fact.sourceSubjectId||previous.field!==fact.field))fail('fact_identity_conflict',409,at(previous));
         if(previous?.scanner_derived&&!fact.derivation.scannerDerived)fail('fact_lineage_conflict');
         for(const input of fact.derivation.inputs){
           const ancestor=(await client.query(`SELECT scanner_derived FROM climbing.source_revisions

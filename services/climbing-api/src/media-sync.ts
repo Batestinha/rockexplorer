@@ -42,11 +42,17 @@ export class HttpMediaSnapshots{
 }
 
 export class MediaSynchronization{
-  constructor(private readonly pool:Pool,private readonly store:Pick<ClimbingStore,'syncProviderMedia'>,private readonly provider:HttpMediaSnapshots){}
+  /** A provider that fails waits on its own (5 s doubling to 5 min): one unreachable provider, such as one configured
+   * before its endpoints are live, never slows the others. */
+  private readonly retry=new Map<string,{failures:number;at:number}>();
+  constructor(private readonly pool:Pool,private readonly store:Pick<ClimbingStore,'syncProviderMedia'>,private readonly provider:HttpMediaSnapshots,
+    private readonly now:()=>number=Date.now){}
   async poll(stopped:()=>boolean=()=>false){
-    let more=false,failure:unknown;
+    let more=false,failure:unknown,succeeded=false,attempted=false;
     for(const provider of this.provider.providers()){
       if(stopped())break;
+      const waiting=this.retry.get(provider);if(waiting&&waiting.at>this.now())continue;
+      attempted=true;
       const client=await this.pool.connect();let locked=false;
       try{
         locked=Boolean((await client.query("SELECT pg_try_advisory_lock(hashtextextended($1,0)) locked",['climbing:media:'+provider])).rows[0].locked);
@@ -63,13 +69,17 @@ export class MediaSynchronization{
             WHERE provider=$1 AND through=$2`,[provider,after,entry.sequence]);
           if(updated.rowCount!==1)throw Error('Media provider cursor changed');after=entry.sequence;
         }
-        more||=page.hasMore;
-      }catch(error){failure??=error;}finally{
+        more||=page.hasMore;succeeded=true;this.retry.delete(provider);
+      }catch(error){failure??=error;const failures=(this.retry.get(provider)?.failures??0)+1;
+        this.retry.set(provider,{failures,at:this.now()+Math.min(300_000,5000*2**(failures-1))});}finally{
         try{if(locked)await client.query("SELECT pg_advisory_unlock(hashtextextended($1,0))",['climbing:media:'+provider]);}
         finally{client.release();}
       }
     }
-    if(failure)throw failure;
+    // Only when no provider could be read does the whole pass back off; a failing provider is still reported.
+    if(failure&&(!succeeded||!attempted))throw failure;
+    if(failure)console.error(JSON.stringify({event:'climbing-media-provider-retained-for-retry',
+      reason:failure instanceof Error?failure.constructor.name+': '+failure.message.slice(0,200):'unknown'}));
     return more;
   }
 }

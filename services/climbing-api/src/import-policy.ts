@@ -1,3 +1,4 @@
+import {approachMetres} from '../../../dist/climbing/approach-network.js';
 import type {ClimbingRecord} from '../../../dist/climbing/model.js';
 import type {RecordState} from '../../../dist/climbing/record-state.js';
 import {outlineAround} from '../../../dist/source-place-tree.js';
@@ -23,7 +24,8 @@ export const IMPORT_FINDING_CODES=[
   'sector_without_boulders','sector_without_parking','sector_without_approach','sector_overlaps_foreign_sector',
   'container_without_content','approach_without_path','approach_without_parking','parking_inside_sector','parking_unplaced',
   'parking_placed_by_owner','approach_walked_by_owner','sector_whereabouts_only','boulder_position_contradicts_sector',
-  'approach_border_unreached','approach_starts_inside_sector',
+  'approach_border_unreached','approach_starts_inside_sector','parking_far_from_sectors','parking_off_road',
+  'grade_unclear','grade_overview','grade_misread',
 ] as const;
 /** A stated boulder position this far from every other boulder of its sector, and nearer another sector's, contradicts
  * the guide's grouping: a misread coordinate or a wrong sector, raised so the reading is checked. */
@@ -33,7 +35,11 @@ export type ImportFindingCode=typeof IMPORT_FINDING_CODES[number];
 // A problem a guide names (and usually grades) exists even without a description or topo: that is reported, not held.
 export const HOLDING_CODES:ReadonlySet<ImportFindingCode>=new Set<ImportFindingCode>([
   'problem_without_boulder','boulder_without_problems',
-  'sector_without_boulders','container_without_content','parking_inside_sector']);
+  'sector_without_boulders','container_without_content','parking_inside_sector','parking_far_from_sectors','parking_off_road']);
+/** A parking farther than this from every way cars can use is not a parking: held private and reviewed. */
+export const PARKING_ROAD_METRES=150;
+/** A parking this far from every sector it serves is not where people park for them: held private and reviewed. */
+export const PARKING_PLAUSIBLE_METRES=5000;
 export type ImportFinding={recordId:string;code:ImportFindingCode;detail:Record<string,unknown>};
 export type ImportPolicy={
   /** Records the owner keeps private until their holding findings are resolved. */
@@ -173,6 +179,12 @@ export function evaluateImportPolicy(states:ReadonlyMap<string,RecordState>):Imp
       const [x,y]=record.spatial.point.coordinates;
       const inside=[...grounds].filter(([,ring])=>inRing(ring,x,y)).map(([sector])=>sector);
       if(inside.length)note(record,'parking_inside_sector',{sectorIds:inside});
+      const served=record.sectorIds.map(id=>active.get(id)?.spatial.point?.coordinates).filter((p):p is [number,number]=>Boolean(p));
+      if(served.length){const nearest=Math.min(...served.map(p=>approachMetres([x,y],p)));
+        if(nearest>PARKING_PLAUSIBLE_METRES)note(record,'parking_far_from_sectors',{nearestMetres:Math.round(nearest)});}
+      const road=record.parkingRoad;
+      if(road&&(road.distanceMetres===null||road.distanceMetres>PARKING_ROAD_METRES))
+        note(record,'parking_off_road',{distanceMetres:road.distanceMetres===null?null:Math.round(road.distanceMetres),searchedMetres:road.searchedMetres});
     }
   }
   // Every approach, imported or drawn: one whose end the owner could not bring onto its sector's outline is reviewed.
@@ -181,6 +193,10 @@ export function evaluateImportPolicy(states:ReadonlyMap<string,RecordState>):Imp
     if(terminal.outcome==='UNREACHED')note(record!,'approach_border_unreached',{gapMetres:terminal.gapMetres===null?null:Math.round(terminal.gapMetres*10)/10,sectorId:record!.sectorId});
     if(terminal.outcome==='STARTS_INSIDE')note(record!,'approach_starts_inside_sector',{sectorId:record!.sectorId});
   }
+  // What a guide's grade reading reports for review: never a change to the grade an entry states.
+  for(const id of ids){const record=active.get(id);if(record?.kind!=='PROBLEM'||!record.sourceGradeFindings?.length)continue;
+    for(const kind of ['unclear','overview','misread'] as const){const found=record.sourceGradeFindings.filter(f=>f.kind===kind);
+      if(found.length)note(record,`grade_${kind}`,{printed:found.map(f=>f.printed),pages:found.map(f=>f.page),entryGrade:found[0]!.entryGrade});}}
   findings.sort((a,b)=>a.recordId.localeCompare(b.recordId)||a.code.localeCompare(b.code));
   return {held,findings};
 }

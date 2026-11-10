@@ -1,6 +1,7 @@
 import {constants} from 'node:fs';
 import {ClimbingStore} from './store.js';
 import {runApproachTerminalPass} from './approach-terminal-schedule.js';
+import {repairUnbackedCorrections} from './repair-unbacked-corrections.js';
 import {open,readFile,unlink} from 'node:fs/promises';
 import {isAbsolute} from 'node:path';
 import pg from 'pg';
@@ -28,7 +29,7 @@ async function privateInput(path:string,maximum:number){
   try{const st=await fd.stat();if(!st.isFile()||st.size<1||st.size>maximum||(st.mode&0o077)!==0)throw Error('Invalid private input');
     return await fd.readFile('utf8');}finally{await fd.close();}
 }
-const command=z.enum(['migrate','approach-terminals','convert','plan','backfill','compare','refresh-sector-outlines','refresh-grades','repair-grouping','repair-container-hierarchy','restore-access-metadata','repair-source-access','repair-source-integrity','repair-access-parents','import-findings','reset-corrections']).parse(process.argv[2]);
+const command=z.enum(['migrate','approach-terminals','repair-unbacked-corrections','convert','plan','backfill','compare','refresh-sector-outlines','refresh-grades','repair-grouping','repair-container-hierarchy','restore-access-metadata','repair-source-access','repair-source-integrity','repair-access-parents','import-findings','reset-corrections']).parse(process.argv[2]);
 let pool:pg.Pool|undefined;
 try{
   if(command==='convert'){
@@ -70,6 +71,9 @@ try{
     }else if(command==='repair-source-integrity'){
       const approachNetwork=await approachNetworkFromEnvironment((name,maximum)=>privateInput(z.string().parse(process.env[name]),maximum));
       console.info(JSON.stringify(await repairSourceIntegrity(pool,z.string().uuid().parse(process.argv[3]),process.argv[4],approachNetwork)));
+    }else if(command==='repair-unbacked-corrections'){
+      // `repair-unbacked-corrections preview|apply <mutation-uuid>`: positions a migration froze as corrections after their source withdrew them.
+      console.info(JSON.stringify(await repairUnbackedCorrections(pool,z.enum(['preview','apply']).parse(process.argv[3]),z.string().uuid().parse(process.argv[4]))));
     }else if(command==='approach-terminals'){
       // `approach-terminals preview|apply`: every approach's stored end against its sector's published outline. Preview lists
       // each approach's outcome, gap and route source and writes nothing; apply writes the changed ones and seeds the pass.
@@ -79,7 +83,7 @@ try{
       const pass=mode==='apply'?await runApproachTerminalPass(pool,store,approachNetwork):await store.approachTerminals(approachNetwork,{apply:false});
       const count=(key:'outcome'|'route')=>pass.plan.entries.reduce<Record<string,number>>((o,e)=>(o[String(e[key])]=(o[String(e[key])]??0)+1,o),{});
       console.info(JSON.stringify({mode,through:pass.through,mutationId:pass.mutationId,stale:pass.stale,approaches:pass.plan.entries.length,
-        changedRecords:pass.plan.changed.size,createdExtensions:pass.plan.created.size,outcomes:count('outcome'),routes:count('route'),entries:pass.plan.entries}));
+        changedRecords:pass.plan.changed.size,createdExtensions:pass.plan.created.size,outcomes:count('outcome'),routes:count('route'),entries:pass.plan.entries,parkings:pass.plan.parkings}));
     }else if(command==='reset-corrections'){
       // The editor's reset, run by the owner: drop one field's human correction on the named records so the
       // source resolution shows again. reset-corrections <mutation-uuid> <field> <record-id>[,<record-id>...]

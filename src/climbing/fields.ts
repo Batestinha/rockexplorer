@@ -10,7 +10,7 @@ export const FieldEditSchema=z.discriminatedUnion('field',[
   z.object({...Basis,field:z.literal('NAME'),value:values.name}).strict(),
   z.object({...Basis,field:z.literal('DESCRIPTION'),value:values.description}).strict(),
   z.object({...Basis,field:z.literal('GRADE'),value:values.grade}).strict(),
-  z.object({...Basis,field:z.literal('CHARACTERISTIC'),key:z.enum(['LANDING','HIGHBALL','TIDE_DEPENDENT','APPROACH_STEEPNESS','APPROACH_SAFETY']),
+  z.object({...Basis,field:z.literal('CHARACTERISTIC'),key:z.enum(['LANDING','HIGHBALL','TIDE_DEPENDENT','APPROACH_STEEPNESS','APPROACH_SAFETY','SIT_START','TRAVERSE']),
     value:CharacteristicMutationValueSchema.nullable()}).strict(),
 ]).superRefine((edit,ctx)=>{if(edit.field==='CHARACTERISTIC'&&edit.value&&edit.value.key!==edit.key)
   ctx.addIssue({code:'custom',message:'Characteristic value must match the edited key'});});

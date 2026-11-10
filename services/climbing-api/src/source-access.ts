@@ -49,7 +49,9 @@ export function sourceAccessContributions(input:{key:string;sourceId:string;subj
   visibility:Visibility;rows:readonly CurrentSourceFact[];identity:(key:string)=>string;
   segments?:readonly ReusableSegment[];snapRadiusMetres?:number;network?:ImportApproachRouter;
   /** Shared across the sectors of one projection; without it each statement keeps its own parking (older callers). */
-  parkings?:PlannedParkings;known?:(key:string)=>string|undefined}){
+  parkings?:PlannedParkings;known?:(key:string)=>string|undefined;
+  /** The PARKING record of a parking place the source states, for a claim that names it by its source subject. */
+  subjectParking?:(subjectId:string)=>string|undefined}){
   const result:{id:string;contribution:Contribution;aliases:string[]}[]=[];
   const candidates=(input.segments??[]).filter(s=>rank[s.visibility]<=rank[input.visibility]);
   const radius=input.snapRadiusMetres??DEFAULT_APPROACH_SNAP_RADIUS_METRES;
@@ -72,6 +74,9 @@ export function sourceAccessContributions(input:{key:string;sourceId:string;subj
       return id;
     };
     const parking=(claim:z.infer<typeof ParkingClaimSchema>)=>{
+      // The source says which parking place this is: that one record serves this sector (the projection adds the sector).
+      const subject=claim.sourceSubjectId?input.subjectParking?.(claim.sourceSubjectId):undefined;
+      if(subject)return subject;
       const shared=input.parkings?sourceParkingKey(input.sourceId,claim):undefined,held=shared?input.parkings!.get(shared):undefined;
       if(held){
         // Another sector of this source already stated this parking: it serves this sector too.

@@ -90,7 +90,11 @@ export function createClimbingServer(input:{store:CoreStore;authorization:Author
     if(error instanceof ClimbingExplorerBoundError)return reply.code(413).send({error:'snapshot_too_large'});
     if(error instanceof SourceAuthorizationFailure)return reply.code(error.status).send({error:'source_approval_unavailable'});
     if(error instanceof SourceProofFailure)return reply.code(error.status).send({error:'source_evidence_unavailable'});
-    if(error instanceof SourceLedgerConflict)return reply.code(error.status).send({error:error.code});
+    if(error instanceof SourceLedgerConflict){
+      // One line per refused delivery: which fact, and the revision it expected against the one the owner holds.
+      console.error(JSON.stringify({event:'climbing-source-delivery-refused',code:error.code,status:error.status,...error.detail}));
+      return reply.code(error.status).send({error:error.code,...(error.detail?{detail:error.detail}:{})});
+    }
     if(error instanceof ZodError)return reply.code(400).send({error:'invalid_climbing_request'});
     // Database errors and private record values never become an API error body. The log keeps the kind of failure
     // (class, PostgreSQL code, the start of its message, where it was thrown) so an operator can find it.

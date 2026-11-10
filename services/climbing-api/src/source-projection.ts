@@ -8,7 +8,7 @@ import {ClimbingStore,type CoreActor,type SourceContribution} from './store.js';
 import {emptySourceFields,sourceRecordContribution,sourceRecordKind,sourceScalarFacts,type CurrentSourceFact} from './source-record.js';
 import {canonicalHash} from './canonical-hash.js';
 import {reusablePathSegments,sourceAccessContributions,type PlannedParkings} from './source-access.js';
-import {ApproachClaimSchema} from '../../../dist/climbing/source-claims.js';
+import {ApproachClaimSchema,ServedByParkingClaimSchema,VariantOfClaimSchema,VARIANT_OF_FIELD} from '../../../dist/climbing/source-claims.js';
 import type {ApproachCoordinate} from '../../../dist/climbing/approach-network.js';
 import type {ImportApproachNetwork,ImportApproachRouter} from './approach-network-client.js';
 import {resolveSourceParents,sourceEvidenceTree} from './source-integrity.js';
@@ -141,6 +141,31 @@ export function planSourceProjection(heads:readonly SourceHead[],states:Readonly
     if(kind==='PARKING'||kind==='APPROACH'){const sector=statedSector(id,parents);if(sector)return accessParent(sector);}
     return null;
   };
+  // A parking a sector's access statement names by its source subject is that subject's one PARKING: the sector joins it.
+  const parkingSubject=(group:Group,subjectId:string|undefined)=>{if(!subjectId)return undefined;
+    const target=ref(group,subjectId);return target&&kindById.get(target)==='PARKING'?target:undefined;};
+  const joinedParkings=new Map<string,Set<string>>();
+  for(const group of groups.values()){
+    if(kinds.get(group.key)!=='SECTOR')continue;
+    for(const {fact} of group.rows){
+      if(fact.operation!=='upsert'||!['served_by_parking','approach_route'].includes(fact.field))continue;
+      const claim=fact.field==='served_by_parking'?ServedByParkingClaimSchema.safeParse(fact.value).data?.parking:ApproachClaimSchema.safeParse(fact.value).data?.parking;
+      const target=parkingSubject(group,claim?.sourceSubjectId??undefined);
+      if(target)joinedParkings.set(target,new Set([...joinedParkings.get(target)??[],ids.get(group.key)!]));
+    }
+  }
+  // Where a problem's record sits after people's corrections: a variant is kept only on its main problem's boulder.
+  const effectiveParent=(id:string,planned:string|null|undefined)=>{const state=states.get(id);
+    return state&&Object.hasOwn(state.corrections,'parentId')?state.corrections.parentId??null:planned??null;};
+  const variantOf=(group:Group,id:string,parentId:string|null)=>{
+    const row=group.rows.filter(r=>r.fact.operation==='upsert'&&r.fact.field===VARIANT_OF_FIELD).sort((a,b)=>a.sequence-b.sequence).at(-1);
+    const claim=row?VariantOfClaimSchema.safeParse(row.fact.value).data:undefined;if(!claim)return null;
+    const main=ref(group,claim.mainSourceSubjectId);if(!main||main===id||kindById.get(main)!=='PROBLEM')return null;
+    const mainGroup=groupById.get(main);
+    if(mainGroup?.rows.some(r=>r.fact.operation==='upsert'&&r.fact.field===VARIANT_OF_FIELD))return null; // no chains
+    const mainParent=effectiveParent(main,mainGroup?resolveParent(mainGroup):states.get(main)?.record.parentId);
+    return mainParent&&mainParent===effectiveParent(id,parentId)?main:null;
+  };
   const outputs=new Map<string,SourceContribution>(),generatedKeys=new Set<string>();
   type Queued={target:string;claim:Contribution;additional:string[]};
   // Claims are queued until the whole plan is known: the import policy judges each
@@ -192,6 +217,9 @@ export function planSourceProjection(heads:readonly SourceHead[],states:Readonly
       contribution.fields.sectorIds=[...new Set([...(sector?[sector]:[]),...group.rows.filter(row=>row.fact.operation==='upsert'&&row.fact.field==='access_context')
         .map(row=>ref(group,(row.fact.value as {placeSourceId:string}).placeSourceId)).filter((id):id is string=>Boolean(id)&&kindById.get(id!)==='SECTOR')])].sort();
     }
+    if(kind==='PARKING'&&joinedParkings.has(id))
+      contribution.fields.sectorIds=[...new Set([...contribution.fields.sectorIds,...joinedParkings.get(id)!])].sort();
+    if(kind==='PROBLEM'){const main=variantOf(group,id,parentId);if(main)contribution.fields.variantOfId=main;}
     if(kind==='APPROACH')contribution.fields.sectorId=statedSector(id,parents);
     // A sector whose boulders the sketch only arranges around a rough anchor still has whereabouts: the sector itself
     // is drawn there as a sketch placement the size of the doubt, its boulders inside, and nothing of it is a position.
@@ -208,6 +236,7 @@ export function planSourceProjection(heads:readonly SourceHead[],states:Readonly
     put(id,contribution,[group.key,...(group.producer==='CLIMBING_INGEST'?[group.bare]:[])]);
     if(kind==='SECTOR')for(const access of sourceAccessContributions({key:group.key,sourceId:group.sourceId,subjectId:group.subjectId,
       sectorId:id,parentId:accessParent(id),visibility:group.visibility,rows:group.rows,identity:key=>known(key)??identity(key),segments,
+      subjectParking:subject=>parkingSubject(group,subject),
       parkings:plannedParkings,known,...(options.approachNetwork?{network:options.approachNetwork}:{})})){
       generatedKeys.add(access.contribution.key);put(access.id,access.contribution,access.aliases);
     }

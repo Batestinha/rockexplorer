@@ -143,6 +143,7 @@ export function resolveRecordState(state:RecordState):ClimbingRecord{
     fields.approachTerminal=terminal;
     fields.segmentIds=[...fields.segmentIds.filter(id=>!owned.has(id)),...terminal.adoptedIds??[],...terminal.extensionId?[terminal.extensionId]:[]];
   }else delete fields.approachTerminal;
+  if(fields.kind==='PARKING'&&state.derivations?.parkingRoad)fields.parkingRoad=state.derivations.parkingRoad;else delete fields.parkingRoad;
   return ClimbingRecordSchema.parse({...fields,id:state.record.id,revision:state.record.revision+1});
 }
 export function newHumanRecord(record:ClimbingRecord):RecordState{

@@ -19,7 +19,7 @@ export const APPROACH_TERMINAL_DECISION='approach-terminals:v1';
 export type PublishedOutline={footprint:SectorPolygon;sha256:string};
 export type TerminalPlanEntry={approachId:string;sectorId:string;outcome:ApproachTerminal['outcome'];route:ApproachTerminal['route'];
   gapMetres:number|null;extensionId:string|null;changed:boolean;adopted:string[]};
-export type TerminalPlan={changed:Map<string,RecordState>;created:Set<string>;entries:TerminalPlanEntry[]};
+export type TerminalPlan={changed:Map<string,RecordState>;created:Set<string>;entries:TerminalPlanEntry[];parkings:{parkingId:string;distanceMetres:number|null}[]};
 type Router=Pick<ImportApproachNetwork,'forLines'>;
 type Point=[number,number];
 
@@ -42,7 +42,7 @@ const withoutRevision=(record:ClimbingRecord)=>{const {revision:_r,...rest}=reco
 
 export async function planApproachTerminals(graph:ReadonlyMap<string,RecordState>,outlines:ReadonlyMap<string,PublishedOutline>,
   router:Router|undefined,only?:ReadonlySet<string>):Promise<TerminalPlan>{
-  const changed=new Map<string,RecordState>(),created=new Set<string>(),entries:TerminalPlanEntry[]=[];
+  const changed=new Map<string,RecordState>(),created=new Set<string>(),entries:TerminalPlanEntry[]=[],parkings:TerminalPlan['parkings']=[];
   // People's trails (not the owner's generated extensions) are what a short gap may follow.
   const trails=[...graph.values()].filter(s=>active(s)&&s.record.kind==='PATH_SEGMENT'&&s.record.line&&!stillGenerated(s))
     .map(s=>({id:s.record.id,line:s.record.line!.coordinates,box:box(s.record.line!.coordinates)}));
@@ -96,5 +96,18 @@ export async function planApproachTerminals(graph:ReadonlyMap<string,RecordState
     entries.push({approachId:approach.id,sectorId:approach.sectorId,outcome:terminal.outcome,route:terminal.route,
       gapMetres:terminal.gapMetres===null?null:Math.round(terminal.gapMetres*10)/10,extensionId:terminal.extensionId,changed:touched,adopted});
   }
-  return {changed,created,entries};
+  // Parkings: how far each is from a way cars can use, on the pinned network (the import policy holds one too far off).
+  if(router)for(const state of [...graph.values()].sort((a,b)=>a.record.id.localeCompare(b.record.id))){
+    const parking=state.record;
+    if(!active(state)||parking.kind!=='PARKING'||!parking.spatial.point||only)continue;
+    const p=parking.spatial.point.coordinates as ApproachCoordinate,network=await router.forLines([[p,p]]);if(!network)continue;
+    const found=network.nearest(p,PARKING_ROAD_SEARCH_METRES,true);
+    const road={distanceMetres:found?Math.round(found.distanceMetres*10)/10:null,searchedMetres:PARKING_ROAD_SEARCH_METRES,networkReleaseId:network.binding.releaseId};
+    if(canonicalValue(state.derivations?.parkingRoad)===canonicalValue(road))continue;
+    const next:RecordState={...state,derivations:{...state.derivations,parkingRoad:road}};
+    changed.set(parking.id,{...next,record:resolveRecordState(next)});
+    parkings.push({parkingId:parking.id,distanceMetres:road.distanceMetres});
+  }
+  return {changed,created,entries,parkings};
 }
+export const PARKING_ROAD_SEARCH_METRES=1000;
