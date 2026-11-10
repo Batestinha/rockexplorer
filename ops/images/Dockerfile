@@ -19,6 +19,8 @@ COPY packages/ packages/
 COPY services/ services/
 COPY scripts/ scripts/
 COPY db/ db/
+# Vendored Platform packages are lockfile `file:` dependencies of the workspace.
+COPY vendor/ vendor/
 RUN npm ci --ignore-scripts --no-audit --no-fund \
  && npm run build:geography && npm run build -w @topomare/geography-land-worker \
  && node_modules/.bin/tsc -p tsconfig.processing.json \
