@@ -20,6 +20,10 @@ export const parkingPinPresentation={label:'Parking',color:'#1f2937',ink:'#fffff
 
 /** How sketch-placed objects differ on the map: a grey ring just outside a marker, and a dashed container outline. */
 export const sketchPresentation={ring:'#64748b',ringScale:0.56,ringWidth:2,dash:[2,2]} as const;
+/** A very rough sketch point (isVeryRough, user 2026-11-10): the marker faded, and a dashed ring beyond the grey
+ * sketch ring. Sizes are in the 40-unit marker box, like the sketch ring's radius. */
+export const veryRoughPresentation={ring:'#64748b',ringScale:0.76,ringWidth:2.4,dash:[5,3.5],markerOpacity:0.4} as const;
+export const VERY_ROUGH_RING_IMAGE='rockexplorer-very-rough-ring';
 
 /**
  * One marker artwork per presented type. Every direct candidate, from any
@@ -140,6 +144,20 @@ function markerPixels(context:CanvasRenderingContext2D):ImageData {
   const pixels=context.getImageData(0,0,MARKER_IMAGE_PIXELS,MARKER_IMAGE_PIXELS);
   // Always return a distinct buffer; MapLibre may retain and mutate its view.
   return new ImageData(new Uint8ClampedArray(pixels.data),MARKER_IMAGE_PIXELS,MARKER_IMAGE_PIXELS);
+}
+
+/** The very-rough dashed ring as a bitmap twice the marker box, centred on the marker, so the same icon size
+ * that draws a marker draws the ring past it. */
+export function veryRoughRingImage():ImageData {
+  const pixels=MARKER_IMAGE_PIXELS*2,canvas=document.createElement('canvas');canvas.width=pixels;canvas.height=pixels;
+  const context=canvas.getContext('2d',{willReadFrequently:true});
+  if(!context)throw new Error('Browser cannot draw place markers');
+  context.scale(MARKER_IMAGE_SCALE,MARKER_IMAGE_SCALE);
+  const {ring,ringScale,ringWidth,dash}=veryRoughPresentation;
+  context.setLineDash([...dash]);context.lineWidth=ringWidth;context.strokeStyle=ring;
+  context.beginPath();context.arc(40,40,40*ringScale,0,Math.PI*2);context.stroke();
+  const data=context.getImageData(0,0,pixels,pixels);
+  return new ImageData(new Uint8ClampedArray(data.data),pixels,pixels);
 }
 
 /**

@@ -1,5 +1,5 @@
 import type {Map as MapLibreMap,ExpressionSpecification} from 'maplibre-gl';
-import {MARKER_SIZE,MARKER_IMAGE_CSS_PIXELS,loadPlaceArtwork,placeArtworkLoaded,sketchPresentation} from './place-artwork.js';
+import {MARKER_SIZE,MARKER_IMAGE_CSS_PIXELS,VERY_ROUGH_RING_IMAGE,loadPlaceArtwork,placeArtworkLoaded,sketchPresentation,veryRoughPresentation,veryRoughRingImage} from './place-artwork.js';
 import {MAP_BOULDER_LABEL_MINIMUM_ZOOM} from './hierarchy.js';
 import {mapMarkerKinds,lifecyclePresentation,mapMarkerImageId,markerImage} from './presentation-registry.js';
 import {MAP_FONT} from './map-annotations.js';
@@ -22,6 +22,7 @@ export function installPlaceImages(instance:MapLibreMap,replace=false){
     const id=mapMarkerImageId(kind,lifecycle);
     factories.set(id,()=>markerImage(kind,lifecycle));
   }
+  factories.set(VERY_ROUGH_RING_IMAGE,veryRoughRingImage);
   installDemandImages(instance,factories,replace);
   if(!placeArtworkLoaded()&&!artworkPending.has(instance)){
     artworkPending.add(instance);
@@ -51,7 +52,10 @@ export function installPlaceLayers(instance:MapLibreMap,data:GeoJSON.FeatureColl
       "icon-rotation-alignment": "viewport",
       "symbol-sort-key": ["get", "priority"],
     },
-    paint: { "icon-opacity": ["case", ["boolean", ["get", "dimmed"], false], 0.45, ["boolean", ["get", "sketch"], false], 0.7, 1] },
+    // A very rough sketch point is faded further than a sketch point, and less again when it is out of the selection.
+    paint: { "icon-opacity": ["case", ["boolean", ["get", "veryRough"], false],
+      ["case", ["boolean", ["get", "dimmed"], false], veryRoughPresentation.markerOpacity * 0.6, veryRoughPresentation.markerOpacity],
+      ["boolean", ["get", "dimmed"], false], 0.45, ["boolean", ["get", "sketch"], false], 0.7, 1] },
   });
   // A sketch-placed marker wears a grey ring just outside its icon: it is drawn where the guide's
   // sketch puts it, not where it was found. The ring sits above the icon layer; the halo under it
@@ -66,6 +70,15 @@ export function installPlaceLayers(instance:MapLibreMap,data:GeoJSON.FeatureColl
       "circle-stroke-width": sketchPresentation.ringWidth,
       "circle-stroke-opacity": ["case", ["boolean", ["get", "dimmed"], false], 0.45, 0.95],
     },
+  });
+  // A very rough sketch point (isVeryRough) also wears a dashed ring beyond the grey one: drawn inside its sector,
+  // more than VERY_ROUGH_METRES from where it may be. MapLibre circles cannot dash, so the ring is an icon.
+  instance.addLayer({
+    id: "rockdev-place-very-rough-ring", type: "symbol", source: "rockdev-places",
+    filter: ["all", ["==", ["get", "nodeKind"], "PLACE"], ["==", ["get", "veryRough"], true]],
+    layout: { "icon-image": VERY_ROUGH_RING_IMAGE, "icon-size": markerIconSize, "icon-allow-overlap": true,
+      "icon-ignore-placement": true, "icon-rotation-alignment": "viewport" },
+    paint: { "icon-opacity": ["case", ["boolean", ["get", "dimmed"], false], 0.45, 0.95] },
   });
   // Container names (as the 3D renderers already show), placed under the marker and dropped where they would collide.
   const labels={type:"symbol" as const,source:"rockdev-places",

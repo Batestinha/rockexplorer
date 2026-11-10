@@ -1,6 +1,6 @@
 import type {PlaceKind,PlaceLifecycle} from './map/vocabulary.js';
 import {PlaceArtworkSymbol} from './PlaceArtworkSymbol.js';
-import {LEGEND_SYMBOL_SIZE,parkingPinPresentation,placeArtwork,sketchPresentation} from './map/place-artwork.js';
+import {LEGEND_SYMBOL_SIZE,parkingPinPresentation,placeArtwork,sketchPresentation,veryRoughPresentation} from './map/place-artwork.js';
 import {lifecyclePresentation,placeKindPresentation} from './map/presentation-registry.js';
 
 /** Legend rows pass badge={false} so Sector, Area and Region stay plain letters. Map markers still pass a lifecycle. */
@@ -29,6 +29,17 @@ export function SketchRingSymbol({kind='BOULDER',size=LEGEND_SYMBOL_SIZE}:{kind?
   return <svg className="legend-sketch-ring" data-sketch="ring" aria-hidden="true" width={size} height={size} viewBox={`${-pad} ${-pad} ${view} ${view}`}>
     <PlaceSymbol kind={kind} badge={false} size={box}/>
     <circle cx={box/2} cy={box/2} r={ring} fill="none" stroke={sketchPresentation.ring} strokeWidth={sketchPresentation.ringWidth*1.4} strokeOpacity=".95"/>
+  </svg>;
+}
+/** A very rough sketch point: the faded marker, its grey sketch ring and the dashed ring the map draws beyond it. */
+export function VeryRoughSymbol({kind='BOULDER',size=LEGEND_SYMBOL_SIZE}:{kind?:PlaceKind;size?:number}) {
+  const box=40,inner=box*sketchPresentation.ringScale,outer=box*veryRoughPresentation.ringScale,
+    pad=Math.ceil(outer-box/2)+veryRoughPresentation.ringWidth,view=box+pad*2;
+  return <svg className="legend-very-rough" data-sketch="very-rough" aria-hidden="true" width={size} height={size} viewBox={`${-pad} ${-pad} ${view} ${view}`}>
+    <g opacity={veryRoughPresentation.markerOpacity}><PlaceSymbol kind={kind} badge={false} size={box}/></g>
+    <circle cx={box/2} cy={box/2} r={inner} fill="none" stroke={sketchPresentation.ring} strokeWidth={sketchPresentation.ringWidth*1.4} strokeOpacity=".95"/>
+    <circle cx={box/2} cy={box/2} r={outer} fill="none" stroke={veryRoughPresentation.ring} strokeWidth={veryRoughPresentation.ringWidth*1.2}
+      strokeDasharray={veryRoughPresentation.dash.join(' ')} strokeOpacity=".95"/>
   </svg>;
 }
 /** A container outlined only by its sketch: the dashed boundary the map draws, in the container's colour. */
