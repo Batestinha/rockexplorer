@@ -1,3 +1,4 @@
+import {approachSectorArrival,type SectorPolygon} from '../map/approach-clip.js';
 import {canonicalJson} from '../map/canonical-json.js';
 import {approachLength,approachMetres,joinApproachCoordinates,sameApproachPosition,
   type ApproachCoordinate,type ApproachEdgeStep,type ApproachFollowSection,type ApproachNetworkEdge,type ApproachNetworkShard,type ApproachSection} from './approach-network.js';
@@ -51,14 +52,16 @@ class Queue{
     let i=0;while(i*2+1<h.length){let c=i*2+1;if(c+1<h.length&&h[c+1]!.cost<h[c]!.cost)c++;
       if(h[c]!.cost>=last!.cost)break;h[i]=h[c]!;i=c;}h[i]=last!;return first;}
 }
-function shortest(edges:readonly ApproachNetworkEdge[],start:Projection,end:Projection,limit:number):ApproachEdgeStep[]{
+function shortestToAny(edges:readonly ApproachNetworkEdge[],start:Projection,ends:readonly Projection[],limit:number,maximumMetres=Infinity){
   const graph=new Map<string,Arc[]>();
   const add=(from:string,to:string,cost:number,step:ApproachEdgeStep)=>{const row=graph.get(from)??[];row.push({to,cost,step});graph.set(from,row);};
   const node=(edge:ApproachNetworkEdge,fraction:number)=>fraction<=1e-12?edge.fromNode:fraction>=1-1e-12?edge.toNode:`edge:${edge.edgeId}:${fraction.toPrecision(15)}`;
-  const startNode=node(start.edge,start.fraction),endNode=node(end.edge,end.fraction);
+  const startNode=node(start.edge,start.fraction),targets=new Map(ends.map(end=>[node(end.edge,end.fraction),end])),
+    stops=new Map<string,number[]>();
+  for(const end of ends)stops.set(end.edge.edgeId,[...stops.get(end.edge.edgeId)??[],end.fraction]);
   for(const edge of edges){const breaks=[0,1];
     if(edge.edgeId===start.edge.edgeId)breaks.push(start.fraction);
-    if(edge.edgeId===end.edge.edgeId)breaks.push(end.fraction);
+    breaks.push(...stops.get(edge.edgeId)??[]);
     const ordered=[...new Set(breaks)].sort((a,b)=>a-b),length=cumulative(edge).at(-1)!;
     for(let i=1;i<ordered.length;i++){const a=ordered[i-1]!,b=ordered[i]!;
       if(edge.direction!=='BACKWARD')add(node(edge,a),node(edge,b),length*(b-a),{edgeId:edge.edgeId,fromFraction:a,toFraction:b});
@@ -70,15 +73,55 @@ function shortest(edges:readonly ApproachNetworkEdge[],start:Projection,end:Proj
   for(let current=queue.pop();current;current=queue.pop()){
     if(current.cost!==distance.get(current.node))continue;
     if(++visited>limit)throw new ApproachSnapError('SEARCH_LIMIT','The connected search is too large. Add another anchor or use a Free section.');
-    if(current.node===endNode){const result:ApproachEdgeStep[]=[];for(let id=endNode;id!==startNode;){const p=previous.get(id)!;result.push(p.step);id=p.from;}return result.reverse();}
+    if(current.cost>maximumMetres)break;
+    const target=targets.get(current.node);if(target){const result:ApproachEdgeStep[]=[];for(let id=current.node;id!==startNode;){const p=previous.get(id)!;result.push(p.step);id=p.from;}return {steps:result.reverse(),target};}
     for(const arc of graph.get(current.node)??[]){const cost=current.cost+arc.cost;
       if(cost<(distance.get(arc.to)??Infinity)-1e-7){distance.set(arc.to,cost);previous.set(arc.to,{from:current.node,step:arc.step});queue.push({node:arc.to,cost});}
     }
   }
   throw new ApproachSnapError('DISCONNECTED','These anchors have no connected pedestrian path. Choose another branch or add a Free section.');
 }
+function shortest(edges:readonly ApproachNetworkEdge[],start:Projection,end:Projection,limit:number):ApproachEdgeStep[]{
+  return shortestToAny(edges,start,[end],limit).steps;
+}
+/** Route to a real edge/outline intersection with one bounded graph search. Original node identities and
+ * directions remain authoritative: crossing lines are never invented junctions. */
+export function snapApproachToOutline(shards:readonly ApproachNetworkShard[],from:ApproachCoordinate,polygon:SectorPolygon,
+  radiusMetres:number,maximumMetres:number,options:SnapLimits&{prepared?:ApproachNetworkPrepared}={}){
+  if(!Number.isFinite(maximumMetres)||maximumMetres<=0||maximumMetres>300||!Number.isFinite(radiusMetres)||radiusMetres<1||radiusMetres>100)throw Error('Invalid outline routing distance');
+  if(!shards.some(s=>from[0]>=s.bounds[0]&&from[0]<=s.bounds[2]&&from[1]>=s.bounds[1]&&from[1]<=s.bounds[3]))return undefined;
+  const {byId,edges}=options.prepared??prepareApproachNetwork(shards,options),start=nearestApproachEdge(from,edges,radiusMetres),ends:Projection[]=[];
+  const rings=polygon.type==='Polygon'?polygon.coordinates:polygon.coordinates.flat();
+  let inspected=0;const workLimit=Math.min(options.maximumOutlineWork??2_000_000,2_000_000),tick=()=>{if(++inspected>workLimit)throw new ApproachSnapError('SEARCH_LIMIT','Outline routing geometry work exceeds its bound');};
+  if(!Number.isSafeInteger(workLimit)||workLimit<1)throw Error('Invalid outline geometry work bound');
+  const dy=maximumMetres/111_000,dx=dy/Math.max(.1,Math.cos(from[1]*Math.PI/180));
+  for(const edge of edges){const d=cumulative(edge),length=d.at(-1)!;if(!length)continue;
+    for(let i=1;i<edge.coordinates.length;i++){tick();const a=edge.coordinates[i-1]!,b=edge.coordinates[i]!;
+      if(Math.min(a[0],b[0])>from[0]+dx||Math.max(a[0],b[0])<from[0]-dx||Math.min(a[1],b[1])>from[1]+dy||Math.max(a[1],b[1])<from[1]-dy)continue;
+      for(const ring of rings)for(let j=1;j<ring.length;j++){tick();const c=ring[j-1]!,e=ring[j]!,vx=b[0]-a[0],vy=b[1]-a[1],wx=e[0]!-c[0]!,wy=e[1]!-c[1]!,den=vx*wy-vy*wx;
+        if(Math.abs(den)<1e-18)continue;
+        const t=((c[0]!-a[0])*wy-(c[1]!-a[1])*wx)/den,u=((c[0]!-a[0])*vy-(c[1]!-a[1])*vx)/den;
+        if(t<0||t>1||u<0||u>1)continue;
+        const coordinate=interpolate(a,b,t);if(approachMetres(from,coordinate)>maximumMetres)continue;
+        ends.push({edge,fraction:(d[i-1]!+(d[i]!-d[i-1]!)*t)/length,coordinate,distance:0});
+        if(ends.length>4096)throw new ApproachSnapError('SEARCH_LIMIT','Too many outline crossings in this network selection');
+      }
+    }
+  }
+  if(!ends.length)return undefined;
+  try{
+    const {steps}=shortestToAny(edges,start,ends,Math.min(options.maximumVisitedNodes??100_000,100_000),maximumMetres-start.distance),
+      connectors=start.distance>1e-6?[{mode:'FREE' as const,coordinates:[from,start.coordinate]}]:[],
+      pieces=[...connectors.map(c=>c.coordinates),...steps.map(step=>approachEdgeFragment(byId.get(step.edgeId)!,step.fromFraction,step.toFraction))];
+    if(!pieces.length)return undefined;
+    const coordinates=joinApproachCoordinates(pieces),arrival=approachSectorArrival(polygon,coordinates);
+    if(!arrival||connectors.length&&arrival.edge===0)return undefined;
+    const kept=coordinates.slice(0,arrival.edge+1);if(approachMetres(kept.at(-1)!,arrival.coordinate)>1e-6)kept.push(arrival.coordinate);
+    const distanceMetres=approachLength(kept);return distanceMetres<=maximumMetres+1e-6?{coordinates:kept,distanceMetres,connectors}:undefined;
+  }catch(error){if(error instanceof ApproachSnapError&&error.code==='DISCONNECTED')return undefined;throw error;}
+}
 export type ApproachNetworkPrepared={byId:Map<string,ApproachNetworkEdge>;edges:ApproachNetworkEdge[]};
-type SnapLimits={maximumVisitedNodes?:number;maximumEdges?:number;maximumCoordinates?:number};
+type SnapLimits={maximumVisitedNodes?:number;maximumEdges?:number;maximumCoordinates?:number;maximumOutlineWork?:number};
 /** Merge and check shards once; several snaps over the same shards can reuse the result. */
 export function prepareApproachNetwork(shards:readonly ApproachNetworkShard[],options:SnapLimits={}):ApproachNetworkPrepared{
   const byId=new Map<string,ApproachNetworkEdge>(),nodes=new Map<string,ApproachCoordinate>();
@@ -225,8 +268,13 @@ export function routeApproachAnchors(input:ApproachRoutingInput):ApproachSection
  * the network has no connected way between two snapped vertices that leg stays
  * as drawn. The result starts and ends exactly at the line's ends. */
 export function routeApproachLine(shards:readonly ApproachNetworkShard[],network:ApproachNetworkBinding,line:readonly ApproachCoordinate[],radiusMetres:number,
-  options:SnapLimits&{prepared?:ApproachNetworkPrepared}={}):ApproachSection[]{
-  const prepared=options.prepared??prepareApproachNetwork(shards,options),projections=projectApproachAnchors(line,prepared.edges);
-  return routeApproachAnchors({anchors:line,kinds:classifyApproachAnchors(projections,radiusMetres),distances:projections.map(p=>p?.distance),onFailure:'FREE',
+  options:SnapLimits&{prepared?:ApproachNetworkPrepared;snapEndpoints?:{start?:boolean;end?:boolean}}={}):ApproachSection[]{
+  const prepared=options.prepared??prepareApproachNetwork(shards,options),projections=projectApproachAnchors(line,prepared.edges),
+    anchors=line.map(copy),kinds=classifyApproachAnchors(projections,radiusMetres);
+  // Source-only endpoint attachment: keep the source claim, but attach a generated projection directly to the
+  // evidenced mapped point. Interior joins and manually authored/editor lines retain their exact endpoints.
+  if(options.snapEndpoints?.start&&kinds[0]==='SNAP')anchors[0]=copy(projections[0]!.coordinate);
+  if(options.snapEndpoints?.end&&kinds.at(-1)==='SNAP')anchors[anchors.length-1]=copy(projections.at(-1)!.coordinate);
+  return routeApproachAnchors({anchors,kinds,distances:projections.map(p=>p?.distance),onFailure:'FREE',
     follow:anchors=>[followApproachAnchors(shards,network,anchors,radiusMetres,{...options,prepared})]});
 }

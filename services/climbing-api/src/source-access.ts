@@ -59,8 +59,8 @@ export function sourceAccessContributions(input:{key:string;sourceId:string;subj
   const radius=input.snapRadiusMetres??DEFAULT_APPROACH_SNAP_RADIUS_METRES;
   /** A new stretch routed over the OSM network the way the editor routes a drawing. Only a stretch
    * that actually follows a mapped path retains sections; the plain line is otherwise unchanged. */
-  const routed=(line:ApproachCoordinate[])=>{
-    const sections=input.network?.route(line,radius);
+  const routed=(line:ApproachCoordinate[],start:boolean,end:boolean)=>{
+    const sections=input.network?.route(line,radius,{start,end});
     if(!sections||!sections.some(s=>s.mode==='FOLLOW'))return undefined;
     const coordinates=joinApproachCoordinates(sections.map(s=>s.coordinates));
     return coordinates.length<=65_536?{sections,coordinates}:undefined;
@@ -106,10 +106,11 @@ export function sourceAccessContributions(input:{key:string;sourceId:string;subj
       value.parkingId=claim.parking?parking(claim.parking):null;
       if(claim.line){
         let made=0;
-        value.segmentIds=snapLineToSegments(claim.line.coordinates,candidates,radius).map(part=>{
+        const parts=snapLineToSegments(claim.line.coordinates,candidates,radius);
+        value.segmentIds=parts.map((part,index)=>{
           if(part.kind==='EXISTING')return part.segmentId;
           // The first new stretch keeps the identity an unsnapped import always had.
-          const segment=fields('PATH_SEGMENT',claim.name??'Approach segment'),network=routed(part.coordinates);
+          const segment=fields('PATH_SEGMENT',claim.name??'Approach segment'),network=routed(part.coordinates,index===0,index===parts.length-1);
           segment.line={type:'LineString',coordinates:network?network.coordinates:part.coordinates};
           if(network)segment.pathSections=network.sections;
           return put(made++?`segment:${made-1}`:'segment',segment);

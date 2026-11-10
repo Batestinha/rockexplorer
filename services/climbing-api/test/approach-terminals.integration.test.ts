@@ -167,7 +167,7 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
     const finding=(await pool.query("SELECT detail FROM climbing.import_findings WHERE record_id=$1 AND code='approach_border_unreached'",[walk])).rows;
     expect(finding).toHaveLength(1);expect(finding[0].detail.gapMetres).toBeGreaterThan(100);
   });
-  it('stores a head trim and an extension attached to a tail cut, stays stable, then detaches on an authored edit',async()=>{
+  it('preserves authored bends, detaches moved attachments and retains a legacy cut-attached extension after a human edit',async()=>{
     const isolated=randomUUID(),localParking=randomUUID(),walk=randomUUID(),seg=randomUUID();
     await create(record('SECTOR',area,{},isolated));
     const localBoulders:string[]=[];
@@ -180,8 +180,8 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
     await create(record('APPROACH',area,{sectorId:isolated,parkingId:localParking,segmentIds:[seg]},walk));
     await store.approachTerminals(undefined,{apply:true,only:new Set([walk])});
     const records=await graph(),stored=records.get(walk)!,ext=records.get(extensionIdentity(walk))!;
-    expect(stored.approachTerminal).toMatchObject({start:{segment:0},cut:{segment:0},extensionId:ext.id});
-    expect(ext.line!.coordinates[0]).toEqual(stored.approachTerminal!.cut!.at);
+    expect(stored.approachTerminal).toMatchObject({cut:null,extensionId:ext.id});expect(stored.approachTerminal!.start).toBeUndefined();
+    expect(ext.line!.coordinates[0]).toEqual(coordinates.at(-1));
     expect(records.get(seg)!.line!.coordinates).toEqual(coordinates);
     expect(()=>projectAccess([...records.values()])).not.toThrow();
     expect(nearestOnOutline(await outline(isolated),approachGeometry(stored,records)!.coordinates.at(-1)!)!.distance).toBeLessThan(.05);
@@ -193,7 +193,16 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
     expect(edited.segmentIds).toEqual([seg]);expect(edited.approachTerminal).toBeUndefined();
     await edit(seg,{line:{type:'LineString',coordinates}});
     await store.approachTerminals(undefined,{apply:true,only:new Set([walk])});
-    const regenerated=(await graph()).get(ext.id)!.line!.coordinates;
+    // Recreate an already-persisted 1.13.54 interior attachment. The new planner must preserve it once edited,
+    // even though it no longer creates such distance-only shortcuts itself.
+    const held=(await state(walk)).state,oldExtension=(await state(ext.id)).state,cutAt=coordinates[2]!;
+    held.derivations.approachTerminal={...held.derivations.approachTerminal,cut:{segment:0,at:cutAt}};
+    held.record={...held.record,approachTerminal:held.derivations.approachTerminal,revision:held.record.revision+1};
+    oldExtension.derivations.line={type:'LineString',coordinates:[cutAt,oldExtension.record.line.coordinates.at(-1)]};
+    oldExtension.record={...oldExtension.record,line:oldExtension.derivations.line,revision:oldExtension.record.revision+1};
+    await pool.query('UPDATE climbing.records SET revision=revision+1,state=$2 WHERE id=$1',[walk,JSON.stringify(held)]);
+    await pool.query('UPDATE climbing.records SET revision=revision+1,state=$2 WHERE id=$1',[ext.id,JSON.stringify(oldExtension)]);
+    const regenerated=oldExtension.record.line.coordinates as [number,number][];
     const revised=[regenerated[0]!,[(regenerated[0]![0]+regenerated.at(-1)![0])/2,regenerated[0]![1]+.000001],regenerated.at(-1)!];
     await edit(ext.id,{line:{type:'LineString',coordinates:revised}});
     await store.approachTerminals(undefined,{apply:true,only:new Set([walk])});

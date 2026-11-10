@@ -17,8 +17,8 @@ export async function repairSourceAccess(pool:Pool,mutationId:string,expectedSha
   if(expectedSha256)z.string().regex(/^[a-f0-9]{64}$/u).parse(expectedSha256);
   const db=await pool.connect(),actor={id:'service:rockexplorer:source-access-repair',decisionId:'user:sector-access-20261107'};
   try{
-    await db.query('BEGIN');await db.query("SET LOCAL statement_timeout='60s'");
-    await db.query("SELECT pg_advisory_xact_lock(hashtextextended('climbing:write',0))");
+    await db.query(expectedSha256?'BEGIN':'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');await db.query("SET LOCAL statement_timeout='60s'");
+    if(expectedSha256)await db.query("SELECT pg_advisory_xact_lock(hashtextextended('climbing:write',0))");
     const prior=(await db.query('SELECT response FROM climbing.mutations WHERE actor=$1 AND mutation_id=$2',[actor.id,mutationId])).rows[0];
     if(prior){if(expectedSha256&&prior.response.planSha256!==expectedSha256)throw Error('Access repair identity already used');
       await db.query('COMMIT');return {...prior.response,replayed:true};}

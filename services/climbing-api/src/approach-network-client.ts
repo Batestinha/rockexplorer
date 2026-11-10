@@ -1,10 +1,11 @@
 import {createHash} from 'node:crypto';
 import {isAbsolute} from 'node:path';
 import {z} from 'zod';
+import type {SectorPolygon} from '../../../dist/map/approach-clip.js';
 import {canonicalJson} from '../../../dist/map/canonical-json.js';
 import {ApproachNetworkManifestSchema,ApproachNetworkShardSchema,approachNetworkShardsForAnchors,
-  type ApproachCoordinate,type ApproachNetworkManifest,type ApproachNetworkShard,type ApproachSection} from '../../../dist/climbing/approach-network.js';
-import {MAXIMUM_FOLLOW_ANCHORS,nearestApproachEdge,prepareApproachNetwork,routeApproachLine,snapApproach,ApproachSnapError,
+  approachLength,approachMetres,type ApproachCoordinate,type ApproachNetworkManifest,type ApproachNetworkShard,type ApproachSection} from '../../../dist/climbing/approach-network.js';
+import {MAXIMUM_FOLLOW_ANCHORS,nearestApproachEdge,prepareApproachNetwork,routeApproachLine,followApproachAnchors,snapApproachToOutline,ApproachSnapError,
   type ApproachNetworkBinding,type ApproachNetworkPrepared} from '../../../dist/climbing/approach-pathfinding.js';
 
 const digest=(bytes:string|Buffer)=>createHash('sha256').update(bytes).digest('hex');
@@ -62,9 +63,10 @@ export const DRIVABLE_HIGHWAYS:ReadonlySet<string>=new Set(['residential','servi
 /** Routes one imported line over the network release it was prepared for; connects a parking to
  * a sector over it; finds the nearest mapped way (or drivable road) to a point. */
 export type ImportApproachRouter={binding:ApproachNetworkBinding;
-  route(line:readonly ApproachCoordinate[],radiusMetres:number):ApproachSection[]|undefined;
+  route(line:readonly ApproachCoordinate[],radiusMetres:number,snapEndpoints?:{start?:boolean;end?:boolean}):ApproachSection[]|undefined;
   /** The shortest walk between two points each within `radiusMetres` of a mapped way, or nothing. */
-  connect(from:ApproachCoordinate,to:ApproachCoordinate,radiusMetres:number):{coordinates:ApproachCoordinate[];distanceMetres:number}|undefined;
+  connect(from:ApproachCoordinate,to:ApproachCoordinate,radiusMetres:number):{coordinates:ApproachCoordinate[];distanceMetres:number;sections?:ApproachSection[]}|undefined;
+  toOutline?(from:ApproachCoordinate,polygon:SectorPolygon,radiusMetres:number,maximumMetres:number):{coordinates:ApproachCoordinate[];distanceMetres:number;sections?:ApproachSection[]}|undefined;
   /** The nearest point on a mapped way (a drivable road when `drivable`) within `radiusMetres`, or nothing. */
   nearest(point:ApproachCoordinate,radiusMetres:number,drivable:boolean):{coordinate:ApproachCoordinate;distanceMetres:number;highway:string}|undefined};
 type Log=(event:Record<string,unknown>)=>void;
@@ -176,21 +178,37 @@ export class ImportApproachNetwork{
       if(bytes<=ANSWER_BYTES){answers.set(key,{value,bytes});self.answerBytes+=bytes;}
       return structuredClone(value);
     };
-    return {binding,route(line,radiusMetres){
+    return {binding,route(line,radiusMetres,snapEndpoints){
       try{
         const held=selection(line);if(!held)return undefined;
-        return remember(held.key,['route',line,radiusMetres],()=>{
-          try{return routeApproachLine(held.shards,binding!,line,radiusMetres,{prepared:held.network});}
+        return remember(held.key,['route',line,radiusMetres,snapEndpoints??null],()=>{
+          try{return routeApproachLine(held.shards,binding!,line,radiusMetres,{prepared:held.network,...(snapEndpoints?{snapEndpoints}:{})});}
           catch(error){log({event:'climbing-approach-line-unrouted',reason:reason(error)});return undefined;}});
       }catch(error){log({event:'climbing-approach-line-unrouted',reason:reason(error)});return undefined;}
     },connect(from,to,radiusMetres){
       try{
         const held=selection([from,to]);if(!held)return undefined;
         return remember(held.key,['connect',from,to,radiusMetres],()=>{
-          try{const result=snapApproach(held.shards,[from,to],radiusMetres,{prepared:held.network});
-            return {coordinates:result.coordinates,distanceMetres:result.distanceMetres};}
+          try{const section=followApproachAnchors(held.shards,binding!,[from,to],radiusMetres,{prepared:held.network});
+            return {coordinates:section.coordinates,distanceMetres:section.coordinates.slice(1).reduce((sum,p,i)=>sum+approachMetres(section.coordinates[i]!,p),0),sections:[section]};}
           catch(error){if(!(error instanceof ApproachSnapError))log({event:'climbing-approach-connection-unrouted',reason:reason(error)});return undefined;}});
       }catch(error){if(!(error instanceof ApproachSnapError))log({event:'climbing-approach-connection-unrouted',reason:reason(error)});return undefined;}
+    },toOutline(from,polygon,radiusMetres,maximumMetres){
+      try{const held=selection([from,from]);if(!held)return undefined;
+        return remember(held.key,['outline',from,polygon,radiusMetres,maximumMetres],()=>{
+          const result=snapApproachToOutline(held.shards,from,polygon,radiusMetres,maximumMetres,{prepared:held.network});if(!result)return undefined;
+          const simplify=(line:ApproachCoordinate[])=>line.filter((p,i)=>i===0||approachMetres(line[i-1]!,p)>1e-6);
+          try{const followed=followApproachAnchors(held.shards,binding!,[from,result.coordinates.at(-1)!],radiusMetres,{prepared:held.network}),
+              a=simplify(followed.coordinates),b=simplify(result.coordinates);
+            if(a.length===b.length&&a.every((p,i)=>approachMetres(p,b[i]!)<1e-6))return {coordinates:followed.coordinates,distanceMetres:approachLength(followed.coordinates),sections:[followed]};
+          }catch(error){if(!(error instanceof ApproachSnapError))throw error;}
+          // An ambiguous endpoint projection must not replace the chosen edge identity. Preserve the exact
+          // graph-selected geometry, with an explicit connector and an existing OSM backing classification.
+          const sections:ApproachSection[]=result.connectors.length?[...result.connectors,{mode:'FREE',backing:'OSM',coordinates:result.coordinates.slice(1)}]:
+            [{mode:'FREE',backing:'OSM',coordinates:result.coordinates}];
+          return {...result,sections};
+        });
+      }catch(error){if(!(error instanceof ApproachSnapError))log({event:'climbing-approach-outline-unrouted',reason:reason(error)});return undefined;}
     },nearest(point,radiusMetres,drivable){
       try{
         const held=selection([point,point]);if(!held)return undefined;

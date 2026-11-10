@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {fileURLToPath} from 'node:url';
 import {createServer} from 'vite';
 import {chromium} from 'playwright-core';
+import {findMountedAccessMap} from './mounted-access-map.mjs';
 const root=fileURLToPath(new URL('.',import.meta.url));
 const server=await createServer({root,configFile:false,server:{host:'127.0.0.1',port:0,fs:{allow:[fileURLToPath(new URL('../..',import.meta.url))]}}});
 let browser;
@@ -30,9 +31,23 @@ try{
   assert.deepEqual(access.features.map(f=>f.geometry.type),['LineString','LineString']);
   assert(access.features.every(f=>f.geometry.type==='LineString'),'Normal approaches must not display point handles');assert.equal(access.features[0].properties.connector,true);assert.equal(access.features[1].properties.connector,false);assert.equal(access.dash[0],'case');
   await section.locator('canvas.maplibregl-canvas').scrollIntoViewIfNeeded();
+  // Independently discover the React-held production map; the fixture's public
+  // reference is used only to verify identity after discovery has succeeded.
+  const mounted=await section.evaluateHandle(findMountedAccessMap);
+  const inspection=await mounted.evaluate(async(map,app)=>({
+    sameMap:map===window.accessMaps[app],sourceType:(await map.getSource('rockdev-access-overlay').getData()).type,
+    queryAvailable:Array.isArray(map.queryRenderedFeatures({layers:['rockdev-access-paths']})),
+  }),app);
+  assert.deepEqual(inspection,{sameMap:true,sourceType:'FeatureCollection',queryAvailable:true});
   const hoverPoint=await page.evaluate(app=>{const map=window.accessMaps[app],p=map.project([-7.9998,39.6]),r=map.getCanvas().getBoundingClientRect();return {x:r.left+p.x,y:r.top+p.y};},app);
   await page.mouse.move(hoverPoint.x,hoverPoint.y+8);
   await page.waitForFunction(app=>JSON.stringify(window.accessMaps[app].getFilter('rockdev-access-hover')).includes('parking-link'),app);
+  const rendered=await mounted.evaluate(map=>{const p=map.project([-7.9998,39.6]);
+    return map.queryRenderedFeatures([[p.x-10,p.y-10],[p.x+10,p.y+10]],{layers:['rockdev-access-paths']})
+      .some(feature=>feature.properties?.lineId==='parking-link');});
+  assert(rendered,'Independently discovered mounted source must expose the real rendered route');
+  console.log(JSON.stringify({event:'mounted-access-map-qualified',app,...inspection,renderedRoute:true}));
+  await mounted.dispose();
   assert.equal(await page.evaluate(app=>window.accessMaps[app].getPaintProperty('rockdev-access-hover','line-color'),app),'#22d3ee');
   await section.locator('[data-refresh-access]').evaluate(button=>button.click());
   await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));

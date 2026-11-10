@@ -1,9 +1,10 @@
 import {createHash} from 'node:crypto';
 import {computeApproachTerminal,terminalAuthoredLines,terminalLine,APPROACH_TERMINAL_TRAIL_SNAP_METRES,type ApproachTerminal} from '../../../dist/climbing/approach-terminal.js';
-import {DEFAULT_APPROACH_SNAP_RADIUS_METRES,type ApproachCoordinate} from '../../../dist/climbing/approach-network.js';
+import {DEFAULT_APPROACH_SNAP_RADIUS_METRES,type ApproachCoordinate,type ApproachSection} from '../../../dist/climbing/approach-network.js';
 import type {ClimbingRecord,RecordFields} from '../../../dist/climbing/model.js';
 import {canonicalValue,resolveRecordState,type RecordState} from '../../../dist/climbing/record-state.js';
 import type {SectorPolygon} from '../../../dist/map/approach-clip.js';
+import {authoredTrailLines} from './authored-parking-route.js';
 import type {ImportApproachNetwork} from './approach-network-client.js';
 
 /** Approaches end on their sector's published outline, as stored geometry.
@@ -36,20 +37,29 @@ const box=(line:readonly (readonly number[])[])=>line.reduce<[number,number,numb
 const near=(b:readonly number[],p:readonly number[],metres:number)=>{const dy=metres/111_320,dx=dy/Math.max(.1,Math.cos(p[1]!*Math.PI/180));
   return p[0]!>=b[0]!-dx&&p[0]!<=b[2]!+dx&&p[1]!>=b[1]!-dy&&p[1]!<=b[3]!+dy;};
 
-function extensionFields(approach:ClimbingRecord,sectorName:string,line:Point[]):RecordFields{
+function extensionFields(approach:ClimbingRecord,sectorName:string,line:Point[],extensionId:string,outlineSha256:string,
+  sections?:ApproachSection[],freeConnectors?:Point[][]):RecordFields{
+  // The source is the deterministic owner rule, not a human survey. Epoch is the existing UNKNOWN-source
+  // sentinel; never stamp the wall clock during planning (that would rewrite unchanged records on every pass).
+  const offPath=(coordinates:Point[]):ApproachSection=>({mode:'FREE',coordinates,path:{schemaVersion:1,segmentId:extensionId,revision:1,classification:'OFF_PATH',
+    sources:[{sourceId:'owner-terminal-v1',edition:outlineSha256,kind:'UNKNOWN',permission:'UNKNOWN',recordedAt:'1970-01-01T00:00:00.000Z'}],
+    evidence:{method:'UNKNOWN',notes:'Generated connection from the retained approach endpoint to an existing mapped path.',photoIds:[]},attributes:{},derivedFrom:[]}});
+  let pathSections=sections?.map(s=>s.mode==='FREE'&&!s.backing&&!s.path?offPath(s.coordinates):s);
+  if(!pathSections&&freeConnectors?.length&&line.length>2){pathSections=[offPath(line.slice(0,2)),{mode:'FREE',backing:'ROCKDEV',coordinates:line.slice(1)}];}
   return {kind:'PATH_SEGMENT',name:`${sectorName}: approach end`.slice(0,240),description:'',parentId:approach.parentId,visibility:approach.visibility,
     stage:approach.stage,generated:true,spatial:{point:null,footprint:null,horizontalUncertaintyMetres:null,precision:'UNKNOWN',evidenceIds:[]},
     sources:[],characteristics:[],media:[],establishment:[],grade:null,sectorIds:[],sectorId:null,parkingId:null,segmentIds:[],
-    line:{type:'LineString',coordinates:line}} as RecordFields;
+    line:{type:'LineString',coordinates:line},...(pathSections?{pathSections}:{})} as RecordFields;
 }
 const withoutRevision=(record:ClimbingRecord)=>{const {revision:_r,...rest}=record;return rest;};
 
 export async function planApproachTerminals(graph:ReadonlyMap<string,RecordState>,outlines:ReadonlyMap<string,PublishedOutline>,
   router:Router|undefined,only?:ReadonlySet<string>):Promise<TerminalPlan>{
   const changed=new Map<string,RecordState>(),created=new Set<string>(),entries:TerminalPlanEntry[]=[],parkings:TerminalPlan['parkings']=[];
-  // People's trails (not the owner's generated extensions) are what a short gap may follow.
-  const trails=[...graph.values()].filter(s=>active(s)&&s.record.kind==='PATH_SEGMENT'&&s.record.line&&!stillGenerated(s))
-    .map(s=>({id:s.record.id,line:s.record.line!.coordinates,box:box(s.record.line!.coordinates)}));
+  // Only independent authored portions can supply a trail continuation. Source/free connector geometry is
+  // not mapped trail evidence; visibility and pedestrian access are checked before exposing any portion.
+  const trails=[...graph.values()].flatMap(state=>authoredTrailLines(state,'PRIVATE').map(line=>({id:state.record.id,visibility:state.record.visibility,line,box:box(line)})));
+  const visibilityRank={PUBLIC:0,MEMBERS:1,PRIVATE:2};
   for(const state of [...graph.values()].sort((a,b)=>a.record.id.localeCompare(b.record.id))){
     const approach=state.record;
     if(!active(state)||approach.kind!=='APPROACH'||!approach.sectorId||only&&!only.has(approach.id))continue;
@@ -69,17 +79,18 @@ export async function planApproachTerminals(graph:ReadonlyMap<string,RecordState
     if(adopting&&previous?.cut)joins.push({...previous.cut,nextSegment:authored.length-1});
     const lines=terminalAuthoredLines(original,joins);
     const end=lines.at(-1)!.at(-1)!,mine=new Set(approach.segmentIds);
-    const nearby=trails.filter(t=>!mine.has(t.id)&&near(t.box,end,APPROACH_TERMINAL_TRAIL_SNAP_METRES+1)).map(t=>t.line);
+    const nearby=trails.filter(t=>!mine.has(t.id)&&visibilityRank[t.visibility]<=visibilityRank[approach.visibility]&&near(t.box,end,APPROACH_TERMINAL_TRAIL_SNAP_METRES+1)).map(t=>t.line);
     const first=graph.get(authored[0]!)!.record,parkingConnector=first.generated&&lines.length>1&&
       Boolean(first.pathSections?.length&&first.pathSections.every(section=>section.mode==='FREE'));
-    let connector:((from:Point,to:Point)=>ApproachCoordinate[]|undefined)|undefined;
+    let connector:((from:Point,to:Point)=>ApproachCoordinate[]|undefined)|undefined,extensionSections:ApproachSection[]|undefined;
     const computedFirst=computeApproachTerminal(lines,outline.footprint,{trails:nearby,parkingConnector});
     let computed=computedFirst;
     // The way network is fetched only for a gap the trails and a short step do not already settle.
     if(router&&computedFirst.terminal.gapMetres!==null&&computedFirst.terminal.route!=='TRAIL'){
       const network=await router.forLines([[end as ApproachCoordinate,end as ApproachCoordinate]]);
-      if(network){connector=(from,to)=>network.connect(from,to,DEFAULT_APPROACH_SNAP_RADIUS_METRES)?.coordinates;
-        computed=computeApproachTerminal(lines,outline.footprint,{trails:nearby,connect:connector,parkingConnector});}
+      if(network){connector=(from,to)=>{const result=network.connect(from,to,DEFAULT_APPROACH_SNAP_RADIUS_METRES);extensionSections=result?.sections;return result?.coordinates;};
+        computed=computeApproachTerminal(lines,outline.footprint,{trails:nearby,connect:connector,parkingConnector,
+          ...(network.toOutline?{toOutline:(from:Point,polygon:SectorPolygon,maximum:number)=>{const result=network.toOutline!(from,polygon,DEFAULT_APPROACH_SNAP_RADIUS_METRES,maximum);extensionSections=result?.sections;return result?.coordinates;}}:{})});}
     }
     const nextExtension=computed.extension?(extensionId??extensionIdentity(approach.id,adopted.length)):null;
     const terminal:ApproachTerminal={...computed.terminal,extensionId:nextExtension,
@@ -87,7 +98,8 @@ export async function planApproachTerminals(graph:ReadonlyMap<string,RecordState
     let touched=false;
     // The generated extension: created, rewritten in place, or archived when the walk no longer needs it.
     if(nextExtension&&computed.extension){
-      const fields=extensionFields(approach,sector.record.name,computed.extension),existing=graph.get(nextExtension);
+      const fields=extensionFields(approach,sector.record.name,computed.extension,nextExtension,outline.sha256,computed.terminal.route==='OSM'&&extensionSections&&
+        canonicalValue(extensionSections.flatMap((s,i)=>i?s.coordinates.slice(1):s.coordinates))===canonicalValue(computed.extension)?extensionSections:undefined,computed.freeConnectors),existing=graph.get(nextExtension);
       if(!existing){
         changed.set(nextExtension,{record:{...fields,id:nextExtension,revision:1} as ClimbingRecord,createdByHuman:false,generatedByOwner:true,
           contributions:[],corrections:{},derivations:fields});created.add(nextExtension);touched=true;

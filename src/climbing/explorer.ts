@@ -2,7 +2,7 @@ import {gradeRank,isProjectGrade} from './grade-normalize.js';
 import {z} from 'zod';
 import {isVeryRough} from './very-rough.js';
 import {ClimbingRecordSchema,RecordIdSchema,PointSchema,LineSchema,FootprintSchema,DevelopmentStageSchema,type ClimbingRecord} from './model.js';
-import {approachGeometry} from './access-presentation.js';
+import {approachPresentation} from './access-presentation.js';
 import {mapSourceIntersectsViewport} from '../map/coverage.js';
 import {lineMetres} from '../map/approach-clip.js';
 import {approachDistanceCharacteristic} from './characteristics.js';
@@ -105,7 +105,8 @@ export class ClimbingExplorerIndex{
       seen.add(ancestor.id);path.unshift({id:ancestor.id,name:ancestor.name,kind:ancestor.kind});ancestor=ancestor.parentId?this.records.get(ancestor.parentId):undefined;}
     const native=this.aliasesFor(id).map(alias=>/^rockdev:([^:]+):(.+)$/u.exec(alias)).find(Boolean),sourceRef=r.sources[0];
     const source=native?'ROCKDEV':sourceRef?'CLIMBING_INGEST':'ROCKEXPLORER';
-    const geometry=r.kind==='APPROACH'?approachGeometry(r,this.records):r.kind==='PATH_SEGMENT'?r.line:r.spatial.point;
+    const presented=r.kind==='APPROACH'?approachPresentation(r,this.records):null;
+    const geometry=r.kind==='APPROACH'?(presented?{type:'LineString' as const,coordinates:presented.coordinates}:null):r.kind==='PATH_SEGMENT'?r.line:r.spatial.point;
     const distance=geometry?.type==='LineString'?lineMetres(geometry.coordinates):null;
     const topo=[...r.media,...(r.parentId?this.records.get(r.parentId)?.media??[]:[])].flatMap(media=>
       media.presentation?.routes.filter(route=>route.problemId===r.id).map(route=>({media,route}))??[])[0];
@@ -120,7 +121,8 @@ export class ClimbingExplorerIndex{
         ...(r.kind==='APPROACH'&&distance&&distance<=100000?[{key:'APPROACH_DISTANCE',valueSchemaVersion:1,resolution:'DERIVED',value:approachDistanceCharacteristic(distance)}]:[])],
       ...(r.kind==='PARKING'?{places:r.sectorIds}:{}),
       ...(r.kind==='APPROACH'?{sectors:[r.sectorId],parkingId:r.parkingId,segmentIds:r.segmentIds,
-        ...(r.sourceAccess?{sourceAccess:r.sourceAccess}:{}),preferred:r.approachPreference?.preferred??false,tier:r.approachPreference?.tier??null,distanceMetres:distance}:{}),
+        ...(r.sourceAccess?{sourceAccess:r.sourceAccess}:{}),preferred:r.approachPreference?.preferred??false,tier:r.approachPreference?.tier??null,
+        distanceMetres:distance,...(presented?{connectorRanges:presented.connectorRanges}:{})}:{}),
       ...(r.presentation?{mediaOrder:r.presentation.mediaOrder,stableCode:r.presentation.stableCode,
         photoId:r.presentation.photoId,documentId:r.presentation.documentId,numberingPending:r.presentation.numberingPending}:{}),
       topoPresentations:Object.fromEntries(r.media.flatMap(m=>m.presentation?[[m.id,{...m.presentation,

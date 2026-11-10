@@ -63,6 +63,8 @@ export function nearestOnOutline(polygon:SectorPolygon,point:ApproachPoint){
 function toArrival(polygon:SectorPolygon,line:readonly ApproachPoint[]):Point[]|undefined{
   if(line.length<2)return undefined;
   const arrival=approachSectorArrival(polygon,line);if(!arrival)return undefined;
+  // Retain only floating-point endpoint duplicates, so a reproducible Follow section stays byte-identical.
+  if(lineMetres([arrival.coordinate,...line.slice(arrival.edge+1)])<=1e-6)return line.map(copy);
   const kept=line.slice(0,arrival.edge+1).map(copy);
   if(metres(kept.at(-1)!,arrival.coordinate)>1e-3)kept.push(arrival.coordinate);
   return kept.length>=2?kept:undefined;
@@ -73,10 +75,12 @@ export type TerminalRouting={
   trails:readonly (readonly ApproachPoint[])[];
   /** A walk over the pinned way network from one point to another, or undefined when it has none. */
   connect?:(from:Point,to:Point)=>readonly ApproachPoint[]|undefined;
-  /** The first segment is a generated parking connection: inspect the first 40 m of the authored trail after it. */
+  /** A connected walk to the first reachable crossing of the published outline. */
+  toOutline?:(from:Point,polygon:SectorPolygon,maximumMetres:number)=>readonly ApproachPoint[]|undefined;
+  /** Retained for callers compiled against 1.13.54; no distance-only head trimming is performed. */
   parkingConnector?:boolean;
 };
-export type ComputedTerminal={terminal:Omit<ApproachTerminal,'extensionId'|'outlineSha256'|'adoptedIds'|'adoptedJoins'>;extension:Point[]|null};
+export type ComputedTerminal={terminal:Omit<ApproachTerminal,'extensionId'|'outlineSha256'|'adoptedIds'|'adoptedJoins'>;extension:Point[]|null;freeConnectors?:Point[][]};
 
 /** The end of a walk (authored segments, in order) against its sector's outline. Pure: the owner stores the result. */
 function computeApproachEnd(segments:readonly (readonly ApproachPoint[])[],polygon:SectorPolygon,routing:TerminalRouting):ComputedTerminal{
@@ -104,15 +108,15 @@ function computeApproachEnd(segments:readonly (readonly ApproachPoint[])[],polyg
     return reached&&lineMetres(reached)<=Math.max(limit,gap)+1e-6?reached:undefined;
   };
   // 1. A Rockdev trail passing the end, followed either way to where it first reaches the sector.
-  let best:Point[]|undefined;
+  let best:Point[]|undefined,freeConnectors:Point[][]=[];
   for(const trail of routing.trails){
     const on=trail.length>1?nearestOn(trail,end):undefined;if(!on||on.distance>APPROACH_TERMINAL_TRAIL_SNAP_METRES)continue;
     const forward=[on.coordinate,...trail.slice(on.edge+1).map(copy)],backward=[on.coordinate,...trail.slice(0,on.edge+1).reverse().map(copy)];
-    for(const direction of [forward,backward]){const line=accept(direction);if(line&&(!best||lineMetres(line)<lineMetres(best)))best=line;}
+    for(const direction of [forward,backward]){const line=accept(direction);if(line&&(!best||lineMetres(line)<lineMetres(best))){best=line;freeConnectors=on.distance>1e-3?[line.slice(0,2)]:[];}}
   }
-  if(best)return {terminal:{outcome:'EXTENDED',cut:null,route:'TRAIL',gapMetres:gap},extension:best};
-  // 2. The mapped way network, aimed at the nearest point of the border.
-  const routed=accept(routing.connect?.(copy(end),border.coordinate));
+  if(best)return {terminal:{outcome:'EXTENDED',cut:null,route:'TRAIL',gapMetres:gap},extension:best,freeConnectors};
+  // 2. Prefer an actual way/outline crossing. The nearest geometric border point may lie off the way.
+  const routed=accept(routing.toOutline?.(copy(end),polygon,Math.max(limit,gap))??routing.connect?.(copy(end),border.coordinate));
   if(routed)return {terminal:{outcome:'EXTENDED',cut:null,route:'OSM',gapMetres:gap},extension:routed};
   // 3. A short straight step; beyond it nothing is drawn.
   if(gap<=APPROACH_TERMINAL_FREE_METRES)return {terminal:{outcome:'EXTENDED',cut:null,route:'FREE',gapMetres:gap},extension:[copy(end),border.coordinate]};
@@ -124,122 +128,10 @@ function joinedWalk(segments:readonly (readonly ApproachPoint[])[]){
   for(const line of segments){starts.push(Math.max(0,walk.length-1));walk.push(...(walk.length?line.slice(1):line).map(copy));}
   return {walk,starts};
 }
-function segmentAt(starts:readonly number[],edge:number){
-  let segment=0;for(let i=0;i<starts.length;i++)if(starts[i]!<=edge)segment=i;return segment;
-}
-function turn(a:ApproachPoint,b:ApproachPoint,c:ApproachPoint){
-  const x=Math.cos(b[1]!*Math.PI/180),heading=(p:ApproachPoint,q:ApproachPoint)=>Math.atan2(q[1]!-p[1]!,(q[0]!-p[0]!)*x);
-  const angle=Math.abs(heading(a,b)-heading(b,c))*180/Math.PI;return angle>180?360-angle:angle;
-}
-// Snap attachments can be only centimetres long; inspect the retained trail's real direction across them.
-function headingPoint(line:readonly ApproachPoint[],index:number,at:ApproachPoint){
-  for(let i=index;i<line.length;i++)if(metres(at,line[i]!)>=.3)return line[i];
-  return undefined;
-}
-function reversesNearJoin(line:readonly ApproachPoint[]){
-  let along=0;
-  for(let i=1;i<line.length-1;i++){
-    along+=metres(line[i-1]!,line[i]!);if(along>APPROACH_TERMINAL_FREE_METRES)break;
-    let before=i-1;while(before>0&&metres(line[before]!,line[i]!)<.3)before--;
-    const after=headingPoint(line,i+1,line[i]!);
-    if(after&&metres(line[before]!,line[i]!)>=.3&&turn(line[before]!,line[i]!,after)>110)return true;
-  }
-  return false;
-}
-/** Shorten only the first 40 m of a walk. Candidates include the continuous window endpoint, not just its vertices.
- * A two-metre saving avoids changing a straight approach for rounding error; a new join never reverses direction. */
-function terminalShortcut(walk:readonly ApproachPoint[],windowOffset=0){
-  if(walk.length<3)return undefined;
-  const first=walk[0]!;let along=0,best:{at:Point;edge:number;saved:number}|undefined;
-  for(let edge=0;edge<walk.length-1&&along<APPROACH_TERMINAL_FREE_METRES+windowOffset;edge++){
-    const a=walk[edge]!,b=walk[edge+1]!,length=metres(a,b);if(length<1e-3)continue;
-    let fraction=Math.min(1,(APPROACH_TERMINAL_FREE_METRES+windowOffset-along)/length);
-    const atFraction=(t:number):Point=>[a[0]!+(b[0]!-a[0]!)*t,a[1]!+(b[1]!-a[1]!)*t];
-    if(metres(first,atFraction(fraction))>APPROACH_TERMINAL_FREE_METRES){
-      const nearest=nearestOn([a,atFraction(fraction)],first)!;
-      if(nearest.distance>APPROACH_TERMINAL_FREE_METRES){along+=length;continue;}
-      let low=nearest.fraction*fraction,high=fraction;
-      for(let n=0;n<32;n++){const middle=(low+high)/2;if(metres(first,atFraction(middle))<=APPROACH_TERMINAL_FREE_METRES)low=middle;else high=middle;}
-      fraction=low;
-    }
-    const at=atFraction(fraction);
-    const next=headingPoint(walk,fraction<1?edge+1:edge+2,at),distance=metres(first,at),saved=along+length*fraction-distance;
-    // Keep a nonzero connection, and avoid replacing one hook with a sharp turn onto the retained trail.
-    if(distance>.05&&distance<=APPROACH_TERMINAL_FREE_METRES+.01&&saved>2&&(!next||turn(first,at,next)<=110)
-      &&(!best||saved>best.saved+.01))best={at,edge,saved};
-    along+=length;
-  }
-  return best;
-}
-function terminalEndShortcut(walk:readonly ApproachPoint[],polygon:SectorPolygon,extensionMetres:number){
-  const reversed=[...walk].reverse();let along=0,best:{at:Point;edge:number;border:Point;saved:number;excess:number}|undefined;
-  const excess=(line:readonly ApproachPoint[])=>{
-    let distance=0;const first=line[0]!;
-    for(let i=1;i<line.length;i++){const a=line[i-1]!,b=line[i]!,length=metres(a,b);if(length<1e-3)continue;
-      const fraction=Math.min(1,(40-distance)/length),at:Point=[a[0]!+(b[0]!-a[0]!)*fraction,a[1]!+(b[1]!-a[1]!)*fraction];
-      distance+=length*fraction;if(distance>=40-1e-6)return distance-metres(first,at);
-    }
-    return distance-metres(first,line.at(-1)!);
-  };
-  const originalExcess=excess(reversed);if(originalExcess<=2)return undefined;
-  const consider=(at:Point,reverseEdge:number,border:Point,saved:number)=>{
-    border=toArrival(polygon,[at,border])?.at(-1)??border;
-    const after=[...reversed.slice(reverseEdge+1)].filter((p,i)=>i>0||metres(at,p)>1e-3),candidate=[border,at,...after];
-    if(reversesNearJoin(candidate))return;
-    const remaining=excess(candidate);
-    if(remaining>=originalExcess-.01)return;
-    if(!best||remaining<best.excess-.01||remaining<=2&&best.excess<=2&&saved>best.saved+.01)
-      best={at,edge:walk.length-2-reverseEdge,border,saved,excess:remaining};
-  };
-  // Keeping the original endpoint often gives the smoothest join. A nearer point elsewhere on the outline is
-  // considered too, but never at the cost of adding a dogleg to an end that was already clean.
-  const fixed=terminalShortcut(reversed,extensionMetres);if(fixed)consider(fixed.at,fixed.edge,copy(reversed[0]!),fixed.saved);
-  const limit=APPROACH_TERMINAL_FREE_METRES+extensionMetres;
-  for(let edge=0;edge<reversed.length-1&&along<limit;edge++){
-    const a=reversed[edge]!,b=reversed[edge+1]!,length=metres(a,b);if(length<1e-3)continue;
-    const fraction=Math.min(1,(limit-along)/length),at:Point=[a[0]!+(b[0]!-a[0]!)*fraction,a[1]!+(b[1]!-a[1]!)*fraction];
-    const border=nearestOnOutline(polygon,at),before=headingPoint(reversed,fraction<1?edge+1:edge+2,at);
-    if(border&&border.distance>.05&&border.distance<=APPROACH_TERMINAL_FREE_METRES&&!pointReachesSector(polygon,at)
-      &&(!before||turn(before,at,border.coordinate)<=110)){
-      const saved=along+length*fraction-border.distance;
-      if(saved>2)consider(at,edge,border.coordinate,saved);
-    }
-    along+=length;
-  }
-  return best;
-}
-
-/** The owner records endpoint trims, never edits an authored segment. Both free joins remain within 40 m. */
+/** Preserve the mapped/authored walk. Endpoint connection geometry is chosen by the routing boundary;
+ * a shorter straight chord is not evidence that a mapped bend is a snapping artifact. */
 export function computeApproachTerminal(segments:readonly (readonly ApproachPoint[])[],polygon:SectorPolygon,routing:TerminalRouting):ComputedTerminal{
-  let computed=computeApproachEnd(segments,polygon,routing);
-  const {walk,starts}=joinedWalk(segments);if(walk.length<2)return computed;
-  if(computed.terminal.outcome!=='STARTS_INSIDE'&&computed.terminal.outcome!=='UNREACHED'&&computed.terminal.route!=='TRAIL'){
-    const effective=terminalLine([...segments,...computed.extension?[computed.extension]:[]],
-      {...computed.terminal,extensionId:computed.extension?'pending':null});
-    const shortcut=terminalEndShortcut(effective,polygon,computed.extension?lineMetres(computed.extension):0);
-    if(shortcut){
-      const edge=shortcut.edge,at=shortcut.at;
-      // A chord across a concave sector can meet it before the old endpoint: stop at the first crossing.
-      const border=toArrival(polygon,[at,shortcut.border])?.at(-1)??shortcut.border;
-      const authoredEnd=computed.terminal.cut?terminalLine(segments,{cut:computed.terminal.cut}).length-1:walk.length-1;
-      if(edge<authoredEnd){
-        // The old extension doubled back along the authored tail, or its final free leg made a dogleg.
-        // Cut the tail and join the border directly; the generated segment now begins at the cut.
-        computed={terminal:{...computed.terminal,outcome:'EXTENDED',cut:{segment:segmentAt(starts,edge),at},
-          route:'FREE',gapMetres:metres(at,border)},extension:[at,copy(border)]};
-      }else if(computed.extension){
-        const retained=computed.extension.slice(0,edge-authoredEnd+1).map(copy);
-        if(metres(retained.at(-1)!,at)>1e-3)retained.push(at);
-        retained.push(copy(border));computed={...computed,extension:retained};
-      }
-    }
-  }
-  // A head trim may only join an authored segment, and must remain before the end cut.
-  const authored=terminalLine(segments,{cut:computed.terminal.cut}),start=terminalShortcut(authored,
-    routing.parkingConnector&&segments.length>1?lineMetres(segments[0]!):0);
-  if(start&&!approachSectorArrival(polygon,[walk[0]!,start.at]))computed={...computed,
-    terminal:{...computed.terminal,start:{segment:segmentAt(starts,start.edge),at:start.at}}};
-  return computed;
+  return computeApproachEnd(segments,polygon,routing);
 }
 
 /** Retain authored geometry through each adopted attachment. Empty entries preserve original segment indices. */

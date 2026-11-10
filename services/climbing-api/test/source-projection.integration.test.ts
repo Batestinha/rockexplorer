@@ -110,7 +110,16 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
     const old=(await pool.query('SELECT state FROM climbing.records WHERE id=$1',[parking.id])).rows[0].state;
     old.record.kind='PLACE';for(const c of old.contributions)c.fields.kind='PLACE';
     await pool.query('UPDATE climbing.records SET state=$2 WHERE id=$1',[parking.id,JSON.stringify(old)]);
-    const mutation=randomUUID(),preview=await repairSourceAccess(pool,mutation);
+    let previewReadOnly=false;
+    const guardedPool={connect:async()=>{const db=await pool.connect();return {release:()=>db.release(),query:async(text:string,values?:unknown[])=>{
+      const result=await db.query(text,values);
+      if(text.startsWith('BEGIN'))previewReadOnly=(await db.query('SHOW transaction_read_only')).rows[0].transaction_read_only==='on';
+      return result;
+    }};}} as unknown as pg.Pool;
+    const beforePreview=(await pool.query('SELECT (SELECT max(sequence)::text FROM climbing.changes) through,(SELECT count(*)::int FROM climbing.mutations) mutations,(SELECT md5(string_agg(id||revision::text||state::text, chr(10) ORDER BY id)) FROM climbing.records) records')).rows[0];
+    const mutation=randomUUID(),preview=await repairSourceAccess(guardedPool,mutation);
+    expect(previewReadOnly).toBe(true);
+    expect((await pool.query('SELECT (SELECT max(sequence)::text FROM climbing.changes) through,(SELECT count(*)::int FROM climbing.mutations) mutations,(SELECT md5(string_agg(id||revision::text||state::text, chr(10) ORDER BY id)) FROM climbing.records) records')).rows[0]).toEqual(beforePreview);
     expect(preview.applied).toBe(false);expect(preview.changes).toContainEqual(expect.objectContaining({id:parking.id,from:'PLACE',to:'PARKING'}));
     expect((await store.record(alias,['PUBLIC','MEMBERS','PRIVATE'])).kind).toBe('PLACE');
     await expect(repairSourceAccess(pool,mutation,'0'.repeat(64))).rejects.toThrow('snapshot changed');

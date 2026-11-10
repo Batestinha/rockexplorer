@@ -5,6 +5,7 @@ import {readFile,stat,mkdir,writeFile} from 'node:fs/promises';
 import {resolve,extname,sep} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {chromium,firefox} from 'playwright-core';
+import {findMountedAccessMap} from './mounted-access-map.mjs';
 const rd=resolve(process.env.ROCKDEV_CHECKOUT??'../rockdev'),db=resolve(process.env.ROCKDB_CHECKOUT??'../rockdb'),proof=resolve(process.env.PARITY_EVIDENCE??'../evidence/browser');
 await mkdir(proof,{recursive:true});
 process.chdir(rd);
@@ -403,20 +404,25 @@ try{
     await page.screenshot({path:proof+'/'+name+'-imported-access.png'});
     await page.goto(sectorUrl,{waitUntil:'networkidle'});await page.locator('.rockexplorer-parking-marker').first().waitFor();
     await page.locator('.explorer-panel-host:visible').getByRole('button',{name:'Close selection',exact:true}).click();
-    await page.evaluate(()=>{
-      let node=document.querySelector('canvas.maplibregl-canvas');
-      for(;node;node=node.parentElement){const key=Object.keys(node).find(k=>k.startsWith('__reactFiber$'));let fiber=key&&node[key];
-        for(;fiber;fiber=fiber.return)for(let hook=fiber.memoizedState;hook;hook=hook.next){const map=hook.memoizedState?.current;
-          if(map?.getStyle&&map?.getSource){window.zoomParityMap=map;map.jumpTo({center:[-9.09,38.44],zoom:15});return;}
-        }
-      }throw Error('No mounted map');
+    const mountedMap=await page.evaluateHandle(findMountedAccessMap);
+    await mountedMap.evaluate(async map=>{
+      const data=await map.getSource('rockdev-access-overlay').getData();
+      if(data?.type!=='FeatureCollection'||!Array.isArray(data.features)||
+        !Array.isArray(map.queryRenderedFeatures({layers:['rockdev-access-paths']})))throw Error('Mounted access source inspection unavailable');
+      window.zoomParityMap=map;map.jumpTo({center:[-9.09,38.44],zoom:15});
     });
+    await mountedMap.dispose();
     await page.waitForFunction(()=>document.querySelectorAll('.rockexplorer-parking-marker').length===0);
     await page.waitForFunction(async()=>!(await window.zoomParityMap.getSource('rockdev-selected-footprint').getData()).features.some(f=>f.properties.kind==='SECTOR'));
     await page.screenshot({path:proof+'/'+name+'-sector-closed.png'});
     await page.evaluate(()=>window.zoomParityMap.jumpTo({zoom:17}));
     await page.waitForFunction(()=>document.querySelectorAll('.rockexplorer-parking-marker').length===1);
     await page.waitForFunction(async()=>(await window.zoomParityMap.getSource('rockdev-selected-footprint').getData()).features.some(f=>f.properties.kind==='SECTOR'));
+    await page.waitForFunction(async()=>{
+      const map=window.zoomParityMap,data=await map.getSource('rockdev-access-overlay').getData(),route=data.features.find(f=>f.geometry.type==='LineString');
+      if(!route)return false;const point=route.geometry.coordinates[Math.floor(route.geometry.coordinates.length/2)],p=map.project(point);
+      return map.queryRenderedFeatures([[p.x-6,p.y-6],[p.x+6,p.y+6]],{layers:['rockdev-access-paths']}).some(f=>f.properties?.lineId===route.properties.lineId);
+    });
     const access=await page.evaluate(async()=>{const map=window.zoomParityMap,data=await map.getSource('rockdev-access-overlay').getData();
       const route=data.features.find(f=>f.geometry.type==='LineString');if(!route)throw Error('Zoom must reveal sector approaches');
       const points=route.geometry.coordinates,point=points[Math.floor(points.length/2)],p=map.project(point),r=map.getCanvas().getBoundingClientRect();
