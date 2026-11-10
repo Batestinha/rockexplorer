@@ -20,7 +20,7 @@ import {AccessCommandSchema,type AccessCommand} from '../../../dist/climbing/acc
 import {reduceAccessCommand} from '../../../dist/climbing/access-state.js';
 import {parentCandidates} from '../../../dist/climbing/parent-candidates.js';
 import {sourceReview} from '../../../dist/climbing/source-review.js';
-import {sectorOutlines,invalidateSectorOutlines} from './sector-outlines.js';
+import {sectorOutlines,outlinesMayChange,markOutlinesDirty} from './sector-outlines.js';
 import {refreshImportFindings,listImportFindings} from './import-findings.js';
 import {ClimbingSharingSchema} from '../../../dist/climbing/sharing.js';
 
@@ -395,9 +395,9 @@ export class ClimbingStore{
       const before=current.get(id)!;changed.set(id,{...before,record:{...before.record,revision:before.record.revision+1}});
     }
     await this.authorizeWrite(client,actor,[...changed.values()].map(state=>state.record),new Set([...changed.keys()].filter(id=>!current.has(id))));
-    // Revisions for neighbouring display outlines are owner-side cache
-    // invalidations. They do not authorize the caller to edit hidden siblings.
-    invalidateSectorOutlines(current,changed);
+    // Neighbouring display outlines are recomputed by the outline reconciler after commit; only records whose
+    // shape really moved get a revision then. They do not authorize the caller to edit hidden siblings.
+    const outlinesDirty=outlinesMayChange(current,changed);
     try{assertClimbingGraph([...new Map([...current,...changed]).values()].map(state=>state.record));}
     catch(error){throw new CoreConflict('DELIVERY_CONFLICT',error instanceof Error?error.message:'Invalid climbing hierarchy');}
     const dependants=(await client.query(`WITH RECURSIVE affected(id) AS (
@@ -421,6 +421,7 @@ export class ClimbingStore{
     for(const state of changed.values())await client.query(`INSERT INTO climbing.changes(record_id,revision,operation,actor,decision_id,mutation_id,state)
       VALUES($1,$2,$3,$4,$5,$6,$7)`,[state.record.id,state.record.revision,current.has(state.record.id)?operation:'CREATE',
       actor.id,actor.decisionId,mutationId,JSON.stringify(state)]);
+    if(outlinesDirty)await markOutlinesDirty(client,mutationId);
   }
   /** One editor command may create a parent and children or change a complete
    * shared approach. Revision checks, relationships and its receipt are atomic. */

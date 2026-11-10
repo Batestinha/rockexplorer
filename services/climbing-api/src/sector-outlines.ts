@@ -1,3 +1,4 @@
+import {createHash} from 'node:crypto';
 import type {PoolClient} from 'pg';
 import {PointSchema,FootprintSchema,type ClimbingRecord,type Visibility} from '../../../dist/climbing/model.js';
 import {canonicalValue,type RecordState} from '../../../dist/climbing/record-state.js';
@@ -51,11 +52,14 @@ type OutlineEntry={key:string;rows:Promise<OutlineRow[]>};
 const fingerprints=new WeakMap<object,Map<string,{sequence:string;key:string}>>();
 const outlineCache=new WeakMap<object,Map<string,OutlineEntry>>();
 
-/** A moved/withdrawn/new member changes its sector's presentation even when a
- * retained authored polygon stays the same. Emit the normal revision/feed event
- * so saved maps and offline consumers invalidate that derived outline. */
-export function invalidateSectorOutlines(current:ReadonlyMap<string,RecordState>,changed:Map<string,RecordState>):void{
-  const after=new Map([...current,...changed]),affected=new Set<string>(),families=new Set<string>();
+/** Whether these changes can move any displayed outline or rough-boulder drawing. A moved, withdrawn or new
+ * member changes its sector's presentation (and, through the shared partition, possibly its neighbours') even
+ * when a retained authored polygon stays the same. The write path only records that outlines may have moved
+ * (climbing.outline_dirty); the outline reconciler then recomputes them outside the write lock and gives a normal
+ * revision/feed event to exactly the records whose shape changed, so saved maps and offline consumers update.
+ * Bumping every container of a family here cost ~900 revision-only rewrites per delivery (2026-11-09). */
+export function outlinesMayChange(current:ReadonlyMap<string,RecordState>,changed:ReadonlyMap<string,RecordState>):boolean{
+  const after=new Map([...current,...changed]);
   const container=(r:ClimbingRecord|undefined)=>r&&['SECTOR','AREA','REGION'].includes(r.kind);
   const measured=new Set<string>();
   for(const graph of [current,after])for(const {record} of graph.values()){
@@ -63,13 +67,6 @@ export function invalidateSectorOutlines(current:ReadonlyMap<string,RecordState>
     let r:ClimbingRecord|undefined=record;const seen=new Set<string>();
     while(r&&!seen.has(r.id)){seen.add(r.id);measured.add(r.id);r=r.parentId?graph.get(r.parentId)?.record:undefined;}
   }
-  const visit=(record:ClimbingRecord|undefined,graph:ReadonlyMap<string,RecordState>)=>{
-    let r=record;const seen=new Set<string>();
-    while(r&&!seen.has(r.id)){
-      seen.add(r.id);if(container(r)){affected.add(r.id);families.add(r.kind);}
-      r=r.parentId?graph.get(r.parentId)?.record:undefined;
-    }
-  };
   for(const [id,next] of changed){
     const previous=current.get(id)?.record,record=next.record;
     const physical=(r:ClimbingRecord|undefined)=>r&&['BOULDER','LOW_CLIFF'].includes(r.kind);
@@ -79,22 +76,19 @@ export function invalidateSectorOutlines(current:ReadonlyMap<string,RecordState>
     if(!measured.has(id))continue;
     if(!container(record)&&!container(previous)&&!record.spatial.point&&!previous?.spatial.point)continue;
     if(!previous&&!record.spatial.point&&!record.spatial.footprint)continue;
-    const signature=(r:ClimbingRecord|undefined)=>r&&[r.kind,r.parentId,r.stage==='ARCHIVED',r.visibility,
-      r.spatial.point,container(r)?r.spatial.footprint:null];
-    if(canonicalValue(signature(previous))===canonicalValue(signature(record)))continue;
-    visit(previous,current);visit(record,after);
+    // What the calculation reads: whether a position is rough (drawn near its anchor), and whether a place is
+    // shaped by its members (automatic, or imported) rather than by its stored polygon.
+    const signature=(r:ClimbingRecord|undefined)=>r&&[r.kind,r.parentId,r.stage==='ARCHIVED',r.visibility,r.spatial.point,
+      r.spatial.precision==='SKETCH'||(r.spatial.horizontalUncertaintyMetres??0)>ROUGH_POSITION_METRES,
+      container(r)?[r.spatial.footprint,r.generated,r.sources.length>0,r.grouping?.membership??'AUTOMATIC']:null];
+    if(canonicalValue(signature(previous))!==canonicalValue(signature(record)))return true;
   }
-  // A member moving may change the shared edge on either side. Saved maps need
-  // normal revisions for all affected sibling families, not only its parent.
-  for(const {record} of after.values())if(container(record)&&measured.has(record.id)&&families.has(record.kind))affected.add(record.id);
-  for(let grew=true;grew;){grew=false;for(const {record} of after.values())if(container(record)&&measured.has(record.id)&&record.parentId&&affected.has(record.parentId)&&!affected.has(record.id)){affected.add(record.id);grew=true;}}
-  // A rough boulder is drawn near its place's anchor, so it moves on the map whenever that place's outline may.
-  const rough=(r:ClimbingRecord)=>['BOULDER','LOW_CLIFF'].includes(r.kind)&&Boolean(r.spatial.point)&&
-    (r.spatial.precision==='SKETCH'||(r.spatial.horizontalUncertaintyMetres??0)>ROUGH_POSITION_METRES);
-  for(const {record} of after.values())if(rough(record)&&record.parentId&&affected.has(record.parentId))affected.add(record.id);
-  for(const id of affected)if(!changed.has(id)){
-    const before=current.get(id);if(before)changed.set(id,{...before,record:{...before.record,revision:before.record.revision+1}});
-  }
+  return false;
+}
+
+/** Record, inside the writer's transaction, that displayed outlines may have moved. */
+export async function markOutlinesDirty(db:Pick<PoolClient,'query'>,mutationId:string){
+  await db.query('INSERT INTO climbing.outline_dirty(mutation_id) VALUES($1)',[mutationId]);
 }
 
 /** A source polygon is retained evidence, not permission to draw a member
@@ -126,32 +120,11 @@ export async function sectorOutlines(db:Pick<PoolClient,'query'>,records:readonl
       ?{...record,spatial:{...record.spatial,point:null,footprint:null}}:record;
   });
 }
-async function outlineShapes(db:Pick<PoolClient,'query'>,visibilities:readonly Visibility[],includeArchived:boolean,cacheOwner:object){
-  const readable=includeArchived?'editor_readable_ids':'readable_ids',scope=JSON.stringify([[...visibilities].sort(),includeArchived]);
-  // Cache only display inputs. Source delivery receipts and unrelated metadata
-  // must not make every pan/detail request rebuild the same complete geometry.
-  // The fingerprint reads every container and boulder (about 165 ms of database time). Every record change writes a
-  // change row, so it can only differ when the change sequence has moved: compute it once per sequence and scope.
-  const memo=fingerprints.get(cacheOwner)??new Map<string,{sequence:string;key:string}>();fingerprints.set(cacheOwner,memo);
-  const fingerprint=async()=>{
-    const sequence=(await db.query<{sequence:string}>('SELECT coalesce(max(sequence),0)::text sequence FROM climbing.changes')).rows[0]!.sequence;
-    const known=memo.get(scope);if(known?.sequence===sequence)return known.key;
-    const key=await fullFingerprint();memo.set(scope,{sequence,key});return key;};
-  const fullFingerprint=async()=>(await db.query<{key:string}>(`WITH visible AS(
-    SELECT id,state->'record' r FROM climbing.records WHERE id IN(SELECT id FROM climbing.${readable}($1::text[]))
-  ) SELECT md5(coalesce(jsonb_agg(jsonb_build_array(id,r->'kind',r->'parentId',r->'generated',r->'sources',r->'grouping',
-    CASE WHEN (r->>'generated')::boolean AND r->'sources'='[]'::jsonb AND coalesce(r#>>'{grouping,membership}','AUTOMATIC')='AUTOMATIC'
-      AND r->>'kind' IN('SECTOR','AREA','REGION') THEN NULL ELSE r->'spatial' END) ORDER BY id)::text,'[]')) key
-    FROM visible WHERE r->>'kind' IN('SECTOR','AREA','REGION','BOULDER','LOW_CLIFF')`,[visibilities])).rows[0]!.key;
-  const key=await fingerprint(),cache=outlineCache.get(cacheOwner)??new Map<string,OutlineEntry>();outlineCache.set(cacheOwner,cache);
-  let entry=cache.get(scope);
-  if(entry?.key!==key){
-  // Resolve every sibling in the authorized scope, even for a single-record or
-  // paged read. Camera bounds and response pagination never change the borders.
-  // Voronoi cells belong to member positions, not container centroids. A shared
-  // approximate coordinate splits its cell into deterministic wedges meeting at
-  // that exact point, so every owner contains it without positive-area overlap.
-  const compute=async()=>(await db.query<OutlineRow>(`WITH RECURSIVE
+/** The displayed outline of every container, and the drawn position of every rough boulder, for one
+ * audience, computed from the records as they stand (no cache). */
+async function computeOutlineRows(db:Pick<PoolClient,'query'>,visibilities:readonly Visibility[],includeArchived:boolean){
+  const readable=includeArchived?'editor_readable_ids':'readable_ids';
+  return (await db.query<OutlineRow>(`WITH RECURSIVE
     visible AS MATERIALIZED (
       SELECT id,state->'record' r FROM climbing.records
       WHERE id IN(SELECT id FROM climbing.${readable}($1::text[]))
@@ -343,6 +316,52 @@ async function outlineShapes(db:Pick<PoolClient,'query'>,visibilities:readonly V
       FROM assembled a JOIN wrapped w USING(id)
       -- Rough boulders drawn nearer their anchor than their calculation put them.
       UNION ALL SELECT id,ST_AsGeoJSON(point,17)::jsonb,NULL FROM located WHERE NOT ST_Equals(point,given)`,[visibilities])).rows;
+}
+
+const roundCoordinates=(value:unknown):unknown=>typeof value==='number'?Math.round(value*1e7)/1e7
+  :Array.isArray(value)?value.map(roundCoordinates)
+  :value&&typeof value==='object'?Object.fromEntries(Object.entries(value).map(([k,v])=>[k,roundCoordinates(v)])):value;
+
+/** Shapes closer than this (about 1 cm) are the same shape. Assembling the shared boundary network re-nodes an
+ * unchanged outline when a neighbour moves: extra vertices on the same edges and ~1e-9 degree float noise. */
+export const OUTLINE_TOLERANCE_DEGREES=1e-7;
+export type DisplayedShape={point:unknown;footprint:unknown;sha256:string};
+
+/** Every displayed shape for one audience, as published: a container's outline and label point, or a rough
+ * boulder's drawn position (footprint null), with a hash of it rounded to 1e-7 degrees. Equal hashes are the same
+ * shape; different hashes may still be within OUTLINE_TOLERANCE_DEGREES of each other. */
+export async function displayedShapes(db:Pick<PoolClient,'query'>,visibilities:readonly Visibility[],includeArchived=false){
+  const rows=await computeOutlineRows(db,visibilities,includeArchived);
+  return new Map<string,DisplayedShape>(rows.map(row=>[row.id,{point:row.point,footprint:row.footprint,sha256:createHash('sha256').update(canonicalValue({
+    kind:row.footprint===null?'drawn-point':'outline',point:roundCoordinates(row.point),footprint:roundCoordinates(row.footprint)})).digest('hex')}]));
+}
+
+async function outlineShapes(db:Pick<PoolClient,'query'>,visibilities:readonly Visibility[],includeArchived:boolean,cacheOwner:object){
+  const readable=includeArchived?'editor_readable_ids':'readable_ids',scope=JSON.stringify([[...visibilities].sort(),includeArchived]);
+  // Cache only display inputs. Source delivery receipts and unrelated metadata
+  // must not make every pan/detail request rebuild the same complete geometry.
+  // The fingerprint reads every container and boulder (about 165 ms of database time). Every record change writes a
+  // change row, so it can only differ when the change sequence has moved: compute it once per sequence and scope.
+  const memo=fingerprints.get(cacheOwner)??new Map<string,{sequence:string;key:string}>();fingerprints.set(cacheOwner,memo);
+  const fingerprint=async()=>{
+    const sequence=(await db.query<{sequence:string}>('SELECT coalesce(max(sequence),0)::text sequence FROM climbing.changes')).rows[0]!.sequence;
+    const known=memo.get(scope);if(known?.sequence===sequence)return known.key;
+    const key=await fullFingerprint();memo.set(scope,{sequence,key});return key;};
+  const fullFingerprint=async()=>(await db.query<{key:string}>(`WITH visible AS(
+    SELECT id,state->'record' r FROM climbing.records WHERE id IN(SELECT id FROM climbing.${readable}($1::text[]))
+  ) SELECT md5(coalesce(jsonb_agg(jsonb_build_array(id,r->'kind',r->'parentId',r->'generated',r->'sources',r->'grouping',
+    CASE WHEN (r->>'generated')::boolean AND r->'sources'='[]'::jsonb AND coalesce(r#>>'{grouping,membership}','AUTOMATIC')='AUTOMATIC'
+      AND r->>'kind' IN('SECTOR','AREA','REGION') THEN NULL ELSE r->'spatial' END) ORDER BY id)::text,'[]')) key
+    FROM visible WHERE r->>'kind' IN('SECTOR','AREA','REGION','BOULDER','LOW_CLIFF')`,[visibilities])).rows[0]!.key;
+  const key=await fingerprint(),cache=outlineCache.get(cacheOwner)??new Map<string,OutlineEntry>();outlineCache.set(cacheOwner,cache);
+  let entry=cache.get(scope);
+  if(entry?.key!==key){
+  // Resolve every sibling in the authorized scope, even for a single-record or
+  // paged read. Camera bounds and response pagination never change the borders.
+  // Voronoi cells belong to member positions, not container centroids. A shared
+  // approximate coordinate splits its cell into deterministic wedges meeting at
+  // that exact point, so every owner contains it without positive-area overlap.
+  const compute=()=>computeOutlineRows(db,visibilities,includeArchived);
     const installed={key,rows:Promise.resolve([] as OutlineRow[])};
     installed.rows=(async()=>{
       try{
