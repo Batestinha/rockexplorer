@@ -21,6 +21,9 @@ export const CHARACTERISTIC_FILTER_FACETS = {
     {id:"maximumDistance",label:"Maximum distance",field:"distanceMetres",kind:"number",comparison:"AT_MOST",minimum:0.01,maximum:100000,unit:"m"}],
   APPROACH_STEEPNESS: [{id:"stars",label:"Stars",field:"stars",kind:"stars",comparison:"IN",minimum:1,maximum:3}],
   APPROACH_SAFETY: [{id:"stars",label:"Stars",field:"stars",kind:"stars",comparison:"IN",minimum:1,maximum:3}],
+  // Presence only: a sit start or traverse has no measure to refine by.
+  SIT_START: [],
+  TRAVERSE: [],
 } as const satisfies Partial<Record<CharacteristicKey, readonly CharacteristicFacet[]>>;
 
 export function characteristicFilterCatalogEntries<T extends string>(definitions:Record<T,{

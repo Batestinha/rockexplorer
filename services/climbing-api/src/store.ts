@@ -1,4 +1,4 @@
-import {createHash} from 'node:crypto';
+import {createHash,randomUUID} from 'node:crypto';
 import type {Pool,PoolClient} from 'pg';
 import {ClimbingRecordSchema,RecordIdSchema,assertClimbingGraph,type ClimbingRecord,type Visibility} from '../../../dist/climbing/model.js';
 import {RecordStateSchema,contribute,editRecord,observeRecord,problemLifecycle,orderPhotos,newHumanRecord,newSourceRecord,canonicalValue,CoreConflict,
@@ -23,6 +23,8 @@ import {sourceReview} from '../../../dist/climbing/source-review.js';
 import {sectorOutlines,outlinesMayChange,markOutlinesDirty} from './sector-outlines.js';
 import {refreshImportFindings,listImportFindings} from './import-findings.js';
 import {ClimbingSharingSchema} from '../../../dist/climbing/sharing.js';
+import {planApproachTerminals,APPROACH_TERMINAL_ACTOR,APPROACH_TERMINAL_DECISION,type PublishedOutline,type TerminalPlan} from './approach-terminals.js';
+import {REPLICA_OUTLINE_SCOPE,outlineScopeKey} from './outline-reconciler.js';
 
 export type CoreActor={id:string;decisionId:string;scope?:readonly Visibility[];authorizations?:{permission:string;decisionId:string}[]};
 export type CoreReceipt={record:ClimbingRecord;sequence:string;replayed:boolean};
@@ -600,6 +602,46 @@ export class ClimbingStore{
     // with its basis, so a merge cannot reinterpret another record's counter.
     if(state.record.id!==id)throw new CoreConflict('REVISION_CONFLICT','The saved identity changed; refresh its canonical record');
     return state;
+  }
+  /** One approach-terminal pass (see approach-terminals). The plan is computed on a read-only snapshot, outside the
+   * write lock (the way network may be fetched); it is written under the lock only if every record it read for a changed
+   * approach is still at the revision it saw, so a concurrent edit is never overwritten and simply causes the next pass.
+   * Preview (apply=false) writes nothing. */
+  async approachTerminals(router:Parameters<typeof planApproachTerminals>[2],options:{apply:boolean;only?:ReadonlySet<string>}={apply:false}):
+    Promise<{plan:TerminalPlan;through:string;mutationId:string|null;stale:boolean}>{
+    const client=await this.pool.connect();let graph:Map<string,RecordState>,outlines:Map<string,PublishedOutline>,through:string;
+    try{
+      await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');await client.query("SET LOCAL statement_timeout='30s'");
+      graph=await this.loadGraph(client);
+      through=(await client.query('SELECT coalesce(max(sequence),0)::text through FROM climbing.changes')).rows[0].through;
+      outlines=new Map((await client.query<{record_id:string;shape_sha256:string;footprint:PublishedOutline['footprint']}>(
+        'SELECT record_id,shape_sha256,footprint FROM climbing.outline_shapes WHERE scope=$1 AND footprint IS NOT NULL',
+        [outlineScopeKey(REPLICA_OUTLINE_SCOPE)])).rows.map(row=>[row.record_id,{footprint:row.footprint,sha256:row.shape_sha256}]));
+      await client.query('COMMIT');
+    }catch(error){await client.query('ROLLBACK').catch(()=>undefined);client.release();throw error;}
+    try{
+      const plan=await planApproachTerminals(graph,outlines,router,options.only);
+      if(!options.apply||!plan.changed.size)return {plan,through,mutationId:null,stale:false};
+      await client.query('BEGIN');await client.query("SET LOCAL statement_timeout='30s'");
+      await client.query("SELECT pg_advisory_xact_lock(hashtextextended('climbing:write',0))");
+      const current=await this.loadGraph(client);
+      const read=new Set<string>();
+      for(const id of plan.changed.keys()){const state=graph.get(id);read.add(id);
+        if(state?.record.kind==='APPROACH'){if(state.record.sectorId)read.add(state.record.sectorId);for(const s of state.record.segmentIds)read.add(s);}}
+      const moved=[...read].some(id=>graph.get(id)?.record.revision!==current.get(id)?.record.revision);
+      const outlineNow=new Map((await client.query<{record_id:string;shape_sha256:string}>('SELECT record_id,shape_sha256 FROM climbing.outline_shapes WHERE scope=$1 AND record_id=ANY($2::text[])',
+        [outlineScopeKey(REPLICA_OUTLINE_SCOPE),[...read]])).rows.map(row=>[row.record_id,row.shape_sha256]));
+      if(moved||[...read].some(id=>outlines.has(id)&&outlines.get(id)!.sha256!==outlineNow.get(id))){await client.query('ROLLBACK');return {plan,through,mutationId:null,stale:true};}
+      const mutationId=randomUUID(),actor={id:APPROACH_TERMINAL_ACTOR,decisionId:APPROACH_TERMINAL_DECISION};
+      const changed=new Map(plan.changed),adopted=new Map([...plan.created].map(id=>[id,id] as [string,string]));
+      await this.persistGraph(client,actor,mutationId,current,changed,adopted,'EDIT');
+      await refreshImportFindings(client,new Map([...current,...changed]));
+      const request={operation:'APPROACH_TERMINALS',through,records:[...plan.changed.keys()].sort()};
+      await client.query('INSERT INTO climbing.mutations(actor,mutation_id,request_sha256,response,request) VALUES($1,$2,$3,$4,$5)',
+        [actor.id,mutationId,canonicalHash(request),JSON.stringify({mutationId,changed:request.records.length,entries:plan.entries.filter(e=>e.changed)}),JSON.stringify(request)]);
+      await client.query('COMMIT');
+      return {plan,through,mutationId,stale:false};
+    }catch(error){await client.query('ROLLBACK').catch(()=>undefined);throw error;}finally{client.release();}
   }
   private async loadGraph(client:PoolClient):Promise<Map<string,RecordState>>{
     const bound=(await client.query('SELECT count(*)::int count,coalesce(sum(pg_column_size(state)),0)::text bytes FROM climbing.records')).rows[0];

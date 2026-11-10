@@ -82,8 +82,14 @@ export function exploreMapNode(map:LibreMap,node:MapNodeV1,options:{fitBounds?:b
 }
 
 /** Container framing includes its access points, independent of either adapter. */
+/** Access farther than this from the container is not framed: one misplaced parking must not zoom an open far out
+ * (it still shows on the map). 1e, 2026-11-10. */
+export const ACCESS_FRAME_REACH_METRES=3000;
 export function includeAccessBounds(node:MapNodeV1,points:readonly [number,number][]):MapNodeV1{
- let [[w,s],[e,n]]=node.bounds;
- for(const [x,y] of points){if(!Number.isFinite(x)||!Number.isFinite(y))continue;w=Math.min(w,x);s=Math.min(s,y);e=Math.max(e,x);n=Math.max(n,y);}
+ const [[w0,s0],[e0,n0]]=node.bounds;let [[w,s],[e,n]]=node.bounds;
+ for(const [x,y] of points){if(!Number.isFinite(x)||!Number.isFinite(y))continue;
+  const dx=Math.max(w0-x,0,x-e0)*111_320*Math.cos(y*Math.PI/180),dy=Math.max(s0-y,0,y-n0)*111_320;
+  if(Math.hypot(dx,dy)>ACCESS_FRAME_REACH_METRES)continue;
+  w=Math.min(w,x);s=Math.min(s,y);e=Math.max(e,x);n=Math.max(n,y);}
  return {...node,bounds:[[w,s],[e,n]]};
 }

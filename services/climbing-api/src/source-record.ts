@@ -12,6 +12,9 @@ export type CurrentSourceFact={sequence:number;receivedAt:string;fact:ReviewedFa
 export const sourceRecordKind=(value:string):ClimbingKind=>ClimbingKindSchema.parse(canonicalSourceKind(value));
 const ProblemValue=z.object({name:z.string().max(240).nullable(),description:z.string().max(100_000).nullable(),
   gradeValue:z.string().max(100).nullable(),gradeSystem:z.string().max(100).nullable()}).passthrough();
+const NameNote=z.object({schemaVersion:z.literal(1),printed:z.string().max(240),characteristic:z.enum(['SIT_START','TRAVERSE']).nullable()}).passthrough();
+const GradeFinding=z.object({kind:z.enum(['overview','misread','unclear']),printed:z.string(),page:z.number().int().positive().nullable().optional(),
+  entryGrade:z.string().max(100).nullable().optional()}).passthrough();
 const ParkingValue=z.object({name:z.string().min(1).max(240),notes:z.string().max(100_000).nullable(),placeSourceId:z.string().min(1).max(240)}).passthrough();
 /** Older reviewed-development payloads bundled scalar fields in one fact. Keep
  * the signed fact intact and resolve its values in this one owner adapter. */
@@ -70,6 +73,13 @@ export function sourceRecordContribution(input:{key:string;sourceId:string;subje
   fields.description=resolved.description;
   if(fields.kind==='PROBLEM')fields.printedLabel=resolved.label&&resolved.label.length<=24?resolved.label:null;
   fields.grade=fields.kind==='PROBLEM'&&resolved.grade?{system:'UNSPECIFIED',value:resolved.grade}:null;
+  // A grade the reading itself calls unclear is not shown until someone reviews it.
+  const gradeFindings=active.filter(r=>r.fact.field==='source_grade_finding').map(r=>GradeFinding.safeParse(r.fact.value).data)
+    .filter((f):f is z.infer<typeof GradeFinding>=>Boolean(f));
+  if(fields.kind==='PROBLEM'&&gradeFindings.length){
+    fields.sourceGradeFindings=gradeFindings.map(f=>({kind:f.kind,printed:f.printed.slice(0,2000),page:f.page??null,entryGrade:f.entryGrade??null}));
+    if(gradeFindings.some(f=>f.kind==='unclear'))fields.grade=null;
+  }
   if(fields.grade){const system=scalar.filter(f=>f.operation==='upsert'&&f.field==='grade_system'&&typeof f.value==='string').at(-1)?.value;
     if(typeof system==='string'&&system.trim())fields.grade.system=system.trim();}
   const characteristics=new Map<string,RecordFields['characteristics'][number]>();
@@ -77,6 +87,12 @@ export function sourceRecordContribution(input:{key:string;sourceId:string;subje
     if(fact.field==='characteristic'){
       const {schemaVersion:_version,evidence:_evidence,...claim}=SourceCharacteristicClaimSchema.parse(fact.value);
       characteristics.set(claim.key,claim);
+    }else if(fact.field==='source_name_note'){
+      // A note printed after a problem's name ("CS", "(trav)") that names a characteristic becomes that characteristic;
+      // notes of no characteristic ("Desc.", unknown) stay evidence only. User decision 2026-11-10.
+      const note=NameNote.safeParse(fact.value);
+      if(note.success&&note.data.characteristic&&input.kind==='PROBLEM')
+        characteristics.set(note.data.characteristic,{key:note.data.characteristic,valueSchemaVersion:1,value:{}});
     }else if(fact.field.startsWith('characteristic:')){
       // The old reviewed-development envelope retained the editor row. It is a
       // compatibility transport for the same shared value, not a second rule.

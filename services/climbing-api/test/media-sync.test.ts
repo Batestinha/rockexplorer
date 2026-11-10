@@ -31,3 +31,23 @@ describe('private media snapshot proofs',()=>{
     await expect(client.changes('ROCKDEV','4')).rejects.toMatchObject({status:503});
   });
 });
+
+describe('media providers fail on their own',()=>{
+  it('keeps reading a working provider while one configured before its endpoints are live keeps failing',async()=>{
+    const {MediaSynchronization}=await import('../src/media-sync.js');
+    let now=0;const reads:string[]=[];
+    const client={query:vi.fn(async(sql:string)=>({rows:[{locked:true,through:'0'}],rowCount:1})),release:vi.fn()};
+    const pool={connect:async()=>client} as never;
+    const provider={providers:()=>['ROCKDEV','CATALOG'],
+      changes:vi.fn(async(name:string)=>{reads.push(name);if(name==='CATALOG')throw Error('not live yet');return {through:'0',hasMore:false,entries:[]};}),
+      snapshot:vi.fn()} as never;
+    const sync=new MediaSynchronization(pool,{syncProviderMedia:vi.fn()} as never,provider,()=>now);
+    const error=vi.spyOn(console,'error').mockImplementation(()=>undefined);
+    await expect(sync.poll()).resolves.toBe(false);
+    now=1000;await sync.poll();
+    // CATALOG waits its own 5 s; ROCKDEV is read on every pass.
+    expect(reads).toEqual(['ROCKDEV','CATALOG','ROCKDEV']);
+    now=6000;await sync.poll();expect(reads.slice(3)).toEqual(['ROCKDEV','CATALOG']);
+    expect(error).toHaveBeenCalled();error.mockRestore();
+  });
+});

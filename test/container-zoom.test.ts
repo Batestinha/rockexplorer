@@ -19,9 +19,9 @@ describe('zoom-driven container overlays',()=>{
  it.each(['REGION','AREA','SECTOR','SEARCH_AREA'] as const)('shares %s click framing and active polygon colors across adapters',kind=>{
   const selected=place('selected',kind,null);
   selected.footprint={type:'MultiPolygon',coordinates:[[[[-9.1,38],[-9,38],[-9,38.1],[-9.1,38]]],[[[-8.9,38],[-8.8,38],[-8.8,38.1],[-8.9,38]]]]};
-  const selection=containerSelection(selected,[[-9.2,37.9]]);
-  // Every container frames the access points its adapter passes (2026-11-10; sectors only before).
-  expect(selection?.node.bounds).toEqual([[-9.2,37.9],[-8.8,38.1]]);
+  const selection=containerSelection(selected,[[-9.12,37.99]]);
+  // Every container frames the access points its adapter passes (2026-11-10; sectors only before), within 3 km.
+  expect(selection?.node.bounds).toEqual([[-9.12,37.99],[-8.8,38.1]]);
   expect(containerSelection(selected)?.node.bounds).toEqual([[-9.1,38],[-8.8,38.1]]);
   expect(selection?.maximumZoom).toBe(containerExploreMaximumZoom(kind));
   const colors={REGION:'#7C3AED',AREA:'#06B6D4',SECTOR:'#E11D48'};
@@ -110,6 +110,11 @@ describe('container open framing (user 2026-11-10)',()=>{
   // A PLACE node opened without fitBounds follows the same frame instead of jumping to its expansion zoom.
   const explored=fakeMap(10);exploreMapNode(explored.map,selection.node,{maximumZoom:selection.maximumZoom});
   expect(explored.eased[0]!.zoom).toBeCloseTo(fitted,6);
+ });
+ it('frames a parking 1 km away but not one 20 km away, which still shows on the map',()=>{
+  const near:[number,number]=[-9+1000/(111_320*Math.cos(38*Math.PI/180))+.003,38],far:[number,number]=[-9,38+20_000/111_320];
+  const selection=containerSelection(sectorAt('s',.003),accessFramePoints({parkings:[{id:'n',name:'N',coordinate:near},{id:'f',name:'F',coordinate:far}],lines:[]}))!;
+  expect(selection.node.bounds).toEqual([[-9.003,37.997],[near[0],38.003]]);
  });
  it('fits exactly the borders of a sector without parkings',()=>{
   const selection=containerSelection(sectorAt('lonely',.003),accessFramePoints({parkings:[],lines:[]}))!;

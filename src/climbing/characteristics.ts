@@ -4,9 +4,9 @@ const IsoDateTimeSchema = z.string().datetime({ offset: true });
 
 export const CHARACTERISTIC_REGISTRY_CONTRACT =
   "topomare.characteristics.registry.v1" as const;
-export const CHARACTERISTIC_REGISTRY_VERSION = 1 as const;
+export const CHARACTERISTIC_REGISTRY_VERSION = 2 as const;
 export const CHARACTERISTIC_REGISTRY_SHA256 =
-  "e7ec64502840b402189b02611ad24f93dc2bf36b75d7fc02843c5deb509a0dd4" as const;
+  "ece56c1692b768242d8fc53bc32e49431fbec9090214bdefd2b33af236153266" as const;
 
 export const CharacteristicKeySchema = z.enum([
   "LANDING",
@@ -15,6 +15,8 @@ export const CharacteristicKeySchema = z.enum([
   "APPROACH_DISTANCE",
   "APPROACH_STEEPNESS",
   "APPROACH_SAFETY",
+  "SIT_START",
+  "TRAVERSE",
 ]);
 export type CharacteristicKey = z.infer<typeof CharacteristicKeySchema>;
 
@@ -47,6 +49,9 @@ export const ApproachDistanceCharacteristicValueV1Schema = z.object({
 }).strict();
 export const ApproachSteepnessCharacteristicValueV1Schema = StarValueSchema;
 export const ApproachSafetyCharacteristicValueV1Schema = StarValueSchema;
+/** A guide's printed note after a problem's name ("CS", "(trav)"): a property of the climb, not part of its name. */
+export const SitStartCharacteristicValueV1Schema = z.object({}).strict();
+export const TraverseCharacteristicValueV1Schema = z.object({}).strict();
 
 const Versioned = { valueSchemaVersion: z.literal(1) } as const;
 export const CharacteristicMutationValueSchema = z.discriminatedUnion("key", [
@@ -55,6 +60,8 @@ export const CharacteristicMutationValueSchema = z.discriminatedUnion("key", [
   z.object({ key: z.literal("TIDE_DEPENDENT"), ...Versioned, value: TideDependentCharacteristicValueV1Schema }).strict(),
   z.object({ key: z.literal("APPROACH_STEEPNESS"), ...Versioned, value: ApproachSteepnessCharacteristicValueV1Schema }).strict(),
   z.object({ key: z.literal("APPROACH_SAFETY"), ...Versioned, value: ApproachSafetyCharacteristicValueV1Schema }).strict(),
+  z.object({ key: z.literal("SIT_START"), ...Versioned, value: SitStartCharacteristicValueV1Schema }).strict(),
+  z.object({ key: z.literal("TRAVERSE"), ...Versioned, value: TraverseCharacteristicValueV1Schema }).strict(),
 ]);
 export type CharacteristicMutationValue = z.infer<typeof CharacteristicMutationValueSchema>;
 
@@ -84,6 +91,8 @@ export const CharacteristicReadValueSchema = z.discriminatedUnion("key", [
     value: ApproachDistanceCharacteristicValueV1Schema }).strict(),
   z.object({ key: z.literal("APPROACH_STEEPNESS"), ...ReadMetadata, value: ApproachSteepnessCharacteristicValueV1Schema }).strict(),
   z.object({ key: z.literal("APPROACH_SAFETY"), ...ReadMetadata, value: ApproachSafetyCharacteristicValueV1Schema }).strict(),
+  z.object({ key: z.literal("SIT_START"), ...ReadMetadata, value: SitStartCharacteristicValueV1Schema }).strict(),
+  z.object({ key: z.literal("TRAVERSE"), ...ReadMetadata, value: TraverseCharacteristicValueV1Schema }).strict(),
 ]);
 export type CharacteristicReadValue = z.infer<typeof CharacteristicReadValueSchema>;
 
@@ -130,6 +139,8 @@ export const CharacteristicFilterSchema = z.discriminatedUnion("key", [
   z.object({ key: z.literal("APPROACH_DISTANCE"), acceptedStars: AcceptedStarsSchema.optional() }).strict(),
   z.object({ key: z.literal("APPROACH_STEEPNESS"), acceptedStars: AcceptedStarsSchema.optional() }).strict(),
   z.object({ key: z.literal("APPROACH_SAFETY"), acceptedStars: AcceptedStarsSchema.optional() }).strict(),
+  z.object({ key: z.literal("SIT_START") }).strict(),
+  z.object({ key: z.literal("TRAVERSE") }).strict(),
 ]);
 export type CharacteristicFilter = z.infer<typeof CharacteristicFilterSchema>;
 
@@ -178,6 +189,10 @@ export const CHARACTERISTIC_DEFINITIONS = {
   APPROACH_SAFETY: { key:"APPROACH_SAFETY",valueSchemaVersions:[1],appliesTo:["APPROACH_ROUTE"],propagation:"DIRECT_ONLY",
     valueMode:"AUTHORED",presentation:{label:"Approach safety",description:"Overall approach safety rating; 3 stars is safest.",
       starLabels:["Hazardous","Mixed","Secure"]},scale:{minimum:1,maximum:3,unit:"STAR",direction:"HIGHER_IS_BETTER"}},
+  SIT_START: { key:"SIT_START",valueSchemaVersions:[1],appliesTo:["PROBLEM"],propagation:"DIRECT_ONLY",valueMode:"AUTHORED",
+    presentation:{label:"Sit start",description:"The problem starts sitting (a guide's \"CS\", começa sentado)."}},
+  TRAVERSE: { key:"TRAVERSE",valueSchemaVersions:[1],appliesTo:["PROBLEM"],propagation:"DIRECT_ONLY",valueMode:"AUTHORED",
+    presentation:{label:"Traverse",description:"The problem traverses the boulder (a guide's \"trav\")."}},
 } as const satisfies Record<CharacteristicKey, unknown>;
 
 export const CHARACTERISTIC_REGISTRY_DOCUMENT = {

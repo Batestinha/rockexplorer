@@ -136,6 +136,14 @@ export function resolveRecordState(state:RecordState):ClimbingRecord{
     if(fields.presentation){const ids=new Set(fields.media.map(media=>media.id)),order=fields.presentation.mediaOrder.filter(id=>ids.has(id));
       fields.presentation={...fields.presentation,mediaOrder:[...order,...fields.media.map(media=>media.id).filter(id=>!order.includes(id))]};}
   }
+  // Only the owner writes an approach's terminal. Its generated extension, and any extension people have since edited
+  // (adopted), follow the authored segments: the extension is always the last.
+  if(fields.kind==='APPROACH'&&state.derivations?.approachTerminal){
+    const terminal=state.derivations.approachTerminal,owned=new Set([...terminal.adoptedIds??[],...terminal.extensionId?[terminal.extensionId]:[]]);
+    fields.approachTerminal=terminal;
+    fields.segmentIds=[...fields.segmentIds.filter(id=>!owned.has(id)),...terminal.adoptedIds??[],...terminal.extensionId?[terminal.extensionId]:[]];
+  }else delete fields.approachTerminal;
+  if(fields.kind==='PARKING'&&state.derivations?.parkingRoad)fields.parkingRoad=state.derivations.parkingRoad;else delete fields.parkingRoad;
   return ClimbingRecordSchema.parse({...fields,id:state.record.id,revision:state.record.revision+1});
 }
 export function newHumanRecord(record:ClimbingRecord):RecordState{
@@ -166,10 +174,14 @@ export function orderPhotos(state:RecordState,raw:z.infer<typeof PhotoOrderComma
     mediaOrder:[...command.photoIds,...presentation.mediaOrder.filter(id=>!photos.includes(id))]}}};
   return {...next,record:resolveRecordState(next)};
 }
+/** A delivery withdrew a statement about a record the owner never had: a permanent refusal, not an outage. */
+export class WithdrawalWithoutRecord extends Error{
+  constructor(readonly recordId:string,readonly contributionKey:string){super('A withdrawn contribution cannot create a record');}
+}
 export function newSourceRecord(id:string,contribution:Contribution):RecordState{
   const c=ContributionSchema.parse(contribution);
   assertClimbingCharacteristics(c.fields.kind,c.fields.characteristics);
-  if(c.withdrawn)throw Error('A withdrawn contribution cannot create a record');
+  if(c.withdrawn)throw new WithdrawalWithoutRecord(id,c.key);
   const record=ClimbingRecordSchema.parse({id,revision:0,...c.fields});
   const state={record,createdByHuman:false,contributions:[c],corrections:{}};
   return {...state,record:resolveRecordState(state)};

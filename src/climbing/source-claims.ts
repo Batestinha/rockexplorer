@@ -4,7 +4,9 @@ import {canonicalSourceKind,climbingCharacteristicAppliesTo} from './characteris
 import {ClimbingKindSchema,LineSchema,CoordinateSchema,DevelopmentStageSchema} from './model.js';
 
 export const ParkingClaimSchema=z.object({name:z.string().trim().min(1).max(240),
-  point:CoordinateSchema.nullable(),where:z.string().max(10_000).nullable()}).strict();
+  point:CoordinateSchema.nullable(),where:z.string().max(10_000).nullable(),
+  /** The parking is this source subject (a parking place the source also states): the sector joins that one PARKING. */
+  sourceSubjectId:z.string().trim().min(1).max(240).optional()}).strict();
 export const ServedByParkingClaimSchema=z.object({schemaVersion:z.literal(1),parking:ParkingClaimSchema,
   evidence:z.string().trim().min(1).max(10_000)}).strict();
 const Stars=z.union([z.literal(1),z.literal(2),z.literal(3)]).nullable();
@@ -23,9 +25,16 @@ export const SourceCharacteristicClaimSchema=z.discriminatedUnion('key',[
   CharacteristicMutationValueSchema.options[2].extend(ClaimMetadata).strict(),
   CharacteristicMutationValueSchema.options[3].extend(ClaimMetadata).strict(),
   CharacteristicMutationValueSchema.options[4].extend(ClaimMetadata).strict(),
+  CharacteristicMutationValueSchema.options[5].extend(ClaimMetadata).strict(),
+  CharacteristicMutationValueSchema.options[6].extend(ClaimMetadata).strict(),
 ]);
 
-export const CORE_SOURCE_FIELDS=['served_by_parking','approach_route','characteristic','development_stage'] as const;
+/** A problem the guide prints as a variant of another on the same boulder ("Karma da Serra (stand start)"). The main
+ * problem is named by its source subject in the same source; the qualifier is the printed one. */
+export const VariantOfClaimSchema=z.object({schemaVersion:z.literal(1),mainSourceSubjectId:z.string().trim().min(1).max(240),
+  qualifier:z.string().trim().min(1).max(240),printed:z.string().trim().min(1).max(10_000)}).strict();
+export const VARIANT_OF_FIELD='source_variant_of';
+export const CORE_SOURCE_FIELDS=['served_by_parking','approach_route','characteristic','development_stage',VARIANT_OF_FIELD] as const;
 /** Unknown source fields remain evidence; known shared fields must be usable. */
 export function validateCoreSourceClaim(subjectKind:string,field:string,value:unknown):void{
   const placeKind=canonicalSourceKind(subjectKind);
@@ -33,6 +42,10 @@ export function validateCoreSourceClaim(subjectKind:string,field:string,value:un
     if(placeKind!=='SECTOR')throw Error('Access belongs to a sector');
     (field==='served_by_parking'?ServedByParkingClaimSchema:ApproachClaimSchema).parse(value);
   }else if(field==='development_stage')DevelopmentStageSchema.parse(value);
+  else if(field===VARIANT_OF_FIELD){
+    if(placeKind!=='PROBLEM')throw Error('Only a problem is a variant of another');
+    VariantOfClaimSchema.parse(value);
+  }
   else if(field==='characteristic'){
     const claim=SourceCharacteristicClaimSchema.parse(value);
     if(!climbingCharacteristicAppliesTo(claim.key,ClimbingKindSchema.parse(placeKind)))

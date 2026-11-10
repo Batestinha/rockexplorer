@@ -3,6 +3,7 @@ import {CharacteristicMutationValueSchema} from './characteristics.js';
 import {TopoPresentationSchema} from '../model.js';
 import {ApproachSectionSchema,joinApproachCoordinates} from './approach-network.js';
 import {CoordinateSchema,PointSchema} from './source-common.js';
+import {ApproachTerminalSchema} from './approach-terminal.js';
 import {AccessMetadataSchema} from './access-metadata.js';
 import {SourceAccessEstimateSchema} from './access-notes.js';
 export {CoordinateSchema,PointSchema} from './source-common.js';
@@ -70,7 +71,7 @@ export const EstablishmentEvidenceSchema=z.object({
 export type EstablishmentEvidence=z.infer<typeof EstablishmentEvidenceSchema>;
 const Ids=z.array(RecordIdSchema).max(4096).refine(ids=>new Set(ids).size===ids.length,'References must be unique');
 export const MediaReferenceSchema=z.object({
-  id:RecordIdSchema,kind:z.enum(['PHOTO','TOPO']),assetId:RecordIdSchema,
+  id:RecordIdSchema,kind:z.enum(['PHOTO','TOPO','SOURCE_MAP']),assetId:RecordIdSchema,
   revision:RevisionSchema,problemIds:Ids,
   visibility:VisibilitySchema.optional(),
   provider:z.enum(['ROCKDEV','ROCKINGEST','CATALOG']).optional(),
@@ -79,6 +80,11 @@ export const MediaReferenceSchema=z.object({
   status:z.enum(['READY','PENDING','ARCHIVED']).optional(),attribution:z.string().max(2000).optional(),
   capturedAt:z.string().datetime({offset:true}).optional(),
   presentation:TopoPresentationSchema.optional(),
+  /** A guide's own map of a place (SOURCE_MAP): one PAGE image (the printed page) per map, and a FIGURE image (its
+   * crop, same mapId) when the map is a figure on the page. Both come from the catalog provider. */
+  source:z.object({sourceId:z.string().uuid(),sourceDocumentId:z.string().uuid(),mapId:RecordIdSchema,page:z.number().int().positive().max(100_000),
+    role:z.enum(['FIGURE','PAGE']),crop:z.tuple([z.number().min(0).max(1),z.number().min(0).max(1),z.number().gt(0).max(1),z.number().gt(0).max(1)])
+      .refine(([x,y,w,h])=>x+w<=1+1e-9&&y+h<=1+1e-9,'A crop stays on its page').nullable(),order:z.number().int().min(0).max(2)}).strict().optional(),
 }).strict();
 
 /** One record shape is used by the editor, viewer, imports and offline storage.
@@ -97,6 +103,8 @@ export const ClimbingRecordSchema=z.object({
   grade:z.object({system:z.string().min(1).max(100),value:z.string().min(1).max(100)}).strict().nullable(),
   /** The number a guide prints beside a problem ("1", "2'"); topos show it when every drawn problem on the boulder has one. */
   printedLabel:z.string().trim().min(1).max(24).nullable().optional(),
+  /** A variant of another problem on the same boulder (a stand start, another finish, an eliminate): listed under it. */
+  variantOfId:RecordIdSchema.nullable().optional(),
   // Parking is many-to-many; a complete approach belongs to one sector. Both
   // are parented beside that sector (its area or region), never inside it.
   sectorIds:Ids,sectorId:RecordIdSchema.nullable(),parkingId:RecordIdSchema.nullable(),
@@ -104,6 +112,14 @@ export const ClimbingRecordSchema=z.object({
   pathSections:z.array(ApproachSectionSchema).min(1).max(512).optional(),
   access:AccessMetadataSchema.optional(),
   sourceAccess:SourceAccessEstimateSchema.optional(),
+  /** What the guide's grade reading itself reports about this problem's grade, for review (it never changes the grade). */
+  sourceGradeFindings:z.array(z.object({kind:z.enum(['overview','misread','unclear']),printed:z.string().max(2000),
+    page:z.number().int().positive().max(100_000).nullable(),entryGrade:z.string().max(100).nullable()}).strict()).max(32).optional(),
+  /** Owner-written: how far a parking is from the nearest way cars can use, on the pinned way network. */
+  parkingRoad:z.object({distanceMetres:z.number().finite().nonnegative().nullable(),searchedMetres:z.number().positive(),
+    networkReleaseId:z.string().min(1).max(240)}).strict().optional(),
+  /** Owner-written: where this complete approach ends on its sector's published outline (see approach-terminal). */
+  approachTerminal:ApproachTerminalSchema.optional(),
   approachPreference:z.object({preferred:z.boolean(),tier:z.number().int().positive().safe().nullable(),
     revision:RevisionSchema}).strict().optional(),
   presentation:z.object({mediaOrder:Ids,numberingRevision:RevisionSchema,numberingPending:z.boolean(),
@@ -127,6 +143,34 @@ export const ClimbingRecordSchema=z.object({
     }catch{issue('Retained sections must form a continuous authored line');}
   }
   if(record.approachPreference&&record.kind!=='APPROACH')issue('Only a complete approach has a sector preference');
+  const maps=new Map<string,{page:number;figure:number;crop:boolean}>();
+  for(const media of record.media){
+    if(media.kind!=='SOURCE_MAP'){if(media.source)issue('Only a source map names a source page');continue;}
+    if(!media.source||media.problemIds.length||media.presentation||(media.provider&&media.provider!=='CATALOG'))
+      issue('A source map comes from the catalog, names its source page, and draws no problems');
+    if(!media.source)continue;
+    if((media.source.role==='FIGURE')!==(media.source.crop!==null))issue('A figure is the cropped map; a page is the whole page');
+    const entry=maps.get(media.source.mapId)??{page:0,figure:0,crop:false};
+    if(media.source.role==='PAGE')entry.page++;else entry.figure++;maps.set(media.source.mapId,entry);
+  }
+  if(maps.size){
+    if(!['AREA','SECTOR'].includes(record.kind))issue('A guide map belongs to an area or a sector');
+    if(maps.size>3)issue('A place shows at most three guide maps');
+    if([...maps.values()].some(m=>m.page!==1||m.figure>1))issue('Each guide map has one page image and at most one figure');
+  }
+  if(record.sourceGradeFindings&&record.kind!=='PROBLEM')issue('Only a problem has grade findings');
+  if(record.parkingRoad&&record.kind!=='PARKING')issue('Only a parking has a road distance');
+  if(record.variantOfId){
+    if(record.kind!=='PROBLEM')issue('Only a problem is a variant of another');
+    if(record.variantOfId===record.id)issue('A problem cannot be a variant of itself');
+  }
+  if(record.approachTerminal){
+    if(record.kind!=='APPROACH')issue('Only a complete approach has a terminal');
+    else{const t=record.approachTerminal;
+      if(t.extensionId&&record.segmentIds.at(-1)!==t.extensionId)issue('An approach extension is its last segment');
+      if(t.extensionId&&t.cut)issue('An approach is either cut or extended');
+      if(t.cut&&t.cut.segment>=record.segmentIds.length)issue('An approach cut names one of its segments');}
+  }
   if(record.sourceAccess&&record.kind!=='APPROACH')issue('Source access estimates belong to approaches');
   if(record.access&&!['SECTOR','PARKING','APPROACH','PATH_SEGMENT'].includes(record.kind))issue('Access metadata belongs to access records and sector preferences');
   if(record.kind!=='PROBLEM'&&record.grade)issue('Only a problem has a climbing grade');
@@ -176,6 +220,13 @@ export function assertClimbingGraph(records:readonly ClimbingRecord[]):void{
       for(const id of [record.parentId,record.sectorId,record.parkingId,...record.sectorIds,...record.segmentIds,...record.media.flatMap(m=>m.problemIds)])
         if(id&&!byId.has(id))throw Error('Missing historical climbing relationship: '+id);
       continue;
+    }
+    if(record.variantOfId){
+      const main=requireKind(record.variantOfId,['PROBLEM'],record,'variantOfId');
+      if(main.stage!=='ARCHIVED'){
+        if(main.parentId!==record.parentId)throw Error('A variant is on the same boulder as its problem: '+record.id);
+        if(main.variantOfId)throw Error('A variant belongs to a main problem, not to another variant: '+record.id);
+      }
     }
     if(record.parentId){
       if((record.kind==='APPROACH'||record.kind==='PARKING')&&byId.get(record.parentId)?.kind==='SECTOR')

@@ -1,0 +1,113 @@
+import {createHash} from 'node:crypto';
+import {computeApproachTerminal,APPROACH_TERMINAL_TRAIL_SNAP_METRES,type ApproachTerminal} from '../../../dist/climbing/approach-terminal.js';
+import {DEFAULT_APPROACH_SNAP_RADIUS_METRES,type ApproachCoordinate} from '../../../dist/climbing/approach-network.js';
+import type {ClimbingRecord,RecordFields} from '../../../dist/climbing/model.js';
+import {canonicalValue,resolveRecordState,type RecordState} from '../../../dist/climbing/record-state.js';
+import type {SectorPolygon} from '../../../dist/map/approach-clip.js';
+import type {ImportApproachNetwork} from './approach-network-client.js';
+
+/** Approaches end on their sector's published outline, as stored geometry.
+ *
+ * The plan reads the whole graph and the outlines the reconciler published, and for every complete approach computes
+ * where its walk meets its sector (approach-terminal). It returns only the records whose stored terminal or generated
+ * extension actually changes: an approach whose end is already right is never rewritten. The owner writes the result
+ * as ordinary revisions, so replicas, Rockdev and RockDB receive it like any other edit. Authored segments are never
+ * touched; a generated extension a person has since edited becomes theirs (adopted) and is never regenerated. */
+export const APPROACH_TERMINAL_ACTOR='service:rockexplorer:approach-terminals';
+export const APPROACH_TERMINAL_DECISION='approach-terminals:v1';
+
+export type PublishedOutline={footprint:SectorPolygon;sha256:string};
+export type TerminalPlanEntry={approachId:string;sectorId:string;outcome:ApproachTerminal['outcome'];route:ApproachTerminal['route'];
+  gapMetres:number|null;extensionId:string|null;changed:boolean;adopted:string[]};
+export type TerminalPlan={changed:Map<string,RecordState>;created:Set<string>;entries:TerminalPlanEntry[];parkings:{parkingId:string;distanceMetres:number|null}[]};
+type Router=Pick<ImportApproachNetwork,'forLines'>;
+type Point=[number,number];
+
+export const extensionIdentity=(approachId:string)=>'approach-terminal-'+createHash('sha256').update('approach-terminal:v1:'+approachId).digest('hex').slice(0,32);
+const active=(state:RecordState|undefined):state is RecordState=>Boolean(state&&state.record.stage!=='ARCHIVED');
+/** A generated extension stays the owner's until a person edits it. */
+const stillGenerated=(state:RecordState|undefined)=>Boolean(state&&state.generatedByOwner&&!state.createdByHuman&&!Object.keys(state.corrections).length);
+const box=(line:readonly (readonly number[])[])=>line.reduce<[number,number,number,number]>((b,p)=>
+  [Math.min(b[0],p[0]!),Math.min(b[1],p[1]!),Math.max(b[2],p[0]!),Math.max(b[3],p[1]!)],[Infinity,Infinity,-Infinity,-Infinity]);
+const near=(b:readonly number[],p:readonly number[],metres:number)=>{const dy=metres/111_320,dx=dy/Math.max(.1,Math.cos(p[1]!*Math.PI/180));
+  return p[0]!>=b[0]!-dx&&p[0]!<=b[2]!+dx&&p[1]!>=b[1]!-dy&&p[1]!<=b[3]!+dy;};
+
+function extensionFields(approach:ClimbingRecord,sectorName:string,line:Point[]):RecordFields{
+  return {kind:'PATH_SEGMENT',name:`${sectorName}: approach end`.slice(0,240),description:'',parentId:approach.parentId,visibility:approach.visibility,
+    stage:approach.stage,generated:true,spatial:{point:null,footprint:null,horizontalUncertaintyMetres:null,precision:'UNKNOWN',evidenceIds:[]},
+    sources:[],characteristics:[],media:[],establishment:[],grade:null,sectorIds:[],sectorId:null,parkingId:null,segmentIds:[],
+    line:{type:'LineString',coordinates:line}} as RecordFields;
+}
+const withoutRevision=(record:ClimbingRecord)=>{const {revision:_r,...rest}=record;return rest;};
+
+export async function planApproachTerminals(graph:ReadonlyMap<string,RecordState>,outlines:ReadonlyMap<string,PublishedOutline>,
+  router:Router|undefined,only?:ReadonlySet<string>):Promise<TerminalPlan>{
+  const changed=new Map<string,RecordState>(),created=new Set<string>(),entries:TerminalPlanEntry[]=[],parkings:TerminalPlan['parkings']=[];
+  // People's trails (not the owner's generated extensions) are what a short gap may follow.
+  const trails=[...graph.values()].filter(s=>active(s)&&s.record.kind==='PATH_SEGMENT'&&s.record.line&&!stillGenerated(s))
+    .map(s=>({id:s.record.id,line:s.record.line!.coordinates,box:box(s.record.line!.coordinates)}));
+  for(const state of [...graph.values()].sort((a,b)=>a.record.id.localeCompare(b.record.id))){
+    const approach=state.record;
+    if(!active(state)||approach.kind!=='APPROACH'||!approach.sectorId||only&&!only.has(approach.id))continue;
+    const sector=graph.get(approach.sectorId),outline=outlines.get(approach.sectorId);
+    if(!active(sector)||sector.record.kind!=='SECTOR'||!outline)continue;
+    const previous=state.derivations?.approachTerminal,adopted=[...previous?.adoptedIds??[]];
+    let extensionId=previous?.extensionId??null;const extension=extensionId?graph.get(extensionId):undefined;
+    if(extensionId&&extension&&!stillGenerated(extension)&&active(extension)){adopted.push(extensionId);extensionId=null;}
+    const owned=new Set([...adopted,...extensionId?[extensionId]:[]]);
+    const authored=[...approach.segmentIds.filter(id=>!owned.has(id)),...adopted];
+    const lines=authored.map(id=>graph.get(id)).filter(active).filter(s=>s.record.kind==='PATH_SEGMENT'&&s.record.line).map(s=>s.record.line!.coordinates);
+    if(!lines.length||lines.length!==authored.length)continue;
+    const end=lines.at(-1)!.at(-1)!,mine=new Set(approach.segmentIds);
+    const nearby=trails.filter(t=>!mine.has(t.id)&&near(t.box,end,APPROACH_TERMINAL_TRAIL_SNAP_METRES+1)).map(t=>t.line);
+    let connector:((from:Point,to:Point)=>ApproachCoordinate[]|undefined)|undefined;
+    const computedFirst=computeApproachTerminal(lines,outline.footprint,{trails:nearby});
+    let computed=computedFirst;
+    // The way network is fetched only for a gap the trails and a short step do not already settle.
+    if(router&&computedFirst.terminal.gapMetres!==null&&computedFirst.terminal.route!=='TRAIL'){
+      const network=await router.forLines([[end as ApproachCoordinate,end as ApproachCoordinate]]);
+      if(network){connector=(from,to)=>network.connect(from,to,DEFAULT_APPROACH_SNAP_RADIUS_METRES)?.coordinates;
+        computed=computeApproachTerminal(lines,outline.footprint,{trails:nearby,connect:connector});}
+    }
+    const nextExtension=computed.extension?(extensionId??extensionIdentity(approach.id)):null;
+    const terminal:ApproachTerminal={...computed.terminal,extensionId:nextExtension,
+      ...(adopted.length?{adoptedIds:adopted}:{}),outlineSha256:outline.sha256};
+    let touched=false;
+    // The generated extension: created, rewritten in place, or archived when the walk no longer needs it.
+    if(nextExtension&&computed.extension){
+      const fields=extensionFields(approach,sector.record.name,computed.extension),existing=graph.get(nextExtension);
+      if(!existing){
+        changed.set(nextExtension,{record:{...fields,id:nextExtension,revision:1} as ClimbingRecord,createdByHuman:false,generatedByOwner:true,
+          contributions:[],corrections:{},derivations:fields});created.add(nextExtension);touched=true;
+      }else if(canonicalValue(existing.derivations)!==canonicalValue(fields)){
+        const next:RecordState={...existing,derivations:fields};
+        changed.set(nextExtension,{...next,record:resolveRecordState(next)});touched=true;
+      }
+    }
+    if(extensionId&&extensionId!==nextExtension&&extension&&stillGenerated(extension)&&active(extension)){
+      const fields={...extension.derivations,stage:'ARCHIVED'} as RecordFields,next:RecordState={...extension,derivations:fields};
+      changed.set(extensionId,{...next,record:resolveRecordState(next)});touched=true;
+    }
+    const nextApproach:RecordState={...state,derivations:{...state.derivations,approachTerminal:terminal}};
+    const resolved=resolveRecordState(nextApproach);
+    if(canonicalValue(withoutRevision(resolved))!==canonicalValue(withoutRevision(approach))||canonicalValue(previous)!==canonicalValue(terminal)){
+      changed.set(approach.id,{...nextApproach,record:resolved});touched=true;
+    }
+    entries.push({approachId:approach.id,sectorId:approach.sectorId,outcome:terminal.outcome,route:terminal.route,
+      gapMetres:terminal.gapMetres===null?null:Math.round(terminal.gapMetres*10)/10,extensionId:terminal.extensionId,changed:touched,adopted});
+  }
+  // Parkings: how far each is from a way cars can use, on the pinned network (the import policy holds one too far off).
+  if(router)for(const state of [...graph.values()].sort((a,b)=>a.record.id.localeCompare(b.record.id))){
+    const parking=state.record;
+    if(!active(state)||parking.kind!=='PARKING'||!parking.spatial.point||only)continue;
+    const p=parking.spatial.point.coordinates as ApproachCoordinate,network=await router.forLines([[p,p]]);if(!network)continue;
+    const found=network.nearest(p,PARKING_ROAD_SEARCH_METRES,true);
+    const road={distanceMetres:found?Math.round(found.distanceMetres*10)/10:null,searchedMetres:PARKING_ROAD_SEARCH_METRES,networkReleaseId:network.binding.releaseId};
+    if(canonicalValue(state.derivations?.parkingRoad)===canonicalValue(road))continue;
+    const next:RecordState={...state,derivations:{...state.derivations,parkingRoad:road}};
+    changed.set(parking.id,{...next,record:resolveRecordState(next)});
+    parkings.push({parkingId:parking.id,distanceMetres:road.distanceMetres});
+  }
+  return {changed,created,entries,parkings};
+}
+export const PARKING_ROAD_SEARCH_METRES=1000;

@@ -23,9 +23,11 @@ export const ClimbingExplorerItemSchema=z.object({
   context:z.boolean(),geometry:z.union([PointSchema,LineSchema,FootprintSchema]).nullable(),extent:FootprintSchema.nullable(),
   revision:z.number().int().nonnegative().safe(),updatedAt:z.string().datetime({offset:true}),
   details:z.record(z.unknown()),rootIds:z.array(RecordIdSchema),lifecycle:DevelopmentStageSchema,
-  media:z.array(z.object({id:RecordIdSchema,kind:z.enum(['PHOTO','TOPO']),sha256:z.string().nullable(),byteSize:z.number().nullable(),
+  media:z.array(z.object({id:RecordIdSchema,kind:z.enum(['PHOTO','TOPO','SOURCE_MAP']),sha256:z.string().nullable(),byteSize:z.number().nullable(),
     mimeType:z.string().nullable(),status:z.enum(['READY','PENDING']),revisionId:RecordIdSchema.nullable(),attribution:z.string(),
-    provider:z.enum(['ROCKDEV','ROCKINGEST','CATALOG']).optional(),assetId:RecordIdSchema.optional()}).strict()),
+    provider:z.enum(['ROCKDEV','ROCKINGEST','CATALOG']).optional(),assetId:RecordIdSchema.optional(),
+    source:z.object({sourceId:z.string(),sourceDocumentId:z.string(),mapId:RecordIdSchema,page:z.number(),role:z.enum(['FIGURE','PAGE']),
+      crop:z.tuple([z.number(),z.number(),z.number(),z.number()]).nullable(),order:z.number()}).strict().optional()}).strict()),
   provenance:z.record(z.unknown()),path:z.array(z.object({id:RecordIdSchema,name:z.string(),kind:z.string()}).strict()).max(35),
   hasChildren:z.boolean(),hasProblems:z.boolean(),
 }).strict();
@@ -107,10 +109,11 @@ export class ClimbingExplorerIndex{
       media.presentation?.routes.filter(route=>route.problemId===r.id).map(route=>({media,route}))??[])[0];
     const media=r.media.filter(m=>m.status!=='ARCHIVED').map(m=>({id:m.id,kind:m.kind,sha256:m.sha256??null,
       byteSize:m.byteSize??null,mimeType:m.mimeType??null,status:m.status==='READY'&&m.sha256&&m.byteSize&&m.mimeType?'READY' as const:'PENDING' as const,
-      revisionId:m.versionId??null,attribution:m.attribution??'',...(m.provider?{provider:m.provider,assetId:m.assetId}:{})}));
+      revisionId:m.versionId??null,attribution:m.attribution??'',...(m.provider?{provider:m.provider,assetId:m.assetId}:{}),...(m.source?{source:m.source}:{})}));
     const direct=this.children.get(id)??[],details:Record<string,unknown>={
       approximate:r.spatial.precision!=='PRECISE',sketch:r.spatial.precision==='SKETCH',horizontalUncertaintyMetres:r.spatial.horizontalUncertaintyMetres,
       grade:r.grade?.value??null,gradeValue:r.grade?.value??null,gradeSystem:r.grade?.system??null,
+      ...(r.kind==='PROBLEM'&&r.variantOfId?{variantOfId:r.variantOfId}:{}),
       characteristics:[...r.characteristics.map(value=>({...value,resolution:'DIRECT'})),
         ...(r.kind==='APPROACH'&&distance&&distance<=100000?[{key:'APPROACH_DISTANCE',valueSchemaVersion:1,resolution:'DERIVED',value:approachDistanceCharacteristic(distance)}]:[])],
       ...(r.kind==='PARKING'?{places:r.sectorIds}:{}),
