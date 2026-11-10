@@ -35,7 +35,9 @@ class Fetch:
  def __call__(self,url):
   safe_url(url)
   if time.monotonic()>self.deadline: raise ValueError('Authority acquisition deadline exceeded')
-  with urllib.request.build_opener(Redirect).open(urllib.request.Request(url,headers={'User-Agent':'Rockdev-authority-routes/1','Accept-Encoding':'identity'}),timeout=45) as response:
+  # Per-read socket timeout. Cantanhede's route index page takes ~60 s to render server-side (measured 2026-11-10;
+  # its GPX files answer in <0.1 s), so 45 s failed every check. The whole acquisition stays bounded by the deadline.
+  with urllib.request.build_opener(Redirect).open(urllib.request.Request(url,headers={'User-Agent':'Rockdev-authority-routes/1','Accept-Encoding':'identity'}),timeout=150) as response:
    size=response.headers.get('Content-Length')
    if size is not None and (not size.isdecimal() or int(size)>MAX_RESPONSE): raise ValueError('Oversized response')
    raw=response.read(MAX_RESPONSE+1)
