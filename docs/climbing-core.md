@@ -1307,6 +1307,13 @@ Displayed outlines are calculated from the whole hierarchy: places of one kind s
 
 The owner's database pool had no `error` listener, so the database ending an idle connection (the owner DB recreation of 11-09 20:53) ended the API process until its restart policy brought it back. The pool now logs `climbing-database-idle-connection-lost` and carries on; checked against a throwaway database by terminating an idle backend.
 
+
+## Very rough points and the UUID hotfix, together — 2026-11-10 (1.13.49)
+
+Main after the owner hotfix 1.13.48 (released from a branch on 1.13.44) and the very rough releases 1.13.45 to 1.13.47 (never activated) were merged.
+## Generated extensions have UUID identities — 2026-11-10 (1.13.48, owner hotfix on 1.13.44)
+
+The generated extension segments were named `approach-terminal-<hex>`, which is not a UUID. Access records require UUID segment identities, so `projectAccess` refused every record set holding an extended approach. It was caught read-only before any request failed. They were detached by a reviewed owner mitigation (11-10 16:41, mutation 849b956b), and the terminal pass was stopped. `extensionIdentity` is now a stable name-based UUID. A legacy extension is archived and drawn again under its UUID, and a test runs `projectAccess` over an extended approach. The terminal pass also measured parking roads with one routing graph per parking, and the router kept up to four, which ran the owner out of heap (16:44). It now measures in one batched network per pass, only for parkings not yet measured on the current network release. Prepared graphs are also bounded by their shards' bytes (32 MiB). The pass no longer runs for media-only sector changes.
 ## Firm-only outlines with a minimum size; very rough boulders spread inside — 2026-11-10 (1.13.47)
 
 User 2026-11-10, "firm-only, minimum size". A sector with very rough boulders and at least one firm one, whose firm ground is smaller than a disc of `VERY_ROUGH_MIN_RADIUS_METRES` (25 m), gets a fixed ring of shaping points 10 m round the firm points' middle. With the sector margin that is the minimum disc, and its parents include it. The ring never depends on the rough points. Very rough boulders already inside stay. The rest keep their sketch's arrangement, scaled about its middle to fit round the sector's label point and set along their sketch bearing, at least `VERY_ROUGH_SPACING_METRES` (5 m) from every other boulder of the sector (`spreadVeryRough`). Sectors without firm boulders are unchanged. A place merged from several source places shows the first three guide maps and lists the rest as the finding `source_maps_capped` (reason `cap`), instead of refusing the record.
