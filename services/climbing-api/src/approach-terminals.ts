@@ -1,5 +1,5 @@
 import {createHash} from 'node:crypto';
-import {computeApproachTerminal,APPROACH_TERMINAL_TRAIL_SNAP_METRES,type ApproachTerminal} from '../../../dist/climbing/approach-terminal.js';
+import {computeApproachTerminal,terminalAuthoredLines,terminalLine,APPROACH_TERMINAL_TRAIL_SNAP_METRES,type ApproachTerminal} from '../../../dist/climbing/approach-terminal.js';
 import {DEFAULT_APPROACH_SNAP_RADIUS_METRES,type ApproachCoordinate} from '../../../dist/climbing/approach-network.js';
 import type {ClimbingRecord,RecordFields} from '../../../dist/climbing/model.js';
 import {canonicalValue,resolveRecordState,type RecordState} from '../../../dist/climbing/record-state.js';
@@ -25,7 +25,7 @@ type Point=[number,number];
 
 /** A generated extension is an ordinary path segment, and access records require UUID segment identities: a stable
  * name-based UUID (version 5 layout) from the approach. 'approach-terminal-<hex>' (11-10, before 1.13.48) is legacy. */
-export const extensionIdentity=(approachId:string)=>{const h=createHash('sha256').update('approach-terminal:v2:'+approachId).digest('hex');
+export const extensionIdentity=(approachId:string,generation=0)=>{const h=createHash('sha256').update('approach-terminal:v2:'+approachId+(generation?':'+generation:'')).digest('hex');
   return `${h.slice(0,8)}-${h.slice(8,12)}-5${h.slice(13,16)}-${(8|parseInt(h[16]!,16)&3).toString(16)}${h.slice(17,20)}-${h.slice(20,32)}`;};
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
 const active=(state:RecordState|undefined):state is RecordState=>Boolean(state&&state.record.stage!=='ARCHIVED');
@@ -55,30 +55,35 @@ export async function planApproachTerminals(graph:ReadonlyMap<string,RecordState
     if(!active(state)||approach.kind!=='APPROACH'||!approach.sectorId||only&&!only.has(approach.id))continue;
     const sector=graph.get(approach.sectorId),outline=outlines.get(approach.sectorId);
     if(!active(sector)||sector.record.kind!=='SECTOR'||!outline)continue;
-    const previous=state.derivations?.approachTerminal,adopted=[...previous?.adoptedIds??[]];
+    const previous=state.derivations?.approachTerminal,adopted=[...previous?.adoptedIds??[]],joins=[...previous?.adoptedJoins??[]];
     let extensionId=previous?.extensionId??null;const extension=extensionId?graph.get(extensionId):undefined;
     // A legacy extension identity is not a UUID and breaks access records: it is archived and drawn again as a UUID segment.
     const legacy=extensionId&&!UUID.test(extensionId)?extensionId:null;
-    if(extensionId&&extension&&!stillGenerated(extension)&&active(extension)){adopted.push(extensionId);extensionId=null;}
+    const adopting=Boolean(extensionId&&extension&&!stillGenerated(extension)&&active(extension));
+    if(adopting){adopted.push(extensionId!);extensionId=null;}
     if(legacy&&extensionId===legacy)extensionId=null;
     const owned=new Set([...adopted,...extensionId?[extensionId]:[],...legacy&&!adopted.includes(legacy)?[legacy]:[]]);
     const authored=[...approach.segmentIds.filter(id=>!owned.has(id)),...adopted];
-    const lines=authored.map(id=>graph.get(id)).filter(active).filter(s=>s.record.kind==='PATH_SEGMENT'&&s.record.line).map(s=>s.record.line!.coordinates);
-    if(!lines.length||lines.length!==authored.length)continue;
+    const original=authored.map(id=>graph.get(id)).filter(active).filter(s=>s.record.kind==='PATH_SEGMENT'&&s.record.line).map(s=>s.record.line!.coordinates);
+    if(!original.length||original.length!==authored.length)continue;
+    if(adopting&&previous?.cut)joins.push({...previous.cut,nextSegment:authored.length-1});
+    const lines=terminalAuthoredLines(original,joins);
     const end=lines.at(-1)!.at(-1)!,mine=new Set(approach.segmentIds);
     const nearby=trails.filter(t=>!mine.has(t.id)&&near(t.box,end,APPROACH_TERMINAL_TRAIL_SNAP_METRES+1)).map(t=>t.line);
+    const first=graph.get(authored[0]!)!.record,parkingConnector=first.generated&&lines.length>1&&
+      Boolean(first.pathSections?.length&&first.pathSections.every(section=>section.mode==='FREE'));
     let connector:((from:Point,to:Point)=>ApproachCoordinate[]|undefined)|undefined;
-    const computedFirst=computeApproachTerminal(lines,outline.footprint,{trails:nearby});
+    const computedFirst=computeApproachTerminal(lines,outline.footprint,{trails:nearby,parkingConnector});
     let computed=computedFirst;
     // The way network is fetched only for a gap the trails and a short step do not already settle.
     if(router&&computedFirst.terminal.gapMetres!==null&&computedFirst.terminal.route!=='TRAIL'){
       const network=await router.forLines([[end as ApproachCoordinate,end as ApproachCoordinate]]);
       if(network){connector=(from,to)=>network.connect(from,to,DEFAULT_APPROACH_SNAP_RADIUS_METRES)?.coordinates;
-        computed=computeApproachTerminal(lines,outline.footprint,{trails:nearby,connect:connector});}
+        computed=computeApproachTerminal(lines,outline.footprint,{trails:nearby,connect:connector,parkingConnector});}
     }
-    const nextExtension=computed.extension?(extensionId??extensionIdentity(approach.id)):null;
+    const nextExtension=computed.extension?(extensionId??extensionIdentity(approach.id,adopted.length)):null;
     const terminal:ApproachTerminal={...computed.terminal,extensionId:nextExtension,
-      ...(adopted.length?{adoptedIds:adopted}:{}),outlineSha256:outline.sha256};
+      ...(adopted.length?{adoptedIds:adopted}:{}),...(joins.length?{adoptedJoins:joins}:{}),outlineSha256:outline.sha256};
     let touched=false;
     // The generated extension: created, rewritten in place, or archived when the walk no longer needs it.
     if(nextExtension&&computed.extension){
@@ -139,8 +144,10 @@ export function detachBrokenExtensions(proposed:ReadonlyMap<string,RecordState>,
   for(const state of proposed.values()){
     const approach=state.record,terminal=state.derivations?.approachTerminal;
     if(approach.kind!=='APPROACH'||approach.stage==='ARCHIVED'||!terminal?.extensionId||approach.segmentIds.at(-1)!==terminal.extensionId)continue;
-    const before=approach.segmentIds.at(-2),extension=proposed.get(terminal.extensionId)?.record.line?.coordinates[0];
-    const end=before?proposed.get(before)?.record.line?.coordinates.at(-1):undefined;
+    const authored=approach.segmentIds.slice(0,-1).map(id=>proposed.get(id)?.record.line?.coordinates);
+    const extension=proposed.get(terminal.extensionId)?.record.line?.coordinates[0];
+    const end=authored.every((line):line is NonNullable<typeof line>=>Boolean(line))?
+      terminalLine(authored,{cut:terminal.cut,adoptedJoins:terminal.adoptedJoins}).at(-1):undefined;
     if(!end||!extension||(end[0]===extension[0]&&end[1]===extension[1]))continue;
     const {extensionId:_dropped,...kept}=terminal;
     const derivations={...state.derivations};

@@ -93,6 +93,9 @@ try{
     const {hierarchyContext}=await import(moduleRoot+'/map/container-footprints.ts');
     const {buildMapNodesV1,MAP_PLACE_EXPANSION_ZOOMS}=await import(moduleRoot+'/map/hierarchy.ts');
     const map=window.accessMaps[app];
+    // A viewport change queues MapLibre's ResizeObserver; settle it before waiting on the camera's moveend.
+    map.stop();map.resize();
+    await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
     const sector={placeId:'zoom-sector',name:'Sector',kind:'SECTOR',parentPlaceId:null,labelPoint:{coordinates:[-8,39.6]},footprint:{type:'Polygon',coordinates:[[[-8.002,39.599],[-7.998,39.599],[-7.998,39.601],[-8.002,39.599]]]}};
     const boulder={placeId:'zoom-boulder',name:'Boulder',kind:'BOULDER',parentPlaceId:'zoom-sector',location:{coordinates:[-8,39.6]}};
     const places=[sector,boulder],ids=new Set(places.map(p=>p.placeId));
@@ -103,7 +106,7 @@ try{
     const cutoff=MAP_PLACE_EXPANSION_ZOOMS.SECTOR;
     const opened=hierarchyContext(places,undefined,ids,cutoff+.001,view),closed=hierarchyContext(places,undefined,ids,cutoff,view);
     const selected=hierarchyContext(places,'zoom-sector',ids,clicked,view);
-    return {clicked,selected:selected.accessSectorIds,threshold:cutoff,opened:opened.accessSectorIds,closed:closed.accessSectorIds,
+    return {clicked,view,center:map.getCenter().toArray(),selected:selected.accessSectorIds,threshold:cutoff,opened:opened.accessSectorIds,closed:closed.accessSectorIds,
       openMarkers:buildMapNodesV1(places,cutoff+.001,view).map(n=>n.placeId),closedMarkers:buildMapNodesV1(places,cutoff,view).map(n=>n.placeId)};
    },{app,moduleRoot:'/@fs'+fileURLToPath(new URL('../../src',import.meta.url))});
    assert.equal(result.threshold,16.85221);assert.deepEqual(result.selected,['zoom-sector']);

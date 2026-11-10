@@ -60,7 +60,7 @@ export function projectAccess(records:readonly ClimbingRecord[],includeArchived=
     approaches.push(ApproachRecordV3Schema.parse({approachId:id,name:first.name,parkingId:first.parkingId,identityRevision,membershipRevision,
       segments,paths:paths.map(r=>{const meta=currentMetadata(r)?.path;
         const geometryRevision=meta?.geometryRevision??r.revision;
-        const resolved=resolveApproachPathV3({segments},{segmentIds:r.segmentIds}),sector=r.sectorId?all.get(r.sectorId):undefined;
+        const resolved=resolveApproachPathV3({segments},{segmentIds:r.segmentIds,terminal:r.approachTerminal}),sector=r.sectorId?all.get(r.sectorId):undefined;
         const shape=sector?.spatial.footprint,final=resolved.coordinates.at(-1)!,bound=Boolean(shape&&pointReachesSector(shape,final));
         const sectorBindings=sector?[{sectorId:sector.id,geometryRevision:sector.revision,
           coordinate:shape&&bound?approachSectorArrival(shape,resolved.coordinates)?.coordinate??final:final,status:bound?'BOUND':'NEEDS_REVIEW'}]:meta?.sectorBindings;

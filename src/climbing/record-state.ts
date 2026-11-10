@@ -147,7 +147,8 @@ export function resolveRecordState(state:RecordState):ClimbingRecord{
     const authored=fields.segmentIds.filter(id=>!owned.has(id)),walk=[...authored,...terminal.adoptedIds??[]];
     // A cut computed for other segments (they changed since the owner's last pass) is not shown: the walk is drawn
     // whole until the pass recomputes the end. A write can then never fail on a stale terminal.
-    const fits=!terminal.cut||terminal.cut.segment<walk.length;
+    const fits=(!terminal.cut||terminal.cut.segment<walk.length)&&(!terminal.start||terminal.start.segment<walk.length)
+      &&(!terminal.adoptedJoins||terminal.adoptedJoins.every(join=>join.nextSegment<walk.length));
     if(fits)fields.approachTerminal=terminal;else delete fields.approachTerminal;
     fields.segmentIds=fits?[...walk,...terminal.extensionId?[terminal.extensionId]:[]]:walk;
   }else delete fields.approachTerminal;

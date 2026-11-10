@@ -1,4 +1,4 @@
-import {ApproachTerminalSchema} from './approach-terminal.js';
+import {ApproachTerminalSchema,continuousTerminalLine} from './approach-terminal.js';
 import {UnmappedAccessSchema} from './access-notes.js';
 import {z} from 'zod';
 import {OptionalPathNameSchema,PatchPathNameSchema} from './path-name.js';
@@ -49,8 +49,10 @@ export const ApproachRecordV3Schema=z.object({approachId:UuidSchema,name:Optiona
       a.owners.some(o=>o.approachId!==a.approachId||!paths.has(o.pathId))||a.paths.some(p=>!a.owners.some(o=>o.pathId===p.pathId)))
       ctx.addIssue({code:'custom',message:'An approach needs unique components and unique Sector/path associations covering every path'});
     for(const path of a.paths)try{
-      const geometry=joinApproachCoordinates(path.segmentIds.map(id=>{const segment=segments.get(id);
-        if(!segment||segment.retiredAt)throw Error('Path references an unavailable segment');return joinApproachCoordinates(segment.sections.map(s=>s.coordinates));}));
+      const parts=path.segmentIds.map(id=>{const segment=segments.get(id);
+        if(!segment||segment.retiredAt)throw Error('Path references an unavailable segment');return joinApproachCoordinates(segment.sections.map(s=>s.coordinates));});
+      const geometry=path.terminal?continuousTerminalLine(parts,path.terminal):joinApproachCoordinates(parts);
+      if(!geometry)throw Error('Approach sections must form a connected ordered path');
       if(geometry.length!==path.coordinates.length||geometry.some((p,i)=>p[0]!==path.coordinates[i]![0]||p[1]!==path.coordinates[i]![1])||
         Math.abs(approachLength(geometry)-path.distanceMetres)>0.01)throw Error('Resolved path geometry and distance must match its ordered segment references');
       if(path.characteristics.some(c=>c.status!==(c.geometryRevision===path.geometryRevision?'ACTIVE':'NEEDS_REVIEW')))
