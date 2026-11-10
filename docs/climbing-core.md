@@ -1307,9 +1307,9 @@ Displayed outlines are calculated from the whole hierarchy: places of one kind s
 
 The owner's database pool had no `error` listener, so the database ending an idle connection (the owner DB recreation of 11-09 20:53) ended the API process until its restart policy brought it back. The pool now logs `climbing-database-idle-connection-lost` and carries on; checked against a throwaway database by terminating an idle backend.
 
-## Parking road distance knows its coverage — 2026-11-10 (1.13.40)
+## Parking road distance knows its coverage — 2026-11-10 (1.13.42)
 
-Same owner release (schema 14), found in its production preview. `parkingRoad` is measured over every network shard within the 1 km search, a cross and both diagonals of the box (it read only the parking's own shard, so a road in the next shard went unseen). It also records `covered`: whether the pinned network maps any way at all there. `parking_off_road` holds a parking only where the network covers it. Consumers vendor 1.13.40 rather than 1.13.39, since the record schema gained `parkingRoad.covered`.
+Same owner release (schema 14), found in its production preview. `parkingRoad` is measured over every network shard within the 1 km search, a cross and both diagonals of the box (it read only the parking's own shard, so a road in the next shard went unseen). It also records `covered`: whether the pinned network maps any way at all there. `parking_off_road` holds a parking only where the network covers it. Consumers vendor 1.13.42 or later rather than 1.13.39, since the record schema gained `parkingRoad.covered`.
 
 ## Approaches end on the sector border, and the schema-14 owner release — 2026-11-10 (1.13.39)
 
@@ -1328,3 +1328,14 @@ Shared presentation only. There is no owner API or schema change, so the consume
 - `BackgroundWorkChip` (#55) says "Held back so the apps stay responsive" only while the host actually caps the background lane (`interactive.backgroundCpuQuotaPercent` set). Since topomare-platform #72 that happens only while people use the apps and the apps are starving. Otherwise, with work running, it says "Running at full speed". Before this, it said "Held back while the apps are in use" whenever someone browsed.
 - Container opens (#56, user 2026-11-10) frame the displayed footprint plus the container's parkings and approach starts (`accessFramePoints`), for every container kind, and always ease to that frame, zooming in or out. A sector without parkings fits exactly its borders, and a point-only container without parkings gets its expansion zoom (17 for a sector). The expansion zoom is no longer forced: the opened container's members show by selection, through the adapters' `hierarchyExpansion`. Adapters: rockdev#110 (parkings only) and rockdb#55 (parkings and line starts, plus `hierarchyExpansion`).
 
+## Original guide maps on a place's Overview — 2026-11-10 (1.13.40)
+
+Shared presentation only, on top of owner schema 14 (1.13.39). There is no owner API or schema change.
+
+- `sourceMapViews(media, url)` turns a record's SOURCE_MAP references into one view per map: the figure (the cropped map), or the page when the map fills it, with its full page, citation and order. A map without its PAGE reference is not shown.
+- `SourceMaps` renders them read-only, for an Overview tab: the figure with its citation, the full printed page in the image viewer (zoom and pan), and a named "Full page" control for phones. With no maps it renders nothing.
+- Each place shows only its own maps (user, 2026-11-10). The consumer passes the place's own media and the byte URL of each reference: RockDB reads its own CATALOG store, and Rockdev reads `GET /v1/rockdev-projections/source-maps/:assetId/:sha256` from RockDB.
+
+## Explorer media names guide maps — 2026-11-10 (1.13.41)
+
+`ExplorerMedia` (the input of `orderedExplorerMedia` and `presentationForMedia`) now includes kind SOURCE_MAP, as explorer items have since 1.13.39. A consumer passing an item's media to these helpers typechecks again. A guide map is ordered after topos and never has a topo presentation. There is no runtime or schema change.

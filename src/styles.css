@@ -56,6 +56,11 @@
 .rockexplorer-list .explorer-row-actions{margin-inline-start:auto}
 .rockexplorer-topo{margin:0;display:flex;flex-direction:column;gap:12px}
 .rockexplorer-topo .ant-image,.rockexplorer-topo img{max-width:100%;object-fit:contain}
+.rockexplorer-source-maps{display:flex;flex-direction:column;gap:12px;min-width:0}
+.rockexplorer-source-maps h5.ant-typography{margin:0}
+.rockexplorer-source-map{margin:0;display:flex;flex-direction:column;gap:4px;min-width:0}
+.rockexplorer-source-map .ant-image,.rockexplorer-source-map img{max-width:100%;max-height:60vh;object-fit:contain}
+.rockexplorer-source-map figcaption{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:4px 8px;overflow-wrap:anywhere}
 .rockexplorer-topo-routes{list-style:none;padding:0;margin:0;display:grid;gap:2px}
 .rockexplorer-route-number{display:inline-grid;place-items:center;min-width:28px;height:28px;border:3px solid;border-radius:50%;font-weight:700}
 .rockexplorer-map{position:relative;min-height:240px;height:100%;min-width:0}

@@ -62,7 +62,8 @@ export const TopoPresentationSchema=z.object({
 });
 export type TopoPresentation=z.infer<typeof TopoPresentationSchema>;
 
-export type ExplorerMedia={id:string;kind:'PHOTO'|'TOPO';status:'READY'|'PENDING';sha256:string|null;revisionId:string|null;attribution:string};
+/** Explorer item media. A guide's own map (SOURCE_MAP, owner schema 14) is ordered after topos and never has a topo presentation. */
+export type ExplorerMedia={id:string;kind:'PHOTO'|'TOPO'|'SOURCE_MAP';status:'READY'|'PENDING';sha256:string|null;revisionId:string|null;attribution:string};
 export function orderedExplorerMedia<T extends ExplorerMedia>(media:readonly T[],order:readonly string[]=[]):T[]{
   const rank=new Map(order.map((id,index)=>[id,index]));
   return [...media].sort((a,b)=>Number(b.kind==='TOPO')-Number(a.kind==='TOPO')||
