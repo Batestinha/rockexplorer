@@ -40,7 +40,9 @@ export type ProblemDetailsProps={
 export function GradeChip({grade}:{grade:string}){
  const {t}=useExplorerLanguage();return <span className="rockexplorer-chip rockexplorer-grade-chip" title={t('Grade')} aria-label={t('Grade {grade}',{grade})}>{grade}</span>;
 }
-export type TopoProblemDetails=ProblemDetailsProps&{id:string};
+/** A problem listed with a topo. variantOfId names the main problem a variant (a sit or stand start, another finish)
+ * belongs to: the viewer lists it right after that problem, and a variant with no line of its own says so. */
+export type TopoProblemDetails=ProblemDetailsProps&{id:string;variantOfId?:string|null|undefined};
 export function ProblemDetails({id,name,number,label,color,grade,description,characteristics,badges,actions,notice,onOpen,references,onReference,menuActions}:ProblemDetailsProps){
  const {t}=useExplorerLanguage();return <section className="rockexplorer-problem" aria-label={name} data-problem-id={id} data-numbered={Boolean(label??number)}>
   <header>{label??number?<span className="rockexplorer-route-number" style={{borderColor:color??'var(--rd-border)'}}>{label??number}</span>:null}
