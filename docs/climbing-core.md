@@ -1307,6 +1307,10 @@ Displayed outlines are calculated from the whole hierarchy: places of one kind s
 
 The owner's database pool had no `error` listener, so the database ending an idle connection (the owner DB recreation of 11-09 20:53) ended the API process until its restart policy brought it back. The pool now logs `climbing-database-idle-connection-lost` and carries on; checked against a throwaway database by terminating an idle backend.
 
+## Generated extensions have UUID identities — 2026-11-10 (1.13.48, owner hotfix on 1.13.44)
+
+The generated extension segments were named `approach-terminal-<hex>`, which is not a UUID. Access records require UUID segment identities, so `projectAccess` refused every record set holding an extended approach. It was caught read-only before any request failed. They were detached by a reviewed owner mitigation (11-10 16:41, mutation 849b956b), and the terminal pass was stopped. `extensionIdentity` is now a stable name-based UUID. A legacy extension is archived and drawn again under its UUID, and a test runs `projectAccess` over an extended approach.
+
 ## A stored approach end never blocks a write — 2026-11-10 (1.13.44)
 
 Found by the first terminal apply in production. There are no new record fields; the apps need not vendor this.
