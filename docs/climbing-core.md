@@ -1307,6 +1307,10 @@ Displayed outlines are calculated from the whole hierarchy: places of one kind s
 
 The owner's database pool had no `error` listener, so the database ending an idle connection (the owner DB recreation of 11-09 20:53) ended the API process until its restart policy brought it back. The pool now logs `climbing-database-idle-connection-lost` and carries on; checked against a throwaway database by terminating an idle backend.
 
+## A sector of only very rough boulders keeps its sketch outline — 2026-11-10 (1.13.46)
+
+Found by the production comparison for 1.13.45 (never activated). A sector whose boulders are all very rough showed its stored source polygon, an older and sometimes much larger calculation (Torre 1,091 → 53,395 m²). Such a sector now keeps exactly the outline its sketch gives it, as before 1.13.45.
+
 ## Very rough points never shape an outline — 2026-11-10 (1.13.45)
 
 User 2026-11-10: "keep them in, mark them visually distinct as very rough, and keep them inside the already existing boundaries, dont expand the boundaries on their account". A sketch point more than `VERY_ROUGH_METRES` (500 m) in doubt (`isVeryRough`) no longer shapes any outline (sector hull, parents, the partition seeds) while its sector has firmer points or a stated outline. A sector drawn only by its sketch keeps the sketch's outline, with far outliers pulled in as before. The owner draws each very rough boulder inside its sector's outline: where it stands if that is inside, otherwise at the nearest point `VERY_ROUGH_INSET_METRES` (5 m) in from the edge, along its own bearing. The display style is #63 (94). There are no record fields; the outline reconciler republishes exactly the outlines and drawn points that change.

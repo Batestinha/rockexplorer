@@ -240,6 +240,20 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
     expect(drawn.spatial.point!.coordinates[0]).toBeGreaterThan(13+dx(40));
     expect((await pool.query("SELECT state#>'{record,spatial,point}' p FROM climbing.records WHERE id=$1",[far.id])).rows[0].p).toEqual(point(13+dx(3000),y));
   });
+  it('keeps a sector of only very rough boulders as its sketch draws it, not a larger stored polygon (Torre, 11-10)',async()=>{
+    const y=48,dx=(metres:number)=>metres/(111_320*Math.cos(y*Math.PI/180)),dy=(metres:number)=>metres/110_540;
+    // A stored polygon from an older reading, 1 km across, and five very rough boulders the sketch spreads over 60 m.
+    const big={type:'Polygon' as const,coordinates:[[[20,y],[20+dx(1000),y],[20+dx(1000),y+dy(1000)],[20,y+dy(1000)],[20,y]]]};
+    const area=await create(record('AREA',region)),own=await imported(area,big);
+    for(let i=0;i<5;i++){const b=record('BOULDER',own),{id,revision:_r,...fields}=b;
+      await store.contribution(actor,randomUUID(),id,{key:'synthetic-guidebook-'+id,revision:1,withdrawn:false,claimIds:[],
+        fields:{...fields,sources:[{sourceId:randomUUID(),subjectId:randomUUID()}],
+          spatial:{...b.spatial,point:point(20+dx(400+i*15),y+dy(400)),precision:'SKETCH' as const,horizontalUncertaintyMetres:2000}}});}
+    const sector=await store.record(own,scopes),size=await metric('SELECT ST_Area(ST_GeomFromGeoJSON($1)::geography) value',sector.spatial.footprint);
+    // The sketch's ground: the 60 m row with the sector margin, not the stored square kilometre.
+    expect(size).toBeLessThan(60*30+Math.PI*15*15+500);
+    expect(await covers(sector.spatial.footprint,point(20+dx(430),y+dy(400)))).toBe(true);
+  });
   it('keeps a sketch-only sector as its sketch draws it and pulls in only a far outlier',async()=>{
     const area=await create(record('AREA',region)),y=49,own=await imported(area);
     const dx=(metres:number)=>metres/(111_320*Math.cos(y*Math.PI/180)),dy=(metres:number)=>metres/110_540;

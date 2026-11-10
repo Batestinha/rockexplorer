@@ -171,10 +171,10 @@ async function computeOutlineRows(db:Pick<PoolClient,'query'>,visibilities:reado
     ), ancestry AS (
       -- A guide puts boulders in one sector because they stand together, so every located boulder lies inside its
       -- sector, however rough its position. A position far from its siblings is wrong data to correct, never hidden.
-      -- A very rough point shapes nothing while its sector has firmer points or a stated outline; a sector drawn only by
-      -- its sketch keeps the sketch's outline (its far outliers pulled in, as above).
-      SELECT l.id member,l.parent,l.point,NOT l.very OR NOT EXISTS(SELECT 1 FROM given f WHERE f.parent=l.parent AND NOT f.very)
-          AND NOT EXISTS(SELECT 1 FROM visible p WHERE p.id=l.parent AND p.r->'spatial'->'footprint'<>'null'::jsonb AND p.r->'sources'<>'[]'::jsonb) shaping,
+      -- A very rough point shapes nothing while its sector has firmer points. A sector whose points are all very rough
+      -- keeps exactly the outline its sketch gives it (far outliers pulled in, as above), never an older stored polygon,
+      -- which may be larger (Torre, 11-10).
+      SELECT l.id member,l.parent,l.point,NOT l.very OR NOT EXISTS(SELECT 1 FROM given f WHERE f.parent=l.parent AND NOT f.very) shaping,
         1 depth FROM located l
       UNION ALL SELECT a.member,p.r->>'parentId',a.point,a.shaping,a.depth+1
       FROM ancestry a JOIN visible p ON p.id=a.parent WHERE a.depth<35
