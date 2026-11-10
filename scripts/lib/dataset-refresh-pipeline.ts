@@ -19,8 +19,11 @@ export const OSM_STAGES=['acquire','outdoor-extract','outdoor-display','highways
 /** OSM stages that read the whole Portugal extract. At 768 MiB the outdoor extract thrashed its memory limit (2 GB read
  * for a 428 MB PBF, 11-10) while its label index wrote behind it, which stalled the host. */
 const OSM_WIDE_STAGES=['outdoor-extract','outdoor-display','geographic-extract','geographic-classify'];
+/** The osm-portugal outdoor extract keeps node locations in memory (flex_mem, about 1 GB) beside its label cache. */
+const OSM_OUTDOOR_EXTRACT_MIB=3072;
 export function refreshStageResources(key:string,stage:string){
-  return {memoryMiB:stage==='publish'||stage==='native-build'?2048:key==='osm-portugal'&&OSM_WIDE_STAGES.includes(stage)||key==='geology'&&stage==='tiles'?1536:768,
+  return {memoryMiB:key==='osm-portugal'&&stage==='outdoor-extract'?OSM_OUTDOOR_EXTRACT_MIB:
+    stage==='publish'||stage==='native-build'?2048:key==='osm-portugal'&&OSM_WIDE_STAGES.includes(stage)||key==='geology'&&stage==='tiles'?1536:768,
     growthGiB:key==='osm-portugal'?({acquire:2,'outdoor-extract':14,'outdoor-display':24,highways:4,trails:4,approaches:3,
       'geographic-extract':14,'geographic-classify':20,'geographic-install':12,'native-prepare':1,'native-build':12,'navigation-bundle':2,publish:10} as Record<string,number>)[stage]??2:
       key==='protomaps'?8:key==='geology'?8:2};

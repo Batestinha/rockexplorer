@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Stream pinned Portugal OSM into independent outdoor DISPLAY features.
 
-Development preparation uses pyosmium 4.1.1. Node locations use a disk index; no
-national feature collection is held in memory. The source and output are hashed.
+Development preparation uses pyosmium 4.1.1. Node locations are held in memory (flex_mem, about 1 GB for
+Portugal, inside the stage's 3 GiB budget); no national feature collection is held in memory. The source
+and output are hashed.
 """
 from __future__ import annotations
 import argparse
@@ -226,9 +227,11 @@ def main() -> None:
                         if parent.get("boundary") and name and name==(parent.get("name", "").strip() or parent.get("name:pt", "").strip()):
                             tags["@relation_id"]=str(relation);break
                 self.emit(area, "areas", factory.create_multipolygon,tags)
-        # Untagged ways may be members of named routes or boundaries. Keep
-        # their callbacks; node coordinates are still indexed on disk.
-        Handler().apply_file(str(args.source), locations=True, idx=f"sparse_file_array,{args.node_index}", filters=[])
+        # Untagged ways may be members of named routes or boundaries. Keep their callbacks. Node locations
+        # stay in memory: the on-disk sparse_file_array was rewritten and re-read under the stage's memory
+        # limit (11-10: 3.8 GB read, 4.35 GB written in 21 min for a 428 MB PBF). --node-index is still refused if it
+        # exists, so a stale index from an older attempt never stands in for this one.
+        Handler().apply_file(str(args.source), locations=True, idx="flex_mem", filters=[])
     label_index.commit()
     duplicate_labels,digest,total=deduplicate_labels(label_index,args.output)
     counts["suppressedLabels"]=duplicate_labels
