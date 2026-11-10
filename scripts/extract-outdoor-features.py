@@ -20,6 +20,8 @@ import atexit
 MAX_SOURCE_BYTES = 1024 * 1024 * 1024
 MAX_FEATURE_BYTES = 2 * 1024 * 1024
 MAX_OUTPUT_BYTES = 12 * 1024 * 1024 * 1024
+LABEL_PAGE_BYTES = 64 * 1024
+LABEL_CACHE_KIB = 256 * 1024
 
 def sha256(path: Path, limit: int) -> tuple[str, int]:
     digest = hashlib.sha256(); size = 0
@@ -47,11 +49,14 @@ def prepare_label_index(source, path):
     import osmium
     if path.exists(): raise ValueError("Refusing to replace a label index")
     connection=sqlite3.connect(path)
-    connection.executescript("""PRAGMA journal_mode=OFF; PRAGMA synchronous=OFF;
-      CREATE TABLE members(way INTEGER,relation INTEGER,ordinal INTEGER,role TEXT,tags TEXT,PRIMARY KEY(relation,ordinal));
-      CREATE INDEX members_way ON members(way);
+    # A rebuildable intermediate (11-10 stall: 8.7 GB written for ~2.4 GB of output): no journal, no syncs,
+    # 64 KiB pages with a 256 MB cache so B-tree pages are not evicted and rewritten, temporary sorts in
+    # memory, and each secondary index built once after its table is filled instead of during the inserts.
+    connection.executescript(f"""PRAGMA page_size={LABEL_PAGE_BYTES}; PRAGMA journal_mode=OFF; PRAGMA synchronous=OFF;
+      PRAGMA cache_size=-{LABEL_CACHE_KIB}; PRAGMA temp_store=MEMORY;
+      CREATE TABLE relations(id INTEGER PRIMARY KEY,tags TEXT);
+      CREATE TABLE members(way INTEGER,relation INTEGER,ordinal INTEGER,role TEXT,PRIMARY KEY(relation,ordinal));
       CREATE TABLE labels(id TEXT PRIMARY KEY,name TEXT,family TEXT,rank INTEGER,longitude REAL,latitude REAL,geometry TEXT);
-      CREATE INDEX labels_name ON labels(name,family);
       CREATE TABLE suppressed(id TEXT PRIMARY KEY);
     """)
     def cleanup():
@@ -62,12 +67,17 @@ def prepare_label_index(source, path):
         def relation(self, relation):
             tags={t.k:t.v for t in relation.tags}
             if not (tags.get("route") or tags.get("boundary")) or not (tags.get("name","").strip() or tags.get("name:pt","").strip() or tags.get("ref")):return
+            # A relation's tags once, not once per member way: a boundary carries hundreds of name:xx tags
+            # and thousands of members (on the 11-10 fixture this table alone was 108 MB).
+            connection.execute("INSERT INTO relations VALUES(?,?)",(relation.id,json.dumps(tags)))
             for ordinal,member in enumerate(relation.members):
                 if member.type!="w":continue
                 self.count+=1
                 if self.count>2_000_000:raise ValueError("Label relation membership exceeds its bound")
-                connection.execute("INSERT INTO members VALUES(?,?,?,?,?)",(member.ref,relation.id,ordinal,member.role,json.dumps(tags)))
+                connection.execute("INSERT INTO members VALUES(?,?,?,?)",(member.ref,relation.id,ordinal,member.role))
     Relations().apply_file(str(source))
+    # The way pass looks members up by way: index them once, now that all are in.
+    connection.execute("CREATE INDEX members_way ON members(way)")
     connection.commit()
     return connection
 
@@ -204,7 +214,7 @@ def main() -> None:
                 self.emit(node, "points", factory.create_point)
             def way(self, way):
                 original={tag.k:tag.v for tag in way.tags}
-                for relation,ordinal,role,raw in label_index.execute("SELECT relation,ordinal,role,tags FROM members WHERE way=? ORDER BY relation,ordinal",(way.id,)):
+                for relation,ordinal,role,raw in label_index.execute("SELECT m.relation,m.ordinal,m.role,r.tags FROM members m JOIN relations r ON r.id=m.relation WHERE m.way=? ORDER BY m.relation,m.ordinal",(way.id,)):
                     tags=json.loads(raw)
                     relation_name=tags.get("name","").strip() or tags.get("name:pt","").strip()
                     way_name=original.get("name","").strip() or original.get("name:pt","").strip()
@@ -222,7 +232,7 @@ def main() -> None:
                 tags={tag.k:tag.v for tag in area.tags}
                 if area.from_way():
                     name=tags.get("name", "").strip() or tags.get("name:pt", "").strip()
-                    for relation,raw in label_index.execute("SELECT relation,tags FROM members WHERE way=? ORDER BY relation",(area.orig_id(),)):
+                    for relation,raw in label_index.execute("SELECT m.relation,r.tags FROM members m JOIN relations r ON r.id=m.relation WHERE m.way=? ORDER BY m.relation",(area.orig_id(),)):
                         parent=json.loads(raw)
                         if parent.get("boundary") and name and name==(parent.get("name", "").strip() or parent.get("name:pt", "").strip()):
                             tags["@relation_id"]=str(relation);break
@@ -232,6 +242,8 @@ def main() -> None:
         # limit (11-10: 3.8 GB read, 4.35 GB written in 21 min for a 428 MB PBF). --node-index is still refused if it
         # exists, so a stale index from an older attempt never stands in for this one.
         Handler().apply_file(str(args.source), locations=True, idx="flex_mem", filters=[])
+    # Deduplication looks labels up by name: index them once, after the feature pass filled the table.
+    label_index.execute("CREATE INDEX labels_name ON labels(name,family)")
     label_index.commit()
     duplicate_labels,digest,total=deduplicate_labels(label_index,args.output)
     counts["suppressedLabels"]=duplicate_labels
