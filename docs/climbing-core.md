@@ -1382,3 +1382,11 @@ Shared presentation only, on top of owner schema 14 (1.13.39). There is no owner
 ## Explorer media names guide maps — 2026-11-10 (1.13.41)
 
 `ExplorerMedia` (the input of `orderedExplorerMedia` and `presentationForMedia`) now includes kind SOURCE_MAP, as explorer items have since 1.13.39. A consumer passing an item's media to these helpers typechecks again. A guide map is ordered after topos and never has a topo presentation. There is no runtime or schema change.
+
+## Topo lists show each variant after its main problem — 2026-11-10 (1.13.53)
+
+Shared presentation only. There is no owner API or schema change.
+
+- `TopoViewer` orders its problem rows with `groupProblemVariants`. A problem passed with `variantOfId` (`TopoProblemDetails.variantOfId`) is listed right after its main problem.
+- A variant with no route on that topo is tagged "Variant · No line of its own". This matches Rockdev D12b-3; the user checked it on Karma da Serra and its stand start.
+- Lists without variants are unchanged, and a variant whose main problem is not on the topo keeps its place.
