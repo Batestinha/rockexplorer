@@ -1,19 +1,36 @@
 import type {Pool,PoolClient} from 'pg';
 import {z} from 'zod';
 import {RecordIdSchema} from '../../../dist/climbing/model.js';
-import type {RecordState} from '../../../dist/climbing/record-state.js';
+import {canonicalValue,type RecordState} from '../../../dist/climbing/record-state.js';
 import {evaluateImportPolicy,IMPORT_FINDING_CODES,HOLDING_CODES} from './import-policy.js';
 
-/** Findings are rebuilt from the complete planned graph inside the owner's source
- * transaction, so what the table says always matches the records it describes. */
+/** Findings are recomputed from the complete planned graph inside the owner's source
+ * transaction, so what the table says always matches the records it describes. Only the
+ * difference is written: a projection usually changes a handful of findings, and rewriting
+ * all ~1,800 rows on every delivery and repair was pure delete/insert churn (WAL, full-page
+ * images, dead tuples). A finding that persists keeps the time it was first noted. */
 export async function refreshImportFindings(client:Pick<PoolClient,'query'>,states:ReadonlyMap<string,RecordState>){
   const {findings}=evaluateImportPolicy(states);
   if(findings.length>200_000)throw Error('Import findings exceed their bound');
-  await client.query('DELETE FROM climbing.import_findings');
-  const rows=findings.map(f=>({recordId:f.recordId,code:f.code,detail:f.detail,sourceId:states.get(f.recordId)?.record.sources[0]?.sourceId??null}));
-  for(let at=0;at<rows.length;at+=2000)await client.query(`INSERT INTO climbing.import_findings(record_id,code,detail,source_id)
-    SELECT r."recordId",r.code,r.detail,r."sourceId" FROM jsonb_to_recordset($1::jsonb) r("recordId" text,code text,detail jsonb,"sourceId" text)`,
-    [JSON.stringify(rows.slice(at,at+2000))]);
+  const key=(recordId:string,code:string)=>JSON.stringify([recordId,code]);
+  const wanted=new Map(findings.map(f=>[key(f.recordId,f.code),{recordId:f.recordId,code:f.code,detail:f.detail,
+    sourceId:states.get(f.recordId)?.record.sources[0]?.sourceId??null}]));
+  const stored=(await client.query('SELECT record_id,code,detail,source_id FROM climbing.import_findings')).rows as
+    {record_id:string;code:string;detail:unknown;source_id:string|null}[];
+  const gone:{recordId:string;code:string}[]=[],unchanged=new Set<string>();
+  for(const row of stored){
+    const k=key(row.record_id,row.code),want=wanted.get(k);
+    if(!want)gone.push({recordId:row.record_id,code:row.code});
+    else if(want.sourceId===row.source_id&&canonicalValue(want.detail)===canonicalValue(row.detail))unchanged.add(k);
+  }
+  const upserts=[...wanted].filter(([k])=>!unchanged.has(k)).map(([,row])=>row);
+  for(let at=0;at<gone.length;at+=2000)await client.query(`DELETE FROM climbing.import_findings f
+    USING jsonb_to_recordset($1::jsonb) d("recordId" text,code text) WHERE f.record_id=d."recordId" AND f.code=d.code`,
+    [JSON.stringify(gone.slice(at,at+2000))]);
+  for(let at=0;at<upserts.length;at+=2000)await client.query(`INSERT INTO climbing.import_findings(record_id,code,detail,source_id)
+    SELECT r."recordId",r.code,r.detail,r."sourceId" FROM jsonb_to_recordset($1::jsonb) r("recordId" text,code text,detail jsonb,"sourceId" text)
+    ON CONFLICT (record_id,code) DO UPDATE SET detail=excluded.detail,source_id=excluded.source_id`,
+    [JSON.stringify(upserts.slice(at,at+2000))]);
   return findings.length;
 }
 
