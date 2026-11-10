@@ -286,7 +286,7 @@ export function planSourceProjection(heads:readonly SourceHead[],states:Readonly
   // An imported approach that does not start at its parking pin is joined to it by a parking connection.
   {
     const received=new Map(heads.map(head=>[head.fact.revisionId,head.receivedAt]));
-    const connected=connectParkings({claims:queue,preview:previewOf(),resolve:target=>aliases.get(target)??target,identity:key=>known(key)??identity(key),
+    const connected=connectParkings({claims:queue,preview:previewOf(),...(options.approachNetwork?{network:options.approachNetwork}:{}),resolve:target=>aliases.get(target)??target,identity:key=>known(key)??identity(key),
       recordedAt:claimIds=>new Date(claimIds.map(id=>received.get(id)).filter((at):at is string=>Boolean(at)).sort()[0]??0).toISOString()});
     for(const item of queue){
       const joined=connected.approaches.get(aliases.get(item.target)??item.target);

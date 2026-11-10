@@ -1,22 +1,98 @@
 import type {ClimbingRecord} from './model.js';
-import {withoutSpurs} from '../map/approach-clip.js';
-import {continuousTerminalLine} from './approach-terminal.js';
+import {approachLength,joinApproachCoordinates,sameApproachPosition,type ApproachCoordinate,type ApproachSection} from './approach-network.js';
+import {continuousTerminalLine,terminalAuthoredLines,terminalLine,type ApproachTerminal} from './approach-terminal.js';
+
+export type PresentedApproach={coordinates:ApproachCoordinate[];connectorRanges:[number,number][]};
+const sameLine=(a:readonly ApproachCoordinate[],b:readonly ApproachCoordinate[])=>a.length===b.length&&
+  a.every((p,i)=>p[0]===b[i]![0]&&p[1]===b[i]![1]);
+
+/** Mark declared connectors in their own section, preserving their coordinate order.
+ * The centimetre tolerance is the section join contract, not a nearest-path search. */
+function sectionEdges(section:ApproachSection):boolean[]|undefined{
+  const edges=Array<boolean>(section.coordinates.length-1).fill(section.mode==='FREE'&&section.path?.classification==='OFF_PATH');
+  if(section.mode!=='FOLLOW')return edges;
+  let cursor=0;
+  for(const connector of section.connectors){
+    let found=-1;
+    for(let i=cursor;i+connector.coordinates.length<=section.coordinates.length;i++){
+      if(connector.coordinates.every((point,n)=>sameApproachPosition(point,section.coordinates[i+n]!))){found=i;break;}
+    }
+    if(found<0)return undefined;
+    const end=found+connector.coordinates.length-1;
+    // Repeated snap endpoints can differ by floating-point rounding. Preserve
+    // every coordinate but do not draw a fictitious sub-millimetre connector.
+    if(approachLength(connector.coordinates)>1e-3)for(let i=found;i<end;i++)edges[i]=true;
+    cursor=end;
+  }
+  return edges;
+}
+
+/** One exact resolved line for every renderer. Connector ranges are inclusive
+ * vertex indices carried through the owner's trims, never remapped to a nearby line.
+ * Like terminalLine, stale off-line trims are ignored. Disconnected sections or
+ * connector geometry inconsistent with its own section cannot be presented. */
+export function presentApproachSections(parts:readonly (readonly ApproachSection[])[],terminal?:ApproachTerminal|null):PresentedApproach|undefined{
+  if(!parts.length||parts.some(sections=>!sections.length||sections.some(s=>s.coordinates.length<2)))return undefined;
+  let lines:ApproachCoordinate[][];
+  try{lines=parts.map(sections=>joinApproachCoordinates(sections.map(section=>section.coordinates)));}catch{return undefined;}
+  const coordinates=continuousTerminalLine(lines,terminal);if(!coordinates||coordinates.length<2)return undefined;
+  const edgeParts:boolean[][]=[];
+  for(const sections of parts){
+    const edges:boolean[]=[];
+    for(const section of sections){const marked=sectionEdges(section);if(!marked)return undefined;edges.push(...marked);}
+    edgeParts.push(edges);
+  }
+  const hasExtension=Boolean(terminal?.extensionId)&&lines.length>1,
+    authored=terminalAuthoredLines(hasExtension?lines.slice(0,-1):lines,terminal?.adoptedJoins);
+  // Adopted joins retain a prefix of their source segment, possibly ending at
+  // an interpolated point on its last edge. Skipped segments retain no edges.
+  const retainedEdges=authored.flatMap((line,i)=>edgeParts[i]!.slice(0,Math.max(0,line.length-1))),
+    cut=terminalLine(authored,{cut:terminal?.cut??null}),
+    started=terminalLine(authored,{cut:terminal?.cut??null,...(terminal?.start?{start:terminal.start}:{})});
+  const cutEdges=cut.slice(1).map((_p,i)=>retainedEdges[i]??false);
+  let edges=cutEdges;
+  if(!sameLine(cut,started)){
+    // A stored start creates one explicit parking chord; the rest is the
+    // unchanged suffix. Its edge indices shift by exactly the vertex delta.
+    const offset=cut.length-started.length;
+    edges=started.slice(1).map((_p,i)=>i===0?true:cutEdges[offset+i]??false);
+  }
+  // terminalLine duplicates a sole retained vertex only when no extension is
+  // attached. In the complete walk that placeholder is replaced by the extension.
+  if(started.length===2&&sameLine([started[0]!],[started[1]!])&&coordinates.length>1&&
+    !sameLine(coordinates.slice(0,2),started)){started.pop();edges=[];}
+  const appended=coordinates.length-started.length;
+  if(appended<0||!sameLine(coordinates.slice(0,started.length),started))return undefined;
+  if(appended){
+    if(!hasExtension||appended!==lines.at(-1)!.length-1)return undefined;
+    edges.push(...(terminal?.route==='FREE'?Array<boolean>(appended).fill(true):edgeParts.at(-1)!));
+  }
+  if(edges.length!==coordinates.length-1)return undefined;
+  const connectorRanges:[number,number][]=[];let start:number|undefined;
+  for(let i=0;i<=edges.length;i++){
+    if(edges[i]&&start===undefined)start=i;
+    if(!edges[i]&&start!==undefined){connectorRanges.push([start,i]);start=undefined;}
+  }
+  return {coordinates,connectorRanges};
+}
 
 /** Resolve only the authorized graph. The displayed complete approach is the line the owner stores: its authored
  * segments, cut where they first enter the owning sector, or finished by the generated extension (its last segment)
  * that reaches the sector's published outline. Nothing is added or clipped here. */
-export function approachGeometry(record:ClimbingRecord,records:ReadonlyMap<string,ClimbingRecord>){
+export function approachPresentation(record:ClimbingRecord,records:ReadonlyMap<string,ClimbingRecord>):PresentedApproach|null{
   if(record.kind!=='APPROACH'||!record.sectorId)return null;
   const owner=records.get(record.sectorId);
   if(!owner||owner.kind!=='SECTOR'||owner.stage==='ARCHIVED')return null;
-  const lines:(readonly (readonly number[])[])[]=[];
+  const parts:ApproachSection[][]=[];
   for(const id of record.segmentIds){
     const segment=records.get(id);
     if(!segment||segment.kind!=='PATH_SEGMENT'||segment.stage==='ARCHIVED'||!segment.line)return null;
-    lines.push(segment.line.coordinates);
+    parts.push(segment.pathSections??[{mode:'FREE',coordinates:segment.line.coordinates}]);
   }
-  const line=continuousTerminalLine(lines,record.approachTerminal);
-  if(!line||line.length<2)return null;
-  // Hooks left by snapping the start to the way network are not part of the walk; the stored end is kept.
-  return {type:'LineString' as const,coordinates:withoutSpurs(line)};
+  return presentApproachSections(parts,record.approachTerminal)??null;
+}
+
+export function approachGeometry(record:ClimbingRecord,records:ReadonlyMap<string,ClimbingRecord>){
+  const presented=approachPresentation(record,records);
+  return presented?{type:'LineString' as const,coordinates:presented.coordinates}:null;
 }

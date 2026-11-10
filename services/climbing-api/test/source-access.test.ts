@@ -293,9 +293,10 @@ describe('imported approaches follow the OSM network',()=>{
     const approach=made.find(m=>m.contribution.fields.kind==='APPROACH')!.contribution.fields,fresh=made.filter(m=>m.contribution.fields.kind==='PATH_SEGMENT');
     expect(fresh).toHaveLength(1);expect(approach.segmentIds).toEqual([authored.id,fresh[0]!.id]);
     const stretch=fresh[0]!.contribution.fields;
-    expect(stretch.line?.coordinates[0]).toEqual(at(0,0));expect(stretch.line?.coordinates.at(-1)).toEqual(at(305,3));
+    expect(stretch.line?.coordinates[0]).toEqual(at(0,0));expect(stretch.line?.coordinates.at(-1)).toEqual(at(300,0));
+    expect(line.at(-1)).toEqual(at(305,3)); // Only the derived outer attachment moves; source geometry stays exact.
     expect(stretch.pathSections?.map(s=>s.mode)).toEqual(['FREE','FOLLOW']);
-    expect(stretch.pathSections![1]).toMatchObject({mode:'FOLLOW',network:f.binding,anchors:[at(95,3),at(200,3),at(305,3)]});
+    expect(stretch.pathSections![1]).toMatchObject({mode:'FOLLOW',network:f.binding,anchors:[at(95,3),at(200,3),at(300,0)]});
   });
   it('plans imported approaches over the network as a valid graph, converges on replay, and names the lines to prepare',async()=>{
     const f=networkFixture(),line=importedLine();

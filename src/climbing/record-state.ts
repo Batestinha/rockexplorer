@@ -99,6 +99,7 @@ export function resolveRecordState(state:RecordState):ClimbingRecord{
   // Retained sections belong to whoever states the line: a contribution that states a
   // line without sections (an import whose network was unavailable) clears sections it
   // stated earlier instead of keeping ones that no longer reproduce the line.
+  if(Object.hasOwn(state.corrections,'line')&&!Object.hasOwn(state.corrections,'pathSections'))delete fields.pathSections;
   if(stated&&!Object.hasOwn(stated,'pathSections')&&!Object.hasOwn(state.corrections,'pathSections')&&!Object.hasOwn(state.derivations??{},'pathSections'))delete fields.pathSections;
   if(active.length){
     if(!Object.hasOwn(state.corrections,'sources'))fields.sources=active.flatMap(c=>c.fields.sources)
@@ -213,6 +214,8 @@ export function editRecord(state:RecordState,input:Edit):RecordState{
   if(edit.expectedRevision!==state.record.revision)throw new CoreConflict('REVISION_CONFLICT','The record changed; compare the saved edit with its current revision');
   if(edit.reset.length&&!state.contributions.some(c=>!c.withdrawn))throw new CoreConflict('SOURCE_REVISION_CONFLICT','There is no current source value to restore');
   const corrections:RecordPatch={...state.corrections,...edit.patch};
+  // A raw geometry edit replaces its old section geometry too; explicit paired sections remain authoritative.
+  if(Object.hasOwn(edit.patch,'line')&&!Object.hasOwn(edit.patch,'pathSections'))delete corrections.pathSections;
   if(['REGION','AREA','SECTOR','BOULDER','LOW_CLIFF'].includes(state.record.kind)&&
     (Object.hasOwn(edit.patch,'parentId')||Object.hasOwn(edit.patch,'spatial')&&['REGION','AREA','SECTOR'].includes(state.record.kind)))
     corrections.grouping={...state.record.grouping,nameComponents:state.record.grouping?.nameComponents??[],membership:'EXPLICIT'};

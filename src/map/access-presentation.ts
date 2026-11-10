@@ -15,8 +15,19 @@ export const ACCESS_HOVER_LAYER='rockdev-access-hover';
 export const APPROACH_COLOR='#7c3aed';
 export const PREFERRED_APPROACH_COLOR='#e58b00';
 export const APPROACH_HOVER_COLOR='#22d3ee';
+// A supported line has at most 65,536 vertices. Adjacent legacy ranges are
+// valid, so allow one range per edge; canonical presentation merges adjacency.
+export const MAXIMUM_CONNECTOR_RANGES=65_535;
+/** Dash lengths are in units of each layer's width. Keep the path, its casing
+ * and hover strokes on the same physical pattern so white strokes do not fill gaps. */
+export function accessLineDashArray(width:number,preferredWidth=width):maplibregl.ExpressionSpecification{
+  return ['case',['boolean',['get','connector'],false],
+    ['case',['boolean',['get','preferred'],false],['literal',[5/preferredWidth,10/preferredWidth]],['literal',[4/width,8/width]]],
+    ['literal',[1,0]]];
+}
 export function readConnectorRanges(value:unknown,vertices:number):[number,number][]{
-  if(!Array.isArray(value)||value.length>128)return [];
+  if(!Number.isSafeInteger(vertices)||vertices<2||!Array.isArray(value)||
+    value.length>Math.min(MAXIMUM_CONNECTOR_RANGES,vertices-1))return [];
   const ranges:[number,number][]=[];let previous=0;
   for(const range of value){if(!Array.isArray(range)||range.length!==2)return [];
     const [from,to]=range;if(!Number.isInteger(from)||!Number.isInteger(to)||from<previous||to<=from||to>=vertices)return [];
@@ -79,12 +90,12 @@ export function attachAccessPresentation(map:LibreMap){
         const source=map.getSource(ACCESS_SOURCE) as GeoJSONSource|undefined;
         if(source)setMapSourceData(source,features);else{
           map.addSource(ACCESS_SOURCE,{type:'geojson',data:features});
-          const dash:maplibregl.ExpressionSpecification=['case',['boolean',['get','connector'],false],['literal',[1,2]],['literal',[1,0]]];
+          const dash=accessLineDashArray(4,5);
           const color:maplibregl.ExpressionSpecification=['case',['boolean',['get','preferred'],false],PREFERRED_APPROACH_COLOR,APPROACH_COLOR];
-          map.addLayer({id:'rockdev-access-path-casing',type:'line',source:ACCESS_SOURCE,paint:{'line-color':'#ffffff','line-opacity':.95,'line-width':['case',['boolean',['get','preferred'],false],9,8],'line-dasharray':dash}});
+          map.addLayer({id:'rockdev-access-path-casing',type:'line',source:ACCESS_SOURCE,paint:{'line-color':'#ffffff','line-opacity':.95,'line-width':['case',['boolean',['get','preferred'],false],9,8],'line-dasharray':accessLineDashArray(8,9)}});
           map.addLayer({id:ACCESS_PATH_LAYER,type:'line',source:ACCESS_SOURCE,paint:{'line-color':color,'line-width':['case',['boolean',['get','preferred'],false],5,4],'line-dasharray':dash}});
           for(const [id,width,paintColor,opacity] of [[ACCESS_HOVER_LAYER+'-halo',13,'#fff',.9],[ACCESS_HOVER_LAYER,7,APPROACH_HOVER_COLOR,1]] as const)
-            map.addLayer({id,type:'line',source:ACCESS_SOURCE,filter:['==',['get','lineId'],''],paint:{'line-color':paintColor,'line-width':width,'line-opacity':opacity,'line-dasharray':dash}});
+            map.addLayer({id,type:'line',source:ACCESS_SOURCE,filter:['==',['get','lineId'],''],paint:{'line-color':paintColor,'line-width':width,'line-opacity':opacity,'line-dasharray':accessLineDashArray(width)}});
           map.addLayer({id:'rockdev-access-path-labels',type:'symbol',source:ACCESS_SOURCE,layout:{'symbol-placement':'line-center','text-field':['get','label'],'text-size':13,'text-offset':[0,-1],
             'text-font':[MAP_FONT],'text-allow-overlap':false,'text-ignore-placement':false,'text-padding':4},paint:{'text-color':'#172b36','text-halo-color':'#ffffff','text-halo-width':2}});
         }
