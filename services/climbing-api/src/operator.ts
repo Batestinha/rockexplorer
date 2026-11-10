@@ -47,7 +47,7 @@ try{
     if(command==='migrate'){
       const exists=(await pool.query("SELECT to_regclass('climbing.migrations') relation")).rows[0].relation;
       let version=exists?Number((await pool.query('SELECT max(version) version FROM climbing.migrations')).rows[0].version):0;
-      for(const [next,file] of [[1,'001_core.sql'],[2,'002_backfill.sql'],[3,'003_read_scope.sql'],[4,'004_projection_scope.sql'],[5,'005_source_ledger.sql'],[6,'006_editor_archive.sql'],[7,'007_editor_evidence.sql'],[8,'008_grouping.sql'],[9,'009_media_providers.sql'],[10,'010_container_levels.sql'],[11,'011_import_findings.sql']] as const)if(version<next){
+      for(const [next,file] of [[1,'001_core.sql'],[2,'002_backfill.sql'],[3,'003_read_scope.sql'],[4,'004_projection_scope.sql'],[5,'005_source_ledger.sql'],[6,'006_editor_archive.sql'],[7,'007_editor_evidence.sql'],[8,'008_grouping.sql'],[9,'009_media_providers.sql'],[10,'010_container_levels.sql'],[11,'011_import_findings.sql'],[12,'012_reference_trigger_paths.sql']] as const)if(version<next){
         await pool.query(await readFile(new URL('../../../db/climbing/'+file,import.meta.url),'utf8'));version=next;
       }
       console.info(JSON.stringify({schema:'climbing',version}));

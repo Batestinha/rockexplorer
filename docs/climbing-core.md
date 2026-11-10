@@ -790,8 +790,12 @@ a sector's ground is the outline around its fixed boulders (`outlineAround`, 25 
 a parking inside any sector's ground is held, and two sectors of different areas
 whose grounds overlap are reported (siblings are already kept apart by the display).
 
-Findings live in `climbing.import_findings` (schema 11), rebuilt inside the same
-transaction as the records they describe. Editors read them at
+Findings live in `climbing.import_findings` (schema 11), recomputed inside the same
+transaction as the records they describe; only the difference is written, so a
+finding that persists keeps the time it was first noted (`notedAt`). The structural
+and projection reference tables are refreshed by triggers only when a record is
+inserted or one of the paths they read changes (schema 12), not on revision-only
+updates. Editors read them at
 `GET /v1/climbing/editor/import-findings` (`code`, `sourceId`, `limit`), the ingest
 producer reads its own at `GET /v1/climbing/sources/:sourceId/import-findings`, and
 `operator.js import-findings` prints the counts by reason and by source. Replaying

@@ -55,7 +55,7 @@ suite('owner grouping geography',()=>{
     await pool.query(`CREATE DATABASE ${database}`);const isolated=new pg.Pool({connectionString:url.href,max:2});
     try{
       await isolated.query('CREATE EXTENSION postgis');
-      for(const file of ['001_core.sql','002_backfill.sql','003_read_scope.sql','004_projection_scope.sql','005_source_ledger.sql','006_editor_archive.sql','007_editor_evidence.sql','008_grouping.sql','009_media_providers.sql','010_container_levels.sql','011_import_findings.sql'])
+      for(const file of ['001_core.sql','002_backfill.sql','003_read_scope.sql','004_projection_scope.sql','005_source_ledger.sql','006_editor_archive.sql','007_editor_evidence.sql','008_grouping.sql','009_media_providers.sql','010_container_levels.sql','011_import_findings.sql','012_reference_trigger_paths.sql'])
         await isolated.query(await readFile(new URL('../../../db/climbing/'+file,import.meta.url),'utf8'));
       const policy={schemaVersion:1,revision:1,distances:{sectorMetres:50,areaMetres:500,regionMetres:5000},updatedAt:new Date().toISOString(),updatedBy:null};
       await isolated.query('INSERT INTO climbing.grouping_policy_revisions(revision,policy,actor,mutation_id) VALUES(1,$1,$2,$3)',
