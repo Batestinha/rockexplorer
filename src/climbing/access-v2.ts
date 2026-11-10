@@ -20,7 +20,9 @@ export const ApproachSegmentInputSchema=z.object({segmentId:UuidSchema,sections:
     if(approachLength(coordinates)<=0)throw Error('A segment needs visible geometry');
   }catch(e){ctx.addIssue({code:'custom',message:e instanceof Error?e.message:String(e)});}});
 export const ApproachSegmentRecordSchema=ApproachSegmentInputSchema.innerType().extend({revision:Revision,
-  retiredAt:IsoDateTimeSchema.optional()}).strict();
+  retiredAt:IsoDateTimeSchema.optional(),
+  /** The owner generated this segment (an approach's end on its sector's outline); a person's edit makes it theirs. */
+  generated:z.boolean().optional()}).strict();
 export const ApproachPathInputSchema=z.object({pathId:UuidSchema,entryPointId:UuidSchema,segmentIds:UniqueIds,
   notes:Notes.default(''),characteristics:Characteristics.default([])}).strict();
 export const ApproachPathRecordSchema=ApproachPathInputSchema.omit({characteristics:true}).extend({

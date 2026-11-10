@@ -1,3 +1,4 @@
+import {ApproachTerminalSchema} from './approach-terminal.js';
 import {UnmappedAccessSchema} from './access-notes.js';
 import {z} from 'zod';
 import {OptionalPathNameSchema,PatchPathNameSchema} from './path-name.js';
@@ -29,6 +30,10 @@ export const ApproachPathRecordV3Schema=ApproachPathInputV3Schema.omit({characte
   distanceRating:z.object({stars:CharacteristicStarsSchema,geometryRevision:Revision,observedAt:IsoDateTimeSchema,actorUserId:UuidSchema}).strict().nullable().optional(),
   sectorBindings:z.array(z.object({sectorId:UuidSchema,geometryRevision:Revision,coordinate:ApproachCoordinateSchema,
     status:z.enum(['BOUND','NEEDS_REVIEW'])}).strict()).max(4096).optional(),
+  /** The line every app draws, measures and exports: the owner's stored end (cut or extended to the sector's outline). */
+  presentedCoordinates:z.array(ApproachCoordinateSchema).min(2).max(65_536).optional(),
+  /** How the owner ended this path on its sector's outline; null before the owner computed it. */
+  terminal:ApproachTerminalSchema.nullable().optional(),
 }).strict();
 export type ApproachPathRecordV3=z.infer<typeof ApproachPathRecordV3Schema>;
 export const SectorApproachV3Schema=z.object({sectorId:UuidSchema,approachId:UuidSchema,pathId:UuidSchema,

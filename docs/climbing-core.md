@@ -1308,6 +1308,10 @@ Displayed outlines are calculated from the whole hierarchy: places of one kind s
 The owner's database pool had no `error` listener, so the database ending an idle connection (the owner DB recreation of 11-09 20:53) ended the API process until its restart policy brought it back. The pool now logs `climbing-database-idle-connection-lost` and carries on; checked against a throwaway database by terminating an idle backend.
 
 
+## Access records carry the stored end — 2026-11-10 (1.13.50)
+
+For Rockdev's stored-ends drawing (D12b-3). Core `projectAccess` adds, per path, `presentedCoordinates` (the owner's stored line from `approachGeometry`: cut, or extended onto the sector's outline) and `terminal` (the owner's `approachTerminal`, or null). Per segment it adds `generated`. All three are optional in `ApproachRecordV3`, so records and offline snapshots saved before them still parse. There is no owner change.
+
 ## Very rough points and the UUID hotfix, together — 2026-11-10 (1.13.49)
 
 Main after the owner hotfix 1.13.48 (released from a branch on 1.13.44) and the very rough releases 1.13.45 to 1.13.47 (never activated) were merged.
