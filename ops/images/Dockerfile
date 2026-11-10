@@ -53,7 +53,10 @@ COPY --from=build /workspace/ /workspace/
 COPY --from=postgres-tools /geography-pg-tools/ /opt/rockexplorer-postgres/
 COPY --chmod=0555 ops/images/postgres-tool /usr/local/bin/pg_dump
 COPY --chmod=0555 ops/images/postgres-tool /usr/local/bin/pg_restore
-RUN pg_dump --version && pg_restore --version
+# The foundation's PATH puts its conda env (with a newer libpq client) first;
+# recovery spawns pg_dump/pg_restore by name and must get the server's major.
+ENV PATH=/usr/local/bin:${PATH}
+RUN pg_dump --version | grep -q '(PostgreSQL) 17\.' && pg_restore --version | grep -q '(PostgreSQL) 17\.'
 ARG SOURCE_COMMIT
 ARG SOURCE_TREE
 LABEL org.opencontainers.image.revision=${SOURCE_COMMIT} de.topomare.source.tree=${SOURCE_TREE} de.topomare.rockexplorer.source-tree=${SOURCE_TREE}
