@@ -2,6 +2,7 @@ import {createHash} from 'node:crypto';
 import type {PoolClient} from 'pg';
 import {PointSchema,FootprintSchema,type ClimbingRecord,type Visibility} from '../../../dist/climbing/model.js';
 import {canonicalValue,type RecordState} from '../../../dist/climbing/record-state.js';
+import {VERY_ROUGH_METRES} from '../../../dist/climbing/very-rough.js';
 
 type OutlineRow={id:string;point:unknown;footprint:unknown};
 
@@ -18,6 +19,8 @@ export const ROUGH_POSITION_METRES=100;
  * a rough position further out is a bad calculation, not the boulder's whereabouts: the rough boulders keep their
  * sketched arrangement, drawn smaller round the anchor, and stay marked as provisional. */
 export const PROVISIONAL_REACH_METRES=60;
+/** How far inside its sector's edge a very rough boulder is drawn when its point lies outside. */
+export const VERY_ROUGH_INSET_METRES=5;
 /** Used only where a sector's hull would take in another place's boulder. The ground a sector's boulders stand on: the triangles between near neighbours, a margin round every boulder, and
  * a lobe joining every group that stands apart to the group holding most boulders, rounded so no narrow neck remains, so a sector holds all of its
  * boulders in one piece that follows them rather than a padded convex hull. `points` is the sector's multipoint. */
@@ -138,7 +141,10 @@ async function computeOutlineRows(db:Pick<PoolClient,'query'>,visibilities:reado
     ), given AS (
       SELECT id,r->>'parentId' parent,ST_SetSRID(ST_GeomFromGeoJSON(r->'spatial'->'point'),4326) point,
         coalesce(r->'spatial'->>'precision','')='SKETCH' OR
-          coalesce((r->'spatial'->>'horizontalUncertaintyMetres')::float8,0)>${ROUGH_POSITION_METRES} rough
+          coalesce((r->'spatial'->>'horizontalUncertaintyMetres')::float8,0)>${ROUGH_POSITION_METRES} rough,
+        -- Very rough (user 2026-11-10): a sketch point more than VERY_ROUGH_METRES in doubt never shapes an outline.
+        coalesce(r->'spatial'->>'precision','')='SKETCH' AND
+          coalesce((r->'spatial'->>'horizontalUncertaintyMetres')::float8,0)>${VERY_ROUGH_METRES} very
       FROM visible WHERE r->>'kind' IN('BOULDER','LOW_CLIFF') AND r->'spatial'->'point'<>'null'::jsonb
     ), anchors AS (
       -- What anchors a place's rough boulders: its really located boulders, else the place's own stated anchor,
@@ -158,22 +164,26 @@ async function computeOutlineRows(db:Pick<PoolClient,'query'>,visibilities:reado
             FROM given g WHERE g.parent=a.parent AND g.rough),0) END+${PROVISIONAL_REACH_METRES} allowed
       FROM anchors a CROSS JOIN LATERAL (SELECT ST_Centroid(a.anchor) middle) c
     ), located AS (
-      SELECT g.id,g.parent,g.rough,g.point given,CASE WHEN g.rough AND ST_Distance(s.middle::geography,g.point::geography)>s.allowed THEN
+      SELECT g.id,g.parent,g.rough,g.very,g.point given,CASE WHEN g.rough AND ST_Distance(s.middle::geography,g.point::geography)>s.allowed THEN
         -- Pulled in along its own bearing to the edge of what the anchor allows; nearer boulders keep their places.
         ST_Project(s.middle::geography,s.allowed,ST_Azimuth(s.middle,g.point))::geometry ELSE g.point END point
       FROM given g LEFT JOIN shrink s ON s.parent=g.parent
     ), ancestry AS (
       -- A guide puts boulders in one sector because they stand together, so every located boulder lies inside its
       -- sector, however rough its position. A position far from its siblings is wrong data to correct, never hidden.
-      SELECT id member,parent,point,true shaping,1 depth FROM located
+      -- A very rough point shapes nothing while its sector has firmer points or a stated outline; a sector drawn only by
+      -- its sketch keeps the sketch's outline (its far outliers pulled in, as above).
+      SELECT l.id member,l.parent,l.point,NOT l.very OR NOT EXISTS(SELECT 1 FROM given f WHERE f.parent=l.parent AND NOT f.very)
+          AND NOT EXISTS(SELECT 1 FROM visible p WHERE p.id=l.parent AND p.r->'spatial'->'footprint'<>'null'::jsonb AND p.r->'sources'<>'[]'::jsonb) shaping,
+        1 depth FROM located l
       UNION ALL SELECT a.member,p.r->>'parentId',a.point,a.shaping,a.depth+1
       FROM ancestry a JOIN visible p ON p.id=a.parent WHERE a.depth<35
     ), members AS (
-      SELECT s.id,s.family,CASE WHEN s.automatic OR (s.r->'sources'<>'[]'::jsonb AND count(a.point)>0) THEN NULL
+      SELECT s.id,s.family,CASE WHEN s.automatic OR (s.r->'sources'<>'[]'::jsonb AND count(a.point) FILTER(WHERE a.shaping)>0) THEN NULL
         ELSE ST_SetSRID(ST_GeomFromGeoJSON(NULLIF(s.r->'spatial'->'point','null'::jsonb)),4326) END label,
         -- An imported place's stored polygon is only a calculation from an earlier reading of its boulders,
         -- so once boulders are located they alone shape it; a polygon stands only for a place nobody located.
-        CASE WHEN s.automatic OR (s.r->'sources'<>'[]'::jsonb AND count(a.point)>0) THEN NULL
+        CASE WHEN s.automatic OR (s.r->'sources'<>'[]'::jsonb AND count(a.point) FILTER(WHERE a.shaping)>0) THEN NULL
           ELSE ST_SetSRID(ST_GeomFromGeoJSON(NULLIF(s.r->'spatial'->'footprint','null'::jsonb)),4326) END original,
         ST_Collect(a.point ORDER BY a.member) FILTER(WHERE a.shaping) points
       FROM siblings s LEFT JOIN ancestry a ON a.parent=s.id GROUP BY s.id,s.family,s.r,s.automatic
@@ -308,14 +318,23 @@ async function computeOutlineRows(db:Pick<PoolClient,'query'>,visibilities:reado
       UNION ALL SELECT f.face,p.id,p.parent,f.geometry,f.depth+1 FROM inherited_faces f JOIN wrapped p ON p.id=f.parent WHERE f.depth<35
     ), assembled AS (
       SELECT id,ST_UnaryUnion(ST_Collect(geometry)) footprint FROM inherited_faces GROUP BY id
-    ) SELECT a.id,ST_AsGeoJSON(w.point,17)::jsonb point,
+    ), published AS MATERIALIZED (
+      SELECT a.id,w.point,
       -- Assembling faces can leave slivers along shared edges; they are not ground (halves wrapped at the date line are).
-      ST_AsGeoJSON(CASE WHEN ST_Equals(a.footprint,w.footprint) THEN w.footprint ELSE coalesce((SELECT ST_Multi(ST_Collect(d.geom))
+      CASE WHEN ST_Equals(a.footprint,w.footprint) THEN w.footprint ELSE coalesce((SELECT ST_Multi(ST_Collect(d.geom))
         FROM ST_Dump(a.footprint) d WHERE ST_NumGeometries(a.footprint)>1 AND ST_Area(d.geom)>=ST_Area(a.footprint)/1000
-        HAVING count(*)<ST_NumGeometries(a.footprint)),a.footprint) END,17)::jsonb footprint
+        HAVING count(*)<ST_NumGeometries(a.footprint)),a.footprint) END footprint
       FROM assembled a JOIN wrapped w USING(id)
-      -- Rough boulders drawn nearer their anchor than their calculation put them.
-      UNION ALL SELECT id,ST_AsGeoJSON(point,17)::jsonb,NULL FROM located WHERE NOT ST_Equals(point,given)`,[visibilities])).rows;
+    ), drawn AS (
+      -- A very rough boulder is drawn inside its sector's outline (one it did not shape): where it stands when that is
+      -- inside, else at the nearest point a few metres in from the edge, along its own bearing from the sector.
+      SELECT l.id,l.given,CASE WHEN NOT l.very OR p.footprint IS NULL OR ST_IsEmpty(p.footprint) OR ST_Covers(p.footprint,l.point) THEN l.point
+        ELSE ST_ClosestPoint(coalesce(NULLIF(ST_CollectionExtract(ST_Buffer(p.footprint::geography,-${VERY_ROUGH_INSET_METRES},'quad_segs=4')::geometry,3),
+          'POLYGON EMPTY'::geometry),p.footprint),l.point) END point
+      FROM located l LEFT JOIN published p ON p.id=l.parent
+    ) SELECT id,ST_AsGeoJSON(point,17)::jsonb point,ST_AsGeoJSON(footprint,17)::jsonb footprint FROM published
+      -- Rough boulders drawn nearer their anchor than their calculation put them, and very rough ones inside their sector.
+      UNION ALL SELECT id,ST_AsGeoJSON(point,17)::jsonb,NULL FROM drawn WHERE NOT ST_Equals(point,given)`,[visibilities])).rows;
 }
 
 const roundCoordinates=(value:unknown):unknown=>typeof value==='number'?Math.round(value*1e7)/1e7
