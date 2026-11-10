@@ -6,6 +6,7 @@ import {RockdevSharedApproachError} from './access-errors.js';
 import type {z} from 'zod';
 import {approachSectorArrival,pointReachesSector} from '../map/approach-clip.js';
 import {UnmappedAccessSchema} from './access-notes.js';
+import {approachGeometry} from './access-presentation.js';
 
 export const accessGroupId=(record:ClimbingRecord)=>record.access?.groupId??record.id;
 const currentMetadata=(r:ClimbingRecord)=>r.access?.basisRevision===r.revision?r.access:undefined;
@@ -47,7 +48,7 @@ export function projectAccess(records:readonly ClimbingRecord[],includeArchived=
     const segments=segmentIds.map(segmentId=>{const r=all.get(segmentId)!;
       if(r.kind!=='PATH_SEGMENT'||!r.line)throw new RockdevSharedApproachError('invalid_geometry','An approach segment is unavailable');
       return {segmentId,revision:currentMetadata(r)?.segmentRevision??r.revision,
-        sections:r.pathSections??[{mode:'FREE' as const,coordinates:r.line.coordinates}],
+        sections:r.pathSections??[{mode:'FREE' as const,coordinates:r.line.coordinates}],generated:r.generated,
         ...(r.stage==='ARCHIVED'&&r.access?.retiredAt?{retiredAt:r.access.retiredAt}:{})};
     });
     const first=paths[0]!,identityRevision=Math.max(...paths.map(r=>currentMetadata(r)?.identityRevision??r.revision)),
@@ -70,6 +71,8 @@ export function projectAccess(records:readonly ClimbingRecord[],includeArchived=
             .map(c=>({...c,geometryRevision,status:'ACTIVE',actorUserId:null,observedAt:null})),
           ...(meta?.exposure!==undefined?{exposure:meta.exposure}:{}),...(meta?.distanceRating!==undefined?{distanceRating:meta.distanceRating}:{}),
           ...(sectorBindings?{sectorBindings}:{}),
+          ...(()=>{const presented=approachGeometry(r,all);
+            return {...(presented?{presentedCoordinates:presented.coordinates}:{}),terminal:r.approachTerminal??null};})(),
           ...(r.stage==='ARCHIVED'&&r.access?.retiredAt?{retiredAt:r.access.retiredAt}:{})};}),owners,
       ...(paths.every(r=>r.stage==='ARCHIVED')&&first.access?.retiredAt?{retiredAt:first.access.retiredAt}:{})}));
   }
