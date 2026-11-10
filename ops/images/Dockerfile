@@ -44,6 +44,10 @@ ENTRYPOINT ["node"]
 CMD ["services/geography-api/dist/catalog-supervisor.js"]
 
 FROM ${GEOSPATIAL_IMAGE} AS operator
+# The foundation runs RUN steps through `conda run`, which re-activates its env
+# and its PATH; the runtime (exec-form ENTRYPOINT) does not, so build checks
+# use a plain shell to see what the services will see.
+SHELL ["/bin/sh", "-c"]
 USER 0:0
 # Retain only the pinned GIS/native toolchain from the foundation. Never use
 # another application's scripts, node packages, database, or mutable volumes.
