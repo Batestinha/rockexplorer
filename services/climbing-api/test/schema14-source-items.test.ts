@@ -99,3 +99,12 @@ describe('guide maps capped on a merged place',()=>{
     expect(f).toHaveLength(1);expect(f[0]!.detail).toMatchObject({reason:'cap',kept:['map-1','map-2','map-3'],dropped:[{mapId:'map-4',id:'m4',page:4}]});
   });
 });
+describe('grade alternatives from the source',()=>{
+  it('resolve "III ou IV" to the range 3/4, and alternatives it cannot order to no grade with a review finding',()=>{
+    const alt=(values:string[])=>({field:'grade',value:{type:'source_alternatives',value:null,explanation:'A fonte apresenta «III ou IV».',alternatives:values.map(value=>({value,evidence:['x']}))}});
+    const ranged=sourceRecordContribution(problemRows(alt(['III','IV']))).fields;
+    expect(ranged.grade).toEqual({system:'Font',value:'3/4'});expect(ranged.sourceGradeFindings).toBeUndefined();
+    const unclear=sourceRecordContribution(problemRows(alt(['A1','A2']))).fields;
+    expect(unclear.grade).toBeNull();expect(unclear.sourceGradeFindings).toEqual([{kind:'unclear',printed:'A1 ou A2',page:null,entryGrade:null}]);
+  });
+});

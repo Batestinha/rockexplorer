@@ -49,3 +49,26 @@ export function normalizeGrade<T extends Grade|null|undefined>(grade:T):T{
   if(grade.system===FONT_SYSTEM&&value===grade.value)return grade;
   return {...grade,system:FONT_SYSTEM,value} as T;
 }
+
+/** The lower grade of a range ("3/4", "7C/8A" → "3", "7C"); a single grade is its own lower grade. Sorting and filtering
+ * use it (user 2026-11-10: alternatives show as a range, ordered by the lower). Annotations ("6A CS") are dropped. */
+export function gradeLower(value:string):string{
+  const first=value.trim().split(/\s+/u)[0]??'';
+  return first.split('/')[0]!;
+}
+/** A Font grade's place on the scale (3 < 4- < 4 < 4+ < … < 6A < 6A+ < 6B …); undefined when it is not a Font grade. */
+export function gradeRank(value:string):number|undefined{
+  const m=/^([3-9])([ABC])?([+-])?$/u.exec(gradeLower(value).toUpperCase());
+  if(!m)return undefined;
+  return Number(m[1])*100+(m[2]?' ABC'.indexOf(m[2])*10:0)+(m[3]==='+'?5:m[3]==='-'?-5:0);
+}
+/** Alternatives the source gives for one grade ("III ou IV"), as one Font range "low/high", or undefined when they are not
+ * all comparable Font grades (aid grades, mixed scales): those are reviewed, never guessed. */
+export function gradeRange(values:readonly string[]):string|undefined{
+  const ranked=values.map(value=>{const g=normalizeGrade({system:'UNSPECIFIED',value});const rank=g.system===FONT_SYSTEM?gradeRank(g.value):undefined;
+    return rank===undefined||g.value.includes('/')||/\s/u.test(g.value)?undefined:{value:g.value,rank};});
+  if(!ranked.length||ranked.some(r=>!r))return undefined;
+  const sorted=(ranked as {value:string;rank:number}[]).sort((a,b)=>a.rank-b.rank);
+  const low=sorted[0]!,high=sorted.at(-1)!;
+  return low.rank===high.rank?low.value:`${low.value}/${high.value}`;
+}

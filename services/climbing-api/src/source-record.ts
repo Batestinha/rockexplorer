@@ -3,6 +3,7 @@ import {SourceSpatialObservationV1Schema,type ReviewedFactRevisionV1} from '../.
 import {CharacteristicMutationValueSchema} from '../../../dist/climbing/characteristics.js';
 import {assertClimbingCharacteristics,canonicalSourceKind} from '../../../dist/climbing/characteristic-registry.js';
 import {SourceCharacteristicClaimSchema} from '../../../dist/climbing/source-claims.js';
+import {gradeRange} from '../../../dist/climbing/grade-normalize.js';
 import {sourceSubjectPlace,type SourceSubjectFact} from '../../../dist/source-subject.js';
 import {z} from 'zod';
 import {canonicalValue,type Contribution} from '../../../dist/climbing/record-state.js';
@@ -74,10 +75,17 @@ export function sourceRecordContribution(input:{key:string;sourceId:string;subje
   if(fields.kind==='PROBLEM')fields.printedLabel=resolved.label&&resolved.label.length<=24?resolved.label:null;
   fields.grade=fields.kind==='PROBLEM'&&resolved.grade?{system:'UNSPECIFIED',value:resolved.grade}:null;
   // A grade the reading itself calls unclear is not shown until someone reviews it.
+  // A grade the source gives as alternatives ("III ou IV") is the range low/high, ordered by the lower grade (user 11-10);
+  // alternatives that are not comparable Font grades leave the problem ungraded and raise a review finding.
+  const alternatives=fields.kind==='PROBLEM'&&!fields.grade?active.filter(r=>r.fact.field==='grade'&&(r.fact.value as {type?:string})?.type==='source_alternatives').at(-1):undefined;
+  const offered=alternatives?((alternatives.fact.value as {alternatives?:{value?:unknown}[]}).alternatives??[]).map(a=>a.value).filter((v):v is string=>typeof v==='string'):[];
+  const range=offered.length?gradeRange(offered):undefined;
+  if(range)fields.grade={system:'Font',value:range};
+  const unclearAlternatives=offered.length&&!range?[{kind:'unclear' as const,printed:offered.join(' ou ').slice(0,2000),page:null,entryGrade:null}]:[];
   const gradeFindings=active.filter(r=>r.fact.field==='source_grade_finding').map(r=>GradeFinding.safeParse(r.fact.value).data)
     .filter((f):f is z.infer<typeof GradeFinding>=>Boolean(f));
-  if(fields.kind==='PROBLEM'&&gradeFindings.length){
-    fields.sourceGradeFindings=gradeFindings.map(f=>({kind:f.kind,printed:f.printed.slice(0,2000),page:f.page??null,entryGrade:f.entryGrade??null}));
+  if(fields.kind==='PROBLEM'&&(gradeFindings.length||unclearAlternatives.length)){
+    fields.sourceGradeFindings=[...gradeFindings.map(f=>({kind:f.kind,printed:f.printed.slice(0,2000),page:f.page??null,entryGrade:f.entryGrade??null})),...unclearAlternatives];
     if(gradeFindings.some(f=>f.kind==='unclear'))fields.grade=null;
   }
   if(fields.grade){const system=scalar.filter(f=>f.operation==='upsert'&&f.field==='grade_system'&&typeof f.value==='string').at(-1)?.value;
