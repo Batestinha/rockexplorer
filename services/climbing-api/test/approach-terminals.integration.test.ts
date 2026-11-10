@@ -146,14 +146,14 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
     await runApproachTerminalPass(pool,store,undefined);
     const ext=extensionIdentity(walk);
     expect((await graph()).get(walk)!.segmentIds).toEqual([seg,ext]);
-    // The person moves the segment's end 6 m back: the extension no longer continues it, and the edit must still land.
-    await edit(seg,{line:{type:'LineString',coordinates:[[x-mx(300),y-.0002],[x-mx(18),y-.0002]]}});
+    // Moving the end back and sideways also invalidates any interior terminal cut: the edit must still land.
+    await edit(seg,{line:{type:'LineString',coordinates:[[x-mx(300),y-.0002],[x-mx(18),y-.00015]]}});
     const detached=(await graph()).get(walk)!;
     expect(detached.segmentIds).toEqual([seg]);expect(detached.approachTerminal).toBeUndefined();
     await runApproachTerminalPass(pool,store,undefined);
     const again=(await graph()),redrawn=again.get(walk)!;
     expect(redrawn.segmentIds).toEqual([seg,ext]);
-    expect(again.get(ext)!.line!.coordinates[0]![0]).toBeCloseTo(x-mx(18),12);
+    expect(again.get(ext)!.line!.coordinates[0]).toEqual(redrawn.approachTerminal!.cut?.at??[x-mx(18),y-.00015]);
     expect(nearestOnOutline(await outline(sector),approachGeometry(redrawn,again)!.coordinates.at(-1)!)!.distance).toBeLessThan(.05);
   });
   it('reports a gap too wide to bridge instead of drawing a line',async()=>{
@@ -175,7 +175,7 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
     await reconcileOutlines(pool);
     const [x,y]=westmost(await outline(isolated));
     await create(record('PARKING',area,{spatial:{point:point(x-mx(300),y),footprint:null,precision:'APPROXIMATE',horizontalUncertaintyMetres:5,evidenceIds:[]},sectorIds:[isolated]},localParking));
-    const coordinates=[[x-mx(300),y],[x-mx(306),y],[x-mx(25),y],[x-mx(15),y+.00005]];
+    const coordinates=[[x-mx(300),y],[x-mx(306),y],[x-mx(25),y],[x-mx(35),y+.00005]];
     await create(record('PATH_SEGMENT',area,{line:{type:'LineString',coordinates}},seg));
     await create(record('APPROACH',area,{sectorId:isolated,parkingId:localParking,segmentIds:[seg]},walk));
     await store.approachTerminals(undefined,{apply:true,only:new Set([walk])});
