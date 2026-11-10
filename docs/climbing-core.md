@@ -1308,6 +1308,10 @@ Displayed outlines are calculated from the whole hierarchy: places of one kind s
 The owner's database pool had no `error` listener, so the database ending an idle connection (the owner DB recreation of 11-09 20:53) ended the API process until its restart policy brought it back. The pool now logs `climbing-database-idle-connection-lost` and carries on; checked against a throwaway database by terminating an idle backend.
 
 
+## A project grade — 2026-11-10 (1.13.52)
+
+User 2026-11-10: "introduce a Proj grade". `normalizeGrade` reads every printed project marker ("Proj.", "Proj", "Projecto", "Projeto", "Project") as the one grade `{system:'UNSPECIFIED', value:'Proj'}`, which every app shows as "Proj". `isProjectGrade` names it, and the explorer's grade sort puts projects after every ranked grade. No record fields change. The engine emits the printed marker as the grade.
+
 ## Grade alternatives show as a range, ordered by the lower grade — 2026-11-10 (1.13.51)
 
 User 2026-11-10: a source that gives a grade as alternatives ("III ou IV") shows both, as a range, sorted and filtered on the lower grade. The owner resolves the engine's `source_alternatives` grade into one Font range (`gradeRange`, e.g. "3/4" under the 11-09 Roman-to-Font rule). Alternatives that are not comparable Font grades leave the problem ungraded with a `grade_unclear` review finding. The explorer's grade sort ranks by `gradeRank(gradeLower(value))`. No record fields change: ranges use the existing slash form of `grade.value`.

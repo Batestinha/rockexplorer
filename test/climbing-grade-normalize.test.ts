@@ -26,7 +26,7 @@ describe('every boulder grade reads as Font with capital letters',()=>{
     expect(read('V','Font')).toEqual(font('5'));expect(read('IV+','Font')).toEqual(font('4+'));
   });
   it('leaves what is not a boulder grade exactly as printed, system included',()=>{
-    for(const value of ['A1','A0/7a+','6c/A1 (7a+/b)','6b/A1 (1 passo)','VI','6a 6b','project','?','10a'])
+    for(const value of ['A1','A0/7a+','6c/A1 (7a+/b)','6b/A1 (1 passo)','VI','6a 6b','?','10a'])
       expect(read(value)).toEqual({system:'UNSPECIFIED',value});
     expect(normalizeGrade({system:'UIAA',value:'V+'})).toEqual({system:'UIAA',value:'V+'});
     expect(normalizeGrade(null)).toBeNull();

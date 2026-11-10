@@ -19,3 +19,16 @@ describe('grade ranges (user 2026-11-10)',()=>{
     expect(gradeRank('6A+')!).toBeLessThan(gradeRank('6B')!);expect(gradeRank('A1')).toBeUndefined();
   });
 });
+describe('project grade (user 2026-11-10)',()=>{
+  it('reads every printed project marker as the one grade Proj, shown bare',async()=>{
+    const {normalizeGrade,isProjectGrade}=await import('../src/climbing/grade-normalize.js');
+    const {shownGrade}=await import('../src/climbing/explorer.js');
+    for(const value of ['Proj.','Proj','proj','Projecto','Projeto','Project'])
+      expect(normalizeGrade({system:'UNSPECIFIED',value})).toEqual({system:'UNSPECIFIED',value:'Proj'});
+    expect(normalizeGrade({system:'Font',value:'Proj.'})).toEqual({system:'UNSPECIFIED',value:'Proj'});
+    expect(shownGrade(normalizeGrade({system:'UNSPECIFIED',value:'Proj.'}))).toBe('Proj');
+    expect(isProjectGrade('Proj')).toBe(true);expect(isProjectGrade('6A')).toBe(false);expect(isProjectGrade('Projection')).toBe(false);
+    // Still idempotent and leaves real grades alone.
+    expect(normalizeGrade({system:'UNSPECIFIED',value:'6a'})).toEqual({system:'Font',value:'6A'});
+  });
+});
