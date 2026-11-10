@@ -4,7 +4,7 @@ import {assertClimbingGraph} from '../../../dist/climbing/model.js';
 import {RecordStateSchema,canonicalValue,type RecordState} from '../../../dist/climbing/record-state.js';
 import {visibilityRank} from '../../../dist/climbing/grouping.js';
 import {canonicalHash} from './canonical-hash.js';
-import {invalidateSectorOutlines} from './sector-outlines.js';
+import {outlinesMayChange,markOutlinesDirty} from './sector-outlines.js';
 
 /** The old grouper normalized generated container precision to UNKNOWN without
  * moving its point or changing evidence. That normalization does not prevent
@@ -76,7 +76,7 @@ export async function repairAutomaticGrouping(pool:Pool,sourceMutation:string,mu
         retired.push(id);more=true;
       }
     }
-    invalidateSectorOutlines(current,changed);
+    const outlinesDirty=outlinesMayChange(current,changed);
     assertClimbingGraph([...new Map([...current,...changed]).values()].map(s=>s.record));
     let through:string|null=null;
     for(const [id,state] of changed){
@@ -84,6 +84,7 @@ export async function repairAutomaticGrouping(pool:Pool,sourceMutation:string,mu
       through=(await db.query(`INSERT INTO climbing.changes(record_id,revision,operation,actor,decision_id,mutation_id,state)
         VALUES($1,$2,'EDIT',$3,$4,$5,$6) RETURNING sequence::text`,[id,state.record.revision,actor,'repair:'+sourceMutation,mutationId,JSON.stringify(state)])).rows[0].sequence;
     }
+    if(outlinesDirty)await markOutlinesDirty(db,mutationId);
     const response={mutationId,sourceMutation,restored,retired,skipped,invalidated:changed.size,through,replayed:false};
     await db.query('INSERT INTO climbing.mutations(actor,mutation_id,request_sha256,response,request) VALUES($1,$2,$3,$4,$5)',
       [actor,mutationId,sha,JSON.stringify(response),JSON.stringify(request)]);

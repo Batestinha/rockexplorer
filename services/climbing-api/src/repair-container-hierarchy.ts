@@ -4,7 +4,7 @@ import {assertClimbingGraph,PARENT_KINDS} from '../../../dist/climbing/model.js'
 import {RecordStateSchema,canonicalValue,type RecordState} from '../../../dist/climbing/record-state.js';
 import {canonicalHash} from './canonical-hash.js';
 import {completePhysicalHierarchy} from './physical-hierarchy.js';
-import {invalidateSectorOutlines} from './sector-outlines.js';
+import {outlinesMayChange,markOutlinesDirty} from './sector-outlines.js';
 
 /** Repair the former nested-container allowance. Keep every identity, source
  * claim and event. A container moves to its nearest correctly typed ancestor;
@@ -35,7 +35,6 @@ export function strictContainerHierarchy(current:ReadonlyMap<string,RecordState>
   const changed=new Map<string,RecordState>();
   for(const [id,state] of next)if(canonicalValue(state)!==canonicalValue(current.get(id)))
     changed.set(id,{...state,record:{...state.record,revision:(current.get(id)?.record.revision??0)+1}});
-  invalidateSectorOutlines(new Map(current),changed);
   assertClimbingGraph([...new Map([...current,...changed]).values()].map(s=>s.record));
   return changed;
 }
@@ -63,6 +62,7 @@ export async function repairContainerHierarchy(pool:Pool,mutationId:string){
       await db.query(`INSERT INTO climbing.changes(record_id,revision,operation,actor,decision_id,mutation_id,state)
         VALUES($1,$2,$3,$4,$5,$6,$7)`,[id,state.record.revision,before?'EDIT':'CREATE',actor,'user:strict-container-levels',mutationId,JSON.stringify(state)]);
     }
+    if(outlinesMayChange(current,changed))await markOutlinesDirty(db,mutationId);
     const response={mutationId,repairs,invalidated:changed.size,replayed:false};
     await db.query('INSERT INTO climbing.mutations(actor,mutation_id,request_sha256,response,request) VALUES($1,$2,$3,$4,$5)',
       [actor,mutationId,sha,JSON.stringify(response),JSON.stringify(request)]);

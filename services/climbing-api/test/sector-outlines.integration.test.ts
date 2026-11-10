@@ -4,6 +4,7 @@ import {readFile} from 'node:fs/promises';
 import pg from 'pg';
 import {ClimbingStore} from '../src/store.js';
 import {refreshSectorOutlines} from '../src/refresh-sector-outlines.js';
+import {reconcileOutlines} from '../src/outline-reconciler.js';
 import {ClimbingRecordSchema,type ClimbingRecord} from '../../../src/climbing/model.js';
 
 const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
@@ -29,7 +30,7 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
     const url=new URL(connectionString!);if(!['127.0.0.1','localhost'].includes(url.hostname)||url.pathname!=='/climbing_test')throw Error('Isolated test database required');
     admin=new pg.Pool({connectionString});database='outlines_test_'+randomUUID().replaceAll('-','');await admin.query(`CREATE DATABASE ${database}`);
     url.pathname='/'+database;pool=new pg.Pool({connectionString:url.href,options:'-c jit=off'});await pool.query('CREATE EXTENSION postgis');
-    for(const file of ['001_core.sql','002_backfill.sql','003_read_scope.sql','004_projection_scope.sql','005_source_ledger.sql','006_editor_archive.sql','007_editor_evidence.sql','008_grouping.sql','009_media_providers.sql','010_container_levels.sql','011_import_findings.sql','012_reference_trigger_paths.sql'])
+    for(const file of ['001_core.sql','002_backfill.sql','003_read_scope.sql','004_projection_scope.sql','005_source_ledger.sql','006_editor_archive.sql','007_editor_evidence.sql','008_grouping.sql','009_media_providers.sql','010_container_levels.sql','011_import_findings.sql','012_reference_trigger_paths.sql','013_outline_reconciler.sql'])
       await pool.query(await readFile(new URL('../../../db/climbing/'+file,import.meta.url),'utf8'));
     store=new ClimbingStore(pool);await create(record('REGION',null,region));await create(record('AREA',region,area));
   });
@@ -58,16 +59,21 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
     const raw=(await pool.query('SELECT state FROM climbing.records WHERE id=$1',[id])).rows[0].state;
     expect(raw.record.spatial.footprint).toEqual(polygon);expect(raw.contributions[0].fields.spatial.footprint).toEqual(polygon);
   });
-  it('invalidates both parent outlines when moving a member and their area and region',async()=>{
+  it('invalidates both parent outlines when moving a member and their area and region, once reconciled',async()=>{
     const area=await create(record('AREA',region));
     const first=await create(record('SECTOR',area)),second=await create(record('SECTOR',area));
     const member=boulder(first,-8);await create(member);
     expect(await covers((await store.record(first,scopes)).spatial.footprint,member.spatial.point)).toBe(true);
+    // Seeds the published shapes on first use, otherwise publishes what earlier cases moved.
+    await reconcileOutlines(pool);
     const previous=(await pool.query('SELECT max(sequence)::text n FROM climbing.changes')).rows[0].n;
     const firstRevision=(await store.record(first,scopes)).revision,secondRevision=(await store.record(second,scopes)).revision;
     await store.edit(actor,member.id,{mutationId:randomUUID(),expectedRevision:1,reset:[],patch:{parentId:second,spatial:{...member.spatial,point:point(-7.99)}}});
+    expect((await store.replica('rockdev-cache',previous,250)).entries.map(r=>r.id)).not.toContain(second);
+    expect(await reconcileOutlines(pool)).toMatchObject({outcome:'reconciled',marks:1});
+    // The region already spans this ground (earlier cases' boulders), so only the places whose shape moved follow.
     const next=await store.replica('rockdev-cache',previous,250);
-    expect(next.entries.map(r=>r.id)).toEqual(expect.arrayContaining([first,second,member.id,area,region]));
+    expect(next.entries.map(r=>r.id)).toEqual(expect.arrayContaining([first,second,member.id,area]));
     expect((await store.record(first,scopes)).revision).toBe(firstRevision+1);
     expect((await store.record(second,scopes)).revision).toBe(secondRevision+1);
     expect((await store.record(first,scopes)).spatial.footprint).toBeNull();

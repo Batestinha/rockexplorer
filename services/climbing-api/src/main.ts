@@ -14,6 +14,7 @@ import {SourceIntake} from './source-intake.js';
 import {HttpMediaProof} from './media-proof.js';
 import {HttpMediaSnapshots,MediaSynchronization,startMediaSynchronization} from './media-sync.js';
 import {approachNetworkFromEnvironment} from './approach-network-client.js';
+import {startOutlineReconciler} from './outline-reconciler.js';
 
 const Provider=z.object({origin:z.string().url(),token:z.string().min(32).max(4096)}).strict();
 const SourceConfiguration=z.object({clients:ProducerClientsSchema,providers:z.object({rockingest:Provider,rockdev:Provider,archive:Provider}).strict()}).strict();
@@ -32,7 +33,7 @@ try{
   // without a listener the pool's 'error' event ends the whole process (11-09, owner DB recreation).
   pool.on('error',error=>console.error(JSON.stringify({event:'climbing-database-idle-connection-lost',reason:error.message.slice(0,200)})));
   const ready=async()=>{const version=(await pool!.query('SELECT max(version)::int version FROM climbing.migrations')).rows[0]?.version;
-    if(version!==12)throw Error('Climbing migration mismatch');
+    if(version!==13)throw Error('Climbing migration mismatch');
     await pool!.query('SELECT postgis_version()');};await ready();
   const certPath=process.env.CLIMBING_TLS_CERT_FILE;if(!certPath||!isAbsolute(certPath))throw Error('Missing TLS certificate');
   const tls={key:await privateFile('CLIMBING_TLS_KEY_FILE'),cert:await readFile(certPath,'utf8')};
@@ -53,6 +54,8 @@ try{
   const stopMedia=startMediaSynchronization(new MediaSynchronization(pool,store,new HttpMediaSnapshots(mediaProviders)),
     error=>console.error(JSON.stringify({event:'climbing-media-sync-retained-for-retry',
       reason:error instanceof Error?error.constructor.name+': '+error.message.slice(0,200):'unknown'})));
-  let closing:Promise<void>|undefined;const close=()=>closing??=(async()=>{await stopMedia();await server.close();await pool!.end();})();
+  // Neighbouring outlines moved by a write get their revisions here, after the write, outside its lock.
+  const stopOutlines=startOutlineReconciler(pool);
+  let closing:Promise<void>|undefined;const close=()=>closing??=(async()=>{await stopMedia();await stopOutlines();await server.close();await pool!.end();})();
   process.once('SIGTERM',()=>void close());process.once('SIGINT',()=>void close());
 }catch{await pool?.end();console.error(JSON.stringify({event:'climbing-startup-failed'}));process.exitCode=1;}
