@@ -2,6 +2,7 @@ import type {Map as LibreMap} from 'maplibre-gl';
 import {MAP_PLACE_EXPANSION_ZOOMS,type MapNodeV1,type MapNodeViewportBoundsV1,type HierarchyPlace} from './hierarchy.js';
 import {geometryBounds} from './primitives.js';
 import type {FootprintPlace} from './container-footprints.js';
+import type {ExplorerAccess} from './access-presentation.js';
 const COMPACT_MAP_QUERY='(max-width:800px), (max-width:1000px) and (max-height:500px)';
 type FitPadding={left:number;right:number;top:number;bottom:number};
 function fitPadding(width:number,height:number,mobile:boolean,bottom:number,chromeTop=0):FitPadding{
@@ -39,7 +40,9 @@ export function mapHierarchyViewport(map:LibreMap,_places:readonly (HierarchyPla
 export function containerExploreMaximumZoom(kind:keyof typeof MAP_PLACE_EXPANSION_ZOOMS){
   return kind==='SEARCH_AREA'?18:Math.min(18,MAP_PLACE_EXPANSION_ZOOMS[kind]+2);
 }
-/** Build the same click target for every adapter, including multipart boundaries. */
+/** Build the same click target for every adapter, including multipart boundaries. What a container open
+ * frames (user 2026-11-10): its displayed footprint (or point), plus all its parkings and approach starts
+ * when it has any (accessFramePoints). With no parkings it is the footprint, its borders, alone. */
 export function containerSelection(place:FootprintPlace,accessPoints:readonly [number,number][]=[]){
   if(place.kind==='BOULDER')return undefined;
   const bounds=geometryBounds(place.footprint??{type:'Point',coordinates:place.labelPoint?.coordinates??place.location?.coordinates});
@@ -48,27 +51,37 @@ export function containerSelection(place:FootprintPlace,accessPoints:readonly [n
   const node:MapNodeV1={kind:'PLACE',key:`place:${place.placeId}`,placeId:place.placeId,
     point:[(west+east)/2,(south+north)/2],bounds:[[west,south],[east,north]],
     immediateMemberCount:1,underlyingPlaceCount:1,children:[],nextExpansionZoom:Math.floor(MAP_PLACE_EXPANSION_ZOOMS[place.kind])+1};
-  return {node:place.kind==='SECTOR'?includeAccessBounds(node,accessPoints):node,maximumZoom:containerExploreMaximumZoom(place.kind)};
+  return {node:includeAccessBounds(node,accessPoints),maximumZoom:containerExploreMaximumZoom(place.kind)};
 }
-/** The reference RockDev camera policy, shared by both application adapters. */
+/** The access a container open keeps in view: every parking and the start of every approach line, not
+ * the lines themselves, since a winding trail must not push the frame out. Pass the container's own access. */
+export function accessFramePoints(access:Pick<ExplorerAccess,'parkings'|'lines'>|undefined):[number,number][]{
+  if(!access)return [];
+  return [...access.parkings.map(parking=>parking.coordinate),
+    ...access.lines.flatMap(line=>line.coordinates.length?[line.coordinates[0]!]:[])];
+}
+/** The reference RockDev camera policy, shared by both application adapters.
+ * Opening a container (a PLACE node, or any fitBounds request) always eases to its frame with the explore
+ * maximum zoom, zooming in or out, from wherever the camera is (user 2026-11-10). It never forces the
+ * expansion zoom: a spread-out sector or far parkings would leave the screen. The opened container's
+ * members show by selection instead (the adapters' hierarchy expansion), so the shared opening thresholds
+ * stay as they are for unselected containers. A point-only container with nothing else to frame gets its
+ * expansion zoom, capped at the maximum. Only a count group still zooms until it splits. */
 export function exploreMapNode(map:LibreMap,node:MapNodeV1,options:{fitBounds?:boolean;maximumZoom?:number;bottomInset?:number}={}){
   if(node.nextExpansionZoom===null)return;
   const [[west,south],[east,north]]=node.bounds,{canvas,mobile,bottom,padding}=framing(map,options.bottomInset);
+  const opening=node.kind==='PLACE'||options.fitBounds===true,maximumZoom=options.maximumZoom??node.nextExpansionZoom;
   if(west===east&&south===north){
     const offset:[number,number]=mobile?[0,-Math.min(Math.max(bottom/2,48),canvas.clientHeight*.3)]:[-Math.min(200,canvas.clientWidth*.2),0];
-    map.easeTo({center:node.point,zoom:options.fitBounds?options.maximumZoom??node.nextExpansionZoom:Math.max(map.getZoom(),node.nextExpansionZoom),offset,duration:350});return;
+    map.easeTo({center:node.point,zoom:opening?Math.min(node.nextExpansionZoom,maximumZoom):Math.max(map.getZoom(),node.nextExpansionZoom),offset,duration:350});return;
   }
-  const camera=map.cameraForBounds([[west,south],[east,north]],{padding,maxZoom:options.maximumZoom??node.nextExpansionZoom});
+  const camera=map.cameraForBounds([[west,south],[east,north]],{padding,maxZoom:maximumZoom});
   if(!camera)return;
-  if(options.fitBounds){
-    const corners=[[west,south],[east,north],[west,north],[east,south]].map(c=>map.project(c as [number,number]));
-    if(corners.every(p=>p.x>=padding.left&&p.x<=canvas.clientWidth-padding.right&&p.y>=padding.top&&p.y<=canvas.clientHeight-padding.bottom)&&map.getZoom()>=(camera.zoom??0))return;
-    map.easeTo({...camera,duration:350});return;
-  }
+  if(opening){map.easeTo({...camera,duration:350});return;}
   map.easeTo({...camera,zoom:Math.max(camera.zoom??map.getZoom(),node.nextExpansionZoom),duration:350});
 }
 
-/** Sector framing includes its access geometry, independent of either adapter. */
+/** Container framing includes its access points, independent of either adapter. */
 export function includeAccessBounds(node:MapNodeV1,points:readonly [number,number][]):MapNodeV1{
  let [[w,s],[e,n]]=node.bounds;
  for(const [x,y] of points){if(!Number.isFinite(x)||!Number.isFinite(y))continue;w=Math.min(w,x);s=Math.min(s,y);e=Math.max(e,x);n=Math.max(n,y);}

@@ -39,6 +39,16 @@ function ago(iso:string|null,now:number,t:(key:string,values?:Record<string,stri
 }
 const stateTone=(state:string)=>ATTENTION.has(state)?'attention':WAITING.has(state)?'waiting':state==='running'||state==='progressed'?'running':'done';
 
+/** What the chip says about speed. "Held back" only while the host guard actually caps the background lane
+ * (backgroundCpuQuotaPercent is set). Since 2026-11-10 that happens only while people use the apps AND the
+ * apps are starving; presence alone no longer slows anything, so it is not reported as held back. Otherwise,
+ * with work running and a readable guard, it runs at full speed. */
+export function backgroundSpeed(work:Pick<BackgroundWork,'interactive'|'counts'>):'held'|'full'|null{
+  if(work.interactive.backgroundCpuQuotaPercent!==null)return 'held';
+  return work.counts.running>0&&work.interactive.state!=='unknown'?'full':null;
+}
+const SPEED_LABEL={held:'Held back so the apps stay responsive',full:'Running at full speed'} as const;
+
 /** The application's background work, in its header: a chip with a dot, "Background · N running", and a popover with the
  * tasks grouped by activity. Hidden for people who may not see it (401/403) and when the reply cannot be read. */
 export function BackgroundWorkChip({source,endpoint='/platform-api/v1/background-work',fetchImpl}:{
@@ -73,11 +83,11 @@ export function BackgroundWorkChip({source,endpoint='/platform-api/v1/background
   },[poll]);
   useEffect(()=>{if(open)void poll();},[open,poll]);
   if(hidden||!work)return null;
-  const now=Date.now(),running=work.counts.running,held=work.interactive.state==='interactive';
+  const now=Date.now(),running=work.counts.running,speed=backgroundSpeed(work);
   const tone=work.counts.attention?'attention':running?'running':work.counts.waiting?'waiting':'idle';
   const groups=new Map<string,BackgroundTask[]>();for(const task of work.tasks)groups.set(task.activity,[...(groups.get(task.activity)??[]),task]);
   const content=<div className="rockexplorer-background-work" role="dialog" aria-label={t('Background work')}>
-    {held?<Typography.Text type="secondary">{t('Held back while the apps are in use')}</Typography.Text>:null}
+    {speed?<Typography.Text type="secondary">{t(SPEED_LABEL[speed])}</Typography.Text>:null}
     {!work.tasks.length?<Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={running||work.counts.waiting?
       t('{running} running, {waiting} waiting',{running,waiting:work.counts.waiting}):t('No background work')}/>:
       [...groups].map(([activity,tasks])=><section key={activity} className="rockexplorer-background-group">
@@ -97,7 +107,7 @@ export function BackgroundWorkChip({source,endpoint='/platform-api/v1/background
     <Button type="text" className="rockexplorer-background-button" aria-haspopup="dialog" aria-expanded={open}>
       <span className="rockexplorer-chip" data-tone={tone}><span className="rockexplorer-chip-dot" aria-hidden="true"/>
         {t('Background · {count} running',{count:running})}</span>
-      {held?<span className="rockexplorer-background-held">{t('Held back while the apps are in use')}</span>:null}
+      {speed?<span className="rockexplorer-background-held" data-speed={speed}>{t(SPEED_LABEL[speed])}</span>:null}
     </Button>
   </Popover>;
 }
