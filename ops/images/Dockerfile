@@ -19,6 +19,8 @@ COPY packages/ packages/
 COPY services/ services/
 COPY scripts/ scripts/
 COPY db/ db/
+# Vendored Platform packages are lockfile `file:` dependencies of the workspace.
+COPY vendor/ vendor/
 RUN npm ci --ignore-scripts --no-audit --no-fund \
  && npm run build:geography && npm run build -w @topomare/geography-land-worker \
  && node_modules/.bin/tsc -p tsconfig.processing.json \
@@ -42,6 +44,10 @@ ENTRYPOINT ["node"]
 CMD ["services/geography-api/dist/catalog-supervisor.js"]
 
 FROM ${GEOSPATIAL_IMAGE} AS operator
+# The foundation runs RUN steps through `conda run`, which re-activates its env
+# and its PATH; the runtime (exec-form ENTRYPOINT) does not, so build checks
+# use a plain shell to see what the services will see.
+SHELL ["/bin/sh", "-c"]
 USER 0:0
 # Retain only the pinned GIS/native toolchain from the foundation. Never use
 # another application's scripts, node packages, database, or mutable volumes.
@@ -51,7 +57,10 @@ COPY --from=build /workspace/ /workspace/
 COPY --from=postgres-tools /geography-pg-tools/ /opt/rockexplorer-postgres/
 COPY --chmod=0555 ops/images/postgres-tool /usr/local/bin/pg_dump
 COPY --chmod=0555 ops/images/postgres-tool /usr/local/bin/pg_restore
-RUN pg_dump --version && pg_restore --version
+# The foundation's PATH puts its conda env (with a newer libpq client) first;
+# recovery spawns pg_dump/pg_restore by name and must get the server's major.
+ENV PATH=/usr/local/bin:${PATH}
+RUN pg_dump --version | grep -q '(PostgreSQL) 17\.' && pg_restore --version | grep -q '(PostgreSQL) 17\.'
 ARG SOURCE_COMMIT
 ARG SOURCE_TREE
 LABEL org.opencontainers.image.revision=${SOURCE_COMMIT} de.topomare.source.tree=${SOURCE_TREE} de.topomare.rockexplorer.source-tree=${SOURCE_TREE}

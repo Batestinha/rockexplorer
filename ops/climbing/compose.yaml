@@ -25,7 +25,10 @@ services:
     pids_limit: 160
     mem_limit: 1536m
     cpus: 1
-    security_opt: [no-new-privileges:true]
+    # The owner is part of the Rockexplorer app: same resource boundary, OOM order and confinement as its map service.
+    cgroup_parent: topomare-rockexplorer.slice
+    oom_score_adj: 500
+    security_opt: [apparmor=topomare-rockexplorer, no-new-privileges:true]
   api:
     image: ${CLIMBING_API_IMAGE:?immutable climbing API image required}
     pull_policy: never
@@ -34,7 +37,9 @@ services:
     user: "62014:62014"
     read_only: true
     cap_drop: [ALL]
-    security_opt: [no-new-privileges:true]
+    cgroup_parent: topomare-rockexplorer.slice
+    oom_score_adj: 500
+    security_opt: [apparmor=topomare-rockexplorer, no-new-privileges:true]
     pids_limit: 160
     mem_limit: 1536m
     cpus: 2
@@ -85,7 +90,10 @@ services:
     user: "62014:62014"
     read_only: true
     cap_drop: [ALL]
-    security_opt: [no-new-privileges:true]
+    # One-off migrations and repairs are batch work: the throttled work lane, never beside the apps.
+    cgroup_parent: topomare-work-heavy.slice
+    oom_score_adj: 500
+    security_opt: [apparmor=topomare-rockexplorer, no-new-privileges:true]
     pids_limit: 128
     mem_limit: 3g
     cpus: 2

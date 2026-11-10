@@ -9,6 +9,7 @@ import {newHumanRecord,canonicalValue} from '../../../src/climbing/record-state.
 import {createHash} from 'node:crypto';
 import {planBackfill,installBackfill} from '../src/backfill.js';
 import {repairAutomaticGrouping} from '../src/repair-grouping.js';
+import {reconcileOutlines} from '../src/outline-reconciler.js';
 import {projectAccess} from '../../../src/climbing/access-projection.js';
 
 const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
@@ -39,6 +40,8 @@ suite('climbing database transactions',()=>{
     await pool.query(await readFile(new URL('../../../db/climbing/009_media_providers.sql',import.meta.url),'utf8'));
     await pool.query(await readFile(new URL('../../../db/climbing/010_container_levels.sql',import.meta.url),'utf8'));
     await pool.query(await readFile(new URL('../../../db/climbing/011_import_findings.sql',import.meta.url),'utf8'));
+    await pool.query(await readFile(new URL('../../../db/climbing/012_reference_trigger_paths.sql',import.meta.url),'utf8'));
+    await pool.query(await readFile(new URL('../../../db/climbing/013_outline_reconciler.sql',import.meta.url),'utf8'));
     store=new ClimbingStore(pool);
     // Scope tests share public organizational ancestry; each tested sector
     // still owns its own audience, lifecycle and children.
@@ -246,13 +249,19 @@ suite('climbing database transactions',()=>{
     const scope={...actor,scope:['PUBLIC','MEMBERS'] as const},request={mutationId:randomUUID(),expectedRevision:1,observation:{origin:'DEVELOPMENT' as const,
       presence:'PRESENT' as const,position:{type:'Point' as const,coordinates:[-8,40] as [number,number]},horizontalUncertaintyMetres:250,
       containingArea:null,observedAt:new Date().toISOString(),stage:'DEVELOPMENT_ADVANCED' as const}};
+    await reconcileOutlines(pool);
     const first=await store.observe(scope,id,request),replay=await store.observe(scope,id,request);
     expect(replay).toEqual({...first,replayed:true});expect(first.record.establishment).toHaveLength(1);
     expect(first.record.establishment[0]?.citationId).toContain('actor:synthetic-editor:');
     expect(first.record.spatial).toMatchObject({precision:'APPROXIMATE',horizontalUncertaintyMetres:250});
     const changes=(await pool.query('SELECT record_id,operation,actor FROM climbing.changes WHERE mutation_id=$1',[request.mutationId])).rows;
-    expect(changes.map(r=>r.record_id)).toEqual(expect.arrayContaining([id,sector,hierarchyArea,hierarchyRegion]));
+    // The observation rewrites only its boulder; the outlines it moved follow once reconciled, as the reconciler.
+    expect(changes.map(r=>r.record_id)).toEqual([id]);
     expect(changes.every(r=>r.operation==='OBSERVE'&&r.actor===actor.id)).toBe(true);
+    expect((await pool.query('SELECT count(*)::int n FROM climbing.outline_dirty WHERE mutation_id=$1',[request.mutationId])).rows[0].n).toBe(1);
+    const pass=await reconcileOutlines(pool);
+    expect((await pool.query('SELECT record_id FROM climbing.changes WHERE mutation_id=$1',[pass.mutationId])).rows.map(r=>r.record_id))
+      .toEqual(expect.arrayContaining([sector]));
   });
   it('checks target and relationship scope inside writes and again on replay',async()=>{
     const hidden=randomUUID(),id=randomUUID();await store.create(actor,randomUUID(),{...record(hidden,'SECTOR'),visibility:'PRIVATE'});
