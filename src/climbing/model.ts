@@ -3,6 +3,7 @@ import {CharacteristicMutationValueSchema} from './characteristics.js';
 import {TopoPresentationSchema} from '../model.js';
 import {ApproachSectionSchema,joinApproachCoordinates} from './approach-network.js';
 import {CoordinateSchema,PointSchema} from './source-common.js';
+import {ApproachTerminalSchema} from './approach-terminal.js';
 import {AccessMetadataSchema} from './access-metadata.js';
 import {SourceAccessEstimateSchema} from './access-notes.js';
 export {CoordinateSchema,PointSchema} from './source-common.js';
@@ -104,6 +105,8 @@ export const ClimbingRecordSchema=z.object({
   pathSections:z.array(ApproachSectionSchema).min(1).max(512).optional(),
   access:AccessMetadataSchema.optional(),
   sourceAccess:SourceAccessEstimateSchema.optional(),
+  /** Owner-written: where this complete approach ends on its sector's published outline (see approach-terminal). */
+  approachTerminal:ApproachTerminalSchema.optional(),
   approachPreference:z.object({preferred:z.boolean(),tier:z.number().int().positive().safe().nullable(),
     revision:RevisionSchema}).strict().optional(),
   presentation:z.object({mediaOrder:Ids,numberingRevision:RevisionSchema,numberingPending:z.boolean(),
@@ -127,6 +130,13 @@ export const ClimbingRecordSchema=z.object({
     }catch{issue('Retained sections must form a continuous authored line');}
   }
   if(record.approachPreference&&record.kind!=='APPROACH')issue('Only a complete approach has a sector preference');
+  if(record.approachTerminal){
+    if(record.kind!=='APPROACH')issue('Only a complete approach has a terminal');
+    else{const t=record.approachTerminal;
+      if(t.extensionId&&record.segmentIds.at(-1)!==t.extensionId)issue('An approach extension is its last segment');
+      if(t.extensionId&&t.cut)issue('An approach is either cut or extended');
+      if(t.cut&&t.cut.segment>=record.segmentIds.length)issue('An approach cut names one of its segments');}
+  }
   if(record.sourceAccess&&record.kind!=='APPROACH')issue('Source access estimates belong to approaches');
   if(record.access&&!['SECTOR','PARKING','APPROACH','PATH_SEGMENT'].includes(record.kind))issue('Access metadata belongs to access records and sector preferences');
   if(record.kind!=='PROBLEM'&&record.grade)issue('Only a problem has a climbing grade');

@@ -1,5 +1,5 @@
 import {describe,it,expect} from 'vitest';
-import {approachSectorArrival,clipLineAtArrival,lineMetres,meetSectorEdge,pointReachesSector,withoutSpurs,type SectorPolygon} from '../src/map/approach-clip.js';
+import {approachSectorArrival,clipLineAtArrival,lineMetres,pointReachesSector,withoutSpurs,type SectorPolygon} from '../src/map/approach-clip.js';
 import {accessLineFeatures} from '../src/map/access-presentation.js';
 
 // Sector: lon -8.999..-8.99, lat 38..38.01. The approach comes from the west along lat 38.005.
@@ -60,12 +60,5 @@ describe('approach ends shown as walked',()=>{
     // A switchback with 40 m legs stays.
     const switchback:[number,number][]=[[-9,38],[-9+m(40),38+m(5)],[-9,38+m(10)],[-9+m(40),38+m(15)]];
     expect(withoutSpurs(switchback)).toHaveLength(4);
-  });
-  it('meets the sector edge when the path stops short, from where it comes nearest',()=>{
-    // Stops 0.001 deg (about 88 m) west of the sector after wandering back.
-    const short:[number,number][]=[[-9.002,38.005],[-9.0005,38.005],[-9.0008,38.0052]];
-    const met=meetSectorEdge(sector,short)!;
-    expect(met.at(-1)).toEqual([-8.999,38.005]);expect(met).toHaveLength(3);
-    expect(meetSectorEdge(sector,[[-9.1,38.005],[-9.05,38.005]])).toBeUndefined();
   });
 });

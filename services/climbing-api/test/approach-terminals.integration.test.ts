@@ -1,0 +1,132 @@
+import {randomUUID} from 'node:crypto';
+import {readFile} from 'node:fs/promises';
+import {beforeAll,afterAll,describe,it,expect} from 'vitest';
+import pg from 'pg';
+import {ClimbingStore} from '../src/store.js';
+import {reconcileOutlines} from '../src/outline-reconciler.js';
+import {runApproachTerminalPass,terminalPassDue,TERMINAL_SCHEDULE} from '../src/approach-terminal-schedule.js';
+import {extensionIdentity} from '../src/approach-terminals.js';
+import {ClimbingRecordSchema,type ClimbingRecord} from '../../../src/climbing/model.js';
+import {nearestOnOutline} from '../../../src/climbing/approach-terminal.js';
+import {approachGeometry} from '../../../src/climbing/access-presentation.js';
+import type {SectorPolygon} from '../../../src/map/approach-clip.js';
+
+describe('approach terminal pass timing',()=>{
+  it('waits for the reviewed first pass, then follows changes on the outline schedule',()=>{
+    expect(terminalPassDue(TERMINAL_SCHEDULE,{seeded:false,changes:5,oldestMs:0,newestMs:0},Infinity)).toBeNull();
+    expect(terminalPassDue(TERMINAL_SCHEDULE,{seeded:true,changes:0,oldestMs:0,newestMs:0},Infinity)).toBeNull();
+    expect(terminalPassDue(TERMINAL_SCHEDULE,{seeded:true,changes:1,oldestMs:1000,newestMs:1000},Infinity)).toBe(29_000);
+  });
+});
+
+// The user (2026-11-10): the approach line itself must touch its sector's border, and keep touching it as the border
+// changes; no dashed connector. The owner stores the end: a cut, or a generated extension, against the published outline.
+const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
+(connectionString?describe:describe.skip)('approach terminals',()=>{
+  let admin:pg.Pool,pool:pg.Pool,store:ClimbingStore,database:string;
+  const actor={id:'synthetic-approach-editor',decisionId:'synthetic-decision'};
+  const point=(x:number,y=40)=>({type:'Point' as const,coordinates:[x,y] as [number,number]});
+  const record=(kind:ClimbingRecord['kind'],parentId:string|null,extra:Partial<ClimbingRecord>={},id=randomUUID()):ClimbingRecord=>ClimbingRecordSchema.parse({
+    id,revision:0,kind,parentId,name:'Terminal fixture '+kind,description:'',visibility:'PUBLIC',stage:'DEVELOPMENT_ADVANCED',generated:false,
+    spatial:{point:null,footprint:null,precision:'UNKNOWN',horizontalUncertaintyMetres:null,evidenceIds:[]},
+    sources:[],characteristics:[],media:[],establishment:[],grade:null,sectorIds:[],sectorId:null,parkingId:null,segmentIds:[],line:null,...extra});
+  const boulder=(parent:string,x:number,y=40)=>{const r=record('BOULDER',parent);
+    return {...r,spatial:{...r.spatial,point:point(x,y),precision:'APPROXIMATE' as const,horizontalUncertaintyMetres:5}};};
+  const create=async(r:ClimbingRecord)=>{await store.create(actor,randomUUID(),r);return r.id;};
+  const state=async(id:string)=>(await pool.query('SELECT revision::int revision,state FROM climbing.records WHERE id=$1',[id])).rows[0];
+  const edit=async(id:string,patch:Record<string,unknown>)=>store.edit(actor,id,{mutationId:randomUUID(),expectedRevision:(await state(id)).revision,reset:[],patch});
+  const graph=async()=>new Map((await pool.query('SELECT state FROM climbing.records')).rows.map(row=>[row.state.record.id,row.state.record as ClimbingRecord]));
+  const outline=async(id:string)=>(await pool.query('SELECT footprint FROM climbing.outline_shapes WHERE record_id=$1',[id])).rows[0].footprint as SectorPolygon;
+  const westmost=(polygon:SectorPolygon)=>{const ring=(polygon.type==='Polygon'?polygon.coordinates[0]:polygon.coordinates[0]![0])!;
+    return ring.reduce((a,b)=>b[0]!<a[0]!?b:a) as [number,number];};
+  const mx=(metres:number)=>metres/(111_320*Math.cos(40*Math.PI/180));
+  const region=randomUUID(),area=randomUUID(),sector=randomUUID(),parking=randomUUID(),segment=randomUUID(),approach=randomUUID();
+  let boulders:string[]=[];
+
+  beforeAll(async()=>{
+    const url=new URL(connectionString!);
+    if(!['127.0.0.1','localhost'].includes(url.hostname)||url.pathname!=='/climbing_test')throw Error('Isolated synthetic database required');
+    admin=new pg.Pool({connectionString});database='approach_terminals_'+randomUUID().replaceAll('-','');
+    await admin.query(`CREATE DATABASE ${database}`);url.pathname='/'+database;pool=new pg.Pool({connectionString:url.href,options:'-c jit=off'});
+    await pool.query('CREATE EXTENSION postgis');
+    for(const file of ['001_core.sql','002_backfill.sql','003_read_scope.sql','004_projection_scope.sql','005_source_ledger.sql','006_editor_archive.sql',
+      '007_editor_evidence.sql','008_grouping.sql','009_media_providers.sql','010_container_levels.sql','011_import_findings.sql',
+      '012_reference_trigger_paths.sql','013_outline_reconciler.sql','014_approach_terminals.sql'])
+      await pool.query(await readFile(new URL('../../../db/climbing/'+file,import.meta.url),'utf8'));
+    store=new ClimbingStore(pool);
+    await create(record('REGION',null,{},region));await create(record('AREA',region,{},area));await create(record('SECTOR',area,{},sector));
+    boulders=[await create(boulder(sector,-8)),await create(boulder(sector,-8.001)),await create(boulder(sector,-8.0005,40.001))];
+    await reconcileOutlines(pool);
+    // The walk comes from the west and stops 15 m short of the sector's published outline.
+    const [x,y]=westmost(await outline(sector));
+    await create(record('PARKING',area,{spatial:{point:point(x-mx(400),y),footprint:null,precision:'APPROXIMATE',horizontalUncertaintyMetres:5,evidenceIds:[]},sectorIds:[sector]},parking));
+    await create(record('PATH_SEGMENT',area,{line:{type:'LineString',coordinates:[[x-mx(400),y],[x-mx(15),y]]}},segment));
+    await create(record('APPROACH',area,{sectorId:sector,parkingId:parking,segmentIds:[segment]},approach));
+  });
+  afterAll(async()=>{await pool?.end();if(admin&&database){await admin.query(`DROP DATABASE ${database}`);await admin.end();}});
+
+  it('previews without writing, then finishes a short walk with a generated extension ending on the outline',async()=>{
+    const before=(await state(approach)).revision;
+    const preview=await store.approachTerminals(undefined,{apply:false});
+    expect(preview.plan.entries).toEqual([expect.objectContaining({approachId:approach,outcome:'EXTENDED',route:'FREE',changed:true})]);
+    expect((await state(approach)).revision).toBe(before);
+    const pass=await runApproachTerminalPass(pool,store,undefined);
+    expect(pass.mutationId).not.toBeNull();
+    const records=await graph(),stored=records.get(approach)!,extension=records.get(extensionIdentity(approach))!;
+    expect(stored.segmentIds).toEqual([segment,extension.id]);
+    expect(stored.approachTerminal).toMatchObject({outcome:'EXTENDED',route:'FREE',extensionId:extension.id});
+    expect(stored.approachTerminal!.gapMetres).toBeCloseTo(15,0);
+    expect(extension).toMatchObject({kind:'PATH_SEGMENT',generated:true});
+    const line=approachGeometry(stored,records)!.coordinates;
+    expect(nearestOnOutline(await outline(sector),line.at(-1)!)!.distance).toBeLessThan(.05);
+    // The authored segment is untouched.
+    expect(records.get(segment)!.line!.coordinates.at(-1)![0]).toBeCloseTo(westmost(await outline(sector))[0]-mx(15),12);
+    expect((await pool.query('SELECT sequence::text FROM climbing.approach_terminal_watermarks')).rows).toHaveLength(1);
+  });
+  it('writes nothing when nothing moved',async()=>{
+    const pass=await runApproachTerminalPass(pool,store,undefined);
+    expect(pass.mutationId).toBeNull();expect(pass.plan.changed.size).toBe(0);
+  });
+  it('follows the outline when the sector grows past the end: the walk is cut and the extension archived',async()=>{
+    await edit(boulders[1]!,{spatial:{point:point(-8.0035),footprint:null,precision:'APPROXIMATE',horizontalUncertaintyMetres:5,evidenceIds:[]}});
+    await reconcileOutlines(pool);
+    await runApproachTerminalPass(pool,store,undefined);
+    const records=await graph(),stored=records.get(approach)!;
+    expect(stored.approachTerminal).toMatchObject({outcome:'CROSSED',extensionId:null});
+    expect(stored.segmentIds).toEqual([segment]);
+    expect(records.get(extensionIdentity(approach))!.stage).toBe('ARCHIVED');
+    const line=approachGeometry(stored,records)!.coordinates;
+    expect(nearestOnOutline(await outline(sector),line.at(-1)!)!.distance).toBeLessThan(.05);
+  });
+  it('regenerates the same extension in place when the outline shrinks back',async()=>{
+    await edit(boulders[1]!,{spatial:{point:point(-8.001),footprint:null,precision:'APPROXIMATE',horizontalUncertaintyMetres:5,evidenceIds:[]}});
+    await reconcileOutlines(pool);
+    await runApproachTerminalPass(pool,store,undefined);
+    const records=await graph();
+    expect(records.get(approach)!.approachTerminal).toMatchObject({outcome:'EXTENDED',extensionId:extensionIdentity(approach)});
+    expect(records.get(extensionIdentity(approach))!.stage).not.toBe('ARCHIVED');
+  });
+  it('treats an extension a person edited as theirs: never regenerated, extended beyond only if needed',async()=>{
+    const id=extensionIdentity(approach),current=(await graph()).get(id)!.line!.coordinates;
+    // The person redraws the end with an extra vertex but keeps it on the border.
+    const middle=[(current[0]![0]+current.at(-1)![0])/2,current[0]![1]+.00001];
+    await edit(id,{line:{type:'LineString',coordinates:[current[0],middle,current.at(-1)]}});
+    await runApproachTerminalPass(pool,store,undefined);
+    const records=await graph(),stored=records.get(approach)!;
+    expect(stored.approachTerminal).toMatchObject({adoptedIds:[id],extensionId:null});
+    expect(['ON_BORDER','CROSSED']).toContain(stored.approachTerminal!.outcome);
+    expect(stored.segmentIds).toEqual([segment,id]);
+    expect(records.get(id)!.line!.coordinates).toHaveLength(3);
+  });
+  it('reports a gap too wide to bridge instead of drawing a line',async()=>{
+    const [x,y]=westmost(await outline(sector)),far=randomUUID(),walk=randomUUID();
+    await create(record('PATH_SEGMENT',area,{line:{type:'LineString',coordinates:[[x-mx(500),y+.0001],[x-mx(120),y+.0001]]}},far));
+    await create(record('APPROACH',area,{sectorId:sector,parkingId:parking,segmentIds:[far]},walk));
+    await runApproachTerminalPass(pool,store,undefined);
+    const stored=(await graph()).get(walk)!;
+    expect(stored.approachTerminal).toMatchObject({outcome:'UNREACHED',extensionId:null,route:null});
+    expect(stored.segmentIds).toEqual([far]);
+    const finding=(await pool.query("SELECT detail FROM climbing.import_findings WHERE record_id=$1 AND code='approach_border_unreached'",[walk])).rows;
+    expect(finding).toHaveLength(1);expect(finding[0].detail.gapMetres).toBeGreaterThan(100);
+  });
+});

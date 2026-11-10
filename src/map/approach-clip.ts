@@ -89,18 +89,3 @@ export function withoutSpurs(coordinates:readonly ApproachPoint[],spurMetres=15,
   }
   return line;
 }
-/** A path that stops short of its sector: cut where it comes nearest the border and join it there by the shortest
- * straight step, so the approach always meets the sector's current edge. Gaps wider than `maxGapMetres` are left. */
-export function meetSectorEdge(polygon:SectorPolygon,coordinates:readonly ApproachPoint[],maxGapMetres=150):[number,number][]|undefined{
-  const rings=polygon.type==='MultiPolygon'?polygon.coordinates.flat():polygon.coordinates;
-  if(coordinates.length<2||!rings.length)return undefined;
-  let best:{vertex:number;distance:number;edge:[number,number]}|undefined;
-  for(let i=0;i<coordinates.length;i++){
-    for(const ring of rings){const found=ring.length>1?project(ring,coordinates[i]!):undefined;
-      if(found&&(!best||found.distance<best.distance-1e-6))best={vertex:i,distance:found.distance,edge:found.coordinate};}
-  }
-  if(!best||best.distance>maxGapMetres)return undefined;
-  const kept=coordinates.slice(0,best.vertex+1).map(c=>[c[0]!,c[1]!] as [number,number]);
-  if(best.distance>1e-3)kept.push(best.edge);
-  return kept.length>=2?kept:undefined;
-}

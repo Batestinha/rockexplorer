@@ -13,7 +13,9 @@ function fixture(){
     boulder=record('boulder','LOW_CLIFF','sector'),problem=record('problem','PROBLEM','boulder'),
     parking={...record('parking','PARKING'),sectorIds:['sector','other']},segment={...record('segment','PATH_SEGMENT'),
       line:{type:'LineString' as const,coordinates:[[0,0],[1,0]] as [number,number][]}},
-    approach={...record('approach','APPROACH','region'),sectorId:'sector',parkingId:'parking',segmentIds:['segment']};
+    approach={...record('approach','APPROACH','region'),sectorId:'sector',parkingId:'parking',segmentIds:['segment'],
+      // The owner stored where the walk first enters the sector (approach-terminal); the explorer draws that.
+      approachTerminal:{outcome:'CROSSED' as const,cut:{segment:0,at:[0.7,0] as [number,number]},extensionId:null,route:null,gapMetres:null,outlineSha256:'c'.repeat(64)}};
   problem.grade={system:'FONT',value:'6A'};
   sector.spatial.footprint={type:'Polygon',coordinates:[[[0.7,-0.1],[1.1,-0.1],[1.1,0.1],[0.7,0.1],[0.7,-0.1]]]};
   const records=[region,sector,other,boulder,problem,parking,segment,approach];

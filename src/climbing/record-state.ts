@@ -136,6 +136,13 @@ export function resolveRecordState(state:RecordState):ClimbingRecord{
     if(fields.presentation){const ids=new Set(fields.media.map(media=>media.id)),order=fields.presentation.mediaOrder.filter(id=>ids.has(id));
       fields.presentation={...fields.presentation,mediaOrder:[...order,...fields.media.map(media=>media.id).filter(id=>!order.includes(id))]};}
   }
+  // Only the owner writes an approach's terminal. Its generated extension, and any extension people have since edited
+  // (adopted), follow the authored segments: the extension is always the last.
+  if(fields.kind==='APPROACH'&&state.derivations?.approachTerminal){
+    const terminal=state.derivations.approachTerminal,owned=new Set([...terminal.adoptedIds??[],...terminal.extensionId?[terminal.extensionId]:[]]);
+    fields.approachTerminal=terminal;
+    fields.segmentIds=[...fields.segmentIds.filter(id=>!owned.has(id)),...terminal.adoptedIds??[],...terminal.extensionId?[terminal.extensionId]:[]];
+  }else delete fields.approachTerminal;
   return ClimbingRecordSchema.parse({...fields,id:state.record.id,revision:state.record.revision+1});
 }
 export function newHumanRecord(record:ClimbingRecord):RecordState{
