@@ -3,8 +3,10 @@ import {extractPartials,refreshStageResources} from '../lib/dataset-refresh-pipe
 
 describe('osm-portugal extract stages (11-10 stall)',()=>{
   it('give every stage that reads the whole extract room for it, and leave the light stages small',()=>{
-    for(const stage of ['outdoor-extract','outdoor-display','geographic-extract','geographic-classify'])
+    for(const stage of ['outdoor-display','geographic-extract','geographic-classify'])
       expect(refreshStageResources('osm-portugal',stage).memoryMiB).toBe(1536);
+    // Node locations in memory (flex_mem) for the outdoor extract only.
+    expect(refreshStageResources('osm-portugal','outdoor-extract').memoryMiB).toBe(3072);
     for(const stage of ['acquire','highways','trails','approaches','geographic-install','native-prepare','navigation-bundle'])
       expect(refreshStageResources('osm-portugal',stage).memoryMiB).toBe(768);
     expect(refreshStageResources('osm-portugal','native-build').memoryMiB).toBe(2048);
