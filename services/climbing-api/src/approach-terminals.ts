@@ -23,7 +23,11 @@ export type TerminalPlan={changed:Map<string,RecordState>;created:Set<string>;en
 type Router=Pick<ImportApproachNetwork,'forLines'>;
 type Point=[number,number];
 
-export const extensionIdentity=(approachId:string)=>'approach-terminal-'+createHash('sha256').update('approach-terminal:v1:'+approachId).digest('hex').slice(0,32);
+/** A generated extension is an ordinary path segment, and access records require UUID segment identities: a stable
+ * name-based UUID (version 5 layout) from the approach. 'approach-terminal-<hex>' (11-10, before 1.13.48) is legacy. */
+export const extensionIdentity=(approachId:string)=>{const h=createHash('sha256').update('approach-terminal:v2:'+approachId).digest('hex');
+  return `${h.slice(0,8)}-${h.slice(8,12)}-5${h.slice(13,16)}-${(8|parseInt(h[16]!,16)&3).toString(16)}${h.slice(17,20)}-${h.slice(20,32)}`;};
+const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
 const active=(state:RecordState|undefined):state is RecordState=>Boolean(state&&state.record.stage!=='ARCHIVED');
 /** A generated extension stays the owner's until a person edits it. */
 const stillGenerated=(state:RecordState|undefined)=>Boolean(state&&state.generatedByOwner&&!state.createdByHuman&&!Object.keys(state.corrections).length);
@@ -53,8 +57,11 @@ export async function planApproachTerminals(graph:ReadonlyMap<string,RecordState
     if(!active(sector)||sector.record.kind!=='SECTOR'||!outline)continue;
     const previous=state.derivations?.approachTerminal,adopted=[...previous?.adoptedIds??[]];
     let extensionId=previous?.extensionId??null;const extension=extensionId?graph.get(extensionId):undefined;
+    // A legacy extension identity is not a UUID and breaks access records: it is archived and drawn again as a UUID segment.
+    const legacy=extensionId&&!UUID.test(extensionId)?extensionId:null;
     if(extensionId&&extension&&!stillGenerated(extension)&&active(extension)){adopted.push(extensionId);extensionId=null;}
-    const owned=new Set([...adopted,...extensionId?[extensionId]:[]]);
+    if(legacy&&extensionId===legacy)extensionId=null;
+    const owned=new Set([...adopted,...extensionId?[extensionId]:[],...legacy&&!adopted.includes(legacy)?[legacy]:[]]);
     const authored=[...approach.segmentIds.filter(id=>!owned.has(id)),...adopted];
     const lines=authored.map(id=>graph.get(id)).filter(active).filter(s=>s.record.kind==='PATH_SEGMENT'&&s.record.line).map(s=>s.record.line!.coordinates);
     if(!lines.length||lines.length!==authored.length)continue;
@@ -84,9 +91,10 @@ export async function planApproachTerminals(graph:ReadonlyMap<string,RecordState
         changed.set(nextExtension,{...next,record:resolveRecordState(next)});touched=true;
       }
     }
-    if(extensionId&&extensionId!==nextExtension&&extension&&stillGenerated(extension)&&active(extension)){
+    const retired=legacy&&!adopted.includes(legacy)?legacy:extensionId;
+    if(retired&&retired!==nextExtension&&extension&&stillGenerated(extension)&&active(extension)){
       const fields={...extension.derivations,stage:'ARCHIVED'} as RecordFields,next:RecordState={...extension,derivations:fields};
-      changed.set(extensionId,{...next,record:resolveRecordState(next)});touched=true;
+      changed.set(retired,{...next,record:resolveRecordState(next)});touched=true;
     }
     const nextApproach:RecordState={...state,derivations:{...state.derivations,approachTerminal:terminal}};
     const resolved=resolveRecordState(nextApproach);
@@ -97,20 +105,27 @@ export async function planApproachTerminals(graph:ReadonlyMap<string,RecordState
       gapMetres:terminal.gapMetres===null?null:Math.round(terminal.gapMetres*10)/10,extensionId:terminal.extensionId,changed:touched,adopted});
   }
   // Parkings: how far each is from a way cars can use, on the pinned network (the import policy holds one too far off).
-  if(router)for(const state of [...graph.values()].sort((a,b)=>a.record.id.localeCompare(b.record.id))){
-    const parking=state.record;
-    if(!active(state)||parking.kind!=='PARKING'||!parking.spatial.point||only)continue;
-    // Every shard the search reaches: a cross and both diagonals of the search box (a road may lie in the next shard).
-    const p=parking.spatial.point.coordinates as ApproachCoordinate,dy=PARKING_ROAD_SEARCH_METRES/111_320,dx=dy/Math.cos(p[1]*Math.PI/180);
-    const box:ApproachCoordinate[][]=[[[p[0]-dx,p[1]],[p[0]+dx,p[1]]],[[p[0],p[1]-dy],[p[0],p[1]+dy]],
-      [[p[0]-dx,p[1]-dy],[p[0]+dx,p[1]+dy]],[[p[0]-dx,p[1]+dy],[p[0]+dx,p[1]-dy]]];
-    const network=await router.forLines(box);if(!network)continue;
-    const found=network.nearest(p,PARKING_ROAD_SEARCH_METRES,true),covered=Boolean(found||network.nearest(p,PARKING_ROAD_SEARCH_METRES,false));
-    const road={distanceMetres:found?Math.round(found.distanceMetres*10)/10:null,searchedMetres:PARKING_ROAD_SEARCH_METRES,covered,networkReleaseId:network.binding.releaseId};
-    if(canonicalValue(state.derivations?.parkingRoad)===canonicalValue(road))continue;
-    const next:RecordState={...state,derivations:{...state.derivations,parkingRoad:road}};
-    changed.set(parking.id,{...next,record:resolveRecordState(next)});
-    parkings.push({parkingId:parking.id,distanceMetres:road.distanceMetres,covered});
+  // One network for the whole pass, and only for parkings not yet measured on this network release: building a routing
+  // graph per parking kept up to four large ones in memory and ran the owner out of heap (11-10 16:44).
+  if(router){
+    const candidates=[...graph.values()].filter(state=>active(state)&&state.record.kind==='PARKING'&&state.record.spatial.point&&!only)
+      .sort((a,b)=>a.record.id.localeCompare(b.record.id));
+    const dy=PARKING_ROAD_SEARCH_METRES/111_320,box=(p:ApproachCoordinate):ApproachCoordinate[][]=>{const dx=dy/Math.cos(p[1]*Math.PI/180);
+      return [[[p[0]-dx,p[1]],[p[0]+dx,p[1]]],[[p[0],p[1]-dy],[p[0],p[1]+dy]],[[p[0]-dx,p[1]-dy],[p[0]+dx,p[1]+dy]],[[p[0]-dx,p[1]+dy],[p[0]+dx,p[1]-dy]]];};
+    // The release is read from a one-point probe (cached shards), so unchanged parkings cost nothing.
+    const first=candidates[0]?.record.spatial.point?.coordinates as ApproachCoordinate|undefined;
+    const release=first?(await router.forLines([[first,first]]))?.binding.releaseId:undefined;
+    const due=candidates.filter(state=>!state.derivations?.parkingRoad||state.derivations.parkingRoad.networkReleaseId!==release);
+    const network=release&&due.length?await router.forLines(due.flatMap(state=>box(state.record.spatial.point!.coordinates as ApproachCoordinate))):undefined;
+    if(network)for(const state of due){
+      const parking=state.record,p=parking.spatial.point!.coordinates as ApproachCoordinate;
+      const found=network.nearest(p,PARKING_ROAD_SEARCH_METRES,true),covered=Boolean(found||network.nearest(p,PARKING_ROAD_SEARCH_METRES,false));
+      const road={distanceMetres:found?Math.round(found.distanceMetres*10)/10:null,searchedMetres:PARKING_ROAD_SEARCH_METRES,covered,networkReleaseId:network.binding.releaseId};
+      if(canonicalValue(state.derivations?.parkingRoad)===canonicalValue(road))continue;
+      const next:RecordState={...state,derivations:{...state.derivations,parkingRoad:road}};
+      changed.set(parking.id,{...next,record:resolveRecordState(next)});
+      parkings.push({parkingId:parking.id,distanceMetres:road.distanceMetres,covered});
+    }
   }
   return {changed,created,entries,parkings};
 }

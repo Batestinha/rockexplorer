@@ -9,6 +9,7 @@ import {extensionIdentity} from '../src/approach-terminals.js';
 import {ClimbingRecordSchema,type ClimbingRecord} from '../../../src/climbing/model.js';
 import {nearestOnOutline} from '../../../src/climbing/approach-terminal.js';
 import {approachGeometry} from '../../../src/climbing/access-presentation.js';
+import {projectAccess} from '../../../src/climbing/access-projection.js';
 import type {SectorPolygon} from '../../../src/map/approach-clip.js';
 
 describe('approach terminal pass timing',()=>{
@@ -77,11 +78,31 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
     expect(stored.approachTerminal).toMatchObject({outcome:'EXTENDED',route:'FREE',extensionId:extension.id});
     expect(stored.approachTerminal!.gapMetres).toBeCloseTo(15,0);
     expect(extension).toMatchObject({kind:'PATH_SEGMENT',generated:true});
+    // Access records require UUID segment identities (11-10: a non-UUID extension broke projectAccess).
+    expect(extension.id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u);
+    expect(()=>projectAccess([...records.values()])).not.toThrow();
     const line=approachGeometry(stored,records)!.coordinates;
     expect(nearestOnOutline(await outline(sector),line.at(-1)!)!.distance).toBeLessThan(.05);
     // The authored segment is untouched.
     expect(records.get(segment)!.line!.coordinates.at(-1)![0]).toBeCloseTo(westmost(await outline(sector))[0]-mx(15),12);
     expect((await pool.query('SELECT sequence::text FROM climbing.approach_terminal_watermarks')).rows).toHaveLength(1);
+  });
+  it('replaces a legacy non-UUID extension with a UUID one, archiving the old segment',async()=>{
+    const [x,y]=westmost(await outline(sector)),walk=randomUUID(),seg=randomUUID(),legacy='approach-terminal-'+'a'.repeat(32);
+    await create(record('PATH_SEGMENT',area,{line:{type:'LineString',coordinates:[[x-mx(300),y+.0003],[x-mx(12),y+.0003]]}},seg));
+    await create(record('APPROACH',area,{sectorId:sector,parkingId:parking,segmentIds:[seg]},walk));
+    // As written before 1.13.48: the generated segment under its old identity, appended by the approach's terminal.
+    const fields={...record('PATH_SEGMENT',area,{generated:true,line:{type:'LineString',coordinates:[[x-mx(12),y+.0003],[x,y+.0003]]}},legacy)};
+    const {id:_i,revision:_r,...segmentFields}=fields;
+    await pool.query('INSERT INTO climbing.records(id,revision,state) VALUES($1,1,$2)',[legacy,JSON.stringify({record:{...fields,revision:1},createdByHuman:false,generatedByOwner:true,contributions:[],corrections:{},derivations:segmentFields})]);
+    const a=(await pool.query('SELECT state FROM climbing.records WHERE id=$1',[walk])).rows[0].state;
+    a.derivations={...a.derivations,approachTerminal:{outcome:'EXTENDED',cut:null,extensionId:legacy,route:'FREE',gapMetres:12,outlineSha256:'d'.repeat(64)}};
+    a.record={...a.record,segmentIds:[seg,legacy],approachTerminal:a.derivations.approachTerminal,revision:a.record.revision+1};
+    await pool.query('UPDATE climbing.records SET revision=revision+1,state=$2 WHERE id=$1',[walk,JSON.stringify(a)]);
+    await runApproachTerminalPass(pool,store,undefined);
+    const records=await graph(),stored=records.get(walk)!,ext=extensionIdentity(walk);
+    expect(stored.segmentIds).toEqual([seg,ext]);expect(records.get(legacy)!.stage).toBe('ARCHIVED');
+    expect(()=>projectAccess([...records.values()])).not.toThrow();
   });
   it('writes nothing when nothing moved',async()=>{
     const pass=await runApproachTerminalPass(pool,store,undefined);
