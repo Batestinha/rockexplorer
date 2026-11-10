@@ -167,4 +167,52 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
     const finding=(await pool.query("SELECT detail FROM climbing.import_findings WHERE record_id=$1 AND code='approach_border_unreached'",[walk])).rows;
     expect(finding).toHaveLength(1);expect(finding[0].detail.gapMetres).toBeGreaterThan(100);
   });
+  it('stores a head trim and an extension attached to a tail cut, stays stable, then detaches on an authored edit',async()=>{
+    const isolated=randomUUID(),localParking=randomUUID(),walk=randomUUID(),seg=randomUUID();
+    await create(record('SECTOR',area,{},isolated));
+    const localBoulders:string[]=[];
+    for(const [bx,by] of [[-7.99,40],[-7.991,40],[-7.9905,40.001]])localBoulders.push(await create(boulder(isolated,bx!,by!)));
+    await reconcileOutlines(pool);
+    const [x,y]=westmost(await outline(isolated));
+    await create(record('PARKING',area,{spatial:{point:point(x-mx(300),y),footprint:null,precision:'APPROXIMATE',horizontalUncertaintyMetres:5,evidenceIds:[]},sectorIds:[isolated]},localParking));
+    const coordinates=[[x-mx(300),y],[x-mx(306),y],[x-mx(25),y],[x-mx(15),y+.00005]];
+    await create(record('PATH_SEGMENT',area,{line:{type:'LineString',coordinates}},seg));
+    await create(record('APPROACH',area,{sectorId:isolated,parkingId:localParking,segmentIds:[seg]},walk));
+    await store.approachTerminals(undefined,{apply:true,only:new Set([walk])});
+    const records=await graph(),stored=records.get(walk)!,ext=records.get(extensionIdentity(walk))!;
+    expect(stored.approachTerminal).toMatchObject({start:{segment:0},cut:{segment:0},extensionId:ext.id});
+    expect(ext.line!.coordinates[0]).toEqual(stored.approachTerminal!.cut!.at);
+    expect(records.get(seg)!.line!.coordinates).toEqual(coordinates);
+    expect(()=>projectAccess([...records.values()])).not.toThrow();
+    expect(nearestOnOutline(await outline(isolated),approachGeometry(stored,records)!.coordinates.at(-1)!)!.distance).toBeLessThan(.05);
+    const again=await store.approachTerminals(undefined,{apply:false,only:new Set([walk])});
+    expect(again.plan.changed.size).toBe(0);
+    // Moving the authored line makes the old cut stale. The edit succeeds and its extension is detached.
+    await edit(seg,{line:{type:'LineString',coordinates:coordinates.map(([px,py])=>[px!,py!+.0002])}});
+    const edited=(await graph()).get(walk)!;
+    expect(edited.segmentIds).toEqual([seg]);expect(edited.approachTerminal).toBeUndefined();
+    await edit(seg,{line:{type:'LineString',coordinates}});
+    await store.approachTerminals(undefined,{apply:true,only:new Set([walk])});
+    const regenerated=(await graph()).get(ext.id)!.line!.coordinates;
+    const revised=[regenerated[0]!,[(regenerated[0]![0]+regenerated.at(-1)![0])/2,regenerated[0]![1]+.000001],regenerated.at(-1)!];
+    await edit(ext.id,{line:{type:'LineString',coordinates:revised}});
+    await store.approachTerminals(undefined,{apply:true,only:new Set([walk])});
+    const adopted=(await graph()).get(walk)!;
+    expect(adopted.approachTerminal).toMatchObject({adoptedIds:[ext.id],adoptedJoins:[{segment:0,nextSegment:1}],extensionId:null});
+    expect((await graph()).get(ext.id)!.line!.coordinates).toEqual(revised);
+    // Move the sector away: the edited segment stays authored and a distinct generated extension finishes it.
+    for(const id of localBoulders){const b=(await graph()).get(id)!;
+      await edit(id,{spatial:{...b.spatial,point:point(b.spatial.point!.coordinates[0]!+.0002,b.spatial.point!.coordinates[1]!)}});}
+    await reconcileOutlines(pool);
+    await store.approachTerminals(undefined,{apply:true,only:new Set([walk])});
+    const moved=await graph(),finished=moved.get(walk)!;
+    expect(finished.approachTerminal!.extensionId).toBe(extensionIdentity(walk,1));
+    expect(finished.approachTerminal!.extensionId).not.toBe(ext.id);
+    expect(moved.get(ext.id)!.line!.coordinates).toEqual(revised);
+    expect(moved.get(seg)!.line!.coordinates).toEqual(coordinates);
+    expect(()=>projectAccess([...moved.values()])).not.toThrow();
+    expect(nearestOnOutline(await outline(isolated),approachGeometry(finished,moved)!.coordinates.at(-1)!)!.distance).toBeLessThan(.05);
+    expect((await store.approachTerminals(undefined,{apply:false,only:new Set([walk])})).plan.changed.size).toBe(0);
+  });
+
 });

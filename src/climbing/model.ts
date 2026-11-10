@@ -3,7 +3,7 @@ import {CharacteristicMutationValueSchema} from './characteristics.js';
 import {TopoPresentationSchema} from '../model.js';
 import {ApproachSectionSchema,joinApproachCoordinates} from './approach-network.js';
 import {CoordinateSchema,PointSchema} from './source-common.js';
-import {ApproachTerminalSchema} from './approach-terminal.js';
+import {ApproachTerminalSchema,continuousTerminalLine} from './approach-terminal.js';
 import {AccessMetadataSchema} from './access-metadata.js';
 import {SourceAccessEstimateSchema} from './access-notes.js';
 export {CoordinateSchema,PointSchema} from './source-common.js';
@@ -170,8 +170,10 @@ export const ClimbingRecordSchema=z.object({
     if(record.kind!=='APPROACH')issue('Only a complete approach has a terminal');
     else{const t=record.approachTerminal;
       if(t.extensionId&&record.segmentIds.at(-1)!==t.extensionId)issue('An approach extension is its last segment');
-      if(t.extensionId&&t.cut)issue('An approach is either cut or extended');
-      if(t.cut&&t.cut.segment>=record.segmentIds.length)issue('An approach cut names one of its segments');}
+      const authored=record.segmentIds.length-(t.extensionId?1:0);
+      if(t.cut&&t.cut.segment>=authored)issue('An approach cut names one of its authored segments');
+      if(t.start&&t.start.segment>=authored)issue('An approach start names one of its authored segments');
+      if(t.adoptedJoins?.some(join=>join.nextSegment<=join.segment||join.nextSegment>=authored))issue('An adopted join connects ordered authored segments');}
   }
   if(record.sourceAccess&&record.kind!=='APPROACH')issue('Source access estimates belong to approaches');
   if(record.access&&!['SECTOR','PARKING','APPROACH','PATH_SEGMENT'].includes(record.kind))issue('Access metadata belongs to access records and sector preferences');
@@ -243,11 +245,8 @@ export function assertClimbingGraph(records:readonly ClimbingRecord[]):void{
     for(const id of record.segmentIds)requireKind(id,['PATH_SEGMENT'],record,'segmentIds');
     for(const media of record.media)for(const id of media.problemIds)requireKind(id,['PROBLEM'],record,'media');
     if(record.kind==='APPROACH'){
-      let end:[number,number]|undefined;
-      for(const id of record.segmentIds){const points=byId.get(id)!.line!.coordinates;
-        if(end&&(end[0]!==points[0]![0]||end[1]!==points[0]![1]))throw Error('Approach segments must form a continuous ordered path');
-        end=points[points.length-1]!;
-      }
+      const lines=record.segmentIds.map(id=>byId.get(id)!.line!.coordinates);
+      if(!continuousTerminalLine(lines,record.approachTerminal))throw Error('Approach segments must form a continuous ordered path');
     }
   }
 }

@@ -1,4 +1,5 @@
 import {z} from 'zod';
+import {continuousTerminalLine} from './approach-terminal.js';
 import {ApproachCreateRequestV3Schema,ApproachIdentityPatchV3Schema,ApproachMembershipPatchV3Schema,
   ApproachPathPatchV3Schema,ApproachRecordV3Schema,ApproachRetireV3Schema,ApproachSegmentPatchV3Schema,
   type ApproachRecordV3,type ApproachPathRecordV3,type ApproachOwnerContextV3Schema} from './access-v3.js';
@@ -20,10 +21,12 @@ export function requireApproachOwnerContextV3(record:ApproachRecordV3,associatio
     if(geometry)equalRevision(record.paths.find(p=>p.pathId===owner.pathId)!.geometryRevision,saved.geometryRevision,'Path geometry');
   }
 }
-export function resolveApproachPathV3(record:Pick<ApproachRecordV3,'segments'>,path:Pick<ApproachPathRecordV3,'segmentIds'>){
-  const coordinates=joinApproachCoordinates(path.segmentIds.map(id=>{const segment=record.segments.find(s=>s.segmentId===id&&!s.retiredAt);
+export function resolveApproachPathV3(record:Pick<ApproachRecordV3,'segments'>,path:Pick<ApproachPathRecordV3,'segmentIds'>&Partial<Pick<ApproachPathRecordV3,'terminal'>>){
+  const parts=path.segmentIds.map(id=>{const segment=record.segments.find(s=>s.segmentId===id&&!s.retiredAt);
     if(!segment)throw new RockdevSharedApproachError('invalid_geometry','The complete path references a missing segment');
-    return joinApproachCoordinates(segment.sections.map(section=>section.coordinates));}));
+    return joinApproachCoordinates(segment.sections.map(section=>section.coordinates));});
+  const coordinates=path.terminal?continuousTerminalLine(parts,path.terminal):joinApproachCoordinates(parts);
+  if(!coordinates)throw new RockdevSharedApproachError('invalid_geometry','Approach sections must form a connected ordered path');
   const distanceMetres=approachLength(coordinates);
   if(distanceMetres<=0||distanceMetres>100_000)throw new RockdevSharedApproachError('invalid_geometry','A complete approach must be longer than zero and at most 100 km');
   return {coordinates,distanceMetres};

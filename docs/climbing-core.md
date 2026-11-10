@@ -1390,3 +1390,10 @@ Shared presentation only. There is no owner API or schema change.
 - `TopoViewer` orders its problem rows with `groupProblemVariants`. A problem passed with `variantOfId` (`TopoProblemDetails.variantOfId`) is listed right after its main problem.
 - A variant with no route on that topo is tagged "Variant · No line of its own". This matches Rockdev D12b-3; the user checked it on Karma da Serra and its stand start.
 - Lists without variants are unchanged, and a variant whose main problem is not on the topo keeps its place.
+
+
+### Approach endpoint hooks (1.13.54)
+
+The owner may store `approachTerminal.start` to join the parking directly to a point on an authored segment. It may also store a tail `cut` together with `extensionId`: the generated extension starts at that retained authored point. These metadata trims remove short head hooks and extensions that double back, while preserving every authored segment coordinate. Free joins remain bounded to 40 m; the bounded endpoint search does not flatten longer trail curvature. A shortened end stops at its first sector-outline crossing, including concave outlines. Readers ignore stale trims and detached extensions until the owner recomputes them. When a person edits a cut-attached extension, `adoptedJoins` retains that attachment without changing authored geometry; a later boundary move creates a distinct generated extension and preserves the edited segment.
+
+Deploy RockDB and Rockdev readers from the same immutable 1.13.54 package before the owner writes this optional metadata. Regenerate and verify exported schemas in each consumer, including platform's rockdev-cache; Rockingest's source-claim schemas do not contain owner terminal records and remain unchanged. Validate the owner plan in a rolled-back transaction before applying it; unchanged records remain unwritten.
