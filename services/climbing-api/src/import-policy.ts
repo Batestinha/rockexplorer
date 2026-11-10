@@ -183,7 +183,8 @@ export function evaluateImportPolicy(states:ReadonlyMap<string,RecordState>):Imp
       if(served.length){const nearest=Math.min(...served.map(p=>approachMetres([x,y],p)));
         if(nearest>PARKING_PLAUSIBLE_METRES)note(record,'parking_far_from_sectors',{nearestMetres:Math.round(nearest)});}
       const road=record.parkingRoad;
-      if(road&&(road.distanceMetres===null||road.distanceMetres>PARKING_ROAD_METRES))
+      // Only where the network maps ways here: an uncovered area says nothing about the parking.
+      if(road?.covered&&(road.distanceMetres===null||road.distanceMetres>PARKING_ROAD_METRES))
         note(record,'parking_off_road',{distanceMetres:road.distanceMetres===null?null:Math.round(road.distanceMetres),searchedMetres:road.searchedMetres});
     }
   }
