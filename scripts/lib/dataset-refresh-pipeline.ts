@@ -16,11 +16,20 @@ import {TileType} from 'pmtiles';
 
 export const NATIVE_IMAGE='ghcr.io/valhalla/valhalla@sha256:18cb42988e03c70dc4bc4ca095a259ec4db5e5df928be65956fc1c64c280b47a';
 export const OSM_STAGES=['acquire','outdoor-extract','outdoor-display','highways','trails','approaches','geographic-extract','geographic-classify','geographic-install','native-prepare','native-build','navigation-bundle','publish'] as const;
+/** OSM stages that read the whole Portugal extract. At 768 MiB the outdoor extract thrashed its memory limit (2 GB read
+ * for a 428 MB PBF, 11-10) while its label index wrote behind it, which stalled the host. */
+const OSM_WIDE_STAGES=['outdoor-extract','outdoor-display','geographic-extract','geographic-classify'];
 export function refreshStageResources(key:string,stage:string){
-  return {memoryMiB:stage==='publish'||stage==='native-build'?2048:key==='osm-portugal'&&['outdoor-display','geographic-classify'].includes(stage)||key==='geology'&&stage==='tiles'?1536:768,
+  return {memoryMiB:stage==='publish'||stage==='native-build'?2048:key==='osm-portugal'&&OSM_WIDE_STAGES.includes(stage)||key==='geology'&&stage==='tiles'?1536:768,
     growthGiB:key==='osm-portugal'?({acquire:2,'outdoor-extract':14,'outdoor-display':24,highways:4,trails:4,approaches:3,
       'geographic-extract':14,'geographic-classify':20,'geographic-install':12,'native-prepare':1,'native-build':12,'navigation-bundle':2,publish:10} as Record<string,number>)[stage]??2:
       key==='protomaps'?8:key==='geology'?8:2};
+}
+/** What an interrupted extract leaves behind and its next attempt must remove first: each extract script refuses to
+ * replace an artifact. The outdoor extract also keeps a label index beside its output. */
+export function extractPartials(work:string,prefix:'outdoor'|'geographic'){
+  const output=join(work,prefix+'.geojsonseq');
+  return [output,join(work,prefix+'.index'),...(prefix==='outdoor'?[output+'.labels.sqlite']:[])];
 }
 export async function fileBinding(path:string,maximum=16*1024**3){
   const fd=await open(path,constants.O_RDONLY|constants.O_NOFOLLOW);
@@ -103,7 +112,8 @@ export async function buildDatasetStage(claim:BuildClaim,root:string,pool:pg.Poo
     if(claim.stage==='outdoor-extract'||claim.stage==='geographic-extract'){
       const prefix=claim.stage==='outdoor-extract'?'outdoor':'geographic',receipt=join(work,prefix+'-extraction.json');
       if(!await exists(receipt)){
-        const output=join(work,prefix+'.geojsonseq'),index=join(work,prefix+'.index');await rm(output,{force:true});await rm(index,{force:true});
+        const output=join(work,prefix+'.geojsonseq'),index=join(work,prefix+'.index');
+        for(const partial of extractPartials(work,prefix))await rm(partial,{force:true});
         await py(prefix==='outdoor'?'extract-outdoor-features.py':'extract-geographic-search.py',['--source',pbf,'--source-url',input.url,'--source-sha256',input.sha256,
           '--output',output,'--receipt',receipt,'--node-index',index,'--heavy-lock',join(root,'extract.lock')]);
       }
