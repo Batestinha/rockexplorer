@@ -9,7 +9,7 @@ import {buildNavigationBundle} from '../build-navigation-bundle.js';
 import {importGeographicSearch} from '../import-geographic-search.js';
 import {exportGeographicSnapshot,installGeographicSnapshot} from '../geographic-snapshot-copy.js';
 import {buildApproachNetworkArtifacts} from '../approach-network-artifacts.js';
-import {boundedJson,providerResponse,runDatasetCommand} from './dataset-refresh-providers.js';
+import {boundedJson,GEOFABRIK_PORTUGAL,pinnedGeofabrikPortugal,providerResponse,runDatasetCommand} from './dataset-refresh-providers.js';
 import type {BuildClaim} from './dataset-refresh-state.js';
 import {openLocalPmtiles} from './local-pmtiles.js';
 import {TileType} from 'pmtiles';
@@ -83,9 +83,12 @@ export async function buildDatasetStage(claim:BuildClaim,root:string,pool:pg.Poo
   if(claim.key!=='osm-portugal')throw Error('Dataset stage needs its acquisition adapter');
   const pbf=join(work,'portugal.osm.pbf'),receiptPath=join(work,'osm-input.json');
   if(claim.stage==='acquire'){
-    const input=z.object({url:z.literal('https://download.geofabrik.de/europe/portugal-latest.osm.pbf'),md5:z.string().regex(/^[a-f0-9]{32}$/u),byteSize:z.number().int().min(1024**2).max(1024**3)}).passthrough().parse(claim.evidence);
+    // Checks made before the redirect existed carry only the "-latest" url.
+    const input=z.object({url:z.literal(GEOFABRIK_PORTUGAL),downloadUrl:z.string().regex(/^https:\/\/download\.geofabrik\.de\/europe\/portugal-\d{6}\.osm\.pbf$/u).optional(),
+      md5:z.string().regex(/^[a-f0-9]{32}$/u),byteSize:z.number().int().min(1024**2).max(1024**3)}).passthrough().parse(claim.evidence);
+    const downloadUrl=input.downloadUrl??await pinnedGeofabrikPortugal(signal);
     if(!await exists(receiptPath)){
-      const partial=pbf+'.partial';await rm(partial,{force:true});const response=await providerResponse(input.url,signal);
+      const partial=pbf+'.partial';await rm(partial,{force:true});const response=await providerResponse(downloadUrl,signal);
       const fd=await open(partial,'wx',0o600),hash=createHash('sha256'),md5=createHash('md5');let bytes=0;
       try{for await(const chunk of response.body!){signal.throwIfAborted();bytes+=chunk.byteLength;if(bytes>input.byteSize)throw Error('OSM input exceeded checked size');
         hash.update(chunk);md5.update(chunk);await fd.write(chunk);}await fd.sync();}finally{await fd.close();}
@@ -93,7 +96,7 @@ export async function buildDatasetStage(claim:BuildClaim,root:string,pool:pg.Poo
         await pool.query("UPDATE rockexplorer.dataset_refresh_schedules SET next_check_at=clock_timestamp() WHERE key='osm-portugal' AND enabled");
         throw Error('OSM download differs from checked checksum; a fresh source check was queued');
       }
-      await rename(partial,pbf);await save(receiptPath,{sha256:hash.digest('hex'),byteSize:bytes,md5:input.md5,url:input.url});
+      await rename(partial,pbf);await save(receiptPath,{sha256:hash.digest('hex'),byteSize:bytes,md5:input.md5,url:downloadUrl});
     }
   }else{
     const input=sourceReceipt.parse(await boundedJson(receiptPath));

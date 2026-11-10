@@ -8,10 +8,28 @@ import type pg from 'pg';
 import {canonicalJson,DatasetObservationSchema,type DatasetObservation} from '@topomare/geography-contracts';
 export const fingerprint=(value:unknown)=>createHash('sha256').update(canonicalJson(value)).digest('hex');
 const ALLOWED=new Set(['download.geofabrik.de','build-metadata.protomaps.dev','build.protomaps.com']);
+const HEADERS={'user-agent':'Rockdev-dataset-refresh/1','accept-encoding':'identity'};
+function approvedProvider(url:string){
+  const u=new URL(url);if(u.protocol!=='https:'||u.username||u.password||u.port&&u.port!=='443'||!ALLOWED.has(u.hostname))throw Error('Unapproved dataset provider URL');return u;
+}
 export async function providerResponse(url:string,signal:AbortSignal,method:'GET'|'HEAD'='GET'){
-  const u=new URL(url);if(u.protocol!=='https:'||u.username||u.password||u.port&&u.port!=='443'||!ALLOWED.has(u.hostname))throw Error('Unapproved dataset provider URL');
-  const r=await fetch(url,{method,redirect:'error',signal,headers:{'user-agent':'Rockdev-dataset-refresh/1','accept-encoding':'identity'}});
+  const u=approvedProvider(url);
+  const r=await fetch(url,{method,redirect:'error',signal,headers:HEADERS});
   if(!r.ok)throw Error(`${u.hostname} returned HTTP ${r.status}`);return r;
+}
+export const GEOFABRIK_PORTUGAL='https://download.geofabrik.de/europe/portugal-latest.osm.pbf';
+const DATED_PORTUGAL=/^\/europe\/portugal-\d{6}\.osm\.pbf$/u;
+/** Geofabrik answers its "-latest" name with a redirect to the dated extract on
+ * the same host. Only that one hop is followed, and the dated file is pinned so a
+ * new extract published mid-download cannot change what is fetched. */
+export async function pinnedGeofabrikPortugal(signal:AbortSignal):Promise<string>{
+  const u=approvedProvider(GEOFABRIK_PORTUGAL),r=await fetch(GEOFABRIK_PORTUGAL,{method:'HEAD',redirect:'manual',signal,headers:HEADERS});
+  if(r.ok)return GEOFABRIK_PORTUGAL;
+  if(![301,302,303,307,308].includes(r.status))throw Error(`${u.hostname} returned HTTP ${r.status}`);
+  const target=new URL(r.headers.get('location')??'',u);
+  if(target.protocol!=='https:'||target.host!==u.host||target.search||target.hash||target.username||target.password||!DATED_PORTUGAL.test(target.pathname))
+    throw Error('Geofabrik redirected away from a dated Portugal extract');
+  return target.href;
 }
 export async function boundedResponse(response:Response,maximum:number){
   const length=response.headers.get('content-length');if(length!==null&&(!/^\d+$/u.test(length)||Number(length)>maximum))throw Error('Dataset metadata exceeds size bound');
@@ -44,12 +62,13 @@ export async function boundedJson(path:string,maximum=1024**2){
 export async function observeDataset(key:string,root:string,token:string,pool:pg.Pool,signal:AbortSignal):Promise<DatasetObservation>{
   const checkRoot=join(root,'checks',token),scriptRoot=resolve(new URL('..',import.meta.url).pathname);
   if(key==='osm-portugal'){
-    const url='https://download.geofabrik.de/europe/portugal-latest.osm.pbf';
-    const md5=(await boundedResponse(await providerResponse(url+'.md5',signal),1024)).toString().trim().match(/^([a-f0-9]{32})\s+\*?portugal-latest\.osm\.pbf$/u)?.[1];
+    const url=GEOFABRIK_PORTUGAL,downloadUrl=await pinnedGeofabrikPortugal(signal),name=downloadUrl.slice(downloadUrl.lastIndexOf('/')+1);
+    const md5Line=(await boundedResponse(await providerResponse(downloadUrl+'.md5',signal),1024)).toString().trim().match(/^([a-f0-9]{32})\s+\*?(\S+)$/u);
+    const md5=md5Line&&md5Line[2]===name?md5Line[1]:undefined;
     if(!md5)throw Error('Geofabrik checksum response is not a Portugal PBF receipt');
-    const head=await providerResponse(url,signal,'HEAD'),byteSize=Number(head.headers.get('content-length'));
+    const head=await providerResponse(downloadUrl,signal,'HEAD'),byteSize=Number(head.headers.get('content-length'));
     if(!Number.isSafeInteger(byteSize)||byteSize<1024**2||byteSize>1024**3)throw Error('Geofabrik PBF size is outside its bound');
-    return {fingerprint:fingerprint({url,md5}),sourcePublishedAt:null,evidence:{url,md5,byteSize,etag:head.headers.get('etag'),lastModified:head.headers.get('last-modified')}};
+    return {fingerprint:fingerprint({url,md5}),sourcePublishedAt:null,evidence:{url,downloadUrl,md5,byteSize,etag:head.headers.get('etag'),lastModified:head.headers.get('last-modified')}};
   }
   if(key==='protomaps'){
     const builds=JSON.parse((await boundedResponse(await providerResponse('https://build-metadata.protomaps.dev/builds.json',signal),4*1024**2)).toString());
