@@ -71,3 +71,14 @@ describe('a withdrawal for a record the owner never had',()=>{
     expect(error).toMatchObject({recordId:'p',contributionKey:'climbing_ingest:source:subject'});
   });
 });
+describe('a stored terminal that no longer fits its segments',()=>{
+  it('is not shown, so re-resolving the approach never fails a write; the walk is drawn whole',async()=>{
+    const {resolveRecordState}=await import('../src/climbing/record-state.js');
+    const {id:_i,revision:_r,...fields}=record('a','APPROACH','area',{sectorId:'sector',segmentIds:['only']});
+    const state={record:{...record('a','APPROACH','area',{sectorId:'sector',segmentIds:['only']}),revision:3},createdByHuman:false,
+      contributions:[{key:'source:a',revision:1,withdrawn:false,fields,claimIds:[]}],corrections:{},
+      derivations:{approachTerminal:{outcome:'CROSSED' as const,cut:{segment:1,at:[0,0] as [number,number]},extensionId:null,route:null,gapMetres:null,outlineSha256:'a'.repeat(64)}}};
+    const resolved=resolveRecordState(state);
+    expect(resolved.approachTerminal).toBeUndefined();expect(resolved.segmentIds).toEqual(['only']);
+  });
+});
