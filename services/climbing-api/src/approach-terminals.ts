@@ -19,7 +19,7 @@ export const APPROACH_TERMINAL_DECISION='approach-terminals:v1';
 export type PublishedOutline={footprint:SectorPolygon;sha256:string};
 export type TerminalPlanEntry={approachId:string;sectorId:string;outcome:ApproachTerminal['outcome'];route:ApproachTerminal['route'];
   gapMetres:number|null;extensionId:string|null;changed:boolean;adopted:string[]};
-export type TerminalPlan={changed:Map<string,RecordState>;created:Set<string>;entries:TerminalPlanEntry[];parkings:{parkingId:string;distanceMetres:number|null}[]};
+export type TerminalPlan={changed:Map<string,RecordState>;created:Set<string>;entries:TerminalPlanEntry[];parkings:{parkingId:string;distanceMetres:number|null;covered:boolean}[]};
 type Router=Pick<ImportApproachNetwork,'forLines'>;
 type Point=[number,number];
 
@@ -100,13 +100,17 @@ export async function planApproachTerminals(graph:ReadonlyMap<string,RecordState
   if(router)for(const state of [...graph.values()].sort((a,b)=>a.record.id.localeCompare(b.record.id))){
     const parking=state.record;
     if(!active(state)||parking.kind!=='PARKING'||!parking.spatial.point||only)continue;
-    const p=parking.spatial.point.coordinates as ApproachCoordinate,network=await router.forLines([[p,p]]);if(!network)continue;
-    const found=network.nearest(p,PARKING_ROAD_SEARCH_METRES,true);
-    const road={distanceMetres:found?Math.round(found.distanceMetres*10)/10:null,searchedMetres:PARKING_ROAD_SEARCH_METRES,networkReleaseId:network.binding.releaseId};
+    // Every shard the search reaches: a cross and both diagonals of the search box (a road may lie in the next shard).
+    const p=parking.spatial.point.coordinates as ApproachCoordinate,dy=PARKING_ROAD_SEARCH_METRES/111_320,dx=dy/Math.cos(p[1]*Math.PI/180);
+    const box:ApproachCoordinate[][]=[[[p[0]-dx,p[1]],[p[0]+dx,p[1]]],[[p[0],p[1]-dy],[p[0],p[1]+dy]],
+      [[p[0]-dx,p[1]-dy],[p[0]+dx,p[1]+dy]],[[p[0]-dx,p[1]+dy],[p[0]+dx,p[1]-dy]]];
+    const network=await router.forLines(box);if(!network)continue;
+    const found=network.nearest(p,PARKING_ROAD_SEARCH_METRES,true),covered=Boolean(found||network.nearest(p,PARKING_ROAD_SEARCH_METRES,false));
+    const road={distanceMetres:found?Math.round(found.distanceMetres*10)/10:null,searchedMetres:PARKING_ROAD_SEARCH_METRES,covered,networkReleaseId:network.binding.releaseId};
     if(canonicalValue(state.derivations?.parkingRoad)===canonicalValue(road))continue;
     const next:RecordState={...state,derivations:{...state.derivations,parkingRoad:road}};
     changed.set(parking.id,{...next,record:resolveRecordState(next)});
-    parkings.push({parkingId:parking.id,distanceMetres:road.distanceMetres});
+    parkings.push({parkingId:parking.id,distanceMetres:road.distanceMetres,covered});
   }
   return {changed,created,entries,parkings};
 }

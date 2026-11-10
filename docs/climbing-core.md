@@ -1307,6 +1307,10 @@ Displayed outlines are calculated from the whole hierarchy: places of one kind s
 
 The owner's database pool had no `error` listener, so the database ending an idle connection (the owner DB recreation of 11-09 20:53) ended the API process until its restart policy brought it back. The pool now logs `climbing-database-idle-connection-lost` and carries on; checked against a throwaway database by terminating an idle backend.
 
+## Parking road distance knows its coverage — 2026-11-10 (1.13.42)
+
+Same owner release (schema 14), found in its production preview. `parkingRoad` is measured over every network shard within the 1 km search, a cross and both diagonals of the box (it read only the parking's own shard, so a road in the next shard went unseen). It also records `covered`: whether the pinned network maps any way at all there. `parking_off_road` holds a parking only where the network covers it. Consumers vendor 1.13.42 or later rather than 1.13.39, since the record schema gained `parkingRoad.covered`.
+
 ## Approaches end on the sector border, and the schema-14 owner release — 2026-11-10 (1.13.39)
 
 Owner schema 14 (migration `014_approach_terminals.sql`, irreversible), with a new owner image. Consumers vendor this package and release their web apps.

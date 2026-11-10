@@ -117,6 +117,8 @@ export const ClimbingRecordSchema=z.object({
     page:z.number().int().positive().max(100_000).nullable(),entryGrade:z.string().max(100).nullable()}).strict()).max(32).optional(),
   /** Owner-written: how far a parking is from the nearest way cars can use, on the pinned way network. */
   parkingRoad:z.object({distanceMetres:z.number().finite().nonnegative().nullable(),searchedMetres:z.number().positive(),
+    /** Whether the pinned network maps any way at all within the search: without one, no distance is known. */
+    covered:z.boolean(),
     networkReleaseId:z.string().min(1).max(240)}).strict().optional(),
   /** Owner-written: where this complete approach ends on its sector's published outline (see approach-terminal). */
   approachTerminal:ApproachTerminalSchema.optional(),

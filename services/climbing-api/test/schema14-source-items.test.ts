@@ -53,12 +53,13 @@ describe('parking plausibility',()=>{
     expect(policy.held.get('p')??[]).not.toContain('grade_misread');
   });
   it('holds a parking too far from any way cars can use',()=>{
-    const off=base('off','PARKING',{parentId:'area',spatial:point(-9,38.5),parkingRoad:{distanceMetres:PARKING_ROAD_METRES+50,searchedMetres:1000,networkReleaseId:'r'}});
-    const none=base('none','PARKING',{parentId:'area',spatial:point(-9,38.5),parkingRoad:{distanceMetres:null,searchedMetres:1000,networkReleaseId:'r'}});
-    const on=base('on','PARKING',{parentId:'area',spatial:point(-9,38.5),parkingRoad:{distanceMetres:12,searchedMetres:1000,networkReleaseId:'r'}});
-    const policy=evaluateImportPolicy(new Map([off,none,on].map(r=>[r.id,imported(r)])));
+    const off=base('off','PARKING',{parentId:'area',spatial:point(-9,38.5),parkingRoad:{distanceMetres:PARKING_ROAD_METRES+50,searchedMetres:1000,covered:true,networkReleaseId:'r'}});
+    const none=base('none','PARKING',{parentId:'area',spatial:point(-9,38.5),parkingRoad:{distanceMetres:null,searchedMetres:1000,covered:true,networkReleaseId:'r'}});
+    const uncovered=base('uncovered','PARKING',{parentId:'area',spatial:point(-9,38.5),parkingRoad:{distanceMetres:null,searchedMetres:1000,covered:false,networkReleaseId:'r'}});
+    const on=base('on','PARKING',{parentId:'area',spatial:point(-9,38.5),parkingRoad:{distanceMetres:12,searchedMetres:1000,covered:true,networkReleaseId:'r'}});
+    const policy=evaluateImportPolicy(new Map([off,none,uncovered,on].map(r=>[r.id,imported(r)])));
     const held=(id:string)=>policy.held.get(id)??[];
-    expect(held('off')).toContain('parking_off_road');expect(held('none')).toContain('parking_off_road');expect(held('on')).not.toContain('parking_off_road');
+    expect(held('off')).toContain('parking_off_road');expect(held('none')).toContain('parking_off_road');expect(held('on')).not.toContain('parking_off_road');expect(held('uncovered')).not.toContain('parking_off_road');
   });
   it('measures each parking against the pinned way network once, and again only when it changes',async()=>{
     const parking=base('park','PARKING',{parentId:'area',spatial:point(-9,38.5)});
@@ -66,8 +67,8 @@ describe('parking plausibility',()=>{
       nearest:(_p:unknown,_r:number,drivable:boolean)=>drivable?{coordinate:[-9,38.5003] as [number,number],distanceMetres:33.33,highway:'residential'}:undefined})} as never;
     const graph=new Map([[parking.id,imported(parking)]]);
     const plan=await planApproachTerminals(graph,new Map(),router);
-    expect(plan.parkings).toEqual([{parkingId:'park',distanceMetres:33.3}]);
-    const next=plan.changed.get('park')!;expect(next.record.parkingRoad).toEqual({distanceMetres:33.3,searchedMetres:1000,networkReleaseId:'release-1'});
+    expect(plan.parkings).toEqual([{parkingId:'park',distanceMetres:33.3,covered:true}]);
+    const next=plan.changed.get('park')!;expect(next.record.parkingRoad).toEqual({distanceMetres:33.3,searchedMetres:1000,covered:true,networkReleaseId:'release-1'});
     expect((await planApproachTerminals(new Map([['park',next]]),new Map(),router)).changed.size).toBe(0);
   });
 });
