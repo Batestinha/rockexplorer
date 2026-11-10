@@ -97,10 +97,11 @@ def index_label(connection, feature):
     connection.execute("INSERT OR REPLACE INTO labels VALUES(?,?,?,?,?,?,?)",(feature["id"],name,family,rank,point.x,point.y,json.dumps(feature["geometry"])))
 
 
-def deduplicate_labels(connection, path):
+def suppress_labels(connection):
+    """The labels a covering same-name area owns, decided from the finished label table. The feature pass that
+    writes the output flags them as it goes, so the output is written once instead of rewritten."""
     from shapely.geometry import shape,Point
     from shapely.prepared import prep
-    count=0
     for identity,name,family,rank,raw in connection.execute("SELECT id,name,family,rank,geometry FROM labels WHERE geometry NOT LIKE '%\"Point\"%' ORDER BY rank,id"):
         polygon=shape(json.loads(raw));bounds=polygon.bounds;prepared=prep(polygon)
         families=("poi","building") if family in ("poi","building") else (family,)
@@ -110,23 +111,7 @@ def deduplicate_labels(connection, path):
             if other_family not in families or (rank,identity)>=(other_rank,other) or not prepared.covers(Point(x,y)):continue
             connection.execute("INSERT OR IGNORE INTO suppressed VALUES(?)",(other,))
     connection.commit()
-    temporary=path.with_name(path.name+".labels.partial")
-    if temporary.exists():raise ValueError("Refusing to replace label staging")
-    digest=hashlib.sha256();total=0
-    try:
-        with path.open("r") as source,temporary.open("x") as output:
-            for line in source:
-                feature=json.loads(line)
-                if connection.execute("SELECT 1 FROM suppressed WHERE id=?",(feature["id"],)).fetchone():
-                    feature["properties"]["@label_suppressed"]=True;count+=1
-                encoded=json.dumps(feature,ensure_ascii=False,separators=(",",":"),allow_nan=False)+"\n"
-                data=encoded.encode();digest.update(data);total+=len(data)
-                if total>MAX_OUTPUT_BYTES:raise ValueError("Deduplicated labels exceed output bound")
-                output.write(encoded)
-            output.flush();os.fsync(output.fileno())
-        temporary.replace(path)
-    finally:temporary.unlink(missing_ok=True)
-    return count,digest,total
+    return {identity for (identity,) in connection.execute("SELECT id FROM suppressed")}
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
@@ -174,14 +159,17 @@ def main() -> None:
         raise ValueError("OSM source has no replication timestamp")
     args.output.parent.mkdir(parents=True, exist_ok=True)
     label_index=prepare_label_index(args.source,args.output.with_name(args.output.name+".labels.sqlite"))
-    factory = osmium.geom.GeoJSONFactory(); digest = hashlib.sha256()
-    counts = {"points": 0, "lines": 0, "areas": 0, "invalidGeometry": 0, "oversizedGeometry": 0}
-    total = 0
+    factory = osmium.geom.GeoJSONFactory()
     args.output.parent.mkdir(parents=True, exist_ok=True)
-    with args.output.open("xb") as output:
+    # Two passes over the source (11-10: the old single pass wrote the output and then rewrote all of it to flag
+    # suppressed labels). Pass 1 writes nothing: it fills the label table with exactly the features the output
+    # would label. Suppression is decided from that table; pass 2 writes each feature once, already flagged.
+    def feature_pass(output, suppressed):
+        digest = hashlib.sha256(); total = 0; flagged = 0
+        counts = {"points": 0, "lines": 0, "areas": 0, "invalidGeometry": 0, "oversizedGeometry": 0}
         class Handler(osmium.SimpleHandler):
             def emit(self, obj, kind: str, geometry_fn, overrides=None, identity=None) -> None:
-                nonlocal total
+                nonlocal total, flagged
                 tags = overrides if overrides is not None else {tag.k: tag.v for tag in obj.tags}
                 if not relevant(tags):
                     return
@@ -199,11 +187,16 @@ def main() -> None:
                            "properties": {**tags, "@type": object_type, "@id": str(object_id)},
                            "geometry": json.loads(geometry)}
                 if identity is not None:feature["id"]=identity
-                index_label(label_index,feature)
+                if output is None:
+                    index_label(label_index,feature)
+                    return
                 payload = (json.dumps(feature, ensure_ascii=False, separators=(",", ":"), allow_nan=False) + "\n").encode()
                 if len(payload) > MAX_FEATURE_BYTES:
                     counts["oversizedGeometry"] += 1
                     return
+                if feature["id"] in suppressed:
+                    feature["properties"]["@label_suppressed"] = True; flagged += 1
+                    payload = (json.dumps(feature, ensure_ascii=False, separators=(",", ":"), allow_nan=False) + "\n").encode()
                 total += len(payload)
                 if total > MAX_OUTPUT_BYTES:
                     raise ValueError("Geographic features exceed 12 GiB output bound")
@@ -242,11 +235,16 @@ def main() -> None:
         # limit (11-10: 3.8 GB read, 4.35 GB written in 21 min for a 428 MB PBF). --node-index is still refused if it
         # exists, so a stale index from an older attempt never stands in for this one.
         Handler().apply_file(str(args.source), locations=True, idx="flex_mem", filters=[])
-    # Deduplication looks labels up by name: index them once, after the feature pass filled the table.
+        counts["suppressedLabels"] = flagged
+        return counts, digest, total
+    feature_pass(None, set())
+    # Suppression looks labels up by name: index them once, after the label pass filled the table.
     label_index.execute("CREATE INDEX labels_name ON labels(name,family)")
     label_index.commit()
-    duplicate_labels,digest,total=deduplicate_labels(label_index,args.output)
-    counts["suppressedLabels"]=duplicate_labels
+    suppressed = suppress_labels(label_index)
+    with args.output.open("xb") as output:
+        counts, digest, total = feature_pass(output, suppressed)
+        output.flush(); os.fsync(output.fileno())
     receipt = {"schemaVersion": 1, "contract": "topomare.rockdev.outdoor-extraction.v1",
                "sourceUrl": args.source_url, "sourceSha256": source_hash, "sourceByteSize": source_size,
                "snapshotAt": snapshot_at, "license": "ODbL-1.0", "attribution": "© OpenStreetMap contributors",
