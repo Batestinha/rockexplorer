@@ -32,7 +32,8 @@ export const SourceCharacteristicClaimSchema=z.discriminatedUnion('key',[
 /** A problem the guide prints as a variant of another on the same boulder ("Karma da Serra (stand start)"). The main
  * problem is named by its source subject in the same source; the qualifier is the printed one. */
 export const VariantOfClaimSchema=z.object({schemaVersion:z.literal(1),mainSourceSubjectId:z.string().trim().min(1).max(240),
-  qualifier:z.string().trim().min(1).max(240),printed:z.string().trim().min(1).max(10_000)}).strict();
+  // Five delivered claims carry printed: null (2026-11-10 production); a stored fact must always parse.
+  qualifier:z.string().trim().min(1).max(240),printed:z.string().trim().max(10_000).nullable()}).strict();
 export const VARIANT_OF_FIELD='source_variant_of';
 export const CORE_SOURCE_FIELDS=['served_by_parking','approach_route','characteristic','development_stage',VARIANT_OF_FIELD] as const;
 /** Unknown source fields remain evidence; known shared fields must be usable. */
