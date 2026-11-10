@@ -23,6 +23,7 @@ export function hierarchyFeatures<T extends HierarchyPlace&{lifecycle:string}>(p
           selected:node.key===selectedNodeKey || (place && highlighted.has(place.placeId)) || node.children.some(child=>highlighted.has(child.placeId)),
           dimmed:Boolean(selectedPlaceId&&place&&!highlighted.has(place.placeId)&&!insideSelection(place)),
           sketch:Boolean(place?.sketch),
+          veryRough:Boolean(place?.sketch&&place.veryRough),
         },
       }];
     }),

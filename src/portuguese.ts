@@ -97,6 +97,8 @@ export const portuguese:Record<string,string>={
   "{count} h ago": "há {count} h",
   "{count} days ago": "há {count} dias",
   "running": "em curso",
+  "Very rough position: the guide's sketch places this more than {metres} m from where it may be. It is drawn inside its sector, not at its real position.": "Posição muito aproximada: o croqui do guia coloca-o a mais de {metres} m de onde pode estar. É desenhado dentro do seu setor, não na sua posição real.",
+  "Very rough · the sketch is more than {metres} m out, so it is drawn inside its sector": "Muito aproximado · o croqui está a mais de {metres} m, por isso é desenhado dentro do seu setor",
   "waiting": "em espera",
   "retrying": "a repetir",
   "blocked": "bloqueado",

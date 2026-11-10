@@ -1,4 +1,5 @@
 import {z} from 'zod';
+import {isVeryRough} from './very-rough.js';
 import {ClimbingRecordSchema,RecordIdSchema,PointSchema,LineSchema,FootprintSchema,DevelopmentStageSchema,type ClimbingRecord} from './model.js';
 import {approachGeometry} from './access-presentation.js';
 import {mapSourceIntersectsViewport} from '../map/coverage.js';
@@ -111,7 +112,7 @@ export class ClimbingExplorerIndex{
       byteSize:m.byteSize??null,mimeType:m.mimeType??null,status:m.status==='READY'&&m.sha256&&m.byteSize&&m.mimeType?'READY' as const:'PENDING' as const,
       revisionId:m.versionId??null,attribution:m.attribution??'',...(m.provider?{provider:m.provider,assetId:m.assetId}:{}),...(m.source?{source:m.source}:{})}));
     const direct=this.children.get(id)??[],details:Record<string,unknown>={
-      approximate:r.spatial.precision!=='PRECISE',sketch:r.spatial.precision==='SKETCH',horizontalUncertaintyMetres:r.spatial.horizontalUncertaintyMetres,
+      approximate:r.spatial.precision!=='PRECISE',sketch:r.spatial.precision==='SKETCH',veryRough:isVeryRough(r.spatial),horizontalUncertaintyMetres:r.spatial.horizontalUncertaintyMetres,
       grade:r.grade?.value??null,gradeValue:r.grade?.value??null,gradeSystem:r.grade?.system??null,
       ...(r.kind==='PROBLEM'&&r.variantOfId?{variantOfId:r.variantOfId}:{}),
       characteristics:[...r.characteristics.map(value=>({...value,resolution:'DIRECT'})),

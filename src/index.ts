@@ -27,7 +27,8 @@ export * from './MapHitChooser.js';
 export * from './MapContextMenu.js';
 export * from './GeologyContextDetails.js';
 
-export {PlaceSymbol,ParkingPinSymbol,SketchRingSymbol,SketchOutlineSymbol} from './PlaceSymbol.js';
+export {PlaceSymbol,ParkingPinSymbol,SketchRingSymbol,SketchOutlineSymbol,VeryRoughSymbol} from './PlaceSymbol.js';
+export {VERY_ROUGH_METRES,isVeryRough} from './climbing/very-rough.js';
 export {PlaceArtworkSymbol} from './PlaceArtworkSymbol.js';
 
 export * from './RockTypeTree.js';

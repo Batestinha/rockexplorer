@@ -3,7 +3,8 @@ import {Typography} from 'antd';
 import type {ReactNode} from 'react';
 import {useExplorerLanguage} from './ExplorerProvider.js';
 import {LegendToggleRow,SectorAccessLegend,type ExplorerLegendContent,type LegendGroup,type LegendToggle} from './MapLegend.js';
-import {PlaceSymbol,SketchOutlineSymbol,SketchRingSymbol} from './PlaceSymbol.js';
+import {PlaceSymbol,SketchOutlineSymbol,SketchRingSymbol,VeryRoughSymbol} from './PlaceSymbol.js';
+import {VERY_ROUGH_METRES} from './climbing/very-rough.js';
 import {lifecyclePresentation,placeKindPresentation} from './map/presentation-registry.js';
 import type {PlaceLifecycle} from './map/vocabulary.js';
 
@@ -19,6 +20,12 @@ export const LEGEND_PLACES_DESCRIPTION='Boulders and the sectors, areas and regi
 export const LEGEND_LIFECYCLE_DESCRIPTION='The picture and ring colour identify the object. The small badge shows its review or lifecycle stage.';
 export const SKETCH_RING_LABEL="Drawn from the guide's sketch · the real position is not known";
 export const SKETCH_OUTLINE_LABEL='Sector drawn where its sketch hangs · the real position is not known';
+/** The legend row for a very rough sketch point; `{metres}` is VERY_ROUGH_METRES. */
+export const VERY_ROUGH_LABEL='Very rough · the sketch is more than {metres} m out, so it is drawn inside its sector';
+/** What a place panel says about a very rough sketch point (details.veryRough); `{metres}` is VERY_ROUGH_METRES. */
+export const VERY_ROUGH_NOTICE='Very rough position: the guide\'s sketch places this more than {metres} m from where it may be. It is drawn inside its sector, not at its real position.';
+/** The translated very-rough text with the shared threshold in it. */
+export const veryRoughText=(text:typeof VERY_ROUGH_LABEL|typeof VERY_ROUGH_NOTICE,t:(key:string)=>string)=>t(text).replace('{metres}',String(VERY_ROUGH_METRES));
 export {WHEREABOUTS_LABEL} from './map/place-artwork.js';
 
 export interface PlacesLegendOptions {
@@ -65,7 +72,8 @@ function PlacesLegendBody(options:PlacesLegendOptions) {
       const color=kind==='BOULDER'?undefined:colors[kind];
       return <div key={kind} data-legend-kind={kind}>
         {row(<><PlaceSymbol kind={kind} badge={false}/>{color?<i className="legend-container-boundary" aria-hidden="true" data-container-boundary={kind} style={{borderColor:color}}/>:null}</>,t(placeKindPresentation[kind].label),options.kindToggle?.(kind))}
-        {kind==='BOULDER'&&sketch?<div className="legend-sub-rows"><span className="legend-row"><SketchRingSymbol/><span>{t(SKETCH_RING_LABEL)}</span></span></div>:null}
+        {kind==='BOULDER'&&sketch?<div className="legend-sub-rows"><span className="legend-row"><SketchRingSymbol/><span>{t(SKETCH_RING_LABEL)}</span></span>
+          <span className="legend-row"><VeryRoughSymbol/><span>{veryRoughText(VERY_ROUGH_LABEL,t)}</span></span></div>:null}
         {kind==='SECTOR'&&sketch?<div className="legend-sub-rows"><span className="legend-row"><SketchOutlineSymbol color={color}/><span>{t(SKETCH_OUTLINE_LABEL)}</span></span></div>:null}
         {kind==='SECTOR'&&(shown(options.parking,true)||shown(options.approaches,true))?<SectorAccessLegend parking={shown(options.parking,true)} approaches={shown(options.approaches,true)} parkingToggle={toggleOf(options.parking)} approachesToggle={toggleOf(options.approaches)}/>:null}
       </div>;})}
