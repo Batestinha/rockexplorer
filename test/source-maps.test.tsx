@@ -3,6 +3,7 @@ import {describe,expect,it} from 'vitest';
 import {SourceMaps,sourceMapViews} from '../src/SourceMaps.js';
 import {ExplorerProvider} from '../src/ExplorerProvider.js';
 import {portuguese} from '../src/portuguese.js';
+import {orderedExplorerMedia,presentationForMedia} from '../src/model.js';
 import type {ClimbingRecord} from '../src/climbing/model.js';
 type MediaReference=ClimbingRecord['media'][number];
 
@@ -39,5 +40,11 @@ describe('original guide maps on a place\'s Overview',()=>{
     expect(html).toContain('Página 7');
     expect(html).toContain('Abrir em tamanho grande');
     for(const key of ['Full page','Open large viewer','Original guide maps','Page {page}'])expect(portuguese[key]).toBeTruthy();
+  });
+  it('passes explorer media with guide maps through the shared media helpers',()=>{
+    const map={id:'m',kind:'SOURCE_MAP' as const,status:'READY' as const,sha256:'a'.repeat(64),revisionId:null,attribution:'Guide, p. 3'};
+    const topo={...map,id:'t',kind:'TOPO' as const};
+    expect(orderedExplorerMedia([map,topo]).map(item=>item.id)).toEqual(['t','m']);
+    expect(presentationForMedia(map,{documentId:'m',revisionId:null,sha256:'a'.repeat(64),routes:[]})).toBeUndefined();
   });
 });

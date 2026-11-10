@@ -1331,3 +1331,7 @@ Shared presentation only, on top of owner schema 14 (1.13.39). There is no owner
 - `sourceMapViews(media, url)` turns a record's SOURCE_MAP references into one view per map: the figure (the cropped map), or the page when the map fills it, with its full page, citation and order. A map without its PAGE reference is not shown.
 - `SourceMaps` renders them read-only, for an Overview tab: the figure with its citation, the full printed page in the image viewer (zoom and pan), and a named "Full page" control for phones. With no maps it renders nothing.
 - Each place shows only its own maps (user, 2026-11-10). The consumer passes the place's own media and the byte URL of each reference: RockDB reads its own CATALOG store, and Rockdev reads `GET /v1/rockdev-projections/source-maps/:assetId/:sha256` from RockDB.
+
+## Explorer media names guide maps — 2026-11-10 (1.13.41)
+
+`ExplorerMedia` (the input of `orderedExplorerMedia` and `presentationForMedia`) now includes kind SOURCE_MAP, as explorer items have since 1.13.39. A consumer passing an item's media to these helpers typechecks again. A guide map is ordered after topos and never has a topo presentation. There is no runtime or schema change.
