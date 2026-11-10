@@ -70,6 +70,9 @@ export type ImportApproachRouter={binding:ApproachNetworkBinding;
 type Log=(event:Record<string,unknown>)=>void;
 /** The same selection bounds Rockdev applies to one Follow section, per imported line; one run of the projection keeps at most a Rockdev selection of shard bytes. */
 const LINE_SHARDS=256,LINE_BYTES=64*1024**2,MANIFESTS=4,PREPARED=4,ANSWER_BYTES=64*1024**2;
+/** Prepared routing graphs are several times their shards' size: retention is bounded by the shards' bytes too, not only by count
+ * (four graphs over large shard sets ran the owner out of heap, 11-10 16:44). */
+const PREPARED_SHARD_BYTES=32*1024**2;
 /** Bytes of shards one projection run may hold, bytes the process keeps cached, and how long one run may spend fetching.
  * The API keeps the defaults so a delivery holding the owner's write lock never waits long; the operator's replay,
  * which completes the access of every sector at once, runs with larger ones. */
@@ -88,6 +91,7 @@ export class ImportApproachNetwork{
   // A pinned release's shards never change, so a prepared selection and every route over it are the same in
   // every delivery. Both are kept for the process; a route is found once instead of once per delivery.
   private readonly prepared=new Map<string,ApproachNetworkPrepared>();
+  private readonly preparedBytes=new Map<string,number>();
   private readonly answers=new Map<string,{value:unknown;bytes:number}>();private answerBytes=0;
   private reportedMissing=false;
   private readonly budget:ApproachNetworkBudget;
@@ -152,9 +156,14 @@ export class ImportApproachNetwork{
       for(const descriptor of descriptors){const shard=held.get(`${releaseId}:${descriptor.shardId}`);if(!shard)return undefined;shards.push(shard);}
       if(!shards.length)return undefined;
       const key=releaseId+':'+descriptors.map(d=>d.shardId).join(',');let network=prepared.get(key);
-      if(!network){network=prepareApproachNetwork(shards);while(prepared.size>=PREPARED)prepared.delete(prepared.keys().next().value!);}
+      const bytes=descriptors.reduce((sum,d)=>sum+d.byteSize,0),sizes=self.preparedBytes;
+      if(!network){network=prepareApproachNetwork(shards);
+        let held=[...sizes.values()].reduce((a,b)=>a+b,0);
+        while(prepared.size&&(prepared.size>=PREPARED||held+bytes>PREPARED_SHARD_BYTES)){
+          const oldest=prepared.keys().next().value!;held-=sizes.get(oldest)??0;prepared.delete(oldest);sizes.delete(oldest);}}
       else prepared.delete(key);
-      prepared.set(key,network);
+      // A graph over more shards than the whole bound is used for this answer but never kept.
+      if(bytes<=PREPARED_SHARD_BYTES){prepared.set(key,network);sizes.set(key,bytes);}
       return {shards,network,key};
     };
     // The answer depends only on the release, the shards selected and the question; callers get their own copy.

@@ -1309,7 +1309,7 @@ The owner's database pool had no `error` listener, so the database ending an idl
 
 ## Generated extensions have UUID identities — 2026-11-10 (1.13.48, owner hotfix on 1.13.44)
 
-The generated extension segments were named `approach-terminal-<hex>`, which is not a UUID. Access records require UUID segment identities, so `projectAccess` refused every record set holding an extended approach. It was caught read-only before any request failed. They were detached by a reviewed owner mitigation (11-10 16:41, mutation 849b956b), and the terminal pass was stopped. `extensionIdentity` is now a stable name-based UUID. A legacy extension is archived and drawn again under its UUID, and a test runs `projectAccess` over an extended approach.
+The generated extension segments were named `approach-terminal-<hex>`, which is not a UUID. Access records require UUID segment identities, so `projectAccess` refused every record set holding an extended approach. It was caught read-only before any request failed. They were detached by a reviewed owner mitigation (11-10 16:41, mutation 849b956b), and the terminal pass was stopped. `extensionIdentity` is now a stable name-based UUID. A legacy extension is archived and drawn again under its UUID, and a test runs `projectAccess` over an extended approach. The terminal pass also measured parking roads with one routing graph per parking, and the router kept up to four, which ran the owner out of heap (16:44). It now measures in one batched network per pass, only for parkings not yet measured on the current network release. Prepared graphs are also bounded by their shards' bytes (32 MiB). The pass no longer runs for media-only sector changes.
 
 ## A stored approach end never blocks a write — 2026-11-10 (1.13.44)
 

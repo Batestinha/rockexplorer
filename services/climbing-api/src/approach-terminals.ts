@@ -105,20 +105,27 @@ export async function planApproachTerminals(graph:ReadonlyMap<string,RecordState
       gapMetres:terminal.gapMetres===null?null:Math.round(terminal.gapMetres*10)/10,extensionId:terminal.extensionId,changed:touched,adopted});
   }
   // Parkings: how far each is from a way cars can use, on the pinned network (the import policy holds one too far off).
-  if(router)for(const state of [...graph.values()].sort((a,b)=>a.record.id.localeCompare(b.record.id))){
-    const parking=state.record;
-    if(!active(state)||parking.kind!=='PARKING'||!parking.spatial.point||only)continue;
-    // Every shard the search reaches: a cross and both diagonals of the search box (a road may lie in the next shard).
-    const p=parking.spatial.point.coordinates as ApproachCoordinate,dy=PARKING_ROAD_SEARCH_METRES/111_320,dx=dy/Math.cos(p[1]*Math.PI/180);
-    const box:ApproachCoordinate[][]=[[[p[0]-dx,p[1]],[p[0]+dx,p[1]]],[[p[0],p[1]-dy],[p[0],p[1]+dy]],
-      [[p[0]-dx,p[1]-dy],[p[0]+dx,p[1]+dy]],[[p[0]-dx,p[1]+dy],[p[0]+dx,p[1]-dy]]];
-    const network=await router.forLines(box);if(!network)continue;
-    const found=network.nearest(p,PARKING_ROAD_SEARCH_METRES,true),covered=Boolean(found||network.nearest(p,PARKING_ROAD_SEARCH_METRES,false));
-    const road={distanceMetres:found?Math.round(found.distanceMetres*10)/10:null,searchedMetres:PARKING_ROAD_SEARCH_METRES,covered,networkReleaseId:network.binding.releaseId};
-    if(canonicalValue(state.derivations?.parkingRoad)===canonicalValue(road))continue;
-    const next:RecordState={...state,derivations:{...state.derivations,parkingRoad:road}};
-    changed.set(parking.id,{...next,record:resolveRecordState(next)});
-    parkings.push({parkingId:parking.id,distanceMetres:road.distanceMetres,covered});
+  // One network for the whole pass, and only for parkings not yet measured on this network release: building a routing
+  // graph per parking kept up to four large ones in memory and ran the owner out of heap (11-10 16:44).
+  if(router){
+    const candidates=[...graph.values()].filter(state=>active(state)&&state.record.kind==='PARKING'&&state.record.spatial.point&&!only)
+      .sort((a,b)=>a.record.id.localeCompare(b.record.id));
+    const dy=PARKING_ROAD_SEARCH_METRES/111_320,box=(p:ApproachCoordinate):ApproachCoordinate[][]=>{const dx=dy/Math.cos(p[1]*Math.PI/180);
+      return [[[p[0]-dx,p[1]],[p[0]+dx,p[1]]],[[p[0],p[1]-dy],[p[0],p[1]+dy]],[[p[0]-dx,p[1]-dy],[p[0]+dx,p[1]+dy]],[[p[0]-dx,p[1]+dy],[p[0]+dx,p[1]-dy]]];};
+    // The release is read from a one-point probe (cached shards), so unchanged parkings cost nothing.
+    const first=candidates[0]?.record.spatial.point?.coordinates as ApproachCoordinate|undefined;
+    const release=first?(await router.forLines([[first,first]]))?.binding.releaseId:undefined;
+    const due=candidates.filter(state=>!state.derivations?.parkingRoad||state.derivations.parkingRoad.networkReleaseId!==release);
+    const network=release&&due.length?await router.forLines(due.flatMap(state=>box(state.record.spatial.point!.coordinates as ApproachCoordinate))):undefined;
+    if(network)for(const state of due){
+      const parking=state.record,p=parking.spatial.point!.coordinates as ApproachCoordinate;
+      const found=network.nearest(p,PARKING_ROAD_SEARCH_METRES,true),covered=Boolean(found||network.nearest(p,PARKING_ROAD_SEARCH_METRES,false));
+      const road={distanceMetres:found?Math.round(found.distanceMetres*10)/10:null,searchedMetres:PARKING_ROAD_SEARCH_METRES,covered,networkReleaseId:network.binding.releaseId};
+      if(canonicalValue(state.derivations?.parkingRoad)===canonicalValue(road))continue;
+      const next:RecordState={...state,derivations:{...state.derivations,parkingRoad:road}};
+      changed.set(parking.id,{...next,record:resolveRecordState(next)});
+      parkings.push({parkingId:parking.id,distanceMetres:road.distanceMetres,covered});
+    }
   }
   return {changed,created,entries,parkings};
 }

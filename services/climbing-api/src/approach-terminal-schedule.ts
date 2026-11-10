@@ -11,7 +11,9 @@ import type {ImportApproachNetwork} from './approach-network-client.js';
 export const TERMINAL_SCOPE='approaches';
 export type TerminalSchedule={debounceMs:number;spacingMs:number;maxWaitMs:number;pollMs:number};
 export const TERMINAL_SCHEDULE:TerminalSchedule={debounceMs:30_000,spacingMs:120_000,maxWaitMs:300_000,pollMs:30_000};
-const RELEVANT=`c.sequence>$1 AND c.state->'record'->>'kind' IN ('APPROACH','PATH_SEGMENT','SECTOR','PARKING')`;
+// A sector matters only when its outline moved (the outline reconciler's revision), not for its media or text.
+const RELEVANT=`c.sequence>$1 AND (c.state->'record'->>'kind' IN ('APPROACH','PATH_SEGMENT','PARKING')
+  OR c.state->'record'->>'kind'='SECTOR' AND c.actor='service:rockexplorer:outline-reconciler')`;
 
 export function terminalPassDue(schedule:TerminalSchedule,pending:{seeded:boolean;changes:number;oldestMs:number;newestMs:number},sinceLastStartMs:number){
   // The first pass is the release's reviewed one (operator preview, then apply), which seeds the watermark.
