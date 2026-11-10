@@ -132,6 +132,10 @@ export function resolveRecordState(state:RecordState):ClimbingRecord{
       return {...media,...(visibility?{visibility}:{})};
     });
     fields.media=[...new Map([...fields.media.filter(media=>!managed.has(media.id)),...available].map(media=>[media.id,media])).values()];
+    // A place merged from several source places may bring each one's guide maps: it shows the first three maps (in
+    // snapshot order) rather than refusing the record, which would stop the provider's media sync for every place.
+    const maps:string[]=[];for(const media of fields.media)if(media.kind==='SOURCE_MAP'&&media.source&&!maps.includes(media.source.mapId))maps.push(media.source.mapId);
+    if(maps.length>3){const kept=new Set(maps.slice(0,3));fields.media=fields.media.filter(media=>media.kind!=='SOURCE_MAP'||!media.source||kept.has(media.source.mapId));}
     fields.presentation??={mediaOrder:[],numberingRevision:0,numberingPending:false,stableCode:null,photoId:null,documentId:null};
     if(fields.presentation){const ids=new Set(fields.media.map(media=>media.id)),order=fields.presentation.mediaOrder.filter(id=>ids.has(id));
       fields.presentation={...fields.presentation,mediaOrder:[...order,...fields.media.map(media=>media.id).filter(id=>!order.includes(id))]};}

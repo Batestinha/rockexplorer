@@ -84,3 +84,18 @@ describe('imported approach lines',()=>{
     expect(reusablePathSegments(states).map(s=>s.id)).toEqual(['person']);
   });
 });
+describe('guide maps capped on a merged place',()=>{
+  it('lists the maps it dropped, with the reason',async()=>{
+    const {ClimbingRecordSchema:R}=await import('../../../src/climbing/model.js');
+    const map=(n:number)=>({id:'m'+n,kind:'SOURCE_MAP' as const,assetId:'m'+n,revision:1,problemIds:[],provider:'CATALOG' as const,status:'READY' as const,
+      sha256:'a'.repeat(64),byteSize:10,mimeType:'image/jpeg',attribution:'p'+n,
+      source:{sourceId:'11111111-1111-4111-8111-111111111111',sourceDocumentId:'22222222-2222-4222-8222-222222222222',mapId:'map-'+n,page:n,role:'PAGE' as const,crop:null,order:0}});
+    const sector=R.parse({id:'s',revision:1,kind:'SECTOR',name:'s',description:'',parentId:'area',visibility:'PUBLIC',stage:'DEVELOPMENT_ADVANCED',generated:false,
+      spatial:{point:null,footprint:null,precision:'UNKNOWN',horizontalUncertaintyMetres:null,evidenceIds:[]},sources:[],characteristics:[],media:[map(1),map(2),map(3)],
+      establishment:[],grade:null,sectorIds:[],sectorId:null,parkingId:null,segmentIds:[],line:null});
+    const state={record:sector,createdByHuman:true,contributions:[],corrections:{},
+      providerMedia:[1,2,3,4].map(n=>({provider:'CATALOG' as const,placeId:'s',revision:String(n),assetIds:['m'+n],media:[map(n)]}))};
+    const f=evaluateImportPolicy(new Map([['s',state]])).findings.filter(x=>x.code==='source_maps_capped');
+    expect(f).toHaveLength(1);expect(f[0]!.detail).toMatchObject({reason:'cap',kept:['map-1','map-2','map-3'],dropped:[{mapId:'map-4',id:'m4',page:4}]});
+  });
+});

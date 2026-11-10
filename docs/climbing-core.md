@@ -1307,6 +1307,10 @@ Displayed outlines are calculated from the whole hierarchy: places of one kind s
 
 The owner's database pool had no `error` listener, so the database ending an idle connection (the owner DB recreation of 11-09 20:53) ended the API process until its restart policy brought it back. The pool now logs `climbing-database-idle-connection-lost` and carries on; checked against a throwaway database by terminating an idle backend.
 
+## Firm-only outlines with a minimum size; very rough boulders spread inside — 2026-11-10 (1.13.47)
+
+User 2026-11-10, "firm-only, minimum size". A sector with very rough boulders and at least one firm one, whose firm ground is smaller than a disc of `VERY_ROUGH_MIN_RADIUS_METRES` (25 m), gets a fixed ring of shaping points 10 m round the firm points' middle. With the sector margin that is the minimum disc, and its parents include it. The ring never depends on the rough points. Very rough boulders already inside stay. The rest keep their sketch's arrangement, scaled about its middle to fit round the sector's label point and set along their sketch bearing, at least `VERY_ROUGH_SPACING_METRES` (5 m) from every other boulder of the sector (`spreadVeryRough`). Sectors without firm boulders are unchanged. A place merged from several source places shows the first three guide maps and lists the rest as the finding `source_maps_capped` (reason `cap`), instead of refusing the record.
+
 ## A sector of only very rough boulders keeps its sketch outline — 2026-11-10 (1.13.46)
 
 Found by the production comparison for 1.13.45 (never activated). A sector whose boulders are all very rough showed its stored source polygon, an older and sometimes much larger calculation (Torre 1,091 → 53,395 m²). Such a sector now keeps exactly the outline its sketch gives it, as before 1.13.45.
