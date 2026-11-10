@@ -72,3 +72,15 @@ describe('parking plausibility',()=>{
     expect((await planApproachTerminals(new Map([['park',next]]),new Map(),router)).changed.size).toBe(0);
   });
 });
+describe('imported approach lines',()=>{
+  it('never snap onto the owner\'s generated segments',async()=>{
+    const {reusablePathSegments}=await import('../src/source-access.js');
+    const {ClimbingRecordSchema:R}=await import('../../../src/climbing/model.js');
+    const seg=(id:string)=>R.parse({id,revision:1,kind:'PATH_SEGMENT',name:id,description:'',parentId:'area',visibility:'PUBLIC',stage:'DEVELOPMENT_ADVANCED',generated:id==='owner',
+      spatial:{point:null,footprint:null,precision:'UNKNOWN',horizontalUncertaintyMetres:null,evidenceIds:[]},sources:[],characteristics:[],media:[],establishment:[],grade:null,
+      sectorIds:[],sectorId:null,parkingId:null,segmentIds:[],line:{type:'LineString',coordinates:[[0,0],[1,1]]}});
+    const states=new Map<string,RecordState>([['person',{record:seg('person'),createdByHuman:true,contributions:[],corrections:{}}],
+      ['owner',{record:seg('owner'),createdByHuman:false,generatedByOwner:true,contributions:[],corrections:{}}]]);
+    expect(reusablePathSegments(states).map(s=>s.id)).toEqual(['person']);
+  });
+});

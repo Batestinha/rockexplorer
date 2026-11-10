@@ -115,3 +115,23 @@ export async function planApproachTerminals(graph:ReadonlyMap<string,RecordState
   return {changed,created,entries,parkings};
 }
 export const PARKING_ROAD_SEARCH_METRES=1000;
+
+/** Approaches whose generated extension no longer continues their walk, because a person or a source moved the
+ * segment before it, written without the extension until the pass draws a new one. Without this, the graph's
+ * continuity check would refuse the very edit that moved the segment (2026-11-10). Revisions follow `current`. */
+export function detachBrokenExtensions(proposed:ReadonlyMap<string,RecordState>,current:ReadonlyMap<string,RecordState>):Map<string,RecordState>{
+  const fixed=new Map<string,RecordState>();
+  for(const state of proposed.values()){
+    const approach=state.record,terminal=state.derivations?.approachTerminal;
+    if(approach.kind!=='APPROACH'||approach.stage==='ARCHIVED'||!terminal?.extensionId||approach.segmentIds.at(-1)!==terminal.extensionId)continue;
+    const before=approach.segmentIds.at(-2),extension=proposed.get(terminal.extensionId)?.record.line?.coordinates[0];
+    const end=before?proposed.get(before)?.record.line?.coordinates.at(-1):undefined;
+    if(!end||!extension||(end[0]===extension[0]&&end[1]===extension[1]))continue;
+    const {extensionId:_dropped,...kept}=terminal;
+    const derivations={...state.derivations};
+    if(kept.adoptedIds?.length)derivations.approachTerminal={...kept,extensionId:null,cut:null};else delete derivations.approachTerminal;
+    const next:RecordState={...state,derivations};
+    fixed.set(approach.id,{...next,record:{...resolveRecordState(next),revision:(current.get(approach.id)?.record.revision??0)+1}});
+  }
+  return fixed;
+}

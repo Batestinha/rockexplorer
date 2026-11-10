@@ -40,7 +40,7 @@ export async function repairUnbackedCorrections(pool:Pool,mode:'preview'|'apply'
   const applied:string[]=[];
   for(const {state} of found){
     const h=canonicalHash([mutationId,state.record.id]),perRecord=`${h.slice(0,8)}-${h.slice(8,12)}-4${h.slice(13,16)}-a${h.slice(17,20)}-${h.slice(20,32)}`;
-    await store.edit(actor,state.record.id,{mutationId:perRecord,expectedRevision:state.record.revision,patch:{},reset:['spatial']});
+    await store.dropOwnerCorrection(actor,state.record.id,'spatial',perRecord,state.record.revision);
     applied.push(state.record.id);
   }
   return {mode,count:applied.length,records:found.map(f=>f.finding)};

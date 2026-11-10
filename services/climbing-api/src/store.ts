@@ -23,7 +23,7 @@ import {sourceReview} from '../../../dist/climbing/source-review.js';
 import {sectorOutlines,outlinesMayChange,markOutlinesDirty} from './sector-outlines.js';
 import {refreshImportFindings,listImportFindings} from './import-findings.js';
 import {ClimbingSharingSchema} from '../../../dist/climbing/sharing.js';
-import {planApproachTerminals,APPROACH_TERMINAL_ACTOR,APPROACH_TERMINAL_DECISION,type PublishedOutline,type TerminalPlan} from './approach-terminals.js';
+import {planApproachTerminals,detachBrokenExtensions,APPROACH_TERMINAL_ACTOR,APPROACH_TERMINAL_DECISION,type PublishedOutline,type TerminalPlan} from './approach-terminals.js';
 import {REPLICA_OUTLINE_SCOPE,outlineScopeKey} from './outline-reconciler.js';
 
 export type CoreActor={id:string;decisionId:string;scope?:readonly Visibility[];authorizations?:{permission:string;decisionId:string}[]};
@@ -400,6 +400,7 @@ export class ClimbingStore{
     // Neighbouring display outlines are recomputed by the outline reconciler after commit; only records whose
     // shape really moved get a revision then. They do not authorize the caller to edit hidden siblings.
     const outlinesDirty=outlinesMayChange(current,changed);
+    for(const [id,state] of detachBrokenExtensions(new Map([...current,...changed]),current))changed.set(id,state);
     try{assertClimbingGraph([...new Map([...current,...changed]).values()].map(state=>state.record));}
     catch(error){throw new CoreConflict('DELIVERY_CONFLICT',error instanceof Error?error.message:'Invalid climbing hierarchy');}
     const dependants=(await client.query(`WITH RECURSIVE affected(id) AS (
@@ -511,6 +512,17 @@ export class ClimbingStore{
     return this.mutate(actor,edit.mutationId,{operation:'EDIT',id,edit},async client=>{
       const current=await this.loadForEdit(client,id);
       return {state:this.editorEdit(actor,current,edit),operation:'EDIT',aliases:[]};
+    });
+  }
+  /** An owner repair, not an editor action: drop one correction no person made, so the field resolves from the
+   * record's sources again even when they no longer state it (the editor's reset refuses that). */
+  async dropOwnerCorrection(actor:CoreActor,id:string,field:keyof RecordState['corrections'],mutationId:string,expectedRevision:number){
+    return this.mutate(actor,mutationId,{operation:'DROP_OWNER_CORRECTION',id,field,expectedRevision},async client=>{
+      const current=await this.loadForEdit(client,id);
+      if(current.record.revision!==expectedRevision)throw new CoreConflict('REVISION_CONFLICT','Record changed; preview again');
+      if(current.createdByHuman)throw new CoreConflict('DELIVERY_CONFLICT','A record a person created keeps its corrections');
+      const {[field]:_dropped,...corrections}=current.corrections,next:RecordState={...current,corrections};
+      return {state:{...next,record:resolveRecordState(next)},operation:'EDIT',aliases:[]};
     });
   }
   async field(actor:CoreActor,id:string,raw:FieldEdit){

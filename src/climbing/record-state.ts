@@ -140,8 +140,12 @@ export function resolveRecordState(state:RecordState):ClimbingRecord{
   // (adopted), follow the authored segments: the extension is always the last.
   if(fields.kind==='APPROACH'&&state.derivations?.approachTerminal){
     const terminal=state.derivations.approachTerminal,owned=new Set([...terminal.adoptedIds??[],...terminal.extensionId?[terminal.extensionId]:[]]);
-    fields.approachTerminal=terminal;
-    fields.segmentIds=[...fields.segmentIds.filter(id=>!owned.has(id)),...terminal.adoptedIds??[],...terminal.extensionId?[terminal.extensionId]:[]];
+    const authored=fields.segmentIds.filter(id=>!owned.has(id)),walk=[...authored,...terminal.adoptedIds??[]];
+    // A cut computed for other segments (they changed since the owner's last pass) is not shown: the walk is drawn
+    // whole until the pass recomputes the end. A write can then never fail on a stale terminal.
+    const fits=!terminal.cut||terminal.cut.segment<walk.length;
+    if(fits)fields.approachTerminal=terminal;else delete fields.approachTerminal;
+    fields.segmentIds=fits?[...walk,...terminal.extensionId?[terminal.extensionId]:[]]:walk;
   }else delete fields.approachTerminal;
   if(fields.kind==='PARKING'&&state.derivations?.parkingRoad)fields.parkingRoad=state.derivations.parkingRoad;else delete fields.parkingRoad;
   return ClimbingRecordSchema.parse({...fields,id:state.record.id,revision:state.record.revision+1});

@@ -1307,6 +1307,14 @@ Displayed outlines are calculated from the whole hierarchy: places of one kind s
 
 The owner's database pool had no `error` listener, so the database ending an idle connection (the owner DB recreation of 11-09 20:53) ended the API process until its restart policy brought it back. The pool now logs `climbing-database-idle-connection-lost` and carries on; checked against a throwaway database by terminating an idle backend.
 
+## A stored approach end never blocks a write — 2026-11-10 (1.13.44)
+
+Found by the first terminal apply in production. There are no new record fields; the apps need not vendor this.
+- Imported approach lines no longer snap onto the owner's generated extension segments (`reusablePathSegments` skips `generatedByOwner`). Following one re-planned the imported approach and left its stored cut stale, so every later source projection refused.
+- `resolveRecordState` draws the walk whole when a stored cut no longer fits its segments, until the pass recomputes it.
+- A write that moves the segment before a generated extension (a person in Rockdev, or a source) detaches the extension (`detachBrokenExtensions` in the owner's write path), so the continuity check never refuses the edit. The pass then draws a new end after it, reusing the same extension record.
+- `repair-unbacked-corrections` drops the migration's correction as an owner repair (`dropOwnerCorrection`), which works where no source value remains; the editor's reset refuses that case.
+
 ## Stored variant claims always parse — 2026-11-10 (1.13.43)
 
 Found in the schema-14 replay preview, before activation. `source_variant_of` became a core field validated on every stored upsert, and five delivered claims carry `printed: null`; the strict string would have refused every later projection, so every delivery. `printed` is nullable. Lesson: adding a field to `CORE_SOURCE_FIELDS` validates facts already retained, so check the stored shapes first.

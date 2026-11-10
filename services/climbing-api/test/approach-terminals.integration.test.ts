@@ -118,6 +118,23 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
     expect(stored.segmentIds).toEqual([segment,id]);
     expect(records.get(id)!.line!.coordinates).toHaveLength(3);
   });
+  it('lets a person edit the segment before a generated extension, and draws a new end after it',async()=>{
+    const [x,y]=westmost(await outline(sector)),walk=randomUUID(),seg=randomUUID();
+    await create(record('PATH_SEGMENT',area,{line:{type:'LineString',coordinates:[[x-mx(300),y-.0002],[x-mx(12),y-.0002]]}},seg));
+    await create(record('APPROACH',area,{sectorId:sector,parkingId:parking,segmentIds:[seg]},walk));
+    await runApproachTerminalPass(pool,store,undefined);
+    const ext=extensionIdentity(walk);
+    expect((await graph()).get(walk)!.segmentIds).toEqual([seg,ext]);
+    // The person moves the segment's end 6 m back: the extension no longer continues it, and the edit must still land.
+    await edit(seg,{line:{type:'LineString',coordinates:[[x-mx(300),y-.0002],[x-mx(18),y-.0002]]}});
+    const detached=(await graph()).get(walk)!;
+    expect(detached.segmentIds).toEqual([seg]);expect(detached.approachTerminal).toBeUndefined();
+    await runApproachTerminalPass(pool,store,undefined);
+    const again=(await graph()),redrawn=again.get(walk)!;
+    expect(redrawn.segmentIds).toEqual([seg,ext]);
+    expect(again.get(ext)!.line!.coordinates[0]![0]).toBeCloseTo(x-mx(18),12);
+    expect(nearestOnOutline(await outline(sector),approachGeometry(redrawn,again)!.coordinates.at(-1)!)!.distance).toBeLessThan(.05);
+  });
   it('reports a gap too wide to bridge instead of drawing a line',async()=>{
     const [x,y]=westmost(await outline(sector)),far=randomUUID(),walk=randomUUID();
     await create(record('PATH_SEGMENT',area,{line:{type:'LineString',coordinates:[[x-mx(500),y+.0001],[x-mx(120),y+.0001]]}},far));

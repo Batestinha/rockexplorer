@@ -17,7 +17,9 @@ const rank:Record<Visibility,number>={PUBLIC:0,MEMBERS:1,PRIVATE:2};
 export function reusablePathSegments(states:ReadonlyMap<string,RecordState>):ReusableSegment[]{
   const result:ReusableSegment[]=[];
   for(const state of states.values()){const r=state.record;
-    if(r.kind!=='PATH_SEGMENT'||r.stage==='ARCHIVED'||!r.line||state.contributions.length)continue;
+    // Nor are the owner's own generated segments (an approach's end on its sector border): following one would
+    // re-plan the imported approach onto it and leave its stored terminal stale (2026-11-10).
+    if(r.kind!=='PATH_SEGMENT'||r.stage==='ARCHIVED'||!r.line||state.contributions.length||state.generatedByOwner)continue;
     result.push({id:r.id,coordinates:r.line.coordinates,visibility:r.visibility});
   }
   return result.sort((a,b)=>a.id.localeCompare(b.id));
