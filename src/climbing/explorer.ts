@@ -1,3 +1,4 @@
+import {gradeRank} from './grade-normalize.js';
 import {z} from 'zod';
 import {isVeryRough} from './very-rough.js';
 import {ClimbingRecordSchema,RecordIdSchema,PointSchema,LineSchema,FootprintSchema,DevelopmentStageSchema,type ClimbingRecord} from './model.js';
@@ -155,8 +156,11 @@ export class ClimbingExplorerIndex{
       return [item];
     });
     const compare=(a:string,b:string)=>a<b?-1:a>b?1:0;
-    items.sort((a,b)=>(q.sort==='UPDATED'?compare(b.updatedAt,a.updatedAt):q.sort==='GRADE'?
-      compare(typeof a.details.gradeValue==='string'?a.details.gradeValue:'\uffff',typeof b.details.gradeValue==='string'?b.details.gradeValue:'\uffff'):0)||
+    // Grades sort by their place on the scale, a range by its lower grade; grades off the scale follow, by text.
+    const gradeKey=(item:ClimbingExplorerItem):[number,string]=>{const v=typeof item.details.gradeValue==='string'?item.details.gradeValue:null;
+      if(v===null)return [Number.MAX_SAFE_INTEGER,'\uffff'];const rank=gradeRank(v);return [rank??Number.MAX_SAFE_INTEGER-1,v];};
+    const byGrade=(a:ClimbingExplorerItem,b:ClimbingExplorerItem)=>{const x=gradeKey(a),y=gradeKey(b);return x[0]-y[0]||compare(x[1],y[1]);};
+    items.sort((a,b)=>(q.sort==='UPDATED'?compare(b.updatedAt,a.updatedAt):q.sort==='GRADE'?byGrade(a,b):0)||
       compare(a.name.toLowerCase(),b.name.toLowerCase())||compare(a.id,b.id));
     return {schemaVersion:1 as const,contract:'rockexplorer.explorer-page.v1' as const,items:items.slice(q.offset,q.offset+q.limit),
       total:items.length,unlocated:items.filter(i=>!i.geometry).length,offset:q.offset,limit:q.limit,revision:this.revision};
