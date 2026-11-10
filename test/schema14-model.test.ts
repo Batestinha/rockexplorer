@@ -82,3 +82,16 @@ describe('a stored terminal that no longer fits its segments',()=>{
     expect(resolved.approachTerminal).toBeUndefined();expect(resolved.segmentIds).toEqual(['only']);
   });
 });
+describe('guide maps from several merged source places',()=>{
+  it('shows the first three maps rather than refusing the place',async()=>{
+    const {resolveRecordState}=await import('../src/climbing/record-state.js');
+    const map=(n:number)=>({id:'m'+n,kind:'SOURCE_MAP' as const,assetId:'m'+n,revision:1,problemIds:[],provider:'CATALOG' as const,status:'READY' as const,
+      sha256:'a'.repeat(64),byteSize:10,mimeType:'image/jpeg',attribution:'Guide, p. '+n,
+      source:{sourceId:'11111111-1111-4111-8111-111111111111',sourceDocumentId:'22222222-2222-4222-8222-222222222222',mapId:'map-'+n,page:n,role:'PAGE' as const,crop:null,order:0}});
+    const base=record('s','SECTOR','area'),{id:_i,revision:_r,...fields}=base;
+    const state={record:{...base,revision:1},createdByHuman:false,contributions:[{key:'source:s',revision:1,withdrawn:false,fields,claimIds:[]}],corrections:{},
+      providerMedia:[1,2,3,4].map(n=>({provider:'CATALOG' as const,placeId:'s',revision:String(n),assetIds:['m'+n],media:[map(n)]}))};
+    const resolved=resolveRecordState(state);
+    expect(resolved.media.map(m=>m.source!.mapId)).toEqual(['map-1','map-2','map-3']);
+  });
+});

@@ -25,7 +25,7 @@ export const IMPORT_FINDING_CODES=[
   'container_without_content','approach_without_path','approach_without_parking','parking_inside_sector','parking_unplaced',
   'parking_placed_by_owner','approach_walked_by_owner','sector_whereabouts_only','boulder_position_contradicts_sector',
   'approach_border_unreached','approach_starts_inside_sector','parking_far_from_sectors','parking_off_road',
-  'grade_unclear','grade_overview','grade_misread',
+  'grade_unclear','grade_overview','grade_misread','source_maps_capped',
 ] as const;
 /** A stated boulder position this far from every other boulder of its sector, and nearer another sector's, contradicts
  * the guide's grouping: a misread coordinate or a wrong sector, raised so the reading is checked. */
@@ -193,6 +193,14 @@ export function evaluateImportPolicy(states:ReadonlyMap<string,RecordState>):Imp
     const record=active.get(id),terminal=record?.kind==='APPROACH'?record.approachTerminal:undefined;if(!terminal)continue;
     if(terminal.outcome==='UNREACHED')note(record!,'approach_border_unreached',{gapMetres:terminal.gapMetres===null?null:Math.round(terminal.gapMetres*10)/10,sectorId:record!.sectorId});
     if(terminal.outcome==='STARTS_INSIDE')note(record!,'approach_starts_inside_sector',{sectorId:record!.sectorId});
+  }
+  // A place merged from several source places shows the first three guide maps; the ones dropped are listed here.
+  for(const id of ids){const state=states.get(id)!,record=active.get(id);if(!record||!state.providerMedia?.length)continue;
+    const maps:{mapId:string;id:string;sourceId:string;page:number}[]=[];
+    for(const media of state.providerMedia.flatMap(snapshot=>snapshot.media))
+      if(media.kind==='SOURCE_MAP'&&media.source&&!maps.some(m=>m.mapId===media.source!.mapId))
+        maps.push({mapId:media.source.mapId,id:media.id,sourceId:media.source.sourceId,page:media.source.page});
+    if(maps.length>3)note(record,'source_maps_capped',{reason:'cap',kept:maps.slice(0,3).map(m=>m.mapId),dropped:maps.slice(3)});
   }
   // What a guide's grade reading reports for review: never a change to the grade an entry states.
   for(const id of ids){const record=active.get(id);if(record?.kind!=='PROBLEM'||!record.sourceGradeFindings?.length)continue;

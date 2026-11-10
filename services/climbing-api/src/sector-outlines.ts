@@ -4,7 +4,7 @@ import {PointSchema,FootprintSchema,type ClimbingRecord,type Visibility} from '.
 import {canonicalValue,type RecordState} from '../../../dist/climbing/record-state.js';
 import {VERY_ROUGH_METRES} from '../../../dist/climbing/very-rough.js';
 
-type OutlineRow={id:string;point:unknown;footprint:unknown};
+type OutlineRow={id:string;point:unknown;footprint:unknown;parent?:string|null;role?:'very'|'firm'|null;given?:unknown};
 
 /** A boulder further from the rest of its sector than this, or than three times their usual spacing, is reached by a
  * narrow strip, not by spreading the sector over the ground between them. */
@@ -21,6 +21,10 @@ export const ROUGH_POSITION_METRES=100;
 export const PROVISIONAL_REACH_METRES=60;
 /** How far inside its sector's edge a very rough boulder is drawn when its point lies outside. */
 export const VERY_ROUGH_INSET_METRES=5;
+/** A sector with very rough boulders is at least a disc this wide (radius) round its firm points' middle. */
+export const VERY_ROUGH_MIN_RADIUS_METRES=25;
+/** Very rough boulders spread inside a sector stand at least this far from each other and from its other boulders. */
+export const VERY_ROUGH_SPACING_METRES=5;
 /** Used only where a sector's hull would take in another place's boulder. The ground a sector's boulders stand on: the triangles between near neighbours, a margin round every boulder, and
  * a lobe joining every group that stands apart to the group holding most boulders, rounded so no narrow neck remains, so a sector holds all of its
  * boulders in one piece that follows them rather than a padded convex hull. `points` is the sector's multipoint. */
@@ -127,7 +131,7 @@ export async function sectorOutlines(db:Pick<PoolClient,'query'>,records:readonl
  * audience, computed from the records as they stand (no cache). */
 async function computeOutlineRows(db:Pick<PoolClient,'query'>,visibilities:readonly Visibility[],includeArchived:boolean){
   const readable=includeArchived?'editor_readable_ids':'readable_ids';
-  return (await db.query<OutlineRow>(`WITH RECURSIVE
+  const rows=(await db.query<OutlineRow>(`WITH RECURSIVE
     visible AS MATERIALIZED (
       SELECT id,state->'record' r FROM climbing.records
       WHERE id IN(SELECT id FROM climbing.${readable}($1::text[]))
@@ -168,6 +172,19 @@ async function computeOutlineRows(db:Pick<PoolClient,'query'>,visibilities:reado
         -- Pulled in along its own bearing to the edge of what the anchor allows; nearer boulders keep their places.
         ST_Project(s.middle::geography,s.allowed,ST_Azimuth(s.middle,g.point))::geometry ELSE g.point END point
       FROM given g LEFT JOIN shrink s ON s.parent=g.parent
+    ), pads AS (
+      -- A sector holding very rough boulders and at least one firm one has room for them (user 2026-11-10, "firm-only,
+      -- minimum size"): when its firm ground is smaller than the minimum disc, a fixed ring of shaping points round the
+      -- firm points' middle (with the sector margin, the minimum disc) widens it, and its parents with it. The ring never
+      -- depends on where the rough points are, so they still expand nothing.
+      SELECT f.parent,ST_Centroid(ST_Collect(f.point)) middle FROM given f
+      WHERE NOT f.very AND f.parent IN(SELECT parent FROM given WHERE very) GROUP BY f.parent
+      HAVING ST_Area(ST_Buffer(ST_ConvexHull(ST_Collect(f.point))::geography,${SECTOR_MARGIN_METRES},'quad_segs=8'))<pi()*${VERY_ROUGH_MIN_RADIUS_METRES}^2
+    ), shaping_seeds AS (
+      SELECT id,parent,point,very FROM located
+      UNION ALL SELECT 'pad:'||p.parent||':'||k,p.parent,
+        ST_Project(p.middle::geography,${VERY_ROUGH_MIN_RADIUS_METRES-SECTOR_MARGIN_METRES},radians(k*45))::geometry,false
+      FROM pads p CROSS JOIN generate_series(0,7) k
     ), ancestry AS (
       -- A guide puts boulders in one sector because they stand together, so every located boulder lies inside its
       -- sector, however rough its position. A position far from its siblings is wrong data to correct, never hidden.
@@ -175,7 +192,7 @@ async function computeOutlineRows(db:Pick<PoolClient,'query'>,visibilities:reado
       -- keeps exactly the outline its sketch gives it (far outliers pulled in, as above), never an older stored polygon,
       -- which may be larger (Torre, 11-10).
       SELECT l.id member,l.parent,l.point,NOT l.very OR NOT EXISTS(SELECT 1 FROM given f WHERE f.parent=l.parent AND NOT f.very) shaping,
-        1 depth FROM located l
+        1 depth FROM shaping_seeds l
       UNION ALL SELECT a.member,p.r->>'parentId',a.point,a.shaping,a.depth+1
       FROM ancestry a JOIN visible p ON p.id=a.parent WHERE a.depth<35
     ), members AS (
@@ -325,16 +342,69 @@ async function computeOutlineRows(db:Pick<PoolClient,'query'>,visibilities:reado
         FROM ST_Dump(a.footprint) d WHERE ST_NumGeometries(a.footprint)>1 AND ST_Area(d.geom)>=ST_Area(a.footprint)/1000
         HAVING count(*)<ST_NumGeometries(a.footprint)),a.footprint) END footprint
       FROM assembled a JOIN wrapped w USING(id)
-    ), drawn AS (
-      -- A very rough boulder is drawn inside its sector's outline (one it did not shape): where it stands when that is
-      -- inside, else at the nearest point a few metres in from the edge, along its own bearing from the sector.
-      SELECT l.id,l.given,CASE WHEN NOT l.very OR p.footprint IS NULL OR ST_IsEmpty(p.footprint) OR ST_Covers(p.footprint,l.point) THEN l.point
-        ELSE ST_ClosestPoint(coalesce(NULLIF(ST_CollectionExtract(ST_Buffer(p.footprint::geography,-${VERY_ROUGH_INSET_METRES},'quad_segs=4')::geometry,3),
-          'POLYGON EMPTY'::geometry),p.footprint),l.point) END point
-      FROM located l LEFT JOIN published p ON p.id=l.parent
-    ) SELECT id,ST_AsGeoJSON(point,17)::jsonb point,ST_AsGeoJSON(footprint,17)::jsonb footprint FROM published
-      -- Rough boulders drawn nearer their anchor than their calculation put them, and very rough ones inside their sector.
-      UNION ALL SELECT id,ST_AsGeoJSON(point,17)::jsonb,NULL FROM drawn WHERE NOT ST_Equals(point,given)`,[visibilities])).rows;
+    ) SELECT id,ST_AsGeoJSON(point,17)::jsonb point,ST_AsGeoJSON(footprint,17)::jsonb footprint,NULL::text parent,NULL::text role,NULL::jsonb given FROM published
+      -- Rough boulders drawn nearer their anchor than their calculation put them.
+      UNION ALL SELECT id,ST_AsGeoJSON(point,17)::jsonb,NULL::jsonb,NULL::text,NULL::text,NULL::jsonb FROM located WHERE NOT very AND NOT ST_Equals(point,given)
+      -- Very rough boulders and their sectors' other boulders, which spreadVeryRough() places inside the outline.
+      UNION ALL SELECT id,ST_AsGeoJSON(point,17)::jsonb,NULL::jsonb,parent,CASE WHEN very THEN 'very' ELSE 'firm' END,ST_AsGeoJSON(given,17)::jsonb FROM located
+        WHERE parent IN(SELECT parent FROM given WHERE very)`,[visibilities])).rows;
+  return spreadVeryRough(rows);
+}
+
+type XY=[number,number];
+type Rings=XY[][];
+const polygonsOf=(footprint:unknown):Rings[]=>{const f=footprint as {type?:string;coordinates?:unknown}|null;
+  if(f?.type==='Polygon')return [f.coordinates as Rings];if(f?.type==='MultiPolygon')return f.coordinates as Rings[];return [];};
+const inRing=(ring:readonly XY[],[x,y]:XY)=>{let inside=false;
+  for(let i=0,j=ring.length-1;i<ring.length;j=i++){const a=ring[i]!,b=ring[j]!;
+    if((a[1]>y)!==(b[1]>y)&&x<(b[0]-a[0])*(y-a[1])/(b[1]-a[1])+a[0])inside=!inside;}return inside;};
+const insideFootprint=(polygons:readonly Rings[],p:XY)=>polygons.some(rings=>rings.length&&inRing(rings[0]!,p)&&!rings.slice(1).some(hole=>inRing(hole,p)));
+/** Very rough boulders drawn inside their sector (user 2026-11-10): one already inside stays where it is; the others keep
+ * their sketch's arrangement, scaled about its middle to fit round the sector's label point, at least
+ * VERY_ROUGH_SPACING_METRES from every other boulder of the sector (a small spiral search where they would meet). */
+export function spreadVeryRough(rows:readonly OutlineRow[]):OutlineRow[]{
+  const published=rows.filter(r=>!r.role),containers=new Map(published.filter(r=>r.footprint).map(r=>[r.id,r]));
+  const groups=new Map<string,OutlineRow[]>();
+  for(const r of rows)if(r.role&&r.parent)groups.set(r.parent,[...groups.get(r.parent)??[],r]);
+  const out=[...published];
+  for(const [parent,members] of [...groups].sort(([a],[b])=>a.localeCompare(b))){
+    const sector=containers.get(parent),polygons=polygonsOf(sector?.footprint);
+    const point=(r:OutlineRow)=>(r.point as {coordinates:XY}).coordinates,given=(r:OutlineRow)=>(r.given as {coordinates:XY}).coordinates;
+    const emit=(r:OutlineRow,p:XY)=>{const g=given(r);if(p[0]!==g[0]||p[1]!==g[1])out.push({id:r.id,point:{type:'Point',coordinates:p},footprint:null});};
+    const very=members.filter(r=>r.role==='very').sort((a,b)=>a.id.localeCompare(b.id));
+    if(!polygons.length||!sector){for(const r of very)emit(r,point(r));continue;}
+    const label=(sector.point as {coordinates:XY}).coordinates,lat=label[1]*Math.PI/180;
+    const toM=([x,y]:XY):XY=>[(x-label[0])*Math.cos(lat)*111_320,(y-label[1])*110_540];
+    const toLL=([x,y]:XY):XY=>[label[0]+x/(Math.cos(lat)*111_320),label[1]+y/110_540];
+    const inside=(p:XY)=>insideFootprint(polygons,p);
+    let edge=Infinity;
+    for(const rings of polygons)for(const ring of rings)for(let i=1;i<ring.length;i++){
+      const a=toM(ring[i-1]!),b=toM(ring[i]!),dx=b[0]-a[0],dy=b[1]-a[1],len=dx*dx+dy*dy;
+      const t=len?Math.max(0,Math.min(1,-(a[0]*dx+a[1]*dy)/len)):0;edge=Math.min(edge,Math.hypot(a[0]+t*dx,a[1]+t*dy));}
+    const placed:XY[]=members.filter(r=>r.role==='firm').map(r=>toM(point(r)));
+    const spaced=(p:XY)=>placed.every(q=>Math.hypot(p[0]-q[0],p[1]-q[1])>=VERY_ROUGH_SPACING_METRES);
+    const outside=very.filter(r=>!inside(point(r)));
+    for(const r of very)if(inside(point(r))){placed.push(toM(point(r)));emit(r,point(r));}
+    if(!outside.length)continue;
+    const sketch=outside.map(r=>toM(given(r))),middle:XY=[sketch.reduce((s,p)=>s+p[0],0)/sketch.length,sketch.reduce((s,p)=>s+p[1],0)/sketch.length];
+    const reach=Math.max(...sketch.map(p=>Math.hypot(p[0]-middle[0],p[1]-middle[1]))),room=Math.max(2,edge-VERY_ROUGH_INSET_METRES);
+    const scale=reach>0?Math.min(1,room/reach):0;
+    // The arranged group keeps its sketch's bearing from the sector: it sits towards where the sketch put it, as far
+    // out as the room left beside its own (scaled) spread allows.
+    const away=Math.hypot(middle[0],middle[1]),shift=away>0?Math.max(0,room-scale*reach)*0.7/away:0;
+    const centre:XY=[middle[0]*shift,middle[1]*shift];
+    outside.forEach((r,i)=>{
+      const target:XY=[centre[0]+(sketch[i]![0]-middle[0])*scale,centre[1]+(sketch[i]![1]-middle[1])*scale];
+      let chosen:XY|undefined=inside(toLL(target))&&spaced(target)?target:undefined;
+      for(let ring=1;!chosen&&ring<=12;ring++)for(let k=0;k<12&&!chosen;k++){
+        const a=2*Math.PI*k/12,c:XY=[target[0]+ring*VERY_ROUGH_SPACING_METRES*Math.cos(a),target[1]+ring*VERY_ROUGH_SPACING_METRES*Math.sin(a)];
+        if(inside(toLL(c))&&spaced(c))chosen=c;}
+      // No spaced room left: inside, as near its arranged place as the outline allows (the label point at worst).
+      chosen??=inside(toLL(target))?target:[0,0];
+      placed.push(chosen);emit(r,toLL(chosen));
+    });
+  }
+  return out;
 }
 
 const roundCoordinates=(value:unknown):unknown=>typeof value==='number'?Math.round(value*1e7)/1e7
