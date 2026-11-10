@@ -21,7 +21,8 @@ export async function refreshImportFindings(client:Pick<PoolClient,'query'>,stat
   for(const row of stored){
     const k=key(row.record_id,row.code),want=wanted.get(k);
     if(!want)gone.push({recordId:row.record_id,code:row.code});
-    else if(want.sourceId===row.source_id&&canonicalValue(want.detail)===canonicalValue(row.detail))unchanged.add(k);
+    // Compare as stored: jsonb drops undefined properties that canonicalValue would render as null.
+    else if(want.sourceId===row.source_id&&canonicalValue(JSON.parse(JSON.stringify(want.detail)))===canonicalValue(row.detail))unchanged.add(k);
   }
   const upserts=[...wanted].filter(([k])=>!unchanged.has(k)).map(([,row])=>row);
   for(let at=0;at<gone.length;at+=2000)await client.query(`DELETE FROM climbing.import_findings f
