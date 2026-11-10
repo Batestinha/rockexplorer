@@ -31,6 +31,8 @@ describe('problem variants',()=>{
     const claim={schemaVersion:1,mainSourceSubjectId:'main-subject',qualifier:'stand start',printed:'7a+ de pé'};
     expect(()=>validateCoreSourceClaim('problem','source_variant_of',claim)).not.toThrow();
     expect(()=>validateCoreSourceClaim('boulder','source_variant_of',claim)).toThrow();
+    // As delivered in production: some claims print no sentence.
+    expect(()=>validateCoreSourceClaim('problem','source_variant_of',{...claim,printed:null})).not.toThrow();
   });
 });
 describe('sit start and traverse',()=>{

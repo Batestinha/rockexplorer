@@ -1307,6 +1307,10 @@ Displayed outlines are calculated from the whole hierarchy: places of one kind s
 
 The owner's database pool had no `error` listener, so the database ending an idle connection (the owner DB recreation of 11-09 20:53) ended the API process until its restart policy brought it back. The pool now logs `climbing-database-idle-connection-lost` and carries on; checked against a throwaway database by terminating an idle backend.
 
+## Stored variant claims always parse — 2026-11-10 (1.13.43)
+
+Found in the schema-14 replay preview, before activation. `source_variant_of` became a core field validated on every stored upsert, and five delivered claims carry `printed: null`; the strict string would have refused every later projection, so every delivery. `printed` is nullable. Lesson: adding a field to `CORE_SOURCE_FIELDS` validates facts already retained, so check the stored shapes first.
+
 ## Parking road distance knows its coverage — 2026-11-10 (1.13.42)
 
 Same owner release (schema 14), found in its production preview. `parkingRoad` is measured over every network shard within the 1 km search, a cross and both diagonals of the box (it read only the parking's own shard, so a road in the next shard went unseen). It also records `covered`: whether the pinned network maps any way at all there. `parking_off_road` holds a parking only where the network covers it. Consumers vendor 1.13.42 or later rather than 1.13.39, since the record schema gained `parkingRoad.covered`.
