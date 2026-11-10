@@ -1302,3 +1302,7 @@ Displayed outlines are calculated from the whole hierarchy: places of one kind s
 - The seed takes the drawing it computes as already published. Ship a change to how outlines are drawn in a release after the one that first seeds (schema 13), or run `refresh-sector-outlines <uuid> all` after that release's start, which bumps every displayed shape. Plain `refresh-sector-outlines <uuid>` (algorithm 8) is the forced pass on demand, idempotent by mutation id. Algorithm 7 rewrote every place and rough boulder.
 - Each pass logs `added`, `removed` and `moved` (all bumped) and `renoded` (recomputed within the tolerance, not bumped) separately, so a mass publish, e.g. a visibility flip, shows at a glance.
 - Deploy: the migration and the image together (pin 13). The runtime role needs `outline_dirty` (insert, delete, sequence), `outline_shapes` and `outline_watermarks`; the migration grants them, and `ops/climbing/runtime-grants.sql` lists them.
+
+## A lost database connection is not fatal — 2026-11-09 (1.13.37)
+
+The owner's database pool had no `error` listener, so the database ending an idle connection (the owner DB recreation of 11-09 20:53) ended the API process until its restart policy brought it back. The pool now logs `climbing-database-idle-connection-lost` and carries on; checked against a throwaway database by terminating an idle backend.
