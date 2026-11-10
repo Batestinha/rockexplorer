@@ -220,6 +220,26 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
     // The evidence keeps what the reading calculated.
     expect((await pool.query("SELECT state#>'{record,spatial,point}' p FROM climbing.records WHERE id=$1",[east.id])).rows[0].p).toEqual(point(-6+dx(3000),y));
   });
+  it('never grows a sector for a very rough boulder, and draws that boulder inside the sector (user 2026-11-10)',async()=>{
+    const area=await create(record('AREA',region)),y=47,own=await imported(area),twin=await imported(area);
+    const dx=(metres:number)=>metres/(111_320*Math.cos(y*Math.PI/180));
+    // Two sectors with the same five located boulders, 5 km apart; one also holds a sketch point thrown 3 km east (±3 km).
+    for(let i=0;i<5;i++){await create(precise(own,13+dx(i*10),y));await create(precise(twin,13+dx(5000+i*10),y));}
+    // Imported, as the 374 are: a person's own placement is never a sketch.
+    const far=record('BOULDER',own),{id:_farId,revision:_farRevision,...farFields}=far;
+    await store.contribution(actor,randomUUID(),far.id,{key:'synthetic-guidebook-'+far.id,revision:1,withdrawn:false,claimIds:[],
+      fields:{...farFields,sources:[{sourceId:randomUUID(),subjectId:randomUUID()}],
+        spatial:{...far.spatial,point:point(13+dx(3000),y),precision:'SKETCH' as const,horizontalUncertaintyMetres:3000}}});
+    const [sector,other,drawn]=await Promise.all([store.record(own,scopes),store.record(twin,scopes),store.record(far.id,scopes)]);
+    const area_=(shape:unknown)=>metric('SELECT ST_Area(ST_GeomFromGeoJSON($1)::geography) value',shape);
+    // The outline is what the located boulders alone give (same as its twin's), not stretched east.
+    expect(Math.abs(await area_(sector.spatial.footprint)-await area_(other.spatial.footprint))).toBeLessThan(1);
+    expect(await covers(sector.spatial.footprint,point(13+dx(3000),y))).toBe(false);
+    // The very rough boulder is still on the map, inside its sector, east side, and marked as a sketch placement.
+    expect(drawn.spatial.precision).toBe('SKETCH');expect(await covers(sector.spatial.footprint,drawn.spatial.point)).toBe(true);
+    expect(drawn.spatial.point!.coordinates[0]).toBeGreaterThan(13+dx(40));
+    expect((await pool.query("SELECT state#>'{record,spatial,point}' p FROM climbing.records WHERE id=$1",[far.id])).rows[0].p).toEqual(point(13+dx(3000),y));
+  });
   it('keeps a sketch-only sector as its sketch draws it and pulls in only a far outlier',async()=>{
     const area=await create(record('AREA',region)),y=49,own=await imported(area);
     const dx=(metres:number)=>metres/(111_320*Math.cos(y*Math.PI/180)),dy=(metres:number)=>metres/110_540;
