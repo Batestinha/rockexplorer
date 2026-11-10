@@ -16,6 +16,12 @@ const ROMAN:Record<string,string>={III:'3','III+':'3+',IV:'4','IV+':'4+',V:'5','
 /** Systems whose values are read as boulder grades. Any other explicitly stated system is left as stated. */
 const READABLE=new Set(['','UNSPECIFIED','FONT','FONTAINEBLEAU','FB','V','V-SCALE','HUECO']);
 
+/** The grade of an unclimbed project, in place of a difficulty. */
+export const PROJECT_GRADE_VALUE='Proj';
+const PROJECT=/^(?:proj(?:\.|ecto|eto|ect)?)$/iu;
+export function isProjectGrade(grade:{value:string}|string|null|undefined):boolean{
+  const value=typeof grade==='string'?grade:grade?.value;return Boolean(value&&PROJECT.test(value.trim()));
+}
 const FONT_PART='[3-9](?:[abcABC])?[+-]?';
 const FONT=new RegExp(`^${FONT_PART}(?:/(?:${FONT_PART}|[abcABC]\\+?|\\+))*$`);
 const PAREN=/^(.*?)(\(.*\))$/s;
@@ -35,6 +41,8 @@ function token(raw:string):string|undefined{
 /** A grade as Font where it reads as a boulder grade; unchanged otherwise. Idempotent. */
 export function normalizeGrade<T extends Grade|null|undefined>(grade:T):T{
   if(!grade)return grade;
+  // A project (user 2026-11-10: "introduce a Proj grade"): one canonical grade, shown as printed by every app.
+  if(PROJECT.test(grade.value.trim()))return (grade.system==='UNSPECIFIED'&&grade.value===PROJECT_GRADE_VALUE?grade:{system:'UNSPECIFIED',value:PROJECT_GRADE_VALUE}) as T;
   if(!READABLE.has(grade.system.trim().toUpperCase()))return grade;
   const words=grade.value.trim().split(/\s+/u);
   let converted:string|undefined,at=-1;
