@@ -1307,6 +1307,16 @@ Displayed outlines are calculated from the whole hierarchy: places of one kind s
 
 The owner's database pool had no `error` listener, so the database ending an idle connection (the owner DB recreation of 11-09 20:53) ended the API process until its restart policy brought it back. The pool now logs `climbing-database-idle-connection-lost` and carries on; checked against a throwaway database by terminating an idle backend.
 
+## Approaches end on the sector border, and the schema-14 owner release — 2026-11-10 (1.13.39)
+
+Owner schema 14 (migration `014_approach_terminals.sql`, irreversible), with a new owner image. Consumers vendor this package and release their web apps.
+
+- **Approach ends (user 2026-11-10).** The owner stores each complete approach's end against its sector's published outline (`approachTerminal`). A walk that enters the sector is cut at its first crossing. A walk that stops short is finished by a generated `PATH_SEGMENT` (`generated: true`, always the last `segmentId`, `approachTerminal.extensionId`), routed over a Rockdev trail within 10 m, the pinned way network, or a straight step of at most 40 m (routes at most 300 m and 3× the gap). Wider gaps stay as drawn, with the finding `approach_border_unreached`. An owner pass runs after outline, approach, segment and parking changes, and writes only what changed. An extension a person edits becomes theirs (`adoptedIds`). The first pass is the operator's reviewed `approach-terminals preview|apply`. `approachGeometry()` draws the stored line, and `meetSectorEdge` (the dashed connector) is removed.
+- **Parkings.** `parking_far_from_sectors` (more than 5 km from every sector served) and `parking_off_road` (more than 150 m from a drivable way, measured by the owner pass as `parkingRoad`) hold an imported parking. A `ParkingClaim.sourceSubjectId` joins the sector to the one PARKING of that place. Operator `repair-unbacked-corrections preview|apply` drops positions a migration froze as corrections after their source withdrew them; people's corrections stay.
+- **Problems.** `SIT_START` and `TRAVERSE` characteristics (registry v2) come from guide name notes. `variantOfId` (from `source_variant_of`) links a variant to its main problem on the same boulder, with no chains; `groupProblemVariants()` orders lists. `sourceGradeFindings` (from `source_grade_finding`) gives the review findings `grade_unclear`, `grade_overview` and `grade_misread`, and an unclear grade is not shown.
+- **Guide maps.** Media kind `SOURCE_MAP` with `source {sourceId, sourceDocumentId, mapId, page, role: PAGE|FIGURE, crop, order}`, from the catalog provider, on areas and sectors (at most three maps, each one page image and at most one figure).
+- **Owner behaviour.** Every refused source delivery logs `climbing-source-delivery-refused` and returns `detail` (which fact, expected vs current revision). A withdrawal for a record the owner never had is a 409 `withdrawal_without_record`. Media providers back off one at a time. Container opens frame access points only within 3 km of the container.
+
 ## The background chip tells the truth; container opens frame the sector and its parkings — 2026-11-10 (1.13.38)
 
 Shared presentation only. There is no owner API or schema change, so the consumers vendor this package and release their web apps.

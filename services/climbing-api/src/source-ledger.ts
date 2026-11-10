@@ -1,3 +1,4 @@
+import {WithdrawalWithoutRecord} from '../../../dist/climbing/record-state.js';
 import {randomUUID} from 'node:crypto';
 import type {Pool,PoolClient} from 'pg';
 import {ApprovedFactsEnvelopeV2Schema,RockdevReviewedFactsV1Schema,ApprovedDeliveryReceiptV2Schema,reviewedFactHashInput,
@@ -8,7 +9,7 @@ import type {SourceProof} from './source-proof.js';
 
 /** A refused delivery says which fact it refused and why, so a producer's revision fork can be traced (2026-11-10). */
 export type SourceLedgerConflictDetail={sourceSystem:string;sourceId:string;idempotencyKey:string;observationId?:string;revisionId?:string;
-  sourceSubjectId?:string;field?:string;revision?:number;expectedPreviousRevisionId?:string|null;currentRevisionId?:string|null;currentRevision?:number|null};
+  sourceSubjectId?:string;field?:string;recordId?:string;contributionKey?:string;revision?:number;expectedPreviousRevisionId?:string|null;currentRevisionId?:string|null;currentRevision?:number|null};
 export class SourceLedgerConflict extends Error{
   constructor(readonly code:string,readonly status:400|409=409,readonly detail?:SourceLedgerConflictDetail){super(code);}
 }
@@ -119,7 +120,14 @@ export class SourceFactLedger{
       }
       // Failure to resolve any affected canonical record rolls back the facts,
       // not merely a best-effort asynchronous materialized view.
-      if(subjects.size)await this.project(client,{payload,subjects:[...subjects],actor:authority.actor});
+      if(subjects.size)try{await this.project(client,{payload,subjects:[...subjects],actor:authority.actor});}
+      catch(error){
+        // Withdrawing what the owner never held cannot succeed on a retry: refuse it as such (2026-11-10).
+        if(error instanceof WithdrawalWithoutRecord)fail('withdrawal_without_record',409,{sourceSystem:payload.sourceSystem,sourceId:payload.sourceId,
+          idempotencyKey:payload.idempotencyKey,recordId:error.recordId,contributionKey:error.contributionKey,
+          sourceSubjectId:error.contributionKey.split(':').at(-1)??error.contributionKey});
+        throw error;
+      }
       const through=Number((await client.query('SELECT coalesce(max(sequence),0) sequence FROM climbing.source_revisions')).rows[0].sequence);
       const receipt=ApprovedDeliveryReceiptV2Schema.parse({schemaVersion:2,contract:'catalog.approved-delivery.receipt.v2',id,
         payloadSha256:hash,idempotencyKey:payload.idempotencyKey,receivedAt,revisionIds:payload.facts.map(f=>f.revisionId),through});

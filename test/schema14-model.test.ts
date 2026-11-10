@@ -60,3 +60,12 @@ describe('guide maps on places',()=>{
     expect(()=>record('s','SECTOR','area',{media:[{...photo,kind:'PHOTO',source:source('PAGE')}]})).toThrow(/Only a source map/u);
   });
 });
+describe('a withdrawal for a record the owner never had',()=>{
+  it('is a typed permanent refusal naming the record and the contribution',async()=>{
+    const {newSourceRecord,WithdrawalWithoutRecord}=await import('../src/climbing/record-state.js');
+    const {id:_i,revision:_r,...fields}=record('p','PROBLEM','boulder');
+    let error:unknown;try{newSourceRecord('p',{key:'climbing_ingest:source:subject',revision:1,withdrawn:true,fields,claimIds:[]});}catch(e){error=e;}
+    expect(error).toBeInstanceOf(WithdrawalWithoutRecord);
+    expect(error).toMatchObject({recordId:'p',contributionKey:'climbing_ingest:source:subject'});
+  });
+});
