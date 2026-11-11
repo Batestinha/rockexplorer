@@ -1,0 +1,10 @@
+import React from 'react';
+import {createRoot} from 'react-dom/client';
+import {RopedSymbol} from '../../src/RopedSymbol.js';
+function ArtworkFixture(){
+ return <section aria-label="Protection artwork" style={{background:'white',padding:16}}><h2>Protection artwork</h2><div style={{display:'flex',flexWrap:'wrap',gap:24}}>
+  {(['UNKNOWN','SPORT','TRAD','MIXED'] as const).map(style=><div key={style} data-protection={style} style={{display:'flex',alignItems:'center',gap:8}}>
+    <RopedSymbol protectionStyle={style} size={34}/><RopedSymbol protectionStyle={style}/><RopedSymbol protectionStyle={style} size={96}/><span>{style}</span>
+  </div>)}</div></section>;
+}
+createRoot(document.getElementById('root')!).render(<ArtworkFixture/>);
