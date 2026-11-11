@@ -88,7 +88,7 @@ export type MapMarkerKey = "REGION" | "AREA" | "SECTOR" | "PLACE" | "PARKING" | 
 export const mapMarkerKinds = ["REGION", "AREA", "SECTOR", "PLACE", "PARKING", ...placeArtworkKeys] as const satisfies readonly MapMarkerKey[];
 
 /** The marker a saved place is drawn with. */
-export function placeMarkerKey(place: { kind: PlaceKind; prospect?: Parameters<typeof placeArtwork>[0]["prospect"]; sketch?: boolean | undefined }): MapMarkerKey {
+export function placeMarkerKey(place: { kind: PlaceKind; prospect?: Parameters<typeof placeArtwork>[0]["prospect"]; sketch?: boolean | undefined; protectionStyle?: unknown }): MapMarkerKey {
   return place.kind === "REGION" || place.kind === "AREA" || place.kind === "SECTOR" || place.kind === "PLACE" ? place.kind : placeArtwork(place)!;
 }
 

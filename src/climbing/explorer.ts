@@ -112,6 +112,20 @@ export class ClimbingExplorerIndex{
     }
     return null;
   }
+  /** Presence of recorded gear in the authorized cliff subtree. This never
+   * guesses protection from grades, bolts or a different cliff. */
+  cliffProtection(id:string):'SPORT'|'TRAD'|'MIXED'|'UNKNOWN'{
+    const pending=[...(this.children.get(id)??[])],seen=new Set<string>();let sport=false,trad=false;
+    while(pending.length){
+      const child=pending.pop()!;if(seen.has(child))continue;seen.add(child);
+      const record=this.records.get(child);if(!record||['ARCHIVED','BUSTED'].includes(record.stage))continue;
+      const style=record.roped?.protectionStyle;
+      sport ||= style==='SPORT'||style==='MIXED';trad ||= style==='TRAD'||style==='MIXED';
+      if(sport&&trad)return 'MIXED';
+      pending.push(...this.children.get(child)??[]);
+    }
+    return sport?'SPORT':trad?'TRAD':'UNKNOWN';
+  }
   item(raw:string):ClimbingExplorerItem|null{
     const id=this.resolve(raw);if(!id)return null;
     const cached=this.items.get(id);if(cached)return cached;
@@ -134,6 +148,7 @@ export class ClimbingExplorerIndex{
       approximate:r.spatial.precision!=='PRECISE',sketch:r.spatial.precision==='SKETCH',veryRough:isVeryRough(r.spatial),horizontalUncertaintyMetres:r.spatial.horizontalUncertaintyMetres,
       grade:grade?.value??null,gradeValue:grade?.value??null,gradeSystem:grade?.system??null,
       ...(r.roped?{roped:r.roped,protectionStyle:r.roped.protectionStyle}:{}),
+      ...(r.kind==='CLIFF'?{protectionStyle:this.cliffProtection(r.id)}:{}),
       ...(r.route?{route:r.route}:{}),...(r.pitch?{pitch:r.pitch}:{}),...(r.cliff?{cliff:r.cliff}:{}),
       ...(r.gradeConversion?{gradeConversion:r.gradeConversion}:{}),
       ...(summary?{pitchCount:summary.pitchCount,pitchSequenceComplete:summary.complete,lengthMetres:summary.lengthMetres,
