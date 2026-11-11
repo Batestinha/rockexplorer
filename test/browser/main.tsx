@@ -7,6 +7,7 @@ import '../../src/styles.css';
 import type {Map as LibreMap} from 'maplibre-gl';
 import {useContainerAccess} from '../../src/map/use-container-access.js';
 import {SearchResults,GeographicResults} from '../../src/index.js';
+import {RopedSymbol} from '../../src/RopedSymbol.js';
 declare global{interface Window{accessMaps:Record<string,LibreMap>}}
 window.accessMaps={};
 const access={parkings:[],lines:[{id:'parking-link',name:'',coordinates:[[-8.01,39.6],[-8,39.6],[-7.99,39.6]] as [number,number][],connectorRanges:[[0,1]] as [number,number][]}]};
@@ -58,4 +59,10 @@ function SearchFixture(){
     group={{state:'READY',entries:[{featureId:'town',name:'Town POI',category:'city',locality:null,localityRelation:'UNKNOWN',location:{type:'Point',coordinates:[-8,39]},bounds:null}],nextCursor:null,message:null,snapshot:null}}/>}/>
   <output>{selected}</output></section>;
 }
-createRoot(document.getElementById('root')!).render(<ExplorerProvider t={x=>x}><main style={{display:'grid',gridTemplateColumns:'repeat(2,minmax(0,1fr))',gap:20}}><Fixture app="Rockdev"/><Fixture app="Rockdb"/></main><PanelFixture/><AccessLoadingFixture/><SearchFixture/></ExplorerProvider>);
+function RopedArtworkFixture(){
+ return <section aria-label="Protection artwork" style={{background:'white',padding:16}}><h2>Protection artwork</h2>
+  {(['UNKNOWN','SPORT','TRAD','MIXED'] as const).map(style=><div key={style} data-protection={style} style={{display:'inline-flex',alignItems:'center',gap:8,marginRight:24}}>
+    <RopedSymbol protectionStyle={style} size={34}/><RopedSymbol protectionStyle={style}/><RopedSymbol protectionStyle={style} size={96}/><span>{style}</span>
+  </div>)}</section>;
+}
+createRoot(document.getElementById('root')!).render(<ExplorerProvider t={x=>x}><main style={{display:'grid',gridTemplateColumns:'repeat(2,minmax(0,1fr))',gap:20}}><Fixture app="Rockdev"/><Fixture app="Rockdb"/></main><PanelFixture/><AccessLoadingFixture/><SearchFixture/><RopedArtworkFixture/></ExplorerProvider>);

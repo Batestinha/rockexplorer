@@ -30,6 +30,7 @@ export * from './GeologyContextDetails.js';
 export {PlaceSymbol,ParkingPinSymbol,SketchRingSymbol,SketchOutlineSymbol,VeryRoughSymbol} from './PlaceSymbol.js';
 export {VERY_ROUGH_METRES,isVeryRough} from './climbing/very-rough.js';
 export {PlaceArtworkSymbol} from './PlaceArtworkSymbol.js';
+export {RopedSymbol} from './RopedSymbol.js';
 
 export * from './RockTypeTree.js';
 export * from './ThematicLayersPanel.js';

@@ -2,6 +2,7 @@ import {Button,Descriptions,Space,Tag,Typography} from 'antd';
 import {RopedClimbSchema,RouteStructureSchema,CliffDetailsSchema} from './climbing/roped-model.js';
 import {RouteGradeConversionSchema} from './climbing/route-grades.js';
 import {useExplorerLanguage} from './ExplorerProvider.js';
+import {RopedSymbol} from './RopedSymbol.js';
 
 type Item={id:string;kind:string;name:string;details:Record<string,unknown>};
 /** The same measurements, pitch order and source-grade explanation in editor,
@@ -12,7 +13,7 @@ export function RopedDetails({item,related=[],onSelect}:{item:Item;related?:read
  conversion=RouteGradeConversionSchema.safeParse(item.details.gradeConversion).data;
  if(!['CLIFF','ROUTE','PITCH'].includes(item.kind))return null;
  const byId=new Map(related.map(r=>[r.id,r])),metres=(v:unknown)=>typeof v==='number'?`${v} m`:t('Not recorded');
- const fields=[...(roped?[{key:'style',label:t('Protection'),children:t({SPORT:'Sport',TRAD:'Trad',MIXED:'Mixed protection',UNKNOWN:'Not recorded'}[roped.protectionStyle])},
+ const fields=[...(roped?[{key:'style',label:t('Protection'),children:<Space><RopedSymbol protectionStyle={roped.protectionStyle}/>{t({SPORT:'Sport',TRAD:'Trad',MIXED:'Mixed protection',UNKNOWN:'Not recorded'}[roped.protectionStyle])}</Space>},
   {key:'length',label:t('Length'),children:metres(item.details.lengthMetres??roped.lengthMetres)},
   {key:'bolts',label:t('Bolts'),children:roped.boltCount??t('Not recorded')},
   {key:'gear',label:t('Gear'),children:roped.gearNotes||t('Not recorded')},
@@ -36,6 +37,7 @@ export function RopedDetails({item,related=[],onSelect}:{item:Item;related?:read
       {typeof item.details.pitchCount==='number'?<Tag>{item.details.pitchCount}</Tag>:null}
       {!route.pitchSequenceComplete?<Tag>{t('Pitch sequence incomplete')}</Tag>:null}</Space>
     <ol>{route.pitchIds.map((id,index)=>{const pitch=byId.get(id);return <li key={id}>
+      {pitch?<RopedSymbol protectionStyle={(pitch.details.roped as {protectionStyle?:unknown}|undefined)?.protectionStyle} size={32}/>:null}
       {onSelect?<Button type="link" onClick={()=>onSelect(id)}>{pitch?.name??`${t('Pitch')} ${index+1}`}</Button>:pitch?.name??`${t('Pitch')} ${index+1}`}
       {typeof pitch?.details.gradeValue==='string'?<Tag>{pitch.details.gradeValue}</Tag>:null}
       {pitch?.details.roped?<span>{metres((pitch.details.roped as {lengthMetres?:unknown}).lengthMetres)}</span>:null}

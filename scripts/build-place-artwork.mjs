@@ -3,7 +3,7 @@
 import {readFile,writeFile} from 'node:fs/promises';
 import path from 'node:path';
 const root=path.resolve(import.meta.dirname,'..'),source=path.join(root,'src/assets/place-artwork');
-export const placeArtworkFiles={cliff:'cliff.svg',boulder:'boulder.svg',rockCluster:'rock-cluster.svg',rockfallReceiving:'rockfall-receiving.svg',weatheredBedrock:'weathered-bedrock.svg',parking:'parking.svg'};
+export const placeArtworkFiles={cliff:'cliff.svg',quickdraw:'quickdraw.svg',purpleCammingDevice:'purple-camming-device.svg',boulder:'boulder.svg',rockCluster:'rock-cluster.svg',rockfallReceiving:'rockfall-receiving.svg',weatheredBedrock:'weathered-bedrock.svg',parking:'parking.svg'};
 export async function placeArtworkModule(){
   const entries=await Promise.all(Object.entries(placeArtworkFiles).map(async([name,file])=>
     `export const ${name}Svg=${JSON.stringify((await readFile(path.join(source,file),'utf8')).trim())};`));

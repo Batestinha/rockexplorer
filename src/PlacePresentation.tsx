@@ -1,4 +1,6 @@
 import {ProblemDescription} from './ProblemDescription.js';
+import {RopedSymbol} from './RopedSymbol.js';
+import type {ProtectionStyle} from './climbing/roped-model.js';
 import type {ProblemReference} from './problem-reference-text.js';
 import {useState,type ReactNode} from 'react';
 import {Button,Typography,Collapse,Space,Tag,Dropdown} from 'antd';
@@ -34,6 +36,7 @@ export type ProblemDetailsProps={
  references?:readonly ProblemReference[]|undefined;onReference?:((id:string)=>void)|undefined;
  characteristics?:ComponentProps<typeof CharacteristicTags>['values'];badges?:ReactNode;actions?:ReactNode;notice?:ReactNode;onOpen?:(()=>void)|undefined;
  menuActions?:readonly ProblemMenuAction[]|undefined;
+ protectionStyle?:ProtectionStyle|undefined;
 };
 /** A grade is never part of a problem's name: it stands after the name as a small rounded chip (user, 11-09). The same
  * chip style marks other short states in the shared UI, such as background work. */
@@ -43,9 +46,10 @@ export function GradeChip({grade}:{grade:string}){
 /** A problem listed with a topo. variantOfId names the main problem a variant (a sit or stand start, another finish)
  * belongs to: the viewer lists it right after that problem, and a variant with no line of its own says so. */
 export type TopoProblemDetails=ProblemDetailsProps&{id:string;variantOfId?:string|null|undefined};
-export function ProblemDetails({id,name,number,label,color,grade,description,characteristics,badges,actions,notice,onOpen,references,onReference,menuActions}:ProblemDetailsProps){
+export function ProblemDetails({id,name,number,label,color,grade,description,characteristics,badges,actions,notice,onOpen,references,onReference,menuActions,protectionStyle}:ProblemDetailsProps){
  const {t}=useExplorerLanguage();return <section className="rockexplorer-problem" aria-label={name} data-problem-id={id} data-numbered={Boolean(label??number)}>
   <header>{label??number?<span className="rockexplorer-route-number" style={{borderColor:color??'var(--rd-border)'}}>{label??number}</span>:null}
+   {protectionStyle!==undefined?<RopedSymbol protectionStyle={protectionStyle} size={32}/>:null}
    <div className="rockexplorer-problem-title">{onOpen?<Button type="link" onClick={onOpen}>{name}</Button>:<strong>{name}</strong>}
    {grade?<GradeChip grade={grade}/>:null}</div>
    {menuActions?.length?<Dropdown trigger={['click']} menu={{items:menuActions.map(({onSelect,...item})=>({...item,onClick:onSelect}))}}>

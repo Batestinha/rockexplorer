@@ -10,6 +10,8 @@ export type ExplorerNode = {
   hasChildren:boolean; matched:boolean;
   badges?:readonly ExplorerBadge[]|undefined;
   thumbnail?:{url:string;alt:string}|undefined;
+  /** Recorded protection, when the application's inventory supplies it. */
+  protectionStyle?:'SPORT'|'TRAD'|'MIXED'|'UNKNOWN'|undefined;
 };
 export type ExplorerListMode = 'tree'|'flat';
 export type ExplorerSort = 'path'|'last-edit'|'grade';
