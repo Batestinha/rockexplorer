@@ -77,8 +77,10 @@ export function placeArtwork(place:{kind:PlaceKind;prospect?:SearchAreaPresentat
 }
 
 /** Marker geometry in a 40×40 box, shared by the canvas images and the SVG twin. */
-export const markerGeometry={plate:{cx:19,cy:18,r:16},art:{cx:19,cy:18.5,width:26,height:24},
-  badge:{cx:33,cy:32,r:6},magnifier:{cx:27,cy:12,r:5.5,handle:[[23.1,15.9],[18.5,20.5]] as const}} as const;
+// Leave room for the left gear disc: its overlap is about half the previous
+// footprint, while both discs remain inside the shared 40-unit image.
+export const markerGeometry={plate:{cx:22,cy:16,r:16},art:{cx:22,cy:16.5,width:26,height:24},
+  badge:{cx:33,cy:32,r:6},magnifier:{cx:30,cy:10,r:5.5,handle:[[26.1,13.9],[21.5,18.5]] as const}} as const;
 
 /** Shared DOM/canvas framing: cliff landscapes cover the disc, including while
  * decoding; other artwork retains its inset white plate. */
@@ -121,12 +123,12 @@ export const MARKER_IMAGE_PIXELS=240;
 export const MARKER_IMAGE_CSS_PIXELS=MARKER_IMAGE_PIXELS/2;
 export const MARKER_IMAGE_SCALE=MARKER_IMAGE_PIXELS/40;
 /** Legend, filter, search-result and panel symbols share one size. Larger rows wrap labels on phones. */
-export const LEGEND_SYMBOL_SIZE=55.2;
+export const LEGEND_SYMBOL_SIZE=64;
 /**
- * Displayed marker size in CSS px: 60.95 at region zoom, where a marker stands for a whole place, shrinking
- * through zoom 18, where neighbouring boulders must stay distinct. Selected markers are 20% larger.
+ * Maps and legends draw the same 40-unit artwork at the same CSS size. Zooming
+ * changes the geography, not the symbol's legibility. Selection adds 20%.
  */
-export const MARKER_SIZE={regionZoom:11,region:60.95,detailZoom:18,detail:39.1,selectedScale:1.2} as const;
+export const MARKER_SIZE={regionZoom:11,region:LEGEND_SYMBOL_SIZE,detailZoom:18,detail:LEGEND_SYMBOL_SIZE,selectedScale:1.2} as const;
 /** Size at a whole zoom level, for renderers that rebuild markers when it changes. */
 export function markerDisplaySize(zoom:number,selected=false) {
   const {regionZoom,region,detailZoom,detail,selectedScale}=MARKER_SIZE;

@@ -12,6 +12,7 @@ try{
  await page.goto(server.resolvedUrls.local[0]+'roped-artwork.html');
  const artwork=await page.evaluate(async moduleRoot=>{
   const {loadPlaceArtwork,placeArtworkPresentation,placeMarkerImage}=await import(moduleRoot+'/map/place-artwork.ts');
+  const {protectionGearGeometry:gear}=await import(moduleRoot+'/map/protection-gear.ts');
   await loadPlaceArtwork();
   const results={};
   for(const key of ['CLIFF','SPORT_ROUTE','TRAD_ROUTE','MIXED_ROUTE']){
@@ -21,7 +22,7 @@ try{
    for(let i=0;i<data.length;i+=4){
     const [r,g,b,a]=data.slice(i,i+4),x=(i/4%pixels.width)/6,y=Math.floor(i/4/pixels.width)/6;
     if(a)painted++;
-    if(Math.hypot(x-10.5,y-25)<=10.5){
+    if(Math.hypot(x-gear.cx,y-gear.cy)<=gear.r+.5){
       if(r>150&&g<100&&b<100)red++;
       if(b>r*1.12&&r>40&&r>g*1.2)purple++;
     }else if(data.slice(i,i+4).some((v,c)=>v!==base[i+c]))changedOutsideBadge++;

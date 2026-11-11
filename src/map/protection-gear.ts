@@ -2,7 +2,7 @@ import {crashPadSvg,purpleCammingDeviceSvg,quickdrawSvg} from './place-artwork-s
 
 /** The protection gear badge is separate from the place's artwork and lifecycle. */
 export type ProtectionGear='SPORT'|'TRAD'|'MIXED'|'BOULDER';
-export const protectionGearGeometry={cx:10.5,cy:25,r:10} as const;
+export const protectionGearGeometry={cx:10,cy:27,r:10} as const;
 function layer(svg:string,x:number,y:number,width:number,height:number){
   return svg.replace(/<svg\b([^>]*)>/,(all,attrs:string)=>'<svg'+attrs
     .replace(/\s(?:x|y|width|height|preserveAspectRatio)="[^"]*"/g,'')+
@@ -12,9 +12,9 @@ const pad=crashPadSvg.replace(/<rect\b[^>]*width="1024"[^>]*fill="#000000"[^>]*\
 const gear={
   SPORT:layer(quickdrawSvg,11,3,18,34),
   TRAD:layer(purpleCammingDeviceSvg,10,3,20,34),
-  MIXED:`<path d="M7 33L33 7" stroke="#263443" stroke-width="1.5"/>
-    <g transform="rotate(45 13 13)">${layer(quickdrawSvg,8,1,10,24)}</g>
-    <g transform="rotate(45 27 27)">${layer(purpleCammingDeviceSvg,21,15,12,24)}</g>`,
+  MIXED:`<path d="M20 3V37" stroke="#263443" stroke-width="1.5"/>
+    ${layer(quickdrawSvg,5,5,13,30)}
+    ${layer(purpleCammingDeviceSvg,22,5,13,30)}`,
   BOULDER:layer(pad,1,1,38,38),
 } satisfies Record<ProtectionGear,string>;
 export const protectionGearSvg=Object.fromEntries(Object.entries(gear).map(([key,art])=>[key,
