@@ -13,8 +13,8 @@ import type {PlaceLifecycle} from './map/vocabulary.js';
  * kinds are shown, which switches it offers, its boundary colours) and appends its own groups; the
  * rows, symbols, wording and order of everything both apps show come from here.
  */
-export type LegendPlaceKind='BOULDER'|'SECTOR'|'AREA'|'REGION';
-export const LEGEND_PLACE_KINDS:readonly LegendPlaceKind[]=['BOULDER','SECTOR','AREA','REGION'];
+export type LegendPlaceKind='BOULDER'|'CLIFF'|'SECTOR'|'AREA'|'REGION';
+export const LEGEND_PLACE_KINDS:readonly LegendPlaceKind[]=['BOULDER','CLIFF','SECTOR','AREA','REGION'];
 export type LegendContainerKind=Exclude<LegendPlaceKind,'BOULDER'>;
 export const LEGEND_PLACES_DESCRIPTION='Boulders and the sectors, areas and regions that organise them.';
 export const LEGEND_LIFECYCLE_DESCRIPTION='The picture and ring colour identify the object. The small badge shows its review or lifecycle stage.';
