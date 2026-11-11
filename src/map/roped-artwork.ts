@@ -10,7 +10,9 @@ function layer(svg:string,x:number,y:number,width:number,height:number,fit='xMid
 function compose(gear:string){
   // Crop the portrait landscape to cover the whole circle. Gear occupies almost
   // its full diameter, with a darker backdrop so the equipment leads the icon.
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40" viewBox="0 0 40 40">${layer(cliffSvg,0,0,40,40,'xMidYMid slice')}${gear?'<rect width="40" height="40" fill="#102a43" opacity=".18"/>':''}${gear}</svg>`;
+  const cliff=layer(cliffSvg,0,0,40,40,'xMidYMid slice');
+  const backdrop=gear?`<defs><filter id="cliff-backdrop" color-interpolation-filters="sRGB"><feColorMatrix type="saturate" values=".25"/></filter></defs><g filter="url(#cliff-backdrop)">${cliff}</g><rect width="40" height="40" fill="#102a43" opacity=".24"/>`:cliff;
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40" viewBox="0 0 40 40">${backdrop}${gear}</svg>`;
 }
 export const ropedArtworkSvg={
   CLIFF:compose(''),
