@@ -32,6 +32,8 @@ export const VERY_ROUGH_RING_IMAGE='rockexplorer-very-rough-ring';
  * saved development boulders keep their plain artwork.
  */
 export type PlaceArtworkKey=RopedArtworkKey|'MACHINE_CLIFF'|'BOULDER'|'MACHINE_BOULDER'|AreaArtwork|'MANUAL_SEARCH_AREA'|'GUIDE_WHEREABOUTS';
+/** Place and candidate feeds cannot classify a route's protection. */
+export type PlaceObjectArtworkKey=Exclude<PlaceArtworkKey,Exclude<RopedArtworkKey,'CLIFF'>>;
 export const placeArtworkKeys=['CLIFF','SPORT_ROUTE','TRAD_ROUTE','MIXED_ROUTE','MACHINE_CLIFF','BOULDER','MACHINE_BOULDER','COMPLEX_CLUSTER','ROCKFALL_RECEIVING','EXPOSED_BEDROCK','UNCLASSIFIED','MANUAL_SEARCH_AREA','GUIDE_WHEREABOUTS'] as const satisfies readonly PlaceArtworkKey[];
 /** Kept for applications that still draw a generated whereabouts search area; sectors now carry their own sketch placement. */
 export const WHEREABOUTS_LABEL='Drawn where the guide\'s sketch hangs · the real position is not known';
@@ -54,14 +56,14 @@ export const placeArtworkPresentation:Record<PlaceArtworkKey,{label:string;ring:
 
 const AREA_KINDS=new Set<string>(['SCOUTING_AREA','CLIFF_TO_APRON']);
 /** Candidate areas without a recorded detector predate area types; they show as clusters. */
-export function candidateArtwork(candidate:{candidateKind:CandidateMarkerPresentation['candidateKind'];areaType?:AreaArtwork|undefined}):PlaceArtworkKey {
+export function candidateArtwork(candidate:{candidateKind:CandidateMarkerPresentation['candidateKind'];areaType?:AreaArtwork|undefined}):PlaceObjectArtworkKey {
   if(candidate.candidateKind==='POTENTIAL_CLIFF')return 'MACHINE_CLIFF';
   if(!AREA_KINDS.has(candidate.candidateKind))return 'MACHINE_BOULDER';
   return candidate.areaType??(candidate.candidateKind==='CLIFF_TO_APRON'?'ROCKFALL_RECEIVING':'COMPLEX_CLUSTER');
 }
 /** Saved search areas carry their prospect on the current place contract. */
 export const placeProspect=(place:object):SearchAreaPresentation|undefined=>(place as {prospect?:SearchAreaPresentation}).prospect;
-export function placeArtwork(place:{kind:PlaceKind;prospect?:SearchAreaPresentation|undefined;sketch?:boolean|undefined}):PlaceArtworkKey|undefined {
+export function placeArtwork(place:{kind:PlaceKind;prospect?:SearchAreaPresentation|undefined;sketch?:boolean|undefined}):PlaceObjectArtworkKey|undefined {
   if(place.kind==='CLIFF')return 'CLIFF';
   if(place.kind==='BOULDER')return 'BOULDER';
   if(place.kind!=='SEARCH_AREA')return undefined;
