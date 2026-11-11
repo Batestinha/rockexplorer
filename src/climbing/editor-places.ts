@@ -1,4 +1,5 @@
 import {z} from 'zod';
+import {isRopedClimb} from './roped-model.js';
 import {ClimbingRecordSchema,RecordIdSchema,PointSchema,FootprintSchema,DevelopmentStageSchema,type ClimbingRecord} from './model.js';
 import {ClimbingExplorerIndex,ClimbingExplorerBoundError,explorerIntersects} from './explorer.js';
 import {ClimbingEditorBrowseIndex,ClimbingEditorBrowseQuerySchema,ClimbingCharacteristicReadSchema,EditorBrowseCursorError} from './editor-browse.js';
@@ -9,7 +10,7 @@ import type {CharacteristicReadValue} from './characteristics.js';
  * by existing widgets are views, not another model: the exact record accompanies
  * the view and every revision is the owner's revision. Historical saved codecs
  * remain in their applications and never constrain this active representation. */
-export const ClimbingEditorPlaceKindSchema=z.enum(['REGION','AREA','SECTOR','SEARCH_AREA','PLACE','BOULDER']);
+export const ClimbingEditorPlaceKindSchema=z.enum(['REGION','AREA','SECTOR','SEARCH_AREA','PLACE','CLIFF','BOULDER']);
 const Revision=z.number().int().nonnegative().safe();
 const Management=z.object({renameMode:z.literal('DIRECT'),deletion:z.union([
   z.object({status:z.literal('ALLOWED'),blockers:z.tuple([])}).strict(),
@@ -28,13 +29,13 @@ export type ClimbingEditorPlaceCommon={placeId:string;name:string;parentPlaceId:
   /** The position is only the arrangement of a guide's sketch around an anchor: drawn so, not surveyed. */
   sketch?:boolean|undefined};
 export type ClimbingEditorPlace=ClimbingEditorPlaceCommon&(
-  {kind:'REGION'|'AREA'|'SECTOR'|'SEARCH_AREA'|'PLACE';labelPoint:ClimbingRecord['spatial']['point'];
+  {kind:'REGION'|'AREA'|'SECTOR'|'SEARCH_AREA'|'PLACE'|'CLIFF';labelPoint:ClimbingRecord['spatial']['point'];
     footprint:ClimbingRecord['spatial']['footprint'];
     revealChildrenAtZoom:number;groupCounts:{eligible:number;advanced:number}}|
   {kind:'BOULDER';featureKind:'BOULDER'|'LOW_CLIFF';location:ClimbingRecord['spatial']['point'];positionSource:'ROCKEXPLORER'|null;
     originatingCandidateId:null;notes:string});
 export const ClimbingEditorPlaceSchema:z.ZodType<ClimbingEditorPlace>=z.discriminatedUnion('kind',[
-  z.object({...Common,kind:z.enum(['REGION','AREA','SECTOR','SEARCH_AREA','PLACE']),labelPoint:PointSchema.nullable(),
+  z.object({...Common,kind:z.enum(['REGION','AREA','SECTOR','SEARCH_AREA','PLACE','CLIFF']),labelPoint:PointSchema.nullable(),
     footprint:FootprintSchema.nullable(),revealChildrenAtZoom:z.number().min(0).max(22),
     groupCounts:z.object({eligible:z.number().int().nonnegative(),advanced:z.number().int().nonnegative()}).strict(),
   }).strict(),
@@ -73,6 +74,7 @@ export const ClimbingEditorPlacesPageSchema=z.object({schemaVersion:z.literal(1)
 export const ClimbingEditorWorkspaceSchema=z.object({
   revision:z.string(),places:z.array(ClimbingEditorPlaceSchema).max(50_000),
   access:z.array(ClimbingRecordSchema).max(50_000).default([]),
+  ropedClimbs:z.array(z.object({record:ClimbingRecordSchema.refine(record=>isRopedClimb(record.kind)),updatedAt:z.string().datetime({offset:true})}).strict()).max(50_000).default([]),
   problems:z.array(z.object({record:ClimbingRecordSchema.refine(record=>record.kind==='PROBLEM'),updatedAt:z.string().datetime({offset:true})}).strict()).max(50_000),
 }).strict();
 export const ClimbingEditorPlaceListEntrySchema=z.object({placeId:RecordIdSchema,name:z.string(),kind:ClimbingEditorPlaceKindSchema,
@@ -99,7 +101,8 @@ export class ClimbingEditorPlacesIndex{
       .map(record=>({record,updatedAt:this.index.item(record.id)!.updatedAt}));
     if(places.length>50_000||problems.length>50_000)throw new ClimbingExplorerBoundError('Editor workspace exceeds its bound');
     const access=current.filter(record=>['APPROACH','PARKING','PATH_SEGMENT'].includes(record.kind));
-    return ClimbingEditorWorkspaceSchema.parse({revision:this.index.revision,places,problems,access});
+    return ClimbingEditorWorkspaceSchema.parse({revision:this.index.revision,places,problems,access,
+      ropedClimbs:current.filter(record=>isRopedClimb(record.kind)).map(record=>({record,updatedAt:this.index.item(record.id)!.updatedAt}))});
   }
   constructor(private readonly index:ClimbingExplorerIndex){
     for(const r of index.records.values())if(physical(r)){

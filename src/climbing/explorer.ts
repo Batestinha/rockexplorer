@@ -1,3 +1,6 @@
+import {isClimb,isRopedClimb,ProtectionStyleSchema} from './roped-model.js';
+import {routeSummary,ropedReferences,projectRopedRecord} from './roped-records.js';
+import {frenchRouteRank} from './route-grades.js';
 import {gradeRank,isProjectGrade} from './grade-normalize.js';
 import {z} from 'zod';
 import {isVeryRough} from './very-rough.js';
@@ -14,8 +17,19 @@ export const ClimbingExplorerQuerySchema=z.object({
   kind:z.string().regex(/^[A-Z_]{1,40}$/u).optional(),parent:RecordIdSchema.optional(),within:RecordIdSchema.optional(),related:RecordIdSchema.optional(),
   mode:z.enum(['TREE','FLAT']).default('FLAT'),sort:z.enum(['NAME','UPDATED','GRADE']).default('NAME'),
   limit:z.coerce.number().int().min(1).max(5000).default(100),offset:z.coerce.number().int().min(0).max(1_000_000).default(0),
+  discipline:z.enum(['BOULDERING','ROPED']).optional(),protectionStyle:ProtectionStyleSchema.optional(),
+  minimumGrade:z.string().max(100).optional(),maximumGrade:z.string().max(100).optional(),
+  minimumPitches:z.coerce.number().int().min(1).max(100).optional(),maximumPitches:z.coerce.number().int().min(1).max(100).optional(),
   hideEmptyBoulders:BooleanQuery.default(false),bounds:z.string().regex(/^-?[\d.]+,-?[\d.]+,-?[\d.]+,-?[\d.]+$/u).optional(),
-}).strict().superRefine((q,ctx)=>{if(q.bounds){const [w,s,e,n]=q.bounds.split(',').map(Number) as [number,number,number,number];
+}).strict().superRefine((q,ctx)=>{
+  if(q.minimumGrade!==undefined||q.maximumGrade!==undefined){
+    const rank=q.discipline==='ROPED'?frenchRouteRank:gradeRank;
+    if(!q.discipline||q.minimumGrade!==undefined&&rank(q.minimumGrade)===undefined||q.maximumGrade!==undefined&&rank(q.maximumGrade)===undefined||
+      q.minimumGrade!==undefined&&q.maximumGrade!==undefined&&rank(q.minimumGrade)!>rank(q.maximumGrade)!)
+      ctx.addIssue({code:'custom',message:'Grade filters need a discipline and an ordered valid range'});
+  }
+  if(q.minimumPitches!==undefined&&q.maximumPitches!==undefined&&q.minimumPitches>q.maximumPitches)ctx.addIssue({code:'custom',message:'Pitch count range is reversed'});
+  if(q.bounds){const [w,s,e,n]=q.bounds.split(',').map(Number) as [number,number,number,number];
   if(![w,s,e,n].every(Number.isFinite)||w< -180||w>180||e< -180||e>180||s< -90||n>90||w===e||s>=n)
     ctx.addIssue({code:'custom',message:'Invalid map bounds'});}});
 export const ClimbingExplorerItemSchema=z.object({
@@ -54,8 +68,8 @@ export function explorerReference(item:{source:string;sourceId:string;provenance
   return item.provenance.owner==='ROCKEXPLORER'?id:`${item.source.toLowerCase()}:${item.sourceId}:${id}`;
 }
 export function explorerRelated(item:{id:string;parentId:string|null;kind:string;details:Record<string,unknown>;rootIds:string[];provenance:Record<string,unknown>},
-  owner:{id:string;rootIds:string[]}){
-  if(item.parentId===owner.id)return true;
+  owner:{id:string;rootIds:string[];details?:Record<string,unknown>}){
+  if(item.parentId===owner.id||(owner.details?.route as {pitchIds?:string[]}|undefined)?.pitchIds?.includes(item.id))return true;
   if(!['PARKING','APPROACH'].includes(item.kind))return false;
   if(item.provenance.owner==='ROCKEXPLORER'){
     const ids=item.kind==='PARKING'?item.details.places:item.details.sectors;
@@ -75,6 +89,8 @@ export class ClimbingExplorerIndex{
   private readonly items=new Map<string,ClimbingExplorerItem>();
   constructor(entries:readonly ClimbingExplorerEntry[],private readonly aliases:ReadonlyMap<string,string>,readonly revision:string){
     if(entries.length>50000||aliases.size>250000)throw Error('Climbing explorer exceeds its bound');
+    const readable=new Set(entries.map(e=>e.record.id));
+    entries=entries.map(e=>({...e,record:projectRopedRecord(e.record,readable)}));
     this.entries=new Map(entries.map(entry=>[entry.record.id,entry]));
     if(this.entries.size!==entries.length)throw Error('Duplicate explorer identity');
     this.records=new Map(entries.map(({record})=>[record.id,record]));
@@ -113,9 +129,15 @@ export class ClimbingExplorerIndex{
     const media=r.media.filter(m=>m.status!=='ARCHIVED').map(m=>({id:m.id,kind:m.kind,sha256:m.sha256??null,
       byteSize:m.byteSize??null,mimeType:m.mimeType??null,status:m.status==='READY'&&m.sha256&&m.byteSize&&m.mimeType?'READY' as const:'PENDING' as const,
       revisionId:m.versionId??null,attribution:m.attribution??'',...(m.provider?{provider:m.provider,assetId:m.assetId}:{}),...(m.source?{source:m.source}:{})}));
+    const summary=r.kind==='ROUTE'?routeSummary(r,id=>this.records.get(id)):null,grade=summary?.grade??r.grade;
     const direct=this.children.get(id)??[],details:Record<string,unknown>={
       approximate:r.spatial.precision!=='PRECISE',sketch:r.spatial.precision==='SKETCH',veryRough:isVeryRough(r.spatial),horizontalUncertaintyMetres:r.spatial.horizontalUncertaintyMetres,
-      grade:r.grade?.value??null,gradeValue:r.grade?.value??null,gradeSystem:r.grade?.system??null,
+      grade:grade?.value??null,gradeValue:grade?.value??null,gradeSystem:grade?.system??null,
+      ...(r.roped?{roped:r.roped,protectionStyle:r.roped.protectionStyle}:{}),
+      ...(r.route?{route:r.route}:{}),...(r.pitch?{pitch:r.pitch}:{}),...(r.cliff?{cliff:r.cliff}:{}),
+      ...(r.gradeConversion?{gradeConversion:r.gradeConversion}:{}),
+      ...(summary?{pitchCount:summary.pitchCount,pitchSequenceComplete:summary.complete,lengthMetres:summary.lengthMetres,
+        gradeDerived:summary.gradeDerived,lengthDerived:summary.lengthDerived}:{}),
       ...(r.kind==='PROBLEM'&&r.variantOfId?{variantOfId:r.variantOfId}:{}),
       characteristics:[...r.characteristics.map(value=>({...value,resolution:'DIRECT'})),
         ...(r.kind==='APPROACH'&&distance&&distance<=100000?[{key:'APPROACH_DISTANCE',valueSchemaVersion:1,resolution:'DERIVED',value:approachDistanceCharacteristic(distance)}]:[])],
@@ -128,7 +150,7 @@ export class ClimbingExplorerIndex{
       topoPresentations:Object.fromEntries(r.media.flatMap(m=>m.presentation?[[m.id,{...m.presentation,
         routes:m.presentation.routes.map(route=>{const problem=this.records.get(route.problemId);return {...route,
           name:problem?.name??null,grade:problem?.grade?shownGrade(problem.grade):null};})}]]:[])),
-      ...(r.kind==='PROBLEM'&&(r.presentation?.documentId||topo)?{topoId:r.presentation?.documentId??topo?.media.id,
+      ...(isClimb(r.kind)&&(r.presentation?.documentId||topo)?{topoId:r.presentation?.documentId??topo?.media.id,
         ...(topo?{number:topo.route.number,...(topo.route.label!==undefined?{label:topo.route.label}:{})}:{})}:{}),
     };
     const item:ClimbingExplorerItem={id:r.id,parentId:r.parentId,kind:r.kind,name:r.name,description:r.description,
@@ -137,7 +159,7 @@ export class ClimbingExplorerIndex{
       rootIds:path.filter(p=>['REGION','AREA','SECTOR'].includes(p.kind)).map(p=>p.id),lifecycle:r.stage,
       provenance:{owner:'ROCKEXPLORER',sources:r.sources,generated:r.generated,aliases:this.aliasesFor(id)},path,
       hasChildren:direct.some(child=>this.records.get(child)?.kind!=='PATH_SEGMENT'),
-      hasProblems:direct.some(child=>this.records.get(child)?.kind==='PROBLEM')};
+      hasProblems:direct.some(child=>isClimb(this.records.get(child)?.kind??''))};
     this.items.set(id,item);return item;
   }
   page(raw:unknown){
@@ -147,13 +169,14 @@ export class ClimbingExplorerIndex{
       const item=this.item(id)!;if(item.kind==='PATH_SEGMENT')return [];
       if(q.q&&!`${item.name} ${item.description}`.toLowerCase().includes(q.q.toLowerCase()))return [];
       if(q.kind&&item.kind!==q.kind||q.source&&item.source!==q.source&&!(q.source==='CLIMBING_INGEST'&&this.records.get(id)!.sources.length))return [];
+      if(!matchesClimbingFilters(item,q))return [];
       if(q.mode==='TREE'&&(item.parentId!==parent||!parent&&['PARKING','APPROACH'].includes(item.kind)))return [];
       if(q.hideEmptyBoulders&&['BOULDER','LOW_CLIFF'].includes(item.kind)&&!item.hasProblems)return [];
       // Access lives beside its sector; it is still within the sector it serves.
       if(within&&!item.path.some(p=>p.id===within)){const r=this.records.get(id)!;
         if(!(r.kind==='PARKING'&&r.sectorIds.includes(within))&&!(r.kind==='APPROACH'&&r.sectorId===within))return [];}
       if(related){const r=this.records.get(id)!;
-        if(item.parentId!==related&&!(r.kind==='PARKING'&&r.sectorIds.includes(related))&&!(r.kind==='APPROACH'&&r.sectorId===related))return [];}
+        if(item.parentId!==related&&!this.records.get(related)?.route?.pitchIds.includes(r.id)&&!(r.kind==='PARKING'&&r.sectorIds.includes(related))&&!(r.kind==='APPROACH'&&r.sectorId===related))return [];}
       if(q.bounds&&!explorerIntersects(item,q.bounds.split(',').map(Number) as [number,number,number,number]))return [];
       return [item];
     });
@@ -161,7 +184,7 @@ export class ClimbingExplorerIndex{
     // Grades sort by their place on the scale, a range by its lower grade; grades off the scale follow, by text.
     const gradeKey=(item:ClimbingExplorerItem):[number,string]=>{const v=typeof item.details.gradeValue==='string'?item.details.gradeValue:null;
       if(v===null)return [Number.MAX_SAFE_INTEGER,'\uffff'];if(isProjectGrade(v))return [Number.MAX_SAFE_INTEGER-2,v];
-      const rank=gradeRank(v);return [rank??Number.MAX_SAFE_INTEGER-1,v];};
+      const rank=isRopedClimb(item.kind)?frenchRouteRank(v):gradeRank(v);return [rank??Number.MAX_SAFE_INTEGER-1,v];};
     const byGrade=(a:ClimbingExplorerItem,b:ClimbingExplorerItem)=>{const x=gradeKey(a),y=gradeKey(b);return x[0]-y[0]||compare(x[1],y[1]);};
     items.sort((a,b)=>(q.sort==='UPDATED'?compare(b.updatedAt,a.updatedAt):q.sort==='GRADE'?byGrade(a,b):0)||
       compare(a.name.toLowerCase(),b.name.toLowerCase())||compare(a.id,b.id));
@@ -175,6 +198,16 @@ export class ClimbingExplorerIndex{
       if(page.total>maximum)throw new ClimbingExplorerBoundError('Explorer snapshot exceeds its bound');
       for(const item of page.items)for(const p of item.path)selected.add(p.id);
       if(offset+page.items.length>=page.total)break;
+    }
+    // Routes carry their ordered pitches, shared pitch owners, and start/descent
+    // paths as one offline unit. Only references in this authorized graph enter.
+    const pending=[...selected];
+    for(let i=0;i<pending.length;i++){
+      const record=this.records.get(pending[i]!);if(!record)continue;
+      for(const id of [...ropedReferences(record),...this.item(record.id)?.path.map(p=>p.id)??[]])if(this.records.has(id)&&!selected.has(id)){
+        selected.add(id);pending.push(id);
+        if(selected.size>maximum*2)throw new ClimbingExplorerBoundError('Route closure exceeds snapshot bound');
+      }
     }
     // Access is included because it serves an included sector, never merely
     // because it shares a broad region with the selected place.
@@ -199,6 +232,20 @@ export class ClimbingExplorerIndex{
       items:selected.slice(q.offset,end).flatMap(id=>this.item(id)??[]),revision:this.revision,createdAt:new Date().toISOString(),
       offset:q.offset,total:selected.length,next:end<selected.length?end:null};
   }
+}
+
+/** Shared online/offline filtering; range grades compare by their lower bound. */
+export function matchesClimbingFilters(item:Pick<ClimbingExplorerItem,'kind'|'details'>,q:Pick<z.infer<typeof ClimbingExplorerQuerySchema>,'discipline'|'protectionStyle'|'minimumGrade'|'maximumGrade'|'minimumPitches'|'maximumPitches'>){
+  if(q.discipline==='BOULDERING'&&item.kind!=='PROBLEM'||q.discipline==='ROPED'&&!isRopedClimb(item.kind))return false;
+  if(q.protectionStyle&&item.details.protectionStyle!==q.protectionStyle)return false;
+  if(q.minimumGrade!==undefined||q.maximumGrade!==undefined){const rank=q.discipline==='ROPED'?frenchRouteRank:gradeRank;
+    const value=typeof item.details.gradeValue==='string'?rank(item.details.gradeValue):undefined;
+    if(value===undefined||q.minimumGrade!==undefined&&value<rank(q.minimumGrade)!||q.maximumGrade!==undefined&&value>rank(q.maximumGrade)!)return false;
+  }
+  if(q.minimumPitches!==undefined||q.maximumPitches!==undefined){const count=item.details.pitchCount;
+    if(typeof count!=='number'||q.minimumPitches!==undefined&&count<q.minimumPitches||q.maximumPitches!==undefined&&count>q.maximumPitches)return false;
+  }
+  return true;
 }
 
 export function explorerIntersects(item:ClimbingExplorerItem,[west,south,east,north]:[number,number,number,number]):boolean{

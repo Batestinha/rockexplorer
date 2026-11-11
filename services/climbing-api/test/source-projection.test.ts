@@ -18,6 +18,19 @@ function apply(plan:ReturnType<typeof planSourceProjection>,previous:ReadonlyMap
   assertClimbingGraph([...states.values()].map(s=>s.record));return {states,aliases};
 }
 describe('canonical source topology',()=>{
+  it('retains cliff/route/pitch identity and only accepts explicitly numbered pitch sequences',()=>{
+    const source=randomUUID(),input:SourceHead[]=[];
+    for(const [subject,kind,parent] of [['r','region',null],['a','area','r'],['s','sector','a'],['c','cliff','s'],['v','route','c'],['p1','pitch','v'],['p2','pitch','v']] as const){
+      const base=heads(subject,'MEMBERS',[-8,39],input.length+1,source)[0]!;base.fact.subjectKind=kind;base.fact.value=subject;input.push(base);
+      if(parent)input.push({...base,sequence:input.length+1,fact:{...base.fact,field:'subject_relation',observationId:'parent:'+subject,revisionId:randomUUID(),value:{schemaVersion:1,contract:'source.subject-relation.v1',relation:'parent',targetSourceSubjectId:parent}}});
+      if(kind==='pitch'||kind==='route')input.push({...base,sequence:input.length+1,fact:{...base.fact,field:kind==='route'?'pitch_count':'pitch_order',observationId:'order:'+subject,revisionId:randomUUID(),value:subject==='p1'?'1':'2'}});
+    }
+    const first=apply(planSourceProjection(input,new Map(),new Map()));
+    const get=(subject:string)=>first.states.get(first.aliases.get('climbing_ingest:'+source+':'+subject)!)!.record;
+    expect(get('c').kind).toBe('CLIFF');expect(get('v')).toMatchObject({kind:'ROUTE',parentId:get('c').id,route:{pitchIds:[get('p1').id,get('p2').id],pitchSequenceComplete:true}});
+    expect(planSourceProjection(input,first.states,first.aliases)).toEqual([]);
+  });
+
   it('draws a sector where its sketch hangs, as a sketch placement the size of the doubt, gone when withdrawn',()=>{
     const source=randomUUID(),input=heads('sector','MEMBERS',[-8,39],1,source);
     for(const row of input)row.fact.subjectKind='sector';

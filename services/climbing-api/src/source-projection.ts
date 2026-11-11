@@ -8,7 +8,7 @@ import {ClimbingStore,type CoreActor,type SourceContribution} from './store.js';
 import {emptySourceFields,sourceRecordContribution,sourceRecordKind,sourceScalarFacts,type CurrentSourceFact} from './source-record.js';
 import {canonicalHash} from './canonical-hash.js';
 import {reusablePathSegments,sourceAccessContributions,type PlannedParkings} from './source-access.js';
-import {ApproachClaimSchema,ServedByParkingClaimSchema,VariantOfClaimSchema,VARIANT_OF_FIELD} from '../../../dist/climbing/source-claims.js';
+import {ApproachClaimSchema,ServedByParkingClaimSchema,SourcePitchSequenceSchema,VariantOfClaimSchema,VARIANT_OF_FIELD} from '../../../dist/climbing/source-claims.js';
 import type {ApproachCoordinate} from '../../../dist/climbing/approach-network.js';
 import type {ImportApproachNetwork,ImportApproachRouter} from './approach-network-client.js';
 import {resolveSourceParents,sourceEvidenceTree} from './source-integrity.js';
@@ -70,7 +70,7 @@ export function planSourceProjection(heads:readonly SourceHead[],states:Readonly
       const facts=scalarFacts(group.rows).filter(f=>f.operation==='upsert'&&treeFields.has(f.field));
       // Low cliffs use the same grouping distance as boulders while retaining
       // their own kind on the permanent record.
-      for(const fact of facts)fact.subjectKind=({crag:'sector',wall:'sector',low_cliff:'boulder',route:'problem',pitch:'problem'} as Record<string,string>)[fact.subjectKind]??fact.subjectKind;
+      for(const fact of facts)fact.subjectKind=({crag:'sector',wall:'sector',low_cliff:'boulder'} as Record<string,string>)[fact.subjectKind]??fact.subjectKind;
       return facts.length?[{sourceId:group.sourceId,subjectId:group.subjectId,facts}]:[];
     }));
     resolvedBySubject.set(visibility,new Map(subjects.map(subject=>[subject.sourceId+':'+subject.subjectId,[...subject.facts]])));
@@ -100,6 +100,8 @@ export function planSourceProjection(heads:readonly SourceHead[],states:Readonly
     try{kind=sourceRecordKind(stated==='low_cliff'?stated:place?.kind??stated);}
     catch{continue;} // Other source subjects remain evidence, never invented climbing places.
     const id=ids.get(group.key)!;
+    const retained=states.get(id);
+    if(retained?.record.kind==='PROBLEM'&&['ROUTE','PITCH'].includes(kind)&&retained.corrections.kind!==kind)kind='PROBLEM';
     kinds.set(group.key,kind);
     // A subject the source has withdrawn entirely (a sector folded into its same-named area) keeps its
     // key for the withdrawal, but no longer says what the record it aliases to is.
@@ -136,6 +138,8 @@ export function planSourceProjection(heads:readonly SourceHead[],states:Readonly
   };
   const resolveParent=(group:Group):string|null=>{
     const id=ids.get(group.key)!,kind=kinds.get(group.key)!,parents=statedParents(group);
+    const retained=states.get(id);
+    if(kind==='PROBLEM'&&retained?.record.kind==='PROBLEM'&&group.rows.some(r=>['route','pitch'].includes(r.fact.subjectKind)))return retained.record.parentId;
     if(supports(id,kind,parents.stated))return parents.stated!;
     if(supports(id,kind,parents.generated))return parents.generated!;
     if(kind==='PARKING'||kind==='APPROACH'){const sector=statedSector(id,parents);if(sector)return accessParent(sector);}
@@ -192,11 +196,11 @@ export function planSourceProjection(heads:readonly SourceHead[],states:Readonly
     const id=ids.get(group.key)!,kind=kinds.get(group.key);if(!kind)continue;
     const parents=statedParents(group),place=parents.place;
     let parentId=resolveParent(group);
-    if(!parentId&&(kind==='BOULDER'||kind==='LOW_CLIFF')&&group.rows.some(row=>row.fact.operation==='upsert')){
+    if(!parentId&&['BOULDER','LOW_CLIFF','CLIFF','ROUTE'].includes(kind)&&group.rows.some(row=>row.fact.operation==='upsert')){
       const previous=states.get(id)?.record.parentId;
       if(supports(id,kind,previous??undefined)){
         parentId=previous!;
-        for(const claim of states.get(parentId)?.contributions??[])if(claim.key.startsWith('source_context:'))generatedKeys.add(claim.key);
+        let context:string|null=parentId;const seen=new Set<string>();while(context&&!seen.has(context)){seen.add(context);const state=states.get(context);for(const claim of state?.contributions??[])if(claim.key.startsWith('source_context:'))generatedKeys.add(claim.key);context=state?.record.parentId??null;}
       }
       else{
         // An unlocated lead can exist without a named source place. Its private
@@ -204,13 +208,39 @@ export function planSourceProjection(heads:readonly SourceHead[],states:Readonly
         // established sector or of boulders at an invented coordinate.
         const alias='source_context:'+prefix(group.producer)+':'+group.sourceId+':unplaced-source-leads',key=alias;
         parentId=known(alias)??identity(key);generatedKeys.add(key);
-        const fields=emptySourceFields('SECTOR','Unlocated source leads');fields.generated=true;
+        const regionKey=key+':region',areaKey=key+':area',regionId=known(regionKey)??identity(regionKey),areaId=known(areaKey)??identity(areaKey);
+        for(const [contextKey,contextId,contextKind,contextParent] of [[regionKey,regionId,'REGION',null],[areaKey,areaId,'AREA',regionId]] as const){
+          generatedKeys.add(contextKey);const context=emptySourceFields(contextKind,'Unlocated source context');context.generated=true;context.parentId=contextParent;
+          if(!outputs.has(contextId+'\0'+contextKey))put(contextId,{key:contextKey,revision:through,withdrawn:false,fields:context,claimIds:[]},[contextKey]);
+        }
+        const fields=emptySourceFields('SECTOR','Unlocated source leads');fields.generated=true;fields.parentId=areaId;
         if(!outputs.has(parentId+'\0'+key))put(parentId,{key,revision:through,withdrawn:false,fields,claimIds:[]},[alias]);
       }
     }
+    // A pitch without a stated owning route stays source evidence, not a fabricated climb.
+    if(kind==='PITCH'&&!parentId)continue;
     const established=Boolean(place)||group.producer==='ROCKDEV';
     const contribution=sourceRecordContribution({key:group.key,sourceId:group.sourceId,subjectId:group.subjectId,kind,parentId,rows:group.rows,
       established,...(place?{display:{point:place.position,footprint:PolygonSchema.nullable().parse(place.footprint),sketch:place.sketch}}:{})});
+    if(kind==='ROUTE'&&contribution.fields.route){
+      const sequence=group.rows.filter(r=>r.fact.operation==='upsert'&&r.fact.field==='pitch_sequence').at(-1);
+      if(!sequence){
+        const count=group.rows.filter(r=>r.fact.operation==='upsert'&&r.fact.field==='pitch_count').at(-1)?.fact.value;
+        const number=typeof count==='string'&&/^\d{1,3}$/u.test(count.trim())?Number(count):null;
+        const pitches=[...groups.values()].filter(g=>kinds.get(g.key)==='PITCH'&&resolveParent(g)===id).flatMap(g=>{
+          const value=g.rows.filter(r=>r.fact.operation==='upsert'&&r.fact.field==='pitch_order').at(-1)?.fact.value;
+          return typeof value==='string'&&/^\d{1,3}$/u.test(value.trim())?[{id:ids.get(g.key)!,order:Number(value)}]:[];
+        }).sort((a,b)=>a.order-b.order);
+        const contiguous=pitches.length>0&&pitches.every((p,i)=>p.order===i+1);
+        if(number&&number<=100)contribution.fields.route.statedPitchCount=number;
+        if(contiguous&&pitches.length<=100){contribution.fields.route.pitchIds=pitches.map(p=>p.id);contribution.fields.route.pitchSequenceComplete=number===pitches.length;}
+      }
+      if(sequence){const claim=SourcePitchSequenceSchema.parse(sequence.fact.value),pitches=claim.pitchSourceSubjectIds.map(p=>ref(group,p));
+        const valid=pitches.every((p):p is string=>Boolean(p)&&kindById.get(p!)==='PITCH'&&
+          (groupById.get(p!)?resolveParent(groupById.get(p!)!):states.get(p!)?.record.parentId)===id);
+        contribution.fields.route={...contribution.fields.route,pitchIds:valid?pitches:[],
+          pitchSequenceComplete:valid&&claim.sequenceComplete,statedPitchCount:claim.statedPitchCount};}
+    }
     if(kind==='PARKING'){
       contribution.fields.spatial.footprint=null;
       const sector=statedSector(id,parents);

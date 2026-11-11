@@ -20,7 +20,13 @@ export type LearningEligibility={eligible:true;evidence:EstablishmentEvidence}|{
  * Independence belongs to an observation: a scanner-discovered object can later
  * be confirmed by field work, but its prediction cannot confirm itself. */
 export function learningEligibility(record:Pick<ClimbingRecord,'kind'|'stage'|'spatial'|'establishment'>):LearningEligibility{
-  if(!['BOULDER','LOW_CLIFF'].includes(record.kind))return {eligible:false,reason:'NOT_PHYSICAL'};
+  return physicalLearningEligibility(record,['BOULDER','LOW_CLIFF']);
+}
+export function cliffLearningEligibility(record:Pick<ClimbingRecord,'kind'|'stage'|'spatial'|'establishment'>):LearningEligibility{
+  return physicalLearningEligibility(record,['CLIFF']);
+}
+function physicalLearningEligibility(record:Pick<ClimbingRecord,'kind'|'stage'|'spatial'|'establishment'>,kinds:readonly string[]):LearningEligibility{
+  if(!kinds.includes(record.kind))return {eligible:false,reason:'NOT_PHYSICAL'};
   if(record.stage!=='DEVELOPMENT_ADVANCED')return {eligible:false,reason:'NOT_ADVANCED'};
   if(!record.spatial.point)return {eligible:false,reason:'POSITION_UNRESOLVED'};
   if(record.spatial.precision!=='PRECISE'||record.spatial.horizontalUncertaintyMetres===null||

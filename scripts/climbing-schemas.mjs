@@ -1,15 +1,16 @@
+import {RopedClimbSchema,CliffDetailsSchema} from '../dist/climbing/roped-model.js';
 import {mkdir,readFile,writeFile} from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
 import {createHash} from 'node:crypto';
 import {zodToJsonSchema} from 'zod-to-json-schema';
-import {ServedByParkingClaimSchema,ApproachClaimSchema,SourceCharacteristicClaimSchema,VariantOfClaimSchema,VARIANT_OF_FIELD} from '../dist/climbing/source-claims.js';
+import {ServedByParkingClaimSchema,ApproachClaimSchema,SourceCharacteristicClaimSchema,SourcePitchSequenceSchema,VariantOfClaimSchema,VARIANT_OF_FIELD} from '../dist/climbing/source-claims.js';
 import {CLIMBING_CHARACTERISTIC_REGISTRY} from '../dist/climbing/characteristic-registry.js';
 import {DevelopmentStageSchema,PARENT_KINDS} from '../dist/climbing/model.js';
 import {SourceSpatialObservationV1Schema,SourceSubjectRelationV1Schema,ClimbingDisciplineFactV1Schema} from '../dist/climbing/spatial-observations.js';
 
 const directory=new URL('../schemas/climbing/',import.meta.url),check=process.argv.includes('--check');
 if(!check)await mkdir(directory,{recursive:true});
-const definitions={served_by_parking:ServedByParkingClaimSchema,approach_route:ApproachClaimSchema,characteristic:SourceCharacteristicClaimSchema,
+const definitions={roped_climb:RopedClimbSchema,pitch_sequence:SourcePitchSequenceSchema,cliff_details:CliffDetailsSchema,served_by_parking:ServedByParkingClaimSchema,approach_route:ApproachClaimSchema,characteristic:SourceCharacteristicClaimSchema,
   development_stage:DevelopmentStageSchema,spatial_observation:SourceSpatialObservationV1Schema,
   subject_relation:SourceSubjectRelationV1Schema,climbing_discipline:ClimbingDisciplineFactV1Schema,[VARIANT_OF_FIELD]:VariantOfClaimSchema};
 const wireFiles={spatial_observation:'source.spatial-observation.v1.schema.json',subject_relation:'source.subject-relation.v1.schema.json'};

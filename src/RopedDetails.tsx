@@ -1,0 +1,55 @@
+import {Button,Descriptions,Space,Tag,Typography} from 'antd';
+import {RopedClimbSchema,RouteStructureSchema,CliffDetailsSchema} from './climbing/roped-model.js';
+import {RouteGradeConversionSchema} from './climbing/route-grades.js';
+import {useExplorerLanguage} from './ExplorerProvider.js';
+
+type Item={id:string;kind:string;name:string;details:Record<string,unknown>};
+/** The same measurements, pitch order and source-grade explanation in editor,
+ * viewer, saved collections and offline downloads. Null is never zero. */
+export function RopedDetails({item,related=[],onSelect}:{item:Item;related?:readonly Item[];onSelect?:(id:string)=>void}){
+ const {t}=useExplorerLanguage(),roped=RopedClimbSchema.safeParse(item.details.roped).data,
+ route=RouteStructureSchema.safeParse(item.details.route).data,cliff=CliffDetailsSchema.safeParse(item.details.cliff).data,
+ conversion=RouteGradeConversionSchema.safeParse(item.details.gradeConversion).data;
+ if(!['CLIFF','ROUTE','PITCH'].includes(item.kind))return null;
+ const byId=new Map(related.map(r=>[r.id,r])),metres=(v:unknown)=>typeof v==='number'?`${v} m`:t('Not recorded');
+ const fields=[...(roped?[{key:'style',label:t('Protection'),children:t({SPORT:'Sport',TRAD:'Trad',MIXED:'Mixed protection',UNKNOWN:'Not recorded'}[roped.protectionStyle])},
+  {key:'length',label:t('Length'),children:metres(item.details.lengthMetres??roped.lengthMetres)},
+  {key:'bolts',label:t('Bolts'),children:roped.boltCount??t('Not recorded')},
+  {key:'gear',label:t('Gear'),children:roped.gearNotes||t('Not recorded')},
+  {key:'fa',label:t('First ascent'),children:roped.firstAscent||t('Not recorded')},
+  ...(roped.obligatoryGrade?[{key:'obligatory',label:t('Obligatory grade'),children:`${roped.obligatoryGrade.system} ${roped.obligatoryGrade.value}`}]:[]),
+  ...(roped.aidGrade?[{key:'aid',label:t('Aid grade'),children:roped.aidGrade}]:[]),
+  ...(roped.seriousness?[{key:'seriousness',label:t('Seriousness / commitment'),children:roped.seriousness}]:[])]:[]),
+  ...(cliff?[{key:'height',label:t('Height'),children:metres(cliff.heightMetres)},
+   {key:'aspect',label:t('Aspect'),children:cliff.aspectDegrees===null?t('Not recorded'):`${cliff.aspectDegrees}°`},
+   ...(cliff.notes?[{key:'notes',label:t('Cliff notes'),children:cliff.notes}]:[])]:[])];
+ return <section aria-label={t(item.kind==='CLIFF'?'Cliff details':'Route details')}>
+  {fields.length?<Descriptions size="small" column={1} items={fields}/>:null}
+  {conversion?<p><Typography.Text type="secondary">{t('Source grade')}: {conversion.source.system} {conversion.source.value}
+    {conversion.status==='CONVERTED'?` · ${t('Approximate French equivalent')}: ${conversion.french?.value}`:conversion.status==='UNRESOLVED'?` · ${t('Conversion unavailable')}`:''}
+  </Typography.Text></p>:null}
+  {roped?.equipmentObservations.length?<><Typography.Title level={5}>{t('Equipment observations')}</Typography.Title>
+    <ul>{roped.equipmentObservations.map((o,i)=><li key={i}><time dateTime={o.observedAt}>{o.observedAt.slice(0,10)}</time> — {o.note}</li>)}</ul></>:null}
+  {route?<>
+    {route.startDirections?<><Typography.Title level={5}>{t('Route start')}</Typography.Title><p style={{whiteSpace:'pre-wrap'}}>{route.startDirections}</p></>:null}
+    <Space wrap><Typography.Title level={5} style={{margin:0}}>{t('Pitches')}</Typography.Title>
+      {typeof item.details.pitchCount==='number'?<Tag>{item.details.pitchCount}</Tag>:null}
+      {!route.pitchSequenceComplete?<Tag>{t('Pitch sequence incomplete')}</Tag>:null}</Space>
+    <ol>{route.pitchIds.map((id,index)=>{const pitch=byId.get(id);return <li key={id}>
+      {onSelect?<Button type="link" onClick={()=>onSelect(id)}>{pitch?.name??`${t('Pitch')} ${index+1}`}</Button>:pitch?.name??`${t('Pitch')} ${index+1}`}
+      {typeof pitch?.details.gradeValue==='string'?<Tag>{pitch.details.gradeValue}</Tag>:null}
+      {pitch?.details.roped?<span>{metres((pitch.details.roped as {lengthMetres?:unknown}).lengthMetres)}</span>:null}
+    </li>;})}</ol>
+    {route.belays.length?<><Typography.Title level={5}>{t('Belays')}</Typography.Title><ul>{route.belays.map(b=><li key={b.id}>
+      <strong>{b.name||t('Belay')}</strong> · {t(b.kind.toLowerCase())}{b.description?` · ${b.description}`:''}
+      {b.observations.map((o,i)=><p key={i}>{o.observedAt.slice(0,10)} — {o.note}</p>)}
+    </li>)}</ul></>:null}
+    {route.descents.length?<><Typography.Title level={5}>{t('Descent')}</Typography.Title>{route.descents.map(d=><div key={d.id}>
+      <strong>{d.name||t('Descent')}</strong><ol>{d.steps.map((s,i)=><li key={i}><Tag>{t(s.kind==='WALK'?'Walk':'Rappel')}</Tag>
+        {s.lengthMetres!==null?`${s.lengthMetres} m · `:''}{s.directions||t('Directions not recorded')}
+        {s.kind==='RAPPEL'&&s.fromBelayId?` · ${route.belays.find(b=>b.id===s.fromBelayId)?.name??t('Belay')}`:''}
+      </li>)}</ol>
+    </div>)}</>:null}
+  </>:null}
+ </section>;
+}

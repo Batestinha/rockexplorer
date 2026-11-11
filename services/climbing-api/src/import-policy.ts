@@ -19,6 +19,7 @@ import {ROUGH_POSITION_METRES,PROVISIONAL_REACH_METRES} from './sector-outlines.
  * sector's boulders cover is held back; two sectors of different areas whose
  * boulders cover the same ground are reported, and the display keeps them apart. */
 export const IMPORT_FINDING_CODES=[
+  'route_without_parent','pitch_without_route','cliff_without_routes','route_grade_unresolved',
   'problem_without_boulder','problem_without_description_or_topo',
   'boulder_without_problems','boulder_unplaced','boulder_sketch_position',
   'sector_without_boulders','sector_without_parking','sector_without_approach','sector_overlaps_foreign_sector',
@@ -34,7 +35,7 @@ export type ImportFindingCode=typeof IMPORT_FINDING_CODES[number];
 /** Findings that keep the record a private draft until they are resolved. */
 // A problem a guide names (and usually grades) exists even without a description or topo: that is reported, not held.
 export const HOLDING_CODES:ReadonlySet<ImportFindingCode>=new Set<ImportFindingCode>([
-  'problem_without_boulder','boulder_without_problems',
+  'problem_without_boulder','boulder_without_problems','route_without_parent','pitch_without_route','cliff_without_routes',
   'sector_without_boulders','container_without_content','parking_inside_sector','parking_far_from_sectors','parking_off_road']);
 /** A parking farther than this from every way cars can use is not a parking: held private and reviewed. */
 export const PARKING_ROAD_METRES=150;
@@ -95,6 +96,13 @@ export function evaluateImportPolicy(states:ReadonlyMap<string,RecordState>):Imp
   };
   const acceptable=(record:ClimbingRecord)=>!held.has(record.id);
   const of=(parentId:string,kinds:readonly string[])=>(children.get(parentId)??[]).filter(c=>kinds.includes(c.kind));
+  for(const id of ids){const state=states.get(id)!,r=active.get(id);if(!r||!imported(state))continue;
+    const parent=r.parentId?active.get(r.parentId):undefined;
+    if(r.kind==='PITCH'&&parent?.kind!=='ROUTE')note(r,'pitch_without_route');
+    if(r.kind==='ROUTE'&&!['CLIFF','SECTOR'].includes(parent?.kind??''))note(r,'route_without_parent');
+    if(r.gradeConversion?.status==='UNRESOLVED')note(r,'route_grade_unresolved',{source:r.gradeConversion.source});
+  }
+  for(const id of ids){const state=states.get(id)!,r=active.get(id);if(r?.kind==='CLIFF'&&imported(state)&&!of(id,['ROUTE']).some(acceptable))note(r,'cliff_without_routes');}
   // Problems first: a boulder's standing depends on them, a sector's on its boulders, and so on up.
   for(const id of ids){
     const state=states.get(id)!,record=active.get(id);if(!record||record.kind!=='PROBLEM'||!imported(state))continue;
@@ -147,7 +155,7 @@ export function evaluateImportPolicy(states:ReadonlyMap<string,RecordState>):Imp
     const state=states.get(id)!,record=active.get(id);if(!record||record.kind!=='SECTOR')continue;
     const ground=sectorGround(record,children.get(id)??[]);if(ground)grounds.set(id,ground);
     if(!imported(state))continue;
-    const boulders=of(id,[...PHYSICAL]),ready=boulders.filter(acceptable);
+    const boulders=of(id,[...PHYSICAL]),ready=[...boulders,...of(id,['CLIFF','ROUTE'])].filter(acceptable);
     if(!ready.length)note(record,'sector_without_boulders',{boulders:boulders.length});
     // A sector drawn where the guide's sketch hangs, its boulders arranged inside: a picture of the guide, not a position.
     if(record.spatial.precision==='SKETCH'&&record.spatial.footprint&&!boulders.some(b=>b.spatial.point&&['PRECISE','APPROXIMATE'].includes(b.spatial.precision)))

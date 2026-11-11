@@ -23,6 +23,7 @@ export const placeKindPresentation: Record<PlaceKind, { label: string; badge: st
   AREA: { label: "Area", badge: "A" },
   SECTOR: { label: "Sector", badge: "S" },
   BOULDER: { label: "Boulder", badge: "B" },
+  CLIFF: { label: "Cliff", badge: "C" },
   SEARCH_AREA: { label: "Search area", badge: "⌕" },
   PLACE: { label: "Place", badge: "P" },
 };
@@ -30,6 +31,7 @@ export const placeKindPresentation: Record<PlaceKind, { label: string; badge: st
 // Every direct candidate is presented as a boulder, whichever pipeline or
 // earlier scanner proposed it. Search areas are presented by their type.
 export const candidatePresentation = {
+  POTENTIAL_CLIFF: {label:"Potential cliff",observedLabel:"Cliff",color:placeArtworkPresentation.CLIFF.ring,group:"CLIFF"},
   CLIMBING_FEATURE: { label: "Boulder", observedLabel: "Boulder", color: placeArtworkPresentation.BOULDER.ring, group: "DIRECT" },
   BOULDER: { label: "Boulder", observedLabel: "Boulder", color: placeArtworkPresentation.BOULDER.ring, group: "DIRECT" },
   LOW_CLIFF: { label: "Boulder", observedLabel: "Boulder", color: placeArtworkPresentation.BOULDER.ring, group: "DIRECT" },
@@ -44,6 +46,7 @@ export function candidateDisplay(candidate: Pick<CandidateMarkerPresentation, "c
 }
 
 export const candidateGroupPresentation = {
+  CLIFF: {label:"Cliff candidates",description:"Observed cliff geometry. Rock quality, protection and access require field review.",artworks:["MACHINE_CLIFF"]},
   DIRECT: {
     label: "Boulder candidates",
     description: "A possible boulder or climbing feature, proposed by the scanner or by an imported cave or map record. Height, faces and landings still need review.",

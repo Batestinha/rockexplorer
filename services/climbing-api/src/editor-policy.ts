@@ -1,18 +1,19 @@
+import {isClimb} from '../../../dist/climbing/roped-model.js';
 import type {ClimbingPermission} from '@topomare/climbing-authorization';
 import type {ClimbingRecord} from '../../../dist/climbing/model.js';
 import {CoreConflict,canonicalValue,type Edit} from '../../../dist/climbing/record-state.js';
 import type {PlaceCommand} from '../../../dist/climbing/place-command.js';
 
-const immutableEvidence=new Set(['sources','generated','establishment','grouping','access']);
+const immutableEvidence=new Set(['sources','generated','establishment','grouping','access','gradeConversion']);
 /** Core-owned semantics select the existing Platform permission. An editor
  * transport cannot turn a position edit into a publication or provenance edit. */
 export function createPermissions(record:ClimbingRecord):ClimbingPermission[]{
-  if(record.sources.length||record.establishment.length||record.media.length||record.generated||record.presentation||record.grouping||record.access)
+  if(record.sources.length||record.establishment.length||record.media.length||record.generated||record.presentation||record.grouping||record.access||record.gradeConversion)
     throw new CoreConflict('DELIVERY_CONFLICT','Source and media evidence use their verified intake; field evidence uses an observation');
   const permissions:ClimbingPermission[]=[record.kind==='REGION'?'rockdev.admin':
-    record.kind==='PROBLEM'?'rockdev.topo.draw':['BOULDER','LOW_CLIFF'].includes(record.kind)?'rockdev.boulder.add':'rockdev.location.create'];
+    isClimb(record.kind)?'rockdev.topo.draw':['BOULDER','LOW_CLIFF'].includes(record.kind)?'rockdev.boulder.add':'rockdev.location.create'];
   if(record.visibility!=='PRIVATE')permissions.push('rockdev.curate');
-  if(record.stage!=='POTENTIAL_UNVISITED'&&!(record.kind==='PROBLEM'&&record.stage==='DEVELOPMENT_STARTED'))permissions.push('rockdev.location.transition');
+  if(record.stage!=='POTENTIAL_UNVISITED'&&!(isClimb(record.kind)&&record.stage==='DEVELOPMENT_STARTED'))permissions.push('rockdev.location.transition');
   return permissions;
 }
 export function editPermissions(before:ClimbingRecord,edit:Pick<Edit,'patch'|'reset'>):ClimbingPermission[]{

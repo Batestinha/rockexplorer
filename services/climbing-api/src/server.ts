@@ -1,3 +1,4 @@
+import {isClimb} from '../../../dist/climbing/roped-model.js';
 import {createHash,timingSafeEqual} from 'node:crypto';
 import Fastify,{type FastifyReply,type FastifyRequest} from 'fastify';
 import {z,ZodError} from 'zod';
@@ -282,7 +283,7 @@ export function createClimbingServer(input:{store:CoreStore;authorization:Author
     const auth=await authorize(request),{id}=Params.parse(request.params),edit=FieldEditSchema.parse(request.body),
       before=await input.store.record(id,auth.visibilities,true,'AUTHORIZATION');
     fieldValue(before,edit);
-    await permissions(request,auth,[before.kind==='PROBLEM'?'rockdev.topo.draw':
+    await permissions(request,auth,[isClimb(before.kind)?'rockdev.topo.draw':
       edit.field==='NAME'||edit.field==='CHARACTERISTIC'&&edit.key==='TIDE_DEPENDENT'?'rockdev.location.transition':'rockdev.curate']);
     return input.store.field(auth.actor,id,edit);
   });

@@ -3,6 +3,7 @@ import {ClimbingRecordSchema,RevisionSchema,type ClimbingRecord,type RecordPatch
 import {CharacteristicMutationValueSchema} from './characteristics.js';
 import {climbingCharacteristicAppliesTo} from './characteristic-registry.js';
 import {canonicalValue,CoreConflict} from './record-state.js';
+import {isClimb} from './roped-model.js';
 
 const Basis={mutationId:z.string().uuid(),expectedRevision:RevisionSchema};
 const values=ClimbingRecordSchema.innerType().shape;
@@ -21,7 +22,7 @@ export function fieldValue(record:ClimbingRecord,target:FieldTarget):unknown{
   if(target.field==='NAME')return record.name;
   if(target.field==='DESCRIPTION')return record.description;
   if(target.field==='GRADE'){
-    if(record.kind!=='PROBLEM')throw new CoreConflict('DELIVERY_CONFLICT','Only a problem has a grade');
+    if(!isClimb(record.kind))throw new CoreConflict('DELIVERY_CONFLICT','Only a climb has a grade');
     return record.grade;
   }
   if(!climbingCharacteristicAppliesTo(target.key,record.kind))throw new CoreConflict('DELIVERY_CONFLICT','Characteristic does not apply to this record');

@@ -1,5 +1,5 @@
 import type {AreaArtwork,CandidateMarkerPresentation,PlaceKind,SearchAreaPresentation} from './vocabulary.js';
-import {boulderSvg,parkingSvg,rockClusterSvg,rockfallReceivingSvg,weatheredBedrockSvg} from './place-artwork-svg.js';
+import {cliffSvg,boulderSvg,parkingSvg,rockClusterSvg,rockfallReceivingSvg,weatheredBedrockSvg} from './place-artwork-svg.js';
 
 /** One short shared URL per artwork; data URLs only where object URLs are unavailable. */
 export function artworkUrl(svg:string) {
@@ -30,12 +30,14 @@ export const VERY_ROUGH_RING_IMAGE='rockexplorer-very-rough-ring';
  * pipeline, is a boulder. A magnifying glass identifies every opportunity;
  * saved development boulders keep their plain artwork.
  */
-export type PlaceArtworkKey='BOULDER'|'MACHINE_BOULDER'|AreaArtwork|'MANUAL_SEARCH_AREA'|'GUIDE_WHEREABOUTS';
-export const placeArtworkKeys=['BOULDER','MACHINE_BOULDER','COMPLEX_CLUSTER','ROCKFALL_RECEIVING','EXPOSED_BEDROCK','UNCLASSIFIED','MANUAL_SEARCH_AREA','GUIDE_WHEREABOUTS'] as const satisfies readonly PlaceArtworkKey[];
+export type PlaceArtworkKey='CLIFF'|'MACHINE_CLIFF'|'BOULDER'|'MACHINE_BOULDER'|AreaArtwork|'MANUAL_SEARCH_AREA'|'GUIDE_WHEREABOUTS';
+export const placeArtworkKeys=['CLIFF','MACHINE_CLIFF','BOULDER','MACHINE_BOULDER','COMPLEX_CLUSTER','ROCKFALL_RECEIVING','EXPOSED_BEDROCK','UNCLASSIFIED','MANUAL_SEARCH_AREA','GUIDE_WHEREABOUTS'] as const satisfies readonly PlaceArtworkKey[];
 /** Kept for applications that still draw a generated whereabouts search area; sectors now carry their own sketch placement. */
 export const WHEREABOUTS_LABEL='Drawn where the guide\'s sketch hangs · the real position is not known';
 
 export const placeArtworkPresentation:Record<PlaceArtworkKey,{label:string;ring:string;url:string;magnifier:boolean}>={
+  CLIFF:{label:'Cliff',ring:'#855a32',url:artworkUrl(cliffSvg),magnifier:false},
+  MACHINE_CLIFF:{label:'Potential cliff',ring:'#855a32',url:artworkUrl(cliffSvg),magnifier:true},
   BOULDER:{label:'Boulder',ring:'#1766b4',url:boulderUrl,magnifier:false},
   MACHINE_BOULDER:{label:'Boulder',ring:'#1766b4',url:boulderUrl,magnifier:true},
   COMPLEX_CLUSTER:{label:'Rock cluster',ring:'#6b4fbb',url:rockClusterUrl,magnifier:true},
@@ -49,12 +51,14 @@ export const placeArtworkPresentation:Record<PlaceArtworkKey,{label:string;ring:
 const AREA_KINDS=new Set<string>(['SCOUTING_AREA','CLIFF_TO_APRON']);
 /** Candidate areas without a recorded detector predate area types; they show as clusters. */
 export function candidateArtwork(candidate:{candidateKind:CandidateMarkerPresentation['candidateKind'];areaType?:AreaArtwork|undefined}):PlaceArtworkKey {
+  if(candidate.candidateKind==='POTENTIAL_CLIFF')return 'MACHINE_CLIFF';
   if(!AREA_KINDS.has(candidate.candidateKind))return 'MACHINE_BOULDER';
   return candidate.areaType??(candidate.candidateKind==='CLIFF_TO_APRON'?'ROCKFALL_RECEIVING':'COMPLEX_CLUSTER');
 }
 /** Saved search areas carry their prospect on the current place contract. */
 export const placeProspect=(place:object):SearchAreaPresentation|undefined=>(place as {prospect?:SearchAreaPresentation}).prospect;
 export function placeArtwork(place:{kind:PlaceKind;prospect?:SearchAreaPresentation|undefined;sketch?:boolean|undefined}):PlaceArtworkKey|undefined {
+  if(place.kind==='CLIFF')return 'CLIFF';
   if(place.kind==='BOULDER')return 'BOULDER';
   if(place.kind!=='SEARCH_AREA')return undefined;
   // A search area the owner made from a guide's rough sketch anchor: whereabouts, not a prospect anyone chose.

@@ -1,5 +1,8 @@
+import {TopoPresentationSchema} from '../model.js';
 import {z} from 'zod';
 import {normalizeGrade} from './grade-normalize.js';
+import {convertRouteGrade} from './route-grades.js';
+import {isClimb,isRopedClimb} from './roped-model.js';
 import {MediaSnapshotContentSchema} from './media.js';
 import {ProblemLifecycleCommandSchema} from './problem-command.js';
 import {PhotoOrderCommandSchema} from './topo-numbering.js';
@@ -59,7 +62,7 @@ export const ClimbingCommandSchema=z.discriminatedUnion('operation',[
   PositionCommandSchema,StageCommandSchema,GeometryCommandSchema,ReparentCommandSchema,RadiusCommandSchema,CreatePlaceCommandSchema,
   ProblemLifecycleCommandSchema,PhotoOrderCommandSchema,
 ]);
-export const ClimbingCommandBatchSchema=z.object({mutationId:z.string().uuid(),reason:z.string().max(2000).optional(),commands:z.array(ClimbingCommandSchema).min(1).max(100)}).strict()
+export const ClimbingCommandBatchSchema=z.object({mutationId:z.string().uuid(),reason:z.string().max(2000).optional(),commands:z.array(ClimbingCommandSchema).min(1).max(101)}).strict()
   .refine(batch=>new Set(batch.commands.map(command=>command.operation==='CREATE'?command.record.id:command.id)).size===batch.commands.length,
     'A batch changes each identity once');
 export type ClimbingCommandBatch=z.infer<typeof ClimbingCommandBatchSchema>;
@@ -94,13 +97,12 @@ export function resolveRecordState(state:RecordState):ClimbingRecord{
     ...(!stated.spatial.point&&!stated.spatial.footprint&&state.derivations?.spatial?{spatial:state.derivations.spatial}:{}),
   }:{...stated,...state.derivations};
   const fields=RecordFieldsSchema.parse({...base,...completed,...state.corrections});
-  // Every boulder grade reads as Font; what the source or the editor stated stays in contributions and corrections.
-  fields.grade=normalizeGrade(fields.grade);
   // Retained sections belong to whoever states the line: a contribution that states a
   // line without sections (an import whose network was unavailable) clears sections it
   // stated earlier instead of keeping ones that no longer reproduce the line.
   if(Object.hasOwn(state.corrections,'line')&&!Object.hasOwn(state.corrections,'pathSections'))delete fields.pathSections;
   if(stated&&!Object.hasOwn(stated,'pathSections')&&!Object.hasOwn(state.corrections,'pathSections')&&!Object.hasOwn(state.derivations??{},'pathSections'))delete fields.pathSections;
+  for(const field of ['roped','route','pitch','cliff'] as const)if(stated&&!Object.hasOwn(stated,field)&&!Object.hasOwn(state.corrections,field)&&!Object.hasOwn(state.derivations??{},field))delete fields[field];
   if(active.length){
     if(!Object.hasOwn(state.corrections,'sources'))fields.sources=active.flatMap(c=>c.fields.sources)
       .filter((s,i,all)=>all.findIndex(other=>other.sourceId===s.sourceId&&other.subjectId===s.subjectId)===i);
@@ -121,6 +123,7 @@ export function resolveRecordState(state:RecordState):ClimbingRecord{
     if(!Object.hasOwn(state.corrections,'characteristics'))fields.characteristics=[];
     if(!Object.hasOwn(state.corrections,'media'))fields.media=[];
     if(!Object.hasOwn(state.corrections,'grade'))fields.grade=null;
+    for(const field of ['roped','route','pitch','cliff'] as const)if(!Object.hasOwn(state.corrections,field))delete fields[field];
     if(!Object.keys(state.corrections).length)fields.stage='ARCHIVED';
     else {if(!Object.hasOwn(state.corrections,'stage'))fields.stage='POTENTIAL_UNVISITED';
       if(!Object.hasOwn(state.corrections,'visibility'))fields.visibility='PRIVATE';}
@@ -154,18 +157,27 @@ export function resolveRecordState(state:RecordState):ClimbingRecord{
     fields.segmentIds=fits?[...walk,...terminal.extensionId?[terminal.extensionId]:[]]:walk;
   }else delete fields.approachTerminal;
   if(fields.kind==='PARKING'&&state.derivations?.parkingRoad)fields.parkingRoad=state.derivations.parkingRoad;else delete fields.parkingRoad;
-  return ClimbingRecordSchema.parse({...fields,id:state.record.id,revision:state.record.revision+1});
+  return ClimbingRecordSchema.parse({...resolveClimbingGrade(fields),id:state.record.id,revision:state.record.revision+1});
+}
+export function resolveClimbingGrade<T extends RecordFields>(fields:T):T{
+  if(isRopedClimb(fields.kind)){
+    const raw=fields.grade;
+    if(!raw){const next={...fields};delete next.gradeConversion;return next;}
+    const gradeConversion=convertRouteGrade(raw);
+    return {...fields,grade:gradeConversion.french?{system:'French',value:gradeConversion.french.value}:null,gradeConversion};
+  }
+  const next={...fields,grade:fields.kind==='PROBLEM'?normalizeGrade(fields.grade):fields.grade};delete next.gradeConversion;return next;
 }
 export function newHumanRecord(record:ClimbingRecord):RecordState{
   const parsed=ClimbingRecordSchema.parse(record),{id:_id,revision:_revision,...fields}=parsed;
   assertClimbingCharacteristics(parsed.kind,parsed.characteristics);
   const grouping=!parsed.grouping&&parsed.parentId&&['BOULDER','LOW_CLIFF'].includes(parsed.kind)?
     {membership:'EXPLICIT' as const,nameComponents:[]}:parsed.grouping;
-  return {record:{...parsed,...(grouping?{grouping}:{}),grade:normalizeGrade(parsed.grade),revision:1},createdByHuman:true,contributions:[],corrections:{...fields,...(grouping?{grouping}:{})}};
+  return {record:{...resolveClimbingGrade(parsed),...(grouping?{grouping}:{}),revision:1},createdByHuman:true,contributions:[],corrections:{...fields,...(grouping?{grouping}:{})}};
 }
 export function problemLifecycle(state:RecordState,raw:z.infer<typeof ProblemLifecycleCommandSchema>):RecordState{
   const command=ProblemLifecycleCommandSchema.parse(raw);
-  if(state.record.kind!=='PROBLEM')throw new CoreConflict('DELIVERY_CONFLICT','A problem lifecycle command requires a problem');
+  if(!isClimb(state.record.kind))throw new CoreConflict('DELIVERY_CONFLICT','A climb lifecycle command requires a climb');
   if(state.record.revision!==command.expectedRevision)throw new CoreConflict('REVISION_CONFLICT','The problem changed since this action was saved');
   if((command.action==='ARCHIVE')===(state.record.stage==='ARCHIVED'))return state;
   const next={...state,...(command.action==='ARCHIVE'&&state.record.stage!=='ARCHIVED'?{beforeArchiveStage:state.record.stage}:{}),
@@ -174,7 +186,7 @@ export function problemLifecycle(state:RecordState,raw:z.infer<typeof ProblemLif
 }
 export function orderPhotos(state:RecordState,raw:z.infer<typeof PhotoOrderCommandSchema>):RecordState{
   const command=PhotoOrderCommandSchema.parse(raw),record=state.record;
-  if(!['BOULDER','LOW_CLIFF'].includes(record.kind))throw new CoreConflict('DELIVERY_CONFLICT','Photo order requires a physical place');
+  if(!['BOULDER','LOW_CLIFF','CLIFF','ROUTE'].includes(record.kind))throw new CoreConflict('DELIVERY_CONFLICT','Photo order requires a climbing place');
   if(record.revision!==command.expectedRevision)throw new CoreConflict('REVISION_CONFLICT','The photos changed since this order was saved');
   const photos=record.media.filter(media=>media.provider===command.provider&&media.kind==='PHOTO'&&media.status==='READY').map(media=>media.id);
   if(canonicalValue([...photos].sort())!==canonicalValue([...command.photoIds].sort()))
@@ -234,7 +246,7 @@ export function editRecord(state:RecordState,input:Edit):RecordState{
 }
 export function observeRecord(state:RecordState,input:Observe,actorId:string,recordedAt:number,evidenceId:string):RecordState{
   const request=ObserveSchema.parse(input),value=request.observation;
-  if(!['BOULDER','LOW_CLIFF','AREA','SECTOR'].includes(state.record.kind))
+  if(!['BOULDER','LOW_CLIFF','CLIFF','AREA','SECTOR'].includes(state.record.kind))
     throw new CoreConflict('DELIVERY_CONFLICT','Presence observations belong to physical objects or bouldering areas');
   if(Date.parse(value.observedAt)>recordedAt+30_000)throw new CoreConflict('DELIVERY_CONFLICT','The observation time is in the future');
   const id=RecordIdSchema.parse(evidenceId);
@@ -298,8 +310,12 @@ export function replaceRecordReferences(state:RecordState,sourceId:string,target
     const result={...input};
     for(const key of ['parentId','sectorId','parkingId'] as const)if(Object.hasOwn(result,key))result[key]=replace(result[key]??null);
     for(const key of ['sectorIds','segmentIds'] as const)if(result[key])result[key]=[...new Set(result[key]!.map(id=>replace(id)!))];
+    if(result.route)result.route={...result.route,
+      pitchIds:[...new Set(result.route.pitchIds.map(id=>replace(id)!))],variantOfId:replace(result.route.variantOfId),
+      startSegmentIds:result.route.startSegmentIds.map(id=>replace(id)!),
+      descents:result.route.descents.map(d=>({...d,steps:d.steps.map(step=>step.kind==='WALK'?{...step,segmentIds:step.segmentIds.map(id=>replace(id)!)}:step)}))};
     if(result.media)result.media=result.media.map(media=>({...media,problemIds:[...new Set(media.problemIds.map(id=>replace(id)!))],
-      ...(media.presentation?{presentation:{...media.presentation,routes:media.presentation.routes.map(route=>({...route,problemId:replace(route.problemId)!}))}}:{})}));
+      ...(media.presentation?{presentation:TopoPresentationSchema.parse({...media.presentation,routes:media.presentation.routes.map(route=>({...route,problemId:replace(route.problemId)!,...('climb' in route?{climb:{...route.climb,id:replace(route.climb.id)!}}:{})}))})}:{})}));
     return result;
   };
   return {...state,record:ClimbingRecordSchema.parse({...state.record,...fields(state.record)}),

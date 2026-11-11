@@ -20,6 +20,15 @@ function fixture(){
   return {rows,input:{key:'climbing_ingest:'+p.sourceId+':'+name.sourceSubjectId,sourceId:p.sourceId,subjectId:name.sourceSubjectId,kind:'BOULDER' as const,parentId:'sector',rows,established:true}};
 }
 describe('source to canonical record resolution',()=>{
+  it('retains raw roped grades and exact source measurements separately from bouldering',()=>{
+    const {input,rows}=fixture(),base=rows[0]!;
+    const facts=[['grade','5.10a R'],['grade_system','YDS'],['discipline','trad'],['length','100 ft'],['bolts','2'],['gear','Small cams'],['seriousness','R']];
+    const roped=sourceRecordContribution({...input,kind:'ROUTE',rows:facts.map(([field,value],i)=>({...base,sequence:i+1,fact:{...base.fact,subjectKind:'route',field:field!,value,revisionId:randomUUID(),observationId:field!}}))});
+    expect(roped.fields.grade).toEqual({system:'YDS',value:'5.10a R'});
+    expect(roped.fields.roped).toMatchObject({protectionStyle:'TRAD',lengthMetres:30.48,boltCount:2,gearNotes:'Small cams',seriousness:'R'});
+    expect(roped.fields.route).toMatchObject({pitchIds:[],pitchSequenceComplete:false});
+  });
+
   it('keeps approximate source positions as bounded area evidence, never precise object labels',()=>{
     const {input}=fixture(),contribution=sourceRecordContribution(input),support=learningSupport(contribution.fields);
     expect(contribution.fields.spatial).toMatchObject({precision:'APPROXIMATE',horizontalUncertaintyMetres:80});

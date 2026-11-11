@@ -46,7 +46,7 @@ export function explorerTree(nodes:readonly ExplorerNode[]):ExplorerTreeItem[] {
   return roots;
 }
 
-export const TopoPresentationSchema=z.object({
+const TopoPresentationV1Object=z.object({
   schemaVersion:z.literal(1),photoId:z.string().uuid(),documentId:z.string().uuid(),revisionId:z.string().uuid(),
   sha256:z.string().regex(/^[a-f0-9]{64}$/),
   routes:z.array(z.object({problemId:z.string().min(1).max(512),number:z.number().int().positive(),
@@ -54,7 +54,14 @@ export const TopoPresentationSchema=z.object({
     /** The guide's printed number drawn in place of the sequential one. */
     label:z.string().min(1).max(24).optional(),
     name:z.string().max(500).nullable(),grade:z.string().max(120).nullable()}).strict()).max(256),
-}).strict().superRefine((value,ctx)=>{
+}).strict();
+export const TopoClimbReferenceSchema=z.object({kind:z.enum(['PROBLEM','ROUTE','PITCH']),id:z.string().min(1).max(512)}).strict();
+const TopoPresentationV2Object=TopoPresentationV1Object.extend({schemaVersion:z.literal(2),
+  routes:z.array(TopoPresentationV1Object.shape.routes.element.extend({climb:TopoClimbReferenceSchema}).strict()).max(256),
+}).strict();
+/** V2 retains problemId as a wire alias for older renderers, with a typed target bound to the same digest. */
+export const TopoPresentationSchema=z.union([TopoPresentationV1Object,TopoPresentationV2Object]).superRefine((value,ctx)=>{
+  if(value.schemaVersion===2&&value.routes.some(r=>r.climb.id!==r.problemId))ctx.addIssue({code:'custom',message:'Topo target identity must match its wire alias'});
   if(new Set(value.routes.map(r=>r.problemId)).size!==value.routes.length||
       new Set(value.routes.map(r=>r.number)).size!==value.routes.length||
       new Set(value.routes.flatMap(r=>r.label===undefined?[]:[r.label])).size!==value.routes.filter(r=>r.label!==undefined).length)

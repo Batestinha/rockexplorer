@@ -42,6 +42,8 @@ suite('climbing database transactions',()=>{
     await pool.query(await readFile(new URL('../../../db/climbing/011_import_findings.sql',import.meta.url),'utf8'));
     await pool.query(await readFile(new URL('../../../db/climbing/012_reference_trigger_paths.sql',import.meta.url),'utf8'));
     await pool.query(await readFile(new URL('../../../db/climbing/013_outline_reconciler.sql',import.meta.url),'utf8'));
+    await pool.query(await readFile(new URL('../../../db/climbing/014_approach_terminals.sql',import.meta.url),'utf8'));
+    await pool.query(await readFile(new URL('../../../db/climbing/015_roped_climbing.sql',import.meta.url),'utf8'));
     store=new ClimbingStore(pool);
     // Scope tests share public organizational ancestry; each tested sector
     // still owns its own audience, lifecycle and children.
@@ -51,6 +53,18 @@ suite('climbing database transactions',()=>{
     ]});
   });
   afterAll(async()=>{await pool?.end();if(admin&&database){await admin.query(`DROP DATABASE ${database}`);await admin.end();}});
+  it('saves a cliff, route and ordered pitches atomically and rejects a wrong pitch parent',async()=>{
+    const sector=randomUUID(),cliff=randomUUID(),route=randomUUID(),pitch=randomUUID();
+    await store.batch(actor,{mutationId:randomUUID(),commands:[
+      {operation:'CREATE',record:record(sector,'SECTOR')},{operation:'CREATE',record:record(cliff,'CLIFF',sector)},
+      {operation:'CREATE',record:{...record(route,'ROUTE',cliff),route:{schemaVersion:1,pitchIds:[pitch],pitchSequenceComplete:true,statedPitchCount:1,variantOfId:null,belays:[],startDirections:'',startSegmentIds:[],descents:[]}}},
+      {operation:'CREATE',record:{...record(pitch,'PITCH',route),grade:{system:'YDS',value:'5.9'}}},
+    ]});
+    const rows=(await pool.query("SELECT id,state->'record' record FROM climbing.records WHERE id=ANY($1::text[])",[[cliff,route,pitch]])).rows;
+    expect((await pool.query('SELECT target_id FROM climbing.projection_references WHERE record_id=$1',[route])).rows).toContainEqual({target_id:pitch});
+    expect(rows).toHaveLength(3);expect(rows.find(r=>r.id===pitch).record.grade.value).toBe('5b/5c');
+    await expect(store.create(actor,randomUUID(),record(randomUUID(),'PITCH',cliff))).rejects.toThrow();
+  });
   it('rejects every incompatible container parent atomically through commands and the database',async()=>{
     const sector=randomUUID();await store.create(actor,randomUUID(),record(sector,'SECTOR'));
     for(const [kind,parentId] of [['REGION',hierarchyRegion],['AREA',hierarchyArea],['SECTOR',hierarchyRegion],['SECTOR',sector]] as const){
@@ -156,7 +170,7 @@ suite('climbing database transactions',()=>{
     const restored=await store.batch(actor,{mutationId:randomUUID(),commands:[{operation:'PROBLEM_LIFECYCLE',id:problem,expectedRevision:2,action:'RESTORE'}]});
     expect(restored.records[0]).toMatchObject({stage:'DEVELOPMENT_ADVANCED',parentId:boulder});
     await expect(store.batch(actor,{mutationId:randomUUID(),commands:[{operation:'PROBLEM_LIFECYCLE',id:boulder,expectedRevision:1,action:'ARCHIVE'}]}))
-      .rejects.toThrow(/requires a problem/i);
+      .rejects.toThrow(/requires a climb/i);
   });
   it('dates a corrected position by the edit that set it, across calls, unrelated edits and a later move',async()=>{
     const id=randomUUID(),source=randomUUID(),{id:_,revision:__,...base}=record(id,'PLACE');

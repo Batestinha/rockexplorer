@@ -6,6 +6,7 @@ import {SourceCharacteristicClaimSchema} from '../../../dist/climbing/source-cla
 import {gradeRange} from '../../../dist/climbing/grade-normalize.js';
 import {sourceSubjectPlace,type SourceSubjectFact} from '../../../dist/source-subject.js';
 import {z} from 'zod';
+import {RopedClimbSchema,CliffDetailsSchema,isClimb,isRopedClimb,emptyRopedClimb,emptyRouteStructure} from '../../../dist/climbing/roped-model.js';
 import {canonicalValue,type Contribution} from '../../../dist/climbing/record-state.js';
 import {unsupportedSourceGuess} from './source-integrity.js';
 
@@ -73,7 +74,7 @@ export function sourceRecordContribution(input:{key:string;sourceId:string;subje
   fields.visibility=input.established?(active.some(r=>r.fact.visibility==='PRIVATE')?'PRIVATE':active.some(r=>r.fact.visibility==='MEMBERS')?'MEMBERS':'PUBLIC'):'PRIVATE';
   fields.description=resolved.description;
   if(fields.kind==='PROBLEM')fields.printedLabel=resolved.label&&resolved.label.length<=24?resolved.label:null;
-  fields.grade=fields.kind==='PROBLEM'&&resolved.grade?{system:'UNSPECIFIED',value:resolved.grade}:null;
+  fields.grade=isClimb(fields.kind)&&resolved.grade?{system:'UNSPECIFIED',value:resolved.grade}:null;
   // A grade the reading itself calls unclear is not shown until someone reviews it.
   // A grade the source gives as alternatives ("III ou IV") is the range low/high, ordered by the lower grade (user 11-10);
   // alternatives that are not comparable Font grades leave the problem ungraded and raise a review finding.
@@ -84,12 +85,42 @@ export function sourceRecordContribution(input:{key:string;sourceId:string;subje
   const unclearAlternatives=offered.length&&!range?[{kind:'unclear' as const,printed:offered.join(' ou ').slice(0,2000),page:null,entryGrade:null}]:[];
   const gradeFindings=active.filter(r=>r.fact.field==='source_grade_finding').map(r=>GradeFinding.safeParse(r.fact.value).data)
     .filter((f):f is z.infer<typeof GradeFinding>=>Boolean(f));
-  if(fields.kind==='PROBLEM'&&(gradeFindings.length||unclearAlternatives.length)){
+  if(isClimb(fields.kind)&&(gradeFindings.length||unclearAlternatives.length)){
     fields.sourceGradeFindings=[...gradeFindings.map(f=>({kind:f.kind,printed:f.printed.slice(0,2000),page:f.page??null,entryGrade:f.entryGrade??null})),...unclearAlternatives];
     if(gradeFindings.some(f=>f.kind==='unclear'))fields.grade=null;
   }
   if(fields.grade){const system=scalar.filter(f=>f.operation==='upsert'&&f.field==='grade_system'&&typeof f.value==='string').at(-1)?.value;
     if(typeof system==='string'&&system.trim())fields.grade.system=system.trim();}
+  if(isRopedClimb(fields.kind)){
+    const stated=active.filter(r=>r.fact.field==='roped_climb').at(-1);
+    fields.roped=stated?RopedClimbSchema.parse(stated.fact.value):emptyRopedClimb();
+    if(!stated){const discipline=active.filter(r=>r.fact.field==='climbing_discipline').at(-1)?.fact.value as {disciplines?:string[]}|undefined;
+      const styles=discipline?.disciplines?.filter(s=>['sport','trad','mixed'].includes(s))??[];
+      if(styles.length===1)fields.roped.protectionStyle=styles[0]!.toUpperCase() as 'SPORT'|'TRAD'|'MIXED';
+      else if(styles.includes('sport')&&styles.includes('trad'))fields.roped.protectionStyle='MIXED';}
+    if(!stated){
+      const literal=(field:string)=>{const value=scalar.filter(f=>f.operation==='upsert'&&f.field===field).at(-1)?.value;return typeof value==='string'?value.trim():'';};
+      const style=literal('discipline').toLowerCase();
+      if(['sport','trad','mixed'].includes(style))fields.roped.protectionStyle=style.toUpperCase() as 'SPORT'|'TRAD'|'MIXED';
+      const length=/^(\d+(?:[.,]\d+)?)\s*(m|metres?|meters?|ft|feet)$/iu.exec(literal('length'));
+      if(length){const metres=Number(length[1]!.replace(',','.'))*(/ft|feet/iu.test(length[2]!)?.3048:1);if(metres>0&&metres<=100000)fields.roped.lengthMetres=metres;}
+      const bolts=literal('bolts');if(/^\d{1,4}$/u.test(bolts))fields.roped.boltCount=Number(bolts);
+      fields.roped.gearNotes=[literal('gear'),literal('protection')].filter(Boolean).join('\n').slice(0,10000);
+      fields.roped.firstAscent=literal('first_ascent').slice(0,2000);
+      fields.roped.aidGrade=literal('aid_grade').slice(0,100)||null;
+      fields.roped.seriousness=literal('seriousness').slice(0,2000)||null;
+      const obligatory=literal('obligatory_grade');if(obligatory)fields.roped.obligatoryGrade={system:literal('grade_system')||'UNSPECIFIED',value:obligatory.slice(0,100)};
+    }
+    const alternatives=active.filter(r=>r.fact.field==='grade'&&(r.fact.value as {type?:string})?.type==='source_alternatives').at(-1);
+    if(alternatives&&!fields.grade&&!gradeFindings.some(f=>f.kind==='unclear')){const values=((alternatives.fact.value as {alternatives?:{value?:unknown}[]}).alternatives??[])
+      .map(a=>a.value).filter((v):v is string=>typeof v==='string');
+      const system=scalar.filter(f=>f.operation==='upsert'&&f.field==='grade_system'&&typeof f.value==='string').at(-1)?.value;
+      if(values.length===2)fields.grade={system:typeof system==='string'?system:'UNSPECIFIED',value:values.join('/')};}
+    if(fields.kind==='ROUTE')fields.route=emptyRouteStructure();
+    else fields.pitch={schemaVersion:1,startBelayId:null,endBelayId:null};
+  }
+  if(fields.kind==='CLIFF'){const stated=active.filter(r=>r.fact.field==='cliff_details').at(-1);
+    if(stated)fields.cliff=CliffDetailsSchema.parse(stated.fact.value);}
   const characteristics=new Map<string,RecordFields['characteristics'][number]>();
   for(const {fact} of active){
     if(fact.field==='characteristic'){

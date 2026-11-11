@@ -64,7 +64,7 @@ export function ProblemDetails({id,name,number,label,color,grade,description,cha
 export function PlaceSections({kind,active,onChange,extra=[]}:{kind:string;active:string;onChange:(key:string)=>void;extra?:readonly {key:string;label:ReactNode}[]}){
  const {t}=useExplorerLanguage();return <SectionNavigation label={t('Place sections')} active={active} onChange={onChange} items={[
   {key:'overview',label:t('Overview')},...(kind==='SECTOR'?[{key:'access',label:t('Access & approach')}]:['AREA','REGION'].includes(kind)?[{key:'access',label:t('Parking')}]:[]),
-  ...(['SECTOR','BOULDER'].includes(kind)?[{key:'media',label:t('Photos & Topos')}]:[]),...extra]}/>;
+  ...(['SECTOR','BOULDER','CLIFF','ROUTE'].includes(kind)?[{key:'media',label:t('Photos & Topos')}]:[]),...extra]}/>;
 }
 export function MediaGroups({groups,expanded=false}:{groups:readonly {id:string;name:string;count:number;content:ReactNode}[];expanded?:boolean}){
  const {t}=useExplorerLanguage();return <Collapse className="rockexplorer-media-groups" {...(expanded?{defaultActiveKey:groups.map(g=>g.id)}:{})}
@@ -72,8 +72,8 @@ export function MediaGroups({groups,expanded=false}:{groups:readonly {id:string;
 }
 
 type ChildPlace={placeId:string;name:string;kind:string};
-const childKinds=['REGION','AREA','SECTOR','SEARCH_AREA','BOULDER'];
-const childHeadings:Record<string,string>={REGION:'Regions',AREA:'Areas',SECTOR:'Sectors',SEARCH_AREA:'Scouting areas',BOULDER:'Boulders'};
+const childKinds=['REGION','AREA','SECTOR','SEARCH_AREA','BOULDER','CLIFF'];
+const childHeadings:Record<string,string>={REGION:'Regions',AREA:'Areas',SECTOR:'Sectors',SEARCH_AREA:'Scouting areas',BOULDER:'Boulders',CLIFF:'Cliffs'};
 const childCollator=new Intl.Collator(undefined,{numeric:true,sensitivity:'base'});
 export function PlaceChildList<T extends ChildPlace>({children,onSelect,onHighlight}:{children:readonly T[];onSelect:(id:string)=>void;onHighlight:(place:T|undefined)=>void}){
  const {t}=useExplorerLanguage(),[expanded,setExpanded]=useState<ReadonlySet<string>>(new Set());

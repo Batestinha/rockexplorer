@@ -18,7 +18,7 @@ import {ClimbingSharingSchema} from './sharing.js';
 
 const Sequence=z.string().regex(/^\d{1,19}$/u);
 const Receipt=z.object({record:ClimbingRecordSchema,sequence:Sequence,replayed:z.boolean()}).strict();
-const BatchReceipt=z.object({records:z.array(ClimbingRecordSchema).min(1).max(100),sequence:Sequence,replayed:z.boolean()}).strict();
+const BatchReceipt=z.object({records:z.array(ClimbingRecordSchema).min(1).max(101),sequence:Sequence,replayed:z.boolean()}).strict();
 const Page=z.object({records:z.array(ClimbingRecordSchema).max(250),next:RecordIdSchema.nullable()}).strict();
 const Change=z.object({sequence:Sequence,id:RecordIdSchema,revision:z.number().int().nonnegative().safe(),
   record:ClimbingRecordSchema.nullable(),learning:z.unknown()}).strict().superRefine((change,ctx)=>{

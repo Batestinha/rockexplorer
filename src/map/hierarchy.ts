@@ -7,7 +7,7 @@ export type HierarchyPlace={placeId:string;parentPlaceId:string|null;name:string
 export type MapNodeV1={key:string;point:[number,number];bounds:[[number,number],[number,number]];immediateMemberCount:number;underlyingPlaceCount:number;children:{key:string;placeId:string;name:string;kind:PlaceKind;point:[number,number];underlyingPlaceCount:number}[];nextExpansionZoom:number|null}&({kind:'PLACE';placeId:string}|{kind:'COUNT_GROUP'});
 // Keep each named container visible through the user-selected fractional zoom.
 export const MAP_PLACE_EXPANSION_ZOOMS = {
-  REGION: 12.60469, AREA: 14.84809, SECTOR: 16.85221, SEARCH_AREA: 12.60469, PLACE: 16.85221,
+  REGION: 12.60469, AREA: 14.84809, SECTOR: 16.85221, CLIFF: 18, SEARCH_AREA: 12.60469, PLACE: 16.85221,
 } as const;
 /** Boulders are too many to name on the map until it is this close. */
 export const MAP_BOULDER_LABEL_MINIMUM_ZOOM = 18;

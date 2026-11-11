@@ -1,0 +1,33 @@
+import type {ClimbingRecord,RecordFields} from './model.js';
+import {routePathReferences} from './roped-model.js';
+import {frenchRouteRank} from './route-grades.js';
+
+export function ropedReferences(record:Pick<Partial<RecordFields>,'route'>):string[]{
+  const r=record.route;return r?[...new Set([...r.pitchIds,...routePathReferences(r),...r.variantOfId?[r.variantOfId]:[]])]:[];
+}
+/** Projection never exposes a hidden pitch's identity, count or measurements.
+ * An incomplete walk or descent is omitted as a whole, not rendered as a route. */
+export function projectRopedRecord(record:ClimbingRecord,readable:ReadonlySet<string>):ClimbingRecord{
+  const r=record.route;if(!r)return record;
+  const pitchIds=r.pitchIds.filter(id=>readable.has(id)),complete=pitchIds.length===r.pitchIds.length;
+  return {...record,route:{...r,pitchIds,pitchSequenceComplete:r.pitchSequenceComplete&&complete,
+    statedPitchCount:complete?r.statedPitchCount:null,variantOfId:r.variantOfId&&readable.has(r.variantOfId)?r.variantOfId:null,
+    startSegmentIds:r.startSegmentIds.every(id=>readable.has(id))?r.startSegmentIds:[],
+    descents:r.descents.filter(d=>d.steps.every(s=>s.kind==='RAPPEL'||s.segmentIds.every(id=>readable.has(id))))}};
+}
+export function routeSummary(record:ClimbingRecord,lookup:(id:string)=>ClimbingRecord|undefined){
+  const route=record.route,pitches=route?.pitchIds.flatMap(id=>{const p=lookup(id);return p?.kind==='PITCH'&&p.stage!=='ARCHIVED'?[p]:[]})??[];
+  const complete=Boolean(route?.pitchSequenceComplete&&pitches.length===route.pitchIds.length&&pitches.length);
+  const lengths=pitches.map(p=>p.roped?.lengthMetres??null),grades=pitches.map(p=>p.grade);
+  const derivedLength=complete&&lengths.every((l):l is number=>l!==null)?lengths.reduce((s,l)=>s+l,0):null;
+  let derivedGrade:ClimbingRecord['grade']=null;
+  if(complete&&grades.every(g=>g?.system==='French'&&frenchRouteRank(g.value)!==undefined)){
+    const values=grades.map(g=>g!.value.split('/'));
+    const highest=(v:string[])=>v.sort((a,b)=>frenchRouteRank(b)!-frenchRouteRank(a)!)[0]!;
+    const low=highest(values.map(v=>v[0]!)),high=highest(values.map(v=>v.at(-1)!));
+    derivedGrade={system:'French',value:low===high?low:low+'/'+high};
+  }
+  return {pitches,complete,pitchCount:complete?pitches.length:route?.statedPitchCount??null,
+    grade:record.grade??derivedGrade,gradeDerived:record.grade===null&&derivedGrade!==null,
+    lengthMetres:record.roped?.lengthMetres??derivedLength,lengthDerived:record.roped?.lengthMetres==null&&derivedLength!==null};
+}

@@ -1,4 +1,5 @@
 import {z} from 'zod';
+import {RopedClimbSchema,CliffDetailsSchema,isRopedClimb} from './roped-model.js';
 import {CharacteristicMutationValueSchema} from './characteristics.js';
 import {canonicalSourceKind,climbingCharacteristicAppliesTo} from './characteristic-registry.js';
 import {ClimbingKindSchema,LineSchema,CoordinateSchema,DevelopmentStageSchema} from './model.js';
@@ -35,10 +36,26 @@ export const VariantOfClaimSchema=z.object({schemaVersion:z.literal(1),mainSourc
   // Five delivered claims carry printed: null (2026-11-10 production); a stored fact must always parse.
   qualifier:z.string().trim().min(1).max(240),printed:z.string().trim().max(10_000).nullable()}).strict();
 export const VARIANT_OF_FIELD='source_variant_of';
-export const CORE_SOURCE_FIELDS=['served_by_parking','approach_route','characteristic','development_stage',VARIANT_OF_FIELD] as const;
+export const SourcePitchSequenceSchema=z.object({schemaVersion:z.literal(1),
+  pitchSourceSubjectIds:z.array(z.string().trim().min(1).max(240)).max(100),
+  sequenceComplete:z.boolean(),statedPitchCount:z.number().int().positive().max(100).nullable(),
+}).strict().superRefine((v,ctx)=>{
+  if(new Set(v.pitchSourceSubjectIds).size!==v.pitchSourceSubjectIds.length||v.sequenceComplete&&(!v.pitchSourceSubjectIds.length||v.statedPitchCount!==null&&v.statedPitchCount!==v.pitchSourceSubjectIds.length))
+    ctx.addIssue({code:'custom',message:'A complete sequence lists every pitch once in climbing order'});
+});
+export const CORE_SOURCE_FIELDS=['served_by_parking','approach_route','characteristic','development_stage',VARIANT_OF_FIELD,'roped_climb','pitch_sequence','cliff_details'] as const;
 /** Unknown source fields remain evidence; known shared fields must be usable. */
 export function validateCoreSourceClaim(subjectKind:string,field:string,value:unknown):void{
   const placeKind=canonicalSourceKind(subjectKind);
+  if(field==='roped_climb'){
+    if(!isRopedClimb(placeKind))throw Error('Roped facts belong to a route or pitch');RopedClimbSchema.parse(value);return;
+  }
+  if(field==='pitch_sequence'){
+    if(placeKind!=='ROUTE')throw Error('Pitch sequences belong to routes');SourcePitchSequenceSchema.parse(value);return;
+  }
+  if(field==='cliff_details'){
+    if(placeKind!=='CLIFF')throw Error('Cliff measurements belong to cliffs');CliffDetailsSchema.parse(value);return;
+  }
   if(field==='served_by_parking'||field==='approach_route'){
     if(placeKind!=='SECTOR')throw Error('Access belongs to a sector');
     (field==='served_by_parking'?ServedByParkingClaimSchema:ApproachClaimSchema).parse(value);
