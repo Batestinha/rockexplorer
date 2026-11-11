@@ -47,6 +47,18 @@ describe('roped grade provenance',()=>{
  });
 });
 describe('multi-pitch graph and authorized views',()=>{
+ it('summarizes only recorded protection in the visible active cliff subtree',()=>{
+  const {records}=fixture();
+  const create=(rows:typeof records)=>new ClimbingExplorerIndex(rows.map(record=>({record,updatedAt:'2026-11-11T00:00:00Z'})),new Map(),'gear');
+  const index=create(records);expect(index.item('cliff')!.details.protectionStyle).toBe('TRAD');
+  const mixed=records.map(r=>r.id==='p2'?{...r,roped:{...r.roped!,protectionStyle:'SPORT' as const}}:r);
+  const both=create(mixed);expect(both.item('cliff')!.details.protectionStyle).toBe('MIXED');
+  expect(new ClimbingEditorPlacesIndex(both).place('cliff')!.protectionStyle).toBe('MIXED');
+  expect(create(mixed.filter(r=>r.id!=='p2')).item('cliff')!.details.protectionStyle).toBe('TRAD');
+  expect(create(mixed.map(r=>r.id==='p2'?{...r,stage:'ARCHIVED' as const}:r)).item('cliff')!.details.protectionStyle).toBe('TRAD');
+  expect(create(records.filter(r=>!['route','p1','p2'].includes(r.id))).item('cliff')!.details.protectionStyle).toBe('UNKNOWN');
+ });
+
  it('withdraws source-only roped assertions while retaining identity and corrections',()=>{
   const {id,revision,...fields}=fixture().route;
   const claim={key:'source:route',revision:1,withdrawn:false,fields,claimIds:['source-revision']};

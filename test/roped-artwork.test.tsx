@@ -5,6 +5,7 @@ import {RopedSymbol} from '../src/RopedSymbol.js';
 import {emptyRopedClimb} from '../src/climbing/roped-model.js';
 import {ropedArtwork,ropedArtworkSvg} from '../src/map/roped-artwork.js';
 import {placeArtworkKeys,placeArtworkPresentation} from '../src/map/place-artwork.js';
+import {protectionGearSvg} from '../src/map/protection-gear.js';
 import {ExplorerProvider} from '../src/ExplorerProvider.js';
 
 describe('recorded protection artwork',()=>{
@@ -20,18 +21,21 @@ describe('recorded protection artwork',()=>{
       expect(placeArtworkKeys).toContain(key);
       expect(placeArtworkPresentation[key].magnifier).toBe(false);
     });
-  it('keeps cliff and gear vectors in order without raster or external dependencies',()=>{
-    for(const [key,svg] of Object.entries(ropedArtworkSvg)){
+  it('keeps the original cliff separate from vector protection badges',()=>{
+    for(const svg of Object.values(ropedArtworkSvg)){
+      expect(svg).toBe(ropedArtworkSvg.CLIFF);
+      expect(svg).not.toMatch(/<image|<script|<\?xml|cliff-backdrop/u);
+      expect(svg).toContain('Simplified cliff landscape');
+    }
+    for(const [key,svg] of Object.entries(protectionGearSvg)){
       expect(svg).not.toMatch(/<image|<script|<\?xml/u);
       const ids=[...svg.matchAll(/\sid="([^"]+)"/gu)].map(m=>m[1]);
       expect(new Set(ids).size).toBe(ids.length);
-      expect(svg).toContain('Simplified cliff landscape');
-      const draw=svg.indexOf('Vectorized red double carabiner'),cam=svg.indexOf('Purple spring-loaded camming device');
-      expect(draw>0).toBe(key==='SPORT_ROUTE'||key==='MIXED_ROUTE');
-      expect(cam>0).toBe(key==='TRAD_ROUTE'||key==='MIXED_ROUTE');
-      if(draw>0)expect(draw).toBeGreaterThan(svg.indexOf('Simplified cliff landscape'));
-      if(cam>0)expect(cam).toBeGreaterThan(svg.indexOf('Simplified cliff landscape'));
+      expect(svg.includes('Vectorized red double carabiner')).toBe(key==='SPORT'||key==='MIXED');
+      expect(svg.includes('Purple spring-loaded camming device')).toBe(key==='TRAD'||key==='MIXED');
     }
+    expect(renderToStaticMarkup(<RopedSymbol protectionStyle="MIXED"/>)).toContain('data-protection-gear="MIXED"');
+    expect(renderToStaticMarkup(<RopedSymbol/>)).not.toContain('data-protection-gear');
   });
   it('keeps the text and icon together and uses each pitch\'s own recorded style',()=>{
     const item={id:'route',kind:'ROUTE',name:'Two pitches',details:{roped:{...emptyRopedClimb(),protectionStyle:'SPORT'},

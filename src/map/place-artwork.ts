@@ -1,6 +1,8 @@
 import type {AreaArtwork,CandidateMarkerPresentation,PlaceKind,SearchAreaPresentation} from './vocabulary.js';
 import {boulderSvg,parkingSvg,rockClusterSvg,rockfallReceivingSvg,weatheredBedrockSvg} from './place-artwork-svg.js';
-import {ropedArtworkSvg,type RopedArtworkKey} from './roped-artwork.js';
+import {ropedArtworkSvg,ropedArtwork,type RopedArtworkKey} from './roped-artwork.js';
+
+import {protectionGearGeometry,protectionGearSvg,type ProtectionGear} from './protection-gear.js';
 
 /** One short shared URL per artwork; data URLs only where object URLs are unavailable. */
 export function artworkUrl(svg:string) {
@@ -8,6 +10,7 @@ export function artworkUrl(svg:string) {
     try{return URL.createObjectURL(new Blob([svg],{type:'image/svg+xml'}));}catch{/* fall through */}
   return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
 }
+export const protectionGearPresentation=Object.fromEntries(Object.entries(protectionGearSvg).map(([key,svg])=>[key,{svg,url:artworkUrl(svg)}])) as Record<ProtectionGear,{svg:string;url:string}>;
 const boulderUrl=artworkUrl(boulderSvg),rockClusterUrl=artworkUrl(rockClusterSvg),
   rockfallReceivingUrl=artworkUrl(rockfallReceivingSvg),weatheredBedrockUrl=artworkUrl(weatheredBedrockSvg);
 
@@ -32,20 +35,20 @@ export const VERY_ROUGH_RING_IMAGE='rockexplorer-very-rough-ring';
  * saved development boulders keep their plain artwork.
  */
 export type PlaceArtworkKey=RopedArtworkKey|'MACHINE_CLIFF'|'BOULDER'|'MACHINE_BOULDER'|AreaArtwork|'MANUAL_SEARCH_AREA'|'GUIDE_WHEREABOUTS';
-/** Place and candidate feeds cannot classify a route's protection. */
-export type PlaceObjectArtworkKey=Exclude<PlaceArtworkKey,Exclude<RopedArtworkKey,'CLIFF'>>;
+/** Candidate feeds never classify protection. Saved places may carry the owner’s recorded summary. */
+export type PlaceObjectArtworkKey=PlaceArtworkKey;
 export const placeArtworkKeys=['CLIFF','SPORT_ROUTE','TRAD_ROUTE','MIXED_ROUTE','MACHINE_CLIFF','BOULDER','MACHINE_BOULDER','COMPLEX_CLUSTER','ROCKFALL_RECEIVING','EXPOSED_BEDROCK','UNCLASSIFIED','MANUAL_SEARCH_AREA','GUIDE_WHEREABOUTS'] as const satisfies readonly PlaceArtworkKey[];
 /** Kept for applications that still draw a generated whereabouts search area; sectors now carry their own sketch placement. */
 export const WHEREABOUTS_LABEL='Drawn where the guide\'s sketch hangs · the real position is not known';
 
-export const placeArtworkPresentation:Record<PlaceArtworkKey,{label:string;ring:string;url:string;magnifier:boolean;fillCircle?:boolean}>={
+export const placeArtworkPresentation:Record<PlaceArtworkKey,{label:string;ring:string;url:string;magnifier:boolean;fillCircle?:boolean;protectionGear?:ProtectionGear}>={
   CLIFF:{label:'Cliff',ring:'#855a32',url:artworkUrl(ropedArtworkSvg.CLIFF),magnifier:false,fillCircle:true},
-  SPORT_ROUTE:{label:'Sport',ring:'#855a32',url:artworkUrl(ropedArtworkSvg.SPORT_ROUTE),magnifier:false,fillCircle:true},
-  TRAD_ROUTE:{label:'Traditional',ring:'#855a32',url:artworkUrl(ropedArtworkSvg.TRAD_ROUTE),magnifier:false,fillCircle:true},
-  MIXED_ROUTE:{label:'Mixed protection',ring:'#855a32',url:artworkUrl(ropedArtworkSvg.MIXED_ROUTE),magnifier:false,fillCircle:true},
+  SPORT_ROUTE:{label:'Sport',ring:'#855a32',url:artworkUrl(ropedArtworkSvg.SPORT_ROUTE),magnifier:false,fillCircle:true,protectionGear:'SPORT'},
+  TRAD_ROUTE:{label:'Traditional',ring:'#855a32',url:artworkUrl(ropedArtworkSvg.TRAD_ROUTE),magnifier:false,fillCircle:true,protectionGear:'TRAD'},
+  MIXED_ROUTE:{label:'Mixed protection',ring:'#855a32',url:artworkUrl(ropedArtworkSvg.MIXED_ROUTE),magnifier:false,fillCircle:true,protectionGear:'MIXED'},
   MACHINE_CLIFF:{label:'Potential cliff',ring:'#855a32',url:artworkUrl(ropedArtworkSvg.CLIFF),magnifier:true,fillCircle:true},
-  BOULDER:{label:'Boulder',ring:'#1766b4',url:boulderUrl,magnifier:false},
-  MACHINE_BOULDER:{label:'Boulder',ring:'#1766b4',url:boulderUrl,magnifier:true},
+  BOULDER:{label:'Boulder',ring:'#1766b4',url:boulderUrl,magnifier:false,protectionGear:'BOULDER'},
+  MACHINE_BOULDER:{label:'Boulder',ring:'#1766b4',url:boulderUrl,magnifier:true,protectionGear:'BOULDER'},
   COMPLEX_CLUSTER:{label:'Rock cluster',ring:'#6b4fbb',url:rockClusterUrl,magnifier:true},
   ROCKFALL_RECEIVING:{label:'Rockfall receiving area',ring:'#b5470b',url:rockfallReceivingUrl,magnifier:true},
   EXPOSED_BEDROCK:{label:'Exposed bedrock',ring:'#2f6f3e',url:weatheredBedrockUrl,magnifier:true},
@@ -63,8 +66,8 @@ export function candidateArtwork(candidate:{candidateKind:CandidateMarkerPresent
 }
 /** Saved search areas carry their prospect on the current place contract. */
 export const placeProspect=(place:object):SearchAreaPresentation|undefined=>(place as {prospect?:SearchAreaPresentation}).prospect;
-export function placeArtwork(place:{kind:PlaceKind;prospect?:SearchAreaPresentation|undefined;sketch?:boolean|undefined}):PlaceObjectArtworkKey|undefined {
-  if(place.kind==='CLIFF')return 'CLIFF';
+export function placeArtwork(place:{kind:PlaceKind;prospect?:SearchAreaPresentation|undefined;sketch?:boolean|undefined;protectionStyle?:unknown}):PlaceObjectArtworkKey|undefined {
+  if(place.kind==='CLIFF')return ropedArtwork(place.protectionStyle);
   if(place.kind==='BOULDER')return 'BOULDER';
   if(place.kind!=='SEARCH_AREA')return undefined;
   // A search area the owner made from a guide's rough sketch anchor: whereabouts, not a prospect anyone chose.
@@ -86,6 +89,7 @@ export function markerArtworkGeometry(key:PlaceArtworkKey){
     :{x:art.cx-art.width/2,y:art.cy-art.height/2,width:art.width,height:art.height,clipRadius:plate.r-1.6,background:'#ffffff',fit:'xMidYMid meet'};
 }
 
+const gearImages=new Map<ProtectionGear,HTMLImageElement>();
 const images=new Map<PlaceArtworkKey|'PARKING',HTMLImageElement>();
 let loading:Promise<void>|undefined;
 async function decodeArtwork(url:string) {
@@ -95,12 +99,13 @@ async function decodeArtwork(url:string) {
 /** Decode every artwork once. Markers drawn before this resolves show the plate only. */
 export function loadPlaceArtwork():Promise<void> {
   loading??=Promise.all([
+    ...Object.entries(protectionGearPresentation).map(async ([key,value])=>{gearImages.set(key as ProtectionGear,await decodeArtwork(value.url));}),
     ...placeArtworkKeys.map(async key=>{images.set(key,await decodeArtwork(placeArtworkPresentation[key].url));}),
     (async()=>{images.set('PARKING',await decodeArtwork(parkingPinPresentation.url));})(),
   ]).then(()=>undefined,error=>{loading=undefined;throw error;});
   return loading;
 }
-export const placeArtworkLoaded=()=>images.size===placeArtworkKeys.length+1;
+export const placeArtworkLoaded=()=>images.size===placeArtworkKeys.length+1&&gearImages.size===4;
 /** Part of renderer image-cache keys, so plates drawn before decoding are replaced. */
 export const artworkRevision=()=>placeArtworkLoaded()?'art':'plate';
 
@@ -116,12 +121,12 @@ export const MARKER_IMAGE_PIXELS=240;
 export const MARKER_IMAGE_CSS_PIXELS=MARKER_IMAGE_PIXELS/2;
 export const MARKER_IMAGE_SCALE=MARKER_IMAGE_PIXELS/40;
 /** Legend, filter, search-result and panel symbols share one size. Larger rows wrap labels on phones. */
-export const LEGEND_SYMBOL_SIZE=48;
+export const LEGEND_SYMBOL_SIZE=55.2;
 /**
- * Displayed marker size in CSS px: 53 at region zoom, where a marker stands for a whole place, shrinking
+ * Displayed marker size in CSS px: 60.95 at region zoom, where a marker stands for a whole place, shrinking
  * through zoom 18, where neighbouring boulders must stay distinct. Selected markers are 20% larger.
  */
-export const MARKER_SIZE={regionZoom:11,region:53,detailZoom:18,detail:34,selectedScale:1.2} as const;
+export const MARKER_SIZE={regionZoom:11,region:60.95,detailZoom:18,detail:39.1,selectedScale:1.2} as const;
 /** Size at a whole zoom level, for renderers that rebuild markers when it changes. */
 export function markerDisplaySize(zoom:number,selected=false) {
   const {regionZoom,region,detailZoom,detail,selectedScale}=MARKER_SIZE;
@@ -210,6 +215,10 @@ export function placeMarkerImage(key:PlaceArtworkKey,badge?:{color:string;glyph:
   context.beginPath();context.arc(cx,cy,r-1.25,0,Math.PI*2);
   context.strokeStyle=presentation.ring;context.lineWidth=2.5;context.stroke();
   if(presentation.magnifier)drawMagnifier(context);
+  if(presentation.protectionGear){
+    const gear=gearImages.get(presentation.protectionGear),g=protectionGearGeometry;
+    if(gear)context.drawImage(gear,g.cx-g.r,g.cy-g.r,g.r*2,g.r*2);
+  }
   if(badge)drawStageBadge(context,badge);
   return markerPixels(context);
 }

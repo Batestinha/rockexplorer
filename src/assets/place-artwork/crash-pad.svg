@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" role="img" aria-label="Blue open book-like icon on a black background">
+  <rect width="1024" height="1024" fill="#000000"/>
+  <!-- Shadow behind the upright panel -->
+  <path fill="#0e6eab" d="M 901,321 C 917,337 925,354 922,373 C 921,379 920,382 918,387 L 800,689 L 779,668 L 896,370 C 901,355 904,339 901,321 Z"/>
+  <!-- Dark lower edge of the horizontal panel -->
+  <path fill="#0e6eab" d="M 102,558 L 427,784 C 449,799 467,806 487,805 C 511,809 530,803 552,793 L 749,695 L 752,724 L 539,841 C 508,857 478,852 453,839 L 115,596 C 106,590 102,579 102,558 Z"/>
+  <!-- Back panel's pale rounded rim -->
+  <path fill="#aad7f4" d="M 362,452 L 426,226 C 433,204 445,196 464,196 C 471,195 478,196 485,198 L 834,286 C 861,293 876,308 877,332 L 507,240 C 482,228 467,234 463,253 C 461,260 459,267 458,274 L 403,466 L 397,470 Z"/>
+  <!-- Main blue upright panel -->
+  <path fill="#64b8ee" d="M 397,469 L 456,258 C 461,242 472,233 487,234 C 492,234 497,235 502,236 L 876,332 C 877,344 875,353 870,365 L 756,654 Z"/>
+  <!-- Pale left corner of the horizontal panel -->
+  <path fill="#64b8ee" d="M 106,527 C 115,521 130,518 145,514 L 343,472 L 384,494 L 295,523 C 247,538 223,565 219,603 L 215,604 Z"/>
+  <!-- Main horizontal panel -->
+  <path fill="#3fa2e1" d="M 215,604 C 217,576 227,554 248,537 C 262,526 279,522 292,517 L 380,491 L 735,672 L 545,771 C 512,787 476,783 447,765 Z"/>
+</svg>

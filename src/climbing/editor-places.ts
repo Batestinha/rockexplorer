@@ -1,5 +1,5 @@
 import {z} from 'zod';
-import {isRopedClimb} from './roped-model.js';
+import {isRopedClimb,ProtectionStyleSchema,type ProtectionStyle} from './roped-model.js';
 import {ClimbingRecordSchema,RecordIdSchema,PointSchema,FootprintSchema,DevelopmentStageSchema,type ClimbingRecord} from './model.js';
 import {ClimbingExplorerIndex,ClimbingExplorerBoundError,explorerIntersects} from './explorer.js';
 import {ClimbingEditorBrowseIndex,ClimbingEditorBrowseQuerySchema,ClimbingCharacteristicReadSchema,EditorBrowseCursorError} from './editor-browse.js';
@@ -21,13 +21,13 @@ const Common={placeId:RecordIdSchema,name:z.string().min(1).max(240),parentPlace
   aggregateRevision:Revision,geometryRevision:Revision,management:Management,
   createdAt:z.null(),updatedAt:z.string().datetime({offset:true}),record:ClimbingRecordSchema,
   characteristics:z.array(ClimbingCharacteristicReadSchema).max(32),
-  sketch:z.boolean().optional()};
+  sketch:z.boolean().optional(),protectionStyle:ProtectionStyleSchema.optional()};
 export type ClimbingEditorPlaceCommon={placeId:string;name:string;parentPlaceId:string|null;depth:number;
   lifecycle:ClimbingRecord['stage'];source:'ROCKEXPLORER';aggregateRevision:number;geometryRevision:number;
   management:{renameMode:'DIRECT';deletion:{status:'ALLOWED';blockers:[]}|{status:'BLOCKED';blockers:['ALREADY_DELETED']}};
   createdAt:null;updatedAt:string;record:ClimbingRecord;characteristics:CharacteristicReadValue[];
   /** The position is only the arrangement of a guide's sketch around an anchor: drawn so, not surveyed. */
-  sketch?:boolean|undefined};
+  sketch?:boolean|undefined;protectionStyle?:ProtectionStyle|undefined};
 export type ClimbingEditorPlace=ClimbingEditorPlaceCommon&(
   {kind:'REGION'|'AREA'|'SECTOR'|'SEARCH_AREA'|'PLACE'|'CLIFF';labelPoint:ClimbingRecord['spatial']['point'];
     footprint:ClimbingRecord['spatial']['footprint'];
@@ -124,6 +124,7 @@ export class ClimbingEditorPlacesIndex{
     const common={placeId:r.id,name:r.name,parentPlaceId:r.parentId,depth:lineage.length-1,lifecycle:r.stage,source:'ROCKEXPLORER',
       aggregateRevision:r.revision,geometryRevision:r.revision,createdAt:null,updatedAt:item.updatedAt,record:r,characteristics:[...values.values()],
       ...(r.spatial.precision==='SKETCH'?{sketch:true}:{}),
+      ...(r.kind==='CLIFF'?{protectionStyle:item.details.protectionStyle}:{}),
       management:{renameMode:'DIRECT',deletion:r.stage==='ARCHIVED'?{status:'BLOCKED',blockers:['ALREADY_DELETED']}:{status:'ALLOWED',blockers:[]}}};
     const result=ClimbingEditorPlaceSchema.parse(physical(r)?{...common,kind:'BOULDER',featureKind:r.kind,location:r.spatial.point,
       positionSource:r.spatial.point?'ROCKEXPLORER':null,originatingCandidateId:null,notes:r.description}:
