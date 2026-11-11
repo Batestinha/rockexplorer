@@ -13,7 +13,7 @@ export function RopedDetails({item,related=[],onSelect}:{item:Item;related?:read
  conversion=RouteGradeConversionSchema.safeParse(item.details.gradeConversion).data;
  if(!['CLIFF','ROUTE','PITCH'].includes(item.kind))return null;
  const byId=new Map(related.map(r=>[r.id,r])),metres=(v:unknown)=>typeof v==='number'?`${v} m`:t('Not recorded');
- const fields=[...(roped?[{key:'style',label:t('Protection'),children:<Space><RopedSymbol protectionStyle={roped.protectionStyle}/>{t({SPORT:'Sport',TRAD:'Trad',MIXED:'Mixed protection',UNKNOWN:'Not recorded'}[roped.protectionStyle])}</Space>},
+ const fields=[...(roped?[{key:'style',label:t('Protection'),children:<Space><RopedSymbol protectionStyle={roped.protectionStyle}/>{t({SPORT:'Sport',TRAD:'Traditional',MIXED:'Mixed protection',UNKNOWN:'Not recorded'}[roped.protectionStyle])}</Space>},
   {key:'length',label:t('Length'),children:metres(item.details.lengthMetres??roped.lengthMetres)},
   {key:'bolts',label:t('Bolts'),children:roped.boltCount??t('Not recorded')},
   {key:'gear',label:t('Gear'),children:roped.gearNotes||t('Not recorded')},

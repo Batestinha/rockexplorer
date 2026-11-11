@@ -41,7 +41,7 @@ export const WHEREABOUTS_LABEL='Drawn where the guide\'s sketch hangs · the rea
 export const placeArtworkPresentation:Record<PlaceArtworkKey,{label:string;ring:string;url:string;magnifier:boolean;fillCircle?:boolean}>={
   CLIFF:{label:'Cliff',ring:'#855a32',url:artworkUrl(ropedArtworkSvg.CLIFF),magnifier:false,fillCircle:true},
   SPORT_ROUTE:{label:'Sport',ring:'#855a32',url:artworkUrl(ropedArtworkSvg.SPORT_ROUTE),magnifier:false,fillCircle:true},
-  TRAD_ROUTE:{label:'Trad',ring:'#855a32',url:artworkUrl(ropedArtworkSvg.TRAD_ROUTE),magnifier:false,fillCircle:true},
+  TRAD_ROUTE:{label:'Traditional',ring:'#855a32',url:artworkUrl(ropedArtworkSvg.TRAD_ROUTE),magnifier:false,fillCircle:true},
   MIXED_ROUTE:{label:'Mixed protection',ring:'#855a32',url:artworkUrl(ropedArtworkSvg.MIXED_ROUTE),magnifier:false,fillCircle:true},
   MACHINE_CLIFF:{label:'Potential cliff',ring:'#855a32',url:artworkUrl(ropedArtworkSvg.CLIFF),magnifier:true,fillCircle:true},
   BOULDER:{label:'Boulder',ring:'#1766b4',url:boulderUrl,magnifier:false},

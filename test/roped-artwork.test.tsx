@@ -5,8 +5,14 @@ import {RopedSymbol} from '../src/RopedSymbol.js';
 import {emptyRopedClimb} from '../src/climbing/roped-model.js';
 import {ropedArtwork,ropedArtworkSvg} from '../src/map/roped-artwork.js';
 import {placeArtworkKeys,placeArtworkPresentation} from '../src/map/place-artwork.js';
+import {ExplorerProvider} from '../src/ExplorerProvider.js';
 
 describe('recorded protection artwork',()=>{
+  it.each([['en-GB','Traditional'],['pt-PT','Clássica']])('names traditional protection in %s', (locale,label)=>{
+    const item={id:'route',kind:'ROUTE',name:'Route',details:{roped:{...emptyRopedClimb(),protectionStyle:'TRAD'}}};
+    const html=renderToStaticMarkup(<ExplorerProvider locale={locale} t={key=>key}><RopedDetails item={item}/></ExplorerProvider>);
+    expect(html).toContain(label);expect(html).not.toContain('Tradicional');expect(html).not.toContain('>Trad<');
+  });
   it.each([['SPORT','SPORT_ROUTE'],['TRAD','TRAD_ROUTE'],['MIXED','MIXED_ROUTE'],['UNKNOWN','CLIFF'],[undefined,'CLIFF'],['bolts','CLIFF']] as const)(
     'presents %s without guessing missing protection', (style,key)=>{
       expect(ropedArtwork(style)).toBe(key);
