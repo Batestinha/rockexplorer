@@ -38,12 +38,12 @@ export const placeArtworkKeys=['CLIFF','SPORT_ROUTE','TRAD_ROUTE','MIXED_ROUTE',
 /** Kept for applications that still draw a generated whereabouts search area; sectors now carry their own sketch placement. */
 export const WHEREABOUTS_LABEL='Drawn where the guide\'s sketch hangs · the real position is not known';
 
-export const placeArtworkPresentation:Record<PlaceArtworkKey,{label:string;ring:string;url:string;magnifier:boolean}>={
-  CLIFF:{label:'Cliff',ring:'#855a32',url:artworkUrl(ropedArtworkSvg.CLIFF),magnifier:false},
-  SPORT_ROUTE:{label:'Sport',ring:'#855a32',url:artworkUrl(ropedArtworkSvg.SPORT_ROUTE),magnifier:false},
-  TRAD_ROUTE:{label:'Trad',ring:'#855a32',url:artworkUrl(ropedArtworkSvg.TRAD_ROUTE),magnifier:false},
-  MIXED_ROUTE:{label:'Mixed protection',ring:'#855a32',url:artworkUrl(ropedArtworkSvg.MIXED_ROUTE),magnifier:false},
-  MACHINE_CLIFF:{label:'Potential cliff',ring:'#855a32',url:artworkUrl(ropedArtworkSvg.CLIFF),magnifier:true},
+export const placeArtworkPresentation:Record<PlaceArtworkKey,{label:string;ring:string;url:string;magnifier:boolean;fillCircle?:boolean}>={
+  CLIFF:{label:'Cliff',ring:'#855a32',url:artworkUrl(ropedArtworkSvg.CLIFF),magnifier:false,fillCircle:true},
+  SPORT_ROUTE:{label:'Sport',ring:'#855a32',url:artworkUrl(ropedArtworkSvg.SPORT_ROUTE),magnifier:false,fillCircle:true},
+  TRAD_ROUTE:{label:'Trad',ring:'#855a32',url:artworkUrl(ropedArtworkSvg.TRAD_ROUTE),magnifier:false,fillCircle:true},
+  MIXED_ROUTE:{label:'Mixed protection',ring:'#855a32',url:artworkUrl(ropedArtworkSvg.MIXED_ROUTE),magnifier:false,fillCircle:true},
+  MACHINE_CLIFF:{label:'Potential cliff',ring:'#855a32',url:artworkUrl(ropedArtworkSvg.CLIFF),magnifier:true,fillCircle:true},
   BOULDER:{label:'Boulder',ring:'#1766b4',url:boulderUrl,magnifier:false},
   MACHINE_BOULDER:{label:'Boulder',ring:'#1766b4',url:boulderUrl,magnifier:true},
   COMPLEX_CLUSTER:{label:'Rock cluster',ring:'#6b4fbb',url:rockClusterUrl,magnifier:true},
@@ -76,6 +76,15 @@ export function placeArtwork(place:{kind:PlaceKind;prospect?:SearchAreaPresentat
 /** Marker geometry in a 40×40 box, shared by the canvas images and the SVG twin. */
 export const markerGeometry={plate:{cx:19,cy:18,r:16},art:{cx:19,cy:18.5,width:26,height:24},
   badge:{cx:33,cy:32,r:6},magnifier:{cx:27,cy:12,r:5.5,handle:[[23.1,15.9],[18.5,20.5]] as const}} as const;
+
+/** Shared DOM/canvas framing: cliff landscapes cover the disc, including while
+ * decoding; other artwork retains its inset white plate. */
+export function markerArtworkGeometry(key:PlaceArtworkKey){
+  const {plate,art}=markerGeometry;
+  return placeArtworkPresentation[key].fillCircle
+    ?{x:plate.cx-plate.r,y:plate.cy-plate.r,width:plate.r*2,height:plate.r*2,clipRadius:plate.r,background:'#84cbe1',fit:'xMidYMid slice'}
+    :{x:art.cx-art.width/2,y:art.cy-art.height/2,width:art.width,height:art.height,clipRadius:plate.r-1.6,background:'#ffffff',fit:'xMidYMid meet'};
+}
 
 const images=new Map<PlaceArtworkKey|'PARKING',HTMLImageElement>();
 let loading:Promise<void>|undefined;
@@ -187,15 +196,15 @@ export function parkingMarkerImage():ImageData {
 /** 120×120 bitmap of the 40-unit geometry, used by MapLibre, Google 3D and Cesium. */
 export function placeMarkerImage(key:PlaceArtworkKey,badge?:{color:string;glyph:string;ink:string}):ImageData {
   const context=markerCanvas();
-  const presentation=placeArtworkPresentation[key],{cx,cy,r}=markerGeometry.plate;
+  const presentation=placeArtworkPresentation[key],{cx,cy,r}=markerGeometry.plate,geometry=markerArtworkGeometry(key);
   context.save();
   context.shadowColor='rgba(16,42,67,.45)';context.shadowBlur=2.5;context.shadowOffsetY=1;
-  context.beginPath();context.arc(cx,cy,r,0,Math.PI*2);context.fillStyle='#ffffff';context.fill();
+  context.beginPath();context.arc(cx,cy,r,0,Math.PI*2);context.fillStyle=geometry.background;context.fill();
   context.restore();
   const image=images.get(key);
   if(image){
-    const box=artworkBox(image.naturalWidth||image.width,image.naturalHeight||image.height);
-    context.save();context.beginPath();context.arc(cx,cy,r-1.6,0,Math.PI*2);context.clip();
+    const box=presentation.fillCircle?geometry:artworkBox(image.naturalWidth||image.width,image.naturalHeight||image.height);
+    context.save();context.beginPath();context.arc(cx,cy,geometry.clipRadius,0,Math.PI*2);context.clip();
     context.drawImage(image,box.x,box.y,box.width,box.height);context.restore();
   }
   context.beginPath();context.arc(cx,cy,r-1.25,0,Math.PI*2);

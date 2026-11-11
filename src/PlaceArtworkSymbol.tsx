@@ -1,17 +1,17 @@
 import { useId } from "react";
-import { LEGEND_SYMBOL_SIZE, markerGeometry, placeArtworkPresentation, type PlaceArtworkKey } from "./map/place-artwork.js";
+import { LEGEND_SYMBOL_SIZE, markerGeometry, markerArtworkGeometry, placeArtworkPresentation, type PlaceArtworkKey } from "./map/place-artwork.js";
 
 /** DOM twin of placeMarkerImage: the same plate, artwork, magnifier and badge geometry. */
 export function PlaceArtworkSymbol({ artwork, badge, size = LEGEND_SYMBOL_SIZE }: {
   artwork: PlaceArtworkKey; badge?: { color: string; glyph: string; ink: string } | undefined; size?: number;
 }) {
-  const clip = useId(), presentation = placeArtworkPresentation[artwork], { plate, art, badge: b, magnifier: m } = markerGeometry;
+  const clip = useId(), presentation = placeArtworkPresentation[artwork], geometry = markerArtworkGeometry(artwork), { plate, badge: b, magnifier: m } = markerGeometry;
   return <svg className="discovery-candidate-symbol place-artwork-symbol" data-artwork={artwork} aria-hidden="true" width={size} height={size} viewBox="0 0 40 40">
-    <defs><clipPath id={clip}><circle cx={plate.cx} cy={plate.cy} r={plate.r - 1.6}/></clipPath></defs>
+    <defs><clipPath id={clip}><circle cx={plate.cx} cy={plate.cy} r={geometry.clipRadius}/></clipPath></defs>
     <circle cx={plate.cx} cy={plate.cy + .6} r={plate.r} fill="rgba(16,42,67,.25)"/>
-    <circle cx={plate.cx} cy={plate.cy} r={plate.r} fill="#ffffff"/>
-    <image href={presentation.url} x={art.cx - art.width / 2} y={art.cy - art.height / 2} width={art.width} height={art.height}
-      preserveAspectRatio="xMidYMid meet" clipPath={`url(#${clip})`}/>
+    <circle cx={plate.cx} cy={plate.cy} r={plate.r} fill={geometry.background}/>
+    <image href={presentation.url} x={geometry.x} y={geometry.y} width={geometry.width} height={geometry.height}
+      preserveAspectRatio={geometry.fit} clipPath={`url(#${clip})`}/>
     <circle cx={plate.cx} cy={plate.cy} r={plate.r - 1.25} fill="none" stroke={presentation.ring} strokeWidth="2.5"/>
     {presentation.magnifier ? <g strokeLinecap="round">
       <line x1={m.handle[0][0]} y1={m.handle[0][1]} x2={m.handle[1][0]} y2={m.handle[1][1]} stroke="#ffffff" strokeWidth="4.2"/>
