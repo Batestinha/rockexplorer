@@ -1,6 +1,6 @@
 import {cliffSvg} from './place-artwork-svg.js';
 
-// Mirror only the landscape so the sky is on the right; protection stays upright in its own badge.
+// Mirror only the landscape so the sky is on the left; protection stays upright in its own badge.
 const cliff=cliffSvg.replace(/<svg\b([^>]*)>/,(all,attrs:string)=>'<svg'+attrs
   .replace(/\s(?:x|y|width|height|preserveAspectRatio)="[^"]*"/g,'')+
   ' x="0" y="0" width="40" height="40" preserveAspectRatio="xMidYMid slice">');
