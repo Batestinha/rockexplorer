@@ -107,6 +107,8 @@ try{
    await page.route('**/api/v6/rockdev/map-catalog',async r=>{const response=await r.fetch(),body=await response.json();body.navigationEnabled=true;await r.fulfill({json:body});});
    const name=engine+'-'+app+'-'+(mobile?'mobile':'desktop');
    await page.route('**/api/v1/rockdev/geography',r=>r.fulfill({json:geographyProfile}));
+   // Production builds report background work to the platform (presence, since 2026-11-10); the fixture answers it so the page settles.
+   await page.route('**/platform-api/v1/background-work?**',r=>r.fulfill({status:204}));
    await page.route('**/api/v5/rockdev/places/'+accessArea.placeId+'?**',r=>r.fulfill({json:{schemaVersion:6,contract:'topomare.rockdev.place-detail.v6',place:accessArea,ancestorChain:[],capabilities:Object.fromEntries(['rename','lifecycle','position','geometry'].map(key=>[key,{transport:'DIRECT'}]))}}));
    await page.route('**/api/v5/rockdev/places/'+accessArea.placeId+'/access**',r=>r.fulfill({json:areaAccess}));
    await page.route('**/api/v11/rockdev/places/*/collaboration',r=>r.fulfill({json:{sequence:0,leases:[],presence:[{actor_user_id:'5035850e-c1d8-475e-a7af-e31f15989cdd'}],activity:[]}}));
