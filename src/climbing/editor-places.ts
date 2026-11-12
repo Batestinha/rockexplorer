@@ -69,6 +69,14 @@ export const ClimbingEditorMapNodeSchema=z.discriminatedUnion('kind',[
   z.object({...NodeCommon,kind:z.literal('PLACE'),placeId:RecordIdSchema}).strict(),
   z.object({...NodeCommon,kind:z.literal('COUNT_GROUP')}).strict(),
 ]);
+/** The published editor map node: the presentation's group family and area tags stay in the browser, so readers of
+ * rockexplorer.editor-places.v1 keep parsing it. Grouped views failed with 400 once the owner ran 1.17+ (2026-11-12). */
+function editorMapNode(node:ReturnType<typeof buildMapNodesV1>[number]):z.input<typeof ClimbingEditorMapNodeSchema>{
+  const {children,nextExpansionZoom,...rest}=node;
+  const common={key:rest.key,point:rest.point,bounds:rest.bounds,immediateMemberCount:rest.immediateMemberCount,underlyingPlaceCount:rest.underlyingPlaceCount,
+    children:children.map(({family:_family,...child})=>child),nextExpansionZoom:nextExpansionZoom===null?null:Math.min(22,Math.ceil(nextExpansionZoom))};
+  return rest.kind==='PLACE'?{...common,kind:'PLACE',placeId:rest.placeId}:{...common,kind:'COUNT_GROUP'};
+}
 export const ClimbingEditorPlacesPageSchema=z.object({schemaVersion:z.literal(1),contract:z.literal('rockexplorer.editor-places.v1'),
   places:z.array(ClimbingEditorPlaceSchema).max(5000),nodes:z.array(ClimbingEditorMapNodeSchema).max(5000),
   parentPlaceId:RecordIdSchema.nullable(),truncated:z.boolean(),nextCursor:z.string().max(512).nullable(),revision:z.string()}).strict();
@@ -189,7 +197,7 @@ export class ClimbingEditorPlacesIndex{
     if(more&&consumed===0)throw new ClimbingExplorerBoundError('Place limit cannot contain the required parent context');
     const places=[...result.values()];
     return ClimbingEditorPlacesPageSchema.parse({schemaVersion:1,contract:'rockexplorer.editor-places.v1',places,
-      nodes:query.view==='VIEWPORT'?buildMapNodesV1(places,query.zoom,{west:query.west!,south:query.south!,east:query.east!,north:query.north!}):[],
+      nodes:query.view==='VIEWPORT'?buildMapNodesV1(places,query.zoom,{west:query.west!,south:query.south!,east:query.east!,north:query.north!}).map(editorMapNode):[],
       parentPlaceId:parent,revision:this.index.revision,truncated:more,
       nextCursor:more?encodeURIComponent(JSON.stringify({epoch:this.index.revision,scope:hash,offset:next})):null});
   }
