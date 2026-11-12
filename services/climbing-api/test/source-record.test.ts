@@ -44,6 +44,23 @@ describe('source to canonical record resolution',()=>{
     expect(route([['height','alta']]).fields.roped).toMatchObject({lengthMetres:null});
   });
 
+  it('reads a climb\'s printed quality and rock type as characteristics, and only a climb\'s',()=>{
+    const {input,rows}=fixture(),base=rows[0]!;
+    const climb=(facts:unknown[][],kind:'ROUTE'|'PITCH'|'PROBLEM'|'SECTOR'='ROUTE')=>sourceRecordContribution({...input,kind,parentId:kind==='SECTOR'?null:'sector',
+      rows:facts.map(([field,value],i)=>({...base,sequence:i+1,fact:{...base.fact,subjectKind:kind.toLowerCase(),field:field as string,value,revisionId:randomUUID(),observationId:String(field)+i}}))}).fields.characteristics;
+    expect(climb([['quality','3'],['rock_type','Limestone and Marble']])).toEqual([
+      {key:'QUALITY',valueSchemaVersion:1,value:{stars:3}},
+      {key:'ROCK_TYPE',valueSchemaVersion:1,value:{printed:'Limestone and Marble',rockTypeIds:['limestone','marble']}}]);
+    expect(climb([['quality','★★'],['rock_type','Granite']],'PROBLEM')).toEqual([
+      {key:'QUALITY',valueSchemaVersion:1,value:{stars:2}},{key:'ROCK_TYPE',valueSchemaVersion:1,value:{printed:'Granite',rockTypeIds:['granite']}}]);
+    expect(climb([['quality','0']],'PITCH')).toEqual([{key:'QUALITY',valueSchemaVersion:1,value:{stars:0}}]);
+    // Words are a description, not a rating; an empty cell's alternatives give nothing; places keep their prose as evidence.
+    expect(climb([['quality','Five-star route.'],['quality',{type:'source_alternatives',value:null,alternatives:[]}]])).toEqual([]);
+    expect(climb([['quality','Excelentes vias'],['rock_type','calcário']],'SECTOR')).toEqual([]);
+    // A stated characteristic claim wins over the printed cell.
+    expect(climb([['quality','2'],['characteristic',{key:'QUALITY',valueSchemaVersion:1,value:{stars:4,outOf:5},schemaVersion:1,evidence:'Legend: five stars'}]]))
+      .toEqual([{key:'QUALITY',valueSchemaVersion:1,value:{stars:4,outOf:5}}]);
+  });
   it('keeps approximate source positions as bounded area evidence, never precise object labels',()=>{
     const {input}=fixture(),contribution=sourceRecordContribution(input),support=learningSupport(contribution.fields);
     expect(contribution.fields.spatial).toMatchObject({precision:'APPROXIMATE',horizontalUncertaintyMetres:80});

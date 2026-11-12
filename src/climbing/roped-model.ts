@@ -21,6 +21,10 @@ export const RopedClimbSchema=z.object({schemaVersion:z.literal(1),protectionSty
   gearNotes:Text,firstAscent:z.string().max(2000),obligatoryGrade:StatedGradeSchema.nullable(),
   aidGrade:z.string().max(100).nullable(),seriousness:z.string().max(2000).nullable(),
   equipmentObservations:z.array(EquipmentObservationSchema).max(100),
+  /** Quickdraws to bring and the shortest single rope that does the climb (and its lower-off).
+   * Optional so that every record written before they existed keeps its exact serialization. */
+  quickdrawCount:z.number().int().nonnegative().max(200).nullable().optional(),
+  ropeLengthMetres:z.number().finite().positive().max(200).nullable().optional(),
 }).strict();
 export type RopedClimb=z.infer<typeof RopedClimbSchema>;
 export const RouteStructureSchema=z.object({schemaVersion:z.literal(1),
