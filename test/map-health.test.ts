@@ -25,19 +25,23 @@ describe('visible map failures',()=>{
  });
  it('keeps reloading failed tiles quietly for about two minutes before showing the notice',()=>{
   vi.useFakeTimers();try{
-   const handlers=new Map<string,(event:never)=>void>();const shown:unknown[]=[];let reloads=0;
+   const handlers=new Map<string,(event:never)=>void>();const shown:unknown[]=[];let reloads=0,wholeSource=0;
    const element=(tag:string)=>({tag,hidden:false,textContent:'',className:'',type:'',setAttribute(){},append(){},addEventListener(){},removeEventListener(){},remove(){}});
    const root={ownerDocument:{createElement:element},append(child:{className?:string}){shown.push(child);}};
-   const map={getContainer:()=>root,getZoom:()=>10,getBounds:()=>({getWest:()=>-180,getEast:()=>180,getSouth:()=>-85,getNorth:()=>85}),
-    getSource:()=>({tiles:['t'],setTiles(){reloads++;}}),getStyle:()=>({layers:[{id:'a',source:'overlay'}]}),on:(name:string,handler:(event:never)=>void)=>handlers.set(name,handler),off(){}};
+   const tile={state:'errored',tileID:{canonical:{z:1,x:0,y:0}}};
+   const map={style:{tileManagers:{overlay:{_inViewTiles:{getAllIds:()=>['t1'],getTileById:()=>tile},_reloadTile(){reloads++;}}}},triggerRepaint(){},
+    getContainer:()=>root,getZoom:()=>10,getBounds:()=>({getWest:()=>-180,getEast:()=>180,getSouth:()=>-85,getNorth:()=>85}),
+    getSource:()=>({tiles:['t'],setTiles(){wholeSource++;}}),getStyle:()=>({layers:[{id:'a',source:'overlay'}]}),on:(name:string,handler:(event:never)=>void)=>handlers.set(name,handler),off(){}};
    installMapHealth(map as never,key=>key);const notice=shown[0] as {hidden:boolean};
-   const fail=()=>{handlers.get('error')!({sourceId:'overlay',tile:{tileID:{canonical:{z:1,x:0,y:0}}},error:{status:503}} as never);vi.advanceTimersByTime(700);};
+   const fail=()=>{tile.state='errored';handlers.get('error')!({sourceId:'overlay',tile:{tileID:{canonical:{z:1,x:0,y:0}}},error:{status:503}} as never);vi.advanceTimersByTime(700);};
    for(const [index,seconds] of [3,8,15,30,60].entries()){
     fail();for(let n=0;n<10;n++)handlers.get('styledata')!(undefined as never);
     expect(notice.hidden).toBe(true);expect(reloads).toBe(index);
     vi.advanceTimersByTime(seconds*1000);expect(reloads).toBe(index+1);
    }
    fail();expect(notice.hidden).toBe(false);vi.advanceTimersByTime(60000);expect(reloads).toBe(6);
+   // The healthy imagery stays: the whole source is never reloaded for a failed tile.
+   expect(wholeSource).toBe(0);
   }finally{vi.useRealTimers();}
  });
  it('never retries for expired access',()=>{
@@ -71,14 +75,20 @@ it('names a slow orthophoto service, and auth comes first',async()=>{
  expect(healthMessage([imagery,other])).toContain('temporarily unavailable');
  expect(healthMessage([{...imagery,kind:'auth'},other])).toContain('Sign in');
 });
-it('keeps a failed tile out of the draw list while it reloads',()=>{
+it('keeps a failed tile out of the draw list while it reloads, and leaves the healthy tiles drawn',()=>{
  vi.useFakeTimers();try{
-  const handlers=new Map<string,(event:never)=>void>(),tile={state:'errored'};let stateAtReload='';
+  // MapLibre 5 keeps the visible pyramid in _inViewTiles; an errored tile reloaded as "reloading" has no image
+  // and aborts drawRaster (2026-11-12 flashing). It must reload as "loading", alone.
+  const handlers=new Map<string,(event:never)=>void>(),failed={state:'errored',tileID:{canonical:{z:1,x:0,y:0}}},healthy={state:'loaded',tileID:{canonical:{z:1,x:1,y:0}}};
+  const reloaded:[string,string,string][]=[];let wholeSource=0;
+  const tiles:Record<string,typeof failed>={f:failed,h:healthy};
   const element=(tag:string)=>({tag,hidden:false,textContent:'',className:'',type:'',setAttribute(){},append(){},addEventListener(){},removeEventListener(){},remove(){}});
-  const map={style:{tileManagers:{overlay:{_tiles:{a:tile}}}},getContainer:()=>({ownerDocument:{createElement:element},append(){}}),getZoom:()=>10,getBounds:()=>({getWest:()=>-180,getEast:()=>180,getSouth:()=>-85,getNorth:()=>85}),
-   getSource:()=>({tiles:['t'],setTiles(){stateAtReload=tile.state;}}),getStyle:()=>({layers:[{id:'a',source:'overlay'}]}),on:(name:string,handler:(event:never)=>void)=>handlers.set(name,handler),off(){}};
+  const map={style:{tileManagers:{overlay:{_inViewTiles:{getAllIds:()=>Object.keys(tiles),getTileById:(id:string)=>tiles[id]},
+    _reloadTile(id:string,state:string){reloaded.push([id,state,tiles[id]!.state]);}}}},triggerRepaint(){},
+   getContainer:()=>({ownerDocument:{createElement:element},append(){}}),getZoom:()=>10,getBounds:()=>({getWest:()=>-180,getEast:()=>180,getSouth:()=>-85,getNorth:()=>85}),
+   getSource:()=>({tiles:['t'],setTiles(){wholeSource++;}}),getStyle:()=>({layers:[{id:'a',source:'overlay'}]}),on:(name:string,handler:(event:never)=>void)=>handlers.set(name,handler),off(){}};
   installMapHealth(map as never,key=>key);
   handlers.get('error')!({sourceId:'overlay',tile:{tileID:{canonical:{z:1,x:0,y:0}}},error:{status:503}} as never);vi.advanceTimersByTime(3700);
-  expect(stateAtReload).toBe('loading');
+  expect(reloaded).toEqual([['f','loading','loading']]);expect(healthy.state).toBe('loaded');expect(wholeSource).toBe(0);
  }finally{vi.useRealTimers();}
 });
