@@ -64,6 +64,19 @@ describe('multi-pitch graph and authorized views',()=>{
   expect(create(mixed.filter(r=>r.id!=='p2')).item('cliff')!.details.protectionStyle).toBe('TRAD');
   expect(create(mixed.map(r=>r.id==='p2'?{...r,stage:'ARCHIVED' as const}:r)).item('cliff')!.details.protectionStyle).toBe('TRAD');
   expect(create(records.filter(r=>!['route','p1','p2'].includes(r.id))).item('cliff')!.details.protectionStyle).toBe('UNKNOWN');
+  // A cliff without routes yet shows the kinds of routes recorded when it was added (user, 2026-11-12).
+  const bare=records.filter(r=>!['route','p1','p2'].includes(r.id));
+  const details=(routeKinds:unknown)=>({schemaVersion:1,heightMetres:null,aspectDegrees:null,notes:'',routeKinds});
+  const declared=(kinds:string[])=>create(bare.map(r=>r.id==='cliff'?ClimbingRecordSchema.parse({...r,cliff:details(kinds)}):r)).item('cliff')!.details.protectionStyle;
+  expect(declared(['sport'])).toBe('SPORT');expect(declared(['trad','multipitch'])).toBe('TRAD');
+  expect(declared(['sport','trad'])).toBe('MIXED');expect(declared(['multipitch'])).toBe('UNKNOWN');expect(declared([])).toBe('UNKNOWN');
+  // Gear recorded on its routes outranks what the cliff said.
+  expect(create(records.map(r=>r.id==='cliff'?ClimbingRecordSchema.parse({...r,cliff:details(['sport'])}):r)).item('cliff')!.details.protectionStyle).toBe('TRAD');
+  const cliff=bare.find(r=>r.id==='cliff')!;
+  expect(()=>ClimbingRecordSchema.parse({...cliff,cliff:details(['sport','sport'])})).toThrow();
+  expect(()=>ClimbingRecordSchema.parse({...cliff,cliff:details(['ice'])})).toThrow();
+  // Records written before the field existed still read.
+  expect(ClimbingRecordSchema.parse({...cliff,cliff:{schemaVersion:1,heightMetres:null,aspectDegrees:null,notes:''}}).cliff?.routeKinds).toBeUndefined();
  });
 
  it('withdraws source-only roped assertions while retaining identity and corrections',()=>{
