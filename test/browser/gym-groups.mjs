@@ -26,8 +26,8 @@ try{
   const base=placeMarkerImage('CLIMBING_FACILITY'),group=gymGroupMarkerImage(22);let changed=0,outside=0;
   for(let i=0;i<base.data.length;i+=4)if(group.data.slice(i,i+4).some((v,c)=>v!==base.data[i+c])){
     changed++;const x=(i/4%base.width)/6,y=Math.floor(i/4/base.width)/6;if(Math.abs(x-g.cx)>g.width/2+.5||Math.abs(y-g.cy)>g.height/2+.5)outside++;
-  }return {changed,outside};
+  }const sample=4*(27*6*group.width+4*6);return {changed,outside,badgePixel:Array.from(group.data.slice(sample,sample+4))};
  },'/@fs'+fileURLToPath(new URL('../../src',import.meta.url)));
- assert(artwork.changed>1000);assert.equal(artwork.outside,0);assert.deepEqual(errors,[]);
+ assert(artwork.changed>1000);assert.equal(artwork.outside,0);assert.deepEqual(artwork.badgePixel,[255,255,255,255]);assert.deepEqual(errors,[]);
  console.log('Gym count artwork, group expansion, and individual pin selection passed in the browser.');
 }finally{await browser?.close();await server.close();}

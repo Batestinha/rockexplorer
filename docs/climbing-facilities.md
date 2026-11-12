@@ -17,6 +17,28 @@ The shared legend is **Climbing Gym / Rocódromo**. All map renderers, lists and
 legends use the supplied artificial-holds artwork, with crashpad for bouldering
 (including boards), quickdraw for ropes, or both. Unknown activities use the base
 artwork. Every gear badge, including sport/trad, has the same 24 × 20 footprint.
+Protection and gym-count badges share a pure-white background.
+
+## Refresh and verification
+
+Gym directory and operator pages are checked every seven days by Rockingest's
+native monitored-source workflows (10,080 minutes). Captures and changed source
+facts remain evidence for review, with automatic publication disabled. Rockingest
+owns source review; verified facility corrections are made in Rockdev through the
+shared owner boundary and become visible in RockDB without waiting for the next
+weekly check. Reports of openings, closures or changed access can be corrected
+immediately through the same editor.
+
+Operating status and public access require human reverification every three
+calendar months. Both consumers display the next verification date or a due
+indicator; Rockdev offers an explicit “Mark verified today” action. A source
+fetch does not advance `verifiedAt`, and an overdue date does not infer closure
+or remove the venue. Missing verification dates are due immediately.
+
+The monitored website set supplements the existing weekly Portugal OSM dataset
+check; an OSM refresh is not a gym publication. Global board directories still
+require a Portugal-scoped review, since their private walls and world-wide
+entries must not be imported as public Portuguese gyms.
 
 ## Reviewed Portugal seed
 
