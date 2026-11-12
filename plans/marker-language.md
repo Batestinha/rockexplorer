@@ -22,11 +22,13 @@ Their decisions:
 | Channel | Meaning |
 |---|---|
 | Artwork | What it is: boulder, cliff, gym, rock cluster, rockfall slope, exposed bedrock, parking. |
-| Rendering | Full-colour artwork with a white outline = a confirmed place. Amber outline at 75% = an opportunity. Inside a magnifying glass = a search area. Lettered disc = region, area or sector. Numbered disc = a group. |
+| Rendering | Full-colour artwork with a white edge and an outline in its type colour (blue for a boulder) = a confirmed place. Amber outline at 75% = an opportunity. Inside a magnifying glass = a search area. Lettered disc = region, area or sector. Numbered disc = a group. |
 | Corner badge | The lifecycle stage of a confirmed place only: Potential, In development early/advanced, Busted, Archived. |
 | Gear chip | Protection, for cliffs and gyms only. Boulders lost theirs: every boulder is climbed over pads, and the chip hid half the rock. |
 | Grey ring, dashed ring and fading | A sketch position, or a very rough one; places only. |
 | Size | 44 CSS px for every place marker (it was a 64 px box whose white plate held a 26×16 unit picture); opportunities at 75%. |
+
+After the first live-build check (1.20.1), confirmed places got their type-coloured outline. With only a white edge they disappeared on busy imagery, while the amber opportunities around them stood out.
 
 A marker is centred on its point. The old plate sat about 3 px right and 6 px up of it.
 Labels sit below the artwork; they used to print over the chips.

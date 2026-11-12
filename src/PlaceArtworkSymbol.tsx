@@ -1,5 +1,5 @@
 import { Fragment, useId, type ReactNode } from "react";
-import { LEGEND_SYMBOL_SIZE, OPPORTUNITY_COLOR, OPPORTUNITY_SCALE, SEARCH_LENS_COLOR, lensArtBox, markerGeometry, placeArtworkPresentation, protectionGearPresentation,
+import { LEGEND_SYMBOL_SIZE, OPPORTUNITY_COLOR, OPPORTUNITY_SCALE, SEARCH_LENS_COLOR, lensArtBox, markerGeometry, markerOutlines, placeArtworkPresentation, protectionGearPresentation,
   type PlaceArtworkKey, type SearchState, type StageBadge } from "./map/place-artwork.js";
 import {protectionGearGeometry as gear} from "./map/protection-gear.js";
 
@@ -23,7 +23,7 @@ function OutlineFilter({id,rings}:{id:string;rings:readonly {color:string;width:
 export function PlaceArtworkSymbol({ artwork, badge, size = LEGEND_SYMBOL_SIZE, searchState = "OPEN" }: {
   artwork: PlaceArtworkKey; badge?: StageBadge | undefined; size?: number; searchState?: SearchState;
 }) {
-  const id = useId(), presentation = placeArtworkPresentation[artwork], { centre, disc, glyph, badge: b, lens, halo, opportunityOutline } = markerGeometry;
+  const id = useId(), presentation = placeArtworkPresentation[artwork], { centre, disc, glyph, badge: b, lens } = markerGeometry;
   const svg = (children: ReactNode) => <svg className="discovery-candidate-symbol place-artwork-symbol" data-artwork={artwork} data-role={presentation.role}
     aria-hidden="true" width={size} height={size} viewBox="0 0 40 40">{children}</svg>;
   if (presentation.role === "SEARCH") {
@@ -45,7 +45,7 @@ export function PlaceArtworkSymbol({ artwork, badge, size = LEGEND_SYMBOL_SIZE, 
     </g>);
   }
   const opportunity = presentation.role === "OPPORTUNITY", ring = opportunity ? OPPORTUNITY_COLOR : presentation.ring;
-  const rings = opportunity ? [{color:OPPORTUNITY_COLOR,width:opportunityOutline},{color:"#ffffff",width:0.7}] : [{color:"#ffffff",width:halo}];
+  const rings = markerOutlines(artwork);
   return svg(<g transform={opportunity ? `translate(${centre.cx} ${centre.cy}) scale(${OPPORTUNITY_SCALE}) translate(${-centre.cx} ${-centre.cy})` : undefined}>
     <defs><clipPath id={`${id}-disc`}><circle cx={centre.cx} cy={centre.cy} r={disc.r}/></clipPath><OutlineFilter id={`${id}-outline`} rings={rings}/></defs>
     {presentation.fillCircle ? <>

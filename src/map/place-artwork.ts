@@ -111,12 +111,13 @@ export function placeArtwork(place:{kind:PlaceKind;prospect?:SearchAreaPresentat
 /**
  * Marker geometry in a 40×40 box centred on the place's point, shared by the canvas images and the SVG twin.
  * - disc: artwork that fills a circle, lettered containers and groups;
- * - glyph: the box free-standing artwork is fitted into, outlined by `halo` (white) or, for opportunities,
- *   `opportunityOutline` (amber) outside a thin white edge;
+ * - glyph: the box free-standing artwork is fitted into, outlined by a thin white edge (`halo`) and, outside it, the
+ *   place's type colour (`placeOutline`, blue for a boulder) or, for opportunities, amber (`opportunityOutline`). The
+ *   coloured outline keeps a place legible on busy imagery and ahead of the opportunities around it;
  * - badge: the lifecycle badge, places only; gear: the protection chip at the opposite corner;
  * - lens: a search area's magnifying glass, its glass centred up-left so the handle reaches the corner.
  */
-export const markerGeometry={centre:{cx:20,cy:20},disc:{r:15},glyph:{width:36,height:26},halo:1.6,opportunityOutline:2.4,
+export const markerGeometry={centre:{cx:20,cy:20},disc:{r:15},glyph:{width:36,height:26},halo:0.9,placeOutline:2.1,opportunityOutline:2.4,
   badge:{cx:32.5,cy:30.5,r:5.5},lens:{cx:17,cy:17,r:12.5,glass:11.2,handle:[[25.6,25.6],[35.4,35.4]] as const}} as const;
 
 /** Where free-standing artwork of this aspect ratio sits in the glyph box (or a smaller box, for the lens). */
@@ -208,9 +209,11 @@ function drawOutlinedArt(context:CanvasRenderingContext2D,image:CanvasImageSourc
   }
   context.drawImage(art,0,0,40,40);
 }
-function outlinesFor(role:MarkerRole){
-  const {halo,opportunityOutline}=markerGeometry;
-  return role==='OPPORTUNITY'?[{color:OPPORTUNITY_COLOR,width:opportunityOutline},{color:'#ffffff',width:0.7}]:[{color:'#ffffff',width:halo}];
+/** Outlines grown around free-standing artwork, outermost first: the type colour of a place, amber for an opportunity. */
+export function markerOutlines(key:PlaceArtworkKey):{color:string;width:number}[]{
+  const {halo,placeOutline,opportunityOutline}=markerGeometry,presentation=placeArtworkPresentation[key];
+  return presentation.role==='OPPORTUNITY'?[{color:OPPORTUNITY_COLOR,width:opportunityOutline},{color:'#ffffff',width:0.7}]
+    :[{color:presentation.ring,width:placeOutline},{color:'#ffffff',width:halo}];
 }
 function drawDisc(context:CanvasRenderingContext2D,image:CanvasImageSource|undefined,ring:string,at:{cx:number;cy:number;r:number}) {
   const {cx,cy,r}=at;
@@ -274,7 +277,7 @@ export function placeMarkerImage(key:PlaceArtworkKey,badge?:StageBadge,searchSta
   if(presentation.role==='OPPORTUNITY'){context.translate(centre.cx,centre.cy);context.scale(OPPORTUNITY_SCALE,OPPORTUNITY_SCALE);context.translate(-centre.cx,-centre.cy);}
   const ring=presentation.role==='OPPORTUNITY'?OPPORTUNITY_COLOR:presentation.ring;
   if(presentation.fillCircle)drawDisc(context,image,ring,{...centre,r:disc.r});
-  else if(image){const {width,height}=naturalSize(image);drawOutlinedArt(context,image,artworkBox(width,height),outlinesFor(presentation.role));}
+  else if(image){const {width,height}=naturalSize(image);drawOutlinedArt(context,image,artworkBox(width,height),markerOutlines(key));}
   else{context.beginPath();context.arc(centre.cx,centre.cy,disc.r*0.6,0,Math.PI*2);context.strokeStyle=ring;context.lineWidth=2;context.stroke();}
   if(presentation.protectionGear){
     const gear=gearImages.get(presentation.protectionGear),g=protectionGearGeometry;
