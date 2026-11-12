@@ -20,6 +20,7 @@ describe('gym-only map groups',()=>{
  it('keeps exact counts through connected overlaps, filters, and a closed parent',()=>{
   const gyms=[gym('a',-9),gym('b',-9.006),gym('c',-9.012)].map(p=>({...p,parentPlaceId:'region'}));
   const region={...gym('region',-9),kind:'REGION' as const,labelPoint:{coordinates:[-9,38] as [number,number]}};
+  // A gym stays apart from the natural hierarchy in the shared collision pass (its family table).
   const nodes=buildMapNodesV1([region,...gyms],12);
   expect(nodes.find(isGymGroup)).toMatchObject({immediateMemberCount:3,underlyingPlaceCount:3});
   expect(nodes.find(node=>node.kind==='PLACE'&&node.placeId==='region')).toMatchObject({underlyingPlaceCount:1});
