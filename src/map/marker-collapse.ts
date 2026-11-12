@@ -1,4 +1,5 @@
 import type {HierarchyPlace,MapNodeV1} from './hierarchy.js';
+import {administrativeOpenZoom,countryOpenZoom,type AdministrativeAreaRef} from './administrative-areas.js';
 
 /** The marker families that share one on-screen grouping (plans/marker-collapse-pipeline.md, user decisions of
  * 2026-11-12): named natural places merge with each other, and gyms, search areas and detector candidates share
@@ -100,6 +101,58 @@ export function collapseOverlappingNodes(nodes:readonly MapNodeV1[],places:Reado
       nextExpansionZoom:candidates.length?Math.min(...candidates):null});
   }
   return [...nodes.filter(node=>!grouped.has(node.key)),...out];
+}
+
+/** Families that collapse into countries and regions. Search areas and candidates join in step 2, with the collision
+ * pass, once Rockdev stops drawing them itself. */
+const ADMINISTRATIVE_FAMILIES:readonly MarkerFamily[]=['PLACE','GYM'];
+/** Regions keep at least this many zoom levels of their own after their country opens: Portugal stays one marker
+ * until Grande Lisboa's and Setúbal's markers part (about z6.7), and its large regions would otherwise already fit,
+ * so Norte or Alentejo would never show as regions. */
+export const ADMINISTRATIVE_REGION_BAND_ZOOMS=1;
+
+/** Step 5 (user decision, 2026-11-12): at far zooms nodes collapse into their region, and further out into their
+ * country. A region opens by fit; a country by fit and once its regions' markers stop overlapping, never at a fixed
+ * zoom. Areas holding a place on an explicit browse path stay open. Runs before the collision pass. */
+export function collapseAdministrativeAreas(nodes:readonly MapNodeV1[],places:ReadonlyMap<string,HierarchyPlace>,zoom:number,
+  keepOpen:ReadonlySet<string>=new Set()):MapNodeV1[]{
+  const level=Math.max(0,Math.min(MAX_ZOOM,zoom));
+  type Entry={area:AdministrativeAreaRef;members:Member[]};
+  type CountryEntry=Entry&{regions:Map<string,Entry>;loose:Member[]};
+  const countries=new Map<string,CountryEntry>();
+  for(const node of nodes){
+    if(node.kind!=='PLACE')continue;
+    const place=places.get(node.placeId),administrative=place?.administrative;if(!place||!administrative)continue;
+    const family=markerFamily(place.kind)??(place.kind==='BOULDER'?'PLACE':null);
+    if(!family||!ADMINISTRATIVE_FAMILIES.includes(family))continue;
+    const member:Member={node,place,family};
+    const country:CountryEntry=countries.get(administrative.country.id)??{area:administrative.country,members:[],regions:new Map<string,Entry>(),loose:[]};
+    countries.set(administrative.country.id,country);country.members.push(member);
+    if(administrative.region){const region:Entry=country.regions.get(administrative.region.id)??{area:administrative.region,members:[]};
+      country.regions.set(administrative.region.id,region);region.members.push(member);}
+    else country.loose.push(member);
+  }
+  const grouped=new Set<string>(),out:MapNodeV1[]=[];
+  const group=(entry:Entry,opens:number)=>{
+    for(const member of entry.members)grouped.add(member.node.key);
+    const members=[...entry.members].sort((a,b)=>a.node.key.localeCompare(b.node.key)),bounds=members.map(m=>m.node.bounds);
+    out.push({kind:'COUNT_GROUP',key:`area:${entry.area.id}`,point:entry.area.label,
+      bounds:[[Math.min(...bounds.map(b=>b[0][0])),Math.min(...bounds.map(b=>b[0][1]))],[Math.max(...bounds.map(b=>b[1][0])),Math.max(...bounds.map(b=>b[1][1]))]],
+      immediateMemberCount:members.length,underlyingPlaceCount:members.reduce((sum,m)=>sum+m.node.underlyingPlaceCount,0),
+      children:members.map(m=>({key:m.node.key,placeId:m.node.placeId,name:m.place.name,kind:m.place.kind,point:m.node.point,
+        underlyingPlaceCount:m.node.underlyingPlaceCount,family:m.family})),
+      nextExpansionZoom:Math.min(MAX_ZOOM,Math.ceil(Math.max(opens,level)*100+1)/100),
+      area:{id:entry.area.id,level:entry.area.level,name:entry.area.name}});
+  };
+  for(const country of countries.values()){
+    const opens=countryOpenZoom(country.area,[...country.regions.values()].map(region=>region.area.label),MARKER_FOOTPRINT_PIXELS.PLACE);
+    if(level<opens&&!keepOpen.has(country.area.id)){group(country,opens);continue;}
+    for(const region of country.regions.values()){
+      const regionOpens=Math.max(opens+ADMINISTRATIVE_REGION_BAND_ZOOMS,administrativeOpenZoom(region.area.openBounds));
+      if(level<regionOpens&&!keepOpen.has(region.area.id))group(region,regionOpens);
+    }
+  }
+  return grouped.size?[...nodes.filter(node=>!grouped.has(node.key)),...out]:[...nodes];
 }
 
 /** Members per family, in the fixed family order, for a group marker's ring. */
