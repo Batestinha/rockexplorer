@@ -23,7 +23,7 @@ export function PlaceArtworkSymbol({ artwork, badge, size = LEGEND_SYMBOL_SIZE }
     </g> : null}
     {presentation.protectionGear?<image data-protection-gear={presentation.protectionGear}
       href={protectionGearPresentation[presentation.protectionGear].url}
-      x={gear.cx-gear.r} y={gear.cy-gear.r} width={gear.r*2} height={gear.r*2}/>:null}
+      x={gear.cx-gear.width/2} y={gear.cy-gear.height/2} width={gear.width} height={gear.height}/>:null}
     {badge ? <><circle cx={b.cx} cy={b.cy} r={b.r} fill={badge.color} stroke="white" strokeWidth="1.8"/>
       <text x={b.cx} y={b.cy + .5} dominantBaseline="central" textAnchor="middle" fill={badge.ink}
         fontFamily="sans-serif" fontSize="10" fontWeight="bold">{badge.glyph}</text></> : null}

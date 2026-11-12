@@ -1,4 +1,5 @@
 import {z} from 'zod';
+import {facilitySearchText,FacilityDetailsSchema} from './facility.js';
 import {isClimb,isRopedClimb} from './roped-model.js';
 import {frenchRouteRank} from './route-grades.js';
 import {gradeRank} from './grade-normalize.js';
@@ -11,7 +12,7 @@ import {CharacteristicFilterQueryParameterV2Schema,matchesCharacteristicPath,typ
  * branches are media references, never a second climbing hierarchy. Discovery
  * candidates remain in their specialist service until a person creates a place. */
 const NodeId=z.string().min(1).max(1040).regex(/^(?:place|photo|problem|candidate|landmark):[^\s\x00-\x1f\x7f]+$|^branch:(?:ungrouped|candidates)$/u);
-export const ClimbingEditorBrowseKindSchema=z.enum(['REGION','AREA','SECTOR','BOULDER','SEARCH_AREA','PHOTO','PROBLEM','CLIFF','ROUTE','PITCH','CANDIDATE','LANDMARK','BRANCH']);
+export const ClimbingEditorBrowseKindSchema=z.enum(['REGION','AREA','SECTOR','BOULDER','SEARCH_AREA','PHOTO','PROBLEM','CLIFF','ROUTE','PITCH','CLIMBING_FACILITY','CANDIDATE','LANDMARK','BRANCH']);
 const Kinds=ClimbingEditorBrowseKindSchema;
 export const ClimbingEditorBrowsePathPartSchema=z.object({nodeId:NodeId,name:z.string(),kind:Kinds}).strict();
 const PathPart=ClimbingEditorBrowsePathPartSchema;
@@ -19,7 +20,7 @@ export const ClimbingEditorBrowseQuerySchema=z.object({
   mode:z.enum(['TREE','FLAT']).default('TREE'),records:z.enum(['ALL','PLACES','CANDIDATES']).optional(),
   landmarks:z.literal('INCLUDE').optional(),parentNodeId:NodeId.optional(),q:z.string().trim().max(240).default(''),
   placesOnly:z.union([z.literal(true),z.literal('true').transform(()=>true as const)]).optional(),
-  kind:z.enum(['REGION','AREA','SECTOR','BOULDER','SEARCH_AREA','PLACE','LOW_CLIFF','CLIFF_TO_APRON','PHOTO','PROBLEM','CLIFF','ROUTE','PITCH','CANDIDATE']).optional(),
+  kind:z.enum(['REGION','AREA','SECTOR','BOULDER','SEARCH_AREA','PLACE','LOW_CLIFF','CLIFF_TO_APRON','PHOTO','PROBLEM','CLIFF','ROUTE','PITCH','CLIMBING_FACILITY','CANDIDATE']).optional(),
   stage:z.string().trim().min(1).max(80).optional(),
   includeBusted:z.union([z.boolean(),z.enum(['true','false']).transform(v=>v==='true')]).optional(),
   archive:z.enum(['ACTIVE','ARCHIVED','ALL']).default('ACTIVE'),sort:z.enum(['PATH_ASC','LAST_EDIT_DESC','GRADE_ASC']).default('PATH_ASC'),
@@ -39,7 +40,7 @@ export const ClimbingEditorBrowseNodeSchema=z.object({
   placeId:RecordIdSchema.nullable(),candidateId:RecordIdSchema.nullable(),photoId:RecordIdSchema.nullable(),
   problemId:RecordIdSchema.nullable(),mapPlaceId:RecordIdSchema.nullable(),stage:z.string(),archiveState:z.enum(['ACTIVE','ARCHIVED']),
   lastEditedAt:z.string().datetime({offset:true}),grade:z.string().nullable(),description:z.string().nullable(),
-  characteristics:z.array(ClimbingCharacteristicReadSchema).max(32),matched:z.boolean(),hasChildren:z.boolean(),
+  facility:FacilityDetailsSchema.optional(),characteristics:z.array(ClimbingCharacteristicReadSchema).max(32),matched:z.boolean(),hasChildren:z.boolean(),
 }).strict().superRefine((node,ctx)=>{
   if(node.path.at(-1)?.nodeId!==node.nodeId||(node.path.at(-2)?.nodeId??null)!==node.parentNodeId)
     ctx.addIssue({code:'custom',message:'The path must end with this node and its parent'});
@@ -83,7 +84,7 @@ export class ClimbingEditorBrowseIndex{
         placeId:mapRecord?.id??null,candidateId:null,photoId:null,problemId:isClimb(record.kind)?record.id:null,
         mapPlaceId:mapRecord?.id??null,stage:record.stage,archiveState:lineage.some(r=>r.stage==='ARCHIVED')?'ARCHIVED':'ACTIVE',
         lastEditedAt:item.updatedAt,grade:record.grade?shownGrade(record.grade):null,
-        description:record.description||null,characteristics:record.characteristics.map(value=>({...value,resolution:'DIRECT',
+        description:record.description||null,...(record.facility?{facility:record.facility}:{}),characteristics:record.characteristics.map(value=>({...value,resolution:'DIRECT',
           sourceSubject:{kind:isClimb(record.kind)?'PROBLEM':'PLACE',subjectId:record.id}})),matched:true,hasChildren:false};
       this.entries.set(node.nodeId,{node,record,lineage,featureKind:record.kind});
     }
@@ -148,7 +149,7 @@ export class ClimbingEditorBrowseIndex{
       if(q.stage&&q.stage!==node.stage&&!(q.stage==='ARCHIVED'&&node.archiveState==='ARCHIVED'))return false;
       if(!busted&&lineage.some(r=>r.stage==='BUSTED'))return false;
       if(q.archive!=='ALL'&&node.archiveState!==q.archive)return false;
-      if(q.q&&!normalized([node.name,node.description,node.grade,record.presentation?.stableCode,
+      if(q.q&&!normalized([node.name,node.description,node.grade,facilitySearchText(record.facility),record.presentation?.stableCode,
         ...record.characteristics.map(value=>value.key.replaceAll('_',' '))].filter(Boolean).join(' ')).includes(normalized(q.q)))return false;
       if(q.characteristicFilters.length&&!matching.has(node.nodeId))return false;
       return true;

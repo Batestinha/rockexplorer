@@ -11,6 +11,9 @@ import {planBackfill,installBackfill} from '../src/backfill.js';
 import {repairAutomaticGrouping} from '../src/repair-grouping.js';
 import {reconcileOutlines} from '../src/outline-reconciler.js';
 import {projectAccess} from '../../../src/climbing/access-projection.js';
+import {importFacilities} from '../src/facility-import.js';
+import {facilityCreationRecord} from '../../../src/climbing/facility-command.js';
+import {emptyFacility} from '../../../src/climbing/facility.js';
 
 const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
 const suite=connectionString?describe:describe.skip;
@@ -18,6 +21,23 @@ suite('climbing database transactions',()=>{
   let admin:pg.Pool,pool:pg.Pool,store:ClimbingStore,database:string;
   const actor={id:'synthetic-editor',decisionId:'synthetic-platform-decision'};
   const hierarchyRegion=randomUUID(),hierarchyArea=randomUUID();
+  it('imports a public gym idempotently, retains editor corrections and excludes it from natural hierarchy',async()=>{
+    const id=randomUUID(),record={...facilityCreationRecord(id,'Public board studio'),visibility:'PUBLIC' as const,
+      spatial:{point:{type:'Point' as const,coordinates:[-9.13,38.74] as [number,number]},footprint:null,precision:'APPROXIMATE' as const,horizontalUncertaintyMetres:30,evidenceIds:[]},
+      facility:{...emptyFacility(),status:'OPEN' as const,access:'PUBLIC' as const,boards:['KILTER' as const],verifiedAt:'2026-11-12T00:00:00Z',
+        references:[{url:'https://example.com/gym',checkedAt:'2026-11-12T00:00:00Z',note:'Public day passes'}]}};
+    const manifest={schemaVersion:1,reviewedAt:'2026-11-12T00:00:00Z',entries:[{revision:1,record}]};
+    expect((await importFacilities(pool,'preview',manifest)).results[0]!.outcome).toBe('CREATED');
+    await expect(store.record(id,['PUBLIC'])).rejects.toThrow();
+    await importFacilities(pool,'apply',manifest);const first=await store.record(id,['PUBLIC']);
+    expect((await importFacilities(pool,'apply',manifest)).results[0]!.outcome).toBe('UNCHANGED');
+    expect((await store.record(id,['PUBLIC'])).revision).toBe(first.revision);
+    await store.edit(actor,id,{mutationId:randomUUID(),expectedRevision:first.revision,patch:{name:'Corrected studio name'},reset:[]});
+    await importFacilities(pool,'apply',{...manifest,entries:[{revision:2,record:{...record,description:'Updated source'}}]});
+    expect(await store.record(id,['PUBLIC'])).toMatchObject({name:'Corrected studio name',description:'Updated source'});
+    const updated=await store.record(id,['PUBLIC']);
+    await expect(store.edit(actor,id,{mutationId:randomUUID(),expectedRevision:updated.revision,patch:{parentId:id},reset:[]})).rejects.toThrow();
+  });
   const record=(id:string,kind:ClimbingRecord['kind']='REGION',parentId:string|null=null)=>ClimbingRecordSchema.parse({
     id,revision:0,kind,parentId:kind==='SECTOR'&&parentId===null?hierarchyArea:parentId,name:'Synthetic place',description:'',visibility:'MEMBERS',stage:'DEVELOPMENT_ADVANCED',generated:false,
     spatial:{point:null,footprint:null,precision:'UNKNOWN',horizontalUncertaintyMetres:null,evidenceIds:[]},
@@ -44,6 +64,7 @@ suite('climbing database transactions',()=>{
     await pool.query(await readFile(new URL('../../../db/climbing/013_outline_reconciler.sql',import.meta.url),'utf8'));
     await pool.query(await readFile(new URL('../../../db/climbing/014_approach_terminals.sql',import.meta.url),'utf8'));
     await pool.query(await readFile(new URL('../../../db/climbing/015_roped_climbing.sql',import.meta.url),'utf8'));
+    await pool.query(await readFile(new URL('../../../db/climbing/016_climbing_facilities.sql',import.meta.url),'utf8'));
     store=new ClimbingStore(pool);
     // Scope tests share public organizational ancestry; each tested sector
     // still owns its own audience, lifecycle and children.

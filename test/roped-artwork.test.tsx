@@ -31,7 +31,7 @@ describe('recorded protection artwork',()=>{
       expect(svg).not.toMatch(/<image|<script|<\?xml/u);
       const ids=[...svg.matchAll(/\sid="([^"]+)"/gu)].map(m=>m[1]);
       expect(new Set(ids).size).toBe(ids.length);
-      expect(svg.includes('Vectorized red double carabiner')).toBe(key==='SPORT'||key==='MIXED');
+      expect(svg.includes('Vectorized red double carabiner')).toBe(key==='SPORT'||key==='MIXED'||key==='BOULDER_ROPED');
       expect(svg.includes('Purple spring-loaded camming device')).toBe(key==='TRAD'||key==='MIXED');
     }
     expect(renderToStaticMarkup(<RopedSymbol protectionStyle="MIXED"/>)).toContain('data-protection-gear="MIXED"');

@@ -3,6 +3,7 @@ import {routeSummary,ropedReferences,projectRopedRecord} from './roped-records.j
 import {frenchRouteRank} from './route-grades.js';
 import {gradeRank,isProjectGrade} from './grade-normalize.js';
 import {z} from 'zod';
+import {facilitySearchText,FacilityClimbingFilterSchema,FacilityBoardSchema,FacilityDetailsSchema,matchesFacilityFilters} from './facility.js';
 import {isVeryRough} from './very-rough.js';
 import {ClimbingRecordSchema,RecordIdSchema,PointSchema,LineSchema,FootprintSchema,DevelopmentStageSchema,type ClimbingRecord} from './model.js';
 import {approachPresentation} from './access-presentation.js';
@@ -17,6 +18,7 @@ export const ClimbingExplorerQuerySchema=z.object({
   kind:z.string().regex(/^[A-Z_]{1,40}$/u).optional(),parent:RecordIdSchema.optional(),within:RecordIdSchema.optional(),related:RecordIdSchema.optional(),
   mode:z.enum(['TREE','FLAT']).default('FLAT'),sort:z.enum(['NAME','UPDATED','GRADE']).default('NAME'),
   limit:z.coerce.number().int().min(1).max(5000).default(100),offset:z.coerce.number().int().min(0).max(1_000_000).default(0),
+  facilityClimbing:FacilityClimbingFilterSchema.optional(),facilityBoard:FacilityBoardSchema.optional(),
   discipline:z.enum(['BOULDERING','ROPED']).optional(),protectionStyle:ProtectionStyleSchema.optional(),
   minimumGrade:z.string().max(100).optional(),maximumGrade:z.string().max(100).optional(),
   minimumPitches:z.coerce.number().int().min(1).max(100).optional(),maximumPitches:z.coerce.number().int().min(1).max(100).optional(),
@@ -147,6 +149,7 @@ export class ClimbingExplorerIndex{
     const direct=this.children.get(id)??[],details:Record<string,unknown>={
       approximate:r.spatial.precision!=='PRECISE',sketch:r.spatial.precision==='SKETCH',veryRough:isVeryRough(r.spatial),horizontalUncertaintyMetres:r.spatial.horizontalUncertaintyMetres,
       grade:grade?.value??null,gradeValue:grade?.value??null,gradeSystem:grade?.system??null,
+      ...(r.facility?{facility:r.facility}:{}),
       ...(r.roped?{roped:r.roped,protectionStyle:r.roped.protectionStyle}:{}),
       ...(r.kind==='CLIFF'?{protectionStyle:this.cliffProtection(r.id)}:{}),
       ...(r.route?{route:r.route}:{}),...(r.pitch?{pitch:r.pitch}:{}),...(r.cliff?{cliff:r.cliff}:{}),
@@ -182,7 +185,7 @@ export class ClimbingExplorerIndex{
       within=q.within?this.resolve(q.within):null,related=q.related?this.resolve(q.related):null;
     const items=(q.parent&&!parent||q.within&&!within||q.related&&!related)?[]:[...this.records.keys()].flatMap(id=>{
       const item=this.item(id)!;if(item.kind==='PATH_SEGMENT')return [];
-      if(q.q&&!`${item.name} ${item.description}`.toLowerCase().includes(q.q.toLowerCase()))return [];
+      if(q.q&&!`${item.name} ${item.description} ${facilitySearchText(this.records.get(id)!.facility)}`.toLowerCase().includes(q.q.toLowerCase()))return [];
       if(q.kind&&item.kind!==q.kind||q.source&&item.source!==q.source&&!(q.source==='CLIMBING_INGEST'&&this.records.get(id)!.sources.length))return [];
       if(!matchesClimbingFilters(item,q))return [];
       if(q.mode==='TREE'&&(item.parentId!==parent||!parent&&['PARKING','APPROACH'].includes(item.kind)))return [];
@@ -250,7 +253,8 @@ export class ClimbingExplorerIndex{
 }
 
 /** Shared online/offline filtering; range grades compare by their lower bound. */
-export function matchesClimbingFilters(item:Pick<ClimbingExplorerItem,'kind'|'details'>,q:Pick<z.infer<typeof ClimbingExplorerQuerySchema>,'discipline'|'protectionStyle'|'minimumGrade'|'maximumGrade'|'minimumPitches'|'maximumPitches'>){
+export function matchesClimbingFilters(item:Pick<ClimbingExplorerItem,'kind'|'details'>,q:Pick<z.infer<typeof ClimbingExplorerQuerySchema>,'discipline'|'protectionStyle'|'minimumGrade'|'maximumGrade'|'minimumPitches'|'maximumPitches'|'facilityClimbing'|'facilityBoard'>){
+  if(!matchesFacilityFilters(FacilityDetailsSchema.safeParse(item.details.facility).data,q))return false;
   if(q.discipline==='BOULDERING'&&item.kind!=='PROBLEM'||q.discipline==='ROPED'&&!isRopedClimb(item.kind))return false;
   if(q.protectionStyle&&item.details.protectionStyle!==q.protectionStyle)return false;
   if(q.minimumGrade!==undefined||q.maximumGrade!==undefined){const rank=q.discipline==='ROPED'?frenchRouteRank:gradeRank;

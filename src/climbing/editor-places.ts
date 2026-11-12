@@ -1,4 +1,5 @@
 import {z} from 'zod';
+import {FacilityDetailsSchema,type FacilityDetails} from './facility.js';
 import {isRopedClimb,ProtectionStyleSchema,type ProtectionStyle} from './roped-model.js';
 import {ClimbingRecordSchema,RecordIdSchema,PointSchema,FootprintSchema,DevelopmentStageSchema,type ClimbingRecord} from './model.js';
 import {ClimbingExplorerIndex,ClimbingExplorerBoundError,explorerIntersects} from './explorer.js';
@@ -10,7 +11,7 @@ import type {CharacteristicReadValue} from './characteristics.js';
  * by existing widgets are views, not another model: the exact record accompanies
  * the view and every revision is the owner's revision. Historical saved codecs
  * remain in their applications and never constrain this active representation. */
-export const ClimbingEditorPlaceKindSchema=z.enum(['REGION','AREA','SECTOR','SEARCH_AREA','PLACE','CLIFF','BOULDER']);
+export const ClimbingEditorPlaceKindSchema=z.enum(['REGION','AREA','SECTOR','SEARCH_AREA','PLACE','CLIFF','CLIMBING_FACILITY','BOULDER']);
 const Revision=z.number().int().nonnegative().safe();
 const Management=z.object({renameMode:z.literal('DIRECT'),deletion:z.union([
   z.object({status:z.literal('ALLOWED'),blockers:z.tuple([])}).strict(),
@@ -21,21 +22,21 @@ const Common={placeId:RecordIdSchema,name:z.string().min(1).max(240),parentPlace
   aggregateRevision:Revision,geometryRevision:Revision,management:Management,
   createdAt:z.null(),updatedAt:z.string().datetime({offset:true}),record:ClimbingRecordSchema,
   characteristics:z.array(ClimbingCharacteristicReadSchema).max(32),
-  sketch:z.boolean().optional(),protectionStyle:ProtectionStyleSchema.optional()};
+  sketch:z.boolean().optional(),facility:FacilityDetailsSchema.optional(),protectionStyle:ProtectionStyleSchema.optional()};
 export type ClimbingEditorPlaceCommon={placeId:string;name:string;parentPlaceId:string|null;depth:number;
   lifecycle:ClimbingRecord['stage'];source:'ROCKEXPLORER';aggregateRevision:number;geometryRevision:number;
   management:{renameMode:'DIRECT';deletion:{status:'ALLOWED';blockers:[]}|{status:'BLOCKED';blockers:['ALREADY_DELETED']}};
   createdAt:null;updatedAt:string;record:ClimbingRecord;characteristics:CharacteristicReadValue[];
   /** The position is only the arrangement of a guide's sketch around an anchor: drawn so, not surveyed. */
-  sketch?:boolean|undefined;protectionStyle?:ProtectionStyle|undefined};
+  sketch?:boolean|undefined;facility?:FacilityDetails|undefined;protectionStyle?:ProtectionStyle|undefined};
 export type ClimbingEditorPlace=ClimbingEditorPlaceCommon&(
-  {kind:'REGION'|'AREA'|'SECTOR'|'SEARCH_AREA'|'PLACE'|'CLIFF';labelPoint:ClimbingRecord['spatial']['point'];
+  {kind:'REGION'|'AREA'|'SECTOR'|'SEARCH_AREA'|'PLACE'|'CLIFF'|'CLIMBING_FACILITY';labelPoint:ClimbingRecord['spatial']['point'];
     footprint:ClimbingRecord['spatial']['footprint'];
     revealChildrenAtZoom:number;groupCounts:{eligible:number;advanced:number}}|
   {kind:'BOULDER';featureKind:'BOULDER'|'LOW_CLIFF';location:ClimbingRecord['spatial']['point'];positionSource:'ROCKEXPLORER'|null;
     originatingCandidateId:null;notes:string});
 export const ClimbingEditorPlaceSchema:z.ZodType<ClimbingEditorPlace>=z.discriminatedUnion('kind',[
-  z.object({...Common,kind:z.enum(['REGION','AREA','SECTOR','SEARCH_AREA','PLACE','CLIFF']),labelPoint:PointSchema.nullable(),
+  z.object({...Common,kind:z.enum(['REGION','AREA','SECTOR','SEARCH_AREA','PLACE','CLIFF','CLIMBING_FACILITY']),labelPoint:PointSchema.nullable(),
     footprint:FootprintSchema.nullable(),revealChildrenAtZoom:z.number().min(0).max(22),
     groupCounts:z.object({eligible:z.number().int().nonnegative(),advanced:z.number().int().nonnegative()}).strict(),
   }).strict(),
@@ -124,7 +125,7 @@ export class ClimbingEditorPlacesIndex{
     const common={placeId:r.id,name:r.name,parentPlaceId:r.parentId,depth:lineage.length-1,lifecycle:r.stage,source:'ROCKEXPLORER',
       aggregateRevision:r.revision,geometryRevision:r.revision,createdAt:null,updatedAt:item.updatedAt,record:r,characteristics:[...values.values()],
       ...(r.spatial.precision==='SKETCH'?{sketch:true}:{}),
-      ...(r.kind==='CLIFF'?{protectionStyle:item.details.protectionStyle}:{}),
+      ...(r.kind==='CLIFF'?{protectionStyle:item.details.protectionStyle}:{}),...(r.facility?{facility:r.facility}:{}),
       management:{renameMode:'DIRECT',deletion:r.stage==='ARCHIVED'?{status:'BLOCKED',blockers:['ALREADY_DELETED']}:{status:'ALLOWED',blockers:[]}}};
     const result=ClimbingEditorPlaceSchema.parse(physical(r)?{...common,kind:'BOULDER',featureKind:r.kind,location:r.spatial.point,
       positionSource:r.spatial.point?'ROCKEXPLORER':null,originatingCandidateId:null,notes:r.description}:

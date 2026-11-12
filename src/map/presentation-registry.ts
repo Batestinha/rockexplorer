@@ -23,6 +23,7 @@ export const placeKindPresentation: Record<PlaceKind, { label: string; badge: st
   AREA: { label: "Area", badge: "A" },
   SECTOR: { label: "Sector", badge: "S" },
   BOULDER: { label: "Boulder", badge: "B" },
+  CLIMBING_FACILITY: {label:'Climbing Gym',badge:'G'},
   CLIFF: { label: "Cliff", badge: "C" },
   SEARCH_AREA: { label: "Search area", badge: "⌕" },
   PLACE: { label: "Place", badge: "P" },
@@ -88,7 +89,7 @@ export type MapMarkerKey = "REGION" | "AREA" | "SECTOR" | "PLACE" | "PARKING" | 
 export const mapMarkerKinds = ["REGION", "AREA", "SECTOR", "PLACE", "PARKING", ...placeArtworkKeys] as const satisfies readonly MapMarkerKey[];
 
 /** The marker a saved place is drawn with. */
-export function placeMarkerKey(place: { kind: PlaceKind; prospect?: Parameters<typeof placeArtwork>[0]["prospect"]; sketch?: boolean | undefined; protectionStyle?: unknown }): MapMarkerKey {
+export function placeMarkerKey(place: { kind: PlaceKind; prospect?: Parameters<typeof placeArtwork>[0]["prospect"]; sketch?: boolean | undefined; protectionStyle?: unknown; facility?: Parameters<typeof placeArtwork>[0]['facility'] }): MapMarkerKey {
   return place.kind === "REGION" || place.kind === "AREA" || place.kind === "SECTOR" || place.kind === "PLACE" ? place.kind : placeArtwork(place)!;
 }
 

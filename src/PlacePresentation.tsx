@@ -76,8 +76,8 @@ export function MediaGroups({groups,expanded=false}:{groups:readonly {id:string;
 }
 
 type ChildPlace={placeId:string;name:string;kind:string};
-const childKinds=['REGION','AREA','SECTOR','SEARCH_AREA','BOULDER','CLIFF'];
-const childHeadings:Record<string,string>={REGION:'Regions',AREA:'Areas',SECTOR:'Sectors',SEARCH_AREA:'Scouting areas',BOULDER:'Boulders',CLIFF:'Cliffs'};
+const childKinds=['REGION','AREA','SECTOR','SEARCH_AREA','BOULDER','CLIFF','CLIMBING_FACILITY'];
+const childHeadings:Record<string,string>={REGION:'Regions',AREA:'Areas',SECTOR:'Sectors',SEARCH_AREA:'Scouting areas',BOULDER:'Boulders',CLIFF:'Cliffs',CLIMBING_FACILITY:'Climbing gyms'};
 const childCollator=new Intl.Collator(undefined,{numeric:true,sensitivity:'base'});
 export function PlaceChildList<T extends ChildPlace>({children,onSelect,onHighlight}:{children:readonly T[];onSelect:(id:string)=>void;onHighlight:(place:T|undefined)=>void}){
  const {t}=useExplorerLanguage(),[expanded,setExpanded]=useState<ReadonlySet<string>>(new Set());

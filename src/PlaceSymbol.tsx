@@ -4,8 +4,8 @@ import {LEGEND_SYMBOL_SIZE,parkingPinPresentation,placeArtwork,sketchPresentatio
 import {lifecyclePresentation,placeKindPresentation} from './map/presentation-registry.js';
 
 /** Legend rows pass badge={false} so Sector, Area and Region stay plain letters. Map markers still pass a lifecycle. */
-export function PlaceSymbol({kind,lifecycle,prospect,protectionStyle,size=LEGEND_SYMBOL_SIZE,badge=true}:{kind:PlaceKind;lifecycle?:PlaceLifecycle;featureKind?:unknown;protectionStyle?:unknown;prospect?:Parameters<typeof placeArtwork>[0]['prospect'];size?:number;badge?:boolean}) {
-  const stage=lifecycle?lifecyclePresentation[lifecycle]:undefined, artwork=placeArtwork({kind,prospect,protectionStyle});
+export function PlaceSymbol({kind,lifecycle,prospect,protectionStyle,facility,size=LEGEND_SYMBOL_SIZE,badge=true}:{kind:PlaceKind;lifecycle?:PlaceLifecycle;featureKind?:unknown;protectionStyle?:unknown;facility?:Parameters<typeof placeArtwork>[0]['facility'];prospect?:Parameters<typeof placeArtwork>[0]['prospect'];size?:number;badge?:boolean}) {
+  const stage=lifecycle&&kind!=='CLIMBING_FACILITY'?lifecyclePresentation[lifecycle]:undefined, artwork=placeArtwork({kind,prospect,protectionStyle,facility});
   const stageBadge=badge&&stage?{color:stage.color,glyph:stage.glyph,ink:'#ffffff'}:undefined;
   if(artwork)return <PlaceArtworkSymbol artwork={artwork} badge={stageBadge} size={size}/>;
   return <svg aria-hidden="true" width={size} height={size} viewBox="0 0 40 40">

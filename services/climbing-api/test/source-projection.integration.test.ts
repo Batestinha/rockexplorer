@@ -58,7 +58,9 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
     await expect(store.evidence(alias,[])).rejects.toThrow(/unavailable/u);
     const field={...boulder.establishment[0]!,id:'field:'+randomUUID(),origin:'DEVELOPMENT' as const,citationId:'retained-field-visit'};
     await store.edit(authority.actor,boulder.id,{mutationId:randomUUID(),expectedRevision:boulder.revision,reset:[],patch:{
-      name:'Field name',stage:'DEVELOPMENT_ADVANCED',spatial:boulder.spatial,establishment:[field]}});
+      // The field visit establishes an approximate ground position; retaining
+      // the guide's SKETCH precision would deliberately exclude area learning.
+      name:'Field name',stage:'DEVELOPMENT_ADVANCED',spatial:{...boulder.spatial,precision:'APPROXIMATE'},establishment:[field]}});
     const withdrawal=structuredClone(payload);withdrawal.idempotencyKey=randomUUID();
     for(const fact of withdrawal.facts){fact.previousRevisionId=fact.revisionId;fact.revisionId=randomUUID();fact.revision++;
       fact.operation='retract';fact.value=null;fact.retractionReason='Source withdrawn';

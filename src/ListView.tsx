@@ -4,6 +4,7 @@ import {Alert,Button,Empty,Image,Segmented,Select,Skeleton,Space,Table,Tag,Typog
 import {ChevronDown,ChevronRight,Dot,Images,MapPin} from 'lucide-react';
 import {explorerTree,type ExplorerNode,type ExplorerListMode,type ExplorerSort,type ExplorerTreeItem} from './model.js';
 import {useExplorerLanguage} from './ExplorerProvider.js';
+import {PlaceSymbol} from './PlaceSymbol.js';
 import {RopedSymbol} from './RopedSymbol.js';
 
 export type ListViewProps={
@@ -33,9 +34,10 @@ export function ListView(props:ListViewProps){
   const path=(node:ExplorerNode)=>node.path.slice(0,-1).map(p=>p.kind==='BRANCH'?t(p.name):p.name).join(' › ')||t('Root');
   const record=(node:ExplorerNode)=><Space wrap className="rockexplorer-record">
     {['CLIFF','ROUTE','PITCH'].includes(node.kind)?<RopedSymbol protectionStyle={node.protectionStyle} size={32}/>:null}
+    {node.kind==='CLIMBING_FACILITY'?<PlaceSymbol kind="CLIMBING_FACILITY" facility={node.facility} size={32}/>:null}
     {node.thumbnail?<Image width={56} height={42} style={{objectFit:'cover'}} src={node.thumbnail.url} alt={node.thumbnail.alt}/>:null}
     <Button type="link" aria-current={selected(node)?'true':undefined} onClick={()=>props.onOpen(node)}>{node.name}</Button>
-    <Tag>{t(node.kind.toLowerCase().replaceAll('_',' '))}</Tag>{badges(node)}
+    <Tag>{t(node.kind==='CLIMBING_FACILITY'?'Climbing Gym':node.kind.toLowerCase().replaceAll('_',' '))}</Tag>{badges(node)}
   </Space>;
   const renderTree=(item:ExplorerTreeItem,depth=0):ReactNode=>{
     const node=item.record,hasChildren=Boolean(item.children.length||node?.hasChildren);

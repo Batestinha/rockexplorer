@@ -37,7 +37,7 @@ describe('map legend',()=>{
   const html=legend(explorerLegendContent({...content,approaches:true,osmTrails:true,
     places:{kinds:['BOULDER','SECTOR','AREA','REGION'],containerColors:{SECTOR:'#F4511E'},parking:{checked:true,onChange(){}},approaches:true,footer:<p>app note</p>},
     groups:[{key:'opportunities',title:'Opportunities',body:<i/>}]}));
-  const order=['data-legend-section="places"','Boulders and the sectors','data-legend-kind="BOULDER"',SKETCH_RING_LABEL.replace("'",'&#x27;'),'data-legend-kind="SECTOR"',SKETCH_OUTLINE_LABEL,'Sector access','Approach path · Rockdev','app note',
+  const order=['data-legend-section="places"','Climbing gyms, natural climbing','data-legend-kind="BOULDER"',SKETCH_RING_LABEL.replace("'",'&#x27;'),'data-legend-kind="SECTOR"',SKETCH_OUTLINE_LABEL,'Sector access','Approach path · Rockdev','app note',
     'data-legend-section="opportunities"','data-legend-section="lifecycle"','Potential · Human','data-legend-section="paths"'];
   const positions=order.map(label=>html.indexOf(label));
   expect(positions.every(index=>index>=0)).toBe(true);
