@@ -1140,7 +1140,7 @@
       }
     },
     {
-      "revision": 1,
+      "revision": 2,
       "record": {
         "id": "9a57bfc2-4895-525f-b283-a96d935304ba",
         "revision": 0,
@@ -1148,7 +1148,7 @@
         "parentId": null,
         "name": "Boulder Penha Garcia",
         "description": "",
-        "visibility": "PRIVATE",
+        "visibility": "PUBLIC",
         "stage": "POTENTIAL_UNVISITED",
         "generated": false,
         "spatial": {
@@ -1175,9 +1175,9 @@
         "segmentIds": [],
         "line": null,
         "facility": {
-          "status": "UNKNOWN",
-          "access": "UNKNOWN",
-          "accessNotes": "Public access and current operation need confirmation before publication.",
+          "status": "OPEN",
+          "access": "PUBLIC",
+          "accessNotes": "Free covered municipal climbing wall in the Penha Garcia ringue, open to all ages. Organised groups can book supervised sessions.",
           "address": "Largo 1º de Maio, 6060-388 Penha Garcia, Portugal",
           "website": null,
           "openingHours": "Segunda-feira: Open 24 hours\nTerça-feira: Open 24 hours\nQuarta-feira: Open 24 hours\nQuinta-feira: Open 24 hours\nSexta-feira: Open 24 hours\nSábado: Open 24 hours\nDomingo: Open 24 hours",
@@ -1186,12 +1186,17 @@
           "topRope": null,
           "autoBelay": null,
           "boards": [],
-          "verifiedAt": null,
+          "verifiedAt": "2026-11-12T13:34:00Z",
           "references": [
             {
               "url": "https://rockclimbingportugal.com/gyms/gym/boulder-penha-garcia",
               "checkedAt": "2026-11-12T00:00:00Z",
               "note": "Rock Climbing Portugal — location and listed climbing facilities."
+            },
+            {
+              "url": "https://www.diariodigitalcastelobranco.pt/noticia/59838/idanha-a-nova-escalada-ganha-boulder-em-penha-garcia",
+              "checkedAt": "2026-11-12T13:34:00Z",
+              "note": "Diário Digital Castelo Branco (2022-05-18): wall built by the Idanha-a-Nova municipality; free use for all ages."
             }
           ],
           "externalIds": [
@@ -1346,7 +1351,7 @@
       }
     },
     {
-      "revision": 1,
+      "revision": 2,
       "record": {
         "id": "2b811d9f-5796-5d48-9743-6edc640051b0",
         "revision": 0,
@@ -1354,7 +1359,7 @@
         "parentId": null,
         "name": "Escalava Indoor Rock Climbing Bouldering Gym",
         "description": "",
-        "visibility": "PRIVATE",
+        "visibility": "PUBLIC",
         "stage": "POTENTIAL_UNVISITED",
         "generated": false,
         "spatial": {
@@ -1381,18 +1386,18 @@
         "segmentIds": [],
         "line": null,
         "facility": {
-          "status": "UNKNOWN",
-          "access": "UNKNOWN",
-          "accessNotes": "Directory location not confirmed as the current temporary facility. Operator describes a temporary wall and a future permanent gym; verify location and public membership.",
+          "status": "OPEN",
+          "access": "MEMBERSHIP",
+          "accessNotes": "Temporary bouldering wall in the Premissa Híbrida community space on Rua do Laureano. Anyone can join with a monthly membership; visitors are welcome at Monday social hours. A permanent gym is planned for early 2027.",
           "address": "R. do laureano 200 11, 9500-310 Ponta Delgada, Portugal",
-          "website": "https://www.instagram.com/escalava.pdl?igsh=MWxkZ2YxcHJjbTBqZQ==",
+          "website": "https://escalava.com/",
           "openingHours": "Segunda-feira: 18:00 – 21:00\nTerça-feira: Fechado\nQuarta-feira: Fechado\nQuinta-feira: Fechado\nSexta-feira: Fechado\nSábado: Fechado\nDomingo: Fechado",
           "bouldering": true,
           "lead": null,
           "topRope": null,
           "autoBelay": null,
           "boards": [],
-          "verifiedAt": null,
+          "verifiedAt": "2026-11-12T13:34:00Z",
           "references": [
             {
               "url": "https://rockclimbingportugal.com/gyms/gym/escalava-indoor-rock-climbing-bouldering-gym",
@@ -1401,8 +1406,13 @@
             },
             {
               "url": "https://escalava.com/about/",
-              "checkedAt": "2026-11-12T00:00:00Z",
-              "note": "Temporary membership wall; future permanent venue is separate from the old directory address."
+              "checkedAt": "2026-11-12T13:34:00Z",
+              "note": "Escalava — temporary wall at Premissa Híbrida, open to anyone with the monthly membership; permanent venue planned for early 2027."
+            },
+            {
+              "url": "https://www.acorianooriental.pt/noticia/premissa-hibrida-brings-together-sports-and-art-350658",
+              "checkedAt": "2026-11-12T13:34:00Z",
+              "note": "Açoriano Oriental (2023-05-07): Premissa Híbrida climbing space in a warehouse on Rua Laureano, Ponta Delgada."
             }
           ],
           "externalIds": [
@@ -2045,7 +2055,7 @@
       }
     },
     {
-      "revision": 1,
+      "revision": 2,
       "record": {
         "id": "8ab1ea7c-0c70-5437-87ef-615c8edbc31b",
         "revision": 0,
@@ -2053,7 +2063,7 @@
         "parentId": null,
         "name": "Núcleo de Montanha de Espinho",
         "description": "",
-        "visibility": "PRIVATE",
+        "visibility": "PUBLIC",
         "stage": "POTENTIAL_UNVISITED",
         "generated": false,
         "spatial": {
@@ -2080,9 +2090,9 @@
         "segmentIds": [],
         "line": null,
         "facility": {
-          "status": "UNKNOWN",
-          "access": "UNKNOWN",
-          "accessNotes": "Public access and current operation need confirmation before publication.",
+          "status": "OPEN",
+          "access": "MEMBERSHIP",
+          "accessNotes": "Club climbing walls at the Nave Polivalente de Espinho. Anyone can join; wall access is an additional annual fee. Membership is confirmed at the monthly board meeting.",
           "address": "R. da Nave, 4500-054 Espinho, Portugal",
           "website": "https://montanha.org/",
           "openingHours": "Segunda-feira: 18:00 – 23:00\nTerça-feira: 09:00 – 00:00\nQuarta-feira: 18:00 – 23:00\nQuinta-feira: 09:00 – 00:00\nSexta-feira: 18:00 – 23:00\nSábado: 09:00 – 13:00\nDomingo: Fechado",
@@ -2091,12 +2101,22 @@
           "topRope": null,
           "autoBelay": null,
           "boards": [],
-          "verifiedAt": null,
+          "verifiedAt": "2026-11-12T13:34:00Z",
           "references": [
             {
               "url": "https://rockclimbingportugal.com/gyms/gym/nucleo-de-montanha-de-espinho",
               "checkedAt": "2026-11-12T00:00:00Z",
               "note": "Rock Climbing Portugal — location and listed climbing facilities."
+            },
+            {
+              "url": "https://montanha.org/inscricao/",
+              "checkedAt": "2026-11-12T13:34:00Z",
+              "note": "Núcleo de Montanha de Espinho — open membership registration, fees and the annual climbing-wall access fee."
+            },
+            {
+              "url": "https://www.defesadeespinho.pt/destaque/da-irreverencia-a-persistencia-nucleo-de-montanha-de-espinho-continua-de-pe-firme-e-ate-prepara-festival/",
+              "checkedAt": "2026-11-12T13:34:00Z",
+              "note": "Defesa de Espinho (2023-05-18): the wall moved to the Nave Polivalente, where the club trains."
             }
           ],
           "externalIds": [
