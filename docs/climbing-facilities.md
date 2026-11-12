@@ -18,6 +18,8 @@ legends use the supplied artificial-holds artwork, with crashpad for bouldering
 (including boards), quickdraw for ropes, or both. Unknown activities use the base
 artwork. Every gear badge, including sport/trad, has the same 24 × 20 footprint.
 Protection and gym-count badges share a pure-white background.
+Gym counts use a compact 14 × 14 badge aligned with the lifecycle badge; only
+three or more digits widen the count badge for readability.
 
 ## Refresh and verification
 
