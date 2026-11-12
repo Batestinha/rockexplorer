@@ -22,13 +22,14 @@ try{
    for(let i=0;i<data.length;i+=4){
     const [r,g,b,a]=data.slice(i,i+4),x=(i/4%pixels.width)/6,y=Math.floor(i/4/pixels.width)/6;
     if(a)painted++;
-    if(Math.hypot(x-gear.cx,y-gear.cy)<=gear.r+.5){
+    if(Math.abs(x-gear.cx)<=gear.width/2+.5&&Math.abs(y-gear.cy)<=gear.height/2+.5){
       if(r>150&&g<100&&b<100)red++;
       if(b>r*1.12&&r>40&&r>g*1.2)purple++;
     }else if(data.slice(i,i+4).some((v,c)=>v!==base[i+c]))changedOutsideBadge++;
    }
    results[key]={width:image.naturalWidth,height:image.naturalHeight,red,purple,painted,changedOutsideBadge};
   }
+  for(const key of ['CLIMBING_FACILITY','GYM_BOULDERING','GYM_ROPED','GYM_MIXED']){const pixels=placeMarkerImage(key);if(!pixels.data.some(v=>v))throw Error('Empty gym marker '+key);}
   return results;
  },'/@fs'+fileURLToPath(new URL('../../src',import.meta.url)));
  for(const result of Object.values(artwork)){
@@ -42,6 +43,7 @@ try{
   assert.equal(await page.locator(`[data-protection="${style}"] [data-protection-gear="${style}"]`).count(),3);
  for(const [style,key] of [['SPORT','SPORT_ROUTE'],['TRAD','TRAD_ROUTE'],['MIXED','MIXED_ROUTE'],['UNKNOWN','CLIFF']])
   assert.equal(await page.locator(`[data-protection="${style}"] [data-artwork="${key}"]`).count(),3);
+ for(const key of ['CLIMBING_FACILITY','GYM_BOULDERING','GYM_ROPED','GYM_MIXED'])assert.equal(await page.locator(`[data-gym="${key}"] [data-artwork="${key}"]`).count(),3);
  if(process.env.ROPED_ARTWORK_SCREENSHOT)await page.getByRole('region',{name:'Protection artwork',exact:true}).screenshot({path:process.env.ROPED_ARTWORK_SCREENSHOT});
  console.log(JSON.stringify({artwork}));
  console.log('Protection badges decoded and painted in DOM and 2D/3D bitmaps; original cliff pixels are unchanged outside the badge.');

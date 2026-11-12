@@ -1,3 +1,4 @@
+import {FacilityDetailsSchema} from '../dist/climbing/facility.js';
 import {RopedClimbSchema,CliffDetailsSchema} from '../dist/climbing/roped-model.js';
 import {mkdir,readFile,writeFile} from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
@@ -10,7 +11,7 @@ import {SourceSpatialObservationV1Schema,SourceSubjectRelationV1Schema,ClimbingD
 
 const directory=new URL('../schemas/climbing/',import.meta.url),check=process.argv.includes('--check');
 if(!check)await mkdir(directory,{recursive:true});
-const definitions={roped_climb:RopedClimbSchema,pitch_sequence:SourcePitchSequenceSchema,cliff_details:CliffDetailsSchema,served_by_parking:ServedByParkingClaimSchema,approach_route:ApproachClaimSchema,characteristic:SourceCharacteristicClaimSchema,
+const definitions={climbing_facility:FacilityDetailsSchema,roped_climb:RopedClimbSchema,pitch_sequence:SourcePitchSequenceSchema,cliff_details:CliffDetailsSchema,served_by_parking:ServedByParkingClaimSchema,approach_route:ApproachClaimSchema,characteristic:SourceCharacteristicClaimSchema,
   development_stage:DevelopmentStageSchema,spatial_observation:SourceSpatialObservationV1Schema,
   subject_relation:SourceSubjectRelationV1Schema,climbing_discipline:ClimbingDisciplineFactV1Schema,[VARIANT_OF_FIELD]:VariantOfClaimSchema};
 const wireFiles={spatial_observation:'source.spatial-observation.v1.schema.json',subject_relation:'source.subject-relation.v1.schema.json'};
@@ -29,7 +30,7 @@ for(const [field,definition] of Object.entries(definitions)){
       maximumUsableHeightMetres:['referenceStation','datum'],referenceStation:['maximumUsableHeightMetres','datum'],datum:['maximumUsableHeightMetres','referenceStation']};
   }
   const body=JSON.stringify(schema,null,2)+'\n';
-  claims[field]=name;
+  if(field!=='climbing_facility')claims[field]=name;
   hashes[name]=createHash('sha256').update(body).digest('hex');
   if(check){if(await readFile(new URL(name,directory),'utf8')!==body)throw Error('Generated climbing schema is stale: '+name);}
   else await writeFile(new URL(name,directory),body);

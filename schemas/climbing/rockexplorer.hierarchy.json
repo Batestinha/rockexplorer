@@ -47,6 +47,10 @@
     "PITCH": [
       "ROUTE"
     ],
+    "CLIMBING_FACILITY": [
+      "REGION",
+      "AREA"
+    ],
     "PARKING": [
       "REGION",
       "AREA"

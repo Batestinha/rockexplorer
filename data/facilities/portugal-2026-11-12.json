@@ -1,0 +1,2236 @@
+{
+  "schemaVersion": 1,
+  "reviewedAt": "2026-11-12T00:00:00Z",
+  "entries": [
+    {
+      "revision": 1,
+      "record": {
+        "id": "ddeb3f21-bc40-516c-a937-934372e97962",
+        "revision": 0,
+        "kind": "CLIMBING_FACILITY",
+        "parentId": null,
+        "name": "Dolinas Climbing Center",
+        "description": "",
+        "visibility": "PUBLIC",
+        "stage": "POTENTIAL_UNVISITED",
+        "generated": false,
+        "spatial": {
+          "point": {
+            "type": "Point",
+            "coordinates": [
+              -8.823162199999999,
+              39.5990134
+            ]
+          },
+          "footprint": null,
+          "precision": "APPROXIMATE",
+          "horizontalUncertaintyMetres": 30,
+          "evidenceIds": []
+        },
+        "grade": null,
+        "characteristics": [],
+        "sources": [],
+        "media": [],
+        "establishment": [],
+        "sectorIds": [],
+        "sectorId": null,
+        "parkingId": null,
+        "segmentIds": [],
+        "line": null,
+        "facility": {
+          "status": "OPEN",
+          "access": "PUBLIC",
+          "accessNotes": "",
+          "address": "Av. de São Pedro 1, 2480-303 Porto de Mós, Portugal",
+          "website": "https://www.dolinasclimbinghotel.com/",
+          "openingHours": "Segunda-feira: 15:00 – 21:00\nTerça-feira: 15:00 – 22:00\nQuarta-feira: 15:00 – 21:00\nQuinta-feira: 15:00 – 22:00\nSexta-feira: 15:00 – 21:00\nSábado: 10:00 – 20:00\nDomingo: 10:00 – 20:00",
+          "bouldering": true,
+          "lead": true,
+          "topRope": null,
+          "autoBelay": true,
+          "boards": [
+            "KILTER"
+          ],
+          "verifiedAt": "2026-11-12T00:00:00Z",
+          "references": [
+            {
+              "url": "https://rockclimbingportugal.com/gyms/gym/dolinas-climbing-center",
+              "checkedAt": "2026-11-12T00:00:00Z",
+              "note": "Rock Climbing Portugal — location and listed climbing facilities."
+            },
+            {
+              "url": "https://www.dolinasclimbinghotel.com/",
+              "checkedAt": "2026-11-12T00:00:00Z",
+              "note": "Public visits, booking or day-pass information checked."
+            }
+          ],
+          "externalIds": [
+            {
+              "source": "ROCK_CLIMBING_PORTUGAL",
+              "id": "dolinas-climbing-center"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "revision": 1,
+      "record": {
+        "id": "e51f22d2-e9de-55bd-bf51-5f84be05bee6",
+        "revision": 0,
+        "kind": "CLIMBING_FACILITY",
+        "parentId": null,
+        "name": "upa! Climbing Center",
+        "description": "",
+        "visibility": "PUBLIC",
+        "stage": "POTENTIAL_UNVISITED",
+        "generated": false,
+        "spatial": {
+          "point": {
+            "type": "Point",
+            "coordinates": [
+              -8.433596399999999,
+              40.2107084
+            ]
+          },
+          "footprint": null,
+          "precision": "APPROXIMATE",
+          "horizontalUncertaintyMetres": 30,
+          "evidenceIds": []
+        },
+        "grade": null,
+        "characteristics": [],
+        "sources": [],
+        "media": [],
+        "establishment": [],
+        "sectorIds": [],
+        "sectorId": null,
+        "parkingId": null,
+        "segmentIds": [],
+        "line": null,
+        "facility": {
+          "status": "OPEN",
+          "access": "PUBLIC",
+          "accessNotes": "",
+          "address": "Rua dos Oleiros 76, 3000-302 Coimbra, Portugal",
+          "website": "https://www.upaclimbing.pt/",
+          "openingHours": "Segunda-feira: 10:00 – 22:00\nTerça-feira: 10:00 – 22:00\nQuarta-feira: 10:00 – 22:00\nQuinta-feira: 10:00 – 22:00\nSexta-feira: 10:00 – 22:00\nSábado: 10:00 – 20:00\nDomingo: 10:00 – 20:00",
+          "bouldering": true,
+          "lead": null,
+          "topRope": null,
+          "autoBelay": null,
+          "boards": [
+            "MOON"
+          ],
+          "verifiedAt": "2026-11-12T00:00:00Z",
+          "references": [
+            {
+              "url": "https://rockclimbingportugal.com/gyms/gym/upa-climbing-center",
+              "checkedAt": "2026-11-12T00:00:00Z",
+              "note": "Rock Climbing Portugal — location and listed climbing facilities."
+            },
+            {
+              "url": "https://www.upaclimbing.pt/",
+              "checkedAt": "2026-11-12T00:00:00Z",
+              "note": "Public visits, booking or day-pass information checked."
+            }
+          ],
+          "externalIds": [
+            {
+              "source": "ROCK_CLIMBING_PORTUGAL",
+              "id": "upa-climbing-center"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "revision": 1,
+      "record": {
+        "id": "72228b1d-1be1-523d-bf47-aa0a098b44f7",
+        "revision": 0,
+        "kind": "CLIMBING_FACILITY",
+        "parentId": null,
+        "name": "Climb UP",
+        "description": "",
+        "visibility": "PUBLIC",
+        "stage": "POTENTIAL_UNVISITED",
+        "generated": false,
+        "spatial": {
+          "point": {
+            "type": "Point",
+            "coordinates": [
+              -9.2330328,
+              38.721820699999995
+            ]
+          },
+          "footprint": null,
+          "precision": "APPROXIMATE",
+          "horizontalUncertaintyMetres": 30,
+          "evidenceIds": []
+        },
+        "grade": null,
+        "characteristics": [],
+        "sources": [],
+        "media": [],
+        "establishment": [],
+        "sectorIds": [],
+        "sectorId": null,
+        "parkingId": null,
+        "segmentIds": [],
+        "line": null,
+        "facility": {
+          "status": "OPEN",
+          "access": "PUBLIC",
+          "accessNotes": "",
+          "address": "R. de Nossa Sra. da Conceição nº3 armazém L, 2790-111 Carnaxide, Portugal",
+          "website": "http://www.climbup.pt/",
+          "openingHours": "Segunda-feira: 10:00 – 22:00\nTerça-feira: 10:00 – 22:00\nQuarta-feira: 10:00 – 22:00\nQuinta-feira: 10:00 – 22:00\nSexta-feira: 10:00 – 22:00\nSábado: 09:00 – 19:00\nDomingo: 09:00 – 19:00",
+          "bouldering": true,
+          "lead": null,
+          "topRope": null,
+          "autoBelay": null,
+          "boards": [
+            "SPRAY"
+          ],
+          "verifiedAt": "2026-11-12T00:00:00Z",
+          "references": [
+            {
+              "url": "https://rockclimbingportugal.com/gyms/gym/climb-up",
+              "checkedAt": "2026-11-12T00:00:00Z",
+              "note": "Rock Climbing Portugal — location and listed climbing facilities."
+            },
+            {
+              "url": "http://www.climbup.pt/",
+              "checkedAt": "2026-11-12T00:00:00Z",
+              "note": "Public visits, booking or day-pass information checked."
+            }
+          ],
+          "externalIds": [
+            {
+              "source": "ROCK_CLIMBING_PORTUGAL",
+              "id": "climb-up"
+            },
+            {
+              "source": "OSM",
+              "id": "node/10793268621"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "revision": 1,
+      "record": {
+        "id": "c1db68ee-619e-5a41-bf16-e6b78aad04b6",
+        "revision": 0,
+        "kind": "CLIMBING_FACILITY",
+        "parentId": null,
+        "name": "9.8 Gravity Climbing Lisbon",
+        "description": "",
+        "visibility": "PUBLIC",
+        "stage": "POTENTIAL_UNVISITED",
+        "generated": false,
+        "spatial": {
+          "point": {
+            "type": "Point",
+            "coordinates": [
+              -9.1256422,
+              38.7843753
+            ]
+          },
+          "footprint": null,
+          "precision": "APPROXIMATE",
+          "horizontalUncertaintyMetres": 30,
+          "evidenceIds": []
+        },
+        "grade": null,
+        "characteristics": [],
+        "sources": [],
+        "media": [],
+        "establishment": [],
+        "sectorIds": [],
+        "sectorId": null,
+        "parkingId": null,
+        "segmentIds": [],
+        "line": null,
+        "facility": {
+          "status": "OPEN",
+          "access": "PUBLIC",
+          "accessNotes": "",
+          "address": "Av. Severiano Falcão 3B, 2685-379 Prior Velho, Portugal",
+          "website": "https://www.98gravity.pt/",
+          "openingHours": "Segunda-feira: 10:00 – 23:00\nTerça-feira: 10:00 – 23:00\nQuarta-feira: 10:00 – 23:00\nQuinta-feira: 10:00 – 23:00\nSexta-feira: 10:00 – 23:00\nSábado: 10:00 – 23:00\nDomingo: 10:00 – 23:00",
+          "bouldering": true,
+          "lead": null,
+          "topRope": null,
+          "autoBelay": null,
+          "boards": [
+            "MOON",
+            "SPRAY"
+          ],
+          "verifiedAt": "2026-11-12T00:00:00Z",
+          "references": [
+            {
+              "url": "https://rockclimbingportugal.com/gyms/gym/98-gravity-climbing-lisbon",
+              "checkedAt": "2026-11-12T00:00:00Z",
+              "note": "Rock Climbing Portugal — location and listed climbing facilities."
+            },
+            {
+              "url": "https://www.98gravity.pt/",
+              "checkedAt": "2026-11-12T00:00:00Z",
+              "note": "Public visits, booking or day-pass information checked."
+            }
+          ],
+          "externalIds": [
+            {
+              "source": "ROCK_CLIMBING_PORTUGAL",
+              "id": "98-gravity-climbing-lisbon"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "revision": 1,
+      "record": {
+        "id": "edbf194a-c3ed-5bed-b563-432384fe5184",
+        "revision": 0,
+        "kind": "CLIMBING_FACILITY",
+        "parentId": null,
+        "name": "Vertigo Climbing Wall",
+        "description": "",
+        "visibility": "PUBLIC",
+        "stage": "POTENTIAL_UNVISITED",
+        "generated": false,
+        "spatial": {
+          "point": {
+            "type": "Point",
+            "coordinates": [
+              -9.102017,
+              38.740004299999995
+            ]
+          },
+          "footprint": null,
+          "precision": "APPROXIMATE",
+          "horizontalUncertaintyMetres": 30,
+          "evidenceIds": []
+        },
+        "grade": null,
+        "characteristics": [],
+        "sources": [],
+        "media": [],
+        "establishment": [],
+        "sectorIds": [],
+        "sectorId": null,
+        "parkingId": null,
+        "segmentIds": [],
+        "line": null,
+        "facility": {
+          "status": "OPEN",
+          "access": "PUBLIC",
+          "accessNotes": "",
+          "address": "Edifício Beira Rio, Av. Infante Dom Henrique Fração S, 1950-408 Lisboa, Portugal",
+          "website": "https://www.vertigoclimbing.pt/",
+          "openingHours": "Segunda-feira: 10:00 – 23:00\nTerça-feira: 10:00 – 23:00\nQuarta-feira: 07:00 – 23:00\nQuinta-feira: 10:00 – 23:00\nSexta-feira: 10:00 – 23:00\nSábado: 10:00 – 20:00\nDomingo: 10:00 – 18:00",
+          "bouldering": true,
+          "lead": null,
+          "topRope": null,
+          "autoBelay": null,
+          "boards": [
+            "SPRAY"
+          ],
+          "verifiedAt": "2026-11-12T00:00:00Z",
+          "references": [
+            {
+              "url": "https://rockclimbingportugal.com/gyms/gym/vertigo-climbing-wall",
+              "checkedAt": "2026-11-12T00:00:00Z",
+              "note": "Rock Climbing Portugal — location and listed climbing facilities."
+            },
+            {
+              "url": "https://www.vertigoclimbing.pt/",
+              "checkedAt": "2026-11-12T00:00:00Z",
+              "note": "Public visits, booking or day-pass information checked."
+            }
+          ],
+          "externalIds": [
+            {
+              "source": "ROCK_CLIMBING_PORTUGAL",
+              "id": "vertigo-climbing-wall"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "revision": 1,
+      "record": {
+        "id": "ef3c3cdf-5efc-5e4e-a7d3-c6546667bb6c",
+        "revision": 0,
+        "kind": "CLIMBING_FACILITY",
+        "parentId": null,
+        "name": "Vertigo Oriente - Climbing Center",
+        "description": "",
+        "visibility": "PUBLIC",
+        "stage": "POTENTIAL_UNVISITED",
+        "generated": false,
+        "spatial": {
+          "point": {
+            "type": "Point",
+            "coordinates": [
+              -9.1026154,
+              38.7609388
+            ]
+          },
+          "footprint": null,
+          "precision": "APPROXIMATE",
+          "horizontalUncertaintyMetres": 30,
+          "evidenceIds": []
+        },
+        "grade": null,
+        "characteristics": [],
+        "sources": [],
+        "media": [],
+        "establishment": [],
+        "sectorIds": [],
+        "sectorId": null,
+        "parkingId": null,
+        "segmentIds": [],
+        "line": null,
+        "facility": {
+          "status": "OPEN",
+          "access": "PUBLIC",
+          "accessNotes": "",
+          "address": "Av. Infante Dom Henrique 334 Armazém 6, 1800-224 Lisboa, Portugal",
+          "website": "https://www.vertigoclimbing.pt/",
+          "openingHours": "Segunda-feira: 12:00 – 23:00\nTerça-feira: 12:00 – 23:00\nQuarta-feira: 12:00 – 23:00\nQuinta-feira: 12:00 – 23:00\nSexta-feira: 12:00 – 23:00\nSábado: 10:00 – 20:00\nDomingo: 10:00 – 20:00",
+          "bouldering": true,
+          "lead": null,
+          "topRope": null,
+          "autoBelay": null,
+          "boards": [
+            "QUANTUM"
+          ],
+          "verifiedAt": "2026-11-12T00:00:00Z",
+          "references": [
+            {
+              "url": "https://rockclimbingportugal.com/gyms/gym/vertigo-oriente-climbing-center",
+              "checkedAt": "2026-11-12T00:00:00Z",
+              "note": "Rock Climbing Portugal — location and listed climbing facilities."
+            },
+            {
+              "url": "https://www.vertigoclimbing.pt/",
+              "checkedAt": "2026-11-12T00:00:00Z",
+              "note": "Public visits, booking or day-pass information checked."
+            }
+          ],
+          "externalIds": [
+            {
+              "source": "ROCK_CLIMBING_PORTUGAL",
+              "id": "vertigo-oriente-climbing-center"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "revision": 1,
+      "record": {
+        "id": "071ed57c-fbb2-55a7-bad7-2b2c34851c6c",
+        "revision": 0,
+        "kind": "CLIMBING_FACILITY",
+        "parentId": null,
+        "name": "Crux - Climbing Center",
+        "description": "",
+        "visibility": "PUBLIC",
+        "stage": "POTENTIAL_UNVISITED",
+        "generated": false,
+        "spatial": {
+          "point": {
+            "type": "Point",
+            "coordinates": [
+              -9.330767999999999,
+              38.721185899999995
+            ]
+          },
+          "footprint": null,
+          "precision": "APPROXIMATE",
+          "horizontalUncertaintyMetres": 30,
+          "evidenceIds": []
+        },
+        "grade": null,
+        "characteristics": [],
+        "sources": [],
+        "media": [],
+        "establishment": [],
+        "sectorIds": [],
+        "sectorId": null,
+        "parkingId": null,
+        "segmentIds": [],
+        "line": null,
+        "facility": {
+          "status": "OPEN",
+          "access": "PUBLIC",
+          "accessNotes": "",
+          "address": "R. António Bravo 4B, 2785-543 São Domingos de Rana, Portugal",
+          "website": "http://www.cruxclimbing.pt/",
+          "openingHours": "Segunda-feira: 11:00 – 22:00\nTerça-feira: 11:00 – 22:00\nQuarta-feira: 11:00 – 22:00\nQuinta-feira: 12:00 – 22:00\nSexta-feira: 11:00 – 22:00\nSábado: 10:00 – 18:00\nDomingo: 10:00 – 18:00",
+          "bouldering": true,
+          "lead": null,
+          "topRope": null,
+          "autoBelay": null,
+          "boards": [
+            "KILTER",
+            "MOON"
+          ],
+          "verifiedAt": "2026-11-12T00:00:00Z",
+          "references": [
+            {
+              "url": "https://rockclimbingportugal.com/gyms/gym/crux-climbing-center",
+              "checkedAt": "2026-11-12T00:00:00Z",
+              "note": "Rock Climbing Portugal — location and listed climbing facilities."
+            },
+            {
+              "url": "http://www.cruxclimbing.pt/",
+              "checkedAt": "2026-11-12T00:00:00Z",
+              "note": "Public visits, booking or day-pass information checked."
+            },
+            {
+              "url": "https://www.cruxclimbing.pt/",
+              "checkedAt": "2026-11-12T00:00:00Z",
+              "note": "Operator lists Kilter Board and MoonBoard; overrides the directory’s Quantum label."
+            }
+          ],
+          "externalIds": [
+            {
+              "source": "ROCK_CLIMBING_PORTUGAL",
+              "id": "crux-climbing-center"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "revision": 1,
+      "record": {
+        "id": "fbf58a8a-a236-5c30-b17d-8140bbd20a8a",
+        "revision": 0,
+        "kind": "CLIMBING_FACILITY",
+        "parentId": null,
+        "name": "Proa Climbing Center",
+        "description": "",
+        "visibility": "PUBLIC",
+        "stage": "POTENTIAL_UNVISITED",
+        "generated": false,
+        "spatial": {
+          "point": {
+            "type": "Point",
+            "coordinates": [
+              -8.6821926,
+              41.1786749
+            ]
+          },
+          "footprint": null,
+          "precision": "APPROXIMATE",
+          "horizontalUncertaintyMetres": 30,
+          "evidenceIds": []
+        },
+        "grade": null,
+        "characteristics": [],
+        "sources": [],
+        "media": [],
+        "establishment": [],
+        "sectorIds": [],
+        "sectorId": null,
+        "parkingId": null,
+        "segmentIds": [],
+        "line": null,
+        "facility": {
+          "status": "OPEN",
+          "access": "PUBLIC",
+          "accessNotes": "",
+          "address": "Av. Menéres 858, 4450-192 Matosinhos, Portugal",
+          "website": "https://proaclimbingcenter.com/",
+          "openingHours": "Segunda-feira: 10:00 – 20:00\nTerça-feira: 16:00 – 22:00\nQuarta-feira: 10:00 AM – 2:00 PM, 4:00 – 10:00 PM\nQuinta-feira: 10:00 AM – 2:00 PM, 4:00 – 10:00 PM\nSexta-feira: 10:00 AM – 2:00 PM, 4:00 – 10:00 PM\nSábado: 10:00 – 20:00\nDomingo: 10:00 – 20:00",
+          "bouldering": true,
+          "lead": null,
+          "topRope": null,
+          "autoBelay": null,
+          "boards": [
+            "TENSION"
+          ],
+          "verifiedAt": "2026-11-12T00:00:00Z",
+          "references": [
+            {
+              "url": "https://rockclimbingportugal.com/gyms/gym/proa-climbing-center",
+              "checkedAt": "2026-11-12T00:00:00Z",
+              "note": "Rock Climbing Portugal — location and listed climbing facilities."
+            },
+            {
+              "url": "https://proaclimbingcenter.com/",
+              "checkedAt": "2026-11-12T00:00:00Z",
+              "note": "Public visits, booking or day-pass information checked."
+            }
+          ],
+          "externalIds": [
+            {
+              "source": "ROCK_CLIMBING_PORTUGAL",
+              "id": "proa-climbing-center"
+            },
+            {
+              "source": "OSM",
+              "id": "node/8796445147"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "revision": 1,
+      "record": {
+        "id": "6a7e1264-b97b-5313-b15f-b19a21ffbf5d",
+        "revision": 0,
+        "kind": "CLIMBING_FACILITY",
+        "parentId": null,
+        "name": "Altissimo Lisboa",
+        "description": "",
+        "visibility": "PUBLIC",
+        "stage": "POTENTIAL_UNVISITED",
+        "generated": false,
+        "spatial": {
+          "point": {
+            "type": "Point",
+            "coordinates": [
+              -9.3038636,
+              38.76475140000001
+            ]
+          },
+          "footprint": null,
+          "precision": "APPROXIMATE",
+          "horizontalUncertaintyMetres": 30,
+          "evidenceIds": []
+        },
+        "grade": null,
+        "characteristics": [],
+        "sources": [],
+        "media": [],
+        "establishment": [],
+        "sectorIds": [],
+        "sectorId": null,
+        "parkingId": null,
+        "segmentIds": [],
+        "line": null,
+        "facility": {
+          "status": "OPEN",
+          "access": "PUBLIC",
+          "accessNotes": "",
+          "address": "Estr. de Paço de Arcos 39, 2735-308 Agualva-Cacém, Portugal",
+          "website": "http://www.altissimo.pt/",
+          "openingHours": "Segunda-feira: 10:00 – 23:00\nTerça-feira: 10:00 – 23:00\nQuarta-feira: 10:00 – 23:00\nQuinta-feira: 10:00 – 23:00\nSexta-feira: 10:00 – 23:00\nSábado: 10:00 – 20:00\nDomingo: 09:00 – 19:00",
+          "bouldering": true,
+          "lead": true,
+          "topRope": null,
+          "autoBelay": true,
+          "boards": [],
+          "verifiedAt": "2026-11-12T00:00:00Z",
+          "references": [
+            {
+              "url": "https://rockclimbingportugal.com/gyms/gym/altissimo-lisboa",
+              "checkedAt": "2026-11-12T00:00:00Z",
+              "note": "Rock Climbing Portugal — location and listed climbing facilities."
+            },
+            {
+              "url": "http://www.altissimo.pt/",
+              "checkedAt": "2026-11-12T00:00:00Z",
+              "note": "Public visits, booking or day-pass information checked."
+            }
+          ],
+          "externalIds": [
+            {
+              "source": "ROCK_CLIMBING_PORTUGAL",
+              "id": "altissimo-lisboa"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "revision": 1,
+      "record": {
+        "id": "215975d0-6eb7-5036-b9dd-f99d1067bd8b",
+        "revision": 0,
+        "kind": "CLIMBING_FACILITY",
+        "parentId": null,
+        "name": "The North Wall",
+        "description": "",
+        "visibility": "PUBLIC",
+        "stage": "POTENTIAL_UNVISITED",
+        "generated": false,
+        "spatial": {
+          "point": {
+            "type": "Point",
+            "coordinates": [
+              -8.6217375,
+              41.184605499999996
+            ]
+          },
+          "footprint": null,
+          "precision": "APPROXIMATE",
+          "horizontalUncertaintyMetres": 30,
+          "evidenceIds": []
+        },
+        "grade": null,
+        "characteristics": [],
+        "sources": [],
+        "media": [],
+        "establishment": [],
+        "sectorIds": [],
+        "sectorId": null,
+        "parkingId": null,
+        "segmentIds": [],
+        "line": null,
+        "facility": {
+          "status": "OPEN",
+          "access": "PUBLIC",
+          "accessNotes": "",
+          "address": "Rua do Tronco 375 Núcleo Empresarial Sarcol - Espaço W0.5, 4465-275 Porto, Portugal",
+          "website": "http://thenorthwall.pt/",
+          "openingHours": "Segunda-feira: 14:00 – 22:00\nTerça-feira: 14:00 – 22:00\nQuarta-feira: 14:00 – 22:00\nQuinta-feira: 14:00 – 22:00\nSexta-feira: 14:00 – 22:00\nSábado: 10:00 – 18:00\nDomingo: 10:00 – 14:00",
+          "bouldering": true,
+          "lead": null,
+          "topRope": null,
+          "autoBelay": true,
+          "boards": [
+            "KILTER",
+            "SPRAY"
+          ],
+          "verifiedAt": "2026-11-12T00:00:00Z",
+          "references": [
+            {
+              "url": "https://rockclimbingportugal.com/gyms/gym/the-north-wall",
+              "checkedAt": "2026-11-12T00:00:00Z",
+              "note": "Rock Climbing Portugal — location and listed climbing facilities."
+            },
+            {
+              "url": "http://thenorthwall.pt/",
+              "checkedAt": "2026-11-12T00:00:00Z",
+              "note": "Public visits, booking or day-pass information checked."
+            }
+          ],
+          "externalIds": [
+            {
+              "source": "ROCK_CLIMBING_PORTUGAL",
+              "id": "the-north-wall"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "revision": 1,
+      "record": {
+        "id": "3a94fcec-0003-5d85-877c-864b956a670f",
+        "revision": 0,
+        "kind": "CLIMBING_FACILITY",
+        "parentId": null,
+        "name": "São Rock Climbing",
+        "description": "",
+        "visibility": "PUBLIC",
+        "stage": "POTENTIAL_UNVISITED",
+        "generated": false,
+        "spatial": {
+          "point": {
+            "type": "Point",
+            "coordinates": [
+              -8.5873118,
+              41.154423099999995
+            ]
+          },
+          "footprint": null,
+          "precision": "APPROXIMATE",
+          "horizontalUncertaintyMetres": 30,
+          "evidenceIds": []
+        },
+        "grade": null,
+        "characteristics": [],
+        "sources": [],
+        "media": [],
+        "establishment": [],
+        "sectorIds": [],
+        "sectorId": null,
+        "parkingId": null,
+        "segmentIds": [],
+        "line": null,
+        "facility": {
+          "status": "OPEN",
+          "access": "PUBLIC",
+          "accessNotes": "",
+          "address": "R. de Godim 312, 4300-277 Porto, Portugal",
+          "website": "https://esnporto.org/pt/partners/sao-rock-climbing",
+          "openingHours": "Segunda-feira: 08:30 – 23:00\nTerça-feira: 10:00 – 22:00\nQuarta-feira: 08:30 – 23:00\nQuinta-feira: 08:30 – 23:00\nSexta-feira: 08:30 – 23:00\nSábado: 10:00 – 22:00\nDomingo: 10:00 – 22:00",
+          "bouldering": true,
+          "lead": null,
+          "topRope": null,
+          "autoBelay": null,
+          "boards": [
+            "MOON",
+            "SPRAY"
+          ],
+          "verifiedAt": "2026-11-12T00:00:00Z",
+          "references": [
+            {
+              "url": "https://rockclimbingportugal.com/gyms/gym/sao-rock-climbing",
+              "checkedAt": "2026-11-12T00:00:00Z",
+              "note": "Rock Climbing Portugal — location and listed climbing facilities."
+            },
+            {
+              "url": "https://esnporto.org/pt/partners/sao-rock-climbing",
+              "checkedAt": "2026-11-12T00:00:00Z",
+              "note": "Public visits, booking or day-pass information checked."
+            }
+          ],
+          "externalIds": [
+            {
+              "source": "ROCK_CLIMBING_PORTUGAL",
+              "id": "sao-rock-climbing"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "revision": 1,
+      "record": {
+        "id": "2fdced7a-9ea8-5e9d-b608-4e8e3abd2cc3",
+        "revision": 0,
+        "kind": "CLIMBING_FACILITY",
+        "parentId": null,
+        "name": "Zone Climb",
+        "description": "",
+        "visibility": "PUBLIC",
+        "stage": "POTENTIAL_UNVISITED",
+        "generated": false,
+        "spatial": {
+          "point": {
+            "type": "Point",
+            "coordinates": [
+              -8.6211369,
+              41.111513099999996
+            ]
+          },
+          "footprint": null,
+          "precision": "APPROXIMATE",
+          "horizontalUncertaintyMetres": 30,
+          "evidenceIds": []
+        },
+        "grade": null,
+        "characteristics": [],
+        "sources": [],
+        "media": [],
+        "establishment": [],
+        "sectorIds": [],
+        "sectorId": null,
+        "parkingId": null,
+        "segmentIds": [],
+        "line": null,
+        "facility": {
+          "status": "OPEN",
+          "access": "PUBLIC",
+          "accessNotes": "",
+          "address": "Tv. Joaquim Lopes Pintor 81 Espaço A, 4405-869 Vila Nova de Gaia, Portugal",
+          "website": "https://rockclimbingportugal.com/articles/zone-climb-quatro-anos-a-transformar-a-escalada-em-gaia",
+          "openingHours": "Segunda-feira: 10:00 AM – 2:00 PM, 4:00 – 10:00 PM\nTerça-feira: 10:00 AM – 2:00 PM, 4:00 – 10:00 PM\nQuarta-feira: 16:00 – 22:00\nQuinta-feira: 10:00 AM – 2:00 PM, 4:00 – 10:00 PM\nSexta-feira: 10:00 AM – 2:00 PM, 4:00 – 10:00 PM\nSábado: 10:00 – 18:00\nDomingo: 10:00 – 18:00",
+          "bouldering": true,
+          "lead": null,
+          "topRope": null,
+          "autoBelay": null,
+          "boards": [
+            "KILTER"
+          ],
+          "verifiedAt": "2026-11-12T00:00:00Z",
+          "references": [
+            {
+              "url": "https://rockclimbingportugal.com/gyms/gym/zone-climb",
+              "checkedAt": "2026-11-12T00:00:00Z",
+              "note": "Rock Climbing Portugal — location and listed climbing facilities."
+            },
+            {
+              "url": "https://rockclimbingportugal.com/articles/zone-climb-quatro-anos-a-transformar-a-escalada-em-gaia",
+              "checkedAt": "2026-11-12T00:00:00Z",
+              "note": "Public visits, booking or day-pass information checked."
+            }
+          ],
+          "externalIds": [
+            {
+              "source": "ROCK_CLIMBING_PORTUGAL",
+              "id": "zone-climb"
+            },
+            {
+              "source": "OSM",
+              "id": "node/12211876533"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "revision": 1,
+      "record": {
+        "id": "cb9b667f-1fe3-5cf5-bb15-b8ed7dc88e86",
+        "revision": 0,
+        "kind": "CLIMBING_FACILITY",
+        "parentId": null,
+        "name": "CEM - Clube Escalada da Maia",
+        "description": "",
+        "visibility": "PRIVATE",
+        "stage": "POTENTIAL_UNVISITED",
+        "generated": false,
+        "spatial": {
+          "point": {
+            "type": "Point",
+            "coordinates": [
+              -8.6163128,
+              41.233835299999996
+            ]
+          },
+          "footprint": null,
+          "precision": "APPROXIMATE",
+          "horizontalUncertaintyMetres": 30,
+          "evidenceIds": []
+        },
+        "grade": null,
+        "characteristics": [],
+        "sources": [],
+        "media": [],
+        "establishment": [],
+        "sectorIds": [],
+        "sectorId": null,
+        "parkingId": null,
+        "segmentIds": [],
+        "line": null,
+        "facility": {
+          "status": "UNKNOWN",
+          "access": "UNKNOWN",
+          "accessNotes": "Public access and current operation need confirmation before publication.",
+          "address": "Av. Luís de Camões, 4470 Maia, Portugal",
+          "website": null,
+          "openingHours": "Segunda-feira: 09:00 – 23:00\nTerça-feira: 09:00 – 23:00\nQuarta-feira: 09:00 – 23:00\nQuinta-feira: 09:00 – 23:00\nSexta-feira: 09:00 – 23:00\nSábado: 09:00 – 20:00\nDomingo: Fechado",
+          "bouldering": true,
+          "lead": null,
+          "topRope": null,
+          "autoBelay": null,
+          "boards": [],
+          "verifiedAt": null,
+          "references": [
+            {
+              "url": "https://rockclimbingportugal.com/gyms/gym/club-of-escalada-da-maia",
+              "checkedAt": "2026-11-12T00:00:00Z",
+              "note": "Rock Climbing Portugal — location and listed climbing facilities."
+            }
+          ],
+          "externalIds": [
+            {
+              "source": "ROCK_CLIMBING_PORTUGAL",
+              "id": "club-of-escalada-da-maia"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "revision": 1,
+      "record": {
+        "id": "39b897f8-a62a-5637-a17d-37b5724212db",
+        "revision": 0,
+        "kind": "CLIMBING_FACILITY",
+        "parentId": null,
+        "name": "Parque Desportivo Água de Pena",
+        "description": "",
+        "visibility": "PUBLIC",
+        "stage": "POTENTIAL_UNVISITED",
+        "generated": false,
+        "spatial": {
+          "point": {
+            "type": "Point",
+            "coordinates": [
+              -16.767294844932394,
+              32.70344103233589
+            ]
+          },
+          "footprint": null,
+          "precision": "APPROXIMATE",
+          "horizontalUncertaintyMetres": 30,
+          "evidenceIds": []
+        },
+        "grade": null,
+        "characteristics": [],
+        "sources": [],
+        "media": [],
+        "establishment": [],
+        "sectorIds": [],
+        "sectorId": null,
+        "parkingId": null,
+        "segmentIds": [],
+        "line": null,
+        "facility": {
+          "status": "OPEN",
+          "access": "PUBLIC",
+          "accessNotes": "",
+          "address": "Sítio da Queimada, Agua De Pena, Machico",
+          "website": "https://visitmadeira.com/pt/onde-ir/madeira/costa-este/machico/parque-desportivo-de-agua-de-pena/",
+          "openingHours": "Tuesday\t10 am–10 pm\nWednesday\t10 am–10 pm\nThursday\t10 am–10 pm\nFriday\t10 am–10 pm\nSaturday\t10 am–7 pm\nSunday\t10 am–7 pm\nMonday\t10 am–10 pm",
+          "bouldering": true,
+          "lead": true,
+          "topRope": null,
+          "autoBelay": null,
+          "boards": [],
+          "verifiedAt": "2026-11-12T00:00:00Z",
+          "references": [
+            {
+              "url": "https://rockclimbingportugal.com/gyms/gym/25",
+              "checkedAt": "2026-11-12T00:00:00Z",
+              "note": "Rock Climbing Portugal — location and listed climbing facilities."
+            },
+            {
+              "url": "https://visitmadeira.com/pt/onde-ir/madeira/costa-este/machico/parque-desportivo-de-agua-de-pena/",
+              "checkedAt": "2026-11-12T00:00:00Z",
+              "note": "Public visits, booking or day-pass information checked."
+            }
+          ],
+          "externalIds": [
+            {
+              "source": "ROCK_CLIMBING_PORTUGAL",
+              "id": "25"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "revision": 1,
+      "record": {
+        "id": "3e9ed314-a99d-5aa9-b285-4406d275e9c9",
+        "revision": 0,
+        "kind": "CLIMBING_FACILITY",
+        "parentId": null,
+        "name": "ADEB Braga",
+        "description": "",
+        "visibility": "PRIVATE",
+        "stage": "POTENTIAL_UNVISITED",
+        "generated": false,
+        "spatial": {
+          "point": {
+            "type": "Point",
+            "coordinates": [
+              -8.3763379,
+              41.572269399999996
+            ]
+          },
+          "footprint": null,
+          "precision": "APPROXIMATE",
+          "horizontalUncertaintyMetres": 30,
+          "evidenceIds": []
+        },
+        "grade": null,
+        "characteristics": [],
+        "sources": [],
+        "media": [],
+        "establishment": [],
+        "sectorIds": [],
+        "sectorId": null,
+        "parkingId": null,
+        "segmentIds": [],
+        "line": null,
+        "facility": {
+          "status": "UNKNOWN",
+          "access": "UNKNOWN",
+          "accessNotes": "Public access and current operation need confirmation before publication.",
+          "address": "R. Q.ta do Capa 61, 4710-133 Braga, Portugal",
+          "website": "https://www.facebook.com/ADEBBraga",
+          "openingHours": "Segunda-feira: Fechado\nTerça-feira: 18:00 – 20:00\nQuarta-feira: 18:00 – 20:00\nQuinta-feira: 18:00 – 20:00\nSexta-feira: 18:00 – 20:00\nSábado: 15:00 – 19:00\nDomingo: 9:00 AM – 12:00 PM, 3:00 – 7:00 PM",
+          "bouldering": true,
+          "lead": null,
+          "topRope": null,
+          "autoBelay": null,
+          "boards": [],
+          "verifiedAt": null,
+          "references": [
+            {
+              "url": "https://rockclimbingportugal.com/gyms/gym/associacao-desportiva-escaladores-braga",
+              "checkedAt": "2026-11-12T00:00:00Z",
+              "note": "Rock Climbing Portugal — location and listed climbing facilities."
+            }
+          ],
+          "externalIds": [
+            {
+              "source": "ROCK_CLIMBING_PORTUGAL",
+              "id": "associacao-desportiva-escaladores-braga"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "revision": 1,
+      "record": {
+        "id": "1d7e32cf-8193-547a-9de6-ba39cf91108d",
+        "revision": 0,
+        "kind": "CLIMBING_FACILITY",
+        "parentId": null,
+        "name": "Bloco Bouldering",
+        "description": "",
+        "visibility": "PUBLIC",
+        "stage": "POTENTIAL_UNVISITED",
+        "generated": false,
+        "spatial": {
+          "point": {
+            "type": "Point",
+            "coordinates": [
+              -8.2984305,
+              41.4395613
+            ]
+          },
+          "footprint": null,
+          "precision": "APPROXIMATE",
+          "horizontalUncertaintyMetres": 30,
+          "evidenceIds": []
+        },
+        "grade": null,
+        "characteristics": [],
+        "sources": [],
+        "media": [],
+        "establishment": [],
+        "sectorIds": [],
+        "sectorId": null,
+        "parkingId": null,
+        "segmentIds": [],
+        "line": null,
+        "facility": {
+          "status": "OPEN",
+          "access": "PUBLIC",
+          "accessNotes": "",
+          "address": "R. da Liberdade 41, 4835-523 Guimarães, Portugal",
+          "website": "http://blocobouldering.com/",
+          "openingHours": "Segunda-feira: 14:00 – 21:00\nTerça-feira: 14:00 – 21:00\nQuarta-feira: 14:00 – 21:00\nQuinta-feira: 14:00 – 21:00\nSexta-feira: 14:00 – 21:00\nSábado: 10:00 – 20:00\nDomingo: Fechado",
+          "bouldering": true,
+          "lead": null,
+          "topRope": null,
+          "autoBelay": null,
+          "boards": [],
+          "verifiedAt": "2026-11-12T00:00:00Z",
+          "references": [
+            {
+              "url": "https://rockclimbingportugal.com/gyms/gym/bloco-bouldering",
+              "checkedAt": "2026-11-12T00:00:00Z",
+              "note": "Rock Climbing Portugal — location and listed climbing facilities."
+            },
+            {
+              "url": "http://blocobouldering.com/",
+              "checkedAt": "2026-11-12T00:00:00Z",
+              "note": "Public visits, booking or day-pass information checked."
+            }
+          ],
+          "externalIds": [
+            {
+              "source": "ROCK_CLIMBING_PORTUGAL",
+              "id": "bloco-bouldering"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "revision": 1,
+      "record": {
+        "id": "9a57bfc2-4895-525f-b283-a96d935304ba",
+        "revision": 0,
+        "kind": "CLIMBING_FACILITY",
+        "parentId": null,
+        "name": "Boulder Penha Garcia",
+        "description": "",
+        "visibility": "PRIVATE",
+        "stage": "POTENTIAL_UNVISITED",
+        "generated": false,
+        "spatial": {
+          "point": {
+            "type": "Point",
+            "coordinates": [
+              -7.0199308,
+              40.0379796
+            ]
+          },
+          "footprint": null,
+          "precision": "APPROXIMATE",
+          "horizontalUncertaintyMetres": 30,
+          "evidenceIds": []
+        },
+        "grade": null,
+        "characteristics": [],
+        "sources": [],
+        "media": [],
+        "establishment": [],
+        "sectorIds": [],
+        "sectorId": null,
+        "parkingId": null,
+        "segmentIds": [],
+        "line": null,
+        "facility": {
+          "status": "UNKNOWN",
+          "access": "UNKNOWN",
+          "accessNotes": "Public access and current operation need confirmation before publication.",
+          "address": "Largo 1º de Maio, 6060-388 Penha Garcia, Portugal",
+          "website": null,
+          "openingHours": "Segunda-feira: Open 24 hours\nTerça-feira: Open 24 hours\nQuarta-feira: Open 24 hours\nQuinta-feira: Open 24 hours\nSexta-feira: Open 24 hours\nSábado: Open 24 hours\nDomingo: Open 24 hours",
+          "bouldering": true,
+          "lead": null,
+          "topRope": null,
+          "autoBelay": null,
+          "boards": [],
+          "verifiedAt": null,
+          "references": [
+            {
+              "url": "https://rockclimbingportugal.com/gyms/gym/boulder-penha-garcia",
+              "checkedAt": "2026-11-12T00:00:00Z",
+              "note": "Rock Climbing Portugal — location and listed climbing facilities."
+            }
+          ],
+          "externalIds": [
+            {
+              "source": "ROCK_CLIMBING_PORTUGAL",
+              "id": "boulder-penha-garcia"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "revision": 1,
+      "record": {
+        "id": "33af5142-65c8-5e82-9300-64e39dd19577",
+        "revision": 0,
+        "kind": "CLIMBING_FACILITY",
+        "parentId": null,
+        "name": "CEB - Clube de Escalada de Braga",
+        "description": "",
+        "visibility": "PUBLIC",
+        "stage": "POTENTIAL_UNVISITED",
+        "generated": false,
+        "spatial": {
+          "point": {
+            "type": "Point",
+            "coordinates": [
+              -8.4198299,
+              41.5392851
+            ]
+          },
+          "footprint": null,
+          "precision": "APPROXIMATE",
+          "horizontalUncertaintyMetres": 30,
+          "evidenceIds": []
+        },
+        "grade": null,
+        "characteristics": [],
+        "sources": [],
+        "media": [],
+        "establishment": [],
+        "sectorIds": [],
+        "sectorId": null,
+        "parkingId": null,
+        "segmentIds": [],
+        "line": null,
+        "facility": {
+          "status": "OPEN",
+          "access": "BOOKING",
+          "accessNotes": "Reserva obrigatória.",
+          "address": "Estádio 1º de Maio 101 12 Porta 10A, 4715-000 Braga, Portugal",
+          "website": "http://www.cebraga.eu/",
+          "openingHours": "Segunda-feira: 16:00 – 22:00\nTerça-feira: 16:00 – 22:00\nQuarta-feira: 16:00 – 22:00\nQuinta-feira: 16:00 – 22:00\nSexta-feira: 16:00 – 22:00\nSábado: 9:00 AM – 1:00 PM, 3:00 – 7:00 PM\nDomingo: 9:00 AM – 1:00 PM, 3:00 – 7:00 PM",
+          "bouldering": true,
+          "lead": null,
+          "topRope": null,
+          "autoBelay": null,
+          "boards": [],
+          "verifiedAt": "2026-11-12T00:00:00Z",
+          "references": [
+            {
+              "url": "https://rockclimbingportugal.com/gyms/gym/ceb-clube-de-escalada-de-braga",
+              "checkedAt": "2026-11-12T00:00:00Z",
+              "note": "Rock Climbing Portugal — location and listed climbing facilities."
+            },
+            {
+              "url": "http://www.cebraga.eu/",
+              "checkedAt": "2026-11-12T00:00:00Z",
+              "note": "Public visits, booking or day-pass information checked."
+            }
+          ],
+          "externalIds": [
+            {
+              "source": "ROCK_CLIMBING_PORTUGAL",
+              "id": "ceb-clube-de-escalada-de-braga"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "revision": 1,
+      "record": {
+        "id": "5d9aea09-3573-5e5e-83ae-2b04301788a9",
+        "revision": 0,
+        "kind": "CLIMBING_FACILITY",
+        "parentId": null,
+        "name": "Ericeira Boulder",
+        "description": "",
+        "visibility": "PUBLIC",
+        "stage": "POTENTIAL_UNVISITED",
+        "generated": false,
+        "spatial": {
+          "point": {
+            "type": "Point",
+            "coordinates": [
+              -9.4182144,
+              39.0013435
+            ]
+          },
+          "footprint": null,
+          "precision": "APPROXIMATE",
+          "horizontalUncertaintyMetres": 30,
+          "evidenceIds": []
+        },
+        "grade": null,
+        "characteristics": [],
+        "sources": [],
+        "media": [],
+        "establishment": [],
+        "sectorIds": [],
+        "sectorId": null,
+        "parkingId": null,
+        "segmentIds": [],
+        "line": null,
+        "facility": {
+          "status": "OPEN",
+          "access": "PUBLIC",
+          "accessNotes": "",
+          "address": "Rua do Belo Horizonte 25c, 2640-027 Santo Isidoro, Portugal",
+          "website": "https://ericeiraboulder.com/",
+          "openingHours": "Segunda-feira: 16:00 – 22:00\nTerça-feira: 14:00 – 22:00\nQuarta-feira: 14:00 – 22:00\nQuinta-feira: 14:00 – 22:00\nSexta-feira: 14:00 – 22:00\nSábado: 10:00 – 19:00\nDomingo: 10:00 – 19:00",
+          "bouldering": true,
+          "lead": null,
+          "topRope": null,
+          "autoBelay": null,
+          "boards": [],
+          "verifiedAt": "2026-11-12T00:00:00Z",
+          "references": [
+            {
+              "url": "https://rockclimbingportugal.com/gyms/gym/ericeira-boulder",
+              "checkedAt": "2026-11-12T00:00:00Z",
+              "note": "Rock Climbing Portugal — location and listed climbing facilities."
+            },
+            {
+              "url": "https://ericeiraboulder.com/",
+              "checkedAt": "2026-11-12T00:00:00Z",
+              "note": "Public visits, booking or day-pass information checked."
+            }
+          ],
+          "externalIds": [
+            {
+              "source": "ROCK_CLIMBING_PORTUGAL",
+              "id": "ericeira-boulder"
+            },
+            {
+              "source": "OSM",
+              "id": "node/11093596005"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "revision": 1,
+      "record": {
+        "id": "2b811d9f-5796-5d48-9743-6edc640051b0",
+        "revision": 0,
+        "kind": "CLIMBING_FACILITY",
+        "parentId": null,
+        "name": "Escalava Indoor Rock Climbing Bouldering Gym",
+        "description": "",
+        "visibility": "PRIVATE",
+        "stage": "POTENTIAL_UNVISITED",
+        "generated": false,
+        "spatial": {
+          "point": {
+            "type": "Point",
+            "coordinates": [
+              -25.6548299,
+              37.745416899999995
+            ]
+          },
+          "footprint": null,
+          "precision": "APPROXIMATE",
+          "horizontalUncertaintyMetres": 30,
+          "evidenceIds": []
+        },
+        "grade": null,
+        "characteristics": [],
+        "sources": [],
+        "media": [],
+        "establishment": [],
+        "sectorIds": [],
+        "sectorId": null,
+        "parkingId": null,
+        "segmentIds": [],
+        "line": null,
+        "facility": {
+          "status": "UNKNOWN",
+          "access": "UNKNOWN",
+          "accessNotes": "Directory location not confirmed as the current temporary facility. Operator describes a temporary wall and a future permanent gym; verify location and public membership.",
+          "address": "R. do laureano 200 11, 9500-310 Ponta Delgada, Portugal",
+          "website": "https://www.instagram.com/escalava.pdl?igsh=MWxkZ2YxcHJjbTBqZQ==",
+          "openingHours": "Segunda-feira: 18:00 – 21:00\nTerça-feira: Fechado\nQuarta-feira: Fechado\nQuinta-feira: Fechado\nSexta-feira: Fechado\nSábado: Fechado\nDomingo: Fechado",
+          "bouldering": true,
+          "lead": null,
+          "topRope": null,
+          "autoBelay": null,
+          "boards": [],
+          "verifiedAt": null,
+          "references": [
+            {
+              "url": "https://rockclimbingportugal.com/gyms/gym/escalava-indoor-rock-climbing-bouldering-gym",
+              "checkedAt": "2026-11-12T00:00:00Z",
+              "note": "Rock Climbing Portugal — location and listed climbing facilities."
+            },
+            {
+              "url": "https://escalava.com/about/",
+              "checkedAt": "2026-11-12T00:00:00Z",
+              "note": "Temporary membership wall; future permanent venue is separate from the old directory address."
+            }
+          ],
+          "externalIds": [
+            {
+              "source": "ROCK_CLIMBING_PORTUGAL",
+              "id": "escalava-indoor-rock-climbing-bouldering-gym"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "revision": 1,
+      "record": {
+        "id": "f1c0ab44-9a7e-557b-817e-c38c9303286e",
+        "revision": 0,
+        "kind": "CLIMBING_FACILITY",
+        "parentId": null,
+        "name": "Madeira Climbing Center",
+        "description": "",
+        "visibility": "PUBLIC",
+        "stage": "POTENTIAL_UNVISITED",
+        "generated": false,
+        "spatial": {
+          "point": {
+            "type": "Point",
+            "coordinates": [
+              -16.898548899999998,
+              32.651295100000006
+            ]
+          },
+          "footprint": null,
+          "precision": "APPROXIMATE",
+          "horizontalUncertaintyMetres": 30,
+          "evidenceIds": []
+        },
+        "grade": null,
+        "characteristics": [],
+        "sources": [],
+        "media": [],
+        "establishment": [],
+        "sectorIds": [],
+        "sectorId": null,
+        "parkingId": null,
+        "segmentIds": [],
+        "line": null,
+        "facility": {
+          "status": "OPEN",
+          "access": "PUBLIC",
+          "accessNotes": "",
+          "address": "R. Conde Carvalhal 26E, 9060-011 Funchal, Portugal",
+          "website": "http://www.madeiraclimbingcenter.com/",
+          "openingHours": "Segunda-feira: 16:00 – 21:00\nTerça-feira: 16:00 – 21:00\nQuarta-feira: 16:00 – 21:00\nQuinta-feira: 16:00 – 21:00\nSexta-feira: 16:00 – 21:00\nSábado: 10:00 – 18:00\nDomingo: Fechado",
+          "bouldering": true,
+          "lead": null,
+          "topRope": null,
+          "autoBelay": null,
+          "boards": [],
+          "verifiedAt": "2026-11-12T00:00:00Z",
+          "references": [
+            {
+              "url": "https://rockclimbingportugal.com/gyms/gym/madeira-climbing-center",
+              "checkedAt": "2026-11-12T00:00:00Z",
+              "note": "Rock Climbing Portugal — location and listed climbing facilities."
+            },
+            {
+              "url": "http://www.madeiraclimbingcenter.com/",
+              "checkedAt": "2026-11-12T00:00:00Z",
+              "note": "Public visits, booking or day-pass information checked."
+            }
+          ],
+          "externalIds": [
+            {
+              "source": "ROCK_CLIMBING_PORTUGAL",
+              "id": "madeira-climbing-center"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "revision": 1,
+      "record": {
+        "id": "e373990d-6d27-5436-b026-0eaefc2b6e0d",
+        "revision": 0,
+        "kind": "CLIMBING_FACILITY",
+        "parentId": null,
+        "name": "OneSoul Climbing",
+        "description": "",
+        "visibility": "PRIVATE",
+        "stage": "POTENTIAL_UNVISITED",
+        "generated": false,
+        "spatial": {
+          "point": {
+            "type": "Point",
+            "coordinates": [
+              -8.750836000000001,
+              41.366062299999996
+            ]
+          },
+          "footprint": null,
+          "precision": "APPROXIMATE",
+          "horizontalUncertaintyMetres": 30,
+          "evidenceIds": []
+        },
+        "grade": null,
+        "characteristics": [],
+        "sources": [],
+        "media": [],
+        "establishment": [],
+        "sectorIds": [],
+        "sectorId": null,
+        "parkingId": null,
+        "segmentIds": [],
+        "line": null,
+        "facility": {
+          "status": "UNKNOWN",
+          "access": "UNKNOWN",
+          "accessNotes": "Public access and current operation need confirmation before publication.",
+          "address": "R. António Gonçalves Pousado, 4480-888 Vila do Conde, Portugal",
+          "website": null,
+          "openingHours": "",
+          "bouldering": true,
+          "lead": null,
+          "topRope": null,
+          "autoBelay": null,
+          "boards": [],
+          "verifiedAt": null,
+          "references": [
+            {
+              "url": "https://rockclimbingportugal.com/gyms/gym/onesoul-climbing",
+              "checkedAt": "2026-11-12T00:00:00Z",
+              "note": "Rock Climbing Portugal — location and listed climbing facilities."
+            }
+          ],
+          "externalIds": [
+            {
+              "source": "ROCK_CLIMBING_PORTUGAL",
+              "id": "onesoul-climbing"
+            },
+            {
+              "source": "OSM",
+              "id": "node/13116184811"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "revision": 1,
+      "record": {
+        "id": "e06b00c4-adb5-5a58-933d-36857f18f846",
+        "revision": 0,
+        "kind": "CLIMBING_FACILITY",
+        "parentId": null,
+        "name": "Rocódromo de Vila Real",
+        "description": "",
+        "visibility": "PRIVATE",
+        "stage": "POTENTIAL_UNVISITED",
+        "generated": false,
+        "spatial": {
+          "point": {
+            "type": "Point",
+            "coordinates": [
+              -7.7374353,
+              41.2991677
+            ]
+          },
+          "footprint": null,
+          "precision": "APPROXIMATE",
+          "horizontalUncertaintyMetres": 30,
+          "evidenceIds": []
+        },
+        "grade": null,
+        "characteristics": [],
+        "sources": [],
+        "media": [],
+        "establishment": [],
+        "sectorIds": [],
+        "sectorId": null,
+        "parkingId": null,
+        "segmentIds": [],
+        "line": null,
+        "facility": {
+          "status": "UNKNOWN",
+          "access": "UNKNOWN",
+          "accessNotes": "Public access and current operation need confirmation before publication.",
+          "address": "Parque florestal, 5000-677 Vila Real, Portugal",
+          "website": "http://www.grupomontanhismovr.com/",
+          "openingHours": "Segunda-feira: 18:00 – 21:00\nTerça-feira: Fechado\nQuarta-feira: 18:00 – 21:00\nQuinta-feira: Fechado\nSexta-feira: 18:00 – 21:00\nSábado: Fechado\nDomingo: Fechado",
+          "bouldering": true,
+          "lead": null,
+          "topRope": null,
+          "autoBelay": null,
+          "boards": [],
+          "verifiedAt": null,
+          "references": [
+            {
+              "url": "https://rockclimbingportugal.com/gyms/gym/rocodromo-de-vila-real",
+              "checkedAt": "2026-11-12T00:00:00Z",
+              "note": "Rock Climbing Portugal — location and listed climbing facilities."
+            }
+          ],
+          "externalIds": [
+            {
+              "source": "ROCK_CLIMBING_PORTUGAL",
+              "id": "rocodromo-de-vila-real"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "revision": 1,
+      "record": {
+        "id": "21736a1c-2669-5c4b-a3db-31c26e28f37c",
+        "revision": 0,
+        "kind": "CLIMBING_FACILITY",
+        "parentId": null,
+        "name": "Rocódromo do Areeiro - Casal Vistoso",
+        "description": "",
+        "visibility": "PRIVATE",
+        "stage": "POTENTIAL_UNVISITED",
+        "generated": false,
+        "spatial": {
+          "point": {
+            "type": "Point",
+            "coordinates": [
+              -9.128457599999999,
+              38.7427439
+            ]
+          },
+          "footprint": null,
+          "precision": "APPROXIMATE",
+          "horizontalUncertaintyMetres": 30,
+          "evidenceIds": []
+        },
+        "grade": null,
+        "characteristics": [],
+        "sources": [],
+        "media": [],
+        "establishment": [],
+        "sectorIds": [],
+        "sectorId": null,
+        "parkingId": null,
+        "segmentIds": [],
+        "line": null,
+        "facility": {
+          "status": "UNKNOWN",
+          "access": "UNKNOWN",
+          "accessNotes": "Public access and current operation need confirmation before publication.",
+          "address": "R. João da Silva 16B, 1900-270 Lisboa, Portugal",
+          "website": "https://m.facebook.com/Rocodromo.Areeiro/",
+          "openingHours": "Segunda-feira: 18:30 – 22:00\nTerça-feira: 18:30 – 22:00\nQuarta-feira: 18:30 – 22:00\nQuinta-feira: 18:30 – 22:00\nSexta-feira: 18:30 – 22:00\nSábado: 10:00 – 14:00\nDomingo: 10:00 – 14:00",
+          "bouldering": true,
+          "lead": null,
+          "topRope": null,
+          "autoBelay": null,
+          "boards": [],
+          "verifiedAt": null,
+          "references": [
+            {
+              "url": "https://rockclimbingportugal.com/gyms/gym/rocodromo-do-areeiro-casal-vistoso",
+              "checkedAt": "2026-11-12T00:00:00Z",
+              "note": "Rock Climbing Portugal — location and listed climbing facilities."
+            }
+          ],
+          "externalIds": [
+            {
+              "source": "ROCK_CLIMBING_PORTUGAL",
+              "id": "rocodromo-do-areeiro-casal-vistoso"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "revision": 1,
+      "record": {
+        "id": "176cdfa8-5df8-58cf-99ff-68dd6eabfdcf",
+        "revision": 0,
+        "kind": "CLIMBING_FACILITY",
+        "parentId": null,
+        "name": "The West Climbing Center",
+        "description": "",
+        "visibility": "PUBLIC",
+        "stage": "POTENTIAL_UNVISITED",
+        "generated": false,
+        "spatial": {
+          "point": {
+            "type": "Point",
+            "coordinates": [
+              -9.375495800000001,
+              39.3635447
+            ]
+          },
+          "footprint": null,
+          "precision": "APPROXIMATE",
+          "horizontalUncertaintyMetres": 30,
+          "evidenceIds": []
+        },
+        "grade": null,
+        "characteristics": [],
+        "sources": [],
+        "media": [],
+        "establishment": [],
+        "sectorIds": [],
+        "sectorId": null,
+        "parkingId": null,
+        "segmentIds": [],
+        "line": null,
+        "facility": {
+          "status": "OPEN",
+          "access": "PUBLIC",
+          "accessNotes": "",
+          "address": "R. da Alfândega, 2520-330 Peniche, Portugal",
+          "website": "http://www.thewestclimbing.com/",
+          "openingHours": "Segunda-feira: 14:00 – 22:00\nTerça-feira: 14:00 – 22:00\nQuarta-feira: 14:00 – 22:00\nQuinta-feira: 14:00 – 22:00\nSexta-feira: 14:00 – 22:00\nSábado: 14:00 – 20:30\nDomingo: 14:00 – 20:30",
+          "bouldering": true,
+          "lead": true,
+          "topRope": null,
+          "autoBelay": true,
+          "boards": [],
+          "verifiedAt": "2026-11-12T00:00:00Z",
+          "references": [
+            {
+              "url": "https://rockclimbingportugal.com/gyms/gym/the-west-climbing-center",
+              "checkedAt": "2026-11-12T00:00:00Z",
+              "note": "Rock Climbing Portugal — location and listed climbing facilities."
+            },
+            {
+              "url": "http://www.thewestclimbing.com/",
+              "checkedAt": "2026-11-12T00:00:00Z",
+              "note": "Public visits, booking or day-pass information checked."
+            }
+          ],
+          "externalIds": [
+            {
+              "source": "ROCK_CLIMBING_PORTUGAL",
+              "id": "the-west-climbing-center"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "revision": 1,
+      "record": {
+        "id": "b3daea67-fe57-5814-b9d7-b2932f8eac23",
+        "revision": 0,
+        "kind": "CLIMBING_FACILITY",
+        "parentId": null,
+        "name": "Vertical Escalada",
+        "description": "",
+        "visibility": "PUBLIC",
+        "stage": "POTENTIAL_UNVISITED",
+        "generated": false,
+        "spatial": {
+          "point": {
+            "type": "Point",
+            "coordinates": [
+              -8.4815807,
+              37.1469612
+            ]
+          },
+          "footprint": null,
+          "precision": "APPROXIMATE",
+          "horizontalUncertaintyMetres": 30,
+          "evidenceIds": []
+        },
+        "grade": null,
+        "characteristics": [],
+        "sources": [],
+        "media": [],
+        "establishment": [],
+        "sectorIds": [],
+        "sectorId": null,
+        "parkingId": null,
+        "segmentIds": [],
+        "line": null,
+        "facility": {
+          "status": "OPEN",
+          "access": "PUBLIC",
+          "accessNotes": "",
+          "address": "R. Eça de Queiroz, 8400-018 Estômbar, Portugal",
+          "website": "https://links.verticalescalada.pt/",
+          "openingHours": "Segunda-feira: 17:00 – 22:00\nTerça-feira: 17:00 – 22:00\nQuarta-feira: 17:00 – 22:00\nQuinta-feira: 17:00 – 22:00\nSexta-feira: 17:00 – 22:00\nSábado: 10:00 – 18:00\nDomingo: 10:00 – 18:00",
+          "bouldering": true,
+          "lead": null,
+          "topRope": null,
+          "autoBelay": null,
+          "boards": [],
+          "verifiedAt": "2026-11-12T00:00:00Z",
+          "references": [
+            {
+              "url": "https://rockclimbingportugal.com/gyms/gym/vertical-escalada",
+              "checkedAt": "2026-11-12T00:00:00Z",
+              "note": "Rock Climbing Portugal — location and listed climbing facilities."
+            },
+            {
+              "url": "https://links.verticalescalada.pt/",
+              "checkedAt": "2026-11-12T00:00:00Z",
+              "note": "Public visits, booking or day-pass information checked."
+            }
+          ],
+          "externalIds": [
+            {
+              "source": "ROCK_CLIMBING_PORTUGAL",
+              "id": "vertical-escalada"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "revision": 1,
+      "record": {
+        "id": "06055a50-5f8b-5474-b0f7-dcb5b396c20b",
+        "revision": 0,
+        "kind": "CLIMBING_FACILITY",
+        "parentId": null,
+        "name": "Vertical Wall Climbing Lisbon",
+        "description": "",
+        "visibility": "PRIVATE",
+        "stage": "POTENTIAL_UNVISITED",
+        "generated": false,
+        "spatial": {
+          "point": {
+            "type": "Point",
+            "coordinates": [
+              -9.1677204,
+              38.7907943
+            ]
+          },
+          "footprint": null,
+          "precision": "APPROXIMATE",
+          "horizontalUncertaintyMetres": 30,
+          "evidenceIds": []
+        },
+        "grade": null,
+        "characteristics": [],
+        "sources": [],
+        "media": [],
+        "establishment": [],
+        "sectorIds": [],
+        "sectorId": null,
+        "parkingId": null,
+        "segmentIds": [],
+        "line": null,
+        "facility": {
+          "status": "UNKNOWN",
+          "access": "UNKNOWN",
+          "accessNotes": "Public access and current operation need confirmation before publication.",
+          "address": "Edifício Lobo Rua Angola 1 Frente, 2620-036 Olival Basto, Portugal",
+          "website": null,
+          "openingHours": "Segunda-feira: 14:00 – 22:00\nTerça-feira: 14:00 – 22:00\nQuarta-feira: 14:00 – 22:00\nQuinta-feira: 14:00 – 22:00\nSexta-feira: 14:00 – 22:00\nSábado: 11:00 – 19:00\nDomingo: 14:00 – 19:00",
+          "bouldering": true,
+          "lead": null,
+          "topRope": null,
+          "autoBelay": null,
+          "boards": [],
+          "verifiedAt": null,
+          "references": [
+            {
+              "url": "https://rockclimbingportugal.com/gyms/gym/vertical-wall-climbing-lisbon",
+              "checkedAt": "2026-11-12T00:00:00Z",
+              "note": "Rock Climbing Portugal — location and listed climbing facilities."
+            }
+          ],
+          "externalIds": [
+            {
+              "source": "ROCK_CLIMBING_PORTUGAL",
+              "id": "vertical-wall-climbing-lisbon"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "revision": 1,
+      "record": {
+        "id": "637807a2-a45a-5105-8a32-1b88fdbf9592",
+        "revision": 0,
+        "kind": "CLIMBING_FACILITY",
+        "parentId": null,
+        "name": "Escala25",
+        "description": "",
+        "visibility": "PUBLIC",
+        "stage": "POTENTIAL_UNVISITED",
+        "generated": false,
+        "spatial": {
+          "point": {
+            "type": "Point",
+            "coordinates": [
+              -9.1788072,
+              38.7003533
+            ]
+          },
+          "footprint": null,
+          "precision": "APPROXIMATE",
+          "horizontalUncertaintyMetres": 30,
+          "evidenceIds": []
+        },
+        "grade": null,
+        "characteristics": [],
+        "sources": [],
+        "media": [],
+        "establishment": [],
+        "sectorIds": [],
+        "sectorId": null,
+        "parkingId": null,
+        "segmentIds": [],
+        "line": null,
+        "facility": {
+          "status": "OPEN",
+          "access": "PUBLIC",
+          "accessNotes": "",
+          "address": "Avenida da Índia, Pte. 25 de Abril 52 Pilar 7, 1300-299 Lisboa, Portugal",
+          "website": "https://escala25.com/",
+          "openingHours": "Segunda-feira: 2:00 ��� 6:00 PM\nTerça-feira: 10:00 – 21:00\nQuarta-feira: 10:00 – 21:00\nQuinta-feira: 10:00 – 21:00\nSexta-feira: 10:00 – 21:00\nSábado: 10:00 – 18:00\nDomingo: 10:00 – 18:00",
+          "bouldering": true,
+          "lead": true,
+          "topRope": null,
+          "autoBelay": null,
+          "boards": [],
+          "verifiedAt": "2026-11-12T00:00:00Z",
+          "references": [
+            {
+              "url": "https://rockclimbingportugal.com/gyms/gym/escala25",
+              "checkedAt": "2026-11-12T00:00:00Z",
+              "note": "Rock Climbing Portugal — location and listed climbing facilities."
+            },
+            {
+              "url": "https://escala25.com/",
+              "checkedAt": "2026-11-12T00:00:00Z",
+              "note": "Public visits, booking or day-pass information checked."
+            }
+          ],
+          "externalIds": [
+            {
+              "source": "ROCK_CLIMBING_PORTUGAL",
+              "id": "escala25"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "revision": 1,
+      "record": {
+        "id": "627e4342-e2d5-5381-b40c-1e8ee292629a",
+        "revision": 0,
+        "kind": "CLIMBING_FACILITY",
+        "parentId": null,
+        "name": "IN WALL climbing center - Rocódromo Setúbal",
+        "description": "",
+        "visibility": "PUBLIC",
+        "stage": "POTENTIAL_UNVISITED",
+        "generated": false,
+        "spatial": {
+          "point": {
+            "type": "Point",
+            "coordinates": [
+              -8.872761500000001,
+              38.533143
+            ]
+          },
+          "footprint": null,
+          "precision": "APPROXIMATE",
+          "horizontalUncertaintyMetres": 30,
+          "evidenceIds": []
+        },
+        "grade": null,
+        "characteristics": [],
+        "sources": [],
+        "media": [],
+        "establishment": [],
+        "sectorIds": [],
+        "sectorId": null,
+        "parkingId": null,
+        "segmentIds": [],
+        "line": null,
+        "facility": {
+          "status": "OPEN",
+          "access": "PUBLIC",
+          "accessNotes": "",
+          "address": "Av. do Alentejo 20 armazém E, 2910-381 Setúbal, Portugal",
+          "website": "https://inwallclimbing.pt/",
+          "openingHours": "Segunda-feira: 12:00 – 22:00\nTerça-feira: 12:00 – 22:00\nQuarta-feira: 12:00 – 22:00\nQuinta-feira: 12:00 – 22:00\nSexta-feira: 12:00 – 22:00\nSábado: 10:00 – 18:00\nDomingo: 10:00 – 18:00",
+          "bouldering": true,
+          "lead": true,
+          "topRope": null,
+          "autoBelay": true,
+          "boards": [],
+          "verifiedAt": "2026-11-12T00:00:00Z",
+          "references": [
+            {
+              "url": "https://rockclimbingportugal.com/gyms/gym/in-wall-climbing-center-rocodromo-setubal",
+              "checkedAt": "2026-11-12T00:00:00Z",
+              "note": "Rock Climbing Portugal — location and listed climbing facilities."
+            },
+            {
+              "url": "https://inwallclimbing.pt/",
+              "checkedAt": "2026-11-12T00:00:00Z",
+              "note": "Public visits, booking or day-pass information checked."
+            },
+            {
+              "url": "https://inwallclimbing.pt/",
+              "checkedAt": "2026-11-12T00:00:00Z",
+              "note": "Operator confirms bouldering, roped climbing and auto-belay; directory omits ropes."
+            }
+          ],
+          "externalIds": [
+            {
+              "source": "ROCK_CLIMBING_PORTUGAL",
+              "id": "in-wall-climbing-center-rocodromo-setubal"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "revision": 1,
+      "record": {
+        "id": "8ab1ea7c-0c70-5437-87ef-615c8edbc31b",
+        "revision": 0,
+        "kind": "CLIMBING_FACILITY",
+        "parentId": null,
+        "name": "Núcleo de Montanha de Espinho",
+        "description": "",
+        "visibility": "PRIVATE",
+        "stage": "POTENTIAL_UNVISITED",
+        "generated": false,
+        "spatial": {
+          "point": {
+            "type": "Point",
+            "coordinates": [
+              -8.6223186,
+              40.9987219
+            ]
+          },
+          "footprint": null,
+          "precision": "APPROXIMATE",
+          "horizontalUncertaintyMetres": 30,
+          "evidenceIds": []
+        },
+        "grade": null,
+        "characteristics": [],
+        "sources": [],
+        "media": [],
+        "establishment": [],
+        "sectorIds": [],
+        "sectorId": null,
+        "parkingId": null,
+        "segmentIds": [],
+        "line": null,
+        "facility": {
+          "status": "UNKNOWN",
+          "access": "UNKNOWN",
+          "accessNotes": "Public access and current operation need confirmation before publication.",
+          "address": "R. da Nave, 4500-054 Espinho, Portugal",
+          "website": "https://montanha.org/",
+          "openingHours": "Segunda-feira: 18:00 – 23:00\nTerça-feira: 09:00 – 00:00\nQuarta-feira: 18:00 – 23:00\nQuinta-feira: 09:00 – 00:00\nSexta-feira: 18:00 – 23:00\nSábado: 09:00 – 13:00\nDomingo: Fechado",
+          "bouldering": true,
+          "lead": true,
+          "topRope": null,
+          "autoBelay": null,
+          "boards": [],
+          "verifiedAt": null,
+          "references": [
+            {
+              "url": "https://rockclimbingportugal.com/gyms/gym/nucleo-de-montanha-de-espinho",
+              "checkedAt": "2026-11-12T00:00:00Z",
+              "note": "Rock Climbing Portugal — location and listed climbing facilities."
+            }
+          ],
+          "externalIds": [
+            {
+              "source": "ROCK_CLIMBING_PORTUGAL",
+              "id": "nucleo-de-montanha-de-espinho"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "revision": 1,
+      "record": {
+        "id": "61c6a852-c40d-5b34-927f-4fd67cc19314",
+        "revision": 0,
+        "kind": "CLIMBING_FACILITY",
+        "parentId": null,
+        "name": "Rocodroomo 100 Vertigens",
+        "description": "",
+        "visibility": "PRIVATE",
+        "stage": "POTENTIAL_UNVISITED",
+        "generated": false,
+        "spatial": {
+          "point": {
+            "type": "Point",
+            "coordinates": [
+              -7.501375199999999,
+              39.8182514
+            ]
+          },
+          "footprint": null,
+          "precision": "APPROXIMATE",
+          "horizontalUncertaintyMetres": 30,
+          "evidenceIds": []
+        },
+        "grade": null,
+        "characteristics": [],
+        "sources": [],
+        "media": [],
+        "establishment": [],
+        "sectorIds": [],
+        "sectorId": null,
+        "parkingId": null,
+        "segmentIds": [],
+        "line": null,
+        "facility": {
+          "status": "UNKNOWN",
+          "access": "UNKNOWN",
+          "accessNotes": "Public access and current operation need confirmation before publication.",
+          "address": "Praceta Dr. Manuel Pires Bento, 6000-140 Castelo Branco, Portugal",
+          "website": null,
+          "openingHours": "Segunda-feira: Fechado\nTerça-feira: 17:00 – 20:00\nQuarta-feira: 15:00 – 20:00\nQuinta-feira: 17:00 – 20:00\nSexta-feira: 17:00 – 20:00\nSábado: Fechado\nDomingo: Fechado",
+          "bouldering": true,
+          "lead": null,
+          "topRope": null,
+          "autoBelay": null,
+          "boards": [],
+          "verifiedAt": null,
+          "references": [
+            {
+              "url": "https://rockclimbingportugal.com/gyms/gym/rocodroomo-100-vertigens",
+              "checkedAt": "2026-11-12T00:00:00Z",
+              "note": "Rock Climbing Portugal — location and listed climbing facilities."
+            }
+          ],
+          "externalIds": [
+            {
+              "source": "ROCK_CLIMBING_PORTUGAL",
+              "id": "rocodroomo-100-vertigens"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "revision": 1,
+      "record": {
+        "id": "ff69dc65-884f-5003-89dd-cfab2c130fd3",
+        "revision": 0,
+        "kind": "CLIMBING_FACILITY",
+        "parentId": null,
+        "name": "Trama – Climbing, Café & Culture",
+        "description": "Board-only climbing studio with Kilter Board and Tension Board 2. Also known as Trama Plural.",
+        "visibility": "PUBLIC",
+        "stage": "POTENTIAL_UNVISITED",
+        "generated": false,
+        "spatial": {
+          "point": {
+            "type": "Point",
+            "coordinates": [
+              -9.131015,
+              38.7394837
+            ]
+          },
+          "footprint": null,
+          "precision": "APPROXIMATE",
+          "horizontalUncertaintyMetres": 30,
+          "evidenceIds": []
+        },
+        "grade": null,
+        "characteristics": [],
+        "sources": [],
+        "media": [],
+        "establishment": [],
+        "sectorIds": [],
+        "sectorId": null,
+        "parkingId": null,
+        "segmentIds": [],
+        "line": null,
+        "facility": {
+          "status": "OPEN",
+          "access": "PUBLIC",
+          "accessNotes": "Public climbing studio; Wellhub access is also listed. Confirm admission with the venue.",
+          "address": "Rua Abade Faria 28F, 1900-004 Lisboa, Portugal",
+          "website": "https://www.instagram.com/trama_plural/",
+          "openingHours": "Mo 17:00–22:30; Tu–Sa 09:30–22:30; Su 09:30–18:00",
+          "bouldering": true,
+          "lead": false,
+          "topRope": false,
+          "autoBelay": false,
+          "boards": [
+            "KILTER",
+            "TENSION_2"
+          ],
+          "verifiedAt": "2026-11-12T00:00:00Z",
+          "references": [
+            {
+              "url": "https://wellhub.com/pt-pt/search/partners/trama-climbing-cafe-culture/",
+              "checkedAt": "2026-11-12T00:00:00Z",
+              "note": "Venue address, map coordinates, operating hours and both board types."
+            },
+            {
+              "url": "https://cruxcoach.org/de/boards/list.html",
+              "checkedAt": "2026-11-12T00:00:00Z",
+              "note": "Trama (Kilter) and Trama Plural (Tension) are the same venue; board-only use confirmed by the user."
+            }
+          ],
+          "externalIds": [
+            {
+              "source": "OPERATOR",
+              "id": "instagram:trama_plural"
+            },
+            {
+              "source": "BOARD_DIRECTORY",
+              "id": "cruxcoach:Trama:Kilter"
+            },
+            {
+              "source": "BOARD_DIRECTORY",
+              "id": "cruxcoach:Trama Plural:Tension"
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

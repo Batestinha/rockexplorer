@@ -1,14 +1,16 @@
+import type {FacilityDetails} from '../climbing/facility.js';
 import type {PlaceKind} from './presentation-types.js';
 export type HierarchyPlace={placeId:string;parentPlaceId:string|null;name:string;kind:PlaceKind;location?:{coordinates:[number,number]}|null|undefined;labelPoint?:{coordinates:[number,number]}|null|undefined;
   /** The position is only a guide sketch's arrangement around an anchor: drawn so, but not surveyed. */
   sketch?:boolean|undefined;
+  facility?:FacilityDetails|undefined;
   protectionStyle?:'SPORT'|'TRAD'|'MIXED'|'UNKNOWN'|undefined;
   /** A sketch point more than VERY_ROUGH_METRES in doubt (isVeryRough): shown faded with a dashed ring, inside its sector. */
   veryRough?:boolean|undefined};
 export type MapNodeV1={key:string;point:[number,number];bounds:[[number,number],[number,number]];immediateMemberCount:number;underlyingPlaceCount:number;children:{key:string;placeId:string;name:string;kind:PlaceKind;point:[number,number];underlyingPlaceCount:number}[];nextExpansionZoom:number|null}&({kind:'PLACE';placeId:string}|{kind:'COUNT_GROUP'});
 // Keep each named container visible through the user-selected fractional zoom.
 export const MAP_PLACE_EXPANSION_ZOOMS = {
-  REGION: 12.60469, AREA: 14.84809, SECTOR: 16.85221, CLIFF: 18, SEARCH_AREA: 12.60469, PLACE: 16.85221,
+  REGION: 12.60469, AREA: 14.84809, SECTOR: 16.85221, CLIMBING_FACILITY: 22, CLIFF: 18, SEARCH_AREA: 12.60469, PLACE: 16.85221,
 } as const;
 /** Boulders are too many to name on the map until it is this close. */
 export const MAP_BOULDER_LABEL_MINIMUM_ZOOM = 18;
@@ -28,7 +30,7 @@ export function mapHierarchyExpansion(places:readonly HierarchyPlace[],selectedI
   if(!current)return undefined;
   while(current&&!seen.has(current.placeId)){
     seen.add(current.placeId);
-    if(current.kind!=="BOULDER")path.unshift(current.placeId);
+    if(current.kind!=="BOULDER"&&current.kind!=="CLIMBING_FACILITY")path.unshift(current.placeId);
     current=current.parentPlaceId?byId.get(current.parentPlaceId):undefined;
   }
   return {openContainerIds:path};
@@ -51,7 +53,7 @@ function markerPoint(place: HierarchyPlace): Point | null {
 /** The same open/closed decision for markers, boundaries and sector access.
  * An empty sector can still open its access even without loaded boulders. */
 export function isMapContainerOpen(place:HierarchyPlace,zoom:number,opened?:ReadonlySet<string>,viewport?:MapNodeViewportBoundsV1):boolean {
-  if(place.kind==='BOULDER')return false;
+  if(place.kind==='BOULDER'||place.kind==='CLIMBING_FACILITY')return false;
   if(place.kind==='PLACE')return true;
   const level=Number(Math.max(0,Math.min(MAX_ZOOM,zoom)).toFixed(5));
   return opened?opened.has(place.placeId):level>MAP_PLACE_EXPANSION_ZOOMS[place.kind]||place.kind!=='SECTOR'&&!markerPoint(place);
@@ -78,7 +80,7 @@ export function buildMapNodesV1(places: readonly HierarchyPlace[], zoom: number,
   viewport?: MapNodeViewportBoundsV1, expansion?:MapHierarchyExpansion): MapNodeV1[] {
   const byId = new Map(places.map(place => [place.placeId, place]));
   const children = new Map<string, HierarchyPlace[]>();
-  for (const place of places) if (place.parentPlaceId && byId.has(place.parentPlaceId)) {
+  for (const place of places) if (place.kind!=='CLIMBING_FACILITY'&&place.parentPlaceId && byId.has(place.parentPlaceId)) {
     const values = children.get(place.parentPlaceId) ?? [];
     values.push(place); children.set(place.parentPlaceId, values);
   }
@@ -130,7 +132,7 @@ export function buildMapNodesV1(places: readonly HierarchyPlace[], zoom: number,
           name:child.name,kind:child.kind,point,underlyingPlaceCount:measure(child).count}]:[];
       }),nextExpansionZoom:descendants.length?Math.floor(threshold)+1:null});
   };
-  for (const place of places) if (!place.parentPlaceId || !byId.has(place.parentPlaceId)) visit(place);
+  for (const place of places) if (place.kind==='CLIMBING_FACILITY'||!place.parentPlaceId || !byId.has(place.parentPlaceId)) visit(place);
   return nodes.sort((a,b)=>a.key.localeCompare(b.key));
 }
 

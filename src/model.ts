@@ -1,3 +1,4 @@
+import type {FacilityDetails} from './climbing/facility.js';
 import {z} from 'zod';
 
 export type ExplorerPathEntry = {id:string;name:string;kind:string};
@@ -11,7 +12,7 @@ export type ExplorerNode = {
   badges?:readonly ExplorerBadge[]|undefined;
   thumbnail?:{url:string;alt:string}|undefined;
   /** Recorded protection, when the application's inventory supplies it. */
-  protectionStyle?:'SPORT'|'TRAD'|'MIXED'|'UNKNOWN'|undefined;
+  facility?:FacilityDetails|undefined;protectionStyle?:'SPORT'|'TRAD'|'MIXED'|'UNKNOWN'|undefined;
 };
 export type ExplorerListMode = 'tree'|'flat';
 export type ExplorerSort = 'path'|'last-edit'|'grade';

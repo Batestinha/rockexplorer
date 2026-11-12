@@ -1,5 +1,6 @@
 import {TopoPresentationSchema} from '../model.js';
 import {z} from 'zod';
+import {emptyFacility} from './facility.js';
 import {normalizeGrade} from './grade-normalize.js';
 import {convertRouteGrade} from './route-grades.js';
 import {isClimb,isRopedClimb} from './roped-model.js';
@@ -102,7 +103,7 @@ export function resolveRecordState(state:RecordState):ClimbingRecord{
   // stated earlier instead of keeping ones that no longer reproduce the line.
   if(Object.hasOwn(state.corrections,'line')&&!Object.hasOwn(state.corrections,'pathSections'))delete fields.pathSections;
   if(stated&&!Object.hasOwn(stated,'pathSections')&&!Object.hasOwn(state.corrections,'pathSections')&&!Object.hasOwn(state.derivations??{},'pathSections'))delete fields.pathSections;
-  for(const field of ['roped','route','pitch','cliff'] as const)if(stated&&!Object.hasOwn(stated,field)&&!Object.hasOwn(state.corrections,field)&&!Object.hasOwn(state.derivations??{},field))delete fields[field];
+  for(const field of ['roped','route','pitch','cliff','facility'] as const)if(stated&&!Object.hasOwn(stated,field)&&!Object.hasOwn(state.corrections,field)&&!Object.hasOwn(state.derivations??{},field))delete fields[field];
   if(active.length){
     if(!Object.hasOwn(state.corrections,'sources'))fields.sources=active.flatMap(c=>c.fields.sources)
       .filter((s,i,all)=>all.findIndex(other=>other.sourceId===s.sourceId&&other.subjectId===s.subjectId)===i);
@@ -123,11 +124,12 @@ export function resolveRecordState(state:RecordState):ClimbingRecord{
     if(!Object.hasOwn(state.corrections,'characteristics'))fields.characteristics=[];
     if(!Object.hasOwn(state.corrections,'media'))fields.media=[];
     if(!Object.hasOwn(state.corrections,'grade'))fields.grade=null;
-    for(const field of ['roped','route','pitch','cliff'] as const)if(!Object.hasOwn(state.corrections,field))delete fields[field];
+    for(const field of ['roped','route','pitch','cliff','facility'] as const)if(!Object.hasOwn(state.corrections,field))delete fields[field];
     if(!Object.keys(state.corrections).length)fields.stage='ARCHIVED';
     else {if(!Object.hasOwn(state.corrections,'stage'))fields.stage='POTENTIAL_UNVISITED';
       if(!Object.hasOwn(state.corrections,'visibility'))fields.visibility='PRIVATE';}
   }
+  if(fields.kind==='CLIMBING_FACILITY'&&!fields.facility){fields.facility=emptyFacility();if(!active.length&&!state.createdByHuman)fields.visibility='PRIVATE';}
   if(state.providerMedia?.length){
     const managed=new Set(state.providerMedia.flatMap(snapshot=>snapshot.assetIds)),suppressed=new Set(state.suppressedMediaIds??[]);
     const choices=new Map((state.corrections.media??[]).map(media=>[media.id,media]));

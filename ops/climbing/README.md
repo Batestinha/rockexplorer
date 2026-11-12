@@ -40,3 +40,8 @@ next argument applies that exact snapshot through the owner store and change
 feed. Reusing the mutation UUID returns its receipt. The repair retains record
 IDs, aliases, source claims and human corrections. Deploy consumers that accept
 the optional `sourceAccess` and `unmapped` fields before applying it.
+
+`operator.js import-facilities preview|apply <private-manifest.json>` processes
+explicitly reviewed public-facility entries through the owner's contribution
+resolver. Preview first and retain the exact manifest hash and receipts. See
+`docs/climbing-facilities.md`; no live directory scraping runs in the service.

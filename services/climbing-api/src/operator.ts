@@ -21,6 +21,7 @@ import {repairSourceIntegrity} from './repair-source-integrity.js';
 import {repairAccessParents} from './repair-access-parents.js';
 import {approachNetworkFromEnvironment} from './approach-network-client.js';
 import {summarizeImportFindings} from './import-findings.js';
+import {importFacilities} from './facility-import.js';
 import {resetCorrections} from './reset-corrections.js';
 
 async function privateInput(path:string,maximum:number){
@@ -29,7 +30,7 @@ async function privateInput(path:string,maximum:number){
   try{const st=await fd.stat();if(!st.isFile()||st.size<1||st.size>maximum||(st.mode&0o077)!==0)throw Error('Invalid private input');
     return await fd.readFile('utf8');}finally{await fd.close();}
 }
-const command=z.enum(['migrate','approach-terminals','repair-unbacked-corrections','convert','plan','backfill','compare','refresh-sector-outlines','refresh-grades','repair-grouping','repair-container-hierarchy','restore-access-metadata','repair-source-access','repair-source-integrity','repair-access-parents','import-findings','reset-corrections']).parse(process.argv[2]);
+const command=z.enum(['migrate','import-facilities','approach-terminals','repair-unbacked-corrections','convert','plan','backfill','compare','refresh-sector-outlines','refresh-grades','repair-grouping','repair-container-hierarchy','restore-access-metadata','repair-source-access','repair-source-integrity','repair-access-parents','import-findings','reset-corrections']).parse(process.argv[2]);
 let pool:pg.Pool|undefined;
 try{
   if(command==='convert'){
@@ -50,10 +51,12 @@ try{
     if(command==='migrate'){
       const exists=(await pool.query("SELECT to_regclass('climbing.migrations') relation")).rows[0].relation;
       let version=exists?Number((await pool.query('SELECT max(version) version FROM climbing.migrations')).rows[0].version):0;
-      for(const [next,file] of [[1,'001_core.sql'],[2,'002_backfill.sql'],[3,'003_read_scope.sql'],[4,'004_projection_scope.sql'],[5,'005_source_ledger.sql'],[6,'006_editor_archive.sql'],[7,'007_editor_evidence.sql'],[8,'008_grouping.sql'],[9,'009_media_providers.sql'],[10,'010_container_levels.sql'],[11,'011_import_findings.sql'],[12,'012_reference_trigger_paths.sql'],[13,'013_outline_reconciler.sql'],[14,'014_approach_terminals.sql'],[15,'015_roped_climbing.sql']] as const)if(version<next){
+      for(const [next,file] of [[1,'001_core.sql'],[2,'002_backfill.sql'],[3,'003_read_scope.sql'],[4,'004_projection_scope.sql'],[5,'005_source_ledger.sql'],[6,'006_editor_archive.sql'],[7,'007_editor_evidence.sql'],[8,'008_grouping.sql'],[9,'009_media_providers.sql'],[10,'010_container_levels.sql'],[11,'011_import_findings.sql'],[12,'012_reference_trigger_paths.sql'],[13,'013_outline_reconciler.sql'],[14,'014_approach_terminals.sql'],[15,'015_roped_climbing.sql'],[16,'016_climbing_facilities.sql']] as const)if(version<next){
         await pool.query(await readFile(new URL('../../../db/climbing/'+file,import.meta.url),'utf8'));version=next;
       }
       console.info(JSON.stringify({schema:'climbing',version}));
+    }else if(command==='import-facilities'){
+      console.info(JSON.stringify(await importFacilities(pool,z.enum(['preview','apply']).parse(process.argv[3]),JSON.parse(await privateInput(z.string().parse(process.argv[4]),4*1024*1024)))));
     }else if(command==='refresh-sector-outlines'){
       // `refresh-sector-outlines <mutation-uuid> [all]`: a forced outline pass; `all` republishes every shape.
       console.info(JSON.stringify(await refreshSectorOutlines(pool,z.string().uuid().parse(process.argv[3]),

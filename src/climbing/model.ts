@@ -8,6 +8,7 @@ import {AccessMetadataSchema} from './access-metadata.js';
 import {SourceAccessEstimateSchema} from './access-notes.js';
 import {RopedClimbSchema,RouteStructureSchema,PitchStructureSchema,CliffDetailsSchema,isClimb,isRopedClimb,routePathReferences} from './roped-model.js';
 import {RouteGradeConversionSchema} from './route-grades.js';
+import {FacilityDetailsSchema,publicClimbingFacility} from './facility.js';
 export {CoordinateSchema,PointSchema} from './source-common.js';
 
 /** IDs are opaque and permanent. Old links are aliases, never display names. */
@@ -23,7 +24,7 @@ export const FootprintSchema=z.union([PolygonSchema,MultiPolygonSchema]);
 export const VisibilitySchema=z.enum(['PRIVATE','MEMBERS','PUBLIC']);
 export type Visibility=z.infer<typeof VisibilitySchema>;
 export const DevelopmentStageSchema=z.enum(['POTENTIAL_UNVISITED','SCOUTED','DEVELOPMENT_STARTED','DEVELOPMENT_ADVANCED','BUSTED','ARCHIVED']);
-export const ClimbingKindSchema=z.enum(['REGION','AREA','SECTOR','SEARCH_AREA','PLACE','BOULDER','LOW_CLIFF','PROBLEM','CLIFF','ROUTE','PITCH','PARKING','APPROACH','PATH_SEGMENT']);
+export const ClimbingKindSchema=z.enum(['REGION','AREA','SECTOR','SEARCH_AREA','PLACE','BOULDER','LOW_CLIFF','PROBLEM','CLIFF','ROUTE','PITCH','CLIMBING_FACILITY','PARKING','APPROACH','PATH_SEGMENT']);
 export type ClimbingKind=z.infer<typeof ClimbingKindSchema>;
 /** The organizational hierarchy has exactly three levels. Source terminology
  * remains evidence; it cannot add extra canonical container levels. Search
@@ -34,6 +35,7 @@ export const PARENT_KINDS:Record<ClimbingKind,readonly ClimbingKind[]>={
   SEARCH_AREA:['REGION','AREA','SECTOR','SEARCH_AREA'],PLACE:['REGION','AREA','SECTOR','PLACE'],BOULDER:['SECTOR'],
   LOW_CLIFF:['SECTOR'],PROBLEM:['BOULDER','LOW_CLIFF','SECTOR','AREA'],
   CLIFF:['SECTOR'],ROUTE:['CLIFF','SECTOR'],PITCH:['ROUTE'],
+  CLIMBING_FACILITY:['REGION','AREA'],
   PARKING:['REGION','AREA'],APPROACH:['REGION','AREA'],PATH_SEGMENT:['REGION','AREA','SECTOR'],
 };
 /** Where an approach or parking of this sector belongs: the sector's nearest
@@ -107,6 +109,7 @@ export const ClimbingRecordSchema=z.object({
   /** Versioned roped records; raw grades remain in source contributions or human corrections. */
   roped:RopedClimbSchema.optional(),route:RouteStructureSchema.optional(),pitch:PitchStructureSchema.optional(),cliff:CliffDetailsSchema.optional(),
   gradeConversion:RouteGradeConversionSchema.optional(),
+  facility:FacilityDetailsSchema.optional(),
   /** The number a guide prints beside a problem ("1", "2'"); topos show it when every drawn problem on the boulder has one. */
   printedLabel:z.string().trim().min(1).max(24).nullable().optional(),
   /** A variant of another problem on the same boulder (a stand start, another finish, an eliminate): listed under it. */
@@ -136,6 +139,9 @@ export const ClimbingRecordSchema=z.object({
 }).strict().superRefine((record,ctx)=>{
   const issue=(message:string)=>ctx.addIssue({code:'custom',message});
   if(record.parentId===record.id)issue('A record cannot parent itself');
+  if(record.facility&&record.kind!=='CLIMBING_FACILITY')issue('Gym details belong to a climbing facility');
+  if(record.kind==='CLIMBING_FACILITY'&&!record.facility)issue('A climbing facility needs gym details');
+  if(record.kind==='CLIMBING_FACILITY'&&record.visibility==='PUBLIC'&&!publicClimbingFacility(record.facility))issue('Public gym listings require an open facility with public access');
   if(record.kind==='APPROACH'){
     if(!record.sectorId||record.sectorIds.length)issue('A complete approach has exactly one owning sector');
     if(record.line)issue('An approach resolves its line from ordered shared segments');

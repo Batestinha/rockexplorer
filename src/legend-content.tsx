@@ -7,6 +7,7 @@ import {PlaceSymbol,SketchOutlineSymbol,SketchRingSymbol,VeryRoughSymbol} from '
 import {VERY_ROUGH_METRES} from './climbing/very-rough.js';
 import {lifecyclePresentation,placeKindPresentation} from './map/presentation-registry.js';
 import type {PlaceLifecycle} from './map/vocabulary.js';
+import {PlaceArtworkSymbol} from './PlaceArtworkSymbol.js';
 import {RopedSymbol} from './RopedSymbol.js';
 
 /**
@@ -14,10 +15,10 @@ import {RopedSymbol} from './RopedSymbol.js';
  * kinds are shown, which switches it offers, its boundary colours) and appends its own groups; the
  * rows, symbols, wording and order of everything both apps show come from here.
  */
-export type LegendPlaceKind='BOULDER'|'CLIFF'|'SECTOR'|'AREA'|'REGION';
-export const LEGEND_PLACE_KINDS:readonly LegendPlaceKind[]=['BOULDER','CLIFF','SECTOR','AREA','REGION'];
-export type LegendContainerKind=Exclude<LegendPlaceKind,'BOULDER'>;
-export const LEGEND_PLACES_DESCRIPTION='Boulders and the sectors, areas and regions that organise them.';
+export type LegendPlaceKind='BOULDER'|'CLIFF'|'CLIMBING_FACILITY'|'SECTOR'|'AREA'|'REGION';
+export const LEGEND_PLACE_KINDS:readonly LegendPlaceKind[]=['BOULDER','CLIFF','CLIMBING_FACILITY','SECTOR','AREA','REGION'];
+export type LegendContainerKind=Exclude<LegendPlaceKind,'BOULDER'|'CLIMBING_FACILITY'>;
+export const LEGEND_PLACES_DESCRIPTION='Climbing gyms, natural climbing and the sectors, areas and regions that organise it.';
 export const LEGEND_LIFECYCLE_DESCRIPTION='The picture and ring colour identify the object. The small badge shows its review or lifecycle stage.';
 export const SKETCH_RING_LABEL="Drawn from the guide's sketch · the real position is not known";
 export const SKETCH_OUTLINE_LABEL='Sector drawn where its sketch hangs · the real position is not known';
@@ -70,10 +71,11 @@ function PlacesLegendBody(options:PlacesLegendOptions) {
   return <>
     <Typography.Paragraph type="secondary">{t(options.description??LEGEND_PLACES_DESCRIPTION)}</Typography.Paragraph>
     {kinds.map(kind=>{
-      const color=kind==='BOULDER'?undefined:colors[kind];
+      const color=kind==='BOULDER'||kind==='CLIMBING_FACILITY'?undefined:colors[kind];
       return <div key={kind} data-legend-kind={kind}>
         {row(<><PlaceSymbol kind={kind} badge={false}/>{color?<i className="legend-container-boundary" aria-hidden="true" data-container-boundary={kind} style={{borderColor:color}}/>:null}</>,t(placeKindPresentation[kind].label),options.kindToggle?.(kind))}
         {kind==='CLIFF'?<div className="legend-sub-rows">{(['SPORT','TRAD','MIXED'] as const).map(style=><span className="legend-row" key={style}><RopedSymbol protectionStyle={style}/><span>{t({SPORT:'Sport',TRAD:'Traditional',MIXED:'Mixed protection'}[style])}</span></span>)}</div>:null}
+        {kind==='CLIMBING_FACILITY'?<div className="legend-sub-rows">{([{artwork:'GYM_BOULDERING',label:'Bouldering'}, {artwork:'GYM_ROPED',label:'Roped climbing'}, {artwork:'GYM_MIXED',label:'Bouldering and ropes'}] as const).map(({artwork,label})=><span className="legend-row" key={artwork}><PlaceArtworkSymbol artwork={artwork}/><span>{t(label)}</span></span>)}</div>:null}
         {kind==='BOULDER'&&sketch?<div className="legend-sub-rows"><span className="legend-row"><SketchRingSymbol/><span>{t(SKETCH_RING_LABEL)}</span></span>
           <span className="legend-row"><VeryRoughSymbol/><span>{veryRoughText(VERY_ROUGH_LABEL,t)}</span></span></div>:null}
         {kind==='SECTOR'&&sketch?<div className="legend-sub-rows"><span className="legend-row"><SketchOutlineSymbol color={color}/><span>{t(SKETCH_OUTLINE_LABEL)}</span></span></div>:null}

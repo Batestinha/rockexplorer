@@ -2,6 +2,8 @@ import type {AreaArtwork,CandidateMarkerPresentation,PlaceKind,SearchAreaPresent
 import {boulderSvg,parkingSvg,rockClusterSvg,rockfallReceivingSvg,weatheredBedrockSvg} from './place-artwork-svg.js';
 import {ropedArtworkSvg,ropedArtwork,type RopedArtworkKey} from './roped-artwork.js';
 
+import {artificialClimbingSvg} from './facility-artwork-svg.js';
+import {facilityCapabilities,type FacilityDetails} from '../climbing/facility.js';
 import {protectionGearGeometry,protectionGearSvg,type ProtectionGear} from './protection-gear.js';
 
 /** One short shared URL per artwork; data URLs only where object URLs are unavailable. */
@@ -34,14 +36,18 @@ export const VERY_ROUGH_RING_IMAGE='rockexplorer-very-rough-ring';
  * pipeline, is a boulder. A magnifying glass identifies every opportunity;
  * saved development boulders keep their plain artwork.
  */
-export type PlaceArtworkKey=RopedArtworkKey|'MACHINE_CLIFF'|'BOULDER'|'MACHINE_BOULDER'|AreaArtwork|'MANUAL_SEARCH_AREA'|'GUIDE_WHEREABOUTS';
+export type PlaceArtworkKey='CLIMBING_FACILITY'|'GYM_BOULDERING'|'GYM_ROPED'|'GYM_MIXED'|RopedArtworkKey|'MACHINE_CLIFF'|'BOULDER'|'MACHINE_BOULDER'|AreaArtwork|'MANUAL_SEARCH_AREA'|'GUIDE_WHEREABOUTS';
 /** Candidate feeds never classify protection. Saved places may carry the owner’s recorded summary. */
 export type PlaceObjectArtworkKey=PlaceArtworkKey;
-export const placeArtworkKeys=['CLIFF','SPORT_ROUTE','TRAD_ROUTE','MIXED_ROUTE','MACHINE_CLIFF','BOULDER','MACHINE_BOULDER','COMPLEX_CLUSTER','ROCKFALL_RECEIVING','EXPOSED_BEDROCK','UNCLASSIFIED','MANUAL_SEARCH_AREA','GUIDE_WHEREABOUTS'] as const satisfies readonly PlaceArtworkKey[];
+export const placeArtworkKeys=['CLIMBING_FACILITY','GYM_BOULDERING','GYM_ROPED','GYM_MIXED','CLIFF','SPORT_ROUTE','TRAD_ROUTE','MIXED_ROUTE','MACHINE_CLIFF','BOULDER','MACHINE_BOULDER','COMPLEX_CLUSTER','ROCKFALL_RECEIVING','EXPOSED_BEDROCK','UNCLASSIFIED','MANUAL_SEARCH_AREA','GUIDE_WHEREABOUTS'] as const satisfies readonly PlaceArtworkKey[];
 /** Kept for applications that still draw a generated whereabouts search area; sectors now carry their own sketch placement. */
 export const WHEREABOUTS_LABEL='Drawn where the guide\'s sketch hangs · the real position is not known';
 
 export const placeArtworkPresentation:Record<PlaceArtworkKey,{label:string;ring:string;url:string;magnifier:boolean;fillCircle?:boolean;protectionGear?:ProtectionGear}>={
+  CLIMBING_FACILITY:{label:'Climbing Gym',ring:'#087f8c',url:artworkUrl(artificialClimbingSvg),magnifier:false,fillCircle:true},
+  GYM_BOULDERING:{label:'Climbing Gym · Bouldering',ring:'#087f8c',url:artworkUrl(artificialClimbingSvg),magnifier:false,fillCircle:true,protectionGear:'BOULDER'},
+  GYM_ROPED:{label:'Climbing Gym · Roped climbing',ring:'#087f8c',url:artworkUrl(artificialClimbingSvg),magnifier:false,fillCircle:true,protectionGear:'SPORT'},
+  GYM_MIXED:{label:'Climbing Gym · Bouldering and ropes',ring:'#087f8c',url:artworkUrl(artificialClimbingSvg),magnifier:false,fillCircle:true,protectionGear:'BOULDER_ROPED'},
   CLIFF:{label:'Cliff',ring:'#855a32',url:artworkUrl(ropedArtworkSvg.CLIFF),magnifier:false,fillCircle:true},
   SPORT_ROUTE:{label:'Sport',ring:'#855a32',url:artworkUrl(ropedArtworkSvg.SPORT_ROUTE),magnifier:false,fillCircle:true,protectionGear:'SPORT'},
   TRAD_ROUTE:{label:'Traditional',ring:'#855a32',url:artworkUrl(ropedArtworkSvg.TRAD_ROUTE),magnifier:false,fillCircle:true,protectionGear:'TRAD'},
@@ -66,7 +72,9 @@ export function candidateArtwork(candidate:{candidateKind:CandidateMarkerPresent
 }
 /** Saved search areas carry their prospect on the current place contract. */
 export const placeProspect=(place:object):SearchAreaPresentation|undefined=>(place as {prospect?:SearchAreaPresentation}).prospect;
-export function placeArtwork(place:{kind:PlaceKind;prospect?:SearchAreaPresentation|undefined;sketch?:boolean|undefined;protectionStyle?:unknown}):PlaceObjectArtworkKey|undefined {
+export function placeArtwork(place:{kind:PlaceKind;prospect?:SearchAreaPresentation|undefined;sketch?:boolean|undefined;protectionStyle?:unknown;facility?:FacilityDetails|undefined}):PlaceObjectArtworkKey|undefined {
+  if(place.kind==='CLIMBING_FACILITY'){const {bouldering,roped}=facilityCapabilities(place.facility);
+    return bouldering&&roped?'GYM_MIXED':bouldering?'GYM_BOULDERING':roped?'GYM_ROPED':'CLIMBING_FACILITY';}
   if(place.kind==='CLIFF')return ropedArtwork(place.protectionStyle);
   if(place.kind==='BOULDER')return 'BOULDER';
   if(place.kind!=='SEARCH_AREA')return undefined;
@@ -107,7 +115,7 @@ export function loadPlaceArtwork():Promise<void> {
   ]).then(()=>undefined,error=>{loading=undefined;throw error;});
   return loading;
 }
-export const placeArtworkLoaded=()=>images.size===placeArtworkKeys.length+1&&gearImages.size===4;
+export const placeArtworkLoaded=()=>images.size===placeArtworkKeys.length+1&&gearImages.size===Object.keys(protectionGearSvg).length;
 /** Part of renderer image-cache keys, so plates drawn before decoding are replaced. */
 export const artworkRevision=()=>placeArtworkLoaded()?'art':'plate';
 
@@ -219,8 +227,8 @@ export function placeMarkerImage(key:PlaceArtworkKey,badge?:{color:string;glyph:
   if(presentation.magnifier)drawMagnifier(context);
   if(presentation.protectionGear){
     const gear=gearImages.get(presentation.protectionGear),g=protectionGearGeometry;
-    if(gear)context.drawImage(gear,g.cx-g.r,g.cy-g.r,g.r*2,g.r*2);
+    if(gear)context.drawImage(gear,g.cx-g.width/2,g.cy-g.height/2,g.width,g.height);
   }
-  if(badge)drawStageBadge(context,badge);
+  if(badge&&key!=='CLIMBING_FACILITY'&&!key.startsWith('GYM_'))drawStageBadge(context,badge);
   return markerPixels(context);
 }
