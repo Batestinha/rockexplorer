@@ -61,6 +61,16 @@ describe('source to canonical record resolution',()=>{
     expect(climb([['quality','2'],['characteristic',{key:'QUALITY',valueSchemaVersion:1,value:{stars:4,outOf:5},schemaVersion:1,evidence:'Legend: five stars'}]]))
       .toEqual([{key:'QUALITY',valueSchemaVersion:1,value:{stars:4,outOf:5}}]);
   });
+  it('takes a roped climb\'s protection from all its discipline claims, not only the last one read',()=>{
+    const {input,rows}=fixture(),base=rows[0]!;
+    const route=(disciplines:string[])=>sourceRecordContribution({...input,kind:'ROUTE',rows:disciplines.map((d,i)=>({...base,sequence:i+1,
+      fact:{...base.fact,subjectKind:'route',field:'climbing_discipline',value:{disciplines:[d]},revisionId:randomUUID(),observationId:'d'+i}}))}).fields.roped;
+    expect(route(['trad','multipitch'])).toMatchObject({protectionStyle:'TRAD'});
+    expect(route(['multipitch','sport'])).toMatchObject({protectionStyle:'SPORT'});
+    expect(route(['sport','multipitch','trad'])).toMatchObject({protectionStyle:'MIXED'});
+    expect(route(['mixed','trad'])).toMatchObject({protectionStyle:'MIXED'});
+    expect(route(['multipitch'])).toMatchObject({protectionStyle:'UNKNOWN'});
+  });
   it('keeps approximate source positions as bounded area evidence, never precise object labels',()=>{
     const {input}=fixture(),contribution=sourceRecordContribution(input),support=learningSupport(contribution.fields);
     expect(contribution.fields.spatial).toMatchObject({precision:'APPROXIMATE',horizontalUncertaintyMetres:80});
