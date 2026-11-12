@@ -1,4 +1,5 @@
 import type {Map as MapLibreMap,ExpressionSpecification} from 'maplibre-gl';
+import {ADMINISTRATIVE_ATTRIBUTION} from './administrative-areas.js';
 import {MARKER_SIZE,MARKER_IMAGE_CSS_PIXELS,VERY_ROUGH_RING_IMAGE,loadPlaceArtwork,placeArtworkLoaded,sketchPresentation,veryRoughPresentation,veryRoughRingImage} from './place-artwork.js';
 import {MAP_BOULDER_LABEL_MINIMUM_ZOOM} from './hierarchy.js';
 import {mapMarkerKinds,lifecyclePresentation,mapMarkerImageId,markerImage} from './presentation-registry.js';
@@ -39,7 +40,8 @@ export function installPlaceLayers(instance:MapLibreMap,data:GeoJSON.FeatureColl
   groupIcons.set(instance,icons);
   installPlaceImages(instance);
   if(instance.getLayer('rockdev-places'))return;
-  if(!instance.getSource('rockdev-places'))instance.addSource('rockdev-places',{type:'geojson',data});
+  // Far-zoom groups are countries and regions from EuroGeographics (NUTS) and Natural Earth boundaries.
+  if(!instance.getSource('rockdev-places'))instance.addSource('rockdev-places',{type:'geojson',data,attribution:ADMINISTRATIVE_ATTRIBUTION});
   instance.addLayer({
     id:GYM_GROUP_MARKER_LAYER,type:'symbol',source:'rockdev-places',
     // Every group the shared collision pass makes: gyms keep their mosaic, mixed groups their family ring.

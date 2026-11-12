@@ -1,6 +1,6 @@
 {
   "name": "@batestinha/rockexplorer",
-  "version": "1.17.0",
+  "version": "1.18.0",
   "description": "Shared climbing model, services and presentation for Rockdev and Rockdb",
   "type": "module",
   "license": "UNLICENSED",
@@ -68,7 +68,8 @@
     "maplibre-gl": "5.19.0",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
-    "routewasm": "0.3.3"
+    "routewasm": "0.3.3",
+    "@topomare/administrative-areas": "2024.1.0"
   },
   "dependencies": {
     "pmtiles": "^4.4.0",
@@ -87,5 +88,10 @@
   "workspaces": [
     "packages/*",
     "services/*"
-  ]
+  ],
+  "peerDependenciesMeta": {
+    "@topomare/administrative-areas": {
+      "optional": true
+    }
+  }
 }

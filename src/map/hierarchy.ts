@@ -1,5 +1,6 @@
 import type {FacilityDetails} from '../climbing/facility.js';
-import {collapseOverlappingNodes,type MarkerFamily} from './marker-collapse.js';
+import {collapseAdministrativeAreas,collapseOverlappingNodes,type MarkerFamily} from './marker-collapse.js';
+import type {AdministrativeAssignment} from './administrative-areas.js';
 import type {PlaceKind} from './presentation-types.js';
 export type HierarchyPlace={placeId:string;parentPlaceId:string|null;name:string;kind:PlaceKind;location?:{coordinates:[number,number]}|null|undefined;labelPoint?:{coordinates:[number,number]}|null|undefined;
   /** The position is only a guide sketch's arrangement around an anchor: drawn so, but not surveyed. */
@@ -7,8 +8,12 @@ export type HierarchyPlace={placeId:string;parentPlaceId:string|null;name:string
   facility?:FacilityDetails|undefined;
   protectionStyle?:'SPORT'|'TRAD'|'MIXED'|'UNKNOWN'|undefined;
   /** A sketch point more than VERY_ROUGH_METRES in doubt (isVeryRough): shown faded with a dashed ring, inside its sector. */
-  veryRough?:boolean|undefined};
-export type MapNodeV1={key:string;point:[number,number];bounds:[[number,number],[number,number]];immediateMemberCount:number;underlyingPlaceCount:number;children:{key:string;placeId:string;name:string;kind:PlaceKind;point:[number,number];underlyingPlaceCount:number;family?:MarkerFamily}[];nextExpansionZoom:number|null}&({kind:'PLACE';placeId:string}|{kind:'COUNT_GROUP'});
+  veryRough?:boolean|undefined;
+  /** Its country and region (useAdministrativePlaces): at far zooms the map collapses into these. */
+  administrative?:AdministrativeAssignment|undefined};
+export type MapNodeV1={key:string;point:[number,number];bounds:[[number,number],[number,number]];immediateMemberCount:number;underlyingPlaceCount:number;children:{key:string;placeId:string;name:string;kind:PlaceKind;point:[number,number];underlyingPlaceCount:number;family?:MarkerFamily}[];nextExpansionZoom:number|null}&({kind:'PLACE';placeId:string}|{kind:'COUNT_GROUP';
+  /** Set when the group is a country or region the far-zoom pass collapsed into. */
+  area?:{id:string;level:0|1;name:string}|undefined});
 // Keep each named container visible through the user-selected fractional zoom.
 export const MAP_PLACE_EXPANSION_ZOOMS = {
   REGION: 12.60469, AREA: 14.84809, SECTOR: 16.85221, CLIMBING_FACILITY: 22, CLIFF: 18, SEARCH_AREA: 12.60469, PLACE: 16.85221,
@@ -136,15 +141,19 @@ export function buildMapNodesV1(places: readonly HierarchyPlace[], zoom: number,
       }),nextExpansionZoom:descendants.length?Math.floor(threshold)+1:null});
   };
   for (const place of places) if (place.kind==='CLIMBING_FACILITY'||!place.parentPlaceId || !byId.has(place.parentPlaceId)) visit(place);
-  return collapseOverlappingNodes(nodes,byId,zoom).sort((a,b)=>a.key.localeCompare(b.key));
+  // Areas holding a place on an explicit browse path stay open, so a selection is never hidden inside its country.
+  const keepOpen=new Set<string>();
+  for(const id of expansion?.openContainerIds??[]){const administrative=byId.get(id)?.administrative;
+    if(administrative){keepOpen.add(administrative.country.id);if(administrative.region)keepOpen.add(administrative.region.id);}}
+  return collapseOverlappingNodes(collapseAdministrativeAreas(nodes,byId,zoom,keepOpen),byId,zoom).sort((a,b)=>a.key.localeCompare(b.key));
 }
 
 /** Any group the collision pass made, whatever its families. */
 export function isCountGroup(node:MapNodeV1):boolean {
-  return node.kind==='COUNT_GROUP'&&node.children.length>1;
+  return node.kind==='COUNT_GROUP'&&(node.children.length>1||Boolean(node.area));
 }
 export function isGymGroup(node:MapNodeV1):boolean {
-  return node.kind==='COUNT_GROUP'&&node.children.length>1&&node.children.every(child=>child.kind==='CLIMBING_FACILITY');
+  return node.kind==='COUNT_GROUP'&&!node.area&&node.children.length>1&&node.children.every(child=>child.kind==='CLIMBING_FACILITY');
 }
 
 /** A tap-only chooser for overlapping named markers. Never put this node in a map feed. */

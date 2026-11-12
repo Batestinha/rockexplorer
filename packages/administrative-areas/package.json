@@ -1,0 +1,14 @@
+{
+  "name": "@topomare/administrative-areas",
+  "version": "2024.1.0",
+  "description": "Countries and their first statistical regions (NUTS 2 in Europe, first-level divisions elsewhere) for collapsing map markers at far zooms.",
+  "private": true,
+  "type": "module",
+  "sideEffects": false,
+  "main": "./index.js",
+  "types": "./index.d.ts",
+  "exports": {
+    ".": {"types": "./index.d.ts", "default": "./index.js"}
+  },
+  "files": ["index.js", "index.d.ts", "regions", "README.md"]
+}

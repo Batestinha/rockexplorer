@@ -33,6 +33,7 @@ export function hierarchyFeatures<T extends HierarchyPlace&{lifecycle:string}>(p
 }
 /** A gyms-only group counts its gyms; a mixed group is named after its face and how many more it holds. */
 function groupName(node:Parameters<typeof groupFace>[0]):string{
+  if(node.kind==='COUNT_GROUP'&&node.area)return node.area.name;
   if(isGymGroup(node))return `${node.immediateMemberCount} places`;
   const face=groupFace(node);return face?`${face.name} +${node.immediateMemberCount-1}`:`${node.immediateMemberCount} places`;
 }
