@@ -1,4 +1,5 @@
-import {buildMapNodesV1,mapNodeSelectionAncestors,type HierarchyPlace,type MapNodeViewportBoundsV1,type MapHierarchyExpansion} from './hierarchy.js';
+import {buildMapNodesV1,isGymGroup,mapNodeSelectionAncestors,type HierarchyPlace,type MapNodeViewportBoundsV1,type MapHierarchyExpansion} from './hierarchy.js';
+import {gymGroupImageId} from './gym-group-artwork.js';
 export function hierarchyFeatures<T extends HierarchyPlace&{lifecycle:string}>(places:T[],selectedPlaceId:string|undefined,zoom:number,appearance:(place:T,selected:boolean)=>{priority:number;color:string;iconId:string},selectedNodeKey?:string,viewport?:MapNodeViewportBoundsV1,selectedNodePlaceIds:readonly string[]=[],expansion?:MapHierarchyExpansion):GeoJSON.FeatureCollection {
   const byId = new Map(places.map(place => [place.placeId, place]));
   const highlighted=mapNodeSelectionAncestors([...selectedNodePlaceIds,...(selectedPlaceId?[selectedPlaceId]:[])],places);
@@ -16,10 +17,10 @@ export function hierarchyFeatures<T extends HierarchyPlace&{lifecycle:string}>(p
         properties: {
           id: place?.placeId, nodeKey:node.key, nodeKind:node.kind,
           count:node.immediateMemberCount, name: place?.name ?? `${node.immediateMemberCount} places`,
-          kind: place?.kind, state: place?.lifecycle,
+          kind: place?.kind??(isGymGroup(node)?'CLIMBING_FACILITY':undefined), state: place?.lifecycle,
           priority:place?appearance(place,highlighted.has(place.placeId)).priority:0,
           color:place?appearance(place,false).color:"#315c3a",
-          iconId:place?appearance(place,false).iconId:undefined,
+          iconId:place?appearance(place,false).iconId:isGymGroup(node)?gymGroupImageId(node.immediateMemberCount):undefined,
           selected:node.key===selectedNodeKey || (place && highlighted.has(place.placeId)) || node.children.some(child=>highlighted.has(child.placeId)),
           dimmed:Boolean(selectedPlaceId&&place&&!highlighted.has(place.placeId)&&!insideSelection(place)),
           sketch:Boolean(place?.sketch),

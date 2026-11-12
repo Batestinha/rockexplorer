@@ -4,6 +4,8 @@ import {MAP_BOULDER_LABEL_MINIMUM_ZOOM} from './hierarchy.js';
 import {mapMarkerKinds,lifecyclePresentation,mapMarkerImageId,markerImage} from './presentation-registry.js';
 import {MAP_FONT} from './map-annotations.js';
 import {installDemandImages} from './demand-images.js';
+import {gymGroupImageId,gymGroupMarkerImage} from './gym-group-artwork.js';
+import {GYM_GROUP_MARKER_LAYER} from './gym-group-interaction.js';
 /**
  * Zoom-scaled marker size: the region size at the region zoom, the detail size from the detail zoom,
  * selected markers 20% larger. Companion circles pass their radius as a fraction of the marker size.
@@ -16,6 +18,7 @@ export function markerScale(selected: number, other = selected): ExpressionSpeci
 export const markerIconSize = markerScale(1 / MARKER_IMAGE_CSS_PIXELS);
 
 const artworkPending=new WeakSet<MapLibreMap>();
+const gymCounts=new WeakMap<MapLibreMap,Set<number>>();
 export function installPlaceImages(instance:MapLibreMap,replace=false){
   const factories=new Map<string,()=>ImageData>();
   for(const kind of mapMarkerKinds)for(const lifecycle of Object.keys(lifecyclePresentation) as Array<keyof typeof lifecyclePresentation>){
@@ -23,6 +26,7 @@ export function installPlaceImages(instance:MapLibreMap,replace=false){
     factories.set(id,()=>markerImage(kind,lifecycle));
   }
   factories.set(VERY_ROUGH_RING_IMAGE,veryRoughRingImage);
+  for(const count of gymCounts.get(instance)??[])factories.set(gymGroupImageId(count),()=>gymGroupMarkerImage(count));
   installDemandImages(instance,factories,replace);
   if(!placeArtworkLoaded()&&!artworkPending.has(instance)){
     artworkPending.add(instance);
@@ -30,9 +34,17 @@ export function installPlaceImages(instance:MapLibreMap,replace=false){
   }
 }
 export function installPlaceLayers(instance:MapLibreMap,data:GeoJSON.FeatureCollection){
+  const counts=gymCounts.get(instance)??new Set<number>();
+  for(const feature of data.features)if(feature.properties?.nodeKind==='COUNT_GROUP'&&feature.properties.kind==='CLIMBING_FACILITY')counts.add(Number(feature.properties.count));
+  gymCounts.set(instance,counts);
   installPlaceImages(instance);
   if(instance.getLayer('rockdev-places'))return;
   if(!instance.getSource('rockdev-places'))instance.addSource('rockdev-places',{type:'geojson',data});
+  instance.addLayer({
+    id:GYM_GROUP_MARKER_LAYER,type:'symbol',source:'rockdev-places',
+    filter:['all',['==',['get','nodeKind'],'COUNT_GROUP'],['==',['get','kind'],'CLIMBING_FACILITY']],
+    layout:{'icon-image':['get','iconId'],'icon-size':markerIconSize,'icon-allow-overlap':true,'icon-ignore-placement':true,'icon-rotation-alignment':'viewport'},
+  });
   instance.addLayer({
     id: "rockdev-place-halo", type: "circle", source: "rockdev-places",
     filter: ["==", ["get", "nodeKind"], "PLACE"],

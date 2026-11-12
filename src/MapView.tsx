@@ -29,6 +29,7 @@ import {osmFeatureHit} from './map/osm-feature-hit.js';
 import type {MapContextPoint} from './MapContextMenu.js';
 import {useMobileMapContextMenu} from './map/use-mobile-context-menu.js';
 import {OVERLAP_FAN_MARKER_LAYER,localizeMapControls,updateOverlapFan} from './map/overlap-fan.js';
+import {activateGymGroup,GYM_GROUP_MARKER_LAYER} from './map/gym-group-interaction.js';
 import {attachMapLibreRasterRecovery} from './map/raster-recovery.js';
 /** A camera another renderer or the application hands over; applied once per revision. */
 export type MapCameraRequest={center:[number,number];zoom:number;bearing:number;revision:number};
@@ -159,11 +160,17 @@ export function MapView(props:MapViewProps){
       instance.on('style.load',()=>{installPoiIcons(instance);installOutdoorImages(instance);update();detachLocation?.();
         if(latest.current.locationSource)detachLocation=attachMapLibreLocation(instance,latest.current.locationSource);
         localizeMapControls(instance.getContainer(),labels.current);latest.current.onStyleReady?.(instance);setRevision(n=>n+1);report();});
-      const hitLayers=['rockdev-places',ACCESS_PATH_LAYER,CONTAINER_SOURCE+'-fill',CONTAINER_SOURCE+'-line',CONTAINER_SOURCE+'-sketch'];
+      const hitLayers=['rockdev-places',GYM_GROUP_MARKER_LAYER,ACCESS_PATH_LAYER,CONTAINER_SOURCE+'-fill',CONTAINER_SOURCE+'-line',CONTAINER_SOURCE+'-sketch'];
       instance.on('click',event=>{if(touch.suppressNative())return;
         const coordinate:[number,number]=[event.lngLat.lng,event.lngLat.lat],detail={point:event.point,originalEvent:event.originalEvent};
         latest.current.onContextPoint?.(undefined);
         if(latest.current.onMapPoint?.(coordinate,detail))return;
+        if(activateGymGroup(instance,event.point,latest.current.hierarchyPlaces??[],node=>{
+          const p=latest.current;
+          if(p.onNodeSelect)p.onNodeSelect(node);
+          else if(p.onMapHits)p.onMapHits(collectMapHits(node.children.map(child=>({key:child.key,id:child.placeId,name:child.name,kind:'PLACE',objectType:child.kind,geometry:{type:'Point',coordinates:child.point},marker:true})),{coordinate:node.point,zoom:instance.getZoom()}));
+          else setOverlap(node.children.map(child=>({id:child.placeId,name:child.name})));
+        },latest.current.hierarchyExpansion))return;
         if(latest.current.onMapHits){
           const features=instance.queryRenderedFeatures([[event.point.x-3,event.point.y-3],[event.point.x+3,event.point.y+3]]),hits:MapHit[]=[];
           for(const feature of features.slice(0,2000)){
