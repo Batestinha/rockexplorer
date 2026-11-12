@@ -15,6 +15,8 @@ export const MAP_PLACE_EXPANSION_ZOOMS = {
 /** Boulders are too many to name on the map until it is this close. */
 export const MAP_BOULDER_LABEL_MINIMUM_ZOOM = 18;
 export const MAP_NODE_COLLISION_PIXELS = 44;
+/** Full gym pin footprint, including its badge, in CSS pixels. */
+export const GYM_NODE_COLLISION_PIXELS = 64;
 const MAX_ZOOM = 22;
 type Point = [number, number];
 export type MapNodeViewportBoundsV1 = {west:number;south:number;east:number;north:number;sectorOpeningZooms?:Readonly<Record<string,number>>};
@@ -46,7 +48,7 @@ function mercator(point: Point, zoom: number): Point {
 
 function markerPoint(place: HierarchyPlace): Point | null {
   if(place.kind==='PLACE')return null;
-  const point = place.kind === "BOULDER" ? place.location : place.labelPoint;
+  const point = place.kind === "BOULDER" || place.kind === 'CLIMBING_FACILITY' ? place.location??place.labelPoint : place.labelPoint;
   return point ? point.coordinates as Point : null;
 }
 
@@ -74,7 +76,7 @@ export function openMapContainerIds(places:readonly HierarchyPlace[],zoom:number
 }
 
 /** Shared named hierarchy for connected, saved, 2D and 3D maps. Apply filters first.
- * COUNT_GROUP remains readable for compatibility; place feeds never emit one.
+ * Natural places retain their named hierarchy. Only overlapping gyms collapse.
  */
 export function buildMapNodesV1(places: readonly HierarchyPlace[], zoom: number,
   viewport?: MapNodeViewportBoundsV1, expansion?:MapHierarchyExpansion): MapNodeV1[] {
@@ -133,7 +135,59 @@ export function buildMapNodesV1(places: readonly HierarchyPlace[], zoom: number,
       }),nextExpansionZoom:descendants.length?Math.floor(threshold)+1:null});
   };
   for (const place of places) if (place.kind==='CLIMBING_FACILITY'||!place.parentPlaceId || !byId.has(place.parentPlaceId)) visit(place);
-  return nodes.sort((a,b)=>a.key.localeCompare(b.key));
+  return collapseGymNodes(nodes,byId,zoom).sort((a,b)=>a.key.localeCompare(b.key));
+}
+
+export function isGymGroup(node:MapNodeV1):boolean {
+  return node.kind==='COUNT_GROUP'&&node.children.length>1&&node.children.every(child=>child.kind==='CLIMBING_FACILITY');
+}
+
+/** Connected overlaps are independent of feed order and never absorb natural places. */
+function gymPartitions(nodes:readonly MapNodeV1[],zoom:number):MapNodeV1[][] {
+  const points=nodes.map(node=>mercator(node.point,zoom)),parents=nodes.map((_,i)=>i),cells=new Map<string,number[]>();
+  const root=(i:number):number=>{while(parents[i]!==i){parents[i]=parents[parents[i]!]!;i=parents[i]!;}return i;};
+  const size=GYM_NODE_COLLISION_PIXELS,world=512*2**zoom;
+  for(let i=0;i<nodes.length;i++){
+    const [x,y]=points[i]!,row=Math.floor(y/size);
+    // Wrapped copies allow gyms on either side of the date line to meet.
+    for(const wrapped of [x-world,x,x+world]){
+      const column=Math.floor(wrapped/size);
+      for(let dx=-1;dx<=1;dx++)for(let dy=-1;dy<=1;dy++)for(const j of cells.get(`${column+dx}:${row+dy}`)??[]){
+        const other=points[j]!,distance=Math.abs(x-other[0]);
+        if(Math.min(distance,world-distance)<size&&Math.abs(y-other[1])<size)parents[root(i)]=root(j);
+      }
+    }
+    const key=`${Math.floor(x/size)}:${row}`,cell=cells.get(key)??[];cell.push(i);cells.set(key,cell);
+  }
+  const groups=new Map<number,MapNodeV1[]>();
+  nodes.forEach((node,i)=>{const key=root(i),group=groups.get(key)??[];group.push(node);groups.set(key,group);});
+  return [...groups.values()];
+}
+function collapseGymNodes(nodes:MapNodeV1[],places:ReadonlyMap<string,HierarchyPlace>,zoom:number):MapNodeV1[]{
+  const gyms=nodes.filter(node=>node.kind==='PLACE'&&places.get(node.placeId)?.kind==='CLIMBING_FACILITY');
+  if(gyms.length<2)return nodes;
+  const gymKeys=new Set(gyms.map(node=>node.key)),level=Math.max(0,Math.min(MAX_ZOOM,zoom));
+  const grouped=gymPartitions(gyms,level).map((members):MapNodeV1=>{
+    if(members.length===1)return members[0]!;
+    members.sort((a,b)=>a.key.localeCompare(b.key));
+    const children=members.flatMap(node=>{
+      if(node.kind!=='PLACE')return [];
+      const place=places.get(node.placeId)!;
+      return [{key:node.key,placeId:node.placeId,name:place.name,kind:place.kind,point:node.point,underlyingPlaceCount:1}];
+    });
+    const origin=members[0]!.point[0],unwrapped=members.map(node=>[origin+((node.point[0]-origin+540)%360)-180,node.point[1]] as Point);
+    const west=Math.min(...unwrapped.map(p=>p[0])),east=Math.max(...unwrapped.map(p=>p[0]));
+    const south=Math.min(...unwrapped.map(p=>p[1])),north=Math.max(...unwrapped.map(p=>p[1]));
+    const longitude=unwrapped.reduce((sum,p)=>sum+p[0],0)/members.length;
+    let nextExpansionZoom:number|null=null;
+    if(west!==east||south!==north)for(let next=Math.floor(level)+1;next<=MAX_ZOOM;next++){
+      if(gymPartitions(members,next).length>1){nextExpansionZoom=next;break;}
+    }
+    return {kind:'COUNT_GROUP',key:`gym-group:${children.map(child=>child.placeId).join(':')}`,
+      point:[((longitude+540)%360)-180,unwrapped.reduce((sum,p)=>sum+p[1],0)/members.length],bounds:[[west,south],[east,north]],
+      immediateMemberCount:children.length,underlyingPlaceCount:children.length,children,nextExpansionZoom};
+  });
+  return [...nodes.filter(node=>!gymKeys.has(node.key)),...grouped];
 }
 
 /** A tap-only chooser for overlapping named markers. Never put this node in a map feed. */
