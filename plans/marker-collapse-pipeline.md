@@ -48,3 +48,40 @@ Open point, to confirm with the user: boulders at detail zoom. The decisions nam
   - Every COUNT_GROUP draws on one layer, and one tap rule covers every group (`activateGymGroup` accepts any group).
   - Regions, areas and sectors merge with each other and with gyms. Boulders don't group yet (open point).
   - Next: Rockdev's Google and Cesium renderers draw any group via `groupImageFactory`; candidates and search areas become items (step 2).
+
+## Step 5: administrative collapse at far zooms (user decision, 2026-11-12)
+The user: "at far enough zooms have everything collapse into norte, algarve, centro, península de setubal, grande lisboa, alentejo, oeste e vale do tejo. and even further, into portugal". Then: "this should be general, portugal was just the example".
+
+**Levels.** Two administrative levels sit above the named hierarchy: a country, then its first statistical region.
+- In Europe the region is NUTS 2. For Portugal (2024) that is exactly the list above, plus Açores and Madeira.
+- Elsewhere it is the first-level division (state, province).
+- Sources:
+  - Eurostat GISCO NUTS 2024, levels 0 and 2. Attribution: "© EuroGeographics for the administrative boundaries".
+  - Natural Earth admin-0/admin-1, public domain, for countries outside NUTS.
+- Both are pinned by checksum, like every other geography dataset.
+
+**One stored copy.**
+- The geography service stores the areas: id, level, country code, names, simplified outline, label point, bounds.
+- It answers point lookups, as the LNEG geology lookup does.
+- Each place's country and region are worked out from its position. They are stored on the place, or derived from the same stored areas, never per app. Rockdev and RockDB therefore group identically.
+
+**First pass (meaning).**
+- Country and region become containers above the top-level places.
+- Every family nests under them, gyms included. Today gyms never nest, so this changes for administrative containers only.
+- An administrative container opens by fit, per area, never at a fixed zoom: a country opens into its regions, and a region into its places, once the area spans enough of the viewport. Luxembourg and Brazil both behave.
+- The collision pass still runs on what the first pass leaves. Overlapping regions at a far zoom merge as any other group does.
+
+**Marker and tap.**
+- The marker is a count group named after the area ("Grande Lisboa · 14"), with the family ring, drawn at the area's label point.
+- A tap frames the area's bounds.
+- An area holding nothing draws nothing.
+
+**Order.**
+- (a) Dataset import and qualification in the geography service, plus a lookup endpoint.
+- (b) The places' areas, delivered with the places in both apps.
+- (c) Core containers and opening by fit, with tests (Portugal, a small country, a large country, a place on a border, offline).
+- (d) Rockdev and RockDB releases, checked with the machine-path probe at country, region and local zooms.
+- 2026-11-12 ~20:40: step 1 LIVE in Rockdev e69e9ed5 and RockDB 2c5b3f7b (Rockexplorer 1.17.0).
+  - Machine-path probe at z5.5, 7, 9 and 12: no page or map errors, and no two named places drawn within 44 px.
+  - Groups seen: "Serra de Sintra +5", "Vouzela +2", "Sesimbra +3".
+  - Step 5 added after the user's decision.
