@@ -16,6 +16,8 @@ export function RopedDetails({item,related=[],onSelect}:{item:Item;related?:read
  const fields=[...(roped?[{key:'style',label:t('Protection'),children:<Space><RopedSymbol protectionStyle={roped.protectionStyle}/>{t({SPORT:'Sport',TRAD:'Traditional',MIXED:'Mixed protection',UNKNOWN:'Not recorded'}[roped.protectionStyle])}</Space>},
   {key:'length',label:t('Length'),children:metres(item.details.lengthMetres??roped.lengthMetres)},
   {key:'bolts',label:t('Bolts'),children:roped.boltCount??t('Not recorded')},
+  ...(typeof roped.quickdrawCount==='number'?[{key:'quickdraws',label:t('Quickdraws'),children:roped.quickdrawCount}]:[]),
+  ...(typeof roped.ropeLengthMetres==='number'?[{key:'rope',label:t('Rope length'),children:metres(roped.ropeLengthMetres)}]:[]),
   {key:'gear',label:t('Gear'),children:roped.gearNotes||t('Not recorded')},
   {key:'fa',label:t('First ascent'),children:roped.firstAscent||t('Not recorded')},
   ...(roped.obligatoryGrade?[{key:'obligatory',label:t('Obligatory grade'),children:`${roped.obligatoryGrade.system} ${roped.obligatoryGrade.value}`}]:[]),

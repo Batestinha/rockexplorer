@@ -24,6 +24,9 @@ export const CHARACTERISTIC_FILTER_FACETS = {
   // Presence only: a sit start or traverse has no measure to refine by.
   SIT_START: [],
   TRAVERSE: [],
+  // Stars are compared on their own count: sources differ in the top of their scale.
+  QUALITY: [{id:"minimumStars",label:"Minimum stars",field:"stars",kind:"number",comparison:"AT_LEAST",minimum:0,maximum:10}],
+  ROCK_TYPE: [],
 } as const satisfies Partial<Record<CharacteristicKey, readonly CharacteristicFacet[]>>;
 
 export function characteristicFilterCatalogEntries<T extends string>(definitions:Record<T,{
@@ -41,7 +44,7 @@ export const CHARACTERISTIC_FILTER_CATALOG = {
 export function characteristicFiltersRequireRemoteSubjects(filters:CharacteristicFilterQueryV2):boolean{
   return filters.some(filter=>{
     const applies=CHARACTERISTIC_DEFINITIONS[filter.key].appliesTo as readonly string[];
-    return applies.every(scope=>scope==="PROBLEM"||scope==="APPROACH");
+    return applies.every(scope=>scope==="PROBLEM"||scope==="ROUTE"||scope==="PITCH"||scope==="APPROACH");
   });
 }
 

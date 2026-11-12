@@ -10,6 +10,7 @@ const subjects={
   TIDE_DEPENDENT:['PROBLEM','AREA','SECTOR','BOULDER','LOW_CLIFF','CLIFF','ROUTE','PITCH'],
   APPROACH_DISTANCE:['APPROACH'],APPROACH_STEEPNESS:['APPROACH'],APPROACH_SAFETY:['APPROACH'],
   SIT_START:['PROBLEM'],TRAVERSE:['PROBLEM'],
+  QUALITY:['PROBLEM','ROUTE','PITCH'],ROCK_TYPE:['PROBLEM','ROUTE','PITCH'],
 } as const satisfies Record<CharacteristicKey,readonly ClimbingKind[]>;
 export const CLIMBING_CHARACTERISTIC_DEFINITIONS=Object.fromEntries(
   Object.entries(CHARACTERISTIC_DEFINITIONS).map(([key,value])=>[key,{...value,appliesTo:subjects[key as CharacteristicKey]}]),

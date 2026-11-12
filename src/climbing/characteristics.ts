@@ -4,9 +4,9 @@ const IsoDateTimeSchema = z.string().datetime({ offset: true });
 
 export const CHARACTERISTIC_REGISTRY_CONTRACT =
   "topomare.characteristics.registry.v1" as const;
-export const CHARACTERISTIC_REGISTRY_VERSION = 2 as const;
+export const CHARACTERISTIC_REGISTRY_VERSION = 3 as const;
 export const CHARACTERISTIC_REGISTRY_SHA256 =
-  "ece56c1692b768242d8fc53bc32e49431fbec9090214bdefd2b33af236153266" as const;
+  "fcebdfb6110eaad6298e208b7bfa1e11c6bd1ea523f55c5275060ea9795ba54f" as const;
 
 export const CharacteristicKeySchema = z.enum([
   "LANDING",
@@ -17,6 +17,8 @@ export const CharacteristicKeySchema = z.enum([
   "APPROACH_SAFETY",
   "SIT_START",
   "TRAVERSE",
+  "QUALITY",
+  "ROCK_TYPE",
 ]);
 export type CharacteristicKey = z.infer<typeof CharacteristicKeySchema>;
 
@@ -52,6 +54,22 @@ export const ApproachSafetyCharacteristicValueV1Schema = StarValueSchema;
 /** A guide's printed note after a problem's name ("CS", "(trav)"): a property of the climb, not part of its name. */
 export const SitStartCharacteristicValueV1Schema = z.object({}).strict();
 export const TraverseCharacteristicValueV1Schema = z.object({}).strict();
+/** A climb's quality as its source or author rates it: stars on the scale they use.
+ * A guide's printed 0 is a rating (no stars), not a missing value. The scale's top is
+ * recorded only where it is known; it is never assumed from the count. */
+export const QualityCharacteristicValueV1Schema = z.object({
+  stars: z.number().int().min(0).max(10),
+  outOf: z.number().int().min(1).max(10).optional(),
+}).strict().refine(value => value.outOf === undefined || value.stars <= value.outOf,
+  { message: "a rating cannot exceed the top of its scale" });
+/** The rock a climb is on: the source's or author's words, and the shared rock-type
+ * taxonomy leaves those words name exactly (src/map/rock-types.ts). */
+export const RockTypeCharacteristicValueV1Schema = z.object({
+  printed: z.string().trim().max(240).optional(),
+  rockTypeIds: z.array(z.string().regex(/^[a-z][a-z0-9_]{0,63}$/u)).max(8)
+    .refine(ids => new Set(ids).size === ids.length, "each rock type is listed once").optional(),
+}).strict().refine(value => Boolean(value.printed) || Boolean(value.rockTypeIds?.length),
+  { message: "a rock type names the rock in words or by taxonomy" });
 
 const Versioned = { valueSchemaVersion: z.literal(1) } as const;
 export const CharacteristicMutationValueSchema = z.discriminatedUnion("key", [
@@ -62,6 +80,8 @@ export const CharacteristicMutationValueSchema = z.discriminatedUnion("key", [
   z.object({ key: z.literal("APPROACH_SAFETY"), ...Versioned, value: ApproachSafetyCharacteristicValueV1Schema }).strict(),
   z.object({ key: z.literal("SIT_START"), ...Versioned, value: SitStartCharacteristicValueV1Schema }).strict(),
   z.object({ key: z.literal("TRAVERSE"), ...Versioned, value: TraverseCharacteristicValueV1Schema }).strict(),
+  z.object({ key: z.literal("QUALITY"), ...Versioned, value: QualityCharacteristicValueV1Schema }).strict(),
+  z.object({ key: z.literal("ROCK_TYPE"), ...Versioned, value: RockTypeCharacteristicValueV1Schema }).strict(),
 ]);
 export type CharacteristicMutationValue = z.infer<typeof CharacteristicMutationValueSchema>;
 
@@ -93,6 +113,8 @@ export const CharacteristicReadValueSchema = z.discriminatedUnion("key", [
   z.object({ key: z.literal("APPROACH_SAFETY"), ...ReadMetadata, value: ApproachSafetyCharacteristicValueV1Schema }).strict(),
   z.object({ key: z.literal("SIT_START"), ...ReadMetadata, value: SitStartCharacteristicValueV1Schema }).strict(),
   z.object({ key: z.literal("TRAVERSE"), ...ReadMetadata, value: TraverseCharacteristicValueV1Schema }).strict(),
+  z.object({ key: z.literal("QUALITY"), ...ReadMetadata, value: QualityCharacteristicValueV1Schema }).strict(),
+  z.object({ key: z.literal("ROCK_TYPE"), ...ReadMetadata, value: RockTypeCharacteristicValueV1Schema }).strict(),
 ]);
 export type CharacteristicReadValue = z.infer<typeof CharacteristicReadValueSchema>;
 
@@ -141,6 +163,8 @@ export const CharacteristicFilterSchema = z.discriminatedUnion("key", [
   z.object({ key: z.literal("APPROACH_SAFETY"), acceptedStars: AcceptedStarsSchema.optional() }).strict(),
   z.object({ key: z.literal("SIT_START") }).strict(),
   z.object({ key: z.literal("TRAVERSE") }).strict(),
+  z.object({ key: z.literal("QUALITY"), minimumStars: z.number().int().min(0).max(10).optional() }).strict(),
+  z.object({ key: z.literal("ROCK_TYPE") }).strict(),
 ]);
 export type CharacteristicFilter = z.infer<typeof CharacteristicFilterSchema>;
 
@@ -193,6 +217,10 @@ export const CHARACTERISTIC_DEFINITIONS = {
     presentation:{label:"Sit start",description:"The problem starts sitting (a guide's \"CS\", começa sentado)."}},
   TRAVERSE: { key:"TRAVERSE",valueSchemaVersions:[1],appliesTo:["PROBLEM"],propagation:"DIRECT_ONLY",valueMode:"AUTHORED",
     presentation:{label:"Traverse",description:"The problem traverses the boulder (a guide's \"trav\")."}},
+  QUALITY: { key:"QUALITY",valueSchemaVersions:[1],appliesTo:["PROBLEM"],propagation:"DIRECT_ONLY",valueMode:"AUTHORED",
+    presentation:{label:"Quality",description:"How good the climb is, in stars on its source's or author's scale; the top of the scale is shown when known."}},
+  ROCK_TYPE: { key:"ROCK_TYPE",valueSchemaVersions:[1],appliesTo:["PROBLEM"],propagation:"DIRECT_ONLY",valueMode:"AUTHORED",
+    presentation:{label:"Rock type",description:"The rock the climb is on, in its source's or author's words and the shared rock types they name."}},
 } as const satisfies Record<CharacteristicKey, unknown>;
 
 export const CHARACTERISTIC_REGISTRY_DOCUMENT = {
@@ -229,11 +257,15 @@ export function matchesCharacteristicFilters(
     const candidate = byKey.get(filter.key);
     if (!candidate) return false;
     if ("acceptedStars" in filter && filter.acceptedStars) {
-      return "stars" in candidate.value && filter.acceptedStars.includes(candidate.value.stars);
+      // Accepted stars filter the 3-star ratings; a climb's quality has its own minimum-stars filter.
+      return candidate.key !== "QUALITY" && "stars" in candidate.value && filter.acceptedStars.includes(candidate.value.stars);
     }
     if (filter.key === "HIGHBALL" && filter.minimumKnownHeightMetres !== undefined) {
       return candidate.key === "HIGHBALL" && candidate.value.heightMetres !== undefined &&
         candidate.value.heightMetres >= filter.minimumKnownHeightMetres;
+    }
+    if (filter.key === "QUALITY" && filter.minimumStars !== undefined) {
+      return candidate.key === "QUALITY" && candidate.value.stars >= filter.minimumStars;
     }
     if (filter.key === "TIDE_DEPENDENT" && filter.usableAtHeightMetres !== undefined) {
       return candidate.key === "TIDE_DEPENDENT" && candidate.value.maximumUsableHeightMetres !== undefined &&

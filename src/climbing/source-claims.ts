@@ -28,6 +28,8 @@ export const SourceCharacteristicClaimSchema=z.discriminatedUnion('key',[
   CharacteristicMutationValueSchema.options[4].extend(ClaimMetadata).strict(),
   CharacteristicMutationValueSchema.options[5].extend(ClaimMetadata).strict(),
   CharacteristicMutationValueSchema.options[6].extend(ClaimMetadata).strict(),
+  CharacteristicMutationValueSchema.options[7].extend(ClaimMetadata).strict(),
+  CharacteristicMutationValueSchema.options[8].extend(ClaimMetadata).strict(),
 ]);
 
 /** A problem the guide prints as a variant of another on the same boulder ("Karma da Serra (stand start)"). The main

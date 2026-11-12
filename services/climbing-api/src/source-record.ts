@@ -3,6 +3,7 @@ import {SourceSpatialObservationV1Schema,type ReviewedFactRevisionV1} from '../.
 import {CharacteristicMutationValueSchema} from '../../../dist/climbing/characteristics.js';
 import {assertClimbingCharacteristics,canonicalSourceKind} from '../../../dist/climbing/characteristic-registry.js';
 import {SourceCharacteristicClaimSchema} from '../../../dist/climbing/source-claims.js';
+import {qualityFromPrinted,rockTypeFromPrinted} from '../../../dist/climbing/source-characteristics.js';
 import {gradeRange} from '../../../dist/climbing/grade-normalize.js';
 import {sourceSubjectPlace,type SourceSubjectFact} from '../../../dist/source-subject.js';
 import {z} from 'zod';
@@ -125,6 +126,15 @@ export function sourceRecordContribution(input:{key:string;sourceId:string;subje
   if(fields.kind==='CLIFF'){const stated=active.filter(r=>r.fact.field==='cliff_details').at(-1);
     if(stated)fields.cliff=CliffDetailsSchema.parse(stated.fact.value);}
   const characteristics=new Map<string,RecordFields['characteristics'][number]>();
+  // A climb's printed Quality and Rock type cells are its rating and its rock (B6, 2026-11-12). Only the
+  // printed value is read: words are not a rating, and a rock type is matched to the shared taxonomy
+  // only by an exact name. An explicit characteristic claim or a reviewed edit of the same key wins.
+  if(isClimb(fields.kind)){
+    const printed=(field:string)=>{const value=scalar.filter(f=>f.operation==='upsert'&&f.field===field).at(-1)?.value;return typeof value==='string'?value:'';};
+    const quality=qualityFromPrinted(printed('quality')),rock=rockTypeFromPrinted(printed('rock_type'));
+    if(quality)characteristics.set('QUALITY',{key:'QUALITY',valueSchemaVersion:1,value:quality});
+    if(rock)characteristics.set('ROCK_TYPE',{key:'ROCK_TYPE',valueSchemaVersion:1,value:rock});
+  }
   for(const {fact} of active){
     if(fact.field==='characteristic'){
       const {schemaVersion:_version,evidence:_evidence,...claim}=SourceCharacteristicClaimSchema.parse(fact.value);
