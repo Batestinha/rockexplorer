@@ -1,18 +1,19 @@
 import type {PlaceKind,PlaceLifecycle} from './map/vocabulary.js';
 import {PlaceArtworkSymbol} from './PlaceArtworkSymbol.js';
 import {LEGEND_SYMBOL_SIZE,parkingPinPresentation,placeArtwork,sketchPresentation,veryRoughPresentation} from './map/place-artwork.js';
-import {lifecyclePresentation,placeKindPresentation} from './map/presentation-registry.js';
+import {containerBadge,containerDisc,lifecyclePresentation,placeKindPresentation} from './map/presentation-registry.js';
 
-/** Legend rows pass badge={false} so Sector, Area and Region stay plain letters. Map markers still pass a lifecycle. */
-export function PlaceSymbol({kind,lifecycle,prospect,protectionStyle,facility,size=LEGEND_SYMBOL_SIZE,badge=true}:{kind:PlaceKind;lifecycle?:PlaceLifecycle;featureKind?:unknown;protectionStyle?:unknown;facility?:Parameters<typeof placeArtwork>[0]['facility'];prospect?:Parameters<typeof placeArtwork>[0]['prospect'];size?:number;badge?:boolean}) {
-  const stage=lifecycle&&kind!=='CLIMBING_FACILITY'?lifecyclePresentation[lifecycle]:undefined, artwork=placeArtwork({kind,prospect,protectionStyle,facility});
-  const stageBadge=badge&&stage?{color:stage.color,glyph:stage.glyph,ink:'#ffffff'}:undefined;
-  if(artwork)return <PlaceArtworkSymbol artwork={artwork} badge={stageBadge} size={size}/>;
-  return <svg aria-hidden="true" width={size} height={size} viewBox="0 0 40 40">
-    <circle cx="19" cy="19" r="15" fill="#315c3a" stroke="white" strokeWidth="2"/>
-    <text x="19" y="19" dominantBaseline="central" textAnchor="middle" fill="white" fontFamily="sans-serif" fontSize="13" fontWeight="bold">{placeKindPresentation[kind].badge}</text>
-    {stageBadge?<><circle cx="33" cy="32" r="6" fill={stageBadge.color} stroke="white" strokeWidth="1.8"/>
-      <text x="33" y="32.5" dominantBaseline="central" textAnchor="middle" fill="white" fontFamily="sans-serif" fontSize="10" fontWeight="bold">{stageBadge.glyph}</text></>:null}
+/** Legend rows pass badge={false} so Sector, Area and Region stay plain letters. Map markers still pass a lifecycle.
+ * Search areas never carry a lifecycle badge; a busted one is a search that found nothing, drawn greyed. */
+export function PlaceSymbol({kind,lifecycle,prospect,sketch,protectionStyle,facility,size=LEGEND_SYMBOL_SIZE,badge=true}:{kind:PlaceKind;lifecycle?:PlaceLifecycle;featureKind?:unknown;sketch?:boolean;protectionStyle?:unknown;facility?:Parameters<typeof placeArtwork>[0]['facility'];prospect?:Parameters<typeof placeArtwork>[0]['prospect'];size?:number;badge?:boolean}) {
+  const stage=lifecycle&&kind!=='CLIMBING_FACILITY'?lifecyclePresentation[lifecycle]??lifecyclePresentation.POTENTIAL_UNVISITED:undefined, artwork=placeArtwork({kind,prospect,sketch,protectionStyle,facility});
+  const stageBadge=badge&&stage&&kind!=='SEARCH_AREA'?{color:stage.color,glyph:stage.glyph,ink:'#ffffff'}:undefined;
+  if(artwork)return <PlaceArtworkSymbol artwork={artwork} badge={stageBadge} size={size} searchState={kind==='SEARCH_AREA'&&lifecycle==='BUSTED'?'SEARCHED':'OPEN'}/>;
+  return <svg aria-hidden="true" width={size} height={size} viewBox="0 0 40 40" data-container={kind}>
+    <circle cx="20" cy="20" r={containerDisc.r} fill={containerDisc.fill} stroke="white" strokeWidth="2"/>
+    <text x="20" y="20.5" dominantBaseline="central" textAnchor="middle" fill="white" fontFamily="sans-serif" fontSize="13" fontWeight="bold">{placeKindPresentation[kind].badge}</text>
+    {stageBadge?<><circle cx={containerBadge.cx} cy={containerBadge.cy} r={containerBadge.r} fill={stageBadge.color} stroke="white" strokeWidth="1.6"/>
+      <text x={containerBadge.cx} y={containerBadge.cy+.5} dominantBaseline="central" textAnchor="middle" fill="white" fontFamily="sans-serif" fontSize="8" fontWeight="bold">{stageBadge.glyph}</text></>:null}
   </svg>;
 }
 

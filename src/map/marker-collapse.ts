@@ -3,14 +3,17 @@ import {administrativeOpenZoom,countryOpenZoom,type AdministrativeAreaRef} from 
 
 /** The marker families that share one on-screen grouping (plans/marker-collapse-pipeline.md, user decisions of
  * 2026-11-12): named natural places merge with each other, and gyms, search areas and detector candidates share
- * groups with them. Boulders keep the tap chooser until the user decides otherwise; parkings and access never
- * group (they belong to an open container and hide instead). */
+ * groups with them. Boulders never group inside an opened sector (user, 2026-11-12: "inside opened sectors, no
+ * clustering"); a tap on boulders drawn over each other keeps the chooser. Parkings and access never group (they
+ * belong to an open container and hide instead). */
 export type MarkerFamily='PLACE'|'GYM'|'SEARCH_AREA'|'CANDIDATE';
 export const MARKER_FAMILIES:readonly MarkerFamily[]=['PLACE','GYM','SEARCH_AREA','CANDIDATE'];
-/** Ring colours of a group marker: green places, teal gyms, orange discovery. */
-export const MARKER_FAMILY_COLORS:Readonly<Record<MarkerFamily,string>>={PLACE:'#2f6b3a',GYM:'#0f7f86',SEARCH_AREA:'#c46a1b',CANDIDATE:'#e39a2d'};
-/** A marker's on-screen size in CSS pixels: two markers group when their footprints overlap. */
-export const MARKER_FOOTPRINT_PIXELS:Readonly<Record<MarkerFamily,number>>={PLACE:44,GYM:64,SEARCH_AREA:44,CANDIDATE:44};
+/** Ring colours of a group marker, matching the markers themselves: green places, teal gyms, slate search areas (the
+ * magnifying glass) and amber opportunities (their outline; plans/marker-language.md). */
+export const MARKER_FAMILY_COLORS:Readonly<Record<MarkerFamily,string>>={PLACE:'#2f6b3a',GYM:'#0f7f86',SEARCH_AREA:'#334155',CANDIDATE:'#e8930c'};
+/** A marker's on-screen size in CSS pixels, equal to what is drawn (place-artwork MARKER_SIZE, opportunities at 75%):
+ * two markers group when their footprints overlap. */
+export const MARKER_FOOTPRINT_PIXELS:Readonly<Record<MarkerFamily,number>>={PLACE:44,GYM:44,SEARCH_AREA:44,CANDIDATE:33};
 /** Which member is a group's face: a real place before a gym, a gym before discovery context. A candidate is
  * never the face of a group that holds a real place. */
 const FACE_PRIORITY:Readonly<Record<MarkerFamily,number>>={PLACE:3,GYM:2,SEARCH_AREA:1,CANDIDATE:0};

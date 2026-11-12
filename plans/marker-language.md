@@ -1,0 +1,46 @@
+# One marker language (user decisions, 2026-11-12)
+
+The user asked for map markers that are legible, with as little dead space as possible (no white plates; outlines
+when the artwork does not fill the marker), one consistent visual language, and clear grouping on zoom and tap.
+Their decisions:
+- "Potential · Machine" is renamed **Opportunities**. "Potential · Human" is just **Potential**.
+- **Scouted** is removed: a dead concept. No place ever used it (0 Rockdev containers, boulders or stage decisions;
+  0 of 5,785 core records). The wire value stays readable for compatibility (AGENTS.md: legacy wire identifiers
+  remain compatible), is shown as Potential, and is offered nowhere.
+- Search areas carry **no lifecycle badges**. There is a **boulder search area** (magnifying glass over a boulder)
+  and a **cliff search area** (magnifying glass over a cliff).
+- Opportunities stop using the magnifying glass, which means a search area. Search areas and opportunities are no
+  longer drawn alike.
+- Opportunities: the same artwork as the thing suggested, with an **amber outline** (picked over flat silhouettes).
+- Group markers **count real places**; opportunities show as an amber chip and never enter the number.
+- **Inside an opened sector, boulders never group** ("no clustering").
+- Exposed bedrock comes only from OpenStreetMap: LiDAR cannot find bare rock, which bears no morphological
+  difference from other terrain. LiDAR does find rock clusters and cliffs. (Rockdev stopped advertising the
+  WEATHERED_BEDROCK detector as an Exposed bedrock source.)
+
+## The language
+| Channel | Meaning |
+|---|---|
+| Artwork | What it is: boulder, cliff, gym, rock cluster, rockfall slope, exposed bedrock, parking. |
+| Rendering | Full-colour artwork with a white outline = a confirmed place. Amber outline at 75% = an opportunity. Inside a magnifying glass = a search area. Lettered disc = region, area or sector. Numbered disc = a group. |
+| Corner badge | The lifecycle stage of a confirmed place only: Potential, In development early/advanced, Busted, Archived. |
+| Gear chip | Protection, for cliffs and gyms only. Boulders lost theirs: every boulder is climbed over pads, and the chip hid half the rock. |
+| Grey ring, dashed ring and fading | A sketch position, or a very rough one; places only. |
+| Size | 44 CSS px for every place marker (it was a 64 px box whose white plate held a 26×16 unit picture); opportunities at 75%. |
+
+A marker is centred on its point. The old plate sat about 3 px right and 6 px up of it.
+Labels sit below the artwork; they used to print over the chips.
+
+## Where it lives
+- `src/map/place-artwork.ts`: roles, geometry and bitmaps (MapLibre, Google 3D, Cesium).
+- `src/PlaceArtworkSymbol.tsx`: the SVG twin for legends and lists, with outlines from an SVG filter.
+- `src/map/group-artwork.ts`: group markers.
+- `src/map/marker-collapse.ts`: footprints equal the drawn sizes. Family ring colours are slate for search areas and amber for opportunities.
+- Search areas get their target from `prospect.target` (`BOULDERS` | `CLIFFS`). Until Rockdev stores it, every
+  search area searches for boulders.
+
+## Grouping
+This follows plans/marker-collapse-pipeline.md (sidecar-57 owns the pipeline):
+- Zooming splits a group exactly where its members stop overlapping.
+- Tapping a group frames its members, or opens one chooser.
+- Boulders stay out of the collision pass.

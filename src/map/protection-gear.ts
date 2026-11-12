@@ -2,8 +2,9 @@ import {crashPadSvg,purpleCammingDeviceSvg,quickdrawSvg} from './place-artwork-s
 
 /** The protection gear badge is separate from the place's artwork and lifecycle. */
 export type ProtectionGear='SPORT'|'TRAD'|'MIXED'|'BOULDER'|'BOULDER_ROPED';
-/** Every gear badge has the same wider footprint, including single symbols. */
-export const protectionGearGeometry={cx:12,cy:27,width:24,height:20} as const;
+/** Every gear badge has the same wider footprint, including single symbols: a chip at the marker's lower left,
+ * opposite the lifecycle badge, overlapping the disc's rim rather than covering its artwork. */
+export const protectionGearGeometry={cx:8.5,cy:30.5,width:16.8,height:14} as const;
 export const protectionGearBackground='#ffffff';
 function layer(svg:string,x:number,y:number,width:number,height:number){
   return svg.replace(/<svg\b([^>]*)>/,(all,attrs:string)=>'<svg'+attrs

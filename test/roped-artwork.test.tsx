@@ -19,7 +19,7 @@ describe('recorded protection artwork',()=>{
       expect(ropedArtwork(style)).toBe(key);
       expect(renderToStaticMarkup(<RopedSymbol protectionStyle={style}/>)).toContain(`data-artwork="${key}"`);
       expect(placeArtworkKeys).toContain(key);
-      expect(placeArtworkPresentation[key].magnifier).toBe(false);
+      expect(placeArtworkPresentation[key].role).toBe('PLACE');
     });
   it('keeps the original cliff separate from vector protection badges',()=>{
     for(const svg of Object.values(ropedArtworkSvg)){
