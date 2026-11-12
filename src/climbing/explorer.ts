@@ -126,7 +126,11 @@ export class ClimbingExplorerIndex{
       if(sport&&trad)return 'MIXED';
       pending.push(...this.children.get(child)??[]);
     }
-    return sport?'SPORT':trad?'TRAD':'UNKNOWN';
+    if(sport||trad)return sport?'SPORT':'TRAD';
+    // No route records its gear yet: the kinds of routes recorded on the cliff itself.
+    const kinds=this.records.get(id)?.cliff?.routeKinds??[];
+    sport=kinds.includes('sport');trad=kinds.includes('trad');
+    return sport&&trad?'MIXED':sport?'SPORT':trad?'TRAD':'UNKNOWN';
   }
   item(raw:string):ClimbingExplorerItem|null{
     const id=this.resolve(raw);if(!id)return null;

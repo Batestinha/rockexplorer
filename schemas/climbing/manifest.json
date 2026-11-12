@@ -18,7 +18,7 @@
     "rockexplorer.climbing_facility.schema.json": "34f10dfb5c05b9a23f9c346e27cd50266ff29c74311c2b6a728b9bc093b7895d",
     "rockexplorer.roped_climb.schema.json": "165d0339530d5033813ba057f840d97d4d0cfdf1ab6cd3cacf1717779762adf7",
     "rockexplorer.pitch_sequence.schema.json": "124bcb632afb9dafe7a3cd2574b25fea57c757a820f9fbd5b811be4013054ebd",
-    "rockexplorer.cliff_details.schema.json": "12963e51949dd1449fff438c4f989d0ff9d493f56ab34ffcd3476a0002435582",
+    "rockexplorer.cliff_details.schema.json": "a4bd9af563e3d83d9cc10648a32bb5286438ed2549c2c56aef055723b4edaff9",
     "rockexplorer.served_by_parking.schema.json": "22e0c259c614e3703d21b0443f2f09a8a41ac59b7df1a2ab78483dcf85194987",
     "rockexplorer.approach_route.schema.json": "8ad725b01de7a94ab5741d561a59b865e25aa9a88564c7afe378a1ca1b3786c6",
     "rockexplorer.characteristic.schema.json": "9b18f608eeaba31a93e1d81c65834d1e6219f971decd3ce2788ce9e24e90aecd",

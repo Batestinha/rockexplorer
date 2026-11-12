@@ -43,8 +43,14 @@ export const RouteStructureSchema=z.object({schemaVersion:z.literal(1),
     for(const id of [step.fromBelayId,step.toBelayId])if(id&&!belays.has(id))issue('A rappel references a recorded belay');
 });
 export const PitchStructureSchema=z.object({schemaVersion:z.literal(1),startBelayId:Id.nullable(),endBelayId:Id.nullable()}).strict();
+/** The kinds of routes a cliff holds as its author recorded them when adding it ("Add climbing place", user
+ * 2026-11-12): sport, trad, multi-pitch, any mix, or absent when not yet known. Its routes' own protection takes over
+ * once they exist. */
+export const CliffRouteKindSchema=z.enum(['sport','trad','multipitch']);
+export type CliffRouteKind=z.infer<typeof CliffRouteKindSchema>;
 export const CliffDetailsSchema=z.object({schemaVersion:z.literal(1),heightMetres:Length.nullable(),
-  aspectDegrees:z.number().finite().min(0).lt(360).nullable(),notes:Text}).strict();
+  aspectDegrees:z.number().finite().min(0).lt(360).nullable(),notes:Text,
+  routeKinds:z.array(CliffRouteKindSchema).max(3).refine(kinds=>new Set(kinds).size===kinds.length,'Each route kind once').optional()}).strict();
 export const emptyRopedClimb=():RopedClimb=>({schemaVersion:1,protectionStyle:'UNKNOWN',lengthMetres:null,boltCount:null,
   gearNotes:'',firstAscent:'',obligatoryGrade:null,aidGrade:null,seriousness:null,equipmentObservations:[]});
 export const emptyRouteStructure=():z.infer<typeof RouteStructureSchema>=>({schemaVersion:1,pitchIds:[],pitchSequenceComplete:false,
