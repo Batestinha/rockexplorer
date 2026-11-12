@@ -1616,7 +1616,7 @@
       }
     },
     {
-      "revision": 1,
+      "revision": 2,
       "record": {
         "id": "21736a1c-2669-5c4b-a3db-31c26e28f37c",
         "revision": 0,
@@ -1624,7 +1624,7 @@
         "parentId": null,
         "name": "Rocódromo do Areeiro - Casal Vistoso",
         "description": "",
-        "visibility": "PRIVATE",
+        "visibility": "PUBLIC",
         "stage": "POTENTIAL_UNVISITED",
         "generated": false,
         "spatial": {
@@ -1651,9 +1651,9 @@
         "segmentIds": [],
         "line": null,
         "facility": {
-          "status": "UNKNOWN",
-          "access": "UNKNOWN",
-          "accessNotes": "Public access and current operation need confirmation before publication.",
+          "status": "OPEN",
+          "access": "MEMBERSHIP",
+          "accessNotes": "Municipal climbing wall at the Casal Vistoso municipal sports complex; open to the general public by registration.",
           "address": "R. João da Silva 16B, 1900-270 Lisboa, Portugal",
           "website": "https://m.facebook.com/Rocodromo.Areeiro/",
           "openingHours": "Segunda-feira: 18:30 – 22:00\nTerça-feira: 18:30 – 22:00\nQuarta-feira: 18:30 – 22:00\nQuinta-feira: 18:30 – 22:00\nSexta-feira: 18:30 – 22:00\nSábado: 10:00 – 14:00\nDomingo: 10:00 – 14:00",
@@ -1662,12 +1662,22 @@
           "topRope": null,
           "autoBelay": null,
           "boards": [],
-          "verifiedAt": null,
+          "verifiedAt": "2026-11-12T13:06:00Z",
           "references": [
             {
               "url": "https://rockclimbingportugal.com/gyms/gym/rocodromo-do-areeiro-casal-vistoso",
               "checkedAt": "2026-11-12T00:00:00Z",
               "note": "Rock Climbing Portugal — location and listed climbing facilities."
+            },
+            {
+              "url": "https://informacoeseservicos.lisboa.pt/servicos/detalhe/complexo-desportivo-municipal-do-casal-vistoso-inscricao-para-publico-em-geral",
+              "checkedAt": "2026-11-12T13:06:00Z",
+              "note": "Lisboa municipal service page for general-public registration at the Casal Vistoso complex (blocks automated fetches)."
+            },
+            {
+              "url": "https://pumpkin.pt/familia/viagens-criancas/sitios-a-visitar-familias/escalada/",
+              "checkedAt": "2026-11-12T13:06:00Z",
+              "note": "Pumpkin — municipal facility, recently renovated and open to the public."
             }
           ],
           "externalIds": [
@@ -1818,7 +1828,7 @@
       }
     },
     {
-      "revision": 1,
+      "revision": 2,
       "record": {
         "id": "06055a50-5f8b-5474-b0f7-dcb5b396c20b",
         "revision": 0,
@@ -1826,7 +1836,7 @@
         "parentId": null,
         "name": "Vertical Wall Climbing Lisbon",
         "description": "",
-        "visibility": "PRIVATE",
+        "visibility": "PUBLIC",
         "stage": "POTENTIAL_UNVISITED",
         "generated": false,
         "spatial": {
@@ -1853,23 +1863,33 @@
         "segmentIds": [],
         "line": null,
         "facility": {
-          "status": "UNKNOWN",
-          "access": "UNKNOWN",
-          "accessNotes": "Public access and current operation need confirmation before publication.",
+          "status": "OPEN",
+          "access": "PUBLIC",
+          "accessNotes": "Day entry during opening hours; advance booking recommended. Shoe rental available.",
           "address": "Edifício Lobo Rua Angola 1 Frente, 2620-036 Olival Basto, Portugal",
-          "website": null,
+          "website": "https://verticalwall.pt/",
           "openingHours": "Segunda-feira: 14:00 – 22:00\nTerça-feira: 14:00 – 22:00\nQuarta-feira: 14:00 – 22:00\nQuinta-feira: 14:00 – 22:00\nSexta-feira: 14:00 – 22:00\nSábado: 11:00 – 19:00\nDomingo: 14:00 – 19:00",
           "bouldering": true,
           "lead": null,
           "topRope": null,
           "autoBelay": null,
           "boards": [],
-          "verifiedAt": null,
+          "verifiedAt": "2026-11-12T13:06:00Z",
           "references": [
             {
               "url": "https://rockclimbingportugal.com/gyms/gym/vertical-wall-climbing-lisbon",
               "checkedAt": "2026-11-12T00:00:00Z",
               "note": "Rock Climbing Portugal — location and listed climbing facilities."
+            },
+            {
+              "url": "https://urbansportsclub.com/en/venues/verticall-wall",
+              "checkedAt": "2026-11-12T13:06:00Z",
+              "note": "Urban Sports Club venue listing — operating bouldering gym, daily entry, opening hours and operator website."
+            },
+            {
+              "url": "https://verticalwall.pt/",
+              "checkedAt": "2026-11-12T13:06:00Z",
+              "note": "Operator website named by the venue listing (unreachable at the time of the check)."
             }
           ],
           "externalIds": [
