@@ -30,6 +30,13 @@ describe('roped grade provenance',()=>{
   expect(convertRouteGrade({system:'YDS',value:'5.10a R'})).toMatchObject({french:{value:'6a'},qualifiers:['R']});
   expect(convertRouteGrade({system:'unspecified',value:'6A'})).toMatchObject({status:'UNRESOLVED',french:null});
   expect(convertRouteGrade({system:'French',value:'6B/B+'})).toMatchObject({status:'NATIVE',french:{value:'6b/6b+'}});
+  // Older French and Iberian guides write French grades below 6 without letters, in arabic or Roman numerals.
+  for(const [value,expected] of [['V+','5c'],['V','5a/5b'],['IV+','4c'],['IVº','4a/4b'],['III+','3+'],['5+','5c'],['IV+/V','4c/5b']] as const)
+   expect(convertRouteGrade({system:'FRENCH',value})).toMatchObject({status:'NATIVE',french:{value:expected}});
+  // Roman numerals alone never establish a scale, and other scales keep their own tables.
+  expect(convertRouteGrade({system:'UNSPECIFIED',value:'V+'})).toMatchObject({status:'UNRESOLVED'});
+  expect(convertRouteGrade({system:'FRENCH',value:'VI+'})).toMatchObject({status:'UNRESOLVED'});
+  expect(convertRouteGrade({system:'FRENCH',value:'6a, V+'})).toMatchObject({status:'UNRESOLVED'});
   expect(convertRouteGrade({system:'BRITISH_ADJECTIVAL',value:'E1'})).toMatchObject({status:'UNRESOLVED',qualifiers:['E1']});
   expect(convertRouteGrade({system:'UIAA',value:'XIV'})).toMatchObject({status:'UNRESOLVED'});
  });
