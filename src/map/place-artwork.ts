@@ -32,35 +32,58 @@ export const veryRoughPresentation={ring:'#64748b',ringScale:0.76,ringWidth:2.4,
 export const VERY_ROUGH_RING_IMAGE='rockexplorer-very-rough-ring';
 
 /**
- * One marker artwork per presented type. Every direct candidate, from any
- * pipeline, is a boulder. A magnifying glass identifies every opportunity;
- * saved development boulders keep their plain artwork.
+ * What a marker says (user decisions 2026-11-12, plans/marker-language.md). One visual language for every family:
+ * - PLACE: a confirmed place. Its full-colour artwork is the marker (no white plate), with a lifecycle badge.
+ * - OPPORTUNITY: a suggestion from a machine or an import. The same artwork with an amber outline, 75% size,
+ *   no badge and no magnifying glass.
+ * - SEARCH: a search area someone chose. A magnifying glass whose glass shows what is searched for (a boulder or
+ *   a cliff), with no lifecycle badge.
  */
-export type PlaceArtworkKey='CLIMBING_FACILITY'|'GYM_BOULDERING'|'GYM_ROPED'|'GYM_MIXED'|RopedArtworkKey|'MACHINE_CLIFF'|'BOULDER'|'MACHINE_BOULDER'|AreaArtwork|'MANUAL_SEARCH_AREA'|'GUIDE_WHEREABOUTS';
+export type MarkerRole='PLACE'|'OPPORTUNITY'|'SEARCH';
+export const OPPORTUNITY_COLOR='#e8930c';
+/** Opportunities recede behind places: drawn at this fraction of a place marker. */
+export const OPPORTUNITY_SCALE=0.75;
+export const SEARCH_LENS_COLOR='#334155';
+const SEARCHED_LENS_COLOR='#94a3b8';
+/** Search areas are open until someone searched and found nothing (stored as BUSTED). */
+export type SearchState='OPEN'|'SEARCHED';
+
+/**
+ * One marker artwork per presented type. Every direct candidate, from any pipeline, is a boulder opportunity;
+ * terrain opportunities show their terrain. Saved search areas show what they are searching for.
+ */
+export type PlaceArtworkKey='CLIMBING_FACILITY'|'GYM_BOULDERING'|'GYM_ROPED'|'GYM_MIXED'|RopedArtworkKey|'MACHINE_CLIFF'|'BOULDER'|'MACHINE_BOULDER'|AreaArtwork|'BOULDER_SEARCH_AREA'|'CLIFF_SEARCH_AREA'|'GUIDE_WHEREABOUTS';
 /** Candidate feeds never classify protection. Saved places may carry the owner’s recorded summary. */
 export type PlaceObjectArtworkKey=PlaceArtworkKey;
-export const placeArtworkKeys=['CLIMBING_FACILITY','GYM_BOULDERING','GYM_ROPED','GYM_MIXED','CLIFF','SPORT_ROUTE','TRAD_ROUTE','MIXED_ROUTE','MACHINE_CLIFF','BOULDER','MACHINE_BOULDER','COMPLEX_CLUSTER','ROCKFALL_RECEIVING','EXPOSED_BEDROCK','UNCLASSIFIED','MANUAL_SEARCH_AREA','GUIDE_WHEREABOUTS'] as const satisfies readonly PlaceArtworkKey[];
+export const placeArtworkKeys=['CLIMBING_FACILITY','GYM_BOULDERING','GYM_ROPED','GYM_MIXED','CLIFF','SPORT_ROUTE','TRAD_ROUTE','MIXED_ROUTE','MACHINE_CLIFF','BOULDER','MACHINE_BOULDER','COMPLEX_CLUSTER','ROCKFALL_RECEIVING','EXPOSED_BEDROCK','UNCLASSIFIED','BOULDER_SEARCH_AREA','CLIFF_SEARCH_AREA','GUIDE_WHEREABOUTS'] as const satisfies readonly PlaceArtworkKey[];
 /** Kept for applications that still draw a generated whereabouts search area; sectors now carry their own sketch placement. */
 export const WHEREABOUTS_LABEL='Drawn where the guide\'s sketch hangs · the real position is not known';
 
-export const placeArtworkPresentation:Record<PlaceArtworkKey,{label:string;ring:string;url:string;magnifier:boolean;fillCircle?:boolean;protectionGear?:ProtectionGear}>={
-  CLIMBING_FACILITY:{label:'Climbing Gym',ring:'#087f8c',url:artworkUrl(artificialClimbingSvg),magnifier:false,fillCircle:true},
-  GYM_BOULDERING:{label:'Climbing Gym · Bouldering',ring:'#087f8c',url:artworkUrl(artificialClimbingSvg),magnifier:false,fillCircle:true,protectionGear:'BOULDER'},
-  GYM_ROPED:{label:'Climbing Gym · Sport climbing',ring:'#087f8c',url:artworkUrl(artificialClimbingSvg),magnifier:false,fillCircle:true,protectionGear:'SPORT'},
-  GYM_MIXED:{label:'Climbing Gym · Mixed',ring:'#087f8c',url:artworkUrl(artificialClimbingSvg),magnifier:false,fillCircle:true,protectionGear:'BOULDER_ROPED'},
-  CLIFF:{label:'Cliff',ring:'#855a32',url:artworkUrl(ropedArtworkSvg.CLIFF),magnifier:false,fillCircle:true},
-  SPORT_ROUTE:{label:'Sport climbing',ring:'#855a32',url:artworkUrl(ropedArtworkSvg.SPORT_ROUTE),magnifier:false,fillCircle:true,protectionGear:'SPORT'},
-  TRAD_ROUTE:{label:'Traditional',ring:'#855a32',url:artworkUrl(ropedArtworkSvg.TRAD_ROUTE),magnifier:false,fillCircle:true,protectionGear:'TRAD'},
-  MIXED_ROUTE:{label:'Mixed',ring:'#855a32',url:artworkUrl(ropedArtworkSvg.MIXED_ROUTE),magnifier:false,fillCircle:true,protectionGear:'MIXED'},
-  MACHINE_CLIFF:{label:'Potential cliff',ring:'#855a32',url:artworkUrl(ropedArtworkSvg.CLIFF),magnifier:true,fillCircle:true},
-  BOULDER:{label:'Boulder',ring:'#1766b4',url:boulderUrl,magnifier:false,protectionGear:'BOULDER'},
-  MACHINE_BOULDER:{label:'Boulder',ring:'#1766b4',url:boulderUrl,magnifier:true,protectionGear:'BOULDER'},
-  COMPLEX_CLUSTER:{label:'Rock cluster',ring:'#6b4fbb',url:rockClusterUrl,magnifier:true},
-  ROCKFALL_RECEIVING:{label:'Rockfall receiving area',ring:'#b5470b',url:rockfallReceivingUrl,magnifier:true},
-  EXPOSED_BEDROCK:{label:'Exposed bedrock',ring:'#2f6f3e',url:weatheredBedrockUrl,magnifier:true},
-  UNCLASSIFIED:{label:'Imported search area',ring:'#475569',url:boulderUrl,magnifier:true},
-  MANUAL_SEARCH_AREA:{label:'Search area · created by hand',ring:'#475569',url:boulderUrl,magnifier:true},
-  GUIDE_WHEREABOUTS:{label:WHEREABOUTS_LABEL,ring:sketchPresentation.ring,url:boulderUrl,magnifier:true},
+const cliffUrl=artworkUrl(ropedArtworkSvg.CLIFF),gymUrl=artworkUrl(artificialClimbingSvg);
+/**
+ * `fillCircle` artwork covers a disc edge to edge (cliff landscapes, gym holds); every other artwork is drawn on its
+ * own, outlined, with no plate behind it. `ring` is the type colour of a disc's rim. Boulders carry no protection
+ * chip: every boulder is climbed over pads, so the chip said nothing and hid half the rock.
+ */
+export const placeArtworkPresentation:Record<PlaceArtworkKey,{label:string;ring:string;url:string;role:MarkerRole;fillCircle?:boolean;protectionGear?:ProtectionGear}>={
+  CLIMBING_FACILITY:{label:'Climbing Gym',ring:'#087f8c',url:gymUrl,role:'PLACE',fillCircle:true},
+  GYM_BOULDERING:{label:'Climbing Gym · Bouldering',ring:'#087f8c',url:gymUrl,role:'PLACE',fillCircle:true,protectionGear:'BOULDER'},
+  GYM_ROPED:{label:'Climbing Gym · Sport climbing',ring:'#087f8c',url:gymUrl,role:'PLACE',fillCircle:true,protectionGear:'SPORT'},
+  GYM_MIXED:{label:'Climbing Gym · Mixed',ring:'#087f8c',url:gymUrl,role:'PLACE',fillCircle:true,protectionGear:'BOULDER_ROPED'},
+  CLIFF:{label:'Cliff',ring:'#855a32',url:cliffUrl,role:'PLACE',fillCircle:true},
+  SPORT_ROUTE:{label:'Sport climbing',ring:'#855a32',url:cliffUrl,role:'PLACE',fillCircle:true,protectionGear:'SPORT'},
+  TRAD_ROUTE:{label:'Traditional',ring:'#855a32',url:cliffUrl,role:'PLACE',fillCircle:true,protectionGear:'TRAD'},
+  MIXED_ROUTE:{label:'Mixed',ring:'#855a32',url:cliffUrl,role:'PLACE',fillCircle:true,protectionGear:'MIXED'},
+  MACHINE_CLIFF:{label:'Cliff',ring:'#855a32',url:cliffUrl,role:'OPPORTUNITY',fillCircle:true},
+  BOULDER:{label:'Boulder',ring:'#1766b4',url:boulderUrl,role:'PLACE'},
+  MACHINE_BOULDER:{label:'Boulder',ring:'#1766b4',url:boulderUrl,role:'OPPORTUNITY'},
+  COMPLEX_CLUSTER:{label:'Rock cluster',ring:'#6b4fbb',url:rockClusterUrl,role:'OPPORTUNITY'},
+  ROCKFALL_RECEIVING:{label:'Rockfall receiving area',ring:'#b5470b',url:rockfallReceivingUrl,role:'OPPORTUNITY'},
+  EXPOSED_BEDROCK:{label:'Exposed bedrock',ring:'#2f6f3e',url:weatheredBedrockUrl,role:'OPPORTUNITY'},
+  UNCLASSIFIED:{label:'Imported area',ring:'#475569',url:boulderUrl,role:'OPPORTUNITY'},
+  BOULDER_SEARCH_AREA:{label:'Boulder search area',ring:SEARCH_LENS_COLOR,url:boulderUrl,role:'SEARCH'},
+  CLIFF_SEARCH_AREA:{label:'Cliff search area',ring:SEARCH_LENS_COLOR,url:cliffUrl,role:'SEARCH',fillCircle:true},
+  GUIDE_WHEREABOUTS:{label:WHEREABOUTS_LABEL,ring:SEARCH_LENS_COLOR,url:boulderUrl,role:'SEARCH'},
 };
 
 const AREA_KINDS=new Set<string>(['SCOUTING_AREA','CLIFF_TO_APRON']);
@@ -72,33 +95,39 @@ export function candidateArtwork(candidate:{candidateKind:CandidateMarkerPresent
 }
 /** Saved search areas carry their prospect on the current place contract. */
 export const placeProspect=(place:object):SearchAreaPresentation|undefined=>(place as {prospect?:SearchAreaPresentation}).prospect;
+/** A search area searches for boulders unless it says cliffs; how it came about (by hand, from an opportunity,
+ * from a guide's sketch) is told by its panel, not its marker. */
 export function placeArtwork(place:{kind:PlaceKind;prospect?:SearchAreaPresentation|undefined;sketch?:boolean|undefined;protectionStyle?:unknown;facility?:FacilityDetails|undefined}):PlaceObjectArtworkKey|undefined {
   if(place.kind==='CLIMBING_FACILITY'){const {bouldering,roped}=facilityCapabilities(place.facility);
     return bouldering&&roped?'GYM_MIXED':bouldering?'GYM_BOULDERING':roped?'GYM_ROPED':'CLIMBING_FACILITY';}
   if(place.kind==='CLIFF')return ropedArtwork(place.protectionStyle);
   if(place.kind==='BOULDER')return 'BOULDER';
   if(place.kind!=='SEARCH_AREA')return undefined;
+  if(place.prospect?.target==='CLIFFS')return 'CLIFF_SEARCH_AREA';
   // A search area the owner made from a guide's rough sketch anchor: whereabouts, not a prospect anyone chose.
-  if(place.sketch)return 'GUIDE_WHEREABOUTS';
-  if(!place.prospect||place.prospect.origin==='MANUAL')return 'MANUAL_SEARCH_AREA';
-  return place.prospect.areaType??'UNCLASSIFIED';
+  return place.sketch?'GUIDE_WHEREABOUTS':'BOULDER_SEARCH_AREA';
 }
 
-/** Marker geometry in a 40×40 box, shared by the canvas images and the SVG twin. */
-// Leave room for the left gear disc: its overlap is about half the previous
-// footprint, while both discs remain inside the shared 40-unit image.
-export const markerGeometry={plate:{cx:22,cy:16,r:16},art:{cx:22,cy:16.5,width:26,height:24},
-  badge:{cx:33,cy:32,r:6},magnifier:{cx:30,cy:10,r:5.5,handle:[[26.1,13.9],[21.5,18.5]] as const}} as const;
+/**
+ * Marker geometry in a 40×40 box centred on the place's point, shared by the canvas images and the SVG twin.
+ * - disc: artwork that fills a circle, lettered containers and groups;
+ * - glyph: the box free-standing artwork is fitted into, outlined by `halo` (white) or, for opportunities,
+ *   `opportunityOutline` (amber) outside a thin white edge;
+ * - badge: the lifecycle badge, places only; gear: the protection chip at the opposite corner;
+ * - lens: a search area's magnifying glass, its glass centred up-left so the handle reaches the corner.
+ */
+export const markerGeometry={centre:{cx:20,cy:20},disc:{r:15},glyph:{width:36,height:26},halo:1.6,opportunityOutline:2.4,
+  badge:{cx:32.5,cy:30.5,r:5.5},lens:{cx:17,cy:17,r:12.5,glass:11.2,handle:[[25.6,25.6],[35.4,35.4]] as const}} as const;
 
-/** Shared DOM/canvas framing: cliff landscapes cover the disc, including while
- * decoding; other artwork retains its inset white plate. */
-export function markerArtworkGeometry(key:PlaceArtworkKey){
-  const {plate,art}=markerGeometry;
-  return placeArtworkPresentation[key].fillCircle
-    ?{x:plate.cx-plate.r,y:plate.cy-plate.r,width:plate.r*2,height:plate.r*2,clipRadius:plate.r,background:'#84cbe1',fit:'xMidYMid slice'}
-    :{x:art.cx-art.width/2,y:art.cy-art.height/2,width:art.width,height:art.height,clipRadius:plate.r-1.6,background:'#ffffff',fit:'xMidYMid meet'};
+/** Where free-standing artwork of this aspect ratio sits in the glyph box (or a smaller box, for the lens). */
+export function artworkBox(width:number,height:number,box:{cx:number;cy:number;width:number;height:number}={...markerGeometry.centre,...markerGeometry.glyph}) {
+  const scale=Math.min(box.width/width,box.height/height),w=width*scale,h=height*scale;
+  return {x:box.cx-w/2,y:box.cy-h/2,width:w,height:h};
 }
+/** The art box inside a search lens. */
+export const lensArtBox={cx:markerGeometry.lens.cx,cy:markerGeometry.lens.cy+0.6,width:19,height:15} as const;
 
+const naturalSize=(image:HTMLImageElement)=>({width:image.naturalWidth||image.width,height:image.naturalHeight||image.height});
 const gearImages=new Map<ProtectionGear,HTMLImageElement>();
 const images=new Map<PlaceArtworkKey|'PARKING',HTMLImageElement>();
 let loading:Promise<void>|undefined;
@@ -106,7 +135,7 @@ async function decodeArtwork(url:string) {
   const image=new Image();image.decoding='async';image.src=url;
   await image.decode();return image;
 }
-/** Decode every artwork once. Markers drawn before this resolves show the plate only. */
+/** Decode every artwork once. Markers drawn before this resolves show their outline only. */
 export function loadPlaceArtwork():Promise<void> {
   loading??=Promise.all([
     ...Object.entries(protectionGearPresentation).map(async ([key,value])=>{gearImages.set(key as ProtectionGear,await decodeArtwork(value.url));}),
@@ -116,25 +145,19 @@ export function loadPlaceArtwork():Promise<void> {
   return loading;
 }
 export const placeArtworkLoaded=()=>images.size===placeArtworkKeys.length+1&&gearImages.size===Object.keys(protectionGearSvg).length;
-/** Part of renderer image-cache keys, so plates drawn before decoding are replaced. */
+/** Part of renderer image-cache keys, so markers drawn before decoding are replaced. */
 export const artworkRevision=()=>placeArtworkLoaded()?'art':'plate';
-
-/** Fit the artwork's aspect ratio inside the plate's art box. */
-export function artworkBox(width:number,height:number) {
-  const box=markerGeometry.art,scale=Math.min(box.width/width,box.height/height);
-  const w=width*scale,h=height*scale;
-  return {x:box.cx-w/2,y:box.cy-h/2,width:w,height:h};
-}
 
 /** Marker bitmaps are drawn at six times the 40-unit geometry and registered at pixel ratio 2 (120 CSS px), so they stay sharp up to the largest selected size. */
 export const MARKER_IMAGE_PIXELS=240;
 export const MARKER_IMAGE_CSS_PIXELS=MARKER_IMAGE_PIXELS/2;
 export const MARKER_IMAGE_SCALE=MARKER_IMAGE_PIXELS/40;
-/** Legend, filter, search-result and panel symbols share one size. Larger rows wrap labels on phones. */
-export const LEGEND_SYMBOL_SIZE=64;
+/** Legend, filter, search-result and panel symbols share the map's size. */
+export const LEGEND_SYMBOL_SIZE=44;
 /**
- * Maps and legends draw the same 40-unit artwork at the same CSS size. Zooming
- * changes the geography, not the symbol's legibility. Selection adds 20%.
+ * Maps and legends draw the same 40-unit artwork at the same CSS size. Zooming changes the geography, not the
+ * symbol's legibility. Selection adds 20%. The artwork now spans the box, so 44 px shows more of it than the
+ * 64 px plates did, and neighbours overlap far less.
  */
 export const MARKER_SIZE={regionZoom:11,region:LEGEND_SYMBOL_SIZE,detailZoom:18,detail:LEGEND_SYMBOL_SIZE,selectedScale:1.2} as const;
 /** Size at a whole zoom level, for renderers that rebuild markers when it changes. */
@@ -144,26 +167,14 @@ export function markerDisplaySize(zoom:number,selected=false) {
   return Math.round((region+(detail-region)*t)*(selected?selectedScale:1));
 }
 
-export function drawStageBadge(context:CanvasRenderingContext2D,badge:{color:string;glyph:string;ink:string}) {
-  const {cx,cy,r}=markerGeometry.badge;
+export type StageBadge={color:string;glyph:string;ink:string};
+export function drawStageBadge(context:CanvasRenderingContext2D,badge:StageBadge,at:{cx:number;cy:number;r:number}=markerGeometry.badge) {
+  const {cx,cy,r}=at;
   context.save();context.shadowColor='transparent';
   context.beginPath();context.arc(cx,cy,r,0,Math.PI*2);
-  context.fillStyle=badge.color;context.fill();context.strokeStyle='#ffffff';context.lineWidth=1.8;context.stroke();
-  context.fillStyle=badge.ink;context.font='bold 10px sans-serif';context.textAlign='center';context.textBaseline='middle';
+  context.fillStyle=badge.color;context.fill();context.strokeStyle='#ffffff';context.lineWidth=1.6;context.stroke();
+  context.fillStyle=badge.ink;context.font=`bold ${Math.round(r*1.6)}px sans-serif`;context.textAlign='center';context.textBaseline='middle';
   context.fillText(badge.glyph,cx,cy+.5);
-  context.restore();
-}
-
-function drawMagnifier(context:CanvasRenderingContext2D) {
-  const {cx,cy,r,handle}=markerGeometry.magnifier;
-  context.save();context.lineCap='round';
-  context.beginPath();context.moveTo(...handle[0]);context.lineTo(...handle[1]);
-  context.strokeStyle='#ffffff';context.lineWidth=4.2;context.stroke();
-  context.strokeStyle='#102a43';context.lineWidth=2.4;context.stroke();
-  context.beginPath();context.arc(cx,cy,r,0,Math.PI*2);
-  context.fillStyle='rgba(255,255,255,.55)';context.fill();
-  context.strokeStyle='#ffffff';context.lineWidth=3.6;context.stroke();
-  context.strokeStyle='#102a43';context.lineWidth=2;context.stroke();
   context.restore();
 }
 
@@ -178,6 +189,51 @@ function markerPixels(context:CanvasRenderingContext2D):ImageData {
   const pixels=context.getImageData(0,0,MARKER_IMAGE_PIXELS,MARKER_IMAGE_PIXELS);
   // Always return a distinct buffer; MapLibre may retain and mutate its view.
   return new ImageData(new Uint8ClampedArray(pixels.data),MARKER_IMAGE_PIXELS,MARKER_IMAGE_PIXELS);
+}
+function tinted(source:HTMLCanvasElement,color:string) {
+  const canvas=document.createElement('canvas');canvas.width=source.width;canvas.height=source.height;
+  const context=canvas.getContext('2d')!;context.drawImage(source,0,0);
+  context.globalCompositeOperation='source-in';context.fillStyle=color;context.fillRect(0,0,canvas.width,canvas.height);
+  return canvas;
+}
+/** Free-standing artwork with outlines grown around its own shape, outermost first, then the art itself. */
+function drawOutlinedArt(context:CanvasRenderingContext2D,image:CanvasImageSource,box:{x:number;y:number;width:number;height:number},outlines:readonly {color:string;width:number}[]) {
+  const art=document.createElement('canvas');art.width=art.height=MARKER_IMAGE_PIXELS;
+  const own=art.getContext('2d')!;own.scale(MARKER_IMAGE_SCALE,MARKER_IMAGE_SCALE);own.drawImage(image,box.x,box.y,box.width,box.height);
+  for(const outline of outlines){
+    const shape=tinted(art,outline.color);
+    for(const radius of [outline.width,outline.width*0.5])for(let step=0;step<24;step++){
+      const angle=step/24*Math.PI*2;context.drawImage(shape,Math.cos(angle)*radius,Math.sin(angle)*radius,40,40);
+    }
+  }
+  context.drawImage(art,0,0,40,40);
+}
+function outlinesFor(role:MarkerRole){
+  const {halo,opportunityOutline}=markerGeometry;
+  return role==='OPPORTUNITY'?[{color:OPPORTUNITY_COLOR,width:opportunityOutline},{color:'#ffffff',width:0.7}]:[{color:'#ffffff',width:halo}];
+}
+function drawDisc(context:CanvasRenderingContext2D,image:CanvasImageSource|undefined,ring:string,at:{cx:number;cy:number;r:number}) {
+  const {cx,cy,r}=at;
+  context.save();context.shadowColor='rgba(16,42,67,.4)';context.shadowBlur=2;context.shadowOffsetY=.8;
+  context.beginPath();context.arc(cx,cy,r,0,Math.PI*2);context.fillStyle='#84cbe1';context.fill();context.restore();
+  if(image){context.save();context.beginPath();context.arc(cx,cy,r,0,Math.PI*2);context.clip();context.drawImage(image,cx-r,cy-r,r*2,r*2);context.restore();}
+  context.beginPath();context.arc(cx,cy,r+0.7,0,Math.PI*2);context.strokeStyle='#ffffff';context.lineWidth=1.4;context.stroke();
+  context.beginPath();context.arc(cx,cy,r-0.9,0,Math.PI*2);context.strokeStyle=ring;context.lineWidth=1.8;context.stroke();
+}
+function drawLens(context:CanvasRenderingContext2D,key:PlaceArtworkKey,state:SearchState) {
+  const {cx,cy,r,glass,handle}=markerGeometry.lens,color=state==='SEARCHED'?SEARCHED_LENS_COLOR:SEARCH_LENS_COLOR,image=images.get(key);
+  context.save();if(state==='SEARCHED')context.globalAlpha=0.55;
+  context.lineCap='round';
+  context.beginPath();context.moveTo(...handle[0]);context.lineTo(...handle[1]);
+  context.strokeStyle='#ffffff';context.lineWidth=6.2;context.stroke();context.strokeStyle=color;context.lineWidth=3.8;context.stroke();
+  context.beginPath();context.arc(cx,cy,r,0,Math.PI*2);context.fillStyle='rgba(255,255,255,.45)';context.fill();
+  if(image){
+    if(placeArtworkPresentation[key].fillCircle){context.save();context.beginPath();context.arc(cx,cy,glass,0,Math.PI*2);context.clip();context.drawImage(image,cx-glass,cy-glass,glass*2,glass*2);context.restore();}
+    else{const {width,height}=naturalSize(image);drawOutlinedArt(context,image,artworkBox(width,height,lensArtBox),[{color:'#ffffff',width:1.1}]);}
+  }
+  context.beginPath();context.arc(cx,cy,r,0,Math.PI*2);context.strokeStyle='#ffffff';context.lineWidth=4.4;context.stroke();
+  context.strokeStyle=color;context.lineWidth=2.6;context.stroke();
+  context.restore();
 }
 
 /** The very-rough dashed ring as a bitmap twice the marker box, centred on the marker, so the same icon size
@@ -196,7 +252,7 @@ export function veryRoughRingImage():ImageData {
 
 /**
  * 120×120 bitmap of the parking pin in the 40-unit box, for renderers that draw bitmaps (Cesium, Google 3D).
- * Before the SVG is decoded the pin's head is drawn plain, as place markers show their plate only.
+ * Before the SVG is decoded the pin's head is drawn plain, as place markers show their outline only.
  */
 export function parkingMarkerImage():ImageData {
   const context=markerCanvas(),image=images.get('PARKING'),{head,color,ink}=parkingPinPresentation;
@@ -208,27 +264,22 @@ export function parkingMarkerImage():ImageData {
   return markerPixels(context);
 }
 
-/** 120×120 bitmap of the 40-unit geometry, used by MapLibre, Google 3D and Cesium. */
-export function placeMarkerImage(key:PlaceArtworkKey,badge?:{color:string;glyph:string;ink:string}):ImageData {
-  const context=markerCanvas();
-  const presentation=placeArtworkPresentation[key],{cx,cy,r}=markerGeometry.plate,geometry=markerArtworkGeometry(key);
-  context.save();
-  context.shadowColor='rgba(16,42,67,.45)';context.shadowBlur=2.5;context.shadowOffsetY=1;
-  context.beginPath();context.arc(cx,cy,r,0,Math.PI*2);context.fillStyle=geometry.background;context.fill();
-  context.restore();
-  const image=images.get(key);
-  if(image){
-    const box=presentation.fillCircle?geometry:artworkBox(image.naturalWidth||image.width,image.naturalHeight||image.height);
-    context.save();context.beginPath();context.arc(cx,cy,geometry.clipRadius,0,Math.PI*2);context.clip();
-    context.drawImage(image,box.x,box.y,box.width,box.height);context.restore();
-  }
-  context.beginPath();context.arc(cx,cy,r-1.25,0,Math.PI*2);
-  context.strokeStyle=presentation.ring;context.lineWidth=2.5;context.stroke();
-  if(presentation.magnifier)drawMagnifier(context);
+/**
+ * 120×120 bitmap of the 40-unit geometry, used by MapLibre, Google 3D and Cesium. A badge is drawn for places
+ * only: search areas and opportunities never carry a lifecycle badge. A searched-out search area is greyed.
+ */
+export function placeMarkerImage(key:PlaceArtworkKey,badge?:StageBadge,searchState:SearchState='OPEN'):ImageData {
+  const context=markerCanvas(),presentation=placeArtworkPresentation[key],image=images.get(key),{centre,disc}=markerGeometry;
+  if(presentation.role==='SEARCH'){drawLens(context,key,searchState);return markerPixels(context);}
+  if(presentation.role==='OPPORTUNITY'){context.translate(centre.cx,centre.cy);context.scale(OPPORTUNITY_SCALE,OPPORTUNITY_SCALE);context.translate(-centre.cx,-centre.cy);}
+  const ring=presentation.role==='OPPORTUNITY'?OPPORTUNITY_COLOR:presentation.ring;
+  if(presentation.fillCircle)drawDisc(context,image,ring,{...centre,r:disc.r});
+  else if(image){const {width,height}=naturalSize(image);drawOutlinedArt(context,image,artworkBox(width,height),outlinesFor(presentation.role));}
+  else{context.beginPath();context.arc(centre.cx,centre.cy,disc.r*0.6,0,Math.PI*2);context.strokeStyle=ring;context.lineWidth=2;context.stroke();}
   if(presentation.protectionGear){
     const gear=gearImages.get(presentation.protectionGear),g=protectionGearGeometry;
     if(gear)context.drawImage(gear,g.cx-g.width/2,g.cy-g.height/2,g.width,g.height);
   }
-  if(badge&&key!=='CLIMBING_FACILITY'&&!key.startsWith('GYM_'))drawStageBadge(context,badge);
+  if(badge&&presentation.role==='PLACE'&&key!=='CLIMBING_FACILITY'&&!key.startsWith('GYM_'))drawStageBadge(context,badge);
   return markerPixels(context);
 }

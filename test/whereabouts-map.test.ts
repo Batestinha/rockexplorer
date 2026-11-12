@@ -12,7 +12,7 @@ const prospect={...whereabouts,placeId:'p',name:'Prospect',sketch:false,prospect
 describe('a guide\'s whereabouts on the shared map',()=>{
   it('has its own artwork, grey like the sketch tier, and a legend label',()=>{
     expect(placeArtwork(whereabouts)).toBe('GUIDE_WHEREABOUTS');expect(placeMarkerKey(whereabouts)).toBe('GUIDE_WHEREABOUTS');
-    expect(placeArtwork(prospect)).not.toBe('GUIDE_WHEREABOUTS');expect(placeArtwork({kind:'SEARCH_AREA'})).toBe('MANUAL_SEARCH_AREA');
+    expect(placeArtwork(prospect)).not.toBe('GUIDE_WHEREABOUTS');expect(placeArtwork({kind:'SEARCH_AREA'})).toBe('BOULDER_SEARCH_AREA');
     expect(placeArtworkKeys).toContain('GUIDE_WHEREABOUTS');expect(placeArtworkPresentation.GUIDE_WHEREABOUTS.label).toBe(WHEREABOUTS_LABEL);
   });
   it('is marked and ringed without being selected, while other search areas stay the applications\' business',()=>{

@@ -39,8 +39,11 @@ try{
  assert(artwork.SPORT_ROUTE.red>150);
  assert(artwork.TRAD_ROUTE.purple>150);
  assert(artwork.MIXED_ROUTE.red>20&&artwork.MIXED_ROUTE.purple>20);
- for(const style of ['SPORT','TRAD','MIXED','BOULDER'])
+ for(const style of ['SPORT','TRAD','MIXED'])
   assert.equal(await page.locator(`[data-protection="${style}"] [data-protection-gear="${style}"]`).count(),3);
+ // Boulders carry no protection chip (user, 2026-11-12): every boulder is climbed over pads.
+ assert.equal(await page.locator('[data-protection="BOULDER"] [data-artwork="BOULDER"]').count(),3);
+ assert.equal(await page.locator('[data-protection="BOULDER"] [data-protection-gear]').count(),0);
  for(const [style,key] of [['SPORT','SPORT_ROUTE'],['TRAD','TRAD_ROUTE'],['MIXED','MIXED_ROUTE'],['UNKNOWN','CLIFF']])
   assert.equal(await page.locator(`[data-protection="${style}"] [data-artwork="${key}"]`).count(),3);
  for(const key of ['CLIMBING_FACILITY','GYM_BOULDERING','GYM_ROPED','GYM_MIXED'])assert.equal(await page.locator(`[data-gym="${key}"] [data-artwork="${key}"]`).count(),3);

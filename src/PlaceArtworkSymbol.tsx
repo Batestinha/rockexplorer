@@ -1,31 +1,66 @@
-import { useId } from "react";
-import { LEGEND_SYMBOL_SIZE, markerGeometry, markerArtworkGeometry, placeArtworkPresentation, protectionGearPresentation, type PlaceArtworkKey } from "./map/place-artwork.js";
-
+import { Fragment, useId, type ReactNode } from "react";
+import { LEGEND_SYMBOL_SIZE, OPPORTUNITY_COLOR, OPPORTUNITY_SCALE, SEARCH_LENS_COLOR, lensArtBox, markerGeometry, placeArtworkPresentation, protectionGearPresentation,
+  type PlaceArtworkKey, type SearchState, type StageBadge } from "./map/place-artwork.js";
 import {protectionGearGeometry as gear} from "./map/protection-gear.js";
 
-/** DOM twin of placeMarkerImage: the same plate, artwork, magnifier and badge geometry. */
-export function PlaceArtworkSymbol({ artwork, badge, size = LEGEND_SYMBOL_SIZE }: {
-  artwork: PlaceArtworkKey; badge?: { color: string; glyph: string; ink: string } | undefined; size?: number;
+/** An outline grown around the artwork's own shape: one colour per ring, outermost first, then the art. */
+function OutlineFilter({id,rings}:{id:string;rings:readonly {color:string;width:number}[]}) {
+  return <filter id={id} x="-25%" y="-25%" width="150%" height="150%" colorInterpolationFilters="sRGB">
+    {/* Filter primitives must be direct children of the filter: fragments, not groups. */}
+    {rings.map((ring,index)=><Fragment key={index}>
+      <feMorphology in="SourceAlpha" operator="dilate" radius={ring.width} result={`${id}-d${index}`}/>
+      <feFlood floodColor={ring.color} result={`${id}-f${index}`}/><feComposite in={`${id}-f${index}`} in2={`${id}-d${index}`} operator="in" result={`${id}-c${index}`}/>
+    </Fragment>)}
+    <feMerge>{rings.map((_,index)=><feMergeNode key={index} in={`${id}-c${index}`}/>)}<feMergeNode in="SourceGraphic"/></feMerge>
+  </filter>;
+}
+
+/**
+ * DOM twin of placeMarkerImage: the same 40-unit geometry, centred on the point. Places show their artwork with a
+ * white outline (or filling a disc) and a lifecycle badge; opportunities the same artwork with an amber outline at
+ * 75%; search areas a magnifying glass with what is searched for in its glass.
+ */
+export function PlaceArtworkSymbol({ artwork, badge, size = LEGEND_SYMBOL_SIZE, searchState = "OPEN" }: {
+  artwork: PlaceArtworkKey; badge?: StageBadge | undefined; size?: number; searchState?: SearchState;
 }) {
-  const clip = useId(), presentation = placeArtworkPresentation[artwork], geometry = markerArtworkGeometry(artwork), { plate, badge: b, magnifier: m } = markerGeometry;
-  return <svg className="discovery-candidate-symbol place-artwork-symbol" data-artwork={artwork} aria-hidden="true" width={size} height={size} viewBox="0 0 40 40">
-    <defs><clipPath id={clip}><circle cx={plate.cx} cy={plate.cy} r={geometry.clipRadius}/></clipPath></defs>
-    <circle cx={plate.cx} cy={plate.cy + .6} r={plate.r} fill="rgba(16,42,67,.25)"/>
-    <circle cx={plate.cx} cy={plate.cy} r={plate.r} fill={geometry.background}/>
-    <image href={presentation.url} x={geometry.x} y={geometry.y} width={geometry.width} height={geometry.height}
-      preserveAspectRatio={geometry.fit} clipPath={`url(#${clip})`}/>
-    <circle cx={plate.cx} cy={plate.cy} r={plate.r - 1.25} fill="none" stroke={presentation.ring} strokeWidth="2.5"/>
-    {presentation.magnifier ? <g strokeLinecap="round">
-      <line x1={m.handle[0][0]} y1={m.handle[0][1]} x2={m.handle[1][0]} y2={m.handle[1][1]} stroke="#ffffff" strokeWidth="4.2"/>
-      <line x1={m.handle[0][0]} y1={m.handle[0][1]} x2={m.handle[1][0]} y2={m.handle[1][1]} stroke="#102a43" strokeWidth="2.4"/>
-      <circle cx={m.cx} cy={m.cy} r={m.r} fill="rgba(255,255,255,.55)" stroke="#ffffff" strokeWidth="3.6"/>
-      <circle cx={m.cx} cy={m.cy} r={m.r} fill="none" stroke="#102a43" strokeWidth="2"/>
-    </g> : null}
-    {presentation.protectionGear?<image data-protection-gear={presentation.protectionGear}
+  const id = useId(), presentation = placeArtworkPresentation[artwork], { centre, disc, glyph, badge: b, lens, halo, opportunityOutline } = markerGeometry;
+  const svg = (children: ReactNode) => <svg className="discovery-candidate-symbol place-artwork-symbol" data-artwork={artwork} data-role={presentation.role}
+    aria-hidden="true" width={size} height={size} viewBox="0 0 40 40">{children}</svg>;
+  if (presentation.role === "SEARCH") {
+    const color = searchState === "SEARCHED" ? "#94a3b8" : SEARCH_LENS_COLOR;
+    return svg(<g opacity={searchState === "SEARCHED" ? 0.55 : undefined} data-search-state={searchState}>
+      <defs><clipPath id={`${id}-glass`}><circle cx={lens.cx} cy={lens.cy} r={lens.glass}/></clipPath>
+        <OutlineFilter id={`${id}-halo`} rings={[{color:"#ffffff",width:1.1}]}/></defs>
+      <g strokeLinecap="round">
+        <line x1={lens.handle[0][0]} y1={lens.handle[0][1]} x2={lens.handle[1][0]} y2={lens.handle[1][1]} stroke="#ffffff" strokeWidth="6.2"/>
+        <line x1={lens.handle[0][0]} y1={lens.handle[0][1]} x2={lens.handle[1][0]} y2={lens.handle[1][1]} stroke={color} strokeWidth="3.8"/>
+      </g>
+      <circle cx={lens.cx} cy={lens.cy} r={lens.r} fill="rgba(255,255,255,.45)"/>
+      {presentation.fillCircle
+        ? <image href={presentation.url} x={lens.cx - lens.glass} y={lens.cy - lens.glass} width={lens.glass * 2} height={lens.glass * 2} preserveAspectRatio="xMidYMid slice" clipPath={`url(#${id}-glass)`}/>
+        : <image href={presentation.url} x={lensArtBox.cx - lensArtBox.width / 2} y={lensArtBox.cy - lensArtBox.height / 2} width={lensArtBox.width} height={lensArtBox.height}
+          preserveAspectRatio="xMidYMid meet" filter={`url(#${id}-halo)`}/>}
+      <circle cx={lens.cx} cy={lens.cy} r={lens.r} fill="none" stroke="#ffffff" strokeWidth="4.4"/>
+      <circle cx={lens.cx} cy={lens.cy} r={lens.r} fill="none" stroke={color} strokeWidth="2.6"/>
+    </g>);
+  }
+  const opportunity = presentation.role === "OPPORTUNITY", ring = opportunity ? OPPORTUNITY_COLOR : presentation.ring;
+  const rings = opportunity ? [{color:OPPORTUNITY_COLOR,width:opportunityOutline},{color:"#ffffff",width:0.7}] : [{color:"#ffffff",width:halo}];
+  return svg(<g transform={opportunity ? `translate(${centre.cx} ${centre.cy}) scale(${OPPORTUNITY_SCALE}) translate(${-centre.cx} ${-centre.cy})` : undefined}>
+    <defs><clipPath id={`${id}-disc`}><circle cx={centre.cx} cy={centre.cy} r={disc.r}/></clipPath><OutlineFilter id={`${id}-outline`} rings={rings}/></defs>
+    {presentation.fillCircle ? <>
+      <circle cx={centre.cx} cy={centre.cy + .6} r={disc.r} fill="rgba(16,42,67,.25)"/>
+      <circle cx={centre.cx} cy={centre.cy} r={disc.r} fill="#84cbe1"/>
+      <image href={presentation.url} x={centre.cx - disc.r} y={centre.cy - disc.r} width={disc.r * 2} height={disc.r * 2} preserveAspectRatio="xMidYMid slice" clipPath={`url(#${id}-disc)`}/>
+      <circle cx={centre.cx} cy={centre.cy} r={disc.r + .7} fill="none" stroke="#ffffff" strokeWidth="1.4"/>
+      <circle cx={centre.cx} cy={centre.cy} r={disc.r - .9} fill="none" stroke={ring} strokeWidth="1.8"/>
+    </> : <image href={presentation.url} x={centre.cx - glyph.width / 2} y={centre.cy - glyph.height / 2} width={glyph.width} height={glyph.height}
+      preserveAspectRatio="xMidYMid meet" filter={`url(#${id}-outline)`}/>}
+    {presentation.protectionGear ? <image data-protection-gear={presentation.protectionGear}
       href={protectionGearPresentation[presentation.protectionGear].url}
-      x={gear.cx-gear.width/2} y={gear.cy-gear.height/2} width={gear.width} height={gear.height}/>:null}
-    {badge ? <><circle cx={b.cx} cy={b.cy} r={b.r} fill={badge.color} stroke="white" strokeWidth="1.8"/>
+      x={gear.cx - gear.width / 2} y={gear.cy - gear.height / 2} width={gear.width} height={gear.height}/> : null}
+    {badge && presentation.role === "PLACE" ? <><circle cx={b.cx} cy={b.cy} r={b.r} fill={badge.color} stroke="white" strokeWidth="1.6"/>
       <text x={b.cx} y={b.cy + .5} dominantBaseline="central" textAnchor="middle" fill={badge.ink}
-        fontFamily="sans-serif" fontSize="10" fontWeight="bold">{badge.glyph}</text></> : null}
-  </svg>;
+        fontFamily="sans-serif" fontSize={Math.round(b.r * 1.6)} fontWeight="bold">{badge.glyph}</text></> : null}
+  </g>);
 }

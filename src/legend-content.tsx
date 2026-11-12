@@ -19,7 +19,7 @@ export type LegendPlaceKind='BOULDER'|'CLIFF'|'CLIMBING_FACILITY'|'SECTOR'|'AREA
 export const LEGEND_PLACE_KINDS:readonly LegendPlaceKind[]=['BOULDER','CLIFF','CLIMBING_FACILITY','SECTOR','AREA','REGION'];
 export type LegendContainerKind=Exclude<LegendPlaceKind,'BOULDER'|'CLIMBING_FACILITY'>;
 export const LEGEND_PLACES_DESCRIPTION='Climbing gyms, natural climbing and the sectors, areas and regions that organise it.';
-export const LEGEND_LIFECYCLE_DESCRIPTION='The picture and ring colour identify the object. The small badge shows its review or lifecycle stage.';
+export const LEGEND_LIFECYCLE_DESCRIPTION='The picture identifies the object. The small badge shows the stage of a confirmed place; search areas and opportunities carry none.';
 export const SKETCH_RING_LABEL="Drawn from the guide's sketch · the real position is not known";
 export const SKETCH_OUTLINE_LABEL='Sector drawn where its sketch hangs · the real position is not known';
 /** The legend row for a very rough sketch point; `{metres}` is VERY_ROUGH_METRES. */

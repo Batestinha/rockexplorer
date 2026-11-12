@@ -20,7 +20,9 @@ Every marker layer uses icon-allow-overlap and icon-ignore-placement, so nothing
 1. Named natural places (regions, areas, sectors) DO merge with each other when they overlap on screen. This overrides the hierarchy.ts comment "Natural places retain their named hierarchy. Only overlapping gyms collapse." (3dbf9c5), which no user decision was behind.
 2. Detector candidates and search areas share groups with confirmed places, in one pass. A ring split by family keeps them visibly apart, and a candidate is never the face of a group that contains a real place.
 
-Open point, to confirm with the user: boulders at detail zoom. The decisions name regions, areas and sectors. Boulders keep the tap chooser until the user says whether overlapping boulders also group.
+Boulders at detail zoom (decided by the user on 2026-11-12: "inside opened sectors, no clustering"): boulders never group. Overlapping boulders keep the tap chooser.
+
+User decision of 2026-11-12 on group markers: the number counts real places, gyms and search areas. Opportunities show as an amber chip and never enter the number (plans/marker-language.md).
 
 ## Design
 1. **One input.** `MapMarkerItem` {key `place:`/`candidate:`, point, family PLACE | GYM | SEARCH_AREA | CANDIDATE, parentKey?, priority, footprintPx, groupable}. The core makes items from places; Rockdev contributes candidates and search areas as items and stops clustering them itself.

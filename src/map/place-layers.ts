@@ -17,6 +17,8 @@ export function markerScale(selected: number, other = selected): ExpressionSpeci
   return ["interpolate", ["linear"], ["zoom"], regionZoom, at(region), detailZoom, at(detail)] as unknown as ExpressionSpecification;
 }
 export const markerIconSize = markerScale(1 / MARKER_IMAGE_CSS_PIXELS);
+/** Radius of the selection ring, as a fraction of the (selected) marker size. */
+export const SELECTION_RING_SCALE = 0.62;
 
 const artworkPending=new WeakSet<MapLibreMap>();
 const groupIcons=new WeakMap<MapLibreMap,Set<string>>();
@@ -48,13 +50,15 @@ export function installPlaceLayers(instance:MapLibreMap,data:GeoJSON.FeatureColl
     filter:['==',['get','nodeKind'],'COUNT_GROUP'],
     layout:{'icon-image':['get','iconId'],'icon-size':markerIconSize,'icon-allow-overlap':true,'icon-ignore-placement':true,'icon-rotation-alignment':'viewport'},
   });
+  // No plate under markers: the artwork is the marker. A selected place gets a dark ring around it instead,
+  // outside the sketch ring and inside the very-rough one.
   instance.addLayer({
     id: "rockdev-place-halo", type: "circle", source: "rockdev-places",
-    filter: ["==", ["get", "nodeKind"], "PLACE"],
+    filter: ["all", ["==", ["get", "nodeKind"], "PLACE"], ["==", ["get", "selected"], true]],
     paint: {
-      "circle-radius": markerScale(11 / 44, 8 / 36),
-      "circle-color": ["case", ["get", "selected"], "#102a43", "#ffffff"],
-      "circle-opacity": ["case", ["boolean", ["get", "dimmed"], false], 0.45, 1],
+      "circle-radius": markerScale(SELECTION_RING_SCALE),
+      "circle-color": "#102a43", "circle-opacity": 0.12,
+      "circle-stroke-color": "#102a43", "circle-stroke-width": 2, "circle-stroke-opacity": 0.85,
     },
   });
   instance.addLayer({
@@ -99,7 +103,8 @@ export function installPlaceLayers(instance:MapLibreMap,data:GeoJSON.FeatureColl
   const labels={type:"symbol" as const,source:"rockdev-places",
     layout: {
       "text-field": ["get", "name"], "text-font": [MAP_FONT], "text-size": ["case", ["get", "selected"], 13, 12],
-      "text-anchor": "top" as const, "text-offset": [0, 1.25], "text-max-width": 10, "text-padding": 2,
+      // Below the artwork: discs reach 17 px under the point at 44 px, glyphs less.
+      "text-anchor": "top" as const, "text-offset": [0, 1.5], "text-max-width": 10, "text-padding": 2,
       "text-optional": true, "symbol-sort-key": ["-", 0, ["get", "priority"]],
     },
     paint: { "text-color": "#102a43", "text-halo-color": "#ffffff", "text-halo-width": 1.5,

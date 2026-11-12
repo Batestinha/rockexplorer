@@ -1,6 +1,5 @@
 import type { CandidateMarkerPresentation } from "./vocabulary.js";
 import { candidateArtwork, placeMarkerImage, type PlaceArtworkKey } from "./place-artwork.js";
-import { candidateStatusPresentation } from "./presentation-registry.js";
 
 /** Candidates share one image per presented artwork and review status. */
 export function discoveryMarkerImageId(artwork: PlaceArtworkKey, status: CandidateMarkerPresentation["status"]): string {
@@ -9,7 +8,8 @@ export function discoveryMarkerImageId(artwork: PlaceArtworkKey, status: Candida
 export const candidateMarkerImageId = (candidate: Pick<CandidateMarkerPresentation, "candidateKind" | "status" | "areaType">) =>
   discoveryMarkerImageId(candidateArtwork(candidate), candidate.status);
 
-export function discoveryMarkerImage(artwork: PlaceArtworkKey, status: CandidateMarkerPresentation["status"]): ImageData {
-  const review = candidateStatusPresentation[status];
-  return placeMarkerImage(artwork, { color: review.color, glyph: review.glyph, ink: status !== "UNREVIEWED" ? "#ffffff" : "#102a43" });
+/** An opportunity's marker: its artwork with the amber outline, never a badge or a magnifying glass. The status
+ * stays in the image id so renderers that cache by id keep working. */
+export function discoveryMarkerImage(artwork: PlaceArtworkKey, _status: CandidateMarkerPresentation["status"]): ImageData {
+  return placeMarkerImage(artwork);
 }

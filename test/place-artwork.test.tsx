@@ -1,0 +1,57 @@
+import {LEGEND_SYMBOL_SIZE,markerDisplaySize} from '../src/map/place-artwork.js';
+import {describe,expect,it} from 'vitest';
+import {placeArtworkModule} from '../scripts/build-place-artwork.mjs';
+import {readFile} from 'node:fs/promises';
+import path from 'node:path';
+import {candidateArtwork,placeArtwork,placeArtworkPresentation} from '../src/map/place-artwork.js';
+import {candidateStatusPresentation,lifecyclePresentation} from '../src/map/presentation-registry.js';
+import {compactCount,groupCounts} from '../src/map/group-artwork.js';
+import {renderToStaticMarkup} from 'react-dom/server';
+import {PlaceSymbol} from '../src/PlaceSymbol.js';
+import {PlaceArtworkSymbol} from '../src/PlaceArtworkSymbol.js';
+
+describe('place artwork',()=>{
+  it('keeps places, opportunities and search areas apart (user, 2026-11-12)',()=>{
+    expect(candidateArtwork({candidateKind:'BOULDER'})).toBe('MACHINE_BOULDER');
+    expect(placeArtworkPresentation.MACHINE_BOULDER.role).toBe('OPPORTUNITY');
+    expect(placeArtwork({kind:'BOULDER'})).toBe('BOULDER');
+    expect(placeArtworkPresentation.BOULDER.role).toBe('PLACE');
+    // A boulder is climbed over pads; the protection chip said nothing and hid the rock.
+    expect(placeArtworkPresentation.BOULDER.protectionGear).toBeUndefined();
+    for(const key of ['COMPLEX_CLUSTER','ROCKFALL_RECEIVING','EXPOSED_BEDROCK','UNCLASSIFIED','MACHINE_CLIFF'] as const)
+      expect(placeArtworkPresentation[key].role).toBe('OPPORTUNITY');
+    // Search areas show what they search for, whatever made them: never an opportunity's terrain type.
+    expect(placeArtwork({kind:'SEARCH_AREA',prospect:{origin:'IMPORTED'}})).toBe('BOULDER_SEARCH_AREA');
+    expect(placeArtwork({kind:'SEARCH_AREA',prospect:{origin:'CANDIDATE',areaType:'EXPOSED_BEDROCK'}})).toBe('BOULDER_SEARCH_AREA');
+    expect(placeArtwork({kind:'SEARCH_AREA',prospect:{origin:'MANUAL',target:'CLIFFS'}})).toBe('CLIFF_SEARCH_AREA');
+    expect(placeArtworkPresentation.BOULDER_SEARCH_AREA.role).toBe('SEARCH');expect(placeArtworkPresentation.CLIFF_SEARCH_AREA.role).toBe('SEARCH');
+  });
+  it('names the lifecycle stages without Scouted, and the machine status Opportunities',()=>{
+    expect(Object.keys(lifecyclePresentation)).not.toContain('SCOUTED');
+    expect(lifecyclePresentation.POTENTIAL_UNVISITED.label).toBe('Potential');
+    expect(candidateStatusPresentation.UNREVIEWED.label).toBe('Opportunities');
+  });
+  it('never draws a lifecycle badge on a search area or an opportunity',()=>{
+    for(const [kind,prospect] of [['SEARCH_AREA',undefined],['SEARCH_AREA',{origin:'MANUAL',target:'CLIFFS'}]] as const){
+      const html=renderToStaticMarkup(<PlaceSymbol kind={kind} lifecycle="POTENTIAL_UNVISITED" prospect={prospect}/>);
+      expect(html).toContain('data-role="SEARCH"');expect(html).not.toContain('<text');
+    }
+    expect(renderToStaticMarkup(<PlaceSymbol kind="SEARCH_AREA" lifecycle="BUSTED"/>)).toContain('data-search-state="SEARCHED"');
+    const opportunity=renderToStaticMarkup(<PlaceArtworkSymbol artwork="MACHINE_BOULDER" badge={{color:'#000',glyph:'?',ink:'#fff'}}/>);
+    expect(opportunity).toContain('data-role="OPPORTUNITY"');expect(opportunity).not.toContain('<text');
+    expect(renderToStaticMarkup(<PlaceSymbol kind="BOULDER" lifecycle="POTENTIAL_UNVISITED"/>)).toContain('<text');
+  });
+  it('counts real places in a group and leaves opportunities to the chip',()=>{
+    expect(groupCounts(415,{PLACE:3,GYM:0,SEARCH_AREA:0,CANDIDATE:412})).toEqual({places:3,opportunities:412});
+    expect(groupCounts(5,{PLACE:3,GYM:1,SEARCH_AREA:1,CANDIDATE:0})).toEqual({places:5,opportunities:0});
+    expect(groupCounts(86,{PLACE:0,GYM:0,SEARCH_AREA:0,CANDIDATE:86})).toEqual({places:0,opportunities:86});
+    expect([999,1000,1234,9999,12_345,2_000_000].map(compactCount)).toEqual(['999','1k','1.2k','9.9k','12k','1M+']);
+  });
+  it('keeps the generated text module in step with the artwork files',async()=>{
+    expect(await readFile(path.resolve(import.meta.dirname,'../src/map/place-artwork-svg.ts'),'utf8')).toBe(await placeArtworkModule());
+  });
+ it('keeps map and legend artwork equally legible at every zoom',()=>{
+  for(let zoom=0;zoom<=24;zoom++)expect(markerDisplaySize(zoom)).toBe(LEGEND_SYMBOL_SIZE);
+  expect(markerDisplaySize(18,true)).toBe(Math.round(LEGEND_SYMBOL_SIZE*1.2));
+ });
+});

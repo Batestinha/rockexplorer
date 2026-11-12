@@ -1,4 +1,4 @@
-import { MARKER_IMAGE_PIXELS, MARKER_IMAGE_SCALE, candidateArtwork, drawStageBadge, parkingMarkerImage, placeArtwork, placeArtworkKeys, placeArtworkPresentation, placeMarkerImage, type PlaceArtworkKey } from "./place-artwork.js";
+import { MARKER_IMAGE_PIXELS, MARKER_IMAGE_SCALE, OPPORTUNITY_COLOR, candidateArtwork, drawStageBadge, markerGeometry, parkingMarkerImage, placeArtwork, placeArtworkKeys, placeArtworkPresentation, placeMarkerImage, type PlaceArtworkKey } from "./place-artwork.js";
 import type {
   CandidateMarkerPresentation,
   PlaceKind,
@@ -7,16 +7,19 @@ import type {
   TrailClass,
 } from "./vocabulary.js";
 
-export const lifecyclePresentation: Record<PlaceLifecycle, {
-  label: string; color: string; glyph: string;
-}> = {
-  POTENTIAL_UNVISITED: { label: "Potential · Human", color: "#1677ff", glyph: "?" },
-  SCOUTED: { label: "Scouted", color: "#08979c", glyph: "✓" },
+type StagePresentation = { label: string; color: string; glyph: string };
+/** The lifecycle badge of a confirmed place. Search areas and opportunities never carry one (user, 2026-11-12). */
+const presentedStages = {
+  POTENTIAL_UNVISITED: { label: "Potential", color: "#1677ff", glyph: "?" },
   ARCHIVED: { label: "Archived", color: "#595959", glyph: "−" },
   BUSTED: { label: "Busted", color: "#737373", glyph: "×" },
   DEVELOPMENT_STARTED: { label: "In development · early", color: "#d46b08", glyph: "◆" },
   DEVELOPMENT_ADVANCED: { label: "In development · advanced", color: "#237804", glyph: "★" },
-};
+} satisfies Record<Exclude<PlaceLifecycle, "SCOUTED">, StagePresentation>;
+/** Every stage a place can carry. Scouted is retired (user, 2026-11-12): a legacy record still reads, as Potential,
+ * but the key is not enumerable, so no legend, filter or list ever offers it. */
+export const lifecyclePresentation: Readonly<Record<PlaceLifecycle, StagePresentation>> =
+  Object.defineProperty({ ...presentedStages }, "SCOUTED", { value: presentedStages.POTENTIAL_UNVISITED, enumerable: false }) as Record<PlaceLifecycle, StagePresentation>;
 
 export const placeKindPresentation: Record<PlaceKind, { label: string; badge: string }> = {
   REGION: { label: "Region", badge: "R" },
@@ -29,14 +32,14 @@ export const placeKindPresentation: Record<PlaceKind, { label: string; badge: st
   PLACE: { label: "Place", badge: "P" },
 };
 
-// Every direct candidate is presented as a boulder, whichever pipeline or
-// earlier scanner proposed it. Search areas are presented by their type.
+// Every direct candidate is presented as a boulder opportunity, whichever pipeline or
+// earlier scanner proposed it. Terrain opportunities are presented by their type.
 export const candidatePresentation = {
-  POTENTIAL_CLIFF: {label:"Potential cliff",observedLabel:"Cliff",color:placeArtworkPresentation.CLIFF.ring,group:"CLIFF"},
+  POTENTIAL_CLIFF: {label:"Cliff",observedLabel:"Cliff",color:placeArtworkPresentation.CLIFF.ring,group:"CLIFF"},
   CLIMBING_FEATURE: { label: "Boulder", observedLabel: "Boulder", color: placeArtworkPresentation.BOULDER.ring, group: "DIRECT" },
   BOULDER: { label: "Boulder", observedLabel: "Boulder", color: placeArtworkPresentation.BOULDER.ring, group: "DIRECT" },
   LOW_CLIFF: { label: "Boulder", observedLabel: "Boulder", color: placeArtworkPresentation.BOULDER.ring, group: "DIRECT" },
-  SCOUTING_AREA: { label: "Search area", observedLabel: "Search area", color: placeArtworkPresentation.COMPLEX_CLUSTER.ring, group: "LOCATION" },
+  SCOUTING_AREA: { label: "Rock cluster", observedLabel: "Rock cluster", color: placeArtworkPresentation.COMPLEX_CLUSTER.ring, group: "LOCATION" },
   CLIFF_TO_APRON: { label: "Rockfall receiving area", observedLabel: "Rockfall receiving area", color: placeArtworkPresentation.ROCKFALL_RECEIVING.ring, group: "LOCATION" },
 } as const;
 
@@ -47,21 +50,22 @@ export function candidateDisplay(candidate: Pick<CandidateMarkerPresentation, "c
 }
 
 export const candidateGroupPresentation = {
-  CLIFF: {label:"Cliff candidates",description:"Observed cliff geometry. Rock quality, protection and access require field review.",artworks:["MACHINE_CLIFF"]},
+  CLIFF: {label:"Cliff opportunities",description:"Observed cliff geometry. Rock quality, protection and access require field review.",artworks:["MACHINE_CLIFF"]},
   DIRECT: {
-    label: "Boulder candidates",
+    label: "Boulder opportunities",
     description: "A possible boulder or climbing feature, proposed by the scanner or by an imported cave or map record. Height, faces and landings still need review.",
     artworks: ["MACHINE_BOULDER"],
   },
   LOCATION: {
-    label: "Search-area candidates",
-    description: "Terrain where boulders are likely: rock clusters, rockfall receiving slopes or exposed bedrock. Individual boulders still need field review.",
+    label: "Terrain opportunities",
+    description: "Terrain where boulders are likely: rock clusters, rockfall receiving slopes or exposed bedrock. Individual boulders still need field review, or a search area.",
     artworks: ["COMPLEX_CLUSTER", "ROCKFALL_RECEIVING", "EXPOSED_BEDROCK"],
   },
 } as const satisfies Record<string, { label: string; description: string; artworks: readonly PlaceArtworkKey[] }>;
 
+/** Unreviewed candidates are Opportunities: a family of their own, drawn with an amber outline and no badge. */
 export const candidateStatusPresentation = {
-  UNREVIEWED: { label: "Potential · Machine", color: "#faad14", glyph: "?" },
+  UNREVIEWED: { label: "Opportunities", color: OPPORTUNITY_COLOR, glyph: "?" },
   ...lifecyclePresentation,
 } as const;
 
@@ -82,7 +86,7 @@ export const trailPresentation: Record<TrailClass, {
 export const restrictedAccess = new Set<TrailAccessClass>(["PRIVATE", "PROHIBITED"]);
 export const RESTRICTED_TRAIL_CASING = "#9d1c1c";
 
-/** Saved places draw containers as lettered circles and physical places and
+/** Saved places draw containers as lettered discs and physical places and
  * search areas with their artwork. PARKING is the parking pin, the same artwork
  * the legend shows; it carries no lifecycle badge. */
 export type MapMarkerKey = "REGION" | "AREA" | "SECTOR" | "PLACE" | "PARKING" | PlaceArtworkKey;
@@ -97,22 +101,25 @@ export function mapMarkerImageId(kind: MapMarkerKey, lifecycle: PlaceLifecycle):
   return `rockdev-marker-${kind}-${lifecycle}`;
 }
 
+/** A container's lettered disc, centred on its point. */
+export const containerDisc={r:13,fill:"#315c3a"} as const;
 export function markerImage(kind: MapMarkerKey, lifecycle: PlaceLifecycle): ImageData {
   if (kind === "PARKING") return parkingMarkerImage();
-  const presentation = lifecyclePresentation[lifecycle];
+  const presentation = lifecyclePresentation[lifecycle] ?? lifecyclePresentation.POTENTIAL_UNVISITED;
   const badge = { color: presentation.color, glyph: presentation.glyph, ink: "#ffffff" };
-  if (kind !== "REGION" && kind !== "AREA" && kind !== "SECTOR" && kind !== "PLACE") return placeMarkerImage(kind, badge);
-  const size = MARKER_IMAGE_PIXELS;
+  if (kind !== "REGION" && kind !== "AREA" && kind !== "SECTOR" && kind !== "PLACE")
+    return placeArtworkPresentation[kind].role === "SEARCH" ? placeMarkerImage(kind, undefined, lifecycle === "BUSTED" ? "SEARCHED" : "OPEN") : placeMarkerImage(kind, badge);
+  const size = MARKER_IMAGE_PIXELS, { cx, cy } = markerGeometry.centre;
   const canvas = document.createElement("canvas");
   canvas.width = size;
   canvas.height = size;
   const context = canvas.getContext("2d", { willReadFrequently: true });
   if (!context) throw new Error("browser cannot create Rockdev marker images");
   context.scale(MARKER_IMAGE_SCALE, MARKER_IMAGE_SCALE);
-  context.clearRect(0, 0, size, size);
+  context.clearRect(0, 0, 40, 40);
   context.beginPath();
-  context.arc(19, 19, 15, 0, Math.PI * 2);
-  context.fillStyle = "#315c3a";
+  context.arc(cx, cy, containerDisc.r, 0, Math.PI * 2);
+  context.fillStyle = containerDisc.fill;
   context.fill();
   context.strokeStyle = "#ffffff";
   context.lineWidth = 2;
@@ -121,12 +128,14 @@ export function markerImage(kind: MapMarkerKey, lifecycle: PlaceLifecycle): Imag
   context.textAlign = "center";
   context.textBaseline = "middle";
   context.font = "bold 13px sans-serif";
-  context.fillText(placeKindPresentation[kind].badge, 19, 19);
-  drawStageBadge(context, badge);
+  context.fillText(placeKindPresentation[kind].badge, cx, cy + 0.5);
+  drawStageBadge(context, badge, containerBadge);
   const image = context.getImageData(0, 0, size, size);
   // Always return a distinct buffer; MapLibre may retain and mutate its view.
   return new ImageData(new Uint8ClampedArray(image.data), size, size);
 }
+/** The lifecycle badge on a container's disc: at its rim, lower right. */
+export const containerBadge={cx:29.5,cy:29.5,r:5} as const;
 
 export const mapOverlayPresentation = {
   selectedHalo: { label: "Selected item", color: "#102a43" },
