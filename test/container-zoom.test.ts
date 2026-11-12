@@ -47,9 +47,10 @@ describe('zoom-driven container overlays',()=>{
    [6,[],[],['r','search']],
    [MAP_PLACE_EXPANSION_ZOOMS.REGION,[],[],['r','search']],
    [13,['r'],[],['a','search']],
-   [15,['r','a'],[],['s','s2','search']],
+   // Overlapping sectors share one group marker (user decision, 2026-11-12); they part as their sector opens.
+   [15,['r','a'],[],['group:place:s:place:s2','search']],
    [17,['r','a','s','s2'],['s','s2'],['b','s2','search']],
-   [15,['r','a'],[],['s','s2','search']],
+   [15,['r','a'],[],['group:place:s:place:s2','search']],
    [6,[],[],['r','search']],
   ] as const){
    const context=hierarchyContext(places,undefined,ids,zoom);

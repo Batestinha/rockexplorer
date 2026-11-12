@@ -27,14 +27,17 @@ describe('one marker-collapse pass for every family (plans/marker-collapse-pipel
     expect(markerFamily('BOULDER')).toBeNull();expect(markerFamily('PARKING')).toBeNull();
     expect(buildMapNodesV1([place('only','SECTOR',-9,38)],10)[0]).toMatchObject({kind:'PLACE',placeId:'only'});
   });
-  it('rings a mixed group by family and names it after its most important member',()=>{
-    const nodes=buildMapNodesV1([place('Serra','REGION',-9,38),place('gym','CLIMBING_FACILITY',-9.001,38)],8);
-    expect(nodes).toHaveLength(1);
-    const group=nodes[0]!;
-    expect(groupComposition(group)).toEqual({PLACE:1,GYM:1,SEARCH_AREA:0,CANDIDATE:0});
+  it('rings a group by family and names it after its largest member; gyms and search areas stay out of place groups',()=>{
+    const serra=place('Serra','REGION',-9,38),cove={...place('Cove','AREA',-9.001,38)},child=place('rock','BOULDER',-9.3,38.2,'Serra');
+    const nodes=buildMapNodesV1([serra,cove,child],5);
+    const group=nodes.find(isCountGroup)!;
+    expect(groupComposition(group)).toEqual({PLACE:2,GYM:0,SEARCH_AREA:0,CANDIDATE:0});
     expect(groupFace(group)?.placeId).toBe('Serra');
-    const feature=hierarchyFeatures([place('Serra','REGION',-9,38),place('gym','CLIMBING_FACILITY',-9.001,38)],undefined,8,appearance).features[0]!;
-    expect(feature.properties).toMatchObject({nodeKind:'COUNT_GROUP',kind:'GROUP',count:2,name:'Serra +1',iconId:'rockexplorer-group:2:1-1-0-0'});
+    const feature=hierarchyFeatures([serra,cove,child],undefined,5,appearance).features.find(f=>f.properties?.nodeKind==='COUNT_GROUP')!;
+    expect(feature.properties).toMatchObject({kind:'GROUP',count:2,name:'Serra +1',iconId:'rockexplorer-group:2:2-0-0-0'});
+    // Step 1: a gym or a search area over a region's pin keeps its own marker.
+    expect(buildMapNodesV1([serra,place('gym','CLIMBING_FACILITY',-9,38)],8).every(node=>node.kind==='PLACE')).toBe(true);
+    expect(buildMapNodesV1([serra,place('search','SEARCH_AREA',-9,38)],8).every(node=>node.kind==='PLACE')).toBe(true);
   });
   it('opens a group at the first zoom where its members part or one opens as a container',()=>{
     const area=place('area','AREA',-9,38),sector=place('sector','SECTOR',-9.2,38,'area'),other=place('other','AREA',-9.0005,38);

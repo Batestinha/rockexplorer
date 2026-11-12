@@ -15,6 +15,13 @@ export const MARKER_FOOTPRINT_PIXELS:Readonly<Record<MarkerFamily,number>>={PLAC
 const FACE_PRIORITY:Readonly<Record<MarkerFamily,number>>={PLACE:3,GYM:2,SEARCH_AREA:1,CANDIDATE:0};
 const MAX_ZOOM=22;
 
+/** Families that may share a group, as one table. Step 1 (2026-11-12): named places merge with each other
+ * (decision 1) and gyms with gyms. A gym stays apart from the natural hierarchy (gyms release, 11-12), and search
+ * areas and candidates join in step 2, when Rockdev hands them to this pass instead of drawing them itself;
+ * until then grouping them here would show them twice. */
+const GROUPS_WITH:Readonly<Record<MarkerFamily,readonly MarkerFamily[]>>={PLACE:['PLACE'],GYM:['GYM'],SEARCH_AREA:[],CANDIDATE:[]};
+export function groupsWith(a:MarkerFamily,b:MarkerFamily):boolean{return GROUPS_WITH[a].includes(b)&&GROUPS_WITH[b].includes(a);}
+
 export function markerFamily(kind:string):MarkerFamily|null{
   if(kind==='REGION'||kind==='AREA'||kind==='SECTOR')return 'PLACE';
   if(kind==='CLIMBING_FACILITY')return 'GYM';
@@ -30,7 +37,8 @@ function mercator(point:Point,zoom:number):Point{
 }
 
 /** Connected overlaps: union-find on a pixel grid, independent of feed order and across the date line. */
-export function collisionPartitions<T>(items:readonly T[],zoom:number,at:(item:T)=>{point:Point;footprint:number}):T[][]{
+export function collisionPartitions<T>(items:readonly T[],zoom:number,at:(item:T)=>{point:Point;footprint:number},
+  joins:(a:T,b:T)=>boolean=()=>true):T[][]{
   const placed=items.map(item=>{const {point,footprint}=at(item);return {xy:mercator(point,zoom),footprint};});
   const parents=items.map((_,i)=>i),cells=new Map<string,number[]>(),world=512*2**zoom;
   const size=Math.max(1,...placed.map(p=>p.footprint));
@@ -41,7 +49,7 @@ export function collisionPartitions<T>(items:readonly T[],zoom:number,at:(item:T
       const column=Math.floor(wrapped/size);
       for(let dx=-1;dx<=1;dx++)for(let dy=-1;dy<=1;dy++)for(const j of cells.get(`${column+dx}:${row+dy}`)??[]){
         const other=placed[j]!,reach=(placed[i]!.footprint+other.footprint)/2,distance=Math.abs(x-other.xy[0]);
-        if(Math.min(distance,world-distance)<reach&&Math.abs(y-other.xy[1])<reach)parents[root(i)]=root(j);
+        if(Math.min(distance,world-distance)<reach&&Math.abs(y-other.xy[1])<reach&&joins(items[i]!,items[j]!))parents[root(i)]=root(j);
       }
     }
     const key=`${Math.floor(x/size)}:${row}`,cell=cells.get(key)??[];cell.push(i);cells.set(key,cell);
@@ -65,8 +73,8 @@ export function collapseOverlappingNodes(nodes:readonly MapNodeV1[],places:Reado
   }
   if(members.length<2)return [...nodes];
   const level=Math.max(0,Math.min(MAX_ZOOM,zoom)),grouped=new Set<string>(),out:MapNodeV1[]=[];
-  const at=(m:Member)=>({point:m.node.point,footprint:MARKER_FOOTPRINT_PIXELS[m.family]});
-  for(const partition of collisionPartitions(members,level,at)){
+  const at=(m:Member)=>({point:m.node.point,footprint:MARKER_FOOTPRINT_PIXELS[m.family]}),joins=(a:Member,b:Member)=>groupsWith(a.family,b.family);
+  for(const partition of collisionPartitions(members,level,at,joins)){
     if(partition.length<2)continue;
     partition.sort((a,b)=>a.node.key.localeCompare(b.node.key));
     for(const m of partition)grouped.add(m.node.key);
@@ -78,7 +86,7 @@ export function collapseOverlappingNodes(nodes:readonly MapNodeV1[],places:Reado
     const longitude=unwrapped.reduce((sum,p)=>sum+p[0],0)/partition.length;
     let split:number|null=null;
     if(unwrapped.some(p=>p[0]!==unwrapped[0]![0]||p[1]!==unwrapped[0]![1]))for(let next=Math.floor(level)+1;next<=MAX_ZOOM;next++){
-      if(collisionPartitions(partition,next,at).length>1){split=next;break;}
+      if(collisionPartitions(partition,next,at,joins).length>1){split=next;break;}
     }
     const opening=partition.map(m=>m.node.nextExpansionZoom).filter((z):z is number=>z!==null&&z>level);
     const candidates=[...(split===null?[]:[split]),...opening];
