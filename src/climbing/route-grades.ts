@@ -23,6 +23,17 @@ export function frenchRouteRank(value:string):number|undefined{
   const first=value.trim().split('/')[0]?.toLowerCase();
   const index=(FRENCH_ROUTE_GRADES as readonly string[]).indexOf(first??'');return index<0?undefined:index;
 }
+/** French grades below 6 written without letters, as older French and Iberian guides write them, in
+ * arabic ("5+") or Roman numerals ("V+", "IVº"): each covers the lettered grades the old whole grade
+ * spanned. Read only when the stated system is French (a reviewer stated Cabo da Roca's Roman numerals
+ * are French, 2026-11-12); Roman numerals alone never establish a scale. */
+const WHOLE_FRENCH:Record<string,readonly string[]>={'1':['1'],'2':['2'],'3':['3'],'3+':['3+'],'4':['4a','4b'],'4+':['4c'],'5':['5a','5b'],'5+':['5c']};
+const ROMAN:Record<string,string>={I:'1',II:'2',III:'3',IV:'4',V:'5'};
+export function wholeFrenchGrade(value:string):readonly string[]|undefined{
+  const match=/^(I{1,3}|IV|V|[1-5])(\+?)º?$/u.exec(value.trim().toUpperCase());
+  if(!match)return undefined;
+  return WHOLE_FRENCH[(ROMAN[match[1]!]??match[1]!)+match[2]!];
+}
 function expandRange(value:string):string[]{
   const parts=value.split('/');
   if(parts.length===2&&/^[a-c]\+?$/iu.test(parts[1]!))parts[1]=parts[0]!.replace(/[a-c]\+?$/iu,parts[1]!);
@@ -52,7 +63,8 @@ export function convertRouteGrade(raw:StatedGrade):RouteGradeConversion{
   // They cannot independently establish a technical French grade.
   if(system==='BRITISH_ADJECTIVAL')return unresolved([...qualifiers,value]);
   if(system==='FRENCH'){
-    const french=frenchRange(expandRange(value));
+    const whole=value.split('/').map(part=>wholeFrenchGrade(part));
+    const french=whole.length<=2&&whole.every(Boolean)?frenchRange(whole.flatMap(grades=>[...grades!])):frenchRange(expandRange(value));
     return french?{source,status:'NATIVE',french,tableVersion:null,qualifiers}:unresolved(qualifiers);
   }
   const key=value.toUpperCase().replace(/[−–]/gu,'-').replace(/SUP\.?/gu,'SUP');
