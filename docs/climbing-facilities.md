@@ -45,17 +45,19 @@ entries must not be imported as public Portuguese gyms.
 ## Reviewed Portugal seed
 
 `data/facilities/portugal-2026-11-12.json` retains 31 directory candidates plus
-Trama Plural. Twenty-four have public access evidence; eight remain private pending
-confirmation. No claim of national completeness is made. Revision 2 of Vertical
+Trama Plural. Twenty-seven have public access evidence; five remain private pending
+confirmation (CEM Maia, ADEB Braga, OneSoul, Vila Real, 100 Vertigens). No claim of national completeness is made. Revision 2 of Vertical
 Wall (Olival Basto) and the municipal Areeiro/Casal Vistoso wall records the
-user's report plus venue-listing and municipal evidence (2026-11-12). Trama's two board
+user's report plus venue-listing and municipal evidence (2026-11-12). Revision 2 of
+Penha Garcia (free municipal wall), Espinho and Escalava (memberships open to
+anyone) records the operator and press evidence checked the same day. Trama's two board
 listings have one venue identity at Rua Abade Faria 28F, Lisbon. Coordinates from
 venue directories are explicitly approximate (30 m uncertainty).
 
 Operator evidence overrides stale directory capabilities: Crux lists Kilter and
-MoonBoard; INWALL also offers ropes and auto-belay. Escalava's old directory
-address remains private because its temporary wall and planned permanent venue
-need separate location verification. No source text, images or ratings are copied.
+MoonBoard; INWALL also offers ropes and auto-belay. Escalava's directory
+address is its current temporary wall (Premissa Híbrida, Rua do Laureano); the
+permanent venue planned for 2027 will need its own location. No source text, images or ratings are copied.
 References and review dates travel with the offline record.
 
 The source policy is complementary evidence: OSM, Rock Climbing Portugal, board
