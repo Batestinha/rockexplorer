@@ -95,10 +95,13 @@ export function sourceRecordContribution(input:{key:string;sourceId:string;subje
   if(isRopedClimb(fields.kind)){
     const stated=active.filter(r=>r.fact.field==='roped_climb').at(-1);
     fields.roped=stated?RopedClimbSchema.parse(stated.fact.value):emptyRopedClimb();
-    if(!stated){const discipline=active.filter(r=>r.fact.field==='climbing_discipline').at(-1)?.fact.value as {disciplines?:string[]}|undefined;
-      const styles=discipline?.disciplines?.filter(s=>['sport','trad','mixed'].includes(s))??[];
-      if(styles.length===1)fields.roped.protectionStyle=styles[0]!.toUpperCase() as 'SPORT'|'TRAD'|'MIXED';
-      else if(styles.includes('sport')&&styles.includes('trad'))fields.roped.protectionStyle='MIXED';}
+    // Each discipline a source states is its own claim ("multipitch" beside "trad"): the climb's styles are all
+    // its current discipline claims together, never only the last one read (Cabo da Roca, 2026-11-12).
+    if(!stated){const styles=[...new Set(active.filter(r=>r.fact.field==='climbing_discipline')
+        .flatMap(r=>(r.fact.value as {disciplines?:unknown[]}|null)?.disciplines??[])
+        .filter((s):s is string=>typeof s==='string'&&['sport','trad','mixed'].includes(s)))];
+      if(styles.includes('mixed')||styles.includes('sport')&&styles.includes('trad'))fields.roped.protectionStyle='MIXED';
+      else if(styles.length===1)fields.roped.protectionStyle=styles[0]!.toUpperCase() as 'SPORT'|'TRAD';}
     if(!stated){
       const literal=(field:string)=>{const value=scalar.filter(f=>f.operation==='upsert'&&f.field===field).at(-1)?.value;return typeof value==='string'?value.trim():'';};
       const style=literal('discipline').toLowerCase();
