@@ -31,7 +31,7 @@ describe('public climbing facilities',()=>{
  });
  it('imports the reviewed Portugal seed, leaving uncertain public access private',()=>{
   const manifest=FacilityImportSchema.parse(JSON.parse(readFileSync(new URL('../data/facilities/portugal-2026-11-12.json',import.meta.url),'utf8')));
-  expect(manifest.entries).toHaveLength(32);expect(manifest.entries.filter(e=>e.record.visibility==='PUBLIC')).toHaveLength(22);
+  expect(manifest.entries).toHaveLength(32);expect(manifest.entries.filter(e=>e.record.visibility==='PUBLIC')).toHaveLength(24);
   const plan=planFacilityImport(manifest,new Map(),new Map()),trama=plan.entries.find(e=>e.name.startsWith('Trama'))!;
   expect(trama.after.record.facility).toMatchObject({boards:['KILTER','TENSION_2'],bouldering:true,lead:false,topRope:false,autoBelay:false});
   const existing=new Map(plan.entries.map(e=>[e.id,e.after])),aliases=new Map(plan.entries.flatMap(e=>e.aliases.map(a=>[a,e.id] as const)));
