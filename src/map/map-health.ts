@@ -1,4 +1,5 @@
 import type {Map as LibreMap} from 'maplibre-gl';
+import {reloadFailedTiles} from './tile-reload.js';
 type Failure={source:string;tile:string;kind:'auth'|'temporary'|'invalid'};
 type ResourceEvent={sourceId?:string;sourceDataType?:string;tile?:{tileID?:{canonical?:{z:number;x:number;y:number}}};error?:unknown};
 export type HealthViewport={west:number;south:number;east:number;north:number};
@@ -78,12 +79,21 @@ export function installMapHealth(map:LibreMap,t:(key:string)=>string){
     render();
   };
   const reload=()=>{
-    const ids=new Set([...model.failures.values()].filter(f=>f.kind!=='auth').map(f=>f.source));
-    // MapLibre would mark a failed tile as reloading and try to draw it with no image yet, which aborts the frame.
-    const managers=(map as unknown as {style?:{tileManagers?:Record<string,{_tiles?:Record<string,{state:string}>}>;sourceCaches?:Record<string,{_tiles?:Record<string,{state:string}>}>}}).style;
-    for(const id of ids)for(const tile of Object.values((managers?.tileManagers??managers?.sourceCaches)?.[id]?._tiles??{}))if(tile.state==='errored')tile.state='loading';
-    for(const id of ids){const source=map.getSource(id) as unknown as {tiles?:string[];url?:string;setTiles?:(tiles:string[])=>void;setUrl?:(url:string)=>void}|undefined;
-      if(source?.tiles&&source.setTiles)source.setTiles([...source.tiles]);else if(source?.url&&source.setUrl)source.setUrl(source.url);}
+    const failed=new Map<string,Set<string>>();
+    for(const failure of model.failures.values())if(failure.kind!=='auth')failed.set(failure.source,new Set([...(failed.get(failure.source)??[]),failure.tile]));
+    for(const [id,tiles] of failed){
+      // Only the failed tiles load again, kept out of the draw list until their pixels arrive.
+      // Reloading the whole source made errored tiles drawable with no image, which aborted
+      // every frame: the map flashed to its bare basemap while a provider was slow (2026-11-12).
+      const coordinates=[...tiles].filter(tile=>tile!=='source').map(tile=>{const [z,x,y]=tile.split('/').map(Number);return {z:z!,x:x!,y:y!};});
+      if(coordinates.length)reloadFailedTiles(map,id,coordinates);
+      if(!tiles.has('source'))continue;
+      // A failure of the source itself (its TileJSON) has no tile to retry: load the source again,
+      // after taking its errored tiles out of the draw list.
+      reloadFailedTiles(map,id);
+      const source=map.getSource(id) as unknown as {tiles?:string[];url?:string;setTiles?:(tiles:string[])=>void;setUrl?:(url:string)=>void}|undefined;
+      if(source?.url&&source.setUrl)source.setUrl(source.url);else if(source?.tiles&&source.setTiles)source.setTiles([...source.tiles]);
+    }
   };
   retry.addEventListener('click',reload);map.on('error',failed);map.on('sourcedata',recovered);map.on('styledata',styleChanged);map.on('moveend',render);
   return()=>{clearTimeout(timer);clearTimeout(retryTimer);retry.removeEventListener('click',reload);map.off('error',failed);map.off('sourcedata',recovered);map.off('styledata',styleChanged);map.off('moveend',render);notice.remove();};
