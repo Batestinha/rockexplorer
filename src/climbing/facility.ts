@@ -35,6 +35,18 @@ export function facilityCapabilities(facility:FacilityDetails|undefined){
 export function publicClimbingFacility(facility:FacilityDetails|undefined):boolean{
   return facility?.status==='OPEN'&&['PUBLIC','BOOKING','MEMBERSHIP'].includes(facility.access);
 }
+/** Three calendar months, clamped to the last day of the target month. Source
+ * checks never advance verifiedAt; only a human verification does. */
+export function facilityVerification(facility:FacilityDetails|undefined,now=new Date()):{dueAt:string|null;due:boolean}{
+  if(!facility?.verifiedAt)return {dueAt:null,due:true};
+  const verified=new Date(facility.verifiedAt);
+  if(!Number.isFinite(verified.getTime()))return {dueAt:null,due:true};
+  const due=new Date(verified),day=due.getUTCDate();
+  due.setUTCDate(1);due.setUTCMonth(due.getUTCMonth()+3);
+  const last=new Date(Date.UTC(due.getUTCFullYear(),due.getUTCMonth()+1,0)).getUTCDate();
+  due.setUTCDate(Math.min(day,last));
+  return {dueAt:due.toISOString(),due:now.getTime()>=due.getTime()};
+}
 /** Search includes the names users know, while the saved values remain stable. */
 export const facilityBoardLabels:Record<z.infer<typeof FacilityBoardSchema>,string>={
   KILTER:'Kilter Board',TENSION:'Tension Board',TENSION_2:'Tension Board 2',MOON:'MoonBoard',QUANTUM:'Quantum Board',SPRAY:'Spray wall',OTHER:'Other board',

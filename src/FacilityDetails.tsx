@@ -1,11 +1,12 @@
 import {Descriptions,Space,Tag,Typography} from 'antd';
-import {FacilityDetailsSchema,facilityAccessLabels,facilityStatusLabels,facilityBoardLabels} from './climbing/facility.js';
+import {FacilityDetailsSchema,facilityAccessLabels,facilityStatusLabels,facilityBoardLabels,facilityVerification} from './climbing/facility.js';
 import {useExplorerLanguage} from './ExplorerProvider.js';
 
 /** Shared by the editor, viewer and downloaded venue details. */
 export function FacilityDetails({item}:{item:{kind:string;details:Record<string,unknown>}}){
  const {t}=useExplorerLanguage(),f=FacilityDetailsSchema.safeParse(item.details.facility).data;
  if(item.kind!=='CLIMBING_FACILITY'||!f)return null;
+ const verification=facilityVerification(f);
  const answer=(value:boolean|null)=>t(value===null?'Not recorded':value?'Yes':'No');
  return <section aria-label={t('Climbing gym details')}>
   <Space wrap><Tag>{t(facilityStatusLabels[f.status])}</Tag><Tag>{t(facilityAccessLabels[f.access])}</Tag></Space>
@@ -20,6 +21,7 @@ export function FacilityDetails({item}:{item:{kind:string;details:Record<string,
    {key:'autoBelay',label:t('Auto belay'),children:answer(f.autoBelay)},
    {key:'boards',label:t('Training boards'),children:f.boards.length?<Space wrap>{f.boards.map(board=><Tag key={board}>{t(facilityBoardLabels[board])}</Tag>)}</Space>:t('Not recorded')},
    {key:'verified',label:t('Last verified'),children:f.verifiedAt?<time dateTime={f.verifiedAt}>{f.verifiedAt.slice(0,10)}</time>:t('Not recorded')},
+   {key:'verificationDue',label:t('Next verification'),children:verification.due?<Tag color="gold">{t('Verification due')}</Tag>:<time dateTime={verification.dueAt!}>{verification.dueAt!.slice(0,10)}</time>},
   ]}/>
   {f.references.length?<><Typography.Title level={5}>{t('Sources')}</Typography.Title><ul>{f.references.map((ref,i)=><li key={i}>
    <a href={ref.url} target="_blank" rel="noreferrer">{ref.note||new URL(ref.url).hostname}</a>{' · '}<time dateTime={ref.checkedAt}>{ref.checkedAt.slice(0,10)}</time>

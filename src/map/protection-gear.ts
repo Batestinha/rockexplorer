@@ -4,6 +4,7 @@ import {crashPadSvg,purpleCammingDeviceSvg,quickdrawSvg} from './place-artwork-s
 export type ProtectionGear='SPORT'|'TRAD'|'MIXED'|'BOULDER'|'BOULDER_ROPED';
 /** Every gear badge has the same wider footprint, including single symbols. */
 export const protectionGearGeometry={cx:12,cy:27,width:24,height:20} as const;
+export const protectionGearBackground='#ffffff';
 function layer(svg:string,x:number,y:number,width:number,height:number){
   return svg.replace(/<svg\b([^>]*)>/,(all,attrs:string)=>'<svg'+attrs
     .replace(/\s(?:x|y|width|height|preserveAspectRatio)="[^"]*"/g,'')+
@@ -22,5 +23,5 @@ const gear={
     ${layer(quickdrawSvg,27,4,16,32)}`,
 } satisfies Record<ProtectionGear,string>;
 export const protectionGearSvg=Object.fromEntries(Object.entries(gear).map(([key,art])=>[key,
-  `<svg xmlns="http://www.w3.org/2000/svg" width="48" height="40" viewBox="0 0 48 40"><rect x=".8" y=".8" width="46.4" height="38.4" rx="18.8" fill="#fff7df" stroke="#263443" stroke-width="1.6"/>${art}</svg>`
+  `<svg xmlns="http://www.w3.org/2000/svg" width="48" height="40" viewBox="0 0 48 40"><rect x=".8" y=".8" width="46.4" height="38.4" rx="18.8" fill="${protectionGearBackground}" stroke="#263443" stroke-width="1.6"/>${art}</svg>`
 ])) as Record<ProtectionGear,string>;

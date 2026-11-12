@@ -5,7 +5,7 @@ import {ExplorerProvider} from '../src/ExplorerProvider.js';
 import {placesLegendGroup} from '../src/legend-content.js';
 import {PlaceSymbol} from '../src/PlaceSymbol.js';
 import {facilityCreationRecord} from '../src/climbing/facility-command.js';
-import {emptyFacility,FacilityDetailsSchema} from '../src/climbing/facility.js';
+import {emptyFacility,FacilityDetailsSchema,facilityVerification} from '../src/climbing/facility.js';
 import {ClimbingRecordSchema,assertClimbingGraph} from '../src/climbing/model.js';
 import {ClimbingExplorerIndex,matchesClimbingFilters} from '../src/climbing/explorer.js';
 import {contribute,newSourceRecord,editRecord} from '../src/climbing/record-state.js';
@@ -20,6 +20,15 @@ const gym=()=>({...facilityCreationRecord('trama','Trama Plural'),visibility:'PU
  facility:{...emptyFacility(),status:'OPEN' as const,access:'PUBLIC' as const,bouldering:true,lead:false,topRope:false,autoBelay:false,boards:['KILTER','TENSION_2'] as Array<'KILTER'|'TENSION_2'>,
   address:'Rua Abade Faria 28F, Lisboa',verifiedAt:'2026-11-12T00:00:00Z'}});
 describe('public climbing facilities',()=>{
+ it('requires human reverification every three calendar months, including short months',()=>{
+  expect(facilityVerification(emptyFacility())).toEqual({dueAt:null,due:true});
+  expect(facilityVerification(gym().facility,new Date('2027-02-11T23:59:59Z'))).toEqual({dueAt:'2027-02-12T00:00:00.000Z',due:false});
+  expect(facilityVerification(gym().facility,new Date('2027-02-12T00:00:00Z')).due).toBe(true);
+  expect(facilityVerification({...gym().facility,verifiedAt:'2027-11-30T12:00:00Z'}).dueAt).toBe('2028-02-29T12:00:00.000Z');
+  expect(facilityVerification({...gym().facility,verifiedAt:'2026-11-30T12:00:00Z'}).dueAt).toBe('2027-02-28T12:00:00.000Z');
+  const fetched={...gym().facility,references:[{url:'https://example.com',checkedAt:'2027-02-12T01:00:00Z',note:''}]};
+  expect(facilityVerification(fetched,new Date('2027-02-12T01:00:00Z')).due).toBe(true);
+ });
  it('imports the reviewed Portugal seed, leaving uncertain public access private',()=>{
   const manifest=FacilityImportSchema.parse(JSON.parse(readFileSync(new URL('../data/facilities/portugal-2026-11-12.json',import.meta.url),'utf8')));
   expect(manifest.entries).toHaveLength(32);expect(manifest.entries.filter(e=>e.record.visibility==='PUBLIC')).toHaveLength(22);
