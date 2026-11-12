@@ -1,0 +1,50 @@
+# One marker-collapse pipeline (approved 2026-11-12)
+
+The user asked for "an actual system for marker collapsing instead of each marker having their own parallel
+systems". Their screenshots show the problem:
+- Green "R" region pins sit on orange numbered clusters.
+- Gym mosaics sit on magnifier search-area pins.
+- Penha, Estrela and Sintra pile up at world zoom, in Rockdev and in RockDB.
+
+Six mechanisms collapse markers independently today:
+1. the core hierarchy pass, `buildMapNodesV1`;
+2. gym union-find at 64 px, `collapseGymNodes` / `gymPartitions`;
+3. the tap-time overlap chooser at 44 px, `mapPlaceOverlapV1`, plus `overlap-fan.ts` and MapView's "Choose an object";
+4. Rockdev's MapLibre `cluster:true` source for opportunities (`map-opportunities.ts`, `opportunity-cluster-images.ts`, the cluster branch of `onUnhandledClick`, and the leaf walk in `maplibre-map-hits.ts`);
+5. supercluster copies for Google and Cesium (`google-map-clusters.ts`, `google-cluster-identity.ts`, `cesium-scene-overlays.ts`);
+6. `activateGymGroup`'s own tap rule.
+
+Every marker layer uses icon-allow-overlap and icon-ignore-placement, so nothing settles overlaps between them.
+
+## User decisions (both "yes", 2026-11-12)
+1. Named natural places (regions, areas, sectors) DO merge with each other when they overlap on screen. This overrides the hierarchy.ts comment "Natural places retain their named hierarchy. Only overlapping gyms collapse." (3dbf9c5), which no user decision was behind.
+2. Detector candidates and search areas share groups with confirmed places, in one pass. A ring split by family keeps them visibly apart, and a candidate is never the face of a group that contains a real place.
+
+Open point, to confirm with the user: boulders at detail zoom. The decisions name regions, areas and sectors. Boulders keep the tap chooser until the user says whether overlapping boulders also group.
+
+## Design
+1. **One input.** `MapMarkerItem` {key `place:`/`candidate:`, point, family PLACE | GYM | SEARCH_AREA | CANDIDATE, parentKey?, priority, footprintPx, groupable}. The core makes items from places; Rockdev contributes candidates and search areas as items and stops clustering them itself.
+2. **First pass: by meaning.** The hierarchy, unchanged.
+3. **Second pass: one collision pass** over every node the first pass leaves, all families together, each with its pixel footprint. It generalizes `gymPartitions`:
+   - union-find on a grid, independent of feed order and safe across the date line;
+   - keys from the sorted member keys;
+   - `nextExpansionZoom` is the first zoom at which the group splits, up to 22.
+   - One table says which families may group together. Parkings and access never group: they belong to an open container and hide instead.
+4. **One group marker:** a count plus a ring split by family (green places, teal gyms, orange candidates). A gyms-only group keeps the hold mosaic. The label is the top member's name or "N places".
+5. **One tap rule:** if the members split at a reachable zoom, frame their bounds (cameraForBounds, as opening a container does). Otherwise open one chooser that lists members by family. This replaces the gym ease, the overlap panel, the fan, the opportunity cluster leaves and the Google/Cesium cluster clicks.
+6. **Renderers only draw.** MapLibre gets a plain GeoJSON source (no cluster:true), and Google and Cesium consume the same nodes. Then delete supercluster, google-map-clusters.ts, google-cluster-identity.ts, opportunity-cluster-images.ts, collapseGymNodes and mapPlaceOverlapV1. Keep the MapNodeV1 output shape, and add `family` to each child.
+
+## Order: build alongside, compare live, switch, delete
+1. **Core pipeline + tests:** stable keys, split zoom, date line, mixed families. Gyms fold in with no visible change, then named containers merge (decision 1).
+2. **Rockdev:** candidates and search areas become items, and the three cluster copies go.
+3. **Both apps:** the group tap replaces the overlap chooser and the fan.
+4. **RockDB:** a version bump.
+
+## Progress
+- 2026-11-12: plan written (sidecar-57, after the handoff from sidecar-35).
+- 2026-11-12: step 1 core.
+  - `src/map/marker-collapse.ts`: families, footprints, the collision pass, composition and face. It replaces collapseGymNodes/gymPartitions.
+  - `group-artwork.ts`: a count with a family ring; gyms keep their mosaic.
+  - Every COUNT_GROUP draws on one layer, and one tap rule covers every group (`activateGymGroup` accepts any group).
+  - Regions, areas and sectors merge with each other and with gyms. Boulders don't group yet (open point).
+  - Next: Rockdev's Google and Cesium renderers draw any group via `groupImageFactory`; candidates and search areas become items (step 2).

@@ -1,4 +1,5 @@
 import type {FacilityDetails} from '../climbing/facility.js';
+import {collapseOverlappingNodes,type MarkerFamily} from './marker-collapse.js';
 import type {PlaceKind} from './presentation-types.js';
 export type HierarchyPlace={placeId:string;parentPlaceId:string|null;name:string;kind:PlaceKind;location?:{coordinates:[number,number]}|null|undefined;labelPoint?:{coordinates:[number,number]}|null|undefined;
   /** The position is only a guide sketch's arrangement around an anchor: drawn so, but not surveyed. */
@@ -7,7 +8,7 @@ export type HierarchyPlace={placeId:string;parentPlaceId:string|null;name:string
   protectionStyle?:'SPORT'|'TRAD'|'MIXED'|'UNKNOWN'|undefined;
   /** A sketch point more than VERY_ROUGH_METRES in doubt (isVeryRough): shown faded with a dashed ring, inside its sector. */
   veryRough?:boolean|undefined};
-export type MapNodeV1={key:string;point:[number,number];bounds:[[number,number],[number,number]];immediateMemberCount:number;underlyingPlaceCount:number;children:{key:string;placeId:string;name:string;kind:PlaceKind;point:[number,number];underlyingPlaceCount:number}[];nextExpansionZoom:number|null}&({kind:'PLACE';placeId:string}|{kind:'COUNT_GROUP'});
+export type MapNodeV1={key:string;point:[number,number];bounds:[[number,number],[number,number]];immediateMemberCount:number;underlyingPlaceCount:number;children:{key:string;placeId:string;name:string;kind:PlaceKind;point:[number,number];underlyingPlaceCount:number;family?:MarkerFamily}[];nextExpansionZoom:number|null}&({kind:'PLACE';placeId:string}|{kind:'COUNT_GROUP'});
 // Keep each named container visible through the user-selected fractional zoom.
 export const MAP_PLACE_EXPANSION_ZOOMS = {
   REGION: 12.60469, AREA: 14.84809, SECTOR: 16.85221, CLIMBING_FACILITY: 22, CLIFF: 18, SEARCH_AREA: 12.60469, PLACE: 16.85221,
@@ -135,59 +136,15 @@ export function buildMapNodesV1(places: readonly HierarchyPlace[], zoom: number,
       }),nextExpansionZoom:descendants.length?Math.floor(threshold)+1:null});
   };
   for (const place of places) if (place.kind==='CLIMBING_FACILITY'||!place.parentPlaceId || !byId.has(place.parentPlaceId)) visit(place);
-  return collapseGymNodes(nodes,byId,zoom).sort((a,b)=>a.key.localeCompare(b.key));
+  return collapseOverlappingNodes(nodes,byId,zoom).sort((a,b)=>a.key.localeCompare(b.key));
 }
 
+/** Any group the collision pass made, whatever its families. */
+export function isCountGroup(node:MapNodeV1):boolean {
+  return node.kind==='COUNT_GROUP'&&node.children.length>1;
+}
 export function isGymGroup(node:MapNodeV1):boolean {
   return node.kind==='COUNT_GROUP'&&node.children.length>1&&node.children.every(child=>child.kind==='CLIMBING_FACILITY');
-}
-
-/** Connected overlaps are independent of feed order and never absorb natural places. */
-function gymPartitions(nodes:readonly MapNodeV1[],zoom:number):MapNodeV1[][] {
-  const points=nodes.map(node=>mercator(node.point,zoom)),parents=nodes.map((_,i)=>i),cells=new Map<string,number[]>();
-  const root=(i:number):number=>{while(parents[i]!==i){parents[i]=parents[parents[i]!]!;i=parents[i]!;}return i;};
-  const size=GYM_NODE_COLLISION_PIXELS,world=512*2**zoom;
-  for(let i=0;i<nodes.length;i++){
-    const [x,y]=points[i]!,row=Math.floor(y/size);
-    // Wrapped copies allow gyms on either side of the date line to meet.
-    for(const wrapped of [x-world,x,x+world]){
-      const column=Math.floor(wrapped/size);
-      for(let dx=-1;dx<=1;dx++)for(let dy=-1;dy<=1;dy++)for(const j of cells.get(`${column+dx}:${row+dy}`)??[]){
-        const other=points[j]!,distance=Math.abs(x-other[0]);
-        if(Math.min(distance,world-distance)<size&&Math.abs(y-other[1])<size)parents[root(i)]=root(j);
-      }
-    }
-    const key=`${Math.floor(x/size)}:${row}`,cell=cells.get(key)??[];cell.push(i);cells.set(key,cell);
-  }
-  const groups=new Map<number,MapNodeV1[]>();
-  nodes.forEach((node,i)=>{const key=root(i),group=groups.get(key)??[];group.push(node);groups.set(key,group);});
-  return [...groups.values()];
-}
-function collapseGymNodes(nodes:MapNodeV1[],places:ReadonlyMap<string,HierarchyPlace>,zoom:number):MapNodeV1[]{
-  const gyms=nodes.filter(node=>node.kind==='PLACE'&&places.get(node.placeId)?.kind==='CLIMBING_FACILITY');
-  if(gyms.length<2)return nodes;
-  const gymKeys=new Set(gyms.map(node=>node.key)),level=Math.max(0,Math.min(MAX_ZOOM,zoom));
-  const grouped=gymPartitions(gyms,level).map((members):MapNodeV1=>{
-    if(members.length===1)return members[0]!;
-    members.sort((a,b)=>a.key.localeCompare(b.key));
-    const children=members.flatMap(node=>{
-      if(node.kind!=='PLACE')return [];
-      const place=places.get(node.placeId)!;
-      return [{key:node.key,placeId:node.placeId,name:place.name,kind:place.kind,point:node.point,underlyingPlaceCount:1}];
-    });
-    const origin=members[0]!.point[0],unwrapped=members.map(node=>[origin+((node.point[0]-origin+540)%360)-180,node.point[1]] as Point);
-    const west=Math.min(...unwrapped.map(p=>p[0])),east=Math.max(...unwrapped.map(p=>p[0]));
-    const south=Math.min(...unwrapped.map(p=>p[1])),north=Math.max(...unwrapped.map(p=>p[1]));
-    const longitude=unwrapped.reduce((sum,p)=>sum+p[0],0)/members.length;
-    let nextExpansionZoom:number|null=null;
-    if(west!==east||south!==north)for(let next=Math.floor(level)+1;next<=MAX_ZOOM;next++){
-      if(gymPartitions(members,next).length>1){nextExpansionZoom=next;break;}
-    }
-    return {kind:'COUNT_GROUP',key:`gym-group:${children.map(child=>child.placeId).join(':')}`,
-      point:[((longitude+540)%360)-180,unwrapped.reduce((sum,p)=>sum+p[1],0)/members.length],bounds:[[west,south],[east,north]],
-      immediateMemberCount:children.length,underlyingPlaceCount:children.length,children,nextExpansionZoom};
-  });
-  return [...nodes.filter(node=>!gymKeys.has(node.key)),...grouped];
 }
 
 /** A tap-only chooser for overlapping named markers. Never put this node in a map feed. */
