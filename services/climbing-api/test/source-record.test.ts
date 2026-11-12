@@ -28,6 +28,21 @@ describe('source to canonical record resolution',()=>{
     expect(roped.fields.roped).toMatchObject({protectionStyle:'TRAD',lengthMetres:30.48,boltCount:2,gearNotes:'Small cams',seriousness:'R'});
     expect(roped.fields.route).toMatchObject({pitchIds:[],pitchSequenceComplete:false});
   });
+  it('reads a roped climb\'s opener, opening date and printed height when the source states no first ascent or length',()=>{
+    const {input,rows}=fixture(),base=rows[0]!;
+    const route=(facts:string[][],kind:'ROUTE'|'PITCH'='ROUTE')=>sourceRecordContribution({...input,kind,rows:facts.map(([field,value],i)=>({...base,sequence:i+1,
+      fact:{...base.fact,subjectKind:kind.toLowerCase(),field:field!,value,revisionId:randomUUID(),observationId:field!}}))});
+    expect(route([['grade','6b+'],['opened_by','Paulo Roxo, Yolanda Safont'],['opened_at','2011'],['height','25 m']]).fields.roped)
+      .toMatchObject({firstAscent:'Paulo Roxo, Yolanda Safont, 2011',lengthMetres:25});
+    expect(route([['opened_by','Sérgio Bruno']]).fields.roped).toMatchObject({firstAscent:'Sérgio Bruno',lengthMetres:null});
+    expect(route([['height','40m']],'PITCH').fields.roped).toMatchObject({lengthMetres:40});
+    expect(route([['height','30 metros']]).fields.roped).toMatchObject({lengthMetres:30});
+    // An explicit first ascent and a stated length win over the table columns.
+    expect(route([['first_ascent','FA: A. Climber 1987'],['opened_by','Someone else'],['length','100 ft'],['height','25 m']]).fields.roped)
+      .toMatchObject({firstAscent:'FA: A. Climber 1987',lengthMetres:30.48});
+    // An unreadable height is not a length.
+    expect(route([['height','alta']]).fields.roped).toMatchObject({lengthMetres:null});
+  });
 
   it('keeps approximate source positions as bounded area evidence, never precise object labels',()=>{
     const {input}=fixture(),contribution=sourceRecordContribution(input),support=learningSupport(contribution.fields);

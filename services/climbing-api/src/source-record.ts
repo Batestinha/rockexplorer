@@ -102,11 +102,14 @@ export function sourceRecordContribution(input:{key:string;sourceId:string;subje
       const literal=(field:string)=>{const value=scalar.filter(f=>f.operation==='upsert'&&f.field===field).at(-1)?.value;return typeof value==='string'?value.trim():'';};
       const style=literal('discipline').toLowerCase();
       if(['sport','trad','mixed'].includes(style))fields.roped.protectionStyle=style.toUpperCase() as 'SPORT'|'TRAD'|'MIXED';
-      const length=/^(\d+(?:[.,]\d+)?)\s*(m|metres?|meters?|ft|feet)$/iu.exec(literal('length'));
+      // A climb's printed height is its length; a source often heads the column Height or Altura (Cabo da Roca, 2026-11-12).
+      // Elevation above sea level is a separate field and never a length.
+      const length=/^(\d+(?:[.,]\d+)?)\s*(m|metres?|meters?|metros?|ft|feet)$/iu.exec(literal('length')||literal('height'));
       if(length){const metres=Number(length[1]!.replace(',','.'))*(/ft|feet/iu.test(length[2]!)?.3048:1);if(metres>0&&metres<=100000)fields.roped.lengthMetres=metres;}
       const bolts=literal('bolts');if(/^\d{1,4}$/u.test(bolts))fields.roped.boltCount=Number(bolts);
       fields.roped.gearNotes=[literal('gear'),literal('protection')].filter(Boolean).join('\n').slice(0,10000);
-      fields.roped.firstAscent=literal('first_ascent').slice(0,2000);
+      // A table's Opened by / Opened columns name who opened the route and when; an explicit first ascent statement wins.
+      fields.roped.firstAscent=(literal('first_ascent')||[literal('opened_by'),literal('opened_at')].filter(Boolean).join(', ')).slice(0,2000);
       fields.roped.aidGrade=literal('aid_grade').slice(0,100)||null;
       fields.roped.seriousness=literal('seriousness').slice(0,2000)||null;
       const obligatory=literal('obligatory_grade');if(obligatory)fields.roped.obligatoryGrade={system:literal('grade_system')||'UNSPECIFIED',value:obligatory.slice(0,100)};
