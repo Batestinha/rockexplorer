@@ -1,5 +1,6 @@
 import type {Map as MapLibreMap,RasterTileSource} from 'maplibre-gl';
 import {safeMapError,MapResourceError} from './map-resource-error.js';
+import {reloadFailedTiles} from './tile-reload.js';
 export type RecoverableTile={x:number;y:number;z:number};
 export const tileIdentity=({x,y,z}:RecoverableTile)=>`${z}/${x}/${y}`;
 type Pending={tile:RecoverableTile;attempt:number;retryAt:number;timer:ReturnType<typeof setTimeout>|undefined;running:boolean};
@@ -71,7 +72,9 @@ export function attachMapLibreRasterRecovery(map:MapLibreMap,options:{sourcePref
         return complete;
       }finally{clearTimeout(timeout);controllers.delete(abort);}
     },target=>{const current=map.getSource(sourceId) as RasterTileSource|undefined;
-      if(current?.tiles?.[0]===template&&visible(target,sourceId))current.setTiles([...current.tiles]);});sources.set(sourceId,recovery);templates.set(sourceId,template);}
+      // Reload just the recovered tile: reloading the whole source redrew every imagery tile and made
+      // the failed ones drawable with no image, which aborted frames (see tile-reload.ts).
+      if(current?.tiles?.[0]===template&&visible(target,sourceId))reloadFailedTiles(map,sourceId,[target]);});sources.set(sourceId,recovery);templates.set(sourceId,template);}
     recovery.mark(tile,safeMapError(event.error).retryAfterMs);
   };
   const refresh=()=>{for(const [id,recovery] of sources){const current=map.getSource(id) as RasterTileSource|undefined;
