@@ -12,7 +12,9 @@ try{
  await page.goto(server.resolvedUrls.local[0]+'roped-artwork.html');
  const artwork=await page.evaluate(async moduleRoot=>{
   const {loadPlaceArtwork,placeArtworkPresentation,placeMarkerImage}=await import(moduleRoot+'/map/place-artwork.ts');
-  const {protectionGearGeometry:gear}=await import(moduleRoot+'/map/protection-gear.ts');
+  const {protectionGearGeometry:gear,protectionGearOutlines}=await import(moduleRoot+'/map/protection-gear.ts');
+  // The glyphs are outlined (user, 2026-11-12), so the gear reaches its box plus the outline.
+  const reach=Math.max(...protectionGearOutlines.map(outline=>outline.width))+.5;
   await loadPlaceArtwork();
   const results={};
   for(const key of ['CLIFF','SPORT_ROUTE','TRAD_ROUTE','MIXED_ROUTE']){
@@ -22,7 +24,7 @@ try{
    for(let i=0;i<data.length;i+=4){
     const [r,g,b,a]=data.slice(i,i+4),x=(i/4%pixels.width)/6,y=Math.floor(i/4/pixels.width)/6;
     if(a)painted++;
-    if(Math.abs(x-gear.cx)<=gear.width/2+.5&&Math.abs(y-gear.cy)<=gear.height/2+.5){
+    if(Math.abs(x-gear.cx)<=gear.width/2+reach&&Math.abs(y-gear.cy)<=gear.height/2+reach){
       if(r>150&&g<100&&b<100)red++;
       if(b>r*1.12&&r>40&&r>g*1.2)purple++;
     }else if(data.slice(i,i+4).some((v,c)=>v!==base[i+c]))changedOutsideBadge++;

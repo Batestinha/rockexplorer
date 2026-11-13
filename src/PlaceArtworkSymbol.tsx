@@ -1,7 +1,7 @@
 import { Fragment, useId, type ReactNode } from "react";
 import { LEGEND_SYMBOL_SIZE, OPPORTUNITY_COLOR, OPPORTUNITY_SCALE, SEARCH_LENS_COLOR, lensArtBox, markerGeometry, markerOutlines, placeArtworkPresentation, protectionGearPresentation,
   type PlaceArtworkKey, type SearchState, type StageBadge } from "./map/place-artwork.js";
-import {protectionGearGeometry as gear} from "./map/protection-gear.js";
+import {protectionGearGeometry as gear,protectionGearOutlines} from "./map/protection-gear.js";
 
 /** An outline grown around the artwork's own shape: one colour per ring, outermost first, then the art. */
 function OutlineFilter({id,rings}:{id:string;rings:readonly {color:string;width:number}[]}) {
@@ -47,7 +47,8 @@ export function PlaceArtworkSymbol({ artwork, badge, size = LEGEND_SYMBOL_SIZE, 
   const opportunity = presentation.role === "OPPORTUNITY", ring = opportunity ? OPPORTUNITY_COLOR : presentation.ring;
   const rings = markerOutlines(artwork);
   return svg(<g transform={opportunity ? `translate(${centre.cx} ${centre.cy}) scale(${OPPORTUNITY_SCALE}) translate(${-centre.cx} ${-centre.cy})` : undefined}>
-    <defs><clipPath id={`${id}-disc`}><circle cx={centre.cx} cy={centre.cy} r={disc.r}/></clipPath><OutlineFilter id={`${id}-outline`} rings={rings}/></defs>
+    <defs><clipPath id={`${id}-disc`}><circle cx={centre.cx} cy={centre.cy} r={disc.r}/></clipPath><OutlineFilter id={`${id}-outline`} rings={rings}/>
+      {presentation.protectionGear ? <OutlineFilter id={`${id}-gear`} rings={protectionGearOutlines}/> : null}</defs>
     {presentation.fillCircle ? <>
       <circle cx={centre.cx} cy={centre.cy + .6} r={disc.r} fill="rgba(16,42,67,.25)"/>
       <circle cx={centre.cx} cy={centre.cy} r={disc.r} fill="#84cbe1"/>
@@ -57,7 +58,7 @@ export function PlaceArtworkSymbol({ artwork, badge, size = LEGEND_SYMBOL_SIZE, 
     </> : <image href={presentation.url} x={centre.cx - glyph.width / 2} y={centre.cy - glyph.height / 2} width={glyph.width} height={glyph.height}
       preserveAspectRatio="xMidYMid meet" filter={`url(#${id}-outline)`}/>}
     {presentation.protectionGear ? <image data-protection-gear={presentation.protectionGear}
-      href={protectionGearPresentation[presentation.protectionGear].url}
+      href={protectionGearPresentation[presentation.protectionGear].url} preserveAspectRatio="xMidYMid meet" filter={`url(#${id}-gear)`}
       x={gear.cx - gear.width / 2} y={gear.cy - gear.height / 2} width={gear.width} height={gear.height}/> : null}
     {badge && presentation.role === "PLACE" ? <><circle cx={b.cx} cy={b.cy} r={b.r} fill={badge.color} stroke="white" strokeWidth="1.6"/>
       <text x={b.cx} y={b.cy + .5} dominantBaseline="central" textAnchor="middle" fill={badge.ink}

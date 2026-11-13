@@ -21,13 +21,13 @@ try{
  assert.equal(await map.evaluate(map=>map.queryRenderedFeatures({layers:['rockexplorer-gym-groups']}).length),0);
  await click([-9,38]);await page.getByLabel('Selected gym').filter({hasText:'a'}).waitFor();
  const artwork=await page.evaluate(async root=>{
-  const {loadPlaceArtwork,placeMarkerImage}=await import(root+'/map/place-artwork.ts');const {gymGroupMarkerImage,gymCountBadgeGeometry:g}=await import(root+'/map/gym-group-artwork.ts');
-  await loadPlaceArtwork();
-  const base=placeMarkerImage('CLIMBING_FACILITY'),group=gymGroupMarkerImage(22);let changed=0,outside=0;
-  for(let i=0;i<base.data.length;i+=4)if(group.data.slice(i,i+4).some((v,c)=>v!==base.data[i+c])){
-    changed++;const x=(i/4%base.width)/6,y=Math.floor(i/4/base.width)/6;if(Math.abs(x-g.cx)>g.width/2+.5||Math.abs(y-g.cy)>g.height/2+.5)outside++;
-  }const sample=4*((g.cy-g.height/2+2)*6*group.width+g.cx*6);return {changed,outside,badgePixel:Array.from(group.data.slice(sample,sample+4))};
+  // Gyms share the one group marker (user, 2026-11-12): a count on a white disc ringed by discipline.
+  const {groupMarkerImage}=await import(root+'/map/group-artwork.ts');const {DISCIPLINE_COLORS}=await import(root+'/map/discipline-mix.ts');
+  const group=groupMarkerImage(22,0,{BOULDERING:12,SPORT:12,TRAD:0,UNKNOWN:0});
+  const rgb=hex=>[1,3,5].map(i=>parseInt(hex.slice(i,i+2),16));
+  const count=hex=>{const [r,g,b]=rgb(hex);let n=0;for(let i=0;i<group.data.length;i+=4)if(Math.abs(group.data[i]-r)<8&&Math.abs(group.data[i+1]-g)<8&&Math.abs(group.data[i+2]-b)<8&&group.data[i+3]>240)n++;return n;};
+  return {bouldering:count(DISCIPLINE_COLORS.BOULDERING),sport:count(DISCIPLINE_COLORS.SPORT),trad:count(DISCIPLINE_COLORS.TRAD)};
  },'/@fs'+fileURLToPath(new URL('../../src',import.meta.url)));
- assert(artwork.changed>1000);assert.equal(artwork.outside,0);assert.deepEqual(artwork.badgePixel,[255,255,255,255]);assert.deepEqual(errors,[]);
- console.log('Gym count artwork, group expansion, and individual pin selection passed in the browser.');
+ assert(artwork.bouldering>500&&artwork.sport>500,JSON.stringify(artwork));assert.equal(artwork.trad,0);assert.deepEqual(errors,[]);
+ console.log('Gym group discipline ring, group expansion, and individual pin selection passed in the browser.');
 }finally{await browser?.close();await server.close();}

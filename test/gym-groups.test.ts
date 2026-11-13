@@ -35,7 +35,8 @@ describe('gym-only map groups',()=>{
  it('renders groups with their own count sprite and restores individual artwork after zooming',()=>{
   const appearance=()=>({priority:300,color:'#087f8c',iconId:'gym-with-gear'});
   const grouped=hierarchyFeatures(places,undefined,11,appearance).features;
-  expect(grouped).toHaveLength(1);expect(grouped[0]!.properties).toMatchObject({kind:'CLIMBING_FACILITY',nodeKind:'COUNT_GROUP',count:2,iconId:'rockexplorer-gym-group:2'});
+  expect(grouped).toHaveLength(1);expect(grouped[0]!.properties).toMatchObject({kind:'CLIMBING_FACILITY',nodeKind:'COUNT_GROUP',count:2,iconId:'rockexplorer-group:2:0:b0s0t0u24'});
+  // Gyms that record no facilities ring grey; a bouldering or roped gym counts towards bouldering or sport (user, 2026-11-12).
   expect(hierarchyFeatures(places,undefined,13,appearance).features.map(f=>f.properties?.iconId)).toEqual(['gym-with-gear','gym-with-gear']);
  });
  it('zooms a painted group, ignores stale filtered members, and chooses coincident gyms',()=>{

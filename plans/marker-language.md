@@ -33,6 +33,17 @@ After the first live-build check (1.20.1), confirmed places got their type-colou
 A marker is centred on its point. The old plate sat about 3 px right and 6 px up of it.
 Labels sit below the artwork; they used to print over the chips.
 
+## Discipline rings and protection gear (user, 2026-11-12, second round)
+- Groups (collision, gym, province/region and country groups) and region, area and sector markers are ringed by
+  how much of each kind of climbing they hold: **bouldering light blue, sport red, trad purple**, and grey where
+  roped climbing records no protection.
+  - This replaces the family ring (green places, teal gyms) and the gym hold mosaic.
+  - A boulder is bouldering. A cliff counts by its protection (MIXED is both). A gym counts towards bouldering, sport or both by its facilities.
+  - Cliffs nest in their sector exactly as boulders do. The model only allows a SECTOR parent for a CLIFF, so they count towards their sector, area and region.
+  - Counts are of places (boulders, cliffs, gyms), worked out client-side from the places feed (`disciplineMixes`). Map node contracts are unchanged.
+  - Shares are quantised to 24 steps; every present discipline keeps at least one.
+- The protection gear has no white pill. It is drawn as glyphs outlined in dark over white, in a 21×22 box (was a 17×14 pill).
+
 ## Where it lives
 - `src/map/place-artwork.ts`: roles, geometry and bitmaps (MapLibre, Google 3D, Cesium).
 - `src/PlaceArtworkSymbol.tsx`: the SVG twin for legends and lists, with outlines from an SVG filter.

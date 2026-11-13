@@ -2,9 +2,14 @@ import {crashPadSvg,purpleCammingDeviceSvg,quickdrawSvg} from './place-artwork-s
 
 /** The protection gear badge is separate from the place's artwork and lifecycle. */
 export type ProtectionGear='SPORT'|'TRAD'|'MIXED'|'BOULDER'|'BOULDER_ROPED';
-/** Every gear badge has the same wider footprint, including single symbols: a chip at the marker's lower left,
- * opposite the lifecycle badge, overlapping the disc's rim rather than covering its artwork. */
-export const protectionGearGeometry={cx:8.5,cy:30.5,width:16.8,height:14} as const;
+/**
+ * The protection glyphs, drawn without a plate: each is outlined around its own shape (`protectionGearOutlines`, dark
+ * outside a white edge) so it reads on any artwork and map, and fitted into this box at the marker's lower left,
+ * opposite the lifecycle badge. User, 2026-11-12: the old 17x14 white pill was illegible.
+ */
+export const protectionGearGeometry={cx:10.5,cy:29,width:21,height:22} as const;
+export const protectionGearOutlines=[{color:'#263443',width:1.5},{color:'#ffffff',width:0.9}] as const;
+/** Kept for applications that still draw a count pill in the gear's place. */
 export const protectionGearBackground='#ffffff';
 function layer(svg:string,x:number,y:number,width:number,height:number){
   return svg.replace(/<svg\b([^>]*)>/,(all,attrs:string)=>'<svg'+attrs
@@ -12,17 +17,14 @@ function layer(svg:string,x:number,y:number,width:number,height:number){
     ` x="${x}" y="${y}" width="${width}" height="${height}" preserveAspectRatio="xMidYMid meet">`);
 }
 const pad=crashPadSvg.replace(/<rect\b[^>]*width="1024"[^>]*fill="#000000"[^>]*\/>/,'');
+/** Each gear's glyphs side by side in a box sized to them, so they fill the gear box when fitted. */
 const gear={
-  SPORT:layer(quickdrawSvg,15,3,18,34),
-  TRAD:layer(purpleCammingDeviceSvg,14,3,20,34),
-  MIXED:`<path d="M24 3V37" stroke="#263443" stroke-width="1.5"/>
-    ${layer(quickdrawSvg,5,4,17,32)}
-    ${layer(purpleCammingDeviceSvg,26,4,17,32)}`,
-  BOULDER:layer(pad,5,1,38,38),
-  BOULDER_ROPED:`<path d="M24 3V37" stroke="#263443" stroke-width="1.5"/>
-    ${layer(pad,1,7,24,26)}
-    ${layer(quickdrawSvg,27,4,16,32)}`,
-} satisfies Record<ProtectionGear,string>;
-export const protectionGearSvg=Object.fromEntries(Object.entries(gear).map(([key,art])=>[key,
-  `<svg xmlns="http://www.w3.org/2000/svg" width="48" height="40" viewBox="0 0 48 40"><rect x=".8" y=".8" width="46.4" height="38.4" rx="18.8" fill="${protectionGearBackground}" stroke="#263443" stroke-width="1.6"/>${art}</svg>`
+  SPORT:{width:18,height:34,art:layer(quickdrawSvg,0,0,18,34)},
+  TRAD:{width:20,height:34,art:layer(purpleCammingDeviceSvg,0,0,20,34)},
+  MIXED:{width:34,height:34,art:`${layer(quickdrawSvg,0,0,17,34)}${layer(purpleCammingDeviceSvg,16,0,18,34)}`},
+  BOULDER:{width:34,height:30,art:layer(pad,-6,-8,46,46)},
+  BOULDER_ROPED:{width:40,height:34,art:`${layer(pad,-4,-2,30,30)}${layer(quickdrawSvg,23,0,17,34)}`},
+} satisfies Record<ProtectionGear,{width:number;height:number;art:string}>;
+export const protectionGearSvg=Object.fromEntries(Object.entries(gear).map(([key,{width,height,art}])=>[key,
+  `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" overflow="hidden">${art}</svg>`
 ])) as Record<ProtectionGear,string>;
