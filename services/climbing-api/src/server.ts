@@ -81,6 +81,7 @@ export function createClimbingServer(input:{store:CoreStore;authorization:Author
   };
   server.addHook('onRequest',async(_request,reply)=>{reply.header('cache-control','no-store');});
   server.setErrorHandler((error,_request,reply)=>{
+    if((error as {code?:string}).code==='FST_ERR_CTP_BODY_TOO_LARGE')return reply.code(413).send({error:'request_body_too_large'});
     if(error instanceof AuthorizationFailure)return reply.code(error.status).send({error:'authorization_required'});
     if(error instanceof CoreUnavailable)return reply.code(404).send({error:'record_unavailable'});
     // The reason names the rule that refused it, so a producer can act on it.
@@ -130,7 +131,9 @@ export function createClimbingServer(input:{store:CoreStore;authorization:Author
     ['/v2/catalog/approved-deliveries','rockingest','HUMAN'],
     ['/v2/catalog/system-deliveries','rockingest','SYSTEM'],
     ['/v1/catalog/reviewed-deliveries','rockdev','HUMAN'],
-  ] as const)server.post(path,{onRequest:producerRequest(producer)},async request=>input.sourceIntake!.service.receive(producer,mode,request.body));
+  // Five hundred approved facts with retained source citations can exceed the
+  // ordinary 2 MiB command limit (Cabo da Roca: 3 MiB). Keep intake bounded.
+  ] as const)server.post(path,{bodyLimit:8*1024*1024,onRequest:producerRequest(producer)},async request=>input.sourceIntake!.service.receive(producer,mode,request.body));
   // The producer reads back the points people gave its records, so its next
   // drawing fit is anchored on them instead of contradicting them.
   if(input.sourceIntake)server.get('/v1/climbing/sources/:sourceId/corrected-positions',{onRequest:producerRequest('rockingest')},async request=>{
