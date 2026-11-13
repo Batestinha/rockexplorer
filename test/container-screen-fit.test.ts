@@ -1,0 +1,54 @@
+import {describe,it,expect} from 'vitest';
+import {containerZoomSteps,containerBoundsCenter,containerCamera,CONTAINER_ZOOM_STEP} from '../src/map/container-zoom.js';
+import {isMapContainerOpen,buildMapNodesV1,type HierarchyPlace} from '../src/map/hierarchy.js';
+import {administrativeOpening,discoveryNodes} from '../src/map/marker-collapse.js';
+import type {AdministrativeAssignment} from '../src/map/administrative-areas.js';
+const bounds:[ [number,number],[number,number] ]=[[-9.5,37],[-6.5,42]];
+describe('container opening and closing at screen fit',()=>{
+ it.each([{width:1748,height:880},{width:390,height:740},{width:900,height:390}])('uses adjacent steps around fit for $width × $height',screen=>{
+  const steps=containerZoomSteps(bounds,screen)!;
+  expect(steps.open).toBeGreaterThan(steps.fit);expect(steps.close).toBeLessThanOrEqual(steps.fit);
+  expect(steps.open-steps.close).toBe(CONTAINER_ZOOM_STEP);
+  expect(2**(steps.open-steps.fit)).toBeGreaterThan(1);
+  expect(2**(steps.close-steps.fit)).toBeLessThanOrEqual(1);
+  expect(containerCamera({bounds},screen,'close')?.zoom).toBe(steps.close);
+ });
+ it('opens at the following step when fit is exactly a step, and closes at exact fit',()=>{
+  expect(containerZoomSteps([[0,0],[360/1024,0]],{width:512,height:512})).toEqual({fit:10,open:10.25,close:10});
+ });
+ it('uses the tighter rotated dimension and the short date-line span',()=>{
+  const horizontal:[[number,number],[number,number]]=[[0,0],[1,0]];
+  const landscape={width:1200,height:600};
+  expect(containerZoomSteps(horizontal,{...landscape,bearing:90})!.fit).toBeCloseTo(containerZoomSteps(horizontal,landscape)!.fit-1);
+  expect(containerZoomSteps([[179,0],[-179,1]],landscape)).toEqual(containerZoomSteps([[-1,0],[1,1]],landscape));
+  expect(containerBoundsCenter([[179,0],[-179,1]])[0]).toBe(-180);
+  expect(containerZoomSteps([[0,0],[0,0]],landscape)).toBeUndefined();
+ });
+ it.each(['REGION','AREA','SECTOR','CLIFF','SEARCH_AREA'] as const)('opens and closes %s with the footprint, including a selected container',kind=>{
+  const place:HierarchyPlace={placeId:'container',parentPlaceId:null,name:'Container',kind,labelPoint:{coordinates:[-8,39]},
+   footprint:{type:'Polygon',coordinates:[[[-9.5,37],[-6.5,37],[-6.5,42],[-9.5,42],[-9.5,37]]]}};
+  const child:HierarchyPlace={placeId:'child',parentPlaceId:place.placeId,name:'Child',kind:'BOULDER',location:{coordinates:[-8,39]}};
+  for(const screen of [{width:390,height:740},{width:1748,height:880}]){
+   const viewport={west:-10,south:36,east:-6,north:43,containerScreen:screen},steps=containerZoomSteps(bounds,screen)!;
+   for(const opened of [undefined,new Set([place.placeId])]){
+    expect(isMapContainerOpen(place,steps.close,opened,viewport)).toBe(false);
+    expect(isMapContainerOpen(place,steps.open,opened,viewport)).toBe(true);
+    expect(isMapContainerOpen(place,steps.close,opened,{...viewport,west:100,east:104})).toBe(false);
+   }
+   expect(buildMapNodesV1([place,child],steps.close,viewport)[0]).toMatchObject({placeId:place.placeId,nextExpansionZoom:steps.open});
+   expect(buildMapNodesV1([place,child],steps.open,viewport)[0]).toMatchObject({placeId:child.placeId});
+  }
+ });
+ it('keeps country/region clicks and automatic grouping at the same boundary for every family',()=>{
+  const assignment:AdministrativeAssignment={country:{id:'country:PT',level:0,name:'Portugal',label:[-8,39.5],openBounds:[-9.5,37,-6.5,42]},
+   region:{id:'region:north',level:1,name:'North',label:[-8,41],openBounds:[-9,40.5,-7,42]}};
+  const screen={width:1200,height:800},steps=containerZoomSteps(bounds,screen)!;
+  const items=(['SEARCH_AREA','CANDIDATE'] as const).map(family=>({key:family,family,point:[-8,41] as [number,number],weight:9,administrative:assignment}));
+  const opening=administrativeOpening([assignment],steps.close,new Set(['country:PT']),screen);
+  expect(opening.opensAt(assignment.country)).toBe(steps.open);
+  for(const zoom of [steps.close,steps.open,steps.close]){
+   const nodes=discoveryNodes(items,zoom,{screen});
+   expect(nodes.every(node=>node.area?.id===(zoom===steps.open?'region:north':'country:PT'))).toBe(true);
+  }
+ });
+});

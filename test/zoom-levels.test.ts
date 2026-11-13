@@ -60,15 +60,16 @@ describe('sector fit without a map engine',()=>{
   expect(fittedZoom([[0,0],[1e-9,1e-9]],512,512,padding,18)).toBe(18);
   expect(fittedZoom([[0,0],[1,1]],100,100,{left:60,right:60,top:0,bottom:0},18)).toBeUndefined();
  });
- it('opens every sector at the same zoom, independent of footprint, screen size, and former fitted thresholds',()=>{
+ it('passes the actual screen into footprint-based sector opening',()=>{
   const point={coordinates:[-9,38] as [number,number]},cutoff=MAP_PLACE_EXPANSION_ZOOMS.SECTOR;
   for(const span of [.0005,.01,1])for(const width of [390,1200]){
    const sector={placeId:'sector',parentPlaceId:null,name:'Sector',kind:'SECTOR' as const,labelPoint:point,
     footprint:{type:'Polygon' as const,coordinates:[[[-9,38],[-9+span,38],[-9+span,38+span],[-9,38+span],[-9,38]]]}};
    const view=sectorOpeningViewport({west:-10,south:37,east:-7,north:40},[sector],{width,height:800});
-   expect(view.sectorOpeningZooms).toEqual({});
-   expect(isMapContainerOpen(sector,cutoff,undefined,{...view,sectorOpeningZooms:{sector:12}})).toBe(false);
-   expect(isMapContainerOpen(sector,cutoff+.00001,undefined,view)).toBe(true);
+   expect(view.containerScreen).toEqual({width,height:800,bearing:0});
+   const fit=fittedZoom([[-9,38],[-9+span,38+span]],width,800,padding,22)!;
+   expect(isMapContainerOpen(sector,fit-.001,undefined,view)).toBe(false);
+   if(fit<22)expect(isMapContainerOpen(sector,fit+.001,undefined,view)).toBe(true);
    expect(isMapContainerOpen({...sector,labelPoint:null},cutoff)).toBe(false);
    expect(isMapContainerOpen(sector,12,new Set(['sector']))).toBe(true);
   }

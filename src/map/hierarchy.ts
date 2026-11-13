@@ -1,11 +1,14 @@
 import type {FacilityDetails} from '../climbing/facility.js';
 import {administrativeKeepOpen,collapseAdministrativeAreas,collapseOverlappingNodes,type MarkerFamily} from './marker-collapse.js';
 import type {AdministrativeAssignment} from './administrative-areas.js';
+import {containerZoomSteps,type ContainerScreen} from './container-zoom.js';
+import {geometryBounds} from './primitives.js';
 /** Markers drawn beside the places (search areas, opportunities): their countries and regions, so every family opens
  * at the same zoom (administrativeOpening). */
 export type MapNodeOptionsV1={otherAssignments?:Iterable<AdministrativeAssignment|undefined>|undefined};
 import type {PlaceKind} from './presentation-types.js';
 export type HierarchyPlace={placeId:string;parentPlaceId:string|null;name:string;kind:PlaceKind;location?:{coordinates:[number,number]}|null|undefined;labelPoint?:{coordinates:[number,number]}|null|undefined;
+  footprint?:GeoJSON.Geometry|null|undefined;
   /** The position is only a guide sketch's arrangement around an anchor: drawn so, but not surveyed. */
   sketch?:boolean|undefined;
   facility?:FacilityDetails|undefined;
@@ -14,7 +17,7 @@ export type HierarchyPlace={placeId:string;parentPlaceId:string|null;name:string
   veryRough?:boolean|undefined;
   /** Its country and region (useAdministrativePlaces): at far zooms the map collapses into these. */
   administrative?:AdministrativeAssignment|undefined};
-export type MapNodeV1={key:string;point:[number,number];bounds:[[number,number],[number,number]];immediateMemberCount:number;underlyingPlaceCount:number;children:{key:string;placeId:string;name:string;kind:PlaceKind;point:[number,number];underlyingPlaceCount:number;family?:MarkerFamily}[];nextExpansionZoom:number|null}&({kind:'PLACE';placeId:string}|{kind:'COUNT_GROUP';
+export type MapNodeV1={key:string;point:[number,number];bounds:[[number,number],[number,number]];containerBounds?:[[number,number],[number,number]];immediateMemberCount:number;underlyingPlaceCount:number;children:{key:string;placeId:string;name:string;kind:PlaceKind;point:[number,number];underlyingPlaceCount:number;family?:MarkerFamily}[];nextExpansionZoom:number|null}&({kind:'PLACE';placeId:string}|{kind:'COUNT_GROUP';
   /** Set when the group is a country or region the far-zoom pass collapsed into. */
   area?:{id:string;level:0|1;name:string}|undefined});
 // Keep each named container visible through the user-selected fractional zoom.
@@ -28,7 +31,7 @@ export const MAP_NODE_COLLISION_PIXELS = 44;
 export const GYM_NODE_COLLISION_PIXELS = 64;
 const MAX_ZOOM = 22;
 type Point = [number, number];
-export type MapNodeViewportBoundsV1 = {west:number;south:number;east:number;north:number;sectorOpeningZooms?:Readonly<Record<string,number>>};
+export type MapNodeViewportBoundsV1 = {west:number;south:number;east:number;north:number;sectorOpeningZooms?:Readonly<Record<string,number>>;containerScreen?:ContainerScreen|undefined};
 /** An explicit browse path overrides automatic zoom expansion. Containers on
  * the path reveal their immediate children; siblings remain named containers.
  * Undefined retains the legacy, zoom-driven browsing contract. */
@@ -67,6 +70,8 @@ export function isMapContainerOpen(place:HierarchyPlace,zoom:number,opened?:Read
   if(place.kind==='BOULDER'||place.kind==='CLIMBING_FACILITY')return false;
   if(place.kind==='PLACE')return true;
   const level=Number(Math.max(0,Math.min(MAX_ZOOM,zoom)).toFixed(5));
+  const bounds=geometryBounds(place.footprint),steps=bounds&&viewport?.containerScreen&&containerZoomSteps([[bounds[0],bounds[1]],[bounds[2],bounds[3]]],viewport.containerScreen);
+  if(steps)return (!opened||opened.has(place.placeId))&&level>Number(steps.fit.toFixed(5));
   return opened?opened.has(place.placeId):level>MAP_PLACE_EXPANSION_ZOOMS[place.kind]||place.kind!=='SECTOR'&&!markerPoint(place);
 }
 export function openMapContainerIds(places:readonly HierarchyPlace[],zoom:number,expansion?:MapHierarchyExpansion,viewport?:MapNodeViewportBoundsV1):Set<string>{
@@ -129,6 +134,7 @@ export function buildMapNodesV1(places: readonly HierarchyPlace[], zoom: number,
   const visit=(place:HierarchyPlace) => {
     if (visited.has(place.placeId)) return; visited.add(place.placeId);
     const descendants=children.get(place.placeId) ?? [];
+    const box=geometryBounds(place.footprint),steps=box&&viewport?.containerScreen&&containerZoomSteps([[box[0],box[1]],[box[2],box[3]]],viewport.containerScreen);
     const threshold=place.kind==='BOULDER'?Infinity:MAP_PLACE_EXPANSION_ZOOMS[place.kind];
     if (place.kind==='PLACE'||descendants.length && isMapContainerOpen(place,zoom,opened,viewport)) {
       for (const child of descendants) visit(child);
@@ -136,17 +142,17 @@ export function buildMapNodesV1(places: readonly HierarchyPlace[], zoom: number,
     }
     const measured=measure(place); if (!measured.visible || !measured.anchor || !measured.bounds) return;
     nodes.push({kind:'PLACE',key:`place:${place.placeId}`,placeId:place.placeId,
-      point:measured.anchor,bounds:measured.bounds,immediateMemberCount:Math.max(1,descendants.length),
+      point:measured.anchor,bounds:box?[[box[0],box[1]],[box[2],box[3]]]:measured.bounds,immediateMemberCount:Math.max(1,descendants.length),
       underlyingPlaceCount:measured.count,
       children:descendants.flatMap(child=>{
         const point=markerPoint(child); return point?[{key:`place:${child.placeId}`,placeId:child.placeId,
           name:child.name,kind:child.kind,point,underlyingPlaceCount:measure(child).count}]:[];
-      }),nextExpansionZoom:descendants.length?Math.floor(threshold)+1:null});
+      }),nextExpansionZoom:descendants.length?(steps?.open??Math.floor(threshold)+1):null});
   };
   for (const place of places) if (place.kind==='CLIMBING_FACILITY'||!place.parentPlaceId || !byId.has(place.parentPlaceId)) visit(place);
   // Areas holding a place on an explicit browse path stay open, so a selection is never hidden inside its country.
   const keepOpen=administrativeKeepOpen(byId,expansion?.openContainerIds);
-  return collapseOverlappingNodes(collapseAdministrativeAreas(nodes,byId,zoom,keepOpen,options.otherAssignments),byId,zoom).sort((a,b)=>a.key.localeCompare(b.key));
+  return collapseOverlappingNodes(collapseAdministrativeAreas(nodes,byId,zoom,keepOpen,options.otherAssignments,viewport?.containerScreen),byId,zoom).sort((a,b)=>a.key.localeCompare(b.key));
 }
 
 /** Any group the collision pass made, whatever its families. */
