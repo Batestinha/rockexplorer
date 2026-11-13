@@ -13,7 +13,7 @@ export const ClimbingReplicaSchema=z.discriminatedUnion('consumer',[
   z.object({consumer:z.literal('rockdev-cache'),...Cursor,entries:z.array(z.object({...Common,record:ClimbingRecordSchema,
     provenance:ClimbingReplicaProvenanceSchema.optional()}).strict()).max(250)}).strict(),
   z.object({consumer:z.literal('rockdb-community'),...Cursor,entries:z.array(z.object({...Common,
-    kind:ClimbingKindSchema,visibility:VisibilitySchema,stage:DevelopmentStageSchema,
+    kind:ClimbingKindSchema,visibility:z.literal('PUBLIC'),stage:DevelopmentStageSchema,
     grade:ClimbingRecordSchema.innerType().shape.grade}).strict()).max(250)}).strict(),
 ]).superRefine((value,ctx)=>{
   if(new Set(value.entries.map(entry=>entry.id)).size!==value.entries.length)

@@ -12,7 +12,6 @@ export function createPermissions(record:ClimbingRecord):ClimbingPermission[]{
     throw new CoreConflict('DELIVERY_CONFLICT','Source and media evidence use their verified intake; field evidence uses an observation');
   const permissions:ClimbingPermission[]=[record.kind==='REGION'?'rockdev.admin':
     isClimb(record.kind)?'rockdev.topo.draw':['BOULDER','LOW_CLIFF'].includes(record.kind)?'rockdev.boulder.add':'rockdev.location.create'];
-  if(record.visibility!=='PRIVATE')permissions.push('rockdev.curate');
   if(record.stage!=='POTENTIAL_UNVISITED'&&!(isClimb(record.kind)&&record.stage==='DEVELOPMENT_STARTED'))permissions.push('rockdev.location.transition');
   return permissions;
 }

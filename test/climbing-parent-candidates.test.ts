@@ -3,7 +3,7 @@ import {ClimbingRecordSchema,type ClimbingRecord} from '../src/climbing/model.js
 import {ClimbingExplorerIndex} from '../src/climbing/explorer.js';
 import {parentCandidates,type ParentMeasurements} from '../src/climbing/parent-candidates.js';
 const record=(id:string,kind:ClimbingRecord['kind'],parentId:string|null=null):ClimbingRecord=>ClimbingRecordSchema.parse({
-  id,kind,parentId,name:id,description:'',revision:7,stage:'SCOUTED',visibility:'PRIVATE',generated:false,
+  id,kind,parentId,name:id,description:'',revision:7,stage:'SCOUTED',visibility:'PUBLIC',generated:false,
   spatial:{point:null,footprint:null,precision:'UNKNOWN',horizontalUncertaintyMetres:null,evidenceIds:[]},
   sources:[],characteristics:[],establishment:[],media:[],grade:null,sectorIds:[],sectorId:null,parkingId:null,segmentIds:[],line:null});
 const index=(records:ClimbingRecord[])=>new ClimbingExplorerIndex(records.map(record=>({record,updatedAt:'2026-11-06T00:00:00Z'})),

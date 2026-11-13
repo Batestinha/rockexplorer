@@ -45,7 +45,7 @@ describe('source variants',()=>{
 describe('a sector names the parking place it uses',()=>{
   it('joins the one PARKING of that place instead of making another',()=>{
     const source=randomUUID(),rows=[...place(source),...subject(source,'roulote','place','a',80,[-8.01,39.01])];
-    rows.push(...subject(source,'s2','sector','a',100));
+    rows.push(...subject(source,'s2','sector','a',100),...subject(source,'b2','boulder','s2',120));
     for(const [id,sequence] of [['s',90],['s2',110]] as const){const sector=rows.find(r=>r.fact.sourceSubjectId===id)!;
       rows.push(claim([sector],'served_by_parking',{schemaVersion:1,evidence:'Estacionar junto à roulote',
         parking:{name:'Baía do Mexilhoeiro',point:null,where:'junto à roulote',sourceSubjectId:'roulote'}},sequence));}

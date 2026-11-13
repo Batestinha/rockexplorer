@@ -4,20 +4,10 @@ import type {RecordState} from '../../../dist/climbing/record-state.js';
 import {outlineAround} from '../../../dist/source-place-tree.js';
 import {ROUGH_POSITION_METRES,PROVISIONAL_REACH_METRES} from './sector-outlines.js';
 
-/** What an import must bring before the owner shows it to anyone but an editor.
- *
- * An editor's draft stays private until it is complete; an import follows the same
- * rule. A problem belongs to a boulder and says how it is climbed (a description or
- * a topo). A boulder holds at least one such problem. A sector holds at least one
- * such boulder, and is served by a parking and an approach. Each container level
- * sits in the next. What falls short is held back as a private draft, with the
- * reason recorded, so the producer or an editor can complete it; a person's own
- * publication decision (a visibility correction) still wins.
- *
- * Geography is checked on what the source fixes on the ground: positions it prints
- * or links, not the arrangement of its sketch. A parking inside the ground its
- * sector's boulders cover is held back; two sectors of different areas whose
- * boulders cover the same ground are reported, and the display keeps them apart. */
+/** Quality findings about published imports and retained source evidence. Missing
+ * detail is reported without creating a second, private catalogue. Publication
+ * of source containers is selected by their climbing children in import-publication.
+ * Geography findings distinguish ground evidence from sketch arrangement. */
 export const IMPORT_FINDING_CODES=[
   'route_without_parent','pitch_without_route','cliff_without_routes','route_grade_unresolved',
   'problem_without_boulder','problem_without_description_or_topo',
@@ -32,18 +22,18 @@ export const IMPORT_FINDING_CODES=[
  * the guide's grouping: a misread coordinate or a wrong sector, raised so the reading is checked. */
 export const CONTRADICTION_METRES=50;
 export type ImportFindingCode=typeof IMPORT_FINDING_CODES[number];
-/** Findings that keep the record a private draft until they are resolved. */
+/** Structural findings that prevent a complete source branch from being published. */
 // A problem a guide names (and usually grades) exists even without a description or topo: that is reported, not held.
 export const HOLDING_CODES:ReadonlySet<ImportFindingCode>=new Set<ImportFindingCode>([
-  'problem_without_boulder','boulder_without_problems','route_without_parent','pitch_without_route','cliff_without_routes',
+  'problem_without_boulder','route_without_parent','pitch_without_route',
   'sector_without_boulders','container_without_content','parking_inside_sector','parking_far_from_sectors','parking_off_road']);
-/** A parking farther than this from every way cars can use is not a parking: held private and reviewed. */
+/** A parking farther than this from every way cars can use is not a parking: reported for review. */
 export const PARKING_ROAD_METRES=150;
-/** A parking this far from every sector it serves is not where people park for them: held private and reviewed. */
+/** A parking this far from every sector it serves is not where people park for them: reported for review. */
 export const PARKING_PLAUSIBLE_METRES=5000;
 export type ImportFinding={recordId:string;code:ImportFindingCode;detail:Record<string,unknown>};
 export type ImportPolicy={
-  /** Records the owner keeps private until their holding findings are resolved. */
+  /** Records with incomplete structural or access evidence; these findings never set record access. */
   held:ReadonlyMap<string,readonly ImportFindingCode[]>;
   findings:readonly ImportFinding[];
 };

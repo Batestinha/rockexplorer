@@ -14,7 +14,7 @@ export const ClimbingSourceReviewSchema=z.object({id:RecordIdSchema,revision:Rev
  * state. Resetting a correction uses the ordinary revision-checked edit command;
  * applications never import the incoming value into a second authority. */
 export function sourceReview(state:RecordState,evidence:z.infer<typeof ClimbingEvidenceSchema>,scope:readonly Visibility[]){
-  const contributions=state.contributions.filter(c=>scope.includes(c.fields.visibility));
+  const contributions=state.contributions;
   return ClimbingSourceReviewSchema.parse({id:state.record.id,revision:state.record.revision,evidence,
     sources:contributions.map(c=>({key:c.key,withdrawn:c.withdrawn,scannerDerived:c.fields.establishment.some(e=>e.scannerDerived)})),
     fields:contributions.some(c=>!c.withdrawn)?SourceReviewFieldSchema.options.map(field=>{

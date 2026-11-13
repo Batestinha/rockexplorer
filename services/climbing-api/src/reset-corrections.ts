@@ -1,6 +1,6 @@
 import type {Pool} from 'pg';
 import {z} from 'zod';
-import {RecordFieldsSchema,RecordIdSchema} from '../../../dist/climbing/model.js';
+import {EditableRecordFieldsSchema,RecordIdSchema} from '../../../dist/climbing/model.js';
 import {RecordStateSchema} from '../../../dist/climbing/record-state.js';
 import {ClimbingStore} from './store.js';
 import {canonicalHash} from './canonical-hash.js';
@@ -10,7 +10,7 @@ import {canonicalHash} from './canonical-hash.js';
  * source contributions and owner derivations again. Each record gets its own mutation
  * identity derived from the operator's, so a rerun replays instead of editing twice. */
 export async function resetCorrections(pool:Pool,mutationId:string,rawField:string,rawIds:readonly string[]){
-  const field=RecordFieldsSchema.keyof().parse(rawField),ids=z.array(RecordIdSchema).min(1).max(100).parse(rawIds);
+  const field=EditableRecordFieldsSchema.keyof().parse(rawField),ids=z.array(RecordIdSchema).min(1).max(100).parse(rawIds);
   const store=new ClimbingStore(pool),actor={id:'service:rockexplorer:reset-corrections',decisionId:'operator:'+mutationId};
   const results:{id:string;name:string;kind:string;revision:number;outcome:'reset'|'no_correction'|'no_source'}[]=[];
   for(const id of ids){

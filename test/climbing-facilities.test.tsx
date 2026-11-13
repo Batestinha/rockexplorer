@@ -29,9 +29,9 @@ describe('public climbing facilities',()=>{
   const fetched={...gym().facility,references:[{url:'https://example.com',checkedAt:'2027-02-12T01:00:00Z',note:''}]};
   expect(facilityVerification(fetched,new Date('2027-02-12T01:00:00Z')).due).toBe(true);
  });
- it('imports the reviewed Portugal seed, leaving uncertain public access private',()=>{
+ it('imports every directory record publicly while retaining uncertain facility access',()=>{
   const manifest=FacilityImportSchema.parse(JSON.parse(readFileSync(new URL('../data/facilities/portugal-2026-11-12.json',import.meta.url),'utf8')));
-  expect(manifest.entries).toHaveLength(32);expect(manifest.entries.filter(e=>e.record.visibility==='PUBLIC')).toHaveLength(27);
+  expect(manifest.entries).toHaveLength(32);expect(manifest.entries.filter(e=>e.record.visibility==='PUBLIC')).toHaveLength(32);
   const plan=planFacilityImport(manifest,new Map(),new Map()),trama=plan.entries.find(e=>e.name.startsWith('Trama'))!;
   expect(trama.after.record.facility).toMatchObject({boards:['KILTER','TENSION_2'],bouldering:true,lead:false,topRope:false,autoBelay:false});
   const existing=new Map(plan.entries.map(e=>[e.id,e.after])),aliases=new Map(plan.entries.flatMap(e=>e.aliases.map(a=>[a,e.id] as const)));
@@ -51,9 +51,9 @@ describe('public climbing facilities',()=>{
   expect(()=>ClimbingRecordSchema.parse({...record,kind:'BOULDER'})).toThrow();
  });
  it('keeps access, operating state and unknown capabilities distinct',()=>{
-  const r=gym();expect(()=>ClimbingRecordSchema.parse({...r,facility:{...r.facility,access:'PRIVATE'}})).toThrow();
-  expect(()=>ClimbingRecordSchema.parse({...r,facility:{...r.facility,status:'PLANNED'}})).toThrow();
-  expect(ClimbingRecordSchema.parse({...r,visibility:'PRIVATE',facility:emptyFacility()}).facility?.lead).toBeNull();
+  const r=gym();expect(ClimbingRecordSchema.parse({...r,facility:{...r.facility,access:'PRIVATE'}}).facility?.access).toBe('PRIVATE');
+  expect(ClimbingRecordSchema.parse({...r,facility:{...r.facility,status:'PLANNED'}}).facility?.status).toBe('PLANNED');
+  expect(ClimbingRecordSchema.parse({...r,facility:emptyFacility()}).facility?.lead).toBeNull();
   expect(()=>FacilityDetailsSchema.parse({...r.facility,bouldering:false})).toThrow();
  });
  it('preserves corrections and permanent identity across directory refresh and withdrawal',()=>{

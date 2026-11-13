@@ -874,7 +874,7 @@
       }
     },
     {
-      "revision": 1,
+      "revision": 2,
       "record": {
         "id": "cb9b667f-1fe3-5cf5-bb15-b8ed7dc88e86",
         "revision": 0,
@@ -882,7 +882,7 @@
         "parentId": null,
         "name": "CEM - Clube Escalada da Maia",
         "description": "",
-        "visibility": "PRIVATE",
+        "visibility": "PUBLIC",
         "stage": "POTENTIAL_UNVISITED",
         "generated": false,
         "spatial": {
@@ -1007,7 +1007,7 @@
       }
     },
     {
-      "revision": 1,
+      "revision": 2,
       "record": {
         "id": "3e9ed314-a99d-5aa9-b285-4406d275e9c9",
         "revision": 0,
@@ -1015,7 +1015,7 @@
         "parentId": null,
         "name": "ADEB Braga",
         "description": "",
-        "visibility": "PRIVATE",
+        "visibility": "PUBLIC",
         "stage": "POTENTIAL_UNVISITED",
         "generated": false,
         "spatial": {
@@ -1494,7 +1494,7 @@
       }
     },
     {
-      "revision": 1,
+      "revision": 2,
       "record": {
         "id": "e373990d-6d27-5436-b026-0eaefc2b6e0d",
         "revision": 0,
@@ -1502,7 +1502,7 @@
         "parentId": null,
         "name": "OneSoul Climbing",
         "description": "",
-        "visibility": "PRIVATE",
+        "visibility": "PUBLIC",
         "stage": "POTENTIAL_UNVISITED",
         "generated": false,
         "spatial": {
@@ -1562,7 +1562,7 @@
       }
     },
     {
-      "revision": 1,
+      "revision": 2,
       "record": {
         "id": "e06b00c4-adb5-5a58-933d-36857f18f846",
         "revision": 0,
@@ -1570,7 +1570,7 @@
         "parentId": null,
         "name": "Rocódromo de Vila Real",
         "description": "",
-        "visibility": "PRIVATE",
+        "visibility": "PUBLIC",
         "stage": "POTENTIAL_UNVISITED",
         "generated": false,
         "spatial": {
@@ -2129,7 +2129,7 @@
       }
     },
     {
-      "revision": 1,
+      "revision": 2,
       "record": {
         "id": "61c6a852-c40d-5b34-927f-4fd67cc19314",
         "revision": 0,
@@ -2137,7 +2137,7 @@
         "parentId": null,
         "name": "Rocodroomo 100 Vertigens",
         "description": "",
-        "visibility": "PRIVATE",
+        "visibility": "PUBLIC",
         "stage": "POTENTIAL_UNVISITED",
         "generated": false,
         "spatial": {

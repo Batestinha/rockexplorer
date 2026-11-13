@@ -14,6 +14,28 @@ cutover is complete. App acceptance and all 396 native source-topo imports pass.
 Mergin field sync remains incomplete; its historical backlog and receipt issue
 are recorded at the end of this document.
 
+## Public records and incremental imports (2026-11-13)
+
+Climbing records have no private or members-only state. The V1 `visibility`
+wire field is fixed to `PUBLIC` and cannot be edited. Authentication, protected
+source evidence, media permissions and real-world land/facility access retain
+separate rules. Schema 17 audits changes to current record metadata without
+rewriting immutable source payloads or history; the history decoder supports
+older snapshots.
+
+Source facts may arrive in any order. The first settled boulder or cliff selects
+its sector, area and region for one atomic owner transaction. Later neighbours
+reuse those identities. Parent-only facts remain source evidence until there is
+a climbing child. Source-only empty ancestors retire after their last child is
+withdrawn; independent editor work remains reachable. Missing climb descriptions,
+route lists and coordinates are reported without hiding an established climbing
+place. A place without a defensible point appears in lists as unlocated.
+
+Rockingest releases settled subjects while other source branches reconcile.
+Unresolved identity, unfinished evidence and coordinate rereads continue to hold
+the affected subject and its descendants. Native fact approval and delivery
+receipts remain the publication boundary.
+
 ## Invariants
 
 - A region is a root; an area has a region parent; a sector has an area parent.
@@ -27,7 +49,7 @@ are recorded at the end of this document.
   under explicit unlocated organizational containers; these add no observations.
 - An object has one permanent identity. Existing source, development, publication,
   media, logbook and offline identities remain resolvable aliases. Publishing
-  changes visibility; it does not create a second object.
+  adds source claims to that identity; every active climbing record is public.
 - Source observations are immutable claims, not authoritative overwrites. Human
   corrections survive subsequent imports. Retractions remove their evidence and
   derived values without erasing independent evidence or human work.

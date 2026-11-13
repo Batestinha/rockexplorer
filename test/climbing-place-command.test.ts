@@ -5,7 +5,7 @@ import {learningSupport} from '../src/climbing/learning.js';
 import type {ClimbingRecord} from '../src/climbing/model.js';
 const mutationId='17171717-1717-4171-8171-171717171717',time=Date.parse('2026-11-06T09:00:00Z');
 const record=(id='boulder',kind:ClimbingRecord['kind']='BOULDER'):ClimbingRecord=>({id,revision:1,kind,name:id,description:'',
-  parentId:kind==='BOULDER'?'sector':null,stage:'SCOUTED',visibility:'PRIVATE',generated:false,
+  parentId:kind==='BOULDER'?'sector':null,stage:'SCOUTED',visibility:'PUBLIC',generated:false,
   spatial:{point:{type:'Point',coordinates:[-8,40]},footprint:null,horizontalUncertaintyMetres:100,precision:'APPROXIMATE',evidenceIds:[]},
   sources:[],characteristics:[],establishment:[],media:[],grade:null,sectorIds:[],sectorId:null,parkingId:null,segmentIds:[],line:null});
 const context=(states:RecordState[]=[])=>({mutationId,actorId:'editor',recordedAt:time,evidenceId:'field:stage',

@@ -9,7 +9,7 @@ import {validateCoreSourceClaim} from '../src/climbing/source-claims.js';
 const tide={key:'TIDE_DEPENDENT' as const,valueSchemaVersion:1 as const,value:{}};
 const highball={key:'HIGHBALL' as const,valueSchemaVersion:1 as const,value:{}};
 const record=(kind:ClimbingKind)=>ClimbingRecordSchema.parse({id:'target',revision:1,kind,name:'Place',description:'',parentId:'sector',
-  visibility:'PRIVATE',stage:'SCOUTED',generated:false,spatial:{point:null,footprint:null,precision:'UNKNOWN',horizontalUncertaintyMetres:null,evidenceIds:[]},
+  visibility:'PUBLIC',stage:'SCOUTED',generated:false,spatial:{point:null,footprint:null,precision:'UNKNOWN',horizontalUncertaintyMetres:null,evidenceIds:[]},
   sources:[],characteristics:[],media:[],establishment:[],grade:null,sectorIds:[],sectorId:null,parkingId:null,segmentIds:[],line:null});
 describe('one current characteristic registry',()=>{
   it('keeps the immutable historical registry while using canonical low-cliff and approach kinds',()=>{

@@ -1,5 +1,5 @@
 import {z} from 'zod';
-import {RecordIdSchema,type Visibility} from './model.js';
+import {RecordIdSchema,type ClimbingRecord} from './model.js';
 
 export const GroupingDistancesSchema=z.object({
   sectorMetres:z.number().int().min(1).max(10_000),
@@ -21,10 +21,9 @@ export const GroupingPreviewSchema=GroupingPreviewRequestSchema.extend({schemaVe
 export const GroupingApplySchema=GroupingPreviewRequestSchema.extend({mutationId:z.string().uuid(),stateSha256:z.string().regex(/^[a-f0-9]{64}$/u)}).strict();
 export const GroupingReceiptSchema=z.object({schemaVersion:z.literal(1),mutationId:z.string().uuid(),policy:GroupingPolicySchema,changes:GroupingChangesSchema}).strict();
 export type GroupKind='SECTOR'|'AREA'|'REGION';
-export type GroupMember={id:string;parentId:string|null;pinned:boolean;visibility:Visibility};
-export type GroupContainer={id:string;name:string;nameComponents:readonly string[];automatic:boolean;visibility:Visibility};
+export type GroupMember={id:string;parentId:string|null;pinned:boolean;visibility:ClimbingRecord['visibility']};
+export type GroupContainer={id:string;name:string;nameComponents:readonly string[];automatic:boolean;visibility:ClimbingRecord['visibility']};
 export type GroupEdge={a:string;b:string;metres:number};
-export const visibilityRank:Record<Visibility,number>={PUBLIC:0,MEMBERS:1,PRIVATE:2};
 export type GroupPlan={groups:{id:string;members:string[];created:boolean;names:string[]}[];
   moved:{id:string;from:string|null;to:string}[];retired:{id:string;successors:string[]}[]};
 
@@ -46,14 +45,7 @@ export function planGroups(kind:GroupKind,rawMembers:readonly GroupMember[],rawC
     return edge.a<edge.b?edge:{...edge,a:edge.b,b:edge.a};
   }).filter(edge=>{
     const a=byId.get(edge.a)!,b=byId.get(edge.b)!;
-    // A private location or authored name must not shape a public aggregate.
-    // Explicit source membership is retained, but does not offer its protected
-    // parent as a destination for a newly public free member.
-    if(a.pinned&&b.pinned)return false;
-    if(!a.pinned&&!b.pinned)return a.visibility===b.visibility;
-    const anchor=a.pinned?a:b,free=a.pinned?b:a,parent=byContainer.get(anchor.parentId!)!;
-    return visibilityRank[anchor.visibility]<=visibilityRank[free.visibility]&&
-      visibilityRank[parent.visibility]<=visibilityRank[free.visibility];
+    return !(a.pinned&&b.pinned);
   }).sort((a,b)=>a.metres-b.metres||a.a.localeCompare(b.a)||a.b.localeCompare(b.b));
   const adjacent=new Map(members.filter(m=>!m.pinned).map(m=>[m.id,[] as string[]]));
   for(const edge of edges)if(!pinned.has(edge.a)&&!pinned.has(edge.b)){
@@ -81,7 +73,7 @@ export function planGroups(kind:GroupKind,rawMembers:readonly GroupMember[],rawC
   parts.forEach((part,index)=>{if(part.pinnedId){chosen.set(index,part.pinnedId);used.add(part.pinnedId);}});
   const offers=parts.flatMap((part,index)=>{
     const overlap=new Map<string,number>();for(const id of part.members){const parent=byId.get(id)!.parentId;
-      if(parent&&byContainer.get(parent)?.automatic&&byContainer.get(parent)!.visibility===byId.get(id)!.visibility)
+      if(parent&&byContainer.get(parent)?.automatic)
         overlap.set(parent,(overlap.get(parent)??0)+1);}
     return [...overlap].map(([id,overlap])=>({index,id,overlap}));})
     .sort((a,b)=>b.overlap-a.overlap||a.id.localeCompare(b.id)||a.index-b.index);
@@ -93,7 +85,7 @@ export function planGroups(kind:GroupKind,rawMembers:readonly GroupMember[],rawC
     const original=byContainer.get(id);
     const names=part.pinnedId?original?.nameComponents.length?[...original.nameComponents]:original?[original.name]:[]:
       mergedGroupNames(kind,[...(original?[original]:[]),...[...contributors].sort().flatMap(key=>{const value=byContainer.get(key);
-        return value&&key!==id&&value.visibility===byId.get(part.members[0]!)!.visibility?[value]:[];})]);
+        return value&&key!==id?[value]:[];})]);
     return {id,members:part.members,created:!retained,names};
   });
   const owner=new Map(groups.flatMap(group=>group.members.map(id=>[id,group.id] as const)));

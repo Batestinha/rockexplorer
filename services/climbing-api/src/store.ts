@@ -287,7 +287,7 @@ export class ClimbingStore{
       [ids,rows.at(-1)?.sequence??after,visibilities])).rows.map(row=>row.record_id as string));
     const changes=rows.flatMap((row):{sequence:string;id:string;revision:number;record:ClimbingRecord|null;learning:ReturnType<typeof learningSupport>|null}[]=>{
       const state=RecordStateSchema.parse(row.state),record=state.record;
-      return row.current_readable&&visibilities.includes(record.visibility)&&record.stage!=='ARCHIVED'
+      return row.current_readable&&record.stage!=='ARCHIVED'
         ?[{sequence:row.sequence as string,id:record.id,revision:record.revision,record,learning:learningSupport(record)}]
         :previousVisible.has(record.id)?[{sequence:row.sequence as string,id:record.id,revision:record.revision,record:null,learning:null}]:[];
     });
@@ -508,7 +508,7 @@ export class ClimbingStore{
         await this.authorizeWrite(client,actor,previous.response.records);await client.query('COMMIT');return {...previous.response.result,replayed:true};}
       const current=await this.loadGraph(client),records=new Map([...current].map(([id,state])=>[id,state.record]));
       const readable=actor.scope?new Set<string>((await client.query('SELECT id FROM climbing.editor_readable_ids($1::text[])',[actor.scope])).rows.map(row=>row.id)):undefined;
-      const scope=actor.scope??['PUBLIC','MEMBERS','PRIVATE'],sectors=[...records.values()].filter(r=>r.kind==='SECTOR'&&scope.includes(r.visibility));
+      const scope=actor.scope??['PUBLIC','MEMBERS','PRIVATE'],sectors=[...records.values()].filter(r=>r.kind==='SECTOR');
       const displayed=command.operation==='CREATE_PARKING'?[]:await sectorOutlines(client,sectors,scope,false,this.pool),
         shapes=new Map(displayed.map(r=>[r.id,r.spatial.footprint]));
       const reduced=reduceAccessCommand(records,command,actor.id,new Date().toISOString(),shapes,readable),changed=new Map<string,RecordState>(),adopted=new Map<string,string>();
@@ -694,7 +694,7 @@ export class ClimbingStore{
   }
   private async authorizeWrite(client:PoolClient,actor:CoreActor,records:readonly ClimbingRecord[],created:ReadonlySet<string>=new Set()){
     if(!actor.scope)return; // Authenticated source producers use their separate approval boundary.
-    if(records.some(record=>!actor.scope!.includes(record.visibility)||record.media.some(media=>media.visibility&&!actor.scope!.includes(media.visibility))))
+    if(records.some(record=>record.media.some(media=>media.visibility&&!actor.scope!.includes(media.visibility))))
       throw new CoreUnavailable('Record unavailable');
     const ids=[...new Set(records.flatMap(record=>[...ropedReferences(record),record.id,record.parentId,record.sectorId,record.parkingId,
       ...record.sectorIds,...record.segmentIds,...record.media.flatMap(media=>media.problemIds)]).filter((id):id is string=>Boolean(id)&&!created.has(id!)))];

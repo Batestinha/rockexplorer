@@ -29,7 +29,7 @@ const polygon=(v:unknown)=>v==null?null:PolygonSchema.parse(v);
 const stage=(value:unknown):ClimbingRecord['stage']=>ClimbingRecordSchema.innerType().shape.stage.parse(value??'POTENTIAL_UNVISITED');
 const revision=(...values:unknown[])=>Math.max(1,...values.filter(v=>v!=null).map(v=>z.coerce.number().int().nonnegative().safe().parse(v)));
 const base=(id:string,kind:ClimbingRecord['kind'],name:string):ClimbingRecord=>({id,kind,name,revision:1,description:'',parentId:null,
-  visibility:'PRIVATE',stage:'POTENTIAL_UNVISITED',generated:false,
+  visibility:'PUBLIC',stage:'POTENTIAL_UNVISITED',generated:false,
   spatial:{point:null,footprint:null,horizontalUncertaintyMetres:null,precision:'UNKNOWN',evidenceIds:[]},
   sources:[],characteristics:[],media:[],establishment:[],grade:null,sectorIds:[],sectorId:null,parkingId:null,segmentIds:[],line:null});
 
@@ -196,7 +196,7 @@ export function convertLegacyExports(rockdev:Export,rockdb:Export,snapshotId:str
     const place=db('places').find(p=>sourceIds.get(p.id)===id);
     const record=base(id,ClimbingRecordSchema.innerType().shape.kind.parse(kind),place?.name??resolved.name);
     record.parentId=place?.parent_id?sourceIds.get(place.parent_id)??null:resolved.parentId?sourceIds.get(sourceKey(key.split(':')[0]!,resolved.parentId))??null:null;
-    record.stage=place?'DEVELOPMENT_ADVANCED':'ARCHIVED';record.visibility=place?.audience??'PRIVATE';record.generated=Boolean(place?.auto);
+    record.stage=place?'DEVELOPMENT_ADVANCED':'ARCHIVED';record.visibility='PUBLIC';record.generated=Boolean(place?.auto);
     record.spatial.point=point(place?.position??resolved.position);record.spatial.footprint=polygon(place?.footprint??resolved.footprint);add(record);
   }
   const published=new Set(db('nodes').map(n=>n.id));
@@ -225,8 +225,7 @@ export function convertLegacyExports(rockdev:Export,rockdb:Export,snapshotId:str
     // approved evidence but no place/name; keep it without creating a climb.
     const establishedSubject=sourcePlace||nativeIds.has(id);
     sourceFields.stage=active.length?(establishedSubject?'DEVELOPMENT_ADVANCED':'POTENTIAL_UNVISITED'):'ARCHIVED';
-    sourceFields.visibility=active.some(f=>f.visibility==='PRIVATE')?'PRIVATE':active.some(f=>f.visibility==='MEMBERS')?'MEMBERS':'PUBLIC';
-    if(!establishedSubject)sourceFields.visibility='PRIVATE';
+    sourceFields.visibility='PUBLIC';
     sourceFields.description=resolved.description;
     sourceFields.grade=sourceFields.kind==='PROBLEM'&&resolved.grade?{system:'UNSPECIFIED',value:resolved.grade}:null;
     sourceFields.establishment=active.filter(f=>f.field==='spatial_observation').map(f=>{
@@ -337,7 +336,7 @@ export function convertLegacyExports(rockdev:Export,rockdb:Export,snapshotId:str
   const pending=[...published],visited=new Set<string>();
   while(pending.length){const id=pending.pop()!;if(visited.has(id))continue;visited.add(id);
     const entry=entries.get(id);if(!entry)throw Error('Published identity not covered by the exports');
-    entry.state.record.visibility='MEMBERS';
+    entry.state.record.visibility='PUBLIC';
     for(const target of [entry.state.record.parentId,entry.state.record.parkingId,...entry.state.record.segmentIds])if(target)pending.push(target);
   }
   // Use the runtime source resolver for imported claim baselines too. Generated
@@ -350,7 +349,11 @@ export function convertLegacyExports(rockdev:Export,rockdb:Export,snapshotId:str
   const sourceAliases=new Map<string,string>();
   for(const [key,id] of sourceIds){sourceAliases.set(key,id);sourceAliases.set('climbing_ingest:'+key,id);}
   for(const entry of entries.values())for(const alias of [entry.state.record.id,...entry.aliases])sourceAliases.set(alias,entry.state.record.id);
-  for(const planned of planSourceProjection(sourceHeads,new Map([...entries].map(([id,entry])=>[id,entry.state])),sourceAliases)){
+  // Native parent links are independently retained editor structure. Make them
+  // visible to child-first planning before the final correction diff is computed.
+  const projectionStates=new Map([...entries].map(([id,entry])=>[id,nativeIds.has(id)&&entry.state.record.parentId?
+    {...entry.state,corrections:{...entry.state.corrections,parentId:entry.state.record.parentId}}:entry.state]));
+  for(const planned of planSourceProjection(sourceHeads,projectionStates,sourceAliases)){
     let entry=entries.get(planned.id);
     if(!entry){
       // Final approved heads may be ahead of the old viewer's asynchronous

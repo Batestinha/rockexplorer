@@ -39,7 +39,7 @@ suite('climbing database transactions',()=>{
     await expect(store.edit(actor,id,{mutationId:randomUUID(),expectedRevision:updated.revision,patch:{parentId:id},reset:[]})).rejects.toThrow();
   });
   const record=(id:string,kind:ClimbingRecord['kind']='REGION',parentId:string|null=null)=>ClimbingRecordSchema.parse({
-    id,revision:0,kind,parentId:kind==='SECTOR'&&parentId===null?hierarchyArea:parentId,name:'Synthetic place',description:'',visibility:'MEMBERS',stage:'DEVELOPMENT_ADVANCED',generated:false,
+    id,revision:0,kind,parentId:kind==='SECTOR'&&parentId===null?hierarchyArea:parentId,name:'Synthetic place',description:'',visibility:'PUBLIC',stage:'DEVELOPMENT_ADVANCED',generated:false,
     spatial:{point:null,footprint:null,precision:'UNKNOWN',horizontalUncertaintyMetres:null,evidenceIds:[]},
     sources:[],characteristics:[],media:[],establishment:[],grade:null,sectorIds:[],sectorId:null,parkingId:null,segmentIds:[],line:null,
   });
@@ -65,6 +65,7 @@ suite('climbing database transactions',()=>{
     await pool.query(await readFile(new URL('../../../db/climbing/014_approach_terminals.sql',import.meta.url),'utf8'));
     await pool.query(await readFile(new URL('../../../db/climbing/015_roped_climbing.sql',import.meta.url),'utf8'));
     await pool.query(await readFile(new URL('../../../db/climbing/016_climbing_facilities.sql',import.meta.url),'utf8'));
+    await pool.query(await readFile(new URL('../../../db/climbing/017_public_records.sql',import.meta.url),'utf8'));
     store=new ClimbingStore(pool);
     // Scope tests share public organizational ancestry; each tested sector
     // still owns its own audience, lifecycle and children.
@@ -100,18 +101,18 @@ suite('climbing database transactions',()=>{
       .rejects.toMatchObject({code:'23514'});
     expect((await store.record(sector,['MEMBERS','PUBLIC'])).parentId).toBe(hierarchyArea);
   });
-  it('reports effective cross-app access through private and archived parents',async()=>{
+  it('reports effective cross-app access for public records and archived parents',async()=>{
     const sector=randomUUID(),boulder=randomUUID();
     await store.batch(actor,{mutationId:randomUUID(),commands:[
-      {operation:'CREATE',record:{...record(sector,'SECTOR'),visibility:'PRIVATE'}},
+      {operation:'CREATE',record:{...record(sector,'SECTOR'),visibility:'PUBLIC'}},
       {operation:'CREATE',record:{...record(boulder,'BOULDER',sector),visibility:'PUBLIC'}},
     ]});
-    expect(await store.sharing(boulder,['PUBLIC','MEMBERS','PRIVATE'])).toMatchObject({id:boulder,audiences:['PRIVATE']});
-    await expect(store.sharing(boulder,['PUBLIC','MEMBERS'])).rejects.toThrow(/unavailable/u);
+    expect(await store.sharing(boulder,['PUBLIC','MEMBERS','PRIVATE'])).toMatchObject({id:boulder,audiences:['PUBLIC','MEMBERS','PRIVATE']});
+    expect(await store.sharing(boulder,['PUBLIC'])).toMatchObject({audiences:['PUBLIC','MEMBERS','PRIVATE']});
     await store.edit(actor,sector,{mutationId:randomUUID(),expectedRevision:1,patch:{stage:'ARCHIVED'},reset:[]});
     expect(await store.sharing(boulder,['PUBLIC','MEMBERS','PRIVATE'])).toMatchObject({id:boulder,audiences:[]});
   });
-  it('commits owner access atomically, replays acknowledgements, accepts unchanged saves and rechecks private dependencies',async()=>{
+  it('commits owner access atomically, replays acknowledgements, accepts unchanged saves and rechecks archived dependencies for new changes',async()=>{
     const owner={id:randomUUID(),decisionId:'synthetic-access',scope:['PUBLIC','MEMBERS','PRIVATE'] as const};
     const sector=randomUUID(),parking=randomUUID(),group=randomUUID(),path=randomUUID(),segment=randomUUID(),observedAt=new Date().toISOString();
     await store.batch(owner,{mutationId:randomUUID(),commands:[{operation:'CREATE',record:{...record(sector,'SECTOR'),
@@ -134,21 +135,30 @@ suite('climbing database transactions',()=>{
     expect((await store.access(owner,patch)).revisions['notes:'+path]).toBe(2);
     await expect(store.access(owner,{...patch,request:{...patch.request,mutationId:randomUUID()}})).rejects.toThrow(/changed/);
     const current=await store.record(sector,owner.scope);
-    await store.edit(owner,sector,{mutationId:randomUUID(),expectedRevision:current.revision,patch:{visibility:'PRIVATE'},reset:[]});
+    await store.edit(owner,sector,{mutationId:randomUUID(),expectedRevision:current.revision,patch:{stage:'ARCHIVED'},reset:[]});
     const limited={...owner,scope:['PUBLIC','MEMBERS'] as const};
-    await expect(store.access(limited,create)).rejects.toThrow(/unavailable/i);
-    await expect(store.access(limited,{...patch,request:{...patch.request,mutationId:randomUUID(),notes:{expectedRevision:2,value:'Hidden edit'}}})).rejects.toThrow(/unavailable/i);
+    expect((await store.access(limited,create)).replayed).toBe(true);
+    await expect(store.access(limited,{...patch,request:{...patch.request,mutationId:randomUUID(),notes:{expectedRevision:2,value:'Archived edit'}}})).rejects.toThrow(/unavailable/i);
+    expect((await store.record(path,owner.scope,true)).description).toBe('Keep the gate closed');
     expect((await store.record(path,owner.scope)).description).toBe('Keep the gate closed');
   });
   it('repairs a proven unrelated regrouping once while preserving later human edits and every original event',async()=>{
     const sector=randomUUID(),other=randomUUID(),eligible=randomUUID(),reassigned=randomUUID();
     await store.batch(actor,{mutationId:randomUUID(),commands:[
-      {operation:'CREATE',record:record(sector,'SECTOR')},{operation:'CREATE',record:record(other,'SECTOR')},
-      ...[eligible,reassigned].map(id=>({operation:'CREATE' as const,record:{...record(id,'BOULDER',sector),visibility:'PRIVATE' as const}}))]});
+      {operation:'CREATE',record:record(sector,'SECTOR')},{operation:'CREATE',record:record(other,'SECTOR')}]});
+    // Reproduce pre-migration history while installing public current rows.
+    for(const id of [eligible,reassigned]){
+      const state=newHumanRecord({...record(id,'BOULDER',sector),revision:1});
+      await pool.query('INSERT INTO climbing.records(id,revision,state) VALUES($1,1,$2)',[id,JSON.stringify(state)]);
+      await pool.query('INSERT INTO climbing.aliases(alias,record_id) VALUES($1,$1)',[id]);
+      const legacy={...state,record:{...state.record,visibility:'PRIVATE'}};
+      await pool.query(`INSERT INTO climbing.changes(record_id,revision,operation,actor,decision_id,mutation_id,state)
+        VALUES($1,1,'CREATE','synthetic-editor','historical-fixture',$2,$3)`,[id,randomUUID(),JSON.stringify(legacy)]);
+    }
     const bad=randomUUID(),root=randomUUID(),area=randomUUID(),split=randomUUID();
     // Reproduce the old source-triggered transaction in immutable history.
     for(const [id,kind,parentId] of [[root,'REGION',null],[area,'AREA',root],[split,'SECTOR',area]] as const){
-      const r={...record(id,kind,parentId),revision:1,visibility:'PRIVATE' as const,generated:true,grouping:{membership:'AUTOMATIC' as const,nameComponents:[]}};
+      const r={...record(id,kind,parentId),revision:1,visibility:'PUBLIC' as const,generated:true,grouping:{membership:'AUTOMATIC' as const,nameComponents:[]}};
       const {id:_id,revision:_revision,...fields}=r;
       const state={record:r,createdByHuman:false,generatedByOwner:true,contributions:[],corrections:{},derivations:fields};
       await pool.query('INSERT INTO climbing.records(id,revision,state) VALUES($1,1,$2)',[id,JSON.stringify(state)]);
@@ -219,7 +229,7 @@ suite('climbing database transactions',()=>{
     const review=await store.sourceReview(id,['PUBLIC','MEMBERS']);
     expect(review).toMatchObject({id,revision:2,evidence:{id,revision:2}});
     expect(review.fields.find(f=>f.field==='name')).toMatchObject({currentValue:'Field spelling',sourceValue:'Synthetic place',corrected:true});
-    await expect(store.sourceReview(id,['PUBLIC'])).rejects.toThrow(/unavailable/i);
+    expect((await store.sourceReview(id,['PUBLIC'])).revision).toBe(2);
     await store.edit(actor,id,{mutationId:randomUUID(),expectedRevision:2,patch:{stage:'ARCHIVED'},reset:[]});
     expect((await store.sourceReview(id,['PUBLIC','MEMBERS'])).revision).toBe(3);
     await expect(store.evidence(id,['PUBLIC','MEMBERS'])).rejects.toThrow(/unavailable/i);
@@ -255,19 +265,19 @@ suite('climbing database transactions',()=>{
     const result=await store.attachMedia({...actor,scope:['PUBLIC','MEMBERS']},id,request,async()=>proof);
     expect(result.record.media).toHaveLength(1);expect((await store.explorer(['PUBLIC','MEMBERS'])).media(sha)).toMatchObject({assetId:asset,byteSize:42});
     expect((await pool.query('SELECT provider_evidence FROM climbing.mutations WHERE mutation_id=$1',[request.mutationId])).rows[0].provider_evidence).toEqual(proof);
-    await store.edit(actor,id,{mutationId:randomUUID(),expectedRevision:2,patch:{visibility:'PRIVATE'},reset:[]});
+    await store.edit(actor,id,{mutationId:randomUUID(),expectedRevision:2,patch:{stage:'ARCHIVED'},reset:[]});
     expect((await store.explorer(['PUBLIC','MEMBERS'])).media(sha)).toBeNull();
-    await expect(store.attachMedia({...actor,scope:['PUBLIC','MEMBERS']},id,request,async()=>proof)).rejects.toThrow(/unavailable/u);
+    expect((await store.attachMedia({...actor,scope:['PUBLIC','MEMBERS']},id,request,async()=>proof)).replayed).toBe(true);
   });
-  it('synchronizes provider snapshots once while preserving owner visibility and retained evidence',async()=>{
+  it('synchronizes provider snapshots once while preserving protected media scopes and retained evidence',async()=>{
     const id=randomUUID(),native='native:'+id,asset=randomUUID();
-    await store.create(actor,randomUUID(),{...record(id,'SECTOR'),visibility:'PRIVATE'},[native]);
+    await store.create(actor,randomUUID(),{...record(id,'SECTOR'),media:[{id:asset,assetId:asset,kind:'PHOTO',revision:1,problemIds:[],visibility:'PRIVATE'}]},[native]);
     const content={provider:'ROCKDEV' as const,placeId:native,revision:'1',assetIds:[asset],media:[{
       id:asset,assetId:asset,provider:'ROCKDEV' as const,kind:'PHOTO' as const,revision:1,versionId:null,status:'READY' as const,
       sha256:'d'.repeat(64),byteSize:42,mimeType:'image/jpeg',problemIds:[]}]};
     const proof={requestId:randomUUID(),content,issuedAt:new Date().toISOString(),expiresAt:new Date(Date.now()+60000).toISOString(),proofSha256:'f'.repeat(64)};
     const first=await store.syncProviderMedia(content,async()=>proof);
-    expect(first.record).toMatchObject({id,visibility:'PRIVATE',media:[{assetId:asset}]});
+    expect(first.record).toMatchObject({id,visibility:'PUBLIC',media:[{assetId:asset}]});
     expect(await store.syncProviderMedia(content,async()=>{throw Error('Replay must not request new evidence');})).toEqual({...first,replayed:true});
     expect((await store.explorer(['PUBLIC','MEMBERS'])).media('d'.repeat(64))).toBeNull();
     expect((await pool.query("SELECT actor,provider_evidence FROM climbing.mutations WHERE actor='service:media:ROCKDEV' AND provider_evidence->'content'->>'placeId'=$1",[native])).rows)
@@ -298,14 +308,14 @@ suite('climbing database transactions',()=>{
     expect((await pool.query('SELECT record_id FROM climbing.changes WHERE mutation_id=$1',[pass.mutationId])).rows.map(r=>r.record_id))
       .toEqual(expect.arrayContaining([sector]));
   });
-  it('checks target and relationship scope inside writes and again on replay',async()=>{
-    const hidden=randomUUID(),id=randomUUID();await store.create(actor,randomUUID(),{...record(hidden,'SECTOR'),visibility:'PRIVATE'});
-    const scope={...actor,scope:['PUBLIC','MEMBERS'] as const};
-    await expect(store.create(scope,randomUUID(),record(id,'BOULDER',hidden))).rejects.toThrow(/unavailable/u);
-    await expect(store.edit(scope,hidden,{mutationId:randomUUID(),expectedRevision:1,patch:{visibility:'MEMBERS'},reset:[]})).rejects.toThrow(/unavailable/u);
-    const mutation=randomUUID(),input=record(id);await store.create(scope,mutation,input);
-    await store.edit(actor,id,{mutationId:randomUUID(),expectedRevision:1,patch:{visibility:'PRIVATE'},reset:[]});
-    await expect(store.create(scope,mutation,input)).rejects.toThrow(/unavailable/u);
+  it('shares record relationships across audience scopes and rejects obsolete visibility edits',async()=>{
+    const parent=randomUUID(),id=randomUUID(),scope={...actor,scope:['PUBLIC'] as const};
+    await store.create(actor,randomUUID(),record(parent,'SECTOR'));
+    const mutation=randomUUID(),input=record(id,'BOULDER',parent),created=await store.create(scope,mutation,input);
+    expect(await store.create(scope,mutation,input)).toEqual({...created,replayed:true});
+    expect((await store.record(id,['PUBLIC'])).parentId).toBe(parent);
+    await expect(store.edit(scope,id,{mutationId:randomUUID(),expectedRevision:1,patch:{visibility:'PRIVATE'} as never,reset:[]})).rejects.toThrow();
+    expect((await store.record(id,['PUBLIC'])).revision).toBe(1);
   });
   it('commits one immutable acknowledgement and resolves old aliases',async()=>{
     const id=randomUUID(),mutation=randomUUID(),input=record(id);
@@ -326,15 +336,15 @@ suite('climbing database transactions',()=>{
     await store.batch(actor,{mutationId:randomUUID(),commands:[
       {operation:'CREATE',record:record(parent,'SECTOR')},
       {operation:'CREATE',record:{...record(child,'PROBLEM',parent),media:[]}},
-      {operation:'CREATE',record:{...record(hidden,'PROBLEM',parent),visibility:'PRIVATE'}},
+      {operation:'CREATE',record:{...record(hidden,'PROBLEM',parent),visibility:'PUBLIC'}},
     ]});
     await store.edit(actor,parent,{mutationId:randomUUID(),expectedRevision:1,reset:[],patch:{media:[
       {id:photo,assetId:photo,kind:'TOPO',revision:1,problemIds:[hidden]},
     ]}});
     const members=await store.explorer(['PUBLIC','MEMBERS']);
-    expect(members.page({within:parent}).items.map(i=>i.id).sort()).toEqual([child,parent].sort());
-    expect(members.item(parent)?.media).toEqual([]);expect(members.item(hidden)).toBeNull();expect(members.aliasesFor(hidden)).toEqual([]);
-    await store.edit(actor,parent,{mutationId:randomUUID(),expectedRevision:2,reset:[],patch:{visibility:'PRIVATE'}});
+    expect(members.page({within:parent}).items.map(i=>i.id).sort()).toEqual([child,parent,hidden].sort());
+    expect(members.item(parent)?.media).toHaveLength(1);expect(members.item(hidden)?.id).toBe(hidden);
+    await store.edit(actor,parent,{mutationId:randomUUID(),expectedRevision:2,reset:[],patch:{stage:'ARCHIVED'}});
     const after=await store.explorer(['PUBLIC','MEMBERS']);
     expect(after.revision).not.toBe(members.revision);
     expect(after.page({within:parent})).toMatchObject({items:[],total:0,unlocated:0});
@@ -363,10 +373,10 @@ suite('climbing database transactions',()=>{
     const unrelated=await store.record(hierarchyRegion,['PUBLIC','MEMBERS']);
     const scopes=[['PUBLIC','MEMBERS'],['PUBLIC','MEMBERS','PRIVATE']] as const;
     await Promise.all(scopes.flatMap(scope=>[false,true].map(archived=>store.explorer(scope,archived))));
-    await store.edit(actor,root,{mutationId:randomUUID(),expectedRevision:1,patch:{stage:'ARCHIVED',visibility:'PRIVATE'},reset:[]});
+    await store.edit(actor,root,{mutationId:randomUUID(),expectedRevision:1,patch:{stage:'ARCHIVED'},reset:[]});
     const [members,privateActive,privateArchive]=await Promise.all([
       store.explorer(scopes[0],true),store.explorer(scopes[1]),store.explorer(scopes[1],true)]);
-    expect(members.item(boulder)).toBeNull();expect(privateActive.item(boulder)).toBeNull();
+    expect(members.item(boulder)?.id).toBe(boulder);expect(privateActive.item(boulder)).toBeNull();
     expect(privateArchive.item(boulder)?.path.map(p=>p.id)).toEqual([root,area,sector,boulder]);
     expect((await store.record(hierarchyRegion,['PUBLIC','MEMBERS'])).revision).toBe(unrelated.revision);
   });
@@ -411,27 +421,27 @@ suite('climbing database transactions',()=>{
     await store.contribution(actor,randomUUID(),id,{...claim,revision:2,fields:{...fields,name:'New source spelling'}});
     expect((await store.record(id,['PUBLIC','MEMBERS'])).name).toBe('Human correction');
     await store.contribution(actor,randomUUID(),id,{...claim,revision:3,withdrawn:true});
-    await expect(store.record(id,['PUBLIC','MEMBERS'])).rejects.toThrow(/unavailable/u);
+    expect((await store.record(id,['PUBLIC'])).name).toBe('Human correction');
     expect((await store.record(id,['PRIVATE'])).name).toBe('Human correction');
   });
   it('does not replay formerly visible record contents after access is withdrawn',async()=>{
     const id=randomUUID(),created=await store.create(actor,randomUUID(),{...record(id),visibility:'PUBLIC'});
-    await store.edit(actor,id,{mutationId:randomUUID(),expectedRevision:1,patch:{visibility:'PRIVATE',description:'Private correction'},reset:[]});
+    await store.edit(actor,id,{mutationId:randomUUID(),expectedRevision:1,patch:{stage:'ARCHIVED',description:'Archived correction'},reset:[]});
     const feed=await store.changes(['PUBLIC'],String(BigInt(created.sequence)-1n));
     const own=feed.changes.filter(change=>change.id===id);expect(own.length).toBeGreaterThan(0);
     expect(own.every(change=>change.record===null&&change.learning===null)).toBe(true);
-    expect(JSON.stringify(feed)).not.toContain('Private correction');
+    expect(JSON.stringify(feed)).not.toContain('Archived correction');
   });
   it('allows scoped editor recovery of an archived hierarchy while ordinary reads still exclude it',async()=>{
     const parent=randomUUID(),child=randomUUID();
-    await store.create(actor,randomUUID(),{...record(parent,'SECTOR'),visibility:'PRIVATE'});
+    await store.create(actor,randomUUID(),{...record(parent,'SECTOR'),visibility:'PUBLIC'});
     await store.create(actor,randomUUID(),record(child,'BOULDER',parent));
     await store.edit(actor,parent,{mutationId:randomUUID(),expectedRevision:1,patch:{stage:'ARCHIVED'},reset:[]});
     await expect(store.record(child,['PUBLIC','MEMBERS','PRIVATE'])).rejects.toThrow(/unavailable/u);
-    await expect(store.record(child,['PUBLIC','MEMBERS'],true)).rejects.toThrow(/unavailable/u);
+    expect((await store.record(child,['PUBLIC','MEMBERS'],true)).id).toBe(child);
     expect((await store.record(parent,['PUBLIC','MEMBERS','PRIVATE'],true)).stage).toBe('ARCHIVED');
     expect((await store.record(child,['PUBLIC','MEMBERS','PRIVATE'],true)).id).toBe(child);
-    expect((await store.page(['PUBLIC','MEMBERS'],'',250,true)).records.some(r=>r.id===child)).toBe(false);
+    expect((await store.page(['PUBLIC','MEMBERS'],'',250,true)).records.some(r=>r.id===child)).toBe(true);
     await store.edit(actor,parent,{mutationId:randomUUID(),expectedRevision:2,patch:{stage:'DEVELOPMENT_ADVANCED'},reset:[]});
     expect((await store.record(child,['PUBLIC','MEMBERS','PRIVATE'])).id).toBe(child);
   });
@@ -456,34 +466,34 @@ suite('climbing database transactions',()=>{
     expect((await store.record(sector,['PUBLIC','MEMBERS'])).parentId).toBe(hierarchyArea);
     expect((await pool.query('SELECT count(*)::int n FROM climbing.mutations WHERE mutation_id=$1',[rejected])).rows[0].n).toBe(0);
   });
-  it('filters hidden ancestors, parking links and topo routes before returning viewer records',async()=>{
+  it('shares ancestors, parking links and topo routes while retaining media privacy',async()=>{
     const secret=randomUUID(),visible=randomUUID(),child=randomUUID(),parking=randomUUID(),problem=randomUUID();
-    await store.create(actor,randomUUID(),{...record(secret,'SECTOR'),visibility:'PRIVATE'});
+    await store.create(actor,randomUUID(),{...record(secret,'SECTOR'),visibility:'PUBLIC'});
     await store.create(actor,randomUUID(),{...record(visible,'SECTOR'),visibility:'PUBLIC'});
     const created=await store.create(actor,randomUUID(),{...record(child,'BOULDER',secret),visibility:'PUBLIC'});
-    await expect(store.record(child,['PUBLIC'])).rejects.toThrow(/unavailable/u);
-    expect((await store.page(['PUBLIC'])).records.some(r=>r.id===child)).toBe(false);
+    expect((await store.record(child,['PUBLIC'])).id).toBe(child);
+    expect((await store.page(['PUBLIC'])).records.some(r=>r.id===child)).toBe(true);
     const feed=await store.changes(['PUBLIC'],String(BigInt(created.sequence)-1n));
-    expect(feed.changes.some(c=>c.id===child)).toBe(false);
+    expect(feed.changes.some(c=>c.id===child)).toBe(true);
     await store.create(actor,randomUUID(),{...record(parking,'PARKING'),visibility:'PUBLIC',sectorIds:[secret,visible]});
-    expect((await store.record(parking,['PUBLIC'])).sectorIds).toEqual([visible]);
-    await store.create(actor,randomUUID(),{...record(problem,'PROBLEM',visible),visibility:'PRIVATE'});
+    expect((await store.record(parking,['PUBLIC'])).sectorIds.sort()).toEqual([secret,visible].sort());
+    await store.create(actor,randomUUID(),{...record(problem,'PROBLEM',visible),visibility:'PUBLIC'});
     await store.edit(actor,visible,{mutationId:randomUUID(),expectedRevision:1,reset:[],patch:{media:[{
       id:'secret-topo',kind:'TOPO',assetId:'private-asset',revision:1,problemIds:[problem]}]}});
-    expect((await store.record(visible,['PUBLIC'])).media).toEqual([]);
+    expect((await store.record(visible,['PUBLIC'])).media).toHaveLength(1);
     expect((await store.record(visible,['PUBLIC','PRIVATE'])).media).toHaveLength(1);
     await store.edit(actor,visible,{mutationId:randomUUID(),expectedRevision:2,reset:[],patch:{media:[{
       id:'draft-photo',kind:'PHOTO',assetId:'private-photo',revision:1,problemIds:[],visibility:'PRIVATE'}]}});
     expect((await store.record(visible,['PUBLIC'])).media).toEqual([]);
     expect((await store.record(visible,['PUBLIC','PRIVATE'])).media).toHaveLength(1);
   });
-  it('withdraws and restores cached descendants when their parent audience changes',async()=>{
+  it('withdraws and restores cached descendants when their parent is archived and restored',async()=>{
     const parent=randomUUID(),child=randomUUID();
     await store.create(actor,randomUUID(),{...record(parent,'SECTOR'),visibility:'PUBLIC'});
     const created=await store.create(actor,randomUUID(),{...record(child,'BOULDER',parent),visibility:'PUBLIC'});
-    const hidden=await store.edit(actor,parent,{mutationId:randomUUID(),expectedRevision:1,reset:[],patch:{visibility:'PRIVATE'}});
+    const hidden=await store.edit(actor,parent,{mutationId:randomUUID(),expectedRevision:1,reset:[],patch:{stage:'ARCHIVED'}});
     expect((await store.changes(['PUBLIC'],created.sequence)).changes).toContainEqual(expect.objectContaining({id:child,record:null}));
-    await store.edit(actor,parent,{mutationId:randomUUID(),expectedRevision:2,reset:[],patch:{visibility:'PUBLIC'}});
+    await store.edit(actor,parent,{mutationId:randomUUID(),expectedRevision:2,reset:[],patch:{stage:'DEVELOPMENT_ADVANCED'}});
     expect((await store.changes(['PUBLIC'],hidden.sequence)).changes).toContainEqual(expect.objectContaining({id:child,record:expect.objectContaining({id:child})}));
   });
   it('checks the existing children when a parent changes kind',async()=>{
@@ -492,7 +502,7 @@ suite('climbing database transactions',()=>{
     await expect(store.edit(actor,region,{mutationId:randomUUID(),expectedRevision:1,patch:{kind:'PARKING'},reset:[]})).rejects.toThrow(/climbing relationship/u);
     expect((await store.record(region,['PUBLIC','MEMBERS'])).kind).toBe('REGION');
   });
-  it('refreshes cached topo and parking fields when a referenced record becomes private',async()=>{
+  it('refreshes cached topo and parking fields when a referenced record is archived',async()=>{
     const sector=randomUUID(),boulder=randomUUID(),problem=randomUUID(),parking=randomUUID();
     await store.create(actor,randomUUID(),{...record(sector,'SECTOR'),visibility:'PUBLIC'});
     await store.create(actor,randomUUID(),{...record(boulder,'BOULDER',sector),visibility:'PUBLIC'});
@@ -501,21 +511,21 @@ suite('climbing database transactions',()=>{
     const before=await store.edit(actor,boulder,{mutationId:randomUUID(),expectedRevision:1,reset:[],patch:{media:[{
       id:'formerly-visible-topo',kind:'TOPO',assetId:'published-topo',revision:1,problemIds:[problem]}]}});
     expect((await store.record(boulder,['PUBLIC'])).media).toHaveLength(1);
-    const hidden=await store.edit(actor,problem,{mutationId:randomUUID(),expectedRevision:1,reset:[],patch:{visibility:'PRIVATE'}});
+    const hidden=await store.edit(actor,problem,{mutationId:randomUUID(),expectedRevision:1,reset:[],patch:{stage:'ARCHIVED'}});
     const changes=(await store.changes(['PUBLIC'],before.sequence)).changes;
     expect(changes).toContainEqual(expect.objectContaining({id:boulder,record:expect.objectContaining({revision:3,media:[]})}));
-    await store.edit(actor,sector,{mutationId:randomUUID(),expectedRevision:1,reset:[],patch:{visibility:'PRIVATE'}});
+    await store.edit(actor,sector,{mutationId:randomUUID(),expectedRevision:1,reset:[],patch:{stage:'ARCHIVED'}});
     expect((await store.changes(['PUBLIC'],hidden.sequence)).changes)
       .toContainEqual(expect.objectContaining({id:parking,record:expect.objectContaining({sectorIds:[]})}));
   });
-  it('never replays previously public media or historically private text into a current public cache',async()=>{
+  it('never replays previously public media or superseded text into a current public cache',async()=>{
     const id=randomUUID();
-    const created=await store.create(actor,randomUUID(),{...record(id),visibility:'PRIVATE',description:'Historical private explanation',
+    const created=await store.create(actor,randomUUID(),{...record(id),visibility:'PUBLIC',description:'Superseded explanation',
       media:[{id:'private-photo',kind:'PHOTO',assetId:'must-not-leak',revision:1,problemIds:[],visibility:'PUBLIC'}]});
-    await store.edit(actor,id,{mutationId:randomUUID(),expectedRevision:1,reset:[],patch:{visibility:'PUBLIC',description:'Published explanation',media:[]}});
+    await store.edit(actor,id,{mutationId:randomUUID(),expectedRevision:1,reset:[],patch:{description:'Published explanation',media:[]}});
     const feed=await store.changes(['PUBLIC'],String(BigInt(created.sequence)-1n));
     expect(feed.changes.filter(c=>c.id===id).every(c=>c.record?.description==='Published explanation'&&c.record.media.length===0)).toBe(true);
-    expect(JSON.stringify(feed)).not.toContain('Historical private explanation');expect(JSON.stringify(feed)).not.toContain('must-not-leak');
+    expect(JSON.stringify(feed)).not.toContain('Superseded explanation');expect(JSON.stringify(feed)).not.toContain('must-not-leak');
     const photo=await store.edit(actor,id,{mutationId:randomUUID(),expectedRevision:2,reset:[],patch:{media:[{
       id:'withdrawn-photo',kind:'PHOTO',assetId:'formerly-public',revision:1,problemIds:[],visibility:'PUBLIC'}]}});
     await store.edit(actor,id,{mutationId:randomUUID(),expectedRevision:3,reset:[],patch:{media:[{
@@ -546,20 +556,14 @@ suite('climbing database transactions',()=>{
     expect((await store.record(second,['PUBLIC','MEMBERS'])).name).toBe('Second');
     expect((await store.merge(actor,{...merge,choices:{name:'SOURCE'}})).record.name).toBe('Second');
   });
-  it('withdraws unchanged target descendants when a merge restricts their ancestor',async()=>{
+  it('keeps target descendants public when merging source identities',async()=>{
     const source=randomUUID(),target=randomUUID(),child=randomUUID(),grandchild=randomUUID();
-    await store.create(actor,randomUUID(),{...record(source,'SECTOR'),visibility:'PRIVATE'});
-    await store.create(actor,randomUUID(),{...record(target,'SECTOR'),visibility:'PUBLIC'});
-    await store.create(actor,randomUUID(),{...record(child,'BOULDER',target),visibility:'PUBLIC'});
-    const before=await store.create(actor,randomUUID(),{...record(grandchild,'PROBLEM',child),visibility:'PUBLIC'});
-    await store.merge(actor,{mutationId:randomUUID(),sourceId:source,targetId:target,expectedSourceRevision:1,expectedTargetRevision:1,
-      choices:{visibility:'SOURCE'}});
-    const changes=(await store.changes(['PUBLIC'],before.sequence)).changes;
-    for(const id of [target,child,grandchild]){
-      expect(changes).toContainEqual(expect.objectContaining({id,record:null}));
-      await expect(store.record(id,['PUBLIC'])).rejects.toThrow(/unavailable/u);
-    }
-    expect((await store.record(child,['PRIVATE','PUBLIC'])).revision).toBe(2);
+    for(const id of [source,target])await store.create(actor,randomUUID(),record(id,'SECTOR'));
+    await store.create(actor,randomUUID(),record(child,'BOULDER',target));
+    await store.create(actor,randomUUID(),record(grandchild,'PROBLEM',child));
+    await store.merge(actor,{mutationId:randomUUID(),sourceId:source,targetId:target,expectedSourceRevision:1,expectedTargetRevision:1,choices:{}});
+    for(const id of [target,child,grandchild])expect((await store.record(id,['PUBLIC'])).visibility).toBe('PUBLIC');
+    expect((await store.record(source,['PUBLIC'])).id).toBe(target);
   });
   it('paginates both replicas in numeric sequence order without skipping digit boundaries or gaps',async()=>{
     const expected=(await pool.query(`SELECT c.sequence::text,c.record_id FROM climbing.changes c

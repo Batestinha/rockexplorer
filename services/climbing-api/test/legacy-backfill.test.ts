@@ -82,7 +82,7 @@ describe('owner export migration',()=>{
       {type:'heads',data:{source_id:source,observation_id:observation,revision_id:revision}},
     ]);
     const plan=convertLegacyExports(exported('rockdev',[]),db,id(100)),record=plan.snapshot.entries[0]!;
-    expect(record.state.record).toMatchObject({stage:'POTENTIAL_UNVISITED',visibility:'PRIVATE'});
+    expect(record.state.record).toMatchObject({stage:'ARCHIVED',visibility:'PUBLIC'});
     expect(record.originals).toHaveLength(2);
   });
   it('retains authored path sections and the owning sector preference',()=>{
@@ -103,8 +103,8 @@ describe('owner export migration',()=>{
       {type:'heads',data:{source_id:source,observation_id:revision,revision_id:revision}},
     ];
     const db=exported('rockdb',[...evidence('grade','6b+',2,gradeRevision),...evidence('description','Source correction',3,descriptionRevision)]);
-    const rows=[container(1),{type:'problems',data:{id:id(2),boulder_id:id(1),name:'Human name',description:'Old source text',grade:'7a+',revision:1}},
-      {type:'bindings',data:{source_id:source,source_subject_id:subject,record_id:id(2),baseline:{name:'Printed name',description:'Old source text',grade:'7a+'}}}];
+    const rows=[container(1,'BOULDER',id(3)),{type:'problems',data:{id:id(2),boulder_id:id(1),name:'Human name',description:'Old source text',grade:'7a+',revision:1}},
+      {type:'bindings',data:{source_id:source,source_subject_id:subject,record_id:id(2),baseline:{name:'Printed name',description:'Old source text',grade:'7a+'}}},container(3)];
     const state=convertLegacyExports(exported('rockdev',rows),db,id(100)).snapshot.entries.find(e=>e.state.record.id===id(2))!.state;
     expect(state.record).toMatchObject({name:'Human name',description:'Source correction',grade:{system:'Font',value:'6B+'}});
     expect(state.corrections).not.toHaveProperty('description');expect(state.corrections).not.toHaveProperty('grade');
@@ -127,7 +127,7 @@ describe('owner export migration',()=>{
     expect(entry.state.record.stage).toBe('ARCHIVED');expect(entry.state.corrections).toEqual({});
     const previous=entry.state.contributions[0]!;
     const restored=contribute(entry.state,{...previous,revision:3,withdrawn:false,fields:{...previous.fields,
-      name:'Restored source sector',stage:'DEVELOPMENT_ADVANCED',visibility:'MEMBERS'}});
+      name:'Restored source sector',stage:'DEVELOPMENT_ADVANCED',visibility:'PUBLIC'}});
     expect(restored.record).toMatchObject({id:entry.state.record.id,name:'Restored source sector',stage:'DEVELOPMENT_ADVANCED'});
   });
 });

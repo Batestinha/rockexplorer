@@ -4,7 +4,7 @@ import {ClimbingRecordSchema} from '../src/climbing/model.js';
 import {FieldEditSchema,fieldPatch} from '../src/climbing/fields.js';
 
 const basis=ClimbingRecordSchema.parse({id:'problem',revision:1,kind:'PROBLEM',parentId:null,name:'Problem',description:'',
-  visibility:'MEMBERS',stage:'DEVELOPMENT_ADVANCED',generated:false,spatial:{point:null,footprint:null,precision:'UNKNOWN',horizontalUncertaintyMetres:null,evidenceIds:[]},
+  visibility:'PUBLIC',stage:'DEVELOPMENT_ADVANCED',generated:false,spatial:{point:null,footprint:null,precision:'UNKNOWN',horizontalUncertaintyMetres:null,evidenceIds:[]},
   sources:[],characteristics:[],media:[],establishment:[],grade:null,sectorIds:[],sectorId:null,parkingId:null,segmentIds:[],line:null});
 describe('canonical field edits',()=>{
   it('preserves another characteristic while comparing the exact edited field',()=>{

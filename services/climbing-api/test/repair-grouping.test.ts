@@ -4,7 +4,7 @@ import {ClimbingRecordSchema} from '../../../src/climbing/model.js';
 import {newHumanRecord} from '../../../src/climbing/record-state.js';
 
 function state(){return newHumanRecord(ClimbingRecordSchema.parse({id:'sector',revision:0,kind:'SECTOR',name:'Retained sector',
-  description:'',parentId:'area',visibility:'PRIVATE',stage:'POTENTIAL_UNVISITED',generated:true,
+  description:'',parentId:'area',visibility:'PUBLIC',stage:'POTENTIAL_UNVISITED',generated:true,
   spatial:{point:{type:'Point',coordinates:[-9,38]},footprint:null,precision:'APPROXIMATE',horizontalUncertaintyMetres:null,evidenceIds:[]},
   sources:[],characteristics:[],media:[],establishment:[],grade:null,sectorIds:[],sectorId:null,parkingId:null,segmentIds:[],line:null,
 }));}
