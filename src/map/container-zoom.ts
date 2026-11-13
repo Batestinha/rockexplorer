@@ -28,9 +28,9 @@ export function containerBoundsCenter(bounds:ContainerBounds):[number,number]{
   const longitude=bounds[0][0]+longitudeSpan(bounds)/2,y=(mercatorY(bounds[0][1])+mercatorY(bounds[1][1]))/2;
   return [((longitude+540)%360)-180,Math.atan(Math.sinh(Math.PI*(1-2*y)))*180/Math.PI];
 }
-export function containerCamera(node:{bounds:ContainerBounds;containerBounds?:ContainerBounds|undefined;nextExpansionZoom?:number|null|undefined},screen:ContainerScreen,direction:'open'|'close'='open',maximumZoom=22){
+export function containerCamera(node:{bounds:ContainerBounds;containerBounds?:ContainerBounds|undefined;nextExpansionZoom?:number|null|undefined},screen:ContainerScreen,direction:'open'|'close'='open',maximumZoom=22,currentZoom?:number){
   const bounds=node.containerBounds??node.bounds,steps=containerZoomSteps(bounds,screen);
-  if(steps)return {center:containerBoundsCenter(bounds),zoom:steps[direction]};
+  if(steps)return {center:containerBoundsCenter(bounds),zoom:direction==='close'&&currentZoom!==undefined?Math.max(0,Math.min(steps.close,currentZoom-CONTAINER_ZOOM_STEP)):steps[direction]};
   if(node.nextExpansionZoom===undefined||node.nextExpansionZoom===null)return undefined;
   return {center:containerBoundsCenter(bounds),zoom:Math.max(0,Math.min(maximumZoom,node.nextExpansionZoom)-(direction==='close'?CONTAINER_ZOOM_STEP:0))};
 }

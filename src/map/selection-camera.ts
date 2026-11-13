@@ -74,19 +74,18 @@ export function exploreMapNode(map:LibreMap,node:MapNodeV1,options:{fitBounds?:b
   if(node.nextExpansionZoom===null)return;
   const container=node.kind==='PLACE'||Boolean(node.area)||options.fitBounds===true;
   if(container){const bounds=node.containerBounds??node.bounds,steps=containerZoomSteps(bounds,mapContainerScreen(map,options.bottomInset));
-    if(steps){map.easeTo({center:containerBoundsCenter(bounds),zoom:steps[options.direction??'open'],
+    if(steps){map.easeTo({center:containerBoundsCenter(bounds),zoom:options.direction==='close'?Math.max(0,Math.min(steps.close,map.getZoom()-.25)):steps.open,
       offset:[0,-(options.bottomInset??0)/2],duration:350});return;}
     const fallback=Math.min(node.nextExpansionZoom,options.maximumZoom??node.nextExpansionZoom);
     map.easeTo({center:node.point,zoom:Math.max(0,fallback-(options.direction==='close'?.25:0)),offset:[0,-(options.bottomInset??0)/2],duration:350});return;}
   const [[west,south],[east,north]]=node.bounds,{canvas,mobile,bottom,padding}=framing(map,options.bottomInset);
-  const opening=node.kind==='PLACE'||options.fitBounds===true,maximumZoom=options.maximumZoom??node.nextExpansionZoom;
+  const maximumZoom=options.maximumZoom??node.nextExpansionZoom;
   if(west===east&&south===north){
     const offset:[number,number]=mobile?[0,-Math.min(Math.max(bottom/2,48),canvas.clientHeight*.3)]:[-Math.min(200,canvas.clientWidth*.2),0];
-    map.easeTo({center:node.point,zoom:opening?Math.min(node.nextExpansionZoom,maximumZoom):Math.max(map.getZoom(),node.nextExpansionZoom),offset,duration:350});return;
+    map.easeTo({center:node.point,zoom:Math.max(map.getZoom(),node.nextExpansionZoom),offset,duration:350});return;
   }
   const camera=map.cameraForBounds([[west,south],[east,north]],{padding,maxZoom:maximumZoom});
   if(!camera)return;
-  if(opening){map.easeTo({...camera,duration:350});return;}
   map.easeTo({...camera,zoom:Math.max(camera.zoom??map.getZoom(),node.nextExpansionZoom),duration:350});
 }
 
