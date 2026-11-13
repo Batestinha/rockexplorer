@@ -10,9 +10,9 @@ describe('shared problem and rendering rules',()=>{
     position:null,horizontalUncertaintyMetres:null,method:'MANUAL',observedAt:null,radiusMetres:null});
   const problem=(name:string)=>problemCreationRecord(randomUUID(),place.id,{mutationId:randomUUID(),problemName:name,
     description:'',characteristics:[],observedAt:new Date().toISOString()});
-  it('requires the existing topo author permission and preserves private defaults',()=>{
+  it('requires the existing topo author permission and creates public climb records',()=>{
     const record=problem('New problem');expect(createPermissions(record)).toEqual(['rockdev.topo.draw']);
-    expect(record).toMatchObject({visibility:'PRIVATE',parentId:place.id,spatial:{point:null},establishment:[]});
+    expect(record).toMatchObject({visibility:'PUBLIC',parentId:place.id,spatial:{point:null},establishment:[]});
   });
   it('numbers the owner photo order without changing a problem identity when a drawing layer changes',()=>{
     const one=problem('One'),two=problem('Two'),undrawn=problem('Undrawn'),a=randomUUID(),b=randomUUID(),line=randomUUID();

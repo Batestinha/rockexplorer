@@ -24,7 +24,11 @@ export type Contribution=z.infer<typeof ContributionSchema>;
 export function publicRecordState(value:unknown):unknown{
   if(!value||typeof value!=='object'||Array.isArray(value))return value;
   const state=value as Record<string,unknown>;
-  const fields=(raw:unknown)=>raw&&typeof raw==='object'&&!Array.isArray(raw)?{...raw,visibility:'PUBLIC'}:raw;
+  const fields=(raw:unknown)=>{
+    if(!raw||typeof raw!=='object'||Array.isArray(raw))return raw;
+    const value=raw as Record<string,unknown>;
+    return ['PRIVATE','MEMBERS','PUBLIC'].includes(String(value.visibility))?{...value,visibility:'PUBLIC'}:raw;
+  };
   const withoutVisibility=(raw:unknown)=>{
     if(!raw||typeof raw!=='object'||Array.isArray(raw))return raw;
     const {visibility:_,...rest}=raw as Record<string,unknown>;return rest;
@@ -183,7 +187,7 @@ export function resolveClimbingGrade<T extends RecordFields>(fields:T):T{
   const next={...fields,grade:fields.kind==='PROBLEM'?normalizeGrade(fields.grade):fields.grade};delete next.gradeConversion;return next;
 }
 export function newHumanRecord(record:ClimbingRecord):RecordState{
-  const parsed=ClimbingRecordSchema.parse(record),{id:_id,revision:_revision,...fields}=parsed;
+  const parsed=ClimbingRecordSchema.parse(record),{id:_id,revision:_revision,visibility:_visibility,...fields}=parsed;
   assertClimbingCharacteristics(parsed.kind,parsed.characteristics);
   const grouping=!parsed.grouping&&parsed.parentId&&['BOULDER','LOW_CLIFF'].includes(parsed.kind)?
     {membership:'EXPLICIT' as const,nameComponents:[]}:parsed.grouping;
@@ -254,7 +258,7 @@ export function editRecord(state:RecordState,input:Edit):RecordState{
       ...state.record.media.filter(media=>managed.has(media.id)&&!retained.has(media.id)).map(media=>media.id)])];
   }
   const next={...state,corrections,...(suppressedMediaIds?{suppressedMediaIds}:{})},record=resolveRecordState(next);
-  if(['kind','characteristics'].some(key=>Object.hasOwn(edit.patch,key)||edit.reset.includes(key as keyof RecordFields)))
+  if(['kind','characteristics'].some(key=>Object.hasOwn(edit.patch,key)||edit.reset.includes(key as 'kind'|'characteristics')))
     assertClimbingCharacteristics(record.kind,record.characteristics);
   return {...next,record};
 }
@@ -292,6 +296,7 @@ export function mergeRecordStates(target:RecordState,source:RecordState,input:Me
   const corrections:Record<string,unknown>={...target.corrections};
   for(const [field,value] of Object.entries(source.corrections)){
     const key=field as keyof RecordFields;
+    if(key==='visibility')continue;
     if(Object.hasOwn(corrections,key)&&canonicalValue(corrections[key])!==canonicalValue(value)&&!request.choices[key])
       throw new CoreConflict('DELIVERY_CONFLICT','A merge must resolve conflicting human field: '+key);
     if(!Object.hasOwn(corrections,key)||request.choices[key]==='SOURCE')corrections[key]=value;

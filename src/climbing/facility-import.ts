@@ -14,8 +14,8 @@ export const FacilityImportSchema=z.object({schemaVersion:z.literal(1),reviewedA
   for(const alias of facilityAliases(record)){
    if(external.has(alias))ctx.addIssue({code:'custom',message:'A source identity cannot belong to two venues'});external.add(alias);
   }
-  if(record.visibility==='PUBLIC'&&(!record.spatial.point||!record.facility?.verifiedAt||!record.facility.references.length))
-   ctx.addIssue({code:'custom',message:'Public facilities need a reviewed position, verification date and source'});
+  if(!record.spatial.point||!record.facility?.references.length)
+   ctx.addIssue({code:'custom',message:'Directory facilities need a position and source; unknown verification remains due'});
  }
 });
 export function facilityAliases(record:{facility?:{externalIds:readonly {source:string;id:string}[]}|undefined}){

@@ -5,7 +5,7 @@ import {ClimbingExplorerIndex} from '../src/climbing/explorer.js';
 import {ClimbingEditorBrowseIndex} from '../src/climbing/editor-browse.js';
 const digest=(value:unknown)=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
 function record(id:string,kind:ClimbingRecord['kind'],parentId:string|null=null):ClimbingRecord{
-  return ClimbingRecordSchema.parse({id,kind,parentId,revision:1,name:id,description:'',visibility:'PRIVATE',stage:'DEVELOPMENT_ADVANCED',generated:false,
+  return ClimbingRecordSchema.parse({id,kind,parentId,revision:1,name:id,description:'',visibility:'PUBLIC',stage:'DEVELOPMENT_ADVANCED',generated:false,
     spatial:{point:null,footprint:null,precision:'UNKNOWN',horizontalUncertaintyMetres:null,evidenceIds:[]},
     sources:[],characteristics:[],media:[],establishment:[],grade:null,sectorIds:[],sectorId:kind==='APPROACH'?'sector':null,parkingId:null,segmentIds:[],line:null});
 }

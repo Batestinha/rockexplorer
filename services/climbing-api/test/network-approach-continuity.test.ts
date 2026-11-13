@@ -95,7 +95,7 @@ describe('owner imported access routing',()=>{
   expect(authoredTrailLines(source,'PUBLIC')).toEqual([]);
   const edited=editRecord(source,{mutationId:randomUUID(),expectedRevision:source.record.revision,reset:[],patch:{line:trail.line}});
   expect(authoredTrailLines(edited,'PUBLIC')).toEqual([trail.line!.coordinates]);
-  const hidden=path([point(0),point(30)],'PRIVATE');expect(authoredTrailLines(newHumanRecord(hidden),'MEMBERS')).toEqual([]);
+  const shared=path([point(0),point(30)]);expect(authoredTrailLines(newHumanRecord(shared),'PUBLIC')).toEqual([shared.line!.coordinates]);
   const metadata={schemaVersion:1 as const,segmentId:id,revision:1,classification:'OFF_PATH' as const,sources:[{sourceId:'fixture',edition:'original',kind:'UNKNOWN' as const,permission:'UNKNOWN' as const,recordedAt:'2026-11-10T00:00:00Z'}],evidence:{method:'UNKNOWN' as const,notes:'Fixture',photoIds:[]},attributes:{},derivedFrom:[]};
   const off={...trail,pathSections:[{mode:'FREE' as const,coordinates:trail.line!.coordinates,path:metadata}]};
   expect(authoredTrailLines(newHumanRecord(off),'PUBLIC')).toEqual([]);
@@ -105,9 +105,9 @@ describe('owner imported access routing',()=>{
   expect(authoredTrailLines(newHumanRecord(sidepath),'PUBLIC')).toEqual([]);
   expect(authoredParkingRoute(new Map([human(sidepath)]),point(0,-3),point(30),'PUBLIC',100,300)).toBeUndefined();
  });
- it('never borrows more restricted, source-generated or owner-generated paths',()=>{
-  const trail=path([point(0),point(20,20),point(50)],'PRIVATE'),graph=new Map([human(trail)]);
-  for(const visibility of ['PUBLIC','MEMBERS'] as const)expect(authoredParkingRoute(graph,point(0,-3),point(50),visibility,100,300)).toBeUndefined();
+ it('shares authored paths while excluding source-generated and owner-generated paths',()=>{
+  const trail=path([point(0),point(20,20),point(50)]),graph=new Map([human(trail)]);
+  for(const visibility of ['PUBLIC','MEMBERS'] as const)expect(authoredParkingRoute(graph,point(0,-3),point(50),visibility,100,300)).toBeDefined();
   expect(authoredParkingRoute(graph,point(0,-3),point(50),'PRIVATE',100,300)).toBeDefined();
   const state=graph.get(trail.id)!;graph.set(trail.id,{...state,createdByHuman:false,generatedByOwner:true,corrections:{}});
   expect(authoredParkingRoute(graph,point(0,-3),point(50),'PRIVATE',100,300)).toBeUndefined();

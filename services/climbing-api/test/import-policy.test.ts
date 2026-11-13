@@ -4,7 +4,7 @@ import {newHumanRecord,newSourceRecord,type RecordState} from '../../../src/clim
 import type {ClimbingRecord,RecordFields} from '../../../src/climbing/model.js';
 
 const fields=(kind:ClimbingRecord['kind'],name:string,parentId:string|null,extra:Partial<RecordFields>={}):RecordFields=>({
-  kind,name,description:'',parentId,visibility:'MEMBERS',stage:'DEVELOPMENT_ADVANCED',generated:false,
+  kind,name,description:'',parentId,visibility:'PUBLIC',stage:'DEVELOPMENT_ADVANCED',generated:false,
   spatial:{point:null,footprint:null,horizontalUncertaintyMetres:null,precision:'UNKNOWN',evidenceIds:[]},
   sources:[{sourceId:'guide',subjectId:name}],characteristics:[],media:[],establishment:[],grade:null,sectorIds:[],sectorId:null,parkingId:null,segmentIds:[],line:null,...extra});
 const imported=(id:string,kind:ClimbingRecord['kind'],parentId:string|null,extra:Partial<RecordFields>={}):RecordState=>

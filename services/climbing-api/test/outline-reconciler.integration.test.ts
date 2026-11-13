@@ -57,7 +57,7 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
     await pool.query('CREATE EXTENSION postgis');
     for(const file of ['001_core.sql','002_backfill.sql','003_read_scope.sql','004_projection_scope.sql','005_source_ledger.sql','006_editor_archive.sql',
       '007_editor_evidence.sql','008_grouping.sql','009_media_providers.sql','010_container_levels.sql','011_import_findings.sql',
-      '012_reference_trigger_paths.sql','013_outline_reconciler.sql'])
+      '012_reference_trigger_paths.sql','013_outline_reconciler.sql','014_approach_terminals.sql','015_roped_climbing.sql','016_climbing_facilities.sql','017_public_records.sql'])
       await pool.query(await readFile(new URL('../../../db/climbing/'+file,import.meta.url),'utf8'));
     store=new ClimbingStore(pool);
     // Two areas a degree apart, one sector each: a triangle of boulders round an inner one, and a pair.
@@ -90,12 +90,11 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
     expect((await store.replica('rockdev-cache',before,250)).entries.map(entry=>entry.id).sort()).toEqual([b1,...chain()].sort());
     expect(await reconcileOutlines(pool)).toMatchObject({outcome:'idle'});
   });
-  it('bumps nothing when a boulder moves inside its sector\'s hull or changes visibility',async()=>{
+  it('bumps nothing when a boulder moves inside its sector\'s hull or an obsolete visibility edit is rejected',async()=>{
     await move(inner,-8.0005,40.0004);
     expect(await reconcileOutlines(pool)).toMatchObject({outcome:'reconciled',marks:1,bumped:0,added:0,removed:0,moved:0,mutationId:null});
-    // The replica serves every visibility in one projection, so a visibility change leaves every shape as it was.
-    await edit(inner,{visibility:'PRIVATE'});
-    expect(await reconcileOutlines(pool)).toMatchObject({outcome:'reconciled',marks:1,bumped:0});
+    await expect(edit(inner,{visibility:'PRIVATE'} as never)).rejects.toThrow();
+    expect(await reconcileOutlines(pool)).toMatchObject({outcome:'idle'});
     expect(await marks()).toBe(0);
   });
   it('bumps the chain when a boulder that shapes it is archived',async()=>{

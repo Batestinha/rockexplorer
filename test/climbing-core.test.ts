@@ -6,7 +6,7 @@ import {validateCoreSourceClaim} from '../src/climbing/source-claims.js';
 
 const mutationId='11111111-1111-4111-8111-111111111111';
 function record(id='boulder',kind:ClimbingRecord['kind']='BOULDER'):ClimbingRecord{return ClimbingRecordSchema.parse({
-  id,revision:1,kind,name:'Example',description:'',parentId:kind==='BOULDER'?'sector':null,visibility:'MEMBERS',stage:'DEVELOPMENT_ADVANCED',generated:false,
+  id,revision:1,kind,name:'Example',description:'',parentId:kind==='BOULDER'?'sector':null,visibility:'PUBLIC',stage:'DEVELOPMENT_ADVANCED',generated:false,
   spatial:{point:{type:'Point',coordinates:[-8,40]},footprint:null,horizontalUncertaintyMetres:2,precision:'PRECISE',evidenceIds:['observation']},
   sources:[],characteristics:[],media:[],grade:null,sectorIds:[],sectorId:null,parkingId:null,segmentIds:[],line:null,
   establishment:[{id:'observation',origin:'SOURCE',independent:true,scannerDerived:false,uncertain:false,withdrawn:false,presence:'PRESENT',
@@ -38,7 +38,7 @@ describe('one effective record',()=>{
     expect(incoming.record).toMatchObject({id:'native-id',name:'Field name',revision:3});
     expect(contribute(incoming,contribution(2,'New book name'))).toBe(incoming);
     const withdrawn=contribute(incoming,{...contribution(3),withdrawn:true});
-    expect(withdrawn.record).toMatchObject({id:'native-id',name:'Field name',visibility:'PRIVATE',stage:'POTENTIAL_UNVISITED',establishment:[],spatial:{point:null}});
+    expect(withdrawn.record).toMatchObject({id:'native-id',name:'Field name',visibility:'PUBLIC',stage:'POTENTIAL_UNVISITED',establishment:[],spatial:{point:null}});
   });
   it('distinguishes resetting to a source from explicitly clearing a field',()=>{
     let state=newSourceRecord('native-id',contribution());
@@ -71,10 +71,10 @@ describe('one effective record',()=>{
     expect(()=>contribute(state,contribution(2))).toThrow(/older/u);
     expect(()=>contribute(state,contribution(3,'Different bytes'))).toThrow(/cannot change/u);
   });
-  it('does not declassify protected evidence when a visibility field is edited',()=>{
-    const c=contribution();c.fields.visibility='PRIVATE';
-    const state=editRecord(newSourceRecord('native-id',c),edit(1,{visibility:'PUBLIC'}));
-    expect(state.record.visibility).toBe('PRIVATE');
+  it('keeps records public and rejects an obsolete visibility edit',()=>{
+    const state=newSourceRecord('native-id',contribution());
+    expect(state.record.visibility).toBe('PUBLIC');
+    expect(()=>editRecord(state,edit(1,{visibility:'PRIVATE'} as never))).toThrow();
   });
 });
 

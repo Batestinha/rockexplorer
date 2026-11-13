@@ -23,7 +23,7 @@ const prefix=(producer:SourceHead['sourceSystem'])=>producer==='ROCKDEV'?'rockde
 const identity=(value:string)=>{const h=canonicalHash(value);return `${h.slice(0,8)}-${h.slice(8,12)}-5${h.slice(13,16)}-a${h.slice(17,20)}-${h.slice(20,32)}`;};
 const treeFields=new Set(['name','source_name','source_label','subject_relation','spatial_observation']);
 /** Source claims become records only with a ready climbing place. Reviewed field work is already published. */
-const IMPORT_KEYS=['climbing_ingest:','source_topology:','source_context:','source_access:'];
+const IMPORT_KEYS=['climbing_ingest:','source_topology:','source_context:','source_access:','source_whereabouts:'];
 /** The producer's mark on an observation that only says which place a sector is in, not where in it. */
 export const WHEREABOUTS_WARNING='whereabouts_only';
 const scalarFacts=sourceScalarFacts;
@@ -60,7 +60,7 @@ export function planSourceProjection(heads:readonly SourceHead[],states:Readonly
   }
   const placesBySubject=new Map<Visibility,Map<string,SourcePlace>>();
   const resolvedBySubject=new Map<Visibility,Map<string,SourceSubjectFact[]>>();
-  const chosenPlaces=new Map<string,{place:SourcePlace;visibility:Visibility}>();
+  const chosenPlaces=new Map<string,{place:SourcePlace;visibility:'PUBLIC'}>();
   const autoNames=new Map<string,string>();
   for(const [alias,id] of aliases){const record=states.get(id)?.record;if(record?.generated)autoNames.set(alias.replace(/^climbing_ingest:/u,''),record.name);}
   for(const visibility of ['PUBLIC'] as const){
@@ -193,6 +193,11 @@ export function planSourceProjection(heads:readonly SourceHead[],states:Readonly
     r.spatial.point&&['PRECISE','APPROXIMATE'].includes(r.spatial.precision)).map(({record:r})=>r.parentId!));
   for(const group of groups.values()){
     const id=ids.get(group.key)!,kind=kinds.get(group.key);if(!kind)continue;
+    const declaredParent=sourceSubjectPlace(scalarFacts(group.rows)).parentId;
+    // A named parent still in transit is not an invitation to fabricate a second
+    // branch. Retained evidence will replay when that parent's facts arrive.
+    if(declaredParent&&!ref(group,declaredParent)&&group.rows.some(row=>row.fact.operation==='upsert')&&
+      !Object.hasOwn(states.get(id)?.corrections??{},'parentId'))continue;
     const parents=statedParents(group),place=parents.place;
     let parentId=resolveParent(group);
     if(!parentId&&['BOULDER','LOW_CLIFF','CLIFF','ROUTE'].includes(kind)&&group.rows.some(row=>row.fact.operation==='upsert')){
@@ -338,6 +343,7 @@ export function planSourceProjection(heads:readonly SourceHead[],states:Readonly
       if(previous&&!previous.withdrawn)commit({...item,claim:{...previous,withdrawn:true}});
       continue;
     }
+    if(!item.claim.withdrawn&&item.claim.fields.kind==='PARKING')item.claim={...item.claim,fields:{...item.claim.fields,sectorIds:item.claim.fields.sectorIds.filter(id=>published.has(id))}};
     commit(item);
   }
   const next=new Map(states);

@@ -158,11 +158,11 @@ describe('source access contributions',()=>{
     const fresh=made.filter(m=>m.contribution.fields.kind==='PATH_SEGMENT');
     expect(fresh).toHaveLength(2);expect(new Set(fresh.map(m=>m.id)).size).toBe(2);
     expect(approach.segmentIds).toEqual([fresh[0]!.id,trailRecord.id,fresh[1]!.id]);
-    // A members-only trail is not followed by a public approach, whose readers could not resolve it.
-    const members=reusablePathSegments(new Map([...states,human({...trailRecord,visibility:'MEMBERS'})]));
+    // The same public trail is available to every imported approach.
+    const members=reusablePathSegments(new Map([...states,human(trailRecord)]));
     const publicMade=sourceAccessContributions({key:'climbing_ingest:guide:sector',sourceId:'guide',subjectId:'sector',sectorId:sector.id,parentId:area.id,
       visibility:'PUBLIC',rows,identity:key=>key,segments:members});
-    expect(publicMade.filter(m=>m.contribution.fields.kind==='PATH_SEGMENT')).toHaveLength(1);
+    expect(publicMade.filter(m=>m.contribution.fields.kind==='PATH_SEGMENT')).toHaveLength(2);
   });
   it('never follows a segment another import made, so replays converge',()=>{
     const region=accessRecord(randomUUID(),'REGION','Region','PUBLIC'),area={...accessRecord(randomUUID(),'AREA','Area','PUBLIC'),parentId:region.id};

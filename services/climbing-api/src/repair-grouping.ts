@@ -30,6 +30,9 @@ export async function repairAutomaticGrouping(pool:Pool,sourceMutation:string,mu
     if(receipt){if(receipt.request_sha256!==sha)throw Error('Grouping repair identity already used');
       await db.query('COMMIT');return {...receipt.response,replayed:true};}
     const events=(await db.query(`SELECT c.record_id,c.sequence,c.actor,c.state,
+      (SELECT p.state#>>'{record,visibility}' FROM climbing.changes p WHERE p.record_id=(
+        SELECT b.state#>>'{record,parentId}' FROM climbing.changes b WHERE b.record_id=c.record_id AND b.sequence<c.sequence ORDER BY b.sequence DESC LIMIT 1)
+        AND p.sequence<c.sequence ORDER BY p.sequence DESC LIMIT 1) former_parent_visibility,
       (SELECT p.state FROM climbing.changes p WHERE p.record_id=c.record_id AND p.sequence<c.sequence ORDER BY p.sequence DESC LIMIT 1) before,
       EXISTS(SELECT 1 FROM climbing.changes p WHERE p.record_id=c.record_id AND p.sequence>c.sequence
         AND p.state#>>'{record,parentId}' IS DISTINCT FROM c.state#>>'{record,parentId}') later_parent_change
@@ -44,7 +47,11 @@ export async function repairAutomaticGrouping(pool:Pool,sourceMutation:string,mu
       if(!event.before)continue;
       const before=RecordStateSchema.parse(event.before),after=RecordStateSchema.parse(event.state),state=current.get(event.record_id)!;
       const from=after.record.parentId,to=before.record.parentId,parent=to?current.get(to):undefined;
+      // This legacy repair proves the old privacy split from immutable events,
+      // never from current records (which are all public).
+      const legacyRank:Record<string,number>={PUBLIC:0,MEMBERS:1,PRIVATE:2};
       if(!from||!to||from===to||!created.has(from)||!parent||
+        (legacyRank[event.former_parent_visibility]??2)>=(legacyRank[event.before.record.visibility]??0)||
         canonicalValue(before.contributions)!==canonicalValue(after.contributions)||
         !sameGroupingMeasurement(before,after))continue;
       if(event.later_parent_change||state.record.parentId!==from||

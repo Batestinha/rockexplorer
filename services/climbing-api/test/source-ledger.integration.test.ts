@@ -33,7 +33,7 @@ suite('atomic source intake',()=>{
     admin=new pg.Pool({connectionString});database='source_test_'+randomUUID().replaceAll('-','');
     await admin.query(`CREATE DATABASE ${database}`);url.pathname='/'+database;pool=new pg.Pool({connectionString:url.href});store=new ClimbingStore(pool);
     await pool.query('CREATE EXTENSION postgis');
-    for(const file of ['001_core.sql','002_backfill.sql','003_read_scope.sql','004_projection_scope.sql','005_source_ledger.sql','006_editor_archive.sql','007_editor_evidence.sql','008_grouping.sql','009_media_providers.sql','010_container_levels.sql','011_import_findings.sql','012_reference_trigger_paths.sql','013_outline_reconciler.sql'])
+    for(const file of ['001_core.sql','002_backfill.sql','003_read_scope.sql','004_projection_scope.sql','005_source_ledger.sql','006_editor_archive.sql','007_editor_evidence.sql','008_grouping.sql','009_media_providers.sql','010_container_levels.sql','011_import_findings.sql','012_reference_trigger_paths.sql','013_outline_reconciler.sql','014_approach_terminals.sql','015_roped_climbing.sql','016_climbing_facilities.sql','017_public_records.sql'])
       await pool.query(await readFile(new URL('../../../db/climbing/'+file,import.meta.url),'utf8'));
     // Exercise the actual owner transaction and record writer. This small
     // projection isolates atomicity from source-tree grouping tests.
@@ -44,7 +44,7 @@ suite('atomic source intake',()=>{
           WHERE source_system=$1 AND source_id=$2 AND source_subject_id=$3 ORDER BY sequence`,[p.sourceSystem,p.sourceId,subject])).rows;
         const facts=rows.map(r=>({sequence:Number(r.sequence),...r.fact})),resolved=sourceSubjectPlace(facts),id=p.sourceId+':'+subject;
         const record=ClimbingRecordSchema.parse({id,revision:0,kind:'REGION',name:resolved.name,description:'',parentId:null,
-          visibility:facts.some(f=>f.visibility==='MEMBERS')?'MEMBERS':'PUBLIC',stage:'DEVELOPMENT_ADVANCED',generated:false,
+          visibility:'PUBLIC',stage:'DEVELOPMENT_ADVANCED',generated:false,
           spatial:{point:null,footprint:null,precision:'UNKNOWN',horizontalUncertaintyMetres:null,evidenceIds:[]},
           sources:[{sourceId:p.sourceId,subjectId:subject}],characteristics:[],media:[],establishment:[],grade:null,sectorIds:[],sectorId:null,parkingId:null,segmentIds:[],line:null});
         const {id:_id,revision:_revision,...fields}=record;
@@ -58,7 +58,7 @@ suite('atomic source intake',()=>{
   afterAll(async()=>{await pool?.end();if(admin&&database){await admin.query(`DROP DATABASE ${database}`);await admin.end();}});
   it('restores exact predecessor history and accepts the next revision without inventing an initial fact',async()=>{
     const first=payload(),second=successor(first,'Retained revision two'),id=first.sourceId+':'+first.facts[0]!.sourceSubjectId;
-    const fields={kind:'REGION' as const,name:'Retained revision two',description:'',parentId:null,visibility:'MEMBERS' as const,
+    const fields={kind:'REGION' as const,name:'Retained revision two',description:'',parentId:null,visibility:'PUBLIC' as const,
       stage:'DEVELOPMENT_ADVANCED' as const,generated:false,spatial:{point:null,footprint:null,precision:'UNKNOWN' as const,horizontalUncertaintyMetres:null,evidenceIds:[]},
       sources:[{sourceId:first.sourceId,subjectId:first.facts[0]!.sourceSubjectId}],characteristics:[],media:[],establishment:[],grade:null,sectorIds:[],sectorId:null,parkingId:null,segmentIds:[],line:null};
     const facts=[first.facts[0]!,second.facts[0]!].map((fact,i)=>({source_system:first.sourceSystem,source_id:first.sourceId,observation_id:fact.observationId,
@@ -151,7 +151,7 @@ suite('atomic source intake',()=>{
     const before=(await store.changes(['PUBLIC'],'0')).next;
     const next=successor(p,'Next');
     const hiding=new SourceFactLedger(pool,(client,{actor,payload})=>store.projectSources(client,actor,payload.idempotencyKey,
-      [{...inputs[1]!,contribution:{...inputs[1]!.contribution,revision:2,fields:{...inputs[1]!.contribution.fields,visibility:'PRIVATE'}}}]));
+      [{...inputs[1]!,contribution:{...inputs[1]!.contribution,revision:2,fields:{...inputs[1]!.contribution.fields,stage:'ARCHIVED'}}}]));
     await hiding.receive(next,authority(next));
     expect((await store.changes(['PUBLIC'],before)).changes).toContainEqual(expect.objectContaining({id:child,record:null}));
   });

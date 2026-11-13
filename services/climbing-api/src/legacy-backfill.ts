@@ -349,7 +349,11 @@ export function convertLegacyExports(rockdev:Export,rockdb:Export,snapshotId:str
   const sourceAliases=new Map<string,string>();
   for(const [key,id] of sourceIds){sourceAliases.set(key,id);sourceAliases.set('climbing_ingest:'+key,id);}
   for(const entry of entries.values())for(const alias of [entry.state.record.id,...entry.aliases])sourceAliases.set(alias,entry.state.record.id);
-  for(const planned of planSourceProjection(sourceHeads,new Map([...entries].map(([id,entry])=>[id,entry.state])),sourceAliases)){
+  // Native parent links are independently retained editor structure. Make them
+  // visible to child-first planning before the final correction diff is computed.
+  const projectionStates=new Map([...entries].map(([id,entry])=>[id,nativeIds.has(id)&&entry.state.record.parentId?
+    {...entry.state,corrections:{...entry.state.corrections,parentId:entry.state.record.parentId}}:entry.state]));
+  for(const planned of planSourceProjection(sourceHeads,projectionStates,sourceAliases)){
     let entry=entries.get(planned.id);
     if(!entry){
       // Final approved heads may be ahead of the old viewer's asynchronous

@@ -43,6 +43,7 @@ INSERT INTO climbing.changes(record_id,revision,operation,actor,decision_id,muta
 SELECT id,revision,'EDIT','service:rockexplorer:public-records','user:public-climbing-records-20261113',
   '532e84a6-1d1f-456c-9ba4-842139563e91'::uuid,state FROM changed;
 
-ALTER TABLE climbing.records ADD CONSTRAINT records_are_public CHECK(state#>>'{record,visibility}'='PUBLIC');
+SET CONSTRAINTS ALL IMMEDIATE;
+ALTER TABLE climbing.records ADD CONSTRAINT records_are_public CHECK((state#>>'{record,visibility}') IS NOT DISTINCT FROM 'PUBLIC');
 INSERT INTO climbing.migrations(version) VALUES(17);
 COMMIT;

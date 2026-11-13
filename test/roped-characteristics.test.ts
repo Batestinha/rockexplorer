@@ -10,7 +10,7 @@ import {canonicalValue} from '../src/climbing/record-state.js';
 import {characteristicLabel} from '../src/CharacteristicTags.js';
 
 const record=(kind:ClimbingRecord['kind'],extra:Partial<ClimbingRecord>={})=>ClimbingRecordSchema.parse({
-  id:'climb',revision:1,kind,name:'Climb',description:'',parentId:'parent',visibility:'PRIVATE',stage:'DEVELOPMENT_ADVANCED',generated:false,
+  id:'climb',revision:1,kind,name:'Climb',description:'',parentId:'parent',visibility:'PUBLIC',stage:'DEVELOPMENT_ADVANCED',generated:false,
   spatial:{point:null,footprint:null,precision:'UNKNOWN',horizontalUncertaintyMetres:null,evidenceIds:[]},sources:[],characteristics:[],
   media:[],establishment:[],grade:null,sectorIds:[],sectorId:null,parkingId:null,segmentIds:[],line:null,
   ...(kind==='ROUTE'||kind==='PITCH'?{roped:emptyRopedClimb()}:{}),

@@ -7,7 +7,7 @@ import {newHumanRecord,resolveRecordState,editRecord,orderPhotos,mergeRecordStat
 const photo=(id:string,revision=1):MediaSnapshotContent['media'][number]=>({id,assetId:id,provider:'ROCKDEV',kind:'PHOTO',revision,
   versionId:null,status:'READY',sha256:'a'.repeat(64),byteSize:123,mimeType:'image/jpeg',problemIds:[]});
 const record=(id='boulder'):ClimbingRecord=>ClimbingRecordSchema.parse({id,revision:0,kind:'BOULDER',name:'Human name',description:'',parentId:'sector',
-  visibility:'PRIVATE',stage:'SCOUTED',generated:false,spatial:{point:{type:'Point',coordinates:[-8,40]},footprint:null,
+  visibility:'PUBLIC',stage:'SCOUTED',generated:false,spatial:{point:{type:'Point',coordinates:[-8,40]},footprint:null,
     precision:'APPROXIMATE',horizontalUncertaintyMetres:250,evidenceIds:[]},sources:[],characteristics:[],media:[],establishment:[],grade:null,
   sectorIds:[],sectorId:null,parkingId:null,segmentIds:[],line:null});
 const snapshot=(placeId='native-boulder',revision='1',media=[photo('photo')]):MediaSnapshotContent=>({provider:'ROCKDEV',placeId,revision,assetIds:['photo'],media});

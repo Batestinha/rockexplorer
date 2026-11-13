@@ -14,7 +14,7 @@ const clients=[{id:'rockdev' as const,tokenSha256:createHash('sha256').update(ed
   {id:'rockdb' as const,tokenSha256:createHash('sha256').update(viewerToken).digest('hex')}];
 const headers=(token=editorToken)=>({authorization:'Bearer '+token,
   'x-topomare-climbing-credential':Buffer.from(JSON.stringify({kind:'BEARER',authorization:'Bearer synthetic-human'})).toString('base64url')});
-const record=ClimbingRecordSchema.parse({id:'region',revision:1,kind:'REGION',name:'Place',description:'',parentId:null,visibility:'MEMBERS',
+const record=ClimbingRecordSchema.parse({id:'region',revision:1,kind:'REGION',name:'Place',description:'',parentId:null,visibility:'PUBLIC',
   stage:'DEVELOPMENT_ADVANCED',generated:false,spatial:{point:null,footprint:null,horizontalUncertaintyMetres:null,precision:'UNKNOWN',evidenceIds:[]},
   sources:[],characteristics:[],media:[],establishment:[],grade:null,sectorIds:[],sectorId:null,parkingId:null,segmentIds:[],line:null});
 function fixture(sourceIntake?:Parameters<typeof createClimbingServer>[0]['sourceIntake'],maintenanceClients?:Parameters<typeof createClimbingServer>[0]['maintenanceClients']){

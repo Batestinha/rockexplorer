@@ -1,5 +1,6 @@
 import {PARENT_KINDS,type ClimbingRecord} from '../../../dist/climbing/model.js';
 import type {RecordState} from '../../../dist/climbing/record-state.js';
+import {evaluateImportPolicy} from './import-policy.js';
 
 const SOURCE_KEYS=['climbing_ingest:','source_topology:','source_context:','source_access:','source_whereabouts:'];
 const physical=new Set(['BOULDER','LOW_CLIFF','CLIFF','CLIMBING_FACILITY']);
@@ -13,6 +14,7 @@ const containers=new Set(['REGION','AREA','SECTOR']);
  */
 export function planImportPublication(states:ReadonlyMap<string,RecordState>):ReadonlySet<string>{
   const active=new Map([...states].filter(([,s])=>s.record.stage!=='ARCHIVED'));
+  const {held}=evaluateImportPolicy(states);
   const published=new Set<string>();
   const chain=(record:ClimbingRecord):string[]|null=>{
     const ids:string[]=[],seen=new Set<string>();let current:ClimbingRecord|undefined=record;
@@ -24,7 +26,7 @@ export function planImportPublication(states:ReadonlyMap<string,RecordState>):Re
         // physical place or climb, however, must already have its immediate home.
         return ['BOULDER','LOW_CLIFF','CLIFF','ROUTE','PITCH','PROBLEM'].includes(current.kind)?null:ids;
       }
-      const parent=active.get(current.parentId)?.record;
+      const parent:ClimbingRecord|undefined=active.get(current.parentId)?.record;
       if(!parent||!PARENT_KINDS[current.kind].includes(parent.kind))return null;
       current=parent;
     }
@@ -52,7 +54,7 @@ export function planImportPublication(states:ReadonlyMap<string,RecordState>):Re
       let ready=false;
       if(r.kind==='PROBLEM')ready=Boolean(r.parentId&&published.has(r.parentId)&&['BOULDER','LOW_CLIFF'].includes(active.get(r.parentId)!.record.kind));
       else if(r.kind==='ROUTE'||r.kind==='PITCH')ready=Boolean(r.parentId&&published.has(r.parentId));
-      else if(r.kind==='PARKING')ready=r.sectorIds.some(id=>published.has(id));
+      else if(r.kind==='PARKING')ready=!held.has(r.id)&&r.sectorIds.some(id=>published.has(id));
       else if(r.kind==='APPROACH')ready=Boolean(r.sectorId&&published.has(r.sectorId))&&(!r.parkingId||published.has(r.parkingId));
       else if(r.kind==='PATH_SEGMENT')ready=[...active.values()].some(({record})=>published.has(record.id)&&record.segmentIds.includes(r.id));
       else ready=Boolean(r.parentId&&published.has(r.parentId));
