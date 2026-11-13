@@ -1,6 +1,9 @@
 import type {FacilityDetails} from '../climbing/facility.js';
-import {collapseAdministrativeAreas,collapseOverlappingNodes,type MarkerFamily} from './marker-collapse.js';
+import {administrativeKeepOpen,collapseAdministrativeAreas,collapseOverlappingNodes,type MarkerFamily} from './marker-collapse.js';
 import type {AdministrativeAssignment} from './administrative-areas.js';
+/** Markers drawn beside the places (search areas, opportunities): their countries and regions, so every family opens
+ * at the same zoom (administrativeOpening). */
+export type MapNodeOptionsV1={otherAssignments?:Iterable<AdministrativeAssignment|undefined>|undefined};
 import type {PlaceKind} from './presentation-types.js';
 export type HierarchyPlace={placeId:string;parentPlaceId:string|null;name:string;kind:PlaceKind;location?:{coordinates:[number,number]}|null|undefined;labelPoint?:{coordinates:[number,number]}|null|undefined;
   /** The position is only a guide sketch's arrangement around an anchor: drawn so, but not surveyed. */
@@ -85,7 +88,7 @@ export function openMapContainerIds(places:readonly HierarchyPlace[],zoom:number
  * Natural places retain their named hierarchy. Only overlapping gyms collapse.
  */
 export function buildMapNodesV1(places: readonly HierarchyPlace[], zoom: number,
-  viewport?: MapNodeViewportBoundsV1, expansion?:MapHierarchyExpansion): MapNodeV1[] {
+  viewport?: MapNodeViewportBoundsV1, expansion?:MapHierarchyExpansion, options:MapNodeOptionsV1={}): MapNodeV1[] {
   const byId = new Map(places.map(place => [place.placeId, place]));
   const children = new Map<string, HierarchyPlace[]>();
   for (const place of places) if (place.kind!=='CLIMBING_FACILITY'&&place.parentPlaceId && byId.has(place.parentPlaceId)) {
@@ -142,10 +145,8 @@ export function buildMapNodesV1(places: readonly HierarchyPlace[], zoom: number,
   };
   for (const place of places) if (place.kind==='CLIMBING_FACILITY'||!place.parentPlaceId || !byId.has(place.parentPlaceId)) visit(place);
   // Areas holding a place on an explicit browse path stay open, so a selection is never hidden inside its country.
-  const keepOpen=new Set<string>();
-  for(const id of expansion?.openContainerIds??[]){const administrative=byId.get(id)?.administrative;
-    if(administrative){keepOpen.add(administrative.country.id);if(administrative.region)keepOpen.add(administrative.region.id);}}
-  return collapseOverlappingNodes(collapseAdministrativeAreas(nodes,byId,zoom,keepOpen),byId,zoom).sort((a,b)=>a.key.localeCompare(b.key));
+  const keepOpen=administrativeKeepOpen(byId,expansion?.openContainerIds);
+  return collapseOverlappingNodes(collapseAdministrativeAreas(nodes,byId,zoom,keepOpen,options.otherAssignments),byId,zoom).sort((a,b)=>a.key.localeCompare(b.key));
 }
 
 /** Any group the collision pass made, whatever its families. */

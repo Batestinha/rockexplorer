@@ -91,6 +91,19 @@ export async function locateAdministrativeAreas(points:ReadonlyMap<string,Point>
 }
 export async function administrativeAttribution():Promise<string>{return (await loadData()).attribution;}
 
+/** Resolve server-assigned identities without locating aggregate centroids, which can lie outside their region. */
+export async function resolveAdministrativeAreas(identities:ReadonlyMap<string,{country:string|null;region:string|null}>,language='en'):Promise<Map<string,AdministrativeAssignment>>{
+  const source=await loadData(),result=new Map<string,AdministrativeAssignment>();
+  const countries=[...new Set([...identities.values()].flatMap(item=>item.country?[item.country.replace(/^country:/u,'')]:[]))];
+  const loaded=new Map(await Promise.all(countries.map(async id=>[id,await loadRegions(source,id)] as const)));
+  for(const [key,item] of identities){
+    const id=item.country?.replace(/^country:/u,''),country=id&&source.countries.get(id);if(!country)continue;
+    const region=loaded.get(id!)?.find(r=>'region:'+r.record.id===item.region);
+    result.set(key,{country:countryRef(country,language),region:region?regionRef(region.record,language):null});
+  }
+  return result;
+}
+
 function mercatorY(latitude:number){const r=Math.max(-85.0511,Math.min(85.0511,latitude))*Math.PI/180;return (1-Math.log(Math.tan(r)+1/Math.cos(r))/Math.PI)/2;}
 /** The zoom at which an area's bounds first span ADMINISTRATIVE_OPEN_PIXELS in either direction. */
 export function administrativeOpenZoom(bounds:readonly number[]):number{

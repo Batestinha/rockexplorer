@@ -34,8 +34,8 @@ export const VERY_ROUGH_RING_IMAGE='rockexplorer-very-rough-ring';
 /**
  * What a marker says (user decisions 2026-11-12, plans/marker-language.md). One visual language for every family:
  * - PLACE: a confirmed place. Its full-colour artwork is the marker (no white plate), with a lifecycle badge.
- * - OPPORTUNITY: a suggestion from a machine or an import. The same artwork with an amber outline, 75% size,
- *   no badge and no magnifying glass.
+ * - OPPORTUNITY: a suggestion from a machine or an import. The same artwork with an amber outline, 75% size, and the
+ *   amber "?" Opportunities badge (user, 2026-11-13; it had no badge before). Never a magnifying glass.
  * - SEARCH: a search area someone chose. A magnifying glass whose glass shows what is searched for (a boulder or
  *   a cliff), with no lifecycle badge.
  */
@@ -169,6 +169,11 @@ export function markerDisplaySize(zoom:number,selected=false) {
 }
 
 export type StageBadge={color:string;glyph:string;ink:string};
+/** The Opportunities badge (user, 2026-11-13: opportunities carry the amber "?" of the legend, singly and in groups). */
+export const OPPORTUNITY_BADGE:StageBadge={color:OPPORTUNITY_COLOR,glyph:'?',ink:'#ffffff'};
+/** Where an opportunity's badge sits: at the corner of its 75% artwork, at a place badge's full size. */
+export const opportunityBadgeGeometry={cx:markerGeometry.centre.cx+(markerGeometry.badge.cx-markerGeometry.centre.cx)*OPPORTUNITY_SCALE,
+  cy:markerGeometry.centre.cy+(markerGeometry.badge.cy-markerGeometry.centre.cy)*OPPORTUNITY_SCALE,r:markerGeometry.badge.r} as const;
 export function drawStageBadge(context:CanvasRenderingContext2D,badge:StageBadge,at:{cx:number;cy:number;r:number}=markerGeometry.badge) {
   const {cx,cy,r}=at;
   context.save();context.shadowColor='transparent';
@@ -268,12 +273,13 @@ export function parkingMarkerImage():ImageData {
 }
 
 /**
- * 120×120 bitmap of the 40-unit geometry, used by MapLibre, Google 3D and Cesium. A badge is drawn for places
- * only: search areas and opportunities never carry a lifecycle badge. A searched-out search area is greyed.
+ * 120×120 bitmap of the 40-unit geometry, used by MapLibre, Google 3D and Cesium. Places carry their lifecycle badge and
+ * opportunities the Opportunities "?" (user, 2026-11-13); search areas carry none. A searched-out search area is greyed.
  */
 export function placeMarkerImage(key:PlaceArtworkKey,badge?:StageBadge,searchState:SearchState='OPEN'):ImageData {
   const context=markerCanvas(),presentation=placeArtworkPresentation[key],image=images.get(key),{centre,disc}=markerGeometry;
   if(presentation.role==='SEARCH'){drawLens(context,key,searchState);return markerPixels(context);}
+  context.save();
   if(presentation.role==='OPPORTUNITY'){context.translate(centre.cx,centre.cy);context.scale(OPPORTUNITY_SCALE,OPPORTUNITY_SCALE);context.translate(-centre.cx,-centre.cy);}
   const ring=presentation.role==='OPPORTUNITY'?OPPORTUNITY_COLOR:presentation.ring;
   if(presentation.fillCircle)drawDisc(context,image,ring,{...centre,r:disc.r});
@@ -284,6 +290,9 @@ export function placeMarkerImage(key:PlaceArtworkKey,badge?:StageBadge,searchSta
     if(gear){const {width,height}=naturalSize(gear);
       drawOutlinedArt(context,gear,artworkBox(width,height,{cx:g.cx,cy:g.cy,width:g.width,height:g.height}),protectionGearOutlines);}
   }
+  context.restore();
   if(badge&&presentation.role==='PLACE'&&key!=='CLIMBING_FACILITY'&&!key.startsWith('GYM_'))drawStageBadge(context,badge);
+  // An opportunity always carries its badge: the Opportunities "?" unless its review status names another stage.
+  if(presentation.role==='OPPORTUNITY')drawStageBadge(context,badge??OPPORTUNITY_BADGE,opportunityBadgeGeometry);
   return markerPixels(context);
 }

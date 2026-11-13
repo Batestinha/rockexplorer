@@ -38,8 +38,11 @@ describe('place artwork',()=>{
       expect(html).toContain('data-role="SEARCH"');expect(html).not.toContain('<text');
     }
     expect(renderToStaticMarkup(<PlaceSymbol kind="SEARCH_AREA" lifecycle="BUSTED"/>)).toContain('data-search-state="SEARCHED"');
-    const opportunity=renderToStaticMarkup(<PlaceArtworkSymbol artwork="MACHINE_BOULDER" badge={{color:'#000',glyph:'?',ink:'#fff'}}/>);
-    expect(opportunity).toContain('data-role="OPPORTUNITY"');expect(opportunity).not.toContain('<text');
+    // Opportunities carry the Opportunities "?" badge (user, 2026-11-13), with or without a badge passed in.
+    const opportunity=renderToStaticMarkup(<PlaceArtworkSymbol artwork="MACHINE_BOULDER"/>);
+    expect(opportunity).toContain('data-role="OPPORTUNITY"');expect(opportunity).toContain('data-badge="opportunity"');
+    expect(opportunity).toContain(`fill="${candidateStatusPresentation.UNREVIEWED.color}"`);expect(opportunity).toContain('>?</text>');
+    expect(renderToStaticMarkup(<PlaceArtworkSymbol artwork="BOULDER_SEARCH_AREA"/>)).not.toContain('<text');
     expect(renderToStaticMarkup(<PlaceSymbol kind="BOULDER" lifecycle="POTENTIAL_UNVISITED"/>)).toContain('<text');
   });
   it('counts real places in a group and leaves opportunities to the chip',()=>{

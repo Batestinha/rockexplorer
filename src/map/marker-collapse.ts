@@ -1,11 +1,9 @@
 import type {HierarchyPlace,MapNodeV1} from './hierarchy.js';
-import {administrativeOpenZoom,countryOpenZoom,type AdministrativeAreaRef} from './administrative-areas.js';
+import {administrativeOpenZoom,countryOpenZoom,type AdministrativeAreaRef,type AdministrativeAssignment} from './administrative-areas.js';
 
-/** The marker families that share one on-screen grouping (plans/marker-collapse-pipeline.md, user decisions of
- * 2026-11-12): named natural places merge with each other, and gyms, search areas and detector candidates share
- * groups with them. Boulders never group inside an opened sector (user, 2026-11-12: "inside opened sectors, no
- * clustering"); a tap on boulders drawn over each other keeps the chooser. Parkings and access never group (they
- * belong to an open container and hide instead). */
+/** Families in the shared collapse pipeline. Named places and gyms retain their own groups; search areas and
+ * opportunities each group only with their own family (user, 2026-11-13). Boulders never group inside an opened
+ * sector; parking and access belong to the open container and never group. */
 export type MarkerFamily='PLACE'|'GYM'|'SEARCH_AREA'|'CANDIDATE';
 export const MARKER_FAMILIES:readonly MarkerFamily[]=['PLACE','GYM','SEARCH_AREA','CANDIDATE'];
 /** Ring colours of a group marker, matching the markers themselves: green places, teal gyms, slate search areas (the
@@ -22,10 +20,9 @@ const MAX_ZOOM=22;
 /** Families that may share a group, as one table. Step 1 (2026-11-12): named places merge with each other
  * (decision 1) and gyms with gyms. A gym stays apart from the natural hierarchy (gyms release, 11-12).
  * User, 2026-11-13: search areas group only with search areas (boulder and cliff searches alike) and opportunities
- * only with opportunities, never with each other or with places; this replaces decision 2. Rockdev still draws both
- * itself, as two separate clusters with the discovery group markers (group-artwork.ts), so both stay out of this
- * pass until step 2 hands them over: grouping them here as well would show them twice. */
-const GROUPS_WITH:Readonly<Record<MarkerFamily,readonly MarkerFamily[]>>={PLACE:['PLACE'],GYM:['GYM'],SEARCH_AREA:[],CANDIDATE:[]};
+ * only with opportunities, never with each other or with places; this replaces decision 2. They group in
+ * discoveryNodes (same footprints, opening and split rule), so they stay out of this place pass. */
+const GROUPS_WITH:Readonly<Record<MarkerFamily,readonly MarkerFamily[]>>={PLACE:['PLACE'],GYM:['GYM'],SEARCH_AREA:['SEARCH_AREA'],CANDIDATE:['CANDIDATE']};
 export function groupsWith(a:MarkerFamily,b:MarkerFamily):boolean{return GROUPS_WITH[a].includes(b)&&GROUPS_WITH[b].includes(a);}
 
 export function markerFamily(kind:string):MarkerFamily|null{
@@ -75,7 +72,7 @@ export function collapseOverlappingNodes(nodes:readonly MapNodeV1[],places:Reado
   for(const node of nodes){
     if(node.kind!=='PLACE')continue;
     const place=places.get(node.placeId),family=place?markerFamily(place.kind):null;
-    if(place&&family)members.push({node,place,family});
+    if(place&&family&&(family==='PLACE'||family==='GYM'))members.push({node,place,family});
   }
   if(members.length<2)return [...nodes];
   const level=Math.max(0,Math.min(MAX_ZOOM,zoom)),grouped=new Set<string>(),out:MapNodeV1[]=[];
@@ -108,56 +105,158 @@ export function collapseOverlappingNodes(nodes:readonly MapNodeV1[],places:Reado
   return [...nodes.filter(node=>!grouped.has(node.key)),...out];
 }
 
-/** Families that collapse into countries and regions. Search areas and candidates join in step 2, with the collision
- * pass, once Rockdev stops drawing them itself. */
+/** Families that collapse into countries and regions here. Search areas and opportunities collapse in
+ * discoveryNodes, with the same opening (administrativeOpening), each into its own marker. */
 const ADMINISTRATIVE_FAMILIES:readonly MarkerFamily[]=['PLACE','GYM'];
 /** Regions keep at least this many zoom levels of their own after their country opens: Portugal stays one marker
  * until Grande Lisboa's and Setúbal's markers part (about z6.7), and its large regions would otherwise already fit,
  * so Norte or Alentejo would never show as regions. */
 export const ADMINISTRATIVE_REGION_BAND_ZOOMS=1;
 
-/** Step 5 (user decision, 2026-11-12): at far zooms nodes collapse into their region, and further out into their
- * country. A region opens by fit; a country by fit and once its regions' markers stop overlapping, never at a fixed
- * zoom. Areas holding a place on an explicit browse path stay open. Runs before the collision pass. */
-export function collapseAdministrativeAreas(nodes:readonly MapNodeV1[],places:ReadonlyMap<string,HierarchyPlace>,zoom:number,
-  keepOpen:ReadonlySet<string>=new Set()):MapNodeV1[]{
+/** Which countries and regions are collapsed at a zoom: one decision for every marker family (user, 2026-11-13: search
+ * areas and opportunities collapse exactly like places). A country opens by fit and once the markers of its regions
+ * holding anything stop overlapping; a region by fit, at least a band after its country. Areas holding a place on an
+ * explicit browse path stay open. Every family must pass the same assignments, or they would open apart. */
+export type AdministrativeOpening={
+  /** The area a point collapses into at this zoom, or null when its country and region are both open. */
+  collapsedInto(assignment:AdministrativeAssignment|undefined):AdministrativeAreaRef|null;
+  /** The zoom at which an area opens. */
+  opensAt(area:AdministrativeAreaRef):number;
+};
+export function administrativeOpening(assignments:Iterable<AdministrativeAssignment|undefined>,zoom:number,
+  keepOpen:ReadonlySet<string>=new Set()):AdministrativeOpening{
   const level=Math.max(0,Math.min(MAX_ZOOM,zoom));
-  type Entry={area:AdministrativeAreaRef;members:Member[]};
-  type CountryEntry=Entry&{regions:Map<string,Entry>;loose:Member[]};
-  const countries=new Map<string,CountryEntry>();
+  const countries=new Map<string,{area:AdministrativeAreaRef;regions:Map<string,AdministrativeAreaRef>}>();
+  for(const assignment of assignments){
+    if(!assignment)continue;
+    const country=countries.get(assignment.country.id)??{area:assignment.country,regions:new Map<string,AdministrativeAreaRef>()};
+    countries.set(assignment.country.id,country);
+    if(assignment.region)country.regions.set(assignment.region.id,assignment.region);
+  }
+  const opens=new Map<string,number>();
+  for(const country of countries.values()){
+    const countryOpens=countryOpenZoom(country.area,[...country.regions.values()].map(region=>region.label),MARKER_FOOTPRINT_PIXELS.PLACE);
+    opens.set(country.area.id,countryOpens);
+    for(const region of country.regions.values())
+      opens.set(region.id,Math.max(countryOpens+ADMINISTRATIVE_REGION_BAND_ZOOMS,administrativeOpenZoom(region.openBounds)));
+  }
+  const closed=(area:AdministrativeAreaRef)=>level<(opens.get(area.id)??0)&&!keepOpen.has(area.id);
+  return {
+    collapsedInto:assignment=>!assignment?null:closed(assignment.country)?assignment.country:assignment.region&&closed(assignment.region)?assignment.region:null,
+    opensAt:area=>opens.get(area.id)??0,
+  };
+}
+/** Areas holding a place on an explicit browse path: they stay open, so a selection is never hidden inside its country. */
+export function administrativeKeepOpen(places:ReadonlyMap<string,HierarchyPlace>,openContainerIds:readonly string[]=[]):Set<string>{
+  const keepOpen=new Set<string>();
+  for(const id of openContainerIds){const administrative=places.get(id)?.administrative;
+    if(administrative){keepOpen.add(administrative.country.id);if(administrative.region)keepOpen.add(administrative.region.id);}}
+  return keepOpen;
+}
+const unionBounds=(bounds:readonly [Point,Point][]):[Point,Point]=>[[Math.min(...bounds.map(b=>b[0][0])),Math.min(...bounds.map(b=>b[0][1]))],
+  [Math.max(...bounds.map(b=>b[1][0])),Math.max(...bounds.map(b=>b[1][1]))]];
+const opensNode=(opens:number,level:number)=>Math.min(MAX_ZOOM,Math.ceil(Math.max(opens,level)*100+1)/100);
+
+/** Step 5 (user decision, 2026-11-12): at far zooms nodes collapse into their region, and further out into their
+ * country (administrativeOpening). `otherAssignments` are those of the markers other families draw (search areas,
+ * opportunities), so places open together with them. Runs before the collision pass. */
+export function collapseAdministrativeAreas(nodes:readonly MapNodeV1[],places:ReadonlyMap<string,HierarchyPlace>,zoom:number,
+  keepOpen:ReadonlySet<string>=new Set(),otherAssignments:Iterable<AdministrativeAssignment|undefined>=[]):MapNodeV1[]{
+  const level=Math.max(0,Math.min(MAX_ZOOM,zoom));
+  const members:Member[]=[];
   for(const node of nodes){
     if(node.kind!=='PLACE')continue;
-    const place=places.get(node.placeId),administrative=place?.administrative;if(!place||!administrative)continue;
+    const place=places.get(node.placeId);if(!place?.administrative)continue;
     const family=markerFamily(place.kind)??(place.kind==='BOULDER'?'PLACE':null);
-    if(!family||!ADMINISTRATIVE_FAMILIES.includes(family))continue;
-    const member:Member={node,place,family};
-    const country:CountryEntry=countries.get(administrative.country.id)??{area:administrative.country,members:[],regions:new Map<string,Entry>(),loose:[]};
-    countries.set(administrative.country.id,country);country.members.push(member);
-    if(administrative.region){const region:Entry=country.regions.get(administrative.region.id)??{area:administrative.region,members:[]};
-      country.regions.set(administrative.region.id,region);region.members.push(member);}
-    else country.loose.push(member);
+    if(family&&ADMINISTRATIVE_FAMILIES.includes(family))members.push({node,place,family});
+  }
+  if(!members.length)return [...nodes];
+  const opening=administrativeOpening([...places.values()].map(place=>place.administrative).concat([...otherAssignments]),level,keepOpen);
+  const areas=new Map<string,{area:AdministrativeAreaRef;members:Member[]}>();
+  for(const member of members){
+    const area=opening.collapsedInto(member.place.administrative);if(!area)continue;
+    const entry=areas.get(area.id)??{area,members:[]};entry.members.push(member);areas.set(area.id,entry);
   }
   const grouped=new Set<string>(),out:MapNodeV1[]=[];
-  const group=(entry:Entry,opens:number)=>{
+  for(const entry of areas.values()){
     for(const member of entry.members)grouped.add(member.node.key);
-    const members=[...entry.members].sort((a,b)=>a.node.key.localeCompare(b.node.key)),bounds=members.map(m=>m.node.bounds);
-    out.push({kind:'COUNT_GROUP',key:`area:${entry.area.id}`,point:entry.area.label,
-      bounds:[[Math.min(...bounds.map(b=>b[0][0])),Math.min(...bounds.map(b=>b[0][1]))],[Math.max(...bounds.map(b=>b[1][0])),Math.max(...bounds.map(b=>b[1][1]))]],
-      immediateMemberCount:members.length,underlyingPlaceCount:members.reduce((sum,m)=>sum+m.node.underlyingPlaceCount,0),
-      children:members.map(m=>({key:m.node.key,placeId:m.node.placeId,name:m.place.name,kind:m.place.kind,point:m.node.point,
+    const sorted=[...entry.members].sort((a,b)=>a.node.key.localeCompare(b.node.key));
+    out.push({kind:'COUNT_GROUP',key:`area:${entry.area.id}`,point:entry.area.label,bounds:unionBounds(sorted.map(m=>m.node.bounds)),
+      immediateMemberCount:sorted.length,underlyingPlaceCount:sorted.reduce((sum,m)=>sum+m.node.underlyingPlaceCount,0),
+      children:sorted.map(m=>({key:m.node.key,placeId:m.node.placeId,name:m.place.name,kind:m.place.kind,point:m.node.point,
         underlyingPlaceCount:m.node.underlyingPlaceCount,family:m.family})),
-      nextExpansionZoom:Math.min(MAX_ZOOM,Math.ceil(Math.max(opens,level)*100+1)/100),
+      nextExpansionZoom:opensNode(opening.opensAt(entry.area),level),
       area:{id:entry.area.id,level:entry.area.level,name:entry.area.name}});
-  };
-  for(const country of countries.values()){
-    const opens=countryOpenZoom(country.area,[...country.regions.values()].map(region=>region.area.label),MARKER_FOOTPRINT_PIXELS.PLACE);
-    if(level<opens&&!keepOpen.has(country.area.id)){group(country,opens);continue;}
-    for(const region of country.regions.values()){
-      const regionOpens=Math.max(opens+ADMINISTRATIVE_REGION_BAND_ZOOMS,administrativeOpenZoom(region.area.openBounds));
-      if(level<regionOpens&&!keepOpen.has(region.area.id))group(region,regionOpens);
-    }
   }
   return grouped.size?[...nodes.filter(node=>!grouped.has(node.key)),...out]:[...nodes];
+}
+
+/**
+ * Search areas and opportunities (user, 2026-11-13): they group exactly like every other marker, but each family only
+ * with itself. At far zooms each collapses into its country or region (the same administrativeOpening as places) as
+ * its own marker beside the area's place group: search areas to the left, opportunities to the right
+ * (DISCOVERY_SLOT_PIXELS). Closer in, markers of one family that overlap at their drawn size join a group that splits
+ * at the zoom where they part. An item may stand for several records (`weight`, a server aggregate); such an item is
+ * always a group.
+ */
+export type DiscoveryFamily='SEARCH_AREA'|'CANDIDATE';
+export type DiscoveryItem={key:string;family:DiscoveryFamily;point:Point;weight:number;bounds?:[Point,Point]|undefined;
+  /** A server cell must open before it can be selected, even when it contains only one record. */
+  aggregate?:boolean|undefined;
+  administrative?:AdministrativeAssignment|undefined};
+export type DiscoveryNode={key:string;family:DiscoveryFamily;kind:'SINGLE'|'GROUP';point:Point;
+  /** Screen offset from `point` in CSS pixels: an area's discovery markers sit beside its place group. */
+  offset:[number,number];count:number;bounds:[Point,Point];
+  /** The items it holds (all of them for a group made from individual records; a single holds itself). */
+  itemKeys:string[];nextExpansionZoom:number|null;area?:{id:string;level:0|1;name:string}|undefined};
+export const DISCOVERY_SLOT_PIXELS=38;
+const DISCOVERY_SLOTS:Readonly<Record<DiscoveryFamily,number>>={SEARCH_AREA:-1,CANDIDATE:1};
+/** A short stable key for a group of many members. */
+function digest(text:string):string{let a=0x811c9dc5,b=0x01000193;for(let i=0;i<text.length;i++){const c=text.charCodeAt(i);a=Math.imul(a^c,16777619);b=Math.imul(b^c,2246822519);}
+  return (a>>>0).toString(36)+(b>>>0).toString(36);}
+export function discoveryNodes(items:readonly DiscoveryItem[],zoom:number,options:{
+  /** Assignments of the other markers on the map (the places), so every family opens at the same zoom. */
+  otherAssignments?:Iterable<AdministrativeAssignment|undefined>;keepOpen?:ReadonlySet<string>;
+  /** Whole-area totals (`${areaId}|${family}`), when the items hold only part of an area (a server summary). */
+  areaTotals?:ReadonlyMap<string,number>;
+}={}):DiscoveryNode[]{
+  const level=Math.max(0,Math.min(MAX_ZOOM,zoom));
+  const opening=administrativeOpening([...items.map(item=>item.administrative),...(options.otherAssignments??[])],level,options.keepOpen);
+  const areas=new Map<string,{area:AdministrativeAreaRef;family:DiscoveryFamily;items:DiscoveryItem[]}>(),loose:DiscoveryItem[]=[];
+  for(const item of items){
+    const area=opening.collapsedInto(item.administrative);
+    if(!area){loose.push(item);continue;}
+    const key=`${area.id}|${item.family}`,entry=areas.get(key)??{area,family:item.family,items:[]};entry.items.push(item);areas.set(key,entry);
+  }
+  const bounds=(item:DiscoveryItem):[Point,Point]=>item.bounds??[[...item.point],[...item.point]];
+  const out:DiscoveryNode[]=[];
+  for(const [key,entry] of areas)out.push({key:`area:${key}`,family:entry.family,kind:'GROUP',point:entry.area.label,
+    offset:[DISCOVERY_SLOTS[entry.family]*DISCOVERY_SLOT_PIXELS,0],
+    count:options.areaTotals?.get(key)??entry.items.reduce((sum,item)=>sum+item.weight,0),bounds:unionBounds(entry.items.map(bounds)),
+    itemKeys:entry.items.map(item=>item.key).sort(),nextExpansionZoom:opensNode(opening.opensAt(entry.area),level),
+    area:{id:entry.area.id,level:entry.area.level,name:entry.area.name}});
+  const footprint=(item:DiscoveryItem)=>item.family==='CANDIDATE'&&item.weight<=1&&!item.aggregate?MARKER_FOOTPRINT_PIXELS.CANDIDATE:MARKER_FOOTPRINT_PIXELS.SEARCH_AREA;
+  const at=(item:DiscoveryItem)=>({point:item.point,footprint:footprint(item)}),joins=(a:DiscoveryItem,b:DiscoveryItem)=>groupsWith(a.family,b.family);
+  for(const partition of collisionPartitions(loose,level,at,joins)){
+    partition.sort((a,b)=>a.key.localeCompare(b.key));
+    const first=partition[0]!,weight=partition.reduce((sum,item)=>sum+item.weight,0);
+    if(partition.length===1&&first.weight<=1&&!first.aggregate){out.push({key:first.key,family:first.family,kind:'SINGLE',point:first.point,offset:[0,0],count:1,
+      bounds:bounds(first),itemKeys:[first.key],nextExpansionZoom:null});continue;}
+    const origin=first.point[0];
+    const unwrapped=partition.map(item=>[origin+((item.point[0]-origin+540)%360)-180,item.point[1]] as Point);
+    const longitude=unwrapped.reduce((sum,p,i)=>sum+p[0]*partition[i]!.weight,0)/weight;
+    const latitude=unwrapped.reduce((sum,p,i)=>sum+p[1]*partition[i]!.weight,0)/weight;
+    let split:number|null=null;
+    if(partition.length>1&&unwrapped.some(p=>p[0]!==unwrapped[0]![0]||p[1]!==unwrapped[0]![1]))for(let next=Math.floor(level)+1;next<=MAX_ZOOM;next++){
+      if(collisionPartitions(partition,next,at,joins).length>1){split=next;break;}
+    }
+    // An aggregate always has more to show one zoom closer: the server's cells shrink with the zoom.
+    if(split===null&&level<MAX_ZOOM&&partition.some(item=>item.weight>1||item.aggregate))split=Math.min(MAX_ZOOM,Math.floor(level)+1);
+    const keys=partition.map(item=>item.key);
+    out.push({key:`group:${first.family}:${keys.length>8?digest(keys.join(':')):keys.join(':')}`,family:first.family,kind:'GROUP',
+      point:[((longitude+540)%360)-180,latitude],offset:[0,0],count:weight,bounds:unionBounds(partition.map(bounds)),itemKeys:keys,nextExpansionZoom:split});
+  }
+  return out.sort((a,b)=>a.key.localeCompare(b.key));
 }
 
 /** Members per family, in the fixed family order, for a group marker's ring. */

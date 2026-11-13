@@ -1,5 +1,5 @@
 import { Fragment, useId, type ReactNode } from "react";
-import { LEGEND_SYMBOL_SIZE, OPPORTUNITY_COLOR, OPPORTUNITY_SCALE, SEARCH_LENS_COLOR, lensArtBox, markerGeometry, markerOutlines, placeArtworkPresentation, protectionGearPresentation,
+import { LEGEND_SYMBOL_SIZE, OPPORTUNITY_BADGE, OPPORTUNITY_COLOR, OPPORTUNITY_SCALE, SEARCH_LENS_COLOR, lensArtBox, markerGeometry, markerOutlines, opportunityBadgeGeometry, placeArtworkPresentation, protectionGearPresentation,
   type PlaceArtworkKey, type SearchState, type StageBadge } from "./map/place-artwork.js";
 import {protectionGearGeometry as gear,protectionGearOutlines} from "./map/protection-gear.js";
 
@@ -18,7 +18,7 @@ function OutlineFilter({id,rings}:{id:string;rings:readonly {color:string;width:
 /**
  * DOM twin of placeMarkerImage: the same 40-unit geometry, centred on the point. Places show their artwork with a
  * white outline (or filling a disc) and a lifecycle badge; opportunities the same artwork with an amber outline at
- * 75%; search areas a magnifying glass with what is searched for in its glass.
+ * 75% and the Opportunities "?" badge; search areas a magnifying glass with what is searched for in its glass.
  */
 export function PlaceArtworkSymbol({ artwork, badge, size = LEGEND_SYMBOL_SIZE, searchState = "OPEN" }: {
   artwork: PlaceArtworkKey; badge?: StageBadge | undefined; size?: number; searchState?: SearchState;
@@ -46,7 +46,10 @@ export function PlaceArtworkSymbol({ artwork, badge, size = LEGEND_SYMBOL_SIZE, 
   }
   const opportunity = presentation.role === "OPPORTUNITY", ring = opportunity ? OPPORTUNITY_COLOR : presentation.ring;
   const rings = markerOutlines(artwork);
-  return svg(<g transform={opportunity ? `translate(${centre.cx} ${centre.cy}) scale(${OPPORTUNITY_SCALE}) translate(${-centre.cx} ${-centre.cy})` : undefined}>
+  const stage = (at: { cx: number; cy: number; r: number }, shown: StageBadge) => <><circle cx={at.cx} cy={at.cy} r={at.r} fill={shown.color} stroke="white" strokeWidth="1.6"/>
+    <text x={at.cx} y={at.cy + .5} dominantBaseline="central" textAnchor="middle" fill={shown.ink}
+      fontFamily="sans-serif" fontSize={Math.round(at.r * 1.6)} fontWeight="bold">{shown.glyph}</text></>;
+  return svg(<><g transform={opportunity ? `translate(${centre.cx} ${centre.cy}) scale(${OPPORTUNITY_SCALE}) translate(${-centre.cx} ${-centre.cy})` : undefined}>
     <defs><clipPath id={`${id}-disc`}><circle cx={centre.cx} cy={centre.cy} r={disc.r}/></clipPath><OutlineFilter id={`${id}-outline`} rings={rings}/>
       {presentation.protectionGear ? <OutlineFilter id={`${id}-gear`} rings={protectionGearOutlines}/> : null}</defs>
     {presentation.fillCircle ? <>
@@ -60,8 +63,8 @@ export function PlaceArtworkSymbol({ artwork, badge, size = LEGEND_SYMBOL_SIZE, 
     {presentation.protectionGear ? <image data-protection-gear={presentation.protectionGear}
       href={protectionGearPresentation[presentation.protectionGear].url} preserveAspectRatio="xMidYMid meet" filter={`url(#${id}-gear)`}
       x={gear.cx - gear.width / 2} y={gear.cy - gear.height / 2} width={gear.width} height={gear.height}/> : null}
-    {badge && presentation.role === "PLACE" ? <><circle cx={b.cx} cy={b.cy} r={b.r} fill={badge.color} stroke="white" strokeWidth="1.6"/>
-      <text x={b.cx} y={b.cy + .5} dominantBaseline="central" textAnchor="middle" fill={badge.ink}
-        fontFamily="sans-serif" fontSize={Math.round(b.r * 1.6)} fontWeight="bold">{badge.glyph}</text></> : null}
-  </g>);
+    {badge && presentation.role === "PLACE" ? stage(b, badge) : null}
+  </g>
+  {/* An opportunity always carries its badge at full size, at the corner of its 75% artwork (user, 2026-11-13). */}
+  {opportunity ? <g data-badge="opportunity">{stage(opportunityBadgeGeometry, badge ?? OPPORTUNITY_BADGE)}</g> : null}</>);
 }
