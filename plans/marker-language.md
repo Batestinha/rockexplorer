@@ -52,6 +52,22 @@ Labels sit below the artwork; they used to print over the chips.
 - Search areas get their target from `prospect.target` (`BOULDERS` | `CLIFFS`). Until Rockdev stores it, every
   search area searches for boulders.
 
+## Discovery groups (user, 2026-11-13)
+"Make search areas cluster into their own clusters NOT grouped with opportunities. Make them cluster into a neutral
+magnifying glass (no boulder or cliff) regardless if they are boulder or cliff search areas, they cluster together.
+Opportunities, instead of clustering into yellow circles, should probably somehow incorporate the yellow question mark
+lifecycle badge into them, not merely show a count."
+- **Search areas group only with search areas.** Boulder and cliff search areas group together. The group is a plain
+  magnifying glass (no artwork in its glass) holding the count.
+- **Opportunities group only with opportunities.** The group is the count on a white disc ringed in amber, carrying
+  the amber "?" Opportunities badge in the corner where a place carries its lifecycle badge. This replaces the yellow
+  circles that grew with the count.
+- Neither family joins the other or a place group. This replaces decision 2 of plans/marker-collapse-pipeline.md
+  ("detector candidates and search areas share groups with confirmed places").
+- Both are drawn at the marker size (44 px), with a navy ring when the group holds the selection.
+- `discoveryGroupImage` / `discoveryGroupImageId` (group-artwork.ts) draw them for MapLibre, Google 3D and Cesium;
+  `DiscoveryGroupSymbol` is the legend twin. Rockdev clusters each family in its own index until pipeline step 2.
+
 ## Grouping
 This follows plans/marker-collapse-pipeline.md (sidecar-57 owns the pipeline):
 - Zooming splits a group exactly where its members stop overlapping.

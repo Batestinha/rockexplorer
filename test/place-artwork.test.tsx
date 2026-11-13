@@ -5,7 +5,8 @@ import {readFile} from 'node:fs/promises';
 import path from 'node:path';
 import {candidateArtwork,placeArtwork,placeArtworkPresentation} from '../src/map/place-artwork.js';
 import {candidateStatusPresentation,lifecyclePresentation} from '../src/map/presentation-registry.js';
-import {compactCount,groupCounts} from '../src/map/group-artwork.js';
+import {compactCount,discoveryGroupImageId,groupCounts,groupImageFactory,parseDiscoveryGroupImageId} from '../src/map/group-artwork.js';
+import {DiscoveryGroupSymbol} from '../src/DiscoveryGroupSymbol.js';
 import {renderToStaticMarkup} from 'react-dom/server';
 import {PlaceSymbol} from '../src/PlaceSymbol.js';
 import {PlaceArtworkSymbol} from '../src/PlaceArtworkSymbol.js';
@@ -46,6 +47,26 @@ describe('place artwork',()=>{
     expect(groupCounts(5,{PLACE:3,GYM:1,SEARCH_AREA:1,CANDIDATE:0})).toEqual({places:5,opportunities:0});
     expect(groupCounts(86,{PLACE:0,GYM:0,SEARCH_AREA:0,CANDIDATE:86})).toEqual({places:0,opportunities:86});
     expect([999,1000,1234,9999,12_345,2_000_000].map(compactCount)).toEqual(['999','1k','1.2k','9.9k','12k','1M+']);
+  });
+  it('names search-area and opportunity groups apart, by abbreviated count (user, 2026-11-13)',()=>{
+    expect(discoveryGroupImageId('SEARCH_AREA',3)).toBe('rockexplorer-discovery-group:SEARCH_AREA:3:0');
+    expect(discoveryGroupImageId('OPPORTUNITY',1234,true)).toBe('rockexplorer-discovery-group:OPPORTUNITY:1.2k:1');
+    // MapLibre and supercluster hand over point_count_abbreviated as is.
+    expect(parseDiscoveryGroupImageId('rockexplorer-discovery-group:OPPORTUNITY:12k:0')).toEqual({family:'OPPORTUNITY',label:'12k',selected:false});
+    expect(parseDiscoveryGroupImageId('rockexplorer-discovery-group:SEARCH_AREA:24:1')).toEqual({family:'SEARCH_AREA',label:'24',selected:true});
+    for(const id of ['rockexplorer-discovery-group:CANDIDATE:3:0','rockexplorer-discovery-group:SEARCH_AREA:3','rockexplorer-discovery-group:SEARCH_AREA:x:0',
+      'rockexplorer-discovery-group:OPPORTUNITY:123456:0','rockdev-opportunity-cluster:3:0'])expect(parseDiscoveryGroupImageId(id)).toBeUndefined();
+    expect(groupImageFactory(discoveryGroupImageId('SEARCH_AREA',7))).toBeTypeOf('function');
+    expect(groupImageFactory('rockexplorer-discovery-group:SEARCH_AREA:x:0')).toBeUndefined();
+  });
+  it('draws a search-area group as a plain magnifying glass and an opportunity group with the ? badge',()=>{
+    const search=renderToStaticMarkup(<DiscoveryGroupSymbol family="SEARCH_AREA" label="5"/>);
+    expect(search).toContain('data-family="SEARCH_AREA"');expect(search).toContain('>5</text>');
+    // Neutral: no boulder or cliff artwork in the glass, and no badge.
+    expect(search).not.toContain('<image');expect(search).not.toContain('>?</text>');
+    const opportunities=renderToStaticMarkup(<DiscoveryGroupSymbol family="OPPORTUNITY" label="86"/>);
+    expect(opportunities).toContain('>86</text>');expect(opportunities).toContain(`>${candidateStatusPresentation.UNREVIEWED.glyph}</text>`);
+    expect(opportunities).toContain(`fill="${candidateStatusPresentation.UNREVIEWED.color}"`);
   });
   it('keeps the generated text module in step with the artwork files',async()=>{
     expect(await readFile(path.resolve(import.meta.dirname,'../src/map/place-artwork-svg.ts'),'utf8')).toBe(await placeArtworkModule());
