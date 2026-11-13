@@ -1,6 +1,6 @@
 import {randomUUID} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
-import {beforeAll,afterAll,describe,it,expect} from 'vitest';
+import {beforeAll,afterAll,describe,it,expect,vi} from 'vitest';
 import pg from 'pg';
 import {ClimbingStore} from '../src/store.js';
 import {SourceProjector} from '../src/source-projection.js';
@@ -30,6 +30,15 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
   afterAll(async()=>{await pool?.end();if(admin&&database){await admin.query(`DROP DATABASE ${database}`);await admin.end();}});
   it('commits the whole hierarchy once, retains independent approximate evidence, and rolls back failed projections',async()=>{
     const store=new ClimbingStore(pool),projector=new SourceProjector(store),payload=sourcePayload();
+    const snapshots=new WeakMap<object,string>(),read=store.sourceSnapshot.bind(store),persist=store.projectSources.bind(store);
+    const fingerprint=(snapshot:Awaited<ReturnType<typeof read>>)=>canonicalHash({states:[...snapshot.states],aliases:[...snapshot.aliases]});
+    vi.spyOn(store,'sourceSnapshot').mockImplementation(async client=>{
+      const snapshot=await read(client);snapshots.set(snapshot,fingerprint(snapshot));return snapshot;
+    });
+    vi.spyOn(store,'projectSources').mockImplementation(async(client,actor,mutation,inputs,snapshot)=>{
+      expect(snapshot?.client).toBe(client);expect(fingerprint(snapshot!)).toBe(snapshots.get(snapshot!));
+      return persist(client,actor,mutation,inputs,snapshot);
+    });
     payload.facts.push({...structuredClone(payload.facts[0]!),observationId:'source-position',revisionId:randomUUID(),field:'spatial_observation',value:sourcePointValue('boulder',[-8,39],120)});
     for(const fact of payload.facts){fact.factSha256=canonicalHash(reviewedFactHashInput(fact));fact.approval.factSha256=fact.factSha256;}
     const authorizationId=randomUUID(),authority:DeliveryAuthority={kind:'HUMAN',authorizationId,

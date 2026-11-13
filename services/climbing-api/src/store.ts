@@ -30,6 +30,7 @@ import {REPLICA_OUTLINE_SCOPE,outlineScopeKey} from './outline-reconciler.js';
 export type CoreActor={id:string;decisionId:string;scope?:readonly Visibility[];authorizations?:{permission:string;decisionId:string}[]};
 export type CoreReceipt={record:ClimbingRecord;sequence:string;replayed:boolean};
 export type SourceContribution={id:string;contribution:Contribution;aliases:string[]};
+export type SourceSnapshot={client:PoolClient;states:Map<string,RecordState>;aliases:Map<string,string>};
 const digest=(value:unknown)=>createHash('sha256').update(canonicalValue(value)).digest('hex');
 export class CoreUnavailable extends Error{}
 const visible=(includeArchived:boolean)=>`id IN(SELECT id FROM climbing.${includeArchived?'editor_readable_ids':'readable_ids'}($1::text[]))`;
@@ -38,6 +39,7 @@ const visible=(includeArchived:boolean)=>`id IN(SELECT id FROM climbing.${includ
  * its credentials. A write, its aliases, history and acknowledgement commit once. */
 export class ClimbingStore{
   private readonly explorerCache=new Map<string,{sequence:string;builtAt:number;settled:boolean;value:Promise<ClimbingExplorerIndex>}>();
+  private explorerBuild:Promise<unknown>=Promise.resolve();
   /** How long a snapshot is still served when only service deliveries changed the graph since it was built. A
    * person's edit always shows at once; an import shows within this, instead of every delivery rebuilding the
    * whole snapshot while someone pans the editor map. */
@@ -182,21 +184,33 @@ export class ClimbingStore{
   }
   /** Counts, paths, aliases, media and access all come from one authorized
    * snapshot. Application-side pagination cannot race a visibility change. */
-  async explorer(visibilities:readonly Visibility[],includeArchived=false){
+  async explorer(visibilities:readonly Visibility[],includeArchived=false):Promise<ClimbingExplorerIndex>{
     // Authorization still runs for every request. Reuse only an identical audience/archive projection at the exact
     // committed owner epoch, and share concurrent builds so opening several widgets cannot multiply it. A request
     // waiting for a shared build holds no connection: only the build does, so a burst cannot drain the pool.
     const sequence=(await this.pool.query('SELECT coalesce(max(sequence),0)::text sequence FROM climbing.changes')).rows[0].sequence as string;
     const scope=JSON.stringify([[...new Set(visibilities)].sort(),includeArchived]);
     let cached=this.explorerCache.get(scope);
+    // A newer epoch waits for the existing build before checking visibility
+    // and human changes again. Replacing a pending entry used to leave several
+    // full snapshots building at once while deliveries advanced the epoch.
+    if(cached&&!cached.settled&&cached.sequence!==sequence){
+      try{await cached.value;}catch(error){if(this.explorerCache.get(scope)===cached)this.explorerCache.delete(scope);throw error;}
+      return this.explorer(visibilities,includeArchived);
+    }
     if(cached&&cached.sequence!==sequence&&cached.settled&&Date.now()-cached.builtAt<ClimbingStore.SERVICE_STALENESS_MS&&
       !(await this.pool.query(`SELECT EXISTS(SELECT 1 FROM climbing.changes WHERE sequence>$1::bigint AND sequence<=$2::bigint
         AND actor NOT LIKE 'service:%') human`,[cached.sequence,sequence])).rows[0].human)
       return cached.value;
     if(cached?.sequence!==sequence){
+      // Audience scopes stay separate, but only one snapshot is built at a
+      // time across them. A failed build releases the queue for the next scope.
+      const build=this.explorerBuild.then(()=>this.buildExplorer(visibilities,includeArchived));
+      this.explorerBuild=build.then(()=>undefined,()=>undefined);
       const entry:{sequence:string;builtAt:number;settled:boolean;value:Promise<ClimbingExplorerIndex>}=
-        {sequence,builtAt:Date.now(),settled:false,value:this.buildExplorer(visibilities,includeArchived)};
-      entry.value.then(()=>{entry.settled=true;},()=>undefined);
+        {sequence,builtAt:Date.now(),settled:false,value:build.then(result=>{
+          entry.sequence=result.sequence;entry.settled=true;return result.value;
+        })};
       cached=entry;this.explorerCache.set(scope,cached);
     }
     try{return await cached.value;}catch(error){if(this.explorerCache.get(scope)===cached)this.explorerCache.delete(scope);throw error;}
@@ -209,7 +223,7 @@ export class ClimbingStore{
       await client.query("SET LOCAL statement_timeout='15s'");
       const sequence=(await client.query('SELECT coalesce(max(sequence),0)::text sequence FROM climbing.changes')).rows[0].sequence as string;
       const result=await this.explorerSnapshot(client,visibilities,includeArchived,sequence);
-      await client.query('COMMIT');return result;
+      await client.query('COMMIT');return {sequence,value:result};
     }catch(error){await client.query('ROLLBACK').catch(()=>undefined);throw error;}finally{client.release();}
   }
   private async explorerSnapshot(client:PoolClient,visibilities:readonly Visibility[],includeArchived:boolean,sequence:string){
@@ -335,12 +349,18 @@ export class ClimbingStore{
   /** Called only inside the owner's source-ledger transaction, holding the
    * climbing write lock. Parents, children and generated access components are
    * checked as one graph, so producer array order cannot create half a tree. */
-  async projectSources(client:PoolClient,actor:CoreActor,mutationId:string,inputs:readonly SourceContribution[]){
-    if(inputs.length>5000)throw Error('Source projection exceeds its transaction bound');
-    const current=await this.loadGraph(client);
+  async sourceSnapshot(client:PoolClient):Promise<SourceSnapshot>{
+    const states=await this.loadGraph(client);
     const aliasRows=(await client.query('SELECT alias,record_id FROM climbing.aliases LIMIT 250001')).rows;
     if(aliasRows.length>250000)throw Error('Source aliases exceed their transaction bound');
     const aliases=new Map<string,string>(aliasRows.map(row=>[row.alias,row.record_id]));
+    return {client,states,aliases};
+  }
+  async projectSources(client:PoolClient,actor:CoreActor,mutationId:string,inputs:readonly SourceContribution[],snapshot?:SourceSnapshot){
+    if(inputs.length>5000)throw Error('Source projection exceeds its transaction bound');
+    if(snapshot&&snapshot.client!==client)throw Error('Source snapshot belongs to another transaction client');
+    const {states:current,aliases:retainedAliases}=snapshot??await this.sourceSnapshot(client);
+    const aliases=new Map(retainedAliases);
     const adopted=new Map<string,string>(),changed=new Map<string,RecordState>();
     for(const input of inputs){
       const id=aliases.get(input.id)??input.id;RecordIdSchema.parse(id);

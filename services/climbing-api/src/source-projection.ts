@@ -2,8 +2,9 @@ import type {PoolClient} from 'pg';
 import type {SourcePlace} from '../../../dist/source-place-tree.js';
 import {sourceSubjectPlace,type SourceSubjectFact} from '../../../dist/source-subject.js';
 import {PARENT_KINDS,PolygonSchema,type ClimbingKind,type Visibility} from '../../../dist/climbing/model.js';
-import {RecordStateSchema,canonicalValue,contribute,newSourceRecord,type RecordState,type Contribution} from '../../../dist/climbing/record-state.js';
-import {ReviewedFactRevisionV1Schema,type ReviewedFactsEnvelope} from '../../../dist/climbing/spatial-observations.js';
+import {canonicalValue,contribute,newSourceRecord,type RecordState,type Contribution} from '../../../dist/climbing/record-state.js';
+import type {ReviewedFactsEnvelope} from '../../../dist/climbing/spatial-observations.js';
+import {sourceProjectionHeads} from './source-projection-input.js';
 import {ClimbingStore,type CoreActor,type SourceContribution} from './store.js';
 import {emptySourceFields,sourceRecordContribution,sourceRecordKind,sourceScalarFacts,type CurrentSourceFact} from './source-record.js';
 import {canonicalHash} from './canonical-hash.js';
@@ -366,18 +367,10 @@ export class SourceProjector{
   /** Without an approach network, imported lines only reuse authored trails; the owner reports that once at startup. */
   constructor(private readonly store:ClimbingStore,private readonly approachNetwork?:ImportApproachNetwork){}
   async project(client:PoolClient,input:{payload:ReviewedFactsEnvelope;subjects:string[];actor:CoreActor}){
-    const rows=(await client.query('SELECT source_system,source_id,sequence,received_at,fact FROM climbing.current_source_facts ORDER BY sequence LIMIT 100001')).rows;
-    if(rows.length>100000)throw Error('Source projection exceeds its fact bound');
-    const recordRows=(await client.query('SELECT state FROM climbing.records LIMIT 50001')).rows;
-    if(recordRows.length>50000)throw Error('Source projection exceeds its record bound');
-    const aliasRows=(await client.query('SELECT alias,record_id FROM climbing.aliases LIMIT 250001')).rows;
-    if(aliasRows.length>250000)throw Error('Source projection exceeds its alias bound');
-    const states=new Map(recordRows.map(row=>{const state=RecordStateSchema.parse(row.state);return [state.record.id,state];}));
-    const heads=rows.map(row=>({sourceSystem:row.source_system as SourceHead['sourceSystem'],sourceId:row.source_id as string,
-      sequence:Number(row.sequence),receivedAt:new Date(row.received_at).toISOString(),fact:ReviewedFactRevisionV1Schema.parse(row.fact)}));
-    const aliases=new Map<string,string>(aliasRows.map(row=>[row.alias,row.record_id]));
+    const heads=await sourceProjectionHeads(client),snapshot=await this.store.sourceSnapshot(client);
+    const {states,aliases}=snapshot;
     // Network shards are fetched (and cached per process) before the plan, which stays synchronous.
     const approachNetwork=this.approachNetwork?await this.approachNetwork.forLines(importedApproachLines(heads,states)):undefined;
-    await this.store.projectSources(client,input.actor,input.payload.idempotencyKey,planSourceProjection(heads,states,aliases,{approachNetwork}));
+    await this.store.projectSources(client,input.actor,input.payload.idempotencyKey,planSourceProjection(heads,states,aliases,{approachNetwork}),snapshot);
   }
 }

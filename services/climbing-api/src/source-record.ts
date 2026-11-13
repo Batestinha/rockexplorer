@@ -1,5 +1,6 @@
 import {ClimbingKindSchema,DevelopmentStageSchema,RecordFieldsSchema,PolygonSchema,type ClimbingKind,type RecordFields} from '../../../dist/climbing/model.js';
-import {SourceSpatialObservationV1Schema,type ReviewedFactRevisionV1} from '../../../dist/climbing/spatial-observations.js';
+import {SourceSpatialObservationV1Schema} from '../../../dist/climbing/spatial-observations.js';
+import type {SourceProjectionFact} from './source-projection-input.js';
 import {CharacteristicMutationValueSchema} from '../../../dist/climbing/characteristics.js';
 import {assertClimbingCharacteristics,canonicalSourceKind} from '../../../dist/climbing/characteristic-registry.js';
 import {SourceCharacteristicClaimSchema} from '../../../dist/climbing/source-claims.js';
@@ -11,7 +12,7 @@ import {RopedClimbSchema,CliffDetailsSchema,isClimb,isRopedClimb,emptyRopedClimb
 import {canonicalValue,type Contribution} from '../../../dist/climbing/record-state.js';
 import {unsupportedSourceGuess} from './source-integrity.js';
 
-export type CurrentSourceFact={sequence:number;receivedAt:string;fact:ReviewedFactRevisionV1};
+export type CurrentSourceFact={sequence:number;receivedAt:string;fact:SourceProjectionFact};
 export const sourceRecordKind=(value:string):ClimbingKind=>ClimbingKindSchema.parse(canonicalSourceKind(value));
 const ProblemValue=z.object({name:z.string().max(240).nullable(),description:z.string().max(100_000).nullable(),
   gradeValue:z.string().max(100).nullable(),gradeSystem:z.string().max(100).nullable()}).passthrough();
