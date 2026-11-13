@@ -150,7 +150,7 @@ export function administrativeOpening(assignments:Iterable<AdministrativeAssignm
     for(const region of country.regions.values())
       opens.set(region.id,Math.max(countryOpens+ADMINISTRATIVE_REGION_BAND_ZOOMS,administrativeOpenZoom(region.openBounds)));
   }
-  const closed=(area:AdministrativeAreaRef)=>fits.has(area.id)?Number(level.toFixed(5))<=Number(fits.get(area.id)!.toFixed(5)):
+  const closed=(area:AdministrativeAreaRef)=>fits.has(area.id)?level<MAX_ZOOM&&Number(level.toFixed(5))<=Number(fits.get(area.id)!.toFixed(5)):
     level<(opens.get(area.id)??0)&&!keepOpen.has(area.id);
   return {
     collapsedInto:assignment=>!assignment?null:closed(assignment.country)?assignment.country:assignment.region&&closed(assignment.region)?assignment.region:null,
