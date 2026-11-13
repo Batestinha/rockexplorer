@@ -2,7 +2,7 @@ import {describe,it,expect} from 'vitest';
 import {hierarchyContext,type FootprintPlace} from '../src/map/container-footprints.js';
 import {buildMapNodesV1,MAP_PLACE_EXPANSION_ZOOMS} from '../src/map/hierarchy.js';
 import {sectorAccess} from '../src/map/access-visibility.js';
-import {containerSelection,containerExploreMaximumZoom} from '../src/map/selection-camera.js';
+import {containerSelection,containerExploreMaximumZoom,placeSelection,OBJECT_SELECTION_ZOOM} from '../src/map/selection-camera.js';
 import {containerFootprintGeoJson} from '../src/map/container-footprints.js';
 import {containerZoomSteps} from '../src/map/container-zoom.js';
 const place=(placeId:string,kind:FootprintPlace['kind'],parentPlaceId:string|null):FootprintPlace=>({placeId,kind,parentPlaceId,name:placeId,labelPoint:{coordinates:[-9,38]},location:{coordinates:[-9,38]},footprint:{type:'Polygon',coordinates:[[[-9.01,37.99],[-8.99,37.99],[-8.99,38.01],[-9.01,37.99]]]}});
@@ -91,6 +91,14 @@ const desktop={left:72,right:Math.min(440,1440*.4),top:88,bottom:72};
 const sectorAt=(placeId:string,half:number):FootprintPlace=>({placeId,kind:'SECTOR',parentPlaceId:null,name:placeId,labelPoint:{coordinates:[-9,38]},location:{coordinates:[-9,38]},
   footprint:{type:'Polygon',coordinates:[[[-9-half,38-half],[-9+half,38-half],[-9+half,38+half],[-9-half,38+half],[-9-half,38-half]]]}});
 describe('container open framing (user 2026-11-13)',()=>{
+ it.each(['BOULDER','CLIMBING_FACILITY'] as const)('opens a %s at the same moderate object zoom, regardless of prior zoom or footprint size',kind=>{
+  for(const half of [0.000001,.01])for(const zoom of [4,16,22]){
+   const object={...sectorAt('object',half),kind},selection=placeSelection(object)!;
+   expect(containerSelection(object)).toBeUndefined();
+   const {map,eased}=fakeMap(zoom);exploreMapNode(map,selection.node,{fitBounds:true,maximumZoom:selection.maximumZoom});
+   expect(eased).toHaveLength(1);expect(eased[0]).toMatchObject({zoom:OBJECT_SELECTION_ZOOM,center:[-9,38]});
+  }
+ });
  it('crosses the sector footprint fit boundary while retaining its access bounds as metadata',()=>{
   const access={parkings:[{id:'p1',name:'P1',coordinate:[-9.03,37.985] as [number,number]},{id:'p2',name:'P2',coordinate:[-8.975,38.02] as [number,number]}],
    lines:[{id:'a',name:'A',coordinates:[[-9.03,37.985],[-9.2,38.3],[-9,38]] as [number,number][]}]};

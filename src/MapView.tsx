@@ -5,7 +5,7 @@ import {updateHitHighlight} from './map/hit-highlight.js';
 import {setMapSourceData} from './map/source-data.js';
 import {attachAccessPresentation,ACCESS_SOURCE,ACCESS_PATH_LAYER,type ExplorerAccess,type ExplorerApproachLine,type ExplorerParkingMarker} from './map/access-presentation.js';
 import {updateContainerFootprints,CONTAINER_SOURCE,type MapContainerFootprint,type ContainerBoundaryColors} from './map/container-footprints.js';
-import {exploreMapNode,mapHierarchyViewport} from './map/selection-camera.js';
+import {exploreMapNode,mapHierarchyViewport,OBJECT_SELECTION_ZOOM} from './map/selection-camera.js';
 import type {MapNodeV1} from './map/hierarchy.js';
 import {useEffect,useLayoutEffect,useRef,useState,type ReactNode} from 'react';
 import {Alert,Button} from 'antd';
@@ -228,15 +228,13 @@ export function MapView(props:MapViewProps){
   useEffect(()=>{const instance=map.current;if(!instance)return;instance.setMaxPitch(props.allowPitch?props.maxPitch??60:0);if(!props.allowPitch&&instance.getPitch())instance.easeTo({pitch:0,duration:300});},[props.allowPitch,props.maxPitch,revision]);
   useEffect(()=>{if(map.current)map.current.getCanvas().style.cursor=props.cursor??'';},[props.cursor]);
   const focused=useRef<string|null|undefined>(undefined);
-  const openedSelection=useRef<typeof props.selectionNode>(undefined);
-  useEffect(()=>{if(!props.selectedId){const closing=openedSelection.current;openedSelection.current=undefined;focused.current=null;
-      if(map.current&&closing)exploreMapNode(map.current,closing.node,{fitBounds:true,direction:'close',bottomInset:props.bottomInset??0});return;}
-    openedSelection.current=props.selectionNode;
+  // Dismissing a selection only clears its focus identity; the camera stays where the user left it.
+  useEffect(()=>{if(!props.selectedId){focused.current=null;return;}
     const instance=map.current,bounds=geometryBounds(props.selectedGeometry);
     const focusKey=props.selectedId+':'+JSON.stringify(props.selectionNode?.node.containerBounds??props.selectionNode?.node.bounds??bounds);
     if(!instance||!bounds||focused.current===focusKey)return;focused.current=focusKey;privateCamera.current=false;centred.current=false;
     if(props.selectionNode){exploreMapNode(instance,props.selectionNode.node,{fitBounds:true,...(props.selectionNode.maximumZoom!==undefined?{maximumZoom:props.selectionNode.maximumZoom}:{}),...(props.bottomInset!==undefined?{bottomInset:props.bottomInset}:{})});return;}
-    if(bounds[0]===bounds[2]&&bounds[1]===bounds[3])instance.easeTo({center:[bounds[0],bounds[1]],zoom:Math.max(instance.getZoom(),16),duration:300});
+    if(bounds[0]===bounds[2]&&bounds[1]===bounds[3])instance.easeTo({center:[bounds[0],bounds[1]],zoom:OBJECT_SELECTION_ZOOM,duration:300});
     else instance.fitBounds([[bounds[0],bounds[1]],[bounds[2],bounds[3]]],{padding:65,maxZoom:18,duration:350});
   },[props.selectedId,props.selectedGeometry,props.selectionNode,revision]);
   const explored=useRef<number|undefined>(undefined);
