@@ -12,7 +12,7 @@ import {contribute,newSourceRecord,editRecord} from '../src/climbing/record-stat
 import {learningEligibility,cliffLearningEligibility} from '../src/climbing/learning.js';
 import {placeArtwork} from '../src/map/place-artwork.js';
 import {buildMapNodesV1} from '../src/map/hierarchy.js';
-import {protectionGearGeometry,protectionGearSvg} from '../src/map/protection-gear.js';
+import {protectionGearGeometry,protectionGearOutlines,protectionGearSvg} from '../src/map/protection-gear.js';
 import {FacilityImportSchema,planFacilityImport,osmFacilityCandidate} from '../src/climbing/facility-import.js';
 import {readFileSync} from 'node:fs';
 
@@ -76,8 +76,10 @@ describe('public climbing facilities',()=>{
   expect(placeArtwork({...base,facility:gym().facility})).toBe('GYM_BOULDERING');
   expect(placeArtwork({...base,facility:{...base.facility,topRope:true}})).toBe('GYM_ROPED');
   expect(placeArtwork({...base,facility:{...gym().facility,lead:true}})).toBe('GYM_MIXED');
-  expect(protectionGearGeometry.width).toBeGreaterThan(protectionGearGeometry.height);
-  for(const svg of Object.values(protectionGearSvg))expect(svg).toContain('viewBox="0 0 48 40"');
+  // The glyphs are outlined, never set on a white pill, and large enough to read (user, 2026-11-12).
+  for(const svg of Object.values(protectionGearSvg)){expect(svg).not.toMatch(/<rect[^>]*rx="18.8"/u);expect(svg).toMatch(/viewBox="0 0 \d+ \d+"/u);}
+  expect(protectionGearOutlines.map(outline=>outline.color)).toEqual(['#263443','#ffffff']);
+  expect(protectionGearGeometry.height).toBeGreaterThanOrEqual(20);expect(protectionGearGeometry.width).toBeGreaterThanOrEqual(20);
  });
  it('keeps a gym visible independently of a closed geographic parent without double counting it',()=>{
   const places=[{placeId:'region',parentPlaceId:null,name:'Lisboa',kind:'REGION' as const,labelPoint:{coordinates:[-9.1,38.7] as [number,number]}},

@@ -5,6 +5,7 @@ import {useExplorerLanguage} from './ExplorerProvider.js';
 import {LegendToggleRow,SectorAccessLegend,type ExplorerLegendContent,type LegendGroup,type LegendToggle} from './MapLegend.js';
 import {PlaceSymbol,SketchOutlineSymbol,SketchRingSymbol,VeryRoughSymbol} from './PlaceSymbol.js';
 import {VERY_ROUGH_METRES} from './climbing/very-rough.js';
+import {DISCIPLINES,DISCIPLINE_COLORS,DISCIPLINE_LABELS} from './map/discipline-mix.js';
 import {lifecyclePresentation,placeKindPresentation} from './map/presentation-registry.js';
 import type {PlaceLifecycle} from './map/vocabulary.js';
 import {PlaceArtworkSymbol} from './PlaceArtworkSymbol.js';
@@ -20,6 +21,8 @@ export const LEGEND_PLACE_KINDS:readonly LegendPlaceKind[]=['BOULDER','CLIFF','C
 export type LegendContainerKind=Exclude<LegendPlaceKind,'BOULDER'|'CLIMBING_FACILITY'>;
 export const LEGEND_PLACES_DESCRIPTION='Climbing gyms, natural climbing and the sectors, areas and regions that organise it.';
 export const LEGEND_LIFECYCLE_DESCRIPTION='The picture identifies the object. The small badge shows the stage of a confirmed place; search areas and opportunities carry none.';
+/** What the rings around groups, regions, areas and sectors mean (user, 2026-11-12). */
+export const DISCIPLINE_RING_DESCRIPTION='Rings around groups, regions, areas and sectors show how much of each kind of climbing they hold. A gym counts towards bouldering, sport climbing or both.';
 export const SKETCH_RING_LABEL="Drawn from the guide's sketch · the real position is not known";
 export const SKETCH_OUTLINE_LABEL='Sector drawn where its sketch hangs · the real position is not known';
 /** The legend row for a very rough sketch point; `{metres}` is VERY_ROUGH_METRES. */
@@ -81,8 +84,19 @@ function PlacesLegendBody(options:PlacesLegendOptions) {
         {kind==='SECTOR'&&sketch?<div className="legend-sub-rows"><span className="legend-row"><SketchOutlineSymbol color={color}/><span>{t(SKETCH_OUTLINE_LABEL)}</span></span></div>:null}
         {kind==='SECTOR'&&(shown(options.parking,true)||shown(options.approaches,true))?<SectorAccessLegend parking={shown(options.parking,true)} approaches={shown(options.approaches,true)} parkingToggle={toggleOf(options.parking)} approachesToggle={toggleOf(options.approaches)}/>:null}
       </div>;})}
+    <DisciplineRingLegend/>
     {options.footer}
   </>;
+}
+/** The discipline ring colours, as the group and container markers draw them. */
+export function DisciplineRingLegend(){
+  const {t}=useExplorerLanguage();
+  return <div className="legend-discipline-rings" data-legend-rings="true">
+    <Typography.Paragraph type="secondary">{t(DISCIPLINE_RING_DESCRIPTION)}</Typography.Paragraph>
+    {DISCIPLINES.map(discipline=><span className="legend-row" key={discipline} data-discipline={discipline}>
+      <svg aria-hidden="true" width="22" height="22" viewBox="0 0 22 22"><circle cx="11" cy="11" r="8" fill="#ffffff" stroke={DISCIPLINE_COLORS[discipline]} strokeWidth="4"/></svg>
+      <span>{t(DISCIPLINE_LABELS[discipline])}</span></span>)}
+  </div>;
 }
 /** The places group: kinds, boundaries, the sketch tier and sector access, the same in every application. */
 export function placesLegendGroup(options:PlacesLegendOptions={}):LegendGroup {

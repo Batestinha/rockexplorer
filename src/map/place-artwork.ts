@@ -4,7 +4,7 @@ import {ropedArtworkSvg,ropedArtwork,type RopedArtworkKey} from './roped-artwork
 
 import {artificialClimbingSvg} from './facility-artwork-svg.js';
 import {facilityCapabilities,type FacilityDetails} from '../climbing/facility.js';
-import {protectionGearGeometry,protectionGearSvg,type ProtectionGear} from './protection-gear.js';
+import {protectionGearGeometry,protectionGearOutlines,protectionGearSvg,type ProtectionGear} from './protection-gear.js';
 
 /** One short shared URL per artwork; data URLs only where object URLs are unavailable. */
 export function artworkUrl(svg:string) {
@@ -198,7 +198,7 @@ function tinted(source:HTMLCanvasElement,color:string) {
   return canvas;
 }
 /** Free-standing artwork with outlines grown around its own shape, outermost first, then the art itself. */
-function drawOutlinedArt(context:CanvasRenderingContext2D,image:CanvasImageSource,box:{x:number;y:number;width:number;height:number},outlines:readonly {color:string;width:number}[]) {
+function drawOutlinedArt(context:CanvasRenderingContext2D,image:CanvasImageSource,box:{x:number;y:number;width:number;height:number},outlines:readonly {readonly color:string;readonly width:number}[]) {
   const art=document.createElement('canvas');art.width=art.height=MARKER_IMAGE_PIXELS;
   const own=art.getContext('2d')!;own.scale(MARKER_IMAGE_SCALE,MARKER_IMAGE_SCALE);own.drawImage(image,box.x,box.y,box.width,box.height);
   for(const outline of outlines){
@@ -281,7 +281,8 @@ export function placeMarkerImage(key:PlaceArtworkKey,badge?:StageBadge,searchSta
   else{context.beginPath();context.arc(centre.cx,centre.cy,disc.r*0.6,0,Math.PI*2);context.strokeStyle=ring;context.lineWidth=2;context.stroke();}
   if(presentation.protectionGear){
     const gear=gearImages.get(presentation.protectionGear),g=protectionGearGeometry;
-    if(gear)context.drawImage(gear,g.cx-g.width/2,g.cy-g.height/2,g.width,g.height);
+    if(gear){const {width,height}=naturalSize(gear);
+      drawOutlinedArt(context,gear,artworkBox(width,height,{cx:g.cx,cy:g.cy,width:g.width,height:g.height}),protectionGearOutlines);}
   }
   if(badge&&presentation.role==='PLACE'&&key!=='CLIMBING_FACILITY'&&!key.startsWith('GYM_'))drawStageBadge(context,badge);
   return markerPixels(context);

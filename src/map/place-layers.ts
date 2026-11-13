@@ -38,7 +38,8 @@ export function installPlaceImages(instance:MapLibreMap,replace=false){
 }
 export function installPlaceLayers(instance:MapLibreMap,data:GeoJSON.FeatureCollection){
   const icons=groupIcons.get(instance)??new Set<string>();
-  for(const feature of data.features)if(feature.properties?.nodeKind==='COUNT_GROUP'&&typeof feature.properties.iconId==='string')icons.add(feature.properties.iconId);
+  // Group and container sprites are made on demand from their id (count, chip and discipline ring).
+  for(const feature of data.features){const id=feature.properties?.iconId;if(typeof id==='string'&&groupImageFactory(id))icons.add(id);}
   groupIcons.set(instance,icons);
   installPlaceImages(instance);
   if(instance.getLayer('rockdev-places'))return;

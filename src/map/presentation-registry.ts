@@ -1,3 +1,4 @@
+import { drawDisciplineRing, type Discipline } from "./discipline-mix.js";
 import { MARKER_IMAGE_PIXELS, MARKER_IMAGE_SCALE, OPPORTUNITY_COLOR, candidateArtwork, drawStageBadge, markerGeometry, parkingMarkerImage, placeArtwork, placeArtworkKeys, placeArtworkPresentation, placeMarkerImage, type PlaceArtworkKey } from "./place-artwork.js";
 import type {
   CandidateMarkerPresentation,
@@ -101,15 +102,25 @@ export function mapMarkerImageId(kind: MapMarkerKey, lifecycle: PlaceLifecycle):
   return `rockdev-marker-${kind}-${lifecycle}`;
 }
 
-/** A container's lettered disc, centred on its point. */
-export const containerDisc={r:13,fill:"#315c3a"} as const;
+/** A container's lettered disc, centred on its point, inside the ring of its discipline mix. */
+export const containerDisc={r:11.4,fill:"#315c3a",ring:{radius:13.6,width:3.4}} as const;
+export type ContainerKind = "REGION" | "AREA" | "SECTOR" | "PLACE";
 export function markerImage(kind: MapMarkerKey, lifecycle: PlaceLifecycle): ImageData {
   if (kind === "PARKING") return parkingMarkerImage();
   const presentation = lifecyclePresentation[lifecycle] ?? lifecyclePresentation.POTENTIAL_UNVISITED;
   const badge = { color: presentation.color, glyph: presentation.glyph, ink: "#ffffff" };
   if (kind !== "REGION" && kind !== "AREA" && kind !== "SECTOR" && kind !== "PLACE")
     return placeArtworkPresentation[kind].role === "SEARCH" ? placeMarkerImage(kind, undefined, lifecycle === "BUSTED" ? "SEARCHED" : "OPEN") : placeMarkerImage(kind, badge);
-  const size = MARKER_IMAGE_PIXELS, { cx, cy } = markerGeometry.centre;
+  return containerMarkerImage(kind, lifecycle);
+}
+/**
+ * A region, area or sector: its letter on a dark disc, its lifecycle badge, and around it the ring of what it holds by
+ * discipline (user, 2026-11-12: bouldering light blue, sport red, trad purple). With no steps the rim is plain white.
+ */
+export function containerMarkerImage(kind: ContainerKind, lifecycle: PlaceLifecycle, steps?: Readonly<Record<Discipline, number>>): ImageData {
+  const presentation = lifecyclePresentation[lifecycle] ?? lifecyclePresentation.POTENTIAL_UNVISITED;
+  const badge = { color: presentation.color, glyph: presentation.glyph, ink: "#ffffff" };
+  const size = MARKER_IMAGE_PIXELS, { cx, cy } = markerGeometry.centre, { ring } = containerDisc;
   const canvas = document.createElement("canvas");
   canvas.width = size;
   canvas.height = size;
@@ -117,13 +128,14 @@ export function markerImage(kind: MapMarkerKey, lifecycle: PlaceLifecycle): Imag
   if (!context) throw new Error("browser cannot create Rockdev marker images");
   context.scale(MARKER_IMAGE_SCALE, MARKER_IMAGE_SCALE);
   context.clearRect(0, 0, 40, 40);
+  context.save(); context.shadowColor = "rgba(16,42,67,.4)"; context.shadowBlur = 2; context.shadowOffsetY = .8;
+  context.beginPath(); context.arc(cx, cy, ring.radius + ring.width / 2 + 0.6, 0, Math.PI * 2); context.fillStyle = "#ffffff"; context.fill();
+  context.restore();
+  if (steps) drawDisciplineRing(context, cx, cy, ring.radius, ring.width, steps);
   context.beginPath();
   context.arc(cx, cy, containerDisc.r, 0, Math.PI * 2);
   context.fillStyle = containerDisc.fill;
   context.fill();
-  context.strokeStyle = "#ffffff";
-  context.lineWidth = 2;
-  context.stroke();
   context.fillStyle = "#ffffff";
   context.textAlign = "center";
   context.textBaseline = "middle";
