@@ -67,6 +67,32 @@ try{
   assert.ok((await section.locator('.rock-type-row').first().boundingBox()).height>=44);
  }
  await page.getByRole('button',{name:'Show long panel heading'}).click();
+ // Exercise selection dismissal through the mounted React MapView, after the user has moved away
+ // from the opening frame. Clearing selection must neither pan, zoom, nor start a camera animation.
+ for(const width of [1440,390]){
+  await page.setViewportSize({width,height:844});
+  for(const app of ['Rockdev','Rockdb']){
+   const section=page.getByRole('region',{name:app,exact:true});
+   await section.getByRole('button',{name:'Open container',exact:true}).click();
+   await page.waitForFunction(app=>!window.accessMaps[app].isMoving(),app);
+   const before=await page.evaluate(app=>{
+    const map=window.accessMaps[app];map.jumpTo({center:[-8.005,39.605],zoom:map.getZoom()+1,bearing:31});
+    const probe={moves:0,onMove:()=>probe.moves++};window.closeProbe=probe;map.on('movestart',probe.onMove);
+    return {center:map.getCenter().toArray(),zoom:map.getZoom(),bearing:map.getBearing(),pitch:map.getPitch()};
+   },app);
+   await section.getByRole('button',{name:'Close container',exact:true}).click();
+   await page.waitForTimeout(500);
+   const after=await page.evaluate(app=>{
+    const map=window.accessMaps[app],probe=window.closeProbe;map.off('movestart',probe.onMove);
+    return {camera:{center:map.getCenter().toArray(),zoom:map.getZoom(),bearing:map.getBearing(),pitch:map.getPitch()},moves:probe.moves};
+   },app);
+   assert.deepEqual(after.camera,before,JSON.stringify({app,width,before,after}));assert.equal(after.moves,0);
+   assert.equal(await section.getByRole('button',{name:'Close container',exact:true}).isDisabled(),true);
+   await section.getByRole('button',{name:'Open container',exact:true}).click();
+   await page.waitForFunction(({app,zoom})=>!window.accessMaps[app].isMoving()&&window.accessMaps[app].getZoom()!==zoom,{app,zoom:before.zoom});
+   await section.getByRole('button',{name:'Close container',exact:true}).click();
+  }
+ }
  for(const width of [1440,390]){
   await page.setViewportSize({width,height:900});
   const panel=page.locator('.explorer-detail-panel:visible');await panel.scrollIntoViewIfNeeded();

@@ -228,10 +228,8 @@ export function MapView(props:MapViewProps){
   useEffect(()=>{const instance=map.current;if(!instance)return;instance.setMaxPitch(props.allowPitch?props.maxPitch??60:0);if(!props.allowPitch&&instance.getPitch())instance.easeTo({pitch:0,duration:300});},[props.allowPitch,props.maxPitch,revision]);
   useEffect(()=>{if(map.current)map.current.getCanvas().style.cursor=props.cursor??'';},[props.cursor]);
   const focused=useRef<string|null|undefined>(undefined);
-  const openedSelection=useRef<typeof props.selectionNode>(undefined);
-  useEffect(()=>{if(!props.selectedId){const closing=openedSelection.current;openedSelection.current=undefined;focused.current=null;
-      if(map.current&&closing)exploreMapNode(map.current,closing.node,{fitBounds:true,direction:'close',bottomInset:props.bottomInset??0});return;}
-    openedSelection.current=props.selectionNode;
+  // Dismissing a selection only clears its focus identity; the camera stays where the user left it.
+  useEffect(()=>{if(!props.selectedId){focused.current=null;return;}
     const instance=map.current,bounds=geometryBounds(props.selectedGeometry);
     const focusKey=props.selectedId+':'+JSON.stringify(props.selectionNode?.node.containerBounds??props.selectionNode?.node.bounds??bounds);
     if(!instance||!bounds||focused.current===focusKey)return;focused.current=focusKey;privateCamera.current=false;centred.current=false;
