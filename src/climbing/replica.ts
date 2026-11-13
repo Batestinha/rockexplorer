@@ -1,4 +1,5 @@
 import {z} from 'zod';
+import {QualityCharacteristicValueV1Schema} from './characteristics.js';
 import {ClimbingRecordSchema,ClimbingKindSchema,RecordIdSchema,RevisionSchema,VisibilitySchema,DevelopmentStageSchema} from './model.js';
 
 const Common={id:RecordIdSchema,revision:RevisionSchema,available:z.boolean(),aliases:z.array(RecordIdSchema).max(250000)};
@@ -25,3 +26,13 @@ export const ClimbingReplicaSchema=z.discriminatedUnion('consumer',[
 });
 export type ClimbingReplica=z.infer<typeof ClimbingReplicaSchema>;
 export type ClimbingReplicaConsumer=ClimbingReplica['consumer'];
+
+/** V2 is opt-in: V1's strict consumers continue to receive their original shape.
+ * Source references identify evidence to resolve through the authorized evidence
+ * API; they do not claim that every source authored the resolved rating. */
+export const CommunityReplicaV2Schema=z.object({schemaVersion:z.literal(2),consumer:z.literal('rockdb-community'),...Cursor,
+  entries:z.array(z.object({...Common,kind:ClimbingKindSchema,visibility:z.literal('PUBLIC'),stage:DevelopmentStageSchema,
+    grade:ClimbingRecordSchema.innerType().shape.grade,quality:QualityCharacteristicValueV1Schema.nullable(),
+    sources:ClimbingRecordSchema.innerType().shape.sources}).strict()).max(250),
+}).strict().refine(value=>new Set(value.entries.map(e=>e.id)).size===value.entries.length,'Replica identities must be unique');
+export type CommunityReplicaV2=z.infer<typeof CommunityReplicaV2Schema>;

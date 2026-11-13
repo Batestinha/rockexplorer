@@ -9,7 +9,7 @@ import {ClimbingExplorerIndex} from '../../../dist/climbing/explorer.js';
 import {ClimbingEvidenceSchema} from '../../../dist/climbing/evidence.js';
 import {canonicalHash} from './canonical-hash.js';
 import {humanCorrectedPositions} from './corrected-positions.js';
-import {ClimbingReplicaSchema,type ClimbingReplicaConsumer} from '../../../dist/climbing/replica.js';
+import {ClimbingReplicaSchema,CommunityReplicaV2Schema,type ClimbingReplicaConsumer} from '../../../dist/climbing/replica.js';
 import {MediaAttachSchema,MediaSnapshotContentSchema,type MediaSnapshotContent,type MediaSnapshotProof,type MediaAttach,type MediaProof} from '../../../dist/climbing/media.js';
 import {FieldEditSchema,fieldPatch,type FieldEdit} from '../../../dist/climbing/fields.js';
 import {GroupingPolicySchema,GroupingPreviewRequestSchema,GroupingPreviewSchema,GroupingApplySchema,GroupingReceiptSchema} from '../../../dist/climbing/grouping.js';
@@ -295,7 +295,7 @@ export class ClimbingStore{
     let index=0;for(const change of changes)if(change.record)change.record=projected[index++]!;
     return {changes,next:rows.at(-1)?.sequence??after,hasMore:rows.length===limit};
   }
-  async replica(consumer:ClimbingReplicaConsumer,after:string,limit=100){
+  async replica(consumer:ClimbingReplicaConsumer,after:string,limit=100,version:1|2=1){
     if(!/^\d{1,19}$/u.test(after)||!Number.isSafeInteger(limit)||limit<1||limit>250)throw Error('Invalid replica cursor');
     const client=await this.pool.connect(),scopes:Visibility[]=['PUBLIC','MEMBERS','PRIVATE'];
     try{
@@ -325,9 +325,11 @@ export class ClimbingStore{
       const projected=consumer==='rockdev-cache'?await sectorOutlines(client,records,scopes,false,this.pool):records;
       const entries=rows.map((row,i)=>{
         const record=projected[i]!,common={id:record.id,revision:record.revision,available:Boolean(row.available),aliases:byId.get(record.id)??[]};
-        return consumer==='rockdev-cache'?{...common,record,...(row.provenance?{provenance:row.provenance}:{})}:{...common,kind:record.kind,visibility:record.visibility,stage:record.stage,grade:record.grade};
+        return consumer==='rockdev-cache'?{...common,record,...(row.provenance?{provenance:row.provenance}:{})}:{...common,kind:record.kind,visibility:record.visibility,stage:record.stage,grade:record.grade,
+          ...(version===2?{quality:record.characteristics.find(c=>c.key==='QUALITY')?.value??null,sources:record.sources}:{})};
       });
-      const result=ClimbingReplicaSchema.parse({consumer,through:events.at(-1)?.sequence??after,hasMore:events.length===limit,entries});
+      const body={consumer,through:events.at(-1)?.sequence??after,hasMore:events.length===limit,entries};
+      const result=version===2?CommunityReplicaV2Schema.parse({...body,schemaVersion:2}):ClimbingReplicaSchema.parse(body);
       if(Buffer.byteLength(JSON.stringify(result))>30*1024*1024)throw Error('Replica page exceeds its bound');
       await client.query('COMMIT');return result;
     }catch(error){await client.query('ROLLBACK').catch(()=>undefined);throw error;}finally{client.release();}

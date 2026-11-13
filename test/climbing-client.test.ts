@@ -2,6 +2,15 @@ import {describe,it,expect,vi} from 'vitest';
 import {ClimbingClient} from '../src/climbing/client.js';
 
 describe('shared climbing transport',()=>{
+  it('requests the versioned community replica and preserves an unknown quality scale',async()=>{
+    const entry={id:'climb',revision:2,available:true,aliases:[],kind:'PROBLEM',visibility:'PUBLIC',stage:'DEVELOPMENT_ADVANCED',
+      grade:{system:'FONT',value:'6A'},quality:{stars:3},sources:[{sourceId:'guide',subjectId:'page-2'}]};
+    const transport=vi.fn<typeof fetch>().mockResolvedValue(Response.json({schemaVersion:2,consumer:'rockdb-community',through:'4',hasMore:false,entries:[entry]}));
+    const result=await new ClimbingClient('https://climbing.internal','a'.repeat(43),transport).communityReplica();
+    expect(result.entries[0]!.quality).toEqual({stars:3});
+    expect(String(transport.mock.calls[0]![0])).toContain('/internal/v2/climbing/replica?');
+    expect(transport.mock.calls[0]![1]?.headers).not.toHaveProperty('x-topomare-climbing-credential');
+  });
   it('waits for bounded owner writes and still honors an explicit caller cancellation',async()=>{
     vi.useFakeTimers();
     try{

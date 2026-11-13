@@ -38,6 +38,14 @@ receipts remain the publication boundary.
 
 ## Invariants
 
+The credential-only `GET /internal/v2/climbing/replica` is restricted to the
+existing `rockdb-community` maintenance client. It adds the resolved authored
+QUALITY value and source references to identity/grade records. Unknown rating
+maxima remain unknown. Source references locate evidence; they do not attribute
+the resolved rating to every source. Human reads still use the authorized evidence
+API. V1 retains its strict original response for existing consumers. Deploy the
+owner endpoint before upgrading RockDB to the V2 client.
+
 - A region is a root; an area has a region parent; a sector has an area parent.
   No container may skip a level or contain another container of its own type.
   The owner validates writes and parent-kind changes, and a deferred database

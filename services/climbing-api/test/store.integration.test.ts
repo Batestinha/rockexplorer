@@ -358,6 +358,10 @@ suite('climbing database transactions',()=>{
     expect(before.consumer).toBe('rockdb-community');
     const value=before.entries.find(e=>e.id===parent)!;
     expect(value).toMatchObject({available:true});expect(value).not.toHaveProperty('record');expect(value).not.toHaveProperty('description');
+    const enriched=await store.replica('rockdb-community','0',250,2);
+    expect(enriched).toMatchObject({schemaVersion:2});
+    expect(enriched.entries.find(e=>e.id===child)).toMatchObject({quality:null,sources:[]});
+    expect(before.entries.find(e=>e.id===child)).not.toHaveProperty('quality');
     await store.edit(actor,parent,{mutationId:randomUUID(),expectedRevision:1,reset:[],patch:{stage:'ARCHIVED'}});
     const after=await store.replica('rockdev-cache',before.through,250);
     expect(after.entries.filter(e=>e.id===parent||e.id===child).every(e=>!e.available)).toBe(true);
