@@ -20,9 +20,11 @@ const FACE_PRIORITY:Readonly<Record<MarkerFamily,number>>={PLACE:3,GYM:2,SEARCH_
 const MAX_ZOOM=22;
 
 /** Families that may share a group, as one table. Step 1 (2026-11-12): named places merge with each other
- * (decision 1) and gyms with gyms. A gym stays apart from the natural hierarchy (gyms release, 11-12), and search
- * areas and candidates join in step 2, when Rockdev hands them to this pass instead of drawing them itself;
- * until then grouping them here would show them twice. */
+ * (decision 1) and gyms with gyms. A gym stays apart from the natural hierarchy (gyms release, 11-12).
+ * User, 2026-11-13: search areas group only with search areas (boulder and cliff searches alike) and opportunities
+ * only with opportunities, never with each other or with places; this replaces decision 2. Rockdev still draws both
+ * itself, as two separate clusters with the discovery group markers (group-artwork.ts), so both stay out of this
+ * pass until step 2 hands them over: grouping them here as well would show them twice. */
 const GROUPS_WITH:Readonly<Record<MarkerFamily,readonly MarkerFamily[]>>={PLACE:['PLACE'],GYM:['GYM'],SEARCH_AREA:[],CANDIDATE:[]};
 export function groupsWith(a:MarkerFamily,b:MarkerFamily):boolean{return GROUPS_WITH[a].includes(b)&&GROUPS_WITH[b].includes(a);}
 

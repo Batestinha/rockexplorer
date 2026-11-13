@@ -18,7 +18,7 @@ Every marker layer uses icon-allow-overlap and icon-ignore-placement, so nothing
 
 ## User decisions (both "yes", 2026-11-12)
 1. Named natural places (regions, areas, sectors) DO merge with each other when they overlap on screen. This overrides the hierarchy.ts comment "Natural places retain their named hierarchy. Only overlapping gyms collapse." (3dbf9c5), which no user decision was behind.
-2. Detector candidates and search areas share groups with confirmed places, in one pass. A ring split by family keeps them visibly apart, and a candidate is never the face of a group that contains a real place.
+2. ~~Detector candidates and search areas share groups with confirmed places, in one pass. A ring split by family keeps them visibly apart, and a candidate is never the face of a group that contains a real place.~~ **Replaced by the user on 2026-11-13:** search areas group only with search areas (boulder and cliff searches together, as a plain magnifying glass with a count), and opportunities only with opportunities (a count ringed in amber with the "?" Opportunities badge). Neither joins the other or a place group (plans/marker-language.md, "Discovery groups").
 
 Boulders at detail zoom (decided by the user on 2026-11-12: "inside opened sectors, no clustering"): boulders never group. Overlapping boulders keep the tap chooser.
 
@@ -38,7 +38,7 @@ User decision of 2026-11-12 on group markers: the number counts real places, gym
 
 ## Order: build alongside, compare live, switch, delete
 1. **Core pipeline + tests:** stable keys, split zoom, date line, mixed families. Gyms fold in with no visible change, then named containers merge (decision 1).
-2. **Rockdev:** candidates and search areas become items, and the three cluster copies go.
+2. **Rockdev:** candidates and search areas become items, and the three cluster copies go. Each family groups only with itself (2026-11-13). Until then Rockdev clusters them in two separate indexes, drawn with the core's discovery group markers.
 3. **Both apps:** the group tap replaces the overlap chooser and the fan.
 4. **RockDB:** a version bump.
 
