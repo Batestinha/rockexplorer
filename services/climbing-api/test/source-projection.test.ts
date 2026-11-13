@@ -1,9 +1,11 @@
 import {randomUUID} from 'node:crypto';
 import {describe,it,expect} from 'vitest';
-import {planSourceProjection,type SourceHead} from '../src/source-projection.js';
+import {planSourceProjection as fullPlan,type SourceHead} from '../src/source-projection.js';
+import {SourceProjectionFactSchema} from '../src/source-projection-input.js';
 import {newSourceRecord,contribute,type RecordState} from '../../../src/climbing/record-state.js';
 import {assertClimbingGraph,type Visibility} from '../../../src/climbing/model.js';
 import {sourcePayload,sourcePointValue} from './source-fixtures.js';
+type Tail<T extends unknown[]>=T extends [unknown,...infer R]?R:never;
 
 function heads(subject='boulder',visibility:Visibility='MEMBERS',coordinates:[number,number]=[-8,39],start=1,sourceId=randomUUID()):SourceHead[]{
   const p=sourcePayload(),fact={...p.facts[0]!,sourceSubjectId:subject,visibility};
@@ -11,13 +13,28 @@ function heads(subject='boulder',visibility:Visibility='MEMBERS',coordinates:[nu
   return [{...base,sequence:start,fact},{...base,sequence:start+1,fact:{...fact,field:'spatial_observation',observationId:'position:'+subject,
     revisionId:randomUUID(),value:sourcePointValue(subject,coordinates)}}];
 }
-function apply(plan:ReturnType<typeof planSourceProjection>,previous:ReadonlyMap<string,RecordState>=new Map()){
+function apply(plan:ReturnType<typeof fullPlan>,previous:ReadonlyMap<string,RecordState>=new Map()){
   const states=new Map(previous),aliases=new Map<string,string>();
   for(const item of plan){const before=states.get(item.id);states.set(item.id,before?contribute(before,item.contribution):newSourceRecord(item.id,item.contribution));
     for(const alias of [item.id,...item.aliases])aliases.set(alias,item.id);}
   assertClimbingGraph([...states.values()].map(s=>s.record));return {states,aliases};
 }
-describe('canonical source topology',()=>{
+describe.each(['complete ledger facts','projection fields only'])('canonical source topology: %s',mode=>{
+  const planSourceProjection=(input:Parameters<typeof fullPlan>[0],...args:Tail<Parameters<typeof fullPlan>>)=>fullPlan(
+    mode==='complete ledger facts'?input:input.map(row=>({...row,fact:SourceProjectionFactSchema.parse({
+      ...Object.fromEntries(['sourceSubjectId','subjectKind','observationId','revisionId','operation','field','value','visibility','uncertain'].map(key=>[key,row.fact[key as keyof typeof row.fact]])),
+      derivation:{origin:row.fact.derivation.origin,recipe:row.fact.derivation.recipe,scannerDerived:row.fact.derivation.scannerDerived},
+      approval:{kind:row.fact.approval.kind},
+    })})),...args);
+  it('keeps retired automatic location guesses out of positions and establishment evidence',()=>{
+    const input=heads(),point=input[1]!;
+    point.fact.approval={...point.fact.approval,kind:'system_derivation'};
+    point.fact.derivation={...point.fact.derivation,recipe:'source-sketch-georeference-v1/retired'};
+    const value=point.fact.value as ReturnType<typeof sourcePointValue>;
+    value.normalization.operation='its place within the sector is not known';
+    const result=planSourceProjection(input,new Map(),new Map()).find(row=>row.contribution.fields.kind==='BOULDER')!;
+    expect(result.contribution.fields.spatial.point).toBeNull();expect(result.contribution.fields.establishment).toEqual([]);
+  });
   it('retains cliff/route/pitch identity and only accepts explicitly numbered pitch sequences',()=>{
     const source=randomUUID(),input:SourceHead[]=[];
     for(const [subject,kind,parent] of [['r','region',null],['a','area','r'],['s','sector','a'],['c','cliff','s'],['v','route','c'],['p1','pitch','v'],['p2','pitch','v']] as const){
