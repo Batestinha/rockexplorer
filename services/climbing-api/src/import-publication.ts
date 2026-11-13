@@ -32,8 +32,11 @@ export function planImportPublication(states:ReadonlyMap<string,RecordState>):Re
     }
     return ids;
   };
-  const include=(record:ClimbingRecord)=>{
+  const include=(record:ClimbingRecord,existingBranch=false)=>{
     const ids=chain(record);if(!ids)return false;
+    // Access/context may accompany a climbing branch, but cannot bootstrap an
+    // otherwise empty region, area or sector of its own.
+    if(existingBranch&&ids.some(id=>containers.has(active.get(id)!.record.kind)&&!published.has(id)))return false;
     for(const id of ids)published.add(id);return true;
   };
   for(const state of active.values()){
@@ -58,7 +61,7 @@ export function planImportPublication(states:ReadonlyMap<string,RecordState>):Re
       else if(r.kind==='APPROACH')ready=Boolean(r.sectorId&&published.has(r.sectorId))&&(!r.parkingId||published.has(r.parkingId));
       else if(r.kind==='PATH_SEGMENT')ready=[...active.values()].some(({record})=>published.has(record.id)&&record.segmentIds.includes(r.id));
       else ready=Boolean(r.parentId&&published.has(r.parentId));
-      if(ready&&include(r))changed=true;
+      if(ready&&include(r,true))changed=true;
     }
   }
   return published;

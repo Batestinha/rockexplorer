@@ -4,6 +4,8 @@ import {planSourceProjection,type SourceHead} from '../src/source-projection.js'
 import {sourcePayload} from './source-fixtures.js';
 import {assertClimbingGraph,ClimbingRecordSchema} from '../../../src/climbing/model.js';
 import {contribute,newSourceRecord,EditSchema,RecordStateSchema,type RecordState} from '../../../src/climbing/record-state.js';
+import {planImportPublication} from '../src/import-publication.js';
+import {emptySourceFields} from '../src/source-record.js';
 
 function guide(){
   const payload=sourcePayload(),head={sourceSystem:'CLIMBING_INGEST' as const,sourceId:payload.sourceId,receivedAt:'2026-11-13T20:00:00Z'};
@@ -52,6 +54,35 @@ describe('public child-first source publication',()=>{
     const next=apply([...g.parents,...withdrawn],first.states,first.aliases);
     expect([...next.states.values()].every(state=>state.record.stage==='ARCHIVED')).toBe(true);
     expect(next.aliases).toEqual(first.aliases);
+  });
+  it('withdraws a retained branch whose declared parent has not arrived and restores its identities later',()=>{
+    const g=guide(),child=g.subject('rock','cliff','sector'),first=apply([...g.parents,...child]);
+    const pending=g.parents.map(row=>row.fact.sourceSubjectId==='sector'&&row.fact.field==='subject_relation'?
+      {...row,sequence:row.sequence+100,fact:{...row.fact,revisionId:randomUUID(),value:{schemaVersion:1,contract:'source.subject-relation.v1',relation:'parent',targetSourceSubjectId:'pending-area'}}}:row);
+    const waiting=apply([...pending,...child],first.states,first.aliases);
+    expect([...waiting.states.values()].every(state=>state.record.stage==='ARCHIVED')).toBe(true);
+    expect(waiting.aliases).toEqual(first.aliases);
+    expect(apply([...pending,...child],waiting.states,waiting.aliases).plan).toEqual([]);
+    const restored=apply([...pending,...child,...g.subject('pending-area','area','region')],waiting.states,waiting.aliases);
+    const rockId=first.aliases.get(`climbing_ingest:${g.source}:rock`)!;
+    expect(restored.states.get(rockId)!.record.stage).not.toBe('ARCHIVED');
+    expect(restored.states.get(rockId)!.record.parentId).toBe(first.states.get(rockId)!.record.parentId);
+  });
+  it('keeps source access from publishing a separate empty container branch',()=>{
+    const g=guide(),first=apply([...g.parents,...g.subject('rock','cliff','sector')]);
+    const sector=first.aliases.get(`climbing_ingest:${g.source}:sector`)!;
+    const area=first.states.get(sector)!.record.parentId!;
+    const add=(id:string,kind:'REGION'|'AREA'|'PARKING',parentId:string|null,sectorIds:string[]=[])=>{
+      const fields={...emptySourceFields(kind,id),parentId,sectorIds};
+      first.states.set(id,newSourceRecord(id,{key:'climbing_ingest:fixture:'+id,revision:1,withdrawn:false,claimIds:[],fields}));
+    };
+    add('empty-region','REGION',null);add('empty-area','AREA','empty-region');add('remote-parking','PARKING','empty-area',[sector]);
+    add('branch-parking','PARKING',area,[sector]);
+    const published=planImportPublication(first.states);
+    for(const id of ['empty-region','empty-area','remote-parking'])expect(published.has(id)).toBe(false);
+    expect(published.has('branch-parking')).toBe(true);
+    first.states.get('remote-parking')!.createdByHuman=true;
+    expect(planImportPublication(first.states).has('empty-area')).toBe(true);
   });
   it('rejects private records and publication edits while decoding old immutable snapshots',()=>{
     const g=guide(),first=apply([...g.parents,...g.subject('rock','boulder','sector')]);

@@ -197,7 +197,14 @@ export function planSourceProjection(heads:readonly SourceHead[],states:Readonly
     // A named parent still in transit is not an invitation to fabricate a second
     // branch. Retained evidence will replay when that parent's facts arrive.
     if(declaredParent&&!ref(group,declaredParent)&&group.rows.some(row=>row.fact.operation==='upsert')&&
-      !Object.hasOwn(states.get(id)?.corrections??{},'parentId'))continue;
+      !Object.hasOwn(states.get(id)?.corrections??{},'parentId')){
+      // A retained legacy publication must wait too. Merely skipping its new
+      // claim leaves an empty source container visible forever. Keep its alias
+      // and immutable evidence so the same identity resumes with its parent.
+      const previous=states.get(id)?.contributions.find(claim=>claim.key===group.key);
+      if(previous&&!previous.withdrawn)put(id,{...previous,withdrawn:true,revision:through},[]);
+      continue;
+    }
     const parents=statedParents(group),place=parents.place;
     let parentId=resolveParent(group);
     if(!parentId&&['BOULDER','LOW_CLIFF','CLIFF','ROUTE'].includes(kind)&&group.rows.some(row=>row.fact.operation==='upsert')){
