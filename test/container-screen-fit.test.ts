@@ -39,6 +39,19 @@ describe('container opening and closing at screen fit',()=>{
    expect(buildMapNodesV1([place,child],steps.open,viewport)[0]).toMatchObject({placeId:child.placeId});
   }
  });
+ it('keeps tiny containers usable when their fit boundary exceeds the camera limit',()=>{
+  const screen={width:1200,height:800},tiny:[[number,number],[number,number]]=[[-8,39],[-7.999999,39.000001]];
+  const place:HierarchyPlace={placeId:'tiny',parentPlaceId:null,name:'Tiny sector',kind:'SECTOR',labelPoint:{coordinates:[-8,39]},
+   footprint:{type:'Polygon',coordinates:[[[-8,39],[-7.999999,39],[-7.999999,39.000001],[-8,39]]]}};
+  const view={west:-9,south:38,east:-7,north:40,containerScreen:screen};
+  expect(containerZoomSteps(tiny,screen)!.fit).toBeGreaterThan(22);
+  expect(containerCamera({bounds:tiny},screen)!.zoom).toBe(22);
+  expect(isMapContainerOpen(place,22,undefined,view)).toBe(true);
+  const closed=containerCamera({bounds:tiny},screen,'close',22,22)!.zoom;
+  expect(closed).toBe(21.75);expect(isMapContainerOpen(place,closed,undefined,view)).toBe(false);
+  const area={id:'country:tiny',level:0 as const,name:'Tiny',label:[-8,39] as [number,number],openBounds:[-8,39,-7.999999,39.000001] as [number,number,number,number]};
+  expect(administrativeOpening([{country:area,region:null}],22,undefined,screen).collapsedInto({country:area,region:null})).toBeNull();
+ });
  it('keeps country/region clicks and automatic grouping at the same boundary for every family',()=>{
   const assignment:AdministrativeAssignment={country:{id:'country:PT',level:0,name:'Portugal',label:[-8,39.5],openBounds:[-9.5,37,-6.5,42]},
    region:{id:'region:north',level:1,name:'North',label:[-8,41],openBounds:[-9,40.5,-7,42]}};
