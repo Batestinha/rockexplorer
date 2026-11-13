@@ -233,7 +233,7 @@ export function MapView(props:MapViewProps){
       if(map.current&&closing)exploreMapNode(map.current,closing.node,{fitBounds:true,direction:'close',bottomInset:props.bottomInset??0});return;}
     openedSelection.current=props.selectionNode;
     const instance=map.current,bounds=geometryBounds(props.selectedGeometry);
-    const focusKey=props.selectedId+':'+JSON.stringify(props.selectionNode?.node.bounds??bounds);
+    const focusKey=props.selectedId+':'+JSON.stringify(props.selectionNode?.node.containerBounds??props.selectionNode?.node.bounds??bounds);
     if(!instance||!bounds||focused.current===focusKey)return;focused.current=focusKey;privateCamera.current=false;centred.current=false;
     if(props.selectionNode){exploreMapNode(instance,props.selectionNode.node,{fitBounds:true,...(props.selectionNode.maximumZoom!==undefined?{maximumZoom:props.selectionNode.maximumZoom}:{}),...(props.bottomInset!==undefined?{bottomInset:props.bottomInset}:{})});return;}
     if(bounds[0]===bounds[2]&&bounds[1]===bounds[3])instance.easeTo({center:[bounds[0],bounds[1]],zoom:Math.max(instance.getZoom(),16),duration:300});

@@ -45,9 +45,8 @@ export function mapHierarchyViewport(map:LibreMap,_places:readonly (HierarchyPla
 export function containerExploreMaximumZoom(kind:keyof typeof MAP_PLACE_EXPANSION_ZOOMS){
   return kind==='SEARCH_AREA'?18:Math.min(18,MAP_PLACE_EXPANSION_ZOOMS[kind]+2);
 }
-/** Build the same click target for every adapter, including multipart boundaries. What a container open
- * frames (user 2026-11-10): its displayed footprint (or point), plus all its parkings and approach starts
- * when it has any (accessFramePoints). With no parkings it is the footprint, its borders, alone. */
+/** Build the same click target for every adapter, including multipart boundaries. The declared container
+ * footprint governs its opening boundary. Access bounds remain available separately for explicit access framing. */
 export function containerSelection(place:FootprintPlace,accessPoints:readonly [number,number][]=[]){
   if(place.kind==='BOULDER')return undefined;
   const bounds=geometryBounds(place.footprint??{type:'Point',coordinates:place.labelPoint?.coordinates??place.location?.coordinates});
