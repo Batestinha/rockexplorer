@@ -8,7 +8,7 @@ import {AccessMetadataSchema} from './access-metadata.js';
 import {SourceAccessEstimateSchema} from './access-notes.js';
 import {RopedClimbSchema,RouteStructureSchema,PitchStructureSchema,CliffDetailsSchema,isClimb,isRopedClimb,routePathReferences} from './roped-model.js';
 import {RouteGradeConversionSchema} from './route-grades.js';
-import {FacilityDetailsSchema,publicClimbingFacility} from './facility.js';
+import {FacilityDetailsSchema} from './facility.js';
 export {CoordinateSchema,PointSchema} from './source-common.js';
 
 /** IDs are opaque and permanent. Old links are aliases, never display names. */
@@ -21,6 +21,7 @@ const RingSchema=z.array(CoordinateSchema).min(4).max(65_536).refine(ring=>{
 export const PolygonSchema=z.object({type:z.literal('Polygon'),coordinates:z.array(RingSchema).min(1).max(128)}).strict();
 export const MultiPolygonSchema=z.object({type:z.literal('MultiPolygon'),coordinates:z.array(PolygonSchema.shape.coordinates).min(1).max(4096)}).strict();
 export const FootprintSchema=z.union([PolygonSchema,MultiPolygonSchema]);
+/** Access to protected media and retained source evidence. Climbing records themselves are public. */
 export const VisibilitySchema=z.enum(['PRIVATE','MEMBERS','PUBLIC']);
 export type Visibility=z.infer<typeof VisibilitySchema>;
 export const DevelopmentStageSchema=z.enum(['POTENTIAL_UNVISITED','SCOUTED','DEVELOPMENT_STARTED','DEVELOPMENT_ADVANCED','BUSTED','ARCHIVED']);
@@ -97,7 +98,8 @@ export const MediaReferenceSchema=z.object({
 export const ClimbingRecordSchema=z.object({
   id:RecordIdSchema,revision:RevisionSchema,kind:ClimbingKindSchema,
   name:z.string().trim().min(1).max(240),description:z.string().max(100_000),
-  parentId:RecordIdSchema.nullable(),visibility:VisibilitySchema,stage:DevelopmentStageSchema,
+  // Retained on the v1 wire for older consumers; this is a constant, never a publication setting.
+  parentId:RecordIdSchema.nullable(),visibility:z.literal('PUBLIC'),stage:DevelopmentStageSchema,
   generated:z.boolean(),spatial:SpatialEvidenceSchema,
   grouping:z.object({membership:z.enum(['AUTOMATIC','EXPLICIT']),
     nameComponents:z.array(z.string().trim().min(1).max(240)).max(4096)}).strict().optional(),
@@ -141,7 +143,6 @@ export const ClimbingRecordSchema=z.object({
   if(record.parentId===record.id)issue('A record cannot parent itself');
   if(record.facility&&record.kind!=='CLIMBING_FACILITY')issue('Gym details belong to a climbing facility');
   if(record.kind==='CLIMBING_FACILITY'&&!record.facility)issue('A climbing facility needs gym details');
-  if(record.kind==='CLIMBING_FACILITY'&&record.visibility==='PUBLIC'&&!publicClimbingFacility(record.facility))issue('Public gym listings require an open facility with public access');
   if(record.kind==='APPROACH'){
     if(!record.sectorId||record.sectorIds.length)issue('A complete approach has exactly one owning sector');
     if(record.line)issue('An approach resolves its line from ordered shared segments');
@@ -202,7 +203,8 @@ export const ClimbingRecordSchema=z.object({
 export type ClimbingRecord=z.infer<typeof ClimbingRecordSchema>;
 export type RecordFields=Omit<ClimbingRecord,'id'|'revision'>;
 export const RecordFieldsSchema=ClimbingRecordSchema.innerType().omit({id:true,revision:true});
-export const RecordPatchSchema=RecordFieldsSchema.partial().strict().refine(patch=>Object.keys(patch).length>0,'An edit must change a field');
+export const EditableRecordFieldsSchema=RecordFieldsSchema.omit({visibility:true});
+export const RecordPatchSchema=EditableRecordFieldsSchema.partial().strict().refine(patch=>Object.keys(patch).length>0,'An edit must change a field');
 export type RecordPatch=z.infer<typeof RecordPatchSchema>;
 
 /** Check references against the complete transaction, before committing any part. */
@@ -288,6 +290,6 @@ export function assertClimbingGraph(records:readonly ClimbingRecord[]):void{
   }
 }
 
-export function canReadRecord(record:ClimbingRecord,visibilities:readonly Visibility[]):boolean{
-  return visibilities.includes(record.visibility)&&record.stage!=='ARCHIVED';
+export function canReadRecord(record:ClimbingRecord,_visibilities:readonly Visibility[]):boolean{
+  return record.stage!=='ARCHIVED';
 }

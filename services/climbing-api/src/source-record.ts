@@ -44,7 +44,7 @@ export function sourceScalarFacts(rows:readonly CurrentSourceFact[]):SourceSubje
   });
 }
 export function emptySourceFields(kind:ClimbingKind,name:string):RecordFields{
-  return {kind,name,description:'',parentId:null,visibility:'PRIVATE',stage:'POTENTIAL_UNVISITED',generated:false,
+  return {kind,name,description:'',parentId:null,visibility:'PUBLIC',stage:'POTENTIAL_UNVISITED',generated:false,
     spatial:{point:null,footprint:null,horizontalUncertaintyMetres:null,precision:'UNKNOWN',evidenceIds:[]},
     sources:[],characteristics:[],media:[],establishment:[],grade:null,sectorIds:[],sectorId:null,parkingId:null,segmentIds:[],line:null};
 }
@@ -73,7 +73,6 @@ export function sourceRecordContribution(input:{key:string;sourceId:string;subje
   fields.stage=active.length?(input.established?'DEVELOPMENT_ADVANCED':'POTENTIAL_UNVISITED'):'ARCHIVED';
   const statedStage=active.filter(row=>row.fact.field==='development_stage').at(-1);
   if(statedStage)fields.stage=DevelopmentStageSchema.parse(statedStage.fact.value);
-  fields.visibility=input.established?(active.some(r=>r.fact.visibility==='PRIVATE')?'PRIVATE':active.some(r=>r.fact.visibility==='MEMBERS')?'MEMBERS':'PUBLIC'):'PRIVATE';
   fields.description=resolved.description;
   if(fields.kind==='PROBLEM')fields.printedLabel=resolved.label&&resolved.label.length<=24?resolved.label:null;
   fields.grade=isClimb(fields.kind)&&resolved.grade?{system:'UNSPECIFIED',value:resolved.grade}:null;

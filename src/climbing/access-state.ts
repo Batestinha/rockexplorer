@@ -84,7 +84,8 @@ export function reduceAccessCommand(records:ReadonlyMap<string,ClimbingRecord>,r
       const before=records.get(segment.segmentId);
       if(before&&before.kind!=='PATH_SEGMENT')fail('idempotency_conflict','A segment identity belongs to another record');
       const owners=record.owners.filter(owner=>record.paths.find(path=>path.pathId===owner.pathId)?.segmentIds.includes(segment.segmentId));
-      const visibility=owners.map(owner=>get(owner.sectorId,'SECTOR').visibility).sort((a,b)=>['PUBLIC','MEMBERS','PRIVATE'].indexOf(b)-['PUBLIC','MEMBERS','PRIVATE'].indexOf(a))[0]!;
+      for(const owner of owners)get(owner.sectorId,'SECTOR');
+      const visibility='PUBLIC' as const;
       const r=before??accessRecord(segment.segmentId,'PATH_SEGMENT',record.name??'Approach segment',visibility);
       save({...r,line:{type:'LineString',coordinates:joinApproachCoordinates(segment.sections.map(section=>section.coordinates))},
         pathSections:segment.sections,access:{...r.access,basisRevision:r.revision,segmentRevision:segment.revision}});
@@ -128,7 +129,7 @@ export function reduceAccessCommand(records:ReadonlyMap<string,ClimbingRecord>,r
     const before=command.operation==='UPDATE_PARKING'?get(id,'PARKING'):undefined;
     if(command.operation==='CREATE_PARKING'&&records.has(id))fail('idempotency_conflict','Parking identity already exists');
     if(command.operation==='UPDATE_PARKING'&&before!.revision!==command.request.expectedRevision)approachConflict('Parking changed; compare the saved draft');
-    const sectorIds=sectors(r.placeIds),visibility=sectorIds.map(id=>get(id).visibility).sort((a,b)=>['PUBLIC','MEMBERS','PRIVATE'].indexOf(b)-['PUBLIC','MEMBERS','PRIVATE'].indexOf(a))[0]!;
+    const sectorIds=sectors(r.placeIds),visibility='PUBLIC' as const;
     const old=before??accessRecord(id,'PARKING',r.name??`Parking · ${get(sectorIds[0]!).name}`,visibility);
     const moved=canonicalJson(old.spatial.point)!==canonicalJson(r.location),relinked=canonicalJson(old.sectorIds)!==canonicalJson(sectorIds);
     const affected=current().approaches.filter(a=>a.parkingId===id);

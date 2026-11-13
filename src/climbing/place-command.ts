@@ -27,7 +27,7 @@ export function placeCreationRecord(raw:z.infer<typeof CreatePlaceCommandSchema>
     !input.position&&input.horizontalUncertaintyMetres!==null||(input.parentId===null)!==(input.expectedParentRevision===null))
     throw new z.ZodError([{code:'custom',path:[],message:'Invalid place creation geometry or parent basis'}]);
   return {id:input.id,revision:1,kind:input.kind,name:input.name,description:input.description,parentId:input.parentId,
-    visibility:'PRIVATE',stage:'POTENTIAL_UNVISITED',generated:false,
+    visibility:'PUBLIC',stage:'POTENTIAL_UNVISITED',generated:false,
     spatial:{point:input.position,footprint:null,horizontalUncertaintyMetres:input.horizontalUncertaintyMetres,
       precision:input.horizontalUncertaintyMetres===null?'UNKNOWN':input.horizontalUncertaintyMetres<=10?'PRECISE':'APPROXIMATE',evidenceIds:[],
       ...(input.position?{measurement:{method:input.method,observedAt:input.observedAt}}:{})},

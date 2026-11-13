@@ -9,16 +9,34 @@ import {ProblemLifecycleCommandSchema} from './problem-command.js';
 import {PhotoOrderCommandSchema} from './topo-numbering.js';
 import {assertClimbingCharacteristics} from './characteristic-registry.js';
 import {PositionCommandSchema,StageCommandSchema,GeometryCommandSchema,ReparentCommandSchema,RadiusCommandSchema,CreatePlaceCommandSchema} from './place-command.js';
-import {ClimbingRecordSchema,RecordFieldsSchema,RecordIdSchema,RecordPatchSchema,RevisionSchema,
-  PointSchema,PolygonSchema,DevelopmentStageSchema,type ClimbingRecord,type RecordFields,type RecordPatch,type Visibility} from './model.js';
+import {ClimbingRecordSchema,RecordFieldsSchema,EditableRecordFieldsSchema,RecordIdSchema,RecordPatchSchema,RevisionSchema,
+  PointSchema,PolygonSchema,DevelopmentStageSchema,type ClimbingRecord,type RecordFields,type RecordPatch} from './model.js';
 
-const FieldSchema=RecordFieldsSchema.keyof();
+const FieldSchema=EditableRecordFieldsSchema.keyof();
 export const ContributionSchema=z.object({
   key:RecordIdSchema,revision:RevisionSchema,withdrawn:z.boolean(),
   fields:RecordFieldsSchema,claimIds:z.array(RecordIdSchema).max(4096),
 }).strict();
 export type Contribution=z.infer<typeof ContributionSchema>;
-export const RecordStateSchema=z.object({
+/** Historical snapshots predate public records. Decode their obsolete access
+ * metadata without changing the retained snapshot or any protected media. New
+ * commands use ClimbingRecordSchema and cannot create a private record. */
+export function publicRecordState(value:unknown):unknown{
+  if(!value||typeof value!=='object'||Array.isArray(value))return value;
+  const state=value as Record<string,unknown>;
+  const fields=(raw:unknown)=>raw&&typeof raw==='object'&&!Array.isArray(raw)?{...raw,visibility:'PUBLIC'}:raw;
+  const withoutVisibility=(raw:unknown)=>{
+    if(!raw||typeof raw!=='object'||Array.isArray(raw))return raw;
+    const {visibility:_,...rest}=raw as Record<string,unknown>;return rest;
+  };
+  return {...state,record:fields(state.record),corrections:withoutVisibility(state.corrections),
+    ...(state.derivations?{derivations:withoutVisibility(state.derivations)}:{}),
+    contributions:Array.isArray(state.contributions)?state.contributions.map(raw=>{
+      if(!raw||typeof raw!=='object'||Array.isArray(raw))return raw;
+      const claim=raw as Record<string,unknown>;return {...claim,fields:fields(claim.fields)};
+    }):state.contributions};
+}
+export const RecordStateSchema=z.preprocess(publicRecordState,z.object({
   record:ClimbingRecordSchema,createdByHuman:z.boolean(),
   generatedByOwner:z.boolean().optional(),
   derivedAccessId:RecordIdSchema.optional(),
@@ -30,7 +48,7 @@ export const RecordStateSchema=z.object({
   providerMedia:z.array(MediaSnapshotContentSchema).max(4096).optional(),
   suppressedMediaIds:z.array(RecordIdSchema).max(4096).optional(),
   beforeArchiveStage:DevelopmentStageSchema.exclude(['ARCHIVED']).optional(),
-}).strict();
+}).strict());
 export type RecordState=z.infer<typeof RecordStateSchema>;
 const validateEdit=(edit:{patch:RecordPatch;reset:(keyof RecordFields)[]},ctx:z.RefinementCtx)=>{
   if(!Object.keys(edit.patch).length&&!edit.reset.length)ctx.addIssue({code:'custom',message:'An edit must change a field'});
@@ -38,7 +56,7 @@ const validateEdit=(edit:{patch:RecordPatch;reset:(keyof RecordFields)[]},ctx:z.
     ctx.addIssue({code:'custom',message:'A field can be changed or reset once per edit'});
 };
 export const EditSchema=z.object({mutationId:z.string().uuid(),expectedRevision:RevisionSchema,
-  patch:RecordFieldsSchema.partial().strict(),reset:z.array(FieldSchema).max(32),
+  patch:EditableRecordFieldsSchema.partial().strict(),reset:z.array(FieldSchema).max(32),
 }).strict().superRefine(validateEdit);
 export type Edit=z.infer<typeof EditSchema>;
 /** A person's observation is distinct from editing an imported source claim.
@@ -82,7 +100,6 @@ export function canonicalValue(value:unknown):string{
 export class CoreConflict extends Error{
   constructor(readonly code:'REVISION_CONFLICT'|'DELIVERY_CONFLICT'|'SOURCE_REVISION_CONFLICT',message:string){super(message);}
 }
-const restrictiveness:Record<Visibility,number>={PUBLIC:0,MEMBERS:1,PRIVATE:2};
 export function resolveRecordState(state:RecordState):ClimbingRecord{
   const active=state.contributions.filter(c=>!c.withdrawn).sort((a,b)=>a.key.localeCompare(b.key));
   // Resolution is deterministic and does not depend on transport arrival order.
@@ -113,10 +130,6 @@ export function resolveRecordState(state:RecordState):ClimbingRecord{
     // to an observation with the same ID still wins, including a withdrawal.
     fields.establishment=[...new Map([...active.flatMap(c=>c.fields.establishment),...state.corrections.establishment??[]]
       .map(evidence=>[evidence.id,evidence])).values()].sort((a,b)=>a.id.localeCompare(b.id));
-    // Never publish a private source merely because another source is public.
-    // Publication is a distinct, authorized human command.
-    fields.visibility=[fields.visibility,...active.map(c=>c.fields.visibility)]
-      .sort((a,b)=>restrictiveness[b]-restrictiveness[a])[0]!;
   }else if(!state.createdByHuman&&!state.generatedByOwner){
     fields.establishment=state.corrections.establishment??[];fields.sources=[];
     if(!Object.hasOwn(state.corrections,'spatial'))fields.spatial={point:null,footprint:null,horizontalUncertaintyMetres:null,precision:'UNKNOWN',evidenceIds:[]};
@@ -126,10 +139,9 @@ export function resolveRecordState(state:RecordState):ClimbingRecord{
     if(!Object.hasOwn(state.corrections,'grade'))fields.grade=null;
     for(const field of ['roped','route','pitch','cliff','facility'] as const)if(!Object.hasOwn(state.corrections,field))delete fields[field];
     if(!Object.keys(state.corrections).length)fields.stage='ARCHIVED';
-    else {if(!Object.hasOwn(state.corrections,'stage'))fields.stage='POTENTIAL_UNVISITED';
-      if(!Object.hasOwn(state.corrections,'visibility'))fields.visibility='PRIVATE';}
+    else if(!Object.hasOwn(state.corrections,'stage'))fields.stage='POTENTIAL_UNVISITED';
   }
-  if(fields.kind==='CLIMBING_FACILITY'&&!fields.facility){fields.facility=emptyFacility();if(!active.length&&!state.createdByHuman)fields.visibility='PRIVATE';}
+  if(fields.kind==='CLIMBING_FACILITY'&&!fields.facility)fields.facility=emptyFacility();
   if(state.providerMedia?.length){
     const managed=new Set(state.providerMedia.flatMap(snapshot=>snapshot.assetIds)),suppressed=new Set(state.suppressedMediaIds??[]);
     const choices=new Map((state.corrections.media??[]).map(media=>[media.id,media]));
