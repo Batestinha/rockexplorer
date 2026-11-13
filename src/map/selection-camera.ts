@@ -48,7 +48,7 @@ export function containerExploreMaximumZoom(kind:keyof typeof MAP_PLACE_EXPANSIO
 /** Build the same click target for every adapter, including multipart boundaries. The declared container
  * footprint governs its opening boundary. Access bounds remain available separately for explicit access framing. */
 export function containerSelection(place:FootprintPlace,accessPoints:readonly [number,number][]=[]){
-  if(place.kind==='BOULDER')return undefined;
+  if(place.kind==='BOULDER'||place.kind==='CLIMBING_FACILITY')return undefined;
   const bounds=geometryBounds(place.footprint??{type:'Point',coordinates:place.labelPoint?.coordinates??place.location?.coordinates});
   if(!bounds)return undefined;
   const [west,south,east,north]=bounds;
@@ -58,6 +58,16 @@ export function containerSelection(place:FootprintPlace,accessPoints:readonly [n
     immediateMemberCount:1,underlyingPlaceCount:1,children:[],nextExpansionZoom:Math.floor(MAP_PLACE_EXPANSION_ZOOMS[place.kind])+1};
   const framed=includeAccessBounds(node,accessPoints),[[w,s],[e,n]]=framed.bounds;
   return {node:framed,maximumZoom:w!==e||s!==n?22:containerExploreMaximumZoom(place.kind)};
+}
+/** Individual objects open at a consistent neighbourhood scale, independent of their footprint or prior zoom. */
+export const OBJECT_SELECTION_ZOOM=16;
+export function placeSelection(place:FootprintPlace,accessPoints:readonly [number,number][]=[]){
+  if(place.kind!=='BOULDER'&&place.kind!=='CLIMBING_FACILITY')return containerSelection(place,accessPoints);
+  const coordinate=place.location??place.labelPoint;if(!coordinate)return undefined;
+  const point=coordinate.coordinates as [number,number];if(!point.every(Number.isFinite))return undefined;
+  const node:MapNodeV1={kind:'PLACE',key:`place:${place.placeId}`,placeId:place.placeId,point,bounds:[point,point],
+    immediateMemberCount:1,underlyingPlaceCount:1,children:[],nextExpansionZoom:OBJECT_SELECTION_ZOOM};
+  return {node,maximumZoom:OBJECT_SELECTION_ZOOM};
 }
 /** The access a container open keeps in view: every parking and the start of every approach line, not
  * the lines themselves, since a winding trail must not push the frame out. Pass the container's own access. */

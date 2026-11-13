@@ -5,7 +5,7 @@ import {updateHitHighlight} from './map/hit-highlight.js';
 import {setMapSourceData} from './map/source-data.js';
 import {attachAccessPresentation,ACCESS_SOURCE,ACCESS_PATH_LAYER,type ExplorerAccess,type ExplorerApproachLine,type ExplorerParkingMarker} from './map/access-presentation.js';
 import {updateContainerFootprints,CONTAINER_SOURCE,type MapContainerFootprint,type ContainerBoundaryColors} from './map/container-footprints.js';
-import {exploreMapNode,mapHierarchyViewport} from './map/selection-camera.js';
+import {exploreMapNode,mapHierarchyViewport,OBJECT_SELECTION_ZOOM} from './map/selection-camera.js';
 import type {MapNodeV1} from './map/hierarchy.js';
 import {useEffect,useLayoutEffect,useRef,useState,type ReactNode} from 'react';
 import {Alert,Button} from 'antd';
@@ -234,7 +234,7 @@ export function MapView(props:MapViewProps){
     const focusKey=props.selectedId+':'+JSON.stringify(props.selectionNode?.node.containerBounds??props.selectionNode?.node.bounds??bounds);
     if(!instance||!bounds||focused.current===focusKey)return;focused.current=focusKey;privateCamera.current=false;centred.current=false;
     if(props.selectionNode){exploreMapNode(instance,props.selectionNode.node,{fitBounds:true,...(props.selectionNode.maximumZoom!==undefined?{maximumZoom:props.selectionNode.maximumZoom}:{}),...(props.bottomInset!==undefined?{bottomInset:props.bottomInset}:{})});return;}
-    if(bounds[0]===bounds[2]&&bounds[1]===bounds[3])instance.easeTo({center:[bounds[0],bounds[1]],zoom:Math.max(instance.getZoom(),16),duration:300});
+    if(bounds[0]===bounds[2]&&bounds[1]===bounds[3])instance.easeTo({center:[bounds[0],bounds[1]],zoom:OBJECT_SELECTION_ZOOM,duration:300});
     else instance.fitBounds([[bounds[0],bounds[1]],[bounds[2],bounds[3]]],{padding:65,maxZoom:18,duration:350});
   },[props.selectedId,props.selectedGeometry,props.selectionNode,revision]);
   const explored=useRef<number|undefined>(undefined);

@@ -91,6 +91,12 @@ try{
    await section.getByRole('button',{name:'Open container',exact:true}).click();
    await page.waitForFunction(({app,zoom})=>!window.accessMaps[app].isMoving()&&window.accessMaps[app].getZoom()!==zoom,{app,zoom:before.zoom});
    await section.getByRole('button',{name:'Close container',exact:true}).click();
+   for(const name of ['Open gym','Open boulder'])for(const zoom of [4,21]){
+    await page.evaluate(({app,zoom})=>window.accessMaps[app].jumpTo({center:[-9,39],zoom,bearing:0}),{app,zoom});
+    await section.getByRole('button',{name,exact:true}).click();
+    await page.waitForFunction(app=>!window.accessMaps[app].isMoving()&&window.accessMaps[app].getZoom()===16,app);
+    await section.getByRole('button',{name:'Close container',exact:true}).click();
+   }
   }
  }
  for(const width of [1440,390]){

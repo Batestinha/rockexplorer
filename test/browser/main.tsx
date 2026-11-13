@@ -6,7 +6,7 @@ import {mapMarkerImageId} from '../../src/map/presentation-registry.js';
 import '../../src/styles.css';
 import type {Map as LibreMap} from 'maplibre-gl';
 import {useContainerAccess} from '../../src/map/use-container-access.js';
-import {containerSelection} from '../../src/map/selection-camera.js';
+import {placeSelection} from '../../src/map/selection-camera.js';
 import {SearchResults,GeographicResults} from '../../src/index.js';
 declare global{interface Window{accessMaps:Record<string,LibreMap>}}
 window.accessMaps={};
@@ -18,16 +18,20 @@ const features:GeoJSON.FeatureCollection={type:'FeatureCollection',features:[{ty
 const style={version:8 as const,sources:{},layers:[{id:'background',type:'background' as const,paint:{'background-color':'#e8ede9'}}]};
 const container={placeId:'container-sector',name:'Sector',kind:'SECTOR' as const,parentPlaceId:null,
  labelPoint:{coordinates:[-8,39.6] as [number,number]},footprint:{type:'Polygon' as const,coordinates:[[[-8.002,39.599],[-7.998,39.599],[-7.998,39.601],[-8.002,39.599]]]}};
-const selectionNode=containerSelection(container);
+const gym={...container,placeId:'gym',name:'Gym',kind:'CLIMBING_FACILITY' as const,
+ footprint:{type:'Polygon' as const,coordinates:[[[-8.000001,39.599999],[-7.999999,39.599999],[-7.999999,39.600001],[-8.000001,39.599999]]]}},
+ boulder={...gym,placeId:id,name:'Boulder',kind:'BOULDER' as const};
 const topo='data:image/svg+xml,'+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="300" height="180"><rect width="300" height="180" fill="#867764"/><path d="M70 155 Q130 70 65 20" fill="none" stroke="#ff00e3" stroke-width="5"/><circle cx="65" cy="20" r="14" fill="white"/><text x="65" y="25" text-anchor="middle">7</text></svg>');
 function Fixture({app}:{app:string}){
  const [mode,setMode]=useState<ExplorerListMode>('tree'),[sort,setSort]=useState<ExplorerSort>('path'),[selected,setSelected]=useState<string|null>(null);
  const [visibleAccess,setVisibleAccess]=useState(access);
+ const selectedPlace=[container,gym,boulder].find(place=>place.placeId===selected);
  return <section aria-label={app} style={{minWidth:0}}><h1>{app}</h1><ListView nodes={nodes} mode={mode} sort={sort} selectedId={selected} onMode={setMode} onSort={setSort} onOpen={n=>setSelected(n.id)} onShowMap={setSelected} onShowMedia={setSelected}/>
  <button data-refresh-access onClick={()=>setVisibleAccess({...access,lines:access.lines.map(line=>({...line}))})}>Refresh approach data</button>
  <button onClick={()=>setSelected(container.placeId)}>Open container</button><button disabled={!selected} onClick={()=>setSelected(null)}>Close container</button>
+ <button onClick={()=>setSelected(gym.placeId)}>Open gym</button><button onClick={()=>setSelected(boulder.placeId)}>Open boulder</button>
  <div style={{height:280,marginTop:16}}><MapView style={style} features={features} access={visibleAccess} initialCamera={{center:[-8,39.6],zoom:13,bearing:0,pitch:0}} attach={map=>{window.accessMaps[app]=map;}} selectedId={selected}
-  selectedGeometry={selected===container.placeId?container.footprint:features.features[0]!.geometry} selectionNode={selected===container.placeId?selectionNode:undefined} onSelect={setSelected}/></div>
+  selectedGeometry={selectedPlace?.footprint??features.features[0]!.geometry} selectionNode={selectedPlace?placeSelection(selectedPlace):undefined} onSelect={setSelected}/></div>
  <TopoViewer url={topo} alt="Numbered topo" presentation={{schemaVersion:1,photoId:id,documentId:id,revisionId:id,sha256:'a'.repeat(64),routes:[{problemId:id,number:7,color:'#ff00e3',labelDrawn:true,name:'Historical route',grade:'6A'}]}}/>
  <div className="rockdev-map-legend"><RockTypeTree selection={[]} onChange={()=>{}}/></div>
  <div data-action>{app==='Rockdev'?<button>Edit place</button>:<button>Download place</button>}</div></section>;
