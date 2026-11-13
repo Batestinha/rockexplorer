@@ -201,6 +201,26 @@ describe('climbing service authority boundary',()=>{
       expect((await server.inject({method:'GET',url:'/v1/climbing/records',headers:headers(token)})).statusCode).toBe(401);
     }finally{await server.close();}
   });
+  it('accepts a citation-rich delivery over 2 MiB, preserving authentication and a finite intake bound',async()=>{
+    const token=Buffer.alloc(32,7).toString('base64url'),payload=sourcePayload();
+    const service={receive:vi.fn(async()=>({accepted:true}))};
+    const {server,store}=fixture({clients:[{id:'rockingest',tokenSha256:createHash('sha256').update(token).digest('hex')}],
+      service:service as unknown as NonNullable<Parameters<typeof fixture>[0]>['service']});
+    const facts=Array.from({length:500},()=>({...payload.facts[0]!,observationId:randomUUID(),revisionId:randomUUID(),
+      citation:{...payload.facts[0]!.citation,sourceText:'Source citation. '.repeat(375)}}));
+    const delivery={schemaVersion:2,contract:'catalog.approved-delivery.v2',authorizationId:randomUUID(),payload:{...payload,facts}};
+    expect(Buffer.byteLength(JSON.stringify(delivery))).toBeGreaterThan(2*1024*1024);
+    try{
+      const auth={authorization:'Bearer '+token};
+      expect((await server.inject({method:'POST',url:'/v2/catalog/approved-deliveries',headers:auth,payload:delivery})).statusCode).toBe(200);
+      expect(service.receive).toHaveBeenCalledWith('rockingest','HUMAN',delivery);
+      const oversized={padding:'x'.repeat(8*1024*1024)};
+      expect((await server.inject({method:'POST',url:'/v2/catalog/approved-deliveries',payload:oversized})).statusCode).toBe(401);
+      expect((await server.inject({method:'POST',url:'/v2/catalog/approved-deliveries',headers:auth,payload:oversized})).statusCode).toBe(413);
+      expect((await server.inject({method:'POST',url:'/v1/climbing/commands',headers:headers(),payload:{padding:'x'.repeat(2*1024*1024)}})).statusCode).toBe(413);
+      expect(service.receive).toHaveBeenCalledTimes(1);expect(store.batch).not.toHaveBeenCalled();
+    }finally{await server.close();}
+  });
 });
 
 describe('Platform decision verification',()=>{
