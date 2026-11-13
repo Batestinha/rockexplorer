@@ -87,3 +87,13 @@ The user: "at far enough zooms have everything collapse into norte, algarve, cen
   - Machine-path probe at z5.5, 7, 9 and 12: no page or map errors, and no two named places drawn within 44 px.
   - Groups seen: "Serra de Sintra +5", "Vouzela +2", "Sesimbra +3".
   - Step 5 added after the user's decision.
+
+
+## Discovery pipeline, 2026-11-13 (1.23.0)
+The user approved option A: country and region groups have three separate markers at the same label point: search areas 38 CSS pixels to the left, places in the centre, opportunities 38 pixels to the right. Every family uses the union of populated administrative assignments and the same opening thresholds. Search areas and opportunities never join each other or place groups. Open-sector boulders keep their existing no-clustering rule.
+
+`administrativeOpening` owns the shared decision; `discoveryNodes` applies it and the existing collision partitioner to discovery items. Weighted server cells are groups, even when a cell holds only one opportunity. Their next zoom requests finer data; coincident individual records use the chooser when no reachable zoom separates them.
+
+Rockdev's three renderers now draw these nodes. MapLibre's sources are plain GeoJSON, and the Google/Cesium Supercluster indexes and asynchronous leaf walks are removed. Google uses anchored HTML markers only for the small set of administrative side slots; ordinary markers retain its optimized bitmap renderer. Group taps use the core expansion zoom, or the chooser when the expansion is null.
+
+The API negotiates `summaryContract=1` on its existing authorized candidate-map route. A compact full-population index supplies country/region totals and fine cells at wide/dense views; bounded views hydrate at most 800 selected object identities. There is no 5,000-record sample in this path. The index shares map visibility SQL, refreshes identities on demand, and refines evidence in bounded chunks. Provisional evidence totals visibly use `~` until refinement completes. Historical scanner inspection retains its revision-pinned reader. Administrative identities use the same pinned dataset as places; cell centroids are not located afresh.

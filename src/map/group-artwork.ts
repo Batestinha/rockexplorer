@@ -82,7 +82,7 @@ export function containerImageId(kind:ContainerKind,lifecycle:string,mix:Discipl
 export type DiscoveryGroupFamily='SEARCH_AREA'|'OPPORTUNITY';
 export const DISCOVERY_GROUP_FAMILIES:readonly DiscoveryGroupFamily[]=['SEARCH_AREA','OPPORTUNITY'];
 const DISCOVERY_PREFIX='rockexplorer-discovery-group:';
-const DISCOVERY_LABEL=/^(?:\d{1,4}|\d{1,3}(?:\.\d)?k|1M\+)$/u;
+const DISCOVERY_LABEL=/^~?(?:\d{1,4}|\d{1,3}(?:\.\d)?k|1M\+)$/u;
 /** The sprite id prefix of one discovery family, for renderers that build ids in a style expression. */
 export const discoveryGroupImagePrefix=(family:DiscoveryGroupFamily)=>`${DISCOVERY_PREFIX}${family}:`;
 export function discoveryGroupImageId(family:DiscoveryGroupFamily,count:number|string,selected=false):string{

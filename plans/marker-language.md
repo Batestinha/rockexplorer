@@ -23,7 +23,7 @@ Their decisions:
 |---|---|
 | Artwork | What it is: boulder, cliff, gym, rock cluster, rockfall slope, exposed bedrock, parking. |
 | Rendering | Full-colour artwork with a white edge and an outline in its type colour (blue for a boulder) = a confirmed place. Amber outline at 75% = an opportunity. Inside a magnifying glass = a search area. Lettered disc = region, area or sector. Numbered disc = a group. |
-| Corner badge | The lifecycle stage of a confirmed place only: Potential, In development early/advanced, Busted, Archived. |
+| Corner badge | The lifecycle stage of a confirmed place: Potential, In development early/advanced, Busted, Archived. Opportunities carry their amber question-mark badge, including individual area opportunities (user, 2026-11-13). |
 | Gear chip | Protection, for cliffs and gyms only. Boulders lost theirs: every boulder is climbed over pads, and the chip hid half the rock. |
 | Grey ring, dashed ring and fading | A sketch position, or a very rough one; places only. |
 | Size | 44 CSS px for every place marker (it was a 64 px box whose white plate held a 26×16 unit picture); opportunities at 75%. |
@@ -66,10 +66,12 @@ lifecycle badge into them, not merely show a count."
   ("detector candidates and search areas share groups with confirmed places").
 - Both are drawn at the marker size (44 px), with a navy ring when the group holds the selection.
 - `discoveryGroupImage` / `discoveryGroupImageId` (group-artwork.ts) draw them for MapLibre, Google 3D and Cesium;
-  `DiscoveryGroupSymbol` is the legend twin. Rockdev clusters each family in its own index until pipeline step 2.
+  `DiscoveryGroupSymbol` is the legend twin. Rockdev feeds each family into the core discovery pipeline (1.23.0).
 
 ## Grouping
 This follows plans/marker-collapse-pipeline.md (sidecar-57 owns the pipeline):
 - Zooming splits a group exactly where its members stop overlapping.
 - Tapping a group frames its members, or opens one chooser.
 - Boulders stay out of the collision pass.
+
+- User, 2026-11-13: every individual opportunity also carries the amber question-mark badge. The 75% artwork keeps its existing outline; its corner badge uses full badge size in both canvas sprites and the SVG legend. Search-area artwork remains badge-free.

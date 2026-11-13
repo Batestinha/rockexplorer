@@ -1,5 +1,5 @@
 import { drawDisciplineRing, type Discipline } from "./discipline-mix.js";
-import { MARKER_IMAGE_PIXELS, MARKER_IMAGE_SCALE, OPPORTUNITY_COLOR, candidateArtwork, drawStageBadge, markerGeometry, parkingMarkerImage, placeArtwork, placeArtworkKeys, placeArtworkPresentation, placeMarkerImage, type PlaceArtworkKey } from "./place-artwork.js";
+import { MARKER_IMAGE_PIXELS, MARKER_IMAGE_SCALE, OPPORTUNITY_BADGE, OPPORTUNITY_COLOR, candidateArtwork, drawStageBadge, markerGeometry, parkingMarkerImage, placeArtwork, placeArtworkKeys, placeArtworkPresentation, placeMarkerImage, type PlaceArtworkKey } from "./place-artwork.js";
 import type {
   CandidateMarkerPresentation,
   PlaceKind,
@@ -64,9 +64,9 @@ export const candidateGroupPresentation = {
   },
 } as const satisfies Record<string, { label: string; description: string; artworks: readonly PlaceArtworkKey[] }>;
 
-/** Unreviewed candidates are Opportunities: a family of their own, drawn with an amber outline and no badge. */
+/** Unreviewed candidates are Opportunities: a family of their own, drawn with an amber outline and the "?" badge. */
 export const candidateStatusPresentation = {
-  UNREVIEWED: { label: "Opportunities", color: OPPORTUNITY_COLOR, glyph: "?" },
+  UNREVIEWED: { label: "Opportunities", color: OPPORTUNITY_BADGE.color, glyph: OPPORTUNITY_BADGE.glyph },
   ...lifecyclePresentation,
 } as const;
 

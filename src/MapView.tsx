@@ -1,6 +1,6 @@
 import type {FootprintPlace} from './map/container-footprints.js';
 import type {MapHierarchyExpansion,MapNodeViewportBoundsV1} from './map/hierarchy.js';
-import {buildMapNodesV1,mapPlaceOverlapV1} from './map/hierarchy.js';
+import {buildMapNodesV1,mapPlaceOverlapV1,type MapNodeOptionsV1} from './map/hierarchy.js';
 import {updateHitHighlight} from './map/hit-highlight.js';
 import {setMapSourceData} from './map/source-data.js';
 import {attachAccessPresentation,ACCESS_SOURCE,ACCESS_PATH_LAYER,type ExplorerAccess,type ExplorerApproachLine,type ExplorerParkingMarker} from './map/access-presentation.js';
@@ -42,6 +42,8 @@ export type MapViewProps={
   style:StyleSpecification;features:GeoJSON.FeatureCollection;active?:boolean|undefined;
   /** Recreates the renderer when it changes, for applications whose style needs a fresh map (protocols, sources). */identity?:string|undefined;
   hierarchyPlaces?:readonly FootprintPlace[];hierarchyExpansion?:MapHierarchyExpansion|undefined;
+  /** Passed to buildMapNodesV1 with the places: the other families' areas, so a click resolves the drawn nodes. */
+  hierarchyOptions?:MapNodeOptionsV1|undefined;
   featuresAt?:(zoom:number,bounds:MapNodeViewportBoundsV1)=>GeoJSON.FeatureCollection;
   selectedId?:string|null|undefined;selectedGeometry?:unknown;initialCamera?:ExplorerCamera|undefined;cameraRequest?:MapCameraRequest|undefined;
   /** Called before a camera request is applied, so the application can settle what the handoff preserves. */onCameraRequest?:((request:MapCameraRequest)=>void)|undefined;
@@ -135,7 +137,7 @@ export function MapView(props:MapViewProps){
     if(!best)return false;
     const places=p.hierarchyPlaces??[],place=places.find(item=>item.placeId===best!.id);
     if(p.onNodeSelect&&place){
-      const nodes=buildMapNodesV1(places,instance.getZoom(),viewport(instance),p.hierarchyExpansion);
+      const nodes=buildMapNodesV1(places,instance.getZoom(),viewport(instance),p.hierarchyExpansion,p.hierarchyOptions);
       const peers=p.selectionPeers?nodes.filter(node=>node.kind!=='PLACE'||places.some(other=>other.placeId===node.placeId&&p.selectionPeers!(place,other))):nodes;
       const node=nodes.find(item=>item.kind==='PLACE'&&item.placeId===best!.id),group=mapPlaceOverlapV1(peers,`place:${best.id}`,instance.getZoom(),places);
       if(group||node){p.onNodeSelect((group??node)!);return true;}
