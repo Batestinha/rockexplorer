@@ -9,7 +9,6 @@ import {snapLineToSegments,type SnapCandidate} from './approach-snap.js';
 import type {ImportApproachRouter} from './approach-network-client.js';
 
 export type ReusableSegment=SnapCandidate&{visibility:Visibility};
-const rank:Record<Visibility,number>={PUBLIC:0,MEMBERS:1,PRIVATE:2};
 /** The trails an imported approach may follow: active authored path segments.
  * Segments that a source import made are never followed by another import, so
  * replays converge: two imports can never each adopt the other's copy while
@@ -55,7 +54,7 @@ export function sourceAccessContributions(input:{key:string;sourceId:string;subj
   /** The PARKING record of a parking place the source states, for a claim that names it by its source subject. */
   subjectParking?:(subjectId:string)=>string|undefined}){
   const result:{id:string;contribution:Contribution;aliases:string[]}[]=[];
-  const candidates=(input.segments??[]).filter(s=>rank[s.visibility]<=rank[input.visibility]);
+  const candidates=input.segments??[];
   const radius=input.snapRadiusMetres??DEFAULT_APPROACH_SNAP_RADIUS_METRES;
   /** A new stretch routed over the OSM network the way the editor routes a drawing. Only a stretch
    * that actually follows a mapped path retains sections; the plain line is otherwise unchanged. */
@@ -69,7 +68,7 @@ export function sourceAccessContributions(input:{key:string;sourceId:string;subj
     if(fact.operation!=='upsert'||!['served_by_parking','approach_route'].includes(fact.field))continue;
     const key=(role:string)=>'source_access:'+canonicalHash([input.key,fact.observationId,role]);
     const fields=(kind:'PARKING'|'APPROACH'|'PATH_SEGMENT',name:string)=>({...emptySourceFields(kind,name),
-      visibility:input.visibility,stage:'DEVELOPMENT_ADVANCED' as const,sources:[{sourceId:input.sourceId,subjectId:input.subjectId}]});
+      visibility:'PUBLIC' as const,stage:'DEVELOPMENT_ADVANCED' as const,sources:[{sourceId:input.sourceId,subjectId:input.subjectId}]});
     const put=(role:string,value:ReturnType<typeof fields>)=>{
       const alias=key(role),id=input.identity(alias);
       result.push({id,contribution:{key:alias,revision:sequence,withdrawn:false,fields:value,claimIds:[fact.revisionId]},aliases:[alias]});

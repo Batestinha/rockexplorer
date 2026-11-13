@@ -4,7 +4,7 @@ import {completePhysicalHierarchy} from '../services/climbing-api/src/physical-h
 import {newHumanRecord} from '../src/climbing/record-state.js';
 import {strictContainerHierarchy} from '../services/climbing-api/src/repair-container-hierarchy.js';
 const record=(id:string,kind:ClimbingRecord['kind'],parentId:string|null=null):ClimbingRecord=>({
-  id,kind,parentId,revision:1,name:id,description:'',visibility:'PRIVATE',stage:'SCOUTED',generated:false,
+  id,kind,parentId,revision:1,name:id,description:'',visibility:'PUBLIC',stage:'SCOUTED',generated:false,
   spatial:{point:null,footprint:null,precision:'UNKNOWN',horizontalUncertaintyMetres:null,evidenceIds:[]},
   sources:[],characteristics:[],media:[],establishment:[],grade:null,sectorIds:[],sectorId:null,parkingId:null,segmentIds:[],line:null,
 });

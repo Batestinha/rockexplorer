@@ -15,17 +15,15 @@ export function strictContainerHierarchy(current:ReadonlyMap<string,RecordState>
     const record=state.record;if(!['REGION','AREA','SECTOR'].includes(record.kind))continue;
     let parent=record.parentId?current.get(record.parentId)?.record:undefined;
     if(record.parentId&&!parent)throw Error('Missing historical container parent');
-    const seen=new Set([id]);let visibility=record.visibility;
-    const rank={PUBLIC:0,MEMBERS:1,PRIVATE:2};
+    const seen=new Set([id]);
     while(parent&&!PARENT_KINDS[record.kind].includes(parent.kind)){
       if(seen.has(parent.id))throw Error('Historical container cycle');seen.add(parent.id);
-      if(rank[parent.visibility]>rank[visibility])visibility=parent.visibility;
       parent=parent.parentId?current.get(parent.parentId)?.record:undefined;
     }
     const parentId=record.kind==='REGION'?null:parent?.id??null;
-    if(parentId!==record.parentId||visibility!==record.visibility)next.set(id,{...state,
-      corrections:{...state.corrections,parentId,...(visibility!==record.visibility?{visibility}:{})},
-      record:{...record,parentId,visibility}});
+    if(parentId!==record.parentId)next.set(id,{...state,
+      corrections:{...state.corrections,parentId},
+      record:{...record,parentId}});
   }
   const identity=(kind:string,parts:readonly string[])=>{
     const hash=canonicalHash(['strict-container-hierarchy-v1',kind,...parts]);

@@ -1,6 +1,6 @@
 import {ClimbingRecordSchema,accessParentId,type ClimbingRecord,type RecordFields} from '../../../dist/climbing/model.js';
 import {canonicalValue,replaceRecordReferences,type RecordState} from '../../../dist/climbing/record-state.js';
-import {planGroups,visibilityRank,GroupingDistancesSchema,type GroupingDistances,type GroupKind,type GroupEdge} from '../../../dist/climbing/grouping.js';
+import {planGroups,GroupingDistancesSchema,type GroupingDistances,type GroupKind,type GroupEdge} from '../../../dist/climbing/grouping.js';
 import {completePhysicalHierarchy} from './physical-hierarchy.js';
 
 type Spatial=ClimbingRecord['spatial'];
@@ -50,7 +50,8 @@ export async function reconcileAutomaticGrouping(input:ReadonlyMap<string,Record
     const origin=states.get(state.derivedAccessId);if(!origin||origin.record.kind!=='APPROACH')throw Error('Derived approach origin is unavailable');
     const {id:_id,revision:_revision,...inherited}=origin.record;
     const fields={...inherited,parentId:state.record.parentId,sectorId:state.record.sectorId};
-    states.set(id,{...state,contributions:origin.contributions,derivations:fields,
+    const {visibility:_visibility,...derivations}=fields;
+    states.set(id,{...state,contributions:origin.contributions,derivations,
       record:ClimbingRecordSchema.parse({...fields,...state.corrections,id,revision:state.record.revision})});
   }
   const replace=(id:string,patch:Partial<RecordFields>)=>{
@@ -82,7 +83,6 @@ export async function reconcileAutomaticGrouping(input:ReadonlyMap<string,Record
       id:record.id,parentId:record.parentId,visibility:record.visibility,
       pinned:Boolean(record.parentId&&(!automatic.has(record.parentId)||record.grouping?.membership==='EXPLICIT'||
         mutable&&!mutable.has(record.id)||
-        visibilityRank[states.get(record.parentId)!.record.visibility]<visibilityRank[record.visibility]||
         !record.generated&&!physical(record)&&record.sources.length)),
     }));
     const eligible=new Set(members.map(m=>m.id)),records=candidates.filter(r=>eligible.has(r.id));
@@ -100,20 +100,17 @@ export async function reconcileAutomaticGrouping(input:ReadonlyMap<string,Record
         grouping:{membership:'AUTOMATIC',nameComponents:group.names},
         spatial:{point:null,footprint:null,precision:'UNKNOWN',horizontalUncertaintyMetres:null,evidenceIds:[]},
         sources:[],characteristics:[],establishment:[],media:[],grade:null,sectorIds:[],sectorId:null,parkingId:null,segmentIds:[],line:null};
-      const {id:_id,revision:_revision,...fields}=record;
+      const {id:_id,revision:_revision,visibility:_visibility,...fields}=record;
       states.set(record.id,{record,createdByHuman:false,generatedByOwner:true,contributions:[],corrections:{},derivations:fields});
       automatic.add(record.id);
       mutable?.add(record.id);
     }
     for(const move of plan.moved){replace(move.id,{parentId:move.to});reshape.add(move.to);if(move.from)reshape.add(move.from);}
     const shaped=plan.groups.filter(group=>automatic.has(group.id)&&(!mutable||group.created||reshape.has(group.id)||group.members.some(id=>mutable.has(id))));
-    const shapeInputs=shaped.map(group=>({id:group.id,members:group.members.map(id=>states.get(id)!.record)
-      .filter(member=>visibilityRank[member.visibility]<=visibilityRank[states.get(group.id)!.record.visibility])}));
+    const shapeInputs=shaped.map(group=>({id:group.id,members:group.members.map(id=>states.get(id)!.record)}));
     const envelopes=await geometry.envelopes(shapeInputs.filter(group=>group.members.length),kind);
     for(const group of shaped){
       const record=states.get(group.id)!.record,envelope=envelopes.get(group.id);
-      // A private child can belong to a public/member place, but its coordinates
-      // cannot become that parent's persisted public geometry.
       replace(group.id,{spatial:{...(envelope??{point:null,footprint:null}),precision:'UNKNOWN',horizontalUncertaintyMetres:null,evidenceIds:[]},
         ...(group.names.length?{name:group.names[0]!}:{}),grouping:{membership:'AUTOMATIC',nameComponents:group.names}});
       if(canonicalValue(record.spatial)!==canonicalValue(states.get(group.id)!.record.spatial))mutable?.add(group.id);
@@ -159,7 +156,7 @@ function transferAccess(states:Map<string,RecordState>,mapping:ReadonlyMap<strin
   const beside=(sector:string)=>accessParentId(sector,id=>states.get(id)?.record),touched=new Set<string>();
   const targets=(sector:string)=>{
     const before=states.get(sector)!.record;
-    return [...mapping.get(sector)??[sector]].filter(id=>states.get(id)?.record.visibility===before.visibility).sort();
+    return [...mapping.get(sector)??[sector]].sort();
   };
   for(const state of [...states.values()]){
     const record=state.record;if(!active(record))continue;
@@ -183,7 +180,7 @@ function transferAccess(states:Map<string,RecordState>,mapping:ReadonlyMap<strin
           canonicalValue(existing.record.segmentIds)!==canonicalValue(record.segmentIds))throw Error('Regrouped approach identity conflicts');
         continue;
       }
-      const {id:_id,revision:_revision,...fields}=record;
+      const {id:_id,revision:_revision,visibility:_visibility,...fields}=record;
       const corrections=state.derivedAccessId?{...state.corrections}:{};delete corrections.parentId;delete corrections.sectorId;
       states.set(id,{record:{...record,id,revision:1,parentId:beside(sector),sectorId:sector},createdByHuman:false,generatedByOwner:true,
         derivedAccessId:origin,contributions:state.contributions,corrections,derivations:{...fields,parentId:beside(sector),sectorId:sector}});

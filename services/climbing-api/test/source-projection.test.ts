@@ -55,12 +55,15 @@ describe.each(['complete ledger facts','projection fields only'])('canonical sou
     const value={...sourcePointValue('sector',[-8.01,39.01],1800),role:'area_reference' as const};
     value.subject.kind='sector' as never;value.normalization={...value.normalization,recipeVersion:'source-sketch-georeference-v1',warnings:['sketch_arrangement_only','whereabouts_only']};
     input[1]!.fact.value=value;
+    const child=heads('unlocated-rock','PUBLIC',[-8,39],3,source)[0]!;
+    input.push(child,{...child,sequence:4,fact:{...child.fact,field:'subject_relation',observationId:'rock-parent',revisionId:randomUUID(),
+      value:{schemaVersion:1,contract:'source.subject-relation.v1',relation:'parent',targetSourceSubjectId:'sector'}}});
     const first=apply(planSourceProjection(input,new Map(),new Map()));
     const sector=[...first.states.values()].find(s=>s.record.kind==='SECTOR')!.record;
     expect([...first.states.values()].some(s=>s.record.kind==='SEARCH_AREA')).toBe(false); // no generated search area any more
     expect(sector.spatial).toMatchObject({precision:'SKETCH',horizontalUncertaintyMetres:1800,point:{coordinates:[-8.01,39.01]}});
     expect(sector.spatial.footprint?.type).toBe('Polygon'); // the circle of the doubt, drawn dashed
-    expect(sector.visibility).toBe('PRIVATE'); // the sector has no acceptable boulder, so it is a draft
+    expect(sector.visibility).toBe('PUBLIC'); // its first unlocated boulder publishes it
     expect(sector.establishment).toEqual([]); // whereabouts establish nothing
     expect(planSourceProjection(input,first.states,first.aliases)).toEqual([]);
     const withdrawn=input.map((row,i)=>({...row,sequence:i+3,fact:{...row.fact,operation:'retract' as const,value:null,retractionReason:'A boulder is placed now',revisionId:randomUUID()}}));
@@ -75,36 +78,37 @@ describe.each(['complete ledger facts','projection fields only'])('canonical sou
     const again=planSourceProjection(input,placed,first.aliases);
     expect(again.find(p=>p.id===sector.id)?.contribution.fields.spatial.point).toBeNull();
   });
-  it('holds an incomplete import as a private draft until its source completes it, unless a person published it',()=>{
+  it('publishes a named boulder before its problems arrive, then adds them to that same record',()=>{
     const source=randomUUID(),input:SourceHead[]=[];
     const relation=(subject:string,parent:string,kind:string,sequence:number):SourceHead=>({...input[0]!,sequence,fact:{...input[0]!.fact,subjectKind:kind,sourceSubjectId:subject,
       field:'subject_relation',observationId:'parent:'+subject,revisionId:randomUUID(),value:{schemaVersion:1,contract:'source.subject-relation.v1',relation:'parent',targetSourceSubjectId:parent}}});
     const text=(subject:string,field:string,value:string,kind:string,sequence:number):SourceHead=>({...input[0]!,sequence,fact:{...input[0]!.fact,subjectKind:kind,sourceSubjectId:subject,
       field,observationId:field+':'+subject,revisionId:randomUUID(),value}});
     input.push(...heads('rock','MEMBERS',[-8,39],1,source));
-    // A boulder with no problem yet: it and its generated context stay private.
+    // A named boulder with no problem yet publishes with its generated context.
     const first=apply(planSourceProjection(input,new Map(),new Map()));
     const known=new Map(first.aliases);
     const get=(states:typeof first.states,subject:string)=>states.get(known.get('climbing_ingest:'+source+':'+subject)!)!;
-    expect(get(first.states,'rock').record.visibility).toBe('PRIVATE');
-    expect([...first.states.values()].filter(s=>s.record.kind==='SECTOR').map(s=>s.record.visibility)).toEqual(['PRIVATE']);
+    expect(get(first.states,'rock').record.visibility).toBe('PUBLIC');
+    expect([...first.states.values()].filter(s=>s.record.kind==='SECTOR').map(s=>s.record.visibility)).toEqual(['PUBLIC']);
     expect(planSourceProjection(input,first.states,first.aliases)).toEqual([]);
     // Once the source names a problem on it, the import stands, even before a description or topo: the guide says it exists.
     const named=[...input,text('climb','name','Climb','problem',3),relation('climb','rock','problem',4)];
     const second=apply(planSourceProjection(named,first.states,first.aliases),first.states);for(const [a,id] of second.aliases)known.set(a,id);
-    expect(get(second.states,'climb').record.visibility).toBe('MEMBERS');expect(get(second.states,'rock').record.visibility).toBe('MEMBERS');
-    expect([...second.states.values()].filter(s=>s.record.kind==='SECTOR').map(s=>s.record.visibility)).toEqual(['MEMBERS']);
+    expect(get(second.states,'climb').record.visibility).toBe('PUBLIC');expect(get(second.states,'rock').record.visibility).toBe('PUBLIC');
+    expect([...second.states.values()].filter(s=>s.record.kind==='SECTOR').map(s=>s.record.visibility)).toEqual(['PUBLIC']);
     expect(planSourceProjection(named,second.states,known)).toEqual([]);
-    // A person's publication decision is a correction and is never undone by the policy.
-    const rock=get(first.states,'rock');rock.corrections.visibility='PUBLIC';rock.record.visibility='PUBLIC';
-    const republished=apply(planSourceProjection(input,first.states,first.aliases),first.states);
-    expect(get(republished.states,'rock').record.visibility).toBe('PUBLIC');
+
   });
   it('repairs explicit parking places in place, retaining aliases and corrections without changing sector parking references',()=>{
     const input=heads('parking');for(const row of input)row.fact.subjectKind='place';
-    const first=apply(planSourceProjection(input,new Map(),new Map()));
-    const id=first.aliases.get('climbing_ingest:'+input[0]!.sourceId+':parking')!,state=first.states.get(id)!;
-    expect(state.record.kind).toBe('PLACE');state.corrections.name='Editor parking name';state.record.name='Editor parking name';
+    const id='retained-parking';
+    const {id:_,revision:__,...fields}={...newSourceRecord('seed',{key:'climbing_ingest:seed',revision:1,withdrawn:false,claimIds:[],
+      fields:{kind:'PLACE',name:'Parking',description:'',parentId:null,visibility:'PUBLIC',stage:'POTENTIAL_UNVISITED',generated:false,
+        spatial:{point:null,footprint:null,precision:'UNKNOWN',horizontalUncertaintyMetres:null,evidenceIds:[]},sources:[],characteristics:[],media:[],establishment:[],grade:null,sectorIds:[],sectorId:null,parkingId:null,segmentIds:[],line:null}}).record};
+    const state=newSourceRecord(id,{key:'climbing_ingest:'+input[0]!.sourceId+':parking',revision:1,withdrawn:false,claimIds:[],fields});
+    state.corrections.name='Editor parking name';state.record.name='Editor parking name';
+    const first={states:new Map([[id,state]]),aliases:new Map([['climbing_ingest:'+input[0]!.sourceId+':parking',id]])};
     const revised=structuredClone(input),position=revised[1]!;
     position.sequence=3;position.fact.value={...sourcePointValue('parking',[-8,39]),role:'parking'};
     const next=apply(planSourceProjection(revised,first.states,first.aliases),first.states),parking=next.states.get(id)!.record;
@@ -137,14 +141,12 @@ describe.each(['complete ledger facts','projection fields only'])('canonical sou
     expect(boulder.spatial.horizontalUncertaintyMetres).toBe(80);
     expect(planSourceProjection(input,states,aliases)).toEqual([]);
   });
-  it('does not let hidden positions change a public generated outline or marker',()=>{
-    const sourceId=randomUUID(),publicInput=heads('public','PUBLIC',[-8,39],1,sourceId);
-    const publicPlan=planSourceProjection(publicInput,new Map(),new Map());
-    const both=planSourceProjection([...publicInput,...heads('hidden','PRIVATE',[-8.0002,39.0001],3,sourceId)],new Map(),new Map());
-    const visible=(plan:typeof both)=>plan.filter(p=>p.contribution.fields.visibility==='PUBLIC');
-    const projected=visible(both).map(p=>({id:p.id,fields:p.contribution.fields}));
-    expect(projected).toEqual(visible(publicPlan).map(p=>({id:p.id,fields:p.contribution.fields})));
-    const {states}=apply(both);expect([...states.values()].filter(s=>s.record.kind==='BOULDER')).toHaveLength(2);
+  it('publishes old source visibility labels as one public graph without rewriting the source facts',()=>{
+    const sourceId=randomUUID(),publicInput=heads('first','PUBLIC',[-8,39],1,sourceId),legacyInput=heads('neighbour','PRIVATE',[-8.0002,39.0001],3,sourceId);
+    const {states}=apply(planSourceProjection([...publicInput,...legacyInput],new Map(),new Map()));
+    expect([...states.values()].filter(s=>s.record.kind==='BOULDER')).toHaveLength(2);
+    expect([...states.values()].every(s=>s.record.visibility==='PUBLIC')).toBe(true);
+    expect(legacyInput[0]!.fact.visibility).toBe('PRIVATE');
   });
   it('preserves aliases and a human correction through a later source revision',()=>{
     const input=heads(),initial=apply(planSourceProjection(input,new Map(),new Map()));
@@ -168,7 +170,7 @@ describe.each(['complete ledger facts','projection fields only'])('canonical sou
     const withdrawn=input.map((row,i)=>({...row,sequence:i+3,fact:{...row.fact,operation:'retract' as const,value:null,retractionReason:'Source withdrawn'}}));
     const next=apply(planSourceProjection(withdrawn,initial.states,initial.aliases),initial.states);
     expect(next.states.get(boulder.record.id)!.record.name).toBe('Editor name');
-    for(const state of next.states.values())expect(state.record).toMatchObject({stage:'POTENTIAL_UNVISITED',visibility:'PRIVATE',
+    for(const state of next.states.values())expect(state.record).toMatchObject({stage:'POTENTIAL_UNVISITED',visibility:'PUBLIC',
       establishment:[],spatial:{point:null,footprint:null}});
     expect(planSourceProjection(withdrawn,next.states,initial.aliases)).toEqual([]);
   });
@@ -178,7 +180,10 @@ describe.each(['complete ledger facts','projection fields only'])('canonical sou
       value:{schemaVersion:1,name:'Northern approach',parking:{name:'Lower parking',point:[-8,39],where:'By the bridge'},
         directions:'Follow the signed path',minutes:10,metres:400,steepnessStars:2,safetyStars:1,
         line:{type:'LineString',coordinates:[[-8,39],[-8.001,39.002]]},lineOrigin:'linked-map'}}};
-    input.push(route);const initial=apply(planSourceProjection(input,new Map(),new Map()));
+    input.push(route);
+    const child=heads('rock','PUBLIC',[-8,39],3,input[0]!.sourceId)[0]!;
+    input.push(child,{...child,sequence:4,fact:{...child.fact,field:'subject_relation',observationId:'rock-parent',revisionId:randomUUID(),value:{schemaVersion:1,contract:'source.subject-relation.v1',relation:'parent',targetSourceSubjectId:'sector'}}});
+    const initial=apply(planSourceProjection(input,new Map(),new Map()));
     const records=[...initial.states.values()].map(s=>s.record),approach=records.find(r=>r.kind==='APPROACH')!;
     expect(approach).toMatchObject({name:'Northern approach',description:'Follow the signed path',segmentIds:expect.any(Array)});
     // The approach lives beside its sector, under the sector's parent (none here), never inside it.

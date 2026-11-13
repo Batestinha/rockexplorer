@@ -10,7 +10,7 @@ const SOURCE='source-a',MOVED:[number,number]=[-9.4012,38.7009];
 const geo=(coordinates:[number,number])=>({type:'Point' as const,coordinates});
 function sketched(id:string,subjectId:string,sourceId=SOURCE):RecordState{
   const fields=emptySourceFields('BOULDER','Bloco '+subjectId);
-  fields.visibility='MEMBERS';fields.stage='DEVELOPMENT_ADVANCED';fields.sources=[{sourceId,subjectId}];
+  fields.stage='DEVELOPMENT_ADVANCED';fields.sources=[{sourceId,subjectId}];
   fields.spatial={point:geo([-9.4,38.7]),footprint:null,horizontalUncertaintyMetres:120,precision:'SKETCH',evidenceIds:[]};
   return newSourceRecord(id,{key:'climbing_ingest:'+sourceId+':'+subjectId,revision:1,withdrawn:false,fields,claimIds:[]});
 }

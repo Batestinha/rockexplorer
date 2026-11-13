@@ -57,9 +57,8 @@ export async function planApproachTerminals(graph:ReadonlyMap<string,RecordState
   router:Router|undefined,only?:ReadonlySet<string>):Promise<TerminalPlan>{
   const changed=new Map<string,RecordState>(),created=new Set<string>(),entries:TerminalPlanEntry[]=[],parkings:TerminalPlan['parkings']=[];
   // Only independent authored portions can supply a trail continuation. Source/free connector geometry is
-  // not mapped trail evidence; visibility and pedestrian access are checked before exposing any portion.
-  const trails=[...graph.values()].flatMap(state=>authoredTrailLines(state,'PRIVATE').map(line=>({id:state.record.id,visibility:state.record.visibility,line,box:box(line)})));
-  const visibilityRank={PUBLIC:0,MEMBERS:1,PRIVATE:2};
+  // not mapped trail evidence; pedestrian access is checked before using any portion.
+  const trails=[...graph.values()].flatMap(state=>authoredTrailLines(state,'PUBLIC').map(line=>({id:state.record.id,line,box:box(line)})));
   for(const state of [...graph.values()].sort((a,b)=>a.record.id.localeCompare(b.record.id))){
     const approach=state.record;
     if(!active(state)||approach.kind!=='APPROACH'||!approach.sectorId||only&&!only.has(approach.id))continue;
@@ -79,7 +78,7 @@ export async function planApproachTerminals(graph:ReadonlyMap<string,RecordState
     if(adopting&&previous?.cut)joins.push({...previous.cut,nextSegment:authored.length-1});
     const lines=terminalAuthoredLines(original,joins);
     const end=lines.at(-1)!.at(-1)!,mine=new Set(approach.segmentIds);
-    const nearby=trails.filter(t=>!mine.has(t.id)&&visibilityRank[t.visibility]<=visibilityRank[approach.visibility]&&near(t.box,end,APPROACH_TERMINAL_TRAIL_SNAP_METRES+1)).map(t=>t.line);
+    const nearby=trails.filter(t=>!mine.has(t.id)&&near(t.box,end,APPROACH_TERMINAL_TRAIL_SNAP_METRES+1)).map(t=>t.line);
     const first=graph.get(authored[0]!)!.record,parkingConnector=first.generated&&lines.length>1&&
       Boolean(first.pathSections?.length&&first.pathSections.every(section=>section.mode==='FREE'));
     let connector:((from:Point,to:Point)=>ApproachCoordinate[]|undefined)|undefined,extensionSections:ApproachSection[]|undefined;
@@ -100,11 +99,12 @@ export async function planApproachTerminals(graph:ReadonlyMap<string,RecordState
     if(nextExtension&&computed.extension){
       const fields=extensionFields(approach,sector.record.name,computed.extension,nextExtension,outline.sha256,computed.terminal.route==='OSM'&&extensionSections&&
         canonicalValue(extensionSections.flatMap((s,i)=>i?s.coordinates.slice(1):s.coordinates))===canonicalValue(computed.extension)?extensionSections:undefined,computed.freeConnectors),existing=graph.get(nextExtension);
+      const {visibility:_visibility,...derivations}=fields;
       if(!existing){
         changed.set(nextExtension,{record:{...fields,id:nextExtension,revision:1} as ClimbingRecord,createdByHuman:false,generatedByOwner:true,
-          contributions:[],corrections:{},derivations:fields});created.add(nextExtension);touched=true;
-      }else if(canonicalValue(existing.derivations)!==canonicalValue(fields)){
-        const next:RecordState={...existing,derivations:fields};
+          contributions:[],corrections:{},derivations});created.add(nextExtension);touched=true;
+      }else if(canonicalValue(existing.derivations)!==canonicalValue(derivations)){
+        const next:RecordState={...existing,derivations};
         changed.set(nextExtension,{...next,record:resolveRecordState(next)});touched=true;
       }
     }

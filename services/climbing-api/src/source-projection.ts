@@ -13,25 +13,23 @@ import {ApproachClaimSchema,ServedByParkingClaimSchema,SourcePitchSequenceSchema
 import type {ApproachCoordinate} from '../../../dist/climbing/approach-network.js';
 import type {ImportApproachNetwork,ImportApproachRouter} from './approach-network-client.js';
 import {resolveSourceParents,sourceEvidenceTree} from './source-integrity.js';
-import {evaluateImportPolicy} from './import-policy.js';
+import {planImportPublication} from './import-publication.js';
 import {OWNER_PLACED_PARKING_METRES,accessCompletionAnchors,completeSourceAccess,connectParkings} from './access-completion.js';
 import {outlineAround} from '../../../dist/source-place-tree.js';
 
 export type SourceHead=CurrentSourceFact&{sourceSystem:'CLIMBING_INGEST'|'ROCKDEV';sourceId:string};
-type Group={producer:SourceHead['sourceSystem'];sourceId:string;subjectId:string;key:string;bare:string;rows:CurrentSourceFact[];visibility:Visibility};
-const rank:Record<Visibility,number>={PUBLIC:0,MEMBERS:1,PRIVATE:2};
+type Group={producer:SourceHead['sourceSystem'];sourceId:string;subjectId:string;key:string;bare:string;rows:CurrentSourceFact[];visibility:'PUBLIC'};
 const prefix=(producer:SourceHead['sourceSystem'])=>producer==='ROCKDEV'?'rockdev':'climbing_ingest';
 const identity=(value:string)=>{const h=canonicalHash(value);return `${h.slice(0,8)}-${h.slice(8,12)}-5${h.slice(13,16)}-a${h.slice(17,20)}-${h.slice(20,32)}`;};
 const treeFields=new Set(['name','source_name','source_label','subject_relation','spatial_observation']);
-/** Claims the owner may hold back as private drafts: what a source import or the owner's own context states. Reviewed field work (Rockdev) is a person's. */
-const CAPPED_KEYS=['climbing_ingest:','source_topology:','source_context:','source_access:'];
+/** Source claims become records only with a ready climbing place. Reviewed field work is already published. */
+const IMPORT_KEYS=['climbing_ingest:','source_topology:','source_context:','source_access:','source_whereabouts:'];
 /** The producer's mark on an observation that only says which place a sector is in, not where in it. */
 export const WHEREABOUTS_WARNING='whereabouts_only';
 const scalarFacts=sourceScalarFacts;
 
 /** One identity map for every audience. Topology is computed from authorized
- * inputs before deriving positions or outlines. A public container cannot gain
- * geometry from a members-only or private boulder. Existing aliases always win
+ * inputs before deriving positions or outlines. Every published record is public. Existing aliases always win
  * over a new grouping suggestion; only an explicit core merge redirects them. */
 export type SourceProjectionOptions={
   /** The current OSM approach network, prepared for `importedApproachLines(heads)`; imported lines route over it like drawn ones. */
@@ -52,7 +50,6 @@ export function planSourceProjection(heads:readonly SourceHead[],states:Readonly
     let group=groups.get(key);
     if(!group){group={producer:row.sourceSystem,sourceId:row.sourceId,subjectId:subject,key,bare,rows:[],visibility:'PUBLIC'};groups.set(key,group);}
     group.rows.push(row);
-    if(row.fact.operation==='upsert'&&rank[row.fact.visibility]>rank[group.visibility])group.visibility=row.fact.visibility;
   }
   for(const group of groups.values())group.rows.sort((a,b)=>a.sequence-b.sequence);
   const through=heads.reduce((maximum,h)=>Math.max(maximum,h.sequence),1),ids=new Map<string,string>(),aliases=new Map(retainedAliases);
@@ -63,11 +60,11 @@ export function planSourceProjection(heads:readonly SourceHead[],states:Readonly
   }
   const placesBySubject=new Map<Visibility,Map<string,SourcePlace>>();
   const resolvedBySubject=new Map<Visibility,Map<string,SourceSubjectFact[]>>();
-  const chosenPlaces=new Map<string,{place:SourcePlace;visibility:Visibility}>();
+  const chosenPlaces=new Map<string,{place:SourcePlace;visibility:'PUBLIC'}>();
   const autoNames=new Map<string,string>();
   for(const [alias,id] of aliases){const record=states.get(id)?.record;if(record?.generated)autoNames.set(alias.replace(/^climbing_ingest:/u,''),record.name);}
-  for(const visibility of ['PUBLIC','MEMBERS','PRIVATE'] as const){
-    const subjects=resolveSourceParents([...groups.values()].filter(g=>g.producer==='CLIMBING_INGEST'&&rank[g.visibility]<=rank[visibility]).flatMap(group=>{
+  for(const visibility of ['PUBLIC'] as const){
+    const subjects=resolveSourceParents([...groups.values()].filter(g=>g.producer==='CLIMBING_INGEST').flatMap(group=>{
       const facts=scalarFacts(group.rows).filter(f=>f.operation==='upsert'&&treeFields.has(f.field));
       // Low cliffs use the same grouping distance as boulders while retaining
       // their own kind on the permanent record.
@@ -183,6 +180,7 @@ export function planSourceProjection(heads:readonly SourceHead[],states:Readonly
     // A record id that became an alias of another record contributes to that record,
     // as the store will apply it, so its revision is computed against the right state.
     const id=aliases.get(target)??target;
+    if(claim.withdrawn&&!states.has(id))return;
     const previous=states.get(id)?.contributions.find(c=>c.key===claim.key);
     const value={...claim,revision:previous?.revision??claim.revision};
     const outputKey=id+'\0'+claim.key;outputs.delete(outputKey);
@@ -195,6 +193,11 @@ export function planSourceProjection(heads:readonly SourceHead[],states:Readonly
     r.spatial.point&&['PRECISE','APPROXIMATE'].includes(r.spatial.precision)).map(({record:r})=>r.parentId!));
   for(const group of groups.values()){
     const id=ids.get(group.key)!,kind=kinds.get(group.key);if(!kind)continue;
+    const declaredParent=sourceSubjectPlace(scalarFacts(group.rows)).parentId;
+    // A named parent still in transit is not an invitation to fabricate a second
+    // branch. Retained evidence will replay when that parent's facts arrive.
+    if(declaredParent&&!ref(group,declaredParent)&&group.rows.some(row=>row.fact.operation==='upsert')&&
+      !Object.hasOwn(states.get(id)?.corrections??{},'parentId'))continue;
     const parents=statedParents(group),place=parents.place;
     let parentId=resolveParent(group);
     if(!parentId&&['BOULDER','LOW_CLIFF','CLIFF','ROUTE'].includes(kind)&&group.rows.some(row=>row.fact.operation==='upsert')){
@@ -204,7 +207,7 @@ export function planSourceProjection(heads:readonly SourceHead[],states:Readonly
         let context:string|null=parentId;const seen=new Set<string>();while(context&&!seen.has(context)){seen.add(context);const state=states.get(context);for(const claim of state?.contributions??[])if(claim.key.startsWith('source_context:'))generatedKeys.add(claim.key);context=state?.record.parentId??null;}
       }
       else{
-        // An unlocated lead can exist without a named source place. Its private
+        // An unlocated climbing place can exist without a named source place. Its
         // generated container is organizational context, never evidence of an
         // established sector or of boulders at an invented coordinate.
         const alias='source_context:'+prefix(group.producer)+':'+group.sourceId+':unplaced-source-leads',key=alias;
@@ -328,25 +331,28 @@ export function planSourceProjection(heads:readonly SourceHead[],states:Readonly
   for(const [id,state] of states)for(const contribution of state.contributions)
     if(['source_topology:','source_context:','source_access:','source_whereabouts:'].some(prefix=>contribution.key.startsWith(prefix))&&!contribution.withdrawn&&!generatedKeys.has(contribution.key))
       put(id,{...contribution,withdrawn:true,revision:through},[]);
-  // What falls short of a complete import stays a private draft. The policy reads the
-  // planned graph; a person's visibility correction on the record still wins over the cap.
-  const policy=evaluateImportPolicy(previewOf());
+  // Evidence is retained in the source ledger independently of publication. A ready
+  // climbing place brings its required parents in this same owner transaction;
+  // later neighbours reuse the aliases. Never materialize a parent-only draft.
+  const published=planImportPublication(previewOf());
+  committing=true;
   for(const item of queue){
     const id=aliases.get(item.target)??item.target;
-    // A whereabouts search area is as private as the sector it stands for.
-    const held=policy.held.has(id)||item.claim.key.startsWith('source_whereabouts:')&&Boolean(item.claim.fields.parentId&&policy.held.has(aliases.get(item.claim.fields.parentId)??item.claim.fields.parentId));
-    if(!held||!CAPPED_KEYS.some(prefix=>item.claim.key.startsWith(prefix))||item.claim.withdrawn||item.claim.fields.visibility==='PRIVATE')continue;
-    item.claim={...item.claim,fields:{...item.claim.fields,visibility:'PRIVATE'}};
+    if(!item.claim.withdrawn&&IMPORT_KEYS.some(prefix=>item.claim.key.startsWith(prefix))&&!published.has(id)){
+      const previous=states.get(id)?.contributions.find(claim=>claim.key===item.claim.key);
+      if(previous&&!previous.withdrawn)commit({...item,claim:{...previous,withdrawn:true}});
+      continue;
+    }
+    if(!item.claim.withdrawn&&item.claim.fields.kind==='PARKING')item.claim={...item.claim,fields:{...item.claim.fields,sectorIds:item.claim.fields.sectorIds.filter(id=>published.has(id))}};
+    commit(item);
   }
-  committing=true;
-  for(const item of queue)commit(item);
   const next=new Map(states);
   for(const output of outputs.values()){
     const before=next.get(output.id);
     next.set(output.id,before?contribute(before,output.contribution):newSourceRecord(output.id,output.contribution));
   }
   // Independent work remains reachable when its source-only ancestry loses its
-  // evidence. Retain that ancestry as private, unlocated organizational context;
+  // evidence. Retain that ancestry as public, unlocated organizational context;
   // do not retain withdrawn positions or invent established development.
   for(const state of next.values())if(state.record.stage!=='ARCHIVED'&&(state.createdByHuman||Object.keys(state.corrections).length)){
     const seen=new Set<string>();let parent=state.record.parentId;

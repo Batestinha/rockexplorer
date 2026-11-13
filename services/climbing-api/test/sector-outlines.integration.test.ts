@@ -30,23 +30,24 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
     const url=new URL(connectionString!);if(!['127.0.0.1','localhost'].includes(url.hostname)||url.pathname!=='/climbing_test')throw Error('Isolated test database required');
     admin=new pg.Pool({connectionString});database='outlines_test_'+randomUUID().replaceAll('-','');await admin.query(`CREATE DATABASE ${database}`);
     url.pathname='/'+database;pool=new pg.Pool({connectionString:url.href,options:'-c jit=off'});await pool.query('CREATE EXTENSION postgis');
-    for(const file of ['001_core.sql','002_backfill.sql','003_read_scope.sql','004_projection_scope.sql','005_source_ledger.sql','006_editor_archive.sql','007_editor_evidence.sql','008_grouping.sql','009_media_providers.sql','010_container_levels.sql','011_import_findings.sql','012_reference_trigger_paths.sql','013_outline_reconciler.sql'])
+    for(const file of ['001_core.sql','002_backfill.sql','003_read_scope.sql','004_projection_scope.sql','005_source_ledger.sql','006_editor_archive.sql','007_editor_evidence.sql','008_grouping.sql','009_media_providers.sql','010_container_levels.sql','011_import_findings.sql','012_reference_trigger_paths.sql','013_outline_reconciler.sql','014_approach_terminals.sql','015_roped_climbing.sql','016_climbing_facilities.sql','017_public_records.sql'])
       await pool.query(await readFile(new URL('../../../db/climbing/'+file,import.meta.url),'utf8'));
     store=new ClimbingStore(pool);await create(record('REGION',null,region));await create(record('AREA',region,area));
   });
   afterAll(async()=>{await pool?.end();if(admin&&database){await admin.query(`DROP DATABASE ${database}`);await admin.end();}});
-  it('expands a retained source outline for approximate members, without exposing hidden positions or inventing unlocated ones',async()=>{
+  it('expands a retained source outline for approximate members, sharing every position while retaining unknown locations',async()=>{
     const area=await create(record('AREA',region));
     const sector=record('SECTOR',area);sector.spatial={...sector.spatial,point:point(-8),footprint:polygon};
     const {id,revision:_,...fields}=sector;
     await store.contribution(actor,randomUUID(),id,{key:'synthetic-guidebook',revision:1,withdrawn:false,fields,claimIds:[]});
     const near=boulder(id,-8),outside=boulder(id,-7.995),unknown=boulder(id,null);
     await create(near);await create(outside);await create(unknown);
-    const before=await store.record(id,['PUBLIC']);await create(boulder(id,-7.95,'PRIVATE'));
+    const before=await store.record(id,['PUBLIC']);await create(boulder(id,-7.95));
     const publicRecord=await store.record(id,['PUBLIC']),privateRecord=await store.record(id,scopes);
-    expect(publicRecord.spatial).toEqual(before.spatial);
+    expect(publicRecord.spatial).not.toEqual(before.spatial);
+    expect(publicRecord.spatial).toEqual(privateRecord.spatial);
     expect(await covers(publicRecord.spatial.footprint,outside.spatial.point)).toBe(true);
-    expect(await covers(publicRecord.spatial.footprint,point(-7.95))).toBe(false);
+    expect(await covers(publicRecord.spatial.footprint,point(-7.95))).toBe(true);
     expect(await covers(privateRecord.spatial.footprint,point(-7.95))).toBe(true);
     const retained=(await pool.query('SELECT state FROM climbing.records WHERE id=$1',[outside.id])).rows[0].state.record.spatial;
     expect((await store.record(outside.id,scopes)).spatial).toEqual(retained);
@@ -84,17 +85,17 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
     expect((await store.record(second,scopes)).spatial.footprint).toBeNull();
     expect(await covers((await store.record(second,scopes,true)).spatial.footprint,point(-7.98))).toBe(true);
   });
-  it('does not expose a cached automatic footprint or pin derived from hidden members',async()=>{
+  it('shows the same generated outline and pin in both application scopes',async()=>{
     const a=await create(record('AREA',region)),s=record('SECTOR',a);
     s.generated=true;s.grouping={membership:'AUTOMATIC',nameComponents:[]};
     s.spatial={...s.spatial,point:point(-20),footprint:{type:'Polygon',coordinates:[[[-20.01,39.99],[-19.99,39.99],[-19.99,40.01],[-20.01,40.01],[-20.01,39.99]]]}};
-    await create(s);await create(boulder(s.id,-20,'PRIVATE'));
-    expect((await store.record(s.id,['PUBLIC'])).spatial).toMatchObject({point:null,footprint:null});
+    await create(s);await create(boulder(s.id,-20));
+    expect(await covers((await store.record(s.id,['PUBLIC'])).spatial.footprint,point(-20))).toBe(true);
     await create(boulder(s.id,-20.001));
     const visible=await store.record(s.id,['PUBLIC']);
     expect(await covers(visible.spatial.footprint,point(-20.001))).toBe(true);
-    expect(await covers(visible.spatial.footprint,point(-20))).toBe(false);
-    expect(visible.spatial.point!.coordinates[0]).toBeCloseTo(-20.001,4);
+    expect(await covers(visible.spatial.footprint,point(-20))).toBe(true);
+    expect(visible.spatial).toEqual((await store.record(s.id,scopes)).spatial);
     expect(await covers((await store.record(s.id,scopes)).spatial.footprint,point(-20))).toBe(true);
   });
   it('preserves sufficient authored boundaries and handles single points and date-line crossing',async()=>{

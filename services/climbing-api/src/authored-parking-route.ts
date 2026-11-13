@@ -6,13 +6,12 @@ import {nearestOnLine} from './approach-snap.js';
 
 type Point=ApproachCoordinate;
 type Edge={id:string;from:string;to:string;a:Point;b:Point;section:ApproachSection;fromFraction:number;toFraction:number};
-const rank:Record<Visibility,number>={PUBLIC:0,MEMBERS:1,PRIVATE:2};
 const same=(a:Point,b:Point)=>a[0]===b[0]&&a[1]===b[1];
 /** Only genuinely authored geometry may supply an imported connection. A human geometry correction/adoption
  * is authoritative; an untouched imported line or generated connector is not independent trail evidence. */
 export function authoredPathParts(state:RecordState,visibility:Visibility){
   const r=state.record,humanGeometry=Object.hasOwn(state.corrections,'line')||Object.hasOwn(state.corrections,'pathSections');
-  if(r.kind!=='PATH_SEGMENT'||r.stage==='ARCHIVED'||!r.line||rank[r.visibility]>rank[visibility]||
+  if(r.kind!=='PATH_SEGMENT'||r.stage==='ARCHIVED'||!r.line||
     state.contributions.length&&!state.createdByHuman&&!humanGeometry||state.generatedByOwner&&!humanGeometry)return [];
   const sections=r.pathSections??[{mode:'FREE' as const,coordinates:r.line.coordinates}];
   return sections.map(section=>{

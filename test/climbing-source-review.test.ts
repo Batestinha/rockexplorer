@@ -3,7 +3,7 @@ import {ClimbingRecordSchema,type ClimbingRecord} from '../src/climbing/model.js
 import {newSourceRecord,contribute,editRecord,type Contribution} from '../src/climbing/record-state.js';
 import {sourceReview} from '../src/climbing/source-review.js';
 const record=ClimbingRecordSchema.parse({id:'opaque:place',revision:1,kind:'PLACE',name:'Guide name',description:'Guide description',
-  parentId:null,visibility:'MEMBERS',stage:'SCOUTED',generated:false,spatial:{point:null,footprint:null,precision:'UNKNOWN',horizontalUncertaintyMetres:null,evidenceIds:[]},
+  parentId:null,visibility:'PUBLIC',stage:'SCOUTED',generated:false,spatial:{point:null,footprint:null,precision:'UNKNOWN',horizontalUncertaintyMetres:null,evidenceIds:[]},
   sources:[],characteristics:[],establishment:[],media:[],grade:null,sectorIds:[],sectorId:null,parkingId:null,segmentIds:[],line:null});
 const contribution=(revision:number,name:string):Contribution=>{const {id,revision:_,...fields}=record;return {key:'guide',revision,withdrawn:false,fields:{...fields,name},claimIds:[]};};
 const mutationId='11111111-1111-4111-8111-111111111111';
@@ -20,12 +20,12 @@ describe('source comparison at the owner',()=>{
     expect(()=>editRecord(reset,{mutationId,expectedRevision:view.revision,patch:{},reset:['name']})).toThrow(/changed/);
     expect(refreshed.corrections.name).toBe('Field name');
   });
-  it('retains withdrawal and differing sources without exposing a protected withdrawn contribution',()=>{
+  it('retains withdrawal and differing sources for every record reader',()=>{
     let state=newSourceRecord(record.id,contribution(1,'First'));
     state=contribute(state,{...contribution(1,'Second'),key:'other'});
-    state=contribute(state,{...contribution(1,'Secret'),key:'protected',withdrawn:true,fields:{...contribution(1,'Secret').fields,visibility:'PRIVATE'}});
+    state=contribute(state,{...contribution(1,'Earlier reading'),key:'withdrawn',withdrawn:true});
     const view=sourceReview(state,{id:state.record.id,revision:state.record.revision,facts:[]},['MEMBERS']);
-    expect(view.sources.map(s=>s.key)).toEqual(['guide','other']);
+    expect(view.sources.map(s=>s.key)).toEqual(['guide','other','withdrawn']);
     expect(view.fields.find(f=>f.field==='name')!.conflictingSources).toBe(true);
     state=contribute(state,{...contribution(2,'First'),withdrawn:true});
     expect(sourceReview(state,{id:state.record.id,revision:state.record.revision,facts:[]},['MEMBERS']).sources)

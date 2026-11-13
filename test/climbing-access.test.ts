@@ -9,8 +9,8 @@ import {ClimbingEditorPlacesIndex} from '../src/climbing/editor-places.js';
 
 const now='2026-11-06T12:00:00Z',actor=randomUUID(),mutation=()=>({mutationId:randomUUID(),observedAt:now});
 function fixture(){
-  const region=accessRecord(randomUUID(),'REGION','Region','MEMBERS'),area={...accessRecord(randomUUID(),'AREA','Area','MEMBERS'),parentId:region.id};
-  const sector=(name:string)=>({...accessRecord(randomUUID(),'SECTOR',name,'MEMBERS'),parentId:area.id,
+  const region=accessRecord(randomUUID(),'REGION','Region','PUBLIC'),area={...accessRecord(randomUUID(),'AREA','Area','PUBLIC'),parentId:region.id};
+  const sector=(name:string)=>({...accessRecord(randomUUID(),'SECTOR',name,'PUBLIC'),parentId:area.id,
     spatial:{point:{type:'Point' as const,coordinates:[-8,40] as [number,number]},footprint:{type:'Polygon' as const,
       coordinates:[[[-8.001,39.999],[-7.999,39.999],[-7.999,40.001],[-8.001,40.001],[-8.001,39.999]]] as [number,number][][]},
       precision:'UNKNOWN' as const,horizontalUncertaintyMetres:null,evidenceIds:[]}});
@@ -42,7 +42,7 @@ describe('owner access commands',()=>{
       sections:[{mode:'FREE',coordinates:[[-8.01,40],[-8.005,40.0001],[-8,40]]}]}})).toThrow(/start at its parking/);
   });
   it('keeps source access descriptions without a traced path readable without blocking parking or mapped routes',()=>{
-    const f=fixture(),description={...accessRecord(randomUUID(),'APPROACH','Source access','MEMBERS'),
+    const f=fixture(),description={...accessRecord(randomUUID(),'APPROACH','Source access','PUBLIC'),
       parentId:f.records.get(f.a.id)!.parentId,sectorId:f.a.id,description:'Walk through the gate; the source gives no traced route.'};
     f.records.set(description.id,description);assertClimbingGraph([...f.records.values()]);
     expect(f.view().approaches).toHaveLength(1);

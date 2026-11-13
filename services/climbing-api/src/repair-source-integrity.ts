@@ -1,11 +1,10 @@
 import type {Pool} from 'pg';
 import {z} from 'zod';
-import {RecordStateSchema} from '../../../dist/climbing/record-state.js';
-import {ReviewedFactRevisionV1Schema} from '../../../dist/climbing/spatial-observations.js';
-import {importedApproachLines,planSourceProjection,type SourceHead} from './source-projection.js';
+import {importedApproachLines,planSourceProjection} from './source-projection.js';
 import type {ImportApproachNetwork} from './approach-network-client.js';
 import {ClimbingStore} from './store.js';
 import {canonicalHash} from './canonical-hash.js';
+import {sourceProjectionHeads} from './source-projection-input.js';
 
 /** Replay retained facts through the owner after source-integrity rules change.
  * Preview and apply bind the same graph/fact snapshot. No source or human
@@ -26,14 +25,8 @@ export async function repairSourceIntegrity(pool:Pool,mutationId:string,expected
     const prior=(await db.query('SELECT response FROM climbing.mutations WHERE actor=$1 AND mutation_id=$2',[actor.id,mutationId])).rows[0];
     if(prior){if(expectedSha256&&prior.response.planSha256!==expectedSha256)throw Error('Integrity repair identity already used');
       await db.query('COMMIT');return {...prior.response,replayed:true};}
-    const rows=(await db.query('SELECT source_system,source_id,sequence,received_at,fact FROM climbing.current_source_facts ORDER BY sequence LIMIT 100001')).rows;
-    const records=(await db.query('SELECT state FROM climbing.records ORDER BY id LIMIT 50001')).rows;
-    const aliasRows=(await db.query('SELECT alias,record_id FROM climbing.aliases ORDER BY alias LIMIT 250001')).rows;
-    if(rows.length>100000||records.length>50000||aliasRows.length>250000)throw Error('Integrity repair exceeds its snapshot bound');
-    const states=new Map(records.map(row=>{const state=RecordStateSchema.parse(row.state);return [state.record.id,state] as const;}));
-    const heads:SourceHead[]=rows.map(row=>({sourceSystem:row.source_system,sourceId:row.source_id,sequence:Number(row.sequence),
-      receivedAt:new Date(row.received_at).toISOString(),fact:ReviewedFactRevisionV1Schema.parse(row.fact)}));
-    const aliases=new Map<string,string>(aliasRows.map(row=>[row.alias,row.record_id]));
+    const store=new ClimbingStore(pool),heads=await sourceProjectionHeads(db),snapshot=await store.sourceSnapshot(db);
+    const {states,aliases}=snapshot;
     const network=approachNetwork?await approachNetwork.forLines(importedApproachLines(heads,states)):undefined;
     const plan=planSourceProjection(heads,states,aliases,{approachNetwork:network});
     // What the replay would change, not when: revision numbers and claim lists move with every unrelated delivery.
@@ -50,7 +43,7 @@ export async function repairSourceIntegrity(pool:Pool,mutationId:string,expected
     if(plan.length&&planSha256!==expectedSha256)throw Error('Integrity repair changes differ from the reviewed preview; preview again');
     // The mutation records what was reviewed, so replaying it with the same review is recognised.
     if(!plan.length)response.planSha256=expectedSha256;
-    await new ClimbingStore(pool).projectSources(db,actor,mutationId,plan);
+    await store.projectSources(db,actor,mutationId,plan,snapshot);
     const request={operation:'REPAIR_SOURCE_INTEGRITY',algorithm:1,planSha256};
     await db.query('INSERT INTO climbing.mutations(actor,mutation_id,request_sha256,response,request) VALUES($1,$2,$3,$4,$5)',
       [actor.id,mutationId,canonicalHash(request),JSON.stringify(response),JSON.stringify(request)]);

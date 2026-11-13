@@ -82,7 +82,7 @@ describe('source relationship integrity',()=>{
   });
   it('repairs a problem parent without replacing its identity, editor corrections or source history',()=>{
     const base=sourcePayload().facts[0]!;
-    const subjects=[subject('area','area'),subject('sector','sector',['area']),subject('rock','boulder',['sector']),subject('climb','problem',['sector'])];
+    const subjects=[subject('area','area'),subject('sector','sector',['area']),subject('rock','boulder',['sector']),subject('climb','problem',['rock'])];
     const heads=()=>subjects.flatMap(s=>s.facts.map(f=>({sourceSystem:'CLIMBING_INGEST' as const,sourceId,sequence:f.sequence,
       receivedAt:'2026-11-07T11:00:00Z',fact:{...base,sourceSubjectId:s.subjectId,subjectKind:f.subjectKind!,field:f.field,value:f.value,operation:f.operation}})));
     const states=new Map<string,RecordState>(),aliases=new Map<string,string>();
@@ -90,13 +90,13 @@ describe('source relationship integrity',()=>{
       states.set(p.id,old?contribute(old,p.contribution):newSourceRecord(p.id,p.contribution));for(const alias of p.aliases)aliases.set(alias,p.id);}return plan;};
     apply();const id=aliases.get('climbing_ingest:guide:climb')!,before=states.get(id)!;
     before.corrections.name='Editor name';before.record.name='Editor name';
+    before.contributions[0]!.fields.parentId=aliases.get('climbing_ingest:guide:sector')!;before.record.parentId=before.contributions[0]!.fields.parentId;
     subjects[3]=subject('climb','problem',['rock','sector']);
     apply();expect(states.get(id)!.record).toMatchObject({name:'Editor name',parentId:aliases.get('climbing_ingest:guide:rock')});
     expect(apply()).toEqual([]);
     states.get(id)!.corrections.parentId=aliases.get('climbing_ingest:guide:sector')!;
     states.get(id)!.record.parentId=states.get(id)!.corrections.parentId!;
-    // A problem filed under the sector is held as a draft (problem_without_boulder), so one pass may change visibility;
-    // after that the person's parent correction stands and nothing churns.
+    // An invalid human parent correction remains available for repair; replay must not churn it.
     apply();expect(apply()).toEqual([]);expect(states.get(id)!.record.parentId).toBe(aliases.get('climbing_ingest:guide:sector'));
   });
 });

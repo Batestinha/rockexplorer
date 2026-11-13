@@ -31,7 +31,7 @@ describe('guide name notes and unclear grades (2026-11-10)',()=>{
 
 describe('parking plausibility',()=>{
   const base=(id:string,kind:ClimbingRecord['kind'],extra:Partial<ClimbingRecord>={})=>ClimbingRecordSchema.parse({id,revision:1,kind,name:id,description:'',
-    parentId:null,visibility:'PRIVATE',stage:'DEVELOPMENT_ADVANCED',generated:false,spatial:{point:null,footprint:null,precision:'UNKNOWN',horizontalUncertaintyMetres:null,evidenceIds:[]},
+    parentId:null,visibility:'PUBLIC',stage:'DEVELOPMENT_ADVANCED',generated:false,spatial:{point:null,footprint:null,precision:'UNKNOWN',horizontalUncertaintyMetres:null,evidenceIds:[]},
     sources:[],characteristics:[],media:[],establishment:[],grade:null,sectorIds:[],sectorId:null,parkingId:null,segmentIds:[],line:null,...extra});
   const imported=(record:ClimbingRecord):RecordState=>({record,createdByHuman:false,contributions:[{key:'k:'+record.id,revision:1,withdrawn:false,
     fields:(({id:_i,revision:_r,...f})=>f)(record),claimIds:[]}],corrections:{}});

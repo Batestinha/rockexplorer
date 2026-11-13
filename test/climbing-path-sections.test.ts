@@ -6,7 +6,7 @@ import type {RecordFields} from '../src/climbing/model.js';
 
 const line=[[-8,40],[-8.001,40],[-8.002,40.001]] as [number,number][];
 function segment(fields:Partial<RecordFields>):RecordFields{
-  const {id:_id,revision:_revision,...base}=accessRecord(randomUUID(),'PATH_SEGMENT','Imported segment','MEMBERS');
+  const {id:_id,revision:_revision,...base}=accessRecord(randomUUID(),'PATH_SEGMENT','Imported segment','PUBLIC');
   return {...base,line:{type:'LineString',coordinates:line},...fields};
 }
 describe('retained path sections follow the stated line',()=>{

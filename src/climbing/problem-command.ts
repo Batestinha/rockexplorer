@@ -12,7 +12,7 @@ export const ProblemCreationSchema=z.object({mutationId:z.string().uuid(),proble
 export function problemCreationRecord(id:string,parentId:string,raw:z.input<typeof ProblemCreationSchema>):ClimbingRecord{
   const input=ProblemCreationSchema.parse(raw);
   return ClimbingRecordSchema.parse({id,revision:1,kind:'PROBLEM',parentId,name:input.problemName||'Unnamed problem',description:input.description??'',
-    visibility:'PRIVATE',stage:'DEVELOPMENT_STARTED',generated:false,
+    visibility:'PUBLIC',stage:'DEVELOPMENT_STARTED',generated:false,
     spatial:{point:null,footprint:null,precision:'UNKNOWN',horizontalUncertaintyMetres:null,evidenceIds:[]},
     grade:input.gradeValue?{system:input.gradeSystem??'Font',value:input.gradeValue}:null,
     characteristics:input.characteristics,sources:[],media:[],establishment:[],sectorIds:[],sectorId:null,parkingId:null,segmentIds:[],line:null});

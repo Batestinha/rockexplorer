@@ -6,7 +6,7 @@ import {reconcileAutomaticGrouping,geographicChanges,type GroupingGeometry} from
 const distances={sectorMetres:50,areaMetres:500,regionMetres:5000};
 const identity=(kind:string,parts:readonly string[])=>kind.toLowerCase()+':'+parts.join(',');
 function state(id:string,kind:ClimbingRecord['kind'],parentId:string|null=null,x=0):RecordState{
-  const record:ClimbingRecord={id,revision:1,kind,parentId,name:id,description:'',visibility:'PRIVATE',stage:'SCOUTED',generated:false,
+  const record:ClimbingRecord={id,revision:1,kind,parentId,name:id,description:'',visibility:'PUBLIC',stage:'SCOUTED',generated:false,
     spatial:{point:{type:'Point',coordinates:[x,0]},footprint:null,precision:'APPROXIMATE',horizontalUncertaintyMetres:100,evidenceIds:[]},
     sources:[],characteristics:[],establishment:[],media:[],grade:null,sectorIds:[],sectorId:kind==='APPROACH'?parentId:null,parkingId:null,segmentIds:[],
     line:kind==='PATH_SEGMENT'?{type:'LineString',coordinates:[[0,0],[0.001,0]]}:null};
@@ -31,10 +31,9 @@ const geometry:GroupingGeometry={
 };
 const records=(states:Map<string,RecordState>)=>[...states.values()].map(s=>s.record);
 describe('owner regrouping transaction plan',()=>{
-  it('retains existing mixed-visibility hierarchy during unrelated publication and keeps private coordinates out of its stored geometry',async()=>{
+  it('retains existing hierarchy during an unrelated source label change',async()=>{
     const root=validState('region','REGION'),area=validState('area','AREA','region'),sector=validState('sector','SECTOR','area');
     const shared=validState('shared','BOULDER','sector'),hidden=validState('hidden','BOULDER','sector',0.1);
-    for(const s of [root,area,sector,shared]){s.record.visibility='MEMBERS';s.corrections.visibility='MEMBERS';}
     const before=new Map([root,area,sector,shared,hidden].map(s=>[s.record.id,s]));
     const renamed={...hidden,record:{...hidden.record,name:'New source label'}};
     const scope=geographicChanges(before,new Map([['hidden',renamed]]));expect(scope.size).toBe(0);
@@ -42,9 +41,7 @@ describe('owner regrouping transaction plan',()=>{
     expect([...after.keys()].sort()).toEqual([...before.keys()].sort());
     for(const [id,s] of before)expect(after.get(id)!.record.parentId).toBe(s.record.parentId);
     for(const id of ['region','area','sector'])expect(after.get(id)!.record.spatial.point).toEqual(shared.record.spatial.point);
-    // Explicit policy reconciliation also preserves this valid mixed audience membership.
-    const regrouped=await reconcileAutomaticGrouping(after,distances,geometry,identity);
-    expect(regrouped.get('hidden')?.record.parentId??after.get('hidden')!.record.parentId).toBe('sector');
+
   });
   it('does not regroup a distant unrelated member when a different place receives a new position',async()=>{
     const sector=validState('sector','SECTOR'),a=validState('a','BOULDER','sector'),b=validState('b','BOULDER','sector',0.1);

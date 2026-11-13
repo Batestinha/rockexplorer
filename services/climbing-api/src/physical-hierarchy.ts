@@ -27,7 +27,8 @@ export function completePhysicalHierarchy(input:ReadonlyMap<string,RecordState>,
       visibility:child.visibility,stage:child.stage==='ARCHIVED'?'ARCHIVED':'POTENTIAL_UNVISITED',generated:true,
       grouping:{membership:'AUTOMATIC',nameComponents:[]},spatial,sources:[],characteristics:[],media:[],establishment:[],
       grade:null,sectorIds:[],sectorId:null,parkingId:null,segmentIds:[],line:null};
-    put({record:{...fields,id,revision:1},createdByHuman:false,generatedByOwner:true,contributions:[],corrections:{},derivations:fields});
+    const {visibility:_visibility,...derivations}=fields;
+    put({record:{...fields,id,revision:1},createdByHuman:false,generatedByOwner:true,contributions:[],corrections:{},derivations});
     return id;
   };
   for(const state of input.values()){
