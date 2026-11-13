@@ -1,5 +1,6 @@
 import type {HierarchyPlace,MapNodeV1} from './hierarchy.js';
 import {administrativeOpenZoom,countryOpenZoom,type AdministrativeAreaRef,type AdministrativeAssignment} from './administrative-areas.js';
+import {containerZoomSteps,type ContainerScreen} from './container-zoom.js';
 
 /** Families in the shared collapse pipeline. Named places and gyms retain their own groups; search areas and
  * opportunities each group only with their own family (user, 2026-11-13). Boulders never group inside an opened
@@ -113,10 +114,9 @@ const ADMINISTRATIVE_FAMILIES:readonly MarkerFamily[]=['PLACE','GYM'];
  * so Norte or Alentejo would never show as regions. */
 export const ADMINISTRATIVE_REGION_BAND_ZOOMS=1;
 
-/** Which countries and regions are collapsed at a zoom: one decision for every marker family (user, 2026-11-13: search
- * areas and opportunities collapse exactly like places). A country opens by fit and once the markers of its regions
- * holding anything stop overlapping; a region by fit, at least a band after its country. Areas holding a place on an
- * explicit browse path stay open. Every family must pass the same assignments, or they would open apart. */
+/** One full-screen fit decision for every family. With a renderer screen, countries and regions open just beyond
+ * their complete bounds fitting, and close when they fit again. Legacy callers without dimensions retain their
+ * previous thresholds; every live renderer supplies a screen. */
 export type AdministrativeOpening={
   /** The area a point collapses into at this zoom, or null when its country and region are both open. */
   collapsedInto(assignment:AdministrativeAssignment|undefined):AdministrativeAreaRef|null;
@@ -124,7 +124,7 @@ export type AdministrativeOpening={
   opensAt(area:AdministrativeAreaRef):number;
 };
 export function administrativeOpening(assignments:Iterable<AdministrativeAssignment|undefined>,zoom:number,
-  keepOpen:ReadonlySet<string>=new Set()):AdministrativeOpening{
+  keepOpen:ReadonlySet<string>=new Set(),screen?:ContainerScreen):AdministrativeOpening{
   const level=Math.max(0,Math.min(MAX_ZOOM,zoom));
   const countries=new Map<string,{area:AdministrativeAreaRef;regions:Map<string,AdministrativeAreaRef>}>();
   for(const assignment of assignments){
@@ -134,13 +134,24 @@ export function administrativeOpening(assignments:Iterable<AdministrativeAssignm
     if(assignment.region)country.regions.set(assignment.region.id,assignment.region);
   }
   const opens=new Map<string,number>();
+  const fits=new Map<string,number>();
+  const fit=(area:AdministrativeAreaRef)=>{
+    const [w,s,e,n]=area.openBounds,steps=screen&&containerZoomSteps([[w,s],[e,n]],screen);
+    if(steps){fits.set(area.id,steps.fit);opens.set(area.id,steps.open);}
+    return steps;
+  };
   for(const country of countries.values()){
+    if(fit(country.area)){
+      for(const region of country.regions.values())fit(region);
+      continue;
+    }
     const countryOpens=countryOpenZoom(country.area,[...country.regions.values()].map(region=>region.label),MARKER_FOOTPRINT_PIXELS.PLACE);
     opens.set(country.area.id,countryOpens);
     for(const region of country.regions.values())
       opens.set(region.id,Math.max(countryOpens+ADMINISTRATIVE_REGION_BAND_ZOOMS,administrativeOpenZoom(region.openBounds)));
   }
-  const closed=(area:AdministrativeAreaRef)=>level<(opens.get(area.id)??0)&&!keepOpen.has(area.id);
+  const closed=(area:AdministrativeAreaRef)=>fits.has(area.id)?Number(level.toFixed(5))<=Number(fits.get(area.id)!.toFixed(5)):
+    level<(opens.get(area.id)??0)&&!keepOpen.has(area.id);
   return {
     collapsedInto:assignment=>!assignment?null:closed(assignment.country)?assignment.country:assignment.region&&closed(assignment.region)?assignment.region:null,
     opensAt:area=>opens.get(area.id)??0,
@@ -161,7 +172,7 @@ const opensNode=(opens:number,level:number)=>Math.min(MAX_ZOOM,Math.ceil(Math.ma
  * country (administrativeOpening). `otherAssignments` are those of the markers other families draw (search areas,
  * opportunities), so places open together with them. Runs before the collision pass. */
 export function collapseAdministrativeAreas(nodes:readonly MapNodeV1[],places:ReadonlyMap<string,HierarchyPlace>,zoom:number,
-  keepOpen:ReadonlySet<string>=new Set(),otherAssignments:Iterable<AdministrativeAssignment|undefined>=[]):MapNodeV1[]{
+  keepOpen:ReadonlySet<string>=new Set(),otherAssignments:Iterable<AdministrativeAssignment|undefined>=[],screen?:ContainerScreen):MapNodeV1[]{
   const level=Math.max(0,Math.min(MAX_ZOOM,zoom));
   const members:Member[]=[];
   for(const node of nodes){
@@ -171,7 +182,7 @@ export function collapseAdministrativeAreas(nodes:readonly MapNodeV1[],places:Re
     if(family&&ADMINISTRATIVE_FAMILIES.includes(family))members.push({node,place,family});
   }
   if(!members.length)return [...nodes];
-  const opening=administrativeOpening([...places.values()].map(place=>place.administrative).concat([...otherAssignments]),level,keepOpen);
+  const opening=administrativeOpening([...places.values()].map(place=>place.administrative).concat([...otherAssignments]),level,keepOpen,screen);
   const areas=new Map<string,{area:AdministrativeAreaRef;members:Member[]}>();
   for(const member of members){
     const area=opening.collapsedInto(member.place.administrative);if(!area)continue;
@@ -181,11 +192,12 @@ export function collapseAdministrativeAreas(nodes:readonly MapNodeV1[],places:Re
   for(const entry of areas.values()){
     for(const member of entry.members)grouped.add(member.node.key);
     const sorted=[...entry.members].sort((a,b)=>a.node.key.localeCompare(b.node.key));
-    out.push({kind:'COUNT_GROUP',key:`area:${entry.area.id}`,point:entry.area.label,bounds:unionBounds(sorted.map(m=>m.node.bounds)),
+    const [w,s,e,n]=entry.area.openBounds;
+    out.push({kind:'COUNT_GROUP',key:`area:${entry.area.id}`,point:entry.area.label,bounds:[[w,s],[e,n]],
       immediateMemberCount:sorted.length,underlyingPlaceCount:sorted.reduce((sum,m)=>sum+m.node.underlyingPlaceCount,0),
       children:sorted.map(m=>({key:m.node.key,placeId:m.node.placeId,name:m.place.name,kind:m.place.kind,point:m.node.point,
         underlyingPlaceCount:m.node.underlyingPlaceCount,family:m.family})),
-      nextExpansionZoom:opensNode(opening.opensAt(entry.area),level),
+      nextExpansionZoom:screen?opening.opensAt(entry.area):opensNode(opening.opensAt(entry.area),level),
       area:{id:entry.area.id,level:entry.area.level,name:entry.area.name}});
   }
   return grouped.size?[...nodes.filter(node=>!grouped.has(node.key)),...out]:[...nodes];
@@ -219,9 +231,10 @@ export function discoveryNodes(items:readonly DiscoveryItem[],zoom:number,option
   otherAssignments?:Iterable<AdministrativeAssignment|undefined>;keepOpen?:ReadonlySet<string>;
   /** Whole-area totals (`${areaId}|${family}`), when the items hold only part of an area (a server summary). */
   areaTotals?:ReadonlyMap<string,number>;
+  screen?:ContainerScreen|undefined;
 }={}):DiscoveryNode[]{
   const level=Math.max(0,Math.min(MAX_ZOOM,zoom));
-  const opening=administrativeOpening([...items.map(item=>item.administrative),...(options.otherAssignments??[])],level,options.keepOpen);
+  const opening=administrativeOpening([...items.map(item=>item.administrative),...(options.otherAssignments??[])],level,options.keepOpen,options.screen);
   const areas=new Map<string,{area:AdministrativeAreaRef;family:DiscoveryFamily;items:DiscoveryItem[]}>(),loose:DiscoveryItem[]=[];
   for(const item of items){
     const area=opening.collapsedInto(item.administrative);
@@ -230,11 +243,11 @@ export function discoveryNodes(items:readonly DiscoveryItem[],zoom:number,option
   }
   const bounds=(item:DiscoveryItem):[Point,Point]=>item.bounds??[[...item.point],[...item.point]];
   const out:DiscoveryNode[]=[];
-  for(const [key,entry] of areas)out.push({key:`area:${key}`,family:entry.family,kind:'GROUP',point:entry.area.label,
+  for(const [key,entry] of areas){const [w,s,e,n]=entry.area.openBounds;out.push({key:`area:${key}`,family:entry.family,kind:'GROUP',point:entry.area.label,
     offset:[DISCOVERY_SLOTS[entry.family]*DISCOVERY_SLOT_PIXELS,0],
-    count:options.areaTotals?.get(key)??entry.items.reduce((sum,item)=>sum+item.weight,0),bounds:unionBounds(entry.items.map(bounds)),
-    itemKeys:entry.items.map(item=>item.key).sort(),nextExpansionZoom:opensNode(opening.opensAt(entry.area),level),
-    area:{id:entry.area.id,level:entry.area.level,name:entry.area.name}});
+    count:options.areaTotals?.get(key)??entry.items.reduce((sum,item)=>sum+item.weight,0),bounds:[[w,s],[e,n]],
+    itemKeys:entry.items.map(item=>item.key).sort(),nextExpansionZoom:options.screen?opening.opensAt(entry.area):opensNode(opening.opensAt(entry.area),level),
+    area:{id:entry.area.id,level:entry.area.level,name:entry.area.name}});}
   const footprint=(item:DiscoveryItem)=>item.family==='CANDIDATE'&&item.weight<=1&&!item.aggregate?MARKER_FOOTPRINT_PIXELS.CANDIDATE:MARKER_FOOTPRINT_PIXELS.SEARCH_AREA;
   const at=(item:DiscoveryItem)=>({point:item.point,footprint:footprint(item)}),joins=(a:DiscoveryItem,b:DiscoveryItem)=>groupsWith(a.family,b.family);
   for(const partition of collisionPartitions(loose,level,at,joins)){

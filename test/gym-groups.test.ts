@@ -43,6 +43,7 @@ describe('gym-only map groups',()=>{
   let current=places,zoom=11;
   const key=()=>buildMapNodesV1(current,zoom)[0]!.key,choose=vi.fn(),easeTo=vi.fn();
   const map={getLayer:()=>({}),queryRenderedFeatures:()=>[{properties:{nodeKey:key()}}],getZoom:()=>zoom,easeTo,
+    getCanvas:()=>({clientWidth:1200,clientHeight:800}),getBearing:()=>0,
     getBounds:()=>({getWest:()=>-10,getSouth:()=>37,getEast:()=>-8,getNorth:()=>39})} as unknown as LibreMap;
   expect(activateGymGroup(map,[0,0],current,choose)).toBe(true);expect(easeTo).toHaveBeenCalledWith(expect.objectContaining({zoom:13}));expect(choose).not.toHaveBeenCalled();
   easeTo.mockClear();activateGymGroup(map,[0,0],[current[0]!],choose);expect(easeTo).not.toHaveBeenCalled();expect(choose).not.toHaveBeenCalled();

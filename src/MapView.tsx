@@ -52,7 +52,7 @@ export type MapViewProps={
   /** Resolves a marker click to its hierarchy node (a place, or the group overlapping it at this zoom) instead of a bare id. */onNodeSelect?:((node:MapNodeV1)=>void)|undefined;
   /** Which places compete for the overlap of a clicked place; all of them unless the application narrows it. */selectionPeers?:((clicked:FootprintPlace,other:FootprintPlace)=>boolean)|undefined;
   /** The count group fanned out so its members can be chosen. */fanNode?:MapNodeV1|undefined;
-  exploreNode?:{node:MapNodeV1;revision:number;fitBounds?:boolean;maximumZoom?:number}|undefined;
+  exploreNode?:{node:MapNodeV1;revision:number;fitBounds?:boolean;maximumZoom?:number;direction?:'open'|'close'}|undefined;
   frameRequests?:readonly MapFrameRequest[]|undefined;focusRequests?:readonly MapFocusRequest[]|undefined;
   onCamera?:(camera:ExplorerCamera)=>void;onBounds?:(bounds:[number,number,number,number],viewport?:MapNodeViewportBoundsV1)=>void;
   /** Every settled camera, including ones the map moved itself, with the hierarchy viewport above the inset. */onViewport?:((viewport:MapNodeViewportBoundsV1&{zoom:number},camera:ExplorerCamera)=>void)|undefined;
@@ -94,7 +94,7 @@ export function MapView(props:MapViewProps){
   const update=()=>{
     const instance=map.current;if(!instance?.getLayer('background'))return;
     const b=instance.getBounds(),p=latest.current;
-    const input=p.featuresAt??p.features,view=[instance.getZoom(),b.getWest(),b.getSouth(),b.getEast(),b.getNorth()].join(',');
+    const input=p.featuresAt??p.features,view=JSON.stringify([instance.getZoom(),b.getWest(),b.getSouth(),b.getEast(),b.getNorth(),viewport(instance).containerScreen]);
     if(placeData.current?.input!==input||placeData.current.camera!==view||placeData.current.selected!==p.selectedId){
       const data=p.featuresAt?.(instance.getZoom(),viewport(instance))??p.features;
       placeData.current={input,camera:view,selected:p.selectedId,data:{...data,features:data.features.map(feature=>({...feature,properties:{...feature.properties,
@@ -172,7 +172,7 @@ export function MapView(props:MapViewProps){
           if(p.onNodeSelect)p.onNodeSelect(node);
           else if(p.onMapHits)p.onMapHits(collectMapHits(node.children.map(child=>({key:child.key,id:child.placeId,name:child.name,kind:'PLACE',objectType:child.kind,geometry:{type:'Point',coordinates:child.point},marker:true})),{coordinate:node.point,zoom:instance.getZoom()}));
           else setOverlap(node.children.map(child=>({id:child.placeId,name:child.name})));
-        },latest.current.hierarchyExpansion))return;
+        },latest.current.hierarchyExpansion,latest.current.hierarchyOptions,latest.current.bottomInset))return;
         if(latest.current.onMapHits){
           const features=instance.queryRenderedFeatures([[event.point.x-3,event.point.y-3],[event.point.x+3,event.point.y+3]]),hits:MapHit[]=[];
           for(const feature of features.slice(0,2000)){
@@ -210,7 +210,7 @@ export function MapView(props:MapViewProps){
   useEffect(()=>{if(map.current)localizeMapControls(map.current.getContainer(),t);},[t,revision]);
   useEffect(()=>{const read=()=>{const instance=map.current;if(!instance)return camera.current;const c=instance.getCenter();return {center:[c.lng,c.lat] as [number,number],zoom:instance.getZoom(),bearing:instance.getBearing(),pitch:instance.getPitch()};};
     props.onCameraReader?.(read);return()=>props.onCameraReader?.(undefined);},[props.onCameraReader]);
-  useEffect(update,[props.features,props.featuresAt,props.selectedId,props.distancePoints,props.highlightedGeometry,props.highlightedColor,props.containerColors,props.navigation,props.renderRevision,props.access,props.footprints,props.fanNode,props.onAccessLine,revision]);
+  useEffect(update,[props.features,props.featuresAt,props.selectedId,props.distancePoints,props.highlightedGeometry,props.highlightedColor,props.containerColors,props.navigation,props.renderRevision,props.access,props.footprints,props.fanNode,props.onAccessLine,props.bottomInset,revision]);
   useEffect(()=>{
     const instance=map.current;if(!instance)return;
     const view=viewport(instance);
@@ -228,8 +228,12 @@ export function MapView(props:MapViewProps){
   useEffect(()=>{const instance=map.current;if(!instance)return;instance.setMaxPitch(props.allowPitch?props.maxPitch??60:0);if(!props.allowPitch&&instance.getPitch())instance.easeTo({pitch:0,duration:300});},[props.allowPitch,props.maxPitch,revision]);
   useEffect(()=>{if(map.current)map.current.getCanvas().style.cursor=props.cursor??'';},[props.cursor]);
   const focused=useRef<string|null|undefined>(undefined);
-  useEffect(()=>{if(!props.selectedId){focused.current=null;return;}const instance=map.current,bounds=geometryBounds(props.selectedGeometry);
-    const focusKey=props.selectedId+':'+JSON.stringify(props.selectionNode?.node.bounds??bounds);
+  const openedSelection=useRef<typeof props.selectionNode>(undefined);
+  useEffect(()=>{if(!props.selectedId){const closing=openedSelection.current;openedSelection.current=undefined;focused.current=null;
+      if(map.current&&closing)exploreMapNode(map.current,closing.node,{fitBounds:true,direction:'close',bottomInset:props.bottomInset??0});return;}
+    openedSelection.current=props.selectionNode;
+    const instance=map.current,bounds=geometryBounds(props.selectedGeometry);
+    const focusKey=props.selectedId+':'+JSON.stringify(props.selectionNode?.node.containerBounds??props.selectionNode?.node.bounds??bounds);
     if(!instance||!bounds||focused.current===focusKey)return;focused.current=focusKey;privateCamera.current=false;centred.current=false;
     if(props.selectionNode){exploreMapNode(instance,props.selectionNode.node,{fitBounds:true,...(props.selectionNode.maximumZoom!==undefined?{maximumZoom:props.selectionNode.maximumZoom}:{}),...(props.bottomInset!==undefined?{bottomInset:props.bottomInset}:{})});return;}
     if(bounds[0]===bounds[2]&&bounds[1]===bounds[3])instance.easeTo({center:[bounds[0],bounds[1]],zoom:Math.max(instance.getZoom(),16),duration:300});
@@ -238,7 +242,7 @@ export function MapView(props:MapViewProps){
   const explored=useRef<number|undefined>(undefined);
   useEffect(()=>{const instance=map.current,request=props.exploreNode;if(!instance||props.active===false||!request||request.node.nextExpansionZoom===null||explored.current===request.revision)return;
     explored.current=request.revision;privateCamera.current=false;centred.current=false;
-    exploreMapNode(instance,request.node,{fitBounds:request.fitBounds??false,...(request.maximumZoom!==undefined?{maximumZoom:request.maximumZoom}:{}),...(props.bottomInset!==undefined?{bottomInset:props.bottomInset}:{})});
+    exploreMapNode(instance,request.node,{fitBounds:request.fitBounds??false,...(request.direction?{direction:request.direction}:{}),...(request.maximumZoom!==undefined?{maximumZoom:request.maximumZoom}:{}),...(props.bottomInset!==undefined?{bottomInset:props.bottomInset}:{})});
     const c=instance.getCenter();latest.current.onViewport?.({...viewport(instance),zoom:instance.getZoom()},{center:[c.lng,c.lat],zoom:instance.getZoom(),bearing:instance.getBearing(),pitch:instance.getPitch()});
   },[props.exploreNode?.revision,props.active,revision]);
   const framed=useRef(new Map<string|number,true>()),focusedKeys=useRef(new Map<string|number,true>());

@@ -1,0 +1,36 @@
+export type ContainerBounds=readonly [readonly [number,number],readonly [number,number]];
+export type ContainerScreen={width:number;height:number;bearing?:number|undefined};
+/** The discrete camera step used when opening or closing a container. */
+export const CONTAINER_ZOOM_STEP=.25;
+const MAX_ZOOM=22;
+const mercatorY=(latitude:number)=>{
+  const radians=Math.max(-85.05112878,Math.min(85.05112878,latitude))*Math.PI/180;
+  return (1-Math.log(Math.tan(radians)+1/Math.cos(radians))/Math.PI)/2;
+};
+const longitudeSpan=(bounds:ContainerBounds)=>bounds[1][0]>=bounds[0][0]?bounds[1][0]-bounds[0][0]:bounds[1][0]-bounds[0][0]+360;
+/** Fit the complete bounds to the map's available screen, independent of panning.
+ * Rotation changes the projected width/height; a wrapped box keeps its short date-line span. */
+export function containerZoomSteps(bounds:ContainerBounds,screen:ContainerScreen){
+  if(![...bounds[0],...bounds[1],screen.width,screen.height,screen.bearing??0].every(Number.isFinite)||screen.width<=0||screen.height<=0)return undefined;
+  const x=longitudeSpan(bounds)/360,y=Math.abs(mercatorY(bounds[0][1])-mercatorY(bounds[1][1]));
+  if(x===0&&y===0)return undefined;
+  const angle=(screen.bearing??0)*Math.PI/180,c=Math.abs(Math.cos(angle)),s=Math.abs(Math.sin(angle));
+  const width=x*c+y*s,height=x*s+y*c;
+  const fit=Math.min(Math.log2(screen.width/(512*width)),Math.log2(screen.height/(512*height)));
+  if(!Number.isFinite(fit))return undefined;
+  // A URL/camera round trip must not put an exact step on opposite sides of the boundary.
+  const close=Math.floor((fit+1e-7)/CONTAINER_ZOOM_STEP)*CONTAINER_ZOOM_STEP;
+  const clamp=(zoom:number)=>Math.max(0,Math.min(MAX_ZOOM,zoom));
+  return {fit,open:clamp(close+CONTAINER_ZOOM_STEP),close:clamp(close)};
+}
+/** Mercator midpoint: centring a tall box by arithmetic latitude would clip one end early. */
+export function containerBoundsCenter(bounds:ContainerBounds):[number,number]{
+  const longitude=bounds[0][0]+longitudeSpan(bounds)/2,y=(mercatorY(bounds[0][1])+mercatorY(bounds[1][1]))/2;
+  return [((longitude+540)%360)-180,Math.atan(Math.sinh(Math.PI*(1-2*y)))*180/Math.PI];
+}
+export function containerCamera(node:{bounds:ContainerBounds;containerBounds?:ContainerBounds|undefined;nextExpansionZoom?:number|null|undefined},screen:ContainerScreen,direction:'open'|'close'='open',maximumZoom=22,currentZoom?:number){
+  const bounds=node.containerBounds??node.bounds,steps=containerZoomSteps(bounds,screen);
+  if(steps)return {center:containerBoundsCenter(bounds),zoom:direction==='close'&&currentZoom!==undefined?Math.max(0,Math.min(steps.close,currentZoom-CONTAINER_ZOOM_STEP)):steps[direction]};
+  if(node.nextExpansionZoom===undefined||node.nextExpansionZoom===null)return undefined;
+  return {center:containerBoundsCenter(bounds),zoom:Math.max(0,Math.min(maximumZoom,node.nextExpansionZoom)-(direction==='close'?CONTAINER_ZOOM_STEP:0))};
+}

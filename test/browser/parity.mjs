@@ -104,9 +104,9 @@ try{
   await page.setViewportSize({width,height:1000});
   for(const app of ['Rockdev','Rockdb']){
    const result=await page.evaluate(async({app,moduleRoot})=>{
-    const {exploreMapNode,mapHierarchyViewport}=await import(moduleRoot+'/map/selection-camera.ts');
+    const {exploreMapNode,mapHierarchyViewport,containerSelection}=await import(moduleRoot+'/map/selection-camera.ts');
     const {hierarchyContext}=await import(moduleRoot+'/map/container-footprints.ts');
-    const {buildMapNodesV1,MAP_PLACE_EXPANSION_ZOOMS}=await import(moduleRoot+'/map/hierarchy.ts');
+    const {buildMapNodesV1}=await import(moduleRoot+'/map/hierarchy.ts');
     const map=window.accessMaps[app];
     // A viewport change queues MapLibre's ResizeObserver; settle it before waiting on the camera's moveend.
     map.stop();map.resize();
@@ -114,18 +114,24 @@ try{
     const sector={placeId:'zoom-sector',name:'Sector',kind:'SECTOR',parentPlaceId:null,labelPoint:{coordinates:[-8,39.6]},footprint:{type:'Polygon',coordinates:[[[-8.002,39.599],[-7.998,39.599],[-7.998,39.601],[-8.002,39.599]]]}};
     const boulder={placeId:'zoom-boulder',name:'Boulder',kind:'BOULDER',parentPlaceId:'zoom-sector',location:{coordinates:[-8,39.6]}};
     const places=[sector,boulder],ids=new Set(places.map(p=>p.placeId));
-    const node={kind:'PLACE',key:'zoom-sector',placeId:'zoom-sector',point:[-8,39.6],bounds:[[-8.004,39.598],[-7.998,39.602]],nextExpansionZoom:17,children:[],underlyingPlaceCount:2,immediateMemberCount:1};
+    const {node}=containerSelection(sector,[[-8.004,39.598]]);
+    const fits=()=>{const {clientWidth:w,clientHeight:h}=map.getCanvas();
+      return [[-8.002,39.599],[-7.998,39.599],[-7.998,39.601],[-8.002,39.601]].map(p=>map.project(p)).every(p=>p.x>=-.01&&p.x<=w+.01&&p.y>=-.01&&p.y<=h+.01);};
     map.jumpTo({center:[-8,39.6],zoom:15});
-    await new Promise(resolve=>{map.once('moveend',resolve);exploreMapNode(map,node,{fitBounds:true,maximumZoom:18});});
-    const clicked=map.getZoom(),view=mapHierarchyViewport(map,places);
-    const cutoff=MAP_PLACE_EXPANSION_ZOOMS.SECTOR;
-    const opened=hierarchyContext(places,undefined,ids,cutoff+.001,view),closed=hierarchyContext(places,undefined,ids,cutoff,view);
+    await new Promise(resolve=>{map.once('moveend',resolve);exploreMapNode(map,node,{fitBounds:true,maximumZoom:22});});
+    const clicked=map.getZoom(),view=mapHierarchyViewport(map,places),openFits=fits();
+    const opened=hierarchyContext(places,undefined,ids,clicked,view);
     const selected=hierarchyContext(places,'zoom-sector',ids,clicked,view);
-    return {clicked,view,center:map.getCenter().toArray(),selected:selected.accessSectorIds,threshold:cutoff,opened:opened.accessSectorIds,closed:closed.accessSectorIds,
-      openMarkers:buildMapNodesV1(places,cutoff+.001,view).map(n=>n.placeId),closedMarkers:buildMapNodesV1(places,cutoff,view).map(n=>n.placeId)};
+    const openMarkers=buildMapNodesV1(places,clicked,view).map(n=>n.placeId);
+    await new Promise(resolve=>{map.once('moveend',resolve);exploreMapNode(map,node,{direction:'close'});});
+    const closedZoom=map.getZoom(),closedView=mapHierarchyViewport(map,places);
+    const closed=hierarchyContext(places,undefined,ids,closedZoom,closedView);
+    return {clicked,closedZoom,openFits,closedFits:fits(),selected:selected.accessSectorIds,
+      opened:opened.accessSectorIds,closed:closed.accessSectorIds,openMarkers,closedMarkers:buildMapNodesV1(places,closedZoom,closedView).map(n=>n.placeId)};
    },{app,moduleRoot:'/@fs'+fileURLToPath(new URL('../../src',import.meta.url))});
-   assert.equal(result.threshold,16.85221);assert.deepEqual(result.selected,['zoom-sector']);
-   assert.deepEqual(result.opened,['zoom-sector'],JSON.stringify({app,width,...result}));assert.deepEqual(result.closed,[]);
+   assert.equal(result.openFits,false,JSON.stringify({app,width,...result}));assert.equal(result.closedFits,true);
+   assert.equal(result.clicked-result.closedZoom,.25);assert.equal(result.clicked*4,Math.round(result.clicked*4));
+   assert.deepEqual(result.selected,['zoom-sector']);assert.deepEqual(result.opened,['zoom-sector']);assert.deepEqual(result.closed,[]);
    assert.deepEqual(result.openMarkers,['zoom-boulder']);assert.deepEqual(result.closedMarkers,['zoom-sector']);
   }
  }
