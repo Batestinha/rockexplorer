@@ -2,7 +2,7 @@ import {describe,it,expect} from 'vitest';
 import {hierarchyContext,type FootprintPlace} from '../src/map/container-footprints.js';
 import {buildMapNodesV1,MAP_PLACE_EXPANSION_ZOOMS} from '../src/map/hierarchy.js';
 import {sectorAccess} from '../src/map/access-visibility.js';
-import {containerSelection,containerExploreMaximumZoom,placeSelection} from '../src/map/selection-camera.js';
+import {accessSelection,containerSelection,containerExploreMaximumZoom,placeSelection} from '../src/map/selection-camera.js';
 import {containerFootprintGeoJson} from '../src/map/container-footprints.js';
 import {containerZoomSteps} from '../src/map/container-zoom.js';
 const place=(placeId:string,kind:FootprintPlace['kind'],parentPlaceId:string|null):FootprintPlace=>({placeId,kind,parentPlaceId,name:placeId,labelPoint:{coordinates:[-9,38]},location:{coordinates:[-9,38]},footprint:{type:'Polygon',coordinates:[[[-9.01,37.99],[-8.99,37.99],[-8.99,38.01],[-9.01,37.99]]]}});
@@ -103,7 +103,7 @@ describe('container open framing (user 2026-11-13)',()=>{
  it('allows an explicit overview to zoom out',()=>{
   const selection=containerSelection(sectorAt('overview',.002))!,{map,eased}=fakeMap(21);
   exploreMapNode(map,selection.node,{intent:'overview'});
-  expect(eased[0]!.zoom).toBe(containerZoomSteps(selection.node.bounds,{width:1440,height:900})!.close);
+  expect(eased[0]!.zoom).toBe(containerZoomSteps(selection.node.bounds,{width:1440,height:900})!.fitStep);
  });
  it.each(['BOULDER','CLIMBING_FACILITY'] as const)('selects a visible %s without changing its zoom or position',kind=>{
   for(const half of [0.000001,.01])for(const zoom of [4,16,22]){
@@ -113,7 +113,7 @@ describe('container open framing (user 2026-11-13)',()=>{
    expect(eased).toHaveLength(0);expect(panned).toHaveLength(0);expect(map.getZoom()).toBe(zoom);
   }
  });
- it('crosses the sector footprint fit boundary while retaining its access bounds as metadata',()=>{
+ it('opens two steps before the sector footprint fit boundary while retaining its access bounds as metadata',()=>{
   const access={parkings:[{id:'p1',name:'P1',coordinate:[-9.03,37.985] as [number,number]},{id:'p2',name:'P2',coordinate:[-8.975,38.02] as [number,number]}],
    lines:[{id:'a',name:'A',coordinates:[[-9.03,37.985],[-9.2,38.3],[-9,38]] as [number,number][]}]};
   const selection=containerSelection(sectorAt('big',.004),accessFramePoints(access))!;
@@ -122,7 +122,7 @@ describe('container open framing (user 2026-11-13)',()=>{
   const {map,eased}=fakeMap(12);exploreMapNode(map,selection.node,{fitBounds:true,maximumZoom:selection.maximumZoom});
   const steps=containerZoomSteps(selection.node.containerBounds!,{width:1440,height:900})!;
   expect(eased).toHaveLength(1);expect(eased[0]!.zoom).toBe(steps.open);
-  expect(steps.open).toBeGreaterThan(steps.fit);
+  expect(steps.open).toBe(steps.fitStep-.5);
  });
  it('opens a sector without zooming out; an explicit close may zoom out',()=>{
   const selection=containerSelection(sectorAt('s',.002),[[-9.006,37.997]])!;
@@ -170,5 +170,31 @@ describe('container open framing (user 2026-11-13)',()=>{
   const {map,eased}=fakeMap(10);
   exploreMapNode(map,{kind:'COUNT_GROUP',key:'g',point:[-9,38],bounds:[[-9.001,37.999],[-8.999,38.001]],immediateMemberCount:2,underlyingPlaceCount:2,children:[],nextExpansionZoom:20} as never);
   expect(eased[0]!.zoom).toBe(20);
+ });
+});
+
+
+describe('explicit approach-tab camera',()=>{
+ it.each([6,21])('frames the entire sector and every parking from zoom %s',zoom=>{
+  const sector=sectorAt('s',.003),points:[number,number][]=[[-9.02,37.985],[-8.97,38.02],[-9,38.2]];
+  const selection=accessSelection(sector,points)!;
+  expect(selection.node.containerBounds).toEqual([[-9.02,37.985],[-8.97,38.2]]);
+  const {map,eased}=fakeMap(zoom);exploreMapNode(map,selection.node,selection);
+  const steps=containerZoomSteps(selection.node.bounds,{width:1440,height:900})!;
+  expect(eased[0]!.zoom).toBe(Math.floor(steps.fit*4)/4-.5);
+ });
+ it('uses the complete multipart sector when there are no parkings',()=>{
+  const sector={...sectorAt('multi',.003),footprint:{type:'MultiPolygon' as const,coordinates:[sectorAt('a',.003).footprint!.coordinates,[[[-9.1,38.1],[-9.09,38.1],[-9.09,38.11],[-9.1,38.1]]]]}};
+  const selection=accessSelection(sector,[])!;
+  expect(selection.node.bounds).toEqual([[-9.1,37.997],[-8.997,38.11]]);
+  const {map,eased}=fakeMap(21);exploreMapNode(map,selection.node,selection);
+  expect(eased[0]!.zoom).toBe(containerZoomSteps(selection.node.bounds,{width:1440,height:900})!.fitStep-.5);
+ });
+ it('frames a point-only sector with parking and ignores invalid parking positions',()=>{
+  const sector={...sectorAt('point',.003),footprint:null};
+  const selection=accessSelection(sector,[[-9.01,37.99],[NaN,38]])!;
+  expect(selection.node.bounds).toEqual([[-9.01,37.99],[-9,38]]);
+  const {map,eased}=fakeMap(21);exploreMapNode(map,selection.node,selection);
+  expect(eased[0]!.zoom).toBe(containerZoomSteps(selection.node.bounds,{width:1440,height:900})!.fitStep-.5);
  });
 });

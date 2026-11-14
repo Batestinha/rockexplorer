@@ -134,10 +134,10 @@ export function administrativeOpening(assignments:Iterable<AdministrativeAssignm
     if(assignment.region)country.regions.set(assignment.region.id,assignment.region);
   }
   const opens=new Map<string,number>();
-  const fits=new Map<string,number>();
+  const screenOpenings=new Map<string,number>();
   const fit=(area:AdministrativeAreaRef)=>{
     const [w,s,e,n]=area.openBounds,steps=screen&&containerZoomSteps([[w,s],[e,n]],screen);
-    if(steps){fits.set(area.id,steps.fit);opens.set(area.id,steps.open);}
+    if(steps){screenOpenings.set(area.id,steps.open);opens.set(area.id,steps.open);}
     return steps;
   };
   for(const country of countries.values()){
@@ -150,7 +150,7 @@ export function administrativeOpening(assignments:Iterable<AdministrativeAssignm
     for(const region of country.regions.values())
       opens.set(region.id,Math.max(countryOpens+ADMINISTRATIVE_REGION_BAND_ZOOMS,administrativeOpenZoom(region.openBounds)));
   }
-  const closed=(area:AdministrativeAreaRef)=>fits.has(area.id)?level<MAX_ZOOM&&Number(level.toFixed(5))<=Number(fits.get(area.id)!.toFixed(5)):
+  const closed=(area:AdministrativeAreaRef)=>screenOpenings.has(area.id)?Number(level.toFixed(5))<screenOpenings.get(area.id)!:
     level<(opens.get(area.id)??0)&&!keepOpen.has(area.id);
   return {
     collapsedInto:assignment=>!assignment?null:closed(assignment.country)?assignment.country:assignment.region&&closed(assignment.region)?assignment.region:null,

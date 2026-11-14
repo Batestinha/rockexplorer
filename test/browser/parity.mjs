@@ -171,7 +171,7 @@ try{
     return {clicked,closedZoom,openFits,closedFits:fits(),selected:selected.accessSectorIds,
       opened:opened.accessSectorIds,closed:closed.accessSectorIds,openMarkers,closedMarkers:buildMapNodesV1(places,closedZoom,closedView).map(n=>n.placeId)};
    },{app,moduleRoot:'/@fs'+fileURLToPath(new URL('../../src',import.meta.url))});
-   assert.equal(result.openFits,false,JSON.stringify({app,width,...result}));assert.equal(result.closedFits,true);
+   assert.equal(result.openFits,true,JSON.stringify({app,width,...result}));assert.equal(result.closedFits,true);
    assert.equal(result.clicked-result.closedZoom,.25);assert.equal(result.clicked*4,Math.round(result.clicked*4));
    assert.deepEqual(result.selected,['zoom-sector']);assert.deepEqual(result.opened,['zoom-sector']);assert.deepEqual(result.closed,[]);
    assert.deepEqual(result.openMarkers,['zoom-boulder']);assert.deepEqual(result.closedMarkers,['zoom-sector']);

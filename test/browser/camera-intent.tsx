@@ -1,5 +1,6 @@
 import React,{useMemo,useState} from 'react';
 import {createRoot} from 'react-dom/client';
+import {PlaceSections} from '../../src/PlacePresentation.js';
 import {MapView} from '../../src/MapView.js';
 import {ExplorerProvider} from '../../src/ExplorerProvider.js';
 import {placeSelection} from '../../src/map/selection-camera.js';
@@ -13,6 +14,7 @@ const cached:FootprintPlace={placeId:'cached',name:'Cached container',kind:'SECT
  footprint:{type:'Polygon',coordinates:[[[-9.002,37.998],[-8.998,37.998],[-8.998,38.002],[-9.002,38.002],[-9.002,37.998]]]}};
 const records=[cached];
 function Fixture(){
+ const [accessKey,setAccessKey]=useState(0),[parkingsLoaded,setParkingsLoaded]=useState(false);
  const [selected,setSelected]=useState(''),[loaded,setLoaded]=useState(false),[enriched,setEnriched]=useState(false),[dark,setDark]=useState(false);
  const style=useMemo(()=>({version:8 as const,sources:{},layers:[{id:'background',type:'background' as const,paint:{'background-color':dark?'#cad8cd':'#eef4ef'}}]}),[dark]);
  const selection=useMemo(()=>{
@@ -22,8 +24,10 @@ function Fixture(){
   return placeSelection(place);
  },[selected,loaded,enriched]);
  return <ExplorerProvider locale="en-GB" t={key=>key}>
-  <div style={{height:520,position:'relative'}}><MapView style={style} features={empty} hierarchyPlaces={records} selectedId={selected} selectionNode={selection} selectedGeometry={selection?{type:'Point',coordinates:selection.node.point}:undefined}
+  <div style={{height:520,position:'relative'}}><MapView style={style} features={empty} hierarchyPlaces={records} selectedId={selected} selectionNode={selection} accessRequest={accessKey?{key:accessKey,placeId:'cached',place:cached,points:parkingsLoaded?[[-9.02,37.985],[-8.97,38.02]]:undefined}:undefined} selectedGeometry={selection?{type:'Point',coordinates:selection.node.point}:undefined}
    initialCamera={{center:[-9,38],zoom:12,bearing:0,pitch:0}} cameraRequest={{center:[-9,38],zoom:12,bearing:0,revision:1}} onSelect={setSelected} attach={map=>{window.intentMap=map;}}/></div>
+  <PlaceSections kind="SECTOR" active={accessKey?'access':'overview'} onChange={tab=>{if(tab==='access')setAccessKey(k=>k+1);}}/>
+  <button onClick={()=>setParkingsLoaded(true)}>Deliver parkings</button>
   <button onClick={()=>{setLoaded(false);setSelected('cached');}}>Select cached container</button><output aria-label="Detail state">{loaded?'ready':'pending'}</output>
   <button onClick={()=>setSelected('area')}>Open container</button><button onClick={()=>setEnriched(true)}>Enrich geometry</button>
   <button onClick={()=>{setSelected('late');setLoaded(false);}}>Select pending</button><button onClick={()=>setLoaded(true)}>Deliver detail</button>
