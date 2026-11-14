@@ -30,7 +30,8 @@ export function containerBoundsCenter(bounds:ContainerBounds):[number,number]{
 }
 export function containerCamera(node:{bounds:ContainerBounds;containerBounds?:ContainerBounds|undefined;nextExpansionZoom?:number|null|undefined},screen:ContainerScreen,direction:'open'|'close'='open',maximumZoom=22,currentZoom?:number){
   const bounds=node.containerBounds??node.bounds,steps=containerZoomSteps(bounds,screen);
-  if(steps)return {center:containerBoundsCenter(bounds),zoom:direction==='close'&&currentZoom!==undefined?Math.max(0,Math.min(steps.close,currentZoom-CONTAINER_ZOOM_STEP)):steps[direction]};
+  if(steps)return {center:containerBoundsCenter(bounds),zoom:direction==='close'?Math.max(0,Math.min(steps.close,currentZoom===undefined?steps.close:currentZoom-CONTAINER_ZOOM_STEP)):Math.max(currentZoom??0,steps.open)};
   if(node.nextExpansionZoom===undefined||node.nextExpansionZoom===null)return undefined;
-  return {center:containerBoundsCenter(bounds),zoom:Math.max(0,Math.min(maximumZoom,node.nextExpansionZoom)-(direction==='close'?CONTAINER_ZOOM_STEP:0))};
+  const fallback=Math.min(maximumZoom,node.nextExpansionZoom);
+  return {center:containerBoundsCenter(bounds),zoom:direction==='close'?Math.max(0,Math.min(fallback-CONTAINER_ZOOM_STEP,currentZoom===undefined?fallback:currentZoom-CONTAINER_ZOOM_STEP)):Math.max(currentZoom??0,fallback)};
 }

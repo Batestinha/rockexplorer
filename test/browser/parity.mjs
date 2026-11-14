@@ -4,7 +4,7 @@ import {createServer} from 'vite';
 import {chromium} from 'playwright-core';
 import {findMountedAccessMap} from './mounted-access-map.mjs';
 const root=fileURLToPath(new URL('.',import.meta.url));
-const server=await createServer({root,configFile:false,server:{host:'127.0.0.1',port:0,fs:{allow:[fileURLToPath(new URL('../..',import.meta.url))]}}});
+const server=await createServer({root,configFile:false,...(process.env.VITE_CACHE_DIR?{cacheDir:process.env.VITE_CACHE_DIR}:{}),server:{host:'127.0.0.1',port:0,fs:{allow:[fileURLToPath(new URL('../..',import.meta.url))]}}});
 let browser;
 try{
  await server.listen();

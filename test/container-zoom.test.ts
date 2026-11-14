@@ -2,7 +2,7 @@ import {describe,it,expect} from 'vitest';
 import {hierarchyContext,type FootprintPlace} from '../src/map/container-footprints.js';
 import {buildMapNodesV1,MAP_PLACE_EXPANSION_ZOOMS} from '../src/map/hierarchy.js';
 import {sectorAccess} from '../src/map/access-visibility.js';
-import {containerSelection,containerExploreMaximumZoom,placeSelection,OBJECT_SELECTION_ZOOM} from '../src/map/selection-camera.js';
+import {containerSelection,containerExploreMaximumZoom,placeSelection} from '../src/map/selection-camera.js';
 import {containerFootprintGeoJson} from '../src/map/container-footprints.js';
 import {containerZoomSteps} from '../src/map/container-zoom.js';
 const place=(placeId:string,kind:FootprintPlace['kind'],parentPlaceId:string|null):FootprintPlace=>({placeId,kind,parentPlaceId,name:placeId,labelPoint:{coordinates:[-9,38]},location:{coordinates:[-9,38]},footprint:{type:'Polygon',coordinates:[[[-9.01,37.99],[-8.99,37.99],[-8.99,38.01],[-9.01,37.99]]]}});
@@ -74,29 +74,43 @@ describe('zoom-driven container overlays',()=>{
  });
 });
 
-import {exploreMapNode,fittedZoom,accessFramePoints} from '../src/map/selection-camera.js';
+import {exploreMapNode,focusMapObject,fittedZoom,accessFramePoints} from '../src/map/selection-camera.js';
 import type {Map as LibreMap} from 'maplibre-gl';
 // A map stand-in: cameraForBounds is fittedZoom, which matches MapLibre's on an unrotated map.
 function fakeMap(zoom:number,width=1440,height=900){
-  const eased:{center?:unknown;zoom?:number}[]=[];let current=zoom;
+  const eased:{center?:unknown;zoom?:number}[]=[],panned:unknown[]=[];let current=zoom;
   const map={getCanvas:()=>({clientWidth:width,clientHeight:height}),getContainer:()=>({closest:()=>null}),getZoom:()=>current,getBearing:()=>0,
-    project:()=>({x:width/2,y:height/2}),
+    project:()=>({x:width/2,y:height/2}),panBy:(offset:unknown)=>panned.push(offset),
     cameraForBounds:(b:[[number,number],[number,number]],o:{padding:{left:number;right:number;top:number;bottom:number};maxZoom:number})=>
       ({center:[(b[0][0]+b[1][0])/2,(b[0][1]+b[1][1])/2],zoom:fittedZoom(b,width,height,o.padding,o.maxZoom)}),
     easeTo:(o:{zoom?:number})=>{eased.push(o);if(o.zoom!==undefined)current=o.zoom;}};
-  return {map:map as unknown as LibreMap,eased};
+  return {map:map as unknown as LibreMap,eased,panned};
 }
 const desktop={left:72,right:Math.min(440,1440*.4),top:88,bottom:72};
 (globalThis as unknown as {window:unknown}).window??={matchMedia:()=>({matches:false})};
 const sectorAt=(placeId:string,half:number):FootprintPlace=>({placeId,kind:'SECTOR',parentPlaceId:null,name:placeId,labelPoint:{coordinates:[-9,38]},location:{coordinates:[-9,38]},
   footprint:{type:'Polygon',coordinates:[[[-9-half,38-half],[-9+half,38-half],[-9+half,38+half],[-9-half,38+half],[-9-half,38-half]]]}});
 describe('container open framing (user 2026-11-13)',()=>{
- it.each(['BOULDER','CLIMBING_FACILITY'] as const)('opens a %s at the same moderate object zoom, regardless of prior zoom or footprint size',kind=>{
+ it('pans only the distance a visible object needs to clear the panel',()=>{
+  const {map,eased,panned}=fakeMap(21);
+  map.project=(()=>({x:1100,y:450})) as LibreMap['project'];
+  focusMapObject(map,[-9,38]);expect(eased).toEqual([]);expect(panned).toEqual([[100,0]]);expect(map.getZoom()).toBe(21);
+ });
+ it('locates an offscreen object without zooming back out',()=>{
+  const {map,eased}=fakeMap(21);map.project=(()=>({x:1600,y:450})) as LibreMap['project'];
+  focusMapObject(map,[-9,38]);expect(eased).toEqual([expect.objectContaining({center:[-9,38],zoom:21})]);
+ });
+ it('allows an explicit overview to zoom out',()=>{
+  const selection=containerSelection(sectorAt('overview',.002))!,{map,eased}=fakeMap(21);
+  exploreMapNode(map,selection.node,{intent:'overview'});
+  expect(eased[0]!.zoom).toBe(containerZoomSteps(selection.node.bounds,{width:1440,height:900})!.close);
+ });
+ it.each(['BOULDER','CLIMBING_FACILITY'] as const)('selects a visible %s without changing its zoom or position',kind=>{
   for(const half of [0.000001,.01])for(const zoom of [4,16,22]){
    const object={...sectorAt('object',half),kind},selection=placeSelection(object)!;
    expect(containerSelection(object)).toBeUndefined();
-   const {map,eased}=fakeMap(zoom);exploreMapNode(map,selection.node,{fitBounds:true,maximumZoom:selection.maximumZoom});
-   expect(eased).toHaveLength(1);expect(eased[0]).toMatchObject({zoom:OBJECT_SELECTION_ZOOM,center:[-9,38]});
+   const {map,eased,panned}=fakeMap(zoom);exploreMapNode(map,selection.node,{...selection,fitBounds:true});
+   expect(eased).toHaveLength(0);expect(panned).toHaveLength(0);expect(map.getZoom()).toBe(zoom);
   }
  });
  it('crosses the sector footprint fit boundary while retaining its access bounds as metadata',()=>{
@@ -110,13 +124,13 @@ describe('container open framing (user 2026-11-13)',()=>{
   expect(eased).toHaveLength(1);expect(eased[0]!.zoom).toBe(steps.open);
   expect(steps.open).toBeGreaterThan(steps.fit);
  });
- it('zooms IN to fit when the sector opens from far out, and OUT when the camera is too close',()=>{
+ it('opens a sector without zooming out; an explicit close may zoom out',()=>{
   const selection=containerSelection(sectorAt('s',.002),[[-9.006,37.997]])!;
   const fitted=containerZoomSteps(selection.node.containerBounds!,{width:1440,height:900})!.open;
   const far=fakeMap(6);exploreMapNode(far.map,selection.node,{fitBounds:true,maximumZoom:selection.maximumZoom});
   expect(far.eased[0]!.zoom).toBeCloseTo(fitted,6);expect(fitted).toBeGreaterThan(6);
   const close=fakeMap(21);exploreMapNode(close.map,selection.node,{fitBounds:true,maximumZoom:selection.maximumZoom});
-  expect(close.eased[0]!.zoom).toBeCloseTo(fitted,6);expect(fitted).toBeLessThan(21);
+  expect(close.eased[0]!.zoom).toBe(21);expect(fitted).toBeLessThan(21);
   // A PLACE node opened without fitBounds follows the same frame instead of jumping to its expansion zoom.
   const explored=fakeMap(10);exploreMapNode(explored.map,selection.node,{maximumZoom:selection.maximumZoom});
   expect(explored.eased[0]!.zoom).toBeCloseTo(fitted,6);
