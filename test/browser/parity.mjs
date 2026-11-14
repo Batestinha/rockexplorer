@@ -94,9 +94,15 @@ try{
    },app);
    assert.deepEqual(after.camera,before,JSON.stringify({app,width,before,after}));assert.equal(after.moves,0);
    assert.equal(await section.getByRole('button',{name:'Close container',exact:true}).isDisabled(),true);
+   const openingZoom=await page.evaluate(app=>{
+    const map=window.accessMaps[app];
+    const fit=map.cameraForBounds([[-8.002,39.599],[-7.998,39.601]],{padding:0,bearing:map.getBearing(),maxZoom:22}).zoom;
+    return Math.max(0,Math.floor((fit+1e-7)*4)/4-.5);
+   },app);
+   // Reopening a sector returns to its exact fit-minus-two step, including after zooming closer.
    await section.getByRole('button',{name:'Open container',exact:true}).click();
-   await page.waitForFunction(({app,zoom})=>{const map=window.accessMaps[app],center=map.getCenter();return !map.isMoving()&&Math.abs(map.getZoom()-zoom)<1e-7&&Math.abs(center.lng+8)<1e-6&&Math.abs(center.lat-39.6)<1e-6;},{app,zoom:before.zoom})
-    .catch(async error=>{console.error('Container reopen camera',JSON.stringify({app,width,before,after:await page.evaluate(app=>{const map=window.accessMaps[app];return {center:map.getCenter().toArray(),zoom:map.getZoom(),moving:map.isMoving()};},app)}));throw error;});
+   await page.waitForFunction(({app,zoom})=>{const map=window.accessMaps[app],center=map.getCenter();return !map.isMoving()&&Math.abs(map.getZoom()-zoom)<1e-7&&Math.abs(center.lng+8)<1e-6&&Math.abs(center.lat-39.6)<1e-6;},{app,zoom:openingZoom})
+    .catch(async error=>{console.error('Container reopen camera',JSON.stringify({app,width,before,openingZoom,after:await page.evaluate(app=>{const map=window.accessMaps[app];return {center:map.getCenter().toArray(),zoom:map.getZoom(),moving:map.isMoving()};},app)}));throw error;});
    await section.getByRole('button',{name:'Close container',exact:true}).click();
    for(const name of ['Open gym','Open boulder'])for(const zoom of [4,21]){
     await page.evaluate(({app,zoom})=>window.accessMaps[app].jumpTo({center:[-9,39],zoom,bearing:0}),{app,zoom});
