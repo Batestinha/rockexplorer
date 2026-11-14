@@ -104,7 +104,7 @@ try{
    for(const path of ['/api/v7/rockdev/places/viewport','/api/v1/rockdev/map-nodes/viewport'])await page.route('**'+path+'?**',async route=>{
      const response=await route.fetch(),body=await response.json();
      body.places=[...body.places.filter(p=>p.placeId!==phoneSector.placeId),phoneSector];
-     if(body.nodes){const {buildMapNodesV1}=await import(pathToFileURL(rd+'/packages/contracts/dist/index.js'));body.nodes=buildMapNodesV1(body.places,Number(new URL(route.request().url()).searchParams.get('zoom')??17));}
+     if(body.nodes){const {buildMapNodesV1,contractMapNodeV1}=await import(pathToFileURL(rd+'/packages/contracts/dist/index.js'));body.nodes=buildMapNodesV1(body.places,Number(new URL(route.request().url()).searchParams.get('zoom')??17)).map(contractMapNodeV1);}
      await route.fulfill({json:body});
    });
    await page.route('**/api/v6/rockdev/map-catalog',async r=>{const response=await r.fetch(),body=await response.json();body.navigationEnabled=true;await r.fulfill({json:body});});
@@ -464,7 +464,7 @@ try{
     await page.waitForFunction(async()=>!(await window.zoomParityMap.getSource('rockdev-selected-footprint').getData()).features.some(f=>f.properties.kind==='SECTOR'));
     assert.deepEqual(errors,[]);
     report.cases.push({name,passed:true});
-   }catch(e){await writeFile(proof+'/'+name+'-map-state.json',JSON.stringify(await page.evaluate(()=>{const canvas=document.querySelector('canvas.maplibregl-canvas');let node=canvas;for(;node;node=node.parentElement){const key=Object.keys(node).find(k=>k.startsWith('__reactFiber$'));let fiber=key&&node[key];for(;fiber;fiber=fiber.return){for(let hook=fiber.memoizedState;hook;hook=hook.next){const map=hook.memoizedState?.current;if(map?.getStyle&&map?.getSource){return {zoom:map.getZoom(),center:map.getCenter(),layers:map.getStyle().layers.map(l=>({id:l.id,type:l.type,source:l.source,paint:l.paint})),footprints:map.getSource('rockdev-selected-footprint')?._data,places:map.getSource('rockdev-places')?._data};}}}}return null;}),null,2));await page.screenshot({path:proof+'/'+name+'-failure.png'});report.cases.push({name,passed:false,error:String(e),errors});console.log(name+' failed: '+String(e));}
+   }catch(e){await writeFile(proof+'/'+name+'-map-state.json',JSON.stringify(await page.evaluate(()=>{const canvas=document.querySelector('canvas.maplibregl-canvas');let node=canvas;for(;node;node=node.parentElement){const key=Object.keys(node).find(k=>k.startsWith('__reactFiber$'));let fiber=key&&node[key];for(;fiber;fiber=fiber.return){for(let hook=fiber.memoizedState;hook;hook=hook.next){const map=hook.memoizedState?.current;if(map?.getStyle&&map?.getSource){return {zoom:map.getZoom(),center:map.getCenter(),layers:map.getStyle().layers.map(l=>({id:l.id,type:l.type,source:l.source,paint:l.paint})),footprints:map.getSource('rockdev-selected-footprint')?._data,places:map.getSource('rockdev-places')?._data};}}}}return null;}),null,2));await page.screenshot({path:proof+'/'+name+'-failure.png'});report.cases.push({name,passed:false,error:e.stack??String(e),errors});console.log(name+' failed: '+String(e));}
    await page.unrouteAll({behavior:'ignoreErrors'});await context.close();
   }
   await browser.close();browser=undefined;
