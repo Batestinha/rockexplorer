@@ -11,6 +11,7 @@ WITH changed AS (
 INSERT INTO climbing.changes(record_id,revision,operation,actor,decision_id,mutation_id,state)
 SELECT id,revision,'EDIT','service:rockexplorer:lead-lifecycle','user:lead-lifecycle-20261114',
  '2fd95881-dde1-4f90-b9bd-7bc1a0a524ad'::uuid,state FROM changed;
+SET CONSTRAINTS ALL IMMEDIATE;
 ALTER TABLE climbing.records ADD CONSTRAINT busted_only_search_areas
  CHECK(state#>>'{record,stage}'<>'BUSTED' OR state#>>'{record,kind}'='SEARCH_AREA');
 INSERT INTO climbing.migrations(version) VALUES(20);

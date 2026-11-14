@@ -20,7 +20,7 @@ const suite=connectionString?describe:describe.skip;
 suite('climbing database transactions',()=>{
   let admin:pg.Pool,pool:pg.Pool,store:ClimbingStore,database:string;
   const actor={id:'synthetic-editor',decisionId:'synthetic-platform-decision'};
-  const hierarchyRegion=randomUUID(),hierarchyArea=randomUUID();
+  const hierarchyRegion=randomUUID(),hierarchyArea=randomUUID(),legacyBusted=randomUUID();
   it('imports a public gym idempotently, retains editor corrections and excludes it from natural hierarchy',async()=>{
     const id=randomUUID(),record={...facilityCreationRecord(id,'Public board studio'),visibility:'PUBLIC' as const,
       spatial:{point:{type:'Point' as const,coordinates:[-9.13,38.74] as [number,number]},footprint:null,precision:'APPROXIMATE' as const,horizontalUncertaintyMetres:30,evidenceIds:[]},
@@ -68,6 +68,10 @@ suite('climbing database transactions',()=>{
     await pool.query(await readFile(new URL('../../../db/climbing/017_public_records.sql',import.meta.url),'utf8'));
     await pool.query(await readFile(new URL('../../../db/climbing/018_rocksuite_climbs.sql',import.meta.url),'utf8'));
     await pool.query(await readFile(new URL('../../../db/climbing/019_climb_preparation.sql',import.meta.url),'utf8'));
+    // Exercise the upgrade against a retained legacy projection, not just an empty schema.
+    const legacy=newHumanRecord({...facilityCreationRecord(legacyBusted,'Legacy gym'),revision:1,visibility:'PUBLIC'});
+    const legacyJson=JSON.parse(JSON.stringify(legacy));legacyJson.record.stage='BUSTED';
+    await pool.query('INSERT INTO climbing.records(id,revision,state) VALUES($1,1,$2)',[legacyBusted,JSON.stringify(legacyJson)]);
     await pool.query(await readFile(new URL('../../../db/climbing/020_discovery_lead_lifecycle.sql',import.meta.url),'utf8'));
     store=new ClimbingStore(pool);
     // Scope tests share public organizational ancestry; each tested sector
@@ -78,6 +82,12 @@ suite('climbing database transactions',()=>{
     ]});
   });
   afterAll(async()=>{await pool?.end();if(admin&&database){await admin.query(`DROP DATABASE ${database}`);await admin.end();}});
+  it('archives legacy busted climbing places and retains an audited migration change',async()=>{
+    expect(await store.record(legacyBusted,['PUBLIC'],true)).toMatchObject({kind:'CLIMBING_FACILITY',stage:'ARCHIVED',revision:2});
+    expect((await pool.query('SELECT actor,revision FROM climbing.changes WHERE record_id=$1',[legacyBusted])).rows)
+      .toEqual([{actor:'service:rockexplorer:lead-lifecycle',revision:'2'}]);
+    await expect(pool.query(`UPDATE climbing.records SET state=jsonb_set(state,'{record,stage}','"BUSTED"') WHERE id=$1`,[legacyBusted])).rejects.toThrow(/busted_only_search_areas/);
+  });
   it('atomically consumes the matching search target, keeps place provenance and does not replay revisions',async()=>{
     const area=randomUUID(),sector=randomUUID(),rock=randomUUID(),mutationId=randomUUID();
     await store.batch(actor,{mutationId:randomUUID(),commands:[{operation:'CREATE',record:record(sector,'SECTOR')},
@@ -95,7 +105,8 @@ suite('climbing database transactions',()=>{
     const sector=randomUUID(),rock=randomUUID();
     await store.batch(actor,{mutationId:randomUUID(),commands:[{operation:'CREATE',record:record(sector,'SECTOR')},{operation:'CREATE',record:record(rock,'BOULDER',sector)}]});
     const request={placeId:rock,origins:[{leadId:'opportunity-1',leadKind:'OPPORTUNITY',scope:'DIRECT',target:'BOULDER',outcome:'SUCCEEDED',consumedAt:'2026-11-14T18:00:00Z',sourceOwner:'ROCKDEV',sourceSha256:'a'.repeat(64)}]};
-    const first=await store.discoveryOrigins(request);expect(first.added).toBe(1);
+    await pool.query('INSERT INTO climbing.aliases(alias,record_id) VALUES($1,$2)',[rock+'-alias',rock]);
+    const first=await store.discoveryOrigins({...request,placeId:rock+'-alias'});expect(first.added).toBe(1);expect(first.placeId).toBe(rock);
     expect(await store.discoveryOrigins(request)).toEqual({...first,added:0});
     await expect(store.discoveryOrigins({...request,origins:[{...request.origins[0],sourceSha256:'b'.repeat(64)}]})).rejects.toThrow(/immutable/);
   });

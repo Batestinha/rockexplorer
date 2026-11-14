@@ -4,11 +4,11 @@ import type {ClimbingRecord} from '../../../dist/climbing/model.js';
 import {CoreConflict,canonicalValue,type Edit} from '../../../dist/climbing/record-state.js';
 import type {PlaceCommand} from '../../../dist/climbing/place-command.js';
 
-const immutableEvidence=new Set(['sources','generated','establishment','grouping','access','gradeConversion','discoveryOrigins']);
+const immutableEvidence=new Set(['sources','generated','establishment','grouping','access','gradeConversion','discoveryOrigins','searchArea']);
 /** Core-owned semantics select the existing Platform permission. An editor
  * transport cannot turn a position edit into a publication or provenance edit. */
 export function createPermissions(record:ClimbingRecord):ClimbingPermission[]{
-  if(record.discoveryOrigins?.length||record.sources.length||record.establishment.length||record.media.length||record.generated||record.presentation||record.grouping||record.access||record.gradeConversion)
+  if(record.searchArea?.consumption||record.discoveryOrigins?.length||record.sources.length||record.establishment.length||record.media.length||record.generated||record.presentation||record.grouping||record.access||record.gradeConversion)
     throw new CoreConflict('DELIVERY_CONFLICT','Source and media evidence use their verified intake; field evidence uses an observation');
   const permissions:ClimbingPermission[]=[record.kind==='REGION'?'rockdev.admin':
     isClimb(record.kind)?'rockdev.topo.draw':['BOULDER'].includes(record.kind)?'rockdev.boulder.add':'rockdev.location.create'];
@@ -17,6 +17,7 @@ export function createPermissions(record:ClimbingRecord):ClimbingPermission[]{
 }
 export function editPermissions(before:ClimbingRecord,edit:Pick<Edit,'patch'|'reset'>):ClimbingPermission[]{
   const fields=[...new Set([...Object.keys(edit.patch),...edit.reset])];
+  if(before.searchArea?.consumption&&fields.includes('stage')&&edit.patch.stage!=='ARCHIVED')throw new CoreConflict('DELIVERY_CONFLICT','A consumed search area cannot be reopened by a stage edit');
   if(fields.some(field=>immutableEvidence.has(field)))
     throw new CoreConflict('DELIVERY_CONFLICT','Retained provenance cannot be rewritten through an ordinary edit');
   if(fields.includes('media'))throw new CoreConflict('DELIVERY_CONFLICT','Media changes require a verified provider receipt');

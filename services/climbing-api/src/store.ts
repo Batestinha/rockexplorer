@@ -57,6 +57,7 @@ export class ClimbingStore{
       await client.query('BEGIN');await client.query("SET LOCAL statement_timeout='15s'");
       await client.query("SELECT pg_advisory_xact_lock(hashtextextended('climbing:write',0))");
       const state=await this.load(client,request.placeId);if(!state||!isClimbingPlaceKind(state.record.kind))throw new CoreUnavailable('Climbing place unavailable');
+      const placeId=state.record.id;
       const origins=[...state.record.discoveryOrigins??[]];let added=0;
       for(const origin of request.origins){
         if(origin.sourceOwner!=='ROCKDEV'||origin.leadKind!=='OPPORTUNITY'||origin.target!==state.record.kind)
@@ -68,12 +69,12 @@ export class ClimbingStore{
       if(added){
         const next={...state,record:{...state.record,discoveryOrigins:origins,revision:state.record.revision+1},corrections:{...state.corrections,discoveryOrigins:origins}};
         ClimbingRecordSchema.parse(next.record);
-        await client.query('UPDATE climbing.records SET revision=$2,state=$3,updated_at=clock_timestamp() WHERE id=$1',[request.placeId,next.record.revision,JSON.stringify(next)]);
+        await client.query('UPDATE climbing.records SET revision=$2,state=$3,updated_at=clock_timestamp() WHERE id=$1',[placeId,next.record.revision,JSON.stringify(next)]);
         await client.query(`INSERT INTO climbing.changes(record_id,revision,operation,actor,decision_id,mutation_id,state)
-          VALUES($1,$2,'EDIT','service:rockdev:discovery','discovery-provenance',$3,$4)`,[request.placeId,next.record.revision,randomUUID(),JSON.stringify(next)]);
+          VALUES($1,$2,'EDIT','service:rockdev:discovery','discovery-provenance',$3,$4)`,[placeId,next.record.revision,randomUUID(),JSON.stringify(next)]);
         state.record=next.record;
       }
-      await client.query('COMMIT');return {placeId:request.placeId,revision:state.record.revision,added};
+      await client.query('COMMIT');return {placeId,revision:state.record.revision,added};
     }catch(error){await client.query('ROLLBACK').catch(()=>undefined);throw error;}finally{client.release();}
   }
   async sharing(id:string,visibilities:readonly Visibility[]){
@@ -132,6 +133,7 @@ export class ClimbingStore{
     return `${h.slice(0,8)}-${h.slice(8,12)}-5${h.slice(13,16)}-a${h.slice(17,20)}-${h.slice(20,32)}`;};}
   private groupingSeed(stateSha256:string,distances:unknown){return digest(['grouping-policy',stateSha256,distances]);}
   private editorEdit(actor:CoreActor,before:RecordState,edit:Edit){
+    if(before.record.searchArea?.consumption&&edit.patch.stage&&edit.patch.stage!=='ARCHIVED')throw new CoreConflict('DELIVERY_CONFLICT','A consumed search area cannot be reopened by a stage edit');
     const next=editRecord(before,edit);
     if(edit.patch.stage&&!Object.hasOwn(edit.patch,'establishment')&&['BOULDER'].includes(next.record.kind)&&edit.patch.stage==='DEVELOPMENT_ADVANCED'){
       const observed=applyPlaceCommand(next,{operation:'STAGE',id:next.record.id,expectedRevision:next.record.revision,
