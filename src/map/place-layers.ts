@@ -1,6 +1,6 @@
 import type {Map as MapLibreMap,ExpressionSpecification} from 'maplibre-gl';
 import {ADMINISTRATIVE_ATTRIBUTION} from './administrative-areas.js';
-import {MARKER_SIZE,MARKER_IMAGE_CSS_PIXELS,VERY_ROUGH_RING_IMAGE,loadPlaceArtwork,placeArtworkLoaded,sketchPresentation,veryRoughPresentation,veryRoughRingImage} from './place-artwork.js';
+import {MARKER_SIZE,MARKER_IMAGE_CSS_PIXELS,VERY_ROUGH_RING_IMAGE,loadPlaceArtwork,placeArtworkLoaded,placeArtworkPresentation,sketchPresentation,veryRoughPresentation,veryRoughRingImage} from './place-artwork.js';
 import {MAP_BOULDER_LABEL_MINIMUM_ZOOM} from './hierarchy.js';
 import {mapMarkerKinds,lifecyclePresentation,mapMarkerImageId,markerImage} from './presentation-registry.js';
 import {MAP_FONT} from './map-annotations.js';
@@ -27,6 +27,12 @@ export function installPlaceImages(instance:MapLibreMap,replace=false){
   for(const kind of mapMarkerKinds)for(const lifecycle of Object.keys(lifecyclePresentation) as Array<keyof typeof lifecyclePresentation>){
     const id=mapMarkerImageId(kind,lifecycle);
     factories.set(id,()=>markerImage(kind,lifecycle));
+  }
+  // Busted is a discovery outcome, deliberately absent from the climbing-place lifecycle legend.
+  // Register search sprites explicitly so enabling busted areas never leaves labels without their icons.
+  for(const [kind,presentation] of Object.entries(placeArtworkPresentation))if(presentation.role==='SEARCH'){
+    const key=kind as keyof typeof placeArtworkPresentation;
+    factories.set(mapMarkerImageId(key,'BUSTED'),()=>markerImage(key,'BUSTED'));
   }
   factories.set(VERY_ROUGH_RING_IMAGE,veryRoughRingImage);
   for(const id of groupIcons.get(instance)??[]){const factory=groupImageFactory(id);if(factory)factories.set(id,factory);}

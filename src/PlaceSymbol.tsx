@@ -4,7 +4,7 @@ import {LEGEND_SYMBOL_SIZE,parkingPinPresentation,placeArtwork,sketchPresentatio
 import {containerBadge,containerDisc,lifecyclePresentation,placeKindPresentation} from './map/presentation-registry.js';
 
 /** Legend rows pass badge={false} so Sector, Area and Region stay plain letters. Map markers still pass a lifecycle.
- * Search areas never carry a lifecycle badge; a busted one is a search that found nothing, drawn greyed. */
+ * Search areas never carry a lifecycle badge; a busted one keeps its artwork, crossed out. */
 export function PlaceSymbol({kind,lifecycle,prospect,sketch,protectionStyle,facility,size=LEGEND_SYMBOL_SIZE,badge=true}:{kind:PlaceKind;lifecycle?:PlaceLifecycle;featureKind?:unknown;sketch?:boolean;protectionStyle?:unknown;facility?:Parameters<typeof placeArtwork>[0]['facility'];prospect?:Parameters<typeof placeArtwork>[0]['prospect'];size?:number;badge?:boolean}) {
   const stage=lifecycle&&kind!=='CLIMBING_FACILITY'?lifecyclePresentation[lifecycle]??lifecyclePresentation.POTENTIAL_UNVISITED:undefined, artwork=placeArtwork({kind,prospect,sketch,protectionStyle,facility});
   const stageBadge=badge&&stage&&kind!=='SEARCH_AREA'?{color:stage.color,glyph:stage.glyph,ink:'#ffffff'}:undefined;

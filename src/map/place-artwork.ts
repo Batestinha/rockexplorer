@@ -44,9 +44,17 @@ export const OPPORTUNITY_COLOR='#e8930c';
 /** Opportunities recede behind places: drawn at this fraction of a place marker. */
 export const OPPORTUNITY_SCALE=0.75;
 export const SEARCH_LENS_COLOR='#334155';
-const SEARCHED_LENS_COLOR='#94a3b8';
 /** Search areas are open until someone searched and found nothing (stored as BUSTED). */
 export type SearchState='OPEN'|'SEARCHED';
+/** A negative discovery keeps its original artwork, crossed out with a contrasting, white-edged slash. */
+export const bustedStrike={color:'#b91c1c',edge:'#ffffff',width:2.8,edgeWidth:5,
+  SEARCH:{x1:6,y1:29,x2:29,y2:6},OPPORTUNITY:{x1:8,y1:31,x2:32,y2:9}} as const;
+function drawBustedStrike(context:CanvasRenderingContext2D,role:'SEARCH'|'OPPORTUNITY') {
+  const line=bustedStrike[role];context.save();context.lineCap='round';
+  context.beginPath();context.moveTo(line.x1,line.y1);context.lineTo(line.x2,line.y2);
+  context.strokeStyle=bustedStrike.edge;context.lineWidth=bustedStrike.edgeWidth;context.stroke();
+  context.strokeStyle=bustedStrike.color;context.lineWidth=bustedStrike.width;context.stroke();context.restore();
+}
 
 /**
  * One marker artwork per presented type. Every direct candidate, from any pipeline, is a boulder opportunity;
@@ -228,9 +236,9 @@ function drawDisc(context:CanvasRenderingContext2D,image:CanvasImageSource|undef
   context.beginPath();context.arc(cx,cy,r+0.7,0,Math.PI*2);context.strokeStyle='#ffffff';context.lineWidth=1.4;context.stroke();
   context.beginPath();context.arc(cx,cy,r-0.9,0,Math.PI*2);context.strokeStyle=ring;context.lineWidth=1.8;context.stroke();
 }
-function drawLens(context:CanvasRenderingContext2D,key:PlaceArtworkKey,state:SearchState) {
-  const {cx,cy,r,glass,handle}=markerGeometry.lens,color=state==='SEARCHED'?SEARCHED_LENS_COLOR:SEARCH_LENS_COLOR,image=images.get(key);
-  context.save();if(state==='SEARCHED')context.globalAlpha=0.55;
+function drawLens(context:CanvasRenderingContext2D,key:PlaceArtworkKey) {
+  const {cx,cy,r,glass,handle}=markerGeometry.lens,color=SEARCH_LENS_COLOR,image=images.get(key);
+  context.save();
   context.lineCap='round';
   context.beginPath();context.moveTo(...handle[0]);context.lineTo(...handle[1]);
   context.strokeStyle='#ffffff';context.lineWidth=6.2;context.stroke();context.strokeStyle=color;context.lineWidth=3.8;context.stroke();
@@ -274,11 +282,13 @@ export function parkingMarkerImage():ImageData {
 
 /**
  * 120×120 bitmap of the 40-unit geometry, used by MapLibre, Google 3D and Cesium. Places carry their lifecycle badge and
- * opportunities the Opportunities "?" (user, 2026-11-13); search areas carry none. A searched-out search area is greyed.
+ * opportunities the Opportunities "?" (user, 2026-11-13); search areas carry none. Busted leads keep their artwork, crossed out.
  */
-export function placeMarkerImage(key:PlaceArtworkKey,badge?:StageBadge,searchState:SearchState='OPEN'):ImageData {
+export function placeMarkerImage(key:PlaceArtworkKey,badge?:StageBadge,searchState:SearchState='OPEN',busted=false):ImageData {
   const context=markerCanvas(),presentation=placeArtworkPresentation[key],image=images.get(key),{centre,disc}=markerGeometry;
-  if(presentation.role==='SEARCH'){drawLens(context,key,searchState);return markerPixels(context);}
+  if(presentation.role==='SEARCH'){
+    drawLens(context,key);if(busted||searchState==='SEARCHED')drawBustedStrike(context,'SEARCH');return markerPixels(context);
+  }
   context.save();
   if(presentation.role==='OPPORTUNITY'){context.translate(centre.cx,centre.cy);context.scale(OPPORTUNITY_SCALE,OPPORTUNITY_SCALE);context.translate(-centre.cx,-centre.cy);}
   const ring=presentation.role==='OPPORTUNITY'?OPPORTUNITY_COLOR:presentation.ring;
@@ -294,5 +304,6 @@ export function placeMarkerImage(key:PlaceArtworkKey,badge?:StageBadge,searchSta
   if(badge&&presentation.role==='PLACE'&&key!=='CLIMBING_FACILITY'&&!key.startsWith('GYM_'))drawStageBadge(context,badge);
   // An opportunity always carries its badge: the Opportunities "?" unless its review status names another stage.
   if(presentation.role==='OPPORTUNITY')drawStageBadge(context,badge??OPPORTUNITY_BADGE,opportunityBadgeGeometry);
+  if(presentation.role==='OPPORTUNITY'&&busted)drawBustedStrike(context,'OPPORTUNITY');
   return markerPixels(context);
 }
