@@ -1,5 +1,12 @@
 /** Common explorer language follows both consumers. */
 export const portuguese:Record<string,string>={
+ "Imported climb":"Escalada importada",
+ "Imported with missing information":"Importada com informação em falta",
+ "Rock photograph":"Fotografia da rocha",
+ "Drawn line":"Linha desenhada",
+ "Unnamed climb":"Escalada sem nome",
+ "Precise or estimated position":"Posição precisa ou estimada",
+ "Source whereabouts":"Localização indicada pela fonte",
  "Sources":"Fontes",
  "Not recorded":"Não registado",
  "No":"Não",

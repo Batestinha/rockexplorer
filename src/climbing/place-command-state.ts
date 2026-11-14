@@ -10,10 +10,10 @@ export function applyPlaceCommand(state:RecordState,raw:PlaceCommand,context:{mu
   const command=PlaceCommandSchema.parse(raw),record=state.record;
   if(command.id!==record.id)throw new CoreConflict('REVISION_CONFLICT','The saved identity changed; refresh its canonical record');
   if(command.expectedRevision!==record.revision)throw new CoreConflict('REVISION_CONFLICT','The record changed; compare the saved edit with its current revision');
-  const physical=record.kind==='BOULDER'||record.kind==='LOW_CLIFF';
+  const physical=record.kind==='BOULDER';
   const edit=(patch:RecordPatch)=>editRecord(state,{mutationId:context.mutationId,expectedRevision:command.expectedRevision,patch,reset:[]});
   if(command.operation==='POSITION'){
-    if(!physical)throw new CoreConflict('DELIVERY_CONFLICT','A physical position belongs to a boulder or low cliff');
+    if(!physical)throw new CoreConflict('DELIVERY_CONFLICT','A physical position belongs to a boulder');
     if(command.observedAt&&Date.parse(command.observedAt)>context.recordedAt+30_000)
       throw new CoreConflict('DELIVERY_CONFLICT','The observation time is in the future');
     return edit({spatial:{...record.spatial,point:command.position,horizontalUncertaintyMetres:command.horizontalUncertaintyMetres,
@@ -42,13 +42,13 @@ export function applyPlaceCommand(state:RecordState,raw:PlaceCommand,context:{mu
     if(!parent||parent.revision!==command.expectedParentRevision||['ARCHIVED','BUSTED'].includes(parent.stage))
       throw new CoreConflict('REVISION_CONFLICT','The selected parent changed or is unavailable');
   }else if(command.expectedParentRevision!==null)throw new CoreConflict('DELIVERY_CONFLICT','A parent revision needs a parent');
-  const grouped=['REGION','AREA','SECTOR','BOULDER','LOW_CLIFF'].includes(record.kind);
+  const grouped=['REGION','AREA','SECTOR','BOULDER'].includes(record.kind);
   if(command.membership==='AUTOMATIC'&&(!grouped||command.parentId!==null))
     throw new CoreConflict('DELIVERY_CONFLICT','Automatic membership lets the owner choose a grouped parent');
   if(physical&&command.membership==='EXPLICIT'&&!command.parentId)
-    throw new CoreConflict('DELIVERY_CONFLICT','A boulder or low cliff needs a sector');
+    throw new CoreConflict('DELIVERY_CONFLICT','A boulder needs a sector');
   if(physical&&command.parentId&&context.records.get(command.parentId)?.record.kind!=='SECTOR')
-    throw new CoreConflict('DELIVERY_CONFLICT','A boulder or low cliff needs a sector');
+    throw new CoreConflict('DELIVERY_CONFLICT','A boulder needs a sector');
   // Access records lead to a sector and live beside it. Reparenting one onto a
   // sector changes which sector it serves; its parent becomes that sector's area
   // or region. Reparenting onto an area or region only moves it.

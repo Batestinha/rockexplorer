@@ -29,6 +29,7 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
         await pool.query("INSERT INTO climbing.changes(record_id,revision,operation,actor,decision_id,mutation_id,state) VALUES($1,1,'CREATE','fixture','fixture',$2,$3)",[id,randomUUID(),JSON.stringify(legacy)]);
       }
       await pool.query(await readFile(new URL('../../../db/climbing/017_public_records.sql',import.meta.url),'utf8'));
+      await pool.query(await readFile(new URL('../../../db/climbing/018_rocksuite_climbs.sql',import.meta.url),'utf8'));
       const rows=(await pool.query('SELECT id,revision,state FROM climbing.records ORDER BY id')).rows;
       for(const row of rows){
         expect(row.state.record.visibility).toBe('PUBLIC');expect(Number(row.revision)).toBe(row.id==='public'?1:2);

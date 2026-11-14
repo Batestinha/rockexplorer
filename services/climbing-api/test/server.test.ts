@@ -17,10 +17,11 @@ const headers=(token=editorToken)=>({authorization:'Bearer '+token,
 const record=ClimbingRecordSchema.parse({id:'region',revision:1,kind:'REGION',name:'Place',description:'',parentId:null,visibility:'PUBLIC',
   stage:'DEVELOPMENT_ADVANCED',generated:false,spatial:{point:null,footprint:null,horizontalUncertaintyMetres:null,precision:'UNKNOWN',evidenceIds:[]},
   sources:[],characteristics:[],media:[],establishment:[],grade:null,sectorIds:[],sectorId:null,parkingId:null,segmentIds:[],line:null});
-function fixture(sourceIntake?:Parameters<typeof createClimbingServer>[0]['sourceIntake'],maintenanceClients?:Parameters<typeof createClimbingServer>[0]['maintenanceClients']){
+function fixture(sourceIntake?:Parameters<typeof createClimbingServer>[0]['sourceIntake'],maintenanceClients?:Parameters<typeof createClimbingServer>[0]['maintenanceClients'],climbIntake?:Parameters<typeof createClimbingServer>[0]['climbIntake']){
   const policy={schemaVersion:1 as const,revision:1,distances:{sectorMetres:50,areaMetres:500,regionMetres:5000},updatedAt:new Date().toISOString(),updatedBy:null};
   const changes={SECTOR:{created:0,retired:0,movedMembers:0},AREA:{created:0,retired:0,movedMembers:0},REGION:{created:0,retired:0,movedMembers:0}};
-  const store={record:vi.fn(async()=>record),page:vi.fn(async()=>({records:[record],next:null})),changes:vi.fn(async()=>({changes:[],next:'0',hasMore:false})),
+  const store={assemblySnapshot:vi.fn(async(sourceId:string)=>({sourceId,aliases:[],records:[],heads:[],imports:[]})),
+    importSummary:vi.fn(async(sourceId:string|null)=>({contract:'rocksuite.import-summary.v1' as const,sourceId,imported:0,complete:0,incomplete:0,through:'0'})),record:vi.fn(async()=>record),page:vi.fn(async()=>({records:[record],next:null})),changes:vi.fn(async()=>({changes:[],next:'0',hasMore:false})),
     sharing:vi.fn(async()=>({id:record.id,revision:record.revision,stage:record.stage,audiences:['PUBLIC','MEMBERS','PRIVATE'] as ('PUBLIC'|'MEMBERS'|'PRIVATE')[]})),
     access:vi.fn(async()=>{throw Error('No access command in this fixture');}),
     parentCandidates:vi.fn(async()=>parentCandidates(new ClimbingExplorerIndex([{record,updatedAt:new Date().toISOString()}],new Map(),'1'),
@@ -40,7 +41,7 @@ function fixture(sourceIntake?:Parameters<typeof createClimbingServer>[0]['sourc
   const authorization:AuthorizationProvider={authorize:vi.fn(async input=>({contract:'topomare.climbing.authorization.v1',requestId:randomUUID(),
     allowed:true,actor:{id:user,displayName:'Test'},visibilities:input.application==='catalog'?['PUBLIC','MEMBERS']:['PUBLIC','MEMBERS','PRIVATE'],
     evidence:{decisionId,issuedAt:new Date().toISOString(),expiresAt:new Date(Date.now()+60000).toISOString(),decisionSha256:'a'.repeat(64)}}))};
-  return {store,authorization,server:createClimbingServer({store,authorization,clients,...(sourceIntake?{sourceIntake}:{}),...(maintenanceClients?{maintenanceClients}:{})})};
+  return {store,authorization,server:createClimbingServer({store,authorization,clients,...(climbIntake?{climbIntake}:{}),...(sourceIntake?{sourceIntake}:{}),...(maintenanceClients?{maintenanceClients}:{})})};
 }
 describe('climbing service authority boundary',()=>{
   it('serves editor map and detail from the same authorized owner graph, including archive, before any application lookup',async()=>{
@@ -106,8 +107,9 @@ describe('climbing service authority boundary',()=>{
     }finally{await server.close();}
   });
   it('isolates read-only maintenance from human and producer authority',async()=>{
-    const token=Buffer.alloc(32,8).toString('base64url'),{server,store,authorization}=fixture(undefined,[
+    const token=Buffer.alloc(32,8).toString('base64url'),editor=Buffer.alloc(32,9).toString('base64url'),{server,store,authorization}=fixture(undefined,[
       {id:'rockdb-community',tokenSha256:createHash('sha256').update(token).digest('hex')},
+      {id:'rockdev-cache',tokenSha256:createHash('sha256').update(editor).digest('hex')},
     ]);
     try{
       for(const h of [headers(),headers(viewerToken),headers(token),{authorization:'Bearer '+token,cookie:'session=human'}])
@@ -115,6 +117,11 @@ describe('climbing service authority boundary',()=>{
       expect(store.replica).not.toHaveBeenCalled();
       expect((await server.inject({method:'GET',url:'/internal/v1/climbing/replica?after=7&limit=20',headers:{authorization:'Bearer '+token}})).statusCode).toBe(200);
       expect(store.replica).toHaveBeenCalledWith('rockdb-community','7',20);expect(authorization.authorize).not.toHaveBeenCalled();
+      expect((await server.inject({method:'GET',url:'/internal/v2/climbing/replica?after=7&limit=20',headers:{authorization:'Bearer '+token}})).statusCode).toBe(200);
+      expect(store.replica).toHaveBeenCalledWith('rockdb-community','7',20,2);
+      for(const h of [headers(),{authorization:'Bearer '+token,cookie:'session=human'}])
+        expect((await server.inject({method:'GET',url:'/internal/v2/climbing/replica',headers:h})).statusCode).toBe(401);
+      expect((await server.inject({method:'GET',url:'/internal/v2/climbing/replica',headers:{authorization:'Bearer '+editor}})).statusCode).toBe(403);
       expect((await server.inject({method:'GET',url:'/v1/climbing/records',headers:headers(token)})).statusCode).toBe(401);
       expect((await server.inject({method:'POST',url:'/v1/climbing/records',headers:headers(token),payload:{}})).statusCode).toBe(401);
       expect(store.create).not.toHaveBeenCalled();
@@ -196,27 +203,25 @@ describe('climbing service authority boundary',()=>{
       expect((await server.inject({method:'POST',url:'/v1/catalog/reviewed-deliveries',headers:{authorization:'Bearer '+token},payload:{}})).statusCode).toBe(401);
       expect(service.receive).not.toHaveBeenCalled();expect(authorization.authorize).not.toHaveBeenCalled();expect(store.create).not.toHaveBeenCalled();
       const delivery={schemaVersion:2,contract:'catalog.approved-delivery.v2',authorizationId:randomUUID(),payload};
-      expect((await server.inject({method:'POST',url:'/v2/catalog/approved-deliveries',headers:{authorization:'Bearer '+token},payload:delivery})).statusCode).toBe(200);
-      expect(service.receive).toHaveBeenCalledWith('rockingest','HUMAN',delivery);
+      expect((await server.inject({method:'POST',url:'/v2/catalog/approved-deliveries',headers:{authorization:'Bearer '+token},payload:delivery})).statusCode).toBe(410);
+      expect(service.receive).not.toHaveBeenCalled();
       expect((await server.inject({method:'GET',url:'/v1/climbing/records',headers:headers(token)})).statusCode).toBe(401);
     }finally{await server.close();}
   });
-  it('accepts a citation-rich delivery over 2 MiB, preserving authentication and a finite intake bound',async()=>{
-    const token=Buffer.alloc(32,7).toString('base64url'),payload=sourcePayload();
+  it('bounds climb delivery bytes and authenticates before parsing',async()=>{
+    const token=Buffer.alloc(32,7).toString('base64url');
     const service={receive:vi.fn(async()=>({accepted:true}))};
+    const intake={receive:service.receive,receipt:vi.fn(async()=>undefined)} as unknown as NonNullable<Parameters<typeof fixture>[2]>;
     const {server,store}=fixture({clients:[{id:'rockingest',tokenSha256:createHash('sha256').update(token).digest('hex')}],
-      service:service as unknown as NonNullable<Parameters<typeof fixture>[0]>['service']});
-    const facts=Array.from({length:500},()=>({...payload.facts[0]!,observationId:randomUUID(),revisionId:randomUUID(),
-      citation:{...payload.facts[0]!.citation,sourceText:'Source citation. '.repeat(375)}}));
-    const delivery={schemaVersion:2,contract:'catalog.approved-delivery.v2',authorizationId:randomUUID(),payload:{...payload,facts}};
-    expect(Buffer.byteLength(JSON.stringify(delivery))).toBeGreaterThan(2*1024*1024);
+      service:service as unknown as NonNullable<Parameters<typeof fixture>[0]>['service']},undefined,intake);
+    const delivery={contract:'rocksuite.climb-delivery.v1',description:'x'.repeat(3*1024*1024)};
     try{
-      const auth={authorization:'Bearer '+token};
-      expect((await server.inject({method:'POST',url:'/v2/catalog/approved-deliveries',headers:auth,payload:delivery})).statusCode).toBe(200);
-      expect(service.receive).toHaveBeenCalledWith('rockingest','HUMAN',delivery);
+      const auth={authorization:'Bearer '+token},url='/v1/climbing/climb-deliveries';
+      expect((await server.inject({method:'POST',url,headers:auth,payload:delivery})).statusCode).toBe(200);
+      expect(service.receive).toHaveBeenCalledWith(delivery);
       const oversized={padding:'x'.repeat(8*1024*1024)};
-      expect((await server.inject({method:'POST',url:'/v2/catalog/approved-deliveries',payload:oversized})).statusCode).toBe(401);
-      expect((await server.inject({method:'POST',url:'/v2/catalog/approved-deliveries',headers:auth,payload:oversized})).statusCode).toBe(413);
+      expect((await server.inject({method:'POST',url,payload:oversized})).statusCode).toBe(401);
+      expect((await server.inject({method:'POST',url,headers:auth,payload:oversized})).statusCode).toBe(413);
       expect((await server.inject({method:'POST',url:'/v1/climbing/commands',headers:headers(),payload:{padding:'x'.repeat(2*1024*1024)}})).statusCode).toBe(413);
       expect(service.receive).toHaveBeenCalledTimes(1);expect(store.batch).not.toHaveBeenCalled();
     }finally{await server.close();}

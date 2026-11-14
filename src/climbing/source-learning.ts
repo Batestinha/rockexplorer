@@ -7,7 +7,7 @@ import {learningSupport} from './learning.js';
 export function sourceLearningSupport(kind:string,fact:ReviewedFactRevisionV1,spatial:SourceSpatialObservationV1,sequence:number){
   const geometry=spatial.normalized?.geometry,point=geometry?.type==='Point'?geometry:null;
   const uncertainty=spatial.positionalUncertainty?.horizontalMetres??null;
-  const record={kind:kind==='LOW_CLIFF'?'LOW_CLIFF' as const:kind==='BOULDER'?'BOULDER' as const:'AREA' as const,stage:'DEVELOPMENT_ADVANCED' as const,
+  const record={kind:kind==='BOULDER'?'BOULDER' as const:'AREA' as const,stage:'DEVELOPMENT_ADVANCED' as const,
     spatial:{point,footprint:spatial.extent,horizontalUncertaintyMetres:uncertainty,
       precision:point&&uncertainty!==null&&uncertainty<=10?'PRECISE' as const:'APPROXIMATE' as const,evidenceIds:[fact.revisionId]},
     establishment:[{id:fact.revisionId,revision:sequence,origin:fact.derivation.origin==='SCANNER'?'SCANNER' as const:fact.derivation.origin==='FIELD'?'FIELD' as const:'SOURCE' as const,

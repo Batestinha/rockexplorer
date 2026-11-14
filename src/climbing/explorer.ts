@@ -5,7 +5,7 @@ import {gradeRank,isProjectGrade} from './grade-normalize.js';
 import {z} from 'zod';
 import {facilitySearchText,FacilityClimbingFilterSchema,FacilityBoardSchema,FacilityDetailsSchema,matchesFacilityFilters} from './facility.js';
 import {isVeryRough} from './very-rough.js';
-import {ClimbingRecordSchema,RecordIdSchema,PointSchema,LineSchema,FootprintSchema,DevelopmentStageSchema,type ClimbingRecord} from './model.js';
+import {climbingRecordName,ClimbingRecordSchema,RecordIdSchema,PointSchema,LineSchema,FootprintSchema,DevelopmentStageSchema,type ClimbingRecord} from './model.js';
 import {approachPresentation} from './access-presentation.js';
 import {mapSourceIntersectsViewport} from '../map/coverage.js';
 import {lineMetres} from '../map/approach-clip.js';
@@ -72,6 +72,8 @@ export function explorerReference(item:{source:string;sourceId:string;provenance
 export function explorerRelated(item:{id:string;parentId:string|null;kind:string;details:Record<string,unknown>;rootIds:string[];provenance:Record<string,unknown>},
   owner:{id:string;rootIds:string[];details?:Record<string,unknown>}){
   if(item.parentId===owner.id||(owner.details?.route as {pitchIds?:string[]}|undefined)?.pitchIds?.includes(item.id))return true;
+  const climb=item.details.climb as {rockId?:string;routeId?:string}|undefined;
+  if(climb?.rockId===owner.id||climb?.routeId===owner.id)return true;
   if(!['PARKING','APPROACH'].includes(item.kind))return false;
   if(item.provenance.owner==='ROCKEXPLORER'){
     const ids=item.kind==='PARKING'?item.details.places:item.details.sectors;
@@ -100,6 +102,8 @@ export class ClimbingExplorerIndex{
       ClimbingRecordSchema.parse(record);
       if(record.parentId){if(!this.records.has(record.parentId))throw Error('Explorer graph is not closed');
         const children=this.children.get(record.parentId)??[];children.push(record.id);this.children.set(record.parentId,children);}
+      for(const host of [record.climb?.rockId,record.climb?.routeId])if(host&&host!==record.parentId){
+        const children=this.children.get(host)??[];if(!children.includes(record.id))children.push(record.id);this.children.set(host,children);}
     }
     for(const [alias,id] of aliases)if(this.records.has(id)){
       const values=this.aliasesById.get(id)??[];values.push(alias);this.aliasesById.set(id,values);
@@ -138,13 +142,13 @@ export class ClimbingExplorerIndex{
     const {record:r,updatedAt}=this.entries.get(id)!,path:ClimbingExplorerItem['path']=[],seen=new Set<string>();
     let ancestor:ClimbingRecord|undefined=r;
     while(ancestor){if(seen.has(ancestor.id)||path.length>=35)throw Error('Invalid explorer hierarchy');
-      seen.add(ancestor.id);path.unshift({id:ancestor.id,name:ancestor.name,kind:ancestor.kind});ancestor=ancestor.parentId?this.records.get(ancestor.parentId):undefined;}
+      seen.add(ancestor.id);path.unshift({id:ancestor.id,name:climbingRecordName(ancestor),kind:ancestor.kind});ancestor=ancestor.parentId?this.records.get(ancestor.parentId):undefined;}
     const native=this.aliasesFor(id).map(alias=>/^rockdev:([^:]+):(.+)$/u.exec(alias)).find(Boolean),sourceRef=r.sources[0];
     const source=native?'ROCKDEV':sourceRef?'CLIMBING_INGEST':'ROCKEXPLORER';
     const presented=r.kind==='APPROACH'?approachPresentation(r,this.records):null;
     const geometry=r.kind==='APPROACH'?(presented?{type:'LineString' as const,coordinates:presented.coordinates}:null):r.kind==='PATH_SEGMENT'?r.line:r.spatial.point;
     const distance=geometry?.type==='LineString'?lineMetres(geometry.coordinates):null;
-    const topo=[...r.media,...(r.parentId?this.records.get(r.parentId)?.media??[]:[])].flatMap(media=>
+    const topo=[...r.media,...([r.climb?.rockId,r.climb?.routeId,r.parentId].flatMap(id=>id?this.records.get(id)?.media??[]:[]))].flatMap(media=>
       media.presentation?.routes.filter(route=>route.problemId===r.id).map(route=>({media,route}))??[])[0];
     const media=r.media.filter(m=>m.status!=='ARCHIVED').map(m=>({id:m.id,kind:m.kind,sha256:m.sha256??null,
       byteSize:m.byteSize??null,mimeType:m.mimeType??null,status:m.status==='READY'&&m.sha256&&m.byteSize&&m.mimeType?'READY' as const:'PENDING' as const,
@@ -154,6 +158,7 @@ export class ClimbingExplorerIndex{
       approximate:r.spatial.precision!=='PRECISE',sketch:r.spatial.precision==='SKETCH',veryRough:isVeryRough(r.spatial),horizontalUncertaintyMetres:r.spatial.horizontalUncertaintyMetres,
       grade:grade?.value??null,gradeValue:grade?.value??null,gradeSystem:grade?.system??null,
       ...(r.facility?{facility:r.facility}:{}),
+      ...(r.climb?{climb:r.climb,nameKnown:Boolean(r.name)}:{}),
       ...(r.roped?{roped:r.roped,protectionStyle:r.roped.protectionStyle}:{}),
       ...(r.kind==='CLIFF'?{protectionStyle:this.cliffProtection(r.id)}:{}),
       ...(r.route?{route:r.route}:{}),...(r.pitch?{pitch:r.pitch}:{}),...(r.cliff?{cliff:r.cliff}:{}),
@@ -175,7 +180,7 @@ export class ClimbingExplorerIndex{
       ...(isClimb(r.kind)&&(r.presentation?.documentId||topo)?{topoId:r.presentation?.documentId??topo?.media.id,
         ...(topo?{number:topo.route.number,...(topo.route.label!==undefined?{label:topo.route.label}:{})}:{})}:{}),
     };
-    const item:ClimbingExplorerItem={id:r.id,parentId:r.parentId,kind:r.kind,name:r.name,description:r.description,
+    const item:ClimbingExplorerItem={id:r.id,parentId:r.parentId,kind:r.kind,name:climbingRecordName(r),description:r.description,
       source,sourceId:native?.[1]??sourceRef?.sourceId??r.id,subjectId:native?.[2]??sourceRef?.subjectId??r.id,
       context:r.generated,geometry,extent:r.spatial.footprint,revision:r.revision,updatedAt,details,media,
       rootIds:path.filter(p=>['REGION','AREA','SECTOR'].includes(p.kind)).map(p=>p.id),lifecycle:r.stage,
@@ -189,16 +194,16 @@ export class ClimbingExplorerIndex{
       within=q.within?this.resolve(q.within):null,related=q.related?this.resolve(q.related):null;
     const items=(q.parent&&!parent||q.within&&!within||q.related&&!related)?[]:[...this.records.keys()].flatMap(id=>{
       const item=this.item(id)!;if(item.kind==='PATH_SEGMENT')return [];
-      if(q.q&&!`${item.name} ${item.description} ${facilitySearchText(this.records.get(id)!.facility)}`.toLowerCase().includes(q.q.toLowerCase()))return [];
+      if(q.q&&!`${item.name} ${item.description} ${this.records.get(id)!.climb?.locationHint?.description??''} ${facilitySearchText(this.records.get(id)!.facility)}`.toLowerCase().includes(q.q.toLowerCase()))return [];
       if(q.kind&&item.kind!==q.kind||q.source&&item.source!==q.source&&!(q.source==='CLIMBING_INGEST'&&this.records.get(id)!.sources.length))return [];
       if(!matchesClimbingFilters(item,q))return [];
       if(q.mode==='TREE'&&(item.parentId!==parent||!parent&&['PARKING','APPROACH'].includes(item.kind)))return [];
-      if(q.hideEmptyBoulders&&['BOULDER','LOW_CLIFF'].includes(item.kind)&&!item.hasProblems)return [];
+      if(q.hideEmptyBoulders&&['BOULDER'].includes(item.kind)&&!item.hasProblems)return [];
       // Access lives beside its sector; it is still within the sector it serves.
       if(within&&!item.path.some(p=>p.id===within)){const r=this.records.get(id)!;
         if(!(r.kind==='PARKING'&&r.sectorIds.includes(within))&&!(r.kind==='APPROACH'&&r.sectorId===within))return [];}
       if(related){const r=this.records.get(id)!;
-        if(item.parentId!==related&&!this.records.get(related)?.route?.pitchIds.includes(r.id)&&!(r.kind==='PARKING'&&r.sectorIds.includes(related))&&!(r.kind==='APPROACH'&&r.sectorId===related))return [];}
+        if(item.parentId!==related&&r.climb?.rockId!==related&&r.climb?.routeId!==related&&!this.records.get(related)?.route?.pitchIds.includes(r.id)&&!(r.kind==='PARKING'&&r.sectorIds.includes(related))&&!(r.kind==='APPROACH'&&r.sectorId===related))return [];}
       if(q.bounds&&!explorerIntersects(item,q.bounds.split(',').map(Number) as [number,number,number,number]))return [];
       return [item];
     });

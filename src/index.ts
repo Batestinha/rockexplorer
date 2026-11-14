@@ -63,3 +63,5 @@ export * from './map/approach-clip.js';
 
 export * from './RopedDetails.js';
 export * from './FacilityDetails.js';
+
+export {ClimbDeliveryDetails} from './ClimbDeliveryDetails.js';

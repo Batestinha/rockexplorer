@@ -27,11 +27,12 @@ export function publicRecordState(value:unknown):unknown{
   const fields=(raw:unknown)=>{
     if(!raw||typeof raw!=='object'||Array.isArray(raw))return raw;
     const value=raw as Record<string,unknown>;
-    return ['PRIVATE','MEMBERS','PUBLIC'].includes(String(value.visibility))?{...value,visibility:'PUBLIC'}:raw;
+    return {...value,...(['PRIVATE','MEMBERS','PUBLIC'].includes(String(value.visibility))?{visibility:'PUBLIC'}:{}),
+      ...(value.kind==='LOW_CLIFF'?{kind:'BOULDER'}:{})};
   };
   const withoutVisibility=(raw:unknown)=>{
     if(!raw||typeof raw!=='object'||Array.isArray(raw))return raw;
-    const {visibility:_,...rest}=raw as Record<string,unknown>;return rest;
+    const {visibility:_,...rest}=raw as Record<string,unknown>;return rest.kind==='LOW_CLIFF'?{...rest,kind:'BOULDER'}:rest;
   };
   return {...state,record:fields(state.record),corrections:withoutVisibility(state.corrections),
     ...(state.derivations?{derivations:withoutVisibility(state.derivations)}:{}),
@@ -113,7 +114,8 @@ export function resolveRecordState(state:RecordState):ClimbingRecord{
   // Display grouping can fill an unstated parent/boundary, but cannot overwrite
   // a later source-stated identity, stage or geometry. Retain the derivation so
   // withdrawing that source can restore independently generated owner work.
-  const completed=stated&&!stated.generated&&!state.derivedAccessId?{
+  const assembled=active.some(c=>c.key.startsWith('rocksuite:'));
+  const completed=assembled?stated:stated&&!stated.generated&&!state.derivedAccessId?{
     ...state.derivations,...stated,
     ...(stated.parentId===null&&state.derivations?.parentId?{parentId:state.derivations.parentId}:{}),
     ...(!stated.spatial.point&&!stated.spatial.footprint&&state.derivations?.spatial?{spatial:state.derivations.spatial}:{}),
@@ -189,7 +191,7 @@ export function resolveClimbingGrade<T extends RecordFields>(fields:T):T{
 export function newHumanRecord(record:ClimbingRecord):RecordState{
   const parsed=ClimbingRecordSchema.parse(record),{id:_id,revision:_revision,visibility:_visibility,...fields}=parsed;
   assertClimbingCharacteristics(parsed.kind,parsed.characteristics);
-  const grouping=!parsed.grouping&&parsed.parentId&&['BOULDER','LOW_CLIFF'].includes(parsed.kind)?
+  const grouping=!parsed.grouping&&parsed.parentId&&['BOULDER'].includes(parsed.kind)?
     {membership:'EXPLICIT' as const,nameComponents:[]}:parsed.grouping;
   return {record:{...resolveClimbingGrade(parsed),...(grouping?{grouping}:{}),revision:1},createdByHuman:true,contributions:[],corrections:{...fields,...(grouping?{grouping}:{})}};
 }
@@ -204,7 +206,7 @@ export function problemLifecycle(state:RecordState,raw:z.infer<typeof ProblemLif
 }
 export function orderPhotos(state:RecordState,raw:z.infer<typeof PhotoOrderCommandSchema>):RecordState{
   const command=PhotoOrderCommandSchema.parse(raw),record=state.record;
-  if(!['BOULDER','LOW_CLIFF','CLIFF','ROUTE'].includes(record.kind))throw new CoreConflict('DELIVERY_CONFLICT','Photo order requires a climbing place');
+  if(!['BOULDER','CLIFF','ROUTE'].includes(record.kind))throw new CoreConflict('DELIVERY_CONFLICT','Photo order requires a climbing place');
   if(record.revision!==command.expectedRevision)throw new CoreConflict('REVISION_CONFLICT','The photos changed since this order was saved');
   const photos=record.media.filter(media=>media.provider===command.provider&&media.kind==='PHOTO'&&media.status==='READY').map(media=>media.id);
   if(canonicalValue([...photos].sort())!==canonicalValue([...command.photoIds].sort()))
@@ -246,7 +248,7 @@ export function editRecord(state:RecordState,input:Edit):RecordState{
   const corrections:RecordPatch={...state.corrections,...edit.patch};
   // A raw geometry edit replaces its old section geometry too; explicit paired sections remain authoritative.
   if(Object.hasOwn(edit.patch,'line')&&!Object.hasOwn(edit.patch,'pathSections'))delete corrections.pathSections;
-  if(['REGION','AREA','SECTOR','BOULDER','LOW_CLIFF'].includes(state.record.kind)&&
+  if(['REGION','AREA','SECTOR','BOULDER'].includes(state.record.kind)&&
     (Object.hasOwn(edit.patch,'parentId')||Object.hasOwn(edit.patch,'spatial')&&['REGION','AREA','SECTOR'].includes(state.record.kind)))
     corrections.grouping={...state.record.grouping,nameComponents:state.record.grouping?.nameComponents??[],membership:'EXPLICIT'};
   for(const key of edit.reset)delete corrections[key];
@@ -264,7 +266,7 @@ export function editRecord(state:RecordState,input:Edit):RecordState{
 }
 export function observeRecord(state:RecordState,input:Observe,actorId:string,recordedAt:number,evidenceId:string):RecordState{
   const request=ObserveSchema.parse(input),value=request.observation;
-  if(!['BOULDER','LOW_CLIFF','CLIFF','AREA','SECTOR'].includes(state.record.kind))
+  if(!['BOULDER','CLIFF','AREA','SECTOR'].includes(state.record.kind))
     throw new CoreConflict('DELIVERY_CONFLICT','Presence observations belong to physical objects or bouldering areas');
   if(Date.parse(value.observedAt)>recordedAt+30_000)throw new CoreConflict('DELIVERY_CONFLICT','The observation time is in the future');
   const id=RecordIdSchema.parse(evidenceId);
@@ -328,6 +330,8 @@ export function replaceRecordReferences(state:RecordState,sourceId:string,target
   const fields=(input:RecordState['corrections']):RecordState['corrections']=>{
     const result={...input};
     for(const key of ['parentId','sectorId','parkingId'] as const)if(Object.hasOwn(result,key))result[key]=replace(result[key]??null);
+    if(result.climb)result.climb={...result.climb,sectorId:replace(result.climb.sectorId),areaId:replace(result.climb.areaId),
+      regionId:replace(result.climb.regionId),rockId:replace(result.climb.rockId),routeId:replace(result.climb.routeId)};
     for(const key of ['sectorIds','segmentIds'] as const)if(result[key])result[key]=[...new Set(result[key]!.map(id=>replace(id)!))];
     if(result.route)result.route={...result.route,
       pitchIds:[...new Set(result.route.pitchIds.map(id=>replace(id)!))],variantOfId:replace(result.route.variantOfId),

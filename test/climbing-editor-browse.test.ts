@@ -3,6 +3,7 @@ import {createHash} from 'node:crypto';
 import {ClimbingRecordSchema,type ClimbingRecord} from '../src/climbing/model.js';
 import {ClimbingExplorerIndex} from '../src/climbing/explorer.js';
 import {ClimbingEditorBrowseIndex} from '../src/climbing/editor-browse.js';
+import {completeDelivery} from './fixtures/climb-delivery.js';
 const digest=(value:unknown)=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
 function record(id:string,kind:ClimbingRecord['kind'],parentId:string|null=null):ClimbingRecord{
   return ClimbingRecordSchema.parse({id,kind,parentId,revision:1,name:id,description:'',visibility:'PUBLIC',stage:'DEVELOPMENT_ADVANCED',generated:false,
@@ -14,13 +15,26 @@ function index(records:ClimbingRecord[],epoch='one'){
     new Map([['old-region','region']]),epoch));
 }
 function fixture(){return [record('region','REGION'),record('nested','AREA','region'),record('sector','SECTOR','nested'),
-  record('boulder','LOW_CLIFF','sector'),record('problem','PROBLEM','boulder'),record('other','PROBLEM','boulder')];}
+  record('boulder','BOULDER','sector'),record('problem','PROBLEM','boulder'),record('other','PROBLEM','boulder')];}
 describe('editor inventory reads the shared graph',()=>{
+  it('lists imported climbs under their sector while selecting their physical rock, and finds unlocated climbs',()=>{
+    const delivered=completeDelivery();
+    const records=delivered.records.map(r=>ClimbingRecordSchema.parse({...r.fields,id:r.id,revision:r.revision}));
+    const node=index(records).nodes({kind:'PROBLEM'}).find(n=>n.problemId==='climb')!;
+    expect(node.path.map(p=>p.nodeId)).toEqual(['place:region','place:area','place:sector','problem:climb']);
+    expect(node.mapPlaceId).toBe('rock');
+    const unknown=record('unlocated','PROBLEM');unknown.name='Unknown location climb';
+    unknown.climb={schemaVersion:1,sectorId:null,areaId:null,regionId:null,rockId:null,routeId:null,drawings:[],
+      omissions:['photograph','line','location','sector','area','region'].map(element=>({element:element as 'photograph',
+        reason:'Synthetic verified absence',sourceDocumentId:delivered.sourceDocumentId,sourceSha256:delivered.sourceSha256,
+        assessmentId:delivered.assembly.id,evidenceSha256:delivered.sourceSha256}))};
+    expect(index([unknown]).nodes({q:'Unknown location',kind:'PROBLEM'})).toMatchObject([{problemId:'unlocated',mapPlaceId:null}]);
+  });
   it('retains regions and areas, unlocated landmarks, opaque IDs and an independent scouted stage',()=>{
     const records=fixture();records[3]!.stage='SCOUTED';records[3]!.name='Falésia';
     records.push(record('source:landmark','PLACE','nested'));
     expect(index(records).nodes({q:'falesia',stage:'SCOUTED'})).toMatchObject([{nodeId:'place:boulder',kind:'BOULDER',stage:'SCOUTED'}]);
-    expect(index(records).nodes({kind:'LOW_CLIFF'})[0]?.path.map(p=>p.nodeId)).toEqual(['place:region','place:nested','place:sector','place:boulder']);
+    expect(index(records).nodes({kind:'BOULDER'})[0]?.path.map(p=>p.nodeId)).toEqual(['place:region','place:nested','place:sector','place:boulder']);
     expect(index(records).nodes({landmarks:'INCLUDE'}).find(n=>n.nodeId==='landmark:source:landmark')).toMatchObject({name:'source:landmark',parentNodeId:'place:nested'});
     expect(index(records).nodes({parentNodeId:'place:old-region'}).map(n=>n.nodeId)).toEqual(['place:nested']);
   });

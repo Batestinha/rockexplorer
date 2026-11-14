@@ -3,7 +3,7 @@ import type {RecordState} from '../../../dist/climbing/record-state.js';
 import {evaluateImportPolicy} from './import-policy.js';
 
 const SOURCE_KEYS=['climbing_ingest:','source_topology:','source_context:','source_access:','source_whereabouts:'];
-const physical=new Set(['BOULDER','LOW_CLIFF','CLIFF','CLIMBING_FACILITY']);
+const physical=new Set(['BOULDER','CLIFF','CLIMBING_FACILITY']);
 const containers=new Set(['REGION','AREA','SECTOR']);
 
 /** Select publication from the children up. Source facts may arrive in any order;
@@ -24,7 +24,7 @@ export function planImportPublication(states:ReadonlyMap<string,RecordState>):Re
       if(!current.parentId){
         // The store completes missing organizational ancestors atomically. A
         // physical place or climb, however, must already have its immediate home.
-        return ['BOULDER','LOW_CLIFF','CLIFF','ROUTE','PITCH','PROBLEM'].includes(current.kind)?null:ids;
+        return ['BOULDER','CLIFF','ROUTE','PITCH','PROBLEM'].includes(current.kind)?null:ids;
       }
       const parent:ClimbingRecord|undefined=active.get(current.parentId)?.record;
       if(!parent||!PARENT_KINDS[current.kind].includes(parent.kind))return null;
@@ -55,7 +55,7 @@ export function planImportPublication(states:ReadonlyMap<string,RecordState>):Re
     for(const {record:r} of active.values()){
       if(published.has(r.id)||containers.has(r.kind)||physical.has(r.kind))continue;
       let ready=false;
-      if(r.kind==='PROBLEM')ready=Boolean(r.parentId&&published.has(r.parentId)&&['BOULDER','LOW_CLIFF'].includes(active.get(r.parentId)!.record.kind));
+      if(r.kind==='PROBLEM')ready=Boolean(r.parentId&&published.has(r.parentId)&&['BOULDER'].includes(active.get(r.parentId)!.record.kind));
       else if(r.kind==='ROUTE'||r.kind==='PITCH')ready=Boolean(r.parentId&&published.has(r.parentId));
       else if(r.kind==='PARKING')ready=!held.has(r.id)&&r.sectorIds.some(id=>published.has(id));
       else if(r.kind==='APPROACH')ready=Boolean(r.sectorId&&published.has(r.sectorId))&&(!r.parkingId||published.has(r.parkingId));

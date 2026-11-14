@@ -1,6 +1,7 @@
 import {ropedReferences,projectRopedRecord} from '../../../dist/climbing/roped-records.js';
 import {createHash,randomUUID} from 'node:crypto';
 import type {Pool,PoolClient} from 'pg';
+import {isClimbSourceContribution,protectedClimbContext,missingClimbElements,type RockSuiteClimbDelivery} from '../../../dist/climbing/climb-delivery.js';
 import {ClimbingRecordSchema,RecordIdSchema,assertClimbingGraph,type ClimbingRecord,type Visibility} from '../../../dist/climbing/model.js';
 import {RecordStateSchema,contribute,editRecord,observeRecord,problemLifecycle,orderPhotos,newHumanRecord,newSourceRecord,canonicalValue,CoreConflict,
   MergeSchema,ClimbingCommandBatchSchema,mergeRecordStates,replaceRecordReferences,resolveRecordState,type Merge,type Contribution,type Edit,type Observe,type RecordState,type ClimbingCommandBatch} from '../../../dist/climbing/record-state.js';
@@ -9,7 +10,7 @@ import {ClimbingExplorerIndex} from '../../../dist/climbing/explorer.js';
 import {ClimbingEvidenceSchema} from '../../../dist/climbing/evidence.js';
 import {canonicalHash} from './canonical-hash.js';
 import {humanCorrectedPositions} from './corrected-positions.js';
-import {ClimbingReplicaSchema,type ClimbingReplicaConsumer} from '../../../dist/climbing/replica.js';
+import {ClimbingReplicaSchema,CommunityReplicaV2Schema,type ClimbingReplicaConsumer} from '../../../dist/climbing/replica.js';
 import {MediaAttachSchema,MediaSnapshotContentSchema,type MediaSnapshotContent,type MediaSnapshotProof,type MediaAttach,type MediaProof} from '../../../dist/climbing/media.js';
 import {FieldEditSchema,fieldPatch,type FieldEdit} from '../../../dist/climbing/fields.js';
 import {GroupingPolicySchema,GroupingPreviewRequestSchema,GroupingPreviewSchema,GroupingApplySchema,GroupingReceiptSchema} from '../../../dist/climbing/grouping.js';
@@ -102,7 +103,7 @@ export class ClimbingStore{
   private groupingSeed(stateSha256:string,distances:unknown){return digest(['grouping-policy',stateSha256,distances]);}
   private editorEdit(actor:CoreActor,before:RecordState,edit:Edit){
     const next=editRecord(before,edit);
-    if(edit.patch.stage&&!Object.hasOwn(edit.patch,'establishment')&&['BOULDER','LOW_CLIFF'].includes(next.record.kind)&&['DEVELOPMENT_ADVANCED','BUSTED'].includes(edit.patch.stage)){
+    if(edit.patch.stage&&!Object.hasOwn(edit.patch,'establishment')&&['BOULDER'].includes(next.record.kind)&&['DEVELOPMENT_ADVANCED','BUSTED'].includes(edit.patch.stage)){
       const observed=applyPlaceCommand(next,{operation:'STAGE',id:next.record.id,expectedRevision:next.record.revision,
         stage:edit.patch.stage,observedAt:null},{mutationId:edit.mutationId,actorId:actor.id,recordedAt:Date.now(),
         evidenceId:'field:'+digest([edit.mutationId,next.record.id]),records:new Map()});
@@ -112,7 +113,7 @@ export class ClimbingStore{
   }
   private humanState(actor:CoreActor,mutationId:string,record:ClimbingRecord){
     const state=newHumanRecord(record);
-    if(['BOULDER','LOW_CLIFF'].includes(record.kind)&&['DEVELOPMENT_ADVANCED','BUSTED'].includes(record.stage)&&!record.establishment.length){
+    if(['BOULDER'].includes(record.kind)&&['DEVELOPMENT_ADVANCED','BUSTED'].includes(record.stage)&&!record.establishment.length){
       const observed=applyPlaceCommand(state,{operation:'STAGE',id:record.id,expectedRevision:1,stage:record.stage,observedAt:null},
         {mutationId,actorId:actor.id,recordedAt:Date.now(),evidenceId:'field:'+digest([mutationId,record.id]),records:new Map()});
       return {...observed,record:{...observed.record,revision:1}};
@@ -295,7 +296,7 @@ export class ClimbingStore{
     let index=0;for(const change of changes)if(change.record)change.record=projected[index++]!;
     return {changes,next:rows.at(-1)?.sequence??after,hasMore:rows.length===limit};
   }
-  async replica(consumer:ClimbingReplicaConsumer,after:string,limit=100){
+  async replica(consumer:ClimbingReplicaConsumer,after:string,limit=100,version:1|2=1){
     if(!/^\d{1,19}$/u.test(after)||!Number.isSafeInteger(limit)||limit<1||limit>250)throw Error('Invalid replica cursor');
     const client=await this.pool.connect(),scopes:Visibility[]=['PUBLIC','MEMBERS','PRIVATE'];
     try{
@@ -325,9 +326,11 @@ export class ClimbingStore{
       const projected=consumer==='rockdev-cache'?await sectorOutlines(client,records,scopes,false,this.pool):records;
       const entries=rows.map((row,i)=>{
         const record=projected[i]!,common={id:record.id,revision:record.revision,available:Boolean(row.available),aliases:byId.get(record.id)??[]};
-        return consumer==='rockdev-cache'?{...common,record,...(row.provenance?{provenance:row.provenance}:{})}:{...common,kind:record.kind,visibility:record.visibility,stage:record.stage,grade:record.grade};
+        return consumer==='rockdev-cache'?{...common,record,...(row.provenance?{provenance:row.provenance}:{})}:{...common,kind:record.kind,visibility:record.visibility,stage:record.stage,grade:record.grade,
+          ...(version===2?{quality:record.characteristics.find(c=>c.key==='QUALITY')?.value??null,sources:record.sources}:{})};
       });
-      const result=ClimbingReplicaSchema.parse({consumer,through:events.at(-1)?.sequence??after,hasMore:events.length===limit,entries});
+      const body={consumer,through:events.at(-1)?.sequence??after,hasMore:events.length===limit,entries};
+      const result=version===2?CommunityReplicaV2Schema.parse({...body,schemaVersion:2}):ClimbingReplicaSchema.parse(body);
       if(Buffer.byteLength(JSON.stringify(result))>30*1024*1024)throw Error('Replica page exceeds its bound');
       await client.query('COMMIT');return result;
     }catch(error){await client.query('ROLLBACK').catch(()=>undefined);throw error;}finally{client.release();}
@@ -355,6 +358,104 @@ export class ClimbingStore{
     if(aliasRows.length>250000)throw Error('Source aliases exceed their transaction bound');
     const aliases=new Map<string,string>(aliasRows.map(row=>[row.alias,row.record_id]));
     return {client,states,aliases};
+  }
+  /** Producer identity lookup. Values are accepted records, never input facts. */
+  async importSummary(sourceId:string|null){
+    const client=await this.pool.connect();
+    try{
+      await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+      const rows=(await client.query(`SELECT DISTINCT r.id,r.state FROM climbing.climb_heads h JOIN climbing.records r ON r.id=h.climb_id
+        WHERE h.operation='UPSERT' AND r.state#>>'{record,stage}'<>'ARCHIVED' AND ($1::uuid IS NULL OR h.source_id=$1) LIMIT 100001`,[sourceId])).rows;
+      if(rows.length>100000)throw Error('Climb inventory exceeds its bound');
+      const complete=rows.filter(r=>missingClimbElements(RecordStateSchema.parse(r.state).record).length===0).length;
+      const through=String((await client.query('SELECT coalesce(max(sequence),0)::text value FROM climbing.changes')).rows[0].value);
+      await client.query('COMMIT');
+      return {contract:'rocksuite.import-summary.v1' as const,sourceId,imported:rows.length,complete,incomplete:rows.length-complete,through};
+    }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
+  }
+  async assemblySnapshot(sourceId:string){
+    const client=await this.pool.connect();
+    try{
+      await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+      const {states,aliases}=await this.sourceSnapshot(client);
+      const selected=new Set([...states].filter(([,state])=>state.record.sources.some(s=>s.sourceId===sourceId)).map(([id])=>id));
+      for(const [alias,id] of aliases)if(alias.startsWith(sourceId+':')||alias.includes(':'+sourceId+':'))selected.add(id);
+      // Include independent siblings beneath every retained ancestor. Otherwise
+      // a producer could mistake an ancestor added by reference closure for an
+      // unused source container and attempt to retire someone else's context.
+      let previousSize=-1;
+      while(previousSize!==selected.size){
+        previousSize=selected.size;
+        for(const id of selected){const r=states.get(id)?.record;if(!r)continue;
+          for(const ref of [r.parentId,r.variantOfId,r.sectorId,r.parkingId,...r.sectorIds,...r.segmentIds,...ropedReferences(r)])if(ref)selected.add(ref);}
+        for(const [,state] of states)if(state.record.stage!=='ARCHIVED'&&state.record.parentId&&selected.has(state.record.parentId))selected.add(state.record.id);
+        if(selected.size>50000)throw Error('Climb assembly snapshot exceeds its record bound');
+      }
+      const heads=(await client.query('SELECT climb_id,revision,revision_id,operation,context_ids FROM climbing.climb_heads WHERE source_id=$1',[sourceId])).rows;
+      const result={sourceId,aliases:[...aliases].filter(([,id])=>selected.has(id)),
+        records:[...selected].flatMap(id=>{const s=states.get(id);return s?[{...s,
+          independent:s.createdByHuman||Object.keys(s.corrections).length>0||s.contributions.some(c=>!c.withdrawn&&!isClimbSourceContribution(c.key,sourceId,c.fields))}]:[];}),heads,
+        imports:heads.filter(h=>h.operation==='UPSERT').flatMap(h=>{const r=states.get(h.climb_id)?.record;return r&&r.stage!=='ARCHIVED'?[{id:r.id,complete:missingClimbElements(r).length===0}]:[];})};
+      await client.query('COMMIT');return result;
+    }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
+  }
+  async acceptClimb(client:PoolClient,payload:RockSuiteClimbDelivery,released:readonly string[]){
+    const {states:current,aliases}=await this.sourceSnapshot(client),changed=new Map<string,RecordState>(),adopted=new Map<string,string>();
+    const prefix='rocksuite:'+payload.sourceId+':';
+    for(const input of payload.records){
+      if(payload.operation==='WITHDRAW'&&input.id!==payload.climbId)continue;
+      const resolved=aliases.get(input.id)??input.id;
+      if(resolved!==input.id)throw new CoreConflict('DELIVERY_CONFLICT','Resolve the permanent climb identity before delivery');
+      for(const alias of new Set([input.id,...input.aliases])){
+        const existing=aliases.get(alias)??adopted.get(alias)??(current.has(alias)?alias:undefined);
+        if(existing&&existing!==input.id)throw new CoreConflict('DELIVERY_CONFLICT','A delivered alias belongs to another record');
+        if(!aliases.has(alias))adopted.set(alias,input.id);
+      }
+      let before=current.get(input.id);
+      if(before){
+        for(const replacement of input.replaces){
+          const old:Contribution|undefined=before.contributions.find(c=>c.key===replacement.key);
+          if(!old||!isClimbSourceContribution(old.key,payload.sourceId,old.fields)||old.revision!==replacement.revision&&!old.withdrawn)throw new CoreConflict('SOURCE_REVISION_CONFLICT','A replaced contribution changed after assembly');
+          if(!old.withdrawn)before={...before,contributions:before.contributions.map(c=>c.key===old.key?{...c,withdrawn:true,revision:c.revision+1}:c)};
+        }
+        if(before.contributions.some(c=>!c.withdrawn&&isClimbSourceContribution(c.key,payload.sourceId,c.fields)&&c.key!==prefix+input.id))
+          throw new CoreConflict('SOURCE_REVISION_CONFLICT','The producer must reconcile its retained contributions');
+      }
+      const claim={key:prefix+input.id,revision:input.revision,withdrawn:payload.operation==='WITHDRAW'&&input.id===payload.climbId,
+        fields:input.fields,claimIds:input.evidenceIds};
+      const previous=before?.contributions.find(c=>c.key===claim.key);
+      // A neighbour can carry an older, unchanged shared parent. It cannot overwrite a newer contribution.
+      if(previous&&previous.revision>claim.revision){
+        if(canonicalValue(previous.fields)!==canonicalValue(claim.fields)||previous.withdrawn!==claim.withdrawn)
+          throw new CoreConflict('SOURCE_REVISION_CONFLICT','A supporting record changed after assembly');
+        continue;
+      }
+      const next=before?contribute(before,claim):newSourceRecord(input.id,claim);
+      if(canonicalValue(next)!==canonicalValue(current.get(input.id)))changed.set(input.id,{...next,record:{...next.record,revision:(current.get(input.id)?.record.revision??0)+1}});
+    }
+    // Retiring a source must not strand another source's or an editor's work.
+    // This preserves identity context only; it never invents source structure.
+    const protectedContext=protectedClimbContext(new Map([...current,...changed]),payload.sourceId,released);
+    for(const id of released){
+      if(protectedContext.has(id))continue;
+      const before=changed.get(id)??current.get(id),claim=before?.contributions.find(c=>c.key===prefix+id&&!c.withdrawn);
+      if(!before||!claim)continue;
+      // Another source or a human retains its own contribution and history.
+      const next=contribute(before,{...claim,withdrawn:true,revision:claim.revision+1});
+      changed.set(id,{...next,record:{...next.record,revision:(current.get(id)?.record.revision??0)+1}});
+    }
+    for(const retirement of payload.retireLegacyContext){
+      const before=changed.get(retirement.id)??current.get(retirement.id);
+      const old=before?.contributions.find(c=>c.key===retirement.key);
+      if(!before||!old||!isClimbSourceContribution(old.key,payload.sourceId,old.fields)||old.revision!==retirement.revision&&!old.withdrawn)
+        throw new CoreConflict('SOURCE_REVISION_CONFLICT','Legacy context changed after assembly');
+      if(!['REGION','AREA','SECTOR','BOULDER','CLIFF'].includes(before.record.kind))
+        throw new CoreConflict('DELIVERY_CONFLICT','Legacy retirement must identify source context');
+      if(old.withdrawn)continue;
+      const next=contribute(before,{...old,revision:old.revision+1,withdrawn:true});
+      changed.set(retirement.id,{...next,record:{...next.record,revision:before.record.revision+1}});
+    }
+    await this.persistGraph(client,{id:'service:rockingest',decisionId:payload.assembly.id},payload.idempotencyKey,current,changed,adopted,'CLIMB_DELIVERY');
   }
   async projectSources(client:PoolClient,actor:CoreActor,mutationId:string,inputs:readonly SourceContribution[],snapshot?:SourceSnapshot){
     if(inputs.length>5000)throw Error('Source projection exceeds its transaction bound');
@@ -403,13 +504,32 @@ export class ClimbingStore{
     }
     const redirects=new Map<string,string>();
     const policy=(await client.query('SELECT policy FROM climbing.grouping_policy_revisions ORDER BY revision DESC LIMIT 1')).rows[0];
-    if(policy){
+    if(policy&&operation!=='CLIMB_DELIVERY'){
       const grouped=await reconcileAutomaticGrouping(new Map([...current,...changed]),GroupingPolicySchema.parse(policy.policy).distances,
         new PostgisGroupingGeometry(client),this.groupingIdentity(identitySeed),redirects,
         operation==='GROUPING_POLICY'?undefined:geographicChanges(current,changed),current);
       for(const [id,state] of grouped){
         changed.set(id,{...state,record:{...state.record,revision:(current.get(id)?.record.revision??0)+1}});
         if(!current.has(id))adopted.set(id,id);
+      }
+    }
+    // Moving an authored rock or container also moves its climbs' explicit
+    // organisational ancestry. This is an editor command, never source assembly.
+    if(operation!=='CLIMB_DELIVERY'){
+      const graph=new Map([...current,...changed]);
+      for(const [id,state] of graph){
+        const record=state.record,c=record.climb;if(!c||record.stage==='ARCHIVED')continue;
+        const rock=c.rockId?graph.get(c.rockId)?.record:undefined;
+        const rockMoved=rock&&changed.has(rock.id)&&current.get(rock.id)?.record.parentId!==rock.parentId;
+        const parentId=rockMoved?rock.parentId:record.parentId;
+        const sector=parentId?graph.get(parentId)?.record:undefined;
+        const area=sector?.parentId?graph.get(sector.parentId)?.record:undefined;
+        const region=area?.parentId?graph.get(area.parentId)?.record:undefined;
+        if(sector&&sector.kind!=='SECTOR'||area&&area.kind!=='AREA'||region&&region.kind!=='REGION')continue;
+        const climb={...c,sectorId:parentId,areaId:area?.id??null,regionId:region?.id??null};
+        if(parentId===record.parentId&&canonicalValue(climb)===canonicalValue(c))continue;
+        const next={...state,corrections:{...state.corrections,climb,...(parentId!==record.parentId?{parentId}:{})}};
+        changed.set(id,{...next,record:{...resolveRecordState(next),revision:(current.get(id)?.record.revision??0)+1}});
       }
     }
     // Adding an alias changes what consumers must resolve, even when every
@@ -618,6 +738,16 @@ export class ClimbingStore{
       }
       await this.persistGraph(client,actor,request.mutationId,current,changed,new Map(),'MERGE');
       const sequence=(await client.query('SELECT max(sequence)::text sequence FROM climbing.changes')).rows[0].sequence as string;
+      await client.query(`UPDATE climbing.climb_heads SET context_ids=ARRAY(SELECT DISTINCT CASE WHEN x=$1 THEN $2 ELSE x END
+        FROM unnest(context_ids) x ORDER BY 1) WHERE $1=ANY(context_ids)`,[request.sourceId,request.targetId]);
+      const heads=(await client.query('SELECT * FROM climbing.climb_heads WHERE climb_id=ANY($1::text[]) ORDER BY revision DESC',[[request.sourceId,request.targetId]])).rows;
+      for(const sourceId of new Set(heads.map(h=>h.source_id))){
+        const versions=heads.filter(h=>h.source_id===sourceId),head=versions[0]!;
+        const contexts=[...new Set(versions.filter(h=>h.operation==='UPSERT').flatMap(h=>h.context_ids as string[]))].sort();
+        await client.query('DELETE FROM climbing.climb_heads WHERE source_id=$1 AND climb_id=ANY($2::text[])',[sourceId,[request.sourceId,request.targetId]]);
+        await client.query(`INSERT INTO climbing.climb_heads(source_id,climb_id,revision,revision_id,operation,context_ids) VALUES($1,$2,$3,$4,$5,$6)`,
+          [sourceId,request.targetId,head.revision,head.revision_id,versions.some(h=>h.operation==='UPSERT')?'UPSERT':'WITHDRAW',contexts]);
+      }
       await client.query('UPDATE climbing.aliases SET record_id=$2 WHERE record_id=$1',[request.sourceId,request.targetId]);
       const response={record:changed.get(request.targetId)!.record,sequence,replayed:false};
       await client.query('INSERT INTO climbing.mutations(actor,mutation_id,request_sha256,response,authorization_decisions) VALUES($1,$2,$3,$4,$5)',

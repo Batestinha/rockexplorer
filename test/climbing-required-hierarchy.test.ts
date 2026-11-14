@@ -28,12 +28,12 @@ describe('mandatory physical hierarchy',()=>{
     expect(strictContainerHierarchy(after).size).toBe(0);
     assertClimbingGraph([...after.values()].map(s=>s.record));
   });
-  it.each(['BOULDER','LOW_CLIFF'] as const)('requires complete ancestry for every %s at every stage and precision',kind=>{
+  it.each(['BOULDER'] as const)('requires complete ancestry for every %s at every stage and precision',kind=>{
     for(const stage of ['POTENTIAL_UNVISITED','SCOUTED','DEVELOPMENT_STARTED','DEVELOPMENT_ADVANCED','BUSTED','ARCHIVED'] as const){
       const b={...record('b',kind),stage},s=record('s','SECTOR'),a=record('a','AREA'),r=record('r','REGION');
-      expect(()=>assertClimbingGraph([b])).toThrow(/needs a sector/u);
-      b.parentId='s';expect(()=>assertClimbingGraph([b,s])).toThrow(/area and region/u);
-      s.parentId='a';expect(()=>assertClimbingGraph([b,s,a])).toThrow(/area and region/u);
+      expect(()=>assertClimbingGraph([b])).toThrow(/rock sector requires an explicit omission/u);
+      b.parentId='s';expect(()=>assertClimbingGraph([b,s])).toThrow(/ancestry|ancestor|explicit omission/u);
+      s.parentId='a';expect(()=>assertClimbingGraph([b,s,a])).toThrow(/ancestry|ancestor|explicit omission/u);
       a.parentId='r';expect(()=>assertClimbingGraph([b,s,a,r])).not.toThrow();
       s.kind='SEARCH_AREA';expect(()=>assertClimbingGraph([b,s,a,r])).toThrow(/relationship/u);
     }

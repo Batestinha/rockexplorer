@@ -9,8 +9,9 @@ and RockDB; there is no fifth repository. Follow the accepted
 delivery and never use this service as a source-assembly or correction step.
 Rockexplorer retains boundary validation, permanent identity, authoritative
 records and human corrections. One climb is an import; genuine incompleteness
-is explicit, while unfinished work remains pending or failed. The existing
-source projector is legacy implementation awaiting a versioned migration.
+is explicit, while unfinished work remains pending or failed. Version 1.27.0 implements
+the climb boundary. The retained source projector serves editor contributions
+only; Rockingest Raw Fact delivery is fenced.
 
 This repository owns the shared map, list, navigation and topo presentation and
 the shared geographic service used by Rockdev and Rockdb. Geographic datasets,

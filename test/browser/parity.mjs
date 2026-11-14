@@ -4,7 +4,7 @@ import {createServer} from 'vite';
 import {chromium} from 'playwright-core';
 import {findMountedAccessMap} from './mounted-access-map.mjs';
 const root=fileURLToPath(new URL('.',import.meta.url));
-const server=await createServer({root,configFile:false,server:{host:'127.0.0.1',port:0,fs:{allow:[fileURLToPath(new URL('../..',import.meta.url))]}}});
+const server=await createServer({root,configFile:false,...(process.env.VITE_CACHE_DIR?{cacheDir:process.env.VITE_CACHE_DIR}:{}),server:{host:'127.0.0.1',port:0,fs:{allow:[fileURLToPath(new URL('../..',import.meta.url))]}}});
 let browser;
 try{
  await server.listen();
@@ -26,6 +26,12 @@ try{
   assert.equal(await section.locator('.rock-type-row').first().evaluate(e=>getComputedStyle(e).display),'flex');
   assert.ok((await section.locator('.rock-type-tree').boundingBox()).height<=161);
   assert.equal(await section.getByRole('img',{name:'Numbered topo',exact:true}).evaluate(img=>img.complete&&img.naturalWidth>0),true);
+  const imported=section.getByRole('region',{name:'Imported climb',exact:true});
+  assert.equal(await imported.getByText('Imported with missing information',{exact:true}).count(),1);
+  assert.equal(await imported.locator('li').count(),4);
+  await imported.getByRole('img',{name:'Imported Atlantic traverse',exact:true}).scrollIntoViewIfNeeded();
+  await imported.getByRole('img',{name:'Imported Atlantic traverse',exact:true}).evaluate(img=>img.decode());
+  assert.equal(await imported.locator('svg polyline').getAttribute('points'),'0.1,0.9 0.7,0.1');
   await page.waitForFunction(app=>window.accessMaps[app]?.getLayer('rockdev-access-paths'),app);
   const access=await page.evaluate(async app=>{const map=window.accessMaps[app];return {features:(await map.getSource('rockdev-access-overlay').getData()).features,dash:map.getPaintProperty('rockdev-access-paths','line-dasharray')};},app);
   assert.deepEqual(access.features.map(f=>f.geometry.type),['LineString','LineString']);
@@ -89,12 +95,16 @@ try{
    assert.deepEqual(after.camera,before,JSON.stringify({app,width,before,after}));assert.equal(after.moves,0);
    assert.equal(await section.getByRole('button',{name:'Close container',exact:true}).isDisabled(),true);
    await section.getByRole('button',{name:'Open container',exact:true}).click();
-   await page.waitForFunction(({app,zoom})=>!window.accessMaps[app].isMoving()&&window.accessMaps[app].getZoom()!==zoom,{app,zoom:before.zoom});
+   await page.waitForFunction(({app,zoom})=>{const map=window.accessMaps[app],center=map.getCenter();return !map.isMoving()&&Math.abs(map.getZoom()-zoom)<1e-7&&Math.abs(center.lng+8)<1e-6&&Math.abs(center.lat-39.6)<1e-6;},{app,zoom:before.zoom})
+    .catch(async error=>{console.error('Container reopen camera',JSON.stringify({app,width,before,after:await page.evaluate(app=>{const map=window.accessMaps[app];return {center:map.getCenter().toArray(),zoom:map.getZoom(),moving:map.isMoving()};},app)}));throw error;});
    await section.getByRole('button',{name:'Close container',exact:true}).click();
    for(const name of ['Open gym','Open boulder'])for(const zoom of [4,21]){
     await page.evaluate(({app,zoom})=>window.accessMaps[app].jumpTo({center:[-9,39],zoom,bearing:0}),{app,zoom});
     await section.getByRole('button',{name,exact:true}).click();
-    await page.waitForFunction(app=>!window.accessMaps[app].isMoving()&&window.accessMaps[app].getZoom()===16,app);
+    // The low-zoom target is already on screen; the high-zoom target is located
+    // without zooming back out. Neither selection may discard the current scale.
+    await page.waitForFunction(({app,zoom})=>{const map=window.accessMaps[app],p=map.project([-8,39.6]),canvas=map.getCanvas();
+     return !map.isMoving()&&Math.abs(map.getZoom()-zoom)<1e-7&&p.x>=0&&p.x<=canvas.clientWidth&&p.y>=0&&p.y<=canvas.clientHeight;},{app,zoom});
     await section.getByRole('button',{name:'Close container',exact:true}).click();
    }
   }

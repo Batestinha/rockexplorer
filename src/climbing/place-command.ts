@@ -16,7 +16,7 @@ export const ReparentCommandSchema=z.object({...Basis,operation:z.literal('REPAR
 export const SearchAreaRadiusSchema=z.number().int().min(5).max(500);
 export const RadiusCommandSchema=z.object({...Basis,operation:z.literal('SEARCH_AREA_RADIUS'),radiusMetres:SearchAreaRadiusSchema}).strict();
 export const CreatePlaceCommandSchema=z.object({operation:z.literal('CREATE_PLACE'),id:RecordIdSchema,
-  kind:z.enum(['BOULDER','LOW_CLIFF','SEARCH_AREA']),name:z.string().trim().min(1).max(240),description:z.string().max(100_000),
+  kind:z.enum(['BOULDER','SEARCH_AREA']),name:z.string().trim().min(1).max(240),description:z.string().max(100_000),
   parentId:RecordIdSchema.nullable(),expectedParentRevision:RevisionSchema.nullable(),position:PointSchema.nullable(),
   horizontalUncertaintyMetres:z.number().finite().nonnegative().max(20_000_000).nullable(),
   method:z.enum(['MANUAL','GPS','MERGIN']),observedAt:z.string().datetime({offset:true}).nullable(),

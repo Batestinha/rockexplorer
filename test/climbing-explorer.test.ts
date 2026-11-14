@@ -10,7 +10,7 @@ function record(id:string,kind:ClimbingRecord['kind'],parentId:string|null=null)
 }
 function fixture(){
   const region=record('region','REGION'),sector=record('sector','SECTOR','region'),other=record('other','SECTOR','region'),
-    boulder=record('boulder','LOW_CLIFF','sector'),problem=record('problem','PROBLEM','boulder'),
+    boulder=record('boulder','BOULDER','sector'),problem=record('problem','PROBLEM','boulder'),
     parking={...record('parking','PARKING'),sectorIds:['sector','other']},segment={...record('segment','PATH_SEGMENT'),
       line:{type:'LineString' as const,coordinates:[[0,0],[1,0]] as [number,number][]}},
     approach={...record('approach','APPROACH','region'),sectorId:'sector',parkingId:'parking',segmentIds:['segment'],
@@ -47,7 +47,7 @@ describe('shared climbing explorer',()=>{
     const {index}=fixture(),item=index.item('old-problem')!;
     expect(ClimbingExplorerItemSchema.parse(item)).toMatchObject({id:'problem',kind:'PROBLEM',details:{gradeValue:'6A'},source:'ROCKDEV'});
     expect(item.path.map(p=>p.id)).toEqual(['region','sector','boulder','problem']);
-    expect(index.item('boulder')).toMatchObject({kind:'LOW_CLIFF',hasChildren:true,hasProblems:true});
+    expect(index.item('boulder')).toMatchObject({kind:'BOULDER',hasChildren:true,hasProblems:true});
     // Access serving the sector is within it, although it lives beside it under the sector's parent.
     expect(index.page({within:'old-sector'}).items.map(i=>i.id).sort()).toEqual(['approach','boulder','parking','problem','sector']);
     expect(index.page({within:'unavailable'})).toMatchObject({items:[],total:0,unlocated:0});

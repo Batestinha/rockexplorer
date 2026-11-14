@@ -9,6 +9,7 @@ import {EditSchema,ObserveSchema,MergeSchema,ClimbingCommandBatchSchema,CoreConf
 import {ClimbingStore,CoreUnavailable} from './store.js';
 import {AuthorizationFailure,type AuthorizationProvider} from './authorization.js';
 import type {SourceIntake} from './source-intake.js';
+import type {ClimbLedger} from './climb-ledger.js';
 import {SourceAuthorizationFailure} from './source-authorization.js';
 import {SourceProofFailure} from './source-proof.js';
 import {SourceLedgerConflict} from './source-ledger.js';
@@ -26,7 +27,7 @@ import {SourceIdParamSchema} from './corrected-positions.js';
 
 export const ClientsSchema=z.array(z.object({id:z.enum(['rockdev','rockdb']),tokenSha256:z.string().regex(/^[a-f0-9]{64}$/u)}).strict())
   .min(1).max(2).refine(values=>new Set(values.map(v=>v.id)).size===values.length&&new Set(values.map(v=>v.tokenSha256)).size===values.length);
-export type CoreStore=Pick<ClimbingStore,'record'|'page'|'changes'|'create'|'edit'|'field'|'observe'|'attachMedia'|'merge'|'batch'|'access'|'explorer'|'evidence'|'replica'|'groupingPolicy'|'previewGrouping'|'applyGrouping'|'parentCandidates'|'sourceReview'|'sharing'|'correctedPositions'|'importFindings'>;
+export type CoreStore=Pick<ClimbingStore,'record'|'page'|'changes'|'create'|'edit'|'field'|'observe'|'attachMedia'|'merge'|'batch'|'access'|'explorer'|'evidence'|'replica'|'groupingPolicy'|'previewGrouping'|'applyGrouping'|'parentCandidates'|'sourceReview'|'sharing'|'correctedPositions'|'importFindings'|'assemblySnapshot'|'importSummary'>;
 export const MaintenanceClientsSchema=z.array(z.object({id:z.enum(['rockdev-cache','rockdb-community']),tokenSha256:z.string().regex(/^[a-f0-9]{64}$/u)}).strict())
   .min(1).max(2).refine(values=>new Set(values.map(v=>v.id)).size===values.length&&new Set(values.map(v=>v.tokenSha256)).size===values.length);
 export const ProducerClientsSchema=z.array(z.object({id:z.enum(['rockingest','rockdev']),tokenSha256:z.string().regex(/^[a-f0-9]{64}$/u)}).strict())
@@ -39,6 +40,7 @@ export function createClimbingServer(input:{store:CoreStore;authorization:Author
   clients:z.infer<typeof ClientsSchema>;ready?:()=>Promise<void>;tls?:{key:string;cert:string};
   maintenanceClients?:z.infer<typeof MaintenanceClientsSchema>;
   mediaProof?:MediaProofProvider;
+  climbIntake?:Pick<ClimbLedger,'receive'|'receipt'>;
   sourceIntake?:{clients:z.infer<typeof ProducerClientsSchema>;service:Pick<SourceIntake,'receive'>}}){
   const clients=ClientsSchema.parse(input.clients);
   const producers=input.sourceIntake?ProducerClientsSchema.parse(input.sourceIntake.clients):[];
@@ -79,6 +81,11 @@ export function createClimbingServer(input:{store:CoreStore;authorization:Author
       auth.actor.authorizations.push(...decision.actor.authorizations);
     }
   };
+  server.get('/v1/climbing/import-summary',async request=>{
+    await authorize(request);
+    const query=z.object({sourceId:z.string().uuid().optional()}).strict().parse(request.query);
+    return input.store.importSummary(query.sourceId??null);
+  });
   server.addHook('onRequest',async(_request,reply)=>{reply.header('cache-control','no-store');});
   server.setErrorHandler((error,_request,reply)=>{
     if((error as {code?:string}).code==='FST_ERR_CTP_BODY_TOO_LARGE')return reply.code(413).send({error:'request_body_too_large'});
@@ -111,14 +118,15 @@ export function createClimbingServer(input:{store:CoreStore;authorization:Author
     try{await input.ready?.();return {status:'ok',service:'rockexplorer-climbing'};}
     catch{return reply.code(503).send({status:'unavailable'});}
   });
-  if(maintenance.length)server.get('/internal/v1/climbing/replica',async request=>{
+  for(const version of [1,2] as const)if(maintenance.length)server.get(`/internal/v${version}/climbing/replica`,async request=>{
     const header=request.headers.authorization;
     if(request.headers.cookie||request.headers['x-topomare-climbing-credential']||typeof header!=='string'||!/^Bearer [A-Za-z0-9_-]{43}$/u.test(header))
       throw new AuthorizationFailure(401);
     const sha=createHash('sha256').update(header.slice(7)).digest(),caller=maintenance.find(c=>timingSafeEqual(sha,Buffer.from(c.tokenSha256,'hex')));
     if(!caller)throw new AuthorizationFailure(401);
+    if(version===2&&caller.id!=='rockdb-community')throw new AuthorizationFailure(403);
     const q=z.object({after:z.string().regex(/^\d{1,19}$/u).default('0'),limit:z.coerce.number().int().min(1).max(250).default(100)}).strict().parse(request.query);
-    return input.store.replica(caller.id,q.after,q.limit);
+    return version===1?input.store.replica(caller.id,q.after,q.limit):input.store.replica(caller.id,q.after,q.limit,2);
   });
   const producerRequest=(producer:'rockingest'|'rockdev')=>async(request:FastifyRequest)=>{
     const header=request.headers.authorization;
@@ -128,12 +136,24 @@ export function createClimbingServer(input:{store:CoreStore;authorization:Author
     if(!expected||!timingSafeEqual(actual,Buffer.from(expected.tokenSha256,'hex')))throw new AuthorizationFailure(401);
   };
   if(input.sourceIntake)for(const [path,producer,mode] of [
-    ['/v2/catalog/approved-deliveries','rockingest','HUMAN'],
-    ['/v2/catalog/system-deliveries','rockingest','SYSTEM'],
     ['/v1/catalog/reviewed-deliveries','rockdev','HUMAN'],
   // Five hundred approved facts with retained source citations can exceed the
   // ordinary 2 MiB command limit (Cabo da Roca: 3 MiB). Keep intake bounded.
   ] as const)server.post(path,{bodyLimit:8*1024*1024,onRequest:producerRequest(producer)},async request=>input.sourceIntake!.service.receive(producer,mode,request.body));
+  for(const path of ['/v1/catalog/approved-deliveries','/v2/catalog/approved-deliveries','/v2/catalog/system-deliveries'])
+    server.post(path,{onRequest:producerRequest('rockingest')},async(_request,reply)=>reply.code(410).send({error:'raw_fact_delivery_retired'}));
+  if(input.climbIntake)server.post('/v1/climbing/climb-deliveries',{bodyLimit:8*1024*1024,onRequest:producerRequest('rockingest')},
+    async request=>input.climbIntake!.receive(request.body));
+  if(input.climbIntake)server.get('/v1/climbing/climb-deliveries/:id/receipt',{onRequest:producerRequest('rockingest')},async(request,reply)=>{
+    const {id}=z.object({id:z.string().uuid()}).strict().parse(request.params);
+    const {payloadSha256}=z.object({payloadSha256:z.string().regex(/^[a-f0-9]{64}$/u)}).strict().parse(request.query);
+    const receipt=await input.climbIntake!.receipt(id,payloadSha256);
+    return receipt??reply.code(404).send({error:'climb_receipt_unavailable'});
+  });
+  if(input.climbIntake)server.get('/v1/climbing/sources/:sourceId/assembly-snapshot',{onRequest:producerRequest('rockingest')},async request=>{
+    const {sourceId}=z.object({sourceId:z.string().uuid()}).strict().parse(request.params);
+    return input.store.assemblySnapshot(sourceId);
+  });
   // The producer reads back the points people gave its records, so its next
   // drawing fit is anchored on them instead of contradicting them.
   if(input.sourceIntake)server.get('/v1/climbing/sources/:sourceId/corrected-positions',{onRequest:producerRequest('rockingest')},async request=>{

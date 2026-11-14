@@ -1,6 +1,6 @@
 {
   "name": "@batestinha/rockexplorer",
-  "version": "1.25.1",
+  "version": "1.27.0",
   "description": "Shared climbing model, services and presentation for Rockdev and Rockdb",
   "type": "module",
   "license": "UNLICENSED",
@@ -52,7 +52,7 @@
     "pretest": "npm run build:geography",
     "test": "vitest run",
     "prepack": "npm run build",
-    "test:browser": "node test/browser/roped-artwork.mjs && node test/browser/parity.mjs && node test/browser/composition.mjs && node test/browser/gym-groups.mjs",
+    "test:browser": "node test/browser/roped-artwork.mjs && node test/browser/parity.mjs && node test/browser/composition.mjs && node test/browser/gym-groups.mjs && node test/browser/camera-intent.mjs",
     "test:applications": "node --import ../rockdev/node_modules/tsx/dist/loader.mjs test/browser/applications.mjs",
     "build:geography": "npm run build -w @topomare/geography-contracts && npm run build -w @topomare/geography-client && npm run build -w @topomare/geography-map-delivery && npm run build -w @topomare/rockexplorer-geography-api && npm run build -w @topomare/geography-land-worker",
     "test:geography": "vitest run services/geography-api packages/geography-contracts packages/map-delivery scripts/test",

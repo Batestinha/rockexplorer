@@ -38,7 +38,7 @@ export type ImportPolicy={
   findings:readonly ImportFinding[];
 };
 
-const PHYSICAL=new Set(['BOULDER','LOW_CLIFF']);
+const PHYSICAL=new Set(['BOULDER']);
 /** How far the ground a sector's boulders cover extends past them, as the source tree draws it. */
 export const SECTOR_GROUND_MARGIN_METRES=25;
 type Point=[number,number];

@@ -10,7 +10,7 @@ function record(id:string,kind:ClimbingRecord['kind'],parentId:string|null=null)
     sources:[],characteristics:[],media:[],establishment:[],grade:null,sectorIds:[],sectorId:null,parkingId:null,segmentIds:[],line:null});
 }
 const records=()=>[record('root','REGION'),record('nested','AREA','root'),record('sector','SECTOR','nested'),
-  record('cliff','LOW_CLIFF','sector'),record('unlocated:source','PLACE','nested')];
+  record('cliff','BOULDER','sector'),record('unlocated:source','PLACE','nested')];
 function index(rows:ClimbingRecord[],epoch='one'){
   return new ClimbingEditorPlacesIndex(new ClimbingExplorerIndex(rows.map(record=>({record,updatedAt:'2026-11-06T00:00:00.000Z'})),
     new Map([['saved-cliff','cliff']]),epoch));
@@ -27,7 +27,7 @@ describe('shared editor place presentation',()=>{
     expect(Number.isInteger(group!.nextExpansionZoom)).toBe(true);
   });
   it('exports each canonical identity once when a merged record remains in archived history',()=>{
-    const rows=records(),retired=record('merged-cliff','LOW_CLIFF','sector');retired.stage='ARCHIVED';rows.push(retired);
+    const rows=records(),retired=record('merged-cliff','BOULDER','sector');retired.stage='ARCHIVED';rows.push(retired);
     const owner=new ClimbingEditorPlacesIndex(new ClimbingExplorerIndex(rows.map(record=>({record,updatedAt:'2026-11-06T00:00:00.000Z'})),
       new Map([['merged-cliff','cliff']]),'merged-workspace'));
     expect(owner.detail('merged-cliff')?.place.placeId).toBe('cliff');
@@ -47,7 +47,7 @@ describe('shared editor place presentation',()=>{
     const rows=records();rows[3]!.spatial={point:{type:'Point',coordinates:[-9,38]},footprint:null,precision:'APPROXIMATE',horizontalUncertaintyMetres:250,evidenceIds:['claim']};
     rows[2]!.characteristics=[{key:'TIDE_DEPENDENT',valueSchemaVersion:1,value:{}}];
     const owner=index(rows),detail=owner.detail('saved-cliff')!;
-    expect(detail.place).toMatchObject({placeId:'cliff',kind:'BOULDER',featureKind:'LOW_CLIFF',lifecycle:'SCOUTED',
+    expect(detail.place).toMatchObject({placeId:'cliff',kind:'BOULDER',featureKind:'BOULDER',lifecycle:'SCOUTED',
       createdAt:null,aggregateRevision:4,geometryRevision:4,record:rows[3],
       characteristics:[]});
     expect(owner.place('sector')!.characteristics).toMatchObject([
@@ -93,6 +93,6 @@ describe('shared editor place presentation',()=>{
     const owner=index(records()),page=owner.list({view:'CHILDREN',parent:'nested'},hash);
     expect(page.places).toMatchObject([{placeId:'sector',hasChildren:true},{placeId:'unlocated:source',kind:'PLACE',location:null,hasChildren:false}]);
     expect(page.places[1]!.breadcrumbs.map(p=>p.placeId)).toEqual(['root','nested']);
-    expect(owner.list({view:'CHILDREN',parent:'sector'},hash).places[0]).toMatchObject({placeId:'cliff',featureKind:'LOW_CLIFF',hasChildren:false});
+    expect(owner.list({view:'CHILDREN',parent:'sector'},hash).places[0]).toMatchObject({placeId:'cliff',featureKind:'BOULDER',hasChildren:false});
   });
 });

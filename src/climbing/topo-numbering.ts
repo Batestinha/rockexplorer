@@ -20,7 +20,7 @@ export type NativeTopoPhoto=z.infer<typeof NativeTopoPhotoSchema>;
  * second climbing revision. Its hash excludes unrelated place/media changes. */
 export function topoNumberingPlan(place:ClimbingRecord,raw:readonly NativeTopoPhoto[],problems:readonly ClimbingRecord[]){
   const photos=z.array(NativeTopoPhotoSchema).max(4096).parse(raw),byId=new Map(problems.map(problem=>[problem.id,problem]));
-  if(!['BOULDER','LOW_CLIFF','CLIFF','ROUTE','SECTOR'].includes(place.kind)||problems.some(p=>!['PROBLEM','ROUTE','PITCH'].includes(p.kind)||p.parentId!==place.id&&!(place.kind==='ROUTE'&&place.route?.pitchIds.includes(p.id))))throw Error('Invalid topo owner');
+  if(!['BOULDER','CLIFF','ROUTE','SECTOR'].includes(place.kind)||problems.some(p=>!['PROBLEM','ROUTE','PITCH'].includes(p.kind)||p.parentId!==place.id&&!(place.kind==='ROUTE'&&place.route?.pitchIds.includes(p.id))))throw Error('Invalid topo owner');
   const order=orderedPhotos(place,photos.map(photo=>photo.photoId));
   photos.sort((a,b)=>order.indexOf(a.photoId)-order.indexOf(b.photoId));
   const drawn=new Set<string>();let offset=0;

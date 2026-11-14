@@ -11,7 +11,7 @@ import type {SourceProof} from './source-proof.js';
 export type SourceLedgerConflictDetail={sourceSystem:string;sourceId:string;idempotencyKey:string;observationId?:string;revisionId?:string;
   sourceSubjectId?:string;field?:string;recordId?:string;contributionKey?:string;revision?:number;expectedPreviousRevisionId?:string|null;currentRevisionId?:string|null;currentRevision?:number|null};
 export class SourceLedgerConflict extends Error{
-  constructor(readonly code:string,readonly status:400|409=409,readonly detail?:SourceLedgerConflictDetail){super(code);}
+  constructor(readonly code:string,readonly status:400|409|410=409,readonly detail?:SourceLedgerConflictDetail){super(code);}
 }
 export type DeliveryAuthority={kind:'HUMAN'|'SYSTEM';authorizationId:string;actor:CoreActor;recheck:()=>Promise<SourceProof>};
 export type SourceProjection=(client:PoolClient,input:{payload:ReviewedFactsEnvelope;subjects:string[];actor:CoreActor})=>Promise<void>;

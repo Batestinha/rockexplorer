@@ -364,7 +364,7 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
   });
   it('refreshes existing caches through the audited change feed, once, while retaining all evidence',async()=>{
     const before=(await pool.query("SELECT id,state FROM climbing.records WHERE state#>>'{record,kind}' IN('SECTOR','AREA','REGION') ORDER BY id")).rows;
-    const rough=(await pool.query(`SELECT count(*)::int n FROM climbing.records WHERE state#>>'{record,kind}' IN('BOULDER','LOW_CLIFF')
+    const rough=(await pool.query(`SELECT count(*)::int n FROM climbing.records WHERE state#>>'{record,kind}' IN('BOULDER')
       AND jsonb_typeof(state#>'{record,spatial,point}')='object' AND (state#>>'{record,spatial,precision}'='SKETCH'
         OR coalesce((state#>>'{record,spatial,horizontalUncertaintyMetres}')::float8,0)>100)`)).rows[0].n;
     expect(rough).toBeGreaterThan(0);

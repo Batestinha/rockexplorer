@@ -11,7 +11,7 @@ export function createPermissions(record:ClimbingRecord):ClimbingPermission[]{
   if(record.sources.length||record.establishment.length||record.media.length||record.generated||record.presentation||record.grouping||record.access||record.gradeConversion)
     throw new CoreConflict('DELIVERY_CONFLICT','Source and media evidence use their verified intake; field evidence uses an observation');
   const permissions:ClimbingPermission[]=[record.kind==='REGION'?'rockdev.admin':
-    isClimb(record.kind)?'rockdev.topo.draw':['BOULDER','LOW_CLIFF'].includes(record.kind)?'rockdev.boulder.add':'rockdev.location.create'];
+    isClimb(record.kind)?'rockdev.topo.draw':['BOULDER'].includes(record.kind)?'rockdev.boulder.add':'rockdev.location.create'];
   if(record.stage!=='POTENTIAL_UNVISITED'&&!(isClimb(record.kind)&&record.stage==='DEVELOPMENT_STARTED'))permissions.push('rockdev.location.transition');
   return permissions;
 }
@@ -28,7 +28,7 @@ export function editPermissions(before:ClimbingRecord,edit:Pick<Edit,'patch'|'re
       throw new CoreConflict('DELIVERY_CONFLICT','Drawing metadata requires a verified provider receipt');
   }
   return [...new Set(fields.flatMap((field):ClimbingPermission[]=>field==='stage'?['rockdev.location.transition']:
-    field==='spatial'&&['BOULDER','LOW_CLIFF'].includes(before.kind)?positionPermissions(before,edit.patch.spatial?.point):['rockdev.curate']))];
+    field==='spatial'&&['BOULDER'].includes(before.kind)?positionPermissions(before,edit.patch.spatial?.point):['rockdev.curate']))];
 }
 export function positionPermissions(before:ClimbingRecord,point:ClimbingRecord['spatial']['point']|undefined):ClimbingPermission[]{
   return ['rockdev.boulder.add',...(before.spatial.point&&canonicalValue(before.spatial.point)!==canonicalValue(point)?['rockdev.curate' as const]:[])];
