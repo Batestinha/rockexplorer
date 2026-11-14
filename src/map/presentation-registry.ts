@@ -12,8 +12,8 @@ type StagePresentation = { label: string; color: string; glyph: string };
 /** The lifecycle badge of a confirmed place. Search areas and opportunities never carry one (user, 2026-11-12). */
 const presentedStages = {
   ARCHIVED: { label: "Archived", color: "#595959", glyph: "−" },
-  DEVELOPMENT_STARTED: { label: "In development · early", color: "#d46b08", glyph: "◆" },
-  DEVELOPMENT_ADVANCED: { label: "In development · advanced", color: "#237804", glyph: "★" },
+  DEVELOPMENT_STARTED: { label: "In development · early", color: "#5278A7", glyph: "⋯" },
+  DEVELOPMENT_ADVANCED: { label: "In development · advanced", color: "#44D62C", glyph: "✓" },
 } satisfies Record<Exclude<PlaceLifecycle, "SCOUTED"|"BUSTED">, StagePresentation>;
 /** Every stage a place can carry. Scouted is retired (user, 2026-11-12): a legacy record still reads, as Early,
  * but the key is not enumerable, so no legend, filter or list ever offers it. */

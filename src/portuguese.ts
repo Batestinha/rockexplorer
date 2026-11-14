@@ -544,7 +544,7 @@ export const portuguese:Record<string,string>={
   "Map access expired. Sign in again to reload the layers.": "O acesso ao mapa expirou. Inicie sessão novamente para carregar as camadas.",
   'Show {layer}':'Mostrar {layer}',
   'Trails & paths':'Trilhos e caminhos',
-  'Lifecycle stages':'Fases do ciclo de vida',
+  'Development stages':'Fases de desenvolvimento',
   'Archived':'Arquivado',
   'Boulders and the sectors, areas and regions that organise them.':'Blocos e os setores, áreas e regiões que os organizam.',
   'The picture identifies the object. The small badge shows the stage of a confirmed place; search areas and opportunities carry none.':'A imagem identifica o objeto. O pequeno distintivo mostra a fase de um local confirmado; as áreas de prospeção e as oportunidades não o têm.',

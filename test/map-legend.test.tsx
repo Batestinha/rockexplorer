@@ -52,7 +52,7 @@ describe('map legend',()=>{
  });
  it('leaves the sketch tier out when a map never shows it, and translates it otherwise',()=>{
   const plain=legend(explorerLegendContent({...content,places:{sketch:false},lifecycle:false}));
-  expect(plain).not.toContain('data-sketch=');expect(plain).not.toContain('Lifecycle stages');
+  expect(plain).not.toContain('data-sketch=');expect(plain).not.toContain('Development stages');
   const pt=renderToStaticMarkup(<ExplorerProvider t={key=>key} locale="pt-PT"><MapLegend open onOpenChange={()=>{}} content={{...content,groups:[placesLegendGroup()]}}/></ExplorerProvider>);
   expect(pt).toContain('Posição do esboço · por confirmar');expect(pt).toContain('Contorno do esboço · por confirmar');expect(pt).toContain('Estacionamento');
  });
