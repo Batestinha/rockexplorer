@@ -1,5 +1,24 @@
 # One climbing system
 
+## Rocksuite climb delivery direction 2026-11-14
+
+Rocksuite is the collective name for Rockingest, Rockexplorer, RockDev and RockDB,
+without a separate repository. Its shared climbing model is the suite's language.
+The [accepted climb delivery contract](https://github.com/Batestinha/rockingest/blob/main/docs/rocksuite-climb-delivery.md)
+moves the conversion of raw facts into that model to Rockingest. Rockexplorer
+validates and maintains delivered climbs without reconstructing their meaning
+or source hierarchy itself. The import unit is one climb, with its supporting
+context. A named genuinely incomplete climb may be imported with its omissions
+shown; unfinished extraction, reconciliation or topo work remains pending or
+failed. Grade and other characterisers can be added later.
+
+This is an agreed redesign, not a completed runtime cutover. The implementation
+and earlier milestones below describe the existing fact-delivery architecture.
+Its source projection and separate media path require a versioned migration;
+existing records, corrections, source history and stable aliases must survive it.
+
+## Existing implementation
+
 Accepted direction, 2026-11-05: Rockexplorer owns the climbing records and their
 rules. Rockdev edits those records, RockDB reads them, and Rockingest contributes
 source evidence. Geography remains a separate Rockexplorer service. Platform
