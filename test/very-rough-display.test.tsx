@@ -55,13 +55,13 @@ describe('very rough sketch points (user 2026-11-10: visible, distinct, inside t
     const content=explorerLegendContent({approaches:false,osmTrails:false,rockdevTrails:false,roads:false,viaFerratas:false,officialRoutes:false,outdoor:false,pois:false,rasters:[]} as never);
     const english=renderToStaticMarkup(<MapLegend open onOpenChange={()=>{}} content={content}/>);
     expect(english).toContain('data-sketch="very-rough"');
-    expect(english).toContain(`more than ${VERY_ROUGH_METRES} m out`);
+    expect(english).toContain(`&gt;${VERY_ROUGH_METRES} m uncertainty`);
     const pt=(key:string)=>portuguese[key]??key;
     expect(portuguese[VERY_ROUGH_LABEL]).toBeTruthy();expect(portuguese[VERY_ROUGH_NOTICE]).toBeTruthy();
     expect(veryRoughText(VERY_ROUGH_NOTICE,pt)).toContain(`mais de ${VERY_ROUGH_METRES} m`);
     expect(veryRoughText(VERY_ROUGH_NOTICE,key=>key)).not.toContain('{metres}');
     const translated=renderToStaticMarkup(<ExplorerProvider t={pt} locale="pt-PT"><MapLegend open onOpenChange={()=>{}} content={content}/></ExplorerProvider>);
-    expect(translated).toContain(`Muito aproximado · o croqui está a mais de ${VERY_ROUGH_METRES} m`);
+    expect(translated).toContain(`Muito aproximado · &gt;${VERY_ROUGH_METRES} m de incerteza`);
     const symbol=renderToStaticMarkup(<VeryRoughSymbol/>);
     // The marker's own artwork, then its two rings: the grey sketch ring and the dashed one beyond it.
     const rings=[...symbol.matchAll(/<circle[^>]*fill="none"[^>]*>/gu)].map(match=>match[0]).slice(-2);

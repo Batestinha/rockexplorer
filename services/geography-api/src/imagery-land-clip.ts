@@ -1,10 +1,11 @@
-import {polygonBounds,type RockdevNationalMapCatalog,type GeographicBounds} from '@topomare/geography-contracts';
+import {polygonBounds,type RockdevNationalMapCatalog} from '@topomare/geography-contracts';
 import type {MapWaterReader} from '@topomare/geography-map-delivery';
 import sharp from 'sharp';
 import type {DatabasePool} from './database.js';
 import {budgetOverlayTileRead} from './map-read-budget.js';
 import {MemoryBoundedCache} from './memory-bounded-cache.js';
 const SIZE=256;
+type GeographicBounds=ReturnType<typeof polygonBounds>[number];
 type Mask={kind:'pass'}|{kind:'empty'}|{kind:'mask';png:Buffer};
 // Subpixel precision avoids quantizing the border to a 256-pixel staircase.
 const MASK_SQL=`WITH box AS NOT MATERIALIZED(SELECT ST_TileEnvelope($2,$3,$4) g)
@@ -19,8 +20,14 @@ type Query=Pick<DatabasePool,'query'>;
 export type MaskRow={kind:string;svg:string|null};
 /** Land drawn white, then water drawn black: parts need no union, which fails on national geometry. */
 export function maskSvg(rows:readonly MaskRow[],mapWater:readonly string[]=[]){
-  const paths=rows.flatMap(row=>row.svg?[`<path d="${row.svg}" fill="${row.kind==='water'?'#000':'#fff'}" fill-rule="evenodd"/>`]:[]);
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${SIZE}" height="${SIZE}" viewBox="0 0 ${SIZE} ${SIZE}"><rect width="${SIZE}" height="${SIZE}" fill="#000"/><g transform="scale(1,-1)">${paths.join('')}</g>${mapWater.map(d=>`<path d="${d}" fill="#000" fill-rule="evenodd"/>`).join('')}</svg>`;
+  // Render same-winding parts as one path: antialiasing each subdivided piece separately
+  // would leave translucent seams across otherwise solid interior tiles.
+  const paths=(['land','water'] as const).map(kind=>{
+    const d=rows.filter(row=>row.kind===kind&&row.svg).map(row=>row.svg).join(' ');
+    return d?`<path d="${d}" fill="${kind==='water'?'#000':'#fff'}" fill-rule="nonzero"/>`:'';
+  });
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${SIZE}" height="${SIZE}" viewBox="0 0 ${SIZE} ${SIZE}"><rect width="${SIZE}" height="${SIZE}" fill="#000"/><g transform="scale(1,-1)">${paths.join('')}</g>${mapWater.length?`<path d="${mapWater.join(' ')}" fill="#000" fill-rule="nonzero"/>`:''}</svg>`;
+
 }
 export function tileLonLatBounds(z:number,x:number,y:number){
   const n=2**z,latitude=(row:number)=>Math.atan(Math.sinh(Math.PI*(1-2*row/n)))*180/Math.PI;

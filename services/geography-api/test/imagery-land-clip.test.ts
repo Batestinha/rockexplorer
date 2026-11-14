@@ -11,6 +11,10 @@ describe('imagery land clip',()=>{
   expect((await buildMask([])).kind).toBe('empty');
   expect((await buildMask([{kind:'land',svg:all},{kind:'water',svg:all}])).kind).toBe('empty');
  });
+ it('joins subpixel subdivision edges without an interior seam',async()=>{
+  const left='M0 0L127.3 0L127.3 -256L0 -256Z',right='M127.3 0L256 0L256 -256L127.3 -256Z';
+  expect((await buildMask([{kind:'land',svg:left},{kind:'land',svg:right}])).kind).toBe('pass');
+ });
  it('cuts photo pixels over water and outside land',async()=>{
   const bytes=await photo(),mask=await buildMask([{kind:'land',svg:leftHalf},{kind:'water',svg:corner}]);expect(mask.kind).toBe('mask');
   const clipped=await clipToMask(bytes,mask);
