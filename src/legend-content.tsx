@@ -60,7 +60,7 @@ export interface ExplorerLegendInput extends Omit<ExplorerLegendContent,'groups'
   places?:PlacesLegendOptions|false|undefined;
   /** The lifecycle group, after the places and the application's groups; false to leave it out. */
   lifecycle?:LifecycleLegendOptions|false|undefined;
-  /** Application groups placed between the places and the lifecycle stages. */
+  /** Application groups placed between the places and the development stages. */
   groups?:readonly LegendGroup[]|undefined;
 }
 
@@ -116,7 +116,7 @@ export function lifecycleLegendGroup(options:LifecycleLegendOptions={}):LegendGr
   return {key:'lifecycle',title:'Development stages',help:options.description??LEGEND_LIFECYCLE_DESCRIPTION,toggle:options.toggle,body:<LifecycleLegendBody {...options}/>};
 }
 
-/** Build the legend's content: places, the application's groups, lifecycle stages, then the map's own sections. */
+/** Build the legend's content: places, the application's groups, development stages, then the map's own sections. */
 export function explorerLegendContent({places={},lifecycle={},groups=[],...rest}:ExplorerLegendInput):ExplorerLegendContent {
   return {...rest,groups:[
     ...(places===false?[]:[placesLegendGroup(places)]),

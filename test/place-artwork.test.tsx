@@ -29,7 +29,7 @@ describe('place artwork',()=>{
   });
   it('names the development stages without Scouted, and the machine status Opportunities',()=>{
     expect(Object.keys(lifecyclePresentation)).not.toContain('SCOUTED');
-    expect(lifecyclePresentation.DEVELOPMENT_STARTED.label).toBe('In development · early');
+    expect(lifecyclePresentation.DEVELOPMENT_STARTED.label).toBe('Early');
     expect(candidateStatusPresentation.UNREVIEWED.label).toBe('Opportunities');
   });
   it('never draws a lifecycle badge on a search area or an opportunity',()=>{
