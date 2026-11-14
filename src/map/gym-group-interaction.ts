@@ -10,7 +10,7 @@ export function activateGymGroup(map:LibreMap,point:PointLike,places:readonly Hi
   const node=buildMapNodesV1(places,map.getZoom(),mapHierarchyViewport(map,places,bottomInset),expansion,options).find(node=>node.key===key);
   if(!node||!isCountGroup(node))return true;
   if(node.nextExpansionZoom!==null){if(node.kind==='COUNT_GROUP'&&node.area)exploreMapNode(map,node,bottomInset===undefined?{}:{bottomInset});
-    else map.easeTo({center:node.point,zoom:node.nextExpansionZoom,duration:350});}
+    else map.easeTo({center:node.point,zoom:Math.max(map.getZoom(),node.nextExpansionZoom),duration:350});}
   else choose(node);
   return true;
 }

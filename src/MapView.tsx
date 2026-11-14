@@ -5,9 +5,10 @@ import {updateHitHighlight} from './map/hit-highlight.js';
 import {setMapSourceData} from './map/source-data.js';
 import {attachAccessPresentation,ACCESS_SOURCE,ACCESS_PATH_LAYER,type ExplorerAccess,type ExplorerApproachLine,type ExplorerParkingMarker} from './map/access-presentation.js';
 import {updateContainerFootprints,CONTAINER_SOURCE,type MapContainerFootprint,type ContainerBoundaryColors} from './map/container-footprints.js';
-import {exploreMapNode,mapHierarchyViewport,OBJECT_SELECTION_ZOOM} from './map/selection-camera.js';
+import {exploreMapNode,focusMapObject,mapHierarchyViewport,placeSelection,type MapExploreOptions} from './map/selection-camera.js';
+import {SelectionCameraIntent} from './map/camera-intent.js';
 import type {MapNodeV1} from './map/hierarchy.js';
-import {useEffect,useLayoutEffect,useRef,useState,type ReactNode} from 'react';
+import {useEffect,useLayoutEffect,useMemo,useRef,useState,type ReactNode} from 'react';
 import {Alert,Button} from 'antd';
 import maplibregl,{type Map as LibreMap,type MapMouseEvent,type StyleSpecification,type GeoJSONSource,type LngLatBoundsLike,type PaddingOptions,type PointLike} from 'maplibre-gl';
 import {MapCanvas} from './MapCanvas.js';
@@ -52,7 +53,7 @@ export type MapViewProps={
   /** Resolves a marker click to its hierarchy node (a place, or the group overlapping it at this zoom) instead of a bare id. */onNodeSelect?:((node:MapNodeV1)=>void)|undefined;
   /** Which places compete for the overlap of a clicked place; all of them unless the application narrows it. */selectionPeers?:((clicked:FootprintPlace,other:FootprintPlace)=>boolean)|undefined;
   /** The count group fanned out so its members can be chosen. */fanNode?:MapNodeV1|undefined;
-  exploreNode?:{node:MapNodeV1;revision:number;fitBounds?:boolean;maximumZoom?:number;direction?:'open'|'close'}|undefined;
+  exploreNode?:({node:MapNodeV1;revision:number}&MapExploreOptions)|undefined;
   frameRequests?:readonly MapFrameRequest[]|undefined;focusRequests?:readonly MapFocusRequest[]|undefined;
   onCamera?:(camera:ExplorerCamera)=>void;onBounds?:(bounds:[number,number,number,number],viewport?:MapNodeViewportBoundsV1)=>void;
   /** Every settled camera, including ones the map moved itself, with the hierarchy viewport above the inset. */onViewport?:((viewport:MapNodeViewportBoundsV1&{zoom:number},camera:ExplorerCamera)=>void)|undefined;
@@ -70,7 +71,11 @@ export type MapViewProps={
   onAccessLine?:((line:ExplorerApproachLine,event:MapMouseEvent)=>void)|undefined;
   footprints?:readonly MapContainerFootprint[]|undefined;
   containerColors?:ContainerBoundaryColors|undefined;highlightedColor?:string|undefined;
-  selectionNode?:{node:MapNodeV1;maximumZoom?:number}|undefined;
+  /** Identity is available before geometry, so navigation can cancel a pending selection. */
+  cameraSelectionKey?:string|null|undefined;
+  /** Increment on a deliberate selection action, including reopening the same object. Never on data arrival. */
+  selectionRevision?:number|undefined;
+  selectionNode?:({node:MapNodeV1}&MapExploreOptions)|undefined;
   distancePoints?:readonly [number,number][]|undefined;highlightedGeometry?:GeoJSON.Geometry|undefined;navigation?:NavigationState|undefined;onNavigationPan?:(()=>void)|undefined;
   /** The travel mode behind the follow camera's zoom. */navigationMode?:'walking'|'cycling'|'car'|undefined;
   /** Lets the camera pitch (guidance, terrain); otherwise the map stays flat. */allowPitch?:boolean|undefined;maxPitch?:number|undefined;
@@ -88,8 +93,19 @@ export function MapView(props:MapViewProps){
   const placeData=useRef<{input:MapViewProps['featuresAt']|MapViewProps['features'];camera:string;selected:MapViewProps['selectedId'];data:GeoJSON.FeatureCollection}|undefined>(undefined);
   const handoff=useRef<number|undefined>(undefined),draft=useRef<maplibregl.Marker|undefined>(undefined),labels=useRef(t);labels.current=t;
   const lastStyle=useRef(props.style);
+  const selectionCamera=useRef(new SelectionCameraIntent());
+  const selectionKey=props.cameraSelectionKey===undefined?props.selectedId:props.cameraSelectionKey;
+  // Opening a painted place must not wait for the application's detail request.
+  // Custom record families supply their own selection node when their geometry is ready.
+  const selectionNode=useMemo(()=>{
+    if(props.selectionNode)return props.selectionNode;
+    if(selectionKey!==props.selectedId)return undefined;
+    const place=props.hierarchyPlaces?.find(place=>place.placeId===props.selectedId);
+    return place?placeSelection(place):undefined;
+  },[props.selectionNode,props.hierarchyPlaces,props.selectedId,selectionKey]);
   const touch=useMobileMapContextMenu((x,y)=>{const instance=map.current;if(!instance)return;const b=instance.getContainer().getBoundingClientRect(),point=instance.unproject([x-b.left,y-b.top]);latest.current.onContextPoint?.({coordinate:[point.lng,point.lat],x,y});},element=>element.tagName==='CANVAS');
   useLayoutEffect(()=>{latest.current=props;});
+  useLayoutEffect(()=>{if(selectionCamera.current.select(selectionKey,props.selectionRevision))map.current?.stop();},[selectionKey,props.selectionRevision]);
   const viewport=(instance:LibreMap)=>mapHierarchyViewport(instance,latest.current.hierarchyPlaces??[],latest.current.bottomInset);
   const update=()=>{
     const instance=map.current;if(!instance?.getLayer('background'))return;
@@ -122,7 +138,7 @@ export function MapView(props:MapViewProps){
     }else setMapSourceData(instance.getSource('rockexplorer-distance') as GeoJSONSource,measurement);
     updateHitHighlight(instance,p.highlightedGeometry,p.highlightedColor);
     if(p.navigation){applyNavigationMap(instance,p.navigation);
-      if(p.navigation.route&&p.navigation.route!==lastRoute.current&&!p.navigation.follow){const bounds=p.navigation.route.bbox;instance.fitBounds([[bounds.sw.lng,bounds.sw.lat],[bounds.ne.lng,bounds.ne.lat]],{padding:70,maxZoom:17});}lastRoute.current=p.navigation.route;}
+      if(p.navigation.route&&p.navigation.route!==lastRoute.current&&!p.navigation.follow){selectionCamera.current.cancel();const bounds=p.navigation.route.bbox;instance.fitBounds([[bounds.sw.lng,bounds.sw.lat],[bounds.ne.lng,bounds.ne.lat]],{padding:70,maxZoom:17});}lastRoute.current=p.navigation.route;}
     p.onFrame?.(instance);
   };
   /** A marker click picks the highest-priority place under the pointer, then its overlap group when the application resolves nodes. */
@@ -164,6 +180,7 @@ export function MapView(props:MapViewProps){
         localizeMapControls(instance.getContainer(),labels.current);latest.current.onStyleReady?.(instance);setRevision(n=>n+1);report();});
       const hitLayers=['rockdev-places',GYM_GROUP_MARKER_LAYER,ACCESS_PATH_LAYER,CONTAINER_SOURCE+'-fill',CONTAINER_SOURCE+'-line',CONTAINER_SOURCE+'-sketch'];
       instance.on('click',event=>{if(touch.suppressNative())return;
+        selectionCamera.current.cancel();
         const coordinate:[number,number]=[event.lngLat.lng,event.lngLat.lat],detail={point:event.point,originalEvent:event.originalEvent};
         latest.current.onContextPoint?.(undefined);
         if(latest.current.onMapPoint?.(coordinate,detail))return;
@@ -199,9 +216,8 @@ export function MapView(props:MapViewProps){
         if(hit)latest.current.onSelect(hit.id);else latest.current.onUnhandledClick?.(coordinate,detail);});
       instance.on('contextmenu',event=>{event.preventDefault();if(touch.suppressNative())return;const box=instance.getContainer().getBoundingClientRect();latest.current.onContextPoint?.({coordinate:[event.lngLat.lng,event.lngLat.lat],x:box.left+event.point.x,y:box.top+event.point.y});});
       instance.on('mousemove',event=>{if(instance.isMoving())return;const layers=[...hitLayers,OVERLAP_FAN_MARKER_LAYER,...(latest.current.hoverLayers??[])].filter(id=>instance.getLayer(id));instance.getCanvas().style.cursor=latest.current.cursor||(layers.length&&instance.queryRenderedFeatures(event.point,{layers}).length?'pointer':'');});
-      const manual=(event:{originalEvent?:unknown})=>{if(event.originalEvent){privateCamera.current=false;centred.current=false;latest.current.onNavigationPan?.();}};
-      instance.on('dragstart',manual);instance.on('zoomstart',manual);instance.on('rotatestart',manual);
-      instance.on('movestart',()=>latest.current.onContextPoint?.(undefined));
+      const manual=(event:{originalEvent?:unknown})=>{if(event.originalEvent){selectionCamera.current.cancel();privateCamera.current=false;centred.current=false;latest.current.onNavigationPan?.();}};
+      instance.on('movestart',event=>{manual(event);latest.current.onContextPoint?.(undefined);});
       instance.on('moveend',()=>{update();report();});
       const detach=latest.current.attach?.(instance);
       return()=>{access.current?.dispose();access.current=undefined;detachLocation?.();releaseRecovery();draft.current?.remove();draft.current=undefined;detach?.();};
@@ -218,40 +234,43 @@ export function MapView(props:MapViewProps){
     if(latest.current.onViewport&&props.active!==false){const c=instance.getCenter();latest.current.onViewport({...view,zoom:instance.getZoom()},{center:[c.lng,c.lat],zoom:instance.getZoom(),bearing:instance.getBearing(),pitch:instance.getPitch()});}
   },[props.hierarchyPlaces,props.bottomInset,revision]);
   useEffect(()=>{const instance=map.current,request=props.cameraRequest;if(!instance||props.active===false)return;instance.resize();
-    if(!request||handoff.current===request.revision)return;handoff.current=request.revision;privateCamera.current=false;centred.current=false;
-    props.onCameraRequest?.(request);instance.stop();instance.jumpTo({center:request.center,zoom:request.zoom,bearing:request.bearing,pitch:0});
+    if(!request||handoff.current===request.revision)return;const replacesCamera=handoff.current!==undefined;handoff.current=request.revision;privateCamera.current=false;centred.current=false;
+    if(replacesCamera)selectionCamera.current.cancel();props.onCameraRequest?.(request);instance.stop();instance.jumpTo({center:request.center,zoom:request.zoom,bearing:request.bearing,pitch:0});
   },[props.active,props.cameraRequest,revision]);
   useEffect(()=>{const instance=map.current;if(!instance||!props.navigation)return;
+    if(props.navigation.follow)selectionCamera.current.cancel();
     followNavigationMap(instance,props.navigation,{mode:props.navigationMode,compassHeading:props.locationSource?.getSnapshot().heading});},[props.navigation]);
   const lastOverview=useRef(0);
-  useEffect(()=>{const instance=map.current,revision=props.navigation?.overview??0;if(!instance||revision===lastOverview.current)return;lastOverview.current=revision;if(revision&&props.navigation)overviewNavigationMap(instance,props.navigation);},[props.navigation?.overview,revision]);
+  useEffect(()=>{const instance=map.current,revision=props.navigation?.overview??0;if(!instance||revision===lastOverview.current)return;lastOverview.current=revision;if(revision&&props.navigation){selectionCamera.current.cancel();overviewNavigationMap(instance,props.navigation);}},[props.navigation?.overview,revision]);
   useEffect(()=>{const instance=map.current;if(!instance)return;instance.setMaxPitch(props.allowPitch?props.maxPitch??60:0);if(!props.allowPitch&&instance.getPitch())instance.easeTo({pitch:0,duration:300});},[props.allowPitch,props.maxPitch,revision]);
   useEffect(()=>{if(map.current)map.current.getCanvas().style.cursor=props.cursor??'';},[props.cursor]);
-  const focused=useRef<string|null|undefined>(undefined);
-  // Dismissing a selection only clears its focus identity; the camera stays where the user left it.
-  useEffect(()=>{if(!props.selectedId){focused.current=null;return;}
+  // Data, access, resize and style updates do not create a second camera intention.
+  useEffect(()=>{
     const instance=map.current,bounds=geometryBounds(props.selectedGeometry);
-    const focusKey=props.selectedId+':'+JSON.stringify(props.selectionNode?.node.containerBounds??props.selectionNode?.node.bounds??bounds);
-    if(!instance||!bounds||focused.current===focusKey)return;focused.current=focusKey;privateCamera.current=false;centred.current=false;
-    if(props.selectionNode){exploreMapNode(instance,props.selectionNode.node,{fitBounds:true,...(props.selectionNode.maximumZoom!==undefined?{maximumZoom:props.selectionNode.maximumZoom}:{}),...(props.bottomInset!==undefined?{bottomInset:props.bottomInset}:{})});return;}
-    if(bounds[0]===bounds[2]&&bounds[1]===bounds[3])instance.easeTo({center:[bounds[0],bounds[1]],zoom:OBJECT_SELECTION_ZOOM,duration:300});
-    else instance.fitBounds([[bounds[0],bounds[1]],[bounds[2],bounds[3]]],{padding:65,maxZoom:18,duration:350});
-  },[props.selectedId,props.selectedGeometry,props.selectionNode,revision]);
+    if(!instance||!instance.getLayer('background')||props.active===false||(!selectionNode&&!bounds)||!selectionCamera.current.consume(selectionKey))return;
+    privateCamera.current=false;centred.current=false;instance.stop();
+    if(selectionNode){exploreMapNode(instance,selectionNode.node,{fitBounds:true,...selectionNode,...(props.bottomInset!==undefined?{bottomInset:props.bottomInset}:{})});return;}
+    if(bounds)focusMapObject(instance,[(bounds[0]+bounds[2])/2,(bounds[1]+bounds[3])/2],props.bottomInset);
+  },[selectionKey,props.selectionRevision,props.selectedGeometry,selectionNode,props.active,props.bottomInset,revision]);
   const explored=useRef<number|undefined>(undefined);
-  useEffect(()=>{const instance=map.current,request=props.exploreNode;if(!instance||props.active===false||!request||request.node.nextExpansionZoom===null||explored.current===request.revision)return;
-    explored.current=request.revision;privateCamera.current=false;centred.current=false;
-    exploreMapNode(instance,request.node,{fitBounds:request.fitBounds??false,...(request.direction?{direction:request.direction}:{}),...(request.maximumZoom!==undefined?{maximumZoom:request.maximumZoom}:{}),...(props.bottomInset!==undefined?{bottomInset:props.bottomInset}:{})});
+  useEffect(()=>{const instance=map.current,request=props.exploreNode;if(!instance||!instance.getLayer('background')||props.active===false||!request||request.node.nextExpansionZoom===null||explored.current===request.revision)return;
+    explored.current=request.revision;
+    if(props.selectedId&&request.node.kind==='PLACE'&&request.direction!=='close'&&request.intent!=='overview'){
+      if(request.node.placeId!==props.selectedId||!selectionCamera.current.consume(selectionKey))return;
+    }else selectionCamera.current.cancel();
+    privateCamera.current=false;centred.current=false;instance.stop();
+    exploreMapNode(instance,request.node,{...request,...(props.bottomInset!==undefined?{bottomInset:props.bottomInset}:{})});
     const c=instance.getCenter();latest.current.onViewport?.({...viewport(instance),zoom:instance.getZoom()},{center:[c.lng,c.lat],zoom:instance.getZoom(),bearing:instance.getBearing(),pitch:instance.getPitch()});
   },[props.exploreNode?.revision,props.active,revision]);
   const framed=useRef(new Map<string|number,true>()),focusedKeys=useRef(new Map<string|number,true>());
   useEffect(()=>{const instance=map.current;if(!instance||props.active===false)return;
     for(const request of props.frameRequests??[]){if(framed.current.has(request.key)||!request.coordinates.length)continue;framed.current.set(request.key,true);
-      const bounds=new maplibregl.LngLatBounds();for(const coordinate of request.coordinates)bounds.extend(coordinate);
+      selectionCamera.current.cancel();const bounds=new maplibregl.LngLatBounds();for(const coordinate of request.coordinates)bounds.extend(coordinate);
       instance.fitBounds(bounds as LngLatBoundsLike,{padding:request.padding??40,maxZoom:request.maxZoom??18,duration:request.duration??250});}
   },[props.frameRequests,props.active,revision]);
   useEffect(()=>{const instance=map.current;if(!instance||props.active===false)return;
     for(const request of props.focusRequests??[]){if(focusedKeys.current.has(request.key))continue;focusedKeys.current.set(request.key,true);privateCamera.current=false;centred.current=false;
-      instance.easeTo({center:request.center,zoom:request.zoom??Math.max(instance.getZoom(),request.minimumZoom??instance.getZoom()),...(request.offset?{offset:request.offset}:{}),duration:request.duration??500});}
+      selectionCamera.current.cancel();instance.easeTo({center:request.center,zoom:request.zoom??Math.max(instance.getZoom(),request.minimumZoom??instance.getZoom()),...(request.offset?{offset:request.offset}:{}),duration:request.duration??500});}
   },[props.focusRequests,props.active,revision]);
   useEffect(()=>{const instance=map.current,point=props.draftMarker;if(!instance)return;
     if(!point){draft.current?.remove();draft.current=undefined;return;}
@@ -260,10 +279,12 @@ export function MapView(props:MapViewProps){
     else draft.current.setLngLat(point);
   },[props.draftMarker?.[0],props.draftMarker?.[1],revision]);
   useEffect(()=>{const fix=props.locationRecenterRequest?.fix,instance=map.current;if(!fix||!instance)return;privateCamera.current=true;centred.current=true;
+    selectionCamera.current.cancel();
     const pixels=Math.max(48,Math.min(instance.getContainer().clientWidth,instance.getContainer().clientHeight)*.3),m=40075016.686/512*Math.cos(fix.coordinate[1]*Math.PI/180);
     instance.easeTo({center:fix.coordinate,zoom:fix.accuracy>50?Math.max(0,Math.min(16,Math.log2(m*pixels/fix.accuracy))):16,duration:300});
   },[props.locationRecenterRequest,revision]);
   useEffect(()=>{const entry=props.geographicSelection,instance=map.current;if(!entry||!instance||props.active===false)return;privateCamera.current=false;centred.current=false;
+    selectionCamera.current.cancel();
     const marker=new maplibregl.Marker({color:'#315c85'}).setLngLat(entry.location.coordinates).addTo(instance);marker.getElement().setAttribute('aria-label',t('Map place')+': '+(entry.name??''));
     if(entry.bounds){const b=entry.bounds;instance.fitBounds([[b.west,b.south],[b.east,b.north]],{padding:60,maxZoom:17,duration:500});}
     else instance.easeTo({center:entry.location.coordinates,zoom:Math.max(instance.getZoom(),15),duration:500});

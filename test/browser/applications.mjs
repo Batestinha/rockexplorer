@@ -6,6 +6,7 @@ import {resolve,extname,sep} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {chromium,firefox} from 'playwright-core';
 import {findMountedAccessMap} from './mounted-access-map.mjs';
+import {cameraJourneys} from './camera-journeys.mjs';
 const rd=resolve(process.env.ROCKDEV_CHECKOUT??'../rockdev'),db=resolve(process.env.ROCKDB_CHECKOUT??'../rockdb'),proof=resolve(process.env.PARITY_EVIDENCE??'../evidence/browser');
 await mkdir(proof,{recursive:true});
 process.chdir(rd);
@@ -90,10 +91,13 @@ let browser;
 try{
  const engines=process.env.PARITY_ENGINES==='both'?['chromium','firefox']:[process.env.PARITY_ENGINES??'chromium'];
  for(const engine of engines){
-  browser=await (engine==='firefox'?firefox:chromium).launch({headless:process.env.PARITY_HEADED!=='yes',...(engine==='chromium'?{executablePath:process.env.CHROMIUM_PATH??'/usr/bin/chromium-browser',args:['--no-sandbox','--use-angle=swiftshader','--enable-unsafe-swiftshader','--disable-dev-shm-usage']}:{firefoxUserPrefs:{'webgl.force-enabled':true,'gfx.webrender.software':process.env.PARITY_HEADED!=='yes'}} )});
+  browser=await (engine==='firefox'?firefox:chromium).launch({headless:process.env.PARITY_HEADED!=='yes',...(engine==='chromium'?{...(process.env.PARITY_BUNDLED_BROWSER==='yes'?{}:{executablePath:process.env.CHROMIUM_PATH??'/usr/bin/chromium-browser'}),args:['--no-sandbox','--use-angle=swiftshader','--enable-unsafe-swiftshader','--disable-dev-shm-usage']}:{firefoxUserPrefs:{'webgl.force-enabled':true,'gfx.webrender.software':process.env.PARITY_HEADED!=='yes'}} )});
   {const probe=await browser.newPage();assert(await probe.evaluate(()=>Boolean(document.createElement('canvas').getContext('webgl2'))),engine+' fixture requires WebGL2');await probe.close();}
   for(const mobile of (process.env.PARITY_MOBILE==='no'?[false]:[false,true]))for(const app of (process.env.PARITY_APPS?.split(',')??['rockdev','rockdb',...(reference?['reference']:[])])){
    const context=await browser.newContext({viewport:mobile?{width:390,height:844}:{width:1440,height:1000},serviceWorkers:'block',hasTouch:mobile}),page=await context.newPage(),errors=[];
+   // Camera journeys use local synthetic HTTP. Chromium reports offline in a
+   // network-isolated container even though those loopback requests succeed.
+   if(process.env.PARITY_CAMERA_ONLY==='yes')await context.addInitScript(()=>Object.defineProperty(Navigator.prototype,'onLine',{configurable:true,get:()=>true}));
    await context.addInitScript(theme=>{localStorage.setItem('topomare-ui-preferences-v1',JSON.stringify({version:1,theme,language:'en'}));},process.env.PARITY_THEME??'dark');
    page.setDefaultTimeout(30000);page.on('pageerror',e=>errors.push(e.message));page.on('response',r=>{if(r.status()>=400&&r.url().includes('/api/'))console.log(name+' HTTP '+r.status()+' '+new URL(r.url()).pathname);});page.on('console',m=>{if(['error'].includes(m.type()))console.log(app+' console: '+m.text());});
    await page.route('https://rockdevdraw.topomare.de/**',r=>{const response=drawpile.respond(r.request().url());return r.fulfill({body:response.body,contentType:response.type,headers:isolatedBrowserHeaders});});
@@ -131,6 +135,10 @@ try{
    const parcels={schemaVersion:1,status:'NO_MATCH',observedAt:'2026-10-22T12:00:00Z',sourceUrl:'https://snic.dgterritorio.gov.pt/',viewerUrl:'https://snic.dgterritorio.gov.pt/',message:null,parcels:[]};
    for(const [pattern,value] of [['**/api/v1/explorer/inspect/icnf',icnf],['**/api/v1/rockdev/icnf-overlay/identify',icnf],['**/api/v1/explorer/inspect/classification',land],['**/api/v1/explorer/inspect/ownership',land],['**/api/v1/rockdev/land-context',land],['**/api/v1/explorer/inspect/cadastral',parcels],['**/api/v1/rockdev/cadastral-context',parcels]])await page.route(pattern,r=>r.fulfill({json:value}));
    try{
+    if(process.env.PARITY_CAMERA_ONLY==='yes'){
+      const journeys=await cameraJourneys({page,app,mobile,base:app==='rockdev'?dev.base:dbBase,sectorId:app==='rockdev'?phoneSector.placeId:dbId(2),areaId:app==='rockdev'?accessArea.placeId:dbId(1),boulderId:app==='rockdev'?'30000000-0000-4000-8000-000000000099':dbId(3),areaDetail:app==='rockdev'?{schemaVersion:6,contract:'topomare.rockdev.place-detail.v6',place:accessArea,ancestorChain:[],capabilities:Object.fromEntries(['rename','lifecycle','position','geometry'].map(key=>[key,{transport:'DIRECT'}]))}:undefined});
+      assert.deepEqual(errors,[]);report.cases.push({name,passed:true,journeys});await context.close();continue;
+    }
     if(process.env.PARITY_MEDIA_ONLY==='yes'){
       await page.goto(app==='rockdev'?dev.base+'/?view=map&place=30000000-0000-4000-8000-000000000099&tab=media&map=-9.09%2C38.44%2C17%2C0':dbBase+'/?view=map&selected='+dbId(3)+'&tab=media&lng=-9.09&lat=38.44&zoom=17',{waitUntil:'networkidle'});
       const host=page.locator('.explorer-panel-host:visible');await page.locator('.rockexplorer-topo-card').nth(1).waitFor();
