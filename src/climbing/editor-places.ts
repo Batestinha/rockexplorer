@@ -23,12 +23,14 @@ const Common={placeId:RecordIdSchema,name:z.string().min(1).max(240),parentPlace
   aggregateRevision:Revision,geometryRevision:Revision,management:Management,
   createdAt:z.null(),updatedAt:z.string().datetime({offset:true}),record:ClimbingRecordSchema,
   characteristics:z.array(ClimbingCharacteristicReadSchema).max(32),
+  prospect:z.object({origin:z.enum(['MANUAL','CANDIDATE']),areaType:z.null(),foundBoulders:z.number().int().nonnegative(),target:z.enum(['BOULDERS','CLIFFS'])}).strict().optional(),
   sketch:z.boolean().optional(),facility:FacilityDetailsSchema.optional(),protectionStyle:ProtectionStyleSchema.optional(),disciplineMix:DisciplineMixSchema.optional()};
 export type ClimbingEditorPlaceCommon={placeId:string;name:string;parentPlaceId:string|null;depth:number;
   lifecycle:ClimbingRecord['stage'];source:'ROCKEXPLORER';aggregateRevision:number;geometryRevision:number;
   management:{renameMode:'DIRECT';deletion:{status:'ALLOWED';blockers:[]}|{status:'BLOCKED';blockers:['ALREADY_DELETED']}};
   createdAt:null;updatedAt:string;record:ClimbingRecord;characteristics:CharacteristicReadValue[];
   /** The position is only the arrangement of a guide's sketch around an anchor: drawn so, not surveyed. */
+  prospect?:{origin:'MANUAL'|'CANDIDATE';areaType:null;foundBoulders:number;target:'BOULDERS'|'CLIFFS'}|undefined;
   sketch?:boolean|undefined;facility?:FacilityDetails|undefined;protectionStyle?:ProtectionStyle|undefined;disciplineMix?:DisciplineMix|undefined};
 export type ClimbingEditorPlace=ClimbingEditorPlaceCommon&(
   {kind:'REGION'|'AREA'|'SECTOR'|'SEARCH_AREA'|'PLACE'|'CLIFF'|'CLIMBING_FACILITY';labelPoint:ClimbingRecord['spatial']['point'];
@@ -133,6 +135,7 @@ export class ClimbingEditorPlacesIndex{
     }
     const common={placeId:r.id,name:r.name,parentPlaceId:r.parentId,depth:lineage.length-1,lifecycle:r.stage,source:'ROCKEXPLORER',
       aggregateRevision:r.revision,geometryRevision:r.revision,createdAt:null,updatedAt:item.updatedAt,record:r,characteristics:[...values.values()],
+      ...(r.kind==='SEARCH_AREA'?{prospect:{origin:'MANUAL' as const,areaType:null,foundBoulders:r.searchArea?.consumption?.outcome==='SUCCEEDED'&&r.searchArea.consumption.placeKind==='BOULDER'?1:0,target:r.searchArea?.target==='CLIFF'?'CLIFFS' as const:'BOULDERS' as const}}:{}),
       ...(r.spatial.precision==='SKETCH'?{sketch:true}:{}),
       disciplineMix:this.index.disciplineMix(r.id),
       ...(r.kind==='CLIFF'?{protectionStyle:item.details.protectionStyle}:{}),...(r.facility?{facility:r.facility}:{}),
@@ -180,6 +183,7 @@ export class ClimbingEditorPlacesIndex{
     for(const node of nodes){
       const id=node.mapPlaceId;if(!id||selected.has(id))continue;
       const item=this.index.item(id)!;
+      if(query.view==='VIEWPORT'&&(this.index.records.get(id)?.searchArea?.consumption?.outcome==='SUCCEEDED'||item.path.some(part=>this.index.records.get(part.id)?.stage==='ARCHIVED')))continue;
       if(query.view==='CHILDREN'&&item.parentId!==parent)continue;
       const depth=root?item.path.findIndex(p=>p.id===root):-1;
       if(root&&depth<0||query.view==='TREE'&&item.path.length-1-(root?depth:0)>query.maximumDepth)continue;

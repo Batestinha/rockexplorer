@@ -39,3 +39,7 @@ Both consumers must install the same immutable release artifact and integrity.
 
 Follow the host resource-hygiene instructions. Record and remove exact temporary
 resources; retain published release artifacts.
+
+## Discovery and climbing-place distinction
+
+Follow the shared [discovery lead contract](https://github.com/Batestinha/rockexplorer/blob/main/docs/discovery-leads.md). Boulders, cliffs and gyms are climbing places. Busted belongs only to opportunities and search areas. Successful area containment or direct conversion consumes the lead and retains provenance on the resulting place; successful leads have no map visibility toggle. Separate legend toggles expose only busted search areas and busted opportunities. Archived climbing places never appear on the map.

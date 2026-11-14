@@ -1,5 +1,8 @@
 # One climbing system
 
+The current climbing-place/discovery-lead distinction is defined by the [shared discovery contract](https://github.com/Batestinha/rockexplorer/blob/main/docs/discovery-leads.md): Busted is a negative lead outcome; successful containment/conversion retains lineage on the resulting climbing place. Archived climbing places are never map-visible.
+
+
 ## RockSuite climb delivery direction 2026-11-14
 
 RockSuite is the collective name for Rockingest, Rockexplorer, RockDev and RockDB,

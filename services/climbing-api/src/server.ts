@@ -37,7 +37,7 @@ const Params=z.object({id:RecordIdSchema}).strict();
 const IncludeArchived=z.enum(['true','false']).default('false').transform(value=>value==='true');
 
 export function createClimbingServer(input:{store:CoreStore;authorization:AuthorizationProvider;
-  clients:z.infer<typeof ClientsSchema>;ready?:()=>Promise<void>;tls?:{key:string;cert:string};
+  clients:z.infer<typeof ClientsSchema>;discoveryOrigins?:Pick<ClimbingStore,'discoveryOrigins'>;ready?:()=>Promise<void>;tls?:{key:string;cert:string};
   maintenanceClients?:z.infer<typeof MaintenanceClientsSchema>;
   mediaProof?:MediaProofProvider;
   climbIntake?:Pick<ClimbLedger,'receive'|'receipt'>;
@@ -127,6 +127,15 @@ export function createClimbingServer(input:{store:CoreStore;authorization:Author
     if(version===2&&caller.id!=='rockdb-community')throw new AuthorizationFailure(403);
     const q=z.object({after:z.string().regex(/^\d{1,19}$/u).default('0'),limit:z.coerce.number().int().min(1).max(250).default(100)}).strict().parse(request.query);
     return version===1?input.store.replica(caller.id,q.after,q.limit):input.store.replica(caller.id,q.after,q.limit,2);
+  });
+  server.post('/internal/v1/climbing/discovery-origins',async request=>{
+    const header=request.headers.authorization;
+    if(request.headers.cookie||request.headers['x-topomare-climbing-credential']||typeof header!=='string'||!/^Bearer [A-Za-z0-9_-]{43}$/u.test(header))throw new AuthorizationFailure(401);
+    const sha=createHash('sha256').update(header.slice(7)).digest(),caller=maintenance.find(c=>timingSafeEqual(sha,Buffer.from(c.tokenSha256,'hex')));
+    if(!caller)throw new AuthorizationFailure(401);if(caller.id!=='rockdev-cache')throw new AuthorizationFailure(403);
+    const store=input.discoveryOrigins??input.store as CoreStore&Pick<ClimbingStore,'discoveryOrigins'>;
+    if(!store.discoveryOrigins)throw new AuthorizationFailure(503);
+    return store.discoveryOrigins(request.body);
   });
   const producerRequest=(producer:'rockingest'|'rockdev')=>async(request:FastifyRequest)=>{
     const header=request.headers.authorization;

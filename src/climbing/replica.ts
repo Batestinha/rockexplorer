@@ -11,7 +11,7 @@ export const ClimbingReplicaProvenanceSchema=z.object({sequence:z.string().regex
  * gets only the identity and grade fields it needs; it cannot edit records or
  * use this credential to authorize a human read. */
 export const ClimbingReplicaSchema=z.discriminatedUnion('consumer',[
-  z.object({consumer:z.literal('rockdev-cache'),...Cursor,entries:z.array(z.object({...Common,record:ClimbingRecordSchema,
+  z.object({consumer:z.literal('rockdev-cache'),...Cursor,entries:z.array(z.object({...Common,record:ClimbingRecordSchema,createdAt:z.string().datetime({offset:true}).optional(),
     provenance:ClimbingReplicaProvenanceSchema.optional()}).strict()).max(250)}).strict(),
   z.object({consumer:z.literal('rockdb-community'),...Cursor,entries:z.array(z.object({...Common,
     kind:ClimbingKindSchema,visibility:z.literal('PUBLIC'),stage:DevelopmentStageSchema,

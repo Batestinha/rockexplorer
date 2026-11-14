@@ -67,6 +67,8 @@ suite('climbing database transactions',()=>{
     await pool.query(await readFile(new URL('../../../db/climbing/016_climbing_facilities.sql',import.meta.url),'utf8'));
     await pool.query(await readFile(new URL('../../../db/climbing/017_public_records.sql',import.meta.url),'utf8'));
     await pool.query(await readFile(new URL('../../../db/climbing/018_rocksuite_climbs.sql',import.meta.url),'utf8'));
+    await pool.query(await readFile(new URL('../../../db/climbing/019_climb_preparation.sql',import.meta.url),'utf8'));
+    await pool.query(await readFile(new URL('../../../db/climbing/020_discovery_lead_lifecycle.sql',import.meta.url),'utf8'));
     store=new ClimbingStore(pool);
     // Scope tests share public organizational ancestry; each tested sector
     // still owns its own audience, lifecycle and children.
@@ -76,6 +78,27 @@ suite('climbing database transactions',()=>{
     ]});
   });
   afterAll(async()=>{await pool?.end();if(admin&&database){await admin.query(`DROP DATABASE ${database}`);await admin.end();}});
+  it('atomically consumes the matching search target, keeps place provenance and does not replay revisions',async()=>{
+    const area=randomUUID(),sector=randomUUID(),rock=randomUUID(),mutationId=randomUUID();
+    await store.batch(actor,{mutationId:randomUUID(),commands:[{operation:'CREATE',record:record(sector,'SECTOR')},
+      {operation:'CREATE',record:{...record(area,'SEARCH_AREA'),stage:'POTENTIAL_UNVISITED',searchArea:{target:'BOULDER'},
+        spatial:{point:null,footprint:{type:'Polygon',coordinates:[[[-9,38],[-8,38],[-8,39],[-9,39],[-9,38]]]},precision:'UNKNOWN',horizontalUncertaintyMetres:null,evidenceIds:[]}}}]});
+    const input={mutationId,commands:[{operation:'CREATE' as const,record:{...record(rock,'BOULDER',sector),spatial:{point:{type:'Point' as const,coordinates:[-8.5,38.5] as [number,number]},footprint:null,precision:'APPROXIMATE' as const,horizontalUncertaintyMetres:100,evidenceIds:[]}}}]};
+    await store.batch(actor,input);
+    const lead=await store.record(area,['PUBLIC'],true),created=await store.record(rock,['PUBLIC']);
+    expect(lead.searchArea?.consumption).toMatchObject({outcome:'SUCCEEDED',placeId:rock});
+    expect(created.discoveryOrigins).toContainEqual(expect.objectContaining({leadId:area,target:'BOULDER'}));
+    expect((await store.batch(actor,input)).replayed).toBe(true);
+    expect((await store.record(area,['PUBLIC'],true)).revision).toBe(lead.revision);
+  });
+  it('appends specialist opportunity provenance idempotently and rejects a changed source claim',async()=>{
+    const sector=randomUUID(),rock=randomUUID();
+    await store.batch(actor,{mutationId:randomUUID(),commands:[{operation:'CREATE',record:record(sector,'SECTOR')},{operation:'CREATE',record:record(rock,'BOULDER',sector)}]});
+    const request={placeId:rock,origins:[{leadId:'opportunity-1',leadKind:'OPPORTUNITY',scope:'DIRECT',target:'BOULDER',outcome:'SUCCEEDED',consumedAt:'2026-11-14T18:00:00Z',sourceOwner:'ROCKDEV',sourceSha256:'a'.repeat(64)}]};
+    const first=await store.discoveryOrigins(request);expect(first.added).toBe(1);
+    expect(await store.discoveryOrigins(request)).toEqual({...first,added:0});
+    await expect(store.discoveryOrigins({...request,origins:[{...request.origins[0],sourceSha256:'b'.repeat(64)}]})).rejects.toThrow(/immutable/);
+  });
   it('saves a cliff, route and ordered pitches atomically and rejects a wrong pitch parent',async()=>{
     const sector=randomUUID(),cliff=randomUUID(),route=randomUUID(),pitch=randomUUID();
     await store.batch(actor,{mutationId:randomUUID(),commands:[

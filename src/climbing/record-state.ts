@@ -28,13 +28,14 @@ export function publicRecordState(value:unknown):unknown{
     if(!raw||typeof raw!=='object'||Array.isArray(raw))return raw;
     const value=raw as Record<string,unknown>;
     return {...value,...(['PRIVATE','MEMBERS','PUBLIC'].includes(String(value.visibility))?{visibility:'PUBLIC'}:{}),
-      ...(value.kind==='LOW_CLIFF'?{kind:'BOULDER'}:{})};
+      ...(value.kind==='LOW_CLIFF'?{kind:'BOULDER'}:{}),
+      ...(value.stage==='BUSTED'&&value.kind!=='SEARCH_AREA'?{stage:'ARCHIVED'}:{})};
   };
   const withoutVisibility=(raw:unknown)=>{
     if(!raw||typeof raw!=='object'||Array.isArray(raw))return raw;
     const {visibility:_,...rest}=raw as Record<string,unknown>;return rest.kind==='LOW_CLIFF'?{...rest,kind:'BOULDER'}:rest;
   };
-  return {...state,record:fields(state.record),corrections:withoutVisibility(state.corrections),
+  return {...state,record:fields(state.record),corrections:{...(withoutVisibility(state.corrections) as object),...((state.record as Record<string,unknown>|undefined)?.stage==='BUSTED'&&(state.record as Record<string,unknown>|undefined)?.kind!=='SEARCH_AREA'?{stage:'ARCHIVED'}:{})},
     ...(state.derivations?{derivations:withoutVisibility(state.derivations)}:{}),
     contributions:Array.isArray(state.contributions)?state.contributions.map(raw=>{
       if(!raw||typeof raw!=='object'||Array.isArray(raw))return raw;

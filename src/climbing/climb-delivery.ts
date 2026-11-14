@@ -90,6 +90,7 @@ export const RockSuiteClimbDeliverySchema=z.object({
     if(new Set(input.replaces.map(r=>r.key)).size!==input.replaces.length||input.replaces.some(r=>!replacementKey(r.key,delivery.sourceId)||r.key==='rocksuite:'+delivery.sourceId+':'+input.id))
       issue('Only this source can replace its own previous contributions');
   }
+  if([...records.values()].some(r=>r.discoveryOrigins?.length))issue('Discovery provenance is owner-retained and cannot be supplied by a source delivery');
   const climbs=[...records.values()].filter(r=>isClimb(r.kind)),climb=records.get(delivery.climbId);
   if(climbs.length!==1||!climb||!isClimb(climb.kind)||!climb.climb){issue('One identified RockSuite Climb is required');return;}
   const details=climb.climb;

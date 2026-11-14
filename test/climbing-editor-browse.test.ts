@@ -56,7 +56,7 @@ describe('editor inventory reads the shared graph',()=>{
   });
   it('applies visibility-ready archive and busted filters before pagination and binds every cursor to the read epoch',()=>{
     const records=fixture();records[2]!.stage='ARCHIVED';
-    const busted=record('aaa-busted','REGION');busted.stage='BUSTED';records.push(busted);
+    const busted=record('aaa-busted','SEARCH_AREA');busted.stage='BUSTED';records.push(busted);
     const owner=index(records),first=owner.page({limit:1},digest);
     expect(first.nodes.map(n=>n.nodeId)).toEqual(['place:region']);
     const second=owner.page({limit:1,cursor:first.nextCursor},digest);

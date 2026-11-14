@@ -103,7 +103,7 @@ export function placesLegendGroup(options:PlacesLegendOptions={}):LegendGroup {
   return {key:'places',title:options.title??'Places',toggle:options.toggle,body:<PlacesLegendBody {...options}/>};
 }
 
-export const lifecycleLegendStages=(Object.entries(lifecyclePresentation) as [PlaceLifecycle,typeof lifecyclePresentation[PlaceLifecycle]][]).map(([key,item])=>({key,...item}));
+export const lifecycleLegendStages=(Object.entries(lifecyclePresentation).filter(([key])=>key!=='ARCHIVED') as [PlaceLifecycle,typeof lifecyclePresentation[PlaceLifecycle]][]).map(([key,item])=>({key,...item}));
 function LifecycleLegendBody(options:LifecycleLegendOptions) {
   const {t}=useExplorerLanguage();
   return <>

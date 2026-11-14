@@ -17,6 +17,9 @@ import {GroupingPolicySchema,GroupingPreviewRequestSchema,GroupingPreviewSchema,
 import {reconcileAutomaticGrouping,groupingChanges,geographicChanges} from './grouping.js';
 import {PostgisGroupingGeometry} from './grouping-geometry.js';
 import {applyPlaceCommand} from '../../../dist/climbing/place-command-state.js';
+import {DiscoveryOriginsRequestSchema} from '../../../dist/climbing/discovery-provenance.js';
+import {isClimbingPlaceKind} from '../../../dist/climbing/place-domain.js';
+import {consumeSearchAreas} from '../../../dist/climbing/search-area-consumption.js';
 import {placeCreationRecord} from '../../../dist/climbing/place-command.js';
 import {AccessCommandSchema,type AccessCommand} from '../../../dist/climbing/access-command.js';
 import {reduceAccessCommand} from '../../../dist/climbing/access-state.js';
@@ -47,6 +50,32 @@ export class ClimbingStore{
    * whole snapshot while someone pans the editor map. */
   static readonly SERVICE_STALENESS_MS=120_000;
   constructor(private readonly pool:Pool){}
+  /** Specialist-owned discovery lineage only. This capability cannot change a place or approve a source fact. */
+  async discoveryOrigins(raw:unknown){
+    const request=DiscoveryOriginsRequestSchema.parse(raw),client=await this.pool.connect();
+    try{
+      await client.query('BEGIN');await client.query("SET LOCAL statement_timeout='15s'");
+      await client.query("SELECT pg_advisory_xact_lock(hashtextextended('climbing:write',0))");
+      const state=await this.load(client,request.placeId);if(!state||!isClimbingPlaceKind(state.record.kind))throw new CoreUnavailable('Climbing place unavailable');
+      const origins=[...state.record.discoveryOrigins??[]];let added=0;
+      for(const origin of request.origins){
+        if(origin.sourceOwner!=='ROCKDEV'||origin.leadKind!=='OPPORTUNITY'||origin.target!==state.record.kind)
+          throw new CoreConflict('DELIVERY_CONFLICT','Opportunity provenance must match its resulting climbing place');
+        const existing=origins.find(value=>value.sourceOwner===origin.sourceOwner&&value.leadKind===origin.leadKind&&value.leadId===origin.leadId);
+        if(existing){if(canonicalValue(existing)!==canonicalValue(origin))throw new CoreConflict('DELIVERY_CONFLICT','Discovery provenance is immutable');continue;}
+        origins.push(origin);added++;
+      }
+      if(added){
+        const next={...state,record:{...state.record,discoveryOrigins:origins,revision:state.record.revision+1},corrections:{...state.corrections,discoveryOrigins:origins}};
+        ClimbingRecordSchema.parse(next.record);
+        await client.query('UPDATE climbing.records SET revision=$2,state=$3,updated_at=clock_timestamp() WHERE id=$1',[request.placeId,next.record.revision,JSON.stringify(next)]);
+        await client.query(`INSERT INTO climbing.changes(record_id,revision,operation,actor,decision_id,mutation_id,state)
+          VALUES($1,$2,'EDIT','service:rockdev:discovery','discovery-provenance',$3,$4)`,[request.placeId,next.record.revision,randomUUID(),JSON.stringify(next)]);
+        state.record=next.record;
+      }
+      await client.query('COMMIT');return {placeId:request.placeId,revision:state.record.revision,added};
+    }catch(error){await client.query('ROLLBACK').catch(()=>undefined);throw error;}finally{client.release();}
+  }
   async sharing(id:string,visibilities:readonly Visibility[]){
     RecordIdSchema.parse(id);
     const row=(await this.pool.query(`SELECT id,revision,state#>>'{record,stage}' stage,climbing.record_audiences(id) audiences
@@ -104,7 +133,7 @@ export class ClimbingStore{
   private groupingSeed(stateSha256:string,distances:unknown){return digest(['grouping-policy',stateSha256,distances]);}
   private editorEdit(actor:CoreActor,before:RecordState,edit:Edit){
     const next=editRecord(before,edit);
-    if(edit.patch.stage&&!Object.hasOwn(edit.patch,'establishment')&&['BOULDER'].includes(next.record.kind)&&['DEVELOPMENT_ADVANCED','BUSTED'].includes(edit.patch.stage)){
+    if(edit.patch.stage&&!Object.hasOwn(edit.patch,'establishment')&&['BOULDER'].includes(next.record.kind)&&edit.patch.stage==='DEVELOPMENT_ADVANCED'){
       const observed=applyPlaceCommand(next,{operation:'STAGE',id:next.record.id,expectedRevision:next.record.revision,
         stage:edit.patch.stage,observedAt:null},{mutationId:edit.mutationId,actorId:actor.id,recordedAt:Date.now(),
         evidenceId:'field:'+digest([edit.mutationId,next.record.id]),records:new Map()});
@@ -114,7 +143,7 @@ export class ClimbingStore{
   }
   private humanState(actor:CoreActor,mutationId:string,record:ClimbingRecord){
     const state=newHumanRecord(record);
-    if(['BOULDER'].includes(record.kind)&&['DEVELOPMENT_ADVANCED','BUSTED'].includes(record.stage)&&!record.establishment.length){
+    if(['BOULDER'].includes(record.kind)&&record.stage==='DEVELOPMENT_ADVANCED'&&!record.establishment.length){
       const observed=applyPlaceCommand(state,{operation:'STAGE',id:record.id,expectedRevision:1,stage:record.stage,observedAt:null},
         {mutationId,actorId:actor.id,recordedAt:Date.now(),evidenceId:'field:'+digest([mutationId,record.id]),records:new Map()});
       return {...observed,record:{...observed.record,revision:1}};
@@ -314,6 +343,7 @@ export class ClimbingStore{
       const bound=(await client.query('SELECT coalesce(sum(pg_column_size(state)),0)::text bytes FROM climbing.records WHERE id=ANY($1::text[])',[ids])).rows[0];
       if(Number(bound.bytes)>24*1024*1024)throw Error('Replica page exceeds its bound');
       const rows=(await client.query(`SELECT id,state->'record' record,id IN(SELECT id FROM climbing.readable_ids($2::text[])) available,
+        (SELECT min(c.created_at) FROM climbing.changes c WHERE c.record_id=r.id) created_at,
         (SELECT jsonb_build_object('sequence',c.sequence::text,'actor',c.actor,'decisionId',c.decision_id,
           'mutationId',c.mutation_id,'occurredAt',c.created_at) FROM climbing.changes c
           WHERE c.record_id=r.id AND c.revision=r.revision ORDER BY c.sequence DESC LIMIT 1) provenance
@@ -327,7 +357,7 @@ export class ClimbingStore{
       const projected=consumer==='rockdev-cache'?await sectorOutlines(client,records,scopes,false,this.pool):records;
       const entries=rows.map((row,i)=>{
         const record=projected[i]!,common={id:record.id,revision:record.revision,available:Boolean(row.available),aliases:byId.get(record.id)??[]};
-        return consumer==='rockdev-cache'?{...common,record,...(row.provenance?{provenance:row.provenance}:{})}:{...common,kind:record.kind,visibility:record.visibility,stage:record.stage,grade:record.grade,
+        return consumer==='rockdev-cache'?{...common,record,...(row.created_at?{createdAt:new Date(row.created_at).toISOString()}:{}),...(row.provenance?{provenance:row.provenance}:{})}:{...common,kind:record.kind,visibility:record.visibility,stage:record.stage,grade:record.grade,
           ...(version===2?{quality:record.characteristics.find(c=>c.key==='QUALITY')?.value??null,sources:record.sources}:{})};
       });
       const body={consumer,through:events.at(-1)?.sequence??after,hasMore:events.length===limit,entries};
@@ -544,6 +574,8 @@ export class ClimbingStore{
         changed.set(id,{...next,record:{...resolveRecordState(next),revision:(current.get(id)?.record.revision??0)+1}});
       }
     }
+    // All creation paths, including sealed Rockingest deliveries, resolve area leads here.
+    for(const [id,state] of consumeSearchAreas(current,changed,mutationId,new Date().toISOString()))changed.set(id,state);
     // Adding an alias changes what consumers must resolve, even when every
     // scalar source value stayed the same. Give replicas a retained event.
     for(const id of [...adopted.values(),...redirects.values()])if(!changed.has(id)&&current.has(id)){
