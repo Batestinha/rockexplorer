@@ -52,12 +52,13 @@ describe('guide maps on places',()=>{
     expect(record('s','SECTOR','area',{media:[map('PAGE'),map('FIGURE')]}).media.map(m=>m.source!.role)).toEqual(['PAGE','FIGURE']);
     expect(()=>record('s','SECTOR','area',{media:[map('PAGE')]})).not.toThrow();
   });
-  it('refuses a map without its page image, a figure without a crop, on a boulder, from another provider, or more than three',()=>{
+  it('refuses a map without its page image, a figure without a crop, on a boulder, or from another provider',()=>{
     expect(()=>record('s','SECTOR','area',{media:[map('FIGURE')]})).toThrow(/one page image/u);
     expect(()=>record('s','SECTOR','area',{media:[{...map('FIGURE'),source:{...source('FIGURE'),crop:null}},map('PAGE')]})).toThrow(/cropped map/u);
-    expect(()=>record('b','BOULDER','sector',{media:[map('PAGE')]})).toThrow(/area or a sector/u);
+    expect(()=>record('b','BOULDER','sector',{media:[map('PAGE')]})).toThrow(/region, area or sector/u);
     expect(()=>record('s','SECTOR','area',{media:[{...map('PAGE'),provider:'ROCKDEV'}]})).toThrow(/catalog/u);
-    expect(()=>record('s','SECTOR','area',{media:['a','b','c','d'].map(id=>map('PAGE',id))})).toThrow(/three/u);
+    expect(record('s','SECTOR','area',{media:['a','b','c','d'].map(id=>map('PAGE',id))}).media).toHaveLength(4);
+    expect(record('r','REGION',null,{media:[map('PAGE')]}).media).toHaveLength(1);
     const {source:_s,...photo}=map('PAGE');
     expect(()=>record('s','SECTOR','area',{media:[{...photo,kind:'PHOTO',source:source('PAGE')}]})).toThrow(/Only a source map/u);
   });
@@ -83,7 +84,7 @@ describe('a stored terminal that no longer fits its segments',()=>{
   });
 });
 describe('guide maps from several merged source places',()=>{
-  it('shows the first three maps rather than refusing the place',async()=>{
+  it('preserves all original maps from merged source places',async()=>{
     const {resolveRecordState}=await import('../src/climbing/record-state.js');
     const map=(n:number)=>({id:'m'+n,kind:'SOURCE_MAP' as const,assetId:'m'+n,revision:1,problemIds:[],provider:'CATALOG' as const,status:'READY' as const,
       sha256:'a'.repeat(64),byteSize:10,mimeType:'image/jpeg',attribution:'Guide, p. '+n,
@@ -92,6 +93,6 @@ describe('guide maps from several merged source places',()=>{
     const state={record:{...base,revision:1},createdByHuman:false,contributions:[{key:'source:s',revision:1,withdrawn:false,fields,claimIds:[]}],corrections:{},
       providerMedia:[1,2,3,4].map(n=>({provider:'CATALOG' as const,placeId:'s',revision:String(n),assetIds:['m'+n],media:[map(n)]}))};
     const resolved=resolveRecordState(state);
-    expect(resolved.media.map(m=>m.source!.mapId)).toEqual(['map-1','map-2','map-3']);
+    expect(resolved.media.map(m=>m.source!.mapId)).toEqual(['map-1','map-2','map-3','map-4']);
   });
 });

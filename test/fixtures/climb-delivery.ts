@@ -14,3 +14,23 @@ export function completeDelivery():RockSuiteClimbDelivery{
   assembly:{id:randomUUID(),recipe:'synthetic',dependencySha256:sha,completedAt:new Date().toISOString(),assessmentIds:[]},
   approvals:[{requestId:randomUUID(),authorizationId:randomUUID(),payloadSha256:sha,actorId:randomUUID(),kind:'HUMAN'}],sources:[{sourceDocumentId,sha256:sha}],releaseContextIds:[],retireLegacyContext:[]};
 }
+
+export function preparedDelivery():RockSuiteClimbDelivery{
+ const p=completeDelivery();p.assembly.rulesVersion=2;p.assembly.recipe='rocksuite-climb-assembly-v2';
+ const climb=p.records.at(-1)!,rock=p.records.find(r=>r.id==='rock')!;
+ climb.fields.parentId=rock.id;climb.fields.climb!.ownership='ROCK';
+ rock.fields.rock={schemaVersion:1,locationHint:{description:'The rock on the Cabo path',evidenceIds:rock.evidenceIds}};
+ for(const r of p.records.filter(r=>['SECTOR','AREA','REGION'].includes(r.fields.kind))){
+  const assessmentId=randomUUID();p.assembly.assessmentIds.push(assessmentId);
+  r.fields.container={schemaVersion:1,neighbourEvidenceIds:r.evidenceIds,boundary:{basis:'UNKNOWN',evidenceIds:[]},
+   guideMaps:{status:'ABSENT',assessment:{assessmentId,sourceDocumentId:p.sourceDocumentId,sourceSha256:p.sourceSha256,
+    evidenceSha256:'c'.repeat(64),reason:'Original pages inspected; no geographical map supplied'}},
+   ...(r.fields.kind==='SECTOR'?{access:{complete:false,parkingIds:[],approachIds:[],missing:['parking','approach','parking_connection','sector_border'] as const}}:{})} as typeof r.fields.container;
+ }
+ const verificationId=randomUUID();p.assembly.assessmentIds.push(verificationId);
+ climb.fields.media[0]!.preparation={schemaVersion:1,owner:'ROCKINGEST',recipe:'topo-cleanup-v1',sourceId:p.sourceId,sourceDocumentId:p.sourceDocumentId,
+  originalSha256:p.sourceSha256,outputSha256:p.sourceSha256,cleanupId:randomUUID(),verificationId,outcome:'CLEANED',
+  sourcePages:[1],
+  reason:'Printed ink removed, original rock detail and line registration independently verified',lineMatchingSha256:'d'.repeat(64)};
+ return p;
+}

@@ -10,6 +10,7 @@ import {RopedClimbSchema,RouteStructureSchema,PitchStructureSchema,CliffDetailsS
 import {RouteGradeConversionSchema} from './route-grades.js';
 import {FacilityDetailsSchema} from './facility.js';
 import {ClimbDetailsSchema,ClimbOmissionSchema} from './climb-details.js';
+import {ContainerPreparationSchema,ApproachClassificationSchema,TopoPreparationSchema} from './ingestion-preparation.js';
 export {CoordinateSchema,PointSchema} from './source-common.js';
 
 /** IDs are opaque and permanent. Old links are aliases, never display names. */
@@ -36,7 +37,7 @@ export const PARENT_KINDS:Record<ClimbingKind,readonly ClimbingKind[]>={
   REGION:[],AREA:['REGION'],SECTOR:['AREA'],
   SEARCH_AREA:['REGION','AREA','SECTOR','SEARCH_AREA'],PLACE:['REGION','AREA','SECTOR','PLACE'],BOULDER:['SECTOR'],
   PROBLEM:['BOULDER','SECTOR','AREA'],
-  CLIFF:['SECTOR'],ROUTE:['CLIFF','SECTOR'],PITCH:['ROUTE','SECTOR'],
+  CLIFF:['SECTOR'],ROUTE:['CLIFF','SECTOR'],PITCH:['ROUTE','CLIFF','SECTOR'],
   CLIMBING_FACILITY:['REGION','AREA'],
   PARKING:['REGION','AREA'],APPROACH:['REGION','AREA'],PATH_SEGMENT:['REGION','AREA','SECTOR'],
 };
@@ -89,11 +90,12 @@ export const MediaReferenceSchema=z.object({
   status:z.enum(['READY','PENDING','ARCHIVED']).optional(),attribution:z.string().max(2000).optional(),
   capturedAt:z.string().datetime({offset:true}).optional(),
   presentation:TopoPresentationSchema.optional(),
+  preparation:TopoPreparationSchema.optional(),
   /** A guide's own map of a place (SOURCE_MAP): one PAGE image (the printed page) per map, and a FIGURE image (its
    * crop, same mapId) when the map is a figure on the page. Both come from the catalog provider. */
   source:z.object({sourceId:z.string().uuid(),sourceDocumentId:z.string().uuid(),mapId:RecordIdSchema,page:z.number().int().positive().max(100_000),
     role:z.enum(['FIGURE','PAGE']),crop:z.tuple([z.number().min(0).max(1),z.number().min(0).max(1),z.number().gt(0).max(1),z.number().gt(0).max(1)])
-      .refine(([x,y,w,h])=>x+w<=1+1e-9&&y+h<=1+1e-9,'A crop stays on its page').nullable(),order:z.number().int().min(0).max(2)}).strict().optional(),
+      .refine(([x,y,w,h])=>x+w<=1+1e-9&&y+h<=1+1e-9,'A crop stays on its page').nullable(),order:z.number().int().min(0).max(4095)}).strict().optional(),
 }).strict();
 
 /** One record shape is used by the editor, viewer, imports and offline storage.
@@ -105,6 +107,8 @@ export const ClimbingRecordSchema=z.object({
   parentId:RecordIdSchema.nullable(),visibility:z.literal('PUBLIC'),stage:DevelopmentStageSchema,
   generated:z.boolean(),spatial:SpatialEvidenceSchema,
   parentOmission:ClimbOmissionSchema.optional(),
+  container:ContainerPreparationSchema.optional(),
+  approachClassification:ApproachClassificationSchema.optional(),
   grouping:z.object({membership:z.enum(['AUTOMATIC','EXPLICIT']),
     nameComponents:z.array(z.string().trim().min(1).max(240)).max(4096)}).strict().optional(),
   sources:z.array(SourceReferenceSchema).max(4096),
@@ -113,6 +117,7 @@ export const ClimbingRecordSchema=z.object({
   establishment:z.array(EstablishmentEvidenceSchema).max(4096),
   grade:z.object({system:z.string().min(1).max(100),value:z.string().min(1).max(100)}).strict().nullable(),
   climb:ClimbDetailsSchema.optional(),
+  rock:z.object({schemaVersion:z.literal(1),locationHint:ClimbDetailsSchema.shape.locationHint}).strict().optional(),
   /** Versioned roped records; raw grades remain in source contributions or human corrections. */
   roped:RopedClimbSchema.optional(),route:RouteStructureSchema.optional(),pitch:PitchStructureSchema.optional(),cliff:CliffDetailsSchema.optional(),
   gradeConversion:RouteGradeConversionSchema.optional(),
@@ -145,8 +150,12 @@ export const ClimbingRecordSchema=z.object({
   }).strict().optional(),
 }).strict().superRefine((record,ctx)=>{
   const issue=(message:string)=>ctx.addIssue({code:'custom',message});
-  if(!record.name&&!isClimb(record.kind))issue('A place needs a name; climbs may be unnamed');
+  if(!record.name&&!isClimb(record.kind)&&!['BOULDER','CLIFF'].includes(record.kind))issue('A container needs a name; climbs and physical rocks may be unnamed');
+  if(record.rock&&!['BOULDER','CLIFF'].includes(record.kind))issue('Rock whereabouts belong to a boulder or cliff');
   if(record.climb&&!isClimb(record.kind))issue('Only a climb carries RockSuite climb details');
+  if(record.container&&!['SECTOR','AREA','REGION'].includes(record.kind))issue('Container preparation belongs to a sector, area or region');
+  if(record.container?.access&&record.kind!=='SECTOR')issue('Access completeness belongs to a sector');
+  if(record.approachClassification&&record.kind!=='APPROACH')issue('Approach classification belongs to an approach');
   if(record.parentOmission&&(record.parentId!==null||
     record.parentOmission.element!==({SECTOR:'area',AREA:'region',BOULDER:'sector',CLIFF:'sector'} as Record<string,string>)[record.kind]))
     issue('A missing parent requires an assessment for the immediate organisational level');
@@ -179,8 +188,7 @@ export const ClimbingRecordSchema=z.object({
     if(media.source.role==='PAGE')entry.page++;else entry.figure++;maps.set(media.source.mapId,entry);
   }
   if(maps.size){
-    if(!['AREA','SECTOR'].includes(record.kind))issue('A guide map belongs to an area or a sector');
-    if(maps.size>3)issue('A place shows at most three guide maps');
+    if(!['REGION','AREA','SECTOR'].includes(record.kind))issue('A guide map belongs to a region, area or sector');
     if([...maps.values()].some(m=>m.page!==1||m.figure>1))issue('Each guide map has one page image and at most one figure');
   }
   if(record.sourceGradeFindings&&!isClimb(record.kind))issue('Only a climb has grade findings');
@@ -213,8 +221,9 @@ export const ClimbingRecordSchema=z.object({
 export type ClimbingRecord=z.infer<typeof ClimbingRecordSchema>;
 export type RecordFields=Omit<ClimbingRecord,'id'|'revision'>;
 /** A display label is not a source name or permanent identity. */
-export function climbingRecordName(record:Pick<ClimbingRecord,'name'|'printedLabel'>):string{
-  return record.name||(record.printedLabel?`Unnamed climb · ${record.printedLabel}`:'Unnamed climb');
+export function climbingRecordName(record:Pick<ClimbingRecord,'name'|'printedLabel'>&Partial<Pick<ClimbingRecord,'kind'>>):string{
+  const label=record.kind==='BOULDER'?'Unnamed boulder':record.kind==='CLIFF'?'Unnamed cliff':'Unnamed climb';
+  return record.name||(record.printedLabel?`${label} · ${record.printedLabel}`:label);
 }
 export const RecordFieldsSchema=ClimbingRecordSchema.innerType().omit({id:true,revision:true});
 export const EditableRecordFieldsSchema=RecordFieldsSchema.omit({visibility:true});
@@ -296,7 +305,8 @@ export function assertClimbingGraph(records:readonly ClimbingRecord[]):void{
       const c=record.climb;
       for(const id of [c.sectorId,c.areaId,c.regionId,c.rockId,c.routeId])if(id&&byId.get(id)?.stage==='ARCHIVED')
         throw Error('An active climb requires active context');
-      if(record.parentId!==c.sectorId)throw Error('RockSuite climbs belong directly to their sector');
+      if(c.ownership==='ROCK'? !c.rockId||record.parentId!==c.rockId : record.parentId!==c.sectorId)
+        throw Error('A climb must retain its declared physical ownership');
       if(c.sectorId&&requireKind(c.sectorId,['SECTOR'],record,'climb.sectorId').parentId!==c.areaId)throw Error('Climb sector and area disagree');
       if(c.areaId&&requireKind(c.areaId,['AREA'],record,'climb.areaId').parentId!==c.regionId)throw Error('Climb area and region disagree');
       if(c.regionId)requireKind(c.regionId,['REGION'],record,'climb.regionId');

@@ -67,6 +67,7 @@ export function projectAccess(records:readonly ClimbingRecord[],includeArchived=
         return {pathId:r.id,segmentIds:r.segmentIds,notes:r.description,geometryRevision,
           notesRevision:meta?.notesRevision??r.revision,characteristicsRevision:meta?.characteristicsRevision??r.revision,
           ...resolved,
+          ...(r.approachClassification?{classification:r.approachClassification}:{}),
           characteristics:meta?.characteristics??r.characteristics.filter(c=>['APPROACH_SAFETY','APPROACH_STEEPNESS'].includes(c.key))
             .map(c=>({...c,geometryRevision,status:'ACTIVE',actorUserId:null,observedAt:null})),
           ...(meta?.exposure!==undefined?{exposure:meta.exposure}:{}),...(meta?.distanceRating!==undefined?{distanceRating:meta.distanceRating}:{}),

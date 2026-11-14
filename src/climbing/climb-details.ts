@@ -12,6 +12,7 @@ export const ClimbOmissionSchema=z.object({
  * null, never a fabricated container or a coordinate borrowed from its region. */
 export const ClimbDetailsSchema=z.object({
   schemaVersion:z.literal(1),sectorId:Id.nullable(),areaId:Id.nullable(),regionId:Id.nullable(),
+  ownership:z.literal('ROCK').optional(),
   rockId:Id.nullable(),routeId:Id.nullable(),
   /** A source-supported whereabouts description, never a fabricated point.
    * This can identify a broad place even when no valid ancestry is known. */

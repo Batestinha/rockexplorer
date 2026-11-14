@@ -36,6 +36,16 @@ describe('discipline mix (user, 2026-11-12)',()=>{
     expect(mixKey({BOULDERING:0,SPORT:0,TRAD:0,UNKNOWN:0})).toBe('none');
     expect(parseMixKey('b12s12t0u0')).toEqual({BOULDERING:12,SPORT:12,TRAD:0,UNKNOWN:0});
   });
+  it('keeps owner totals across partial feeds without counting loaded children twice',()=>{
+    const mix={BOULDERING:12,SPORT:1,TRAD:8,UNKNOWN:0};
+    const region=place('region','REGION',null,{disciplineMix:mix});
+    for(const rows of [[region],[region,place('b1','BOULDER','region')]]){
+      expect(disciplineMixes(rows).get('region')).toEqual(mix);
+      expect(hierarchyFeatures(rows,undefined,10,()=>({priority:1,color:'#000',iconId:'app'})).features[0]?.properties?.iconId)
+        .toBe('rockexplorer-container:REGION:DEVELOPMENT_ADVANCED:'+mixKey(mix));
+    }
+    expect(disciplineMixes([place('parent','AREA',null),{...region,parentPlaceId:'parent'}]).get('parent')).toEqual(mix);
+  });
   it('draws regions, areas and sectors with their discipline ring',()=>{
     const places=[place('sector','SECTOR',null),place('b1','BOULDER','sector'),place('cliff','CLIFF','sector',{protectionStyle:'SPORT'})];
     const feature=hierarchyFeatures(places,undefined,10,()=>({priority:1,color:'#000',iconId:'app-icon'})).features[0]!;

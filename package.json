@@ -1,6 +1,6 @@
 {
   "name": "@batestinha/rockexplorer",
-  "version": "1.27.0",
+  "version": "1.28.0",
   "description": "Shared climbing model, services and presentation for Rockdev and Rockdb",
   "type": "module",
   "license": "UNLICENSED",
@@ -63,16 +63,17 @@
   },
   "peerDependencies": {
     "@stadiamaps/ferrostar": "0.57.0",
+    "@topomare/administrative-areas": "2024.1.0",
     "antd": "^5.29.3",
     "lucide-react": "^1.21.0",
     "maplibre-gl": "5.19.0",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
-    "routewasm": "0.3.3",
-    "@topomare/administrative-areas": "2024.1.0"
+    "routewasm": "0.3.3"
   },
   "dependencies": {
     "pmtiles": "^4.4.0",
+    "polygon-clipping": "0.15.7",
     "zod": "^3.25.76"
   },
   "devDependencies": {

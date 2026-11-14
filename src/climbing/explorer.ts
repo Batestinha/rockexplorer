@@ -11,6 +11,8 @@ import {mapSourceIntersectsViewport} from '../map/coverage.js';
 import {lineMetres} from '../map/approach-clip.js';
 import {approachDistanceCharacteristic} from './characteristics.js';
 import {ClimbingMediaDownloadSchema} from './media.js';
+import {disciplineMixes,EMPTY_MIX,type DisciplineMix} from '../map/discipline-mix.js';
+import type {HierarchyPlace} from '../map/hierarchy.js';
 
 const BooleanQuery=z.union([z.boolean(),z.enum(['true','false']).transform(value=>value==='true')]);
 export const ClimbingExplorerQuerySchema=z.object({
@@ -91,6 +93,7 @@ export class ClimbingExplorerIndex{
   private readonly children=new Map<string,string[]>();
   private readonly aliasesById=new Map<string,string[]>();
   private readonly items=new Map<string,ClimbingExplorerItem>();
+  private mixes:ReadonlyMap<string,DisciplineMix>|undefined;
   constructor(entries:readonly ClimbingExplorerEntry[],private readonly aliases:ReadonlyMap<string,string>,readonly revision:string){
     if(entries.length>50000||aliases.size>250000)throw Error('Climbing explorer exceeds its bound');
     const readable=new Set(entries.map(e=>e.record.id));
@@ -136,6 +139,30 @@ export class ClimbingExplorerIndex{
     sport=kinds.includes('sport');trad=kinds.includes('trad');
     return sport&&trad?'MIXED':sport?'SPORT':trad?'TRAD':'UNKNOWN';
   }
+  /** Whole-place presentation from this authorized owner epoch. Geography,
+   * page size and application filters never remove an unlocated descendant
+   * from its region's discipline ring. Historical merged and inactive branches
+   * contribute nothing; gyms keep their independent map identity. */
+  disciplineMix(raw:string):DisciplineMix{
+    if(!this.mixes){
+      const places:HierarchyPlace[]=[];
+      for(const r of this.records.values()){
+        if(this.resolve(r.id)!==r.id||!['REGION','AREA','SECTOR','BOULDER','CLIFF','CLIMBING_FACILITY'].includes(r.kind))continue;
+        let ancestor:ClimbingRecord|undefined=r,active=true;
+        const seen=new Set<string>();
+        while(ancestor){
+          if(seen.has(ancestor.id)||seen.size>=35)throw Error('Invalid explorer hierarchy');
+          seen.add(ancestor.id);
+          if(['ARCHIVED','BUSTED'].includes(ancestor.stage)){active=false;break;}
+          ancestor=ancestor.parentId?this.records.get(ancestor.parentId):undefined;
+        }
+        if(active)places.push({placeId:r.id,parentPlaceId:r.parentId,name:r.name,kind:r.kind as HierarchyPlace['kind'],
+          ...(r.kind==='CLIFF'?{protectionStyle:this.cliffProtection(r.id)}:{}),...(r.facility?{facility:r.facility}:{})});
+      }
+      this.mixes=disciplineMixes(places);
+    }
+    return this.mixes.get(this.resolve(raw)??raw)??EMPTY_MIX;
+  }
   item(raw:string):ClimbingExplorerItem|null{
     const id=this.resolve(raw);if(!id)return null;
     const cached=this.items.get(id);if(cached)return cached;
@@ -147,7 +174,8 @@ export class ClimbingExplorerIndex{
     const source=native?'ROCKDEV':sourceRef?'CLIMBING_INGEST':'ROCKEXPLORER';
     const presented=r.kind==='APPROACH'?approachPresentation(r,this.records):null;
     const geometry=r.kind==='APPROACH'?(presented?{type:'LineString' as const,coordinates:presented.coordinates}:null):r.kind==='PATH_SEGMENT'?r.line:r.spatial.point;
-    const distance=geometry?.type==='LineString'?lineMetres(geometry.coordinates):null;
+    const classification=r.approachClassification;
+    const distance=classification?classification.distance.metres:geometry?.type==='LineString'?lineMetres(geometry.coordinates):null;
     const topo=[...r.media,...([r.climb?.rockId,r.climb?.routeId,r.parentId].flatMap(id=>id?this.records.get(id)?.media??[]:[]))].flatMap(media=>
       media.presentation?.routes.filter(route=>route.problemId===r.id).map(route=>({media,route}))??[])[0];
     const media=r.media.filter(m=>m.status!=='ARCHIVED').map(m=>({id:m.id,kind:m.kind,sha256:m.sha256??null,
@@ -155,10 +183,13 @@ export class ClimbingExplorerIndex{
       revisionId:m.versionId??null,attribution:m.attribution??'',...(m.provider?{provider:m.provider,assetId:m.assetId}:{}),...(m.source?{source:m.source}:{})}));
     const summary=r.kind==='ROUTE'?routeSummary(r,id=>this.records.get(id)):null,grade=summary?.grade??r.grade;
     const direct=this.children.get(id)??[],details:Record<string,unknown>={
+      disciplineMix:this.disciplineMix(r.id),
       approximate:r.spatial.precision!=='PRECISE',sketch:r.spatial.precision==='SKETCH',veryRough:isVeryRough(r.spatial),horizontalUncertaintyMetres:r.spatial.horizontalUncertaintyMetres,
       grade:grade?.value??null,gradeValue:grade?.value??null,gradeSystem:grade?.system??null,
       ...(r.facility?{facility:r.facility}:{}),
       ...(r.climb?{climb:r.climb,nameKnown:Boolean(r.name)}:{}),
+      topoPreparation:r.media.flatMap(m=>m.preparation?[m.preparation]:[]),
+      ...(r.container?{container:r.container}:{}),
       ...(r.roped?{roped:r.roped,protectionStyle:r.roped.protectionStyle}:{}),
       ...(r.kind==='CLIFF'?{protectionStyle:this.cliffProtection(r.id)}:{}),
       ...(r.route?{route:r.route}:{}),...(r.pitch?{pitch:r.pitch}:{}),...(r.cliff?{cliff:r.cliff}:{}),
@@ -167,10 +198,11 @@ export class ClimbingExplorerIndex{
         gradeDerived:summary.gradeDerived,lengthDerived:summary.lengthDerived}:{}),
       ...(r.kind==='PROBLEM'&&r.variantOfId?{variantOfId:r.variantOfId}:{}),
       characteristics:[...r.characteristics.map(value=>({...value,resolution:'DIRECT'})),
-        ...(r.kind==='APPROACH'&&distance&&distance<=100000?[{key:'APPROACH_DISTANCE',valueSchemaVersion:1,resolution:'DERIVED',value:approachDistanceCharacteristic(distance)}]:[])],
+        ...(r.kind==='APPROACH'&&distance&&distance<=100000?[{key:'APPROACH_DISTANCE',valueSchemaVersion:1,resolution:'DERIVED',value:classification?
+          {distanceMetres:distance,stars:classification.distance.stars}:approachDistanceCharacteristic(distance)}]:[])],
       ...(r.kind==='PARKING'?{places:r.sectorIds}:{}),
       ...(r.kind==='APPROACH'?{sectors:[r.sectorId],parkingId:r.parkingId,segmentIds:r.segmentIds,
-        ...(r.sourceAccess?{sourceAccess:r.sourceAccess}:{}),preferred:r.approachPreference?.preferred??false,tier:r.approachPreference?.tier??null,
+        ...(r.sourceAccess?{sourceAccess:r.sourceAccess}:{}),...(classification?{classification}:{}),preferred:r.approachPreference?.preferred??false,tier:r.approachPreference?.tier??null,
         distanceMetres:distance,...(presented?{connectorRanges:presented.connectorRanges}:{})}:{}),
       ...(r.presentation?{mediaOrder:r.presentation.mediaOrder,stableCode:r.presentation.stableCode,
         photoId:r.presentation.photoId,documentId:r.presentation.documentId,numberingPending:r.presentation.numberingPending}:{}),

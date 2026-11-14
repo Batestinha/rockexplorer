@@ -75,6 +75,10 @@
           "type": "string",
           "pattern": "^[a-f0-9]{64}$"
         },
+        "rulesVersion": {
+          "type": "number",
+          "const": 2
+        },
         "completedAt": {
           "type": "string",
           "format": "date-time"
@@ -85,7 +89,7 @@
             "type": "string",
             "format": "uuid"
           },
-          "maxItems": 64
+          "maxItems": 4096
         }
       },
       "required": [
@@ -428,6 +432,377 @@
                   "sourceSha256",
                   "assessmentId",
                   "evidenceSha256"
+                ],
+                "additionalProperties": false
+              },
+              "container": {
+                "type": "object",
+                "properties": {
+                  "schemaVersion": {
+                    "type": "number",
+                    "const": 1
+                  },
+                  "neighbourEvidenceIds": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 512
+                    },
+                    "minItems": 1,
+                    "maxItems": 4096
+                  },
+                  "boundary": {
+                    "type": "object",
+                    "properties": {
+                      "basis": {
+                        "type": "string",
+                        "enum": [
+                          "GUIDEBOOK",
+                          "UNKNOWN"
+                        ]
+                      },
+                      "evidenceIds": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 512
+                        },
+                        "maxItems": 4096
+                      }
+                    },
+                    "required": [
+                      "basis",
+                      "evidenceIds"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "guideMaps": {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "status": {
+                            "type": "string",
+                            "const": "PRESENT"
+                          },
+                          "mapIds": {
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 512
+                            },
+                            "minItems": 1,
+                            "maxItems": 4096
+                          }
+                        },
+                        "required": [
+                          "status",
+                          "mapIds"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "status": {
+                            "type": "string",
+                            "const": "ABSENT"
+                          },
+                          "assessment": {
+                            "type": "object",
+                            "properties": {
+                              "reason": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 2000
+                              },
+                              "sourceDocumentId": {
+                                "type": "string",
+                                "format": "uuid"
+                              },
+                              "sourceSha256": {
+                                "type": "string",
+                                "pattern": "^[a-f0-9]{64}$"
+                              },
+                              "assessmentId": {
+                                "type": "string",
+                                "format": "uuid"
+                              },
+                              "evidenceSha256": {
+                                "type": "string",
+                                "pattern": "^[a-f0-9]{64}$"
+                              }
+                            },
+                            "required": [
+                              "reason",
+                              "sourceDocumentId",
+                              "sourceSha256",
+                              "assessmentId",
+                              "evidenceSha256"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
+                        "required": [
+                          "status",
+                          "assessment"
+                        ],
+                        "additionalProperties": false
+                      }
+                    ]
+                  },
+                  "access": {
+                    "type": "object",
+                    "properties": {
+                      "complete": {
+                        "type": "boolean"
+                      },
+                      "parkingIds": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 512
+                        },
+                        "maxItems": 256
+                      },
+                      "approachIds": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 512
+                        },
+                        "maxItems": 256
+                      },
+                      "missing": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "enum": [
+                            "parking",
+                            "approach",
+                            "parking_connection",
+                            "sector_border"
+                          ]
+                        },
+                        "maxItems": 4
+                      }
+                    },
+                    "required": [
+                      "complete",
+                      "parkingIds",
+                      "approachIds",
+                      "missing"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "required": [
+                  "schemaVersion",
+                  "neighbourEvidenceIds",
+                  "boundary",
+                  "guideMaps"
+                ],
+                "additionalProperties": false
+              },
+              "approachClassification": {
+                "type": "object",
+                "properties": {
+                  "schemaVersion": {
+                    "type": "number",
+                    "const": 1
+                  },
+                  "owner": {
+                    "type": "string",
+                    "const": "ROCKINGEST"
+                  },
+                  "recipe": {
+                    "type": "string",
+                    "const": "approach-classification-v1"
+                  },
+                  "assessmentId": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "distance": {
+                    "type": "object",
+                    "properties": {
+                      "metres": {
+                        "anyOf": [
+                          {
+                            "type": "number",
+                            "exclusiveMinimum": 0,
+                            "maximum": 100000
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "stars": {
+                        "anyOf": [
+                          {
+                            "type": "number",
+                            "enum": [
+                              1,
+                              2,
+                              3
+                            ]
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "basis": {
+                        "type": "string",
+                        "enum": [
+                          "GEOMETRY",
+                          "SOURCE_STATED",
+                          "UNKNOWN"
+                        ]
+                      },
+                      "evidenceIds": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 512
+                        },
+                        "minItems": 1,
+                        "maxItems": 4096
+                      }
+                    },
+                    "required": [
+                      "metres",
+                      "stars",
+                      "basis",
+                      "evidenceIds"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "steepness": {
+                    "type": "object",
+                    "properties": {
+                      "rating": {
+                        "type": "string",
+                        "enum": [
+                          "GENTLE",
+                          "MODERATE",
+                          "STEEP",
+                          "UNKNOWN"
+                        ]
+                      },
+                      "reason": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 2000
+                      },
+                      "evidenceIds": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 512
+                        },
+                        "minItems": 1,
+                        "maxItems": 4096
+                      }
+                    },
+                    "required": [
+                      "rating",
+                      "reason",
+                      "evidenceIds"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "exposure": {
+                    "type": "object",
+                    "properties": {
+                      "rating": {
+                        "type": "string",
+                        "enum": [
+                          "LOW",
+                          "MODERATE",
+                          "HIGH",
+                          "UNKNOWN"
+                        ]
+                      },
+                      "reason": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 2000
+                      },
+                      "evidenceIds": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 512
+                        },
+                        "minItems": 1,
+                        "maxItems": 4096
+                      }
+                    },
+                    "required": [
+                      "rating",
+                      "reason",
+                      "evidenceIds"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "preference": {
+                    "type": "object",
+                    "properties": {
+                      "policy": {
+                        "type": "string",
+                        "const": "exposure-steepness-distance-v1"
+                      },
+                      "candidateIds": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 512
+                        },
+                        "minItems": 1,
+                        "maxItems": 4096
+                      },
+                      "rank": {
+                        "type": "integer",
+                        "exclusiveMinimum": 0,
+                        "maximum": 256
+                      },
+                      "preferred": {
+                        "type": "boolean"
+                      },
+                      "uncertain": {
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "policy",
+                      "candidateIds",
+                      "rank",
+                      "preferred",
+                      "uncertain"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "required": [
+                  "schemaVersion",
+                  "owner",
+                  "recipe",
+                  "assessmentId",
+                  "distance",
+                  "steepness",
+                  "exposure",
+                  "preference"
                 ],
                 "additionalProperties": false
               },
@@ -1171,6 +1546,90 @@
                         }
                       ]
                     },
+                    "preparation": {
+                      "type": "object",
+                      "properties": {
+                        "schemaVersion": {
+                          "type": "number",
+                          "const": 1
+                        },
+                        "owner": {
+                          "type": "string",
+                          "const": "ROCKINGEST"
+                        },
+                        "recipe": {
+                          "type": "string",
+                          "const": "topo-cleanup-v1"
+                        },
+                        "sourceId": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "sourceDocumentId": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "originalSha256": {
+                          "type": "string",
+                          "pattern": "^[a-f0-9]{64}$"
+                        },
+                        "outputSha256": {
+                          "type": "string",
+                          "pattern": "^[a-f0-9]{64}$"
+                        },
+                        "sourcePages": {
+                          "type": "array",
+                          "items": {
+                            "type": "integer",
+                            "exclusiveMinimum": 0,
+                            "maximum": 100000
+                          },
+                          "minItems": 1,
+                          "maxItems": 256
+                        },
+                        "cleanupId": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "verificationId": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "outcome": {
+                          "type": "string",
+                          "enum": [
+                            "CLEANED",
+                            "ALREADY_CLEAN",
+                            "ORIGINAL_PRESERVED"
+                          ]
+                        },
+                        "reason": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 2000
+                        },
+                        "lineMatchingSha256": {
+                          "type": "string",
+                          "pattern": "^[a-f0-9]{64}$"
+                        }
+                      },
+                      "required": [
+                        "schemaVersion",
+                        "owner",
+                        "recipe",
+                        "sourceId",
+                        "sourceDocumentId",
+                        "originalSha256",
+                        "outputSha256",
+                        "sourcePages",
+                        "cleanupId",
+                        "verificationId",
+                        "outcome",
+                        "reason",
+                        "lineMatchingSha256"
+                      ],
+                      "additionalProperties": false
+                    },
                     "source": {
                       "type": "object",
                       "properties": {
@@ -1237,7 +1696,7 @@
                         "order": {
                           "type": "integer",
                           "minimum": 0,
-                          "maximum": 2
+                          "maximum": 4095
                         }
                       },
                       "required": [
@@ -1518,6 +1977,10 @@
                       }
                     ]
                   },
+                  "ownership": {
+                    "type": "string",
+                    "const": "ROCK"
+                  },
                   "rockId": {
                     "anyOf": [
                       {
@@ -1686,6 +2149,45 @@
                   "routeId",
                   "omissions",
                   "drawings"
+                ],
+                "additionalProperties": false
+              },
+              "rock": {
+                "type": "object",
+                "properties": {
+                  "schemaVersion": {
+                    "type": "number",
+                    "const": 1
+                  },
+                  "locationHint": {
+                    "type": "object",
+                    "properties": {
+                      "description": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 4000
+                      },
+                      "evidenceIds": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 512,
+                          "pattern": "^[^\\s\\x00-\\x1f\\x7f]+$"
+                        },
+                        "minItems": 1,
+                        "maxItems": 1000
+                      }
+                    },
+                    "required": [
+                      "description",
+                      "evidenceIds"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "required": [
+                  "schemaVersion"
                 ],
                 "additionalProperties": false
               },

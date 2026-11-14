@@ -1,5 +1,6 @@
 import {facilityCapabilities} from '../climbing/facility.js';
 import type {HierarchyPlace} from './hierarchy.js';
+import {z} from 'zod';
 
 /**
  * How much of each kind of climbing a marker stands for (user, 2026-11-12): group, region, area and sector markers,
@@ -12,9 +13,11 @@ export const DISCIPLINES:readonly Discipline[]=['BOULDERING','SPORT','TRAD','UNK
 export const DISCIPLINE_COLORS:Readonly<Record<Discipline,string>>={BOULDERING:'#4dabf7',SPORT:'#e03131',TRAD:'#7c3aed',UNKNOWN:'#9aa5b1'};
 export const DISCIPLINE_LABELS:Readonly<Record<Discipline,string>>={BOULDERING:'Bouldering',SPORT:'Sport climbing',TRAD:'Traditional climbing',UNKNOWN:'Protection not recorded'};
 export type DisciplineMix=Readonly<Record<Discipline,number>>;
+const Count=z.number().int().nonnegative().safe();
+export const DisciplineMixSchema=z.object({BOULDERING:Count,SPORT:Count,TRAD:Count,UNKNOWN:Count}).strict();
 export const EMPTY_MIX:DisciplineMix={BOULDERING:0,SPORT:0,TRAD:0,UNKNOWN:0};
 
-type MixPlace=Pick<HierarchyPlace,'placeId'|'parentPlaceId'|'kind'|'protectionStyle'|'facility'>;
+type MixPlace=Pick<HierarchyPlace,'placeId'|'parentPlaceId'|'kind'|'protectionStyle'|'facility'|'disciplineMix'>;
 
 /** What one place itself contributes; containers contribute through what they hold. */
 export function placeDisciplines(place:Pick<HierarchyPlace,'kind'|'protectionStyle'|'facility'>):Discipline[]{
@@ -44,6 +47,9 @@ export function disciplineMixes(places:readonly MixPlace[]):Map<string,Disciplin
   const mixes=new Map<string,DisciplineMix>(),visiting=new Set<string>();
   const visit=(place:MixPlace):DisciplineMix=>{
     const known=mixes.get(place.placeId);if(known)return known;
+    // Connected feeds carry the owner's complete subtree total. Viewport,
+    // pagination and collapsed branches must not redefine what a place holds.
+    if(place.disciplineMix){mixes.set(place.placeId,place.disciplineMix);return place.disciplineMix;}
     if(visiting.has(place.placeId))return EMPTY_MIX;
     visiting.add(place.placeId);
     let mix:DisciplineMix=EMPTY_MIX;

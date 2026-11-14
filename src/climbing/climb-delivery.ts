@@ -4,6 +4,9 @@ import {isClimb} from './roped-model.js';
 import type {ClimbElement} from './climb-details.js';
 import type {RecordState} from './record-state.js';
 import {ropedReferences} from './roped-records.js';
+import {pointReachesSector} from '../map/approach-clip.js';
+import {assertImportedBoundaries} from './imported-boundaries.js';
+import {approachLength,joinApproachCoordinates} from './approach-network.js';
 
 const Sha=z.string().regex(/^[a-f0-9]{64}$/u);
 const Uuid=z.string().uuid();
@@ -15,7 +18,8 @@ export const RetiredContextSchema=z.object({id:RecordIdSchema,key:RecordIdSchema
 /** Ownership is explicit in the contribution key, including the legacy namespaces. */
 export function isClimbSourceContribution(key:string,sourceId:string,fields?:Pick<ClimbingRecord,'sources'>){
   return ['rocksuite:', 'climbing_ingest:', 'source_context:climbing_ingest:', 'source_topology:climbing_ingest:',
-    'source_access:climbing_ingest:', 'source_whereabouts:climbing_ingest:'].some(prefix=>key.startsWith(prefix+sourceId+':'))||
+    'source_access:climbing_ingest:', 'source_whereabouts:climbing_ingest:',
+    'source_context:','source_topology:','source_whereabouts:'].some(prefix=>key.startsWith(prefix+sourceId+':'))||
     /^source_access:[a-f0-9]{64}$/u.test(key)&&Boolean(fields?.sources.length&&fields.sources.every(s=>s.sourceId===sourceId));
 }
 const replacementKey=(key:string,sourceId:string)=>isClimbSourceContribution(key,sourceId)||/^source_access:[a-f0-9]{64}$/u.test(key);
@@ -36,7 +40,8 @@ export function protectedClimbContext(states:ReadonlyMap<string,RecordState>,sou
   return protectedIds;
 }
 export const ClimbAssemblySchema=z.object({id:Uuid,recipe:z.string().min(1).max(200),dependencySha256:Sha,
-  completedAt:z.string().datetime({offset:true}),assessmentIds:z.array(Uuid).max(64),
+  rulesVersion:z.literal(2).optional(),
+  completedAt:z.string().datetime({offset:true}),assessmentIds:z.array(Uuid).max(4096),
 }).strict();
 /** References prove decisions; they contain no source observations to interpret. */
 export const ClimbApprovalReferenceSchema=z.object({requestId:Uuid,authorizationId:Uuid,payloadSha256:Sha,
@@ -94,7 +99,7 @@ export const RockSuiteClimbDeliverySchema=z.object({
   const evidenceIds=new Set(delivery.records.flatMap(r=>r.evidenceIds));
   if(delivery.operation==='UPSERT'&&[...climb.spatial.evidenceIds,...details.locationHint?.evidenceIds??[]].some(id=>!evidenceIds.has(id)))
     issue('Climb location must retain its supporting evidence');
-  if(climb.parentId!==details.sectorId)issue('A climb is organised directly under its sector');
+  if(climb.parentId!==(details.ownership==='ROCK'?details.rockId:details.sectorId))issue('A climb must retain its declared physical ownership');
   if(delivery.revision===1?delivery.previousRevisionId!==null:delivery.previousRevisionId===null)issue('Invalid climb revision lineage');
   const expected=new Set<string>([climb.id]);
   for(const [id,kind,parent] of [[details.sectorId,'SECTOR',details.areaId],[details.areaId,'AREA',details.regionId],[details.regionId,'REGION',null]] as const){
@@ -108,7 +113,7 @@ export const RockSuiteClimbDeliverySchema=z.object({
     if(!rock||!['BOULDER','CLIFF'].includes(rock.kind)||rock.parentId!==details.sectorId)issue('The physical rock must share the climb sector');
   }
   // Access records can accompany this branch, but cannot start another branch.
-  for(const r of records.values())if(r.kind==='PARKING'&&r.sectorIds.length&&r.sectorIds.every(id=>id===details.sectorId)||r.kind==='APPROACH'&&r.sectorId===details.sectorId&&details.sectorId){
+  for(const r of records.values())if(r.kind==='PARKING'&&details.sectorId&&r.sectorIds.includes(details.sectorId)||r.kind==='APPROACH'&&r.sectorId===details.sectorId&&details.sectorId){
     if(r.parentId!==details.areaId&&r.parentId!==details.regionId)issue('Access must belong to the delivered branch');
     expected.add(r.id);for(const id of r.segmentIds)expected.add(id);
   }
@@ -133,6 +138,89 @@ export const RockSuiteClimbDeliverySchema=z.object({
     issue('Legacy context retirement must explicitly identify this source contribution');
 });
 export type RockSuiteClimbDelivery=z.infer<typeof RockSuiteClimbDeliverySchema>;
+/** Historical envelopes remain decodable. Every new upsert must satisfy the
+ * current producer rules, at enqueue, send and the authenticated intake. */
+export function validateCurrentClimbDelivery(raw:unknown):RockSuiteClimbDelivery{
+  const delivery=RockSuiteClimbDeliverySchema.parse(raw);
+  if(delivery.operation==='WITHDRAW')return delivery;
+  const require=(condition:unknown,reason:string)=>{if(!condition)throw Error(reason);};
+  require(delivery.assembly.rulesVersion===2,'climb_preparation_rules_required');
+  const records=new Map(delivery.records.map(r=>[r.id,r.fields]));
+  const climb=records.get(delivery.climbId)!;
+  require(climb.climb?.ownership==='ROCK'&&climb.climb.rockId&&climb.parentId===climb.climb.rockId,'climb_physical_rock_required');
+  const rock=records.get(climb.climb!.rockId!);
+  require(rock&&(climb.kind==='PROBLEM'?rock.kind==='BOULDER':rock.kind==='CLIFF'),'climb_physical_rock_kind');
+  require(rock?.rock?.locationHint||rock?.spatial.evidenceIds.length&&
+    (rock.spatial.footprint||rock.spatial.point&&rock.spatial.precision!=='UNKNOWN'),'rock_whereabouts_required');
+  const evidence=new Set(delivery.records.flatMap(r=>r.evidenceIds));
+  const approaches=delivery.records.filter(r=>r.fields.kind==='APPROACH').map(r=>r.id).sort();
+  for(const {id,fields:r} of delivery.records){
+    if(['SECTOR','AREA','REGION'].includes(r.kind)){
+      require(r.container,'container_preparation_required');const c=r.container!;
+      require(c.neighbourEvidenceIds.every(e=>evidence.has(e)),'container_neighbour_evidence_required');
+      require(c.boundary.basis==='UNKNOWN'||c.boundary.evidenceIds.length&&c.boundary.evidenceIds.every(e=>evidence.has(e)),
+        'container_boundary_evidence_required');
+      const maps=r.media.filter(m=>m.kind==='SOURCE_MAP');
+      if(c.guideMaps.status==='PRESENT'){
+        const ids=new Set(maps.map(m=>m.source?.mapId));
+        require(ids.size===c.guideMaps.mapIds.length&&c.guideMaps.mapIds.every(mapId=>
+          maps.some(m=>m.source?.mapId===mapId&&m.source.role==='PAGE')),'container_original_maps_required');
+      }else{
+        const a=c.guideMaps.assessment;
+        require(!maps.length&&delivery.assembly.assessmentIds.includes(a.assessmentId)&&
+          delivery.sources.some(s=>s.sourceDocumentId===a.sourceDocumentId&&s.sha256===a.sourceSha256),'container_map_absence_unverified');
+      }
+      if(r.kind==='SECTOR'){
+        require(c.access,'sector_access_completeness_required');const a=c.access!;
+        require(a.complete===(!a.missing.length),'sector_access_completeness_conflict');
+        require(a.parkingIds.every(p=>records.get(p)?.kind==='PARKING')&&
+          a.approachIds.every(p=>records.get(p)?.kind==='APPROACH'&&records.get(p)?.sectorId===id),'sector_access_references_invalid');
+        if(a.complete){
+          require(a.parkingIds.length&&a.approachIds.length,'complete_sector_access_required');
+          require(a.approachIds.some(p=>{
+            const approach=records.get(p)!,parking=approach.parkingId?records.get(approach.parkingId):undefined;
+            const first=records.get(approach.segmentIds[0]??'')?.line?.coordinates[0];
+            const last=records.get(approach.segmentIds.at(-1)??'')?.line?.coordinates.at(-1);
+            return parking?.spatial.point&&a.parkingIds.includes(approach.parkingId!)&&first&&last&&r.spatial.footprint&&
+              JSON.stringify(first)===JSON.stringify(parking.spatial.point.coordinates)&&pointReachesSector(r.spatial.footprint,last);
+          }),'complete_sector_requires_connected_approach');
+        }
+      }
+    }
+    if(r.kind==='APPROACH'){
+      require(r.approachClassification,'approach_classification_required');const c=r.approachClassification!;
+      require(delivery.assembly.assessmentIds.includes(c.assessmentId),'approach_assessment_required');
+      require([...c.distance.evidenceIds,...c.steepness.evidenceIds,...c.exposure.evidenceIds].every(e=>evidence.has(e)),
+        'approach_classification_evidence_required');
+      const parts=r.segmentIds.map(id=>records.get(id)?.line?.coordinates);
+      const line=parts.length&&parts.every(Boolean)?joinApproachCoordinates(parts as [number,number][][]):null;
+      const metres=line?approachLength(line):r.sourceAccess?.metres??null;
+      require((metres===null?c.distance.metres===null:c.distance.metres!==null&&Math.abs(c.distance.metres-metres)<0.01)&&
+        c.distance.basis===(line?'GEOMETRY':metres?'SOURCE_STATED':'UNKNOWN')&&
+        c.distance.stars===(metres===null?null:metres<=500?3:metres<=2000?2:1),'approach_distance_mismatch');
+      require(JSON.stringify([...c.preference.candidateIds].sort())===JSON.stringify(approaches)&&
+        r.approachPreference?.preferred===c.preference.preferred&&r.approachPreference.tier===c.preference.rank,
+        'approach_preference_binding');
+    }
+    for(const media of r.media)if(media.kind==='PHOTO'){
+      require(media.preparation&&media.preparation.outputSha256===media.sha256,'topo_preparation_required');
+      require(delivery.assembly.assessmentIds.includes(media.preparation!.verificationId),'topo_verification_required');
+      require(media.preparation!.sourceId===delivery.sourceId&&delivery.sources.some(s=>s.sourceDocumentId===media.preparation!.sourceDocumentId),'topo_source_binding');
+    }
+  }
+  if(approaches.length)require(approaches.filter(id=>records.get(id)?.approachClassification?.preference.preferred).length===1,
+    'one_preferred_approach_required');
+  const uncertainty=approaches.some(id=>{const c=records.get(id)!.approachClassification!;return c.distance.metres===null||
+    c.exposure.rating==='UNKNOWN'||c.steepness.rating==='UNKNOWN';});
+  const ranked=[...approaches].sort((a,b)=>{const x=records.get(a)!.approachClassification!,y=records.get(b)!.approachClassification!;
+    return ['LOW','MODERATE','HIGH','UNKNOWN'].indexOf(x.exposure.rating)-['LOW','MODERATE','HIGH','UNKNOWN'].indexOf(y.exposure.rating)||
+      ['GENTLE','MODERATE','STEEP','UNKNOWN'].indexOf(x.steepness.rating)-['GENTLE','MODERATE','STEEP','UNKNOWN'].indexOf(y.steepness.rating)||
+      (x.distance.metres??Infinity)-(y.distance.metres??Infinity)||a.localeCompare(b);});
+  ranked.forEach((id,index)=>{const p=records.get(id)!.approachClassification!.preference;
+    require(p.rank===index+1&&p.preferred===(index===0)&&p.uncertain===uncertainty,'approach_preference_calculation_mismatch');});
+  assertImportedBoundaries(delivery.records.map(r=>ClimbingRecordSchema.parse({...r.fields,id:r.id,revision:r.revision})));
+  return delivery;
+}
 export const RockSuiteClimbReceiptSchema=z.object({schemaVersion:z.literal(1),contract:z.literal('rocksuite.climb-receipt.v1'),
   id:Uuid,idempotencyKey:Uuid,payloadSha256:Sha,climbId:RecordIdSchema,revisionId:Uuid,revision:z.number().int().positive().safe(),
   operation:z.enum(['UPSERT','WITHDRAW']),complete:z.boolean(),receivedAt:z.string().datetime({offset:true}),through:z.string().regex(/^\d+$/u),
