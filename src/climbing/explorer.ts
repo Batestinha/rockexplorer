@@ -93,6 +93,7 @@ export class ClimbingExplorerIndex{
   private readonly children=new Map<string,string[]>();
   private readonly aliasesById=new Map<string,string[]>();
   private readonly items=new Map<string,ClimbingExplorerItem>();
+  private readonly parkingBounds=new Map<string,[[number,number],[number,number]]>();
   private mixes:ReadonlyMap<string,DisciplineMix>|undefined;
   constructor(entries:readonly ClimbingExplorerEntry[],private readonly aliases:ReadonlyMap<string,string>,readonly revision:string){
     if(entries.length>50000||aliases.size>250000)throw Error('Climbing explorer exceeds its bound');
@@ -107,6 +108,16 @@ export class ClimbingExplorerIndex{
         const children=this.children.get(record.parentId)??[];children.push(record.id);this.children.set(record.parentId,children);}
       for(const host of [record.climb?.rockId,record.climb?.routeId])if(host&&host!==record.parentId){
         const children=this.children.get(host)??[];if(!children.includes(record.id))children.push(record.id);this.children.set(host,children);}
+    }
+    for(const {record} of entries){
+      if(record.kind!=='PARKING'||record.stage==='ARCHIVED'||!record.spatial.point||this.resolve(record.id)!==record.id)continue;
+      const [x,y]=record.spatial.point.coordinates;
+      for(const raw of new Set([...record.sectorIds,...(record.parentId?[record.parentId]:[])])){
+        const id=this.resolve(raw);if(!id||this.records.get(id)?.kind!=='SECTOR')continue;
+        const before=this.parkingBounds.get(id);
+        this.parkingBounds.set(id,before?[[Math.min(before[0][0],x),Math.min(before[0][1],y)],
+          [Math.max(before[1][0],x),Math.max(before[1][1],y)]]:[[x,y],[x,y]]);
+      }
     }
     for(const [alias,id] of aliases)if(this.records.has(id)){
       const values=this.aliasesById.get(id)??[];values.push(alias);this.aliasesById.set(id,values);
@@ -184,6 +195,7 @@ export class ClimbingExplorerIndex{
     const summary=r.kind==='ROUTE'?routeSummary(r,id=>this.records.get(id)):null,grade=summary?.grade??r.grade;
     const direct=this.children.get(id)??[],details:Record<string,unknown>={...(r.searchArea?{searchArea:r.searchArea}:{}),
       disciplineMix:this.disciplineMix(r.id),
+      ...(this.parkingBounds.has(r.id)?{parkingBounds:this.parkingBounds.get(r.id)}:{}),
       approximate:r.spatial.precision!=='PRECISE',sketch:r.spatial.precision==='SKETCH',veryRough:isVeryRough(r.spatial),horizontalUncertaintyMetres:r.spatial.horizontalUncertaintyMetres,
       grade:grade?.value??null,gradeValue:grade?.value??null,gradeSystem:grade?.system??null,
       ...(r.facility?{facility:r.facility}:{}),

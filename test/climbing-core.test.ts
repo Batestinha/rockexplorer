@@ -38,7 +38,7 @@ describe('one effective record',()=>{
     expect(incoming.record).toMatchObject({id:'native-id',name:'Field name',revision:3});
     expect(contribute(incoming,contribution(2,'New book name'))).toBe(incoming);
     const withdrawn=contribute(incoming,{...contribution(3),withdrawn:true});
-    expect(withdrawn.record).toMatchObject({id:'native-id',name:'Field name',visibility:'PUBLIC',stage:'POTENTIAL_UNVISITED',establishment:[],spatial:{point:null}});
+    expect(withdrawn.record).toMatchObject({id:'native-id',name:'Field name',visibility:'PUBLIC',stage:'DEVELOPMENT_STARTED',establishment:[],spatial:{point:null}});
   });
   it('distinguishes resetting to a source from explicitly clearing a field',()=>{
     let state=newSourceRecord('native-id',contribution());
@@ -131,7 +131,7 @@ describe('origin independent learning',()=>{
     expect(learningSupport(place).area.eligible).toBe(false);
   });
   it('uses advanced stage for automatic positives and keeps busted leads separate from physical labels',()=>{
-    expect(stageLearningEvidence('POTENTIAL_UNVISITED','PRESENT',2)).toBe(false);
+    expect(stageLearningEvidence('DEVELOPMENT_STARTED','PRESENT',2)).toBe(false);
     expect(stageLearningEvidence('DEVELOPMENT_STARTED','PRESENT',2)).toBe(false);
     expect(stageLearningEvidence('DEVELOPMENT_ADVANCED','PRESENT',2)).toBe(true);
     expect(stageLearningEvidence('BUSTED','ABSENT',2)).toBe(false);

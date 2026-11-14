@@ -1,3 +1,4 @@
+import {currentDevelopmentStage} from '../../../dist/climbing/retired-stage.js';
 import {z} from 'zod';
 import {normalizeGrade} from '../../../dist/climbing/grade-normalize.js';
 import {ClimbingRecordSchema,PointSchema,PolygonSchema,accessParentId,type ClimbingRecord,type RecordFields} from '../../../dist/climbing/model.js';
@@ -26,10 +27,10 @@ const fields=({id:_id,revision:_revision,...value}:ClimbingRecord):RecordFields=
 const byId=(rows:Data[],key='id')=>new Map(rows.map(row=>[String(row[key]),row]));
 const point=(v:unknown)=>v==null?null:PointSchema.parse(v);
 const polygon=(v:unknown)=>v==null?null:PolygonSchema.parse(v);
-const stage=(value:unknown):ClimbingRecord['stage']=>ClimbingRecordSchema.innerType().shape.stage.parse(value??'POTENTIAL_UNVISITED');
+const stage=(value:unknown):ClimbingRecord['stage']=>ClimbingRecordSchema.innerType().shape.stage.parse(currentDevelopmentStage(value??'DEVELOPMENT_STARTED'));
 const revision=(...values:unknown[])=>Math.max(1,...values.filter(v=>v!=null).map(v=>z.coerce.number().int().nonnegative().safe().parse(v)));
 const base=(id:string,kind:ClimbingRecord['kind'],name:string):ClimbingRecord=>({id,kind,name,revision:1,description:'',parentId:null,
-  visibility:'PUBLIC',stage:'POTENTIAL_UNVISITED',generated:false,
+  visibility:'PUBLIC',stage:'DEVELOPMENT_STARTED',generated:false,
   spatial:{point:null,footprint:null,horizontalUncertaintyMetres:null,precision:'UNKNOWN',evidenceIds:[]},
   sources:[],characteristics:[],media:[],establishment:[],grade:null,sectorIds:[],sectorId:null,parkingId:null,segmentIds:[],line:null});
 
@@ -224,7 +225,7 @@ export function convertLegacyExports(rockdev:Export,rockdb:Export,snapshotId:str
     // The owner tree identifies established places. A bare map marker can have
     // approved evidence but no place/name; keep it without creating a climb.
     const establishedSubject=sourcePlace||nativeIds.has(id);
-    sourceFields.stage=active.length?(establishedSubject?'DEVELOPMENT_ADVANCED':'POTENTIAL_UNVISITED'):'ARCHIVED';
+    sourceFields.stage=active.length?(establishedSubject?'DEVELOPMENT_ADVANCED':'DEVELOPMENT_STARTED'):'ARCHIVED';
     sourceFields.visibility='PUBLIC';
     sourceFields.description=resolved.description;
     sourceFields.grade=sourceFields.kind==='PROBLEM'&&resolved.grade?{system:'UNSPECIFIED',value:resolved.grade}:null;

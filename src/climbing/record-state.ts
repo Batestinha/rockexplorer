@@ -1,3 +1,4 @@
+import {currentDevelopmentStage} from './retired-stage.js';
 import {TopoPresentationSchema} from '../model.js';
 import {z} from 'zod';
 import {emptyFacility} from './facility.js';
@@ -27,15 +28,15 @@ export function publicRecordState(value:unknown):unknown{
   const fields=(raw:unknown)=>{
     if(!raw||typeof raw!=='object'||Array.isArray(raw))return raw;
     const value=raw as Record<string,unknown>;
-    return {...value,...(['PRIVATE','MEMBERS','PUBLIC'].includes(String(value.visibility))?{visibility:'PUBLIC'}:{}),
+    return {...value,...(value.stage!==undefined?{stage:currentDevelopmentStage(value.stage)}:{}),...(['PRIVATE','MEMBERS','PUBLIC'].includes(String(value.visibility))?{visibility:'PUBLIC'}:{}),
       ...(value.kind==='LOW_CLIFF'?{kind:'BOULDER'}:{}),
       ...(value.stage==='BUSTED'&&value.kind!=='SEARCH_AREA'?{stage:'ARCHIVED'}:{})};
   };
   const withoutVisibility=(raw:unknown)=>{
     if(!raw||typeof raw!=='object'||Array.isArray(raw))return raw;
-    const {visibility:_,...rest}=raw as Record<string,unknown>;return rest.kind==='LOW_CLIFF'?{...rest,kind:'BOULDER'}:rest;
+    const {visibility:_,...rest}=raw as Record<string,unknown>;return {...rest,...(rest.stage!==undefined?{stage:currentDevelopmentStage(rest.stage)}:{}),...(rest.kind==='LOW_CLIFF'?{kind:'BOULDER'}:{})};
   };
-  return {...state,record:fields(state.record),corrections:{...(withoutVisibility(state.corrections) as object),...((state.record as Record<string,unknown>|undefined)?.stage==='BUSTED'&&(state.record as Record<string,unknown>|undefined)?.kind!=='SEARCH_AREA'?{stage:'ARCHIVED'}:{})},
+  return {...state,...(state.beforeArchiveStage!==undefined?{beforeArchiveStage:currentDevelopmentStage(state.beforeArchiveStage)}:{}),record:fields(state.record),corrections:{...(withoutVisibility(state.corrections) as object),...((state.record as Record<string,unknown>|undefined)?.stage==='BUSTED'&&(state.record as Record<string,unknown>|undefined)?.kind!=='SEARCH_AREA'?{stage:'ARCHIVED'}:{})},
     ...(state.derivations?{derivations:withoutVisibility(state.derivations)}:{}),
     contributions:Array.isArray(state.contributions)?state.contributions.map(raw=>{
       if(!raw||typeof raw!=='object'||Array.isArray(raw))return raw;
@@ -146,7 +147,7 @@ export function resolveRecordState(state:RecordState):ClimbingRecord{
     if(!Object.hasOwn(state.corrections,'grade'))fields.grade=null;
     for(const field of ['roped','route','pitch','cliff','facility','rock','container','approachClassification'] as const)if(!Object.hasOwn(state.corrections,field))delete fields[field];
     if(!Object.keys(state.corrections).length)fields.stage='ARCHIVED';
-    else if(!Object.hasOwn(state.corrections,'stage'))fields.stage='POTENTIAL_UNVISITED';
+    else if(!Object.hasOwn(state.corrections,'stage'))fields.stage='DEVELOPMENT_STARTED';
   }
   if(fields.kind==='CLIMBING_FACILITY'&&!fields.facility)fields.facility=emptyFacility();
   if(state.providerMedia?.length){
@@ -198,7 +199,7 @@ export function problemLifecycle(state:RecordState,raw:z.infer<typeof ProblemLif
   if(state.record.revision!==command.expectedRevision)throw new CoreConflict('REVISION_CONFLICT','The problem changed since this action was saved');
   if((command.action==='ARCHIVE')===(state.record.stage==='ARCHIVED'))return state;
   const next={...state,...(command.action==='ARCHIVE'&&state.record.stage!=='ARCHIVED'?{beforeArchiveStage:state.record.stage}:{}),
-    corrections:{...state.corrections,stage:command.action==='ARCHIVE'?'ARCHIVED' as const:state.beforeArchiveStage??'POTENTIAL_UNVISITED' as const}};
+    corrections:{...state.corrections,stage:command.action==='ARCHIVE'?'ARCHIVED' as const:state.beforeArchiveStage??'DEVELOPMENT_STARTED' as const}};
   return {...next,record:resolveRecordState(next)};
 }
 export function orderPhotos(state:RecordState,raw:z.infer<typeof PhotoOrderCommandSchema>):RecordState{

@@ -1,3 +1,4 @@
+import {geometryBounds} from './primitives.js';
 export type ContainerBounds=readonly [readonly [number,number],readonly [number,number]];
 export type ContainerScreen={width:number;height:number;bearing?:number|undefined};
 /** The discrete camera step used when opening or closing a container. */
@@ -36,4 +37,16 @@ export function containerCamera(node:{bounds:ContainerBounds;containerBounds?:Co
   if(node.nextExpansionZoom===undefined||node.nextExpansionZoom===null)return undefined;
   const fallback=Math.min(maximumZoom,node.nextExpansionZoom);
   return {center:containerBoundsCenter(bounds),zoom:direction==='close'?Math.max(0,Math.min(fallback-CONTAINER_ZOOM_STEP,currentZoom===undefined?fallback:currentZoom-CONTAINER_ZOOM_STEP)):Math.max(currentZoom??0,fallback)};
+}
+
+/** Sector opening and the Approaches action frame the same complete sector and
+ * linked parkings. The owner supplies these four numbers with its map record. */
+export function containerOpeningBounds(place:{kind:string;footprint?:GeoJSON.Geometry|null|undefined;
+  labelPoint?:{coordinates:[number,number]}|null|undefined;location?:{coordinates:[number,number]}|null|undefined;
+  parkingBounds?:[[number,number],[number,number]]|undefined}):[[number,number],[number,number]]|undefined{
+  const box=geometryBounds(place.footprint??{type:'Point',coordinates:place.labelPoint?.coordinates??place.location?.coordinates});
+  if(!box)return undefined;
+  const parking=place.kind==='SECTOR'?place.parkingBounds:undefined;
+  return parking?[[Math.min(box[0],parking[0][0]),Math.min(box[1],parking[0][1])],
+    [Math.max(box[2],parking[1][0]),Math.max(box[3],parking[1][1])]]:[[box[0],box[1]],[box[2],box[3]]];
 }

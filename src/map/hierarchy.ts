@@ -2,7 +2,7 @@ import type {FacilityDetails} from '../climbing/facility.js';
 import type {DisciplineMix} from './discipline-mix.js';
 import {administrativeKeepOpen,collapseAdministrativeAreas,collapseOverlappingNodes,type MarkerFamily} from './marker-collapse.js';
 import type {AdministrativeAssignment} from './administrative-areas.js';
-import {containerZoomSteps,type ContainerScreen} from './container-zoom.js';
+import {containerZoomSteps,containerOpeningBounds,type ContainerScreen} from './container-zoom.js';
 import {geometryBounds} from './primitives.js';
 /** Markers drawn beside the places (search areas, opportunities): their countries and regions, so every family opens
  * at the same zoom (administrativeOpening). */
@@ -10,6 +10,8 @@ export type MapNodeOptionsV1={otherAssignments?:Iterable<AdministrativeAssignmen
 import type {PlaceKind} from './presentation-types.js';
 export type HierarchyPlace={placeId:string;parentPlaceId:string|null;name:string;kind:PlaceKind;location?:{coordinates:[number,number]}|null|undefined;labelPoint?:{coordinates:[number,number]}|null|undefined;
   footprint?:GeoJSON.Geometry|null|undefined;
+  /** Bounds of all active linked parkings, computed once in the owner index. */
+  parkingBounds?:[[number,number],[number,number]]|undefined;
   /** The position is only a guide sketch's arrangement around an anchor: drawn so, but not surveyed. */
   sketch?:boolean|undefined;
   facility?:FacilityDetails|undefined;
@@ -73,7 +75,7 @@ export function isMapContainerOpen(place:HierarchyPlace,zoom:number,opened?:Read
   if(place.kind==='BOULDER'||place.kind==='CLIMBING_FACILITY')return false;
   if(place.kind==='PLACE')return true;
   const level=Number(Math.max(0,Math.min(MAX_ZOOM,zoom)).toFixed(5));
-  const bounds=geometryBounds(place.footprint),steps=bounds&&viewport?.containerScreen&&containerZoomSteps([[bounds[0],bounds[1]],[bounds[2],bounds[3]]],viewport.containerScreen);
+  const bounds=containerOpeningBounds(place),steps=bounds&&viewport?.containerScreen&&containerZoomSteps(bounds,viewport.containerScreen);
   if(steps)return (!opened||opened.has(place.placeId))&&(level>=steps.open);
   return opened?opened.has(place.placeId):level>MAP_PLACE_EXPANSION_ZOOMS[place.kind]||place.kind!=='SECTOR'&&!markerPoint(place);
 }
@@ -137,7 +139,7 @@ export function buildMapNodesV1(places: readonly HierarchyPlace[], zoom: number,
   const visit=(place:HierarchyPlace) => {
     if (visited.has(place.placeId)) return; visited.add(place.placeId);
     const descendants=children.get(place.placeId) ?? [];
-    const box=geometryBounds(place.footprint),steps=box&&viewport?.containerScreen&&containerZoomSteps([[box[0],box[1]],[box[2],box[3]]],viewport.containerScreen);
+    const box=geometryBounds(place.footprint),opening=containerOpeningBounds(place),steps=opening&&viewport?.containerScreen&&containerZoomSteps(opening,viewport.containerScreen);
     const threshold=place.kind==='BOULDER'?Infinity:MAP_PLACE_EXPANSION_ZOOMS[place.kind];
     if (place.kind==='PLACE'||descendants.length && isMapContainerOpen(place,zoom,opened,viewport)) {
       for (const child of descendants) visit(child);
@@ -145,7 +147,7 @@ export function buildMapNodesV1(places: readonly HierarchyPlace[], zoom: number,
     }
     const measured=measure(place); if (!measured.visible || !measured.anchor || !measured.bounds) return;
     nodes.push({kind:'PLACE',key:`place:${place.placeId}`,placeId:place.placeId,
-      point:measured.anchor,bounds:box?[[box[0],box[1]],[box[2],box[3]]]:measured.bounds,immediateMemberCount:Math.max(1,descendants.length),
+      point:measured.anchor,...(opening?{containerBounds:opening}:{}),bounds:box?[[box[0],box[1]],[box[2],box[3]]]:measured.bounds,immediateMemberCount:Math.max(1,descendants.length),
       underlyingPlaceCount:measured.count,
       children:descendants.flatMap(child=>{
         const point=markerPoint(child); return point?[{key:`place:${child.placeId}`,placeId:child.placeId,

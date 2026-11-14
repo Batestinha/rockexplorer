@@ -54,7 +54,7 @@ describe('owner regrouping transaction plan',()=>{
     const boulder=validState('boulder','BOULDER');boulder.record.grouping={membership:'AUTOMATIC',nameComponents:[]};
     const before=new Map([[boulder.record.id,boulder]]),changed=await reconcileAutomaticGrouping(before,distances,geometry,identity),after=new Map([...before,...changed]);
     assertClimbingGraph(records(after));expect(after.get('boulder')!.record.parentId).toBe('sector:boulder');
-    expect(after.get('sector:boulder')!.record).toMatchObject({kind:'SECTOR',stage:'POTENTIAL_UNVISITED',generated:true,
+    expect(after.get('sector:boulder')!.record).toMatchObject({kind:'SECTOR',stage:'DEVELOPMENT_STARTED',generated:true,
       spatial:{precision:'UNKNOWN',horizontalUncertaintyMetres:null,evidenceIds:[]},establishment:[]});
     for(const generated of [...after.values()].filter(s=>s.generatedByOwner)){
       expect(learningSupport(generated.record)).toMatchObject({object:{eligible:false},area:{eligible:false}});
@@ -117,6 +117,6 @@ describe('owner regrouping transaction plan',()=>{
     const stated=contribute(sector,claim);
     expect(stated.record).toMatchObject({name:'Source sector',parentId:'source-area',generated:false,stage:'DEVELOPMENT_ADVANCED',spatial:claim.fields.spatial});
     const withdrawn=contribute(stated,{...claim,revision:2,withdrawn:true});
-    expect(withdrawn.record).toMatchObject({name:sector.record.name,generated:true,stage:'POTENTIAL_UNVISITED',spatial:sector.record.spatial});
+    expect(withdrawn.record).toMatchObject({name:sector.record.name,generated:true,stage:'DEVELOPMENT_STARTED',spatial:sector.record.spatial});
   });
 });

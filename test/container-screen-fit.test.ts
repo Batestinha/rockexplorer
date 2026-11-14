@@ -1,3 +1,4 @@
+import {placeSelection,accessSelection} from '../src/map/selection-camera.js';
 import {describe,it,expect} from 'vitest';
 import {containerZoomSteps,containerBoundsCenter,containerCamera,CONTAINER_ZOOM_STEP} from '../src/map/container-zoom.js';
 import {isMapContainerOpen,buildMapNodesV1,type HierarchyPlace} from '../src/map/hierarchy.js';
@@ -39,6 +40,20 @@ describe('container opening and closing at screen fit',()=>{
    expect(buildMapNodesV1([place,child],steps.close,viewport)[0]).toMatchObject({placeId:place.placeId,nextExpansionZoom:steps.open});
    expect(buildMapNodesV1([place,child],steps.open,viewport)[0]).toMatchObject({placeId:child.placeId});
   }
+ });
+ it.each([{width:390,height:740},{width:1748,height:880,bearing:35}])('uses the same sector and parking frame for natural opening, selection and Approaches on $width px',screen=>{
+  const place:HierarchyPlace={placeId:'sector',parentPlaceId:null,name:'Sector',kind:'SECTOR',labelPoint:{coordinates:[-9,38]},
+   footprint:{type:'Polygon',coordinates:[[[-9.001,37.999],[-8.999,37.999],[-8.999,38.001],[-9.001,37.999]]]},
+   parkingBounds:[[-9.03,38.01],[-8.97,38.02]]};
+  const child:HierarchyPlace={placeId:'child',parentPlaceId:place.placeId,name:'Rock',kind:'BOULDER',location:{coordinates:[-9,38]}};
+  const viewport={west:-10,south:37,east:-8,north:39,containerScreen:screen};
+  const selection=placeSelection(place as Parameters<typeof placeSelection>[0])!,access=accessSelection(place as Parameters<typeof accessSelection>[0],[])!;
+  expect(selection.node.containerBounds).toEqual(access.node.containerBounds);expect(selection.intent).toBe('access');
+  const steps=containerZoomSteps(access.node.containerBounds!,screen)!;
+  expect(isMapContainerOpen(place,steps.close,undefined,viewport)).toBe(false);
+  expect(isMapContainerOpen(place,steps.open,undefined,viewport)).toBe(true);
+  expect(buildMapNodesV1([place,child],steps.close,viewport)[0]).toMatchObject({nextExpansionZoom:steps.open,containerBounds:access.node.containerBounds});
+  expect(buildMapNodesV1([place,child],steps.open,viewport)[0]).toMatchObject({placeId:'child'});
  });
  it('keeps tiny containers usable when their fit boundary exceeds the camera limit',()=>{
   const screen={width:1200,height:800},tiny:[[number,number],[number,number]]=[[-8,39],[-7.999999,39.000001]];

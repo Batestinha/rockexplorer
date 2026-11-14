@@ -14,7 +14,7 @@ const access={parkings:[],lines:[{id:'parking-link',name:'',coordinates:[[-8.01,
 const id='11111111-1111-4111-8111-111111111111';
 const path=[{id:'region',kind:'REGION',name:'Region'},{id,kind:'BOULDER',name:'Shared boulder'}];
 const nodes:ExplorerNode[]=[{id,parentId:'region',name:'Shared boulder',kind:'BOULDER',path,updatedAt:'2026-10-20T00:00:00Z',grade:'6A',mapTargetId:id,mediaTargetId:id,hasChildren:false,matched:true}];
-const features:GeoJSON.FeatureCollection={type:'FeatureCollection',features:[{type:'Feature',geometry:{type:'Point',coordinates:[-8,39.6]},properties:{id,name:'Shared boulder',nodeKind:'PLACE',kind:'BOULDER',priority:1,iconId:mapMarkerImageId('BOULDER','POTENTIAL_UNVISITED'),selected:false}}]};
+const features:GeoJSON.FeatureCollection={type:'FeatureCollection',features:[{type:'Feature',geometry:{type:'Point',coordinates:[-8,39.6]},properties:{id,name:'Shared boulder',nodeKind:'PLACE',kind:'BOULDER',priority:1,iconId:mapMarkerImageId('BOULDER','DEVELOPMENT_STARTED'),selected:false}}]};
 const style={version:8 as const,sources:{},layers:[{id:'background',type:'background' as const,paint:{'background-color':'#e8ede9'}}]};
 const container={placeId:'container-sector',name:'Sector',kind:'SECTOR' as const,parentPlaceId:null,
  labelPoint:{coordinates:[-8,39.6] as [number,number]},footprint:{type:'Polygon' as const,coordinates:[[[-8.002,39.599],[-7.998,39.599],[-7.998,39.601],[-8.002,39.599]]]}};

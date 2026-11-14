@@ -28,7 +28,7 @@ export const FootprintSchema=z.union([PolygonSchema,MultiPolygonSchema]);
 /** Access to protected media and retained source evidence. Climbing records themselves are public. */
 export const VisibilitySchema=z.enum(['PRIVATE','MEMBERS','PUBLIC']);
 export type Visibility=z.infer<typeof VisibilitySchema>;
-export const DevelopmentStageSchema=z.enum(['POTENTIAL_UNVISITED','SCOUTED','DEVELOPMENT_STARTED','DEVELOPMENT_ADVANCED','BUSTED','ARCHIVED']);
+export const DevelopmentStageSchema=z.enum(['SCOUTED','DEVELOPMENT_STARTED','DEVELOPMENT_ADVANCED','BUSTED','ARCHIVED']);
 export const ClimbingKindSchema=z.enum(['REGION','AREA','SECTOR','SEARCH_AREA','PLACE','BOULDER','PROBLEM','CLIFF','ROUTE','PITCH','CLIMBING_FACILITY','PARKING','APPROACH','PATH_SEGMENT']);
 export type ClimbingKind=z.infer<typeof ClimbingKindSchema>;
 /** The organizational hierarchy has exactly three levels. Source terminology

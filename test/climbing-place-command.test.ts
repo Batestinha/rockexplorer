@@ -22,7 +22,7 @@ describe('owner place commands',()=>{
     expect(learningSupport(absent.record)).toMatchObject({object:{eligible:false},area:{eligible:false}});
   });
   it('records busting a search area as negative consumption without creating a physical place',()=>{
-    const search=newHumanRecord({...record('search','SEARCH_AREA'),stage:'POTENTIAL_UNVISITED',searchArea:{target:'CLIFF'}});
+    const search=newHumanRecord({...record('search','SEARCH_AREA'),stage:'DEVELOPMENT_STARTED',searchArea:{target:'CLIFF'}});
     const next=applyPlaceCommand(search,{operation:'STAGE',id:'search',expectedRevision:1,stage:'BUSTED',observedAt:null},context());
     expect(next.record).toMatchObject({kind:'SEARCH_AREA',stage:'BUSTED',searchArea:{target:'CLIFF',consumption:{outcome:'BUSTED',mutationId}}});
     expect(next.record.establishment).toEqual([]);

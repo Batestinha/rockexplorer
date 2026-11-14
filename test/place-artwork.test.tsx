@@ -29,12 +29,12 @@ describe('place artwork',()=>{
   });
   it('names the lifecycle stages without Scouted, and the machine status Opportunities',()=>{
     expect(Object.keys(lifecyclePresentation)).not.toContain('SCOUTED');
-    expect(lifecyclePresentation.POTENTIAL_UNVISITED.label).toBe('Potential');
+    expect(lifecyclePresentation.DEVELOPMENT_STARTED.label).toBe('In development · early');
     expect(candidateStatusPresentation.UNREVIEWED.label).toBe('Opportunities');
   });
   it('never draws a lifecycle badge on a search area or an opportunity',()=>{
     for(const [kind,prospect] of [['SEARCH_AREA',undefined],['SEARCH_AREA',{origin:'MANUAL',target:'CLIFFS'}]] as const){
-      const html=renderToStaticMarkup(<PlaceSymbol kind={kind} lifecycle="POTENTIAL_UNVISITED" prospect={prospect}/>);
+      const html=renderToStaticMarkup(<PlaceSymbol kind={kind} lifecycle="DEVELOPMENT_STARTED" prospect={prospect}/>);
       expect(html).toContain('data-role="SEARCH"');expect(html).not.toContain('<text');
     }
     expect(renderToStaticMarkup(<PlaceSymbol kind="SEARCH_AREA" lifecycle="BUSTED"/>)).toContain('data-search-state="SEARCHED"');
@@ -43,7 +43,7 @@ describe('place artwork',()=>{
     expect(opportunity).toContain('data-role="OPPORTUNITY"');expect(opportunity).toContain('data-badge="opportunity"');
     expect(opportunity).toContain(`fill="${candidateStatusPresentation.UNREVIEWED.color}"`);expect(opportunity).toContain('>?</text>');
     expect(renderToStaticMarkup(<PlaceArtworkSymbol artwork="BOULDER_SEARCH_AREA"/>)).not.toContain('<text');
-    expect(renderToStaticMarkup(<PlaceSymbol kind="BOULDER" lifecycle="POTENTIAL_UNVISITED"/>)).toContain('<text');
+    expect(renderToStaticMarkup(<PlaceSymbol kind="BOULDER" lifecycle="DEVELOPMENT_STARTED"/>)).toContain('<text');
   });
   it('counts real places in a group and leaves opportunities to the chip',()=>{
     expect(groupCounts(415,{PLACE:3,GYM:0,SEARCH_AREA:0,CANDIDATE:412})).toEqual({places:3,opportunities:412});

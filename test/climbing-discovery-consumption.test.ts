@@ -5,7 +5,7 @@ import {newHumanRecord,RecordStateSchema} from '../src/climbing/record-state.js'
 import {consumeSearchAreas} from '../src/climbing/search-area-consumption.js';
 import {opportunityDefinition,isClimbingPlaceKind,allowedPlaceStages} from '../src/climbing/place-domain.js';
 const shape={type:'Polygon' as const,coordinates:[[[0,0],[4,0],[4,4],[0,4],[0,0]],[[1,1],[2,1],[2,2],[1,2],[1,1]]]};
-const record=(id:string,kind:ClimbingRecord['kind'],point:[number,number]=[3,3])=>({id,revision:1,kind,name:id,description:'',stage:'POTENTIAL_UNVISITED',visibility:'PUBLIC',parentId:null,generated:false,...(kind==='CLIMBING_FACILITY'?{facility:emptyFacility()}:{}),
+const record=(id:string,kind:ClimbingRecord['kind'],point:[number,number]=[3,3])=>({id,revision:1,kind,name:id,description:'',stage:'DEVELOPMENT_STARTED',visibility:'PUBLIC',parentId:null,generated:false,...(kind==='CLIMBING_FACILITY'?{facility:emptyFacility()}:{}),
  spatial:{point:{type:'Point',coordinates:point},footprint:kind==='SEARCH_AREA'?shape:null,precision:'UNKNOWN',horizontalUncertaintyMetres:null,evidenceIds:[]},sources:[],characteristics:[],media:[],establishment:[],grade:null,sectorIds:[],sectorId:null,parkingId:null,segmentIds:[],line:null} as ClimbingRecord);
 const time='2026-11-14T19:00:00Z';
 describe('climbing places and discovery consumption',()=>{
@@ -26,7 +26,7 @@ describe('climbing places and discovery consumption',()=>{
  it.each(['BOULDER','CLIFF'] as const)('consumes only a matching %s search area and retains reciprocal provenance',kind=>{
   const area=newHumanRecord({...record('search','SEARCH_AREA'),searchArea:{target:kind}}),place=newHumanRecord(record('place',kind));
   const current=new Map([[area.record.id,area]]),changed=new Map([[place.record.id,place]]),result=consumeSearchAreas(current,changed,'creation',time);
-  expect(result.get('search')?.record).toMatchObject({stage:'POTENTIAL_UNVISITED',searchArea:{target:kind,consumption:{outcome:'SUCCEEDED',placeId:'place'}}});
+  expect(result.get('search')?.record).toMatchObject({stage:'DEVELOPMENT_STARTED',searchArea:{target:kind,consumption:{outcome:'SUCCEEDED',placeId:'place'}}});
   expect(result.get('place')?.record.discoveryOrigins?.[0]).toMatchObject({leadId:'search',leadKind:'SEARCH_AREA',target:kind,outcome:'SUCCEEDED'});
   expect(consumeSearchAreas(new Map([...current,...changed,...result]),new Map(),'retry',time).size).toBe(0);
  });

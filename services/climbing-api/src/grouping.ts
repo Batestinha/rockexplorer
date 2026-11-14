@@ -96,7 +96,7 @@ export async function reconcileAutomaticGrouping(input:ReadonlyMap<string,Record
       if(states.has(group.id))throw Error('Generated grouping identity already has retained history');
       const member=states.get(group.members[0]!)!.record;
       const record:ClimbingRecord={id:group.id,revision:1,kind,name:group.names[0]??`${kind[0]}${kind.slice(1).toLowerCase()} ${group.id.slice(0,8)}`,
-        description:'',parentId:null,visibility:member.visibility,stage:'POTENTIAL_UNVISITED',generated:true,
+        description:'',parentId:null,visibility:member.visibility,stage:'DEVELOPMENT_STARTED',generated:true,
         grouping:{membership:'AUTOMATIC',nameComponents:group.names},
         spatial:{point:null,footprint:null,precision:'UNKNOWN',horizontalUncertaintyMetres:null,evidenceIds:[]},
         sources:[],characteristics:[],establishment:[],media:[],grade:null,sectorIds:[],sectorId:null,parkingId:null,segmentIds:[],line:null};

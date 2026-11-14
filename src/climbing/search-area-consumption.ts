@@ -10,7 +10,7 @@ export function consumeSearchAreas(current:ReadonlyMap<string,RecordState>,chang
   if(!created.length)return result;
   for(const [id,state] of new Map([...current,...changed])){
     const area=state.record;
-    if(area.kind!=='SEARCH_AREA'||area.stage!=='POTENTIAL_UNVISITED'||area.searchArea?.consumption||!area.spatial.footprint)continue;
+    if(area.kind!=='SEARCH_AREA'||area.stage!=='DEVELOPMENT_STARTED'||area.searchArea?.consumption||!area.spatial.footprint)continue;
     const target=area.searchArea?.target??'BOULDER';
     const matches=created.filter(r=>r.kind===target&&mapAreaCoversPoint(area.spatial.footprint!,r.spatial.point!.coordinates));
     const place=matches[0];if(!place)continue;

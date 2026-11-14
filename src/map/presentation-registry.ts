@@ -11,15 +11,14 @@ import type {
 type StagePresentation = { label: string; color: string; glyph: string };
 /** The lifecycle badge of a confirmed place. Search areas and opportunities never carry one (user, 2026-11-12). */
 const presentedStages = {
-  POTENTIAL_UNVISITED: { label: "Potential", color: "#1677ff", glyph: "?" },
   ARCHIVED: { label: "Archived", color: "#595959", glyph: "−" },
   DEVELOPMENT_STARTED: { label: "In development · early", color: "#d46b08", glyph: "◆" },
   DEVELOPMENT_ADVANCED: { label: "In development · advanced", color: "#237804", glyph: "★" },
 } satisfies Record<Exclude<PlaceLifecycle, "SCOUTED"|"BUSTED">, StagePresentation>;
-/** Every stage a place can carry. Scouted is retired (user, 2026-11-12): a legacy record still reads, as Potential,
+/** Every stage a place can carry. Scouted is retired (user, 2026-11-12): a legacy record still reads, as Early,
  * but the key is not enumerable, so no legend, filter or list ever offers it. */
 export const lifecyclePresentation: Readonly<Record<PlaceLifecycle, StagePresentation>> =
-  Object.defineProperties({ ...presentedStages }, {SCOUTED:{ value: presentedStages.POTENTIAL_UNVISITED, enumerable: false },BUSTED:{value:{label:"Busted",color:"#737373",glyph:"×"},enumerable:false}}) as Record<PlaceLifecycle, StagePresentation>;
+  Object.defineProperties({ ...presentedStages }, {SCOUTED:{ value: presentedStages.DEVELOPMENT_STARTED, enumerable: false },BUSTED:{value:{label:"Busted",color:"#737373",glyph:"×"},enumerable:false}}) as Record<PlaceLifecycle, StagePresentation>;
 
 export const placeKindPresentation: Record<PlaceKind, { label: string; badge: string }> = {
   REGION: { label: "Region", badge: "R" },
@@ -106,7 +105,7 @@ export const containerDisc={r:11.4,fill:"#315c3a",ring:{radius:13.6,width:3.4}} 
 export type ContainerKind = "REGION" | "AREA" | "SECTOR" | "PLACE";
 export function markerImage(kind: MapMarkerKey, lifecycle: PlaceLifecycle): ImageData {
   if (kind === "PARKING") return parkingMarkerImage();
-  const presentation = lifecyclePresentation[lifecycle] ?? lifecyclePresentation.POTENTIAL_UNVISITED;
+  const presentation = lifecyclePresentation[lifecycle] ?? lifecyclePresentation.DEVELOPMENT_STARTED;
   const badge = { color: presentation.color, glyph: presentation.glyph, ink: "#ffffff" };
   if (kind !== "REGION" && kind !== "AREA" && kind !== "SECTOR" && kind !== "PLACE")
     return placeArtworkPresentation[kind].role === "SEARCH" ? placeMarkerImage(kind, undefined, lifecycle === "BUSTED" ? "SEARCHED" : "OPEN") : placeMarkerImage(kind, badge);
@@ -117,7 +116,7 @@ export function markerImage(kind: MapMarkerKey, lifecycle: PlaceLifecycle): Imag
  * discipline (user, 2026-11-12: bouldering light blue, sport red, trad purple). With no steps the rim is plain white.
  */
 export function containerMarkerImage(kind: ContainerKind, lifecycle: PlaceLifecycle, steps?: Readonly<Record<Discipline, number>>): ImageData {
-  const presentation = lifecyclePresentation[lifecycle] ?? lifecyclePresentation.POTENTIAL_UNVISITED;
+  const presentation = lifecyclePresentation[lifecycle] ?? lifecyclePresentation.DEVELOPMENT_STARTED;
   const badge = { color: presentation.color, glyph: presentation.glyph, ink: "#ffffff" };
   const size = MARKER_IMAGE_PIXELS, { cx, cy } = markerGeometry.centre, { ring } = containerDisc;
   const canvas = document.createElement("canvas");

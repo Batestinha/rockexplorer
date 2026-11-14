@@ -104,7 +104,7 @@ describe.each(['complete ledger facts','projection fields only'])('canonical sou
     const input=heads('parking');for(const row of input)row.fact.subjectKind='place';
     const id='retained-parking';
     const {id:_,revision:__,...fields}={...newSourceRecord('seed',{key:'climbing_ingest:seed',revision:1,withdrawn:false,claimIds:[],
-      fields:{kind:'PLACE',name:'Parking',description:'',parentId:null,visibility:'PUBLIC',stage:'POTENTIAL_UNVISITED',generated:false,
+      fields:{kind:'PLACE',name:'Parking',description:'',parentId:null,visibility:'PUBLIC',stage:'DEVELOPMENT_STARTED',generated:false,
         spatial:{point:null,footprint:null,precision:'UNKNOWN',horizontalUncertaintyMetres:null,evidenceIds:[]},sources:[],characteristics:[],media:[],establishment:[],grade:null,sectorIds:[],sectorId:null,parkingId:null,segmentIds:[],line:null}}).record};
     const state=newSourceRecord(id,{key:'climbing_ingest:'+input[0]!.sourceId+':parking',revision:1,withdrawn:false,claimIds:[],fields});
     state.corrections.name='Editor parking name';state.record.name='Editor parking name';
@@ -170,7 +170,7 @@ describe.each(['complete ledger facts','projection fields only'])('canonical sou
     const withdrawn=input.map((row,i)=>({...row,sequence:i+3,fact:{...row.fact,operation:'retract' as const,value:null,retractionReason:'Source withdrawn'}}));
     const next=apply(planSourceProjection(withdrawn,initial.states,initial.aliases),initial.states);
     expect(next.states.get(boulder.record.id)!.record.name).toBe('Editor name');
-    for(const state of next.states.values())expect(state.record).toMatchObject({stage:'POTENTIAL_UNVISITED',visibility:'PUBLIC',
+    for(const state of next.states.values())expect(state.record).toMatchObject({stage:'DEVELOPMENT_STARTED',visibility:'PUBLIC',
       establishment:[],spatial:{point:null,footprint:null}});
     expect(planSourceProjection(withdrawn,next.states,initial.aliases)).toEqual([]);
   });

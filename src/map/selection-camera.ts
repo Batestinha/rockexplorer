@@ -1,9 +1,8 @@
 import type {Map as LibreMap} from 'maplibre-gl';
 import {MAP_PLACE_EXPANSION_ZOOMS,type MapNodeV1,type MapNodeViewportBoundsV1,type HierarchyPlace} from './hierarchy.js';
-import {geometryBounds} from './primitives.js';
 import type {FootprintPlace} from './container-footprints.js';
 import type {ExplorerAccess} from './access-presentation.js';
-import {containerBoundsCenter,containerZoomSteps,type ContainerScreen} from './container-zoom.js';
+import {containerBoundsCenter,containerZoomSteps,containerOpeningBounds,type ContainerScreen} from './container-zoom.js';
 const COMPACT_MAP_QUERY='(max-width:800px), (max-width:1000px) and (max-height:500px)';
 type FitPadding={left:number;right:number;top:number;bottom:number};
 function fitPadding(width:number,height:number,mobile:boolean,bottom:number,chromeTop=0):FitPadding{
@@ -46,18 +45,19 @@ export function containerExploreMaximumZoom(kind:keyof typeof MAP_PLACE_EXPANSIO
   return kind==='SEARCH_AREA'?18:Math.min(18,MAP_PLACE_EXPANSION_ZOOMS[kind]+2);
 }
 /** Build the same click target for every adapter, including multipart boundaries. The declared container
- * footprint governs its opening boundary. Access bounds remain available separately for explicit access framing. */
+ * footprint and linked parkings govern a sector's single opening boundary. */
 export function containerSelection(place:FootprintPlace,accessPoints:readonly [number,number][]=[]){
   if(place.kind==='BOULDER'||place.kind==='CLIMBING_FACILITY')return undefined;
-  const bounds=geometryBounds(place.footprint??{type:'Point',coordinates:place.labelPoint?.coordinates??place.location?.coordinates});
+  const bounds=containerOpeningBounds(place);
   if(!bounds)return undefined;
-  const [west,south,east,north]=bounds;
+  const [[west,south],[east,north]]=bounds;
   const node:MapNodeV1={kind:'PLACE',key:`place:${place.placeId}`,placeId:place.placeId,
     point:[(west+east)/2,(south+north)/2],bounds:[[west,south],[east,north]],
     containerBounds:[[west,south],[east,north]],
     immediateMemberCount:1,underlyingPlaceCount:1,children:[],nextExpansionZoom:Math.floor(MAP_PLACE_EXPANSION_ZOOMS[place.kind])+1};
-  const framed=includeAccessBounds(node,accessPoints),[[w,s],[e,n]]=framed.bounds;
-  return {node:framed,maximumZoom:w!==e||s!==n?22:containerExploreMaximumZoom(place.kind)};
+  const framed=includeAccessBounds(node,accessPoints,place.kind==='SECTOR'?Infinity:ACCESS_FRAME_REACH_METRES),[[w,s],[e,n]]=framed.bounds;
+  return {node:place.kind==='SECTOR'?{...framed,containerBounds:framed.bounds}:framed,
+    ...(place.kind==='SECTOR'?{intent:'access' as const}:{}),maximumZoom:w!==e||s!==n?22:containerExploreMaximumZoom(place.kind)};
 }
 /** Locate an offscreen object at this neighbourhood scale. Visible objects retain their zoom. */
 export const OBJECT_SELECTION_ZOOM=16;
@@ -73,7 +73,7 @@ export type MapExploreOptions={fitBounds?:boolean;maximumZoom?:number;bottomInse
 /** An explicit Approach-tab click. Undefined points mean its access is still loading. */
 export type AccessCameraRequest={key:string|number;placeId:string;place?:FootprintPlace|undefined;points:readonly [number,number][]|undefined};
 /** Frame the whole sector and all its parkings, even when a parking lies far away.
- * An explicit access overview may zoom out; ordinary container selection never does. */
+ * Sector selection uses this same frame, including when it needs to zoom out. */
 export function accessSelection(place:FootprintPlace,points:readonly [number,number][]){
   const selection=containerSelection(place);if(!selection)return undefined;
   const node=includeAccessBounds(selection.node,points,Infinity);

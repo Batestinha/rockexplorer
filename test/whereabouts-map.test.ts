@@ -6,7 +6,7 @@ import {placeMarkerKey} from '../src/map/presentation-registry.js';
 
 const circle={type:'Polygon' as const,coordinates:[[[-8.02,39],[-8,39.02],[-7.98,39],[-8,38.98],[-8.02,39]]]};
 const sector={placeId:'s',parentPlaceId:'a',kind:'SECTOR' as const,name:'Fissurões',lifecycle:'DEVELOPMENT_ADVANCED',location:null,labelPoint:null,footprint:null};
-const whereabouts={placeId:'w',parentPlaceId:'s',kind:'SEARCH_AREA' as const,name:'Fissurões · whereabouts from the guide',lifecycle:'POTENTIAL_UNVISITED',
+const whereabouts={placeId:'w',parentPlaceId:'s',kind:'SEARCH_AREA' as const,name:'Fissurões · whereabouts from the guide',lifecycle:'DEVELOPMENT_STARTED',
   location:{type:'Point' as const,coordinates:[-8,39] as [number,number]},labelPoint:{type:'Point' as const,coordinates:[-8,39] as [number,number]},footprint:circle,sketch:true};
 const prospect={...whereabouts,placeId:'p',name:'Prospect',sketch:false,prospect:{origin:'SCANNER'}};
 describe('a guide\'s whereabouts on the shared map',()=>{
