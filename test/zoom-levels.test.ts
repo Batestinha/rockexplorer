@@ -68,8 +68,9 @@ describe('sector fit without a map engine',()=>{
    const view=sectorOpeningViewport({west:-10,south:37,east:-7,north:40},[sector],{width,height:800});
    expect(view.containerScreen).toEqual({width,height:800,bearing:0});
    const fit=fittedZoom([[-9,38],[-9+span,38+span]],width,800,padding,22)!;
-   expect(isMapContainerOpen(sector,fit-.001,undefined,view)).toBe(false);
-   if(fit<22)expect(isMapContainerOpen(sector,fit+.001,undefined,view)).toBe(true);
+   const opening=Math.floor((fit+1e-7)*4)/4-.5;
+   expect(isMapContainerOpen(sector,opening-.001,undefined,view)).toBe(false);
+   expect(isMapContainerOpen(sector,opening,undefined,view)).toBe(true);
    expect(isMapContainerOpen({...sector,labelPoint:null},cutoff)).toBe(false);
    expect(isMapContainerOpen(sector,12,new Set(['sector']))).toBe(true);
   }

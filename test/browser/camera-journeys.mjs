@@ -23,7 +23,7 @@ async function drag(page,map){
   await page.mouse.move(box.x,box.y);await page.mouse.down();await page.mouse.move(box.x+85,box.y+40,{steps:8});await page.mouse.up();await settle(page);
 }
 /** Real compiled applications, real MapLibre, synthetic HTTP only. */
-export async function cameraJourneys({page,app,base,sectorId,areaId,boulderId,mobile,areaDetail}){
+export async function cameraJourneys({page,app,base,sectorId,areaId,boulderId,mobile,areaDetail,accessPoints}){
   const url=(id,zoom)=>app==='rockdev'?`${base}/?view=map&place=${id}&map=-9.091%2C38.441%2C${zoom}%2C0`:`${base}/?view=map&selected=${encodeURIComponent(id)}&lng=-9.091&lat=38.441&zoom=${zoom}`;
   const evidence=[];
   if(app==='rockdb'){
@@ -47,6 +47,20 @@ export async function cameraJourneys({page,app,base,sectorId,areaId,boulderId,mo
   let map=await mounted(page);await settle(page);
   assert((await snapshot(map)).zoom>=20.99,'Opening a selected container must not zoom out');
   evidence.push({journey:'open-container-close-up',camera:await snapshot(map)});
+  await trace(map);await page.locator('.explorer-panel-host:visible').getByRole('button',{name:'Access & approach',exact:true}).click();
+  await page.waitForFunction(()=>window.cameraJourneyMap.getZoom()<20);await settle(page);await page.waitForTimeout(250);
+  const approach=await map.evaluate((map,{points,app,mobile})=>{
+    const west=Math.min(...points.map(p=>p[0])),east=Math.max(...points.map(p=>p[0])),south=Math.min(...points.map(p=>p[1])),north=Math.max(...points.map(p=>p[1]));
+    const inset=app==='rockdev'&&mobile?document.querySelector('.explorer-panel-host:not([hidden])').getBoundingClientRect().height:0;
+    const fit=map.cameraForBounds([[west,south],[east,north]],{padding:{top:0,left:0,right:0,bottom:inset},maxZoom:22}).zoom;
+    const canvas=map.getCanvas();return {zoom:map.getZoom(),expected:Math.floor((fit+1e-7)*4)/4-.5,inset,
+      fits:points.every(point=>{const p=map.project(point);return p.x>=0&&p.x<=canvas.clientWidth&&p.y>=0&&p.y<=canvas.clientHeight-inset;})};
+  },{points:accessPoints,app,mobile});
+  assert(Math.abs(approach.zoom-approach.expected)<1e-6,JSON.stringify(approach));assert(approach.fits,JSON.stringify(approach));
+  assert.equal((await calls(page)).length,1,'Approach click must own exactly one camera move');
+  await page.locator('.rockexplorer-parking-marker').first().waitFor();
+  evidence.push({journey:'approach-tab-fit-minus-two',...approach,moves:await calls(page)});
+
 
   await page.locator('.explorer-panel-host:visible').getByRole('button',{name:'Close selection',exact:true}).click();
   const coordinate=app==='rockdev'?[-9.09116,38.44043]:[-9.09036,38.44043];

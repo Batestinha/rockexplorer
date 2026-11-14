@@ -36,6 +36,11 @@ zoom and pans only to clear the detail panel. Container and cluster opening neve
 zooms out. Geometry enrichment, style reloads and panel/viewport resizing do not
 repeat a completed move. Manual navigation and newer camera actions cancel a
 pending selection. Explicit overview, access framing and closing may zoom out.
+Container footprints open two quarter-zoom steps before the last step where the
+entire footprint fits; closing uses the preceding step. A sector's Approach tab
+supplies an `accessRequest` with a new key for each click, its footprint and its
+parking coordinates. Leave points undefined while loading. The shared map frames
+the full sector and every parking at full fit minus two steps, once per click.
 
 The camera regressions are `test/camera-intent.test.ts`,
 `test/container-zoom.test.ts`, `test/browser/camera-intent.mjs` and the high-zoom
@@ -174,9 +179,9 @@ hover updates filters without rebuilding geometry or requesting data.
 The applications fixture covers multiple topos, long problem text, panel overflow,
 mobile detents, and opening/closing access by selection and zoom in both apps.
 
-All sectors open automatically above the shared zoom cutoff `16.85221`,
-independent of footprint, viewport size and previous camera fitting. Explicit
-selection still opens a branch. Generic `PLACE` records remain evidence and
+Containers open automatically at the shared footprint-fit threshold, accounting
+for viewport dimensions and bearing. Point-only records retain their bounded
+fallback. Explicit selection still identifies a branch. Generic `PLACE` records remain evidence and
 hierarchy context but emit no map pins or boundaries. Parking and the three
 approach symbols belong under Sector in the shared legend.
 

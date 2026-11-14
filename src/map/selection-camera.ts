@@ -69,7 +69,16 @@ export function placeSelection(place:FootprintPlace,accessPoints:readonly [numbe
     immediateMemberCount:1,underlyingPlaceCount:1,children:[],nextExpansionZoom:OBJECT_SELECTION_ZOOM};
   return {node,maximumZoom:OBJECT_SELECTION_ZOOM,intent:'select' as const};
 }
-export type MapExploreOptions={fitBounds?:boolean;maximumZoom?:number;bottomInset?:number;direction?:'open'|'close';intent?:'select'|'open'|'overview'};
+export type MapExploreOptions={fitBounds?:boolean;maximumZoom?:number;bottomInset?:number;direction?:'open'|'close';intent?:'select'|'open'|'overview'|'access'};
+/** An explicit Approach-tab click. Undefined points mean its access is still loading. */
+export type AccessCameraRequest={key:string|number;placeId:string;place?:FootprintPlace|undefined;points:readonly [number,number][]|undefined};
+/** Frame the whole sector and all its parkings, even when a parking lies far away.
+ * An explicit access overview may zoom out; ordinary container selection never does. */
+export function accessSelection(place:FootprintPlace,points:readonly [number,number][]){
+  const selection=containerSelection(place);if(!selection)return undefined;
+  const node=includeAccessBounds(selection.node,points,Infinity);
+  return {...selection,node:{...node,containerBounds:node.bounds},intent:'access' as const};
+}
 /** Keep a visible object in context; pan only enough to clear the detail panel. */
 export function focusMapObject(map:LibreMap,point:[number,number],bottomInset?:number){
   const {canvas,padding}=framing(map,bottomInset),pixel=map.project(point);
@@ -86,8 +95,8 @@ export function accessFramePoints(access:Pick<ExplorerAccess,'parkings'|'lines'>
   return [...access.parkings.map(parking=>parking.coordinate),
     ...access.lines.flatMap(line=>line.coordinates.length?[line.coordinates[0]!]:[])];
 }
-/** A container click crosses its full-screen fit boundary by one discrete zoom step (2026-11-13).
- * Closing uses the adjacent step where the whole container fits again. Point-only containers retain a
+/** A container opens two discrete steps before its full-screen fit boundary.
+ * Closing uses the preceding step. Point-only containers retain a
  * bounded fallback; collision groups still open at their first split. */
 export type MapCameraNode=Pick<MapNodeV1,'point'|'bounds'|'containerBounds'|'nextExpansionZoom'>&{kind:'PLACE'|'COUNT_GROUP'|'SINGLE'|'GROUP';area?:unknown};
 export function exploreMapNode(map:LibreMap,node:MapCameraNode,options:MapExploreOptions={}){
@@ -95,10 +104,10 @@ export function exploreMapNode(map:LibreMap,node:MapCameraNode,options:MapExplor
   if(options.intent==='select'){focusMapObject(map,node.point,options.bottomInset);return;}
   const container=node.kind==='PLACE'||Boolean(node.area)||options.fitBounds===true;
   if(container){const bounds=node.containerBounds??node.bounds,steps=containerZoomSteps(bounds,mapContainerScreen(map,options.bottomInset));
-    if(steps){map.easeTo({center:containerBoundsCenter(bounds),zoom:options.direction==='close'?Math.max(0,Math.min(steps.close,map.getZoom()-.25)):options.intent==='overview'?steps.close:Math.max(map.getZoom(),steps.open),
+    if(steps){map.easeTo({center:containerBoundsCenter(bounds),zoom:options.direction==='close'?Math.max(0,Math.min(steps.close,map.getZoom()-.25)):options.intent==='overview'?steps.fitStep:options.intent==='access'?steps.open:Math.max(map.getZoom(),steps.open),
       offset:[0,-(options.bottomInset??0)/2],duration:350});return;}
     const fallback=Math.min(node.nextExpansionZoom,options.maximumZoom??node.nextExpansionZoom);
-    map.easeTo({center:node.point,zoom:options.direction==='close'?Math.max(0,Math.min(fallback-.25,map.getZoom()-.25)):options.intent==='overview'?fallback:Math.max(map.getZoom(),fallback),offset:[0,-(options.bottomInset??0)/2],duration:350});return;}
+    map.easeTo({center:node.point,zoom:options.direction==='close'?Math.max(0,Math.min(fallback-.25,map.getZoom()-.25)):options.intent==='overview'||options.intent==='access'?fallback:Math.max(map.getZoom(),fallback),offset:[0,-(options.bottomInset??0)/2],duration:350});return;}
   const [[west,south],[east,north]]=node.bounds,{canvas,mobile,bottom,padding}=framing(map,options.bottomInset);
   const maximumZoom=options.maximumZoom??node.nextExpansionZoom;
   if(west===east&&south===north){
@@ -114,11 +123,11 @@ export function exploreMapNode(map:LibreMap,node:MapCameraNode,options:MapExplor
 /** Access farther than this from the container is not framed: one misplaced parking must not zoom an open far out
  * (it still shows on the map). 1e, 2026-11-10. */
 export const ACCESS_FRAME_REACH_METRES=3000;
-export function includeAccessBounds(node:MapNodeV1,points:readonly [number,number][]):MapNodeV1{
+export function includeAccessBounds(node:MapNodeV1,points:readonly [number,number][],reachMetres=ACCESS_FRAME_REACH_METRES):MapNodeV1{
  const [[w0,s0],[e0,n0]]=node.bounds;let [[w,s],[e,n]]=node.bounds;
  for(const [x,y] of points){if(!Number.isFinite(x)||!Number.isFinite(y))continue;
   const dx=Math.max(w0-x,0,x-e0)*111_320*Math.cos(y*Math.PI/180),dy=Math.max(s0-y,0,y-n0)*111_320;
-  if(Math.hypot(dx,dy)>ACCESS_FRAME_REACH_METRES)continue;
+  if(Math.hypot(dx,dy)>reachMetres)continue;
   w=Math.min(w,x);s=Math.min(s,y);e=Math.max(e,x);n=Math.max(n,y);}
  return {...node,bounds:[[w,s],[e,n]]};
 }

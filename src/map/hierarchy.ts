@@ -74,7 +74,7 @@ export function isMapContainerOpen(place:HierarchyPlace,zoom:number,opened?:Read
   if(place.kind==='PLACE')return true;
   const level=Number(Math.max(0,Math.min(MAX_ZOOM,zoom)).toFixed(5));
   const bounds=geometryBounds(place.footprint),steps=bounds&&viewport?.containerScreen&&containerZoomSteps([[bounds[0],bounds[1]],[bounds[2],bounds[3]]],viewport.containerScreen);
-  if(steps)return (!opened||opened.has(place.placeId))&&(level===MAX_ZOOM||level>Number(steps.fit.toFixed(5)));
+  if(steps)return (!opened||opened.has(place.placeId))&&(level>=steps.open);
   return opened?opened.has(place.placeId):level>MAP_PLACE_EXPANSION_ZOOMS[place.kind]||place.kind!=='SECTOR'&&!markerPoint(place);
 }
 export function openMapContainerIds(places:readonly HierarchyPlace[],zoom:number,expansion?:MapHierarchyExpansion,viewport?:MapNodeViewportBoundsV1):Set<string>{

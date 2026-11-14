@@ -5,16 +5,17 @@ import {administrativeOpening,discoveryNodes} from '../src/map/marker-collapse.j
 import type {AdministrativeAssignment} from '../src/map/administrative-areas.js';
 const bounds:[ [number,number],[number,number] ]=[[-9.5,37],[-6.5,42]];
 describe('container opening and closing at screen fit',()=>{
- it.each([{width:1748,height:880},{width:390,height:740},{width:900,height:390}])('uses adjacent steps around fit for $width × $height',screen=>{
+ it.each([{width:1748,height:880},{width:390,height:740},{width:900,height:390}])('opens two steps before fit for $width × $height',screen=>{
   const steps=containerZoomSteps(bounds,screen)!;
-  expect(steps.open).toBeGreaterThan(steps.fit);expect(steps.close).toBeLessThanOrEqual(steps.fit);
+  expect(steps.open).toBe(Math.floor((steps.fit+1e-7)/CONTAINER_ZOOM_STEP)*CONTAINER_ZOOM_STEP-2*CONTAINER_ZOOM_STEP);
+  expect(steps.fitStep-steps.open).toBe(2*CONTAINER_ZOOM_STEP);
   expect(steps.open-steps.close).toBe(CONTAINER_ZOOM_STEP);
-  expect(2**(steps.open-steps.fit)).toBeGreaterThan(1);
+  expect(2**(steps.open-steps.fit)).toBeLessThan(1);
   expect(2**(steps.close-steps.fit)).toBeLessThanOrEqual(1);
   expect(containerCamera({bounds},screen,'close')?.zoom).toBe(steps.close);
  });
- it('opens at the following step when fit is exactly a step, and closes at exact fit',()=>{
-  expect(containerZoomSteps([[0,0],[360/1024,0]],{width:512,height:512})).toEqual({fit:10,open:10.25,close:10});
+ it('opens two steps before exact fit and closes one further step out',()=>{
+  expect(containerZoomSteps([[0,0],[360/1024,0]],{width:512,height:512})).toEqual({fit:10,fitStep:10,open:9.5,close:9.25});
  });
  it('uses the tighter rotated dimension and the short date-line span',()=>{
   const horizontal:[[number,number],[number,number]]=[[0,0],[1,0]];

@@ -19,9 +19,11 @@ export function containerZoomSteps(bounds:ContainerBounds,screen:ContainerScreen
   const fit=Math.min(Math.log2(screen.width/(512*width)),Math.log2(screen.height/(512*height)));
   if(!Number.isFinite(fit))return undefined;
   // A URL/camera round trip must not put an exact step on opposite sides of the boundary.
-  const close=Math.floor((fit+1e-7)/CONTAINER_ZOOM_STEP)*CONTAINER_ZOOM_STEP;
+  const fitStep=Math.floor((fit+1e-7)/CONTAINER_ZOOM_STEP)*CONTAINER_ZOOM_STEP;
   const clamp=(zoom:number)=>Math.max(0,Math.min(MAX_ZOOM,zoom));
-  return {fit,open:clamp(close+CONTAINER_ZOOM_STEP),close:clamp(close)};
+  // Open two camera steps before full fit; the preceding step closes it again.
+  const open=clamp(fitStep-2*CONTAINER_ZOOM_STEP);
+  return {fit,fitStep:clamp(fitStep),open,close:clamp(open-CONTAINER_ZOOM_STEP)};
 }
 /** Mercator midpoint: centring a tall box by arithmetic latitude would clip one end early. */
 export function containerBoundsCenter(bounds:ContainerBounds):[number,number]{

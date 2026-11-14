@@ -5,7 +5,7 @@ import {updateHitHighlight} from './map/hit-highlight.js';
 import {setMapSourceData} from './map/source-data.js';
 import {attachAccessPresentation,ACCESS_SOURCE,ACCESS_PATH_LAYER,type ExplorerAccess,type ExplorerApproachLine,type ExplorerParkingMarker} from './map/access-presentation.js';
 import {updateContainerFootprints,CONTAINER_SOURCE,type MapContainerFootprint,type ContainerBoundaryColors} from './map/container-footprints.js';
-import {exploreMapNode,focusMapObject,mapHierarchyViewport,placeSelection,type MapExploreOptions} from './map/selection-camera.js';
+import {accessSelection,exploreMapNode,focusMapObject,mapHierarchyViewport,placeSelection,type AccessCameraRequest,type MapExploreOptions} from './map/selection-camera.js';
 import {SelectionCameraIntent} from './map/camera-intent.js';
 import type {MapNodeV1} from './map/hierarchy.js';
 import {useEffect,useLayoutEffect,useMemo,useRef,useState,type ReactNode} from 'react';
@@ -76,6 +76,7 @@ export type MapViewProps={
   /** Increment on a deliberate selection action, including reopening the same object. Never on data arrival. */
   selectionRevision?:number|undefined;
   selectionNode?:({node:MapNodeV1}&MapExploreOptions)|undefined;
+  accessRequest?:AccessCameraRequest|undefined;
   distancePoints?:readonly [number,number][]|undefined;highlightedGeometry?:GeoJSON.Geometry|undefined;navigation?:NavigationState|undefined;onNavigationPan?:(()=>void)|undefined;
   /** The travel mode behind the follow camera's zoom. */navigationMode?:'walking'|'cycling'|'car'|undefined;
   /** Lets the camera pitch (guidance, terrain); otherwise the map stays flat. */allowPitch?:boolean|undefined;maxPitch?:number|undefined;
@@ -94,15 +95,20 @@ export function MapView(props:MapViewProps){
   const handoff=useRef<number|undefined>(undefined),draft=useRef<maplibregl.Marker|undefined>(undefined),labels=useRef(t);labels.current=t;
   const lastStyle=useRef(props.style);
   const selectionCamera=useRef(new SelectionCameraIntent());
-  const selectionKey=props.cameraSelectionKey===undefined?props.selectedId:props.cameraSelectionKey;
+  const accessRequest=props.accessRequest?.placeId===props.selectedId?props.accessRequest:undefined;
+  const selectionKey=accessRequest?`access:${accessRequest.placeId}:${accessRequest.key}`:props.cameraSelectionKey===undefined?props.selectedId:props.cameraSelectionKey;
   // Opening a painted place must not wait for the application's detail request.
   // Custom record families supply their own selection node when their geometry is ready.
   const selectionNode=useMemo(()=>{
+    if(accessRequest){
+      const place=accessRequest.place??props.hierarchyPlaces?.find(place=>place.placeId===accessRequest.placeId);
+      return place&&accessRequest.points!==undefined?accessSelection(place,accessRequest.points):undefined;
+    }
     if(props.selectionNode)return props.selectionNode;
     if(selectionKey!==props.selectedId)return undefined;
     const place=props.hierarchyPlaces?.find(place=>place.placeId===props.selectedId);
     return place?placeSelection(place):undefined;
-  },[props.selectionNode,props.hierarchyPlaces,props.selectedId,selectionKey]);
+  },[accessRequest,props.selectionNode,props.hierarchyPlaces,props.selectedId,selectionKey]);
   const touch=useMobileMapContextMenu((x,y)=>{const instance=map.current;if(!instance)return;const b=instance.getContainer().getBoundingClientRect(),point=instance.unproject([x-b.left,y-b.top]);latest.current.onContextPoint?.({coordinate:[point.lng,point.lat],x,y});},element=>element.tagName==='CANVAS');
   useLayoutEffect(()=>{latest.current=props;});
   useLayoutEffect(()=>{if(selectionCamera.current.select(selectionKey,props.selectionRevision))map.current?.stop();},[selectionKey,props.selectionRevision]);
@@ -246,7 +252,7 @@ export function MapView(props:MapViewProps){
   useEffect(()=>{if(map.current)map.current.getCanvas().style.cursor=props.cursor??'';},[props.cursor]);
   // Data, access, resize and style updates do not create a second camera intention.
   useEffect(()=>{
-    const instance=map.current,bounds=geometryBounds(props.selectedGeometry);
+    const instance=map.current,bounds=accessRequest?undefined:geometryBounds(props.selectedGeometry);
     if(!instance||!instance.getLayer('background')||props.active===false||(!selectionNode&&!bounds)||!selectionCamera.current.consume(selectionKey))return;
     privateCamera.current=false;centred.current=false;instance.stop();
     if(selectionNode){exploreMapNode(instance,selectionNode.node,{fitBounds:true,...selectionNode,...(props.bottomInset!==undefined?{bottomInset:props.bottomInset}:{})});return;}
