@@ -21,28 +21,25 @@ function fixture(rockdev=false){
   return {payload,delivery,events,approvals,proofs,ledger,intake:new SourceIntake(ledger,approvals,proofs)};
 }
 describe('source intake authority',()=>{
-  it.each([false,true])('retains the %s producer envelope and rechecks after writer queueing',async rockdev=>{
-    const f=fixture(rockdev);await f.intake.receive(rockdev?'rockdev':'rockingest','HUMAN',f.delivery);
+  it('retains RockDev reviewed envelopes and rechecks after writer queueing',async()=>{
+    const f=fixture(true);await f.intake.receive('rockdev','HUMAN',f.delivery);
     expect(f.events).toEqual(['platform','proof','locked','proof','platform','commit']);
     expect(f.ledger.receive).toHaveBeenCalledWith(f.payload,expect.objectContaining({actor:{id:f.payload.submittedByUserId,decisionId:f.delivery.authorizationId}}));
   });
   it('does not commit when an approval is revoked during source verification',async()=>{
-    const f=fixture();vi.mocked(f.approvals.verify).mockImplementationOnce(async()=>({producer:'rockingest',authorizationId:f.delivery.authorizationId,
+    const f=fixture(true);vi.mocked(f.approvals.verify).mockImplementationOnce(async()=>({producer:'rockdev',authorizationId:f.delivery.authorizationId,
       actorId:f.payload.submittedByUserId,payloadSha256:canonicalHash(f.payload)})).mockRejectedValue(new SourceAuthorizationFailure(403));
-    await expect(f.intake.receive('rockingest','HUMAN',f.delivery)).rejects.toMatchObject({status:403});expect(f.events).not.toContain('commit');
+    await expect(f.intake.receive('rockdev','HUMAN',f.delivery)).rejects.toMatchObject({status:403});expect(f.events).not.toContain('commit');
   });
-  it('records system delivery as machine authority and still verifies retained evidence twice',async()=>{
-    const f=fixture();f.payload.facts[0]!.approval.kind='system_derivation';
-    await expect(f.intake.receive('rockingest','HUMAN',f.delivery)).rejects.toMatchObject({status:400});
-    await f.intake.receive('rockingest','SYSTEM',f.delivery);
-    expect(f.approvals.verify).not.toHaveBeenCalled();expect(f.proofs.verify).toHaveBeenCalledTimes(2);
-    expect(f.ledger.receive).toHaveBeenCalledWith(f.payload,expect.objectContaining({kind:'SYSTEM',actor:{id:'service:rockingest',decisionId:f.delivery.authorizationId}}));
+  it.each(['HUMAN','SYSTEM'] as const)('fences Rockingest Raw Facts under %s authority before any side effect',async mode=>{
+    const f=fixture();await expect(f.intake.receive('rockingest',mode,f.delivery)).rejects.toMatchObject({status:410,code:'raw_fact_delivery_retired'});
+    expect(f.events).toEqual([]);expect(f.ledger.receive).not.toHaveBeenCalled();
   });
   it('rejects a changed source digest and malformed fact hash before committing',async()=>{
-    const f=fixture();vi.mocked(f.proofs.verify).mockResolvedValueOnce({evidenceSha256:'a'.repeat(64),sources:[{sourceDocumentId:f.payload.sourceDocumentId,sha256:'b'.repeat(64)}]});
-    await expect(f.intake.receive('rockingest','HUMAN',f.delivery)).rejects.toMatchObject({status:503});expect(f.events).not.toContain('commit');
-    const invalid=fixture();invalid.payload.facts[0]!.value='Changed without a new hash';
-    await expect(invalid.intake.receive('rockingest','HUMAN',invalid.delivery)).rejects.toMatchObject({code:'fact_hash_mismatch'});
+    const f=fixture(true);vi.mocked(f.proofs.verify).mockResolvedValueOnce({evidenceSha256:'a'.repeat(64),sources:[{sourceDocumentId:f.payload.sourceDocumentId,sha256:'b'.repeat(64)}]});
+    await expect(f.intake.receive('rockdev','HUMAN',f.delivery)).rejects.toMatchObject({status:503});expect(f.events).not.toContain('commit');
+    const invalid=fixture(true);invalid.payload.facts[0]!.value='Changed without a new hash';
+    await expect(invalid.intake.receive('rockdev','HUMAN',invalid.delivery)).rejects.toMatchObject({code:'fact_hash_mismatch'});
     expect(invalid.approvals.verify).not.toHaveBeenCalled();
   });
 });

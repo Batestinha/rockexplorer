@@ -95,7 +95,7 @@ export function planSourceProjection(heads:readonly SourceHead[],states:Readonly
     // physical climbing identity. Its protected bytes retain their owner.
     if(!stated||['topo','photo','map','document'].includes(stated))continue;
     let kind:ClimbingKind;
-    try{kind=sourceRecordKind(stated==='low_cliff'?stated:place?.kind??stated);}
+    try{kind=sourceRecordKind(place?.kind??stated);}
     catch{continue;} // Other source subjects remain evidence, never invented climbing places.
     const id=ids.get(group.key)!;
     const retained=states.get(id);
@@ -189,7 +189,7 @@ export function planSourceProjection(heads:readonly SourceHead[],states:Readonly
     outputs.set(outputKey,{id,contribution:claim,aliases:additional.filter(alias=>!known(alias)||known(alias)===id)});
   };
   // Sectors another source has already placed by their boulders, found once rather than per subject.
-  const fixedSectors=new Set([...states.values()].filter(({record:r})=>r.parentId&&r.stage!=='ARCHIVED'&&['BOULDER','LOW_CLIFF'].includes(r.kind)&&
+  const fixedSectors=new Set([...states.values()].filter(({record:r})=>r.parentId&&r.stage!=='ARCHIVED'&&['BOULDER'].includes(r.kind)&&
     r.spatial.point&&['PRECISE','APPROXIMATE'].includes(r.spatial.precision)).map(({record:r})=>r.parentId!));
   for(const group of groups.values()){
     const id=ids.get(group.key)!,kind=kinds.get(group.key);if(!kind)continue;
@@ -207,7 +207,7 @@ export function planSourceProjection(heads:readonly SourceHead[],states:Readonly
     }
     const parents=statedParents(group),place=parents.place;
     let parentId=resolveParent(group);
-    if(!parentId&&['BOULDER','LOW_CLIFF','CLIFF','ROUTE'].includes(kind)&&group.rows.some(row=>row.fact.operation==='upsert')){
+    if(!parentId&&['BOULDER','CLIFF','ROUTE'].includes(kind)&&group.rows.some(row=>row.fact.operation==='upsert')){
       const previous=states.get(id)?.record.parentId;
       if(supports(id,kind,previous??undefined)){
         parentId=previous!;
@@ -380,10 +380,11 @@ export class SourceProjector{
   /** Without an approach network, imported lines only reuse authored trails; the owner reports that once at startup. */
   constructor(private readonly store:ClimbingStore,private readonly approachNetwork?:ImportApproachNetwork){}
   async project(client:PoolClient,input:{payload:ReviewedFactsEnvelope;subjects:string[];actor:CoreActor}){
-    const heads=await sourceProjectionHeads(client),snapshot=await this.store.sourceSnapshot(client);
+    if(input.payload.sourceSystem!=='ROCKDEV')throw Error('Raw Fact delivery is retired');
+    const heads=(await sourceProjectionHeads(client)).filter(h=>h.sourceSystem==='ROCKDEV'),snapshot=await this.store.sourceSnapshot(client);
     const {states,aliases}=snapshot;
     // Network shards are fetched (and cached per process) before the plan, which stays synchronous.
     const approachNetwork=this.approachNetwork?await this.approachNetwork.forLines(importedApproachLines(heads,states)):undefined;
-    await this.store.projectSources(client,input.actor,input.payload.idempotencyKey,planSourceProjection(heads,states,aliases,{approachNetwork}),snapshot);
+    await this.store.projectSources(client,input.actor,input.payload.idempotencyKey,planSourceProjection(heads,states,aliases,{approachNetwork}).filter(c=>c.contribution.key.startsWith('rockdev:')||c.contribution.key.startsWith('source_context:rockdev:')),snapshot);
   }
 }

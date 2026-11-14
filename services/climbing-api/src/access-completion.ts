@@ -22,7 +22,7 @@ export const APPROACH_WAY_REACH_METRES=600;
 export const PARKING_WAY_REACH_METRES=100;
 /** How far an owner-placed parking may be from the real one: somewhere along that road. */
 export const OWNER_PLACED_PARKING_METRES=150;
-const PHYSICAL=new Set(['BOULDER','LOW_CLIFF']);
+const PHYSICAL=new Set(['BOULDER']);
 type Point=ApproachCoordinate;
 type Ring=Point[];
 export type Ground={ring:Ring;centroid:Point};

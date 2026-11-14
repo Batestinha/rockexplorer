@@ -7,7 +7,7 @@ import type {ParentMeasurement} from '../../../dist/climbing/parent-candidates.j
 
 type Shape=NonNullable<ClimbingRecord['spatial']['point']|ClimbingRecord['spatial']['footprint']>;
 const shape=(record:ClimbingRecord):Shape=>{
-  const value=['BOULDER','LOW_CLIFF'].includes(record.kind)?record.spatial.point:record.spatial.footprint??record.spatial.point;
+  const value=['BOULDER'].includes(record.kind)?record.spatial.point:record.spatial.footprint??record.spatial.point;
   if(!value)throw Error('Grouping member has no geometry');return value;
 };
 type Bounds={south:number;north:number;longitude:number;span:number};

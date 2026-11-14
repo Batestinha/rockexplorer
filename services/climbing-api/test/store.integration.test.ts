@@ -66,6 +66,7 @@ suite('climbing database transactions',()=>{
     await pool.query(await readFile(new URL('../../../db/climbing/015_roped_climbing.sql',import.meta.url),'utf8'));
     await pool.query(await readFile(new URL('../../../db/climbing/016_climbing_facilities.sql',import.meta.url),'utf8'));
     await pool.query(await readFile(new URL('../../../db/climbing/017_public_records.sql',import.meta.url),'utf8'));
+    await pool.query(await readFile(new URL('../../../db/climbing/018_rocksuite_climbs.sql',import.meta.url),'utf8'));
     store=new ClimbingStore(pool);
     // Scope tests share public organizational ancestry; each tested sector
     // still owns its own audience, lifecycle and children.
@@ -358,6 +359,10 @@ suite('climbing database transactions',()=>{
     expect(before.consumer).toBe('rockdb-community');
     const value=before.entries.find(e=>e.id===parent)!;
     expect(value).toMatchObject({available:true});expect(value).not.toHaveProperty('record');expect(value).not.toHaveProperty('description');
+    const enriched=await store.replica('rockdb-community','0',250,2);
+    expect(enriched).toMatchObject({schemaVersion:2});
+    expect(enriched.entries.find(e=>e.id===child)).toMatchObject({quality:null,sources:[]});
+    expect(before.entries.find(e=>e.id===child)).not.toHaveProperty('quality');
     await store.edit(actor,parent,{mutationId:randomUUID(),expectedRevision:1,reset:[],patch:{stage:'ARCHIVED'}});
     const after=await store.replica('rockdev-cache',before.through,250);
     expect(after.entries.filter(e=>e.id===parent||e.id===child).every(e=>!e.available)).toBe(true);
@@ -453,7 +458,7 @@ suite('climbing database transactions',()=>{
   });
   it('rejects unlocated orphan creation and incomplete reparenting without committing records or receipts',async()=>{
     const id=randomUUID(),mutationId=randomUUID();
-    await expect(store.create(actor,mutationId,record(id,'BOULDER'))).rejects.toThrow(/sector, area and region/u);
+    await expect(store.create(actor,mutationId,record(id,'BOULDER'))).rejects.toThrow(/unknown rock sector requires an explicit omission/iu);
     expect((await pool.query('SELECT count(*)::int n FROM climbing.records WHERE id=$1',[id])).rows[0].n).toBe(0);
     expect((await pool.query('SELECT count(*)::int n FROM climbing.mutations WHERE mutation_id=$1',[mutationId])).rows[0].n).toBe(0);
     const sector=randomUUID();await store.create(actor,randomUUID(),record(sector,'SECTOR'));
@@ -461,7 +466,7 @@ suite('climbing database transactions',()=>{
     const rejected=randomUUID();await expect(store.batch(actor,{mutationId:rejected,commands:[
       {operation:'EDIT',id,edit:{expectedRevision:1,patch:{name:'Uncommitted'},reset:[]}},
       {operation:'EDIT',id:sector,edit:{expectedRevision:1,patch:{parentId:null},reset:[]}},
-    ]})).rejects.toThrow(/Every area needs a region and every sector needs an area|Every boulder and low cliff needs a sector, area and region/u);
+    ]})).rejects.toThrow(/requires an explicit omission|Unexplained missing ancestor/iu);
     expect((await store.record(id,['PUBLIC','MEMBERS']))).toMatchObject({revision:1,name:'Synthetic place',parentId:sector});
     expect((await store.record(sector,['PUBLIC','MEMBERS'])).parentId).toBe(hierarchyArea);
     expect((await pool.query('SELECT count(*)::int n FROM climbing.mutations WHERE mutation_id=$1',[rejected])).rows[0].n).toBe(0);

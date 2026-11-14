@@ -33,14 +33,14 @@ export type ClimbingEditorPlace=ClimbingEditorPlaceCommon&(
   {kind:'REGION'|'AREA'|'SECTOR'|'SEARCH_AREA'|'PLACE'|'CLIFF'|'CLIMBING_FACILITY';labelPoint:ClimbingRecord['spatial']['point'];
     footprint:ClimbingRecord['spatial']['footprint'];
     revealChildrenAtZoom:number;groupCounts:{eligible:number;advanced:number}}|
-  {kind:'BOULDER';featureKind:'BOULDER'|'LOW_CLIFF';location:ClimbingRecord['spatial']['point'];positionSource:'ROCKEXPLORER'|null;
+  {kind:'BOULDER';featureKind:'BOULDER';location:ClimbingRecord['spatial']['point'];positionSource:'ROCKEXPLORER'|null;
     originatingCandidateId:null;notes:string});
 export const ClimbingEditorPlaceSchema:z.ZodType<ClimbingEditorPlace>=z.discriminatedUnion('kind',[
   z.object({...Common,kind:z.enum(['REGION','AREA','SECTOR','SEARCH_AREA','PLACE','CLIFF','CLIMBING_FACILITY']),labelPoint:PointSchema.nullable(),
     footprint:FootprintSchema.nullable(),revealChildrenAtZoom:z.number().min(0).max(22),
     groupCounts:z.object({eligible:z.number().int().nonnegative(),advanced:z.number().int().nonnegative()}).strict(),
   }).strict(),
-  z.object({...Common,kind:z.literal('BOULDER'),featureKind:z.enum(['BOULDER','LOW_CLIFF']),location:PointSchema.nullable(),
+  z.object({...Common,kind:z.literal('BOULDER'),featureKind:z.enum(['BOULDER']),location:PointSchema.nullable(),
     positionSource:z.literal('ROCKEXPLORER').nullable(),originatingCandidateId:z.null(),notes:z.string().max(100000)}).strict(),
 ]);
 export const ClimbingEditorAncestorSchema=z.object({placeId:RecordIdSchema,name:z.string(),
@@ -87,7 +87,7 @@ export const ClimbingEditorWorkspaceSchema=z.object({
   problems:z.array(z.object({record:ClimbingRecordSchema.refine(record=>record.kind==='PROBLEM'),updatedAt:z.string().datetime({offset:true})}).strict()).max(50_000),
 }).strict();
 export const ClimbingEditorPlaceListEntrySchema=z.object({placeId:RecordIdSchema,name:z.string(),kind:ClimbingEditorPlaceKindSchema,
-  source:z.literal('ROCKEXPLORER'),featureKind:z.enum(['BOULDER','LOW_CLIFF']).nullable(),lifecycle:DevelopmentStageSchema,
+  source:z.literal('ROCKEXPLORER'),featureKind:z.enum(['BOULDER']).nullable(),lifecycle:DevelopmentStageSchema,
   parentPlaceId:RecordIdSchema.nullable(),depth:z.number().int().min(0).max(34),location:PointSchema.nullable(),hasChildren:z.boolean(),
   characteristics:z.array(ClimbingCharacteristicReadSchema).max(32),breadcrumbs:z.array(z.object({placeId:RecordIdSchema,name:z.string(),
     kind:ClimbingEditorPlaceKindSchema.exclude(['BOULDER'])}).strict()).max(34)}).strict();
@@ -95,7 +95,7 @@ export const ClimbingEditorPlaceListSchema=z.object({schemaVersion:z.literal(1),
   places:z.array(ClimbingEditorPlaceListEntrySchema).max(5000),parentPlaceId:RecordIdSchema.nullable(),
   nextCursor:z.string().max(512).nullable(),revision:z.string()}).strict();
 
-const physical=(r:ClimbingRecord)=>r.kind==='BOULDER'||r.kind==='LOW_CLIFF';
+const physical=(r:ClimbingRecord)=>r.kind==='BOULDER';
 const placeKind=(r:ClimbingRecord)=>physical(r)?'BOULDER' as const:ClimbingEditorPlaceKindSchema.parse(r.kind);
 const isPlace=(r:ClimbingRecord)=>physical(r)||ClimbingEditorPlaceKindSchema.safeParse(r.kind).success;
 export class ClimbingEditorPlacesIndex{

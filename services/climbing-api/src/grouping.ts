@@ -10,7 +10,7 @@ export interface GroupingGeometry{
 }
 export type GroupingIdentity=(kind:string,parts:readonly string[])=>string;
 const groupKinds=['SECTOR','AREA','REGION'] as const;
-const physical=(record:ClimbingRecord)=>record.kind==='BOULDER'||record.kind==='LOW_CLIFF';
+const physical=(record:ClimbingRecord)=>record.kind==='BOULDER';
 const active=(record:ClimbingRecord)=>!['BUSTED','ARCHIVED'].includes(record.stage);
 /** Routine publication must not reinterpret the membership of unrelated work. */
 export function geographicChanges(before:ReadonlyMap<string,RecordState>,changed:ReadonlyMap<string,RecordState>):Set<string>{

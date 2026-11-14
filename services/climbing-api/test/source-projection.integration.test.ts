@@ -3,7 +3,7 @@ import {readFile} from 'node:fs/promises';
 import {beforeAll,afterAll,describe,it,expect,vi} from 'vitest';
 import pg from 'pg';
 import {ClimbingStore} from '../src/store.js';
-import {SourceProjector} from '../src/source-projection.js';
+import {LegacySourceFixture} from './legacy-source-fixture.js';
 import {SourceFactLedger,type DeliveryAuthority} from '../src/source-ledger.js';
 import {canonicalHash} from '../src/canonical-hash.js';
 import {reviewedFactHashInput} from '../../../src/climbing/spatial-observations.js';
@@ -22,7 +22,7 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
     admin=new pg.Pool({connectionString});database='projection_test_'+randomUUID().replaceAll('-','');
     await admin.query(`CREATE DATABASE ${database}`);url.pathname='/'+database;pool=new pg.Pool({connectionString:url.href});
     await pool.query('CREATE EXTENSION postgis');
-    for(const file of ['001_core.sql','002_backfill.sql','003_read_scope.sql','004_projection_scope.sql','005_source_ledger.sql','006_editor_archive.sql','007_editor_evidence.sql','008_grouping.sql','009_media_providers.sql','010_container_levels.sql','011_import_findings.sql','012_reference_trigger_paths.sql','013_outline_reconciler.sql','014_approach_terminals.sql','015_roped_climbing.sql','016_climbing_facilities.sql','017_public_records.sql'])
+    for(const file of ['001_core.sql','002_backfill.sql','003_read_scope.sql','004_projection_scope.sql','005_source_ledger.sql','006_editor_archive.sql','007_editor_evidence.sql','008_grouping.sql','009_media_providers.sql','010_container_levels.sql','011_import_findings.sql','012_reference_trigger_paths.sql','013_outline_reconciler.sql','014_approach_terminals.sql','015_roped_climbing.sql','016_climbing_facilities.sql','017_public_records.sql','018_rocksuite_climbs.sql'])
       await pool.query(await readFile(new URL('../../../db/climbing/'+file,import.meta.url),'utf8'));
     const policy={schemaVersion:1,revision:1,distances:{sectorMetres:50,areaMetres:500,regionMetres:5000},updatedAt:new Date().toISOString(),updatedBy:null};
     await pool.query('INSERT INTO climbing.grouping_policy_revisions(revision,policy,actor,mutation_id) VALUES(1,$1,$2,$3)',
@@ -30,7 +30,7 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
   });
   afterAll(async()=>{await pool?.end();if(admin&&database){await admin.query(`DROP DATABASE ${database}`);await admin.end();}});
   it('commits the whole hierarchy once, retains independent approximate evidence, and rolls back failed projections',async()=>{
-    const store=new ClimbingStore(pool),projector=new SourceProjector(store),payload=sourcePayload();
+    const store=new ClimbingStore(pool),projector=new LegacySourceFixture(store),payload=sourcePayload();
     const snapshots=new WeakMap<object,string>(),read=store.sourceSnapshot.bind(store),persist=store.projectSources.bind(store);
     const fingerprint=(snapshot:Awaited<ReturnType<typeof read>>)=>canonicalHash({states:[...snapshot.states],aliases:[...snapshot.aliases]});
     vi.spyOn(store,'sourceSnapshot').mockImplementation(async client=>{
@@ -86,7 +86,7 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
     expect((await store.page(['PUBLIC','MEMBERS','PRIVATE'])).records).toHaveLength(4);
   });
   it('retains an unlocated source lead with complete ancestry, then withdraws its empty generated context',async()=>{
-    const store=new ClimbingStore(pool),projector=new SourceProjector(store),payload=sourcePayload();
+    const store=new ClimbingStore(pool),projector=new LegacySourceFixture(store),payload=sourcePayload();
     const fact=payload.facts[0]!;fact.field='map_position';fact.value={label:'15'};
     fact.factSha256=canonicalHash(reviewedFactHashInput(fact));fact.approval.factSha256=fact.factSha256;
     const authorizationId=randomUUID(),authority:DeliveryAuthority={kind:'HUMAN',authorizationId,
@@ -107,7 +107,7 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
       expect((await store.record(r.id,['PRIVATE'],true)).stage).toBe('ARCHIVED');}
   });
   it('previews and repairs retained parking subjects once through the owner change feed',async()=>{
-    const store=new ClimbingStore(pool),projector=new SourceProjector(store),payload=sourcePayload();
+    const store=new ClimbingStore(pool),projector=new LegacySourceFixture(store),payload=sourcePayload();
     const fact=payload.facts[0]!;fact.subjectKind='place';fact.sourceSubjectId='parking';fact.value='Source parking';
     const point=sourcePointValue('parking',[-8,39]),position={...point,role:'parking' as const,subject:{...point.subject,kind:'place' as const}};
     payload.facts.push({...structuredClone(fact),field:'spatial_observation',observationId:'parking-position',revisionId:randomUUID(),value:position});
@@ -148,7 +148,7 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
   });
 
   it('applies a reviewed integrity replay although unrelated deliveries landed after the preview',async()=>{
-    const store=new ClimbingStore(pool),projector=new SourceProjector(store);
+    const store=new ClimbingStore(pool),projector=new LegacySourceFixture(store);
     const ledger=new SourceFactLedger(pool,(client,input)=>projector.project(client,input));
     const deliver=async(payload:ReturnType<typeof sourcePayload>)=>{
       for(const f of payload.facts){f.factSha256=canonicalHash(reviewedFactHashInput(f));f.approval.factSha256=f.factSha256;}

@@ -32,10 +32,10 @@ export function completePhysicalHierarchy(input:ReadonlyMap<string,RecordState>,
     return id;
   };
   for(const state of input.values()){
-    const record=state.record;if(record.kind!=='BOULDER'&&record.kind!=='LOW_CLIFF')continue;
+    const record=state.record;if(record.kind!=='BOULDER')continue;
     let sector=record.parentId?states.get(record.parentId)?.record:undefined;
     if(sector?.kind!=='SECTOR'){
-      if(!retainHistoricalOrphans)throw new CoreConflict('DELIVERY_CONFLICT','Every boulder and low cliff needs a sector, area and region; select a sector for an unlocated place');
+      if(!retainHistoricalOrphans)throw new CoreConflict('DELIVERY_CONFLICT','Every boulder needs a sector, area and region; select a sector for an unlocated place');
       let ancestor=sector;const seen=new Set([record.id]);
       while(ancestor&&!['AREA','REGION'].includes(ancestor.kind)){
         if(seen.has(ancestor.id))throw Error('Climbing hierarchy cycle');seen.add(ancestor.id);

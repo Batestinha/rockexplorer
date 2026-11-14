@@ -1,4 +1,4 @@
-import {ApprovedFactsDeliveryV2Schema,ReviewedFactsDeliveryV1Schema,reviewedFactHashInput} from '../../../dist/climbing/spatial-observations.js';
+import {ReviewedFactsDeliveryV1Schema,reviewedFactHashInput} from '../../../dist/climbing/spatial-observations.js';
 import type {PlatformSourceApproval} from './source-authorization.js';
 import {SourceAuthorizationFailure} from './source-authorization.js';
 import type {SourceProofProvider} from './source-proof.js';
@@ -13,9 +13,9 @@ export class SourceIntake{
   constructor(private readonly ledger:Pick<SourceFactLedger,'receive'>,
     private readonly approvals:Pick<PlatformSourceApproval,'verify'>,private readonly proofs:SourceProofProvider){}
   async receive(producer:'rockingest'|'rockdev',mode:'HUMAN'|'SYSTEM',raw:unknown){
-    const {authorizationId,payload}=producer==='rockdev'?ReviewedFactsDeliveryV1Schema.parse(raw):ApprovedFactsDeliveryV2Schema.parse(raw);
-    if(mode==='SYSTEM'?(producer!=='rockingest'||payload.facts.some(f=>f.approval.kind!=='system_derivation')):
-      payload.facts.some(f=>f.approval.kind==='system_derivation'))throw new SourceAuthorizationFailure(400);
+    if(producer==='rockingest')throw new SourceLedgerConflict('raw_fact_delivery_retired',410);
+    const {authorizationId,payload}=ReviewedFactsDeliveryV1Schema.parse(raw);
+    if(mode!=='HUMAN'||payload.facts.some(f=>f.approval.kind==='system_derivation'))throw new SourceAuthorizationFailure(400);
     for(const fact of payload.facts)if(canonicalHash(reviewedFactHashInput(fact))!==fact.factSha256)throw new SourceLedgerConflict('fact_hash_mismatch',400);
     const approval=mode==='HUMAN'?await this.approvals.verify(authorizationId,payload):null;
     const first=await this.proofs.verify(authorizationId,payload);

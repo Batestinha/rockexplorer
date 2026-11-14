@@ -20,7 +20,7 @@ export type LearningEligibility={eligible:true;evidence:EstablishmentEvidence}|{
  * Independence belongs to an observation: a scanner-discovered object can later
  * be confirmed by field work, but its prediction cannot confirm itself. */
 export function learningEligibility(record:Pick<ClimbingRecord,'kind'|'stage'|'spatial'|'establishment'>):LearningEligibility{
-  return physicalLearningEligibility(record,['BOULDER','LOW_CLIFF']);
+  return physicalLearningEligibility(record,['BOULDER']);
 }
 export function cliffLearningEligibility(record:Pick<ClimbingRecord,'kind'|'stage'|'spatial'|'establishment'>):LearningEligibility{
   return physicalLearningEligibility(record,['CLIFF']);
@@ -56,7 +56,7 @@ export type AreaLearningSupport={eligible:true;kind:'AREA_PRESENCE';evidence:Est
  * coverage and keep the entire area within one geographic evaluation partition. */
 export function areaLearningSupport(record:Pick<ClimbingRecord,'kind'|'stage'|'spatial'|'establishment'>):AreaLearningSupport{
   const area=['SECTOR','AREA'].includes(record.kind);
-  if(!['BOULDER','LOW_CLIFF','SECTOR','AREA'].includes(record.kind)||record.stage!=='DEVELOPMENT_ADVANCED')
+  if(!['BOULDER','SECTOR','AREA'].includes(record.kind)||record.stage!=='DEVELOPMENT_ADVANCED')
     return {eligible:false,reason:'NOT_ESTABLISHED_PHYSICAL_PLACE'};
   const observations=record.establishment.filter(e=>e.independent&&!e.scannerDerived&&e.origin!=='SCANNER'&&!e.uncertain&&!e.withdrawn)
     .sort((a,b)=>b.revision-a.revision||a.id.localeCompare(b.id));

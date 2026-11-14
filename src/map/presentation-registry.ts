@@ -39,7 +39,6 @@ export const candidatePresentation = {
   POTENTIAL_CLIFF: {label:"Cliff",observedLabel:"Cliff",color:placeArtworkPresentation.CLIFF.ring,group:"CLIFF"},
   CLIMBING_FEATURE: { label: "Boulder", observedLabel: "Boulder", color: placeArtworkPresentation.BOULDER.ring, group: "DIRECT" },
   BOULDER: { label: "Boulder", observedLabel: "Boulder", color: placeArtworkPresentation.BOULDER.ring, group: "DIRECT" },
-  LOW_CLIFF: { label: "Boulder", observedLabel: "Boulder", color: placeArtworkPresentation.BOULDER.ring, group: "DIRECT" },
   SCOUTING_AREA: { label: "Rock cluster", observedLabel: "Rock cluster", color: placeArtworkPresentation.COMPLEX_CLUSTER.ring, group: "LOCATION" },
   CLIFF_TO_APRON: { label: "Rockfall receiving area", observedLabel: "Rockfall receiving area", color: placeArtworkPresentation.ROCKFALL_RECEIVING.ring, group: "LOCATION" },
 } as const;

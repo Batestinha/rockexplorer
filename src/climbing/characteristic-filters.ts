@@ -98,7 +98,7 @@ export function matchesCharacteristicPath(input:{
   for(const filter of filters){
     const applies=CHARACTERISTIC_DEFINITIONS[filter.key].appliesTo as readonly string[];
     if(applies.includes("APPROACH"))scoped.approach.push(filter);
-    else if(applies.includes("PROBLEM")&&applies.some(kind=>["AREA","SECTOR","BOULDER","LOW_CLIFF"].includes(kind)))scoped.both.push(filter);
+    else if(applies.includes("PROBLEM")&&applies.some(kind=>["AREA","SECTOR","BOULDER"].includes(kind)))scoped.both.push(filter);
     else if(applies.includes("PROBLEM"))scoped.problem.push(filter);
     else scoped.place.push(filter);
   }

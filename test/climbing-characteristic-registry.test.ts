@@ -15,16 +15,16 @@ describe('one current characteristic registry',()=>{
   it('keeps the immutable historical registry while using canonical low-cliff and approach kinds',()=>{
     expect(createHash('sha256').update(canonicalValue(CHARACTERISTIC_REGISTRY_DOCUMENT)).digest('hex')).toBe(CHARACTERISTIC_REGISTRY_SHA256);
     expect(CLIMBING_CHARACTERISTIC_REGISTRY.contract).toBe('rockexplorer.characteristics.v1');
-    expect(climbingCharacteristicAppliesTo('TIDE_DEPENDENT','LOW_CLIFF')).toBe(true);
+    expect(climbingCharacteristicAppliesTo('TIDE_DEPENDENT','BOULDER')).toBe(true);
     expect(climbingCharacteristicAppliesTo('APPROACH_SAFETY','APPROACH')).toBe(true);
-    expect(climbingCharacteristicAppliesTo('HIGHBALL','LOW_CLIFF')).toBe(false);
+    expect(climbingCharacteristicAppliesTo('HIGHBALL','BOULDER')).toBe(false);
     const claim={...tide,schemaVersion:1,evidence:'Guide'};
     expect(()=>validateCoreSourceClaim('low_cliff','characteristic',claim)).not.toThrow();
     expect(()=>validateCoreSourceClaim('wall','characteristic',claim)).not.toThrow();
     expect(()=>validateCoreSourceClaim('parking','characteristic',claim)).toThrow(/does not apply/);
   });
   it('applies the same subject rule to field, ordinary edit, creation and source contribution',()=>{
-    const cliff=record('LOW_CLIFF'),state=newHumanRecord(cliff);
+    const cliff=record('BOULDER'),state=newHumanRecord(cliff);
     expect(newHumanRecord({...cliff,characteristics:[tide]}).record.characteristics).toEqual([tide]);
     expect(fieldValue({...cliff,characteristics:[tide]},{field:'CHARACTERISTIC',key:'TIDE_DEPENDENT'})).toEqual(tide);
     expect(()=>fieldValue(cliff,{field:'CHARACTERISTIC',key:'HIGHBALL'})).toThrow(/does not apply/);

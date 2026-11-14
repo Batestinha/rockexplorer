@@ -6,8 +6,10 @@ The [RockSuite climbing model and delivery contract](https://github.com/Batestin
 assigns Raw Fact interpretation, climb assembly and enforcement to Rockingest.
 Only validated RockSuite Climbs expressed in the RockSuite Language are delivered;
 Raw Facts stay in Rockingest. Rockexplorer checks and maintains those shared
-records without completing or correcting their source assembly. This accepted
-delivery redesign has not yet replaced the deployed source-projection implementation.
+records without completing or correcting their source assembly. Version 1.27.0
+implements the climb envelope, atomic receipt and shared import totals. Runtime
+cutover requires the coordinated consumer and database upgrades; a package build
+alone is not a deployment.
 
 Shared map, list and topo presentation for Rockdev and Rockdb. Application
 adapters provide records, map transport, authentication, offline storage and

@@ -12,14 +12,28 @@ the model and connected hierarchy before queueing one **RockSuite Climb** for
 delivery. Raw Fact delivery and receiver-side source repair are forbidden in the
 replacement contract. Rockexplorer checks and maintains delivered climbs without
 reconstructing their meaning or source hierarchy. The import unit is one climb,
-with its supporting context. A named genuinely incomplete climb may be imported with its omissions
-shown; unfinished extraction, reconciliation or topo work remains pending or
+with its supporting context. A genuinely incomplete climb, including an unnamed one, may be imported with
+source-supported whereabouts and its omissions shown; unfinished extraction, reconciliation or topo work remains pending or
 failed. Grade and other characterisers can be added later.
 
-This is an agreed redesign, not a completed runtime cutover. The implementation
-and earlier milestones below describe the existing fact-delivery architecture.
-Its source projection and separate media path require a versioned migration;
-existing records, corrections, source history and stable aliases must survive it.
+Version 1.27.0 implements this contract with climbing migration 018. The
+producer-owned assembler, byte staging and both application adapters must be
+upgraded together before runtime cutover is complete. Earlier implementation
+milestones below retain the history of the previous fact-delivery architecture.
+Existing records, corrections, source history and stable aliases survive it.
+
+Current imports use `rocksuite.climb-delivery.v1`. The owner validates supplied
+records and commits one climb, its context and an immutable receipt atomically.
+Network proof checks run before taking the shared write lock. Exact receipt
+lookup supports lost acknowledgements; canonical import heads support merges,
+withdrawals and counts without relabelling legacy fact receipts as imports.
+Only the editor retains its separate reviewed-edit transport; Rockingest Raw
+Fact intake returns 410 and never invokes source projection.
+
+The active kind set has no low cliff. Migration 018 converts current low-cliff
+records, corrections and contributions to BOULDER while preserving identity,
+children, media and original historical snapshots. Historical decoding happens
+after original content verification. New records have only PUBLIC visibility.
 
 ## Existing implementation
 
@@ -37,7 +51,10 @@ cutover is complete. App acceptance and all 396 native source-topo imports pass.
 Mergin field sync remains incomplete; its historical backlog and receipt issue
 are recorded at the end of this document.
 
-## Public records and incremental imports (2026-11-13)
+## Historical public-record and place-import cutover (2026-11-13)
+
+The place-based import unit in this historical entry is replaced by one identified, possibly unnamed
+climb with source-supported whereabouts in version 1.27.0. It is retained here as the previous cutover record.
 
 Climbing records have no private or members-only state. The V1 `visibility`
 wire field is fixed to `PUBLIC` and cannot be edited. Authentication, protected
@@ -65,7 +82,7 @@ receipts remain the publication boundary.
   No container may skip a level or contain another container of its own type.
   The owner validates writes and parent-kind changes, and a deferred database
   constraint also protects the complete graph, including archived history.
-- Every boulder and low cliff has a sector, area and region, including unlocated,
+- Every boulder and cliff has a sector, area and region, including unlocated,
   busted and archived records. Search areas are discovery context, not physical
   parents. Located creations can be grouped atomically; an unlocated editor
   creation must select a sector. Migration preserves otherwise orphaned history
@@ -104,9 +121,9 @@ receipts remain the publication boundary.
   invalidate affected examples and models; a physical place is counted once.
   Missing detections remain evaluation evidence, and unlabeled terrain is not a
   negative example.
-- Visibility and authorization are enforced before aggregation, parent traversal,
-  counts, search and export. The editor may see authorized drafts that a viewer
-  cannot; it must never silently manufacture a different published record.
+- All climbing records are public. Authorization for editing and protected media
+  is separate; the applications read the same canonical record identities.
+  Genuinely missing ancestry is explicit and requires source evidence.
 
 ## Migration and verification
 

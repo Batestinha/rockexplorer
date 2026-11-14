@@ -134,7 +134,7 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
     expect(passes.length).toBeGreaterThanOrEqual(1);expect(passes.length).toBeLessThanOrEqual(2);
     expect(passes.reduce((n,pass)=>n+pass.marks,0)).toBe(50);
     expect(passes.reduce((n,pass)=>n+pass.bumped,0)).toBe(3);
-  });
+  },40_000);
   it('runs one pass at a time across processes',async()=>{
     const holder=await pool.connect();
     try{

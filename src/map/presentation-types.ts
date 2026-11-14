@@ -7,7 +7,7 @@ export type AreaArtwork='COMPLEX_CLUSTER'|'ROCKFALL_RECEIVING'|'EXPOSED_BEDROCK'
 /** What a search area searches for decides its marker: a boulder or a cliff in the magnifying glass. */
 export type SearchAreaTarget='BOULDERS'|'CLIFFS';
 export type SearchAreaPresentation={origin:string;areaType?:AreaArtwork|null|undefined;target?:SearchAreaTarget|undefined};
-export type CandidateMarkerPresentation={candidateKind:'POTENTIAL_CLIFF'|'CLIMBING_FEATURE'|'BOULDER'|'LOW_CLIFF'|'SCOUTING_AREA'|'CLIFF_TO_APRON';
+export type CandidateMarkerPresentation={candidateKind:'POTENTIAL_CLIFF'|'CLIMBING_FEATURE'|'BOULDER'|'SCOUTING_AREA'|'CLIFF_TO_APRON';
   areaType?:AreaArtwork|undefined;status:PlaceLifecycle|'UNREVIEWED'};
 export type TrailClass='PATH'|'FOOTWAY'|'TRACK'|'BRIDLEWAY'|'STEPS'|'UNPAVED_ROAD';
 export type TrailAccessClass=string;

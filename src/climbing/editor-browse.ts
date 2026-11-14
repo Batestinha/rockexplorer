@@ -4,7 +4,7 @@ import {isClimb,isRopedClimb} from './roped-model.js';
 import {frenchRouteRank} from './route-grades.js';
 import {gradeRank} from './grade-normalize.js';
 import {ClimbingExplorerIndex,shownGrade} from './explorer.js';
-import {RecordIdSchema,type ClimbingRecord} from './model.js';
+import {climbingRecordName,RecordIdSchema,type ClimbingRecord} from './model.js';
 import {CharacteristicReadValueSchema,type CharacteristicReadValue} from './characteristics.js';
 import {CharacteristicFilterQueryParameterV2Schema,matchesCharacteristicPath,type CharacteristicFilterValue} from './characteristic-filters.js';
 
@@ -20,7 +20,7 @@ export const ClimbingEditorBrowseQuerySchema=z.object({
   mode:z.enum(['TREE','FLAT']).default('TREE'),records:z.enum(['ALL','PLACES','CANDIDATES']).optional(),
   landmarks:z.literal('INCLUDE').optional(),parentNodeId:NodeId.optional(),q:z.string().trim().max(240).default(''),
   placesOnly:z.union([z.literal(true),z.literal('true').transform(()=>true as const)]).optional(),
-  kind:z.enum(['REGION','AREA','SECTOR','BOULDER','SEARCH_AREA','PLACE','LOW_CLIFF','CLIFF_TO_APRON','PHOTO','PROBLEM','CLIFF','ROUTE','PITCH','CLIMBING_FACILITY','CANDIDATE']).optional(),
+  kind:z.enum(['REGION','AREA','SECTOR','BOULDER','SEARCH_AREA','PLACE','CLIFF_TO_APRON','PHOTO','PROBLEM','CLIFF','ROUTE','PITCH','CLIMBING_FACILITY','CANDIDATE']).optional(),
   stage:z.string().trim().min(1).max(80).optional(),
   includeBusted:z.union([z.boolean(),z.enum(['true','false']).transform(v=>v==='true')]).optional(),
   archive:z.enum(['ACTIVE','ARCHIVED','ALL']).default('ACTIVE'),sort:z.enum(['PATH_ASC','LAST_EDIT_DESC','GRADE_ASC']).default('PATH_ASC'),
@@ -55,7 +55,7 @@ type Node=ClimbingEditorBrowseNode;
 type Entry={node:Node;record:ClimbingRecord;lineage:ClimbingRecord[];featureKind:string};
 const cmp=(a:string,b:string)=>a<b?-1:a>b?1:0;
 const normalized=(value:string)=>value.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase();
-const kind=(record:ClimbingRecord):Node['kind']=>record.kind==='LOW_CLIFF'?'BOULDER':record.kind==='PLACE'?'LANDMARK':
+const kind=(record:ClimbingRecord):Node['kind']=>record.kind==='PLACE'?'LANDMARK':
   record.kind as Node['kind'];
 const identity=(record:ClimbingRecord)=>(isClimb(record.kind)?'problem:':record.kind==='PLACE'?'landmark:':'place:')+record.id;
 const pathOrder=(node:Node)=>node.path.map(p=>(p.kind==='BRANCH'?'~ ':'')+p.name);
@@ -77,10 +77,10 @@ export class ClimbingEditorBrowseIndex{
     for(const record of index.records.values()){
       if(record.kind==='PATH_SEGMENT'||record.kind==='PARKING'||record.kind==='APPROACH')continue;
       const item=index.item(record.id)!,lineage=item.path.map(p=>index.records.get(p.id)!);
-      const path=lineage.map(r=>({nodeId:identity(r),name:r.name,kind:kind(r)}));
+      const path=lineage.map(r=>({nodeId:identity(r),name:climbingRecordName(r),kind:kind(r)}));
       if(lineage[0]?.kind!=='REGION')path.unshift({nodeId:'branch:ungrouped',name:'Ungrouped',kind:'BRANCH'});
-      const mapRecord=isClimb(record.kind)?lineage.slice(0,-1).filter(r=>!isClimb(r.kind)).at(-1):record;
-      const node:Node={nodeId:identity(record),parentNodeId:path.at(-2)?.nodeId??null,kind:kind(record),name:record.name,path,
+      const mapRecord=isClimb(record.kind)?(record.climb?.rockId?index.records.get(record.climb.rockId):undefined)??lineage.slice(0,-1).filter(r=>!isClimb(r.kind)).at(-1):record;
+      const node:Node={nodeId:identity(record),parentNodeId:path.at(-2)?.nodeId??null,kind:kind(record),name:climbingRecordName(record),path,
         placeId:mapRecord?.id??null,candidateId:null,photoId:null,problemId:isClimb(record.kind)?record.id:null,
         mapPlaceId:mapRecord?.id??null,stage:record.stage,archiveState:lineage.some(r=>r.stage==='ARCHIVED')?'ARCHIVED':'ACTIVE',
         lastEditedAt:item.updatedAt,grade:record.grade?shownGrade(record.grade):null,
@@ -149,7 +149,7 @@ export class ClimbingEditorBrowseIndex{
       if(q.stage&&q.stage!==node.stage&&!(q.stage==='ARCHIVED'&&node.archiveState==='ARCHIVED'))return false;
       if(!busted&&lineage.some(r=>r.stage==='BUSTED'))return false;
       if(q.archive!=='ALL'&&node.archiveState!==q.archive)return false;
-      if(q.q&&!normalized([node.name,node.description,node.grade,facilitySearchText(record.facility),record.presentation?.stableCode,
+      if(q.q&&!normalized([node.name,node.description,node.grade,record.climb?.locationHint?.description,facilitySearchText(record.facility),record.presentation?.stableCode,
         ...record.characteristics.map(value=>value.key.replaceAll('_',' '))].filter(Boolean).join(' ')).includes(normalized(q.q)))return false;
       if(q.characteristicFilters.length&&!matching.has(node.nodeId))return false;
       return true;

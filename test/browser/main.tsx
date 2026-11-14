@@ -1,7 +1,7 @@
 import 'maplibre-gl/dist/maplibre-gl.css';
 import React,{useState} from 'react';
 import {createRoot} from 'react-dom/client';
-import {ExplorerProvider,ListView,MapView,TopoViewer,RockTypeTree,ExplorerPanelHost,WorkspacePanel,type ExplorerNode,type ExplorerListMode,type ExplorerSort} from '../../src/index.js';
+import {ClimbDeliveryDetails,ExplorerProvider,ListView,MapView,TopoViewer,RockTypeTree,ExplorerPanelHost,WorkspacePanel,type ExplorerNode,type ExplorerListMode,type ExplorerSort} from '../../src/index.js';
 import {mapMarkerImageId} from '../../src/map/presentation-registry.js';
 import '../../src/styles.css';
 import type {Map as LibreMap} from 'maplibre-gl';
@@ -34,6 +34,10 @@ function Fixture({app}:{app:string}){
   selectedGeometry={selectedPlace?.footprint??features.features[0]!.geometry} selectionNode={selectedPlace?placeSelection(selectedPlace):undefined} onSelect={setSelected}/></div>
  <TopoViewer url={topo} alt="Numbered topo" presentation={{schemaVersion:1,photoId:id,documentId:id,revisionId:id,sha256:'a'.repeat(64),routes:[{problemId:id,number:7,color:'#ff00e3',labelDrawn:true,name:'Historical route',grade:'6A'}]}}/>
  <div className="rockdev-map-legend"><RockTypeTree selection={[]} onChange={()=>{}}/></div>
+ <ClimbDeliveryDetails name="Imported Atlantic traverse" details={{schemaVersion:1,sectorId:null,areaId:null,regionId:null,rockId:null,routeId:null,
+  omissions:['location','sector','area','region'].map(element=>({element,reason:'Synthetic source does not supply this information',sourceDocumentId:id,sourceSha256:'a'.repeat(64),assessmentId:id,evidenceSha256:'b'.repeat(64)})),
+  drawings:[{photoId:id,photoSha256:'a'.repeat(64),points:[{x:.1,y:.9},{x:.7,y:.1}]}]}}
+  media={[{id,kind:'PHOTO',sha256:'a'.repeat(64)}]} imageUrl={()=>topo} locationKnown={false}/>
  <div data-action>{app==='Rockdev'?<button>Edit place</button>:<button>Download place</button>}</div></section>;
 }
 function PanelFixture(){

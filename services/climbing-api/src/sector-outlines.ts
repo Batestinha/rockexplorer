@@ -76,7 +76,7 @@ export function outlinesMayChange(current:ReadonlyMap<string,RecordState>,change
   }
   for(const [id,next] of changed){
     const previous=current.get(id)?.record,record=next.record;
-    const physical=(r:ClimbingRecord|undefined)=>r&&['BOULDER','LOW_CLIFF'].includes(r.kind);
+    const physical=(r:ClimbingRecord|undefined)=>r&&['BOULDER'].includes(r.kind);
     if(!container(record)&&!container(previous)&&!physical(record)&&!physical(previous))continue;
     // An entirely unlocated branch has no display territory to change. Its
     // lifecycle or visibility must not invalidate every other root's outline.
@@ -110,7 +110,7 @@ export async function sectorOutlines(db:Pick<PoolClient,'query'>,records:readonl
   visibilities:readonly Visibility[],includeArchived=false,cacheOwner:object=db):Promise<ClimbingRecord[]>{
   const containers=records.filter(r=>['SECTOR','AREA','REGION'].includes(r.kind));
   // A rough boulder alone still needs the outlines: they work out the anchor it is drawn near.
-  if(!containers.length&&!records.some(r=>['BOULDER','LOW_CLIFF'].includes(r.kind)&&r.spatial.point&&
+  if(!containers.length&&!records.some(r=>['BOULDER'].includes(r.kind)&&r.spatial.point&&
     (r.spatial.precision==='SKETCH'||(r.spatial.horizontalUncertaintyMetres??0)>ROUGH_POSITION_METRES)))return [...records];
   if(containers.length>50_000)throw Error('Place outlines exceed their input bound');
   // A place in use has one outline everywhere. The editor also sees archived places, but what was archived
@@ -149,7 +149,7 @@ async function computeOutlineRows(db:Pick<PoolClient,'query'>,visibilities:reado
         -- Very rough (user 2026-11-10): a sketch point more than VERY_ROUGH_METRES in doubt never shapes an outline.
         coalesce(r->'spatial'->>'precision','')='SKETCH' AND
           coalesce((r->'spatial'->>'horizontalUncertaintyMetres')::float8,0)>${VERY_ROUGH_METRES} very
-      FROM visible WHERE r->>'kind' IN('BOULDER','LOW_CLIFF') AND r->'spatial'->'point'<>'null'::jsonb
+      FROM visible WHERE r->>'kind' IN('BOULDER') AND r->'spatial'->'point'<>'null'::jsonb
     ), anchors AS (
       -- What anchors a place's rough boulders: its really located boulders, else the place's own stated anchor,
       -- else the middle of the rough boulders themselves.
@@ -441,7 +441,7 @@ async function outlineShapes(db:Pick<PoolClient,'query'>,visibilities:readonly V
   ) SELECT md5(coalesce(jsonb_agg(jsonb_build_array(id,r->'kind',r->'parentId',r->'generated',r->'sources',r->'grouping',
     CASE WHEN (r->>'generated')::boolean AND r->'sources'='[]'::jsonb AND coalesce(r#>>'{grouping,membership}','AUTOMATIC')='AUTOMATIC'
       AND r->>'kind' IN('SECTOR','AREA','REGION') THEN NULL ELSE r->'spatial' END) ORDER BY id)::text,'[]')) key
-    FROM visible WHERE r->>'kind' IN('SECTOR','AREA','REGION','BOULDER','LOW_CLIFF')`,[visibilities])).rows[0]!.key;
+    FROM visible WHERE r->>'kind' IN('SECTOR','AREA','REGION','BOULDER')`,[visibilities])).rows[0]!.key;
   const key=await fingerprint(),cache=outlineCache.get(cacheOwner)??new Map<string,OutlineEntry>();outlineCache.set(cacheOwner,cache);
   let entry=cache.get(scope);
   if(entry?.key!==key){

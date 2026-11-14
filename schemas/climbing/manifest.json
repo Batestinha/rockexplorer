@@ -15,6 +15,8 @@
     "source_variant_of": "rockexplorer.source_variant_of.schema.json"
   },
   "files": {
+    "rockexplorer.climb_delivery.schema.json": "d93e896861e7b26c0919611b6d0fb8c6c6888ad069e93ffab5a1d1da1e77ec36",
+    "rockexplorer.climb_receipt.schema.json": "2dac94be5f9d2b8b10e3638beb7bbf3d8d16d242c8242a0412eea330f398a1a7",
     "rockexplorer.climbing_facility.schema.json": "34f10dfb5c05b9a23f9c346e27cd50266ff29c74311c2b6a728b9bc093b7895d",
     "rockexplorer.roped_climb.schema.json": "165d0339530d5033813ba057f840d97d4d0cfdf1ab6cd3cacf1717779762adf7",
     "rockexplorer.pitch_sequence.schema.json": "124bcb632afb9dafe7a3cd2574b25fea57c757a820f9fbd5b811be4013054ebd",
@@ -27,7 +29,7 @@
     "source.subject-relation.v1.schema.json": "6c82c04d217dcf0f7d13834123b67176a3b0905b970da9806858d3b94a510a87",
     "rockexplorer.climbing_discipline.schema.json": "b84253c8ad2a2dcb20d478e06b0b902b98ee528402332c80e6ef146085baa49f",
     "rockexplorer.source_variant_of.schema.json": "c0c60ce18d113ac4ffabca6799115f65e22ae380c304438f196003bdcc16687c",
-    "rockexplorer.characteristics.json": "40a70f4bf86f1023e8848a442fc9ef96c023a831eabc69bc554b33c44e70f53f",
-    "rockexplorer.hierarchy.json": "b05749b00e345d23a9f013e403cf7541a9485b8cc4255495b91e9ad01061ccb8"
+    "rockexplorer.characteristics.json": "e359d3f09b5d1e2aeb4257e725e055bab3ed2b3aa7dd3b3400ea627ef48ead0b",
+    "rockexplorer.hierarchy.json": "dd3245cd4038c1be3190500c342e0cc293743e8ab2a5d7a909d3e28c2c38e641"
   }
 }

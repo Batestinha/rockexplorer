@@ -2,8 +2,9 @@ import type {ClimbingRecord,RecordFields} from './model.js';
 import {routePathReferences} from './roped-model.js';
 import {frenchRouteRank} from './route-grades.js';
 
-export function ropedReferences(record:Pick<Partial<RecordFields>,'route'>):string[]{
-  const r=record.route;return r?[...new Set([...r.pitchIds,...routePathReferences(r),...r.variantOfId?[r.variantOfId]:[]])]:[];
+export function ropedReferences(record:Pick<Partial<RecordFields>,'route'|'climb'>):string[]{
+  const r=record.route,c=record.climb;return [...new Set([...(r?[...r.pitchIds,...routePathReferences(r),...r.variantOfId?[r.variantOfId]:[]]:[]),
+    ...[c?.sectorId,c?.areaId,c?.regionId,c?.rockId,c?.routeId].filter((id):id is string=>Boolean(id))])];
 }
 /** Projection never exposes a hidden pitch's identity, count or measurements.
  * An incomplete walk or descent is omitted as a whole, not rendered as a route. */
