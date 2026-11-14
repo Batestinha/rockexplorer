@@ -78,24 +78,28 @@ receipts remain the publication boundary.
 
 ## Invariants
 
-- A region is a root; an area has a region parent; a sector has an area parent.
+- A region is a root; a known area parent is a region; a known sector parent is an area.
   No container may skip a level or contain another container of its own type.
   The owner validates writes and parent-kind changes, and a deferred database
-  constraint also protects the complete graph, including archived history.
-- Every boulder and cliff has a sector, area and region, including unlocated,
-  busted and archived records. Search areas are discovery context, not physical
-  parents. Located creations can be grouped atomically; an unlocated editor
-  creation must select a sector. Migration preserves otherwise orphaned history
-  under explicit unlocated organizational containers; these add no observations.
+  constraint also protects the graph. A genuinely incomplete import may have an
+  unknown parent only with the producer's explicit, established omission.
+- Complete climbs have a sector, area and region. Imported physical rocks share
+  their climb's sector when known. Every imported container must support that
+  climb; missing ancestry cannot produce an empty area or region. Search areas
+  are discovery context, not physical parents. Located editor creations can be
+  grouped atomically; an unlocated editor creation must select a sector.
+  Earlier migrations retained orphaned history under explicit unlocated
+  organizational containers; these add no observations.
 - An object has one permanent identity. Existing source, development, publication,
   media, logbook and offline identities remain resolvable aliases. Publishing
   adds source claims to that identity; every active climbing record is public.
 - Source observations are immutable claims, not authoritative overwrites. Human
   corrections survive subsequent imports. Retractions remove their evidence and
   derived values without erasing independent evidence or human work.
-- The core resolves names, parents, geometry, precision, development stage,
-  characteristics, parking and approaches once. Applications use those results.
-  Ingestion validates structured claims against the same definitions.
+- Rockingest assembles source names, parents, geometry, precision, development
+  stage, characteristics, parking and approaches against the shared definitions.
+  The core materializes those delivered records with retained human corrections.
+  Applications use the same authoritative results.
 - A parking can serve several sectors, and a sector can have several parkings.
   Each complete approach has exactly one owning sector. Different approaches can
   reuse any number of path segments, including all their segments.
