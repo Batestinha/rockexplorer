@@ -89,12 +89,15 @@ try{
    assert.deepEqual(after.camera,before,JSON.stringify({app,width,before,after}));assert.equal(after.moves,0);
    assert.equal(await section.getByRole('button',{name:'Close container',exact:true}).isDisabled(),true);
    await section.getByRole('button',{name:'Open container',exact:true}).click();
-   await page.waitForFunction(({app,zoom})=>!window.accessMaps[app].isMoving()&&window.accessMaps[app].getZoom()!==zoom,{app,zoom:before.zoom});
+   await page.waitForFunction(({app,zoom})=>{const map=window.accessMaps[app];return !map.isMoving()&&map.getZoom()===zoom&&map.getCenter().distanceTo([-8,39.6])<1;},{app,zoom:before.zoom});
    await section.getByRole('button',{name:'Close container',exact:true}).click();
    for(const name of ['Open gym','Open boulder'])for(const zoom of [4,21]){
     await page.evaluate(({app,zoom})=>window.accessMaps[app].jumpTo({center:[-9,39],zoom,bearing:0}),{app,zoom});
     await section.getByRole('button',{name,exact:true}).click();
-    await page.waitForFunction(app=>!window.accessMaps[app].isMoving()&&window.accessMaps[app].getZoom()===16,app);
+    // The low-zoom target is already on screen; the high-zoom target is located
+    // without zooming back out. Neither selection may discard the current scale.
+    await page.waitForFunction(({app,zoom})=>{const map=window.accessMaps[app],p=map.project([-8,39.6]),canvas=map.getCanvas();
+     return !map.isMoving()&&map.getZoom()===zoom&&p.x>=0&&p.x<=canvas.clientWidth&&p.y>=0&&p.y<=canvas.clientHeight;},{app,zoom});
     await section.getByRole('button',{name:'Close container',exact:true}).click();
    }
   }
