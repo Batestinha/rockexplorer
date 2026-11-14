@@ -66,3 +66,5 @@ export * from './FacilityDetails.js';
 
 export {ClimbDeliveryDetails} from './ClimbDeliveryDetails.js';
 export {IngestionDetails} from './IngestionDetails.js';
+
+export {DiscoveryProvenance} from './DiscoveryProvenance.js';

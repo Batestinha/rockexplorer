@@ -182,7 +182,7 @@ export class ClimbingExplorerIndex{
       byteSize:m.byteSize??null,mimeType:m.mimeType??null,status:m.status==='READY'&&m.sha256&&m.byteSize&&m.mimeType?'READY' as const:'PENDING' as const,
       revisionId:m.versionId??null,attribution:m.attribution??'',...(m.provider?{provider:m.provider,assetId:m.assetId}:{}),...(m.source?{source:m.source}:{})}));
     const summary=r.kind==='ROUTE'?routeSummary(r,id=>this.records.get(id)):null,grade=summary?.grade??r.grade;
-    const direct=this.children.get(id)??[],details:Record<string,unknown>={
+    const direct=this.children.get(id)??[],details:Record<string,unknown>={...(r.searchArea?{searchArea:r.searchArea}:{}),
       disciplineMix:this.disciplineMix(r.id),
       approximate:r.spatial.precision!=='PRECISE',sketch:r.spatial.precision==='SKETCH',veryRough:isVeryRough(r.spatial),horizontalUncertaintyMetres:r.spatial.horizontalUncertaintyMetres,
       grade:grade?.value??null,gradeValue:grade?.value??null,gradeSystem:grade?.system??null,
@@ -216,7 +216,7 @@ export class ClimbingExplorerIndex{
       source,sourceId:native?.[1]??sourceRef?.sourceId??r.id,subjectId:native?.[2]??sourceRef?.subjectId??r.id,
       context:r.generated,geometry,extent:r.spatial.footprint,revision:r.revision,updatedAt,details,media,
       rootIds:path.filter(p=>['REGION','AREA','SECTOR'].includes(p.kind)).map(p=>p.id),lifecycle:r.stage,
-      provenance:{owner:'ROCKEXPLORER',sources:r.sources,generated:r.generated,aliases:this.aliasesFor(id)},path,
+      provenance:{owner:'ROCKEXPLORER',sources:r.sources,...(r.discoveryOrigins?.length?{discoveryOrigins:r.discoveryOrigins}:{}),generated:r.generated,aliases:this.aliasesFor(id)},path,
       hasChildren:direct.some(child=>this.records.get(child)?.kind!=='PATH_SEGMENT'),
       hasProblems:direct.some(child=>isClimb(this.records.get(child)?.kind??''))};
     this.items.set(id,item);return item;

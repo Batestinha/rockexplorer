@@ -1,3 +1,5 @@
+import {ClimbingPlaceKindSchema,ClimbingPlaceStageSchema,OpportunityScopeSchema,SearchAreaDetailsSchema} from '../dist/climbing/place-domain.js';
+import {DiscoveryOriginSchema} from '../dist/climbing/discovery-provenance.js';
 import {RockSuiteClimbDeliverySchema,RockSuiteClimbReceiptSchema} from '../dist/climbing/climb-delivery.js';
 import {FacilityDetailsSchema} from '../dist/climbing/facility.js';
 import {RopedClimbSchema,CliffDetailsSchema} from '../dist/climbing/roped-model.js';
@@ -12,7 +14,7 @@ import {SourceSpatialObservationV1Schema,SourceSubjectRelationV1Schema,ClimbingD
 
 const directory=new URL('../schemas/climbing/',import.meta.url),check=process.argv.includes('--check');
 if(!check)await mkdir(directory,{recursive:true});
-const definitions={climb_delivery:RockSuiteClimbDeliverySchema,climb_receipt:RockSuiteClimbReceiptSchema,climbing_facility:FacilityDetailsSchema,roped_climb:RopedClimbSchema,pitch_sequence:SourcePitchSequenceSchema,cliff_details:CliffDetailsSchema,served_by_parking:ServedByParkingClaimSchema,approach_route:ApproachClaimSchema,characteristic:SourceCharacteristicClaimSchema,
+const definitions={climbing_place_kind:ClimbingPlaceKindSchema,climbing_place_stage:ClimbingPlaceStageSchema,opportunity_scope:OpportunityScopeSchema,search_area_details:SearchAreaDetailsSchema,discovery_origin:DiscoveryOriginSchema,climb_delivery:RockSuiteClimbDeliverySchema,climb_receipt:RockSuiteClimbReceiptSchema,climbing_facility:FacilityDetailsSchema,roped_climb:RopedClimbSchema,pitch_sequence:SourcePitchSequenceSchema,cliff_details:CliffDetailsSchema,served_by_parking:ServedByParkingClaimSchema,approach_route:ApproachClaimSchema,characteristic:SourceCharacteristicClaimSchema,
   development_stage:DevelopmentStageSchema,spatial_observation:SourceSpatialObservationV1Schema,
   subject_relation:SourceSubjectRelationV1Schema,climbing_discipline:ClimbingDisciplineFactV1Schema,[VARIANT_OF_FIELD]:VariantOfClaimSchema};
 const wireFiles={spatial_observation:'source.spatial-observation.v1.schema.json',subject_relation:'source.subject-relation.v1.schema.json'};
@@ -31,7 +33,7 @@ for(const [field,definition] of Object.entries(definitions)){
       maximumUsableHeightMetres:['referenceStation','datum'],referenceStation:['maximumUsableHeightMetres','datum'],datum:['maximumUsableHeightMetres','referenceStation']};
   }
   const body=JSON.stringify(schema,null,2)+'\n';
-  if(!['climbing_facility','climb_delivery','climb_receipt'].includes(field))claims[field]=name;
+  if(!['climbing_place_kind','climbing_place_stage','opportunity_scope','search_area_details','discovery_origin','climbing_facility','climb_delivery','climb_receipt'].includes(field))claims[field]=name;
   hashes[name]=createHash('sha256').update(body).digest('hex');
   if(check){if(await readFile(new URL(name,directory),'utf8')!==body)throw Error('Generated climbing schema is stale: '+name);}
   else await writeFile(new URL(name,directory),body);

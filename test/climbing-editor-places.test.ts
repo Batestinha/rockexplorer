@@ -22,7 +22,7 @@ describe('shared editor place presentation',()=>{
     boulder.spatial.point={type:'Point',coordinates:[-9,38]};
     const cliff=record('unlocated-cliff','CLIFF','sector');cliff.cliff={schemaVersion:1,heightMetres:null,aspectDegrees:null,notes:'',routeKinds:['sport','trad']};rows.push(cliff);
     const archived=record('archived-cliff','CLIFF','sector');archived.stage='ARCHIVED';rows.push(archived);
-    const busted=record('busted-sector','SECTOR','nested');busted.stage='BUSTED';rows.push(busted,record('inactive-rock','BOULDER',busted.id));
+    const busted=record('busted-sector','SECTOR','nested');busted.stage='ARCHIVED';rows.push(busted,record('inactive-rock','BOULDER',busted.id));
     const merged=record('merged-rock','BOULDER','sector');rows.push(merged);
     const explorer=new ClimbingExplorerIndex(rows.map(record=>({record,updatedAt:'2026-11-14T00:00:00.000Z'})),new Map([['merged-rock','cliff']]),'same-epoch');
     const owner=new ClimbingEditorPlacesIndex(explorer),mix={BOULDERING:1,SPORT:1,TRAD:1,UNKNOWN:0};

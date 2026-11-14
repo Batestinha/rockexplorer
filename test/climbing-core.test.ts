@@ -130,11 +130,11 @@ describe('origin independent learning',()=>{
     place.establishment[0]!.horizontalUncertaintyMetres=200;place.establishment[0]!.withdrawn=true;
     expect(learningSupport(place).area.eligible).toBe(false);
   });
-  it('uses advanced stage for automatic positives and preserves explicit busted negatives',()=>{
+  it('uses advanced stage for automatic positives and keeps busted leads separate from physical labels',()=>{
     expect(stageLearningEvidence('POTENTIAL_UNVISITED','PRESENT',2)).toBe(false);
     expect(stageLearningEvidence('DEVELOPMENT_STARTED','PRESENT',2)).toBe(false);
     expect(stageLearningEvidence('DEVELOPMENT_ADVANCED','PRESENT',2)).toBe(true);
-    expect(stageLearningEvidence('BUSTED','ABSENT',2)).toBe(true);
+    expect(stageLearningEvidence('BUSTED','ABSENT',2)).toBe(false);
     expect(stageLearningEvidence('DEVELOPMENT_ADVANCED','PRESENT',null)).toBe(false);
     expect(stageLearningEvidence('DEVELOPMENT_ADVANCED','PRESENT',100)).toBe(false);
   });

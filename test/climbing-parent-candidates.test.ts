@@ -10,7 +10,7 @@ const index=(records:ClimbingRecord[])=>new ClimbingExplorerIndex(records.map(re
   new Map([['saved:parent','selected-sector']]),'epoch');
 describe('owner parent choices',()=>{
   it('filters blocked ancestry and incompatible kinds before geometry or limits, and resolves a selected alias',async()=>{
-    const root=record('root','REGION'),blocked={...record('blocked','AREA','root'),stage:'BUSTED' as const},
+    const root=record('root','REGION'),blocked={...record('blocked','AREA','root'),stage:'ARCHIVED' as const},
       rows=[root,blocked,record('private-under-blocked','SECTOR','blocked'),record('area','AREA','root'),
         record('sector','SECTOR','area'),record('selected-sector','SECTOR','area'),record('search','SEARCH_AREA','root')];
     const measure=vi.fn<ParentMeasurements>(async rows=>rows.map(r=>({id:r.id,covers:r.id==='sector',distanceMetres:r.id==='sector'?0:90})));

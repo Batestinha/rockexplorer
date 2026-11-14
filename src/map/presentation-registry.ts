@@ -13,14 +13,13 @@ type StagePresentation = { label: string; color: string; glyph: string };
 const presentedStages = {
   POTENTIAL_UNVISITED: { label: "Potential", color: "#1677ff", glyph: "?" },
   ARCHIVED: { label: "Archived", color: "#595959", glyph: "−" },
-  BUSTED: { label: "Busted", color: "#737373", glyph: "×" },
   DEVELOPMENT_STARTED: { label: "In development · early", color: "#d46b08", glyph: "◆" },
   DEVELOPMENT_ADVANCED: { label: "In development · advanced", color: "#237804", glyph: "★" },
-} satisfies Record<Exclude<PlaceLifecycle, "SCOUTED">, StagePresentation>;
+} satisfies Record<Exclude<PlaceLifecycle, "SCOUTED"|"BUSTED">, StagePresentation>;
 /** Every stage a place can carry. Scouted is retired (user, 2026-11-12): a legacy record still reads, as Potential,
  * but the key is not enumerable, so no legend, filter or list ever offers it. */
 export const lifecyclePresentation: Readonly<Record<PlaceLifecycle, StagePresentation>> =
-  Object.defineProperty({ ...presentedStages }, "SCOUTED", { value: presentedStages.POTENTIAL_UNVISITED, enumerable: false }) as Record<PlaceLifecycle, StagePresentation>;
+  Object.defineProperties({ ...presentedStages }, {SCOUTED:{ value: presentedStages.POTENTIAL_UNVISITED, enumerable: false },BUSTED:{value:{label:"Busted",color:"#737373",glyph:"×"},enumerable:false}}) as Record<PlaceLifecycle, StagePresentation>;
 
 export const placeKindPresentation: Record<PlaceKind, { label: string; badge: string }> = {
   REGION: { label: "Region", badge: "R" },
@@ -67,6 +66,7 @@ export const candidateGroupPresentation = {
 export const candidateStatusPresentation = {
   UNREVIEWED: { label: "Opportunities", color: OPPORTUNITY_BADGE.color, glyph: OPPORTUNITY_BADGE.glyph },
   ...lifecyclePresentation,
+  BUSTED:{label:"Busted opportunity",color:"#737373",glyph:"×"},
 } as const;
 
 export const candidateClusterColors = ["#ffc53d", candidateStatusPresentation.UNREVIEWED.color, "#d48806"] as const;

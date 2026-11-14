@@ -7,7 +7,7 @@ export const MAXIMUM_AREA_LEARNING_RADIUS_METRES=5_000;
  * negative decisions remain negative; potential leads do not become positives. */
 export function stageLearningEvidence(stage:string,presence:string,uncertainty:number|null):boolean{
   return uncertainty!==null&&Number.isFinite(uncertainty)&&uncertainty>=0&&uncertainty<=LEARNING_POSITION_TOLERANCE_METRES&&
-    (presence==='PRESENT'?stage==='DEVELOPMENT_ADVANCED':presence==='ABSENT'&&stage==='BUSTED');
+    presence==='PRESENT'&&stage==='DEVELOPMENT_ADVANCED';
 }
 export function stageLearningSql(alias:string):string{
   if(!/^[a-z_][a-z0-9_]*$/u.test(alias))throw Error('Invalid observation alias');

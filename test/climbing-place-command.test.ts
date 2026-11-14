@@ -16,9 +16,16 @@ describe('owner place commands',()=>{
       {operation:'STAGE',id:'boulder',expectedRevision:1,stage:'DEVELOPMENT_ADVANCED',observedAt:null},context());
     expect(learningSupport(next.record)).toMatchObject({object:{eligible:false},area:{eligible:true,region:{radiusMetres:100}}});
     expect(next.record.establishment[0]).toMatchObject({origin:'DEVELOPMENT',independent:true,scannerDerived:false});
-    const absent=applyPlaceCommand(next,{operation:'STAGE',id:'boulder',expectedRevision:2,stage:'BUSTED',observedAt:null},
+    expect(()=>applyPlaceCommand(next,{operation:'STAGE',id:'boulder',expectedRevision:2,stage:'BUSTED',observedAt:null},context())).toThrow(/archive/);
+    const absent=applyPlaceCommand(next,{operation:'STAGE',id:'boulder',expectedRevision:2,stage:'ARCHIVED',observedAt:null},
       {...context(),recordedAt:time+1,evidenceId:'field:absence'});
     expect(learningSupport(absent.record)).toMatchObject({object:{eligible:false},area:{eligible:false}});
+  });
+  it('records busting a search area as negative consumption without creating a physical place',()=>{
+    const search=newHumanRecord({...record('search','SEARCH_AREA'),stage:'POTENTIAL_UNVISITED',searchArea:{target:'CLIFF'}});
+    const next=applyPlaceCommand(search,{operation:'STAGE',id:'search',expectedRevision:1,stage:'BUSTED',observedAt:null},context());
+    expect(next.record).toMatchObject({kind:'SEARCH_AREA',stage:'BUSTED',searchArea:{target:'CLIFF',consumption:{outcome:'BUSTED',mutationId}}});
+    expect(next.record.establishment).toEqual([]);
   });
   it('does not turn a changed point or unknown accuracy into an independent physical label',()=>{
     const before=applyPlaceCommand(newHumanRecord(record()),{operation:'STAGE',id:'boulder',expectedRevision:1,

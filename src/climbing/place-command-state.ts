@@ -21,13 +21,15 @@ export function applyPlaceCommand(state:RecordState,raw:PlaceCommand,context:{mu
       evidenceIds:[],measurement:{method:command.method,observedAt:command.observedAt}}});
   }
   if(command.operation==='STAGE'){
-    if(physical&&['DEVELOPMENT_ADVANCED','BUSTED'].includes(command.stage))return observeRecord(state,{
+    if(command.stage==='BUSTED'&&record.kind!=='SEARCH_AREA')throw new CoreConflict('DELIVERY_CONFLICT','Only a search area or opportunity can be busted; archive this place instead');
+    if(record.searchArea?.consumption&&command.stage!=='ARCHIVED')throw new CoreConflict('DELIVERY_CONFLICT','A successful search area remains consumed');
+    if(physical&&command.stage==='DEVELOPMENT_ADVANCED')return observeRecord(state,{
       mutationId:context.mutationId,expectedRevision:command.expectedRevision,observation:{origin:'DEVELOPMENT',
         presence:command.stage==='DEVELOPMENT_ADVANCED'?'PRESENT':'ABSENT',position:record.spatial.point,
         horizontalUncertaintyMetres:record.spatial.point?record.spatial.horizontalUncertaintyMetres:null,containingArea:null,
         observedAt:command.observedAt??new Date(context.recordedAt).toISOString(),stage:command.stage}},
       context.actorId,context.recordedAt,context.evidenceId);
-    return edit({stage:command.stage});
+    return edit({stage:command.stage,...(record.kind==='SEARCH_AREA'&&command.stage==='BUSTED'?{searchArea:{target:record.searchArea?.target??'BOULDER',consumption:{outcome:'BUSTED' as const,mutationId:context.mutationId,consumedAt:new Date(context.recordedAt).toISOString()}}}:{})});
   }
   if(command.operation==='GEOMETRY'){
     if(!['REGION','AREA','SECTOR','SEARCH_AREA','PLACE','PARKING'].includes(record.kind))

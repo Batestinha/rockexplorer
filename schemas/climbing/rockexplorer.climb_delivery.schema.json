@@ -388,6 +388,193 @@
                 ],
                 "additionalProperties": false
               },
+              "searchArea": {
+                "type": "object",
+                "properties": {
+                  "target": {
+                    "type": "string",
+                    "enum": [
+                      "BOULDER",
+                      "CLIFF"
+                    ]
+                  },
+                  "consumption": {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "outcome": {
+                            "type": "string",
+                            "const": "SUCCEEDED"
+                          },
+                          "placeId": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 512
+                          },
+                          "placeKind": {
+                            "type": "string",
+                            "enum": [
+                              "BOULDER",
+                              "CLIFF"
+                            ]
+                          },
+                          "placeIds": {
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 512
+                            },
+                            "minItems": 1,
+                            "maxItems": 101
+                          },
+                          "placeRevision": {
+                            "type": "integer",
+                            "minimum": -9007199254740991,
+                            "maximum": 9007199254740991
+                          },
+                          "mutationId": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 512
+                          },
+                          "consumedAt": {
+                            "type": "string",
+                            "format": "date-time"
+                          }
+                        },
+                        "required": [
+                          "outcome",
+                          "placeId",
+                          "placeKind",
+                          "placeRevision",
+                          "mutationId",
+                          "consumedAt"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "outcome": {
+                            "type": "string",
+                            "const": "BUSTED"
+                          },
+                          "mutationId": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 512
+                          },
+                          "consumedAt": {
+                            "type": "string",
+                            "format": "date-time"
+                          }
+                        },
+                        "required": [
+                          "outcome",
+                          "mutationId",
+                          "consumedAt"
+                        ],
+                        "additionalProperties": false
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "target"
+                ],
+                "additionalProperties": false
+              },
+              "discoveryOrigins": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "leadId": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 512
+                    },
+                    "leadKind": {
+                      "type": "string",
+                      "enum": [
+                        "SEARCH_AREA",
+                        "OPPORTUNITY"
+                      ]
+                    },
+                    "scope": {
+                      "type": "string",
+                      "enum": [
+                        "AREA",
+                        "DIRECT"
+                      ]
+                    },
+                    "target": {
+                      "type": "string",
+                      "enum": [
+                        "BOULDER",
+                        "CLIFF"
+                      ]
+                    },
+                    "outcome": {
+                      "type": "string",
+                      "const": "SUCCEEDED"
+                    },
+                    "consumedAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "sourceOwner": {
+                      "type": "string",
+                      "enum": [
+                        "ROCKEXPLORER",
+                        "ROCKDEV"
+                      ]
+                    },
+                    "sourceCandidateId": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "sourceSha256": {
+                      "type": "string",
+                      "pattern": "^[a-f0-9]{64}$"
+                    },
+                    "pipeline": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 100
+                    },
+                    "title": {
+                      "type": "string",
+                      "maxLength": 500
+                    },
+                    "url": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "format": "uri",
+                          "maxLength": 2000
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "leadId",
+                    "leadKind",
+                    "scope",
+                    "target",
+                    "outcome",
+                    "consumedAt",
+                    "sourceOwner"
+                  ],
+                  "additionalProperties": false
+                },
+                "maxItems": 4096
+              },
               "parentOmission": {
                 "type": "object",
                 "properties": {

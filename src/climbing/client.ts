@@ -1,4 +1,5 @@
 import {ClimbImportSummarySchema} from './import-summary.js';
+import {DiscoveryOriginsRequestSchema,DiscoveryOriginsReceiptSchema} from './discovery-provenance.js';
 import {z} from 'zod';
 import {ClimbingRecordSchema,RecordIdSchema,type ClimbingRecord} from './model.js';
 import {EditSchema,ObserveSchema,MergeSchema,ClimbingCommandBatchSchema,canonicalValue,type Edit,type Observe,type Merge,type ClimbingCommandBatch} from './record-state.js';
@@ -51,7 +52,7 @@ export class ClimbingClient{
     this.origin=url.origin;
   }
   private async request<T>(credential:string|undefined,method:'GET'|'POST'|'PATCH',path:string,schema:z.ZodType<T,z.ZodTypeDef,unknown>,body?:unknown,signal?:AbortSignal):Promise<T>{
-    if(credential===undefined?method!=='GET'||!/^\/internal\/v[12]\/climbing\/replica(?:\?|$)/u.test(path):!/^[A-Za-z0-9_-]{1,32768}$/u.test(credential))
+    if(credential===undefined?!(method==='GET'&&/^\/internal\/v[12]\/climbing\/replica(?:\?|$)/u.test(path)||method==='POST'&&path==='/internal/v1/climbing/discovery-origins'):!/^[A-Za-z0-9_-]{1,32768}$/u.test(credential))
       throw new ClimbingTransportError(401,'authorization_required');
     const controller=new AbortController(),abort=()=>controller.abort();
     // Owner transactions allow a bounded 30-second database operation. A client
@@ -82,6 +83,7 @@ export class ClimbingClient{
       throw new ClimbingTransportError(503,'climbing_unavailable');
     }finally{clearTimeout(timer);signal?.removeEventListener('abort',abort);}
   }
+  attachDiscoveryOrigins(input:unknown,signal?:AbortSignal){return this.request(undefined,'POST','/internal/v1/climbing/discovery-origins',DiscoveryOriginsReceiptSchema,DiscoveryOriginsRequestSchema.parse(input),signal);}
   async replica(consumer:ClimbingReplicaConsumer,input:{after?:string;limit?:number}={},signal?:AbortSignal){
     const query=z.object({after:Sequence.default('0'),limit:z.number().int().min(1).max(250).default(100)}).strict().parse(input);
     const value=await this.request(undefined,'GET','/internal/v1/climbing/replica?'+new URLSearchParams({after:query.after,limit:String(query.limit)}),ClimbingReplicaSchema,undefined,signal);

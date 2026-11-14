@@ -1,4 +1,6 @@
 import {z} from 'zod';
+import {DiscoveryOriginSchema} from './discovery-provenance.js';
+import {SearchAreaDetailsSchema} from './place-domain.js';
 import {CharacteristicMutationValueSchema} from './characteristics.js';
 import {TopoPresentationSchema} from '../model.js';
 import {ApproachSectionSchema,joinApproachCoordinates} from './approach-network.js';
@@ -106,6 +108,8 @@ export const ClimbingRecordSchema=z.object({
   // Retained on the v1 wire for older consumers; this is a constant, never a publication setting.
   parentId:RecordIdSchema.nullable(),visibility:z.literal('PUBLIC'),stage:DevelopmentStageSchema,
   generated:z.boolean(),spatial:SpatialEvidenceSchema,
+  searchArea:SearchAreaDetailsSchema.optional(),
+  discoveryOrigins:z.array(DiscoveryOriginSchema).max(4096).optional(),
   parentOmission:ClimbOmissionSchema.optional(),
   container:ContainerPreparationSchema.optional(),
   approachClassification:ApproachClassificationSchema.optional(),
@@ -150,6 +154,8 @@ export const ClimbingRecordSchema=z.object({
   }).strict().optional(),
 }).strict().superRefine((record,ctx)=>{
   const issue=(message:string)=>ctx.addIssue({code:'custom',message});
+  if(record.stage==='BUSTED'&&record.kind!=='SEARCH_AREA')issue('Busted belongs to search areas and opportunities, not climbing places');
+  if(record.searchArea&&record.kind!=='SEARCH_AREA')issue('Search-area resolution belongs to a search area');
   if(!record.name&&!isClimb(record.kind)&&!['BOULDER','CLIFF'].includes(record.kind))issue('A container needs a name; climbs and physical rocks may be unnamed');
   if(record.rock&&!['BOULDER','CLIFF'].includes(record.kind))issue('Rock whereabouts belong to a boulder or cliff');
   if(record.climb&&!isClimb(record.kind))issue('Only a climb carries RockSuite climb details');
