@@ -46,6 +46,11 @@ describe('bounded producer approach evidence',()=>{
     const evidence=await f.provider.evidence(sourceId,request),result=computeApproachTerminalWithTrails([line],outline,{authoredSections:evidence.authoredSections});
     expect(result.terminal.route).toBe('TRAIL');expect(result.extension).toContainEqual(p(0,20));
     expect(result.extensionSections?.some(s=>s.mode==='FREE'&&s.path?.segmentId===trail.path!.segmentId)).toBe(true);
+    // A full retained path has the existing 16,384-vertex network bound, even
+    // though an individual saved approach Free traversal allows only 4,096.
+    const full={...trail,coordinates:Array.from({length:4097},(_,i)=>p(i/100)),topology:{nodeIds:Array.from({length:4097},()=>randomUUID())}};
+    f.trails.near.mockResolvedValue([full]);
+    expect((await f.provider.evidence(sourceId,request)).authoredSections[0]!.coordinates).toHaveLength(4097);
   });
   it('rejects omitted shards, tampering, wrong source/request and expired proofs',async()=>{
     const raw=await fixture().provider.evidence(sourceId,request);
