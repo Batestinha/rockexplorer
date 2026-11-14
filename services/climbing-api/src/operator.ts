@@ -81,12 +81,14 @@ try{
       // `repair-unbacked-corrections preview|apply <mutation-uuid>`: positions a migration froze as corrections after their source withdrew them.
       console.info(JSON.stringify(await repairUnbackedCorrections(pool,z.enum(['preview','apply']).parse(process.argv[3]),z.string().uuid().parse(process.argv[4]))));
     }else if(command==='approach-terminals'){
-      // `approach-terminals preview|apply`: every approach's stored end against its sector's published outline. Preview lists
-      // each approach's outcome, gap and route source and writes nothing; apply writes the changed ones and seeds the pass.
+      // `approach-terminals preview|apply [approach-id,...]`: a scoped repair uses the same planner and
+      // optimistic write boundary, without advancing the global background watermark past unrelated work.
       const mode=z.enum(['preview','apply']).parse(process.argv[3]);
+      const ids=process.argv[4]===undefined?undefined:z.array(z.string().uuid()).min(1).max(64).parse(process.argv[4].split(','));
       const approachNetwork=await approachNetworkFromEnvironment((name,maximum)=>privateInput(z.string().parse(process.env[name]),maximum));
       const store=new ClimbingStore(pool);
-      const pass=mode==='apply'?await runApproachTerminalPass(pool,store,approachNetwork):await store.approachTerminals(approachNetwork,{apply:false});
+      const pass=ids?await store.approachTerminals(approachNetwork,{apply:mode==='apply',only:new Set(ids)}):
+        mode==='apply'?await runApproachTerminalPass(pool,store,approachNetwork):await store.approachTerminals(approachNetwork,{apply:false});
       const count=(key:'outcome'|'route')=>pass.plan.entries.reduce<Record<string,number>>((o,e)=>(o[String(e[key])]=(o[String(e[key])]??0)+1,o),{});
       console.info(JSON.stringify({mode,through:pass.through,mutationId:pass.mutationId,stale:pass.stale,approaches:pass.plan.entries.length,
         changedRecords:pass.plan.changed.size,createdExtensions:pass.plan.created.size,outcomes:count('outcome'),routes:count('route'),entries:pass.plan.entries,parkings:pass.plan.parkings}));
