@@ -78,6 +78,7 @@ suite('climbing database transactions',()=>{
     await pool.query('INSERT INTO climbing.records(id,revision,state) VALUES($1,1,$2)',[legacyPotential,JSON.stringify(potentialJson)]);
     await pool.query(`INSERT INTO climbing.changes(record_id,revision,operation,actor,decision_id,mutation_id,state) VALUES($1,1,'CREATE','historical','historical',$2,$3)`,[legacyPotential,randomUUID(),JSON.stringify(potentialJson)]);
     await pool.query('INSERT INTO climbing.records(id,revision,state) VALUES($1,1,$2)',[unchangedEarly,JSON.stringify(newHumanRecord(facilityCreationRecord(unchangedEarly,'Already early')))]);
+    await pool.query(`INSERT INTO climbing.changes(record_id,revision,operation,actor,decision_id,mutation_id,state) SELECT id,revision,'CREATE','historical','historical',$2,state FROM climbing.records WHERE id=$1`,[unchangedEarly,randomUUID()]);
     await pool.query(await readFile(new URL('../../../db/climbing/021_retire_potential_stage.sql',import.meta.url),'utf8'));
     store=new ClimbingStore(pool);
     // Scope tests share public organizational ancestry; each tested sector
