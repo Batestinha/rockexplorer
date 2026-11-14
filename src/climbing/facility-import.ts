@@ -1,3 +1,4 @@
+import {currentDevelopmentStage} from './retired-stage.js';
 import {z} from 'zod';
 import {ClimbingRecordSchema} from './model.js';
 import {canonicalValue,contribute,newSourceRecord,type RecordState,type Contribution} from './record-state.js';
@@ -5,7 +6,7 @@ import {canonicalValue,contribute,newSourceRecord,type RecordState,type Contribu
 /** A reviewed manifest is explicit about identities and evidence. It contains
  * no inferred name/coordinate merges, and never makes a board a second venue. */
 export const FacilityImportSchema=z.object({schemaVersion:z.literal(1),reviewedAt:z.string().datetime({offset:true}),
- entries:z.array(z.object({revision:z.number().int().positive(),record:ClimbingRecordSchema.refine(r=>r.kind==='CLIMBING_FACILITY'&&r.parentId===null&&!r.generated&&r.sources.length===0&&r.establishment.length===0&&r.media.length===0,
+ entries:z.array(z.object({revision:z.number().int().positive(),record:z.preprocess(raw=>raw&&typeof raw==='object'&&!Array.isArray(raw)?{...raw,stage:currentDevelopmentStage((raw as {stage?:unknown}).stage)}:raw,ClimbingRecordSchema).refine(r=>r.kind==='CLIMBING_FACILITY'&&r.parentId===null&&!r.generated&&r.sources.length===0&&r.establishment.length===0&&r.media.length===0,
   'A directory entry must be a standalone facility with linked web evidence')}).strict()).min(1).max(500),
 }).strict().superRefine((manifest,ctx)=>{
  const ids=new Set<string>(),external=new Set<string>();

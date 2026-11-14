@@ -4,7 +4,7 @@ import {z} from 'zod';
 export const ClimbingPlaceKindSchema=z.enum(['BOULDER','CLIFF','CLIMBING_FACILITY']);
 export type ClimbingPlaceKind=z.infer<typeof ClimbingPlaceKindSchema>;
 export const isClimbingPlaceKind=(kind:string):kind is ClimbingPlaceKind=>ClimbingPlaceKindSchema.options.some(value=>value===kind);
-export const ClimbingPlaceStageSchema=z.enum(['POTENTIAL_UNVISITED','SCOUTED','DEVELOPMENT_STARTED','DEVELOPMENT_ADVANCED','ARCHIVED']);
+export const ClimbingPlaceStageSchema=z.enum(['SCOUTED','DEVELOPMENT_STARTED','DEVELOPMENT_ADVANCED','ARCHIVED']);
 export const OpportunityScopeSchema=z.enum(['AREA','DIRECT']);
 export const ConsumptionOutcomeSchema=z.enum(['SUCCEEDED','BUSTED']);
 export const SearchTargetSchema=z.enum(['BOULDER','CLIFF']);
@@ -20,4 +20,4 @@ export const SuccessfulConsumptionSchema=z.object({outcome:z.literal('SUCCEEDED'
 export const SearchAreaDetailsSchema=z.object({target:SearchTargetSchema,
   consumption:z.union([SuccessfulConsumptionSchema,z.object({outcome:z.literal('BUSTED'),mutationId:Identity,consumedAt:z.string().datetime({offset:true})}).strict()]).optional()}).strict();
 /** There is no Busted state for a climbing place. Historical busted records archive instead. */
-export const allowedPlaceStages=(kind:string)=>kind==='SEARCH_AREA'?['POTENTIAL_UNVISITED','BUSTED'] as const:ClimbingPlaceStageSchema.options;
+export const allowedPlaceStages=(kind:string)=>kind==='SEARCH_AREA'?['DEVELOPMENT_STARTED','BUSTED'] as const:ClimbingPlaceStageSchema.options;

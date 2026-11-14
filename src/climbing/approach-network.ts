@@ -59,6 +59,15 @@ export const ApproachEdgeStepSchema=z.object({edgeId:Id,fromFraction:z.number().
 export type ApproachEdgeStep=z.infer<typeof ApproachEdgeStepSchema>;
 export const ApproachFreeSectionSchema=z.object({mode:z.literal('FREE'),path:PathSectionMetadataSchema.optional(),topology:PathTopologySchema.optional(),traversal:PathTraversalSchema.optional(),
   backing:z.enum(['ROCKDEV','AWAITING_REFRESH','OSM']).optional(),networkIssue:z.string().max(2000).optional(),coordinates:z.array(ApproachCoordinateSchema).min(2).max(4096)}).strict();
+/** Bounded read of the existing authored network for an approach's final walk.
+ * Full trail geometry, not the shorter traversal previously saved in an approach. */
+export const ApproachTrailRequestSchema=z.object({requestId:z.string().uuid(),point:ApproachCoordinateSchema}).strict();
+export const APPROACH_TRAIL_READ_METRES=320;
+export const ApproachTrailProofSchema=z.object({schemaVersion:z.literal(1),request:ApproachTrailRequestSchema,
+  issuedAt:IsoDateTimeSchema,expiresAt:IsoDateTimeSchema,
+  sections:z.array(ApproachFreeSectionSchema.refine(s=>Boolean(s.path)&&!s.traversal&&Boolean(s.topology)&&
+    s.topology!.nodeIds.length===s.coordinates.length,'A trail read needs its complete path and topology')).max(128),
+  proofSha256:Sha256Schema}).strict();
 export const ApproachFollowSectionSchema=z.object({mode:z.literal('FOLLOW'),network:ApproachNetworkBindingSchema,
   radiusMetres:ApproachSnapRadiusSchema,anchors:z.array(ApproachCoordinateSchema).min(2).max(128),
   steps:z.array(ApproachEdgeStepSchema).max(8192),coordinates:z.array(ApproachCoordinateSchema).min(2).max(16_384),

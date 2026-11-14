@@ -46,7 +46,8 @@ export async function cameraJourneys({page,app,base,sectorId,areaId,boulderId,mo
   }
   await page.goto(url(sectorId,21),{waitUntil:'networkidle'});
   let map=await mounted(page);await settle(page);
-  assert((await snapshot(map)).zoom>=20.99,'Opening a selected container must not zoom out');
+  const selectedSector=await snapshot(map);
+  assert(selectedSector.zoom<20,'Opening a sector uses its shared fit step even from a closer view');
   evidence.push({journey:'open-container-close-up',camera:await snapshot(map)});
   await trace(map);await page.locator('.explorer-panel-host:visible').getByRole('button',{name:'Access & approach',exact:true}).click();
   await page.waitForFunction(()=>window.cameraJourneyMap.getZoom()<20);await settle(page);await page.waitForTimeout(250);
@@ -58,6 +59,7 @@ export async function cameraJourneys({page,app,base,sectorId,areaId,boulderId,mo
       fits:points.every(point=>{const p=map.project(point);return p.x>=0&&p.x<=canvas.clientWidth&&p.y>=0&&p.y<=canvas.clientHeight-inset;})};
   },{points:accessPoints,app,mobile});
   assert(Math.abs(approach.zoom-approach.expected)<1e-6,JSON.stringify(approach));assert(approach.fits,JSON.stringify(approach));
+  assert(Math.abs(selectedSector.zoom-approach.expected)<1e-6,'Sector opening and Approaches must use the same step');
   assert.equal((await calls(page)).length,1,'Approach click must own exactly one camera move');
   await page.locator('.rockexplorer-parking-marker').first().waitFor();
   evidence.push({journey:'approach-tab-fit-minus-two',...approach,moves:await calls(page)});

@@ -52,7 +52,7 @@ try{
     if(command==='migrate'){
       const exists=(await pool.query("SELECT to_regclass('climbing.migrations') relation")).rows[0].relation;
       let version=exists?Number((await pool.query('SELECT max(version) version FROM climbing.migrations')).rows[0].version):0;
-      for(const [next,file] of [[1,'001_core.sql'],[2,'002_backfill.sql'],[3,'003_read_scope.sql'],[4,'004_projection_scope.sql'],[5,'005_source_ledger.sql'],[6,'006_editor_archive.sql'],[7,'007_editor_evidence.sql'],[8,'008_grouping.sql'],[9,'009_media_providers.sql'],[10,'010_container_levels.sql'],[11,'011_import_findings.sql'],[12,'012_reference_trigger_paths.sql'],[13,'013_outline_reconciler.sql'],[14,'014_approach_terminals.sql'],[15,'015_roped_climbing.sql'],[16,'016_climbing_facilities.sql'],[17,'017_public_records.sql'],[18,'018_rocksuite_climbs.sql'],[19,'019_climb_preparation.sql'],[20,'020_discovery_lead_lifecycle.sql']] as const)if(version<next){
+      for(const [next,file] of [[1,'001_core.sql'],[2,'002_backfill.sql'],[3,'003_read_scope.sql'],[4,'004_projection_scope.sql'],[5,'005_source_ledger.sql'],[6,'006_editor_archive.sql'],[7,'007_editor_evidence.sql'],[8,'008_grouping.sql'],[9,'009_media_providers.sql'],[10,'010_container_levels.sql'],[11,'011_import_findings.sql'],[12,'012_reference_trigger_paths.sql'],[13,'013_outline_reconciler.sql'],[14,'014_approach_terminals.sql'],[15,'015_roped_climbing.sql'],[16,'016_climbing_facilities.sql'],[17,'017_public_records.sql'],[18,'018_rocksuite_climbs.sql'],[19,'019_climb_preparation.sql'],[20,'020_discovery_lead_lifecycle.sql'],[21,'021_retire_potential_stage.sql']] as const)if(version<next){
         await pool.query(await readFile(new URL('../../../db/climbing/'+file,import.meta.url),'utf8'));version=next;
       }
       console.info(JSON.stringify({schema:'climbing',version}));
@@ -81,12 +81,14 @@ try{
       // `repair-unbacked-corrections preview|apply <mutation-uuid>`: positions a migration froze as corrections after their source withdrew them.
       console.info(JSON.stringify(await repairUnbackedCorrections(pool,z.enum(['preview','apply']).parse(process.argv[3]),z.string().uuid().parse(process.argv[4]))));
     }else if(command==='approach-terminals'){
-      // `approach-terminals preview|apply`: every approach's stored end against its sector's published outline. Preview lists
-      // each approach's outcome, gap and route source and writes nothing; apply writes the changed ones and seeds the pass.
+      // `approach-terminals preview|apply [approach-id,...]`: a scoped repair uses the same planner and
+      // optimistic write boundary, without advancing the global background watermark past unrelated work.
       const mode=z.enum(['preview','apply']).parse(process.argv[3]);
+      const ids=process.argv[4]===undefined?undefined:z.array(z.string().uuid()).min(1).max(64).parse(process.argv[4].split(','));
       const approachNetwork=await approachNetworkFromEnvironment((name,maximum)=>privateInput(z.string().parse(process.env[name]),maximum));
       const store=new ClimbingStore(pool);
-      const pass=mode==='apply'?await runApproachTerminalPass(pool,store,approachNetwork):await store.approachTerminals(approachNetwork,{apply:false});
+      const pass=ids?await store.approachTerminals(approachNetwork,{apply:mode==='apply',only:new Set(ids)}):
+        mode==='apply'?await runApproachTerminalPass(pool,store,approachNetwork):await store.approachTerminals(approachNetwork,{apply:false});
       const count=(key:'outcome'|'route')=>pass.plan.entries.reduce<Record<string,number>>((o,e)=>(o[String(e[key])]=(o[String(e[key])]??0)+1,o),{});
       console.info(JSON.stringify({mode,through:pass.through,mutationId:pass.mutationId,stale:pass.stale,approaches:pass.plan.entries.length,
         changedRecords:pass.plan.changed.size,createdExtensions:pass.plan.created.size,outcomes:count('outcome'),routes:count('route'),entries:pass.plan.entries,parkings:pass.plan.parkings}));

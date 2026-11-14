@@ -1,3 +1,4 @@
+import {LegendHelp} from './LegendHelp.js';
 import {ExplorerDisclosure} from './ExplorerDisclosure.js';
 import {Switch,Typography} from 'antd';
 import {useState,type ReactNode} from 'react';
@@ -7,7 +8,7 @@ import {trailPresentation} from './map/presentation-registry.js';
 import {useExplorerLanguage} from './ExplorerProvider.js';
 import {ParkingPinSymbol} from './PlaceSymbol.js';
 export interface LegendToggle {checked:boolean;onChange:(checked:boolean)=>void}
-export interface LegendGroup {key:string;title:string;body:ReactNode;toggle?:LegendToggle|undefined}
+export interface LegendGroup {key:string;title:string;body:ReactNode;help?:string|undefined;toggle?:LegendToggle|undefined}
 export interface ExplorerLegendContent {
   objects?:ReactNode;
   /** Sections an application adds before the paths, and after the map's own sections. */
@@ -45,9 +46,9 @@ const SURFACE_LEGEND=[
   {label:'Edge: private or no access',color:OUTDOOR_WAY_COLORS.restricted},
 ] as const;
 /** One legend entry with its own toggle, the same in every application. */
-export function LegendToggleRow({symbol,label,title,checked,onChange}:{symbol:ReactNode;label:string;title?:string|undefined;checked:boolean;onChange:(checked:boolean)=>void}){
+export function LegendToggleRow({symbol,label,title,help,checked,onChange}:{symbol:ReactNode;label:string;title?:string|undefined;help?:string|undefined;checked:boolean;onChange:(checked:boolean)=>void}){
   const {t}=useExplorerLanguage();
-  return <div className="map-tool-toggle legend-toggle-row"><span className="legend-row">{symbol}<span {...(title?{title}:{})}>{label}</span></span>
+  return <div className="map-tool-toggle legend-toggle-row"><span className="legend-row">{symbol}<span>{label}</span>{help?<LegendHelp label={label}>{help}</LegendHelp>:null}</span>
     <Switch size="small" aria-label={t('Show {layer}',{layer:title??label})} checked={checked} onChange={onChange}/></div>;
 }
 /** Sector access uses the same symbols in both applications, nested under its owner. */
@@ -68,9 +69,9 @@ const SECTIONS_KEY='rockexplorer-legend-sections-v1';
 export function MapLegend({content,open,onOpenChange}:{content:ExplorerLegendContent;open:boolean;onOpenChange:(open:boolean)=>void}){
   const {t}=useExplorerLanguage();
   const [closed,setClosed]=useState<Record<string,boolean>>(()=>{try{return JSON.parse(sessionStorage.getItem(SECTIONS_KEY)??'null')??{};}catch{return {};}});
-  const section=({key,title,body,toggle}:LegendGroup)=><details className="map-key-section" key={key} data-legend-section={key} aria-label={t(title)} open={closed[key]!==true}
+  const section=({key,title,body,toggle,help}:LegendGroup)=><details className="map-key-section" key={key} data-legend-section={key} aria-label={t(title)} open={closed[key]!==true}
     onToggle={event=>{const isClosed=!event.currentTarget.open;if((closed[key]===true)===isClosed)return;const next={...closed,[key]:isClosed};setClosed(next);try{sessionStorage.setItem(SECTIONS_KEY,JSON.stringify(next));}catch{}}}>
-    <summary><Typography.Text strong>{t(title)}</Typography.Text>
+    <summary><Typography.Text strong>{t(title)}</Typography.Text>{help?<LegendHelp label={t(title)}>{t(help)}</LegendHelp>:null}
       {toggle?<span className="map-key-switch" onClick={event=>{event.preventDefault();event.stopPropagation();}}><Switch size="small" aria-label={t('Show {layer}',{layer:t(title)})} checked={toggle.checked} onChange={toggle.onChange}/></span>:null}</summary>
     <div className="map-key-body" data-off={toggle&&!toggle.checked?'true':undefined}>{body}</div></details>;
   const row=(symbol:ReactNode,label:ReactNode,key?:string)=><span className="legend-row" key={key}>{symbol}<span>{label}</span></span>;
@@ -84,19 +85,19 @@ export function MapLegend({content,open,onOpenChange}:{content:ExplorerLegendCon
     ...(content.groups??[]).map(section),
     paths?section({key:'paths',title:'Trails & paths',toggle:content.trailsToggle,body:<>
       {graded?<>
-        {OUTDOOR_DIFFICULTIES.map(item=><span className="legend-row legend-row--explained" key={item.tag}>{gradeLine(item.color)}<span>{t(item.label)}<small>{t(sacDefinitions[item.grade]!)}</small></span></span>)}
+        {OUTDOOR_DIFFICULTIES.map(item=><span className="legend-row legend-row--explained" key={item.tag}>{gradeLine(item.color)}<span>{t(item.label)}</span><LegendHelp label={t(item.label)}>{t(sacDefinitions[item.grade]!)}</LegendHelp></span>)}
         {row(line(OUTDOOR_NEUTRAL),t('Unrated path'))}
-        <Typography.Paragraph type="secondary">{t('Grades follow the SAC hiking scale and describe mapped tags; they do not guarantee access or route suitability.')}</Typography.Paragraph></>:null}
+        <Typography.Paragraph type="secondary">{t('SAC grades describe mapped difficulty, not guaranteed access or suitability.')}</Typography.Paragraph></>:null}
       {content.rockdevTrails?row(line(OUTDOOR_NEUTRAL,'5 3'),t('Rockdev trail · dashed, coloured by difficulty')):null}
       {content.osmTrails&&!content.outdoor?Object.values(trailPresentation).map(item=>row(line(item.color,item.dash[1]?'4 3':undefined),t(item.label),item.label)):null}
       {content.outdoor&&graded?Object.entries(OUTDOOR_VISIBILITY).map(([name,dash])=>row(line(OUTDOOR_NEUTRAL,dash.join(' '),2),t('Trail visibility: {value}',{value:t(name)}),name)):null}
       {content.viaFerratas?row(line(OUTDOOR_VIA_FERRATA.color),t(OUTDOOR_VIA_FERRATA.label)):null}
-      {content.officialRoutes?row(<OfficialRouteSwatch/>,t('Official routes · published by the responsible authority; coverage is incomplete')):null}
+      {content.officialRoutes?row(<OfficialRouteSwatch/>,<>{t('Official routes · incomplete coverage')}<LegendHelp label={t('Official routes')}>{t('Routes published by the responsible authority. The map may not include all official routes.')}</LegendHelp></>):null}
     </>}):null,
-    roads?section({key:'roads',title:'Roads',toggle:content.roadsToggle,body:<>
+    roads?section({key:'roads',title:'Roads',toggle:content.roadsToggle,help:content.outdoor?ROAD_ENCODING_HELP:undefined,body:<>
       {ROAD_LEGEND.map(road=>row(roadLine(road.color,OSM_ROAD_CASING,road.width),t(road.label),road.label))}
       {content.outdoor?<>{SURFACE_LEGEND.map(surface=>row(roadLine(OUTDOOR_ROAD_COLORS.other,surface.color,2),t(surface.label),surface.label))}
-        <Typography.Paragraph type="secondary">{t('Width indicates road or path scale. The outer pattern shows track quality; the centre pattern shows trail visibility. Missing tags remain unknown.')}</Typography.Paragraph></>:null}
+</>:null}
     </>}):null,
     content.outdoor?section({key:'landscape',title:'Landscape',body:<>
       {OUTDOOR_LANDSCAPES.map(landscape=>row(<svg width="34" height="26" viewBox="0 0 34 26" aria-hidden="true"><rect width="34" height="26" rx="3" fill={landscape.color}/>
@@ -111,3 +112,5 @@ export function MapLegend({content,open,onOpenChange}:{content:ExplorerLegendCon
   </ExplorerDisclosure>;
 }
 import {APPROACH_COLOR,PREFERRED_APPROACH_COLOR} from './map/access-presentation.js';
+
+const ROAD_ENCODING_HELP='Width indicates road or path scale. The outer pattern shows track quality; the centre pattern shows trail visibility. Missing tags remain unknown.';

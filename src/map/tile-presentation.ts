@@ -5,7 +5,15 @@ export type TilePresentation='vector'|'raster'|'display-terrain';
 export function isDisplayTerrain(source:{sourceId?:string;id?:string;encoding?:string;terrainPurpose?:string}){
   return (source.sourceId??source.id)==='dgt-mainland-topographic-terrain'&&source.encoding==='terrarium'&&source.terrainPurpose==='VISUALIZATION';
 }
-export function presentationTileUrl(url:string,kind:TilePresentation){return `rockexplorer-tile://${kind}/${url}`;}
+// Shared browser delivery version; source archives and warmed cache keys stay immutable.
+export const IMAGERY_DELIVERY_VERSION=20261114;
+export function imageryTileRefresh(tiles:string,refresh:number){
+  const value='recovery='+(IMAGERY_DELIVERY_VERSION+refresh);
+  return /[?&]recovery=\d+/u.test(tiles)?tiles.replace(/recovery=\d+/u,value):tiles+(tiles.includes('?')?'&':'?')+value;
+}
+export function presentationTileUrl(url:string,kind:TilePresentation){
+  return `rockexplorer-tile://${kind}/${kind==='raster'&&/\/ortofotos\//u.test(url)?imageryTileRefresh(url,0):url}`;
+}
 export class MapTileError extends Error {
   constructor(readonly status:number,message='Map tile request failed'){super(message);this.name='MapTileError';}
 }

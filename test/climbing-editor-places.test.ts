@@ -34,6 +34,15 @@ describe('shared editor place presentation',()=>{
       expect(disciplineMixes(page.places).get(id)).toEqual(mix);
     }
   });
+  it('supplies editor and viewer sectors with all linked active parking bounds before access is loaded',()=>{
+    const rows=records(),parking=record('parking','PARKING');parking.sectorIds=['sector'];parking.spatial.point={type:'Point',coordinates:[-9.2,38.1]};
+    const second={...parking,id:'second',spatial:{...parking.spatial,point:{type:'Point' as const,coordinates:[-8.9,38.2] as [number,number]}}};
+    const retired={...parking,id:'retired',stage:'ARCHIVED' as const,spatial:{...parking.spatial,point:{type:'Point' as const,coordinates:[-20,40] as [number,number]}}};
+    const explorer=new ClimbingExplorerIndex([...rows,parking,second,retired].map(record=>({record,updatedAt:'2026-11-14T00:00:00Z'})),new Map(),'parking');
+    const bounds=[[-9.2,38.1],[-8.9,38.2]];
+    expect(explorer.item('sector')!.details.parkingBounds).toEqual(bounds);
+    expect(new ClimbingEditorPlacesIndex(explorer).place('sector')!.parkingBounds).toEqual(bounds);
+  });
   it('publishes grouped map views in the editor-places.v1 node shape (a 400 on every grouped view, 2026-11-12)',()=>{
     const rows=records();
     for(const [i,[x,y]] of [[-9,38],[-9.0001,38],[-9.0002,38.0001]].entries()){const r=record('area-'+i,'AREA','root');r.stage='DEVELOPMENT_ADVANCED';

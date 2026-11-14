@@ -68,3 +68,5 @@ export {ClimbDeliveryDetails} from './ClimbDeliveryDetails.js';
 export {IngestionDetails} from './IngestionDetails.js';
 
 export {DiscoveryProvenance} from './DiscoveryProvenance.js';
+
+export {LegendHelp} from './LegendHelp.js';

@@ -113,39 +113,39 @@ describe('container open framing (user 2026-11-13)',()=>{
    expect(eased).toHaveLength(0);expect(panned).toHaveLength(0);expect(map.getZoom()).toBe(zoom);
   }
  });
- it('opens two steps before the sector footprint fit boundary while retaining its access bounds as metadata',()=>{
+ it('opens two steps before the entire sector and parking fit boundary',()=>{
   const access={parkings:[{id:'p1',name:'P1',coordinate:[-9.03,37.985] as [number,number]},{id:'p2',name:'P2',coordinate:[-8.975,38.02] as [number,number]}],
    lines:[{id:'a',name:'A',coordinates:[[-9.03,37.985],[-9.2,38.3],[-9,38]] as [number,number][]}]};
   const selection=containerSelection(sectorAt('big',.004),accessFramePoints(access))!;
   // Parkings and the approach START frame it; the winding line itself does not push it out.
   expect(selection.node.bounds).toEqual([[-9.03,37.985],[-8.975,38.02]]);
-  const {map,eased}=fakeMap(12);exploreMapNode(map,selection.node,{fitBounds:true,maximumZoom:selection.maximumZoom});
+  const {map,eased}=fakeMap(12);exploreMapNode(map,selection.node,{...selection,fitBounds:true});
   const steps=containerZoomSteps(selection.node.containerBounds!,{width:1440,height:900})!;
   expect(eased).toHaveLength(1);expect(eased[0]!.zoom).toBe(steps.open);
   expect(steps.open).toBe(steps.fitStep-.5);
  });
- it('opens a sector without zooming out; an explicit close may zoom out',()=>{
+ it('uses the exact sector opening step from either direction; close uses the preceding step',()=>{
   const selection=containerSelection(sectorAt('s',.002),[[-9.006,37.997]])!;
   const fitted=containerZoomSteps(selection.node.containerBounds!,{width:1440,height:900})!.open;
-  const far=fakeMap(6);exploreMapNode(far.map,selection.node,{fitBounds:true,maximumZoom:selection.maximumZoom});
+  const far=fakeMap(6);exploreMapNode(far.map,selection.node,{...selection,fitBounds:true});
   expect(far.eased[0]!.zoom).toBeCloseTo(fitted,6);expect(fitted).toBeGreaterThan(6);
-  const close=fakeMap(21);exploreMapNode(close.map,selection.node,{fitBounds:true,maximumZoom:selection.maximumZoom});
-  expect(close.eased[0]!.zoom).toBe(21);expect(fitted).toBeLessThan(21);
+  const close=fakeMap(21);exploreMapNode(close.map,selection.node,{...selection,fitBounds:true});
+  expect(close.eased[0]!.zoom).toBe(fitted);expect(fitted).toBeLessThan(21);
   // A PLACE node opened without fitBounds follows the same frame instead of jumping to its expansion zoom.
   const explored=fakeMap(10);exploreMapNode(explored.map,selection.node,{maximumZoom:selection.maximumZoom});
   expect(explored.eased[0]!.zoom).toBeCloseTo(fitted,6);
   exploreMapNode(explored.map,selection.node,{direction:'close'});
   expect(explored.eased[1]!.zoom).toBe(fitted-.25);
  });
- it('frames a parking 1 km away but not one 20 km away, which still shows on the map',()=>{
+ it('frames every linked parking, including one 20 km away',()=>{
   const near:[number,number]=[-9+1000/(111_320*Math.cos(38*Math.PI/180))+.003,38],far:[number,number]=[-9,38+20_000/111_320];
   const selection=containerSelection(sectorAt('s',.003),accessFramePoints({parkings:[{id:'n',name:'N',coordinate:near},{id:'f',name:'F',coordinate:far}],lines:[]}))!;
-  expect(selection.node.bounds).toEqual([[-9.003,37.997],[near[0],38.003]]);
+  expect(selection.node.bounds).toEqual([[-9.003,37.997],[near[0],far[1]]]);
  });
  it('fits exactly the borders of a sector without parkings',()=>{
   const selection=containerSelection(sectorAt('lonely',.003),accessFramePoints({parkings:[],lines:[]}))!;
   expect(selection.node.bounds).toEqual([[-9.003,37.997],[-8.997,38.003]]);
-  const {map,eased}=fakeMap(9);exploreMapNode(map,selection.node,{fitBounds:true,maximumZoom:selection.maximumZoom});
+  const {map,eased}=fakeMap(9);exploreMapNode(map,selection.node,{...selection,fitBounds:true});
   expect(eased[0]!.zoom).toBe(containerZoomSteps(selection.node.bounds,{width:1440,height:900})!.open);
  });
  it('frames a point-only container with its parking, and gives one without any its capped expansion zoom',()=>{
@@ -153,7 +153,7 @@ describe('container open framing (user 2026-11-13)',()=>{
   const withParking=containerSelection(point,[[-9.01,37.995]])!;
   expect(withParking.node.bounds).toEqual([[-9.01,37.995],[-9,38]]);
   const framed=fakeMap(8);exploreMapNode(framed.map,withParking.node,{fitBounds:true,maximumZoom:withParking.maximumZoom});
-  expect(framed.eased[0]!.zoom).toBe(17);
+  expect(framed.eased[0]!.zoom).toBe(containerZoomSteps(withParking.node.bounds,{width:1440,height:900})!.open);
   const alone=containerSelection(point,[])!;
   const fixed=fakeMap(8);exploreMapNode(fixed.map,alone.node,{fitBounds:true,maximumZoom:alone.maximumZoom});
   expect(fixed.eased[0]!.zoom).toBe(Math.min(alone.node.nextExpansionZoom!,containerExploreMaximumZoom('SECTOR')));

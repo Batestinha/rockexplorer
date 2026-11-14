@@ -29,7 +29,7 @@ describe('mandatory physical hierarchy',()=>{
     assertClimbingGraph([...after.values()].map(s=>s.record));
   });
   it.each(['BOULDER'] as const)('requires complete ancestry for every %s at every stage and precision',kind=>{
-    for(const stage of ['POTENTIAL_UNVISITED','SCOUTED','DEVELOPMENT_STARTED','DEVELOPMENT_ADVANCED','ARCHIVED'] as const){
+    for(const stage of ['SCOUTED','DEVELOPMENT_STARTED','DEVELOPMENT_ADVANCED','ARCHIVED'] as const){
       const b={...record('b',kind),stage},s=record('s','SECTOR'),a=record('a','AREA'),r=record('r','REGION');
       expect(()=>assertClimbingGraph([b])).toThrow(/rock sector requires an explicit omission/u);
       b.parentId='s';expect(()=>assertClimbingGraph([b,s])).toThrow(/ancestry|ancestor|explicit omission/u);

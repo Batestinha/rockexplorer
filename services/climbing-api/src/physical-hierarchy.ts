@@ -24,7 +24,7 @@ export function completePhysicalHierarchy(input:ReadonlyMap<string,RecordState>,
     delete spatial.measurement;
     const fields:RecordFields={kind,parentId,name:(child.spatial.point||child.spatial.footprint?
       child.name+' · '+kind.toLowerCase():'Unlocated '+kind.toLowerCase()).slice(0,240),description:'',
-      visibility:child.visibility,stage:child.stage==='ARCHIVED'?'ARCHIVED':'POTENTIAL_UNVISITED',generated:true,
+      visibility:child.visibility,stage:child.stage==='ARCHIVED'?'ARCHIVED':'DEVELOPMENT_STARTED',generated:true,
       grouping:{membership:'AUTOMATIC',nameComponents:[]},spatial,sources:[],characteristics:[],media:[],establishment:[],
       grade:null,sectorIds:[],sectorId:null,parkingId:null,segmentIds:[],line:null};
     const {visibility:_visibility,...derivations}=fields;

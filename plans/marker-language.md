@@ -3,10 +3,10 @@
 The user asked for map markers that are legible, with as little dead space as possible (no white plates; outlines
 when the artwork does not fill the marker), one consistent visual language, and clear grouping on zoom and tap.
 Their decisions:
-- "Potential · Machine" is renamed **Opportunities**. "Potential · Human" is just **Potential**.
+- Machine suggestions are **Opportunities**. Potential was retired as a place lifecycle on 2026-11-14; current records and new defaults use **In development · early**.
 - **Scouted** is removed: a dead concept. No place ever used it (0 Rockdev containers, boulders or stage decisions;
   0 of 5,785 core records). The wire value stays readable for compatibility (AGENTS.md: legacy wire identifiers
-  remain compatible), is shown as Potential, and is offered nowhere.
+  remain compatible), is shown as In development · early, and is offered nowhere.
 - Search areas carry **no lifecycle badges**. There is a **boulder search area** (magnifying glass over a boulder)
   and a **cliff search area** (magnifying glass over a cliff).
 - Opportunities stop using the magnifying glass, which means a search area. Search areas and opportunities are no
@@ -23,7 +23,7 @@ Their decisions:
 |---|---|
 | Artwork | What it is: boulder, cliff, gym, rock cluster, rockfall slope, exposed bedrock, parking. |
 | Rendering | Full-colour artwork with a white edge and an outline in its type colour (blue for a boulder) = a confirmed place. Amber outline at 75% = an opportunity. Inside a magnifying glass = a search area. Lettered disc = region, area or sector. Numbered disc = a group. |
-| Corner badge | The lifecycle stage of a confirmed place: Potential, In development early/advanced, Busted, Archived. Opportunities carry their amber question-mark badge, including individual area opportunities (user, 2026-11-13). |
+| Corner badge | The lifecycle stage of a confirmed place: In development early/advanced. Busted belongs to leads only; archived places are hidden. Opportunities carry their amber question-mark badge, including individual area opportunities (user, 2026-11-13). |
 | Gear chip | Protection, for cliffs and gyms only. Boulders lost theirs: every boulder is climbed over pads, and the chip hid half the rock. |
 | Grey ring, dashed ring and fading | A sketch position, or a very rough one; places only. |
 | Size | 44 CSS px for every place marker (it was a 64 px box whose white plate held a 26×16 unit picture); opportunities at 75%. |

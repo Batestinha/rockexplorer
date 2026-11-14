@@ -23,10 +23,10 @@ describe('map legend',()=>{
   expect(legend({outdoor:false})).not.toContain('Edge: paved');
   expect(legend({roads:false})).not.toContain('Motorway');
  });
- it('explains each grade beside it, with sections that collapse and toggles that keep them available',()=>{
+ it('offers grade help without rendering its explanation, with collapsing sections and persistent toggles',()=>{
   const html=legend({roads:false,osmTrails:false,trailsToggle:{checked:false,onChange(){}},roadsToggle:{checked:false,onChange(){}}});
-  for(const label of ['Trails &amp; paths','Well-trodden path, flat or gently sloped','Motorway','Show Roads'])expect(html).toContain(label);
-  expect(html).not.toContain('What each grade means');expect(html).not.toContain('Difficulty (SAC');
+  for(const label of ['Trails &amp; paths','Help: T1','Motorway','Show Roads'])expect(html).toContain(label);
+  expect(html).not.toContain('Well-trodden path, flat or gently sloped');expect(html).not.toContain('What each grade means');expect(html).not.toContain('Difficulty (SAC');
   expect(html.match(/data-off="true"/g)?.length).toBe(2);expect(html).toContain('<details class="map-key-section"');
  });
  it('gives an entry its own named toggle',()=>{
@@ -37,8 +37,8 @@ describe('map legend',()=>{
   const html=legend(explorerLegendContent({...content,approaches:true,osmTrails:true,
     places:{kinds:['BOULDER','SECTOR','AREA','REGION'],containerColors:{SECTOR:'#F4511E'},parking:{checked:true,onChange(){}},approaches:true,footer:<p>app note</p>},
     groups:[{key:'opportunities',title:'Opportunities',body:<i/>}]}));
-  const order=['data-legend-section="places"','Climbing gyms, natural climbing','data-legend-kind="BOULDER"',SKETCH_RING_LABEL.replace("'",'&#x27;'),'data-legend-kind="SECTOR"',SKETCH_OUTLINE_LABEL,'Sector access','Approach path · Rockdev','app note',
-    'data-legend-section="opportunities"','data-legend-section="lifecycle"','>Potential<','data-legend-section="paths"'];
+  const order=['data-legend-section="places"','data-legend-kind="BOULDER"',SKETCH_RING_LABEL.replace("'",'&#x27;'),'data-legend-kind="SECTOR"',SKETCH_OUTLINE_LABEL,'Sector access','Approach path · Rockdev','app note',
+    'data-legend-section="opportunities"','data-legend-section="lifecycle"','>In development · early<','data-legend-section="paths"'];
   const positions=order.map(label=>html.indexOf(label));
   expect(positions.every(index=>index>=0)).toBe(true);
   expect(positions).toEqual([...positions].sort((a,b)=>a-b));
@@ -54,7 +54,7 @@ describe('map legend',()=>{
   const plain=legend(explorerLegendContent({...content,places:{sketch:false},lifecycle:false}));
   expect(plain).not.toContain('data-sketch=');expect(plain).not.toContain('Lifecycle stages');
   const pt=renderToStaticMarkup(<ExplorerProvider t={key=>key} locale="pt-PT"><MapLegend open onOpenChange={()=>{}} content={{...content,groups:[placesLegendGroup()]}}/></ExplorerProvider>);
-  expect(pt).toContain('Desenhado a partir do esboço do guia');expect(pt).toContain('Setor desenhado onde o seu esboço se apoia');expect(pt).toContain('Estacionamento');
+  expect(pt).toContain('Posição do esboço · por confirmar');expect(pt).toContain('Contorno do esboço · por confirmar');expect(pt).toContain('Estacionamento');
  });
  it('builds nothing while closed',()=>{
   expect(renderToStaticMarkup(<MapLegend open={false} onOpenChange={()=>{}} content={content}/>)).not.toContain('Motorway');

@@ -14,6 +14,9 @@ export function authoredPathParts(state:RecordState,visibility:Visibility){
   if(r.kind!=='PATH_SEGMENT'||r.stage==='ARCHIVED'||!r.line||
     state.contributions.length&&!state.createdByHuman&&!humanGeometry||state.generatedByOwner&&!humanGeometry)return [];
   const sections=r.pathSections??[{mode:'FREE' as const,coordinates:r.line.coordinates}];
+  return authoredSectionParts(sections);
+}
+function authoredSectionParts(sections:readonly ApproachSection[]){
   return sections.map(section=>{
     const attributes=section.mode==='FREE'?section.path?.attributes:undefined,tags=attributes?.tags,
       forbidden=section.mode==='FREE'&&(section.path?.classification==='OFF_PATH'||
@@ -25,8 +28,15 @@ export function authoredPathParts(state:RecordState,visibility:Visibility){
 }
 /** Eligible contiguous portions, never across a Free connector or prohibited section. */
 export function authoredTrailLines(state:RecordState,visibility:Visibility):Point[][]{
+  return trailLines(authoredPathParts(state,visibility));
+}
+/** Full sections read through Rockdev's authenticated trail provider use the same eligibility rules. */
+export function authoredSectionTrailLines(sections:readonly ApproachSection[]):Point[][]{
+  return trailLines(authoredSectionParts(sections));
+}
+function trailLines(parts:ReturnType<typeof authoredSectionParts>):Point[][]{
   const result:Point[][]=[];
-  for(const {section,available} of authoredPathParts(state,visibility)){
+  for(const {section,available} of parts){
     const tags=section.mode==='FREE'?section.path?.attributes.tags:undefined;
     // The generic trail continuation has no direction metadata: leave explicitly directional paths to a router.
     if(tags?.['oneway:foot']||tags?.['foot:forward']||tags?.['foot:backward'])continue;
@@ -43,12 +53,15 @@ export function authoredTrailLines(state:RecordState,visibility:Visibility):Poin
  * junctions; coordinate crossings or near endpoints between independent records never become junctions.
  * Source-generated copies are excluded, as in reusablePathSegments, so import replays cannot adopt each other. */
 export function authoredParkingRoute(states:ReadonlyMap<string,RecordState>,from:Point,to:Point,visibility:Visibility,
-  radiusMetres:number,maximumMetres:number):{coordinates:Point[];sections:ApproachSection[];distanceMetres:number}|undefined{
+  radiusMetres:number,maximumMetres:number,additionalSections:readonly ApproachSection[]=[]):{coordinates:Point[];sections:ApproachSection[];distanceMetres:number}|undefined{
   const edges:Edge[]=[],nodes=new Map<string,Point>();
   const put=(id:string,p:Point)=>{const old=nodes.get(id);if(old&&!same(old,p))throw Error('Authored path topology has conflicting coordinates');nodes.set(id,p);return id;};
   try{
-    for(const state of [...states.values()].sort((a,b)=>a.record.id.localeCompare(b.record.id))){const r=state.record;
-      const sections=authoredPathParts(state,visibility);let ordinal=0,previous:{id:string;point:Point}|undefined;
+    const paths=[...[...states.values()].map(state=>({id:state.record.id,sections:authoredPathParts(state,visibility)})),
+      ...additionalSections.map((section,i)=>({id:section.mode==='FREE'&&section.path?section.path.segmentId:`provider:${i}`,sections:authoredSectionParts([section])}))]
+      .sort((a,b)=>a.id.localeCompare(b.id));
+    for(const r of paths){
+      const sections=r.sections;let ordinal=0,previous:{id:string;point:Point}|undefined;
       for(const {section,available} of sections){const points=section.coordinates,lengths=[0];
         for(let i=1;i<points.length;i++)lengths.push(lengths.at(-1)!+approachMetres(points[i-1]!,points[i]!));
         const total=lengths.at(-1)!;

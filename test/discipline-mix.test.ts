@@ -51,6 +51,6 @@ describe('discipline mix (user, 2026-11-12)',()=>{
     const feature=hierarchyFeatures(places,undefined,10,()=>({priority:1,color:'#000',iconId:'app-icon'})).features[0]!;
     expect(feature.properties?.iconId).toBe('rockexplorer-container:SECTOR:DEVELOPMENT_ADVANCED:b12s12t0u0');
     expect(groupImageFactory(feature.properties!.iconId)).toBeTypeOf('function');
-    expect(groupImageFactory('rockdev-marker-BOULDER-POTENTIAL_UNVISITED')).toBeUndefined();
+    expect(groupImageFactory('rockdev-marker-BOULDER-DEVELOPMENT_STARTED')).toBeUndefined();
   });
 });

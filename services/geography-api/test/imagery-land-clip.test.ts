@@ -11,6 +11,10 @@ describe('imagery land clip',()=>{
   expect((await buildMask([])).kind).toBe('empty');
   expect((await buildMask([{kind:'land',svg:all},{kind:'water',svg:all}])).kind).toBe('empty');
  });
+ it('joins subpixel subdivision edges without an interior seam',async()=>{
+  const left='M0 0L127.3 0L127.3 -256L0 -256Z',right='M127.3 0L256 0L256 -256L127.3 -256Z';
+  expect((await buildMask([{kind:'land',svg:left},{kind:'land',svg:right}])).kind).toBe('pass');
+ });
  it('cuts photo pixels over water and outside land',async()=>{
   const bytes=await photo(),mask=await buildMask([{kind:'land',svg:leftHalf},{kind:'water',svg:corner}]);expect(mask.kind).toBe('mask');
   const clipped=await clipToMask(bytes,mask);
@@ -29,29 +33,44 @@ describe('imagery land clip',()=>{
   const failing=new ImageryLandClip({query:async()=>{throw Error('down');}} as never);
   expect(await failing.apply(bytes,12,1900,1600)).toBe(bytes);
  });
- it('cuts at every zoom, including the closest',async()=>{
-  const pool={query:async(sql:string)=>({rows:sql.includes('ST_Extent')?[{id:'m',extent:'BOX(-9.79 36.73,-6.18 42.15)'}]:[{kind:'land',svg:leftHalf}]})};
-  const z=19,n=2**z,x=Math.floor((-9.1+180)/360*n),y=Math.floor((1-Math.asinh(Math.tan(38.44*Math.PI/180))/Math.PI)/2*n);
-  const clipped=await new ImageryLandClip(pool as never).apply(await photo(),z,x,y);
-  expect(await alphaAt(clipped,200,100)).toBe(0);expect(await alphaAt(clipped,50,100)).toBe(255);
+ const poolFor=(rows:unknown[])=>({query:async(sql:string)=>({rows:sql.includes('icnf_overlay_activation')?[{id:'m'}]:rows})});
+ it('clips the Spain border even when the basemap tile contains no water',async()=>{
+  for(const z of [7,12,19]){
+   const clip=new ImageryLandClip(poolFor([{kind:'land',svg:leftHalf}]) as never,{paths:async()=>[]});
+   const clipped=await clip.apply(await photo(),z,0,0);
+   expect(await alphaAt(clipped,200,100)).toBe(0);expect(await alphaAt(clipped,50,100)).toBe(255);
+  }
  });
- it('cuts only where the map draws water, without reading the official mask',async()=>{
-  let reads=0;const pool={query:async()=>{reads++;return {rows:[]};}};
-  const clipped=await new ImageryLandClip(pool as never,{paths:async()=>['M0 0L128 0L128 256L0 256Z']}).apply(await photo(),15,15500,12600);
-  expect(await alphaAt(clipped,50,100)).toBe(0);expect(await alphaAt(clipped,200,100)).toBe(255);expect(reads).toBe(0);
+ it('uses the same boundary mask and map water at the coast',async()=>{
+  const clipped=await new ImageryLandClip(poolFor([{kind:'land',svg:leftHalf}]) as never,
+   {paths:async()=>['M0 0L64 0L64 256L0 256Z']}).apply(await photo(),7,0,0);
+  expect(await alphaAt(clipped,30,100)).toBe(0);expect(await alphaAt(clipped,100,100)).toBe(255);expect(await alphaAt(clipped,200,100)).toBe(0);
  });
- it('keeps the whole photo on a tile with no map water',async()=>{
-  const bytes=await photo();
-  expect(await new ImageryLandClip({} as never,{paths:async()=>[]}).apply(bytes,15,15500,12600)).toBe(bytes);
+ it('passes interior bytes, blanks tiles outside the country, and shares concurrent mask reads',async()=>{
+  let reads=0;const source=poolFor([{kind:'land',svg:all}]);
+  const pool={query:async(sql:string)=>{reads++;return source.query(sql);}};
+  const bytes=await photo(),clip=new ImageryLandClip(pool as never,{paths:async()=>[]});
+  const result=await Promise.all(Array.from({length:12},()=>clip.apply(bytes,12,1900,1600)));
+  expect(result.every(value=>value===bytes)).toBe(true);expect(reads).toBe(2);
+  expect(await clip.apply(bytes,12,1900,1600)).toBe(bytes);expect(reads).toBe(2);
+  expect(await alphaAt(await new ImageryLandClip(poolFor([]) as never,{paths:async()=>[]}).apply(bytes,12,1901,1600),100,100)).toBe(0);
  });
- it('serves the photo when the map water cannot be read',async()=>{
-  const bytes=await photo();
-  expect(await new ImageryLandClip({} as never,{paths:async()=>{throw Error('archive');}}).apply(bytes,15,15500,12600)).toBe(bytes);
+ it('uses retained water if the basemap cannot be read',async()=>{
+  const clipped=await new ImageryLandClip(poolFor([{kind:'land',svg:all},{kind:'water',svg:leftHalf}]) as never,
+   {paths:async()=>{throw Error('archive');}}).apply(await photo(),12,1900,1600);
+  expect(await alphaAt(clipped,50,100)).toBe(0);expect(await alphaAt(clipped,200,100)).toBe(255);
  });
- it('leaves tiles beyond the mask, such as Madeira, alone without reading parts',async()=>{
-  let reads=0;const pool={query:async(sql:string)=>{reads++;return {rows:sql.includes('ST_Extent')?[{id:'m',extent:'BOX(-9.79 36.73,-6.18 42.15)'}]:[]};}};
-  const bytes=await photo(),clip=new ImageryLandClip(pool as never);
-  expect(await clip.apply(bytes,12,1861,1656)).toBe(bytes);expect(reads).toBe(1);
+ it('retains map-water clipping if the country boundary is temporarily unavailable',async()=>{
+  const clipped=await new ImageryLandClip({query:async()=>{throw Error('database');}} as never,
+   {paths:async()=>['M0 0L128 0L128 256L0 256Z']}).apply(await photo(),12,1900,1600);
+  expect(await alphaAt(clipped,50,100)).toBe(0);expect(await alphaAt(clipped,200,100)).toBe(255);
+ });
+ it('keeps island coverage on a tile that also contains mainland, without keeping Spain',async()=>{
+  // At z0 the island coverage below is the left half; the reviewed mainland is the top-right quarter.
+  const mainland='M128 0L256 0L256 -128L128 -128Z';
+  const clip=new ImageryLandClip(poolFor([{kind:'land',svg:mainland}]) as never,{paths:async()=>[]},[[-180,-85.05112878,0,85.05112878]]);
+  const bytes=await clip.apply(await photo(),0,0,0);
+  expect(await alphaAt(bytes,50,200)).toBe(255);expect(await alphaAt(bytes,200,50)).toBe(255);expect(await alphaAt(bytes,200,200)).toBe(0);
   expect(tileLonLatBounds(0,0,0).west).toBe(-180);expect(maskSvg([])).toContain('<svg');
  });
 });

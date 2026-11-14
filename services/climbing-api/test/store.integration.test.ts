@@ -20,7 +20,7 @@ const suite=connectionString?describe:describe.skip;
 suite('climbing database transactions',()=>{
   let admin:pg.Pool,pool:pg.Pool,store:ClimbingStore,database:string;
   const actor={id:'synthetic-editor',decisionId:'synthetic-platform-decision'};
-  const hierarchyRegion=randomUUID(),hierarchyArea=randomUUID(),legacyBusted=randomUUID();
+  const hierarchyRegion=randomUUID(),hierarchyArea=randomUUID(),legacyBusted=randomUUID(),legacyPotential=randomUUID(),unchangedEarly=randomUUID();
   it('imports a public gym idempotently, retains editor corrections and excludes it from natural hierarchy',async()=>{
     const id=randomUUID(),record={...facilityCreationRecord(id,'Public board studio'),visibility:'PUBLIC' as const,
       spatial:{point:{type:'Point' as const,coordinates:[-9.13,38.74] as [number,number]},footprint:null,precision:'APPROXIMATE' as const,horizontalUncertaintyMetres:30,evidenceIds:[]},
@@ -73,6 +73,13 @@ suite('climbing database transactions',()=>{
     const legacyJson=JSON.parse(JSON.stringify(legacy));legacyJson.record.stage='BUSTED';
     await pool.query('INSERT INTO climbing.records(id,revision,state) VALUES($1,1,$2)',[legacyBusted,JSON.stringify(legacyJson)]);
     await pool.query(await readFile(new URL('../../../db/climbing/020_discovery_lead_lifecycle.sql',import.meta.url),'utf8'));
+    const potential=newHumanRecord(facilityCreationRecord(legacyPotential,'Legacy potential gym'));
+    const potentialJson=JSON.parse(JSON.stringify(potential));potentialJson.record.stage='POTENTIAL_UNVISITED';potentialJson.corrections.stage='POTENTIAL_UNVISITED';
+    await pool.query('INSERT INTO climbing.records(id,revision,state) VALUES($1,1,$2)',[legacyPotential,JSON.stringify(potentialJson)]);
+    await pool.query(`INSERT INTO climbing.changes(record_id,revision,operation,actor,decision_id,mutation_id,state) VALUES($1,1,'CREATE','historical','historical',$2,$3)`,[legacyPotential,randomUUID(),JSON.stringify(potentialJson)]);
+    await pool.query('INSERT INTO climbing.records(id,revision,state) VALUES($1,1,$2)',[unchangedEarly,JSON.stringify(newHumanRecord(facilityCreationRecord(unchangedEarly,'Already early')))]);
+    await pool.query(`INSERT INTO climbing.changes(record_id,revision,operation,actor,decision_id,mutation_id,state) SELECT id,revision,'CREATE','historical','historical',$2,state FROM climbing.records WHERE id=$1`,[unchangedEarly,randomUUID()]);
+    await pool.query(await readFile(new URL('../../../db/climbing/021_retire_potential_stage.sql',import.meta.url),'utf8'));
     store=new ClimbingStore(pool);
     // Scope tests share public organizational ancestry; each tested sector
     // still owns its own audience, lifecycle and children.
@@ -88,10 +95,20 @@ suite('climbing database transactions',()=>{
       .toEqual([{actor:'service:rockexplorer:lead-lifecycle',revision:'2'}]);
     await expect(pool.query(`UPDATE climbing.records SET state=jsonb_set(state,'{record,stage}','"BUSTED"') WHERE id=$1`,[legacyBusted])).rejects.toThrow(/busted_only_search_areas/);
   });
+  it('moves only current Potential records to Early, with history and no invented evidence',async()=>{
+    const migrated=await store.record(legacyPotential,['PUBLIC']);
+    expect(migrated).toMatchObject({stage:'DEVELOPMENT_STARTED',revision:2,establishment:[]});
+    expect((await store.record(unchangedEarly,['PUBLIC'])).revision).toBe(1);
+    const history=(await pool.query(`SELECT revision,actor,state#>>'{record,stage}' stage FROM climbing.changes WHERE record_id=$1 ORDER BY revision`,[legacyPotential])).rows;
+    expect(history).toEqual([{revision:'1',actor:'historical',stage:'POTENTIAL_UNVISITED'},
+      {revision:'2',actor:'service:rockexplorer:retire-potential',stage:'DEVELOPMENT_STARTED'}]);
+    await expect(pool.query(`UPDATE climbing.records SET state=jsonb_set(state,'{record,stage}','"POTENTIAL_UNVISITED"') WHERE id=$1`,[legacyPotential])).rejects.toThrow(/no_potential_stage/);
+    expect((await pool.query('SELECT max(version)::int version FROM climbing.migrations')).rows[0]?.version).toBe(21);
+  });
   it('atomically consumes the matching search target, keeps place provenance and does not replay revisions',async()=>{
     const area=randomUUID(),sector=randomUUID(),rock=randomUUID(),mutationId=randomUUID();
     await store.batch(actor,{mutationId:randomUUID(),commands:[{operation:'CREATE',record:record(sector,'SECTOR')},
-      {operation:'CREATE',record:{...record(area,'SEARCH_AREA'),stage:'POTENTIAL_UNVISITED',searchArea:{target:'BOULDER'},
+      {operation:'CREATE',record:{...record(area,'SEARCH_AREA'),stage:'DEVELOPMENT_STARTED',searchArea:{target:'BOULDER'},
         spatial:{point:null,footprint:{type:'Polygon',coordinates:[[[-9,38],[-8,38],[-8,39],[-9,39],[-9,38]]]},precision:'UNKNOWN',horizontalUncertaintyMetres:null,evidenceIds:[]}}}]});
     const input={mutationId,commands:[{operation:'CREATE' as const,record:{...record(rock,'BOULDER',sector),spatial:{point:{type:'Point' as const,coordinates:[-8.5,38.5] as [number,number]},footprint:null,precision:'APPROXIMATE' as const,horizontalUncertaintyMetres:100,evidenceIds:[]}}}]};
     await store.batch(actor,input);
@@ -325,7 +342,7 @@ suite('climbing database transactions',()=>{
   });
   it('commits field observations once with the verified actor and retained uncertainty',async()=>{
     const sector=randomUUID(),id=randomUUID();await store.create(actor,randomUUID(),record(sector,'SECTOR'));
-    await store.create(actor,randomUUID(),{...record(id,'BOULDER',sector),stage:'POTENTIAL_UNVISITED'});
+    await store.create(actor,randomUUID(),{...record(id,'BOULDER',sector),stage:'DEVELOPMENT_STARTED'});
     const scope={...actor,scope:['PUBLIC','MEMBERS'] as const},request={mutationId:randomUUID(),expectedRevision:1,observation:{origin:'DEVELOPMENT' as const,
       presence:'PRESENT' as const,position:{type:'Point' as const,coordinates:[-8,40] as [number,number]},horizontalUncertaintyMetres:250,
       containingArea:null,observedAt:new Date().toISOString(),stage:'DEVELOPMENT_ADVANCED' as const}};

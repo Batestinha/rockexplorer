@@ -98,7 +98,7 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
     const ancestry=[boulder];let parent=boulder.parentId;
     while(parent){const next=await store.record(parent,['PRIVATE']);ancestry.push(next);parent=next.parentId;}
     expect(ancestry.map(r=>r.kind)).toEqual(['BOULDER','SECTOR','AREA','REGION']);assertClimbingGraph(ancestry);
-    expect(ancestry.every(r=>r.visibility==='PUBLIC'&&r.stage==='POTENTIAL_UNVISITED'&&r.establishment.length===0&&r.spatial.point===null)).toBe(true);
+    expect(ancestry.every(r=>r.visibility==='PUBLIC'&&r.stage==='DEVELOPMENT_STARTED'&&r.establishment.length===0&&r.spatial.point===null)).toBe(true);
     payload.idempotencyKey=randomUUID();fact.previousRevisionId=fact.revisionId;fact.revisionId=randomUUID();fact.revision++;
     fact.operation='retract';fact.value=null;fact.retractionReason='Withdrawn';
     fact.factSha256=canonicalHash(reviewedFactHashInput(fact));fact.approval.factSha256=fact.factSha256;

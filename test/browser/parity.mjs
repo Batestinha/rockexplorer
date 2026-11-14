@@ -94,9 +94,15 @@ try{
    },app);
    assert.deepEqual(after.camera,before,JSON.stringify({app,width,before,after}));assert.equal(after.moves,0);
    assert.equal(await section.getByRole('button',{name:'Close container',exact:true}).isDisabled(),true);
+   const openingZoom=await page.evaluate(app=>{
+    const map=window.accessMaps[app];
+    const fit=map.cameraForBounds([[-8.002,39.599],[-7.998,39.601]],{padding:0,bearing:map.getBearing(),maxZoom:22}).zoom;
+    return Math.max(0,Math.floor((fit+1e-7)*4)/4-.5);
+   },app);
+   // Reopening a sector returns to its exact fit-minus-two step, including after zooming closer.
    await section.getByRole('button',{name:'Open container',exact:true}).click();
-   await page.waitForFunction(({app,zoom})=>{const map=window.accessMaps[app],center=map.getCenter();return !map.isMoving()&&Math.abs(map.getZoom()-zoom)<1e-7&&Math.abs(center.lng+8)<1e-6&&Math.abs(center.lat-39.6)<1e-6;},{app,zoom:before.zoom})
-    .catch(async error=>{console.error('Container reopen camera',JSON.stringify({app,width,before,after:await page.evaluate(app=>{const map=window.accessMaps[app];return {center:map.getCenter().toArray(),zoom:map.getZoom(),moving:map.isMoving()};},app)}));throw error;});
+   await page.waitForFunction(({app,zoom})=>{const map=window.accessMaps[app],center=map.getCenter();return !map.isMoving()&&Math.abs(map.getZoom()-zoom)<1e-7&&Math.abs(center.lng+8)<1e-6&&Math.abs(center.lat-39.6)<1e-6;},{app,zoom:openingZoom})
+    .catch(async error=>{console.error('Container reopen camera',JSON.stringify({app,width,before,openingZoom,after:await page.evaluate(app=>{const map=window.accessMaps[app];return {center:map.getCenter().toArray(),zoom:map.getZoom(),moving:map.isMoving()};},app)}));throw error;});
    await section.getByRole('button',{name:'Close container',exact:true}).click();
    for(const name of ['Open gym','Open boulder'])for(const zoom of [4,21]){
     await page.evaluate(({app,zoom})=>window.accessMaps[app].jumpTo({center:[-9,39],zoom,bearing:0}),{app,zoom});
@@ -153,14 +159,15 @@ try{
     // A viewport change queues MapLibre's ResizeObserver; settle it before waiting on the camera's moveend.
     map.stop();map.resize();
     await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
-    const sector={placeId:'zoom-sector',name:'Sector',kind:'SECTOR',parentPlaceId:null,labelPoint:{coordinates:[-8,39.6]},footprint:{type:'Polygon',coordinates:[[[-8.002,39.599],[-7.998,39.599],[-7.998,39.601],[-8.002,39.599]]]}};
+    const sector={placeId:'zoom-sector',name:'Sector',kind:'SECTOR',parentPlaceId:null,labelPoint:{coordinates:[-8,39.6]},
+      parkingBounds:[[-8.004,39.598],[-8.004,39.598]],footprint:{type:'Polygon',coordinates:[[[-8.002,39.599],[-7.998,39.599],[-7.998,39.601],[-8.002,39.599]]]}};
     const boulder={placeId:'zoom-boulder',name:'Boulder',kind:'BOULDER',parentPlaceId:'zoom-sector',location:{coordinates:[-8,39.6]}};
     const places=[sector,boulder],ids=new Set(places.map(p=>p.placeId));
-    const {node}=containerSelection(sector,[[-8.004,39.598]]);
+    const {node,intent}=containerSelection(sector,[[-8.004,39.598]]);
     const fits=()=>{const {clientWidth:w,clientHeight:h}=map.getCanvas();
-      return [[-8.002,39.599],[-7.998,39.599],[-7.998,39.601],[-8.002,39.601]].map(p=>map.project(p)).every(p=>p.x>=-.01&&p.x<=w+.01&&p.y>=-.01&&p.y<=h+.01);};
+      return [[-8.004,39.598],[-8.002,39.599],[-7.998,39.599],[-7.998,39.601],[-8.002,39.601]].map(p=>map.project(p)).every(p=>p.x>=-.01&&p.x<=w+.01&&p.y>=-.01&&p.y<=h+.01);};
     map.jumpTo({center:[-8,39.6],zoom:15});
-    await new Promise(resolve=>{map.once('moveend',resolve);exploreMapNode(map,node,{fitBounds:true,maximumZoom:22});});
+    await new Promise(resolve=>{map.once('moveend',resolve);exploreMapNode(map,node,{intent,fitBounds:true,maximumZoom:22});});
     const clicked=map.getZoom(),view=mapHierarchyViewport(map,places),openFits=fits();
     const opened=hierarchyContext(places,undefined,ids,clicked,view);
     const selected=hierarchyContext(places,'zoom-sector',ids,clicked,view);
