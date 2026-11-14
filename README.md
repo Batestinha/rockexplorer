@@ -23,6 +23,24 @@ recovery and localized controls. An application adds only its own layers through
 `onStyleReady`, `attach` and `onFrame`, consumes clicks through `onMapPoint` and
 `onUnhandledClick`, and expresses one-off camera moves as `frameRequests`,
 `focusRequests` and `exploreNode`. Rockdev's `PlaceMap` is such an adapter.
+
+Selection camera moves belong to user actions. Supply `selectedId` (or
+`cameraSelectionKey` for another record family) as soon as selection begins,
+before loading detail. `MapView` opens a selected record immediately from
+`hierarchyPlaces` when its map geometry is available. Increment `selectionRevision` for a deliberate repeat
+selection; keep it unchanged when data arrives. Supply `selectionNode` from
+`placeSelection` when the opening geometry is ready. A visible object keeps its
+zoom and pans only to clear the detail panel. Container and cluster opening never
+zooms out. Geometry enrichment, style reloads and panel/viewport resizing do not
+repeat a completed move. Manual navigation and newer camera actions cancel a
+pending selection. Explicit overview, access framing and closing may zoom out.
+
+The camera regressions are `test/camera-intent.test.ts`,
+`test/container-zoom.test.ts`, `test/browser/camera-intent.mjs` and the high-zoom
+cluster-to-member journey in `test/browser/gym-groups.mjs`. Run the compiled
+RockDev/RockDB camera journeys with `PARITY_CAMERA_ONLY=yes npm run test:applications`
+after building both consumers against the same package artifact.
+
 `map/pmtiles-protocol` is the `pmtiles://` protocol with persisted ranges and
 archives read from an offline bundle file; `map/offline-bundle` reads the bundle
 container (normalized USTAR, PMTiles headers, hashing in a worker);

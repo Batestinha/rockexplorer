@@ -59,15 +59,25 @@ export function containerSelection(place:FootprintPlace,accessPoints:readonly [n
   const framed=includeAccessBounds(node,accessPoints),[[w,s],[e,n]]=framed.bounds;
   return {node:framed,maximumZoom:w!==e||s!==n?22:containerExploreMaximumZoom(place.kind)};
 }
-/** Individual objects open at a consistent neighbourhood scale, independent of their footprint or prior zoom. */
+/** Locate an offscreen object at this neighbourhood scale. Visible objects retain their zoom. */
 export const OBJECT_SELECTION_ZOOM=16;
-export function placeSelection(place:FootprintPlace,accessPoints:readonly [number,number][]=[]){
+export function placeSelection(place:FootprintPlace,accessPoints:readonly [number,number][]=[]):({node:MapNodeV1;maximumZoom:number}&MapExploreOptions)|undefined{
   if(place.kind!=='BOULDER'&&place.kind!=='CLIMBING_FACILITY')return containerSelection(place,accessPoints);
   const coordinate=place.location??place.labelPoint;if(!coordinate)return undefined;
   const point=coordinate.coordinates as [number,number];if(!point.every(Number.isFinite))return undefined;
   const node:MapNodeV1={kind:'PLACE',key:`place:${place.placeId}`,placeId:place.placeId,point,bounds:[point,point],
     immediateMemberCount:1,underlyingPlaceCount:1,children:[],nextExpansionZoom:OBJECT_SELECTION_ZOOM};
-  return {node,maximumZoom:OBJECT_SELECTION_ZOOM};
+  return {node,maximumZoom:OBJECT_SELECTION_ZOOM,intent:'select' as const};
+}
+export type MapExploreOptions={fitBounds?:boolean;maximumZoom?:number;bottomInset?:number;direction?:'open'|'close';intent?:'select'|'open'|'overview'};
+/** Keep a visible object in context; pan only enough to clear the detail panel. */
+export function focusMapObject(map:LibreMap,point:[number,number],bottomInset?:number){
+  const {canvas,padding}=framing(map,bottomInset),pixel=map.project(point);
+  const visible=pixel.x>=0&&pixel.y>=0&&pixel.x<=canvas.clientWidth&&pixel.y<=canvas.clientHeight;
+  if(!visible){map.easeTo({center:point,zoom:Math.max(map.getZoom(),OBJECT_SELECTION_ZOOM),
+    offset:[(padding.left-padding.right)/2,(padding.top-padding.bottom)/2],duration:350});return;}
+  const x=Math.min(Math.max(pixel.x,padding.left),canvas.clientWidth-padding.right),y=Math.min(Math.max(pixel.y,padding.top),canvas.clientHeight-padding.bottom);
+  if(Math.abs(pixel.x-x)>.5||Math.abs(pixel.y-y)>.5)map.panBy([pixel.x-x,pixel.y-y],{duration:300});
 }
 /** The access a container open keeps in view: every parking and the start of every approach line, not
  * the lines themselves, since a winding trail must not push the frame out. Pass the container's own access. */
@@ -79,14 +89,16 @@ export function accessFramePoints(access:Pick<ExplorerAccess,'parkings'|'lines'>
 /** A container click crosses its full-screen fit boundary by one discrete zoom step (2026-11-13).
  * Closing uses the adjacent step where the whole container fits again. Point-only containers retain a
  * bounded fallback; collision groups still open at their first split. */
-export function exploreMapNode(map:LibreMap,node:MapNodeV1,options:{fitBounds?:boolean;maximumZoom?:number;bottomInset?:number;direction?:'open'|'close'}={}){
+export type MapCameraNode=Pick<MapNodeV1,'point'|'bounds'|'containerBounds'|'nextExpansionZoom'>&{kind:'PLACE'|'COUNT_GROUP'|'SINGLE'|'GROUP';area?:unknown};
+export function exploreMapNode(map:LibreMap,node:MapCameraNode,options:MapExploreOptions={}){
   if(node.nextExpansionZoom===null)return;
+  if(options.intent==='select'){focusMapObject(map,node.point,options.bottomInset);return;}
   const container=node.kind==='PLACE'||Boolean(node.area)||options.fitBounds===true;
   if(container){const bounds=node.containerBounds??node.bounds,steps=containerZoomSteps(bounds,mapContainerScreen(map,options.bottomInset));
-    if(steps){map.easeTo({center:containerBoundsCenter(bounds),zoom:options.direction==='close'?Math.max(0,Math.min(steps.close,map.getZoom()-.25)):steps.open,
+    if(steps){map.easeTo({center:containerBoundsCenter(bounds),zoom:options.direction==='close'?Math.max(0,Math.min(steps.close,map.getZoom()-.25)):options.intent==='overview'?steps.close:Math.max(map.getZoom(),steps.open),
       offset:[0,-(options.bottomInset??0)/2],duration:350});return;}
     const fallback=Math.min(node.nextExpansionZoom,options.maximumZoom??node.nextExpansionZoom);
-    map.easeTo({center:node.point,zoom:Math.max(0,fallback-(options.direction==='close'?.25:0)),offset:[0,-(options.bottomInset??0)/2],duration:350});return;}
+    map.easeTo({center:node.point,zoom:options.direction==='close'?Math.max(0,Math.min(fallback-.25,map.getZoom()-.25)):options.intent==='overview'?fallback:Math.max(map.getZoom(),fallback),offset:[0,-(options.bottomInset??0)/2],duration:350});return;}
   const [[west,south],[east,north]]=node.bounds,{canvas,mobile,bottom,padding}=framing(map,options.bottomInset);
   const maximumZoom=options.maximumZoom??node.nextExpansionZoom;
   if(west===east&&south===north){
@@ -95,7 +107,7 @@ export function exploreMapNode(map:LibreMap,node:MapNodeV1,options:{fitBounds?:b
   }
   const camera=map.cameraForBounds([[west,south],[east,north]],{padding,maxZoom:maximumZoom});
   if(!camera)return;
-  map.easeTo({...camera,zoom:Math.max(camera.zoom??map.getZoom(),node.nextExpansionZoom),duration:350});
+  map.easeTo({...camera,zoom:options.intent==='overview'?(camera.zoom??map.getZoom()):Math.max(map.getZoom(),camera.zoom??map.getZoom(),node.nextExpansionZoom),duration:350});
 }
 
 /** Container framing includes its access points, independent of either adapter. */

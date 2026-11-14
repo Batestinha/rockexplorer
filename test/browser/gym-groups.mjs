@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {fileURLToPath} from 'node:url';
 import {createServer} from 'vite';
 import {chromium} from 'playwright-core';
-const server=await createServer({root:fileURLToPath(new URL('.',import.meta.url)),configFile:false,server:{host:'127.0.0.1',port:0,fs:{allow:[fileURLToPath(new URL('../..',import.meta.url))]}}});
+const server=await createServer({root:fileURLToPath(new URL('.',import.meta.url)),configFile:false,cacheDir:process.env.VITE_CACHE_DIR??'node_modules/.vite',server:{host:'127.0.0.1',port:0,fs:{allow:[fileURLToPath(new URL('../..',import.meta.url))]}}});
 let browser;
 try{
  await server.listen();browser=await chromium.launch({...(process.env.CHROMIUM_PATH?{executablePath:process.env.CHROMIUM_PATH}:{}),headless:true,args:['--no-sandbox','--use-angle=swiftshader','--enable-unsafe-swiftshader']});
@@ -16,10 +16,12 @@ try{
  assert.equal(group.length,1);assert.equal(group[0].properties.count,2);
  const click=async coordinate=>{const p=await map.evaluate((map,coordinate)=>{const p=map.project(coordinate),b=map.getCanvas().getBoundingClientRect();return {x:b.left+p.x,y:b.top+p.y};},coordinate);await page.mouse.click(p.x,p.y);};
  await click(group[0].geometry.coordinates);
- await page.waitForFunction(()=>window.gymMap.getZoom()>=13&&!window.gymMap.isMoving()&&window.gymMap.queryRenderedFeatures({layers:['rockexplorer-gym-groups']}).length===0);
- assert.equal(await map.evaluate(map=>map.getZoom()),13);
+ await page.waitForFunction(()=>window.gymMap.getZoom()>16&&!window.gymMap.isMoving()&&window.gymMap.queryRenderedFeatures({layers:['rockexplorer-gym-groups']}).length===0);
+ const openedZoom=await map.evaluate(map=>map.getZoom());assert(openedZoom>16);
  assert.equal(await map.evaluate(map=>map.queryRenderedFeatures({layers:['rockexplorer-gym-groups']}).length),0);
  await click([-9,38]);await page.getByLabel('Selected gym').filter({hasText:'a'}).waitFor();
+ await page.waitForTimeout(500);assert.equal(await map.evaluate(map=>map.getZoom()),openedZoom,'Selecting a member must not undo cluster expansion');
+ assert.equal(await map.evaluate(map=>map.queryRenderedFeatures({layers:['rockexplorer-gym-groups']}).length),0);
  const artwork=await page.evaluate(async root=>{
   // Gyms share the one group marker (user, 2026-11-12): a count on a white disc ringed by discipline.
   const {groupMarkerImage}=await import(root+'/map/group-artwork.ts');const {DISCIPLINE_COLORS}=await import(root+'/map/discipline-mix.ts');
