@@ -1,3 +1,4 @@
+import {z} from 'zod';
 import {ropedReferences,projectRopedRecord} from '../../../dist/climbing/roped-records.js';
 import {createHash,randomUUID} from 'node:crypto';
 import type {Pool,PoolClient} from 'pg';
@@ -283,15 +284,24 @@ export class ClimbingStore{
         coalesce((SELECT record_id FROM climbing.aliases WHERE alias=$2),$2) AND ${visible(includeArchived)}`,[visibilities,id])).rows[0];
       if(!row)throw new CoreUnavailable('Record unavailable');
       const state=RecordStateSchema.parse(row.state),contributions=state.contributions.filter(c=>!c.withdrawn),
-        ids=[...new Set(contributions.flatMap(c=>c.claimIds))];
+        ids=[...new Set(contributions.flatMap(c=>c.claimIds))].filter(id=>z.string().uuid().safeParse(id).success);
+      const sources=[...new Map(state.record.sources.filter(source=>z.string().uuid().safeParse(source.sourceId).success)
+        .map(source=>[JSON.stringify([source.sourceId,source.subjectId]),source])).values()];
       // Match both a retained claim and its source subject. A producer may use
       // the same revision UUID as another producer without gaining its evidence.
-      const rows=(await client.query(`SELECT source_system,source_id,sequence::text,received_at,fact
-        FROM climbing.current_source_facts facts WHERE revision_id::text=ANY($1::text[])
-        AND fact->>'visibility'=ANY($2::text[]) AND fact->>'operation'='upsert'
-        AND EXISTS(SELECT 1 FROM jsonb_to_recordset($3::jsonb) AS source("sourceId" text,"subjectId" text)
-          WHERE source."sourceId"=facts.source_id::text AND source."subjectId"=facts.source_subject_id)
-        ORDER BY facts.sequence LIMIT 5001`,[ids,visibilities,JSON.stringify(state.record.sources)])).rows;
+      const rows=ids.length&&sources.length?(await client.query(`SELECT facts.source_system,facts.source_id,facts.sequence::text,facts.received_at,facts.fact
+ FROM jsonb_to_recordset($3::jsonb) AS source("sourceId" uuid,"subjectId" text)
+ CROSS JOIN (VALUES ('ROCKDEV'),('CLIMBING_INGEST')) AS system(source_system)
+ CROSS JOIN LATERAL (
+   SELECT revision.* FROM climbing.source_revisions revision
+   WHERE revision.source_system=system.source_system AND revision.source_id=source."sourceId"
+     AND revision.source_subject_id=source."subjectId" AND revision.revision_id=ANY($1::uuid[])
+     AND revision.fact->>'visibility'=ANY($2::text[]) AND revision.fact->>'operation'='upsert'
+   OFFSET 0
+ ) facts
+ JOIN climbing.source_heads head ON head.source_system=facts.source_system AND head.source_id=facts.source_id
+   AND head.observation_id=facts.observation_id AND head.revision_id=facts.revision_id
+ ORDER BY facts.sequence LIMIT 5001`,[ids,visibilities,JSON.stringify(sources)])).rows:[];
       if(rows.length>5000)throw Error('Climbing evidence exceeds its bound');
       const retained=rows.filter(row=>{
         const key=(row.source_system==='ROCKDEV'?'rockdev':'climbing_ingest')+':'+row.source_id+':'+row.fact.sourceSubjectId;

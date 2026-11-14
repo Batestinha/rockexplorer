@@ -38,6 +38,7 @@ export async function cameraJourneys({page,app,base,sectorId,areaId,boulderId,mo
       await page.goto(url(sectorId,12),{waitUntil:'domcontentloaded'});map=await mounted(page);
       await page.waitForFunction(()=>window.cameraJourneyMap.getZoom()>12&&!window.cameraJourneyMap.isMoving(),undefined,{timeout:10000});
       assert(requested,'The detail request must be held during opening');
+      await page.locator('.explorer-panel-host:visible').getByRole('status').filter({hasText:'Loading…'}).waitFor({timeout:2000});
       const opened=await snapshot(map);await trace(map);release();await page.waitForLoadState('networkidle');await page.waitForTimeout(500);
       sameCamera(await snapshot(map),opened,'Detail arrival must not reframe the opened container');assert.equal((await calls(page)).length,0);
       evidence.push({journey:'open-before-detail-response',camera:opened,movesAfterDetail:await calls(page)});
@@ -92,6 +93,7 @@ export async function cameraJourneys({page,app,base,sectorId,areaId,boulderId,mo
     await page.goto(url(areaId,12),{waitUntil:'domcontentloaded'});map=await mounted(page);
     for(let i=0;!requested&&i<80;i++)await page.waitForTimeout(100);
     assert(requested,'The detail request must actually be delayed');
+    await page.locator('.explorer-panel-host:visible').getByRole('status').filter({hasText:'Loading…'}).waitFor({timeout:2000});
     await drag(page,map);const afterPan=await snapshot(map);await trace(map);release();
     await page.waitForLoadState('networkidle');await page.waitForTimeout(600);await settle(page);
     sameCamera(await snapshot(map),afterPan,'Late detail must not undo manual navigation');
