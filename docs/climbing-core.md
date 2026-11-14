@@ -63,6 +63,25 @@ records. Missing access and uncertain comparisons remain visible. The audited
 hash to apply; changed records advance ordinary replica revisions. Identities,
 history, media evidence and independent human edits are preserved.
 
+Version 1.30.1 shares the existing terminal and authored-trail routing functions
+with the import producer. The editor's terminal pass reads complete current
+RockDev trails, including their topology, instead of treating a saved approach
+slice as the whole path. Both callers follow eligible trails or the pinned OSM
+network to the sector's first border crossing and preserve the source geometry.
+There are no place, source or coordinate exceptions.
+
+The authenticated, read-only `POST /v1/climbing/sources/:sourceId/approach-evidence`
+boundary returns request-bound geographic evidence through RockDB's existing
+producer transport. It contains fresh full-trail sections and the complete
+bounded OSM shard selection, with integrity checks and a 48 MiB response limit.
+Missing or unavailable provider evidence is a retryable failure, not an empty
+network. Rockingest verifies this evidence and computes a separate terminal
+segment before distance, access classification and ranking. Its original source
+segments remain unchanged; an unsupported gap remains incomplete. The owner
+does not reroute delivered, classified source approaches. This release adds no
+database migration; deploy the owner and RockDB evidence boundary before the
+producer that calls it, and pin both viewers to the same immutable artifact.
+
 ## Existing implementation
 
 Accepted direction, 2026-11-05: Rockexplorer owns the climbing records and their
