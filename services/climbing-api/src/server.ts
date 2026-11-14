@@ -24,6 +24,7 @@ import {placeCreationRecord} from '../../../dist/climbing/place-command.js';
 import {AccessCommandSchema} from '../../../dist/climbing/access-command.js';
 import {RockdevSharedApproachError} from '../../../dist/climbing/access-errors.js';
 import {SourceIdParamSchema} from './corrected-positions.js';
+import {ApproachNetworkUnavailable,type ImportApproachNetwork} from './approach-network-client.js';
 
 export const ClientsSchema=z.array(z.object({id:z.enum(['rockdev','rockdb']),tokenSha256:z.string().regex(/^[a-f0-9]{64}$/u)}).strict())
   .min(1).max(2).refine(values=>new Set(values.map(v=>v.id)).size===values.length&&new Set(values.map(v=>v.tokenSha256)).size===values.length);
@@ -41,6 +42,7 @@ export function createClimbingServer(input:{store:CoreStore;authorization:Author
   maintenanceClients?:z.infer<typeof MaintenanceClientsSchema>;
   mediaProof?:MediaProofProvider;
   climbIntake?:Pick<ClimbLedger,'receive'|'receipt'>;
+  approachEvidence?:Pick<ImportApproachNetwork,'evidence'>;
   sourceIntake?:{clients:z.infer<typeof ProducerClientsSchema>;service:Pick<SourceIntake,'receive'>}}){
   const clients=ClientsSchema.parse(input.clients);
   const producers=input.sourceIntake?ProducerClientsSchema.parse(input.sourceIntake.clients):[];
@@ -99,6 +101,7 @@ export function createClimbingServer(input:{store:CoreStore;authorization:Author
     if(error instanceof ClimbingExplorerBoundError)return reply.code(413).send({error:'snapshot_too_large'});
     if(error instanceof SourceAuthorizationFailure)return reply.code(error.status).send({error:'source_approval_unavailable'});
     if(error instanceof SourceProofFailure)return reply.code(error.status).send({error:'source_evidence_unavailable'});
+    if(error instanceof ApproachNetworkUnavailable)return reply.code(error.status).send({error:error.code});
     if(error instanceof SourceLedgerConflict){
       // One line per refused delivery: which fact, and the revision it expected against the one the owner holds.
       console.error(JSON.stringify({event:'climbing-source-delivery-refused',code:error.code,status:error.status,...error.detail}));
@@ -162,6 +165,15 @@ export function createClimbingServer(input:{store:CoreStore;authorization:Author
   if(input.climbIntake)server.get('/v1/climbing/sources/:sourceId/assembly-snapshot',{onRequest:producerRequest('rockingest')},async request=>{
     const {sourceId}=z.object({sourceId:z.string().uuid()}).strict().parse(request.params);
     return input.store.assemblySnapshot(sourceId);
+  });
+  let readingApproachEvidence=false;
+  if(input.climbIntake)server.post('/v1/climbing/sources/:sourceId/approach-evidence',{bodyLimit:1024,onRequest:producerRequest('rockingest')},async(request,reply)=>{
+    const {sourceId}=z.object({sourceId:z.string().uuid()}).strict().parse(request.params);
+    reply.header('cache-control','private, no-store');
+    if(!input.approachEvidence)return reply.code(503).send({error:'approach_evidence_unavailable'});
+    if(readingApproachEvidence)return reply.header('retry-after','2').code(429).send({error:'approach_evidence_busy'});
+    readingApproachEvidence=true;
+    try{return await input.approachEvidence.evidence(sourceId,request.body);}finally{readingApproachEvidence=false;}
   });
   // The producer reads back the points people gave its records, so its next
   // drawing fit is anchored on them instead of contradicting them.

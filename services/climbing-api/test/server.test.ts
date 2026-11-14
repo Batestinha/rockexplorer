@@ -17,7 +17,7 @@ const headers=(token=editorToken)=>({authorization:'Bearer '+token,
 const record=ClimbingRecordSchema.parse({id:'region',revision:1,kind:'REGION',name:'Place',description:'',parentId:null,visibility:'PUBLIC',
   stage:'DEVELOPMENT_ADVANCED',generated:false,spatial:{point:null,footprint:null,horizontalUncertaintyMetres:null,precision:'UNKNOWN',evidenceIds:[]},
   sources:[],characteristics:[],media:[],establishment:[],grade:null,sectorIds:[],sectorId:null,parkingId:null,segmentIds:[],line:null});
-function fixture(sourceIntake?:Parameters<typeof createClimbingServer>[0]['sourceIntake'],maintenanceClients?:Parameters<typeof createClimbingServer>[0]['maintenanceClients'],climbIntake?:Parameters<typeof createClimbingServer>[0]['climbIntake']){
+function fixture(sourceIntake?:Parameters<typeof createClimbingServer>[0]['sourceIntake'],maintenanceClients?:Parameters<typeof createClimbingServer>[0]['maintenanceClients'],climbIntake?:Parameters<typeof createClimbingServer>[0]['climbIntake'],approachEvidence?:Parameters<typeof createClimbingServer>[0]['approachEvidence']){
   const policy={schemaVersion:1 as const,revision:1,distances:{sectorMetres:50,areaMetres:500,regionMetres:5000},updatedAt:new Date().toISOString(),updatedBy:null};
   const changes={SECTOR:{created:0,retired:0,movedMembers:0},AREA:{created:0,retired:0,movedMembers:0},REGION:{created:0,retired:0,movedMembers:0}};
   const store={assemblySnapshot:vi.fn(async(sourceId:string)=>({sourceId,aliases:[],records:[],heads:[],imports:[]})),
@@ -41,9 +41,25 @@ function fixture(sourceIntake?:Parameters<typeof createClimbingServer>[0]['sourc
   const authorization:AuthorizationProvider={authorize:vi.fn(async input=>({contract:'topomare.climbing.authorization.v1',requestId:randomUUID(),
     allowed:true,actor:{id:user,displayName:'Test'},visibilities:input.application==='catalog'?['PUBLIC','MEMBERS']:['PUBLIC','MEMBERS','PRIVATE'],
     evidence:{decisionId,issuedAt:new Date().toISOString(),expiresAt:new Date(Date.now()+60000).toISOString(),decisionSha256:'a'.repeat(64)}}))};
-  return {store,authorization,server:createClimbingServer({store,authorization,clients,...(climbIntake?{climbIntake}:{}),...(sourceIntake?{sourceIntake}:{}),...(maintenanceClients?{maintenanceClients}:{})})};
+  return {store,authorization,server:createClimbingServer({store,authorization,clients,...(approachEvidence?{approachEvidence}:{}),...(climbIntake?{climbIntake}:{}),...(sourceIntake?{sourceIntake}:{}),...(maintenanceClients?{maintenanceClients}:{})})};
 }
 describe('climbing service authority boundary',()=>{
+  it('keeps raw trail evidence read-only and behind the existing producer credential',async()=>{
+    const token=Buffer.alloc(32,9).toString('base64url'),never=vi.fn(async()=>{throw Error('Unexpected record mutation');}),
+      sourceId=randomUUID(),payload={requestId:randomUUID(),point:[-8,40]},proof={contract:'rocksuite.approach-evidence.v1'},
+      evidence=vi.fn(async()=>proof),{server,store}=fixture({clients:[{id:'rockingest',tokenSha256:createHash('sha256').update(token).digest('hex')}],
+        service:{receive:never}},undefined,{receive:never,receipt:never},{evidence:evidence as never});
+    const url=`/v1/climbing/sources/${sourceId}/approach-evidence`,auth={authorization:'Bearer '+token};
+    try{
+      for(const invalid of [{},headers(),{...auth,cookie:'browser=1'}])expect((await server.inject({method:'POST',url,headers:invalid,payload})).statusCode).toBe(401);
+      expect(evidence).not.toHaveBeenCalled();
+      const result=await server.inject({method:'POST',url,headers:auth,payload});
+      expect(result.statusCode).toBe(200);expect(result.json()).toEqual(proof);expect(result.headers['cache-control']).toContain('no-store');
+      expect(evidence).toHaveBeenCalledExactlyOnceWith(sourceId,payload);
+      expect((await server.inject({method:'POST',url,headers:auth,payload:{padding:'x'.repeat(2048)}})).statusCode).toBe(413);
+      expect(never).not.toHaveBeenCalled();expect(store.batch).not.toHaveBeenCalled();expect(store.create).not.toHaveBeenCalled();
+    }finally{await server.close();}
+  });
   it('serves editor map and detail from the same authorized owner graph, including archive, before any application lookup',async()=>{
     const {server,store,authorization}=fixture();try{
       for(const path of ['/v1/climbing/editor/places','/v1/climbing/editor/place?id=old-region','/v1/climbing/editor/parent-candidates?kind=REGION&longitude=0&latitude=0','/v1/climbing/editor/place-list','/v1/climbing/editor/source?id=region']){

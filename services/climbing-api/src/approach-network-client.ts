@@ -4,10 +4,12 @@ import {z} from 'zod';
 import type {SectorPolygon} from '../../../dist/map/approach-clip.js';
 import {canonicalJson} from '../../../dist/map/canonical-json.js';
 import {ApproachNetworkManifestSchema,ApproachNetworkShardSchema,approachNetworkShardsForAnchors,
-  approachLength,approachMetres,type ApproachCoordinate,type ApproachNetworkManifest,type ApproachNetworkShard,type ApproachSection} from '../../../dist/climbing/approach-network.js';
+  approachMetres,type ApproachCoordinate,type ApproachNetworkManifest,type ApproachNetworkShard,type ApproachSection} from '../../../dist/climbing/approach-network.js';
 import {ApproachTrailRequestSchema,ApproachTrailProofSchema} from '../../../dist/climbing/approach-network.js';
 import {boundedJson} from './source-proof.js';
-import {MAXIMUM_FOLLOW_ANCHORS,nearestApproachEdge,prepareApproachNetwork,routeApproachLine,followApproachAnchors,snapApproachToOutline,ApproachSnapError,
+import {mappedApproachOutlineRoute} from '../../../dist/climbing/approach-terminal-routing.js';
+import {ApproachEvidenceSchema,approachEvidenceShards,APPROACH_EVIDENCE_SHARD_BYTES,APPROACH_EVIDENCE_MAX_BYTES} from '../../../dist/climbing/approach-evidence.js';
+import {MAXIMUM_FOLLOW_ANCHORS,nearestApproachEdge,prepareApproachNetwork,routeApproachLine,followApproachAnchors,ApproachSnapError,
   type ApproachNetworkBinding,type ApproachNetworkPrepared} from '../../../dist/climbing/approach-pathfinding.js';
 
 const digest=(bytes:string|Buffer)=>createHash('sha256').update(bytes).digest('hex');
@@ -127,6 +129,30 @@ export class ImportApproachNetwork{
     this.budget={...DEFAULT_APPROACH_NETWORK_BUDGET,...budget};
   }
   async authoredTrails(point:ApproachCoordinate){return this.trails?this.trails.near(point):[];}
+  /** Raw, current map evidence for producer-owned routing. This does not plan,
+   * classify or persist any imported record. Missing providers defer the read. */
+  async evidence(sourceId:string,raw:unknown){
+    sourceId=z.string().uuid().parse(sourceId);const request=ApproachTrailRequestSchema.parse(raw),deadline=Date.now()+15_000;
+    if(!this.trails)throw new ApproachNetworkUnavailable('authored_trails_unconfigured',503);
+    const authoredSections=await this.authoredTrails(request.point),binding=await this.source.current();
+    let network:null|{binding:ApproachNetworkBinding;manifest:ApproachNetworkManifest;shards:ApproachNetworkShard[]}=null;
+    if(binding){
+      const manifest=await this.manifest(binding),selected=approachEvidenceShards(manifest,request.point);
+      if(selected.length>16||selected.reduce((sum,s)=>sum+s.byteSize,0)>APPROACH_EVIDENCE_SHARD_BYTES)
+        throw new ApproachNetworkUnavailable('approach_evidence_selection_too_large',413);
+      const shards:ApproachNetworkShard[]=[];
+      for(const descriptor of selected){
+        if(Date.now()>deadline)throw new ApproachNetworkUnavailable('approach_evidence_timeout',503);
+        shards.push(await this.shard(manifest,descriptor.shardId));
+      }
+      network={binding,manifest,shards};
+    }
+    const issuedAt=new Date().toISOString(),proof={schemaVersion:1 as const,contract:'rocksuite.approach-evidence.v1' as const,
+      sourceId,request,issuedAt,expiresAt:new Date(Date.parse(issuedAt)+60_000).toISOString(),authoredSections,network};
+    const canonical=canonicalJson(proof);
+    if(Buffer.byteLength(canonical)>APPROACH_EVIDENCE_MAX_BYTES-1024)throw new ApproachNetworkUnavailable('approach_evidence_too_large',413);
+    return ApproachEvidenceSchema.parse({...proof,proofSha256:digest(canonical)});
+  }
   async manifest(binding:ApproachNetworkBinding):Promise<ApproachNetworkManifest>{
     const key=`${binding.releaseId}:${binding.manifestSha256}`,cached=this.manifests.get(key);if(cached)return cached;
     const reply=await this.source.manifest(binding.releaseId),manifest=ApproachNetworkManifestSchema.parse(reply.manifest);
@@ -223,17 +249,7 @@ export class ImportApproachNetwork{
     },toOutline(from,polygon,radiusMetres,maximumMetres){
       try{const held=selection([from,from]);if(!held)return undefined;
         return remember(held.key,['outline',from,polygon,radiusMetres,maximumMetres],()=>{
-          const result=snapApproachToOutline(held.shards,from,polygon,radiusMetres,maximumMetres,{prepared:held.network});if(!result)return undefined;
-          const simplify=(line:ApproachCoordinate[])=>line.filter((p,i)=>i===0||approachMetres(line[i-1]!,p)>1e-6);
-          try{const followed=followApproachAnchors(held.shards,binding!,[from,result.coordinates.at(-1)!],radiusMetres,{prepared:held.network}),
-              a=simplify(followed.coordinates),b=simplify(result.coordinates);
-            if(a.length===b.length&&a.every((p,i)=>approachMetres(p,b[i]!)<1e-6))return {coordinates:followed.coordinates,distanceMetres:approachLength(followed.coordinates),sections:[followed]};
-          }catch(error){if(!(error instanceof ApproachSnapError))throw error;}
-          // An ambiguous endpoint projection must not replace the chosen edge identity. Preserve the exact
-          // graph-selected geometry, with an explicit connector and an existing OSM backing classification.
-          const sections:ApproachSection[]=result.connectors.length?[...result.connectors,{mode:'FREE',backing:'OSM',coordinates:result.coordinates.slice(1)}]:
-            [{mode:'FREE',backing:'OSM',coordinates:result.coordinates}];
-          return {...result,sections};
+          return mappedApproachOutlineRoute({shards:held.shards,binding:binding!},from,polygon,radiusMetres,maximumMetres,{prepared:held.network});
         });
       }catch(error){if(!(error instanceof ApproachSnapError))log({event:'climbing-approach-outline-unrouted',reason:reason(error)});return undefined;}
     },nearest(point,radiusMetres,drivable){
