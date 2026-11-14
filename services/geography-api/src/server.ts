@@ -29,7 +29,7 @@ import {overlayDisplayCatalog,overlayDisplayTile,overlayDisplayTileCache} from '
 import {overlayCatalog,searchOverlayFeatures,identifyOverlayObjects,resolveOverlayObject,overlayTile} from './overlay-service.js';
 import {landOverlayCatalog,LandOverlayService,isLandOverlay} from './land-overlay-service.js';
 import {budgetMapRead,budgetOverlayTileRead} from './map-read-budget.js';
-import {ImageryLandClip} from './imagery-land-clip.js';
+import {ImageryLandClip,imageryOtherTerritories} from './imagery-land-clip.js';
 import {ProjectionError} from './errors.js';
 import {ImageryWarmer} from './imagery-warmer.js';
 import type {PoolClient} from 'pg';
@@ -41,7 +41,7 @@ export function buildServer(input:ServerInput){
   const pool=input.pool,config=input.configuration,layers=new MapLayerService(pool),search=new GeographicSearchService(pool),land=new LandContextService(pool),cadastre=new CadastralContextService(pool),appearance=new RockdevMapAppearanceService(pool);
   const global=new GeographyService(config.geography,input.globalMapRoot,input.geoapifyKey,pool),navigation=input.navigationOrigin?new NavigationService(input.navigationOrigin,fetch,config.national.territory):undefined;
   const mapWaterSources=config.national.sources.flatMap(s=>s.role==='VECTOR_BASEMAP'&&'archiveUrl' in s&&'archiveSha256' in s&&'archiveByteSize' in s?[s]:[]);
-  const landClip=new ImageryLandClip(pool,input.archiveRoot&&mapWaterSources.length?new MapWaterReader(mapWaterSources,input.archiveRoot):undefined);
+  const landClip=new ImageryLandClip(pool,input.archiveRoot&&mapWaterSources.length?new MapWaterReader(mapWaterSources,input.archiveRoot):undefined,imageryOtherTerritories(config.national));
   const tiles=new NationalTileService(config.national,new NationalTileCache(pool,input.cacheRoot),{archiveRoot:input.archiveRoot,finishImagery:(bytes,z,x,y)=>landClip.apply(bytes,z,x,y),publishedImagery:{candidates:(revision,z,x,y)=>layers.imageryCandidates(revision,z,x,y)}});
   const warmer=new ImageryWarmer(tiles,()=>layers.revision());
   const network=new GeographicApproachNetwork(pool,input.archiveRoot);

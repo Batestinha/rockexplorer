@@ -1,5 +1,5 @@
 import {WHEREABOUTS_LABEL} from './map/place-artwork.js';
-import {Typography} from 'antd';
+import {LegendHelp} from './LegendHelp.js';
 import type {ReactNode} from 'react';
 import {useExplorerLanguage} from './ExplorerProvider.js';
 import {LegendToggleRow,SectorAccessLegend,type ExplorerLegendContent,type LegendGroup,type LegendToggle} from './MapLegend.js';
@@ -20,15 +20,15 @@ export type LegendPlaceKind='BOULDER'|'CLIFF'|'CLIMBING_FACILITY'|'SECTOR'|'AREA
 export const LEGEND_PLACE_KINDS:readonly LegendPlaceKind[]=['BOULDER','CLIFF','CLIMBING_FACILITY','SECTOR','AREA','REGION'];
 export type LegendContainerKind=Exclude<LegendPlaceKind,'BOULDER'|'CLIMBING_FACILITY'>;
 export const LEGEND_PLACES_DESCRIPTION='Climbing gyms, natural climbing and the sectors, areas and regions that organise it.';
-export const LEGEND_LIFECYCLE_DESCRIPTION='The picture identifies the object. The small badge shows the stage of a confirmed place; search areas and opportunities carry none.';
+export const LEGEND_LIFECYCLE_DESCRIPTION='Development badges apply to places and containers. The amber ? identifies an opportunity, not a development stage.';
 /** What the rings around groups, regions, areas and sectors mean (user, 2026-11-12). */
-export const DISCIPLINE_RING_DESCRIPTION='Rings around groups, regions, areas and sectors show how much of each kind of climbing they hold. A gym counts towards bouldering, sport climbing or both.';
-export const SKETCH_RING_LABEL="Drawn from the guide's sketch · the real position is not known";
-export const SKETCH_OUTLINE_LABEL='Sector drawn where its sketch hangs · the real position is not known';
+export const DISCIPLINE_RING_DESCRIPTION='Ring segments summarize the climbing disciplines within a group. Mixed cliffs and gyms can contribute to more than one discipline.';
+export const SKETCH_RING_LABEL="Sketch position · unverified";
+export const SKETCH_OUTLINE_LABEL='Sketch outline · unverified';
 /** The legend row for a very rough sketch point; `{metres}` is VERY_ROUGH_METRES. */
-export const VERY_ROUGH_LABEL='Very rough · the sketch is more than {metres} m out, so it is drawn inside its sector';
+export const VERY_ROUGH_LABEL='Very rough · >{metres} m uncertainty';
 /** What a place panel says about a very rough sketch point (details.veryRough); `{metres}` is VERY_ROUGH_METRES. */
-export const VERY_ROUGH_NOTICE='Very rough position: the guide\'s sketch places this more than {metres} m from where it may be. It is drawn inside its sector, not at its real position.';
+export const VERY_ROUGH_NOTICE='Very rough position: the sketch has more than {metres} m of horizontal uncertainty. The marker is drawn inside its sector; its real position is unverified.';
 /** The translated very-rough text with the shared threshold in it. */
 export const veryRoughText=(text:typeof VERY_ROUGH_LABEL|typeof VERY_ROUGH_NOTICE,t:(key:string)=>string)=>t(text).replace('{metres}',String(VERY_ROUGH_METRES));
 export {WHEREABOUTS_LABEL} from './map/place-artwork.js';
@@ -72,16 +72,15 @@ function PlacesLegendBody(options:PlacesLegendOptions) {
   const kinds=options.kinds??LEGEND_PLACE_KINDS,colors=options.containerColors??{},sketch=options.sketch!==false;
   const row=(symbol:ReactNode,label:string,toggle?:LegendToggle)=>toggle?<LegendToggleRow symbol={symbol} label={label} {...toggle}/>:<span className="legend-row">{symbol}<span>{label}</span></span>;
   return <>
-    <Typography.Paragraph type="secondary">{t(options.description??LEGEND_PLACES_DESCRIPTION)}</Typography.Paragraph>
     {kinds.map(kind=>{
       const color=kind==='BOULDER'||kind==='CLIMBING_FACILITY'?undefined:colors[kind];
       return <div key={kind} data-legend-kind={kind}>
         {row(<><PlaceSymbol kind={kind} badge={false}/>{color?<i className="legend-container-boundary" aria-hidden="true" data-container-boundary={kind} style={{borderColor:color}}/>:null}</>,t(placeKindPresentation[kind].label),options.kindToggle?.(kind))}
         {kind==='CLIFF'?<div className="legend-sub-rows">{(['SPORT','TRAD','MIXED'] as const).map(style=><span className="legend-row" key={style}><RopedSymbol protectionStyle={style}/><span>{t({SPORT:'Sport climbing',TRAD:'Traditional',MIXED:'Mixed'}[style])}</span></span>)}</div>:null}
         {kind==='CLIMBING_FACILITY'?<div className="legend-sub-rows">{([{artwork:'GYM_BOULDERING',label:'Bouldering'}, {artwork:'GYM_ROPED',label:'Sport climbing'}, {artwork:'GYM_MIXED',label:'Mixed'}] as const).map(({artwork,label})=><span className="legend-row" key={artwork}><PlaceArtworkSymbol artwork={artwork}/><span>{t(label)}</span></span>)}</div>:null}
-        {kind==='BOULDER'&&sketch?<div className="legend-sub-rows"><span className="legend-row"><SketchRingSymbol/><span>{t(SKETCH_RING_LABEL)}</span></span>
-          <span className="legend-row"><VeryRoughSymbol/><span>{veryRoughText(VERY_ROUGH_LABEL,t)}</span></span></div>:null}
-        {kind==='SECTOR'&&sketch?<div className="legend-sub-rows"><span className="legend-row"><SketchOutlineSymbol color={color}/><span>{t(SKETCH_OUTLINE_LABEL)}</span></span></div>:null}
+        {kind==='BOULDER'&&sketch?<div className="legend-sub-rows"><span className="legend-row"><SketchRingSymbol/><span>{t(SKETCH_RING_LABEL)}<LegendHelp label={t(SKETCH_RING_LABEL)}>{t(SKETCH_POSITION_HELP)}</LegendHelp></span></span>
+          <span className="legend-row"><VeryRoughSymbol/><span>{veryRoughText(VERY_ROUGH_LABEL,t)}<LegendHelp label={veryRoughText(VERY_ROUGH_LABEL,t)}>{veryRoughText(VERY_ROUGH_NOTICE,t)}</LegendHelp></span></span></div>:null}
+        {kind==='SECTOR'&&sketch?<div className="legend-sub-rows"><span className="legend-row"><SketchOutlineSymbol color={color}/><span>{t(SKETCH_OUTLINE_LABEL)}<LegendHelp label={t(SKETCH_OUTLINE_LABEL)}>{t(SKETCH_OUTLINE_HELP)}</LegendHelp></span></span></div>:null}
         {kind==='SECTOR'&&(shown(options.parking,true)||shown(options.approaches,true))?<SectorAccessLegend parking={shown(options.parking,true)} approaches={shown(options.approaches,true)} parkingToggle={toggleOf(options.parking)} approachesToggle={toggleOf(options.approaches)}/>:null}
       </div>;})}
     <DisciplineRingLegend/>
@@ -92,7 +91,7 @@ function PlacesLegendBody(options:PlacesLegendOptions) {
 export function DisciplineRingLegend(){
   const {t}=useExplorerLanguage();
   return <div className="legend-discipline-rings" data-legend-rings="true">
-    <Typography.Paragraph type="secondary">{t(DISCIPLINE_RING_DESCRIPTION)}</Typography.Paragraph>
+    <span className="legend-label-help">{t('Climbing mix')}<LegendHelp label={t('Climbing mix')}>{t(DISCIPLINE_RING_DESCRIPTION)}</LegendHelp></span>
     {DISCIPLINES.map(discipline=><span className="legend-row" key={discipline} data-discipline={discipline}>
       <svg aria-hidden="true" width="22" height="22" viewBox="0 0 22 22"><circle cx="11" cy="11" r="8" fill="#ffffff" stroke={DISCIPLINE_COLORS[discipline]} strokeWidth="4"/></svg>
       <span>{t(DISCIPLINE_LABELS[discipline])}</span></span>)}
@@ -100,14 +99,13 @@ export function DisciplineRingLegend(){
 }
 /** The places group: kinds, boundaries, the sketch tier and sector access, the same in every application. */
 export function placesLegendGroup(options:PlacesLegendOptions={}):LegendGroup {
-  return {key:'places',title:options.title??'Places',toggle:options.toggle,body:<PlacesLegendBody {...options}/>};
+  return {key:'places',title:options.title??'Places',help:options.description??LEGEND_PLACES_DESCRIPTION,toggle:options.toggle,body:<PlacesLegendBody {...options}/>};
 }
 
 export const lifecycleLegendStages=(Object.entries(lifecyclePresentation).filter(([key])=>key!=='ARCHIVED') as [PlaceLifecycle,typeof lifecyclePresentation[PlaceLifecycle]][]).map(([key,item])=>({key,...item}));
 function LifecycleLegendBody(options:LifecycleLegendOptions) {
   const {t}=useExplorerLanguage();
   return <>
-    <Typography.Paragraph type="secondary">{t(options.description??LEGEND_LIFECYCLE_DESCRIPTION)}</Typography.Paragraph>
     {(options.stages??lifecycleLegendStages).map(stage=>{
       const symbol=<span className="legend-symbol" style={{background:stage.color}}>{stage.glyph}</span>,toggle=options.stageToggle?.(stage.key);
       return toggle?<LegendToggleRow key={stage.key} symbol={symbol} label={t(stage.label)} {...toggle}/>:<span className="legend-row" key={stage.key}>{symbol}<span>{t(stage.label)}</span></span>;})}
@@ -115,7 +113,7 @@ function LifecycleLegendBody(options:LifecycleLegendOptions) {
 }
 /** The lifecycle badges, explained once in the same words in every application. */
 export function lifecycleLegendGroup(options:LifecycleLegendOptions={}):LegendGroup {
-  return {key:'lifecycle',title:'Lifecycle stages',toggle:options.toggle,body:<LifecycleLegendBody {...options}/>};
+  return {key:'lifecycle',title:'Lifecycle stages',help:options.description??LEGEND_LIFECYCLE_DESCRIPTION,toggle:options.toggle,body:<LifecycleLegendBody {...options}/>};
 }
 
 /** Build the legend's content: places, the application's groups, lifecycle stages, then the map's own sections. */
@@ -125,4 +123,17 @@ export function explorerLegendContent({places={},lifecycle={},groups=[],...rest}
     ...groups,
     ...(lifecycle===false?[]:[lifecycleLegendGroup(lifecycle)]),
   ]};
+}
+
+export const SKETCH_POSITION_HELP="The guide's sketch gives the arrangement. The real position has not been verified.";
+export const SKETCH_OUTLINE_HELP='This outline follows a guide sketch. Its real position has not been verified.';
+export const CONTAINER_LEGEND_HELP='S, A and R mean sector, area and region. Zooming in opens their immediate children; nearby containers stay available. Early or Advanced summarizes child development stages.';
+export const SEARCH_AREA_LEGEND_HELP='Creating or importing a matching boulder or cliff inside its search area consumes the area successfully. It leaves the map; the place keeps its provenance.';
+export const OPPORTUNITY_LEGEND_HELP='Amber outlines and ? mark opportunities. Direct boulder or cliff candidates can become matching places. Area opportunities are consumed when boulders are created or imported inside; resulting places keep provenance.';
+export const BUSTED_LEGEND_HELP='Marked unsuccessful. Hidden unless this switch is on.';
+export const DIRECT_OPPORTUNITY_HELP='Direct candidate: convert it into a matching boulder or cliff. The opportunity leaves the map; the place keeps its provenance.';
+export const AREA_OPPORTUNITY_HELP='Area opportunity: creating or importing boulders inside consumes it successfully. The area leaves the map; the boulders keep its provenance.';
+export function ContainerLegendHelp(){
+  const {t}=useExplorerLanguage();
+  return <span className="legend-label-help">{t('Container marker behavior')}<LegendHelp label={t('Container marker behavior')}>{t(CONTAINER_LEGEND_HELP)}</LegendHelp></span>;
 }

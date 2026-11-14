@@ -474,3 +474,9 @@
 .rockexplorer-background-group{display:grid;gap:6px}
 .rockexplorer-background-task{display:grid;gap:2px;padding:6px 0;border-top:1px solid var(--rd-border)}
 .rockexplorer-background-task-title{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0;overflow-wrap:anywhere}
+
+.legend-help { display:inline-flex; flex:0 0 24px; align-items:center; justify-content:center; width:24px; height:24px; padding:0; border:0; border-radius:50%; background:transparent; color:inherit; opacity:.8; cursor:help; vertical-align:middle; }
+.legend-help:hover,.legend-help:focus-visible { opacity:1; outline:2px solid currentColor; outline-offset:1px; }
+.legend-help-popup { position:fixed; z-index:2000; box-sizing:border-box; width:max-content; max-width:min(320px,calc(100vw - 16px)); padding:10px 12px; border:1px solid; border-radius:8px; font:14px/1.5 system-ui,sans-serif; overflow-wrap:anywhere; }
+.legend-label-help { display:inline-flex; align-items:center; gap:4px; min-width:0; }
+.legend-caption { margin:4px 0; font-size:13px; color:var(--rd-secondary); }
