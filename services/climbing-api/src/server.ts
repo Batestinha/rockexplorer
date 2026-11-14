@@ -111,14 +111,15 @@ export function createClimbingServer(input:{store:CoreStore;authorization:Author
     try{await input.ready?.();return {status:'ok',service:'rockexplorer-climbing'};}
     catch{return reply.code(503).send({status:'unavailable'});}
   });
-  if(maintenance.length)server.get('/internal/v1/climbing/replica',async request=>{
+  for(const version of [1,2] as const)if(maintenance.length)server.get(`/internal/v${version}/climbing/replica`,async request=>{
     const header=request.headers.authorization;
     if(request.headers.cookie||request.headers['x-topomare-climbing-credential']||typeof header!=='string'||!/^Bearer [A-Za-z0-9_-]{43}$/u.test(header))
       throw new AuthorizationFailure(401);
     const sha=createHash('sha256').update(header.slice(7)).digest(),caller=maintenance.find(c=>timingSafeEqual(sha,Buffer.from(c.tokenSha256,'hex')));
     if(!caller)throw new AuthorizationFailure(401);
+    if(version===2&&caller.id!=='rockdb-community')throw new AuthorizationFailure(403);
     const q=z.object({after:z.string().regex(/^\d{1,19}$/u).default('0'),limit:z.coerce.number().int().min(1).max(250).default(100)}).strict().parse(request.query);
-    return input.store.replica(caller.id,q.after,q.limit);
+    return version===1?input.store.replica(caller.id,q.after,q.limit):input.store.replica(caller.id,q.after,q.limit,2);
   });
   const producerRequest=(producer:'rockingest'|'rockdev')=>async(request:FastifyRequest)=>{
     const header=request.headers.authorization;

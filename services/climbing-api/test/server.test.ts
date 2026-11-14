@@ -106,8 +106,9 @@ describe('climbing service authority boundary',()=>{
     }finally{await server.close();}
   });
   it('isolates read-only maintenance from human and producer authority',async()=>{
-    const token=Buffer.alloc(32,8).toString('base64url'),{server,store,authorization}=fixture(undefined,[
+    const token=Buffer.alloc(32,8).toString('base64url'),editor=Buffer.alloc(32,9).toString('base64url'),{server,store,authorization}=fixture(undefined,[
       {id:'rockdb-community',tokenSha256:createHash('sha256').update(token).digest('hex')},
+      {id:'rockdev-cache',tokenSha256:createHash('sha256').update(editor).digest('hex')},
     ]);
     try{
       for(const h of [headers(),headers(viewerToken),headers(token),{authorization:'Bearer '+token,cookie:'session=human'}])
@@ -115,6 +116,11 @@ describe('climbing service authority boundary',()=>{
       expect(store.replica).not.toHaveBeenCalled();
       expect((await server.inject({method:'GET',url:'/internal/v1/climbing/replica?after=7&limit=20',headers:{authorization:'Bearer '+token}})).statusCode).toBe(200);
       expect(store.replica).toHaveBeenCalledWith('rockdb-community','7',20);expect(authorization.authorize).not.toHaveBeenCalled();
+      expect((await server.inject({method:'GET',url:'/internal/v2/climbing/replica?after=7&limit=20',headers:{authorization:'Bearer '+token}})).statusCode).toBe(200);
+      expect(store.replica).toHaveBeenCalledWith('rockdb-community','7',20,2);
+      for(const h of [headers(),{authorization:'Bearer '+token,cookie:'session=human'}])
+        expect((await server.inject({method:'GET',url:'/internal/v2/climbing/replica',headers:h})).statusCode).toBe(401);
+      expect((await server.inject({method:'GET',url:'/internal/v2/climbing/replica',headers:{authorization:'Bearer '+editor}})).statusCode).toBe(403);
       expect((await server.inject({method:'GET',url:'/v1/climbing/records',headers:headers(token)})).statusCode).toBe(401);
       expect((await server.inject({method:'POST',url:'/v1/climbing/records',headers:headers(token),payload:{}})).statusCode).toBe(401);
       expect(store.create).not.toHaveBeenCalled();

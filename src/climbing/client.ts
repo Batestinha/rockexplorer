@@ -4,7 +4,7 @@ import {EditSchema,ObserveSchema,MergeSchema,ClimbingCommandBatchSchema,canonica
 import {learningSupport} from './learning.js';
 import {ClimbingExplorerQuerySchema,ClimbingExplorerPageSchema,ClimbingExplorerItemSchema,ClimbingExplorerSnapshotSchema,ClimbingExplorerExportPageSchema,ClimbingExplorerResolutionSchema} from './explorer.js';
 import {ClimbingEvidenceSchema} from './evidence.js';
-import {ClimbingReplicaSchema,type ClimbingReplicaConsumer} from './replica.js';
+import {ClimbingReplicaSchema,CommunityReplicaV2Schema,type ClimbingReplicaConsumer} from './replica.js';
 import {MediaAttachSchema,ClimbingMediaDownloadSchema,type MediaAttach} from './media.js';
 import {FieldEditSchema,type FieldEdit} from './fields.js';
 import {ClimbingEditorBrowseQuerySchema,ClimbingEditorBrowsePageSchema} from './editor-browse.js';
@@ -46,7 +46,7 @@ export class ClimbingClient{
     this.origin=url.origin;
   }
   private async request<T>(credential:string|undefined,method:'GET'|'POST'|'PATCH',path:string,schema:z.ZodType<T,z.ZodTypeDef,unknown>,body?:unknown,signal?:AbortSignal):Promise<T>{
-    if(credential===undefined?method!=='GET'||!/^\/internal\/v1\/climbing\/replica(?:\?|$)/u.test(path):!/^[A-Za-z0-9_-]{1,32768}$/u.test(credential))
+    if(credential===undefined?method!=='GET'||!/^\/internal\/v[12]\/climbing\/replica(?:\?|$)/u.test(path):!/^[A-Za-z0-9_-]{1,32768}$/u.test(credential))
       throw new ClimbingTransportError(401,'authorization_required');
     const controller=new AbortController(),abort=()=>controller.abort();
     // Owner transactions allow a bounded 30-second database operation. A client
@@ -82,6 +82,12 @@ export class ClimbingClient{
     const value=await this.request(undefined,'GET','/internal/v1/climbing/replica?'+new URLSearchParams({after:query.after,limit:String(query.limit)}),ClimbingReplicaSchema,undefined,signal);
     if(value.consumer!==consumer||BigInt(value.through)<BigInt(query.after)||
       (value.hasMore||value.entries.length>0)&&value.through===query.after)
+      throw new ClimbingTransportError(503,'climbing_replica_mismatch');return value;
+  }
+  async communityReplica(input:{after?:string;limit?:number}={},signal?:AbortSignal){
+    const query=z.object({after:Sequence.default('0'),limit:z.number().int().min(1).max(250).default(100)}).strict().parse(input);
+    const value=await this.request(undefined,'GET','/internal/v2/climbing/replica?'+new URLSearchParams({after:query.after,limit:String(query.limit)}),CommunityReplicaV2Schema,undefined,signal);
+    if(BigInt(value.through)<BigInt(query.after)||(value.hasMore||value.entries.length>0)&&value.through===query.after)
       throw new ClimbingTransportError(503,'climbing_replica_mismatch');return value;
   }
   explorerPage(credential:string,query:unknown={},signal?:AbortSignal){
