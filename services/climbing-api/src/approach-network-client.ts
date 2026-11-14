@@ -1,10 +1,12 @@
-import {createHash} from 'node:crypto';
+import {createHash,randomUUID} from 'node:crypto';
 import {isAbsolute} from 'node:path';
 import {z} from 'zod';
 import type {SectorPolygon} from '../../../dist/map/approach-clip.js';
 import {canonicalJson} from '../../../dist/map/canonical-json.js';
 import {ApproachNetworkManifestSchema,ApproachNetworkShardSchema,approachNetworkShardsForAnchors,
   approachLength,approachMetres,type ApproachCoordinate,type ApproachNetworkManifest,type ApproachNetworkShard,type ApproachSection} from '../../../dist/climbing/approach-network.js';
+import {ApproachTrailRequestSchema,ApproachTrailProofSchema} from '../../../dist/climbing/approach-network.js';
+import {boundedJson} from './source-proof.js';
 import {MAXIMUM_FOLLOW_ANCHORS,nearestApproachEdge,prepareApproachNetwork,routeApproachLine,followApproachAnchors,snapApproachToOutline,ApproachSnapError,
   type ApproachNetworkBinding,type ApproachNetworkPrepared} from '../../../dist/climbing/approach-pathfinding.js';
 
@@ -22,6 +24,29 @@ export interface ApproachNetworkSource{
   shard(releaseId:string,shardId:string):Promise<Buffer>;
 }
 export class ApproachNetworkUnavailable extends Error{constructor(readonly code:string,readonly status:number){super(code);}}
+
+/** Read existing Rockdev paths through its existing provider credential; never read its database or
+ * persist a second trail network. A failed or truncated read leaves the current approach unchanged. */
+export class RockdevApproachTrails{
+  private readonly origin:string;
+  constructor(private readonly endpoint:{origin:string;token:string},private readonly request:typeof fetch=fetch){
+    const url=new URL(endpoint.origin);
+    if(!['http:','https:'].includes(url.protocol)||url.username||url.password||url.search||url.hash||url.pathname!=='/'||
+      endpoint.token.length<32||endpoint.token.length>4096||/[\s\x00-\x1f\x7f]/u.test(endpoint.token))throw Error('Invalid authored trail provider');
+    this.origin=url.origin;
+  }
+  async near(point:ApproachCoordinate):Promise<ApproachSection[]>{
+    const request=ApproachTrailRequestSchema.parse({requestId:randomUUID(),point}),signal=AbortSignal.timeout(CALL_TIMEOUT_MS);
+    const response=await this.request(this.origin+'/v1/providers/rockdb-explorer/approach-trails',{method:'POST',redirect:'error',signal,
+      headers:{authorization:'Bearer '+this.endpoint.token,'content-type':'application/json','cache-control':'no-store'},body:JSON.stringify(request)});
+    const proof=ApproachTrailProofSchema.parse(await boundedJson(response,4*1024*1024,signal)),{proofSha256,...unsigned}=proof,
+      issued=Date.parse(proof.issuedAt),expires=Date.parse(proof.expiresAt),now=Date.now();
+    if(canonicalJson(proof.request)!==canonicalJson(request)||digest(canonicalJson(unsigned))!==proofSha256||
+      issued>now+30_000||issued<now-120_000||expires<=now||expires<=issued||expires-issued>120_000)
+      throw new ApproachNetworkUnavailable('authored_trail_proof_invalid',502);
+    return proof.sections;
+  }
+}
 
 /** The geography service's `network.current`, `network.manifest` and
  * `network.shard` RPC, called as Rockdev's API calls them: one private HTTPS
@@ -97,9 +122,11 @@ export class ImportApproachNetwork{
   private readonly answers=new Map<string,{value:unknown;bytes:number}>();private answerBytes=0;
   private reportedMissing=false;
   private readonly budget:ApproachNetworkBudget;
-  constructor(private readonly source:ApproachNetworkSource,private readonly log:Log=event=>console.error(JSON.stringify(event)),budget:Partial<ApproachNetworkBudget>={}){
+  constructor(private readonly source:ApproachNetworkSource,private readonly log:Log=event=>console.error(JSON.stringify(event)),budget:Partial<ApproachNetworkBudget>={},
+    private readonly trails?:Pick<RockdevApproachTrails,'near'>){
     this.budget={...DEFAULT_APPROACH_NETWORK_BUDGET,...budget};
   }
+  async authoredTrails(point:ApproachCoordinate){return this.trails?this.trails.near(point):[];}
   async manifest(binding:ApproachNetworkBinding):Promise<ApproachNetworkManifest>{
     const key=`${binding.releaseId}:${binding.manifestSha256}`,cached=this.manifests.get(key);if(cached)return cached;
     const reply=await this.source.manifest(binding.releaseId),manifest=ApproachNetworkManifestSchema.parse(reply.manifest);
@@ -240,5 +267,8 @@ export async function approachNetworkFromEnvironment(readPrivate:(name:string,ma
   if(Boolean(origin)!==Boolean(tokenFile))throw Error('The approach network needs both CLIMBING_GEOGRAPHY_ORIGIN and CLIMBING_GEOGRAPHY_TOKEN_FILE');
   if(!origin||!tokenFile){log({event:'climbing-approach-network-unconfigured'});return undefined;}
   if(!isAbsolute(tokenFile))throw Error('CLIMBING_GEOGRAPHY_TOKEN_FILE must be an absolute path');
-  return new ImportApproachNetwork(new GeographyApproachNetworkClient({origin,token:(await readPrivate('CLIMBING_GEOGRAPHY_TOKEN_FILE',512)).trim()}),log,budget);
+  const providers=process.env.CLIMBING_SOURCES_FILE?z.object({providers:z.object({rockdev:z.object({origin:z.string(),token:z.string()})})})
+    .parse(JSON.parse(await readPrivate('CLIMBING_SOURCES_FILE',65_536))).providers:undefined;
+  return new ImportApproachNetwork(new GeographyApproachNetworkClient({origin,token:(await readPrivate('CLIMBING_GEOGRAPHY_TOKEN_FILE',512)).trim()}),log,budget,
+    providers?new RockdevApproachTrails(providers.rockdev):undefined);
 }

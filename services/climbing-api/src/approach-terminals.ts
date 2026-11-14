@@ -1,10 +1,10 @@
 import {createHash} from 'node:crypto';
-import {computeApproachTerminal,terminalAuthoredLines,terminalLine,APPROACH_TERMINAL_TRAIL_SNAP_METRES,type ApproachTerminal} from '../../../dist/climbing/approach-terminal.js';
-import {DEFAULT_APPROACH_SNAP_RADIUS_METRES,type ApproachCoordinate,type ApproachSection} from '../../../dist/climbing/approach-network.js';
+import {computeApproachTerminal,terminalAuthoredLines,terminalLine,APPROACH_TERMINAL_TRAIL_SNAP_METRES,APPROACH_TERMINAL_ROUTE_METRES,type ApproachTerminal} from '../../../dist/climbing/approach-terminal.js';
+import {DEFAULT_APPROACH_SNAP_RADIUS_METRES,approachMetres,type ApproachCoordinate,type ApproachSection} from '../../../dist/climbing/approach-network.js';
 import type {ClimbingRecord,RecordFields} from '../../../dist/climbing/model.js';
 import {canonicalValue,resolveRecordState,type RecordState} from '../../../dist/climbing/record-state.js';
 import type {SectorPolygon} from '../../../dist/map/approach-clip.js';
-import {authoredTrailLines} from './authored-parking-route.js';
+import {authoredTrailLines,authoredSectionTrailLines,authoredParkingRoute} from './authored-parking-route.js';
 import type {ImportApproachNetwork} from './approach-network-client.js';
 
 /** Approaches end on their sector's published outline, as stored geometry.
@@ -21,7 +21,7 @@ export type PublishedOutline={footprint:SectorPolygon;sha256:string};
 export type TerminalPlanEntry={approachId:string;sectorId:string;outcome:ApproachTerminal['outcome'];route:ApproachTerminal['route'];
   gapMetres:number|null;extensionId:string|null;changed:boolean;adopted:string[]};
 export type TerminalPlan={changed:Map<string,RecordState>;created:Set<string>;entries:TerminalPlanEntry[];parkings:{parkingId:string;distanceMetres:number|null;covered:boolean}[]};
-type Router=Pick<ImportApproachNetwork,'forLines'>;
+type Router=Pick<ImportApproachNetwork,'forLines'>&Partial<Pick<ImportApproachNetwork,'authoredTrails'>>;
 type Point=[number,number];
 
 /** A generated extension is an ordinary path segment, and access records require UUID segment identities: a stable
@@ -87,8 +87,24 @@ export async function planApproachTerminals(graph:ReadonlyMap<string,RecordState
     let connector:((from:Point,to:Point)=>ApproachCoordinate[]|undefined)|undefined,extensionSections:ApproachSection[]|undefined;
     const computedFirst=computeApproachTerminal(lines,outline.footprint,{trails:nearby,parkingConnector});
     let computed=computedFirst;
+    if(router?.authoredTrails&&computed.terminal.gapMetres!==null){
+      // The saved approach may traverse only the first part of a Rockdev trail. Its full current
+      // continuation lives in the editor's existing network, not in the owner's approach segment.
+      const sections=await router.authoredTrails(end as ApproachCoordinate);
+      nearby.push(...authoredSectionTrailLines(sections));
+      computed=computeApproachTerminal(lines,outline.footprint,{trails:nearby,parkingConnector});
+      if(computed.terminal.route==='TRAIL'&&computed.extension){
+        const followed=authoredParkingRoute(new Map(),end as Point,computed.extension.at(-1)!,'PUBLIC',
+          APPROACH_TERMINAL_TRAIL_SNAP_METRES,APPROACH_TERMINAL_ROUTE_METRES,sections);
+        const distinct=(points:ApproachCoordinate[])=>points.filter((point,i)=>i===0||approachMetres(point,points[i-1]!)>1e-6),
+          expected=distinct(computed.extension),actual=followed&&distinct(followed.coordinates);
+        if(followed&&actual?.length===expected.length&&actual.every((point,i)=>approachMetres(point,expected[i]!)<1e-3)){
+          computed={...computed,extension:followed.coordinates};extensionSections=followed.sections;
+        }
+      }
+    }
     // The way network is fetched only for a gap the trails and a short step do not already settle.
-    if(router&&computedFirst.terminal.gapMetres!==null&&computedFirst.terminal.route!=='TRAIL'){
+    if(router&&computed.terminal.gapMetres!==null&&computed.terminal.route!=='TRAIL'){
       const network=await router.forLines([[end as ApproachCoordinate,end as ApproachCoordinate]]);
       if(network){connector=(from,to)=>{const result=network.connect(from,to,DEFAULT_APPROACH_SNAP_RADIUS_METRES);extensionSections=result?.sections;return result?.coordinates;};
         computed=computeApproachTerminal(lines,outline.footprint,{trails:nearby,connect:connector,parkingConnector,
@@ -100,7 +116,7 @@ export async function planApproachTerminals(graph:ReadonlyMap<string,RecordState
     let touched=false;
     // The generated extension: created, rewritten in place, or archived when the walk no longer needs it.
     if(nextExtension&&computed.extension){
-      const fields=extensionFields(approach,sector.record.name,computed.extension,nextExtension,outline.sha256,computed.terminal.route==='OSM'&&extensionSections&&
+      const fields=extensionFields(approach,sector.record.name,computed.extension,nextExtension,outline.sha256,computed.terminal.route!=='FREE'&&extensionSections&&
         canonicalValue(extensionSections.flatMap((s,i)=>i?s.coordinates.slice(1):s.coordinates))===canonicalValue(computed.extension)?extensionSections:undefined,computed.freeConnectors),existing=graph.get(nextExtension);
       const {visibility:_visibility,...derivations}=fields;
       if(!existing){
