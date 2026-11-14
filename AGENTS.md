@@ -1,5 +1,14 @@
 # Rockexplorer
 
+Rocksuite is the official collective name for Rockingest, Rockexplorer, RockDev
+and RockDB; there is no fifth repository. Follow the accepted
+[climb delivery direction](https://github.com/Batestinha/rockingest/blob/main/docs/rocksuite-climb-delivery.md).
+Raw-fact interpretation and assembly into the shared climbing model move to
+Rockingest. Rockexplorer retains validation, permanent identity, authoritative
+records and human corrections. One climb is an import; genuine incompleteness
+is explicit, while unfinished work remains pending or failed. The existing
+source projector is legacy implementation awaiting a versioned migration.
+
 This repository owns the shared map, list, navigation and topo presentation and
 the shared geographic service used by Rockdev and Rockdb. Geographic datasets,
 published map layers, coordinate inspection, search, navigation assets, common

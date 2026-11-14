@@ -1,5 +1,12 @@
 # Rockexplorer
 
+Rockexplorer is part of **Rocksuite**, the collective name for Rockingest,
+Rockexplorer, RockDev and RockDB. Rocksuite has no separate repository.
+The [Rocksuite climbing model and delivery contract](https://github.com/Batestinha/rockingest/blob/main/docs/rocksuite-climb-delivery.md)
+assigns source interpretation and climb assembly to Rockingest, with Rockexplorer
+validating and maintaining the shared records. This accepted delivery redesign
+has not yet replaced the deployed source-projection implementation.
+
 Shared map, list and topo presentation for Rockdev and Rockdb. Application
 adapters provide records, map transport, authentication, offline storage and
 editing actions. This package has no dependency on either application's APIs or
