@@ -5,10 +5,14 @@
 RockSuite is the collective name for Rockingest, Rockexplorer, RockDev and RockDB,
 without a separate repository. Its shared climbing model is the suite's language.
 The [accepted climb delivery contract](https://github.com/Batestinha/rockingest/blob/main/docs/rocksuite-climb-delivery.md)
-moves the conversion of raw facts into that model to Rockingest. Rockexplorer
-validates and maintains delivered climbs without reconstructing their meaning
-or source hierarchy itself. The import unit is one climb, with its supporting
-context. A named genuinely incomplete climb may be imported with its omissions
+moves the conversion of **Raw Facts** into the **RockSuite Language** to
+Rockingest. Raw Facts are internal source observations, even after review;
+**RockSuite Records** are the assembled shared representation. Rockingest enforces
+the model and connected hierarchy before queueing one **RockSuite Climb** for
+delivery. Raw Fact delivery and receiver-side source repair are forbidden in the
+replacement contract. Rockexplorer checks and maintains delivered climbs without
+reconstructing their meaning or source hierarchy. The import unit is one climb,
+with its supporting context. A named genuinely incomplete climb may be imported with its omissions
 shown; unfinished extraction, reconciliation or topo work remains pending or
 failed. Grade and other characterisers can be added later.
 

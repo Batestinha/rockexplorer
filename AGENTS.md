@@ -3,8 +3,11 @@
 RockSuite is the official collective name for Rockingest, Rockexplorer, RockDev
 and RockDB; there is no fifth repository. Follow the accepted
 [climb delivery direction](https://github.com/Batestinha/rockingest/blob/main/docs/rocksuite-climb-delivery.md).
-Raw-fact interpretation and assembly into the shared climbing model move to
-Rockingest. Rockexplorer retains validation, permanent identity, authoritative
+**Raw Facts** remain internal to Rockingest. It assembles and validates
+**RockSuite Records** expressed in the **RockSuite Language**, delivering one
+**RockSuite Climb** with connected context. It must enforce those rules before
+delivery and never use this service as a source-assembly or correction step.
+Rockexplorer retains boundary validation, permanent identity, authoritative
 records and human corrections. One climb is an import; genuine incompleteness
 is explicit, while unfinished work remains pending or failed. The existing
 source projector is legacy implementation awaiting a versioned migration.
