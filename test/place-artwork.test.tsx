@@ -27,9 +27,9 @@ describe('place artwork',()=>{
     expect(placeArtwork({kind:'SEARCH_AREA',prospect:{origin:'MANUAL',target:'CLIFFS'}})).toBe('CLIFF_SEARCH_AREA');
     expect(placeArtworkPresentation.BOULDER_SEARCH_AREA.role).toBe('SEARCH');expect(placeArtworkPresentation.CLIFF_SEARCH_AREA.role).toBe('SEARCH');
   });
-  it('names the lifecycle stages without Scouted, and the machine status Opportunities',()=>{
+  it('names the development stages without Scouted, and the machine status Opportunities',()=>{
     expect(Object.keys(lifecyclePresentation)).not.toContain('SCOUTED');
-    expect(lifecyclePresentation.DEVELOPMENT_STARTED.label).toBe('In development · early');
+    expect(lifecyclePresentation.DEVELOPMENT_STARTED.label).toBe('Early');
     expect(candidateStatusPresentation.UNREVIEWED.label).toBe('Opportunities');
   });
   it('never draws a lifecycle badge on a search area or an opportunity',()=>{

@@ -38,7 +38,7 @@ describe('map legend',()=>{
     places:{kinds:['BOULDER','SECTOR','AREA','REGION'],containerColors:{SECTOR:'#F4511E'},parking:{checked:true,onChange(){}},approaches:true,footer:<p>app note</p>},
     groups:[{key:'opportunities',title:'Opportunities',body:<i/>}]}));
   const order=['data-legend-section="places"','data-legend-kind="BOULDER"',SKETCH_RING_LABEL.replace("'",'&#x27;'),'data-legend-kind="SECTOR"',SKETCH_OUTLINE_LABEL,'Sector access','Approach path · Rockdev','app note',
-    'data-legend-section="opportunities"','data-legend-section="lifecycle"','>In development · early<','data-legend-section="paths"'];
+    'data-legend-section="opportunities"','data-legend-section="lifecycle"','>Early<','data-legend-section="paths"'];
   const positions=order.map(label=>html.indexOf(label));
   expect(positions.every(index=>index>=0)).toBe(true);
   expect(positions).toEqual([...positions].sort((a,b)=>a-b));
@@ -52,7 +52,7 @@ describe('map legend',()=>{
  });
  it('leaves the sketch tier out when a map never shows it, and translates it otherwise',()=>{
   const plain=legend(explorerLegendContent({...content,places:{sketch:false},lifecycle:false}));
-  expect(plain).not.toContain('data-sketch=');expect(plain).not.toContain('Lifecycle stages');
+  expect(plain).not.toContain('data-sketch=');expect(plain).not.toContain('Development stages');
   const pt=renderToStaticMarkup(<ExplorerProvider t={key=>key} locale="pt-PT"><MapLegend open onOpenChange={()=>{}} content={{...content,groups:[placesLegendGroup()]}}/></ExplorerProvider>);
   expect(pt).toContain('Posição do esboço · por confirmar');expect(pt).toContain('Contorno do esboço · por confirmar');expect(pt).toContain('Estacionamento');
  });
