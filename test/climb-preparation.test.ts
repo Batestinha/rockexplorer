@@ -1,0 +1,50 @@
+import {randomUUID} from 'node:crypto';
+import {describe,it,expect} from 'vitest';
+import {RockSuiteClimbDeliverySchema,validateCurrentClimbDelivery,missingClimbElements} from '../src/climbing/climb-delivery.js';
+import {assertClimbingGraph} from '../src/climbing/model.js';
+import {newSourceRecord,newHumanRecord} from '../src/climbing/record-state.js';
+import {planSourceWithdrawal} from '../src/climbing/source-withdrawal.js';
+import {completeDelivery,preparedDelivery} from './fixtures/climb-delivery.js';
+import {emptySourceFields} from '../services/climbing-api/src/source-record.js';
+describe('current climb preparation gate',()=>{
+ it('decodes history but refuses a new upsert under historical preparation rules',()=>{expect(RockSuiteClimbDeliverySchema.safeParse(completeDelivery()).success).toBe(true);expect(()=>validateCurrentClimbDelivery(completeDelivery())).toThrow('rules_required');});
+ it('accepts one climb on its physical rock with verified preparation',()=>{const p=preparedDelivery();expect(validateCurrentClimbDelivery(p)).toEqual(p);assertClimbingGraph(p.records.map(r=>({...r.fields,id:r.id,revision:r.revision})));});
+ it('rejects missing physical rock, unfinished cleanup and unsupported map absence',()=>{let p=preparedDelivery();delete p.records.at(-1)!.fields.media[0]!.preparation;expect(()=>validateCurrentClimbDelivery(p)).toThrow('topo_preparation');
+  p=preparedDelivery();p.assembly.assessmentIds=[];expect(()=>validateCurrentClimbDelivery(p)).toThrow('absence_unverified');
+  p=preparedDelivery();p.records[3]!.fields.rock=undefined;expect(()=>validateCurrentClimbDelivery(p)).toThrow('rock_whereabouts');
+  p=preparedDelivery();p.records[3]!.fields.kind='CLIFF';expect(()=>validateCurrentClimbDelivery(p)).toThrow('physical_rock_kind');});
+ it('accepts unnamed, genuinely incomplete climbs only with located physical ownership and assessed omissions',()=>{const p=preparedDelivery(),c=p.records.at(-1)!;c.fields.name='';c.fields.media=[];c.fields.climb!.drawings=[];
+  const assessmentId=randomUUID();p.assembly.assessmentIds.push(assessmentId);
+  c.fields.climb!.omissions=missingClimbElements({...c.fields,id:c.id,revision:1}).map(element=>({element,reason:'Missing in the inspected source',assessmentId,
+   sourceDocumentId:p.sourceDocumentId,sourceSha256:p.sourceSha256,evidenceSha256:'e'.repeat(64)}));expect(()=>validateCurrentClimbDelivery(p)).not.toThrow();
+  c.fields.climb!.omissions.pop();expect(()=>validateCurrentClimbDelivery(p)).toThrow();});
+ it('withdraws source-only branches without losing identities and protects independent children',()=>{
+  const p=preparedDelivery(),states=new Map(p.records.map(r=>[r.id,newSourceRecord(r.id,{key:'rocksuite:'+p.sourceId+':'+r.id,revision:1,withdrawn:false,fields:r.fields,claimIds:r.evidenceIds})]));
+  const gone=planSourceWithdrawal(states,p.sourceId);expect(gone.changed.size).toBe(5);expect([...gone.changed.values()].every(s=>s.record.stage==='ARCHIVED')).toBe(true);
+  for(const [id,s] of gone.changed)expect(s.record.revision).toBe(states.get(id)!.record.revision+1);
+  const human=newHumanRecord({...p.records.at(-1)!.fields,id:'human-climb',revision:1});states.set(human.record.id,human);
+  const kept=planSourceWithdrawal(states,p.sourceId);expect([...kept.changed.keys()]).toEqual(['climb']);expect(kept.protectedIds).toEqual(['area','region','rock','sector']);
+ });
+ it('validates delivered metres and ranks lower exposure ahead of a shorter exposed approach',()=>{
+  const p=preparedDelivery(),sector=p.records.find(r=>r.id==='sector')!,ids=['long-low','short-high'];
+  for(const [i,id] of ids.entries()){
+   const assessmentId=randomUUID();p.assembly.assessmentIds.push(assessmentId);
+   const evidenceIds=[randomUUID()],fields=emptySourceFields('APPROACH',id);fields.parentId='area';fields.sectorId='sector';fields.sources=sector.fields.sources;
+   fields.sourceAccess={minutes:null,metres:i?100:1000,lineOrigin:null};
+   fields.approachClassification={schemaVersion:1,owner:'ROCKINGEST',recipe:'approach-classification-v1',assessmentId,
+    distance:{metres:i?100:1000,basis:'SOURCE_STATED',stars:i?3:2,evidenceIds},
+    exposure:{rating:i?'HIGH':'LOW',reason:'Source describes exposed scrambling on one path',evidenceIds},
+    steepness:{rating:'MODERATE',reason:'Source describes the slope',evidenceIds},
+    preference:{policy:'exposure-steepness-distance-v1',candidateIds:ids,rank:i+1,preferred:!i,uncertain:false}};
+   fields.approachPreference={preferred:!i,tier:i+1,revision:1};
+   p.records.push({id,revision:1,aliases:[],replaces:[],fields,evidenceIds});
+  }
+  sector.fields.container!.access!.approachIds=ids;
+  sector.fields.container!.access!.missing=['parking','parking_connection','sector_border'];
+  expect(()=>validateCurrentClimbDelivery(p)).not.toThrow();
+  p.records.at(-1)!.fields.approachClassification!.distance.metres=20;expect(()=>validateCurrentClimbDelivery(p)).toThrow('distance_mismatch');
+  p.records.at(-1)!.fields.approachClassification!.distance.metres=100;
+  p.records.at(-1)!.fields.approachClassification!.preference.rank=1;
+  p.records.at(-1)!.fields.approachPreference!.tier=1;expect(()=>validateCurrentClimbDelivery(p)).toThrow('calculation_mismatch');
+ });
+});

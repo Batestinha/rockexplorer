@@ -65,3 +65,4 @@ export * from './RopedDetails.js';
 export * from './FacilityDetails.js';
 
 export {ClimbDeliveryDetails} from './ClimbDeliveryDetails.js';
+export {IngestionDetails} from './IngestionDetails.js';

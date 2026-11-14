@@ -16,7 +16,7 @@ with its supporting context. A genuinely incomplete climb, including an unnamed 
 source-supported whereabouts and its omissions shown; unfinished extraction, reconciliation or topo work remains pending or
 failed. Grade and other characterisers can be added later.
 
-Version 1.27.0 implements this contract with climbing migration 018. The
+Version 1.27.0 introduced the climb boundary with climbing migration 018. The
 producer-owned assembler, byte staging and both application adapters must be
 upgraded together before runtime cutover is complete. Earlier implementation
 milestones below retain the history of the previous fact-delivery architecture.
@@ -34,6 +34,31 @@ The active kind set has no low cliff. Migration 018 converts current low-cliff
 records, corrections and contributions to BOULDER while preserving identity,
 children, media and original historical snapshots. Historical decoding happens
 after original content verification. New records have only PUBLIC visibility.
+
+Version 1.28.0 supplies the same `disciplineMix` in editor places and viewer
+details, calculated once from the complete authorized owner snapshot. A region,
+area or sector's ring includes its active unlocated children. Viewport bounds,
+pagination and opening a branch never change that whole-place summary. Archived,
+busted and merged-away branches do not contribute. Both applications preserve
+this value; only historical offline records without it calculate from their
+saved children. This is presentation of accepted records, not source assembly.
+
+Version 1.28.0 and migration 019 require preparation rules version 2 for new
+deliveries: a problem belongs to a boulder, and a route or pitch to a cliff.
+Each physical owner has supported whereabouts and connected sector, area and
+region context where established. Pitches retain their route association.
+Imported containers retain valid guidebook boundaries and original maps, or
+independently verified map absence. Rockingest checks boundaries against the
+owner's bounded inventory, including unrelated containers, before sealing.
+The owner checks the full graph again without clipping or regrouping imports.
+
+Topo photos carry the exact source, pages, original/output hashes and independent
+cleanup verification; their lines bind to the resulting photograph. Approach
+distance, steepness, exposure and preferred-route ranking are producer-owned
+records. Missing access and uncertain comparisons remain visible. The audited
+`withdraw-source` operator previews a source-scoped plan and requires its exact
+hash to apply; changed records advance ordinary replica revisions. Identities,
+history, media evidence and independent human edits are preserved.
 
 ## Existing implementation
 

@@ -4,11 +4,12 @@ import {readFile,readdir} from 'node:fs/promises';
 import pg from 'pg';
 import {ClimbingStore} from '../src/store.js';
 import {ClimbLedger} from '../src/climb-ledger.js';
-import {completeDelivery} from '../../../test/fixtures/climb-delivery.js';
+import {preparedDelivery as completeDelivery} from '../../../test/fixtures/climb-delivery.js';
 import {canonicalHash} from '../src/canonical-hash.js';
 import {missingClimbElements,type RockSuiteClimbDelivery} from '../../../src/climbing/climb-delivery.js';
 import {newHumanRecord} from '../../../src/climbing/record-state.js';
 import {emptySourceFields} from '../src/source-record.js';
+import {withdrawSource} from '../src/withdraw-source.js';
 
 const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
 (connectionString?describe:describe.skip)('RockSuite acceptance and reconciliation',()=>{
@@ -19,7 +20,7 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
     if(url.hostname!=='127.0.0.1'||url.pathname!=='/climbing_test')throw Error('An isolated database is required');
     admin=new pg.Pool({connectionString});database='climb_delivery_'+randomUUID().replaceAll('-','');
     await admin.query(`CREATE DATABASE ${database}`);url.pathname='/'+database;
-    pool=new pg.Pool({connectionString:url.href});await pool.query('CREATE EXTENSION postgis');
+    pool=new pg.Pool({connectionString:url.href,options:'-c jit=off'});await pool.query('CREATE EXTENSION postgis');
     const directory=new URL('../../../db/climbing/',import.meta.url);
     for(const name of (await readdir(directory)).filter(n=>/^\d+_.*\.sql$/u.test(n)).sort()){
       if(name==='018_rocksuite_climbs.sql'){
@@ -37,6 +38,20 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
   afterAll(async()=>{await pool?.end();if(admin&&database){await admin.query(`DROP DATABASE ${database}`);await admin.end();}});
   const next=(p:RockSuiteClimbDelivery)=>({...structuredClone(p),revision:p.revision+1,previousRevisionId:p.revisionId,
     idempotencyKey:randomUUID(),revisionId:randomUUID(),records:p.records.map(r=>({...structuredClone(r),revision:r.revision+1}))});
+
+  it('withdraws a source atomically through audited revisions and rejects a stale preview',async()=>{
+    const p=JSON.parse(JSON.stringify(completeDelivery(),(_key,value)=>typeof value==='string'&&['climb','rock','sector','area','region'].includes(value)?'reset-'+value:value)) as RockSuiteClimbDelivery;
+    await ledger.receive(p);
+    const mutation=randomUUID(),reason='Synthetic source rebuild',preview=await withdrawSource(pool,p.sourceId,mutation,reason);
+    expect(preview.applied).toBe(false);expect(preview.changes).toHaveLength(5);
+    await expect(withdrawSource(pool,p.sourceId,mutation,reason,'0'.repeat(64))).rejects.toThrow('snapshot changed');
+    const result=await withdrawSource(pool,p.sourceId,mutation,reason,preview.planSha256);expect(result.applied).toBe(true);
+    expect(await withdrawSource(pool,p.sourceId,mutation,reason,preview.planSha256)).toMatchObject({replayed:true});
+    const rows=(await pool.query("SELECT state FROM climbing.records WHERE id=ANY($1::text[])",[p.records.map(r=>r.id)])).rows;
+    expect(rows.every(r=>r.state.record.stage==='ARCHIVED'&&r.state.record.revision===2)).toBe(true);
+    expect(await store.importSummary(p.sourceId)).toMatchObject({imported:0});
+    expect((await pool.query("SELECT count(*)::int n FROM climbing.changes WHERE mutation_id=$1 AND operation='SOURCE_WITHDRAWAL'",[mutation])).rows[0].n).toBe(5);
+  });
   const withdraw=(p:RockSuiteClimbDelivery)=>({...next(p),operation:'WITHDRAW' as const,approvals:[],
     withdrawal:{kind:'SOURCE_RETIRED' as const,requestId:randomUUID(),actorId:randomUUID(),reason:'Synthetic retirement'},
     releaseContextIds:p.records.filter(r=>r.id!==p.climbId).map(r=>r.id)});
@@ -51,7 +66,7 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
     expect(proof.verify).toHaveBeenCalledTimes(calls);
     const failed=next(p);await expect(ledger.receive(failed)).rejects.toThrow('Producer now unavailable');
     expect((await store.record(p.climbId,['PUBLIC'])).revision).toBe(1);
-    expect((await pool.query('SELECT count(*)::int n FROM climbing.climb_deliveries')).rows[0].n).toBe(1);
+    expect((await pool.query('SELECT count(*)::int n FROM climbing.climb_deliveries WHERE source_id=$1',[p.sourceId])).rows[0].n).toBe(1);
     const revision=next(p);revision.records.find(r=>r.id===p.climbId)!.fields.description='Later enrichment';
     await ledger.receive(revision);expect(await store.importSummary(p.sourceId)).toMatchObject({imported:1});
     // A neighbour reuses context; withdrawing one climb must retain it.
@@ -73,13 +88,15 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
     expect((await pool.query("SELECT count(*)::int n FROM climbing.records WHERE id='orphan'")).rows[0].n).toBe(0);
   });
   it('counts an unnamed problem with vague whereabouts once, then enriches the same identity',async()=>{
-    const p=completeDelivery(),c=p.records.at(-1)!;
-    c.id='unnamed-located';c.aliases=[c.id];p.climbId=c.id;p.records=[c];
-    c.fields.name='';c.fields.parentId=null;c.fields.spatial={point:null,footprint:null,precision:'UNKNOWN',horizontalUncertaintyMetres:null,evidenceIds:[]};c.fields.media=[];
-    c.fields.climb={schemaVersion:1,sectorId:null,areaId:null,regionId:null,rockId:null,routeId:null,drawings:[],omissions:[],
+    const p=completeDelivery(),c=p.records.at(-1)!,rock=p.records.find(r=>r.id==='rock')!;
+    rock.id='unnamed-rock';rock.aliases=[rock.id];rock.fields.parentId=null;
+    c.id='unnamed-located';c.aliases=[c.id];p.climbId=c.id;p.records=[c,rock];
+    c.fields.name='';c.fields.parentId=rock.id;c.fields.spatial={point:null,footprint:null,precision:'UNKNOWN',horizontalUncertaintyMetres:null,evidenceIds:[]};c.fields.media=[];
+    c.fields.climb={schemaVersion:1,ownership:'ROCK',sectorId:null,areaId:null,regionId:null,rockId:rock.id,routeId:null,drawings:[],omissions:[],
       locationHint:{description:'Pedra do Urso, Sector Tubarão',evidenceIds:c.evidenceIds}};
     const assessmentId=randomUUID();p.assembly.assessmentIds=[assessmentId];
     c.fields.climb.omissions=missingClimbElements({...c.fields,id:c.id,revision:1}).map(element=>({element,reason:'Verified source absence',sourceDocumentId:p.sourceDocumentId,sourceSha256:p.sourceSha256,assessmentId,evidenceSha256:'b'.repeat(64)}));
+    rock.fields.parentOmission=c.fields.climb.omissions.find(o=>o.element==='sector')!;
     const receipt=await ledger.receive(p);expect(receipt.complete).toBe(false);
     expect(await store.importSummary(p.sourceId)).toMatchObject({imported:1,complete:0,incomplete:1});
     const enriched=next(p);enriched.records[0]!.fields.name='Later established name';
@@ -91,6 +108,7 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
   it('keeps human edits available while a producer proof is slow',async()=>{
     const p=JSON.parse(JSON.stringify(completeDelivery(),(_key,value)=>typeof value==='string'&&['climb','rock','sector','area','region'].includes(value)?'slow-'+value:value)) as RockSuiteClimbDelivery;
     p.sourceId=randomUUID();for(const r of p.records)r.fields.sources=r.fields.sources.map(s=>({...s,sourceId:p.sourceId}));
+    for(const r of p.records)for(const m of r.fields.media)if(m.preparation)m.preparation.sourceId=p.sourceId;
     let release!:()=>void,started!:()=>void;
     const held=new Promise<void>(resolve=>{release=resolve;}),checking=new Promise<void>(resolve=>{started=resolve;});
     const delayed=new ClimbLedger(pool,store,{verify:async()=>{started();await held;return {verified:true};}});
@@ -111,7 +129,7 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
   it('keeps explicit climb ancestry coherent when an editor moves its rock',async()=>{
     const rock=await store.record('rock',['PUBLIC']);
     await store.edit(actor,rock.id,{mutationId:randomUUID(),expectedRevision:rock.revision,patch:{parentId:'legacy-sector'},reset:[]});
-    expect(await store.record('neighbour',['PUBLIC'])).toMatchObject({parentId:'legacy-sector',climb:{sectorId:'legacy-sector',areaId:'legacy-area',regionId:'legacy-region'}});
+    expect(await store.record('neighbour',['PUBLIC'])).toMatchObject({parentId:rock.id,climb:{sectorId:'legacy-sector',areaId:'legacy-area',regionId:'legacy-region'}});
   });
   it('reconciles canonical imports after a merge while preserving both immutable receipts',async()=>{
     const p=JSON.parse(JSON.stringify(completeDelivery(),(_key,value)=>typeof value==='string'&&['climb','rock','sector','area','region'].includes(value)?'merge-'+value:value)) as RockSuiteClimbDelivery;
@@ -124,7 +142,7 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
       .replaceAll('ON DATABASE climbing',`ON DATABASE ${database}`);
     await pool.query(grants);
     const runtimeUrl=new URL(connectionString!);runtimeUrl.pathname='/'+database;
-    const runtime=new pg.Pool({connectionString:runtimeUrl.href,options:'-c role=climbing_runtime'});
+    const runtime=new pg.Pool({connectionString:runtimeUrl.href,options:'-c role=climbing_runtime -c jit=off'});
     try{
       await new ClimbingStore(runtime).merge(actor,{mutationId:randomUUID(),sourceId:other.climbId,targetId:p.climbId,expectedSourceRevision:1,expectedTargetRevision:1,choices:{}});
     }finally{await runtime.end();}

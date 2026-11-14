@@ -126,7 +126,7 @@ export function resolveRecordState(state:RecordState):ClimbingRecord{
   // stated earlier instead of keeping ones that no longer reproduce the line.
   if(Object.hasOwn(state.corrections,'line')&&!Object.hasOwn(state.corrections,'pathSections'))delete fields.pathSections;
   if(stated&&!Object.hasOwn(stated,'pathSections')&&!Object.hasOwn(state.corrections,'pathSections')&&!Object.hasOwn(state.derivations??{},'pathSections'))delete fields.pathSections;
-  for(const field of ['roped','route','pitch','cliff','facility'] as const)if(stated&&!Object.hasOwn(stated,field)&&!Object.hasOwn(state.corrections,field)&&!Object.hasOwn(state.derivations??{},field))delete fields[field];
+  for(const field of ['roped','route','pitch','cliff','facility','climb','rock','container','approachClassification'] as const)if(stated&&!Object.hasOwn(stated,field)&&!Object.hasOwn(state.corrections,field)&&(assembled||!Object.hasOwn(state.derivations??{},field)))delete fields[field];
   if(active.length){
     if(!Object.hasOwn(state.corrections,'sources'))fields.sources=active.flatMap(c=>c.fields.sources)
       .filter((s,i,all)=>all.findIndex(other=>other.sourceId===s.sourceId&&other.subjectId===s.subjectId)===i);
@@ -143,7 +143,7 @@ export function resolveRecordState(state:RecordState):ClimbingRecord{
     if(!Object.hasOwn(state.corrections,'characteristics'))fields.characteristics=[];
     if(!Object.hasOwn(state.corrections,'media'))fields.media=[];
     if(!Object.hasOwn(state.corrections,'grade'))fields.grade=null;
-    for(const field of ['roped','route','pitch','cliff','facility'] as const)if(!Object.hasOwn(state.corrections,field))delete fields[field];
+    for(const field of ['roped','route','pitch','cliff','facility','rock','container','approachClassification'] as const)if(!Object.hasOwn(state.corrections,field))delete fields[field];
     if(!Object.keys(state.corrections).length)fields.stage='ARCHIVED';
     else if(!Object.hasOwn(state.corrections,'stage'))fields.stage='POTENTIAL_UNVISITED';
   }
@@ -156,17 +156,13 @@ export function resolveRecordState(state:RecordState):ClimbingRecord{
       return {...media,...(visibility?{visibility}:{})};
     });
     fields.media=[...new Map([...fields.media.filter(media=>!managed.has(media.id)),...available].map(media=>[media.id,media])).values()];
-    // A place merged from several source places may bring each one's guide maps: it shows the first three maps (in
-    // snapshot order) rather than refusing the record, which would stop the provider's media sync for every place.
-    const maps:string[]=[];for(const media of fields.media)if(media.kind==='SOURCE_MAP'&&media.source&&!maps.includes(media.source.mapId))maps.push(media.source.mapId);
-    if(maps.length>3){const kept=new Set(maps.slice(0,3));fields.media=fields.media.filter(media=>media.kind!=='SOURCE_MAP'||!media.source||kept.has(media.source.mapId));}
     fields.presentation??={mediaOrder:[],numberingRevision:0,numberingPending:false,stableCode:null,photoId:null,documentId:null};
     if(fields.presentation){const ids=new Set(fields.media.map(media=>media.id)),order=fields.presentation.mediaOrder.filter(id=>ids.has(id));
       fields.presentation={...fields.presentation,mediaOrder:[...order,...fields.media.map(media=>media.id).filter(id=>!order.includes(id))]};}
   }
   // Only the owner writes an approach's terminal. Its generated extension, and any extension people have since edited
   // (adopted), follow the authored segments: the extension is always the last.
-  if(fields.kind==='APPROACH'&&state.derivations?.approachTerminal){
+  if(fields.kind==='APPROACH'&&!fields.approachClassification&&state.derivations?.approachTerminal){
     const terminal=state.derivations.approachTerminal,owned=new Set([...terminal.adoptedIds??[],...terminal.extensionId?[terminal.extensionId]:[]]);
     const authored=fields.segmentIds.filter(id=>!owned.has(id)),walk=[...authored,...terminal.adoptedIds??[]];
     // A cut computed for other segments (they changed since the owner's last pass) is not shown: the walk is drawn
@@ -175,7 +171,7 @@ export function resolveRecordState(state:RecordState):ClimbingRecord{
       &&(!terminal.adoptedJoins||terminal.adoptedJoins.every(join=>join.nextSegment<walk.length));
     if(fits)fields.approachTerminal=terminal;else delete fields.approachTerminal;
     fields.segmentIds=fits?[...walk,...terminal.extensionId?[terminal.extensionId]:[]]:walk;
-  }else delete fields.approachTerminal;
+  }else if(!fields.approachClassification)delete fields.approachTerminal;
   if(fields.kind==='PARKING'&&state.derivations?.parkingRoad)fields.parkingRoad=state.derivations.parkingRoad;else delete fields.parkingRoad;
   return ClimbingRecordSchema.parse({...resolveClimbingGrade(fields),id:state.record.id,revision:state.record.revision+1});
 }

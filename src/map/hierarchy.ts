@@ -1,4 +1,5 @@
 import type {FacilityDetails} from '../climbing/facility.js';
+import type {DisciplineMix} from './discipline-mix.js';
 import {administrativeKeepOpen,collapseAdministrativeAreas,collapseOverlappingNodes,type MarkerFamily} from './marker-collapse.js';
 import type {AdministrativeAssignment} from './administrative-areas.js';
 import {containerZoomSteps,type ContainerScreen} from './container-zoom.js';
@@ -13,6 +14,8 @@ export type HierarchyPlace={placeId:string;parentPlaceId:string|null;name:string
   sketch?:boolean|undefined;
   facility?:FacilityDetails|undefined;
   protectionStyle?:'SPORT'|'TRAD'|'MIXED'|'UNKNOWN'|undefined;
+  /** Complete active subtree from the owner, including children without coordinates. */
+  disciplineMix?:DisciplineMix|undefined;
   /** A sketch point more than VERY_ROUGH_METRES in doubt (isVeryRough): shown faded with a dashed ring, inside its sector. */
   veryRough?:boolean|undefined;
   /** Its country and region (useAdministrativePlaces): at far zooms the map collapses into these. */

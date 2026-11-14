@@ -5,6 +5,7 @@ import {OptionalPathNameSchema,PatchPathNameSchema} from './path-name.js';
 import {IsoDateTimeSchema,UuidSchema} from './source-common.js';
 import {ApproachCoordinateSchema,ApproachNetworkBindingSchema,ApproachSectionSchema,approachLength,joinApproachCoordinates} from './approach-network.js';
 import {CharacteristicFilterQuerySchema,CharacteristicStarsSchema,approachDistanceCharacteristic} from './characteristics.js';
+import {ApproachClassificationSchema} from './ingestion-preparation.js';
 import {RockdevParkingRecordSchema,RockdevParkingCreateRequestSchema,RockdevParkingUpdateRequestSchema,
   RockdevAccessRetireRequestSchema,RockdevApproachRouteRecordSchema} from './access-legacy.js';
 import {ApproachAuthoredCharacteristicSchema,ApproachSegmentInputSchema,ApproachSegmentRecordSchema} from './access-v2.js';
@@ -27,6 +28,7 @@ export const ApproachPathRecordV3Schema=ApproachPathInputV3Schema.omit({characte
     status:z.enum(['ACTIVE','NEEDS_REVIEW']),observedAt:IsoDateTimeSchema.nullable(),actorUserId:UuidSchema.nullable()}).strict()).max(2),
   retiredAt:IsoDateTimeSchema.optional(),
   exposure:ApproachExposureObservationSchema.nullable().optional(),
+  classification:ApproachClassificationSchema.optional(),
   distanceRating:z.object({stars:CharacteristicStarsSchema,geometryRevision:Revision,observedAt:IsoDateTimeSchema,actorUserId:UuidSchema}).strict().nullable().optional(),
   sectorBindings:z.array(z.object({sectorId:UuidSchema,geometryRevision:Revision,coordinate:ApproachCoordinateSchema,
     status:z.enum(['BOUND','NEEDS_REVIEW'])}).strict()).max(4096).optional(),
@@ -126,7 +128,9 @@ export const ApproachQueryV3Schema=z.object({characteristicFilters:Characteristi
   .refine(q=>q.characteristicFilters.every(f=>['APPROACH_DISTANCE','APPROACH_STEEPNESS','APPROACH_SAFETY'].includes(f.key)),
     'Only complete approach path characteristics apply to this query');
 export function matchesApproachPathFiltersV3(path:ApproachPathRecordV3,filters:z.infer<typeof CharacteristicFilterQuerySchema>):boolean{
-  return filters.every(f=>{const value=f.key==='APPROACH_DISTANCE'?(path.distanceRating?.geometryRevision===path.geometryRevision?{stars:path.distanceRating.stars}:approachDistanceCharacteristic(path.distanceMetres)):
+  return filters.every(f=>{const value=f.key==='APPROACH_DISTANCE'?(path.classification?
+    (path.classification.distance.stars===null?undefined:{stars:path.classification.distance.stars}):
+    path.distanceRating?.geometryRevision===path.geometryRevision?{stars:path.distanceRating.stars}:approachDistanceCharacteristic(path.distanceMetres)):
     path.characteristics.find(c=>c.key===f.key&&c.status==='ACTIVE'&&c.geometryRevision===path.geometryRevision)?.value;
     return value!==undefined&&(!('acceptedStars' in f)||!f.acceptedStars||f.acceptedStars.includes(value.stars));});
 }

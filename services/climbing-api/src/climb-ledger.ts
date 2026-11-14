@@ -1,6 +1,6 @@
 import {randomUUID} from 'node:crypto';
 import type {Pool} from 'pg';
-import {RockSuiteClimbDeliverySchema,RockSuiteClimbReceiptSchema,missingClimbElements,
+import {RockSuiteClimbDeliverySchema,validateCurrentClimbDelivery,RockSuiteClimbReceiptSchema,missingClimbElements,
   type RockSuiteClimbDelivery} from '../../../dist/climbing/climb-delivery.js';
 import {canonicalHash} from './canonical-hash.js';
 import {SourceLedgerConflict} from './source-ledger.js';
@@ -20,6 +20,7 @@ export class ClimbLedger{
     const payload=RockSuiteClimbDeliverySchema.parse(raw),hash=canonicalHash(payload);
     const replay=await this.receipt(payload.idempotencyKey,hash);
     if(replay)return replay;
+    validateCurrentClimbDelivery(payload);
     // Network proof checks must not hold the shared climbing write lock. The
     // immutable receipt and revision are checked again after acquiring it.
     const proof=await this.proof.verify(payload);

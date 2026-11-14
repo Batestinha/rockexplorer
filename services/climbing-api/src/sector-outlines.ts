@@ -87,7 +87,7 @@ export function outlinesMayChange(current:ReadonlyMap<string,RecordState>,change
     // shaped by its members (automatic, or imported) rather than by its stored polygon.
     const signature=(r:ClimbingRecord|undefined)=>r&&[r.kind,r.parentId,r.stage==='ARCHIVED',r.visibility,r.spatial.point,
       r.spatial.precision==='SKETCH'||(r.spatial.horizontalUncertaintyMetres??0)>ROUGH_POSITION_METRES,
-      container(r)?[r.spatial.footprint,r.generated,r.sources.length>0,r.grouping?.membership??'AUTOMATIC']:null];
+      container(r)?[r.spatial.footprint,r.generated,r.sources.length>0,r.grouping?.membership??'AUTOMATIC',r.container]:null];
     if(canonicalValue(signature(previous))!==canonicalValue(signature(record)))return true;
   }
   return false;
@@ -108,9 +108,9 @@ export async function markOutlinesDirty(db:Pick<PoolClient,'query'>,mutationId:s
  */
 export async function sectorOutlines(db:Pick<PoolClient,'query'>,records:readonly ClimbingRecord[],
   visibilities:readonly Visibility[],includeArchived=false,cacheOwner:object=db):Promise<ClimbingRecord[]>{
-  const containers=records.filter(r=>['SECTOR','AREA','REGION'].includes(r.kind));
+  const containers=records.filter(r=>!r.container&&['SECTOR','AREA','REGION'].includes(r.kind));
   // A rough boulder alone still needs the outlines: they work out the anchor it is drawn near.
-  if(!containers.length&&!records.some(r=>['BOULDER'].includes(r.kind)&&r.spatial.point&&
+  if(!containers.length&&!records.some(r=>!r.rock&&['BOULDER'].includes(r.kind)&&r.spatial.point&&
     (r.spatial.precision==='SKETCH'||(r.spatial.horizontalUncertaintyMetres??0)>ROUGH_POSITION_METRES)))return [...records];
   if(containers.length>50_000)throw Error('Place outlines exceed their input bound');
   // A place in use has one outline everywhere. The editor also sees archived places, but what was archived
@@ -119,6 +119,9 @@ export async function sectorOutlines(db:Pick<PoolClient,'query'>,records:readonl
   const active=await outlineShapes(db,visibilities,false,cacheOwner);
   const editor=includeArchived?await outlineShapes(db,visibilities,true,cacheOwner):active;
   return records.map(record=>{
+    // Rockingest has already validated guidebook boundaries. Reading a source
+    // record must not regroup it or fabricate an outline when none was supplied.
+    if(record.container||record.rock)return record;
     const shape=record.stage==='ARCHIVED'?editor.get(record.id):active.get(record.id)??editor.get(record.id);
     // A rough boulder drawn nearer its anchor is shown as provisional: a sketch placement, not its real position.
     if(shape&&!('footprint' in shape))return {...record,spatial:{...record.spatial,point:structuredClone(shape.point),precision:'SKETCH'}};
@@ -135,6 +138,9 @@ async function computeOutlineRows(db:Pick<PoolClient,'query'>,visibilities:reado
     visible AS MATERIALIZED (
       SELECT id,state->'record' r FROM climbing.records
       WHERE id IN(SELECT id FROM climbing.${readable}($1::text[]))
+    ), guidebook AS MATERIALIZED (
+      SELECT id,r,ST_SetSRID(ST_GeomFromGeoJSON(NULLIF(r#>'{spatial,footprint}','null'::jsonb)),4326) footprint
+      FROM visible WHERE r ? 'container'
     ), siblings AS (
       -- Every container of one kind shares one partition: sectors of different areas, like siblings,
       -- never cover the same ground. Nesting below then keeps each child inside its parent.
@@ -343,6 +349,9 @@ async function computeOutlineRows(db:Pick<PoolClient,'query'>,visibilities:reado
         HAVING count(*)<ST_NumGeometries(a.footprint)),a.footprint) END footprint
       FROM assembled a JOIN wrapped w USING(id)
     ) SELECT id,ST_AsGeoJSON(point,17)::jsonb point,ST_AsGeoJSON(footprint,17)::jsonb footprint,NULL::text parent,NULL::text role,NULL::jsonb given FROM published
+      WHERE id NOT IN(SELECT id FROM guidebook)
+      UNION ALL SELECT id,coalesce(NULLIF(r#>'{spatial,point}','null'::jsonb),ST_AsGeoJSON(ST_PointOnSurface(footprint),17)::jsonb),
+        r#>'{spatial,footprint}',NULL::text,NULL::text,NULL::jsonb FROM guidebook WHERE footprint IS NOT NULL
       -- Rough boulders drawn nearer their anchor than their calculation put them.
       UNION ALL SELECT id,ST_AsGeoJSON(point,17)::jsonb,NULL::jsonb,NULL::text,NULL::text,NULL::jsonb FROM located WHERE NOT very AND NOT ST_Equals(point,given)
       -- Very rough boulders and their sectors' other boulders, which spreadVeryRough() places inside the outline.
@@ -438,7 +447,7 @@ async function outlineShapes(db:Pick<PoolClient,'query'>,visibilities:readonly V
     const key=await fullFingerprint();memo.set(scope,{sequence,key});return key;};
   const fullFingerprint=async()=>(await db.query<{key:string}>(`WITH visible AS(
     SELECT id,state->'record' r FROM climbing.records WHERE id IN(SELECT id FROM climbing.${readable}($1::text[]))
-  ) SELECT md5(coalesce(jsonb_agg(jsonb_build_array(id,r->'kind',r->'parentId',r->'generated',r->'sources',r->'grouping',
+  ) SELECT md5(coalesce(jsonb_agg(jsonb_build_array(id,r->'kind',r->'parentId',r->'generated',r->'sources',r->'grouping',r->'container',
     CASE WHEN (r->>'generated')::boolean AND r->'sources'='[]'::jsonb AND coalesce(r#>>'{grouping,membership}','AUTOMATIC')='AUTOMATIC'
       AND r->>'kind' IN('SECTOR','AREA','REGION') THEN NULL ELSE r->'spatial' END) ORDER BY id)::text,'[]')) key
     FROM visible WHERE r->>'kind' IN('SECTOR','AREA','REGION','BOULDER')`,[visibilities])).rows[0]!.key;

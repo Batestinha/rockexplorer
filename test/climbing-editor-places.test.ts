@@ -3,6 +3,7 @@ import {createHash} from 'node:crypto';
 import {ClimbingRecordSchema,type ClimbingRecord} from '../src/climbing/model.js';
 import {ClimbingExplorerIndex} from '../src/climbing/explorer.js';
 import {ClimbingEditorPlacesIndex} from '../src/climbing/editor-places.js';
+import {disciplineMixes} from '../src/map/discipline-mix.js';
 const hash=(value:unknown)=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
 function record(id:string,kind:ClimbingRecord['kind'],parentId:string|null=null):ClimbingRecord{
   return ClimbingRecordSchema.parse({id,kind,parentId,revision:4,name:id,description:'',visibility:'PUBLIC',stage:'SCOUTED',generated:false,
@@ -16,6 +17,23 @@ function index(rows:ClimbingRecord[],epoch='one'){
     new Map([['saved-cliff','cliff']]),epoch));
 }
 describe('shared editor place presentation',()=>{
+  it('gives editor viewports and viewer detail the same complete discipline mix, including unlocated cliffs',()=>{
+    const rows=records(),boulder=rows[3]!;
+    boulder.spatial.point={type:'Point',coordinates:[-9,38]};
+    const cliff=record('unlocated-cliff','CLIFF','sector');cliff.cliff={schemaVersion:1,heightMetres:null,aspectDegrees:null,notes:'',routeKinds:['sport','trad']};rows.push(cliff);
+    const archived=record('archived-cliff','CLIFF','sector');archived.stage='ARCHIVED';rows.push(archived);
+    const busted=record('busted-sector','SECTOR','nested');busted.stage='BUSTED';rows.push(busted,record('inactive-rock','BOULDER',busted.id));
+    const merged=record('merged-rock','BOULDER','sector');rows.push(merged);
+    const explorer=new ClimbingExplorerIndex(rows.map(record=>({record,updatedAt:'2026-11-14T00:00:00.000Z'})),new Map([['merged-rock','cliff']]),'same-epoch');
+    const owner=new ClimbingEditorPlacesIndex(explorer),mix={BOULDERING:1,SPORT:1,TRAD:1,UNKNOWN:0};
+    const page=owner.page({view:'VIEWPORT',west:-10,south:37,east:-8,north:39,zoom:10,limit:4},hash);
+    expect(page.places.some(p=>p.placeId===cliff.id)).toBe(false);
+    for(const id of ['root','nested','sector']){
+      expect(explorer.item(id)?.details.disciplineMix).toEqual(mix);
+      expect(owner.detail(id)?.place.disciplineMix).toEqual(mix);
+      expect(disciplineMixes(page.places).get(id)).toEqual(mix);
+    }
+  });
   it('publishes grouped map views in the editor-places.v1 node shape (a 400 on every grouped view, 2026-11-12)',()=>{
     const rows=records();
     for(const [i,[x,y]] of [[-9,38],[-9.0001,38],[-9.0002,38.0001]].entries()){const r=record('area-'+i,'AREA','root');r.stage='DEVELOPMENT_ADVANCED';

@@ -20,6 +20,7 @@ import {applyPlaceCommand} from '../../../dist/climbing/place-command-state.js';
 import {placeCreationRecord} from '../../../dist/climbing/place-command.js';
 import {AccessCommandSchema,type AccessCommand} from '../../../dist/climbing/access-command.js';
 import {reduceAccessCommand} from '../../../dist/climbing/access-state.js';
+import {assertImportedBoundaries} from '../../../dist/climbing/imported-boundaries.js';
 import {parentCandidates} from '../../../dist/climbing/parent-candidates.js';
 import {sourceReview} from '../../../dist/climbing/source-review.js';
 import {sectorOutlines,outlinesMayChange,markOutlinesDirty} from './sector-outlines.js';
@@ -392,7 +393,13 @@ export class ClimbingStore{
         if(selected.size>50000)throw Error('Climb assembly snapshot exceeds its record bound');
       }
       const heads=(await client.query('SELECT climb_id,revision,revision_id,operation,context_ids FROM climbing.climb_heads WHERE source_id=$1',[sourceId])).rows;
+      // Boundary checks need unrelated neighbours too. Keep this read-only
+      // inventory separate from source claims so it cannot be retired as context.
+      const boundaryRecords=[...states.values()].map(s=>s.record).filter(r=>
+        ['REGION','AREA','SECTOR'].includes(r.kind)&&r.stage!=='ARCHIVED'&&r.stage!=='BUSTED');
+      if(boundaryRecords.length>50000)throw Error('Climb boundary inventory exceeds its record bound');
       const result={sourceId,aliases:[...aliases].filter(([,id])=>selected.has(id)),
+        boundaryRecords,
         records:[...selected].flatMap(id=>{const s=states.get(id);return s?[{...s,
           independent:s.createdByHuman||Object.keys(s.corrections).length>0||s.contributions.some(c=>!c.withdrawn&&!isClimbSourceContribution(c.key,sourceId,c.fields))}]:[];}),heads,
         imports:heads.filter(h=>h.operation==='UPSERT').flatMap(h=>{const r=states.get(h.climb_id)?.record;return r&&r.stage!=='ARCHIVED'?[{id:r.id,complete:missingClimbElements(r).length===0}]:[];})};
@@ -455,7 +462,11 @@ export class ClimbingStore{
       const next=contribute(before,{...old,revision:old.revision+1,withdrawn:true});
       changed.set(retirement.id,{...next,record:{...next.record,revision:before.record.revision+1}});
     }
+    if(payload.operation==='UPSERT')assertImportedBoundaries([...new Map([...current,...changed]).values()].map(s=>s.record),new Set(payload.records.map(r=>r.id)));
     await this.persistGraph(client,{id:'service:rockingest',decisionId:payload.assembly.id},payload.idempotencyKey,current,changed,adopted,'CLIMB_DELIVERY');
+  }
+  async withdrawSource(client:PoolClient,actor:CoreActor,mutationId:string,current:Map<string,RecordState>,changed:Map<string,RecordState>){
+    await this.persistGraph(client,actor,mutationId,current,changed,new Map(),'SOURCE_WITHDRAWAL');
   }
   async projectSources(client:PoolClient,actor:CoreActor,mutationId:string,inputs:readonly SourceContribution[],snapshot?:SourceSnapshot){
     if(inputs.length>5000)throw Error('Source projection exceeds its transaction bound');
@@ -504,7 +515,7 @@ export class ClimbingStore{
     }
     const redirects=new Map<string,string>();
     const policy=(await client.query('SELECT policy FROM climbing.grouping_policy_revisions ORDER BY revision DESC LIMIT 1')).rows[0];
-    if(policy&&operation!=='CLIMB_DELIVERY'){
+    if(policy&&!['CLIMB_DELIVERY','SOURCE_WITHDRAWAL'].includes(operation)){
       const grouped=await reconcileAutomaticGrouping(new Map([...current,...changed]),GroupingPolicySchema.parse(policy.policy).distances,
         new PostgisGroupingGeometry(client),this.groupingIdentity(identitySeed),redirects,
         operation==='GROUPING_POLICY'?undefined:geographicChanges(current,changed),current);
@@ -515,18 +526,19 @@ export class ClimbingStore{
     }
     // Moving an authored rock or container also moves its climbs' explicit
     // organisational ancestry. This is an editor command, never source assembly.
-    if(operation!=='CLIMB_DELIVERY'){
+    if(!['CLIMB_DELIVERY','SOURCE_WITHDRAWAL'].includes(operation)){
       const graph=new Map([...current,...changed]);
       for(const [id,state] of graph){
         const record=state.record,c=record.climb;if(!c||record.stage==='ARCHIVED')continue;
         const rock=c.rockId?graph.get(c.rockId)?.record:undefined;
         const rockMoved=rock&&changed.has(rock.id)&&current.get(rock.id)?.record.parentId!==rock.parentId;
-        const parentId=rockMoved?rock.parentId:record.parentId;
-        const sector=parentId?graph.get(parentId)?.record:undefined;
+        const parentId=c.ownership==='ROCK'?record.parentId:rockMoved?rock.parentId:record.parentId;
+        const sectorId=c.ownership==='ROCK'?rock?.parentId??null:parentId;
+        const sector=sectorId?graph.get(sectorId)?.record:undefined;
         const area=sector?.parentId?graph.get(sector.parentId)?.record:undefined;
         const region=area?.parentId?graph.get(area.parentId)?.record:undefined;
         if(sector&&sector.kind!=='SECTOR'||area&&area.kind!=='AREA'||region&&region.kind!=='REGION')continue;
-        const climb={...c,sectorId:parentId,areaId:area?.id??null,regionId:region?.id??null};
+        const climb={...c,sectorId,areaId:area?.id??null,regionId:region?.id??null};
         if(parentId===record.parentId&&canonicalValue(climb)===canonicalValue(c))continue;
         const next={...state,corrections:{...state.corrections,climb,...(parentId!==record.parentId?{parentId}:{})}};
         changed.set(id,{...next,record:{...resolveRecordState(next),revision:(current.get(id)?.record.revision??0)+1}});
@@ -542,7 +554,7 @@ export class ClimbingStore{
     // shape really moved get a revision then. They do not authorize the caller to edit hidden siblings.
     const outlinesDirty=outlinesMayChange(current,changed);
     for(const [id,state] of detachBrokenExtensions(new Map([...current,...changed]),current))changed.set(id,state);
-    try{assertClimbingGraph([...new Map([...current,...changed]).values()].map(state=>state.record));}
+    try{const records=[...new Map([...current,...changed]).values()].map(state=>state.record);assertClimbingGraph(records);assertImportedBoundaries(records);}
     catch(error){throw new CoreConflict('DELIVERY_CONFLICT',error instanceof Error?error.message:'Invalid climbing hierarchy');}
     const dependants=(await client.query(`WITH RECURSIVE affected(id) AS (
       SELECT record_id FROM climbing.read_dependencies WHERE target_id=ANY($1::text[])
