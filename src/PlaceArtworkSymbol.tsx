@@ -1,5 +1,5 @@
 import { Fragment, useId, type ReactNode } from "react";
-import { LEGEND_SYMBOL_SIZE, OPPORTUNITY_BADGE, OPPORTUNITY_COLOR, OPPORTUNITY_SCALE, SEARCH_LENS_COLOR, lensArtBox, markerGeometry, markerOutlines, opportunityBadgeGeometry, placeArtworkPresentation, protectionGearPresentation,
+import { LEGEND_SYMBOL_SIZE, OPPORTUNITY_BADGE, OPPORTUNITY_COLOR, OPPORTUNITY_SCALE, SEARCH_LENS_COLOR, bustedStrike, lensArtBox, markerGeometry, markerOutlines, opportunityBadgeGeometry, placeArtworkPresentation, protectionGearPresentation,
   type PlaceArtworkKey, type SearchState, type StageBadge } from "./map/place-artwork.js";
 import {protectionGearGeometry as gear,protectionGearOutlines} from "./map/protection-gear.js";
 
@@ -20,15 +20,20 @@ function OutlineFilter({id,rings}:{id:string;rings:readonly {color:string;width:
  * white outline (or filling a disc) and a lifecycle badge; opportunities the same artwork with an amber outline at
  * 75% and the Opportunities "?" badge; search areas a magnifying glass with what is searched for in its glass.
  */
-export function PlaceArtworkSymbol({ artwork, badge, size = LEGEND_SYMBOL_SIZE, searchState = "OPEN" }: {
-  artwork: PlaceArtworkKey; badge?: StageBadge | undefined; size?: number; searchState?: SearchState;
+export function PlaceArtworkSymbol({ artwork, badge, size = LEGEND_SYMBOL_SIZE, searchState = "OPEN", busted = false }: {
+  artwork: PlaceArtworkKey; badge?: StageBadge | undefined; size?: number; searchState?: SearchState; busted?: boolean;
 }) {
   const id = useId(), presentation = placeArtworkPresentation[artwork], { centre, disc, glyph, badge: b, lens } = markerGeometry;
+  const crossed = presentation.role === 'SEARCH' ? busted || searchState === 'SEARCHED' : presentation.role === 'OPPORTUNITY' && busted;
+  const strike = (role: 'SEARCH' | 'OPPORTUNITY') => <g data-busted-strike="true" strokeLinecap="round">
+    <line {...bustedStrike[role]} stroke={bustedStrike.edge} strokeWidth={bustedStrike.edgeWidth}/>
+    <line {...bustedStrike[role]} stroke={bustedStrike.color} strokeWidth={bustedStrike.width}/>
+  </g>;
   const svg = (children: ReactNode) => <svg className="discovery-candidate-symbol place-artwork-symbol" data-artwork={artwork} data-role={presentation.role}
-    aria-hidden="true" width={size} height={size} viewBox="0 0 40 40">{children}</svg>;
+    data-busted={crossed || undefined} aria-hidden="true" width={size} height={size} viewBox="0 0 40 40">{children}</svg>;
   if (presentation.role === "SEARCH") {
-    const color = searchState === "SEARCHED" ? "#94a3b8" : SEARCH_LENS_COLOR;
-    return svg(<g opacity={searchState === "SEARCHED" ? 0.55 : undefined} data-search-state={searchState}>
+    const color = SEARCH_LENS_COLOR;
+    return svg(<g data-search-state={crossed ? 'SEARCHED' : searchState}>
       <defs><clipPath id={`${id}-glass`}><circle cx={lens.cx} cy={lens.cy} r={lens.glass}/></clipPath>
         <OutlineFilter id={`${id}-halo`} rings={[{color:"#ffffff",width:1.1}]}/></defs>
       <g strokeLinecap="round">
@@ -42,6 +47,7 @@ export function PlaceArtworkSymbol({ artwork, badge, size = LEGEND_SYMBOL_SIZE, 
           preserveAspectRatio="xMidYMid meet" filter={`url(#${id}-halo)`}/>}
       <circle cx={lens.cx} cy={lens.cy} r={lens.r} fill="none" stroke="#ffffff" strokeWidth="4.4"/>
       <circle cx={lens.cx} cy={lens.cy} r={lens.r} fill="none" stroke={color} strokeWidth="2.6"/>
+      {crossed ? strike('SEARCH') : null}
     </g>);
   }
   const opportunity = presentation.role === "OPPORTUNITY", ring = opportunity ? OPPORTUNITY_COLOR : presentation.ring;
@@ -66,5 +72,6 @@ export function PlaceArtworkSymbol({ artwork, badge, size = LEGEND_SYMBOL_SIZE, 
     {badge && presentation.role === "PLACE" ? stage(b, badge) : null}
   </g>
   {/* An opportunity always carries its badge at full size, at the corner of its 75% artwork (user, 2026-11-13). */}
-  {opportunity ? <g data-badge="opportunity">{stage(opportunityBadgeGeometry, badge ?? OPPORTUNITY_BADGE)}</g> : null}</>);
+  {opportunity ? <g data-badge="opportunity">{stage(opportunityBadgeGeometry, badge ?? OPPORTUNITY_BADGE)}</g> : null}
+  {crossed && opportunity ? strike('OPPORTUNITY') : null}</>);
 }
