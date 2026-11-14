@@ -49,6 +49,7 @@ try{
   const mediaProviders=z.object({ROCKDEV:Provider,ROCKINGEST:Provider.optional(),CATALOG:Provider.optional()}).strict()
     .parse(JSON.parse(await privateFile('CLIMBING_MEDIA_PROVIDERS_FILE')));
   const server=createClimbingServer({store,ready,tls,
+    ...(approachNetwork?{approachEvidence:approachNetwork}:{}),
     mediaProof:new HttpMediaProof(mediaProviders),
     clients:ClientsSchema.parse(JSON.parse(await privateFile('CLIMBING_CLIENTS_FILE'))),
     ...(process.env.CLIMBING_MAINTENANCE_CLIENTS_FILE?{maintenanceClients:MaintenanceClientsSchema.parse(JSON.parse(await privateFile('CLIMBING_MAINTENANCE_CLIENTS_FILE')))}:{}),
