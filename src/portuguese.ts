@@ -429,7 +429,6 @@ export const portuguese:Record<string,string>={
   "POI categories": "Categorias de pontos de interesse",
   "Point": "Ponto",
   "Points of interest": "Pontos de interesse",
-  "Potential": "Potencial",
   "Opportunities": "Oportunidades",
   "Parking connection · internal route not mapped": "Ligação do estacionamento · percurso interno não mapeado",
   "Preferred approach": "Aproximação preferida",
