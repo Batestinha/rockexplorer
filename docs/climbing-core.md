@@ -1,8 +1,8 @@
 # One climbing system
 
-## Rocksuite climb delivery direction 2026-11-14
+## RockSuite climb delivery direction 2026-11-14
 
-Rocksuite is the collective name for Rockingest, Rockexplorer, RockDev and RockDB,
+RockSuite is the collective name for Rockingest, Rockexplorer, RockDev and RockDB,
 without a separate repository. Its shared climbing model is the suite's language.
 The [accepted climb delivery contract](https://github.com/Batestinha/rockingest/blob/main/docs/rocksuite-climb-delivery.md)
 moves the conversion of raw facts into that model to Rockingest. Rockexplorer
