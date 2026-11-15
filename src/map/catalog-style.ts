@@ -292,6 +292,9 @@ export function buildCatalogStyle(
     }
   }
   layers.push(...mapAnnotationLayers(residentCatalog, annotations) as unknown as Record<string, unknown>[]);
+  const officialPrefixes=selected.filter(source=>source.role==='AUTHORITY_ROUTES').map(source=>overlayLayerPrefix(source.sourceId));
+  const official=layers.filter(layer=>officialPrefixes.some(prefix=>String(layer.id).startsWith(prefix)));
+  for(const layer of official){layers.splice(layers.indexOf(layer),1);layers.push(layer);}
   return style as unknown as StyleSpecification;
 }
 
