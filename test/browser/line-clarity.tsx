@@ -26,7 +26,7 @@ const coordinates=(i:number):[number,number][]=>[[-9.004,39.005-i*.00045],[-9.00
 function Fixture(){
  const mount=React.useRef<HTMLDivElement>(null);
  React.useEffect(()=>{
-  const map=new maplibregl.Map({container:mount.current!,style:{version:8,sources:{},layers:[{id:'bg',type:'background',paint:{'background-color':'#c7c9ac'}}]},center:[-9,39],zoom:15,attributionControl:false,preserveDrawingBuffer:true});
+  const map=new maplibregl.Map({container:mount.current!,style:{version:8,sources:{},layers:[{id:'bg',type:'background',paint:{'background-color':'#c7c9ac'}}]},center:[-9,39],zoom:15,attributionControl:false,canvasContextAttributes:{preserveDrawingBuffer:true}});
   const errors:string[]=[];map.on('error',e=>errors.push(e.error.message));
   const access=attachAccessPresentation(map);
   map.on('load',()=>{

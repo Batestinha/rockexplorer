@@ -30,9 +30,10 @@ try{
    for(const hex of wanted){const rgb=[1,3,5].map(i=>parseInt(hex.slice(i,i+2),16));let count=0;for(let p=0;p<pixels.length;p+=4)if(rgb.every((v,i)=>Math.abs(pixels[p+i]-v)<12))count++;counts[hex]=count;}
    return {errors,counts,terrain:!!map.getTerrain(),pitch:map.getPitch()};
   });
+  await page.screenshot({path:evidence+'/'+mode+'.png',fullPage:true});
   assert.deepEqual(result.errors,[]);for(const [color,count] of Object.entries(result.counts))assert.ok(count>10,`${mode} does not render ${color}: ${JSON.stringify(result)}`);
   if(mode==='terrain'){assert.equal(result.terrain,true);assert.equal(result.pitch,55);}
-  await page.screenshot({path:evidence+'/'+mode+'.png',fullPage:true});console.log(JSON.stringify({mode,...result}));
+  console.log(JSON.stringify({mode,...result}));
  }
  assert.deepEqual(errors,[]);
 }finally{await browser?.close();await server.close();}
