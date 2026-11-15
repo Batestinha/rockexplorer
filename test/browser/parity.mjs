@@ -33,9 +33,9 @@ try{
   await imported.getByRole('img',{name:'Imported Atlantic traverse',exact:true}).evaluate(img=>img.decode());
   assert.equal(await imported.locator('svg polyline').getAttribute('points'),'0.1,0.9 0.7,0.1');
   await page.waitForFunction(app=>window.accessMaps[app]?.getLayer('rockdev-access-paths'),app);
-  const access=await page.evaluate(async app=>{const map=window.accessMaps[app];return {features:(await map.getSource('rockdev-access-overlay').getData()).features,dash:map.getPaintProperty('rockdev-access-paths','line-dasharray')};},app);
+  const access=await page.evaluate(async app=>{const map=window.accessMaps[app];return {features:(await map.getSource('rockdev-access-overlay').getData()).features,dash:map.getPaintProperty('rockdev-access-paths-stroke-connector','line-dasharray'),hitOpacity:map.getPaintProperty('rockdev-access-paths','line-opacity')};},app);
   assert.deepEqual(access.features.map(f=>f.geometry.type),['LineString','LineString']);
-  assert(access.features.every(f=>f.geometry.type==='LineString'),'Normal approaches must not display point handles');assert.equal(access.features[0].properties.connector,true);assert.equal(access.features[1].properties.connector,false);assert.equal(access.dash[0],'case');
+  assert(access.features.every(f=>f.geometry.type==='LineString'),'Normal approaches must not display point handles');assert.equal(access.features[0].properties.connector,true);assert.equal(access.features[1].properties.connector,false);assert.deepEqual(access.dash,[1,2]);assert.equal(access.hitOpacity,0);
   await section.locator('canvas.maplibregl-canvas').scrollIntoViewIfNeeded();
   // Independently discover the React-held production map; the fixture's public
   // reference is used only to verify identity after discovery has succeeded.

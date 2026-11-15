@@ -12,11 +12,12 @@ export function mapRoadColor(highway:ExpressionSpecification):ExpressionSpecific
 export function mapTrailWidth(scale=1):ExpressionSpecification {
   return ['interpolate',['linear'],['zoom'],10,1.8*scale,14,3*scale,18,4*scale];
 }
-/** MapLibre measures each dash in that layer's widths: divide outer strokes so gaps align. */
-export function mapTrailDash(ferrata=false,scale=1):ExpressionSpecification {
-  const dash=(value:readonly number[])=>['literal',value.map(n=>n/scale)];
-  return (ferrata?dash(OUTDOOR_VIA_FERRATA.dash):['match',['get','trail_visibility'],['excellent','good'],dash(OUTDOOR_VISIBILITY.clear),
-    ['intermediate','bad','horrible','no'],dash(OUTDOOR_VISIBILITY.faint),dash(OUTDOOR_VISIBILITY.unknown)]) as ExpressionSpecification;
+export const mapTrailVisibility:ExpressionSpecification=['match',['get','trail_visibility'],
+  ['excellent','good'],'clear',['intermediate','bad','horrible','no'],'faint','unknown'];
+/** Use constant dash arrays in separate filtered layers. MapLibre's feature-driven
+ * dash attributes store the period as Uint16, truncating scaled casing periods. */
+export function mapTrailDash(ferrata=false,scale=1,visibility:keyof typeof OUTDOOR_VISIBILITY='unknown'):number[] {
+  return (ferrata?OUTDOOR_VIA_FERRATA.dash:OUTDOOR_VISIBILITY[visibility]).map(n=>n/scale);
 }
 export const mapSurfaceKind:ExpressionSpecification=['case',
   ['any',['in',['coalesce',['get','access'],''],['literal',['private','no']]],['in',['coalesce',['get','foot'],''],['literal',['private','no']]]],'restricted',

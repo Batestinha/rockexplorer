@@ -37,12 +37,14 @@ export function updateThematicLayers(map:MapLibreMap,features:readonly ThematicF
   // Routes often follow an OSM way exactly. Keep their pattern above that way,
   // while parking approaches and climbing markers retain the foreground.
   const routeBefore=map.getStyle().layers.find(l=>l.id.startsWith('rockdev-access-')||l.id.startsWith('rockdev-place')||l.id.startsWith('rockdev-selected-footprint')||l.id.startsWith('rockdev-detector'))?.id;
-  const routeDash=(scale:number):import('maplibre-gl').ExpressionSpecification=>['case',['!=',['get','authorityRoute'],''],
-    ['literal',OUTDOOR_OFFICIAL_ROUTE.dash.map(n=>n/scale)],['literal',OUTDOOR_AUTHORED_DASH.map(n=>n/scale)]];
-  if(!map.getLayer(id+'-route-casing'))map.addLayer({id:id+'-route-casing',type:'line',source:id,filter:routeFilter,
-    layout:{'line-cap':'butt','line-join':'round'},paint:{'line-color':OUTDOOR_LINE_HALO,'line-width':mapTrailWidth(1.8),'line-opacity':['get','opacity'],'line-dasharray':routeDash(1.8)}},routeBefore);
-  if(!map.getLayer(id+'-route-line'))map.addLayer({id:id+'-route-line',type:'line',source:id,filter:routeFilter,
-    layout:{'line-cap':'butt','line-join':'round'},paint:{'line-color':['get','color'],'line-width':mapTrailWidth(),'line-opacity':['get','opacity'],'line-dasharray':routeDash(1)}},routeBefore);
+  for(const official of [false,true]){
+    const route=id+(official?'-official-route':'-route'),dash=official?OUTDOOR_OFFICIAL_ROUTE.dash:OUTDOOR_AUTHORED_DASH;
+    const filter:import('maplibre-gl').ExpressionSpecification=['all',routeFilter,[official?'!=':'==',['get','authorityRoute'],'']];
+    if(!map.getLayer(route+'-casing'))map.addLayer({id:route+'-casing',type:'line',source:id,filter,
+      layout:{'line-cap':'butt','line-join':'round'},paint:{'line-color':OUTDOOR_LINE_HALO,'line-width':mapTrailWidth(1.8),'line-opacity':['get','opacity'],'line-dasharray':dash.map(n=>n/1.8)}},routeBefore);
+    if(!map.getLayer(route+'-line'))map.addLayer({id:route+'-line',type:'line',source:id,filter,
+      layout:{'line-cap':'butt','line-join':'round'},paint:{'line-color':['get','color'],'line-width':mapTrailWidth(),'line-opacity':['get','opacity'],'line-dasharray':[...dash]}},routeBefore);
+  }
   if(!map.getLayer(id+'-points'))map.addLayer({id:id+'-points',type:'circle',source:id,filter:['==',['geometry-type'],'Point'],
     paint:{'circle-color':['get','color'],'circle-radius':5,'circle-stroke-color':'#ffffff','circle-stroke-width':1}},before);
   if(!map.getLayer(id+'-labels'))map.addLayer({id:id+'-labels',type:'symbol',source:id,filter:['all',['==',['geometry-type'],'Point'],['!=',['get','label'],'']],layout:{'text-field':['get','label'],'text-size':12,'text-font':[MAP_FONT],'text-allow-overlap':true,'text-offset':[0,-1.2]},paint:{'text-color':'#ffffff','text-halo-color':'#881337','text-halo-width':2}});

@@ -1,5 +1,5 @@
 import {describe,it,expect} from 'vitest';
-import {accessLineDashArray,accessLineFeatures,readConnectorRanges} from '../src/map/access-presentation.js';
+import {accessConnectorDash,accessLineFeatures,readConnectorRanges} from '../src/map/access-presentation.js';
 describe('diagrammatic parking connections',()=>{
  it('keeps one route identity while rendering the connector and mapped path without editing handles',()=>{
   const coordinates:[number,number][]=[[-9,38],[-8.999,38],[-8.998,38],[-8.997,38]];
@@ -27,19 +27,9 @@ describe('diagrammatic parking connections',()=>{
   expect(readConnectorRanges(adjacent,130)).toEqual(adjacent);
  });
  it('keeps physical connector dash periods aligned across path, casing and hover widths',()=>{
-  const evaluate=(value:unknown,properties:{connector:boolean;preferred:boolean}):unknown=>{
-   if(!Array.isArray(value))return value;
-   if(value[0]==='literal')return value[1];
-   if(value[0]==='get')return properties[value[1] as keyof typeof properties];
-   if(value[0]==='boolean')return evaluate(value[1],properties);
-   if(value[0]==='case')return evaluate(value[evaluate(value[1],properties)?2:3],properties);
-   throw Error('Unexpected paint expression');
-  };
-  for(const preferred of [false,true])for(const [normal,selected] of [[4,5],[8,9],[7,7],[13,13]]){
-   const width=preferred?selected!:normal!,expression=accessLineDashArray(normal!,selected!);
-   const dash=evaluate(expression,{connector:true,preferred}) as number[];
-   expect(dash.map(value=>value*width)).toEqual(preferred?[5,10]:[4,8]);
-   expect(evaluate(expression,{connector:false,preferred})).toEqual([1,0]);
+  for(const preferred of [false,true])for(const width of [1.2,4,5,7,8,9,13]){
+   const dash=accessConnectorDash(width,preferred);
+   dash.map(value=>value*width).forEach((value,i)=>expect(value).toBeCloseTo((preferred?[5,10]:[4,8])[i]!));
   }
  });
 });

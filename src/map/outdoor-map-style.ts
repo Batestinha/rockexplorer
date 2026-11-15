@@ -6,7 +6,7 @@ import type {LayerSpecification,Map as MapLibreMap} from 'maplibre-gl';
 import type {MapAnnotationPreferences} from './map-annotations.js';
 import {MAP_FONT,poiCategoryFilter} from './map-annotations.js';
 import {outdoorSources} from './outdoor-sources.js';
-import {mapRoadColor,mapWayWidth,mapTrailWidth,mapTrailDash,mapSurfaceColor,mapSurfaceDash} from './map-way-paint.js';
+import {mapRoadColor,mapWayWidth,mapTrailWidth,mapTrailDash,mapTrailVisibility,mapSurfaceColor,mapSurfaceDash} from './map-way-paint.js';
 import {OUTDOOR_LINE_HALO,OUTDOOR_WATER} from './vocabulary.js';
 import {hasOsmLabels,hasCanonicalGeographicLabels} from './osm-label-capability.js';
 import {installDemandImages} from './demand-images.js';
@@ -55,11 +55,15 @@ export function outdoorMapLayers(catalog:MapCatalog,preferences:MapAnnotationPre
       const way=['all',line,tagged,['>=',['zoom'],outdoorWayZoomExpression()]];
       const path=ferrata||sourceKind==='trails',width=path?mapTrailWidth():mapWayWidth(['get','highway']);
       const layout={...visible(enabled),'line-cap':'butt','line-join':'round'};
-      if(path)layer(kind+'-halo','line',sourceKind,{'line-color':OUTDOOR_LINE_HALO,'line-width':mapTrailWidth(1.9),'line-dasharray':mapTrailDash(ferrata,1.9)},layout,way,10);
-      layer(kind+'-surface','line',sourceKind,{'line-color':mapSurfaceColor,
-        'line-width':path?mapTrailWidth(1.5):mapWayWidth(['get','highway'],true),'line-dasharray':path?mapTrailDash(ferrata,1.5):mapSurfaceDash},layout,way,path?10:6);
-      layer(kind,'line',sourceKind,{'line-color':ferrata?OUTDOOR_VIA_FERRATA.color:['match',['get','sac_scale'],...OUTDOOR_DIFFICULTIES.flatMap(item=>[item.tag,item.color]),sourceKind==='trails'?'#826a50':mapRoadColor(['get','highway'])],
-        'line-width':width,'line-dasharray':path?mapTrailDash(ferrata):[1,0]},layout,way,path?10:6);
+      for(const visibility of path&&!ferrata?['unknown','clear','faint'] as const:['unknown'] as const){
+        const stroke=kind+(visibility==='unknown'?'':'-'+visibility);
+        const filter=path&&!ferrata?['all',way,['==',mapTrailVisibility,visibility]]:way;
+        if(path)layer(stroke+'-halo','line',sourceKind,{'line-color':OUTDOOR_LINE_HALO,'line-width':mapTrailWidth(1.9),'line-dasharray':mapTrailDash(ferrata,1.9,visibility)},layout,filter,10);
+        layer(stroke+'-surface','line',sourceKind,{'line-color':mapSurfaceColor,
+          'line-width':path?mapTrailWidth(1.5):mapWayWidth(['get','highway'],true),'line-dasharray':path?mapTrailDash(ferrata,1.5,visibility):mapSurfaceDash},layout,filter,path?10:6);
+        layer(stroke,'line',sourceKind,{'line-color':ferrata?OUTDOOR_VIA_FERRATA.color:['match',['get','sac_scale'],...OUTDOOR_DIFFICULTIES.flatMap(item=>[item.tag,item.color]),sourceKind==='trails'?'#826a50':mapRoadColor(['get','highway'])],
+          'line-width':width,'line-dasharray':path?mapTrailDash(ferrata,1,visibility):[1,0]},layout,filter,path?10:6);
+      }
       // A fine continuous cable across the rungs identifies ferratas without borrowing trail visibility.
       if(ferrata)layer(kind+'-cable','line',sourceKind,{'line-color':OUTDOOR_VIA_FERRATA.color,'line-width':1},layout,way,10);
       layer(kind+'-labels','symbol',sourceKind,labelPaint,{...labels,...visible(!expanded&&enabled&&preferences.namesEnabled),'symbol-placement':'line'},['all',line,tagged,['has','name']],sourceKind==='roads'&&!ferrata?MAP_OBJECT_ZOOMS.streetNames:MAP_OBJECT_ZOOMS.trailNames);
