@@ -2,7 +2,7 @@ import type {StyleSpecification} from 'maplibre-gl';
 import {MAP_OBJECT_ZOOMS} from './zoom-levels.js';
 import {displayedSourceMinimumZoom} from './source-zoom.js';
 import type {MapCatalog,MapSource,MapStylePorts} from './presentation-types.js';
-import {OUTDOOR_LAND_COLORS,viaFerrataExpression} from './vocabulary.js';
+import {OUTDOOR_LAND_COLORS,OUTDOOR_WATER,OUTDOOR_OFFICIAL_ROUTE,OUTDOOR_LINE_HALO,viaFerrataExpression} from './vocabulary.js';
 import {outdoorMapLayers,outdoorSources} from './outdoor-map-style.js';
 import {outsideOutdoorFilter} from './outdoor-sources.js';
 import {baseLayerPrefix,overlayLayerPrefix,visibleBaseSourceIds,usesVectorFallback,type MapLayerVisibility} from './layer-selection.js';
@@ -98,7 +98,7 @@ export function buildCatalogStyle(
           paint: { "fill-color": "#a9cfdf" } },
         { id: `${prefix}water-lines`, type: 'line', source, 'source-layer': 'water', layout,
           filter: ['==', ['geometry-type'], 'LineString'],
-          paint: {'line-color':'#8dbdd2','line-width':['interpolate',['linear'],['zoom'],7,0.5,14,1.8]} },
+          paint: {'line-color':OUTDOOR_WATER.color,'line-width':['interpolate',['linear'],['zoom'],7,0.5,14,1.8]} },
         { id: `${prefix}buildings`, type: "fill", source, "source-layer": "buildings", minzoom: MAP_OBJECT_ZOOMS.buildings, layout,
           filter: ['==', ['geometry-type'], 'Polygon'],
           paint: { "fill-color": "#d4ccc1", "fill-outline-color": "#c1b8aa" } },
@@ -128,7 +128,7 @@ export function buildCatalogStyle(
           filter: ['==', ['geometry-type'], 'Polygon'],
           paint: { "fill-color": "#a9cfdf" } },
         { id: `${prefix}waterway`, type: "line", source, "source-layer": "waterway", layout,
-          paint: { "line-color": "#8dbdd2", "line-width": 1.2 } },
+          paint: { "line-color": OUTDOOR_WATER.color, "line-width": 1.2 } },
         { id: `${prefix}buildings`, type: "fill", source, "source-layer": "building", minzoom: MAP_OBJECT_ZOOMS.buildings, layout,
           filter: ['==', ['geometry-type'], 'Polygon'],
           paint: { "fill-color": "#d4ccc1", "fill-outline-color": "#c1b8aa" } },
@@ -210,9 +210,12 @@ export function buildCatalogStyle(
           'text-font':[MAP_FONT],'text-size':10,'text-max-angle':25},
         paint:{'text-color':'#795a3f','text-halo-color':'#fffbea','text-halo-width':1.2}});
     } else if (overlay.role === "AUTHORITY_ROUTES") {
+      layers.push({id:`${prefix}routes-halo`,type:'line',source,'source-layer':overlay.sourceLayer??'routes',
+        minzoom:Math.max(MAP_OBJECT_ZOOMS.officialRoutes,overlay.minimumZoom),layout,filter:['==',['geometry-type'],'LineString'],
+        paint:{'line-color':OUTDOOR_LINE_HALO,'line-width':5.4,'line-dasharray':OUTDOOR_OFFICIAL_ROUTE.dash.map(n=>n/1.8)}});
       layers.push({id:`${prefix}routes`,type:'line',source,'source-layer':overlay.sourceLayer??'routes',
         minzoom:Math.max(MAP_OBJECT_ZOOMS.officialRoutes,overlay.minimumZoom),layout,filter:['==',['geometry-type'],'LineString'],
-        paint:{'line-color':'#426e75','line-width':2,'line-dasharray':[3,2]}});
+        paint:{'line-color':OUTDOOR_OFFICIAL_ROUTE.color,'line-width':3,'line-dasharray':[...OUTDOOR_OFFICIAL_ROUTE.dash]}});
     } else if (overlay.role === "TRAIL_OVERLAY" && overlay.kind === "VECTOR_TRAILS_PMTILES") {
       const paths=['case',viaFerrataExpression(),annotations.viaFerratasEnabled??selectedOverlays.has(overlay.sourceId),annotations.trailsEnabled??selectedOverlays.has(overlay.sourceId)];
       layers.push(

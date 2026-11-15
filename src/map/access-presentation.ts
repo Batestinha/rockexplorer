@@ -94,6 +94,7 @@ export function attachAccessPresentation(map:LibreMap){
           const color:maplibregl.ExpressionSpecification=['case',['boolean',['get','preferred'],false],PREFERRED_APPROACH_COLOR,APPROACH_COLOR];
           map.addLayer({id:'rockdev-access-path-casing',type:'line',source:ACCESS_SOURCE,paint:{'line-color':'#ffffff','line-opacity':.95,'line-width':['case',['boolean',['get','preferred'],false],9,8],'line-dasharray':accessLineDashArray(8,9)}});
           map.addLayer({id:ACCESS_PATH_LAYER,type:'line',source:ACCESS_SOURCE,paint:{'line-color':color,'line-width':['case',['boolean',['get','preferred'],false],5,4],'line-dasharray':dash}});
+          map.addLayer({id:'rockdev-access-preferred-centre',type:'line',source:ACCESS_SOURCE,filter:['==',['get','preferred'],true],paint:{'line-color':'#fffdf7','line-width':1.2,'line-dasharray':accessLineDashArray(1.2,1.2)}});
           for(const [id,width,paintColor,opacity] of [[ACCESS_HOVER_LAYER+'-halo',13,'#fff',.9],[ACCESS_HOVER_LAYER,7,APPROACH_HOVER_COLOR,1]] as const)
             map.addLayer({id,type:'line',source:ACCESS_SOURCE,filter:['==',['get','lineId'],''],paint:{'line-color':paintColor,'line-width':width,'line-opacity':opacity,'line-dasharray':accessLineDashArray(width)}});
           map.addLayer({id:'rockdev-access-path-labels',type:'symbol',source:ACCESS_SOURCE,layout:{'symbol-placement':'line-center','text-field':['get','label'],'text-size':13,'text-offset':[0,-1],

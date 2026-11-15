@@ -6,7 +6,8 @@ import type {LayerSpecification,Map as MapLibreMap} from 'maplibre-gl';
 import type {MapAnnotationPreferences} from './map-annotations.js';
 import {MAP_FONT,poiCategoryFilter} from './map-annotations.js';
 import {outdoorSources} from './outdoor-sources.js';
-import {mapRoadColor,mapWayWidth} from './map-way-paint.js';
+import {mapRoadColor,mapWayWidth,mapTrailWidth,mapTrailDash,mapSurfaceColor,mapSurfaceDash} from './map-way-paint.js';
+import {OUTDOOR_LINE_HALO,OUTDOOR_WATER} from './vocabulary.js';
 import {hasOsmLabels,hasCanonicalGeographicLabels} from './osm-label-capability.js';
 import {installDemandImages} from './demand-images.js';
 import {MAKI_PATHS,OSM_AMENITY_SYMBOLS,OSM_LABEL_FONT,OSM_LABEL_ITALIC_FONT} from './vocabulary.js';
@@ -34,9 +35,9 @@ export function outdoorMapLayers(catalog:MapCatalog,preferences:MapAnnotationPre
       layer('texture-'+id,'fill','landcover',{'fill-pattern':'rockdev-texture-'+id,
         'fill-opacity':['interpolate',['linear'],['zoom'],13,.45,15,.72]},visible(topographic),['all',polygon,['in',landKind,['literal',kinds]]],MAP_OBJECT_ZOOMS.landTextures);
     layer('water','fill','water',{'fill-color':'#a9d2dd','fill-opacity':.85},{},polygon);
-    layer('seasonal-water','line','water',{'line-color':'#519db5','line-width':1,'line-dasharray':[3,3]},{},['all',polygon,seasonal],MAP_OBJECT_ZOOMS.seasonalWater);
-    layer('waterways','line','water',{'line-color':'#519db5','line-width':['interpolate',['linear'],['zoom'],8,.5,16,1.7],
-      'line-dasharray':['case',seasonal,['literal',[3,3]],['literal',[1,0]]]},{},line);
+    layer('seasonal-water','line','water',{'line-color':OUTDOOR_WATER.color,'line-width':1,'line-dasharray':[...OUTDOOR_WATER.seasonalDash]},{},['all',polygon,seasonal],MAP_OBJECT_ZOOMS.seasonalWater);
+    layer('waterways','line','water',{'line-color':OUTDOOR_WATER.color,'line-width':['interpolate',['linear'],['zoom'],8,.7,16,1.8],
+      'line-dasharray':['case',seasonal,['literal',OUTDOOR_WATER.seasonalDash],['literal',[1,0]]]},{},line);
     layer('boundaries','line','boundaries',{'line-color':['case',['==',['get','boundary'],'protected_area'],'#7a9470','#9b849b'],'line-width':.8,'line-dasharray':[5,3]},{},
       ['all',line,['>=',['zoom'],['case',['==',['get','boundary'],'administrative'],
         ['step',['to-number',['get','admin_level'],10],6,5,9,7,11,9,13],9]]]);
@@ -52,12 +53,15 @@ export function outdoorMapLayers(catalog:MapCatalog,preferences:MapAnnotationPre
       const enabled=ferrata?ferratas:sourceKind==='trails'?trails:Boolean(preferences.roadsEnabled);
       const tagged=ferrata?viaFerrataExpression():['!',viaFerrataExpression()];
       const way=['all',line,tagged,['>=',['zoom'],outdoorWayZoomExpression()]];
-      const width=mapWayWidth(ferrata?['literal','path']:['get','highway']);
-      const restricted=['any',...['access','foot'].map(key=>['in',['coalesce',['get',key],''],['literal',['private','no']]])];
-      layer(kind+'-surface','line',sourceKind,{'line-color':['case',restricted,OUTDOOR_WAY_COLORS.restricted,['in',['get','surface'],['literal',OUTDOOR_PAVED_SURFACES]],OUTDOOR_WAY_COLORS.paved,['in',['get','surface'],['literal',OUTDOOR_UNPAVED_SURFACES]],OUTDOOR_WAY_COLORS.unpaved,OUTDOOR_WAY_COLORS.unknown],
-        'line-width':mapWayWidth(['get','highway'],true),'line-dasharray':['match',['get','tracktype'],'grade1',['literal',[1,0]],'grade2',['literal',[8,1]],'grade3',['literal',[5,1]],'grade4',['literal',[3,2]],'grade5',['literal',[1,2]],['literal',[1,0]]]},visible(enabled),way,ferrata||sourceKind==='trails'?10:6);
+      const path=ferrata||sourceKind==='trails',width=path?mapTrailWidth():mapWayWidth(['get','highway']);
+      const layout={...visible(enabled),'line-cap':'butt','line-join':'round'};
+      if(path)layer(kind+'-halo','line',sourceKind,{'line-color':OUTDOOR_LINE_HALO,'line-width':mapTrailWidth(1.9),'line-dasharray':mapTrailDash(ferrata,1.9)},layout,way,10);
+      layer(kind+'-surface','line',sourceKind,{'line-color':mapSurfaceColor,
+        'line-width':path?mapTrailWidth(1.5):mapWayWidth(['get','highway'],true),'line-dasharray':path?mapTrailDash(ferrata,1.5):mapSurfaceDash},layout,way,path?10:6);
       layer(kind,'line',sourceKind,{'line-color':ferrata?OUTDOOR_VIA_FERRATA.color:['match',['get','sac_scale'],...OUTDOOR_DIFFICULTIES.flatMap(item=>[item.tag,item.color]),sourceKind==='trails'?'#826a50':mapRoadColor(['get','highway'])],
-        'line-width':width,'line-dasharray':!ferrata&&sourceKind==='roads'?[1,0]:['match',['get','trail_visibility'],['excellent','good'],['literal',OUTDOOR_VISIBILITY.clear],['intermediate','bad','horrible','no'],['literal',OUTDOOR_VISIBILITY.faint],['literal',OUTDOOR_VISIBILITY.unknown]]},visible(enabled),way,ferrata||sourceKind==='trails'?10:6);
+        'line-width':width,'line-dasharray':path?mapTrailDash(ferrata):[1,0]},layout,way,path?10:6);
+      // A fine continuous cable across the rungs identifies ferratas without borrowing trail visibility.
+      if(ferrata)layer(kind+'-cable','line',sourceKind,{'line-color':OUTDOOR_VIA_FERRATA.color,'line-width':1},layout,way,10);
       layer(kind+'-labels','symbol',sourceKind,labelPaint,{...labels,...visible(!expanded&&enabled&&preferences.namesEnabled),'symbol-placement':'line'},['all',line,tagged,['has','name']],sourceKind==='roads'&&!ferrata?MAP_OBJECT_ZOOMS.streetNames:MAP_OBJECT_ZOOMS.trailNames);
     }
     const sourceName=['case',['!=',['coalesce',['get','name'],''],''],['get','name'],['coalesce',['get','name:pt'],'']];

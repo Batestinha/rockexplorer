@@ -1,4 +1,4 @@
-import {OUTDOOR_ROAD_COLORS} from './vocabulary.js';
+import {OUTDOOR_ROAD_COLORS,OUTDOOR_VISIBILITY,OUTDOOR_VIA_FERRATA,OUTDOOR_SURFACE_DASH,OUTDOOR_PAVED_SURFACES,OUTDOOR_UNPAVED_SURFACES,OUTDOOR_WAY_COLORS} from './vocabulary.js';
 import type {ExpressionSpecification} from 'maplibre-gl';
 
 // Context and detailed OSM geometry use one scale, including at the edge of
@@ -9,3 +9,18 @@ export function mapRoadColor(highway:ExpressionSpecification):ExpressionSpecific
   return ['match',highway,...Object.entries(OUTDOOR_ROAD_COLORS).filter(([kind])=>kind!=='other')
     .flatMap(([kind,color])=>[[kind,kind+'_link'],color]),OUTDOOR_ROAD_COLORS.other] as ExpressionSpecification;
 }
+export function mapTrailWidth(scale=1):ExpressionSpecification {
+  return ['interpolate',['linear'],['zoom'],10,1.8*scale,14,3*scale,18,4*scale];
+}
+/** MapLibre measures each dash in that layer's widths: divide outer strokes so gaps align. */
+export function mapTrailDash(ferrata=false,scale=1):ExpressionSpecification {
+  const dash=(value:readonly number[])=>['literal',value.map(n=>n/scale)];
+  return (ferrata?dash(OUTDOOR_VIA_FERRATA.dash):['match',['get','trail_visibility'],['excellent','good'],dash(OUTDOOR_VISIBILITY.clear),
+    ['intermediate','bad','horrible','no'],dash(OUTDOOR_VISIBILITY.faint),dash(OUTDOOR_VISIBILITY.unknown)]) as ExpressionSpecification;
+}
+export const mapSurfaceKind:ExpressionSpecification=['case',
+  ['any',...['access','foot'].map(key=>['in',['coalesce',['get',key],''],['literal',['private','no']]])],'restricted',
+  ['in',['get','surface'],['literal',OUTDOOR_PAVED_SURFACES]],'paved',
+  ['in',['get','surface'],['literal',OUTDOOR_UNPAVED_SURFACES]],'unpaved','unknown'];
+export const mapSurfaceColor:ExpressionSpecification=['match',mapSurfaceKind,...Object.entries(OUTDOOR_WAY_COLORS).flat(),OUTDOOR_WAY_COLORS.unknown] as ExpressionSpecification;
+export const mapSurfaceDash:ExpressionSpecification=['match',mapSurfaceKind,...Object.entries(OUTDOOR_SURFACE_DASH).flatMap(([key,dash])=>[key,['literal',dash]]),['literal',OUTDOOR_SURFACE_DASH.unknown]] as ExpressionSpecification;
