@@ -17,3 +17,26 @@ Busting either kind of opportunity or a search area records **negative consumpti
 Rockexplorer resolves search areas atomically in the common write path for Rockdev creation and Rockingest sealed deliveries. Rockdev owns opportunity evidence and consumption receipts. Its owner-replica consumer resolves area opportunities, durably queues successful lineage, and sends only append-only discovery provenance through the narrowly scoped authenticated maintenance endpoint. This capability cannot alter place geometry, lifecycle, source approvals or human corrections. Replays do not add revisions or duplicate lineage.
 
 Consumption is a discovery outcome. It does not by itself turn scanner predictions into independent training truth. Existing source, field-observation, uncertainty and learning-partition checks continue to govern training examples.
+
+## One-time reconciliation of existing places
+
+The maintenance entry point `services/climbing-api/dist/discovery-maintenance.js`
+supports `--mode export-creations --before <ISO timestamp>`. Run it in an immutable
+owner image with `CLIMBING_DATABASE_URL_FILE`, capturing stdout as a private
+artifact. It reads the first retained owner revision for each current physical
+place in a bounded read-only snapshot. The shared history decoder maps retired
+kinds/stages without modifying history. Original positions and creation times
+are preserved, together with a hash of each original record.
+
+Rockdev's historical opportunity backfill consumes that versioned export by its
+byte SHA-256 and uses its normal immutable receipts and provenance outbox. The
+owner database credential stays with this service. No cache reset or recurring
+reconciliation is needed.
+
+After delivery, `--mode verify-origins --input <private-manifest> --sha256 <hash>`
+compares the expected origins against canonical owner records. The input is the
+`rockdev.opportunity-backfill-provenance.v1` manifest emitted by Rockdev. Missing,
+different or duplicate origins fail verification and give exit status 2. Save
+the verification receipt with the backfill evidence. Both modes require private
+input/secret files (0600/0400), enforce read-only database transactions, and make
+no changes to climbing records themselves.
