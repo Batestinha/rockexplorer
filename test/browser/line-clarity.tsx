@@ -1,5 +1,6 @@
 import React from 'react';
 import {createRoot} from 'react-dom/client';
+import {ConfigProvider,theme} from 'antd';
 import maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import '../../src/styles.css';
@@ -43,7 +44,7 @@ function Fixture(){
   return()=>{access.dispose();map.remove();};
  },[]);
  return <div style={{display:'grid',gridTemplateColumns:'420px 1fr',gap:12,color:'#ecf3ee'}}>
-  <ExplorerProvider locale="pt-PT" t={s=>s}><MapLegend open onOpenChange={()=>{}} content={{approaches:true,osmTrails:true,rockdevTrails:true,roads:true,viaFerratas:true,officialRoutes:true,outdoor:true,pois:false,rasters:[],groups:[{key:'access',title:'Sector access',body:<SectorAccessLegend parking={false}/>}]}}/></ExplorerProvider>
+  <ConfigProvider theme={{algorithm:theme.darkAlgorithm}}><ExplorerProvider locale="pt-PT" t={s=>s}><MapLegend open onOpenChange={()=>{}} content={{approaches:true,osmTrails:true,rockdevTrails:true,roads:true,viaFerratas:true,officialRoutes:true,outdoor:true,pois:false,rasters:[],groups:[{key:'access',title:'Sector access',body:<SectorAccessLegend parking={false}/>}]}}/></ExplorerProvider></ConfigProvider>
   <div ref={mount} style={{height:900,position:'sticky',top:0}}/>
  </div>;
 }

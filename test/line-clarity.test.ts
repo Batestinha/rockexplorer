@@ -1,5 +1,5 @@
 import {describe,it,expect} from 'vitest';
-import {createExpression} from '@maplibre/maplibre-gl-style-spec';
+import {createExpression,latest} from '@maplibre/maplibre-gl-style-spec';
 import {lineDashFragments} from '../src/map/line-dashes.js';
 import {outdoorMapLayers} from '../src/map/outdoor-map-style.js';
 import {DEFAULT_MAP_ANNOTATIONS} from '../src/map/map-annotations.js';
@@ -7,9 +7,9 @@ import {OUTDOOR_DIFFICULTIES,OUTDOOR_WATER,outdoorWayFacts} from '../src/map/out
 import type {MapCatalog} from '../src/map/vocabulary.js';
 
 const catalog={sources:[{sourceId:'fixture',outdoorContract:'ROCKDEV_OUTDOOR_V1'}]} as unknown as MapCatalog;
-const evaluate=(value:unknown,properties:Record<string,unknown>,zoom=14)=>{
+const evaluate=(value:unknown,properties:Record<string,unknown>,zoom=14,property?:keyof typeof latest.paint_line)=>{
   if(!Array.isArray(value))return value;
-  const expression=createExpression(value);if(expression.result==='error')throw Error(JSON.stringify(expression.value));
+  const expression=createExpression(value,property?latest.paint_line[property]:undefined);if(expression.result==='error')throw Error(JSON.stringify(expression.value));
   return expression.value.evaluate({zoom},{type:'LineString',properties});
 };
 describe('readable ways in flat and terrain maps',()=>{
@@ -29,7 +29,7 @@ describe('readable ways in flat and terrain maps',()=>{
       const physical=strokes.map(layer=>{
         const paint=(layer as {paint:Record<string,unknown>}).paint;
         const width=evaluate(paint['line-width'],props,zoom) as number;
-        return (evaluate(paint['line-dasharray'],props,zoom) as number[]).map(n=>n*width);
+        return (evaluate(paint['line-dasharray'],props,zoom,'line-dasharray') as number[]).map(n=>n*width);
       });
       for(const pattern of physical){expect(pattern.some((n,i)=>i%2===1&&n>0)).toBe(true);pattern.forEach((n,i)=>expect(n).toBeCloseTo(physical[0]![i]!,6));}
     }

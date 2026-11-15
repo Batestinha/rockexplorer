@@ -19,8 +19,8 @@ export function mapTrailDash(ferrata=false,scale=1):ExpressionSpecification {
     ['intermediate','bad','horrible','no'],dash(OUTDOOR_VISIBILITY.faint),dash(OUTDOOR_VISIBILITY.unknown)]) as ExpressionSpecification;
 }
 export const mapSurfaceKind:ExpressionSpecification=['case',
-  ['any',...['access','foot'].map(key=>['in',['coalesce',['get',key],''],['literal',['private','no']]])],'restricted',
-  ['in',['get','surface'],['literal',OUTDOOR_PAVED_SURFACES]],'paved',
-  ['in',['get','surface'],['literal',OUTDOOR_UNPAVED_SURFACES]],'unpaved','unknown'];
+  ['any',['in',['coalesce',['get','access'],''],['literal',['private','no']]],['in',['coalesce',['get','foot'],''],['literal',['private','no']]]],'restricted',
+  ['in',['get','surface'],['literal',[...OUTDOOR_PAVED_SURFACES]]],'paved',
+  ['in',['get','surface'],['literal',[...OUTDOOR_UNPAVED_SURFACES]]],'unpaved','unknown'];
 export const mapSurfaceColor:ExpressionSpecification=['match',mapSurfaceKind,...Object.entries(OUTDOOR_WAY_COLORS).flat(),OUTDOOR_WAY_COLORS.unknown] as ExpressionSpecification;
 export const mapSurfaceDash:ExpressionSpecification=['match',mapSurfaceKind,...Object.entries(OUTDOOR_SURFACE_DASH).flatMap(([key,dash])=>[key,['literal',dash]]),['literal',OUTDOOR_SURFACE_DASH.unknown]] as ExpressionSpecification;
