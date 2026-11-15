@@ -5,6 +5,13 @@ import type {MapCatalog} from '../src/map/presentation-types.js';
 const catalog:MapCatalog={sources:[{sourceId:'base',sourceVersion:'1',kind:'VECTOR_PMTILES',role:'VECTOR_BASEMAP',
   minimumZoom:0,maximumZoom:14,vectorSchema:'PROTOMAPS',coverage:{type:'Polygon',coordinates:[[[-10,35],[-5,35],[-5,43],[-10,43],[-10,35]]]}}]};
 describe('shared map style',()=>{
+  it('keeps official route patterns visible above their underlying roads',()=>{
+    const routes={...catalog.sources[0]!,sourceId:'official',role:'AUTHORITY_ROUTES',sourceLayer:'routes'};
+    const style=buildCatalogStyle({sources:[...catalog.sources,routes]},'base',['official'],{source:()=>({type:'vector',tiles:['/tiles/{z}/{x}/{y}']})});
+    const order=style.layers.map(l=>l.id);
+    const road=order.findIndex(id=>id.endsWith('roads-fill')),route=order.findIndex(id=>id.endsWith('official:routes'));
+    expect(road).toBeGreaterThan(-1);expect(route).toBeGreaterThan(road);
+  });
   it('keeps topographic shade visible beyond the last archived DEM zoom',()=>{
     const dem={...catalog.sources[0]!,sourceId:'dem',kind:'RASTER_DEM_PMTILES',role:'LIDAR_DEM',minimumZoom:5,maximumZoom:14};
     const style=buildCatalogStyle({sources:[dem]},undefined,[],{source:()=>({type:'raster-dem',url:'pmtiles://dem.pmtiles'}),hillshade:true});

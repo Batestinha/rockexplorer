@@ -1,8 +1,8 @@
 import type {ExpressionSpecification} from 'maplibre-gl';
 export function mapWayWidth(highway:ExpressionSpecification,casing=false):ExpressionSpecification{
-  const scale=['match',highway,['motorway','motorway_link','trunk','trunk_link','primary','primary_link'],1.6,
-    ['secondary','secondary_link','tertiary','tertiary_link'],1.4,'track',1.2,1];
-  return ['interpolate',['linear'],['zoom'],...[[6,.75,.6],[8,.95,.7],[12,1.7,1.1],[14,2.5,1.4],[18,5,1.8]].flatMap(([zoom,width,edge])=>[zoom,['+',['*',width,scale],casing?edge:0]])] as ExpressionSpecification;
+  const scale=['match',highway,['motorway','motorway_link'],2.8,['trunk','trunk_link','primary','primary_link'],2.2,
+    ['secondary','secondary_link','tertiary','tertiary_link'],1.6,'track',1.2,1];
+  return ['interpolate',['linear'],['zoom'],...[[6,.6,1.4],[8,.8,1.6],[12,1.4,2],[14,2.5,2.4],[18,4,3]].flatMap(([zoom,width,edge])=>[zoom,['+',['*',width,scale],casing?edge:0]])] as ExpressionSpecification;
 }
 export function geometryBounds(geometry:unknown):[number,number,number,number]|null{
   if(!geometry||typeof geometry!=='object'||!('coordinates' in geometry))return null;

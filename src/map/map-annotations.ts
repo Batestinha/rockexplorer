@@ -58,7 +58,7 @@ export function mapAnnotationLayers(catalog: MapCatalog, preferences: MapAnnotat
     const highway:ExpressionSpecification=['coalesce',['get','kind_detail'],['match',['get','kind'],'highway','motorway','major_road','primary','residential']];
     layers.push({id:`${prefix}roads-casing`,type:'line',source:name,'source-layer':'roads',minzoom:OSM_ROAD_MIN_ZOOM,
       filter:roadFilter,layout:{...visibility(!!preferences.roadsEnabled),'line-cap':'round','line-join':'round'},
-      paint:{'line-color':OUTDOOR_WAY_COLORS.unknown,'line-width':mapWayWidth(highway,true)}},
+      paint:{'line-color':OUTDOOR_WAY_COLORS.unknown,'line-width':mapWayWidth(highway,true),'line-dasharray':[1,2]}},
       {id:`${prefix}roads-fill`,type:'line',source:name,'source-layer':'roads',minzoom:OSM_ROAD_MIN_ZOOM,
         filter:roadFilter,layout:{...visibility(!!preferences.roadsEnabled),'line-cap':'round','line-join':'round'},
         paint:{'line-color':mapRoadColor(highway),'line-width':mapWayWidth(highway)}});
