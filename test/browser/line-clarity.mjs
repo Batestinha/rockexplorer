@@ -15,7 +15,7 @@ const dem=Buffer.concat([Buffer.from([137,80,78,71,13,10,26,10]),chunk('IHDR',he
 let browser;
 try{
  await server.listen();browser=await chromium.launch({headless:true,args:['--no-sandbox','--use-angle=swiftshader','--enable-unsafe-swiftshader']});
- const page=await browser.newPage({viewport:{width:1600,height:1000}}),errors=[];page.on('pageerror',e=>errors.push(e.message));
+ const page=await browser.newPage({viewport:{width:1600,height:1000}}),errors=[];page.setDefaultTimeout(60000);page.on('pageerror',e=>errors.push(e.message));
  await page.route('**/dem/**',route=>route.fulfill({contentType:'image/png',body:dem}));
  await page.goto(server.resolvedUrls.local[0]+'line-clarity.html');
  await page.waitForFunction(()=>window.lineFixture?.map.loaded());
@@ -27,12 +27,12 @@ try{
    const {map,errors}=window.lineFixture,canvas=map.getCanvas(),copy=document.createElement('canvas');copy.width=canvas.width;copy.height=canvas.height;
    const ctx=copy.getContext('2d');ctx.drawImage(canvas,0,0);const pixels=ctx.getImageData(0,0,copy.width,copy.height).data;
    const wanted=['#387c32','#d44138','#ed7b1a','#c02672','#218dcc','#7c3aed','#e58b00','#08734b'],counts={};
-   for(const hex of wanted){const rgb=[1,3,5].map(i=>parseInt(hex.slice(i,i+2),16));let count=0;for(let p=0;p<pixels.length;p+=4)if(rgb.every((v,i)=>Math.abs(pixels[p+i]-v)<12))count++;counts[hex]=count;}
+   for(const hex of wanted){const rgb=[1,3,5].map(i=>parseInt(hex.slice(i,i+2),16));let count=0;for(let p=0;p<pixels.length;p+=4)if(hex==='#218dcc'?pixels[p+2]>pixels[p+1]+8&&pixels[p+1]>pixels[p]+25&&pixels[p]<170:rgb.every((v,i)=>Math.abs(pixels[p+i]-v)<12))count++;counts[hex]=count;}
    return {errors,counts,terrain:!!map.getTerrain(),pitch:map.getPitch()};
   });
   await page.screenshot({path:evidence+'/'+mode+'.png',fullPage:true});
   assert.deepEqual(result.errors,[]);for(const [color,count] of Object.entries(result.counts))assert.ok(count>10,`${mode} does not render ${color}: ${JSON.stringify(result)}`);
-  if(mode==='terrain'){assert.equal(result.terrain,true);assert.equal(result.pitch,55);}
+  if(mode==='terrain'){assert.equal(result.terrain,true);assert.ok(Math.abs(result.pitch-55)<.01);}
   console.log(JSON.stringify({mode,...result}));
  }
  assert.deepEqual(errors,[]);

@@ -30,6 +30,7 @@ function Fixture(){
   const errors:string[]=[];map.on('error',e=>errors.push(e.error.message));
   const access=attachAccessPresentation(map);
   map.on('load',()=>{
+   map.resize();
    for(const source of ['trails','roads','water'])map.addSource(source,{type:'geojson',data:{type:'FeatureCollection',features:examples.flatMap((p,i)=>p.source===source?[{type:'Feature',properties:p,geometry:{type:'LineString',coordinates:coordinates(i)}}]:[])}});
    for(const original of outdoorMapLayers(catalog,{...DEFAULT_MAP_ANNOTATIONS,roadsEnabled:true},true,true)){
     if(original.type!=='line'||!['trails','roads','water'].includes(String(original['source-layer'])))continue;
@@ -45,7 +46,7 @@ function Fixture(){
  },[]);
  return <div style={{display:'grid',gridTemplateColumns:'420px 1fr',gap:12,color:'#ecf3ee'}}>
   <ConfigProvider theme={{algorithm:theme.darkAlgorithm}}><ExplorerProvider locale="pt-PT" t={s=>s}><MapLegend open onOpenChange={()=>{}} content={{approaches:true,osmTrails:true,rockdevTrails:true,roads:true,viaFerratas:true,officialRoutes:true,outdoor:true,pois:false,rasters:[],groups:[{key:'access',title:'Sector access',body:<SectorAccessLegend parking={false}/>}]}}/></ExplorerProvider></ConfigProvider>
-  <div ref={mount} style={{height:900,position:'sticky',top:0}}/>
+  <div ref={mount} style={{height:900,width:'100%',minWidth:0,position:'sticky',top:0}}/>
  </div>;
 }
 createRoot(document.getElementById('root')!).render(<Fixture/>);
