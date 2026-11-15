@@ -29,7 +29,7 @@ function accessStrokeLayers(map:LibreMap,id:string,width:number,preferredWidth:n
     if(connector)conditions.push(['==',['boolean',['get','preferred'],false],preferred]);
     if(preferredOnly)conditions.push(['==',['get','preferred'],true]);
     const filter:maplibregl.ExpressionSpecification=['all',...conditions];
-    const layer=id+'-'+kind;
+    const layer=kind==='solid'?id:id+'-'+kind;
     map.addLayer({id:layer,type:'line',source:ACCESS_SOURCE,
       filter:hover?['all',filter,['==',['get','lineId'],'']]:filter,
       layout:{'line-cap':'butt','line-join':'round'},paint:{'line-color':color,'line-opacity':opacity,
@@ -106,7 +106,7 @@ export function attachAccessPresentation(map:LibreMap){
           map.addSource(ACCESS_SOURCE,{type:'geojson',data:features});
           const color:maplibregl.ExpressionSpecification=['case',['boolean',['get','preferred'],false],PREFERRED_APPROACH_COLOR,APPROACH_COLOR];
           accessStrokeLayers(map,'rockdev-access-path-casing',8,9,'#ffffff',.95);
-          accessStrokeLayers(map,ACCESS_PATH_LAYER,4,5,color);
+          accessStrokeLayers(map,ACCESS_PATH_LAYER+'-stroke',4,5,color);
           accessStrokeLayers(map,'rockdev-access-preferred-centre',1.2,1.2,'#fffdf7',1,true);
           // Keep the public hit layer and route identity stable across pattern groups.
           map.addLayer({id:ACCESS_PATH_LAYER,type:'line',source:ACCESS_SOURCE,paint:{'line-color':color,'line-width':5,'line-opacity':0}});
