@@ -96,7 +96,7 @@ export function MapLegend({content,open,onOpenChange}:{content:ExplorerLegendCon
       {content.rockdevTrails?row(pathLine(OUTDOOR_NEUTRAL,OUTDOOR_AUTHORED_DASH),t('Rockdev trail · dashed, coloured by difficulty')):null}
       {content.osmTrails&&!content.outdoor?Object.values(trailPresentation).map(item=>row(line(item.color,item.dash[1]?'4 3':undefined),t(item.label),item.label)):null}
       {content.outdoor&&graded?Object.entries(OUTDOOR_VISIBILITY).map(([name,dash])=>row(pathLine(OUTDOOR_NEUTRAL,dash),t('Trail visibility: {value}',{value:t(name)}),name)):null}
-      {content.viaFerratas?row(<svg width="58" height="16" viewBox="0 0 58 16" aria-hidden="true"><path d="M0 8H58" stroke={OUTDOOR_LINE_HALO} strokeWidth="7"/><path d="M0 8H58" stroke={OUTDOOR_VIA_FERRATA.color} strokeWidth="4" strokeDasharray="4 4"/><path d="M0 8H58" stroke={OUTDOOR_VIA_FERRATA.color} strokeWidth="1"/></svg>,t(OUTDOOR_VIA_FERRATA.label)):null}
+      {content.viaFerratas?row(<svg width="58" height="16" viewBox="0 0 58 16" aria-hidden="true"><path d="M0 8H58" stroke={OUTDOOR_LINE_HALO} strokeWidth="7" strokeDasharray="4 4"/><path d="M0 8H58" stroke={OUTDOOR_VIA_FERRATA.color} strokeWidth="4" strokeDasharray="4 4"/><path d="M0 8H58" stroke={OUTDOOR_VIA_FERRATA.color} strokeWidth="1"/></svg>,t(OUTDOOR_VIA_FERRATA.label)):null}
       {content.officialRoutes?row(<OfficialRouteSwatch/>,<>{t('Official routes · incomplete coverage')}<LegendHelp label={t('Official routes')}>{t('Routes published by the responsible authority. The map may not include all official routes.')}</LegendHelp></>):null}
     </>}):null,
     roads?section({key:'roads',title:'Roads',toggle:content.roadsToggle,help:content.outdoor?ROAD_ENCODING_HELP:undefined,body:<>
