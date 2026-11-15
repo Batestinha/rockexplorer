@@ -18,12 +18,25 @@ export const APPROACH_HOVER_COLOR='#22d3ee';
 // A supported line has at most 65,536 vertices. Adjacent legacy ranges are
 // valid, so allow one range per edge; canonical presentation merges adjacency.
 export const MAXIMUM_CONNECTOR_RANGES=65_535;
-/** Dash lengths are in units of each layer's width. Keep the path, its casing
- * and hover strokes on the same physical pattern so white strokes do not fill gaps. */
-export function accessLineDashArray(width:number,preferredWidth=width):maplibregl.ExpressionSpecification{
-  return ['case',['boolean',['get','connector'],false],
-    ['case',['boolean',['get','preferred'],false],['literal',[5/preferredWidth,10/preferredWidth]],['literal',[4/width,8/width]]],
-    ['literal',[1,0]]];
+/** Constant arrays avoid MapLibre truncating feature-driven fractional periods. */
+export function accessConnectorDash(width:number,preferred=false):number[]{
+  return (preferred?[5,10]:[4,8]).map(n=>n/width);
+}
+function accessStrokeLayers(map:LibreMap,id:string,width:number,preferredWidth:number,color:string|maplibregl.ExpressionSpecification,opacity=1,preferredOnly=false,hover=false){
+  return ['solid','connector','preferred-connector'].map(kind=>{
+    const preferred=kind==='preferred-connector',connector=kind!=='solid';
+    const conditions:maplibregl.ExpressionSpecification[]=[['==',['boolean',['get','connector'],false],connector]];
+    if(connector)conditions.push(['==',['boolean',['get','preferred'],false],preferred]);
+    if(preferredOnly)conditions.push(['==',['get','preferred'],true]);
+    const filter:maplibregl.ExpressionSpecification=['all',...conditions];
+    const layer=id+'-'+kind;
+    map.addLayer({id:layer,type:'line',source:ACCESS_SOURCE,
+      filter:hover?['all',filter,['==',['get','lineId'],'']]:filter,
+      layout:{'line-cap':'butt','line-join':'round'},paint:{'line-color':color,'line-opacity':opacity,
+        'line-width':connector?(preferred?preferredWidth:width):['case',['boolean',['get','preferred'],false],preferredWidth,width],
+        'line-dasharray':connector?accessConnectorDash(preferred?preferredWidth:width,preferred):[1,0]}});
+    return {id:layer,filter};
+  });
 }
 export function readConnectorRanges(value:unknown,vertices:number):[number,number][]{
   if(!Number.isSafeInteger(vertices)||vertices<2||!Array.isArray(value)||
@@ -58,12 +71,13 @@ export function attachAccessPresentation(map:LibreMap){
   const markers=new Map<string,{marker:maplibregl.Marker;button:HTMLButtonElement;label:HTMLSpanElement;parking:ExplorerParkingMarker}>();
   let previous:ExplorerAccess|undefined,actions:AccessActions={},lines:readonly ExplorerApproachLine[]=[];
   let hovered:string|undefined,frame=0,pointer:MapMouseEvent['point']|undefined;
+  let hoverLayers:{id:string;filter:maplibregl.ExpressionSpecification}[]=[];
   const highlight=(id:string|undefined)=>{
     if(id===hovered)return;hovered=id;
     const selected=lines.find(line=>line.id===id),routes=new Set(selected?.routeIds??[]);
     const ids=selected?lines.filter(line=>line.id===id||line.routeIds?.some(route=>routes.has(route))).map(line=>line.id):[];
-    for(const layer of [ACCESS_HOVER_LAYER+'-halo',ACCESS_HOVER_LAYER])if(map.getLayer(layer))map.setFilter(layer,
-      ['all',['in',['get','lineId'],['literal',ids]],['==',['geometry-type'],'LineString']]);
+    for(const layer of hoverLayers)if(map.getLayer(layer.id))map.setFilter(layer.id,
+      ['all',layer.filter,['in',['get','lineId'],['literal',ids]],['==',['geometry-type'],'LineString']]);
     // Own only this hover override; leave the application's drawing/hit cursor intact.
     map.getCanvas().classList.toggle('rockexplorer-approach-hover',Boolean(id));
   };
@@ -90,13 +104,15 @@ export function attachAccessPresentation(map:LibreMap){
         const source=map.getSource(ACCESS_SOURCE) as GeoJSONSource|undefined;
         if(source)setMapSourceData(source,features);else{
           map.addSource(ACCESS_SOURCE,{type:'geojson',data:features});
-          const dash=accessLineDashArray(4,5);
           const color:maplibregl.ExpressionSpecification=['case',['boolean',['get','preferred'],false],PREFERRED_APPROACH_COLOR,APPROACH_COLOR];
-          map.addLayer({id:'rockdev-access-path-casing',type:'line',source:ACCESS_SOURCE,paint:{'line-color':'#ffffff','line-opacity':.95,'line-width':['case',['boolean',['get','preferred'],false],9,8],'line-dasharray':accessLineDashArray(8,9)}});
-          map.addLayer({id:ACCESS_PATH_LAYER,type:'line',source:ACCESS_SOURCE,paint:{'line-color':color,'line-width':['case',['boolean',['get','preferred'],false],5,4],'line-dasharray':dash}});
-          map.addLayer({id:'rockdev-access-preferred-centre',type:'line',source:ACCESS_SOURCE,filter:['==',['get','preferred'],true],paint:{'line-color':'#fffdf7','line-width':1.2,'line-dasharray':accessLineDashArray(1.2,1.2)}});
+          accessStrokeLayers(map,'rockdev-access-path-casing',8,9,'#ffffff',.95);
+          accessStrokeLayers(map,ACCESS_PATH_LAYER,4,5,color);
+          accessStrokeLayers(map,'rockdev-access-preferred-centre',1.2,1.2,'#fffdf7',1,true);
+          // Keep the public hit layer and route identity stable across pattern groups.
+          map.addLayer({id:ACCESS_PATH_LAYER,type:'line',source:ACCESS_SOURCE,paint:{'line-color':color,'line-width':5,'line-opacity':0}});
+          hoverLayers=[];
           for(const [id,width,paintColor,opacity] of [[ACCESS_HOVER_LAYER+'-halo',13,'#fff',.9],[ACCESS_HOVER_LAYER,7,APPROACH_HOVER_COLOR,1]] as const)
-            map.addLayer({id,type:'line',source:ACCESS_SOURCE,filter:['==',['get','lineId'],''],paint:{'line-color':paintColor,'line-width':width,'line-opacity':opacity,'line-dasharray':accessLineDashArray(width)}});
+            hoverLayers.push(...accessStrokeLayers(map,id,width,width,paintColor,opacity,false,true));
           map.addLayer({id:'rockdev-access-path-labels',type:'symbol',source:ACCESS_SOURCE,layout:{'symbol-placement':'line-center','text-field':['get','label'],'text-size':13,'text-offset':[0,-1],
             'text-font':[MAP_FONT],'text-allow-overlap':false,'text-ignore-placement':false,'text-padding':4},paint:{'text-color':'#172b36','text-halo-color':'#ffffff','text-halo-width':2}});
         }

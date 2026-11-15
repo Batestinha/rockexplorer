@@ -8,7 +8,7 @@ import type {MapCatalog} from '../src/map/vocabulary.js';
 
 const catalog={sources:[{sourceId:'fixture',outdoorContract:'ROCKDEV_OUTDOOR_V1'}]} as unknown as MapCatalog;
 const evaluate=(value:unknown,properties:Record<string,unknown>,zoom=14,property?:keyof typeof latest.paint_line)=>{
-  if(!Array.isArray(value))return value;
+  if(!Array.isArray(value)||typeof value[0]==='number')return value;
   const expression=createExpression(value,property?latest.paint_line[property]:undefined);if(expression.result==='error')throw Error(JSON.stringify(expression.value));
   return expression.value.evaluate({zoom},{type:'LineString',properties});
 };
@@ -25,9 +25,11 @@ describe('readable ways in flat and terrain maps',()=>{
     const layers=outdoorMapLayers(catalog,DEFAULT_MAP_ANNOTATIONS,true,true);
     for(const zoom of [10,12,14,18])for(const visibility of ['good','bad',undefined]){
       const props={highway:'path',trail_visibility:visibility,surface:'asphalt',access:'private'};
-      const strokes=['trails-halo','trails-surface','trails'].map(id=>layers.find(l=>l.id.endsWith(':'+id))!);
+      const strokes=layers.filter(l=>l.type==='line'&&/:trails(?:-clear|-faint)?(?:-halo|-surface)?$/.test(l.id)&&evaluate(l.filter,props,18));
+      expect(strokes).toHaveLength(3);
       const physical=strokes.map(layer=>{
         const paint=(layer as {paint:Record<string,unknown>}).paint;
+        expect((paint['line-dasharray'] as unknown[]).every(n=>typeof n==='number')).toBe(true);
         const width=evaluate(paint['line-width'],props,zoom) as number;
         return (evaluate(paint['line-dasharray'],props,zoom,'line-dasharray') as number[]).map(n=>n*width);
       });
