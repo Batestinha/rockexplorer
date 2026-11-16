@@ -57,7 +57,10 @@ try{
       }
       console.info(JSON.stringify({schema:'climbing',version}));
     }else if(command==='withdraw-source'){
-      console.info(JSON.stringify(await withdrawSource(pool,z.string().uuid().parse(process.argv[3]),z.string().uuid().parse(process.argv[4]),z.string().parse(process.argv[5]),process.argv[6])));
+      // Optional record ids scope a recall to invalid source materialisations.
+      // '-' previews that scope without a hash; apply binds the exact preview.
+      console.info(JSON.stringify(await withdrawSource(pool,z.string().uuid().parse(process.argv[3]),z.string().uuid().parse(process.argv[4]),z.string().parse(process.argv[5]),
+        process.argv[6]==='-'?undefined:process.argv[6],process.argv[7]?.split(','))));
     }else if(command==='import-facilities'){
       console.info(JSON.stringify(await importFacilities(pool,z.enum(['preview','apply']).parse(process.argv[3]),JSON.parse(await privateInput(z.string().parse(process.argv[4]),4*1024*1024)))));
     }else if(command==='refresh-sector-outlines'){

@@ -52,6 +52,28 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
     expect(await store.importSummary(p.sourceId)).toMatchObject({imported:0});
     expect((await pool.query("SELECT count(*)::int n FROM climbing.changes WHERE mutation_id=$1 AND operation='SOURCE_WITHDRAWAL'",[mutation])).rows[0].n).toBe(5);
   });
+  it('recalls only selected imports, preserves neighbours and history, and binds the selection on replay',async()=>{
+    const p=JSON.parse(JSON.stringify(completeDelivery(),(_key,value)=>typeof value==='string'&&['climb','rock','sector','area','region'].includes(value)?'recall-'+value:value)) as RockSuiteClimbDelivery;
+    await ledger.receive(p);
+    const neighbour=structuredClone(p);neighbour.climbId='recall-neighbour';neighbour.idempotencyKey=randomUUID();neighbour.revisionId=randomUUID();
+    neighbour.records=neighbour.records.map(r=>r.id===p.climbId?{...r,id:neighbour.climbId,aliases:[neighbour.climbId]}:r);
+    await ledger.receive(neighbour);
+    const mutation=randomUUID(),reason='Legacy import fails current physical position requirements',ids=[p.climbId];
+    const preview=await withdrawSource(pool,p.sourceId,mutation,reason,undefined,ids);
+    expect(preview.changes.map(c=>c.id)).toEqual(ids);
+    await expect(withdrawSource(pool,p.sourceId,mutation,reason,preview.planSha256,[neighbour.climbId])).rejects.toThrow('snapshot changed');
+    await withdrawSource(pool,p.sourceId,mutation,reason,preview.planSha256,ids);
+    expect(await withdrawSource(pool,p.sourceId,mutation,reason,preview.planSha256,ids)).toMatchObject({replayed:true});
+    await expect(withdrawSource(pool,p.sourceId,mutation,reason,preview.planSha256)).rejects.toThrow('identity conflict');
+    await expect(store.record(p.climbId,['PUBLIC'])).rejects.toThrow('unavailable');
+    expect((await store.record(neighbour.climbId,['PUBLIC'])).stage).not.toBe('ARCHIVED');
+    expect((await store.record('recall-rock',['PUBLIC'])).stage).not.toBe('ARCHIVED');
+    expect(await store.importSummary(p.sourceId)).toMatchObject({imported:1});
+    expect(await ledger.receipt(p.idempotencyKey,canonicalHash(p))).toBeTruthy();
+    const replica=await store.replica('rockdev-cache','0',250);
+    expect(replica.entries.find(r=>r.id===p.climbId)?.available).toBe(false);
+    expect(replica.entries.find(r=>r.id===neighbour.climbId)?.available).toBe(true);
+  });
   const withdraw=(p:RockSuiteClimbDelivery)=>({...next(p),operation:'WITHDRAW' as const,approvals:[],
     withdrawal:{kind:'SOURCE_RETIRED' as const,requestId:randomUUID(),actorId:randomUUID(),reason:'Synthetic retirement'},
     releaseContextIds:p.records.filter(r=>r.id!==p.climbId).map(r=>r.id)});
