@@ -4,7 +4,7 @@ import {readFile} from 'node:fs/promises';
 import pg from 'pg';
 import {ClimbingStore} from '../src/store.js';
 import {refreshSectorOutlines} from '../src/refresh-sector-outlines.js';
-import {reconcileOutlines} from '../src/outline-reconciler.js';
+import {reconcileOutlines,containerProjectionScopeKey} from '../src/outline-reconciler.js';
 import {ClimbingRecordSchema,type ClimbingRecord} from '../../../src/climbing/model.js';
 
 const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
@@ -74,6 +74,42 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
     const unknown={...boulder(sector.id,null),rock:{schemaVersion:1 as const}};await create(unknown);
     expect((await store.record(unknown.id,scopes)).spatial.point).toBeNull();
     for(const id of [root,area,sector.id])expect((await store.record(id,scopes)).spatial).toMatchObject({point:null,footprint:null});
+  });
+  it('projects measured container pins without applying their precision to derived or missing geometry',async()=>{
+    const root=record('REGION',null),parent=record('AREA',root.id),sector=record('SECTOR',parent.id);
+    const originals=new Map<string,ClimbingRecord['spatial']>();
+    for(const r of [root,parent,sector]){
+      r.spatial={...r.spatial,point:point(-30,20),precision:'PRECISE',horizontalUncertaintyMetres:2,
+        measurement:{method:'GPS',observedAt:'2026-11-16T12:00:00Z'}};
+      originals.set(r.id,structuredClone(r.spatial));await create(r);
+    }
+    const empty=await store.replica('rockdev-cache','0',250);
+    for(const r of [root,parent,sector]){
+      const shown=(await store.record(r.id,scopes)).spatial;
+      expect(shown).toMatchObject({point:null,footprint:null,precision:'UNKNOWN',horizontalUncertaintyMetres:null});
+      expect(shown.measurement).toBeUndefined();
+      expect(empty.entries.find(e=>e.id===r.id)).toMatchObject({record:{spatial:shown}});
+    }
+    await reconcileOutlines(pool);
+    // Simulate a replica established before derived container metadata existed.
+    await pool.query('DELETE FROM climbing.outline_watermarks WHERE scope=$1',[containerProjectionScopeKey(scopes)]);
+    const cursor=(await pool.query('SELECT max(sequence)::text n FROM climbing.changes')).rows[0].n;
+    expect((await reconcileOutlines(pool,{force:true})).reprojected).toBeGreaterThanOrEqual(3);
+    expect((await store.replica('rockdev-cache',cursor,250)).entries.map(e=>e.id)).toEqual(expect.arrayContaining([root.id,parent.id,sector.id]));
+    expect((await reconcileOutlines(pool,{force:true})).bumped).toBe(0);
+    const rock=boulder(sector.id,-31,'PUBLIC',21);await create(rock);
+    const located=await store.replica('rockdev-cache','0',250);
+    for(const r of [root,parent,sector]){
+      const shown=await store.record(r.id,scopes);expect(ClimbingRecordSchema.safeParse(shown).success).toBe(true);
+      expect(shown.spatial).toMatchObject({precision:'APPROXIMATE',horizontalUncertaintyMetres:null});
+      expect(shown.spatial.point).not.toEqual(originals.get(r.id)!.point);
+      expect(shown.spatial.measurement).toBeUndefined();
+      expect(located.entries.find(e=>e.id===r.id)).toMatchObject({record:{spatial:shown.spatial}});
+      expect((await pool.query("SELECT state#>'{record,spatial}' spatial FROM climbing.records WHERE id=$1",[r.id])).rows[0].spatial)
+        .toEqual(originals.get(r.id));
+    }
+    expect((await store.record(rock.id,scopes)).spatial).toEqual(
+      (await pool.query("SELECT state#>'{record,spatial}' spatial FROM climbing.records WHERE id=$1",[rock.id])).rows[0].spatial);
   });
   it('expands a retained source outline for approximate members, sharing every position while retaining unknown locations',async()=>{
     const area=await create(record('AREA',region));

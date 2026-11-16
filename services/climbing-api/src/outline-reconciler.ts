@@ -9,6 +9,7 @@ import {displayedShapes,OUTLINE_TOLERANCE_DEGREES} from './sector-outlines.js';
  * need no revision when a neighbour's shape moves. */
 export const REPLICA_OUTLINE_SCOPE:readonly Visibility[]=['PUBLIC','MEMBERS','PRIVATE'];
 export const outlineScopeKey=(visibilities:readonly Visibility[])=>'live:'+[...visibilities].sort().join(',');
+export const containerProjectionScopeKey=(visibilities:readonly Visibility[])=>outlineScopeKey(visibilities)+':derived-containers-v1';
 const ACTOR='service:rockexplorer:outline-reconciler',DECISION='outline-reconciler:v1';
 const LOCK="hashtextextended('climbing:outline-reconciler',0)";
 
@@ -20,6 +21,8 @@ export type OutlineReconciliation={
   bumped:number;
   /** Published shapes that appeared, disappeared, or moved beyond the tolerance (their records are bumped). */
   added:number;removed:number;moved:number;
+  /** Legacy cached containers whose source position metadata is no longer displayed. */
+  reprojected:number;
   /** Shapes recomputed with a different hash but within the tolerance of what was published (no bump). */
   renoded:number;
   /** The change sequence the snapshot covered. */
@@ -37,9 +40,9 @@ export type OutlineReconciliation={
  * every displayed shape, seeded or not: for caches that may hold shapes this table never saw. */
 export async function reconcileOutlines(pool:Pool,options:{scope?:readonly Visibility[];force?:boolean;publishAll?:boolean;
   afterCompute?:()=>Promise<void>|void}={}):Promise<OutlineReconciliation>{
-  const started=performance.now(),visibilities=options.scope??REPLICA_OUTLINE_SCOPE,scope=outlineScopeKey(visibilities);
+  const started=performance.now(),visibilities=options.scope??REPLICA_OUTLINE_SCOPE,scope=outlineScopeKey(visibilities),projectionScope=containerProjectionScopeKey(visibilities);
   const result=(outcome:OutlineReconciliation['outcome'],fields:Partial<OutlineReconciliation>={}):OutlineReconciliation=>
-    ({outcome,marks:0,bumped:0,added:0,removed:0,moved:0,renoded:0,through:null,mutationId:null,computeMs:0,...fields,
+    ({outcome,marks:0,bumped:0,added:0,removed:0,moved:0,reprojected:0,renoded:0,through:null,mutationId:null,computeMs:0,...fields,
       durationMs:Math.round(performance.now()-started)});
   const client:PoolClient=await pool.connect();let locked=false,broken:Error|undefined;
   try{
@@ -47,13 +50,30 @@ export async function reconcileOutlines(pool:Pool,options:{scope?:readonly Visib
     locked=(await client.query<{locked:boolean}>(`SELECT pg_try_advisory_lock(${LOCK}) locked`)).rows[0]!.locked;
     if(!locked)return result('busy');
     await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');await client.query("SET LOCAL statement_timeout='30s'");
-    const snapshot=(await client.query<{through:string;marks:string[];seeded:boolean}>(`SELECT
+    const snapshot=(await client.query<{through:string;marks:string[];seeded:boolean;projection_seeded:boolean}>(`SELECT
       coalesce((SELECT max(sequence) FROM climbing.changes),0)::text through,
       coalesce((SELECT array_agg(id::text ORDER BY id) FROM (SELECT id FROM climbing.outline_dirty ORDER BY id LIMIT 100000) d),'{}') marks,
-      EXISTS(SELECT 1 FROM climbing.outline_watermarks WHERE scope=$1) seeded`,[scope])).rows[0]!;
-    if(snapshot.seeded&&!snapshot.marks.length&&!options.force&&!options.publishAll){await client.query('COMMIT');return result('idle',{through:snapshot.through});}
+      EXISTS(SELECT 1 FROM climbing.outline_watermarks WHERE scope=$1) seeded,
+      EXISTS(SELECT 1 FROM climbing.outline_watermarks WHERE scope=$2) projection_seeded`,[scope,projectionScope])).rows[0]!;
+    if(snapshot.seeded&&snapshot.projection_seeded&&!snapshot.marks.length&&!options.force&&!options.publishAll){await client.query('COMMIT');return result('idle',{through:snapshot.through});}
     const computeStarted=performance.now();
     const shapes=await displayedShapes(client,visibilities);
+    // Old replicas may retain a source pin even when outline_shapes never had
+    // a row for that empty container. Publish exactly those changed projections
+    // once; later source edits and shape changes already carry normal revisions.
+    const reprojected:string[]=[];
+    if(snapshot.seeded&&!snapshot.projection_seeded){
+      const candidates=(await client.query<{id:string;spatial:{point:unknown;footprint:unknown;precision:string;
+        horizontalUncertaintyMetres:number|null;measurement?:unknown}}>(`SELECT id,state#>'{record,spatial}' spatial
+        FROM climbing.records WHERE state#>>'{record,kind}' IN ('REGION','AREA','SECTOR')
+        AND id IN(SELECT id FROM climbing.readable_ids($1::text[])) ORDER BY id LIMIT 50001`,[visibilities])).rows;
+      if(candidates.length>50000)throw Error('Container projection migration exceeds its bound');
+      for(const {id,spatial} of candidates){
+        const located=shapes.has(id);
+        if(spatial.precision!==(located?'APPROXIMATE':'UNKNOWN')||spatial.horizontalUncertaintyMetres!==null||
+          spatial.measurement!==undefined||(!located&&(spatial.point!==null||spatial.footprint!==null)))reprojected.push(id);
+      }
+    }
     const stored=new Map((await client.query<{record_id:string;shape_sha256:string}>(
       'SELECT record_id,shape_sha256 FROM climbing.outline_shapes WHERE scope=$1',[scope])).rows.map(row=>[row.record_id,row.shape_sha256]));
     const added=[...shapes.keys()].filter(id=>!stored.has(id)),removed=[...stored.keys()].filter(id=>!shapes.has(id));
@@ -73,7 +93,7 @@ export async function reconcileOutlines(pool:Pool,options:{scope?:readonly Visib
     const renoded=options.publishAll?[]:recomputed.filter(id=>!moved.has(id));
     if(options.publishAll)for(const id of recomputed)moved.add(id);
     const unchanged=options.publishAll?[...shapes.keys()].filter(id=>stored.get(id)===shapes.get(id)!.sha256):[];
-    const changed=[...added,...removed,...moved,...unchanged].sort();
+    const changed=[...new Set([...added,...removed,...moved,...unchanged,...reprojected])].sort();
     let mutationId:string|null=null,bumped=0;
     await client.query('BEGIN');await client.query("SET LOCAL statement_timeout='30s'");
     if((snapshot.seeded||options.publishAll)&&changed.length){
@@ -104,11 +124,12 @@ export async function reconcileOutlines(pool:Pool,options:{scope?:readonly Visib
       [scope,renoded,renoded.map(id=>shapes.get(id)!.sha256)]);
     await client.query(`INSERT INTO climbing.outline_watermarks(scope,sequence) VALUES($1,$2)
       ON CONFLICT(scope) DO UPDATE SET sequence=excluded.sequence,reconciled_at=clock_timestamp()`,[scope,snapshot.through]);
+    if(!snapshot.projection_seeded)await client.query('INSERT INTO climbing.outline_watermarks(scope,sequence) VALUES($1,$2)',[projectionScope,snapshot.through]);
     // Only the marks the snapshot saw: one made during the compute stays and causes the next pass.
     if(snapshot.marks.length)await client.query('DELETE FROM climbing.outline_dirty WHERE id=ANY($1::bigint[])',[snapshot.marks]);
     await client.query('COMMIT');
     return result(snapshot.seeded?'reconciled':'seeded',{marks:snapshot.marks.length,bumped,
-      added:added.length,removed:removed.length,moved:moved.size+unchanged.length,renoded:renoded.length,
+      added:added.length,removed:removed.length,moved:moved.size+unchanged.length,reprojected:reprojected.length,renoded:renoded.length,
       through:snapshot.through,mutationId,computeMs});
   }catch(error){
     await client.query('ROLLBACK').catch(()=>undefined);throw error;
