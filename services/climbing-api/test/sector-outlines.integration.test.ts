@@ -35,6 +35,46 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
     store=new ClimbingStore(pool);await create(record('REGION',null,region));await create(record('AREA',region,area));
   });
   afterAll(async()=>{await pool?.end();if(admin&&database){await admin.query(`DROP DATABASE ${database}`);await admin.end();}});
+  it('derives prepared imported ancestors from positioned rocks, updates cliffs, and removes empty geometry',async()=>{
+    const root=record('REGION',null),parent=record('AREA',root.id),sector=record('SECTOR',parent.id),sourceId=randomUUID();
+    for(const r of [root,parent,sector]){
+      r.sources=[{sourceId,subjectId:randomUUID()}];
+      r.container={schemaVersion:1,neighbourEvidenceIds:['source-evidence'],boundary:{basis:'UNKNOWN',evidenceIds:[]},
+        guideMaps:{status:'ABSENT',assessment:{reason:'Synthetic original contains no map',sourceDocumentId:randomUUID(),
+          sourceSha256:'a'.repeat(64),assessmentId:randomUUID(),evidenceSha256:'b'.repeat(64)}}};
+      const {id,revision:_,...fields}=r;
+      await store.contribution(actor,randomUUID(),id,{key:'synthetic-prepared-'+id,revision:1,withdrawn:false,fields,claimIds:[]});
+    }
+    const cliff={...boulder(sector.id,-9.492, 'PUBLIC',38.791),kind:'CLIFF' as const,rock:{schemaVersion:1 as const}};
+    await create(cliff);
+    const assertBranch=async()=>{
+      const records=await Promise.all([root,parent,sector].map(r=>store.record(r.id,scopes)));
+      for(const r of records){expect(r.spatial.point).not.toBeNull();expect(r.spatial.footprint).not.toBeNull();}
+      expect(await covers(records[0]!.spatial.footprint,records[1]!.spatial.footprint)).toBe(true);
+      expect(await covers(records[1]!.spatial.footprint,records[2]!.spatial.footprint)).toBe(true);
+      return records;
+    };
+    const before=await assertBranch();expect(await covers(before[2]!.spatial.footprint,cliff.spatial.point)).toBe(true);
+    expect((await store.record(cliff.id,scopes)).spatial).toEqual(cliff.spatial);
+    await reconcileOutlines(pool);
+    const moved={...cliff.spatial,point:point(-9.49,38.793)};
+    await store.edit(actor,cliff.id,{mutationId:randomUUID(),expectedRevision:1,reset:[],patch:{spatial:moved}});
+    expect((await reconcileOutlines(pool)).bumped).toBeGreaterThanOrEqual(3);
+    const after=await assertBranch();after.forEach((r,i)=>expect(r.spatial).not.toEqual(before[i]!.spatial));
+    expect(await covers(after[2]!.spatial.footprint,moved.point)).toBe(true);
+    expect((await reconcileOutlines(pool,{force:true})).bumped).toBe(0);
+    const retained=(await pool.query('SELECT state FROM climbing.records WHERE id=ANY($1::text[])',[[root.id,parent.id,sector.id]])).rows;
+    for(const {state} of retained){expect(state.record.spatial.point).toBeNull();expect(state.contributions[0].fields.spatial.point).toBeNull();}
+    await store.edit(actor,cliff.id,{mutationId:randomUUID(),expectedRevision:2,reset:[],patch:{stage:'ARCHIVED'}});
+    for(const r of [root,parent,sector])expect((await store.record(r.id,scopes)).spatial).toMatchObject({point:null,footprint:null});
+  });
+  it('does not locate an unpositioned rock from a stored container pin',async()=>{
+    const root=await create(record('REGION',null)),area=await create(record('AREA',root)),sector=record('SECTOR',area);
+    sector.spatial={...sector.spatial,point:point(-18,30),footprint:polygon};await create(sector);
+    const unknown={...boulder(sector.id,null),rock:{schemaVersion:1 as const}};await create(unknown);
+    expect((await store.record(unknown.id,scopes)).spatial.point).toBeNull();
+    for(const id of [root,area,sector.id])expect((await store.record(id,scopes)).spatial).toMatchObject({point:null,footprint:null});
+  });
   it('expands a retained source outline for approximate members, sharing every position while retaining unknown locations',async()=>{
     const area=await create(record('AREA',region));
     const sector=record('SECTOR',area);sector.spatial={...sector.spatial,point:point(-8),footprint:polygon};
@@ -98,15 +138,18 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
     expect(visible.spatial).toEqual((await store.record(s.id,scopes)).spatial);
     expect(await covers((await store.record(s.id,scopes)).spatial.footprint,point(-20))).toBe(true);
   });
-  it('preserves sufficient authored boundaries and handles single points and date-line crossing',async()=>{
+  it('derives a single-point outline instead of a stored polygon and handles date-line crossing',async()=>{
     const area=await create(record('AREA',region));
     const outline={...polygon,coordinates:polygon.coordinates.map(ring=>ring.map(([x,y])=>[x!-27,y!]))};
     const sector=record('SECTOR',area);sector.spatial={...sector.spatial,footprint:outline};await create(sector);await create(boulder(sector.id,-35));
-    expect((await store.record(sector.id,scopes)).spatial.footprint).toEqual(outline);
-    const date=await create(record('SECTOR',area));await create(boulder(date,179.9999,'PUBLIC',0));await create(boulder(date,-179.9999,'PUBLIC',0));
+    expect((await store.record(sector.id,scopes)).spatial.footprint).not.toEqual(outline);
+    const dateRegion=await create(record('REGION',null)),dateArea=await create(record('AREA',dateRegion));
+    const date=await create(record('SECTOR',dateArea));await create(boulder(date,179.9999,'PUBLIC',0));await create(boulder(date,-179.9999,'PUBLIC',0));
     const shape=(await store.record(date,scopes)).spatial.footprint;
     for(const x of [179.9999,-179.9999])expect(await covers(shape,point(x,0),true)).toBe(true);
     expect(Number((await pool.query('SELECT ST_Area(ST_GeomFromGeoJSON($1)::geography) area',[JSON.stringify(shape)])).rows[0].area)).toBeLessThan(10000);
+    const parent=(await store.record(dateArea,scopes)).spatial.footprint,root=(await store.record(dateRegion,scopes)).spatial.footprint;
+    expect(await covers(parent,shape,true)).toBe(true);expect(await covers(root,parent,true)).toBe(true);
   });
   it('gives overlapping siblings their own member cells, including coincident approximate positions',async()=>{
     const area=await create(record('AREA',region));
@@ -144,7 +187,7 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
       [JSON.stringify(parents[0]!.spatial.footprint),JSON.stringify(parents[1]!.spatial.footprint)])).rows[0].area);
     expect(areaOverlap).toBeLessThan(1e-20);
   });
-  it('adjusts area and region siblings and retains saved pin coordinates',async()=>{
+  it('adjusts area and region siblings and derives pins from the child geometry',async()=>{
     const roots=[await create(record('REGION',null)),await create(record('REGION',null))],areas:string[]=[],points:unknown[]=[];
     for(let i=0;i<roots.length;i++){
       const a=record('AREA',roots[i]!);a.spatial={...a.spatial,point:point(-7.9)};await create(a);areas.push(a.id);
@@ -153,7 +196,8 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
     const rootRecords=await Promise.all(roots.map(id=>store.record(id,scopes)));
     for(let i=0;i<roots.length;i++){
       expect(await covers(rootRecords[i]!.spatial.footprint,points[i])).toBe(true);
-      expect((await store.record(areas[i]!,scopes)).spatial.point).toEqual(point(-7.9));
+      const parent=await store.record(areas[i]!,scopes);
+      expect(parent.spatial.point).not.toEqual(point(-7.9));expect(await covers(parent.spatial.footprint,parent.spatial.point)).toBe(true);
     }
     expect(Number((await pool.query(`SELECT ST_Area(ST_Intersection(ST_GeomFromGeoJSON($1),ST_GeomFromGeoJSON($2))) area`,
       rootRecords.map(r=>JSON.stringify(r.spatial.footprint)))).rows[0].area)).toBeLessThan(1e-20);

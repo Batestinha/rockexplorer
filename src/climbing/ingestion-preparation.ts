@@ -6,6 +6,8 @@ const Evidence=z.array(Id).min(1).max(4096);
 /** Producer decisions are retained data. The owner never recreates them on read. */
 export const SourceAbsenceSchema=z.object({reason:z.string().trim().min(1).max(2000),
   sourceDocumentId:z.string().uuid(),sourceSha256:Sha,assessmentId:z.string().uuid(),evidenceSha256:Sha}).strict();
+/** Source grouping/maps are evidence. `boundary` describes the retained source
+ * observation only; canonical container geometry is derived from children. */
 export const ContainerPreparationSchema=z.object({schemaVersion:z.literal(1),neighbourEvidenceIds:Evidence,
   boundary:z.object({basis:z.enum(['GUIDEBOOK','UNKNOWN']),evidenceIds:z.array(Id).max(4096)}).strict(),
   guideMaps:z.discriminatedUnion('status',[

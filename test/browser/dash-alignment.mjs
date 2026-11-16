@@ -15,7 +15,7 @@ let browser;
 try{
  await server.listen();
  const engine=process.env.DASH_BROWSER??'chromium';
- browser=await(engine==='firefox'?firefox.launch({headless:true,firefoxUserPrefs:{'webgl.force-enabled':true,'gfx.webrender.all':true}}):chromium.launch({headless:true,args:['--no-sandbox','--use-angle=swiftshader','--enable-unsafe-swiftshader']}));
+ browser=await(engine==='firefox'?firefox.launch({headless:true,firefoxUserPrefs:{'webgl.force-enabled':true,'gfx.webrender.all':true}}):chromium.launch({...(process.env.CHROMIUM_PATH?{executablePath:process.env.CHROMIUM_PATH}:{}),headless:true,args:['--no-sandbox','--use-angle=swiftshader','--enable-unsafe-swiftshader']}));
  const page=await browser.newPage({viewport:{width:1000,height:600}}),errors=[];page.setDefaultTimeout(45000);page.on('pageerror',e=>errors.push(e.message));
  await page.route('**/dem/**',route=>route.fulfill({contentType:'image/png',body:dem}));
  await page.goto(server.resolvedUrls.local[0]+'dash-alignment.html');await page.waitForFunction(()=>window.dashTest?.ready&&window.dashTest.map.loaded());

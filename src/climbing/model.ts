@@ -1,4 +1,5 @@
 import {z} from 'zod';
+import {CONTAINER_DEFINITIONS} from './container-definitions.js';
 import {DiscoveryOriginSchema} from './discovery-provenance.js';
 import {SearchAreaDetailsSchema} from './place-domain.js';
 import {CharacteristicMutationValueSchema} from './characteristics.js';
@@ -36,7 +37,7 @@ export type ClimbingKind=z.infer<typeof ClimbingKindSchema>;
  * areas are leads, not physical parents. Approaches and parking lead to a
  * sector, so they live beside it under its area or region, never inside it. */
 export const PARENT_KINDS:Record<ClimbingKind,readonly ClimbingKind[]>={
-  REGION:[],AREA:['REGION'],SECTOR:['AREA'],
+  REGION:[],AREA:[CONTAINER_DEFINITIONS.AREA.parent],SECTOR:[CONTAINER_DEFINITIONS.SECTOR.parent],
   SEARCH_AREA:['REGION','AREA','SECTOR','SEARCH_AREA'],PLACE:['REGION','AREA','SECTOR','PLACE'],BOULDER:['SECTOR'],
   PROBLEM:['BOULDER','SECTOR','AREA'],
   CLIFF:['SECTOR'],ROUTE:['CLIFF','SECTOR'],PITCH:['ROUTE','CLIFF','SECTOR'],

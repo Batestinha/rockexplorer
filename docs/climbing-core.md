@@ -46,14 +46,32 @@ busted and merged-away branches do not contribute. Both applications preserve
 this value; only historical offline records without it calculate from their
 saved children. This is presentation of accepted records, not source assembly.
 
-Version 1.28.0 and migration 019 require preparation rules version 2 for new
-deliveries: a problem belongs to a boulder, and a route or pitch to a cliff.
-Each physical owner has supported whereabouts and connected sector, area and
-region context where established. Pitches retain their route association.
-Imported containers retain valid guidebook boundaries and original maps, or
-independently verified map absence. Rockingest checks boundaries against the
-owner's bounded inventory, including unrelated containers, before sealing.
-The owner checks the full graph again without clipping or regrouping imports.
+Preparation rules version 3 require each new delivery's physical rock to have
+a source-supported point (precise, approximate or sketch, with uncertainty
+retained) and a complete sector → area → region chain. A problem belongs to a
+boulder; a route or pitch belongs to a cliff. Pitches retain their route
+association. Text-only rock whereabouts and missing parents remain historical
+evidence and pending recovery; they cannot satisfy a new import. Historical
+rules version 2 envelopes remain decodable.
+
+Containers need no supplied positions or footprints. A sector is a group of
+one or more boulders/cliffs; its geometry derives from their positions. An area
+contains sectors and derives its geometry from their complete outlines. A region
+contains areas and derives its geometry from theirs. The shared definitions are
+`src/climbing/container-definitions.ts`; the owner calculates the same geometry
+for imported and editor-created groups. Source grouping remains explicit and is
+never replaced by automatic distance clustering. Original maps, boundary
+observations and human corrections remain immutable evidence; their coordinates
+do not override the child-derived shape. Map absence still needs verification.
+
+The owner derives all three levels bottom-up, partitions sibling overlaps and
+keeps descendants inside their parents. Pins are interior points of those
+shapes. An entirely unlocated branch has no geometry; a container pin never
+locates a child. Moving, reparenting or archiving a boulder or cliff invalidates
+its ancestors. Reconciliation publishes only changed shapes through ordinary
+revisions, including existing imports, without rewriting source contributions.
+Refresh algorithm 9 forces a comparison after rollout. Manual geometry commands
+for containers are refused; edit child positions or membership instead.
 
 Topo photos carry the exact source, pages, original/output hashes and independent
 cleanup verification; their lines bind to the resulting photograph. Approach
