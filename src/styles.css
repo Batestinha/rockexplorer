@@ -349,6 +349,21 @@
 @media(max-width:800px),(max-width:1000px) and (max-height:500px){.explorer-row-actions{flex-basis:100%;margin-inline-start:30px!important}}
 /* Place sections and media are explorer-owned, including narrow desktop panels. */
 .rockexplorer-sections{display:flex;flex-wrap:wrap;gap:4px;min-width:0}
+.explorer-panel-host{container-name:explorer-panel;container-type:inline-size}
+.rockexplorer-place-sections{border-bottom:1px solid var(--rd-border);padding-bottom:12px}
+.rockexplorer-place-section-select{display:none;gap:8px;align-items:center;font-size:13px}
+.rockexplorer-place-section-select select{min-width:0;width:100%;min-height:44px;border:1px solid var(--rd-border);border-radius:8px;padding:8px;background:var(--rd-surface);color:var(--rd-text);font:inherit}
+.rockexplorer-section-actions{display:flex;gap:8px;margin-top:8px}
+.rockexplorer-information{display:grid;gap:16px}
+.rockexplorer-information:empty{display:none}
+.rockexplorer-information-heading{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.rockexplorer-information h5{font-size:14px;margin:0 0 8px}
+.rockexplorer-information ul{list-style:none;margin:0;padding:0;display:grid;gap:12px}
+.rockexplorer-information li{border-inline-start:2px solid var(--rd-border);padding-inline-start:12px}
+.rockexplorer-information p{margin:4px 0;white-space:pre-wrap;overflow-wrap:anywhere}
+.rockexplorer-information small{display:block;opacity:.8}
+@container explorer-panel (max-width:480px){.rockexplorer-place-section-buttons{display:none}.rockexplorer-place-section-select{display:flex}}
+@media(max-width:700px){.rockexplorer-place-section-buttons{display:none}.rockexplorer-place-section-select{display:flex}}
 .rockexplorer-breadcrumb ol{display:flex;flex-wrap:wrap;gap:4px;list-style:none;margin:0;padding:0}
 .rockexplorer-breadcrumb li{display:flex;align-items:center;min-width:0;max-width:100%;overflow-wrap:anywhere}
 .rockexplorer-breadcrumb .ant-btn{white-space:normal;height:auto;text-align:left;min-width:0;max-width:100%}

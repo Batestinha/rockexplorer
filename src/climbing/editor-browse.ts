@@ -6,6 +6,7 @@ import {gradeRank} from './grade-normalize.js';
 import {ClimbingExplorerIndex,shownGrade} from './explorer.js';
 import {climbingRecordName,RecordIdSchema,type ClimbingRecord} from './model.js';
 import {CharacteristicReadValueSchema,type CharacteristicReadValue} from './characteristics.js';
+import {ADDITIONAL_CHARACTERISTIC_SCHEMAS} from './characteristic-details.js';
 import {CharacteristicFilterQueryParameterV2Schema,matchesCharacteristicPath,type CharacteristicFilterValue} from './characteristic-filters.js';
 
 /** Presentation of the shared records in the existing editor inventory. Photo
@@ -34,7 +35,12 @@ const sourceIdentity=<S extends z.ZodRawShape>(option:z.ZodObject<S>)=>option.ex
   kind:z.enum(['PLACE','PROBLEM','APPROACH_ROUTE']),subjectId:RecordIdSchema}).strict()});
 export const ClimbingCharacteristicReadSchema:z.ZodType<CharacteristicReadValue>=z.union([sourceIdentity(CharacteristicReadValueSchema.options[0]),sourceIdentity(CharacteristicReadValueSchema.options[1]),
   sourceIdentity(CharacteristicReadValueSchema.options[2]),sourceIdentity(CharacteristicReadValueSchema.options[3]),
-  sourceIdentity(CharacteristicReadValueSchema.options[4]),sourceIdentity(CharacteristicReadValueSchema.options[5])]);
+  sourceIdentity(CharacteristicReadValueSchema.options[4]),sourceIdentity(CharacteristicReadValueSchema.options[5]),
+  sourceIdentity(CharacteristicReadValueSchema.options[6]),sourceIdentity(CharacteristicReadValueSchema.options[7]),
+  sourceIdentity(CharacteristicReadValueSchema.options[8]),sourceIdentity(CharacteristicReadValueSchema.options[9]),
+  ...ADDITIONAL_CHARACTERISTIC_SCHEMAS.map(schema=>schema.extend({resolution:z.literal('DIRECT'),
+    sourceSubject:z.object({kind:z.enum(['PLACE','PROBLEM','APPROACH_ROUTE']),subjectId:RecordIdSchema}).strict(),
+    observedAt:z.string().datetime({offset:true}).optional()}))]);
 export const ClimbingEditorBrowseNodeSchema=z.object({
   nodeId:NodeId,parentNodeId:NodeId.nullable(),kind:Kinds,name:z.string(),path:z.array(PathPart).max(38),
   placeId:RecordIdSchema.nullable(),candidateId:RecordIdSchema.nullable(),photoId:RecordIdSchema.nullable(),

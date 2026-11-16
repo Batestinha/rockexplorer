@@ -13,7 +13,7 @@ export type CharacteristicFacet = {
 };
 
 // This is filter metadata, separate from the canonical registry document and its hash.
-export const CHARACTERISTIC_FILTER_FACETS = {
+export const CHARACTERISTIC_FILTER_FACETS:Partial<Record<CharacteristicKey,readonly CharacteristicFacet[]>> = {
   LANDING: [{id:"stars",label:"Stars",field:"stars",kind:"stars",comparison:"IN",minimum:1,maximum:3}],
   HIGHBALL: [{id:"minimumHeight",label:"Minimum known height",field:"heightMetres",kind:"number",comparison:"AT_LEAST",minimum:0.01,maximum:100,unit:"m"}],
   TIDE_DEPENDENT: [{id:"usableHeight",label:"Usable at tide height",field:"maximumUsableHeightMetres",kind:"number",comparison:"AT_LEAST",minimum:0,maximum:20,unit:"m"}],

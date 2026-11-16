@@ -3,6 +3,8 @@ import {DiscoveryOriginSchema} from '../dist/climbing/discovery-provenance.js';
 import {RockSuiteClimbDeliverySchema,RockSuiteClimbReceiptSchema} from '../dist/climbing/climb-delivery.js';
 import {FacilityDetailsSchema} from '../dist/climbing/facility.js';
 import {RopedClimbSchema,CliffDetailsSchema} from '../dist/climbing/roped-model.js';
+import {RecordInformationSchema} from '../dist/climbing/record-information.js';
+import {INFORMATION_CONTRACT,INFORMATION_PARITY_FIXTURES} from '../dist/climbing/information-contract.js';
 import {mkdir,readFile,writeFile} from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
 import {createHash} from 'node:crypto';
@@ -15,7 +17,7 @@ import {SourceSpatialObservationV1Schema,SourceSubjectRelationV1Schema,ClimbingD
 const directory=new URL('../schemas/climbing/',import.meta.url),check=process.argv.includes('--check');
 if(!check)await mkdir(directory,{recursive:true});
 const definitions={climbing_place_kind:ClimbingPlaceKindSchema,climbing_place_stage:ClimbingPlaceStageSchema,opportunity_scope:OpportunityScopeSchema,search_area_details:SearchAreaDetailsSchema,discovery_origin:DiscoveryOriginSchema,climb_delivery:RockSuiteClimbDeliverySchema,climb_receipt:RockSuiteClimbReceiptSchema,climbing_facility:FacilityDetailsSchema,roped_climb:RopedClimbSchema,pitch_sequence:SourcePitchSequenceSchema,cliff_details:CliffDetailsSchema,served_by_parking:ServedByParkingClaimSchema,approach_route:ApproachClaimSchema,characteristic:SourceCharacteristicClaimSchema,
-  development_stage:DevelopmentStageSchema,spatial_observation:SourceSpatialObservationV1Schema,
+  record_information:RecordInformationSchema,development_stage:DevelopmentStageSchema,spatial_observation:SourceSpatialObservationV1Schema,
   subject_relation:SourceSubjectRelationV1Schema,climbing_discipline:ClimbingDisciplineFactV1Schema,[VARIANT_OF_FIELD]:VariantOfClaimSchema};
 const wireFiles={spatial_observation:'source.spatial-observation.v1.schema.json',subject_relation:'source.subject-relation.v1.schema.json'};
 const hashes={},claims={};
@@ -32,6 +34,17 @@ for(const [field,definition] of Object.entries(definitions)){
     if(branch.properties?.key?.const==='TIDE_DEPENDENT')branch.properties.value.dependencies={
       maximumUsableHeightMetres:['referenceStation','datum'],referenceStation:['maximumUsableHeightMetres','datum'],datum:['maximumUsableHeightMetres','referenceStation']};
   }
+  const enrich=node=>{
+    if(!node||typeof node!=='object')return;
+    for(const [key,child] of Object.entries(node.properties??{})){
+      if(['types','months','rockTypeIds'].includes(key)&&child.type==='array')child.uniqueItems=true;
+      if(['validFrom','validUntil','from','until'].includes(key)&&child.type==='string'&&child.pattern==='^\\d{4}-\\d{2}-\\d{2}$')child.format='date';
+    }
+    if(node.properties?.capacity&&node.properties?.kind)node.allOf=[...(node.allOf??[]),{
+      if:{required:['capacity']},then:{properties:{kind:{const:'CAPACITY_LIMIT'}}}}];
+    for(const child of Object.values(node))if(Array.isArray(child))child.forEach(enrich);else if(child&&typeof child==='object')enrich(child);
+  };
+  enrich(schema);
   const body=JSON.stringify(schema,null,2)+'\n';
   if(!['climbing_place_kind','climbing_place_stage','opportunity_scope','search_area_details','discovery_origin','climbing_facility','climb_delivery','climb_receipt'].includes(field))claims[field]=name;
   hashes[name]=createHash('sha256').update(body).digest('hex');
@@ -44,8 +57,11 @@ const {CONTAINER_DEFINITIONS}=await import('../dist/climbing/container-definitio
 const hierarchy=JSON.stringify({schemaVersion:1,containerKinds:['REGION','AREA','SECTOR'],parentKinds:PARENT_KINDS,
   containerDefinitions:CONTAINER_DEFINITIONS,newImportRules:{version:3,completeAncestry:true,positionedRocks:true,containerGeometry:'CHILDREN'}},null,2)+'\n';
 const hierarchyName='rockexplorer.hierarchy.json';hashes[hierarchyName]=createHash('sha256').update(hierarchy).digest('hex');
+const informationFiles=[['rockexplorer.information.json',INFORMATION_CONTRACT],['rockexplorer.information-fixtures.json',INFORMATION_PARITY_FIXTURES]]
+  .map(([name,value])=>[name,JSON.stringify(value,null,2)+'\n']);
+for(const [name,body] of informationFiles)hashes[name]=createHash('sha256').update(body).digest('hex');
 const manifest=JSON.stringify({owner:'Batestinha/rockexplorer',generator:'scripts/climbing-schemas.mjs',claims,files:hashes},null,2)+'\n';
-for(const [name,body] of [[registryName,registry],[hierarchyName,hierarchy],['manifest.json',manifest]]){
+for(const [name,body] of [[registryName,registry],[hierarchyName,hierarchy],...informationFiles,['manifest.json',manifest]]){
   if(check){if(await readFile(new URL(name,directory),'utf8')!==body)throw Error('Generated climbing metadata is stale: '+name);}
   else await writeFile(new URL(name,directory),body);
 }

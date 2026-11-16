@@ -1,0 +1,61 @@
+import {z} from 'zod';
+import {ObservationBasisSchema} from './characteristic-details.js';
+
+const Id=z.string().trim().min(1).max(512);
+const date=z.string().regex(/^\d{4}-\d{2}-\d{2}$/u).refine(value=>{
+  const parsed=new Date(value+'T00:00:00Z');return Number.isFinite(parsed.getTime())&&parsed.toISOString().slice(0,10)===value;
+},'A date must be a real calendar date');
+const monthDay=z.string().regex(/^\d{2}-\d{2}$/u).refine(v=>date.safeParse('2000-'+v).success,'A recurring date must be a real month and day');
+const entry=ObservationBasisSchema.extend({id:Id}).strict();
+export const AccessRuleSchema=entry.extend({
+  kind:z.enum(['CLOSURE','CAPACITY_LIMIT','PERMISSION','SITE_PRACTICE']),
+  mandatory:z.boolean().optional(),
+  recurrence:z.object({start:monthDay,end:monthDay}).strict().optional(),
+  validFrom:date.optional(),validUntil:date.optional(),
+  capacity:z.object({maximum:z.number().int().nonnegative().max(100000),
+    unit:z.enum(['CLIMBERS_PER_SECTOR','CLIMBERS_PER_PLACE','PEOPLE_PER_GROUP','VEHICLES'])}).strict().optional(),
+  reason:z.string().trim().min(1).max(2000).optional(),
+}).strict().superRefine((value,ctx)=>{
+  if(value.validFrom&&value.validUntil&&value.validFrom>value.validUntil)ctx.addIssue({code:'custom',message:'The rule end precedes its start'});
+  if(value.kind!=='CAPACITY_LIMIT'&&value.capacity)ctx.addIssue({code:'custom',message:'Only a capacity rule has a numeric limit'});
+});
+export const HistoryEventSchema=entry.extend({
+  kind:z.enum(['FIRST_ASCENT','OPENED','EQUIPPED','FIRST_FREE_ASCENT','REBOLTED','DEVELOPMENT']),
+  people:z.array(z.string().trim().min(1).max(240)).max(32).optional(),
+  dateText:z.string().trim().min(1).max(240).optional(),
+  from:date.optional(),until:date.optional(),
+  material:z.string().trim().min(1).max(240).optional(),
+  belayId:Id.optional(),
+}).strict().refine(v=>!v.from||!v.until||v.from<=v.until,'The event end precedes its start');
+export const EquipmentConditionSchema=entry.extend({
+  component:z.enum(['BOLTS','BELAY','ANCHOR','OTHER']),
+  condition:z.enum(['GOOD','WORN','CORRODED','MISSING','UNSAFE','UNKNOWN']).optional(),
+  material:z.string().trim().min(1).max(240).optional(),
+  belayId:Id.optional(),
+}).strict();
+export const DescentInstructionSchema=entry.extend({
+  kind:z.enum(['DOWNCLIMB','WALK','RAPPEL','LOWER_OFF']).optional(),
+  lengthMetres:z.number().finite().positive().max(100000).optional(),
+}).strict();
+const entries=<T extends z.ZodType<{id:string}>>(schema:T)=>z.array(schema).max(64)
+  .refine(values=>new Set(values.map(v=>v.id)).size===values.length,'Each entry has a unique stable identity');
+/** Optional additions preserve old serialized records. These are assembled
+ * records, not a bag of source fields. Every statement retains its own context. */
+export const RecordInformationSchema=z.object({schemaVersion:z.literal(1),
+  accessRules:entries(AccessRuleSchema).optional(),history:entries(HistoryEventSchema).optional(),
+  equipment:entries(EquipmentConditionSchema).optional(),descents:entries(DescentInstructionSchema).optional(),
+}).strict();
+export type RecordInformation=z.infer<typeof RecordInformationSchema>;
+export type RecordInformationField=Exclude<keyof RecordInformation,'schemaVersion'>;
+export const INFORMATION_FIELDS=['accessRules','history','equipment','descents'] as const;
+export const INFORMATION_SUBJECTS={
+  accessRules:['REGION','AREA','SECTOR','BOULDER','CLIFF','PROBLEM','ROUTE','PITCH','PARKING','APPROACH','PATH_SEGMENT','CLIMBING_FACILITY'],
+  history:['PROBLEM','ROUTE','PITCH'],equipment:['ROUTE','PITCH'],descents:['BOULDER','CLIFF','PROBLEM','ROUTE','PITCH'],
+} as const;
+export function informationAppliesTo(field:RecordInformationField,kind:string):boolean{
+  return (INFORMATION_SUBJECTS[field] as readonly string[]).includes(kind);
+}
+export function assertRecordInformation(kind:string,value:RecordInformation|undefined):void{
+  for(const key of INFORMATION_FIELDS)if(value?.[key]?.length&&!informationAppliesTo(key,kind))
+    throw new Error(`${key} does not apply to ${kind}`);
+}

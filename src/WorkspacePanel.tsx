@@ -1,6 +1,6 @@
 import {PANEL_EXPAND_EVENT} from './ExplorerPanelHost.js';
 import {useExplorerLanguage as useLanguage} from './ExplorerProvider.js';
-import {createContext,useContext,useEffect,useState,useRef,type ReactNode} from 'react';
+import {createContext,useContext,useEffect,useLayoutEffect,useState,useRef,type ReactNode} from 'react';
 import {createPortal} from 'react-dom';
 import {Button,Typography} from 'antd';
 import {X,Maximize2,Minimize2} from 'lucide-react';
@@ -22,8 +22,9 @@ export function isTyping(active:Element|null=document.activeElement){
 }
 
 /** One contextual surface alongside the persistent map; a bottom sheet on phones. */
-export function WorkspacePanel({open,title,summary,onClose,onBack,backLabel,compact=false,className='',children}:{
+export function WorkspacePanel({open,title,summary,onClose,onBack,backLabel,compact=false,className='',children,scrollKey}:{
   open:boolean;title:ReactNode;summary?:ReactNode;onClose:()=>void;onBack?:()=>void;backLabel?:string;compact?:boolean;className?:string;children:ReactNode;
+  scrollKey?:string|undefined;
 }) {
   const {t}=useLanguage();
   const [expanded,setExpanded]=useState(false);
@@ -32,19 +33,30 @@ export function WorkspacePanel({open,title,summary,onClose,onBack,backLabel,comp
   const [target,setTarget]=useState<HTMLElement|null>(null);
   useEffect(()=>setTarget(document.getElementById('workspace-context')),[]);
   const panel=useRef<HTMLElement>(null);
+  const scrollPositions=useRef(new Map<string,number>());
+  useLayoutEffect(()=>{
+    if(!open||!target||!scrollKey)return;
+    let restoring=true;const saved=scrollPositions.current.get(scrollKey)??0;
+    target.scrollTop=saved;
+    const frame=requestAnimationFrame(()=>{target.scrollTop=saved;restoring=false;});
+    const remember=()=>{if(restoring)return;const positions=scrollPositions.current;positions.set(scrollKey,target.scrollTop);
+      if(positions.size>200)positions.delete(positions.keys().next().value!);};
+    target.addEventListener('scroll',remember,{passive:true});
+    return()=>{cancelAnimationFrame(frame);target.removeEventListener('scroll',remember);};
+  },[open,target,scrollKey]);
   const stacked=useContext(PanelBackContext);
   const back=onBack??stacked?.onBack,label=backLabel??(onBack?undefined:stacked?.label);
   useEffect(()=>{
     if(!open||!target)return;
     const origin=document.activeElement instanceof HTMLElement?document.activeElement:null,scroll=target.scrollTop;
-    target.scrollTop=0;
+    if(!scrollKey)target.scrollTop=0;
     const frame=requestAnimationFrame(()=>{if(!isTyping())panel.current?.querySelector<HTMLButtonElement>('button')?.focus({preventScroll:true});});
     return()=>{cancelAnimationFrame(frame);target.scrollTop=scroll;if(origin?.isConnected&&!isTyping())origin.focus({preventScroll:true});};
   },[open,target]);
   return target&&(open||visited)?createPortal(<section ref={panel} className={`explorer-detail-panel ${className}${compact?' explorer-detail-panel--compact':''}`} hidden={!open} data-expanded={expanded}
     aria-label={typeof title==='string' ? title : t("Workspace details")}>
     <div className="explorer-panel-heading">
-      <div className="explorer-panel-title"><Typography.Title level={4}>{title}</Typography.Title>{compact&&summary?summary:null}</div>
+      <div className="explorer-panel-title"><Typography.Title level={4}>{title}</Typography.Title>{summary}</div>
       {/* A destination label needs its own row, independent of the title and icon controls. */}
       {back?<Button className="explorer-panel-back" title={label??t("Back")} onClick={back}><span>{label??t("Back")}</span></Button>:null}
       <div className="explorer-panel-heading-actions">

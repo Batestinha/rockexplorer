@@ -18,10 +18,10 @@ const record=(kind:ClimbingRecord['kind'],extra:Partial<ClimbingRecord>={})=>Cli
   ...(kind==='PITCH'?{pitch:{schemaVersion:1,startBelayId:null,endBelayId:null}}:{}),...extra});
 
 describe('quality and rock type of a climb',()=>{
-  it('apply to problems, routes and pitches, not to places',()=>{
+  it('keeps quality on climbs while rock type also describes rocks and source place summaries',()=>{
     for(const key of ['QUALITY','ROCK_TYPE'] as const){
       for(const kind of ['PROBLEM','ROUTE','PITCH'] as const)expect(climbingCharacteristicAppliesTo(key,kind)).toBe(true);
-      for(const kind of ['SECTOR','CLIFF','BOULDER','AREA'] as const)expect(climbingCharacteristicAppliesTo(key,kind)).toBe(false);
+      for(const kind of ['SECTOR','CLIFF','BOULDER','AREA'] as const)expect(climbingCharacteristicAppliesTo(key,kind)).toBe(key==='ROCK_TYPE');
     }
     const quality={key:'QUALITY' as const,valueSchemaVersion:1 as const,value:{stars:3,outOf:5}};
     expect(record('ROUTE',{characteristics:[quality]}).characteristics).toEqual([quality]);

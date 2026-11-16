@@ -2,7 +2,8 @@ import {z} from 'zod';
 import {CONTAINER_DEFINITIONS} from './container-definitions.js';
 import {DiscoveryOriginSchema} from './discovery-provenance.js';
 import {SearchAreaDetailsSchema} from './place-domain.js';
-import {CharacteristicMutationValueSchema} from './characteristics.js';
+import {CharacteristicMutationValueSchema,characteristicReferences} from './characteristics.js';
+import {RecordInformationSchema,INFORMATION_FIELDS,informationAppliesTo} from './record-information.js';
 import {TopoPresentationSchema} from '../model.js';
 import {ApproachSectionSchema,joinApproachCoordinates} from './approach-network.js';
 import {CoordinateSchema,PointSchema} from './source-common.js';
@@ -118,6 +119,7 @@ export const ClimbingRecordSchema=z.object({
     nameComponents:z.array(z.string().trim().min(1).max(240)).max(4096)}).strict().optional(),
   sources:z.array(SourceReferenceSchema).max(4096),
   characteristics:z.array(CharacteristicMutationValueSchema).max(32),
+  information:RecordInformationSchema.optional(),
   media:z.array(MediaReferenceSchema).max(4096),
   establishment:z.array(EstablishmentEvidenceSchema).max(4096),
   grade:z.object({system:z.string().min(1).max(100),value:z.string().min(1).max(100)}).strict().nullable(),
@@ -222,6 +224,8 @@ export const ClimbingRecordSchema=z.object({
   if(record.grouping&&!['REGION','AREA','SECTOR','BOULDER','CLIFF'].includes(record.kind))issue('Only grouped climbing places carry grouping metadata');
   if(record.grouping?.nameComponents.length&&!['REGION','AREA','SECTOR'].includes(record.kind))issue('Only containers retain combined names');
   if(new Set(record.characteristics.map(c=>c.key)).size!==record.characteristics.length)issue('Characteristic keys must be unique');
+  for(const field of INFORMATION_FIELDS)if(record.information?.[field]?.length&&!informationAppliesTo(field,record.kind))
+    issue(`${field} does not apply to ${record.kind}`);
   for(const media of record.media)if(media.presentation?.routes.some(route=>!media.problemIds.includes(route.problemId)))
     issue('Topo routes must be included in the media problem references');
 });
@@ -268,7 +272,7 @@ export function assertClimbingGraph(records:readonly ClimbingRecord[]):void{
       if((!area||!region)&&!record.parentOmission&&!ancestor?.parentOmission)throw Error('A rock needs its known ancestry or explicit omissions');
     }
     if(record.stage==='ARCHIVED'){
-      for(const id of [record.parentId,record.sectorId,record.parkingId,...record.sectorIds,...record.segmentIds,...record.route?.pitchIds??[],...(record.route?routePathReferences(record.route):[]),...record.media.flatMap(m=>m.problemIds)])
+      for(const id of [record.parentId,record.sectorId,record.parkingId,...record.sectorIds,...record.segmentIds,...record.route?.pitchIds??[],...characteristicReferences(record),...(record.route?routePathReferences(record.route):[]),...record.media.flatMap(m=>m.problemIds)])
         if(id&&!byId.has(id))throw Error('Missing historical climbing relationship: '+id);
       continue;
     }
@@ -294,6 +298,16 @@ export function assertClimbingGraph(records:readonly ClimbingRecord[]):void{
       for(const id of [record.pitch.startBelayId,record.pitch.endBelayId])
         if(id&&!owner?.route?.belays.some(b=>b.id===id))throw Error('A pitch references a belay on its owning route');
     }
+    for(const item of [...record.information?.history??[],...record.information?.equipment??[]])if(item.belayId){
+      const route=record.kind==='ROUTE'?record:byId.get(record.climb?.routeId??record.parentId??'');
+      if(!route?.route?.belays.some(belay=>belay.id===item.belayId))throw Error('An equipment or history entry references a belay on its owning route');
+    }
+    for(const characteristic of record.characteristics)if(characteristic.key==='START_POSITION'||characteristic.key==='FINISH_RULE')
+      for(const observation of characteristic.value.observations)if(observation.relatedClimbId){
+        const related=requireKind(observation.relatedClimbId,['PROBLEM'],record,characteristic.key);
+        const rock=record.climb?.rockId??record.parentId,relatedRock=related.climb?.rockId??related.parentId;
+        if(related.id===record.id||!rock||byId.get(rock)?.kind!=='BOULDER'||rock!==relatedRock)throw Error('A related start or finish names another problem on the same rock');
+      }
     if(record.variantOfId){
       const main=requireKind(record.variantOfId,['PROBLEM'],record,'variantOfId');
       if(main.stage!=='ARCHIVED'){

@@ -7,11 +7,12 @@ import {RopedSymbol} from './RopedSymbol.js';
 type Item={id:string;kind:string;name:string;details:Record<string,unknown>};
 /** The same measurements, pitch order and source-grade explanation in editor,
  * viewer, saved collections and offline downloads. Null is never zero. */
-export function RopedDetails({item,related=[],onSelect}:{item:Item;related?:readonly Item[];onSelect?:(id:string)=>void}){
+export function RopedDetails({item,related=[],onSelect,section='all'}:{item:Item;related?:readonly Item[];onSelect?:(id:string)=>void;section?:'all'|'climbing'|'history'}){
  const {t}=useExplorerLanguage(),roped=RopedClimbSchema.safeParse(item.details.roped).data,
  route=RouteStructureSchema.safeParse(item.details.route).data,cliff=CliffDetailsSchema.safeParse(item.details.cliff).data,
  conversion=RouteGradeConversionSchema.safeParse(item.details.gradeConversion).data;
  if(!['CLIFF','ROUTE','PITCH'].includes(item.kind))return null;
+ if(section==='history')return roped?.firstAscent?<section aria-label={t('First ascent')}><h5>{t('First ascent')}</h5><p>{roped.firstAscent}</p></section>:null;
  const byId=new Map(related.map(r=>[r.id,r])),metres=(v:unknown)=>typeof v==='number'?`${v} m`:t('Not recorded');
  const fields=[...(roped?[{key:'style',label:t('Protection'),children:<Space><RopedSymbol protectionStyle={roped.protectionStyle}/>{t({SPORT:'Sport',TRAD:'Traditional',MIXED:'Mixed protection',UNKNOWN:'Not recorded'}[roped.protectionStyle])}</Space>},
   {key:'length',label:t('Length'),children:metres(item.details.lengthMetres??roped.lengthMetres)},
@@ -19,7 +20,7 @@ export function RopedDetails({item,related=[],onSelect}:{item:Item;related?:read
   ...(typeof roped.quickdrawCount==='number'?[{key:'quickdraws',label:t('Quickdraws'),children:roped.quickdrawCount}]:[]),
   ...(typeof roped.ropeLengthMetres==='number'?[{key:'rope',label:t('Rope length'),children:metres(roped.ropeLengthMetres)}]:[]),
   {key:'gear',label:t('Gear'),children:roped.gearNotes||t('Not recorded')},
-  {key:'fa',label:t('First ascent'),children:roped.firstAscent||t('Not recorded')},
+  ...(section==='all'?[{key:'fa',label:t('First ascent'),children:roped.firstAscent||t('Not recorded')}]:[]),
   ...(roped.obligatoryGrade?[{key:'obligatory',label:t('Obligatory grade'),children:`${roped.obligatoryGrade.system} ${roped.obligatoryGrade.value}`}]:[]),
   ...(roped.aidGrade?[{key:'aid',label:t('Aid grade'),children:roped.aidGrade}]:[]),
   ...(roped.seriousness?[{key:'seriousness',label:t('Seriousness / commitment'),children:roped.seriousness}]:[])]:[]),
@@ -48,7 +49,7 @@ export function RopedDetails({item,related=[],onSelect}:{item:Item;related?:read
       <strong>{b.name||t('Belay')}</strong> · {t(b.kind.toLowerCase())}{b.description?` · ${b.description}`:''}
       {b.observations.map((o,i)=><p key={i}>{o.observedAt.slice(0,10)} — {o.note}</p>)}
     </li>)}</ul></>:null}
-    {route.descents.length?<><Typography.Title level={5}>{t('Descent')}</Typography.Title>{route.descents.map(d=><div key={d.id}>
+    {route.descents.length?<><Typography.Title level={5}>{t('Descent / Downclimb')}</Typography.Title>{route.descents.map(d=><div key={d.id}>
       <strong>{d.name||t('Descent')}</strong><ol>{d.steps.map((s,i)=><li key={i}><Tag>{t(s.kind==='WALK'?'Walk':'Rappel')}</Tag>
         {s.lengthMetres!==null?`${s.lengthMetres} m · `:''}{s.directions||t('Directions not recorded')}
         {s.kind==='RAPPEL'&&s.fromBelayId?` · ${route.belays.find(b=>b.id===s.fromBelayId)?.name??t('Belay')}`:''}
