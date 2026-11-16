@@ -94,7 +94,7 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
     c.fields.name='';c.fields.parentId=rock.id;c.fields.spatial={point:null,footprint:null,precision:'UNKNOWN',horizontalUncertaintyMetres:null,evidenceIds:[]};c.fields.media=[];
     c.fields.climb={schemaVersion:1,ownership:'ROCK',sectorId:'sector',areaId:'area',regionId:'region',rockId:rock.id,routeId:null,drawings:[],omissions:[],
       locationHint:{description:'Pedra do Urso, Sector Tubarão',evidenceIds:c.evidenceIds}};
-    const assessmentId=randomUUID();p.assembly.assessmentIds=[assessmentId];
+    const assessmentId=randomUUID();p.assembly.assessmentIds.push(assessmentId);
     c.fields.climb.omissions=missingClimbElements({...c.fields,id:c.id,revision:1}).map(element=>({element,reason:'Verified source absence',sourceDocumentId:p.sourceDocumentId,sourceSha256:p.sourceSha256,assessmentId,evidenceSha256:'b'.repeat(64)}));
     const receipt=await ledger.receive(p);expect(receipt.complete).toBe(false);
     expect(await store.importSummary(p.sourceId)).toMatchObject({imported:1,complete:0,incomplete:1});
