@@ -133,11 +133,18 @@ export async function sectorOutlines(db:Pick<PoolClient,'query'>,records:readonl
     // provenance, not an exemption from deriving geometry from its children.
     if(record.rock)return record;
     const shape=record.stage==='ARCHIVED'?editor.get(record.id):active.get(record.id)??editor.get(record.id);
+    if(isContainerKind(record.kind)){
+      // Source measurements describe the retained pin, not the current child
+      // envelope. An empty container is unlocated, never a precise null point.
+      const {measurement:_sourceMeasurement,...spatial}=record.spatial;
+      return {...record,spatial:{...spatial,point:shape?structuredClone(shape.point):null,
+        footprint:shape&&'footprint' in shape?structuredClone(shape.footprint):null,
+        precision:shape?'APPROXIMATE':'UNKNOWN',horizontalUncertaintyMetres:null}};
+    }
     // A rough boulder drawn nearer its anchor is shown as provisional: a sketch placement, not its real position.
     if(shape&&!('footprint' in shape))return {...record,spatial:{...record.spatial,point:structuredClone(shape.point),precision:'SKETCH'}};
     if(shape)return {...record,spatial:{...record.spatial,...structuredClone(shape)}};
-    return isContainerKind(record.kind)
-      ?{...record,spatial:{...record.spatial,point:null,footprint:null}}:record;
+    return record;
   });
 }
 /** The displayed outline of every container, and the drawn position of every rough boulder, for one
