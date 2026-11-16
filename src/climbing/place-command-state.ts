@@ -1,6 +1,7 @@
 import {accessParentId,type ClimbingRecord,type RecordPatch} from './model.js';
 import {PlaceCommandSchema,type PlaceCommand} from './place-command.js';
 import {CoreConflict,editRecord,observeRecord,type RecordState} from './record-state.js';
+import {isContainerKind,isPositionedRockKind} from './container-definitions.js';
 
 /** No adapter supplies derived geometry, observations or current field values.
  * An advanced/busted physical stage is a retained human development decision;
@@ -10,10 +11,10 @@ export function applyPlaceCommand(state:RecordState,raw:PlaceCommand,context:{mu
   const command=PlaceCommandSchema.parse(raw),record=state.record;
   if(command.id!==record.id)throw new CoreConflict('REVISION_CONFLICT','The saved identity changed; refresh its canonical record');
   if(command.expectedRevision!==record.revision)throw new CoreConflict('REVISION_CONFLICT','The record changed; compare the saved edit with its current revision');
-  const physical=record.kind==='BOULDER';
+  const physical=isPositionedRockKind(record.kind);
   const edit=(patch:RecordPatch)=>editRecord(state,{mutationId:context.mutationId,expectedRevision:command.expectedRevision,patch,reset:[]});
   if(command.operation==='POSITION'){
-    if(!physical)throw new CoreConflict('DELIVERY_CONFLICT','A physical position belongs to a boulder');
+    if(!physical)throw new CoreConflict('DELIVERY_CONFLICT','A physical position belongs to a boulder or cliff');
     if(command.observedAt&&Date.parse(command.observedAt)>context.recordedAt+30_000)
       throw new CoreConflict('DELIVERY_CONFLICT','The observation time is in the future');
     return edit({spatial:{...record.spatial,point:command.position,horizontalUncertaintyMetres:command.horizontalUncertaintyMetres,
@@ -32,7 +33,8 @@ export function applyPlaceCommand(state:RecordState,raw:PlaceCommand,context:{mu
     return edit({stage:command.stage,...(record.kind==='SEARCH_AREA'&&command.stage==='BUSTED'?{searchArea:{target:record.searchArea?.target??'BOULDER',consumption:{outcome:'BUSTED' as const,mutationId:context.mutationId,consumedAt:new Date(context.recordedAt).toISOString()}}}:{})});
   }
   if(command.operation==='GEOMETRY'){
-    if(!['REGION','AREA','SECTOR','SEARCH_AREA','PLACE','PARKING'].includes(record.kind))
+    if(isContainerKind(record.kind))throw new CoreConflict('DELIVERY_CONFLICT','Container geometry comes from its children; edit their positions or membership');
+    if(!['SEARCH_AREA','PLACE','PARKING'].includes(record.kind))
       throw new CoreConflict('DELIVERY_CONFLICT','This kind does not have an editable display boundary');
     return edit({spatial:{point:command.point,footprint:command.footprint,precision:'UNKNOWN',horizontalUncertaintyMetres:null,evidenceIds:[]}});
   }

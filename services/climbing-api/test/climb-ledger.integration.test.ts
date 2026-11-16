@@ -87,20 +87,19 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
     await expect(ledger.receive({...p,facts:[]})).rejects.toThrow();
     expect((await pool.query("SELECT count(*)::int n FROM climbing.records WHERE id='orphan'")).rows[0].n).toBe(0);
   });
-  it('counts an unnamed problem with vague whereabouts once, then enriches the same identity',async()=>{
+  it('counts an unnamed problem on a positioned rock once, then enriches the same identity',async()=>{
     const p=completeDelivery(),c=p.records.at(-1)!,rock=p.records.find(r=>r.id==='rock')!;
-    rock.id='unnamed-rock';rock.aliases=[rock.id];rock.fields.parentId=null;
-    c.id='unnamed-located';c.aliases=[c.id];p.climbId=c.id;p.records=[c,rock];
+    rock.id='unnamed-rock';rock.aliases=[rock.id];
+    c.id='unnamed-located';c.aliases=[c.id];p.climbId=c.id;
     c.fields.name='';c.fields.parentId=rock.id;c.fields.spatial={point:null,footprint:null,precision:'UNKNOWN',horizontalUncertaintyMetres:null,evidenceIds:[]};c.fields.media=[];
-    c.fields.climb={schemaVersion:1,ownership:'ROCK',sectorId:null,areaId:null,regionId:null,rockId:rock.id,routeId:null,drawings:[],omissions:[],
+    c.fields.climb={schemaVersion:1,ownership:'ROCK',sectorId:'sector',areaId:'area',regionId:'region',rockId:rock.id,routeId:null,drawings:[],omissions:[],
       locationHint:{description:'Pedra do Urso, Sector Tubarão',evidenceIds:c.evidenceIds}};
     const assessmentId=randomUUID();p.assembly.assessmentIds=[assessmentId];
     c.fields.climb.omissions=missingClimbElements({...c.fields,id:c.id,revision:1}).map(element=>({element,reason:'Verified source absence',sourceDocumentId:p.sourceDocumentId,sourceSha256:p.sourceSha256,assessmentId,evidenceSha256:'b'.repeat(64)}));
-    rock.fields.parentOmission=c.fields.climb.omissions.find(o=>o.element==='sector')!;
     const receipt=await ledger.receive(p);expect(receipt.complete).toBe(false);
     expect(await store.importSummary(p.sourceId)).toMatchObject({imported:1,complete:0,incomplete:1});
-    const enriched=next(p);enriched.records[0]!.fields.name='Later established name';
-    enriched.records[0]!.fields.climb!.omissions=enriched.records[0]!.fields.climb!.omissions.filter(o=>o.element!=='name');
+    const enriched=next(p),enrichedClimb=enriched.records.find(r=>r.id===c.id)!;enrichedClimb.fields.name='Later established name';
+    enrichedClimb.fields.climb!.omissions=enrichedClimb.fields.climb!.omissions.filter(o=>o.element!=='name');
     await ledger.receive(enriched);expect(await ledger.receive(p)).toEqual(receipt);
     expect(await store.importSummary(p.sourceId)).toMatchObject({imported:1});
     expect(await store.record(c.id,['PUBLIC'])).toMatchObject({name:'Later established name'});

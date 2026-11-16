@@ -11,8 +11,31 @@ describe('current climb preparation gate',()=>{
  it('accepts one climb on its physical rock with verified preparation',()=>{const p=preparedDelivery();expect(validateCurrentClimbDelivery(p)).toEqual(p);assertClimbingGraph(p.records.map(r=>({...r.fields,id:r.id,revision:r.revision})));});
  it('rejects missing physical rock, unfinished cleanup and unsupported map absence',()=>{let p=preparedDelivery();delete p.records.at(-1)!.fields.media[0]!.preparation;expect(()=>validateCurrentClimbDelivery(p)).toThrow('topo_preparation');
   p=preparedDelivery();p.assembly.assessmentIds=[];expect(()=>validateCurrentClimbDelivery(p)).toThrow('absence_unverified');
-  p=preparedDelivery();p.records[3]!.fields.rock=undefined;expect(()=>validateCurrentClimbDelivery(p)).toThrow('rock_whereabouts');
+  p=preparedDelivery();p.records[3]!.fields.rock=undefined;p.records[3]!.fields.spatial.point=null;expect(()=>validateCurrentClimbDelivery(p)).toThrow('rock_whereabouts');
   p=preparedDelivery();p.records[3]!.fields.kind='CLIFF';expect(()=>validateCurrentClimbDelivery(p)).toThrow('physical_rock_kind');});
+ it('needs a positioned rock but no separately positioned containers',()=>{
+  const p=preparedDelivery();expect(p.records.filter(r=>r.fields.container).every(r=>!r.fields.spatial.point&&!r.fields.spatial.footprint)).toBe(true);
+  expect(()=>validateCurrentClimbDelivery(p)).not.toThrow();
+  p.records[3]!.fields.spatial.point=null;expect(RockSuiteClimbDeliverySchema.safeParse(p).success).toBe(true);
+  expect(()=>validateCurrentClimbDelivery(p)).toThrow('rock_position_required');
+  const unsupported=preparedDelivery();unsupported.records[3]!.fields.spatial.evidenceIds=['absent-evidence'];
+  expect(()=>validateCurrentClimbDelivery(unsupported)).toThrow('rock_position_evidence_required');
+ });
+ it('keeps historical rules readable without admitting a new import under them',()=>{
+  const p=preparedDelivery();p.assembly.rulesVersion=2;expect(RockSuiteClimbDeliverySchema.safeParse(p).success).toBe(true);
+  expect(()=>validateCurrentClimbDelivery(p)).toThrow('climb_preparation_rules_required');
+ });
+ it('rejects orphan sectors even when historical omission metadata would allow them',()=>{
+  const p=preparedDelivery(),c=p.records.find(r=>r.id==='climb')!,s=p.records.find(r=>r.id==='sector')!;
+  p.records=p.records.filter(r=>!['area','region'].includes(r.id));s.fields.parentId=null;
+  c.fields.climb!.areaId=null;c.fields.climb!.regionId=null;
+  const assessmentId=randomUUID();p.assembly.assessmentIds.push(assessmentId);
+  c.fields.climb!.omissions=missingClimbElements({...c.fields,id:c.id,revision:1}).map(element=>({element,
+    reason:'Historical missing ancestry',assessmentId,sourceDocumentId:p.sourceDocumentId,sourceSha256:p.sourceSha256,evidenceSha256:'e'.repeat(64)}));
+  s.fields.parentOmission=c.fields.climb!.omissions.find(o=>o.element==='area')!;
+  expect(RockSuiteClimbDeliverySchema.safeParse(p).success).toBe(true);
+  expect(()=>validateCurrentClimbDelivery(p)).toThrow('container_parent_required');
+ });
  it('accepts unnamed, genuinely incomplete climbs only with located physical ownership and assessed omissions',()=>{const p=preparedDelivery(),c=p.records.at(-1)!;c.fields.name='';c.fields.media=[];c.fields.climb!.drawings=[];
   const assessmentId=randomUUID();p.assembly.assessmentIds.push(assessmentId);
   c.fields.climb!.omissions=missingClimbElements({...c.fields,id:c.id,revision:1}).map(element=>({element,reason:'Missing in the inspected source',assessmentId,

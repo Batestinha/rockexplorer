@@ -37,12 +37,12 @@ describe('owner place commands',()=>{
     expect(learningSupport(moved.record)).toMatchObject({object:{eligible:false},area:{eligible:false}});
     expect(()=>applyPlaceCommand(moved,command,context())).toThrow(/record changed/);
   });
-  it('pins human geometry without asserting area-presence evidence',()=>{
+  it('refuses independent container geometry while leaving its stored evidence intact',()=>{
     const sector=newHumanRecord({...record('sector','SECTOR'),generated:true});
-    const next=applyPlaceCommand(sector,{operation:'GEOMETRY',id:'sector',expectedRevision:1,point:null,
-      footprint:{type:'Polygon',coordinates:[[[-8,40],[-8.01,40],[-8.01,40.01],[-8,40]]]}},context());
-    expect(next.record).toMatchObject({grouping:{membership:'EXPLICIT'},establishment:[]});
-    expect({...resolveRecordState(next),revision:next.record.revision}).toEqual(next.record);
+    const before=structuredClone(sector);
+    expect(()=>applyPlaceCommand(sector,{operation:'GEOMETRY',id:'sector',expectedRevision:1,point:null,
+      footprint:{type:'Polygon',coordinates:[[[-8,40],[-8.01,40],[-8.01,40.01],[-8,40]]]}},context())).toThrow('Container geometry comes from its children');
+    expect(sector).toEqual(before);
   });
   it('checks the saved parent revision and explicitly releases a pinned member back to grouping',()=>{
     const before=newHumanRecord(record()),parent=newHumanRecord(record('other','SECTOR'));

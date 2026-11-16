@@ -7,6 +7,7 @@ import {ropedReferences} from './roped-records.js';
 import {pointReachesSector} from '../map/approach-clip.js';
 import {assertImportedBoundaries} from './imported-boundaries.js';
 import {approachLength,joinApproachCoordinates} from './approach-network.js';
+import {assertPositionedRockHierarchy} from './container-definitions.js';
 
 const Sha=z.string().regex(/^[a-f0-9]{64}$/u);
 const Uuid=z.string().uuid();
@@ -40,7 +41,7 @@ export function protectedClimbContext(states:ReadonlyMap<string,RecordState>,sou
   return protectedIds;
 }
 export const ClimbAssemblySchema=z.object({id:Uuid,recipe:z.string().min(1).max(200),dependencySha256:Sha,
-  rulesVersion:z.literal(2).optional(),
+  rulesVersion:z.union([z.literal(2),z.literal(3)]).optional(),
   completedAt:z.string().datetime({offset:true}),assessmentIds:z.array(Uuid).max(4096),
 }).strict();
 /** References prove decisions; they contain no source observations to interpret. */
@@ -145,7 +146,7 @@ export function validateCurrentClimbDelivery(raw:unknown):RockSuiteClimbDelivery
   const delivery=RockSuiteClimbDeliverySchema.parse(raw);
   if(delivery.operation==='WITHDRAW')return delivery;
   const require=(condition:unknown,reason:string)=>{if(!condition)throw Error(reason);};
-  require(delivery.assembly.rulesVersion===2,'climb_preparation_rules_required');
+  require(delivery.assembly.rulesVersion===3,'climb_preparation_rules_required');
   const records=new Map(delivery.records.map(r=>[r.id,r.fields]));
   const climb=records.get(delivery.climbId)!;
   require(climb.climb?.ownership==='ROCK'&&climb.climb.rockId&&climb.parentId===climb.climb.rockId,'climb_physical_rock_required');
@@ -153,7 +154,9 @@ export function validateCurrentClimbDelivery(raw:unknown):RockSuiteClimbDelivery
   require(rock&&(climb.kind==='PROBLEM'?rock.kind==='BOULDER':rock.kind==='CLIFF'),'climb_physical_rock_kind');
   require(rock?.rock?.locationHint||rock?.spatial.evidenceIds.length&&
     (rock.spatial.footprint||rock.spatial.point&&rock.spatial.precision!=='UNKNOWN'),'rock_whereabouts_required');
+  assertPositionedRockHierarchy(delivery.records.map(r=>({...r.fields,id:r.id})));
   const evidence=new Set(delivery.records.flatMap(r=>r.evidenceIds));
+  require(rock!.spatial.evidenceIds.every(id=>evidence.has(id)),'rock_position_evidence_required');
   const approaches=delivery.records.filter(r=>r.fields.kind==='APPROACH').map(r=>r.id).sort();
   for(const {id,fields:r} of delivery.records){
     if(['SECTOR','AREA','REGION'].includes(r.kind)){

@@ -8,11 +8,10 @@ function records(){return preparedDelivery().records.filter(r=>r.fields.containe
  spatial:{...r.fields.spatial,footprint:polygon(i,i,10-3*i)},container:{...r.fields.container!,boundary:{basis:'GUIDEBOOK' as const,evidenceIds:r.evidenceIds}}}));}
 describe('guidebook boundaries',()=>{
  it('allows strictly nested family polygons and preserves their source vertices',()=>{const r=records(),before=JSON.stringify(r);expect(()=>assertImportedBoundaries(r)).not.toThrow();expect(JSON.stringify(r)).toBe(before);});
- it('rejects child escape, equal size and parent shrink around retained children',()=>{const r=records();r[2]!.spatial.footprint=polygon(8,8,4);expect(()=>assertImportedBoundaries(r)).toThrow('outside_or_equal_parent');
-  r[2]!.spatial.footprint=r[1]!.spatial.footprint;expect(()=>assertImportedBoundaries(r)).toThrow('outside_or_equal_parent');
-  const fresh=records();fresh[1]!.spatial.footprint=polygon(1,1,2);expect(()=>assertImportedBoundaries(fresh,new Set(['area']))).toThrow('outside_or_equal_parent');});
- it('allows touching siblings and rejects their positive-area overlap',()=>{const r=records(),s={...r[2]!,id:'neighbour',spatial:{...r[2]!.spatial,footprint:polygon(6,2,1)}};expect(()=>assertImportedBoundaries([...r,s])).not.toThrow();
-  s.spatial.footprint=polygon(5,2,1);expect(()=>assertImportedBoundaries([...r,s])).toThrow('overlap');});
+ it('retains source polygons independently of the derived container hierarchy',()=>{const r=records();
+  r[2]!.spatial.footprint=polygon(8,8,4);r[1]!.spatial.footprint=polygon(1,1,2);
+  const sibling={...r[2]!,id:'neighbour'},before=JSON.stringify([...r,sibling]);
+  expect(()=>assertImportedBoundaries([...r,sibling])).not.toThrow();expect(JSON.stringify([...r,sibling])).toBe(before);});
  it('rejects disconnected pieces, self-intersection and holes outside the shell',()=>{
   const r=records(),sector=r[2]!;sector.spatial.footprint={type:'MultiPolygon',coordinates:[polygon(2,2,1).coordinates,polygon(4,4,1).coordinates] as number[][][][]};
   expect(()=>assertImportedBoundaries(r)).toThrow('continuous');

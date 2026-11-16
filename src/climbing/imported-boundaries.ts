@@ -28,17 +28,12 @@ function shape(record:ClimbingRecord,anchor:number):Multi|null{
     let dx=x!-anchor;while(dx>180)dx-=360;while(dx<-180)dx+=360;return [dx,y!] as Point;
   })));
 }
-const bounds=(polygons:Multi)=>polygons.flat(2).reduce<[number,number,number,number]>((b,p)=>
-  [Math.min(b[0],p[0]),Math.min(b[1],p[1]),Math.max(b[2],p[0]),Math.max(b[3],p[1])],[Infinity,Infinity,-Infinity,-Infinity]);
-const boxesOverlap=(a:ReturnType<typeof bounds>,b:ReturnType<typeof bounds>)=>a[0]<b[2]&&a[2]>b[0]&&a[1]<b[3]&&a[3]>b[1];
-
-/** Validate only the proposed imported containers, against the entire retained
- * graph. Never clip, round, regroup or silently repair a guidebook boundary. */
+/** Validate retained source geometry as evidence. Its coordinates need not
+ * enclose, distinguish or position canonical containers: those shapes derive
+ * from current children in the shared owner. Never rewrite source vertices. */
 export function assertImportedBoundaries(records:readonly ClimbingRecord[],focus?:ReadonlySet<string>){
   const all=new Map(records.filter(r=>r.stage!=='ARCHIVED'&&r.stage!=='BUSTED').map(r=>[r.id,r]));
   const containers=[...all.values()].filter(container);
-  const ancestor=(parent:string,child:ClimbingRecord)=>{const seen=new Set<string>();let id=child.parentId;
-    while(id&&!seen.has(id)){if(id===parent)return true;seen.add(id);id=all.get(id)?.parentId??null;}return false;};
   for(const r of containers){
     if(focus&&!focus.has(r.id)||!r.container)continue;
     if((r.container.boundary.basis==='GUIDEBOOK')!==Boolean(r.spatial.footprint))throw Error('source_boundary_basis_mismatch:'+r.id);
@@ -50,18 +45,5 @@ export function assertImportedBoundaries(records:readonly ClimbingRecord[],focus
     const normalized=polygonClipping.union(a);
     if(normalized.length!==1||area(normalized)<=0||Math.abs(area(a)-area(normalized))>Math.max(1e-16,area(normalized)*1e-10))
       throw Error('source_boundary_not_continuous:'+r.id);
-    const box=bounds(normalized);
-    for(const other of containers){
-      if(other.id===r.id||!other.spatial.footprint)continue;
-      const b=shape(other,anchor)!;
-      if(other.id===r.parentId){
-        if(polygonClipping.difference(normalized,b).length||area(normalized)>=area(polygonClipping.union(b)))
-          throw Error('source_boundary_outside_or_equal_parent:'+r.id);
-      }else if(other.parentId===r.id){
-        if(polygonClipping.difference(b,normalized).length||area(polygonClipping.union(b))>=area(normalized))
-          throw Error('source_boundary_outside_or_equal_parent:'+other.id);
-      }else if(!ancestor(other.id,r)&&!ancestor(r.id,other)&&boxesOverlap(box,bounds(b))&&polygonClipping.intersection(normalized,b).length)
-        throw Error('source_boundary_overlap:'+r.id+':'+other.id);
-    }
   }
 }

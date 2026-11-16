@@ -40,7 +40,9 @@ for(const [field,definition] of Object.entries(definitions)){
 }
 const registry=JSON.stringify(CLIMBING_CHARACTERISTIC_REGISTRY,null,2)+'\n';
 const registryName='rockexplorer.characteristics.json';hashes[registryName]=createHash('sha256').update(registry).digest('hex');
-const hierarchy=JSON.stringify({schemaVersion:1,containerKinds:['REGION','AREA','SECTOR'],parentKinds:PARENT_KINDS},null,2)+'\n';
+const {CONTAINER_DEFINITIONS}=await import('../dist/climbing/container-definitions.js');
+const hierarchy=JSON.stringify({schemaVersion:1,containerKinds:['REGION','AREA','SECTOR'],parentKinds:PARENT_KINDS,
+  containerDefinitions:CONTAINER_DEFINITIONS,newImportRules:{version:3,completeAncestry:true,positionedRocks:true,containerGeometry:'CHILDREN'}},null,2)+'\n';
 const hierarchyName='rockexplorer.hierarchy.json';hashes[hierarchyName]=createHash('sha256').update(hierarchy).digest('hex');
 const manifest=JSON.stringify({owner:'Batestinha/rockexplorer',generator:'scripts/climbing-schemas.mjs',claims,files:hashes},null,2)+'\n';
 for(const [name,body] of [[registryName,registry],[hierarchyName,hierarchy],['manifest.json',manifest]]){
