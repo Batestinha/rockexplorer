@@ -36,13 +36,25 @@ export function WorkspacePanel({open,title,summary,onClose,onBack,backLabel,comp
   const scrollPositions=useRef(new Map<string,number>());
   useLayoutEffect(()=>{
     if(!open||!target||!scrollKey)return;
-    let restoring=true;const saved=scrollPositions.current.get(scrollKey)??0;
-    target.scrollTop=saved;
-    const frame=requestAnimationFrame(()=>{target.scrollTop=saved;restoring=false;});
+    let restoring=true,frame=0;const saved=scrollPositions.current.get(scrollKey)??0;
+    // Returning to a section can mount a short loading state before its photos.
+    // Keep the saved position until that content can actually accommodate it.
+    const finish=()=>{restoring=false;observer.disconnect();clearTimeout(deadline);cancelAnimationFrame(frame);};
+    const restore=()=>{if(!restoring)return;target.scrollTop=saved;
+      if(Math.abs(target.scrollTop-saved)<1)finish();};
+    const schedule=()=>{cancelAnimationFrame(frame);frame=requestAnimationFrame(restore);};
+    const observer=new ResizeObserver(schedule);
+    const deadline=setTimeout(finish,5000);
+    if(panel.current)observer.observe(panel.current);
+    // A deliberate scroll or focus action wins over pending restoration.
+    const interrupt=()=>finish();
+    for(const event of ['wheel','touchstart','pointerdown','keydown'])target.addEventListener(event,interrupt,{passive:true});
+    target.scrollTop=saved;schedule();
     const remember=()=>{if(restoring)return;const positions=scrollPositions.current;positions.set(scrollKey,target.scrollTop);
       if(positions.size>200)positions.delete(positions.keys().next().value!);};
     target.addEventListener('scroll',remember,{passive:true});
-    return()=>{cancelAnimationFrame(frame);target.removeEventListener('scroll',remember);};
+    return()=>{finish();target.removeEventListener('scroll',remember);
+      for(const event of ['wheel','touchstart','pointerdown','keydown'])target.removeEventListener(event,interrupt);};
   },[open,target,scrollKey]);
   const stacked=useContext(PanelBackContext);
   const back=onBack??stacked?.onBack,label=backLabel??(onBack?undefined:stacked?.label);

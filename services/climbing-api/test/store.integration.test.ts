@@ -455,6 +455,26 @@ suite('climbing database transactions',()=>{
     expect((await store.record(boulder,['PUBLIC','MEMBERS'])).parentId).toBe(sector);
     expect((await pool.query('SELECT count(*)::int n FROM climbing.changes WHERE mutation_id=$1',[mutationId])).rows[0].n).toBe(2);
   });
+  it('persists qualified observations and edits one information group through the owner field command',async()=>{
+    const sector=randomUUID(),boulder=randomUUID(),problem=randomUUID();
+    const climb=ClimbingRecordSchema.parse({...record(problem,'PROBLEM',boulder),grade:{system:'Font',value:'Proj'},
+      characteristics:[{key:'WALL_ANGLE',valueSchemaVersion:1,value:{observations:[
+        {text:'Slab below the break.',types:['SLAB'],sourceId:'guide'},{text:'Steep finish.',types:['OVERHANG']}]}}],
+      information:{schemaVersion:1,history:[{id:'fa',kind:'FIRST_ASCENT',text:'First climbed by Ana.',dateText:'about 1998'}],
+        descents:[{id:'exit',text:'Descend on the right.'}]}});
+    await store.batch(actor,{mutationId:randomUUID(),commands:[
+      {operation:'CREATE',record:record(sector,'SECTOR')},{operation:'CREATE',record:record(boulder,'BOULDER',sector)},
+      {operation:'CREATE',record:climb}]});
+    const edit={field:'INFORMATION' as const,key:'descents' as const,expectedRevision:1,mutationId:randomUUID(),
+      value:[{id:'exit',kind:'DOWNCLIMB' as const,text:'Downclimb the slab on the right.'}]};
+    await store.field(actor,problem,edit);
+    const updated=await store.record(problem,['PUBLIC']);
+    expect(updated.information).toEqual({...climb.information,descents:edit.value});
+    expect(updated.characteristics).toEqual(climb.characteristics);expect(updated.grade?.value).toBe('Proj');
+    expect((await store.explorer(['PUBLIC'])).item(problem)?.details.information).toEqual(updated.information);
+    const replica=await store.replica('rockdev-cache','0',250);
+    expect(replica.entries.find(entry=>entry.id===problem)?.record?.information).toEqual(updated.information);
+  });
   it('rolls back every edit in a batch when one revision or relationship is invalid',async()=>{
     const one=randomUUID(),two=randomUUID();await store.create(actor,randomUUID(),record(one));await store.create(actor,randomUUID(),record(two));
     const mutationId=randomUUID();

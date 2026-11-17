@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {findMountedAccessMap} from './mounted-access-map.mjs';
+import {choosePlaceSection} from './place-section-controls.mjs';
 
 async function mounted(page){
   await page.locator('canvas.maplibregl-canvas').waitFor();
@@ -49,7 +50,7 @@ export async function cameraJourneys({page,app,base,sectorId,areaId,boulderId,mo
   const selectedSector=await snapshot(map);
   assert(selectedSector.zoom<20,'Opening a sector uses its shared fit step even from a closer view');
   evidence.push({journey:'open-container-close-up',camera:await snapshot(map)});
-  await trace(map);await page.locator('.explorer-panel-host:visible').getByRole('button',{name:'Access & approach',exact:true}).click();
+  await trace(map);await choosePlaceSection(page.locator('.explorer-panel-host:visible'),'access');
   await page.waitForFunction(()=>window.cameraJourneyMap.getZoom()<20);await settle(page);await page.waitForTimeout(250);
   const approach=await map.evaluate((map,{points,app,mobile})=>{
     const west=Math.min(...points.map(p=>p[0])),east=Math.max(...points.map(p=>p[0])),south=Math.min(...points.map(p=>p[1])),north=Math.max(...points.map(p=>p[1]));

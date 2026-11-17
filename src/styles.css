@@ -352,6 +352,7 @@
 .explorer-panel-host{container-name:explorer-panel;container-type:inline-size}
 .rockexplorer-place-sections{border-bottom:1px solid var(--rd-border);padding-bottom:12px}
 .rockexplorer-place-section-select{display:none;gap:8px;align-items:center;font-size:13px}
+.rockexplorer-place-section-select>span{flex:none;white-space:nowrap}
 .rockexplorer-place-section-select select{min-width:0;width:100%;min-height:44px;border:1px solid var(--rd-border);border-radius:8px;padding:8px;background:var(--rd-surface);color:var(--rd-text);font:inherit}
 .rockexplorer-section-actions{display:flex;gap:8px;margin-top:8px}
 .rockexplorer-information{display:grid;gap:16px}
