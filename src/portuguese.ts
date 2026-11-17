@@ -173,6 +173,7 @@ export const portuguese:Record<string,string>={
  "Source whereabouts":"Localização indicada pela fonte",
  "Sources":"Fontes",
  "Source document":"Documento de origem",
+ "Source photo · cleanup not verified":"Fotografia de origem · limpeza não verificada",
  "Imported sources":"Fontes importadas",
  "Other sources":"Outras fontes",
  "Not recorded":"Não registado",

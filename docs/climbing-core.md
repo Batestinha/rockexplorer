@@ -1555,3 +1555,10 @@ in retained pre-cutover exports preserve existing hybrids. A later source update
 or a reset of an edited value does not erase recorded authorship. Both consumers
 render the same shared source-credit function; legacy downloaded document
 references remain readable.
+
+Imported line overlays require CLEANED or ALREADY_CLEAN preparation bound to the
+exact photograph digest. Preserved originals, missing verdicts and stale proofs
+remain visible as source photos without another line layer. An already rendered
+topo never receives the raw source overlay. The authenticated intake and native
+RockDev topo adapter enforce the same accepted outcomes for new imports; historical
+records remain readable.

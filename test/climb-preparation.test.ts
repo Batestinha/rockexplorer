@@ -9,6 +9,11 @@ import {emptySourceFields} from '../services/climbing-api/src/source-record.js';
 describe('current climb preparation gate',()=>{
  it('decodes history but refuses a new upsert under historical preparation rules',()=>{expect(RockSuiteClimbDeliverySchema.safeParse(completeDelivery()).success).toBe(true);expect(()=>validateCurrentClimbDelivery(completeDelivery())).toThrow('rules_required');});
  it('accepts one climb on its physical rock with verified preparation',()=>{const p=preparedDelivery();expect(validateCurrentClimbDelivery(p)).toEqual(p);assertClimbingGraph(p.records.map(r=>({...r.fields,id:r.id,revision:r.revision})));});
+ it('retains original-photo history but never admits it as cleaned display preparation',()=>{
+  const p=preparedDelivery();p.records.at(-1)!.fields.media[0]!.preparation!.outcome='ORIGINAL_PRESERVED';
+  expect(RockSuiteClimbDeliverySchema.safeParse(p).success).toBe(true);
+  expect(()=>validateCurrentClimbDelivery(p)).toThrow('topo_clean_display_required');
+ });
  it('rejects missing physical rock, unfinished cleanup and unsupported map absence',()=>{let p=preparedDelivery();delete p.records.at(-1)!.fields.media[0]!.preparation;expect(()=>validateCurrentClimbDelivery(p)).toThrow('topo_preparation');
   p=preparedDelivery();p.assembly.assessmentIds=[];expect(()=>validateCurrentClimbDelivery(p)).toThrow('absence_unverified');
   p=preparedDelivery();p.records[3]!.fields.rock=undefined;p.records[3]!.fields.spatial.point=null;expect(()=>validateCurrentClimbDelivery(p)).toThrow('rock_whereabouts');
