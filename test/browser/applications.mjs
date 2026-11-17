@@ -162,6 +162,13 @@ try{
       await page.waitForFunction(()=>[...document.querySelectorAll('.rockexplorer-topo img')].length===2&&[...document.querySelectorAll('.rockexplorer-topo img')].every(i=>i.complete&&i.naturalWidth));
       const savedScroll=await page.locator('#workspace-context').evaluate(panel=>{panel.scrollTop=Math.min(240,panel.scrollHeight-panel.clientHeight);return panel.scrollTop;});
       await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+      const stickyTabs=await sections.evaluate(element=>{
+        const tabs=element.getBoundingClientRect(),header=element.closest('.explorer-detail-panel').querySelector('.explorer-panel-heading').getBoundingClientRect();
+        return {tabsTop:tabs.top,headerBottom:header.bottom,reachable:[...element.querySelectorAll('button')].every(button=>{
+          const r=button.getBoundingClientRect();return document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)?.closest('button')===button;
+        })};
+      });
+      assert(stickyTabs.tabsTop>=stickyTabs.headerBottom-2&&stickyTabs.reachable,'Sticky section buttons must remain clear of the heading and clickable: '+JSON.stringify(stickyTabs));
       await chooseSection('sources');await chooseSection('climbing');
       await page.locator('.rockexplorer-topo-card').nth(1).waitFor();
       await page.waitForFunction(saved=>Math.abs(document.querySelector('#workspace-context').scrollTop-saved)<2,savedScroll,{timeout:4000});
