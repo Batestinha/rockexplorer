@@ -11,6 +11,7 @@ try{
   await page.goto(server.resolvedUrls.local[0]+'camera-intent.html');await page.waitForFunction(()=>window.intentMap?.isStyleLoaded());
   await page.evaluate(()=>{const map=window.intentMap;window.intentMoves=[];const ease=map.easeTo;map.easeTo=function(options,...rest){window.intentMoves.push({from:this.getZoom(),zoom:options.zoom??this.getZoom()});return ease.call(this,options,...rest);};});
   const moves=()=>page.evaluate(()=>window.intentMoves);
+  const openAccess=async()=>{const selector=page.locator('.rockexplorer-place-section-select select');if(await selector.isVisible())await selector.selectOption('access');else await page.getByRole('button',{name:'Parking and Approach',exact:true}).click();};
   const camera=()=>page.evaluate(()=>({zoom:window.intentMap.getZoom(),center:window.intentMap.getCenter().toArray()}));
   const settled=()=>page.waitForFunction(()=>!window.intentMap.isMoving());
   await page.getByRole('button',{name:'Select cached container'}).click();await page.waitForFunction(()=>window.intentMoves.length===1);await settled();
@@ -32,7 +33,7 @@ try{
   await page.goto(server.resolvedUrls.local[0]+'camera-intent.html');await page.waitForFunction(()=>window.intentMap?.isStyleLoaded());
   await page.getByRole('button',{name:'Select cached container'}).click();await settled();
   await page.evaluate(()=>{const map=window.intentMap;map.jumpTo({zoom:21});window.intentMoves=[];const ease=map.easeTo;map.easeTo=function(options,...rest){window.intentMoves.push({zoom:options.zoom});return ease.call(this,options,...rest);};});
-  await page.getByRole('button',{name:'Access & approach',exact:true}).click();await page.waitForTimeout(150);
+  await openAccess();await page.waitForTimeout(150);
   assert.equal((await moves()).length,0,'Approach must wait for its parking data');
   await page.getByRole('button',{name:'Deliver parkings'}).click();await page.waitForFunction(()=>window.intentMoves.length===1);await settled();
   const approach=await page.evaluate(()=>{
@@ -43,11 +44,11 @@ try{
   assert(Math.abs(approach.zoom-approach.expected)<1e-6,JSON.stringify(approach));assert(approach.fits);
   await page.getByRole('button',{name:'Deliver detail'}).click();await page.getByRole('button',{name:'Change style'}).click();await page.waitForTimeout(450);
   assert.equal((await moves()).length,1,'Access/detail/style refresh must not reframe an Approach click');
-  await page.evaluate(()=>window.intentMap.jumpTo({zoom:21}));await page.getByRole('button',{name:'Access & approach',exact:true}).click();await page.waitForFunction(()=>window.intentMoves.length===2);await settled();
+  await page.evaluate(()=>window.intentMap.jumpTo({zoom:21}));await openAccess();await page.waitForFunction(()=>window.intentMoves.length===2);await settled();
   assert(Math.abs((await camera()).zoom-approach.expected)<1e-6,'A second explicit tab click must frame again');
   await page.goto(server.resolvedUrls.local[0]+'camera-intent.html');await page.waitForFunction(()=>window.intentMap?.isStyleLoaded());
   await page.getByRole('button',{name:'Select cached container'}).click();await settled();
-  await page.getByRole('button',{name:'Access & approach',exact:true}).click();
+  await openAccess();
   await page.mouse.move(120,180);await page.mouse.down();await page.mouse.move(210,215,{steps:8});await page.mouse.up();await settled();
   const accessPan=await camera();await page.getByRole('button',{name:'Deliver parkings'}).click();await page.waitForTimeout(450);
   assert.deepEqual(await camera(),accessPan,'Parking arrival must not undo manual navigation');

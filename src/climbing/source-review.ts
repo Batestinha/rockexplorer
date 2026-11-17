@@ -3,11 +3,11 @@ import {RecordIdSchema,RevisionSchema,type Visibility} from './model.js';
 import {ClimbingEvidenceSchema} from './evidence.js';
 import {canonicalValue,resolveRecordState,type RecordState} from './record-state.js';
 
-export const SourceReviewFieldSchema=z.enum(['name','description','spatial','grade','characteristics','stage']);
+export const SourceReviewFieldSchema=z.enum(['name','description','spatial','grade','characteristics','information','stage']);
 export const ClimbingSourceReviewSchema=z.object({id:RecordIdSchema,revision:RevisionSchema,evidence:ClimbingEvidenceSchema,
   sources:z.array(z.object({key:RecordIdSchema,withdrawn:z.boolean(),scannerDerived:z.boolean()}).strict()).max(4096),
   fields:z.array(z.object({field:SourceReviewFieldSchema,currentValue:z.unknown(),sourceValue:z.unknown(),
-    corrected:z.boolean(),conflictingSources:z.boolean()}).strict()).max(6)}).strict()
+    corrected:z.boolean(),conflictingSources:z.boolean()}).strict()).max(7)}).strict()
   .refine(value=>value.id===value.evidence.id&&value.revision===value.evidence.revision,'Source review must bind one record revision');
 
 /** Source differences and retained human corrections are a view of the owner

@@ -1,0 +1,86 @@
+import type {ReactNode} from 'react';
+import {Typography} from 'antd';
+import {useExplorerLanguage} from './ExplorerProvider.js';
+import {CharacteristicTags,characteristicLabels,type CharacteristicValue} from './CharacteristicTags.js';
+import {CharacteristicMutationValueSchema,ApproachDistanceCharacteristicValueV1Schema,type CharacteristicKey} from './climbing/characteristics.js';
+import {climbingCharacteristicAppliesTo} from './climbing/characteristic-registry.js';
+import {ClimbingKindSchema} from './climbing/model.js';
+import {RecordInformationSchema,informationAppliesTo,type RecordInformationField} from './climbing/record-information.js';
+import type {ObservationBasisSchema} from './climbing/characteristic-details.js';
+import type {z} from 'zod';
+
+export const ACCESS_CHARACTERISTICS:readonly CharacteristicKey[]=['DRYING_TIME','WET_SENSITIVE','SEA_EXPOSURE','SUN_EXPOSURE','WIND_EXPOSURE','SEASONAL_SUITABILITY','TIDE_DEPENDENT','APPROACH_STEEPNESS','APPROACH_SAFETY','APPROACH_DISTANCE'];
+export const CLIMBING_CHARACTERISTICS:readonly CharacteristicKey[]=['QUALITY','LANDING','HIGHBALL','ROCK_TYPE','WALL_ANGLE','HOLD_TYPES','MOVEMENT_STYLE','MORPHO','ROCK_STABILITY','SIT_START','TRAVERSE','START_POSITION','FINISH_RULE'];
+const headings={accessRules:'Access restrictions and site rules',history:'Ascent and development history',equipment:'Equipment observations',descents:'Descent / Downclimb'};
+const kinds:Record<string,string>={CLOSURE:'Closure',CAPACITY_LIMIT:'Capacity limit',PERMISSION:'Permission',SITE_PRACTICE:'Local practice',FIRST_ASCENT:'First ascent',OPENED:'Opening',EQUIPPED:'Equipping',FIRST_FREE_ASCENT:'First free ascent',REBOLTED:'Rebolting',DEVELOPMENT:'Development',DOWNCLIMB:'Downclimb',WALK:'Walk',RAPPEL:'Rappel',LOWER_OFF:'Lower off',BOLTS:'Bolts',BELAY:'Belay',ANCHOR:'Anchor',OTHER:'Other equipment'};
+type Basis=z.infer<typeof ObservationBasisSchema>;
+type Source={sourceId:string;title?:string|undefined;url?:string|null|undefined};
+/** Render qualified statements where people need them; no inferred conditions
+ * or ratings. The sources section additionally names their evidence origin. */
+export function ClimbingInformation({kind,characteristics,information,section,sources=[],characteristicAction,informationAction}:{
+ kind:string;characteristics?:unknown;information?:unknown;section:'climbing'|'access'|'history'|'sources';sources?:readonly Source[];
+ characteristicAction?:((key:CharacteristicKey)=>ReactNode)|undefined;informationAction?:((key:RecordInformationField)=>ReactNode)|undefined;
+}){
+ const {t,dateLocale}=useExplorerLanguage(),parsedKind=ClimbingKindSchema.safeParse(kind).data;
+ const values:CharacteristicValue[]=Array.isArray(characteristics)?characteristics.flatMap((raw:unknown):CharacteristicValue[]=>{
+  if(!raw||typeof raw!=='object')return [];
+  const value=raw as Record<string,unknown>;
+  if(value.key==='APPROACH_DISTANCE'){
+   const parsed=ApproachDistanceCharacteristicValueV1Schema.safeParse(value.value);
+   return parsed.success?[{key:'APPROACH_DISTANCE' as const,value:parsed.data}]:[];
+  }
+  const parsed=CharacteristicMutationValueSchema.safeParse({key:value.key,valueSchemaVersion:value.valueSchemaVersion,value:value.value});
+  return parsed.success?[parsed.data]:[];
+ }):[];
+ const details=RecordInformationSchema.safeParse(information).data;
+ const keys=section==='climbing'?CLIMBING_CHARACTERISTICS:section==='access'?ACCESS_CHARACTERISTICS:section==='sources'?values.map(v=>v.key):[];
+ const fields:RecordInformationField[]=section==='climbing'?['equipment','descents']:section==='access'?['accessRules']:section==='history'?['history']:['accessRules','history','equipment','descents'];
+ const enumLabel=(value:string)=>t(value.toLowerCase().replaceAll('_',' '));
+ const qualifications=(entry:Basis)=>{
+  const value=entry as Basis&Record<string,unknown>,parts:string[]=[];
+  for(const key of ['types','position','kind','condition']){
+   const item=value[key];if(Array.isArray(item))parts.push(item.map(v=>enumLabel(String(v))).join(', '));
+   else if(typeof item==='string'&&!kinds[item])parts.push(enumLabel(item));
+  }
+  for(const [key,label] of [['minimumHours','Minimum hours'],['maximumHours','Maximum hours'],['conditions','Conditions'],['holds','Starting holds'],['direction','Wind direction'],['material','Material'],['reason','Reason'],['lengthMetres','Length (metres)']] as const)
+   if(value[key]!==undefined)parts.push(`${t(label)}: ${String(value[key])}`);
+  for(const [key,label] of [['sensitive','Sensitive when wet'],['mandatory','Mandatory']] as const)
+   if(typeof value[key]==='boolean')parts.push(`${t(label)}: ${t(value[key]?'Yes':'No')}`);
+  if(Array.isArray(value.months))parts.push(value.months.map(month=>new Intl.DateTimeFormat(dateLocale,{month:'long'}).format(new Date(2000,Number(month)-1,1))).join(', '));
+  if(value.recurrence){const recurrence=value.recurrence as {start:string;end:string};parts.push(`${t('Every year')}: ${recurrence.start} – ${recurrence.end}`);}
+  if(value.validFrom)parts.push(`${t('Valid from')}: ${String(value.validFrom)}`);
+  if(value.validUntil)parts.push(`${t('Valid until')}: ${String(value.validUntil)}`);
+  if(value.capacity){const capacity=value.capacity as {maximum:number;unit:string};parts.push(`${t('Maximum')}: ${capacity.maximum} ${enumLabel(capacity.unit)}`);}
+  return parts.length?<small>{parts.join(' · ')}</small>:null;
+ };
+ const provenance=(entry:Basis)=>{
+  const source=sources.find(source=>source.sourceId===entry.sourceId);
+  return <>{entry.observedAt?<small>{t('Observed')}: <time dateTime={entry.observedAt}>{entry.observedAt.slice(0,10)}</time></small>:null}
+   {entry.sourceDate?<small>{t('Source date')}: {entry.sourceDate}</small>:null}
+   {section==='sources'&&source?.title?<small>{source.url&&/^https?:/u.test(source.url)?<a href={source.url} target="_blank" rel="noreferrer">{source.title}</a>:source.title}</small>:null}</>;
+ };
+ return <div className="rockexplorer-information">
+  {keys.map(key=>{
+   const value=values.find(value=>value.key===key),action=parsedKind&&climbingCharacteristicAppliesTo(key,parsedKind)?characteristicAction?.(key):undefined;
+   if(!value)return null;
+   return <section key={key} aria-label={t(characteristicLabels[key])}><div className="rockexplorer-information-heading"><h5>{t(characteristicLabels[key])}</h5>{action}</div>
+    {value&&'observations' in value.value?<ul>{value.value.observations.map((observation,index)=><li key={index}><p>{observation.text}</p>{qualifications(observation)}{provenance(observation)}</li>)}</ul>:
+     value?<CharacteristicTags values={[value]}/>:<Typography.Text type="secondary">{t('Not recorded')}</Typography.Text>}
+   </section>;
+  })}
+  {fields.map(field=>{
+   const entries=details?.[field]??[],action=informationAppliesTo(field,kind)?informationAction?.(field):undefined;
+   if(!entries.length)return null;
+   return <section key={field} aria-label={t(headings[field])}><div className="rockexplorer-information-heading"><h5>{t(headings[field])}</h5>{action}</div>
+    {entries.length?<ul>{entries.map(entry=>{const label='kind' in entry&&entry.kind?kinds[entry.kind]:'component' in entry&&entry.component?kinds[entry.component]:undefined;
+     return <li key={entry.id}>{label?<strong>{t(label)}</strong>:null}<p>{entry.text}</p>
+      {'dateText' in entry&&entry.dateText?<small>{entry.dateText}</small>:'from' in entry&&entry.from?<small>{entry.from}{entry.until?` – ${entry.until}`:''}</small>:null}
+      {'people' in entry&&entry.people?.length?<small>{entry.people.join(', ')}</small>:null}
+      {qualifications(entry)}
+      {provenance(entry)}
+     </li>;
+    })}</ul>:<Typography.Text type="secondary">{t('Not recorded')}</Typography.Text>}
+   </section>;
+  })}
+ </div>;
+}

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import {ADDITIONAL_CHARACTERISTIC_SCHEMAS,ADDITIONAL_CHARACTERISTIC_DEFINITIONS,AdditionalCharacteristicKeySchema} from './characteristic-details.js';
 const UuidSchema = z.string().uuid();
 const IsoDateTimeSchema = z.string().datetime({ offset: true });
 
@@ -19,6 +20,7 @@ export const CharacteristicKeySchema = z.enum([
   "TRAVERSE",
   "QUALITY",
   "ROCK_TYPE",
+  ...AdditionalCharacteristicKeySchema.options,
 ]);
 export type CharacteristicKey = z.infer<typeof CharacteristicKeySchema>;
 
@@ -82,8 +84,13 @@ export const CharacteristicMutationValueSchema = z.discriminatedUnion("key", [
   z.object({ key: z.literal("TRAVERSE"), ...Versioned, value: TraverseCharacteristicValueV1Schema }).strict(),
   z.object({ key: z.literal("QUALITY"), ...Versioned, value: QualityCharacteristicValueV1Schema }).strict(),
   z.object({ key: z.literal("ROCK_TYPE"), ...Versioned, value: RockTypeCharacteristicValueV1Schema }).strict(),
+  ...ADDITIONAL_CHARACTERISTIC_SCHEMAS,
 ]);
 export type CharacteristicMutationValue = z.infer<typeof CharacteristicMutationValueSchema>;
+export function characteristicReferences(record:{characteristics?:readonly CharacteristicMutationValue[]|undefined}):string[]{
+  return (record.characteristics??[]).flatMap(value=>value.key==='START_POSITION'||value.key==='FINISH_RULE'
+    ?value.value.observations.flatMap(observation=>observation.relatedClimbId?[observation.relatedClimbId]:[]):[]);
+}
 
 export const CharacteristicSubjectSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("PLACE"), subjectId: UuidSchema,
@@ -115,8 +122,16 @@ export const CharacteristicReadValueSchema = z.discriminatedUnion("key", [
   z.object({ key: z.literal("TRAVERSE"), ...ReadMetadata, value: TraverseCharacteristicValueV1Schema }).strict(),
   z.object({ key: z.literal("QUALITY"), ...ReadMetadata, value: QualityCharacteristicValueV1Schema }).strict(),
   z.object({ key: z.literal("ROCK_TYPE"), ...ReadMetadata, value: RockTypeCharacteristicValueV1Schema }).strict(),
+  ...ADDITIONAL_CHARACTERISTIC_SCHEMAS.map(schema=>schema.extend({...ReadMetadata,resolution:z.literal('DIRECT')})),
 ]);
 export type CharacteristicReadValue = z.infer<typeof CharacteristicReadValueSchema>;
+/** Canonical viewer values retain direct/derived resolution without requiring a
+ * historical UUID subject. Both clients use this same display boundary. */
+export const ClimbingCatalogCharacteristicSchema=z.discriminatedUnion('key',[
+  z.object({key:z.literal('APPROACH_DISTANCE'),valueSchemaVersion:z.literal(1),resolution:z.literal('DERIVED'),value:ApproachDistanceCharacteristicValueV1Schema}).strict(),
+  ...CharacteristicMutationValueSchema.options.map(schema=>schema.extend({resolution:z.literal('DIRECT')})),
+]);
+
 
 export const CharacteristicPatchSchema = z.object({
   mutationId: UuidSchema,
@@ -165,6 +180,7 @@ export const CharacteristicFilterSchema = z.discriminatedUnion("key", [
   z.object({ key: z.literal("TRAVERSE") }).strict(),
   z.object({ key: z.literal("QUALITY"), minimumStars: z.number().int().min(0).max(10).optional() }).strict(),
   z.object({ key: z.literal("ROCK_TYPE") }).strict(),
+  ...ADDITIONAL_CHARACTERISTIC_SCHEMAS.map(schema=>schema.pick({key:true})),
 ]);
 export type CharacteristicFilter = z.infer<typeof CharacteristicFilterSchema>;
 
@@ -194,7 +210,7 @@ export const PlaceCharacteristicFilterQuerySchema = z.preprocess(
 export const CharacteristicPropagationSchema = z.enum(["DIRECT_ONLY", "NEAREST_ANCESTOR"]);
 export type CharacteristicPropagation = z.infer<typeof CharacteristicPropagationSchema>;
 
-export const CHARACTERISTIC_DEFINITIONS = {
+const LEGACY_CHARACTERISTIC_DEFINITIONS = {
   LANDING: { key:"LANDING",valueSchemaVersions:[1],appliesTo:["PROBLEM"],propagation:"DIRECT_ONLY",valueMode:"AUTHORED",
     presentation:{label:"Landing",description:"Landing quality; 3 stars is best.",starLabels:["Poor","Adequate","Good"]},
     scale:{minimum:1,maximum:3,unit:"STAR",direction:"HIGHER_IS_BETTER"}},
@@ -221,12 +237,14 @@ export const CHARACTERISTIC_DEFINITIONS = {
     presentation:{label:"Quality",description:"How good the climb is, in stars on its source's or author's scale; the top of the scale is shown when known."}},
   ROCK_TYPE: { key:"ROCK_TYPE",valueSchemaVersions:[1],appliesTo:["PROBLEM"],propagation:"DIRECT_ONLY",valueMode:"AUTHORED",
     presentation:{label:"Rock type",description:"The rock the climb is on, in its source's or author's words and the shared rock types they name."}},
-} as const satisfies Record<CharacteristicKey, unknown>;
+} as const;
+
+export const CHARACTERISTIC_DEFINITIONS={...LEGACY_CHARACTERISTIC_DEFINITIONS,...ADDITIONAL_CHARACTERISTIC_DEFINITIONS} as const;
 
 export const CHARACTERISTIC_REGISTRY_DOCUMENT = {
   contract: CHARACTERISTIC_REGISTRY_CONTRACT,
   version: CHARACTERISTIC_REGISTRY_VERSION,
-  definitions: CHARACTERISTIC_DEFINITIONS,
+  definitions: LEGACY_CHARACTERISTIC_DEFINITIONS,
 } as const;
 
 export function characteristicAppliesTo(key: CharacteristicKey, subject: CharacteristicSubject): boolean {

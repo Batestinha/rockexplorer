@@ -1,3 +1,4 @@
+import {characteristicReferences} from './characteristics.js';
 import {isClimb,isRopedClimb,ProtectionStyleSchema} from './roped-model.js';
 import {routeSummary,ropedReferences,projectRopedRecord} from './roped-records.js';
 import {frenchRouteRank} from './route-grades.js';
@@ -199,6 +200,7 @@ export class ClimbingExplorerIndex{
       approximate:r.spatial.precision!=='PRECISE',sketch:r.spatial.precision==='SKETCH',veryRough:isVeryRough(r.spatial),horizontalUncertaintyMetres:r.spatial.horizontalUncertaintyMetres,
       grade:grade?.value??null,gradeValue:grade?.value??null,gradeSystem:grade?.system??null,
       ...(r.facility?{facility:r.facility}:{}),
+      ...(r.information?{information:r.information}:{}),
       ...(r.climb?{climb:r.climb,nameKnown:Boolean(r.name)}:{}),
       topoPreparation:r.media.flatMap(m=>m.preparation?[m.preparation]:[]),
       ...(r.container?{container:r.container}:{}),
@@ -275,7 +277,7 @@ export class ClimbingExplorerIndex{
     const pending=[...selected];
     for(let i=0;i<pending.length;i++){
       const record=this.records.get(pending[i]!);if(!record)continue;
-      for(const id of [...ropedReferences(record),...this.item(record.id)?.path.map(p=>p.id)??[]])if(this.records.has(id)&&!selected.has(id)){
+      for(const id of [...ropedReferences(record),...characteristicReferences(record),...this.item(record.id)?.path.map(p=>p.id)??[]])if(this.records.has(id)&&!selected.has(id)){
         selected.add(id);pending.push(id);
         if(selected.size>maximum*2)throw new ClimbingExplorerBoundError('Route closure exceeds snapshot bound');
       }

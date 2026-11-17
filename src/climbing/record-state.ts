@@ -9,6 +9,7 @@ import {MediaSnapshotContentSchema} from './media.js';
 import {ProblemLifecycleCommandSchema} from './problem-command.js';
 import {PhotoOrderCommandSchema} from './topo-numbering.js';
 import {assertClimbingCharacteristics} from './characteristic-registry.js';
+import {CharacteristicMutationValueSchema} from './characteristics.js';
 import {PositionCommandSchema,StageCommandSchema,GeometryCommandSchema,ReparentCommandSchema,RadiusCommandSchema,CreatePlaceCommandSchema} from './place-command.js';
 import {ClimbingRecordSchema,RecordFieldsSchema,EditableRecordFieldsSchema,RecordIdSchema,RecordPatchSchema,RevisionSchema,
   PointSchema,PolygonSchema,DevelopmentStageSchema,type ClimbingRecord,type RecordFields,type RecordPatch} from './model.js';
@@ -43,7 +44,12 @@ export function publicRecordState(value:unknown):unknown{
       const claim=raw as Record<string,unknown>;return {...claim,fields:fields(claim.fields)};
     }):state.contributions};
 }
-export const RecordStateSchema=z.preprocess(publicRecordState,z.object({
+type OptionalRecordFields={[K in keyof RecordFields]?:RecordFields[K]|undefined};
+export type RecordState={record:ClimbingRecord;createdByHuman:boolean;generatedByOwner?:boolean|undefined;derivedAccessId?:string|undefined;
+ contributions:Contribution[];derivations?:OptionalRecordFields|undefined;corrections:OptionalRecordFields;
+ providerMedia?:z.infer<typeof MediaSnapshotContentSchema>[]|undefined;suppressedMediaIds?:string[]|undefined;
+ beforeArchiveStage?:Exclude<ClimbingRecord['stage'],'ARCHIVED'>|undefined};
+export const RecordStateSchema:z.ZodType<RecordState,z.ZodTypeDef,unknown>=z.preprocess(publicRecordState,z.object({
   record:ClimbingRecordSchema,createdByHuman:z.boolean(),
   generatedByOwner:z.boolean().optional(),
   derivedAccessId:RecordIdSchema.optional(),
@@ -56,7 +62,6 @@ export const RecordStateSchema=z.preprocess(publicRecordState,z.object({
   suppressedMediaIds:z.array(RecordIdSchema).max(4096).optional(),
   beforeArchiveStage:DevelopmentStageSchema.exclude(['ARCHIVED']).optional(),
 }).strict());
-export type RecordState=z.infer<typeof RecordStateSchema>;
 const validateEdit=(edit:{patch:RecordPatch;reset:(keyof RecordFields)[]},ctx:z.RefinementCtx)=>{
   if(!Object.keys(edit.patch).length&&!edit.reset.length)ctx.addIssue({code:'custom',message:'An edit must change a field'});
   if(new Set(edit.reset).size!==edit.reset.length||edit.reset.some(key=>Object.hasOwn(edit.patch,key)))
@@ -128,7 +133,7 @@ export function resolveRecordState(state:RecordState):ClimbingRecord{
   // stated earlier instead of keeping ones that no longer reproduce the line.
   if(Object.hasOwn(state.corrections,'line')&&!Object.hasOwn(state.corrections,'pathSections'))delete fields.pathSections;
   if(stated&&!Object.hasOwn(stated,'pathSections')&&!Object.hasOwn(state.corrections,'pathSections')&&!Object.hasOwn(state.derivations??{},'pathSections'))delete fields.pathSections;
-  for(const field of ['roped','route','pitch','cliff','facility','climb','rock','container','approachClassification'] as const)if(stated&&!Object.hasOwn(stated,field)&&!Object.hasOwn(state.corrections,field)&&(assembled||!Object.hasOwn(state.derivations??{},field)))delete fields[field];
+  for(const field of ['roped','route','pitch','cliff','facility','climb','rock','container','approachClassification','information'] as const)if(stated&&!Object.hasOwn(stated,field)&&!Object.hasOwn(state.corrections,field)&&(assembled||!Object.hasOwn(state.derivations??{},field)))delete fields[field];
   if(active.length){
     if(!Object.hasOwn(state.corrections,'sources'))fields.sources=active.flatMap(c=>c.fields.sources)
       .filter((s,i,all)=>all.findIndex(other=>other.sourceId===s.sourceId&&other.subjectId===s.subjectId)===i);
@@ -145,7 +150,7 @@ export function resolveRecordState(state:RecordState):ClimbingRecord{
     if(!Object.hasOwn(state.corrections,'characteristics'))fields.characteristics=[];
     if(!Object.hasOwn(state.corrections,'media'))fields.media=[];
     if(!Object.hasOwn(state.corrections,'grade'))fields.grade=null;
-    for(const field of ['roped','route','pitch','cliff','facility','rock','container','approachClassification'] as const)if(!Object.hasOwn(state.corrections,field))delete fields[field];
+    for(const field of ['roped','route','pitch','cliff','facility','rock','container','approachClassification','information'] as const)if(!Object.hasOwn(state.corrections,field))delete fields[field];
     if(!Object.keys(state.corrections).length)fields.stage='ARCHIVED';
     else if(!Object.hasOwn(state.corrections,'stage'))fields.stage='DEVELOPMENT_STARTED';
   }
@@ -330,6 +335,9 @@ export function replaceRecordReferences(state:RecordState,sourceId:string,target
     for(const key of ['parentId','sectorId','parkingId'] as const)if(Object.hasOwn(result,key))result[key]=replace(result[key]??null);
     if(result.climb)result.climb={...result.climb,sectorId:replace(result.climb.sectorId),areaId:replace(result.climb.areaId),
       regionId:replace(result.climb.regionId),rockId:replace(result.climb.rockId),routeId:replace(result.climb.routeId)};
+    if(result.characteristics)result.characteristics=result.characteristics.map(value=>value.key==='START_POSITION'||value.key==='FINISH_RULE'
+      ?CharacteristicMutationValueSchema.parse({...value,value:{observations:value.value.observations.map(observation=>({...observation,
+        ...(observation.relatedClimbId?{relatedClimbId:replace(observation.relatedClimbId)}:{})}))}}):value);
     for(const key of ['sectorIds','segmentIds'] as const)if(result[key])result[key]=[...new Set(result[key]!.map(id=>replace(id)!))];
     if(result.route)result.route={...result.route,
       pitchIds:[...new Set(result.route.pitchIds.map(id=>replace(id)!))],variantOfId:replace(result.route.variantOfId),

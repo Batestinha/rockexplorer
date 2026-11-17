@@ -1,3 +1,4 @@
+import {characteristicReferences} from './characteristics.js';
 import {z} from 'zod';
 import {ClimbingRecordSchema,RecordFieldsSchema,RecordIdSchema,type ClimbingRecord} from './model.js';
 import {isClimb} from './roped-model.js';
@@ -30,12 +31,12 @@ export function protectedClimbContext(states:ReadonlyMap<string,RecordState>,sou
   for(const [id,state] of states){
     if(state.record.stage==='ARCHIVED'||releasing.has(id))continue;
     if(!state.createdByHuman&&!Object.keys(state.corrections).length&&!state.contributions.some(c=>!c.withdrawn&&!isClimbSourceContribution(c.key,sourceId,c.fields)))continue;
-    const pending=[state.record.parentId,...ropedReferences(state.record)].filter((id):id is string=>Boolean(id));
+    const pending=[state.record.parentId,...ropedReferences(state.record),...characteristicReferences(state.record)].filter((id):id is string=>Boolean(id));
     const seen=new Set<string>();
     while(pending.length){
       const target=pending.pop()!;if(seen.has(target))continue;seen.add(target);protectedIds.add(target);
       const record=states.get(target)?.record;
-      if(record)pending.push(...[record.parentId,...ropedReferences(record)].filter((id):id is string=>Boolean(id)));
+      if(record)pending.push(...[record.parentId,...ropedReferences(record),...characteristicReferences(record)].filter((id):id is string=>Boolean(id)));
     }
   }
   return protectedIds;

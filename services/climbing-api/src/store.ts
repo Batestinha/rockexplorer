@@ -1,3 +1,4 @@
+import {characteristicReferences} from '../../../dist/climbing/characteristics.js';
 import {z} from 'zod';
 import {ropedReferences,projectRopedRecord} from '../../../dist/climbing/roped-records.js';
 import {createHash,randomUUID} from 'node:crypto';
@@ -205,7 +206,7 @@ export class ClimbingStore{
     return {records:await this.readProjection(records,visibilities,includeArchived),next:rows.length>limit?records.at(-1)!.id:null};
   }
   private async readProjection(records:ClimbingRecord[],visibilities:readonly Visibility[],includeArchived=false,db:Pick<PoolClient,'query'>=this.pool,drawOutlines=true){
-    const references=[...new Set(records.flatMap(record=>[...ropedReferences(record),...record.sectorIds,...record.media.flatMap(media=>[
+    const references=[...new Set(records.flatMap(record=>[...ropedReferences(record),...characteristicReferences(record),...record.sectorIds,...record.media.flatMap(media=>[
       ...media.problemIds,...media.presentation?.routes.map(route=>route.problemId)??[]])]))];
     const readable=new Set((await db.query(`SELECT id FROM climbing.${includeArchived?'editor_readable_ids':'readable_ids'}($1::text[]) WHERE id=ANY($2::text[])`,[visibilities,references])).rows.map(row=>row.id as string));
     const outlined=drawOutlines?await sectorOutlines(db,records,visibilities,includeArchived,this.pool):records;
@@ -430,7 +431,7 @@ export class ClimbingStore{
       while(previousSize!==selected.size){
         previousSize=selected.size;
         for(const id of selected){const r=states.get(id)?.record;if(!r)continue;
-          for(const ref of [r.parentId,r.variantOfId,r.sectorId,r.parkingId,...r.sectorIds,...r.segmentIds,...ropedReferences(r)])if(ref)selected.add(ref);}
+          for(const ref of [r.parentId,r.variantOfId,r.sectorId,r.parkingId,...r.sectorIds,...r.segmentIds,...ropedReferences(r),...characteristicReferences(r)])if(ref)selected.add(ref);}
         for(const [,state] of states)if(state.record.stage!=='ARCHIVED'&&state.record.parentId&&selected.has(state.record.parentId))selected.add(state.record.id);
         if(selected.size>50000)throw Error('Climb assembly snapshot exceeds its record bound');
       }
@@ -534,7 +535,7 @@ export class ClimbingStore{
       let state=initial;
       const references=new Set<string>();
       for(const fields of [state.record,state.corrections,...(state.derivations?[state.derivations]:[]),...state.contributions.map(c=>c.fields)])
-        for(const ref of [...ropedReferences(fields),fields.parentId,fields.sectorId,fields.parkingId,...fields.sectorIds??[],...fields.segmentIds??[],
+        for(const ref of [...ropedReferences(fields),...characteristicReferences(fields),fields.parentId,fields.sectorId,fields.parkingId,...fields.sectorIds??[],...fields.segmentIds??[],
           ...fields.media?.flatMap(m=>[...m.problemIds,...m.presentation?.routes.map(r=>r.problemId)??[]])??[]])if(ref)references.add(ref);
       for(const ref of references){const target=aliases.get(ref);if(target&&target!==ref)state=replaceRecordReferences(state,ref,target);}
       changed.set(id,state);
@@ -871,7 +872,7 @@ export class ClimbingStore{
   private async normalizeAliases(client:PoolClient,state:RecordState):Promise<RecordState>{
     const references=new Set<string>();
     for(const fields of [state.record,state.corrections,...(state.derivations?[state.derivations]:[]),...state.contributions.map(c=>c.fields)]){
-      for(const id of [...ropedReferences(fields),fields.parentId,fields.sectorId,fields.parkingId,...fields.sectorIds??[],...fields.segmentIds??[],
+      for(const id of [...ropedReferences(fields),...characteristicReferences(fields),fields.parentId,fields.sectorId,fields.parkingId,...fields.sectorIds??[],...fields.segmentIds??[],
         ...fields.media?.flatMap(m=>[...m.problemIds,...m.presentation?.routes.map(r=>r.problemId)??[]])??[]])if(id)references.add(id);
     }
     const aliases=(await client.query('SELECT alias,record_id FROM climbing.aliases WHERE alias=ANY($1::text[]) AND alias<>record_id',[[...references]])).rows;
@@ -882,7 +883,7 @@ export class ClimbingStore{
     if(!actor.scope)return; // Authenticated source producers use their separate approval boundary.
     if(records.some(record=>record.media.some(media=>media.visibility&&!actor.scope!.includes(media.visibility))))
       throw new CoreUnavailable('Record unavailable');
-    const ids=[...new Set(records.flatMap(record=>[...ropedReferences(record),record.id,record.parentId,record.sectorId,record.parkingId,
+    const ids=[...new Set(records.flatMap(record=>[...ropedReferences(record),...characteristicReferences(record),record.id,record.parentId,record.sectorId,record.parkingId,
       ...record.sectorIds,...record.segmentIds,...record.media.flatMap(media=>media.problemIds)]).filter((id):id is string=>Boolean(id)&&!created.has(id!)))];
     const readable=new Set((await client.query(`SELECT wanted.id FROM unnest($2::text[]) wanted(id) WHERE
       coalesce((SELECT record_id FROM climbing.aliases WHERE alias=wanted.id),wanted.id)

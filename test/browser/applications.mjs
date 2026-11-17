@@ -7,6 +7,7 @@ import {pathToFileURL} from 'node:url';
 import {chromium,firefox} from 'playwright-core';
 import {findMountedAccessMap} from './mounted-access-map.mjs';
 import {cameraJourneys} from './camera-journeys.mjs';
+import {choosePlaceSection} from './place-section-controls.mjs';
 const rd=resolve(process.env.ROCKDEV_CHECKOUT??'../rockdev'),db=resolve(process.env.ROCKDB_CHECKOUT??'../rockdb'),proof=resolve(process.env.PARITY_EVIDENCE??'../evidence/browser');
 await mkdir(proof,{recursive:true});
 process.chdir(rd);
@@ -97,7 +98,7 @@ try{
    const context=await browser.newContext({viewport:mobile?{width:390,height:844}:{width:1440,height:1000},serviceWorkers:'block',hasTouch:mobile}),page=await context.newPage(),errors=[];
    // Loopback HTTP is reachable in a network-isolated fixture even when Chromium reports offline.
    await context.addInitScript(()=>Object.defineProperty(navigator,'onLine',{get:()=>true}));
-   await context.addInitScript(theme=>{localStorage.setItem('topomare-ui-preferences-v1',JSON.stringify({version:1,theme,language:'en'}));},process.env.PARITY_THEME??'dark');
+   await context.addInitScript(theme=>{if(window===window.top)localStorage.setItem('topomare-ui-preferences-v1',JSON.stringify({version:1,theme,language:'en'}));},process.env.PARITY_THEME??'dark');
    page.setDefaultTimeout(30000);page.on('pageerror',e=>errors.push(e.message));page.on('response',r=>{if(r.status()>=400&&r.url().includes('/api/'))console.log(name+' HTTP '+r.status()+' '+new URL(r.url()).pathname);});page.on('console',m=>{if(['error'].includes(m.type()))console.log(app+' console: '+m.text());});
    await page.route('https://rockdevdraw.topomare.de/**',r=>{const response=drawpile.respond(r.request().url());return r.fulfill({body:response.body,contentType:response.type,headers:isolatedBrowserHeaders});});
    await page.route('https://browser-fixture.invalid/tiles/**',r=>r.fulfill({contentType:'image/png',body:tile}));
@@ -119,6 +120,7 @@ try{
    await page.route('**/api/v4/rockdev/actors/labels',r=>r.fulfill({json:{labels:[]}}));
    await page.route('**/api/v1/rockdev/work-feed',r=>r.fulfill({json:{contract:'rockdev.work-feed.v1',generatedAt:'2026-10-22T12:00:00Z',items:[],limited:false}}));
    await page.route('**/api/v1/rockdev/discovery/sources',r=>r.fulfill({json:{schemaVersion:1,sources:[]}}));
+   await page.route('**/api/v1/rockdev/records/*/source',r=>r.fulfill({json:{source:null}}));
    await page.route('**/api/v1/rockdev/problems/without-drawing?**',r=>r.fulfill({json:{problems:[]}}));
    await page.route('**/api/v7/rockdev/places/30000000-0000-4000-8000-000000000099/media**',r=>r.fulfill({json:richMedia.media}));
    await page.route('**/api/v7/rockdev/photos/*/preview-authorization',r=>{const id=new URL(r.request().url()).pathname.split('/').at(-2),presentation=richMedia.presentations.find(p=>p.photoId===id);
@@ -141,7 +143,18 @@ try{
     if(process.env.PARITY_MEDIA_ONLY==='yes'){
       await page.goto(app==='rockdev'?dev.base+'/?view=map&place=30000000-0000-4000-8000-000000000099&tab=media&map=-9.09%2C38.44%2C17%2C0':dbBase+'/?view=map&selected='+dbId(3)+'&tab=media&lng=-9.09&lat=38.44&zoom=17',{waitUntil:'networkidle'});
       const host=page.locator('.explorer-panel-host:visible');await page.locator('.rockexplorer-topo-card').nth(1).waitFor();
+      const sections=host.locator('.rockexplorer-place-sections').first();
+      assert.deepEqual(await sections.locator('option').allTextContents(),['Overview','Climbing','Parking and Approach','History','Sources']);
+      assert.equal(await sections.locator('select').inputValue(),'climbing','Old media links open the Climbing section');
+      const chooseSection=key=>choosePlaceSection(host,key);
+      for(const section of ['overview','access','history','sources']){await chooseSection(section);assert.equal(await sections.locator('select').inputValue(),section);}
+      await chooseSection('climbing');await page.locator('.rockexplorer-topo-card').nth(1).waitFor();
       await page.waitForFunction(()=>[...document.querySelectorAll('.rockexplorer-topo img')].length===2&&[...document.querySelectorAll('.rockexplorer-topo img')].every(i=>i.complete&&i.naturalWidth));
+      const savedScroll=await page.locator('#workspace-context').evaluate(panel=>{panel.scrollTop=Math.min(240,panel.scrollHeight-panel.clientHeight);return panel.scrollTop;});
+      await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+      await chooseSection('sources');await chooseSection('climbing');
+      await page.locator('.rockexplorer-topo-card').nth(1).waitFor();
+      await page.waitForFunction(saved=>Math.abs(document.querySelector('#workspace-context').scrollTop-saved)<2,savedScroll,{timeout:4000});
       if(mobile){await host.locator('.explorer-panel-resize-handle').focus();await host.locator('.explorer-panel-resize-handle').press('ArrowUp');}
       const rows=host.locator('.rockexplorer-topo-routes .rockexplorer-problem');assert.equal(await rows.count(),4);assert.equal(await host.locator('.rockexplorer-problem').count(),4);
       for(const row of await rows.all()){assert.equal(await row.locator('.rockexplorer-route-number').count(),1);assert.equal(await row.locator('.rockexplorer-problem-description').count(),1);assert(await row.locator('.rockexplorer-problem-body').innerText());}
@@ -168,19 +181,31 @@ try{
       assert.deepEqual(overflow,[]);await rows.first().scrollIntoViewIfNeeded();await page.screenshot({path:proof+'/'+name+'-problem-rows.png'});
       const sectorUrl=app==='rockdev'?dev.base+'/?view=map&place='+phoneSector.placeId+'&map=-9.091%2C38.439%2C16%2C0':dbBase+'/?view=map&selected='+dbId(2)+'&lng=-9.09&lat=38.44&zoom=17';
       await page.goto(sectorUrl,{waitUntil:'networkidle'});await page.locator('.rockexplorer-parking-marker').first().waitFor();
+      if(mobile){const sheet=host.locator('.explorer-panel-resize-handle');await sheet.focus();await sheet.press('ArrowDown');}
       await page.locator('.rockexplorer-parking-marker').first().click();
+      if(mobile){
+        // Wait for the selected parking's panel before resizing; its mount can
+        // otherwise restore the old detent after the keyboard action.
+        if(app==='rockdb')await host.getByText('Park clear of the gate.',{exact:true}).waitFor({state:'attached'});
+        else await host.locator('.shared-approach-panel .rockexplorer-access-card--approach').first().waitFor({state:'attached'});
+        const sheet=host.locator('.explorer-panel-resize-handle');await sheet.focus();await sheet.press('End');
+        await page.waitForFunction(()=>document.querySelector('#workspace-context').dataset.sheetDetent==='near-full');
+      }
       assert.equal(await page.locator('.explorer-panel-host:visible').getByRole('button',{name:'Open details',exact:true}).count(),0,'Owned parking must open its real details directly');
       if(app==='rockdev'){
-        const parking=page.locator('.rockexplorer-access-card--parking').first();await parking.waitFor();
-        if(mobile){const sheet=page.locator('.explorer-panel-host:visible .explorer-panel-resize-handle');await sheet.focus();await sheet.press('ArrowUp');}
-        await parking.scrollIntoViewIfNeeded();assert.equal(await parking.locator('.rockexplorer-access-card--approach').count(),1,'An approach belongs inside its parking card');
-        assert.equal(await parking.getByRole('button',{name:'Edit',exact:true}).count(),0);await parking.getByRole('button',{name:'Route to here',exact:true}).waitFor();
-        const approach=parking.locator('.rockexplorer-access-card--approach');assert.equal(await approach.locator('.rockexplorer-access-ratings .ant-tag').count(),3);
+        const approach=page.locator('.shared-approach-panel .rockexplorer-access-card--approach').first();await approach.waitFor();
+        // The existing Paths workflow lists routes, with parking attached to
+        // each route; selecting the map pin opens that same native workflow.
+        await approach.scrollIntoViewIfNeeded();const parking=approach.locator('.approach-route-parking');
+        assert.equal(await parking.count(),1,'The walking route retains its attached parking');
+        assert.equal(await parking.getByRole('button',{name:'Edit',exact:true}).count(),0);await parking.getByRole('button',{name:'Route to parking',exact:true}).waitFor();
+        await approach.locator('.approach-metrics__details > summary').click();
+        assert.equal(await approach.locator('.rockexplorer-access-ratings .ant-tag').count(),3);
         await approach.getByRole('button',{name:'Ratings',exact:true}).click();await page.getByRole('dialog',{name:'Approach ratings',exact:true}).waitFor();
         assert.equal(await page.getByRole('dialog').getByRole('combobox').count(),3);await page.screenshot({path:proof+'/'+name+'-ratings.png'});await page.getByRole('dialog').getByRole('button',{name:'Close',exact:true}).click();
-        const overflow=await parking.evaluate(e=>e.scrollWidth>e.clientWidth+2);assert.equal(overflow,false);await parking.scrollIntoViewIfNeeded();
+        const overflow=await approach.evaluate(e=>e.scrollWidth>e.clientWidth+2);assert.equal(overflow,false);await approach.scrollIntoViewIfNeeded();
       }else await page.locator('.explorer-panel-host:visible').getByText('Park clear of the gate.',{exact:true}).waitFor();
-      await page.screenshot({path:proof+'/'+name+'-parking-details.png'});
+      await page.screenshot({path:proof+'/'+name+'-parking-details.png',animations:'disabled'});
       report.cases.push({name,mediaRows:4,referenceJump:true,directParking:true,passed:true});await context.close();continue;
     }
     if(app==='reference'){
@@ -336,17 +361,19 @@ try{
     assert.equal(await page.locator('.map-toolbar-3d').count(),app==='rockdb'?0:1);
     if(app==='rockdb'){
       await page.goto(dbBase+'/?view=map&selected='+dbId(3)+'&lng=-9.09&lat=38.44&zoom=14',{waitUntil:'networkidle'});
-      await page.getByRole('navigation',{name:'Place sections'}).getByRole('button',{name:'Photos & Topos',exact:true}).click();
+      await choosePlaceSection(page.locator('.explorer-panel-host:visible'),'climbing');
       await page.locator('.rockexplorer-topo-routes').getByRole('button',{name:'Fixture problem',exact:true}).first().waitFor();
       await page.locator('.rockexplorer-problem').getByText('Start on the low rail. Finish on the rounded lip. See Fixture problem.',{exact:true}).first().waitFor();
       await page.screenshot({path:proof+'/'+name+'-boulder-details.png'});
       await page.locator('.rockexplorer-topo-routes').getByRole('button',{name:'Fixture problem',exact:true}).first().click();
       await page.locator('.explorer-panel-title').getByRole('heading',{name:'Fixture problem',exact:true}).waitFor();
+      await choosePlaceSection(page.locator('.explorer-panel-host:visible'),'overview');
       await page.getByText('Start on the low rail. Finish on the rounded lip. See Fixture problem.',{exact:true}).first().waitFor();
+      await choosePlaceSection(page.locator('.explorer-panel-host:visible'),'climbing');
       await page.getByRole('region',{name:'Characteristics'}).getByLabel('Highball · 6 m',{exact:true}).waitFor();
       await page.screenshot({path:proof+'/'+name+'-problem-details.png'});
       await page.getByRole('button',{name:'Previous object',exact:true}).click();
-      await page.getByRole('navigation',{name:'Place sections'}).getByRole('button',{name:'Photos & Topos',exact:true}).click();
+      await choosePlaceSection(page.locator('.explorer-panel-host:visible'),'climbing');
       await page.locator('.rockexplorer-topo-routes').getByRole('button',{name:'Fixture problem',exact:true}).first().waitFor();
       await page.getByRole('button',{name:'Close selection',exact:true}).click();
       await page.locator('.explorer-panel-host').waitFor({state:'hidden'});
@@ -355,7 +382,7 @@ try{
     await page.locator('.rockexplorer-topo-card').nth(1).waitFor();
     await page.waitForFunction(()=>[...document.querySelectorAll('.rockexplorer-topo img')].length===2&&[...document.querySelectorAll('.rockexplorer-topo img')].every(i=>i.complete&&i.naturalWidth>0));
     const host=page.locator('.explorer-panel-host:visible');
-    if(app==='rockdev')await page.getByLabel('Editors currently working here',{exact:true}).waitFor({state:'attached'});
+    if(app==='rockdev')await host.getByRole('button',{name:'Sync',exact:true}).waitFor();
     const overflow=await host.evaluate(e=>[...e.querySelectorAll('.rockexplorer-topo-card,.rockexplorer-problem,.rockexplorer-topo-card .ant-btn,.rockexplorer-topo-card .ant-tag')].filter(n=>n.scrollWidth>n.clientWidth+2).map(n=>({tag:n.tagName,class:n.className,text:n.textContent?.slice(0,60),width:n.clientWidth,scroll:n.scrollWidth})));
     assert.deepEqual(overflow,[],'all photo/problem content must fit the actual panel width');
     const panelOverflow=await host.evaluate(e=>({width:e.clientWidth,scroll:e.scrollWidth,children:[...e.querySelectorAll('*')].filter(n=>n.clientWidth&&n.scrollWidth>n.clientWidth+2).map(n=>({tag:n.tagName,class:n.className,text:n.textContent?.slice(0,80),width:n.clientWidth,scroll:n.scrollWidth}))}));
@@ -373,7 +400,7 @@ try{
     const areaUrl=app==='rockdev'?dev.base+'/?view=browse&place='+accessArea.placeId+'&tab=access':dbBase+'/?view=list&selected='+dbId(1)+'&tab=access';
     await page.goto(areaUrl,{waitUntil:'networkidle'});
     await page.getByText(areaParking.notes,{exact:true}).waitFor();
-    await page.getByRole('navigation',{name:'Place sections'}).getByRole('button',{name:'Parking',exact:true}).waitFor();
+    assert.equal(await page.locator('.explorer-panel-host:visible .rockexplorer-place-section-select select').inputValue(),'access');
     await page.screenshot({path:proof+'/'+name+'-area-parking.png'});
     const sectorUrl=app==='rockdev'?dev.base+'/?view=map&place='+phoneSector.placeId+'&map=-9.09%2C38.44%2C14%2C0':dbBase+'/?view=map&selected='+dbId(2)+'&lng=-9.09&lat=38.44&zoom=14';
     await page.goto(sectorUrl,{waitUntil:'networkidle'});
@@ -406,7 +433,7 @@ try{
     assert(boundaryPixels>40,app+' must visibly render the sector boundary; found '+boundaryPixels+' pixels');
     await page.screenshot({path:proof+'/'+name+'-sector-access.png'});
     if(app==='rockdev')await page.locator('.rockexplorer-parking-marker').first().click();
-    else await page.getByRole('button',{name:'Access & approach',exact:true}).click();
+    else await choosePlaceSection(page.locator('.explorer-panel-host:visible'),'access');
     await page.getByText('Follow the wall to the sector',{exact:true}).waitFor();
     await page.getByText('Route not mapped',{exact:true}).waitFor();
     await page.getByText('Location not mapped',{exact:true}).waitFor();

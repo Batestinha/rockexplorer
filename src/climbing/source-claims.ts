@@ -1,6 +1,8 @@
 import {z} from 'zod';
 import {RopedClimbSchema,CliffDetailsSchema,isRopedClimb} from './roped-model.js';
 import {CharacteristicMutationValueSchema} from './characteristics.js';
+import {ADDITIONAL_CHARACTERISTIC_SCHEMAS,StartPositionValueSchema,FinishRuleValueSchema} from './characteristic-details.js';
+import {RecordInformationSchema,assertRecordInformation} from './record-information.js';
 import {canonicalSourceKind,climbingCharacteristicAppliesTo} from './characteristic-registry.js';
 import {ClimbingKindSchema,LineSchema,CoordinateSchema,DevelopmentStageSchema} from './model.js';
 
@@ -20,6 +22,11 @@ export const ApproachClaimSchema=z.object({schemaVersion:z.literal(1),name:z.str
   if(!value.line&&!value.directions?.trim())ctx.addIssue({code:'custom',message:'An approach needs stated directions or a source line'});
 });
 const ClaimMetadata={schemaVersion:z.literal(1),evidence:z.string().trim().min(1).max(10_000)};
+const RelatedSourceSubject=z.string().trim().min(1).max(240).optional();
+export const SourceStartPositionValueSchema=StartPositionValueSchema.extend({observations:z.array(
+  StartPositionValueSchema.shape.observations.element.omit({relatedClimbId:true}).extend({relatedSourceSubjectId:RelatedSourceSubject}).strict()).min(1).max(32)});
+export const SourceFinishRuleValueSchema=FinishRuleValueSchema.extend({observations:z.array(
+  FinishRuleValueSchema.shape.observations.element.omit({relatedClimbId:true}).extend({relatedSourceSubjectId:RelatedSourceSubject}).strict()).min(1).max(32)});
 export const SourceCharacteristicClaimSchema=z.discriminatedUnion('key',[
   CharacteristicMutationValueSchema.options[0].extend(ClaimMetadata).strict(),
   CharacteristicMutationValueSchema.options[1].extend(ClaimMetadata).strict(),
@@ -30,6 +37,9 @@ export const SourceCharacteristicClaimSchema=z.discriminatedUnion('key',[
   CharacteristicMutationValueSchema.options[6].extend(ClaimMetadata).strict(),
   CharacteristicMutationValueSchema.options[7].extend(ClaimMetadata).strict(),
   CharacteristicMutationValueSchema.options[8].extend(ClaimMetadata).strict(),
+  ...ADDITIONAL_CHARACTERISTIC_SCHEMAS.slice(0,11).map(schema=>schema.extend(ClaimMetadata).strict()),
+  ADDITIONAL_CHARACTERISTIC_SCHEMAS[11].extend({...ClaimMetadata,value:SourceStartPositionValueSchema}).strict(),
+  ADDITIONAL_CHARACTERISTIC_SCHEMAS[12].extend({...ClaimMetadata,value:SourceFinishRuleValueSchema}).strict(),
 ]);
 
 /** A problem the guide prints as a variant of another on the same boulder ("Karma da Serra (stand start)"). The main
@@ -45,10 +55,11 @@ export const SourcePitchSequenceSchema=z.object({schemaVersion:z.literal(1),
   if(new Set(v.pitchSourceSubjectIds).size!==v.pitchSourceSubjectIds.length||v.sequenceComplete&&(!v.pitchSourceSubjectIds.length||v.statedPitchCount!==null&&v.statedPitchCount!==v.pitchSourceSubjectIds.length))
     ctx.addIssue({code:'custom',message:'A complete sequence lists every pitch once in climbing order'});
 });
-export const CORE_SOURCE_FIELDS=['served_by_parking','approach_route','characteristic','development_stage',VARIANT_OF_FIELD,'roped_climb','pitch_sequence','cliff_details'] as const;
+export const CORE_SOURCE_FIELDS=['served_by_parking','approach_route','characteristic','record_information','development_stage',VARIANT_OF_FIELD,'roped_climb','pitch_sequence','cliff_details'] as const;
 /** Unknown source fields remain evidence; known shared fields must be usable. */
 export function validateCoreSourceClaim(subjectKind:string,field:string,value:unknown):void{
   const placeKind=canonicalSourceKind(subjectKind);
+  if(field==='record_information'){assertRecordInformation(placeKind,RecordInformationSchema.parse(value));return;}
   if(field==='roped_climb'){
     if(!isRopedClimb(placeKind))throw Error('Roped facts belong to a route or pitch');RopedClimbSchema.parse(value);return;
   }

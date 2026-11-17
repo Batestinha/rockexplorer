@@ -64,11 +64,23 @@ export function ProblemDetails({id,name,number,label,color,grade,description,cha
  </section>;
 }
 
-/** Standard place sections, with application-only capabilities appended. */
+export const PLACE_SECTION_KEYS=['overview','climbing','access','history','sources'] as const;
+export type PlaceSection=typeof PLACE_SECTION_KEYS[number];
+export function normalizePlaceSection(key:string|null|undefined):PlaceSection{
+ return key==='media'?'climbing':PLACE_SECTION_KEYS.includes(key as PlaceSection)?key as PlaceSection:'overview';
+}
+/** Stable navigation for every record. A compact selector keeps full section
+ * names readable on a phone or a narrow side panel. */
 export function PlaceSections({kind,active,onChange,extra=[]}:{kind:string;active:string;onChange:(key:string)=>void;extra?:readonly {key:string;label:ReactNode}[]}){
- const {t}=useExplorerLanguage();return <SectionNavigation label={t('Place sections')} active={active} onChange={onChange} items={[
-  {key:'overview',label:t('Overview')},...(kind==='SECTOR'?[{key:'access',label:t('Access & approach')}]:['AREA','REGION'].includes(kind)?[{key:'access',label:t('Parking')}]:[]),
-  ...(['SECTOR','BOULDER','CLIFF','PROBLEM','ROUTE','PITCH'].includes(kind)?[{key:'media',label:t('Photos & Topos')}]:[]),...extra]}/>;
+ const {t}=useExplorerLanguage(),items=[{key:'overview',label:t('Overview')},{key:'climbing',label:t('Climbing')},
+  {key:'access',label:t('Parking and Approach')},{key:'history',label:t('History')},{key:'sources',label:t('Sources')}];
+ return <div className="rockexplorer-place-sections" data-kind={kind}>
+  <div className="rockexplorer-place-section-buttons"><SectionNavigation label={t('Place sections')} active={normalizePlaceSection(active)} onChange={onChange} items={items}/></div>
+  <label className="rockexplorer-place-section-select"><span>{t('Section')}</span><select aria-label={t('Place sections')} value={normalizePlaceSection(active)} onChange={event=>onChange(event.target.value)}>
+   {items.map(item=><option key={item.key} value={item.key}>{item.label}</option>)}
+  </select></label>
+  {extra.length?<div className="rockexplorer-section-actions">{extra.map(item=><Button key={item.key} onClick={()=>onChange(item.key)}>{item.label}</Button>)}</div>:null}
+ </div>;
 }
 export function MediaGroups({groups,expanded=false}:{groups:readonly {id:string;name:string;count:number;content:ReactNode}[];expanded?:boolean}){
  const {t}=useExplorerLanguage();return <Collapse className="rockexplorer-media-groups" {...(expanded?{defaultActiveKey:groups.map(g=>g.id)}:{})}

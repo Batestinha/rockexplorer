@@ -36,6 +36,7 @@ export {RopedSymbol} from './RopedSymbol.js';
 export * from './RockTypeTree.js';
 export * from './ThematicLayersPanel.js';
 export * from './CharacteristicTags.js';
+export * from './ClimbingInformation.js';
 
 export * from './ExplorerPanelHost.js';
 export * from './MobilePanelResizeHandle.js';

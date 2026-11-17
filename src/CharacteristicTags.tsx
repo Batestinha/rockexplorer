@@ -1,6 +1,7 @@
 import {Space,Tag,Typography} from 'antd';
 import {useExplorerLanguage} from './ExplorerProvider.js';
 import {ROCK_TYPE_LEAVES} from './map/rock-types.js';
+import {ADDITIONAL_CHARACTERISTIC_DEFINITIONS,type AdditionalCharacteristic} from './climbing/characteristic-details.js';
 export type CharacteristicValue=
  | {key:'LANDING'|'APPROACH_STEEPNESS'|'APPROACH_SAFETY';value:{stars:1|2|3}}
  | {key:'HIGHBALL';value:{heightMetres?:number|undefined}}
@@ -8,11 +9,14 @@ export type CharacteristicValue=
  | {key:'APPROACH_DISTANCE';value:{stars:1|2|3;distanceMetres:number}}
  | {key:'SIT_START'|'TRAVERSE';value:Record<string,never>}
  | {key:'QUALITY';value:{stars:number;outOf?:number|undefined}}
- | {key:'ROCK_TYPE';value:{printed?:string|undefined;rockTypeIds?:readonly string[]|undefined}};
-const labels={LANDING:'Landing',HIGHBALL:'Highball',TIDE_DEPENDENT:'Tide dependent',APPROACH_DISTANCE:'Approach distance',APPROACH_STEEPNESS:'Approach steepness',APPROACH_SAFETY:'Approach safety',SIT_START:'Sit start',TRAVERSE:'Traverse',QUALITY:'Quality',ROCK_TYPE:'Rock type'};
+ | {key:'ROCK_TYPE';value:{printed?:string|undefined;rockTypeIds?:readonly string[]|undefined}}
+ | (AdditionalCharacteristic extends infer C?C extends AdditionalCharacteristic?Pick<C,'key'|'value'>:never:never);
+export const characteristicLabels:Record<CharacteristicValue['key'],string>={LANDING:'Landing',HIGHBALL:'Highball',TIDE_DEPENDENT:'Tide dependent',APPROACH_DISTANCE:'Approach distance',APPROACH_STEEPNESS:'Approach steepness',APPROACH_SAFETY:'Approach safety',SIT_START:'Sit start',TRAVERSE:'Traverse',QUALITY:'Quality',ROCK_TYPE:'Rock type',
+ ...Object.fromEntries(Object.entries(ADDITIONAL_CHARACTERISTIC_DEFINITIONS).map(([key,value])=>[key,value.presentation.label]))} as Record<CharacteristicValue['key'],string>;
 const rockTypeNames=new Map(ROCK_TYPE_LEAVES.map(leaf=>[leaf.id,leaf]));
 export function characteristicLabel(value:CharacteristicValue,t:(key:string,values?:Record<string,string|number>)=>string=key=>key,language:'en'|'pt'='en'):string{
- const label=t(labels[value.key]);
+ const label=t(characteristicLabels[value.key]);
+ if('observations' in value.value)return label;
  if(value.key==='SIT_START'||value.key==='TRAVERSE')return label;
  // A rating keeps its own scale: 0 stars is a rating, and the top is shown only when the source states it.
  if(value.key==='QUALITY'){const {stars,outOf}=value.value;
@@ -25,7 +29,7 @@ export function characteristicLabel(value:CharacteristicValue,t:(key:string,valu
  }
  if(value.key==='HIGHBALL')return value.value.heightMetres?`${label} · ${value.value.heightMetres} m`:label;
  if(value.key==='TIDE_DEPENDENT')return value.value.maximumUsableHeightMetres!==undefined?`${t('Tide')} ≤ ${value.value.maximumUsableHeightMetres} m · ${value.value.referenceStation??t('Reference station not recorded')} · ${t('chart datum')}`:label;
- return `${'★'.repeat(value.value.stars)} · ${label.toLowerCase()}${value.key==='APPROACH_DISTANCE'?` · ${Math.round(value.value.distanceMetres)} m`:''} · ${value.value.stars} ${t('of 3 stars')}`;
+ return 'stars' in value.value?`${'★'.repeat(value.value.stars)} · ${label.toLowerCase()}${value.key==='APPROACH_DISTANCE'?` · ${Math.round(value.value.distanceMetres)} m`:''} · ${value.value.stars} ${t('of 3 stars')}`:label;
 }
 export function CharacteristicTags({values}:{values:readonly CharacteristicValue[]}){
  const {t,language}=useExplorerLanguage();
