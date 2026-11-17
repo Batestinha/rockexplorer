@@ -64,7 +64,7 @@ export const ClimbingExplorerExportPageSchema=z.object({schemaVersion:z.literal(
   offset:z.number().int().nonnegative(),total:z.number().int().nonnegative(),next:z.number().int().nonnegative().nullable()}).strict();
 export const ClimbingExplorerResolutionSchema=z.object({revision:z.string(),items:z.array(z.object({
   id:RecordIdSchema,record:ClimbingExplorerItemSchema.nullable()}).strict()).max(40)}).strict();
-export type ClimbingExplorerEntry={record:ClimbingRecord;updatedAt:string};
+export type ClimbingExplorerEntry={record:ClimbingRecord;updatedAt:string;createdByHuman?:boolean;humanEdited?:boolean;sourceReferences?:ClimbingRecord['sources']};
 export class ClimbingExplorerBoundError extends Error{}
 
 /** Saved application projections carried producer-local references. New owner
@@ -178,12 +178,12 @@ export class ClimbingExplorerIndex{
   item(raw:string):ClimbingExplorerItem|null{
     const id=this.resolve(raw);if(!id)return null;
     const cached=this.items.get(id);if(cached)return cached;
-    const {record:r,updatedAt}=this.entries.get(id)!,path:ClimbingExplorerItem['path']=[],seen=new Set<string>();
+    const {record:r,updatedAt,createdByHuman,humanEdited,sourceReferences}=this.entries.get(id)!,path:ClimbingExplorerItem['path']=[],seen=new Set<string>();
     let ancestor:ClimbingRecord|undefined=r;
     while(ancestor){if(seen.has(ancestor.id)||path.length>=35)throw Error('Invalid explorer hierarchy');
       seen.add(ancestor.id);path.unshift({id:ancestor.id,name:climbingRecordName(ancestor),kind:ancestor.kind});ancestor=ancestor.parentId?this.records.get(ancestor.parentId):undefined;}
     const native=this.aliasesFor(id).map(alias=>/^rockdev:([^:]+):(.+)$/u.exec(alias)).find(Boolean),sourceRef=r.sources[0];
-    const source=native?'ROCKDEV':sourceRef?'CLIMBING_INGEST':'ROCKEXPLORER';
+    const source=native||createdByHuman?'ROCKDEV':sourceRef?'CLIMBING_INGEST':'ROCKEXPLORER';
     const presented=r.kind==='APPROACH'?approachPresentation(r,this.records):null;
     const geometry=r.kind==='APPROACH'?(presented?{type:'LineString' as const,coordinates:presented.coordinates}:null):r.kind==='PATH_SEGMENT'?r.line:r.spatial.point;
     const classification=r.approachClassification;
@@ -230,7 +230,8 @@ export class ClimbingExplorerIndex{
       source,sourceId:native?.[1]??sourceRef?.sourceId??r.id,subjectId:native?.[2]??sourceRef?.subjectId??r.id,
       context:r.generated,geometry,extent:r.spatial.footprint,revision:r.revision,updatedAt,details,media,
       rootIds:path.filter(p=>['REGION','AREA','SECTOR'].includes(p.kind)).map(p=>p.id),lifecycle:r.stage,
-      provenance:{owner:'ROCKEXPLORER',sources:r.sources,...(r.discoveryOrigins?.length?{discoveryOrigins:r.discoveryOrigins}:{}),generated:r.generated,aliases:this.aliasesFor(id)},path,
+      provenance:{owner:'ROCKEXPLORER',sources:sourceReferences??r.sources,...(createdByHuman!==undefined?{createdByHuman}:{}),
+        ...(humanEdited!==undefined?{humanEdited}:{}),...(r.discoveryOrigins?.length?{discoveryOrigins:r.discoveryOrigins}:{}),generated:r.generated,aliases:this.aliasesFor(id)},path,
       hasChildren:direct.some(child=>this.records.get(child)?.kind!=='PATH_SEGMENT'),
       hasProblems:direct.some(child=>isClimb(this.records.get(child)?.kind??''))};
     this.items.set(id,item);return item;

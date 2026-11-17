@@ -209,6 +209,7 @@ export function validateCurrentClimbDelivery(raw:unknown):RockSuiteClimbDelivery
     }
     for(const media of r.media)if(media.kind==='PHOTO'){
       require(media.preparation&&media.preparation.outputSha256===media.sha256,'topo_preparation_required');
+      require(['CLEANED','ALREADY_CLEAN'].includes(media.preparation!.outcome),'topo_clean_display_required');
       require(delivery.assembly.assessmentIds.includes(media.preparation!.verificationId),'topo_verification_required');
       require(media.preparation!.sourceId===delivery.sourceId&&delivery.sources.some(s=>s.sourceDocumentId===media.preparation!.sourceDocumentId),'topo_source_binding');
     }

@@ -136,6 +136,29 @@ try{
    const parcels={schemaVersion:1,status:'NO_MATCH',observedAt:'2026-10-22T12:00:00Z',sourceUrl:'https://snic.dgterritorio.gov.pt/',viewerUrl:'https://snic.dgterritorio.gov.pt/',message:null,parcels:[]};
    for(const [pattern,value] of [['**/api/v1/explorer/inspect/icnf',icnf],['**/api/v1/rockdev/icnf-overlay/identify',icnf],['**/api/v1/explorer/inspect/classification',land],['**/api/v1/explorer/inspect/ownership',land],['**/api/v1/rockdev/land-context',land],['**/api/v1/explorer/inspect/cadastral',parcels],['**/api/v1/rockdev/cadastral-context',parcels]])await page.route(pattern,r=>r.fulfill({json:value}));
    try{
+    if(process.env.PARITY_ATTRIBUTION_ONLY==='yes'){
+      const original=items[3].provenance,guide={sourceId:uuid(700),subjectId:uuid(701),title:'Cabo da Roca',kind:'file'};
+      let provenance={};
+      await page.route('**/api/v1/rockdev/climbing/explorer/detail?**',route=>route.fulfill({json:{...items[3],
+        id:new URL(route.request().url()).searchParams.get('id'),hasProblems:true,provenance}}));
+      for(const scenario of [
+        {name:'guidebook',provenance:{sources:[guide],humanEdited:false},expected:['Cabo da Roca']},
+        {name:'rockdev',provenance:{sources:[],createdByHuman:true},expected:['RockDev']},
+        {name:'hybrid',provenance:{sources:[guide],humanEdited:true},expected:['Cabo da Roca','RockDev']},
+      ]){
+        provenance=scenario.provenance;items[3].provenance=provenance;
+        await page.goto(app==='rockdev'?dev.base+'/?view=map&place=30000000-0000-4000-8000-000000000099&tab=overview&map=-9.09%2C38.44%2C17%2C0':
+          dbBase+'/?view=map&selected='+dbId(3)+'&tab=overview&lng=-9.09&lat=38.44&zoom=17',{waitUntil:'networkidle'});
+        const host=page.locator('.explorer-panel-host:visible');await host.waitFor();
+        for(const label of scenario.expected)await host.getByText(label,{exact:true}).first().waitFor();
+        for(const label of ['RockIngest','Rockingest','Rockexplorer',...(['Cabo da Roca','RockDev'].filter(label=>!scenario.expected.includes(label)))])
+          assert.equal(await host.getByText(label,{exact:true}).count(),0,name+' '+scenario.name+' must not credit '+label);
+        await page.screenshot({path:proof+'/'+name+'-attribution-'+scenario.name+'.png'});
+      }
+      items[3].provenance=original;
+      assert.deepEqual(errors,[]);report.cases.push({name,passed:true,attributionCases:['guidebook','rockdev','hybrid']});
+      await context.close();continue;
+    }
     if(process.env.PARITY_CAMERA_ONLY==='yes'){
       const journeys=await cameraJourneys({page,app,mobile,accessPoints:[...phoneSector.footprint.coordinates.flat(),...(app==='rockdev'?phoneAccess.parkings.map(parking=>parking.location.coordinates):[[-9.092,38.44]])],base:app==='rockdev'?dev.base:dbBase,sectorId:app==='rockdev'?phoneSector.placeId:dbId(2),areaId:app==='rockdev'?accessArea.placeId:dbId(1),boulderId:app==='rockdev'?'30000000-0000-4000-8000-000000000099':dbId(3),areaDetail:app==='rockdev'?{schemaVersion:6,contract:'topomare.rockdev.place-detail.v6',place:accessArea,ancestorChain:[],capabilities:Object.fromEntries(['rename','lifecycle','position','geometry'].map(key=>[key,{transport:'DIRECT'}]))}:undefined});
       assert.deepEqual(errors,[]);report.cases.push({name,passed:true,journeys});await context.close();continue;

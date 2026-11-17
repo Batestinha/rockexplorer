@@ -31,7 +31,8 @@ try{
   assert.equal(await imported.locator('li').count(),4);
   await imported.getByRole('img',{name:'Imported Atlantic traverse',exact:true}).scrollIntoViewIfNeeded();
   await imported.getByRole('img',{name:'Imported Atlantic traverse',exact:true}).evaluate(img=>img.decode());
-  assert.equal(await imported.locator('svg polyline').getAttribute('points'),'0.1,0.9 0.7,0.1');
+  assert.equal(await imported.locator('svg polyline').count(),0,'Printed source ink must not get another line without cleanup proof');
+  assert.equal(await imported.getByText('Source photo · cleanup not verified',{exact:true}).count(),1);
   await page.waitForFunction(app=>window.accessMaps[app]?.getLayer('rockdev-access-paths'),app);
   const access=await page.evaluate(async app=>{const map=window.accessMaps[app];return {features:(await map.getSource('rockdev-access-overlay').getData()).features,dash:map.getPaintProperty('rockdev-access-paths-stroke-connector','line-dasharray'),hitOpacity:map.getPaintProperty('rockdev-access-paths','line-opacity')};},app);
   assert.deepEqual(access.features.map(f=>f.geometry.type),['LineString','LineString']);

@@ -1538,3 +1538,27 @@ Boulder grades remain Font. Roped grades retain the original system, text and qu
 Schema 15 adds parent and projection-reference validation without rewriting historical records. `previewLegacyRopedRecords` and `reviewedLegacyRopedBatch` support deliberate, revision-checked reclassification of legacy PROBLEM records with explicit route/pitch source kinds. A reviewer must supply the correct parent and original grade; names never trigger conversion. Existing identities, aliases and evidence remain intact.
 
 Rollout: install the same immutable 1.14.0 artifact in Rockdev and RockDB readers first, then migrate/activate owner schema 15 and enable producer/editor writes. Old cached clients must upgrade before reading typed topo V2 or the new climbing kinds. Candidate source schemas are generated from this owner and pinned by Rockingest. Roll back writers before readers; retain original source claims and release artifacts.
+
+### Source credits
+
+Explorer source credits identify the guidebook, including its title, guide and
+edition when retained. RockDev creations credit RockDev; a guidebook record that
+a person edits credits both the guidebook and RockDev. Current contributions and
+retained withdrawn contributions preserve the document origin without restoring
+withdrawn facts. The owner projects these references separately from the current
+record fields.
+
+Human creation and actual editor changes in immutable owner history establish
+RockDev credit. Approval-only imports, provider synchronization, automatic
+maintenance and inherited publication changes do not. Explicit human-edit markers
+in retained pre-cutover exports preserve existing hybrids. A later source update
+or a reset of an edited value does not erase recorded authorship. Both consumers
+render the same shared source-credit function; legacy downloaded document
+references remain readable.
+
+Imported line overlays require CLEANED or ALREADY_CLEAN preparation bound to the
+exact photograph digest. Preserved originals, missing verdicts and stale proofs
+remain visible as source photos without another line layer. An already rendered
+topo never receives the raw source overlay. The authenticated intake and native
+RockDev topo adapter enforce the same accepted outcomes for new imports; historical
+records remain readable.

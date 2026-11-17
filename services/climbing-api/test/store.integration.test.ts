@@ -14,6 +14,7 @@ import {projectAccess} from '../../../src/climbing/access-projection.js';
 import {importFacilities} from '../src/facility-import.js';
 import {facilityCreationRecord} from '../../../src/climbing/facility-command.js';
 import {emptyFacility} from '../../../src/climbing/facility.js';
+import {sourceCredits} from '../../../src/source-credits.js';
 
 const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
 const suite=connectionString?describe:describe.skip;
@@ -273,6 +274,61 @@ suite('climbing database transactions',()=>{
     await store.edit(actor,id,{mutationId:randomUUID(),expectedRevision:3,patch:{spatial:at(-8.002)},reset:[]});
     const moved=(await store.correctedPositions(source))[0]!;
     expect(moved.point).toEqual([-8.002,39]);expect(Date.parse(moved.correctedAt)).toBeGreaterThan(Date.parse(first[0]!.correctedAt));
+  });
+  it('credits guidebook imports and retained RockDev edits independently of service updates',async()=>{
+    const id=randomUUID(),source=randomUUID(),editor={id:randomUUID(),decisionId:'synthetic-editor-authorization'},
+      importer={id:randomUUID(),decisionId:'synthetic-source-approval'},
+      service={id:'service:synthetic-reconciliation',decisionId:'synthetic-service-authorization'};
+    const {id:_,revision:__,...base}=record(id,'REGION');
+    const claim:Contribution={key:'guide-'+id,revision:1,withdrawn:false,claimIds:[],
+      fields:{...base,sources:[{sourceId:source,subjectId:id,title:'Cabo da Roca'}]}};
+    await store.contribution(importer,randomUUID(),id,claim);
+    const credits=async()=>sourceCredits((await store.explorer(['PUBLIC'])).item(id)!);
+    expect(await credits()).toEqual([{label:'Cabo da Roca'}]);
+    // Service maintenance may change a record, but does not author RockDev evidence.
+    await store.edit(service,id,{mutationId:randomUUID(),expectedRevision:1,patch:{description:'Service projection'},reset:[]});
+    expect(await credits()).toEqual([{label:'Cabo da Roca'}]);
+    await store.edit(editor,id,{mutationId:randomUUID(),expectedRevision:2,patch:{name:'Field name'},reset:[]});
+    expect(await credits()).toEqual([{label:'Cabo da Roca'},{label:'RockDev'}]);
+    // Later source refreshes and resetting a value cannot erase the editing history.
+    await store.contribution(importer,randomUUID(),id,{...claim,revision:2,fields:{...claim.fields,description:'Later source edition'}});
+    const current=await store.record(id,['PUBLIC']);
+    await store.edit(editor,id,{mutationId:randomUUID(),expectedRevision:current.revision,patch:{},reset:['name']});
+    expect(await credits()).toEqual([{label:'Cabo da Roca'},{label:'RockDev'}]);
+    await store.contribution(importer,randomUUID(),id,{...claim,revision:3,withdrawn:true});
+    expect((await store.record(id,['PUBLIC'])).sources).toEqual([]);
+    expect(await credits()).toEqual([{label:'Cabo da Roca'},{label:'RockDev'}]);
+    const created=randomUUID();await store.create(editor,randomUUID(),record(created,'REGION'));
+    expect(sourceCredits((await store.explorer(['PUBLIC'])).item(created)!)).toEqual([{label:'RockDev'}]);
+  });
+  it('preserves explicit pre-cutover human-edit evidence without crediting untouched migrated imports',async()=>{
+    const snapshot=randomUUID();
+    await pool.query('INSERT INTO climbing.backfills(snapshot_id,snapshot_sha256,receipt) VALUES($1,$2,$3)',[snapshot,'a'.repeat(64),{}]);
+    const cases=[{origin:'rockdb',type:'nodes',data:{provenance:{humanEdited:true}},edited:true},
+      {origin:'rockdb',type:'nodes',data:{provenance:{humanEdited:false}},edited:false},
+      {origin:'rockdev',type:'containers',data:{last_human_editor_id:randomUUID()},edited:true},
+      {origin:'rockdev',type:'containers',data:{last_human_editor_id:null},edited:false}];
+    for(const scenario of cases){
+      const id=randomUUID(),{id:_,revision:__,...base}=record(id,'REGION');
+      await store.contribution({id:'migration:climbing-core',decisionId:'retained-export'},randomUUID(),id,
+        {key:'legacy-'+id,revision:1,withdrawn:false,claimIds:[],fields:{...base,sources:[{sourceId:'legacy-guide',subjectId:id,title:'Sintra'}]}});
+      const payload={type:scenario.type,data:{id,...scenario.data}},sha=createHash('sha256').update(canonicalValue(payload)).digest('hex');
+      await pool.query(`INSERT INTO climbing.imported_records(record_id,origin,legacy_id,legacy_revision,payload_sha256,payload,snapshot_id)
+        VALUES($1,$2,$3,'1',$4,$5,$6)`,[id,scenario.origin,scenario.type+':'+id,sha,payload,snapshot]);
+      const credits=sourceCredits((await new ClimbingStore(pool).explorer(['PUBLIC'])).item(id)!);
+      expect(credits).toEqual([{label:'Sintra'},...(scenario.edited?[{label:'RockDev'}]:[])]);
+    }
+  });
+  it('does not turn inherited publication changes into an editor credit on every child',async()=>{
+    const parent=randomUUID(),child=randomUUID(),editor={id:randomUUID(),decisionId:'synthetic-editor-authorization'};
+    await store.create(editor,randomUUID(),record(parent,'REGION'));
+    const {id:_,revision:__,...fields}=record(child,'AREA',parent);
+    await store.contribution(editor,randomUUID(),child,{key:'guide-'+child,revision:1,withdrawn:false,claimIds:[],
+      fields:{...fields,sources:[{sourceId:'guide',subjectId:child,title:'Cabo da Roca'}]}});
+    await store.edit(editor,parent,{mutationId:randomUUID(),expectedRevision:1,patch:{stage:'ARCHIVED'},reset:[]});
+    await store.edit(editor,parent,{mutationId:randomUUID(),expectedRevision:2,patch:{stage:'DEVELOPMENT_ADVANCED'},reset:[]});
+    expect((await store.record(child,['PUBLIC'])).revision).toBeGreaterThan(1);
+    expect(sourceCredits((await store.explorer(['PUBLIC'])).item(child)!)).toEqual([{label:'Cabo da Roca'}]);
   });
   it('binds source review to the current authorized revision, including retained archived corrections',async()=>{
     const id=randomUUID(),{id:_,revision:__,...fields}=record(id,'PLACE'),claim:Contribution={key:'review-source',revision:1,withdrawn:false,fields,claimIds:[]};
