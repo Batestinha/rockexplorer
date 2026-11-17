@@ -1,3 +1,4 @@
+import {currentTestSchema} from './test-migrations.js';
 import {randomUUID} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import {beforeAll,afterAll,describe,it,expect} from 'vitest';
@@ -28,7 +29,7 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
   afterAll(async()=>{await pool?.end();if(admin&&database){await admin.query(`DROP DATABASE ${database}`);await admin.end();}});
 
   it('re-projecting an unchanged graph leaves import findings and references untouched',async()=>{
-    const store=new ClimbingStore(pool),projector=new LegacySourceFixture(store),payload=sourcePayload();
+    await currentTestSchema(pool);const store=new ClimbingStore(pool),projector=new LegacySourceFixture(store),payload=sourcePayload();
     const authorizationId=randomUUID(),authority:DeliveryAuthority={kind:'HUMAN',authorizationId,
       actor:{id:payload.submittedByUserId,decisionId:authorizationId},
       recheck:async()=>({evidenceSha256:'a'.repeat(64),sources:[{sourceDocumentId:payload.sourceDocumentId,sha256:payload.sourceSha256}]})};

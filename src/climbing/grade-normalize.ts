@@ -62,7 +62,7 @@ export function normalizeGrade<T extends Grade|null|undefined>(grade:T):T{
  * use it (user 2026-11-10: alternatives show as a range, ordered by the lower). Annotations ("6A CS") are dropped. */
 export function gradeLower(value:string):string{
   const first=value.trim().split(/\s+/u)[0]??'';
-  return first.split('/')[0]!;
+  return first.split(/[\/–]/u)[0]!;
 }
 /** A Font grade's place on the scale (3 < 4- < 4 < 4+ < … < 6A < 6A+ < 6B …); undefined when it is not a Font grade. */
 export function gradeRank(value:string):number|undefined{

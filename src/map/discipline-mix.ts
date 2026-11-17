@@ -4,8 +4,8 @@ import {z} from 'zod';
 
 /**
  * How much of each kind of climbing a marker stands for (user, 2026-11-12): group, region, area and sector markers,
- * and the province and country groups, are ringed in these colours by share. A boulder is bouldering; a cliff is
- * sport, trad or both by its recorded protection; a gym counts towards bouldering, sport climbing or both by what it
+ * and the province and country groups, are ringed in these colours by share. Physical rock form never determines discipline. The owner supplies climb totals;
+ * retained cliff protection can describe sport, trad or both; a gym counts towards bouldering, sport climbing or both by what it
  * offers. Roped climbing whose protection is not recorded stays its own grey share rather than being guessed.
  */
 export type Discipline='BOULDERING'|'SPORT'|'TRAD'|'UNKNOWN';
@@ -21,7 +21,7 @@ type MixPlace=Pick<HierarchyPlace,'placeId'|'parentPlaceId'|'kind'|'protectionSt
 
 /** What one place itself contributes; containers contribute through what they hold. */
 export function placeDisciplines(place:Pick<HierarchyPlace,'kind'|'protectionStyle'|'facility'>):Discipline[]{
-  if(place.kind==='BOULDER')return ['BOULDERING'];
+  if(place.kind==='BOULDER')return ['UNKNOWN'];
   if(place.kind==='CLIFF')return place.protectionStyle==='SPORT'?['SPORT']:place.protectionStyle==='TRAD'?['TRAD']
     :place.protectionStyle==='MIXED'?['SPORT','TRAD']:['UNKNOWN'];
   if(place.kind==='CLIMBING_FACILITY'){

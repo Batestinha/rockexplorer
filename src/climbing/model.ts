@@ -14,6 +14,8 @@ import {RopedClimbSchema,RouteStructureSchema,PitchStructureSchema,CliffDetailsS
 import {RouteGradeConversionSchema} from './route-grades.js';
 import {FacilityDetailsSchema} from './facility.js';
 import {ClimbDetailsSchema,ClimbOmissionSchema} from './climb-details.js';
+import {ResolvedRatingsSchema} from './ratings.js';
+import {TopoPublicationV2Schema} from './topo-publication.js';
 import {ContainerPreparationSchema,ApproachClassificationSchema,TopoPreparationSchema} from './ingestion-preparation.js';
 export {CoordinateSchema,PointSchema} from './source-common.js';
 
@@ -40,8 +42,8 @@ export type ClimbingKind=z.infer<typeof ClimbingKindSchema>;
 export const PARENT_KINDS:Record<ClimbingKind,readonly ClimbingKind[]>={
   REGION:[],AREA:[CONTAINER_DEFINITIONS.AREA.parent],SECTOR:[CONTAINER_DEFINITIONS.SECTOR.parent],
   SEARCH_AREA:['REGION','AREA','SECTOR','SEARCH_AREA'],PLACE:['REGION','AREA','SECTOR','PLACE'],BOULDER:['SECTOR'],
-  PROBLEM:['BOULDER','SECTOR','AREA'],
-  CLIFF:['SECTOR'],ROUTE:['CLIFF','SECTOR'],PITCH:['ROUTE','CLIFF','SECTOR'],
+  PROBLEM:['BOULDER','CLIFF','SECTOR'],
+  CLIFF:['SECTOR'],ROUTE:['BOULDER','CLIFF','SECTOR'],PITCH:['ROUTE','BOULDER','CLIFF','SECTOR'],
   CLIMBING_FACILITY:['REGION','AREA'],
   PARKING:['REGION','AREA'],APPROACH:['REGION','AREA'],PATH_SEGMENT:['REGION','AREA','SECTOR'],
 };
@@ -94,6 +96,9 @@ export const MediaReferenceSchema=z.object({
   status:z.enum(['READY','PENDING','ARCHIVED']).optional(),attribution:z.string().max(2000).optional(),
   capturedAt:z.string().datetime({offset:true}).optional(),
   presentation:TopoPresentationSchema.optional(),
+  publication:TopoPublicationV2Schema.optional(),
+  imageView:z.object({id:RecordIdSchema,role:z.enum(['ORIGINAL','CLEANED','PROCESSED']),originalSha256:z.string().regex(/^[a-f0-9]{64}$/u),
+    processing:z.enum(['PENDING','FAILED','READY'])}).strict().optional(),
   preparation:TopoPreparationSchema.optional(),
   /** A guide's own map of a place (SOURCE_MAP): one PAGE image (the printed page) per map, and a FIGURE image (its
    * crop, same mapId) when the map is a figure on the page. Both come from the catalog provider. */
@@ -123,6 +128,9 @@ export const ClimbingRecordSchema=z.object({
   media:z.array(MediaReferenceSchema).max(4096),
   establishment:z.array(EstablishmentEvidenceSchema).max(4096),
   grade:z.object({system:z.string().min(1).max(100),value:z.string().min(1).max(100)}).strict().nullable(),
+  /** Owner-derived values and capabilities; never accepted as editor/source claims. */
+  ratings:ResolvedRatingsSchema.optional(),
+  sourceResolution:z.object({unresolved:z.array(z.string()).max(100)}).strict().optional(),
   climb:ClimbDetailsSchema.optional(),
   rock:z.object({schemaVersion:z.literal(1),locationHint:ClimbDetailsSchema.shape.locationHint}).strict().optional(),
   /** Versioned roped records; raw grades remain in source contributions or human corrections. */
@@ -228,6 +236,9 @@ export const ClimbingRecordSchema=z.object({
     issue(`${field} does not apply to ${record.kind}`);
   for(const media of record.media)if(media.presentation?.routes.some(route=>!media.problemIds.includes(route.problemId)))
     issue('Topo routes must be included in the media problem references');
+  for(const media of record.media)if(media.publication&&(media.kind!=='TOPO'||media.sha256!==media.publication.imageSha256||
+    media.versionId!==media.publication.revisionId||media.publication.routes.some(route=>!media.problemIds.includes(route.climbId))))
+    issue('A topo image and its typed publication must be committed together');
 });
 export type ClimbingRecord=z.infer<typeof ClimbingRecordSchema>;
 export type RecordFields=Omit<ClimbingRecord,'id'|'revision'>;
@@ -237,7 +248,7 @@ export function climbingRecordName(record:Pick<ClimbingRecord,'name'|'printedLab
   return record.name||(record.printedLabel?`${label} · ${record.printedLabel}`:label);
 }
 export const RecordFieldsSchema=ClimbingRecordSchema.innerType().omit({id:true,revision:true});
-export const EditableRecordFieldsSchema=RecordFieldsSchema.omit({visibility:true});
+export const EditableRecordFieldsSchema=RecordFieldsSchema.omit({visibility:true,ratings:true,sourceResolution:true});
 export const RecordPatchSchema=EditableRecordFieldsSchema.partial().strict().refine(patch=>Object.keys(patch).length>0,'An edit must change a field');
 export type RecordPatch=z.infer<typeof RecordPatchSchema>;
 
@@ -306,7 +317,7 @@ export function assertClimbingGraph(records:readonly ClimbingRecord[]):void{
       for(const observation of characteristic.value.observations)if(observation.relatedClimbId){
         const related=requireKind(observation.relatedClimbId,['PROBLEM'],record,characteristic.key);
         const rock=record.climb?.rockId??record.parentId,relatedRock=related.climb?.rockId??related.parentId;
-        if(related.id===record.id||!rock||byId.get(rock)?.kind!=='BOULDER'||rock!==relatedRock)throw Error('A related start or finish names another problem on the same rock');
+        if(related.id===record.id||!rock||!['BOULDER','CLIFF'].includes(byId.get(rock)?.kind??'')||rock!==relatedRock)throw Error('A related start or finish names another problem on the same rock');
       }
     if(record.variantOfId){
       const main=requireKind(record.variantOfId,['PROBLEM'],record,'variantOfId');
@@ -324,7 +335,8 @@ export function assertClimbingGraph(records:readonly ClimbingRecord[]):void{
     }
     if(record.climb){
       const c=record.climb;
-      for(const id of [c.sectorId,c.areaId,c.regionId,c.rockId,c.routeId])if(id&&byId.get(id)?.stage==='ARCHIVED')
+      const hiddenByAncestor=[c.sectorId,c.areaId,c.regionId,c.rockId].some(id=>id&&byId.get(id)?.stage==='ARCHIVED');
+      for(const id of [c.routeId])if(!hiddenByAncestor&&id&&byId.get(id)?.stage==='ARCHIVED')
         throw Error('An active climb requires active context');
       if(c.ownership==='ROCK'? !c.rockId||record.parentId!==c.rockId : record.parentId!==c.sectorId)
         throw Error('A climb must retain its declared physical ownership');

@@ -37,7 +37,7 @@ function Fixture({app}:{app:string}){
  <ClimbDeliveryDetails name="Imported Atlantic traverse" details={{schemaVersion:1,sectorId:null,areaId:null,regionId:null,rockId:null,routeId:null,
   omissions:['location','sector','area','region'].map(element=>({element,reason:'Synthetic source does not supply this information',sourceDocumentId:id,sourceSha256:'a'.repeat(64),assessmentId:id,evidenceSha256:'b'.repeat(64)})),
   drawings:[{photoId:id,photoSha256:'a'.repeat(64),points:[{x:.1,y:.9},{x:.7,y:.1}]}]}}
-  media={[{id,kind:'PHOTO',sha256:'a'.repeat(64)}]} imageUrl={()=>topo} locationKnown={false}/>
+  media={[{id,kind:'PHOTO',provider:'CATALOG',sha256:'a'.repeat(64)}]} imageUrl={()=>topo} locationKnown={false}/>
  <div data-action>{app==='Rockdev'?<button>Edit place</button>:<button>Download place</button>}</div></section>;
 }
 function PanelFixture(){

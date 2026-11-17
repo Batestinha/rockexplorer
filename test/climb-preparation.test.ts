@@ -7,22 +7,22 @@ import {planSourceWithdrawal} from '../src/climbing/source-withdrawal.js';
 import {completeDelivery,preparedDelivery} from './fixtures/climb-delivery.js';
 import {emptySourceFields} from '../services/climbing-api/src/source-record.js';
 describe('current climb preparation gate',()=>{
- it('decodes history but refuses a new upsert under historical preparation rules',()=>{expect(RockSuiteClimbDeliverySchema.safeParse(completeDelivery()).success).toBe(true);expect(()=>validateCurrentClimbDelivery(completeDelivery())).toThrow('rules_required');});
+ it('decodes history but refuses a new upsert under historical preparation rules',()=>{expect(RockSuiteClimbDeliverySchema.safeParse(completeDelivery()).success).toBe(true);expect(()=>validateCurrentClimbDelivery(completeDelivery())).toThrow('source_contribution_v2_required');});
  it('accepts one climb on its physical rock with verified preparation',()=>{const p=preparedDelivery();expect(validateCurrentClimbDelivery(p)).toEqual(p);assertClimbingGraph(p.records.map(r=>({...r.fields,id:r.id,revision:r.revision})));});
  it('retains original-photo history but never admits it as cleaned display preparation',()=>{
   const p=preparedDelivery();p.records.at(-1)!.fields.media[0]!.preparation!.outcome='ORIGINAL_PRESERVED';
   expect(RockSuiteClimbDeliverySchema.safeParse(p).success).toBe(true);
   expect(()=>validateCurrentClimbDelivery(p)).toThrow('topo_clean_display_required');
  });
- it('rejects missing physical rock, unfinished cleanup and unsupported map absence',()=>{let p=preparedDelivery();delete p.records.at(-1)!.fields.media[0]!.preparation;expect(()=>validateCurrentClimbDelivery(p)).toThrow('topo_preparation');
+ it('rejects unfinished cleanup and unsupported map absence, while allowing either physical rock form',()=>{let p=preparedDelivery();delete p.records.at(-1)!.fields.media[0]!.preparation;expect(()=>validateCurrentClimbDelivery(p)).toThrow('topo_preparation');
   p=preparedDelivery();p.assembly.assessmentIds=[];expect(()=>validateCurrentClimbDelivery(p)).toThrow('absence_unverified');
-  p=preparedDelivery();p.records[3]!.fields.rock=undefined;p.records[3]!.fields.spatial.point=null;expect(()=>validateCurrentClimbDelivery(p)).toThrow('rock_whereabouts');
-  p=preparedDelivery();p.records[3]!.fields.kind='CLIFF';expect(()=>validateCurrentClimbDelivery(p)).toThrow('physical_rock_kind');});
- it('needs a positioned rock but no separately positioned containers',()=>{
+  p=preparedDelivery();p.records[3]!.fields.rock=undefined;p.records[3]!.fields.spatial.point=null;expect(()=>validateCurrentClimbDelivery(p)).not.toThrow();
+  p=preparedDelivery();p.records[3]!.fields.kind='CLIFF';expect(()=>validateCurrentClimbDelivery(p)).not.toThrow();});
+ it('allows explicit unknown rock positions without inventing container coordinates',()=>{
   const p=preparedDelivery();expect(p.records.filter(r=>r.fields.container).every(r=>!r.fields.spatial.point&&!r.fields.spatial.footprint)).toBe(true);
   expect(()=>validateCurrentClimbDelivery(p)).not.toThrow();
   p.records[3]!.fields.spatial.point=null;expect(RockSuiteClimbDeliverySchema.safeParse(p).success).toBe(true);
-  expect(()=>validateCurrentClimbDelivery(p)).toThrow('rock_position_required');
+  expect(()=>validateCurrentClimbDelivery(p)).not.toThrow();
   const unsupported=preparedDelivery();unsupported.records[3]!.fields.spatial.evidenceIds=['absent-evidence'];
   expect(()=>validateCurrentClimbDelivery(unsupported)).toThrow('rock_position_evidence_required');
  });
@@ -39,7 +39,7 @@ describe('current climb preparation gate',()=>{
     reason:'Historical missing ancestry',assessmentId,sourceDocumentId:p.sourceDocumentId,sourceSha256:p.sourceSha256,evidenceSha256:'e'.repeat(64)}));
   s.fields.parentOmission=c.fields.climb!.omissions.find(o=>o.element==='area')!;
   expect(RockSuiteClimbDeliverySchema.safeParse(p).success).toBe(true);
-  expect(()=>validateCurrentClimbDelivery(p)).toThrow('container_parent_required');
+  expect(()=>validateCurrentClimbDelivery(p)).toThrow('climb_container_ancestry_required');
  });
  it('accepts unnamed, genuinely incomplete climbs only with located physical ownership and assessed omissions',()=>{const p=preparedDelivery(),c=p.records.at(-1)!;c.fields.name='';c.fields.media=[];c.fields.climb!.drawings=[];
   const assessmentId=randomUUID();p.assembly.assessmentIds.push(assessmentId);

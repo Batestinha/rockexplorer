@@ -20,7 +20,7 @@ export function routeGradeSystem(system:string):RouteGradeSystem|null{
   return ROUTE_GRADE_SYSTEMS.includes(s as RouteGradeSystem)?s as RouteGradeSystem:aliases[s]??null;
 }
 export function frenchRouteRank(value:string):number|undefined{
-  const first=value.trim().split('/')[0]?.toLowerCase();
+  const first=value.trim().split(/[\/–]/u)[0]?.toLowerCase();
   const index=(FRENCH_ROUTE_GRADES as readonly string[]).indexOf(first??'');return index<0?undefined:index;
 }
 /** French grades below 6 written without letters, as older French and Iberian guides write them, in

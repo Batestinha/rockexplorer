@@ -1,0 +1,63 @@
+import {TopoPresentationSchema} from '../model.js';
+import type {ClimbingRecord} from './model.js';
+import {TopoPublicationV2Schema} from './topo-publication.js';
+
+/** The owner binds renderer proof to the exact source cleanup and every expected
+ * annotation. A failed promotion leaves originals available. Historical provider
+ * snapshots stay retained; they do not acquire v2 proof through migration. */
+type PublicationIndex={photos:Map<string,ClimbingRecord['media']>;required:Map<string,Set<string>>;
+  native:Map<string,ClimbingRecord['media']>;children:Map<string,ClimbingRecord[]>};
+const indexes=new WeakMap<ReadonlyMap<string,ClimbingRecord>,PublicationIndex>();
+function publicationIndex(records:ReadonlyMap<string,ClimbingRecord>):PublicationIndex{
+  const cached=indexes.get(records);if(cached)return cached;
+  const photos=new Map<string,ClimbingRecord['media']>(),required=new Map<string,Set<string>>(),
+    native=new Map<string,ClimbingRecord['media']>(),children=new Map<string,ClimbingRecord[]>();
+  for(const r of records.values()){
+    if(r.stage==='ARCHIVED')continue;
+    if(r.parentId)children.set(r.parentId,[...children.get(r.parentId)??[],r]);
+    for(const m of r.media)for(const id of m.publication?.expectedClimbIds??[])native.set(id,[...native.get(id)??[],m]);
+    for(const photo of r.media)if(photo.provider==='CATALOG'&&photo.kind==='PHOTO'&&photo.sha256){
+      const list=photos.get(photo.sha256)??[];list.push(photo);photos.set(photo.sha256,list);}
+    for(const drawing of r.climb?.drawings??[]){const ids=required.get(drawing.photoSha256)??new Set<string>();ids.add(r.id);required.set(drawing.photoSha256,ids);}
+  }
+  const value={photos,required,native,children};indexes.set(records,value);return value;
+}
+export function publishedMedia(media:ClimbingRecord['media'],records:ReadonlyMap<string,ClimbingRecord>):ClimbingRecord['media']{
+  if(!media.some(m=>m.kind==='TOPO'&&m.provider==='ROCKDEV'))return media;
+  const index=publicationIndex(records);
+  return media.flatMap(m=>{
+    if(m.kind!=='TOPO'||m.provider!=='ROCKDEV')return [m];
+    const parsed=TopoPublicationV2Schema.safeParse(m.publication);
+    if(!parsed.success||parsed.data.imageSha256!==m.sha256||parsed.data.revisionId!==m.versionId)return [];
+    const p=parsed.data;
+    const sourcePhotos=index.photos.get(p.photoSha256)??[];
+    const clean=sourcePhotos.find(photo=>photo.preparation?.outputSha256===p.photoSha256&&
+      ['CLEANED','ALREADY_CLEAN'].includes(photo.preparation.outcome))?.preparation;
+    if(sourcePhotos.length&&!clean)return [];
+    const required=[...index.required.get(p.photoSha256)??[]];
+    if(required.some(id=>!p.expectedClimbIds.includes(id)))return [];
+    if(p.routes.some(route=>{const r=records.get(route.climbId);return !r||r.kind!==route.kind||r.stage==='ARCHIVED';}))return [];
+    const publication={...p,...(clean?{originalSha256:clean.originalSha256,preparationEvidenceId:clean.verificationId}:{})};
+    const presentation=TopoPresentationSchema.parse({schemaVersion:2,photoId:p.viewId,documentId:m.id,revisionId:p.revisionId,sha256:p.imageSha256,
+      routes:p.routes.map(route=>{const climb=records.get(route.climbId)!;return {problemId:route.climbId,climb:{id:route.climbId,kind:route.kind},
+        number:route.number,color:route.color,labelDrawn:true,name:climb.name,grade:climb.grade?.value??null};})});
+    return [{...m,publication,presentation,imageView:{id:p.viewId,role:'PROCESSED' as const,originalSha256:publication.originalSha256,processing:'READY' as const}}];
+  });
+}
+
+export function mediaForRecord(record:ClimbingRecord,records:ReadonlyMap<string,ClimbingRecord>):ClimbingRecord['media']{
+  const index=publicationIndex(records);
+  const related=[...index.native.get(record.id)??[],...(record.climb?[record.climb.rockId,record.climb.routeId,record.climb.sectorId].flatMap(id=>id?records.get(id)?.media??[]:[]):[])];
+  const topos=related.filter(m=>m.publication?.expectedClimbIds.includes(record.id));
+  const photos=related.filter(m=>m.sha256&&topos.some(t=>[t.publication!.photoSha256,t.publication!.originalSha256].includes(m.sha256!)));
+  const bound=(r:ClimbingRecord)=>r.media.map(m=>r.climb&&['PHOTO','TOPO'].includes(m.kind)&&!m.publication?{...m,problemIds:[...new Set([...m.problemIds,r.id])]}:m);
+  const owned=[...bound(record),...index.children.get(record.id)?.filter(r=>r.climb).flatMap(bound)??[]];
+  const unique=new Map<string,ClimbingRecord['media'][number]>();
+  for(const m of [...owned,...topos,...photos]){const old=unique.get(m.id);unique.set(m.id,{...m,problemIds:[...new Set([...old?.problemIds??[],...m.problemIds])]});}
+  return publishedMedia([...unique.values()],records);
+}
+
+export function remainingClimbProcessing(record:ClimbingRecord,media:ClimbingRecord['media']=record.media){
+  const drawn=media.some(m=>m.publication?.routes.some(route=>route.climbId===record.id));
+  return (record.climb?.processing??[]).filter(work=>!(drawn&&['line','topo_render'].includes(work.element)));
+}

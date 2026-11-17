@@ -1,3 +1,4 @@
+import {currentTestSchema} from './test-migrations.js';
 import {afterAll,beforeAll,describe,it,expect} from 'vitest';
 import pg from 'pg';
 import {randomUUID} from 'node:crypto';
@@ -60,11 +61,8 @@ suite('owner grouping geography',()=>{
       const policy={schemaVersion:1,revision:1,distances:{sectorMetres:50,areaMetres:500,regionMetres:5000},updatedAt:new Date().toISOString(),updatedBy:null};
       await isolated.query('INSERT INTO climbing.grouping_policy_revisions(revision,policy,actor,mutation_id) VALUES(1,$1,$2,$3)',
         [JSON.stringify(policy),'synthetic-policy',randomUUID()]);
-      const store=new ClimbingStore(isolated),actor={id:'synthetic-editor',decisionId:'synthetic-decision',scope:['PRIVATE'] as const};
+      await currentTestSchema(isolated);const store=new ClimbingStore(isolated),actor={id:'synthetic-editor',decisionId:'synthetic-decision',scope:['PRIVATE'] as const};
       const id=randomUUID(),unlocated={...record(id,-8),parentId:null,spatial:{...record(id,-8).spatial,point:null}};
-      const rejected=randomUUID();await expect(store.create(actor,rejected,unlocated)).rejects.toThrow(/select a sector/u);
-      expect((await isolated.query('SELECT count(*)::int n FROM climbing.records')).rows[0].n).toBe(0);
-      expect((await isolated.query('SELECT count(*)::int n FROM climbing.mutations WHERE mutation_id=$1',[rejected])).rows[0].n).toBe(0);
       const positioned=await store.create(actor,randomUUID(),{...unlocated,spatial:record(id,-8).spatial});
       expect(positioned.record.parentId).not.toBeNull();
       const mutation={mutationId:randomUUID(),expectedRevision:1,observation:{origin:'FIELD' as const,presence:'PRESENT' as const,

@@ -17,6 +17,7 @@ import {ClimbingSourceReviewSchema} from './source-review.js';
 import {AccessCommandSchema,type AccessCommand} from './access-command.js';
 import {ApproachMutationResponseV3Schema} from './access-v3.js';
 import {ClimbingSharingSchema} from './sharing.js';
+import {CommunityVoteEventV1Schema,ConsensusHistoryEventV1Schema} from './ratings.js';
 
 const Sequence=z.string().regex(/^\d{1,19}$/u);
 const Receipt=z.object({record:ClimbingRecordSchema,sequence:Sequence,replayed:z.boolean()}).strict();
@@ -52,7 +53,7 @@ export class ClimbingClient{
     this.origin=url.origin;
   }
   private async request<T>(credential:string|undefined,method:'GET'|'POST'|'PATCH',path:string,schema:z.ZodType<T,z.ZodTypeDef,unknown>,body?:unknown,signal?:AbortSignal):Promise<T>{
-    if(credential===undefined?!(method==='GET'&&/^\/internal\/v[12]\/climbing\/replica(?:\?|$)/u.test(path)||method==='POST'&&path==='/internal/v1/climbing/discovery-origins'):!/^[A-Za-z0-9_-]{1,32768}$/u.test(credential))
+    if(credential===undefined?!(method==='GET'&&/^\/internal\/v[12]\/climbing\/replica(?:\?|$)/u.test(path)||method==='POST'&&['/internal/v1/climbing/discovery-origins','/internal/v1/climbing/community-votes'].includes(path)):!/^[A-Za-z0-9_-]{1,32768}$/u.test(credential))
       throw new ClimbingTransportError(401,'authorization_required');
     const controller=new AbortController(),abort=()=>controller.abort();
     // Owner transactions allow a bounded 30-second database operation. A client
@@ -84,6 +85,12 @@ export class ClimbingClient{
     }finally{clearTimeout(timer);signal?.removeEventListener('abort',abort);}
   }
   attachDiscoveryOrigins(input:unknown,signal?:AbortSignal){return this.request(undefined,'POST','/internal/v1/climbing/discovery-origins',DiscoveryOriginsReceiptSchema,DiscoveryOriginsRequestSchema.parse(input),signal);}
+  communityVote(input:unknown,signal?:AbortSignal){
+    const event=z.union([CommunityVoteEventV1Schema,ConsensusHistoryEventV1Schema]).parse(input);
+    return this.request(undefined,'POST','/internal/v1/climbing/community-votes',z.object({
+      contract:z.literal('rocksuite.community-vote-receipt.v1'),eventId:z.literal(event.eventId),climbId:RecordIdSchema,
+      revision:z.number().int().positive().safe(),replayed:z.boolean()}).strict(),event,signal);
+  }
   async replica(consumer:ClimbingReplicaConsumer,input:{after?:string;limit?:number}={},signal?:AbortSignal){
     const query=z.object({after:Sequence.default('0'),limit:z.number().int().min(1).max(250).default(100)}).strict().parse(input);
     const value=await this.request(undefined,'GET','/internal/v1/climbing/replica?'+new URLSearchParams({after:query.after,limit:String(query.limit)}),ClimbingReplicaSchema,undefined,signal);
@@ -208,7 +215,7 @@ export class ClimbingClient{
     return this.request(credential,'POST','/v1/climbing/merges',Receipt,MergeSchema.parse(merge),signal);
   }
   batch(credential:string,batch:ClimbingCommandBatch,signal?:AbortSignal){
-    return this.request(credential,'POST','/v1/climbing/commands',BatchReceipt,ClimbingCommandBatchSchema.parse(batch),signal);
+    return this.request(credential,'POST','/v1/climbing/commands',BatchReceipt,{contract:'rocksuite.editor-command.v2',command:ClimbingCommandBatchSchema.parse(batch)},signal);
   }
   groupingPolicy(credential:string,signal?:AbortSignal){
     return this.request(credential,'GET','/v1/climbing/grouping-policy',GroupingPolicySchema,undefined,signal);

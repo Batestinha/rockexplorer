@@ -40,15 +40,13 @@ describe('roped grade provenance',()=>{
   expect(convertRouteGrade({system:'BRITISH_ADJECTIVAL',value:'E1'})).toMatchObject({status:'UNRESOLVED',qualifiers:['E1']});
   expect(convertRouteGrade({system:'UIAA',value:'XIV'})).toMatchObject({status:'UNRESOLVED'});
  });
- it('normalizes boulders independently and recalculates from source after reset',()=>{
+ it('normalizes climbs independently and restricts imported grade changes to source updates',()=>{
   const {id,revision,...fields}=record('route','ROUTE','cliff');fields.grade={system:'YDS',value:'5.9'};
   const claim={key:'source:route',revision:1,withdrawn:false,fields,claimIds:['claim']};let state=newSourceRecord(id,claim);
   expect(state.record.grade).toEqual({system:'French',value:'5b/5c'});expect(state.contributions[0]!.fields.grade).toEqual(fields.grade);
-  state=editRecord(state,{mutationId,expectedRevision:1,patch:{grade:{system:'UIAA',value:'VII'}},reset:[]});
-  expect(state.record.grade?.value).toBe('6b');
+  expect(()=>editRecord(state,{mutationId,expectedRevision:1,patch:{grade:{system:'UIAA',value:'VII'}},reset:[]})).toThrow(/starting grade/);
   state=contribute(state,{...claim,revision:2,fields:{...fields,grade:{system:'French',value:'7a'}}});
-  expect(state.record.grade?.value).toBe('6b');
-  state=editRecord(state,{mutationId,expectedRevision:state.record.revision,patch:{},reset:['grade']});
+  expect(()=>editRecord(state,{mutationId,expectedRevision:state.record.revision,patch:{},reset:['grade']})).toThrow(/starting grade/);
   expect(state.record.grade?.value).toBe('7a');
   expect(newHumanRecord({...fields,id:'boulder-problem',revision:0,kind:'PROBLEM',grade:{system:'UNSPECIFIED',value:'6b'}}).record.grade?.value).toBe('6B');
  });

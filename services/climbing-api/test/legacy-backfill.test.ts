@@ -37,7 +37,7 @@ describe('owner export migration',()=>{
     const plan=convertLegacyExports(data,empty(),id(100)),problem=plan.snapshot.entries.find(e=>e.state.record.id===id(3))!;
     expect(plan.receipt.originals).toBe(9);expect(plan.receipt.counts.PROBLEM).toBe(1);
     expect(problem.originals.map(o=>o.id)).toEqual(['problems:'+id(3),'topoLines:'+id(3)]);
-    expect(problem.state.record).toMatchObject({name:'Corrected route name',parentId:id(2),grade:{system:'Font',value:'6A'}});
+    expect(problem.state.record).toMatchObject({name:'Corrected route name',parentId:id(2),grade:null});
     expect(plan.snapshot.entries.find(e=>e.state.record.id===id(2))!.state.record.spatial)
       .toMatchObject({precision:'APPROXIMATE',horizontalUncertaintyMetres:null});
   });

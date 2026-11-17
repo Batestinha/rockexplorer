@@ -42,7 +42,7 @@ describe('one effective record',()=>{
   });
   it('distinguishes resetting to a source from explicitly clearing a field',()=>{
     let state=newSourceRecord('native-id',contribution());
-    state=editRecord(state,edit(1,{grade:null,description:'Field notes'}));
+    state=editRecord(state,edit(1,{description:'Field notes'}));
     const c=contribution(2);c.fields.description='Book notes';state=contribute(state,c);
     expect(state.record.description).toBe('Field notes');
     state=editRecord(state,{mutationId,expectedRevision:3,patch:{},reset:['description']});

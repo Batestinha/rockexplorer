@@ -34,7 +34,7 @@ export const RouteStructureSchema=z.object({schemaVersion:z.literal(1),
   startDirections:Text,startSegmentIds:z.array(Id).max(512),descents:z.array(RouteDescentSchema).max(20),
 }).strict().superRefine((route,ctx)=>{
   const issue=(message:string)=>ctx.addIssue({code:'custom',message});
-  if(route.pitchSequenceComplete&&(!route.pitchIds.length||route.statedPitchCount!==null&&route.statedPitchCount!==route.pitchIds.length))
+  if(route.pitchSequenceComplete&&route.statedPitchCount!==null&&route.statedPitchCount!==(route.pitchIds.length||1))
     issue('A complete route has all its stated pitches');
   if(new Set(route.belays.map(b=>b.id)).size!==route.belays.length||new Set(route.descents.map(d=>d.id)).size!==route.descents.length)
     issue('Belays and descents have unique stable identities');

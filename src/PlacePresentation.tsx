@@ -21,9 +21,11 @@ export function PlaceBreadcrumb({ancestors,current,onSelect}:{ancestors:readonly
 }
 /** One media surface in both apps. The available panel width, not the viewport,
  * determines the layout. Authoring capabilities occupy optional action slots. */
-export function TopoCard({preview,problems,actions,status,attribution}:{preview:ReactNode;problems?:ReactNode;actions?:ReactNode;status?:ReactNode;attribution?:ReactNode}){
+export function TopoCard({preview,original,problems,actions,status,attribution}:{preview:ReactNode;original?:ReactNode;problems?:ReactNode;actions?:ReactNode;status?:ReactNode;attribution?:ReactNode}){
+ const {t}=useExplorerLanguage();
  return <article className="rockexplorer-topo-card"><div className="rockexplorer-topo-layout">
   <div className="rockexplorer-topo-preview">{preview}{attribution?<small>{attribution}</small>:null}
+   {original?<details className="rockexplorer-topo-original"><summary>{t('Original topo')}</summary>{original}</details>:null}
    {actions?<div className="rockexplorer-topo-actions">{actions}</div>:null}</div>
   {problems||status?<div className="rockexplorer-topo-problems">{status}{problems}</div>:null}
  </div></article>;

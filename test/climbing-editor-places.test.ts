@@ -18,9 +18,9 @@ function index(rows:ClimbingRecord[],epoch='one'){
 }
 describe('shared editor place presentation',()=>{
   it('gives editor viewports and viewer detail the same complete discipline mix, including unlocated cliffs',()=>{
-    const rows=records(),boulder=rows[3]!;
+    const rows=records(),boulder=rows[3]!;rows.push(record('confirmed-problem','PROBLEM',boulder.id));
     boulder.spatial.point={type:'Point',coordinates:[-9,38]};
-    const cliff=record('unlocated-cliff','CLIFF','sector');cliff.cliff={schemaVersion:1,heightMetres:null,aspectDegrees:null,notes:'',routeKinds:['sport','trad']};rows.push(cliff);
+    const cliff=record('unlocated-cliff','CLIFF','sector');cliff.cliff={schemaVersion:1,heightMetres:null,aspectDegrees:null,notes:'',routeKinds:['sport','trad']};rows.push(cliff);for(const [id,style] of [['sport','SPORT'],['trad','TRAD']] as const){const route=record(id,'ROUTE',cliff.id);route.roped={schemaVersion:1,protectionStyle:style,obligatoryGrade:null,aidGrade:null,seriousness:null,lengthMetres:null,boltCount:null,gearNotes:'',firstAscent:'',equipmentObservations:[]};rows.push(route);}
     const archived=record('archived-cliff','CLIFF','sector');archived.stage='ARCHIVED';rows.push(archived);
     const busted=record('busted-sector','SECTOR','nested');busted.stage='ARCHIVED';rows.push(busted,record('inactive-rock','BOULDER',busted.id));
     const merged=record('merged-rock','BOULDER','sector');rows.push(merged);

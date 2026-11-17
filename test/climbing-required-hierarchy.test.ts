@@ -47,9 +47,9 @@ describe('mandatory physical hierarchy',()=>{
     expect(area.record).toMatchObject({kind:'AREA',parentId:'r',generated:true,establishment:[],spatial:{point:null,footprint:null,precision:'UNKNOWN'}});
     expect(completePhysicalHierarchy(after,identity).size).toBe(0);
   });
-  it('rejects new unlocated orphans and preserves historical originals during explicit migration',()=>{
+  it('automatically completes unlocated history without inventing observations',()=>{
     const b=newHumanRecord({...record('b','BOULDER'),stage:'ARCHIVED'}),before=new Map([['b',b]]);
-    expect(()=>completePhysicalHierarchy(before,identity)).toThrow(/select a sector/u);
+    expect(completePhysicalHierarchy(before,identity).size).toBe(4);
     const after=new Map([...before,...completePhysicalHierarchy(before,identity,true)]);
     assertClimbingGraph([...after.values()].map(s=>s.record));
     expect(b.record.parentId).toBeNull();expect(after.size).toBe(4);

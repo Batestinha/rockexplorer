@@ -1,3 +1,4 @@
+import {currentTestSchema} from './test-migrations.js';
 import {beforeAll,afterAll,describe,it,expect} from 'vitest';
 import {randomUUID} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
@@ -32,7 +33,7 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
     url.pathname='/'+database;pool=new pg.Pool({connectionString:url.href,options:'-c jit=off'});await pool.query('CREATE EXTENSION postgis');
     for(const file of ['001_core.sql','002_backfill.sql','003_read_scope.sql','004_projection_scope.sql','005_source_ledger.sql','006_editor_archive.sql','007_editor_evidence.sql','008_grouping.sql','009_media_providers.sql','010_container_levels.sql','011_import_findings.sql','012_reference_trigger_paths.sql','013_outline_reconciler.sql','014_approach_terminals.sql','015_roped_climbing.sql','016_climbing_facilities.sql','017_public_records.sql'])
       await pool.query(await readFile(new URL('../../../db/climbing/'+file,import.meta.url),'utf8'));
-    store=new ClimbingStore(pool);await create(record('REGION',null,region));await create(record('AREA',region,area));
+    await currentTestSchema(pool);store=new ClimbingStore(pool);await create(record('REGION',null,region));await create(record('AREA',region,area));
   });
   afterAll(async()=>{await pool?.end();if(admin&&database){await admin.query(`DROP DATABASE ${database}`);await admin.end();}});
   it('derives prepared imported ancestors from positioned rocks, updates cliffs, and removes empty geometry',async()=>{

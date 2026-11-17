@@ -60,7 +60,7 @@ export const TraverseCharacteristicValueV1Schema = z.object({}).strict();
  * A guide's printed 0 is a rating (no stars), not a missing value. The scale's top is
  * recorded only where it is known; it is never assumed from the count. */
 export const QualityCharacteristicValueV1Schema = z.object({
-  stars: z.number().int().min(0).max(10),
+  stars: z.number().finite().min(0).max(10),
   outOf: z.number().int().min(1).max(10).optional(),
 }).strict().refine(value => value.outOf === undefined || value.stars <= value.outOf,
   { message: "a rating cannot exceed the top of its scale" });

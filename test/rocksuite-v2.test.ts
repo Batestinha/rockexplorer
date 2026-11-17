@@ -1,0 +1,223 @@
+import {publishedMedia} from '../src/climbing/published-media.js';
+import {describe,it,expect} from 'vitest';
+import {aggregateVotes,resolveRatings,type CommunityVoteEventV1} from '../src/climbing/ratings.js';
+import {ClimbingRecordSchema,assertClimbingGraph,type ClimbingRecord} from '../src/climbing/model.js';
+import {newHumanRecord,newSourceRecord,contribute,editRecord,resolveRecordState,mergeRecordStates,type RecordState} from '../src/climbing/record-state.js';
+import {completePhysicalHierarchy} from '../src/climbing/automatic-hierarchy.js';
+import {resolveSourceFields} from '../src/climbing/source-resolution.js';
+import {routeSummary} from '../src/climbing/roped-records.js';
+import {ClimbingExplorerIndex} from '../src/climbing/explorer.js';
+import {TopoPublicationV2Schema} from '../src/climbing/topo-publication.js';
+import {mediaViews} from '../src/climbing/media-views.js';
+import {identityMatches} from '../src/climbing/identity-policy.js';
+import {canHostClimbMedia,topoNumberingPlan} from '../src/climbing/topo-numbering.js';
+import {PublicationDateSchema} from '../src/climbing/source-resolution.js';
+
+const uuid=(n:number)=>`00000000-0000-4000-8000-${String(n).padStart(12,'0')}`;
+const vote=(n:number,grade='6B',quality:number|null=2):CommunityVoteEventV1=>({contract:'rocksuite.community-vote.v1',eventId:uuid(n),
+  voterId:uuid(n),climbId:'climb',revision:1,operation:'UPSERT',eligibleCompletedAscent:true,consented:true,scale:'FONT',grade,quality});
+const record=(id:string,kind:ClimbingRecord['kind'],parentId:string|null=null)=>ClimbingRecordSchema.parse({id,kind,parentId,revision:1,
+  name:id,description:'',visibility:'PUBLIC',stage:'DEVELOPMENT_STARTED',generated:false,
+  spatial:{point:null,footprint:null,precision:'UNKNOWN',horizontalUncertaintyMetres:null,evidenceIds:[]},
+  grade:kind==='PROBLEM'?{system:'Font',value:'6A'}:null,characteristics:[],sources:[],media:[],establishment:[],
+  sectorIds:[],sectorId:null,parkingId:null,segmentIds:[],line:null});
+const edit=(state:RecordState,patch:object)=>editRecord(state,{mutationId:uuid(100),expectedRevision:state.record.revision,patch,reset:[]});
+describe('one rating authority',()=>{
+  it('counts voters separately per field and uses equal-weight medians and normalized means',()=>{
+    const votes=[vote(1,'6A',0),vote(2,'6B',1),vote(3,'6B',2),vote(4,'6B+',3),vote(5,'6C',3),vote(6,'6C',null)];
+    const a=aggregateVotes([...votes,{...vote(1,'6A',0),revision:2,eventId:uuid(99)}],'FONT');
+    expect(a).toMatchObject({gradeEverEstablished:true,qualityEverEstablished:true,
+      grade:{lower:'6B',upper:'6B+',voters:6},quality:{value:1.8,voters:5}});
+    const r=resolveRatings({kind:'PROBLEM',createdByHuman:true,baseline:{system:'Font',value:'5'},sourceQuality:null,authority:a});
+    expect(r.grade).toMatchObject({value:{value:'6B–6B+'},editableInRockDev:false,status:'CONSENSUS'});
+    expect(r.quality).toMatchObject({value:1.8,status:'CONSENSUS'});
+  });
+  it('keeps the lock below quorum, recalculates provisionally and does not fall back at zero',()=>{
+    const previous=aggregateVotes([1,2,3,4,5].map(n=>vote(n)),'FONT');
+    const a=aggregateVotes([vote(1,'6C')],'FONT',previous);
+    const r=resolveRatings({kind:'PROBLEM',createdByHuman:true,baseline:{system:'Font',value:'5'},sourceQuality:null,authority:a});
+    expect(r.grade).toMatchObject({status:'PROVISIONAL',value:{value:'6C'},editableInRockDev:false});
+    const zero=resolveRatings({kind:'PROBLEM',createdByHuman:true,baseline:{system:'Font',value:'5'},sourceQuality:null,
+      authority:aggregateVotes([],'FONT',a)});
+    expect(zero.grade).toMatchObject({status:'NONE',value:null,everEstablished:true,editableInRockDev:false});
+  });
+  it('distinguishes zero, unknown scale and unrated, and refuses ineligible votes',()=>{
+    const resolve=(sourceQuality:{stars:number;outOf?:number}|null)=>resolveRatings({kind:'PROBLEM',createdByHuman:false,baseline:null,sourceQuality}).quality;
+    expect(resolve({stars:3,outOf:5})).toMatchObject({value:1.8,status:'SOURCE'});
+    expect(resolve({stars:0,outOf:5})).toMatchObject({value:0,status:'SOURCE'});
+    expect(resolve({stars:3})).toMatchObject({value:null,status:'UNSCALED'});
+    expect(resolve(null)).toMatchObject({value:null,status:'NONE'});
+    expect(()=>aggregateVotes([{...vote(1),consented:false}],'FONT')).toThrow();
+  });
+  it('enforces editing on generic owner commands and cannot reopen it through a merge',()=>{
+    let human=newHumanRecord(record('climb','PROBLEM'));
+    human=edit(human,{grade:{system:'Font',value:'6C'}});
+    expect(human.record.grade?.value).toBe('6C');
+    human={...human,ratingAuthority:aggregateVotes([1,2,3,4,5].map(n=>vote(n)),'FONT')};
+    expect(()=>edit(human,{grade:{system:'Font',value:'5'}})).toThrow(/before consensus/);
+    expect(()=>edit(human,{characteristics:[{key:'QUALITY',valueSchemaVersion:1,value:{stars:3,outOf:3}}]})).toThrow(/Quality/);
+    const {id:_,revision:__,...fields}=record('import','PROBLEM');
+    const imported=newSourceRecord('import',{key:'book',revision:1,withdrawn:false,fields,claimIds:[]});
+    expect(()=>edit(imported,{grade:{system:'Font',value:'5'}})).toThrow(/starting grade/);
+    const merged=mergeRecordStates(human,newHumanRecord(record('other','PROBLEM')),{mutationId:uuid(9),sourceId:'other',targetId:'climb',
+      expectedSourceRevision:1,expectedTargetRevision:human.record.revision,choices:{name:'TARGET',grade:'TARGET'}});
+    expect(merged.ratingAuthority?.gradeEverEstablished).toBe(true);
+    expect(()=>edit(merged,{grade:{system:'Font',value:'5'}})).toThrow();
+  });
+});
+describe('physical identity and organizational context',()=>{
+  it('completes every level for both rock forms and climbs whose rock is unknown without creating positions',()=>{
+    const states=new Map(['BOULDER','CLIFF','PROBLEM','ROUTE'].map(kind=>[kind,newHumanRecord(record(kind,kind as ClimbingRecord['kind']))]));
+    const identity=(kind:string,parts:readonly string[])=>kind+':'+parts.join(':');
+    const changed=completePhysicalHierarchy(states,identity),all=new Map([...states,...changed]);
+    assertClimbingGraph([...all.values()].map(s=>s.record));
+    for(const s of all.values())expect(s.record.spatial.point).toBeNull();
+    expect(all.get('PROBLEM')?.record.climb).toMatchObject({ownership:'SECTOR',rockId:null});
+    expect(all.get('ROUTE')?.record.climb?.regionId).toBeTruthy();
+    expect(completePhysicalHierarchy(all,identity).size).toBe(0);
+  });
+  it('allows problems and routes on the same cliff or boulder and keeps all climbs off the map',()=>{
+    for(const form of ['BOULDER','CLIFF'] as const){
+      const states=new Map([record('rock',form),record('p','PROBLEM','rock'),record('r','ROUTE','rock')].map(r=>[r.id,newHumanRecord(r)]));
+      for(const [id,state] of completePhysicalHierarchy(states,(kind,parts)=>kind+parts.join(':')))states.set(id,state);
+      assertClimbingGraph([...states.values()].map(s=>s.record));
+      const entries=[...states.values()].map(s=>({record:s.record,updatedAt:'2026-11-17T00:00:00Z',createdByHuman:s.createdByHuman}));
+      const index=new ClimbingExplorerIndex(entries,new Map(),'1');
+      expect(index.item('p')?.geometry).toBeNull();expect(index.item('r')?.geometry).toBeNull();
+      expect(routeSummary(states.get('r')!.record,()=>undefined)).toMatchObject({complete:true,pitchCount:1,lengthMetres:null});
+    }
+  });
+});
+it('uses publication dates per stated field and preserves a tied prior baseline',()=>{
+  const {id:_,revision:__,...fields}=record('p','PROBLEM');
+  const older={key:'z',fields:{...fields,name:'Older',description:'Old description'},publicationDate:'2000-01-01'};
+  const newer={key:'a',fields:{...fields,name:'Newer'},publicationDate:'2020-01-01'};
+  expect(resolveSourceFields([older,newer],fields).fields).toMatchObject({name:'Newer',description:'Old description'});
+  const tied={...older,publicationDate:newer.publicationDate};
+  expect(resolveSourceFields([newer,tied],older.fields)).toMatchObject({fields:{name:'Older'},unresolved:expect.arrayContaining(['name'])});
+});
+it('does not turn a newer partial source into erasure and preserves unknown-date conflicts',()=>{
+  const {id:_,revision:__,...fields}=record('p','PROBLEM');
+  const old={key:'old',publicationDate:'2000',fields:{...fields,description:'Retained',characteristics:[{key:'QUALITY' as const,valueSchemaVersion:1 as const,value:{stars:3,outOf:5}}]}};
+  const fresh={key:'new',publicationDate:'2026',fields:{...fields,name:'New name'}};
+  const resolved=resolveSourceFields([old,fresh],old.fields);
+  expect(resolved.fields.description).toBe('Retained');expect(resolved.fields.characteristics).toEqual(old.fields.characteristics);
+  expect(resolved.unresolved).not.toContain('characteristics');
+  const unknown={...fresh,publicationDate:null,fields:{...fresh.fields,description:'Undated statement'}};
+  expect(resolveSourceFields([old,unknown],old.fields)).toMatchObject({fields:{description:'Retained'},unresolved:expect.arrayContaining(['description'])});
+  expect(resolveSourceFields([old,{...fresh,assertedFields:['characteristics']}],old.fields).fields.characteristics).toEqual(old.fields.characteristics);
+  expect(PublicationDateSchema.safeParse('2025-02-29').success).toBe(false);
+  expect(PublicationDateSchema.safeParse('2024-02-29').success).toBe(true);
+});
+it('retains omitted facts across dated editions, but honors revision corrections and source withdrawal',()=>{
+  const {id:_,revision:__,...fields}=record('edition','PROBLEM');
+  const original={key:'book',revision:1,withdrawn:false,publicationDate:'2000',claimIds:[],fields:{...fields,description:'Older detail'}};
+  let state=newSourceRecord('edition',original);
+  state=contribute(state,{...original,revision:2,publicationDate:'2026',fields:{...fields,name:'New name'}});
+  expect(state.record).toMatchObject({name:'New name',description:'Older detail'});
+  expect(state.priorEditions).toHaveLength(1);
+  const newer={...original,revision:3,publicationDate:'2026',fields:{...fields,name:'New name',description:'Revised detail'}};
+  state=contribute(state,newer);expect(state.record.description).toBe('Revised detail');
+  state=contribute(state,{...newer,revision:4,fields:{...fields,name:'New name'}});
+  expect(state.record.description).toBe('Older detail');
+  expect(state.priorEditions).toHaveLength(1);
+  state=contribute(state,{...newer,revision:5,withdrawn:true});
+  expect(state.record).toMatchObject({description:'',stage:'ARCHIVED'});
+  expect(state.priorEditions).toHaveLength(1);
+});
+it('keeps the current active baseline when an undated source prevents choosing a newer edition',()=>{
+  const {id:_,revision:__,...fields}=record('p','PROBLEM');
+  const old={key:'old',publicationDate:'2000',fields:{...fields,name:'Current'}};
+  const newer={key:'newer',publicationDate:'2026',fields:{...fields,name:'Newer'}};
+  const unknown={key:'unknown',publicationDate:null,fields:{...fields,name:'Undated'}};
+  expect(resolveSourceFields([old,newer,unknown],old.fields)).toMatchObject({fields:{name:'Current'},unresolved:expect.arrayContaining(['name'])});
+});
+it('reuses nearby containers from child observations without inventing their coordinates',()=>{
+  const a={...record('a','BOULDER'),spatial:{...record('a','BOULDER').spatial,point:{type:'Point' as const,coordinates:[-9,39] as [number,number]}}};
+  const b={...record('b','CLIFF'),spatial:{...a.spatial,point:{type:'Point' as const,coordinates:[-9.0001,39] as [number,number]}}};
+  const states=new Map([a,b].map(r=>[r.id,newHumanRecord(r)]));
+  for(const [id,s] of completePhysicalHierarchy(states,(kind,parts)=>kind+parts.join(':')))states.set(id,s);
+  expect(states.get('a')!.record.parentId).toBe(states.get('b')!.record.parentId);
+  expect([...states.values()].filter(s=>s.record.kind==='SECTOR')).toHaveLength(1);
+  for(const s of states.values())if(s.record.generated)expect(s.record.spatial.point).toBeNull();
+  for(const s of states.values())expect(resolveRecordState(s).parentId).toBe(s.record.parentId);
+});
+it('retains partial ancestor assignments after unrelated edits',()=>{
+  const states=new Map([record('region','REGION'),record('climb','PROBLEM','region')].map(r=>[r.id,newHumanRecord(r)]));
+  for(const [id,s] of completePhysicalHierarchy(states,(kind,parts)=>kind+parts.join(':')))states.set(id,s);
+  const climb=states.get('climb')!,next=edit(climb,{description:'New factual description'});
+  expect(next.record.parentId).toBe(climb.record.parentId);expect(next.record.climb).toEqual(climb.record.climb);
+  assertClimbingGraph([...states.values()].map(s=>s.record.id==='climb'?next.record:s.record));
+});
+const publication=()=>TopoPublicationV2Schema.parse({contract:'rocksuite.topo-publication.v2',renderer:'rocksuite.topo-renderer.v2',
+  viewId:'view',revisionId:'revision',imageSha256:'a'.repeat(64),photoSha256:'b'.repeat(64),originalSha256:'c'.repeat(64),
+  preparationEvidenceId:'cleanup',verificationEvidenceId:'native-proof',expectedClimbIds:['problem','route'],routes:[
+    {climbId:'problem',kind:'PROBLEM',number:1,color:'#ff00e3',start:[10,20],inkPixels:4,labelDrawn:true},
+    {climbId:'route',kind:'ROUTE',number:2,color:'#ff00e3',start:[40,20],inkPixels:8,labelDrawn:true}]});
+it('requires every expected annotation to have real ink and its freshly numbered label',()=>{
+  const p=publication();expect(p.routes.map(r=>r.number)).toEqual([1,2]);
+  for(const changed of [
+    {...p,routes:p.routes.slice(0,1)},
+    {...p,routes:p.routes.map((r,i)=>i?{...r,inkPixels:0}:r)},
+    {...p,routes:p.routes.map((r,i)=>i?{...r,labelDrawn:false}:r)},
+    {...p,routes:p.routes.map(r=>({...r,number:r.number+10}))},
+    {...p,routes:[{...p.routes[0]!,start:[50,20]},p.routes[1]]},
+  ])expect(TopoPublicationV2Schema.safeParse(changed).success).toBe(false);
+});
+it('publishes one exact view with its original, while distinct crops remain distinct',()=>{
+  const p=publication(),original={id:'original',kind:'TOPO',provider:'CATALOG',sha256:p.originalSha256,status:'READY'},
+    clean={id:'clean',kind:'PHOTO',sha256:p.photoSha256,preparation:{originalSha256:p.originalSha256,outputSha256:p.photoSha256}},
+    ready={id:'native',kind:'TOPO',provider:'ROCKDEV',sha256:p.imageSha256,status:'READY',publication:p};
+  const views=mediaViews([original,{...original,id:'alias'},clean,ready,{...original,id:'other-crop',sha256:'d'.repeat(64)}]);
+  expect(views).toHaveLength(2);expect(views[0]).toMatchObject({processed:{id:'native'},pending:false});
+  expect(views[0]!.original?.sha256).toBe(p.originalSha256);
+  expect(mediaViews([{...ready,publication:undefined}])).toHaveLength(0);
+});
+it('uses typed media independently of rock form and does not renumber for grade changes',()=>{
+  const host=record('rock','BOULDER'),route=record('r','ROUTE','rock'),problem=record('p','PROBLEM','rock');
+  expect(canHostClimbMedia(host,route)).toBe(true);
+  expect(canHostClimbMedia({...host,kind:'CLIFF'},problem)).toBe(true);
+  const photo={photoId:uuid(1),drawingId:uuid(2),lines:[{lineId:uuid(3),problemId:'r',revision:1,stableCode:'R001'}]};
+  const plan=topoNumberingPlan(host,[photo],[route,problem]);
+  expect(plan.photos[0]!.offset).toBe(0);
+  expect(topoNumberingPlan(host,[{...photo,lines:photo.lines.map(l=>({...l,revision:500}))}],[{...route,grade:{system:'French',value:'7a'}},problem])).toEqual(plan);
+});
+it('requires corroboration for automatic matching and exposes weaker possible duplicates',()=>{
+  const p={...record('p','PROBLEM','rock'),name:'Same name'};
+  const other={...p,id:'q'};
+  expect(identityMatches([p,other])[0]?.confidence).toBe('POSSIBLE');
+  const climb={schemaVersion:1 as const,ownership:'ROCK' as const,rockId:'rock',sectorId:'sector',areaId:'area',regionId:'region',routeId:null,omissions:[],
+    drawings:[{photoId:'photo',photoSha256:'a'.repeat(64),points:[{x:0.1,y:0.2},{x:0.2,y:0.4}]}]};
+  expect(identityMatches([{...p,climb},{...other,climb}])[0]?.confidence).toBe('POSSIBLE');
+  const media={id:'photo',kind:'PHOTO' as const,sha256:'a'.repeat(64),problemIds:[],preparation:{schemaVersion:1 as const,owner:'ROCKINGEST' as const,
+    recipe:'topo-cleanup-v1' as const,sourceId:uuid(90),sourceDocumentId:uuid(91),originalSha256:'b'.repeat(64),outputSha256:'a'.repeat(64),
+    sourcePages:[1],cleanupId:uuid(92),verificationId:uuid(93),outcome:'CLEANED' as const,reason:'Verified cleanup',lineMatchingSha256:'c'.repeat(64)}};
+  expect(identityMatches([{...p,climb,media:[media]},{...other,climb}])[0]?.confidence).toBe('CORROBORATED');
+  expect(identityMatches([{...p,climb},{...other,climb:{...climb,drawings:climb.drawings.map(d=>({...d,photoSha256:'b'.repeat(64)}))}}])[0]?.confidence).toBe('POSSIBLE');
+});
+it('makes source resolution and aggregate ratings unavailable to ordinary writers',()=>{
+  const human=record('p','PROBLEM');
+  expect(()=>newHumanRecord({...human,sourceResolution:{unresolved:[]}})).toThrow();
+  expect(()=>edit(newHumanRecord(human),{ratings:{}})).toThrow();
+  const current=aggregateVotes([1,2,3,4,5].map(n=>vote(n)),'FONT');
+  const withdrawn=aggregateVotes([vote(1),{...vote(1),revision:2,eventId:uuid(88),operation:'WITHDRAW',grade:null,quality:null}], 'FONT',current);
+  expect(withdrawn).toMatchObject({grade:null,quality:null,gradeEverEstablished:true});
+});
+
+it('derives the legend from publication bindings and current facts even without a provider snapshot',()=>{
+  const p=publication(),problem=record('problem','PROBLEM'),route=record('route','ROUTE');
+  const media={id:'native',assetId:'native',kind:'TOPO' as const,provider:'ROCKDEV' as const,revision:1,versionId:p.revisionId,
+    problemIds:p.expectedClimbIds,status:'READY' as const,sha256:p.imageSha256,byteSize:10,mimeType:'image/png',publication:p};
+  const before=publishedMedia([media],new Map([[problem.id,problem],[route.id,route]]))[0]!;
+  expect(before.presentation?.routes.map(r=>[r.problemId,r.number])).toEqual([['problem',1],['route',2]]);
+  const changed={...problem,name:'Corrected name',grade:{system:'Font',value:'7A'}};
+  const after=publishedMedia([media],new Map([[problem.id,changed],[route.id,route]]))[0]!;
+  expect(after.sha256).toBe(before.sha256);expect(after.presentation?.routes[0]).toMatchObject({name:'Corrected name',grade:'7A',number:1});
+});
+
+it('groups linked parking once at each active ancestor for both consumers',()=>{
+  const records=[record('reg','REGION'),record('area','AREA','reg'),record('one','SECTOR','area'),record('two','SECTOR','area'),
+    record('rock','BOULDER','one'),{...record('parking','PARKING','reg'),sectorIds:['one','two']}];
+  const index=new ClimbingExplorerIndex(records.map(record=>({record,updatedAt:'2026-11-17T00:00:00Z'})),new Map(),'1');
+  for(const id of ['reg','area','one','two','rock'])expect(index.item(id)?.view?.access.map(r=>r.id)).toEqual(['parking']);
+});

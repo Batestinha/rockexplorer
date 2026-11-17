@@ -1,0 +1,16 @@
+import {Tag,Typography} from 'antd';
+import type {ResolvedRatings} from './climbing/ratings.js';
+import {useExplorerLanguage} from './ExplorerProvider.js';
+import {GradeChip} from './PlacePresentation.js';
+const labels={CONSENSUS:'Community consensus',PROVISIONAL:'Provisional community result',SOURCE:'Source',CREATION:'Starting grade',UNSCALED:'Source scale unknown',NONE:'Not recorded'};
+export function RatingDetails({ratings}:{ratings:ResolvedRatings|undefined}){
+  const {t}=useExplorerLanguage();if(!ratings)return null;
+  return <section className="rockexplorer-ratings" aria-label={t('Grade and quality')}>
+    <div><strong>{t('Grade')}</strong> {ratings.grade.value?<GradeChip grade={ratings.grade.value.value}/>:t('Not recorded')}
+      <Tag>{t(labels[ratings.grade.status])}</Tag>{ratings.grade.voters?<small>{t('{count} votes',{count:ratings.grade.voters})}</small>:null}</div>
+    <div><strong>{t('Quality')}</strong> {ratings.quality.value!==null?`${Number(ratings.quality.value.toFixed(2))} / 3`:
+      ratings.quality.status==='UNSCALED'?`${ratings.quality.baseline!.stars} · ${t('scale unknown')}`:t('Not recorded')}
+      <Tag>{t(labels[ratings.quality.status])}</Tag>{ratings.quality.voters?<small>{t('{count} votes',{count:ratings.quality.voters})}</small>:null}</div>
+    {ratings.grade.everEstablished&&ratings.grade.baseline?<Typography.Text type="secondary">{t('Starting/source grade')}: {ratings.grade.baseline.value}</Typography.Text>:null}
+  </section>;
+}

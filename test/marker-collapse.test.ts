@@ -34,8 +34,8 @@ describe('one marker-collapse pass for every family (plans/marker-collapse-pipel
     expect(groupComposition(group)).toEqual({PLACE:2,GYM:0,SEARCH_AREA:0,CANDIDATE:0});
     expect(groupFace(group)?.placeId).toBe('Serra');
     const feature=hierarchyFeatures([serra,cove,child],undefined,5,appearance).features.find(f=>f.properties?.nodeKind==='COUNT_GROUP')!;
-    expect(feature.properties).toMatchObject({kind:'GROUP',count:2,name:'Serra +1',iconId:'rockexplorer-group:2:0:b24s0t0u0'});
-    // The ring is the discipline mix of what the group holds (user, 2026-11-12): Serra's one boulder is all bouldering.
+    expect(feature.properties).toMatchObject({kind:'GROUP',count:2,name:'Serra +1',iconId:'rockexplorer-group:2:0:b0s0t0u24'});
+    // The ring is the discipline mix of what the group holds (user, 2026-11-12): Serra's unclassified physical boulder remains unknown.
     // Step 1: a gym or a search area over a region's pin keeps its own marker.
     expect(buildMapNodesV1([serra,place('gym','CLIMBING_FACILITY',-9,38)],8).every(node=>node.kind==='PLACE')).toBe(true);
     expect(buildMapNodesV1([serra,place('search','SEARCH_AREA',-9,38)],8).every(node=>node.kind==='PLACE')).toBe(true);

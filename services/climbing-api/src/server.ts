@@ -1,3 +1,4 @@
+import {EditorCommandV2Schema} from '../../../dist/climbing/record-state.js';
 import {isClimb} from '../../../dist/climbing/roped-model.js';
 import {createHash,timingSafeEqual} from 'node:crypto';
 import Fastify,{type FastifyReply,type FastifyRequest} from 'fastify';
@@ -25,6 +26,7 @@ import {AccessCommandSchema} from '../../../dist/climbing/access-command.js';
 import {RockdevSharedApproachError} from '../../../dist/climbing/access-errors.js';
 import {SourceIdParamSchema} from './corrected-positions.js';
 import {ApproachNetworkUnavailable,type ImportApproachNetwork} from './approach-network-client.js';
+import {CommunityVoteEventV1Schema,ConsensusHistoryEventV1Schema} from '../../../dist/climbing/ratings.js';
 
 export const ClientsSchema=z.array(z.object({id:z.enum(['rockdev','rockdb']),tokenSha256:z.string().regex(/^[a-f0-9]{64}$/u)}).strict())
   .min(1).max(2).refine(values=>new Set(values.map(v=>v.id)).size===values.length&&new Set(values.map(v=>v.tokenSha256)).size===values.length);
@@ -40,6 +42,7 @@ const IncludeArchived=z.enum(['true','false']).default('false').transform(value=
 export function createClimbingServer(input:{store:CoreStore;authorization:AuthorizationProvider;
   clients:z.infer<typeof ClientsSchema>;discoveryOrigins?:Pick<ClimbingStore,'discoveryOrigins'>;ready?:()=>Promise<void>;tls?:{key:string;cert:string};
   maintenanceClients?:z.infer<typeof MaintenanceClientsSchema>;
+  communityVotes?:Pick<ClimbingStore,'communityVote'|'consensusHistory'>;
   mediaProof?:MediaProofProvider;
   climbIntake?:Pick<ClimbLedger,'receive'|'receipt'>;
   approachEvidence?:Pick<ImportApproachNetwork,'evidence'>;
@@ -139,6 +142,21 @@ export function createClimbingServer(input:{store:CoreStore;authorization:Author
     const store=input.discoveryOrigins??input.store as CoreStore&Pick<ClimbingStore,'discoveryOrigins'>;
     if(!store.discoveryOrigins)throw new AuthorizationFailure(503);
     return store.discoveryOrigins(request.body);
+  });
+  server.post('/internal/v1/climbing/community-votes',async request=>{
+    const header=request.headers.authorization;
+    if(request.headers.cookie||request.headers['x-topomare-climbing-credential']||typeof header!=='string'||!/^Bearer [A-Za-z0-9_-]{43}$/u.test(header))
+      throw new AuthorizationFailure(401);
+    const sha=createHash('sha256').update(header.slice(7)).digest();
+    const caller=maintenance.find(c=>timingSafeEqual(sha,Buffer.from(c.tokenSha256,'hex')));
+    if(!caller)throw new AuthorizationFailure(401);
+    if(caller.id!=='rockdb-community')throw new AuthorizationFailure(403);
+    const store=input.communityVotes??input.store as CoreStore&Pick<ClimbingStore,'communityVote'|'consensusHistory'>;
+    if(!store.communityVote)throw new AuthorizationFailure(503);
+    const event=z.union([CommunityVoteEventV1Schema,ConsensusHistoryEventV1Schema]).parse(request.body);
+    const receipt=event.contract==='rocksuite.consensus-history.v1'?await store.consensusHistory(event):await store.communityVote(event);
+    return {contract:'rocksuite.community-vote-receipt.v1',eventId:event.eventId,climbId:receipt.record.id,
+      revision:receipt.record.revision,replayed:receipt.replayed};
   });
   const producerRequest=(producer:'rockingest'|'rockdev')=>async(request:FastifyRequest)=>{
     const header=request.headers.authorization;
@@ -349,7 +367,7 @@ export function createClimbingServer(input:{store:CoreStore;authorization:Author
     return input.store.access(auth.actor,AccessCommandSchema.parse(request.body));
   });
   server.post('/v1/climbing/commands',async request=>{
-    const auth=await authorize(request),batch=ClimbingCommandBatchSchema.parse(request.body);
+    const auth=await authorize(request),batch=EditorCommandV2Schema.parse(request.body).command;
     const required:ClimbingPermission[]=[];
     for(const command of batch.commands){
       if(command.operation==='CREATE')required.push(...createPermissions(command.record));

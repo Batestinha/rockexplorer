@@ -16,7 +16,7 @@ export function completeDelivery():RockSuiteClimbDelivery{
 }
 
 export function preparedDelivery():RockSuiteClimbDelivery{
- const p=completeDelivery();p.assembly.rulesVersion=3;p.assembly.recipe='rocksuite-climb-assembly-v3';
+ const p=completeDelivery();p.schemaVersion=2;p.contract='rocksuite.source-contribution.v2';p.assembly.rulesVersion=4;p.assembly.recipe='rocksuite-climb-assembly-v4';
  const climb=p.records.at(-1)!,rock=p.records.find(r=>r.id==='rock')!;
  climb.fields.parentId=rock.id;climb.fields.climb!.ownership='ROCK';
  rock.fields.rock={schemaVersion:1,locationHint:{description:'The rock on the Cabo path',evidenceIds:rock.evidenceIds}};

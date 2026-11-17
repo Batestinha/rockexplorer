@@ -32,7 +32,7 @@ describe('quality and rock type of a climb',()=>{
     const parse=(key:'QUALITY'|'ROCK_TYPE',value:unknown)=>CharacteristicMutationValueSchema.safeParse({key,valueSchemaVersion:1,value}).success;
     expect(parse('QUALITY',{stars:0})).toBe(true);
     expect(parse('QUALITY',{stars:4,outOf:3})).toBe(false);
-    expect(parse('QUALITY',{stars:1.5})).toBe(false);
+    expect(parse('QUALITY',{stars:1.5})).toBe(true);
     expect(parse('ROCK_TYPE',{printed:'Granite',rockTypeIds:['granite']})).toBe(true);
     expect(parse('ROCK_TYPE',{rockTypeIds:['granite','granite']})).toBe(false);
     expect(parse('ROCK_TYPE',{})).toBe(false);

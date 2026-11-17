@@ -52,7 +52,7 @@ describe('records resolve to Font while the evidence keeps what was printed',()=
     expect(next.record.grade).toEqual(font('6B'));expect(resolveRecordState(next)).toMatchObject({grade:font('6B')});
   });
   it('resolves an editor correction and a new human record',()=>{
-    const state=newSourceRecord(randomUUID(),{key:'climbing_ingest:x:z',revision:1,withdrawn:false,claimIds:[],fields:problem({system:'UNSPECIFIED',value:'6a'})});
+    const state=newHumanRecord({...problem({system:'UNSPECIFIED',value:'6a'}),id:randomUUID(),revision:1});
     const edited=editRecord(state,{mutationId:randomUUID(),expectedRevision:state.record.revision,patch:{grade:{system:'Font',value:'7c/8a'}},reset:[]});
     expect(edited.record.grade).toEqual(font('7C/8A'));expect(edited.corrections.grade).toEqual({system:'Font',value:'7c/8a'});
     const human=newHumanRecord(problemCreationRecord(randomUUID(),randomUUID(),{mutationId:randomUUID(),problemName:'Nova',gradeSystem:'Font',gradeValue:'iv'.toUpperCase()+'+',

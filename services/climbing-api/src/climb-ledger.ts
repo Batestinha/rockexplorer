@@ -1,6 +1,6 @@
 import {randomUUID} from 'node:crypto';
 import type {Pool} from 'pg';
-import {RockSuiteClimbDeliverySchema,validateCurrentClimbDelivery,RockSuiteClimbReceiptSchema,missingClimbElements,
+import {RockSuiteClimbDeliverySchema,validateCurrentClimbDelivery,RockSuiteClimbReceiptSchema,
   type RockSuiteClimbDelivery} from '../../../dist/climbing/climb-delivery.js';
 import {canonicalHash} from './canonical-hash.js';
 import {SourceLedgerConflict} from './source-ledger.js';
@@ -46,12 +46,12 @@ export class ClimbLedger{
       const shared=(await client.query(`SELECT DISTINCT unnest(context_ids) id FROM climbing.climb_heads
         WHERE source_id=$1 AND climb_id<>$2 AND operation='UPSERT' AND context_ids&&$3::text[]`,
         [payload.sourceId,payload.climbId,payload.releaseContextIds])).rows.map(r=>r.id as string);
-      await this.store.acceptClimb(client,payload,payload.releaseContextIds.filter(id=>!shared.includes(id)));
+      const complete=await this.store.acceptClimb(client,payload,payload.releaseContextIds.filter(id=>!shared.includes(id)));
       const through=String((await client.query('SELECT coalesce(max(sequence),0)::text value FROM climbing.changes')).rows[0].value);
       const climb=payload.records.find(r=>r.id===payload.climbId)!;
       const receipt=RockSuiteClimbReceiptSchema.parse({schemaVersion:1,contract:'rocksuite.climb-receipt.v1',id:randomUUID(),
         idempotencyKey:payload.idempotencyKey,payloadSha256:hash,climbId:payload.climbId,revisionId:payload.revisionId,revision:payload.revision,
-        operation:payload.operation,complete:missingClimbElements({...climb.fields,id:climb.id,revision:climb.revision}).length===0,
+        operation:payload.operation,complete,
         receivedAt:new Date().toISOString(),through});
       await client.query(`INSERT INTO climbing.climb_deliveries(id,idempotency_key,source_id,climb_id,revision,revision_id,payload_sha256,payload,proof,receipt)
         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,[receipt.id,payload.idempotencyKey,payload.sourceId,payload.climbId,payload.revision,payload.revisionId,

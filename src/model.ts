@@ -60,6 +60,7 @@ const TopoPresentationV1Object=z.object({
 }).strict();
 export const TopoClimbReferenceSchema=z.object({kind:z.enum(['PROBLEM','ROUTE','PITCH']),id:z.string().min(1).max(512)}).strict();
 const TopoPresentationV2Object=TopoPresentationV1Object.extend({schemaVersion:z.literal(2),
+  photoId:z.string().min(1).max(512),documentId:z.string().min(1).max(512),revisionId:z.string().min(1).max(512),
   routes:z.array(TopoPresentationV1Object.shape.routes.element.extend({climb:TopoClimbReferenceSchema}).strict()).max(256),
 }).strict();
 /** V2 retains problemId as a wire alias for older renderers, with a typed target bound to the same digest. */

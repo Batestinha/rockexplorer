@@ -12,7 +12,8 @@ GRANT INSERT,UPDATE ON climbing.records,climbing.aliases,climbing.source_heads T
 GRANT INSERT,UPDATE,DELETE ON climbing.climb_heads TO climbing_runtime;
 GRANT INSERT ON climbing.climb_deliveries TO climbing_runtime;
 GRANT INSERT ON climbing.changes,climbing.mutations,climbing.source_deliveries,
-  climbing.source_revisions,climbing.grouping_policy_revisions TO climbing_runtime;
+  climbing.source_revisions,climbing.grouping_policy_revisions,climbing.community_vote_events,
+  climbing.consensus_history_events,climbing.identity_merges TO climbing_runtime;
 GRANT INSERT,UPDATE,DELETE ON climbing.structural_references,climbing.projection_references,climbing.import_findings,
   climbing.outline_shapes,climbing.outline_watermarks TO climbing_runtime;
 GRANT INSERT,DELETE ON climbing.outline_dirty TO climbing_runtime;

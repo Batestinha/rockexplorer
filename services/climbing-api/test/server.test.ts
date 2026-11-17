@@ -189,11 +189,11 @@ describe('climbing service authority boundary',()=>{
       const batch={mutationId:randomUUID(),commands:[{operation:'EDIT',id:'region',edit:{expectedRevision:1,patch:{name:'Updated'},reset:[]}}]};
       expect((await server.inject({method:'POST',url:'/v1/climbing/commands',headers:headers(viewerToken),payload:batch})).statusCode).toBe(403);
       expect(store.batch).not.toHaveBeenCalled();
-      expect((await server.inject({method:'POST',url:'/v1/climbing/commands',headers:headers(),payload:batch})).statusCode).toBe(200);
+      expect((await server.inject({method:'POST',url:'/v1/climbing/commands',headers:headers(),payload:{contract:'rocksuite.editor-command.v2',command:batch}})).statusCode).toBe(200);
       expect(store.batch).toHaveBeenCalledWith(expect.objectContaining({id:user,decisionId}),batch);
       expect(authorization.authorize).toHaveBeenCalledWith(expect.objectContaining({permission:'rockdev.curate',method:'POST',path:'/v1/climbing/commands'}));
       const invalid={...batch,commands:[{...batch.commands[0]!,edit:{...batch.commands[0]!.edit,reset:['name']}}]};
-      expect((await server.inject({method:'POST',url:'/v1/climbing/commands',headers:headers(),payload:invalid})).statusCode).toBe(400);
+      expect((await server.inject({method:'POST',url:'/v1/climbing/commands',headers:headers(),payload:{contract:'rocksuite.editor-command.v2',command:invalid}})).statusCode).toBe(400);
       expect(store.batch).toHaveBeenCalledTimes(1);
     }finally{await server.close();}
   });

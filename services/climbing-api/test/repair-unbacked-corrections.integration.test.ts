@@ -1,3 +1,4 @@
+import {currentTestSchema} from './test-migrations.js';
 import {randomUUID} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import {beforeAll,afterAll,describe,it,expect} from 'vitest';
@@ -43,7 +44,7 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
       '007_editor_evidence.sql','008_grouping.sql','009_media_providers.sql','010_container_levels.sql','011_import_findings.sql',
       '012_reference_trigger_paths.sql','013_outline_reconciler.sql','014_approach_terminals.sql'])
       await pool.query(await readFile(new URL('../../../db/climbing/'+file,import.meta.url),'utf8'));
-    store=new ClimbingStore(pool);
+    await currentTestSchema(pool);store=new ClimbingStore(pool);
     await store.create(actor,randomUUID(),record('REGION',null,region));await store.create(actor,randomUUID(),record('AREA',region,area));
     frozen=garden('migration:climbing-core');person=garden('user:7f1c');
     await insert(frozen);await insert(person);

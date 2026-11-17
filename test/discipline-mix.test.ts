@@ -9,8 +9,8 @@ const place=(placeId:string,kind:Kind,parentPlaceId:string|null,extra:object={})
   labelPoint:{coordinates:[-9,38.7] as [number,number]},location:{coordinates:[-9,38.7] as [number,number]},...extra});
 
 describe('discipline mix (user, 2026-11-12)',()=>{
-  it('reads each place: boulders boulder, cliffs by protection, gyms by what they offer',()=>{
-    expect(placeDisciplines({kind:'BOULDER'})).toEqual(['BOULDERING']);
+  it('uses stated disciplines, leaving an unclassified physical boulder unknown',()=>{
+    expect(placeDisciplines({kind:'BOULDER'})).toEqual(['UNKNOWN']);
     expect(placeDisciplines({kind:'CLIFF',protectionStyle:'SPORT'})).toEqual(['SPORT']);
     expect(placeDisciplines({kind:'CLIFF',protectionStyle:'MIXED'})).toEqual(['SPORT','TRAD']);
     expect(placeDisciplines({kind:'CLIFF'})).toEqual(['UNKNOWN']);
@@ -24,10 +24,10 @@ describe('discipline mix (user, 2026-11-12)',()=>{
       place('b1','BOULDER','sector'),place('b2','BOULDER','sector'),place('cliff','CLIFF','sector',{protectionStyle:'TRAD'}),
       place('gym','CLIMBING_FACILITY','region',{facility:{...emptyFacility(),bouldering:true,lead:true}})];
     const mixes=disciplineMixes(places);
-    expect(mixes.get('sector')).toEqual({BOULDERING:2,SPORT:0,TRAD:1,UNKNOWN:0});
-    expect(mixes.get('region')).toEqual({BOULDERING:2,SPORT:0,TRAD:1,UNKNOWN:0});
+    expect(mixes.get('sector')).toEqual({BOULDERING:0,SPORT:0,TRAD:1,UNKNOWN:2});
+    expect(mixes.get('region')).toEqual({BOULDERING:0,SPORT:0,TRAD:1,UNKNOWN:2});
     expect(mixes.get('gym')).toEqual({BOULDERING:1,SPORT:1,TRAD:0,UNKNOWN:0});
-    expect(sumMixes(['region','gym'],mixes)).toEqual({BOULDERING:3,SPORT:1,TRAD:1,UNKNOWN:0});
+    expect(sumMixes(['region','gym'],mixes)).toEqual({BOULDERING:1,SPORT:1,TRAD:1,UNKNOWN:2});
   });
   it('keeps every present discipline visible in a fixed number of ring steps',()=>{
     const steps=mixSteps({BOULDERING:500,SPORT:1,TRAD:0,UNKNOWN:2});
@@ -49,7 +49,7 @@ describe('discipline mix (user, 2026-11-12)',()=>{
   it('draws regions, areas and sectors with their discipline ring',()=>{
     const places=[place('sector','SECTOR',null),place('b1','BOULDER','sector'),place('cliff','CLIFF','sector',{protectionStyle:'SPORT'})];
     const feature=hierarchyFeatures(places,undefined,10,()=>({priority:1,color:'#000',iconId:'app-icon'})).features[0]!;
-    expect(feature.properties?.iconId).toBe('rockexplorer-container:SECTOR:DEVELOPMENT_ADVANCED:b12s12t0u0');
+    expect(feature.properties?.iconId).toBe('rockexplorer-container:SECTOR:DEVELOPMENT_ADVANCED:b0s12t0u12');
     expect(groupImageFactory(feature.properties!.iconId)).toBeTypeOf('function');
     expect(groupImageFactory('rockdev-marker-BOULDER-DEVELOPMENT_STARTED')).toBeUndefined();
   });

@@ -10,7 +10,7 @@ export interface GroupingGeometry{
 }
 export type GroupingIdentity=(kind:string,parts:readonly string[])=>string;
 const groupKinds=['SECTOR','AREA','REGION'] as const;
-const physical=(record:ClimbingRecord)=>record.kind==='BOULDER';
+const physical=(record:ClimbingRecord)=>record.kind==='BOULDER'||record.kind==='CLIFF';
 const active=(record:ClimbingRecord)=>!['BUSTED','ARCHIVED'].includes(record.stage);
 /** Routine publication must not reinterpret the membership of unrelated work. */
 export function geographicChanges(before:ReadonlyMap<string,RecordState>,changed:ReadonlyMap<string,RecordState>):Set<string>{
@@ -99,7 +99,7 @@ export async function reconcileAutomaticGrouping(input:ReadonlyMap<string,Record
         description:'',parentId:null,visibility:member.visibility,stage:'DEVELOPMENT_STARTED',generated:true,
         grouping:{membership:'AUTOMATIC',nameComponents:group.names},
         spatial:{point:null,footprint:null,precision:'UNKNOWN',horizontalUncertaintyMetres:null,evidenceIds:[]},
-        sources:[],characteristics:[],establishment:[],media:[],grade:null,sectorIds:[],sectorId:null,parkingId:null,segmentIds:[],line:null};
+        sourceResolution:{unresolved:[]},sources:[],characteristics:[],establishment:[],media:[],grade:null,sectorIds:[],sectorId:null,parkingId:null,segmentIds:[],line:null};
       const {id:_id,revision:_revision,visibility:_visibility,...fields}=record;
       states.set(record.id,{record,createdByHuman:false,generatedByOwner:true,contributions:[],corrections:{},derivations:fields});
       automatic.add(record.id);

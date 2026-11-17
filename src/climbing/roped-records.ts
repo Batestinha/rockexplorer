@@ -18,17 +18,18 @@ export function projectRopedRecord(record:ClimbingRecord,readable:ReadonlySet<st
 }
 export function routeSummary(record:ClimbingRecord,lookup:(id:string)=>ClimbingRecord|undefined){
   const route=record.route,pitches=route?.pitchIds.flatMap(id=>{const p=lookup(id);return p?.kind==='PITCH'&&p.stage!=='ARCHIVED'?[p]:[]})??[];
-  const complete=Boolean(route?.pitchSequenceComplete&&pitches.length===route.pitchIds.length&&pitches.length);
+  const singlePitch=!route||!route.pitchIds.length&&(route.statedPitchCount===null||route.statedPitchCount===1);
+  const complete=singlePitch||Boolean(route?.pitchSequenceComplete&&pitches.length===route.pitchIds.length&&pitches.length);
   const lengths=pitches.map(p=>p.roped?.lengthMetres??null),grades=pitches.map(p=>p.grade);
-  const derivedLength=complete&&lengths.every((l):l is number=>l!==null)?lengths.reduce((s,l)=>s+l,0):null;
+  const derivedLength=complete&&lengths.length>0&&lengths.every((l):l is number=>l!==null)?lengths.reduce((s,l)=>s+l,0):null;
   let derivedGrade:ClimbingRecord['grade']=null;
-  if(complete&&grades.every(g=>g?.system==='French'&&frenchRouteRank(g.value)!==undefined)){
+  if(complete&&grades.length>0&&grades.every(g=>g?.system==='French'&&frenchRouteRank(g.value)!==undefined)){
     const values=grades.map(g=>g!.value.split('/'));
     const highest=(v:string[])=>v.sort((a,b)=>frenchRouteRank(b)!-frenchRouteRank(a)!)[0]!;
     const low=highest(values.map(v=>v[0]!)),high=highest(values.map(v=>v.at(-1)!));
     derivedGrade={system:'French',value:low===high?low:low+'/'+high};
   }
-  return {pitches,complete,pitchCount:complete?pitches.length:route?.statedPitchCount??null,
-    grade:record.grade??derivedGrade,gradeDerived:record.grade===null&&derivedGrade!==null,
+  return {pitches,complete,pitchCount:singlePitch?1:complete?pitches.length:route?.statedPitchCount??null,
+    grade:record.ratings?.grade.everEstablished?record.grade:record.grade??derivedGrade,gradeDerived:!record.ratings?.grade.everEstablished&&record.grade===null&&derivedGrade!==null,
     lengthMetres:record.roped?.lengthMetres??derivedLength,lengthDerived:record.roped?.lengthMetres==null&&derivedLength!==null};
 }

@@ -1,3 +1,4 @@
+import {currentTestSchema} from './test-migrations.js';
 import {randomUUID} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import {beforeAll,afterAll,describe,it,expect,vi} from 'vitest';
@@ -30,7 +31,7 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
   });
   afterAll(async()=>{await pool?.end();if(admin&&database){await admin.query(`DROP DATABASE ${database}`);await admin.end();}});
   it('commits the whole hierarchy once, retains independent approximate evidence, and rolls back failed projections',async()=>{
-    const store=new ClimbingStore(pool),projector=new LegacySourceFixture(store),payload=sourcePayload();
+    await currentTestSchema(pool);const store=new ClimbingStore(pool),projector=new LegacySourceFixture(store),payload=sourcePayload();
     const snapshots=new WeakMap<object,string>(),read=store.sourceSnapshot.bind(store),persist=store.projectSources.bind(store);
     const fingerprint=(snapshot:Awaited<ReturnType<typeof read>>)=>canonicalHash({states:[...snapshot.states],aliases:[...snapshot.aliases]});
     vi.spyOn(store,'sourceSnapshot').mockImplementation(async client=>{
@@ -86,7 +87,7 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
     expect((await store.page(['PUBLIC','MEMBERS','PRIVATE'])).records).toHaveLength(4);
   });
   it('retains an unlocated source lead with complete ancestry, then withdraws its empty generated context',async()=>{
-    const store=new ClimbingStore(pool),projector=new LegacySourceFixture(store),payload=sourcePayload();
+    await currentTestSchema(pool);const store=new ClimbingStore(pool),projector=new LegacySourceFixture(store),payload=sourcePayload();
     const fact=payload.facts[0]!;fact.field='map_position';fact.value={label:'15'};
     fact.factSha256=canonicalHash(reviewedFactHashInput(fact));fact.approval.factSha256=fact.factSha256;
     const authorizationId=randomUUID(),authority:DeliveryAuthority={kind:'HUMAN',authorizationId,
@@ -107,7 +108,7 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
       expect((await store.record(r.id,['PRIVATE'],true)).stage).toBe('ARCHIVED');}
   });
   it('previews and repairs retained parking subjects once through the owner change feed',async()=>{
-    const store=new ClimbingStore(pool),projector=new LegacySourceFixture(store),payload=sourcePayload();
+    await currentTestSchema(pool);const store=new ClimbingStore(pool),projector=new LegacySourceFixture(store),payload=sourcePayload();
     const fact=payload.facts[0]!;fact.subjectKind='place';fact.sourceSubjectId='parking';fact.value='Source parking';
     const point=sourcePointValue('parking',[-8,39]),position={...point,role:'parking' as const,subject:{...point.subject,kind:'place' as const}};
     payload.facts.push({...structuredClone(fact),field:'spatial_observation',observationId:'parking-position',revisionId:randomUUID(),value:position});
@@ -148,7 +149,7 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
   });
 
   it('applies a reviewed integrity replay although unrelated deliveries landed after the preview',async()=>{
-    const store=new ClimbingStore(pool),projector=new LegacySourceFixture(store);
+    await currentTestSchema(pool);const store=new ClimbingStore(pool),projector=new LegacySourceFixture(store);
     const ledger=new SourceFactLedger(pool,(client,input)=>projector.project(client,input));
     const deliver=async(payload:ReturnType<typeof sourcePayload>)=>{
       for(const f of payload.facts){f.factSha256=canonicalHash(reviewedFactHashInput(f));f.approval.factSha256=f.factSha256;}

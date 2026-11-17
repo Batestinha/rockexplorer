@@ -36,7 +36,7 @@ try{
   // without a listener the pool's 'error' event ends the whole process (11-09, owner DB recreation).
   pool.on('error',error=>console.error(JSON.stringify({event:'climbing-database-idle-connection-lost',reason:error.message.slice(0,200)})));
   const ready=async()=>{const version=(await pool!.query('SELECT max(version)::int version FROM climbing.migrations')).rows[0]?.version;
-    if(version!==21)throw Error('Climbing migration mismatch');
+    if(version!==22)throw Error('Climbing migration mismatch');
     await pool!.query('SELECT postgis_version()');};await ready();
   const certPath=process.env.CLIMBING_TLS_CERT_FILE;if(!certPath||!isAbsolute(certPath))throw Error('Missing TLS certificate');
   const tls={key:await privateFile('CLIMBING_TLS_KEY_FILE'),cert:await readFile(certPath,'utf8')};
@@ -63,6 +63,8 @@ try{
   const stopOutlines=startOutlineReconciler(pool);
   // Approaches whose sector outline, path or segments changed get their stored end recomputed after the write.
   const stopTerminals=startApproachTerminals(pool,store,approachNetwork);
-  let closing:Promise<void>|undefined;const close=()=>closing??=(async()=>{await stopMedia();await stopOutlines();await stopTerminals();await server.close();await pool!.end();})();
+  const stopIdentities=startIdentityMatching(store,()=>console.error(JSON.stringify({event:'climbing-identity-match-retained-for-retry'})));
+  let closing:Promise<void>|undefined;const close=()=>closing??=(async()=>{await stopMedia();await stopOutlines();await stopTerminals();await stopIdentities();await server.close();await pool!.end();})();
   process.once('SIGTERM',()=>void close());process.once('SIGINT',()=>void close());
 }catch{await pool?.end();console.error(JSON.stringify({event:'climbing-startup-failed'}));process.exitCode=1;}
+import {startIdentityMatching} from './identity-schedule.js';

@@ -73,3 +73,7 @@ export {IngestionDetails} from './IngestionDetails.js';
 export {DiscoveryProvenance} from './DiscoveryProvenance.js';
 
 export {LegendHelp} from './LegendHelp.js';
+export {PublishedTopos} from './PublishedTopos.js';
+export {RecordDetails,RecordNavigation} from './RecordDetails.js';
+export {RatingDetails} from './RatingDetails.js';
+export {mediaViews,type PublishedMedia} from './climbing/media-views.js';

@@ -5,6 +5,9 @@ import {emptyFacility} from './facility.js';
 import {normalizeGrade} from './grade-normalize.js';
 import {convertRouteGrade} from './route-grades.js';
 import {isClimb,isRopedClimb} from './roped-model.js';
+import {RatingAuthoritySchema,resolveRatings,type RatingAuthority} from './ratings.js';
+import {StatedGradeSchema,type StatedGrade} from './route-grades.js';
+import {resolveSourceFields,PublicationDateSchema} from './source-resolution.js';
 import {MediaSnapshotContentSchema} from './media.js';
 import {ProblemLifecycleCommandSchema} from './problem-command.js';
 import {PhotoOrderCommandSchema} from './topo-numbering.js';
@@ -18,6 +21,8 @@ const FieldSchema=EditableRecordFieldsSchema.keyof();
 export const ContributionSchema=z.object({
   key:RecordIdSchema,revision:RevisionSchema,withdrawn:z.boolean(),
   fields:RecordFieldsSchema,claimIds:z.array(RecordIdSchema).max(4096),
+  publicationDate:PublicationDateSchema.nullable().optional(),
+  assertedFields:z.array(RecordFieldsSchema.keyof()).max(100).optional(),
 }).strict();
 export type Contribution=z.infer<typeof ContributionSchema>;
 /** Historical snapshots predate public records. Decode their obsolete access
@@ -42,18 +47,26 @@ export function publicRecordState(value:unknown):unknown{
     contributions:Array.isArray(state.contributions)?state.contributions.map(raw=>{
       if(!raw||typeof raw!=='object'||Array.isArray(raw))return raw;
       const claim=raw as Record<string,unknown>;return {...claim,fields:fields(claim.fields)};
-    }):state.contributions};
+    }):state.contributions,...(Array.isArray(state.priorEditions)?{priorEditions:state.priorEditions.map(raw=>{
+      if(!raw||typeof raw!=='object'||Array.isArray(raw))return raw;
+      const claim=raw as Record<string,unknown>;return {...claim,fields:fields(claim.fields)};
+    })}:{})};
 }
 type OptionalRecordFields={[K in keyof RecordFields]?:RecordFields[K]|undefined};
 export type RecordState={record:ClimbingRecord;createdByHuman:boolean;generatedByOwner?:boolean|undefined;derivedAccessId?:string|undefined;
- contributions:Contribution[];derivations?:OptionalRecordFields|undefined;corrections:OptionalRecordFields;
+ hierarchyBasis?:string|undefined;
+ ratingAuthority?:RatingAuthority|undefined;startingGrade?:StatedGrade|null|undefined;
+ contributions:Contribution[];priorEditions?:Contribution[]|undefined;derivations?:OptionalRecordFields|undefined;corrections:OptionalRecordFields;
  providerMedia?:z.infer<typeof MediaSnapshotContentSchema>[]|undefined;suppressedMediaIds?:string[]|undefined;
  beforeArchiveStage?:Exclude<ClimbingRecord['stage'],'ARCHIVED'>|undefined};
 export const RecordStateSchema:z.ZodType<RecordState,z.ZodTypeDef,unknown>=z.preprocess(publicRecordState,z.object({
   record:ClimbingRecordSchema,createdByHuman:z.boolean(),
+  ratingAuthority:RatingAuthoritySchema.optional(),startingGrade:StatedGradeSchema.nullable().optional(),
   generatedByOwner:z.boolean().optional(),
   derivedAccessId:RecordIdSchema.optional(),
+  hierarchyBasis:z.string().optional(),
   contributions:z.array(ContributionSchema).max(4096),
+  priorEditions:z.array(ContributionSchema).max(4096).optional(),
   // Owner-computed grouping is neither a source assertion nor a human edit.
   derivations:RecordFieldsSchema.partial().strict().optional(),
   // Presence of a key is the override. Null is a meaningful human correction.
@@ -97,6 +110,7 @@ export const ClimbingCommandBatchSchema=z.object({mutationId:z.string().uuid(),r
   .refine(batch=>new Set(batch.commands.map(command=>command.operation==='CREATE'?command.record.id:command.id)).size===batch.commands.length,
     'A batch changes each identity once');
 export type ClimbingCommandBatch=z.infer<typeof ClimbingCommandBatchSchema>;
+export const EditorCommandV2Schema=z.object({contract:z.literal('rocksuite.editor-command.v2'),command:ClimbingCommandBatchSchema}).strict();
 export const MergeSchema=z.object({mutationId:z.string().uuid(),sourceId:RecordIdSchema,targetId:RecordIdSchema,
   expectedSourceRevision:RevisionSchema,expectedTargetRevision:RevisionSchema,
   choices:z.record(FieldSchema,z.enum(['SOURCE','TARGET'])),
@@ -112,22 +126,45 @@ export function canonicalValue(value:unknown):string{
 export class CoreConflict extends Error{
   constructor(readonly code:'REVISION_CONFLICT'|'DELIVERY_CONFLICT'|'SOURCE_REVISION_CONFLICT',message:string){super(message);}
 }
+/** Earlier dated editions still assert facts omitted by a later edition. A
+ * revision within an edition replaces its previous extraction; withdrawing the
+ * source removes all its editions from resolution, without deleting evidence. */
+function retainedEditions(current:readonly Contribution[],history:readonly Contribution[]):Contribution[]{
+  const latest=new Map(current.map(c=>[c.key,c])),editions=new Map<string,Contribution>();
+  for(const c of history){
+    if(c.withdrawn||!c.publicationDate||c.publicationDate===latest.get(c.key)?.publicationDate)continue;
+    const key=canonicalValue([c.key,c.publicationDate]),previous=editions.get(key);
+    if(!previous||c.revision>previous.revision)editions.set(key,c);
+  }
+  const values=[...editions.values()].sort((a,b)=>a.key.localeCompare(b.key)||a.revision-b.revision);
+  if(values.length>4096)throw new CoreConflict('DELIVERY_CONFLICT','Too many retained source editions');
+  return values;
+}
+function activeSourceEditions(state:RecordState):Contribution[]{
+  const current=state.contributions.filter(c=>!c.withdrawn),keys=new Set(current.map(c=>c.key));
+  return [...current,...(state.priorEditions??[]).filter(c=>keys.has(c.key)&&!c.withdrawn)]
+    .sort((a,b)=>a.key.localeCompare(b.key)||b.revision-a.revision);
+}
 export function resolveRecordState(state:RecordState):ClimbingRecord{
-  const active=state.contributions.filter(c=>!c.withdrawn).sort((a,b)=>a.key.localeCompare(b.key));
+  const current=state.contributions.filter(c=>!c.withdrawn).sort((a,b)=>a.key.localeCompare(b.key));
+  const active=activeSourceEditions(state);
   // Resolution is deterministic and does not depend on transport arrival order.
   // Conflicting source values remain in contributions; a correction selects one.
   const {id:_id,revision:_revision,...base}=state.record;
-  const stated=active[0]?.fields;
+  const resolution=active.length?resolveSourceFields(active,base):undefined,stated=resolution?.fields;
   // Display grouping can fill an unstated parent/boundary, but cannot overwrite
   // a later source-stated identity, stage or geometry. Retain the derivation so
   // withdrawing that source can restore independently generated owner work.
   const assembled=active.some(c=>c.key.startsWith('rocksuite:'));
-  const completed=assembled?stated:stated&&!stated.generated&&!state.derivedAccessId?{
+  const retainedHierarchy=state.hierarchyBasis===canonicalValue(current.map(c=>[c.key,c.revision]))&&state.derivations?
+    Object.fromEntries(['parentId','climb'].filter(key=>Object.hasOwn(state.derivations!,key)).map(key=>[key,state.derivations![key as keyof RecordFields]])):{};
+  const completed=assembled?{...stated,...retainedHierarchy}:stated&&!stated.generated&&!state.derivedAccessId?{
     ...state.derivations,...stated,
     ...(stated.parentId===null&&state.derivations?.parentId?{parentId:state.derivations.parentId}:{}),
     ...(!stated.spatial.point&&!stated.spatial.footprint&&state.derivations?.spatial?{spatial:state.derivations.spatial}:{}),
   }:{...stated,...state.derivations};
   const fields=RecordFieldsSchema.parse({...base,...completed,...state.corrections});
+  fields.sourceResolution={unresolved:(resolution?.unresolved??[]).filter(key=>!Object.hasOwn(state.corrections,key))};
   // Retained sections belong to whoever states the line: a contribution that states a
   // line without sections (an import whose network was unavailable) clears sections it
   // stated earlier instead of keeping ones that no longer reproduce the line.
@@ -180,6 +217,21 @@ export function resolveRecordState(state:RecordState):ClimbingRecord{
     fields.segmentIds=fits?[...walk,...terminal.extensionId?[terminal.extensionId]:[]]:walk;
   }else if(!fields.approachClassification)delete fields.approachTerminal;
   if(fields.kind==='PARKING'&&state.derivations?.parkingRoad)fields.parkingRoad=state.derivations.parkingRoad;else delete fields.parkingRoad;
+  if(isClimb(fields.kind)){
+    // Ordinary factual corrections cannot become subjective ratings. The
+    // dedicated starting grade exists only for a human-created climb.
+    const baseline=state.createdByHuman?(state.startingGrade??null):(stated?.grade??null);
+    const normalized=resolveClimbingGrade({...fields,grade:baseline});
+    const sourceQuality=stated?.characteristics.find(value=>value.key==='QUALITY')?.value??null;
+    const ratings=resolveRatings({kind:fields.kind,createdByHuman:state.createdByHuman,baseline:normalized.grade,
+      sourceQuality,authority:state.ratingAuthority});
+    return ClimbingRecordSchema.parse({...normalized,grade:ratings.grade.value,ratings,
+      characteristics:[...normalized.characteristics.filter(value=>value.key!=='QUALITY'),
+        ...(ratings.quality.value!==null?[{key:'QUALITY',valueSchemaVersion:1,value:{stars:ratings.quality.value,outOf:3}}]:
+          ratings.quality.status==='UNSCALED'&&sourceQuality?[{key:'QUALITY',valueSchemaVersion:1,value:sourceQuality}]:[])],
+      id:state.record.id,revision:state.record.revision+1});
+  }
+  delete fields.ratings;
   return ClimbingRecordSchema.parse({...resolveClimbingGrade(fields),id:state.record.id,revision:state.record.revision+1});
 }
 export function resolveClimbingGrade<T extends RecordFields>(fields:T):T{
@@ -192,11 +244,15 @@ export function resolveClimbingGrade<T extends RecordFields>(fields:T):T{
   const next={...fields,grade:fields.kind==='PROBLEM'?normalizeGrade(fields.grade):fields.grade};delete next.gradeConversion;return next;
 }
 export function newHumanRecord(record:ClimbingRecord):RecordState{
+  if(record.ratings||record.sourceResolution||record.media.some(m=>m.publication)||record.characteristics.some(value=>value.key==='QUALITY'))
+    throw new CoreConflict('DELIVERY_CONFLICT','Quality and consensus are resolved by the owner from sources and eligible votes');
   const parsed=ClimbingRecordSchema.parse(record),{id:_id,revision:_revision,visibility:_visibility,...fields}=parsed;
   assertClimbingCharacteristics(parsed.kind,parsed.characteristics);
   const grouping=!parsed.grouping&&parsed.parentId&&['BOULDER'].includes(parsed.kind)?
     {membership:'EXPLICIT' as const,nameComponents:[]}:parsed.grouping;
-  return {record:{...resolveClimbingGrade(parsed),...(grouping?{grouping}:{}),revision:1},createdByHuman:true,contributions:[],corrections:{...fields,...(grouping?{grouping}:{})}};
+  const state:RecordState={record:{...resolveClimbingGrade(parsed),...(grouping?{grouping}:{}),revision:0},createdByHuman:true,
+    startingGrade:parsed.grade,contributions:[],corrections:{...fields,...(grouping?{grouping}:{})}};
+  return {...state,record:resolveRecordState(state)};
 }
 export function problemLifecycle(state:RecordState,raw:z.infer<typeof ProblemLifecycleCommandSchema>):RecordState{
   const command=ProblemLifecycleCommandSchema.parse(raw);
@@ -209,7 +265,7 @@ export function problemLifecycle(state:RecordState,raw:z.infer<typeof ProblemLif
 }
 export function orderPhotos(state:RecordState,raw:z.infer<typeof PhotoOrderCommandSchema>):RecordState{
   const command=PhotoOrderCommandSchema.parse(raw),record=state.record;
-  if(!['BOULDER','CLIFF','ROUTE'].includes(record.kind))throw new CoreConflict('DELIVERY_CONFLICT','Photo order requires a climbing place');
+  if(!['BOULDER','CLIFF','ROUTE','SECTOR','AREA','REGION'].includes(record.kind))throw new CoreConflict('DELIVERY_CONFLICT','Photo order requires a climbing place');
   if(record.revision!==command.expectedRevision)throw new CoreConflict('REVISION_CONFLICT','The photos changed since this order was saved');
   const photos=record.media.filter(media=>media.provider===command.provider&&media.kind==='PHOTO'&&media.status==='READY').map(media=>media.id);
   if(canonicalValue([...photos].sort())!==canonicalValue([...command.photoIds].sort()))
@@ -241,11 +297,25 @@ export function contribute(state:RecordState,input:Contribution):RecordState{
     }
     if(contribution.revision<previous.revision)throw new CoreConflict('SOURCE_REVISION_CONFLICT','The source contribution is older than its current revision');
   }
-  const next={...state,contributions:[...state.contributions.filter(c=>c.key!==contribution.key),contribution]};
+  const contributions=[...state.contributions.filter(c=>c.key!==contribution.key),contribution];
+  const editionChanged=previous?.publicationDate&&contribution.publicationDate&&previous.publicationDate!==contribution.publicationDate;
+  const priorEditions=retainedEditions(contributions,[...state.priorEditions??[],...(editionChanged&&previous?[previous]:[])]);
+  const next={...state,contributions,...(priorEditions.length||state.priorEditions?{priorEditions}:{})};
   return {...next,record:resolveRecordState(next)};
 }
-export function editRecord(state:RecordState,input:Edit):RecordState{
+export function editRecord(state:RecordState,input:Edit,verifiedMedia:readonly ClimbingRecord['media'][number][]=[]):RecordState{
   const edit=EditSchema.parse(input);
+  const protectedMedia=(media:ClimbingRecord['media'][number])=>{const {visibility:_,...content}=media;return canonicalValue(content);};
+  for(const media of edit.patch.media??[])if(media.publication&&
+    ![...state.record.media,...verifiedMedia].some(previous=>protectedMedia(previous)===protectedMedia(media)))
+    throw new CoreConflict('DELIVERY_CONFLICT','Published topos require a verified media-provider proof');
+  if((Object.hasOwn(edit.patch,'grade')||edit.reset.includes('grade'))&&
+    (!state.createdByHuman||state.ratingAuthority?.gradeEverEstablished))
+    throw new CoreConflict('DELIVERY_CONFLICT','Only a RockDev-created starting grade can be edited before consensus');
+  const quality=(values:ClimbingRecord['characteristics'])=>values.find(value=>value.key==='QUALITY')??null;
+  if(edit.reset.includes('characteristics')&&quality(state.record.characteristics)||
+    edit.patch.characteristics&&canonicalValue(quality(edit.patch.characteristics))!==canonicalValue(quality(state.record.characteristics)))
+    throw new CoreConflict('DELIVERY_CONFLICT','Quality is determined by sources and community votes, not editor corrections');
   if(edit.expectedRevision!==state.record.revision)throw new CoreConflict('REVISION_CONFLICT','The record changed; compare the saved edit with its current revision');
   if(edit.reset.length&&!state.contributions.some(c=>!c.withdrawn))throw new CoreConflict('SOURCE_REVISION_CONFLICT','There is no current source value to restore');
   const corrections:RecordPatch={...state.corrections,...edit.patch};
@@ -262,7 +332,8 @@ export function editRecord(state:RecordState,input:Edit):RecordState{
     suppressedMediaIds=[...new Set([...(suppressedMediaIds??[]).filter(id=>!retained.has(id)),
       ...state.record.media.filter(media=>managed.has(media.id)&&!retained.has(media.id)).map(media=>media.id)])];
   }
-  const next={...state,corrections,...(suppressedMediaIds?{suppressedMediaIds}:{})},record=resolveRecordState(next);
+  const next={...state,corrections,...(Object.hasOwn(edit.patch,'grade')?{startingGrade:edit.patch.grade??null}:{}),
+    ...(suppressedMediaIds?{suppressedMediaIds}:{})},record=resolveRecordState(next);
   if(['kind','characteristics'].some(key=>Object.hasOwn(edit.patch,key)||edit.reset.includes(key as 'kind'|'characteristics')))
     assertClimbingCharacteristics(record.kind,record.characteristics);
   return {...next,record};
@@ -283,9 +354,9 @@ export function observeRecord(state:RecordState,input:Observe,actorId:string,rec
   return editRecord(state,{mutationId:request.mutationId,expectedRevision:request.expectedRevision,patch,reset:[]});
 }
 export function sourceConflicts(state:RecordState){
-  const active=state.contributions.filter(c=>!c.withdrawn),fields=Object.keys(RecordFieldsSchema.shape) as (keyof RecordFields)[];
+  const active=activeSourceEditions(state),fields=Object.keys(RecordFieldsSchema.shape) as (keyof RecordFields)[];
   return fields.flatMap(field=>{
-    const claims=active.map(c=>({contribution:c.key,value:c.fields[field]}));
+    const claims=active.map(c=>({contribution:c.key,publicationDate:c.publicationDate??null,value:c.fields[field]}));
     return new Set(claims.map(c=>canonicalValue(c.value))).size>1?[{field,claims,corrected:Object.hasOwn(state.corrections,field)}]:[];
   });
 }
@@ -301,7 +372,7 @@ export function mergeRecordStates(target:RecordState,source:RecordState,input:Me
   const corrections:Record<string,unknown>={...target.corrections};
   for(const [field,value] of Object.entries(source.corrections)){
     const key=field as keyof RecordFields;
-    if(key==='visibility')continue;
+    if(key==='visibility'||key==='ratings'||key==='sourceResolution')continue;
     if(Object.hasOwn(corrections,key)&&canonicalValue(corrections[key])!==canonicalValue(value)&&!request.choices[key])
       throw new CoreConflict('DELIVERY_CONFLICT','A merge must resolve conflicting human field: '+key);
     if(!Object.hasOwn(corrections,key)||request.choices[key]==='SOURCE')corrections[key]=value;
@@ -313,6 +384,11 @@ export function mergeRecordStates(target:RecordState,source:RecordState,input:Me
     if(!previous||previous.revision<c.revision)contributions.set(c.key,c);
   }
   const next:RecordState={record:target.record,createdByHuman:target.createdByHuman||source.createdByHuman,
+    startingGrade:target.startingGrade??source.startingGrade??null,
+    ...((target.ratingAuthority||source.ratingAuthority)?{ratingAuthority:{
+      gradeEverEstablished:Boolean(target.ratingAuthority?.gradeEverEstablished||source.ratingAuthority?.gradeEverEstablished),
+      qualityEverEstablished:Boolean(target.ratingAuthority?.qualityEverEstablished||source.ratingAuthority?.qualityEverEstablished),
+      grade:null,quality:null}}:{}),
     ...((request.choices.stage==='SOURCE'?source:target).beforeArchiveStage?
       {beforeArchiveStage:(request.choices.stage==='SOURCE'?source:target).beforeArchiveStage!}:{}),
     ...(target.generatedByOwner||source.generatedByOwner?{generatedByOwner:true}:{}),
@@ -322,7 +398,8 @@ export function mergeRecordStates(target:RecordState,source:RecordState,input:Me
         .map(snapshot=>[snapshot.provider+':'+snapshot.placeId,snapshot])).values()]}:{}),
     ...((target.suppressedMediaIds?.length||source.suppressedMediaIds?.length)?{suppressedMediaIds:[...new Set([
       ...target.suppressedMediaIds??[],...source.suppressedMediaIds??[]])]}:{}),
-    corrections:RecordFieldsSchema.partial().strict().parse(corrections),contributions:[...contributions.values()]};
+    corrections:RecordFieldsSchema.partial().strict().parse(corrections),contributions:[...contributions.values()],
+    priorEditions:retainedEditions([...contributions.values()],[...target.priorEditions??[],...source.priorEditions??[],...target.contributions,...source.contributions])};
   return {...next,record:resolveRecordState(next)};
 }
 
@@ -351,5 +428,6 @@ export function replaceRecordReferences(state:RecordState,sourceId:string,target
     ...(state.derivedAccessId?{derivedAccessId:replace(state.derivedAccessId)!}:{}),
     ...(state.derivations?{derivations:fields(state.derivations)}:{}),
     ...(state.providerMedia?{providerMedia:state.providerMedia.map(snapshot=>({...snapshot,media:fields({media:snapshot.media}).media!}))}:{}),
-    corrections:fields(state.corrections),contributions:state.contributions.map(c=>({...c,fields:RecordFieldsSchema.parse(fields(c.fields))}))};
+    corrections:fields(state.corrections),contributions:state.contributions.map(c=>({...c,fields:RecordFieldsSchema.parse(fields(c.fields))})),
+    ...(state.priorEditions?{priorEditions:state.priorEditions.map(c=>({...c,fields:RecordFieldsSchema.parse(fields(c.fields))}))}:{})};
 }

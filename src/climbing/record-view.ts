@@ -1,0 +1,33 @@
+import {z} from 'zod';
+import {ClimbingRecordSchema,MediaReferenceSchema,RecordIdSchema,ClimbingKindSchema,type ClimbingRecord} from './model.js';
+import {RopedClimbSchema} from './roped-model.js';
+
+export const ROCKSUITE_CONTRACT='rocksuite.contract.v2' as const;
+export const ClimbCountsSchema=z.object({climbs:z.number().int().nonnegative(),problems:z.number().int().nonnegative(),
+  routes:z.number().int().nonnegative(),pitches:z.number().int().nonnegative()}).strict()
+  .refine(c=>c.climbs===c.problems+c.routes,'Pitches are separate from climb totals');
+/** Issued by the owner. Transport, auth and offline storage may wrap this value;
+ * neither application resolves grades, kinds, ancestry, topo proof or counts. */
+export type RecordViewV2={
+  contract:'rocksuite.record-view.v2';record:ClimbingRecord;media:ClimbingRecord['media'];
+  ancestors:{id:string;name:string;kind:ClimbingRecord['kind']}[];
+  counts:z.infer<typeof ClimbCountsSchema>;credits:{label:string;url?:string|undefined}[];
+  children:{id:string;name:string;kind:ClimbingRecord['kind'];grade:string|null;roped?:z.infer<typeof RopedClimbSchema>|undefined}[];
+  access:ClimbingRecord[];
+  capabilities:{editFactsIn:'ROCKDEV';voteIn:'ROCKDB';editStartingGrade:boolean;editQuality:false};
+  unresolvedSourceFields:string[];possibleDuplicates:{id:string;name:string;evidence:string[]}[];
+};
+// Keep the public declaration compact: consumers need the contract's named
+// types, not repeated expansions of every nested Zod field in each API shape.
+export const RecordViewV2Schema:z.ZodType<RecordViewV2,z.ZodTypeDef,unknown>=z.object({contract:z.literal('rocksuite.record-view.v2'),
+  record:ClimbingRecordSchema,media:z.array(MediaReferenceSchema).max(4096),
+  ancestors:z.array(z.object({id:RecordIdSchema,name:z.string(),kind:ClimbingKindSchema}).strict()).max(35),
+  counts:ClimbCountsSchema,
+  credits:z.array(z.object({label:z.string(),url:z.string().url().optional()}).strict()).max(4096),
+  children:z.array(z.object({id:RecordIdSchema,name:z.string(),kind:ClimbingKindSchema,grade:z.string().nullable(),roped:RopedClimbSchema.optional()}).strict()).max(5000),
+  access:z.array(ClimbingRecordSchema).max(500),
+  capabilities:z.object({editFactsIn:z.literal('ROCKDEV'),voteIn:z.literal('ROCKDB'),
+    editStartingGrade:z.boolean(),editQuality:z.literal(false)}).strict(),
+  unresolvedSourceFields:z.array(z.string()).max(100),
+  possibleDuplicates:z.array(z.object({id:RecordIdSchema,name:z.string(),evidence:z.array(z.string())}).strict()).max(100),
+}).strict();

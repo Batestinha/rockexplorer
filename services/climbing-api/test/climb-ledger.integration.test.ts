@@ -1,3 +1,4 @@
+import {currentTestSchema} from './test-migrations.js';
 import {beforeAll,afterAll,describe,it,expect,vi} from 'vitest';
 import {randomUUID} from 'node:crypto';
 import {readFile,readdir} from 'node:fs/promises';
@@ -33,7 +34,7 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
       }
       await pool.query(await readFile(new URL(name,directory),'utf8'));
     }
-    store=new ClimbingStore(pool);ledger=new ClimbLedger(pool,store,proof);
+    await currentTestSchema(pool);store=new ClimbingStore(pool);ledger=new ClimbLedger(pool,store,proof);
   });
   afterAll(async()=>{await pool?.end();if(admin&&database){await admin.query(`DROP DATABASE ${database}`);await admin.end();}});
   const next=(p:RockSuiteClimbDelivery)=>({...structuredClone(p),revision:p.revision+1,previousRevisionId:p.revisionId,
@@ -80,7 +81,7 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
   it('accepts atomically, reconciles lost acknowledgements without new proof, and counts identities once',async()=>{
     const p=completeDelivery(),receipt=await ledger.receive(p);
     expect((await store.assemblySnapshot(p.sourceId)).records).toHaveLength(5);
-    expect(await store.importSummary(p.sourceId)).toMatchObject({imported:1,complete:1,incomplete:0});
+    expect(await store.importSummary(p.sourceId)).toMatchObject({imported:1,complete:0,incomplete:1});
     const calls=proof.verify.mock.calls.length;
     proof.verify.mockRejectedValueOnce(Error('Producer now unavailable'));
     expect(await ledger.receive(p)).toEqual(receipt);
@@ -167,7 +168,7 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
     try{
       await new ClimbingStore(runtime).merge(actor,{mutationId:randomUUID(),sourceId:other.climbId,targetId:p.climbId,expectedSourceRevision:1,expectedTargetRevision:1,choices:{}});
     }finally{await runtime.end();}
-    expect(await store.importSummary(p.sourceId)).toMatchObject({imported:1,complete:1});
+    expect(await store.importSummary(p.sourceId)).toMatchObject({imported:1,complete:0});
     const owner=await store.assemblySnapshot(p.sourceId);
     expect(owner.heads).toHaveLength(1);expect(owner.heads[0].climb_id).toBe(p.climbId);
     expect(owner.aliases).toContainEqual([other.climbId,p.climbId]);

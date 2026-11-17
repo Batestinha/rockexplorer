@@ -1,9 +1,11 @@
+import {mediaForRecord} from '../../../dist/climbing/published-media.js';
+import {completePhysicalHierarchy} from '../../../dist/climbing/automatic-hierarchy.js';
 import {characteristicReferences} from '../../../dist/climbing/characteristics.js';
 import {z} from 'zod';
 import {ropedReferences,projectRopedRecord} from '../../../dist/climbing/roped-records.js';
 import {createHash,randomUUID} from 'node:crypto';
 import type {Pool,PoolClient} from 'pg';
-import {isClimbSourceContribution,protectedClimbContext,missingClimbElements,type RockSuiteClimbDelivery} from '../../../dist/climbing/climb-delivery.js';
+import {isClimbSourceContribution,protectedClimbContext,isClimbComplete,type RockSuiteClimbDelivery} from '../../../dist/climbing/climb-delivery.js';
 import {ClimbingRecordSchema,RecordIdSchema,SourceReferenceSchema,assertClimbingGraph,type ClimbingRecord,type Visibility} from '../../../dist/climbing/model.js';
 import {RecordStateSchema,contribute,editRecord,observeRecord,problemLifecycle,orderPhotos,newHumanRecord,newSourceRecord,canonicalValue,CoreConflict,
   MergeSchema,ClimbingCommandBatchSchema,mergeRecordStates,replaceRecordReferences,resolveRecordState,type Merge,type Contribution,type Edit,type Observe,type RecordState,type ClimbingCommandBatch} from '../../../dist/climbing/record-state.js';
@@ -33,6 +35,7 @@ import {refreshImportFindings,listImportFindings} from './import-findings.js';
 import {ClimbingSharingSchema} from '../../../dist/climbing/sharing.js';
 import {planApproachTerminals,detachBrokenExtensions,APPROACH_TERMINAL_ACTOR,APPROACH_TERMINAL_DECISION,type PublishedOutline,type TerminalPlan} from './approach-terminals.js';
 import {REPLICA_OUTLINE_SCOPE,outlineScopeKey} from './outline-reconciler.js';
+import {CommunityVoteEventV1Schema,ConsensusHistoryEventV1Schema,emptyRatingAuthority,aggregateVotes,type CommunityVoteEventV1} from '../../../dist/climbing/ratings.js';
 
 export type CoreActor={id:string;decisionId:string;scope?:readonly Visibility[];authorizations?:{permission:string;decisionId:string}[]};
 export type CoreReceipt={record:ClimbingRecord;sequence:string;replayed:boolean};
@@ -45,6 +48,49 @@ const visible=(includeArchived:boolean)=>`id IN(SELECT id FROM climbing.${includ
 /** This pool belongs only to the climbing service. Applications never receive
  * its credentials. A write, its aliases, history and acknowledgement commit once. */
 export class ClimbingStore{
+  private identityThrough:string|undefined;
+  private async communityRatingState(client:PoolClient,state:RecordState,additionalIds:readonly string[]=[]):Promise<RecordState>{
+    if(!['PROBLEM','ROUTE','PITCH'].includes(state.record.kind))return state;
+    const roots=[state.record.id,...additionalIds];
+    const events=(await client.query(`SELECT DISTINCT ON(voter_id) event FROM climbing.community_vote_events
+      WHERE climb_id=ANY($1::text[]) OR climb_id IN(SELECT alias FROM climbing.aliases WHERE record_id=ANY($1::text[]))
+      ORDER BY voter_id,revision DESC,event_id DESC`,[roots])).rows.map(row=>CommunityVoteEventV1Schema.parse(row.event));
+    const history=(await client.query(`SELECT event FROM climbing.consensus_history_events WHERE climb_id=ANY($1::text[])
+      OR climb_id IN(SELECT alias FROM climbing.aliases WHERE record_id=ANY($1::text[]))`,[roots])).rows;
+    const previous=state.ratingAuthority??emptyRatingAuthority();
+    const ratingAuthority=aggregateVotes(events,state.record.kind==='PROBLEM'?'FONT':'FRENCH',{
+      ...previous,gradeEverEstablished:previous.gradeEverEstablished||history.some(h=>h.event.gradeEverEstablished),
+      qualityEverEstablished:previous.qualityEverEstablished||history.some(h=>h.event.qualityEverEstablished)});
+    const next={...state,ratingAuthority};return {...next,record:resolveRecordState(next)};
+  }
+  async consensusHistory(raw:unknown):Promise<CoreReceipt>{
+    const event=ConsensusHistoryEventV1Schema.parse(raw);
+    return this.mutate({id:'service:rockdb-community',decisionId:event.contract},event.eventId,event,async client=>{
+      const state=await this.load(client,event.climbId);
+      if(!state||!['PROBLEM','ROUTE','PITCH'].includes(state.record.kind))throw new CoreUnavailable('Climb unavailable');
+      const old=(await client.query('SELECT event FROM climbing.consensus_history_events WHERE event_id=$1',[event.eventId])).rows[0];
+      if(old&&canonicalValue(old.event)!==canonicalValue(event))throw new CoreConflict('DELIVERY_CONFLICT','Consensus history cannot change');
+      if(!old)await client.query('INSERT INTO climbing.consensus_history_events(event_id,climb_id,event) VALUES($1,$2,$3)',[event.eventId,event.climbId,JSON.stringify(event)]);
+      const next=await this.communityRatingState(client,state),unchanged=canonicalValue(next.ratingAuthority)===canonicalValue(state.ratingAuthority);
+      return {state:unchanged?state:next,operation:'COMMUNITY_VOTE',aliases:[],unchanged};
+    });
+  }
+  async communityVote(raw:unknown):Promise<CoreReceipt>{
+    const event=CommunityVoteEventV1Schema.parse(raw),sha=digest(event);
+    return this.mutate({id:'service:rockdb-community',decisionId:'rocksuite.community-vote.v1'},event.eventId,event,async client=>{
+      const state=await this.load(client,event.climbId);
+      if(!state||!['PROBLEM','ROUTE','PITCH'].includes(state.record.kind))throw new CoreUnavailable('Climb unavailable');
+      if(event.scale!==(state.record.kind==='PROBLEM'?'FONT':'FRENCH'))throw new CoreConflict('DELIVERY_CONFLICT','Vote scale differs from climb discipline');
+      const old=(await client.query(`SELECT payload_sha256 FROM climbing.community_vote_events WHERE
+        event_id=$1 OR (climb_id=$2 AND voter_id=$3 AND revision=$4)`,[event.eventId,event.climbId,event.voterId,event.revision])).rows;
+      if(old.some(row=>row.payload_sha256!==sha))throw new CoreConflict('DELIVERY_CONFLICT','A vote revision cannot change');
+      if(!old.length)await client.query(`INSERT INTO climbing.community_vote_events(event_id,climb_id,voter_id,revision,payload_sha256,event)
+        VALUES($1,$2,$3,$4,$5,$6)`,[event.eventId,event.climbId,event.voterId,event.revision,sha,JSON.stringify(event)]);
+      const next=await this.communityRatingState(client,state);
+      const unchanged=canonicalValue(next.ratingAuthority)===canonicalValue(state.ratingAuthority);
+      return {state:unchanged?state:next,operation:'COMMUNITY_VOTE',aliases:[],unchanged};
+    });
+  }
   private readonly explorerCache=new Map<string,{sequence:string;builtAt:number;settled:boolean;value:Promise<ClimbingExplorerIndex>}>();
   private explorerBuild:Promise<unknown>=Promise.resolve();
   /** How long a snapshot is still served when only service deliveries changed the graph since it was built. A
@@ -235,7 +281,7 @@ export class ClimbingStore{
     }
     if(cached&&cached.sequence!==sequence&&cached.settled&&Date.now()-cached.builtAt<ClimbingStore.SERVICE_STALENESS_MS&&
       !(await this.pool.query(`SELECT EXISTS(SELECT 1 FROM climbing.changes WHERE sequence>$1::bigint AND sequence<=$2::bigint
-        AND actor NOT LIKE 'service:%') human`,[cached.sequence,sequence])).rows[0].human)
+        AND (actor NOT LIKE 'service:%' OR actor='service:rockdb-community')) human`,[cached.sequence,sequence])).rows[0].human)
       return cached.value;
     if(cached?.sequence!==sequence){
       // Audience scopes stay separate, but only one snapshot is built at a
@@ -271,7 +317,7 @@ export class ClimbingStore{
       // instead of scanning unrelated retained fact payloads for each snapshot.
       const rows=(await client.query(`SELECT state->'record' record,updated_at,
         coalesce((state->>'createdByHuman')::boolean,false) created_by_human,
-        jsonb_path_query_array(state,'$.contributions[*].fields.sources[*]') source_references,
+        jsonb_path_query_array(state,'$.contributions[*].fields.sources[*]')||jsonb_path_query_array(state,'$.priorEditions[*].fields.sources[*]') source_references,
         (EXISTS(SELECT 1 FROM climbing.changes c JOIN climbing.changes previous
           ON previous.record_id=c.record_id AND previous.revision=c.revision-1
           WHERE c.record_id=r.id
@@ -435,7 +481,8 @@ export class ClimbingStore{
       const rows=(await client.query(`SELECT DISTINCT r.id,r.state FROM climbing.climb_heads h JOIN climbing.records r ON r.id=h.climb_id
         WHERE h.operation='UPSERT' AND r.state#>>'{record,stage}'<>'ARCHIVED' AND ($1::uuid IS NULL OR h.source_id=$1) LIMIT 100001`,[sourceId])).rows;
       if(rows.length>100000)throw Error('Climb inventory exceeds its bound');
-      const complete=rows.filter(r=>missingClimbElements(RecordStateSchema.parse(r.state).record).length===0).length;
+      const graph=new Map([...(await this.loadGraph(client))].map(([id,state])=>[id,state.record]));
+      const complete=rows.filter(r=>{const record=graph.get(r.id)!;return isClimbComplete({...record,media:mediaForRecord(record,graph)});}).length;
       const through=String((await client.query('SELECT coalesce(max(sequence),0)::text value FROM climbing.changes')).rows[0].value);
       await client.query('COMMIT');
       return {contract:'rocksuite.import-summary.v1' as const,sourceId,imported:rows.length,complete,incomplete:rows.length-complete,through};
@@ -469,7 +516,7 @@ export class ClimbingStore{
         boundaryRecords,
         records:[...selected].flatMap(id=>{const s=states.get(id);return s?[{...s,
           independent:s.createdByHuman||Object.keys(s.corrections).length>0||s.contributions.some(c=>!c.withdrawn&&!isClimbSourceContribution(c.key,sourceId,c.fields))}]:[];}),heads,
-        imports:heads.filter(h=>h.operation==='UPSERT').flatMap(h=>{const r=states.get(h.climb_id)?.record;return r&&r.stage!=='ARCHIVED'?[{id:r.id,complete:missingClimbElements(r).length===0}]:[];})};
+        imports:heads.filter(h=>h.operation==='UPSERT').flatMap(h=>{const r=states.get(h.climb_id)?.record;return r&&r.stage!=='ARCHIVED'?[{id:r.id,complete:isClimbComplete({...r,media:mediaForRecord(r,new Map([...states].map(([id,s])=>[id,s.record])))})}]:[];})};
       await client.query('COMMIT');return result;
     }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
   }
@@ -478,6 +525,11 @@ export class ClimbingStore{
     const prefix='rocksuite:'+payload.sourceId+':';
     for(const input of payload.records){
       if(payload.operation==='WITHDRAW'&&input.id!==payload.climbId)continue;
+      if(input.referenceRevision!==undefined){const existing=current.get(input.id)?.record;
+        if(!existing||existing.revision!==input.referenceRevision||existing.kind!==input.fields.kind||existing.parentId!==input.fields.parentId)
+          throw new CoreConflict('SOURCE_REVISION_CONFLICT','Referenced container changed after assembly');
+        continue;
+      }
       const resolved=aliases.get(input.id)??input.id;
       if(resolved!==input.id)throw new CoreConflict('DELIVERY_CONFLICT','Resolve the permanent climb identity before delivery');
       for(const alias of new Set([input.id,...input.aliases])){
@@ -496,7 +548,8 @@ export class ClimbingStore{
           throw new CoreConflict('SOURCE_REVISION_CONFLICT','The producer must reconcile its retained contributions');
       }
       const claim={key:prefix+input.id,revision:input.revision,withdrawn:payload.operation==='WITHDRAW'&&input.id===payload.climbId,
-        fields:input.fields,claimIds:input.evidenceIds};
+        fields:input.fields,claimIds:input.evidenceIds,...(input.publicationDate!==undefined?{publicationDate:input.publicationDate}:{}),
+        ...(input.assertedFields?{assertedFields:input.assertedFields}:{})};
       const previous=before?.contributions.find(c=>c.key===claim.key);
       // A neighbour can carry an older, unchanged shared parent. It cannot overwrite a newer contribution.
       if(previous&&previous.revision>claim.revision){
@@ -531,6 +584,8 @@ export class ClimbingStore{
     }
     if(payload.operation==='UPSERT')assertImportedBoundaries([...new Map([...current,...changed]).values()].map(s=>s.record),new Set(payload.records.map(r=>r.id)));
     await this.persistGraph(client,{id:'service:rockingest',decisionId:payload.assembly.id},payload.idempotencyKey,current,changed,adopted,'CLIMB_DELIVERY');
+    const graph=new Map([...current,...changed].map(([id,s])=>[id,s.record])),record=graph.get(payload.climbId)!;
+    return isClimbComplete({...record,media:mediaForRecord(record,graph)});
   }
   async withdrawSource(client:PoolClient,actor:CoreActor,mutationId:string,current:Map<string,RecordState>,changed:Map<string,RecordState>){
     await this.persistGraph(client,actor,mutationId,current,changed,new Map(),'SOURCE_WITHDRAWAL');
@@ -558,7 +613,7 @@ export class ClimbingStore{
     for(const [id,initial] of changed){
       let state=initial;
       const references=new Set<string>();
-      for(const fields of [state.record,state.corrections,...(state.derivations?[state.derivations]:[]),...state.contributions.map(c=>c.fields)])
+      for(const fields of [state.record,state.corrections,...(state.derivations?[state.derivations]:[]),...state.contributions.map(c=>c.fields),...(state.priorEditions??[]).map(c=>c.fields)])
         for(const ref of [...ropedReferences(fields),...characteristicReferences(fields),fields.parentId,fields.sectorId,fields.parkingId,...fields.sectorIds??[],...fields.segmentIds??[],
           ...fields.media?.flatMap(m=>[...m.problemIds,...m.presentation?.routes.map(r=>r.problemId)??[]])??[]])if(ref)references.add(ref);
       for(const ref of references){const target=aliases.get(ref);if(target&&target!==ref)state=replaceRecordReferences(state,ref,target);}
@@ -572,17 +627,23 @@ export class ClimbingStore{
   async importFindings(raw:unknown,visibilities:readonly Visibility[]|null){return listImportFindings(this.pool,raw,visibilities);}
   private async persistGraph(client:PoolClient,actor:CoreActor,mutationId:string,current:Map<string,RecordState>,
     changed:Map<string,RecordState>,adopted:Map<string,string>,operation:string,identitySeed=mutationId){
+    // A factual discipline correction changes the grade scale, not the people
+    // who voted or the permanent consensus lock. Re-evaluate actual votes.
+    for(const [id,state] of changed)if(current.has(id)&&current.get(id)!.record.kind!==state.record.kind){
+      const resolved=await this.communityRatingState(client,state);
+      changed.set(id,{...resolved,record:{...resolved.record,revision:state.record.revision}});
+    }
     // Reject an explicitly incompatible container parent before the automatic
     // grouper can fill missing context. This applies to every command path.
     const proposed=new Map([...current,...changed]);
     for(const {record} of changed.values())if(record.parentId&&['REGION','AREA','SECTOR'].includes(record.kind)){
       const parent=proposed.get(record.parentId)?.record;
-      if(record.kind==='REGION'||parent?.kind!==(record.kind==='AREA'?'REGION':'AREA'))
+      if(record.kind==='REGION'||!parent||!(record.kind==='AREA'?['REGION']:['AREA','REGION']).includes(parent.kind))
         throw new CoreConflict('DELIVERY_CONFLICT','Containers require the immediate parent level: region, area, sector');
     }
     const redirects=new Map<string,string>();
     const policy=(await client.query('SELECT policy FROM climbing.grouping_policy_revisions ORDER BY revision DESC LIMIT 1')).rows[0];
-    if(policy&&!['CLIMB_DELIVERY','SOURCE_WITHDRAWAL'].includes(operation)){
+    if(policy&&!['CLIMB_DELIVERY','SOURCE_WITHDRAWAL','COMMUNITY_VOTE'].includes(operation)){
       const grouped=await reconcileAutomaticGrouping(new Map([...current,...changed]),GroupingPolicySchema.parse(policy.policy).distances,
         new PostgisGroupingGeometry(client),this.groupingIdentity(identitySeed),redirects,
         operation==='GROUPING_POLICY'?undefined:geographicChanges(current,changed),current);
@@ -591,6 +652,11 @@ export class ClimbingStore{
         if(!current.has(id))adopted.set(id,id);
       }
     }
+    if(!['CLIMB_DELIVERY','SOURCE_WITHDRAWAL','COMMUNITY_VOTE'].includes(operation))
+      for(const [id,state] of completePhysicalHierarchy(new Map([...current,...changed]),this.groupingIdentity(identitySeed))){
+        changed.set(id,{...state,record:{...state.record,revision:(current.get(id)?.record.revision??0)+1}});
+        if(!current.has(id))adopted.set(id,id);
+      }
     // Moving an authored rock or container also moves its climbs' explicit
     // organisational ancestry. This is an editor command, never source assembly.
     if(!['CLIMB_DELIVERY','SOURCE_WITHDRAWAL'].includes(operation)){
@@ -793,7 +859,7 @@ export class ClimbingStore{
       const existing=current.record.media.find(media=>media.id===proof.media.id);
       if(existing?.provider&&existing.provider!==request.provider)throw new CoreConflict('DELIVERY_CONFLICT','The media identity belongs to another provider');
       const media=[...current.record.media.filter(media=>media.id!==proof.media.id),{...proof.media,visibility:request.visibility}];
-      return {state:editRecord(current,{mutationId:request.mutationId,expectedRevision:request.expectedRevision,patch:{media},reset:[]}),
+      return {state:editRecord(current,{mutationId:request.mutationId,expectedRevision:request.expectedRevision,patch:{media},reset:[]},[proof.media]),
         operation:'MEDIA',aliases:[],evidence:proof};
     });
   }
@@ -809,7 +875,11 @@ export class ClimbingStore{
       const current=await this.loadGraph(client);
       const source=current.get(request.sourceId),target=current.get(request.targetId);
       if(!source||!target||source.record.stage==='ARCHIVED'||target.record.stage==='ARCHIVED')throw new CoreUnavailable('Record unavailable');
-      const merged=replaceRecordReferences(mergeRecordStates(target,source,request),request.sourceId,request.targetId);
+      const beforeAliases=(await client.query('SELECT alias,record_id FROM climbing.aliases WHERE record_id=ANY($1::text[]) ORDER BY alias',[[request.sourceId,request.targetId]])).rows;
+      const beforeHeads=(await client.query('SELECT * FROM climbing.climb_heads WHERE climb_id=ANY($1::text[]) OR $2=ANY(context_ids) ORDER BY source_id,climb_id',[[request.sourceId,request.targetId],request.sourceId])).rows;
+      const combined=replaceRecordReferences(mergeRecordStates(target,source,request),request.sourceId,request.targetId);
+      const resolved=await this.communityRatingState(client,combined,[request.sourceId]);
+      const merged={...resolved,record:{...resolved.record,revision:target.record.revision+1}};
       const changed=new Map<string,RecordState>();changed.set(request.targetId,merged);
       changed.set(request.sourceId,{...source,record:{...source.record,stage:'ARCHIVED',revision:source.record.revision+1},
         corrections:{...source.corrections,stage:'ARCHIVED'}});
@@ -830,9 +900,92 @@ export class ClimbingStore{
           [sourceId,request.targetId,head.revision,head.revision_id,versions.some(h=>h.operation==='UPSERT')?'UPSERT':'WITHDRAW',contexts]);
       }
       await client.query('UPDATE climbing.aliases SET record_id=$2 WHERE record_id=$1',[request.sourceId,request.targetId]);
+      const afterAliases=(await client.query('SELECT alias,record_id FROM climbing.aliases WHERE record_id=ANY($1::text[]) ORDER BY alias',[[request.sourceId,request.targetId]])).rows;
+      const afterHeads=(await client.query('SELECT * FROM climbing.climb_heads WHERE (source_id::text,climb_id) IN (SELECT source_id,climb_id FROM jsonb_to_recordset($1::jsonb) AS h(source_id text,climb_id text)) OR climb_id=ANY($2::text[]) ORDER BY source_id,climb_id',
+        [JSON.stringify(beforeHeads),[request.sourceId,request.targetId]])).rows;
+      await client.query('INSERT INTO climbing.identity_merges(mutation_id,source_id,target_id,before_state,after_state,evidence) VALUES($1,$2,$3,$4,$5,$6)',
+        [request.mutationId,request.sourceId,request.targetId,
+          JSON.stringify({records:[...changed.keys()].flatMap(id=>current.has(id)?[current.get(id)]:[]),aliases:beforeAliases,heads:beforeHeads}),
+          JSON.stringify({records:[...changed.values()],aliases:afterAliases,heads:afterHeads}),
+          JSON.stringify(identityMatches([source.record,target.record])[0]??{confidence:'EXPLICIT',decisionId:actor.decisionId})]);
       const response={record:changed.get(request.targetId)!.record,sequence,replayed:false};
       await client.query('INSERT INTO climbing.mutations(actor,mutation_id,request_sha256,response,authorization_decisions) VALUES($1,$2,$3,$4,$5)',
         [actor.id,request.mutationId,sha,JSON.stringify(response),JSON.stringify(actor.authorizations??[])]);
+      await client.query('COMMIT');return response;
+    }catch(error){await client.query('ROLLBACK').catch(()=>undefined);throw error;}finally{client.release();}
+  }
+  /** Bounded owner pass. Only corroborated matches without human conflicts are
+   * merged; revisions are checked again inside the normal merge transaction. */
+  async reconcileIdentities(){
+    if(!(await this.pool.query('SELECT 1 FROM climbing.contract_activation WHERE version=2 AND active')).rowCount)return 0;
+    const through=(await this.pool.query("SELECT coalesce(max(sequence),0)::text through FROM climbing.changes WHERE operation<>'COMMUNITY_VOTE'")).rows[0].through;
+    if(through===this.identityThrough)return 0;
+    const reversed=(await this.pool.query(`SELECT coalesce(s.record_id,m.source_id) source_id,coalesce(t.record_id,m.target_id) target_id
+      FROM climbing.identity_merge_reversals r JOIN climbing.identity_merges m ON m.mutation_id=r.merge_id
+      LEFT JOIN climbing.aliases s ON s.alias=m.source_id LEFT JOIN climbing.aliases t ON t.alias=m.target_id LIMIT 100001`)).rows;
+    if(reversed.length>100000)throw Error('Identity reversal bound exceeded');
+    const excluded=new Set(reversed.map(r=>[r.source_id,r.target_id].sort().join('\0')));
+    const rows=(await this.pool.query("SELECT state FROM climbing.records WHERE state#>>'{record,stage}'<>'ARCHIVED' ORDER BY id LIMIT 50001")).rows;
+    if(rows.length>50000)throw Error('Identity matching bound exceeded');
+    const states=new Map(rows.map(row=>{const s=RecordStateSchema.parse(row.state);return [s.record.id,s];}));
+    let count=0;
+    for(const match of identityMatches([...states.values()].map(s=>s.record)).filter(m=>m.confidence==='CORROBORATED'&&!excluded.has([m.leftId,m.rightId].sort().join('\0'))).slice(0,10)){
+      const a=states.get(match.leftId)!,b=states.get(match.rightId)!;
+      const [target,source]=b.createdByHuman&&!a.createdByHuman?[b,a]:[a,b];
+      const h=digest(['rocksuite.identity.v2',target.record.id,target.record.revision,source.record.id,source.record.revision]);
+      const mutationId=`${h.slice(0,8)}-${h.slice(8,12)}-5${h.slice(13,16)}-a${h.slice(17,20)}-${h.slice(20,32)}`;
+      try{await this.merge({id:'service:identity-v2',decisionId:'corroborated:'+digest(match.evidence)},
+        {mutationId,sourceId:source.record.id,targetId:target.record.id,expectedSourceRevision:source.record.revision,
+          expectedTargetRevision:target.record.revision,choices:{}});count++;}
+      catch(error){if(!(error instanceof CoreConflict||error instanceof CoreUnavailable))throw error;}
+    }
+    this.identityThrough=through;return count;
+  }
+  /** Reversal is preview-bound and refuses to overwrite intervening work. The
+   * retained snapshots also support explicit review when a simple reversal is
+   * no longer possible. Votes remain immutable and permanent locks survive. */
+  async reverseMerge(mutationId:string,mergeId:string,expectedSha?:string){
+    const client=await this.pool.connect(),actor={id:'service:identity-reversal',decisionId:'operator:'+mutationId};
+    try{
+      await client.query('BEGIN');await client.query("SET LOCAL statement_timeout='30s'");
+      await client.query("SELECT pg_advisory_xact_lock(hashtextextended('climbing:write',0))");
+      const prior=(await client.query('SELECT response FROM climbing.mutations WHERE actor=$1 AND mutation_id=$2',[actor.id,mutationId])).rows[0];
+      if(prior){if(prior.response.mergeId!==mergeId)throw Error('Reversal mutation conflict');await client.query('COMMIT');return {...prior.response,replayed:true};}
+      const audit=(await client.query('SELECT * FROM climbing.identity_merges WHERE mutation_id=$1',[mergeId])).rows[0];
+      if(!audit|| (await client.query('SELECT 1 FROM climbing.identity_merge_reversals WHERE merge_id=$1',[mergeId])).rowCount)throw Error('Merge unavailable for reversal');
+      const before=audit.before_state as {records:RecordState[];aliases:{alias:string;record_id:string}[];heads:Record<string,unknown>[]};
+      const after=audit.after_state as typeof before,current=await this.loadGraph(client);
+      if(after.records.some(s=>canonicalValue(current.get(s.record.id))!==canonicalValue(s)))throw Error('Merge has subsequent record changes; explicit reconciliation is required');
+      const aliases=(await client.query('SELECT alias,record_id FROM climbing.aliases WHERE record_id=ANY($1::text[]) ORDER BY alias',[[audit.source_id,audit.target_id]])).rows;
+      const heads=(await client.query('SELECT * FROM climbing.climb_heads WHERE (source_id::text,climb_id) IN (SELECT source_id,climb_id FROM jsonb_to_recordset($1::jsonb) AS h(source_id text,climb_id text)) OR climb_id=ANY($2::text[]) ORDER BY source_id,climb_id',
+        [JSON.stringify(after.heads),[audit.source_id,audit.target_id]])).rows;
+      if(canonicalValue(aliases)!==canonicalValue(after.aliases)||canonicalValue(JSON.parse(JSON.stringify(heads)))!==canonicalValue(after.heads))
+        throw Error('Merge has subsequent identity or source deliveries; explicit reconciliation is required');
+      const sha=digest({mergeId,before,after}),preview={mergeId,mutationId,sha,records:after.records.map(s=>s.record.id),applied:false,replayed:false};
+      if(!expectedSha){await client.query('ROLLBACK');return preview;}
+      if(expectedSha!==sha)throw Error('Reversal preview changed');
+      await client.query('DELETE FROM climbing.aliases WHERE record_id=ANY($1::text[])',[[audit.source_id,audit.target_id]]);
+      for(const alias of before.aliases)await client.query('INSERT INTO climbing.aliases(alias,record_id) VALUES($1,$2)',[alias.alias,alias.record_id]);
+      await client.query('DELETE FROM climbing.climb_heads WHERE (source_id::text,climb_id) IN (SELECT source_id,climb_id FROM jsonb_to_recordset($1::jsonb) AS h(source_id text,climb_id text))',[JSON.stringify(after.heads)]);
+      for(const h of before.heads)await client.query('INSERT INTO climbing.climb_heads(source_id,climb_id,revision,revision_id,operation,context_ids) VALUES($1,$2,$3,$4,$5,$6)',
+        [h.source_id,h.climb_id,h.revision,h.revision_id,h.operation,h.context_ids]);
+      const changed=new Map<string,RecordState>();
+      const merged=current.get(audit.target_id)?.ratingAuthority;
+      for(const old of before.records){
+        let restored=RecordStateSchema.parse(old);
+        if([audit.source_id,audit.target_id].includes(old.record.id)){
+          if(merged)restored={...restored,ratingAuthority:{...merged,
+            gradeEverEstablished:Boolean(merged.gradeEverEstablished||restored.ratingAuthority?.gradeEverEstablished),
+            qualityEverEstablished:Boolean(merged.qualityEverEstablished||restored.ratingAuthority?.qualityEverEstablished)}};
+          restored=await this.communityRatingState(client,restored);
+        }
+        changed.set(old.record.id,{...restored,record:{...restored.record,revision:current.get(old.record.id)!.record.revision+1}});
+      }
+      if(after.records.some(s=>!changed.has(s.record.id)))throw Error('Merge created derived records; explicit reconciliation is required');
+      await this.persistGraph(client,actor,mutationId,current,changed,new Map(),'MERGE');
+      await client.query('INSERT INTO climbing.identity_merge_reversals(mutation_id,merge_id) VALUES($1,$2)',[mutationId,mergeId]);
+      const response={...preview,applied:true};
+      await client.query('INSERT INTO climbing.mutations(actor,mutation_id,request_sha256,response) VALUES($1,$2,$3,$4)',[actor.id,mutationId,sha,JSON.stringify(response)]);
       await client.query('COMMIT');return response;
     }catch(error){await client.query('ROLLBACK').catch(()=>undefined);throw error;}finally{client.release();}
   }
@@ -895,7 +1048,7 @@ export class ClimbingStore{
   }
   private async normalizeAliases(client:PoolClient,state:RecordState):Promise<RecordState>{
     const references=new Set<string>();
-    for(const fields of [state.record,state.corrections,...(state.derivations?[state.derivations]:[]),...state.contributions.map(c=>c.fields)]){
+    for(const fields of [state.record,state.corrections,...(state.derivations?[state.derivations]:[]),...state.contributions.map(c=>c.fields),...(state.priorEditions??[]).map(c=>c.fields)]){
       for(const id of [...ropedReferences(fields),...characteristicReferences(fields),fields.parentId,fields.sectorId,fields.parkingId,...fields.sectorIds??[],...fields.segmentIds??[],
         ...fields.media?.flatMap(m=>[...m.problemIds,...m.presentation?.routes.map(r=>r.problemId)??[]])??[]])if(id)references.add(id);
     }
@@ -905,6 +1058,8 @@ export class ClimbingStore{
   }
   private async authorizeWrite(client:PoolClient,actor:CoreActor,records:readonly ClimbingRecord[],created:ReadonlySet<string>=new Set()){
     if(!actor.scope)return; // Authenticated source producers use their separate approval boundary.
+    if(!(await client.query('SELECT active FROM climbing.contract_activation WHERE version=2')).rows[0]?.active)
+      throw new CoreUnavailable('Coordinated contract migration is not yet active');
     if(records.some(record=>record.media.some(media=>media.visibility&&!actor.scope!.includes(media.visibility))))
       throw new CoreUnavailable('Record unavailable');
     const ids=[...new Set(records.flatMap(record=>[...ropedReferences(record),...characteristicReferences(record),record.id,record.parentId,record.sectorId,record.parkingId,
@@ -945,3 +1100,4 @@ export class ClimbingStore{
     }catch(error){await client.query('ROLLBACK').catch(()=>undefined);throw error;}finally{client.release();}
   }
 }
+import {identityMatches} from '../../../dist/climbing/identity-policy.js';

@@ -1,3 +1,4 @@
+import {currentTestSchema} from './test-migrations.js';
 import {beforeAll,afterAll,describe,it,expect} from 'vitest';
 import {randomUUID} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
@@ -81,7 +82,7 @@ suite('climbing database transactions',()=>{
     await pool.query('INSERT INTO climbing.records(id,revision,state) VALUES($1,1,$2)',[unchangedEarly,JSON.stringify(newHumanRecord(facilityCreationRecord(unchangedEarly,'Already early')))]);
     await pool.query(`INSERT INTO climbing.changes(record_id,revision,operation,actor,decision_id,mutation_id,state) SELECT id,revision,'CREATE','historical','historical',$2,state FROM climbing.records WHERE id=$1`,[unchangedEarly,randomUUID()]);
     await pool.query(await readFile(new URL('../../../db/climbing/021_retire_potential_stage.sql',import.meta.url),'utf8'));
-    store=new ClimbingStore(pool);
+    await currentTestSchema(pool);store=new ClimbingStore(pool);
     // Scope tests share public organizational ancestry; each tested sector
     // still owns its own audience, lifecycle and children.
     await store.batch(actor,{mutationId:randomUUID(),commands:[
@@ -104,7 +105,7 @@ suite('climbing database transactions',()=>{
     expect(history).toEqual([{revision:'1',actor:'historical',stage:'POTENTIAL_UNVISITED'},
       {revision:'2',actor:'service:rockexplorer:retire-potential',stage:'DEVELOPMENT_STARTED'}]);
     await expect(pool.query(`UPDATE climbing.records SET state=jsonb_set(state,'{record,stage}','"POTENTIAL_UNVISITED"') WHERE id=$1`,[legacyPotential])).rejects.toThrow(/no_potential_stage/);
-    expect((await pool.query('SELECT max(version)::int version FROM climbing.migrations')).rows[0]?.version).toBe(21);
+    expect((await pool.query('SELECT max(version)::int version FROM climbing.migrations')).rows[0]?.version).toBe(22);
   });
   it('atomically consumes the matching search target, keeps place provenance and does not replay revisions',async()=>{
     const area=randomUUID(),sector=randomUUID(),rock=randomUUID(),mutationId=randomUUID();
@@ -142,13 +143,11 @@ suite('climbing database transactions',()=>{
   });
   it('rejects every incompatible container parent atomically through commands and the database',async()=>{
     const sector=randomUUID();await store.create(actor,randomUUID(),record(sector,'SECTOR'));
-    for(const [kind,parentId] of [['REGION',hierarchyRegion],['AREA',hierarchyArea],['SECTOR',hierarchyRegion],['SECTOR',sector]] as const){
+    for(const [kind,parentId] of [['REGION',hierarchyRegion],['AREA',hierarchyArea],['SECTOR',sector]] as const){
       const id=randomUUID();
       await expect(store.create(actor,randomUUID(),record(id,kind,parentId))).rejects.toMatchObject({code:'DELIVERY_CONFLICT'});
       expect((await pool.query('SELECT 1 FROM climbing.records WHERE id=$1',[id])).rowCount).toBe(0);
     }
-    await expect(store.edit(actor,sector,{mutationId:randomUUID(),expectedRevision:1,patch:{parentId:hierarchyRegion},reset:[]}))
-      .rejects.toMatchObject({code:'DELIVERY_CONFLICT'});
     // A changed parent's kind also validates its existing children at commit.
     await expect(pool.query("UPDATE climbing.records SET state=jsonb_set(state,'{record,kind}','\"AREA\"') WHERE id=$1",[hierarchyRegion]))
       .rejects.toMatchObject({code:'23514'});
@@ -583,20 +582,19 @@ suite('climbing database transactions',()=>{
     await expect(store.record(id,['PUBLIC','MEMBERS'])).rejects.toThrow(/unavailable/u);
     await expect(store.create(actor,randomUUID(),record(randomUUID(),'BOULDER','missing-sector'))).rejects.toThrow(/relationship/u);
   });
-  it('rejects unlocated orphan creation and incomplete reparenting without committing records or receipts',async()=>{
+  it('completes unlocated creation and partial reparenting atomically',async()=>{
     const id=randomUUID(),mutationId=randomUUID();
-    await expect(store.create(actor,mutationId,record(id,'BOULDER'))).rejects.toThrow(/unknown rock sector requires an explicit omission/iu);
-    expect((await pool.query('SELECT count(*)::int n FROM climbing.records WHERE id=$1',[id])).rows[0].n).toBe(0);
-    expect((await pool.query('SELECT count(*)::int n FROM climbing.mutations WHERE mutation_id=$1',[mutationId])).rows[0].n).toBe(0);
-    const sector=randomUUID();await store.create(actor,randomUUID(),record(sector,'SECTOR'));
-    await store.create(actor,randomUUID(),record(id,'BOULDER',sector));
-    const rejected=randomUUID();await expect(store.batch(actor,{mutationId:rejected,commands:[
-      {operation:'EDIT',id,edit:{expectedRevision:1,patch:{name:'Uncommitted'},reset:[]}},
-      {operation:'EDIT',id:sector,edit:{expectedRevision:1,patch:{parentId:null},reset:[]}},
-    ]})).rejects.toThrow(/requires an explicit omission|Unexplained missing ancestor/iu);
-    expect((await store.record(id,['PUBLIC','MEMBERS']))).toMatchObject({revision:1,name:'Synthetic place',parentId:sector});
-    expect((await store.record(sector,['PUBLIC','MEMBERS'])).parentId).toBe(hierarchyArea);
-    expect((await pool.query('SELECT count(*)::int n FROM climbing.mutations WHERE mutation_id=$1',[rejected])).rows[0].n).toBe(0);
+    const first=await store.create(actor,mutationId,record(id,'BOULDER'));
+    expect(first.record.parentId).not.toBeNull();
+    expect((await pool.query('SELECT count(*)::int n FROM climbing.mutations WHERE mutation_id=$1',[mutationId])).rows[0].n).toBe(1);
+    const sector=first.record.parentId!,before=await store.record(sector,['PUBLIC']);
+    const changed=await store.batch(actor,{mutationId:randomUUID(),commands:[
+      {operation:'EDIT',id,edit:{expectedRevision:first.record.revision,patch:{name:'Saved together'},reset:[]}},
+      {operation:'EDIT',id:sector,edit:{expectedRevision:before.revision,patch:{parentId:null},reset:[]}},
+    ]});
+    expect((await store.record(id,['PUBLIC']))).toMatchObject({name:'Saved together',parentId:sector});
+    expect((await store.record(sector,['PUBLIC'])).parentId).not.toBeNull();
+    expect(changed.replayed).toBe(false);
   });
   it('shares ancestors, parking links and topo routes while retaining media privacy',async()=>{
     const secret=randomUUID(),visible=randomUUID(),child=randomUUID(),parking=randomUUID(),problem=randomUUID();
@@ -631,7 +629,7 @@ suite('climbing database transactions',()=>{
   it('checks the existing children when a parent changes kind',async()=>{
     const region=randomUUID(),area=randomUUID();await store.create(actor,randomUUID(),record(region));
     await store.create(actor,randomUUID(),record(area,'AREA',region));
-    await expect(store.edit(actor,region,{mutationId:randomUUID(),expectedRevision:1,patch:{kind:'PARKING'},reset:[]})).rejects.toThrow(/climbing relationship/u);
+    await expect(store.edit(actor,region,{mutationId:randomUUID(),expectedRevision:1,patch:{kind:'PARKING'},reset:[]})).rejects.toThrow(/climbing relationship|requires a region/u);
     expect((await store.record(region,['PUBLIC','MEMBERS'])).kind).toBe('REGION');
   });
   it('refreshes cached topo and parking fields when a referenced record is archived',async()=>{

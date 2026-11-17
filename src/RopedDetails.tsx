@@ -36,9 +36,9 @@ export function RopedDetails({item,related=[],onSelect,section='all'}:{item:Item
     <ul>{roped.equipmentObservations.map((o,i)=><li key={i}><time dateTime={o.observedAt}>{o.observedAt.slice(0,10)}</time> — {o.note}</li>)}</ul></>:null}
   {route?<>
     {route.startDirections?<><Typography.Title level={5}>{t('Route start')}</Typography.Title><p style={{whiteSpace:'pre-wrap'}}>{route.startDirections}</p></>:null}
-    <Space wrap><Typography.Title level={5} style={{margin:0}}>{t('Pitches')}</Typography.Title>
+    {route.pitchIds.length>0||(route.statedPitchCount??1)>1?<Space wrap><Typography.Title level={5} style={{margin:0}}>{t('Pitches')}</Typography.Title>
       {typeof item.details.pitchCount==='number'?<Tag>{item.details.pitchCount}</Tag>:null}
-      {!route.pitchSequenceComplete?<Tag>{t('Pitch sequence incomplete')}</Tag>:null}</Space>
+      {!route.pitchSequenceComplete?<Tag>{t('Pitch sequence incomplete')}</Tag>:null}</Space>:null}
     <ol>{route.pitchIds.map((id,index)=>{const pitch=byId.get(id);return <li key={id}>
       {pitch?<RopedSymbol protectionStyle={(pitch.details.roped as {protectionStyle?:unknown}|undefined)?.protectionStyle} size={32}/>:null}
       {onSelect?<Button type="link" onClick={()=>onSelect(id)}>{pitch?.name??`${t('Pitch')} ${index+1}`}</Button>:pitch?.name??`${t('Pitch')} ${index+1}`}

@@ -1,3 +1,4 @@
+import {currentTestSchema} from './test-migrations.js';
 import {randomUUID} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import {beforeAll,afterAll,describe,it,expect} from 'vitest';
@@ -54,7 +55,7 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
       '007_editor_evidence.sql','008_grouping.sql','009_media_providers.sql','010_container_levels.sql','011_import_findings.sql',
       '012_reference_trigger_paths.sql','013_outline_reconciler.sql','014_approach_terminals.sql','015_roped_climbing.sql','016_climbing_facilities.sql','017_public_records.sql'])
       await pool.query(await readFile(new URL('../../../db/climbing/'+file,import.meta.url),'utf8'));
-    store=new ClimbingStore(pool);
+    await currentTestSchema(pool);store=new ClimbingStore(pool);
     await create(record('REGION',null,{},region));await create(record('AREA',region,{},area));await create(record('SECTOR',area,{},sector));
     boulders=[await create(boulder(sector,-8)),await create(boulder(sector,-8.001)),await create(boulder(sector,-8.0005,40.001))];
     await reconcileOutlines(pool);
