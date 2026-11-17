@@ -267,7 +267,8 @@ export class ClimbingStore{
       if(bound.count>50000||Number(bound.bytes)>64*1024*1024)throw Error('Climbing explorer exceeds its bound');
       // Approval and service synchronization do not author a record. Retain
       // actual editor history, including explicit markers from the immutable
-      // pre-cutover exports. All history lookups use existing identity indexes.
+      // pre-cutover exports. A scalar lookup uses the export's unique identity
+      // instead of scanning unrelated retained fact payloads for each snapshot.
       const rows=(await client.query(`SELECT state->'record' record,updated_at,
         coalesce((state->>'createdByHuman')::boolean,false) created_by_human,
         jsonb_path_query_array(state,'$.contributions[*].fields.sources[*]') source_references,
@@ -278,9 +279,9 @@ export class ClimbingStore{
           AND c.operation IN('EDIT','OBSERVE','MEDIA','MERGE')
           AND (c.state->'corrections' IS DISTINCT FROM previous.state->'corrections'
             OR c.operation='MERGE' AND c.state->'contributions' IS DISTINCT FROM previous.state->'contributions'))
-         OR EXISTS(SELECT 1 FROM climbing.imported_records legacy
+         OR coalesce((SELECT legacy.payload#>'{data,provenance,humanEdited}'='true'::jsonb FROM climbing.imported_records legacy
            WHERE legacy.origin='rockdb' AND legacy.legacy_id='nodes:'||r.id AND legacy.record_id=r.id
-             AND legacy.payload#>'{data,provenance,humanEdited}'='true'::jsonb)
+           ),false)
          OR EXISTS(SELECT 1 FROM climbing.imported_records legacy
            WHERE legacy.origin='rockdev' AND legacy.legacy_id IN('containers:'||r.id,'boulders:'||r.id)
              AND legacy.record_id=r.id AND legacy.payload#>>'{data,last_human_editor_id}' IS NOT NULL)) human_edited
