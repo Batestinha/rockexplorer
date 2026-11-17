@@ -181,16 +181,18 @@ try{
       assert.deepEqual(overflow,[]);await rows.first().scrollIntoViewIfNeeded();await page.screenshot({path:proof+'/'+name+'-problem-rows.png'});
       const sectorUrl=app==='rockdev'?dev.base+'/?view=map&place='+phoneSector.placeId+'&map=-9.091%2C38.439%2C16%2C0':dbBase+'/?view=map&selected='+dbId(2)+'&lng=-9.09&lat=38.44&zoom=17';
       await page.goto(sectorUrl,{waitUntil:'networkidle'});await page.locator('.rockexplorer-parking-marker').first().waitFor();
+      if(mobile){const sheet=host.locator('.explorer-panel-resize-handle');await sheet.focus();await sheet.press('ArrowDown');}
       await page.locator('.rockexplorer-parking-marker').first().click();
+      if(mobile){const sheet=host.locator('.explorer-panel-resize-handle');await sheet.focus();await sheet.press('End');}
       assert.equal(await page.locator('.explorer-panel-host:visible').getByRole('button',{name:'Open details',exact:true}).count(),0,'Owned parking must open its real details directly');
       if(app==='rockdev'){
         const approach=page.locator('.shared-approach-panel .rockexplorer-access-card--approach').first();await approach.waitFor();
-        if(mobile){const sheet=page.locator('.explorer-panel-host:visible .explorer-panel-resize-handle');await sheet.focus();await sheet.press('ArrowUp');}
         // The existing Paths workflow lists routes, with parking attached to
         // each route; selecting the map pin opens that same native workflow.
         await approach.scrollIntoViewIfNeeded();const parking=approach.locator('.approach-route-parking');
         assert.equal(await parking.count(),1,'The walking route retains its attached parking');
         assert.equal(await parking.getByRole('button',{name:'Edit',exact:true}).count(),0);await parking.getByRole('button',{name:'Route to parking',exact:true}).waitFor();
+        await approach.locator('.approach-metrics__details > summary').click();
         assert.equal(await approach.locator('.rockexplorer-access-ratings .ant-tag').count(),3);
         await approach.getByRole('button',{name:'Ratings',exact:true}).click();await page.getByRole('dialog',{name:'Approach ratings',exact:true}).waitFor();
         assert.equal(await page.getByRole('dialog').getByRole('combobox').count(),3);await page.screenshot({path:proof+'/'+name+'-ratings.png'});await page.getByRole('dialog').getByRole('button',{name:'Close',exact:true}).click();
