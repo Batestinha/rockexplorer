@@ -183,7 +183,14 @@ try{
       await page.goto(sectorUrl,{waitUntil:'networkidle'});await page.locator('.rockexplorer-parking-marker').first().waitFor();
       if(mobile){const sheet=host.locator('.explorer-panel-resize-handle');await sheet.focus();await sheet.press('ArrowDown');}
       await page.locator('.rockexplorer-parking-marker').first().click();
-      if(mobile){const sheet=host.locator('.explorer-panel-resize-handle');await sheet.focus();await sheet.press('End');}
+      if(mobile){
+        // Wait for the selected parking's panel before resizing; its mount can
+        // otherwise restore the old detent after the keyboard action.
+        if(app==='rockdb')await host.getByText('Park clear of the gate.',{exact:true}).waitFor({state:'attached'});
+        else await host.locator('.shared-approach-panel .rockexplorer-access-card--approach').first().waitFor({state:'attached'});
+        const sheet=host.locator('.explorer-panel-resize-handle');await sheet.focus();await sheet.press('End');
+        await page.waitForFunction(()=>document.querySelector('#workspace-context').dataset.sheetDetent==='near-full');
+      }
       assert.equal(await page.locator('.explorer-panel-host:visible').getByRole('button',{name:'Open details',exact:true}).count(),0,'Owned parking must open its real details directly');
       if(app==='rockdev'){
         const approach=page.locator('.shared-approach-panel .rockexplorer-access-card--approach').first();await approach.waitFor();
@@ -198,7 +205,7 @@ try{
         assert.equal(await page.getByRole('dialog').getByRole('combobox').count(),3);await page.screenshot({path:proof+'/'+name+'-ratings.png'});await page.getByRole('dialog').getByRole('button',{name:'Close',exact:true}).click();
         const overflow=await approach.evaluate(e=>e.scrollWidth>e.clientWidth+2);assert.equal(overflow,false);await approach.scrollIntoViewIfNeeded();
       }else await page.locator('.explorer-panel-host:visible').getByText('Park clear of the gate.',{exact:true}).waitFor();
-      await page.screenshot({path:proof+'/'+name+'-parking-details.png'});
+      await page.screenshot({path:proof+'/'+name+'-parking-details.png',animations:'disabled'});
       report.cases.push({name,mediaRows:4,referenceJump:true,directParking:true,passed:true});await context.close();continue;
     }
     if(app==='reference'){
