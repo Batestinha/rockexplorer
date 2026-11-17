@@ -99,6 +99,7 @@ export const portuguese:Record<string,string>={
   "people per group":"pessoas por grupo",
   "vehicles":"veículos",
   "Climbing":"Escalada",
+  "Topos":"Croquis",
   "Parking and Approach":"Estacionamento e Aproximação",
   "History":"Histórico",
   "Section":"Secção",

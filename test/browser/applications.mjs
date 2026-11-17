@@ -144,14 +144,31 @@ try{
       await page.goto(app==='rockdev'?dev.base+'/?view=map&place=30000000-0000-4000-8000-000000000099&tab=media&map=-9.09%2C38.44%2C17%2C0':dbBase+'/?view=map&selected='+dbId(3)+'&tab=media&lng=-9.09&lat=38.44&zoom=17',{waitUntil:'networkidle'});
       const host=page.locator('.explorer-panel-host:visible');await page.locator('.rockexplorer-topo-card').nth(1).waitFor();
       const sections=host.locator('.rockexplorer-place-sections').first();
-      assert.deepEqual(await sections.locator('option').allTextContents(),['Overview','Climbing','Parking and Approach','History','Sources']);
-      assert.equal(await sections.locator('select').inputValue(),'climbing','Old media links open the Climbing section');
+      assert.deepEqual(await sections.locator('.rockexplorer-place-section-buttons button').allTextContents(),['Overview','Topos','Parking and Approach','History','Sources']);
+      assert.equal(await sections.getByRole('button',{name:'Topos',exact:true}).getAttribute('aria-current'),'page','Old media links open the Topos section');
+      assert.equal(await sections.locator('select').count(),0);
+      assert.equal(await host.getByRole('button',{name:'View topo',exact:true}).count(),0);
       const chooseSection=key=>choosePlaceSection(host,key);
-      for(const section of ['overview','access','history','sources']){await chooseSection(section);assert.equal(await sections.locator('select').inputValue(),section);}
+      for(const section of ['overview','access','history','sources']){
+       await chooseSection(section);
+       assert.equal(await sections.locator('.rockexplorer-place-section-buttons button').nth(['overview','climbing','access','history','sources'].indexOf(section)).getAttribute('aria-current'),'page');
+       if(app==='rockdb'&&section==='access'){
+        await host.getByText('Park clear of the gate.',{exact:true}).waitFor();
+        assert.equal(await host.locator('.explorer-panel-title h4').innerText(),'Fixture boulder','Access stays on the selected rock');
+        assert.equal(await host.getByRole('button',{name:'Parking and Approach · Fixture sector',exact:true}).count(),0);
+       }
+      }
       await chooseSection('climbing');await page.locator('.rockexplorer-topo-card').nth(1).waitFor();
       await page.waitForFunction(()=>[...document.querySelectorAll('.rockexplorer-topo img')].length===2&&[...document.querySelectorAll('.rockexplorer-topo img')].every(i=>i.complete&&i.naturalWidth));
       const savedScroll=await page.locator('#workspace-context').evaluate(panel=>{panel.scrollTop=Math.min(240,panel.scrollHeight-panel.clientHeight);return panel.scrollTop;});
       await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+      const stickyTabs=await sections.evaluate(element=>{
+        const tabs=element.getBoundingClientRect(),header=element.closest('.explorer-detail-panel').querySelector('.explorer-panel-heading').getBoundingClientRect();
+        return {tabsTop:tabs.top,headerBottom:header.bottom,reachable:[...element.querySelectorAll('button')].every(button=>{
+          const r=button.getBoundingClientRect();return document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)?.closest('button')===button;
+        })};
+      });
+      assert(stickyTabs.tabsTop>=stickyTabs.headerBottom-2&&stickyTabs.reachable,'Sticky section buttons must remain clear of the heading and clickable: '+JSON.stringify(stickyTabs));
       await chooseSection('sources');await chooseSection('climbing');
       await page.locator('.rockexplorer-topo-card').nth(1).waitFor();
       await page.waitForFunction(saved=>Math.abs(document.querySelector('#workspace-context').scrollTop-saved)<2,savedScroll,{timeout:4000});
@@ -400,7 +417,7 @@ try{
     const areaUrl=app==='rockdev'?dev.base+'/?view=browse&place='+accessArea.placeId+'&tab=access':dbBase+'/?view=list&selected='+dbId(1)+'&tab=access';
     await page.goto(areaUrl,{waitUntil:'networkidle'});
     await page.getByText(areaParking.notes,{exact:true}).waitFor();
-    assert.equal(await page.locator('.explorer-panel-host:visible .rockexplorer-place-section-select select').inputValue(),'access');
+    assert.equal(await page.locator('.explorer-panel-host:visible .rockexplorer-place-section-buttons button').nth(2).getAttribute('aria-current'),'page');
     await page.screenshot({path:proof+'/'+name+'-area-parking.png'});
     const sectorUrl=app==='rockdev'?dev.base+'/?view=map&place='+phoneSector.placeId+'&map=-9.09%2C38.44%2C14%2C0':dbBase+'/?view=map&selected='+dbId(2)+'&lng=-9.09&lat=38.44&zoom=14';
     await page.goto(sectorUrl,{waitUntil:'networkidle'});

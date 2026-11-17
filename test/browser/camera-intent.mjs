@@ -11,7 +11,7 @@ try{
   await page.goto(server.resolvedUrls.local[0]+'camera-intent.html');await page.waitForFunction(()=>window.intentMap?.isStyleLoaded());
   await page.evaluate(()=>{const map=window.intentMap;window.intentMoves=[];const ease=map.easeTo;map.easeTo=function(options,...rest){window.intentMoves.push({from:this.getZoom(),zoom:options.zoom??this.getZoom()});return ease.call(this,options,...rest);};});
   const moves=()=>page.evaluate(()=>window.intentMoves);
-  const openAccess=async()=>{const selector=page.locator('.rockexplorer-place-section-select select');if(await selector.isVisible())await selector.selectOption('access');else await page.getByRole('button',{name:'Parking and Approach',exact:true}).click();};
+  const openAccess=()=>page.getByRole('button',{name:'Parking and Approach',exact:true}).click();
   const camera=()=>page.evaluate(()=>({zoom:window.intentMap.getZoom(),center:window.intentMap.getCenter().toArray()}));
   const settled=()=>page.waitForFunction(()=>!window.intentMap.isMoving());
   await page.getByRole('button',{name:'Select cached container'}).click();await page.waitForFunction(()=>window.intentMoves.length===1);await settled();

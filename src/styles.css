@@ -214,7 +214,8 @@
 .explorer-panel-host[hidden]{display:none!important}
 .rockexplorer-workspace .explorer-panel-host:has(.explorer-detail-panel[data-expanded=true]:not([hidden])){width:58%}
 .explorer-panel-resize-handle{display:none}
-.explorer-panel-heading{position:sticky;top:-16px;z-index:2;padding:12px 0;background:var(--rd-surface);display:grid;grid-template-columns:minmax(0,1fr) auto}
+.explorer-panel-host{--explorer-panel-heading-top:-16px}
+.explorer-panel-heading{position:sticky;top:var(--explorer-panel-heading-top,0px);z-index:3;padding:12px 0;background:var(--rd-surface);display:grid;grid-template-columns:minmax(0,1fr) auto}
 .explorer-detail-panel{padding:0}.explorer-panel-title{grid-column:1;grid-row:1;min-width:0;overflow-wrap:anywhere}.explorer-panel-heading-actions{grid-column:2;grid-row:1;flex-shrink:0}
 .explorer-panel-back{grid-column:1/-1;grid-row:2;justify-self:start;max-width:100%;height:auto;min-height:36px;white-space:normal;text-align:left}
 .explorer-panel-back>span{min-width:0;overflow-wrap:anywhere}
@@ -234,7 +235,8 @@
  .explorer-panel-resize-handle{position:sticky;top:0;z-index:4;display:flex;height:44px;min-height:44px;align-items:center;justify-content:center;background:var(--rd-surface);cursor:ns-resize;touch-action:none}
  .explorer-panel-resize-handle>span{width:40px;height:5px;border-radius:99px;background:#7f9388}
  .explorer-panel-resize-handle:focus-visible{outline:3px solid var(--rd-primary);outline-offset:-3px}
- .explorer-panel-heading{top:44px;min-height:44px;padding:2px 0 10px;align-items:center}.explorer-panel-back{min-height:44px}
+ .explorer-panel-host{--explorer-panel-heading-top:44px}
+ .explorer-panel-heading{min-height:44px;padding:2px 0 10px;align-items:center}.explorer-panel-back{min-height:44px}
  .explorer-panel-heading-actions .ant-btn{min-width:44px;min-height:44px}.explorer-panel-expand{display:none}
  .explorer-panel-host[data-sheet-detent=peek] .explorer-detail-content{display:none}
  [data-explorer-mobile-header]{position:fixed!important;top:calc(env(safe-area-inset-top) + 8px);left:max(8px,env(safe-area-inset-left));right:max(8px,env(safe-area-inset-right));z-index:70;box-sizing:border-box;display:grid!important;grid-template-columns:auto auto minmax(0,1fr) auto;gap:6px!important;width:auto;min-height:52px!important;height:52px!important;padding:0 6px 0 12px!important;border-radius:14px}
@@ -350,10 +352,9 @@
 /* Place sections and media are explorer-owned, including narrow desktop panels. */
 .rockexplorer-sections{display:flex;flex-wrap:wrap;gap:4px;min-width:0}
 .explorer-panel-host{container-name:explorer-panel;container-type:inline-size}
-.rockexplorer-place-sections{border-bottom:1px solid var(--rd-border);padding-bottom:12px}
-.rockexplorer-place-section-select{display:none;gap:8px;align-items:center;font-size:13px}
-.rockexplorer-place-section-select>span{flex:none;white-space:nowrap}
-.rockexplorer-place-section-select select{min-width:0;width:100%;min-height:44px;border:1px solid var(--rd-border);border-radius:8px;padding:8px;background:var(--rd-surface);color:var(--rd-text);font:inherit}
+.rockexplorer-place-sections{position:sticky;top:calc(var(--explorer-panel-heading-top,0px) + var(--explorer-panel-heading-height,0px));z-index:2;background:var(--rd-surface);border-bottom:1px solid var(--rd-border);padding-block:8px 12px}
+.rockexplorer-place-sections .ant-btn{height:auto;min-height:36px;white-space:normal;max-width:100%}
+@media(pointer:coarse){.rockexplorer-place-sections .ant-btn{min-height:44px}}
 .rockexplorer-section-actions{display:flex;gap:8px;margin-top:8px}
 .rockexplorer-information{display:grid;gap:16px}
 .rockexplorer-information:empty{display:none}
@@ -363,8 +364,6 @@
 .rockexplorer-information li{border-inline-start:2px solid var(--rd-border);padding-inline-start:12px}
 .rockexplorer-information p{margin:4px 0;white-space:pre-wrap;overflow-wrap:anywhere}
 .rockexplorer-information small{display:block;opacity:.8}
-@container explorer-panel (max-width:480px){.rockexplorer-place-section-buttons{display:none}.rockexplorer-place-section-select{display:flex}}
-@media(max-width:700px){.rockexplorer-place-section-buttons{display:none}.rockexplorer-place-section-select{display:flex}}
 .rockexplorer-breadcrumb ol{display:flex;flex-wrap:wrap;gap:4px;list-style:none;margin:0;padding:0}
 .rockexplorer-breadcrumb li{display:flex;align-items:center;min-width:0;max-width:100%;overflow-wrap:anywhere}
 .rockexplorer-breadcrumb .ant-btn{white-space:normal;height:auto;text-align:left;min-width:0;max-width:100%}

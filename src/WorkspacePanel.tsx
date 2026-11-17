@@ -33,6 +33,16 @@ export function WorkspacePanel({open,title,summary,onClose,onBack,backLabel,comp
   const [target,setTarget]=useState<HTMLElement|null>(null);
   useEffect(()=>setTarget(document.getElementById('workspace-context')),[]);
   const panel=useRef<HTMLElement>(null);
+  const heading=useRef<HTMLDivElement>(null);
+  useLayoutEffect(()=>{
+    if(!open||!target||!heading.current||!panel.current)return;
+    const element=panel.current,header=heading.current;
+    // Titles, Back labels and translated controls can wrap. Tabs stick below
+    // the actual heading rather than assuming a fixed header height.
+    const measure=()=>element.style.setProperty('--explorer-panel-heading-height',`${header.getBoundingClientRect().height}px`);
+    measure();const observer=new ResizeObserver(measure);observer.observe(header);
+    return()=>observer.disconnect();
+  },[open,target]);
   const scrollPositions=useRef(new Map<string,number>());
   useLayoutEffect(()=>{
     if(!open||!target||!scrollKey)return;
@@ -68,7 +78,7 @@ export function WorkspacePanel({open,title,summary,onClose,onBack,backLabel,comp
   },[open,target]);
   return target&&(open||visited)?createPortal(<section ref={panel} className={`explorer-detail-panel ${className}${compact?' explorer-detail-panel--compact':''}`} hidden={!open} data-expanded={expanded}
     aria-label={typeof title==='string' ? title : t("Workspace details")}>
-    <div className="explorer-panel-heading">
+    <div ref={heading} className="explorer-panel-heading">
       <div className="explorer-panel-title"><Typography.Title level={4}>{title}</Typography.Title>{summary}</div>
       {/* A destination label needs its own row, independent of the title and icon controls. */}
       {back?<Button className="explorer-panel-back" title={label??t("Back")} onClick={back}><span>{label??t("Back")}</span></Button>:null}
