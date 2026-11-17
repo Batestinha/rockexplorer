@@ -4,7 +4,7 @@ import {ropedReferences,projectRopedRecord} from '../../../dist/climbing/roped-r
 import {createHash,randomUUID} from 'node:crypto';
 import type {Pool,PoolClient} from 'pg';
 import {isClimbSourceContribution,protectedClimbContext,missingClimbElements,type RockSuiteClimbDelivery} from '../../../dist/climbing/climb-delivery.js';
-import {ClimbingRecordSchema,RecordIdSchema,assertClimbingGraph,type ClimbingRecord,type Visibility} from '../../../dist/climbing/model.js';
+import {ClimbingRecordSchema,RecordIdSchema,SourceReferenceSchema,assertClimbingGraph,type ClimbingRecord,type Visibility} from '../../../dist/climbing/model.js';
 import {RecordStateSchema,contribute,editRecord,observeRecord,problemLifecycle,orderPhotos,newHumanRecord,newSourceRecord,canonicalValue,CoreConflict,
   MergeSchema,ClimbingCommandBatchSchema,mergeRecordStates,replaceRecordReferences,resolveRecordState,type Merge,type Contribution,type Edit,type Observe,type RecordState,type ClimbingCommandBatch} from '../../../dist/climbing/record-state.js';
 import {learningSupport} from '../../../dist/climbing/learning.js';
@@ -265,7 +265,26 @@ export class ClimbingStore{
       const bound=(await client.query(`SELECT count(*)::int count,coalesce(sum(pg_column_size(state)),0)::text bytes
         FROM climbing.records WHERE ${visible(includeArchived)}`,[visibilities])).rows[0];
       if(bound.count>50000||Number(bound.bytes)>64*1024*1024)throw Error('Climbing explorer exceeds its bound');
-      const rows=(await client.query(`SELECT state->'record' record,updated_at FROM climbing.records
+      // Approval and service synchronization do not author a record. Retain
+      // actual editor history, including explicit markers from the immutable
+      // pre-cutover exports. All history lookups use existing identity indexes.
+      const rows=(await client.query(`SELECT state->'record' record,updated_at,
+        coalesce((state->>'createdByHuman')::boolean,false) created_by_human,
+        jsonb_path_query_array(state,'$.contributions[*].fields.sources[*]') source_references,
+        (EXISTS(SELECT 1 FROM climbing.changes c JOIN climbing.changes previous
+          ON previous.record_id=c.record_id AND previous.revision=c.revision-1
+          WHERE c.record_id=r.id
+          AND c.actor~*'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+          AND c.operation IN('EDIT','OBSERVE','MEDIA','MERGE')
+          AND (c.state->'corrections' IS DISTINCT FROM previous.state->'corrections'
+            OR c.operation='MERGE' AND c.state->'contributions' IS DISTINCT FROM previous.state->'contributions'))
+         OR EXISTS(SELECT 1 FROM climbing.imported_records legacy
+           WHERE legacy.origin='rockdb' AND legacy.legacy_id='nodes:'||r.id AND legacy.record_id=r.id
+             AND legacy.payload#>'{data,provenance,humanEdited}'='true'::jsonb)
+         OR EXISTS(SELECT 1 FROM climbing.imported_records legacy
+           WHERE legacy.origin='rockdev' AND legacy.legacy_id IN('containers:'||r.id,'boulders:'||r.id)
+             AND legacy.record_id=r.id AND legacy.payload#>>'{data,last_human_editor_id}' IS NOT NULL)) human_edited
+        FROM climbing.records r
         WHERE ${visible(includeArchived)} ORDER BY id COLLATE "C"`,[visibilities])).rows;
       const projected=await this.readProjection(rows.map(row=>ClimbingRecordSchema.parse(row.record)),visibilities,includeArchived,client);
       const aliases=(await client.query(`SELECT alias,record_id FROM climbing.aliases WHERE record_id IN
@@ -273,8 +292,12 @@ export class ClimbingStore{
       if(aliases.length>250000)throw Error('Climbing explorer aliases exceed their bound');
       // An eviction must change the snapshot token even when its last readable
       // record has disappeared. This is an opaque owner epoch, not a count.
-      const revision=canonicalHash({sequence,visibilities:[...visibilities].sort(),includeArchived});
-      return new ClimbingExplorerIndex(projected.map((record,i)=>({record,updatedAt:new Date(rows[i]!.updated_at).toISOString()})),
+      const revision=canonicalHash({sequence,visibilities:[...visibilities].sort(),includeArchived,projection:'source-attribution-v1'});
+      return new ClimbingExplorerIndex(projected.map((record,i)=>({record,updatedAt:new Date(rows[i]!.updated_at).toISOString(),
+        createdByHuman:rows[i]!.created_by_human,humanEdited:rows[i]!.human_edited,
+        // Withdrawal stops a claim from supplying facts; it does not erase a
+        // retained record's guidebook origin or the editor's contribution.
+        sourceReferences:[...record.sources,...z.array(SourceReferenceSchema).parse(rows[i]!.source_references)]})),
         new Map(aliases.map(row=>[row.alias as string,row.record_id as string])),revision);
   }
   async evidence(id:string,visibilities:readonly Visibility[],includeArchived=false){
