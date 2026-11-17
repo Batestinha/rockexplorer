@@ -18,6 +18,10 @@ try{
   // The old implementation forgot the scroll position while the panel was short.
   await page.waitForTimeout(100);await page.getByRole('button',{name:'Deliver photos'}).click();
   await page.waitForFunction(()=>Math.abs(document.querySelector('#workspace-context').scrollTop-240)<1);
+  await page.getByRole('button',{name:'Deliver earlier photo'}).click();
+  await page.waitForFunction(()=>document.querySelector('[aria-label="Photos"]').textContent.startsWith('Earlier photo'));
+  await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+  assert.equal(await host.evaluate(e=>e.scrollTop),240,'Late photos above the restored position must not shift its scroll anchor');
   await choosePlaceSection(host,'sources');await choosePlaceSection(host,'climbing');
   await page.getByRole('status').waitFor();
   await host.dispatchEvent('wheel',{deltaY:100});

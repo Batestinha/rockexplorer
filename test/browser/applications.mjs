@@ -184,14 +184,17 @@ try{
       await page.locator('.rockexplorer-parking-marker').first().click();
       assert.equal(await page.locator('.explorer-panel-host:visible').getByRole('button',{name:'Open details',exact:true}).count(),0,'Owned parking must open its real details directly');
       if(app==='rockdev'){
-        const parking=page.locator('.rockexplorer-access-card--parking').first();await parking.waitFor();
+        const approach=page.locator('.shared-approach-panel .rockexplorer-access-card--approach').first();await approach.waitFor();
         if(mobile){const sheet=page.locator('.explorer-panel-host:visible .explorer-panel-resize-handle');await sheet.focus();await sheet.press('ArrowUp');}
-        await parking.scrollIntoViewIfNeeded();assert.equal(await parking.locator('.rockexplorer-access-card--approach').count(),1,'An approach belongs inside its parking card');
-        assert.equal(await parking.getByRole('button',{name:'Edit',exact:true}).count(),0);await parking.getByRole('button',{name:'Route to here',exact:true}).waitFor();
-        const approach=parking.locator('.rockexplorer-access-card--approach');assert.equal(await approach.locator('.rockexplorer-access-ratings .ant-tag').count(),3);
+        // The existing Paths workflow lists routes, with parking attached to
+        // each route; selecting the map pin opens that same native workflow.
+        await approach.scrollIntoViewIfNeeded();const parking=approach.locator('.approach-route-parking');
+        assert.equal(await parking.count(),1,'The walking route retains its attached parking');
+        assert.equal(await parking.getByRole('button',{name:'Edit',exact:true}).count(),0);await parking.getByRole('button',{name:'Route to parking',exact:true}).waitFor();
+        assert.equal(await approach.locator('.rockexplorer-access-ratings .ant-tag').count(),3);
         await approach.getByRole('button',{name:'Ratings',exact:true}).click();await page.getByRole('dialog',{name:'Approach ratings',exact:true}).waitFor();
         assert.equal(await page.getByRole('dialog').getByRole('combobox').count(),3);await page.screenshot({path:proof+'/'+name+'-ratings.png'});await page.getByRole('dialog').getByRole('button',{name:'Close',exact:true}).click();
-        const overflow=await parking.evaluate(e=>e.scrollWidth>e.clientWidth+2);assert.equal(overflow,false);await parking.scrollIntoViewIfNeeded();
+        const overflow=await approach.evaluate(e=>e.scrollWidth>e.clientWidth+2);assert.equal(overflow,false);await approach.scrollIntoViewIfNeeded();
       }else await page.locator('.explorer-panel-host:visible').getByText('Park clear of the gate.',{exact:true}).waitFor();
       await page.screenshot({path:proof+'/'+name+'-parking-details.png'});
       report.cases.push({name,mediaRows:4,referenceJump:true,directParking:true,passed:true});await context.close();continue;

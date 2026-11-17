@@ -36,16 +36,17 @@ export function WorkspacePanel({open,title,summary,onClose,onBack,backLabel,comp
   const scrollPositions=useRef(new Map<string,number>());
   useLayoutEffect(()=>{
     if(!open||!target||!scrollKey)return;
-    let restoring=true,frame=0;const saved=scrollPositions.current.get(scrollKey)??0;
+    const saved=scrollPositions.current.get(scrollKey)??0;
+    let restoring=saved>0,frame=0;
     // Returning to a section can mount a short loading state before its photos.
-    // Keep the saved position until that content can actually accommodate it.
+    // Keep the position through late layout/scroll-anchor changes as well: an
+    // earlier text block may already be tall enough before the photos arrive.
     const finish=()=>{restoring=false;observer.disconnect();clearTimeout(deadline);cancelAnimationFrame(frame);};
-    const restore=()=>{if(!restoring)return;target.scrollTop=saved;
-      if(Math.abs(target.scrollTop-saved)<1)finish();};
+    const restore=()=>{if(restoring)target.scrollTop=saved;};
     const schedule=()=>{cancelAnimationFrame(frame);frame=requestAnimationFrame(restore);};
     const observer=new ResizeObserver(schedule);
     const deadline=setTimeout(finish,5000);
-    if(panel.current)observer.observe(panel.current);
+    if(restoring&&panel.current)observer.observe(panel.current);
     // A deliberate scroll or focus action wins over pending restoration.
     const interrupt=()=>finish();
     for(const event of ['wheel','touchstart','pointerdown','keydown'])target.addEventListener(event,interrupt,{passive:true});
