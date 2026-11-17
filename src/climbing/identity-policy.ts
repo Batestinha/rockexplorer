@@ -8,14 +8,21 @@ export type IdentityMatch={leftId:string;rightId:string;confidence:'CORROBORATED
  * together can corroborate one climb. Uncertain matches stay as distinct IDs. */
 export function identityMatches(records:readonly ClimbingRecord[]):IdentityMatch[]{
   const buckets=new Map<string,ClimbingRecord[]>(),matches=new Map<string,IdentityMatch>();
-  const acceptedPhotos=new Set(records.flatMap(r=>r.media.filter(m=>canOverlaySourcePhoto(m)).map(m=>m.id+'\0'+m.sha256)));
+  const acceptedPhotos=new Set(records.filter(r=>r.stage!=='ARCHIVED').flatMap(r=>r.media.filter(m=>m.status==='READY'&&canOverlaySourcePhoto(m)).map(m=>m.id+'\0'+m.sha256)));
   const add=(key:string,r:ClimbingRecord)=>{const group=buckets.get(key)??[];if(group.length<=100)group.push(r);buckets.set(key,group);};
   for(const r of records){
     if(r.stage==='ARCHIVED'||!['PROBLEM','ROUTE','PITCH','BOULDER','CLIFF'].includes(r.kind))continue;
     const parent=r.climb?.rockId??r.climb?.sectorId??r.parentId;if(!parent)continue;
     if(r.name.trim())add('name:'+canonicalValue([r.kind,parent,r.name.normalize('NFKC').trim().toLocaleLowerCase('en')]),r);
-    for(const d of r.climb?.drawings??[])if(acceptedPhotos.has(d.photoId+'\0'+d.photoSha256))
-      add('annotation:'+canonicalValue([r.kind,parent,d.photoSha256,d.points]),r);
+    const geometry=new Map<string,Set<string>>();
+    for(const d of r.climb?.drawings??[])if(acceptedPhotos.has(d.photoId+'\0'+d.photoSha256)){
+      const strokes=geometry.get(d.photoSha256)??new Set<string>();
+      strokes.add(canonicalValue(d.points));geometry.set(d.photoSha256,strokes);
+    }
+    for(const [photo,strokes] of geometry){
+      // A shared start is common on variants. Match the whole accepted tracing.
+      add('annotation:'+canonicalValue([r.kind,parent,r.climb?.routeId??null,r.variantOfId??null,photo,[...strokes].sort()]),r);
+    }
   }
   for(const [key,group] of buckets){
     const unique=[...new Map(group.map(r=>[r.id,r])).values()].sort((a,b)=>a.id.localeCompare(b.id));

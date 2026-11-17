@@ -16,6 +16,10 @@ const same=(a:unknown,b:unknown)=>JSON.stringify(a)===JSON.stringify(b);
  * including intentional nulls. Ingestion time is never publication precedence. */
 function states(claim:Claim,key:keyof RecordFields){
   if(claim.assertedFields)return claim.assertedFields.includes(key);
+  if(key==='spatial'){
+    const spatial=claim.fields.spatial;
+    return Boolean(spatial.point||spatial.footprint||spatial.measurement||spatial.evidenceIds.length);
+  }
   const value=claim.fields[key];return value!==undefined&&value!==null&&value!==''&&(!Array.isArray(value)||value.length>0);
 }
 export function resolveSourceFields(claims:readonly Claim[],previous:RecordFields):{fields:RecordFields;unresolved:(keyof RecordFields)[]}{
@@ -40,7 +44,7 @@ export function resolveSourceFields(claims:readonly Claim[],previous:RecordField
       const properties=new Set(candidates.flatMap(c=>Object.keys(c.fields[key] as object)));
       for(const property of properties){
         const entries=candidates.filter(c=>{const v=(c.fields[key] as Record<string,unknown>)[property];
-          return v!==undefined&&(c.assertedFields?.includes(key)||v!==undefined&&v!==null&&v!==''&&(!Array.isArray(v)||v.length>0));});
+          return v!==undefined&&(c.assertedFields?.includes(key)||v!==null&&v!==''&&v!=='UNKNOWN'&&(!Array.isArray(v)||v.length>0));});
         const choice=select(entries,prior?.[property],c=>(c.fields[key] as Record<string,unknown>)[property]);
         if(choice.conflict&&!unresolved.includes(key))unresolved.push(key);
         result[property]=entries.length?choice.value:(candidates[0]!.fields[key] as Record<string,unknown>)[property];

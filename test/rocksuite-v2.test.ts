@@ -1,3 +1,4 @@
+import {ropedCreationRecord} from '../src/climbing/roped-command.js';
 import {publishedMedia} from '../src/climbing/published-media.js';
 import {describe,it,expect} from 'vitest';
 import {aggregateVotes,resolveRatings,type CommunityVoteEventV1} from '../src/climbing/ratings.js';
@@ -109,6 +110,17 @@ it('does not turn a newer partial source into erasure and preserves unknown-date
   expect(PublicationDateSchema.safeParse('2025-02-29').success).toBe(false);
   expect(PublicationDateSchema.safeParse('2024-02-29').success).toBe(true);
 });
+it('retains surveyed positions and known protection when a newer source supplies empty defaults',()=>{
+  const {id:_,revision:__,...fields}=record('cliff','CLIFF');
+  const spatial:ClimbingRecord['spatial']={...fields.spatial,point:{type:'Point',coordinates:[-9,38]},precision:'PRECISE',horizontalUncertaintyMetres:2};
+  const older={key:'old',publicationDate:'2010',fields:{...fields,spatial}};
+  const newer={key:'new',publicationDate:'2020',fields};
+  expect(resolveSourceFields([older,newer],older.fields).fields.spatial).toEqual(spatial);
+  expect(resolveSourceFields([older,{...newer,assertedFields:['spatial']}],older.fields).fields.spatial).toEqual(fields.spatial);
+  const route=ropedCreationRecord('route','ROUTE','rock','Route');
+  const sport={...route,roped:{...route.roped!,protectionStyle:'SPORT' as const}};
+  expect(resolveSourceFields([{...older,fields:sport},{...newer,fields:route}],sport).fields.roped?.protectionStyle).toBe('SPORT');
+});
 it('retains omitted facts across dated editions, but honors revision corrections and source withdrawal',()=>{
   const {id:_,revision:__,...fields}=record('edition','PROBLEM');
   const original={key:'book',revision:1,withdrawn:false,publicationDate:'2000',claimIds:[],fields:{...fields,description:'Older detail'}};
@@ -189,10 +201,12 @@ it('requires corroboration for automatic matching and exposes weaker possible du
   const climb={schemaVersion:1 as const,ownership:'ROCK' as const,rockId:'rock',sectorId:'sector',areaId:'area',regionId:'region',routeId:null,omissions:[],
     drawings:[{photoId:'photo',photoSha256:'a'.repeat(64),points:[{x:0.1,y:0.2},{x:0.2,y:0.4}]}]};
   expect(identityMatches([{...p,climb},{...other,climb}])[0]?.confidence).toBe('POSSIBLE');
-  const media={id:'photo',kind:'PHOTO' as const,sha256:'a'.repeat(64),problemIds:[],preparation:{schemaVersion:1 as const,owner:'ROCKINGEST' as const,
+  const media={id:'photo',kind:'PHOTO' as const,status:'READY' as const,sha256:'a'.repeat(64),problemIds:[],preparation:{schemaVersion:1 as const,owner:'ROCKINGEST' as const,
     recipe:'topo-cleanup-v1' as const,sourceId:uuid(90),sourceDocumentId:uuid(91),originalSha256:'b'.repeat(64),outputSha256:'a'.repeat(64),
     sourcePages:[1],cleanupId:uuid(92),verificationId:uuid(93),outcome:'CLEANED' as const,reason:'Verified cleanup',lineMatchingSha256:'c'.repeat(64)}};
   expect(identityMatches([{...p,climb,media:[media]},{...other,climb}])[0]?.confidence).toBe('CORROBORATED');
+  const differentFinish={...climb,drawings:[...climb.drawings,{...climb.drawings[0]!,points:[{x:.3,y:.4},{x:.8,y:.2}]}]};
+  expect(identityMatches([{...p,climb,media:[media]},{...other,climb:differentFinish}])[0]?.confidence).toBe('POSSIBLE');
   expect(identityMatches([{...p,climb},{...other,climb:{...climb,drawings:climb.drawings.map(d=>({...d,photoSha256:'b'.repeat(64)}))}}])[0]?.confidence).toBe('POSSIBLE');
 });
 it('makes source resolution and aggregate ratings unavailable to ordinary writers',()=>{
