@@ -102,10 +102,10 @@ on an unrelated parent for convenience.
 
 ## Presentation and corrections
 
-The five sections are Overview; Climbing; Parking and Approach /
+The five sections are Overview; Topos / Croquis; Parking and Approach /
 Estacionamento e Aproximação; History; Sources. Descent / Downclimb (Descida /
-Destrepe) belongs in Climbing. Access rules and conditions belong in Parking
+Destrepe) belongs in Topos / Croquis. Access rules and conditions belong in Parking
 and Approach. First ascents and installation events belong in History;
-current equipment observations belong in Climbing. Sources retain attribution,
+current equipment observations belong in Topos / Croquis. Sources retain attribution,
 evidence and conflicting statements. The same shared language supports manual
 corrections and offline records; retained source contributions stay unchanged.

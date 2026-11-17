@@ -11,6 +11,19 @@ try{
   const page=await browser.newPage({viewport}),errors=[];page.on('pageerror',error=>errors.push(error.message));
   await page.goto(server.resolvedUrls.local[0]+'panel-scroll.html');
   const host=page.locator('#workspace-context');await page.getByLabel('Photos',{exact:true}).waitFor();
+  const sections=host.locator('.rockexplorer-place-sections');
+  assert.deepEqual(await sections.getByRole('button').allTextContents(),['Overview','Topos','Parking and Approach','History','Sources']);
+  assert.equal(await sections.locator('select').count(),0);
+  await host.evaluate(e=>{e.scrollTop=e.scrollHeight;});
+  await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(resolve)));
+  const pinned=await sections.evaluate(e=>{
+   const box=e.getBoundingClientRect(),header=e.closest('.explorer-detail-panel').querySelector('.explorer-panel-heading').getBoundingClientRect();
+   const host=e.closest('#workspace-context').getBoundingClientRect();
+   return {top:box.top,bottom:box.bottom,headerBottom:header.bottom,hostBottom:host.bottom,
+    reachable:[...e.querySelectorAll('button')].every(button=>{const r=button.getBoundingClientRect();return document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)?.closest('button')===button;})};
+  });
+  assert(Math.abs(pinned.top-pinned.headerBottom)<2,JSON.stringify(pinned));
+  assert(pinned.bottom<=pinned.hostBottom&&pinned.reachable,'Every tab remains visible and clickable at the bottom of a long panel: '+JSON.stringify(pinned));
   await host.evaluate(e=>{e.scrollTop=240;});
   await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
   await choosePlaceSection(host,'sources');await choosePlaceSection(host,'climbing');
