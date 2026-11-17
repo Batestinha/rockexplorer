@@ -133,7 +133,7 @@ export function resolveRecordState(state:RecordState):ClimbingRecord{
   // stated earlier instead of keeping ones that no longer reproduce the line.
   if(Object.hasOwn(state.corrections,'line')&&!Object.hasOwn(state.corrections,'pathSections'))delete fields.pathSections;
   if(stated&&!Object.hasOwn(stated,'pathSections')&&!Object.hasOwn(state.corrections,'pathSections')&&!Object.hasOwn(state.derivations??{},'pathSections'))delete fields.pathSections;
-  for(const field of ['roped','route','pitch','cliff','facility','climb','rock','container','approachClassification'] as const)if(stated&&!Object.hasOwn(stated,field)&&!Object.hasOwn(state.corrections,field)&&(assembled||!Object.hasOwn(state.derivations??{},field)))delete fields[field];
+  for(const field of ['roped','route','pitch','cliff','facility','climb','rock','container','approachClassification','information'] as const)if(stated&&!Object.hasOwn(stated,field)&&!Object.hasOwn(state.corrections,field)&&(assembled||!Object.hasOwn(state.derivations??{},field)))delete fields[field];
   if(active.length){
     if(!Object.hasOwn(state.corrections,'sources'))fields.sources=active.flatMap(c=>c.fields.sources)
       .filter((s,i,all)=>all.findIndex(other=>other.sourceId===s.sourceId&&other.subjectId===s.subjectId)===i);
@@ -150,7 +150,7 @@ export function resolveRecordState(state:RecordState):ClimbingRecord{
     if(!Object.hasOwn(state.corrections,'characteristics'))fields.characteristics=[];
     if(!Object.hasOwn(state.corrections,'media'))fields.media=[];
     if(!Object.hasOwn(state.corrections,'grade'))fields.grade=null;
-    for(const field of ['roped','route','pitch','cliff','facility','rock','container','approachClassification'] as const)if(!Object.hasOwn(state.corrections,field))delete fields[field];
+    for(const field of ['roped','route','pitch','cliff','facility','rock','container','approachClassification','information'] as const)if(!Object.hasOwn(state.corrections,field))delete fields[field];
     if(!Object.keys(state.corrections).length)fields.stage='ARCHIVED';
     else if(!Object.hasOwn(state.corrections,'stage'))fields.stage='DEVELOPMENT_STARTED';
   }

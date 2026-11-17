@@ -37,6 +37,18 @@ describe('qualified climbing information',()=>{
   const invalid={schemaVersion:1 as const,equipment:[{id:'bolts',component:'BOLTS' as const,text:'Good'}]};
   expect(()=>editRecord(state,{mutationId:randomUUID(),expectedRevision:state.record.revision,patch:{information:invalid},reset:[]})).toThrow(/equipment/);
  });
+ it('removes unstated or withdrawn source information while retaining a human correction',()=>{
+  const {id,revision,...fields}=record(),source={key:'rocksuite:guide',revision:1,withdrawn:false,
+   fields:{...fields,information:{schemaVersion:1 as const,descents:[descent]}},claimIds:[]};
+  const state=newSourceRecord(id,source);
+  expect(contribute(state,{...source,revision:2,fields}).record.information).toBeUndefined();
+  const withdrawn=contribute(state,{...source,revision:2,withdrawn:true});
+  expect(withdrawn.record.information).toBeUndefined();
+  expect(withdrawn.contributions[0]!.fields.information).toEqual(source.fields.information);
+  const correction={schemaVersion:1 as const,descents:[{...descent,text:'Field observation: descend on the left.'}]};
+  const corrected=editRecord(state,{mutationId:randomUUID(),expectedRevision:1,patch:{information:correction},reset:[]});
+  expect(contribute(corrected,{...source,revision:2,withdrawn:true}).record.information).toEqual(correction);
+ });
  it('edits one information group without dropping other groups or unrelated concurrent changes',()=>{
   const basis=record();basis.information={schemaVersion:1,descents:[descent],history:[{id:'fa',kind:'FIRST_ASCENT',text:'First ascent: Ana.'}]};
   const current={...basis,revision:2,name:'New name'};
