@@ -2794,8 +2794,7 @@
                       },
                       "required": [
                         "text",
-                        "id",
-                        "component"
+                        "id"
                       ],
                       "additionalProperties": false
                     },

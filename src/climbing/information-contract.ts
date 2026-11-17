@@ -41,6 +41,7 @@ export const INFORMATION_PARITY_FIXTURES=[
   {name:'boulder problem first ascent',kind:'PROBLEM',field:'record_information',value:info('history',[{id:'fa',kind:'FIRST_ASCENT',text:'FA: climber.',people:['climber']}]),valid:true},
   {name:'history has climb ownership',kind:'AREA',field:'record_information',value:info('history',[{id:'fa',kind:'FIRST_ASCENT',text:'FA: climber.'}]),valid:false},
   {name:'dated condition without installation inference',kind:'PITCH',field:'record_information',value:info('equipment',[{id:'bolts',component:'BOLTS',text:'Good.',condition:'GOOD'}]),valid:true},
+  {name:'equipment narrative without inferred component',kind:'ROUTE',field:'record_information',value:info('equipment',[{id:'equipment',text:'Equipment was in good condition in 2021.',sourceDate:'2021'}]),valid:true},
   {name:'boulder descent',kind:'BOULDER',field:'record_information',value:info('descents',[{id:'descent',kind:'DOWNCLIMB',text:'Destrepe pela placa do lado direito.'}]),valid:true},
   {name:'descent narrative without inferred mode',kind:'BOULDER',field:'record_information',value:info('descents',[{id:'descent',text:'Descent on the right.'}]),valid:true},
   {name:'descent is not parking information',kind:'PARKING',field:'record_information',value:info('descents',[{id:'descent',kind:'DOWNCLIMB',text:'Destrepe pela placa do lado direito.'}]),valid:false},

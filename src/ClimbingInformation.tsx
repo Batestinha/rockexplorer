@@ -72,7 +72,7 @@ export function ClimbingInformation({kind,characteristics,information,section,so
    const entries=details?.[field]??[],action=informationAppliesTo(field,kind)?informationAction?.(field):undefined;
    if(!entries.length)return null;
    return <section key={field} aria-label={t(headings[field])}><div className="rockexplorer-information-heading"><h5>{t(headings[field])}</h5>{action}</div>
-    {entries.length?<ul>{entries.map(entry=>{const label='kind' in entry&&entry.kind?kinds[entry.kind]:'component' in entry?kinds[entry.component]:undefined;
+    {entries.length?<ul>{entries.map(entry=>{const label='kind' in entry&&entry.kind?kinds[entry.kind]:'component' in entry&&entry.component?kinds[entry.component]:undefined;
      return <li key={entry.id}>{label?<strong>{t(label)}</strong>:null}<p>{entry.text}</p>
       {'dateText' in entry&&entry.dateText?<small>{entry.dateText}</small>:'from' in entry&&entry.from?<small>{entry.from}{entry.until?` – ${entry.until}`:''}</small>:null}
       {'people' in entry&&entry.people?.length?<small>{entry.people.join(', ')}</small>:null}

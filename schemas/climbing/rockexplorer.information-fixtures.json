@@ -355,6 +355,22 @@
     "valid": true
   },
   {
+    "name": "equipment narrative without inferred component",
+    "kind": "ROUTE",
+    "field": "record_information",
+    "value": {
+      "schemaVersion": 1,
+      "equipment": [
+        {
+          "id": "equipment",
+          "text": "Equipment was in good condition in 2021.",
+          "sourceDate": "2021"
+        }
+      ]
+    },
+    "valid": true
+  },
+  {
     "name": "boulder descent",
     "kind": "BOULDER",
     "field": "record_information",

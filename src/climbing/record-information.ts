@@ -28,7 +28,7 @@ export const HistoryEventSchema=entry.extend({
   belayId:Id.optional(),
 }).strict().refine(v=>!v.from||!v.until||v.from<=v.until,'The event end precedes its start');
 export const EquipmentConditionSchema=entry.extend({
-  component:z.enum(['BOLTS','BELAY','ANCHOR','OTHER']),
+  component:z.enum(['BOLTS','BELAY','ANCHOR','OTHER']).optional(),
   condition:z.enum(['GOOD','WORN','CORRODED','MISSING','UNSAFE','UNKNOWN']).optional(),
   material:z.string().trim().min(1).max(240).optional(),
   belayId:Id.optional(),

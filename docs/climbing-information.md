@@ -78,8 +78,10 @@ on an unrelated parent for convenience.
   from/until real ISO dates, material, belayId. Preserve approximate dates in
   dateText (e.g. `2021–25`); do not turn a year into an invented exact day.
   Opening/equipping does not imply first ascent.
-* `equipment`: ROUTE, PITCH. component BOLTS, BELAY, ANCHOR, OTHER; optional
+* `equipment`: ROUTE, PITCH. Optional component BOLTS, BELAY, ANCHOR, OTHER; optional
   condition GOOD, WORN, CORRODED, MISSING, UNSAFE, UNKNOWN, material, belayId.
+  Omit component when a general equipment note does not identify it; OTHER
+  means an identified component outside the named types, not an unknown one.
   A condition observation is separate from an installation/rebolting event.
   “Not rebolted” does not imply unsafe. belayId must identify a belay on the
   route (or pitch's owning route).
