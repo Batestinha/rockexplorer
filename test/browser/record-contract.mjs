@@ -74,7 +74,8 @@ export async function exerciseRecordContract({page,app,base,sharp}){
     assert.equal(await card.locator('li').nth(i).getAttribute('value'),String(i+1));
   }
   await details.locator('.rockexplorer-record-children').getByRole('button',{name:'Fixture crack'}).click();
-  await panel.locator('[data-record-id="'+id(6)+'"]').waitFor();
+  const selected=panel.locator('[data-record-id="'+id(6)+'"]');await selected.waitFor();
+  assert.equal(await selected.getAttribute('data-section'),'overview');
   const summary=panel.locator('.rockexplorer-record-summary');
   assert.match(await summary.innerText(),/Route/);assert.match(await summary.innerText(),/6a\+/);
   return {processed:actual[0],original:actual[1],cards:1,legend:labels,route:await summary.innerText()};
