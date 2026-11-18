@@ -100,7 +100,9 @@ export async function exerciseRecordContract({page,app,base,sharp}){
   const summary=panel.locator('.rockexplorer-record-summary');
   assert.match(await summary.innerText(),/Route/);assert.match(await summary.innerText(),/6a\+/);
   const route=await summary.innerText();
-  await page.goto(base+url.replace(host,id(3)).replace('tab=climbing','tab=access'),{waitUntil:'domcontentloaded'});
+  await panel.getByRole('navigation',{name:'Place hierarchy'}).getByRole('button',{name:'Fixture sector',exact:true}).click();
+  await panel.locator('[data-record-id="'+id(3)+'"]').waitFor();
+  await panel.getByRole('button',{name:'Parking and Approach',exact:true}).click();
   const access=panel.locator('[data-record-id="'+id(3)+'"]');await access.waitFor();
   const maps=access.locator('.rockexplorer-source-map');await maps.nth(3).waitFor();
   assert.equal(await maps.count(),4);

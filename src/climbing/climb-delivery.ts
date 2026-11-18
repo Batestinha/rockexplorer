@@ -214,7 +214,16 @@ export function validateCurrentClimbDelivery(raw:unknown):RockSuiteClimbDelivery
     }
     for(const media of r.media)if(media.source?.joinedPages)
       require(media.source.joins?.length===media.source.joinedPages.length-1,'guide_spread_continuity_required');
-    if(r.kind==='APPROACH'&&r.sourceAccess?.guideEvidence){
+    if(r.kind==='PARKING'&&r.parkingEstimate)
+      require(r.parkingEstimate.evidenceIds.every(id=>evidence.has(id)),'estimated_parking_evidence_required');
+    if(r.kind==='PATH_SEGMENT'){
+      require(r.pathSections?.length&&r.pathSections.every(s=>s.mode==='FREE'?s.path:s.connectors.every(c=>c.path)),
+        'shared_guide_trail_binding_required');
+    }
+    if(r.kind==='APPROACH'){
+      const guide=r.sourceAccess?.guideEvidence;
+      require(guide&&guide.sourceId===delivery.sourceId&&delivery.sources.some(s=>s.sourceDocumentId===guide.edition)&&evidence.has(guide.evidenceId),
+        'guide_approach_evidence_required');
       for(const segmentId of r.segmentIds){
         const segment=records.get(segmentId);
         require(segment?.pathSections?.length&&segment.pathSections.every(s=>s.mode==='FREE'?s.path:s.connectors.every(c=>c.path)),

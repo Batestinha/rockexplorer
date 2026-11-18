@@ -58,7 +58,7 @@ describe('current climb preparation gate',()=>{
   for(const [i,id] of ids.entries()){
    const assessmentId=randomUUID();p.assembly.assessmentIds.push(assessmentId);
    const evidenceIds=[randomUUID()],fields=emptySourceFields('APPROACH',id);fields.parentId='area';fields.sectorId='sector';fields.sources=sector.fields.sources;
-   fields.sourceAccess={minutes:null,metres:i?100:1000,lineOrigin:null};
+   fields.sourceAccess={minutes:null,metres:i?100:1000,lineOrigin:null,guideEvidence:{sourceId:p.sourceId,edition:p.sourceDocumentId,recordedAt:p.assembly.completedAt,evidenceId:evidenceIds[0]!}};
    fields.approachClassification={schemaVersion:1,owner:'ROCKINGEST',recipe:'approach-classification-v1',assessmentId,
     distance:{metres:i?100:1000,basis:'SOURCE_STATED',stars:i?3:2,evidenceIds},
     exposure:{rating:i?'HIGH':'LOW',reason:'Source describes exposed scrambling on one path',evidenceIds},
@@ -70,6 +70,8 @@ describe('current climb preparation gate',()=>{
   sector.fields.container!.access!.approachIds=ids;
   sector.fields.container!.access!.missing=['parking','parking_connection','sector_border'];
   expect(()=>validateCurrentClimbDelivery(p)).not.toThrow();
+  const missingGuide=structuredClone(p);delete missingGuide.records.at(-1)!.fields.sourceAccess!.guideEvidence;
+  expect(()=>validateCurrentClimbDelivery(missingGuide)).toThrow('guide_approach_evidence_required');
   p.records.at(-1)!.fields.approachClassification!.distance.metres=20;expect(()=>validateCurrentClimbDelivery(p)).toThrow('distance_mismatch');
   p.records.at(-1)!.fields.approachClassification!.distance.metres=100;
   p.records.at(-1)!.fields.approachClassification!.preference.rank=1;
