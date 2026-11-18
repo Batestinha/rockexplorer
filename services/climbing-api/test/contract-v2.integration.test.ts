@@ -4,6 +4,8 @@ import {readFile} from 'node:fs/promises';
 import pg from 'pg';
 import {ClimbingStore} from '../src/store.js';
 import {upgradeContractV2} from '../src/upgrade-contract-v2.js';
+import {canonicalHash} from '../src/canonical-hash.js';
+import {CreationEvidenceSchema} from '../src/legacy-starting-grades.js';
 import {currentTestSchema} from './test-migrations.js';
 import {emptySourceFields} from '../src/source-record.js';
 import type {CommunityVoteEventV1} from '../../../src/climbing/ratings.js';
@@ -88,5 +90,29 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
     expect(preview.applied).toBe(false);await upgradeContractV2(pool,mutationId,preview.sha256);
     expect((await store.record(c.id,['PUBLIC'])).grade).toEqual({system:'Font',value:'6A'});
     expect((await upgradeContractV2(pool,randomUUID())).changed).toBe(0);
+  });
+  it('recovers a native RockDev creation grade only from the matching immutable request',async()=>{
+    const source=await create(),id=randomUUID(),snapshot=randomUUID(),mutationId=randomUUID();
+    const body={drawingDocumentId:randomUUID(),mutationId:randomUUID(),gradeSystem:'Font' as const,gradeValue:'6C',description:'Original'};
+    const request={schemaVersion:1 as const,kind:'TOPO_LINE_CREATED' as const,body};
+    const legacy={type:'topoLines',data:{id,created_by:randomUUID(),drawing_document_id:body.drawingDocumentId,
+      mutation_id:body.mutationId,request_sha256:canonicalHash(request),grade_value:'8A'}};
+    await pool.query(`INSERT INTO climbing.records(id,revision,state) SELECT $2,revision,
+      jsonb_set(jsonb_set(state-'startingGrade','{record,id}',to_jsonb($2::text)),'{record,grade}','{"system":"Font","value":"8A"}')
+      FROM climbing.records WHERE id=$1`,[source.id,id]);
+    await pool.query("INSERT INTO climbing.backfills(snapshot_id,snapshot_sha256,receipt) VALUES($1,$2,'{}')",[snapshot,canonicalHash(legacy)]);
+    await pool.query(`INSERT INTO climbing.imported_records(record_id,origin,legacy_id,legacy_revision,payload_sha256,payload,snapshot_id)
+      VALUES($1,'rockdev',$2,'1',$3,$4,$5)`,[id,'topoLines:'+id,canonicalHash(legacy),legacy,snapshot]);
+    const proofs=[{recordId:id,creationRequest:request}];
+    await expect(upgradeContractV2(pool,mutationId,undefined,[{recordId:id,creationRequest:{...request,body:{...body,gradeValue:'8A'}}}])).rejects.toThrow(/receipt does not match/);
+    expect(CreationEvidenceSchema.safeParse({contract:'rockdev.historical-creation-requests.v1',requests:[
+      {recordId:id,creationRequest:{...request,body:{...body,sourceProblemId:id}}}]}).success).toBe(false);
+    const missing=await upgradeContractV2(pool,mutationId);
+    expect(missing.missingCreationGradeIds).toContain(id);
+    const preview=await upgradeContractV2(pool,mutationId,undefined,proofs);
+    expect(preview.missingCreationGradeIds).not.toContain(id);
+    expect(preview.verifiedLegacyCreations).toBe(1);
+    await upgradeContractV2(pool,mutationId,preview.sha256,proofs);
+    expect((await store.record(id,['PUBLIC'])).grade).toEqual({system:'Font',value:'6C'});
   });
 });

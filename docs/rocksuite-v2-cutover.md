@@ -43,6 +43,17 @@ The accepted behavior is in [rocksuite-v2.md](rocksuite-v2.md).
 
 ## Qualify guide access and maps
 
+A legacy RockDev topo line can predate the climbing owner. The upgrade preview
+lists the active climbs whose original grade is unknown. For a retained native
+creation request, provide a mode-0600 JSON file with contract
+`rockdev.historical-creation-requests.v1` and a `requests` array. Each entry
+contains the canonical `recordId` and the original `creationRequest` envelope.
+Run `operator upgrade-contract-v2 MUTATION_UUID - /private/creation.json` to
+preview, then supply the preview SHA in place of the dash to apply. The owner
+verifies the complete request against its immutable RockDev backfill receipt,
+including the drawing and mutation IDs. A creation request can also prove the
+author left the grade blank. Archived grades remain in the original history.
+
 Apply owner migration 023 and RockDev migration 418. Install the identical pinned RockExplorer package in the assembler, API and both web builds. Qualify the geography server and its immutable navigation image together. The private pedestrian comparison reads the graph digest from the deployed image reference.
 
 Page through `operator preview-guide-access "" 100` using the returned cursor. Preview the producer queue with `python -m rockingest_engine.guide_access_rollout --version UUID --limit 50`. Inspect the listed subject IDs and generations. After release approval, repeat with `--apply PREVIEW_SHA256` and use the returned `--after` cursor for the next page. This enqueues normal sealed assembly and preserves the original facts, source media, budgets, publication holds and immutable receipts. Exact historical map adoptions retain their existing scoped successor review.

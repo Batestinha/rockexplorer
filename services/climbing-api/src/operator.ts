@@ -1,4 +1,5 @@
 import {upgradeContractV2} from './upgrade-contract-v2.js';
+import {CreationEvidenceSchema} from './legacy-starting-grades.js';
 import {constants} from 'node:fs';
 import {ClimbingStore} from './store.js';
 import {runApproachTerminalPass} from './approach-terminal-schedule.js';
@@ -74,7 +75,9 @@ try{
         mapIds:[...new Set(record.media.filter((m:{kind:string})=>m.kind==='SOURCE_MAP').map((m:{source:{mapId:string}})=>m.source.mapId))]}));
       console.info(JSON.stringify({rows,next:values.length>limit?rows.at(-1)?.id:null}));
     }else if(command==='upgrade-contract-v2'){
-      console.info(JSON.stringify(await upgradeContractV2(pool,z.string().uuid().parse(process.argv[3]),process.argv[4])));
+      const evidence=process.argv[5]?CreationEvidenceSchema.parse(JSON.parse(await privateInput(process.argv[5],16*1024*1024))):undefined;
+      console.info(JSON.stringify(await upgradeContractV2(pool,z.string().uuid().parse(process.argv[3]),
+        process.argv[4]==='-'?undefined:process.argv[4],evidence?.requests)));
     }else if(command==='activate-contract-v2'){
       const evidence=z.object({contract:z.literal('rocksuite.release-evidence.v2'),artifactIntegrity:z.string().startsWith('sha512-'),
         applications:z.tuple([z.literal('rockexplorer'),z.literal('rockingest'),z.literal('rockdev'),z.literal('rockdb')]),
