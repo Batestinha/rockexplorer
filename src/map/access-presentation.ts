@@ -3,11 +3,11 @@ import {MAP_FONT} from './map-annotations.js';
 import {setMapSourceData} from './source-data.js';
 import {clipLineAtArrival} from './approach-clip.js';
 import {parkingPinPresentation} from './place-artwork.js';
-export type ExplorerParkingMarker={id:string;name:string;coordinate:[number,number];properties?:Record<string,unknown>|undefined};
+export type ExplorerParkingMarker={id:string;name:string;estimated?:boolean|undefined;coordinate:[number,number];properties?:Record<string,unknown>|undefined};
 /** arrival: where the approach first reaches its sector (from the owning app). The line is drawn only up to it. */
 export type ExplorerApproachLine={id:string;name:string;coordinates:[number,number][];arrival?:[number,number]|undefined;routeIds?:readonly string[]|undefined;connectorRanges?:readonly (readonly [number,number])[]|undefined;preferred?:boolean|undefined;properties?:Record<string,unknown>|undefined};
 export type ExplorerAccess={parkings:readonly ExplorerParkingMarker[];lines:readonly ExplorerApproachLine[]};
-export type AccessActions={onParking?:(parking:ExplorerParkingMarker)=>void;onLine?:(line:ExplorerApproachLine,event:MapMouseEvent)=>void;
+export type AccessActions={estimatedParkingLabel?:string|undefined;onParking?:(parking:ExplorerParkingMarker)=>void;onLine?:(line:ExplorerApproachLine,event:MapMouseEvent)=>void;
   interactive?:boolean;parkingLabel?:string};
 export const ACCESS_SOURCE='rockdev-access-overlay';
 export const ACCESS_PATH_LAYER='rockdev-access-paths';
@@ -133,7 +133,8 @@ export function attachAccessPresentation(map:LibreMap){
           button.addEventListener('click',event=>{event.stopPropagation();const item=markers.get(parking.id);if(item&&actions.interactive!==false)actions.onParking?.(item.parking);});
         }
         if(value.parking!==parking)value.marker.setLngLat(parking.coordinate);value.parking=parking;
-        value.label.textContent=parking.name;value.button.title=parking.name;value.button.setAttribute('aria-label',`${actions.parkingLabel??'Parking'}: ${parking.name}`);
+        const caption=parking.estimated?`${parking.name} · ${actions.estimatedParkingLabel??'Estimated parking'}`:parking.name;
+        value.label.textContent=caption;value.button.title=caption;value.button.setAttribute('aria-label',`${actions.parkingLabel??'Parking'}: ${caption}`);
         value.button.style.pointerEvents=actions.interactive===false?'none':'';
       }
     },

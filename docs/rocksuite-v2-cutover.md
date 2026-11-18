@@ -41,6 +41,14 @@ The accepted behavior is in [rocksuite-v2.md](rocksuite-v2.md).
    merely through a schema migration. Verified source subsets remain visible as
    provisional originals until their processed render passes the new proof gate.
 
+## Qualify guide access and maps
+
+Apply owner migration 023 and RockDev migration 418. Install the identical pinned RockExplorer package in the assembler, API and both web builds. Qualify the geography server and its immutable navigation image together. The private pedestrian comparison reads the graph digest from the deployed image reference.
+
+Page through `operator preview-guide-access "" 100` using the returned cursor. Preview the producer queue with `python -m rockingest_engine.guide_access_rollout --version UUID --limit 50`. Inspect the listed subject IDs and generations. After release approval, repeat with `--apply PREVIEW_SHA256` and use the returned `--after` cursor for the next page. This enqueues normal sealed assembly and preserves the original facts, source media, budgets, publication holds and immutable receipts. Exact historical map adoptions retain their existing scoped successor review.
+
+Use the same accessible climbing record in both app fixtures. Verify a guidebook and a surveyed section, a reverse partial traversal, an estimated parking, a text-only walk, a dashed connector, direct original maps on four pages, and a continuous three-page drawing. Open each original, interrupt a paged delivery, then replay it. Check the owner revision after a real Trails edit and check the cached read on mobile. Keep the topo exact-image regression in this run.
+
 ## Activate and verify
 
 Create a private mode-0600 JSON evidence file with these fields, populated only

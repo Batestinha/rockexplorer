@@ -4,7 +4,7 @@ import {PathNodeTraversalSchema,PathTagsSchema,PATH_SAC_SCALES} from './path-top
 const Revision=z.number().int().positive().safe();
 const Coordinate=z.tuple([z.number().finite().min(-180).max(180),z.number().finite().min(-85).max(85)]);
 export const PathSourceSchema=z.object({sourceId:z.string().trim().min(1).max(240),edition:z.string().trim().min(1).max(240),
-  kind:z.enum(['SURVEY','GPS','GPX','OSM','IMAGERY','UNKNOWN']),permission:z.enum(['ALLOWED','UNKNOWN','BLOCKED']),
+  kind:z.enum(['SURVEY','GPS','GPX','OSM','IMAGERY','GUIDEBOOK','UNKNOWN']),permission:z.enum(['ALLOWED','UNKNOWN','BLOCKED']),
   permissionReference:z.string().max(2000).optional(),recordedAt:IsoDateTimeSchema}).strict();
 export type PathSource=z.infer<typeof PathSourceSchema>;
 export const PathAttributesSchema=z.object({realName:z.string().trim().min(1).max(240).optional(),
@@ -23,13 +23,14 @@ export const PathEvidenceSchema=z.object({method:z.enum(['UNKNOWN','ON_SITE','GP
   photoIds:z.array(UuidSchema).max(32),attributeSources:z.record(z.string().max(80),z.array(PathSourceSchema).min(1).max(16)).optional(),
 }).strict();
 export const PathSectionMetadataSchema=z.object({schemaVersion:z.literal(1),segmentId:UuidSchema,revision:Revision,
-  classification:z.enum(['PHYSICAL_PATH','OFF_PATH','UNVERIFIED']),sources:z.array(PathSourceSchema).min(1).max(32),
+  classification:z.enum(['PHYSICAL_PATH','OFF_PATH','UNVERIFIED','ESTIMATED_CONNECTOR']),sources:z.array(PathSourceSchema).min(1).max(32),
   evidence:PathEvidenceSchema,attributes:PathAttributesSchema,
   // Lineage cannot be discarded when moving vertices or changing map providers.
   derivedFrom:z.array(z.object({segmentId:UuidSchema,revision:Revision}).strict()).max(32),
 }).strict();
 export type PathSectionMetadata=z.infer<typeof PathSectionMetadataSchema>;
-export const PathTraversalSchema=z.union([PathNodeTraversalSchema,z.object({fromFraction:z.number().finite().min(0).max(1),toFraction:z.number().finite().min(0).max(1)}).strict()
+export const PathEdgeAnchorSchema=z.object({start:UuidSchema,end:UuidSchema,fraction:z.number().min(0).max(1)}).strict();
+export const PathTraversalSchema=z.union([PathNodeTraversalSchema,z.object({fromFraction:z.number().finite().min(0).max(1),toFraction:z.number().finite().min(0).max(1),anchors:z.tuple([PathEdgeAnchorSchema,PathEdgeAnchorSchema]).optional()}).strict()
   .refine(v=>v.fromFraction!==v.toFraction,'Choose a nonempty portion of the shared path')]);
 export const PathSegmentRecordSchema=z.object({metadata:PathSectionMetadataSchema,coordinates:z.array(Coordinate).min(2).max(16384),
   actorUserId:UuidSchema,createdAt:IsoDateTimeSchema,sha256:Sha256Schema}).strict();

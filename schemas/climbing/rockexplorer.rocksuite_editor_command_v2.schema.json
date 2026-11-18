@@ -600,8 +600,7 @@
                                       "minLength": 1,
                                       "maxLength": 512
                                     },
-                                    "minItems": 1,
-                                    "maxItems": 4096
+                                    "minItems": 1
                                   }
                                 },
                                 "required": [
@@ -768,6 +767,7 @@
                                 "type": "string",
                                 "enum": [
                                   "GEOMETRY",
+                                  "ESTIMATED_GEOMETRY",
                                   "SOURCE_STATED",
                                   "UNKNOWN"
                                 ]
@@ -3453,8 +3453,60 @@
                                 },
                                 "order": {
                                   "type": "integer",
-                                  "minimum": 0,
-                                  "maximum": 4095
+                                  "minimum": -9007199254740991,
+                                  "maximum": 9007199254740991
+                                },
+                                "printedPage": {
+                                  "type": "integer",
+                                  "exclusiveMinimum": 0
+                                },
+                                "joins": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "object",
+                                    "properties": {
+                                      "pages": {
+                                        "type": "array",
+                                        "minItems": 2,
+                                        "maxItems": 2,
+                                        "items": [
+                                          {
+                                            "type": "integer",
+                                            "exclusiveMinimum": 0
+                                          },
+                                          {
+                                            "type": "integer",
+                                            "exclusiveMinimum": 0
+                                          }
+                                        ]
+                                      },
+                                      "evidence": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 2000
+                                      },
+                                      "reason": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 200
+                                      }
+                                    },
+                                    "required": [
+                                      "pages",
+                                      "evidence",
+                                      "reason"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  "minItems": 1
+                                },
+                                "joinedPages": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "integer",
+                                    "exclusiveMinimum": 0
+                                  },
+                                  "minItems": 2
                                 }
                               },
                               "required": [
@@ -3477,8 +3529,7 @@
                             "problemIds"
                           ],
                           "additionalProperties": false
-                        },
-                        "maxItems": 4096
+                        }
                       },
                       "establishment": {
                         "type": "array",
@@ -5170,7 +5221,8 @@
                                       "enum": [
                                         "PHYSICAL_PATH",
                                         "OFF_PATH",
-                                        "UNVERIFIED"
+                                        "UNVERIFIED",
+                                        "ESTIMATED_CONNECTOR"
                                       ]
                                     },
                                     "sources": {
@@ -5196,6 +5248,7 @@
                                               "GPX",
                                               "OSM",
                                               "IMAGERY",
+                                              "GUIDEBOOK",
                                               "UNKNOWN"
                                             ]
                                           },
@@ -5294,6 +5347,7 @@
                                                     "GPX",
                                                     "OSM",
                                                     "IMAGERY",
+                                                    "GUIDEBOOK",
                                                     "UNKNOWN"
                                                   ]
                                                 },
@@ -5584,6 +5638,61 @@
                                           "type": "number",
                                           "minimum": 0,
                                           "maximum": 1
+                                        },
+                                        "anchors": {
+                                          "type": "array",
+                                          "minItems": 2,
+                                          "maxItems": 2,
+                                          "items": [
+                                            {
+                                              "type": "object",
+                                              "properties": {
+                                                "start": {
+                                                  "type": "string",
+                                                  "format": "uuid"
+                                                },
+                                                "end": {
+                                                  "type": "string",
+                                                  "format": "uuid"
+                                                },
+                                                "fraction": {
+                                                  "type": "number",
+                                                  "minimum": 0,
+                                                  "maximum": 1
+                                                }
+                                              },
+                                              "required": [
+                                                "start",
+                                                "end",
+                                                "fraction"
+                                              ],
+                                              "additionalProperties": false
+                                            },
+                                            {
+                                              "type": "object",
+                                              "properties": {
+                                                "start": {
+                                                  "type": "string",
+                                                  "format": "uuid"
+                                                },
+                                                "end": {
+                                                  "type": "string",
+                                                  "format": "uuid"
+                                                },
+                                                "fraction": {
+                                                  "type": "number",
+                                                  "minimum": 0,
+                                                  "maximum": 1
+                                                }
+                                              },
+                                              "required": [
+                                                "start",
+                                                "end",
+                                                "fraction"
+                                              ],
+                                              "additionalProperties": false
+                                            }
+                                          ]
                                         }
                                       },
                                       "required": [
@@ -5769,7 +5878,8 @@
                                             "enum": [
                                               "PHYSICAL_PATH",
                                               "OFF_PATH",
-                                              "UNVERIFIED"
+                                              "UNVERIFIED",
+                                              "ESTIMATED_CONNECTOR"
                                             ]
                                           },
                                           "sources": {
@@ -5795,6 +5905,7 @@
                                                     "GPX",
                                                     "OSM",
                                                     "IMAGERY",
+                                                    "GUIDEBOOK",
                                                     "UNKNOWN"
                                                   ]
                                                 },
@@ -5893,6 +6004,7 @@
                                                           "GPX",
                                                           "OSM",
                                                           "IMAGERY",
+                                                          "GUIDEBOOK",
                                                           "UNKNOWN"
                                                         ]
                                                       },
@@ -6183,6 +6295,61 @@
                                                 "type": "number",
                                                 "minimum": 0,
                                                 "maximum": 1
+                                              },
+                                              "anchors": {
+                                                "type": "array",
+                                                "minItems": 2,
+                                                "maxItems": 2,
+                                                "items": [
+                                                  {
+                                                    "type": "object",
+                                                    "properties": {
+                                                      "start": {
+                                                        "type": "string",
+                                                        "format": "uuid"
+                                                      },
+                                                      "end": {
+                                                        "type": "string",
+                                                        "format": "uuid"
+                                                      },
+                                                      "fraction": {
+                                                        "type": "number",
+                                                        "minimum": 0,
+                                                        "maximum": 1
+                                                      }
+                                                    },
+                                                    "required": [
+                                                      "start",
+                                                      "end",
+                                                      "fraction"
+                                                    ],
+                                                    "additionalProperties": false
+                                                  },
+                                                  {
+                                                    "type": "object",
+                                                    "properties": {
+                                                      "start": {
+                                                        "type": "string",
+                                                        "format": "uuid"
+                                                      },
+                                                      "end": {
+                                                        "type": "string",
+                                                        "format": "uuid"
+                                                      },
+                                                      "fraction": {
+                                                        "type": "number",
+                                                        "minimum": 0,
+                                                        "maximum": 1
+                                                      }
+                                                    },
+                                                    "required": [
+                                                      "start",
+                                                      "end",
+                                                      "fraction"
+                                                    ],
+                                                    "additionalProperties": false
+                                                  }
+                                                ]
                                               }
                                             },
                                             "required": [
@@ -6708,6 +6875,52 @@
                                 "type": "null"
                               }
                             ]
+                          },
+                          "guideEvidence": {
+                            "type": "object",
+                            "properties": {
+                              "sourceId": {
+                                "type": "string",
+                                "format": "uuid"
+                              },
+                              "edition": {
+                                "type": "string",
+                                "format": "uuid"
+                              },
+                              "recordedAt": {
+                                "type": "string",
+                                "format": "date-time"
+                              },
+                              "evidenceId": {
+                                "type": "string",
+                                "format": "uuid"
+                              }
+                            },
+                            "required": [
+                              "sourceId",
+                              "edition",
+                              "recordedAt",
+                              "evidenceId"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "originalLine": {
+                            "type": "array",
+                            "items": {
+                              "type": "array",
+                              "minItems": 2,
+                              "maxItems": 2,
+                              "items": [
+                                {
+                                  "type": "number"
+                                },
+                                {
+                                  "type": "number"
+                                }
+                              ]
+                            },
+                            "minItems": 2,
+                            "maxItems": 65536
                           }
                         },
                         "required": [
@@ -6767,6 +6980,81 @@
                           "additionalProperties": false
                         },
                         "maxItems": 32
+                      },
+                      "traceComparisons": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "proofSha256": {
+                              "type": "string",
+                              "pattern": "^[a-f0-9]{64}$"
+                            },
+                            "graphSha256": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "pattern": "^[a-f0-9]{64}$"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
+                            "first": {
+                              "type": "integer",
+                              "minimum": 0
+                            },
+                            "last": {
+                              "type": "integer",
+                              "exclusiveMinimum": 0
+                            },
+                            "outcome": {
+                              "type": "string",
+                              "enum": [
+                                "GUIDEBOOK",
+                                "ALIGNED"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "proofSha256",
+                            "graphSha256",
+                            "first",
+                            "last",
+                            "outcome"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "maxItems": 4096
+                      },
+                      "parkingEstimate": {
+                        "type": "object",
+                        "properties": {
+                          "basis": {
+                            "type": "string",
+                            "enum": [
+                              "GUIDE_TRACE_START",
+                              "NEARBY_ROAD"
+                            ]
+                          },
+                          "evidenceIds": {
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 512,
+                              "pattern": "^[^\\s\\x00-\\x1f\\x7f]+$"
+                            },
+                            "minItems": 1,
+                            "maxItems": 256
+                          }
+                        },
+                        "required": [
+                          "basis",
+                          "evidenceIds"
+                        ],
+                        "additionalProperties": false
                       },
                       "parkingRoad": {
                         "type": "object",
@@ -7703,8 +7991,7 @@
                                           "minLength": 1,
                                           "maxLength": 512
                                         },
-                                        "minItems": 1,
-                                        "maxItems": 4096
+                                        "minItems": 1
                                       }
                                     },
                                     "required": [
@@ -7871,6 +8158,7 @@
                                     "type": "string",
                                     "enum": [
                                       "GEOMETRY",
+                                      "ESTIMATED_GEOMETRY",
                                       "SOURCE_STATED",
                                       "UNKNOWN"
                                     ]
@@ -10556,8 +10844,60 @@
                                     },
                                     "order": {
                                       "type": "integer",
-                                      "minimum": 0,
-                                      "maximum": 4095
+                                      "minimum": -9007199254740991,
+                                      "maximum": 9007199254740991
+                                    },
+                                    "printedPage": {
+                                      "type": "integer",
+                                      "exclusiveMinimum": 0
+                                    },
+                                    "joins": {
+                                      "type": "array",
+                                      "items": {
+                                        "type": "object",
+                                        "properties": {
+                                          "pages": {
+                                            "type": "array",
+                                            "minItems": 2,
+                                            "maxItems": 2,
+                                            "items": [
+                                              {
+                                                "type": "integer",
+                                                "exclusiveMinimum": 0
+                                              },
+                                              {
+                                                "type": "integer",
+                                                "exclusiveMinimum": 0
+                                              }
+                                            ]
+                                          },
+                                          "evidence": {
+                                            "type": "string",
+                                            "minLength": 1,
+                                            "maxLength": 2000
+                                          },
+                                          "reason": {
+                                            "type": "string",
+                                            "minLength": 1,
+                                            "maxLength": 200
+                                          }
+                                        },
+                                        "required": [
+                                          "pages",
+                                          "evidence",
+                                          "reason"
+                                        ],
+                                        "additionalProperties": false
+                                      },
+                                      "minItems": 1
+                                    },
+                                    "joinedPages": {
+                                      "type": "array",
+                                      "items": {
+                                        "type": "integer",
+                                        "exclusiveMinimum": 0
+                                      },
+                                      "minItems": 2
                                     }
                                   },
                                   "required": [
@@ -10580,8 +10920,7 @@
                                 "problemIds"
                               ],
                               "additionalProperties": false
-                            },
-                            "maxItems": 4096
+                            }
                           },
                           "establishment": {
                             "type": "array",
@@ -12072,7 +12411,8 @@
                                           "enum": [
                                             "PHYSICAL_PATH",
                                             "OFF_PATH",
-                                            "UNVERIFIED"
+                                            "UNVERIFIED",
+                                            "ESTIMATED_CONNECTOR"
                                           ]
                                         },
                                         "sources": {
@@ -12098,6 +12438,7 @@
                                                   "GPX",
                                                   "OSM",
                                                   "IMAGERY",
+                                                  "GUIDEBOOK",
                                                   "UNKNOWN"
                                                 ]
                                               },
@@ -12196,6 +12537,7 @@
                                                         "GPX",
                                                         "OSM",
                                                         "IMAGERY",
+                                                        "GUIDEBOOK",
                                                         "UNKNOWN"
                                                       ]
                                                     },
@@ -12486,6 +12828,61 @@
                                               "type": "number",
                                               "minimum": 0,
                                               "maximum": 1
+                                            },
+                                            "anchors": {
+                                              "type": "array",
+                                              "minItems": 2,
+                                              "maxItems": 2,
+                                              "items": [
+                                                {
+                                                  "type": "object",
+                                                  "properties": {
+                                                    "start": {
+                                                      "type": "string",
+                                                      "format": "uuid"
+                                                    },
+                                                    "end": {
+                                                      "type": "string",
+                                                      "format": "uuid"
+                                                    },
+                                                    "fraction": {
+                                                      "type": "number",
+                                                      "minimum": 0,
+                                                      "maximum": 1
+                                                    }
+                                                  },
+                                                  "required": [
+                                                    "start",
+                                                    "end",
+                                                    "fraction"
+                                                  ],
+                                                  "additionalProperties": false
+                                                },
+                                                {
+                                                  "type": "object",
+                                                  "properties": {
+                                                    "start": {
+                                                      "type": "string",
+                                                      "format": "uuid"
+                                                    },
+                                                    "end": {
+                                                      "type": "string",
+                                                      "format": "uuid"
+                                                    },
+                                                    "fraction": {
+                                                      "type": "number",
+                                                      "minimum": 0,
+                                                      "maximum": 1
+                                                    }
+                                                  },
+                                                  "required": [
+                                                    "start",
+                                                    "end",
+                                                    "fraction"
+                                                  ],
+                                                  "additionalProperties": false
+                                                }
+                                              ]
                                             }
                                           },
                                           "required": [
@@ -12671,7 +13068,8 @@
                                                 "enum": [
                                                   "PHYSICAL_PATH",
                                                   "OFF_PATH",
-                                                  "UNVERIFIED"
+                                                  "UNVERIFIED",
+                                                  "ESTIMATED_CONNECTOR"
                                                 ]
                                               },
                                               "sources": {
@@ -12697,6 +13095,7 @@
                                                         "GPX",
                                                         "OSM",
                                                         "IMAGERY",
+                                                        "GUIDEBOOK",
                                                         "UNKNOWN"
                                                       ]
                                                     },
@@ -12795,6 +13194,7 @@
                                                               "GPX",
                                                               "OSM",
                                                               "IMAGERY",
+                                                              "GUIDEBOOK",
                                                               "UNKNOWN"
                                                             ]
                                                           },
@@ -13085,6 +13485,61 @@
                                                     "type": "number",
                                                     "minimum": 0,
                                                     "maximum": 1
+                                                  },
+                                                  "anchors": {
+                                                    "type": "array",
+                                                    "minItems": 2,
+                                                    "maxItems": 2,
+                                                    "items": [
+                                                      {
+                                                        "type": "object",
+                                                        "properties": {
+                                                          "start": {
+                                                            "type": "string",
+                                                            "format": "uuid"
+                                                          },
+                                                          "end": {
+                                                            "type": "string",
+                                                            "format": "uuid"
+                                                          },
+                                                          "fraction": {
+                                                            "type": "number",
+                                                            "minimum": 0,
+                                                            "maximum": 1
+                                                          }
+                                                        },
+                                                        "required": [
+                                                          "start",
+                                                          "end",
+                                                          "fraction"
+                                                        ],
+                                                        "additionalProperties": false
+                                                      },
+                                                      {
+                                                        "type": "object",
+                                                        "properties": {
+                                                          "start": {
+                                                            "type": "string",
+                                                            "format": "uuid"
+                                                          },
+                                                          "end": {
+                                                            "type": "string",
+                                                            "format": "uuid"
+                                                          },
+                                                          "fraction": {
+                                                            "type": "number",
+                                                            "minimum": 0,
+                                                            "maximum": 1
+                                                          }
+                                                        },
+                                                        "required": [
+                                                          "start",
+                                                          "end",
+                                                          "fraction"
+                                                        ],
+                                                        "additionalProperties": false
+                                                      }
+                                                    ]
                                                   }
                                                 },
                                                 "required": [
@@ -13610,6 +14065,52 @@
                                     "type": "null"
                                   }
                                 ]
+                              },
+                              "guideEvidence": {
+                                "type": "object",
+                                "properties": {
+                                  "sourceId": {
+                                    "type": "string",
+                                    "format": "uuid"
+                                  },
+                                  "edition": {
+                                    "type": "string",
+                                    "format": "uuid"
+                                  },
+                                  "recordedAt": {
+                                    "type": "string",
+                                    "format": "date-time"
+                                  },
+                                  "evidenceId": {
+                                    "type": "string",
+                                    "format": "uuid"
+                                  }
+                                },
+                                "required": [
+                                  "sourceId",
+                                  "edition",
+                                  "recordedAt",
+                                  "evidenceId"
+                                ],
+                                "additionalProperties": false
+                              },
+                              "originalLine": {
+                                "type": "array",
+                                "items": {
+                                  "type": "array",
+                                  "minItems": 2,
+                                  "maxItems": 2,
+                                  "items": [
+                                    {
+                                      "type": "number"
+                                    },
+                                    {
+                                      "type": "number"
+                                    }
+                                  ]
+                                },
+                                "minItems": 2,
+                                "maxItems": 65536
                               }
                             },
                             "required": [
@@ -13669,6 +14170,81 @@
                               "additionalProperties": false
                             },
                             "maxItems": 32
+                          },
+                          "traceComparisons": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "proofSha256": {
+                                  "type": "string",
+                                  "pattern": "^[a-f0-9]{64}$"
+                                },
+                                "graphSha256": {
+                                  "anyOf": [
+                                    {
+                                      "type": "string",
+                                      "pattern": "^[a-f0-9]{64}$"
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                },
+                                "first": {
+                                  "type": "integer",
+                                  "minimum": 0
+                                },
+                                "last": {
+                                  "type": "integer",
+                                  "exclusiveMinimum": 0
+                                },
+                                "outcome": {
+                                  "type": "string",
+                                  "enum": [
+                                    "GUIDEBOOK",
+                                    "ALIGNED"
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "proofSha256",
+                                "graphSha256",
+                                "first",
+                                "last",
+                                "outcome"
+                              ],
+                              "additionalProperties": false
+                            },
+                            "maxItems": 4096
+                          },
+                          "parkingEstimate": {
+                            "type": "object",
+                            "properties": {
+                              "basis": {
+                                "type": "string",
+                                "enum": [
+                                  "GUIDE_TRACE_START",
+                                  "NEARBY_ROAD"
+                                ]
+                              },
+                              "evidenceIds": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 512,
+                                  "pattern": "^[^\\s\\x00-\\x1f\\x7f]+$"
+                                },
+                                "minItems": 1,
+                                "maxItems": 256
+                              }
+                            },
+                            "required": [
+                              "basis",
+                              "evidenceIds"
+                            ],
+                            "additionalProperties": false
                           },
                           "parkingRoad": {
                             "type": "object",
@@ -14040,6 +14616,8 @@
                             "access",
                             "sourceAccess",
                             "sourceGradeFindings",
+                            "traceComparisons",
+                            "parkingEstimate",
                             "parkingRoad",
                             "approachTerminal",
                             "approachPreference",

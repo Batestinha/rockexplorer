@@ -1,6 +1,7 @@
 import {currentTestSchema} from './test-migrations.js';
 import {beforeAll,afterAll,describe,it,expect,vi} from 'vitest';
-import {randomUUID} from 'node:crypto';
+import {DELIVERY_PAGE_BYTES} from '../../../src/climbing/delivery-pages.js';
+import {createHash,randomUUID} from 'node:crypto';
 import {readFile,readdir} from 'node:fs/promises';
 import pg from 'pg';
 import {ClimbingStore} from '../src/store.js';
@@ -40,6 +41,23 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
   const next=(p:RockSuiteClimbDelivery)=>({...structuredClone(p),revision:p.revision+1,previousRevisionId:p.revisionId,
     idempotencyKey:randomUUID(),revisionId:randomUUID(),records:p.records.map(r=>({...structuredClone(r),revision:r.revision+1}))});
 
+  it('publishes a paged contribution only after every hash-bound piece is present',async()=>{
+    const payload=JSON.parse(JSON.stringify(completeDelivery(),(_k,v)=>typeof v==='string'&&['climb','rock','sector','area','region'].includes(v)?'paged-'+v:v)) as RockSuiteClimbDelivery;
+    payload.idempotencyKey=randomUUID();
+    for(const r of payload.records)r.fields.description+='x'.repeat(60000);
+    const bytes=Buffer.from(JSON.stringify(payload)),digest=(b:Buffer)=>createHash('sha256').update(b).digest('hex');
+    const binding={idempotencyKey:payload.idempotencyKey,payloadSha256:canonicalHash(payload),wireSha256:digest(bytes),pageCount:Math.ceil(bytes.length/DELIVERY_PAGE_BYTES)};
+    const pages=Array.from({length:binding.pageCount},(_,index)=>{const part=bytes.subarray(index*DELIVERY_PAGE_BYTES,(index+1)*DELIVERY_PAGE_BYTES);
+      return {contract:'rocksuite.delivery-page.v1',...binding,index,sha256:digest(part),data:part.toString('base64')};});
+    expect(pages.length).toBeGreaterThan(1);await Promise.all([ledger.stagePage(pages[1]),ledger.stagePage(pages[1])]);
+    const commit={contract:'rocksuite.delivery-commit.v1',...binding};
+    await expect(ledger.commitPages(commit)).rejects.toThrow('delivery_pages_incomplete');
+    expect(await ledger.receipt(binding.idempotencyKey,binding.payloadSha256)).toBeUndefined();
+    await expect(ledger.stagePage({...pages[1],wireSha256:'1'.repeat(64)})).rejects.toThrow('delivery_page_binding');
+    for(const page of pages)await ledger.stagePage(page);
+    const accepted=await ledger.commitPages(commit);expect(await ledger.commitPages(commit)).toEqual(accepted);
+    expect((await pool.query('SELECT 1 FROM climbing.delivery_pages WHERE id=$1',[binding.idempotencyKey])).rowCount).toBe(0);
+  });
   it('withdraws a source atomically through audited revisions and rejects a stale preview',async()=>{
     const p=JSON.parse(JSON.stringify(completeDelivery(),(_key,value)=>typeof value==='string'&&['climb','rock','sector','area','region'].includes(value)?'reset-'+value:value)) as RockSuiteClimbDelivery;
     await ledger.receive(p);

@@ -72,6 +72,8 @@ ENTRYPOINT ["node"]
 CMD ["services/geography-api/dist/operator.js"]
 
 FROM ${NAVIGATION_IMAGE} AS navigation
+USER root
+RUN python3 -c "import json; p='/graph/config.json'; c=json.load(open(p)); c['loki']['actions']=list(dict.fromkeys([*c['loki']['actions'],'trace_attributes'])); open(p,'w').write(json.dumps(c))"
 ARG SOURCE_COMMIT
 ARG SOURCE_TREE
 LABEL org.opencontainers.image.revision=${SOURCE_COMMIT} de.topomare.source.tree=${SOURCE_TREE} de.topomare.rockexplorer.source-tree=${SOURCE_TREE}

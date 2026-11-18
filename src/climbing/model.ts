@@ -104,7 +104,10 @@ export const MediaReferenceSchema=z.object({
    * crop, same mapId) when the map is a figure on the page. Both come from the catalog provider. */
   source:z.object({sourceId:z.string().uuid(),sourceDocumentId:z.string().uuid(),mapId:RecordIdSchema,page:z.number().int().positive().max(100_000),
     role:z.enum(['FIGURE','PAGE']),crop:z.tuple([z.number().min(0).max(1),z.number().min(0).max(1),z.number().gt(0).max(1),z.number().gt(0).max(1)])
-      .refine(([x,y,w,h])=>x+w<=1+1e-9&&y+h<=1+1e-9,'A crop stays on its page').nullable(),order:z.number().int().min(0).max(4095)}).strict().optional(),
+      .refine(([x,y,w,h])=>x+w<=1+1e-9&&y+h<=1+1e-9,'A crop stays on its page').nullable(),order:z.number().int().nonnegative().safe(),
+    printedPage:z.number().int().positive().optional(),
+    joins:z.array(z.object({pages:z.tuple([z.number().int().positive(),z.number().int().positive()]),evidence:z.string().trim().min(1).max(2000),reason:z.string().min(1).max(200)}).strict()).min(1).optional(),
+    joinedPages:z.array(z.number().int().positive()).min(2).optional()}).strict().optional(),
 }).strict();
 
 /** One record shape is used by the editor, viewer, imports and offline storage.
@@ -125,7 +128,7 @@ export const ClimbingRecordSchema=z.object({
   sources:z.array(SourceReferenceSchema).max(4096),
   characteristics:z.array(CharacteristicMutationValueSchema).max(32),
   information:RecordInformationSchema.optional(),
-  media:z.array(MediaReferenceSchema).max(4096),
+  media:z.array(MediaReferenceSchema),
   establishment:z.array(EstablishmentEvidenceSchema).max(4096),
   grade:z.object({system:z.string().min(1).max(100),value:z.string().min(1).max(100)}).strict().nullable(),
   /** Owner-derived values and capabilities; never accepted as editor/source claims. */
@@ -152,6 +155,10 @@ export const ClimbingRecordSchema=z.object({
   sourceGradeFindings:z.array(z.object({kind:z.enum(['overview','misread','unclear']),printed:z.string().max(2000),
     page:z.number().int().positive().max(100_000).nullable(),entryGrade:z.string().max(100).nullable()}).strict()).max(32).optional(),
   /** Owner-written: how far a parking is from the nearest way cars can use, on the pinned way network. */
+  traceComparisons:z.array(z.object({proofSha256:z.string().regex(/^[a-f0-9]{64}$/u),
+    graphSha256:z.string().regex(/^[a-f0-9]{64}$/u).nullable(),first:z.number().int().nonnegative(),last:z.number().int().positive(),
+    outcome:z.enum(['GUIDEBOOK','ALIGNED'])}).strict()).max(4096).optional(),
+  parkingEstimate:z.object({basis:z.enum(['GUIDE_TRACE_START','NEARBY_ROAD']),evidenceIds:z.array(RecordIdSchema).min(1).max(256)}).strict().optional(),
   parkingRoad:z.object({distanceMetres:z.number().finite().nonnegative().nullable(),searchedMetres:z.number().positive(),
     /** Whether the pinned network maps any way at all within the search: without one, no distance is known. */
     covered:z.boolean(),
@@ -194,21 +201,32 @@ export const ClimbingRecordSchema=z.object({
     }catch{issue('Retained sections must form a continuous authored line');}
   }
   if(record.approachPreference&&record.kind!=='APPROACH')issue('Only a complete approach has a sector preference');
-  const maps=new Map<string,{page:number;figure:number;crop:boolean}>();
+  if(record.media.filter(m=>m.kind!=='SOURCE_MAP').length>4096)issue('Too many climbing media references');
+  const maps=new Map<string,NonNullable<z.infer<typeof MediaReferenceSchema>['source']>[]>();
   for(const media of record.media){
     if(media.kind!=='SOURCE_MAP'){if(media.source)issue('Only a source map names a source page');continue;}
     if(!media.source||media.problemIds.length||media.presentation||(media.provider&&media.provider!=='CATALOG'))
       issue('A source map comes from the catalog, names its source page, and draws no problems');
     if(!media.source)continue;
-    if((media.source.role==='FIGURE')!==(media.source.crop!==null))issue('A figure is the cropped map; a page is the whole page');
-    const entry=maps.get(media.source.mapId)??{page:0,figure:0,crop:false};
-    if(media.source.role==='PAGE')entry.page++;else entry.figure++;maps.set(media.source.mapId,entry);
+    const source=media.source,group=maps.get(source.mapId)??[];
+    group.push(source);maps.set(source.mapId,group);
+    if(source.role==='PAGE'&&(source.crop||source.joinedPages||source.joins))issue('An original page retains its full image');
+    if(source.role==='FIGURE'&&!source.crop&&!source.joinedPages)issue('A figure requires a crop or joined originals');
   }
-  if(maps.size){
+  for(const group of maps.values()){
     if(!['REGION','AREA','SECTOR'].includes(record.kind))issue('A guide map belongs to a region, area or sector');
-    if([...maps.values()].some(m=>m.page!==1||m.figure>1))issue('Each guide map has one page image and at most one figure');
+    const pages=group.filter(s=>s.role==='PAGE').map(s=>s.page).sort((a,b)=>a-b);
+    const figures=group.filter(s=>s.role==='FIGURE'),joined=figures[0]?.joinedPages;
+    const joins=figures[0]?.joins;
+    if(joins&&(!joined||joins.length!==joined.length-1||joins.some((j,i)=>j.pages[0]!==joined[i]||j.pages[1]!==joined[i+1])))
+      issue('Each join must document continuity between its two original pages');
+    if(!pages.length||figures.length>1||new Set(pages).size!==pages.length||
+      group.some(s=>s.order!==group[0]!.order||s.sourceId!==group[0]!.sourceId||s.sourceDocumentId!==group[0]!.sourceDocumentId)||
+      (joined?JSON.stringify(joined)!==JSON.stringify(pages)||joined.some((p,i)=>i>0&&p!==joined[i-1]!+1):pages.length!==1)||
+      (figures.length&&figures[0]!.page!==pages[0]))issue('A guide figure must identify every consecutive original page exactly once');
   }
   if(record.sourceGradeFindings&&!isClimb(record.kind))issue('Only a climb has grade findings');
+  if(record.parkingEstimate&&(record.kind!=='PARKING'||!record.spatial.point||record.spatial.precision!=='APPROXIMATE'))issue('An estimated parking needs its approximate point');
   if(record.parkingRoad&&record.kind!=='PARKING')issue('Only a parking has a road distance');
   if(record.variantOfId){
     if(record.kind!=='PROBLEM')issue('Only a problem is a variant of another');

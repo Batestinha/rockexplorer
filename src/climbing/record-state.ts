@@ -168,6 +168,7 @@ export function resolveRecordState(state:RecordState):ClimbingRecord{
   // Retained sections belong to whoever states the line: a contribution that states a
   // line without sections (an import whose network was unavailable) clears sections it
   // stated earlier instead of keeping ones that no longer reproduce the line.
+  if(Object.hasOwn(state.corrections,'spatial')||stated&&!stated.parkingEstimate)delete fields.parkingEstimate;
   if(Object.hasOwn(state.corrections,'line')&&!Object.hasOwn(state.corrections,'pathSections'))delete fields.pathSections;
   if(stated&&!Object.hasOwn(stated,'pathSections')&&!Object.hasOwn(state.corrections,'pathSections')&&!Object.hasOwn(state.derivations??{},'pathSections'))delete fields.pathSections;
   for(const field of ['roped','route','pitch','cliff','facility','climb','rock','container','approachClassification','information'] as const)if(stated&&!Object.hasOwn(stated,field)&&!Object.hasOwn(state.corrections,field)&&(assembled||!Object.hasOwn(state.derivations??{},field)))delete fields[field];

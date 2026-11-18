@@ -44,7 +44,7 @@ export function createClimbingServer(input:{store:CoreStore;authorization:Author
   maintenanceClients?:z.infer<typeof MaintenanceClientsSchema>;
   communityVotes?:Pick<ClimbingStore,'communityVote'|'consensusHistory'>;
   mediaProof?:MediaProofProvider;
-  climbIntake?:Pick<ClimbLedger,'receive'|'receipt'>;
+  climbIntake?:Pick<ClimbLedger,'receive'|'receipt'>&Partial<Pick<ClimbLedger,'stagePage'|'commitPages'>>;
   approachEvidence?:Pick<ImportApproachNetwork,'evidence'>;
   sourceIntake?:{clients:z.infer<typeof ProducerClientsSchema>;service:Pick<SourceIntake,'receive'>}}){
   const clients=ClientsSchema.parse(input.clients);
@@ -134,11 +134,18 @@ export function createClimbingServer(input:{store:CoreStore;authorization:Author
     const q=z.object({after:z.string().regex(/^\d{1,19}$/u).default('0'),limit:z.coerce.number().int().min(1).max(250).default(100)}).strict().parse(request.query);
     return version===1?input.store.replica(caller.id,q.after,q.limit):input.store.replica(caller.id,q.after,q.limit,2);
   });
-  server.post('/internal/v1/climbing/discovery-origins',async request=>{
+  const rockdevMaintenance=(request:import('fastify').FastifyRequest)=>{
     const header=request.headers.authorization;
     if(request.headers.cookie||request.headers['x-topomare-climbing-credential']||typeof header!=='string'||!/^Bearer [A-Za-z0-9_-]{43}$/u.test(header))throw new AuthorizationFailure(401);
     const sha=createHash('sha256').update(header.slice(7)).digest(),caller=maintenance.find(c=>timingSafeEqual(sha,Buffer.from(c.tokenSha256,'hex')));
     if(!caller)throw new AuthorizationFailure(401);if(caller.id!=='rockdev-cache')throw new AuthorizationFailure(403);
+  };
+  server.post('/internal/v1/climbing/trail-sections',{bodyLimit:4*1024*1024},async request=>{
+    rockdevMaintenance(request);
+    return (input.store as CoreStore&Pick<ClimbingStore,'updateTrailSections'>).updateTrailSections(request.body);
+  });
+  server.post('/internal/v1/climbing/discovery-origins',async request=>{
+    rockdevMaintenance(request);
     const store=input.discoveryOrigins??input.store as CoreStore&Pick<ClimbingStore,'discoveryOrigins'>;
     if(!store.discoveryOrigins)throw new AuthorizationFailure(503);
     return store.discoveryOrigins(request.body);
@@ -184,8 +191,13 @@ export function createClimbingServer(input:{store:CoreStore;authorization:Author
     const {sourceId}=z.object({sourceId:z.string().uuid()}).strict().parse(request.params);
     return input.store.assemblySnapshot(sourceId);
   });
+  if(input.climbIntake){
+    const ledger=input.climbIntake;
+    if(ledger.stagePage)server.post('/v1/climbing/climb-delivery-pages',{bodyLimit:384*1024,onRequest:producerRequest('rockingest')},async request=>ledger.stagePage!(request.body));
+    if(ledger.commitPages)server.post('/v1/climbing/climb-delivery-commit',{bodyLimit:2048,onRequest:producerRequest('rockingest')},async request=>ledger.commitPages!(request.body));
+  }
   let readingApproachEvidence=false;
-  if(input.climbIntake)server.post('/v1/climbing/sources/:sourceId/approach-evidence',{bodyLimit:1024,onRequest:producerRequest('rockingest')},async(request,reply)=>{
+  if(input.climbIntake)server.post('/v1/climbing/sources/:sourceId/approach-evidence',{bodyLimit:32768,onRequest:producerRequest('rockingest')},async(request,reply)=>{
     const {sourceId}=z.object({sourceId:z.string().uuid()}).strict().parse(request.params);
     reply.header('cache-control','private, no-store');
     if(!input.approachEvidence)return reply.code(503).send({error:'approach_evidence_unavailable'});

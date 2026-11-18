@@ -11,6 +11,7 @@ import {climbingRecordName,ClimbingRecordSchema,MediaReferenceSchema,RecordIdSch
 import {mediaForRecord,remainingClimbProcessing} from './published-media.js';
 import {EXPLORER_RECORD_LIMIT,RecordViewV2Schema,type RecordViewV2} from './record-view.js';
 import {identityMatches} from './identity-policy.js';
+import {guideWalk} from './guide-walk.js';
 import {approachPresentation} from './access-presentation.js';
 import {mapSourceIntersectsViewport} from '../map/coverage.js';
 import {lineMetres} from '../map/approach-clip.js';
@@ -55,8 +56,7 @@ export const ClimbingExplorerItemSchema=z.object({
     provider:z.enum(['ROCKDEV','ROCKINGEST','CATALOG']).optional(),assetId:RecordIdSchema.optional(),
     publication:MediaReferenceSchema.shape.publication,imageView:MediaReferenceSchema.shape.imageView,
     preparation:MediaReferenceSchema.shape.preparation,presentation:MediaReferenceSchema.shape.presentation,
-    source:z.object({sourceId:z.string(),sourceDocumentId:z.string(),mapId:RecordIdSchema,page:z.number(),role:z.enum(['FIGURE','PAGE']),
-      crop:z.tuple([z.number(),z.number(),z.number(),z.number()]).nullable(),order:z.number()}).strict().optional()}).strict()),
+    source:MediaReferenceSchema.shape.source}).strict()),
   provenance:z.record(z.unknown()),path:z.array(z.object({id:RecordIdSchema,name:z.string(),kind:z.string()}).strict()).max(35),
   hasChildren:z.boolean(),hasProblems:z.boolean(),
 }).strict();
@@ -275,7 +275,7 @@ export class ClimbingExplorerIndex{
       characteristics:[...r.characteristics.map(value=>({...value,resolution:'DIRECT'})),
         ...(r.kind==='APPROACH'&&distance&&distance<=100000?[{key:'APPROACH_DISTANCE',valueSchemaVersion:1,resolution:'DERIVED',value:classification?
           {distanceMetres:distance,stars:classification.distance.stars}:approachDistanceCharacteristic(distance)}]:[])],
-      ...(r.kind==='PARKING'?{places:r.sectorIds}:{}),
+      ...(r.kind==='PARKING'?{places:r.sectorIds,...(r.parkingEstimate?{estimated:true}:{})}:{}),
       ...(r.kind==='APPROACH'?{sectors:[r.sectorId],parkingId:r.parkingId,segmentIds:r.segmentIds,
         ...(r.sourceAccess?{sourceAccess:r.sourceAccess}:{}),...(classification?{classification}:{}),preferred:r.approachPreference?.preferred??false,tier:r.approachPreference?.tier??null,
         distanceMetres:distance,...(presented?{connectorRanges:presented.connectorRanges}:{})}:{}),
@@ -287,13 +287,18 @@ export class ClimbingExplorerIndex{
       ...(isClimb(r.kind)&&(r.presentation?.documentId||topo)?{topoId:r.presentation?.documentId??topo?.media.id,
         ...(topo?{number:topo.route.number,...(topo.route.label!==undefined?{label:topo.route.label}:{})}:{})}:{}),
     };
+    const access=this.accessByPlace.get(['REGION','AREA','SECTOR'].includes(r.kind)?r.id:r.climb?.sectorId??path.find(a=>a.kind==='SECTOR')?.id??'')??[];
+    const walks:NonNullable<RecordViewV2['walks']>={};
+    for(const a of [...access,...(r.kind==='APPROACH'?[r]:[])])if(a.kind==='APPROACH'){
+      const route=approachPresentation(a,this.records);if(route)walks[a.id]=guideWalk(route);
+    }
     const view:RecordViewV2={contract:'rocksuite.record-view.v2',record:{...r,...(r.climb?{climb:{...r.climb,processing:remainingClimbProcessing(r,resolvedMedia)}}:{})},
       credits:sourceCredits({source,provenance:{owner:'ROCKEXPLORER',sources:sourceReferences??r.sources,createdByHuman,humanEdited}}),
       media:resolvedMedia.map(m=>({...m,...(m.presentation?{presentation:currentPresentation(m.presentation)}:{})})),
       ancestors:path.filter(p=>p.id!==r.id).map(p=>({...p,kind:this.records.get(p.id)!.kind})),counts:this.counts.get(r.id)??{climbs:0,problems:0,routes:0,pitches:0},
       children:[...new Set([...this.children.get(r.id)??[],...r.route?.pitchIds??[]])].flatMap(id=>{const child=this.records.get(id);
         return child&&child.stage!=='ARCHIVED'&&this.resolve(id)===id?[{id:child.id,kind:child.kind,name:climbingRecordName(child),grade:child.grade?.value??null,...(child.roped?{roped:child.roped}:{})}]:[];}),
-      access:this.accessByPlace.get(['REGION','AREA','SECTOR'].includes(r.kind)?r.id:r.climb?.sectorId??path.find(a=>a.kind==='SECTOR')?.id??'')??[],
+      access,...(Object.keys(walks).length?{walks}:{}),
       capabilities:{editFactsIn:'ROCKDEV',voteIn:'ROCKDB',editStartingGrade:r.ratings?.grade.editableInRockDev??false,editQuality:false},
       unresolvedSourceFields:r.sourceResolution?.unresolved??[],possibleDuplicates:this.duplicates.get(r.id)??[]};
     const item:ClimbingExplorerItem={view,id:r.id,parentId:r.parentId,kind:r.kind,name:climbingRecordName(r),description:r.description,

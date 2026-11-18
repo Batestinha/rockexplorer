@@ -78,7 +78,7 @@ export function projectAccess(records:readonly ClimbingRecord[],includeArchived=
       ...(paths.every(r=>r.stage==='ARCHIVED')&&first.access?.retiredAt?{retiredAt:first.access.retiredAt}:{})}));
   }
   const parkings=records.filter(r=>r.kind==='PARKING'&&r.spatial.point&&(includeArchived||r.stage!=='ARCHIVED')).map(r=>
-    RockdevParkingRecordSchema.parse({parkingId:r.id,name:r.name,location:r.spatial.point,notes:r.description,
+    RockdevParkingRecordSchema.parse({parkingId:r.id,name:r.name,...(r.parkingEstimate?{estimated:true}:{}),location:r.spatial.point,notes:r.description,
       provenance:r.access?.parking?.provenance??{source:'UNKNOWN'},placeIds:[...new Set([...r.sectorIds,...(r.parentId?[r.parentId]:[])])],aggregateRevision:r.revision,
       geometryRevision:currentMetadata(r)?.parking?.geometryRevision??r.revision,
       ...(r.access?.parking?.capacity?{capacity:r.access.parking.capacity}:{}),

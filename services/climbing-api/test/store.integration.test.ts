@@ -1,3 +1,4 @@
+import {guideSection} from '../../../src/climbing/guide-access.js';
 import {currentTestSchema} from './test-migrations.js';
 import {beforeAll,afterAll,describe,it,expect} from 'vitest';
 import {randomUUID} from 'node:crypto';
@@ -105,7 +106,7 @@ suite('climbing database transactions',()=>{
     expect(history).toEqual([{revision:'1',actor:'historical',stage:'POTENTIAL_UNVISITED'},
       {revision:'2',actor:'service:rockexplorer:retire-potential',stage:'DEVELOPMENT_STARTED'}]);
     await expect(pool.query(`UPDATE climbing.records SET state=jsonb_set(state,'{record,stage}','"POTENTIAL_UNVISITED"') WHERE id=$1`,[legacyPotential])).rejects.toThrow(/no_potential_stage/);
-    expect((await pool.query('SELECT max(version)::int version FROM climbing.migrations')).rows[0]?.version).toBe(22);
+    expect((await pool.query('SELECT max(version)::int version FROM climbing.migrations')).rows[0]?.version).toBe(23);
   });
   it('atomically consumes the matching search target, keeps place provenance and does not replay revisions',async()=>{
     const area=randomUUID(),sector=randomUUID(),rock=randomUUID(),mutationId=randomUUID();
@@ -456,6 +457,23 @@ suite('climbing database transactions',()=>{
     expect(after.revision).not.toBe(members.revision);
     expect(after.page({within:parent})).toMatchObject({items:[],total:0,unlocated:0});
     expect(after.item(child)).toBeNull();
+  });
+  it('publishes a physical trail edit to the public reader and RockDev replica with one revision',async()=>{
+    const id=randomUUID(),sourceId=randomUUID(),coordinates:[number,number][]=[[-9,38],[-9.001,38],[-9.002,38]];
+    const section=guideSection(coordinates,id,{sourceId,edition:randomUUID(),evidenceId:randomUUID(),recordedAt:'2026-10-01T00:00:00Z'});
+    const input={...record(id),kind:'PATH_SEGMENT' as const,sources:[{sourceId,subjectId:randomUUID()}],
+      line:{type:'LineString' as const,coordinates},pathSections:[section]};
+    await store.create(actor,randomUUID(),input);
+    const before=await store.replica('rockdev-cache','0',250);
+    const changed=[coordinates[0]!,[-9.001,38.0002] as [number,number],coordinates[2]!];
+    const command={recordId:id,mutationId:randomUUID(),expectedRevision:1,sections:[{...section,coordinates:changed,path:{...section.path!,revision:2}}]};
+    await expect(store.updateTrailSections({...command,sections:[{...section,coordinates:changed}]})).rejects.toThrow(/new section revision/);
+    await expect(store.updateTrailSections(command)).resolves.toEqual({status:'APPLIED',revision:2});
+    expect(await store.updateTrailSections(command)).toEqual({status:'STALE',revision:2});
+    const replica=await store.replica('rockdev-cache',before.through,250);
+    expect(replica.entries.find(e=>e.id===id)?.record).toMatchObject({revision:2,line:{coordinates:changed}});
+    const detail=(await store.explorer(['PUBLIC'])).item(id);
+    expect(detail?.view).toMatchObject({record:{revision:2,line:{coordinates:changed}}});
   });
   it('exports current replicas with archive availability and only community-needed fields',async()=>{
     const parent=randomUUID(),child=randomUUID();

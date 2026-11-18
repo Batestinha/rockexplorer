@@ -61,7 +61,8 @@ export const ApproachFreeSectionSchema=z.object({mode:z.literal('FREE'),path:Pat
   backing:z.enum(['ROCKDEV','AWAITING_REFRESH','OSM']).optional(),networkIssue:z.string().max(2000).optional(),coordinates:z.array(ApproachCoordinateSchema).min(2).max(4096)}).strict();
 /** Bounded read of the existing authored network for an approach's final walk.
  * Full trail geometry, not the shorter traversal previously saved in an approach. */
-export const ApproachTrailRequestSchema=z.object({requestId:z.string().uuid(),point:ApproachCoordinateSchema}).strict();
+export const ApproachTrailRequestSchema=z.object({requestId:z.string().uuid(),point:ApproachCoordinateSchema,
+  trace:z.array(ApproachCoordinateSchema).min(2).max(512).optional()}).strict();
 export const APPROACH_TRAIL_READ_METRES=320;
 export const ApproachTrailProofSchema=z.object({schemaVersion:z.literal(1),request:ApproachTrailRequestSchema,
   issuedAt:IsoDateTimeSchema,expiresAt:IsoDateTimeSchema,

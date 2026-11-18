@@ -1,3 +1,4 @@
+import {ApproachDirections} from './ApproachDirections.js';
 import type {ReactNode} from 'react';
 import {Alert,Button,Space,Tag} from 'antd';
 import type {RecordViewV2} from './climbing/record-view.js';
@@ -43,6 +44,7 @@ export function RecordDetails({view,section,imageUrl,onSelect,onRoute,actions}:{
   const item={id:r.id,kind:r.kind,name:r.name,details:{roped:r.roped,route:r.route,pitch:r.pitch,cliff:r.cliff,gradeConversion:r.gradeConversion}};
   return <section className="rockexplorer-record-details" data-record-id={r.id} data-section={section}>
     {section==='overview'?<><RatingDetails ratings={r.ratings}/><p style={{whiteSpace:'pre-wrap'}}>{r.description||t('Not recorded')}</p>
+      {r.kind==='PARKING'&&r.parkingEstimate?<Tag>{t('Estimated parking')}</Tag>:null}
       {!isClimb(r.kind)&&r.spatial.point?<p>{t('Coordinates')} {r.spatial.point.coordinates[1].toFixed(5)}, {r.spatial.point.coordinates[0].toFixed(5)}
         {r.spatial.horizontalUncertaintyMetres!==null?' ± '+r.spatial.horizontalUncertaintyMetres+' m':''}</p>:null}
       {r.parentOmission?<p>{r.parentOmission.reason}</p>:null}
@@ -63,11 +65,13 @@ export function RecordDetails({view,section,imageUrl,onSelect,onRoute,actions}:{
       <RopedDetails item={item} related={view.children.map(r=>({id:r.id,kind:r.kind,name:r.name,details:{roped:r.roped,gradeValue:r.grade}}))} {...(onSelect?{onSelect}:{})} section="climbing"/>
     </>:null}
     {section==='history'?<RopedDetails item={item} section="history"/>:null}
-    {section==='access'?<><SourceMaps maps={sourceMapViews(view.media,imageUrl)}/>
+    {section==='access'?<>{view.walks?.[r.id]?<ApproachDirections walk={view.walks[r.id]!}/>:null}<SourceMaps maps={sourceMapViews(r.media,imageUrl)}/>
       {view.access.map(access=><AccessCard key={access.id} name={access.name} kind={access.kind==='PARKING'?'parking':'approach'}
         id={`access-${access.kind.toLowerCase()}-${access.id}`}
         {...(onRoute&&access.kind==='PARKING'&&access.spatial.point?{onRoute:()=>onRoute(access.spatial.point!.coordinates)}:{})}
         {...(onSelect?{onOpen:()=>onSelect(access.id)}:{})}><p style={{whiteSpace:'pre-wrap'}}>{access.description||t('Not recorded')}</p>
+        {view.walks?.[access.id]?<ApproachDirections walk={view.walks[access.id]!}/>:null}
+        {access.parkingEstimate?<Tag>{t('Estimated parking')}</Tag>:null}
         <ClimbingInformation kind={access.kind} characteristics={access.characteristics} information={access.information} section="access"/>
       </AccessCard>)}</>:null}
     {section!=='overview'?<ClimbingInformation kind={r.kind} characteristics={r.characteristics} information={r.information} sources={r.sources} section={section}/>:null}

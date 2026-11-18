@@ -162,7 +162,7 @@ export async function buildDatasetStage(claim:BuildClaim,root:string,pool:pg.Poo
       const config=JSON.parse(await readFile(join(root,'runtime','navigation-config.json'),'utf8'));
       config.mjolnir.tile_dir=join(native,'tiles');delete config.mjolnir.tile_extract;delete config.mjolnir.admin;delete config.mjolnir.timezone;
       if(!await exists(join(native,'build-config.json')))await save(join(native,'build-config.json'),config);
-      const serving=structuredClone(config);serving.mjolnir.tile_dir='/graph/tiles';if(!await exists(join(native,'config.json')))await save(join(native,'config.json'),serving);
+      const serving=structuredClone(config);serving.mjolnir.tile_dir='/graph/tiles';serving.loki.actions=[...new Set([...serving.loki.actions,'trace_attributes'])];if(!await exists(join(native,'config.json')))await save(join(native,'config.json'),serving);
     }else if(claim.stage==='native-build'){
       const result=z.object({image:z.literal(NATIVE_IMAGE),sourceSha256:z.literal(input.sha256),complete:z.literal(true)}).strict().parse(await boundedJson(join(work,'native','external-result.json')));
       checkpoint.native=result;

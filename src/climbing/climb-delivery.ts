@@ -1,3 +1,4 @@
+import {hasEstimatedSection} from './access-presentation.js';
 import {characteristicReferences} from './characteristics.js';
 import {z} from 'zod';
 import {remainingClimbProcessing} from './published-media.js';
@@ -211,6 +212,15 @@ export function validateCurrentClimbDelivery(raw:unknown):RockSuiteClimbDelivery
       }
       }
     }
+    for(const media of r.media)if(media.source?.joinedPages)
+      require(media.source.joins?.length===media.source.joinedPages.length-1,'guide_spread_continuity_required');
+    if(r.kind==='APPROACH'&&r.sourceAccess?.guideEvidence){
+      for(const segmentId of r.segmentIds){
+        const segment=records.get(segmentId);
+        require(segment?.pathSections?.length&&segment.pathSections.every(s=>s.mode==='FREE'?s.path:s.connectors.every(c=>c.path)),
+          'shared_guide_trail_binding_required');
+      }
+    }
     if(r.kind==='APPROACH'){
       require(r.approachClassification||pending('access'),'approach_classification_required');
       if(!r.approachClassification)continue;
@@ -222,7 +232,7 @@ export function validateCurrentClimbDelivery(raw:unknown):RockSuiteClimbDelivery
       const line=parts.length&&parts.every(Boolean)?joinApproachCoordinates(parts as [number,number][][]):null;
       const metres=line?approachLength(line):r.sourceAccess?.metres??null;
       require((metres===null?c.distance.metres===null:c.distance.metres!==null&&Math.abs(c.distance.metres-metres)<0.01)&&
-        c.distance.basis===(line?'GEOMETRY':metres?'SOURCE_STATED':'UNKNOWN')&&
+        c.distance.basis===(line?(r.segmentIds.some(id=>hasEstimatedSection(records.get(id)?.pathSections))?'ESTIMATED_GEOMETRY':'GEOMETRY'):metres?'SOURCE_STATED':'UNKNOWN')&&
         c.distance.stars===(metres===null?null:metres<=500?3:metres<=2000?2:1),'approach_distance_mismatch');
       require(JSON.stringify([...c.preference.candidateIds].sort())===JSON.stringify(approaches)&&
         r.approachPreference?.preferred===c.preference.preferred&&r.approachPreference.tier===c.preference.rank,

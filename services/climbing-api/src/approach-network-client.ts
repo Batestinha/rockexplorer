@@ -8,7 +8,7 @@ import {ApproachNetworkManifestSchema,ApproachNetworkShardSchema,approachNetwork
 import {ApproachTrailRequestSchema,ApproachTrailProofSchema} from '../../../dist/climbing/approach-network.js';
 import {boundedJson} from './source-proof.js';
 import {mappedApproachOutlineRoute} from '../../../dist/climbing/approach-terminal-routing.js';
-import {ApproachEvidenceSchema,approachEvidenceShards,APPROACH_EVIDENCE_SHARD_BYTES,APPROACH_EVIDENCE_MAX_BYTES} from '../../../dist/climbing/approach-evidence.js';
+import {PedestrianTraceSchema,type PedestrianTrace,ApproachEvidenceSchema,approachEvidenceShards,APPROACH_EVIDENCE_SHARD_BYTES,APPROACH_EVIDENCE_MAX_BYTES} from '../../../dist/climbing/approach-evidence.js';
 import {MAXIMUM_FOLLOW_ANCHORS,nearestApproachEdge,prepareApproachNetwork,routeApproachLine,followApproachAnchors,ApproachSnapError,
   type ApproachNetworkBinding,type ApproachNetworkPrepared} from '../../../dist/climbing/approach-pathfinding.js';
 
@@ -21,6 +21,7 @@ const ManifestReplySchema=z.object({manifest:z.unknown(),sha256:Sha256}).strict(
 
 /** What the owner reads from the geography service's pinned approach network. */
 export interface ApproachNetworkSource{
+  compareTrace?(coordinates:ApproachCoordinate[]):Promise<PedestrianTrace|null>;
   current():Promise<ApproachNetworkBinding|null>;
   manifest(releaseId:string):Promise<{manifest:unknown;sha256:string}>;
   shard(releaseId:string,shardId:string):Promise<Buffer>;
@@ -37,8 +38,8 @@ export class RockdevApproachTrails{
       endpoint.token.length<32||endpoint.token.length>4096||/[\s\x00-\x1f\x7f]/u.test(endpoint.token))throw Error('Invalid authored trail provider');
     this.origin=url.origin;
   }
-  async near(point:ApproachCoordinate):Promise<ApproachSection[]>{
-    const request=ApproachTrailRequestSchema.parse({requestId:randomUUID(),point}),signal=AbortSignal.timeout(CALL_TIMEOUT_MS);
+  async near(point:ApproachCoordinate,trace?:ApproachCoordinate[]):Promise<ApproachSection[]>{
+    const request=ApproachTrailRequestSchema.parse({requestId:randomUUID(),point,...(trace?{trace}:{})}),signal=AbortSignal.timeout(CALL_TIMEOUT_MS);
     const response=await this.request(this.origin+'/v1/providers/rockdb-explorer/approach-trails',{method:'POST',redirect:'error',signal,
       headers:{authorization:'Bearer '+this.endpoint.token,'content-type':'application/json','cache-control':'no-store'},body:JSON.stringify(request)});
     const proof=ApproachTrailProofSchema.parse(await boundedJson(response,4*1024*1024,signal)),{proofSha256,...unsigned}=proof,
@@ -80,6 +81,7 @@ export class GeographyApproachNetworkClient implements ApproachNetworkSource{
     if(sha&&digest(bytes)!==sha)throw new ApproachNetworkUnavailable('approach_network_response_integrity',502);
     return bytes;
   }
+  async compareTrace(coordinates:ApproachCoordinate[]){return PedestrianTraceSchema.nullable().parse(JSON.parse((await this.call('network.compareTrace',[coordinates],256*1024)).toString('utf8')));}
   async current(){return BindingReplySchema.parse(JSON.parse((await this.call('network.current',[],4096)).toString('utf8')));}
   async manifest(releaseId:string){const reply=ManifestReplySchema.parse(JSON.parse((await this.call('network.manifest',[releaseId],8*1024**2)).toString('utf8')));return {manifest:reply.manifest as unknown,sha256:reply.sha256};}
   async shard(releaseId:string,shardId:string){return this.call('network.shard',[releaseId,shardId],16*1024**2);}
@@ -128,16 +130,16 @@ export class ImportApproachNetwork{
     private readonly trails?:Pick<RockdevApproachTrails,'near'>){
     this.budget={...DEFAULT_APPROACH_NETWORK_BUDGET,...budget};
   }
-  async authoredTrails(point:ApproachCoordinate){return this.trails?this.trails.near(point):[];}
+  async authoredTrails(point:ApproachCoordinate,trace?:ApproachCoordinate[]){return this.trails?this.trails.near(point,trace):[];}
   /** Raw, current map evidence for producer-owned routing. This does not plan,
    * classify or persist any imported record. Missing providers defer the read. */
   async evidence(sourceId:string,raw:unknown){
     sourceId=z.string().uuid().parse(sourceId);const request=ApproachTrailRequestSchema.parse(raw),deadline=Date.now()+15_000;
     if(!this.trails)throw new ApproachNetworkUnavailable('authored_trails_unconfigured',503);
-    const authoredSections=await this.authoredTrails(request.point),binding=await this.source.current();
+    const authoredSections=await this.authoredTrails(request.point,request.trace),binding=await this.source.current();
     let network:null|{binding:ApproachNetworkBinding;manifest:ApproachNetworkManifest;shards:ApproachNetworkShard[]}=null;
     if(binding){
-      const manifest=await this.manifest(binding),selected=approachEvidenceShards(manifest,request.point);
+      const manifest=await this.manifest(binding),selected=approachEvidenceShards(manifest,request.point,request.trace);
       if(selected.length>16||selected.reduce((sum,s)=>sum+s.byteSize,0)>APPROACH_EVIDENCE_SHARD_BYTES)
         throw new ApproachNetworkUnavailable('approach_evidence_selection_too_large',413);
       const shards:ApproachNetworkShard[]=[];
@@ -147,8 +149,9 @@ export class ImportApproachNetwork{
       }
       network={binding,manifest,shards};
     }
+    const trace=request.trace&&this.source.compareTrace?await this.source.compareTrace(request.trace):null;
     const issuedAt=new Date().toISOString(),proof={schemaVersion:1 as const,contract:'rocksuite.approach-evidence.v1' as const,
-      sourceId,request,issuedAt,expiresAt:new Date(Date.parse(issuedAt)+60_000).toISOString(),authoredSections,network};
+      sourceId,request,issuedAt,expiresAt:new Date(Date.parse(issuedAt)+60_000).toISOString(),authoredSections,network,...(request.trace?{trace}:{})};
     const canonical=canonicalJson(proof);
     if(Buffer.byteLength(canonical)>APPROACH_EVIDENCE_MAX_BYTES-1024)throw new ApproachNetworkUnavailable('approach_evidence_too_large',413);
     return ApproachEvidenceSchema.parse({...proof,proofSha256:digest(canonical)});

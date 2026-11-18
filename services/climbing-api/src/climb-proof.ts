@@ -33,12 +33,24 @@ export class HttpClimbProof implements ClimbProof{
       const {receiptSha256,...data}=receipt;
       if(receipt.sourceDocumentId!==source.sourceDocumentId||receipt.sha256!==source.sha256||canonicalHash(data)!==receiptSha256)throw new SourceProofFailure();
     }
-    const assets=new Map(payload.records.flatMap(r=>r.fields.media).filter(m=>m.provider==='CATALOG').map(m=>[m.assetId,m]));
-    for(const media of assets.values()){
+    const catalogMedia=payload.records.flatMap(r=>r.fields.media).filter(m=>m.provider==='CATALOG');
+    const assets=new Map(catalogMedia.map(m=>[m.assetId,m]));
+    for(const media of catalogMedia){
+      const same=assets.get(media.assetId)!;
+      if(media.sha256!==same.sha256||media.byteSize!==same.byteSize||media.mimeType!==same.mimeType)throw new SourceProofFailure();
+    }
+    const items=[...assets.values()];
+    for(let offset=0;offset<items.length;offset+=128){
       if(!this.providers.catalog)throw new SourceProofFailure();
-      const receipt=await this.request(this.providers.catalog,'/v1/climb-assets/'+encodeURIComponent(media.assetId)+'/receipt') as Record<string,unknown>;
-      const {receiptSha256,...data}=receipt;
-      if(receipt.sha256!==media.sha256||receipt.assetId!==media.assetId||receipt.byteSize!==media.byteSize||receipt.mimeType!==media.mimeType||canonicalHash(data)!==receiptSha256)throw new SourceProofFailure();
+      const group=items.slice(offset,offset+128);
+      const result=group.length===1?[await this.request(this.providers.catalog,'/v1/climb-assets/'+encodeURIComponent(group[0]!.assetId)+'/receipt')]:
+        await this.request(this.providers.catalog,'/v1/climb-assets/receipts',{ids:group.map(m=>m.assetId)});
+      if(!Array.isArray(result)||result.length!==group.length)throw new SourceProofFailure();
+      const receipts=new Map(result.map(receipt=>[receipt.assetId,receipt]));
+      for(const media of group){const receipt=receipts.get(media.assetId);if(!receipt)throw new SourceProofFailure();
+        const {receiptSha256,...data}=receipt;
+        if(receipt.sha256!==media.sha256||receipt.byteSize!==media.byteSize||receipt.mimeType!==media.mimeType||canonicalHash(data)!==receiptSha256)throw new SourceProofFailure();
+      }
     }
     if(Date.now()>=expires)throw new SourceProofFailure();
     return proof;

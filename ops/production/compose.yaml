@@ -58,6 +58,7 @@ services:
       ROCKEXPLORER_GLOBAL_MAP_ROOT: /geography/global
       ROCKEXPLORER_CACHE_ROOT: /cache
       ROCKEXPLORER_NAVIGATION_ORIGIN: http://navigation:8002
+      ROCKEXPLORER_NAVIGATION_IMAGE: ${ROCKEXPLORER_NAVIGATION_IMAGE:?immutable Valhalla runtime image required}
       NODE_OPTIONS: --max-old-space-size=512
     secrets:
       - {source: api_database_url, target: api-database-url, uid: "62014", gid: "62014", mode: 0400}

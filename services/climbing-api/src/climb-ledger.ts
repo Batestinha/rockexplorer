@@ -1,4 +1,5 @@
-import {randomUUID} from 'node:crypto';
+import {DeliveryPageSchema,DeliveryCommitSchema,DELIVERY_PAGE_BYTES} from '../../../dist/climbing/delivery-pages.js';
+import {createHash,randomUUID} from 'node:crypto';
 import type {Pool} from 'pg';
 import {RockSuiteClimbDeliverySchema,validateCurrentClimbDelivery,RockSuiteClimbReceiptSchema,
   type RockSuiteClimbDelivery} from '../../../dist/climbing/climb-delivery.js';
@@ -15,6 +16,46 @@ export class ClimbLedger{
     const row=(await this.pool.query('SELECT receipt,payload_sha256 FROM climbing.climb_deliveries WHERE idempotency_key=$1',[id])).rows[0];
     if(row&&row.payload_sha256!==hash)throw new SourceLedgerConflict('climb_idempotency_conflict');
     return row?RockSuiteClimbReceiptSchema.parse(row.receipt):undefined;
+  }
+  async stagePage(raw:unknown){
+    const page=DeliveryPageSchema.parse(raw),bytes=Buffer.from(page.data,'base64');
+    if(bytes.toString('base64')!==page.data||bytes.length>DELIVERY_PAGE_BYTES||page.index<page.pageCount-1&&bytes.length!==DELIVERY_PAGE_BYTES||
+      createHash('sha256').update(bytes).digest('hex')!==page.sha256)throw new SourceLedgerConflict('delivery_page_integrity');
+    const client=await this.pool.connect();
+    try{
+      await client.query('BEGIN');
+      await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[page.idempotencyKey]);
+      const existing=(await client.query('SELECT payload_sha256 FROM climbing.climb_deliveries WHERE idempotency_key=$1',[page.idempotencyKey])).rows[0];
+      if(existing){if(existing.payload_sha256!==page.payloadSha256)throw new SourceLedgerConflict('climb_idempotency_conflict');}
+      else{
+        await client.query(`DELETE FROM climbing.delivery_page_sets WHERE id IN (SELECT id FROM climbing.delivery_page_sets WHERE created_at<now()-interval '7 days' AND id<>$1 ORDER BY created_at LIMIT 2)`,[page.idempotencyKey]);
+        await client.query('INSERT INTO climbing.delivery_page_sets(id,payload_sha256,wire_sha256,page_count) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING',
+          [page.idempotencyKey,page.payloadSha256,page.wireSha256,page.pageCount]);
+        const set=(await client.query('SELECT * FROM climbing.delivery_page_sets WHERE id=$1',[page.idempotencyKey])).rows[0];
+        if(set.payload_sha256!==page.payloadSha256||set.wire_sha256!==page.wireSha256||set.page_count!==page.pageCount)throw new SourceLedgerConflict('delivery_page_binding');
+        const inserted=await client.query('INSERT INTO climbing.delivery_pages(id,ordinal,sha256,bytes) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING',
+          [page.idempotencyKey,page.index,page.sha256,bytes]);
+        if(!inserted.rowCount&&(await client.query('SELECT sha256 FROM climbing.delivery_pages WHERE id=$1 AND ordinal=$2',[page.idempotencyKey,page.index])).rows[0]?.sha256!==page.sha256)
+          throw new SourceLedgerConflict('delivery_page_conflict');
+      }
+      await client.query('COMMIT');return {index:page.index,sha256:page.sha256};
+    }catch(error){await client.query('ROLLBACK').catch(()=>undefined);throw error;}finally{client.release();}
+  }
+  async commitPages(raw:unknown){
+    const binding=DeliveryCommitSchema.parse(raw),replay=await this.receipt(binding.idempotencyKey,binding.payloadSha256);
+    if(replay)return replay;
+    const parts=(await this.pool.query<{ordinal:number;bytes:Buffer}>(`SELECT p.ordinal,p.bytes FROM climbing.delivery_pages p
+      JOIN climbing.delivery_page_sets s USING(id) WHERE id=$1 AND s.payload_sha256=$2 AND s.wire_sha256=$3 AND s.page_count=$4
+      ORDER BY p.ordinal`,[binding.idempotencyKey,binding.payloadSha256,binding.wireSha256,binding.pageCount])).rows;
+    if(parts.length!==binding.pageCount||parts.some((p,i)=>p.ordinal!==i)){
+      const committed=await this.receipt(binding.idempotencyKey,binding.payloadSha256);if(committed)return committed;
+      throw new SourceLedgerConflict('delivery_pages_incomplete');
+    }
+    const bytes=Buffer.concat(parts.map(p=>p.bytes));
+    if(createHash('sha256').update(bytes).digest('hex')!==binding.wireSha256)throw new SourceLedgerConflict('delivery_page_integrity');
+    const payload=RockSuiteClimbDeliverySchema.parse(JSON.parse(bytes.toString('utf8')));
+    if(payload.idempotencyKey!==binding.idempotencyKey||canonicalHash(payload)!==binding.payloadSha256)throw new SourceLedgerConflict('delivery_page_binding');
+    return this.receive(payload);
   }
   async receive(raw:unknown){
     const payload=RockSuiteClimbDeliverySchema.parse(raw),hash=canonicalHash(payload);
@@ -60,6 +101,7 @@ export class ClimbLedger{
         VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(source_id,climb_id) DO UPDATE SET
         revision=excluded.revision,revision_id=excluded.revision_id,operation=excluded.operation,context_ids=excluded.context_ids`,
         [payload.sourceId,payload.climbId,payload.revision,payload.revisionId,payload.operation,nextContext]);
+      await client.query('DELETE FROM climbing.delivery_page_sets WHERE id=$1',[payload.idempotencyKey]);
       await client.query('COMMIT');return receipt;
     }catch(error){await client.query('ROLLBACK').catch(()=>undefined);throw error;}finally{client.release();}
   }

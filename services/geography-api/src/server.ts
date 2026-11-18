@@ -92,6 +92,12 @@ export function buildServer(input:ServerInput){
     const revision=(i:number)=>args[i]===undefined?undefined:z.string().regex(/^[0-9]{1,18}$/u).parse(args[i]);
     let result:unknown;
     switch(operation){
+      case 'network.compareTrace':{
+        if(await authorize(request)!=='climbing')return reply.code(403).send({error:'provider_permission_denied'});
+        const sha=process.env.ROCKEXPLORER_NAVIGATION_IMAGE?.match(/@sha256:([a-f0-9]{64})$/u)?.[1];
+        if(!navigation||!sha)throw new ProjectionError('trace_graph_unavailable',503);
+        result=await navigation.compareTrace(args[0],sha);break;
+      }
       case 'network.current':result=await network.current();break;
       case 'network.manifest':result=await network.manifest(args[0]);break;
       case 'network.shard':result=(await network.shard(args[0],args[1])).bytes;break;

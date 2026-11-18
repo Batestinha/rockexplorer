@@ -16,9 +16,9 @@
     "source_variant_of": "rockexplorer.source_variant_of.schema.json"
   },
   "files": {
-    "rockexplorer.rocksuite_source_contribution_v2.schema.json": "44af5f0efdeaadb8471013e0a3620f29e21587b7bf5e705dbdb56c2698dbcc18",
-    "rockexplorer.rocksuite_record_view_v2.schema.json": "a0efc98c0bfa63f31bd1a4830155658cc6fd8e973d39c825b6c7f7e2c515a453",
-    "rockexplorer.rocksuite_editor_command_v2.schema.json": "6c08d3717259913a2d80e8856c6c3c00958d03014727feef2122aae8d7c5d8fd",
+    "rockexplorer.rocksuite_source_contribution_v2.schema.json": "b51136165db6b7ec704d7a40f038f46d979e0690d063ad97764bbc968af020fa",
+    "rockexplorer.rocksuite_record_view_v2.schema.json": "b5e6feba0dffde0cd7f3c09879aad45497a0a6045a000061f9935e5370770cfb",
+    "rockexplorer.rocksuite_editor_command_v2.schema.json": "ba5bb848153d268e7fe22dd4aa1ab5c248f6c1fdc2ef790a3732b8ce1b2314ef",
     "rockexplorer.rocksuite_community_vote_v1.schema.json": "d241facebb327e55b4c161f47dd03e4bbbd730e01eceb85dab954f3ab9a3a022",
     "rockexplorer.rocksuite_consensus_history_v1.schema.json": "9741e7a2ba0f2e0ac4499955a5ede46fc06e4386da325384dbde9e405b02ef9c",
     "rockexplorer.rocksuite_topo_publication_v2.schema.json": "fd6dceb5461b252fb5374c4ca4696b098a31fa25079b8a134eb2cedd30bd1b32",
@@ -27,7 +27,7 @@
     "rockexplorer.opportunity_scope.schema.json": "180e448d076f9f910977fb7ceafdbe973e586549070ab07cad7b00ed876e29cb",
     "rockexplorer.search_area_details.schema.json": "9f91fd30ec0308e6010af5437cb0e78a9ebc1186b99c50997304b39608f0f412",
     "rockexplorer.discovery_origin.schema.json": "6fd66a79af54190f37a731d6a056da164bac745fcca226cc5db66fd24a9777bf",
-    "rockexplorer.climb_delivery.schema.json": "807b3c801ec0a0cf9b99ef26bfeaac3fcb66c047314c7d9405eec81928271355",
+    "rockexplorer.climb_delivery.schema.json": "0420ef9117e092b70ff8bb54a80577c7360f4c9da8c2a3f959fd9eb42d3cad6f",
     "rockexplorer.climb_receipt.schema.json": "2dac94be5f9d2b8b10e3638beb7bbf3d8d16d242c8242a0412eea330f398a1a7",
     "rockexplorer.climbing_facility.schema.json": "34f10dfb5c05b9a23f9c346e27cd50266ff29c74311c2b6a728b9bc093b7895d",
     "rockexplorer.roped_climb.schema.json": "165d0339530d5033813ba057f840d97d4d0cfdf1ab6cd3cacf1717779762adf7",

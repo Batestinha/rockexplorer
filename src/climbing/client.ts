@@ -1,3 +1,4 @@
+import {TrailUpdateSchema,TrailUpdateReceiptSchema} from './guide-access.js';
 import {ClimbImportSummarySchema} from './import-summary.js';
 import {DiscoveryOriginsRequestSchema,DiscoveryOriginsReceiptSchema} from './discovery-provenance.js';
 import {z} from 'zod';
@@ -84,6 +85,7 @@ export class ClimbingClient{
       throw new ClimbingTransportError(503,'climbing_unavailable');
     }finally{clearTimeout(timer);signal?.removeEventListener('abort',abort);}
   }
+  updateTrailSections(input:unknown,signal?:AbortSignal){return this.request(undefined,'POST','/internal/v1/climbing/trail-sections',TrailUpdateReceiptSchema,TrailUpdateSchema.parse(input),signal);}
   attachDiscoveryOrigins(input:unknown,signal?:AbortSignal){return this.request(undefined,'POST','/internal/v1/climbing/discovery-origins',DiscoveryOriginsReceiptSchema,DiscoveryOriginsRequestSchema.parse(input),signal);}
   communityVote(input:unknown,signal?:AbortSignal){
     const event=z.union([CommunityVoteEventV1Schema,ConsensusHistoryEventV1Schema]).parse(input);

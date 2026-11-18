@@ -56,7 +56,7 @@ describe('climbing service authority boundary',()=>{
       const result=await server.inject({method:'POST',url,headers:auth,payload});
       expect(result.statusCode).toBe(200);expect(result.json()).toEqual(proof);expect(result.headers['cache-control']).toContain('no-store');
       expect(evidence).toHaveBeenCalledExactlyOnceWith(sourceId,payload);
-      expect((await server.inject({method:'POST',url,headers:auth,payload:{padding:'x'.repeat(2048)}})).statusCode).toBe(413);
+      expect((await server.inject({method:'POST',url,headers:auth,payload:{padding:'x'.repeat(32*1024+1)}})).statusCode).toBe(413);
       expect(never).not.toHaveBeenCalled();expect(store.batch).not.toHaveBeenCalled();expect(store.create).not.toHaveBeenCalled();
     }finally{await server.close();}
   });

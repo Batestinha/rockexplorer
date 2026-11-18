@@ -11,6 +11,7 @@ export type SourceMapView={mapId:string;pageNumber:number;order:number;citation:
   shownUrl:string|undefined;
   /** The whole printed page, opened by "Full page". */
   pageUrl:string|undefined;
+  originals:{number:number;url:string|undefined}[];
   cropped:boolean};
 
 type SourceMapReference=Pick<ClimbingRecord['media'][number],'id'|'kind'|'attribution'|'source'>;
@@ -19,41 +20,44 @@ type SourceMapReference=Pick<ClimbingRecord['media'][number],'id'|'kind'|'attrib
  * A map without its page is not shown. Ordered as the guide reading delivered them. Only the
  * place's own references are passed in: an area does not show its sectors' maps. */
 export function sourceMapViews<T extends SourceMapReference>(media:readonly T[],url:(reference:T)=>string|undefined):SourceMapView[]{
-  const maps=new Map<string,{page?:T;figure?:T}>();
+  const maps=new Map<string,{pages:T[];figure?:T}>();
   for(const reference of media){
     if(reference.kind!=='SOURCE_MAP'||!reference.source)continue;
-    const entry=maps.get(reference.source.mapId)??{};
-    if(reference.source.role==='PAGE')entry.page??=reference;else entry.figure??=reference;
+    const entry=maps.get(reference.source.mapId)??{pages:[]};
+    if(reference.source.role==='PAGE')entry.pages.push(reference);else entry.figure??=reference;
     maps.set(reference.source.mapId,entry);
   }
-  return [...maps.values()].flatMap(({page,figure})=>{
+  return [...maps.values()].flatMap(({pages,figure})=>{
+    pages.sort((a,b)=>a.source!.page-b.source!.page);const page=pages[0];
+    if(figure?.source?.joinedPages&&JSON.stringify(figure.source.joinedPages)!==JSON.stringify(pages.map(p=>p.source!.page)))return [];
     if(!page?.source)return [];
     const pageUrl=url(page),figureUrl=figure?url(figure):undefined;
     return [{mapId:page.source.mapId,pageNumber:page.source.page,order:page.source.order,citation:page.attribution??'',
-      shownUrl:figureUrl??pageUrl,pageUrl,cropped:Boolean(figure)}];
+      shownUrl:figureUrl??pageUrl,pageUrl,originals:pages.map(p=>({number:p.source!.printedPage??p.source!.page,url:url(p)})),cropped:Boolean(figure)}];
   }).sort((a,b)=>a.order-b.order||a.mapId.localeCompare(b.mapId));
 }
 
 /** The place's original guide maps, read-only, for an Overview tab. Nothing renders without maps. */
 export function SourceMaps({maps,title}:{maps:readonly SourceMapView[];title?:string|undefined}){
-  const {t}=useExplorerLanguage();const [open,setOpen]=useState<string|null>(null);
+  const {t}=useExplorerLanguage();const [open,setOpen]=useState<{id:string;src:string}|null>(null),[limit,setLimit]=useState(12);
   if(!maps.length)return null;
   const heading=title??t('Original guide maps');
   return <section className="rockexplorer-source-maps" aria-label={heading}>
     <Typography.Title level={5}>{heading}</Typography.Title>
-    {maps.map(map=>{
+    {maps.slice(0,limit).map(map=>{
       const caption=map.citation||t('Page {page}').replace('{page}',String(map.pageNumber));
       return <figure key={map.mapId} className="rockexplorer-source-map">
         {map.shownUrl?<Image src={map.shownUrl} alt={caption} referrerPolicy="no-referrer"
-          preview={map.pageUrl?{src:map.pageUrl,visible:open===map.mapId,onVisibleChange:visible=>setOpen(visible?map.mapId:null),
-            mask:t(map.cropped?'Full page':'Open large viewer')}:false}/>:<Skeleton.Image active/>}
+          preview={{src:open?.id===map.mapId?open.src:map.shownUrl,visible:open?.id===map.mapId,onVisibleChange:visible=>setOpen(visible?{id:map.mapId,src:map.shownUrl!}:null),mask:t('Open large viewer')}}/>:<Skeleton.Image active/>}
         <figcaption>
           <Typography.Text type="secondary">{caption}</Typography.Text>
           {/* Phones have no hover mask: the full page needs its own named control. */}
-          {map.pageUrl?<Button size="small" type="link" icon={<Expand size={14} aria-hidden/>} onClick={()=>setOpen(map.mapId)}>
-            {t(map.cropped?'Full page':'Open large viewer')}</Button>:null}
+          {map.originals.map(page=>page.url?<Button key={page.number} size="small" type="link" icon={<Expand size={14} aria-hidden/>}
+            onClick={()=>setOpen({id:map.mapId,src:page.url!})}>{map.originals.length>1?t('Page {page}').replace('{page}',String(page.number)):
+              t(map.cropped?'Full page':'Open large viewer')}</Button>:null)}
         </figcaption>
       </figure>;
     })}
+    {limit<maps.length?<Button onClick={()=>setLimit(limit+12)}>{t('More guide maps')}</Button>:null}
   </section>;
 }

@@ -161,6 +161,7 @@ export const RockdevAccessRetireRequestSchema = z.object({
 }).strict();
 
 export const RockdevParkingRecordSchema = z.object({
+  estimated:z.boolean().optional(),
   parkingId: UuidSchema,
   name: Name,
   location: GeoJsonPointSchema,

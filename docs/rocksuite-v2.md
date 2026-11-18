@@ -54,3 +54,13 @@ fixtures, owner and adapter integration tests, isolated migration tests, browser
 parity and coordinated release checks. Preserve IDs, history, immutable media,
 rollback evidence and post-cutover edits. The adaptive model-learning rewrite is
 outside this change.
+
+## Parking, walking approaches and original maps
+
+A source-identified parking place can serve several sectors. Preserve printed or field coordinates and the explanation of where to park. A pin inferred from the start of an explicitly associated trace or a nearby publicly accessible road carries its basis and the public label “Estimated parking”.
+
+Keep the complete source directions, original georeferenced trace, source edition and observation. An approach starts at its associated parking and ends at the first sector entry. Rockingest compares stretches with the pinned pedestrian Valhalla graph and the shared Trails network. A unique corresponding path within 10 metres may replace a stretch. Competing forks, parallel paths and unsupported matches preserve guide geometry. A physical trail can be traversed in either direction or between interior points. Each use binds its section and revision. A later field edit goes through RockDev Trails, then the owner republishes the revision to both apps.
+
+A drawn unmapped stretch is a guidebook-sourced Trails section. Text with two established endpoints can supply one estimated connector. With one endpoint the directions remain textual. Both maps draw estimated connectors dashed. Walking directions present each contiguous gap as one estimated leg and resume at its end. The distance basis records when the geometry includes an estimate.
+
+Original maps are direct assignments to a region, area or sector. Preserve every distinct drawing in reading order and each original page. Facing drawings remain separate. A joined figure requires recorded geographic continuity for each adjacent pair, native relative scale and access to all constituent original pages. Media staging preserves the last complete accepted set until the replacement is complete. Sealed contributions can be uploaded in independently verified pages and become visible in one owner transaction. The published topo image and overlay have their own exact-byte evidence requirements.

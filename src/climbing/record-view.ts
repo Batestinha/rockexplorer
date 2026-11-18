@@ -1,3 +1,4 @@
+import {GuideWalkSchema,type GuideWalk} from './guide-walk.js';
 import {z} from 'zod';
 import {ClimbingRecordSchema,MediaReferenceSchema,RecordIdSchema,ClimbingKindSchema,type ClimbingRecord} from './model.js';
 import {RopedClimbSchema} from './roped-model.js';
@@ -14,18 +15,19 @@ export type RecordViewV2={
   ancestors:{id:string;name:string;kind:ClimbingRecord['kind']}[];
   counts:z.infer<typeof ClimbCountsSchema>;credits:{label:string;url?:string|undefined}[];
   children:{id:string;name:string;kind:ClimbingRecord['kind'];grade:string|null;roped?:z.infer<typeof RopedClimbSchema>|undefined}[];
-  access:ClimbingRecord[];
+  access:ClimbingRecord[];walks?:Record<string,GuideWalk>|undefined;
   capabilities:{editFactsIn:'ROCKDEV';voteIn:'ROCKDB';editStartingGrade:boolean;editQuality:false};
   unresolvedSourceFields:string[];possibleDuplicates:{id:string;name:string;evidence:string[]}[];
 };
 // Keep the public declaration compact: consumers need the contract's named
 // types, not repeated expansions of every nested Zod field in each API shape.
 export const RecordViewV2Schema:z.ZodType<RecordViewV2,z.ZodTypeDef,unknown>=z.object({contract:z.literal('rocksuite.record-view.v2'),
-  record:ClimbingRecordSchema,media:z.array(MediaReferenceSchema).max(4096),
+  record:ClimbingRecordSchema,media:z.array(MediaReferenceSchema),
   ancestors:z.array(z.object({id:RecordIdSchema,name:z.string(),kind:ClimbingKindSchema}).strict()).max(35),
   counts:ClimbCountsSchema,
   credits:z.array(z.object({label:z.string(),url:z.string().url().optional()}).strict()).max(4096),
   children:z.array(z.object({id:RecordIdSchema,name:z.string(),kind:ClimbingKindSchema,grade:z.string().nullable(),roped:RopedClimbSchema.optional()}).strict()).max(EXPLORER_RECORD_LIMIT),
+  walks:z.record(GuideWalkSchema).optional(),
   access:z.array(ClimbingRecordSchema).max(EXPLORER_RECORD_LIMIT),
   capabilities:z.object({editFactsIn:z.literal('ROCKDEV'),voteIn:z.literal('ROCKDB'),
     editStartingGrade:z.boolean(),editQuality:z.literal(false)}).strict(),

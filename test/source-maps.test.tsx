@@ -41,6 +41,15 @@ describe('original guide maps on a place\'s Overview',()=>{
     expect(html).toContain('Abrir em tamanho grande');
     for(const key of ['Full page','Open large viewer','Original guide maps','Page {page}'])expect(portuguese[key]).toBeTruthy();
   });
+  it('opens a joined drawing and each of three full originals, including a fourth directly assigned map',()=>{
+    const originals=[3,4,5].map(n=>reference('p'+n,'joined','PAGE',3,n));
+    const figure=reference('spread','joined','FIGURE',3,3);figure.source!.joinedPages=[3,4,5];figure.source!.crop=null;
+    const input=[0,1,2].map(n=>reference('m'+n,'map'+n,'PAGE',n,n+10)).concat(originals,figure);
+    const views=sourceMapViews(input,url);expect(views.map(v=>v.mapId)).toEqual(['map0','map1','map2','joined']);
+    expect(views[3]!.shownUrl).toBe(url(figure));expect(views[3]!.originals.map(p=>p.url)).toEqual(originals.map(url));
+    const html=renderToStaticMarkup(<SourceMaps maps={views}/>);for(const page of [3,4,5])expect(html).toContain('Page '+page);
+    expect(sourceMapViews(input.filter(m=>m!==originals[1]),url)).toHaveLength(3);
+  });
   it('passes explorer media with guide maps through the shared media helpers',()=>{
     const map={id:'m',kind:'SOURCE_MAP' as const,status:'READY' as const,sha256:'a'.repeat(64),revisionId:null,attribution:'Guide, p. 3'};
     const topo={...map,id:'t',kind:'TOPO' as const};

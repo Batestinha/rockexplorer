@@ -53,7 +53,7 @@ export function mediaForRecord(record:ClimbingRecord,records:ReadonlyMap<string,
   const bound=(r:ClimbingRecord)=>r.media.map(m=>r.climb&&['PHOTO','TOPO'].includes(m.kind)&&!m.publication?{...m,problemIds:[...new Set([...m.problemIds,r.id])]}:m);
   const owned=[...bound(record),...index.children.get(record.id)?.filter(r=>r.climb).flatMap(bound)??[]];
   const unique=new Map<string,ClimbingRecord['media'][number]>();
-  for(const m of [...owned,...topos,...photos]){const old=unique.get(m.id);unique.set(m.id,{...m,problemIds:[...new Set([...old?.problemIds??[],...m.problemIds])]});}
+  for(const m of [...owned,...topos,...photos]){if(m.kind==='SOURCE_MAP'&&!record.media.includes(m))continue;const old=unique.get(m.id);unique.set(m.id,{...m,problemIds:[...new Set([...old?.problemIds??[],...m.problemIds])]});}
   return publishedMedia([...unique.values()],records);
 }
 

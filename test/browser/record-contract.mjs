@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {ClimbingRecordSchema} from '../../dist/climbing/model.js';
 import {ClimbingExplorerIndex} from '../../dist/climbing/explorer.js';
+import {guideSection} from '../../dist/climbing/guide-access.js';
 import {paintRoute,routeLabelsSvg} from '../../dist/climbing/topo-renderer.js';
 
 const host='30000000-0000-4000-8000-000000000099';
@@ -28,6 +29,26 @@ async function ownerFixture(sharp){
     grade:null,characteristics:[],sources:[{sourceId:'fixture-guide',subjectId:id,title:'Fixture guide'}],media:[],establishment:[],
     sectorIds:[],sectorId:null,parkingId:null,segmentIds:[],line:null,...extra});
   const records=[record(id(1),'REGION','Fixture region',null),record(id(2),'AREA','Fixture area',id(1)),record(id(3),'SECTOR','Fixture sector',id(2))];
+  const sourceMedia=[];
+  const sheet=async(n,role,mapId,order,page,extra={})=>{
+    const png=await sharp({create:{width:48,height:32,channels:3,background:{r:20*n,g:36,b:66}}}).png().toBuffer();
+    const sha256=hash(png);images.set(sha256,png);
+    sourceMedia.push({id:id(100+n),assetId:id(100+n),kind:'SOURCE_MAP',provider:'CATALOG',revision:1,problemIds:[],
+      status:'READY',mimeType:'image/png',byteSize:png.length,sha256,attribution:'Fixture guide map '+(order+1),
+      source:{sourceId:id(70),sourceDocumentId:id(71),role,mapId,page,order,crop:null,...extra}});
+  };
+  for(let n=1;n<=3;n++)await sheet(n,'PAGE',id(80),0,n,{printedPage:n+20});
+  await sheet(4,'FIGURE',id(80),0,1,{joinedPages:[1,2,3],
+    joins:[[1,2],[2,3]].map(pages=>({pages,evidence:'Matching trail and contour cross the gutter.',reason:'verified'}))});
+  for(let n=5;n<=7;n++)await sheet(n,'PAGE',id(80+n),n-4,n);
+  records[2]=record(id(3),'SECTOR','Fixture sector',id(2),{media:sourceMedia});
+  const start=[-9.093,38.44],entry=[-9.09,38.44];
+  records.push(record(id(21),'PARKING','Guide parking',id(2),{sectorIds:[id(3)],
+    spatial:{point:{type:'Point',coordinates:start},footprint:null,horizontalUncertaintyMetres:15,precision:'APPROXIMATE',evidenceIds:[id(23)]},
+    parkingEstimate:{basis:'GUIDE_TRACE_START',evidenceIds:[id(23)]}}));
+  const section=guideSection([start,entry],id(24),{sourceId:id(70),edition:id(71),evidenceId:id(23),recordedAt:'2025-01-01T00:00:00Z'},true);
+  records.push(record(id(24),'PATH_SEGMENT','Unmapped section',null,{pathSections:[section],line:{type:'LineString',coordinates:section.coordinates}}));
+  records.push(record(id(22),'APPROACH','Guide approach',id(2),{sectorId:id(3),parkingId:id(21),segmentIds:[id(24)],description:'Walk from the gate to the sector.'}));
   const common={provider:'ROCKDEV',status:'READY',mimeType:'image/png',revision:1,problemIds:lines.map(l=>l.id)};
   const photo={...common,id:id(7),assetId:id(7),kind:'PHOTO',sha256:hash(original),byteSize:original.length};
   const topo={...common,id:id(8),assetId:id(8),versionId:id(9),kind:'TOPO',sha256:hash(processed),byteSize:processed.length,publication:{
@@ -78,5 +99,20 @@ export async function exerciseRecordContract({page,app,base,sharp}){
   assert.equal(await selected.getAttribute('data-section'),'overview');
   const summary=panel.locator('.rockexplorer-record-summary');
   assert.match(await summary.innerText(),/Route/);assert.match(await summary.innerText(),/6a\+/);
-  return {processed:actual[0],original:actual[1],cards:1,legend:labels,route:await summary.innerText()};
+  const route=await summary.innerText();
+  await page.goto(base+url.replace(host,id(3)).replace('tab=climbing','tab=access'),{waitUntil:'domcontentloaded'});
+  const access=panel.locator('[data-record-id="'+id(3)+'"]');await access.waitFor();
+  const maps=access.locator('.rockexplorer-source-map');await maps.nth(3).waitFor();
+  assert.equal(await maps.count(),4);
+  for(const n of [21,22,23])await maps.first().getByRole('button',{name:'Page '+n,exact:true}).waitFor();
+  const estimate=access.getByText('Estimated parking',{exact:true});await estimate.waitFor();
+  await access.getByText('Walking directions',{exact:true}).click();
+  await page.context().setOffline(true);
+  try{
+    await access.getByRole('button',{name:'Start walking directions'}).click();
+    assert.equal(await access.locator('p[aria-live]').innerText(),'Estimated connector');
+    await access.getByRole('button',{name:'Next step'}).click();
+    assert.equal(await access.locator('p[aria-live]').innerText(),'End of recorded walk');
+  }finally{await page.context().setOffline(false);}
+  return {processed:actual[0],original:actual[1],cards:1,legend:labels,route,directMaps:4,originalPages:[21,22,23],offlineEstimatedLeg:true};
 }

@@ -84,7 +84,9 @@ function editorMapNode(node:ReturnType<typeof buildMapNodesV1>[number]):z.input<
 export const ClimbingEditorPlacesPageSchema=z.object({schemaVersion:z.literal(1),contract:z.literal('rockexplorer.editor-places.v1'),
   places:z.array(ClimbingEditorPlaceSchema).max(5000),nodes:z.array(ClimbingEditorMapNodeSchema).max(5000),
   parentPlaceId:RecordIdSchema.nullable(),truncated:z.boolean(),nextCursor:z.string().max(512).nullable(),revision:z.string()}).strict();
-export const ClimbingEditorWorkspaceSchema=z.object({
+type WorkspaceClimb={record:ClimbingRecord;updatedAt:string};
+type EditorWorkspace={revision:string;places:ClimbingEditorPlace[];access:ClimbingRecord[];ropedClimbs:WorkspaceClimb[];problems:WorkspaceClimb[]};
+export const ClimbingEditorWorkspaceSchema:z.ZodType<EditorWorkspace,z.ZodTypeDef,unknown>=z.object({
   revision:z.string(),places:z.array(ClimbingEditorPlaceSchema).max(50_000),
   access:z.array(ClimbingRecordSchema).max(50_000).default([]),
   ropedClimbs:z.array(z.object({record:ClimbingRecordSchema.refine(record=>isRopedClimb(record.kind)),updatedAt:z.string().datetime({offset:true})}).strict()).max(50_000).default([]),

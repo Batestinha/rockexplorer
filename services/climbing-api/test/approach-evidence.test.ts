@@ -36,7 +36,7 @@ describe('bounded producer approach evidence',()=>{
     expect(nearestOnOutline(outline,result.extension!.at(-1)!)!.distance).toBeLessThan(.001);
     expect(result.extensionSections?.some(s=>s.mode==='FOLLOW')).toBe(true);
     expect(approachLength(result.extension!)).toBeGreaterThan(75);expect(raw).toEqual(before);
-    expect(f.trails.near).toHaveBeenCalledWith(request.point);expect(f.source.shard).toHaveBeenCalledTimes(1);
+    expect(f.trails.near).toHaveBeenCalledWith(request.point,undefined);expect(f.source.shard).toHaveBeenCalledTimes(1);
   });
   it('uses full authored sections with the same bends and provenance without OSM',async()=>{
     const f=fixture(),trail:ApproachSection={mode:'FREE',coordinates:shard.edges[0]!.coordinates,topology:{nodeIds:[randomUUID(),randomUUID(),randomUUID()]},

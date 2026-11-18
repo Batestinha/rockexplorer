@@ -53,8 +53,8 @@ describe('guide maps on places',()=>{
     expect(()=>record('s','SECTOR','area',{media:[map('PAGE')]})).not.toThrow();
   });
   it('refuses a map without its page image, a figure without a crop, on a boulder, or from another provider',()=>{
-    expect(()=>record('s','SECTOR','area',{media:[map('FIGURE')]})).toThrow(/one page image/u);
-    expect(()=>record('s','SECTOR','area',{media:[{...map('FIGURE'),source:{...source('FIGURE'),crop:null}},map('PAGE')]})).toThrow(/cropped map/u);
+    expect(()=>record('s','SECTOR','area',{media:[map('FIGURE')]})).toThrow(/every consecutive original page/u);
+    expect(()=>record('s','SECTOR','area',{media:[{...map('FIGURE'),source:{...source('FIGURE'),crop:null}},map('PAGE')]})).toThrow(/requires a crop or joined originals/u);
     expect(()=>record('b','BOULDER','sector',{media:[map('PAGE')]})).toThrow(/region, area or sector/u);
     expect(()=>record('s','SECTOR','area',{media:[{...map('PAGE'),provider:'ROCKDEV'}]})).toThrow(/catalog/u);
     expect(record('s','SECTOR','area',{media:['a','b','c','d'].map(id=>map('PAGE',id))}).media).toHaveLength(4);

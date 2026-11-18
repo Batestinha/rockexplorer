@@ -32,7 +32,7 @@ async function privateInput(path:string,maximum:number){
   try{const st=await fd.stat();if(!st.isFile()||st.size<1||st.size>maximum||(st.mode&0o077)!==0)throw Error('Invalid private input');
     return await fd.readFile('utf8');}finally{await fd.close();}
 }
-const command=z.enum(['reverse-merge','match-identities','upgrade-contract-v2','activate-contract-v2','withdraw-source','migrate','import-facilities','approach-terminals','repair-unbacked-corrections','convert','plan','backfill','compare','refresh-sector-outlines','refresh-grades','repair-grouping','repair-container-hierarchy','restore-access-metadata','repair-source-access','repair-source-integrity','repair-access-parents','import-findings','reset-corrections']).parse(process.argv[2]);
+const command=z.enum(['reverse-merge','match-identities','preview-guide-access','upgrade-contract-v2','activate-contract-v2','withdraw-source','migrate','import-facilities','approach-terminals','repair-unbacked-corrections','convert','plan','backfill','compare','refresh-sector-outlines','refresh-grades','repair-grouping','repair-container-hierarchy','restore-access-metadata','repair-source-access','repair-source-integrity','repair-access-parents','import-findings','reset-corrections']).parse(process.argv[2]);
 let pool:pg.Pool|undefined;
 try{
   if(command==='convert'){
@@ -53,7 +53,7 @@ try{
     if(command==='migrate'){
       const exists=(await pool.query("SELECT to_regclass('climbing.migrations') relation")).rows[0].relation;
       let version=exists?Number((await pool.query('SELECT max(version) version FROM climbing.migrations')).rows[0].version):0;
-      for(const [next,file] of [[1,'001_core.sql'],[2,'002_backfill.sql'],[3,'003_read_scope.sql'],[4,'004_projection_scope.sql'],[5,'005_source_ledger.sql'],[6,'006_editor_archive.sql'],[7,'007_editor_evidence.sql'],[8,'008_grouping.sql'],[9,'009_media_providers.sql'],[10,'010_container_levels.sql'],[11,'011_import_findings.sql'],[12,'012_reference_trigger_paths.sql'],[13,'013_outline_reconciler.sql'],[14,'014_approach_terminals.sql'],[15,'015_roped_climbing.sql'],[16,'016_climbing_facilities.sql'],[17,'017_public_records.sql'],[18,'018_rocksuite_climbs.sql'],[19,'019_climb_preparation.sql'],[20,'020_discovery_lead_lifecycle.sql'],[21,'021_retire_potential_stage.sql'],[22,'022_authoritative_ratings.sql']] as const)if(version<next){
+      for(const [next,file] of [[1,'001_core.sql'],[2,'002_backfill.sql'],[3,'003_read_scope.sql'],[4,'004_projection_scope.sql'],[5,'005_source_ledger.sql'],[6,'006_editor_archive.sql'],[7,'007_editor_evidence.sql'],[8,'008_grouping.sql'],[9,'009_media_providers.sql'],[10,'010_container_levels.sql'],[11,'011_import_findings.sql'],[12,'012_reference_trigger_paths.sql'],[13,'013_outline_reconciler.sql'],[14,'014_approach_terminals.sql'],[15,'015_roped_climbing.sql'],[16,'016_climbing_facilities.sql'],[17,'017_public_records.sql'],[18,'018_rocksuite_climbs.sql'],[19,'019_climb_preparation.sql'],[20,'020_discovery_lead_lifecycle.sql'],[21,'021_retire_potential_stage.sql'],[22,'022_authoritative_ratings.sql'],[23,'023_delivery_pages.sql']] as const)if(version<next){
         await pool.query(await readFile(new URL('../../../db/climbing/'+file,import.meta.url),'utf8'));version=next;
       }
       console.info(JSON.stringify({schema:'climbing',version}));
@@ -61,6 +61,18 @@ try{
       console.info(JSON.stringify(await new ClimbingStore(pool).reverseMerge(z.string().uuid().parse(process.argv[3]),z.string().uuid().parse(process.argv[4]),process.argv[5])));
     }else if(command==='match-identities'){
       console.info(JSON.stringify({merged:await new ClimbingStore(pool).reconcileIdentities()}));
+    }else if(command==='preview-guide-access'){
+      const after=process.argv[3]??'',limit=z.coerce.number().int().min(1).max(250).parse(process.argv[4]??100);
+      const values=(await pool.query(`SELECT id,revision,state->'record' AS record FROM climbing.records
+        WHERE id>$1 AND state#>>'{record,stage}'<>'ARCHIVED' AND (
+          state#>>'{record,kind}' IN ('PATH_SEGMENT','PARKING','APPROACH') OR
+          state#>'{record,media}' @> '[{"kind":"SOURCE_MAP"}]'::jsonb)
+        ORDER BY id LIMIT $2`,[after,limit+1])).rows;
+      const rows=values.slice(0,limit).map(({id,revision,record})=>({id,revision,kind:record.kind,
+        sources:record.sources,parkingEstimate:record.parkingEstimate?.basis??null,
+        unboundFreeSections:record.kind==='PATH_SEGMENT'?(record.pathSections??[{mode:'FREE'}]).filter((s:{mode:string;path?:unknown})=>s.mode==='FREE'&&!s.path).length:0,
+        mapIds:[...new Set(record.media.filter((m:{kind:string})=>m.kind==='SOURCE_MAP').map((m:{source:{mapId:string}})=>m.source.mapId))]}));
+      console.info(JSON.stringify({rows,next:values.length>limit?rows.at(-1)?.id:null}));
     }else if(command==='upgrade-contract-v2'){
       console.info(JSON.stringify(await upgradeContractV2(pool,z.string().uuid().parse(process.argv[3]),process.argv[4])));
     }else if(command==='activate-contract-v2'){

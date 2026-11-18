@@ -1,3 +1,5 @@
+import {TrailUpdateSchema} from '../../../dist/climbing/guide-access.js';
+import {joinApproachCoordinates} from '../../../dist/climbing/approach-network.js';
 import {mediaForRecord} from '../../../dist/climbing/published-media.js';
 import {completePhysicalHierarchy} from '../../../dist/climbing/automatic-hierarchy.js';
 import {characteristicReferences} from '../../../dist/climbing/characteristics.js';
@@ -98,6 +100,49 @@ export class ClimbingStore{
    * whole snapshot while someone pans the editor map. */
   static readonly SERVICE_STALENESS_MS=120_000;
   constructor(private readonly pool:Pool){}
+  async updateTrailSections(raw:unknown){
+    const request=TrailUpdateSchema.parse(raw),client=await this.pool.connect();
+    try{
+      await client.query('BEGIN');await client.query("SET LOCAL statement_timeout='30s'");
+      await client.query("SELECT pg_advisory_xact_lock(hashtextextended('climbing:write',0))");
+      const state=await this.load(client,request.recordId),r=state?.record;
+      if(!state||!r||r.stage==='ARCHIVED'||r.revision!==request.expectedRevision){
+        await client.query('COMMIT');return {status:'STALE',revision:r?.revision??0};
+      }
+      if(r.kind!=='PATH_SEGMENT'||!r.sources.length||!r.pathSections?.length)throw new CoreConflict('DELIVERY_CONFLICT','A sourced path binding is required');
+      const old=r.pathSections.flatMap(s=>s.mode==='FREE'?[s]:s.connectors).flatMap(s=>s.path?[s.path]:[]);
+      const pinned=new Map(old.map(p=>[p.segmentId,p.revision]));
+      const covered=new Set<string>();
+      const isBound=(p:typeof old[number])=>{
+        const prior=pinned.get(p.segmentId);
+        if(prior!==undefined&&p.revision>=prior)covered.add(p.segmentId);
+        for(const ancestor of p.derivedFrom)if((pinned.get(ancestor.segmentId)??Infinity)<=ancestor.revision)covered.add(ancestor.segmentId);
+        return prior!==undefined&&p.revision>=prior||p.derivedFrom.some(a=>(pinned.get(a.segmentId)??Infinity)<=a.revision);
+      };
+      const mapped=(sections:typeof request.sections)=>sections.filter(s=>s.mode==='FOLLOW').map(s=>[s.network,s.steps]);
+      if(canonicalValue(mapped(r.pathSections))!==canonicalValue(mapped(request.sections)))
+        throw new CoreConflict('DELIVERY_CONFLICT','A native edit must preserve every mapped traversal');
+      const before=r.pathSections.flatMap(s=>s.mode==='FREE'?[s]:s.connectors);
+      for(const s of request.sections){
+        for(const f of s.mode==='FREE'?[s]:s.connectors){
+          if(f.path?!isBound(f.path):!before.some(previous=>canonicalValue(previous)===canonicalValue(f)))
+            throw new CoreConflict('DELIVERY_CONFLICT','A trail edit must use its retained physical section');
+          if(f.path&&pinned.get(f.path.segmentId)===f.path.revision&&!before.some(previous=>
+            canonicalValue(previous.path)===canonicalValue(f.path)&&canonicalValue(previous.coordinates)===canonicalValue(f.coordinates)))
+            throw new CoreConflict('DELIVERY_CONFLICT','A physical geometry change needs a new section revision');
+        }
+      }
+      if([...pinned.keys()].some(id=>!covered.has(id)))throw new CoreConflict('DELIVERY_CONFLICT','A native edit must resolve every physical section');
+      if(canonicalValue(r.pathSections)!==canonicalValue(request.sections)){
+        const patch={pathSections:request.sections,line:{type:'LineString' as const,coordinates:joinApproachCoordinates(request.sections.map(s=>s.coordinates))}};
+        const next=editRecord(state,{mutationId:request.mutationId,expectedRevision:r.revision,patch,reset:[]});
+        const {states}=await this.sourceSnapshot(client);
+        await this.persistGraph(client,{id:'service:rockdev-trails',decisionId:'rocksuite.physical-trail'},request.mutationId,states,new Map([[r.id,next]]),new Map(),'EDIT');
+        await client.query('COMMIT');return {status:'APPLIED',revision:next.record.revision};
+      }
+      await client.query('COMMIT');return {status:'APPLIED',revision:r.revision};
+    }catch(error){await client.query('ROLLBACK').catch(()=>undefined);throw error;}finally{client.release();}
+  }
   /** Specialist-owned discovery lineage only. This capability cannot change a place or approve a source fact. */
   async discoveryOrigins(raw:unknown){
     const request=DiscoveryOriginsRequestSchema.parse(raw),client=await this.pool.connect();
@@ -547,8 +592,16 @@ export class ClimbingStore{
         if(before.contributions.some(c=>!c.withdrawn&&isClimbSourceContribution(c.key,payload.sourceId,c.fields)&&c.key!==prefix+input.id))
           throw new CoreConflict('SOURCE_REVISION_CONFLICT','The producer must reconcile its retained contributions');
       }
+      let fields=input.fields;
+      // Pending work may update other facts while the last accepted, directly assigned set stays visible.
+      if(before&&['AREA','REGION','SECTOR'].includes(fields.kind)&&!fields.container?.guideMaps){
+        const retained=before.contributions.find(c=>c.key===prefix+input.id&&!c.withdrawn)?.fields;
+        const maps=retained?.media.filter(m=>m.kind==='SOURCE_MAP')??[];
+        if(maps.length)fields={...fields,media:[...fields.media.filter(m=>m.kind!=='SOURCE_MAP'),...maps],
+          ...(retained?.container?{container:retained.container}:{})};
+      }
       const claim={key:prefix+input.id,revision:input.revision,withdrawn:payload.operation==='WITHDRAW'&&input.id===payload.climbId,
-        fields:input.fields,claimIds:input.evidenceIds,...(input.publicationDate!==undefined?{publicationDate:input.publicationDate}:{}),
+        fields,claimIds:input.evidenceIds,...(input.publicationDate!==undefined?{publicationDate:input.publicationDate}:{}),
         ...(input.assertedFields?{assertedFields:input.assertedFields}:{})};
       const previous=before?.contributions.find(c=>c.key===claim.key);
       // A neighbour can carry an older, unchanged shared parent. It cannot overwrite a newer contribution.

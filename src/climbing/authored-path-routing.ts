@@ -19,7 +19,7 @@ export function authoredPathParts(state:RecordState,visibility:Visibility){
 function authoredSectionParts(sections:readonly ApproachSection[]){
   return sections.map(section=>{
     const attributes=section.mode==='FREE'?section.path?.attributes:undefined,tags=attributes?.tags,
-      forbidden=section.mode==='FREE'&&(section.path?.classification==='OFF_PATH'||
+      forbidden=section.mode==='FREE'&&(section.path?.classification==='OFF_PATH'||section.path?.classification==='ESTIMATED_CONNECTOR'||
         [attributes?.foot,attributes?.access,tags?.foot,tags?.access].some(value=>value==='no'||value==='private'||value==='use_sidepath')),
       presented=presentApproachSections([[section]]),available=Array<boolean>(section.coordinates.length-1).fill(!forbidden&&Boolean(presented));
     for(const [from,to] of presented?.connectorRanges??[])for(let edge=from;edge<to;edge++)available[edge]=false;

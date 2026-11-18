@@ -2,6 +2,11 @@ import type {ClimbingRecord} from './model.js';
 import {approachLength,joinApproachCoordinates,sameApproachPosition,type ApproachCoordinate,type ApproachSection} from './approach-network.js';
 import {continuousTerminalLine,terminalAuthoredLines,terminalLine,type ApproachTerminal} from './approach-terminal.js';
 
+export function hasEstimatedSection(sections:readonly ApproachSection[]|undefined):boolean{
+  return sections?.some(s=>s.mode==='FREE'?s.path?.classification==='ESTIMATED_CONNECTOR':
+    s.connectors.some(c=>c.path?.classification==='ESTIMATED_CONNECTOR'))??false;
+}
+
 export type PresentedApproach={coordinates:ApproachCoordinate[];connectorRanges:[number,number][]};
 const sameLine=(a:readonly ApproachCoordinate[],b:readonly ApproachCoordinate[])=>a.length===b.length&&
   a.every((p,i)=>p[0]===b[i]![0]&&p[1]===b[i]![1]);
@@ -9,7 +14,7 @@ const sameLine=(a:readonly ApproachCoordinate[],b:readonly ApproachCoordinate[])
 /** Mark declared connectors in their own section, preserving their coordinate order.
  * The centimetre tolerance is the section join contract, not a nearest-path search. */
 function sectionEdges(section:ApproachSection):boolean[]|undefined{
-  const edges=Array<boolean>(section.coordinates.length-1).fill(section.mode==='FREE'&&section.path?.classification==='OFF_PATH');
+  const edges=Array<boolean>(section.coordinates.length-1).fill(section.mode==='FREE'&&(section.path?.classification==='OFF_PATH'||section.path?.classification==='ESTIMATED_CONNECTOR'));
   if(section.mode!=='FOLLOW')return edges;
   let cursor=0;
   for(const connector of section.connectors){
