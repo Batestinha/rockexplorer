@@ -1,4 +1,5 @@
 import type {Pool} from 'pg';
+import {LEGACY_REPLAYS_RETIRED,LegacyReplayRetired} from './legacy-replay.js';
 import {z} from 'zod';
 import {RecordStateSchema} from '../../../dist/climbing/record-state.js';
 import {ReviewedFactRevisionV1Schema} from '../../../dist/climbing/spatial-observations.js';
@@ -13,6 +14,9 @@ import {canonicalHash} from './canonical-hash.js';
  * With the approach network configured, imported lines are re-snapped onto the
  * current release exactly as a fresh import would be. */
 export async function repairSourceAccess(pool:Pool,mutationId:string,expectedSha256?:string,approachNetwork?:ImportApproachNetwork){
+  // Delivery rules 5: Rockingest assembles every import and the owner draws no imported access. Replaying the
+  // retired raw-fact intake would recreate withdrawn imports and owner-drawn approaches, so it is refused.
+  if(LEGACY_REPLAYS_RETIRED)throw new LegacyReplayRetired();
   z.string().uuid().parse(mutationId);
   if(expectedSha256)z.string().regex(/^[a-f0-9]{64}$/u).parse(expectedSha256);
   const db=await pool.connect(),actor={id:'service:rockexplorer:source-access-repair',decisionId:'user:sector-access-20261107'};

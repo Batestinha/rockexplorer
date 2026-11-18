@@ -1,3 +1,5 @@
+import {SourceLedgerConflict} from '../src/source-ledger.js';
+import {ClimbRulesRefusal} from '../../../dist/climbing/climb-delivery.js';
 import {describe,it,expect,vi} from 'vitest';
 import {createHash,randomUUID} from 'node:crypto';
 import {climbingDecisionBody,type ClimbingAuthorizationRequest,type ClimbingAuthorizationResponse} from '@topomare/climbing-authorization';
@@ -222,6 +224,24 @@ describe('climbing service authority boundary',()=>{
       expect((await server.inject({method:'POST',url:'/v2/catalog/approved-deliveries',headers:{authorization:'Bearer '+token},payload:delivery})).statusCode).toBe(410);
       expect(service.receive).not.toHaveBeenCalled();
       expect((await server.inject({method:'GET',url:'/v1/climbing/records',headers:headers(token)})).statusCode).toBe(401);
+    }finally{await server.close();}
+  });
+  it('names the refused delivery rule in a stable 422 body, and the approach refusal in a 409',async()=>{
+    const token=Buffer.alloc(32,8).toString('base64url');
+    const receive=vi.fn(async()=>{throw new ClimbRulesRefusal('climb_processing_not_allowed');});
+    const intake={receive,receipt:vi.fn(async()=>undefined)} as unknown as NonNullable<Parameters<typeof fixture>[2]>;
+    const {server}=fixture({clients:[{id:'rockingest',tokenSha256:createHash('sha256').update(token).digest('hex')}],
+      service:{receive:vi.fn()} as unknown as NonNullable<Parameters<typeof fixture>[0]>['service']},undefined,intake);
+    try{
+      const url='/v1/climbing/climb-deliveries',headers={authorization:'Bearer '+token};
+      const refused=await server.inject({method:'POST',url,headers,payload:{}});
+      expect(refused.statusCode).toBe(422);expect(refused.json()).toEqual({error:'climb_rules_refused',reason:'climb_processing_not_allowed'});
+      receive.mockImplementationOnce(async()=>{throw new SourceLedgerConflict('approach_valhalla_verification_required',409,
+        {sourceSystem:'ROCKINGEST',sourceId:'s',idempotencyKey:'k',recordId:'segment',chunkId:'chunk',reason:'graph_mismatch'});});
+      const approach=await server.inject({method:'POST',url,headers,payload:{}});
+      expect(approach.statusCode).toBe(409);
+      expect(approach.json()).toEqual({error:'approach_valhalla_verification_required',detail:{sourceSystem:'ROCKINGEST',sourceId:'s',
+        idempotencyKey:'k',recordId:'segment',chunkId:'chunk',reason:'graph_mismatch'}});
     }finally{await server.close();}
   });
   it('bounds climb delivery bytes and authenticates before parsing',async()=>{

@@ -36,7 +36,7 @@ function path(coordinates:ApproachCoordinate[],visibility:ClimbingRecord['visibi
 }
 
 describe('owner imported access routing',()=>{
- it('projects the actual source onto its mapped attachments, routes parking and border, and converges without writes',async()=>{
+ it('projects the actual source onto its mapped attachments and leaves the imported approach end to its producer',async()=>{
   const region=accessRecord(randomUUID(),'REGION','Region','PUBLIC'),area={...accessRecord(randomUUID(),'AREA','Area','PUBLIC'),parentId:region.id},
    sector={...accessRecord(randomUUID(),'SECTOR','Barco','PUBLIC'),parentId:area.id};
   const base=new Map([region,area,sector].map(human)),aliases=new Map([['climbing_ingest:guide:barco',sector.id]]),
@@ -50,17 +50,13 @@ describe('owner imported access routing',()=>{
   expect(imported[0]!.pathSections![0]!.mode).toBe('FOLLOW');expect(imported[0]!.description).not.toMatch(/not mapped/);
   const outlines=new Map([[sector.id,{footprint:fixture.outline,sha256:'b'.repeat(64)}]]),
    terminal=await planApproachTerminals(first.graph,outlines,provider,new Set([approach.id]));
-  const complete=new Map([...first.graph,...terminal.changed]),records=new Map([...complete].map(([id,s])=>[id,s.record]));
+  // Delivery rules 5 (user decision 2026-11-18): the owner draws nothing onto an imported approach. Its end is the
+  // producer's own Valhalla-checked geometry, so the background pass leaves it, and nothing churns.
+  expect(terminal.changed.size).toBe(0);expect(terminal.entries).toEqual([]);
+  const records=new Map([...first.graph].map(([id,s])=>[id,s.record]));
   assertClimbingGraph([...records.values()]);
-  const final=records.get(approach.id)!,presented=approachPresentation(final,records)!;
-  expect(final.approachTerminal).toMatchObject({route:'OSM',cut:null});expect(final.approachTerminal!.start).toBeUndefined();
-  expect(presented.connectorRanges).toEqual([[0,1]]);expect(approachLength(presented.coordinates)).toBeCloseTo(fixture.expected.lengthMetres,3);
-  expect(records.get(final.approachTerminal!.extensionId!)!.pathSections![0]!.mode).toBe('FOLLOW');
-  const projected=projectAccess([...records.values()]).approaches[0]!.paths[0]!;
-  expect(projected.coordinates).toEqual(presented.coordinates);expect(projected.presentedCoordinates).toEqual(presented.coordinates);
-  expect(projected.distanceMetres).toBeCloseTo(approachLength(presented.coordinates),8);
-  expect(planSourceProjection(heads,complete,new Map([...aliases,...first.aliases]),{approachNetwork:router})).toEqual([]);
-  expect((await planApproachTerminals(complete,outlines,provider,new Set([approach.id]))).changed.size).toBe(0);
+  expect(records.get(approach.id)!.approachTerminal).toBeUndefined();
+  expect(planSourceProjection(heads,first.graph,new Map([...aliases,...first.aliases]),{approachNetwork:router})).toEqual([]);
   // The raw source claim is immutable; projection never edits its printed/map-linked line.
   expect(heads[0]!.fact.value).toEqual(fixture.source);
  });

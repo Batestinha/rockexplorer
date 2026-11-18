@@ -10,6 +10,20 @@ import {CoordinateSchema,PointSchema} from './source-common.js';
 import {ApproachTerminalSchema,continuousTerminalLine} from './approach-terminal.js';
 import {AccessMetadataSchema} from './access-metadata.js';
 import {SourceAccessEstimateSchema} from './access-notes.js';
+
+const ComparisonSha=z.string().regex(/^[a-f0-9]{64}$/u);
+/** One Valhalla comparison of a PATH_SEGMENT's geometry against the pinned pedestrian graph.
+ * TRACE: chunk `first`..`last` of the compared source stretch, outcome GUIDEBOOK (kept) or ALIGNED (matched).
+ * ROUTE: a connector between two known endpoints (first 0, last 1), outcome ROUTED or a definite NO_ROUTE.
+ * `traceSha256` is the sha256 of the canonical JSON of the compared coordinates (the chunk, or [from, to]). */
+export const TraceComparisonSchema=z.object({mode:z.enum(['TRACE','ROUTE']).optional(),proofSha256:ComparisonSha,
+  graphSha256:ComparisonSha.nullable(),chunkId:z.string().uuid().optional(),
+  first:z.number().int().nonnegative(),last:z.number().int().positive(),traceSha256:ComparisonSha.optional(),
+  outcome:z.enum(['GUIDEBOOK','ALIGNED','ROUTED','NO_ROUTE'])}).strict().superRefine((c,ctx)=>{
+  if((c.mode==='ROUTE')!==['ROUTED','NO_ROUTE'].includes(c.outcome))ctx.addIssue({code:'custom',message:'A comparison outcome must belong to its mode'});
+  if(c.last<=c.first)ctx.addIssue({code:'custom',message:'A comparison covers at least one edge'});
+});
+export type TraceComparison=z.infer<typeof TraceComparisonSchema>;
 import {RopedClimbSchema,RouteStructureSchema,PitchStructureSchema,CliffDetailsSchema,isClimb,isRopedClimb,routePathReferences} from './roped-model.js';
 import {RouteGradeConversionSchema} from './route-grades.js';
 import {FacilityDetailsSchema} from './facility.js';
@@ -154,11 +168,12 @@ export const ClimbingRecordSchema=z.object({
   /** What the guide's grade reading itself reports about this problem's grade, for review (it never changes the grade). */
   sourceGradeFindings:z.array(z.object({kind:z.enum(['overview','misread','unclear']),printed:z.string().max(2000),
     page:z.number().int().positive().max(100_000).nullable(),entryGrade:z.string().max(100).nullable()}).strict()).max(32).optional(),
-  /** Owner-written: how far a parking is from the nearest way cars can use, on the pinned way network. */
-  traceComparisons:z.array(z.object({proofSha256:z.string().regex(/^[a-f0-9]{64}$/u),
-    graphSha256:z.string().regex(/^[a-f0-9]{64}$/u).nullable(),first:z.number().int().nonnegative(),last:z.number().int().positive(),
-    outcome:z.enum(['GUIDEBOOK','ALIGNED'])}).strict()).max(4096).optional(),
+  /** The producer's Valhalla comparisons of this segment's geometry, each bound to owner-issued approach evidence:
+   * TRACE chunks of a source stretch, or one ROUTE between two known endpoints. Delivery rules 5 require every
+   * field and a pinned graph; rows written before them decode without `mode`, `chunkId` and `traceSha256`. */
+  traceComparisons:z.array(TraceComparisonSchema).max(4096).optional(),
   parkingEstimate:z.object({basis:z.enum(['GUIDE_TRACE_START','NEARBY_ROAD']),evidenceIds:z.array(RecordIdSchema).min(1).max(256)}).strict().optional(),
+  /** Owner-written: how far a parking is from the nearest way cars can use, on the pinned way network. */
   parkingRoad:z.object({distanceMetres:z.number().finite().nonnegative().nullable(),searchedMetres:z.number().positive(),
     /** Whether the pinned network maps any way at all within the search: without one, no distance is known. */
     covered:z.boolean(),

@@ -1,6 +1,6 @@
 import {z} from 'zod';
 import {ApproachTrailRequestSchema,ApproachTrailProofSchema,ApproachNetworkBindingSchema,ApproachNetworkManifestSchema,ApproachNetworkShardSchema,
-  APPROACH_TRAIL_READ_METRES,type ApproachCoordinate,type ApproachNetworkManifest} from './approach-network.js';
+  APPROACH_TRAIL_READ_METRES,ApproachCoordinateSchema,type ApproachCoordinate,type ApproachNetworkManifest} from './approach-network.js';
 import {IsoDateTimeSchema,Sha256Schema} from './source-common.js';
 import {canonicalJson} from '../map/canonical-json.js';
 
@@ -55,3 +55,93 @@ export async function verifyApproachEvidence(raw:unknown,expected:{sourceId:stri
   }
   return proof;
 }
+
+/* ---- Approach evidence v2 (package 2.1.0, delivery rules 5) ------------------------------------------------
+ * The owner asks the pinned Valhalla pedestrian graph either to map-match one source stretch (`trace`) or to
+ * route between two known endpoints (`route`), and records every proof it issues in its ledger. Coverage is
+ * explicit; NO_MATCH and NO_ROUTE are definite graph answers, issued only for allow-listed Valhalla error codes.
+ * Any other failure issues no proof at all: an unavailable or failed call is never a comparison result. */
+export const ApproachEvidenceRequestSchema=ApproachTrailRequestSchema.extend({
+  route:z.object({from:ApproachCoordinateSchema,to:ApproachCoordinateSchema}).strict().optional(),
+}).strict().refine(r=>!(r.trace&&r.route),'Approach evidence answers one trace or one route');
+export type ApproachEvidenceRequest=z.infer<typeof ApproachEvidenceRequestSchema>;
+/** Valhalla's definite "the graph has no answer" error codes (HTTP 400): docs/rocksuite-v2.md, "Valhalla answers"
+ * (171 and 444 observed on the pinned image). Everything else (limits, parse errors, timeouts) is unavailable. */
+export const VALHALLA_NO_ROUTE_CODES:readonly number[]=[170,171,442];
+export const VALHALLA_NO_MATCH_CODES:readonly number[]=[171,443,444];
+const ValhallaCode=z.number().int().min(100).max(999);
+export const ApproachTraceResultSchema=z.discriminatedUnion('status',[
+  z.object({status:z.literal('MATCHED'),points:PedestrianTraceSchema.shape.points}).strict(),
+  z.object({status:z.literal('NO_MATCH'),valhallaErrorCode:ValhallaCode.refine(c=>VALHALLA_NO_MATCH_CODES.includes(c))}).strict(),
+  z.object({status:z.literal('OUTSIDE_COVERAGE')}).strict(),
+]);
+export const ApproachRouteResultSchema=z.discriminatedUnion('status',[
+  z.object({status:z.literal('ROUTED'),coordinates:z.array(ApproachCoordinateSchema).min(2).max(16384),
+    distanceMetres:z.number().finite().nonnegative()}).strict(),
+  z.object({status:z.literal('NO_ROUTE'),valhallaErrorCode:ValhallaCode.refine(c=>VALHALLA_NO_ROUTE_CODES.includes(c))}).strict(),
+  z.object({status:z.literal('OUTSIDE_COVERAGE')}).strict(),
+]);
+/** The geography service's replies, which also name the pinned graph (the navigation image digest). */
+const Graph={graphSha256:Sha256Schema};
+export const GeographyTraceReplySchema=z.discriminatedUnion('status',[
+  z.object({status:z.literal('MATCHED'),points:PedestrianTraceSchema.shape.points,...Graph}).strict(),
+  z.object({status:z.literal('NO_MATCH'),valhallaErrorCode:ValhallaCode,...Graph}).strict(),
+  z.object({status:z.literal('OUTSIDE_COVERAGE')}).strict(),
+]);
+export const GeographyRouteReplySchema=z.discriminatedUnion('status',[
+  z.object({status:z.literal('ROUTED'),coordinates:z.array(ApproachCoordinateSchema).min(2).max(16384),distanceMetres:z.number().finite().nonnegative(),...Graph}).strict(),
+  z.object({status:z.literal('NO_ROUTE'),valhallaErrorCode:ValhallaCode,...Graph}).strict(),
+  z.object({status:z.literal('OUTSIDE_COVERAGE')}).strict(),
+]);
+export type GeographyTraceReply=z.infer<typeof GeographyTraceReplySchema>;
+export type GeographyRouteReply=z.infer<typeof GeographyRouteReplySchema>;
+/** Shard selection for a v2 request: the trail point plus the compared stretch or both route endpoints. */
+export function approachEvidenceRequestShards(manifest:ApproachNetworkManifest,request:ApproachEvidenceRequest){
+  return approachEvidenceShards(manifest,request.point,request.trace??(request.route?[request.route.from,request.route.to]:[]));
+}
+export const ApproachEvidenceV2Schema=z.object({schemaVersion:z.literal(2),contract:z.literal('rocksuite.approach-evidence.v2'),
+  sourceId:z.string().uuid(),request:ApproachEvidenceRequestSchema,issuedAt:IsoDateTimeSchema,expiresAt:IsoDateTimeSchema,
+  coverage:z.enum(['INSIDE','OUTSIDE']).optional(),graphSha256:Sha256Schema.nullable().optional(),
+  trace:ApproachTraceResultSchema.optional(),route:ApproachRouteResultSchema.optional(),
+  authoredSections:ApproachTrailProofSchema.shape.sections,
+  network:z.object({binding:ApproachNetworkBindingSchema,manifest:ApproachNetworkManifestSchema,
+    shards:z.array(ApproachNetworkShardSchema).max(16)}).strict().nullable(),proofSha256:Sha256Schema,
+}).strict().superRefine((evidence,ctx)=>{
+  const issue=(message:string)=>ctx.addIssue({code:'custom',message});
+  const {request}=evidence,asked=Boolean(request.trace||request.route);
+  if(Boolean(request.trace)!==Boolean(evidence.trace)||Boolean(request.route)!==Boolean(evidence.route))issue('Approach evidence answers exactly what was asked');
+  if(asked!==(evidence.coverage!==undefined)||asked!==(evidence.graphSha256!==undefined))issue('A Valhalla answer states its coverage and graph');
+  const results=[evidence.trace,evidence.route].filter(Boolean);
+  if(evidence.coverage==='OUTSIDE'&&(evidence.graphSha256!==null||results.some(r=>r!.status!=='OUTSIDE_COVERAGE')))issue('Outside coverage nothing is compared');
+  if(evidence.coverage==='INSIDE'&&(!evidence.graphSha256||results.some(r=>r!.status==='OUTSIDE_COVERAGE')))issue('Inside coverage the pinned graph answers');
+  if(evidence.trace?.status==='MATCHED'&&evidence.trace.points.length!==request.trace?.length)issue('Trace response must cover the submitted points');
+  const network=evidence.network;if(!network)return;
+  const expected=approachEvidenceRequestShards(network.manifest,request),ids=new Set(network.shards.map(s=>s.shardId));
+  if(network.binding.releaseId!==network.manifest.releaseId||ids.size!==network.shards.length||expected.length!==ids.size||
+    expected.some(s=>!ids.has(s.shardId))||network.shards.some(s=>s.releaseId!==network.binding.releaseId)||
+    expected.reduce((sum,s)=>sum+s.byteSize,0)>APPROACH_EVIDENCE_SHARD_BYTES)
+    issue('Approach evidence must contain the complete bounded pinned selection');
+});
+export type ApproachEvidenceV2=z.infer<typeof ApproachEvidenceV2Schema>;
+/** Pure verification of a fresh v2 proof for the import producer (expiry, request binding, digests). */
+export async function verifyApproachEvidenceV2(raw:unknown,expected:{sourceId:string;request:ApproachEvidenceRequest},now=Date.now()):Promise<ApproachEvidenceV2>{
+  const proof=ApproachEvidenceV2Schema.parse(raw),{proofSha256,...unsigned}=proof,issued=Date.parse(proof.issuedAt),expires=Date.parse(proof.expiresAt);
+  if(proof.sourceId!==expected.sourceId||canonicalJson(proof.request)!==canonicalJson(expected.request)||
+    issued>now+30_000||issued<now-120_000||expires<=now||expires<=issued||expires-issued>120_000||await hash(unsigned)!==proofSha256)
+    throw Error('Invalid or expired approach evidence');
+  if(proof.network){
+    const {binding,manifest,shards}=proof.network;
+    if(await hash(manifest)!==binding.manifestSha256)throw Error('Approach network manifest integrity');
+    for(const shard of shards){const descriptor=manifest.shards.find(s=>s.shardId===shard.shardId)!;
+      if(canonicalJson(shard.bounds)!==canonicalJson(descriptor.bounds))throw Error('Approach network shard integrity');}
+  }
+  return proof;
+}
+/** The evidence one guide comparison reads: compareGuideTrace accepts a v1 proof or this view of a v2 proof.
+ * Only MATCHED points can confirm a mapped way; NO_MATCH leaves every source stretch unmatched by the graph. */
+export function guideComparisonEvidence(proof:Pick<ApproachEvidenceV2,'network'|'authoredSections'|'trace'>){
+  return {network:proof.network,authoredSections:proof.authoredSections,
+    trace:proof.trace?.status==='MATCHED'?{points:proof.trace.points}:null};
+}
+/** sha256 of the canonical JSON of compared coordinates: a TRACE chunk, or [from, to] for a ROUTE. */
+export async function comparisonTraceSha256(coordinates:readonly ApproachCoordinate[]){return hash(coordinates);}

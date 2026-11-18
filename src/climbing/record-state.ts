@@ -58,7 +58,9 @@ export type RecordState={record:ClimbingRecord;createdByHuman:boolean;generatedB
  ratingAuthority?:RatingAuthority|undefined;startingGrade?:StatedGrade|null|undefined;
  contributions:Contribution[];priorEditions?:Contribution[]|undefined;derivations?:OptionalRecordFields|undefined;corrections:OptionalRecordFields;
  providerMedia?:z.infer<typeof MediaSnapshotContentSchema>[]|undefined;suppressedMediaIds?:string[]|undefined;
- beforeArchiveStage?:Exclude<ClimbingRecord['stage'],'ARCHIVED'>|undefined};
+ beforeArchiveStage?:Exclude<ClimbingRecord['stage'],'ARCHIVED'>|undefined;
+ /** The producer withdrew this climb until it is complete again (PENDING_COMPLETION). Hidden, people's work kept. */
+ pendingCompletion?:{requestId:string}|undefined};
 export const RecordStateSchema:z.ZodType<RecordState,z.ZodTypeDef,unknown>=z.preprocess(publicRecordState,z.object({
   record:ClimbingRecordSchema,createdByHuman:z.boolean(),
   ratingAuthority:RatingAuthoritySchema.optional(),startingGrade:StatedGradeSchema.nullable().optional(),
@@ -74,6 +76,7 @@ export const RecordStateSchema:z.ZodType<RecordState,z.ZodTypeDef,unknown>=z.pre
   providerMedia:z.array(MediaSnapshotContentSchema).max(4096).optional(),
   suppressedMediaIds:z.array(RecordIdSchema).max(4096).optional(),
   beforeArchiveStage:DevelopmentStageSchema.exclude(['ARCHIVED']).optional(),
+  pendingCompletion:z.object({requestId:z.string().uuid()}).strict().optional(),
 }).strict());
 const validateEdit=(edit:{patch:RecordPatch;reset:(keyof RecordFields)[]},ctx:z.RefinementCtx)=>{
   if(!Object.keys(edit.patch).length&&!edit.reset.length)ctx.addIssue({code:'custom',message:'An edit must change a field'});
@@ -189,7 +192,9 @@ export function resolveRecordState(state:RecordState):ClimbingRecord{
     if(!Object.hasOwn(state.corrections,'media'))fields.media=[];
     if(!Object.hasOwn(state.corrections,'grade'))fields.grade=null;
     for(const field of ['roped','route','pitch','cliff','facility','rock','container','approachClassification','information'] as const)if(!Object.hasOwn(state.corrections,field))delete fields[field];
-    if(!Object.keys(state.corrections).length)fields.stage='ARCHIVED';
+    // A climb waiting to be complete again stays hidden even when people edited it; their corrections,
+    // votes, aliases and history are kept and apply again when the producer restores the climb.
+    if(state.pendingCompletion||!Object.keys(state.corrections).length)fields.stage='ARCHIVED';
     else if(!Object.hasOwn(state.corrections,'stage'))fields.stage='DEVELOPMENT_STARTED';
   }
   if(fields.kind==='CLIMBING_FACILITY'&&!fields.facility)fields.facility=emptyFacility();
@@ -279,6 +284,14 @@ export function orderPhotos(state:RecordState,raw:z.infer<typeof PhotoOrderComma
 /** A delivery withdrew a statement about a record the owner never had: a permanent refusal, not an outage. */
 export class WithdrawalWithoutRecord extends Error{
   constructor(readonly recordId:string,readonly contributionKey:string){super('A withdrawn contribution cannot create a record');}
+}
+/** Set or clear the completion hold (PENDING_COMPLETION) and resolve the record again. A later accepted revision of
+ * the climb clears it, so the record returns with the same identity and every correction on top. */
+export function withCompletionHold(state:RecordState,hold:{requestId:string}|undefined):RecordState{
+  if(!hold&&!state.pendingCompletion)return state;
+  const {pendingCompletion:_previous,...rest}=state;
+  const next:RecordState={...rest,...(hold?{pendingCompletion:{requestId:hold.requestId}}:{})};
+  return {...next,record:resolveRecordState(next)};
 }
 export function newSourceRecord(id:string,contribution:Contribution):RecordState{
   const c=ContributionSchema.parse(contribution);

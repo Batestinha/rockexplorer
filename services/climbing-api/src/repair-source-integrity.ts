@@ -1,4 +1,5 @@
 import type {Pool} from 'pg';
+import {LEGACY_REPLAYS_RETIRED,LegacyReplayRetired} from './legacy-replay.js';
 import {z} from 'zod';
 import {importedApproachLines,planSourceProjection} from './source-projection.js';
 import type {ImportApproachNetwork} from './approach-network-client.js';
@@ -13,6 +14,9 @@ import {sourceProjectionHeads} from './source-projection-input.js';
  * owner's road placement of unplaced parkings and the network-routed stretches of
  * imported approaches would be planned away and come back on the next delivery. */
 export async function repairSourceIntegrity(pool:Pool,mutationId:string,expectedSha256?:string,approachNetwork?:ImportApproachNetwork){
+  // Delivery rules 5: Rockingest assembles every import and the owner draws no imported access. Replaying the
+  // retired raw-fact intake would recreate withdrawn imports and owner-drawn approaches, so it is refused.
+  if(LEGACY_REPLAYS_RETIRED)throw new LegacyReplayRetired();
   z.string().uuid().parse(mutationId);
   if(expectedSha256)z.string().regex(/^[a-f0-9]{64}$/u).parse(expectedSha256);
   const db=await pool.connect(),actor={id:'service:rockexplorer:source-integrity-repair',decisionId:'user:import-integrity-20261107'};

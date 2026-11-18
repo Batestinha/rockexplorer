@@ -7,7 +7,25 @@ export function hasEstimatedSection(sections:readonly ApproachSection[]|undefine
     s.connectors.some(c=>c.path?.classification==='ESTIMATED_CONNECTOR'))??false;
 }
 
-export type PresentedApproach={coordinates:ApproachCoordinate[];connectorRanges:[number,number][]};
+/** Ranges are inclusive vertex indices. `routedRanges`: connectors Valhalla routed over mapped ways (drawn solid,
+ * a walking path from OpenStreetMap via Valhalla). `unverifiedRanges`: connectors Valhalla definitely could not
+ * route (dashed, "Unverified"); always inside `connectorRanges`. Both are present only when non-empty. */
+export type PresentedApproach={coordinates:ApproachCoordinate[];connectorRanges:[number,number][];
+  routedRanges?:[number,number][];unverifiedRanges?:[number,number][]};
+/** What a path segment's Valhalla ROUTE comparison established, for presentation. */
+export type ConnectorKind='ROUTED'|'NO_ROUTE';
+export function connectorKind(segment:Pick<ClimbingRecord,'traceComparisons'>):ConnectorKind|undefined{
+  const route=segment.traceComparisons?.find(c=>c.mode==='ROUTE');
+  return route?.outcome==='ROUTED'||route?.outcome==='NO_ROUTE'?route.outcome:undefined;
+}
+const rangesOf=(flags:readonly boolean[])=>{
+  const ranges:[number,number][]=[];let start:number|undefined;
+  for(let i=0;i<=flags.length;i++){
+    if(flags[i]&&start===undefined)start=i;
+    if(!flags[i]&&start!==undefined){ranges.push([start,i]);start=undefined;}
+  }
+  return ranges;
+};
 const sameLine=(a:readonly ApproachCoordinate[],b:readonly ApproachCoordinate[])=>a.length===b.length&&
   a.every((p,i)=>p[0]===b[i]![0]&&p[1]===b[i]![1]);
 
@@ -36,16 +54,17 @@ function sectionEdges(section:ApproachSection):boolean[]|undefined{
  * vertex indices carried through the owner's trims, never remapped to a nearby line.
  * Like terminalLine, stale off-line trims are ignored. Disconnected sections or
  * connector geometry inconsistent with its own section cannot be presented. */
-export function presentApproachSections(parts:readonly (readonly ApproachSection[])[],terminal?:ApproachTerminal|null):PresentedApproach|undefined{
+export function presentApproachSections(parts:readonly (readonly ApproachSection[])[],terminal?:ApproachTerminal|null,
+  kinds?:readonly (ConnectorKind|undefined)[]):PresentedApproach|undefined{
   if(!parts.length||parts.some(sections=>!sections.length||sections.some(s=>s.coordinates.length<2)))return undefined;
   let lines:ApproachCoordinate[][];
   try{lines=parts.map(sections=>joinApproachCoordinates(sections.map(section=>section.coordinates)));}catch{return undefined;}
   const coordinates=continuousTerminalLine(lines,terminal);if(!coordinates||coordinates.length<2)return undefined;
-  const edgeParts:boolean[][]=[];
-  for(const sections of parts){
+  const edgeParts:boolean[][]=[],kindParts:(ConnectorKind|undefined)[][]=[];
+  for(const [part,sections] of parts.entries()){
     const edges:boolean[]=[];
     for(const section of sections){const marked=sectionEdges(section);if(!marked)return undefined;edges.push(...marked);}
-    edgeParts.push(edges);
+    edgeParts.push(edges);kindParts.push(edges.map(()=>kinds?.[part]));
   }
   const hasExtension=Boolean(terminal?.extensionId)&&lines.length>1,
     authored=terminalAuthoredLines(hasExtension?lines.slice(0,-1):lines,terminal?.adoptedJoins);
@@ -55,30 +74,32 @@ export function presentApproachSections(parts:readonly (readonly ApproachSection
     cut=terminalLine(authored,{cut:terminal?.cut??null}),
     started=terminalLine(authored,{cut:terminal?.cut??null,...(terminal?.start?{start:terminal.start}:{})});
   const cutEdges=cut.slice(1).map((_p,i)=>retainedEdges[i]??false);
-  let edges=cutEdges;
+  const retainedKinds=authored.flatMap((line,i)=>kindParts[i]!.slice(0,Math.max(0,line.length-1))),
+    cutKinds=cut.slice(1).map((_p,i)=>retainedKinds[i]);
+  let edges=cutEdges,edgeKinds=cutKinds;
   if(!sameLine(cut,started)){
     // A stored start creates one explicit parking chord; the rest is the
     // unchanged suffix. Its edge indices shift by exactly the vertex delta.
     const offset=cut.length-started.length;
     edges=started.slice(1).map((_p,i)=>i===0?true:cutEdges[offset+i]??false);
+    edgeKinds=started.slice(1).map((_p,i)=>i===0?undefined:cutKinds[offset+i]);
   }
   // terminalLine duplicates a sole retained vertex only when no extension is
   // attached. In the complete walk that placeholder is replaced by the extension.
   if(started.length===2&&sameLine([started[0]!],[started[1]!])&&coordinates.length>1&&
-    !sameLine(coordinates.slice(0,2),started)){started.pop();edges=[];}
+    !sameLine(coordinates.slice(0,2),started)){started.pop();edges=[];edgeKinds=[];}
   const appended=coordinates.length-started.length;
   if(appended<0||!sameLine(coordinates.slice(0,started.length),started))return undefined;
   if(appended){
     if(!hasExtension||appended!==lines.at(-1)!.length-1)return undefined;
     edges.push(...(terminal?.route==='FREE'?Array<boolean>(appended).fill(true):edgeParts.at(-1)!));
+    edgeKinds.push(...(terminal?.route==='FREE'?Array<undefined>(appended).fill(undefined):kindParts.at(-1)!));
   }
   if(edges.length!==coordinates.length-1)return undefined;
-  const connectorRanges:[number,number][]=[];let start:number|undefined;
-  for(let i=0;i<=edges.length;i++){
-    if(edges[i]&&start===undefined)start=i;
-    if(!edges[i]&&start!==undefined){connectorRanges.push([start,i]);start=undefined;}
-  }
-  return {coordinates,connectorRanges};
+  const connectorRanges=rangesOf(edges),
+    routedRanges=rangesOf(edgeKinds.map((kind,i)=>kind==='ROUTED'&&!edges[i])),
+    unverifiedRanges=rangesOf(edgeKinds.map((kind,i)=>kind==='NO_ROUTE'&&edges[i]!));
+  return {coordinates,connectorRanges,...(routedRanges.length?{routedRanges}:{}),...(unverifiedRanges.length?{unverifiedRanges}:{})};
 }
 
 /** Resolve only the authorized graph. The displayed complete approach is the line the owner stores: its authored
@@ -94,7 +115,8 @@ export function approachPresentation(record:ClimbingRecord,records:ReadonlyMap<s
     if(!segment||segment.kind!=='PATH_SEGMENT'||segment.stage==='ARCHIVED'||!segment.line)return null;
     parts.push(segment.pathSections??[{mode:'FREE',coordinates:segment.line.coordinates}]);
   }
-  return presentApproachSections(parts,record.approachTerminal)??null;
+  const kinds=record.segmentIds.map(id=>connectorKind(records.get(id)!));
+  return presentApproachSections(parts,record.approachTerminal,kinds.some(Boolean)?kinds:undefined)??null;
 }
 
 export function approachGeometry(record:ClimbingRecord,records:ReadonlyMap<string,ClimbingRecord>){

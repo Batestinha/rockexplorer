@@ -25,7 +25,10 @@ upgraded together before runtime cutover is complete. Earlier implementation
 milestones below retain the history of the previous fact-delivery architecture.
 Existing records, corrections, source history and stable aliases survive it.
 
-Current imports use `rocksuite.climb-delivery.v1`. The owner validates supplied
+Current imports use `rocksuite.source-contribution.v2` under delivery rules 5
+(package 2.1.0, migration 024): complete climbs only, and approach geometry only
+with Valhalla comparisons the owner verifies against its own evidence ledger. See
+[rocksuite-v2.md](rocksuite-v2.md). The owner validates supplied
 records and commits one climb, its context and an immutable receipt atomically.
 Network proof checks run before taking the shared write lock. Exact receipt
 lookup supports lost acknowledgements; canonical import heads support merges,

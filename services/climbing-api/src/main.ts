@@ -14,6 +14,8 @@ import {SourceIntake} from './source-intake.js';
 import {ClimbLedger} from './climb-ledger.js';
 import {HttpClimbProof} from './climb-proof.js';
 import {HttpMediaProof} from './media-proof.js';
+import {ApproachEvidenceLedger} from './approach-ledger.js';
+import {ApproachLedgerVerification} from './approach-verification.js';
 import {HttpMediaSnapshots,MediaSynchronization,startMediaSynchronization} from './media-sync.js';
 import {approachNetworkFromEnvironment} from './approach-network-client.js';
 import {startOutlineReconciler} from './outline-reconciler.js';
@@ -36,14 +38,16 @@ try{
   // without a listener the pool's 'error' event ends the whole process (11-09, owner DB recreation).
   pool.on('error',error=>console.error(JSON.stringify({event:'climbing-database-idle-connection-lost',reason:error.message.slice(0,200)})));
   const ready=async()=>{const version=(await pool!.query('SELECT max(version)::int version FROM climbing.migrations')).rows[0]?.version;
-    if(version!==23)throw Error('Climbing migration mismatch');
+    if(version!==24)throw Error('Climbing migration mismatch');
     await pool!.query('SELECT postgis_version()');};await ready();
   const certPath=process.env.CLIMBING_TLS_CERT_FILE;if(!certPath||!isAbsolute(certPath))throw Error('Missing TLS certificate');
   const tls={key:await privateFile('CLIMBING_TLS_KEY_FILE'),cert:await readFile(certPath,'utf8')};
   const platformOrigin=z.string().url().parse(process.env.CLIMBING_PLATFORM_ORIGIN),platformToken=await privateFile('CLIMBING_PLATFORM_TOKEN_FILE',256);
   const sources=SourceConfiguration.parse(JSON.parse(await privateFile('CLIMBING_SOURCES_FILE'))),store=new ClimbingStore(pool);
   // CLIMBING_GEOGRAPHY_ORIGIN + CLIMBING_GEOGRAPHY_TOKEN_FILE: the geography service and the owner's own `climbing` credential there.
-  const approachNetwork=await approachNetworkFromEnvironment(privateFile),projector=new SourceProjector(store,approachNetwork);
+  // Every approach proof the owner issues is recorded first; intake verifies delivered geometry against it.
+  const evidenceLedger=new ApproachEvidenceLedger(pool);
+  const approachNetwork=await approachNetworkFromEnvironment(privateFile,undefined,evidenceLedger),projector=new SourceProjector(store,approachNetwork);
   const intake=new SourceIntake(new SourceFactLedger(pool,(client,input)=>projector.project(client,input)),
     new PlatformSourceApproval(platformOrigin,platformToken),new HttpSourceProof(sources.providers));
   const mediaProviders=z.object({ROCKDEV:Provider,ROCKINGEST:Provider.optional(),CATALOG:Provider.optional()}).strict()
@@ -54,7 +58,8 @@ try{
     clients:ClientsSchema.parse(JSON.parse(await privateFile('CLIMBING_CLIENTS_FILE'))),
     ...(process.env.CLIMBING_MAINTENANCE_CLIENTS_FILE?{maintenanceClients:MaintenanceClientsSchema.parse(JSON.parse(await privateFile('CLIMBING_MAINTENANCE_CLIENTS_FILE')))}:{}),
     authorization:new PlatformAuthorization(platformOrigin,platformToken),sourceIntake:{clients:sources.clients,service:intake},
-    climbIntake:new ClimbLedger(pool,store,new HttpClimbProof({...sources.providers,catalog:mediaProviders.CATALOG},new PlatformSourceApproval(platformOrigin,platformToken)))});
+    climbIntake:new ClimbLedger(pool,store,new HttpClimbProof({...sources.providers,catalog:mediaProviders.CATALOG},new PlatformSourceApproval(platformOrigin,platformToken)),
+      new ApproachLedgerVerification(evidenceLedger,approachNetwork))});
   await server.listen({host:'0.0.0.0',port:z.coerce.number().int().min(1).max(65535).parse(process.env.CLIMBING_PORT??8443)});
   const stopMedia=startMediaSynchronization(new MediaSynchronization(pool,store,new HttpMediaSnapshots(mediaProviders)),
     error=>console.error(JSON.stringify({event:'climbing-media-sync-retained-for-retry',

@@ -25,8 +25,11 @@ The accepted design for this implementation is:
 - Rebuild existing active ratings from permitted source/creation evidence and
   eligible votes. Preserve old manual ratings and control actions as history;
   never convert them to votes. Preserve private logbook consent.
-- Verified source portions are visible while processing remains pending/failed.
-  Visibility, inventories and completed imports are distinct measures.
+- Complete climbs only (user decision 2026-11-18, delivery rules 5): a climb is
+  delivered once all of its Rockingest work is finished. A genuine source gap
+  is allowed only with its independently verified omission. Pending or failed
+  work and placeholder ("rock unknown") ownership are producer blockers, never a
+  delivered state. Inventories and completed imports remain distinct measures.
 - Original topo images remain visible provisionally. A verified processed image
   becomes primary atomically with its climb bindings and legend; the original
   remains beneath a collapsed disclosure. Every expected annotation needs actual
@@ -64,3 +67,95 @@ Keep the complete source directions, original georeferenced trace, source editio
 A drawn unmapped stretch is a guidebook-sourced Trails section. Text with two established endpoints can supply one estimated connector. With one endpoint the directions remain textual. Both maps draw estimated connectors dashed. Walking directions present each contiguous gap as one estimated leg and resume at its end. The distance basis records when the geometry includes an estimate.
 
 Original maps are direct assignments to a region, area or sector. Preserve every distinct drawing in reading order and each original page. Facing drawings remain separate. A joined figure requires recorded geographic continuity for each adjacent pair, native relative scale and access to all constituent original pages. Media staging preserves the last complete accepted set until the replacement is complete. Sealed contributions can be uploaded in independently verified pages and become visible in one owner transaction. The published topo image and overlay have their own exact-byte evidence requirements.
+
+## Delivery rules 5 (package 2.1.0)
+
+User decisions of 2026-11-18 replace the pending-processing rules of version 4.
+
+**Complete climbs only.** The owner refuses a new upsert with HTTP 422
+`{"error":"climb_rules_refused","reason":"<rule>"}`. The reasons are stable:
+`climb_preparation_rules_required` (not rules 5), `climb_processing_not_allowed`
+(any `climb.processing`, even empty), `climb_physical_rock_required` (ownership
+must be ROCK, on a boulder or cliff of the climb's sector),
+`climb_missing_element_unverified` (a missing name, photograph, line or location
+without a verified omission), `climb_container_ancestry_required`,
+`climb_whereabouts_required`, `container_preparation_required`,
+`approach_classification_required` and `approach_trace_comparison_required`; the
+earlier container, map, access and topo codes are unchanged. Producers treat this
+refusal as superseded work and assemble again.
+
+**Withdrawal until complete.** A producer withdraws an accepted climb with
+withdrawal kind `PENDING_COMPLETION`. The record is hidden even when people edited
+it; corrections, votes, ratings, aliases and history are kept, and the next
+accepted revision of the same climb restores it with every correction on top. The
+older pipeline's imports are retired by the owner operator
+`retire-unverified-imports MUTATION_UUID [PREVIEW_SHA256]`: incomplete climbs are
+hidden the same way, unchecked approach geometry and the owner's extensions on
+imported approaches are withdrawn, and context no remaining climb or person uses
+is released. The preview runs in a read-only transaction and proves that it
+acquired no transaction id; apply plans again under the write lock and refuses a
+changed plan. It never touches the producer's `rocksuite:` contributions.
+
+**No unverified approach geometry.** Every delivered PATH_SEGMENT carries
+`traceComparisons`, each bound to approach evidence the owner issued:
+
+- `mode: TRACE`: chunks of the compared source stretch (at most 512 points,
+  chained end to start from vertex 0) with outcome `GUIDEBOOK` (the guide's line,
+  kept) or `ALIGNED` (the accepted alignment rule matched mapped ways or trails);
+- `mode: ROUTE`: one connector between two known endpoints, routed over the
+  pinned Valhalla pedestrian graph. `ROUTED` is the route's exact coordinates,
+  presented solid as a walking path from OpenStreetMap via Valhalla. Only a
+  definite `NO_ROUTE` inside coverage allows the exact straight `[from, to]`
+  estimated connector, presented dashed and labelled "Unverified"
+  ("Não verificado").
+
+Each entry also names `proofSha256`, the pinned `graphSha256` (the navigation
+image digest), `chunkId` and `traceSha256` (sha256 of the canonical JSON of the
+compared coordinates). Outside Valhalla's coverage nothing is compared and the
+approach carries text directions only. Text-only approaches keep importing as
+directions; approaches people draw in RockDev are unchanged, and the owner draws
+nothing onto imported approaches.
+
+The owner issues `rocksuite.approach-evidence.v2` through
+`POST /v1/climbing/sources/:id/approach-evidence` (one `trace` or one
+`route: {from, to}`), records every proof in `climbing.approach_evidence_receipts`
+(migration 024) before replying, and at intake checks each comparison against
+that ledger: the proof exists for this source, coverage is INSIDE, the graph
+matches, the stretch hash matches, chunks chain, and the delivered geometry equals
+the owner's own reproduction of the comparison. A failure is HTTP 409
+`approach_valhalla_verification_required` with `detail.reason` one of
+`receipt_unknown`, `receipt_source_mismatch`, `graph_mismatch`, `outside_coverage`,
+`stretch_mismatch`, `chain_broken`, `geometry_mismatch` or `route_mismatch`.
+Unreferenced proofs are kept for 30 days; proofs an accepted delivery used are
+kept as its evidence.
+
+### Valhalla answers
+
+A comparison result is issued only for a definite graph answer. `NO_ROUTE` and
+`NO_MATCH` come only from Valhalla HTTP 400 responses with an allow-listed
+`error_code` (no route: 170, 171, 442; no map match: 171, 443, 444). Every other
+condition (limits such as 154 or 172, parse errors, timeouts, outages) issues no
+proof (503 `approach_trace_unavailable` or `approach_route_unavailable`) and is
+retried; a failed or unreachable call is never a result. Route endpoints must lie
+within 10 m of a mapped pedestrian edge (the alignment radius): each location sets
+`radius` and `search_cutoff` to 10 m, so a farther endpoint is a definite 171, and
+the route starts and ends exactly on its endpoints. Pedestrian costing allows every
+SAC scale, since approach walks use mountain paths.
+
+Confirmed 2026-11-18 against the pinned navigation image
+`cabo-production-import-20261118-geography-navigation@sha256:3c1bed6387c44a232d777ab59ad243cc406cbc274d7d2ce688345836c6dd4345`
+with read-only requests:
+
+| Condition | HTTP | `error_code` | Treatment |
+| --- | --- | --- | --- |
+| Route endpoint 2 km out to sea, `search_cutoff` 10 m | 400 | 171 No suitable edges near location | NO_ROUTE |
+| Same endpoint with `radius` only | 200 | routed 1.8 km | why `search_cutoff` is set |
+| Trace at sea, `map_snap` | 400 | 444 Map Match algorithm failed to find path | NO_MATCH |
+| Lisbon to Porto on foot | 400 | 154 Path distance exceeds the max distance limit (250 km) | unavailable |
+| Two-point trace across 300 km | 400 | 154 (200 km limit) | unavailable |
+| Route without locations | 400 | 110 Insufficiently specified required parameter | unavailable |
+| Mainland to Berlenga; mainland to Ilha do Pessegueiro | 200 | routed (15.5 km; 0.17 km) | ferries and links exist |
+
+170 (unconnected regions), 442 (no path) and 443 (exact route match failed) stay on
+the allow-list as Valhalla's documented definite answers; no tested input produced
+them on this graph. Re-confirm the table whenever the navigation image changes.

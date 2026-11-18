@@ -8,7 +8,8 @@ const [owner,rd,db,ri]=process.argv.slice(2).map(path=>resolve(path));
 assert(owner&&rd&&db&&ri,'Usage: check-rocksuite-contract.mjs ROCKEXPLORER ROCKDEV ROCKDB ROCKINGEST');
 const json=async path=>JSON.parse(await readFile(path,'utf8'));
 const version=(await json(join(owner,'package.json'))).version;
-assert.equal(version,'2.0.0');
+assert.match(version,/^\d+\.\d+\.\d+$/u);
+const artifactName=new RegExp('^rockexplorer-'+version.replaceAll('.','\\.')+'-[a-f0-9]{16}\\.tgz$','u');
 const commit=execFileSync('git',['rev-parse','HEAD'],{cwd:owner,encoding:'utf8'}).trim();
 const tree=execFileSync('git',['rev-parse','HEAD^{tree}'],{cwd:owner,encoding:'utf8'}).trim();
 execFileSync('git',['diff','--quiet','HEAD'],{cwd:owner});
@@ -24,7 +25,7 @@ const consumers=[
 for(const consumer of consumers){
   const release=await json(join(consumer.root,'vendor/rockexplorer/release.json'));
   assert.equal(release.version,version);assert.equal(release.commit,commit);assert.equal(release.tree,tree);
-  assert.match(release.artifact,/^rockexplorer-2\.0\.0-[a-f0-9]{16}\.tgz$/u);
+  assert.match(release.artifact,artifactName);
   const artifact=join(consumer.root,'vendor/rockexplorer',release.artifact);
   assert((await stat(artifact)).size<=16*1024*1024,'Contract artifact exceeds its bound');
   const bytes=await readFile(artifact);

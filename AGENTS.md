@@ -3,7 +3,7 @@
 RockSuite is the official collective name for Rockingest, Rockexplorer, RockDev
 and RockDB; there is no fifth repository. Follow the accepted
 [climb delivery direction](https://github.com/Batestinha/rockingest/blob/main/docs/rocksuite-climb-delivery.md).
-**Raw Facts** remain internal to Rockingest. It assembles verified **RockSuite Records** using the pinned RockSuite v2 contract. RockExplorer owns canonical identity, source resolution, hierarchy completion, rating authority and shared presentation. Verified subsets may be visible with explicit pending or failed processing; visibility is not completed ingestion. See [the accepted v2 contract](docs/rocksuite-v2.md) and its coordinated cutover runbook. Package 2.0.0 and migration 022 replace the active v1 writer boundary while retaining immutable history.
+**Raw Facts** remain internal to Rockingest. It assembles verified **RockSuite Records** using the pinned RockSuite v2 contract. RockExplorer owns canonical identity, source resolution, hierarchy completion, rating authority and shared presentation. Delivery rules 5 (package 2.1.0, migration 024) accept complete climbs only: unfinished work is a producer blocker, never a delivered state, and approach geometry needs Valhalla comparisons verified against the owner's evidence ledger. See [the accepted v2 contract](docs/rocksuite-v2.md) and its coordinated cutover runbook. Package 2.0.0 and migration 022 replaced the active v1 writer boundary while retaining immutable history.
 
 This repository owns the shared map, list, navigation and topo presentation and
 the shared geographic service used by Rockdev and Rockdb. Geographic datasets,

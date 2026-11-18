@@ -1,0 +1,109 @@
+import {randomUUID} from 'node:crypto';
+import {describe,it,expect} from 'vitest';
+import {RockSuiteClimbDeliverySchema,validateCurrentClimbDelivery,ClimbRulesRefusal,traceComparisonIssue,CLIMB_RULES_VERSION,
+  type RockSuiteClimbDelivery} from '../src/climbing/climb-delivery.js';
+import {approachLength,type ApproachCoordinate} from '../src/climbing/approach-network.js';
+import {contribute,newSourceRecord,withCompletionHold,editRecord} from '../src/climbing/record-state.js';
+import type {TraceComparison} from '../src/climbing/model.js';
+import {preparedDelivery} from './fixtures/climb-delivery.js';
+import {emptySourceFields} from '../services/climbing-api/src/source-record.js';
+
+const refusal=(p:unknown)=>{try{validateCurrentClimbDelivery(p);}catch(error){
+  expect(error).toBeInstanceOf(ClimbRulesRefusal);return (error as ClimbRulesRefusal).reason;}return undefined;};
+const sha=(c:string)=>c.repeat(64);
+const point=(x:number,y=0):ApproachCoordinate=>[-9.4+x/85_000,38.7+y/111_000];
+/** A delivery whose sector has one approach over one segment with the given geometry and comparisons. */
+function withApproach(coordinates:ApproachCoordinate[],classification:'UNVERIFIED'|'ESTIMATED_CONNECTOR',comparisons:TraceComparison[]|undefined,
+  sourceKind:'GUIDEBOOK'|'OSM'='GUIDEBOOK'):RockSuiteClimbDelivery{
+  const p=preparedDelivery(),sector=p.records.find(r=>r.id==='sector')!,segmentId=randomUUID(),approachId=randomUUID(),evidenceIds=[randomUUID()];
+  const segment=emptySourceFields('PATH_SEGMENT','Walk in');segment.parentId='area';segment.sources=sector.fields.sources;
+  segment.line={type:'LineString',coordinates};
+  segment.pathSections=[{mode:'FREE',coordinates,path:{schemaVersion:1,segmentId,revision:1,classification,
+    sources:[{sourceId:p.sourceId,edition:p.sourceDocumentId,kind:sourceKind,permission:'UNKNOWN',recordedAt:p.assembly.completedAt}],
+    evidence:{method:'UNKNOWN',notes:'',photoIds:[]},attributes:{},derivedFrom:[]}}];
+  if(comparisons)segment.traceComparisons=comparisons;
+  const approach=emptySourceFields('APPROACH','Walk in');approach.parentId='area';approach.sectorId='sector';approach.sources=sector.fields.sources;
+  approach.segmentIds=[segmentId];
+  approach.sourceAccess={minutes:null,metres:null,lineOrigin:null,guideEvidence:{sourceId:p.sourceId,edition:p.sourceDocumentId,recordedAt:p.assembly.completedAt,evidenceId:evidenceIds[0]!}};
+  const assessmentId=randomUUID(),metres=approachLength(coordinates);p.assembly.assessmentIds.push(assessmentId);
+  approach.approachClassification={schemaVersion:1,owner:'ROCKINGEST',recipe:'approach-classification-v1',assessmentId,
+    distance:{metres,basis:classification==='ESTIMATED_CONNECTOR'?'ESTIMATED_GEOMETRY':'GEOMETRY',stars:metres<=500?3:metres<=2000?2:1,evidenceIds},
+    exposure:{rating:'LOW',reason:'The guide describes an easy path',evidenceIds},steepness:{rating:'GENTLE',reason:'The guide describes a gentle path',evidenceIds},
+    preference:{policy:'exposure-steepness-distance-v1',candidateIds:[approachId],rank:1,preferred:true,uncertain:false}};
+  approach.approachPreference={preferred:true,tier:1,revision:1};
+  p.records.push({id:segmentId,revision:1,aliases:[],replaces:[],fields:segment,evidenceIds},{id:approachId,revision:1,aliases:[],replaces:[],fields:approach,evidenceIds});
+  sector.fields.container!.access!.approachIds=[approachId];sector.fields.container!.access!.missing=['parking','parking_connection','sector_border'];
+  return p;
+}
+const trace=(first:number,last:number,outcome:'GUIDEBOOK'|'ALIGNED'='GUIDEBOOK',graph:string|null=sha('9')):TraceComparison=>
+  ({mode:'TRACE',proofSha256:sha('1'),graphSha256:graph,chunkId:randomUUID(),first,last,traceSha256:sha('2'),outcome});
+const route=(outcome:'ROUTED'|'NO_ROUTE'):TraceComparison=>
+  ({mode:'ROUTE',proofSha256:sha('3'),graphSha256:sha('9'),chunkId:randomUUID(),first:0,last:1,traceSha256:sha('4'),outcome});
+
+describe('delivery rules 5: complete climbs only',()=>{
+  it('is the current rules version and accepts the complete fixture',()=>{
+    expect(CLIMB_RULES_VERSION).toBe(5);expect(refusal(preparedDelivery())).toBeUndefined();
+  });
+  it('names the rule for history, pending work and placeholder rocks',()=>{
+    let p=preparedDelivery();p.assembly.rulesVersion=4;expect(refusal(p)).toBe('climb_preparation_rules_required');
+    p=preparedDelivery();p.records.at(-1)!.fields.climb!.processing=[];expect(refusal(p)).toBe('climb_processing_not_allowed');
+    p=preparedDelivery();p.records.at(-1)!.fields.climb!.processing=[{key:'k',element:'topo_render',status:'PENDING',reason:'Cleanup pending'}];
+    expect(refusal(p)).toBe('climb_processing_not_allowed');
+    p=preparedDelivery();const c=p.records.at(-1)!;c.fields.climb!.ownership='SECTOR';c.fields.climb!.rockId=null;c.fields.parentId='sector';
+    p.records=p.records.filter(r=>r.id!=='rock');expect(RockSuiteClimbDeliverySchema.safeParse(p).success).toBe(true);
+    expect(refusal(p)).toBe('climb_physical_rock_required');
+  });
+  it('accepts a genuine gap only with its verified omission, and never without whereabouts',()=>{
+    let p=preparedDelivery();p.records.at(-1)!.fields.media=[];p.records.at(-1)!.fields.climb!.drawings=[];
+    expect(refusal(p)).toBe('climb_missing_element_unverified');
+    const assessmentId=randomUUID(),omission=(element:'photograph'|'line'|'location')=>({element,reason:'Not in the inspected guide',assessmentId,
+      sourceDocumentId:p.sourceDocumentId,sourceSha256:p.sourceSha256,evidenceSha256:sha('e')});
+    p.records.at(-1)!.fields.climb!.omissions=[omission('photograph'),omission('line')];
+    expect(refusal(p)).toBe('climb_missing_element_unverified');
+    p.assembly.assessmentIds.push(assessmentId);expect(refusal(p)).toBeUndefined();
+    p=preparedDelivery();const c=p.records.at(-1)!;c.fields.spatial={point:null,footprint:null,precision:'UNKNOWN',horizontalUncertaintyMetres:null,evidenceIds:[]};
+    p.assembly.assessmentIds.push(assessmentId);c.fields.climb!.omissions=[omission('location')];
+    expect(refusal(p)).toBe('climb_whereabouts_required');
+  });
+  it('keeps approach classification and Valhalla comparisons mandatory',()=>{
+    const line=[point(0),point(40,10),point(90,30)];
+    let p=withApproach(line,'UNVERIFIED',[trace(0,2)]);expect(refusal(p)).toBeUndefined();
+    p=withApproach(line,'UNVERIFIED',[trace(0,2)]);delete p.records.at(-1)!.fields.approachClassification;
+    expect(refusal(p)).toBe('approach_classification_required');
+    for(const comparisons of [undefined,[],[trace(0,2,'GUIDEBOOK',null)],[{...trace(0,2),chunkId:undefined}],[trace(1,2)],[trace(0,1),trace(2,3)]])
+      expect(refusal(withApproach(line,'UNVERIFIED',comparisons as TraceComparison[]|undefined))).toBe('approach_trace_comparison_required');
+    expect(refusal(withApproach(line,'UNVERIFIED',[trace(0,1),trace(1,2,'ALIGNED')]))).toBeUndefined();
+  });
+  it('fixes a connector to its Valhalla route: solid ROUTED path, or the exact dashed straight NO_ROUTE line',()=>{
+    const routed=[point(0),point(5,1),point(20,4)],straight=[point(0),point(20,4)];
+    expect(refusal(withApproach(routed,'UNVERIFIED',[route('ROUTED')],'OSM'))).toBeUndefined();
+    expect(refusal(withApproach(routed,'UNVERIFIED',[route('ROUTED')],'GUIDEBOOK'))).toBe('approach_trace_comparison_required');
+    expect(refusal(withApproach(straight,'ESTIMATED_CONNECTOR',[route('ROUTED')],'OSM'))).toBe('approach_trace_comparison_required');
+    expect(refusal(withApproach(straight,'ESTIMATED_CONNECTOR',[route('NO_ROUTE')]))).toBeUndefined();
+    expect(refusal(withApproach(routed,'ESTIMATED_CONNECTOR',[route('NO_ROUTE')]))).toBe('approach_trace_comparison_required');
+    expect(refusal(withApproach(straight,'ESTIMATED_CONNECTOR',[route('NO_ROUTE'),trace(0,1)]))).toBe('approach_trace_comparison_required');
+    expect(traceComparisonIssue({traceComparisons:[route('NO_ROUTE')],pathSections:undefined,line:null})).toBe('route_sections');
+  });
+  it('accepts a PENDING_COMPLETION withdrawal, which needs no approval',()=>{
+    const p=preparedDelivery(),w:RockSuiteClimbDelivery={...p,operation:'WITHDRAW',approvals:[],revision:2,previousRevisionId:randomUUID(),
+      withdrawal:{kind:'PENDING_COMPLETION',requestId:randomUUID(),actorId:randomUUID(),reason:'Climb work is not complete'}};
+    expect(validateCurrentClimbDelivery(w)).toEqual(w);
+    expect(RockSuiteClimbDeliverySchema.safeParse({...w,withdrawal:{...w.withdrawal,kind:'LATER'}}).success).toBe(false);
+  });
+});
+
+describe('the completion hold keeps people\'s work and hides the climb until it is complete again',()=>{
+  it('hides a person-edited climb, keeps the edit, and restores it with the edit on top',()=>{
+    const p=preparedDelivery(),c=p.records.at(-1)!,key='rocksuite:'+p.sourceId+':'+c.id;
+    let state=newSourceRecord(c.id,{key,revision:1,withdrawn:false,fields:c.fields,claimIds:c.evidenceIds});
+    state=editRecord(state,{mutationId:randomUUID(),expectedRevision:state.record.revision,patch:{description:'Start sitting on the left'},reset:[]});
+    expect(state.record.description).toBe('Start sitting on the left');
+    const withdrawn=contribute(state,{key,revision:2,withdrawn:true,fields:c.fields,claimIds:c.evidenceIds});
+    expect(withdrawn.record.stage).not.toBe('ARCHIVED');
+    const held=withCompletionHold(withdrawn,{requestId:randomUUID()});
+    expect(held.record.stage).toBe('ARCHIVED');expect(held.corrections.description).toBe('Start sitting on the left');
+    const back=withCompletionHold(contribute(held,{key,revision:3,withdrawn:false,fields:c.fields,claimIds:c.evidenceIds}),undefined);
+    expect(back.pendingCompletion).toBeUndefined();expect(back.record.stage).not.toBe('ARCHIVED');
+    expect(back.record.description).toBe('Start sitting on the left');
+  });
+});

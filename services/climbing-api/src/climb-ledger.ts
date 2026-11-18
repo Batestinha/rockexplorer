@@ -1,6 +1,6 @@
 import {DeliveryPageSchema,DeliveryCommitSchema,DELIVERY_PAGE_BYTES} from '../../../dist/climbing/delivery-pages.js';
 import {createHash,randomUUID} from 'node:crypto';
-import type {Pool} from 'pg';
+import type {Pool,PoolClient} from 'pg';
 import {RockSuiteClimbDeliverySchema,validateCurrentClimbDelivery,RockSuiteClimbReceiptSchema,
   type RockSuiteClimbDelivery} from '../../../dist/climbing/climb-delivery.js';
 import {canonicalHash} from './canonical-hash.js';
@@ -9,9 +9,13 @@ import {SourceProofFailure} from './source-proof.js';
 import type {ClimbingStore} from './store.js';
 
 export interface ClimbProof {verify(payload:RockSuiteClimbDelivery):Promise<unknown>}
+/** Approach geometry is accepted only against the owner's own ledger of issued Valhalla evidence. */
+export interface ApproachProof {verify(payload:RockSuiteClimbDelivery):Promise<string[]>;
+  markReferenced(client:Pick<PoolClient,'query'>,proofs:readonly string[],deliveryId:string):Promise<void>}
 /** No source interpretation: the receipt commits with the assembled records. */
 export class ClimbLedger{
-  constructor(private readonly pool:Pool,private readonly store:Pick<ClimbingStore,'acceptClimb'>,private readonly proof:ClimbProof){}
+  constructor(private readonly pool:Pool,private readonly store:Pick<ClimbingStore,'acceptClimb'>,private readonly proof:ClimbProof,
+    private readonly approaches:ApproachProof){}
   async receipt(id:string,hash:string){
     const row=(await this.pool.query('SELECT receipt,payload_sha256 FROM climbing.climb_deliveries WHERE idempotency_key=$1',[id])).rows[0];
     if(row&&row.payload_sha256!==hash)throw new SourceLedgerConflict('climb_idempotency_conflict');
@@ -65,6 +69,7 @@ export class ClimbLedger{
     // Network proof checks must not hold the shared climbing write lock. The
     // immutable receipt and revision are checked again after acquiring it.
     const proof=await this.proof.verify(payload);
+    const evidence=await this.approaches.verify(payload);
     const client=await this.pool.connect();
     try{
       await client.query('BEGIN');await client.query("SET LOCAL statement_timeout='30s'");
@@ -101,6 +106,7 @@ export class ClimbLedger{
         VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(source_id,climb_id) DO UPDATE SET
         revision=excluded.revision,revision_id=excluded.revision_id,operation=excluded.operation,context_ids=excluded.context_ids`,
         [payload.sourceId,payload.climbId,payload.revision,payload.revisionId,payload.operation,nextContext]);
+      await this.approaches.markReferenced(client,evidence,receipt.id);
       await client.query('DELETE FROM climbing.delivery_page_sets WHERE id=$1',[payload.idempotencyKey]);
       await client.query('COMMIT');return receipt;
     }catch(error){await client.query('ROLLBACK').catch(()=>undefined);throw error;}finally{client.release();}

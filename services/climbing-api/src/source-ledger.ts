@@ -9,7 +9,9 @@ import type {SourceProof} from './source-proof.js';
 
 /** A refused delivery says which fact it refused and why, so a producer's revision fork can be traced (2026-11-10). */
 export type SourceLedgerConflictDetail={sourceSystem:string;sourceId:string;idempotencyKey:string;observationId?:string;revisionId?:string;
-  sourceSubjectId?:string;field?:string;recordId?:string;contributionKey?:string;revision?:number;expectedPreviousRevisionId?:string|null;currentRevisionId?:string|null;currentRevision?:number|null};
+  sourceSubjectId?:string;field?:string;recordId?:string;contributionKey?:string;revision?:number;expectedPreviousRevisionId?:string|null;currentRevisionId?:string|null;currentRevision?:number|null;
+  /** Approach verification: the comparison chunk and the rule it failed. */
+  chunkId?:string;reason?:string};
 export class SourceLedgerConflict extends Error{
   constructor(readonly code:string,readonly status:400|409|410=409,readonly detail?:SourceLedgerConflictDetail){super(code);}
 }

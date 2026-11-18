@@ -11,6 +11,7 @@ import {ClimbingStore,CoreUnavailable} from './store.js';
 import {AuthorizationFailure,type AuthorizationProvider} from './authorization.js';
 import type {SourceIntake} from './source-intake.js';
 import type {ClimbLedger} from './climb-ledger.js';
+import {ClimbRulesRefusal} from '../../../dist/climbing/climb-delivery.js';
 import {SourceAuthorizationFailure} from './source-authorization.js';
 import {SourceProofFailure} from './source-proof.js';
 import {SourceLedgerConflict} from './source-ledger.js';
@@ -105,6 +106,8 @@ export function createClimbingServer(input:{store:CoreStore;authorization:Author
     if(error instanceof SourceAuthorizationFailure)return reply.code(error.status).send({error:'source_approval_unavailable'});
     if(error instanceof SourceProofFailure)return reply.code(error.status).send({error:'source_evidence_unavailable'});
     if(error instanceof ApproachNetworkUnavailable)return reply.code(error.status).send({error:error.code});
+    // A delivery rule refused the climb. The body is a stable contract: {error, reason} naming the rule.
+    if(error instanceof ClimbRulesRefusal)return reply.code(422).send({error:'climb_rules_refused',reason:error.reason});
     if(error instanceof SourceLedgerConflict){
       // One line per refused delivery: which fact, and the revision it expected against the one the owner holds.
       console.error(JSON.stringify({event:'climbing-source-delivery-refused',code:error.code,status:error.status,...error.detail}));

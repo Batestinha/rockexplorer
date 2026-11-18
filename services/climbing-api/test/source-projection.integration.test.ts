@@ -13,6 +13,7 @@ import {assertClimbingGraph} from '../../../src/climbing/model.js';
 import {emptySourceFields} from '../src/source-record.js';
 import {repairSourceAccess} from '../src/repair-source-access.js';
 import {repairSourceIntegrity} from '../src/repair-source-integrity.js';
+import {LegacyReplayRetired} from '../src/legacy-replay.js';
 
 const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
 (connectionString?describe:describe.skip)('source projection owner transaction',()=>{
@@ -107,7 +108,7 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
     for(const r of ancestry){await expect(store.record(r.id,['PRIVATE'])).rejects.toThrow(/unavailable/u);
       expect((await store.record(r.id,['PRIVATE'],true)).stage).toBe('ARCHIVED');}
   });
-  it('previews and repairs retained parking subjects once through the owner change feed',async()=>{
+  it('refuses to replay the retired intake for parking repairs, writing nothing',async()=>{
     await currentTestSchema(pool);const store=new ClimbingStore(pool),projector=new LegacySourceFixture(store),payload=sourcePayload();
     const fact=payload.facts[0]!;fact.subjectKind='place';fact.sourceSubjectId='parking';fact.value='Source parking';
     const point=sourcePointValue('parking',[-8,39]),position={...point,role:'parking' as const,subject:{...point.subject,kind:'place' as const}};
@@ -135,20 +136,15 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
       return result;
     }};}} as unknown as pg.Pool;
     const beforePreview=(await pool.query('SELECT (SELECT max(sequence)::text FROM climbing.changes) through,(SELECT count(*)::int FROM climbing.mutations) mutations,(SELECT md5(string_agg(id||revision::text||state::text, chr(10) ORDER BY id)) FROM climbing.records) records')).rows[0];
-    const mutation=randomUUID(),preview=await repairSourceAccess(guardedPool,mutation);
-    expect(previewReadOnly).toBe(true);
-    expect((await pool.query('SELECT (SELECT max(sequence)::text FROM climbing.changes) through,(SELECT count(*)::int FROM climbing.mutations) mutations,(SELECT md5(string_agg(id||revision::text||state::text, chr(10) ORDER BY id)) FROM climbing.records) records')).rows[0]).toEqual(beforePreview);
-    expect(preview.applied).toBe(false);expect(preview.changes).toContainEqual(expect.objectContaining({id:parking.id,from:'PLACE',to:'PARKING'}));
+    // Delivery rules 5: replaying the retired raw-fact intake would recreate withdrawn imports. It is refused
+    // before any transaction opens, and nothing changes.
+    await expect(repairSourceAccess(guardedPool,randomUUID())).rejects.toBeInstanceOf(LegacyReplayRetired);
+    expect(previewReadOnly).toBe(false);
     expect((await store.record(alias,['PUBLIC','MEMBERS','PRIVATE'])).kind).toBe('PLACE');
-    await expect(repairSourceAccess(pool,mutation,'0'.repeat(64))).rejects.toThrow('snapshot changed');
-    const result=await repairSourceAccess(pool,mutation,preview.planSha256);
-    expect(result.applied).toBe(true);expect((await repairSourceAccess(pool,mutation,preview.planSha256)).replayed).toBe(true);
-    expect(await store.record(alias,['PUBLIC','MEMBERS','PRIVATE'])).toMatchObject({id:parking.id,kind:'PARKING',name:'Retained human name'});
-    expect((await repairSourceAccess(pool,randomUUID())).changes).toEqual([]);
-    expect(Number((await pool.query('SELECT count(*) n FROM climbing.changes WHERE mutation_id=$1',[mutation])).rows[0].n)).toBeGreaterThan(0);
+    expect((await pool.query('SELECT count(*)::int n FROM climbing.mutations')).rows[0].n).toBe(beforePreview.mutations);
   });
 
-  it('applies a reviewed integrity replay although unrelated deliveries landed after the preview',async()=>{
+  it('refuses an integrity replay of the retired intake',async()=>{
     await currentTestSchema(pool);const store=new ClimbingStore(pool),projector=new LegacySourceFixture(store);
     const ledger=new SourceFactLedger(pool,(client,input)=>projector.project(client,input));
     const deliver=async(payload:ReturnType<typeof sourcePayload>)=>{
@@ -162,17 +158,9 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
     const old=(await pool.query('SELECT state FROM climbing.records WHERE id=$1',[boulder.id])).rows[0].state;
     for(const c of old.contributions)if(c.key===alias)c.fields.name='Drifted';
     await pool.query('UPDATE climbing.records SET state=$2 WHERE id=$1',[boulder.id,JSON.stringify(old)]);
-    const mutation=randomUUID(),preview=await repairSourceIntegrity(pool,mutation);
-    expect(preview.applied).toBe(false);expect(preview.changes.some((c:{id:string})=>c.id===boulder.id)).toBe(true);
-    // A wrong review is refused while there is something to apply.
-    await expect(repairSourceIntegrity(pool,randomUUID(),'0'.repeat(64))).rejects.toThrow('differ from the reviewed preview');
-    // Another source is delivered between preview and apply. Every delivery re-plans all sources, so it already
-    // restored the drift: apply finds nothing left and succeeds without asking for a new preview.
-    const other=sourcePayload();for(const f of other.facts)if(f.field==='name')f.value='Unrelated boulder far away';
-    await deliver(other);
-    const result=await repairSourceIntegrity(pool,mutation,preview.planSha256);expect(result.changes).toEqual([]);
-    expect(result.applied).toBe(true);expect((await repairSourceIntegrity(pool,mutation,preview.planSha256)).replayed).toBe(true);
+    // Delivery rules 5: the retired intake is never replayed; its records leave through retire-unverified-imports.
+    await expect(repairSourceIntegrity(pool,randomUUID())).rejects.toBeInstanceOf(LegacyReplayRetired);
     expect((await pool.query('SELECT state FROM climbing.records WHERE id=$1',[boulder.id])).rows[0].state.contributions
-      .find((c:{key:string})=>c.key===alias).fields.name).not.toBe('Drifted');
+      .find((c:{key:string})=>c.key===alias).fields.name).toBe('Drifted');
   });
 });

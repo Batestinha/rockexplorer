@@ -63,9 +63,10 @@ export async function planApproachTerminals(graph:ReadonlyMap<string,RecordState
   for(const state of [...graph.values()].sort((a,b)=>a.record.id.localeCompare(b.record.id))){
     const approach=state.record;
     if(!active(state)||approach.kind!=='APPROACH'||!approach.sectorId||only&&!only.has(approach.id))continue;
-    // Imported approach geometry/classification is a producer decision. A
-    // background owner pass must not invalidate its delivered distance basis.
-    if(approach.approachClassification?.owner==='ROCKINGEST')continue;
+    // Imported approach geometry/classification is a producer decision. A background owner pass must not
+    // invalidate its delivered distance basis, nor draw unchecked geometry onto any imported approach (user
+    // decision 2026-11-18). Only approaches people drew in RockDev get an owner-maintained end.
+    if(approach.approachClassification?.owner==='ROCKINGEST'||state.contributions.some(c=>!c.withdrawn))continue;
     const sector=graph.get(approach.sectorId),outline=outlines.get(approach.sectorId);
     if(!active(sector)||sector.record.kind!=='SECTOR'||!outline)continue;
     const previous=state.derivations?.approachTerminal,adopted=[...previous?.adoptedIds??[]],joins=[...previous?.adoptedJoins??[]];

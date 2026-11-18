@@ -13,6 +13,7 @@ GRANT INSERT,UPDATE,DELETE ON climbing.climb_heads TO climbing_runtime;
 GRANT INSERT ON climbing.climb_deliveries TO climbing_runtime;
 GRANT INSERT,DELETE ON climbing.delivery_page_sets TO climbing_runtime;
 GRANT INSERT ON climbing.delivery_pages TO climbing_runtime;
+GRANT INSERT,UPDATE,DELETE ON climbing.approach_evidence_receipts TO climbing_runtime;
 GRANT INSERT ON climbing.changes,climbing.mutations,climbing.source_deliveries,
   climbing.source_revisions,climbing.grouping_policy_revisions,climbing.community_vote_events,
   climbing.consensus_history_events,climbing.identity_merges TO climbing_runtime;

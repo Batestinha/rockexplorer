@@ -15,6 +15,10 @@ import {assertPositionedRockHierarchy} from './container-definitions.js';
 
 const Sha=z.string().regex(/^[a-f0-9]{64}$/u);
 const Uuid=z.string().uuid();
+/** Current delivery rules. Version 5 accepts complete climbs only (user decision 2026-11-18): every piece of
+ * Rockingest work is finished, a genuine source gap needs a verified omission, and approach geometry carries
+ * Valhalla comparisons. Earlier versions remain decodable history. */
+export const CLIMB_RULES_VERSION=5;
 export const RockSuiteRecordSchema=z.object({id:RecordIdSchema,revision:z.number().int().positive().safe(),
   fields:RecordFieldsSchema,aliases:z.array(RecordIdSchema).max(4096),evidenceIds:z.array(RecordIdSchema).max(4096),
   publicationDate:PublicationDateSchema.nullable().optional(),
@@ -48,7 +52,7 @@ export function protectedClimbContext(states:ReadonlyMap<string,RecordState>,sou
   return protectedIds;
 }
 export const ClimbAssemblySchema=z.object({id:Uuid,recipe:z.string().min(1).max(200),dependencySha256:Sha,
-  rulesVersion:z.union([z.literal(2),z.literal(3),z.literal(4)]).optional(),
+  rulesVersion:z.union([z.literal(2),z.literal(3),z.literal(4),z.literal(5)]).optional(),
   completedAt:z.string().datetime({offset:true}),assessmentIds:z.array(Uuid).max(4096),
 }).strict();
 /** References prove decisions; they contain no source observations to interpret. */
@@ -84,13 +88,16 @@ export const RockSuiteClimbDeliverySchema=z.object({
   operation:z.enum(['UPSERT','WITHDRAW']),assembly:ClimbAssemblySchema,
   records:z.array(RockSuiteRecordSchema).min(1).max(256),
   approvals:z.array(ClimbApprovalReferenceSchema).max(500),
-  withdrawal:z.object({kind:z.enum(['SOURCE_RETIRED','CLIMB_RETRACTED']),requestId:Uuid,actorId:Uuid,reason:z.string().min(1).max(2000)}).strict().optional(),
+  /** PENDING_COMPLETION hides an accepted climb until a complete revision returns; people's work is kept. */
+  withdrawal:z.object({kind:z.enum(['SOURCE_RETIRED','CLIMB_RETRACTED','PENDING_COMPLETION']),requestId:Uuid,actorId:Uuid,reason:z.string().min(1).max(2000)}).strict().optional(),
   sources:z.array(z.object({sourceDocumentId:Uuid,sha256:Sha}).strict()).min(1).max(256),
   /** Exact producer-owned context contributions to release. Independent work is never withdrawn. */
   releaseContextIds:z.array(RecordIdSchema).max(256),
   retireLegacyContext:z.array(RetiredContextSchema).max(256),
 }).strict().superRefine((delivery,ctx)=>{
   const issue=(message:string)=>ctx.addIssue({code:'custom',message});
+  // Rules 5 checks completeness itself, with a named reason (validateCurrentClimbDelivery).
+  const coded=delivery.operation==='UPSERT'&&delivery.assembly.rulesVersion===CLIMB_RULES_VERSION;
   if((delivery.schemaVersion===2)!==(delivery.contract==='rocksuite.source-contribution.v2'))issue('Source contribution contract/version mismatch');
   if(delivery.operation==='UPSERT'&&(!delivery.approvals.length||delivery.withdrawal)||delivery.operation==='WITHDRAW'&&!delivery.withdrawal)issue('A source withdrawal requires its own authorization');
   const records=new Map<string,ClimbingRecord>();
@@ -113,7 +120,7 @@ export const RockSuiteClimbDeliverySchema=z.object({
   const details=climb.climb;
   if(details.routeId&&climb.kind!=='PITCH')issue('Only a pitch has an owning route');
   if(climb.generated)issue('An invented name cannot identify a climb');
-  if(delivery.operation==='UPSERT'&&delivery.assembly.rulesVersion!==4&&!hasClimbLocation(climb))issue('A climb needs at least source-supported whereabouts');
+  if(delivery.operation==='UPSERT'&&delivery.assembly.rulesVersion!==4&&!coded&&!hasClimbLocation(climb))issue('A climb needs at least source-supported whereabouts');
   const evidenceIds=new Set(delivery.records.flatMap(r=>r.evidenceIds));
   if(delivery.operation==='UPSERT'&&[...climb.spatial.evidenceIds,...details.locationHint?.evidenceIds??[]].some(id=>!evidenceIds.has(id)))
     issue('Climb location must retain its supporting evidence');
@@ -139,14 +146,13 @@ export const RockSuiteClimbDeliverySchema=z.object({
   const missing=new Set(missingClimbElements(climb)),omitted=new Set(details.omissions.map(o=>o.element));
   const processing=new Set(delivery.assembly.rulesVersion===4?details.processing?.map(p=>p.element)??[]:[]);
   if(omitted.size!==details.omissions.length||[...omitted].some(element=>!missing.has(element))||
-    [...missing].some(element=>!omitted.has(element)&&!processing.has(element)))
+    !coded&&[...missing].some(element=>!omitted.has(element)&&!processing.has(element)))
     issue('Missing information requires a verified omission or explicit pending/failed work');
-  for(const record of records.values())if(record.parentId===null&&['SECTOR','AREA','BOULDER','CLIFF'].includes(record.kind)){
+  if(!coded)for(const record of records.values())if(record.parentId===null&&['SECTOR','AREA','BOULDER','CLIFF'].includes(record.kind)){
     const element=record.kind==='SECTOR'?'area':record.kind==='AREA'?'region':'sector';
     if(!record.parentOmission||record.parentOmission.element!==element||!details.omissions.some(o=>JSON.stringify(o)===JSON.stringify(record.parentOmission)))issue('Unknown context parents require the same established omission');
   }
-  for(const omission of details.omissions)if(!delivery.assembly.assessmentIds.includes(omission.assessmentId)||
-    !delivery.sources.some(s=>s.sourceDocumentId===omission.sourceDocumentId&&s.sha256===omission.sourceSha256))issue('Omissions require retained source assessments');
+  if(!coded)for(const omission of details.omissions)if(!verifiedOmission(delivery,omission))issue('Omissions require retained source assessments');
   for(const drawing of details.drawings)if(!climb.media.some(m=>['PHOTO','TOPO'].includes(m.kind)&&m.status==='READY'&&m.id===drawing.photoId&&m.sha256===drawing.photoSha256))
     issue('Every drawn line must identify its exact available photograph');
   for(const record of records.values())for(const media of record.media)if(media.status!=='READY'||!media.sha256||media.provider!=='CATALOG'||!media.byteSize||media.mimeType!=='image/jpeg')issue('Promised media must already be available');
@@ -158,28 +164,66 @@ export const RockSuiteClimbDeliverySchema=z.object({
     issue('Legacy context retirement must explicitly identify this source contribution');
 });
 export type RockSuiteClimbDelivery=z.infer<typeof RockSuiteClimbDeliverySchema>;
+/** A new upsert broke a named delivery rule. `reason` is stable: it names the rule a producer must satisfy. */
+export class ClimbRulesRefusal extends Error{
+  constructor(readonly reason:string){super(reason);this.name='ClimbRulesRefusal';}
+}
+type Omission=NonNullable<ClimbingRecord['climb']>['omissions'][number];
+/** An omission counts only with its retained independent assessment and the exact source version it assessed. */
+export function verifiedOmission(delivery:Pick<RockSuiteClimbDelivery,'assembly'|'sources'>,omission:Omission){
+  return delivery.assembly.assessmentIds.includes(omission.assessmentId)&&
+    delivery.sources.some(s=>s.sourceDocumentId===omission.sourceDocumentId&&s.sha256===omission.sourceSha256);
+}
+/** Why a PATH_SEGMENT's Valhalla comparisons are incomplete, or undefined when they are complete.
+ * TRACE chunks chain from vertex 0 of the compared stretch (each next `first` is the previous `last`, at most
+ * 512 points each); a ROUTE is the segment's only entry and fixes its geometry: ROUTED is a solid mapped path,
+ * NO_ROUTE exactly the straight [from, to] estimated connector. The owner checks the bytes against its ledger. */
+export function traceComparisonIssue(fields:Pick<ClimbingRecord,'traceComparisons'|'pathSections'|'line'>):string|undefined{
+  const list=fields.traceComparisons;
+  if(!list?.length)return 'missing';
+  if(list.some(c=>!c.mode||!c.chunkId||!c.traceSha256||c.graphSha256===null))return 'incomplete';
+  if(list.some(c=>c.mode==='ROUTE')){
+    const c=list[0]!,sections=fields.pathSections??[],section=sections[0];
+    if(list.length!==1||c.first!==0||c.last!==1)return 'route_range';
+    if(sections.length!==1||section?.mode!=='FREE'||!section.path||!fields.line)return 'route_sections';
+    if(c.outcome==='NO_ROUTE')return section.path.classification==='ESTIMATED_CONNECTOR'&&fields.line.coordinates.length===2?undefined:'no_route_geometry';
+    return !['ESTIMATED_CONNECTOR','OFF_PATH'].includes(section.path.classification)&&section.path.sources.some(s=>s.kind==='OSM')?undefined:'routed_geometry';
+  }
+  const ordered=[...list].sort((a,b)=>a.first-b.first);
+  if(ordered[0]!.first!==0)return 'chain';
+  for(const [i,c] of ordered.entries()){
+    if(c.last-c.first+1>512)return 'chunk';
+    if(i&&c.first!==ordered[i-1]!.last)return 'chain';
+  }
+  return undefined;
+}
 /** Historical envelopes remain decodable. Every new upsert must satisfy the
  * current producer rules, at enqueue, send and the authenticated intake. */
 export function validateCurrentClimbDelivery(raw:unknown):RockSuiteClimbDelivery{
   const delivery=RockSuiteClimbDeliverySchema.parse(raw);
-  if(delivery.contract!=='rocksuite.source-contribution.v2')throw Error('source_contribution_v2_required');
+  const require=(condition:unknown,reason:string)=>{if(!condition)throw new ClimbRulesRefusal(reason);};
+  require(delivery.contract==='rocksuite.source-contribution.v2','source_contribution_v2_required');
   if(delivery.operation==='WITHDRAW')return delivery;
-  const require=(condition:unknown,reason:string)=>{if(!condition)throw Error(reason);};
-  require(delivery.assembly.rulesVersion===4,'climb_preparation_rules_required');
+  require(delivery.assembly.rulesVersion===CLIMB_RULES_VERSION,'climb_preparation_rules_required');
   const records=new Map(delivery.records.map(r=>[r.id,r.fields]));
-  const climb=records.get(delivery.climbId)!;
-  require(climb.climb?.sectorId&&climb.climb.areaId&&climb.climb.regionId,'climb_container_ancestry_required');
-  const rock=climb.climb?.rockId?records.get(climb.climb.rockId):undefined;
-  require(rock?['BOULDER','CLIFF'].includes(rock.kind)&&climb.climb?.ownership==='ROCK'&&climb.parentId===climb.climb.rockId:
-    climb.climb?.ownership==='SECTOR'&&climb.parentId===climb.climb.sectorId,'climb_physical_ownership_invalid');
+  const climb=records.get(delivery.climbId)!,details=climb.climb!;
+  // Complete climbs only: unfinished work is a producer blocker, never a delivered state.
+  require(details.processing===undefined,'climb_processing_not_allowed');
+  require(details.sectorId&&details.areaId&&details.regionId,'climb_container_ancestry_required');
+  const rock=details.rockId?records.get(details.rockId):undefined;
+  require(details.ownership==='ROCK'&&rock&&['BOULDER','CLIFF'].includes(rock.kind)&&rock.parentId===details.sectorId&&
+    climb.parentId===details.rockId,'climb_physical_rock_required');
   const evidence=new Set(delivery.records.flatMap(r=>r.evidenceIds));
-  if(rock)require(rock.spatial.evidenceIds.every(id=>evidence.has(id)),'rock_position_evidence_required');
-  const pending=(element:string)=>climb.climb?.processing?.some(work=>work.element===element);
+  require(rock!.spatial.evidenceIds.every(id=>evidence.has(id)),'rock_position_evidence_required');
+  const record={...climb,id:delivery.climbId,revision:delivery.records.find(r=>r.id===delivery.climbId)!.revision} as ClimbingRecord;
+  require(missingClimbElements(record).every(element=>details.omissions.some(o=>o.element===element&&verifiedOmission(delivery,o))),
+    'climb_missing_element_unverified');
+  require(hasClimbLocation(record),'climb_whereabouts_required');
   const approaches=delivery.records.filter(r=>r.fields.kind==='APPROACH'&&r.fields.approachClassification).map(r=>r.id).sort();
   for(const {id,fields:r,referenceRevision} of delivery.records){
     if(referenceRevision!==undefined)continue;
     if(['SECTOR','AREA','REGION'].includes(r.kind)){
-      require(r.container||r.generated||pending('container_maps'),'container_preparation_required');
+      require(r.container||r.generated,'container_preparation_required');
       if(r.container){const c=r.container;
       require(c.neighbourEvidenceIds.every(e=>evidence.has(e)),'container_neighbour_evidence_required');
       require(c.boundary.basis==='UNKNOWN'||c.boundary.evidenceIds.length&&c.boundary.evidenceIds.every(e=>evidence.has(e)),
@@ -219,6 +263,8 @@ export function validateCurrentClimbDelivery(raw:unknown):RockSuiteClimbDelivery
     if(r.kind==='PATH_SEGMENT'){
       require(r.pathSections?.length&&r.pathSections.every(s=>s.mode==='FREE'?s.path:s.connectors.every(c=>c.path)),
         'shared_guide_trail_binding_required');
+      // No approach geometry without a Valhalla comparison (user decision 2026-11-18).
+      require(!traceComparisonIssue(r),'approach_trace_comparison_required');
     }
     if(r.kind==='APPROACH'){
       const guide=r.sourceAccess?.guideEvidence;
@@ -229,11 +275,8 @@ export function validateCurrentClimbDelivery(raw:unknown):RockSuiteClimbDelivery
         require(segment?.pathSections?.length&&segment.pathSections.every(s=>s.mode==='FREE'?s.path:s.connectors.every(c=>c.path)),
           'shared_guide_trail_binding_required');
       }
-    }
-    if(r.kind==='APPROACH'){
-      require(r.approachClassification||pending('access'),'approach_classification_required');
-      if(!r.approachClassification)continue;
-      const c=r.approachClassification;
+      require(r.approachClassification,'approach_classification_required');
+      const c=r.approachClassification!;
       require(delivery.assembly.assessmentIds.includes(c.assessmentId),'approach_assessment_required');
       require([...c.distance.evidenceIds,...c.steepness.evidenceIds,...c.exposure.evidenceIds].every(e=>evidence.has(e)),
         'approach_classification_evidence_required');

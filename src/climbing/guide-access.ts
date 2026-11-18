@@ -4,6 +4,9 @@ import {approachLength,traversePath,DEFAULT_APPROACH_SNAP_RADIUS_METRES,
   type ApproachCoordinate as Point,type ApproachSection,type ApproachNetworkEdge} from './approach-network.js';
 import {nearestOnLine,sampleLine,cumulativeMetres} from './approach-snap.js';
 import type {ApproachEvidence} from './approach-evidence.js';
+/** What one guide comparison reads: a v1 proof, or guideComparisonEvidence(v2 proof). */
+export type GuideComparisonEvidence=Pick<ApproachEvidence,'network'|'authoredSections'>&
+  {trace?:{points:NonNullable<ApproachEvidence['trace']>['points']}|null|undefined};
 import {nearestOnOutline} from './approach-terminal.js';
 import {pointReachesSector,type SectorPolygon} from '../map/approach-clip.js';
 import type {PathSectionMetadata} from './path-evidence.js';
@@ -52,7 +55,7 @@ function portion(line:Point[],candidate:Candidate):Portion|undefined{
 
 /** Match each source stretch against the physical sections and the pedestrian graph.
  * Independent parallel candidates, a detour, or a disagreeing Valhalla way keep the original. */
-export function compareGuideTrace(line:Point[],proof:ApproachEvidence,original:Free,identity:(key:string)=>string):ApproachSection[]{
+export function compareGuideTrace(line:Point[],proof:GuideComparisonEvidence,original:Free,identity:(key:string)=>string):ApproachSection[]{
   if(!original.path||line.length<2||original.path.classification==='ESTIMATED_CONNECTOR')return [original];
   const candidates:Candidate[]=[],edges=new Map<string,ApproachNetworkEdge>();
   for(const shard of proof.network?.shards??[])for(const edge of shard.edges)edges.set(edge.edgeId,edge);

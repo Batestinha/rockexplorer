@@ -1,12 +1,14 @@
 import {createHash,randomUUID} from 'node:crypto';
 import {describe,it,expect,vi} from 'vitest';
 import {ImportApproachNetwork} from '../src/approach-network-client.js';
-import {verifyApproachEvidence,ApproachEvidenceSchema} from '../../../src/climbing/approach-evidence.js';
+import {verifyApproachEvidenceV2 as verifyApproachEvidence,ApproachEvidenceV2Schema as ApproachEvidenceSchema,comparisonTraceSha256} from '../../../src/climbing/approach-evidence.js';
 import {computeApproachTerminalWithTrails} from '../../../src/climbing/approach-terminal-routing.js';
 import {canonicalJson} from '../../../src/map/canonical-json.js';
 import {nearestOnOutline} from '../../../src/climbing/approach-terminal.js';
 import {approachLength,type ApproachCoordinate,type ApproachNetworkManifest,type ApproachNetworkShard,type ApproachSection} from '../../../src/climbing/approach-network.js';
 import type {SectorPolygon} from '../../../src/map/approach-clip.js';
+import type {GeographyTraceReply,GeographyRouteReply} from '../../../src/climbing/approach-evidence.js';
+const graph='9'.repeat(64);
 
 const hash=(v:string|Buffer)=>createHash('sha256').update(v).digest('hex');
 const p=(x:number,y=0):ApproachCoordinate=>[-8+x/85_180,40+y/111_195];
@@ -22,9 +24,13 @@ function fixture(){
     releaseId:shard.releaseId,createdAt:'2026-11-14T00:00:00Z',source:{kind:'OSM_HIGHWAY',snapshot:'fixture',sha256:'a'.repeat(64),license:'ODbL-1.0',attribution:'OpenStreetMap contributors'},
     shards:[{shardId:shard.shardId,bounds:shard.bounds,sha256:hash(bytes),byteSize:bytes.length,path:'approach-network/one.json'}]},
     binding={releaseId:shard.releaseId,manifestSha256:hash(canonicalJson(manifest))},
-    source={current:vi.fn(async()=>binding),manifest:vi.fn(async()=>({manifest,sha256:binding.manifestSha256})),shard:vi.fn(async()=>bytes)},
-    trails={near:vi.fn(async():Promise<ApproachSection[]>=>[])};
-  return {source,trails,provider:new ImportApproachNetwork(source,()=>{}, {},trails)};
+    source={current:vi.fn(async()=>binding),manifest:vi.fn(async()=>({manifest,sha256:binding.manifestSha256})),shard:vi.fn(async()=>bytes),
+      traceComparison:vi.fn(async(coordinates:ApproachCoordinate[]):Promise<GeographyTraceReply>=>({status:'MATCHED',graphSha256:graph,
+        points:coordinates.map(()=>({wayId:'1',distance:1}))})),
+      routeBetween:vi.fn(async(from:ApproachCoordinate,to:ApproachCoordinate):Promise<GeographyRouteReply>=>({status:'ROUTED',graphSha256:graph,
+        coordinates:[from,p(1,1),p(25,25),to],distanceMetres:42}))},
+    trails={near:vi.fn(async():Promise<ApproachSection[]>=>[])},ledger={record:vi.fn(async()=>{})};
+  return {source,trails,ledger,provider:new ImportApproachNetwork(source,()=>{}, {},trails,ledger)};
 }
 describe('bounded producer approach evidence',()=>{
   it('verifies fresh pinned evidence and uses the same pure OSM terminal rule before import measurements',async()=>{
@@ -66,5 +72,52 @@ describe('bounded producer approach evidence',()=>{
     f.source.shard.mockResolvedValueOnce(Buffer.from('{}'));
     await expect(f.provider.evidence(sourceId,request)).rejects.toThrow(/integrity/);
     await expect(new ImportApproachNetwork(f.source).evidence(sourceId,request)).rejects.toMatchObject({status:503});
+    await expect(new ImportApproachNetwork(f.source,()=>{},{},f.trails).evidence(sourceId,request))
+      .rejects.toMatchObject({status:503,code:'approach_evidence_ledger_unconfigured'});
+  });
+});
+
+describe('approach evidence v2: definite Valhalla answers only, recorded before they leave the owner',()=>{
+  const trace=[p(0),p(10),p(20)];
+  it('records a MATCHED trace with its pinned graph and coverage before replying',async()=>{
+    const f=fixture(),traced={requestId:randomUUID(),point:p(20),trace};
+    const raw=await f.provider.evidence(sourceId,traced),proof=await verifyApproachEvidence(raw,{sourceId,request:traced});
+    expect(proof).toMatchObject({contract:'rocksuite.approach-evidence.v2',coverage:'INSIDE',graphSha256:graph,trace:{status:'MATCHED'}});
+    expect(f.ledger.record).toHaveBeenCalledWith(raw);expect(f.source.traceComparison).toHaveBeenCalledWith(trace);
+    expect(await comparisonTraceSha256(trace)).toBe(hash(canonicalJson(trace)));
+  });
+  it('states a definite NO_MATCH, but issues nothing for an indefinite Valhalla refusal or an outage',async()=>{
+    const f=fixture(),traced={requestId:randomUUID(),point:p(20),trace};
+    f.source.traceComparison.mockResolvedValueOnce({status:'NO_MATCH',graphSha256:graph,valhallaErrorCode:443});
+    expect(await f.provider.evidence(sourceId,traced)).toMatchObject({coverage:'INSIDE',trace:{status:'NO_MATCH',valhallaErrorCode:443}});
+    f.ledger.record.mockClear();
+    f.source.traceComparison.mockResolvedValueOnce({status:'NO_MATCH',graphSha256:graph,valhallaErrorCode:154});
+    await expect(f.provider.evidence(sourceId,traced)).rejects.toMatchObject({status:503,code:'approach_trace_unavailable'});
+    f.source.traceComparison.mockRejectedValueOnce(Error('fetch failed'));
+    await expect(f.provider.evidence(sourceId,traced)).rejects.toMatchObject({status:503,code:'approach_trace_unavailable'});
+    expect(f.ledger.record).not.toHaveBeenCalled();
+  });
+  it('says outside coverage explicitly, with no graph, and keeps it distinct from no route',async()=>{
+    const f=fixture(),routed={requestId:randomUUID(),point:p(0),route:{from:p(0),to:p(30,30)}};
+    f.source.routeBetween.mockResolvedValueOnce({status:'OUTSIDE_COVERAGE'});
+    expect(await f.provider.evidence(sourceId,routed)).toMatchObject({coverage:'OUTSIDE',graphSha256:null,route:{status:'OUTSIDE_COVERAGE'}});
+    f.source.routeBetween.mockResolvedValueOnce({status:'NO_ROUTE',graphSha256:graph,valhallaErrorCode:442});
+    expect(await f.provider.evidence(sourceId,routed)).toMatchObject({coverage:'INSIDE',graphSha256:graph,route:{status:'NO_ROUTE',valhallaErrorCode:442}});
+    f.source.routeBetween.mockResolvedValueOnce({status:'NO_ROUTE',graphSha256:graph,valhallaErrorCode:172});
+    await expect(f.provider.evidence(sourceId,routed)).rejects.toMatchObject({status:503,code:'approach_route_unavailable'});
+  });
+  it('routes between two known endpoints exactly, and refuses a route whose snap leg leaves the alignment radius',async()=>{
+    const f=fixture(),routed={requestId:randomUUID(),point:p(0),route:{from:p(0),to:p(30,30)}};
+    const proof=await f.provider.evidence(sourceId,routed);
+    expect(proof.route).toEqual({status:'ROUTED',coordinates:[p(0),p(1,1),p(25,25),p(30,30)],distanceMetres:42});
+    f.source.routeBetween.mockResolvedValueOnce({status:'ROUTED',graphSha256:graph,coordinates:[p(0),p(40,0),p(30,30)],distanceMetres:80});
+    await expect(f.provider.evidence(sourceId,routed)).rejects.toMatchObject({status:503,code:'approach_route_unavailable'});
+    f.source.routeBetween.mockResolvedValueOnce({status:'ROUTED',graphSha256:graph,coordinates:[p(1,1),p(5,5),p(30,30)],distanceMetres:80});
+    await expect(f.provider.evidence(sourceId,routed)).rejects.toMatchObject({status:503,code:'approach_route_unavailable'});
+    expect(()=>ApproachEvidenceSchema.parse({...proof,route:{status:'NO_ROUTE',valhallaErrorCode:154}})).toThrow();
+  });
+  it('answers one trace or one route, never both',async()=>{
+    const f=fixture();
+    await expect(f.provider.evidence(sourceId,{requestId:randomUUID(),point:p(0),trace,route:{from:p(0),to:p(1)}})).rejects.toThrow();
   });
 });

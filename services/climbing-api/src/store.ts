@@ -9,7 +9,7 @@ import {createHash,randomUUID} from 'node:crypto';
 import type {Pool,PoolClient} from 'pg';
 import {isClimbSourceContribution,protectedClimbContext,isClimbComplete,type RockSuiteClimbDelivery} from '../../../dist/climbing/climb-delivery.js';
 import {ClimbingRecordSchema,RecordIdSchema,SourceReferenceSchema,assertClimbingGraph,type ClimbingRecord,type Visibility} from '../../../dist/climbing/model.js';
-import {RecordStateSchema,contribute,editRecord,observeRecord,problemLifecycle,orderPhotos,newHumanRecord,newSourceRecord,canonicalValue,CoreConflict,
+import {RecordStateSchema,contribute,editRecord,observeRecord,problemLifecycle,orderPhotos,newHumanRecord,newSourceRecord,canonicalValue,CoreConflict,withCompletionHold,
   MergeSchema,ClimbingCommandBatchSchema,mergeRecordStates,replaceRecordReferences,resolveRecordState,type Merge,type Contribution,type Edit,type Observe,type RecordState,type ClimbingCommandBatch} from '../../../dist/climbing/record-state.js';
 import {learningSupport} from '../../../dist/climbing/learning.js';
 import {ClimbingExplorerIndex} from '../../../dist/climbing/explorer.js';
@@ -610,7 +610,10 @@ export class ClimbingStore{
           throw new CoreConflict('SOURCE_REVISION_CONFLICT','A supporting record changed after assembly');
         continue;
       }
-      const next=before?contribute(before,claim):newSourceRecord(input.id,claim);
+      let next=before?contribute(before,claim):newSourceRecord(input.id,claim);
+      // PENDING_COMPLETION hides the climb until a complete revision arrives; any other outcome clears the hold.
+      if(input.id===payload.climbId)next=withCompletionHold(next,payload.operation==='WITHDRAW'&&payload.withdrawal?.kind==='PENDING_COMPLETION'?
+        {requestId:payload.withdrawal.requestId}:undefined);
       if(canonicalValue(next)!==canonicalValue(current.get(input.id)))changed.set(input.id,{...next,record:{...next.record,revision:(current.get(input.id)?.record.revision??0)+1}});
     }
     // Retiring a source must not strand another source's or an editor's work.

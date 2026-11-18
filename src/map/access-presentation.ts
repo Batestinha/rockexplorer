@@ -5,9 +5,11 @@ import {clipLineAtArrival} from './approach-clip.js';
 import {parkingPinPresentation} from './place-artwork.js';
 export type ExplorerParkingMarker={id:string;name:string;estimated?:boolean|undefined;coordinate:[number,number];properties?:Record<string,unknown>|undefined};
 /** arrival: where the approach first reaches its sector (from the owning app). The line is drawn only up to it. */
-export type ExplorerApproachLine={id:string;name:string;coordinates:[number,number][];arrival?:[number,number]|undefined;routeIds?:readonly string[]|undefined;connectorRanges?:readonly (readonly [number,number])[]|undefined;preferred?:boolean|undefined;properties?:Record<string,unknown>|undefined};
+export type ExplorerApproachLine={id:string;name:string;coordinates:[number,number][];arrival?:[number,number]|undefined;routeIds?:readonly string[]|undefined;connectorRanges?:readonly (readonly [number,number])[]|undefined;
+  /** Connectors Valhalla definitely could not route (inside connectorRanges): dashed and labelled "Unverified". */
+  unverifiedRanges?:readonly (readonly [number,number])[]|undefined;preferred?:boolean|undefined;properties?:Record<string,unknown>|undefined};
 export type ExplorerAccess={parkings:readonly ExplorerParkingMarker[];lines:readonly ExplorerApproachLine[]};
-export type AccessActions={estimatedParkingLabel?:string|undefined;onParking?:(parking:ExplorerParkingMarker)=>void;onLine?:(line:ExplorerApproachLine,event:MapMouseEvent)=>void;
+export type AccessActions={estimatedParkingLabel?:string|undefined;unverifiedConnectorLabel?:string|undefined;onParking?:(parking:ExplorerParkingMarker)=>void;onLine?:(line:ExplorerApproachLine,event:MapMouseEvent)=>void;
   interactive?:boolean;parkingLabel?:string};
 export const ACCESS_SOURCE='rockdev-access-overlay';
 export const ACCESS_PATH_LAYER='rockdev-access-paths';
@@ -47,20 +49,23 @@ export function readConnectorRanges(value:unknown,vertices:number):[number,numbe
     ranges.push([from,to]);previous=to;
   }return ranges;
 }
-export function accessLineFeatures(input:ExplorerApproachLine):GeoJSON.Feature[]{
+export function accessLineFeatures(input:ExplorerApproachLine,unverifiedLabel='Unverified'):GeoJSON.Feature[]{
   const clipped=input.arrival?clipLineAtArrival(input.coordinates,input.arrival):undefined;
   // Ranges are read against the authored vertices, then cut at the arrival vertex.
   const ranges=readConnectorRanges(input.connectorRanges,input.coordinates.length).flatMap(([from,to]):[number,number][]=>
     !clipped?.reached?[[from,to]]:from>=clipped.lastVertex?[]:[[from,Math.min(to,clipped.lastVertex)]]);
   const line=clipped?.reached?{...input,coordinates:clipped.coordinates}:input;
-  const pieces:{coordinates:[number,number][];connector:boolean}[]=[];let cursor=0;
+  const unverified=readConnectorRanges(input.unverifiedRanges,input.coordinates.length);
+  const pieces:{coordinates:[number,number][];connector:boolean;unverified?:boolean}[]=[];let cursor=0;
   for(const [from,to] of ranges){
     if(from>cursor)pieces.push({coordinates:line.coordinates.slice(cursor,from+1),connector:false});
-    pieces.push({coordinates:line.coordinates.slice(from,to+1),connector:true});cursor=to;
+    pieces.push({coordinates:line.coordinates.slice(from,to+1),connector:true,
+      ...(unverified.some(([a,b])=>from>=a&&to<=b)?{unverified:true}:{})});cursor=to;
   }
   if(cursor<line.coordinates.length-1)pieces.push({coordinates:line.coordinates.slice(cursor),connector:false});
   return pieces.flatMap((piece,index):GeoJSON.Feature[]=>{
-    const properties={...line.properties,id:line.id,lineId:line.id,preferred:line.preferred===true,connector:piece.connector,label:piece.connector?'':line.name,name:line.name};
+    const properties={...line.properties,id:line.id,lineId:line.id,preferred:line.preferred===true,connector:piece.connector,
+      ...(piece.unverified?{unverified:true}:{}),label:piece.unverified?unverifiedLabel:piece.connector?'':line.name,name:line.name};
     const feature:GeoJSON.Feature={type:'Feature',id:`${line.id}:${index}`,properties,geometry:{type:'LineString',coordinates:piece.coordinates}};
     return [feature];
   });
@@ -100,7 +105,7 @@ export function attachAccessPresentation(map:LibreMap){
       const changed=data!==previous;previous=data;
       if(actions.interactive===false||hovered&&!lines.some(line=>line.id===hovered))clearHover();
       if(changed||!map.getSource(ACCESS_SOURCE)){
-        const features:GeoJSON.FeatureCollection={type:'FeatureCollection',features:lines.flatMap(accessLineFeatures)};
+        const features:GeoJSON.FeatureCollection={type:'FeatureCollection',features:lines.flatMap(line=>accessLineFeatures(line,actions.unverifiedConnectorLabel))};
         const source=map.getSource(ACCESS_SOURCE) as GeoJSONSource|undefined;
         if(source)setMapSourceData(source,features);else{
           map.addSource(ACCESS_SOURCE,{type:'geojson',data:features});

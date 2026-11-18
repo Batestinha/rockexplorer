@@ -19,6 +19,7 @@ import {repairAutomaticGrouping} from './repair-grouping.js';
 import {restoreAccessMetadata} from './restore-access-metadata.js';
 import {repairContainerHierarchy} from './repair-container-hierarchy.js';
 import {repairSourceAccess} from './repair-source-access.js';
+import {retireUnverifiedImports} from './retire-unverified-imports.js';
 import {repairSourceIntegrity} from './repair-source-integrity.js';
 import {repairAccessParents} from './repair-access-parents.js';
 import {approachNetworkFromEnvironment} from './approach-network-client.js';
@@ -33,7 +34,7 @@ async function privateInput(path:string,maximum:number){
   try{const st=await fd.stat();if(!st.isFile()||st.size<1||st.size>maximum||(st.mode&0o077)!==0)throw Error('Invalid private input');
     return await fd.readFile('utf8');}finally{await fd.close();}
 }
-const command=z.enum(['reverse-merge','match-identities','preview-guide-access','upgrade-contract-v2','activate-contract-v2','withdraw-source','migrate','import-facilities','approach-terminals','repair-unbacked-corrections','convert','plan','backfill','compare','refresh-sector-outlines','refresh-grades','repair-grouping','repair-container-hierarchy','restore-access-metadata','repair-source-access','repair-source-integrity','repair-access-parents','import-findings','reset-corrections']).parse(process.argv[2]);
+const command=z.enum(['reverse-merge','match-identities','preview-guide-access','upgrade-contract-v2','activate-contract-v2','withdraw-source','migrate','import-facilities','approach-terminals','repair-unbacked-corrections','convert','plan','backfill','compare','refresh-sector-outlines','refresh-grades','repair-grouping','repair-container-hierarchy','restore-access-metadata','repair-source-access','retire-unverified-imports','repair-source-integrity','repair-access-parents','import-findings','reset-corrections']).parse(process.argv[2]);
 let pool:pg.Pool|undefined;
 try{
   if(command==='convert'){
@@ -108,6 +109,10 @@ try{
       // The same CLIMBING_GEOGRAPHY_* configuration as the API re-snaps imported lines onto the current network release.
       const approachNetwork=await approachNetworkFromEnvironment((name,maximum)=>privateInput(z.string().parse(process.env[name]),maximum));
       console.info(JSON.stringify(await repairSourceAccess(pool,z.string().uuid().parse(process.argv[3]),process.argv[4],approachNetwork)));
+    }else if(command==='retire-unverified-imports'){
+      // `retire-unverified-imports MUTATION_UUID [PREVIEW_SHA256]`: a read-only preview that proves it wrote nothing,
+      // then apply with the preview's planSha256. Run after the producer's PENDING_COMPLETION withdrawals.
+      console.info(JSON.stringify(await retireUnverifiedImports(pool,z.string().uuid().parse(process.argv[3]),process.argv[4])));
     }else if(command==='repair-source-integrity'){
       const approachNetwork=await approachNetworkFromEnvironment((name,maximum)=>privateInput(z.string().parse(process.env[name]),maximum));
       console.info(JSON.stringify(await repairSourceIntegrity(pool,z.string().uuid().parse(process.argv[3]),process.argv[4],approachNetwork)));

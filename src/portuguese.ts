@@ -400,6 +400,8 @@ export const portuguese:Record<string,string>={
   "Walking directions": "Direções a pé",
   "Start walking directions": "Iniciar indicações a pé",
   "Estimated connector": "Ligação estimada",
+  "Unverified": "Não verificado",
+  "Walking path from OpenStreetMap via Valhalla": "Caminho pedonal do OpenStreetMap via Valhalla",
   "Follow the path": "Seguir pelo trilho",
   "Turn left": "Virar à esquerda",
   "Turn right": "Virar à direita",

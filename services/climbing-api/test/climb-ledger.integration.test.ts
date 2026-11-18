@@ -12,10 +12,14 @@ import {missingClimbElements,type RockSuiteClimbDelivery} from '../../../src/cli
 import {newHumanRecord} from '../../../src/climbing/record-state.js';
 import {emptySourceFields} from '../src/source-record.js';
 import {withdrawSource} from '../src/withdraw-source.js';
+import {ApproachEvidenceLedger} from '../src/approach-ledger.js';
+import {ApproachLedgerVerification} from '../src/approach-verification.js';
+import {canonicalJson} from '../../../dist/map/canonical-json.js';
+import {approachLength} from '../../../src/climbing/approach-network.js';
 
 const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
 (connectionString?describe:describe.skip)('RockSuite acceptance and reconciliation',()=>{
-  let admin:pg.Pool,pool:pg.Pool,store:ClimbingStore,ledger:ClimbLedger,database:string;
+  let admin:pg.Pool,pool:pg.Pool,store:ClimbingStore,ledger:ClimbLedger,database:string,approaches:ApproachLedgerVerification;
   const proof={verify:vi.fn(async()=>({verified:true}))},actor={id:'synthetic-editor',decisionId:'synthetic-decision'};
   beforeAll(async()=>{
     const url=new URL(connectionString!);
@@ -35,7 +39,8 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
       }
       await pool.query(await readFile(new URL(name,directory),'utf8'));
     }
-    await currentTestSchema(pool);store=new ClimbingStore(pool);ledger=new ClimbLedger(pool,store,proof);
+    await currentTestSchema(pool);store=new ClimbingStore(pool);
+    approaches=new ApproachLedgerVerification(new ApproachEvidenceLedger(pool));ledger=new ClimbLedger(pool,store,proof,approaches);
   });
   afterAll(async()=>{await pool?.end();if(admin&&database){await admin.query(`DROP DATABASE ${database}`);await admin.end();}});
   const next=(p:RockSuiteClimbDelivery)=>({...structuredClone(p),revision:p.revision+1,previousRevisionId:p.revisionId,
@@ -123,6 +128,62 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
     expect((await store.record('neighbour',['PUBLIC'])).description).toBe('Human field notes');
     expect(await store.importSummary(p.sourceId)).toMatchObject({imported:0});
   });
+  it('hides a PENDING_COMPLETION climb with its people\'s work kept, and restores it on the next complete revision',async()=>{
+    const p=JSON.parse(JSON.stringify(completeDelivery(),(_k,v)=>typeof v==='string'&&['climb','rock','sector','area','region'].includes(v)?'pending-'+v:v)) as RockSuiteClimbDelivery;
+    await ledger.receive(p);
+    const current=await store.record('pending-climb',['PUBLIC']);
+    await store.edit(actor,current.id,{mutationId:randomUUID(),expectedRevision:current.revision,patch:{description:'Sit start on the left'},reset:[]});
+    const held={...withdraw(p),withdrawal:{kind:'PENDING_COMPLETION' as const,requestId:randomUUID(),actorId:randomUUID(),reason:'Topo cleanup is not finished'}};
+    expect(await ledger.receive(held)).toMatchObject({operation:'WITHDRAW',complete:false});
+    await expect(store.record('pending-climb',['PUBLIC'])).rejects.toThrow('unavailable');
+    const stored=(await pool.query("SELECT state FROM climbing.records WHERE id='pending-climb'")).rows[0].state;
+    expect(stored.corrections.description).toBe('Sit start on the left');expect(stored.pendingCompletion.requestId).toBe(held.withdrawal.requestId);
+    expect(await store.importSummary(p.sourceId)).toMatchObject({imported:0});
+    const back={...structuredClone(p),idempotencyKey:randomUUID(),revision:held.revision+1,revisionId:randomUUID(),previousRevisionId:held.revisionId,
+      records:p.records.map(r=>({...structuredClone(r),revision:3})),releaseContextIds:[]};
+    await ledger.receive(back);
+    const restored=await store.record('pending-climb',['PUBLIC']);
+    expect(restored.stage).not.toBe('ARCHIVED');expect(restored.description).toBe('Sit start on the left');
+    expect((await pool.query("SELECT state ? 'pendingCompletion' held FROM climbing.records WHERE id='pending-climb'")).rows[0].held).toBe(false);
+    expect(await store.importSummary(p.sourceId)).toMatchObject({imported:1});
+  });
+  it('keeps issued approach evidence for 30 days unless a delivery used it, and accepts geometry only against it',async()=>{
+    const evidence=new ApproachEvidenceLedger(pool),sha=(v:unknown)=>createHash('sha256').update(canonicalJson(v)).digest('hex');
+    const from:[number,number]=[-9.4,38.7],to:[number,number]=[-9.3998,38.7003],proofSha256=sha(['no-route',randomUUID()]);
+    const p=JSON.parse(JSON.stringify(completeDelivery(),(_k,v)=>typeof v==='string'&&['climb','rock','sector','area','region'].includes(v)?'walk-'+v:v)) as RockSuiteClimbDelivery;
+    await evidence.record({schemaVersion:2,contract:'rocksuite.approach-evidence.v2',sourceId:p.sourceId,
+      request:{requestId:randomUUID(),point:from,route:{from,to}},issuedAt:new Date().toISOString(),expiresAt:new Date(Date.now()+60000).toISOString(),
+      coverage:'INSIDE',graphSha256:'9'.repeat(64),route:{status:'NO_ROUTE',valhallaErrorCode:442},authoredSections:[],network:null,proofSha256});
+    expect((await evidence.find([proofSha256])).get(proofSha256)).toMatchObject({sourceId:p.sourceId,coverage:'INSIDE',route:{status:'NO_ROUTE'}});
+    // An old unused proof goes; an old proof a delivery used stays.
+    await pool.query(`INSERT INTO climbing.approach_evidence_receipts(proof_sha256,source_id,request,authored_sections,issued_at,expires_at,referenced_by)
+      VALUES($1,$2,'{}','[]',now()-interval '31 days',now()-interval '31 days',NULL),($3,$2,'{}','[]',now()-interval '40 days',now()-interval '40 days',$4)`,
+      ['1'.repeat(64),p.sourceId,'2'.repeat(64),randomUUID()]);
+    await evidence.record({schemaVersion:2,contract:'rocksuite.approach-evidence.v2',sourceId:p.sourceId,request:{requestId:randomUUID(),point:from},
+      issuedAt:new Date().toISOString(),expiresAt:new Date(Date.now()+60000).toISOString(),authoredSections:[],network:null,proofSha256:sha(randomUUID())});
+    expect([...(await evidence.find(['1'.repeat(64),'2'.repeat(64)])).keys()]).toEqual(['2'.repeat(64)]);
+    // A NO_ROUTE connector bound to that proof is accepted, and the proof becomes the delivery's evidence.
+    const sector=p.records.find(r=>r.id==='walk-sector')!,segmentId=randomUUID(),approachId=randomUUID(),evidenceIds=[randomUUID()];
+    const segment={...emptySourceFields('PATH_SEGMENT','Walk in'),parentId:'walk-area',sources:sector.fields.sources,line:{type:'LineString' as const,coordinates:[from,to]},
+      pathSections:[{mode:'FREE' as const,coordinates:[from,to],path:{schemaVersion:1 as const,segmentId,revision:1,classification:'ESTIMATED_CONNECTOR' as const,
+        sources:[{sourceId:p.sourceId,edition:p.sourceDocumentId,kind:'GUIDEBOOK' as const,permission:'UNKNOWN' as const,recordedAt:p.assembly.completedAt}],
+        evidence:{method:'UNKNOWN' as const,notes:'',photoIds:[]},attributes:{},derivedFrom:[]}}],
+      traceComparisons:[{mode:'ROUTE' as const,proofSha256,graphSha256:'9'.repeat(64),chunkId:randomUUID(),first:0,last:1,traceSha256:sha([from,to]),outcome:'NO_ROUTE' as const}]};
+    const metres=approachLength([from,to]),assessmentId=randomUUID();p.assembly.assessmentIds.push(assessmentId);
+    const approach={...emptySourceFields('APPROACH','Walk in'),parentId:'walk-area',sectorId:'walk-sector',sources:sector.fields.sources,segmentIds:[segmentId],
+      sourceAccess:{minutes:null,metres:null,lineOrigin:null,guideEvidence:{sourceId:p.sourceId,edition:p.sourceDocumentId,recordedAt:p.assembly.completedAt,evidenceId:evidenceIds[0]!}},
+      approachClassification:{schemaVersion:1 as const,owner:'ROCKINGEST' as const,recipe:'approach-classification-v1',assessmentId,
+        distance:{metres,basis:'ESTIMATED_GEOMETRY' as const,stars:3,evidenceIds},exposure:{rating:'LOW' as const,reason:'Easy walk',evidenceIds},
+        steepness:{rating:'GENTLE' as const,reason:'Flat walk',evidenceIds},
+        preference:{policy:'exposure-steepness-distance-v1' as const,candidateIds:[approachId],rank:1,preferred:true,uncertain:false}},
+      approachPreference:{preferred:true,tier:1,revision:1}};
+    p.records.push({id:segmentId,revision:1,aliases:[],replaces:[],fields:segment,evidenceIds},{id:approachId,revision:1,aliases:[],replaces:[],fields:approach,evidenceIds});
+    sector.fields.container!.access!.approachIds=[approachId];sector.fields.container!.access!.missing=['parking','parking_connection','sector_border'];
+    const forged=structuredClone(p);forged.idempotencyKey=randomUUID();forged.records.find(r=>r.id===segmentId)!.fields.traceComparisons![0]!.proofSha256='3'.repeat(64);
+    await expect(ledger.receive(forged)).rejects.toMatchObject({code:'approach_valhalla_verification_required',detail:{reason:'receipt_unknown'}});
+    const receipt=await ledger.receive(p);
+    expect((await pool.query('SELECT referenced_by FROM climbing.approach_evidence_receipts WHERE proof_sha256=$1',[proofSha256])).rows[0].referenced_by).toBe(receipt.id);
+  });
   it('refuses Raw Facts and invalid context without creating any supporting records',async()=>{
     const p=completeDelivery();p.sourceId=randomUUID();p.records[0]!.id='orphan';
     await expect(ledger.receive({...p,facts:[]})).rejects.toThrow();
@@ -151,7 +212,7 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
     for(const r of p.records)for(const m of r.fields.media)if(m.preparation)m.preparation.sourceId=p.sourceId;
     let release!:()=>void,started!:()=>void;
     const held=new Promise<void>(resolve=>{release=resolve;}),checking=new Promise<void>(resolve=>{started=resolve;});
-    const delayed=new ClimbLedger(pool,store,{verify:async()=>{started();await held;return {verified:true};}});
+    const delayed=new ClimbLedger(pool,store,{verify:async()=>{started();await held;return {verified:true};}},approaches);
     const delivery=delayed.receive(p);await checking;
     let timer:ReturnType<typeof setTimeout>|undefined;
     try{

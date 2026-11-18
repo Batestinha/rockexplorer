@@ -98,3 +98,23 @@ Any coordinated restore must reconcile or replay post-backup votes, edits,
 deliveries and immutable media using the retained receipts, without losing IDs or
 reopening grade editing. Preserve active and rollback artifacts under release
 retention; remove only task-owned disposable validation resources by exact ID.
+
+## Delivery rules 5 (package 2.1.0, migration 024)
+
+1. Confirm the Valhalla allow-list against the pinned navigation image, and record
+   the observed codes in rocksuite-v2.md ("Valhalla answers").
+2. Pause owner deliveries. Release RockDB and RockDev with the identical 2.1.0
+   bytes first: they read the new record fields (readers before the writer).
+3. Release the geography API (the `network.traceComparison` and
+   `network.routeBetween` RPCs; the old `network.compareTrace` stays for the
+   previous owner). Then apply migration 024 and the updated runtime grants and
+   activate the owner image; `main.ts` requires migration 24.
+4. Release the Rockingest engine with the 2.1.0 assembler. Evidence issued before
+   the owner release is not in the ledger and must be fetched again.
+5. The producer withdraws its incomplete heads (`PENDING_COMPLETION`). Then
+   preview the owner retirement with
+   `operator retire-unverified-imports MUTATION_UUID`, review the per-source counts
+   and the plan digest, and apply with
+   `operator retire-unverified-imports MUTATION_UUID PREVIEW_SHA256`.
+6. Resume deliveries. The legacy replay commands `repair-source-access` and
+   `repair-source-integrity` are retired: they would recreate withdrawn imports.
