@@ -2,6 +2,7 @@ import {z} from 'zod';
 import {ClimbingRecordSchema,MediaReferenceSchema,RecordIdSchema,ClimbingKindSchema,type ClimbingRecord} from './model.js';
 import {RopedClimbSchema} from './roped-model.js';
 
+export const EXPLORER_RECORD_LIMIT=50000;
 export const ROCKSUITE_CONTRACT='rocksuite.contract.v2' as const;
 export const ClimbCountsSchema=z.object({climbs:z.number().int().nonnegative(),problems:z.number().int().nonnegative(),
   routes:z.number().int().nonnegative(),pitches:z.number().int().nonnegative()}).strict()
@@ -24,8 +25,8 @@ export const RecordViewV2Schema:z.ZodType<RecordViewV2,z.ZodTypeDef,unknown>=z.o
   ancestors:z.array(z.object({id:RecordIdSchema,name:z.string(),kind:ClimbingKindSchema}).strict()).max(35),
   counts:ClimbCountsSchema,
   credits:z.array(z.object({label:z.string(),url:z.string().url().optional()}).strict()).max(4096),
-  children:z.array(z.object({id:RecordIdSchema,name:z.string(),kind:ClimbingKindSchema,grade:z.string().nullable(),roped:RopedClimbSchema.optional()}).strict()).max(5000),
-  access:z.array(ClimbingRecordSchema).max(500),
+  children:z.array(z.object({id:RecordIdSchema,name:z.string(),kind:ClimbingKindSchema,grade:z.string().nullable(),roped:RopedClimbSchema.optional()}).strict()).max(EXPLORER_RECORD_LIMIT),
+  access:z.array(ClimbingRecordSchema).max(EXPLORER_RECORD_LIMIT),
   capabilities:z.object({editFactsIn:z.literal('ROCKDEV'),voteIn:z.literal('ROCKDB'),
     editStartingGrade:z.boolean(),editQuality:z.literal(false)}).strict(),
   unresolvedSourceFields:z.array(z.string()).max(100),

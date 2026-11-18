@@ -1,3 +1,4 @@
+import {RecordViewV2Schema} from '../src/climbing/record-view.js';
 import {ropedCreationRecord} from '../src/climbing/roped-command.js';
 import {publishedMedia} from '../src/climbing/published-media.js';
 import {describe,it,expect} from 'vitest';
@@ -234,4 +235,14 @@ it('groups linked parking once at each active ancestor for both consumers',()=>{
     record('rock','BOULDER','one'),{...record('parking','PARKING','reg'),sectorIds:['one','two']}];
   const index=new ClimbingExplorerIndex(records.map(record=>({record,updatedAt:'2026-11-17T00:00:00Z'})),new Map(),'1');
   for(const id of ['reg','area','one','two','rock'])expect(index.item(id)?.view?.access.map(r=>r.id)).toEqual(['parking']);
+});
+
+it('preserves complete large collections in details and sends lightweight browse rows',()=>{
+  const rock=record('host','BOULDER');
+  const index=new ClimbingExplorerIndex([{record:rock,updatedAt:'2026-11-17T12:00:00Z'}],new Map(),'view');
+  const view=index.item(rock.id)!.view!;
+  const children=Array.from({length:6001},(_,i)=>({id:'climb-'+i,kind:'PROBLEM' as const,name:'Climb '+i,grade:null}));
+  expect(RecordViewV2Schema.parse({...view,children}).children).toHaveLength(6001);
+  expect(index.page({}).items[0]).not.toHaveProperty('view');
+  expect(index.snapshot({}).items[0]?.view?.record.id).toBe(rock.id);
 });

@@ -8088,7 +8088,7 @@
         ],
         "additionalProperties": false
       },
-      "maxItems": 5000
+      "maxItems": 50000
     },
     "access": {
       "type": "array",
@@ -15182,7 +15182,7 @@
         ],
         "additionalProperties": false
       },
-      "maxItems": 500
+      "maxItems": 50000
     },
     "capabilities": {
       "type": "object",

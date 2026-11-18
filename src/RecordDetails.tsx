@@ -12,6 +12,7 @@ import type {PlaceSection} from './PlacePresentation.js';
 import {GradeChip,PlaceBreadcrumb,PlaceSections} from './PlacePresentation.js';
 import {SourceMaps,sourceMapViews} from './SourceMaps.js';
 import {FacilityDetails} from './FacilityDetails.js';
+import {isClimb} from './climbing/roped-model.js';
 import {climbingRecordName} from './climbing/model.js';
 import {lifecyclePresentation,placeKindPresentation} from './map/presentation-registry.js';
 import {DiscoveryProvenance} from './DiscoveryProvenance.js';
@@ -42,7 +43,7 @@ export function RecordDetails({view,section,imageUrl,onSelect,onRoute,actions}:{
   const item={id:r.id,kind:r.kind,name:r.name,details:{roped:r.roped,route:r.route,pitch:r.pitch,cliff:r.cliff,gradeConversion:r.gradeConversion}};
   return <section className="rockexplorer-record-details" data-record-id={r.id} data-section={section}>
     {section==='overview'?<><RatingDetails ratings={r.ratings}/><p style={{whiteSpace:'pre-wrap'}}>{r.description||t('Not recorded')}</p>
-      {r.spatial.point?<p>{t('Coordinates')} {r.spatial.point.coordinates[1].toFixed(5)}, {r.spatial.point.coordinates[0].toFixed(5)}
+      {!isClimb(r.kind)&&r.spatial.point?<p>{t('Coordinates')} {r.spatial.point.coordinates[1].toFixed(5)}, {r.spatial.point.coordinates[0].toFixed(5)}
         {r.spatial.horizontalUncertaintyMetres!==null?' ± '+r.spatial.horizontalUncertaintyMetres+' m':''}</p>:null}
       {r.parentOmission?<p>{r.parentOmission.reason}</p>:null}
       <FacilityDetails item={{kind:r.kind,details:{facility:r.facility}}}/>

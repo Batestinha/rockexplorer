@@ -9,7 +9,7 @@ import {facilitySearchText,FacilityClimbingFilterSchema,FacilityBoardSchema,Faci
 import {isVeryRough} from './very-rough.js';
 import {climbingRecordName,ClimbingRecordSchema,MediaReferenceSchema,RecordIdSchema,PointSchema,LineSchema,FootprintSchema,DevelopmentStageSchema,type ClimbingRecord} from './model.js';
 import {mediaForRecord,remainingClimbProcessing} from './published-media.js';
-import {RecordViewV2Schema,type RecordViewV2} from './record-view.js';
+import {EXPLORER_RECORD_LIMIT,RecordViewV2Schema,type RecordViewV2} from './record-view.js';
 import {identityMatches} from './identity-policy.js';
 import {approachPresentation} from './access-presentation.js';
 import {mapSourceIntersectsViewport} from '../map/coverage.js';
@@ -108,7 +108,7 @@ export class ClimbingExplorerIndex{
   private duplicates:ReadonlyMap<string,RecordViewV2['possibleDuplicates']>|undefined;
   private accessByPlace:ReadonlyMap<string,ClimbingRecord[]>|undefined;
   constructor(entries:readonly ClimbingExplorerEntry[],private readonly aliases:ReadonlyMap<string,string>,readonly revision:string){
-    if(entries.length>50000||aliases.size>250000)throw Error('Climbing explorer exceeds its bound');
+    if(entries.length>EXPLORER_RECORD_LIMIT||aliases.size>250000)throw Error('Climbing explorer exceeds its bound');
     const readable=new Set(entries.map(e=>e.record.id));
     entries=entries.map(e=>({...e,record:projectRopedRecord(e.record,readable)}));
     this.entries=new Map(entries.map(entry=>[entry.record.id,entry]));
@@ -332,7 +332,7 @@ export class ClimbingExplorerIndex{
     const byGrade=(a:ClimbingExplorerItem,b:ClimbingExplorerItem)=>{const x=gradeKey(a),y=gradeKey(b);return x[0]-y[0]||compare(x[1],y[1]);};
     items.sort((a,b)=>(q.sort==='UPDATED'?compare(b.updatedAt,a.updatedAt):q.sort==='GRADE'?byGrade(a,b):0)||
       compare(a.name.toLowerCase(),b.name.toLowerCase())||compare(a.id,b.id));
-    return {schemaVersion:1 as const,contract:'rockexplorer.explorer-page.v1' as const,items:items.slice(q.offset,q.offset+q.limit),
+    return {schemaVersion:1 as const,contract:'rockexplorer.explorer-page.v1' as const,items:items.slice(q.offset,q.offset+q.limit).map(({view,...summary})=>summary),
       total:items.length,unlocated:items.filter(i=>!i.geometry).length,offset:q.offset,limit:q.limit,revision:this.revision};
   }
   private selection(raw:unknown,maximum:number){
