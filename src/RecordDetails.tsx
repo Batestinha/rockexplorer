@@ -7,7 +7,7 @@ import {RatingDetails} from './RatingDetails.js';
 import {RopedDetails} from './RopedDetails.js';
 import {ClimbingInformation} from './ClimbingInformation.js';
 import {ClimbDeliveryDetails} from './ClimbDeliveryDetails.js';
-import {PublishedTopos} from './PublishedTopos.js';
+import {PublishedTopos,topoListedClimbIds} from './PublishedTopos.js';
 import {useExplorerLanguage} from './ExplorerProvider.js';
 import type {PlaceSection} from './PlacePresentation.js';
 import {GradeChip,PlaceBreadcrumb,PlaceSections} from './PlacePresentation.js';
@@ -42,6 +42,9 @@ export function RecordDetails({view,section,imageUrl,onSelect,onRoute,actions}:{
   onSelect?:((id:string)=>void)|undefined;onRoute?:((coordinate:[number,number])=>void)|undefined;actions?:ReactNode}){
   const {t}=useExplorerLanguage(),r=view.record;
   const item={id:r.id,kind:r.kind,name:r.name,details:{roped:r.roped,route:r.route,pitch:r.pitch,cliff:r.cliff,gradeConversion:r.gradeConversion}};
+  // The climbs the topos below already list (a climb record shows its own media, not a legend of its children).
+  const onTopo=r.climb?new Set<string>():new Set([...topoListedClimbIds(view.media)].filter(id=>view.children.some(c=>c.id===id&&isClimb(c.kind))));
+  const listed=view.children.filter(child=>!onTopo.has(child.id));
   return <section className="rockexplorer-record-details" data-record-id={r.id} data-section={section}>
     {section==='overview'?<><RatingDetails ratings={r.ratings}/><p style={{whiteSpace:'pre-wrap'}}>{r.description||t('Not recorded')}</p>
       {r.kind==='PARKING'&&r.parkingEstimate?<Tag>{t('Estimated parking')}</Tag>:null}
@@ -52,7 +55,11 @@ export function RecordDetails({view,section,imageUrl,onSelect,onRoute,actions}:{
       {view.possibleDuplicates.length?<Alert type="info" message={t('Possible duplicate')} description={view.possibleDuplicates.map(other=><Button key={other.id} onClick={()=>onSelect?.(other.id)}>{other.name||t('Compare record')}</Button>)}/>:null}
       {!['PROBLEM','ROUTE','PITCH'].includes(r.kind)?<p>{t('{count} climbs',{count:view.counts.climbs})} · {t('{count} pitches',{count:view.counts.pitches})}</p>:null}</>:null}
     {section==='climbing'?<>
-      {view.children.length?<div className="rockexplorer-record-children">{view.children.map(child=><div key={child.id}>
+      {/* A climb a topo below lists in its legend is not listed here as well: only the place's other children and the
+          climbs on no topo remain (user 2026-11-19: no duplicated lists in either app). */}
+      {listed.length?<div className="rockexplorer-record-children">
+        {onTopo.size&&listed.some(child=>isClimb(child.kind))?<h5>{t('Not on a topo')}</h5>:null}
+        {listed.map(child=><div key={child.id}>
         <Button type="link" onClick={()=>onSelect?.(child.id)}>{child.name}</Button><Tag>{t(recordKindLabel(child.kind))}</Tag>
         {child.grade?<span>{child.grade}</span>:null}</div>)}</div>:null}
       {r.climb?<ClimbDeliveryDetails name={r.name} nameKnown={Boolean(r.name)} details={r.climb} media={view.media}

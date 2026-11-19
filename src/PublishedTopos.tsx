@@ -6,6 +6,16 @@ import {useExplorerLanguage} from './ExplorerProvider.js';
 import {TopoPresentationSchema} from './model.js';
 import {mediaViews,type PublishedMedia} from './climbing/media-views.js';
 
+/** The climbs one topo's legend lists: its publication's climbs, or before publication those its photos name. */
+function viewClimbIds<T extends PublishedMedia>(view:ReturnType<typeof mediaViews<T>>[number]){
+  const primary=view.processed??view.original!;
+  return new Set(primary.publication?.expectedClimbIds??view.members.flatMap(m=>m.problemIds??[]));
+}
+/** Every climb some topo of this media lists in its legend. A place's climb list leaves these out, so a climb is never
+ * listed twice on one screen (user 2026-11-19, Cova do Tritão). */
+export function topoListedClimbIds(media:readonly PublishedMedia[]):Set<string>{
+  return new Set(mediaViews(media).flatMap(view=>[...viewClimbIds(view)]));
+}
 /** Identical publication, legend, disclosure and status in every application.
  * Adapters supply authorized URLs and explicit actions, never drawing geometry. */
 export function PublishedTopos<T extends PublishedMedia>({media,name,imageUrl,problems=[],presentations={},onClimb,actions}: {
@@ -18,7 +28,7 @@ export function PublishedTopos<T extends PublishedMedia>({media,name,imageUrl,pr
     const primary=view.processed??view.original!;
     const parsed=TopoPresentationSchema.safeParse(presentations[primary.id]??primary.presentation);
     const presentation=primary.publication&&parsed.success?parsed.data:undefined;
-    const bound=new Set(primary.publication?.expectedClimbIds??view.members.flatMap(m=>m.problemIds??[]));
+    const bound=viewClimbIds(view);
     const rows=problems.filter(p=>bound.has(p.id));
     const original=view.processed&&view.original?<TopoViewer url={imageUrl(view.original)} alt={`${name} · ${t('Original topo')}`}/>:undefined;
     return <TopoCard key={view.key} attribution={primary.attribution} original={original}

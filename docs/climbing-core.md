@@ -1513,6 +1513,8 @@ Shared presentation only. There is no owner API or schema change, so the consume
 
 On 2026-11-19 a pending update stopped rockdev-api starting. Rockdev f52d2b67 now keeps such deliveries from failing start-up, and its 4 queued updates (Rockingest PATH_SEGMENTs from that day's approach redeliveries) deliver once both apps run 2.5.0. Other credential-less writes still fail locally. There is no contract, schema or server change; release order is free.
 
+The same release lists each climb once on a place's Topos section in both apps (user, 2026-11-19, Cova do Tritão). `RecordDetails` listed every child and then each topo's legend listed its climbs again. Climbs a topo's legend shows now leave the list above it (`topoListedClimbIds`, the legend's own binding rule). Climbs on no topo stay, under "Not on a topo", and so do non-climb children.
+
 ## Container opens keep their whole branch open — 2026-11-19 (2.4.0)
 
 The user reported, on 2026-11-19, that in both RockDB and Rockdev, opening a sector zoomed out to fit its parking and approach (as intended), and then the parking, approach and sector all stopped rendering. Cabo da Roca › Farol Sul › Arribas Direitas showed it. Each container's outline is a few metres around its one positioned climb, and the only parking (Espinhaço) lies ~950 m east. The camera framed sector and parking at z16. A container opens only at its own fit step, and containers open from the top down. Farol Sul opens at z19 and Cabo da Roca at z18.25, so the region stayed a closed marker and hid everything inside it, access included.

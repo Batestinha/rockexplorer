@@ -1,6 +1,7 @@
 /** Common explorer language follows both consumers. */
 export const portuguese:Record<string,string>={
   "Every year":"Todos os anos",
+  "Not on a topo":"Sem topo",
   "Valid from":"Válido desde",
   "Valid until":"Válido até",
   "Maximum":"Máximo",
