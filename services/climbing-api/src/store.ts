@@ -537,10 +537,18 @@ export class ClimbingStore{
       return {contract:'rocksuite.import-summary.v1' as const,sourceId,imported:rows.length,complete,incomplete:rows.length-complete,through};
     }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
   }
-  async assemblySnapshot(sourceId:string){
+  async assemblySnapshot(sourceId:string){return (await this.assemblySnapshotWithEpoch(sourceId)).snapshot;}
+  /** The owner's snapshot epoch (migration 027): any write to records, aliases or climb heads moves it. Cheap: one row. */
+  async snapshotEpoch():Promise<string>{
+    return (await this.pool.query('SELECT epoch::text FROM climbing.snapshot_epoch WHERE singleton')).rows[0].epoch as string;
+  }
+  /** The assembly snapshot with the epoch read in the same REPEATABLE READ snapshot, so a tag made from it describes
+   * exactly this body, even when a write commits while it is assembled. */
+  async assemblySnapshotWithEpoch(sourceId:string){
     const client=await this.pool.connect();
     try{
       await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+      const epoch=(await client.query('SELECT epoch::text FROM climbing.snapshot_epoch WHERE singleton')).rows[0].epoch as string;
       const {states,aliases}=await this.sourceSnapshot(client);
       const selected=new Set([...states].filter(([,state])=>state.record.sources.some(s=>s.sourceId===sourceId)).map(([id])=>id));
       for(const [alias,id] of aliases)if(alias.startsWith(sourceId+':')||alias.includes(':'+sourceId+':'))selected.add(id);
@@ -561,12 +569,14 @@ export class ClimbingStore{
       const boundaryRecords=[...states.values()].map(s=>s.record).filter(r=>
         ['REGION','AREA','SECTOR'].includes(r.kind)&&r.stage!=='ARCHIVED'&&r.stage!=='BUSTED');
       if(boundaryRecords.length>50000)throw Error('Climb boundary inventory exceeds its record bound');
+      // One record map for every import's completeness check (it was rebuilt per head).
+      let records:Map<string,ClimbingRecord>|undefined;const graph=()=>records??=new Map([...states].map(([id,s])=>[id,s.record]));
       const result={sourceId,aliases:[...aliases].filter(([,id])=>selected.has(id)),
         boundaryRecords,
         records:[...selected].flatMap(id=>{const s=states.get(id);return s?[{...s,
           independent:s.createdByHuman||Object.keys(s.corrections).length>0||s.contributions.some(c=>!c.withdrawn&&!isClimbSourceContribution(c.key,sourceId,c.fields))}]:[];}),heads,
-        imports:heads.filter(h=>h.operation==='UPSERT').flatMap(h=>{const r=states.get(h.climb_id)?.record;return r&&r.stage!=='ARCHIVED'?[{id:r.id,complete:isClimbComplete({...r,media:mediaForRecord(r,new Map([...states].map(([id,s])=>[id,s.record])))})}]:[];})};
-      await client.query('COMMIT');return result;
+        imports:heads.filter(h=>h.operation==='UPSERT').flatMap(h=>{const r=states.get(h.climb_id)?.record;return r&&r.stage!=='ARCHIVED'?[{id:r.id,complete:isClimbComplete({...r,media:mediaForRecord(r,graph())})}]:[];})};
+      await client.query('COMMIT');return {epoch,snapshot:result};
     }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
   }
   async acceptClimb(client:PoolClient,payload:RockSuiteClimbDelivery,released:readonly string[]){

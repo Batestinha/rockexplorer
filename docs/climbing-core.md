@@ -1507,6 +1507,19 @@ Shared presentation only. There is no owner API or schema change, so the consume
 - `BackgroundWorkChip` (#55) says "Held back so the apps stay responsive" only while the host actually caps the background lane (`interactive.backgroundCpuQuotaPercent` set). Since topomare-platform #72 that happens only while people use the apps and the apps are starving. Otherwise, with work running, it says "Running at full speed". Before this, it said "Held back while the apps are in use" whenever someone browsed.
 - Container opens (#56, user 2026-11-10) frame the displayed footprint plus the container's parkings and approach starts (`accessFramePoints`), for every container kind, and always ease to that frame, zooming in or out. A sector without parkings fits exactly its borders, and a point-only container without parkings gets its expansion zoom (17 for a sector). The expansion zoom is no longer forced: the opened container's members show by selection, through the adapters' `hierarchyExpansion`. Adapters: rockdev#110 (parkings only) and rockdb#55 (parkings and line starts, plus `hierarchyExpansion`).
 
+## Conditional assembly snapshots — 2026-11-19 (2.7.0, migration 027)
+
+`GET /v1/climbing/sources/:id/assembly-snapshot` cost about 4.2 s of owner CPU per call, at about 400 calls an hour from Rockingest. Most of that is loading and parsing every record state.
+
+- **What a snapshot depends on.** A snapshot reads records, aliases and climb heads across the whole owner: boundary containers, sibling closure and media. It reads no clock.
+- **The epoch.** Migration 027 adds `climbing.snapshot_epoch`. Statement triggers on those three tables bump it for every write by any path: mutate, maintenance tools, migrations and direct SQL. It is transactional, so a REPEATABLE READ reader sees the epoch committed with the data it reads.
+- **The ETag.** It is `"as1-" + sha256(logic version, running commit, source, epoch)`. The running commit is `CLIMBING_SOURCE_COMMIT`, set from the image build, so every deploy invalidates client copies.
+- **304.** `If-None-Match` with the current tag answers 304 after one row read, without loading the graph.
+- **Memo.** A repeat without a tag is served from a process-local memo: 4 sources, 64 MiB, cleared on restart.
+- **Otherwise.** The snapshot assembles once and returns the epoch read in that body's own snapshot. A write that lands mid-assembly therefore never mislabels the body.
+- **Compatibility and metrics.** A client without `If-None-Match` gets today's 200 body plus `ETag` and `Cache-Control: private, no-cache`. Counters for 304s, memo hits and assemblies are at `GET /internal/v1/climbing/assembly-snapshot/metrics` (maintenance bearer).
+- **Release order.** The owner first (migrate 027, runtime grants, API). Then RockDB's relay passes `If-None-Match`, `ETag` and 304 through unchanged. Then Rockingest sends its last tag.
+
 ## One lagging place no longer holds every media publication — 2026-11-19 (2.6.0, migration 026)
 
 On 2026-11-19 the owner's media sync was stuck on one Rockdev place from at least 17:44 until 18:55. Its snapshot revision lagged its change while Rockdev's render loop failed. `poll()` threw `SourceProofFailure` at the cursor and backed off to 5 minutes, so no other place's topo publication arrived either, and drawn climbs could not complete.

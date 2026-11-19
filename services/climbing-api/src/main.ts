@@ -19,6 +19,7 @@ import {HttpMediaProof} from './media-proof.js';
 import {ApproachEvidenceLedger} from './approach-ledger.js';
 import {ApproachLedgerVerification} from './approach-verification.js';
 import {HttpMediaSnapshots,MediaSynchronization,startMediaSynchronization} from './media-sync.js';
+import {AssemblySnapshots} from './assembly-snapshots.js';
 import {approachNetworkFromEnvironment} from './approach-network-client.js';
 import {startOutlineReconciler} from './outline-reconciler.js';
 import {startApproachTerminals} from './approach-terminal-schedule.js';
@@ -55,7 +56,9 @@ try{
   const mediaProviders=z.object({ROCKDEV:Provider,ROCKINGEST:Provider.optional(),CATALOG:Provider.optional()}).strict()
     .parse(JSON.parse(await privateFile('CLIMBING_MEDIA_PROVIDERS_FILE')));
   const media=new MediaSynchronization(pool,store,new HttpMediaSnapshots(mediaProviders));
-  const server=createClimbingServer({store,ready,tls,mediaSync:media,
+  // Snapshot ETags name the running build, so every deploy invalidates client copies (dev builds name their package).
+  const assemblySnapshots=new AssemblySnapshots(store,process.env.CLIMBING_SOURCE_COMMIT||'dev-'+String(process.env.npm_package_version??'unversioned'));
+  const server=createClimbingServer({store,ready,tls,mediaSync:media,assemblySnapshots,
     ...(approachNetwork?{approachEvidence:approachNetwork}:{}),
     mediaProof:new HttpMediaProof(mediaProviders),
     clients:ClientsSchema.parse(JSON.parse(await privateFile('CLIMBING_CLIENTS_FILE'))),

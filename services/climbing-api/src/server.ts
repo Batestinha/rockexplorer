@@ -8,6 +8,7 @@ import {ClimbingRecordSchema,RecordIdSchema} from '../../../dist/climbing/model.
 import {ClimbingExplorerBoundError} from '../../../dist/climbing/explorer.js';
 import {EditSchema,ObserveSchema,MergeSchema,ClimbingCommandBatchSchema,CoreConflict,canonicalValue} from '../../../dist/climbing/record-state.js';
 import {ClimbingStore,CoreUnavailable} from './store.js';
+import type {AssemblySnapshots} from './assembly-snapshots.js';
 import {AuthorizationFailure,type AuthorizationProvider} from './authorization.js';
 import type {SourceIntake} from './source-intake.js';
 import type {ClimbLedger} from './climb-ledger.js';
@@ -48,6 +49,7 @@ export function createClimbingServer(input:{store:CoreStore;authorization:Author
   communityVotes?:Pick<ClimbingStore,'communityVote'|'consensusHistory'>;
   mediaProof?:MediaProofProvider;
   mediaSync?:{status():Promise<unknown>};
+  assemblySnapshots?:Pick<AssemblySnapshots,'get'|'metrics'>;
   climbIntake?:Pick<ClimbLedger,'receive'|'receipt'>&Partial<Pick<ClimbLedger,'stagePage'|'commitPages'>>;
   approachEvidence?:Pick<ImportApproachNetwork,'evidence'>;
   /** Rockingest-fed climbing facilities (rocksuite.facility-contribution.v1). */
@@ -137,14 +139,21 @@ export function createClimbingServer(input:{store:CoreStore;authorization:Author
     return reply.code(500).send({error:'climbing_operation_failed'});
   });
   server.get('/health/live',async()=>({status:'ok',service:'rockexplorer-climbing'}));
-  // Provider media cursors and parked changes with their reasons and ages, for operators and the monitor (2.6.0).
-  if(input.mediaSync&&maintenance.length)server.get('/internal/v1/climbing/media-sync/status',async(request,reply)=>{
+  /** Operational reads for the owner's operators and the monitor: any maintenance bearer, no browser credential. */
+  const anyMaintenance=(request:import('fastify').FastifyRequest)=>{
     const header=request.headers.authorization;
     if(request.headers.cookie||request.headers['x-topomare-climbing-credential']||typeof header!=='string'||!/^Bearer [A-Za-z0-9_-]{43}$/u.test(header))
       throw new AuthorizationFailure(401);
     const sha=createHash('sha256').update(header.slice(7)).digest();
     if(!maintenance.some(c=>timingSafeEqual(sha,Buffer.from(c.tokenSha256,'hex'))))throw new AuthorizationFailure(401);
-    reply.header('cache-control','no-store');return input.mediaSync!.status();
+  };
+  // Provider media cursors and parked changes with their reasons and ages (2.6.0).
+  if(input.mediaSync&&maintenance.length)server.get('/internal/v1/climbing/media-sync/status',async(request,reply)=>{
+    anyMaintenance(request);reply.header('cache-control','no-store');return input.mediaSync!.status();
+  });
+  // Conditional assembly snapshot counters: 304s, memo hits and full assemblies since start (2.7.0).
+  if(input.assemblySnapshots&&maintenance.length)server.get('/internal/v1/climbing/assembly-snapshot/metrics',async(request,reply)=>{
+    anyMaintenance(request);reply.header('cache-control','no-store');return input.assemblySnapshots!.metrics();
   });
   server.get('/health/ready',async(_request,reply)=>{
     try{await input.ready?.();return {status:'ok',service:'rockexplorer-climbing'};}
@@ -213,9 +222,14 @@ export function createClimbingServer(input:{store:CoreStore;authorization:Author
     const receipt=await input.climbIntake!.receipt(id,payloadSha256);
     return receipt??reply.code(404).send({error:'climb_receipt_unavailable'});
   });
-  if(input.climbIntake)server.get('/v1/climbing/sources/:sourceId/assembly-snapshot',{onRequest:producerRequest('rockingest')},async request=>{
+  if(input.climbIntake)server.get('/v1/climbing/sources/:sourceId/assembly-snapshot',{onRequest:producerRequest('rockingest')},async(request,reply)=>{
     const {sourceId}=z.object({sourceId:z.string().uuid()}).strict().parse(request.params);
-    return input.store.assemblySnapshot(sourceId);
+    if(!input.assemblySnapshots)return input.store.assemblySnapshot(sourceId);
+    // Conditional (2.7.0): If-None-Match with the current tag answers 304 without assembling; a client that sends
+    // none gets today's 200 body, now with its ETag.
+    const result=await input.assemblySnapshots.get(sourceId,request.headers['if-none-match']);
+    reply.header('etag',result.etag).header('cache-control','private, no-cache');
+    return result.status===304?reply.code(304).send():reply.type('application/json; charset=utf-8').send(result.body);
   });
   // Rockingest-fed venues, relayed by RockDB with the producer's credential like climb deliveries.
   if(input.facilityIntake){
