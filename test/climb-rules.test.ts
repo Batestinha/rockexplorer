@@ -40,9 +40,35 @@ const trace=(first:number,last:number,outcome:'GUIDEBOOK'|'ALIGNED'='GUIDEBOOK',
 const route=(outcome:'ROUTED'|'NO_ROUTE'):TraceComparison=>
   ({mode:'ROUTE',proofSha256:sha('3'),graphSha256:sha('9'),chunkId:randomUUID(),first:0,last:1,traceSha256:sha('4'),outcome});
 
-describe('delivery rules 5: complete climbs only',()=>{
-  it('is the current rules version and accepts the complete fixture',()=>{
-    expect(CLIMB_RULES_VERSION).toBe(5);expect(refusal(preparedDelivery())).toBeUndefined();
+describe('delivery rules 6: the owner derives approach ratings and the preferred approach (2026-11-19)',()=>{
+  const line=[point(0),point(40,10),point(90,30)];
+  it('no longer requires or checks a producer ranking of the approaches',()=>{
+    // Praia da Aroeira: rules 5's mandated ranking chose the wrong walk on UNKNOWN ratings. Any ranking is now accepted and ignored.
+    const p=withApproach(line,'UNVERIFIED',[trace(0,2)]),c=p.records.at(-1)!.fields.approachClassification!;
+    c.preference={...c.preference,rank:3,preferred:false,uncertain:true};p.records.at(-1)!.fields.approachPreference={preferred:false,tier:3,revision:1};
+    expect(refusal(p)).toBeUndefined();
+  });
+  it('binds a source-stated preference to the guide\'s evidence, one per sector',()=>{
+    const p=withApproach(line,'UNVERIFIED',[trace(0,2)]),approach=p.records.at(-1)!,c=approach.fields.approachClassification!;
+    c.preference={policy:'SOURCE_STATED',candidateIds:approach.evidenceIds,rank:1,preferred:true,uncertain:false};expect(refusal(p)).toBeUndefined();
+    c.preference={...c.preference,candidateIds:[randomUUID()]};expect(refusal(p)).toBe('approach_stated_preference_evidence_required');
+  });
+  it('completes a sector whose source gives the parking but states no walk (Praia da Adraga), with its verified verdict',()=>{
+    const p=preparedDelivery(),sector=p.records.find(r=>r.id==='sector')!,parkingId=randomUUID(),evidenceIds=[randomUUID()];
+    const parking=emptySourceFields('PARKING','Parking');parking.parentId='area';parking.sources=sector.fields.sources;parking.sectorIds=['sector'];
+    parking.spatial={point:{type:'Point',coordinates:point(0)},footprint:null,horizontalUncertaintyMetres:null,precision:'UNKNOWN',evidenceIds};
+    p.records.push({id:parkingId,revision:1,aliases:[],replaces:[],fields:parking,evidenceIds});
+    sector.fields.container!.access={complete:true,parkingIds:[parkingId],approachIds:[],missing:[]};
+    expect(refusal(p)).toBe('complete_sector_access_required');
+    sector.fields.approachNotStated={evidenceIds:[randomUUID()]};expect(refusal(p)).toBe('approach_not_stated_evidence_required');
+    sector.fields.approachNotStated={evidenceIds};expect(refusal(p)).toBeUndefined();
+  });
+});
+
+describe('delivery rules 5 and 6: complete climbs only',()=>{
+  it('is the current rules version and accepts the complete fixture, under rules 5 too while the producer moves over',()=>{
+    expect(CLIMB_RULES_VERSION).toBe(6);expect(refusal(preparedDelivery())).toBeUndefined();
+    const p=preparedDelivery();p.assembly.rulesVersion=6;expect(refusal(p)).toBeUndefined();
   });
   it('names the rule for history, pending work and placeholder rocks',()=>{
     let p=preparedDelivery();p.assembly.rulesVersion=4;expect(refusal(p)).toBe('climb_preparation_rules_required');
@@ -65,11 +91,11 @@ describe('delivery rules 5: complete climbs only',()=>{
     p.assembly.assessmentIds.push(assessmentId);c.fields.climb!.omissions=[omission('location')];
     expect(refusal(p)).toBe('climb_whereabouts_required');
   });
-  it('keeps approach classification and Valhalla comparisons mandatory',()=>{
+  it('keeps Valhalla comparisons mandatory; a classification is optional since rules 6 (the owner computes the ratings)',()=>{
     const line=[point(0),point(40,10),point(90,30)];
     let p=withApproach(line,'UNVERIFIED',[trace(0,2)]);expect(refusal(p)).toBeUndefined();
     p=withApproach(line,'UNVERIFIED',[trace(0,2)]);delete p.records.at(-1)!.fields.approachClassification;
-    expect(refusal(p)).toBe('approach_classification_required');
+    expect(refusal(p)).toBeUndefined();
     for(const comparisons of [undefined,[],[trace(0,2,'GUIDEBOOK',null)],[{...trace(0,2),chunkId:undefined}],[trace(1,2)],[trace(0,1),trace(2,3)]])
       expect(refusal(withApproach(line,'UNVERIFIED',comparisons as TraceComparison[]|undefined))).toBe('approach_trace_comparison_required');
     expect(refusal(withApproach(line,'UNVERIFIED',[trace(0,1),trace(1,2,'ALIGNED')]))).toBeUndefined();

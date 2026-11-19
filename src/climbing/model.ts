@@ -19,22 +19,6 @@ const ComparisonSha=z.string().regex(/^[a-f0-9]{64}$/u);
  * `traceSha256` is the sha256 of the canonical JSON of the compared coordinates (the chunk, or [from, to]). */
 /** How a sector's preferred approach was decided (approach-preference.ts). */
 export const ApproachPreferenceBasisSchema=z.enum(['SOURCE_STATED','SINGLE_CANDIDATE','COMPUTED','COMPUTED_EXPOSURE_UNKNOWN','NOT_CANDIDATE','NO_TERRAIN']);
-/** Terrain-derived metrics of an approach's stored walk, with the basis they were computed from. */
-export const ApproachMetricsSchema=z.object({schemaVersion:z.literal(1),
-  distanceMetres:z.number().finite().positive().max(100_000),
-  elevation:z.object({status:z.enum(['COMPLETE','PARTIAL','UNAVAILABLE']),ascentMetres:z.number().finite().nonnegative().nullable(),
-    descentMetres:z.number().finite().nonnegative().nullable(),steepestGradePercent:z.number().finite().nonnegative().optional(),
-    gradeWindowMetres:z.number().finite().positive().optional(),sampledFraction:z.number().min(0).max(1)}).strict(),
-  steepnessStars:z.union([z.literal(1),z.literal(2),z.literal(3)]).nullable(),
-  exposure:z.object({rating:z.enum(['LOW','MODERATE','HIGH','UNKNOWN']),highMetres:z.number().finite().nonnegative(),
-    moderateMetres:z.number().finite().nonnegative(),sampledFraction:z.number().min(0).max(1)}).strict(),
-  safetyStars:z.union([z.literal(1),z.literal(2),z.literal(3)]).nullable(),
-  toblerSeconds:z.number().finite().nonnegative().nullable(),
-  basis:z.object({method:z.literal('APPROACH_DERIVATIONS_V1'),demSourceId:z.string().min(1).max(240).nullable(),
-    demSha256:z.string().regex(/^[a-f0-9]{64}$/u).nullable(),slopeMethod:z.enum(['LIDAR_SLOPE','DTM_DERIVED_10M']).nullable(),
-    walkSha256:z.string().regex(/^[a-f0-9]{64}$/u)}).strict(),
-}).strict();
-export type ApproachMetrics=z.infer<typeof ApproachMetricsSchema>;
 export const TraceComparisonSchema=z.object({mode:z.enum(['TRACE','ROUTE']).optional(),proofSha256:ComparisonSha,
   graphSha256:ComparisonSha.nullable(),chunkId:z.string().uuid().optional(),
   first:z.number().int().nonnegative(),last:z.number().int().positive(),traceSha256:ComparisonSha.optional(),
@@ -50,6 +34,8 @@ import {ClimbDetailsSchema,ClimbOmissionSchema} from './climb-details.js';
 import {ResolvedRatingsSchema} from './ratings.js';
 import {TopoPublicationV2Schema} from './topo-publication.js';
 import {ContainerPreparationSchema,ApproachClassificationSchema,TopoPreparationSchema} from './ingestion-preparation.js';
+import {ApproachMetricsSchema,type ApproachMetrics} from './approach-metrics.js';
+export {ApproachMetricsSchema,type ApproachMetrics};
 export {CoordinateSchema,PointSchema} from './source-common.js';
 
 /** IDs are opaque and permanent. Old links are aliases, never display names. */
@@ -209,6 +195,11 @@ export const ClimbingRecordSchema=z.object({
   obsolete:ObsoleteSchema.optional(),
   /** Owner-written (approach derivations, 2026-11-19): terrain-derived metrics of the stored walk. */
   approachMetrics:ApproachMetricsSchema.optional(),
+  /** Owner-written on an APPROACH the owner computed for a sector whose source states none (Praia da Adraga): from the
+   * sector's parking to its border, never presented as the guide's walk. */
+  computedApproach:z.object({method:z.literal('COMPUTED_FROM_PARKING_V1'),parkingId:RecordIdSchema,
+    parkingPoint:z.tuple([z.number().finite().min(-180).max(180),z.number().finite().min(-90).max(90)]),
+    outlineSha256:z.string().regex(/^[a-f0-9]{64}$/u),route:z.enum(['ROUTED','ESTIMATED_CONNECTOR'])}).strict().optional(),
   /** On a delivered SECTOR: its source states no approach (a verified NOT_STATED verdict, e.g. boulders by the parking). */
   approachNotStated:z.object({evidenceIds:z.array(RecordIdSchema).min(1).max(64)}).strict().optional(),
   presentation:z.object({mediaOrder:Ids,numberingRevision:RevisionSchema,numberingPending:z.boolean(),
@@ -247,6 +238,7 @@ export const ClimbingRecordSchema=z.object({
   if(record.approachPreference&&record.kind!=='APPROACH')issue('Only a complete approach has a sector preference');
   if(record.approachMetrics&&record.kind!=='APPROACH')issue('Only an approach has derived approach metrics');
   if(record.approachNotStated&&record.kind!=='SECTOR')issue('Only a sector states that its source gives no approach');
+  if(record.computedApproach&&record.kind!=='APPROACH')issue('Only an approach is computed from a parking');
   if(record.media.filter(m=>m.kind!=='SOURCE_MAP').length>4096)issue('Too many climbing media references');
   const maps=new Map<string,NonNullable<z.infer<typeof MediaReferenceSchema>['source']>[]>();
   for(const media of record.media){

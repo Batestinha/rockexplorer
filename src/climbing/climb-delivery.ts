@@ -18,7 +18,12 @@ const Uuid=z.string().uuid();
 /** Current delivery rules. Version 5 accepts complete climbs only (user decision 2026-11-18): every piece of
  * Rockingest work is finished, a genuine source gap needs a verified omission, and approach geometry carries
  * Valhalla comparisons. Earlier versions remain decodable history. */
-export const CLIMB_RULES_VERSION=5;
+/** Rules 6 (approach derivations, 2026-11-19): the owner computes every approach's distance, steepness, exposure and each
+ * sector's preferred approach. A producer no longer ranks approaches; its classification is optional and counts only as
+ * source-stated claims; a sector may state that its source gives no approach (approachNotStated). The owner accepts
+ * rules 5 too while the producer moves over: rules 6 only relaxes rules 5, so a rules-5 delivery meets it. */
+export const CLIMB_RULES_VERSION=6;
+export const ACCEPTED_CLIMB_RULES:readonly number[]=[5,6];
 export const RockSuiteRecordSchema=z.object({id:RecordIdSchema,revision:z.number().int().positive().safe(),
   fields:RecordFieldsSchema,aliases:z.array(RecordIdSchema).max(4096),evidenceIds:z.array(RecordIdSchema).max(4096),
   publicationDate:PublicationDateSchema.nullable().optional(),
@@ -52,7 +57,7 @@ export function protectedClimbContext(states:ReadonlyMap<string,RecordState>,sou
   return protectedIds;
 }
 export const ClimbAssemblySchema=z.object({id:Uuid,recipe:z.string().min(1).max(200),dependencySha256:Sha,
-  rulesVersion:z.union([z.literal(2),z.literal(3),z.literal(4),z.literal(5)]).optional(),
+  rulesVersion:z.union([z.literal(2),z.literal(3),z.literal(4),z.literal(5),z.literal(6)]).optional(),
   completedAt:z.string().datetime({offset:true}),assessmentIds:z.array(Uuid).max(4096),
 }).strict();
 /** References prove decisions; they contain no source observations to interpret. */
@@ -97,7 +102,7 @@ export const RockSuiteClimbDeliverySchema=z.object({
 }).strict().superRefine((delivery,ctx)=>{
   const issue=(message:string)=>ctx.addIssue({code:'custom',message});
   // Rules 5 checks completeness itself, with a named reason (validateCurrentClimbDelivery).
-  const coded=delivery.operation==='UPSERT'&&delivery.assembly.rulesVersion===CLIMB_RULES_VERSION;
+  const coded=delivery.operation==='UPSERT'&&ACCEPTED_CLIMB_RULES.includes(delivery.assembly.rulesVersion??0);
   if((delivery.schemaVersion===2)!==(delivery.contract==='rocksuite.source-contribution.v2'))issue('Source contribution contract/version mismatch');
   if(delivery.operation==='UPSERT'&&(!delivery.approvals.length||delivery.withdrawal)||delivery.operation==='WITHDRAW'&&!delivery.withdrawal)issue('A source withdrawal requires its own authorization');
   const records=new Map<string,ClimbingRecord>();
@@ -204,7 +209,7 @@ export function validateCurrentClimbDelivery(raw:unknown):RockSuiteClimbDelivery
   const require=(condition:unknown,reason:string)=>{if(!condition)throw new ClimbRulesRefusal(reason);};
   require(delivery.contract==='rocksuite.source-contribution.v2','source_contribution_v2_required');
   if(delivery.operation==='WITHDRAW')return delivery;
-  require(delivery.assembly.rulesVersion===CLIMB_RULES_VERSION,'climb_preparation_rules_required');
+  require(ACCEPTED_CLIMB_RULES.includes(delivery.assembly.rulesVersion??0),'climb_preparation_rules_required');
   const records=new Map(delivery.records.map(r=>[r.id,r.fields]));
   const climb=records.get(delivery.climbId)!,details=climb.climb!;
   // Complete climbs only: unfinished work is a producer blocker, never a delivered state.
@@ -243,9 +248,12 @@ export function validateCurrentClimbDelivery(raw:unknown):RockSuiteClimbDelivery
         require(a.complete===(!a.missing.length),'sector_access_completeness_conflict');
         require(a.parkingIds.every(p=>records.get(p)?.kind==='PARKING')&&
           a.approachIds.every(p=>records.get(p)?.kind==='APPROACH'&&records.get(p)?.sectorId===id),'sector_access_references_invalid');
+        // Rules 6: a source that gives the parking but states no walk (boulders by the lot, Praia da Adraga) is complete
+        // with its verified NOT_STATED verdict; the owner computes the walk.
+        if(r.approachNotStated)require(r.approachNotStated.evidenceIds.every(e=>evidence.has(e))&&!a.approachIds.length,'approach_not_stated_evidence_required');
         if(a.complete){
-          require(a.parkingIds.length&&a.approachIds.length,'complete_sector_access_required');
-          require(a.approachIds.some(p=>{
+          require(a.parkingIds.length&&(a.approachIds.length||r.approachNotStated),'complete_sector_access_required');
+          if(a.approachIds.length)require(a.approachIds.some(p=>{
             const approach=records.get(p)!,parking=approach.parkingId?records.get(approach.parkingId):undefined;
             const first=records.get(approach.segmentIds[0]??'')?.line?.coordinates[0];
             const last=records.get(approach.segmentIds.at(-1)??'')?.line?.coordinates.at(-1);
@@ -275,8 +283,9 @@ export function validateCurrentClimbDelivery(raw:unknown):RockSuiteClimbDelivery
         require(segment?.pathSections?.length&&segment.pathSections.every(s=>s.mode==='FREE'?s.path:s.connectors.every(c=>c.path)),
           'shared_guide_trail_binding_required');
       }
-      require(r.approachClassification,'approach_classification_required');
-      const c=r.approachClassification!;
+      // Rules 6: a classification is optional (source-stated claims only); when present it stays bound to its evidence.
+      if(r.approachClassification){
+      const c=r.approachClassification;
       require(delivery.assembly.assessmentIds.includes(c.assessmentId),'approach_assessment_required');
       require([...c.distance.evidenceIds,...c.steepness.evidenceIds,...c.exposure.evidenceIds].every(e=>evidence.has(e)),
         'approach_classification_evidence_required');
@@ -286,9 +295,10 @@ export function validateCurrentClimbDelivery(raw:unknown):RockSuiteClimbDelivery
       require((metres===null?c.distance.metres===null:c.distance.metres!==null&&Math.abs(c.distance.metres-metres)<0.01)&&
         c.distance.basis===(line?(r.segmentIds.some(id=>hasEstimatedSection(records.get(id)?.pathSections))?'ESTIMATED_GEOMETRY':'GEOMETRY'):metres?'SOURCE_STATED':'UNKNOWN')&&
         c.distance.stars===(metres===null?null:metres<=500?3:metres<=2000?2:1),'approach_distance_mismatch');
-      require(JSON.stringify([...c.preference.candidateIds].sort())===JSON.stringify(approaches)&&
-        r.approachPreference?.preferred===c.preference.preferred&&r.approachPreference.tier===c.preference.rank,
-        'approach_preference_binding');
+      // A stated preference ("recommended", "main access") is bound to the guide's evidence; a ranking is never a claim.
+      if(c.preference.policy==='SOURCE_STATED')require(c.preference.preferred&&c.preference.candidateIds.length&&
+        c.preference.candidateIds.every(e=>evidence.has(e)),'approach_stated_preference_evidence_required');
+      }
     }
     for(const media of r.media)if(media.kind==='PHOTO'){
       if(media.imageView?.role==='ORIGINAL'){
@@ -302,16 +312,11 @@ export function validateCurrentClimbDelivery(raw:unknown):RockSuiteClimbDelivery
       require(media.preparation!.sourceId===delivery.sourceId&&delivery.sources.some(s=>s.sourceDocumentId===media.preparation!.sourceDocumentId),'topo_source_binding');
     }
   }
-  if(approaches.length)require(approaches.filter(id=>records.get(id)?.approachClassification?.preference.preferred).length===1,
-    'one_preferred_approach_required');
-  const uncertainty=approaches.some(id=>{const c=records.get(id)!.approachClassification!;return c.distance.metres===null||
-    c.exposure.rating==='UNKNOWN'||c.steepness.rating==='UNKNOWN';});
-  const ranked=[...approaches].sort((a,b)=>{const x=records.get(a)!.approachClassification!,y=records.get(b)!.approachClassification!;
-    return ['LOW','MODERATE','HIGH','UNKNOWN'].indexOf(x.exposure.rating)-['LOW','MODERATE','HIGH','UNKNOWN'].indexOf(y.exposure.rating)||
-      ['GENTLE','MODERATE','STEEP','UNKNOWN'].indexOf(x.steepness.rating)-['GENTLE','MODERATE','STEEP','UNKNOWN'].indexOf(y.steepness.rating)||
-      (x.distance.metres??Infinity)-(y.distance.metres??Infinity)||a.localeCompare(b);});
-  ranked.forEach((id,index)=>{const p=records.get(id)!.approachClassification!.preference;
-    require(p.rank===index+1&&p.preferred===(index===0)&&p.uncertain===uncertainty,'approach_preference_calculation_mismatch');});
+  // Rules 6 dropped one_preferred_approach_required, approach_preference_binding and approach_preference_calculation_mismatch:
+  // the owner decides each sector's preferred approach (approach-preference.ts). At most one walk can be stated preferred.
+  const stated=approaches.filter(id=>{const p=records.get(id)?.approachClassification?.preference;return p?.policy==='SOURCE_STATED'&&p.preferred;})
+    .map(id=>records.get(id)!.sectorId);
+  require(new Set(stated).size===stated.length,'one_stated_preferred_approach');
   assertImportedBoundaries(delivery.records.map(r=>ClimbingRecordSchema.parse({...r.fields,id:r.id,revision:r.revision})));
   return delivery;
 }

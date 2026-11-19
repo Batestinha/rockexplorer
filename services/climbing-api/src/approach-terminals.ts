@@ -32,7 +32,9 @@ export type TerminalPlanEntry={approachId:string;sectorId:string;outcome:Approac
 export type ImportedFinding='STARTS_INSIDE'|'NO_BORDER'|'OUTSIDE_COVERAGE'|'NO_ROUTE_BEYOND_BOUND'|'ROUTE_TOO_LONG'|'INVALID_PLAN';
 export type TerminalPlan={changed:Map<string,RecordState>;created:Set<string>;entries:TerminalPlanEntry[];parkings:{parkingId:string;distanceMetres:number|null;covered:boolean}[];
   /** Imported approaches whose end needs Valhalla, which did not answer: left unchanged, and the pass is retried. */
-  deferred:string[]};
+  deferred:string[];
+  /** The owner's computed approaches for sectors whose source states none (computed-approaches.ts). */
+  computed?:import('./computed-approaches.js').ComputedApproachEntry[]};
 type Router=Pick<ImportApproachNetwork,'forLines'>&Partial<Pick<ImportApproachNetwork,'authoredTrails'|'evidence'>>;
 /** A definite Valhalla NO_ROUTE may still be bridged by a dashed, straight estimated connector up to this length;
  * beyond it the end stays short with a finding (user 2026-11-18 rule (e), 2026-11-10 plausibility bound). */
@@ -52,7 +54,7 @@ const box=(line:readonly (readonly number[])[])=>line.reduce<[number,number,numb
 const near=(b:readonly number[],p:readonly number[],metres:number)=>{const dy=metres/111_320,dx=dy/Math.max(.1,Math.cos(p[1]!*Math.PI/180));
   return p[0]!>=b[0]!-dx&&p[0]!<=b[2]!+dx&&p[1]!>=b[1]!-dy&&p[1]!<=b[3]!+dy;};
 
-function extensionFields(approach:ClimbingRecord,sectorName:string,line:Point[],extensionId:string,outlineSha256:string,
+export function extensionFields(approach:ClimbingRecord,sectorName:string,line:Point[],extensionId:string,outlineSha256:string,
   sections?:ApproachSection[],freeConnectors?:Point[][],valhalla?:{comparison:TraceComparison;estimated:boolean}):RecordFields{
   // The source is the deterministic owner rule, not a human survey. Epoch is the existing UNKNOWN-source
   // sentinel; never stamp the wall clock during planning (that would rewrite unchanged records on every pass).

@@ -132,7 +132,7 @@ try{
         mode==='apply'?await runApproachTerminalPass(pool,store,approachNetwork):await store.approachTerminals(approachNetwork,{apply:false});
       const count=(key:'outcome'|'route')=>pass.plan.entries.reduce<Record<string,number>>((o,e)=>(o[String(e[key])]=(o[String(e[key])]??0)+1,o),{});
       console.info(JSON.stringify({mode,through:pass.through,mutationId:pass.mutationId,stale:pass.stale,approaches:pass.plan.entries.length,
-        changedRecords:pass.plan.changed.size,createdExtensions:pass.plan.created.size,outcomes:count('outcome'),routes:count('route'),entries:pass.plan.entries,parkings:pass.plan.parkings}));
+        changedRecords:pass.plan.changed.size,createdExtensions:pass.plan.created.size,outcomes:count('outcome'),routes:count('route'),entries:pass.plan.entries,parkings:pass.plan.parkings,computed:pass.plan.computed}));
     }else if(command==='obsolete-records'){
       // `obsolete-records preview|apply`: the automatic LEGACY_PIPELINE pass, run once by hand (the flip check's preview).
       const mode=z.enum(['preview','apply']).parse(process.argv[3]);

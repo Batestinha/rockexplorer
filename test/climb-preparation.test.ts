@@ -53,7 +53,7 @@ describe('current climb preparation gate',()=>{
   const human=newHumanRecord({...p.records.at(-1)!.fields,id:'human-climb',revision:1});states.set(human.record.id,human);
   const kept=planSourceWithdrawal(states,p.sourceId);expect([...kept.changed.keys()]).toEqual(['climb']);expect(kept.protectedIds).toEqual(['area','region','rock','sector']);
  });
- it('validates delivered metres and ranks lower exposure ahead of a shorter exposed approach',()=>{
+ it('validates delivered metres; a producer ranking is no longer checked (rules 6: the owner decides the preferred approach)',()=>{
   const p=preparedDelivery(),sector=p.records.find(r=>r.id==='sector')!,ids=['long-low','short-high'];
   for(const [i,id] of ids.entries()){
    const assessmentId=randomUUID();p.assembly.assessmentIds.push(assessmentId);
@@ -75,6 +75,6 @@ describe('current climb preparation gate',()=>{
   p.records.at(-1)!.fields.approachClassification!.distance.metres=20;expect(()=>validateCurrentClimbDelivery(p)).toThrow('distance_mismatch');
   p.records.at(-1)!.fields.approachClassification!.distance.metres=100;
   p.records.at(-1)!.fields.approachClassification!.preference.rank=1;
-  p.records.at(-1)!.fields.approachPreference!.tier=1;expect(()=>validateCurrentClimbDelivery(p)).toThrow('calculation_mismatch');
+  p.records.at(-1)!.fields.approachPreference!.tier=1;expect(()=>validateCurrentClimbDelivery(p)).not.toThrow();
  });
 });

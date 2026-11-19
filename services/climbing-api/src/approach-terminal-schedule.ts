@@ -14,8 +14,11 @@ export const TERMINAL_SCOPE='approaches';
 export type TerminalSchedule={debounceMs:number;spacingMs:number;maxWaitMs:number;pollMs:number};
 export const TERMINAL_SCHEDULE:TerminalSchedule={debounceMs:30_000,spacingMs:120_000,maxWaitMs:300_000,pollMs:30_000};
 // A sector matters only when its outline moved (the outline reconciler's revision), not for its media or text.
+// A sector that states no approach (or has the owner's computed walk, so its verdict may have been withdrawn) needs the
+// computed-approach planner too; the uncorrelated set is built at most once per poll, and only when a sector changed.
 const RELEVANT=`c.sequence>$1 AND (c.state->'record'->>'kind' IN ('APPROACH','PATH_SEGMENT','PARKING')
-  OR c.state->'record'->>'kind'='SECTOR' AND c.actor='service:rockexplorer:outline-reconciler')`;
+  OR c.state->'record'->>'kind'='SECTOR' AND (c.actor='service:rockexplorer:outline-reconciler' OR c.state->'record' ? 'approachNotStated'
+    OR c.state->'record'->>'id' IN (SELECT a.state->'record'->>'sectorId' FROM climbing.records a WHERE a.state->'record' ? 'computedApproach')))`;
 /** Approach derivations follow the same writes, the terminal pass's included, but not their own. A new pinned DTM is a new
  * scope, seeded by the release's reviewed apply, so every metric is recomputed against it once. */
 const DERIVATIONS_RELEVANT=`${RELEVANT} AND c.actor<>'${APPROACH_DERIVATIONS_ACTOR}'`;

@@ -177,6 +177,8 @@ export const portuguese:Record<string,string>={
  "Imported sources":"Fontes importadas",
  "Other sources":"Outras fontes",
  "Not recorded":"Não registado",
+ "Computed":"Calculado",
+ "Calculated by Rockexplorer from the walk and the terrain":"Calculado pelo Rockexplorer a partir do percurso e do terreno",
  "No":"Não",
  "Yes":"Sim",
  "Website":"Website",

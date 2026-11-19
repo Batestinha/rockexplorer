@@ -1,3 +1,4 @@
+import {z} from 'zod';
 import {approachMetres,type ApproachCoordinate} from './approach-network.js';
 
 /** Approach metrics the owner derives from the stored walk and the terrain (2026-11-19).
@@ -106,3 +107,20 @@ export function toblerSeconds(points:readonly ApproachElevationPoint[],heights:r
   }
   return seconds;
 }
+
+/** Terrain-derived metrics of an approach's stored walk, with the basis they were computed from. */
+export const ApproachMetricsSchema=z.object({schemaVersion:z.literal(1),
+  distanceMetres:z.number().finite().positive().max(100_000),
+  elevation:z.object({status:z.enum(['COMPLETE','PARTIAL','UNAVAILABLE']),ascentMetres:z.number().finite().nonnegative().nullable(),
+    descentMetres:z.number().finite().nonnegative().nullable(),steepestGradePercent:z.number().finite().nonnegative().optional(),
+    gradeWindowMetres:z.number().finite().positive().optional(),sampledFraction:z.number().min(0).max(1)}).strict(),
+  steepnessStars:z.union([z.literal(1),z.literal(2),z.literal(3)]).nullable(),
+  exposure:z.object({rating:z.enum(['LOW','MODERATE','HIGH','UNKNOWN']),highMetres:z.number().finite().nonnegative(),
+    moderateMetres:z.number().finite().nonnegative(),sampledFraction:z.number().min(0).max(1)}).strict(),
+  safetyStars:z.union([z.literal(1),z.literal(2),z.literal(3)]).nullable(),
+  toblerSeconds:z.number().finite().nonnegative().nullable(),
+  basis:z.object({method:z.literal('APPROACH_DERIVATIONS_V1'),demSourceId:z.string().min(1).max(240).nullable(),
+    demSha256:z.string().regex(/^[a-f0-9]{64}$/u).nullable(),slopeMethod:z.enum(['LIDAR_SLOPE','DTM_DERIVED_10M']).nullable(),
+    walkSha256:z.string().regex(/^[a-f0-9]{64}$/u)}).strict(),
+}).strict();
+export type ApproachMetrics=z.infer<typeof ApproachMetricsSchema>;

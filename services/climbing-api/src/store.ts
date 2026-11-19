@@ -38,6 +38,7 @@ import {sourceReview} from '../../../dist/climbing/source-review.js';
 import {sectorOutlines,outlinesMayChange,markOutlinesDirty} from './sector-outlines.js';
 import {refreshImportFindings,listImportFindings} from './import-findings.js';
 import {ClimbingSharingSchema} from '../../../dist/climbing/sharing.js';
+import {planComputedApproaches} from './computed-approaches.js';
 import {planApproachDerivations,APPROACH_DERIVATIONS_ACTOR,APPROACH_DERIVATIONS_DECISION,type DerivationPlan} from './approach-derivations.js';
 import type {TerrainSampler} from './terrain-sampler.js';
 import {planApproachTerminals,detachBrokenExtensions,APPROACH_TERMINAL_ACTOR,APPROACH_TERMINAL_DECISION,type PublishedOutline,type TerminalPlan} from './approach-terminals.js';
@@ -1248,6 +1249,10 @@ export class ClimbingStore{
         ...(router.authoredTrails?{authoredTrails:router.authoredTrails.bind(router)}:{}),
         evidence:(sourceId:string,raw:unknown)=>router.evidence!(sourceId,raw,{record:false})}:router;
       const plan=await planApproachTerminals(graph,outlines,planning,options.only);
+      // Sectors whose source states no approach get the owner's computed walk (Praia da Adraga), on the same boundary.
+      const computed=await planComputedApproaches(graph,outlines,planning,options.only);
+      for(const [id,next] of computed.changed)plan.changed.set(id,next);for(const id of computed.created)plan.created.add(id);
+      plan.deferred.push(...computed.deferred);plan.computed=computed.entries;
       if(!options.apply||!plan.changed.size)return {plan,through,mutationId:null,stale:false};
       await client.query('BEGIN');await client.query("SET LOCAL statement_timeout='30s'");
       await client.query("SELECT pg_advisory_xact_lock(hashtextextended('climbing:write',0))");
@@ -1255,6 +1260,7 @@ export class ClimbingStore{
       const read=new Set<string>();
       for(const id of plan.changed.keys()){const state=graph.get(id);read.add(id);
         if(state?.record.kind==='APPROACH'){if(state.record.sectorId)read.add(state.record.sectorId);for(const s of state.record.segmentIds)read.add(s);}}
+      for(const entry of computed.entries)if(computed.changed.has(entry.approachId)){read.add(entry.sectorId);if(entry.parkingId)read.add(entry.parkingId);}
       const moved=[...read].some(id=>graph.get(id)?.record.revision!==current.get(id)?.record.revision);
       const outlineNow=new Map((await client.query<{record_id:string;shape_sha256:string}>('SELECT record_id,shape_sha256 FROM climbing.outline_shapes WHERE scope=$1 AND record_id=ANY($2::text[])',
         [outlineScopeKey(REPLICA_OUTLINE_SCOPE),[...read]])).rows.map(row=>[row.record_id,row.shape_sha256]));

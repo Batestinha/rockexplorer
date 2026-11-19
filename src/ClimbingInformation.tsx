@@ -32,6 +32,9 @@ export function ClimbingInformation({kind,characteristics,information,section,so
   const parsed=CharacteristicMutationValueSchema.safeParse({key:value.key,valueSchemaVersion:value.valueSchemaVersion,value:value.value});
   return parsed.success?[parsed.data]:[];
  }):[];
+ // Approach derivations (2026-11-19): a value the owner computed from the walk and the terrain is labelled as computed.
+ const derived=new Set(Array.isArray(characteristics)?characteristics.flatMap((raw:unknown)=>raw&&typeof raw==='object'&&
+  (raw as Record<string,unknown>).resolution==='DERIVED'?[String((raw as Record<string,unknown>).key)]:[]):[]);
  const details=RecordInformationSchema.safeParse(information).data;
  const keys=section==='climbing'?CLIMBING_CHARACTERISTICS:section==='access'?ACCESS_CHARACTERISTICS:section==='sources'?values.map(v=>v.key):[];
  const fields:RecordInformationField[]=section==='climbing'?['equipment','descents']:section==='access'?['accessRules']:section==='history'?['history']:['accessRules','history','equipment','descents'];
@@ -65,7 +68,8 @@ export function ClimbingInformation({kind,characteristics,information,section,so
    if(!value)return null;
    return <section key={key} aria-label={t(characteristicLabels[key])}><div className="rockexplorer-information-heading"><h5>{t(characteristicLabels[key])}</h5>{action}</div>
     {value&&'observations' in value.value?<ul>{value.value.observations.map((observation,index)=><li key={index}><p>{observation.text}</p>{qualifications(observation)}{provenance(observation)}</li>)}</ul>:
-     value?<CharacteristicTags values={[value]}/>:<Typography.Text type="secondary">{t('Not recorded')}</Typography.Text>}
+     value?<><CharacteristicTags values={[value]}/>{derived.has(key)?<small title={t('Calculated by Rockexplorer from the walk and the terrain')}>{t('Computed')}</small>:null}</>:
+      <Typography.Text type="secondary">{t('Not recorded')}</Typography.Text>}
    </section>;
   })}
   {fields.map(field=>{
