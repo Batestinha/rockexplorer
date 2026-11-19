@@ -1248,7 +1248,7 @@ export class ClimbingStore{
       const planning=router&&!options.apply&&router.evidence?{...router,forLines:router.forLines.bind(router),
         ...(router.authoredTrails?{authoredTrails:router.authoredTrails.bind(router)}:{}),
         evidence:(sourceId:string,raw:unknown)=>router.evidence!(sourceId,raw,{record:false})}:router;
-      const plan=await planApproachTerminals(graph,outlines,planning,options.only);
+      const plan=await planApproachTerminals(graph,outlines,planning,options.only,{wayDistance:options.computed===true||!options.apply});
       // Sectors whose source states no approach get the owner's computed walk (Praia da Adraga), on the same boundary.
       // Only once its readers are checked (CLIMBING_APPROACH_DERIVATIONS); a preview always shows it, writing nothing.
       const computed=options.computed||!options.apply?await planComputedApproaches(graph,outlines,planning,options.only):

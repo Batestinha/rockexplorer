@@ -7164,6 +7164,17 @@
                 "covered": {
                   "type": "boolean"
                 },
+                "wayDistanceMetres": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
                 "networkReleaseId": {
                   "type": "string",
                   "minLength": 1,

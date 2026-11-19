@@ -106,7 +106,9 @@ export type ImportApproachRouter={binding:ApproachNetworkBinding;
   connect(from:ApproachCoordinate,to:ApproachCoordinate,radiusMetres:number):{coordinates:ApproachCoordinate[];distanceMetres:number;sections?:ApproachSection[]}|undefined;
   toOutline?(from:ApproachCoordinate,polygon:SectorPolygon,radiusMetres:number,maximumMetres:number):{coordinates:ApproachCoordinate[];distanceMetres:number;sections?:ApproachSection[]}|undefined;
   /** The nearest point on a mapped way (a drivable road when `drivable`) within `radiusMetres`, or nothing. */
-  nearest(point:ApproachCoordinate,radiusMetres:number,drivable:boolean):{coordinate:ApproachCoordinate;distanceMetres:number;highway:string}|undefined};
+  nearest(point:ApproachCoordinate,radiusMetres:number,drivable:boolean):{coordinate:ApproachCoordinate;distanceMetres:number;highway:string}|undefined;
+  /** Whether this run holds every shard the point lies in: without them `nearest` knows nothing (it is not "no way"). */
+  holds?(point:ApproachCoordinate):boolean};
 type Log=(event:Record<string,unknown>)=>void;
 /** The same selection bounds Rockdev applies to one Follow section, per imported line; one run of the projection keeps at most a Rockdev selection of shard bytes. */
 const LINE_SHARDS=256,LINE_BYTES=64*1024**2,MANIFESTS=4,PREPARED=4,ANSWER_BYTES=64*1024**2;
@@ -296,6 +298,9 @@ export class ImportApproachNetwork{
           return mappedApproachOutlineRoute({shards:held.shards,binding:binding!},from,polygon,radiusMetres,maximumMetres,{prepared:held.network});
         });
       }catch(error){if(!(error instanceof ApproachSnapError))log({event:'climbing-approach-outline-unrouted',reason:reason(error)});return undefined;}
+    },holds(point){
+      const descriptors=ImportApproachNetwork.descriptors(manifest,[point,point]);
+      return descriptors.length>0&&descriptors.every(d=>held.has(`${releaseId}:${d.shardId}`));
     },nearest(point,radiusMetres,drivable){
       try{
         const held=selection([point,point]);if(!held)return undefined;

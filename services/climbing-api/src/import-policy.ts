@@ -29,6 +29,9 @@ export const HOLDING_CODES:ReadonlySet<ImportFindingCode>=new Set<ImportFindingC
   'sector_without_boulders','container_without_content','parking_inside_sector','parking_far_from_sectors','parking_off_road']);
 /** A parking farther than this from every way cars can use is not a parking: reported for review. */
 export const PARKING_ROAD_METRES=150;
+/** User 2026-11-19 (Sintra P2, 50 m into the forest): "if they land outside the immediate vicinity roads and paths that should
+ * be a quality flag ... path or road of course". A parking further than this from any mapped way is held for review. */
+export const PARKING_WAY_METRES=25;
 /** A parking this far from every sector it serves is not where people park for them: reported for review. */
 export const PARKING_PLAUSIBLE_METRES=5000;
 export type ImportFinding={recordId:string;code:ImportFindingCode;detail:Record<string,unknown>};
@@ -182,8 +185,11 @@ export function evaluateImportPolicy(states:ReadonlyMap<string,RecordState>):Imp
         if(nearest>PARKING_PLAUSIBLE_METRES)note(record,'parking_far_from_sectors',{nearestMetres:Math.round(nearest)});}
       const road=record.parkingRoad;
       // Only where the network maps ways here: an uncovered area says nothing about the parking.
-      if(road?.covered&&(road.distanceMetres===null||road.distanceMetres>PARKING_ROAD_METRES))
-        note(record,'parking_off_road',{distanceMetres:road.distanceMetres===null?null:Math.round(road.distanceMetres),searchedMetres:road.searchedMetres});
+      // Where the any-way distance is measured it decides (road or path within 25 m); before that, the drivable road at 150 m.
+      if(road?.covered&&(road.wayDistanceMetres!==undefined?road.wayDistanceMetres===null||road.wayDistanceMetres>PARKING_WAY_METRES:
+        road.distanceMetres===null||road.distanceMetres>PARKING_ROAD_METRES))
+        note(record,'parking_off_road',{distanceMetres:road.distanceMetres===null?null:Math.round(road.distanceMetres),searchedMetres:road.searchedMetres,
+          ...(road.wayDistanceMetres!==undefined?{wayDistanceMetres:road.wayDistanceMetres===null?null:Math.round(road.wayDistanceMetres)}:{})});
     }
   }
   // Every approach, imported or drawn: one whose end the owner could not bring onto its sector's outline is reviewed.

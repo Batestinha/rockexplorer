@@ -2,7 +2,7 @@ import {randomUUID} from 'node:crypto';
 import {describe,it,expect} from 'vitest';
 import {sourceRecordContribution,type CurrentSourceFact} from '../src/source-record.js';
 import {sourcePayload} from './source-fixtures.js';
-import {evaluateImportPolicy,PARKING_PLAUSIBLE_METRES,PARKING_ROAD_METRES} from '../src/import-policy.js';
+import {evaluateImportPolicy,PARKING_PLAUSIBLE_METRES,PARKING_ROAD_METRES,PARKING_WAY_METRES} from '../src/import-policy.js';
 import {planApproachTerminals} from '../src/approach-terminals.js';
 import {ClimbingRecordSchema,type ClimbingRecord} from '../../../src/climbing/model.js';
 import type {RecordState} from '../../../src/climbing/record-state.js';
@@ -60,6 +60,27 @@ describe('parking plausibility',()=>{
     const policy=evaluateImportPolicy(new Map([off,none,uncovered,on].map(r=>[r.id,imported(r)])));
     const held=(id:string)=>policy.held.get(id)??[];
     expect(held('off')).toContain('parking_off_road');expect(held('none')).toContain('parking_off_road');expect(held('on')).not.toContain('parking_off_road');expect(held('uncovered')).not.toContain('parking_off_road');
+  });
+  it('holds a parking more than 25 m from any road or path once that distance is measured (Sintra P2, user 2026-11-19)',()=>{
+    const road=(way:number|null,drivable:number|null)=>({distanceMetres:drivable,searchedMetres:1000,covered:true,networkReleaseId:'r',wayDistanceMetres:way});
+    const forest=base('forest','PARKING',{parentId:'area',spatial:point(-9,38.5),parkingRoad:road(50,12)});
+    const track=base('track','PARKING',{parentId:'area',spatial:point(-9,38.5),parkingRoad:road(8,400)});
+    const nothing=base('nothing','PARKING',{parentId:'area',spatial:point(-9,38.5),parkingRoad:road(null,null)});
+    const policy=evaluateImportPolicy(new Map([forest,track,nothing].map(r=>[r.id,imported(r)])));
+    const held=(id:string)=>policy.held.get(id)??[];
+    expect(held('forest')).toContain('parking_off_road');expect(held('nothing')).toContain('parking_off_road');expect(held('track')).not.toContain('parking_off_road');
+    expect(PARKING_WAY_METRES).toBe(25);
+  });
+  it('never stores "no way" from a shard the run did not hold, and measures such a parking again',async()=>{
+    // Place P1 lies ON the EN247-3 yet read "no way within 1 km": its shard was beyond the run's budget.
+    const parking=base('p1','PARKING',{parentId:'area',spatial:point(-9,38.5),parkingRoad:{distanceMetres:null,searchedMetres:1000,covered:false,networkReleaseId:'release-1'}});
+    let holds=false;
+    const router={forLines:async()=>({binding:{releaseId:'release-1',manifestSha256:'a'.repeat(64)},route:()=>undefined,connect:()=>undefined,holds:()=>holds,
+      nearest:(_p:unknown,_r:number,drivable:boolean)=>holds?{coordinate:[-9,38.50001] as [number,number],distanceMetres:drivable?1.2:1.2,highway:'secondary'}:undefined})} as never;
+    const graph=new Map([[parking.id,imported(parking)]]);
+    expect((await planApproachTerminals(graph,new Map(),router)).changed.size).toBe(0);
+    holds=true;const plan=await planApproachTerminals(graph,new Map(),router,undefined,{wayDistance:true});
+    expect(plan.changed.get('p1')!.record.parkingRoad).toEqual({distanceMetres:1.2,searchedMetres:1000,covered:true,networkReleaseId:'release-1',wayDistanceMetres:1.2});
   });
   it('measures each parking against the pinned way network once, and again only when it changes',async()=>{
     const parking=base('park','PARKING',{parentId:'area',spatial:point(-9,38.5)});

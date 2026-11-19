@@ -1543,6 +1543,10 @@ by 18 m with every rating UNKNOWN. Praia da Adraga's guide gives the parking and
   guide states no approach)" (`computedApproach.method COMPUTED_FROM_PARKING_V1`). It follows Valhalla's path from the parking to the
   nearest border point (≤3 km), or a dashed estimated connector over a definite NO_ROUTE ≤150 m. A person's edit adopts it; a
   source walk or a withdrawn verdict retires it. It runs inside the terminal pass, on the same optimistic write boundary.
+- **Parking road check** (Sintra, user 2026-11-19: "if they land outside the immediate vicinity roads and paths that should be a
+  quality flag ... path or road of course").
+  - `parkingRoad` is never written from a shard the run did not hold. Place P1 lies on the EN247-3 yet read "no way within 1 km". A stored `covered:false` is measured again.
+  - Behind the derivations flag, `parkingRoad.wayDistanceMetres` records the nearest mapped way of any kind. `parking_off_road` then holds a parking more than 25 m from a road or path (`PARKING_WAY_METRES`). Until it is measured, the old 150 m drivable-road rule stands.
 - **Contract: rules 6** (`CLIMB_RULES_VERSION=6`; rules 5 still accepted, since 6 only relaxes 5).
   - Dropped: `one_preferred_approach_required`, `approach_preference_binding` and `approach_preference_calculation_mismatch`.
   - A producer classification is optional, as source-stated claims only.

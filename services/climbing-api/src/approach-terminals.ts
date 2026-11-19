@@ -119,7 +119,7 @@ const beforeOf=(terminal:ApproachTerminal|undefined)=>terminal?{outcome:terminal
   route:terminal.route,gapMetres:terminal.gapMetres===null?null:Math.round(terminal.gapMetres*10)/10,extension:Boolean(terminal.extensionId)}:null;
 
 export async function planApproachTerminals(graph:ReadonlyMap<string,RecordState>,outlines:ReadonlyMap<string,PublishedOutline>,
-  router:Router|undefined,only?:ReadonlySet<string>):Promise<TerminalPlan>{
+  router:Router|undefined,only?:ReadonlySet<string>,features:{wayDistance?:boolean}={}):Promise<TerminalPlan>{
   const changed=new Map<string,RecordState>(),created=new Set<string>(),entries:TerminalPlanEntry[]=[],parkings:TerminalPlan['parkings']=[],deferred:string[]=[];
   // Only independent authored portions can supply a trail continuation. Source/free connector geometry is
   // not mapped trail evidence; pedestrian access is checked before using any portion.
@@ -222,12 +222,18 @@ export async function planApproachTerminals(graph:ReadonlyMap<string,RecordState
     // The release is read from a one-point probe (cached shards), so unchanged parkings cost nothing.
     const first=candidates[0]?.record.spatial.point?.coordinates as ApproachCoordinate|undefined;
     const release=first?(await router.forLines([[first,first]]))?.binding.releaseId:undefined;
-    const due=candidates.filter(state=>!state.derivations?.parkingRoad||state.derivations.parkingRoad.networkReleaseId!==release);
+    // Measured again: a new release; a "no way" that may have come from a shard the run skipped (11-19 Sintra: Place P1 lies
+    // ON the EN247-3 yet read "no way within 1 km"); and, once its readers are checked, a parking without its any-way distance.
+    const due=candidates.filter(state=>{const road=state.derivations?.parkingRoad;
+      return !road||road.networkReleaseId!==release||!road.covered||features.wayDistance===true&&road.wayDistanceMetres===undefined;});
     const network=release&&due.length?await router.forLines(due.flatMap(state=>box(state.record.spatial.point!.coordinates as ApproachCoordinate))):undefined;
     if(network)for(const state of due){
       const parking=state.record,p=parking.spatial.point!.coordinates as ApproachCoordinate;
-      const found=network.nearest(p,PARKING_ROAD_SEARCH_METRES,true),covered=Boolean(found||network.nearest(p,PARKING_ROAD_SEARCH_METRES,false));
-      const road={distanceMetres:found?Math.round(found.distanceMetres*10)/10:null,searchedMetres:PARKING_ROAD_SEARCH_METRES,covered,networkReleaseId:network.binding.releaseId};
+      // A shard this run did not hold (its byte or time budget) says nothing: keep what is stored and measure it next pass.
+      if(network.holds&&!network.holds(p))continue;
+      const found=network.nearest(p,PARKING_ROAD_SEARCH_METRES,true),way=network.nearest(p,PARKING_ROAD_SEARCH_METRES,false),covered=Boolean(found||way);
+      const road={distanceMetres:found?Math.round(found.distanceMetres*10)/10:null,searchedMetres:PARKING_ROAD_SEARCH_METRES,covered,networkReleaseId:network.binding.releaseId,
+        ...(features.wayDistance?{wayDistanceMetres:way?Math.round(way.distanceMetres*10)/10:null}:{})};
       if(canonicalValue(state.derivations?.parkingRoad)===canonicalValue(road))continue;
       const next:RecordState={...state,derivations:{...state.derivations,parkingRoad:road}};
       changed.set(parking.id,{...next,record:resolveRecordState(next)});

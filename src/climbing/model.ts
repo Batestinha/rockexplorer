@@ -183,6 +183,9 @@ export const ClimbingRecordSchema=z.object({
   parkingRoad:z.object({distanceMetres:z.number().finite().nonnegative().nullable(),searchedMetres:z.number().positive(),
     /** Whether the pinned network maps any way at all within the search: without one, no distance is known. */
     covered:z.boolean(),
+    /** The nearest mapped way of ANY kind, road or path (user 2026-11-19, Sintra P2: "path or road of course"); null when
+     * none within the search. Written from 2.4.4 (behind CLIMBING_APPROACH_DERIVATIONS). */
+    wayDistanceMetres:z.number().finite().nonnegative().nullable().optional(),
     networkReleaseId:z.string().min(1).max(240)}).strict().optional(),
   /** Owner-written: where this complete approach ends on its sector's published outline (see approach-terminal). */
   approachTerminal:ApproachTerminalSchema.optional(),
