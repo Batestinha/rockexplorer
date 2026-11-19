@@ -1512,7 +1512,8 @@ Shared presentation only. There is no owner API or schema change, so the consume
 `GET /v1/climbing/sources/:id/assembly-snapshot` cost about 4.2 s of owner CPU per call, at about 400 calls an hour from Rockingest. Most of that is loading and parsing every record state.
 
 - **What a snapshot depends on.** A snapshot reads records, aliases and climb heads across the whole owner: boundary containers, sibling closure and media. It reads no clock.
-- **The epoch.** Migration 027 adds `climbing.snapshot_epoch`. Statement triggers on those three tables bump it for every write by any path: mutate, maintenance tools, migrations and direct SQL. It is transactional, so a REPEATABLE READ reader sees the epoch committed with the data it reads.
+- **The epoch.** Migration 027 adds `climbing.snapshot_epoch`. Media, provider media and publications live in record state, so these three tables cover them. Row triggers on the three tables bump it for every write by any path: mutate, maintenance tools, migrations and direct SQL. TRUNCATE has statement triggers. It is transactional, so a REPEATABLE READ reader sees the epoch committed with the data it reads.
+- **No new deadlock.** The row triggers are deferred to commit and bump once per transaction. The epoch row is the last lock a writer takes, held only while it commits, so it cannot close a deadlock cycle with the `climbing:write` advisory lock or row locks. The owner's writers do not retry 40P01.
 - **The ETag.** It is `"as1-" + sha256(logic version, running commit, source, epoch)`. The running commit is `CLIMBING_SOURCE_COMMIT`, set from the image build, so every deploy invalidates client copies.
 - **304.** `If-None-Match` with the current tag answers 304 after one row read, without loading the graph.
 - **Memo.** A repeat without a tag is served from a process-local memo: 4 sources, 64 MiB, cleared on restart.
