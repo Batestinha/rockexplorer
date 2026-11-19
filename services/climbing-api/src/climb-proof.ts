@@ -10,9 +10,16 @@ export class HttpClimbProof implements ClimbProof{
     private readonly transport:typeof fetch=fetch){}
   private async request(provider:Endpoint,path:string,body?:unknown){
     const signal=AbortSignal.timeout(10000);
-    return boundedJson(await this.transport(new URL(path,provider.origin),{method:body===undefined?'GET':'POST',redirect:'error',signal,
-      headers:{authorization:'Bearer '+provider.token,'content-type':'application/json','cache-control':'no-store'},
-      ...(body===undefined?{}:{body:JSON.stringify(body)})}),256*1024,signal);
+    try{
+      return await boundedJson(await this.transport(new URL(path,provider.origin),{method:body===undefined?'GET':'POST',redirect:'error',signal,
+        headers:{authorization:'Bearer '+provider.token,'content-type':'application/json','cache-control':'no-store'},
+        ...(body===undefined?{}:{body:JSON.stringify(body)})}),256*1024,signal);
+    }catch(error){
+      // A seal or receipt that times out or cannot be reached is unavailable evidence (503, retried by the producer),
+      // not an owner failure (11-19 05:06: the first PENDING_COMPLETION withdrawal answered 500).
+      if(error instanceof SourceProofFailure)throw error;
+      throw new SourceProofFailure();
+    }
   }
   async verify(payload:RockSuiteClimbDelivery){
     const payloadSha256=canonicalHash(payload);

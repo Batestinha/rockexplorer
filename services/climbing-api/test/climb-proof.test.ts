@@ -39,4 +39,8 @@ describe('assembled climb authorization and immutable media proof',()=>{
     const f=fixture();f.approvals.verifyReference.mockRejectedValueOnce(Error('Revoked'));
     await expect(f.verifier.verify(f.payload)).rejects.toThrow('Revoked');
   });
+  it('answers a seal timeout as unavailable evidence (503), not an owner failure',async()=>{
+    const f=fixture();f.transport.mockRejectedValueOnce(new DOMException('The operation was aborted due to timeout','TimeoutError'));
+    await expect(f.verifier.verify(f.payload)).rejects.toMatchObject({status:503,message:'Source evidence could not be verified'});
+  });
 });
