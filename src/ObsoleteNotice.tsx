@@ -1,8 +1,8 @@
 import {Alert,Tag} from 'antd';
-import type {ClimbingRecord} from './climbing/model.js';
+import type {ClimbingRecord,Obsolete} from './climbing/model.js';
 import {useExplorerLanguage} from './ExplorerProvider.js';
 
-type Marked=Pick<ClimbingRecord,'obsolete'|'sources'>;
+type Marked={obsolete?:Obsolete|undefined;sources:readonly {sourceId:string;title?:string|null|undefined}[]};
 /** The guides the obsolete contributions came from, by the titles the record carries; the producer otherwise. */
 export function obsoleteSourceName(record:Marked):string|undefined{
   const ids=new Set(record.obsolete?.sourceIds??[]);

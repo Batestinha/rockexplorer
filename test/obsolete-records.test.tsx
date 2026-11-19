@@ -3,6 +3,7 @@ import {randomUUID} from 'node:crypto';
 import {renderToStaticMarkup} from 'react-dom/server';
 import {ExplorerProvider} from '../src/ExplorerProvider.js';
 import {ObsoleteNotice,obsoleteSourceName} from '../src/ObsoleteNotice.js';
+import {UnmappedAccessCards} from '../src/AccessPresentation.js';
 import {clearProducerMark,contribute,editRecord,markProducerUpdate,newHumanRecord,newSourceRecord,releaseProducerMarks,
   resolveRecordState,type Contribution,type RecordState} from '../src/climbing/record-state.js';
 import {ClimbObsoleteNoticeSchema,isLegacyContribution,legacySourceId} from '../src/climbing/obsolete.js';
@@ -133,6 +134,14 @@ describe('obsolete records: presentation',()=>{
     const text=renderToStaticMarkup(<ExplorerProvider t={k=>k} locale="en-GB"><ObsoleteNotice record={announced}/></ExplorerProvider>);
     expect(text).toContain('awaiting an update from Rockingest');expect(text).toContain('Access reading v3');
     expect(renderToStaticMarkup(<ExplorerProvider t={k=>k} locale="en-GB"><ObsoleteNotice record={record()}/></ExplorerProvider>)).toBe('');
+  });
+  it('opens a text-only approach\'s card with the banner, and only that card',()=>{
+    const sector=randomUUID(),html=renderToStaticMarkup(<ExplorerProvider t={k=>k} locale="en-GB"><UnmappedAccessCards access={{parkings:[],approaches:[
+      {id:randomUUID(),name:'From Place P2',notes:'Follow the forest track.',sources:[],sectorId:sector,parkingId:null,obsolete:LEGACY_MARK},
+      {id:randomUUID(),name:'Current approach',notes:'',sources:[],sectorId:sector,parkingId:null}]}}/></ExplorerProvider>);
+    expect(html.match(/Obsolete: awaiting an update from Rockingest/gu)).toHaveLength(1);
+    expect(html.indexOf('Obsolete: awaiting')).toBeLessThan(html.indexOf('Current approach'));
+    expect(html.match(/data-obsolete="true"/gu)).toHaveLength(1);
   });
   beforeEach(()=>setShowObsoleteRecords(true));
 });

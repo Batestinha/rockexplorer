@@ -71,7 +71,8 @@ export function RecordDetails({view,section,imageUrl,onSelect,onRoute,actions}:{
       {view.access.map(access=><AccessCard key={access.id} name={access.name} kind={access.kind==='PARKING'?'parking':'approach'}
         id={`access-${access.kind.toLowerCase()}-${access.id}`}
         {...(onRoute&&access.kind==='PARKING'&&access.spatial.point?{onRoute:()=>onRoute(access.spatial.point!.coordinates)}:{})}
-        {...(onSelect?{onOpen:()=>onSelect(access.id)}:{})}><ObsoleteNotice record={access}/><p style={{whiteSpace:'pre-wrap'}}>{access.description||t('Not recorded')}</p>
+        obsolete={access.obsolete} sources={access.sources}
+        {...(onSelect?{onOpen:()=>onSelect(access.id)}:{})}><p style={{whiteSpace:'pre-wrap'}}>{access.description||t('Not recorded')}</p>
         {view.walks?.[access.id]?<ApproachDirections walk={view.walks[access.id]!}/>:null}
         {access.parkingEstimate?<Tag>{t('Estimated parking')}</Tag>:null}
         <ClimbingInformation kind={access.kind} characteristics={access.characteristics} information={access.information} section="access"/>

@@ -1,3 +1,5 @@
+import {ObsoleteNotice} from './ObsoleteNotice.js';
+import type {Obsolete} from './climbing/model.js';
 import type {ReactNode} from 'react';
 import {Button,Dropdown,Tag} from 'antd';
 import {EllipsisVertical,Navigation} from 'lucide-react';
@@ -9,28 +11,34 @@ import type {UnmappedAccess} from './climbing/access-notes.js';
 export function UnmappedAccessCards({access}:{access:UnmappedAccess}){
  const {t}=useExplorerLanguage();
  return <>
-  {access.approaches.map(approach=><AccessCard key={approach.id} id={`access-path-${approach.id}`} kind="approach" name={approach.name}>
+  {access.approaches.map(approach=><AccessCard key={approach.id} id={`access-path-${approach.id}`} kind="approach" name={approach.name}
+    obsolete={approach.obsolete} sources={approach.sources}>
     <Tag>{t('Route not mapped')}</Tag>
     {approach.notes?<p style={{whiteSpace:'pre-wrap'}}>{approach.notes}</p>:null}
     {approach.estimate?.minutes!=null?<p>{t('Source estimate')}: {approach.estimate.minutes} min</p>:null}
     {approach.estimate?.metres!=null?<p>{t('Source estimate')}: {approach.estimate.metres} m</p>:null}
     {approach.parkingId?<p>{t('Parking')}: {access.parkings.find(p=>p.id===approach.parkingId)?.name??t('See parking details')}</p>:null}
   </AccessCard>)}
-  {access.parkings.map(parking=><AccessCard key={parking.id} id={`access-parking-${parking.id}`} kind="parking" name={parking.name}>
+  {access.parkings.map(parking=><AccessCard key={parking.id} id={`access-parking-${parking.id}`} kind="parking" name={parking.name}
+    obsolete={parking.obsolete} sources={parking.sources}>
     <Tag>{t('Location not mapped')}</Tag>{parking.notes?<p style={{whiteSpace:'pre-wrap'}}>{parking.notes}</p>:null}
   </AccessCard>)}
  </>;
 }
 
 /** Shared parking and approach surface; adapters provide data and permitted actions. */
-export function AccessCard({id,name,kind,children,actions,onOpen,onRoute}:{id?:string;name:string;kind:'parking'|'approach'|'unassigned';
- children?:ReactNode;actions?:readonly ProblemMenuAction[];onOpen?:()=>void;onRoute?:()=>void}){
- const {t}=useExplorerLanguage();return <article id={id} className={`rockexplorer-access-card rockexplorer-access-card--${kind}`} aria-label={name}>
+export function AccessCard({id,name,kind,children,actions,onOpen,onRoute,obsolete,sources}:{id?:string;name:string;kind:'parking'|'approach'|'unassigned';
+ children?:ReactNode;actions?:readonly ProblemMenuAction[];onOpen?:()=>void;onRoute?:()=>void;
+ /** The record's obsolete mark and its sources: the card then opens with "Obsolete: awaiting an update from <source>". */
+ obsolete?:Obsolete|undefined;sources?:readonly {sourceId:string;title?:string|null|undefined}[]|undefined}){
+ const {t}=useExplorerLanguage();return <article id={id} className={`rockexplorer-access-card rockexplorer-access-card--${kind}`} aria-label={name}
+  data-obsolete={obsolete?'true':undefined}>
   <header>{onOpen?<Button type="link" onClick={onOpen}>{name}</Button>:<strong>{name}</strong>}
    {actions?.length?<Dropdown trigger={['click']} menu={{items:actions.map(({onSelect,...item})=>({...item,onClick:onSelect}))}}>
     <Button type="text" aria-label={t('Actions for {name}',{name})} icon={<EllipsisVertical size={18}/>}/>
    </Dropdown>:null}</header>
   {onRoute?<Button className="rockexplorer-access-route" icon={<Navigation size={15}/>} onClick={onRoute}>{t('Route to here')}</Button>:null}
+  <ObsoleteNotice record={{obsolete,sources:sources??[]}}/>
   {children}
  </article>;
 }
