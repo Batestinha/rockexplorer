@@ -35,7 +35,7 @@ async function privateInput(path:string,maximum:number){
   try{const st=await fd.stat();if(!st.isFile()||st.size<1||st.size>maximum||(st.mode&0o077)!==0)throw Error('Invalid private input');
     return await fd.readFile('utf8');}finally{await fd.close();}
 }
-const command=z.enum(['reverse-merge','match-identities','preview-guide-access','upgrade-contract-v2','activate-contract-v2','withdraw-source','migrate','import-facilities','approach-terminals','repair-unbacked-corrections','convert','plan','backfill','compare','refresh-sector-outlines','refresh-grades','repair-grouping','repair-container-hierarchy','restore-access-metadata','repair-source-access','retire-unverified-imports','repair-source-integrity','repair-access-parents','import-findings','reset-corrections']).parse(process.argv[2]);
+const command=z.enum(['reverse-merge','match-identities','preview-guide-access','upgrade-contract-v2','activate-contract-v2','withdraw-source','migrate','import-facilities','approach-terminals','obsolete-records','repair-unbacked-corrections','convert','plan','backfill','compare','refresh-sector-outlines','refresh-grades','repair-grouping','repair-container-hierarchy','restore-access-metadata','repair-source-access','retire-unverified-imports','repair-source-integrity','repair-access-parents','import-findings','reset-corrections']).parse(process.argv[2]);
 let pool:pg.Pool|undefined;
 try{
   if(command==='convert'){
@@ -132,6 +132,12 @@ try{
       const count=(key:'outcome'|'route')=>pass.plan.entries.reduce<Record<string,number>>((o,e)=>(o[String(e[key])]=(o[String(e[key])]??0)+1,o),{});
       console.info(JSON.stringify({mode,through:pass.through,mutationId:pass.mutationId,stale:pass.stale,approaches:pass.plan.entries.length,
         changedRecords:pass.plan.changed.size,createdExtensions:pass.plan.created.size,outcomes:count('outcome'),routes:count('route'),entries:pass.plan.entries,parkings:pass.plan.parkings}));
+    }else if(command==='obsolete-records'){
+      // `obsolete-records preview|apply`: the automatic LEGACY_PIPELINE pass, run once by hand (the flip check's preview).
+      const mode=z.enum(['preview','apply']).parse(process.argv[3]);
+      const pass=await new ClimbingStore(pool).obsoleteRecords({apply:mode==='apply'});
+      const count=(key:'change'|'kind')=>pass.entries.reduce<Record<string,number>>((o,e)=>(o[e[key]]=(o[e[key]]??0)+1,o),{});
+      console.info(JSON.stringify({mode,through:pass.through,mutationId:pass.mutationId,records:pass.entries.length,changes:count('change'),kinds:count('kind'),entries:pass.entries}));
     }else if(command==='reset-corrections'){
       // The editor's reset, run by the owner: drop one field's human correction on the named records so the
       // source resolution shows again. reset-corrections <mutation-uuid> <field> <record-id>[,<record-id>...]
