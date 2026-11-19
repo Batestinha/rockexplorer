@@ -59,6 +59,9 @@ services:
       CLIMBING_TLS_CERT_FILE: /run/secrets/tls-cert
       NODE_EXTRA_CA_CERTS: /run/secrets/ca-certificates
       NODE_OPTIONS: --max-old-space-size=1024
+      # Obsolete records' writers (pass and producer notices): off until every reader accepts `obsolete`, then
+      # on:readers-checked:<who>@<date> (docs/climbing-core.md, flip check). Anything else refuses to start.
+      CLIMBING_OBSOLETE_RECORDS: ${CLIMBING_OBSOLETE_RECORDS:-off}
     secrets:
       - {source: api_database_url, target: api-database-url, uid: "62014", gid: "62014", mode: 0400}
       - {source: clients, target: clients, uid: "62014", gid: "62014", mode: 0400}

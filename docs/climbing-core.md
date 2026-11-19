@@ -1525,7 +1525,7 @@ The user, on 2026-11-19, with Monte Rodel's "Place P2" (a raw-fact-pipeline park
   1. RockDB and Rockdev are live on a vendored core ≥ 2.4.3 (`vendor/rockexplorer/release.json` and the running images' labels);
   2. Rockingest's engine schema copy accepts `record.obsolete` and `state.producerMarks` (e7 confirms the engine release);
   3. preview the pass with the operator, `obsolete-records preview` (it writes nothing), and compare its counts with the expected set;
-  4. set the value, recreate the owner API, and confirm `climbing-obsolete-records` in its log and the marks in both apps' browsers (Monte Rodel P2 and its text approaches).
+  4. set `CLIMBING_OBSOLETE_RECORDS` in `/etc/topomare/rockexplorer-climbing/runtime.env` (compose passes it to the API, default `off`), recreate the owner API from the same release, and confirm `climbing-obsolete-records` in its log and the marks in both apps' browsers (Monte Rodel P2 and its text approaches).
 - **Rollout.** Core and owner, no migration. RockDB relays `/v1/climbing/climb-obsolete-notices` in its vendoring release.
 
 ## Imported approaches end on the current sector border — 2026-11-19 (2.4.2)
