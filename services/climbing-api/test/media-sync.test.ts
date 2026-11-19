@@ -36,7 +36,7 @@ describe('media providers fail on their own',()=>{
   it('keeps reading a working provider while one configured before its endpoints are live keeps failing',async()=>{
     const {MediaSynchronization}=await import('../src/media-sync.js');
     let now=0;const reads:string[]=[];
-    const client={query:vi.fn(async(sql:string)=>({rows:[{locked:true,through:'0'}],rowCount:1})),release:vi.fn()};
+    const client={query:vi.fn(async(sql:string)=>({rows:sql.includes('pg_try_advisory_lock')?[{locked:true}]:sql.includes('through::text')?[{through:'0'}]:[],rowCount:1})),release:vi.fn()};
     const pool={connect:async()=>client} as never;
     const provider={providers:()=>['ROCKDEV','CATALOG'],
       changes:vi.fn(async(name:string)=>{reads.push(name);if(name==='CATALOG')throw Error('not live yet');return {through:'0',hasMore:false,entries:[]};}),

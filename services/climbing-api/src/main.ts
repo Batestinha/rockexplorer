@@ -54,7 +54,8 @@ try{
     new PlatformSourceApproval(platformOrigin,platformToken),new HttpSourceProof(sources.providers));
   const mediaProviders=z.object({ROCKDEV:Provider,ROCKINGEST:Provider.optional(),CATALOG:Provider.optional()}).strict()
     .parse(JSON.parse(await privateFile('CLIMBING_MEDIA_PROVIDERS_FILE')));
-  const server=createClimbingServer({store,ready,tls,
+  const media=new MediaSynchronization(pool,store,new HttpMediaSnapshots(mediaProviders));
+  const server=createClimbingServer({store,ready,tls,mediaSync:media,
     ...(approachNetwork?{approachEvidence:approachNetwork}:{}),
     mediaProof:new HttpMediaProof(mediaProviders),
     clients:ClientsSchema.parse(JSON.parse(await privateFile('CLIMBING_CLIENTS_FILE'))),
@@ -66,7 +67,7 @@ try{
     facilityIntake:new FacilityLedger(pool,store,new HttpFacilityProof({rockingest:sources.providers.rockingest,archive:sources.providers.archive},
       new PlatformSourceApproval(platformOrigin,platformToken)))});
   await server.listen({host:'0.0.0.0',port:z.coerce.number().int().min(1).max(65535).parse(process.env.CLIMBING_PORT??8443)});
-  const stopMedia=startMediaSynchronization(new MediaSynchronization(pool,store,new HttpMediaSnapshots(mediaProviders)),
+  const stopMedia=startMediaSynchronization(media,
     error=>console.error(JSON.stringify({event:'climbing-media-sync-retained-for-retry',
       reason:error instanceof Error?error.constructor.name+': '+error.message.slice(0,200):'unknown'})));
   // Neighbouring outlines moved by a write get their revisions here, after the write, outside its lock.

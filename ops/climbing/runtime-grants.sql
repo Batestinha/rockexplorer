@@ -22,6 +22,7 @@ GRANT INSERT ON climbing.changes,climbing.mutations,climbing.source_deliveries,
 GRANT INSERT,UPDATE,DELETE ON climbing.structural_references,climbing.projection_references,climbing.import_findings,
   climbing.outline_shapes,climbing.outline_watermarks TO climbing_runtime;
 GRANT INSERT,DELETE ON climbing.outline_dirty TO climbing_runtime;
+GRANT INSERT,UPDATE,DELETE ON climbing.media_provider_parked TO climbing_runtime;
 GRANT USAGE,SELECT ON ALL SEQUENCES IN SCHEMA climbing TO climbing_runtime;
 REVOKE ALL ON ALL FUNCTIONS IN SCHEMA climbing FROM PUBLIC;
 GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA climbing TO climbing_runtime;

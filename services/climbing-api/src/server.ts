@@ -47,6 +47,7 @@ export function createClimbingServer(input:{store:CoreStore;authorization:Author
   maintenanceClients?:z.infer<typeof MaintenanceClientsSchema>;
   communityVotes?:Pick<ClimbingStore,'communityVote'|'consensusHistory'>;
   mediaProof?:MediaProofProvider;
+  mediaSync?:{status():Promise<unknown>};
   climbIntake?:Pick<ClimbLedger,'receive'|'receipt'>&Partial<Pick<ClimbLedger,'stagePage'|'commitPages'>>;
   approachEvidence?:Pick<ImportApproachNetwork,'evidence'>;
   /** Rockingest-fed climbing facilities (rocksuite.facility-contribution.v1). */
@@ -136,6 +137,15 @@ export function createClimbingServer(input:{store:CoreStore;authorization:Author
     return reply.code(500).send({error:'climbing_operation_failed'});
   });
   server.get('/health/live',async()=>({status:'ok',service:'rockexplorer-climbing'}));
+  // Provider media cursors and parked changes with their reasons and ages, for operators and the monitor (2.6.0).
+  if(input.mediaSync&&maintenance.length)server.get('/internal/v1/climbing/media-sync/status',async(request,reply)=>{
+    const header=request.headers.authorization;
+    if(request.headers.cookie||request.headers['x-topomare-climbing-credential']||typeof header!=='string'||!/^Bearer [A-Za-z0-9_-]{43}$/u.test(header))
+      throw new AuthorizationFailure(401);
+    const sha=createHash('sha256').update(header.slice(7)).digest();
+    if(!maintenance.some(c=>timingSafeEqual(sha,Buffer.from(c.tokenSha256,'hex'))))throw new AuthorizationFailure(401);
+    reply.header('cache-control','no-store');return input.mediaSync!.status();
+  });
   server.get('/health/ready',async(_request,reply)=>{
     try{await input.ready?.();return {status:'ok',service:'rockexplorer-climbing'};}
     catch{return reply.code(503).send({status:'unavailable'});}
