@@ -2,6 +2,7 @@ import type {Map as LibreMap} from 'maplibre-gl';
 import {MAP_PLACE_EXPANSION_ZOOMS,type MapNodeV1,type MapNodeViewportBoundsV1,type HierarchyPlace} from './hierarchy.js';
 import type {FootprintPlace} from './container-footprints.js';
 import {containerBoundsCenter,containerZoomSteps,containerOpeningBounds,type ContainerScreen} from './container-zoom.js';
+import {sheetHeight,type SheetDetent} from '../mobile-sheet.js';
 const COMPACT_MAP_QUERY='(max-width:800px), (max-width:1000px) and (max-height:500px)';
 type FitPadding={left:number;right:number;top:number;bottom:number};
 function fitPadding(width:number,height:number,mobile:boolean,bottom:number,chromeTop=0):FitPadding{
@@ -18,10 +19,24 @@ export function mapPanelRightInset(element:Element|null|undefined):number{
   if(!(side.width>0&&side.height>0)||side.left>=map.right||side.right<=map.left||side.bottom<=map.top||side.top>=map.bottom)return 0;
   return Math.max(0,Math.min(map.width,map.right-side.left));
 }
+/** The one rule for the phone bottom sheet's share of the map: the height of its target detent while it is open on a
+ * compact layout. The target, not the animated size, so the camera and the opening rule agree while the sheet moves. */
+export function mapSheetInset(open:boolean,detent:SheetDetent|undefined,viewportHeight:number,compact:boolean):number{
+  return open&&compact&&detent?sheetHeight(detent,viewportHeight):0;
+}
+/** Pixels of the map's bottom edge covered by the workspace's open bottom sheet, read from Rockexplorer's own panel
+ * host (`data-sheet-detent`). Applications pass nothing: RockDB and Rockdev get the same inset (user 2026-11-19). */
+export function mapPanelBottomInset(element:Element|null|undefined):number{
+  if(!element||typeof window==='undefined')return 0;
+  const panel=element.closest?.('.rockexplorer-workspace')?.querySelector<HTMLElement>('[data-explorer-panel-host]:not([hidden])');
+  const sheet=mapSheetInset(Boolean(panel),panel?.dataset?.sheetDetent as SheetDetent|undefined,window.innerHeight,window.matchMedia(COMPACT_MAP_QUERY).matches);
+  if(!sheet)return 0;
+  const map=element.getBoundingClientRect();
+  return Math.max(0,Math.min(map.height,map.bottom-(window.innerHeight-sheet)));
+}
 function framing(map:LibreMap,bottomInset?:number){
   const canvas=map.getCanvas(),mobile=window.matchMedia(COMPACT_MAP_QUERY).matches;
-  const panel=map.getContainer().closest('.rockexplorer-workspace')?.querySelector<HTMLElement>('[data-explorer-panel-host]:not([hidden])');
-  const bottom=bottomInset??(mobile&&panel?panel.getBoundingClientRect().height:0);
+  const bottom=bottomInset??mapPanelBottomInset(map.getContainer());
   const workspace=map.getContainer().closest('.rockexplorer-workspace');
   const chromeTop=workspace?Number.parseFloat(getComputedStyle(workspace).getPropertyValue('--explorer-top'))||0:0;
   return {canvas,mobile,bottom,padding:fitPadding(canvas.clientWidth,canvas.clientHeight,mobile,bottom,chromeTop)};
@@ -41,7 +56,7 @@ type SectorViewport={west:number;south:number;east:number;north:number};
 export function sectorOpeningViewport<T extends SectorViewport>(view:T,_places:readonly HierarchyPlace[],screen:ContainerScreen&{bottomInset?:number|undefined}):T&{containerScreen:ContainerScreen}{
   return {...view,containerScreen:{width:screen.width,height:Math.max(1,screen.height-(screen.bottomInset??0)),bearing:screen.bearing??0}};
 }
-export function mapContainerScreen(map:LibreMap,bottomInset=0):ContainerScreen{
+export function mapContainerScreen(map:LibreMap,bottomInset=mapPanelBottomInset(map.getContainer?.())):ContainerScreen{
   const canvas=map.getCanvas();
   return {width:canvas.clientWidth,height:Math.max(1,canvas.clientHeight-bottomInset),bearing:map.getBearing()};
 }
@@ -104,7 +119,7 @@ export function exploreMapNode(map:LibreMap,node:MapCameraNode,options:MapExplor
   const container=node.kind==='PLACE'||Boolean(node.area)||options.fitBounds===true;
   if(container){const bounds=node.containerBounds??node.bounds,steps=containerZoomSteps(bounds,mapContainerScreen(map,options.bottomInset));
     // Same zoom as the opening rule (whole map width); only the centre moves clear of a desktop side panel.
-    const offset:[number,number]=[-mapPanelRightInset(map.getContainer())/2,-(options.bottomInset??0)/2];
+    const offset:[number,number]=[-mapPanelRightInset(map.getContainer?.())/2,-(options.bottomInset??mapPanelBottomInset(map.getContainer?.()))/2];
     if(steps){map.easeTo({center:containerBoundsCenter(bounds),zoom:options.direction==='close'?Math.max(0,Math.min(steps.close,map.getZoom()-.25)):options.intent==='overview'?steps.fitStep:options.intent==='access'?steps.open:Math.max(map.getZoom(),steps.open),
       offset,duration:350});return;}
     const fallback=Math.min(node.nextExpansionZoom,options.maximumZoom??node.nextExpansionZoom);

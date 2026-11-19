@@ -3,7 +3,8 @@ import type {Map as LibreMap} from 'maplibre-gl';
 import {ClimbingRecordSchema,type ClimbingRecord} from '../src/climbing/model.js';
 import {ClimbingExplorerIndex} from '../src/climbing/explorer.js';
 import {ClimbingEditorPlacesIndex,placeOpeningFields} from '../src/climbing/editor-places.js';
-import {placeSelection,accessSelection,exploreMapNode,mapPanelRightInset,fittedZoom} from '../src/map/selection-camera.js';
+import {placeSelection,accessSelection,exploreMapNode,mapPanelRightInset,mapPanelBottomInset,mapSheetInset,mapHierarchyViewport,fittedZoom} from '../src/map/selection-camera.js';
+import {sheetHeight} from '../src/mobile-sheet.js';
 import {openMapContainerIds,mapHierarchyExpansion,buildMapNodesV1,type HierarchyPlace} from '../src/map/hierarchy.js';
 import {hierarchyContext,type FootprintPlace} from '../src/map/container-footprints.js';
 import {containerZoomSteps,containerCamera,containerBoundsCenter,panelClearCenter} from '../src/map/container-zoom.js';
@@ -43,6 +44,7 @@ const rockdbPlaces=(explorer:ClimbingExplorerIndex)=>['cabo','farol-sul','arriba
 function fakeMap(zoom:number,{width,height}=SCREEN,container:unknown={closest:()=>null}){
   const eased:{center?:[number,number];zoom?:number;offset?:[number,number]}[]=[];let current=zoom;
   const map={getCanvas:()=>({clientWidth:width,clientHeight:height}),getContainer:()=>container,getZoom:()=>current,getBearing:()=>0,
+    getBounds:()=>({getWest:()=>-9.6,getSouth:()=>38.7,getEast:()=>-9.4,getNorth:()=>38.85}),
     project:()=>({x:width/2,y:height/2}),panBy:()=>undefined,
     cameraForBounds:(b:Box,o:{padding:{left:number;right:number;top:number;bottom:number};maxZoom:number})=>
       ({center:[(b[0][0]+b[1][0])/2,(b[0][1]+b[1][1])/2],zoom:fittedZoom(b,width,height,o.padding,o.maxZoom)}),
@@ -147,4 +149,44 @@ describe('the desktop side panel',()=>{
     const turned=panelClearCenter(center,clear.zoom,{rightInset:353,bearing:90});
     expect(turned[0]).toBeCloseTo(center[0],9);expect(turned[1]).toBeLessThan(center[1]);
   });
+});
+
+describe('the phone bottom sheet, owned by Rockexplorer (user 2026-11-19)',()=>{
+  const PHONE={width:390,height:844};
+  const sheeted=(detent:string|null,mapBottom=844)=>({
+    closest:()=>({querySelector:()=>detent===null?null:{dataset:{sheetDetent:detent}}}),
+    getBoundingClientRect:()=>({left:0,right:390,top:0,bottom:mapBottom,width:390,height:mapBottom})});
+  const onPhone=<T,>(run:()=>T):T=>{const w=window as unknown as {matchMedia:unknown;innerHeight?:number},media=w.matchMedia,height=w.innerHeight;
+    w.matchMedia=()=>({matches:true});w.innerHeight=844;try{return run();}finally{w.matchMedia=media;w.innerHeight=height;}};
+  it('takes the open sheet\'s target detent, only on compact layouts',()=>{
+    expect(mapSheetInset(true,'intermediate',844,true)).toBe(sheetHeight('intermediate',844));
+    expect(mapSheetInset(true,'intermediate',844,false)).toBe(0);expect(mapSheetInset(false,'near-full',844,true)).toBe(0);
+    expect(mapSheetInset(true,'closed',844,true)).toBe(0);
+    onPhone(()=>{
+      expect(mapPanelBottomInset(sheeted('intermediate') as unknown as Element)).toBe(422);
+      expect(mapPanelBottomInset(sheeted('peek') as unknown as Element)).toBe(sheetHeight('peek',844));
+      // A map ending above the window bottom (an app toolbar below it) only loses the part the sheet covers.
+      expect(mapPanelBottomInset(sheeted('intermediate',800) as unknown as Element)).toBe(378);
+      expect(mapPanelBottomInset(sheeted(null) as unknown as Element)).toBe(0);
+    });
+    expect(mapPanelBottomInset(sheeted('intermediate') as unknown as Element)).toBe(0);
+  });
+  it('gives RockDB, which passes nothing, the same camera and opening screen as Rockdev, which passes its sheet',()=>onPhone(()=>{
+    const sector=rockdbPlaces(caboDaRoca()).find(p=>p.placeId==='arribas')!,selection=placeSelection(sector)!;
+    const rockdb=fakeMap(12,PHONE,sheeted('intermediate')),rockdev=fakeMap(12,PHONE,sheeted(null));
+    exploreMapNode(rockdb.map,selection.node,{fitBounds:true,...selection});
+    exploreMapNode(rockdev.map,selection.node,{fitBounds:true,...selection,bottomInset:422});
+    expect(rockdb.eased[0]).toEqual(rockdev.eased[0]);expect(rockdb.eased[0]!.offset![1]).toBe(-211);
+    expect(rockdb.eased[0]!.zoom).toBe(containerZoomSteps(selection.node.containerBounds!,{width:390,height:844-422})!.open);
+    expect(mapHierarchyViewport(rockdb.map,[]).containerScreen).toEqual(mapHierarchyViewport(rockdev.map,[],422).containerScreen);
+    expect(mapHierarchyViewport(rockdb.map,[]).containerScreen!.height).toBe(844-422);
+  }));
+  it('keeps the whole branch open above the sheet at the zoom the camera lands on',()=>onPhone(()=>{
+    const places=rockdbPlaces(caboDaRoca()),sector=places.find(p=>p.placeId==='arribas')!,selection=placeSelection(sector)!;
+    const {map,eased}=fakeMap(12,PHONE,sheeted('intermediate'));exploreMapNode(map,selection.node,{fitBounds:true,...selection});
+    const zoom=eased[0]!.zoom!,view={...viewport(),containerScreen:mapHierarchyViewport(map,places).containerScreen};
+    const expansion=mapHierarchyExpansion(places,'arribas');
+    expect([...openMapContainerIds(places,zoom,expansion,view)].sort()).toEqual(['arribas','cabo','farol-sul']);
+    expect(hierarchyContext(places,'arribas',new Set(places.map(p=>p.placeId)),zoom,view).accessSectorIds).toEqual(['arribas']);
+  }));
 });

@@ -89,7 +89,7 @@ export type MapViewProps={
 export function MapView(props:MapViewProps){
   const {t}=useExplorerLanguage(),container=useRef<HTMLDivElement>(null),map=useRef<LibreMap|null>(null);
   const access=useRef<ReturnType<typeof attachAccessPresentation>|undefined>(undefined);
-  const latest=useRef(props),[error,setError]=useState(''),[revision,setRevision]=useState(0),[overlap,setOverlap]=useState<{id:string;name:string}[]>([]);
+  const latest=useRef(props),[error,setError]=useState(''),[revision,setRevision]=useState(0),[sheetRevision,setSheetRevision]=useState(0),[overlap,setOverlap]=useState<{id:string;name:string}[]>([]);
   const camera=useRef(props.initialCamera),privateCamera=useRef(false),centred=useRef(false),lastRoute=useRef<NavigationState['route']>(undefined);
   const placeData=useRef<{input:MapViewProps['featuresAt']|MapViewProps['features'];camera:string;selected:MapViewProps['selectedId'];data:GeoJSON.FeatureCollection}|undefined>(undefined);
   const handoff=useRef<number|undefined>(undefined),draft=useRef<maplibregl.Marker|undefined>(undefined),labels=useRef(t);labels.current=t;
@@ -232,13 +232,20 @@ export function MapView(props:MapViewProps){
   useEffect(()=>{if(map.current)localizeMapControls(map.current.getContainer(),t);},[t,revision]);
   useEffect(()=>{const read=()=>{const instance=map.current;if(!instance)return camera.current;const c=instance.getCenter();return {center:[c.lng,c.lat] as [number,number],zoom:instance.getZoom(),bearing:instance.getBearing(),pitch:instance.getPitch()};};
     props.onCameraReader?.(read);return()=>props.onCameraReader?.(undefined);},[props.onCameraReader]);
-  useEffect(update,[props.features,props.featuresAt,props.selectedId,props.distancePoints,props.highlightedGeometry,props.highlightedColor,props.containerColors,props.navigation,props.renderRevision,props.access,props.footprints,props.fanNode,props.onAccessLine,props.bottomInset,revision]);
+  useEffect(update,[props.features,props.featuresAt,props.selectedId,props.distancePoints,props.highlightedGeometry,props.highlightedColor,props.containerColors,props.navigation,props.renderRevision,props.access,props.footprints,props.fanNode,props.onAccessLine,props.bottomInset,sheetRevision,revision]);
   useEffect(()=>{
     const instance=map.current;if(!instance)return;
     const view=viewport(instance);
     latest.current.onBounds?.([view.west,view.south,view.east,view.north],view);
     if(latest.current.onViewport&&props.active!==false){const c=instance.getCenter();latest.current.onViewport({...view,zoom:instance.getZoom()},{center:[c.lng,c.lat],zoom:instance.getZoom(),bearing:instance.getBearing(),pitch:instance.getPitch()});}
-  },[props.hierarchyPlaces,props.bottomInset,revision]);
+  },[props.hierarchyPlaces,props.bottomInset,sheetRevision,revision]);
+  // The opening rule and container cameras read the bottom sheet from Rockexplorer's panel host (mapPanelBottomInset).
+  // Opening, closing or dragging the sheet changes the visible map, so recompute what is open, as a moved camera would.
+  useEffect(()=>{const host=map.current?.getContainer().closest('.rockexplorer-workspace')?.querySelector('[data-explorer-panel-host]');
+    if(!host||typeof MutationObserver==='undefined')return;
+    const observer=new MutationObserver(()=>setSheetRevision(n=>n+1));
+    observer.observe(host,{attributes:true,attributeFilter:['hidden','data-sheet-detent']});return()=>observer.disconnect();
+  },[revision]);
   useEffect(()=>{const instance=map.current,request=props.cameraRequest;if(!instance||props.active===false)return;instance.resize();
     if(!request||handoff.current===request.revision)return;const replacesCamera=handoff.current!==undefined;handoff.current=request.revision;privateCamera.current=false;centred.current=false;
     if(replacesCamera)selectionCamera.current.cancel();props.onCameraRequest?.(request);instance.stop();instance.jumpTo({center:request.center,zoom:request.zoom,bearing:request.bearing,pitch:0});
