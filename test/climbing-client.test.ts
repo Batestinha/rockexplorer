@@ -48,6 +48,24 @@ describe('shared climbing transport',()=>{
     expect(transport.mock.calls[0]![1]?.headers).not.toHaveProperty('x-topomare-climbing-credential');
     await expect(client.replica('rockdb-community')).rejects.toMatchObject({status:503,code:'climbing_replica_mismatch'});
   });
+  it('sends a maintenance trail update with only the service bearer, and still refuses other credential-less writes',async()=>{
+    // b00fb3d added updateTrailSections without its no-credential allowance; every call failed locally with 401
+    // and a pending update stopped rockdev-api starting (2026-11-19).
+    const transport=vi.fn<typeof fetch>().mockResolvedValue(Response.json({status:'APPLIED',revision:3}));
+    const client=new ClimbingClient('https://climbing.internal','a'.repeat(43),transport);
+    const update={recordId:'00000000-0000-4000-8000-000000000002',mutationId:'00000000-0000-4000-8000-000000000003',expectedRevision:2,
+      sections:[{mode:'FREE' as const,coordinates:[[-9,38],[-9.001,38.001]] as [number,number][]}]};
+    expect(await client.updateTrailSections(update)).toEqual({status:'APPLIED',revision:3});
+    const [url,options]=transport.mock.calls[0]!;
+    expect(String(url)).toBe('https://climbing.internal/internal/v1/climbing/trail-sections');
+    expect(options?.method).toBe('POST');expect(options?.headers).toMatchObject({authorization:'Bearer '+'a'.repeat(43)});
+    expect(options?.headers).not.toHaveProperty('x-topomare-climbing-credential');
+    const request=(client as unknown as {request:(c:string|undefined,m:string,p:string,s:unknown,b?:unknown)=>Promise<unknown>}).request.bind(client);
+    for(const path of ['/internal/v1/climbing/trail-sections/x','/internal/v1/climbing/records','/v1/climbing/editor/places'])
+      await expect(request(undefined,'POST',path,{parse:(v:unknown)=>v})).rejects.toMatchObject({status:401,code:'authorization_required'});
+    await expect(request(undefined,'GET','/internal/v1/climbing/trail-sections',{parse:(v:unknown)=>v})).rejects.toMatchObject({status:401});
+    expect(transport).toHaveBeenCalledTimes(1);
+  });
   it('forwards the exact original credential over the private service boundary',async()=>{
     const transport=vi.fn<typeof fetch>().mockResolvedValue(new Response(JSON.stringify({records:[],next:null}),{headers:{'content-type':'application/json'}}));
     const credential=Buffer.from(JSON.stringify({kind:'BROWSER_SESSION',cookie:'session=original',host:'rockdev.test',csrf:'original-csrf'})).toString('base64url');

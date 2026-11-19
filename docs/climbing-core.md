@@ -1623,6 +1623,12 @@ The user, on 2026-11-19, with Arribas Direitas: "approaches are supposed to end 
 - **Interim preferred rule** (user, Praia da Aroeira: "the prefered approach being used completely errouneously"). `shownPreferred` draws no preferred line for a producer ranking marked `uncertain`, until the owner's own preference derivation decides. It is used by the explorer view and the access projection.
 - **Rollout.** Operator `approach-terminals preview` (entries carry `imported`, `finding` and `before`), reviewed before apply. Owner-only release, no migration.
 
+## Rockdev maintenance trail updates reach the owner — 2026-11-19 (2.5.0)
+
+`ClimbingClient.updateTrailSections` posts `/internal/v1/climbing/trail-sections` with only the Rockdev cache's maintenance bearer, like `discovery-origins`. The owner's `rockdevMaintenance` guard has accepted that since b00fb3d (2026-11-18), but the client's no-credential allowlist omitted the path. As a result, every call failed locally with 401 `authorization_required` before reaching the owner.
+
+On 2026-11-19 a pending update stopped rockdev-api starting. Rockdev f52d2b67 now keeps such deliveries from failing start-up, and its 4 queued updates (Rockingest PATH_SEGMENTs from that day's approach redeliveries) deliver once both apps run 2.5.0. Other credential-less writes still fail locally. There is no contract, schema or server change; release order is free.
+
 ## Container opens keep their whole branch open — 2026-11-19 (2.4.0)
 
 The user reported, on 2026-11-19, that in both RockDB and Rockdev, opening a sector zoomed out to fit its parking and approach (as intended), and then the parking, approach and sector all stopped rendering. Cabo da Roca › Farol Sul › Arribas Direitas showed it. Each container's outline is a few metres around its one positioned climb, and the only parking (Espinhaço) lies ~950 m east. The camera framed sector and parking at z16. A container opens only at its own fit step, and containers open from the top down. Farol Sul opens at z19 and Cabo da Roca at z18.25, so the region stayed a closed marker and hid everything inside it, access included.
