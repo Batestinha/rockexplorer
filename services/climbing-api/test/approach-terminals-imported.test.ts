@@ -112,3 +112,18 @@ describe('imported approaches end on the current sector border (user 2026-11-19)
     expect(searched.some(lines=>JSON.stringify(lines)===JSON.stringify([[[-9.0015,Y],[-9.0015,Y]]]))).toBe(false);
   });
 });
+
+describe('a pass survives one approach whose planned records fail validation',()=>{
+  it('reports INVALID_PLAN for it and still plans every other approach',async()=>{
+    const {graph,approaches,outlines}=sectorWith([[-9.003,Y],[-9.0002,Y]],[[-9.003,38.7003],[-9.0002,38.7003]]);
+    // Corrupt the first approach's delivered fields so its resolved record cannot validate (an approach never stores a line).
+    const first=graph.get(approaches[0]!)!,c=first.contributions[0]!;
+    const bad={...first,contributions:[{...c,fields:{...c.fields,line:{type:'LineString',coordinates:[[0,0],[1,1]]}}}]} as never;
+    graph.set(approaches[0]!,bad);
+    const plan=await planApproachTerminals(graph,outlines,undefined);
+    expect(plan.entries.find(e=>e.approachId===approaches[0])).toMatchObject({finding:'INVALID_PLAN',changed:false});
+    expect(plan.changed.has(approaches[0]!)).toBe(false);
+    expect(plan.entries.find(e=>e.approachId===approaches[1])).toMatchObject({outcome:'CROSSED',changed:true});
+    expect(plan.changed.has(approaches[1]!)).toBe(true);
+  });
+});

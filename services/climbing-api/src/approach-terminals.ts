@@ -26,8 +26,10 @@ export type TerminalPlanEntry={approachId:string;sectorId:string;outcome:Approac
   /** Why an end stays short of the border instead of reaching it: a finding for people, never a drawn line. */
   finding?:ImportedFinding|null;
   /** The stored end before this pass, so a preview reads before → after. */
-  before?:{outcome:ApproachTerminal['outcome'];cut:[number,number]|null;route:ApproachTerminal['route'];gapMetres:number|null;extension:boolean}|null};
-export type ImportedFinding='STARTS_INSIDE'|'NO_BORDER'|'OUTSIDE_COVERAGE'|'NO_ROUTE_BEYOND_BOUND'|'ROUTE_TOO_LONG';
+  before?:{outcome:ApproachTerminal['outcome'];cut:[number,number]|null;route:ApproachTerminal['route'];gapMetres:number|null;extension:boolean}|null;
+  /** Why the planned records were dropped (finding INVALID_PLAN). */
+  error?:string};
+export type ImportedFinding='STARTS_INSIDE'|'NO_BORDER'|'OUTSIDE_COVERAGE'|'NO_ROUTE_BEYOND_BOUND'|'ROUTE_TOO_LONG'|'INVALID_PLAN';
 export type TerminalPlan={changed:Map<string,RecordState>;created:Set<string>;entries:TerminalPlanEntry[];parkings:{parkingId:string;distanceMetres:number|null;covered:boolean}[];
   /** Imported approaches whose end needs Valhalla, which did not answer: left unchanged, and the pass is retried. */
   deferred:string[]};
@@ -167,30 +169,42 @@ export async function planApproachTerminals(graph:ReadonlyMap<string,RecordState
     const nextExtension=computed.extension?(extensionId??extensionIdentity(approach.id,adopted.length)):null;
     const terminal:ApproachTerminal={...computed.terminal,extensionId:nextExtension,
       ...(adopted.length?{adoptedIds:adopted}:{}),...(joins.length?{adoptedJoins:joins}:{}),outlineSha256:outline.sha256};
+    // One approach's planned records failing validation (a stale owner extension whose sections no longer reproduce its
+    // line) must not block every other approach's end: they are dropped, reported, and the pass completes.
+    const pending=new Map<string,RecordState>(),fresh=new Set<string>();
     let touched=false;
-    // The generated extension: created, rewritten in place, or archived when the walk no longer needs it.
-    if(nextExtension&&computed.extension){
-      const fields=extensionFields(approach,sector.record.name,computed.extension,nextExtension,outline.sha256,computed.terminal.route!=='FREE'&&extensionSections&&
-        canonicalValue(extensionSections.flatMap((s,i)=>i?s.coordinates.slice(1):s.coordinates))===canonicalValue(computed.extension)?extensionSections:undefined,computed.freeConnectors,valhalla),existing=graph.get(nextExtension);
-      const {visibility:_visibility,...derivations}=fields;
-      if(!existing){
-        changed.set(nextExtension,{record:{...fields,id:nextExtension,revision:1} as ClimbingRecord,createdByHuman:false,generatedByOwner:true,
-          contributions:[],corrections:{},derivations});created.add(nextExtension);touched=true;
-      }else if(canonicalValue(existing.derivations)!==canonicalValue(derivations)){
-        const next:RecordState={...existing,derivations};
-        changed.set(nextExtension,{...next,record:resolveRecordState(next)});touched=true;
+    try{
+      // The generated extension: created, rewritten in place, or archived when the walk no longer needs it.
+      if(nextExtension&&computed.extension){
+        const fields=extensionFields(approach,sector.record.name,computed.extension,nextExtension,outline.sha256,computed.terminal.route!=='FREE'&&extensionSections&&
+          canonicalValue(extensionSections.flatMap((s,i)=>i?s.coordinates.slice(1):s.coordinates))===canonicalValue(computed.extension)?extensionSections:undefined,computed.freeConnectors,valhalla),existing=graph.get(nextExtension);
+        const {visibility:_visibility,...derivations}=fields;
+        if(!existing){
+          pending.set(nextExtension,{record:{...fields,id:nextExtension,revision:1} as ClimbingRecord,createdByHuman:false,generatedByOwner:true,
+            contributions:[],corrections:{},derivations});fresh.add(nextExtension);touched=true;
+        }else if(canonicalValue(existing.derivations)!==canonicalValue(derivations)){
+          const next:RecordState={...existing,derivations};
+          pending.set(nextExtension,{...next,record:resolveRecordState(next)});touched=true;
+        }
       }
+      const retired=legacy&&!adopted.includes(legacy)?legacy:extensionId;
+      if(retired&&retired!==nextExtension&&extension&&stillGenerated(extension)&&active(extension)){
+        const fields={...extension.derivations,stage:'ARCHIVED'} as RecordFields,next:RecordState={...extension,derivations:fields};
+        pending.set(retired,{...next,record:resolveRecordState(next)});touched=true;
+      }
+      const nextApproach:RecordState={...state,derivations:{...state.derivations,approachTerminal:terminal}};
+      const resolved=resolveRecordState(nextApproach);
+      if(canonicalValue(withoutRevision(resolved))!==canonicalValue(withoutRevision(approach))||canonicalValue(previous)!==canonicalValue(terminal)){
+        pending.set(approach.id,{...nextApproach,record:resolved});touched=true;
+      }
+    }catch(error){
+      entries.push({approachId:approach.id,sectorId:approach.sectorId,outcome:terminal.outcome,route:terminal.route,
+        gapMetres:terminal.gapMetres===null?null:Math.round(terminal.gapMetres*10)/10,extensionId:previous?.extensionId??null,changed:false,adopted,
+        finding:'INVALID_PLAN',error:(error instanceof Error?error.message:String(error)).replace(/\s+/gu,' ').slice(0,300),
+        ...(imported?{imported:true,before:beforeOf(previous)}:{})});
+      continue;
     }
-    const retired=legacy&&!adopted.includes(legacy)?legacy:extensionId;
-    if(retired&&retired!==nextExtension&&extension&&stillGenerated(extension)&&active(extension)){
-      const fields={...extension.derivations,stage:'ARCHIVED'} as RecordFields,next:RecordState={...extension,derivations:fields};
-      changed.set(retired,{...next,record:resolveRecordState(next)});touched=true;
-    }
-    const nextApproach:RecordState={...state,derivations:{...state.derivations,approachTerminal:terminal}};
-    const resolved=resolveRecordState(nextApproach);
-    if(canonicalValue(withoutRevision(resolved))!==canonicalValue(withoutRevision(approach))||canonicalValue(previous)!==canonicalValue(terminal)){
-      changed.set(approach.id,{...nextApproach,record:resolved});touched=true;
-    }
+    for(const [id,next] of pending)changed.set(id,next);for(const id of fresh)created.add(id);
     entries.push({approachId:approach.id,sectorId:approach.sectorId,outcome:terminal.outcome,route:terminal.route,
       gapMetres:terminal.gapMetres===null?null:Math.round(terminal.gapMetres*10)/10,extensionId:terminal.extensionId,changed:touched,adopted,
       ...(imported?{imported:true,finding,before:beforeOf(previous)}:{})});
