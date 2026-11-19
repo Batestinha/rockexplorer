@@ -54,16 +54,16 @@ function portion(line:Point[],candidate:Candidate):Portion|undefined{
     return {candidate,coordinates,from:start.fraction,to:end.fraction};
 }
 
-/** Valhalla's match of a guide vertex counts when the vertex lies this close to the way Valhalla chose. Guide lines
- * are drawn by hand at map scale; Valhalla's map matching, not a per-span distance, decides which path they draw
- * (rules 6, user 2026-11-19: Valhalla was added precisely to put imported approaches on the existing trails). */
-export const GUIDE_MATCH_METRES=25;
-/** A routed leg and the guide's drawing between the same two vertices stay this close to each other throughout. */
-export const GUIDE_CORRIDOR_METRES=30;
-/** A routed leg is no detour: at most this factor of the guide's own drawing, plus this slack. */
-export const GUIDE_DETOUR_FACTOR=1.5,GUIDE_DETOUR_SLACK_METRES=25;
-/** Valhalla may leave isolated vertices unmatched: up to this many are bridged, over at most this much drawing. */
-export const GUIDE_BRIDGE_VERTICES=2,GUIDE_BRIDGE_METRES=150;
+/** Rule v4 (user 2026-11-19, the Arribas Direitas case): an approach is Valhalla's path. The guide's own drawing
+ * survives only a MASSIVE discrepancy, never a hand-drawing offset. A guide vertex anchors to the way Valhalla
+ * matched within this distance or, when Valhalla left it unmatched, to the nearest pinned path within it. */
+export const GUIDE_MATCH_METRES=60;
+/** A massive discrepancy: the routed path and the guide's drawing between two anchors leave this corridor. */
+export const GUIDE_CORRIDOR_METRES=100;
+/** ...or the routed path is a detour: longer than this factor of the drawing, plus this slack. */
+export const GUIDE_DETOUR_FACTOR=2.5,GUIDE_DETOUR_SLACK_METRES=100;
+/** Unanchored vertices between two anchors are bridged by the route over at most this much drawing. */
+export const GUIDE_BRIDGE_VERTICES=Number.POSITIVE_INFINITY,GUIDE_BRIDGE_METRES=2000;
 const RUN_ANCHORS=128,RUN_STEPS=8000,RUN_COORDINATES=16_000;
 
 type Box=[number,number,number,number];
@@ -97,16 +97,23 @@ function networkLegs(line:Point[],proof:GuideComparisonEvidence):Leg[]{
   const edges=[...byId.values()].sort((a,b)=>a.edgeId<b.edgeId?-1:a.edgeId>b.edgeId?1:0);
   const boxes=new Map(edges.map(e=>[e.edgeId,box(e.coordinates)] as const)),byWay=new Map<string,ApproachNetworkEdge[]>();
   for(const edge of edges)byWay.set(edge.wayId,[...byWay.get(edge.wayId)??[],edge]);
+  const project=(point:Point,candidates:readonly ApproachNetworkEdge[])=>{
+    if(!candidates.length)return undefined;
+    try{return nearestApproachEdge(point,candidates,GUIDE_MATCH_METRES);}catch(error){if(error instanceof ApproachSnapError)return undefined;throw error;}
+  };
   const projections=line.map((point,k)=>{
     const match=points[k],ways=match&&match.distance<=GUIDE_MATCH_METRES?byWay.get(match.wayId):undefined;
-    if(!ways)return undefined;
-    try{return nearestApproachEdge(point,ways,GUIDE_MATCH_METRES);}catch(error){if(error instanceof ApproachSnapError)return undefined;throw error;}
+    // Valhalla's own choice first; where it left the vertex unmatched (or chose a way outside the pinned selection),
+    // the nearest pinned path within the same distance. Only a vertex with no path near it keeps the drawing.
+    const area=grow(box([point]),GUIDE_MATCH_METRES);
+    return (ways&&project(point,ways))??project(point,edges.filter(e=>meets(boxes.get(e.edgeId)!,area)));
   });
   const route=(first:number,last:number):Leg|undefined=>{
     const guide=line.slice(first,last+1),from=projections[first]!,to=projections[last]!,area=grow(box(guide),GUIDE_CORRIDOR_METRES);
     let steps:ApproachEdgeStep[];
     try{steps=shortestApproachSteps(edges.filter(e=>meets(boxes.get(e.edgeId)!,area)),from,to,20_000);}
     catch(error){if(error instanceof ApproachSnapError)return undefined;throw error;}
+    // No steps: both vertices meet the network at the same point, i.e. the guide leaves the paths there.
     if(!steps.length)return undefined;
     const coordinates=joinApproachCoordinates(steps.map(s=>approachEdgeFragment(byId.get(s.edgeId)!,s.fromFraction,s.toFraction)));
     if(coordinates.length<2||approachLength(coordinates)>GUIDE_DETOUR_FACTOR*approachLength(guide)+GUIDE_DETOUR_SLACK_METRES||

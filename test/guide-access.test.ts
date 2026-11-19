@@ -29,23 +29,35 @@ describe('guidebook access',()=>{
   it('follows the path Valhalla matched beside a parallel one: the drawing and that path are one physical trail',()=>{
     const line=[p(0),p(100)],f=fixture(line,road('a','1',[p(0,6),p(100,6)]),road('b','2',[p(0,-5),p(100,-5)]));
     const sections=f.run();expect(sections.map(s=>s.mode)).toEqual(['FREE','FOLLOW','FREE']);
-    expect(sections[1]).toMatchObject({steps:[{edgeId:'a',fromFraction:0,toFraction:1}],radiusMetres:25});
+    expect(sections[1]).toMatchObject({steps:[{edgeId:'a',fromFraction:0,toFraction:1}],radiusMetres:60});
     expect(chained(sections)).toBe(true);
   });
-  it('keeps the drawing beside a far fork, a way Valhalla did not choose, or a detour',()=>{
+  it('keeps the drawing only for a massive discrepancy: a fork far beyond 100 m, or a detour',()=>{
     const line=[p(0),p(100)],loop=[road('l1','1',[p(0,5),p(0,200)],'s','u'),road('l2','1',[p(0,200),p(100,200)],'u','w'),road('l3','1',[p(100,200),p(100,5)],'w','e')];
-    for(const f of [fixture(line,road('a','1',[p(0),p(50,60),p(100)])),fixture(line,road('b','2',[p(0),p(100)])),fixture(line,...loop)])
+    for(const f of [fixture(line,road('a','1',[p(0),p(50,150),p(100)])),fixture(line,...loop)])
       expect(f.run()).toEqual([guideSection(line,id,basis)]);
   });
-  it('bridges an isolated vertex Valhalla left unmatched',()=>{
+  it('follows a hand-drawn bend 60 m off the drawing: no massive discrepancy (user, Arribas Direitas)',()=>{
+    const line=[p(0),p(100)],sections=fixture(line,road('a','1',[p(0),p(50,60),p(100)])).run();
+    expect(sections.map(s=>s.mode)).toContain('FOLLOW');expect(metres(sections,'FOLLOW')).toBeGreaterThan(150);
+  });
+  it('anchors vertices Valhalla left unmatched, or matched to a way outside the selection, to the nearest path',()=>{
+    const line=[p(0),p(100)],f=fixture(line,road('b','2',[p(0),p(100)]));
+    expect(f.run().find(s=>s.mode==='FOLLOW')).toMatchObject({steps:[{edgeId:'b'}]});
+    const g=fixture([p(0),p(50),p(100),p(150),p(200)],road('a','1',[p(0,20),p(200,20)]));
+    for(const k of [1,2,3])(g.proof.trace!.points as Match[])[k]=null;
+    const sections=g.run();expect(sections.map(s=>s.mode)).toEqual(['FREE','FOLLOW','FREE']);
+    expect((sections[1] as Extract<ApproachSection,{mode:'FOLLOW'}>).anchors).toHaveLength(5);
+  });
+  it('puts a vertex Valhalla left unmatched on the path too, in one Follow section',()=>{
     const line=[p(0),p(50),p(100),p(150)],f=fixture(line,road('a','1',[p(0,6),p(150,6)]));
     (f.proof.trace!.points as Match[])[1]=null;
     const sections=f.run();expect(sections.map(s=>s.mode)).toEqual(['FREE','FOLLOW','FREE']);
     expect(sections[1]).toMatchObject({steps:[{edgeId:'a',fromFraction:0,toFraction:1}]});
-    expect((sections[1] as Extract<ApproachSection,{mode:'FOLLOW'}>).anchors).toHaveLength(3);
+    expect((sections[1] as Extract<ApproachSection,{mode:'FOLLOW'}>).anchors).toHaveLength(4);
   });
   it('keeps a stretch off the mapped paths as drawn, meeting the followed path where it ends',()=>{
-    const line=[p(0),p(50),p(100),p(150,40),p(200,80),p(250,120),p(300,150)],f=fixture(line,road('a','1',[p(0,6),p(120,6)]));
+    const line=[p(0),p(50),p(100),p(150,80),p(200,120),p(250,160),p(300,200)],f=fixture(line,road('a','1',[p(0,6),p(120,6)]));
     for(const k of [3,4,5,6])(f.proof.trace!.points as Match[])[k]=null;
     const sections=f.run();expect(sections.map(s=>s.mode)).toEqual(['FREE','FOLLOW','FREE']);
     const drawn=sections[2] as Extract<ApproachSection,{mode:'FREE'}>;
@@ -56,12 +68,14 @@ describe('guidebook access',()=>{
     const fx=JSON.parse(readFileSync(new URL('./fixtures/approach-arribas-direitas.json',import.meta.url),'utf8'));
     const proof={network:{binding:fx.binding,shards:[{edges:fx.edges}]},authoredSections:[],trace:{points:fx.trace.points}} as unknown as ApproachEvidence;
     const sections=compareGuideTrace(fx.line,proof,guideSection(fx.line,id,basis),key=>key);
-    // Rule v2 aligned 110 m of this 1,558 m trail and drew the rest beside Azoia trails 4 and 5.
-    expect(metres(sections,'FOLLOW')).toBeGreaterThan(1400);
+    // Rule v2 aligned 110 m of this 1,558 m trail and drew the rest beside Azoia trails 4 and 5. Rule v4 (user:
+    // "entirely replaced by valhala's path") follows the paths everywhere a path is near; the guide's own drawing is
+    // left only where it crosses between paths the network doesn't connect, and a dashed join reaches the crag.
+    expect(metres(sections,'FOLLOW')).toBeGreaterThan(1450);
+    const drawn=sections.filter(s=>s.mode==='FREE'&&s.path?.classification==='UNVERIFIED').reduce((m,s)=>m+approachLength(s.coordinates),0);
+    expect(drawn).toBeLessThan(100);
     const ways=new Set(sections.flatMap(s=>s.mode==='FOLLOW'?s.steps.map(t=>t.edgeId.split('-')[2]):[]));
     expect([...ways]).toEqual(expect.arrayContaining(['162614249','1060650594']));
-    // The descent no mapped path reaches keeps the guide's drawing; the line still runs from its start to its end.
-    expect(sections.some(s=>s.mode==='FREE'&&s.path?.classification==='UNVERIFIED'&&s.coordinates.some(c=>c[0]===fx.line[45][0]&&c[1]===fx.line[45][1]))).toBe(true);
     expect(sections[0]!.coordinates[0]).toEqual(fx.line[0]);expect(sections.at(-1)!.coordinates.at(-1)).toEqual(fx.line.at(-1));
     expect(chained(sections)).toBe(true);
     expect(compareGuideTrace(fx.line,proof,guideSection(fx.line,id,basis),key=>key)).toEqual(sections);
