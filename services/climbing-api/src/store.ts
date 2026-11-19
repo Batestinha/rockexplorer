@@ -1153,7 +1153,11 @@ export class ClimbingStore{
       await client.query('COMMIT');
     }catch(error){await client.query('ROLLBACK').catch(()=>undefined);client.release();throw error;}
     try{
-      const plan=await planApproachTerminals(graph,outlines,router,options.only);
+      // A preview asks Valhalla the same questions but records no proof: a preview writes nothing.
+      const planning=router&&!options.apply&&router.evidence?{...router,forLines:router.forLines.bind(router),
+        ...(router.authoredTrails?{authoredTrails:router.authoredTrails.bind(router)}:{}),
+        evidence:(sourceId:string,raw:unknown)=>router.evidence!(sourceId,raw,{record:false})}:router;
+      const plan=await planApproachTerminals(graph,outlines,planning,options.only);
       if(!options.apply||!plan.changed.size)return {plan,through,mutationId:null,stale:false};
       await client.query('BEGIN');await client.query("SET LOCAL statement_timeout='30s'");
       await client.query("SELECT pg_advisory_xact_lock(hashtextextended('climbing:write',0))");

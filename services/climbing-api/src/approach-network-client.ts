@@ -143,10 +143,11 @@ export class ImportApproachNetwork{
   /** Raw, current map evidence for producer-owned routing (approach evidence v2). It does not plan, classify or
    * persist any imported record. A proof is issued only with a definite Valhalla answer, and only after the owner
    * has recorded it in its ledger; a failed, unreachable or indefinite call issues nothing and is retried. */
-  async evidence(sourceId:string,raw:unknown):Promise<ApproachEvidenceV2>{
+  /** `record:false` (an operator preview) answers the same request without writing it to the ledger: a preview writes nothing. */
+  async evidence(sourceId:string,raw:unknown,options:{record?:boolean}={}):Promise<ApproachEvidenceV2>{
     sourceId=z.string().uuid().parse(sourceId);const request=ApproachEvidenceRequestSchema.parse(raw),deadline=Date.now()+15_000;
     if(!this.trails)throw new ApproachNetworkUnavailable('authored_trails_unconfigured',503);
-    if(!this.ledger)throw new ApproachNetworkUnavailable('approach_evidence_ledger_unconfigured',503);
+    if(options.record!==false&&!this.ledger)throw new ApproachNetworkUnavailable('approach_evidence_ledger_unconfigured',503);
     const reach=request.trace??(request.route?[request.route.from,request.route.to]:undefined);
     const authoredSections=await this.authoredTrails(request.point,reach),binding=await this.source.current();
     let network:null|{binding:ApproachNetworkBinding;manifest:ApproachNetworkManifest;shards:ApproachNetworkShard[]}=null;
@@ -169,7 +170,7 @@ export class ImportApproachNetwork{
     const canonical=canonicalJson(proof);
     if(Buffer.byteLength(canonical)>APPROACH_EVIDENCE_MAX_BYTES-1024)throw new ApproachNetworkUnavailable('approach_evidence_too_large',413);
     const issued=ApproachEvidenceV2Schema.parse({...proof,proofSha256:digest(canonical)});
-    await this.ledger.record(issued);
+    if(options.record!==false)await this.ledger!.record(issued);
     return issued;
   }
   private async traceAnswer(trace:ApproachCoordinate[]){
