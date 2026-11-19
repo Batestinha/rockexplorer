@@ -28,7 +28,12 @@ export const APPROACH_DERIVATIONS_DECISION='approach-derivations:v1';
 export type DerivationEntry={approachId:string;sectorId:string;distanceMetres:number|null;steepnessStars:1|2|3|null;
   exposure:ApproachMetrics['exposure']['rating']|null;toblerSeconds:number|null;preferred:boolean|null;tier:number|null;basis:string|null;
   changed:boolean;reused:boolean;error?:string};
-export type DerivationPlan={changed:Map<string,RecordState>;entries:DerivationEntry[]};
+export type DerivationPlan={changed:Map<string,RecordState>;entries:DerivationEntry[];
+  /** Sectors left for the next pass: a terrain read failed or the pass's read budget ran out while measuring one of their
+   * approaches, so nothing of theirs is stored (a partial measurement would look final). */
+  deferred:string[]};
+/** Thrown inside a measurement whose terrain reads did not all complete. */
+class TerrainIncomplete extends Error{}
 
 const active=(s:RecordState|undefined):s is RecordState=>Boolean(s&&s.record.stage!=='ARCHIVED');
 const sha=(value:unknown)=>createHash('sha256').update(canonicalValue(value)).digest('hex');
@@ -41,10 +46,11 @@ const reaches=(terminal:ClimbingRecord['approachTerminal'])=>Boolean(terminal&&(
 async function metricsFor(walk:ApproachCoordinate[],terrain:TerrainSampler|undefined,previous:ApproachMetrics|undefined):Promise<{metrics:ApproachMetrics;reused:boolean}>{
   const walkSha256=sha(walk),distanceMetres=approachLength(walk);
   if(previous&&previous.basis.walkSha256===walkSha256&&previous.basis.demSha256===(terrain?.pin.sha256??null))return {metrics:previous,reused:true};
-  const points=approachElevationPoints(walk,10);
+  const points=approachElevationPoints(walk,10),failures=terrain?.failures()??0;
   const heights=terrain?await terrain.heights(points):points.map(()=>null);
   const summary=approachElevationSummary(points,heights);
   const beside=terrain?await terrain.besideSlopes(points,EXPOSURE_BESIDE_METRES):points.map(()=>[]);
+  if(terrain&&terrain.failures()>failures)throw new TerrainIncomplete('terrain reads incomplete');
   const exposure=approachExposure(points,beside);
   const metrics:ApproachMetrics={schemaVersion:1,distanceMetres,
     elevation:{status:summary.status,ascentMetres:summary.ascentMetres,descentMetres:summary.descentMetres,
@@ -60,8 +66,14 @@ async function metricsFor(walk:ApproachCoordinate[],terrain:TerrainSampler|undef
 export async function planApproachDerivations(graph:ReadonlyMap<string,RecordState>,terrain:TerrainSampler|undefined,only?:ReadonlySet<string>):Promise<DerivationPlan>{
   const records=new Map([...graph].map(([id,s])=>[id,s.record]));
   const changed=new Map<string,RecordState>(),entries=new Map<string,DerivationEntry>();
-  const bySector=new Map<string,{state:RecordState;metrics:ApproachMetrics|undefined}[]>();
-  for(const state of [...graph.values()].sort((a,b)=>a.record.id.localeCompare(b.record.id))){
+  const bySector=new Map<string,{state:RecordState;metrics:ApproachMetrics|undefined}[]>(),deferred=new Set<string>();
+  // Geographic order (z12 tile of the walk's parking end, then id), so consecutive walks share terrain tiles in the cache.
+  const where=(s:RecordState)=>{const p=approachPresentation(s.record,records)?.coordinates[0];if(!p)return '';
+    const n=4096,x=Math.floor((p[0]+180)/360*n),r=p[1]*Math.PI/180,y=Math.floor((1-Math.log(Math.tan(r)+1/Math.cos(r))/Math.PI)/2*n);
+    return `${String(x).padStart(4,'0')}:${String(y).padStart(4,'0')}`;};
+  const order=[...graph.values()].filter(s=>s.record.kind==='APPROACH').map(s=>{let key='';try{key=where(s);}catch{}return {s,key};})
+    .sort((a,b)=>a.key.localeCompare(b.key)||a.s.record.id.localeCompare(b.s.record.id)).map(({s})=>s);
+  for(const state of order){
     const r=state.record;if(!active(state)||r.kind!=='APPROACH'||!r.sectorId||!active(graph.get(r.sectorId)))continue;
     let metrics:ApproachMetrics|undefined,reused=false,error:string|undefined;
     try{
@@ -69,14 +81,16 @@ export async function planApproachDerivations(graph:ReadonlyMap<string,RecordSta
       if(presented&&presented.coordinates.length>=2&&approachLength(presented.coordinates)>0){
         ({metrics,reused}=await metricsFor(presented.coordinates as ApproachCoordinate[],terrain,state.derivations?.approachMetrics));
       }
-    }catch(e){error=(e instanceof Error?e.message:String(e)).slice(0,300);}
+    }catch(e){if(e instanceof TerrainIncomplete)deferred.add(r.sectorId);error=(e instanceof Error?e.message:String(e)).slice(0,300);}
     const list=bySector.get(r.sectorId)??[];list.push({state,metrics});bySector.set(r.sectorId,list);
     entries.set(r.id,{approachId:r.id,sectorId:r.sectorId,distanceMetres:metrics?Math.round(metrics.distanceMetres):null,steepnessStars:metrics?.steepnessStars??null,
       exposure:metrics?.exposure.rating??null,toblerSeconds:metrics?.toblerSeconds===null||!metrics?null:Math.round(metrics.toblerSeconds),
       preferred:null,tier:null,basis:null,changed:false,reused,...(error?{error}:{})});
   }
-  for(const [sectorId,approaches] of bySector){
+  for(const [sectorId,approaches] of [...bySector].sort((a,b)=>a[0].localeCompare(b[0]))){
     if(only&&!approaches.some(a=>only.has(a.state.record.id))&&!only.has(sectorId))continue;
+    // A sector with an incompletely measured approach is decided next pass, all at once.
+    if(deferred.has(sectorId)){for(const {state} of approaches){const entry=entries.get(state.record.id)!;entry.error??='deferred: terrain reads incomplete';}continue;}
     const candidates:PreferenceCandidate[]=approaches.map(({state,metrics})=>{
       const r=state.record,person=Object.hasOwn(state.corrections,'approachPreference');
       const stated=r.approachClassification?.preference.policy==='SOURCE_STATED'&&r.approachPreference?.preferred===true;
@@ -107,5 +121,5 @@ export async function planApproachDerivations(graph:ReadonlyMap<string,RecordSta
       }catch(e){entry.error=(e instanceof Error?e.message:String(e)).slice(0,300);}
     }
   }
-  return {changed,entries:[...entries.values()]};
+  return {changed,entries:[...entries.values()],deferred:[...deferred].sort()};
 }

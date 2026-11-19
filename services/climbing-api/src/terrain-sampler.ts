@@ -7,6 +7,9 @@ import type {ApproachElevationPoint} from '../../../dist/climbing/approach-metri
  * carries its sha256 (content-addressed), which every metric's basis records. Read-only, bounded and cached. */
 export type TerrainPin={sourceId:string;file:string;sha256:string;slopeMethod:'DTM_DERIVED_10M'};
 export interface TerrainSampler{readonly pin:TerrainPin;
+  /** Tile reads refused (budget) or failed (network) so far: a measurement taken while this grew is incomplete and must be
+   * retried, not stored. A tile the archive does not have is not a failure (no terrain there). */
+  failures():number;
   /** Height in metres at each point, or null where the DTM has no value or the read budget ran out. */
   heights(points:readonly ApproachElevationPoint[]):Promise<(number|null)[]>;
   /** Slopes (degrees) of the ground beside each point: perpendicular offsets on both sides, within `besideMetres`. */
@@ -68,14 +71,16 @@ export function terrariumHeights(png:ReturnType<typeof decodePng>):Float32Array{
 /** Samples the pinned DTM at its finest zoom with bilinear interpolation. One instance per pass: its tile budget bounds
  * the reads a pass can make, and a tile that cannot be read leaves its points null (never guessed). */
 export class PmtilesTerrainSampler implements TerrainSampler{
-  private readonly tiles=new Map<string,Promise<Float32Array|null>>();private reads=0;private header?:Promise<{maxZoom:number;tileSize:number}>;
+  private readonly tiles=new Map<string,Promise<Float32Array|null>>();private reads=0;private failed=0;private header?:Promise<{maxZoom:number;tileSize:number}>;
   constructor(readonly pin:TerrainPin,private readonly archive:PMTiles,private readonly budgetTiles=512){}
+  failures(){return this.failed;}
   private meta(){return this.header??=this.archive.getHeader().then(h=>({maxZoom:h.maxZoom,tileSize:256}));}
   private tile(z:number,x:number,y:number){
     const key=`${z}/${x}/${y}`;let cached=this.tiles.get(key);
     if(!cached){
-      if(this.reads>=this.budgetTiles)return Promise.resolve(null);this.reads++;
-      cached=this.archive.getZxy(z,x,y).then(tile=>tile?terrariumHeights(decodePng(new Uint8Array(tile.data))):null).catch(()=>null);
+      if(this.reads>=this.budgetTiles){this.failed++;return Promise.resolve(null);}this.reads++;
+      cached=this.archive.getZxy(z,x,y).then(tile=>tile?terrariumHeights(decodePng(new Uint8Array(tile.data))):null)
+        .catch(()=>{this.failed++;this.tiles.delete(key);return null;});
       this.tiles.set(key,cached);while(this.tiles.size>TILE_CACHE)this.tiles.delete(this.tiles.keys().next().value!);
     }
     return cached;

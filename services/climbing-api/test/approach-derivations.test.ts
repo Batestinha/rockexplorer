@@ -43,9 +43,10 @@ async function withTerminals(...walks:Walk[]){
   const fixture=sectorWith(...walks);apply(fixture.graph,(await planApproachTerminals(fixture.graph,fixture.outlines,undefined)).changed);return fixture;
 }
 /** Terrain rising eastward at `grade`, with steep ground (`steep`°) beside the walk north of `cliffY`. Counts its reads. */
-function terrain(grade=0.05,steep=10,cliffY=Infinity){
+function terrain(grade=0.05,steep=10,cliffY=Infinity,failures=0){
   const reads={heights:0,slopes:0};
   const sampler:TerrainSampler={pin:{sourceId:'dgt-mainland-topographic-terrain',file:'mainland-terrain-'+'e'.repeat(64)+'.pmtiles',sha256:'e'.repeat(64),slopeMethod:'DTM_DERIVED_10M'},
+    failures:()=>failures,
     heights:async(points:readonly ApproachElevationPoint[])=>{reads.heights++;return points.map(p=>(p.coordinate[0]+9.003)*111_320*Math.cos(Y*Math.PI/180)*grade);},
     besideSlopes:async(points:readonly ApproachElevationPoint[])=>{reads.slopes++;return points.map(p=>[p.coordinate[1]>cliffY?steep:10,10]);}};
   return {sampler,reads};
@@ -104,6 +105,12 @@ describe('approach derivations (user 2026-11-19)',()=>{
     const plan=await planApproachDerivations(graph,terrain(0.05,50,38.7004).sampler);apply(graph,plan.changed);
     expect(derived(graph,approaches[1]!).approachPreference).toEqual({preferred:true,tier:1,revision:2});
     expect(derived(graph,approaches[0]!).approachPreference).toMatchObject({preferred:false,tier:2,basis:'COMPUTED'});
+  });
+  it('defers a sector whose terrain reads did not all complete, storing nothing that would look final',async()=>{
+    const {graph,sector}=await withTerminals({line:[[-9.003,Y],[-9.0002,Y]]});
+    const flaky=terrain();let failures=0;const sampler={...flaky.sampler,failures:()=>failures,heights:async(p:readonly ApproachElevationPoint[])=>{failures++;return flaky.sampler.heights(p);}};
+    const plan=await planApproachDerivations(graph,sampler);
+    expect(plan.deferred).toEqual([sector]);expect(plan.changed.size).toBe(0);expect(plan.entries[0]!.error).toMatch(/incomplete/u);
   });
   it('keeps its writers off until the readers are checked',()=>{
     expect(approachDerivationsEnabled({})).toBe(false);expect(approachDerivationsEnabled({CLIMBING_APPROACH_DERIVATIONS:'off'})).toBe(false);

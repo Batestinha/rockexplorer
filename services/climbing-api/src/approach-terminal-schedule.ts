@@ -42,7 +42,8 @@ export async function runApproachTerminalPass(pool:Pool,store:ClimbingStore,rout
 }
 export async function runApproachDerivationsPass(pool:Pool,store:ClimbingStore,terrain:(()=>TerrainSampler)|undefined){
   const sampler=terrain?.();const pass=await store.approachDerivations(sampler,{apply:true});
-  if(!pass.stale)await advance(pool,derivationsScope(sampler?.pin),pass.through);
+  // A deferred sector (terrain reads incomplete) keeps the watermark, so the next pass measures it again.
+  if(!pass.stale&&!pass.plan.deferred.length)await advance(pool,derivationsScope(sampler?.pin),pass.through);
   return pass;
 }
 
@@ -62,8 +63,8 @@ export function startApproachDerivations(pool:Pool,store:ClimbingStore,terrain:(
   const pin=terrain?.().pin;
   return startWatermarkedPass(pool,{scope:derivationsScope(pin),relevant:DERIVATIONS_RELEVANT,schedule:options.schedule??TERMINAL_SCHEDULE,
     run:()=>runApproachDerivationsPass(pool,store,terrain),
-    onPass:options.onPass??(pass=>{if(pass.mutationId||pass.stale)console.log(JSON.stringify({event:'climbing-approach-derivations',
-      mutationId:pass.mutationId,stale:pass.stale,changed:pass.plan.changed.size,errors:pass.plan.entries.filter(e=>e.error).length,
+    onPass:options.onPass??(pass=>{if(pass.mutationId||pass.stale||pass.plan.deferred.length)console.log(JSON.stringify({event:'climbing-approach-derivations',
+      mutationId:pass.mutationId,stale:pass.stale,changed:pass.plan.changed.size,deferred:pass.plan.deferred.length,errors:pass.plan.entries.filter(e=>e.error).length,
       preferred:pass.plan.entries.filter(e=>e.preferred).length}));}),
     onError:options.onError??(error=>console.error(JSON.stringify({event:'climbing-approach-derivations-retained-for-retry',
       reason:error instanceof Error?error.constructor.name+': '+error.message.slice(0,200):'unknown'})))});

@@ -38,7 +38,7 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
     (SELECT count(*)::int FROM climbing.mutations) mutations,(SELECT md5(string_agg(id||':'||revision,',' ORDER BY id)) FROM climbing.records) records`)).rows[0];
   // Terrain rising 5% eastward; ground north of the second walk is a cliff (50°).
   const terrain:TerrainSampler={pin:{sourceId:'dgt-mainland-topographic-terrain',file:'mainland-terrain-'+'e'.repeat(64)+'.pmtiles',sha256:'e'.repeat(64),slopeMethod:'DTM_DERIVED_10M'},
-    heights:async points=>points.map(p=>(p.coordinate[0]+8.1)*85_000*0.05),
+    failures:()=>0,heights:async points=>points.map(p=>(p.coordinate[0]+8.1)*85_000*0.05),
     besideSlopes:async points=>points.map(p=>[p.coordinate[1]>40.0006?50:10,10])};
   const region=randomUUID(),area=randomUUID(),sector=randomUUID(),parking=randomUUID(),approaches=[randomUUID(),randomUUID()];
   const quiet=randomUUID(),quietParking=randomUUID();

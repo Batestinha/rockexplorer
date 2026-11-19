@@ -37,6 +37,9 @@ describe('terrain sampling from the pinned DTM (approach derivations 2026-11-19)
     const walk=approachElevationPoints([[lon(20),lat(100)],[lon(120),lat(100)]],10);
     const heights=await sampler.heights(walk);
     expect(heights[0]).toBeCloseTo(70,1);expect(heights.at(-1)).toBeCloseTo(170,1);expect(reads).toBe(1);
+    expect(sampler.failures()).toBe(0);
+    // Out of read budget: the points are null and the sampler reports it, so the measurement is retried, not stored.
+    const tight=new PmtilesTerrainSampler(pin,archive as never,0);expect((await tight.heights(walk))[0]).toBeNull();expect(tight.failures()).toBeGreaterThan(0);
     // Beside slope: 1 m per pixel, a z14 pixel being ≈7.44 m on the ground here, is atan(1/7.44) ≈ 7.7°; off the tile
     // there is no value, never a guess.
     const metresPerPixel=40_075_016.7/(size*2**z)*Math.cos(lat(100)*Math.PI/180),slopes=await sampler.besideSlopes(walk,5);

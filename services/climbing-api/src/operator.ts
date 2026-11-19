@@ -156,7 +156,7 @@ try{
       const after=await probe(),count=(pick:(e:typeof pass.plan.entries[number])=>unknown)=>pass.plan.entries.reduce<Record<string,number>>((o,e)=>(o[String(pick(e))]=(o[String(pick(e))]??0)+1,o),{});
       console.info(JSON.stringify({mode,scope:derivationsScope(sampler?.pin),through:pass.through,mutationId:pass.mutationId,stale:pass.stale,
         wroteNothing:mode==='preview'?before.changes===after.changes&&before.mutations===after.mutations&&before.records===after.records:undefined,before,after,
-        approaches:pass.plan.entries.length,changedRecords:pass.plan.changed.size,errors:pass.plan.entries.filter(e=>e.error).length,
+        approaches:pass.plan.entries.length,changedRecords:pass.plan.changed.size,deferredSectors:pass.plan.deferred.length,errors:pass.plan.entries.filter(e=>e.error).length,
         steepness:count(e=>e.steepnessStars),exposure:count(e=>e.exposure),basis:count(e=>e.basis),preferred:count(e=>e.preferred),entries:pass.plan.entries}));
     }else if(command==='reset-corrections'){
       // The editor's reset, run by the owner: drop one field's human correction on the named records so the
