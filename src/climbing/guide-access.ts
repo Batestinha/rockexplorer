@@ -1,8 +1,9 @@
 import {z} from 'zod';
 import {ApproachSectionSchema} from './approach-network.js';
-import {approachLength,traversePath,DEFAULT_APPROACH_SNAP_RADIUS_METRES,
-  type ApproachCoordinate as Point,type ApproachSection,type ApproachNetworkEdge} from './approach-network.js';
+import {approachLength,traversePath,joinApproachCoordinates,DEFAULT_APPROACH_SNAP_RADIUS_METRES,
+  type ApproachCoordinate as Point,type ApproachSection,type ApproachNetworkEdge,type ApproachEdgeStep} from './approach-network.js';
 import {nearestOnLine,sampleLine,cumulativeMetres} from './approach-snap.js';
+import {approachEdgeFragment,nearestApproachEdge,shortestApproachSteps,ApproachSnapError,type ApproachEdgeProjection} from './approach-pathfinding.js';
 import type {ApproachEvidence} from './approach-evidence.js';
 /** What one guide comparison reads: a v1 proof, or guideComparisonEvidence(v2 proof). */
 export type GuideComparisonEvidence=Pick<ApproachEvidence,'network'|'authoredSections'>&
@@ -53,37 +54,126 @@ function portion(line:Point[],candidate:Candidate):Portion|undefined{
     return {candidate,coordinates,from:start.fraction,to:end.fraction};
 }
 
-/** Match each source stretch against the physical sections and the pedestrian graph.
- * Independent parallel candidates, a detour, or a disagreeing Valhalla way keep the original. */
+/** Valhalla's match of a guide vertex counts when the vertex lies this close to the way Valhalla chose. Guide lines
+ * are drawn by hand at map scale; Valhalla's map matching, not a per-span distance, decides which path they draw
+ * (rules 6, user 2026-11-19: Valhalla was added precisely to put imported approaches on the existing trails). */
+export const GUIDE_MATCH_METRES=25;
+/** A routed leg and the guide's drawing between the same two vertices stay this close to each other throughout. */
+export const GUIDE_CORRIDOR_METRES=30;
+/** A routed leg is no detour: at most this factor of the guide's own drawing, plus this slack. */
+export const GUIDE_DETOUR_FACTOR=1.5,GUIDE_DETOUR_SLACK_METRES=25;
+/** Valhalla may leave isolated vertices unmatched: up to this many are bridged, over at most this much drawing. */
+export const GUIDE_BRIDGE_VERTICES=2,GUIDE_BRIDGE_METRES=150;
+const RUN_ANCHORS=128,RUN_STEPS=8000,RUN_COORDINATES=16_000;
+
+type Box=[number,number,number,number];
+const box=(points:readonly Point[]):Box=>points.reduce<Box>((b,p)=>[Math.min(b[0],p[0]),Math.min(b[1],p[1]),Math.max(b[2],p[0]),Math.max(b[3],p[1])],[180,90,-180,-90]);
+const grow=(b:Box,metres:number):Box=>{const dy=metres/110000,dx=dy/Math.max(.08,Math.cos((b[1]+b[3])/2*Math.PI/180));
+  return [b[0]-dx,b[1]-dy,b[2]+dx,b[3]+dy];};
+const meets=(a:Box,b:Box)=>a[0]<=b[2]&&a[2]>=b[0]&&a[1]<=b[3]&&a[3]>=b[1];
+/** Every point of a stays within limit of b, and a never runs back along b by more than limit. */
+function alongWithin(a:readonly Point[],b:readonly Point[],limit:number){
+  const lengths=cumulativeMetres(b),total=lengths.at(-1)!;
+  if(!total||approachLength(a)>20000)return false;
+  let furthest=0;
+  for(const {coordinate} of sampleLine(a,5)){
+    const projection=nearestOnLine(coordinate,b,lengths);
+    if(!projection||projection.distance>limit)return false;
+    const at=projection.fraction*total;
+    if(at+limit<furthest)return false;
+    furthest=Math.max(furthest,at);
+  }
+  return true;
+}
+type Leg={first:number;last:number;steps:ApproachEdgeStep[];coordinates:Point[];from:ApproachEdgeProjection;to:ApproachEdgeProjection};
+type Run={first:number;last:number;legs:Leg[];steps:number;coordinates:number};
+/** Each vertex Valhalla matched, projected onto the pinned edges of the way it chose, and the routed legs between
+ * consecutive matched vertices that follow the guide's own drawing without a detour. */
+function networkLegs(line:Point[],proof:GuideComparisonEvidence):Leg[]{
+  const points=proof.trace?.points;
+  if(!proof.network||!points||points.length!==line.length)return [];
+  const byId=new Map<string,ApproachNetworkEdge>();
+  for(const shard of proof.network.shards??[])for(const edge of shard.edges)if(!byId.has(edge.edgeId))byId.set(edge.edgeId,edge);
+  const edges=[...byId.values()].sort((a,b)=>a.edgeId<b.edgeId?-1:a.edgeId>b.edgeId?1:0);
+  const boxes=new Map(edges.map(e=>[e.edgeId,box(e.coordinates)] as const)),byWay=new Map<string,ApproachNetworkEdge[]>();
+  for(const edge of edges)byWay.set(edge.wayId,[...byWay.get(edge.wayId)??[],edge]);
+  const projections=line.map((point,k)=>{
+    const match=points[k],ways=match&&match.distance<=GUIDE_MATCH_METRES?byWay.get(match.wayId):undefined;
+    if(!ways)return undefined;
+    try{return nearestApproachEdge(point,ways,GUIDE_MATCH_METRES);}catch(error){if(error instanceof ApproachSnapError)return undefined;throw error;}
+  });
+  const route=(first:number,last:number):Leg|undefined=>{
+    const guide=line.slice(first,last+1),from=projections[first]!,to=projections[last]!,area=grow(box(guide),GUIDE_CORRIDOR_METRES);
+    let steps:ApproachEdgeStep[];
+    try{steps=shortestApproachSteps(edges.filter(e=>meets(boxes.get(e.edgeId)!,area)),from,to,20_000);}
+    catch(error){if(error instanceof ApproachSnapError)return undefined;throw error;}
+    if(!steps.length)return undefined;
+    const coordinates=joinApproachCoordinates(steps.map(s=>approachEdgeFragment(byId.get(s.edgeId)!,s.fromFraction,s.toFraction)));
+    if(coordinates.length<2||approachLength(coordinates)>GUIDE_DETOUR_FACTOR*approachLength(guide)+GUIDE_DETOUR_SLACK_METRES||
+      !alongWithin(guide,coordinates,GUIDE_CORRIDOR_METRES)||!alongWithin(coordinates,guide,GUIDE_CORRIDOR_METRES))return undefined;
+    return {first,last,steps,coordinates,from,to};
+  };
+  const legs:Leg[]=[],matched=projections.flatMap((p,k)=>p?[k]:[]);
+  for(let i=1;i<matched.length;i++){
+    const first=matched[i-1]!,last=matched[i]!,skipped=last-first-1;
+    if(skipped>GUIDE_BRIDGE_VERTICES||skipped>0&&approachLength(line.slice(first,last+1))>GUIDE_BRIDGE_METRES)continue;
+    const leg=route(first,last);
+    if(leg)legs.push(leg);
+  }
+  return legs;
+}
+/** Consecutive legs sharing a vertex form one Follow section, within the stored section limits. */
+function networkRuns(legs:readonly Leg[]):Run[]{
+  const runs:Run[]=[];
+  for(const leg of legs){
+    const run=runs.at(-1);
+    if(run&&run.last===leg.first&&run.legs.length<RUN_ANCHORS-1&&run.steps+leg.steps.length<=RUN_STEPS&&
+      run.coordinates+leg.coordinates.length<=RUN_COORDINATES){
+      run.legs.push(leg);run.last=leg.last;run.steps+=leg.steps.length;run.coordinates+=leg.coordinates.length;
+    }else runs.push({first:leg.first,last:leg.last,legs:[leg],steps:leg.steps.length,coordinates:leg.coordinates.length});
+  }
+  return runs;
+}
+function mergeSteps(steps:readonly ApproachEdgeStep[]){
+  const merged:ApproachEdgeStep[]=[];
+  for(const step of steps){
+    const previous=merged.at(-1);
+    if(previous&&previous.edgeId===step.edgeId&&Math.abs(previous.toFraction-step.fromFraction)<1e-12&&
+      Math.sign(previous.toFraction-previous.fromFraction)===Math.sign(step.toFraction-step.fromFraction))previous.toFraction=step.toFraction;
+    else merged.push({...step});
+  }
+  return merged;
+}
+
+/** Match a source stretch against the pedestrian graph and the physical sections.
+ * Where Valhalla's map matching puts consecutive vertices on mapped paths, and the network route between them
+ * follows the guide's drawing without a detour, the stretch IS that mapped path: one Follow section over the
+ * pinned edges. Spans no route follows may follow a unique authored trail; the rest keep the guide's drawing,
+ * meeting the followed paths where they end. Nothing matched keeps the original. */
 export function compareGuideTrace(line:Point[],proof:GuideComparisonEvidence,original:Free,identity:(key:string)=>string):ApproachSection[]{
   if(!original.path||line.length<2||original.path.classification==='ESTIMATED_CONNECTOR')return [original];
-  const candidates:Candidate[]=[],edges=new Map<string,ApproachNetworkEdge>();
-  for(const shard of proof.network?.shards??[])for(const edge of shard.edges)edges.set(edge.edgeId,edge);
-  for(const edge of edges.values())candidates.push({id:edge.edgeId,coordinates:edge.coordinates,edge});
+  const runs=networkRuns(networkLegs(line,proof)),trails:Candidate[]=[];
   for(const s of proof.authoredSections){
     if(!s.path||s.path.segmentId===original.path.segmentId||['OFF_PATH','ESTIMATED_CONNECTOR'].includes(s.path.classification)||
       [s.path.attributes.foot,s.path.attributes.access,s.path.attributes.tags?.foot,s.path.attributes.tags?.access].some(a=>a==='private'||a==='no'))continue;
-    candidates.push({id:s.path.segmentId,coordinates:s.coordinates,trail:s});
+    trails.push({id:s.path.segmentId,coordinates:s.coordinates,trail:s});
   }
-  if(!candidates.length)return [original];
-  const box=(points:Point[])=>points.reduce((b,p)=>[Math.min(b[0]!,p[0]),Math.min(b[1]!,p[1]),Math.max(b[2]!,p[0]),Math.max(b[3]!,p[1])],[180,90,-180,-90]);
-  const indexed=candidates.map(c=>({c,b:box(c.coordinates)}));
-  const runs:{first:number;last:number;match?:Portion}[]=[];
-  for(let i=1;i<line.length;i++){
-    const span=line.slice(i-1,i+1),bounds=box(span),dy=radius/110000,dx=dy/Math.cos(span[0]![1]*Math.PI/180);
-    const near=indexed.filter(({b})=>b[0]!<=bounds[2]!+dx&&b[2]!>=bounds[0]!-dx&&b[1]!<=bounds[3]!+dy&&b[3]!>=bounds[1]!-dy);
+  const indexed=trails.map(c=>({c,b:box(c.coordinates)}));
+  const pieces:{first:number;last:number;run?:Run;match?:Portion}[]=[];
+  for(let i=1,r=0;i<line.length;i++){
+    const run=runs[r];
+    if(run&&i===run.first+1){pieces.push({first:run.first,last:run.last,run});i=run.last;r++;continue;}
+    const span=line.slice(i-1,i+1),area=grow(box(span),radius);
+    const near=indexed.filter(({b})=>meets(b,area));
     const fits=near.length>128?[]:near.flatMap(({c})=>{const match=portion(span,c);return match?[match]:[];});
-    let match=fits.length===1?fits[0]:undefined;
-    if(match?.candidate.edge&&(!proof.network||![proof.trace?.points[i-1],proof.trace?.points[i]].every(p=>
-      p&&p.wayId===match!.candidate.edge!.wayId&&p.distance<=radius)))match=undefined;
-    const last=runs.at(-1);
-    if(last&&last.match?.candidate===match?.candidate&&(!match||last.match&&Math.abs(last.match.to-match.from)<1e-8&&
+    const match=fits.length===1?fits[0]:undefined,last=pieces.at(-1);
+    if(last&&!last.run&&last.match?.candidate===match?.candidate&&(!match||last.match&&Math.abs(last.match.to-match.from)<1e-8&&
       Math.sign(last.match.to-last.match.from)===Math.sign(match.to-match.from))){
       last.last=i;
       if(match&&last.match){last.match.to=match.to;last.match.coordinates=traversePath(last.match.candidate.coordinates,{fromFraction:last.match.from,toFraction:match.to});}
-    }else runs.push({first:i-1,last:i,...(match?{match}:{})});
+    }else pieces.push({first:i-1,last:i,...(match?{match}:{})});
   }
-  if(runs.every(r=>!r.match))return [original];
+  if(!runs.length&&pieces.every(p=>!p.match))return [original];
   const sections:ApproachSection[]=[];
   const free=(coordinates:Point[],key:string,estimated:boolean)=>{
     if(coordinates.length<2||approachLength(coordinates)<.01)return;
@@ -91,23 +181,34 @@ export function compareGuideTrace(line:Point[],proof:GuideComparisonEvidence,ori
       classification:estimated?'ESTIMATED_CONNECTOR':original.path!.classification}});
   };
   let end=line[0]!;
-  for(const run of runs){
-    const {match,first,last}=run,coordinates=match?.coordinates??line.slice(first,last+1);
-    free([end,coordinates[0]!],`join:${first}`,true);
-    if(!match)free(coordinates,`source:${first}:${last}`,false);
-    else if(match.candidate.trail){
-      const trail=match.candidate.trail;
+  pieces.forEach((piece,index)=>{
+    const {run,match,first,last}=piece,next=pieces[index+1];
+    if(run){
+      const coordinates=joinApproachCoordinates(run.legs.map(l=>l.coordinates));
+      free([end,coordinates[0]!],`join:${first}`,true);
+      sections.push({mode:'FOLLOW',network:proof.network!.binding,radiusMetres:GUIDE_MATCH_METRES,
+        anchors:[run.legs[0]!.from.coordinate,...run.legs.map(l=>l.to.coordinate)],coordinates,connectors:[],
+        steps:mergeSteps(run.legs.flatMap(l=>l.steps))});
+      end=coordinates.at(-1)!;
+    }else if(match?.candidate.trail){
+      const trail=match.candidate.trail,coordinates=match.coordinates;
       const lengths=cumulativeMetres(trail.coordinates),total=lengths.at(-1)!;
       const anchor=(f:number)=>{const at=f*total,i=Math.max(1,lengths.findIndex((v,i)=>i>0&&v>=at-1e-7));
         return {start:trail.topology!.nodeIds[i-1]!,end:trail.topology!.nodeIds[i]!,fraction:Math.max(0,Math.min(1,(at-lengths[i-1]!)/(lengths[i]!-lengths[i-1]!)))};};
       const anchors=trail.topology?[anchor(match.from),anchor(match.to)] as const:undefined;
+      free([end,coordinates[0]!],`join:${first}`,true);
       sections.push({mode:'FREE',path:trail.path!,coordinates,traversal:{fromFraction:match.from,toFraction:match.to,...(anchors?{anchors:[...anchors]}:{})},backing:'ROCKDEV'});
+      end=coordinates.at(-1)!;
     }else{
-      sections.push({mode:'FOLLOW',network:proof.network!.binding,radiusMetres:radius,anchors:[coordinates[0]!,coordinates.at(-1)!],
-        coordinates,connectors:[],steps:[{edgeId:match.candidate.id,fromFraction:match.from,toFraction:match.to}]});
+      // The guide's own drawing, meeting the followed paths exactly where they end: no dashed join between them.
+      const coordinates=line.slice(first,last+1);
+      if(pieces[index-1]?.run)coordinates[0]=end;
+      if(next?.run)coordinates[coordinates.length-1]=next.run.legs[0]!.from.coordinate;
+      free([end,coordinates[0]!],`join:${first}`,true);
+      free(coordinates,`source:${first}:${last}`,false);
+      end=coordinates.at(-1)!;
     }
-    end=coordinates.at(-1)!;
-  }
+  });
   free([end,line.at(-1)!],'end',true);
   return sections;
 }

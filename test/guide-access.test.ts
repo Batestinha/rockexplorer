@@ -3,27 +3,68 @@ import {guideSection,compareGuideTrace,estimatedEntry} from '../src/climbing/gui
 import {presentApproachSections} from '../src/climbing/access-presentation.js';
 import {guideWalk} from '../src/climbing/guide-walk.js';
 import type {ApproachEvidence} from '../src/climbing/approach-evidence.js';
-import type {ApproachCoordinate as Point} from '../src/climbing/approach-network.js';
+import {approachLength,type ApproachCoordinate as Point,type ApproachSection} from '../src/climbing/approach-network.js';
+import {readFileSync} from 'node:fs';
 const p=(x:number,y=0):Point=>[x/111195,y/111195];
 const basis={sourceId:'bbbbbbbb-1111-4111-8111-111111111111',edition:'bbbbbbbb-2222-4222-8222-222222222222',recordedAt:'2025-01-01T00:00:00Z',evidenceId:'bbbbbbbb-3333-4333-8333-333333333333'};
 const id='bbbbbbbb-4444-4444-8444-444444444444',other='bbbbbbbb-5555-4555-8555-555555555555';
-const road=(id:string,wayId:string,line:Point[])=>({edgeId:id,wayId,coordinates:line,direction:'BOTH',tags:{highway:'path'}});
+const road=(id:string,wayId:string,line:Point[],from=`${id}:0`,to=`${id}:1`)=>({edgeId:id,wayId,fromNode:from,toNode:to,
+  nodeIds:[from,...line.slice(1,-1).map((_,i)=>`${id}:v${i}`),to],coordinates:line,direction:'BOTH',tags:{highway:'path'}});
+type Match={wayId:string;distance:number}|null;
 function fixture(line:Point[],...edges:ReturnType<typeof road>[]){
   const proof={network:{binding:{releaseId:'r',manifestSha256:'f'.repeat(64)},shards:[{edges}]},authoredSections:[],
-    trace:{graphSha256:'e'.repeat(64),points:line.map(()=>({wayId:'1',distance:6}))}} as unknown as ApproachEvidence;
-  return {proof,run:()=>compareGuideTrace(line,proof,guideSection(line,id,basis),()=>other)};
+    trace:{graphSha256:'e'.repeat(64),points:line.map(():Match=>({wayId:'1',distance:6}))}} as unknown as ApproachEvidence;
+  return {proof,run:()=>compareGuideTrace(line,proof,guideSection(line,id,basis),key=>key)};
 }
+const metres=(sections:ApproachSection[],mode:'FOLLOW'|'FREE')=>sections.filter(s=>s.mode===mode).reduce((m,s)=>m+approachLength(s.coordinates),0);
+const chained=(sections:ApproachSection[])=>sections.every((s,i)=>!i||s.coordinates[0]![0]===sections[i-1]!.coordinates.at(-1)![0]&&
+  s.coordinates[0]![1]===sections[i-1]!.coordinates.at(-1)![1]);
 describe('guidebook access',()=>{
-  it('accepts the unique pedestrian way six metres away and keeps the original anchors',()=>{
+  it('follows the unique pedestrian way six metres away and keeps the original ends',()=>{
     const line=[p(0),p(50),p(100)],f=fixture(line,road('a','1',[p(0,6),p(100,6)]));
     const sections=f.run();expect(sections.map(s=>s.mode)).toEqual(['FREE','FOLLOW','FREE']);
     expect(sections[0]?.coordinates[0]).toEqual(line[0]);expect(sections.at(-1)?.coordinates.at(-1)).toEqual(line[2]);
-    expect(sections[1]).toMatchObject({network:{releaseId:'r'},steps:[{edgeId:'a'}]});
+    expect(sections[1]).toMatchObject({network:{releaseId:'r'},steps:[{edgeId:'a',fromFraction:0,toFraction:1}]});
   });
-  it('retains guide geometry beside two parallel paths, a different fork, or an unsupported detour',()=>{
-    const line=[p(0),p(100)],a=road('a','1',[p(0,6),p(100,6)]);
-    for(const f of [fixture(line,a,road('b','2',[p(0,-5),p(100,-5)])),fixture(line,road('a','1',[p(0),p(50,25),p(100)])),
-      fixture(line,road('b','2',[p(0),p(100)]))])expect(f.run()).toEqual([guideSection(line,id,basis)]);
+  it('follows the path Valhalla matched beside a parallel one: the drawing and that path are one physical trail',()=>{
+    const line=[p(0),p(100)],f=fixture(line,road('a','1',[p(0,6),p(100,6)]),road('b','2',[p(0,-5),p(100,-5)]));
+    const sections=f.run();expect(sections.map(s=>s.mode)).toEqual(['FREE','FOLLOW','FREE']);
+    expect(sections[1]).toMatchObject({steps:[{edgeId:'a',fromFraction:0,toFraction:1}],radiusMetres:25});
+    expect(chained(sections)).toBe(true);
+  });
+  it('keeps the drawing beside a far fork, a way Valhalla did not choose, or a detour',()=>{
+    const line=[p(0),p(100)],loop=[road('l1','1',[p(0,5),p(0,200)],'s','u'),road('l2','1',[p(0,200),p(100,200)],'u','w'),road('l3','1',[p(100,200),p(100,5)],'w','e')];
+    for(const f of [fixture(line,road('a','1',[p(0),p(50,60),p(100)])),fixture(line,road('b','2',[p(0),p(100)])),fixture(line,...loop)])
+      expect(f.run()).toEqual([guideSection(line,id,basis)]);
+  });
+  it('bridges an isolated vertex Valhalla left unmatched',()=>{
+    const line=[p(0),p(50),p(100),p(150)],f=fixture(line,road('a','1',[p(0,6),p(150,6)]));
+    (f.proof.trace!.points as Match[])[1]=null;
+    const sections=f.run();expect(sections.map(s=>s.mode)).toEqual(['FREE','FOLLOW','FREE']);
+    expect(sections[1]).toMatchObject({steps:[{edgeId:'a',fromFraction:0,toFraction:1}]});
+    expect((sections[1] as Extract<ApproachSection,{mode:'FOLLOW'}>).anchors).toHaveLength(3);
+  });
+  it('keeps a stretch off the mapped paths as drawn, meeting the followed path where it ends',()=>{
+    const line=[p(0),p(50),p(100),p(150,40),p(200,80),p(250,120),p(300,150)],f=fixture(line,road('a','1',[p(0,6),p(120,6)]));
+    for(const k of [3,4,5,6])(f.proof.trace!.points as Match[])[k]=null;
+    const sections=f.run();expect(sections.map(s=>s.mode)).toEqual(['FREE','FOLLOW','FREE']);
+    const drawn=sections[2] as Extract<ApproachSection,{mode:'FREE'}>;
+    expect(drawn.path?.classification).toBe('UNVERIFIED');expect(drawn.coordinates.slice(1)).toEqual(line.slice(3));
+    expect(chained(sections)).toBe(true);expect(sections.at(-1)!.coordinates.at(-1)).toEqual(line.at(-1));
+  });
+  it('puts a real guide trail on the existing paths Valhalla matched (Arribas Direitas, Cabo da Roca)',()=>{
+    const fx=JSON.parse(readFileSync(new URL('./fixtures/approach-arribas-direitas.json',import.meta.url),'utf8'));
+    const proof={network:{binding:fx.binding,shards:[{edges:fx.edges}]},authoredSections:[],trace:{points:fx.trace.points}} as unknown as ApproachEvidence;
+    const sections=compareGuideTrace(fx.line,proof,guideSection(fx.line,id,basis),key=>key);
+    // Rule v2 aligned 110 m of this 1,558 m trail and drew the rest beside Azoia trails 4 and 5.
+    expect(metres(sections,'FOLLOW')).toBeGreaterThan(1400);
+    const ways=new Set(sections.flatMap(s=>s.mode==='FOLLOW'?s.steps.map(t=>t.edgeId.split('-')[2]):[]));
+    expect([...ways]).toEqual(expect.arrayContaining(['162614249','1060650594']));
+    // The descent no mapped path reaches keeps the guide's drawing; the line still runs from its start to its end.
+    expect(sections.some(s=>s.mode==='FREE'&&s.path?.classification==='UNVERIFIED'&&s.coordinates.some(c=>c[0]===fx.line[45][0]&&c[1]===fx.line[45][1]))).toBe(true);
+    expect(sections[0]!.coordinates[0]).toEqual(fx.line[0]);expect(sections.at(-1)!.coordinates.at(-1)).toEqual(fx.line.at(-1));
+    expect(chained(sections)).toBe(true);
+    expect(compareGuideTrace(fx.line,proof,guideSection(fx.line,id,basis),key=>key)).toEqual(sections);
   });
   it('traverses the same physical trail backwards and ignores an estimated connector as corroboration',()=>{
     const line=[p(70),p(30)],f=fixture(line);

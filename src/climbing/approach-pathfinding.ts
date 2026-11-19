@@ -84,6 +84,12 @@ function shortestToAny(edges:readonly ApproachNetworkEdge[],start:Projection,end
 function shortest(edges:readonly ApproachNetworkEdge[],start:Projection,end:Projection,limit:number):ApproachEdgeStep[]{
   return shortestToAny(edges,start,[end],limit).steps;
 }
+/** The shortest pedestrian route between two projections over exactly these edges (a guide comparison routes
+ * between consecutive Valhalla-matched vertices of a guide line). Throws ApproachSnapError when disconnected. */
+export function shortestApproachSteps(edges:readonly ApproachNetworkEdge[],start:ApproachEdgeProjection,end:ApproachEdgeProjection,
+  limit=100_000):ApproachEdgeStep[]{
+  return shortest(edges,start,end,Math.min(limit,100_000));
+}
 /** Route to a real edge/outline intersection with one bounded graph search. Original node identities and
  * directions remain authoritative: crossing lines are never invented junctions. */
 export function snapApproachToOutline(shards:readonly ApproachNetworkShard[],from:ApproachCoordinate,polygon:SectorPolygon,
