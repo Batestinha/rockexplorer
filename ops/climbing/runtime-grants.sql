@@ -11,6 +11,8 @@ GRANT SELECT ON ALL TABLES IN SCHEMA climbing TO climbing_runtime;
 GRANT INSERT,UPDATE ON climbing.records,climbing.aliases,climbing.source_heads TO climbing_runtime;
 GRANT INSERT,UPDATE,DELETE ON climbing.climb_heads TO climbing_runtime;
 GRANT INSERT ON climbing.climb_deliveries TO climbing_runtime;
+GRANT INSERT,UPDATE ON climbing.facility_heads TO climbing_runtime;
+GRANT INSERT ON climbing.facility_deliveries TO climbing_runtime;
 GRANT INSERT,DELETE ON climbing.delivery_page_sets TO climbing_runtime;
 GRANT INSERT ON climbing.delivery_pages TO climbing_runtime;
 GRANT INSERT,UPDATE,DELETE ON climbing.approach_evidence_receipts TO climbing_runtime;

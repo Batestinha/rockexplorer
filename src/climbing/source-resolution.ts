@@ -12,6 +12,26 @@ const bounds=(value:string)=>[value.length===4?value+'-01-01':value.length===7?v
 
 type Claim={key:string;fields:RecordFields;publicationDate?:string|null|undefined;assertedFields?:readonly (keyof RecordFields)[]|undefined};
 const same=(a:unknown,b:unknown)=>JSON.stringify(a)===JSON.stringify(b);
+/** Owner precedence for climbing facilities (user decision 2026-11-19): the Rockingest-fed contribution
+ * (`rocksuite-facility:`) supersedes every other contribution, the reviewed seed included, for each value it states.
+ * No other record holds such a contribution, so all other resolution is unchanged. */
+const precedence=(claim:Claim)=>claim.key.startsWith('rocksuite-facility:')?1:0;
+/** Evidence and identities accumulate across a venue's contributions instead of replacing each other: references by
+ * URL (the newest check kept), outside identities by source and id. The highest-precedence contribution comes first. */
+const ACCUMULATED_FACILITY_PROPERTIES:Readonly<Record<string,{bound:number;identity:(value:Record<string,unknown>)=>string}>>={
+  references:{bound:32,identity:value=>String(value.url)},
+  externalIds:{bound:64,identity:value=>String(value.source)+'\0'+String(value.id)},
+};
+function accumulate(property:string,claims:readonly Claim[]):unknown[]{
+  const rule=ACCUMULATED_FACILITY_PROPERTIES[property]!,values=new Map<string,Record<string,unknown>>();
+  const ordered=[...claims].sort((a,b)=>precedence(b)-precedence(a)||a.key.localeCompare(b.key));
+  for(const claim of ordered)for(const value of ((claim.fields.facility as Record<string,unknown>|undefined)?.[property] as Record<string,unknown>[]|undefined)??[]){
+    const key=rule.identity(value),previous=values.get(key);
+    if(!previous)values.set(key,value);
+    else if(property==='references'&&Date.parse(String(value.checkedAt))>Date.parse(String(previous.checkedAt)))values.set(key,value);
+  }
+  return [...values.values()].slice(0,rule.bound);
+}
 /** A v1 empty value did not assert absence. V2 carries an explicit field mask,
  * including intentional nulls. Ingestion time is never publication precedence. */
 function states(claim:Claim,key:keyof RecordFields){
@@ -45,6 +65,7 @@ export function resolveSourceFields(claims:readonly Claim[],previous:RecordField
       for(const property of properties){
         const entries=candidates.filter(c=>{const v=(c.fields[key] as Record<string,unknown>)[property];
           return v!==undefined&&(c.assertedFields?.includes(key)||v!==null&&v!==''&&v!=='UNKNOWN'&&(!Array.isArray(v)||v.length>0));});
+        if(key==='facility'&&Object.hasOwn(ACCUMULATED_FACILITY_PROPERTIES,property)&&entries.length>1){result[property]=accumulate(property,entries);continue;}
         const choice=select(entries,prior?.[property],c=>(c.fields[key] as Record<string,unknown>)[property]);
         if(choice.conflict&&!unresolved.includes(key))unresolved.push(key);
         result[property]=entries.length?choice.value:(candidates[0]!.fields[key] as Record<string,unknown>)[property];
@@ -73,8 +94,10 @@ export function resolveSourceFields(claims:readonly Claim[],previous:RecordField
   });
   return {fields,unresolved};
 }
-function select<T>(candidates:readonly Claim[],prior:T|undefined,value:(c:Claim)=>T){
-  if(!candidates.length)return {value:undefined,conflict:false,selected:undefined};
+function select<T>(claims:readonly Claim[],prior:T|undefined,value:(c:Claim)=>T){
+  if(!claims.length)return {value:undefined,conflict:false,selected:undefined};
+  // A higher-precedence statement decides; it is not a conflict with the claims it supersedes.
+  const rank=Math.max(...claims.map(precedence)),candidates=claims.filter(c=>precedence(c)===rank);
   const latest=candidates.flatMap(c=>c.publicationDate?[bounds(c.publicationDate)[0]]:[]).sort().at(-1);
   const preferred=latest?candidates.filter(c=>!c.publicationDate||bounds(c.publicationDate)[1]>=latest):candidates;
   const conflict=preferred.some(c=>!same(value(c),value(preferred[0]!)));

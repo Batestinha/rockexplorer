@@ -38,6 +38,10 @@ import {ClimbingSharingSchema} from '../../../dist/climbing/sharing.js';
 import {planApproachTerminals,detachBrokenExtensions,APPROACH_TERMINAL_ACTOR,APPROACH_TERMINAL_DECISION,type PublishedOutline,type TerminalPlan} from './approach-terminals.js';
 import {REPLICA_OUTLINE_SCOPE,outlineScopeKey} from './outline-reconciler.js';
 import {CommunityVoteEventV1Schema,ConsensusHistoryEventV1Schema,emptyRatingAuthority,aggregateVotes,type CommunityVoteEventV1} from '../../../dist/climbing/ratings.js';
+import {FACILITY_CONTRIBUTION_PREFIX,FACILITY_RULES_VERSION,FacilitySnapshotSchema,facilityContributionKey,publishedFacility,
+  type RockSuiteFacilityContribution,type FacilitySnapshot} from '../../../dist/climbing/facility-contribution.js';
+import {FACILITY_PROPERTIES,facilityAliases} from '../../../dist/climbing/facility.js';
+import {FacilityLedgerConflict,type FacilityAcceptance,type FacilityHead} from './facility-ledger.js';
 
 export type CoreActor={id:string;decisionId:string;scope?:readonly Visibility[];authorizations?:{permission:string;decisionId:string}[]};
 export type CoreReceipt={record:ClimbingRecord;sequence:string;replayed:boolean};
@@ -643,6 +647,82 @@ export class ClimbingStore{
     const graph=new Map([...current,...changed].map(([id,s])=>[id,s.record])),record=graph.get(payload.climbId)!;
     return isClimbComplete({...record,media:mediaForRecord(record,graph)});
   }
+  /** One Rockingest-fed venue (rocksuite.facility-contribution.v1), inside the facility ledger's transaction holding the
+   * climbing write lock. Identity comes from explicit outside identities only: alias rows, and the venues' current
+   * externalIds (people may enter them in Rockdev). Names and proximity never join venues. */
+  async acceptFacility(client:PoolClient,payload:RockSuiteFacilityContribution,head:FacilityHead|undefined):Promise<FacilityAcceptance>{
+    const {states:current,aliases}=await this.sourceSnapshot(client);
+    const canonical=(id:string)=>aliases.get(id)??id,target=payload.record.id,key=facilityContributionKey(payload.facilityId);
+    const refuse=(code:string,detail:Record<string,unknown>):never=>{throw new FacilityLedgerConflict(code,409,{facilityId:payload.facilityId,recordId:target,...detail});};
+    if(canonical(target)!==target)refuse('facility_identity_mismatch',{recordId:canonical(target),reason:'merged'});
+    const before=current.get(target);
+    if(before&&before.record.kind!=='CLIMBING_FACILITY')refuse('facility_identity_conflict',{reason:'record_not_a_facility',recordIds:[target]});
+    let next:RecordState;
+    if(payload.operation==='WITHDRAW'){
+      const venue=canonical(head!.recordId);
+      if(venue!==target)refuse('facility_identity_mismatch',{recordId:venue,reason:'head'});
+      const previous=before?.contributions.find(c=>c.key===key);
+      if(!before||!previous)throw new CoreConflict('SOURCE_REVISION_CONFLICT','The withdrawn facility contribution is unavailable');
+      // The accepted values stay as history; only the statement is withdrawn. People's corrections and the seed remain.
+      next=contribute(before,{...previous,revision:payload.revision,withdrawn:true});
+    }else{
+      const owners=new Map<string,Set<string>>(),own=(alias:string,id:string)=>{const set=owners.get(alias)??new Set<string>();set.add(id);owners.set(alias,set);};
+      const delivered=new Set(payload.record.aliases);
+      for(const alias of delivered){const row=aliases.get(alias);if(row)own(alias,canonical(row));}
+      for(const [id,state] of current)if(state.record.kind==='CLIMBING_FACILITY')
+        for(const alias of facilityAliases(state.record))if(delivered.has(alias))own(alias,id);
+      const venues=new Set([...owners.values()].flatMap(set=>[...set]));
+      if(head)venues.add(canonical(head.recordId));
+      const aliasOwners=Object.fromEntries([...owners].map(([alias,set])=>[alias,[...set].sort()]));
+      if(venues.size>1)refuse('facility_identity_conflict',{reason:'aliases_span_venues',recordIds:[...venues].sort(),aliases:aliasOwners});
+      const [venue]=venues;
+      if(venue!==undefined&&venue!==target)refuse('facility_identity_mismatch',{recordId:venue,reason:head&&canonical(head.recordId)===venue?'head':'aliases',aliases:aliasOwners});
+      if(venue===undefined&&before)refuse('facility_identity_conflict',{reason:'no_shared_identity',recordIds:[target]});
+      const holders=(before?.contributions??[]).filter(c=>!c.withdrawn&&c.key.startsWith(FACILITY_CONTRIBUTION_PREFIX)&&c.key!==key)
+        .map(c=>c.key.slice(FACILITY_CONTRIBUTION_PREFIX.length)).sort();
+      if(holders.length)refuse('facility_identity_conflict',{reason:'venue_held_by_other_facility',recordIds:[target],facilityIds:holders});
+      const parentId=payload.record.fields.parentId,parent=parentId?current.get(parentId)?.record:undefined;
+      if(parentId&&(!parent||canonical(parentId)!==parentId||!['REGION','AREA'].includes(parent.kind)||parent.stage==='ARCHIVED'))
+        refuse('facility_parent_unavailable',{parentId});
+      // No field mask: an unknown, empty or null value states nothing, so the seed and people keep what it leaves open.
+      const claim:Contribution={key,revision:payload.revision,withdrawn:false,fields:payload.record.fields,claimIds:payload.record.evidenceIds};
+      next=before?contribute(before,claim):newSourceRecord(target,claim);
+    }
+    const changed=new Map<string,RecordState>(),adopted=new Map<string,string>();
+    if(canonicalValue(next)!==canonicalValue(before))changed.set(target,{...next,record:{...next.record,revision:(before?.record.revision??0)+1}});
+    if(payload.operation==='UPSERT')for(const alias of new Set([target,...payload.record.aliases]))if(!aliases.has(alias))adopted.set(alias,target);
+    await this.persistGraph(client,{id:'service:rockingest',decisionId:payload.assembly.id},payload.idempotencyKey,current,changed,adopted,'FACILITY_DELIVERY');
+    const record=(changed.get(target)??before!).record;
+    return {recordId:target,recordRevision:record.revision,published:publishedFacility(record),
+      outcome:payload.operation==='WITHDRAW'?'WITHDRAWN':!before?'CREATED':changed.has(target)?'UPDATED':'UNCHANGED'};
+  }
+  /** The producer's view of every venue (archived included) and its accepted heads. Values are accepted records. */
+  async facilitySnapshot():Promise<FacilitySnapshot>{
+    const client=await this.pool.connect();
+    try{
+      await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');await client.query("SET LOCAL statement_timeout='15s'");
+      const rows=(await client.query(`SELECT id,state FROM climbing.records WHERE state#>>'{record,kind}'='CLIMBING_FACILITY' ORDER BY id COLLATE "C" LIMIT 20001`)).rows;
+      if(rows.length>20000)throw Error('Facility inventory exceeds its bound');
+      const ids=rows.map(row=>row.id as string),byRecord=new Map<string,Set<string>>(),canonical=new Map<string,string>();
+      for(const row of (await client.query('SELECT alias,record_id FROM climbing.aliases WHERE record_id=ANY($1::text[]) LIMIT 250001',[ids])).rows){
+        const set=byRecord.get(row.record_id)??new Set<string>();set.add(row.alias);byRecord.set(row.record_id,set);canonical.set(row.alias,row.record_id);}
+      const heads=(await client.query('SELECT facility_id,record_id,revision,revision_id,operation FROM climbing.facility_heads ORDER BY facility_id LIMIT 20001')).rows;
+      if(heads.length>20000)throw Error('Facility heads exceed their bound');
+      const through=String((await client.query('SELECT coalesce(max(sequence),0)::text value FROM climbing.changes')).rows[0].value);
+      await client.query('COMMIT');
+      return FacilitySnapshotSchema.parse({schemaVersion:1,contract:'rocksuite.facility-snapshot.v1',rulesVersion:FACILITY_RULES_VERSION,through,
+        facilities:rows.map(row=>{const state=RecordStateSchema.parse(row.state),record=state.record;
+          return {id:record.id,revision:record.revision,record,
+            aliases:[...new Set([...byRecord.get(record.id)??[],...facilityAliases(record)])].sort(),
+            contributions:state.contributions.map(c=>({key:c.key,revision:c.revision,withdrawn:c.withdrawn})),
+            createdByHuman:state.createdByHuman,
+            corrected:{fields:Object.keys(state.corrections).sort(),
+              facility:Object.hasOwn(state.corrections,'facility')?state.facilityCorrections??[...FACILITY_PROPERTIES]:[]}};}),
+        // A head names the venue it was accepted on; a venue people merged since is listed under its surviving identity.
+        heads:heads.map(h=>({facilityId:h.facility_id,recordId:canonical.get(h.record_id)??h.record_id,revision:Number(h.revision),
+          revisionId:h.revision_id,operation:h.operation}))});
+    }catch(error){await client.query('ROLLBACK').catch(()=>undefined);throw error;}finally{client.release();}
+  }
   async withdrawSource(client:PoolClient,actor:CoreActor,mutationId:string,current:Map<string,RecordState>,changed:Map<string,RecordState>){
     await this.persistGraph(client,actor,mutationId,current,changed,new Map(),'SOURCE_WITHDRAWAL');
   }
@@ -699,7 +779,7 @@ export class ClimbingStore{
     }
     const redirects=new Map<string,string>();
     const policy=(await client.query('SELECT policy FROM climbing.grouping_policy_revisions ORDER BY revision DESC LIMIT 1')).rows[0];
-    if(policy&&!['CLIMB_DELIVERY','SOURCE_WITHDRAWAL','COMMUNITY_VOTE'].includes(operation)){
+    if(policy&&!['CLIMB_DELIVERY','SOURCE_WITHDRAWAL','COMMUNITY_VOTE','FACILITY_DELIVERY'].includes(operation)){
       const grouped=await reconcileAutomaticGrouping(new Map([...current,...changed]),GroupingPolicySchema.parse(policy.policy).distances,
         new PostgisGroupingGeometry(client),this.groupingIdentity(identitySeed),redirects,
         operation==='GROUPING_POLICY'?undefined:geographicChanges(current,changed),current);
@@ -708,14 +788,14 @@ export class ClimbingStore{
         if(!current.has(id))adopted.set(id,id);
       }
     }
-    if(!['CLIMB_DELIVERY','SOURCE_WITHDRAWAL','COMMUNITY_VOTE'].includes(operation))
+    if(!['CLIMB_DELIVERY','SOURCE_WITHDRAWAL','COMMUNITY_VOTE','FACILITY_DELIVERY'].includes(operation))
       for(const [id,state] of completePhysicalHierarchy(new Map([...current,...changed]),this.groupingIdentity(identitySeed))){
         changed.set(id,{...state,record:{...state.record,revision:(current.get(id)?.record.revision??0)+1}});
         if(!current.has(id))adopted.set(id,id);
       }
     // Moving an authored rock or container also moves its climbs' explicit
     // organisational ancestry. This is an editor command, never source assembly.
-    if(!['CLIMB_DELIVERY','SOURCE_WITHDRAWAL'].includes(operation)){
+    if(!['CLIMB_DELIVERY','SOURCE_WITHDRAWAL','FACILITY_DELIVERY'].includes(operation)){
       const graph=new Map([...current,...changed]);
       for(const [id,state] of graph){
         const record=state.record,c=record.climb;if(!c||record.stage==='ARCHIVED')continue;

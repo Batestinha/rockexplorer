@@ -12,6 +12,8 @@ import {AuthorizationFailure,type AuthorizationProvider} from './authorization.j
 import type {SourceIntake} from './source-intake.js';
 import type {ClimbLedger} from './climb-ledger.js';
 import {ClimbRulesRefusal} from '../../../dist/climbing/climb-delivery.js';
+import {FacilityRulesRefusal} from '../../../dist/climbing/facility-contribution.js';
+import {FacilityLedgerConflict,type FacilityLedger} from './facility-ledger.js';
 import {SourceAuthorizationFailure} from './source-authorization.js';
 import {SourceProofFailure} from './source-proof.js';
 import {SourceLedgerConflict} from './source-ledger.js';
@@ -47,6 +49,8 @@ export function createClimbingServer(input:{store:CoreStore;authorization:Author
   mediaProof?:MediaProofProvider;
   climbIntake?:Pick<ClimbLedger,'receive'|'receipt'>&Partial<Pick<ClimbLedger,'stagePage'|'commitPages'>>;
   approachEvidence?:Pick<ImportApproachNetwork,'evidence'>;
+  /** Rockingest-fed climbing facilities (rocksuite.facility-contribution.v1). */
+  facilityIntake?:Pick<FacilityLedger,'receive'|'receipt'|'snapshot'>;
   sourceIntake?:{clients:z.infer<typeof ProducerClientsSchema>;service:Pick<SourceIntake,'receive'>}}){
   const clients=ClientsSchema.parse(input.clients);
   const producers=input.sourceIntake?ProducerClientsSchema.parse(input.sourceIntake.clients):[];
@@ -108,6 +112,15 @@ export function createClimbingServer(input:{store:CoreStore;authorization:Author
     if(error instanceof ApproachNetworkUnavailable)return reply.code(error.status).send({error:error.code});
     // A delivery rule refused the climb. The body is a stable contract: {error, reason} naming the rule.
     if(error instanceof ClimbRulesRefusal)return reply.code(422).send({error:'climb_rules_refused',reason:error.reason});
+    // A facility rule refused the venue: {error, reason} is a stable contract, logged once like other refusals.
+    if(error instanceof FacilityRulesRefusal){
+      console.error(JSON.stringify({event:'climbing-facility-delivery-refused',code:'facility_rules_refused',status:422,reason:error.reason}));
+      return reply.code(422).send({error:'facility_rules_refused',reason:error.reason});
+    }
+    if(error instanceof FacilityLedgerConflict){
+      console.error(JSON.stringify({event:'climbing-facility-delivery-refused',code:error.code,status:error.status,...error.detail}));
+      return reply.code(error.status).send({error:error.code,detail:error.detail});
+    }
     if(error instanceof SourceLedgerConflict){
       // One line per refused delivery: which fact, and the revision it expected against the one the owner holds.
       console.error(JSON.stringify({event:'climbing-source-delivery-refused',code:error.code,status:error.status,...error.detail}));
@@ -194,6 +207,19 @@ export function createClimbingServer(input:{store:CoreStore;authorization:Author
     const {sourceId}=z.object({sourceId:z.string().uuid()}).strict().parse(request.params);
     return input.store.assemblySnapshot(sourceId);
   });
+  // Rockingest-fed venues, relayed by RockDB with the producer's credential like climb deliveries.
+  if(input.facilityIntake){
+    const facilities=input.facilityIntake;
+    server.post('/v1/climbing/facility-deliveries',{bodyLimit:1024*1024,onRequest:producerRequest('rockingest')},async request=>facilities.receive(request.body));
+    server.get('/v1/climbing/facility-deliveries/:id/receipt',{onRequest:producerRequest('rockingest')},async(request,reply)=>{
+      const {id}=z.object({id:z.string().uuid()}).strict().parse(request.params);
+      const {payloadSha256}=z.object({payloadSha256:z.string().regex(/^[a-f0-9]{64}$/u)}).strict().parse(request.query);
+      return await facilities.receipt(id,payloadSha256)??reply.code(404).send({error:'facility_receipt_unavailable'});
+    });
+    server.get('/v1/climbing/facility-snapshot',{onRequest:producerRequest('rockingest')},async request=>{
+      z.object({}).strict().parse(request.query);return facilities.snapshot();
+    });
+  }
   if(input.climbIntake){
     const ledger=input.climbIntake;
     if(ledger.stagePage)server.post('/v1/climbing/climb-delivery-pages',{bodyLimit:384*1024,onRequest:producerRequest('rockingest')},async request=>ledger.stagePage!(request.body));

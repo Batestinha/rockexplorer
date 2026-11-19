@@ -2,6 +2,7 @@ import {currentDevelopmentStage} from './retired-stage.js';
 import {z} from 'zod';
 import {ClimbingRecordSchema} from './model.js';
 import {canonicalValue,contribute,newSourceRecord,type RecordState,type Contribution} from './record-state.js';
+import {facilityAliases} from './facility.js';
 
 /** A reviewed manifest is explicit about identities and evidence. It contains
  * no inferred name/coordinate merges, and never makes a board a second venue. */
@@ -19,9 +20,7 @@ export const FacilityImportSchema=z.object({schemaVersion:z.literal(1),reviewedA
    ctx.addIssue({code:'custom',message:'Directory facilities need a position and source; unknown verification remains due'});
  }
 });
-export function facilityAliases(record:{facility?:{externalIds:readonly {source:string;id:string}[]}|undefined}){
- return record.facility?.externalIds.map(ref=>'facility:'+ref.source+':'+encodeURIComponent(ref.id))??[];
-}
+export {facilityAliases};
 export function planFacilityImport(raw:unknown,existing:ReadonlyMap<string,RecordState>,aliases:ReadonlyMap<string,string>){
  const manifest=FacilityImportSchema.parse(raw);
  const entries=manifest.entries.map(entry=>{

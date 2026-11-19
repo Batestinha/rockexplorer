@@ -20,7 +20,7 @@ const gym=()=>({...facilityCreationRecord('trama','Trama Plural'),visibility:'PU
  facility:{...emptyFacility(),status:'OPEN' as const,access:'PUBLIC' as const,bouldering:true,lead:false,topRope:false,autoBelay:false,boards:['KILTER','TENSION_2'] as Array<'KILTER'|'TENSION_2'>,
   address:'Rua Abade Faria 28F, Lisboa',verifiedAt:'2026-11-12T00:00:00Z'}});
 describe('public climbing facilities',()=>{
- it('requires human reverification every three calendar months, including short months',()=>{
+ it('makes verification due three calendar months after the newest one, including short months',()=>{
   expect(facilityVerification(emptyFacility())).toEqual({dueAt:null,due:true});
   expect(facilityVerification(gym().facility,new Date('2027-02-11T23:59:59Z'))).toEqual({dueAt:'2027-02-12T00:00:00.000Z',due:false});
   expect(facilityVerification(gym().facility,new Date('2027-02-12T00:00:00Z')).due).toBe(true);

@@ -1,7 +1,7 @@
 import {currentDevelopmentStage} from './retired-stage.js';
 import {TopoPresentationSchema} from '../model.js';
 import {z} from 'zod';
-import {emptyFacility} from './facility.js';
+import {emptyFacility,FacilityDetailsSchema,FACILITY_PROPERTIES,type FacilityDetails,type FacilityProperty} from './facility.js';
 import {normalizeGrade} from './grade-normalize.js';
 import {convertRouteGrade} from './route-grades.js';
 import {isClimb,isRopedClimb} from './roped-model.js';
@@ -60,7 +60,10 @@ export type RecordState={record:ClimbingRecord;createdByHuman:boolean;generatedB
  providerMedia?:z.infer<typeof MediaSnapshotContentSchema>[]|undefined;suppressedMediaIds?:string[]|undefined;
  beforeArchiveStage?:Exclude<ClimbingRecord['stage'],'ARCHIVED'>|undefined;
  /** The producer withdrew this climb until it is complete again (PENDING_COMPLETION). Hidden, people's work kept. */
- pendingCompletion?:{requestId:string}|undefined};
+ pendingCompletion?:{requestId:string}|undefined;
+ /** The gym properties people changed in their `facility` correction; the sources keep the rest current. Absent with a
+  * facility correction (a person-created venue, or a correction from before 2026-11-19): the whole correction wins. */
+ facilityCorrections?:FacilityProperty[]|undefined};
 export const RecordStateSchema:z.ZodType<RecordState,z.ZodTypeDef,unknown>=z.preprocess(publicRecordState,z.object({
   record:ClimbingRecordSchema,createdByHuman:z.boolean(),
   ratingAuthority:RatingAuthoritySchema.optional(),startingGrade:StatedGradeSchema.nullable().optional(),
@@ -77,6 +80,7 @@ export const RecordStateSchema:z.ZodType<RecordState,z.ZodTypeDef,unknown>=z.pre
   suppressedMediaIds:z.array(RecordIdSchema).max(4096).optional(),
   beforeArchiveStage:DevelopmentStageSchema.exclude(['ARCHIVED']).optional(),
   pendingCompletion:z.object({requestId:z.string().uuid()}).strict().optional(),
+  facilityCorrections:z.array(FacilityDetailsSchema.innerType().keyof()).max(32).optional(),
 }).strict());
 const validateEdit=(edit:{patch:RecordPatch;reset:(keyof RecordFields)[]},ctx:z.RefinementCtx)=>{
   if(!Object.keys(edit.patch).length&&!edit.reset.length)ctx.addIssue({code:'custom',message:'An edit must change a field'});
@@ -167,7 +171,10 @@ export function resolveRecordState(state:RecordState):ClimbingRecord{
     ...(!stated.spatial.point&&!stated.spatial.footprint&&state.derivations?.spatial?{spatial:state.derivations.spatial}:{}),
   }:{...stated,...state.derivations};
   const fields=RecordFieldsSchema.parse({...base,...completed,...state.corrections});
-  fields.sourceResolution={unresolved:(resolution?.unresolved??[]).filter(key=>!Object.hasOwn(state.corrections,key))};
+  if(state.facilityCorrections&&state.corrections.facility&&stated?.facility)
+    fields.facility=correctedFacility(stated.facility,state.corrections.facility,state.facilityCorrections);
+  fields.sourceResolution={unresolved:(resolution?.unresolved??[]).filter(key=>!Object.hasOwn(state.corrections,key)||
+    key==='facility'&&Boolean(state.facilityCorrections))};
   // Retained sections belong to whoever states the line: a contribution that states a
   // line without sections (an import whose network was unavailable) clears sections it
   // stated earlier instead of keeping ones that no longer reproduce the line.
@@ -239,6 +246,29 @@ export function resolveRecordState(state:RecordState):ClimbingRecord{
   }
   delete fields.ratings;
   return ClimbingRecordSchema.parse({...resolveClimbingGrade(fields),id:state.record.id,revision:state.record.revision+1});
+}
+/** People's gym corrections win for the properties they changed (user decision 2026-11-19: Rockdev corrections still
+ * win over everything); every other property follows the sources. A person's verification and a checked reading are
+ * both verifications, so the newest one counts. A combination the model refuses keeps the person's whole details. */
+function correctedFacility(sources:FacilityDetails,person:FacilityDetails,corrected:readonly FacilityProperty[]):FacilityDetails{
+  const merged:Record<string,unknown>={...sources};
+  for(const property of corrected)merged[property]=person[property];
+  if(corrected.includes('verifiedAt')){
+    const times=[person.verifiedAt,sources.verifiedAt].filter((value):value is string=>value!==null);
+    merged.verifiedAt=times.sort((a,b)=>Date.parse(a)-Date.parse(b)).at(-1)??null;
+  }
+  const parsed=FacilityDetailsSchema.safeParse(merged);
+  return parsed.success?parsed.data:person;
+}
+/** The facility properties an edit changed, added to those already corrected. A facility correction without a recorded
+ * list (a person-created venue, or one from before property tracking) stays a whole correction. */
+function facilityCorrectionsAfter(state:RecordState,patch:RecordPatch,reset:readonly (keyof RecordFields)[]):FacilityProperty[]|undefined{
+  if(reset.includes('facility'))return undefined;
+  const prior=Object.hasOwn(state.corrections,'facility')?state.facilityCorrections??[...FACILITY_PROPERTIES]:[];
+  if(!patch.facility||state.record.kind!=='CLIMBING_FACILITY'||state.createdByHuman)return Object.hasOwn(state.corrections,'facility')?state.facilityCorrections:undefined;
+  const before=state.record.facility,after=patch.facility;
+  const changed=FACILITY_PROPERTIES.filter(p=>canonicalValue(after[p])!==canonicalValue(before?.[p]));
+  return FACILITY_PROPERTIES.filter(p=>prior.includes(p)||changed.includes(p));
 }
 export function resolveClimbingGrade<T extends RecordFields>(fields:T):T{
   if(isRopedClimb(fields.kind)){
@@ -346,8 +376,9 @@ export function editRecord(state:RecordState,input:Edit,verifiedMedia:readonly C
     suppressedMediaIds=[...new Set([...(suppressedMediaIds??[]).filter(id=>!retained.has(id)),
       ...state.record.media.filter(media=>managed.has(media.id)&&!retained.has(media.id)).map(media=>media.id)])];
   }
-  const next={...state,corrections,...(Object.hasOwn(edit.patch,'grade')?{startingGrade:edit.patch.grade??null}:{}),
-    ...(suppressedMediaIds?{suppressedMediaIds}:{})},record=resolveRecordState(next);
+  const {facilityCorrections:_facility,...unchanged}=state,facilityCorrections=facilityCorrectionsAfter(state,edit.patch,edit.reset);
+  const next={...unchanged,corrections,...(Object.hasOwn(edit.patch,'grade')?{startingGrade:edit.patch.grade??null}:{}),
+    ...(suppressedMediaIds?{suppressedMediaIds}:{}),...(facilityCorrections?{facilityCorrections}:{})},record=resolveRecordState(next);
   if(['kind','characteristics'].some(key=>Object.hasOwn(edit.patch,key)||edit.reset.includes(key as 'kind'|'characteristics')))
     assertClimbingCharacteristics(record.kind,record.characteristics);
   return {...next,record};
@@ -412,6 +443,9 @@ export function mergeRecordStates(target:RecordState,source:RecordState,input:Me
         .map(snapshot=>[snapshot.provider+':'+snapshot.placeId,snapshot])).values()]}:{}),
     ...((target.suppressedMediaIds?.length||source.suppressedMediaIds?.length)?{suppressedMediaIds:[...new Set([
       ...target.suppressedMediaIds??[],...source.suppressedMediaIds??[]])]}:{}),
+    ...(()=>{const side=Object.hasOwn(target.corrections,'facility')&&request.choices.facility!=='SOURCE'?target:
+      Object.hasOwn(source.corrections,'facility')?source:undefined;
+      return side?.facilityCorrections?{facilityCorrections:side.facilityCorrections}:{};})(),
     corrections:RecordFieldsSchema.partial().strict().parse(corrections),contributions:[...contributions.values()],
     priorEditions:retainedEditions([...contributions.values()],[...target.priorEditions??[],...source.priorEditions??[],...target.contributions,...source.contributions])};
   return {...next,record:resolveRecordState(next)};

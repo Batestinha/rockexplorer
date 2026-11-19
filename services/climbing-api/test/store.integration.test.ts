@@ -1,4 +1,5 @@
 import {guideSection} from '../../../src/climbing/guide-access.js';
+import {CLIMBING_MIGRATIONS} from '../src/migrations.js';
 import {currentTestSchema} from './test-migrations.js';
 import {beforeAll,afterAll,describe,it,expect} from 'vitest';
 import {randomUUID} from 'node:crypto';
@@ -106,7 +107,7 @@ suite('climbing database transactions',()=>{
     expect(history).toEqual([{revision:'1',actor:'historical',stage:'POTENTIAL_UNVISITED'},
       {revision:'2',actor:'service:rockexplorer:retire-potential',stage:'DEVELOPMENT_STARTED'}]);
     await expect(pool.query(`UPDATE climbing.records SET state=jsonb_set(state,'{record,stage}','"POTENTIAL_UNVISITED"') WHERE id=$1`,[legacyPotential])).rejects.toThrow(/no_potential_stage/);
-    expect((await pool.query('SELECT max(version)::int version FROM climbing.migrations')).rows[0]?.version).toBe(24);
+    expect((await pool.query('SELECT max(version)::int version FROM climbing.migrations')).rows[0]?.version).toBe(CLIMBING_MIGRATIONS.at(-1)![0]);
   });
   it('atomically consumes the matching search target, keeps place provenance and does not replay revisions',async()=>{
     const area=randomUUID(),sector=randomUUID(),rock=randomUUID(),mutationId=randomUUID();

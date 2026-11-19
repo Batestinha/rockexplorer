@@ -28,7 +28,9 @@ Existing records, corrections, source history and stable aliases survive it.
 Current imports use `rocksuite.source-contribution.v2` under delivery rules 5
 (package 2.1.0, migration 024): complete climbs only, and approach geometry only
 with Valhalla comparisons the owner verifies against its own evidence ledger. See
-[rocksuite-v2.md](rocksuite-v2.md). The owner validates supplied
+[rocksuite-v2.md](rocksuite-v2.md). Climbing gyms arrive separately as
+`rocksuite.facility-contribution.v1` (facility rules 1, package 2.2.0, migration
+025); see [rocksuite-facility-contribution.md](rocksuite-facility-contribution.md). The owner validates supplied
 records and commits one climb, its context and an immutable receipt atomically.
 Network proof checks run before taking the shared write lock. Exact receipt
 lookup supports lost acknowledgements; canonical import heads support merges,

@@ -13,6 +13,8 @@ import {SourceProjector} from './source-projection.js';
 import {SourceIntake} from './source-intake.js';
 import {ClimbLedger} from './climb-ledger.js';
 import {HttpClimbProof} from './climb-proof.js';
+import {FacilityLedger} from './facility-ledger.js';
+import {HttpFacilityProof} from './facility-proof.js';
 import {HttpMediaProof} from './media-proof.js';
 import {ApproachEvidenceLedger} from './approach-ledger.js';
 import {ApproachLedgerVerification} from './approach-verification.js';
@@ -38,7 +40,7 @@ try{
   // without a listener the pool's 'error' event ends the whole process (11-09, owner DB recreation).
   pool.on('error',error=>console.error(JSON.stringify({event:'climbing-database-idle-connection-lost',reason:error.message.slice(0,200)})));
   const ready=async()=>{const version=(await pool!.query('SELECT max(version)::int version FROM climbing.migrations')).rows[0]?.version;
-    if(version!==24)throw Error('Climbing migration mismatch');
+    if(version!==25)throw Error('Climbing migration mismatch');
     await pool!.query('SELECT postgis_version()');};await ready();
   const certPath=process.env.CLIMBING_TLS_CERT_FILE;if(!certPath||!isAbsolute(certPath))throw Error('Missing TLS certificate');
   const tls={key:await privateFile('CLIMBING_TLS_KEY_FILE'),cert:await readFile(certPath,'utf8')};
@@ -59,7 +61,10 @@ try{
     ...(process.env.CLIMBING_MAINTENANCE_CLIENTS_FILE?{maintenanceClients:MaintenanceClientsSchema.parse(JSON.parse(await privateFile('CLIMBING_MAINTENANCE_CLIENTS_FILE')))}:{}),
     authorization:new PlatformAuthorization(platformOrigin,platformToken),sourceIntake:{clients:sources.clients,service:intake},
     climbIntake:new ClimbLedger(pool,store,new HttpClimbProof({...sources.providers,catalog:mediaProviders.CATALOG},new PlatformSourceApproval(platformOrigin,platformToken)),
-      new ApproachLedgerVerification(evidenceLedger,approachNetwork))});
+      new ApproachLedgerVerification(evidenceLedger,approachNetwork)),
+    // Rockingest-fed gyms: the producer seals each venue on its climb seal endpoint; sources are retained archive copies.
+    facilityIntake:new FacilityLedger(pool,store,new HttpFacilityProof({rockingest:sources.providers.rockingest,archive:sources.providers.archive},
+      new PlatformSourceApproval(platformOrigin,platformToken)))});
   await server.listen({host:'0.0.0.0',port:z.coerce.number().int().min(1).max(65535).parse(process.env.CLIMBING_PORT??8443)});
   const stopMedia=startMediaSynchronization(new MediaSynchronization(pool,store,new HttpMediaSnapshots(mediaProviders)),
     error=>console.error(JSON.stringify({event:'climbing-media-sync-retained-for-retry',

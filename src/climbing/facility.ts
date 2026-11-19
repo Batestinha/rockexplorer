@@ -24,6 +24,14 @@ export const FacilityDetailsSchema=z.object({
   if(new Set(ids).size!==ids.length)ctx.addIssue({code:'custom',path:['externalIds'],message:'Source identities must be unique'});
 });
 export type FacilityDetails=z.infer<typeof FacilityDetailsSchema>;
+export type FacilityProperty=keyof FacilityDetails;
+/** Every facility property, in schema order. */
+export const FACILITY_PROPERTIES=FacilityDetailsSchema.innerType().keyof().options as readonly FacilityProperty[];
+/** The permanent alias of one explicit outside identity. Only these join imports to a venue. */
+export function facilityAlias(ref:{source:string;id:string}):string{return 'facility:'+ref.source+':'+encodeURIComponent(ref.id);}
+export function facilityAliases(record:{facility?:{externalIds:readonly {source:string;id:string}[]}|undefined}){
+ return record.facility?.externalIds.map(facilityAlias)??[];
+}
 export const facilityStatusLabels:Record<z.infer<typeof FacilityStatusSchema>,string>={OPEN:'Operating',TEMPORARILY_CLOSED:'Temporarily closed',PLANNED:'Planned',CLOSED:'Closed',UNKNOWN:'Not recorded'};
 export const facilityAccessLabels:Record<z.infer<typeof FacilityAccessSchema>,string>={PUBLIC:'Open to the public',BOOKING:'Booking required',MEMBERSHIP:'Public membership',PRIVATE:'Private facility',UNKNOWN:'Not recorded'};
 export function emptyFacility():FacilityDetails{return {status:'UNKNOWN',access:'UNKNOWN',accessNotes:'',address:'',website:null,openingHours:'',
@@ -35,8 +43,10 @@ export function facilityCapabilities(facility:FacilityDetails|undefined){
 export function publicClimbingFacility(facility:FacilityDetails|undefined):boolean{
   return facility?.status==='OPEN'&&['PUBLIC','BOOKING','MEMBERSHIP'].includes(facility.access);
 }
-/** Three calendar months, clamped to the last day of the target month. Source
- * checks never advance verifiedAt; only a human verification does. */
+/** Three calendar months, clamped to the last day of the target month. A
+ * person's verification or a checked Rockingest reading that established both
+ * status and access advances verifiedAt (user decision 2026-11-19); an unchecked
+ * source fetch never does. The newest verification counts. */
 export function facilityVerification(facility:FacilityDetails|undefined,now=new Date()):{dueAt:string|null;due:boolean}{
   if(!facility?.verifiedAt)return {dueAt:null,due:true};
   const verified=new Date(facility.verifiedAt);
