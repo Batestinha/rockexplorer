@@ -70,6 +70,24 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
   });
   afterAll(async()=>{await pool?.end();if(admin&&database){await admin.query(`DROP DATABASE ${database}`);await admin.end();}});
 
+  // With CLIMBING_APPROACH_DERIVATIONS off (the dark 2.4.4 activation), readers on 2.4.3's strict schemas (Rockingest 3c's
+  // copy) must never meet a field they do not know: not in records, not in the change log, on any write path.
+  const UNKNOWN_TO_243=/"(approachMetrics|computedApproach|wayDistanceMetres|approachNotStated)"|"approachPreference":\s*\{[^}]*"basis"/u;
+  it('writes nothing 2.4.3 does not know while dark, the parking re-measure included',async()=>{
+    const network={binding:{releaseId:'release-1',manifestSha256:'a'.repeat(64)},route:()=>undefined,connect:()=>undefined,holds:()=>true,
+      nearest:(p:[number,number])=>({coordinate:p,distanceMetres:3,highway:'residential'})};
+    const router={forLines:async()=>network,evidence:async()=>{throw Error('no Valhalla call while dark');}} as never;
+    await runApproachTerminalPass(pool,store,router);
+    // The covered:false path: a stored "no way" is measured again, and written back with 2.4.3's fields only.
+    const p=(await pool.query('SELECT state FROM climbing.records WHERE id=$1',[parking])).rows[0].state;
+    p.derivations={...p.derivations,parkingRoad:{distanceMetres:null,searchedMetres:1000,covered:false,networkReleaseId:'release-1'}};
+    p.record={...p.record,parkingRoad:p.derivations.parkingRoad,revision:p.record.revision+1};
+    await pool.query('UPDATE climbing.records SET revision=revision+1,state=$2 WHERE id=$1',[parking,JSON.stringify(p)]);
+    await runApproachTerminalPass(pool,store,router);
+    expect((await graph()).get(parking)!.parkingRoad).toEqual({distanceMetres:3,searchedMetres:1000,covered:true,networkReleaseId:'release-1'});
+    const leaked=async(table:'records'|'changes')=>(await pool.query(`SELECT state::text s FROM climbing.${table}`)).rows.filter(r=>UNKNOWN_TO_243.test(r.s)).length;
+    expect(await leaked('records')).toBe(0);expect(await leaked('changes')).toBe(0);
+  });
   it('previews without a single write, then applies metrics and the preferred approach once',async()=>{
     const before=await counters(),preview=await store.approachDerivations(terrain,{apply:false});
     expect(await counters()).toEqual(before);

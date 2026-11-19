@@ -79,7 +79,11 @@ describe('parking plausibility',()=>{
       nearest:(_p:unknown,_r:number,drivable:boolean)=>holds?{coordinate:[-9,38.50001] as [number,number],distanceMetres:drivable?1.2:1.2,highway:'secondary'}:undefined})} as never;
     const graph=new Map([[parking.id,imported(parking)]]);
     expect((await planApproachTerminals(graph,new Map(),router)).changed.size).toBe(0);
-    holds=true;const plan=await planApproachTerminals(graph,new Map(),router,undefined,{wayDistance:true});
+    // Dark (2.4.3 readers, e.g. Rockingest 3c's strict schema copy): the re-measure writes only fields 2.4.3 knows.
+    holds=true;const dark=await planApproachTerminals(graph,new Map(),router);
+    expect(dark.changed.get('p1')!.record.parkingRoad).toEqual({distanceMetres:1.2,searchedMetres:1000,covered:true,networkReleaseId:'release-1'});
+    expect(JSON.stringify(dark.changed.get('p1'))).not.toContain('wayDistanceMetres');
+    const plan=await planApproachTerminals(graph,new Map(),router,undefined,{wayDistance:true});
     expect(plan.changed.get('p1')!.record.parkingRoad).toEqual({distanceMetres:1.2,searchedMetres:1000,covered:true,networkReleaseId:'release-1',wayDistanceMetres:1.2});
   });
   it('measures each parking against the pinned way network once, and again only when it changes',async()=>{
