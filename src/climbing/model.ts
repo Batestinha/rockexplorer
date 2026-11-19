@@ -17,6 +17,24 @@ const ComparisonSha=z.string().regex(/^[a-f0-9]{64}$/u);
  * TRACE: chunk `first`..`last` of the compared source stretch, outcome GUIDEBOOK (kept) or ALIGNED (matched).
  * ROUTE: a connector between two known endpoints (first 0, last 1), outcome ROUTED or a definite NO_ROUTE.
  * `traceSha256` is the sha256 of the canonical JSON of the compared coordinates (the chunk, or [from, to]). */
+/** How a sector's preferred approach was decided (approach-preference.ts). */
+export const ApproachPreferenceBasisSchema=z.enum(['SOURCE_STATED','SINGLE_CANDIDATE','COMPUTED','COMPUTED_EXPOSURE_UNKNOWN','NOT_CANDIDATE','NO_TERRAIN']);
+/** Terrain-derived metrics of an approach's stored walk, with the basis they were computed from. */
+export const ApproachMetricsSchema=z.object({schemaVersion:z.literal(1),
+  distanceMetres:z.number().finite().positive().max(100_000),
+  elevation:z.object({status:z.enum(['COMPLETE','PARTIAL','UNAVAILABLE']),ascentMetres:z.number().finite().nonnegative().nullable(),
+    descentMetres:z.number().finite().nonnegative().nullable(),steepestGradePercent:z.number().finite().nonnegative().optional(),
+    gradeWindowMetres:z.number().finite().positive().optional(),sampledFraction:z.number().min(0).max(1)}).strict(),
+  steepnessStars:z.union([z.literal(1),z.literal(2),z.literal(3)]).nullable(),
+  exposure:z.object({rating:z.enum(['LOW','MODERATE','HIGH','UNKNOWN']),highMetres:z.number().finite().nonnegative(),
+    moderateMetres:z.number().finite().nonnegative(),sampledFraction:z.number().min(0).max(1)}).strict(),
+  safetyStars:z.union([z.literal(1),z.literal(2),z.literal(3)]).nullable(),
+  toblerSeconds:z.number().finite().nonnegative().nullable(),
+  basis:z.object({method:z.literal('APPROACH_DERIVATIONS_V1'),demSourceId:z.string().min(1).max(240).nullable(),
+    demSha256:z.string().regex(/^[a-f0-9]{64}$/u).nullable(),slopeMethod:z.enum(['LIDAR_SLOPE','DTM_DERIVED_10M']).nullable(),
+    walkSha256:z.string().regex(/^[a-f0-9]{64}$/u)}).strict(),
+}).strict();
+export type ApproachMetrics=z.infer<typeof ApproachMetricsSchema>;
 export const TraceComparisonSchema=z.object({mode:z.enum(['TRACE','ROUTE']).optional(),proofSha256:ComparisonSha,
   graphSha256:ComparisonSha.nullable(),chunkId:z.string().uuid().optional(),
   first:z.number().int().nonnegative(),last:z.number().int().positive(),traceSha256:ComparisonSha.optional(),
@@ -183,10 +201,16 @@ export const ClimbingRecordSchema=z.object({
   /** Owner-written: where this complete approach ends on its sector's published outline (see approach-terminal). */
   approachTerminal:ApproachTerminalSchema.optional(),
   approachPreference:z.object({preferred:z.boolean(),tier:z.number().int().positive().safe().nullable(),
-    revision:RevisionSchema}).strict().optional(),
+    revision:RevisionSchema,
+    /** Present when the owner derived it or the source stated it (approach-preference.ts); absent for a person's or legacy value. */
+    basis:ApproachPreferenceBasisSchema.optional()}).strict().optional(),
   /** Owner-written: the record is OBSOLETE, still shown and clearly marked while it awaits an update from its producer
    * (user decision 2026-11-19). A RETIRED record leaves both apps; an obsolete one never does. See ObsoleteSchema. */
   obsolete:ObsoleteSchema.optional(),
+  /** Owner-written (approach derivations, 2026-11-19): terrain-derived metrics of the stored walk. */
+  approachMetrics:ApproachMetricsSchema.optional(),
+  /** On a delivered SECTOR: its source states no approach (a verified NOT_STATED verdict, e.g. boulders by the parking). */
+  approachNotStated:z.object({evidenceIds:z.array(RecordIdSchema).min(1).max(64)}).strict().optional(),
   presentation:z.object({mediaOrder:Ids,numberingRevision:RevisionSchema,numberingPending:z.boolean(),
     stableCode:z.string().max(240).nullable(),photoId:RecordIdSchema.nullable(),documentId:RecordIdSchema.nullable(),
   }).strict().optional(),
@@ -221,6 +245,8 @@ export const ClimbingRecordSchema=z.object({
     }catch{issue('Retained sections must form a continuous authored line');}
   }
   if(record.approachPreference&&record.kind!=='APPROACH')issue('Only a complete approach has a sector preference');
+  if(record.approachMetrics&&record.kind!=='APPROACH')issue('Only an approach has derived approach metrics');
+  if(record.approachNotStated&&record.kind!=='SECTOR')issue('Only a sector states that its source gives no approach');
   if(record.media.filter(m=>m.kind!=='SOURCE_MAP').length>4096)issue('Too many climbing media references');
   const maps=new Map<string,NonNullable<z.infer<typeof MediaReferenceSchema>['source']>[]>();
   for(const media of record.media){

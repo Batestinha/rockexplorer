@@ -235,6 +235,15 @@ export function resolveRecordState(state:RecordState):ClimbingRecord{
     if(fits)fields.approachTerminal=terminal;else delete fields.approachTerminal;
     fields.segmentIds=fits?[...walk,...terminal.extensionId?[terminal.extensionId]:[]]:walk;
   }else if(!fields.approachClassification)delete fields.approachTerminal;
+  // Approach derivations (2026-11-19): the terrain metrics are the owner's alone.
+  if(fields.kind==='APPROACH'&&state.derivations?.approachMetrics)fields.approachMetrics=state.derivations.approachMetrics;else delete fields.approachMetrics;
+  // The owner's derived preference stands in for a producer ranking (never a statement), a missing value or its own earlier
+  // derivation. A person's choice (a correction), a source-stated one and a legacy value people set stay as they are.
+  if(fields.kind==='APPROACH'&&state.derivations?.approachPreference&&!Object.hasOwn(state.corrections,'approachPreference')){
+    const ranking=stated?.approachPreference!==undefined&&stated.approachClassification?.preference.policy!=='SOURCE_STATED';
+    const replaceable=!fields.approachPreference||Boolean(fields.approachPreference.basis&&fields.approachPreference.basis!=='SOURCE_STATED');
+    if(ranking||replaceable)fields.approachPreference=state.derivations.approachPreference;
+  }
   if(fields.kind==='PARKING'&&state.derivations?.parkingRoad)fields.parkingRoad=state.derivations.parkingRoad;else delete fields.parkingRoad;
   // Only the owner marks a record obsolete; sources and people cannot state it. An archived record is retired instead.
   const obsolete=fields.stage==='ARCHIVED'?undefined:obsoleteStatus(state);

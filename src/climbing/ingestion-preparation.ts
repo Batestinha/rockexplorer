@@ -25,7 +25,9 @@ export const ApproachClassificationSchema=z.object({schemaVersion:z.literal(1),o
     stars:z.union([z.literal(1),z.literal(2),z.literal(3)]).nullable(),basis:z.enum(['GEOMETRY','ESTIMATED_GEOMETRY','SOURCE_STATED','UNKNOWN']),
     evidenceIds:Evidence}).strict(),
   steepness:Rating(['GENTLE','MODERATE','STEEP','UNKNOWN']),exposure:Rating(['LOW','MODERATE','HIGH','UNKNOWN']),
-  preference:z.object({policy:z.literal('exposure-steepness-distance-v1'),candidateIds:Evidence,
+  // Rules 6 (2026-11-19): a producer preference counts only when SOURCE_STATED (the guide says "recommended"/"main access",
+  // with evidence). The old ranking output (exposure-steepness-distance-v1) is accepted but is never a statement.
+  preference:z.object({policy:z.enum(['exposure-steepness-distance-v1','SOURCE_STATED']),candidateIds:Evidence,
     rank:z.number().int().positive().max(256),preferred:z.boolean(),uncertain:z.boolean()}).strict(),
 }).strict().superRefine((value,ctx)=>{
   if((value.distance.metres===null)!==(value.distance.basis==='UNKNOWN')||
