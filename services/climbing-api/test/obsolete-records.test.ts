@@ -7,7 +7,7 @@ import {emptySourceFields} from '../src/source-record.js';
 
 const source='1a830d69-7f0b-40c1-b1ce-0aecfb5bd36f';
 const legacy=(kind:'PARKING'|'APPROACH'|'SECTOR'='PARKING'):Contribution=>({key:`climbing_ingest:${source}:${randomUUID()}`,revision:1,withdrawn:false,
-  fields:{...emptySourceFields(kind,'Place P2'),sources:[{sourceId:source,subjectId:randomUUID()}]},claimIds:[]});
+  fields:{...emptySourceFields(kind,'Place P2'),...(kind==='APPROACH'?{sectorId:randomUUID()}:{}),sources:[{sourceId:source,subjectId:randomUUID()}]},claimIds:[]});
 const states=(...entries:RecordState[])=>new Map(entries.map(s=>[s.record.id,s]));
 
 describe('the obsolete-records pass (LEGACY_PIPELINE)',()=>{

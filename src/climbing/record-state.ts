@@ -478,7 +478,8 @@ export function mergeRecordStates(target:RecordState,source:RecordState,input:Me
   const corrections:Record<string,unknown>={...target.corrections};
   for(const [field,value] of Object.entries(source.corrections)){
     const key=field as keyof RecordFields;
-    if(key==='visibility'||key==='ratings'||key==='sourceResolution')continue;
+    // Owner-written fields are never a person's correction to carry over (obsolete is the owner's mark).
+    if(key==='visibility'||key==='ratings'||key==='sourceResolution'||key==='obsolete')continue;
     if(Object.hasOwn(corrections,key)&&canonicalValue(corrections[key])!==canonicalValue(value)&&!request.choices[key])
       throw new CoreConflict('DELIVERY_CONFLICT','A merge must resolve conflicting human field: '+key);
     if(!Object.hasOwn(corrections,key)||request.choices[key]==='SOURCE')corrections[key]=value;

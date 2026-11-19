@@ -38,7 +38,8 @@ describe('obsolete records: the owner resolution',()=>{
     const id=randomUUID();
     const person=withLegacyMark({...newHumanRecord(ClimbingRecordSchema.parse({id,revision:0,...fields('PARKING','Mine')})),contributions:[legacy(id)]});
     expect(person.record.obsolete).toBeUndefined();
-    const edited=editRecord(withLegacyMark(newSourceRecord(id,legacy(id))),{mutationId:randomUUID(),expectedRevision:1,patch:{description:'Gate closes at 20:00'},reset:[]});
+    const marked=withLegacyMark(newSourceRecord(id,legacy(id)));
+    const edited=editRecord(marked,{mutationId:randomUUID(),expectedRevision:marked.record.revision,patch:{description:'Gate closes at 20:00'},reset:[]});
     expect(edited.record.description).toBe('Gate closes at 20:00');expect(edited.record.obsolete).toEqual(LEGACY_MARK);
   });
   it('is the owner\'s alone: a source or a person cannot state it, and an archived record is retired instead',()=>{
@@ -93,7 +94,9 @@ describe('rocksuite.climb-obsolete.v1',()=>{
 });
 
 describe('obsolete records: presentation',()=>{
-  const record=(extra:Partial<ClimbingRecord>={}):ClimbingRecord=>ClimbingRecordSchema.parse({id:randomUUID(),revision:1,...fields('APPROACH','Monte Rodel approach'),...extra});
+  // A complete approach has exactly one owning sector.
+  const record=(extra:Partial<ClimbingRecord>={}):ClimbingRecord=>ClimbingRecordSchema.parse({id:randomUUID(),revision:1,
+    ...fields('APPROACH','Monte Rodel approach',{sectorId:randomUUID()}),...extra});
   it('never draws an obsolete approach as preferred',()=>{
     const preference={preferred:true,tier:1,revision:1};
     expect(shownPreferred(record({approachPreference:preference}))).toBe(true);
