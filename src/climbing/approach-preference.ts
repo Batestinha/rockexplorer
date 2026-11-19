@@ -10,7 +10,8 @@ import type {z} from 'zod';
  * Espigão cliff by 18 m with every rating UNKNOWN.
  *
  * 1. Candidates are destination-aware: only an approach that ENDS on this sector's border (its terminal) can be preferred.
- * 2. One candidate is preferred automatically.
+ * 2. A sector with ONE approach prefers it automatically, whatever its end ("When a sector is mono approach, it is
+ *    automatically the prefered"); otherwise a single reaching candidate is preferred.
  * 3. Otherwise a source-stated preference wins (a person's choice is a correction, kept by resolution and never touched here).
  * 4. Otherwise the lowest Tobler walking time on the terrain, with an exposure penalty; candidates with known exposure are
  *    compared among themselves; if exposure is unknown for all, the lowest time still wins (basis COMPUTED_EXPOSURE_UNKNOWN,
@@ -38,16 +39,19 @@ export function decideSectorPreference(candidates:readonly PreferenceCandidate[]
       out.set(c.approachId,{approachId:c.approachId,preferred:c===first,tier:tier++,basis:c===first?basis:'COMPUTED'});}
   };
   if(fixedPreferred){ranked(byTime(reaching.filter(c=>!c.fixed)),'COMPUTED',undefined);return [...out.values()];}
-  if(reaching.length===1){out.set(reaching[0]!.approachId,{approachId:reaching[0]!.approachId,preferred:true,tier:1,basis:'SINGLE_CANDIDATE'});return [...out.values()];}
-  if(!reaching.length)return [...out.values()];
-  const stated=reaching.find(c=>c.sourceStated);
+  if(sorted.length===1&&!sorted[0]!.fixed){out.set(sorted[0]!.approachId,{approachId:sorted[0]!.approachId,preferred:true,tier:1,basis:'SINGLE_CANDIDATE'});return [...out.values()];}
+  // A person's ranking of an approach as not preferred stands too: only the free reaching approaches are decided here.
+  const free=reaching.filter(c=>!c.fixed);
+  if(reaching.length===1&&free.length===1){out.set(free[0]!.approachId,{approachId:free[0]!.approachId,preferred:true,tier:1,basis:'SINGLE_CANDIDATE'});return [...out.values()];}
+  if(!free.length)return [...out.values()];
+  const stated=free.find(c=>c.sourceStated);
   if(stated){out.set(stated.approachId,{approachId:stated.approachId,preferred:true,tier:1,basis:'SOURCE_STATED'});
-    ranked(byTime(reaching.filter(c=>c!==stated)),'COMPUTED',undefined,1);return [...out.values()];}
-  const timed=reaching.filter(c=>c.toblerSeconds!==null);
-  if(!timed.length){for(const c of reaching)out.set(c.approachId,{approachId:c.approachId,preferred:false,tier:null,basis:'NO_TERRAIN'});return [...out.values()];}
+    ranked(byTime(free.filter(c=>c!==stated)),'COMPUTED',undefined,1);return [...out.values()];}
+  const timed=free.filter(c=>c.toblerSeconds!==null);
+  if(!timed.length){for(const c of free)out.set(c.approachId,{approachId:c.approachId,preferred:false,tier:null,basis:'NO_TERRAIN'});return [...out.values()];}
   const known=timed.filter(c=>c.exposure!=='UNKNOWN');
   const pool=known.length?known:timed,order=byTime(pool),best=order[0]!;
-  ranked([...order,...byTime(reaching.filter(c=>!pool.includes(c)))],known.length?'COMPUTED':'COMPUTED_EXPOSURE_UNKNOWN',best);
+  ranked([...order,...byTime(free.filter(c=>!pool.includes(c)))],known.length?'COMPUTED':'COMPUTED_EXPOSURE_UNKNOWN',best);
   return [...out.values()];
 }
 const score=(c:PreferenceCandidate)=>c.toblerSeconds===null?Infinity:c.toblerSeconds*TOBLER_EXPOSURE_PENALTY[c.exposure];

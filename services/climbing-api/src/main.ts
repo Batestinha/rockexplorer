@@ -21,7 +21,8 @@ import {ApproachLedgerVerification} from './approach-verification.js';
 import {HttpMediaSnapshots,MediaSynchronization,startMediaSynchronization} from './media-sync.js';
 import {approachNetworkFromEnvironment} from './approach-network-client.js';
 import {startOutlineReconciler} from './outline-reconciler.js';
-import {startApproachTerminals} from './approach-terminal-schedule.js';
+import {startApproachTerminals,startApproachDerivations} from './approach-terminal-schedule.js';
+import {terrainFromEnvironment} from './terrain-sampler.js';
 
 const Provider=z.object({origin:z.string().url(),token:z.string().min(32).max(4096)}).strict();
 const SourceConfiguration=z.object({clients:ProducerClientsSchema,providers:z.object({rockingest:Provider,rockdev:Provider,archive:Provider}).strict()}).strict();
@@ -76,8 +77,10 @@ try{
   // Approaches whose sector outline, path or segments changed get their stored end recomputed after the write.
   const stopTerminals=startApproachTerminals(pool,store,approachNetwork);
   const obsoleteRecords=obsolete?startObsoleteRecords(pool,store):undefined;
+  // Each approach's distance, steepness and exposure, and each sector's preferred approach, after the ends are stored.
+  const stopDerivations=startApproachDerivations(pool,store,await terrainFromEnvironment(privateFile));
   const stopIdentities=startIdentityMatching(store,()=>console.error(JSON.stringify({event:'climbing-identity-match-retained-for-retry'})));
-  let closing:Promise<void>|undefined;const close=()=>closing??=(async()=>{await stopMedia();await stopOutlines();await stopTerminals();obsoleteRecords?.stop();await stopIdentities();await server.close();await pool!.end();})();
+  let closing:Promise<void>|undefined;const close=()=>closing??=(async()=>{await stopMedia();await stopOutlines();await stopTerminals();await stopDerivations();obsoleteRecords?.stop();await stopIdentities();await server.close();await pool!.end();})();
   process.once('SIGTERM',()=>void close());process.once('SIGINT',()=>void close());
 }catch{await pool?.end();console.error(JSON.stringify({event:'climbing-startup-failed'}));process.exitCode=1;}
 import {startIdentityMatching} from './identity-schedule.js';

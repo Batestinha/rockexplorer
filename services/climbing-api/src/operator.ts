@@ -2,7 +2,8 @@ import {upgradeContractV2} from './upgrade-contract-v2.js';
 import {CreationEvidenceSchema} from './legacy-starting-grades.js';
 import {constants} from 'node:fs';
 import {ClimbingStore} from './store.js';
-import {runApproachTerminalPass} from './approach-terminal-schedule.js';
+import {runApproachTerminalPass,runApproachDerivationsPass,derivationsScope} from './approach-terminal-schedule.js';
+import {terrainFromEnvironment} from './terrain-sampler.js';
 import {repairUnbackedCorrections} from './repair-unbacked-corrections.js';
 import {open,readFile,unlink} from 'node:fs/promises';
 import {isAbsolute} from 'node:path';
@@ -35,7 +36,7 @@ async function privateInput(path:string,maximum:number){
   try{const st=await fd.stat();if(!st.isFile()||st.size<1||st.size>maximum||(st.mode&0o077)!==0)throw Error('Invalid private input');
     return await fd.readFile('utf8');}finally{await fd.close();}
 }
-const command=z.enum(['reverse-merge','match-identities','preview-guide-access','upgrade-contract-v2','activate-contract-v2','withdraw-source','migrate','import-facilities','approach-terminals','obsolete-records','repair-unbacked-corrections','convert','plan','backfill','compare','refresh-sector-outlines','refresh-grades','repair-grouping','repair-container-hierarchy','restore-access-metadata','repair-source-access','retire-unverified-imports','repair-source-integrity','repair-access-parents','import-findings','reset-corrections']).parse(process.argv[2]);
+const command=z.enum(['reverse-merge','match-identities','preview-guide-access','upgrade-contract-v2','activate-contract-v2','withdraw-source','migrate','import-facilities','approach-terminals','approach-derivations','obsolete-records','repair-unbacked-corrections','convert','plan','backfill','compare','refresh-sector-outlines','refresh-grades','repair-grouping','repair-container-hierarchy','restore-access-metadata','repair-source-access','retire-unverified-imports','repair-source-integrity','repair-access-parents','import-findings','reset-corrections']).parse(process.argv[2]);
 let pool:pg.Pool|undefined;
 try{
   if(command==='convert'){
@@ -138,6 +139,23 @@ try{
       const pass=await new ClimbingStore(pool).obsoleteRecords({apply:mode==='apply'});
       const count=(key:'change'|'kind')=>pass.entries.reduce<Record<string,number>>((o,e)=>(o[e[key]]=(o[e[key]]??0)+1,o),{});
       console.info(JSON.stringify({mode,through:pass.through,mutationId:pass.mutationId,records:pass.entries.length,changes:count('change'),kinds:count('kind'),entries:pass.entries}));
+    }else if(command==='approach-derivations'){
+      // `approach-derivations preview|apply [approach-or-sector-id,...]`: a preview reads the terrain and writes nothing,
+      // proven by the change sequence and the mutation count before and after; apply (unscoped) seeds the pass's watermark.
+      const mode=z.enum(['preview','apply']).parse(process.argv[3]);
+      const ids=process.argv[4]===undefined?undefined:z.array(z.string().uuid()).min(1).max(64).parse(process.argv[4].split(','));
+      const terrain=await terrainFromEnvironment((name,maximum)=>privateInput(z.string().parse(process.env[name]),maximum));
+      const db=pool!,store=new ClimbingStore(db),probe=async()=>(await db.query<{changes:string;mutations:string;records:string}>(`SELECT
+        (SELECT coalesce(max(sequence),0)::text FROM climbing.changes) changes,(SELECT count(*)::text FROM climbing.mutations) mutations,
+        (SELECT md5(string_agg(id||':'||(state->'record'->>'revision'),',' ORDER BY id)) FROM climbing.records) records`)).rows[0]!;
+      const before=await probe(),sampler=terrain?.();
+      const pass=ids?await store.approachDerivations(sampler,{apply:mode==='apply',only:new Set(ids)}):
+        mode==='apply'?await runApproachDerivationsPass(db,store,terrain):await store.approachDerivations(sampler,{apply:false});
+      const after=await probe(),count=(pick:(e:typeof pass.plan.entries[number])=>unknown)=>pass.plan.entries.reduce<Record<string,number>>((o,e)=>(o[String(pick(e))]=(o[String(pick(e))]??0)+1,o),{});
+      console.info(JSON.stringify({mode,scope:derivationsScope(sampler?.pin),through:pass.through,mutationId:pass.mutationId,stale:pass.stale,
+        wroteNothing:mode==='preview'?before.changes===after.changes&&before.mutations===after.mutations&&before.records===after.records:undefined,before,after,
+        approaches:pass.plan.entries.length,changedRecords:pass.plan.changed.size,errors:pass.plan.entries.filter(e=>e.error).length,
+        steepness:count(e=>e.steepnessStars),exposure:count(e=>e.exposure),basis:count(e=>e.basis),preferred:count(e=>e.preferred),entries:pass.plan.entries}));
     }else if(command==='reset-corrections'){
       // The editor's reset, run by the owner: drop one field's human correction on the named records so the
       // source resolution shows again. reset-corrections <mutation-uuid> <field> <record-id>[,<record-id>...]

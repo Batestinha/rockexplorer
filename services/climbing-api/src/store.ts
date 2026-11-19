@@ -38,6 +38,8 @@ import {sourceReview} from '../../../dist/climbing/source-review.js';
 import {sectorOutlines,outlinesMayChange,markOutlinesDirty} from './sector-outlines.js';
 import {refreshImportFindings,listImportFindings} from './import-findings.js';
 import {ClimbingSharingSchema} from '../../../dist/climbing/sharing.js';
+import {planApproachDerivations,APPROACH_DERIVATIONS_ACTOR,APPROACH_DERIVATIONS_DECISION,type DerivationPlan} from './approach-derivations.js';
+import type {TerrainSampler} from './terrain-sampler.js';
 import {planApproachTerminals,detachBrokenExtensions,APPROACH_TERMINAL_ACTOR,APPROACH_TERMINAL_DECISION,type PublishedOutline,type TerminalPlan} from './approach-terminals.js';
 import {REPLICA_OUTLINE_SCOPE,outlineScopeKey} from './outline-reconciler.js';
 import {CommunityVoteEventV1Schema,ConsensusHistoryEventV1Schema,emptyRatingAuthority,aggregateVotes,type CommunityVoteEventV1} from '../../../dist/climbing/ratings.js';
@@ -1262,6 +1264,39 @@ export class ClimbingStore{
       await this.persistGraph(client,actor,mutationId,current,changed,adopted,'EDIT');
       await refreshImportFindings(client,new Map([...current,...changed]));
       const request={operation:'APPROACH_TERMINALS',through,records:[...plan.changed.keys()].sort()};
+      await client.query('INSERT INTO climbing.mutations(actor,mutation_id,request_sha256,response,request) VALUES($1,$2,$3,$4,$5)',
+        [actor.id,mutationId,canonicalHash(request),JSON.stringify({mutationId,changed:request.records.length,entries:plan.entries.filter(e=>e.changed)}),JSON.stringify(request)]);
+      await client.query('COMMIT');
+      return {plan,through,mutationId,stale:false};
+    }catch(error){await client.query('ROLLBACK').catch(()=>undefined);throw error;}finally{client.release();}
+  }
+  /** One approach-derivations pass (see approach-derivations): metrics and each sector's preferred approach. The same
+   * read-only snapshot and optimistic write boundary as the terminal pass; a sector's decision depends on all its
+   * approaches, so any of them (or the sector) moving makes the plan stale. Preview (apply=false) writes nothing; the
+   * terrain is only read. */
+  async approachDerivations(terrain:TerrainSampler|undefined,options:{apply:boolean;only?:ReadonlySet<string>}={apply:false}):
+    Promise<{plan:DerivationPlan;through:string;mutationId:string|null;stale:boolean}>{
+    const client=await this.pool.connect();let graph:Map<string,RecordState>,through:string;
+    try{
+      await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');await client.query("SET LOCAL statement_timeout='30s'");
+      graph=await this.loadGraph(client);
+      through=(await client.query('SELECT coalesce(max(sequence),0)::text through FROM climbing.changes')).rows[0].through;
+      await client.query('COMMIT');
+    }catch(error){await client.query('ROLLBACK').catch(()=>undefined);client.release();throw error;}
+    try{
+      const plan=await planApproachDerivations(graph,terrain,options.only);
+      if(!options.apply||!plan.changed.size)return {plan,through,mutationId:null,stale:false};
+      await client.query('BEGIN');await client.query("SET LOCAL statement_timeout='30s'");
+      await client.query("SELECT pg_advisory_xact_lock(hashtextextended('climbing:write',0))");
+      const current=await this.loadGraph(client);
+      const sectors=new Set([...plan.changed.values()].map(s=>s.record.sectorId).filter((id):id is string=>Boolean(id))),read=new Set<string>(sectors);
+      for(const state of graph.values()){const r=state.record;
+        if(r.kind==='APPROACH'&&r.sectorId&&sectors.has(r.sectorId)){read.add(r.id);if(r.parkingId)read.add(r.parkingId);for(const id of r.segmentIds)read.add(id);}}
+      for(const state of current.values())if(state.record.kind==='APPROACH'&&state.record.sectorId&&sectors.has(state.record.sectorId))read.add(state.record.id);
+      if([...read].some(id=>graph.get(id)?.record.revision!==current.get(id)?.record.revision)){await client.query('ROLLBACK');return {plan,through,mutationId:null,stale:true};}
+      const mutationId=randomUUID(),actor={id:APPROACH_DERIVATIONS_ACTOR,decisionId:APPROACH_DERIVATIONS_DECISION};
+      await this.persistGraph(client,actor,mutationId,current,new Map(plan.changed),new Map(),'EDIT');
+      const request={operation:'APPROACH_DERIVATIONS',through,records:[...plan.changed.keys()].sort()};
       await client.query('INSERT INTO climbing.mutations(actor,mutation_id,request_sha256,response,request) VALUES($1,$2,$3,$4,$5)',
         [actor.id,mutationId,canonicalHash(request),JSON.stringify({mutationId,changed:request.records.length,entries:plan.entries.filter(e=>e.changed)}),JSON.stringify(request)]);
       await client.query('COMMIT');
