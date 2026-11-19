@@ -14,14 +14,20 @@ const SOURCE='4f643465-c4a3-40e7-9366-c5afbcea65b8',Y=38.70025;
 type Point=[number,number];
 const SQUARE:Point[]=[[-9.0005,38.7],[-9,38.7],[-9,38.7005],[-9.0005,38.7005],[-9.0005,38.7]];
 const outline:PublishedOutline={footprint:{type:'Polygon',coordinates:[SQUARE]},sha256:'a'.repeat(64)};
+// Live imported approaches carry Rockingest's classification; the owner's end must reach their resolved record too.
+const EVIDENCE='5d1c2a7e-3b4f-4e6a-8c9d-0e1f2a3b4c5d',CLASSIFICATION={schemaVersion:1,owner:'ROCKINGEST',recipe:'approach-classification-v1',assessmentId:'0b5e0c39-6f0e-4a2a-9f7e-2b8f0c0a1d11',
+  distance:{metres:null,stars:null,basis:'UNKNOWN',evidenceIds:[EVIDENCE]},steepness:{rating:'UNKNOWN',reason:'Not stated.',evidenceIds:[EVIDENCE]},
+  exposure:{rating:'UNKNOWN',reason:'Not stated.',evidenceIds:[EVIDENCE]},
+  preference:{policy:'exposure-steepness-distance-v1',candidateIds:[EVIDENCE],rank:1,preferred:true,uncertain:true}};
 function imported(kind:ClimbingRecord['kind'],name:string,extra:Record<string,unknown>={}):RecordState{
+  if(kind==='APPROACH')extra={approachClassification:CLASSIFICATION,...extra};
   const id=randomUUID(),fields=emptySourceFields(kind,name) as Record<string,unknown>;
   Object.assign(fields,{stage:'DEVELOPMENT_ADVANCED',sources:[{sourceId:SOURCE,subjectId:id}],...extra});
   return newSourceRecord(id,{key:`rocksuite:${SOURCE}:${id}`,revision:1,withdrawn:false,fields:fields as never,claimIds:[]});
 }
 function sectorWith(...walks:Point[][]){
   const sector=imported('SECTOR','Arribas'),parking=imported('PARKING','Parking',{spatial:{point:{type:'Point',coordinates:walks[0]![0]},
-    footprint:null,horizontalUncertaintyMetres:null,precision:'UNKNOWN',evidenceIds:[]},sectorIds:[sector.record.id]});
+    footprint:null,horizontalUncertaintyMetres:null,precision:'UNKNOWN',evidenceIds:[EVIDENCE]},sectorIds:[sector.record.id]});
   const graph=new Map<string,RecordState>([[sector.record.id,sector],[parking.record.id,parking]]),approaches:string[]=[];
   for(const walk of walks){
     const segment=imported('PATH_SEGMENT','Delivered walk',{line:{type:'LineString',coordinates:walk}});
@@ -55,6 +61,8 @@ describe('imported approaches end on the current sector border (user 2026-11-19)
     expect(plan.changed.has(segment)).toBe(false);expect(plan.created.size).toBe(0);
     const stored=plan.changed.get(approaches[0]!)!;
     expect(stored.derivations?.approachTerminal?.cut?.at[0]).toBeCloseTo(-9.0005,9);
+    expect(stored.record.approachClassification?.owner).toBe('ROCKINGEST');
+    expect(stored.record.approachTerminal?.cut?.at[0]).toBeCloseTo(-9.0005,9);
     expect(stored.record.segmentIds).toEqual([segment]);
     // The presentation draws the delivered walk up to the border, not into the sector.
     const drawn=approachPresentation(stored.record,records(apply(graph,plan.changed)))!.coordinates;
