@@ -6,7 +6,7 @@ import {RockdevSharedApproachError} from './access-errors.js';
 import type {z} from 'zod';
 import {approachSectorArrival,pointReachesSector} from '../map/approach-clip.js';
 import {UnmappedAccessSchema} from './access-notes.js';
-import {approachGeometry} from './access-presentation.js';
+import {approachGeometry,shownPreferred} from './access-presentation.js';
 
 export const accessGroupId=(record:ClimbingRecord)=>record.access?.groupId??record.id;
 const currentMetadata=(r:ClimbingRecord)=>r.access?.basisRevision===r.revision?r.access:undefined;
@@ -55,7 +55,7 @@ export function projectAccess(records:readonly ClimbingRecord[],includeArchived=
       membershipRevision=Math.max(...paths.map(r=>currentMetadata(r)?.membershipRevision??r.revision));
     const owners=paths.map(r=>({sectorId:r.sectorId!,approachId:id,pathId:r.id,
       membershipRevision:currentMetadata(r)?.membershipRevision??r.revision,preferenceTier:r.approachPreference?.tier??null,
-      preferenceRevision:r.approachPreference?.revision??1,preferred:r.approachPreference?.preferred??false,
+      preferenceRevision:r.approachPreference?.revision??1,preferred:shownPreferred(r),
       ...(r.stage==='ARCHIVED'&&r.access?.retiredAt?{retiredAt:r.access.retiredAt}:{})}));
     approaches.push(ApproachRecordV3Schema.parse({approachId:id,name:first.name,parkingId:first.parkingId,identityRevision,membershipRevision,
       segments,paths:paths.map(r=>{const meta=currentMetadata(r)?.path;

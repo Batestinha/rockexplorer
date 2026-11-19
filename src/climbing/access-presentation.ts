@@ -2,6 +2,13 @@ import type {ClimbingRecord} from './model.js';
 import {approachLength,joinApproachCoordinates,sameApproachPosition,type ApproachCoordinate,type ApproachSection} from './approach-network.js';
 import {continuousTerminalLine,terminalAuthoredLines,terminalLine,type ApproachTerminal} from './approach-terminal.js';
 
+/** Whether an approach is drawn as its sector's preferred one. Interim rule (user 2026-11-19, Praia da Aroeira: "the
+ * prefered approach being used completely errouneously"): a producer ranking it marked uncertain is no statement, so it
+ * draws no preferred line until the owner's own derivation decides. */
+export function shownPreferred(record:Pick<ClimbingRecord,'approachPreference'|'approachClassification'>):boolean{
+  return record.approachPreference?.preferred===true&&record.approachClassification?.preference.uncertain!==true;
+}
+
 export function hasEstimatedSection(sections:readonly ApproachSection[]|undefined):boolean{
   return sections?.some(s=>s.mode==='FREE'?s.path?.classification==='ESTIMATED_CONNECTOR':
     s.connectors.some(c=>c.path?.classification==='ESTIMATED_CONNECTOR'))??false;
@@ -93,7 +100,9 @@ export function presentApproachSections(parts:readonly (readonly ApproachSection
   if(appended){
     if(!hasExtension||appended!==lines.at(-1)!.length-1)return undefined;
     edges.push(...(terminal?.route==='FREE'?Array<boolean>(appended).fill(true):edgeParts.at(-1)!));
-    edgeKinds.push(...(terminal?.route==='FREE'?Array<undefined>(appended).fill(undefined):kindParts.at(-1)!));
+    // A free extension's kind is its own Valhalla comparison: an owner bridge over a definite NO_ROUTE is unverified
+    // (dashed and labelled); a Rockdev-drawn free step carries none, so it stays a plain connector.
+    edgeKinds.push(...kindParts.at(-1)!);
   }
   if(edges.length!==coordinates.length-1)return undefined;
   const connectorRanges=rangesOf(edges),

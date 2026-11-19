@@ -1,0 +1,114 @@
+import {randomUUID} from 'node:crypto';
+import {describe,it,expect} from 'vitest';
+import {newSourceRecord,type RecordState} from '../../../src/climbing/record-state.js';
+import {nearestOnOutline} from '../../../src/climbing/approach-terminal.js';
+import {approachPresentation} from '../../../src/climbing/access-presentation.js';
+import type {ClimbingRecord} from '../../../src/climbing/model.js';
+import {emptySourceFields} from '../src/source-record.js';
+import {planApproachTerminals,IMPORTED_ESTIMATED_CONNECTOR_METRES,type PublishedOutline} from '../src/approach-terminals.js';
+import {ApproachNetworkUnavailable} from '../src/approach-network-client.js';
+
+// User 2026-11-19 (Arribas Direitas): "approaches are supposed to end at the sector's border, even as the sector's border
+// changes over time". Imported (Rockingest) walks keep their delivered segments; the owner stores only their end.
+const SOURCE='4f643465-c4a3-40e7-9366-c5afbcea65b8',Y=38.70025;
+type Point=[number,number];
+const SQUARE:Point[]=[[-9.0005,38.7],[-9,38.7],[-9,38.7005],[-9.0005,38.7005],[-9.0005,38.7]];
+const outline:PublishedOutline={footprint:{type:'Polygon',coordinates:[SQUARE]},sha256:'a'.repeat(64)};
+function imported(kind:ClimbingRecord['kind'],name:string,extra:Record<string,unknown>={}):RecordState{
+  const id=randomUUID(),fields=emptySourceFields(kind,name) as Record<string,unknown>;
+  Object.assign(fields,{stage:'DEVELOPMENT_ADVANCED',sources:[{sourceId:SOURCE,subjectId:id}],...extra});
+  return newSourceRecord(id,{key:`rocksuite:${SOURCE}:${id}`,revision:1,withdrawn:false,fields:fields as never,claimIds:[]});
+}
+function sectorWith(...walks:Point[][]){
+  const sector=imported('SECTOR','Arribas'),parking=imported('PARKING','Parking',{spatial:{point:{type:'Point',coordinates:walks[0]![0]},
+    footprint:null,horizontalUncertaintyMetres:null,precision:'UNKNOWN',evidenceIds:[]},sectorIds:[sector.record.id]});
+  const graph=new Map<string,RecordState>([[sector.record.id,sector],[parking.record.id,parking]]),approaches:string[]=[];
+  for(const walk of walks){
+    const segment=imported('PATH_SEGMENT','Delivered walk',{line:{type:'LineString',coordinates:walk}});
+    const approach=imported('APPROACH','Acesso',{sectorId:sector.record.id,parkingId:parking.record.id,segmentIds:[segment.record.id]});
+    graph.set(segment.record.id,segment);graph.set(approach.record.id,approach);approaches.push(approach.record.id);
+  }
+  return {graph,sector:sector.record.id,approaches,outlines:new Map([[sector.record.id,outline]])};
+}
+const shortWalk=(endX:number):Point[]=>[[-9.003,Y],[endX,Y]];
+const borderOf=(end:Point)=>nearestOnOutline(outline.footprint,end)!.coordinate as Point;
+function valhalla(answer:'ROUTED'|'NO_ROUTE'|'OUTSIDE'|'DOWN'){
+  const calls:{from:Point;to:Point}[]=[];
+  return {calls,router:{forLines:async()=>undefined,evidence:async(_source:string,request:{route:{from:Point;to:Point}})=>{
+    calls.push(request.route);
+    if(answer==='DOWN')throw new ApproachNetworkUnavailable('approach_route_unavailable',503);
+    const {from,to}=request.route,mid:Point=[(from[0]+to[0])/2,(from[1]+to[1])/2+0.00002];
+    return {proofSha256:'b'.repeat(64),graphSha256:answer==='OUTSIDE'?null:'c'.repeat(64),coverage:answer==='OUTSIDE'?'OUTSIDE':'INSIDE',
+      route:answer==='OUTSIDE'?{status:'OUTSIDE_COVERAGE'}:answer==='ROUTED'?{status:'ROUTED',coordinates:[from,mid,to],distanceMetres:90,graphSha256:'c'.repeat(64)}
+        :{status:'NO_ROUTE',valhallaErrorCode:171,graphSha256:'c'.repeat(64)}};
+  }} as never};
+}
+const records=(graph:ReadonlyMap<string,RecordState>)=>new Map([...graph].map(([id,s])=>[id,s.record]));
+const apply=(graph:Map<string,RecordState>,changed:ReadonlyMap<string,RecordState>)=>{for(const [id,s] of changed)graph.set(id,s);return graph;};
+
+describe('imported approaches end on the current sector border (user 2026-11-19)',()=>{
+  it('cuts a walk that runs into the sector at its first crossing, and never edits the delivered segment',async()=>{
+    const {graph,approaches,outlines}=sectorWith([[-9.003,Y],[-9.0002,Y],[-9.0001,38.7004]]);
+    const segment=graph.get(approaches[0]!)!.record.segmentIds[0]!;
+    const plan=await planApproachTerminals(graph,outlines,undefined);
+    expect(plan.entries).toEqual([expect.objectContaining({approachId:approaches[0],outcome:'CROSSED',imported:true,finding:null,before:null,changed:true})]);
+    expect(plan.changed.has(segment)).toBe(false);expect(plan.created.size).toBe(0);
+    const stored=plan.changed.get(approaches[0]!)!;
+    expect(stored.derivations?.approachTerminal?.cut?.at[0]).toBeCloseTo(-9.0005,9);
+    expect(stored.record.segmentIds).toEqual([segment]);
+    // The presentation draws the delivered walk up to the border, not into the sector.
+    const drawn=approachPresentation(stored.record,records(apply(graph,plan.changed)))!.coordinates;
+    expect(drawn.at(-1)![0]).toBeCloseTo(-9.0005,9);expect(drawn.every(p=>p[0]<=-9.0005+1e-9)).toBe(true);
+  });
+  it('keeps the cut following the border when the outline moves, and does nothing while it stands still',async()=>{
+    const {graph,approaches,outlines,sector}=sectorWith([[-9.003,Y],[-9.0002,Y]]);
+    apply(graph,(await planApproachTerminals(graph,outlines,undefined)).changed);
+    expect((await planApproachTerminals(graph,outlines,undefined)).changed.size).toBe(0);
+    const grown:Point[]=[[-9.001,38.7],[-9,38.7],[-9,38.7005],[-9.001,38.7005],[-9.001,38.7]];
+    const moved=await planApproachTerminals(graph,new Map([[sector,{footprint:{type:'Polygon',coordinates:[grown]},sha256:'d'.repeat(64)}]]),undefined);
+    expect(moved.changed.get(approaches[0]!)!.derivations?.approachTerminal?.cut?.at[0]).toBeCloseTo(-9.001,9);
+    expect(moved.entries[0]).toMatchObject({before:{outcome:'CROSSED',cut:[expect.closeTo(-9.0005,9),expect.closeTo(Y,9)]}});
+  });
+  it('reaches the border over a Valhalla route when the walk stops short, drawn as a routed path',async()=>{
+    const {graph,approaches,outlines}=sectorWith(shortWalk(-9.0015)),{router,calls}=valhalla('ROUTED');
+    const plan=await planApproachTerminals(graph,outlines,router);
+    expect(calls).toEqual([{from:[-9.0015,Y],to:borderOf([-9.0015,Y])}]);
+    expect(plan.entries[0]).toMatchObject({outcome:'EXTENDED',route:'OSM',imported:true,finding:null});
+    const extension=[...plan.created][0]!,segment=plan.changed.get(extension)!.record;
+    expect(segment.traceComparisons).toEqual([expect.objectContaining({mode:'ROUTE',outcome:'ROUTED',proofSha256:'b'.repeat(64),first:0,last:segment.line!.coordinates.length-1})]);
+    const presented=approachPresentation(plan.changed.get(approaches[0]!)!.record,records(apply(graph,plan.changed)))!;
+    expect(presented.routedRanges?.length).toBe(1);expect(presented.unverifiedRanges).toBeUndefined();
+    // The next pass sees the same outline and gap: no new Valhalla call, no rewrite.
+    const again=await planApproachTerminals(graph,outlines,router);
+    expect(again.changed.size).toBe(0);expect(calls).toHaveLength(1);expect(again.entries[0]).toMatchObject({outcome:'EXTENDED',changed:false});
+  });
+  it('bridges a definite NO_ROUTE with a dashed estimated connector up to the plausibility bound only',async()=>{
+    const near=sectorWith(shortWalk(-9.0015)),{router}=valhalla('NO_ROUTE');
+    const plan=await planApproachTerminals(near.graph,near.outlines,router);
+    expect(plan.entries[0]).toMatchObject({outcome:'EXTENDED',route:'FREE',finding:null});
+    const segment=plan.changed.get([...plan.created][0]!)!.record;
+    expect(segment.line!.coordinates).toHaveLength(2);
+    expect(segment.pathSections?.[0]).toMatchObject({mode:'FREE',path:{classification:'ESTIMATED_CONNECTOR'}});
+    expect(segment.traceComparisons).toEqual([expect.objectContaining({mode:'ROUTE',outcome:'NO_ROUTE',first:0,last:1})]);
+    const presented=approachPresentation(plan.changed.get(near.approaches[0]!)!.record,records(apply(near.graph,plan.changed)))!;
+    expect(presented.unverifiedRanges?.length).toBe(1);
+    // Beyond 150 m (the end ~170 m out): no line, a finding.
+    const far=sectorWith(shortWalk(-9.0025)),beyond=await planApproachTerminals(far.graph,far.outlines,valhalla('NO_ROUTE').router);
+    expect(beyond.entries[0]!.gapMetres!).toBeGreaterThan(IMPORTED_ESTIMATED_CONNECTOR_METRES);
+    expect(beyond.entries[0]).toMatchObject({outcome:'UNREACHED',finding:'NO_ROUTE_BEYOND_BOUND',extensionId:null});expect(beyond.created.size).toBe(0);
+  });
+  it('draws nothing outside Valhalla coverage, and defers (changing nothing) while Valhalla is down',async()=>{
+    const outside=sectorWith(shortWalk(-9.0015)),plan=await planApproachTerminals(outside.graph,outside.outlines,valhalla('OUTSIDE').router);
+    expect(plan.entries[0]).toMatchObject({outcome:'UNREACHED',finding:'OUTSIDE_COVERAGE'});expect(plan.created.size).toBe(0);
+    const down=sectorWith(shortWalk(-9.0015)),deferred=await planApproachTerminals(down.graph,down.outlines,valhalla('DOWN').router);
+    expect(deferred.deferred).toEqual(down.approaches);expect(deferred.changed.size).toBe(0);expect(deferred.entries).toEqual([]);
+  });
+  it('never routes an imported end over a Rockdev trail or the free search (Valhalla only, rule v4)',async()=>{
+    const {graph,outlines}=sectorWith(shortWalk(-9.0015)),searched:unknown[]=[];
+    // forLines also measures parkings against roads; it must never be asked to route from the walk's end.
+    const plan=await planApproachTerminals(graph,outlines,{forLines:async(lines:unknown)=>{searched.push(lines);return undefined;},
+      authoredTrails:async()=>{throw Error('Rockdev trails must not extend an imported end');}} as never);
+    expect(plan.deferred).toHaveLength(1);
+    expect(searched.some(lines=>JSON.stringify(lines)===JSON.stringify([[[-9.0015,Y],[-9.0015,Y]]]))).toBe(false);
+  });
+});

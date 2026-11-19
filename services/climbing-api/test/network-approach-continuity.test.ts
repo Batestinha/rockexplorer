@@ -36,7 +36,7 @@ function path(coordinates:ApproachCoordinate[],visibility:ClimbingRecord['visibi
 }
 
 describe('owner imported access routing',()=>{
- it('projects the actual source onto its mapped attachments and leaves the imported approach end to its producer',async()=>{
+ it('projects the actual source onto its mapped attachments, and the owner keeps only the imported end on the border',async()=>{
   const region=accessRecord(randomUUID(),'REGION','Region','PUBLIC'),area={...accessRecord(randomUUID(),'AREA','Area','PUBLIC'),parentId:region.id},
    sector={...accessRecord(randomUUID(),'SECTOR','Barco','PUBLIC'),parentId:area.id};
   const base=new Map([region,area,sector].map(human)),aliases=new Map([['climbing_ingest:guide:barco',sector.id]]),
@@ -50,13 +50,21 @@ describe('owner imported access routing',()=>{
   expect(imported[0]!.pathSections![0]!.mode).toBe('FOLLOW');expect(imported[0]!.description).not.toMatch(/not mapped/);
   const outlines=new Map([[sector.id,{footprint:fixture.outline,sha256:'b'.repeat(64)}]]),
    terminal=await planApproachTerminals(first.graph,outlines,provider,new Set([approach.id]));
-  // Delivery rules 5 (user decision 2026-11-18): the owner draws nothing onto an imported approach. Its end is the
-  // producer's own Valhalla-checked geometry, so the background pass leaves it, and nothing churns.
-  expect(terminal.changed.size).toBe(0);expect(terminal.entries).toEqual([]);
-  const records=new Map([...first.graph].map(([id,s])=>[id,s.record]));
+  // User 2026-11-19 supersedes the 2026-11-18 skip: the owner stores where an imported walk meets the CURRENT outline
+  // (its end), never editing or adding to the producer's delivered segments, and a second pass changes nothing.
+  // This fixture's walk stops short of its outline and its network has no Valhalla route service, so the end is
+  // deferred: nothing is written until Valhalla answers (approach-terminals-imported.test.ts covers the answers).
+  expect(terminal.deferred).toEqual([approach.id]);expect(terminal.entries).toEqual([]);
+  expect(terminal.changed.size).toBe(0);expect(terminal.created.size).toBe(0);
+  for(const id of approach.segmentIds)expect(terminal.changed.has(id)).toBe(false);
+  const after=new Map(first.graph);for(const [id,s] of terminal.changed)after.set(id,s);
+  expect((await planApproachTerminals(after,outlines,provider,new Set([approach.id]))).changed.size).toBe(0);
+  const records=new Map([...after].map(([id,s])=>[id,s.record]));
   assertClimbingGraph([...records.values()]);
   expect(records.get(approach.id)!.approachTerminal).toBeUndefined();
-  expect(planSourceProjection(heads,first.graph,new Map([...aliases,...first.aliases]),{approachNetwork:router})).toEqual([]);
+  expect(records.get(approach.id)!.segmentIds).toEqual(approach.segmentIds);
+  // A redelivery's projection does not fight the stored end.
+  expect(planSourceProjection(heads,after,new Map([...aliases,...first.aliases]),{approachNetwork:router})).toEqual([]);
   // The raw source claim is immutable; projection never edits its printed/map-linked line.
   expect(heads[0]!.fact.value).toEqual(fixture.source);
  });

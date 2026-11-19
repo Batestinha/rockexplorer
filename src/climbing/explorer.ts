@@ -12,7 +12,7 @@ import {mediaForRecord,remainingClimbProcessing} from './published-media.js';
 import {EXPLORER_RECORD_LIMIT,RecordViewV2Schema,type RecordViewV2} from './record-view.js';
 import {identityMatches} from './identity-policy.js';
 import {guideWalk} from './guide-walk.js';
-import {approachPresentation} from './access-presentation.js';
+import {approachPresentation,shownPreferred} from './access-presentation.js';
 import {mapSourceIntersectsViewport} from '../map/coverage.js';
 import {lineMetres} from '../map/approach-clip.js';
 import {approachDistanceCharacteristic} from './characteristics.js';
@@ -307,7 +307,7 @@ export class ClimbingExplorerIndex{
           {distanceMetres:distance,stars:classification.distance.stars}:approachDistanceCharacteristic(distance)}]:[])],
       ...(r.kind==='PARKING'?{places:r.sectorIds,...(r.parkingEstimate?{estimated:true}:{})}:{}),
       ...(r.kind==='APPROACH'?{sectors:[r.sectorId],parkingId:r.parkingId,segmentIds:r.segmentIds,
-        ...(r.sourceAccess?{sourceAccess:r.sourceAccess}:{}),...(classification?{classification}:{}),preferred:r.approachPreference?.preferred??false,tier:r.approachPreference?.tier??null,
+        ...(r.sourceAccess?{sourceAccess:r.sourceAccess}:{}),...(classification?{classification}:{}),preferred:shownPreferred(r),tier:r.approachPreference?.tier??null,
         distanceMetres:distance,...(presented?{connectorRanges:presented.connectorRanges}:{}),
         ...(presented?.unverifiedRanges?{unverifiedRanges:presented.unverifiedRanges}:{})}:{}),
       ...(r.presentation?{mediaOrder:r.presentation.mediaOrder,stableCode:r.presentation.stableCode,

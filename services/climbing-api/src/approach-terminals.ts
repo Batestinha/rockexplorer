@@ -1,11 +1,11 @@
-import {createHash} from 'node:crypto';
-import {terminalAuthoredLines,terminalLine,APPROACH_TERMINAL_TRAIL_SNAP_METRES,type ApproachTerminal} from '../../../dist/climbing/approach-terminal.js';
+import {createHash,randomUUID} from 'node:crypto';
+import {terminalAuthoredLines,terminalLine,computeApproachTerminal,nearestOnOutline,APPROACH_TERMINAL_TRAIL_SNAP_METRES,type ApproachTerminal,type ComputedTerminal} from '../../../dist/climbing/approach-terminal.js';
 import {type ApproachCoordinate,type ApproachSection} from '../../../dist/climbing/approach-network.js';
-import type {ClimbingRecord,RecordFields} from '../../../dist/climbing/model.js';
+import type {ClimbingRecord,RecordFields,TraceComparison} from '../../../dist/climbing/model.js';
 import {canonicalValue,resolveRecordState,type RecordState} from '../../../dist/climbing/record-state.js';
 import type {SectorPolygon} from '../../../dist/map/approach-clip.js';
 import {authoredTrailLines} from './authored-parking-route.js';
-import type {ImportApproachNetwork} from './approach-network-client.js';
+import {ApproachNetworkUnavailable,type ImportApproachNetwork} from './approach-network-client.js';
 import {computeApproachTerminalWithTrails} from '../../../dist/climbing/approach-terminal-routing.js';
 
 /** Approaches end on their sector's published outline, as stored geometry.
@@ -20,9 +20,21 @@ export const APPROACH_TERMINAL_DECISION='approach-terminals:v1';
 
 export type PublishedOutline={footprint:SectorPolygon;sha256:string};
 export type TerminalPlanEntry={approachId:string;sectorId:string;outcome:ApproachTerminal['outcome'];route:ApproachTerminal['route'];
-  gapMetres:number|null;extensionId:string|null;changed:boolean;adopted:string[]};
-export type TerminalPlan={changed:Map<string,RecordState>;created:Set<string>;entries:TerminalPlanEntry[];parkings:{parkingId:string;distanceMetres:number|null;covered:boolean}[]};
-type Router=Pick<ImportApproachNetwork,'forLines'>&Partial<Pick<ImportApproachNetwork,'authoredTrails'>>;
+  gapMetres:number|null;extensionId:string|null;changed:boolean;adopted:string[];
+  /** Delivered by a producer (Rockingest): its own segments are never edited, only its stored end. */
+  imported?:boolean;
+  /** Why an end stays short of the border instead of reaching it: a finding for people, never a drawn line. */
+  finding?:ImportedFinding|null;
+  /** The stored end before this pass, so a preview reads before → after. */
+  before?:{outcome:ApproachTerminal['outcome'];cut:[number,number]|null;route:ApproachTerminal['route'];gapMetres:number|null;extension:boolean}|null};
+export type ImportedFinding='STARTS_INSIDE'|'NO_BORDER'|'OUTSIDE_COVERAGE'|'NO_ROUTE_BEYOND_BOUND'|'ROUTE_TOO_LONG';
+export type TerminalPlan={changed:Map<string,RecordState>;created:Set<string>;entries:TerminalPlanEntry[];parkings:{parkingId:string;distanceMetres:number|null;covered:boolean}[];
+  /** Imported approaches whose end needs Valhalla, which did not answer: left unchanged, and the pass is retried. */
+  deferred:string[]};
+type Router=Pick<ImportApproachNetwork,'forLines'>&Partial<Pick<ImportApproachNetwork,'authoredTrails'|'evidence'>>;
+/** A definite Valhalla NO_ROUTE may still be bridged by a dashed, straight estimated connector up to this length;
+ * beyond it the end stays short with a finding (user 2026-11-18 rule (e), 2026-11-10 plausibility bound). */
+export const IMPORTED_ESTIMATED_CONNECTOR_METRES=150;
 type Point=[number,number];
 
 /** A generated extension is an ordinary path segment, and access records require UUID segment identities: a stable
@@ -39,34 +51,81 @@ const near=(b:readonly number[],p:readonly number[],metres:number)=>{const dy=me
   return p[0]!>=b[0]!-dx&&p[0]!<=b[2]!+dx&&p[1]!>=b[1]!-dy&&p[1]!<=b[3]!+dy;};
 
 function extensionFields(approach:ClimbingRecord,sectorName:string,line:Point[],extensionId:string,outlineSha256:string,
-  sections?:ApproachSection[],freeConnectors?:Point[][]):RecordFields{
+  sections?:ApproachSection[],freeConnectors?:Point[][],valhalla?:{comparison:TraceComparison;estimated:boolean}):RecordFields{
   // The source is the deterministic owner rule, not a human survey. Epoch is the existing UNKNOWN-source
   // sentinel; never stamp the wall clock during planning (that would rewrite unchanged records on every pass).
   const offPath=(coordinates:Point[]):ApproachSection=>({mode:'FREE',coordinates,path:{schemaVersion:1,segmentId:extensionId,revision:1,classification:'OFF_PATH',
     sources:[{sourceId:'owner-terminal-v1',edition:outlineSha256,kind:'UNKNOWN',permission:'UNKNOWN',recordedAt:'1970-01-01T00:00:00.000Z'}],
     evidence:{method:'UNKNOWN',notes:'Generated connection from the retained approach endpoint to an existing mapped path.',photoIds:[]},attributes:{},derivedFrom:[]}});
   let pathSections=sections?.map(s=>s.mode==='FREE'&&!s.backing&&!s.path?offPath(s.coordinates):s);
+  // An imported walk's end over Valhalla: its route comparison draws it (solid when ROUTED); a definite NO_ROUTE
+  // bridge is an estimated connector, drawn dashed as unverified.
+  if(valhalla?.estimated){const free=offPath(line) as Extract<ApproachSection,{mode:'FREE'}>;
+    pathSections=[{...free,path:{...free.path!,classification:'ESTIMATED_CONNECTOR',evidence:{...free.path!.evidence,
+      notes:'Estimated straight connector to the sector border: Valhalla has no route here (definite NO_ROUTE).'}}} as ApproachSection];}
   if(!pathSections&&freeConnectors?.length&&line.length>2){pathSections=[offPath(line.slice(0,2)),{mode:'FREE',backing:'ROCKDEV',coordinates:line.slice(1)}];}
   return {kind:'PATH_SEGMENT',name:`${sectorName}: approach end`.slice(0,240),description:'',parentId:approach.parentId,visibility:approach.visibility,
     stage:approach.stage,generated:true,spatial:{point:null,footprint:null,horizontalUncertaintyMetres:null,precision:'UNKNOWN',evidenceIds:[]},
     sources:[],characteristics:[],media:[],establishment:[],grade:null,sectorIds:[],sectorId:null,parkingId:null,segmentIds:[],
-    line:{type:'LineString',coordinates:line},...(pathSections?{pathSections}:{})} as RecordFields;
+    line:{type:'LineString',coordinates:line},...(pathSections?{pathSections}:{}),...(valhalla?{traceComparisons:[valhalla.comparison]}:{})} as RecordFields;
 }
 const withoutRevision=(record:ClimbingRecord)=>{const {revision:_r,...rest}=record;return rest;};
 
+type ImportedAnswer={computed:ComputedTerminal;valhalla?:{comparison:TraceComparison;estimated:boolean};finding:ImportedFinding|null};
+const shortOf=(gap:number):ComputedTerminal=>({terminal:{outcome:'UNREACHED',cut:null,route:null,gapMetres:gap},extension:null});
+/** The end of a walk a producer delivered (user 2026-11-19: "approaches are supposed to end at the sector's border, even as
+ * the sector's border changes over time"; 11-10: imported included). Its delivered segments are never edited: the owner
+ * stores only where the walk meets the CURRENT outline.
+ * - It crosses the outline: cut at the first crossing (removes geometry, adds none). On the border: as it is.
+ * - It stops short: only Valhalla's path reaches the border (rule v4), never a Rockdev trail or a free search. A definite
+ *   NO_ROUTE is bridged by a dashed estimated connector up to IMPORTED_ESTIMATED_CONNECTOR_METRES; beyond that, outside
+ *   coverage, or a route longer than the terminal bound, the end stays short with a finding.
+ * - Valhalla unavailable: DEFERRED (unchanged, retried). The same outline and gap as the stored end: UNCHANGED, so a pass
+ *   never asks Valhalla again, or rewrites a proof, for an end that did not move. */
+async function importedEnd(lines:Point[][],outline:PublishedOutline,router:Router|undefined,sourceId:string|undefined,
+  previous:ApproachTerminal|undefined,extensionLive:boolean):Promise<ImportedAnswer|'DEFERRED'|'UNCHANGED'>{
+  const base=computeApproachTerminal(lines,outline.footprint,{trails:[]});
+  if(base.terminal.outcome==='STARTS_INSIDE')return {computed:base,finding:'STARTS_INSIDE'};
+  const gap=base.terminal.gapMetres;if(gap===null)return {computed:base,finding:null};
+  const end=lines.filter(line=>line.length).at(-1)!.at(-1)!,border=nearestOnOutline(outline.footprint,end);
+  if(!border)return {computed:shortOf(gap),finding:'NO_BORDER'};
+  if(previous&&previous.outlineSha256===outline.sha256&&previous.gapMetres!==null&&Math.abs(previous.gapMetres-gap)<1e-6&&
+    (previous.outcome==='UNREACHED'||previous.outcome==='EXTENDED'&&Boolean(previous.extensionId)&&extensionLive))return 'UNCHANGED';
+  if(!router?.evidence||!sourceId)return 'DEFERRED';
+  let evidence:Awaited<ReturnType<NonNullable<Router['evidence']>>>;
+  try{evidence=await router.evidence(sourceId,{requestId:randomUUID(),point:end,route:{from:end,to:border.coordinate as Point}});}
+  catch(error){if(error instanceof ApproachNetworkUnavailable)return 'DEFERRED';throw error;}
+  const route=evidence.route;
+  if(evidence.coverage!=='INSIDE'||!route||route.status==='OUTSIDE_COVERAGE')return {computed:shortOf(gap),finding:'OUTSIDE_COVERAGE'};
+  const comparison=(last:number,outcome:'ROUTED'|'NO_ROUTE'):TraceComparison=>({mode:'ROUTE',proofSha256:evidence.proofSha256,
+    graphSha256:evidence.graphSha256??null,first:0,last,outcome});
+  if(route.status==='ROUTED'){
+    const routed=computeApproachTerminal(lines,outline.footprint,{trails:[],connect:()=>route.coordinates as Point[]});
+    if(routed.terminal.route==='OSM'&&routed.extension)return {computed:routed,valhalla:{comparison:comparison(routed.extension.length-1,'ROUTED'),estimated:false},finding:null};
+    return {computed:shortOf(gap),finding:'ROUTE_TOO_LONG'};
+  }
+  if(gap<=IMPORTED_ESTIMATED_CONNECTOR_METRES)return {computed:{terminal:{outcome:'EXTENDED',cut:null,route:'FREE',gapMetres:gap},
+    extension:[[end[0],end[1]],[border.coordinate[0]!,border.coordinate[1]!]]},valhalla:{comparison:comparison(1,'NO_ROUTE'),estimated:true},finding:null};
+  return {computed:shortOf(gap),finding:'NO_ROUTE_BEYOND_BOUND'};
+}
+/** The owner requests the Valhalla evidence for the ends it stores under its own source identity (a stable name-based
+ * UUID): a producer's source id need not be a UUID (legacy guide sources are names), and the proof is the owner's. */
+export const OWNER_TERMINAL_EVIDENCE_SOURCE=extensionIdentity('owner-terminal-evidence');
+const beforeOf=(terminal:ApproachTerminal|undefined)=>terminal?{outcome:terminal.outcome,cut:terminal.cut?[terminal.cut.at[0],terminal.cut.at[1]] as [number,number]:null,
+  route:terminal.route,gapMetres:terminal.gapMetres===null?null:Math.round(terminal.gapMetres*10)/10,extension:Boolean(terminal.extensionId)}:null;
+
 export async function planApproachTerminals(graph:ReadonlyMap<string,RecordState>,outlines:ReadonlyMap<string,PublishedOutline>,
   router:Router|undefined,only?:ReadonlySet<string>):Promise<TerminalPlan>{
-  const changed=new Map<string,RecordState>(),created=new Set<string>(),entries:TerminalPlanEntry[]=[],parkings:TerminalPlan['parkings']=[];
+  const changed=new Map<string,RecordState>(),created=new Set<string>(),entries:TerminalPlanEntry[]=[],parkings:TerminalPlan['parkings']=[],deferred:string[]=[];
   // Only independent authored portions can supply a trail continuation. Source/free connector geometry is
   // not mapped trail evidence; pedestrian access is checked before using any portion.
   const trails=[...graph.values()].flatMap(state=>authoredTrailLines(state,'PUBLIC').map(line=>({id:state.record.id,line,box:box(line)})));
   for(const state of [...graph.values()].sort((a,b)=>a.record.id.localeCompare(b.record.id))){
     const approach=state.record;
     if(!active(state)||approach.kind!=='APPROACH'||!approach.sectorId||only&&!only.has(approach.id))continue;
-    // Imported approach geometry/classification is a producer decision. A background owner pass must not
-    // invalidate its delivered distance basis, nor draw unchecked geometry onto any imported approach (user
-    // decision 2026-11-18). Only approaches people drew in RockDev get an owner-maintained end.
-    if(approach.approachClassification?.owner==='ROCKINGEST'||state.contributions.some(c=>!c.withdrawn))continue;
+    // A producer's delivered walk keeps its segments and classification; the owner maintains only its end against the
+    // current outline (importedEnd). This supersedes the 2026-11-18 skip (user 2026-11-19).
+    const imported=approach.approachClassification?.owner==='ROCKINGEST'||state.contributions.some(c=>!c.withdrawn);
     const sector=graph.get(approach.sectorId),outline=outlines.get(approach.sectorId);
     if(!active(sector)||sector.record.kind!=='SECTOR'||!outline)continue;
     const previous=state.derivations?.approachTerminal,adopted=[...previous?.adoptedIds??[]],joins=[...previous?.adoptedJoins??[]];
@@ -83,16 +142,26 @@ export async function planApproachTerminals(graph:ReadonlyMap<string,RecordState
     if(adopting&&previous?.cut)joins.push({...previous.cut,nextSegment:authored.length-1});
     const lines=terminalAuthoredLines(original,joins);
     const end=lines.at(-1)!.at(-1)!,mine=new Set(approach.segmentIds);
-    const nearby=trails.filter(t=>!mine.has(t.id)&&near(t.box,end,APPROACH_TERMINAL_TRAIL_SNAP_METRES+1)).map(t=>t.line);
-    let sections:ApproachSection[]=[];
-    let computed=computeApproachTerminalWithTrails(lines,outline.footprint,{authoredSections:sections,trails:nearby});
-    if(router?.authoredTrails&&computed.terminal.gapMetres!==null){
-      sections=await router.authoredTrails(end as ApproachCoordinate);
+    let computed:ComputedTerminal&{extensionSections?:ApproachSection[]},valhalla:ImportedAnswer['valhalla'],finding:ImportedFinding|null=null;
+    if(imported){
+      const answer=await importedEnd(lines,outline,router,OWNER_TERMINAL_EVIDENCE_SOURCE,previous,Boolean(extension&&active(extension)&&stillGenerated(extension)));
+      if(answer==='DEFERRED'){deferred.push(approach.id);continue;}
+      if(answer==='UNCHANGED'){entries.push({approachId:approach.id,sectorId:approach.sectorId,outcome:previous!.outcome,route:previous!.route,
+        gapMetres:previous!.gapMetres===null?null:Math.round(previous!.gapMetres*10)/10,extensionId:previous!.extensionId,changed:false,adopted,
+        imported,finding:previous!.outcome==='UNREACHED'?'NO_ROUTE_BEYOND_BOUND':null,before:beforeOf(previous)});continue;}
+      ({computed,valhalla,finding}=answer);
+    }else{
+      const nearby=trails.filter(t=>!mine.has(t.id)&&near(t.box,end,APPROACH_TERMINAL_TRAIL_SNAP_METRES+1)).map(t=>t.line);
+      let sections:ApproachSection[]=[];
       computed=computeApproachTerminalWithTrails(lines,outline.footprint,{authoredSections:sections,trails:nearby});
-    }
-    if(router&&computed.terminal.gapMetres!==null&&computed.terminal.route!=='TRAIL'){
-      const network=await router.forLines([[end as ApproachCoordinate,end as ApproachCoordinate]]);
-      if(network)computed=computeApproachTerminalWithTrails(lines,outline.footprint,{authoredSections:sections,trails:nearby,router:network});
+      if(router?.authoredTrails&&computed.terminal.gapMetres!==null){
+        sections=await router.authoredTrails(end as ApproachCoordinate);
+        computed=computeApproachTerminalWithTrails(lines,outline.footprint,{authoredSections:sections,trails:nearby});
+      }
+      if(router&&computed.terminal.gapMetres!==null&&computed.terminal.route!=='TRAIL'){
+        const network=await router.forLines([[end as ApproachCoordinate,end as ApproachCoordinate]]);
+        if(network)computed=computeApproachTerminalWithTrails(lines,outline.footprint,{authoredSections:sections,trails:nearby,router:network});
+      }
     }
     const extensionSections=computed.extensionSections;
     const nextExtension=computed.extension?(extensionId??extensionIdentity(approach.id,adopted.length)):null;
@@ -102,7 +171,7 @@ export async function planApproachTerminals(graph:ReadonlyMap<string,RecordState
     // The generated extension: created, rewritten in place, or archived when the walk no longer needs it.
     if(nextExtension&&computed.extension){
       const fields=extensionFields(approach,sector.record.name,computed.extension,nextExtension,outline.sha256,computed.terminal.route!=='FREE'&&extensionSections&&
-        canonicalValue(extensionSections.flatMap((s,i)=>i?s.coordinates.slice(1):s.coordinates))===canonicalValue(computed.extension)?extensionSections:undefined,computed.freeConnectors),existing=graph.get(nextExtension);
+        canonicalValue(extensionSections.flatMap((s,i)=>i?s.coordinates.slice(1):s.coordinates))===canonicalValue(computed.extension)?extensionSections:undefined,computed.freeConnectors,valhalla),existing=graph.get(nextExtension);
       const {visibility:_visibility,...derivations}=fields;
       if(!existing){
         changed.set(nextExtension,{record:{...fields,id:nextExtension,revision:1} as ClimbingRecord,createdByHuman:false,generatedByOwner:true,
@@ -123,7 +192,8 @@ export async function planApproachTerminals(graph:ReadonlyMap<string,RecordState
       changed.set(approach.id,{...nextApproach,record:resolved});touched=true;
     }
     entries.push({approachId:approach.id,sectorId:approach.sectorId,outcome:terminal.outcome,route:terminal.route,
-      gapMetres:terminal.gapMetres===null?null:Math.round(terminal.gapMetres*10)/10,extensionId:terminal.extensionId,changed:touched,adopted});
+      gapMetres:terminal.gapMetres===null?null:Math.round(terminal.gapMetres*10)/10,extensionId:terminal.extensionId,changed:touched,adopted,
+      ...(imported?{imported:true,finding,before:beforeOf(previous)}:{})});
   }
   // Parkings: how far each is from a way cars can use, on the pinned network (the import policy holds one too far off).
   // One network for the whole pass, and only for parkings not yet measured on this network release: building a routing
@@ -148,7 +218,7 @@ export async function planApproachTerminals(graph:ReadonlyMap<string,RecordState
       parkings.push({parkingId:parking.id,distanceMetres:road.distanceMetres,covered});
     }
   }
-  return {changed,created,entries,parkings};
+  return {changed,created,entries,parkings,deferred};
 }
 export const PARKING_ROAD_SEARCH_METRES=1000;
 
