@@ -12,7 +12,8 @@
     "pg": "^8.22.0",
     "zod": "^3.25.76",
     "@topomare/climbing-authorization": "file:../../vendor/platform/climbing-authorization-1.0.1-0049d22c54a6978d.tgz",
-    "polygon-clipping": "0.15.7"
+    "polygon-clipping": "0.15.7",
+    "pmtiles": "^4.4.0"
   },
   "devDependencies": {
     "@types/pg": "^8.15.5"
