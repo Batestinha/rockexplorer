@@ -33,9 +33,8 @@ try{
   await page.goto(server.resolvedUrls.local[0]+'camera-intent.html');await page.waitForFunction(()=>window.intentMap?.isStyleLoaded());
   await page.getByRole('button',{name:'Select cached container'}).click();await settled();
   await page.evaluate(()=>{const map=window.intentMap;map.jumpTo({zoom:21});window.intentMoves=[];const ease=map.easeTo;map.easeTo=function(options,...rest){window.intentMoves.push({zoom:options.zoom});return ease.call(this,options,...rest);};});
-  await openAccess();await page.waitForTimeout(150);
-  assert.equal((await moves()).length,0,'Approach must wait for its parking data');
-  await page.getByRole('button',{name:'Deliver parkings'}).click();await page.waitForFunction(()=>window.intentMoves.length===1);await settled();
+  // Approaches frames the sector's opening box (outline and owner-supplied parkings) at once: no wait for access data (2.4.0).
+  await openAccess();await page.waitForFunction(()=>window.intentMoves.length===1);await settled();
   const approach=await page.evaluate(()=>{
     const map=window.intentMap,points=[[-9.02,37.985],[-8.97,38.02],[-9.002,37.998],[-8.998,38.002]],canvas=map.getCanvas();
     const fit=map.cameraForBounds([[-9.02,37.985],[-8.97,38.02]],{padding:0,maxZoom:22}).zoom;
@@ -50,9 +49,9 @@ try{
   await page.getByRole('button',{name:'Select cached container'}).click();await settled();
   await openAccess();
   await page.mouse.move(120,180);await page.mouse.down();await page.mouse.move(210,215,{steps:8});await page.mouse.up();await settled();
-  const accessPan=await camera();await page.getByRole('button',{name:'Deliver parkings'}).click();await page.waitForTimeout(450);
-  assert.deepEqual(await camera(),accessPan,'Parking arrival must not undo manual navigation');
-  console.log(`Approach tab waits for parkings, fits sector and parking at fit minus two steps, and moves once at ${viewport.width}px.`);
+  const accessPan=await camera();await page.getByRole('button',{name:'Deliver detail'}).click();await page.waitForTimeout(450);
+  assert.deepEqual(await camera(),accessPan,'Late detail must not undo manual navigation after an Approach click');
+  console.log(`Approach tab fits sector and owner parkings at fit minus two steps at once, and moves once at ${viewport.width}px.`);
   assert.deepEqual(errors,[]);await page.close();console.log(`Camera loading, enrichment, style, resize, drag cancellation and rapid selection passed at ${viewport.width}px.`);
  }
 }finally{await browser?.close();await server.close();}
