@@ -7395,6 +7395,47 @@
               ],
               "additionalProperties": false
             },
+            "obsolete": {
+              "type": "object",
+              "properties": {
+                "reason": {
+                  "type": "string",
+                  "enum": [
+                    "LEGACY_PIPELINE",
+                    "PRODUCER_UPDATE"
+                  ]
+                },
+                "since": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "sourceIds": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 240
+                  },
+                  "minItems": 1,
+                  "maxItems": 64
+                },
+                "producerGeneration": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9._:-]{1,64}$"
+                },
+                "detail": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200
+                }
+              },
+              "required": [
+                "reason",
+                "since",
+                "sourceIds"
+              ],
+              "additionalProperties": false
+            },
             "presentation": {
               "type": "object",
               "properties": {
