@@ -1507,6 +1507,59 @@ Shared presentation only. There is no owner API or schema change, so the consume
 - `BackgroundWorkChip` (#55) says "Held back so the apps stay responsive" only while the host actually caps the background lane (`interactive.backgroundCpuQuotaPercent` set). Since topomare-platform #72 that happens only while people use the apps and the apps are starving. Otherwise, with work running, it says "Running at full speed". Before this, it said "Held back while the apps are in use" whenever someone browsed.
 - Container opens (#56, user 2026-11-10) frame the displayed footprint plus the container's parkings and approach starts (`accessFramePoints`), for every container kind, and always ease to that frame, zooming in or out. A sector without parkings fits exactly its borders, and a point-only container without parkings gets its expansion zoom (17 for a sector). The expansion zoom is no longer forced: the opened container's members show by selection, through the adapters' `hierarchyExpansion`. Adapters: rockdev#110 (parkings only) and rockdb#55 (parkings and line starts, plus `hierarchyExpansion`).
 
+## Approach derivations: computed metrics and the preferred approach — 2026-11-19 (2.4.4)
+
+The user, 2026-11-19 (relayed by sidecar-e7): "all approaches need to have their steepness, distance and exposure calculated
+automatically and a prefered approach should be calculated as well, which is rendered differently from non prefered approaches.
+When a sector is mono approach, it is automatically the prefered. the preferd approach calculation reruns when new aproaches are
+added. This was at one point described in prior code, to some extent." Praia da Aroeira was "an example of the prefered approach
+being used completely errouneously": rules 5's mandated exposure → steepness → distance ranking chose the walk to the Espigão cliff
+by 18 m with every rating UNKNOWN. Praia da Adraga's guide gives the parking and no walk (the boulders are by the lot).
+
+- **Metrics** (`src/climbing/approach-metrics.ts`, one implementation; Rockdev's contracts re-export it). The owner samples the
+  pinned DTM (`CLIMBING_TERRAIN_ARCHIVE`, content-addressed `.pmtiles`; `CLIMBING_TERRAIN_SOURCE_ID`) along the stored walk every
+  10 m through the geography service's bounded `GET /v1/archives/:file` ranges with its own credential:
+  - distance: the presented walk (parking to border, after terminals);
+  - steepness: the prior code's stars, unchanged: steepest grade over max(30 m, 3 samples) ≤8% 3★, ≤15% 2★, else 1★
+    (named constants; 10%/25% over 50 m was the alternative considered);
+  - exposure: DTM-derived slope (`DTM_DERIVED_10M`) at 2.5 m and 5 m on both sides: >20 m of walk beside ≥45° is HIGH,
+    beside ≥30° MODERATE, else LOW; below 80% terrain coverage UNKNOWN, never guessed. APPROACH_SAFETY stars LOW 3, MODERATE 2, HIGH 1;
+  - Tobler walking time (6·e^(−3.5·|slope+0.05|) km/h).
+  Each record keeps `approachMetrics` with its basis (DTM source, sha256, walk sha256). A walk and DTM that did not change are
+  never re-read. Precedence: a person's value, then a source-stated one, then the computed value (`resolution: 'DERIVED'`,
+  labelled "Computed" in panels).
+- **Preferred approach** (`src/climbing/approach-preference.ts`), per sector, rerun on every relevant change:
+  1. a sector with one approach prefers it (SINGLE_CANDIDATE);
+  2. otherwise only a walk that ends on this sector's border is a candidate (terminal ON_BORDER, CROSSED, or EXTENDED by a
+     route or the ≤40 m straight step; a dashed NO_ROUTE connector beyond that is not, which excludes Aroeira's Espigão walk);
+  3. a person's choice (correction, or a legacy Rockdev tier) stands and is never rewritten;
+  4. then a source-stated preference (rules 6 `SOURCE_STATED`, with evidence);
+  5. then the lowest Tobler time with HIGH ×1.5 and MODERATE ×1.15, comparing only candidates whose exposure is known; if it is
+     unknown for all, the lowest time still wins (COMPUTED_EXPOSURE_UNKNOWN). With no time for any candidate nothing is
+     preferred (NO_TERRAIN). Ties: distance, then id.
+  It is stored as `approachPreference` with a `basis`; `shownPreferred()` stays the one drawing rule (obsolete never preferred).
+- **Computed walk** (`services/climbing-api/src/computed-approaches.ts`). A sector whose source states no approach
+  (`approachNotStated {evidenceIds}`) with a placed parking and no other active approach gets one owner walk, "Estimated walk (the
+  guide states no approach)" (`computedApproach.method COMPUTED_FROM_PARKING_V1`). It follows Valhalla's path from the parking to the
+  nearest border point (≤3 km), or a dashed estimated connector over a definite NO_ROUTE ≤150 m. A person's edit adopts it; a
+  source walk or a withdrawn verdict retires it. It runs inside the terminal pass, on the same optimistic write boundary.
+- **Contract: rules 6** (`CLIMB_RULES_VERSION=6`; rules 5 still accepted, since 6 only relaxes 5).
+  - Dropped: `one_preferred_approach_required`, `approach_preference_binding` and `approach_preference_calculation_mismatch`.
+  - A producer classification is optional, as source-stated claims only.
+  - A `SOURCE_STATED` preference must carry its evidence, and only one per sector is allowed.
+  - `approachNotStated` completes a sector's access when its verdict carries evidence.
+- **Owner passes.** Approach derivations run on the terminal pass's schedule (own watermark scope per DTM pin, not woken by its
+  own writes). Operator: `approach-derivations preview|apply [ids]` (preview proves it wrote nothing: change sequence, mutation
+  count, record revisions); `approach-terminals preview` also lists `computed`.
+- **Flip check.** `CLIMBING_APPROACH_DERIVATIONS` (compose, default `off`) gates every writer of the new fields:
+  1. RockDB and Rockdev are live on a vendored core ≥ 2.4.4;
+  2. Rockingest's schema copy accepts `approachMetrics`, `approachPreference.basis`, `computedApproach` and `approachNotStated`;
+  3. `approach-derivations preview` and `approach-terminals preview` on the live owner;
+  4. set `on:readers-checked:<who>@<date>` and the terrain pin in `/etc/topomare/rockexplorer-climbing/runtime.env`, recreate
+     the API, run `approach-derivations apply` once (it seeds the watermark), and check both apps in a real browser:
+     Arribas Direitas, Praia da Aroeira and Praia da Adraga, on desktop and phone.
+- **Rollout.** Core, owner and the apps' vendoring; no migration.
+
 ## Obsolete records: shown, marked, awaiting an update — 2026-11-19 (2.4.3)
 
 The user, on 2026-11-19, with Monte Rodel's "Place P2" (a raw-fact-pipeline parking 50 m into the forest): "we need to make relevant new code releases automatically retire obsolete records so this doesnt happen again", then "dont hide them until redelivery. until then make them clearly render in the rockexplorer ui that they're retired, awaiting to be updated", and "obsolete is the better word, retired sounds better for when they are really removed from the UI".

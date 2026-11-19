@@ -6,7 +6,7 @@ import type {ClimbingRecord} from '../../../src/climbing/model.js';
 import type {ApproachElevationPoint} from '../../../src/climbing/approach-metrics.js';
 import {emptySourceFields} from '../src/source-record.js';
 import {planApproachTerminals,type PublishedOutline} from '../src/approach-terminals.js';
-import {planApproachDerivations} from '../src/approach-derivations.js';
+import {planApproachDerivations,approachDerivationsEnabled} from '../src/approach-derivations.js';
 import type {TerrainSampler} from '../src/terrain-sampler.js';
 
 // User 2026-11-19: "all approaches need to have their steepness, distance and exposure calculated automatically and a
@@ -104,5 +104,10 @@ describe('approach derivations (user 2026-11-19)',()=>{
     const plan=await planApproachDerivations(graph,terrain(0.05,50,38.7004).sampler);apply(graph,plan.changed);
     expect(derived(graph,approaches[1]!).approachPreference).toEqual({preferred:true,tier:1,revision:2});
     expect(derived(graph,approaches[0]!).approachPreference).toMatchObject({preferred:false,tier:2,basis:'COMPUTED'});
+  });
+  it('keeps its writers off until the readers are checked',()=>{
+    expect(approachDerivationsEnabled({})).toBe(false);expect(approachDerivationsEnabled({CLIMBING_APPROACH_DERIVATIONS:'off'})).toBe(false);
+    expect(approachDerivationsEnabled({CLIMBING_APPROACH_DERIVATIONS:'on:readers-checked:e7@2026-11-20'})).toBe(true);
+    expect(()=>approachDerivationsEnabled({CLIMBING_APPROACH_DERIVATIONS:'on'})).toThrow();
   });
 });

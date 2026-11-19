@@ -101,7 +101,9 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
         distanceMetres:70,graphSha256:'c'.repeat(64)}})} as never;
     const before=await counters(),preview=await store.approachTerminals(router,{apply:false});
     expect(await counters()).toEqual(before);expect(preview.plan.computed).toEqual([expect.objectContaining({sectorId:quiet,outcome:'CREATED',route:'ROUTED'})]);
-    await runApproachTerminalPass(pool,store,router);await runApproachTerminalPass(pool,store,router);
+    // Off by default: the writer waits for its readers (CLIMBING_APPROACH_DERIVATIONS).
+    expect((await runApproachTerminalPass(pool,store,router)).plan.computed).toEqual([]);
+    await runApproachTerminalPass(pool,store,router,{computed:true});await runApproachTerminalPass(pool,store,router,{computed:true});
     await runApproachDerivationsPass(pool,store,()=>terrain);
     const records=await graph(),computed=records.get(computedApproachIdentity(quiet))!;
     expect(computed).toMatchObject({kind:'APPROACH',sectorId:quiet,parkingId:quietParking,computedApproach:{route:'ROUTED'},

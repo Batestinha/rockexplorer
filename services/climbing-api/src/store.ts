@@ -1231,7 +1231,7 @@ export class ClimbingStore{
         producerGeneration:notice.producerGeneration,marked,replayed,alreadyCurrent,notDelivered,through});
     }catch(error){await client.query('ROLLBACK').catch(()=>undefined);throw error;}finally{client.release();}
   }
-  async approachTerminals(router:Parameters<typeof planApproachTerminals>[2],options:{apply:boolean;only?:ReadonlySet<string>}={apply:false}):
+  async approachTerminals(router:Parameters<typeof planApproachTerminals>[2],options:{apply:boolean;only?:ReadonlySet<string>;computed?:boolean}={apply:false}):
     Promise<{plan:TerminalPlan;through:string;mutationId:string|null;stale:boolean}>{
     const client=await this.pool.connect();let graph:Map<string,RecordState>,outlines:Map<string,PublishedOutline>,through:string;
     try{
@@ -1250,7 +1250,9 @@ export class ClimbingStore{
         evidence:(sourceId:string,raw:unknown)=>router.evidence!(sourceId,raw,{record:false})}:router;
       const plan=await planApproachTerminals(graph,outlines,planning,options.only);
       // Sectors whose source states no approach get the owner's computed walk (Praia da Adraga), on the same boundary.
-      const computed=await planComputedApproaches(graph,outlines,planning,options.only);
+      // Only once its readers are checked (CLIMBING_APPROACH_DERIVATIONS); a preview always shows it, writing nothing.
+      const computed=options.computed||!options.apply?await planComputedApproaches(graph,outlines,planning,options.only):
+        {changed:new Map<string,RecordState>(),created:new Set<string>(),entries:[],deferred:[]};
       for(const [id,next] of computed.changed)plan.changed.set(id,next);for(const id of computed.created)plan.created.add(id);
       plan.deferred.push(...computed.deferred);plan.computed=computed.entries;
       if(!options.apply||!plan.changed.size)return {plan,through,mutationId:null,stale:false};

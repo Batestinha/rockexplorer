@@ -33,8 +33,8 @@ export function terminalPassDue(schedule:TerminalSchedule,pending:{seeded:boolea
 const advance=(pool:Pool,scope:string,through:string)=>pool.query(`INSERT INTO climbing.approach_terminal_watermarks(scope,sequence) VALUES($1,$2)
     ON CONFLICT(scope) DO UPDATE SET sequence=greatest(climbing.approach_terminal_watermarks.sequence,excluded.sequence),reconciled_at=clock_timestamp()`,
     [scope,through]);
-export async function runApproachTerminalPass(pool:Pool,store:ClimbingStore,router:ImportApproachNetwork|undefined){
-  const pass=await store.approachTerminals(router,{apply:true});
+export async function runApproachTerminalPass(pool:Pool,store:ClimbingStore,router:ImportApproachNetwork|undefined,options:{computed?:boolean}={}){
+  const pass=await store.approachTerminals(router,{apply:true,...(options.computed?{computed:true}:{})});
   // A stale plan (an edit landed while it was computed) leaves the watermark, so the next pass covers that edit. So does
   // a deferred imported end (Valhalla did not answer): the next pass retries it.
   if(!pass.stale&&!pass.plan.deferred.length)await advance(pool,TERMINAL_SCOPE,pass.through);
@@ -47,9 +47,9 @@ export async function runApproachDerivationsPass(pool:Pool,store:ClimbingStore,t
 }
 
 export function startApproachTerminals(pool:Pool,store:ClimbingStore,router:ImportApproachNetwork|undefined,options:{schedule?:TerminalSchedule;
-  onPass?:(pass:Awaited<ReturnType<typeof runApproachTerminalPass>>)=>void;onError?:(error:unknown)=>void}={}){
+  computed?:boolean;onPass?:(pass:Awaited<ReturnType<typeof runApproachTerminalPass>>)=>void;onError?:(error:unknown)=>void}={}){
   return startWatermarkedPass(pool,{scope:TERMINAL_SCOPE,relevant:RELEVANT,schedule:options.schedule??TERMINAL_SCHEDULE,
-    run:()=>runApproachTerminalPass(pool,store,router),
+    run:()=>runApproachTerminalPass(pool,store,router,{computed:options.computed===true}),
     onPass:options.onPass??(pass=>{if(pass.mutationId||pass.stale||pass.plan.deferred.length)console.log(JSON.stringify({event:'climbing-approach-terminals',
       mutationId:pass.mutationId,stale:pass.stale,changed:pass.plan.changed.size,deferred:pass.plan.deferred.length,
       outcomes:pass.plan.entries.reduce<Record<string,number>>((o,e)=>(o[e.outcome]=(o[e.outcome]??0)+1,o),{})}));}),

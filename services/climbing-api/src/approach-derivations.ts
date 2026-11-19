@@ -13,6 +13,16 @@ import type {TerrainSampler} from './terrain-sampler.js';
  * pinned DTM, and every sector's preferred approach. Runs after the terminal pass, so a walk is measured from its parking
  * to the sector border as stored. Writes only what changes: an approach whose walk and terrain are unchanged keeps its
  * metrics without a terrain read; a sector whose decision is unchanged is not rewritten. */
+/** CLIMBING_APPROACH_DERIVATIONS turns on the writers of the new fields (approachMetrics, approachPreference.basis, the
+ * computed walk's computedApproach). Every reader must accept them first: both apps' vendored core ≥ 2.4.4 and Rockingest's
+ * schema copy (docs/climbing-core.md, "Approach derivations", flip check). The value names who checked. Previews run
+ * regardless: they write nothing. */
+export function approachDerivationsEnabled(env:NodeJS.ProcessEnv):boolean{
+  const value=env.CLIMBING_APPROACH_DERIVATIONS??'off';
+  if(value==='off')return false;
+  if(/^on:readers-checked:[A-Za-z0-9._:@-]{1,120}$/u.test(value))return true;
+  throw Error('CLIMBING_APPROACH_DERIVATIONS must be off, or on:readers-checked:<who/when> after the flip check');
+}
 export const APPROACH_DERIVATIONS_ACTOR='service:rockexplorer:approach-derivations';
 export const APPROACH_DERIVATIONS_DECISION='approach-derivations:v1';
 export type DerivationEntry={approachId:string;sectorId:string;distanceMetres:number|null;steepnessStars:1|2|3|null;

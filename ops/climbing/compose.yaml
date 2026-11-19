@@ -62,6 +62,11 @@ services:
       # Obsolete records' writers (pass and producer notices): off until every reader accepts `obsolete`, then
       # on:readers-checked:<who>@<date> (docs/climbing-core.md, flip check). Anything else refuses to start.
       CLIMBING_OBSOLETE_RECORDS: ${CLIMBING_OBSOLETE_RECORDS:-off}
+      # Approach derivations (2.4.4): off until every reader accepts the new fields, then on:readers-checked:<who>@<date>.
+      CLIMBING_APPROACH_DERIVATIONS: ${CLIMBING_APPROACH_DERIVATIONS:-off}
+      # The pinned DTM approach metrics read through the geography service; unset leaves every metric UNKNOWN.
+      CLIMBING_TERRAIN_ARCHIVE: ${CLIMBING_TERRAIN_ARCHIVE:-}
+      CLIMBING_TERRAIN_SOURCE_ID: ${CLIMBING_TERRAIN_SOURCE_ID:-}
     secrets:
       - {source: api_database_url, target: api-database-url, uid: "62014", gid: "62014", mode: 0400}
       - {source: clients, target: clients, uid: "62014", gid: "62014", mode: 0400}
@@ -104,6 +109,9 @@ services:
       CLIMBING_DATABASE_URL_FILE: /run/secrets/owner-database-url
       # Repairs re-route imported approaches over the same trail network the API uses.
       CLIMBING_GEOGRAPHY_ORIGIN: ${CLIMBING_GEOGRAPHY_ORIGIN:?private geography origin required}
+      CLIMBING_APPROACH_DERIVATIONS: ${CLIMBING_APPROACH_DERIVATIONS:-off}
+      CLIMBING_TERRAIN_ARCHIVE: ${CLIMBING_TERRAIN_ARCHIVE:-}
+      CLIMBING_TERRAIN_SOURCE_ID: ${CLIMBING_TERRAIN_SOURCE_ID:-}
       CLIMBING_GEOGRAPHY_TOKEN_FILE: /run/secrets/geography-token
       NODE_EXTRA_CA_CERTS: /run/secrets/ca-certificates
       NODE_OPTIONS: --max-old-space-size=2560

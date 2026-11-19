@@ -23,6 +23,7 @@ import {approachNetworkFromEnvironment} from './approach-network-client.js';
 import {startOutlineReconciler} from './outline-reconciler.js';
 import {startApproachTerminals,startApproachDerivations} from './approach-terminal-schedule.js';
 import {terrainFromEnvironment} from './terrain-sampler.js';
+import {approachDerivationsEnabled} from './approach-derivations.js';
 
 const Provider=z.object({origin:z.string().url(),token:z.string().min(32).max(4096)}).strict();
 const SourceConfiguration=z.object({clients:ProducerClientsSchema,providers:z.object({rockingest:Provider,rockdev:Provider,archive:Provider}).strict()}).strict();
@@ -75,10 +76,12 @@ try{
   // Neighbouring outlines moved by a write get their revisions here, after the write, outside its lock.
   const stopOutlines=startOutlineReconciler(pool);
   // Approaches whose sector outline, path or segments changed get their stored end recomputed after the write.
-  const stopTerminals=startApproachTerminals(pool,store,approachNetwork);
+  // Approach derivations and the owner's computed walks: their writers stay off until every reader accepts the new fields.
+  const derivations=approachDerivationsEnabled(process.env);
+  const stopTerminals=startApproachTerminals(pool,store,approachNetwork,{computed:derivations});
   const obsoleteRecords=obsolete?startObsoleteRecords(pool,store):undefined;
   // Each approach's distance, steepness and exposure, and each sector's preferred approach, after the ends are stored.
-  const stopDerivations=startApproachDerivations(pool,store,await terrainFromEnvironment(privateFile));
+  const stopDerivations=derivations?startApproachDerivations(pool,store,await terrainFromEnvironment(privateFile)):async()=>undefined;
   const stopIdentities=startIdentityMatching(store,()=>console.error(JSON.stringify({event:'climbing-identity-match-retained-for-retry'})));
   let closing:Promise<void>|undefined;const close=()=>closing??=(async()=>{await stopMedia();await stopOutlines();await stopTerminals();await stopDerivations();obsoleteRecords?.stop();await stopIdentities();await server.close();await pool!.end();})();
   process.once('SIGTERM',()=>void close());process.once('SIGINT',()=>void close());
