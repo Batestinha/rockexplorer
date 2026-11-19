@@ -1,3 +1,4 @@
+import {obsoletePresentation} from './obsolete-presentation.js';
 import type {Map as LibreMap,GeoJSONSource} from 'maplibre-gl';
 import {mapHierarchyExpansion,openMapContainerIds,type HierarchyPlace,type MapHierarchyExpansion,type MapNodeViewportBoundsV1} from './hierarchy.js';
 import {geometryBounds} from './primitives.js';
@@ -47,7 +48,9 @@ export function containerFootprintGeoJson(footprints:readonly MapContainerFootpr
     type:'Feature',id:place.placeId,geometry:place.footprint,
     properties:{id:place.placeId,placeId:place.placeId,name:place.name,kind:place.kind,active,interactive,sketch:Boolean(place.sketch),...containerFootprintStyle(place.kind,active,colors,faded),
       // A guide's whereabouts ring is grey and dashed, the size of the doubt: it is not a boundary anyone drew.
-      ...(place.kind==='SEARCH_AREA'&&place.sketch?{color:sketchPresentation.ring,opacity:.04,lineOpacity:.9,width:1.5}:{})},
+      ...(place.kind==='SEARCH_AREA'&&place.sketch?{color:sketchPresentation.ring,opacity:.04,lineOpacity:.9,width:1.5}:{}),
+      // Awaiting an update from its producer: a grey, solid outline (sketches keep their dashes).
+      ...(place.obsolete?{color:obsoletePresentation.color,obsolete:true,lineOpacity:Math.min(obsoletePresentation.outlineOpacity,faded?.3:1)}:{})},
   }]:[])};
 }
 export const CONTAINER_SOURCE='rockdev-selected-footprint';

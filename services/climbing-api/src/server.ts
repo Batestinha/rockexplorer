@@ -1,3 +1,4 @@
+import {ClimbObsoleteRefusal} from './obsolete-records.js';
 import {EditorCommandV2Schema} from '../../../dist/climbing/record-state.js';
 import {isClimb} from '../../../dist/climbing/roped-model.js';
 import {createHash,timingSafeEqual} from 'node:crypto';
@@ -51,6 +52,8 @@ export function createClimbingServer(input:{store:CoreStore;authorization:Author
   approachEvidence?:Pick<ImportApproachNetwork,'evidence'>;
   /** Rockingest-fed climbing facilities (rocksuite.facility-contribution.v1). */
   facilityIntake?:Pick<FacilityLedger,'receive'|'receipt'|'snapshot'>;
+  /** Producer announcements (rocksuite.climb-obsolete.v1). Absent while obsolete records are off: the route answers 503. */
+  climbObsolete?:Pick<ClimbingStore,'climbObsoleteNotice'>;
   sourceIntake?:{clients:z.infer<typeof ProducerClientsSchema>;service:Pick<SourceIntake,'receive'>}}){
   const clients=ClientsSchema.parse(input.clients);
   const producers=input.sourceIntake?ProducerClientsSchema.parse(input.sourceIntake.clients):[];
@@ -117,6 +120,7 @@ export function createClimbingServer(input:{store:CoreStore;authorization:Author
       console.error(JSON.stringify({event:'climbing-facility-delivery-refused',code:'facility_rules_refused',status:422,reason:error.reason}));
       return reply.code(422).send({error:'facility_rules_refused',reason:error.reason});
     }
+    if(error instanceof ClimbObsoleteRefusal)return reply.code(error.status).send({error:error.code,...(Object.keys(error.detail).length?{detail:error.detail}:{})});
     if(error instanceof FacilityLedgerConflict){
       console.error(JSON.stringify({event:'climbing-facility-delivery-refused',code:error.code,status:error.status,...error.detail}));
       return reply.code(error.status).send({error:error.code,detail:error.detail});
@@ -203,6 +207,10 @@ export function createClimbingServer(input:{store:CoreStore;authorization:Author
     const receipt=await input.climbIntake!.receipt(id,payloadSha256);
     return receipt??reply.code(404).send({error:'climb_receipt_unavailable'});
   });
+  // Relayed by RockDB with the producer's credential like climb deliveries. Off until every reader accepts `obsolete`.
+  if(input.climbIntake)server.post('/v1/climbing/climb-obsolete-notices',{bodyLimit:256*1024,onRequest:producerRequest('rockingest')},
+    async(request,reply)=>input.climbObsolete?input.climbObsolete.climbObsoleteNotice(request.body):
+      reply.code(503).send({error:'obsolete_records_disabled'}));
   if(input.climbIntake)server.get('/v1/climbing/sources/:sourceId/assembly-snapshot',{onRequest:producerRequest('rockingest')},async request=>{
     const {sourceId}=z.object({sourceId:z.string().uuid()}).strict().parse(request.params);
     return input.store.assemblySnapshot(sourceId);

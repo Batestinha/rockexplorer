@@ -15,7 +15,8 @@ import {assertClimbingCharacteristics} from './characteristic-registry.js';
 import {CharacteristicMutationValueSchema} from './characteristics.js';
 import {PositionCommandSchema,StageCommandSchema,GeometryCommandSchema,ReparentCommandSchema,RadiusCommandSchema,CreatePlaceCommandSchema} from './place-command.js';
 import {ClimbingRecordSchema,RecordFieldsSchema,EditableRecordFieldsSchema,RecordIdSchema,RecordPatchSchema,RevisionSchema,
-  PointSchema,PolygonSchema,DevelopmentStageSchema,type ClimbingRecord,type RecordFields,type RecordPatch} from './model.js';
+  PointSchema,PolygonSchema,DevelopmentStageSchema,type ClimbingRecord,type RecordFields,type RecordPatch,type Obsolete} from './model.js';
+import {isLegacyContribution,ProducerMarkSchema,type ProducerMark} from './obsolete.js';
 
 const FieldSchema=EditableRecordFieldsSchema.keyof();
 export const ContributionSchema=z.object({
@@ -63,7 +64,9 @@ export type RecordState={record:ClimbingRecord;createdByHuman:boolean;generatedB
  pendingCompletion?:{requestId:string}|undefined;
  /** The gym properties people changed in their `facility` correction; the sources keep the rest current. Absent with a
   * facility correction (a person-created venue, or a correction from before 2026-11-19): the whole correction wins. */
- facilityCorrections?:FacilityProperty[]|undefined};
+ facilityCorrections?:FacilityProperty[]|undefined;
+ /** Producer announcements on current contributions (rocksuite.climb-obsolete.v1), cleared by the next delivery. */
+ producerMarks?:ProducerMark[]|undefined};
 export const RecordStateSchema:z.ZodType<RecordState,z.ZodTypeDef,unknown>=z.preprocess(publicRecordState,z.object({
   record:ClimbingRecordSchema,createdByHuman:z.boolean(),
   ratingAuthority:RatingAuthoritySchema.optional(),startingGrade:StatedGradeSchema.nullable().optional(),
@@ -81,6 +84,7 @@ export const RecordStateSchema:z.ZodType<RecordState,z.ZodTypeDef,unknown>=z.pre
   beforeArchiveStage:DevelopmentStageSchema.exclude(['ARCHIVED']).optional(),
   pendingCompletion:z.object({requestId:z.string().uuid()}).strict().optional(),
   facilityCorrections:z.array(FacilityDetailsSchema.innerType().keyof()).max(32).optional(),
+  producerMarks:z.array(ProducerMarkSchema).max(4096).optional(),
 }).strict());
 const validateEdit=(edit:{patch:RecordPatch;reset:(keyof RecordFields)[]},ctx:z.RefinementCtx)=>{
   if(!Object.keys(edit.patch).length&&!edit.reset.length)ctx.addIssue({code:'custom',message:'An edit must change a field'});
@@ -232,6 +236,9 @@ export function resolveRecordState(state:RecordState):ClimbingRecord{
     fields.segmentIds=fits?[...walk,...terminal.extensionId?[terminal.extensionId]:[]]:walk;
   }else if(!fields.approachClassification)delete fields.approachTerminal;
   if(fields.kind==='PARKING'&&state.derivations?.parkingRoad)fields.parkingRoad=state.derivations.parkingRoad;else delete fields.parkingRoad;
+  // Only the owner marks a record obsolete; sources and people cannot state it. An archived record is retired instead.
+  const obsolete=fields.stage==='ARCHIVED'?undefined:obsoleteStatus(state);
+  if(obsolete)fields.obsolete=obsolete;else delete fields.obsolete;
   if(isClimb(fields.kind)){
     // Ordinary factual corrections cannot become subjective ratings. The
     // dedicated starting grade exists only for a human-created climb.
@@ -319,6 +326,58 @@ export class WithdrawalWithoutRecord extends Error{
 }
 /** Set or clear the completion hold (PENDING_COMPLETION) and resolve the record again. A later accepted revision of
  * the climb clears it, so the record returns with the same identity and every correction on top. */
+/** Whether the record awaits an update from its producer (see obsolete.ts). A person's record is theirs and never
+ * obsolete; any current contribution (another source, a venue, an unannounced delivery) makes the record current. */
+function obsoleteStatus(state:RecordState):Obsolete|undefined{
+  if(state.createdByHuman)return undefined;
+  const active=state.contributions.filter(c=>!c.withdrawn);
+  if(!active.length)return undefined;
+  const marks=new Map((state.producerMarks??[]).map(mark=>[mark.key,mark]));
+  if(active.some(c=>!marks.has(c.key)&&!isLegacyContribution(c.key)))return undefined;
+  const marked=active.flatMap(c=>{const mark=marks.get(c.key);return mark?[mark]:[];});
+  if(marked.length){
+    const newest=[...marked].sort((a,b)=>b.issuedAt.localeCompare(a.issuedAt)||a.key.localeCompare(b.key))[0]!;
+    return {reason:'PRODUCER_UPDATE',since:marked.map(mark=>mark.since).sort()[0]!,sourceIds:[...new Set(marked.map(mark=>mark.sourceId))].sort(),
+      producerGeneration:newest.producerGeneration,detail:newest.detail};
+  }
+  // Legacy-only: the owner's pass decides, because "no current delivery uses it" depends on other climbs.
+  const legacy=state.derivations?.obsolete;
+  return legacy?.reason==='LEGACY_PIPELINE'?legacy:undefined;
+}
+const utc=(instant:string)=>new Date(instant).toISOString();
+function joinMarks(a:ProducerMark,b:ProducerMark):ProducerMark{
+  const newer=b.issuedAt>a.issuedAt||b.issuedAt===a.issuedAt&&b.producerGeneration>a.producerGeneration?b:a;
+  return {...newer,climbIds:[...new Set([...a.climbIds,...b.climbIds])].sort(),since:a.since<b.since?a.since:b.since};
+}
+const withMarks=(state:RecordState,marks:readonly ProducerMark[]):RecordState=>{
+  const {producerMarks:_previous,...rest}=state;
+  const next:RecordState={...rest,...(marks.length?{producerMarks:[...marks].sort((a,b)=>a.key.localeCompare(b.key))}:{})};
+  return {...next,record:resolveRecordState(next)};
+};
+/** Marks one current contribution as announced obsolete by its producer. A withdrawn or missing contribution has
+ * nothing current to mark, so the state is returned unchanged. */
+export function markProducerUpdate(state:RecordState,input:{key:string;sourceId:string;climbId:string;producerGeneration:string;
+  detail:string;issuedAt:string}):RecordState{
+  if(!state.contributions.some(c=>c.key===input.key&&!c.withdrawn))return state;
+  const issuedAt=utc(input.issuedAt),mark=ProducerMarkSchema.parse({key:input.key,sourceId:input.sourceId,producerGeneration:input.producerGeneration,
+    climbIds:[input.climbId],detail:input.detail,since:issuedAt,issuedAt});
+  const previous=state.producerMarks?.find(m=>m.key===input.key);
+  const joined=previous?joinMarks(previous,mark):mark;
+  if(previous&&canonicalValue(previous)===canonicalValue(joined))return state;
+  return withMarks(state,[...(state.producerMarks??[]).filter(m=>m.key!==input.key),joined]);
+}
+/** A delivery that carries this contribution again clears its mark, even when nothing in it changed. */
+export function clearProducerMark(state:RecordState,key:string):RecordState{
+  if(!state.producerMarks?.some(m=>m.key===key))return state;
+  return withMarks(state,state.producerMarks.filter(m=>m.key!==key));
+}
+/** A climb's next delivery (UPSERT or WITHDRAW) answers its own announcement: the climb leaves every mark it made, and
+ * a mark no climb holds any more is gone. */
+export function releaseProducerMarks(state:RecordState,climbId:string):RecordState{
+  if(!state.producerMarks?.some(m=>m.climbIds.includes(climbId)))return state;
+  return withMarks(state,state.producerMarks.flatMap(m=>{
+    const climbIds=m.climbIds.filter(id=>id!==climbId);return climbIds.length?[{...m,climbIds}]:[];}));
+}
 export function withCompletionHold(state:RecordState,hold:{requestId:string}|undefined):RecordState{
   if(!hold&&!state.pendingCompletion)return state;
   const {pendingCompletion:_previous,...rest}=state;
@@ -448,6 +507,10 @@ export function mergeRecordStates(target:RecordState,source:RecordState,input:Me
     ...(()=>{const side=Object.hasOwn(target.corrections,'facility')&&request.choices.facility!=='SOURCE'?target:
       Object.hasOwn(source.corrections,'facility')?source:undefined;
       return side?.facilityCorrections?{facilityCorrections:side.facilityCorrections}:{};})(),
+    ...(()=>{const kept=new Map([...contributions.values()].map(c=>[c.key,c]));
+      const marks=[...target.producerMarks??[],...source.producerMarks??[]].filter(m=>kept.has(m.key)&&!kept.get(m.key)!.withdrawn);
+      const merged=new Map<string,ProducerMark>();for(const mark of marks){const previous=merged.get(mark.key);merged.set(mark.key,previous?joinMarks(previous,mark):mark);}
+      return merged.size?{producerMarks:[...merged.values()].sort((a,b)=>a.key.localeCompare(b.key))}:{};})(),
     corrections:RecordFieldsSchema.partial().strict().parse(corrections),contributions:[...contributions.values()],
     priorEditions:retainedEditions([...contributions.values()],[...target.priorEditions??[],...source.priorEditions??[],...target.contributions,...source.contributions])};
   return {...next,record:resolveRecordState(next)};

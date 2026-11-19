@@ -286,6 +286,8 @@ export class ClimbingExplorerIndex{
       disciplineMix:this.disciplineMix(r.id),
       ...(this.parkingBounds.has(r.id)?{parkingBounds:this.parkingBounds.get(r.id)}:{}),
       ...(this.openingBeyondOutline(r)?{openingBounds:this.openingBounds.get(r.id)}:{}),
+      // Awaiting an update from its producer: shown, marked (obsolete records, 2026-11-19).
+      ...(r.obsolete?{obsolete:r.obsolete}:{}),
       approximate:r.spatial.precision!=='PRECISE',sketch:r.spatial.precision==='SKETCH',veryRough:isVeryRough(r.spatial),horizontalUncertaintyMetres:r.spatial.horizontalUncertaintyMetres,
       grade:grade?.value??null,gradeValue:grade?.value??null,gradeSystem:grade?.system??null,
       ...(r.ratings?{ratings:r.ratings,gradeSource:r.ratings.grade.status,communityVotes:r.ratings.grade.voters,

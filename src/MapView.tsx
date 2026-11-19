@@ -1,3 +1,4 @@
+import {showObsoleteRecords,useShowObsoleteRecords,withoutObsoleteFeatures} from './map/obsolete-presentation.js';
 import type {FootprintPlace} from './map/container-footprints.js';
 import type {MapHierarchyExpansion,MapNodeViewportBoundsV1} from './map/hierarchy.js';
 import {buildMapNodesV1,mapPlaceOverlapV1,type MapNodeOptionsV1} from './map/hierarchy.js';
@@ -39,6 +40,13 @@ export type MapClickDetail={point:MapMouseEvent['point'];originalEvent:MouseEven
 export type MapFrameRequest={key:string|number;coordinates:readonly [number,number][];padding?:number|PaddingOptions;maxZoom?:number;duration?:number};
 /** Ease to a point once per key, at least as close as `minimumZoom`. */
 export type MapFocusRequest={key:string|number;center:[number,number];zoom?:number;minimumZoom?:number;offset?:[number,number];duration?:number};
+const hiddenAccess=new WeakMap<ExplorerAccess,ExplorerAccess>();
+/** The same object while the input is unchanged, so the overlay does not redraw on every frame. */
+function obsoleteHidden(access:ExplorerAccess):ExplorerAccess{
+  let hidden=hiddenAccess.get(access);
+  if(!hidden){hidden={parkings:access.parkings.filter(p=>!p.obsolete),lines:access.lines.filter(l=>!l.obsolete)};hiddenAccess.set(access,hidden);}
+  return hidden;
+}
 export type MapViewProps={
   style:StyleSpecification;features:GeoJSON.FeatureCollection;active?:boolean|undefined;
   /** Recreates the renderer when it changes, for applications whose style needs a fresh map (protocols, sources). */identity?:string|undefined;
@@ -122,11 +130,15 @@ export function MapView(props:MapViewProps){
       placeData.current={input,camera:view,selected:p.selectedId,data:{...data,features:data.features.map(feature=>({...feature,properties:{...feature.properties,
         selected:feature.properties?.selected===true||feature.properties?.id===p.selectedId}}))}};
     }
-    const features=placeData.current.data;
+    // Obsolete records are drawn unless the person chose to hide them ("Show obsolete records" in the legend).
+    const showObsolete=showObsoleteRecords();
+    const features=showObsolete?placeData.current.data:withoutObsoleteFeatures(placeData.current.data);
     installPlaceLayers(instance,features);setMapSourceData(instance.getSource('rockdev-places') as GeoJSONSource,features);
-    updateContainerFootprints(instance,p.footprints??[],p.containerColors);
+    updateContainerFootprints(instance,showObsolete?p.footprints??[]:(p.footprints??[]).filter(footprint=>!footprint.place.obsolete),p.containerColors);
     updateOverlapFan(instance,p.fanNode);
-    access.current?.update(p.access??{parkings:[],lines:[]},{interactive:!p.cursor,parkingLabel:t('Parking'),estimatedParkingLabel:t('Estimated parking'),unverifiedConnectorLabel:t('Unverified'),onParking:parking=>{
+    const shownAccess=p.access??{parkings:[],lines:[]};
+    access.current?.update(showObsolete?shownAccess:obsoleteHidden(shownAccess),{interactive:!p.cursor,parkingLabel:t('Parking'),estimatedParkingLabel:t('Estimated parking'),unverifiedConnectorLabel:t('Unverified'),
+      obsoleteLabel:t('Obsolete'),onParking:parking=>{
       const point=parking.coordinate;if(latest.current.onAccessParking?.(parking)||latest.current.onMapPoint?.(point,{point:instance.project(point),originalEvent:new MouseEvent('click')}))return;
       const hit:MapHit={key:'parking:'+parking.id,id:parking.id,name:parking.name,kind:'PARKING',objectType:'Parking',
         geometry:{type:'Point',coordinates:point},marker:true,properties:parking.properties??{}};
@@ -232,7 +244,8 @@ export function MapView(props:MapViewProps){
   useEffect(()=>{if(map.current)localizeMapControls(map.current.getContainer(),t);},[t,revision]);
   useEffect(()=>{const read=()=>{const instance=map.current;if(!instance)return camera.current;const c=instance.getCenter();return {center:[c.lng,c.lat] as [number,number],zoom:instance.getZoom(),bearing:instance.getBearing(),pitch:instance.getPitch()};};
     props.onCameraReader?.(read);return()=>props.onCameraReader?.(undefined);},[props.onCameraReader]);
-  useEffect(update,[props.features,props.featuresAt,props.selectedId,props.distancePoints,props.highlightedGeometry,props.highlightedColor,props.containerColors,props.navigation,props.renderRevision,props.access,props.footprints,props.fanNode,props.onAccessLine,props.bottomInset,sheetRevision,revision]);
+  const showObsolete=useShowObsoleteRecords();
+  useEffect(update,[showObsolete,props.features,props.featuresAt,props.selectedId,props.distancePoints,props.highlightedGeometry,props.highlightedColor,props.containerColors,props.navigation,props.renderRevision,props.access,props.footprints,props.fanNode,props.onAccessLine,props.bottomInset,sheetRevision,revision]);
   useEffect(()=>{
     const instance=map.current;if(!instance)return;
     const view=viewport(instance);

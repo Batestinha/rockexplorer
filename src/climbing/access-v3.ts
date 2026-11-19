@@ -1,5 +1,6 @@
 import {ApproachTerminalSchema,continuousTerminalLine} from './approach-terminal.js';
 import {UnmappedAccessSchema} from './access-notes.js';
+import {ObsoleteSchema} from './obsolete-mark.js';
 import {z} from 'zod';
 import {OptionalPathNameSchema,PatchPathNameSchema} from './path-name.js';
 import {IsoDateTimeSchema,UuidSchema} from './source-common.js';
@@ -36,6 +37,8 @@ export const ApproachPathRecordV3Schema=ApproachPathInputV3Schema.omit({characte
   presentedCoordinates:z.array(ApproachCoordinateSchema).min(2).max(65_536).optional(),
   /** How the owner ended this path on its sector's outline; null before the owner computed it. */
   terminal:ApproachTerminalSchema.nullable().optional(),
+  /** Awaiting an update from its producer (the owner record's `obsolete`): drawn grey, never preferred. */
+  obsolete:ObsoleteSchema.optional(),
 }).strict();
 export type ApproachPathRecordV3=z.infer<typeof ApproachPathRecordV3Schema>;
 export const SectorApproachV3Schema=z.object({sectorId:UuidSchema,approachId:UuidSchema,pathId:UuidSchema,

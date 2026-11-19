@@ -1,3 +1,4 @@
+import {OBSOLETE_BADGE_IMAGE,obsoleteBadgeImage,obsoletePresentation} from './obsolete-presentation.js';
 import type {Map as MapLibreMap,ExpressionSpecification} from 'maplibre-gl';
 import {ADMINISTRATIVE_ATTRIBUTION} from './administrative-areas.js';
 import {MARKER_SIZE,MARKER_IMAGE_CSS_PIXELS,VERY_ROUGH_RING_IMAGE,loadPlaceArtwork,placeArtworkLoaded,placeArtworkPresentation,sketchPresentation,veryRoughPresentation,veryRoughRingImage} from './place-artwork.js';
@@ -22,6 +23,7 @@ export const SELECTION_RING_SCALE = 0.62;
 
 const artworkPending=new WeakSet<MapLibreMap>();
 const groupIcons=new WeakMap<MapLibreMap,Set<string>>();
+export const OBSOLETE_BADGE_LAYER='rockdev-place-obsolete-badge';
 export function installPlaceImages(instance:MapLibreMap,replace=false){
   const factories=new Map<string,()=>ImageData>();
   for(const kind of mapMarkerKinds)for(const lifecycle of Object.keys(lifecyclePresentation) as Array<keyof typeof lifecyclePresentation>){
@@ -35,6 +37,7 @@ export function installPlaceImages(instance:MapLibreMap,replace=false){
     factories.set(mapMarkerImageId(key,'BUSTED'),()=>markerImage(key,'BUSTED'));
   }
   factories.set(VERY_ROUGH_RING_IMAGE,veryRoughRingImage);
+  factories.set(OBSOLETE_BADGE_IMAGE,obsoleteBadgeImage);
   for(const id of groupIcons.get(instance)??[]){const factory=groupImageFactory(id);if(factory)factories.set(id,factory);}
   installDemandImages(instance,factories,replace);
   if(!placeArtworkLoaded()&&!artworkPending.has(instance)){
@@ -79,9 +82,18 @@ export function installPlaceLayers(instance:MapLibreMap,data:GeoJSON.FeatureColl
       "symbol-sort-key": ["get", "priority"],
     },
     // A very rough sketch point is faded further than a sketch point, and less again when it is out of the selection.
-    paint: { "icon-opacity": ["case", ["boolean", ["get", "veryRough"], false],
+    paint: { "icon-opacity": ["*", ["case", ["boolean", ["get", "obsolete"], false], obsoletePresentation.markerOpacity, 1],
+      ["case", ["boolean", ["get", "veryRough"], false],
       ["case", ["boolean", ["get", "dimmed"], false], veryRoughPresentation.markerOpacity * 0.6, veryRoughPresentation.markerOpacity],
-      ["boolean", ["get", "dimmed"], false], 0.45, ["boolean", ["get", "sketch"], false], 0.7, 1] },
+      ["boolean", ["get", "dimmed"], false], 0.45, ["boolean", ["get", "sketch"], false], 0.7, 1]] },
+  });
+  // An obsolete record (awaiting an update from its producer) wears a grey clock badge on its upper right.
+  instance.addLayer({
+    id: OBSOLETE_BADGE_LAYER, type: "symbol", source: "rockdev-places",
+    filter: ["all", ["==", ["get", "nodeKind"], "PLACE"], ["==", ["get", "obsolete"], true]],
+    layout: { "icon-image": OBSOLETE_BADGE_IMAGE, "icon-size": markerIconSize, "icon-allow-overlap": true,
+      "icon-ignore-placement": true, "icon-rotation-alignment": "viewport" },
+    paint: { "icon-opacity": ["case", ["boolean", ["get", "dimmed"], false], 0.5, 1] },
   });
   // A sketch-placed marker wears a grey ring just outside its icon: it is drawn where the guide's
   // sketch puts it, not where it was found. The ring sits above the icon layer; the halo under it

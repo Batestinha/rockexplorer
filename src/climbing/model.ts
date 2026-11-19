@@ -9,6 +9,7 @@ import {ApproachSectionSchema,joinApproachCoordinates} from './approach-network.
 import {CoordinateSchema,PointSchema} from './source-common.js';
 import {ApproachTerminalSchema,continuousTerminalLine} from './approach-terminal.js';
 import {AccessMetadataSchema} from './access-metadata.js';
+import {ObsoleteSchema} from './obsolete-mark.js';
 import {SourceAccessEstimateSchema} from './access-notes.js';
 
 const ComparisonSha=z.string().regex(/^[a-f0-9]{64}$/u);
@@ -126,6 +127,7 @@ export const MediaReferenceSchema=z.object({
 
 /** One record shape is used by the editor, viewer, imports and offline storage.
  * A missing measurement stays null; source evidence is retained separately. */
+export {ObsoleteReasonSchema,ProducerGenerationSchema,ObsoleteSchema,type Obsolete} from './obsolete-mark.js';
 export const ClimbingRecordSchema=z.object({
   id:RecordIdSchema,revision:RevisionSchema,kind:ClimbingKindSchema,
   name:z.string().trim().max(240),description:z.string().max(100_000),
@@ -182,6 +184,9 @@ export const ClimbingRecordSchema=z.object({
   approachTerminal:ApproachTerminalSchema.optional(),
   approachPreference:z.object({preferred:z.boolean(),tier:z.number().int().positive().safe().nullable(),
     revision:RevisionSchema}).strict().optional(),
+  /** Owner-written: the record is OBSOLETE, still shown and clearly marked while it awaits an update from its producer
+   * (user decision 2026-11-19). A RETIRED record leaves both apps; an obsolete one never does. See ObsoleteSchema. */
+  obsolete:ObsoleteSchema.optional(),
   presentation:z.object({mediaOrder:Ids,numberingRevision:RevisionSchema,numberingPending:z.boolean(),
     stableCode:z.string().max(240).nullable(),photoId:RecordIdSchema.nullable(),documentId:RecordIdSchema.nullable(),
   }).strict().optional(),
@@ -281,7 +286,7 @@ export function climbingRecordName(record:Pick<ClimbingRecord,'name'|'printedLab
   return record.name||(record.printedLabel?`${label} · ${record.printedLabel}`:label);
 }
 export const RecordFieldsSchema=ClimbingRecordSchema.innerType().omit({id:true,revision:true});
-export const EditableRecordFieldsSchema=RecordFieldsSchema.omit({visibility:true,ratings:true,sourceResolution:true});
+export const EditableRecordFieldsSchema=RecordFieldsSchema.omit({visibility:true,ratings:true,sourceResolution:true,obsolete:true});
 export const RecordPatchSchema=EditableRecordFieldsSchema.partial().strict().refine(patch=>Object.keys(patch).length>0,'An edit must change a field');
 export type RecordPatch=z.infer<typeof RecordPatchSchema>;
 

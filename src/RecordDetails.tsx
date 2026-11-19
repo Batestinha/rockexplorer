@@ -19,6 +19,7 @@ import {lifecyclePresentation,placeKindPresentation} from './map/presentation-re
 import {DiscoveryProvenance} from './DiscoveryProvenance.js';
 import {IngestionDetails} from './IngestionDetails.js';
 import {AccessCard} from './AccessPresentation.js';
+import {ObsoleteNotice,ObsoleteTag} from './ObsoleteNotice.js';
 
 function recordKindLabel(kind:ClimbingRecord['kind']){
   if(kind in placeKindPresentation)return placeKindPresentation[kind as keyof typeof placeKindPresentation].label;
@@ -30,7 +31,7 @@ export function RecordNavigation({view,section,onSection,onSelect}:{view:RecordV
   const {t}=useExplorerLanguage(),record=view.record;
   return <><Space className="rockexplorer-record-summary" wrap><Tag>{t(recordKindLabel(record.kind))}</Tag>
     {record.kind!=='CLIMBING_FACILITY'&&record.kind!=='SEARCH_AREA'?<Tag>{t(lifecyclePresentation[record.stage].label)}</Tag>:null}
-    {record.grade?<GradeChip grade={record.grade.value}/>:null}
+    {record.grade?<GradeChip grade={record.grade.value}/>:null}<ObsoleteTag record={record}/>
     </Space><PlaceBreadcrumb ancestors={view.ancestors.map(a=>({placeId:a.id,name:a.name}))} current={climbingRecordName(record)} onSelect={onSelect}/>
     <div aria-label="Sources">{view.credits.map(credit=><Tag key={credit.label+':'+(credit.url??'')}>{credit.url?
       <a href={credit.url} target="_blank" rel="noreferrer">{credit.label}</a>:credit.label}</Tag>)}</div>
@@ -42,7 +43,8 @@ export function RecordDetails({view,section,imageUrl,onSelect,onRoute,actions}:{
   onSelect?:((id:string)=>void)|undefined;onRoute?:((coordinate:[number,number])=>void)|undefined;actions?:ReactNode}){
   const {t}=useExplorerLanguage(),r=view.record;
   const item={id:r.id,kind:r.kind,name:r.name,details:{roped:r.roped,route:r.route,pitch:r.pitch,cliff:r.cliff,gradeConversion:r.gradeConversion}};
-  return <section className="rockexplorer-record-details" data-record-id={r.id} data-section={section}>
+  return <section className="rockexplorer-record-details" data-record-id={r.id} data-section={section} data-obsolete={r.obsolete?'true':undefined}>
+    <ObsoleteNotice record={r}/>
     {section==='overview'?<><RatingDetails ratings={r.ratings}/><p style={{whiteSpace:'pre-wrap'}}>{r.description||t('Not recorded')}</p>
       {r.kind==='PARKING'&&r.parkingEstimate?<Tag>{t('Estimated parking')}</Tag>:null}
       {!isClimb(r.kind)&&r.spatial.point?<p>{t('Coordinates')} {r.spatial.point.coordinates[1].toFixed(5)}, {r.spatial.point.coordinates[0].toFixed(5)}
@@ -69,7 +71,7 @@ export function RecordDetails({view,section,imageUrl,onSelect,onRoute,actions}:{
       {view.access.map(access=><AccessCard key={access.id} name={access.name} kind={access.kind==='PARKING'?'parking':'approach'}
         id={`access-${access.kind.toLowerCase()}-${access.id}`}
         {...(onRoute&&access.kind==='PARKING'&&access.spatial.point?{onRoute:()=>onRoute(access.spatial.point!.coordinates)}:{})}
-        {...(onSelect?{onOpen:()=>onSelect(access.id)}:{})}><p style={{whiteSpace:'pre-wrap'}}>{access.description||t('Not recorded')}</p>
+        {...(onSelect?{onOpen:()=>onSelect(access.id)}:{})}><ObsoleteNotice record={access}/><p style={{whiteSpace:'pre-wrap'}}>{access.description||t('Not recorded')}</p>
         {view.walks?.[access.id]?<ApproachDirections walk={view.walks[access.id]!}/>:null}
         {access.parkingEstimate?<Tag>{t('Estimated parking')}</Tag>:null}
         <ClimbingInformation kind={access.kind} characteristics={access.characteristics} information={access.information} section="access"/>

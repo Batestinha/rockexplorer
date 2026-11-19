@@ -1,15 +1,20 @@
+import {obsoletePresentation} from './obsolete-presentation.js';
 import maplibregl,{type Map as LibreMap,type GeoJSONSource,type MapMouseEvent} from 'maplibre-gl';
 import {MAP_FONT} from './map-annotations.js';
 import {setMapSourceData} from './source-data.js';
 import {clipLineAtArrival} from './approach-clip.js';
 import {parkingPinPresentation} from './place-artwork.js';
-export type ExplorerParkingMarker={id:string;name:string;estimated?:boolean|undefined;coordinate:[number,number];properties?:Record<string,unknown>|undefined};
+export type ExplorerParkingMarker={id:string;name:string;estimated?:boolean|undefined;
+  /** Awaiting an update from its producer: a grey pin, captioned "Obsolete". */obsolete?:boolean|undefined;
+  coordinate:[number,number];properties?:Record<string,unknown>|undefined};
 /** arrival: where the approach first reaches its sector (from the owning app). The line is drawn only up to it. */
 export type ExplorerApproachLine={id:string;name:string;coordinates:[number,number][];arrival?:[number,number]|undefined;routeIds?:readonly string[]|undefined;connectorRanges?:readonly (readonly [number,number])[]|undefined;
   /** Connectors Valhalla definitely could not route (inside connectorRanges): dashed and labelled "Unverified". */
-  unverifiedRanges?:readonly (readonly [number,number])[]|undefined;preferred?:boolean|undefined;properties?:Record<string,unknown>|undefined};
+  unverifiedRanges?:readonly (readonly [number,number])[]|undefined;preferred?:boolean|undefined;
+  /** Awaiting an update from its producer: grey and solid, labelled "Obsolete", never preferred. */obsolete?:boolean|undefined;
+  properties?:Record<string,unknown>|undefined};
 export type ExplorerAccess={parkings:readonly ExplorerParkingMarker[];lines:readonly ExplorerApproachLine[]};
-export type AccessActions={estimatedParkingLabel?:string|undefined;unverifiedConnectorLabel?:string|undefined;onParking?:(parking:ExplorerParkingMarker)=>void;onLine?:(line:ExplorerApproachLine,event:MapMouseEvent)=>void;
+export type AccessActions={estimatedParkingLabel?:string|undefined;unverifiedConnectorLabel?:string|undefined;obsoleteLabel?:string|undefined;onParking?:(parking:ExplorerParkingMarker)=>void;onLine?:(line:ExplorerApproachLine,event:MapMouseEvent)=>void;
   interactive?:boolean;parkingLabel?:string};
 export const ACCESS_SOURCE='rockdev-access-overlay';
 export const ACCESS_PATH_LAYER='rockdev-access-paths';
@@ -24,7 +29,8 @@ export const MAXIMUM_CONNECTOR_RANGES=65_535;
 export function accessConnectorDash(width:number,preferred=false):number[]{
   return (preferred?[5,10]:[4,8]).map(n=>n/width);
 }
-function accessStrokeLayers(map:LibreMap,id:string,width:number,preferredWidth:number,color:string|maplibregl.ExpressionSpecification,opacity=1,preferredOnly=false,hover=false){
+function accessStrokeLayers(map:LibreMap,id:string,width:number,preferredWidth:number,color:string|maplibregl.ExpressionSpecification,
+  opacity:number|maplibregl.ExpressionSpecification=1,preferredOnly=false,hover=false){
   return ['solid','connector','preferred-connector'].map(kind=>{
     const preferred=kind==='preferred-connector',connector=kind!=='solid';
     const conditions:maplibregl.ExpressionSpecification[]=[['==',['boolean',['get','connector'],false],connector]];
@@ -49,7 +55,7 @@ export function readConnectorRanges(value:unknown,vertices:number):[number,numbe
     ranges.push([from,to]);previous=to;
   }return ranges;
 }
-export function accessLineFeatures(input:ExplorerApproachLine,unverifiedLabel='Unverified'):GeoJSON.Feature[]{
+export function accessLineFeatures(input:ExplorerApproachLine,unverifiedLabel='Unverified',obsoleteLabel='Obsolete'):GeoJSON.Feature[]{
   const clipped=input.arrival?clipLineAtArrival(input.coordinates,input.arrival):undefined;
   // Ranges are read against the authored vertices, then cut at the arrival vertex.
   const ranges=readConnectorRanges(input.connectorRanges,input.coordinates.length).flatMap(([from,to]):[number,number][]=>
@@ -64,8 +70,10 @@ export function accessLineFeatures(input:ExplorerApproachLine,unverifiedLabel='U
   }
   if(cursor<line.coordinates.length-1)pieces.push({coordinates:line.coordinates.slice(cursor),connector:false});
   return pieces.flatMap((piece,index):GeoJSON.Feature[]=>{
-    const properties={...line.properties,id:line.id,lineId:line.id,preferred:line.preferred===true,connector:piece.connector,
-      ...(piece.unverified?{unverified:true}:{}),label:piece.unverified?unverifiedLabel:piece.connector?'':line.name,name:line.name};
+    const obsolete=line.obsolete===true;
+    const properties={...line.properties,id:line.id,lineId:line.id,preferred:line.preferred===true&&!obsolete,connector:piece.connector,
+      ...(piece.unverified?{unverified:true}:{}),...(obsolete?{obsolete:true}:{}),
+      label:piece.unverified?unverifiedLabel:piece.connector?'':obsolete?`${line.name} · ${obsoleteLabel}`:line.name,name:line.name};
     const feature:GeoJSON.Feature={type:'Feature',id:`${line.id}:${index}`,properties,geometry:{type:'LineString',coordinates:piece.coordinates}};
     return [feature];
   });
@@ -105,13 +113,15 @@ export function attachAccessPresentation(map:LibreMap){
       const changed=data!==previous;previous=data;
       if(actions.interactive===false||hovered&&!lines.some(line=>line.id===hovered))clearHover();
       if(changed||!map.getSource(ACCESS_SOURCE)){
-        const features:GeoJSON.FeatureCollection={type:'FeatureCollection',features:lines.flatMap(line=>accessLineFeatures(line,actions.unverifiedConnectorLabel))};
+        const features:GeoJSON.FeatureCollection={type:'FeatureCollection',features:lines.flatMap(line=>accessLineFeatures(line,actions.unverifiedConnectorLabel,actions.obsoleteLabel))};
         const source=map.getSource(ACCESS_SOURCE) as GeoJSONSource|undefined;
         if(source)setMapSourceData(source,features);else{
           map.addSource(ACCESS_SOURCE,{type:'geojson',data:features});
-          const color:maplibregl.ExpressionSpecification=['case',['boolean',['get','preferred'],false],PREFERRED_APPROACH_COLOR,APPROACH_COLOR];
-          accessStrokeLayers(map,'rockdev-access-path-casing',8,9,'#ffffff',.95);
-          accessStrokeLayers(map,ACCESS_PATH_LAYER+'-stroke',4,5,color);
+          const color:maplibregl.ExpressionSpecification=['case',['boolean',['get','obsolete'],false],obsoletePresentation.color,
+            ['boolean',['get','preferred'],false],PREFERRED_APPROACH_COLOR,APPROACH_COLOR];
+          const fade:maplibregl.ExpressionSpecification=['case',['boolean',['get','obsolete'],false],obsoletePresentation.lineOpacity,1];
+          accessStrokeLayers(map,'rockdev-access-path-casing',8,9,'#ffffff',['*',.95,fade]);
+          accessStrokeLayers(map,ACCESS_PATH_LAYER+'-stroke',4,5,color,fade);
           accessStrokeLayers(map,'rockdev-access-preferred-centre',1.2,1.2,'#fffdf7',1,true);
           // Keep the public hit layer and route identity stable across pattern groups.
           map.addLayer({id:ACCESS_PATH_LAYER,type:'line',source:ACCESS_SOURCE,paint:{'line-color':color,'line-width':5,'line-opacity':0}});
@@ -138,7 +148,9 @@ export function attachAccessPresentation(map:LibreMap){
           button.addEventListener('click',event=>{event.stopPropagation();const item=markers.get(parking.id);if(item&&actions.interactive!==false)actions.onParking?.(item.parking);});
         }
         if(value.parking!==parking)value.marker.setLngLat(parking.coordinate);value.parking=parking;
-        const caption=parking.estimated?`${parking.name} · ${actions.estimatedParkingLabel??'Estimated parking'}`:parking.name;
+        const caption=[parking.name,...parking.estimated?[actions.estimatedParkingLabel??'Estimated parking']:[],
+          ...parking.obsolete?[actions.obsoleteLabel??'Obsolete']:[]].join(' · ');
+        value.button.classList.toggle('rockexplorer-parking-marker--obsolete',parking.obsolete===true);
         value.label.textContent=caption;value.button.title=caption;value.button.setAttribute('aria-label',`${actions.parkingLabel??'Parking'}: ${caption}`);
         value.button.style.pointerEvents=actions.interactive===false?'none':'';
       }

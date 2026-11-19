@@ -72,7 +72,7 @@ export function SectorAccessLegend({parking=true,approaches=true,parkingToggle,a
 const SECTIONS_KEY='rockexplorer-legend-sections-v1';
 /** The map legend. Every section collapses; toggles change the same settings as Layers and Filters. */
 export function MapLegend({content,open,onOpenChange}:{content:ExplorerLegendContent;open:boolean;onOpenChange:(open:boolean)=>void}){
-  const {t}=useExplorerLanguage();
+  const {t}=useExplorerLanguage(),showObsolete=useShowObsoleteRecords();
   const [closed,setClosed]=useState<Record<string,boolean>>(()=>{try{return JSON.parse(sessionStorage.getItem(SECTIONS_KEY)??'null')??{};}catch{return {};}});
   const section=({key,title,body,toggle,help}:LegendGroup)=><details className="map-key-section" key={key} data-legend-section={key} aria-label={t(title)} open={closed[key]!==true}
     onToggle={event=>{const isClosed=!event.currentTarget.open;if((closed[key]===true)===isClosed)return;const next={...closed,[key]:isClosed};setClosed(next);try{sessionStorage.setItem(SECTIONS_KEY,JSON.stringify(next));}catch{}}}>
@@ -88,6 +88,12 @@ export function MapLegend({content,open,onOpenChange}:{content:ExplorerLegendCon
   const sections=!open?[]:[
     content.objects?section({key:'places',title:'Places',body:content.objects}):null,
     ...(content.groups??[]).map(section),
+    // Obsolete records are the map's own vocabulary in both applications; the switch only declutters, never defaults off.
+    section({key:'obsolete',title:'Obsolete records',help:OBSOLETE_HELP,toggle:{checked:showObsolete,onChange:setShowObsoleteRecords},body:<>
+      {row(<span className="rockexplorer-obsolete-badge"/>,t('Obsolete place · awaiting an update'))}
+      {row(obsoleteLine(),t('Obsolete parking or approach · grey, never preferred'))}
+      {row(obsoleteOutline(),t('Obsolete area or sector outline'))}
+    </>}),
     paths?section({key:'paths',title:'Trails & paths',toggle:content.trailsToggle,body:<>
       {graded?<>
         {OUTDOOR_DIFFICULTIES.map(item=><span className="legend-row legend-row--explained" key={item.tag}>{gradeLine(item.color)}<span>{t(item.label)}</span><LegendHelp label={t(item.label)}>{t(sacDefinitions[item.grade]!)}</LegendHelp></span>)}
@@ -119,5 +125,12 @@ export function MapLegend({content,open,onOpenChange}:{content:ExplorerLegendCon
   </ExplorerDisclosure>;
 }
 import {APPROACH_COLOR,PREFERRED_APPROACH_COLOR} from './map/access-presentation.js';
+import {obsoletePresentation,setShowObsoleteRecords,useShowObsoleteRecords} from './map/obsolete-presentation.js';
+
+const OBSOLETE_HELP='Records the current import has not delivered again yet. They stay on the map, marked, until it does. Only the record itself is marked, never what it contains.';
+const obsoleteLine=()=><svg width="58" height="16" viewBox="0 0 58 16" aria-hidden="true"><path d="M0 8H58" stroke={OUTDOOR_LINE_HALO} strokeWidth="8" opacity={.95*obsoletePresentation.lineOpacity}/>
+  <path d="M0 8H58" stroke={obsoletePresentation.color} strokeWidth="4" opacity={obsoletePresentation.lineOpacity}/></svg>;
+const obsoleteOutline=()=><svg width="34" height="26" viewBox="0 0 34 26" aria-hidden="true"><rect x="2" y="2" width="30" height="22" rx="4" fill={obsoletePresentation.color} fillOpacity=".08"
+  stroke={obsoletePresentation.color} strokeWidth="2" strokeOpacity={obsoletePresentation.outlineOpacity}/></svg>;
 
 const ROAD_ENCODING_HELP='Road width and colour show road class. Dark solid, brown dashed, grey dotted and red dotted edges mean paved, unpaved, unknown and restricted access. Trail gaps show visibility; blue lines are watercourses.';

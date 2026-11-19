@@ -22,6 +22,8 @@ export type HierarchyPlace={placeId:string;parentPlaceId:string|null;name:string
   disciplineMix?:DisciplineMix|undefined;
   /** A sketch point more than VERY_ROUGH_METRES in doubt (isVeryRough): shown faded with a dashed ring, inside its sector. */
   veryRough?:boolean|undefined;
+  /** Awaiting an update from its producer (the record's `obsolete`): shown faded with a clock badge, outline grey. */
+  obsolete?:boolean|undefined;
   /** Its country and region (useAdministrativePlaces): at far zooms the map collapses into these. */
   administrative?:AdministrativeAssignment|undefined};
 export type MapNodeV1={key:string;point:[number,number];bounds:[[number,number],[number,number]];containerBounds?:[[number,number],[number,number]];immediateMemberCount:number;underlyingPlaceCount:number;children:{key:string;placeId:string;name:string;kind:PlaceKind;point:[number,number];underlyingPlaceCount:number;family?:MarkerFamily}[];nextExpansionZoom:number|null}&({kind:'PLACE';placeId:string}|{kind:'COUNT_GROUP';

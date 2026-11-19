@@ -5,8 +5,10 @@ import {continuousTerminalLine,terminalAuthoredLines,terminalLine,type ApproachT
 /** Whether an approach is drawn as its sector's preferred one. Interim rule (user 2026-11-19, Praia da Aroeira: "the
  * prefered approach being used completely errouneously"): a producer ranking it marked uncertain is no statement, so it
  * draws no preferred line until the owner's own derivation decides. */
-export function shownPreferred(record:Pick<ClimbingRecord,'approachPreference'|'approachClassification'>):boolean{
-  return record.approachPreference?.preferred===true&&record.approachClassification?.preference.uncertain!==true;
+/** One rule for drawing an approach as preferred: an uncertain producer ranking is not, and neither is an approach
+ * awaiting an update from its producer (obsolete records, 2026-11-19). */
+export function shownPreferred(record:Pick<ClimbingRecord,'approachPreference'|'approachClassification'|'obsolete'>):boolean{
+  return record.approachPreference?.preferred===true&&record.approachClassification?.preference.uncertain!==true&&!record.obsolete;
 }
 
 export function hasEstimatedSection(sections:readonly ApproachSection[]|undefined):boolean{

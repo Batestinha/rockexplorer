@@ -9,11 +9,11 @@ import {canonicalValue,resolveRecordState,withCompletionHold,type RecordState,ty
 import type {ClimbingRecord,RecordFields} from '../../../dist/climbing/model.js';
 import {ClimbingStore} from './store.js';
 import {canonicalHash} from './canonical-hash.js';
+import {isLegacyContribution} from '../../../dist/climbing/obsolete.js';
 
 /** Contribution keys of the retired raw-fact pipeline. `rocksuite:` keys belong to the producer, which withdraws
  * its own incomplete climbs (PENDING_COMPLETION); this operator never touches them. */
-const LEGACY_PREFIXES=['climbing_ingest:','source_context:','source_topology:','source_access:','source_whereabouts:'];
-const legacyKey=(key:string)=>LEGACY_PREFIXES.some(prefix=>key.startsWith(prefix));
+const legacyKey=isLegacyContribution;
 const live=(s:RecordState|undefined):s is RecordState=>Boolean(s&&s.record.stage!=='ARCHIVED');
 const activeLegacy=(s:RecordState)=>s.contributions.filter(c=>!c.withdrawn&&legacyKey(c.key));
 /** Anything beyond the retired pipeline keeps a record: people, other sources, the current producer. */

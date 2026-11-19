@@ -54,7 +54,9 @@ try{
     new PlatformSourceApproval(platformOrigin,platformToken),new HttpSourceProof(sources.providers));
   const mediaProviders=z.object({ROCKDEV:Provider,ROCKINGEST:Provider.optional(),CATALOG:Provider.optional()}).strict()
     .parse(JSON.parse(await privateFile('CLIMBING_MEDIA_PROVIDERS_FILE')));
-  const server=createClimbingServer({store,ready,tls,
+  // Obsolete records: the writers stay off until every reader accepts `record.obsolete` (the flip check).
+  const obsolete=obsoleteRecordsEnabled(process.env);
+  const server=createClimbingServer({store,ready,tls,...(obsolete?{climbObsolete:store}:{}),
     ...(approachNetwork?{approachEvidence:approachNetwork}:{}),
     mediaProof:new HttpMediaProof(mediaProviders),
     clients:ClientsSchema.parse(JSON.parse(await privateFile('CLIMBING_CLIENTS_FILE'))),
@@ -73,8 +75,10 @@ try{
   const stopOutlines=startOutlineReconciler(pool);
   // Approaches whose sector outline, path or segments changed get their stored end recomputed after the write.
   const stopTerminals=startApproachTerminals(pool,store,approachNetwork);
+  const obsoleteRecords=obsolete?startObsoleteRecords(pool,store):undefined;
   const stopIdentities=startIdentityMatching(store,()=>console.error(JSON.stringify({event:'climbing-identity-match-retained-for-retry'})));
-  let closing:Promise<void>|undefined;const close=()=>closing??=(async()=>{await stopMedia();await stopOutlines();await stopTerminals();await stopIdentities();await server.close();await pool!.end();})();
+  let closing:Promise<void>|undefined;const close=()=>closing??=(async()=>{await stopMedia();await stopOutlines();await stopTerminals();obsoleteRecords?.stop();await stopIdentities();await server.close();await pool!.end();})();
   process.once('SIGTERM',()=>void close());process.once('SIGINT',()=>void close());
 }catch{await pool?.end();console.error(JSON.stringify({event:'climbing-startup-failed'}));process.exitCode=1;}
 import {startIdentityMatching} from './identity-schedule.js';
+import {obsoleteRecordsEnabled,startObsoleteRecords} from './obsolete-records.js';

@@ -32,6 +32,7 @@ export function hierarchyFeatures<T extends HierarchyPlace&{lifecycle:string}>(p
           dimmed:Boolean(selectedPlaceId&&place&&!highlighted.has(place.placeId)&&!insideSelection(place)),
           sketch:Boolean(place?.sketch),
           veryRough:Boolean(place?.sketch&&place.veryRough),
+          obsolete:Boolean(place?.obsolete),
         },
       }];
     }),

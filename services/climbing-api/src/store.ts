@@ -6,10 +6,13 @@ import {characteristicReferences} from '../../../dist/climbing/characteristics.j
 import {z} from 'zod';
 import {ropedReferences,projectRopedRecord} from '../../../dist/climbing/roped-records.js';
 import {createHash,randomUUID} from 'node:crypto';
+import {ClimbObsoleteNoticeSchema,ClimbObsoleteReceiptSchema,NOTICE_FUTURE_TOLERANCE_MS,climbSourceContributionKey,type ClimbObsoleteReceipt} from '../../../dist/climbing/obsolete.js';
+import {CLIMB_OBSOLETE_ACTOR,ClimbObsoleteRefusal,OBSOLETE_RECORDS_ACTOR,OBSOLETE_RECORDS_DECISION,climbObsoleteMutationId,planObsoleteRecords,
+  type ObsoleteRecordsPass} from './obsolete-records.js';
 import type {Pool,PoolClient} from 'pg';
 import {isClimbSourceContribution,protectedClimbContext,isClimbComplete,type RockSuiteClimbDelivery} from '../../../dist/climbing/climb-delivery.js';
 import {ClimbingRecordSchema,RecordIdSchema,SourceReferenceSchema,assertClimbingGraph,type ClimbingRecord,type Visibility} from '../../../dist/climbing/model.js';
-import {RecordStateSchema,contribute,editRecord,observeRecord,problemLifecycle,orderPhotos,newHumanRecord,newSourceRecord,canonicalValue,CoreConflict,withCompletionHold,
+import {RecordStateSchema,contribute,markProducerUpdate,clearProducerMark,releaseProducerMarks,editRecord,observeRecord,problemLifecycle,orderPhotos,newHumanRecord,newSourceRecord,canonicalValue,CoreConflict,withCompletionHold,
   MergeSchema,ClimbingCommandBatchSchema,mergeRecordStates,replaceRecordReferences,resolveRecordState,type Merge,type Contribution,type Edit,type Observe,type RecordState,type ClimbingCommandBatch} from '../../../dist/climbing/record-state.js';
 import {learningSupport} from '../../../dist/climbing/learning.js';
 import {ClimbingExplorerIndex} from '../../../dist/climbing/explorer.js';
@@ -571,6 +574,7 @@ export class ClimbingStore{
   }
   async acceptClimb(client:PoolClient,payload:RockSuiteClimbDelivery,released:readonly string[]){
     const {states:current,aliases}=await this.sourceSnapshot(client),changed=new Map<string,RecordState>(),adopted=new Map<string,string>();
+    const carried=new Set<string>();
     const prefix='rocksuite:'+payload.sourceId+':';
     for(const input of payload.records){
       if(payload.operation==='WITHDRAW'&&input.id!==payload.climbId)continue;
@@ -614,7 +618,7 @@ export class ClimbingStore{
           throw new CoreConflict('SOURCE_REVISION_CONFLICT','A supporting record changed after assembly');
         continue;
       }
-      let next=before?contribute(before,claim):newSourceRecord(input.id,claim);
+      let next=before?contribute(before,claim):newSourceRecord(input.id,claim);carried.add(input.id);
       // PENDING_COMPLETION hides the climb until a complete revision arrives; any other outcome clears the hold.
       if(input.id===payload.climbId)next=withCompletionHold(next,payload.operation==='WITHDRAW'&&payload.withdrawal?.kind==='PENDING_COMPLETION'?
         {requestId:payload.withdrawal.requestId}:undefined);
@@ -641,6 +645,13 @@ export class ClimbingStore{
       if(old.withdrawn)continue;
       const next=contribute(before,{...old,revision:old.revision+1,withdrawn:true});
       changed.set(retirement.id,{...next,record:{...next.record,revision:before.record.revision+1}});
+    }
+    // The climb's next delivery answers its producer's announcement (rocksuite.climb-obsolete.v1): what it carries is
+    // current again, even unchanged, and the climb leaves every mark it made on its old and new context.
+    for(const [id,state] of new Map([...current,...changed])){
+      if(!state.producerMarks?.length)continue;
+      const next=releaseProducerMarks(carried.has(id)?clearProducerMark(state,prefix+id):state,payload.climbId);
+      if(next!==state)changed.set(id,{...next,record:{...next.record,revision:(current.get(id)?.record.revision??0)+1}});
     }
     if(payload.operation==='UPSERT')assertImportedBoundaries([...new Map([...current,...changed]).values()].map(s=>s.record),new Set(payload.records.map(r=>r.id)));
     await this.persistGraph(client,{id:'service:rockingest',decisionId:payload.assembly.id},payload.idempotencyKey,current,changed,adopted,'CLIMB_DELIVERY');
@@ -1140,6 +1151,83 @@ export class ClimbingStore{
    * write lock (the way network may be fetched); it is written under the lock only if every record it read for a changed
    * approach is still at the revision it saw, so a concurrent edit is never overwritten and simply causes the next pass.
    * Preview (apply=false) writes nothing. */
+  /** The LEGACY_PIPELINE half of obsolete records (obsolete-records.ts): marks what only the retired pipeline holds and
+   * no current delivery uses, and clears what no longer is. A preview writes nothing. */
+  async obsoleteRecords(options:{apply:boolean}={apply:false}):Promise<ObsoleteRecordsPass>{
+    const client=await this.pool.connect();
+    try{
+      await client.query(options.apply?'BEGIN':'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');await client.query("SET LOCAL statement_timeout='30s'");
+      if(options.apply)await client.query("SELECT pg_advisory_xact_lock(hashtextextended('climbing:write',0))");
+      const current=await this.loadGraph(client);
+      const used=new Set((await client.query<{id:string}>(`SELECT DISTINCT unnest(context_ids||climb_id) id FROM climbing.climb_heads
+        WHERE operation='UPSERT'`)).rows.map(row=>row.id));
+      const plan=planObsoleteRecords(current,used,new Date().toISOString());
+      const through=async()=>String((await client.query('SELECT coalesce(max(sequence),0)::text value FROM climbing.changes')).rows[0].value);
+      if(!options.apply||!plan.changed.size){const at=await through();await client.query('ROLLBACK');return {mutationId:null,through:at,entries:plan.entries};}
+      const mutationId=randomUUID(),actor={id:OBSOLETE_RECORDS_ACTOR,decisionId:OBSOLETE_RECORDS_DECISION};
+      // A mark on the retired pipeline's own contributions: no grouping, hierarchy or ancestry work belongs to it, so it
+      // persists like that pipeline's withdrawals do.
+      await this.persistGraph(client,actor,mutationId,current,new Map(plan.changed),new Map(),'SOURCE_WITHDRAWAL');
+      const request={operation:'OBSOLETE_RECORDS',records:[...plan.changed.keys()].sort()};
+      await client.query('INSERT INTO climbing.mutations(actor,mutation_id,request_sha256,response,request) VALUES($1,$2,$3,$4,$5)',
+        [actor.id,mutationId,canonicalHash(request),JSON.stringify({mutationId,entries:plan.entries}),JSON.stringify(request)]);
+      const at=await through();await client.query('COMMIT');
+      return {mutationId,through:at,entries:plan.entries};
+    }catch(error){await client.query('ROLLBACK').catch(()=>undefined);throw error;}finally{client.release();}
+  }
+  /** rocksuite.climb-obsolete.v1: the producer announces that a release changes these climbs. Their current contributions
+   * are marked until the climb's next delivery carries them again; each (source, climb, generation) applies once. */
+  async climbObsoleteNotice(raw:unknown):Promise<ClimbObsoleteReceipt>{
+    const notice=ClimbObsoleteNoticeSchema.parse(raw),issued=Date.parse(notice.issuedAt);
+    if(issued>Date.now()+NOTICE_FUTURE_TOLERANCE_MS)throw new ClimbObsoleteRefusal('notice_issued_in_future',400);
+    const client=await this.pool.connect();
+    try{
+      await client.query('BEGIN');await client.query("SET LOCAL statement_timeout='30s'");
+      await client.query("SELECT pg_advisory_xact_lock(hashtextextended('climbing:write',0))");
+      const {states:current,aliases}=await this.sourceSnapshot(client);
+      const merged=notice.climbIds.filter(id=>{const to=aliases.get(id);return to!==undefined&&to!==id;});
+      if(merged.length)throw new ClimbObsoleteRefusal('climb_identity_merged',409,{climbIds:merged});
+      const heads=new Map((await client.query<{climb_id:string;operation:string;context_ids:string[]}>(
+        'SELECT climb_id,operation,context_ids FROM climbing.climb_heads WHERE source_id=$1 AND climb_id=ANY($2::text[])',
+        [notice.sourceId,notice.climbIds])).rows.map(row=>[row.climb_id,row]));
+      const received=new Map((await client.query<{climb_id:string;received:Date}>(`SELECT climb_id,max((receipt->>'receivedAt')::timestamptz) received
+        FROM climbing.climb_deliveries WHERE source_id=$1 AND climb_id=ANY($2::text[]) GROUP BY climb_id`,
+        [notice.sourceId,notice.climbIds])).rows.map(row=>[row.climb_id,new Date(row.received).getTime()]));
+      const ids=new Map(notice.climbIds.map(id=>[id,climbObsoleteMutationId(notice.sourceId,id,notice.producerGeneration)]));
+      const seen=new Set((await client.query<{id:string}>('SELECT mutation_id::text id FROM climbing.mutations WHERE actor=$1 AND mutation_id=ANY($2::uuid[])',
+        [CLIMB_OBSOLETE_ACTOR,[...ids.values()]])).rows.map(row=>row.id));
+      const changed=new Map<string,RecordState>(),marked:{climbId:string;records:number}[]=[],applied:string[]=[];
+      const replayed:string[]=[],alreadyCurrent:string[]=[],notDelivered:string[]=[];
+      for(const climbId of notice.climbIds){
+        const head=heads.get(climbId);
+        if(seen.has(ids.get(climbId)!)){replayed.push(climbId);continue;}
+        if(!head||head.operation!=='UPSERT'){notDelivered.push(climbId);continue;}
+        // Delivered again since the announcement was issued: it is already current, so nothing is left stale.
+        if((received.get(climbId)??0)>=issued){alreadyCurrent.push(climbId);continue;}
+        let records=0;
+        for(const id of new Set([climbId,...head.context_ids])){
+          const before=changed.get(id)??current.get(id);if(!before)continue;
+          const next=markProducerUpdate(before,{key:climbSourceContributionKey(notice.sourceId,id),sourceId:notice.sourceId,climbId,
+            producerGeneration:notice.producerGeneration,detail:notice.reason,issuedAt:notice.issuedAt});
+          if(next===before)continue;
+          records++;changed.set(id,{...next,record:{...next.record,revision:(current.get(id)?.record.revision??0)+1}});
+        }
+        marked.push({climbId,records});applied.push(climbId);
+      }
+      if(changed.size)await this.persistGraph(client,{id:CLIMB_OBSOLETE_ACTOR,decisionId:'rocksuite.climb-obsolete.v1'},randomUUID(),
+        current,changed,new Map(),'CLIMB_DELIVERY');
+      for(const climbId of applied){
+        const request={contract:notice.contract,sourceId:notice.sourceId,climbId,producerGeneration:notice.producerGeneration};
+        await client.query('INSERT INTO climbing.mutations(actor,mutation_id,request_sha256,response,request) VALUES($1,$2,$3,$4,$5)',
+          [CLIMB_OBSOLETE_ACTOR,ids.get(climbId),canonicalHash(request),JSON.stringify(marked.find(m=>m.climbId===climbId)),
+            JSON.stringify({...request,reason:notice.reason,issuedAt:notice.issuedAt})]);
+      }
+      const through=String((await client.query('SELECT coalesce(max(sequence),0)::text value FROM climbing.changes')).rows[0].value);
+      await client.query('COMMIT');
+      return ClimbObsoleteReceiptSchema.parse({contract:'rocksuite.climb-obsolete-receipt.v1',schemaVersion:1,sourceId:notice.sourceId,
+        producerGeneration:notice.producerGeneration,marked,replayed,alreadyCurrent,notDelivered,through});
+    }catch(error){await client.query('ROLLBACK').catch(()=>undefined);throw error;}finally{client.release();}
+  }
   async approachTerminals(router:Parameters<typeof planApproachTerminals>[2],options:{apply:boolean;only?:ReadonlySet<string>}={apply:false}):
     Promise<{plan:TerminalPlan;through:string;mutationId:string|null;stale:boolean}>{
     const client=await this.pool.connect();let graph:Map<string,RecordState>,outlines:Map<string,PublishedOutline>,through:string;
