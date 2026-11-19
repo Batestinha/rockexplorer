@@ -54,7 +54,7 @@ export class ClimbingClient{
     this.origin=url.origin;
   }
   private async request<T>(credential:string|undefined,method:'GET'|'POST'|'PATCH',path:string,schema:z.ZodType<T,z.ZodTypeDef,unknown>,body?:unknown,signal?:AbortSignal):Promise<T>{
-    if(credential===undefined?!(method==='GET'&&/^\/internal\/v[12]\/climbing\/replica(?:\?|$)/u.test(path)||method==='POST'&&['/internal/v1/climbing/discovery-origins','/internal/v1/climbing/community-votes'].includes(path)):!/^[A-Za-z0-9_-]{1,32768}$/u.test(credential))
+    if(credential===undefined?!(method==='GET'&&/^\/internal\/v[12]\/climbing\/replica(?:\?|$)/u.test(path)||method==='POST'&&['/internal/v1/climbing/discovery-origins','/internal/v1/climbing/community-votes','/internal/v1/climbing/trail-sections'].includes(path)):!/^[A-Za-z0-9_-]{1,32768}$/u.test(credential))
       throw new ClimbingTransportError(401,'authorization_required');
     const controller=new AbortController(),abort=()=>controller.abort();
     // Owner transactions allow a bounded 30-second database operation. A client
