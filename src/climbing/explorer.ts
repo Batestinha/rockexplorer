@@ -20,6 +20,7 @@ import {ClimbingMediaDownloadSchema} from './media.js';
 import {disciplineMixes,EMPTY_MIX,type DisciplineMix} from '../map/discipline-mix.js';
 import {sourceCredits} from '../source-credits.js';
 import type {HierarchyPlace} from '../map/hierarchy.js';
+import {geometryBounds} from '../map/primitives.js';
 
 const BooleanQuery=z.union([z.boolean(),z.enum(['true','false']).transform(value=>value==='true')]);
 export const ClimbingExplorerQuerySchema=z.object({
@@ -93,6 +94,16 @@ export function explorerRelated(item:{id:string;parentId:string|null;kind:string
   return item.rootIds.some(id=>owner.rootIds.includes(id));
 }
 
+type OpeningBox=[[number,number],[number,number]];
+/** Natural containers whose opening boxes roll up the place tree. */
+const OPENING_CONTAINERS=new Set(['REGION','AREA','SECTOR','CLIFF']);
+function ownBox(r:ClimbingRecord):OpeningBox|undefined{
+  const b=geometryBounds(r.spatial.footprint??r.spatial.point);return b?[[b[0],b[1]],[b[2],b[3]]]:undefined;
+}
+function unionBox(a:OpeningBox|undefined,b:OpeningBox|undefined):OpeningBox|undefined{
+  return !a?b:!b?a:[[Math.min(a[0][0],b[0][0]),Math.min(a[0][1],b[0][1])],[Math.max(a[1][0],b[1][0]),Math.max(a[1][1],b[1][1])]];
+}
+
 /** The owner supplies an already authorized, structurally closed graph. Both
  * applications use this presentation and query logic. Aliases are never names,
  * and no matching by coordinates or text creates an identity. */
@@ -103,6 +114,7 @@ export class ClimbingExplorerIndex{
   private readonly aliasesById=new Map<string,string[]>();
   private readonly items=new Map<string,ClimbingExplorerItem>();
   private readonly parkingBounds=new Map<string,[[number,number],[number,number]]>();
+  private readonly openingBounds=new Map<string,[[number,number],[number,number]]>();
   private mixes:ReadonlyMap<string,DisciplineMix>|undefined;
   private counts:ReadonlyMap<string,RecordViewV2['counts']>|undefined;
   private duplicates:ReadonlyMap<string,RecordViewV2['possibleDuplicates']>|undefined;
@@ -131,9 +143,26 @@ export class ClimbingExplorerIndex{
           [Math.max(before[1][0],x),Math.max(before[1][1],y)]]:[[x,y],[x,y]]);
       }
     }
+    // A container opens at the box its outline, sector parkings and child containers fill, so a parent's box always
+    // holds its children's: a sector framed with its parkings never sits inside a closed area (user 2026-11-19).
+    for(const {record} of entries){
+      if(!OPENING_CONTAINERS.has(record.kind)||record.stage==='ARCHIVED'||this.resolve(record.id)!==record.id)continue;
+      const box=unionBox(ownBox(record),this.parkingBounds.get(record.id));if(!box)continue;
+      const seen=new Set<string>();
+      for(let id:string|null=record.id;id&&!seen.has(id);){
+        seen.add(id);const container=this.records.get(id);if(!container)break;
+        if(OPENING_CONTAINERS.has(container.kind))this.openingBounds.set(id,unionBox(this.openingBounds.get(id),box)!);
+        id=container.parentId?this.resolve(container.parentId):null;
+      }
+    }
     for(const [alias,id] of aliases)if(this.records.has(id)){
       const values=this.aliasesById.get(id)??[];values.push(alias);this.aliasesById.set(id,values);
     }
+  }
+  /** Only a box that reaches past the record's own outline is published; the outline alone already gives the rest. */
+  private openingBeyondOutline(r:ClimbingRecord){
+    const opening=this.openingBounds.get(r.id),own=ownBox(r);if(!opening)return false;
+    return !own||opening[0][0]<own[0][0]||opening[0][1]<own[0][1]||opening[1][0]>own[1][0]||opening[1][1]>own[1][1];
   }
   resolve(id:string){const canonical=this.aliases.get(id)??id;return this.records.has(canonical)?canonical:null;}
   aliasesFor(id:string){const canonical=this.resolve(id);return canonical?[...new Set([canonical,...this.aliasesById.get(canonical)??[]])].sort():[];}
@@ -256,6 +285,7 @@ export class ClimbingExplorerIndex{
     const direct=this.children.get(id)??[],details:Record<string,unknown>={...(r.searchArea?{searchArea:r.searchArea}:{}),
       disciplineMix:this.disciplineMix(r.id),
       ...(this.parkingBounds.has(r.id)?{parkingBounds:this.parkingBounds.get(r.id)}:{}),
+      ...(this.openingBeyondOutline(r)?{openingBounds:this.openingBounds.get(r.id)}:{}),
       approximate:r.spatial.precision!=='PRECISE',sketch:r.spatial.precision==='SKETCH',veryRough:isVeryRough(r.spatial),horizontalUncertaintyMetres:r.spatial.horizontalUncertaintyMetres,
       grade:grade?.value??null,gradeValue:grade?.value??null,gradeSystem:grade?.system??null,
       ...(r.ratings?{ratings:r.ratings,gradeSource:r.ratings.grade.status,communityVotes:r.ratings.grade.voters,

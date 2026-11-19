@@ -47,7 +47,7 @@ describe('container opening and closing at screen fit',()=>{
    parkingBounds:[[-9.03,38.01],[-8.97,38.02]]};
   const child:HierarchyPlace={placeId:'child',parentPlaceId:place.placeId,name:'Rock',kind:'BOULDER',location:{coordinates:[-9,38]}};
   const viewport={west:-10,south:37,east:-8,north:39,containerScreen:screen};
-  const selection=placeSelection(place as Parameters<typeof placeSelection>[0])!,access=accessSelection(place as Parameters<typeof accessSelection>[0],[])!;
+  const selection=placeSelection(place as Parameters<typeof placeSelection>[0])!,access=accessSelection(place as Parameters<typeof accessSelection>[0])!;
   expect(selection.node.containerBounds).toEqual(access.node.containerBounds);expect(selection.intent).toBe('access');
   const steps=containerZoomSteps(access.node.containerBounds!,screen)!;
   expect(isMapContainerOpen(place,steps.close,undefined,viewport)).toBe(false);

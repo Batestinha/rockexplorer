@@ -1,13 +1,22 @@
 import type {Map as LibreMap} from 'maplibre-gl';
 import {MAP_PLACE_EXPANSION_ZOOMS,type MapNodeV1,type MapNodeViewportBoundsV1,type HierarchyPlace} from './hierarchy.js';
 import type {FootprintPlace} from './container-footprints.js';
-import type {ExplorerAccess} from './access-presentation.js';
 import {containerBoundsCenter,containerZoomSteps,containerOpeningBounds,type ContainerScreen} from './container-zoom.js';
 const COMPACT_MAP_QUERY='(max-width:800px), (max-width:1000px) and (max-height:500px)';
 type FitPadding={left:number;right:number;top:number;bottom:number};
 function fitPadding(width:number,height:number,mobile:boolean,bottom:number,chromeTop=0):FitPadding{
   return mobile?{left:24,right:24,top:Math.max(40,chromeTop+12),bottom:Math.min(bottom+24,height*.45)}:
     {left:72,right:Math.min(440,width*.4),top:88,bottom:72};
+}
+/** Pixels of the map's right edge covered by the workspace's open side panel. Phones use a bottom sheet instead (0).
+ * Every renderer passes its map element, so 2D, Google and 3D clear the same panel. */
+export function mapPanelRightInset(element:Element|null|undefined):number{
+  if(!element||typeof window==='undefined'||window.matchMedia(COMPACT_MAP_QUERY).matches)return 0;
+  const panel=element.closest?.('.rockexplorer-workspace')?.querySelector<HTMLElement>('[data-explorer-panel-host]:not([hidden])');
+  if(!panel)return 0;
+  const map=element.getBoundingClientRect(),side=panel.getBoundingClientRect();
+  if(!(side.width>0&&side.height>0)||side.left>=map.right||side.right<=map.left||side.bottom<=map.top||side.top>=map.bottom)return 0;
+  return Math.max(0,Math.min(map.width,map.right-side.left));
 }
 function framing(map:LibreMap,bottomInset?:number){
   const canvas=map.getCanvas(),mobile=window.matchMedia(COMPACT_MAP_QUERY).matches;
@@ -44,9 +53,10 @@ export function mapHierarchyViewport(map:LibreMap,_places:readonly (HierarchyPla
 export function containerExploreMaximumZoom(kind:keyof typeof MAP_PLACE_EXPANSION_ZOOMS){
   return kind==='SEARCH_AREA'?18:Math.min(18,MAP_PLACE_EXPANSION_ZOOMS[kind]+2);
 }
-/** Build the same click target for every adapter, including multipart boundaries. The declared container
- * footprint and linked parkings govern a sector's single opening boundary. */
-export function containerSelection(place:FootprintPlace,accessPoints:readonly [number,number][]=[]){
+/** Build the same click target for every adapter, including multipart boundaries. The container's opening box
+ * (container-zoom.ts containerOpeningBounds: outline, sector parkings, child containers) is the whole frame, so the
+ * camera lands where the container and every container above it are open. Adapters pass no extra points. */
+export function containerSelection(place:FootprintPlace){
   if(place.kind==='BOULDER'||place.kind==='CLIMBING_FACILITY')return undefined;
   const bounds=containerOpeningBounds(place);
   if(!bounds)return undefined;
@@ -55,14 +65,12 @@ export function containerSelection(place:FootprintPlace,accessPoints:readonly [n
     point:[(west+east)/2,(south+north)/2],bounds:[[west,south],[east,north]],
     containerBounds:[[west,south],[east,north]],
     immediateMemberCount:1,underlyingPlaceCount:1,children:[],nextExpansionZoom:Math.floor(MAP_PLACE_EXPANSION_ZOOMS[place.kind])+1};
-  const framed=includeAccessBounds(node,accessPoints,place.kind==='SECTOR'?Infinity:ACCESS_FRAME_REACH_METRES),[[w,s],[e,n]]=framed.bounds;
-  return {node:place.kind==='SECTOR'?{...framed,containerBounds:framed.bounds}:framed,
-    ...(place.kind==='SECTOR'?{intent:'access' as const}:{}),maximumZoom:w!==e||s!==n?22:containerExploreMaximumZoom(place.kind)};
+  return {node,...(place.kind==='SECTOR'?{intent:'access' as const}:{}),maximumZoom:west!==east||south!==north?22:containerExploreMaximumZoom(place.kind)};
 }
 /** Locate an offscreen object at this neighbourhood scale. Visible objects retain their zoom. */
 export const OBJECT_SELECTION_ZOOM=16;
-export function placeSelection(place:FootprintPlace,accessPoints:readonly [number,number][]=[]):({node:MapNodeV1;maximumZoom:number}&MapExploreOptions)|undefined{
-  if(place.kind!=='BOULDER'&&place.kind!=='CLIMBING_FACILITY')return containerSelection(place,accessPoints);
+export function placeSelection(place:FootprintPlace):({node:MapNodeV1;maximumZoom:number}&MapExploreOptions)|undefined{
+  if(place.kind!=='BOULDER'&&place.kind!=='CLIMBING_FACILITY')return containerSelection(place);
   const coordinate=place.location??place.labelPoint;if(!coordinate)return undefined;
   const point=coordinate.coordinates as [number,number];if(!point.every(Number.isFinite))return undefined;
   const node:MapNodeV1={kind:'PLACE',key:`place:${place.placeId}`,placeId:place.placeId,point,bounds:[point,point],
@@ -70,14 +78,12 @@ export function placeSelection(place:FootprintPlace,accessPoints:readonly [numbe
   return {node,maximumZoom:OBJECT_SELECTION_ZOOM,intent:'select' as const};
 }
 export type MapExploreOptions={fitBounds?:boolean;maximumZoom?:number;bottomInset?:number;direction?:'open'|'close';intent?:'select'|'open'|'overview'|'access'};
-/** An explicit Approach-tab click. Undefined points mean its access is still loading. */
-export type AccessCameraRequest={key:string|number;placeId:string;place?:FootprintPlace|undefined;points:readonly [number,number][]|undefined};
-/** Frame the whole sector and all its parkings, even when a parking lies far away.
- * Sector selection uses this same frame, including when it needs to zoom out. */
-export function accessSelection(place:FootprintPlace,points:readonly [number,number][]){
+/** An explicit Approach-tab click. It frames the same owner box as opening the sector. */
+export type AccessCameraRequest={key:string|number;placeId:string;place?:FootprintPlace|undefined};
+/** Frame the whole sector and all its parkings, even when a parking lies far away: the sector's opening box. */
+export function accessSelection(place:FootprintPlace){
   const selection=containerSelection(place);if(!selection)return undefined;
-  const node=includeAccessBounds(selection.node,points,Infinity);
-  return {...selection,node:{...node,containerBounds:node.bounds},intent:'access' as const};
+  return {...selection,intent:'access' as const};
 }
 /** Keep a visible object in context; pan only enough to clear the detail panel. */
 export function focusMapObject(map:LibreMap,point:[number,number],bottomInset?:number){
@@ -88,13 +94,6 @@ export function focusMapObject(map:LibreMap,point:[number,number],bottomInset?:n
   const x=Math.min(Math.max(pixel.x,padding.left),canvas.clientWidth-padding.right),y=Math.min(Math.max(pixel.y,padding.top),canvas.clientHeight-padding.bottom);
   if(Math.abs(pixel.x-x)>.5||Math.abs(pixel.y-y)>.5)map.panBy([pixel.x-x,pixel.y-y],{duration:300});
 }
-/** The access a container open keeps in view: every parking and the start of every approach line, not
- * the lines themselves, since a winding trail must not push the frame out. Pass the container's own access. */
-export function accessFramePoints(access:Pick<ExplorerAccess,'parkings'|'lines'>|undefined):[number,number][]{
-  if(!access)return [];
-  return [...access.parkings.map(parking=>parking.coordinate),
-    ...access.lines.flatMap(line=>line.coordinates.length?[line.coordinates[0]!]:[])];
-}
 /** A container opens two discrete steps before its full-screen fit boundary.
  * Closing uses the preceding step. Point-only containers retain a
  * bounded fallback; collision groups still open at their first split. */
@@ -104,10 +103,12 @@ export function exploreMapNode(map:LibreMap,node:MapCameraNode,options:MapExplor
   if(options.intent==='select'){focusMapObject(map,node.point,options.bottomInset);return;}
   const container=node.kind==='PLACE'||Boolean(node.area)||options.fitBounds===true;
   if(container){const bounds=node.containerBounds??node.bounds,steps=containerZoomSteps(bounds,mapContainerScreen(map,options.bottomInset));
+    // Same zoom as the opening rule (whole map width); only the centre moves clear of a desktop side panel.
+    const offset:[number,number]=[-mapPanelRightInset(map.getContainer())/2,-(options.bottomInset??0)/2];
     if(steps){map.easeTo({center:containerBoundsCenter(bounds),zoom:options.direction==='close'?Math.max(0,Math.min(steps.close,map.getZoom()-.25)):options.intent==='overview'?steps.fitStep:options.intent==='access'?steps.open:Math.max(map.getZoom(),steps.open),
-      offset:[0,-(options.bottomInset??0)/2],duration:350});return;}
+      offset,duration:350});return;}
     const fallback=Math.min(node.nextExpansionZoom,options.maximumZoom??node.nextExpansionZoom);
-    map.easeTo({center:node.point,zoom:options.direction==='close'?Math.max(0,Math.min(fallback-.25,map.getZoom()-.25)):options.intent==='overview'||options.intent==='access'?fallback:Math.max(map.getZoom(),fallback),offset:[0,-(options.bottomInset??0)/2],duration:350});return;}
+    map.easeTo({center:node.point,zoom:options.direction==='close'?Math.max(0,Math.min(fallback-.25,map.getZoom()-.25)):options.intent==='overview'||options.intent==='access'?fallback:Math.max(map.getZoom(),fallback),offset,duration:350});return;}
   const [[west,south],[east,north]]=node.bounds,{canvas,mobile,bottom,padding}=framing(map,options.bottomInset);
   const maximumZoom=options.maximumZoom??node.nextExpansionZoom;
   if(west===east&&south===north){
@@ -117,17 +118,4 @@ export function exploreMapNode(map:LibreMap,node:MapCameraNode,options:MapExplor
   const camera=map.cameraForBounds([[west,south],[east,north]],{padding,maxZoom:maximumZoom});
   if(!camera)return;
   map.easeTo({...camera,zoom:options.intent==='overview'?(camera.zoom??map.getZoom()):Math.max(map.getZoom(),camera.zoom??map.getZoom(),node.nextExpansionZoom),duration:350});
-}
-
-/** Container framing includes its access points, independent of either adapter. */
-/** Access farther than this from the container is not framed: one misplaced parking must not zoom an open far out
- * (it still shows on the map). 1e, 2026-11-10. */
-export const ACCESS_FRAME_REACH_METRES=3000;
-export function includeAccessBounds(node:MapNodeV1,points:readonly [number,number][],reachMetres=ACCESS_FRAME_REACH_METRES):MapNodeV1{
- const [[w0,s0],[e0,n0]]=node.bounds;let [[w,s],[e,n]]=node.bounds;
- for(const [x,y] of points){if(!Number.isFinite(x)||!Number.isFinite(y))continue;
-  const dx=Math.max(w0-x,0,x-e0)*111_320*Math.cos(y*Math.PI/180),dy=Math.max(s0-y,0,y-n0)*111_320;
-  if(Math.hypot(dx,dy)>reachMetres)continue;
-  w=Math.min(w,x);s=Math.min(s,y);e=Math.max(e,x);n=Math.max(n,y);}
- return {...node,bounds:[[w,s],[e,n]]};
 }

@@ -102,7 +102,7 @@ export function MapView(props:MapViewProps){
   const selectionNode=useMemo(()=>{
     if(accessRequest){
       const place=accessRequest.place??props.hierarchyPlaces?.find(place=>place.placeId===accessRequest.placeId);
-      return place&&accessRequest.points!==undefined?accessSelection(place,accessRequest.points):undefined;
+      return place?accessSelection(place):undefined;
     }
     if(props.selectionNode)return props.selectionNode;
     if(selectionKey!==props.selectedId)return undefined;

@@ -14,6 +14,12 @@ import {DisciplineMixSchema,type DisciplineMix} from '../map/discipline-mix.js';
  * remain in their applications and never constrain this active representation. */
 export const ClimbingEditorPlaceKindSchema=z.enum(['REGION','AREA','SECTOR','SEARCH_AREA','PLACE','CLIFF','CLIMBING_FACILITY','BOULDER']);
 export const ParkingBoundsSchema=z.tuple([z.tuple([z.number().finite(),z.number().finite()]),z.tuple([z.number().finite(),z.number().finite()])]);
+/** The owner's map-record opening fields (container-zoom.ts containerOpeningBounds). Every application reads a place's
+ * explorer details through this one function, so RockDB and Rockdev open containers from the same box. */
+export function placeOpeningFields(details:Record<string,unknown>|undefined):{parkingBounds?:[[number,number],[number,number]];openingBounds?:[[number,number],[number,number]]}{
+  const parking=ParkingBoundsSchema.safeParse(details?.parkingBounds).data,opening=ParkingBoundsSchema.safeParse(details?.openingBounds).data;
+  return {...(parking?{parkingBounds:parking}:{}),...(opening?{openingBounds:opening}:{})};
+}
 const Revision=z.number().int().nonnegative().safe();
 const Management=z.object({renameMode:z.literal('DIRECT'),deletion:z.union([
   z.object({status:z.literal('ALLOWED'),blockers:z.tuple([])}).strict(),
@@ -25,14 +31,14 @@ const Common={placeId:RecordIdSchema,name:z.string().min(1).max(240),parentPlace
   createdAt:z.null(),updatedAt:z.string().datetime({offset:true}),record:ClimbingRecordSchema,
   characteristics:z.array(ClimbingCharacteristicReadSchema).max(32),
   prospect:z.object({origin:z.enum(['MANUAL','CANDIDATE']),areaType:z.null(),foundBoulders:z.number().int().nonnegative(),target:z.enum(['BOULDERS','CLIFFS'])}).strict().optional(),
-  parkingBounds:ParkingBoundsSchema.optional(),sketch:z.boolean().optional(),facility:FacilityDetailsSchema.optional(),protectionStyle:ProtectionStyleSchema.optional(),disciplineMix:DisciplineMixSchema.optional()};
+  parkingBounds:ParkingBoundsSchema.optional(),openingBounds:ParkingBoundsSchema.optional(),sketch:z.boolean().optional(),facility:FacilityDetailsSchema.optional(),protectionStyle:ProtectionStyleSchema.optional(),disciplineMix:DisciplineMixSchema.optional()};
 export type ClimbingEditorPlaceCommon={placeId:string;name:string;parentPlaceId:string|null;depth:number;
   lifecycle:ClimbingRecord['stage'];source:'ROCKEXPLORER';aggregateRevision:number;geometryRevision:number;
   management:{renameMode:'DIRECT';deletion:{status:'ALLOWED';blockers:[]}|{status:'BLOCKED';blockers:['ALREADY_DELETED']}};
   createdAt:null;updatedAt:string;record:ClimbingRecord;characteristics:CharacteristicReadValue[];
   /** The position is only the arrangement of a guide's sketch around an anchor: drawn so, not surveyed. */
   prospect?:{origin:'MANUAL'|'CANDIDATE';areaType:null;foundBoulders:number;target:'BOULDERS'|'CLIFFS'}|undefined;
-  parkingBounds?:[[number,number],[number,number]]|undefined;sketch?:boolean|undefined;facility?:FacilityDetails|undefined;protectionStyle?:ProtectionStyle|undefined;disciplineMix?:DisciplineMix|undefined};
+  parkingBounds?:[[number,number],[number,number]]|undefined;openingBounds?:[[number,number],[number,number]]|undefined;sketch?:boolean|undefined;facility?:FacilityDetails|undefined;protectionStyle?:ProtectionStyle|undefined;disciplineMix?:DisciplineMix|undefined};
 export type ClimbingEditorPlace=ClimbingEditorPlaceCommon&(
   {kind:'REGION'|'AREA'|'SECTOR'|'SEARCH_AREA'|'PLACE'|'CLIFF'|'CLIMBING_FACILITY';labelPoint:ClimbingRecord['spatial']['point'];
     footprint:ClimbingRecord['spatial']['footprint'];
@@ -141,7 +147,7 @@ export class ClimbingEditorPlacesIndex{
       ...(r.kind==='SEARCH_AREA'?{prospect:{origin:'MANUAL' as const,areaType:null,foundBoulders:r.searchArea?.consumption?.outcome==='SUCCEEDED'&&r.searchArea.consumption.placeKind==='BOULDER'?1:0,target:r.searchArea?.target==='CLIFF'?'CLIFFS' as const:'BOULDERS' as const}}:{}),
       ...(r.spatial.precision==='SKETCH'?{sketch:true}:{}),
       disciplineMix:this.index.disciplineMix(r.id),
-      ...(item.details.parkingBounds?{parkingBounds:item.details.parkingBounds}:{}),
+      ...placeOpeningFields(item.details),
       ...(r.kind==='CLIFF'?{protectionStyle:item.details.protectionStyle}:{}),...(r.facility?{facility:r.facility}:{}),
       management:{renameMode:'DIRECT',deletion:r.stage==='ARCHIVED'?{status:'BLOCKED',blockers:['ALREADY_DELETED']}:{status:'ALLOWED',blockers:[]}}};
     const result=ClimbingEditorPlaceSchema.parse(physical(r)?{...common,kind:'BOULDER',featureKind:r.kind,location:r.spatial.point,

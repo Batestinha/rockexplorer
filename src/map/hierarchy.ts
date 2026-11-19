@@ -12,6 +12,8 @@ export type HierarchyPlace={placeId:string;parentPlaceId:string|null;name:string
   footprint?:GeoJSON.Geometry|null|undefined;
   /** Bounds of all active linked parkings, computed once in the owner index. */
   parkingBounds?:[[number,number],[number,number]]|undefined;
+  /** The owner's opening box: outline, sector parkings and every child container's box (container-zoom.ts). */
+  openingBounds?:[[number,number],[number,number]]|undefined;
   /** The position is only a guide sketch's arrangement around an anchor: drawn so, but not surveyed. */
   sketch?:boolean|undefined;
   facility?:FacilityDetails|undefined;

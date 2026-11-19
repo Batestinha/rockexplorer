@@ -164,7 +164,7 @@ try{
       parkingBounds:[[-8.004,39.598],[-8.004,39.598]],footprint:{type:'Polygon',coordinates:[[[-8.002,39.599],[-7.998,39.599],[-7.998,39.601],[-8.002,39.599]]]}};
     const boulder={placeId:'zoom-boulder',name:'Boulder',kind:'BOULDER',parentPlaceId:'zoom-sector',location:{coordinates:[-8,39.6]}};
     const places=[sector,boulder],ids=new Set(places.map(p=>p.placeId));
-    const {node,intent}=containerSelection(sector,[[-8.004,39.598]]);
+    const {node,intent}=containerSelection(sector);
     const fits=()=>{const {clientWidth:w,clientHeight:h}=map.getCanvas();
       return [[-8.004,39.598],[-8.002,39.599],[-7.998,39.599],[-7.998,39.601],[-8.002,39.601]].map(p=>map.project(p)).every(p=>p.x>=-.01&&p.x<=w+.01&&p.y>=-.01&&p.y<=h+.01);};
     map.jumpTo({center:[-8,39.6],zoom:15});

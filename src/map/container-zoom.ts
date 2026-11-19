@@ -1,6 +1,9 @@
 import {geometryBounds} from './primitives.js';
 export type ContainerBounds=readonly [readonly [number,number],readonly [number,number]];
-export type ContainerScreen={width:number;height:number;bearing?:number|undefined};
+/** The map area a container fits into. `rightInset` is the width of a side panel covering the map's right edge:
+ * container cameras pan their frame clear of it, while opening thresholds keep using the whole map, so closing the
+ * panel never closes what is on screen. */
+export type ContainerScreen={width:number;height:number;bearing?:number|undefined;rightInset?:number|undefined};
 /** The discrete camera step used when opening or closing a container. */
 export const CONTAINER_ZOOM_STEP=.25;
 const MAX_ZOOM=22;
@@ -33,20 +36,35 @@ export function containerBoundsCenter(bounds:ContainerBounds):[number,number]{
 }
 export function containerCamera(node:{bounds:ContainerBounds;containerBounds?:ContainerBounds|undefined;nextExpansionZoom?:number|null|undefined},screen:ContainerScreen,direction:'open'|'close'='open',maximumZoom=22,currentZoom?:number){
   const bounds=node.containerBounds??node.bounds,steps=containerZoomSteps(bounds,screen);
-  if(steps)return {center:containerBoundsCenter(bounds),zoom:direction==='close'?Math.max(0,Math.min(steps.close,currentZoom===undefined?steps.close:currentZoom-CONTAINER_ZOOM_STEP)):Math.max(currentZoom??0,steps.open)};
+  const target=(zoom:number)=>({center:panelClearCenter(containerBoundsCenter(bounds),zoom,screen),zoom});
+  if(steps)return target(direction==='close'?Math.max(0,Math.min(steps.close,currentZoom===undefined?steps.close:currentZoom-CONTAINER_ZOOM_STEP)):Math.max(currentZoom??0,steps.open));
   if(node.nextExpansionZoom===undefined||node.nextExpansionZoom===null)return undefined;
   const fallback=Math.min(maximumZoom,node.nextExpansionZoom);
-  return {center:containerBoundsCenter(bounds),zoom:direction==='close'?Math.max(0,Math.min(fallback-CONTAINER_ZOOM_STEP,currentZoom===undefined?fallback:currentZoom-CONTAINER_ZOOM_STEP)):Math.max(currentZoom??0,fallback)};
+  return target(direction==='close'?Math.max(0,Math.min(fallback-CONTAINER_ZOOM_STEP,currentZoom===undefined?fallback:currentZoom-CONTAINER_ZOOM_STEP)):Math.max(currentZoom??0,fallback));
+}
+/** The camera centre that shows `center` in the middle of the map area left of a side panel, at `zoom`.
+ * Web Mercator on a map turned to `bearing` (degrees clockwise from north at the top of the screen). */
+export function panelClearCenter(center:[number,number],zoom:number,screen:Pick<ContainerScreen,'bearing'|'rightInset'>):[number,number]{
+  const inset=screen.rightInset??0;if(!(inset>0)||!Number.isFinite(zoom))return center;
+  // The visible area's middle lies inset/2 pixels left of the map's middle; turn that screen offset into world pixels.
+  const angle=(screen.bearing??0)*Math.PI/180,dx=-inset/2,scale=512*2**zoom;
+  const x=(center[0]+180)/360*scale-dx*Math.cos(angle),y=mercatorY(center[1])*scale-dx*Math.sin(angle);
+  return [(((x/scale*360-180)+540)%360)-180,Math.atan(Math.sinh(Math.PI*(1-2*y/scale)))*180/Math.PI];
 }
 
-/** Sector opening and the Approaches action frame the same complete sector and
- * linked parkings. The owner supplies these four numbers with its map record. */
+export type OpeningBox=[[number,number],[number,number]];
+const unionBox=(a:OpeningBox|undefined,b:OpeningBox|undefined):OpeningBox|undefined=>!a?b:!b?a:
+  [[Math.min(a[0][0],b[0][0]),Math.min(a[0][1],b[0][1])],[Math.max(a[1][0],b[1][0]),Math.max(a[1][1],b[1][1])]];
+/** The one box a container opens at, frames on selection and frames on the Approaches action.
+ * The owner supplies it with its map record (`openingBounds`): the container's own outline, its sector parkings and
+ * the boxes of all its child containers. A parent's box therefore always holds its children's, so a parent is open
+ * whenever a child is, and framing a sector with its parkings never closes the area above it (user 2026-11-19).
+ * Older records without `openingBounds` use the outline plus a sector's `parkingBounds`. */
 export function containerOpeningBounds(place:{kind:string;footprint?:GeoJSON.Geometry|null|undefined;
   labelPoint?:{coordinates:[number,number]}|null|undefined;location?:{coordinates:[number,number]}|null|undefined;
-  parkingBounds?:[[number,number],[number,number]]|undefined}):[[number,number],[number,number]]|undefined{
+  parkingBounds?:OpeningBox|undefined;openingBounds?:OpeningBox|undefined}):OpeningBox|undefined{
   const box=geometryBounds(place.footprint??{type:'Point',coordinates:place.labelPoint?.coordinates??place.location?.coordinates});
-  if(!box)return undefined;
-  const parking=place.kind==='SECTOR'?place.parkingBounds:undefined;
-  return parking?[[Math.min(box[0],parking[0][0]),Math.min(box[1],parking[0][1])],
-    [Math.max(box[2],parking[1][0]),Math.max(box[3],parking[1][1])]]:[[box[0],box[1]],[box[2],box[3]]];
+  const own:OpeningBox|undefined=box?[[box[0],box[1]],[box[2],box[3]]]:undefined;
+  return unionBox(unionBox(own,place.kind==='SECTOR'?validBox(place.parkingBounds):undefined),validBox(place.openingBounds));
 }
+const validBox=(box:OpeningBox|undefined)=>box&&[...box[0],...box[1]].every(Number.isFinite)&&box[0][0]<=box[1][0]&&box[0][1]<=box[1][1]?box:undefined;

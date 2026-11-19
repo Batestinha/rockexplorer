@@ -20,10 +20,10 @@ describe('zoom-driven container overlays',()=>{
  it.each(['REGION','AREA','SECTOR','SEARCH_AREA'] as const)('shares %s click framing and active polygon colors across adapters',kind=>{
   const selected=place('selected',kind,null);
   selected.footprint={type:'MultiPolygon',coordinates:[[[[-9.1,38],[-9,38],[-9,38.1],[-9.1,38]]],[[[-8.9,38],[-8.8,38],[-8.8,38.1],[-8.9,38]]]]};
-  const selection=containerSelection(selected,[[-9.12,37.99]]);
-  // Every container frames the access points its adapter passes (2026-11-10; sectors only before), within 3 km.
-  expect(selection?.node.bounds).toEqual([[-9.12,37.99],[-8.8,38.1]]);
+  // Every container frames the owner's opening box: its outline plus the access of everything inside it (2026-11-19).
   expect(containerSelection(selected)?.node.bounds).toEqual([[-9.1,38],[-8.8,38.1]]);
+  const selection=containerSelection({...selected,openingBounds:[[-9.12,37.99],[-9.12,37.99]]});
+  expect(selection?.node.bounds).toEqual([[-9.12,37.99],[-8.8,38.1]]);
   expect(selection?.maximumZoom).toBe(22);
   const colors={REGION:'#7C3AED',AREA:'#06B6D4',SECTOR:'#E11D48'};
   for(const zoom of [6,13,15,18,6]){
@@ -74,7 +74,7 @@ describe('zoom-driven container overlays',()=>{
  });
 });
 
-import {exploreMapNode,focusMapObject,fittedZoom,accessFramePoints} from '../src/map/selection-camera.js';
+import {exploreMapNode,focusMapObject,fittedZoom} from '../src/map/selection-camera.js';
 import type {Map as LibreMap} from 'maplibre-gl';
 // A map stand-in: cameraForBounds is fittedZoom, which matches MapLibre's on an unrotated map.
 function fakeMap(zoom:number,width=1440,height=900){
@@ -114,10 +114,8 @@ describe('container open framing (user 2026-11-13)',()=>{
   }
  });
  it('opens two steps before the entire sector and parking fit boundary',()=>{
-  const access={parkings:[{id:'p1',name:'P1',coordinate:[-9.03,37.985] as [number,number]},{id:'p2',name:'P2',coordinate:[-8.975,38.02] as [number,number]}],
-   lines:[{id:'a',name:'A',coordinates:[[-9.03,37.985],[-9.2,38.3],[-9,38]] as [number,number][]}]};
-  const selection=containerSelection(sectorAt('big',.004),accessFramePoints(access))!;
-  // Parkings and the approach START frame it; the winding line itself does not push it out.
+  // The owner's parking box frames it (approaches start at a parking); a winding approach line never pushes it out.
+  const selection=containerSelection({...sectorAt('big',.004),parkingBounds:[[-9.03,37.985],[-8.975,38.02]]})!;
   expect(selection.node.bounds).toEqual([[-9.03,37.985],[-8.975,38.02]]);
   const {map,eased}=fakeMap(12);exploreMapNode(map,selection.node,{...selection,fitBounds:true});
   const steps=containerZoomSteps(selection.node.containerBounds!,{width:1440,height:900})!;
@@ -125,7 +123,7 @@ describe('container open framing (user 2026-11-13)',()=>{
   expect(steps.open).toBe(steps.fitStep-.5);
  });
  it('uses the exact sector opening step from either direction; close uses the preceding step',()=>{
-  const selection=containerSelection(sectorAt('s',.002),[[-9.006,37.997]])!;
+  const selection=containerSelection({...sectorAt('s',.002),parkingBounds:[[-9.006,37.997],[-9.006,37.997]]})!;
   const fitted=containerZoomSteps(selection.node.containerBounds!,{width:1440,height:900})!.open;
   const far=fakeMap(6);exploreMapNode(far.map,selection.node,{...selection,fitBounds:true});
   expect(far.eased[0]!.zoom).toBeCloseTo(fitted,6);expect(fitted).toBeGreaterThan(6);
@@ -139,29 +137,31 @@ describe('container open framing (user 2026-11-13)',()=>{
  });
  it('frames every linked parking, including one 20 km away',()=>{
   const near:[number,number]=[-9+1000/(111_320*Math.cos(38*Math.PI/180))+.003,38],far:[number,number]=[-9,38+20_000/111_320];
-  const selection=containerSelection(sectorAt('s',.003),accessFramePoints({parkings:[{id:'n',name:'N',coordinate:near},{id:'f',name:'F',coordinate:far}],lines:[]}))!;
+  const selection=containerSelection({...sectorAt('s',.003),parkingBounds:[[far[0],near[1]],[near[0],far[1]]]})!;
   expect(selection.node.bounds).toEqual([[-9.003,37.997],[near[0],far[1]]]);
  });
  it('fits exactly the borders of a sector without parkings',()=>{
-  const selection=containerSelection(sectorAt('lonely',.003),accessFramePoints({parkings:[],lines:[]}))!;
+  const selection=containerSelection(sectorAt('lonely',.003))!;
   expect(selection.node.bounds).toEqual([[-9.003,37.997],[-8.997,38.003]]);
   const {map,eased}=fakeMap(9);exploreMapNode(map,selection.node,{...selection,fitBounds:true});
   expect(eased[0]!.zoom).toBe(containerZoomSteps(selection.node.bounds,{width:1440,height:900})!.open);
  });
  it('frames a point-only container with its parking, and gives one without any its capped expansion zoom',()=>{
   const point:FootprintPlace={placeId:'pt',kind:'SECTOR',parentPlaceId:null,name:'pt',labelPoint:{coordinates:[-9,38]},location:{coordinates:[-9,38]},footprint:null};
-  const withParking=containerSelection(point,[[-9.01,37.995]])!;
+  const withParking=containerSelection({...point,parkingBounds:[[-9.01,37.995],[-9.01,37.995]]})!;
   expect(withParking.node.bounds).toEqual([[-9.01,37.995],[-9,38]]);
   const framed=fakeMap(8);exploreMapNode(framed.map,withParking.node,{fitBounds:true,maximumZoom:withParking.maximumZoom});
   expect(framed.eased[0]!.zoom).toBe(containerZoomSteps(withParking.node.bounds,{width:1440,height:900})!.open);
-  const alone=containerSelection(point,[])!;
+  const alone=containerSelection(point)!;
   const fixed=fakeMap(8);exploreMapNode(fixed.map,alone.node,{fitBounds:true,maximumZoom:alone.maximumZoom});
   expect(fixed.eased[0]!.zoom).toBe(Math.min(alone.node.nextExpansionZoom!,containerExploreMaximumZoom('SECTOR')));
   expect(fixed.eased[0]!.zoom).toBe(17);
  });
  it('frames access for every container kind, and keeps the shared opening thresholds for unselected containers',()=>{
   const area={...sectorAt('area',.002),kind:'AREA' as const};
-  expect(containerSelection(area,[[-9.01,38]])!.node.bounds).toEqual([[-9.01,37.998],[-8.998,38.002]]);
+  expect(containerSelection({...area,openingBounds:[[-9.01,38],[-9.01,38]]})!.node.bounds).toEqual([[-9.01,37.998],[-8.998,38.002]]);
+  // Only a sector owns parkings directly; an area's access reaches it through its rolled-up opening box.
+  expect(containerSelection({...area,parkingBounds:[[-9.01,38],[-9.01,38]]})!.node.bounds).toEqual([[-9.002,37.998],[-8.998,38.002]]);
   for(const zoom of [MAP_PLACE_EXPANSION_ZOOMS.SECTOR,MAP_PLACE_EXPANSION_ZOOMS.SECTOR+.001]){
    const opened=hierarchyContext(places,undefined,ids,zoom).footprints.map(f=>f.place.placeId);
    expect(opened.includes('s')).toBe(zoom>MAP_PLACE_EXPANSION_ZOOMS.SECTOR);
@@ -176,8 +176,9 @@ describe('container open framing (user 2026-11-13)',()=>{
 
 describe('explicit approach-tab camera',()=>{
  it.each([6,21])('frames the entire sector and every parking from zoom %s',zoom=>{
-  const sector=sectorAt('s',.003),points:[number,number][]=[[-9.02,37.985],[-8.97,38.02],[-9,38.2]];
-  const selection=accessSelection(sector,points)!;
+  const sector={...sectorAt('s',.003),parkingBounds:[[-9.02,37.985],[-8.97,38.2]] as [[number,number],[number,number]]};
+  const selection=accessSelection(sector)!;
+  expect(selection.node.containerBounds).toEqual(placeSelection(sector)!.node.containerBounds);
   expect(selection.node.containerBounds).toEqual([[-9.02,37.985],[-8.97,38.2]]);
   const {map,eased}=fakeMap(zoom);exploreMapNode(map,selection.node,selection);
   const steps=containerZoomSteps(selection.node.bounds,{width:1440,height:900})!;
@@ -185,16 +186,18 @@ describe('explicit approach-tab camera',()=>{
  });
  it('uses the complete multipart sector when there are no parkings',()=>{
   const sector={...sectorAt('multi',.003),footprint:{type:'MultiPolygon' as const,coordinates:[sectorAt('a',.003).footprint!.coordinates,[[[-9.1,38.1],[-9.09,38.1],[-9.09,38.11],[-9.1,38.1]]]]}};
-  const selection=accessSelection(sector,[])!;
+  const selection=accessSelection(sector)!;
   expect(selection.node.bounds).toEqual([[-9.1,37.997],[-8.997,38.11]]);
   const {map,eased}=fakeMap(21);exploreMapNode(map,selection.node,selection);
   expect(eased[0]!.zoom).toBe(containerZoomSteps(selection.node.bounds,{width:1440,height:900})!.fitStep-.5);
  });
  it('frames a point-only sector with parking and ignores invalid parking positions',()=>{
-  const sector={...sectorAt('point',.003),footprint:null};
-  const selection=accessSelection(sector,[[-9.01,37.99],[NaN,38]])!;
+  const sector={...sectorAt('point',.003),footprint:null,parkingBounds:[[-9.01,37.99],[-9.01,37.99]] as [[number,number],[number,number]]};
+  const selection=accessSelection(sector)!;
   expect(selection.node.bounds).toEqual([[-9.01,37.99],[-9,38]]);
   const {map,eased}=fakeMap(21);exploreMapNode(map,selection.node,selection);
   expect(eased[0]!.zoom).toBe(containerZoomSteps(selection.node.bounds,{width:1440,height:900})!.fitStep-.5);
+  // A malformed box is ignored as a whole: the sector keeps its own point.
+  expect(accessSelection({...sector,parkingBounds:[[-9.01,37.99],[NaN,38]]})!.node.bounds).toEqual([[-9,38],[-9,38]]);
  });
 });
