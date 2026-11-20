@@ -1564,6 +1564,62 @@ by 18 m with every rating UNKNOWN. Praia da Adraga's guide gives the parking and
      Arribas Direitas, Praia da Aroeira and Praia da Adraga, on desktop and phone.
 - **Rollout.** Core, owner and the apps' vendoring; no migration.
 
+## The record panel shows what each entity is about — 2026-11-20 (2.7.0)
+
+The user, 2026-11-20: the panel was "identical for a boulder, a sector, an area, a region, a gym", which "doesn't make sense";
+what one wants first is "for climbs the corresponding topos, for rocks all the topos it has, for sectors the approach". History
+was never filled by the contract, so it goes; Overview becomes Details and is not first for climbs and rocks. The apps were also
+still "unnecessarily different" around the panel. Plan approved by the user (032a79's record-panel overhaul).
+
+`src/climbing/record-sections.ts` decides each record's sections, in order; a section appears only when it has content, and the
+panel opens on the first one shown:
+
+| Record | Sections |
+|---|---|
+| Problem, route, pitch | Topo (its topos, description and characteristic tags; a route's length, protection and pitches) · Details · Sources |
+| Boulder, cliff | Topos (each topo with its climbs, then "Not on a topo yet"; without any topo: Problems / Routes) · Details · Sources |
+| Sector | Parking and Approach · Boulders / Cliffs / Boulders and cliffs · Details · Sources |
+| Area, region | Sectors / Areas · Details · Sources |
+| Gym, parking, approach, path segment, scouting area | Details · Sources |
+
+Climbs and rocks no longer repeat their sector's approach (the user's table). Details holds the description, every qualified
+statement except, for a sector, how it is reached (that stays with its approaches), the ratings breakdown, coordinates, a gym's
+facts, a parking's route button, an approach's walk, and the ascent history: the 40 Cabo da Roca routes' `information.history`
+OPENED entries read "Aberta por Yolanda Safont, Paulo Roxo em 24/04/1999", each statement once (`AscentHistory`, with the
+history and first-ascent unverified marks). The header counts a place's climbs and shows a climb's quality beside its grade.
+Every unverified mark stays at its field; the summary is at the top of every section, the notes in Sources.
+
+Keys: `climbing`, `access`, `places`, `details`, `sources`. `normalizeRecordSection(key, view)` maps `media` to `climbing`, and
+`overview`, `history` or a key the record does not show to its first section, so saved links keep working.
+`normalizePlaceSection` (no view) returns undefined for those, meaning "the first section". Section buttons carry
+`data-section`. Applications put their own content into `RecordDetails content={{details:…}}` (which keeps that section shown)
+and their record actions into `RecordNavigation actions`. Both apps use `useRecordSection` (a new record opens on its first
+section; Back restores the earlier one) and `recordPanelBackLabel` (Back only when there is somewhere to go back to: "Back to
+<name>", "Back to results", "Back to list"; opened from the map, Close returns to it).
+
+The panel also read differently per app (032a79's step-0 probe of both live apps, 11-20): the same English keys were translated by
+each app's dictionary first ("Sources": RockDB "Fontes", Rockdev "Origens"; "History": "Histórico" / "História"), and Rockdev always
+showed "Back to map". From 2.7.0, in Portuguese the core's own wording wins and an application's dictionary only fills what the core
+lacks; credit labels such as "Source document" are translated too. The panels also used different fonts (Rockdev served Noto
+Sans; RockDB 404'd it, so its browsers fell back to the system font although the shared antd theme already named Noto Sans).
+Decided 11-20 (the user's default, via e7): the core ships the interface font (dist/fonts, SIL OFL 1.1) and styles.css declares it
+for both applications.
+
+**Climb rows (the user, 2026-11-20, on a cliff's topo listing only "1 · Baía da cruz"):** every row that lists a climb, on a
+rock's topos, under "Not on a topo yet" and the climb's own topo, shows its name, grade, description and characteristic
+tags, and for a roped climb "bolt condition, gear needed, rope length, etc." (`ClimbRowFacts`: protection, length,
+pitches, bolts, quickdraws, rope length, obligatory and aid grade, the gear to bring, seriousness, the latest stated condition
+of its bolts, belays and anchors, the latest equipment observation), each with its unverified mark. Roped facts already travel
+in `RecordViewV2.children[].roped`. The child's `description`, `characteristics`, `equipment` (information.equipment) and
+`pitchCount` are new optional fields; readers before 2.7.0 refuse them (strict children), so the owner sends them only with
+`CLIMBING_VIEW_CHILD_DETAILS=on:readers-checked:<who/when>` (default off; `setRecordViewChildDetails`), once RockDB, Rockdev
+and Rockdev's saved offline vaults run 2.7.0. The API service receives it through ops/climbing/compose.yaml (the operator
+builds no views); it is read at start-up, so a flip takes effect when the API is recreated. No record or change sequence moves
+at the flip, and no reader needs a resync: RockDB and Rockdev fetch record views per request (no-store), Rockdev re-saves a
+view each time it is opened online and RockDB's saved places refresh on their next download. Rockingest loads no record views
+(e7). Live 11-20: 42 of 51 routes carry characteristics, 41 gear notes, 20 a
+description; 39 of 135 problems a description.
+
 ## Drawn and same-book parkings — 2026-11-20 (2.6.6–2.6.7)
 
 The user, 2026-11-20 ~16:15Z, after ingestion quality checked the 1,025 parking-held climbs against the original pages (none

@@ -8,9 +8,12 @@ import {ChevronRight,Mountain,EllipsisVertical} from 'lucide-react';
 import {useExplorerLanguage} from './ExplorerProvider.js';
 import {CharacteristicTags} from './CharacteristicTags.js';
 import type {ComponentProps} from 'react';
+import {RECORD_SECTION_KEYS,type RecordSection} from './climbing/record-sections.js';
+import {UnverifiedTag} from './UnverifiedPresentation.js';
+import {fieldVerification,type Verification} from './climbing/unverified.js';
 export function SectionNavigation({label,active,items,onChange}:{label:string;active:string;
  items:readonly {key:string;label:ReactNode}[];onChange:(key:string)=>void}){
- return <nav className="rockexplorer-sections" aria-label={label}>{items.map(item=><Button key={item.key}
+ return <nav className="rockexplorer-sections" aria-label={label}>{items.map(item=><Button key={item.key} data-section={item.key}
   type={active===item.key?'primary':'text'} aria-current={active===item.key?'page':undefined} onClick={()=>onChange(item.key)}>{item.label}</Button>)}</nav>;
 }
 export function PlaceBreadcrumb({ancestors,current,onSelect}:{ancestors:readonly {placeId:string;name:string}[];current:string;onSelect:(id:string)=>void}){
@@ -37,6 +40,8 @@ export type ProblemDetailsProps={
  label?:string|undefined;color?:string|undefined;grade?:string|null|undefined;description?:string|undefined;
  references?:readonly ProblemReference[]|undefined;onReference?:((id:string)=>void)|undefined;
  characteristics?:ComponentProps<typeof CharacteristicTags>['values'];badges?:ReactNode;actions?:ReactNode;notice?:ReactNode;onOpen?:(()=>void)|undefined;
+ /** A roped climb's facts at a glance (ClimbRowFacts): protection, length, bolts, rope, gear, equipment condition. */
+ facts?:ReactNode;
  menuActions?:readonly ProblemMenuAction[]|undefined;
  protectionStyle?:ProtectionStyle|undefined;
 };
@@ -48,7 +53,7 @@ export function GradeChip({grade}:{grade:string}){
 /** A problem listed with a topo. variantOfId names the main problem a variant (a sit or stand start, another finish)
  * belongs to: the viewer lists it right after that problem, and a variant with no line of its own says so. */
 export type TopoProblemDetails=ProblemDetailsProps&{id:string;variantOfId?:string|null|undefined};
-export function ProblemDetails({id,name,number,label,color,grade,description,characteristics,badges,actions,notice,onOpen,references,onReference,menuActions,protectionStyle}:ProblemDetailsProps){
+export function ProblemDetails({id,name,number,label,color,grade,description,characteristics,badges,actions,notice,onOpen,references,onReference,menuActions,protectionStyle,facts}:ProblemDetailsProps){
  const {t}=useExplorerLanguage();return <section className="rockexplorer-problem" aria-label={name} data-problem-id={id} data-numbered={Boolean(label??number)}>
   <header>{label??number?<span className="rockexplorer-route-number" style={{borderColor:color??'var(--rd-border)'}}>{label??number}</span>:null}
    {protectionStyle!==undefined?<RopedSymbol protectionStyle={protectionStyle} size={32}/>:null}
@@ -57,26 +62,28 @@ export function ProblemDetails({id,name,number,label,color,grade,description,cha
    {menuActions?.length?<Dropdown trigger={['click']} menu={{items:menuActions.map(({onSelect,...item})=>({...item,onClick:onSelect}))}}>
     <Button className="rockexplorer-problem-menu" type="text" aria-label={t('Actions for {name}',{name})} icon={<EllipsisVertical size={18}/>}/>
    </Dropdown>:null}</header>
-  {description!==undefined||characteristics!==undefined||badges||notice||actions?<div className="rockexplorer-problem-body">
+  {description!==undefined||characteristics!==undefined||badges||notice||actions||facts?<div className="rockexplorer-problem-body">
    {badges?<div className="rockexplorer-problem-badges">{badges}</div>:null}
    {description!==undefined?<Typography.Paragraph className="rockexplorer-problem-description">{description?<ProblemDescription value={description} references={references} onReference={onReference}/>:t('Not recorded')}</Typography.Paragraph>:null}
-   {characteristics!==undefined?<CharacteristicTags values={characteristics}/>:null}{notice}
+   {facts}{characteristics!==undefined?<CharacteristicTags values={characteristics}/>:null}{notice}
    {actions?<div className="rockexplorer-problem-actions">{actions}</div>:null}
   </div>:null}
  </section>;
 }
 
-export const PLACE_SECTION_KEYS=['overview','climbing','access','history','sources'] as const;
-export type PlaceSection=typeof PLACE_SECTION_KEYS[number];
-export function normalizePlaceSection(key:string|null|undefined):PlaceSection{
- return key==='media'?'climbing':PLACE_SECTION_KEYS.includes(key as PlaceSection)?key as PlaceSection:'overview';
+/** The record panel's section keys (record-sections.ts decides which a record shows, and in what order). */
+export const PLACE_SECTION_KEYS=RECORD_SECTION_KEYS;
+export type PlaceSection=RecordSection;
+/** A remembered or linked section key without its record: the current keys pass, "media" is the topo section, and
+ * "overview", "history" or anything unknown is undefined, meaning the record's first section (normalizeRecordSection). */
+export function normalizePlaceSection(key:string|null|undefined):PlaceSection|undefined{
+ return key==='media'?'climbing':PLACE_SECTION_KEYS.includes(key as PlaceSection)?key as PlaceSection:undefined;
 }
-/** Keep every section directly available, including in narrow side panels. */
-export function PlaceSections({kind,active,onChange,extra=[]}:{kind:string;active:string;onChange:(key:string)=>void;extra?:readonly {key:string;label:ReactNode}[]}){
- const {t}=useExplorerLanguage(),items=[{key:'overview',label:t('Overview')},{key:'climbing',label:t('Topos')},
-  {key:'access',label:t('Parking and Approach')},{key:'history',label:t('History')},{key:'sources',label:t('Sources')}];
+/** The record's own sections (recordSections), every one directly available, including in narrow side panels. */
+export function PlaceSections({kind,items,active,onChange,extra=[]}:{kind:string;items:readonly {key:string;label:ReactNode}[];active:string;onChange:(key:string)=>void;extra?:readonly {key:string;label:ReactNode}[]}){
+ const {t}=useExplorerLanguage();
  return <div className="rockexplorer-place-sections" data-kind={kind}>
-  <div className="rockexplorer-place-section-buttons"><SectionNavigation label={t('Place sections')} active={normalizePlaceSection(active)} onChange={onChange} items={items}/></div>
+  <div className="rockexplorer-place-section-buttons"><SectionNavigation label={t('Place sections')} active={active} onChange={onChange} items={items}/></div>
   {extra.length?<div className="rockexplorer-section-actions">{extra.map(item=><Button key={item.key} onClick={()=>onChange(item.key)}>{item.label}</Button>)}</div>:null}
  </div>;
 }
@@ -85,7 +92,9 @@ export function MediaGroups({groups,expanded=false}:{groups:readonly {id:string;
   items={groups.map(g=>({key:g.id,label:<Space wrap><Mountain size={17}/><span>{g.name}</span><Tag>{t('{count} photos',{count:g.count})}</Tag></Space>,children:g.content}))}/>;
 }
 
-type ChildPlace={placeId:string;name:string;kind:string};
+type ChildPlace={placeId:string;name:string;kind:string;
+ /** The child's unverified readings: a marked name carries "Unverified" (2.6.0). */
+ verification?:Verification|undefined};
 const childKinds=['REGION','AREA','SECTOR','SEARCH_AREA','BOULDER','CLIFF','CLIMBING_FACILITY','PROBLEM','ROUTE','PITCH'];
 const childHeadings:Record<string,string>={REGION:'Regions',AREA:'Areas',SECTOR:'Sectors',SEARCH_AREA:'Scouting areas',BOULDER:'Boulders',CLIFF:'Cliffs',CLIMBING_FACILITY:'Climbing gyms',PROBLEM:'Problems',ROUTE:'Routes',PITCH:'Pitches'};
 const childCollator=new Intl.Collator(undefined,{numeric:true,sensitivity:'base'});
@@ -95,7 +104,7 @@ export function PlaceChildList<T extends ChildPlace>({children,onSelect,onHighli
  return <section className="rockexplorer-place-children" aria-label={t('Places inside')} onMouseLeave={()=>onHighlight(undefined)}>
   {childKinds.map(kind=>{const values=children.filter(c=>c.kind===kind).sort((a,b)=>childCollator.compare(a.name,b.name));if(!values.length)return null;
    const open=expanded.has(kind);return <div key={kind}><h5>{t(childHeadings[kind]!)} <Tag>{values.length}</Tag></h5><ul>
-    {(open?values:values.slice(0,12)).map(child=><li key={child.placeId}><Button type="link" onClick={()=>onSelect(child.placeId)} onMouseEnter={()=>onHighlight(child)} onFocus={()=>onHighlight(child)} onBlur={()=>onHighlight(undefined)}>{child.name}</Button></li>)}
+    {(open?values:values.slice(0,12)).map(child=><li key={child.placeId}><Button type="link" onClick={()=>onSelect(child.placeId)} onMouseEnter={()=>onHighlight(child)} onFocus={()=>onHighlight(child)} onBlur={()=>onHighlight(undefined)}>{child.name}</Button><UnverifiedTag entry={fieldVerification(child,'name')}/></li>)}
    </ul>{values.length>12?<Button size="small" type="text" onClick={()=>setExpanded(current=>{const next=new Set(current);if(open)next.delete(kind);else next.add(kind);return next;})}>{open?t('Show fewer'):t('Show all {count}',{count:values.length})}</Button>:null}</div>;})}
  </section>;
 }

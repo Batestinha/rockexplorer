@@ -172,19 +172,14 @@ try{
       await page.goto(app==='rockdev'?dev.base+'/?view=map&place=30000000-0000-4000-8000-000000000099&tab=media&map=-9.09%2C38.44%2C17%2C0':dbBase+'/?view=map&selected='+dbId(3)+'&tab=media&lng=-9.09&lat=38.44&zoom=17',{waitUntil:'networkidle'});
       const host=page.locator('.explorer-panel-host:visible');await page.locator('.rockexplorer-topo-card').nth(1).waitFor();
       const sections=host.locator('.rockexplorer-place-sections').first();
-      assert.deepEqual(await sections.locator('.rockexplorer-place-section-buttons button').allTextContents(),['Overview','Topos','Parking and Approach','History','Sources']);
+      assert.deepEqual(await sections.locator('.rockexplorer-place-section-buttons button').allTextContents(),['Topos','Details','Sources'],'A rock shows its topos, details and sources (2.7.0)');
       assert.equal(await sections.getByRole('button',{name:'Topos',exact:true}).getAttribute('aria-current'),'page','Old media links open the Topos section');
       assert.equal(await sections.locator('select').count(),0);
       assert.equal(await host.getByRole('button',{name:'View topo',exact:true}).count(),0);
       const chooseSection=key=>choosePlaceSection(host,key);
-      for(const section of ['overview','access','history','sources']){
+      for(const section of ['details','sources']){
        await chooseSection(section);
-       assert.equal(await sections.locator('.rockexplorer-place-section-buttons button').nth(['overview','climbing','access','history','sources'].indexOf(section)).getAttribute('aria-current'),'page');
-       if(app==='rockdb'&&section==='access'){
-        await host.getByText('Park clear of the gate.',{exact:true}).waitFor();
-        assert.equal(await host.locator('.explorer-panel-title h4').innerText(),'Fixture boulder','Access stays on the selected rock');
-        assert.equal(await host.getByRole('button',{name:'Parking and Approach · Fixture sector',exact:true}).count(),0);
-       }
+       assert.equal(await sections.locator(`.rockexplorer-place-section-buttons button[data-section="${section}"]`).getAttribute('aria-current'),'page');
       }
       await chooseSection('climbing');await page.locator('.rockexplorer-topo-card').nth(1).waitFor();
       await page.waitForFunction(()=>[...document.querySelectorAll('.rockexplorer-topo img')].length===2&&[...document.querySelectorAll('.rockexplorer-topo img')].every(i=>i.complete&&i.naturalWidth));
@@ -412,9 +407,9 @@ try{
       await page.screenshot({path:proof+'/'+name+'-boulder-details.png'});
       await page.locator('.rockexplorer-topo-routes').getByRole('button',{name:'Fixture problem',exact:true}).first().click();
       await page.locator('.explorer-panel-title').getByRole('heading',{name:'Fixture problem',exact:true}).waitFor();
-      await choosePlaceSection(page.locator('.explorer-panel-host:visible'),'overview');
+      // A climb opens on its topo, with its description and characteristic tags beside it (2.7.0).
+      assert.equal(await page.locator('.explorer-panel-host:visible .rockexplorer-place-section-buttons button[data-section="climbing"]').getAttribute('aria-current'),'page');
       await page.getByText('Start on the low rail. Finish on the rounded lip. See Fixture problem.',{exact:true}).first().waitFor();
-      await choosePlaceSection(page.locator('.explorer-panel-host:visible'),'climbing');
       await page.getByRole('region',{name:'Characteristics'}).getByLabel('Highball · 6 m',{exact:true}).waitFor();
       await page.screenshot({path:proof+'/'+name+'-problem-details.png'});
       await page.getByRole('button',{name:'Previous object',exact:true}).click();

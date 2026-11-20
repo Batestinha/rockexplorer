@@ -94,9 +94,10 @@ export async function exerciseRecordContract({page,app,base,sharp}){
     assert.ok(labels[i].includes(line.name)&&labels[i].includes(line.grade));
     assert.equal(await card.locator('li').nth(i).getAttribute('value'),String(i+1));
   }
-  await details.locator('.rockexplorer-record-children').getByRole('button',{name:'Fixture crack'}).click();
+  // The rock's climbs are listed with its topo; a climb opens on its own topo (2.7.0).
+  await card.getByRole('button',{name:'Fixture crack',exact:true}).first().click();
   const selected=panel.locator('[data-record-id="'+id(6)+'"]');await selected.waitFor();
-  assert.equal(await selected.getAttribute('data-section'),'overview');
+  assert.equal(await selected.getAttribute('data-section'),'climbing');
   const summary=panel.locator('.rockexplorer-record-summary');
   assert.match(await summary.innerText(),/Route/);assert.match(await summary.innerText(),/6a\+/);
   const route=await summary.innerText();

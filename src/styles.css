@@ -1,3 +1,8 @@
+/* The shared interface font: both applications read the same (2.7.0; RockDB served none and fell back to the system font).
+   Noto Sans, SIL Open Font License 1.1 (fonts/NotoSans-OFL.txt). */
+@font-face{font-family:"Noto Sans";src:url("./fonts/NotoSans-UI-Regular.woff2") format("woff2");font-style:normal;font-weight:100 900;font-display:swap}
+@font-face{font-family:"Noto Sans";src:url("./fonts/NotoSans-UI-Italic.woff2") format("woff2");font-style:italic;font-weight:100 900;font-display:swap}
+.rockexplorer-ui-font,.explorer-panel-host,.explorer-detail-panel,.rockexplorer-workspace{font-family:"Noto Sans",ui-sans-serif,system-ui,sans-serif}
 .rockexplorer-list{min-width:0;display:flex;flex-direction:column;gap:12px}
 .rockexplorer-workspace{--explorer-selection:#e1efe6;--rd-surface:#fff;--rd-border:#cbd7ce;--rd-text:#18382c;--rd-secondary:#53675c;--rd-primary:#146345;--rd-primary-text:#fff;--explorer-top:68px;--explorer-right:12px;--explorer-bottom:12px;--rd-inset-top:var(--explorer-top);--rd-inset-left:12px;--rd-inset-right:var(--explorer-right);position:relative;height:100%;min-height:0;overflow:hidden;color:var(--rd-text);background:var(--rd-surface)}
 :root[data-theme=dark] .rockexplorer-workspace{--explorer-selection:#294b38;--rd-surface:#172820;--rd-border:#496355;--rd-text:#e4eee8;--rd-secondary:#b4c7bc;--rd-primary:#83d6aa;--rd-primary-text:#10271b}
@@ -508,3 +513,7 @@
 .rockexplorer-unverified-tag{border-style:dashed;border-color:#9a6b00;color:#7a5300;background:transparent}
 .rockexplorer-unverified-notes ul{margin:0;padding-left:1.2em}
 .rockexplorer-unverified-notes q{font-style:italic}
+/* A roped climb's facts at a glance on every row that lists it (2.7.0). */
+.rockexplorer-climb-facts{display:grid;gap:2px;margin:2px 0 4px;font-size:13px;color:var(--rd-secondary,inherit)}
+.rockexplorer-climb-facts p{margin:0}
+.rockexplorer-climb-facts-line{font-variant-numeric:tabular-nums}

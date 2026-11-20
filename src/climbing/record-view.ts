@@ -3,6 +3,8 @@ import {z} from 'zod';
 import {ClimbingRecordSchema,MediaReferenceSchema,RecordIdSchema,ClimbingKindSchema,type ClimbingRecord} from './model.js';
 import {RopedClimbSchema} from './roped-model.js';
 import {VerificationSchema,type Verification} from './unverified.js';
+import {CharacteristicMutationValueSchema} from './characteristics.js';
+import {EquipmentConditionSchema} from './record-information.js';
 
 export const EXPLORER_RECORD_LIMIT=50000;
 export const ROCKSUITE_CONTRACT='rocksuite.contract.v2' as const;
@@ -17,7 +19,11 @@ export type RecordViewV2={
   counts:z.infer<typeof ClimbCountsSchema>;credits:{label:string;url?:string|undefined}[];
   children:{id:string;name:string;kind:ClimbingRecord['kind'];grade:string|null;roped?:z.infer<typeof RopedClimbSchema>|undefined;
     /** The child's own unverified readings, so its listed name and grade carry the mark (2.6.0). */
-    verification?:Verification|undefined}[];
+    verification?:Verification|undefined;
+    /** What its row shows besides name and grade (2.7.0; the owner sends them with CLIMBING_VIEW_CHILD_DETAILS on, after every
+     * reader accepts them): description, characteristics, stated equipment condition, pitch count. */
+    description?:string|undefined;characteristics?:z.infer<typeof CharacteristicMutationValueSchema>[]|undefined;
+    equipment?:z.infer<typeof EquipmentConditionSchema>[]|undefined;pitchCount?:number|undefined}[];
   access:ClimbingRecord[];walks?:Record<string,GuideWalk>|undefined;
   capabilities:{editFactsIn:'ROCKDEV';voteIn:'ROCKDB';editStartingGrade:boolean;editQuality:false};
   unresolvedSourceFields:string[];possibleDuplicates:{id:string;name:string;evidence:string[]}[];
@@ -30,7 +36,9 @@ export const RecordViewV2Schema:z.ZodType<RecordViewV2,z.ZodTypeDef,unknown>=z.o
   counts:ClimbCountsSchema,
   credits:z.array(z.object({label:z.string(),url:z.string().url().optional()}).strict()).max(4096),
   children:z.array(z.object({id:RecordIdSchema,name:z.string(),kind:ClimbingKindSchema,grade:z.string().nullable(),roped:RopedClimbSchema.optional(),
-    verification:VerificationSchema.optional()}).strict()).max(EXPLORER_RECORD_LIMIT),
+    verification:VerificationSchema.optional(),description:z.string().max(100_000).optional(),
+    characteristics:z.array(CharacteristicMutationValueSchema).max(32).optional(),equipment:z.array(EquipmentConditionSchema).max(100).optional(),
+    pitchCount:z.number().int().positive().max(100).optional()}).strict()).max(EXPLORER_RECORD_LIMIT),
   walks:z.record(GuideWalkSchema).optional(),
   access:z.array(ClimbingRecordSchema).max(EXPLORER_RECORD_LIMIT),
   capabilities:z.object({editFactsIn:z.literal('ROCKDEV'),voteIn:z.literal('ROCKDB'),

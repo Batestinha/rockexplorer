@@ -27,7 +27,8 @@ function Fixture(){
  return <ExplorerProvider locale="en-GB" t={key=>key}>
   <div style={{height:520,position:'relative'}}><MapView style={style} features={empty} hierarchyPlaces={records} selectedId={selected} selectionNode={selection} accessRequest={accessKey?{key:accessKey,placeId:'cached',place:cached}:undefined} selectedGeometry={selection?{type:'Point',coordinates:selection.node.point}:undefined}
    initialCamera={{center:[-9,38],zoom:12,bearing:0,pitch:0}} cameraRequest={{center:[-9,38],zoom:12,bearing:0,revision:1}} onSelect={setSelected} attach={map=>{window.intentMap=map;}}/></div>
-  <PlaceSections kind="SECTOR" active={accessKey?'access':'overview'} onChange={tab=>{if(tab==='access')setAccessKey(k=>k+1);}}/>
+  <PlaceSections kind="SECTOR" items={[{key:'access',label:'Parking and Approach'},{key:'places',label:'Boulders'},{key:'details',label:'Details'}]}
+   active={accessKey?'access':'details'} onChange={tab=>{if(tab==='access')setAccessKey(k=>k+1);}}/>
   <button onClick={()=>{setLoaded(false);setSelected('cached');}}>Select cached container</button><output aria-label="Detail state">{loaded?'ready':'pending'}</output>
   <button onClick={()=>setSelected('area')}>Open container</button><button onClick={()=>setEnriched(true)}>Enrich geometry</button>
   <button onClick={()=>{setSelected('late');setLoaded(false);}}>Select pending</button><button onClick={()=>setLoaded(true)}>Deliver detail</button>

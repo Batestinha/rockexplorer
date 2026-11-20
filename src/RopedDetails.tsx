@@ -12,7 +12,7 @@ type Item={id:string;kind:string;name:string;details:Record<string,unknown>};
 const MARKED:Record<string,['roped'|'cliff',string]>={style:['roped','protectionStyle'],length:['roped','lengthMetres'],bolts:['roped','boltCount'],quickdraws:['roped','quickdrawCount'],rope:['roped','ropeLengthMetres'],gear:['roped','gearNotes'],fa:['roped','firstAscent'],obligatory:['roped','obligatoryGrade'],aid:['roped','aidGrade'],seriousness:['roped','seriousness'],height:['cliff','heightMetres'],aspect:['cliff','aspectDegrees'],notes:['cliff','notes']};
 /** The same measurements, pitch order and source-grade explanation in editor,
  * viewer, saved collections and offline downloads. Null is never zero. */
-export function RopedDetails({item,related=[],onSelect,section='all'}:{item:Item;related?:readonly Item[];onSelect?:(id:string)=>void;section?:'all'|'climbing'|'history'}){
+export function RopedDetails({item,related=[],onSelect,section='all'}:{item:Item;related?:readonly Item[];onSelect?:(id:string)=>void;section?:'all'|'climbing'}){
  const {t}=useExplorerLanguage(),roped=RopedClimbSchema.safeParse(item.details.roped).data,
  route=RouteStructureSchema.safeParse(item.details.route).data,cliff=CliffDetailsSchema.safeParse(item.details.cliff).data,
  conversion=RouteGradeConversionSchema.safeParse(item.details.gradeConversion).data;
@@ -20,7 +20,7 @@ export function RopedDetails({item,related=[],onSelect,section='all'}:{item:Item
  const verification=VerificationSchema.safeParse(item.details.verification).data;
  // A marked reading carries "Unverified" beside its value (unverified readings, 2.6.0).
  const mark=(field:'roped'|'cliff',key:string)=><UnverifiedTag entry={fieldVerification({verification},field,key)}/>;
- if(section==='history')return roped?.firstAscent?<section aria-label={t('First ascent')}><h5>{t('First ascent')}</h5><p>{roped.firstAscent} {mark('roped','firstAscent')}</p></section>:null;
+  // The first ascent stands with the ascent history in Details (AscentHistory); "all" (collections, offline) keeps it here.
  const byId=new Map(related.map(r=>[r.id,r])),metres=(v:unknown)=>typeof v==='number'?`${v} m`:t('Not recorded');
  const fields=([...(roped?[{key:'style',label:t('Protection'),children:<Space><RopedSymbol protectionStyle={roped.protectionStyle}/>{t({SPORT:'Sport',TRAD:'Traditional',MIXED:'Mixed protection',UNKNOWN:'Not recorded'}[roped.protectionStyle])}</Space>},
   {key:'length',label:t('Length'),children:metres(item.details.lengthMetres??roped.lengthMetres)},

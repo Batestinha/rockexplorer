@@ -12,7 +12,7 @@ try{
   await page.goto(server.resolvedUrls.local[0]+'panel-scroll.html');
   const host=page.locator('#workspace-context');await page.getByLabel('Photos',{exact:true}).waitFor();
   const sections=host.locator('.rockexplorer-place-sections');
-  assert.deepEqual(await sections.getByRole('button').allTextContents(),['Overview','Topos','Parking and Approach','History','Sources']);
+  assert.deepEqual(await sections.getByRole('button').allTextContents(),['Topos','Details','Sources']);
   assert.equal(await sections.locator('select').count(),0);
   await host.evaluate(e=>{e.scrollTop=e.scrollHeight;});
   await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(resolve)));

@@ -74,7 +74,9 @@ export {DiscoveryProvenance} from './DiscoveryProvenance.js';
 
 export {LegendHelp} from './LegendHelp.js';
 export {PublishedTopos} from './PublishedTopos.js';
-export {RecordDetails,RecordNavigation} from './RecordDetails.js';
+export {RecordDetails,RecordNavigation,type RecordSectionContent} from './RecordDetails.js';
+export * from './climbing/record-sections.js';
+export {useRecordSection} from './record-section-state.js';
 export {RatingDetails} from './RatingDetails.js';
 export {mediaViews,type PublishedMedia} from './climbing/media-views.js';
 // Approach derivations display (2.4.5): the same preferred rule, paint order and computed values in every adapter.

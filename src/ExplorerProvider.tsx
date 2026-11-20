@@ -9,7 +9,9 @@ export const useExplorerLanguage=()=>{
   const value=useContext(Context);
   return {...value,dateLocale:value.locale,language:value.locale.startsWith('pt')?'pt':'en',
     t:(key:string,values?:Record<string,string|number>)=>{
-      const translated=value.t(key),text=translated===key&&value.locale.startsWith('pt')?portuguese[key]??key:translated;
+      // The shared UI reads the same in every application (2026-11-20: RockDB said "Fontes", Rockdev "Origens" for the same
+      // section): in Portuguese the core's own wording wins; an application's dictionary fills only what the core lacks.
+      const shared=value.locale.startsWith('pt')?portuguese[key]:undefined,text=shared??value.t(key);
       return text.replace(/\{([^}]+)\}/gu,(match,name:string)=>values?.[name]===undefined?match:String(values[name]));
     }};
 };

@@ -108,6 +108,16 @@ function unionBox(a:OpeningBox|undefined,b:OpeningBox|undefined):OpeningBox|unde
 /** The owner supplies an already authorized, structurally closed graph. Both
  * applications use this presentation and query logic. Aliases are never names,
  * and no matching by coordinates or text creates an identity. */
+/** A climb row's details in its parent's record view (2.7.0): readers before 2.7.0 refuse them (the children are strict), so
+ * only the owner turns this on, from CLIMBING_VIEW_CHILD_DETAILS, once RockDB, Rockdev and Rockdev's saved offline vaults run
+ * 2.7.0. Off, a view lists each child's name, grade and roped facts as before. */
+let viewChildDetails=false;
+export function setRecordViewChildDetails(on:boolean){viewChildDetails=on;}
+function childDetails(child:ClimbingRecord){
+  const pitches=child.route?(child.route.pitchIds.length||child.route.statedPitchCount||0):0;
+  return {...(child.description?{description:child.description}:{}),...(child.characteristics.length?{characteristics:child.characteristics}:{}),
+    ...(child.information?.equipment?.length?{equipment:child.information.equipment}:{}),...(pitches>1?{pitchCount:pitches}:{})};
+}
 export class ClimbingExplorerIndex{
   readonly records:ReadonlyMap<string,ClimbingRecord>;
   private readonly entries:Map<string,ClimbingExplorerEntry>;
@@ -335,7 +345,7 @@ export class ClimbingExplorerIndex{
       ancestors:path.filter(p=>p.id!==r.id).map(p=>({...p,kind:this.records.get(p.id)!.kind})),counts:this.counts.get(r.id)??{climbs:0,problems:0,routes:0,pitches:0},
       children:[...new Set([...this.children.get(r.id)??[],...r.route?.pitchIds??[]])].flatMap(id=>{const child=this.records.get(id);
         return child&&child.stage!=='ARCHIVED'&&this.resolve(id)===id?[{id:child.id,kind:child.kind,name:climbingRecordName(child),grade:child.grade?.value??null,...(child.roped?{roped:child.roped}:{}),
-          ...(child.verification?{verification:child.verification}:{})}]:[];}),
+          ...(child.verification?{verification:child.verification}:{}),...(viewChildDetails?childDetails(child):{})}]:[];}),
       access,...(Object.keys(walks).length?{walks}:{}),
       capabilities:{editFactsIn:'ROCKDEV',voteIn:'ROCKDB',editStartingGrade:r.ratings?.grade.editableInRockDev??false,editQuality:false},
       unresolvedSourceFields:r.sourceResolution?.unresolved??[],possibleDuplicates:this.duplicates.get(r.id)??[]};

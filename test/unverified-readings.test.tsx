@@ -128,15 +128,19 @@ describe('presentation: the same "Não verificado" wherever a marked value is sh
   const view=RecordViewV2Schema.parse({contract:'rocksuite.record-view.v2',record,media:[],ancestors:[],counts:{climbs:0,problems:0,routes:0,pitches:0},
     credits:[],children:[{id:'child',name:'Onda',kind:'PROBLEM',grade:'6A',verification:record.verification}],access:[],
     capabilities:{editFactsIn:'ROCKDEV',voteIn:'ROCKDB',editStartingGrade:false,editQuality:false},unresolvedSourceFields:[],possibleDuplicates:[]});
-  const html=(section:'overview'|'climbing'|'sources')=>renderToStaticMarkup(<ExplorerProvider t={k=>k} locale="pt-PT"><RecordDetails view={view} section={section} imageUrl={()=>undefined}/></ExplorerProvider>);
-  it('summarises and tags the grade and description in the overview, in Portuguese',()=>{
-    const overview=html('overview');
+  const html=(section:string,shown=view)=>renderToStaticMarkup(<ExplorerProvider t={k=>k} locale="pt-PT"><RecordDetails view={shown} section={section} imageUrl={()=>undefined}/></ExplorerProvider>);
+  // 2.7.0: a climb lists no child climbs of its own; its rock lists them, with the same marks.
+  const rock=RecordViewV2Schema.parse({...view,record:ClimbingRecordSchema.parse({id:'rock',kind:'BOULDER',parentId:null,revision:1,name:'Ponta',description:'',
+    visibility:'PUBLIC',stage:'DEVELOPMENT_ADVANCED',generated:false,spatial:{point:null,footprint:null,precision:'UNKNOWN',horizontalUncertaintyMetres:null,evidenceIds:[]},
+    sources:[],characteristics:[],media:[],establishment:[],grade:null,sectorIds:[],sectorId:null,parkingId:null,segmentIds:[],line:null})});
+  it('summarises and tags the grade and description in the details, in Portuguese',()=>{
+    const overview=html('details');
     expect(overview).toContain('Alguns dados não estão verificados: Descrição, Grau');
     expect(overview).toContain('data-unverified-field="grade"');expect(overview).toContain('data-unverified-field="description"');
     expect(overview).toContain('Descrição · Não verificado');
   });
   it('tags a listed child\'s grade, and lists why with the producer note in the sources',()=>{
-    expect(html('climbing')).toContain('Grau · Não verificado');
+    expect(html('climbing',rock)).toContain('Grau · Não verificado');
     const sources=html('sources');
     expect(sources).toContain('Leituras não verificadas');expect(sources).toContain('O Rockingest não conseguiu confirmar esta leitura no guia');
     expect(sources).toContain('Hazards paragraph: block size unclear');

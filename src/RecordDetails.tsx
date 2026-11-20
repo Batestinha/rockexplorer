@@ -5,12 +5,13 @@ import type {RecordViewV2} from './climbing/record-view.js';
 import type {ClimbingRecord} from './climbing/model.js';
 import {RatingDetails} from './RatingDetails.js';
 import {RopedDetails} from './RopedDetails.js';
-import {ClimbingInformation} from './ClimbingInformation.js';
+import {AscentHistory,CLIMBING_CHARACTERISTICS,ClimbingInformation,parseCharacteristicValues} from './ClimbingInformation.js';
+import {CharacteristicTags} from './CharacteristicTags.js';
 import {ClimbDeliveryDetails} from './ClimbDeliveryDetails.js';
 import {PublishedTopos} from './PublishedTopos.js';
 import {useExplorerLanguage} from './ExplorerProvider.js';
-import type {PlaceSection} from './PlacePresentation.js';
-import {GradeChip,PlaceBreadcrumb,PlaceSections} from './PlacePresentation.js';
+import {GradeChip,PlaceBreadcrumb,PlaceChildList,PlaceSections,ProblemDetails} from './PlacePresentation.js';
+import {ClimbRowFacts} from './ClimbRowFacts.js';
 import {SourceMaps,sourceMapViews} from './SourceMaps.js';
 import {FacilityDetails} from './FacilityDetails.js';
 import {isClimb} from './climbing/roped-model.js';
@@ -24,57 +25,112 @@ import {shownPreferred} from './climbing/access-presentation.js';
 import {ObsoleteNotice,ObsoleteTag} from './ObsoleteNotice.js';
 import {UnverifiedNotes,UnverifiedSummary,UnverifiedTag} from './UnverifiedPresentation.js';
 import {fieldVerification} from './climbing/unverified.js';
+import {normalizeRecordSection,recordChildClimbs,recordChildPlaces,recordHasDetails,recordSections,recordTopos,type RecordSection} from './climbing/record-sections.js';
 
 function recordKindLabel(kind:ClimbingRecord['kind']){
   if(kind in placeKindPresentation)return placeKindPresentation[kind as keyof typeof placeKindPresentation].label;
   return ({PROBLEM:'Problem',ROUTE:'Route',PITCH:'Pitch',PARKING:'Parking',APPROACH:'Approach',PATH_SEGMENT:'Path segment'} as Partial<Record<ClimbingRecord['kind'],string>>)[kind]??kind;
 }
+/** Application content for a section (RockDB's community block, Rockdev's editors). A section with content is shown even
+ * when the shared record has nothing for it. */
+export type RecordSectionContent=Partial<Record<RecordSection,ReactNode>>;
+const filledSections=(content:RecordSectionContent|undefined)=>Object.entries(content??{}).flatMap(([key,node])=>node?[key as RecordSection]:[]);
 
-export function RecordNavigation({view,section,onSection,onSelect}:{view:RecordViewV2;section:PlaceSection;
-  onSection:(section:PlaceSection)=>void;onSelect:(id:string)=>void}){
-  const {t}=useExplorerLanguage(),record=view.record;
+/** A climb's quality beside its grade, as stars out of three. */
+function QualityChip({view}:{view:RecordViewV2}){
+  const {t}=useExplorerLanguage(),value=view.record.ratings?.quality.value;
+  if(value===null||value===undefined)return null;
+  const stars=Math.max(0,Math.min(3,Math.round(value))),shown=Number(value.toFixed(1));
+  return <span className="rockexplorer-chip rockexplorer-quality-chip" title={t('Quality')} aria-label={t('Quality {value} of 3 stars',{value:shown})}>
+    {'★'.repeat(stars)+'☆'.repeat(3-stars)}</span>;
+}
+/** How many climbs a place holds, in its header. */
+function ClimbCounts({view}:{view:RecordViewV2}){
+  const {t}=useExplorerLanguage(),c=view.counts;
+  if(isClimb(view.record.kind)||!c.climbs)return null;
+  return <small className="rockexplorer-record-counts">{[c.problems?t('{count} problems',{count:c.problems}):null,c.routes?t('{count} routes',{count:c.routes}):null,
+    c.pitches?t('{count} pitches',{count:c.pitches}):null].filter(Boolean).join(' · ')}</small>;
+}
+
+/** The panel heading below the title: what the record is, where it is, who supplied it, the application's actions for it
+ * and the record's own sections. `section` may be any requested key; the record shows the nearest one it has. */
+export function RecordNavigation({view,section,onSection,onSelect,actions,content}:{view:RecordViewV2;section?:string|undefined;
+  onSection:(section:RecordSection)=>void;onSelect:(id:string)=>void;
+  /** The application's actions for this record (RockDB: download; Rockdev: manage, sync, open in RockDB). */
+  actions?:ReactNode;content?:RecordSectionContent|undefined}){
+  const {t}=useExplorerLanguage(),record=view.record,options={filled:filledSections(content)};
+  const items=recordSections(view,options),active=normalizeRecordSection(section,view,options);
   return <><Space className="rockexplorer-record-summary" wrap><Tag>{t(recordKindLabel(record.kind))}</Tag>
     {record.kind!=='CLIMBING_FACILITY'&&record.kind!=='SEARCH_AREA'?<Tag>{t(lifecyclePresentation[record.stage].label)}</Tag>:null}
     {record.grade?<GradeChip grade={record.grade.value}/>:null}<UnverifiedTag entry={fieldVerification(record,'grade')} subject={t('Grade')}/>
+    <QualityChip view={view}/>
     <UnverifiedTag entry={fieldVerification(record,'name')??(record.name?undefined:fieldVerification(record,'printedLabel'))} subject={t('Name')}/><ObsoleteTag record={record}/>
+    <ClimbCounts view={view}/>
     </Space><PlaceBreadcrumb ancestors={view.ancestors.map(a=>({placeId:a.id,name:a.name}))} current={climbingRecordName(record)} onSelect={onSelect}/>
     <div aria-label="Sources">{view.credits.map(credit=><Tag key={credit.label+':'+(credit.url??'')}>{credit.url?
-      <a href={credit.url} target="_blank" rel="noreferrer">{credit.label}</a>:credit.label}</Tag>)}</div>
-    <PlaceSections kind={view.record.kind} active={section} onChange={key=>onSection(key as PlaceSection)}/></>;
+      <a href={credit.url} target="_blank" rel="noreferrer">{t(credit.label)}</a>:t(credit.label)}</Tag>)}</div>
+    {actions?<div className="rockexplorer-record-actions">{actions}</div>:null}
+    <PlaceSections kind={record.kind} items={items.map(item=>({key:item.key,label:t(item.label)}))} active={active} onChange={key=>onSection(key as RecordSection)}/></>;
 }
 
-export function RecordDetails({view,section,imageUrl,onSelect,onRoute,actions}:{view:RecordViewV2;section:PlaceSection;
+/** Whether a climb appears on one of these topos. */
+function onTopo(media:RecordViewV2['media'],id:string){
+  return media.some(m=>m.problemIds.includes(id)||m.publication?.expectedClimbIds.includes(id)||m.presentation?.routes.some(route=>route.problemId===id));
+}
+
+export function RecordDetails({view,section,imageUrl,onSelect,onRoute,onHighlight,actions,content}:{view:RecordViewV2;section?:string|undefined;
   imageUrl:(media:ClimbingRecord['media'][number])=>string|undefined;
-  onSelect?:((id:string)=>void)|undefined;onRoute?:((coordinate:[number,number])=>void)|undefined;actions?:ReactNode}){
-  const {t}=useExplorerLanguage(),r=view.record;
+  onSelect?:((id:string)=>void)|undefined;onRoute?:((coordinate:[number,number])=>void)|undefined;
+  /** A child place under the pointer or focus in the places section (the map highlights it). */
+  onHighlight?:((place:{placeId:string;name:string;kind:string}|undefined)=>void)|undefined;
+  /** Shown after the section's own content, in every section. Prefer `content`. */
+  actions?:ReactNode;
+  /** Application content per section; it also keeps that section shown. */
+  content?:RecordSectionContent|undefined}){
+  const {t}=useExplorerLanguage(),r=view.record,options={filled:filledSections(content)};
+  const active=normalizeRecordSection(section,view,options),shownKeys=new Set(recordSections(view,options).map(s=>s.key));
   const item={id:r.id,kind:r.kind,name:r.name,details:{roped:r.roped,route:r.route,pitch:r.pitch,cliff:r.cliff,gradeConversion:r.gradeConversion,verification:r.verification}};
-  return <section className="rockexplorer-record-details" data-record-id={r.id} data-section={section} data-obsolete={r.obsolete?'true':undefined}>
+  const climb=isClimb(r.kind),rock=r.kind==='BOULDER'||r.kind==='CLIFF',topos=recordTopos(view);
+  // A route's length, protection and pitches stand with its topo; without one, in Details. A cliff's facts are details.
+  const ropedFactsInTopo=climb&&shownKeys.has('climbing');
+  const roped=<RopedDetails item={item} related={view.children.map(c=>({id:c.id,kind:c.kind,name:c.name,details:{roped:c.roped,gradeValue:c.grade}}))} {...(onSelect?{onSelect}:{})} section="climbing"/>;
+  const climbFacts=<>{r.description?<p className="rockexplorer-record-description" style={{whiteSpace:'pre-wrap'}}>{r.description}
+      <UnverifiedTag entry={fieldVerification(r,'description')} subject={t('Description')}/></p>:null}
+    {(()=>{const values=parseCharacteristicValues(r.characteristics).filter(v=>CLIMBING_CHARACTERISTICS.includes(v.key));
+      return values.length?<CharacteristicTags values={values}/>:null;})()}</>;
+  const childClimbs=recordChildClimbs(view),loose=rock?childClimbs.filter(c=>!onTopo(topos,c.id)):[];
+  // One row per climb wherever climbs are listed (user, 2026-11-20): name, grade, description, characteristic tags and, for a
+  // roped climb, its facts at a glance (protection, length, bolts, rope, gear, equipment condition). Marks stay beside them.
+  const climbing=(values:unknown)=>parseCharacteristicValues(values).filter(v=>CLIMBING_CHARACTERISTICS.includes(v.key));
+  const row=(c:RecordViewV2['children'][number])=>{const name=fieldVerification(c,'name'),grade=fieldVerification(c,'grade'),
+      description=fieldVerification(c,'description'),characteristics=climbing(c.characteristics);
+    return {id:c.id,name:c.name,grade:c.grade,protectionStyle:c.kind==='PROBLEM'?undefined:c.roped?.protectionStyle??'UNKNOWN',
+      onOpen:onSelect?()=>onSelect(c.id):undefined,...(c.description?{description:c.description}:{}),...(characteristics.length?{characteristics}:{}),
+      ...(c.kind==='PROBLEM'?{}:{facts:<ClimbRowFacts roped={c.roped} equipment={c.equipment} pitchCount={c.pitchCount} verification={c.verification}/>}),
+      ...(name||grade||description?{badges:<><UnverifiedTag entry={name} subject={t('Name')}/><UnverifiedTag entry={grade} subject={t('Grade')}/>
+        <UnverifiedTag entry={description} subject={t('Description')}/></>}:{})};};
+  // A climb's own topo lists the climb first, with what it is (its full route facts follow the topo); then its pitches.
+  const selfCharacteristics=climbing(r.characteristics),selfDescription=fieldVerification(r,'description');
+  const selfRow={id:r.id,name:climbingRecordName(r),grade:r.grade?.value??null,protectionStyle:r.kind==='PROBLEM'?undefined:r.roped?.protectionStyle??'UNKNOWN',
+    ...(r.description?{description:r.description}:{}),...(selfCharacteristics.length?{characteristics:selfCharacteristics}:{}),
+    ...(selfDescription?{badges:<UnverifiedTag entry={selfDescription} subject={t('Description')}/>}:{})};
+  return <section className="rockexplorer-record-details" data-record-id={r.id} data-section={active} data-obsolete={r.obsolete?'true':undefined}>
     <ObsoleteNotice record={r}/><UnverifiedSummary record={r}/>
-    {section==='overview'?<><RatingDetails ratings={r.ratings} verification={r.verification}/><p style={{whiteSpace:'pre-wrap'}}>{r.description||t('Not recorded')}</p>
-      <UnverifiedTag entry={fieldVerification(r,'description')} subject={t('Description')}/>
-      {r.kind==='PARKING'&&r.parkingEstimate?<Tag>{t('Estimated parking')}</Tag>:null}
-      {!isClimb(r.kind)&&r.spatial.point?<p>{t('Coordinates')} {r.spatial.point.coordinates[1].toFixed(5)}, {r.spatial.point.coordinates[0].toFixed(5)}
-        {r.spatial.horizontalUncertaintyMetres!==null?' ± '+r.spatial.horizontalUncertaintyMetres+' m':''}</p>:null}
-      {r.parentOmission?<p>{r.parentOmission.reason}</p>:null}
-      <FacilityDetails item={{kind:r.kind,details:{facility:r.facility}}}/>
-      {view.possibleDuplicates.length?<Alert type="info" message={t('Possible duplicate')} description={view.possibleDuplicates.map(other=><Button key={other.id} onClick={()=>onSelect?.(other.id)}>{other.name||t('Compare record')}</Button>)}/>:null}
-      {!['PROBLEM','ROUTE','PITCH'].includes(r.kind)?<p>{t('{count} climbs',{count:view.counts.climbs})} · {t('{count} pitches',{count:view.counts.pitches})}</p>:null}</>:null}
-    {section==='climbing'?<>
-      {view.children.length?<div className="rockexplorer-record-children">{view.children.map(child=><div key={child.id}>
-        <Button type="link" onClick={()=>onSelect?.(child.id)}>{child.name}</Button><Tag>{t(recordKindLabel(child.kind))}</Tag>
-        <UnverifiedTag entry={fieldVerification(child,'name')} subject={t('Name')}/>
-        {child.grade?<span>{child.grade}</span>:null}<UnverifiedTag entry={fieldVerification(child,'grade')} subject={t('Grade')}/></div>)}</div>:null}
+    {active==='climbing'?<>
       {r.climb?<ClimbDeliveryDetails name={r.name} nameKnown={Boolean(r.name)} details={r.climb} media={view.media}
         lineKnown={view.media.some(m=>m.publication?.expectedClimbIds.includes(r.id))}
         imageUrl={photo=>{const m=view.media.find(m=>m.id===photo.id&&m.sha256===photo.sha256);return m?imageUrl(m):undefined;}}/>:
-        <PublishedTopos name={r.name} media={view.media} imageUrl={imageUrl} onClimb={onSelect}
-          problems={view.children.filter(c=>['PROBLEM','ROUTE','PITCH'].includes(c.kind)).map(climb=>({id:climb.id,name:climb.name,grade:climb.grade,
-            protectionStyle:climb.kind==='PROBLEM'?undefined:climb.roped?.protectionStyle??'UNKNOWN',
-            onOpen:onSelect?()=>onSelect(climb.id):undefined}))}/>}
-      <RopedDetails item={item} related={view.children.map(r=>({id:r.id,kind:r.kind,name:r.name,details:{roped:r.roped,gradeValue:r.grade}}))} {...(onSelect?{onSelect}:{})} section="climbing"/>
+        topos.length?<PublishedTopos name={r.name} media={topos} imageUrl={imageUrl} onClimb={onSelect}
+          problems={[...(climb?[selfRow]:[]),...childClimbs.map(row)]}/>:null}
+      {/* An imported climb's topo comes with its delivery; its description and tags follow it. */}
+      {climb&&r.climb?climbFacts:null}
+      {climb&&ropedFactsInTopo?roped:null}
+      {loose.length?<section className="rockexplorer-record-children" aria-label={t(topos.length?'Not on a topo yet':'Climbs')}>
+        {topos.length?<h5>{t('Not on a topo yet')}</h5>:null}
+        {loose.map(child=><ProblemDetails key={child.id} {...row(child)}/>)}
+      </section>:null}
     </>:null}
-    {section==='history'?<RopedDetails item={item} section="history"/>:null}
-    {section==='access'?<>{view.walks?.[r.id]?<ApproachDirections walk={view.walks[r.id]!}/>:null}<SourceMaps maps={sourceMapViews(r.media,imageUrl)}/>
+    {active==='access'?<>{view.walks?.[r.id]?<ApproachDirections walk={view.walks[r.id]!}/>:null}<SourceMaps maps={sourceMapViews(r.media,imageUrl)}/>
       {view.access.map(access=>{const shown=approachDisplayCharacteristics(access);
         return <AccessCard key={access.id} name={access.name} kind={access.kind==='PARKING'?'parking':'approach'}
         id={`access-${access.kind.toLowerCase()}-${access.id}`}
@@ -90,17 +146,40 @@ export function RecordDetails({view,section,imageUrl,onSelect,onRoute,actions}:{
         {access.parkingEstimate?<Tag>{t('Estimated parking')}</Tag>:null}
         <ApproachWalkSummary walk={shown.walk}/>
         <ClimbingInformation kind={access.kind} characteristics={shown.characteristics} computed={shown.computed} information={access.information} section="access" verification={access.verification}/>
-      </AccessCard>;})}</>:null}
-    {section!=='overview'?(()=>{const shown=approachDisplayCharacteristics(r);return <>
-      {section==='access'?<ApproachWalkSummary walk={shown.walk}/>:null}
-      <ClimbingInformation kind={r.kind} characteristics={shown.characteristics} computed={shown.computed} information={r.information} sources={r.sources} section={section} verification={r.verification}/></>;})():null}
-    {section==='sources'?<>
+      </AccessCard>;})}
+      {(()=>{const shown=approachDisplayCharacteristics(r);return <ClimbingInformation kind={r.kind} characteristics={shown.characteristics} computed={shown.computed}
+        information={r.information} section="approach" verification={r.verification}/>;})()}</>:null}
+    {active==='places'?<PlaceChildList children={[...recordChildPlaces(view),...(r.kind==='SECTOR'?childClimbs:[])].map(c=>({placeId:c.id,name:c.name,kind:c.kind,
+      ...(c.verification?{verification:c.verification}:{})}))} onSelect={id=>onSelect?.(id)} onHighlight={place=>onHighlight?.(place)}/>:null}
+    {active==='details'?(()=>{const shown=approachDisplayCharacteristics(r);return <>
+      {climb?<RatingDetails ratings={r.ratings} verification={r.verification}/>:null}
+      {/* A climb's description and tags stand with its topo when it has one. */}
+      {climb?shownKeys.has('climbing')?null:climbFacts:<>{r.description?<p style={{whiteSpace:'pre-wrap'}}>{r.description}</p>:null}
+        <UnverifiedTag entry={fieldVerification(r,'description')} subject={t('Description')}/></>}
+      {!recordHasDetails(view)&&!content?.details?<p>{t('Not recorded')}</p>:null}
+      {r.kind==='PARKING'?<>{r.parkingEstimate?<Tag>{t('Estimated parking')}</Tag>:null}
+        {onRoute&&r.spatial.point?<Button onClick={()=>onRoute(r.spatial.point!.coordinates)}>{t('Route to here')}</Button>:null}</>:null}
+      {r.kind==='APPROACH'?<>{view.walks?.[r.id]?<ApproachDirections walk={view.walks[r.id]!}/>:null}<ApproachWalkSummary walk={shown.walk}/></>:null}
+      {!climb&&r.spatial.point?<p>{t('Coordinates')} {r.spatial.point.coordinates[1].toFixed(5)}, {r.spatial.point.coordinates[0].toFixed(5)}
+        {r.spatial.horizontalUncertaintyMetres!==null?' ± '+r.spatial.horizontalUncertaintyMetres+' m':''}</p>:null}
+      {r.parentOmission?<p>{r.parentOmission.reason}</p>:null}
+      <FacilityDetails item={{kind:r.kind,details:{facility:r.facility}}}/>
+      {(climb&&!ropedFactsInTopo)||r.kind==='CLIFF'?roped:null}
+      <AscentHistory information={r.information} firstAscent={r.roped?.firstAscent} verification={r.verification}/>
+      <ClimbingInformation kind={r.kind} characteristics={shown.characteristics} computed={shown.computed} information={r.information} sources={r.sources}
+        section="details" approachElsewhere={r.kind==='SECTOR'} verification={r.verification}/>
+    </>;})():null}
+    {active==='sources'?<>
+      {view.possibleDuplicates.length?<Alert type="info" message={t('Possible duplicate')} description={view.possibleDuplicates.map(other=><Button key={other.id} onClick={()=>onSelect?.(other.id)}>{other.name||t('Compare record')}</Button>)}/>:null}
       <DiscoveryProvenance origins={r.discoveryOrigins}/>
       <IngestionDetails container={r.container} classification={r.approachClassification} topos={view.media.flatMap(m=>m.preparation?[m.preparation]:[])}/>
       {r.sources.map(s=><p key={s.sourceId+':'+s.subjectId}>{s.url?<a href={s.url} rel="noreferrer" target="_blank">{s.title??s.url}</a>:s.title}</p>)}
       {r.climb?.locationHint?<p>{r.climb.locationHint.description} <UnverifiedTag entry={fieldVerification(r,'climb','locationHint')}/></p>:null}
+      {(()=>{const shown=approachDisplayCharacteristics(r);return <ClimbingInformation kind={r.kind} characteristics={shown.characteristics} computed={shown.computed}
+        information={r.information} sources={r.sources} section="sources" verification={r.verification}/>;})()}
       <UnverifiedNotes record={r}/>
       {view.unresolvedSourceFields.length?<Alert type="info" message={t('Source preference unresolved')} description={view.unresolvedSourceFields.join(', ')}/>:null}
-    </>:null}{actions}
+    </>:null}
+    {content?.[active]}{actions}
   </section>;
 }

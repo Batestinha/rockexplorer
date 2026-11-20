@@ -38,6 +38,8 @@ let pool:pg.Pool|undefined;
 try{
   // Drawn parkings (2.6.7): resolution issues GUIDE_SKETCH only with the flag on; set before anything is resolved.
   const sketchParkings=applySketchParkings(process.env);
+  // Climb rows' details in record views (2.7.0): only once every reader accepts them.
+  applyViewChildDetails(process.env);
   pool=new pg.Pool({connectionString:await privateFile('CLIMBING_DATABASE_URL_FILE',4096),max:8,options:'-c jit=off',
     connectionTimeoutMillis:5000,query_timeout:30000,idleTimeoutMillis:30000});
   // An idle connection the database ends (a restart, an administrator command) is dropped from the pool and logged;
@@ -96,3 +98,4 @@ import {startIdentityMatching} from './identity-schedule.js';
 import {obsoleteRecordsEnabled,startObsoleteRecords} from './obsolete-records.js';
 import {unverifiedReadingsEnabled} from './unverified-readings.js';
 import {applySketchParkings} from './sketch-parkings.js';
+import {applyViewChildDetails} from './view-child-details.js';

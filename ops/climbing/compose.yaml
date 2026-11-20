@@ -66,6 +66,7 @@ services:
       CLIMBING_UNVERIFIED_READINGS: ${CLIMBING_UNVERIFIED_READINGS:-off}
       # Drawn parkings (2.6.6/2.6.7): off until every reader (both apps, Rockingest's bundle) accepts GUIDE_SKETCH (sketch-parkings.ts).
       CLIMBING_SKETCH_PARKINGS: ${CLIMBING_SKETCH_PARKINGS:-off}
+      CLIMBING_VIEW_CHILD_DETAILS: ${CLIMBING_VIEW_CHILD_DETAILS:-off}
       # Approach derivations (2.4.4): off until every reader accepts the new fields, then on:readers-checked:<who>@<date>.
       CLIMBING_APPROACH_DERIVATIONS: ${CLIMBING_APPROACH_DERIVATIONS:-off}
       # The pinned DTM approach metrics read through the geography service; unset leaves every metric UNKNOWN.

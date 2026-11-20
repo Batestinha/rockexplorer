@@ -4,6 +4,7 @@ import {createContext,useContext,useEffect,useLayoutEffect,useState,useRef,type 
 import {createPortal} from 'react-dom';
 import {Button,Typography} from 'antd';
 import {X,Maximize2,Minimize2} from 'lucide-react';
+import {recordPanelBackLabel,type RecordPanelBackTarget} from './panel-navigation.js';
 
 /** Keep editor identity independent of the number of visible child places.
  * Space flattens fragments and keys unkeyed children by the flattened index. */
@@ -11,8 +12,9 @@ export function PlaceDetailContent({children}:{children:ReactNode}){
   return <div className="site-detail-stack" style={{display:'flex',flexDirection:'column',gap:16}}>{children}</div>;
 }
 
-/** Back for every panel when something sits beneath it in the panel stack; a panel's own Back takes precedence. */
-export const PanelBackContext=createContext<{label:string;onBack:()=>void}|undefined>(undefined);
+/** Back for every panel when something sits beneath it in the panel stack; a panel's own Back takes precedence. A `target`
+ * (the earlier record, the results, the list) is labelled by the shared rule (recordPanelBackLabel), translated here. */
+export const PanelBackContext=createContext<{label?:string|undefined;target?:RecordPanelBackTarget|undefined;onBack:()=>void}|undefined>(undefined);
 
 /** Someone typing keeps their caret: a panel opening or closing elsewhere never takes it. */
 const NON_TEXT_INPUTS=new Set(['button','checkbox','color','file','image','radio','range','reset','submit']);
@@ -22,8 +24,10 @@ export function isTyping(active:Element|null=document.activeElement){
 }
 
 /** One contextual surface alongside the persistent map; a bottom sheet on phones. */
-export function WorkspacePanel({open,title,summary,onClose,onBack,backLabel,compact=false,className='',children,scrollKey}:{
-  open:boolean;title:ReactNode;summary?:ReactNode;onClose:()=>void;onBack?:()=>void;backLabel?:string;compact?:boolean;className?:string;children:ReactNode;
+export function WorkspacePanel({open,title,summary,onClose,onBack,backLabel,backTarget,compact=false,className='',children,scrollKey}:{
+  open:boolean;title:ReactNode;summary?:ReactNode;onClose:()=>void;onBack?:(()=>void)|undefined;backLabel?:string|undefined;
+  /** Where the panel's own Back leads, labelled by the shared rule; without onBack there is no Back. */
+  backTarget?:RecordPanelBackTarget|undefined;compact?:boolean;className?:string;children:ReactNode;
   scrollKey?:string|undefined;
 }) {
   const {t}=useLanguage();
@@ -68,7 +72,8 @@ export function WorkspacePanel({open,title,summary,onClose,onBack,backLabel,comp
       for(const event of ['wheel','touchstart','pointerdown','keydown'])target.removeEventListener(event,interrupt);};
   },[open,target,scrollKey]);
   const stacked=useContext(PanelBackContext);
-  const back=onBack??stacked?.onBack,label=backLabel??(onBack?undefined:stacked?.label);
+  const targetLabel=(target:RecordPanelBackTarget|undefined)=>{const label=recordPanelBackLabel(target);return label?t(label.key,label.values):undefined;};
+  const back=onBack??stacked?.onBack,label=backLabel??(onBack?targetLabel(backTarget):stacked?.label??targetLabel(stacked?.target));
   useEffect(()=>{
     if(!open||!target)return;
     const origin=document.activeElement instanceof HTMLElement?document.activeElement:null,scroll=target.scrollTop;
