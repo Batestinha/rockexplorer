@@ -92,13 +92,15 @@ export async function planApproachDerivations(graph:ReadonlyMap<string,RecordSta
     // A sector with an incompletely measured approach is decided next pass, all at once.
     if(deferred.has(sectorId)){for(const {state} of approaches){const entry=entries.get(state.record.id)!;entry.error??='deferred: terrain reads incomplete';}continue;}
     const candidates:PreferenceCandidate[]=approaches.map(({state,metrics})=>{
-      const r=state.record,person=Object.hasOwn(state.corrections,'approachPreference');
+      // A person's correction counts only when it chooses something: preferred, or a tier. Rockdev's editor saves
+      // {preferred:false, tier:null} with an approach (Outão, Praia da Califórnia), which ranks nothing.
+      const r=state.record,corrected=state.corrections.approachPreference,person=Boolean(corrected&&(corrected.preferred||corrected.tier!==null));
       const stated=r.approachClassification?.preference.policy==='SOURCE_STATED'&&r.approachPreference?.preferred===true;
       // A legacy Rockdev value (no basis, no producer ranking behind it) is a person's choice when it chose something:
       // preferred, or a tier. The backfill's "preferred false, no tier" chose nothing, so it is derived.
       const legacyValue=r.approachPreference,legacy=!person&&!stated&&legacyValue!==undefined&&!legacyValue.basis&&!r.approachClassification&&
         (legacyValue.preferred||legacyValue.tier!==null);
-      return {approachId:r.id,endsOnSector:reaches(r.approachTerminal),
+      return {approachId:r.id,drawable:metrics!==undefined,endsOnSector:reaches(r.approachTerminal),
         fixed:person||legacy?{preferred:r.approachPreference?.preferred===true,tier:r.approachPreference?.tier??null}:null,
         sourceStated:stated,toblerSeconds:metrics?.toblerSeconds??null,exposure:metrics?.exposure.rating??'UNKNOWN',distanceMetres:metrics?.distanceMetres??null};
     });

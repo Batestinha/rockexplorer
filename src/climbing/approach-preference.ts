@@ -10,8 +10,10 @@ import type {z} from 'zod';
  * Espigão cliff by 18 m with every rating UNKNOWN.
  *
  * 1. Candidates are destination-aware: only an approach that ENDS on this sector's border (its terminal) can be preferred.
- * 2. A sector with ONE approach prefers it automatically, whatever its end ("When a sector is mono approach, it is
- *    automatically the prefered"); otherwise a single reaching candidate is preferred.
+ * 2. A sector with ONE walk prefers it automatically, whatever its end ("When a sector is mono approach, it is
+ *    automatically the prefered"); otherwise a single reaching candidate is preferred. Only a walk counts: a text-only
+ *    approach (a description without a line) can neither be drawn nor end on the border (Praia da Ursa, 11-19: one walk
+ *    and four text-only producer approaches).
  * 3. Otherwise a source-stated preference wins (a person's choice is a correction, kept by resolution and never touched here).
  * 4. Otherwise the lowest Tobler walking time on the terrain, with an exposure penalty; candidates with known exposure are
  *    compared among themselves; if exposure is unknown for all, the lowest time still wins (basis COMPUTED_EXPOSURE_UNKNOWN,
@@ -19,6 +21,8 @@ import type {z} from 'zod';
  * 5. With no time for any candidate, nothing is preferred: no ranking on UNKNOWN alone. */
 export type PreferenceBasis=z.infer<typeof ApproachPreferenceBasisSchema>;
 export type PreferenceCandidate={approachId:string;
+  /** The approach has a walk (a line to draw and measure); a text-only approach does not. */
+  drawable:boolean;
   /** The approach's stored end is on this sector's border (terminal ON_BORDER, CROSSED or EXTENDED). */
   endsOnSector:boolean;
   /** A preference this pass must respect: a person's (correction or legacy) or the source's. */
@@ -39,7 +43,8 @@ export function decideSectorPreference(candidates:readonly PreferenceCandidate[]
       out.set(c.approachId,{approachId:c.approachId,preferred:c===first,tier:tier++,basis:c===first?basis:'COMPUTED'});}
   };
   if(fixedPreferred){ranked(byTime(reaching.filter(c=>!c.fixed)),'COMPUTED',undefined);return [...out.values()];}
-  if(sorted.length===1&&!sorted[0]!.fixed){out.set(sorted[0]!.approachId,{approachId:sorted[0]!.approachId,preferred:true,tier:1,basis:'SINGLE_CANDIDATE'});return [...out.values()];}
+  const walks=sorted.filter(c=>c.drawable);
+  if(walks.length===1&&!walks[0]!.fixed){out.set(walks[0]!.approachId,{approachId:walks[0]!.approachId,preferred:true,tier:1,basis:'SINGLE_CANDIDATE'});return [...out.values()];}
   // A person's ranking of an approach as not preferred stands too: only the free reaching approaches are decided here.
   const free=reaching.filter(c=>!c.fixed);
   if(reaching.length===1&&free.length===1){out.set(free[0]!.approachId,{approachId:free[0]!.approachId,preferred:true,tier:1,basis:'SINGLE_CANDIDATE'});return [...out.values()];}

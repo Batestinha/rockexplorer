@@ -1,7 +1,7 @@
 import {describe,it,expect} from 'vitest';
 import {decideSectorPreference,type PreferenceCandidate} from '../src/climbing/approach-preference.js';
 
-const c=(approachId:string,extra:Partial<PreferenceCandidate>={}):PreferenceCandidate=>({approachId,endsOnSector:true,fixed:null,sourceStated:false,
+const c=(approachId:string,extra:Partial<PreferenceCandidate>={}):PreferenceCandidate=>({approachId,drawable:true,endsOnSector:true,fixed:null,sourceStated:false,
   toblerSeconds:600,exposure:'LOW',distanceMetres:800,...extra});
 const pick=(decisions:ReturnType<typeof decideSectorPreference>)=>Object.fromEntries(decisions.map(d=>[d.approachId,[d.preferred,d.tier,d.basis]]));
 describe('a sector\'s preferred approach (user 2026-11-19)',()=>{
@@ -13,6 +13,11 @@ describe('a sector\'s preferred approach (user 2026-11-19)',()=>{
   it('prefers the only approach of a mono-approach sector even when it does not reach the border',()=>{
     // Praia da Ursa: its one walk reaches the border only over a dashed estimated connector.
     expect(pick(decideSectorPreference([c('ursa',{endsOnSector:false})]))).toEqual({ursa:[true,1,'SINGLE_CANDIDATE']});
+  });
+  it('counts walks for the mono rule: text-only approaches beside one walk do not stop it (Praia da Ursa)',()=>{
+    const text=(id:string)=>c(id,{drawable:false,endsOnSector:false,toblerSeconds:null,distanceMetres:null,exposure:'UNKNOWN'});
+    expect(pick(decideSectorPreference([c('ursa',{endsOnSector:false}),text('t1'),text('t2'),text('t3'),text('t4')])))
+      .toMatchObject({ursa:[true,1,'SINGLE_CANDIDATE'],t1:[false,null,'NOT_CANDIDATE']});
   });
   it('lets a source-stated preference win, then ranks the rest after it',()=>{
     expect(pick(decideSectorPreference([c('a',{toblerSeconds:300}),c('b',{sourceStated:true,toblerSeconds:900}),c('c',{toblerSeconds:600})])))

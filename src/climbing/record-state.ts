@@ -237,11 +237,13 @@ export function resolveRecordState(state:RecordState):ClimbingRecord{
   }else if(!fields.approachClassification)delete fields.approachTerminal;
   // Approach derivations (2026-11-19): the terrain metrics are the owner's alone.
   if(fields.kind==='APPROACH'&&state.derivations?.approachMetrics)fields.approachMetrics=state.derivations.approachMetrics;else delete fields.approachMetrics;
-  // The owner's derived preference stands in for a producer ranking (never a statement), a missing value or its own earlier
-  // derivation. A person's choice (a correction), a source-stated one and a legacy value people set stay as they are.
-  if(fields.kind==='APPROACH'&&state.derivations?.approachPreference&&!Object.hasOwn(state.corrections,'approachPreference')){
+  // The owner's derived preference stands in for a producer ranking (never a statement), a missing value, its own earlier
+  // derivation, or a correction that chooses nothing ({preferred:false, tier:null}, which Rockdev's editor saves with an
+  // approach). A person's real choice, a source-stated one and a legacy value people set stay as they are.
+  const corrected=state.corrections.approachPreference,chosen=Boolean(corrected&&(corrected.preferred||corrected.tier!==null));
+  if(fields.kind==='APPROACH'&&state.derivations?.approachPreference&&!chosen){
     const ranking=stated?.approachPreference!==undefined&&stated.approachClassification?.preference.policy!=='SOURCE_STATED';
-    const replaceable=!fields.approachPreference||Boolean(fields.approachPreference.basis&&fields.approachPreference.basis!=='SOURCE_STATED');
+    const replaceable=!fields.approachPreference||corrected!==undefined||Boolean(fields.approachPreference.basis&&fields.approachPreference.basis!=='SOURCE_STATED');
     if(ranking||replaceable)fields.approachPreference=state.derivations.approachPreference;
   }
   if(fields.kind==='PARKING'&&state.derivations?.parkingRoad)fields.parkingRoad=state.derivations.parkingRoad;else delete fields.parkingRoad;

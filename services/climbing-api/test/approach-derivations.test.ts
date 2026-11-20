@@ -97,6 +97,15 @@ describe('approach derivations (user 2026-11-19)',()=>{
       expect(r.approachMetrics).toMatchObject({steepnessStars:null,safetyStars:null,toblerSeconds:null,exposure:{rating:'UNKNOWN'},basis:{demSha256:null}});
       expect(r.approachPreference).toMatchObject({preferred:false,basis:'NO_TERRAIN'});expect(shownPreferred(r)).toBe(false);}
   });
+  it('decides over an editor correction that chooses nothing ({preferred:false, tier:null}, Outão)',async()=>{
+    const {graph,approaches}=await withTerminals({line:[[-9.003,Y],[-9.0002,Y]]},{line:[[-9.003,38.70045],[-9.0002,38.70045]]});
+    for(const id of approaches){const s=graph.get(id)!,next={...s,corrections:{...s.corrections,approachPreference:{preferred:false,tier:null,revision:1}}};
+      graph.set(id,{...next,record:resolveRecordState(next)});}
+    apply(graph,(await planApproachDerivations(graph,terrain(0.05,50,38.7004).sampler)).changed);
+    expect(derived(graph,approaches[0]!).approachPreference).toMatchObject({preferred:true,tier:1,basis:'COMPUTED'});
+    expect(shownPreferred(derived(graph,approaches[0]!))).toBe(true);
+    expect(derived(graph,approaches[1]!).approachPreference).toMatchObject({preferred:false,tier:2,basis:'COMPUTED'});
+  });
   it('keeps a person\'s preference: the derivation never writes over a correction',async()=>{
     const {graph,approaches}=await withTerminals({line:[[-9.003,Y],[-9.0002,Y]]},{line:[[-9.003,38.70045],[-9.0002,38.70045]]});
     const person=graph.get(approaches[1]!)!;
