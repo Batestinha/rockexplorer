@@ -10,6 +10,13 @@ import {emptySourceFields} from '../services/climbing-api/src/source-record.js';
 const base={passageId:randomUUID(),kind:'RAPPEL' as const,position:{point:[-9.4,38.7] as [number,number],at:'ALONG' as const,precision:'APPROXIMATE' as const},
   gear:{},committing:null,direction:'DOWN' as const,evidenceIds:['e'],origin:'SOURCE' as const};
 describe('a technical passage',()=>{
+  it('may name the climbs it serves, each once (2.8.2)',()=>{
+    const climb=randomUUID();
+    expect(ApproachPassageSchema.safeParse({...base,climbIds:[climb,randomUUID()]}).success).toBe(true);
+    expect(ApproachPassageSchema.safeParse(base).success).toBe(true);
+    expect(ApproachPassageSchema.safeParse({...base,climbIds:[climb,climb]}).success).toBe(false);
+    expect(ApproachPassageSchema.safeParse({...base,climbIds:['not-a-climb']}).success).toBe(false);
+  });
   it('keeps a guide\'s evidence, an OSM way, and a top for any bottom',()=>{
     expect(ApproachPassageSchema.safeParse(base).success).toBe(true);
     expect(ApproachPassageSchema.safeParse({...base,evidenceIds:[]}).success).toBe(false);

@@ -37,12 +37,16 @@ export const ApproachPassageSchema=z.object({
   /** SOURCE: a guide states it (with evidence). OSM: the owner found a tagged way on the walk. PERSON: an editor's. */
   origin:z.enum(['SOURCE','OSM','PERSON']),
   osmWayIds:z.array(z.string().regex(/^[1-9][0-9]{0,19}$/u)).max(32).optional(),
+  /** The climbs it serves when the guide scopes it (a2, 2.8.2: "Para as vias 1 e 2 … acesso em rappel"; the rest by a
+   * downclimb); absent, it serves the whole approach. The owner checks they are climbs of the approach's sector. */
+  climbIds:z.array(z.string().uuid()).max(64).optional(),
 }).strict().superRefine((p,ctx)=>{
   const issue=(message:string)=>ctx.addIssue({code:'custom',message});
   if(p.origin==='SOURCE'&&!p.evidenceIds.length)issue('A guide passage keeps its evidence');
   if(p.origin==='OSM'&&!p.osmWayIds?.length)issue('An OSM passage names its ways');
   if(p.origin!=='OSM'&&p.osmWayIds)issue('Only an OSM passage names ways');
   if(p.position.bottom&&!p.position.point)issue('A passage bottom needs its top');
+  if(p.climbIds&&new Set(p.climbIds).size!==p.climbIds.length)issue('A passage names each climb it serves once');
 });
 export type ApproachPassage=z.infer<typeof ApproachPassageSchema>;
 export const ApproachPassagesSchema=z.array(ApproachPassageSchema).max(32)

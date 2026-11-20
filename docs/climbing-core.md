@@ -1581,6 +1581,9 @@ e7 for the user, 2026-11-20, after the RockDB 2.6.6 release check (032a79):
   - **Readers accept the unnamed approach** (a2): `ClimbingRecordSchema` refused an empty name on APPROACH and PATH_SEGMENT in
     every core up to 2.8.1 ("A container needs a name"). Both may now be unnamed; SECTOR, AREA, REGION and PARKING are still
     refused. Nothing is unnamed until every reader (RockDB, Rockdev live a few days, Rockingest, the owner) runs 2.8.2 or later.
+- **Passage scope** (a2): `ApproachPassageSchema.climbIds` (optional, unique, at most 64) names the climbs a passage serves when
+  the guide scopes it ("Para as vias 1 e 2 … acesso em rappel"); absent, it serves the whole approach. Readers only; passages
+  stay dark, and the display ("Para: …") comes later.
 - **Leaves opened from far out.** A link, the list or search could open a boulder, gym or parking at world zoom: a visible object
   kept its zoom (`focusMapObject`). Below `OBJECT_CONTEXT_ZOOM` (13) a selected object now opens at `OBJECT_SELECTION_ZOOM` (16);
   at 13 or closer a visible object still only pans clear of the panel.
