@@ -43,7 +43,10 @@ export function approachDerived(r:Pick<ClimbingRecord,'kind'|'characteristics'|'
     characteristics.push({key:'APPROACH_SAFETY',valueSchemaVersion:1,resolution:'DERIVED',value:{stars:metrics.safetyStars}});computed.add('APPROACH_SAFETY');}
   const complete=metrics&&metrics.elevation.status!=='UNAVAILABLE';
   return {distanceMetres:distance&&distance>0?distance:null,characteristics,computed,
-    walk:complete?{seconds:metrics.toblerSeconds,ascentMetres:metrics.elevation.ascentMetres,descentMetres:metrics.elevation.descentMetres}:null};
+    // v2 metrics (2.8.0) leave vertical passages out of the walking time and give their allowance separately: the time shown
+    // is both, so a walk with a rappel is not shown as shorter than it is.
+    walk:complete?{seconds:metrics.toblerSeconds===null?null:metrics.toblerSeconds+(metrics.schemaVersion===2?metrics.passageSeconds:0),
+      ascentMetres:metrics.elevation.ascentMetres,descentMetres:metrics.elevation.descentMetres}:null};
 }
 /** The record's own characteristics (DIRECT) followed by the derived ones, as ClimbingInformation reads them. */
 export function approachDisplayCharacteristics(r:Pick<ClimbingRecord,'kind'|'characteristics'|'approachClassification'|'approachMetrics'>,lineMetres:number|null=null){

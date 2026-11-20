@@ -13,6 +13,7 @@ import {useExplorerLanguage} from './ExplorerProvider.js';
 import {GradeChip,PlaceBreadcrumb,PlaceChildList,PlaceSections,ProblemDetails} from './PlacePresentation.js';
 import {ClimbRowFacts} from './ClimbRowFacts.js';
 import {GuideDrawings,guideDrawingViews} from './GuideDrawings.js';
+import {ApproachPassageBadges,ApproachPassageList} from './ApproachPassages.js';
 import {SourceMaps,sourceMapViews} from './SourceMaps.js';
 import {FacilityDetails} from './FacilityDetails.js';
 import {isClimb} from './climbing/roped-model.js';
@@ -146,11 +147,13 @@ export function RecordDetails({view,section,imageUrl,onSelect,onRoute,onHighligh
           access.approachTerminal?.outcome==='STARTS_INSIDE'?{outcome:'STARTS_INSIDE'}:undefined}
         {...(onSelect?{onOpen:()=>onSelect(access.id)}:{})}>
         <UnverifiedTag entry={fieldVerification(access,'name')} subject={t('Name')}/>
+        <ApproachPassageBadges passages={access.approachPassages??[]}/>
         {access.description?<><p style={{whiteSpace:'pre-wrap'}}>{access.description}</p><UnverifiedTag entry={fieldVerification(access,'description')} subject={t('Description')}/></>:
           shown.characteristics.length||shown.walk?null:<p>{t('Not recorded')}</p>}
         {view.walks?.[access.id]?<ApproachDirections walk={view.walks[access.id]!}/>:null}
         {access.parkingEstimate?<Tag>{t('Estimated parking')}</Tag>:null}
         <ApproachWalkSummary walk={shown.walk}/>
+        <ApproachPassageList passages={access.approachPassages??[]}/>
         <ClimbingInformation kind={access.kind} characteristics={shown.characteristics} computed={shown.computed} information={access.information} section="access" verification={access.verification}/>
       </AccessCard>;})}
       {(()=>{const shown=approachDisplayCharacteristics(r);return <ClimbingInformation kind={r.kind} characteristics={shown.characteristics} computed={shown.computed}
@@ -165,7 +168,8 @@ export function RecordDetails({view,section,imageUrl,onSelect,onRoute,onHighligh
       {!recordHasDetails(view)&&!content?.details?<p>{t('Not recorded')}</p>:null}
       {r.kind==='PARKING'?<>{r.parkingEstimate?<Tag>{t('Estimated parking')}</Tag>:null}
         {onRoute&&r.spatial.point?<Button onClick={()=>onRoute(r.spatial.point!.coordinates)}>{t('Route to here')}</Button>:null}</>:null}
-      {r.kind==='APPROACH'?<>{view.walks?.[r.id]?<ApproachDirections walk={view.walks[r.id]!}/>:null}<ApproachWalkSummary walk={shown.walk}/></>:null}
+      {r.kind==='APPROACH'?<><ApproachPassageBadges passages={r.approachPassages??[]}/>{view.walks?.[r.id]?<ApproachDirections walk={view.walks[r.id]!}/>:null}
+        <ApproachWalkSummary walk={shown.walk}/><ApproachPassageList passages={r.approachPassages??[]}/></>:null}
       {!climb&&r.spatial.point?<p>{t('Coordinates')} {r.spatial.point.coordinates[1].toFixed(5)}, {r.spatial.point.coordinates[0].toFixed(5)}
         {r.spatial.horizontalUncertaintyMetres!==null?' ± '+r.spatial.horizontalUncertaintyMetres+' m':''}</p>:null}
       {r.parentOmission?<p>{r.parentOmission.reason}</p>:null}

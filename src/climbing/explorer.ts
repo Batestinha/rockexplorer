@@ -321,6 +321,8 @@ export class ClimbingExplorerIndex{
       characteristics:[...r.characteristics.map(value=>({...value,resolution:'DIRECT'})),...derived.characteristics],
       ...(r.kind==='PARKING'?{places:r.sectorIds,...(r.parkingEstimate?{estimated:true}:{})}:{}),
       ...(r.kind==='APPROACH'?{sectors:[r.sectorId],parkingId:r.parkingId,segmentIds:r.segmentIds,
+        // Its technical passages (2.8.0), for the map's passage markers in every application.
+        ...(r.approachPassages?.length?{passages:r.approachPassages}:{}),
         ...(r.sourceAccess?{sourceAccess:r.sourceAccess}:{}),...(classification?{classification}:{}),preferred:shownPreferred(r),tier:r.approachPreference?.tier??null,
         distanceMetres:distance,...(presented?{connectorRanges:presented.connectorRanges}:{}),
         // 2.4.6: a walk no rule could finish to its sector's border is drawn as delivered and says so (no straight line).

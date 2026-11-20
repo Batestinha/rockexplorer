@@ -517,3 +517,8 @@
 .rockexplorer-climb-facts{display:grid;gap:2px;margin:2px 0 4px;font-size:13px;color:var(--rd-secondary,inherit)}
 .rockexplorer-climb-facts p{margin:0}
 .rockexplorer-climb-facts-line{font-variant-numeric:tabular-nums}
+/* Technical passages on approaches (2.8.1). */
+.rockexplorer-passages ul{margin:4px 0;padding-left:18px}
+.rockexplorer-passages li{margin:2px 0}
+.rockexplorer-passage-committing{font-weight:600;color:#b42318}
+.rockexplorer-passage-badges{margin:4px 0}

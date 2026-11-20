@@ -4,6 +4,7 @@ import {MAP_FONT} from './map-annotations.js';
 import {setMapSourceData} from './source-data.js';
 import {clipLineAtArrival} from './approach-clip.js';
 import {parkingPinPresentation} from './place-artwork.js';
+import {passageRating,type ApproachPassage} from '../climbing/approach-passages.js';
 export type ExplorerParkingMarker={id:string;name:string;estimated?:boolean|undefined;
   /** Awaiting an update from its producer: a grey pin, captioned "Obsolete". */obsolete?:boolean|undefined;
   /** Its name is an unverified reading (2.6.1): captioned "<name> · Unverified". */unverifiedName?:boolean|undefined;
@@ -17,10 +18,26 @@ export type ExplorerApproachLine={id:string;name:string;coordinates:[number,numb
   /** Awaiting an update from its producer: grey and solid, labelled "Obsolete", never preferred. */obsolete?:boolean|undefined;
   /** Its name is an unverified reading (2.6.1): labelled "<name> · Unverified". */unverifiedName?:boolean|undefined;
   properties?:Record<string,unknown>|undefined};
-export type ExplorerAccess={parkings:readonly ExplorerParkingMarker[];lines:readonly ExplorerApproachLine[]};
+/** A technical passage on a walk (2.8.0): a marker at its top and, when its bottom is known, a dashed drop to it. */
+export type ExplorerPassageMarker={id:string;kind:string;point:[number,number];bottom?:[number,number]|undefined;high:boolean;
+  /** Its approach awaits an update (hidden with the obsolete walks). */obsolete?:boolean|undefined};
+export type ExplorerAccess={parkings:readonly ExplorerParkingMarker[];lines:readonly ExplorerApproachLine[];passages?:readonly ExplorerPassageMarker[]|undefined};
+/** The markers of an approach's passages; one without a point is a badge on its card only. */
+export function accessPassageMarkers(passages:readonly ApproachPassage[],options:{obsolete?:boolean|undefined}={}):ExplorerPassageMarker[]{
+  return passages.flatMap(p=>p.position.point?[{id:p.passageId,kind:p.kind,point:[p.position.point[0],p.position.point[1]] as [number,number],
+    ...(options.obsolete?{obsolete:true}:{}),
+    ...(p.position.bottom?{bottom:[p.position.bottom[0],p.position.bottom[1]] as [number,number]}:{}),high:passageRating(p.kind)==='HIGH'}]:[]);
+}
+export const ACCESS_PASSAGE_SOURCE='rockdev-access-passages';
+export function accessPassageFeatures(markers:readonly ExplorerPassageMarker[],labels:Readonly<Record<string,string>>={}):GeoJSON.FeatureCollection{
+  return {type:'FeatureCollection',features:markers.flatMap((m):GeoJSON.Feature[]=>{const properties={id:m.id,kind:m.kind,high:m.high,label:labels[m.kind]??m.kind};
+    return [...m.bottom?[{type:'Feature' as const,id:m.id+':drop',properties:{...properties,drop:true},geometry:{type:'LineString' as const,coordinates:[m.point,m.bottom]}}]:[],
+      {type:'Feature',id:m.id,properties,geometry:{type:'Point',coordinates:m.point}}];})};
+}
 export type AccessActions={estimatedParkingLabel?:string|undefined;unverifiedConnectorLabel?:string|undefined;obsoleteLabel?:string|undefined;
   /** "Ends {metres} m short of the sector" with {metres} replaced. */endsShortLabel?:string|undefined;onParking?:(parking:ExplorerParkingMarker)=>void;onLine?:(line:ExplorerApproachLine,event:MapMouseEvent)=>void;
-  interactive?:boolean;parkingLabel?:string};
+  interactive?:boolean;parkingLabel?:string;
+  /** Each passage kind's translated name, for its map label (2.8.0). */passageLabels?:Readonly<Record<string,string>>|undefined};
 export const ACCESS_SOURCE='rockdev-access-overlay';
 export const ACCESS_PATH_LAYER='rockdev-access-paths';
 export const ACCESS_HOVER_LAYER='rockdev-access-hover';
@@ -98,7 +115,7 @@ export function accessLineFeatures(input:ExplorerApproachLine,unverifiedLabel='U
  * keyed markers survive viewport/data refreshes instead of being recreated. */
 export function attachAccessPresentation(map:LibreMap){
   const markers=new Map<string,{marker:maplibregl.Marker;button:HTMLButtonElement;label:HTMLSpanElement;parking:ExplorerParkingMarker}>();
-  let previous:ExplorerAccess|undefined,actions:AccessActions={},lines:readonly ExplorerApproachLine[]=[];
+  let previous:ExplorerAccess|undefined,actions:AccessActions={},lines:readonly ExplorerApproachLine[]=[],passageKey='';
   let hovered:string|undefined,frame=0,pointer:MapMouseEvent['point']|undefined;
   let hoverLayers:{id:string;filter:maplibregl.ExpressionSpecification}[]=[];
   const highlight=(id:string|undefined)=>{
@@ -148,6 +165,21 @@ export function attachAccessPresentation(map:LibreMap){
             // The preferred approach's name is placed first where labels collide; an obsolete one's last.
             'symbol-sort-key':['case',['boolean',['get','obsolete'],false],2,['boolean',['get','preferred'],false],0,1],
             'text-font':[MAP_FONT],'text-allow-overlap':false,'text-ignore-placement':false,'text-padding':4},paint:{'text-color':'#172b36','text-halo-color':'#ffffff','text-halo-width':2}});
+        }
+      }
+      // Technical passages (2.8.0): drawn above the walks, a high one (rappel, via ferrata, climbing) red, the others amber.
+      const labels=actions.passageLabels??{},key=JSON.stringify(labels),passages=map.getSource(ACCESS_PASSAGE_SOURCE) as GeoJSONSource|undefined;
+      if(!passages||changed||key!==passageKey){passageKey=key;const data2=accessPassageFeatures(data.passages??[],labels);
+        if(passages)setMapSourceData(passages,data2);else{
+          map.addSource(ACCESS_PASSAGE_SOURCE,{type:'geojson',data:data2});
+          const tone:maplibregl.ExpressionSpecification=['case',['boolean',['get','high'],false],'#b42318','#b7791f'];
+          map.addLayer({id:'rockdev-access-passage-drops',type:'line',source:ACCESS_PASSAGE_SOURCE,filter:['==',['geometry-type'],'LineString'],
+            layout:{'line-cap':'round'},paint:{'line-color':tone,'line-width':2.5,'line-dasharray':[1.5,1.5]}});
+          map.addLayer({id:'rockdev-access-passages',type:'circle',source:ACCESS_PASSAGE_SOURCE,filter:['==',['geometry-type'],'Point'],
+            paint:{'circle-radius':7,'circle-color':tone,'circle-stroke-color':'#ffffff','circle-stroke-width':2}});
+          map.addLayer({id:'rockdev-access-passage-labels',type:'symbol',source:ACCESS_PASSAGE_SOURCE,filter:['==',['geometry-type'],'Point'],
+            layout:{'text-field':['get','label'],'text-size':12,'text-offset':[0,1.3],'text-anchor':'top','text-font':[MAP_FONT],'text-padding':2},
+            paint:{'text-color':'#172b36','text-halo-color':'#ffffff','text-halo-width':2}});
         }
       }
       // Background viewport/owner refreshes can replace equivalent records

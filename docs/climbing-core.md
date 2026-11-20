@@ -1564,6 +1564,23 @@ by 18 m with every rating UNKNOWN. Praia da Adraga's guide gives the parking and
      Arribas Direitas, Praia da Aroeira and Praia da Adraga, on desktop and phone.
 - **Rollout.** Core, owner and the apps' vendoring; no migration.
 
+## Approach passages shown in both applications — 2026-11-20 (2.8.1)
+
+2.8.0 (a2) lets approaches carry technical passages (rappels, via ferratas, climbing, downclimbs, scrambles, ladders, rungs, chains,
+fixed ropes, assisted passages) and v2 metrics. A passage accepted but not shown is worse than none (e7), so the owner's
+`CLIMBING_APPROACH_PASSAGES` opens only once both applications run 2.8.1, Rockdev web has been live a few days and Rockingest's bundle
+runs 2.8.0 or later. The display (032a79):
+- **Card** (`ApproachPassageBadges`): each passage kind on the approach's card, a high one (rappel, via ferrata, climbing, downclimb,
+  scramble) stronger, and "Sem retorno" when one cannot be undone.
+- **In full** (`ApproachPassageList`): kind, where (only without a point: "No início", "No fim", "Ao longo do percurso"), grade,
+  height, length, rope, harness, anchors, direction, retreat, gear to bring, note. What a walker needs and the guide does not say is
+  said: grade for climbing kinds, height for vertical ones, rope for a rappel, harness and anchors where they apply, retreat for a
+  rappel or downclimb ("não indicado").
+- **Time:** with v2 metrics the walk shows `toblerSeconds + passageSeconds`.
+- **Map** (`accessPassageMarkers`, `ExplorerAccess.passages`): a marker at the passage's top, red for a high one and amber otherwise,
+  labelled with its kind, with a dashed drop to its bottom when known; hidden with its approach when obsolete walks are hidden.
+  Explorer approach items carry `details.passages` for the adapters.
+
 ## Approach exposure from SAC grades and technical passages: readers — 2026-11-20 (2.8.0)
 
 The user, 2026-11-20 ~17:10Z (via e7): "no terrain exposure, keep it sac derived". Technical passages (a rappel, a via

@@ -1,3 +1,4 @@
+import {PASSAGE_KIND_LABELS} from "./ApproachPassages.js";
 import {showObsoleteRecords,useShowObsoleteRecords,withoutObsoleteFeatures} from './map/obsolete-presentation.js';
 import type {FootprintPlace} from './map/container-footprints.js';
 import type {MapHierarchyExpansion,MapNodeViewportBoundsV1} from './map/hierarchy.js';
@@ -44,7 +45,8 @@ const hiddenAccess=new WeakMap<ExplorerAccess,ExplorerAccess>();
 /** The same object while the input is unchanged, so the overlay does not redraw on every frame. */
 function obsoleteHidden(access:ExplorerAccess):ExplorerAccess{
   let hidden=hiddenAccess.get(access);
-  if(!hidden){hidden={parkings:access.parkings.filter(p=>!p.obsolete),lines:access.lines.filter(l=>!l.obsolete)};hiddenAccess.set(access,hidden);}
+  if(!hidden){hidden={parkings:access.parkings.filter(p=>!p.obsolete),lines:access.lines.filter(l=>!l.obsolete),
+    ...(access.passages?{passages:access.passages.filter(p=>!p.obsolete)}:{})};hiddenAccess.set(access,hidden);}
   return hidden;
 }
 export type MapViewProps={
@@ -138,7 +140,8 @@ export function MapView(props:MapViewProps){
     updateOverlapFan(instance,p.fanNode);
     const shownAccess=p.access??{parkings:[],lines:[]};
     access.current?.update(showObsolete?shownAccess:obsoleteHidden(shownAccess),{interactive:!p.cursor,parkingLabel:t('Parking'),estimatedParkingLabel:t('Estimated parking'),unverifiedConnectorLabel:t('Unverified'),
-      obsoleteLabel:t('Obsolete'),endsShortLabel:t('Ends {metres} m short of the sector'),onParking:parking=>{
+      obsoleteLabel:t('Obsolete'),endsShortLabel:t('Ends {metres} m short of the sector'),
+      passageLabels:Object.fromEntries(Object.entries(PASSAGE_KIND_LABELS).map(([kind,label])=>[kind,t(label)])),onParking:parking=>{
       const point=parking.coordinate;if(latest.current.onAccessParking?.(parking)||latest.current.onMapPoint?.(point,{point:instance.project(point),originalEvent:new MouseEvent('click')}))return;
       const hit:MapHit={key:'parking:'+parking.id,id:parking.id,name:parking.name,kind:'PARKING',objectType:'Parking',
         geometry:{type:'Point',coordinates:point},marker:true,properties:parking.properties??{}};
