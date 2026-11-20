@@ -178,6 +178,7 @@ export const portuguese:Record<string,string>={
  "Other sources":"Outras fontes",
  "Not recorded":"Não registado",
  "Computed":"Calculado",
+ "of 3 stars":"de 3 estrelas",
  "Walking time":"Tempo a pé",
  "Elevation gain":"Subida",
  "Elevation loss":"Descida",
