@@ -40,6 +40,14 @@ describe('approach border audit',()=>{
     expect(audit.endsShort.map(e=>[e.approachId.slice(0,8),Math.round(e.metres!)])).toEqual([['ab7c24b3',170]]);
     expect(audit.outcomes).toEqual({CROSSED:4,EXTENDED:1,UNREACHED:1,STARTS_INSIDE:1});
   });
+  it('treats a walk whose arrival is followed by a sub-5 cm tail as on the border, and a longer tail as entering',()=>{
+    const tail=(metres:number)=>{const {graph,outlines}=ponta(),ext=fixture.approaches.find(a=>a.id.startsWith('45861d0d'))!.segments.at(-1)!;
+      const state=graph.get(ext.id)!,line=state.record.line!.coordinates,[x,y]=line.at(-1)!,step=metres/111_320;
+      const next={...state,contributions:state.contributions.map(c=>({...c,fields:{...c.fields,line:{type:'LineString' as const,coordinates:[...line,[x,y-step] as [number,number]]}}}))};
+      graph.set(ext.id,{...next,record:resolveRecordState(next)});return auditApproachBorders(graph,outlines);};
+    expect(tail(0.01).failures).toEqual([]);
+    expect(tail(3).failures.map(f=>[f.approachId.slice(0,8),f.problem])).toEqual([['45861d0d','ENTERS_BEFORE_END']]);
+  });
   it('fails loudly when a stored cut no longer lands on the drawn walk (core then draws nothing)',()=>{
     const {graph,outlines}=ponta((t,id)=>id.startsWith('12e44765')?{...t,cut:{...t.cut!,at:[t.cut!.at[0]+0.0001,t.cut!.at[1]]}}:t);
     const audit=auditApproachBorders(graph,outlines);

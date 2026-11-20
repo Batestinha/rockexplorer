@@ -18,6 +18,9 @@ export type BorderAudit={ok:boolean;approaches:number;drawn:number;notDrawn:Reco
   endsShort:BorderAuditEntry[];outcomes:Record<string,number>};
 
 const active=(s:RecordState|undefined):s is RecordState=>Boolean(s&&s.record.stage!=='ARCHIVED');
+/** A drawn walk whose first arrival is followed by less than this is on the border: the owner's terminal stores ends to
+ * 2 cm, and a walk may keep a near-duplicate last vertex (Outão-Mar 89819ceb, 11-20 preview: 0.0 m past its arrival). */
+export const BORDER_TOLERANCE_METRES=0.05;
 
 export function auditApproachBorders(graph:ReadonlyMap<string,RecordState>,outlines:ReadonlyMap<string,PublishedOutline>):BorderAudit{
   const records=new Map([...graph].map(([id,s])=>[id,s.record]));
@@ -40,7 +43,7 @@ export function auditApproachBorders(graph:ReadonlyMap<string,RecordState>,outli
     if(!outline)continue;
     if(terminal&&terminal.outlineSha256!==outline.sha256){failures.push(entry('OUTLINE_STALE',null,true));continue;}
     const check=approachBorderCheck(presented.coordinates,outline.footprint);
-    if(check.ok)continue;
+    if(check.ok||check.problem==='ENTERS_BEFORE_END'&&check.metres!==null&&check.metres<=BORDER_TOLERANCE_METRES)continue;
     // The stored end says the walk stops short by this much, and core marks it so: listed, the producer has the finding.
     if(check.problem==='ENDS_OFF_BORDER'&&outcome==='UNREACHED'&&terminal!.gapMetres!==null&&check.metres!==null&&Math.abs(check.metres-terminal!.gapMetres)<=1){
       endsShort.push(entry(check.problem,check.metres,true));continue;}
