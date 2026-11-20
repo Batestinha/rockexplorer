@@ -1,6 +1,6 @@
-import {describe,it,expect} from 'vitest';
+import {describe,it,expect,beforeEach,afterEach} from 'vitest';
 import {randomUUID} from 'node:crypto';
-import {contribute,editRecord,newSourceRecord,resolveRecordState,servesParkingOnly,sourceConflicts,type Contribution} from '../src/climbing/record-state.js';
+import {contribute,editRecord,newSourceRecord,servesParkingOnly,setSketchParkingEstimates,sourceConflicts,type Contribution} from '../src/climbing/record-state.js';
 import {ClimbingRecordSchema,type RecordFields} from '../src/climbing/model.js';
 import {RockSuiteClimbDeliverySchema,validateCurrentClimbDelivery,ClimbRulesRefusal} from '../src/climbing/climb-delivery.js';
 import {projectAccess} from '../src/climbing/access-projection.js';
@@ -74,6 +74,8 @@ describe('a parking another excerpt of the same book prints (served-by)',()=>{
 });
 
 describe('a parking the guide only draws (SKETCH precision)',()=>{
+  // The owner turns GUIDE_SKETCH on with CLIMBING_SKETCH_PARKINGS (2.6.7); off by default and in every app.
+  beforeEach(()=>setSketchParkingEstimates(true));afterEach(()=>setSketchParkingEstimates(false));
   const drawn=(spatial:Partial<RecordFields['spatial']>={}):Contribution=>({...printed(),fields:{...printed().fields,
     spatial:{point,footprint:null,precision:'SKETCH',horizontalUncertaintyMetres:60,evidenceIds:['drawing-3'],...spatial}}});
   it('is marked estimated by the owner, from the drawing\'s evidence',()=>{
@@ -85,6 +87,12 @@ describe('a parking the guide only draws (SKETCH precision)',()=>{
     const state=contribute(newSourceRecord(P1ID,drawn()),{...printed(),revision:2});
     expect(state.record.parkingEstimate).toBeUndefined();
     expect(projectAccess([state.record]).parkings[0]!.estimated).toBeUndefined();
+  });
+  it('is never marked while the owner has not turned estimates on, and an issued mark is removed',()=>{
+    const marked=newSourceRecord(P1ID,drawn());
+    setSketchParkingEstimates(false);
+    expect(newSourceRecord(P1ID,drawn()).record.parkingEstimate).toBeUndefined();
+    expect(contribute(marked,{...drawn(),revision:2,fields:{...drawn().fields,name:'P1 (drawn)'}}).record.parkingEstimate).toBeUndefined();
   });
   it('stays unmarked for every parking that is not drawn (existing data unchanged)',()=>{
     expect(newSourceRecord(P1ID,printed()).record.parkingEstimate).toBeUndefined();

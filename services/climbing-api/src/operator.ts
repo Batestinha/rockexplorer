@@ -30,6 +30,7 @@ import {importFacilities} from './facility-import.js';
 import {resetCorrections} from './reset-corrections.js';
 import {withdrawSource} from './withdraw-source.js';
 import {CLIMBING_MIGRATIONS} from './migrations.js';
+import {applySketchParkings} from './sketch-parkings.js';
 
 async function privateInput(path:string,maximum:number){
   if(!isAbsolute(path))throw Error('An absolute private input path is required');
@@ -39,6 +40,8 @@ async function privateInput(path:string,maximum:number){
 }
 const command=z.enum(['reverse-merge','match-identities','preview-guide-access','upgrade-contract-v2','activate-contract-v2','withdraw-source','migrate','import-facilities','approach-terminals','approach-derivations','approach-border-audit','unverified-audit','obsolete-records','repair-unbacked-corrections','convert','plan','backfill','compare','refresh-sector-outlines','refresh-grades','repair-grouping','repair-container-hierarchy','restore-access-metadata','repair-source-access','retire-unverified-imports','repair-source-integrity','repair-access-parents','import-findings','reset-corrections']).parse(process.argv[2]);
 let pool:pg.Pool|undefined;
+// Operator passes resolve records exactly as the API does: GUIDE_SKETCH estimates only with CLIMBING_SKETCH_PARKINGS on.
+applySketchParkings(process.env);
 try{
   if(command==='convert'){
     const rd=parseLegacyExport(await privateInput(z.string().parse(process.argv[3]),512*1024*1024),'rockdev');

@@ -12,6 +12,7 @@ import {missingClimbElements,type RockSuiteClimbDelivery} from '../../../src/cli
 import {newHumanRecord} from '../../../src/climbing/record-state.js';
 import {emptySourceFields} from '../src/source-record.js';
 import {withdrawSource} from '../src/withdraw-source.js';
+import {applySketchParkings} from '../src/sketch-parkings.js';
 import {ApproachEvidenceLedger} from '../src/approach-ledger.js';
 import {ApproachLedgerVerification} from '../src/approach-verification.js';
 import {canonicalJson} from '../../../dist/map/canonical-json.js';
@@ -154,8 +155,11 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
       fields:{...emptySourceFields('PARKING','P2'),parentId:'drawn-area',sectorIds:['drawn-sector'],sources:[{sourceId:drawn.sourceId,subjectId:randomUUID()}],
         spatial:{point,footprint:null,precision:'SKETCH',horizontalUncertaintyMetres:60,evidenceIds:[drawing]}}});
     await expect(ledger.receive(drawn)).rejects.toThrow('sketch_parkings_disabled');
-    await new ClimbLedger(pool,store,proof,approaches,{sketchParkings:true}).receive(drawn);
-    expect((await store.record('drawn-parking',['PUBLIC'])).parkingEstimate).toEqual({basis:'GUIDE_SKETCH',evidenceIds:[drawing]});
+    try{
+      const sketchParkings=applySketchParkings({CLIMBING_SKETCH_PARKINGS:'on:readers-checked:test'});
+      await new ClimbLedger(pool,store,proof,approaches,{sketchParkings}).receive(drawn);
+      expect((await store.record('drawn-parking',['PUBLIC'])).parkingEstimate).toEqual({basis:'GUIDE_SKETCH',evidenceIds:[drawing]});
+    }finally{applySketchParkings({});}
   });
   it('accepts atomically, reconciles lost acknowledgements without new proof, and counts identities once',async()=>{
     const p=completeDelivery(),receipt=await ledger.receive(p);

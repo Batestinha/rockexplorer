@@ -64,6 +64,7 @@ services:
       CLIMBING_OBSOLETE_RECORDS: ${CLIMBING_OBSOLETE_RECORDS:-off}
       # Unverified readings (2.6.0): off until every reader runs 2.6.0; on:readers-checked:<who>@<time> (unverified-readings.ts).
       CLIMBING_UNVERIFIED_READINGS: ${CLIMBING_UNVERIFIED_READINGS:-off}
+      # Drawn parkings (2.6.6/2.6.7): off until every reader (both apps, Rockingest's bundle) accepts GUIDE_SKETCH (sketch-parkings.ts).
       CLIMBING_SKETCH_PARKINGS: ${CLIMBING_SKETCH_PARKINGS:-off}
       # Approach derivations (2.4.4): off until every reader accepts the new fields, then on:readers-checked:<who>@<date>.
       CLIMBING_APPROACH_DERIVATIONS: ${CLIMBING_APPROACH_DERIVATIONS:-off}
@@ -113,6 +114,7 @@ services:
       # Repairs re-route imported approaches over the same trail network the API uses.
       CLIMBING_GEOGRAPHY_ORIGIN: ${CLIMBING_GEOGRAPHY_ORIGIN:?private geography origin required}
       CLIMBING_APPROACH_DERIVATIONS: ${CLIMBING_APPROACH_DERIVATIONS:-off}
+      CLIMBING_SKETCH_PARKINGS: ${CLIMBING_SKETCH_PARKINGS:-off}
       CLIMBING_TERRAIN_ARCHIVE: ${CLIMBING_TERRAIN_ARCHIVE:-}
       CLIMBING_TERRAIN_SOURCE_ID: ${CLIMBING_TERRAIN_SOURCE_ID:-}
       CLIMBING_GEOGRAPHY_TOKEN_FILE: /run/secrets/geography-token

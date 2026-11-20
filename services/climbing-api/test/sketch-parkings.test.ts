@@ -1,6 +1,7 @@
 import {describe,it,expect,vi} from 'vitest';
 import {randomUUID} from 'node:crypto';
-import {sketchParkingsEnabled} from '../src/sketch-parkings.js';
+import {applySketchParkings,sketchParkingsEnabled} from '../src/sketch-parkings.js';
+import {newSourceRecord} from '../../../dist/climbing/record-state.js';
 import {ClimbLedger} from '../src/climb-ledger.js';
 import {emptySourceFields} from '../src/source-record.js';
 import {preparedDelivery} from '../../../test/fixtures/climb-delivery.js';
@@ -13,6 +14,16 @@ describe('drawn parkings at the owner',()=>{
     expect(sketchParkingsEnabled({CLIMBING_SKETCH_PARKINGS:'off'})).toBe(false);
     expect(sketchParkingsEnabled({CLIMBING_SKETCH_PARKINGS:'on:readers-checked:e7@2026-11-25T10:00Z'})).toBe(true);
     expect(()=>sketchParkingsEnabled({CLIMBING_SKETCH_PARKINGS:'on'})).toThrow(/readers-checked/u);
+  });
+  it('sets resolution to match the flag: GUIDE_SKETCH only while on',()=>{
+    const drawn=()=>newSourceRecord('p',{key:'rocksuite:s:p',revision:1,withdrawn:false,claimIds:[],
+      fields:{...emptySourceFields('PARKING','P1'),spatial:{point:{type:'Point',coordinates:[-9.5,38.8]},footprint:null,precision:'SKETCH',horizontalUncertaintyMetres:60,evidenceIds:['d']}}}).record;
+    try{
+      expect(applySketchParkings({CLIMBING_SKETCH_PARKINGS:'on:readers-checked:e7@2026-11-25T10:00Z'})).toBe(true);
+      expect(drawn().parkingEstimate).toEqual({basis:'GUIDE_SKETCH',evidenceIds:['d']});
+      expect(applySketchParkings({})).toBe(false);
+      expect(drawn().parkingEstimate).toBeUndefined();
+    }finally{applySketchParkings({});}
   });
   it('refuses a delivery carrying a drawn parking while off, before any proof or write',async()=>{
     const pool={query:vi.fn(async()=>({rows:[]})),connect:vi.fn()},proof={verify:vi.fn()};

@@ -1564,7 +1564,7 @@ by 18 m with every rating UNKNOWN. Praia da Adraga's guide gives the parking and
      Arribas Direitas, Praia da Aroeira and Praia da Adraga, on desktop and phone.
 - **Rollout.** Core, owner and the apps' vendoring; no migration.
 
-## Drawn and same-book parkings — 2026-11-20 (2.6.6)
+## Drawn and same-book parkings — 2026-11-20 (2.6.6–2.6.7)
 
 The user, 2026-11-20 ~16:15Z, after ingestion quality checked the 1,025 parking-held climbs against the original pages (none
 truly lacked a parking):
@@ -1580,10 +1580,15 @@ truly lacked a parking):
      precision; GUIDE_TRACE_START and NEARBY_ROAD stay producer-stated at APPROXIMATE. A delivery stating GUIDE_SKETCH is
      refused (owner-issued). Every reader that shows an estimated parking (RockDB's and Rockdev's pins, access cards, the
      Details tag, offline vaults) shows this one with no app change beyond vendoring 2.6.6.
-   - Readers before 2.6.6 refuse GUIDE_SKETCH, so the owner flag `CLIMBING_SKETCH_PARKINGS` (default `off`) refuses a
-     delivery carrying a SKETCH parking (422 `sketch_parkings_disabled`) before any proof or write. e7 sets
-     `on:readers-checked:<who>@<date>` once both apps are live on 2.6.6 and Rockdev web has been live a few days (saved
-     offline vaults). No SKETCH parking existed when 2.6.6 was built.
+   - Readers before 2.6.6 refuse GUIDE_SKETCH, Rockingest's assembler bundle among them: it parses owner snapshots and
+     boundary records with its vendored core's strict schemas. So the owner flag `CLIMBING_SKETCH_PARKINGS` (default `off`,
+     read by the API and the operator alike) both refuses a delivery carrying a SKETCH parking (422
+     `sketch_parkings_disabled`, before any proof or write) and, from 2.6.7, keeps resolution from issuing GUIDE_SKETCH at
+     all (`setSketchParkingEstimates`, off by default and in every app): a SKETCH parking placed any other way, such as a
+     raw editor spatial patch, is never marked while off, and a mark issued earlier is removed when the record resolves
+     again. e7 sets `on:readers-checked:<who>@<date>` once both apps are live on 2.6.6+, Rockdev web has been live a few days
+     (saved offline vaults) and Rockingest's bundle move to core ≥2.6.6 is live (with its parity proof). No SKETCH parking
+     existed when 2.6.6 was built.
 2. **A parking printed in another excerpt of the same book** serves the climbs whose own pages name it (Purgatório's
    "park P1/P2", printed only on the FHM excerpt's Tapada page). There is no cross-source parking reference: the naming
    source delivers a *served-by* contribution (`servesParkingOnly`, `src/climbing/shared-parking.ts`):

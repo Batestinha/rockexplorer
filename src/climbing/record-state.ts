@@ -177,6 +177,11 @@ function verified(state:RecordState,active:readonly Contribution[],record:Record
   const {verification:_previous,...rest}=record;
   return ClimbingRecordSchema.parse(verification?{...rest,verification}:rest);
 }
+/** Owner-issued GUIDE_SKETCH parking estimates (2.6.7): off by default and in every app. Readers before 2.6.6, Rockingest's
+ * assembler bundle among them, refuse that basis, so the owner turns them on only with CLIMBING_SKETCH_PARKINGS, once every
+ * reader accepts it (services/climbing-api/src/sketch-parkings.ts). Off, no resolution issues one and any issued is removed. */
+let sketchParkingEstimates=false;
+export function setSketchParkingEstimates(enabled:boolean){sketchParkingEstimates=enabled;}
 export function resolveRecordState(state:RecordState):ClimbingRecord{
   const current=state.contributions.filter(c=>!c.withdrawn).sort((a,b)=>a.key.localeCompare(b.key));
   // A served-by contribution (servesParkingOnly) never resolves a field: it only adds its sectors and credit below.
@@ -207,8 +212,8 @@ export function resolveRecordState(state:RecordState):ClimbingRecord{
   // stated earlier instead of keeping ones that no longer reproduce the line.
   if(Object.hasOwn(state.corrections,'spatial')||stated&&!stated.parkingEstimate)delete fields.parkingEstimate;
   // A parking the guide only draws (user 2026-11-20) is placed by calibrating the drawing and delivered at SKETCH precision.
-  // The owner marks it estimated, so every reader that shows a parking estimate shows this one too.
-  if(fields.kind==='PARKING'&&fields.spatial.point&&fields.spatial.precision==='SKETCH'&&fields.spatial.evidenceIds.length)
+  // The owner marks it estimated, so every reader that shows a parking estimate shows this one too (once readers accept it).
+  if(sketchParkingEstimates&&fields.kind==='PARKING'&&fields.spatial.point&&fields.spatial.precision==='SKETCH'&&fields.spatial.evidenceIds.length)
     fields.parkingEstimate={basis:'GUIDE_SKETCH',evidenceIds:[...new Set(fields.spatial.evidenceIds)].sort().slice(0,256)};
   else if(fields.parkingEstimate?.basis==='GUIDE_SKETCH')delete fields.parkingEstimate;
   if(Object.hasOwn(state.corrections,'line')&&!Object.hasOwn(state.corrections,'pathSections'))delete fields.pathSections;

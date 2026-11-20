@@ -36,6 +36,8 @@ async function privateFile(name:string,maximum=65536){
 }
 let pool:pg.Pool|undefined;
 try{
+  // Drawn parkings (2.6.7): resolution issues GUIDE_SKETCH only with the flag on; set before anything is resolved.
+  const sketchParkings=applySketchParkings(process.env);
   pool=new pg.Pool({connectionString:await privateFile('CLIMBING_DATABASE_URL_FILE',4096),max:8,options:'-c jit=off',
     connectionTimeoutMillis:5000,query_timeout:30000,idleTimeoutMillis:30000});
   // An idle connection the database ends (a restart, an administrator command) is dropped from the pool and logged;
@@ -65,7 +67,7 @@ try{
     ...(process.env.CLIMBING_MAINTENANCE_CLIENTS_FILE?{maintenanceClients:MaintenanceClientsSchema.parse(JSON.parse(await privateFile('CLIMBING_MAINTENANCE_CLIENTS_FILE')))}:{}),
     authorization:new PlatformAuthorization(platformOrigin,platformToken),sourceIntake:{clients:sources.clients,service:intake},
     climbIntake:new ClimbLedger(pool,store,new HttpClimbProof({...sources.providers,catalog:mediaProviders.CATALOG},new PlatformSourceApproval(platformOrigin,platformToken)),
-      new ApproachLedgerVerification(evidenceLedger,approachNetwork),{unverifiedReadings:unverifiedReadingsEnabled(process.env),sketchParkings:sketchParkingsEnabled(process.env)}),
+      new ApproachLedgerVerification(evidenceLedger,approachNetwork),{unverifiedReadings:unverifiedReadingsEnabled(process.env),sketchParkings}),
     // Rockingest-fed gyms: the producer seals each venue on its climb seal endpoint; sources are retained archive copies.
     facilityIntake:new FacilityLedger(pool,store,new HttpFacilityProof({rockingest:sources.providers.rockingest,archive:sources.providers.archive},
       new PlatformSourceApproval(platformOrigin,platformToken)))});
@@ -93,4 +95,4 @@ try{
 import {startIdentityMatching} from './identity-schedule.js';
 import {obsoleteRecordsEnabled,startObsoleteRecords} from './obsolete-records.js';
 import {unverifiedReadingsEnabled} from './unverified-readings.js';
-import {sketchParkingsEnabled} from './sketch-parkings.js';
+import {applySketchParkings} from './sketch-parkings.js';
