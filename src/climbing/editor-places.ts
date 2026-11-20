@@ -7,6 +7,7 @@ import {ClimbingEditorBrowseIndex,ClimbingEditorBrowseQuerySchema,ClimbingCharac
 import {buildMapNodesV1,MAP_PLACE_EXPANSION_ZOOMS} from '../map/hierarchy.js';
 import type {CharacteristicReadValue} from './characteristics.js';
 import {DisciplineMixSchema,type DisciplineMix} from '../map/discipline-mix.js';
+import {fieldVerification} from './unverified.js';
 
 /** Shared presentation of canonical places for the editor. Field names retained
  * by existing widgets are views, not another model: the exact record accompanies
@@ -31,14 +32,14 @@ const Common={placeId:RecordIdSchema,name:z.string().min(1).max(240),parentPlace
   createdAt:z.null(),updatedAt:z.string().datetime({offset:true}),record:ClimbingRecordSchema,
   characteristics:z.array(ClimbingCharacteristicReadSchema).max(32),
   prospect:z.object({origin:z.enum(['MANUAL','CANDIDATE']),areaType:z.null(),foundBoulders:z.number().int().nonnegative(),target:z.enum(['BOULDERS','CLIFFS'])}).strict().optional(),
-  parkingBounds:ParkingBoundsSchema.optional(),openingBounds:ParkingBoundsSchema.optional(),sketch:z.boolean().optional(),obsolete:z.boolean().optional(),facility:FacilityDetailsSchema.optional(),protectionStyle:ProtectionStyleSchema.optional(),disciplineMix:DisciplineMixSchema.optional()};
+  parkingBounds:ParkingBoundsSchema.optional(),openingBounds:ParkingBoundsSchema.optional(),sketch:z.boolean().optional(),obsolete:z.boolean().optional(),unverifiedName:z.boolean().optional(),facility:FacilityDetailsSchema.optional(),protectionStyle:ProtectionStyleSchema.optional(),disciplineMix:DisciplineMixSchema.optional()};
 export type ClimbingEditorPlaceCommon={placeId:string;name:string;parentPlaceId:string|null;depth:number;
   lifecycle:ClimbingRecord['stage'];source:'ROCKEXPLORER';aggregateRevision:number;geometryRevision:number;
   management:{renameMode:'DIRECT';deletion:{status:'ALLOWED';blockers:[]}|{status:'BLOCKED';blockers:['ALREADY_DELETED']}};
   createdAt:null;updatedAt:string;record:ClimbingRecord;characteristics:CharacteristicReadValue[];
   /** The position is only the arrangement of a guide's sketch around an anchor: drawn so, not surveyed. */
   prospect?:{origin:'MANUAL'|'CANDIDATE';areaType:null;foundBoulders:number;target:'BOULDERS'|'CLIFFS'}|undefined;
-  parkingBounds?:[[number,number],[number,number]]|undefined;openingBounds?:[[number,number],[number,number]]|undefined;sketch?:boolean|undefined;obsolete?:boolean|undefined;facility?:FacilityDetails|undefined;protectionStyle?:ProtectionStyle|undefined;disciplineMix?:DisciplineMix|undefined};
+  parkingBounds?:[[number,number],[number,number]]|undefined;openingBounds?:[[number,number],[number,number]]|undefined;sketch?:boolean|undefined;obsolete?:boolean|undefined;unverifiedName?:boolean|undefined;facility?:FacilityDetails|undefined;protectionStyle?:ProtectionStyle|undefined;disciplineMix?:DisciplineMix|undefined};
 export type ClimbingEditorPlace=ClimbingEditorPlaceCommon&(
   {kind:'REGION'|'AREA'|'SECTOR'|'SEARCH_AREA'|'PLACE'|'CLIFF'|'CLIMBING_FACILITY';labelPoint:ClimbingRecord['spatial']['point'];
     footprint:ClimbingRecord['spatial']['footprint'];
@@ -148,6 +149,8 @@ export class ClimbingEditorPlacesIndex{
       ...(r.spatial.precision==='SKETCH'?{sketch:true}:{}),
       // Awaiting an update from its producer: the shared map fades it and adds the clock badge (obsolete records).
       ...(r.obsolete?{obsolete:true}:{}),
+      // Its name is an unverified reading (2.6.1): the shared map labels it "<name> · Unverified".
+      ...(fieldVerification(r,'name')??(r.name?undefined:fieldVerification(r,'printedLabel'))?{unverifiedName:true}:{}),
       disciplineMix:this.index.disciplineMix(r.id),
       ...placeOpeningFields(item.details),
       ...(r.kind==='CLIFF'?{protectionStyle:item.details.protectionStyle}:{}),...(r.facility?{facility:r.facility}:{}),

@@ -6,6 +6,7 @@ import {clipLineAtArrival} from './approach-clip.js';
 import {parkingPinPresentation} from './place-artwork.js';
 export type ExplorerParkingMarker={id:string;name:string;estimated?:boolean|undefined;
   /** Awaiting an update from its producer: a grey pin, captioned "Obsolete". */obsolete?:boolean|undefined;
+  /** Its name is an unverified reading (2.6.1): captioned "<name> · Unverified". */unverifiedName?:boolean|undefined;
   coordinate:[number,number];properties?:Record<string,unknown>|undefined};
 /** arrival: where the approach first reaches its sector (from the owning app). The line is drawn only up to it. */
 export type ExplorerApproachLine={id:string;name:string;coordinates:[number,number][];
@@ -14,6 +15,7 @@ export type ExplorerApproachLine={id:string;name:string;coordinates:[number,numb
   /** Connectors Valhalla definitely could not route (inside connectorRanges): dashed and labelled "Unverified". */
   unverifiedRanges?:readonly (readonly [number,number])[]|undefined;preferred?:boolean|undefined;
   /** Awaiting an update from its producer: grey and solid, labelled "Obsolete", never preferred. */obsolete?:boolean|undefined;
+  /** Its name is an unverified reading (2.6.1): labelled "<name> · Unverified". */unverifiedName?:boolean|undefined;
   properties?:Record<string,unknown>|undefined};
 export type ExplorerAccess={parkings:readonly ExplorerParkingMarker[];lines:readonly ExplorerApproachLine[]};
 export type AccessActions={estimatedParkingLabel?:string|undefined;unverifiedConnectorLabel?:string|undefined;obsoleteLabel?:string|undefined;
@@ -81,12 +83,13 @@ export function accessLineFeatures(input:ExplorerApproachLine,unverifiedLabel='U
   }
   if(cursor<line.coordinates.length-1)pieces.push({coordinates:line.coordinates.slice(cursor),connector:false});
   return pieces.flatMap((piece,index):GeoJSON.Feature[]=>{
-    const obsolete=line.obsolete===true;
+    const obsolete=line.obsolete===true,named=line.unverifiedName?`${line.name} · ${unverifiedLabel}`:line.name;
     const properties={...line.properties,id:line.id,lineId:line.id,preferred:line.preferred===true&&!obsolete,connector:piece.connector,
       ...(piece.unverified?{unverified:true}:{}),...(obsolete?{obsolete:true}:{}),
       ...(line.endsShortMetres!==undefined?{endsShort:true}:{}),
-      label:piece.unverified?unverifiedLabel:piece.connector?'':obsolete?`${line.name} · ${obsoleteLabel}`:
-        line.endsShortMetres!==undefined?`${line.name} · ${endsShortLabel.replace('{metres}',String(Math.round(line.endsShortMetres)))}`:line.name,name:line.name};
+      label:piece.unverified?unverifiedLabel:piece.connector?'':obsolete?`${named} · ${obsoleteLabel}`:
+        line.endsShortMetres!==undefined?`${named} · ${endsShortLabel.replace('{metres}',String(Math.round(line.endsShortMetres)))}`:named,name:line.name,
+      ...(line.unverifiedName?{unverifiedName:true}:{})};
     const feature:GeoJSON.Feature={type:'Feature',id:`${line.id}:${index}`,properties,geometry:{type:'LineString',coordinates:piece.coordinates}};
     return [feature];
   });
@@ -163,7 +166,8 @@ export function attachAccessPresentation(map:LibreMap){
           button.addEventListener('click',event=>{event.stopPropagation();const item=markers.get(parking.id);if(item&&actions.interactive!==false)actions.onParking?.(item.parking);});
         }
         if(value.parking!==parking)value.marker.setLngLat(parking.coordinate);value.parking=parking;
-        const caption=[parking.name,...parking.estimated?[actions.estimatedParkingLabel??'Estimated parking']:[],
+        const caption=[parking.name,...parking.unverifiedName?[actions.unverifiedConnectorLabel??'Unverified']:[],
+          ...parking.estimated?[actions.estimatedParkingLabel??'Estimated parking']:[],
           ...parking.obsolete?[actions.obsoleteLabel??'Obsolete']:[]].join(' · ');
         value.button.classList.toggle('rockexplorer-parking-marker--obsolete',parking.obsolete===true);
         value.label.textContent=caption;value.button.title=caption;value.button.setAttribute('aria-label',`${actions.parkingLabel??'Parking'}: ${caption}`);

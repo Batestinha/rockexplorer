@@ -4,7 +4,8 @@ import {describe,it,expect} from 'vitest';
 import {validateCurrentClimbDelivery,ClimbRulesRefusal,RockSuiteClimbDeliverySchema} from '../src/climbing/climb-delivery.js';
 import {contribute,newSourceRecord,editRecord,confirmRecord,resolveRecordState,ClimbingCommandSchema,CoreConflict,type RecordState} from '../src/climbing/record-state.js';
 import {sha256Hex,deriveVerification,fieldVerification,pathKey,unverifiedPathIssue,type StoredUnverifiedReading} from '../src/climbing/unverified.js';
-import {ClimbingRecordSchema,EditableRecordFieldsSchema} from '../src/climbing/model.js';
+import {ClimbingRecordSchema,EditableRecordFieldsSchema,type ClimbingRecord} from '../src/climbing/model.js';
+type ClimbingRecordKind=ClimbingRecord['kind'];
 import {RecordViewV2Schema} from '../src/climbing/record-view.js';
 import {preparedDelivery} from './fixtures/climb-delivery.js';
 import {emptySourceFields} from '../services/climbing-api/src/source-record.js';
@@ -13,6 +14,10 @@ import {RecordDetails} from '../src/RecordDetails.js';
 import {ListView} from '../src/ListView.js';
 import {hierarchyFeatures} from '../src/map/hierarchy-features.js';
 import {installPlaceLayers} from '../src/map/place-layers.js';
+import {accessLineFeatures} from '../src/map/access-presentation.js';
+import {ClimbingExplorerIndex} from '../src/climbing/explorer.js';
+import {ClimbingEditorBrowseIndex} from '../src/climbing/editor-browse.js';
+import {ClimbingEditorPlacesIndex} from '../src/climbing/editor-places.js';
 
 // Unverified readings, 2.6.0 (user decision 2026-11-20, "hold until marked"; docs/rocksuite-unverified-readings.md).
 const refusal=(p:unknown)=>{try{validateCurrentClimbDelivery(p);}catch(error){
@@ -151,5 +156,32 @@ describe('presentation: the same "Não verificado" wherever a marked value is sh
     installPlaceLayers(map,features,'Não verificado');
     const label=layers.find(l=>l.id==='rockdev-place-labels') as {layout:Record<string,unknown>}|undefined;
     expect(JSON.stringify(label?.layout['text-field'])).toContain('Não verificado');
+  });
+});
+
+describe('2.6.1: Rockdev rows and places, and access labels, carry the name mark (032a79, 2026-11-20)',()=>{
+  const verification={unverified:[{field:'name' as const,reason:'DOUBTFUL' as const,sourceIds:[SOURCE],since}]};
+  const base=(id:string,kind:ClimbingRecordKind,parentId:string|null)=>ClimbingRecordSchema.parse({id,kind,parentId,revision:4,name:id,description:'',
+    visibility:'PUBLIC',stage:'DEVELOPMENT_ADVANCED',generated:false,spatial:{point:kind==='BOULDER'?{type:'Point',coordinates:[-9,38]}:null,footprint:null,
+      precision:kind==='BOULDER'?'APPROXIMATE':'UNKNOWN',horizontalUncertaintyMetres:kind==='BOULDER'?30:null,evidenceIds:kind==='BOULDER'?['e']:[]},
+    sources:[],characteristics:[],media:[],establishment:[],grade:null,sectorIds:[],sectorId:null,parkingId:null,segmentIds:[],line:null});
+  const rows=()=>{const boulder={...base('boulder','BOULDER','sector'),verification};
+    return [base('region','REGION',null),base('area','AREA','region'),base('sector','SECTOR','area'),boulder,{...base('plain','BOULDER','sector')}];};
+  const explorer=()=>new ClimbingExplorerIndex(rows().map(record=>({record,updatedAt:since})),new Map(),'epoch');
+  it('the editor browse node carries the record\'s marks; an unmarked one carries none',()=>{
+    const nodes=new ClimbingEditorBrowseIndex(explorer()).nodes({kind:'BOULDER'});
+    expect(nodes.find(n=>n.placeId==='boulder')?.verification).toEqual(verification);
+    expect(nodes.find(n=>n.placeId==='plain')).not.toHaveProperty('verification');
+  });
+  it('the editor place says its name is unverified',()=>{
+    const places=new ClimbingEditorPlacesIndex(explorer());
+    expect(places.place('boulder')).toMatchObject({unverifiedName:true});
+    expect(places.place('plain')).not.toHaveProperty('unverifiedName');
+  });
+  it('an approach line and its label say a marked name is unverified, before any other suffix',()=>{
+    const line={id:'a',name:'Acesso Tsunami',coordinates:[[0,0],[1,1]] as [number,number][],unverifiedName:true};
+    expect(accessLineFeatures(line,'Não verificado')[0]!.properties).toMatchObject({label:'Acesso Tsunami · Não verificado',unverifiedName:true});
+    expect(accessLineFeatures({...line,obsolete:true},'Não verificado','Obsoleto')[0]!.properties!.label).toBe('Acesso Tsunami · Não verificado · Obsoleto');
+    expect(accessLineFeatures({...line,unverifiedName:false})[0]!.properties!.label).toBe('Acesso Tsunami');
   });
 });

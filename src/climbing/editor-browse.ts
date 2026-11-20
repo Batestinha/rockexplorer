@@ -7,6 +7,7 @@ import {ClimbingExplorerIndex,shownGrade} from './explorer.js';
 import {climbingRecordName,RecordIdSchema,type ClimbingRecord} from './model.js';
 import {CharacteristicReadValueSchema,type CharacteristicReadValue} from './characteristics.js';
 import {ADDITIONAL_CHARACTERISTIC_SCHEMAS} from './characteristic-details.js';
+import {VerificationSchema} from './unverified.js';
 import {CharacteristicFilterQueryParameterV2Schema,matchesCharacteristicPath,type CharacteristicFilterValue} from './characteristic-filters.js';
 
 /** Presentation of the shared records in the existing editor inventory. Photo
@@ -47,6 +48,8 @@ export const ClimbingEditorBrowseNodeSchema=z.object({
   problemId:RecordIdSchema.nullable(),mapPlaceId:RecordIdSchema.nullable(),stage:z.string(),archiveState:z.enum(['ACTIVE','ARCHIVED']),
   lastEditedAt:z.string().datetime({offset:true}),grade:z.string().nullable(),description:z.string().nullable(),
   facility:FacilityDetailsSchema.optional(),characteristics:z.array(ClimbingCharacteristicReadSchema).max(32),matched:z.boolean(),hasChildren:z.boolean(),
+  /** The record's unverified readings (2.6.1): the list tags a marked name or grade. Absent when none. */
+  verification:VerificationSchema.optional(),
 }).strict().superRefine((node,ctx)=>{
   if(node.path.at(-1)?.nodeId!==node.nodeId||(node.path.at(-2)?.nodeId??null)!==node.parentNodeId)
     ctx.addIssue({code:'custom',message:'The path must end with this node and its parent'});
@@ -91,7 +94,8 @@ export class ClimbingEditorBrowseIndex{
         mapPlaceId:mapRecord?.id??null,stage:record.stage,archiveState:lineage.some(r=>r.stage==='ARCHIVED')?'ARCHIVED':'ACTIVE',
         lastEditedAt:item.updatedAt,grade:record.grade?shownGrade(record.grade):null,
         description:record.description||null,...(record.facility?{facility:record.facility}:{}),characteristics:record.characteristics.map(value=>({...value,resolution:'DIRECT',
-          sourceSubject:{kind:isClimb(record.kind)?'PROBLEM':'PLACE',subjectId:record.id}})),matched:true,hasChildren:false};
+          sourceSubject:{kind:isClimb(record.kind)?'PROBLEM':'PLACE',subjectId:record.id}})),matched:true,hasChildren:false,
+        ...(record.verification?{verification:record.verification}:{})};
       this.entries.set(node.nodeId,{node,record,lineage,featureKind:record.kind});
     }
     const photoOwners=new Map<string,number>();
@@ -112,7 +116,9 @@ export class ClimbingEditorBrowseIndex{
         const path=[...parent.node.path,{nodeId:id,name,kind:'PHOTO' as const}];
         if(this.entries.has(id))throw Error('Duplicate photo reference');
         if(this.entries.size>=100000)throw Error('Editor inventory exceeds its bound');
-        const node:Node={...parent.node,nodeId:id,parentNodeId:parent.node.nodeId,kind:'PHOTO',name,path,
+        // A photo row shows no name or grade of its own, so it carries no unverified marks.
+        const {verification:_marks,...base}=parent.node;
+        const node:Node={...base,nodeId:id,parentNodeId:parent.node.nodeId,kind:'PHOTO',name,path,
           photoId:media.assetId,problemId:null,characteristics:[],description:null,grade:null,
           lastEditedAt:media.capturedAt??parent.node.lastEditedAt,hasChildren:false};
         this.entries.set(id,{...parent,node,featureKind:'PHOTO'});

@@ -1564,7 +1564,7 @@ by 18 m with every rating UNKNOWN. Praia da Adraga's guide gives the parking and
      Arribas Direitas, Praia da Aroeira and Praia da Adraga, on desktop and phone.
 - **Rollout.** Core, owner and the apps' vendoring; no migration.
 
-## Unverified readings: marked, never shown as verified — 2026-11-20 (2.6.0)
+## Unverified readings: marked, never shown as verified — 2026-11-20 (2.6.0, 2.6.1)
 
 The user, 2026-11-20 ~13:15Z ("Hold until marked"): readings Rockingest could not verify (settled review-loop or budget
 roots, doubtful facts automatic mode would approve) must not reach the apps as plain values. They wait in Rockingest until
@@ -1596,7 +1596,10 @@ What changed:
   `<UnverifiedNotes/>` lists the reasons and the producer's note in the sources. A map label whose name is marked reads
   "<name> · Não verificado".
 - **Adapters.** Map `item.details.unverifiedName` to the place's `unverifiedName`, and `item.details.verification` to the
-  list node's `verification`. Any app-owned display of a markable value uses `fieldVerification` and `UnverifiedTag`.
+  list node's `verification`. From 2.6.1 (032a79's review) core fills them for the editor too: the editor browse node
+  carries `verification` (Rockdev list rows), the editor place carries `unverifiedName` (Rockdev map labels). Access
+  lines and parking markers take `unverifiedName` (from the approach's or parking's details), and their map label or
+  caption reads "<name> · Não verificado", before any obsolete or ends-short suffix. Any app-owned display of a markable value uses `fieldVerification` and `UnverifiedTag`.
   Rockdev's editor sends CONFIRM (unavailable offline).
 - **Owner.** `CLIMBING_UNVERIFIED_READINGS` is off by default. While off, a delivery carrying `unverified` is refused with 422
   `unverified_readings_disabled` before any proof or write, so Rockingest keeps holding it. It switches on as
