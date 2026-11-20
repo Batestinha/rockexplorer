@@ -149,6 +149,30 @@ export class ImportApproachNetwork{
     this.budget={...DEFAULT_APPROACH_NETWORK_BUDGET,...budget};
   }
   async authoredTrails(point:ApproachCoordinate,trace?:ApproachCoordinate[]){return this.trails?this.trails.near(point,trace):[];}
+  /** Map-matched ways along a walk (approach exposure v2, plan §A.3): the pinned Valhalla graph's way per point (≤512 per
+   * call; a matched point within its trace distance, no route discontinuity) and each matched way's tags from the current
+   * network release's shards. Undefined when the service or the release is unreachable: the samples then stay ungraded. */
+  async matchedWays(points:readonly ApproachCoordinate[]):Promise<{graphSha256:string|null;releaseId:string;
+    ways:({wayId:string;distance:number}|null)[];tags:Map<string,Record<string,string>>}|undefined>{
+    if(!this.source.traceComparison||points.length<2)return undefined;
+    let binding:ApproachNetworkBinding|null,manifest:ApproachNetworkManifest;
+    try{binding=await this.source.current();if(!binding)return undefined;manifest=await this.manifest(binding);}
+    catch(error){this.log({event:'climbing-approach-network-unavailable',reason:reason(error)});return undefined;}
+    const ways:({wayId:string;distance:number}|null)[]=[];let graphSha256:string|null=null;
+    for(let i=0;i<points.length;i+=512){const chunk=points.slice(i,i+512) as ApproachCoordinate[];
+      if(chunk.length<2){ways.push(...chunk.map(()=>null));continue;}
+      let reply:GeographyTraceReply;
+      try{reply=await this.source.traceComparison(chunk);}catch(error){this.log({event:'climbing-approach-network-unavailable',reason:reason(error)});return undefined;}
+      if(reply.status!=='MATCHED'){ways.push(...chunk.map(()=>null));continue;}
+      graphSha256=reply.graphSha256;ways.push(...reply.points);
+    }
+    const wanted=new Set(ways.filter((w):w is {wayId:string;distance:number}=>Boolean(w)).map(w=>w.wayId)),tags=new Map<string,Record<string,string>>();
+    for(const descriptor of ImportApproachNetwork.descriptors(manifest,points as ApproachCoordinate[])){
+      let shard:ApproachNetworkShard;try{shard=await this.shard(manifest,descriptor.shardId);}catch{continue;}
+      for(const edge of shard.edges)if(wanted.has(edge.wayId)&&!tags.has(edge.wayId))tags.set(edge.wayId,edge.tags);
+    }
+    return {graphSha256,releaseId:binding.releaseId,ways,tags};
+  }
   /** Raw, current map evidence for producer-owned routing (approach evidence v2). It does not plan, classify or
    * persist any imported record. A proof is issued only with a definite Valhalla answer, and only after the owner
    * has recorded it in its ledger; a failed, unreachable or indefinite call issues nothing and is retried. */

@@ -1,5 +1,5 @@
 import {describe,it,expect,vi} from 'vitest';
-import {gradedLines,sampleGrades,osmPassageKind,derivedPassages} from '../src/approach-grading.js';
+import {gradedLines,sampleGrades,osmPassageKind,derivedPassages,matchedGrades,clearMatchedWays} from '../src/approach-grading.js';
 import {approachElevationPoints} from '../../../dist/climbing/approach-metrics.js';
 import {decideSectorPreference} from '../../../dist/climbing/approach-preference.js';
 
@@ -50,5 +50,29 @@ describe('Q4: an unknown exposure ranks as moderate under v2',()=>{
     expect(decideSectorPreference(candidates).find(d=>d.preferred)?.approachId).toBe('a-high');
     expect(decideSectorPreference(candidates,{unknownRanksModerate:true}).find(d=>d.preferred)?.approachId).toBe('b-unknown');   // 700×1.15 < 600×1.5
     expect(decideSectorPreference([c('a',600,'UNKNOWN'),c('b',700,'UNKNOWN')],{unknownRanksModerate:true}).find(d=>d.preferred)).toMatchObject({approachId:'a',basis:'COMPUTED_EXPOSURE_UNKNOWN'});
+  });
+});
+
+describe('map-matched grades for imported free sections (plan §A.3)',()=>{
+  const points=approachElevationPoints([at(0),at(100)],10);   // 11 samples
+  it('fills only ungraded samples matched within 10 m, from the matched way\'s tags, and caches the walk',async()=>{
+    clearMatchedWays();
+    const matchedWays=vi.fn(async(coordinates:unknown[])=>({graphSha256:'g'.repeat(64),releaseId:'osm-2026-11-01',
+      ways:coordinates.map((_,i)=>i<5?{wayId:'101',distance:2}:i<8?{wayId:'202',distance:4}:i===8?{wayId:'202',distance:30}:null),
+      tags:new Map([['101',{highway:'path',sac_scale:'mountain_hiking'}],['202',{highway:'path',sac_scale:'alpine_hiking',ladder:'yes'}]])}));
+    const net={manifest:vi.fn(),shard:vi.fn(),matchedWays} as never;
+    const before=points.map((_,i)=>i===0?'hiking' as const:null);
+    const r=await matchedGrades(points,before,net);
+    expect(r.grades.slice(0,10)).toEqual(['hiking','mountain_hiking','mountain_hiking','mountain_hiking','mountain_hiking','alpine_hiking','alpine_hiking','alpine_hiking',null,null]);
+    expect(r.graphSha256).toBe('g'.repeat(64));
+    expect(derivedPassages(r.lines,[])).toMatchObject([{kind:'LADDER',origin:'OSM',osmWayIds:['202']}]);
+    await matchedGrades(points,before,net);expect(matchedWays).toHaveBeenCalledTimes(1);
+  });
+  it('asks nothing when every sample is graded, and leaves samples ungraded when matching is unavailable',async()=>{
+    clearMatchedWays();
+    const matchedWays=vi.fn(async()=>undefined),net={manifest:vi.fn(),shard:vi.fn(),matchedWays} as never;
+    expect((await matchedGrades(points,points.map(()=>'hiking' as const),net)).grades.every(g=>g==='hiking')).toBe(true);
+    expect(matchedWays).not.toHaveBeenCalled();
+    expect((await matchedGrades(points,points.map(()=>null),net))).toEqual({grades:points.map(()=>null),lines:[],graphSha256:null});
   });
 });

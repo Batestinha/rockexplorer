@@ -10,7 +10,7 @@ import {canonicalValue,resolveRecordState,type RecordState} from '../../../dist/
 import type {TerrainSampler} from './terrain-sampler.js';
 import {approachMetricsV2,sacSummary,type SampleGrade} from '../../../dist/climbing/approach-exposure-v2.js';
 import {combinedExposure,passagesRating,sacRating,VERTICAL_PASSAGE_KINDS,type ApproachPassage} from '../../../dist/climbing/approach-passages.js';
-import {derivedPassages,gradedLines,sampleGrades} from './approach-grading.js';
+import {derivedPassages,gradedLines,matchedGrades,sampleGrades} from './approach-grading.js';
 import {approachExposureV2} from './approach-exposure-gate.js';
 
 /** Approach derivations (user 2026-11-19): every approach's distance, steepness and exposure from its stored walk and the
@@ -75,24 +75,25 @@ async function metricsV2For(approach:ClimbingRecord,records:ReadonlyMap<string,C
   const walkSha256=sha(walk),distanceMetres=approachLength(walk),points=approachElevationPoints(walk,10);
   const segments=approach.segmentIds.map(id=>records.get(id)).filter((r):r is ClimbingRecord=>r?.kind==='PATH_SEGMENT');
   const graded=await gradedLines(segments,gate.network);
-  const grades:SampleGrade[]=sampleGrades(points,graded.lines);
-  const passages:ApproachPassage[]=[...(approach.approachPassages??[]),...derivedPassages(graded.lines,approach.approachPassages??[])];
+  const matched=await matchedGrades(points,sampleGrades(points,graded.lines),gate.network);
+  const grades:SampleGrade[]=matched.grades,graphSha256=matched.graphSha256;
+  const passages:ApproachPassage[]=[...(approach.approachPassages??[]),...derivedPassages([...graded.lines,...matched.lines],approach.approachPassages??[])];
   const vertical=passages.some(p=>VERTICAL_PASSAGE_KINDS.has(p.kind)&&p.position.point);
   const releaseId=graded.releaseIds.join(',').slice(0,240)||null,dem=terrain?.pin.sha256??null;
   if(previous&&!vertical&&previous.basis.walkSha256===walkSha256&&previous.basis.demSha256===dem&&
-    (previous.schemaVersion===1||previous.basis.networkReleaseId===releaseId)){
+    (previous.schemaVersion===1||previous.basis.networkReleaseId===releaseId&&previous.basis.graphSha256===graphSha256)){
     const sac=sacSummary(points,grades),passageRating=passagesRating(passages),rating=combinedExposure(sacRating(sac),passageRating);
     const metrics:ApproachMetrics={schemaVersion:2,distanceMetres,elevation:previous.elevation,steepnessStars:previous.steepnessStars,
       exposure:{rating,sac,passages:{rating:passageRating,kinds:[...new Set(passages.map(p=>p.kind))].sort()}},
       safetyStars:rating==='LOW'?3:rating==='MODERATE'?2:rating==='HIGH'?1:null,
       toblerSeconds:previous.toblerSeconds,passageSeconds:previous.schemaVersion===2?previous.passageSeconds:0,
-      basis:{method:'SAC_PASSAGES_V1',demSourceId:terrain?.pin.sourceId??null,demSha256:dem,graphSha256:null,networkReleaseId:releaseId,walkSha256}};
+      basis:{method:'SAC_PASSAGES_V1',demSourceId:terrain?.pin.sourceId??null,demSha256:dem,graphSha256,networkReleaseId:releaseId,walkSha256}};
     return {metrics,reused:previous.schemaVersion===2&&canonicalValue(metrics)===canonicalValue(previous)};
   }
   const failures=terrain?.failures()??0,heights=terrain?await terrain.heights(points):points.map(()=>null);
   if(terrain&&terrain.failures()>failures)throw new TerrainIncomplete('terrain reads incomplete');
   return {metrics:approachMetricsV2({walk,points,heights,grades,passages,distanceMetres,walkSha256,demSourceId:terrain?.pin.sourceId??null,
-    demSha256:dem,graphSha256:null,networkReleaseId:releaseId}),reused:false};
+    demSha256:dem,graphSha256,networkReleaseId:releaseId}),reused:false};
 }
 
 export async function planApproachDerivations(graph:ReadonlyMap<string,RecordState>,terrain:TerrainSampler|undefined,only?:ReadonlySet<string>):Promise<DerivationPlan>{

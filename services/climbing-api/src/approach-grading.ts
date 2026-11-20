@@ -14,11 +14,12 @@ import {ImportApproachNetwork} from './approach-network-client.js';
  * 1. a FOLLOW step: the bound network edge's `sac_scale`, read from that release's shard (a missing release or edge is
  *    ungraded, never "easy");
  * 2. a FREE section with Rockdev path metadata: `attributes.sacScale`, else its `sac_scale` tag;
- * 3. (map matching of imported free sections against the pinned graph comes in a later step);
+ * 3. map matching (`matchedGrades`): a sample still ungraded takes the way the pinned Valhalla graph matches it to (within
+ *    10 m, no discontinuity), graded by that way's `sac_scale` in the current network release;
  * 4. otherwise ungraded: guide-drawn, estimated connectors, untagged edges.
  * FOLLOW edges also give derived passages (§B.2): a via ferrata, ladder, rungs, a safety rope or assisted trail. */
 export type GradedLine={coordinates:ApproachCoordinate[];grade:SampleGrade;wayId?:string;tags?:Record<string,string>};
-export type NetworkReader=Pick<ImportApproachNetwork,'manifest'|'shard'>;
+export type NetworkReader=Pick<ImportApproachNetwork,'manifest'|'shard'>&Partial<Pick<ImportApproachNetwork,'matchedWays'>>;
 const scale=(value:string|undefined):SampleGrade=>(PATH_SAC_SCALES as readonly string[]).includes(value??'')?value as SampleGrade:null;
 
 export async function gradedLines(segments:readonly ClimbingRecord[],network:NetworkReader|undefined)
@@ -89,4 +90,31 @@ export function derivedPassages(lines:readonly GradedLine[],stated:readonly Appr
       evidenceIds:[],origin:'OSM',osmWayIds:[line.wayId]});
   }
   return [...out.values()].sort((a,b)=>a.passageId.localeCompare(b.passageId));
+}
+
+/** The matched ways of a walk, kept per (walk samples, release) for a day: a derivation pass re-grades every approach, and a
+ * walk that did not change needs no new Valhalla call. Bounded at 512 walks. */
+const MATCHES=new Map<string,{at:number;value:Awaited<ReturnType<NonNullable<NetworkReader['matchedWays']>>>}>();
+const MATCH_TTL_MS=24*3600_000,MATCH_ENTRIES=512,MATCH_METRES=10;
+export function clearMatchedWays(){MATCHES.clear();}
+/** Step 3: grades for samples steps 1–2 left ungraded, and the passages the matched ways carry. A sample matched farther than
+ * MATCH_METRES, or not matched, stays ungraded. Returns the graph the answer came from (the metrics' basis). */
+export async function matchedGrades(points:readonly ApproachElevationPoint[],grades:readonly SampleGrade[],network:NetworkReader|undefined,
+  now:()=>number=Date.now):Promise<{grades:SampleGrade[];lines:GradedLine[];graphSha256:string|null}>{
+  if(!network?.matchedWays||!grades.some(g=>g===null))return {grades:[...grades],lines:[],graphSha256:null};
+  const coordinates=points.map(p=>p.coordinate);
+  const key=createHash('sha256').update(JSON.stringify(coordinates)).digest('hex');
+  let hit=MATCHES.get(key);if(hit&&now()-hit.at>MATCH_TTL_MS){MATCHES.delete(key);hit=undefined;}
+  const value=hit?hit.value:await network.matchedWays(coordinates);
+  if(!hit&&value){while(MATCHES.size>=MATCH_ENTRIES)MATCHES.delete(MATCHES.keys().next().value!);MATCHES.set(key,{at:now(),value});}
+  if(!value)return {grades:[...grades],lines:[],graphSha256:null};
+  const out=grades.map((g,i)=>{if(g)return g;const w=value.ways[i];return w&&w.distance<=MATCH_METRES?scale(value.tags.get(w.wayId)?.sac_scale):null;});
+  // Each run of consecutive samples on one matched way is a line, so its passage tags can make a derived passage.
+  const lines:GradedLine[]=[];
+  for(let i=0;i<points.length;){const w=value.ways[i];if(!w||w.distance>MATCH_METRES){i++;continue;}
+    let j=i;while(j+1<points.length&&value.ways[j+1]?.wayId===w.wayId&&(value.ways[j+1]!.distance<=MATCH_METRES))j++;
+    if(j>i)lines.push({coordinates:points.slice(i,j+1).map(p=>p.coordinate),grade:scale(value.tags.get(w.wayId)?.sac_scale),
+      wayId:w.wayId,...(value.tags.has(w.wayId)?{tags:value.tags.get(w.wayId)!}:{})});
+    i=j+1;}
+  return {grades:out,lines,graphSha256:value.graphSha256};
 }
