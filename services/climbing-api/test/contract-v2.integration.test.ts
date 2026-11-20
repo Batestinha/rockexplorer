@@ -56,11 +56,15 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
     await expect(store.edit(actor,c.id,{...offlineEdit,expectedRevision:current.revision})).rejects.toThrow(/before consensus/);
     await expect(pool.query('DELETE FROM climbing.community_vote_events WHERE climb_id=$1',[c.id])).rejects.toThrow(/immutable/i);
   });
-  it('stores either climb kind on either physical rock form',async()=>{
+  it('stores a problem on either physical rock form and a route only on a cliff',async()=>{
+    // User rule 2026-11-20: "only bouldering problems get a physical boulder. trad and sport always are on cliffs" (2.6.4,
+    // every write path). The converse, a problem at a cliff's base, stays allowed.
     for(const kind of ['BOULDER','CLIFF'] as const){
       const rock=(await store.create(actor,randomUUID(),{...emptySourceFields(kind,'Rock'),id:randomUUID(),revision:0})).record;
       for(const climbKind of ['PROBLEM','ROUTE'] as const){
-        const climb=(await store.create(actor,randomUUID(),{...emptySourceFields(climbKind,'Climb'),id:randomUUID(),revision:0,parentId:rock.id})).record;
+        const create=()=>store.create(actor,randomUUID(),{...emptySourceFields(climbKind,'Climb'),id:randomUUID(),revision:0,parentId:rock.id});
+        if(kind==='BOULDER'&&climbKind==='ROUTE'){await expect(create()).rejects.toThrow('Routes and pitches belong on a cliff, not a boulder');continue;}
+        const climb=(await create()).record;
         expect(climb.climb).toMatchObject({ownership:'ROCK',rockId:rock.id,sectorId:rock.parentId});
       }
     }
