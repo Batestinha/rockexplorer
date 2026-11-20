@@ -1,7 +1,7 @@
 import {describe,it,expect} from 'vitest';
 import {randomUUID} from 'node:crypto';
 import {renderToStaticMarkup} from 'react-dom/server';
-import {ExplorerProvider} from '../src/ExplorerProvider.js';
+import {ExplorerProvider,useExplorerLanguage} from '../src/ExplorerProvider.js';
 import {RecordDetails} from '../src/RecordDetails.js';
 import {ClimbingRecordSchema,type ApproachMetrics,type ClimbingRecord,type RecordFields} from '../src/climbing/model.js';
 import {approachDerived} from '../src/climbing/approach-display.js';
@@ -88,6 +88,11 @@ describe('approach values on the access cards',()=>{
     const pt=renderToStaticMarkup(<ExplorerProvider t={k=>({'Ends {metres} m short of the sector':'Termina a {metres} m do setor'} as Record<string,string>)[k]??k} locale="pt-PT">
       <RecordDetails view={view([short])} section="access" imageUrl={()=>undefined}/></ExplorerProvider>);
     expect(pt).toContain('Termina a 170 m do setor');
+  });
+  it('gives the map the translated ends-short template with its {metres} placeholder (MapView passes t(...) unfilled)',()=>{
+    function Label(){const {t}=useExplorerLanguage();return <>{t('Ends {metres} m short of the sector')}</>;}
+    expect(renderToStaticMarkup(<ExplorerProvider t={k=>k} locale="pt-PT"><Label/></ExplorerProvider>)).toBe('Termina a {metres} m do setor');
+    expect(renderToStaticMarkup(<ExplorerProvider t={k=>k} locale="en-GB"><Label/></ExplorerProvider>)).toBe('Ends {metres} m short of the sector');
   });
   it('lets a person or the source win: a stated distance is not labelled computed, a direct steepness replaces the stars',()=>{
     const r=approach('Stated',{approachMetrics:metrics(),
