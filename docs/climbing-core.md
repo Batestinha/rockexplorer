@@ -1564,6 +1564,43 @@ by 18 m with every rating UNKNOWN. Praia da Adraga's guide gives the parking and
      Arribas Direitas, Praia da Aroeira and Praia da Adraga, on desktop and phone.
 - **Rollout.** Core, owner and the apps' vendoring; no migration.
 
+## Owner release after r271: exposure v2, Proj routes, placeholder repair, response budget — 2026-11-20 (2.8.3)
+
+Owner-side only; readers need nothing new beyond 2.8.2. Everything that changes stored records is dark or an explicit pass.
+
+- **Approach exposure v2** (plan `docs/approach-exposure-sac.md`, e7's rulings Q1–Q6), behind `CLIMBING_APPROACH_EXPOSURE_V2`
+  (`off` | `on:readers-checked:<who/when>`, both compose blocks):
+  - `approach-exposure-v2.ts` (core, pure): SAC distribution and graded fraction of the walk's 10 m samples; the rating is
+    the worse of SAC (T4–T6 HIGH, T2–T3 MODERATE, strolling/T1 LOW only with 80% graded, else UNKNOWN) and the passages;
+  - a vertical passage's span (top to bottom, else ±max(10 m, height)) is skipped by steepness and walking time, and its
+    allowance goes to `passageSeconds`; the result is metrics v2;
+  - `approach-grading.ts` (owner): a sample's grade comes from the bound network edge of a FOLLOW step (read from that
+    release's shard), else from Rockdev path metadata, else it is ungraded. Map matching of imported free sections comes
+    later; until then they are UNKNOWN, never guessed;
+  - traversed OSM ways tagged as ladders, rungs, stemples, safety ropes, assisted trails or via ferratas give derived
+    passages (origin OSM, way ids); a stated passage of the same kind within 25 m counts once;
+  - Q4: under v2 an UNKNOWN exposure ranks as MODERATE (×1.15) in the preferred-approach ranking only;
+  - `approach-derivations preview --exposure-v2` previews it before the flip and writes nothing. Off, v1 is unchanged.
+- **Project routes** (user 2026-11-10 "introduce a Proj grade"; routes 2026-11-20): a roped climb whose stated grade leads
+  with a project marker resolves to `{UNSPECIFIED,'Proj'}`; the conversion keeps the printed source ("Proj. (8?)"); no
+  `route_grade_unresolved`. The operator pass `project-routes` re-resolves the stored ones.
+- **The "Approach" placeholder** (#145, `docs/approach-placeholder-names.md`): the owner writes `''` for an unnamed approach
+  or segment. The operator pass `approach-placeholder-names` empties the stored placeholder on producer-named records only.
+  It skips a person's correction, a human-created record, a person mutation, or another source's name. Apply requires the
+  readers-checked note (every reader on 2.8.2).
+- **Repair passes** (`record-repairs.ts`): `preview` (read-only), `rehearse` (applies inside the transaction, proves that
+  exactly the planned records were revised and nothing outside them, rolls back, and reads the counters again), and `apply
+  <plan sha256>`. A record whose re-resolution would change any other field is left alone and reported.
+- **Passage climbs** (2.8.2 `climbIds`): they must be climbs of the approach's sector. The delivery rule
+  `approach_passage_climb_scope` checks those the delivery carries; the write funnel checks the rest, also when a named
+  climb moves sector.
+- **Response budget** (`byte-cache.ts`): editor map pages, the editor workspace and assembly snapshots share 128 MB (32 MB
+  per entry, least recently used first). The editor page cache was bounded by count alone (64 × up to 30 MB per snapshot).
+- **Assembly snapshots** (`snapshot-tag.ts`): the ETag names the highest change sequence, the alias count and newest alias,
+  the source's climb heads, the build commit (`ROCKSUITE_SOURCE_COMMIT`) and every content flag. A matching
+  `If-None-Match` gets 304; a known tag is served from the budget; the body is byte-identical to before.
+- **Memory line** (`climbing-memory`): every minute, with the response caches' size by kind.
+
 ## Unnamed approaches and leaves opened from far out — 2026-11-20 (2.8.2)
 
 e7 for the user, 2026-11-20, after the RockDB 2.6.6 release check (032a79):
