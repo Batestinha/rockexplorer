@@ -7561,184 +7561,82 @@
                 "additionalProperties": false
               },
               "approachMetrics": {
-                "type": "object",
-                "properties": {
-                  "schemaVersion": {
-                    "type": "number",
-                    "const": 1
-                  },
-                  "distanceMetres": {
-                    "type": "number",
-                    "exclusiveMinimum": 0,
-                    "maximum": 100000
-                  },
-                  "elevation": {
+                "anyOf": [
+                  {
                     "type": "object",
                     "properties": {
-                      "status": {
-                        "type": "string",
-                        "enum": [
-                          "COMPLETE",
-                          "PARTIAL",
-                          "UNAVAILABLE"
-                        ]
-                      },
-                      "ascentMetres": {
-                        "anyOf": [
-                          {
-                            "type": "number",
-                            "minimum": 0
-                          },
-                          {
-                            "type": "null"
-                          }
-                        ]
-                      },
-                      "descentMetres": {
-                        "anyOf": [
-                          {
-                            "type": "number",
-                            "minimum": 0
-                          },
-                          {
-                            "type": "null"
-                          }
-                        ]
-                      },
-                      "steepestGradePercent": {
+                      "schemaVersion": {
                         "type": "number",
-                        "minimum": 0
+                        "const": 1
                       },
-                      "gradeWindowMetres": {
+                      "distanceMetres": {
                         "type": "number",
-                        "exclusiveMinimum": 0
+                        "exclusiveMinimum": 0,
+                        "maximum": 100000
                       },
-                      "sampledFraction": {
-                        "type": "number",
-                        "minimum": 0,
-                        "maximum": 1
-                      }
-                    },
-                    "required": [
-                      "status",
-                      "ascentMetres",
-                      "descentMetres",
-                      "sampledFraction"
-                    ],
-                    "additionalProperties": false
-                  },
-                  "steepnessStars": {
-                    "anyOf": [
-                      {
-                        "type": "number",
-                        "enum": [
-                          1,
-                          2,
-                          3
-                        ]
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ]
-                  },
-                  "exposure": {
-                    "type": "object",
-                    "properties": {
-                      "rating": {
-                        "type": "string",
-                        "enum": [
-                          "LOW",
-                          "MODERATE",
-                          "HIGH",
-                          "UNKNOWN"
-                        ]
-                      },
-                      "highMetres": {
-                        "type": "number",
-                        "minimum": 0
-                      },
-                      "moderateMetres": {
-                        "type": "number",
-                        "minimum": 0
-                      },
-                      "sampledFraction": {
-                        "type": "number",
-                        "minimum": 0,
-                        "maximum": 1
-                      }
-                    },
-                    "required": [
-                      "rating",
-                      "highMetres",
-                      "moderateMetres",
-                      "sampledFraction"
-                    ],
-                    "additionalProperties": false
-                  },
-                  "safetyStars": {
-                    "anyOf": [
-                      {
-                        "type": "number",
-                        "enum": [
-                          1,
-                          2,
-                          3
-                        ]
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ]
-                  },
-                  "toblerSeconds": {
-                    "anyOf": [
-                      {
-                        "type": "number",
-                        "minimum": 0
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ]
-                  },
-                  "basis": {
-                    "type": "object",
-                    "properties": {
-                      "method": {
-                        "type": "string",
-                        "const": "APPROACH_DERIVATIONS_V1"
-                      },
-                      "demSourceId": {
-                        "anyOf": [
-                          {
-                            "type": "string",
-                            "minLength": 1,
-                            "maxLength": 240
-                          },
-                          {
-                            "type": "null"
-                          }
-                        ]
-                      },
-                      "demSha256": {
-                        "anyOf": [
-                          {
-                            "type": "string",
-                            "pattern": "^[a-f0-9]{64}$"
-                          },
-                          {
-                            "type": "null"
-                          }
-                        ]
-                      },
-                      "slopeMethod": {
-                        "anyOf": [
-                          {
+                      "elevation": {
+                        "type": "object",
+                        "properties": {
+                          "status": {
                             "type": "string",
                             "enum": [
-                              "LIDAR_SLOPE",
-                              "DTM_DERIVED_10M"
+                              "COMPLETE",
+                              "PARTIAL",
+                              "UNAVAILABLE"
+                            ]
+                          },
+                          "ascentMetres": {
+                            "anyOf": [
+                              {
+                                "type": "number",
+                                "minimum": 0
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "descentMetres": {
+                            "anyOf": [
+                              {
+                                "type": "number",
+                                "minimum": 0
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "steepestGradePercent": {
+                            "type": "number",
+                            "minimum": 0
+                          },
+                          "gradeWindowMetres": {
+                            "type": "number",
+                            "exclusiveMinimum": 0
+                          },
+                          "sampledFraction": {
+                            "type": "number",
+                            "minimum": 0,
+                            "maximum": 1
+                          }
+                        },
+                        "required": [
+                          "status",
+                          "ascentMetres",
+                          "descentMetres",
+                          "sampledFraction"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "steepnessStars": {
+                        "anyOf": [
+                          {
+                            "type": "number",
+                            "enum": [
+                              1,
+                              2,
+                              3
                             ]
                           },
                           {
@@ -7746,32 +7644,692 @@
                           }
                         ]
                       },
-                      "walkSha256": {
-                        "type": "string",
-                        "pattern": "^[a-f0-9]{64}$"
+                      "exposure": {
+                        "type": "object",
+                        "properties": {
+                          "rating": {
+                            "type": "string",
+                            "enum": [
+                              "LOW",
+                              "MODERATE",
+                              "HIGH",
+                              "UNKNOWN"
+                            ]
+                          },
+                          "highMetres": {
+                            "type": "number",
+                            "minimum": 0
+                          },
+                          "moderateMetres": {
+                            "type": "number",
+                            "minimum": 0
+                          },
+                          "sampledFraction": {
+                            "type": "number",
+                            "minimum": 0,
+                            "maximum": 1
+                          }
+                        },
+                        "required": [
+                          "rating",
+                          "highMetres",
+                          "moderateMetres",
+                          "sampledFraction"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "safetyStars": {
+                        "anyOf": [
+                          {
+                            "type": "number",
+                            "enum": [
+                              1,
+                              2,
+                              3
+                            ]
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "toblerSeconds": {
+                        "anyOf": [
+                          {
+                            "type": "number",
+                            "minimum": 0
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "basis": {
+                        "type": "object",
+                        "properties": {
+                          "method": {
+                            "type": "string",
+                            "const": "APPROACH_DERIVATIONS_V1"
+                          },
+                          "demSourceId": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 240
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "demSha256": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "pattern": "^[a-f0-9]{64}$"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "slopeMethod": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "enum": [
+                                  "LIDAR_SLOPE",
+                                  "DTM_DERIVED_10M"
+                                ]
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "walkSha256": {
+                            "type": "string",
+                            "pattern": "^[a-f0-9]{64}$"
+                          }
+                        },
+                        "required": [
+                          "method",
+                          "demSourceId",
+                          "demSha256",
+                          "slopeMethod",
+                          "walkSha256"
+                        ],
+                        "additionalProperties": false
                       }
                     },
                     "required": [
-                      "method",
-                      "demSourceId",
-                      "demSha256",
-                      "slopeMethod",
-                      "walkSha256"
+                      "schemaVersion",
+                      "distanceMetres",
+                      "elevation",
+                      "steepnessStars",
+                      "exposure",
+                      "safetyStars",
+                      "toblerSeconds",
+                      "basis"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "schemaVersion": {
+                        "type": "number",
+                        "const": 2
+                      },
+                      "distanceMetres": {
+                        "type": "number",
+                        "exclusiveMinimum": 0,
+                        "maximum": 100000
+                      },
+                      "elevation": {
+                        "type": "object",
+                        "properties": {
+                          "status": {
+                            "type": "string",
+                            "enum": [
+                              "COMPLETE",
+                              "PARTIAL",
+                              "UNAVAILABLE"
+                            ]
+                          },
+                          "ascentMetres": {
+                            "anyOf": [
+                              {
+                                "type": "number",
+                                "minimum": 0
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "descentMetres": {
+                            "anyOf": [
+                              {
+                                "type": "number",
+                                "minimum": 0
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "steepestGradePercent": {
+                            "type": "number",
+                            "minimum": 0
+                          },
+                          "gradeWindowMetres": {
+                            "type": "number",
+                            "exclusiveMinimum": 0
+                          },
+                          "sampledFraction": {
+                            "type": "number",
+                            "minimum": 0,
+                            "maximum": 1
+                          }
+                        },
+                        "required": [
+                          "status",
+                          "ascentMetres",
+                          "descentMetres",
+                          "sampledFraction"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "steepnessStars": {
+                        "anyOf": [
+                          {
+                            "type": "number",
+                            "enum": [
+                              1,
+                              2,
+                              3
+                            ]
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "exposure": {
+                        "type": "object",
+                        "properties": {
+                          "rating": {
+                            "type": "string",
+                            "enum": [
+                              "LOW",
+                              "MODERATE",
+                              "HIGH",
+                              "UNKNOWN"
+                            ]
+                          },
+                          "sac": {
+                            "type": "object",
+                            "properties": {
+                              "highest": {
+                                "anyOf": [
+                                  {
+                                    "type": "string",
+                                    "enum": [
+                                      "strolling",
+                                      "hiking",
+                                      "mountain_hiking",
+                                      "demanding_mountain_hiking",
+                                      "alpine_hiking",
+                                      "demanding_alpine_hiking",
+                                      "difficult_alpine_hiking"
+                                    ]
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "gradedFraction": {
+                                "type": "number",
+                                "minimum": 0,
+                                "maximum": 1
+                              },
+                              "distribution": {
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "scale": {
+                                      "type": "string",
+                                      "enum": [
+                                        "strolling",
+                                        "hiking",
+                                        "mountain_hiking",
+                                        "demanding_mountain_hiking",
+                                        "alpine_hiking",
+                                        "demanding_alpine_hiking",
+                                        "difficult_alpine_hiking"
+                                      ]
+                                    },
+                                    "metres": {
+                                      "type": "number",
+                                      "minimum": 0
+                                    }
+                                  },
+                                  "required": [
+                                    "scale",
+                                    "metres"
+                                  ],
+                                  "additionalProperties": false
+                                },
+                                "maxItems": 7
+                              }
+                            },
+                            "required": [
+                              "highest",
+                              "gradedFraction",
+                              "distribution"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "passages": {
+                            "type": "object",
+                            "properties": {
+                              "rating": {
+                                "type": "string",
+                                "enum": [
+                                  "NONE",
+                                  "MODERATE",
+                                  "HIGH"
+                                ]
+                              },
+                              "kinds": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string",
+                                  "enum": [
+                                    "RAPPEL",
+                                    "VIA_FERRATA",
+                                    "CLIMB",
+                                    "DOWNCLIMB",
+                                    "SCRAMBLE",
+                                    "LADDER",
+                                    "RUNGS",
+                                    "CHAINS",
+                                    "FIXED_ROPE",
+                                    "ASSISTED"
+                                  ]
+                                },
+                                "maxItems": 10
+                              }
+                            },
+                            "required": [
+                              "rating",
+                              "kinds"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
+                        "required": [
+                          "rating",
+                          "sac",
+                          "passages"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "safetyStars": {
+                        "anyOf": [
+                          {
+                            "type": "number",
+                            "enum": [
+                              1,
+                              2,
+                              3
+                            ]
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "toblerSeconds": {
+                        "anyOf": [
+                          {
+                            "type": "number",
+                            "minimum": 0
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "passageSeconds": {
+                        "type": "number",
+                        "minimum": 0
+                      },
+                      "basis": {
+                        "type": "object",
+                        "properties": {
+                          "method": {
+                            "type": "string",
+                            "const": "SAC_PASSAGES_V1"
+                          },
+                          "demSourceId": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 240
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "demSha256": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "pattern": "^[a-f0-9]{64}$"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "graphSha256": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "pattern": "^[a-f0-9]{64}$"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "networkReleaseId": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 240
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "walkSha256": {
+                            "type": "string",
+                            "pattern": "^[a-f0-9]{64}$"
+                          }
+                        },
+                        "required": [
+                          "method",
+                          "demSourceId",
+                          "demSha256",
+                          "graphSha256",
+                          "networkReleaseId",
+                          "walkSha256"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "required": [
+                      "schemaVersion",
+                      "distanceMetres",
+                      "elevation",
+                      "steepnessStars",
+                      "exposure",
+                      "safetyStars",
+                      "toblerSeconds",
+                      "passageSeconds",
+                      "basis"
                     ],
                     "additionalProperties": false
                   }
+                ]
+              },
+              "approachPassages": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "passageId": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "kind": {
+                      "type": "string",
+                      "enum": [
+                        "RAPPEL",
+                        "VIA_FERRATA",
+                        "CLIMB",
+                        "DOWNCLIMB",
+                        "SCRAMBLE",
+                        "LADDER",
+                        "RUNGS",
+                        "CHAINS",
+                        "FIXED_ROPE",
+                        "ASSISTED"
+                      ]
+                    },
+                    "position": {
+                      "type": "object",
+                      "properties": {
+                        "point": {
+                          "anyOf": [
+                            {
+                              "type": "array",
+                              "minItems": 2,
+                              "maxItems": 2,
+                              "items": [
+                                {
+                                  "type": "number",
+                                  "minimum": -180,
+                                  "maximum": 180
+                                },
+                                {
+                                  "type": "number",
+                                  "minimum": -85,
+                                  "maximum": 85
+                                }
+                              ]
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "bottom": {
+                          "type": "array",
+                          "minItems": 2,
+                          "maxItems": 2,
+                          "items": [
+                            {
+                              "type": "number",
+                              "minimum": -180,
+                              "maximum": 180
+                            },
+                            {
+                              "type": "number",
+                              "minimum": -85,
+                              "maximum": 85
+                            }
+                          ]
+                        },
+                        "at": {
+                          "type": "string",
+                          "enum": [
+                            "START",
+                            "END",
+                            "ALONG",
+                            "UNKNOWN"
+                          ]
+                        },
+                        "precision": {
+                          "type": "string",
+                          "enum": [
+                            "PRECISE",
+                            "APPROXIMATE",
+                            "SKETCH",
+                            "UNKNOWN"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "point",
+                        "at",
+                        "precision"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "verticalMetres": {
+                      "anyOf": [
+                        {
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 2000
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "lengthMetres": {
+                      "anyOf": [
+                        {
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 2000
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "grade": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 40
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "gear": {
+                      "type": "object",
+                      "properties": {
+                        "ropeMetres": {
+                          "anyOf": [
+                            {
+                              "type": "number",
+                              "minimum": 0,
+                              "maximum": 2000
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "harness": {
+                          "type": [
+                            "boolean",
+                            "null"
+                          ]
+                        },
+                        "anchors": {
+                          "type": "string",
+                          "enum": [
+                            "FIXED",
+                            "NATURAL",
+                            "NONE",
+                            "UNKNOWN"
+                          ]
+                        },
+                        "items": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 80
+                          },
+                          "maxItems": 16
+                        }
+                      },
+                      "additionalProperties": false
+                    },
+                    "committing": {
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
+                    },
+                    "direction": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "enum": [
+                            "DOWN",
+                            "UP",
+                            "BOTH"
+                          ]
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "note": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 500
+                    },
+                    "evidenceIds": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 240
+                      },
+                      "maxItems": 64
+                    },
+                    "origin": {
+                      "type": "string",
+                      "enum": [
+                        "SOURCE",
+                        "OSM",
+                        "PERSON"
+                      ]
+                    },
+                    "osmWayIds": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "pattern": "^[1-9][0-9]{0,19}$"
+                      },
+                      "maxItems": 32
+                    }
+                  },
+                  "required": [
+                    "passageId",
+                    "kind",
+                    "position",
+                    "gear",
+                    "committing",
+                    "direction",
+                    "evidenceIds",
+                    "origin"
+                  ],
+                  "additionalProperties": false
                 },
-                "required": [
-                  "schemaVersion",
-                  "distanceMetres",
-                  "elevation",
-                  "steepnessStars",
-                  "exposure",
-                  "safetyStars",
-                  "toblerSeconds",
-                  "basis"
-                ],
-                "additionalProperties": false
+                "maxItems": 32
               },
               "computedApproach": {
                 "type": "object",
@@ -8021,6 +8579,7 @@
                 "obsolete",
                 "verification",
                 "approachMetrics",
+                "approachPassages",
                 "computedApproach",
                 "approachNotStated",
                 "presentation"
