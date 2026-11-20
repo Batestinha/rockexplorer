@@ -62,6 +62,8 @@ services:
       # Obsolete records' writers (pass and producer notices): off until every reader accepts `obsolete`, then
       # on:readers-checked:<who>@<date> (docs/climbing-core.md, flip check). Anything else refuses to start.
       CLIMBING_OBSOLETE_RECORDS: ${CLIMBING_OBSOLETE_RECORDS:-off}
+      # Unverified readings (2.6.0): off until every reader runs 2.6.0; on:readers-checked:<who>@<time> (unverified-readings.ts).
+      CLIMBING_UNVERIFIED_READINGS: ${CLIMBING_UNVERIFIED_READINGS:-off}
       # Approach derivations (2.4.4): off until every reader accepts the new fields, then on:readers-checked:<who>@<date>.
       CLIMBING_APPROACH_DERIVATIONS: ${CLIMBING_APPROACH_DERIVATIONS:-off}
       # The pinned DTM approach metrics read through the geography service; unset leaves every metric UNKNOWN.
