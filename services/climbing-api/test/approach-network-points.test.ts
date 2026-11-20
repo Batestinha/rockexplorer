@@ -41,4 +41,14 @@ describe('the parking road check reads only the shards within its radius (Serra 
     const lonely:ApproachCoordinate=[-9.44,38.7605],held=await network.forPoints([lonely],1000);
     expect(held!.holds(lonely)).toBe(true);expect(held!.nearest(lonely,1000,false)).toBeUndefined();
   });
+  it('releases its caches when asked, and answers the same after re-reading (memory gate, 11-20)',async()=>{
+    const {source,network}=fixture(),first=await network.forPoints([P1],1000);
+    const answer=first!.nearest(P1,1000,true);expect(source.shard).toHaveBeenCalledTimes(1);
+    const internals=network as unknown as {shards:Map<string,unknown>;prepared:Map<string,unknown>;answers:Map<string,unknown>};
+    expect(internals.shards.size).toBe(1);
+    network.releaseCaches();
+    expect([internals.shards.size,internals.prepared.size,internals.answers.size]).toEqual([0,0,0]);
+    const second=await network.forPoints([P1],1000);
+    expect(source.shard).toHaveBeenCalledTimes(2);expect(second!.nearest(P1,1000,true)).toEqual(answer);
+  });
 });

@@ -34,7 +34,10 @@ const advance=(pool:Pool,scope:string,through:string)=>pool.query(`INSERT INTO c
     ON CONFLICT(scope) DO UPDATE SET sequence=greatest(climbing.approach_terminal_watermarks.sequence,excluded.sequence),reconciled_at=clock_timestamp()`,
     [scope,through]);
 export async function runApproachTerminalPass(pool:Pool,store:ClimbingStore,router:ImportApproachNetwork|undefined,options:{computed?:boolean}={}){
-  const pass=await store.approachTerminals(router,{apply:true,...(options.computed?{computed:true}:{})});
+  // The network caches the pass filled are released when it ends, whatever the outcome (memory gate, 11-20).
+  let pass:Awaited<ReturnType<ClimbingStore['approachTerminals']>>;
+  try{pass=await store.approachTerminals(router,{apply:true,...(options.computed?{computed:true}:{})});}
+  finally{router?.releaseCaches?.();}
   // A stale plan (an edit landed while it was computed) leaves the watermark, so the next pass covers that edit. So does
   // a deferred imported end (Valhalla did not answer): the next pass retries it.
   if(!pass.stale&&!pass.plan.deferred.length)await advance(pool,TERMINAL_SCOPE,pass.through);

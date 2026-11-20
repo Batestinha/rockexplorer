@@ -138,6 +138,11 @@ export class ImportApproachNetwork{
   private readonly preparedBytes=new Map<string,number>();
   private readonly answers=new Map<string,{value:unknown;bytes:number}>();private answerBytes=0;
   private reportedMissing=false;
+  /** Drops the parsed shards, prepared routing graphs and cached answers (manifests stay: they are small). Their bounds
+   * count raw JSON bytes while parsed shards and graph indexes are several times larger: after one terminal pass over the
+   * Cabo/Sintra coast they held ~400 MiB of the owner's 1 GiB heap (11-20, the derivations memory gate). A pass releases
+   * them when it ends; the next pass reads what it needs again from the geography service. */
+  releaseCaches(){this.shards.clear();this.shardBytes=0;this.prepared.clear();this.preparedBytes.clear();this.answers.clear();this.answerBytes=0;}
   private readonly budget:ApproachNetworkBudget;
   constructor(private readonly source:ApproachNetworkSource,private readonly log:Log=event=>console.error(JSON.stringify(event)),budget:Partial<ApproachNetworkBudget>={},
     private readonly trails?:Pick<RockdevApproachTrails,'near'>,private readonly ledger?:ApproachEvidenceRecorder){
