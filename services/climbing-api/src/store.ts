@@ -1156,7 +1156,15 @@ export class ClimbingStore{
    * Preview (apply=false) writes nothing. */
   /** The LEGACY_PIPELINE half of obsolete records (obsolete-records.ts): marks what only the retired pipeline holds and
    * no current delivery uses, and clears what no longer is. A preview writes nothing. */
-  async obsoleteRecords(options:{apply:boolean}={apply:false}):Promise<ObsoleteRecordsPass>{
+  /** Owner passes that load the whole graph (terminals, derivations, obsolete records) run one at a time: each holds one or
+   * two full graphs while it plans and writes, and on independent timers they stacked them (11-20: the API at 1.39 GB peak
+   * of its 1.5 GiB limit with host swap full). A failed pass never blocks the next. */
+  private passChain:Promise<unknown>=Promise.resolve();
+  private serialPass<T>(run:()=>Promise<T>):Promise<T>{
+    const next=this.passChain.then(run,run);this.passChain=next.catch(()=>undefined);return next;
+  }
+  obsoleteRecords(options:{apply:boolean}={apply:false}):Promise<ObsoleteRecordsPass>{return this.serialPass(()=>this.obsoleteRecordsNow(options));}
+  private async obsoleteRecordsNow(options:{apply:boolean}):Promise<ObsoleteRecordsPass>{
     const client=await this.pool.connect();
     try{
       await client.query(options.apply?'BEGIN':'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');await client.query("SET LOCAL statement_timeout='30s'");
@@ -1231,7 +1239,10 @@ export class ClimbingStore{
         producerGeneration:notice.producerGeneration,marked,replayed,alreadyCurrent,notDelivered,through});
     }catch(error){await client.query('ROLLBACK').catch(()=>undefined);throw error;}finally{client.release();}
   }
-  async approachTerminals(router:Parameters<typeof planApproachTerminals>[2],options:{apply:boolean;only?:ReadonlySet<string>;computed?:boolean}={apply:false}):
+  approachTerminals(router:Parameters<typeof planApproachTerminals>[2],options:{apply:boolean;only?:ReadonlySet<string>;computed?:boolean}={apply:false}){
+    return this.serialPass(()=>this.approachTerminalsNow(router,options));
+  }
+  private async approachTerminalsNow(router:Parameters<typeof planApproachTerminals>[2],options:{apply:boolean;only?:ReadonlySet<string>;computed?:boolean}):
     Promise<{plan:TerminalPlan;through:string;mutationId:string|null;stale:boolean}>{
     const client=await this.pool.connect();let graph:Map<string,RecordState>,outlines:Map<string,PublishedOutline>,through:string;
     try{
@@ -1282,7 +1293,10 @@ export class ClimbingStore{
    * read-only snapshot and optimistic write boundary as the terminal pass; a sector's decision depends on all its
    * approaches, so any of them (or the sector) moving makes the plan stale. Preview (apply=false) writes nothing; the
    * terrain is only read. */
-  async approachDerivations(terrain:TerrainSampler|undefined,options:{apply:boolean;only?:ReadonlySet<string>}={apply:false}):
+  approachDerivations(terrain:TerrainSampler|undefined,options:{apply:boolean;only?:ReadonlySet<string>}={apply:false}){
+    return this.serialPass(()=>this.approachDerivationsNow(terrain,options));
+  }
+  private async approachDerivationsNow(terrain:TerrainSampler|undefined,options:{apply:boolean;only?:ReadonlySet<string>}):
     Promise<{plan:DerivationPlan;through:string;mutationId:string|null;stale:boolean}>{
     const client=await this.pool.connect();let graph:Map<string,RecordState>,through:string;
     try{

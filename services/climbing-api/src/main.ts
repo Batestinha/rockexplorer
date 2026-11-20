@@ -83,7 +83,11 @@ try{
   // Each approach's distance, steepness and exposure, and each sector's preferred approach, after the ends are stored.
   const stopDerivations=derivations?startApproachDerivations(pool,store,await terrainFromEnvironment(privateFile)):async()=>undefined;
   const stopIdentities=startIdentityMatching(store,()=>console.error(JSON.stringify({event:'climbing-identity-match-retained-for-retry'})));
-  let closing:Promise<void>|undefined;const close=()=>closing??=(async()=>{await stopMedia();await stopOutlines();await stopTerminals();await stopDerivations();obsoleteRecords?.stop();await stopIdentities();await server.close();await pool!.end();})();
+  // Memory trend for leak checks (11-20, before the derivations flip): one line every 10 minutes.
+  const mib=(bytes:number)=>Math.round(bytes/1048576);
+  const memory=setInterval(()=>{const m=process.memoryUsage();console.log(JSON.stringify({event:'climbing-memory',uptimeMin:Math.round(process.uptime()/60),
+    rssMiB:mib(m.rss),heapUsedMiB:mib(m.heapUsed),heapTotalMiB:mib(m.heapTotal),externalMiB:mib(m.external)}));},600_000);memory.unref();
+  let closing:Promise<void>|undefined;const close=()=>closing??=(async()=>{clearInterval(memory);await stopMedia();await stopOutlines();await stopTerminals();await stopDerivations();obsoleteRecords?.stop();await stopIdentities();await server.close();await pool!.end();})();
   process.once('SIGTERM',()=>void close());process.once('SIGINT',()=>void close());
 }catch{await pool?.end();console.error(JSON.stringify({event:'climbing-startup-failed'}));process.exitCode=1;}
 import {startIdentityMatching} from './identity-schedule.js';
