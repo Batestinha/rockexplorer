@@ -25,6 +25,7 @@ import {retireUnverifiedImports} from './retire-unverified-imports.js';
 import {repairSourceIntegrity} from './repair-source-integrity.js';
 import {repairAccessParents} from './repair-access-parents.js';
 import {approachNetworkFromEnvironment} from './approach-network-client.js';
+import {applyApproachExposureV2,setApproachExposureV2} from './approach-exposure-gate.js';
 import {summarizeImportFindings} from './import-findings.js';
 import {importFacilities} from './facility-import.js';
 import {resetCorrections} from './reset-corrections.js';
@@ -170,7 +171,12 @@ try{
       // proven by the change sequence and the mutation count before and after; apply (unscoped) seeds the pass's watermark.
       const mode=z.enum(['preview','apply']).parse(process.argv[3]);
       if(mode==='apply'&&!approachDerivationsEnabled(process.env))throw Error('approach-derivations apply needs CLIMBING_APPROACH_DERIVATIONS=on:readers-checked:<who/when>');
-      const ids=process.argv[4]===undefined?undefined:z.array(z.string().uuid()).min(1).max(64).parse(process.argv[4].split(','));
+      // `--exposure-v2` previews the v2 metrics before the flip (read-only); apply follows CLIMBING_APPROACH_EXPOSURE_V2 only.
+      const v2Preview=process.argv.includes('--exposure-v2'),args=process.argv.slice(4).filter(a=>a!=='--exposure-v2');
+      if(v2Preview&&mode==='apply')throw Error('--exposure-v2 is a preview; apply follows CLIMBING_APPROACH_EXPOSURE_V2');
+      const network=await approachNetworkFromEnvironment((name,maximum)=>privateInput(z.string().parse(process.env[name]),maximum));
+      if(v2Preview)setApproachExposureV2({network});else applyApproachExposureV2(process.env,network);
+      const ids=args[0]===undefined?undefined:z.array(z.string().uuid()).min(1).max(64).parse(args[0].split(','));
       const terrain=await terrainFromEnvironment((name,maximum)=>privateInput(z.string().parse(process.env[name]),maximum));
       const db=pool!,store=new ClimbingStore(db),probe=async()=>(await db.query<{changes:string;mutations:string;records:string}>(`SELECT
         (SELECT coalesce(max(sequence),0)::text FROM climbing.changes) changes,(SELECT count(*)::text FROM climbing.mutations) mutations,

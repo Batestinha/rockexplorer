@@ -8,6 +8,10 @@ import {decideSectorPreference,type PreferenceCandidate} from '../../../dist/cli
 import type {ApproachMetrics,ClimbingRecord} from '../../../dist/climbing/model.js';
 import {canonicalValue,resolveRecordState,type RecordState} from '../../../dist/climbing/record-state.js';
 import type {TerrainSampler} from './terrain-sampler.js';
+import {approachMetricsV2,sacSummary,type SampleGrade} from '../../../dist/climbing/approach-exposure-v2.js';
+import {combinedExposure,passagesRating,sacRating,VERTICAL_PASSAGE_KINDS,type ApproachPassage} from '../../../dist/climbing/approach-passages.js';
+import {derivedPassages,gradedLines,sampleGrades} from './approach-grading.js';
+import {approachExposureV2} from './approach-exposure-gate.js';
 
 /** Approach derivations (user 2026-11-19): every approach's distance, steepness and exposure from its stored walk and the
  * pinned DTM, and every sector's preferred approach. Runs after the terminal pass, so a walk is measured from its parking
@@ -63,6 +67,34 @@ async function metricsFor(walk:ApproachCoordinate[],terrain:TerrainSampler|undef
   return {metrics,reused:false};
 }
 
+/** Metrics v2 (CLIMBING_APPROACH_EXPOSURE_V2): the SAC grades of the walk and its passages (stated, and derived from the
+ * traversed OSM ways) give exposure. Steepness and walking time are reused without a terrain read when the walk and the
+ * terrain are unchanged and no vertical passage cuts it (then they equal v1's, which the flip reuses too). */
+async function metricsV2For(approach:ClimbingRecord,records:ReadonlyMap<string,ClimbingRecord>,walk:ApproachCoordinate[],
+  terrain:TerrainSampler|undefined,previous:ApproachMetrics|undefined,gate:NonNullable<ReturnType<typeof approachExposureV2>>):Promise<{metrics:ApproachMetrics;reused:boolean}>{
+  const walkSha256=sha(walk),distanceMetres=approachLength(walk),points=approachElevationPoints(walk,10);
+  const segments=approach.segmentIds.map(id=>records.get(id)).filter((r):r is ClimbingRecord=>r?.kind==='PATH_SEGMENT');
+  const graded=await gradedLines(segments,gate.network);
+  const grades:SampleGrade[]=sampleGrades(points,graded.lines);
+  const passages:ApproachPassage[]=[...(approach.approachPassages??[]),...derivedPassages(graded.lines,approach.approachPassages??[])];
+  const vertical=passages.some(p=>VERTICAL_PASSAGE_KINDS.has(p.kind)&&p.position.point);
+  const releaseId=graded.releaseIds.join(',').slice(0,240)||null,dem=terrain?.pin.sha256??null;
+  if(previous&&!vertical&&previous.basis.walkSha256===walkSha256&&previous.basis.demSha256===dem&&
+    (previous.schemaVersion===1||previous.basis.networkReleaseId===releaseId)){
+    const sac=sacSummary(points,grades),passageRating=passagesRating(passages),rating=combinedExposure(sacRating(sac),passageRating);
+    const metrics:ApproachMetrics={schemaVersion:2,distanceMetres,elevation:previous.elevation,steepnessStars:previous.steepnessStars,
+      exposure:{rating,sac,passages:{rating:passageRating,kinds:[...new Set(passages.map(p=>p.kind))].sort()}},
+      safetyStars:rating==='LOW'?3:rating==='MODERATE'?2:rating==='HIGH'?1:null,
+      toblerSeconds:previous.toblerSeconds,passageSeconds:previous.schemaVersion===2?previous.passageSeconds:0,
+      basis:{method:'SAC_PASSAGES_V1',demSourceId:terrain?.pin.sourceId??null,demSha256:dem,graphSha256:null,networkReleaseId:releaseId,walkSha256}};
+    return {metrics,reused:previous.schemaVersion===2&&canonicalValue(metrics)===canonicalValue(previous)};
+  }
+  const failures=terrain?.failures()??0,heights=terrain?await terrain.heights(points):points.map(()=>null);
+  if(terrain&&terrain.failures()>failures)throw new TerrainIncomplete('terrain reads incomplete');
+  return {metrics:approachMetricsV2({walk,points,heights,grades,passages,distanceMetres,walkSha256,demSourceId:terrain?.pin.sourceId??null,
+    demSha256:dem,graphSha256:null,networkReleaseId:releaseId}),reused:false};
+}
+
 export async function planApproachDerivations(graph:ReadonlyMap<string,RecordState>,terrain:TerrainSampler|undefined,only?:ReadonlySet<string>):Promise<DerivationPlan>{
   const records=new Map([...graph].map(([id,s])=>[id,s.record]));
   const changed=new Map<string,RecordState>(),entries=new Map<string,DerivationEntry>();
@@ -79,7 +111,9 @@ export async function planApproachDerivations(graph:ReadonlyMap<string,RecordSta
     try{
       const presented=approachPresentation(r,records);
       if(presented&&presented.coordinates.length>=2&&approachLength(presented.coordinates)>0){
-        ({metrics,reused}=await metricsFor(presented.coordinates as ApproachCoordinate[],terrain,state.derivations?.approachMetrics));
+        const v2=approachExposureV2();
+        ({metrics,reused}=v2?await metricsV2For(r,records,presented.coordinates as ApproachCoordinate[],terrain,state.derivations?.approachMetrics,v2):
+          await metricsFor(presented.coordinates as ApproachCoordinate[],terrain,state.derivations?.approachMetrics));
       }
     }catch(e){if(e instanceof TerrainIncomplete)deferred.add(r.sectorId);error=(e instanceof Error?e.message:String(e)).slice(0,300);}
     const list=bySector.get(r.sectorId)??[];list.push({state,metrics});bySector.set(r.sectorId,list);
@@ -104,7 +138,8 @@ export async function planApproachDerivations(graph:ReadonlyMap<string,RecordSta
         fixed:person||legacy?{preferred:r.approachPreference?.preferred===true,tier:r.approachPreference?.tier??null}:null,
         sourceStated:stated,toblerSeconds:metrics?.toblerSeconds??null,exposure:metrics?.exposure.rating??'UNKNOWN',distanceMetres:metrics?.distanceMetres??null};
     });
-    const decisions=new Map(decideSectorPreference(candidates).map(d=>[d.approachId,d]));
+    // Q4 (e7): with SAC exposure an unknown exposure ranks as moderate, so knowing more never makes a walk preferred.
+    const decisions=new Map(decideSectorPreference(candidates,{unknownRanksModerate:Boolean(approachExposureV2())}).map(d=>[d.approachId,d]));
     for(const {state,metrics} of approaches){
       const r=state.record,decision=decisions.get(r.id)!,candidate=candidates.find(c=>c.approachId===r.id)!,entry=entries.get(r.id)!;
       Object.assign(entry,candidate.fixed?{preferred:candidate.fixed.preferred,tier:candidate.fixed.tier,basis:'PERSON'}:{preferred:decision.preferred,tier:decision.tier,basis:decision.basis});

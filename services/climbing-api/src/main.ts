@@ -58,6 +58,8 @@ try{
   // Every approach proof the owner issues is recorded first; intake verifies delivered geometry against it.
   const evidenceLedger=new ApproachEvidenceLedger(pool);
   const approachNetwork=await approachNetworkFromEnvironment(privateFile,undefined,evidenceLedger),projector=new SourceProjector(store,approachNetwork);
+  // Approach exposure v2 (off by default): before any derivation, with the network its SAC grades are read from.
+  applyApproachExposureV2(process.env,approachNetwork);
   const intake=new SourceIntake(new SourceFactLedger(pool,(client,input)=>projector.project(client,input)),
     new PlatformSourceApproval(platformOrigin,platformToken),new HttpSourceProof(sources.providers));
   const mediaProviders=z.object({ROCKDEV:Provider,ROCKINGEST:Provider.optional(),CATALOG:Provider.optional()}).strict()
@@ -108,3 +110,4 @@ import {guideDrawingsEnabled} from './guide-drawings.js';
 import {applyApproachPassages} from './approach-passages-gate.js';
 import {applyViewChildDetails} from './view-child-details.js';
 import {ByteBudgetCache,RESPONSE_CACHE_BYTES,RESPONSE_CACHE_ENTRY_BYTES} from './byte-cache.js';
+import {applyApproachExposureV2} from './approach-exposure-gate.js';
