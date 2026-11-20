@@ -25,7 +25,7 @@ function fixture(){
     boulder={...record('boulder','BOULDER','sector'),spatial:{point:at(-9),footprint:null,precision:'APPROXIMATE' as const,horizontalUncertaintyMetres:5,evidenceIds:['e']}},
     onTopo={...record('on-topo','PROBLEM','boulder'),description:'Start on the low rail.'},loose=record('loose','PROBLEM','boulder'),
     bare=record('bare','BOULDER','sector'),cliff=record('cliff','CLIFF','sector'),
-    route={...record('diedrito','ROUTE','cliff'),information:{history:[
+    route={...record('diedrito','ROUTE','cliff'),information:{schemaVersion:1 as const,history:[
       {id:'h1',kind:'OPENED' as const,text:'24/04/1999',dateText:'24/04/1999'},{id:'h2',kind:'OPENED' as const,text:'24/04/1999',dateText:'24/04/1999'},
       {id:'h3',kind:'OPENED' as const,text:'Yolanda Safont, Paulo Roxo'}]}},
     parking={...record('parking','PARKING'),sectorIds:['sector'],description:'Park clear of the gate.',spatial:{point:at(-9.1),footprint:null,precision:'APPROXIMATE' as const,horizontalUncertaintyMetres:20,evidenceIds:['p']}},
@@ -33,8 +33,8 @@ function fixture(){
     approach={...record('approach','APPROACH','area'),sectorId:'sector',parkingId:'parking',segmentIds:['segment'],description:'Follow the wall.'};
   onTopo.grade={system:'FONT',value:'6A'};
   // A climb's own view carries the topos it is drawn on (published ones) and its own photos.
-  onTopo.media=[{id:'photo',kind:'PHOTO',assetId:'photo',status:'READY',revision:1,problemIds:['on-topo']}];
-  boulder.media=[{id:'drawing',kind:'TOPO',assetId:'drawing',status:'READY',revision:1,problemIds:['on-topo'],
+  onTopo.media=[{id:'photo',kind:'PHOTO',assetId:'photo',status:'READY',revision:1,sha256:'b'.repeat(64),problemIds:['on-topo']}];
+  boulder.media=[{id:'drawing',kind:'TOPO',assetId:'drawing',status:'READY',revision:1,sha256:'c'.repeat(64),problemIds:['on-topo'],
     presentation:{schemaVersion:1,photoId:'00000000-0000-4000-8000-000000000001',documentId:'00000000-0000-4000-8000-000000000002',
       revisionId:'00000000-0000-4000-8000-000000000003',sha256:'a'.repeat(64),routes:[{problemId:'on-topo',number:1,color:'#ffffff',labelDrawn:true,name:null,grade:null}]}}];
   const records=[region,area,empty,sector,boulder,onTopo,loose,bare,cliff,route,parking,segment,approach];
@@ -128,11 +128,11 @@ function Probe(){const {t}=useExplorerLanguage();return <span>{t('Only in the ap
 
 describe('every climb row shows what a climber needs (user, 2026-11-20)',()=>{
   it('a cliff\'s topo row shows the route\'s grade, description, tags and roped facts, the bolts\' condition included',()=>{
-    const cliff={...record('wall','CLIFF'),media:[{id:'wall-photo',kind:'PHOTO' as const,assetId:'wall-photo',status:'READY' as const,revision:1,problemIds:['crack']}]};
+    const cliff={...record('wall','CLIFF'),media:[{id:'wall-photo',kind:'PHOTO' as const,assetId:'wall-photo',status:'READY' as const,revision:1,sha256:'d'.repeat(64),problemIds:['crack']}]};
     const route={...record('crack','ROUTE','wall'),description:'Follow the crack to the ledge.',grade:{system:'FRENCH',value:'6a+'},
       characteristics:[{key:'HIGHBALL',valueSchemaVersion:1,value:{heightMetres:6}}],
       roped:{...emptyRopedClimb(),protectionStyle:'TRAD' as const,lengthMetres:25,ropeLengthMetres:60,gearNotes:'Cams 0.5–2'},
-      information:{equipment:[{id:'e',text:'Old bolts at the top',component:'BOLTS' as const,condition:'CORRODED' as const}]}};
+      information:{schemaVersion:1 as const,equipment:[{id:'e',text:'Old bolts at the top',component:'BOLTS' as const,condition:'CORRODED' as const}]}};
     try{
       setRecordViewChildDetails(true);
       const index=new ClimbingExplorerIndex([cliff,ClimbingRecordSchema.parse(route)].map(r=>({record:r,updatedAt:'2026-11-20T00:00:00.000Z'})),new Map(),'2');
@@ -142,7 +142,7 @@ describe('every climb row shows what a climber needs (user, 2026-11-20)',()=>{
     }finally{setRecordViewChildDetails(false);}
   });
   it('without the owner\'s child details, a row still shows the roped facts the view always carried',()=>{
-    const cliff={...record('wall2','CLIFF'),media:[{id:'p2',kind:'PHOTO' as const,assetId:'p2',status:'READY' as const,revision:1,problemIds:['crack2']}]};
+    const cliff={...record('wall2','CLIFF'),media:[{id:'p2',kind:'PHOTO' as const,assetId:'p2',status:'READY' as const,revision:1,sha256:'e'.repeat(64),problemIds:['crack2']}]};
     const route={...record('crack2','ROUTE','wall2'),roped:{...emptyRopedClimb(),protectionStyle:'SPORT' as const,boltCount:10,quickdrawCount:12}};
     const index=new ClimbingExplorerIndex([cliff,ClimbingRecordSchema.parse(route)].map(r=>({record:r,updatedAt:'2026-11-20T00:00:00.000Z'})),new Map(),'3');
     const html=renderToStaticMarkup(<ExplorerProvider t={k=>k} locale="en-GB"><RecordDetails view={index.item('wall2')!.view!} imageUrl={()=>undefined}/></ExplorerProvider>);

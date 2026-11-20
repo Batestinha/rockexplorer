@@ -10,7 +10,7 @@ const record=(id:string,kind:ClimbingRecord['kind'],parentId:string|null,extra:P
   spatial:{point:null,footprint:null,precision:'UNKNOWN',horizontalUncertaintyMetres:null,evidenceIds:[]},sources:[],characteristics:[],media:[],
   establishment:[],grade:null,sectorIds:[],sectorId:null,parkingId:null,segmentIds:[],line:null,...extra});
 const view=()=>new ClimbingExplorerIndex([record('cliff','CLIFF',null),record('route','ROUTE','cliff',{description:'Follow the crack.',
-  information:{equipment:[{id:'b',text:'Rusty bolts',component:'BOLTS',condition:'CORRODED'}]}})].map(r=>({record:r,updatedAt:'2026-11-20T00:00:00Z'})),new Map(),'1').item('cliff')!.view!;
+  information:{schemaVersion:1 as const,equipment:[{id:'b',text:'Rusty bolts',component:'BOLTS',condition:'CORRODED'}]}})].map(r=>({record:r,updatedAt:'2026-11-20T00:00:00Z'})),new Map(),'1').item('cliff')!.view!;
 describe('climb row details in record views',()=>{
   it('stays off until the readers are checked, and names who checked',()=>{
     expect(viewChildDetailsEnabled({})).toBe(false);
