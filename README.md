@@ -32,7 +32,8 @@ before loading detail. `MapView` opens a selected record immediately from
 `hierarchyPlaces` when its map geometry is available. Increment `selectionRevision` for a deliberate repeat
 selection; keep it unchanged when data arrives. Supply `selectionNode` from
 `placeSelection` when the opening geometry is ready. A visible object keeps its
-zoom and pans only to clear the detail panel. Container and cluster opening never
+zoom and pans only to clear the detail panel once the map is at zoom 13 or closer;
+picked at world or region scale (a link, the list, search) it opens at zoom 16. Container and cluster opening never
 zooms out. Geometry enrichment, style reloads and panel/viewport resizing do not
 repeat a completed move. Manual navigation and newer camera actions cancel a
 pending selection. Explicit overview, access framing and closing may zoom out.

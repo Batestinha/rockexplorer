@@ -106,11 +106,18 @@ describe('container open framing (user 2026-11-13)',()=>{
   expect(eased[0]!.zoom).toBe(containerZoomSteps(selection.node.bounds,{width:1440,height:900})!.fitStep);
  });
  it.each(['BOULDER','CLIMBING_FACILITY'] as const)('selects a visible %s without changing its zoom or position',kind=>{
-  for(const half of [0.000001,.01])for(const zoom of [4,16,22]){
+  for(const half of [0.000001,.01])for(const zoom of [13,16,22]){
    const object={...sectorAt('object',half),kind},selection=placeSelection(object)!;
    expect(containerSelection(object)).toBeUndefined();
    const {map,eased,panned}=fakeMap(zoom);exploreMapNode(map,selection.node,{...selection,fitBounds:true});
    expect(eased).toHaveLength(0);expect(panned).toHaveLength(0);expect(map.getZoom()).toBe(zoom);
+  }
+ });
+ it.each(['BOULDER','CLIMBING_FACILITY'] as const)('opens a %s picked at world or region scale at its neighbourhood zoom (e7, 2026-11-20)',kind=>{
+  for(const zoom of [2,6,12.9]){
+   const object={...sectorAt('object',0.000001),kind},selection=placeSelection(object)!;
+   const {map,eased}=fakeMap(zoom);exploreMapNode(map,selection.node,{...selection,fitBounds:true});
+   expect(eased).toEqual([expect.objectContaining({center:selection.node.point,zoom:16})]);
   }
  });
  it('opens two steps before the entire sector and parking fit boundary',()=>{

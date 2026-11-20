@@ -84,6 +84,9 @@ export function containerSelection(place:FootprintPlace){
 }
 /** Locate an offscreen object at this neighbourhood scale. Visible objects retain their zoom. */
 export const OBJECT_SELECTION_ZOOM=16;
+/** Below this zoom a visible object is only a dot among a region's (a deep link, a list or search pick at world or region
+ * scale): it opens at OBJECT_SELECTION_ZOOM (e7 for the user, 2026-11-20: a leaf opens framed on its point at its kind's zoom). */
+export const OBJECT_CONTEXT_ZOOM=13;
 export function placeSelection(place:FootprintPlace):({node:MapNodeV1;maximumZoom:number}&MapExploreOptions)|undefined{
   if(place.kind!=='BOULDER'&&place.kind!=='CLIMBING_FACILITY')return containerSelection(place);
   const coordinate=place.location??place.labelPoint;if(!coordinate)return undefined;
@@ -104,7 +107,7 @@ export function accessSelection(place:FootprintPlace){
 export function focusMapObject(map:LibreMap,point:[number,number],bottomInset?:number){
   const {canvas,padding}=framing(map,bottomInset),pixel=map.project(point);
   const visible=pixel.x>=0&&pixel.y>=0&&pixel.x<=canvas.clientWidth&&pixel.y<=canvas.clientHeight;
-  if(!visible){map.easeTo({center:point,zoom:Math.max(map.getZoom(),OBJECT_SELECTION_ZOOM),
+  if(!visible||map.getZoom()<OBJECT_CONTEXT_ZOOM){map.easeTo({center:point,zoom:Math.max(map.getZoom(),OBJECT_SELECTION_ZOOM),
     offset:[(padding.left-padding.right)/2,(padding.top-padding.bottom)/2],duration:350});return;}
   const x=Math.min(Math.max(pixel.x,padding.left),canvas.clientWidth-padding.right),y=Math.min(Math.max(pixel.y,padding.top),canvas.clientHeight-padding.bottom);
   if(Math.abs(pixel.x-x)>.5||Math.abs(pixel.y-y)>.5)map.panBy([pixel.x-x,pixel.y-y],{duration:300});

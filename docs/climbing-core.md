@@ -1564,6 +1564,27 @@ by 18 m with every rating UNKNOWN. Praia da Adraga's guide gives the parking and
      Arribas Direitas, Praia da Aroeira and Praia da Adraga, on desktop and phone.
 - **Rollout.** Core, owner and the apps' vendoring; no migration.
 
+## Unnamed approaches and leaves opened from far out — 2026-11-20 (2.8.2)
+
+e7 for the user, 2026-11-20, after the RockDB 2.6.6 release check (032a79):
+- **Unnamed approaches.** 472 of 545 owner approaches carry Rockingest's placeholder name "Approach", which Portuguese pages
+  showed as the card title. Three layers: Rockingest stops writing a name the guide does not give; the owner (a2) clears the exact
+  placeholder on producer-generated approaches once both applications show the fallback; and the display (this release):
+  - `givenApproachName` (`src/climbing/approach-name.ts`): an empty name and the exact placeholder "Approach" (after trimming,
+    case-sensitive) are no name. Only approaches are read this way; a route or problem called "Approach" keeps its name, and a
+    name a person typed is shown as given.
+  - `approachDisplayName`: no name reads "Aproximação" / "Approach", or "Aproximação desde <parking>" when the approach's start
+    parking is known. `AccessCard` applies it to every approach card (`parkingName`), the map's walk labels through
+    `ExplorerApproachLine.parkingName` and the `approachLabel`/`approachFromLabel` actions, and `recordDisplayName` to an
+    approach's panel and breadcrumb. `pathDisplayName` treats the placeholder as no name too. `parkingName` is filled by the
+    applications from their own parking items, so the owner emits nothing new.
+  - **Readers accept the unnamed approach** (a2): `ClimbingRecordSchema` refused an empty name on APPROACH and PATH_SEGMENT in
+    every core up to 2.8.1 ("A container needs a name"). Both may now be unnamed; SECTOR, AREA, REGION and PARKING are still
+    refused. Nothing is unnamed until every reader (RockDB, Rockdev live a few days, Rockingest, the owner) runs 2.8.2 or later.
+- **Leaves opened from far out.** A link, the list or search could open a boulder, gym or parking at world zoom: a visible object
+  kept its zoom (`focusMapObject`). Below `OBJECT_CONTEXT_ZOOM` (13) a selected object now opens at `OBJECT_SELECTION_ZOOM` (16);
+  at 13 or closer a visible object still only pans clear of the panel.
+
 ## Approach passages shown in both applications — 2026-11-20 (2.8.1)
 
 2.8.0 (a2) lets approaches carry technical passages (rappels, via ferratas, climbing, downclimbs, scrambles, ladders, rungs, chains,

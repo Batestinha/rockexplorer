@@ -6,12 +6,14 @@ import {EllipsisVertical,Navigation} from 'lucide-react';
 import {useExplorerLanguage} from './ExplorerProvider.js';
 import type {ProblemMenuAction} from './PlacePresentation.js';
 import type {UnmappedAccess} from './climbing/access-notes.js';
+import {approachDisplayName} from './climbing/approach-name.js';
 
 /** Written access is useful even before a location or path has been surveyed. */
 export function UnmappedAccessCards({access}:{access:UnmappedAccess}){
  const {t}=useExplorerLanguage();
  return <>
   {access.approaches.map(approach=><AccessCard key={approach.id} id={`access-path-${approach.id}`} kind="approach" name={approach.name}
+    parkingName={access.parkings.find(p=>p.id===approach.parkingId)?.name}
     obsolete={approach.obsolete} sources={approach.sources}>
     <Tag>{t('Route not mapped')}</Tag>
     {approach.notes?<p style={{whiteSpace:'pre-wrap'}}>{approach.notes}</p>:null}
@@ -27,7 +29,9 @@ export function UnmappedAccessCards({access}:{access:UnmappedAccess}){
 }
 
 /** Shared parking and approach surface; adapters provide data and permitted actions. */
-export function AccessCard({id,name,kind,children,actions,onOpen,onRoute,obsolete,sources,preferred,border}:{id?:string;name:string;kind:'parking'|'approach'|'unassigned';
+export function AccessCard({id,name:recordName,kind,parkingName,children,actions,onOpen,onRoute,obsolete,sources,preferred,border}:{id?:string;name:string;kind:'parking'|'approach'|'unassigned';
+ /** An approach's start parking: an approach without a name of its own reads "Approach from <parking>" (2.8.2). */
+ parkingName?:string|null|undefined;
  children?:ReactNode;actions?:readonly ProblemMenuAction[];onOpen?:()=>void;onRoute?:()=>void;
  /** The record's obsolete mark and its sources: the card then opens with "Obsolete: awaiting an update from <source>". */
  obsolete?:Obsolete|undefined;sources?:readonly {sourceId:string;title?:string|null|undefined}[]|undefined;
@@ -36,6 +40,7 @@ export function AccessCard({id,name,kind,children,actions,onOpen,onRoute,obsolet
  /** The owner's stored end, when it is not on the border (2.4.6): the card says so, the producer has the finding. */
  border?:{outcome:'UNREACHED';gapMetres:number|null}|{outcome:'STARTS_INSIDE'}|undefined}){
  const {t}=useExplorerLanguage(),isPreferred=preferred===true&&!obsolete&&kind==='approach';
+ const name=kind==='approach'?approachDisplayName(recordName,parkingName,t):recordName;
  return <article id={id} className={`rockexplorer-access-card rockexplorer-access-card--${kind}${isPreferred?' rockexplorer-access-card--preferred':''}`} aria-label={name}
   data-obsolete={obsolete?'true':undefined} data-preferred={isPreferred?'true':undefined}>
   <header>{onOpen?<Button type="link" onClick={onOpen}>{name}</Button>:<strong>{name}</strong>}

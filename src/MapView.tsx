@@ -141,6 +141,7 @@ export function MapView(props:MapViewProps){
     const shownAccess=p.access??{parkings:[],lines:[]};
     access.current?.update(showObsolete?shownAccess:obsoleteHidden(shownAccess),{interactive:!p.cursor,parkingLabel:t('Parking'),estimatedParkingLabel:t('Estimated parking'),unverifiedConnectorLabel:t('Unverified'),
       obsoleteLabel:t('Obsolete'),endsShortLabel:t('Ends {metres} m short of the sector'),
+      approachLabel:t('Approach'),approachFromLabel:t('Approach from {parking}'),
       passageLabels:Object.fromEntries(Object.entries(PASSAGE_KIND_LABELS).map(([kind,label])=>[kind,t(label)])),onParking:parking=>{
       const point=parking.coordinate;if(latest.current.onAccessParking?.(parking)||latest.current.onMapPoint?.(point,{point:instance.project(point),originalEvent:new MouseEvent('click')}))return;
       const hit:MapHit={key:'parking:'+parking.id,id:parking.id,name:parking.name,kind:'PARKING',objectType:'Parking',

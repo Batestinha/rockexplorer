@@ -27,6 +27,7 @@ import {shownPreferred} from './climbing/access-presentation.js';
 import {ObsoleteNotice,ObsoleteTag} from './ObsoleteNotice.js';
 import {UnverifiedNotes,UnverifiedSummary,UnverifiedTag} from './UnverifiedPresentation.js';
 import {fieldVerification} from './climbing/unverified.js';
+import {recordDisplayName} from './climbing/approach-name.js';
 import {normalizeRecordSection,recordChildClimbs,recordChildPlaces,recordHasDetails,recordSections,recordTopos,type RecordSection} from './climbing/record-sections.js';
 
 function recordKindLabel(kind:ClimbingRecord['kind']){
@@ -68,7 +69,7 @@ export function RecordNavigation({view,section,onSection,onSelect,actions,conten
     <QualityChip view={view}/>
     <UnverifiedTag entry={fieldVerification(record,'name')??(record.name?undefined:fieldVerification(record,'printedLabel'))} subject={t('Name')}/><ObsoleteTag record={record}/>
     <ClimbCounts view={view}/>
-    </Space><PlaceBreadcrumb ancestors={view.ancestors.map(a=>({placeId:a.id,name:a.name}))} current={climbingRecordName(record)} onSelect={onSelect}/>
+    </Space><PlaceBreadcrumb ancestors={view.ancestors.map(a=>({placeId:a.id,name:a.name}))} current={recordDisplayName(view,t)} onSelect={onSelect}/>
     <div aria-label="Sources">{view.credits.map(credit=><Tag key={credit.label+':'+(credit.url??'')}>{credit.url?
       <a href={credit.url} target="_blank" rel="noreferrer">{t(credit.label)}</a>:t(credit.label)}</Tag>)}</div>
     {actions?<div className="rockexplorer-record-actions">{actions}</div>:null}
@@ -140,6 +141,7 @@ export function RecordDetails({view,section,imageUrl,onSelect,onRoute,onHighligh
     {active==='access'?<>{view.walks?.[r.id]?<ApproachDirections walk={view.walks[r.id]!}/>:null}<SourceMaps maps={sourceMapViews(r.media,imageUrl)}/>
       {view.access.map(access=>{const shown=approachDisplayCharacteristics(access);
         return <AccessCard key={access.id} name={access.name} kind={access.kind==='PARKING'?'parking':'approach'}
+        parkingName={access.kind==='APPROACH'&&access.parkingId?view.access.find(p=>p.id===access.parkingId)?.name:undefined}
         id={`access-${access.kind.toLowerCase()}-${access.id}`}
         {...(onRoute&&access.kind==='PARKING'&&access.spatial.point?{onRoute:()=>onRoute(access.spatial.point!.coordinates)}:{})}
         obsolete={access.obsolete} sources={access.sources} preferred={access.kind==='APPROACH'&&shownPreferred(access)}

@@ -822,6 +822,11 @@ export const portuguese:Record<string,string>={
   "Guide drawing": "Croqui do guia",
   "p. {page}": "p. {page}",
   "Original page": "Página original",
+  // Unnamed approaches (2.8.2).
+  "Approach":"Aproximação",
+  "Approach from {parking}":"Aproximação desde {parking}",
+  "Unnamed boulder":"Bloco sem nome",
+  "Unnamed cliff":"Falésia sem nome",
   // Approach passages (2.8.1).
   "Climbing passage": "Passagem de escalada",
   "Scramble": "Trepa com as mãos",

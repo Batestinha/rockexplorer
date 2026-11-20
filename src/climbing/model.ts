@@ -223,7 +223,8 @@ export const ClimbingRecordSchema=z.object({
   const issue=(message:string)=>ctx.addIssue({code:'custom',message});
   if(record.stage==='BUSTED'&&record.kind!=='SEARCH_AREA')issue('Busted belongs to search areas and opportunities, not climbing places');
   if(record.searchArea&&record.kind!=='SEARCH_AREA')issue('Search-area resolution belongs to a search area');
-  if(!record.name&&!isClimb(record.kind)&&!['BOULDER','CLIFF'].includes(record.kind))issue('A container needs a name; climbs and physical rocks may be unnamed');
+  // An approach or a path segment may be unnamed too (2.8.2, a2): most guides give a walk no name; readers show "Approach from <parking>".
+  if(!record.name&&!isClimb(record.kind)&&!['BOULDER','CLIFF','APPROACH','PATH_SEGMENT'].includes(record.kind))issue('A container needs a name; climbs and physical rocks may be unnamed');
   if(record.rock&&!['BOULDER','CLIFF'].includes(record.kind))issue('Rock whereabouts belong to a boulder or cliff');
   if(record.climb&&!isClimb(record.kind))issue('Only a climb carries RockSuite climb details');
   if(record.container&&!['SECTOR','AREA','REGION'].includes(record.kind))issue('Container preparation belongs to a sector, area or region');

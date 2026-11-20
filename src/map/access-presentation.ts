@@ -5,6 +5,7 @@ import {setMapSourceData} from './source-data.js';
 import {clipLineAtArrival} from './approach-clip.js';
 import {parkingPinPresentation} from './place-artwork.js';
 import {passageRating,type ApproachPassage} from '../climbing/approach-passages.js';
+import {givenApproachName} from '../climbing/approach-name.js';
 export type ExplorerParkingMarker={id:string;name:string;estimated?:boolean|undefined;
   /** Awaiting an update from its producer: a grey pin, captioned "Obsolete". */obsolete?:boolean|undefined;
   /** Its name is an unverified reading (2.6.1): captioned "<name> · Unverified". */unverifiedName?:boolean|undefined;
@@ -17,6 +18,7 @@ export type ExplorerApproachLine={id:string;name:string;coordinates:[number,numb
   unverifiedRanges?:readonly (readonly [number,number])[]|undefined;preferred?:boolean|undefined;
   /** Awaiting an update from its producer: grey and solid, labelled "Obsolete", never preferred. */obsolete?:boolean|undefined;
   /** Its name is an unverified reading (2.6.1): labelled "<name> · Unverified". */unverifiedName?:boolean|undefined;
+  /** Its start parking's name (2.8.2): a walk without a name of its own is labelled "Approach from <parking>". */parkingName?:string|undefined;
   properties?:Record<string,unknown>|undefined};
 /** A technical passage on a walk (2.8.0): a marker at its top and, when its bottom is known, a dashed drop to it. */
 export type ExplorerPassageMarker={id:string;kind:string;point:[number,number];bottom?:[number,number]|undefined;high:boolean;
@@ -37,7 +39,9 @@ export function accessPassageFeatures(markers:readonly ExplorerPassageMarker[],l
 export type AccessActions={estimatedParkingLabel?:string|undefined;unverifiedConnectorLabel?:string|undefined;obsoleteLabel?:string|undefined;
   /** "Ends {metres} m short of the sector" with {metres} replaced. */endsShortLabel?:string|undefined;onParking?:(parking:ExplorerParkingMarker)=>void;onLine?:(line:ExplorerApproachLine,event:MapMouseEvent)=>void;
   interactive?:boolean;parkingLabel?:string;
-  /** Each passage kind's translated name, for its map label (2.8.0). */passageLabels?:Readonly<Record<string,string>>|undefined};
+  /** Each passage kind's translated name, for its map label (2.8.0). */passageLabels?:Readonly<Record<string,string>>|undefined;
+  /** A walk without a name of its own (2.8.2): "Approach", and "Approach from {parking}" with {parking} replaced. */
+  approachLabel?:string|undefined;approachFromLabel?:string|undefined};
 export const ACCESS_SOURCE='rockdev-access-overlay';
 export const ACCESS_PATH_LAYER='rockdev-access-paths';
 export const ACCESS_HOVER_LAYER='rockdev-access-hover';
@@ -85,7 +89,7 @@ export function readConnectorRanges(value:unknown,vertices:number):[number,numbe
   }return ranges;
 }
 export function accessLineFeatures(input:ExplorerApproachLine,unverifiedLabel='Unverified',obsoleteLabel='Obsolete',
-  endsShortLabel='Ends {metres} m short of the sector'):GeoJSON.Feature[]{
+  endsShortLabel='Ends {metres} m short of the sector',approachLabel='Approach',approachFromLabel='Approach from {parking}'):GeoJSON.Feature[]{
   const clipped=input.arrival?clipLineAtArrival(input.coordinates,input.arrival):undefined;
   // Ranges are read against the authored vertices, then cut at the arrival vertex.
   const ranges=readConnectorRanges(input.connectorRanges,input.coordinates.length).flatMap(([from,to]):[number,number][]=>
@@ -100,7 +104,8 @@ export function accessLineFeatures(input:ExplorerApproachLine,unverifiedLabel='U
   }
   if(cursor<line.coordinates.length-1)pieces.push({coordinates:line.coordinates.slice(cursor),connector:false});
   return pieces.flatMap((piece,index):GeoJSON.Feature[]=>{
-    const obsolete=line.obsolete===true,named=line.unverifiedName?`${line.name} · ${unverifiedLabel}`:line.name;
+    const obsolete=line.obsolete===true,own=givenApproachName(line.name)??(line.parkingName?approachFromLabel.replace('{parking}',line.parkingName):approachLabel),
+      named=line.unverifiedName?`${own} · ${unverifiedLabel}`:own;
     const properties={...line.properties,id:line.id,lineId:line.id,preferred:line.preferred===true&&!obsolete,connector:piece.connector,
       ...(piece.unverified?{unverified:true}:{}),...(obsolete?{obsolete:true}:{}),
       ...(line.endsShortMetres!==undefined?{endsShort:true}:{}),
@@ -146,7 +151,7 @@ export function attachAccessPresentation(map:LibreMap){
       const changed=data!==previous;previous=data;
       if(actions.interactive===false||hovered&&!lines.some(line=>line.id===hovered))clearHover();
       if(changed||!map.getSource(ACCESS_SOURCE)){
-        const features:GeoJSON.FeatureCollection={type:'FeatureCollection',features:orderedAccessLines(lines).flatMap(line=>accessLineFeatures(line,actions.unverifiedConnectorLabel,actions.obsoleteLabel,actions.endsShortLabel))};
+        const features:GeoJSON.FeatureCollection={type:'FeatureCollection',features:orderedAccessLines(lines).flatMap(line=>accessLineFeatures(line,actions.unverifiedConnectorLabel,actions.obsoleteLabel,actions.endsShortLabel,actions.approachLabel,actions.approachFromLabel))};
         const source=map.getSource(ACCESS_SOURCE) as GeoJSONSource|undefined;
         if(source)setMapSourceData(source,features);else{
           map.addSource(ACCESS_SOURCE,{type:'geojson',data:features});
