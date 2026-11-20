@@ -109,6 +109,8 @@ export type ImportApproachRouter={binding:ApproachNetworkBinding;
   nearest(point:ApproachCoordinate,radiusMetres:number,drivable:boolean):{coordinate:ApproachCoordinate;distanceMetres:number;highway:string}|undefined;
   /** Whether this run holds every shard the point lies in: without them `nearest` knows nothing (it is not "no way"). */
   holds?(point:ApproachCoordinate):boolean};
+/** The parking road check's view of the pinned network: the shards around given points, no routing graph. */
+export type PointNetwork=Pick<ImportApproachRouter,'binding'|'nearest'>&{holds(point:ApproachCoordinate):boolean};
 type Log=(event:Record<string,unknown>)=>void;
 /** The same selection bounds Rockdev applies to one Follow section, per imported line; one run of the projection keeps at most a Rockdev selection of shard bytes. */
 const LINE_SHARDS=256,LINE_BYTES=64*1024**2,MANIFESTS=4,PREPARED=4,ANSWER_BYTES=64*1024**2;
@@ -229,6 +231,42 @@ export class ImportApproachNetwork{
   /** Fetch what these lines need from the current release. Without a current
    * release, or when the service cannot be reached, imports keep their lines
    * free this time and the next replay routes them. */
+  /** Nearest-way questions for points (the parking road check): only the shards within `radiusMetres` of each point, and
+   * no routing graph. The routing selection's 5 km halo took nine dense shards around Serra de Sintra, over
+   * prepareApproachNetwork's one-million-coordinate bound, and its SEARCH_LIMIT was read as "no way within 1 km" while the
+   * shard under Place P1 (on the EN247-3) holds a way 4 m away (11-20). */
+  async forPoints(points:readonly ApproachCoordinate[],radiusMetres:number,now:()=>number=Date.now):Promise<PointNetwork|undefined>{
+    const deadline=now()+this.budget.fetchMs;
+    let binding:ApproachNetworkBinding|null;
+    try{binding=await this.source.current();}catch(error){this.log({event:'climbing-approach-network-unavailable',reason:reason(error)});return undefined;}
+    if(!binding){if(!this.reportedMissing)this.log({event:'climbing-approach-network-missing'});this.reportedMissing=true;return undefined;}
+    let manifest:ApproachNetworkManifest;
+    try{manifest=await this.manifest(binding);}catch(error){this.log({event:'climbing-approach-network-unavailable',reason:reason(error)});return undefined;}
+    const near=(p:ApproachCoordinate,metres:number)=>{const dy=metres/111_195,dx=dy/Math.max(.1,Math.cos(p[1]*Math.PI/180));
+      return manifest.shards.filter(s=>s.bounds[0]<=p[0]+dx&&s.bounds[2]>=p[0]-dx&&s.bounds[1]<=p[1]+dy&&s.bounds[3]>=p[1]-dy);};
+    const held=new Map<string,ApproachNetworkShard>();let heldBytes=0,skipped=0,late=0;
+    for(const p of points){
+      const descriptors=near(p,radiusMetres),missing=descriptors.filter(d=>!held.has(d.shardId)),added=missing.reduce((sum,d)=>sum+d.byteSize,0);
+      if(!descriptors.length)continue;
+      if(heldBytes+added>this.budget.runBytes){skipped++;continue;}
+      if(missing.some(d=>!this.shards.has(this.shardKey(manifest.releaseId,d.shardId)))&&now()>deadline){late++;continue;}
+      for(const d of missing){
+        try{held.set(d.shardId,await this.shard(manifest,d.shardId));heldBytes+=d.byteSize;}
+        catch(error){this.log({event:'climbing-approach-network-shard-unavailable',shardId:d.shardId,reason:reason(error)});}
+      }
+    }
+    if(skipped)this.log({event:'climbing-approach-points-beyond-network-budget',points:skipped});
+    if(late)this.log({event:'climbing-approach-points-after-network-time-budget',points:late});
+    const covering=(p:ApproachCoordinate,metres:number)=>{const descriptors=near(p,Math.min(metres,radiusMetres));
+      return descriptors.length&&descriptors.every(d=>held.has(d.shardId))?descriptors.map(d=>held.get(d.shardId)!):undefined;};
+    return {binding,holds:p=>Boolean(covering(p,radiusMetres)),nearest:(p,metres,drivable)=>{
+      const shards=covering(p,metres);if(!shards)return undefined;
+      const edges=shards.flatMap(s=>s.edges).filter(edge=>!drivable||DRIVABLE_HIGHWAYS.has(edge.tags.highway??''));if(!edges.length)return undefined;
+      try{const found=nearestApproachEdge(p,edges,Math.min(metres,radiusMetres));
+        return {coordinate:found.coordinate,distanceMetres:found.distance,highway:found.edge.tags.highway??''};}
+      catch(error){if(error instanceof ApproachSnapError)return undefined;throw error;}
+    }};
+  }
   async forLines(lines:readonly (readonly ApproachCoordinate[])[],now:()=>number=Date.now):Promise<ImportApproachRouter|undefined>{
     const deadline=now()+this.budget.fetchMs;
     let binding:ApproachNetworkBinding|null;
@@ -252,6 +290,8 @@ export class ImportApproachNetwork{
     if(skipped)this.log({event:'climbing-approach-lines-beyond-network-budget',lines:skipped});
     if(late)this.log({event:'climbing-approach-lines-after-network-time-budget',lines:late});
     const prepared=this.prepared,answers=this.answers,log=this.log,releaseId=manifest.releaseId,self=this;
+    // A selection over the routing graph's coordinate bound is refused, not "no way": say so (11-20, Serra de Sintra).
+    const refused=(error:unknown,question:string)=>{if(error instanceof ApproachSnapError&&error.code==='SEARCH_LIMIT')log({event:'climbing-approach-network-selection-too-large',question});};
     const selection=(line:readonly ApproachCoordinate[])=>{
       const descriptors=ImportApproachNetwork.descriptors(manifest,line),shards:ApproachNetworkShard[]=[];
       for(const descriptor of descriptors){const shard=held.get(`${releaseId}:${descriptor.shardId}`);if(!shard)return undefined;shards.push(shard);}
@@ -290,14 +330,14 @@ export class ImportApproachNetwork{
         return remember(held.key,['connect',from,to,radiusMetres],()=>{
           try{const section=followApproachAnchors(held.shards,binding!,[from,to],radiusMetres,{prepared:held.network});
             return {coordinates:section.coordinates,distanceMetres:section.coordinates.slice(1).reduce((sum,p,i)=>sum+approachMetres(section.coordinates[i]!,p),0),sections:[section]};}
-          catch(error){if(!(error instanceof ApproachSnapError))log({event:'climbing-approach-connection-unrouted',reason:reason(error)});return undefined;}});
-      }catch(error){if(!(error instanceof ApproachSnapError))log({event:'climbing-approach-connection-unrouted',reason:reason(error)});return undefined;}
+          catch(error){refused(error,'connection');if(!(error instanceof ApproachSnapError))log({event:'climbing-approach-connection-unrouted',reason:reason(error)});return undefined;}});
+      }catch(error){refused(error,'connection');if(!(error instanceof ApproachSnapError))log({event:'climbing-approach-connection-unrouted',reason:reason(error)});return undefined;}
     },toOutline(from,polygon,radiusMetres,maximumMetres){
       try{const held=selection([from,from]);if(!held)return undefined;
         return remember(held.key,['outline',from,polygon,radiusMetres,maximumMetres],()=>{
           return mappedApproachOutlineRoute({shards:held.shards,binding:binding!},from,polygon,radiusMetres,maximumMetres,{prepared:held.network});
         });
-      }catch(error){if(!(error instanceof ApproachSnapError))log({event:'climbing-approach-outline-unrouted',reason:reason(error)});return undefined;}
+      }catch(error){refused(error,'outline');if(!(error instanceof ApproachSnapError))log({event:'climbing-approach-outline-unrouted',reason:reason(error)});return undefined;}
     },holds(point){
       const descriptors=ImportApproachNetwork.descriptors(manifest,[point,point]);
       return descriptors.length>0&&descriptors.every(d=>held.has(`${releaseId}:${d.shardId}`));
@@ -309,8 +349,8 @@ export class ImportApproachNetwork{
             if(!edges.length)return undefined;
             const found=nearestApproachEdge(point,edges,radiusMetres);
             return {coordinate:found.coordinate,distanceMetres:found.distance,highway:found.edge.tags.highway??''};}
-          catch(error){if(!(error instanceof ApproachSnapError))log({event:'climbing-approach-nearest-unavailable',reason:reason(error)});return undefined;}});
-      }catch(error){if(!(error instanceof ApproachSnapError))log({event:'climbing-approach-nearest-unavailable',reason:reason(error)});return undefined;}
+          catch(error){refused(error,'nearest');if(!(error instanceof ApproachSnapError))log({event:'climbing-approach-nearest-unavailable',reason:reason(error)});return undefined;}});
+      }catch(error){refused(error,'nearest');if(!(error instanceof ApproachSnapError))log({event:'climbing-approach-nearest-unavailable',reason:reason(error)});return undefined;}
     }};
   }
 }

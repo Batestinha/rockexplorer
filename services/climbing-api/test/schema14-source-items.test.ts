@@ -1,5 +1,5 @@
 import {randomUUID} from 'node:crypto';
-import {describe,it,expect} from 'vitest';
+import {describe,it,expect,vi} from 'vitest';
 import {sourceRecordContribution,type CurrentSourceFact} from '../src/source-record.js';
 import {sourcePayload} from './source-fixtures.js';
 import {evaluateImportPolicy,PARKING_PLAUSIBLE_METRES,PARKING_ROAD_METRES,PARKING_WAY_METRES} from '../src/import-policy.js';
@@ -99,6 +99,15 @@ describe('parking plausibility',()=>{
     await planApproachTerminals(graph,new Map(),router);
     // The release probe, then one request: each parking's own point, never a 2 km cross, the most urgent first.
     expect(asked[1]).toEqual([[[-9.3,38.5],[-9.3,38.5]],[[-9.2,38.5],[-9.2,38.5]],[[-9.1,38.5],[-9.1,38.5]]]);
+  });
+  it('uses the point lookup when the network offers it, never the routing selection (Serra de Sintra, 11-20)',async()=>{
+    const parking=base('p1','PARKING',{parentId:'area',spatial:point(-9.4195,38.7784)});
+    const lines=vi.fn(async()=>{throw Error('routing selection used for a parking');}),asked:unknown[]=[];
+    const router={forLines:lines,forPoints:async(points:unknown[],radius:number)=>{asked.push([points,radius]);return {binding:{releaseId:'release-1',manifestSha256:'a'.repeat(64)},
+      holds:()=>true,nearest:(_p:unknown,_r:number,drivable:boolean)=>({coordinate:[-9.4195,38.77841] as [number,number],distanceMetres:drivable?4:4,highway:'secondary'})};}} as never;
+    const plan=await planApproachTerminals(new Map([['p1',imported(parking)]]),new Map(),router);
+    expect(lines).not.toHaveBeenCalled();expect(asked).toEqual([[[],1000],[[[-9.4195,38.7784]],1000]]);
+    expect(plan.changed.get('p1')!.record.parkingRoad).toEqual({distanceMetres:4,searchedMetres:1000,covered:true,networkReleaseId:'release-1'});
   });
   it('measures each parking against the pinned way network once, and again only when it changes',async()=>{
     const parking=base('park','PARKING',{parentId:'area',spatial:point(-9,38.5)});

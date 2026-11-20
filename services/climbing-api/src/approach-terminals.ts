@@ -35,7 +35,7 @@ export type TerminalPlan={changed:Map<string,RecordState>;created:Set<string>;en
   deferred:string[];
   /** The owner's computed approaches for sectors whose source states none (computed-approaches.ts). */
   computed?:import('./computed-approaches.js').ComputedApproachEntry[]};
-type Router=Pick<ImportApproachNetwork,'forLines'>&Partial<Pick<ImportApproachNetwork,'authoredTrails'|'evidence'>>;
+type Router=Pick<ImportApproachNetwork,'forLines'>&Partial<Pick<ImportApproachNetwork,'authoredTrails'|'evidence'|'forPoints'>>;
 /** A definite Valhalla NO_ROUTE may still be bridged by a dashed, straight estimated connector up to this length;
  * beyond it the end stays short with a finding (user 2026-11-18 rule (e), 2026-11-10 plausibility bound). */
 export const IMPORTED_ESTIMATED_CONNECTOR_METRES=150;
@@ -219,7 +219,7 @@ export async function planApproachTerminals(graph:ReadonlyMap<string,RecordState
       .sort((a,b)=>a.record.id.localeCompare(b.record.id));
     // The release is read from a one-point probe (cached shards), so unchanged parkings cost nothing.
     const first=candidates[0]?.record.spatial.point?.coordinates as ApproachCoordinate|undefined;
-    const release=first?(await router.forLines([[first,first]]))?.binding.releaseId:undefined;
+    const release=first?(router.forPoints?await router.forPoints([],PARKING_ROAD_SEARCH_METRES):await router.forLines([[first,first]]))?.binding.releaseId:undefined;
     // Measured again: a new release; a "no way" that may have come from a shard the run skipped (11-19 Sintra: Place P1 lies
     // ON the EN247-3 yet read "no way within 1 km"); and, once its readers are checked, a parking without its any-way distance.
     // Unmeasured and "no way" parkings go first, so the run's byte budget reaches them (11-20: the 9 Sintra parkings stored
@@ -230,7 +230,9 @@ export async function planApproachTerminals(graph:ReadonlyMap<string,RecordState
       .sort((a,b)=>urgency(a)-urgency(b)||a.record.id.localeCompare(b.record.id));
     // `nearest` reads only the shard(s) the parking lies in, so that is all a run fetches for it: the ±1 km cross it used to
     // request fetched neighbours nearest never reads and spent the budget (79 lines beyond it, 11-20).
-    const network=release&&due.length?await router.forLines(due.map(state=>{const p=state.record.spatial.point!.coordinates as ApproachCoordinate;return [p,p];})):undefined;
+    const at=(state:RecordState)=>state.record.spatial.point!.coordinates as ApproachCoordinate;
+    const network=!release||!due.length?undefined:router.forPoints?await router.forPoints(due.map(at),PARKING_ROAD_SEARCH_METRES):
+      await router.forLines(due.map(state=>[at(state),at(state)]));
     if(network)for(const state of due){
       const parking=state.record,p=parking.spatial.point!.coordinates as ApproachCoordinate;
       // A shard this run did not hold (its byte or time budget) says nothing: keep what is stored and measure it next pass.
