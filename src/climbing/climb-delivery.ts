@@ -330,6 +330,9 @@ export function validateCurrentClimbDelivery(raw:unknown):RockSuiteClimbDelivery
         c.preference.candidateIds.every(e=>evidence.has(e)),'approach_stated_preference_evidence_required');
       }
     }
+    // A guide drawing (2.7.1) is this source's own page: its figure names this source and a delivered document version.
+    for(const media of r.media)if(media.kind==='GUIDE_DRAWING')
+      require(media.source?.sourceId===delivery.sourceId&&delivery.sources.some(s=>s.sourceDocumentId===media.source?.sourceDocumentId),'guide_drawing_source_binding');
     for(const media of r.media)if(media.kind==='PHOTO'){
       if(media.imageView?.role==='ORIGINAL'){
         require(media.sha256===media.imageView.originalSha256,'original_topo_binding');

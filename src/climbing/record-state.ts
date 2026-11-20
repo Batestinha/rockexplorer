@@ -203,6 +203,13 @@ export function resolveRecordState(state:RecordState):ClimbingRecord{
     ...(!stated.spatial.point&&!stated.spatial.footprint&&state.derivations?.spatial?{spatial:state.derivations.spatial}:{}),
   }:{...stated,...state.derivations};
   const fields=RecordFieldsSchema.parse({...base,...completed,...state.corrections});
+  // Guide drawings stay their sources' even under a person's media correction: the source's current drawings, each with
+  // the person's visibility choice for the same media id (a producer's TOPO→GUIDE_DRAWING replacement is a media change).
+  if(Object.hasOwn(state.corrections,'media')&&stated){
+    const chosen=new Map((state.corrections.media??[]).filter(m=>m.kind==='GUIDE_DRAWING'&&m.visibility).map(m=>[m.id,m.visibility]));
+    fields.media=[...fields.media.filter(m=>m.kind!=='GUIDE_DRAWING'),
+      ...stated.media.filter(m=>m.kind==='GUIDE_DRAWING').map(m=>chosen.has(m.id)?{...m,visibility:chosen.get(m.id)}:m)];
+  }
   if(state.facilityCorrections&&state.corrections.facility&&stated?.facility)
     fields.facility=correctedFacility(stated.facility,state.corrections.facility,state.facilityCorrections);
   fields.sourceResolution={unresolved:(resolution?.unresolved??[]).filter(key=>!Object.hasOwn(state.corrections,key)||
@@ -464,6 +471,11 @@ export function editRecord(state:RecordState,input:Edit,verifiedMedia:readonly C
   for(const media of edit.patch.media??[])if(media.publication&&
     ![...state.record.media,...verifiedMedia].some(previous=>protectedMedia(previous)===protectedMedia(media)))
     throw new CoreConflict('DELIVERY_CONFLICT','Published topos require a verified media-provider proof');
+  // A guide drawing is the guide's original (user 2026-11-20, "read-only, never editable"): people may hide one, never
+  // add, change or remove it. Only its producer's delivery does.
+  const drawings=(media:readonly ClimbingRecord['media'][number][])=>canonicalValue(media.filter(m=>m.kind==='GUIDE_DRAWING').map(protectedMedia).sort());
+  if(edit.patch.media&&drawings(edit.patch.media)!==drawings(state.record.media))
+    throw new CoreConflict('DELIVERY_CONFLICT','A guide drawing is the guide\'s original: it cannot be added, changed or removed');
   if((Object.hasOwn(edit.patch,'grade')||edit.reset.includes('grade'))&&
     (!state.createdByHuman||state.ratingAuthority?.gradeEverEstablished))
     throw new CoreConflict('DELIVERY_CONFLICT','Only a RockDev-created starting grade can be edited before consensus');

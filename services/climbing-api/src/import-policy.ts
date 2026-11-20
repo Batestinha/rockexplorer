@@ -106,7 +106,10 @@ export function evaluateImportPolicy(states:ReadonlyMap<string,RecordState>):Imp
     const state=states.get(id)!,record=active.get(id);if(!record||record.kind!=='PROBLEM'||!imported(state))continue;
     const parent=record.parentId?active.get(record.parentId):undefined;
     if(!parent||!PHYSICAL.has(parent.kind))note(record,'problem_without_boulder',{parentKind:parent?.kind??null});
-    const topo=record.media.some(m=>m.kind==='TOPO'&&m.status!=='ARCHIVED')||
+    // A guide drawing listing the problem (2.7.1) is its topo, on the problem, its rock or the rock's sector.
+    const sector=parent?.parentId?active.get(parent.parentId):undefined;
+    const drawn=[record,parent,sector].some(holder=>holder?.media.some(m=>m.kind==='GUIDE_DRAWING'&&m.status!=='ARCHIVED'&&m.problemIds.includes(record.id)));
+    const topo=drawn||record.media.some(m=>m.kind==='TOPO'&&m.status!=='ARCHIVED')||
       Boolean(parent?.media.some(m=>m.kind==='TOPO'&&m.status!=='ARCHIVED'&&m.problemIds.includes(record.id)));
     if(!record.description.trim()&&!topo)note(record,'problem_without_description_or_topo');
   }

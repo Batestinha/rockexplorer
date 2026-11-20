@@ -1588,6 +1588,26 @@ topo replaces it when one is found. Photographs with printed lines keep the 11-0
   Rockdev web has been live a few days and Rockingest's bundle vendors 2.7.1 or later. Until then train 15 delivers drawn topos as
   CATALOG TOPO with an ORIGINAL image view, which every reader shows as a plain image card.
 
+**Owner side (sidecar-a2):**
+- **Delivery.** A delivered GUIDE_DRAWING names this source and a delivered document version (`source.sourceId` is the
+  delivery's source and `source.sourceDocumentId` is among `delivery.sources`). Otherwise: 422 `guide_drawing_source_binding`.
+- **Intake gate.** `CLIMBING_GUIDE_DRAWINGS` (default `off`; `services/climbing-api/src/guide-drawings.ts`; compose passes
+  it to the API). While off, a delivery carrying one is refused with 422 `guide_drawings_disabled`, before any proof or
+  write. e7 sets `on:readers-checked:<who>@<date>` once both apps run 2.7.1, Rockdev web has been live a few days, and
+  Rockingest's assembler bundle (strict owner snapshots) runs 2.7.1 or later.
+- **Read-only for people.** `editRecord` refuses any patch that adds, changes or removes a guide drawing (409 "A guide
+  drawing is the guide's original"). Hiding one (its `visibility`) is allowed. So no person and no raw `media` patch can
+  create one, and only deliveries, behind the gate, ever store one.
+- **Source-owned under a media correction.** Resolution keeps the sources' current guide drawings even when a person has
+  corrected the record's media, carrying that person's visibility choice for the same media id.
+  - A producer's TOPO → GUIDE_DRAWING replacement is a plain media change: a contribution revision with no identity,
+    alias or withdrawal effects. Re-deliveries keep the media id.
+  - A drawing its source withdraws disappears.
+- **Import findings.** `problem_without_description_or_topo` counts a guide drawing listing the problem (on the problem,
+  its rock or the rock's sector) as its topo.
+- **Completeness is unchanged.** A drawing is neither a photograph nor a vector line, so the producer keeps verified
+  omissions for `photograph` and `line` ("the guide gives only a drawn topo").
+
 ## The record panel shows what each entity is about — 2026-11-20 (2.7.0)
 
 The user, 2026-11-20: the panel was "identical for a boulder, a sector, an area, a region, a gym", which "doesn't make sense";
