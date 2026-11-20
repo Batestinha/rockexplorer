@@ -180,6 +180,10 @@ export const portuguese:Record<string,string>={
  "Computed":"Calculado",
  "of 3 stars":"de 3 estrelas",
  "Walking time":"Tempo a pé",
+ "Ends {metres} m short of the sector":"Termina a {metres} m do setor",
+ "Ends short of the sector":"Não chega ao setor",
+ "Starts inside the sector: not drawn on the map":"Começa dentro do setor: não é desenhada no mapa",
+ "Reported to the source for correction":"Assinalada à fonte para correção",
  "Elevation gain":"Subida",
  "Elevation loss":"Descida",
  "Calculated by Rockexplorer from the walk and the terrain":"Calculado pelo Rockexplorer a partir do percurso e do terreno",
@@ -318,6 +322,7 @@ export const portuguese:Record<string,string>={
  "Draw existing climb":"Desenhar escalada existente",
  "Cliff faces":"Paredes de falésia",
  "{count} pitches":"{count} largos",
+ "{count} climbs":"{count} vias e problemas",
  "This is a scanner lead. Record an independent field observation before treating it as established.":"Esta é uma indicação do scanner. Registe uma observação de campo independente antes de a considerar confirmada.",
 
   " m": " m",

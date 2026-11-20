@@ -76,6 +76,19 @@ describe('approach values on the access cards',()=>{
     expect(text).not.toContain('data-preferred');expect(text).not.toContain('Preferred approach');
     expect(text).toContain('Not recorded');expect(text).not.toContain('Computed');
   });
+  it('says on the card when a walk stops short of its sector or starts inside it (2.4.6)',()=>{
+    const terminal=(extra:Record<string,unknown>)=>({cut:null,extensionId:null,route:null,gapMetres:null,outlineSha256:'c'.repeat(64),...extra});
+    const short=approach('Acesso Ponta Atlantica 1',{approachTerminal:terminal({outcome:'UNREACHED',gapMetres:169.76}) as ClimbingRecord['approachTerminal']});
+    const inside=approach('Acesso Tsunami',{approachTerminal:terminal({outcome:'STARTS_INSIDE'}) as ClimbingRecord['approachTerminal']});
+    const html=render(view([short,inside]));
+    expect(card(html,short.id)).toContain('Ends 170 m short of the sector');
+    expect(card(html,short.id)).toContain('Reported to the source for correction');
+    expect(card(html,inside.id)).toContain('Starts inside the sector: not drawn on the map');
+    // The Portuguese interface fills the gap in.
+    const pt=renderToStaticMarkup(<ExplorerProvider t={k=>({'Ends {metres} m short of the sector':'Termina a {metres} m do setor'} as Record<string,string>)[k]??k} locale="pt-PT">
+      <RecordDetails view={view([short])} section="access" imageUrl={()=>undefined}/></ExplorerProvider>);
+    expect(pt).toContain('Termina a 170 m do setor');
+  });
   it('lets a person or the source win: a stated distance is not labelled computed, a direct steepness replaces the stars',()=>{
     const r=approach('Stated',{approachMetrics:metrics(),
       characteristics:[{key:'APPROACH_STEEPNESS',valueSchemaVersion:1,value:{stars:3}}] as ClimbingRecord['characteristics']});

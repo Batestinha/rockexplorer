@@ -310,6 +310,8 @@ export class ClimbingExplorerIndex{
       ...(r.kind==='APPROACH'?{sectors:[r.sectorId],parkingId:r.parkingId,segmentIds:r.segmentIds,
         ...(r.sourceAccess?{sourceAccess:r.sourceAccess}:{}),...(classification?{classification}:{}),preferred:shownPreferred(r),tier:r.approachPreference?.tier??null,
         distanceMetres:distance,...(presented?{connectorRanges:presented.connectorRanges}:{}),
+        // 2.4.6: a walk no rule could finish to its sector's border is drawn as delivered and says so (no straight line).
+        ...(r.approachTerminal?.outcome==='UNREACHED'&&r.approachTerminal.gapMetres!==null?{endsShortMetres:Math.round(r.approachTerminal.gapMetres)}:{}),
         ...(presented?.unverifiedRanges?{unverifiedRanges:presented.unverifiedRanges}:{})}:{}),
       ...(r.presentation?{mediaOrder:r.presentation.mediaOrder,stableCode:r.presentation.stableCode,
         photoId:r.presentation.photoId,documentId:r.presentation.documentId,numberingPending:r.presentation.numberingPending}:{}),

@@ -87,10 +87,12 @@ describe('approach geometry and connector provenance stay aligned',()=>{
       .toEqual({coordinates:[a,c],connectorRanges:[[0,1]]});
   });
 
-  it('ignores stale trims consistently and refuses disconnected segments or undeclared connector geometry',()=>{
+  it('ignores a stale start, draws nothing for a stale cut, and refuses disconnected segments or undeclared connector geometry',()=>{
     const a=point(0),b=point(10),c=point(20),d=point(30),parts=[[follow([a,b,c],[[b,c]])],[follow([c,d])]];
-    expect(presentApproachSections(parts,terminal({cut:{segment:0,at:point(10,1)},start:{segment:0,at:point(5,1)}})))
+    // A stale start is ignored; a stale cut draws nothing (2.5.1): the whole walk would run past the border.
+    expect(presentApproachSections(parts,terminal({cut:null,start:{segment:0,at:point(5,1)}})))
       .toEqual({coordinates:[a,b,c,d],connectorRanges:[[1,2]]});
+    expect(presentApproachSections(parts,terminal({cut:{segment:0,at:point(10,1)},start:{segment:0,at:point(5,1)}}))).toBeUndefined();
     expect(presentApproachSections([[follow([a,b])],[follow([c,d])]])).toBeUndefined();
     expect(presentApproachSections([[follow([a,b,c],[[a,c]])]])).toBeUndefined();
   });

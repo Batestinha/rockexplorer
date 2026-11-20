@@ -8,13 +8,16 @@ export type ExplorerParkingMarker={id:string;name:string;estimated?:boolean|unde
   /** Awaiting an update from its producer: a grey pin, captioned "Obsolete". */obsolete?:boolean|undefined;
   coordinate:[number,number];properties?:Record<string,unknown>|undefined};
 /** arrival: where the approach first reaches its sector (from the owning app). The line is drawn only up to it. */
-export type ExplorerApproachLine={id:string;name:string;coordinates:[number,number][];arrival?:[number,number]|undefined;routeIds?:readonly string[]|undefined;connectorRanges?:readonly (readonly [number,number])[]|undefined;
+export type ExplorerApproachLine={id:string;name:string;coordinates:[number,number][];
+  /** Metres the drawn walk stops short of its sector's border (owner terminal UNREACHED, 2.4.6): its label says so. */
+  endsShortMetres?:number|undefined;arrival?:[number,number]|undefined;routeIds?:readonly string[]|undefined;connectorRanges?:readonly (readonly [number,number])[]|undefined;
   /** Connectors Valhalla definitely could not route (inside connectorRanges): dashed and labelled "Unverified". */
   unverifiedRanges?:readonly (readonly [number,number])[]|undefined;preferred?:boolean|undefined;
   /** Awaiting an update from its producer: grey and solid, labelled "Obsolete", never preferred. */obsolete?:boolean|undefined;
   properties?:Record<string,unknown>|undefined};
 export type ExplorerAccess={parkings:readonly ExplorerParkingMarker[];lines:readonly ExplorerApproachLine[]};
-export type AccessActions={estimatedParkingLabel?:string|undefined;unverifiedConnectorLabel?:string|undefined;obsoleteLabel?:string|undefined;onParking?:(parking:ExplorerParkingMarker)=>void;onLine?:(line:ExplorerApproachLine,event:MapMouseEvent)=>void;
+export type AccessActions={estimatedParkingLabel?:string|undefined;unverifiedConnectorLabel?:string|undefined;obsoleteLabel?:string|undefined;
+  /** "Ends {metres} m short of the sector" with {metres} replaced. */endsShortLabel?:string|undefined;onParking?:(parking:ExplorerParkingMarker)=>void;onLine?:(line:ExplorerApproachLine,event:MapMouseEvent)=>void;
   interactive?:boolean;parkingLabel?:string};
 export const ACCESS_SOURCE='rockdev-access-overlay';
 export const ACCESS_PATH_LAYER='rockdev-access-paths';
@@ -62,7 +65,8 @@ export function readConnectorRanges(value:unknown,vertices:number):[number,numbe
     ranges.push([from,to]);previous=to;
   }return ranges;
 }
-export function accessLineFeatures(input:ExplorerApproachLine,unverifiedLabel='Unverified',obsoleteLabel='Obsolete'):GeoJSON.Feature[]{
+export function accessLineFeatures(input:ExplorerApproachLine,unverifiedLabel='Unverified',obsoleteLabel='Obsolete',
+  endsShortLabel='Ends {metres} m short of the sector'):GeoJSON.Feature[]{
   const clipped=input.arrival?clipLineAtArrival(input.coordinates,input.arrival):undefined;
   // Ranges are read against the authored vertices, then cut at the arrival vertex.
   const ranges=readConnectorRanges(input.connectorRanges,input.coordinates.length).flatMap(([from,to]):[number,number][]=>
@@ -80,7 +84,9 @@ export function accessLineFeatures(input:ExplorerApproachLine,unverifiedLabel='U
     const obsolete=line.obsolete===true;
     const properties={...line.properties,id:line.id,lineId:line.id,preferred:line.preferred===true&&!obsolete,connector:piece.connector,
       ...(piece.unverified?{unverified:true}:{}),...(obsolete?{obsolete:true}:{}),
-      label:piece.unverified?unverifiedLabel:piece.connector?'':obsolete?`${line.name} · ${obsoleteLabel}`:line.name,name:line.name};
+      ...(line.endsShortMetres!==undefined?{endsShort:true}:{}),
+      label:piece.unverified?unverifiedLabel:piece.connector?'':obsolete?`${line.name} · ${obsoleteLabel}`:
+        line.endsShortMetres!==undefined?`${line.name} · ${endsShortLabel.replace('{metres}',String(Math.round(line.endsShortMetres)))}`:line.name,name:line.name};
     const feature:GeoJSON.Feature={type:'Feature',id:`${line.id}:${index}`,properties,geometry:{type:'LineString',coordinates:piece.coordinates}};
     return [feature];
   });
@@ -120,7 +126,7 @@ export function attachAccessPresentation(map:LibreMap){
       const changed=data!==previous;previous=data;
       if(actions.interactive===false||hovered&&!lines.some(line=>line.id===hovered))clearHover();
       if(changed||!map.getSource(ACCESS_SOURCE)){
-        const features:GeoJSON.FeatureCollection={type:'FeatureCollection',features:orderedAccessLines(lines).flatMap(line=>accessLineFeatures(line,actions.unverifiedConnectorLabel,actions.obsoleteLabel))};
+        const features:GeoJSON.FeatureCollection={type:'FeatureCollection',features:orderedAccessLines(lines).flatMap(line=>accessLineFeatures(line,actions.unverifiedConnectorLabel,actions.obsoleteLabel,actions.endsShortLabel))};
         const source=map.getSource(ACCESS_SOURCE) as GeoJSONSource|undefined;
         if(source)setMapSourceData(source,features);else{
           map.addSource(ACCESS_SOURCE,{type:'geojson',data:features});

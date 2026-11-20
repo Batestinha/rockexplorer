@@ -5,7 +5,7 @@ import {SearchAreaDetailsSchema} from './place-domain.js';
 import {CharacteristicMutationValueSchema,characteristicReferences} from './characteristics.js';
 import {RecordInformationSchema,INFORMATION_FIELDS,informationAppliesTo} from './record-information.js';
 import {TopoPresentationSchema} from '../model.js';
-import {ApproachSectionSchema,joinApproachCoordinates} from './approach-network.js';
+import {ApproachSectionSchema,joinApproachCoordinates,segmentWalk} from './approach-network.js';
 import {CoordinateSchema,PointSchema} from './source-common.js';
 import {ApproachTerminalSchema,continuousTerminalLine} from './approach-terminal.js';
 import {AccessMetadataSchema} from './access-metadata.js';
@@ -415,7 +415,8 @@ export function assertClimbingGraph(records:readonly ClimbingRecord[]):void{
       requireKind(route.climb.id,[route.climb.kind],record,'typed topo');
     for(const media of record.media)for(const id of media.problemIds)requireKind(id,['PROBLEM','ROUTE','PITCH'],record,'media');
     if(record.kind==='APPROACH'){
-      const lines=record.segmentIds.map(id=>byId.get(id)!.line!.coordinates);
+      // The walk as drawn (2.4.6): the same geometry the terminal planner cuts and the presentation draws.
+      const lines=record.segmentIds.map(id=>{const segment=byId.get(id)!;return segmentWalk(segment)??segment.line!.coordinates;});
       if(!continuousTerminalLine(lines,record.approachTerminal))throw Error('Approach segments must form a continuous ordered path');
     }
   }

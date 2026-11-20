@@ -82,6 +82,21 @@ export type TerminalRouting={
 };
 export type ComputedTerminal={terminal:Omit<ApproachTerminal,'extensionId'|'outlineSha256'|'adoptedIds'|'adoptedJoins'>;extension:Point[]|null;freeConnectors?:Point[][]};
 
+/** The owner's border audit (2.4.6, user: "approaches end at the sector border, even as the border changes"): a walk as
+ * drawn must start outside its sector, never enter it before its end, and end on the outline. */
+export type ApproachBorderProblem='STARTS_INSIDE'|'ENTERS_BEFORE_END'|'ENDS_OFF_BORDER';
+export function approachBorderCheck(coordinates:readonly ApproachPoint[],polygon:SectorPolygon):{ok:true}|{ok:false;problem:ApproachBorderProblem;metres:number|null}{
+  if(coordinates.length<2)return {ok:false,problem:'ENDS_OFF_BORDER',metres:null};
+  if(pointReachesSector(polygon,coordinates[0]!))return {ok:false,problem:'STARTS_INSIDE',metres:null};
+  const arrival=approachSectorArrival(polygon,coordinates),end=coordinates.at(-1)!;
+  if(!arrival)return {ok:false,problem:'ENDS_OFF_BORDER',metres:nearestOnOutline(polygon,end)?.distance??null};
+  if(arrival.edge===coordinates.length-2&&metres(arrival.coordinate,end)<=.05)return {ok:true};
+  // Metres of the drawn walk past its first arrival.
+  let past=metres(arrival.coordinate,coordinates[arrival.edge+1]!);
+  for(let i=arrival.edge+1;i<coordinates.length-1;i++)past+=metres(coordinates[i]!,coordinates[i+1]!);
+  return {ok:false,problem:'ENTERS_BEFORE_END',metres:past};
+}
+
 /** The end of a walk (authored segments, in order) against its sector's outline. Pure: the owner stores the result. */
 function computeApproachEnd(segments:readonly (readonly ApproachPoint[])[],polygon:SectorPolygon,routing:TerminalRouting):ComputedTerminal{
   const unreached=(gap:number|null,outcome:'UNREACHED'|'STARTS_INSIDE'='UNREACHED'):ComputedTerminal=>

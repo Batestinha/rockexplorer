@@ -75,6 +75,8 @@ export function RecordDetails({view,section,imageUrl,onSelect,onRoute,actions}:{
         id={`access-${access.kind.toLowerCase()}-${access.id}`}
         {...(onRoute&&access.kind==='PARKING'&&access.spatial.point?{onRoute:()=>onRoute(access.spatial.point!.coordinates)}:{})}
         obsolete={access.obsolete} sources={access.sources} preferred={access.kind==='APPROACH'&&shownPreferred(access)}
+        border={access.kind!=='APPROACH'?undefined:access.approachTerminal?.outcome==='UNREACHED'?{outcome:'UNREACHED',gapMetres:access.approachTerminal.gapMetres}:
+          access.approachTerminal?.outcome==='STARTS_INSIDE'?{outcome:'STARTS_INSIDE'}:undefined}
         {...(onSelect?{onOpen:()=>onSelect(access.id)}:{})}>{access.description?<p style={{whiteSpace:'pre-wrap'}}>{access.description}</p>:
           shown.characteristics.length||shown.walk?null:<p>{t('Not recorded')}</p>}
         {view.walks?.[access.id]?<ApproachDirections walk={view.walks[access.id]!}/>:null}

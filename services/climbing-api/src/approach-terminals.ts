@@ -1,6 +1,6 @@
 import {createHash,randomUUID} from 'node:crypto';
 import {terminalAuthoredLines,terminalLine,computeApproachTerminal,nearestOnOutline,APPROACH_TERMINAL_TRAIL_SNAP_METRES,type ApproachTerminal,type ComputedTerminal} from '../../../dist/climbing/approach-terminal.js';
-import {type ApproachCoordinate,type ApproachSection} from '../../../dist/climbing/approach-network.js';
+import {segmentWalk,type ApproachCoordinate,type ApproachSection} from '../../../dist/climbing/approach-network.js';
 import type {ClimbingRecord,RecordFields,TraceComparison} from '../../../dist/climbing/model.js';
 import {canonicalValue,resolveRecordState,type RecordState} from '../../../dist/climbing/record-state.js';
 import type {SectorPolygon} from '../../../dist/map/approach-clip.js';
@@ -141,7 +141,9 @@ export async function planApproachTerminals(graph:ReadonlyMap<string,RecordState
     if(legacy&&extensionId===legacy)extensionId=null;
     const owned=new Set([...adopted,...extensionId?[extensionId]:[],...legacy&&!adopted.includes(legacy)?[legacy]:[]]);
     const authored=[...approach.segmentIds.filter(id=>!owned.has(id)),...adopted];
-    const original=authored.map(id=>graph.get(id)).filter(active).filter(s=>s.record.kind==='PATH_SEGMENT'&&s.record.line).map(s=>s.record.line!.coordinates);
+    // The walk as drawn (2.4.6): each segment's sections joined, else its line, so the cut lands on the drawn line.
+    const original=authored.map(id=>graph.get(id)).filter(active).filter(s=>s.record.kind==='PATH_SEGMENT'&&s.record.line)
+      .map(s=>segmentWalk(s.record) as Point[]|undefined).filter((walk):walk is Point[]=>Boolean(walk&&walk.length>=2));
     if(!original.length||original.length!==authored.length)continue;
     if(adopting&&previous?.cut)joins.push({...previous.cut,nextSegment:authored.length-1});
     const lines=terminalAuthoredLines(original,joins);

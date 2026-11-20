@@ -67,6 +67,9 @@ function sectionEdges(section:ApproachSection):boolean[]|undefined{
 export function presentApproachSections(parts:readonly (readonly ApproachSection[])[],terminal?:ApproachTerminal|null,
   kinds?:readonly (ConnectorKind|undefined)[]):PresentedApproach|undefined{
   if(!parts.length||parts.some(sections=>!sections.length||sections.some(s=>s.coordinates.length<2)))return undefined;
+  // 2.4.6 (user, Ponta Atlântica: approaches end at the sector border): a walk that starts inside its sector is no way
+  // to it, so it is not drawn (its card stays, as text).
+  if(terminal?.outcome==='STARTS_INSIDE')return undefined;
   let lines:ApproachCoordinate[][];
   try{lines=parts.map(sections=>joinApproachCoordinates(sections.map(section=>section.coordinates)));}catch{return undefined;}
   const coordinates=continuousTerminalLine(lines,terminal);if(!coordinates||coordinates.length<2)return undefined;
@@ -83,6 +86,9 @@ export function presentApproachSections(parts:readonly (readonly ApproachSection
   const retainedEdges=authored.flatMap((line,i)=>edgeParts[i]!.slice(0,Math.max(0,line.length-1))),
     cut=terminalLine(authored,{cut:terminal?.cut??null}),
     started=terminalLine(authored,{cut:terminal?.cut??null,...(terminal?.start?{start:terminal.start}:{})});
+  // A stored cut that does not land on the drawn walk is never answered with the whole walk (it would run past the
+  // border): nothing is drawn, and the owner's border audit reports it.
+  if(terminal?.cut&&(!cut.length||!sameApproachPosition(cut.at(-1)! as ApproachCoordinate,terminal.cut.at as ApproachCoordinate)))return undefined;
   const cutEdges=cut.slice(1).map((_p,i)=>retainedEdges[i]??false);
   const retainedKinds=authored.flatMap((line,i)=>kindParts[i]!.slice(0,Math.max(0,line.length-1))),
     cutKinds=cut.slice(1).map((_p,i)=>retainedKinds[i]);

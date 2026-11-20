@@ -27,12 +27,14 @@ export function UnmappedAccessCards({access}:{access:UnmappedAccess}){
 }
 
 /** Shared parking and approach surface; adapters provide data and permitted actions. */
-export function AccessCard({id,name,kind,children,actions,onOpen,onRoute,obsolete,sources,preferred}:{id?:string;name:string;kind:'parking'|'approach'|'unassigned';
+export function AccessCard({id,name,kind,children,actions,onOpen,onRoute,obsolete,sources,preferred,border}:{id?:string;name:string;kind:'parking'|'approach'|'unassigned';
  children?:ReactNode;actions?:readonly ProblemMenuAction[];onOpen?:()=>void;onRoute?:()=>void;
  /** The record's obsolete mark and its sources: the card then opens with "Obsolete: awaiting an update from <source>". */
  obsolete?:Obsolete|undefined;sources?:readonly {sourceId:string;title?:string|null|undefined}[]|undefined;
  /** shownPreferred(record): the sector's preferred approach, drawn orange on the map, is tagged here too. Never with obsolete. */
- preferred?:boolean|undefined}){
+ preferred?:boolean|undefined;
+ /** The owner's stored end, when it is not on the border (2.4.6): the card says so, the producer has the finding. */
+ border?:{outcome:'UNREACHED';gapMetres:number|null}|{outcome:'STARTS_INSIDE'}|undefined}){
  const {t}=useExplorerLanguage(),isPreferred=preferred===true&&!obsolete&&kind==='approach';
  return <article id={id} className={`rockexplorer-access-card rockexplorer-access-card--${kind}${isPreferred?' rockexplorer-access-card--preferred':''}`} aria-label={name}
   data-obsolete={obsolete?'true':undefined} data-preferred={isPreferred?'true':undefined}>
@@ -43,6 +45,9 @@ export function AccessCard({id,name,kind,children,actions,onOpen,onRoute,obsolet
    </Dropdown>:null}</header>
   {onRoute?<Button className="rockexplorer-access-route" icon={<Navigation size={15}/>} onClick={onRoute}>{t('Route to here')}</Button>:null}
   <ObsoleteNotice record={{obsolete,sources:sources??[]}}/>
+  {border?<p className="rockexplorer-access-border" data-border={border.outcome}><Tag color="warning">{border.outcome==='STARTS_INSIDE'?
+    t('Starts inside the sector: not drawn on the map'):border.gapMetres!==null?t('Ends {metres} m short of the sector',{metres:Math.round(border.gapMetres)}):
+    t('Ends short of the sector')}</Tag> <small>{t('Reported to the source for correction')}</small></p>:null}
   {children}
  </article>;
 }

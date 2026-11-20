@@ -48,10 +48,11 @@ describe('canonical approach presentation',()=>{
     const misplaced=structuredClone(extension);misplaced.line!.coordinates[0]=[1,.5];
     const bad=[...parents,owner,segment,misplaced,invalid];expect(()=>assertClimbingGraph(bad)).toThrow(/continuous/u);
     expect(approachGeometry(invalid,new Map(bad.map(r=>[r.id,r])))).toBeNull();
-    // A stale cut is harmless when the extension still attaches to the actual authored end: ignore the trim.
+    // A stale cut whose extension still attaches to the authored end is a valid graph, but it is not drawn (2.5.1): the
+    // whole walk would run past the border. The owner's border audit reports it (CUT_MISSED) and the next pass recuts it.
     const stillAttached=structuredClone(extension);stillAttached.line!.coordinates[0]=[1.1,.1];
     const stale=[...parents,owner,segment,stillAttached,invalid];expect(()=>assertClimbingGraph(stale)).not.toThrow();
-    expect(approachGeometry(invalid,new Map(stale.map(r=>[r.id,r])))?.coordinates.at(-1)).toEqual([2,0]);
+    expect(approachGeometry(invalid,new Map(stale.map(r=>[r.id,r])))).toBeNull();
     expect(segment.line!.coordinates.at(-1)).toEqual([1.1,.1]);
   });
   it('preserves an adopted interior attachment across skipped authored tail segments',()=>{

@@ -95,6 +95,17 @@ export function joinApproachCoordinates(parts:readonly (readonly ApproachCoordin
   }return result;
 }
 
+/** The walk one path segment contributes, as every presenter draws it (2.4.6): its sections joined when it has any,
+ * else its line. The owner's terminal planner, the graph's continuity check and the presentation all read this one
+ * geometry, so a stored cut always lands on the line that is drawn. Undefined when the sections do not join. */
+export function segmentWalk(segment:{line?:{coordinates:readonly ApproachCoordinate[]}|null|undefined;
+  pathSections?:readonly {coordinates:readonly ApproachCoordinate[]}[]|undefined}):ApproachCoordinate[]|undefined{
+  const sections=segment.pathSections;
+  if(sections?.length){if(sections.some(section=>section.coordinates.length<2))return undefined;
+    try{return joinApproachCoordinates(sections.map(section=>section.coordinates));}catch{return undefined;}}
+  return segment.line?[...segment.line.coordinates]:undefined;
+}
+
 /** Deterministic partial traversal; reversing preserves the same pinned source. */
 export function pathNodeIndex(ids:readonly string[],id:string,occurrence=0):number{
   let seen=0;return ids.findIndex(value=>value===id&&seen++===occurrence);

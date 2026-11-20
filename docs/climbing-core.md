@@ -1564,6 +1564,37 @@ by 18 m with every rating UNKNOWN. Praia da Adraga's guide gives the parking and
      Arribas Direitas, Praia da Aroeira and Praia da Adraga, on desktop and phone.
 - **Rollout.** Core, owner and the apps' vendoring; no migration.
 
+## Approach borders: drawn only as stored, audited — 2026-11-20 (2.5.1)
+
+The user, via e7, on Ponta Atlântica (RockDB, 2026-11-20): "these approaches doesnt seem to have been duely verified". A
+read-only audit of every live approach against its sector's current outline found:
+- all 10 walks that cross the outline cut at the border, as presented;
+- all 10 finished walks (EXTENDED) ending on it;
+- 3 walks that stop short (UNREACHED: 170, 275 and 416 m) drawn with no explanation;
+- 1 walk lying inside its sector (STARTS_INSIDE) drawn as an approach.
+The 22–246 m "inside" figures first reported were the delivered segments, not what core draws. The producer causes (retired
+facts whose withdrawals never arrived, map legs delivered as approaches) are Rockingest's (trains 9 and 10).
+
+What changed:
+- **A walk that starts inside its sector is not drawn** (`presentApproachSections`). Its card says "Starts inside the sector:
+  not drawn on the map" and "Reported to the source for correction" (`approach_starts_inside_sector`).
+- **A stored cut that does not land on the drawn walk draws nothing.** It never falls back to the whole walk, which would run
+  past the border; the audit reports it.
+- **A walk that stops short is drawn as delivered and says so.** The user's rule of 2026-11-10 stands: no presentation-only
+  straight connector, and beyond the plausibility bound a finding, not a line. The explorer item carries `endsShortMetres`. A
+  map line given it (`ExplorerApproachLine.endsShortMetres`, label from `AccessActions.endsShortLabel`) reads "<name> · Ends N m
+  short of the sector". The card shows the same, with "Reported to the source for correction" (`approach_border_unreached`).
+- **One walk.** `segmentWalk(segment)` (its sections joined, else its line) is what the terminal planner cuts, what the graph's
+  continuity check reads and what the presentation draws. The model already requires sections to reproduce the line; this
+  keeps them from ever diverging.
+- **Border audit.** `approachBorderCheck(coordinates, outline)` (core) checks that a drawn walk starts outside its sector,
+  never enters it before its end, and ends on the outline. The owner's operator `approach-border-audit` (read-only, one
+  snapshot) runs it over every drawn approach. It exits 1 on any failure: a cut that misses, an end against an older outline,
+  or a walk entering early or ending off the border without a stored gap. It lists the known ends-short walks and the walks
+  not drawn.
+- **Adapters.** To label a short line, pass `endsShortMetres` from `item.details` into the access line, and a translated
+  `endsShortLabel` ("Ends {metres} m short of the sector").
+
 ## Approach display: paint order and the computed values on every card — 2026-11-20 (2.4.5)
 
 Found by the browser check after the derivations flip (e7, 2026-11-20, Praia da Aroeira and Arribas Direitas):

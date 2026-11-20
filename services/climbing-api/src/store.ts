@@ -42,6 +42,7 @@ import {planComputedApproaches} from './computed-approaches.js';
 import {planApproachDerivations,APPROACH_DERIVATIONS_ACTOR,APPROACH_DERIVATIONS_DECISION,type DerivationPlan} from './approach-derivations.js';
 import type {TerrainSampler} from './terrain-sampler.js';
 import {planApproachTerminals,detachBrokenExtensions,APPROACH_TERMINAL_ACTOR,APPROACH_TERMINAL_DECISION,type PublishedOutline,type TerminalPlan} from './approach-terminals.js';
+import {auditApproachBorders,type BorderAudit} from './approach-border-audit.js';
 import {REPLICA_OUTLINE_SCOPE,outlineScopeKey} from './outline-reconciler.js';
 import {CommunityVoteEventV1Schema,ConsensusHistoryEventV1Schema,emptyRatingAuthority,aggregateVotes,type CommunityVoteEventV1} from '../../../dist/climbing/ratings.js';
 import {FACILITY_CONTRIBUTION_PREFIX,FACILITY_RULES_VERSION,FacilitySnapshotSchema,facilityContributionKey,publishedFacility,
@@ -1241,6 +1242,21 @@ export class ClimbingStore{
   }
   approachTerminals(router:Parameters<typeof planApproachTerminals>[2],options:{apply:boolean;only?:ReadonlySet<string>;computed?:boolean}={apply:false}){
     return this.serialPass(()=>this.approachTerminalsNow(router,options));
+  }
+  /** The border audit (2.4.6): read-only, one REPEATABLE READ snapshot of the graph and the published outlines. */
+  approachBorderAudit():Promise<BorderAudit&{through:string}>{return this.serialPass(()=>this.approachBorderAuditNow());}
+  private async approachBorderAuditNow():Promise<BorderAudit&{through:string}>{
+    const client=await this.pool.connect();
+    try{
+      await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');await client.query("SET LOCAL statement_timeout='30s'");
+      const graph=await this.loadGraph(client);
+      const through=(await client.query('SELECT coalesce(max(sequence),0)::text through FROM climbing.changes')).rows[0].through as string;
+      const outlines=new Map((await client.query<{record_id:string;shape_sha256:string;footprint:PublishedOutline['footprint']}>(
+        'SELECT record_id,shape_sha256,footprint FROM climbing.outline_shapes WHERE scope=$1 AND footprint IS NOT NULL',
+        [outlineScopeKey(REPLICA_OUTLINE_SCOPE)])).rows.map(row=>[row.record_id,{footprint:row.footprint,sha256:row.shape_sha256}]));
+      await client.query('COMMIT');
+      return {...auditApproachBorders(graph,outlines),through};
+    }catch(error){await client.query('ROLLBACK').catch(()=>undefined);throw error;}finally{client.release();}
   }
   private async approachTerminalsNow(router:Parameters<typeof planApproachTerminals>[2],options:{apply:boolean;only?:ReadonlySet<string>;computed?:boolean}):
     Promise<{plan:TerminalPlan;through:string;mutationId:string|null;stale:boolean}>{
