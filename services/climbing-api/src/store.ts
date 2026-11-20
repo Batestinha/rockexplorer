@@ -24,6 +24,7 @@ import {ClimbingEvidenceSchema} from '../../../dist/climbing/evidence.js';
 import {canonicalHash} from './canonical-hash.js';
 import {assemblySnapshotTag} from './snapshot-tag.js';
 import {planRecordRepair,type RecordRepairKind} from './record-repairs.js';
+import {unnamedApproachesEnabled} from './unnamed-approaches.js';
 import {humanCorrectedPositions} from './corrected-positions.js';
 import {ClimbingReplicaSchema,CommunityReplicaV2Schema,type ClimbingReplicaConsumer} from '../../../dist/climbing/replica.js';
 import {MediaAttachSchema,MediaSnapshotContentSchema,type MediaSnapshotContent,type MediaSnapshotProof,type MediaAttach,type MediaProof} from '../../../dist/climbing/media.js';
@@ -1260,8 +1261,8 @@ export class ClimbingStore{
     const writes=options.mode!=='preview';
     if(options.mode==='apply'){
       if(!/^[a-f0-9]{64}$/u.test(options.expectedSha256??''))throw Error('Apply names the reviewed plan sha256');
-      if(kind==='approach-placeholder-names'&&!/^\S+@\d{4}-\d{2}-\d{2}T\d{2}:\d{2}Z?\S*$/u.test(options.readersChecked??''))
-        throw Error('Unnamed approaches wait until every reader runs core 2.8.2: name who checked them (who@time)');
+      if(kind==='approach-placeholder-names'&&(!unnamedApproachesEnabled(process.env)||!/^\S+@\d{4}-\d{2}-\d{2}T\d{2}:\d{2}Z?\S*$/u.test(options.readersChecked??'')))
+        throw Error('Unnamed approaches wait until every reader runs core 2.8.2: CLIMBING_UNNAMED_APPROACHES on, and name who checked them (who@time)');
     }
     const client=await this.pool.connect();
     try{

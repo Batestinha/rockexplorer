@@ -9,7 +9,8 @@ import {createHash} from 'node:crypto';
  * - the build (a deploy may serialise differently) and every flag that reaches what the owner stores or reports. */
 export const ASSEMBLY_SNAPSHOT_TAG_VERSION=1;
 export const SNAPSHOT_FLAGS=['CLIMBING_SKETCH_PARKINGS','CLIMBING_GUIDE_DRAWINGS','CLIMBING_APPROACH_PASSAGES','CLIMBING_UNVERIFIED_READINGS',
-  'CLIMBING_VIEW_CHILD_DETAILS','CLIMBING_APPROACH_EXPOSURE_V2','CLIMBING_OBSOLETE_RECORDS','CLIMBING_APPROACH_DERIVATIONS'] as const;
+  'CLIMBING_VIEW_CHILD_DETAILS','CLIMBING_APPROACH_EXPOSURE_V2','CLIMBING_OBSOLETE_RECORDS','CLIMBING_APPROACH_DERIVATIONS',
+  'CLIMBING_UNNAMED_APPROACHES'] as const;
 export type SnapshotTagInputs={sourceId:string;changeSequence:string;aliasCount:string;aliasNewest:string;
   heads:readonly {climb_id:string;revision:unknown;revision_id:unknown;operation:unknown;context_ids:unknown}[]};
 export function snapshotBuild(env:Record<string,string|undefined>=process.env){

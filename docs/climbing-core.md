@@ -1584,10 +1584,12 @@ Owner-side only; readers need nothing new beyond 2.8.2. Everything that changes 
 - **Project routes** (user 2026-11-10 "introduce a Proj grade"; routes 2026-11-20): a roped climb whose stated grade leads
   with a project marker resolves to `{UNSPECIFIED,'Proj'}`; the conversion keeps the printed source ("Proj. (8?)"); no
   `route_grade_unresolved`. The operator pass `project-routes` re-resolves the stored ones.
-- **The "Approach" placeholder** (#145, `docs/approach-placeholder-names.md`): the owner writes `''` for an unnamed approach
-  or segment. The operator pass `approach-placeholder-names` empties the stored placeholder on producer-named records only.
-  It skips a person's correction, a human-created record, a person mutation, or another source's name. Apply requires the
-  readers-checked note (every reader on 2.8.2).
+- **The "Approach" placeholder** (#145, `docs/approach-placeholder-names.md`): behind `CLIMBING_UNNAMED_APPROACHES`
+  (`off` | `on:readers-checked:<who/when>`, both compose blocks), the owner writes `''` for an unnamed approach or segment.
+  Off (the default), it keeps the old placeholder, because Rockingest's bundle parses snapshots strictly and refuses an
+  unnamed approach until it runs 2.8.2 (train 15b). The operator pass `approach-placeholder-names` empties the stored placeholder on producer-named records only.
+  It skips a person's correction, a human-created record, a person mutation, or another source's name. Apply requires the flag
+  on and the readers-checked note (every reader on 2.8.2).
 - **Repair passes** (`record-repairs.ts`): `preview` (read-only), `rehearse` (applies inside the transaction, proves that
   exactly the planned records were revised and nothing outside them, rolls back, and reads the counters again), and `apply
   <plan sha256>`. A record whose re-resolution would change any other field is left alone and reported.

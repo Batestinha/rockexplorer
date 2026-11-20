@@ -54,3 +54,15 @@ describe('the project route repair (user 2026-11-10 "introduce a Proj grade")',(
     expect(planProjectRoutes(plan.changed).changed.size).toBe(0);
   });
 });
+
+describe('the owner names an unnamed approach only once every reader runs 2.8.2 (CLIMBING_UNNAMED_APPROACHES, #145)',()=>{
+  it('keeps the old placeholder while off, writes \'\' when on, and refuses a malformed value',async()=>{
+    const {unnamedApproachesEnabled,applyUnnamedApproaches,unnamedApproachName}=await import('../src/unnamed-approaches.js');
+    try{
+      expect(applyUnnamedApproaches({})).toBe(false);expect(unnamedApproachName('APPROACH')).toBe('Approach');expect(unnamedApproachName('PATH_SEGMENT')).toBe('Approach segment');
+      expect(applyUnnamedApproaches({CLIMBING_UNNAMED_APPROACHES:'on:readers-checked:e7@2026-11-21T10:00Z'})).toBe(true);
+      expect(unnamedApproachName('APPROACH')).toBe('');expect(unnamedApproachName('PATH_SEGMENT')).toBe('');
+      expect(()=>unnamedApproachesEnabled({CLIMBING_UNNAMED_APPROACHES:'on'})).toThrow();
+    }finally{applyUnnamedApproaches({});}
+  });
+});
