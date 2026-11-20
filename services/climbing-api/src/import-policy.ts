@@ -17,6 +17,8 @@ export const IMPORT_FINDING_CODES=[
   'parking_placed_by_owner','approach_walked_by_owner','sector_whereabouts_only','boulder_position_contradicts_sector',
   'approach_border_unreached','approach_starts_inside_sector','parking_far_from_sectors','parking_off_road',
   'grade_unclear','grade_overview','grade_misread','source_maps_capped',
+  // 2.6.5: the rock's kind contradicts its climbs (user rule 2026-11-20: routes are always on cliffs). Reported, not held.
+  'rock_kind_doubtful',
 ] as const;
 /** A stated boulder position this far from every other boulder of its sector, and nearer another sector's, contradicts
  * the guide's grouping: a misread coordinate or a wrong sector, raised so the reading is checked. */
@@ -96,6 +98,9 @@ export function evaluateImportPolicy(states:ReadonlyMap<string,RecordState>):Imp
     if(r.gradeConversion?.status==='UNRESOLVED')note(r,'route_grade_unresolved',{source:r.gradeConversion.source});
   }
   for(const id of ids){const state=states.get(id)!,r=active.get(id);if(r?.kind==='CLIFF'&&imported(state)&&!of(id,['ROUTE']).some(acceptable))note(r,'cliff_without_routes');}
+  // A cliff holding only problems is allowed (problems at a cliff's base) but usually a misread boulder: reported for review.
+  for(const id of ids){const state=states.get(id)!,r=active.get(id);if(r?.kind!=='CLIFF'||!imported(state))continue;
+    const problems=of(id,['PROBLEM']);if(problems.length&&!of(id,['ROUTE','PITCH']).length)note(r,'rock_kind_doubtful',{kind:'CLIFF',routes:0,problems:problems.length});}
   // Problems first: a boulder's standing depends on them, a sector's on its boulders, and so on up.
   for(const id of ids){
     const state=states.get(id)!,record=active.get(id);if(!record||record.kind!=='PROBLEM'||!imported(state))continue;
@@ -109,6 +114,9 @@ export function evaluateImportPolicy(states:ReadonlyMap<string,RecordState>):Imp
     const state=states.get(id)!,record=active.get(id);if(!record||!PHYSICAL.has(record.kind)||!imported(state))continue;
     const problems=of(id,['PROBLEM']),ready=problems.filter(acceptable);
     if(!ready.length)note(record,'boulder_without_problems',{problems:problems.length});
+    // "only bouldering problems get a physical boulder. trad and sport always are on cliffs" (user, 2026-11-20).
+    const roped=of(id,['ROUTE','PITCH']);
+    if(roped.length)note(record,'rock_kind_doubtful',{kind:'BOULDER',routes:roped.length,problems:problems.length});
     if(!record.spatial.point)note(record,'boulder_unplaced');
     else if(record.spatial.precision==='SKETCH')note(record,'boulder_sketch_position',{horizontalUncertaintyMetres:record.spatial.horizontalUncertaintyMetres});
   }

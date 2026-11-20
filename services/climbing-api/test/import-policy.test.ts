@@ -128,3 +128,18 @@ describe('import policy',()=>{
     expect(ringsOverlap([[0,1],[3,1],[3,2],[0,2],[0,1]],[[1,0],[2,0],[2,3],[1,3],[1,0]])).toBe(true);
   });
 });
+describe('rock_kind_doubtful (2.6.5, user rule 2026-11-20: trad and sport always are on cliffs)',()=>{
+  it('reports a boulder holding routes (Boulder Azul) and a cliff holding only problems, without holding either',()=>{
+    const states=graph(...complete(),imported('azul','BOULDER','s',at(-8.0001,39)),imported('via','ROUTE','azul'),
+      imported('face','CLIFF','s',at(-8.0002,39)),imported('base','PROBLEM','face',{description:'At the base.'}));
+    const policy=evaluateImportPolicy(states);
+    expect(policy.findings.filter(f=>f.code==='rock_kind_doubtful').map(f=>[f.recordId,f.detail]).sort()).toEqual([
+      ['azul',{kind:'BOULDER',routes:1,problems:0}],['face',{kind:'CLIFF',routes:0,problems:1}]]);
+    expect(HOLDING_CODES.has('rock_kind_doubtful')).toBe(false);
+    expect(policy.held.has('azul')).toBe(false);expect(policy.held.has('face')).toBe(false);
+  });
+  it('is silent for a cliff with routes and problems, and for a boulder with problems',()=>{
+    const states=graph(...complete(),imported('face','CLIFF','s',at(-8.0002,39)),imported('via','ROUTE','face'),imported('base','PROBLEM','face',{description:'x'}));
+    expect(evaluateImportPolicy(states).findings.some(f=>f.code==='rock_kind_doubtful')).toBe(false);
+  });
+});

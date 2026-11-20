@@ -1564,7 +1564,7 @@ by 18 m with every rating UNKNOWN. Praia da Adraga's guide gives the parking and
      Arribas Direitas, Praia da Aroeira and Praia da Adraga, on desktop and phone.
 - **Rollout.** Core, owner and the apps' vendoring; no migration.
 
-## Routes only on cliffs — 2026-11-20 (2.6.3, 2.6.4)
+## Routes only on cliffs — 2026-11-20 (2.6.3–2.6.5)
 
 The user, 2026-11-20 14:30Z (via e7, after "a boulder? with trad gear?" on Boulder Azul in Ponta Atlântica): "only
 bouldering problems get a physical boulder. trad and sport always are on cliffs". Three rocks Rockingest misread as
@@ -1578,6 +1578,10 @@ From 2.6.4 every other owner write path enforces it too (`routeOnBoulderWrite`, 
 merge or a reparenting may not create a route or pitch on a boulder, move one onto a boulder, or turn a rock that holds
 routes into a boulder (409 "Routes and pitches belong on a cliff, not a boulder"). Routes already on a misread boulder can
 still be edited, and their rock can be corrected to a cliff. Rockdev offers "Add route" only on cliffs (032a79).
+
+From 2.6.5 the import findings report `rock_kind_doubtful` (not holding): a boulder holding routes or pitches, and a cliff
+holding only problems (allowed, but usually a misread boulder). `detail` carries `{kind, routes, problems}`. No app reads the
+findings enum (032a79) and Rockingest does not parse it (e7), so the code and its emission ship in one owner release.
 
 ## Unverified readings: marked, never shown as verified — 2026-11-20 (2.6.0–2.6.2)
 
