@@ -869,7 +869,6 @@ export const portuguese:Record<string,string>={
   "Resize bottom panel":"Redimensionar painel inferior",
   "Rock-type filters":"Filtros de tipos de rocha",
   "Search rock types":"Pesquisar tipos de rocha",
-  "Show {layer}":"Mostrar {layer}",
   "Some layers are using a simpler complete overview.":"Algumas camadas apresentam uma visão completa simplificada.",
   "{count} selected":"{count} selecionados",
   // Wording both applications already shared, now the core's own (2.8.2: core Portuguese is complete).
