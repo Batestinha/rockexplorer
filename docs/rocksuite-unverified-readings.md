@@ -1,7 +1,8 @@
 # Unverified readings (plan, 2026-11-20)
 
-Status: DRAFT design for review by e7 (contract), ingestion quality (Rockingest mapping) and 032a79 (RockDB and Rockdev
-display). Owner and core side: a2. Nothing here is implemented yet.
+Status: shape APPROVED by e7 (contract) and 032a79 (RockDB and Rockdev display), 2026-11-20. The markable field list
+waits for ingestion quality's census (step 0) before it is frozen. Owner and core side: a2. Nothing here is implemented
+yet.
 
 ## Why
 
@@ -35,8 +36,11 @@ carry doubt to the owner:
 3. **The mark follows the shown value, not the claim.** A field is marked only while the value people see comes from an
    unverified reading, and nothing independent confirms that value (see Clearing).
 4. **Some fields cannot carry the mark.** They keep their existing rules:
-   - **Geometry** (`line`, `pathSections`, `traceComparisons`, approach records): "no unverified geometry; the climb
-     waits" (user, 11-18, delivery rules 5). The only unverified line remains the dashed NO_ROUTE connector.
+   - **Geometry** (`line`, `pathSections`, `traceComparisons`, and the segments and links of access records): "no
+     unverified geometry; the climb waits" (user, 11-18, delivery rules 5). The only unverified line remains the
+     dashed NO_ROUTE connector.
+   - Access TEXT can be marked: an APPROACH's or PARKING's `name` and `description`, and an approach's
+     `APPROACH_*` characteristics (032a79's review).
    - **Position** (`spatial`, `establishment`): doubt maps to the existing precision tiers (`APPROXIMATE`, `SKETCH`) and
      establishment `uncertain`, already shown as "por confirmar". A second mark would duplicate them.
    - **Identity and structure** (`kind`, `parentId`, `climb`, `rock`, `sectorId`, `sectorIds`, `parkingId`,
@@ -54,16 +58,36 @@ carry doubt to the owner:
 ]
 ```
 
-- `field`: one of `name`, `description`, `grade`, `printedLabel`, `characteristics` (needs `key`, a characteristic
-  key), `information` (needs `key`, one of `accessRules`, `history`, `equipment`, `descents`), `roped`, `route`,
-  `pitch`, `cliff`.
-- Any other field refuses the delivery with 422 `climb_rules_refused`, reason `unverified_field_not_markable`.
+- `field` and `key` (PROPOSED: frozen only after ingestion quality's field census, see below):
+  - `name`, `description`, `grade` (value and system together), `printedLabel`: no key. Any record kind that states
+    them, access records included.
+  - `characteristics`: key = a characteristic key (`QUALITY`, `ROCK_TYPE`, `LANDING`, `MOVEMENT_STYLE`, `APPROACH_*`, …).
+  - `information`: key = `accessRules`, `history`, `equipment` or `descents`.
+  - `roped`: key = a RopedClimb property (`protectionStyle`, `lengthMetres`, `boltCount`, `gearNotes`, `firstAscent`,
+    `obligatoryGrade`, `aidGrade`, `seriousness`, `equipmentObservations`, `ropeLengthMetres`).
+  - `cliff`: key = `heightMetres`, `aspectDegrees`, `notes` or `routeKinds`.
+  - Route and pitch structure (`route`, `pitch`: pitches, belays) is structure and stays held.
+- Any other field or key refuses the delivery with 422 `climb_rules_refused`, reason `unverified_field_not_markable`.
+
+**Field census (e7's condition 1).** Ingestion quality maps every doubtful or settled-uncertain fact kind in the live
+census to a path above, and reports any kind with no path before core 2.6.0 freezes the schema. Proposed mapping for
+Ponta Atlântica set 2's kinds, to be confirmed by ingestion quality:
+
+| Rockingest fact | Path |
+|---|---|
+| quality | `characteristics[QUALITY]` |
+| rock_type | `characteristics[ROCK_TYPE]` |
+| grade_system | `grade` |
+| protection | `roped[protectionStyle]`, `roped[boltCount]` or `roped[gearNotes]`, whichever the fact fills |
+| opened_at / opened_by | `information[history]` (an OPENED event: `people`, `dateText`), or `roped[firstAscent]` if that is where the assembler writes it |
+| source_style | `roped[protectionStyle]` (sport/trad), `cliff[routeKinds]`, or `characteristics[MOVEMENT_STYLE]`, depending on what it means |
+| source_route_notes | `description` or `roped[gearNotes]` |
 - `reason`:
   - `SETTLED_UNREVIEWED`: a review-loop or budget root settled without a decision.
   - `DOUBTFUL`: automatic mode approved a fact the reading marked uncertain.
   - The set is closed. A new reason is a contract minor, and strict readers come first.
 - `note`: optional, 1–200 characters, trimmed plain text, no line breaks. It is the producer's own words. It is shown
-  only in the record's ingestion details, never inline.
+  to everyone in the record's ingestion details (agreed by e7 and 032a79), never inline.
 - Each path must be unique. The field must be stated by that record: listed in `assertedFields` when present, otherwise
   non-empty. Otherwise the delivery is refused with reason `unverified_field_not_stated`.
 - At most 100 entries per record.
@@ -120,6 +144,9 @@ does not set `gradeEverEstablished`, which locks Rockdev editing.
   - A confirmation holds only while the shown value hashes the same. If the source later delivers a different value,
     the confirmation lapses, and the new value is marked again if its reading is unverified.
   - A confirmation never freezes the value, which is why this is not a correction.
+  - **Permission:** the same as editing that field (`rockdev.curate`). Whoever may correct a value may also confirm it.
+  - **Online only in v1,** because it needs the owner's `expectedRevision`. Offline, Rockdev shows the action as
+    unavailable and does not queue it. Offline edits still clear the mark through the correction when they sync.
 - **A WITHDRAW** retires the climb as always.
 
 ## Presentation (core, shared by both apps)
@@ -144,7 +171,7 @@ Where core shows a marked value, it shows the tag next to it:
     confirmar esta leitura no guia".
   - `DOUBTFUL`. EN: "Read from the guide with doubts, not yet reviewed". PT: "Lido do guia com dúvidas, ainda não
     revisto".
-  - The producer `note` appears only in `IngestionDetails`.
+  - The producer `note` appears only in `IngestionDetails`, visible to everyone.
 - **List rows** (`ListView`): the tag appears when the row's shown name or grade is marked.
 - **Characteristic chips** (`CharacteristicTags`): a marked chip gets the tag inline, for example "1 de 3 estrelas ·
   Não verificado".
@@ -156,9 +183,14 @@ Where core shows a marked value, it shows the tag next to it:
 
 App-owned displays must use the same helper:
 
-- RockDB's `apps/catalog-web/src/catalog-access.ts` and any app-side list;
-- Rockdev's editor: a tag on the field input, plus a "Confirm" / "Confirmar" action that sends `CONFIRM`. Editing the
-  field clears the mark through the correction.
+- RockDB: `apps/catalog-web/src/catalog-access.ts`. 032a79 deletes the dead `ExplorerRelated` card in ExplorerDetails
+  rather than mark it.
+- Rockdev (032a79):
+  - the editor inputs, with the tag and a "Confirm" / "Confirmar" action that sends `CONFIRM`; editing clears the mark
+    through the correction;
+  - the offline problem cards (`fieldProblems`: name, grade, description);
+  - `SharedApproachPanel`, for approach name and description;
+  - an "Update RockDev" prompt in place of a raw error when a saved vault meets a workspace contract it cannot read.
 
 ## Owner tools and gate
 
@@ -173,27 +205,34 @@ App-owned displays must use the same helper:
 
 ## Order (strict readers first)
 
+0. **Field census** (e7's condition 1): ingestion quality confirms every doubtful kind has a path. Only then is the
+   schema frozen and core 2.6.0 built.
 1. **Core 2.6.0.** Schemas: `RockSuiteRecord.unverified`, `Contribution.unverified`, `ClimbingRecord.verification`,
    the `CONFIRM` command, and the record view. Also the helper, tag, details, list, chips, map suffix and translations.
    Owner code ships behind the flag, off.
 2. **Readers vendor 2.6.0,** each checked against a fixture record carrying `verification` and a delivery carrying
    `unverified`:
    - RockDB: the delivery relay validates with the vendored schema, and the catalog.
-   - Rockdev: the API replica, the offline workspace build and the editor with Confirm.
-   - The Rockingest assembler bundle (`packages/climb-assembly`). It is a strict producer-side reader, and it is still
-     pinned to 2.0.0, so it must move before it can emit. The engine's Python contract copies too, where they
-     validate records.
+   - Rockdev: the API replica, the offline workspace build and the editor with Confirm. 032a79's fixture: a record with
+     `verification` on the grade, one characteristic and one information row, through the V16 offline manifest round
+     trip (parse, digest, vault seal and open).
+   - The Rockingest assembler bundle (`packages/climb-assembly`), 2.0.0 → 2.6.0. This is its own Rockingest train,
+     with e7's ASSEMBLY-PARITY PROOF: old and new bundles over the live candidates must give byte-identical records,
+     apart from intended changes. Otherwise every climb's `dependencySha256` changes and a mass re-delivery follows.
+     The engine's Python contract copies move too, where they validate records.
 3. **Owner release** with the flag off: preview proof, then live.
-4. **e7 switches the flag on** once all readers are confirmed live.
+4. **e7 switches the flag on** once all readers are confirmed live AND Rockdev web 2.6.0 has been live for a few days.
+   Saved offline vaults re-validate on every load and live long; an old build would meet records it cannot read.
 5. **Ingestion quality maps** `uncertain` and `verificationNote` to `unverified` in `climb-assembly`.
    - A doubtful position maps to the precision tier, not to the mark.
    - Held readings then flow automatically, paced by #370's pacing.
-6. **Browser gate**, RockDB and Rockdev, desktop and phone. A sample of each markable field shows the tag. On Rockdev,
-   Confirm clears it and Edit clears it. A changed value marks it again.
+6. **Browser gate (e7),** added to e7's approach gate: RockDB and Rockdev, desktop and phone. A sample of each
+   markable field shows the tag. On Rockdev, Confirm clears it and Edit clears it. A changed value marks it again.
 
-## Open questions
+## Settled questions
 
-- Does ingestion quality need a field this list cannot mark (for example a route length inside `roped`)? Add it before
-  step 1, because the field list is part of the strict schema.
-- Should the record's ingestion details show the producer `note` to everyone, or only to signed-in reviewers?
-- Is a verified-only filter wanted in RockDB search? Not needed for the user's decision.
+- The producer `note` is shown to everyone in the ingestion details (e7, 032a79): it explains why the value is
+  unverified, and it is capped plain text.
+- No verified-only search filter in v1 (e7).
+- APPROACH and PARKING `name` and `description` are markable (032a79's question); their geometry and links are not.
+- The markable field list waits for ingestion quality's census (above) before it is frozen.
