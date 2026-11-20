@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { ObsoleteSchema } from "./obsolete-mark.js";
+import { VerificationSchema } from "./unverified.js";
 import { GeoJsonPointSchema, IsoDateTimeSchema, Sha256Schema, UuidSchema } from "./source-common.js";
 import { CharacteristicFilterQuerySchema,CharacteristicReadValueSchema, CharacteristicMutationValueSchema } from "./characteristics.js";
 
@@ -165,6 +166,8 @@ export const RockdevParkingRecordSchema = z.object({
   estimated:z.boolean().optional(),
   /** Awaiting an update from its producer (the owner record's `obsolete`): drawn grey, never hidden. */
   obsolete:ObsoleteSchema.optional(),
+  /** The parking record's unverified readings (2.6.2): a marked name or notes carry "Unverified". */
+  verification:VerificationSchema.optional(),
   parkingId: UuidSchema,
   name: Name,
   location: GeoJsonPointSchema,

@@ -1,6 +1,7 @@
 import {ApproachTerminalSchema,continuousTerminalLine} from './approach-terminal.js';
 import {UnmappedAccessSchema} from './access-notes.js';
 import {ObsoleteSchema} from './obsolete-mark.js';
+import {VerificationSchema} from './unverified.js';
 import {z} from 'zod';
 import {OptionalPathNameSchema,PatchPathNameSchema} from './path-name.js';
 import {IsoDateTimeSchema,UuidSchema} from './source-common.js';
@@ -42,6 +43,8 @@ export const ApproachPathRecordV3Schema=ApproachPathInputV3Schema.omit({characte
   terminal:ApproachTerminalSchema.nullable().optional(),
   /** Awaiting an update from its producer (the owner record's `obsolete`): drawn grey, never preferred. */
   obsolete:ObsoleteSchema.optional(),
+  /** The owner approach record's unverified readings (2.6.2): its name, notes (description) or characteristics. */
+  verification:VerificationSchema.optional(),
 }).strict();
 export type ApproachPathRecordV3=z.infer<typeof ApproachPathRecordV3Schema>;
 export const SectorApproachV3Schema=z.object({sectorId:UuidSchema,approachId:UuidSchema,pathId:UuidSchema,
@@ -50,7 +53,9 @@ export const SectorApproachV3Schema=z.object({sectorId:UuidSchema,approachId:Uui
 export const ApproachRecordV3Schema=z.object({approachId:UuidSchema,name:OptionalPathNameSchema,parkingId:UuidSchema.nullable(),
   identityRevision:Revision,membershipRevision:Revision,segments:z.array(ApproachSegmentRecordSchema).min(1).max(2048),
   paths:z.array(ApproachPathRecordV3Schema).min(1).max(128),owners:z.array(SectorApproachV3Schema).min(1).max(4096),
-  retiredAt:IsoDateTimeSchema.optional()}).strict().superRefine((a,ctx)=>{
+  retiredAt:IsoDateTimeSchema.optional(),
+  /** The approach's name is an unverified reading (2.6.2): labelled "<name> · Unverified". */
+  unverifiedName:z.literal(true).optional()}).strict().superRefine((a,ctx)=>{
     const segments=new Map(a.segments.map(s=>[s.segmentId,s])),paths=new Map(a.paths.map(p=>[p.pathId,p]));
     const ownerKeys=a.owners.map(o=>`${o.sectorId}:${o.pathId}`);
     if(segments.size!==a.segments.length||paths.size!==a.paths.length||new Set(ownerKeys).size!==ownerKeys.length||

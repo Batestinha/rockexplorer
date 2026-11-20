@@ -7,6 +7,7 @@ import type {z} from 'zod';
 import {approachSectorArrival,pointReachesSector} from '../map/approach-clip.js';
 import {UnmappedAccessSchema} from './access-notes.js';
 import {approachGeometry,shownPreferred} from './access-presentation.js';
+import {fieldVerification} from './unverified.js';
 
 export const accessGroupId=(record:ClimbingRecord)=>record.access?.groupId??record.id;
 const currentMetadata=(r:ClimbingRecord)=>r.access?.basisRevision===r.revision?r.access:undefined;
@@ -58,6 +59,7 @@ export function projectAccess(records:readonly ClimbingRecord[],includeArchived=
       preferenceRevision:r.approachPreference?.revision??1,preferred:shownPreferred(r),
       ...(r.stage==='ARCHIVED'&&r.access?.retiredAt?{retiredAt:r.access.retiredAt}:{})}));
     approaches.push(ApproachRecordV3Schema.parse({approachId:id,name:first.name,parkingId:first.parkingId,identityRevision,membershipRevision,
+      ...(fieldVerification(first,'name')?{unverifiedName:true}:{}),
       segments,paths:paths.map(r=>{const meta=currentMetadata(r)?.path;
         const geometryRevision=meta?.geometryRevision??r.revision;
         const resolved=resolveApproachPathV3({segments},{segmentIds:r.segmentIds,terminal:r.approachTerminal}),sector=r.sectorId?all.get(r.sectorId):undefined;
@@ -75,19 +77,21 @@ export function projectAccess(records:readonly ClimbingRecord[],includeArchived=
           ...(sectorBindings?{sectorBindings}:{}),
           ...(()=>{const presented=approachGeometry(r,all);
             return {...(presented?{presentedCoordinates:presented.coordinates}:{}),terminal:r.approachTerminal??null};})(),
-          ...(r.obsolete?{obsolete:r.obsolete}:{}),
+          ...(r.obsolete?{obsolete:r.obsolete}:{}),...(r.verification?{verification:r.verification}:{}),
           ...(r.stage==='ARCHIVED'&&r.access?.retiredAt?{retiredAt:r.access.retiredAt}:{})};}),owners,
       ...(paths.every(r=>r.stage==='ARCHIVED')&&first.access?.retiredAt?{retiredAt:first.access.retiredAt}:{})}));
   }
   const parkings=records.filter(r=>r.kind==='PARKING'&&r.spatial.point&&(includeArchived||r.stage!=='ARCHIVED')).map(r=>
-    RockdevParkingRecordSchema.parse({parkingId:r.id,name:r.name,...(r.parkingEstimate?{estimated:true}:{}),...(r.obsolete?{obsolete:r.obsolete}:{}),location:r.spatial.point,notes:r.description,
+    RockdevParkingRecordSchema.parse({parkingId:r.id,name:r.name,...(r.parkingEstimate?{estimated:true}:{}),...(r.obsolete?{obsolete:r.obsolete}:{}),
+      ...(r.verification?{verification:r.verification}:{}),location:r.spatial.point,notes:r.description,
       provenance:r.access?.parking?.provenance??{source:'UNKNOWN'},placeIds:[...new Set([...r.sectorIds,...(r.parentId?[r.parentId]:[])])],aggregateRevision:r.revision,
       geometryRevision:currentMetadata(r)?.parking?.geometryRevision??r.revision,
       ...(r.access?.parking?.capacity?{capacity:r.access.parking.capacity}:{}),
       ...(r.stage==='ARCHIVED'&&r.access?.retiredAt?{tombstonedAt:r.access.retiredAt}:{})}));
   const active=records.filter(r=>includeArchived||r.stage!=='ARCHIVED');
   const mappedPaths=new Set(approaches.flatMap(a=>a.paths.map(p=>p.pathId)));
-  const description=(r:ClimbingRecord)=>({id:r.id,name:r.name,notes:r.description,sources:r.sources,...(r.obsolete?{obsolete:r.obsolete}:{})});
+  const description=(r:ClimbingRecord)=>({id:r.id,name:r.name,notes:r.description,sources:r.sources,...(r.obsolete?{obsolete:r.obsolete}:{}),
+    ...(r.verification?{verification:r.verification}:{})});
   const unmapped=UnmappedAccessSchema.parse({
     parkings:active.filter(r=>r.kind==='PARKING'&&!r.spatial.point).map(r=>({...description(r),placeIds:[...new Set([...r.sectorIds,...(r.parentId?[r.parentId]:[])])]})),
     approaches:active.filter(r=>r.kind==='APPROACH'&&!mappedPaths.has(r.id)).map(r=>({...description(r),sectorId:r.sectorId!,parkingId:r.parkingId,
