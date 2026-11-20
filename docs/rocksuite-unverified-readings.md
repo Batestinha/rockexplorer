@@ -1,7 +1,7 @@
 # Unverified readings (plan, 2026-11-20)
 
-Status: shape APPROVED by e7 (contract) and 032a79 (RockDB and Rockdev display), 2026-11-20. The markable field list
-waits for ingestion quality's census (step 0) before it is frozen. Owner and core side: a2. Nothing here is implemented
+Status: shape APPROVED by e7 (contract) and 032a79 (RockDB and Rockdev display), 2026-11-20. The markable field list is
+FROZEN after ingestion quality's census (step 0, done). Owner and core side: a2. Nothing here is implemented
 yet.
 
 ## Why
@@ -58,30 +58,23 @@ carry doubt to the owner:
 ]
 ```
 
-- `field` and `key` (PROPOSED: frozen only after ingestion quality's field census, see below):
+- `field` and `key` (FROZEN 2026-11-20 after ingestion quality's census):
   - `name`, `description`, `grade` (value and system together), `printedLabel`: no key. Any record kind that states
     them, access records included.
-  - `characteristics`: key = a characteristic key (`QUALITY`, `ROCK_TYPE`, `LANDING`, `MOVEMENT_STYLE`, `APPROACH_*`, …).
+  - `characteristics`: key = a characteristic key (`QUALITY`, `ROCK_TYPE`, `LANDING`, `MORPHO`, `APPROACH_*`, …).
   - `information`: key = `accessRules`, `history`, `equipment` or `descents`.
   - `roped`: key = a RopedClimb property (`protectionStyle`, `lengthMetres`, `boltCount`, `gearNotes`, `firstAscent`,
     `obligatoryGrade`, `aidGrade`, `seriousness`, `equipmentObservations`, `ropeLengthMetres`).
   - `cliff`: key = `heightMetres`, `aspectDegrees`, `notes` or `routeKinds`.
+  - `climb`: key = `locationHint` only. It is markable only when the climb has OTHER whereabouts: a cited point or
+    footprint (`hasClimbLocation` without the hint), or a delivered rock (`ownership: ROCK`). When the hint is the climb's
+    only whereabouts, a doubt about it is a doubt about where the climb is, a whole-record doubt. Such a delivery is
+    refused with reason `unverified_whereabouts` and stays held.
   - Route and pitch structure (`route`, `pitch`: pitches, belays) is structure and stays held.
 - Any other field or key refuses the delivery with 422 `climb_rules_refused`, reason `unverified_field_not_markable`.
-
-**Field census (e7's condition 1).** Ingestion quality maps every doubtful or settled-uncertain fact kind in the live
-census to a path above, and reports any kind with no path before core 2.6.0 freezes the schema. Proposed mapping for
-Ponta Atlântica set 2's kinds, to be confirmed by ingestion quality:
-
-| Rockingest fact | Path |
-|---|---|
-| quality | `characteristics[QUALITY]` |
-| rock_type | `characteristics[ROCK_TYPE]` |
-| grade_system | `grade` |
-| protection | `roped[protectionStyle]`, `roped[boltCount]` or `roped[gearNotes]`, whichever the fact fills |
-| opened_at / opened_by | `information[history]` (an OPENED event: `people`, `dateText`), or `roped[firstAscent]` if that is where the assembler writes it |
-| source_style | `roped[protectionStyle]` (sport/trad), `cliff[routeKinds]`, or `characteristics[MOVEMENT_STYLE]`, depending on what it means |
-| source_route_notes | `description` or `roped[gearNotes]` |
+- `description` is one text assembled from several facts (labelled "History: …", "Hazards: …", "Access: …"
+  paragraphs). v1 marks the whole text. The `note` names the doubtful part. Over-marking is the safe direction;
+  per-paragraph marks would need a schema change and are not in v1.
 - `reason`:
   - `SETTLED_UNREVIEWED`: a review-loop or budget root settled without a decision.
   - `DOUBTFUL`: automatic mode approved a fact the reading marked uncertain.
@@ -97,6 +90,36 @@ Ponta Atlântica set 2's kinds, to be confirmed by ingestion quality:
 
 No new route and no new envelope version: v2 readers that know the key accept it, and strict readers that don't refuse
 it. That is why readers ship first (see Order).
+
+### Field census
+
+Ingestion quality, 2026-11-20 ~15:05Z, read-only over all live sources. Full table with counts in
+`~/plans/unverified-markable-census-20261120.md` on the laptop. Paths are from climb-assembly at rockingest 4fa93cb.
+
+| Rockingest fact | Delivered path |
+|---|---|
+| name | `name` |
+| source_label | `printedLabel` |
+| grade, grade_system | `grade` |
+| description, hazard, access, history, source_description / access / hazard / notes | `description` (labelled paragraphs) |
+| opened_at, opened_by | `information[history]` (an OPENED event). NEVER `roped[firstAscent]`: opening or equipping is not evidence of a first ascent |
+| first_ascent | `roped[firstAscent]` and `information[history]` (FIRST_ASCENT) |
+| protection | `roped[gearNotes]`, roped climbs only; not delivered on area, cliff or sector subjects |
+| climbing_discipline (roped) | `roped[protectionStyle]` |
+| quality | `characteristics[QUALITY]` |
+| rock_type | `characteristics[ROCK_TYPE]` |
+| source_name_note | `characteristics[<the key it names>]` |
+| source_morpho, drying_time, seasonal_suitability | `characteristics[MORPHO / DRYING_TIME / SEASONAL_SUITABILITY]` |
+| location_description | `climb[locationHint]`, under the whereabouts condition above |
+
+Outside the list, and held as today:
+- subject_relation (`parentId`);
+- rock_photo, topo_line, topo_feature, topo_reference (`media`);
+- spatial_observation, map_position (position);
+- climbing_discipline on non-roped records (record kind).
+
+Not delivered at all, so no mark is needed: source_style, source_route_notes, climb_reference, status, source_grade,
+source_date and the other free-form source_* fields.
 
 ## Record: owner side
 
@@ -235,4 +258,5 @@ App-owned displays must use the same helper:
   unverified, and it is capped plain text.
 - No verified-only search filter in v1 (e7).
 - APPROACH and PARKING `name` and `description` are markable (032a79's question); their geometry and links are not.
-- The markable field list waits for ingestion quality's census (above) before it is frozen.
+- The markable field list is FROZEN after ingestion quality's census, with `climb[locationHint]` added under the
+  whereabouts condition, and a whole-text `description` mark in v1.
