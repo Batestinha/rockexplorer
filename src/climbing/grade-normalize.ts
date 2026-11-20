@@ -22,6 +22,10 @@ const PROJECT=/^(?:proj(?:\.|ecto|eto|ect)?)$/iu;
 export function isProjectGrade(grade:{value:string}|string|null|undefined):boolean{
   const value=typeof grade==='string'?grade:grade?.value;return Boolean(value&&PROJECT.test(value.trim()));
 }
+/** A stated grade that leads with the guide's project marker ("Proj. (8?)", "Projecto 7b?"): a project, whatever follows. */
+export function statesProject(value:string|null|undefined):boolean{
+  const first=value?.trim().split(/[\s(]/u)[0];return Boolean(first&&PROJECT.test(first));
+}
 const FONT_PART='[3-9](?:[abcABC])?[+-]?';
 const FONT=new RegExp(`^${FONT_PART}(?:/(?:${FONT_PART}|[abcABC]\\+?|\\+))*$`);
 const PAREN=/^(.*?)(\(.*\))$/s;

@@ -60,3 +60,23 @@ describe('records resolve to Font while the evidence keeps what was printed',()=
     expect(human.record.grade).toEqual(font('4+'));expect(human.corrections.grade).toEqual({system:'Font',value:'IV+'});
   });
 });
+
+describe('a project route or pitch reads "Proj", and the conversion keeps what the guide printed (2026-11-20)',()=>{
+  const problemFields=(()=>{const {id:_i,revision:_r,...fields}=problemCreationRecord(randomUUID(),randomUUID(),{
+    mutationId:randomUUID(),problemName:'Via',gradeSystem:'French',gradeValue:'6a',characteristics:[],observedAt:'2026-11-20T00:00:00Z'} as never);return fields;})();
+  const route=(value:string,system='French')=>({...problemFields,kind:'ROUTE' as const,grade:{system,value}});
+  const source=(fields:ReturnType<typeof route>)=>newSourceRecord(randomUUID(),{key:'rocksuite:4f643465-c4a3-40e7-9366-c5afbcea65b8:r',revision:1,withdrawn:false,claimIds:[],fields});
+  it('resolves every printed project marker to Proj',()=>{
+    for(const printed of ['Proj. (8?)','Proj','Proj.','Projecto 7b?','project','PROJETO']){
+      const state=source(route(printed));
+      expect(state.record.grade).toEqual({system:'UNSPECIFIED',value:'Proj'});
+      expect(state.record.gradeConversion).toEqual({source:{system:'French',value:printed},status:'UNRESOLVED',french:null,tableVersion:null,qualifiers:[]});
+      expect(state.contributions[0]!.fields.grade).toEqual({system:'French',value:printed});
+      expect(resolveRecordState(state)).toMatchObject({grade:{system:'UNSPECIFIED',value:'Proj'},gradeConversion:{source:{value:printed}}});
+    }
+  });
+  it('leaves ordinary route grades and words that only start like a marker alone',()=>{
+    expect(source(route('6a+')).record.grade).toEqual({system:'French',value:'6a+'});
+    for(const printed of ['Projeção','Projectile 6a','? Proj'])expect(source(route(printed)).record.grade?.value).not.toBe('Proj');
+  });
+});

@@ -322,6 +322,10 @@ export function validateCurrentClimbDelivery(raw:unknown):RockSuiteClimbDelivery
         const lines=r.segmentIds.map(id=>records.get(id)?.line?.coordinates).filter((l):l is [number,number][]=>Boolean(l&&l.length>=2));
         if(lines.length)require(r.approachPassages.every(p=>[p.position.point,p.position.bottom].every(point=>!point||
           lines.some(line=>(nearestOnLine(point,line)?.distance??Infinity)<=PASSAGE_WALK_METRES))),'approach_passage_off_walk');
+        // A passage's climbs (2.8.3) are climbs of this approach's sector; those this delivery carries are checked here, the
+        // owner checks the rest against its graph on write.
+        require(r.approachPassages.every(p=>(p.climbIds??[]).every(id=>{const climb=records.get(id);
+          return !climb||isClimb(climb.kind)&&Boolean(r.sectorId)&&climb.climb?.sectorId===r.sectorId;})),'approach_passage_climb_scope');
       }
       // Rules 6: a classification is optional (source-stated claims only); when present it stays bound to its evidence.
       if(r.approachClassification){

@@ -99,7 +99,7 @@ export function sourceAccessContributions(input:{key:string;sourceId:string;subj
     };
     if(fact.field==='served_by_parking')parking(ServedByParkingClaimSchema.parse(fact.value).parking);
     else{
-      const claim=ApproachClaimSchema.parse(fact.value),value=fields('APPROACH',claim.name??'Approach');
+      const claim=ApproachClaimSchema.parse(fact.value),value=fields('APPROACH',claim.name??'');
       value.parentId=input.parentId;value.sectorId=input.sectorId;value.description=claim.directions??'';
       value.sourceAccess={minutes:claim.minutes,metres:claim.metres,lineOrigin:claim.lineOrigin};
       value.parkingId=claim.parking?parking(claim.parking):null;
@@ -109,7 +109,7 @@ export function sourceAccessContributions(input:{key:string;sourceId:string;subj
         value.segmentIds=parts.map((part,index)=>{
           if(part.kind==='EXISTING')return part.segmentId;
           // The first new stretch keeps the identity an unsnapped import always had.
-          const segment=fields('PATH_SEGMENT',claim.name??'Approach segment'),network=routed(part.coordinates,index===0,index===parts.length-1);
+          const segment=fields('PATH_SEGMENT',claim.name??''),network=routed(part.coordinates,index===0,index===parts.length-1);
           segment.line={type:'LineString',coordinates:network?network.coordinates:part.coordinates};
           if(network)segment.pathSections=network.sections;
           return put(made++?`segment:${made-1}`:'segment',segment);

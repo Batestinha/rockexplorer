@@ -15,7 +15,7 @@ import {pathKey} from '../../../dist/climbing/unverified.js';
 import {routeOnBoulderWrite} from '../../../dist/climbing/rock-kind.js';
 import {ClimbingRecordSchema,RecordIdSchema,SourceReferenceSchema,assertClimbingGraph,type ClimbingRecord,type Visibility} from '../../../dist/climbing/model.js';
 import {servesParkingOnly} from '../../../dist/climbing/shared-parking.js';
-import {approachPassagesAllowed,passagesWrite} from './approach-passages-gate.js';
+import {approachPassagesAllowed,passageClimbScope,passagesWrite} from './approach-passages-gate.js';
 import {RecordStateSchema,contribute,markProducerUpdate,clearProducerMark,releaseProducerMarks,editRecord,observeRecord,problemLifecycle,orderPhotos,confirmRecord,newHumanRecord,newSourceRecord,canonicalValue,CoreConflict,withCompletionHold,
   MergeSchema,ClimbingCommandBatchSchema,mergeRecordStates,replaceRecordReferences,resolveRecordState,type Merge,type Contribution,type Edit,type Observe,type RecordState,type ClimbingCommandBatch} from '../../../dist/climbing/record-state.js';
 import {learningSupport} from '../../../dist/climbing/learning.js';
@@ -23,6 +23,7 @@ import {ClimbingExplorerIndex} from '../../../dist/climbing/explorer.js';
 import {ClimbingEvidenceSchema} from '../../../dist/climbing/evidence.js';
 import {canonicalHash} from './canonical-hash.js';
 import {assemblySnapshotTag} from './snapshot-tag.js';
+import {planRecordRepair,type RecordRepairKind} from './record-repairs.js';
 import {humanCorrectedPositions} from './corrected-positions.js';
 import {ClimbingReplicaSchema,CommunityReplicaV2Schema,type ClimbingReplicaConsumer} from '../../../dist/climbing/replica.js';
 import {MediaAttachSchema,MediaSnapshotContentSchema,type MediaSnapshotContent,type MediaSnapshotProof,type MediaAttach,type MediaProof} from '../../../dist/climbing/media.js';
@@ -850,6 +851,8 @@ export class ClimbingStore{
     // Technical passages (2.8.0) reach records only once every reader accepts them (approach-passages-gate.ts).
     const passages=approachPassagesAllowed()?undefined:passagesWrite(current,changed);
     if(passages)throw new CoreConflict('DELIVERY_CONFLICT','Technical passages wait until every reader accepts them: '+passages);
+    const scope=passageClimbScope(current,changed);
+    if(scope)throw new CoreConflict('DELIVERY_CONFLICT','A passage serves only climbs of its approach\'s sector: '+scope);
     const redirects=new Map<string,string>();
     const policy=(await client.query('SELECT policy FROM climbing.grouping_policy_revisions ORDER BY revision DESC LIMIT 1')).rows[0];
     if(policy&&!['CLIMB_DELIVERY','SOURCE_WITHDRAWAL','COMMUNITY_VOTE','FACILITY_DELIVERY'].includes(operation)){
@@ -1244,6 +1247,59 @@ export class ClimbingStore{
         [actor.id,mutationId,canonicalHash(request),JSON.stringify({mutationId,entries:plan.entries}),JSON.stringify(request)]);
       const at=await through();await client.query('COMMIT');
       return {mutationId,through:at,entries:plan.entries};
+    }catch(error){await client.query('ROLLBACK').catch(()=>undefined);throw error;}finally{client.release();}
+  }
+  /** One-off owner repairs (record-repairs.ts). `preview` plans on a read-only snapshot. `rehearse` applies inside the
+   * transaction, reads what changed and rolls back: the house proof that a preview writes nothing and the counts are right.
+   * `apply` re-plans under the write lock and writes only the reviewed plan (its sha256); an unchanged plan applied twice
+   * finds nothing left. Unnamed approaches need every reader on core 2.8.2: apply refuses without who checked them. */
+  recordRepair(kind:RecordRepairKind,options:{mode:'preview'|'rehearse'|'apply';expectedSha256?:string;readersChecked?:string}){
+    return this.serialPass(()=>this.recordRepairNow(kind,options));
+  }
+  private async recordRepairNow(kind:RecordRepairKind,options:{mode:'preview'|'rehearse'|'apply';expectedSha256?:string;readersChecked?:string}){
+    const writes=options.mode!=='preview';
+    if(options.mode==='apply'){
+      if(!/^[a-f0-9]{64}$/u.test(options.expectedSha256??''))throw Error('Apply names the reviewed plan sha256');
+      if(kind==='approach-placeholder-names'&&!/^\S+@\d{4}-\d{2}-\d{2}T\d{2}:\d{2}Z?\S*$/u.test(options.readersChecked??''))
+        throw Error('Unnamed approaches wait until every reader runs core 2.8.2: name who checked them (who@time)');
+    }
+    const client=await this.pool.connect();
+    try{
+      await client.query(writes?'BEGIN':'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');await client.query("SET LOCAL statement_timeout='60s'");
+      if(writes)await client.query("SELECT pg_advisory_xact_lock(hashtextextended('climbing:write',0))");
+      const counters=async()=>(await client.query(`SELECT (SELECT coalesce(max(sequence),0) FROM climbing.changes)::text sequence,
+        (SELECT count(*) FROM climbing.changes)::text changes,(SELECT count(*) FROM climbing.mutations)::text mutations,
+        (SELECT md5(string_agg(id||':'||revision,',' ORDER BY id)) FROM climbing.records) records`)).rows[0] as Record<string,string>;
+      const outside=async(ids:readonly string[])=>(await client.query(`SELECT md5(string_agg(id||':'||revision,',' ORDER BY id)) v
+        FROM climbing.records WHERE NOT (id=ANY($1::text[]))`,[ids])).rows[0].v as string;
+      const before=await counters();
+      const current=await this.loadGraph(client);
+      const touched=kind==='approach-placeholder-names'?new Set((await client.query<{id:string}>(`SELECT r.id FROM climbing.records r
+        WHERE r.state#>>'{record,kind}' IN ('APPROACH','PATH_SEGMENT') AND r.state#>>'{record,name}' IN ('Approach','Approach segment')
+          AND EXISTS(SELECT 1 FROM climbing.mutations m WHERE m.actor NOT LIKE 'service:%' AND m.request::text LIKE '%'||r.id||'%')`)).rows.map(row=>row.id)):new Set<string>();
+      const plan=planRecordRepair(kind,current,touched),ids=[...plan.changed.keys()].sort();
+      const planSha256=canonicalHash(plan.entries);
+      const response={kind,mode:options.mode,planSha256,records:plan.entries.length,excluded:plan.excluded,entries:plan.entries,
+        through:before.sequence,mutationId:null as string|null,rehearsal:null as Record<string,unknown>|null};
+      if(!writes||!plan.changed.size){await client.query('ROLLBACK');return response;}
+      if(options.mode==='apply'&&planSha256!==options.expectedSha256)throw Error('The repair changes differ from the reviewed preview; preview again');
+      const outsideBefore=await outside(ids);
+      const mutationId=randomUUID(),actor={id:`service:rockexplorer:${kind}`,decisionId:kind==='project-routes'?'user:proj-grade-20261110':'e7:approach-placeholder-20261120'};
+      // Like the obsolete pass: a correction of what the owner itself resolved, with no grouping, hierarchy or ancestry work.
+      await this.persistGraph(client,actor,mutationId,current,new Map(plan.changed),new Map(),'SOURCE_WITHDRAWAL');
+      const request={operation:kind==='project-routes'?'PROJECT_ROUTES':'APPROACH_PLACEHOLDER_NAMES',planSha256,
+        readersChecked:options.readersChecked??null,records:ids};
+      await client.query('INSERT INTO climbing.mutations(actor,mutation_id,request_sha256,response,request) VALUES($1,$2,$3,$4,$5)',
+        [actor.id,mutationId,canonicalHash(request),JSON.stringify({mutationId,planSha256,records:ids.length,excluded:plan.excluded}),JSON.stringify(request)]);
+      const after=await counters();
+      const revised=(await client.query<{id:string}>(`SELECT DISTINCT record_id id FROM climbing.changes WHERE sequence>$1::bigint ORDER BY 1`,[before.sequence])).rows.map(row=>row.id);
+      const proof={changesAdded:Number(after.changes)-Number(before.changes),mutationsAdded:Number(after.mutations)-Number(before.mutations),
+        revisedExactlyThePlan:canonicalValue(revised)===canonicalValue(ids),outsideUnchanged:(await outside(ids))===outsideBefore};
+      // After the rollback the counters must read as before (a delivery in between moves them; then rehearse again).
+      if(options.mode==='rehearse'){await client.query('ROLLBACK');const afterRollback=await counters();
+        return {...response,rehearsal:{...proof,before,afterRollback,unchangedAfterRollback:canonicalValue(afterRollback)===canonicalValue(before)}};}
+      if(!proof.revisedExactlyThePlan||!proof.outsideUnchanged)throw Error('The repair touched records outside its plan; nothing was written');
+      await client.query('COMMIT');return {...response,mutationId,through:after.sequence,rehearsal:proof};
     }catch(error){await client.query('ROLLBACK').catch(()=>undefined);throw error;}finally{client.release();}
   }
   /** rocksuite.climb-obsolete.v1: the producer announces that a release changes these climbs. Their current contributions

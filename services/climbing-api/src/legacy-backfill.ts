@@ -164,7 +164,7 @@ export function convertLegacyExports(rockdev:Export,rockdb:Export,snapshotId:str
     for(const segment of a.segments as Data[]){
       const pathSections=z.array(ApproachSectionSchema).parse(segment.sections);
       const coordinates=joinApproachCoordinates(pathSections.map(section=>section.coordinates));
-      const record={...base(segment.segmentId,'PATH_SEGMENT',a.name||'Approach segment'),revision:revision(segment.revision),
+      const record={...base(segment.segmentId,'PATH_SEGMENT',a.name||''),revision:revision(segment.revision),
         stage:row.retired_at?'ARCHIVED' as const:'DEVELOPMENT_ADVANCED' as const,line:{type:'LineString' as const,coordinates},pathSections};
       if(entries.has(record.id)){if(canonicalValue(fields(entries.get(record.id)!.state.record))!==canonicalValue(fields(record)))throw Error('Conflicting shared segment');}
       else add(record,[origin]);
@@ -175,7 +175,7 @@ export function convertLegacyExports(rockdev:Export,rockdb:Export,snapshotId:str
       if(active.length>1)throw Error('A complete legacy path has several owners; an explicit split is required');
       const owner=active[0]??all[0];if(!owner)throw Error('A legacy path has no owning sector');
       // A complete approach lives beside its owning sector, under the sector's area or region.
-      const record={...base(path.pathId,'APPROACH',a.name||'Approach'),parentId:accessParentId(owner.sectorId,id=>entries.get(id)?.state.record),sectorId:owner.sectorId,
+      const record={...base(path.pathId,'APPROACH',a.name||''),parentId:accessParentId(owner.sectorId,id=>entries.get(id)?.state.record),sectorId:owner.sectorId,
         parkingId:a.parkingId??null,segmentIds:path.segmentIds,description:path.notes??'',
         approachPreference:{preferred:owner.preferred??false,tier:owner.preferenceTier??null,revision:revision(owner.preferenceRevision)},
         revision:revision(path.geometryRevision,path.notesRevision,path.characteristicsRevision,a.membershipRevision,a.identityRevision),

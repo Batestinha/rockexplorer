@@ -2,7 +2,7 @@ import {currentDevelopmentStage} from './retired-stage.js';
 import {TopoPresentationSchema} from '../model.js';
 import {z} from 'zod';
 import {emptyFacility,FacilityDetailsSchema,FACILITY_PROPERTIES,type FacilityDetails,type FacilityProperty} from './facility.js';
-import {normalizeGrade} from './grade-normalize.js';
+import {normalizeGrade,statesProject,PROJECT_GRADE_VALUE} from './grade-normalize.js';
 import {convertRouteGrade} from './route-grades.js';
 import {isClimb,isRopedClimb} from './roped-model.js';
 import {RatingAuthoritySchema,resolveRatings,type RatingAuthority} from './ratings.js';
@@ -342,6 +342,10 @@ export function resolveClimbingGrade<T extends RecordFields>(fields:T):T{
   if(isRopedClimb(fields.kind)){
     const raw=fields.grade;
     if(!raw){const next={...fields};delete next.gradeConversion;return next;}
+    // A project route (user 2026-11-10 "introduce a Proj grade"; routes and pitches 2026-11-20): the guide's marker is the
+    // grade, as for problems. The conversion keeps the printed source ("Proj. (8?)"), so nothing the guide said is lost.
+    if(statesProject(raw.value))return {...fields,grade:{system:'UNSPECIFIED',value:PROJECT_GRADE_VALUE},
+      gradeConversion:{source:StatedGradeSchema.parse(raw),status:'UNRESOLVED',french:null,tableVersion:null,qualifiers:[]}};
     const gradeConversion=convertRouteGrade(raw);
     return {...fields,grade:gradeConversion.french?{system:'French',value:gradeConversion.french.value}:null,gradeConversion};
   }
