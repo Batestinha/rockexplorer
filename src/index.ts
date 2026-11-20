@@ -87,3 +87,4 @@ export {approachDerived,approachDisplayCharacteristics,type ApproachDerived,type
 export * from './UnverifiedPresentation.js';
 export {fieldVerification,pathKey,MARKABLE_FIELDS,type Verification,type VerificationEntry,type UnverifiedReason,type UnverifiedPath} from './climbing/unverified.js';
 export * from './ApproachPassages.js';
+export * from './climbing/approach-name.js';
