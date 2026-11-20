@@ -64,7 +64,9 @@ try{
     .parse(JSON.parse(await privateFile('CLIMBING_MEDIA_PROVIDERS_FILE')));
   // Obsolete records: the writers stay off until every reader accepts `record.obsolete` (the flip check).
   const obsolete=obsoleteRecordsEnabled(process.env);
-  const server=createClimbingServer({store,ready,tls,...(obsolete?{climbObsolete:store}:{}),
+  // Every serialized-response cache shares one byte budget (byte-cache.ts); the memory line below reports it.
+  const responseCache=new ByteBudgetCache(RESPONSE_CACHE_BYTES,RESPONSE_CACHE_ENTRY_BYTES);
+  const server=createClimbingServer({store,ready,tls,responseCache,...(obsolete?{climbObsolete:store}:{}),
     ...(approachNetwork?{approachEvidence:approachNetwork}:{}),
     mediaProof:new HttpMediaProof(mediaProviders),
     clients:ClientsSchema.parse(JSON.parse(await privateFile('CLIMBING_CLIENTS_FILE'))),
@@ -89,10 +91,12 @@ try{
   // Each approach's distance, steepness and exposure, and each sector's preferred approach, after the ends are stored.
   const stopDerivations=derivations?startApproachDerivations(pool,store,await terrainFromEnvironment(privateFile)):async()=>undefined;
   const stopIdentities=startIdentityMatching(store,()=>console.error(JSON.stringify({event:'climbing-identity-match-retained-for-retry'})));
-  // Memory trend for leak checks (11-20, before the derivations flip): one line every 10 minutes.
+  // Memory trend for leak checks (11-20): one line a minute (e7/b9), with the response caches' bytes, so a full cache is
+  // told apart from growth.
   const mib=(bytes:number)=>Math.round(bytes/1048576);
-  const memory=setInterval(()=>{const m=process.memoryUsage();console.log(JSON.stringify({event:'climbing-memory',uptimeMin:Math.round(process.uptime()/60),
-    rssMiB:mib(m.rss),heapUsedMiB:mib(m.heapUsed),heapTotalMiB:mib(m.heapTotal),externalMiB:mib(m.external)}));},600_000);memory.unref();
+  const memory=setInterval(()=>{const m=process.memoryUsage(),c=responseCache.stats();console.log(JSON.stringify({event:'climbing-memory',uptimeMin:Math.round(process.uptime()/60),
+    rssMiB:mib(m.rss),heapUsedMiB:mib(m.heapUsed),heapTotalMiB:mib(m.heapTotal),externalMiB:mib(m.external),
+    responseCacheMiB:mib(c.bytes),responseCacheEntries:c.entries,responseCacheByKind:Object.fromEntries(Object.entries(c.byKind).map(([k,v])=>[k,{entries:v.entries,MiB:mib(v.bytes)}]))}));},60_000);memory.unref();
   let closing:Promise<void>|undefined;const close=()=>closing??=(async()=>{clearInterval(memory);await stopMedia();await stopOutlines();await stopTerminals();await stopDerivations();obsoleteRecords?.stop();await stopIdentities();await server.close();await pool!.end();})();
   process.once('SIGTERM',()=>void close());process.once('SIGINT',()=>void close());
 }catch{await pool?.end();console.error(JSON.stringify({event:'climbing-startup-failed'}));process.exitCode=1;}
@@ -103,3 +107,4 @@ import {applySketchParkings} from './sketch-parkings.js';
 import {guideDrawingsEnabled} from './guide-drawings.js';
 import {applyApproachPassages} from './approach-passages-gate.js';
 import {applyViewChildDetails} from './view-child-details.js';
+import {ByteBudgetCache,RESPONSE_CACHE_BYTES,RESPONSE_CACHE_ENTRY_BYTES} from './byte-cache.js';

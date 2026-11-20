@@ -29,6 +29,8 @@ COPY --from=build --chown=62014:62014 /workspace/db/climbing/ db/climbing/
 ARG SOURCE_COMMIT
 ARG SOURCE_TREE
 LABEL org.opencontainers.image.revision=${SOURCE_COMMIT} de.topomare.source.tree=${SOURCE_TREE} de.topomare.service="rockexplorer-climbing"
+# The build names itself at runtime: an assembly snapshot's tag includes it, since a deploy may serialise differently.
+ENV ROCKSUITE_SOURCE_COMMIT=${SOURCE_COMMIT}
 USER 62014:62014
 RUN node --check services/climbing-api/dist/main.js && node --input-type=module -e "await import('./services/climbing-api/dist/store.js'); await import('./services/climbing-api/dist/server.js'); const fs=await import('node:fs/promises'); for(const file of await fs.readdir('db/climbing')) if(file.endsWith('.sql')) await fs.readFile('db/climbing/'+file,'utf8')"
 ENTRYPOINT ["node"]

@@ -22,6 +22,7 @@ import {learningSupport} from '../../../dist/climbing/learning.js';
 import {ClimbingExplorerIndex} from '../../../dist/climbing/explorer.js';
 import {ClimbingEvidenceSchema} from '../../../dist/climbing/evidence.js';
 import {canonicalHash} from './canonical-hash.js';
+import {assemblySnapshotTag} from './snapshot-tag.js';
 import {humanCorrectedPositions} from './corrected-positions.js';
 import {ClimbingReplicaSchema,CommunityReplicaV2Schema,type ClimbingReplicaConsumer} from '../../../dist/climbing/replica.js';
 import {MediaAttachSchema,MediaSnapshotContentSchema,type MediaSnapshotContent,type MediaSnapshotProof,type MediaAttach,type MediaProof} from '../../../dist/climbing/media.js';
@@ -553,7 +554,33 @@ export class ClimbingStore{
     const client=await this.pool.connect();
     try{
       await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+      const {result}=await this.buildAssemblySnapshot(client,sourceId);
+      await client.query('COMMIT');return result;
+    }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
+  }
+  /** The snapshot's tag (snapshot-tag.ts): a few indexed reads, no graph load. Inside a transaction it describes that snapshot. */
+  async assemblySnapshotTag(sourceId:string,client?:PoolClient):Promise<string>{
+    const db=client??this.pool;
+    const sequence=(await db.query('SELECT coalesce(max(sequence),0)::text sequence FROM climbing.changes')).rows[0].sequence as string;
+    const alias=(await db.query("SELECT count(*)::text count,coalesce(max(created_at),'epoch'::timestamptz)::text newest FROM climbing.aliases")).rows[0];
+    const heads=(await db.query('SELECT climb_id,revision,revision_id,operation,context_ids FROM climbing.climb_heads WHERE source_id=$1',[sourceId])).rows;
+    return assemblySnapshotTag({sourceId,changeSequence:sequence,aliasCount:alias.count,aliasNewest:alias.newest,heads});
+  }
+  /** The body and its tag from one REPEATABLE READ snapshot, with the phase times (ms) for the request log. */
+  async assemblySnapshotTagged(sourceId:string){
+    const client=await this.pool.connect();
+    try{
+      await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+      const tag=await this.assemblySnapshotTag(sourceId,client);
+      const {result,timings}=await this.buildAssemblySnapshot(client,sourceId);
+      await client.query('COMMIT');return {tag,value:result,timings};
+    }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
+  }
+  private async buildAssemblySnapshot(client:PoolClient,sourceId:string){
+    {
+      const t0=performance.now();
       const {states,aliases}=await this.sourceSnapshot(client);
+      const t1=performance.now();
       const selected=new Set([...states].filter(([,state])=>state.record.sources.some(s=>s.sourceId===sourceId)).map(([id])=>id));
       for(const [alias,id] of aliases)if(alias.startsWith(sourceId+':')||alias.includes(':'+sourceId+':'))selected.add(id);
       // Include independent siblings beneath every retained ancestor. Otherwise
@@ -567,6 +594,7 @@ export class ClimbingStore{
         for(const [,state] of states)if(state.record.stage!=='ARCHIVED'&&state.record.parentId&&selected.has(state.record.parentId))selected.add(state.record.id);
         if(selected.size>50000)throw Error('Climb assembly snapshot exceeds its record bound');
       }
+      const t2=performance.now();
       const heads=(await client.query('SELECT climb_id,revision,revision_id,operation,context_ids FROM climbing.climb_heads WHERE source_id=$1',[sourceId])).rows;
       // Boundary checks need unrelated neighbours too. Keep this read-only
       // inventory separate from source claims so it cannot be retired as context.
@@ -577,9 +605,15 @@ export class ClimbingStore{
         boundaryRecords,
         records:[...selected].flatMap(id=>{const s=states.get(id);return s?[{...s,
           independent:s.createdByHuman||Object.keys(s.corrections).length>0||s.contributions.some(c=>!c.withdrawn&&!isClimbSourceContribution(c.key,sourceId,c.fields))}]:[];}),heads,
-        imports:heads.filter(h=>h.operation==='UPSERT').flatMap(h=>{const r=states.get(h.climb_id)?.record;return r&&r.stage!=='ARCHIVED'?[{id:r.id,complete:isClimbComplete({...r,media:mediaForRecord(r,new Map([...states].map(([id,s])=>[id,s.record])))})}]:[];})};
-      await client.query('COMMIT');return result;
-    }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
+        imports:(()=>{
+          // One record map for every import (it was rebuilt per UPSERT head: 51 × 7,898 entries for one source).
+          let records:Map<string,ClimbingRecord>|undefined;
+          return heads.filter(h=>h.operation==='UPSERT').flatMap(h=>{const r=states.get(h.climb_id)?.record;if(!r||r.stage==='ARCHIVED')return [];
+            records??=new Map([...states].map(([id,s])=>[id,s.record]));
+            return [{id:r.id,complete:isClimbComplete({...r,media:mediaForRecord(r,records)})}];});})()};
+      const t3=performance.now(),ms=(a:number,b:number)=>Math.round(b-a);
+      return {result,timings:{loadMs:ms(t0,t1),closureMs:ms(t1,t2),assembleMs:ms(t2,t3),records:result.records.length,states:states.size}};
+    }
   }
   async acceptClimb(client:PoolClient,payload:RockSuiteClimbDelivery,released:readonly string[]){
     const {states:current,aliases}=await this.sourceSnapshot(client),changed=new Map<string,RecordState>(),adopted=new Map<string,string>();

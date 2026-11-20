@@ -1,7 +1,8 @@
 import {ClimbObsoleteRefusal} from './obsolete-records.js';
 import {EditorCommandV2Schema} from '../../../dist/climbing/record-state.js';
 import {isClimb} from '../../../dist/climbing/roped-model.js';
-import {createHash,timingSafeEqual} from 'node:crypto';
+import {createHash,randomUUID,timingSafeEqual} from 'node:crypto';
+import {ByteBudgetCache,RESPONSE_CACHE_BYTES,RESPONSE_CACHE_ENTRY_BYTES} from './byte-cache.js';
 import Fastify,{type FastifyReply,type FastifyRequest} from 'fastify';
 import {z,ZodError} from 'zod';
 import {ClimbingCredentialSchema,type ClimbingPermission} from '@topomare/climbing-authorization';
@@ -34,7 +35,7 @@ import {CommunityVoteEventV1Schema,ConsensusHistoryEventV1Schema} from '../../..
 
 export const ClientsSchema=z.array(z.object({id:z.enum(['rockdev','rockdb']),tokenSha256:z.string().regex(/^[a-f0-9]{64}$/u)}).strict())
   .min(1).max(2).refine(values=>new Set(values.map(v=>v.id)).size===values.length&&new Set(values.map(v=>v.tokenSha256)).size===values.length);
-export type CoreStore=Pick<ClimbingStore,'record'|'page'|'changes'|'create'|'edit'|'field'|'observe'|'attachMedia'|'merge'|'batch'|'access'|'explorer'|'evidence'|'replica'|'groupingPolicy'|'previewGrouping'|'applyGrouping'|'parentCandidates'|'sourceReview'|'sharing'|'correctedPositions'|'importFindings'|'assemblySnapshot'|'importSummary'>;
+export type CoreStore=Pick<ClimbingStore,'record'|'page'|'changes'|'create'|'edit'|'field'|'observe'|'attachMedia'|'merge'|'batch'|'access'|'explorer'|'evidence'|'replica'|'groupingPolicy'|'previewGrouping'|'applyGrouping'|'parentCandidates'|'sourceReview'|'sharing'|'correctedPositions'|'importFindings'|'assemblySnapshot'|'importSummary'>&Partial<Pick<ClimbingStore,'assemblySnapshotTag'|'assemblySnapshotTagged'>>;
 export const MaintenanceClientsSchema=z.array(z.object({id:z.enum(['rockdev-cache','rockdb-community']),tokenSha256:z.string().regex(/^[a-f0-9]{64}$/u)}).strict())
   .min(1).max(2).refine(values=>new Set(values.map(v=>v.id)).size===values.length&&new Set(values.map(v=>v.tokenSha256)).size===values.length);
 export const ProducerClientsSchema=z.array(z.object({id:z.enum(['rockingest','rockdev']),tokenSha256:z.string().regex(/^[a-f0-9]{64}$/u)}).strict())
@@ -54,8 +55,11 @@ export function createClimbingServer(input:{store:CoreStore;authorization:Author
   facilityIntake?:Pick<FacilityLedger,'receive'|'receipt'|'snapshot'>;
   /** Producer announcements (rocksuite.climb-obsolete.v1). Absent while obsolete records are off: the route answers 503. */
   climbObsolete?:Pick<ClimbingStore,'climbObsoleteNotice'>;
+  /** The byte budget every serialized-response cache shares (byte-cache.ts); main passes one so it can log its size. */
+  responseCache?:ByteBudgetCache;
   sourceIntake?:{clients:z.infer<typeof ProducerClientsSchema>;service:Pick<SourceIntake,'receive'>}}){
   const clients=ClientsSchema.parse(input.clients);
+  const responses=input.responseCache??new ByteBudgetCache(RESPONSE_CACHE_BYTES,RESPONSE_CACHE_ENTRY_BYTES);
   const producers=input.sourceIntake?ProducerClientsSchema.parse(input.sourceIntake.clients):[];
   const maintenance=input.maintenanceClients?MaintenanceClientsSchema.parse(input.maintenanceClients):[];
   if(maintenance.some(m=>[...clients,...producers].some(c=>c.tokenSha256===m.tokenSha256)))throw Error('Maintenance credentials must be distinct');
@@ -211,9 +215,25 @@ export function createClimbingServer(input:{store:CoreStore;authorization:Author
   if(input.climbIntake)server.post('/v1/climbing/climb-obsolete-notices',{bodyLimit:256*1024,onRequest:producerRequest('rockingest')},
     async(request,reply)=>input.climbObsolete?input.climbObsolete.climbObsoleteNotice(request.body):
       reply.code(503).send({error:'obsolete_records_disabled'}));
-  if(input.climbIntake)server.get('/v1/climbing/sources/:sourceId/assembly-snapshot',{onRequest:producerRequest('rockingest')},async request=>{
+  if(input.climbIntake)server.get('/v1/climbing/sources/:sourceId/assembly-snapshot',{onRequest:producerRequest('rockingest')},async(request,reply)=>{
     const {sourceId}=z.object({sourceId:z.string().uuid()}).strict().parse(request.params);
-    return input.store.assemblySnapshot(sourceId);
+    const store=input.store;if(!store.assemblySnapshotTag||!store.assemblySnapshotTagged)return store.assemblySnapshot(sourceId);
+    // A snapshot is ~10 MB built from the whole graph (~2 s). Its tag names everything the body depends on (snapshot-tag.ts):
+    // an unchanged tag is answered 304, or from the shared byte budget; only a new tag builds (a2, 2026-11-20).
+    const started=performance.now(),tag=await store.assemblySnapshotTag(sourceId),etag=`"${tag}"`,key=`snapshot:${sourceId}:`;
+    reply.header('etag',etag).header('cache-control','no-cache');
+    const log=(fields:Record<string,unknown>)=>request.log.info({event:'climbing-assembly-snapshot',sourceId,ms:Math.round(performance.now()-started),...fields});
+    const sent=String(request.headers['if-none-match']??'').split(',').map(value=>value.trim().replace(/^W\//u,''));
+    if(sent.includes(etag)){log({outcome:'not-modified'});return reply.code(304).send();}
+    let body=responses.get(key+tag);
+    if(body!==undefined){log({outcome:'cached',bytes:Buffer.byteLength(body)});return json(reply,body);}
+    const built=await store.assemblySnapshotTagged(sourceId),serializing=performance.now();
+    body=JSON.stringify(built.value);
+    // One body per source: a newer one replaces the last.
+    responses.deletePrefix(key);responses.set(key+built.tag,body);
+    if(built.tag!==tag)reply.header('etag',`"${built.tag}"`);
+    log({outcome:'built',bytes:Buffer.byteLength(body),...built.timings,serializeMs:Math.round(performance.now()-serializing)});
+    return json(reply,body);
   });
   // Rockingest-fed venues, relayed by RockDB with the producer's credential like climb deliveries.
   if(input.facilityIntake){
@@ -282,35 +302,36 @@ export function createClimbingServer(input:{store:CoreStore;authorization:Author
     return new ClimbingEditorBrowseIndex(index).page(query,digest);
   });
   // One places index per explorer snapshot, and the serialized pages and workspace it answers, so panning the editor
-  // map or reopening the workspace does not rebuild or re-serialize what the same snapshot already gave.
-  const editorPlaces=new WeakMap<object,{index:ClimbingEditorPlacesIndex;pages:Map<string,string>;workspace?:string}>();
+  // map or reopening the workspace does not rebuild or re-serialize what the same snapshot already gave. The bodies live
+  // in the shared byte budget under the snapshot's token (a replaced snapshot's pages age out of it).
+  const editorPlaces=new WeakMap<object,{index:ClimbingEditorPlacesIndex;token:string}>();
   const placesFor=(explorer:object)=>{let entry=editorPlaces.get(explorer);
-    if(!entry){entry={index:new ClimbingEditorPlacesIndex(explorer as ConstructorParameters<typeof ClimbingEditorPlacesIndex>[0]),pages:new Map()};editorPlaces.set(explorer,entry);}
+    if(!entry){entry={index:new ClimbingEditorPlacesIndex(explorer as ConstructorParameters<typeof ClimbingEditorPlacesIndex>[0]),token:randomUUID()};editorPlaces.set(explorer,entry);}
     return entry;};
   const json=(reply:FastifyReply,body:string)=>reply.type('application/json; charset=utf-8').send(body);
   server.get('/v1/climbing/editor/places',async(request,reply)=>{
     const auth=await authorize(request);if(auth.application!=='rockdev')throw new AuthorizationFailure(403);
     const query=ClimbingEditorPlacesQuerySchema.parse(request.query);
-    const places=placesFor(await input.store.explorer(auth.visibilities,query.archive!=='ACTIVE')),key=canonicalValue(query);
-    let body=places.pages.get(key);
+    const places=placesFor(await input.store.explorer(auth.visibilities,query.archive!=='ACTIVE')),key=`editor:${places.token}:${canonicalValue(query)}`;
+    let body=responses.get(key);
     if(body===undefined){
       body=JSON.stringify(places.index.page(query,digest));
       if(Buffer.byteLength(body)>30*1024*1024)throw new ClimbingExplorerBoundError('Editor map page exceeds its bound');
-      while(places.pages.size>=64)places.pages.delete(places.pages.keys().next().value!);
-      places.pages.set(key,body);
+      responses.set(key,body);
     }
     return json(reply,body);
   });
   server.get('/v1/climbing/editor/workspace',async(request,reply)=>{
     const auth=await authorize(request);if(auth.application!=='rockdev')throw new AuthorizationFailure(403);
     z.object({}).strict().parse(request.query);
-    const places=placesFor(await input.store.explorer(auth.visibilities,true));
-    if(places.workspace===undefined){
-      const body=JSON.stringify(places.index.workspace());
+    const places=placesFor(await input.store.explorer(auth.visibilities,true)),key=`workspace:${places.token}`;
+    let body=responses.get(key);
+    if(body===undefined){
+      body=JSON.stringify(places.index.workspace());
       if(Buffer.byteLength(body)>30*1024*1024)throw new ClimbingExplorerBoundError('Editor workspace exceeds its bound');
-      places.workspace=body;
+      responses.set(key,body);
     }
-    return json(reply,places.workspace);
+    return json(reply,body);
   });
   server.get('/v1/climbing/editor/sharing/:id',async request=>{
     const auth=await authorize(request);if(auth.application!=='rockdev')throw new AuthorizationFailure(403);
