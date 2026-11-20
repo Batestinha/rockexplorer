@@ -1,10 +1,15 @@
+import type {ReactNode} from 'react';
 import {Button,Descriptions,Space,Tag,Typography} from 'antd';
 import {RopedClimbSchema,RouteStructureSchema,CliffDetailsSchema} from './climbing/roped-model.js';
 import {RouteGradeConversionSchema} from './climbing/route-grades.js';
 import {useExplorerLanguage} from './ExplorerProvider.js';
 import {RopedSymbol} from './RopedSymbol.js';
+import {UnverifiedTag} from './UnverifiedPresentation.js';
+import {VerificationSchema,fieldVerification} from './climbing/unverified.js';
 
 type Item={id:string;kind:string;name:string;details:Record<string,unknown>};
+/** Which reading each shown measurement is, for its unverified mark. */
+const MARKED:Record<string,['roped'|'cliff',string]>={style:['roped','protectionStyle'],length:['roped','lengthMetres'],bolts:['roped','boltCount'],quickdraws:['roped','quickdrawCount'],rope:['roped','ropeLengthMetres'],gear:['roped','gearNotes'],fa:['roped','firstAscent'],obligatory:['roped','obligatoryGrade'],aid:['roped','aidGrade'],seriousness:['roped','seriousness'],height:['cliff','heightMetres'],aspect:['cliff','aspectDegrees'],notes:['cliff','notes']};
 /** The same measurements, pitch order and source-grade explanation in editor,
  * viewer, saved collections and offline downloads. Null is never zero. */
 export function RopedDetails({item,related=[],onSelect,section='all'}:{item:Item;related?:readonly Item[];onSelect?:(id:string)=>void;section?:'all'|'climbing'|'history'}){
@@ -12,9 +17,12 @@ export function RopedDetails({item,related=[],onSelect,section='all'}:{item:Item
  route=RouteStructureSchema.safeParse(item.details.route).data,cliff=CliffDetailsSchema.safeParse(item.details.cliff).data,
  conversion=RouteGradeConversionSchema.safeParse(item.details.gradeConversion).data;
  if(!['CLIFF','ROUTE','PITCH'].includes(item.kind))return null;
- if(section==='history')return roped?.firstAscent?<section aria-label={t('First ascent')}><h5>{t('First ascent')}</h5><p>{roped.firstAscent}</p></section>:null;
+ const verification=VerificationSchema.safeParse(item.details.verification).data;
+ // A marked reading carries "Unverified" beside its value (unverified readings, 2.6.0).
+ const mark=(field:'roped'|'cliff',key:string)=><UnverifiedTag entry={fieldVerification({verification},field,key)}/>;
+ if(section==='history')return roped?.firstAscent?<section aria-label={t('First ascent')}><h5>{t('First ascent')}</h5><p>{roped.firstAscent} {mark('roped','firstAscent')}</p></section>:null;
  const byId=new Map(related.map(r=>[r.id,r])),metres=(v:unknown)=>typeof v==='number'?`${v} m`:t('Not recorded');
- const fields=[...(roped?[{key:'style',label:t('Protection'),children:<Space><RopedSymbol protectionStyle={roped.protectionStyle}/>{t({SPORT:'Sport',TRAD:'Traditional',MIXED:'Mixed protection',UNKNOWN:'Not recorded'}[roped.protectionStyle])}</Space>},
+ const fields=([...(roped?[{key:'style',label:t('Protection'),children:<Space><RopedSymbol protectionStyle={roped.protectionStyle}/>{t({SPORT:'Sport',TRAD:'Traditional',MIXED:'Mixed protection',UNKNOWN:'Not recorded'}[roped.protectionStyle])}</Space>},
   {key:'length',label:t('Length'),children:metres(item.details.lengthMetres??roped.lengthMetres)},
   {key:'bolts',label:t('Bolts'),children:roped.boltCount??t('Not recorded')},
   ...(typeof roped.quickdrawCount==='number'?[{key:'quickdraws',label:t('Quickdraws'),children:roped.quickdrawCount}]:[]),
@@ -26,13 +34,14 @@ export function RopedDetails({item,related=[],onSelect,section='all'}:{item:Item
   ...(roped.seriousness?[{key:'seriousness',label:t('Seriousness / commitment'),children:roped.seriousness}]:[])]:[]),
   ...(cliff?[{key:'height',label:t('Height'),children:metres(cliff.heightMetres)},
    {key:'aspect',label:t('Aspect'),children:cliff.aspectDegrees===null?t('Not recorded'):`${cliff.aspectDegrees}°`},
-   ...(cliff.notes?[{key:'notes',label:t('Cliff notes'),children:cliff.notes}]:[])]:[])];
+   ...(cliff.notes?[{key:'notes',label:t('Cliff notes'),children:cliff.notes}]:[])]:[])] as {key:string;label:string;children:ReactNode}[])
+  .map(field=>{const path=MARKED[field.key];return path&&fieldVerification({verification},path[0],path[1])?{...field,children:<Space wrap>{field.children}{mark(path[0],path[1])}</Space>}:field;});
  return <section aria-label={t(item.kind==='CLIFF'?'Cliff details':'Route details')}>
   {fields.length?<Descriptions size="small" column={1} items={fields}/>:null}
   {conversion?<p><Typography.Text type="secondary">{t('Source grade')}: {conversion.source.system} {conversion.source.value}
     {conversion.status==='CONVERTED'?` · ${t('Approximate French equivalent')}: ${conversion.french?.value}`:conversion.status==='UNRESOLVED'?` · ${t('Conversion unavailable')}`:''}
   </Typography.Text></p>:null}
-  {roped?.equipmentObservations.length?<><Typography.Title level={5}>{t('Equipment observations')}</Typography.Title>
+  {roped?.equipmentObservations.length?<><Typography.Title level={5}>{t('Equipment observations')} {mark('roped','equipmentObservations')}</Typography.Title>
     <ul>{roped.equipmentObservations.map((o,i)=><li key={i}><time dateTime={o.observedAt}>{o.observedAt.slice(0,10)}</time> — {o.note}</li>)}</ul></>:null}
   {route?<>
     {route.startDirections?<><Typography.Title level={5}>{t('Route start')}</Typography.Title><p style={{whiteSpace:'pre-wrap'}}>{route.startDirections}</p></>:null}

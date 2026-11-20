@@ -504,3 +504,7 @@
 .legend-help-popup { position:fixed; z-index:2000; box-sizing:border-box; width:max-content; max-width:min(320px,calc(100vw - 16px)); padding:10px 12px; border:1px solid; border-radius:8px; font:14px/1.5 system-ui,sans-serif; overflow-wrap:anywhere; }
 .legend-label-help { display:inline-flex; align-items:center; gap:4px; min-width:0; }
 .legend-caption { margin:4px 0; font-size:13px; color:var(--rd-secondary); }
+/* Unverified readings (2.6.0): the same "Unverified" wording as an unverified connector, dashed like it. */
+.rockexplorer-unverified-tag{border-style:dashed;border-color:#9a6b00;color:#7a5300;background:transparent}
+.rockexplorer-unverified-notes ul{margin:0;padding-left:1.2em}
+.rockexplorer-unverified-notes q{font-style:italic}

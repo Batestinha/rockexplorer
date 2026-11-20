@@ -776,4 +776,14 @@ export const portuguese:Record<string,string>={
   "Its producer announced an update.": "O produtor anunciou uma atualização.",
   "Read by the retired import pipeline. The current import has not delivered it again yet, so it may be out of date.": "Lido pela antiga cadeia de importação. A importação atual ainda não o voltou a entregar, por isso pode estar desatualizado.",
   "Since {date}": "Desde {date}",
+  // Unverified readings (2.6.0, user decision 2026-11-20).
+  "Some details are not verified: {fields}": "Alguns dados não estão verificados: {fields}",
+  "Rockingest could not confirm this reading in the guide": "O Rockingest não conseguiu confirmar esta leitura no guia",
+  "Read from the guide with doubts, not yet reviewed": "Lido do guia com dúvidas, ainda não revisto",
+  "Unverified readings": "Leituras não verificadas",
+  "Name": "Nome",
+  "Description": "Descrição",
+  "Printed number": "Número impresso",
+  "Route kinds": "Tipos de via",
+  "Whereabouts": "Localização descrita",
 };

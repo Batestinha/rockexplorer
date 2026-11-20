@@ -133,7 +133,7 @@ export function MapView(props:MapViewProps){
     // Obsolete records are drawn unless the person chose to hide them ("Show obsolete records" in the legend).
     const showObsolete=showObsoleteRecords();
     const features=showObsolete?placeData.current.data:withoutObsoleteFeatures(placeData.current.data);
-    installPlaceLayers(instance,features);setMapSourceData(instance.getSource('rockdev-places') as GeoJSONSource,features);
+    installPlaceLayers(instance,features,t('Unverified'));setMapSourceData(instance.getSource('rockdev-places') as GeoJSONSource,features);
     updateContainerFootprints(instance,showObsolete?p.footprints??[]:(p.footprints??[]).filter(footprint=>!footprint.place.obsolete),p.containerColors);
     updateOverlapFan(instance,p.fanNode);
     const shownAccess=p.access??{parkings:[],lines:[]};

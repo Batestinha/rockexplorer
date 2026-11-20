@@ -81,3 +81,6 @@ export {mediaViews,type PublishedMedia} from './climbing/media-views.js';
 export {shownPreferred} from './climbing/access-presentation.js';
 export {orderedAccessLines} from './map/access-presentation.js';
 export {approachDerived,approachDisplayCharacteristics,type ApproachDerived,type ApproachDerivedCharacteristic} from './climbing/approach-display.js';
+// Unverified readings (2.6.0): one decision (fieldVerification) and one tag for every app-owned display.
+export * from './UnverifiedPresentation.js';
+export {fieldVerification,pathKey,MARKABLE_FIELDS,type Verification,type VerificationEntry,type UnverifiedReason,type UnverifiedPath} from './climbing/unverified.js';

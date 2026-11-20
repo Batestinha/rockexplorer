@@ -1564,6 +1564,47 @@ by 18 m with every rating UNKNOWN. Praia da Adraga's guide gives the parking and
      Arribas Direitas, Praia da Aroeira and Praia da Adraga, on desktop and phone.
 - **Rollout.** Core, owner and the apps' vendoring; no migration.
 
+## Unverified readings: marked, never shown as verified — 2026-11-20 (2.6.0)
+
+The user, 2026-11-20 ~13:15Z ("Hold until marked"): readings Rockingest could not verify (settled review-loop or budget
+roots, doubtful facts automatic mode would approve) must not reach the apps as plain values. They wait in Rockingest until
+the owner and both apps can mark them, then flow automatically, marked. Design, census and decisions:
+[rocksuite-unverified-readings.md](rocksuite-unverified-readings.md) (rockexplorer#142, approved by e7 and 032a79).
+
+What changed:
+- **Wire (additive, source-contribution.v2).** A delivered record may carry `unverified: [{field, key?, reason, note?}]`
+  beside `assertedFields`. Markable (frozen after ingestion quality's census): `name`, `description`, `grade`,
+  `printedLabel`, `characteristics[key]`, `information[key]`, `roped[key]`, `cliff[key]`, `climb[locationHint]`.
+  `reason` is `SETTLED_UNREVIEWED` or `DOUBTFUL`; `note` is ≤200 characters, one line. Rules refusals (422
+  `climb_rules_refused`): `unverified_field_not_markable`, `unverified_field_not_stated`, `unverified_path_repeated`,
+  `unverified_whereabouts` (a whereabouts text with no other whereabouts is a whole-record doubt and stays held). Geometry,
+  position and identity are never markable.
+- **Record (owner-issued).** `record.verification.unverified[]` names each SHOWN value that is an unverified reading, with
+  its reason, sources, since when and note (`deriveVerification`, called from `resolveRecordState`). A path is not marked
+  when another reading is shown, an independent contribution states the same value unmarked, a person corrected the field,
+  a person confirmed exactly this value, or votes decide the grade or quality. Sources and editors cannot state it.
+  The stored contribution keeps when the owner first received each mark (`since`), across re-deliveries.
+- **CONFIRM** (`rocksuite.editor-command.v2`): `{operation:'CONFIRM', id, expectedRevision, paths}`. It binds a
+  confirmation to the shown value's hash (`sha256Hex(canonicalValue(value))`, synchronous, identical in the browser and
+  the owner). It lapses when a source later delivers another value, and it never freezes the value. Permission
+  `rockdev.curate`; online only. Grades and quality, which people cannot correct, are cleared this way, by a re-delivery
+  without the mark, or by a vote consensus.
+- **Presentation (core).** `fieldVerification(record, field, key?)` decides, and `<UnverifiedTag/>` shows "Unverified" /
+  "Não verificado" with the reason as its tooltip. Core shows it beside a marked name and grade (record header, list rows,
+  listed children), description, ratings, characteristics, information, roped and cliff details, approach and parking
+  cards, and the whereabouts text. `<UnverifiedSummary/>` opens the details ("Alguns dados não estão verificados: …"), and
+  `<UnverifiedNotes/>` lists the reasons and the producer's note in the sources. A map label whose name is marked reads
+  "<name> · Não verificado".
+- **Adapters.** Map `item.details.unverifiedName` to the place's `unverifiedName`, and `item.details.verification` to the
+  list node's `verification`. Any app-owned display of a markable value uses `fieldVerification` and `UnverifiedTag`.
+  Rockdev's editor sends CONFIRM (unavailable offline).
+- **Owner.** `CLIMBING_UNVERIFIED_READINGS` is off by default. While off, a delivery carrying `unverified` is refused with 422
+  `unverified_readings_disabled` before any proof or write, so Rockingest keeps holding it. It switches on as
+  `on:readers-checked:<who>@<time>` once every reader runs 2.6.0: RockDB relay and catalog, Rockdev replica, offline
+  vaults and editor, and the Rockingest assembler bundle. Rockdev web must have been live a few days first, for saved
+  offline vaults. The operator `unverified-audit` (read-only) checks stored marks against the rules and a marking source,
+  counts them by path, reason and source, and exits 1 on a mismatch.
+
 ## Approach borders: drawn only as stored, audited — 2026-11-20 (2.5.1)
 
 The user, via e7, on Ponta Atlântica (RockDB, 2026-11-20): "these approaches doesnt seem to have been duely verified". A

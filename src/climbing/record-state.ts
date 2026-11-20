@@ -17,6 +17,9 @@ import {PositionCommandSchema,StageCommandSchema,GeometryCommandSchema,ReparentC
 import {ClimbingRecordSchema,RecordFieldsSchema,EditableRecordFieldsSchema,RecordIdSchema,RecordPatchSchema,RevisionSchema,
   PointSchema,PolygonSchema,DevelopmentStageSchema,type ClimbingRecord,type RecordFields,type RecordPatch,type Obsolete} from './model.js';
 import {isLegacyContribution,ProducerMarkSchema,type ProducerMark} from './obsolete.js';
+import {canonicalValue} from './canonical-value.js';
+import {ConfirmationSchema,StoredUnverifiedReadingSchema,UnverifiedPathSchema,confirmationValueSha256,deriveVerification,fieldVerification,pathKey,
+  unverifiedPathIssue,type Confirmation,type MarkableField,type MarkingClaim} from './unverified.js';
 
 const FieldSchema=EditableRecordFieldsSchema.keyof();
 export const ContributionSchema=z.object({
@@ -24,6 +27,8 @@ export const ContributionSchema=z.object({
   fields:RecordFieldsSchema,claimIds:z.array(RecordIdSchema).max(4096),
   publicationDate:PublicationDateSchema.nullable().optional(),
   assertedFields:z.array(RecordFieldsSchema.keyof()).max(100).optional(),
+  /** The producer's unverified readings for this contribution, with when the owner first received each mark. */
+  unverified:z.array(StoredUnverifiedReadingSchema).min(1).max(100).optional(),
 }).strict();
 export type Contribution=z.infer<typeof ContributionSchema>;
 /** Historical snapshots predate public records. Decode their obsolete access
@@ -66,7 +71,9 @@ export type RecordState={record:ClimbingRecord;createdByHuman:boolean;generatedB
   * facility correction (a person-created venue, or a correction from before 2026-11-19): the whole correction wins. */
  facilityCorrections?:FacilityProperty[]|undefined;
  /** Producer announcements on current contributions (rocksuite.climb-obsolete.v1), cleared by the next delivery. */
- producerMarks?:ProducerMark[]|undefined};
+ producerMarks?:ProducerMark[]|undefined;
+ /** People's confirmations of unverified shown values (Rockdev CONFIRM), each bound to the value it confirmed. */
+ confirmations?:Confirmation[]|undefined};
 export const RecordStateSchema:z.ZodType<RecordState,z.ZodTypeDef,unknown>=z.preprocess(publicRecordState,z.object({
   record:ClimbingRecordSchema,createdByHuman:z.boolean(),
   ratingAuthority:RatingAuthoritySchema.optional(),startingGrade:StatedGradeSchema.nullable().optional(),
@@ -85,6 +92,7 @@ export const RecordStateSchema:z.ZodType<RecordState,z.ZodTypeDef,unknown>=z.pre
   pendingCompletion:z.object({requestId:z.string().uuid()}).strict().optional(),
   facilityCorrections:z.array(FacilityDetailsSchema.innerType().keyof()).max(32).optional(),
   producerMarks:z.array(ProducerMarkSchema).max(4096).optional(),
+  confirmations:z.array(ConfirmationSchema).max(100).optional(),
 }).strict());
 const validateEdit=(edit:{patch:RecordPatch;reset:(keyof RecordFields)[]},ctx:z.RefinementCtx)=>{
   if(!Object.keys(edit.patch).length&&!edit.reset.length)ctx.addIssue({code:'custom',message:'An edit must change a field'});
@@ -114,6 +122,9 @@ export const ClimbingCommandSchema=z.discriminatedUnion('operation',[
   z.object({operation:z.literal('CREATE'),record:ClimbingRecordSchema}).strict(),
   z.object({operation:z.literal('EDIT'),id:RecordIdSchema,edit:EditSchema.innerType().omit({mutationId:true}).superRefine(validateEdit)}).strict(),
   z.object({operation:z.literal('OBSERVE'),id:RecordIdSchema,observation:ObserveSchema.omit({mutationId:true})}).strict(),
+  /** A person confirms unverified shown values without changing them (rocksuite.editor-command.v2, 2.6.0). */
+  z.object({operation:z.literal('CONFIRM'),id:RecordIdSchema,expectedRevision:RevisionSchema,
+    paths:z.array(UnverifiedPathSchema).min(1).max(100)}).strict(),
   PositionCommandSchema,StageCommandSchema,GeometryCommandSchema,ReparentCommandSchema,RadiusCommandSchema,CreatePlaceCommandSchema,
   ProblemLifecycleCommandSchema,PhotoOrderCommandSchema,
 ]);
@@ -129,11 +140,7 @@ export const MergeSchema=z.object({mutationId:z.string().uuid(),sourceId:RecordI
 export type Merge=z.infer<typeof MergeSchema>;
 
 /** Stable serialization for equality, idempotency and change detection. */
-export function canonicalValue(value:unknown):string{
-  if(value===null||typeof value!=='object')return JSON.stringify(value)??'null';
-  if(Array.isArray(value))return '['+value.map(canonicalValue).join(',')+']';
-  return '{'+Object.keys(value).sort().map(key=>JSON.stringify(key)+':'+canonicalValue((value as Record<string,unknown>)[key])).join(',')+'}';
-}
+export {canonicalValue} from './canonical-value.js';
 export class CoreConflict extends Error{
   constructor(readonly code:'REVISION_CONFLICT'|'DELIVERY_CONFLICT'|'SOURCE_REVISION_CONFLICT',message:string){super(message);}
 }
@@ -155,6 +162,18 @@ function activeSourceEditions(state:RecordState):Contribution[]{
   const current=state.contributions.filter(c=>!c.withdrawn),keys=new Set(current.map(c=>c.key));
   return [...current,...(state.priorEditions??[]).filter(c=>keys.has(c.key)&&!c.withdrawn)]
     .sort((a,b)=>a.key.localeCompare(b.key)||b.revision-a.revision);
+}
+/** The source a contribution belongs to: the RockSuite key names it, otherwise the contribution's stated source. */
+const contributionSourceId=(c:Contribution)=>/^rocksuite(?:-facility)?:([0-9a-f-]{36}):/u.exec(c.key)?.[1]??c.fields.sources[0]?.sourceId??'unknown';
+/** Marks the shown values that are unverified readings (deriveVerification) and validates the record. Grades compare in
+ * the owner's normalized spelling, as the record shows them. */
+function verified(state:RecordState,active:readonly Contribution[],record:Record<string,unknown>):ClimbingRecord{
+  const claims:MarkingClaim[]=active.map(c=>({key:c.key,sourceId:contributionSourceId(c),assertedFields:c.assertedFields,unverified:c.unverified,
+    fields:c.fields.grade?{...c.fields,grade:resolveClimbingGrade(c.fields).grade}:c.fields}));
+  const verification=claims.some(c=>c.unverified?.length)?deriveVerification({record:record as ClimbingRecord,claims,
+    corrections:state.corrections,confirmations:state.confirmations}):undefined;
+  const {verification:_previous,...rest}=record;
+  return ClimbingRecordSchema.parse(verification?{...rest,verification}:rest);
 }
 export function resolveRecordState(state:RecordState):ClimbingRecord{
   const current=state.contributions.filter(c=>!c.withdrawn).sort((a,b)=>a.key.localeCompare(b.key));
@@ -250,6 +269,8 @@ export function resolveRecordState(state:RecordState):ClimbingRecord{
   // Only the owner marks a record obsolete; sources and people cannot state it. An archived record is retired instead.
   const obsolete=fields.stage==='ARCHIVED'?undefined:obsoleteStatus(state);
   if(obsolete)fields.obsolete=obsolete;else delete fields.obsolete;
+  // Only the owner marks unverified shown values, from the final record (verified below).
+  delete fields.verification;
   if(isClimb(fields.kind)){
     // Ordinary factual corrections cannot become subjective ratings. The
     // dedicated starting grade exists only for a human-created climb.
@@ -258,14 +279,14 @@ export function resolveRecordState(state:RecordState):ClimbingRecord{
     const sourceQuality=stated?.characteristics.find(value=>value.key==='QUALITY')?.value??null;
     const ratings=resolveRatings({kind:fields.kind,createdByHuman:state.createdByHuman,baseline:normalized.grade,
       sourceQuality,authority:state.ratingAuthority});
-    return ClimbingRecordSchema.parse({...normalized,grade:ratings.grade.value,ratings,
+    return verified(state,active,{...normalized,grade:ratings.grade.value,ratings,
       characteristics:[...normalized.characteristics.filter(value=>value.key!=='QUALITY'),
         ...(ratings.quality.value!==null?[{key:'QUALITY',valueSchemaVersion:1,value:{stars:ratings.quality.value,outOf:3}}]:
           ratings.quality.status==='UNSCALED'&&sourceQuality?[{key:'QUALITY',valueSchemaVersion:1,value:sourceQuality}]:[])],
       id:state.record.id,revision:state.record.revision+1});
   }
   delete fields.ratings;
-  return ClimbingRecordSchema.parse({...resolveClimbingGrade(fields),id:state.record.id,revision:state.record.revision+1});
+  return verified(state,active,{...resolveClimbingGrade(fields),id:state.record.id,revision:state.record.revision+1});
 }
 /** People's gym corrections win for the properties they changed (user decision 2026-11-19: Rockdev corrections still
  * win over everything); every other property follows the sources. A person's verification and a checked reading are
@@ -455,6 +476,25 @@ export function editRecord(state:RecordState,input:Edit,verifiedMedia:readonly C
     assertClimbingCharacteristics(record.kind,record.characteristics);
   return {...next,record};
 }
+/** Rockdev CONFIRM: a person states that unverified shown values are right. Each confirmation binds to the value shown
+ * now, so it lapses if a source later delivers another; it never freezes the value, unlike a correction. Online only:
+ * it needs the current revision. Grades and quality, which people cannot correct, are confirmed this way too. */
+export function confirmRecord(state:RecordState,input:{expectedRevision:number;paths:readonly {field:string;key?:string|undefined}[]},
+  actorId:string,at:string):RecordState{
+  if(input.expectedRevision!==state.record.revision)throw new CoreConflict('REVISION_CONFLICT','The record changed; compare the confirmed values with its current revision');
+  const keys=input.paths.map(pathKey);
+  if(new Set(keys).size!==keys.length)throw new CoreConflict('DELIVERY_CONFLICT','Confirm each value once');
+  const confirmed=input.paths.map(path=>{
+    if(unverifiedPathIssue(path)||!fieldVerification(state.record,path.field as MarkableField,path.key))
+      throw new CoreConflict('DELIVERY_CONFLICT','Only a shown unverified value can be confirmed: '+pathKey(path));
+    const valueSha256=confirmationValueSha256(state.record,path)!;
+    return ConfirmationSchema.parse({field:path.field,...(path.key!==undefined?{key:path.key}:{}),valueSha256,actorId,at});
+  });
+  // A newer confirmation of a path replaces the older one; confirmations of values no longer shown have lapsed.
+  const kept=(state.confirmations??[]).filter(c=>!keys.includes(pathKey(c))&&confirmationValueSha256(state.record,c)===c.valueSha256);
+  const next={...state,confirmations:[...kept,...confirmed].slice(-100)};
+  return {...next,record:resolveRecordState(next)};
+}
 export function observeRecord(state:RecordState,input:Observe,actorId:string,recordedAt:number,evidenceId:string):RecordState{
   const request=ObserveSchema.parse(input),value=request.observation;
   if(!['BOULDER','CLIFF','AREA','SECTOR'].includes(state.record.kind))
@@ -490,7 +530,7 @@ export function mergeRecordStates(target:RecordState,source:RecordState,input:Me
   for(const [field,value] of Object.entries(source.corrections)){
     const key=field as keyof RecordFields;
     // Owner-written fields are never a person's correction to carry over (obsolete is the owner's mark).
-    if(key==='visibility'||key==='ratings'||key==='sourceResolution'||key==='obsolete')continue;
+    if(key==='visibility'||key==='ratings'||key==='sourceResolution'||key==='obsolete'||key==='verification')continue;
     if(Object.hasOwn(corrections,key)&&canonicalValue(corrections[key])!==canonicalValue(value)&&!request.choices[key])
       throw new CoreConflict('DELIVERY_CONFLICT','A merge must resolve conflicting human field: '+key);
     if(!Object.hasOwn(corrections,key)||request.choices[key]==='SOURCE')corrections[key]=value;
@@ -523,6 +563,9 @@ export function mergeRecordStates(target:RecordState,source:RecordState,input:Me
       const marks=[...target.producerMarks??[],...source.producerMarks??[]].filter(m=>kept.has(m.key)&&!kept.get(m.key)!.withdrawn);
       const merged=new Map<string,ProducerMark>();for(const mark of marks){const previous=merged.get(mark.key);merged.set(mark.key,previous?joinMarks(previous,mark):mark);}
       return merged.size?{producerMarks:[...merged.values()].sort((a,b)=>a.key.localeCompare(b.key))}:{};})(),
+    // People's confirmations move with the identity; each still holds only while its value is the one shown.
+    ...((target.confirmations?.length||source.confirmations?.length)?{confirmations:[...new Map([...source.confirmations??[],...target.confirmations??[]]
+      .map(c=>[pathKey(c)+'\0'+c.valueSha256,c])).values()].slice(-100)}:{}),
     corrections:RecordFieldsSchema.partial().strict().parse(corrections),contributions:[...contributions.values()],
     priorEditions:retainedEditions([...contributions.values()],[...target.priorEditions??[],...source.priorEditions??[],...target.contributions,...source.contributions])};
   return {...next,record:resolveRecordState(next)};

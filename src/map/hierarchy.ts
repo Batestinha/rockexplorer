@@ -24,6 +24,8 @@ export type HierarchyPlace={placeId:string;parentPlaceId:string|null;name:string
   veryRough?:boolean|undefined;
   /** Awaiting an update from its producer (the record's `obsolete`): shown faded with a clock badge, outline grey. */
   obsolete?:boolean|undefined;
+  /** Its name is an unverified reading (details.unverifiedName): the label reads "<name> · Unverified". */
+  unverifiedName?:boolean|undefined;
   /** Its country and region (useAdministrativePlaces): at far zooms the map collapses into these. */
   administrative?:AdministrativeAssignment|undefined};
 export type MapNodeV1={key:string;point:[number,number];bounds:[[number,number],[number,number]];containerBounds?:[[number,number],[number,number]];immediateMemberCount:number;underlyingPlaceCount:number;children:{key:string;placeId:string;name:string;kind:PlaceKind;point:[number,number];underlyingPlaceCount:number;family?:MarkerFamily}[];nextExpansionZoom:number|null}&({kind:'PLACE';placeId:string}|{kind:'COUNT_GROUP';

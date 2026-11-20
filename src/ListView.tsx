@@ -6,6 +6,8 @@ import {explorerTree,type ExplorerNode,type ExplorerListMode,type ExplorerSort,t
 import {useExplorerLanguage} from './ExplorerProvider.js';
 import {PlaceSymbol} from './PlaceSymbol.js';
 import {RopedSymbol} from './RopedSymbol.js';
+import {UnverifiedTag} from './UnverifiedPresentation.js';
+import {fieldVerification} from './climbing/unverified.js';
 
 export type ListViewProps={
   nodes:readonly ExplorerNode[]|undefined;mode:ExplorerListMode;sort:ExplorerSort;
@@ -37,6 +39,7 @@ export function ListView(props:ListViewProps){
     {node.kind==='CLIMBING_FACILITY'?<PlaceSymbol kind="CLIMBING_FACILITY" facility={node.facility} size={32}/>:null}
     {node.thumbnail?<Image width={56} height={42} style={{objectFit:'cover'}} src={node.thumbnail.url} alt={node.thumbnail.alt}/>:null}
     <Button type="link" aria-current={selected(node)?'true':undefined} onClick={()=>props.onOpen(node)}>{node.name}</Button>
+    <UnverifiedTag entry={fieldVerification(node,'name')} subject={t('Name')}/>
     <Tag>{t(node.kind==='CLIMBING_FACILITY'?'Climbing Gym':node.kind.toLowerCase().replaceAll('_',' '))}</Tag>{badges(node)}
   </Space>;
   const renderTree=(item:ExplorerTreeItem,depth=0):ReactNode=>{
@@ -53,7 +56,7 @@ export function ListView(props:ListViewProps){
         icon={hasChildren?expanded?<ChevronDown size={16}/>:<ChevronRight size={16}/>:<Dot size={16}/>}/>
         {node?record(node):<span>{item.kind==='BRANCH'?t(item.name):item.name}</span>}
         {props.filtering&&node?.matched?<Tag color="green">{t('Match')}</Tag>:null}
-        {node?.grade?<GradeChip grade={node.grade}/>:null}
+        {node?.grade?<GradeChip grade={node.grade}/>:null}{node?<UnverifiedTag entry={fieldVerification(node,'grade')} subject={t('Grade')}/>:null}
         {node?<span className="explorer-row-actions">{actions(node)}</span>:null}
       </div>
       {expanded?item.children.map(child=>renderTree(child,depth+1)):null}
@@ -75,13 +78,13 @@ export function ListView(props:ListViewProps){
       {props.mode==='tree'?tree.map(item=>renderTree(item)):props.nodes?.length?<>
         <div className="explorer-inventory-mobile-cards">{props.nodes?.map(node=><article className="explorer-inventory-mobile-card" key={node.id} data-node-id={node.id} data-selected={selected(node)}>
           {record(node)}<Typography.Text type="secondary">{path(node)}</Typography.Text>
-          {node.grade?<GradeChip grade={node.grade}/>:null}<Typography.Text type="secondary">{new Date(node.updatedAt).toLocaleString(locale)}</Typography.Text>{actions(node)}
+          {node.grade?<GradeChip grade={node.grade}/>:null}<UnverifiedTag entry={fieldVerification(node,'grade')} subject={t('Grade')}/><Typography.Text type="secondary">{new Date(node.updatedAt).toLocaleString(locale)}</Typography.Text>{actions(node)}
         </article>)}</div>
         <Table<ExplorerNode> className="explorer-inventory-desktop-table" rowKey="id" size="small" scroll={{x:700}} pagination={false}
           dataSource={props.nodes?[...props.nodes]:[]} rowClassName={node=>selected(node)?'explorer-inventory-selected':''}
           onRow={node=>({'data-node-id':node.id,'aria-selected':selected(node)})} columns={[
             {title:t('Record'),render:(_,node)=>record(node)},{title:t('Place path'),render:(_,node)=>path(node)},
-            {title:t('Grade'),render:(_,node)=>node.grade?<GradeChip grade={node.grade}/>:'—'},
+            {title:t('Grade'),render:(_,node)=>node.grade?<Space size={4}><GradeChip grade={node.grade}/><UnverifiedTag entry={fieldVerification(node,'grade')}/></Space>:'—'},
             ...(props.columns??[]).map(column=>({key:column.key,title:column.title,render:(_:unknown,node:ExplorerNode)=>column.render(node)})),
             {title:t('Last edit'),render:(_,node)=>new Date(node.updatedAt).toLocaleString(locale)},
             {title:t('Actions'),render:(_,node)=>actions(node)},

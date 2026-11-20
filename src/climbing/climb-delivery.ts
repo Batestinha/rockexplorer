@@ -12,6 +12,7 @@ import {pointReachesSector} from '../map/approach-clip.js';
 import {assertImportedBoundaries} from './imported-boundaries.js';
 import {approachLength,joinApproachCoordinates} from './approach-network.js';
 import {assertPositionedRockHierarchy} from './container-definitions.js';
+import {UnverifiedReadingsSchema,pathKey,statesPath,unverifiedPathIssue} from './unverified.js';
 
 const Sha=z.string().regex(/^[a-f0-9]{64}$/u);
 const Uuid=z.string().uuid();
@@ -28,6 +29,8 @@ export const RockSuiteRecordSchema=z.object({id:RecordIdSchema,revision:z.number
   fields:RecordFieldsSchema,aliases:z.array(RecordIdSchema).max(4096),evidenceIds:z.array(RecordIdSchema).max(4096),
   publicationDate:PublicationDateSchema.nullable().optional(),
   assertedFields:z.array(RecordFieldsSchema.keyof()).max(100).optional(),
+  /** The fields this record delivers as unverified readings (docs/rocksuite-unverified-readings.md). */
+  unverified:UnverifiedReadingsSchema.optional(),
   referenceRevision:z.number().int().positive().safe().optional(),
   replaces:z.array(z.object({key:RecordIdSchema,revision:z.number().int().positive().safe()}).strict()).max(256),
 }).strict();
@@ -119,7 +122,7 @@ export const RockSuiteClimbDeliverySchema=z.object({
       issue('Only this source can replace its own previous contributions');
   }
   if([...records.values()].some(r=>r.discoveryOrigins?.length))issue('Discovery provenance is owner-retained and cannot be supplied by a source delivery');
-  if([...records.values()].some(r=>r.ratings||r.sourceResolution||r.media.some(m=>m.publication)))issue('Resolved fields and rendered publications are owner-issued');
+  if([...records.values()].some(r=>r.ratings||r.sourceResolution||r.verification||r.media.some(m=>m.publication)))issue('Resolved fields and rendered publications are owner-issued');
   const climbs=[...records.values()].filter(r=>isClimb(r.kind)),climb=records.get(delivery.climbId);
   if(climbs.length!==1||!climb||!isClimb(climb.kind)||!climb.climb){issue('One identified RockSuite Climb is required');return;}
   const details=climb.climb;
@@ -204,11 +207,29 @@ export function traceComparisonIssue(fields:Pick<ClimbingRecord,'traceComparison
 }
 /** Historical envelopes remain decodable. Every new upsert must satisfy the
  * current producer rules, at enqueue, send and the authenticated intake. */
+/** A record's unverified marks name markable paths, once each, that the record states. A climb's whereabouts text is
+ * markable only beside other whereabouts: when it is the only one, the doubt is where the climb is, and that stays held. */
+function assertUnverifiedReadings(input:z.infer<typeof RockSuiteRecordSchema>,records:readonly z.infer<typeof RockSuiteRecordSchema>[]){
+  const keys=input.unverified!.map(pathKey);
+  if(new Set(keys).size!==keys.length)throw new ClimbRulesRefusal('unverified_path_repeated');
+  if(input.referenceRevision!==undefined)throw new ClimbRulesRefusal('unverified_field_not_stated');
+  for(const mark of input.unverified!){
+    const issue=unverifiedPathIssue(mark);if(issue)throw new ClimbRulesRefusal(issue);
+    if(!statesPath(input.fields,input.assertedFields,mark))throw new ClimbRulesRefusal('unverified_field_not_stated');
+    if(mark.field==='climb'){
+      const climb=input.fields.climb!,rock=climb.rockId?records.find(r=>r.id===climb.rockId):undefined;
+      const elsewhere=hasClimbLocation({...input.fields,id:input.id,revision:input.revision,climb:{...climb,locationHint:undefined}} as ClimbingRecord)||
+        climb.ownership==='ROCK'&&rock!==undefined&&['BOULDER','CLIFF'].includes(rock.fields.kind);
+      if(!elsewhere)throw new ClimbRulesRefusal('unverified_whereabouts');
+    }
+  }
+}
 export function validateCurrentClimbDelivery(raw:unknown):RockSuiteClimbDelivery{
   const delivery=RockSuiteClimbDeliverySchema.parse(raw);
   const require=(condition:unknown,reason:string)=>{if(!condition)throw new ClimbRulesRefusal(reason);};
   require(delivery.contract==='rocksuite.source-contribution.v2','source_contribution_v2_required');
   if(delivery.operation==='WITHDRAW')return delivery;
+  for(const input of delivery.records)if(input.unverified)assertUnverifiedReadings(input,delivery.records);
   require(ACCEPTED_CLIMB_RULES.includes(delivery.assembly.rulesVersion??0),'climb_preparation_rules_required');
   const records=new Map(delivery.records.map(r=>[r.id,r.fields]));
   const climb=records.get(delivery.climbId)!,details=climb.climb!;

@@ -45,7 +45,8 @@ export function installPlaceImages(instance:MapLibreMap,replace=false){
     void loadPlaceArtwork().then(()=>{if(instance.getStyle())installPlaceImages(instance,true);},()=>undefined).finally(()=>artworkPending.delete(instance));
   }
 }
-export function installPlaceLayers(instance:MapLibreMap,data:GeoJSON.FeatureCollection){
+/** `unverifiedLabel`: the suffix of a label whose name is an unverified reading ("<name> · Unverified", translated by MapView). */
+export function installPlaceLayers(instance:MapLibreMap,data:GeoJSON.FeatureCollection,unverifiedLabel='Unverified'){
   const icons=groupIcons.get(instance)??new Set<string>();
   // Group and container sprites are made on demand from their id (count, chip and discipline ring).
   for(const feature of data.features){const id=feature.properties?.iconId;if(typeof id==='string'&&groupImageFactory(id))icons.add(id);}
@@ -121,7 +122,8 @@ export function installPlaceLayers(instance:MapLibreMap,data:GeoJSON.FeatureColl
   // Container names (as the 3D renderers already show), placed under the marker and dropped where they would collide.
   const labels={type:"symbol" as const,source:"rockdev-places",
     layout: {
-      "text-field": ["get", "name"], "text-font": [MAP_FONT], "text-size": ["case", ["get", "selected"], 13, 12],
+      "text-field": ["case", ["boolean", ["get", "unverified"], false], ["concat", ["get", "name"], " · ", unverifiedLabel], ["get", "name"]],
+      "text-font": [MAP_FONT], "text-size": ["case", ["get", "selected"], 13, 12],
       // Below the artwork: discs reach 17 px under the point at 44 px, glyphs less.
       "text-anchor": "top" as const, "text-offset": [0, 1.5], "text-max-width": 10, "text-padding": 2,
       "text-optional": true, "symbol-sort-key": ["-", 0, ["get", "priority"]],

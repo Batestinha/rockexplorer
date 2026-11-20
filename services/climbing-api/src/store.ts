@@ -11,8 +11,9 @@ import {CLIMB_OBSOLETE_ACTOR,ClimbObsoleteRefusal,OBSOLETE_RECORDS_ACTOR,OBSOLET
   type ObsoleteRecordsPass} from './obsolete-records.js';
 import type {Pool,PoolClient} from 'pg';
 import {isClimbSourceContribution,protectedClimbContext,isClimbComplete,type RockSuiteClimbDelivery} from '../../../dist/climbing/climb-delivery.js';
+import {pathKey} from '../../../dist/climbing/unverified.js';
 import {ClimbingRecordSchema,RecordIdSchema,SourceReferenceSchema,assertClimbingGraph,type ClimbingRecord,type Visibility} from '../../../dist/climbing/model.js';
-import {RecordStateSchema,contribute,markProducerUpdate,clearProducerMark,releaseProducerMarks,editRecord,observeRecord,problemLifecycle,orderPhotos,newHumanRecord,newSourceRecord,canonicalValue,CoreConflict,withCompletionHold,
+import {RecordStateSchema,contribute,markProducerUpdate,clearProducerMark,releaseProducerMarks,editRecord,observeRecord,problemLifecycle,orderPhotos,confirmRecord,newHumanRecord,newSourceRecord,canonicalValue,CoreConflict,withCompletionHold,
   MergeSchema,ClimbingCommandBatchSchema,mergeRecordStates,replaceRecordReferences,resolveRecordState,type Merge,type Contribution,type Edit,type Observe,type RecordState,type ClimbingCommandBatch} from '../../../dist/climbing/record-state.js';
 import {learningSupport} from '../../../dist/climbing/learning.js';
 import {ClimbingExplorerIndex} from '../../../dist/climbing/explorer.js';
@@ -43,6 +44,7 @@ import {planApproachDerivations,APPROACH_DERIVATIONS_ACTOR,APPROACH_DERIVATIONS_
 import type {TerrainSampler} from './terrain-sampler.js';
 import {planApproachTerminals,detachBrokenExtensions,APPROACH_TERMINAL_ACTOR,APPROACH_TERMINAL_DECISION,type PublishedOutline,type TerminalPlan} from './approach-terminals.js';
 import {auditApproachBorders,type BorderAudit} from './approach-border-audit.js';
+import {auditUnverifiedReadings,type UnverifiedAudit} from './unverified-audit.js';
 import {REPLICA_OUTLINE_SCOPE,outlineScopeKey} from './outline-reconciler.js';
 import {CommunityVoteEventV1Schema,ConsensusHistoryEventV1Schema,emptyRatingAuthority,aggregateVotes,type CommunityVoteEventV1} from '../../../dist/climbing/ratings.js';
 import {FACILITY_CONTRIBUTION_PREFIX,FACILITY_RULES_VERSION,FacilitySnapshotSchema,facilityContributionKey,publishedFacility,
@@ -578,7 +580,7 @@ export class ClimbingStore{
   }
   async acceptClimb(client:PoolClient,payload:RockSuiteClimbDelivery,released:readonly string[]){
     const {states:current,aliases}=await this.sourceSnapshot(client),changed=new Map<string,RecordState>(),adopted=new Map<string,string>();
-    const carried=new Set<string>();
+    const carried=new Set<string>(),receivedAt=new Date().toISOString();
     const prefix='rocksuite:'+payload.sourceId+':';
     for(const input of payload.records){
       if(payload.operation==='WITHDRAW'&&input.id!==payload.climbId)continue;
@@ -612,9 +614,12 @@ export class ClimbingStore{
         if(maps.length)fields={...fields,media:[...fields.media.filter(m=>m.kind!=='SOURCE_MAP'),...maps],
           ...(retained?.container?{container:retained.container}:{})};
       }
+      // Unverified readings keep the time the owner first received each path's mark across re-deliveries.
+      const marked=before?.contributions.find(c=>c.key===prefix+input.id)?.unverified;
+      const unverified=input.unverified?.map(mark=>({...mark,since:marked?.find(m=>pathKey(m)===pathKey(mark))?.since??receivedAt}));
       const claim={key:prefix+input.id,revision:input.revision,withdrawn:payload.operation==='WITHDRAW'&&input.id===payload.climbId,
         fields,claimIds:input.evidenceIds,...(input.publicationDate!==undefined?{publicationDate:input.publicationDate}:{}),
-        ...(input.assertedFields?{assertedFields:input.assertedFields}:{})};
+        ...(input.assertedFields?{assertedFields:input.assertedFields}:{}),...(unverified?{unverified}:{})};
       const previous=before?.contributions.find(c=>c.key===claim.key);
       // A neighbour can carry an older, unchanged shared parent. It cannot overwrite a newer contribution.
       if(previous&&previous.revision>claim.revision){
@@ -893,7 +898,8 @@ export class ClimbingStore{
           state=this.humanState(actor,batch.mutationId,record);adopted.set(state.record.id,state.record.id);
         }else{
           const before=await this.loadForEdit(client,command.id);
-          state=command.operation==='PHOTO_ORDER'?orderPhotos(before,command):command.operation==='PROBLEM_LIFECYCLE'?problemLifecycle(before,command):command.operation==='OBSERVE'?observeRecord(before,{...command.observation,mutationId:batch.mutationId},actor.id,Date.now(),
+          state=command.operation==='PHOTO_ORDER'?orderPhotos(before,command):command.operation==='PROBLEM_LIFECYCLE'?problemLifecycle(before,command):
+            command.operation==='CONFIRM'?confirmRecord(before,command,actor.id,new Date().toISOString()):command.operation==='OBSERVE'?observeRecord(before,{...command.observation,mutationId:batch.mutationId},actor.id,Date.now(),
             'field:'+digest([batch.mutationId,before.record.id])):command.operation==='EDIT'?
             this.editorEdit(actor,before,{...command.edit,mutationId:batch.mutationId}):applyPlaceCommand(before,command,
               {mutationId:batch.mutationId,actorId:actor.id,recordedAt:Date.now(),evidenceId:'field:'+digest([batch.mutationId,before.record.id]),
@@ -1245,6 +1251,17 @@ export class ClimbingStore{
   }
   /** The border audit (2.4.6): read-only, one REPEATABLE READ snapshot of the graph and the published outlines. */
   approachBorderAudit():Promise<BorderAudit&{through:string}>{return this.serialPass(()=>this.approachBorderAuditNow());}
+  /** Read-only: stored unverified marks match the owner's rules (unverified-audit.ts). */
+  async unverifiedAudit():Promise<UnverifiedAudit&{through:string}>{
+    const client=await this.pool.connect();
+    try{
+      await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');await client.query("SET LOCAL statement_timeout='30s'");
+      const graph=await this.loadGraph(client);
+      const through=(await client.query('SELECT coalesce(max(sequence),0)::text through FROM climbing.changes')).rows[0].through as string;
+      await client.query('COMMIT');
+      return {...auditUnverifiedReadings(graph),through};
+    }catch(error){await client.query('ROLLBACK').catch(()=>undefined);throw error;}finally{client.release();}
+  }
   private async approachBorderAuditNow():Promise<BorderAudit&{through:string}>{
     const client=await this.pool.connect();
     try{

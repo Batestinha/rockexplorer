@@ -37,7 +37,7 @@ async function privateInput(path:string,maximum:number){
   try{const st=await fd.stat();if(!st.isFile()||st.size<1||st.size>maximum||(st.mode&0o077)!==0)throw Error('Invalid private input');
     return await fd.readFile('utf8');}finally{await fd.close();}
 }
-const command=z.enum(['reverse-merge','match-identities','preview-guide-access','upgrade-contract-v2','activate-contract-v2','withdraw-source','migrate','import-facilities','approach-terminals','approach-derivations','approach-border-audit','obsolete-records','repair-unbacked-corrections','convert','plan','backfill','compare','refresh-sector-outlines','refresh-grades','repair-grouping','repair-container-hierarchy','restore-access-metadata','repair-source-access','retire-unverified-imports','repair-source-integrity','repair-access-parents','import-findings','reset-corrections']).parse(process.argv[2]);
+const command=z.enum(['reverse-merge','match-identities','preview-guide-access','upgrade-contract-v2','activate-contract-v2','withdraw-source','migrate','import-facilities','approach-terminals','approach-derivations','approach-border-audit','unverified-audit','obsolete-records','repair-unbacked-corrections','convert','plan','backfill','compare','refresh-sector-outlines','refresh-grades','repair-grouping','repair-container-hierarchy','restore-access-metadata','repair-source-access','retire-unverified-imports','repair-source-integrity','repair-access-parents','import-findings','reset-corrections']).parse(process.argv[2]);
 let pool:pg.Pool|undefined;
 try{
   if(command==='convert'){
@@ -138,6 +138,11 @@ try{
       // `approach-border-audit`: read-only. Every drawn approach must end on its sector's current outline (2.4.6). Exits 1
       // when anything fails, so a release check or a timer can gate on it.
       const audit=await new ClimbingStore(pool).approachBorderAudit();
+      console.info(JSON.stringify(audit));if(!audit.ok)process.exitCode=1;
+    }else if(command==='unverified-audit'){
+      // `unverified-audit`: read-only. Stored unverified marks match the owner's rules and a marking source (2.6.0). Exits 1
+      // on a mismatch, so a release check can gate on it.
+      const audit=await new ClimbingStore(pool).unverifiedAudit();
       console.info(JSON.stringify(audit));if(!audit.ok)process.exitCode=1;
     }else if(command==='obsolete-records'){
       // `obsolete-records preview|apply`: the automatic LEGACY_PIPELINE pass, run once by hand (the flip check's preview).

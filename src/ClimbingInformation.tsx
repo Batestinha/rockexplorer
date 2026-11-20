@@ -7,6 +7,8 @@ import {climbingCharacteristicAppliesTo} from './climbing/characteristic-registr
 import {ClimbingKindSchema} from './climbing/model.js';
 import {RecordInformationSchema,informationAppliesTo,type RecordInformationField} from './climbing/record-information.js';
 import type {ObservationBasisSchema} from './climbing/characteristic-details.js';
+import {UnverifiedTag} from './UnverifiedPresentation.js';
+import {fieldVerification,type Verification} from './climbing/unverified.js';
 import type {z} from 'zod';
 
 export const ACCESS_CHARACTERISTICS:readonly CharacteristicKey[]=['DRYING_TIME','WET_SENSITIVE','SEA_EXPOSURE','SUN_EXPOSURE','WIND_EXPOSURE','SEASONAL_SUITABILITY','TIDE_DEPENDENT','APPROACH_STEEPNESS','APPROACH_SAFETY','APPROACH_DISTANCE'];
@@ -17,12 +19,14 @@ type Basis=z.infer<typeof ObservationBasisSchema>;
 type Source={sourceId:string;title?:string|undefined;url?:string|null|undefined};
 /** Render qualified statements where people need them; no inferred conditions
  * or ratings. The sources section additionally names their evidence origin. */
-export function ClimbingInformation({kind,characteristics,information,section,sources=[],characteristicAction,informationAction,computed}:{
+export function ClimbingInformation({kind,characteristics,information,section,sources=[],characteristicAction,informationAction,computed,verification}:{
  kind:string;characteristics?:unknown;information?:unknown;section:'climbing'|'access'|'history'|'sources';sources?:readonly Source[];
  characteristicAction?:((key:CharacteristicKey)=>ReactNode)|undefined;informationAction?:((key:RecordInformationField)=>ReactNode)|undefined;
  /** The keys the owner computed from the walk and the terrain (approachDerived(record).computed). Without it, every DERIVED
   * value is labelled computed. */
  computed?:ReadonlySet<CharacteristicKey>|undefined;
+ /** The record's unverified readings: a marked characteristic or information entry carries "Unverified" (2.6.0). */
+ verification?:Verification|undefined;
 }){
  const {t,dateLocale}=useExplorerLanguage(),parsedKind=ClimbingKindSchema.safeParse(kind).data;
  const values:CharacteristicValue[]=Array.isArray(characteristics)?characteristics.flatMap((raw:unknown):CharacteristicValue[]=>{
@@ -69,7 +73,7 @@ export function ClimbingInformation({kind,characteristics,information,section,so
   {keys.map(key=>{
    const value=values.find(value=>value.key===key),action=parsedKind&&climbingCharacteristicAppliesTo(key,parsedKind)?characteristicAction?.(key):undefined;
    if(!value)return null;
-   return <section key={key} aria-label={t(characteristicLabels[key])}><div className="rockexplorer-information-heading"><h5>{t(characteristicLabels[key])}</h5>{action}</div>
+   return <section key={key} aria-label={t(characteristicLabels[key])}><div className="rockexplorer-information-heading"><h5>{t(characteristicLabels[key])}</h5><UnverifiedTag entry={fieldVerification({verification},'characteristics',key)}/>{action}</div>
     {value&&'observations' in value.value?<ul>{value.value.observations.map((observation,index)=><li key={index}><p>{observation.text}</p>{qualifications(observation)}{provenance(observation)}</li>)}</ul>:
      value?<><CharacteristicTags values={[value]}/>{derived.has(key)?<small title={t('Calculated by Rockexplorer from the walk and the terrain')}>{t('Computed')}</small>:null}</>:
       <Typography.Text type="secondary">{t('Not recorded')}</Typography.Text>}
@@ -78,7 +82,7 @@ export function ClimbingInformation({kind,characteristics,information,section,so
   {fields.map(field=>{
    const entries=details?.[field]??[],action=informationAppliesTo(field,kind)?informationAction?.(field):undefined;
    if(!entries.length)return null;
-   return <section key={field} aria-label={t(headings[field])}><div className="rockexplorer-information-heading"><h5>{t(headings[field])}</h5>{action}</div>
+   return <section key={field} aria-label={t(headings[field])}><div className="rockexplorer-information-heading"><h5>{t(headings[field])}</h5><UnverifiedTag entry={fieldVerification({verification},'information',field)}/>{action}</div>
     {entries.length?<ul>{entries.map(entry=>{const label='kind' in entry&&entry.kind?kinds[entry.kind]:'component' in entry&&entry.component?kinds[entry.component]:undefined;
      return <li key={entry.id}>{label?<strong>{t(label)}</strong>:null}<p>{entry.text}</p>
       {'dateText' in entry&&entry.dateText?<small>{entry.dateText}</small>:'from' in entry&&entry.from?<small>{entry.from}{entry.until?` – ${entry.until}`:''}</small>:null}

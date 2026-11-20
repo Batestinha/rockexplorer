@@ -1,8 +1,8 @@
 # Unverified readings (plan, 2026-11-20)
 
 Status: shape APPROVED by e7 (contract) and 032a79 (RockDB and Rockdev display), 2026-11-20. The markable field list is
-FROZEN after ingestion quality's census (step 0, done). Owner and core side: a2. Nothing here is implemented
-yet.
+FROZEN after ingestion quality's census (step 0, done). Owner and core side: a2. Implemented in core 2.6.0 (branch
+feat/unverified-readings-20261120); see docs/climbing-core.md, "Unverified readings".
 
 ## Why
 
@@ -168,6 +168,8 @@ does not set `gradeEverEstablished`, which locks Rockdev editing.
     the confirmation lapses, and the new value is marked again if its reading is unverified.
   - A confirmation never freezes the value, which is why this is not a correction.
   - **Permission:** the same as editing that field (`rockdev.curate`). Whoever may correct a value may also confirm it.
+  - **Grades and quality** cannot be corrected in Rockdev: sources and votes decide them. Their marks clear by CONFIRM, by a
+    re-delivery without the mark, or once votes establish the value.
   - **Online only in v1,** because it needs the owner's `expectedRevision`. Offline, Rockdev shows the action as
     unavailable and does not queue it. Offline edits still clear the mark through the correction when they sync.
 - **A WITHDRAW** retires the climb as always.

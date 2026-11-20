@@ -101,6 +101,25 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
   const withdraw=(p:RockSuiteClimbDelivery)=>({...next(p),operation:'WITHDRAW' as const,approvals:[],
     withdrawal:{kind:'SOURCE_RETIRED' as const,requestId:randomUUID(),actorId:randomUUID(),reason:'Synthetic retirement'},
     releaseContextIds:p.records.filter(r=>r.id!==p.climbId).map(r=>r.id)});
+  it('accepts unverified readings only with the flag on, keeps when each mark was first received, and clears on CONFIRM',async()=>{
+    // Unverified readings (2.6.0, user decision 2026-11-20): off by default, a marking delivery stays with its producer.
+    const p=JSON.parse(JSON.stringify(completeDelivery(),(_k,v)=>typeof v==='string'&&['climb','rock','sector','area','region'].includes(v)?'unverified-'+v:v)) as RockSuiteClimbDelivery;
+    const climb=p.records.find(r=>r.id===p.climbId)!;
+    climb.fields.grade={system:'Font',value:'6A'};climb.unverified=[{field:'grade',reason:'SETTLED_UNREVIEWED'}];
+    await expect(ledger.receive(p)).rejects.toThrow('unverified_readings_disabled');
+    await expect(store.record(p.climbId,['PUBLIC'])).rejects.toThrow('unavailable');
+    const marking=new ClimbLedger(pool,store,proof,approaches,{unverifiedReadings:true});
+    await marking.receive(p);
+    const first=await store.record(p.climbId,['PUBLIC']);
+    expect(first.verification?.unverified).toEqual([expect.objectContaining({field:'grade',reason:'SETTLED_UNREVIEWED',sourceIds:[p.sourceId]})]);
+    await marking.receive(next(p));
+    const second=await store.record(p.climbId,['PUBLIC']);
+    expect(second.verification?.unverified[0]!.since).toBe(first.verification!.unverified[0]!.since);
+    const confirmed=await store.batch(actor,{mutationId:randomUUID(),commands:[{operation:'CONFIRM',id:p.climbId,expectedRevision:second.revision,paths:[{field:'grade'}]}]});
+    expect(confirmed.records[0]!.verification).toBeUndefined();
+    const audit=await store.unverifiedAudit();
+    expect(audit.failures).toEqual([]);expect(audit.ok).toBe(true);
+  });
   it('accepts atomically, reconciles lost acknowledgements without new proof, and counts identities once',async()=>{
     const p=completeDelivery(),receipt=await ledger.receive(p);
     expect((await store.assemblySnapshot(p.sourceId)).records).toHaveLength(5);

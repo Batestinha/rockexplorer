@@ -3,6 +3,7 @@ import {characteristicReferences} from './characteristics.js';
 import {isClimb,isRopedClimb,ProtectionStyleSchema} from './roped-model.js';
 import {routeSummary,ropedReferences,projectRopedRecord} from './roped-records.js';
 import {frenchRouteRank} from './route-grades.js';
+import {fieldVerification} from './unverified.js';
 import {gradeRank,isProjectGrade} from './grade-normalize.js';
 import {z} from 'zod';
 import {facilitySearchText,FacilityClimbingFilterSchema,FacilityBoardSchema,FacilityDetailsSchema,matchesFacilityFilters} from './facility.js';
@@ -289,6 +290,8 @@ export class ClimbingExplorerIndex{
       ...(this.openingBeyondOutline(r)?{openingBounds:this.openingBounds.get(r.id)}:{}),
       // Awaiting an update from its producer: shown, marked (obsolete records, 2026-11-19).
       ...(r.obsolete?{obsolete:r.obsolete}:{}),
+      // Unverified readings (2026-11-20): the record's marks, and whether its name (the map label) is one.
+      ...(r.verification?{verification:r.verification,unverifiedName:Boolean(fieldVerification(r,'name')??(r.name?undefined:fieldVerification(r,'printedLabel')))}:{}),
       approximate:r.spatial.precision!=='PRECISE',sketch:r.spatial.precision==='SKETCH',veryRough:isVeryRough(r.spatial),horizontalUncertaintyMetres:r.spatial.horizontalUncertaintyMetres,
       grade:grade?.value??null,gradeValue:grade?.value??null,gradeSystem:grade?.system??null,
       ...(r.ratings?{ratings:r.ratings,gradeSource:r.ratings.grade.status,communityVotes:r.ratings.grade.voters,
@@ -331,7 +334,8 @@ export class ClimbingExplorerIndex{
       media:resolvedMedia.map(m=>({...m,...(m.presentation?{presentation:currentPresentation(m.presentation)}:{})})),
       ancestors:path.filter(p=>p.id!==r.id).map(p=>({...p,kind:this.records.get(p.id)!.kind})),counts:this.counts.get(r.id)??{climbs:0,problems:0,routes:0,pitches:0},
       children:[...new Set([...this.children.get(r.id)??[],...r.route?.pitchIds??[]])].flatMap(id=>{const child=this.records.get(id);
-        return child&&child.stage!=='ARCHIVED'&&this.resolve(id)===id?[{id:child.id,kind:child.kind,name:climbingRecordName(child),grade:child.grade?.value??null,...(child.roped?{roped:child.roped}:{})}]:[];}),
+        return child&&child.stage!=='ARCHIVED'&&this.resolve(id)===id?[{id:child.id,kind:child.kind,name:climbingRecordName(child),grade:child.grade?.value??null,...(child.roped?{roped:child.roped}:{}),
+          ...(child.verification?{verification:child.verification}:{})}]:[];}),
       access,...(Object.keys(walks).length?{walks}:{}),
       capabilities:{editFactsIn:'ROCKDEV',voteIn:'ROCKDB',editStartingGrade:r.ratings?.grade.editableInRockDev??false,editQuality:false},
       unresolvedSourceFields:r.sourceResolution?.unresolved??[],possibleDuplicates:this.duplicates.get(r.id)??[]};

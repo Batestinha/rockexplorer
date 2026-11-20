@@ -1,7 +1,7 @@
 import {DeliveryPageSchema,DeliveryCommitSchema,DELIVERY_PAGE_BYTES} from '../../../dist/climbing/delivery-pages.js';
 import {createHash,randomUUID} from 'node:crypto';
 import type {Pool,PoolClient} from 'pg';
-import {RockSuiteClimbDeliverySchema,validateCurrentClimbDelivery,RockSuiteClimbReceiptSchema,
+import {RockSuiteClimbDeliverySchema,validateCurrentClimbDelivery,RockSuiteClimbReceiptSchema,ClimbRulesRefusal,
   type RockSuiteClimbDelivery} from '../../../dist/climbing/climb-delivery.js';
 import {canonicalHash} from './canonical-hash.js';
 import {SourceLedgerConflict} from './source-ledger.js';
@@ -15,7 +15,7 @@ export interface ApproachProof {verify(payload:RockSuiteClimbDelivery):Promise<s
 /** No source interpretation: the receipt commits with the assembled records. */
 export class ClimbLedger{
   constructor(private readonly pool:Pool,private readonly store:Pick<ClimbingStore,'acceptClimb'>,private readonly proof:ClimbProof,
-    private readonly approaches:ApproachProof){}
+    private readonly approaches:ApproachProof,private readonly options:{unverifiedReadings?:boolean}={}){}
   async receipt(id:string,hash:string){
     const row=(await this.pool.query('SELECT receipt,payload_sha256 FROM climbing.climb_deliveries WHERE idempotency_key=$1',[id])).rows[0];
     if(row&&row.payload_sha256!==hash)throw new SourceLedgerConflict('climb_idempotency_conflict');
@@ -65,6 +65,8 @@ export class ClimbLedger{
     const payload=RockSuiteClimbDeliverySchema.parse(raw),hash=canonicalHash(payload);
     const replay=await this.receipt(payload.idempotencyKey,hash);
     if(replay)return replay;
+    // Until every reader accepts `record.verification`, a marked reading stays with its producer (unverified-readings.ts).
+    if(!this.options.unverifiedReadings&&payload.records.some(r=>r.unverified))throw new ClimbRulesRefusal('unverified_readings_disabled');
     validateCurrentClimbDelivery(payload);
     // Network proof checks must not hold the shared climbing write lock. The
     // immutable receipt and revision are checked again after acquiring it.

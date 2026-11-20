@@ -424,6 +424,8 @@ export function createClimbingServer(input:{store:CoreStore;authorization:Author
       else{const before=await input.store.record(command.id,auth.visibilities,true,'AUTHORIZATION');
         if(command.operation==='EDIT')required.push(...editPermissions(before,command.edit));
         else if(command.operation==='PROBLEM_LIFECYCLE'||command.operation==='PHOTO_ORDER')required.push('rockdev.topo.draw');
+        // Whoever may correct a value may confirm it (unverified readings, 032a79's review 2026-11-20).
+        else if(command.operation==='CONFIRM')required.push('rockdev.curate');
         else if(command.operation==='OBSERVE'){required.push('rockdev.location.transition');
           if(command.observation.observation.position)required.push(...positionPermissions(before,command.observation.observation.position));}
         else required.push(...placeCommandPermissions(before,command));

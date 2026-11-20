@@ -33,6 +33,7 @@ export function hierarchyFeatures<T extends HierarchyPlace&{lifecycle:string}>(p
           sketch:Boolean(place?.sketch),
           veryRough:Boolean(place?.sketch&&place.veryRough),
           obsolete:Boolean(place?.obsolete),
+          unverified:Boolean(place?.unverifiedName),
         },
       }];
     }),

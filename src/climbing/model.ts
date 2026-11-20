@@ -10,6 +10,7 @@ import {CoordinateSchema,PointSchema} from './source-common.js';
 import {ApproachTerminalSchema,continuousTerminalLine} from './approach-terminal.js';
 import {AccessMetadataSchema} from './access-metadata.js';
 import {ObsoleteSchema} from './obsolete-mark.js';
+import {VerificationSchema} from './unverified.js';
 import {SourceAccessEstimateSchema} from './access-notes.js';
 
 const ComparisonSha=z.string().regex(/^[a-f0-9]{64}$/u);
@@ -196,6 +197,9 @@ export const ClimbingRecordSchema=z.object({
   /** Owner-written: the record is OBSOLETE, still shown and clearly marked while it awaits an update from its producer
    * (user decision 2026-11-19). A RETIRED record leaves both apps; an obsolete one never does. See ObsoleteSchema. */
   obsolete:ObsoleteSchema.optional(),
+  /** Owner-written (unverified readings, user decision 2026-11-20): which SHOWN values are readings the producer could not
+   * verify. Absent when none. Sources and people cannot state it; see deriveVerification. */
+  verification:VerificationSchema.optional(),
   /** Owner-written (approach derivations, 2026-11-19): terrain-derived metrics of the stored walk. */
   approachMetrics:ApproachMetricsSchema.optional(),
   /** Owner-written on an APPROACH the owner computed for a sector whose source states none (Praia da Adraga): from the
@@ -307,7 +311,7 @@ export function climbingRecordName(record:Pick<ClimbingRecord,'name'|'printedLab
   return record.name||(record.printedLabel?`${label} · ${record.printedLabel}`:label);
 }
 export const RecordFieldsSchema=ClimbingRecordSchema.innerType().omit({id:true,revision:true});
-export const EditableRecordFieldsSchema=RecordFieldsSchema.omit({visibility:true,ratings:true,sourceResolution:true,obsolete:true});
+export const EditableRecordFieldsSchema=RecordFieldsSchema.omit({visibility:true,ratings:true,sourceResolution:true,obsolete:true,verification:true});
 export const RecordPatchSchema=EditableRecordFieldsSchema.partial().strict().refine(patch=>Object.keys(patch).length>0,'An edit must change a field');
 export type RecordPatch=z.infer<typeof RecordPatchSchema>;
 

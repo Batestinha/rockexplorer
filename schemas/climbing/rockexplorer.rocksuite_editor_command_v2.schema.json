@@ -7394,6 +7394,78 @@
                         ],
                         "additionalProperties": false
                       },
+                      "verification": {
+                        "type": "object",
+                        "properties": {
+                          "unverified": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "field": {
+                                  "type": "string",
+                                  "enum": [
+                                    "name",
+                                    "description",
+                                    "grade",
+                                    "printedLabel",
+                                    "characteristics",
+                                    "information",
+                                    "roped",
+                                    "cliff",
+                                    "climb"
+                                  ]
+                                },
+                                "key": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 64
+                                },
+                                "reason": {
+                                  "type": "string",
+                                  "enum": [
+                                    "SETTLED_UNREVIEWED",
+                                    "DOUBTFUL"
+                                  ]
+                                },
+                                "sourceIds": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 240
+                                  },
+                                  "minItems": 1,
+                                  "maxItems": 64
+                                },
+                                "since": {
+                                  "type": "string",
+                                  "format": "date-time"
+                                },
+                                "note": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 200,
+                                  "pattern": "^[^\\r\\n]*$"
+                                }
+                              },
+                              "required": [
+                                "field",
+                                "reason",
+                                "sourceIds",
+                                "since"
+                              ],
+                              "additionalProperties": false
+                            },
+                            "minItems": 1,
+                            "maxItems": 100
+                          }
+                        },
+                        "required": [
+                          "unverified"
+                        ],
+                        "additionalProperties": false
+                      },
                       "approachMetrics": {
                         "type": "object",
                         "properties": {
@@ -15516,6 +15588,55 @@
                   "operation",
                   "id",
                   "observation"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "operation": {
+                    "type": "string",
+                    "const": "CONFIRM"
+                  },
+                  "id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 512,
+                    "pattern": "^[^\\s\\x00-\\x1f\\x7f]+$"
+                  },
+                  "expectedRevision": {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  "paths": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "field": {
+                          "type": "string",
+                          "pattern": "^[A-Za-z]{1,64}$"
+                        },
+                        "key": {
+                          "type": "string",
+                          "pattern": "^[A-Za-z_]{1,64}$"
+                        }
+                      },
+                      "required": [
+                        "field"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "minItems": 1,
+                    "maxItems": 100
+                  }
+                },
+                "required": [
+                  "operation",
+                  "id",
+                  "expectedRevision",
+                  "paths"
                 ],
                 "additionalProperties": false
               },

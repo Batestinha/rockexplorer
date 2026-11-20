@@ -97,7 +97,7 @@ export function validateFacilityContribution(raw:unknown):RockSuiteFacilityContr
   // No source text or images are copied: accessNotes and openingHours are short paraphrases.
   require(fields.media.length===0&&fields.description==='','facility_copied_content_not_allowed');
   require(fields.stage==='DEVELOPMENT_STARTED'&&!fields.generated&&!fields.sources.length&&!fields.establishment.length&&
-    !fields.characteristics.length&&!fields.discoveryOrigins?.length&&!fields.ratings&&!fields.sourceResolution&&!fields.information&&
+    !fields.characteristics.length&&!fields.discoveryOrigins?.length&&!fields.ratings&&!fields.sourceResolution&&!fields.verification&&!fields.information&&
     !fields.presentation&&fields.printedLabel==null&&fields.variantOfId==null,'facility_record_shape');
   require(fields.name.length>0,'facility_name_required');
   const spatial=fields.spatial;

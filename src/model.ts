@@ -1,4 +1,5 @@
 import type {FacilityDetails} from './climbing/facility.js';
+import type {Verification} from './climbing/unverified.js';
 import {z} from 'zod';
 
 export type ExplorerPathEntry = {id:string;name:string;kind:string};
@@ -13,6 +14,8 @@ export type ExplorerNode = {
   thumbnail?:{url:string;alt:string}|undefined;
   /** Recorded protection, when the application's inventory supplies it. */
   facility?:FacilityDetails|undefined;protectionStyle?:'SPORT'|'TRAD'|'MIXED'|'UNKNOWN'|undefined;
+  /** The record's unverified readings (details.verification): a marked name or grade carries "Unverified" in the list. */
+  verification?:Verification|undefined;
 };
 export type ExplorerListMode = 'tree'|'flat';
 export type ExplorerSort = 'path'|'last-edit'|'grade';

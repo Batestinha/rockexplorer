@@ -7461,6 +7461,78 @@
               ],
               "additionalProperties": false
             },
+            "verification": {
+              "type": "object",
+              "properties": {
+                "unverified": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "field": {
+                        "type": "string",
+                        "enum": [
+                          "name",
+                          "description",
+                          "grade",
+                          "printedLabel",
+                          "characteristics",
+                          "information",
+                          "roped",
+                          "cliff",
+                          "climb"
+                        ]
+                      },
+                      "key": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 64
+                      },
+                      "reason": {
+                        "type": "string",
+                        "enum": [
+                          "SETTLED_UNREVIEWED",
+                          "DOUBTFUL"
+                        ]
+                      },
+                      "sourceIds": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 240
+                        },
+                        "minItems": 1,
+                        "maxItems": 64
+                      },
+                      "since": {
+                        "type": "string",
+                        "format": "date-time"
+                      },
+                      "note": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 200,
+                        "pattern": "^[^\\r\\n]*$"
+                      }
+                    },
+                    "required": [
+                      "field",
+                      "reason",
+                      "sourceIds",
+                      "since"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "minItems": 1,
+                  "maxItems": 100
+                }
+              },
+              "required": [
+                "unverified"
+              ],
+              "additionalProperties": false
+            },
             "approachMetrics": {
               "type": "object",
               "properties": {
