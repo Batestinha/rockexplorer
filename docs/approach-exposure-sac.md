@@ -87,7 +87,7 @@ re-grades the walk, as a new DEM release re-measures it today.
 
 ```
 { passageId: uuid,
-  kind: 'RAPPEL'|'VIA_FERRATA'|'CLIMB'|'DOWNCLIMB'|'LADDER'|'RUNGS'|'CHAINS'|'FIXED_ROPE'|'ASSISTED',
+  kind: 'RAPPEL'|'VIA_FERRATA'|'CLIMB'|'DOWNCLIMB'|'SCRAMBLE'|'LADDER'|'RUNGS'|'CHAINS'|'FIXED_ROPE'|'ASSISTED',
   position: { point: [lon,lat] | null,                         // where on the walk (top of a rappel)
               bottom?: [lon,lat],                               // a rappel's or climb's other end, when known
               at: 'START'|'END'|'ALONG'|'UNKNOWN',              // what the guide says when it gives no point
@@ -101,11 +101,12 @@ re-grades the walk, as a new DEM release re-measures it today.
   origin: 'SOURCE'|'OSM'|'PERSON' }
 ```
 
-**Rating per passage.** This is e7's proposal, to confirm (Q2):
+**Rating per passage** (confirmed by e7, Q2):
 
 | Passage | Rating |
 |---|---|
 | RAPPEL, VIA_FERRATA, CLIMB, DOWNCLIMB | HIGH |
+| SCRAMBLE (a long unroped scramble) | HIGH |
 | LADDER, RUNGS, CHAINS, FIXED_ROPE (a handline), ASSISTED | at least MODERATE |
 
 `handrail` (stairs) is not a passage.
@@ -121,7 +122,8 @@ exposure, unchanged.
    - `approach_passage_evidence_required`: evidence must be inside the delivery;
    - `approach_passage_off_walk`: a positioned passage must lie within 25 m of the walk.
 2. **OSM (owner-derived).** Samples matched to a way tagged `ladder`, `rungs`, `stemples`, `safety_rope`, `assisted_trail`,
-   `highway=via_ferrata` or `via_ferrata_scale` become derived passages. Each is positioned at the matched stretch and
+   `highway=via_ferrata` or `via_ferrata_scale` become derived passages. Any traversed via ferrata edge is a derived
+   VIA_FERRATA passage, rated HIGH and shown (Q5). Each is positioned at the matched stretch and
    carries the way id, so a guide passage at the same spot (within 25 m, same kind) is not counted twice.
 3. **PERSON.** A Rockdev editor correction adds, edits or removes passages; it uses the existing correction path.
 
@@ -130,11 +132,11 @@ exposure, unchanged.
 - **Geometry.** The walk line stays planar and continuous. A rappel is its `point` (the top), with `verticalMetres` and,
   when known, its `bottom`. In plan view the stretch between them is the passage, drawn as a marker plus a short dashed
   "vertical" symbol (032a79). It is never treated as walking.
-- **Metrics.** Steepness and Tobler skip the samples inside each vertical passage span (RAPPEL, CLIMB, DOWNCLIMB, LADDER,
-  RUNGS). The span runs from top to bottom, or ±max(10 m, verticalMetres) around a lone point.
+- **Metrics.** Steepness and Tobler skip the samples inside each vertical passage span (RAPPEL, CLIMB, DOWNCLIMB, SCRAMBLE,
+  LADDER, RUNGS). The span runs from top to bottom, or ±max(10 m, verticalMetres) around a lone point.
   - Without this, the DTM drop at a sea-cliff rappel makes the steepness 1★ and the Tobler time absurd.
-  - Time adds a passage allowance instead: RAPPEL 10 min plus 1 min per 10 m; CLIMB and DOWNCLIMB 5 min plus 1 min per
-    5 m; ladders and rungs at Tobler. These are defaults to confirm (Q3).
+  - Time adds a passage allowance instead: RAPPEL 10 min plus 1 min per 10 m; CLIMB, DOWNCLIMB and SCRAMBLE 5 min plus
+    1 min per 5 m; ladders and rungs at Tobler (confirmed, Q3).
   - Basis records `passageSeconds` separately.
 - **Border terminal.**
   - The terminal pass never cuts a walk inside a passage span. If the outline border falls inside it, the end moves to
@@ -228,7 +230,22 @@ exposure, unchanged.
   - the preview writes nothing;
   - readers parse v1 and v2.
 
-## Open questions
+## Rulings (e7, 2026-11-20, as sensible defaults; the user can override)
+
+- **Q1:** UNKNOWN below 80% graded, as proposed. e7 flags to the user that this is stricter than Rockdev's old rule.
+- **Q2:** passage ratings confirmed. A long unroped scramble is its own kind, SCRAMBLE, rated HIGH: the same exposure as
+  CLIMB, different gear.
+- **Q3:** the allowances are confirmed, and SCRAMBLE takes CLIMB's allowance.
+- **Q4:** rank every timed candidate; UNKNOWN costs ×1.15 in the ranking only, never shown as MODERATE.
+- **Q5:** split.
+  - `highway=via_ferrata` joins the walking network for FOLLOWING a source-stated walk.
+  - Any traversed via ferrata edge becomes a derived VIA_FERRATA passage (HIGH, visible).
+  - Those edges are EXCLUDED from owner-computed walks (`approachNotStated`): the owner never invents a via ferrata
+    approach.
+- **Q6:** drop the DTM beside-slope reads and the v1 code a week after v2 is live.
+- **Order** as in G. Ingestion quality reads passages from the guides once the field is in core.
+
+## Open questions (as asked)
 
 - **Q1:** a walk graded strolling/T1 on less than 80% of its length. Options: UNKNOWN (proposed, "never guessed"),
   MODERATE (Rockdev's old caution), or LOW (hardest known only).
