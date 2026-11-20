@@ -217,16 +217,20 @@ export async function planApproachTerminals(graph:ReadonlyMap<string,RecordState
   if(router){
     const candidates=[...graph.values()].filter(state=>active(state)&&state.record.kind==='PARKING'&&state.record.spatial.point&&!only)
       .sort((a,b)=>a.record.id.localeCompare(b.record.id));
-    const dy=PARKING_ROAD_SEARCH_METRES/111_320,box=(p:ApproachCoordinate):ApproachCoordinate[][]=>{const dx=dy/Math.cos(p[1]*Math.PI/180);
-      return [[[p[0]-dx,p[1]],[p[0]+dx,p[1]]],[[p[0],p[1]-dy],[p[0],p[1]+dy]],[[p[0]-dx,p[1]-dy],[p[0]+dx,p[1]+dy]],[[p[0]-dx,p[1]+dy],[p[0]+dx,p[1]-dy]]];};
     // The release is read from a one-point probe (cached shards), so unchanged parkings cost nothing.
     const first=candidates[0]?.record.spatial.point?.coordinates as ApproachCoordinate|undefined;
     const release=first?(await router.forLines([[first,first]]))?.binding.releaseId:undefined;
     // Measured again: a new release; a "no way" that may have come from a shard the run skipped (11-19 Sintra: Place P1 lies
     // ON the EN247-3 yet read "no way within 1 km"); and, once its readers are checked, a parking without its any-way distance.
+    // Unmeasured and "no way" parkings go first, so the run's byte budget reaches them (11-20: the 9 Sintra parkings stored
+    // covered:false sat after others' shards and were skipped on every pass).
+    const urgency=(state:RecordState)=>{const road=state.derivations?.parkingRoad;return !road?0:!road.covered?1:road.networkReleaseId!==release?2:3;};
     const due=candidates.filter(state=>{const road=state.derivations?.parkingRoad;
-      return !road||road.networkReleaseId!==release||!road.covered||features.wayDistance===true&&road.wayDistanceMetres===undefined;});
-    const network=release&&due.length?await router.forLines(due.flatMap(state=>box(state.record.spatial.point!.coordinates as ApproachCoordinate))):undefined;
+      return !road||road.networkReleaseId!==release||!road.covered||features.wayDistance===true&&road.wayDistanceMetres===undefined;})
+      .sort((a,b)=>urgency(a)-urgency(b)||a.record.id.localeCompare(b.record.id));
+    // `nearest` reads only the shard(s) the parking lies in, so that is all a run fetches for it: the ±1 km cross it used to
+    // request fetched neighbours nearest never reads and spent the budget (79 lines beyond it, 11-20).
+    const network=release&&due.length?await router.forLines(due.map(state=>{const p=state.record.spatial.point!.coordinates as ApproachCoordinate;return [p,p];})):undefined;
     if(network)for(const state of due){
       const parking=state.record,p=parking.spatial.point!.coordinates as ApproachCoordinate;
       // A shard this run did not hold (its byte or time budget) says nothing: keep what is stored and measure it next pass.

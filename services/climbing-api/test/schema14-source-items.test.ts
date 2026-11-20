@@ -86,6 +86,20 @@ describe('parking plausibility',()=>{
     const plan=await planApproachTerminals(graph,new Map(),router,undefined,{wayDistance:true});
     expect(plan.changed.get('p1')!.record.parkingRoad).toEqual({distanceMetres:1.2,searchedMetres:1000,covered:true,networkReleaseId:'release-1',wayDistanceMetres:1.2});
   });
+  it('asks only for each due parking\'s own shard, unmeasured and "no way" parkings first (11-20: Sintra starved by the budget)',async()=>{
+    // As stored: the owner's measurement is a derivation.
+    const at=(id:string,x:number,road?:Record<string,unknown>)=>({...base(id,'PARKING',{parentId:'area',spatial:point(x,38.5)}),road});
+    const measured={distanceMetres:5,searchedMetres:1000,covered:true,networkReleaseId:'old'};
+    const noWay={distanceMetres:null,searchedMetres:1000,covered:false,networkReleaseId:'release-1'};
+    const graph=new Map([at('a-old',-9.1,measured),at('b-noway',-9.2,noWay),at('c-new',-9.3)].map(({road,...r})=>{const s=imported(r as never);
+      return [r.id,road?{...s,derivations:{...s.derivations,parkingRoad:road}}:s] as [string,typeof s];}));
+    const asked:unknown[][]=[];
+    const router={forLines:async(lines:unknown[])=>{asked.push(lines);return {binding:{releaseId:'release-1',manifestSha256:'a'.repeat(64)},route:()=>undefined,
+      connect:()=>undefined,holds:()=>true,nearest:()=>undefined};}} as never;
+    await planApproachTerminals(graph,new Map(),router);
+    // The release probe, then one request: each parking's own point, never a 2 km cross, the most urgent first.
+    expect(asked[1]).toEqual([[[-9.3,38.5],[-9.3,38.5]],[[-9.2,38.5],[-9.2,38.5]],[[-9.1,38.5],[-9.1,38.5]]]);
+  });
   it('measures each parking against the pinned way network once, and again only when it changes',async()=>{
     const parking=base('park','PARKING',{parentId:'area',spatial:point(-9,38.5)});
     const router={forLines:async()=>({binding:{releaseId:'release-1',manifestSha256:'a'.repeat(64)},route:()=>undefined,connect:()=>undefined,
