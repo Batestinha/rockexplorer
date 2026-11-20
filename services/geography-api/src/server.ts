@@ -32,11 +32,13 @@ import {budgetMapRead,budgetOverlayTileRead} from './map-read-budget.js';
 import {ImageryLandClip,imageryOtherTerritories} from './imagery-land-clip.js';
 import {ProjectionError} from './errors.js';
 import {ImageryWarmer} from './imagery-warmer.js';
+import {logFailedResponses} from './failed-request-log.js';
 import type {PoolClient} from 'pg';
 
 export type ServerInput={pool:DatabasePool;configuration:Configuration;credentials:ProviderCredentials;archiveRoot:string;globalMapRoot:string;cacheRoot:string;geoapifyKey?:string;navigationOrigin?:string;serverOptions?:FastifyServerOptions;tls?:{key:string;cert:string}};
 export function buildServer(input:ServerInput){
   const server=Fastify({...input.serverOptions,...(input.tls?{https:input.tls}:{}),logger:false,bodyLimit:256*1024,requestTimeout:65000});
+  logFailedResponses(server);
   const authorize=providerAuthorization(input.credentials),authenticate=async(request:Parameters<typeof authorize>[0])=>{await authorize(request);};
   const pool=input.pool,config=input.configuration,layers=new MapLayerService(pool),search=new GeographicSearchService(pool),land=new LandContextService(pool),cadastre=new CadastralContextService(pool),appearance=new RockdevMapAppearanceService(pool);
   const global=new GeographyService(config.geography,input.globalMapRoot,input.geoapifyKey,pool),navigation=input.navigationOrigin?new NavigationService(input.navigationOrigin,fetch,config.national.territory):undefined;
