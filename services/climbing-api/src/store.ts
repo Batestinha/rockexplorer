@@ -1256,7 +1256,10 @@ export class ClimbingStore{
     }catch(error){await client.query('ROLLBACK').catch(()=>undefined);client.release();throw error;}
     try{
       // A preview asks Valhalla the same questions but records no proof: a preview writes nothing.
+      // Class methods are not copied by a spread: every method the planner may call is bound here, so a preview runs the
+      // same code as apply (11-20: the preview lacked forPoints and measured parkings the old way).
       const planning=router&&!options.apply&&router.evidence?{...router,forLines:router.forLines.bind(router),
+        ...(router.forPoints?{forPoints:router.forPoints.bind(router)}:{}),
         ...(router.authoredTrails?{authoredTrails:router.authoredTrails.bind(router)}:{}),
         evidence:(sourceId:string,raw:unknown)=>router.evidence!(sourceId,raw,{record:false})}:router;
       const plan=await planApproachTerminals(graph,outlines,planning,options.only,{wayDistance:options.computed===true||!options.apply});
