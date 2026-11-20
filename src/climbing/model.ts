@@ -36,6 +36,7 @@ import {ResolvedRatingsSchema} from './ratings.js';
 import {TopoPublicationV2Schema} from './topo-publication.js';
 import {ContainerPreparationSchema,ApproachClassificationSchema,TopoPreparationSchema} from './ingestion-preparation.js';
 import {ApproachMetricsSchema,type ApproachMetrics} from './approach-metrics.js';
+import {ApproachPassagesSchema} from './approach-passages.js';
 export {ApproachMetricsSchema,type ApproachMetrics};
 export {CoordinateSchema,PointSchema} from './source-common.js';
 
@@ -206,6 +207,8 @@ export const ClimbingRecordSchema=z.object({
   verification:VerificationSchema.optional(),
   /** Owner-written (approach derivations, 2026-11-19): terrain-derived metrics of the stored walk. */
   approachMetrics:ApproachMetricsSchema.optional(),
+  /** Technical passages on the walk (2.8.0): rappels, via ferratas, climbs, scrambles, ladders… (approach-passages.ts). */
+  approachPassages:ApproachPassagesSchema.optional(),
   /** Owner-written on an APPROACH the owner computed for a sector whose source states none (Praia da Adraga): from the
    * sector's parking to its border, never presented as the guide's walk. */
   computedApproach:z.object({method:z.literal('COMPUTED_FROM_PARKING_V1'),parkingId:RecordIdSchema,
@@ -250,6 +253,7 @@ export const ClimbingRecordSchema=z.object({
   if(record.approachMetrics&&record.kind!=='APPROACH')issue('Only an approach has derived approach metrics');
   if(record.approachNotStated&&record.kind!=='SECTOR')issue('Only a sector states that its source gives no approach');
   if(record.computedApproach&&record.kind!=='APPROACH')issue('Only an approach is computed from a parking');
+  if(record.approachPassages&&record.kind!=='APPROACH')issue('Only an approach has technical passages');
   if(record.media.filter(m=>m.kind!=='SOURCE_MAP').length>4096)issue('Too many climbing media references');
   const maps=new Map<string,NonNullable<z.infer<typeof MediaReferenceSchema>['source']>[]>();
   for(const media of record.media){

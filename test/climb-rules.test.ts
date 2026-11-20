@@ -173,3 +173,21 @@ describe('user rule 2026-11-20 on every other write path',()=>{
     expect(routeOnBoulderWrite(current,map(r('route','ROUTE','azul','ARCHIVED')))).toBeUndefined();
   });
 });
+
+describe('technical passages a source states (2.8.0)',()=>{
+  const line=[point(0),point(40,10),point(90,30)];
+  const passage=(evidenceId:string,at:ApproachCoordinate|null)=>({passageId:randomUUID(),kind:'RAPPEL' as const,
+    position:{point:at,at:at?'ALONG' as const:'END' as const,precision:'APPROXIMATE' as const},verticalMetres:15,gear:{ropeMetres:40},
+    committing:true,direction:'DOWN' as const,evidenceIds:[evidenceId],origin:'SOURCE' as const});
+  it('accepts a positioned or unpositioned passage bound to the guide\'s evidence',()=>{
+    const p=withApproach(line,'UNVERIFIED',[trace(0,2)]),approach=p.records.at(-1)!;
+    approach.fields.approachPassages=[passage(approach.evidenceIds[0]!,point(40,12)),passage(approach.evidenceIds[0]!,null)];
+    expect(refusal(p)).toBeUndefined();
+  });
+  it('refuses a passage without its evidence, off the walk, or not stated by the source',()=>{
+    const p=withApproach(line,'UNVERIFIED',[trace(0,2)]),approach=p.records.at(-1)!;
+    approach.fields.approachPassages=[passage(randomUUID(),point(40,12))];expect(refusal(p)).toBe('approach_passage_evidence_required');
+    approach.fields.approachPassages=[passage(approach.evidenceIds[0]!,point(40,60))];expect(refusal(p)).toBe('approach_passage_off_walk');
+    approach.fields.approachPassages=[{...passage(approach.evidenceIds[0]!,null),origin:'PERSON'}];expect(refusal(p)).toBe('approach_passage_origin');
+  });
+});

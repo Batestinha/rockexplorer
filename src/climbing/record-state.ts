@@ -134,7 +134,9 @@ export const ClimbingCommandBatchSchema=z.object({mutationId:z.string().uuid(),r
   .refine(batch=>new Set(batch.commands.map(command=>command.operation==='CREATE'?command.record.id:command.id)).size===batch.commands.length,
     'A batch changes each identity once');
 export type ClimbingCommandBatch=z.infer<typeof ClimbingCommandBatchSchema>;
-export const EditorCommandV2Schema=z.object({contract:z.literal('rocksuite.editor-command.v2'),command:ClimbingCommandBatchSchema}).strict();
+/** Annotated: the inferred declaration outgrew what tsc serializes once records gained approach passages (2.8.0). */
+export type EditorCommandV2={contract:'rocksuite.editor-command.v2';command:ClimbingCommandBatch};
+export const EditorCommandV2Schema:z.ZodType<EditorCommandV2,z.ZodTypeDef,unknown>=z.object({contract:z.literal('rocksuite.editor-command.v2'),command:ClimbingCommandBatchSchema}).strict();
 export const MergeSchema=z.object({mutationId:z.string().uuid(),sourceId:RecordIdSchema,targetId:RecordIdSchema,
   expectedSourceRevision:RevisionSchema,expectedTargetRevision:RevisionSchema,
   choices:z.record(FieldSchema,z.enum(['SOURCE','TARGET'])),

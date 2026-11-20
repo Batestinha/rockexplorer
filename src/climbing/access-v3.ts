@@ -9,6 +9,7 @@ import {ApproachCoordinateSchema,ApproachNetworkBindingSchema,ApproachSectionSch
 import {CharacteristicFilterQuerySchema,CharacteristicStarsSchema,approachDistanceCharacteristic} from './characteristics.js';
 import {ApproachClassificationSchema} from './ingestion-preparation.js';
 import {ApproachMetricsSchema} from './approach-metrics.js';
+import {ApproachPassagesSchema} from './approach-passages.js';
 import {RockdevParkingRecordSchema,RockdevParkingCreateRequestSchema,RockdevParkingUpdateRequestSchema,
   RockdevAccessRetireRequestSchema,RockdevApproachRouteRecordSchema} from './access-legacy.js';
 import {ApproachAuthoredCharacteristicSchema,ApproachSegmentInputSchema,ApproachSegmentRecordSchema} from './access-v2.js';
@@ -34,6 +35,8 @@ export const ApproachPathRecordV3Schema=ApproachPathInputV3Schema.omit({characte
   classification:ApproachClassificationSchema.optional(),
   /** The owner's terrain-derived metrics of this walk (approach derivations, 2026-11-19); absent before it measured them. */
   metrics:ApproachMetricsSchema.optional(),
+  /** The approach's technical passages (2.8.0), for badges and markers on the walk. */
+  passages:ApproachPassagesSchema.optional(),
   distanceRating:z.object({stars:CharacteristicStarsSchema,geometryRevision:Revision,observedAt:IsoDateTimeSchema,actorUserId:UuidSchema}).strict().nullable().optional(),
   sectorBindings:z.array(z.object({sectorId:UuidSchema,geometryRevision:Revision,coordinate:ApproachCoordinateSchema,
     status:z.enum(['BOUND','NEEDS_REVIEW'])}).strict()).max(4096).optional(),

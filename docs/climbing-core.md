@@ -1564,6 +1564,43 @@ by 18 m with every rating UNKNOWN. Praia da Adraga's guide gives the parking and
      Arribas Direitas, Praia da Aroeira and Praia da Adraga, on desktop and phone.
 - **Rollout.** Core, owner and the apps' vendoring; no migration.
 
+## Approach exposure from SAC grades and technical passages: readers — 2026-11-20 (2.8.0)
+
+The user, 2026-11-20 ~17:10Z (via e7): "no terrain exposure, keep it sac derived". Technical passages (a rappel, a via
+ferrata, a climbing passage) make an otherwise safe walk more exposed; tide stays in its characteristic. The plan is
+rockexplorer#144 (`docs/approach-exposure-sac.md` on its branch), with e7's rulings on Q1–Q6.
+
+2.8.0 ships the **readers** only. The owner computes and emits nothing new until a later owner release.
+
+- **`approachPassages`** (`src/climbing/approach-passages.ts`): an optional APPROACH field, at most 32 per approach.
+  - Fields: kind, position (point, bottom, START/END/ALONG/UNKNOWN, precision), vertical and length metres, grade as
+    printed, gear (rope, harness, anchors, items), committing, direction, note, evidence, origin SOURCE/OSM/PERSON, and the
+    OSM way ids for OSM passages.
+  - It reaches the V3 access projection as `paths[].passages` for badges and markers.
+- **Rating rules:**
+  - `passageRating`: RAPPEL, VIA_FERRATA, CLIMB, DOWNCLIMB and SCRAMBLE (unroped, e7 Q2) are HIGH; LADDER, RUNGS, CHAINS,
+    FIXED_ROPE and ASSISTED are at least MODERATE.
+  - `sacRating`: T4–T6 HIGH and T2–T3 MODERATE from any known stretch; strolling/T1 LOW only with ≥80% of the walk graded
+    (Q1); otherwise UNKNOWN, never guessed.
+  - `combinedExposure` takes the worse of the two.
+  - `passageAllowanceSeconds` (Q3): a rappel 10 min plus 1 min per 10 m; a climb, downclimb or scramble 5 min plus 1 min
+    per 5 m.
+- **`ApproachMetricsSchema` is v1 | v2.** v2's exposure carries `sac {highest, gradedFraction, distribution}` and
+  `passages {rating, kinds}`, plus `passageSeconds`, with basis `SAC_PASSAGES_V1` (DEM, graph and network bindings). The
+  owner still writes v1.
+- **Delivery rules** (reasons only):
+  - `approach_passage_origin`: a delivery states only SOURCE passages;
+  - `approach_passage_evidence_required`;
+  - `approach_passage_off_walk`: a positioned top or bottom lies within 25 m of the approach's delivered walk.
+- **Owner gate `CLIMBING_APPROACH_PASSAGES`** (default `off`; `services/climbing-api/src/approach-passages-gate.ts`; API and
+  operator). While off:
+  - a delivery carrying passages gets 422 `approach_passages_disabled`, before any proof;
+  - every other write that would add or change a record's passages (an editor patch, a merge, an operator pass) gets 409
+    in `persistGraph`.
+  - So no pre-2.8.0 reader, Rockingest's strict bundle included, ever sees one.
+  - e7 flips it once both apps run 2.8.0, Rockdev web has been live a few days, and Rockingest's bundle runs 2.8.0 or later.
+- `EditorCommandV2Schema` carries an explicit type: its inferred declaration outgrew what tsc serializes.
+
 ## Guide drawings: the guide's drawn topo, read-only — 2026-11-20 (2.7.1)
 
 The user, 2026-11-20 ~17:45Z (via e7): a climb whose guide gives only a DRAWN topo (a sketch, not a photo) is delivered, and both

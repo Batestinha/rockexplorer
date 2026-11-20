@@ -1,4 +1,6 @@
 import {z} from 'zod';
+import {PATH_SAC_SCALES} from './path-topology.js';
+import {APPROACH_PASSAGE_KINDS} from './approach-passages.js';
 import {approachMetres,type ApproachCoordinate} from './approach-network.js';
 
 /** Approach metrics the owner derives from the stored walk and the terrain (2026-11-19).
@@ -108,8 +110,8 @@ export function toblerSeconds(points:readonly ApproachElevationPoint[],heights:r
   return seconds;
 }
 
-/** Terrain-derived metrics of an approach's stored walk, with the basis they were computed from. */
-export const ApproachMetricsSchema=z.object({schemaVersion:z.literal(1),
+/** Terrain-derived metrics of an approach's stored walk, with the basis they were computed from (2.4.4: DTM exposure). */
+export const ApproachMetricsV1Schema=z.object({schemaVersion:z.literal(1),
   distanceMetres:z.number().finite().positive().max(100_000),
   elevation:z.object({status:z.enum(['COMPLETE','PARTIAL','UNAVAILABLE']),ascentMetres:z.number().finite().nonnegative().nullable(),
     descentMetres:z.number().finite().nonnegative().nullable(),steepestGradePercent:z.number().finite().nonnegative().optional(),
@@ -123,4 +125,25 @@ export const ApproachMetricsSchema=z.object({schemaVersion:z.literal(1),
     demSha256:z.string().regex(/^[a-f0-9]{64}$/u).nullable(),slopeMethod:z.enum(['LIDAR_SLOPE','DTM_DERIVED_10M']).nullable(),
     walkSha256:z.string().regex(/^[a-f0-9]{64}$/u)}).strict(),
 }).strict();
+const Elevation=ApproachMetricsV1Schema.shape.elevation,Stars=ApproachMetricsV1Schema.shape.steepnessStars;
+/** 2.8.0 readers (user 2026-11-20: "no terrain exposure, keep it sac derived"): exposure from the walk's SAC grades and its
+ * technical passages; steepness, distance and Tobler time stay terrain-derived, with vertical passages skipped and timed by
+ * their allowance (approach-passages.ts). The owner emits v2 only with CLIMBING_APPROACH_EXPOSURE_V2 on. */
+export const ApproachMetricsV2Schema=z.object({schemaVersion:z.literal(2),
+  distanceMetres:z.number().finite().positive().max(100_000),elevation:Elevation,steepnessStars:Stars,
+  exposure:z.object({rating:z.enum(['LOW','MODERATE','HIGH','UNKNOWN']),
+    sac:z.object({highest:z.enum(PATH_SAC_SCALES).nullable(),gradedFraction:z.number().min(0).max(1),
+      distribution:z.array(z.object({scale:z.enum(PATH_SAC_SCALES),metres:z.number().finite().nonnegative()}).strict()).max(PATH_SAC_SCALES.length)}).strict(),
+    passages:z.object({rating:z.enum(['NONE','MODERATE','HIGH']),kinds:z.array(z.enum(APPROACH_PASSAGE_KINDS)).max(APPROACH_PASSAGE_KINDS.length)}).strict()}).strict(),
+  safetyStars:Stars,
+  /** Walking time on the terrain, vertical passages excluded; their allowance is passageSeconds. */
+  toblerSeconds:z.number().finite().nonnegative().nullable(),passageSeconds:z.number().finite().nonnegative(),
+  basis:z.object({method:z.literal('SAC_PASSAGES_V1'),demSourceId:z.string().min(1).max(240).nullable(),
+    demSha256:z.string().regex(/^[a-f0-9]{64}$/u).nullable(),graphSha256:z.string().regex(/^[a-f0-9]{64}$/u).nullable(),
+    networkReleaseId:z.string().min(1).max(240).nullable(),walkSha256:z.string().regex(/^[a-f0-9]{64}$/u)}).strict(),
+}).strict();
+/** Readers accept both: v1 until the owner's flip, v2 after (approach exposure plan, docs/approach-exposure-sac.md). */
+export const ApproachMetricsSchema=z.discriminatedUnion('schemaVersion',[ApproachMetricsV1Schema,ApproachMetricsV2Schema]);
 export type ApproachMetrics=z.infer<typeof ApproachMetricsSchema>;
+export type ApproachMetricsV1=z.infer<typeof ApproachMetricsV1Schema>;
+export type ApproachMetricsV2=z.infer<typeof ApproachMetricsV2Schema>;

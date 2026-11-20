@@ -14,6 +14,8 @@ import {approachLength,joinApproachCoordinates} from './approach-network.js';
 import {assertPositionedRockHierarchy} from './container-definitions.js';
 import {UnverifiedReadingsSchema,pathKey,statesPath,unverifiedPathIssue} from './unverified.js';
 import {servesParkingOnly} from './shared-parking.js';
+import {PASSAGE_WALK_METRES} from './approach-passages.js';
+import {nearestOnLine} from './approach-snap.js';
 
 const Sha=z.string().regex(/^[a-f0-9]{64}$/u);
 const Uuid=z.string().uuid();
@@ -312,6 +314,14 @@ export function validateCurrentClimbDelivery(raw:unknown):RockSuiteClimbDelivery
         const segment=records.get(segmentId);
         require(segment?.pathSections?.length&&segment.pathSections.every(s=>s.mode==='FREE'?s.path:s.connectors.every(c=>c.path)),
           'shared_guide_trail_binding_required');
+      }
+      // Technical passages (2.8.0) a source states: bound to its evidence, and on the walk when positioned.
+      if(r.approachPassages?.length){
+        require(r.approachPassages.every(p=>p.origin==='SOURCE'),'approach_passage_origin');
+        require(r.approachPassages.every(p=>p.evidenceIds.every(e=>evidence.has(e))),'approach_passage_evidence_required');
+        const lines=r.segmentIds.map(id=>records.get(id)?.line?.coordinates).filter((l):l is [number,number][]=>Boolean(l&&l.length>=2));
+        if(lines.length)require(r.approachPassages.every(p=>[p.position.point,p.position.bottom].every(point=>!point||
+          lines.some(line=>(nearestOnLine(point,line)?.distance??Infinity)<=PASSAGE_WALK_METRES))),'approach_passage_off_walk');
       }
       // Rules 6: a classification is optional (source-stated claims only); when present it stays bound to its evidence.
       if(r.approachClassification){

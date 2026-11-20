@@ -31,6 +31,7 @@ import {resetCorrections} from './reset-corrections.js';
 import {withdrawSource} from './withdraw-source.js';
 import {CLIMBING_MIGRATIONS} from './migrations.js';
 import {applySketchParkings} from './sketch-parkings.js';
+import {applyApproachPassages} from './approach-passages-gate.js';
 
 async function privateInput(path:string,maximum:number){
   if(!isAbsolute(path))throw Error('An absolute private input path is required');
@@ -42,6 +43,8 @@ const command=z.enum(['reverse-merge','match-identities','preview-guide-access',
 let pool:pg.Pool|undefined;
 // Operator passes resolve records exactly as the API does: GUIDE_SKETCH estimates only with CLIMBING_SKETCH_PARKINGS on.
 applySketchParkings(process.env);
+// Operator writes keep the same passages gate as the API.
+applyApproachPassages(process.env);
 try{
   if(command==='convert'){
     const rd=parseLegacyExport(await privateInput(z.string().parse(process.argv[3]),512*1024*1024),'rockdev');
