@@ -46,6 +46,13 @@ function accessStrokeLayers(map:LibreMap,id:string,width:number,preferredWidth:n
     return {id:layer,filter};
   });
 }
+/** Paint order (2026-11-20): every access layer paints its features in source order, so on a stretch two walks share the
+ * later one covers the earlier. Obsolete walks go first, the preferred last, whatever order the adapter supplies; the sort
+ * is stable, so lines of the same rank keep the adapter's order. */
+export function orderedAccessLines<T extends Pick<ExplorerApproachLine,'preferred'|'obsolete'>>(lines:readonly T[]):T[]{
+  const rank=(line:T)=>line.obsolete===true?0:line.preferred===true?2:1;
+  return lines.map((line,index)=>({line,index})).sort((a,b)=>rank(a.line)-rank(b.line)||a.index-b.index).map(({line})=>line);
+}
 export function readConnectorRanges(value:unknown,vertices:number):[number,number][]{
   if(!Number.isSafeInteger(vertices)||vertices<2||!Array.isArray(value)||
     value.length>Math.min(MAXIMUM_CONNECTOR_RANGES,vertices-1))return [];
@@ -113,7 +120,7 @@ export function attachAccessPresentation(map:LibreMap){
       const changed=data!==previous;previous=data;
       if(actions.interactive===false||hovered&&!lines.some(line=>line.id===hovered))clearHover();
       if(changed||!map.getSource(ACCESS_SOURCE)){
-        const features:GeoJSON.FeatureCollection={type:'FeatureCollection',features:lines.flatMap(line=>accessLineFeatures(line,actions.unverifiedConnectorLabel,actions.obsoleteLabel))};
+        const features:GeoJSON.FeatureCollection={type:'FeatureCollection',features:orderedAccessLines(lines).flatMap(line=>accessLineFeatures(line,actions.unverifiedConnectorLabel,actions.obsoleteLabel))};
         const source=map.getSource(ACCESS_SOURCE) as GeoJSONSource|undefined;
         if(source)setMapSourceData(source,features);else{
           map.addSource(ACCESS_SOURCE,{type:'geojson',data:features});
@@ -129,6 +136,8 @@ export function attachAccessPresentation(map:LibreMap){
           for(const [id,width,paintColor,opacity] of [[ACCESS_HOVER_LAYER+'-halo',13,'#fff',.9],[ACCESS_HOVER_LAYER,7,APPROACH_HOVER_COLOR,1]] as const)
             hoverLayers.push(...accessStrokeLayers(map,id,width,width,paintColor,opacity,false,true));
           map.addLayer({id:'rockdev-access-path-labels',type:'symbol',source:ACCESS_SOURCE,layout:{'symbol-placement':'line-center','text-field':['get','label'],'text-size':13,'text-offset':[0,-1],
+            // The preferred approach's name is placed first where labels collide; an obsolete one's last.
+            'symbol-sort-key':['case',['boolean',['get','obsolete'],false],2,['boolean',['get','preferred'],false],0,1],
             'text-font':[MAP_FONT],'text-allow-overlap':false,'text-ignore-placement':false,'text-padding':4},paint:{'text-color':'#172b36','text-halo-color':'#ffffff','text-halo-width':2}});
         }
       }

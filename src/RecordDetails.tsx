@@ -18,7 +18,9 @@ import {climbingRecordName} from './climbing/model.js';
 import {lifecyclePresentation,placeKindPresentation} from './map/presentation-registry.js';
 import {DiscoveryProvenance} from './DiscoveryProvenance.js';
 import {IngestionDetails} from './IngestionDetails.js';
-import {AccessCard} from './AccessPresentation.js';
+import {AccessCard,ApproachWalkSummary} from './AccessPresentation.js';
+import {approachDisplayCharacteristics} from './climbing/approach-display.js';
+import {shownPreferred} from './climbing/access-presentation.js';
 import {ObsoleteNotice,ObsoleteTag} from './ObsoleteNotice.js';
 
 function recordKindLabel(kind:ClimbingRecord['kind']){
@@ -68,16 +70,21 @@ export function RecordDetails({view,section,imageUrl,onSelect,onRoute,actions}:{
     </>:null}
     {section==='history'?<RopedDetails item={item} section="history"/>:null}
     {section==='access'?<>{view.walks?.[r.id]?<ApproachDirections walk={view.walks[r.id]!}/>:null}<SourceMaps maps={sourceMapViews(r.media,imageUrl)}/>
-      {view.access.map(access=><AccessCard key={access.id} name={access.name} kind={access.kind==='PARKING'?'parking':'approach'}
+      {view.access.map(access=>{const shown=approachDisplayCharacteristics(access);
+        return <AccessCard key={access.id} name={access.name} kind={access.kind==='PARKING'?'parking':'approach'}
         id={`access-${access.kind.toLowerCase()}-${access.id}`}
         {...(onRoute&&access.kind==='PARKING'&&access.spatial.point?{onRoute:()=>onRoute(access.spatial.point!.coordinates)}:{})}
-        obsolete={access.obsolete} sources={access.sources}
-        {...(onSelect?{onOpen:()=>onSelect(access.id)}:{})}><p style={{whiteSpace:'pre-wrap'}}>{access.description||t('Not recorded')}</p>
+        obsolete={access.obsolete} sources={access.sources} preferred={access.kind==='APPROACH'&&shownPreferred(access)}
+        {...(onSelect?{onOpen:()=>onSelect(access.id)}:{})}>{access.description?<p style={{whiteSpace:'pre-wrap'}}>{access.description}</p>:
+          shown.characteristics.length||shown.walk?null:<p>{t('Not recorded')}</p>}
         {view.walks?.[access.id]?<ApproachDirections walk={view.walks[access.id]!}/>:null}
         {access.parkingEstimate?<Tag>{t('Estimated parking')}</Tag>:null}
-        <ClimbingInformation kind={access.kind} characteristics={access.characteristics} information={access.information} section="access"/>
-      </AccessCard>)}</>:null}
-    {section!=='overview'?<ClimbingInformation kind={r.kind} characteristics={r.characteristics} information={r.information} sources={r.sources} section={section}/>:null}
+        <ApproachWalkSummary walk={shown.walk}/>
+        <ClimbingInformation kind={access.kind} characteristics={shown.characteristics} computed={shown.computed} information={access.information} section="access"/>
+      </AccessCard>;})}</>:null}
+    {section!=='overview'?(()=>{const shown=approachDisplayCharacteristics(r);return <>
+      {section==='access'?<ApproachWalkSummary walk={shown.walk}/>:null}
+      <ClimbingInformation kind={r.kind} characteristics={shown.characteristics} computed={shown.computed} information={r.information} sources={r.sources} section={section}/></>;})():null}
     {section==='sources'?<>
       <DiscoveryProvenance origins={r.discoveryOrigins}/>
       <IngestionDetails container={r.container} classification={r.approachClassification} topos={view.media.flatMap(m=>m.preparation?[m.preparation]:[])}/>

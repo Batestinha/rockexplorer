@@ -77,3 +77,7 @@ export {PublishedTopos} from './PublishedTopos.js';
 export {RecordDetails,RecordNavigation} from './RecordDetails.js';
 export {RatingDetails} from './RatingDetails.js';
 export {mediaViews,type PublishedMedia} from './climbing/media-views.js';
+// Approach derivations display (2.4.5): the same preferred rule, paint order and computed values in every adapter.
+export {shownPreferred} from './climbing/access-presentation.js';
+export {orderedAccessLines} from './map/access-presentation.js';
+export {approachDerived,approachDisplayCharacteristics,type ApproachDerived,type ApproachDerivedCharacteristic} from './climbing/approach-display.js';

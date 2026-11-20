@@ -430,6 +430,10 @@
 .rockexplorer-access-card > header > strong,.rockexplorer-access-card > header > .ant-btn-link { flex:1; min-width:0; white-space:normal; text-align:start; height:auto; padding:0; }
 .rockexplorer-access-card > header > .ant-btn:not(.ant-btn-link) { flex:none; min-width:36px; min-height:36px; }
 .rockexplorer-access-card--approach { border-width:0; border-top-width:1px; border-radius:0; padding:12px 0 0; margin-block:12px 0; }
+.rockexplorer-access-card--preferred { border-top:3px solid #e58b00; }
+.rockexplorer-access-card > header > .rockexplorer-access-preferred-tag { flex:none; margin:0; color:#fff; background:#e58b00; border-color:#e58b00; font-weight:600; }
+.rockexplorer-approach-walk { margin:4px 0 8px; }
+.rockexplorer-approach-walk > small { opacity:.75; margin-inline-start:4px; }
 .rockexplorer-access-card--parking > .rockexplorer-access-card--approach,
 .rockexplorer-access-card--unassigned > .rockexplorer-access-card--approach { margin-inline-start:12px; padding-inline-start:12px; border-inline-start:2px solid var(--rd-border); }
 .rockexplorer-access-route { margin-bottom:8px; }

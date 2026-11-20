@@ -1564,6 +1564,30 @@ by 18 m with every rating UNKNOWN. Praia da Adraga's guide gives the parking and
      Arribas Direitas, Praia da Aroeira and Praia da Adraga, on desktop and phone.
 - **Rollout.** Core, owner and the apps' vendoring; no migration.
 
+## Approach display: paint order and the computed values on every card — 2026-11-20 (2.4.5)
+
+Found by the browser check after the derivations flip (e7, 2026-11-20, Praia da Aroeira and Arribas Direitas):
+- On a stretch two walks share, Rockdev painted the non-preferred (purple) walk over the preferred (orange) one.
+- Every access card on the sector's "Parking and approach" tab showed "Not recorded", with no measured value, no "Computed"
+  label and no preferred marker.
+
+What changed:
+- **Paint order is core's.** Every access layer paints in source order. `orderedAccessLines` (exported from the package
+  root) sorts obsolete walks first and the preferred last, whatever order an adapter supplies; lines of one rank keep the
+  adapter's order. The labels get a `symbol-sort-key`, so the preferred approach's name is placed first. An adapter that
+  draws access lines elsewhere (Rockdev's 3D view) uses the same function.
+- **One function for an approach's values.** `approachDerived(record)` (`climbing/approach-display.ts`) feeds the explorer
+  item, the approach's own record view and each access card.
+  - Distance: source-stated, then the owner's measurement, then the producer's estimate, then the drawn line.
+  - Steepness and safety: the owner's stars where no person, source or producer rating says otherwise.
+  - `computed`: the keys measured from the walk and the terrain. Only those carry "Computed", so a producer's estimate is not
+    labelled computed.
+  - `walk`: walking time (Tobler), elevation gain and loss.
+- **The cards.** `AccessCard` takes `preferred` (`shownPreferred(record)`, so never an obsolete approach), shown as a
+  "Preferred approach" tag and an orange top border. `ApproachWalkSummary` shows the walking time and elevation, labelled
+  "Computed". `ClimbingInformation` takes the `computed` key set.
+- **Rollout.** A package-only release: no owner, schema or contract change. The apps vendor the tgz.
+
 ## Obsolete records: shown, marked, awaiting an update — 2026-11-19 (2.4.3)
 
 The user, on 2026-11-19, with Monte Rodel's "Place P2" (a raw-fact-pipeline parking 50 m into the forest): "we need to make relevant new code releases automatically retire obsolete records so this doesnt happen again", then "dont hide them until redelivery. until then make them clearly render in the rockexplorer ui that they're retired, awaiting to be updated", and "obsolete is the better word, retired sounds better for when they are really removed from the UI".

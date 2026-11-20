@@ -27,13 +27,17 @@ export function UnmappedAccessCards({access}:{access:UnmappedAccess}){
 }
 
 /** Shared parking and approach surface; adapters provide data and permitted actions. */
-export function AccessCard({id,name,kind,children,actions,onOpen,onRoute,obsolete,sources}:{id?:string;name:string;kind:'parking'|'approach'|'unassigned';
+export function AccessCard({id,name,kind,children,actions,onOpen,onRoute,obsolete,sources,preferred}:{id?:string;name:string;kind:'parking'|'approach'|'unassigned';
  children?:ReactNode;actions?:readonly ProblemMenuAction[];onOpen?:()=>void;onRoute?:()=>void;
  /** The record's obsolete mark and its sources: the card then opens with "Obsolete: awaiting an update from <source>". */
- obsolete?:Obsolete|undefined;sources?:readonly {sourceId:string;title?:string|null|undefined}[]|undefined}){
- const {t}=useExplorerLanguage();return <article id={id} className={`rockexplorer-access-card rockexplorer-access-card--${kind}`} aria-label={name}
-  data-obsolete={obsolete?'true':undefined}>
+ obsolete?:Obsolete|undefined;sources?:readonly {sourceId:string;title?:string|null|undefined}[]|undefined;
+ /** shownPreferred(record): the sector's preferred approach, drawn orange on the map, is tagged here too. Never with obsolete. */
+ preferred?:boolean|undefined}){
+ const {t}=useExplorerLanguage(),isPreferred=preferred===true&&!obsolete&&kind==='approach';
+ return <article id={id} className={`rockexplorer-access-card rockexplorer-access-card--${kind}${isPreferred?' rockexplorer-access-card--preferred':''}`} aria-label={name}
+  data-obsolete={obsolete?'true':undefined} data-preferred={isPreferred?'true':undefined}>
   <header>{onOpen?<Button type="link" onClick={onOpen}>{name}</Button>:<strong>{name}</strong>}
+   {isPreferred?<Tag className="rockexplorer-access-preferred-tag">{t('Preferred approach')}</Tag>:null}
    {actions?.length?<Dropdown trigger={['click']} menu={{items:actions.map(({onSelect,...item})=>({...item,onClick:onSelect}))}}>
     <Button type="text" aria-label={t('Actions for {name}',{name})} icon={<EllipsisVertical size={18}/>}/>
    </Dropdown>:null}</header>
@@ -44,6 +48,14 @@ export function AccessCard({id,name,kind,children,actions,onOpen,onRoute,obsolet
 }
 export function AccessSummary({items}:{items:readonly {label:string;value:ReactNode}[]}){
  return <dl className="rockexplorer-access-summary">{items.map(item=><div key={item.label}><dt>{item.label}</dt><dd>{item.value}</dd></div>)}</dl>;
+}
+/** The owner's walking time and climb for an approach, computed from the walk and the pinned terrain. */
+export function ApproachWalkSummary({walk}:{walk:{seconds:number|null;ascentMetres:number|null;descentMetres:number|null}|null|undefined}){
+ const {t}=useExplorerLanguage();if(!walk)return null;
+ const parts=[walk.seconds!==null&&walk.seconds>0?`${t('Walking time')} ≈ ${Math.max(1,Math.round(walk.seconds/60))} min`:null,
+  walk.ascentMetres!==null?`${t('Elevation gain')} ${Math.round(walk.ascentMetres)} m`:null,walk.descentMetres!==null?`${t('Elevation loss')} ${Math.round(walk.descentMetres)} m`:null].filter(Boolean);
+ if(!parts.length)return null;
+ return <p className="rockexplorer-approach-walk">{parts.join(' · ')} <small title={t('Calculated by Rockexplorer from the walk and the terrain')}>{t('Computed')}</small></p>;
 }
 export type AccessRating={label:string;stars:1|2|3|undefined;basis:'calculated'|'estimated'|'manual'|'unknown';detail?:string};
 export function AccessRatingTags({values}:{values:readonly AccessRating[]}){

@@ -17,9 +17,12 @@ type Basis=z.infer<typeof ObservationBasisSchema>;
 type Source={sourceId:string;title?:string|undefined;url?:string|null|undefined};
 /** Render qualified statements where people need them; no inferred conditions
  * or ratings. The sources section additionally names their evidence origin. */
-export function ClimbingInformation({kind,characteristics,information,section,sources=[],characteristicAction,informationAction}:{
+export function ClimbingInformation({kind,characteristics,information,section,sources=[],characteristicAction,informationAction,computed}:{
  kind:string;characteristics?:unknown;information?:unknown;section:'climbing'|'access'|'history'|'sources';sources?:readonly Source[];
  characteristicAction?:((key:CharacteristicKey)=>ReactNode)|undefined;informationAction?:((key:RecordInformationField)=>ReactNode)|undefined;
+ /** The keys the owner computed from the walk and the terrain (approachDerived(record).computed). Without it, every DERIVED
+  * value is labelled computed. */
+ computed?:ReadonlySet<CharacteristicKey>|undefined;
 }){
  const {t,dateLocale}=useExplorerLanguage(),parsedKind=ClimbingKindSchema.safeParse(kind).data;
  const values:CharacteristicValue[]=Array.isArray(characteristics)?characteristics.flatMap((raw:unknown):CharacteristicValue[]=>{
@@ -33,7 +36,7 @@ export function ClimbingInformation({kind,characteristics,information,section,so
   return parsed.success?[parsed.data]:[];
  }):[];
  // Approach derivations (2026-11-19): a value the owner computed from the walk and the terrain is labelled as computed.
- const derived=new Set(Array.isArray(characteristics)?characteristics.flatMap((raw:unknown)=>raw&&typeof raw==='object'&&
+ const derived:ReadonlySet<string>=computed??new Set(Array.isArray(characteristics)?characteristics.flatMap((raw:unknown)=>raw&&typeof raw==='object'&&
   (raw as Record<string,unknown>).resolution==='DERIVED'?[String((raw as Record<string,unknown>).key)]:[]):[]);
  const details=RecordInformationSchema.safeParse(information).data;
  const keys=section==='climbing'?CLIMBING_CHARACTERISTICS:section==='access'?ACCESS_CHARACTERISTICS:section==='sources'?values.map(v=>v.key):[];

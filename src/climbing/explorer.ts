@@ -15,7 +15,7 @@ import {guideWalk} from './guide-walk.js';
 import {approachPresentation,shownPreferred} from './access-presentation.js';
 import {mapSourceIntersectsViewport} from '../map/coverage.js';
 import {lineMetres} from '../map/approach-clip.js';
-import {approachDistanceCharacteristic} from './characteristics.js';
+import {approachDerived} from './approach-display.js';
 import {ClimbingMediaDownloadSchema} from './media.js';
 import {disciplineMixes,EMPTY_MIX,type DisciplineMix} from '../map/discipline-mix.js';
 import {sourceCredits} from '../source-credits.js';
@@ -231,11 +231,8 @@ export class ClimbingExplorerIndex{
     const presented=r.kind==='APPROACH'?approachPresentation(r,this.records):null;
     const geometry=isClimb(r.kind)?null:r.kind==='APPROACH'?(presented?{type:'LineString' as const,coordinates:presented.coordinates}:null):r.kind==='PATH_SEGMENT'?r.line:r.spatial.point;
     const classification=r.approachClassification;
-    // Distance: a source-stated one wins, then the owner's measurement of the stored walk (approach derivations), then the
-    // producer's estimate, then the presented line.
-    const metrics=r.kind==='APPROACH'?r.approachMetrics:undefined,statedDistance=classification?.distance.basis==='SOURCE_STATED';
-    const distance=statedDistance?classification!.distance.metres:metrics?metrics.distanceMetres:
-      classification?classification.distance.metres:geometry?.type==='LineString'?lineMetres(geometry.coordinates):null;
+    // Distance, steepness and safety: one rule for the item, the record view and the access cards (approach-display.ts).
+    const derived=approachDerived(r,geometry?.type==='LineString'?lineMetres(geometry.coordinates):null),distance=derived.distanceMetres;
     const resolvedMedia=mediaForRecord(r,this.records);
     const topo=resolvedMedia.flatMap(media=>media.publication?media.presentation?.routes.filter(route=>route.problemId===r.id).map(route=>({media,route}))??[]:[])[0];
     if(!this.duplicates){const duplicates=new Map<string,RecordViewV2['possibleDuplicates']>();
@@ -308,15 +305,7 @@ export class ClimbingExplorerIndex{
       ...(summary?{pitchCount:summary.pitchCount,pitchSequenceComplete:summary.complete,lengthMetres:summary.lengthMetres,
         gradeDerived:summary.gradeDerived,lengthDerived:summary.lengthDerived}:{}),
       ...(r.kind==='PROBLEM'&&r.variantOfId?{variantOfId:r.variantOfId}:{}),
-      characteristics:[...r.characteristics.map(value=>({...value,resolution:'DIRECT'})),
-        ...(r.kind==='APPROACH'&&distance&&distance<=100000?[{key:'APPROACH_DISTANCE',valueSchemaVersion:1,resolution:'DERIVED',value:
-          classification&&(statedDistance||!metrics)&&classification.distance.stars?{distanceMetres:distance,stars:classification.distance.stars}:approachDistanceCharacteristic(distance)}]:[]),
-        // Steepness and safety: a person's or the source's value wins (DIRECT, or a stated producer rating); otherwise the
-        // owner's terrain-derived stars (approach derivations, 2026-11-19).
-        ...(r.kind==='APPROACH'&&metrics?.steepnessStars&&!r.characteristics.some(c=>c.key==='APPROACH_STEEPNESS')&&(classification?.steepness.rating??'UNKNOWN')==='UNKNOWN'?
-          [{key:'APPROACH_STEEPNESS',valueSchemaVersion:1,resolution:'DERIVED',value:{stars:metrics.steepnessStars}}]:[]),
-        ...(r.kind==='APPROACH'&&metrics?.safetyStars&&!r.characteristics.some(c=>c.key==='APPROACH_SAFETY')&&(classification?.exposure.rating??'UNKNOWN')==='UNKNOWN'?
-          [{key:'APPROACH_SAFETY',valueSchemaVersion:1,resolution:'DERIVED',value:{stars:metrics.safetyStars}}]:[])],
+      characteristics:[...r.characteristics.map(value=>({...value,resolution:'DIRECT'})),...derived.characteristics],
       ...(r.kind==='PARKING'?{places:r.sectorIds,...(r.parkingEstimate?{estimated:true}:{})}:{}),
       ...(r.kind==='APPROACH'?{sectors:[r.sectorId],parkingId:r.parkingId,segmentIds:r.segmentIds,
         ...(r.sourceAccess?{sourceAccess:r.sourceAccess}:{}),...(classification?{classification}:{}),preferred:shownPreferred(r),tier:r.approachPreference?.tier??null,
