@@ -1564,6 +1564,16 @@ by 18 m with every rating UNKNOWN. Praia da Adraga's guide gives the parking and
      Arribas Direitas, Praia da Aroeira and Praia da Adraga, on desktop and phone.
 - **Rollout.** Core, owner and the apps' vendoring; no migration.
 
+## Routes only on cliffs — 2026-11-20 (2.6.3)
+
+The user, 2026-11-20 14:30Z (via e7, after "a boulder? with trad gear?" on Boulder Azul in Ponta Atlântica): "only
+bouldering problems get a physical boulder. trad and sport always are on cliffs". Three rocks Rockingest misread as
+BOULDER (Boulder Azul d878a57b, Blocos de Gulliver, Gaivota) held 12 routes. From 2.6.3, every accepted delivery is refused
+with 422 `climb_rock_kind_mismatch` when its ROUTE or PITCH sits on a BOULDER. A problem on a cliff stays allowed. The
+model's PARENT_KINDS is unchanged, so existing records keep parsing in every strict reader; they are corrected by a re-delivery
+of the rock as the same id with kind CLIFF (docs/rocksuite-v2.md). Misread rocks also leave LiDAR learning, which takes
+only PRECISE boulders.
+
 ## Unverified readings: marked, never shown as verified — 2026-11-20 (2.6.0–2.6.2)
 
 The user, 2026-11-20 ~13:15Z ("Hold until marked"): readings Rockingest could not verify (settled review-loop or budget

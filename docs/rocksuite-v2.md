@@ -9,7 +9,11 @@ eligible votes; it does not override owner-issued records in its presentation.
 The accepted design for this implementation is:
 
 - Problems and routes describe climbing; boulders and cliffs describe physical
-  rocks. Either rock may hold either kind of climb. Pitches are counted separately.
+  rocks. A cliff may hold either kind of climb, and a boulder holds problems only.
+  User rule 2026-11-20 (Boulder Azul, Ponta Atlântica): "only bouldering problems
+  get a physical boulder. trad and sport always are on cliffs". It replaces, for
+  routes, the earlier "either rock may hold either kind of climb". A problem on a
+  cliff (at its base) stays allowed. Pitches are counted separately.
 - Every published climb has a sector, area and region. Reuse suitable containers
   first, then create missing levels. Unlocated containers and unknown rocks are
   explicit; generated grouping never invents observations or source boundaries.
@@ -83,6 +87,11 @@ without a verified omission), `climb_container_ancestry_required`,
 `approach_classification_required` and `approach_trace_comparison_required`; the
 earlier container, map, access and topo codes are unchanged. Producers treat this
 refusal as superseded work and assemble again.
+
+From owner 2.6.3 (user rule 2026-11-20), every accepted delivery, rules 5 or 6, is also refused with
+`climb_rock_kind_mismatch` when its climb is a ROUTE or PITCH on a BOULDER. This is a new reason only: no schema or
+rules-version change, so readers are unaffected. A misread rock is corrected as the same identity with a new revision
+(BOULDER → CLIFF), with all of its climbs assembled against that revision, never as a new identity plus a withdrawal.
 
 **Withdrawal until complete.** A producer withdraws an accepted climb with
 withdrawal kind `PENDING_COMPLETION`. The record is hidden even when people edited

@@ -239,6 +239,10 @@ export function validateCurrentClimbDelivery(raw:unknown):RockSuiteClimbDelivery
   const rock=details.rockId?records.get(details.rockId):undefined;
   require(details.ownership==='ROCK'&&rock&&['BOULDER','CLIFF'].includes(rock.kind)&&rock.parentId===details.sectorId&&
     climb.parentId===details.rockId,'climb_physical_rock_required');
+  // User rule 2026-11-20 (via e7, Boulder Azul): "only bouldering problems get a physical boulder. trad and sport always are
+  // on cliffs". A route or pitch on a boulder is a misread rock (or climb); it never reaches the apps. The converse (a
+  // problem on a cliff) was not ruled on and stays allowed (docs/rocksuite-v2.md: either rock holds a problem).
+  require(!(['ROUTE','PITCH'].includes(climb.kind)&&rock!.kind==='BOULDER'),'climb_rock_kind_mismatch');
   const evidence=new Set(delivery.records.flatMap(r=>r.evidenceIds));
   require(rock!.spatial.evidenceIds.every(id=>evidence.has(id)),'rock_position_evidence_required');
   const record={...climb,id:delivery.climbId,revision:delivery.records.find(r=>r.id===delivery.climbId)!.revision} as ClimbingRecord;

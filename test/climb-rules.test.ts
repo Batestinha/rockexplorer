@@ -133,3 +133,23 @@ describe('the completion hold keeps people\'s work and hides the climb until it 
     expect(back.record.description).toBe('Start sitting on the left');
   });
 });
+describe('user rule 2026-11-20: trad and sport always are on cliffs',()=>{
+  // "only bouldering problems get a physical boulder. trad and sport always are on cliffs" (Boulder Azul, Ponta Atlântica).
+  const roped=(rockKind:'BOULDER'|'CLIFF',climbKind:'ROUTE'|'PITCH'|'PROBLEM'='ROUTE')=>{
+    const p=preparedDelivery(),climb=p.records.find(r=>r.id==='climb')!,rock=p.records.find(r=>r.id==='rock')!;
+    rock.fields={...rock.fields,kind:rockKind};
+    if(climbKind!=='PROBLEM'){const base=emptySourceFields(climbKind,'Via');
+      climb.fields={...base,parentId:climb.fields.parentId,sources:climb.fields.sources,spatial:climb.fields.spatial,media:climb.fields.media,
+        climb:climb.fields.climb,stage:climb.fields.stage};}
+    return p;
+  };
+  it('refuses a route or a pitch on a boulder with a named reason',()=>{
+    expect(refusal(roped('BOULDER'))).toBe('climb_rock_kind_mismatch');
+    expect(refusal(roped('BOULDER','PITCH'))).toBe('climb_rock_kind_mismatch');
+  });
+  it('lets a route on a cliff past this rule, and leaves a problem on a cliff alone',()=>{
+    expect(refusal(roped('CLIFF'))).not.toBe('climb_rock_kind_mismatch');
+    expect(refusal(roped('CLIFF','PROBLEM'))).not.toBe('climb_rock_kind_mismatch');
+    expect(refusal(roped('BOULDER','PROBLEM'))).toBeUndefined();
+  });
+});
