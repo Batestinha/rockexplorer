@@ -12,6 +12,7 @@ import {PublishedTopos} from './PublishedTopos.js';
 import {useExplorerLanguage} from './ExplorerProvider.js';
 import {GradeChip,PlaceBreadcrumb,PlaceChildList,PlaceSections,ProblemDetails} from './PlacePresentation.js';
 import {ClimbRowFacts} from './ClimbRowFacts.js';
+import {GuideDrawings,guideDrawingViews} from './GuideDrawings.js';
 import {SourceMaps,sourceMapViews} from './SourceMaps.js';
 import {FacilityDetails} from './FacilityDetails.js';
 import {isClimb} from './climbing/roped-model.js';
@@ -99,12 +100,15 @@ export function RecordDetails({view,section,imageUrl,onSelect,onRoute,onHighligh
     {(()=>{const values=parseCharacteristicValues(r.characteristics).filter(v=>CLIMBING_CHARACTERISTICS.includes(v.key));
       return values.length?<CharacteristicTags values={values}/>:null;})()}</>;
   const childClimbs=recordChildClimbs(view),loose=rock?childClimbs.filter(c=>!onTopo(topos,c.id)):[];
+  // Guide drawings (2.7.0): shown for the climbs no photo topo covers; a published photo topo supersedes them per climb.
+  const photoTopos=topos.filter(m=>m.kind!=='GUIDE_DRAWING');
+  const drawings=guideDrawingViews(view.media,new Set(photoTopos.flatMap(m=>[...m.problemIds,...(m.publication?.expectedClimbIds??[]),...(m.presentation?.routes.map(route=>route.problemId)??[])])));
   // One row per climb wherever climbs are listed (user, 2026-11-20): name, grade, description, characteristic tags and, for a
   // roped climb, its facts at a glance (protection, length, bolts, rope, gear, equipment condition). Marks stay beside them.
   const climbing=(values:unknown)=>parseCharacteristicValues(values).filter(v=>CLIMBING_CHARACTERISTICS.includes(v.key));
   const row=(c:RecordViewV2['children'][number])=>{const name=fieldVerification(c,'name'),grade=fieldVerification(c,'grade'),
       description=fieldVerification(c,'description'),characteristics=climbing(c.characteristics);
-    return {id:c.id,name:c.name,grade:c.grade,protectionStyle:c.kind==='PROBLEM'?undefined:c.roped?.protectionStyle??'UNKNOWN',
+    return {id:c.id,name:c.name,grade:c.grade,protectionStyle:c.kind==='PROBLEM'?undefined:c.roped?.protectionStyle??'UNKNOWN',...(c.printedLabel?{label:c.printedLabel}:{}),
       onOpen:onSelect?()=>onSelect(c.id):undefined,...(c.description?{description:c.description}:{}),...(characteristics.length?{characteristics}:{}),
       ...(c.kind==='PROBLEM'?{}:{facts:<ClimbRowFacts roped={c.roped} equipment={c.equipment} pitchCount={c.pitchCount} verification={c.verification}/>}),
       ...(name||grade||description?{badges:<><UnverifiedTag entry={name} subject={t('Name')}/><UnverifiedTag entry={grade} subject={t('Grade')}/>
@@ -112,6 +116,7 @@ export function RecordDetails({view,section,imageUrl,onSelect,onRoute,onHighligh
   // A climb's own topo lists the climb first, with what it is (its full route facts follow the topo); then its pitches.
   const selfCharacteristics=climbing(r.characteristics),selfDescription=fieldVerification(r,'description');
   const selfRow={id:r.id,name:climbingRecordName(r),grade:r.grade?.value??null,protectionStyle:r.kind==='PROBLEM'?undefined:r.roped?.protectionStyle??'UNKNOWN',
+    ...(r.printedLabel?{label:r.printedLabel}:{}),
     ...(r.description?{description:r.description}:{}),...(selfCharacteristics.length?{characteristics:selfCharacteristics}:{}),
     ...(selfDescription?{badges:<UnverifiedTag entry={selfDescription} subject={t('Description')}/>}:{})};
   return <section className="rockexplorer-record-details" data-record-id={r.id} data-section={active} data-obsolete={r.obsolete?'true':undefined}>
@@ -120,8 +125,9 @@ export function RecordDetails({view,section,imageUrl,onSelect,onRoute,onHighligh
       {r.climb?<ClimbDeliveryDetails name={r.name} nameKnown={Boolean(r.name)} details={r.climb} media={view.media}
         lineKnown={view.media.some(m=>m.publication?.expectedClimbIds.includes(r.id))}
         imageUrl={photo=>{const m=view.media.find(m=>m.id===photo.id&&m.sha256===photo.sha256);return m?imageUrl(m):undefined;}}/>:
-        topos.length?<PublishedTopos name={r.name} media={topos} imageUrl={imageUrl} onClimb={onSelect}
+        photoTopos.length?<PublishedTopos name={r.name} media={photoTopos} imageUrl={imageUrl} onClimb={onSelect}
           problems={[...(climb?[selfRow]:[]),...childClimbs.map(row)]}/>:null}
+      <GuideDrawings views={drawings} imageUrl={imageUrl} problems={[...(climb?[selfRow]:[]),...childClimbs.map(row)]} sources={r.sources} onClimb={onSelect}/>
       {/* An imported climb's topo comes with its delivery; its description and tags follow it. */}
       {climb&&r.climb?climbFacts:null}
       {climb&&ropedFactsInTopo?roped:null}

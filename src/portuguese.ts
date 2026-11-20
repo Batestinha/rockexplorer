@@ -819,4 +819,7 @@ export const portuguese:Record<string,string>={
   "Corroded": "Corroído",
   "Missing": "Em falta",
   "Unsafe": "Inseguro",
+  "Guide drawing": "Croqui do guia",
+  "p. {page}": "p. {page}",
+  "Original page": "Página original",
 };

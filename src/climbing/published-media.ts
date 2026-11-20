@@ -52,8 +52,13 @@ export function mediaForRecord(record:ClimbingRecord,records:ReadonlyMap<string,
   const photos=related.filter(m=>m.sha256&&topos.some(t=>[t.publication!.photoSha256,t.publication!.originalSha256].includes(m.sha256!)));
   const bound=(r:ClimbingRecord)=>r.media.map(m=>r.climb&&['PHOTO','TOPO'].includes(m.kind)&&!m.publication?{...m,problemIds:[...new Set([...m.problemIds,r.id])]}:m);
   const owned=[...bound(record),...index.children.get(record.id)?.filter(r=>r.climb).flatMap(bound)??[]];
+  // Guide drawings (2.7.0) sit on a rock, a sector or a climb and list the climbs they show: a climb sees the drawings of
+  // its holders that list it, a rock those of its sector that list one of its climbs. Unknown ids are ignored.
+  const climbIds=new Set([record.id,...(index.children.get(record.id)??[]).map(child=>child.id)]);
+  const holders:ClimbingRecord[]=[];for(let id=record.parentId,depth=0;id&&depth<3;depth++){const holder=records.get(id);if(!holder)break;holders.push(holder);id=holder.parentId;}
+  const drawings=holders.flatMap(holder=>holder.media.filter(m=>m.kind==='GUIDE_DRAWING'&&m.status!=='ARCHIVED'&&m.problemIds.some(id=>climbIds.has(id))));
   const unique=new Map<string,ClimbingRecord['media'][number]>();
-  for(const m of [...owned,...topos,...photos]){if(m.kind==='SOURCE_MAP'&&!record.media.includes(m))continue;const old=unique.get(m.id);unique.set(m.id,{...m,problemIds:[...new Set([...old?.problemIds??[],...m.problemIds])]});}
+  for(const m of [...owned,...topos,...photos,...drawings]){if(m.kind==='SOURCE_MAP'&&!record.media.includes(m))continue;const old=unique.get(m.id);unique.set(m.id,{...m,problemIds:[...new Set([...old?.problemIds??[],...m.problemIds])]});}
   return publishedMedia([...unique.values()],records);
 }
 

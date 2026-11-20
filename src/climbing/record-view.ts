@@ -22,7 +22,8 @@ export type RecordViewV2={
     verification?:Verification|undefined;
     /** What its row shows besides name and grade (2.7.0; the owner sends them with CLIMBING_VIEW_CHILD_DETAILS on, after every
      * reader accepts them): description, characteristics, stated equipment condition, pitch count. */
-    description?:string|undefined;characteristics?:z.infer<typeof CharacteristicMutationValueSchema>[]|undefined;
+    /** The guide's printed number, as the row's number on a guide drawing. */
+    printedLabel?:string|undefined;description?:string|undefined;characteristics?:z.infer<typeof CharacteristicMutationValueSchema>[]|undefined;
     equipment?:z.infer<typeof EquipmentConditionSchema>[]|undefined;pitchCount?:number|undefined}[];
   access:ClimbingRecord[];walks?:Record<string,GuideWalk>|undefined;
   capabilities:{editFactsIn:'ROCKDEV';voteIn:'ROCKDB';editStartingGrade:boolean;editQuality:false};
@@ -36,7 +37,7 @@ export const RecordViewV2Schema:z.ZodType<RecordViewV2,z.ZodTypeDef,unknown>=z.o
   counts:ClimbCountsSchema,
   credits:z.array(z.object({label:z.string(),url:z.string().url().optional()}).strict()).max(4096),
   children:z.array(z.object({id:RecordIdSchema,name:z.string(),kind:ClimbingKindSchema,grade:z.string().nullable(),roped:RopedClimbSchema.optional(),
-    verification:VerificationSchema.optional(),description:z.string().max(100_000).optional(),
+    verification:VerificationSchema.optional(),printedLabel:z.string().trim().min(1).max(24).optional(),description:z.string().max(100_000).optional(),
     characteristics:z.array(CharacteristicMutationValueSchema).max(32).optional(),equipment:z.array(EquipmentConditionSchema).max(100).optional(),
     pitchCount:z.number().int().positive().max(100).optional()}).strict()).max(EXPLORER_RECORD_LIMIT),
   walks:z.record(GuideWalkSchema).optional(),

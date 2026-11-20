@@ -1564,6 +1564,30 @@ by 18 m with every rating UNKNOWN. Praia da Adraga's guide gives the parking and
      Arribas Direitas, Praia da Aroeira and Praia da Adraga, on desktop and phone.
 - **Rollout.** Core, owner and the apps' vendoring; no migration.
 
+## Guide drawings: the guide's drawn topo, read-only — 2026-11-20 (2.7.1)
+
+The user, 2026-11-20 ~17:45Z (via e7): a climb whose guide gives only a DRAWN topo (a sketch, not a photo) is delivered, and both
+applications show the drawing as the guide's original illustration, read-only and never editable, like source maps; a real photo
+topo replaces it when one is found. Photographs with printed lines keep the 11-09 rule. Definition by a2, display by 032a79.
+
+- **Model.** `MediaReference.kind` gains `GUIDE_DRAWING`. It reuses the source-map `source` (sourceId, sourceDocumentId, `mapId` as
+  the figure id, page, printedPage, FIGURE with a crop or PAGE without), lists the climbs it shows in `problemIds` (at least one),
+  comes from the CATALOG, and carries no presentation, publication, imageView or preparation: it is never a topo or drawing base.
+  It sits on a rock, on the climb itself when there is no rock, or on a sector when it spans rocks. "Only a source map or a guide
+  drawing names a source page."
+- **Binding.** `mediaForRecord` shows a climb the drawings of its holders (rock, sector) that list it, and a rock those of its sector
+  that list one of its climbs; unknown ids are ignored.
+- **Display (`GuideDrawings`).** A drawing counts as a topo, so the Topo/Topos sections appear. Its card reads "Croqui do guia ·
+  <guide>, p. N" (printed page), the figure shown and its page one click away, with no overlay and no draw, replace or cleanup
+  action in either application. Its climbs are listed beneath in the shared row format, numbered by their printed label. A published
+  photo topo listing a climb supersedes the drawing for that climb; a drawing covering no climb is not shown.
+- **Offline and bytes.** Both applications fetch media by sha256 (RockDB `/v1/explorer/media/:sha256` through the owner's media
+  download, Rockdev's record-view media), so drawings travel like any record image, online and in saved vaults.
+- **Readers first.** Readers before 2.7.1 refuse the kind (strict MediaReference), Rockingest's bundle included (core 2.4.4 parses
+  snapshot boundary records strictly). The owner's intake flag `CLIMBING_GUIDE_DRAWINGS` (a2) opens once both apps run 2.7.1,
+  Rockdev web has been live a few days and Rockingest's bundle vendors 2.7.1 or later. Until then train 15 delivers drawn topos as
+  CATALOG TOPO with an ORIGINAL image view, which every reader shows as a plain image card.
+
 ## The record panel shows what each entity is about — 2026-11-20 (2.7.0)
 
 The user, 2026-11-20: the panel was "identical for a boulder, a sector, an area, a region, a gym", which "doesn't make sense";

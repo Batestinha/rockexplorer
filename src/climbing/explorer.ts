@@ -53,7 +53,7 @@ export const ClimbingExplorerItemSchema=z.object({
   context:z.boolean(),geometry:z.union([PointSchema,LineSchema,FootprintSchema]).nullable(),extent:FootprintSchema.nullable(),
   revision:z.number().int().nonnegative().safe(),updatedAt:z.string().datetime({offset:true}),
   details:z.record(z.unknown()),rootIds:z.array(RecordIdSchema),lifecycle:DevelopmentStageSchema,
-  media:z.array(z.object({id:RecordIdSchema,kind:z.enum(['PHOTO','TOPO','SOURCE_MAP']),sha256:z.string().nullable(),byteSize:z.number().nullable(),
+  media:z.array(z.object({id:RecordIdSchema,kind:z.enum(['PHOTO','TOPO','SOURCE_MAP','GUIDE_DRAWING']),sha256:z.string().nullable(),byteSize:z.number().nullable(),
     mimeType:z.string().nullable(),status:z.enum(['READY','PENDING']),revisionId:RecordIdSchema.nullable(),attribution:z.string(),
     provider:z.enum(['ROCKDEV','ROCKINGEST','CATALOG']).optional(),assetId:RecordIdSchema.optional(),
     publication:MediaReferenceSchema.shape.publication,imageView:MediaReferenceSchema.shape.imageView,
@@ -115,7 +115,7 @@ let viewChildDetails=false;
 export function setRecordViewChildDetails(on:boolean){viewChildDetails=on;}
 function childDetails(child:ClimbingRecord){
   const pitches=child.route?(child.route.pitchIds.length||child.route.statedPitchCount||0):0;
-  return {...(child.description?{description:child.description}:{}),...(child.characteristics.length?{characteristics:child.characteristics}:{}),
+  return {...(child.printedLabel?{printedLabel:child.printedLabel}:{}),...(child.description?{description:child.description}:{}),...(child.characteristics.length?{characteristics:child.characteristics}:{}),
     ...(child.information?.equipment?.length?{equipment:child.information.equipment}:{}),...(pitches>1?{pitchCount:pitches}:{})};
 }
 export class ClimbingExplorerIndex{

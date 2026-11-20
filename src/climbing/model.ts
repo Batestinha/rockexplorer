@@ -107,7 +107,8 @@ export const EstablishmentEvidenceSchema=z.object({
 export type EstablishmentEvidence=z.infer<typeof EstablishmentEvidenceSchema>;
 const Ids=z.array(RecordIdSchema).max(4096).refine(ids=>new Set(ids).size===ids.length,'References must be unique');
 export const MediaReferenceSchema=z.object({
-  id:RecordIdSchema,kind:z.enum(['PHOTO','TOPO','SOURCE_MAP']),assetId:RecordIdSchema,
+  id:RecordIdSchema,/** GUIDE_DRAWING (2.7.0): a guide's drawn topo, shown read-only as its original illustration until a photo topo replaces it. */
+  kind:z.enum(['PHOTO','TOPO','SOURCE_MAP','GUIDE_DRAWING']),assetId:RecordIdSchema,
   revision:RevisionSchema,problemIds:Ids,
   visibility:VisibilitySchema.optional(),
   provider:z.enum(['ROCKDEV','ROCKINGEST','CATALOG']).optional(),
@@ -252,7 +253,17 @@ export const ClimbingRecordSchema=z.object({
   if(record.media.filter(m=>m.kind!=='SOURCE_MAP').length>4096)issue('Too many climbing media references');
   const maps=new Map<string,NonNullable<z.infer<typeof MediaReferenceSchema>['source']>[]>();
   for(const media of record.media){
-    if(media.kind!=='SOURCE_MAP'){if(media.source)issue('Only a source map names a source page');continue;}
+    // A guide's drawn topo (user, 2026-11-20): the guide's original illustration of the climbs it lists. It comes from the
+    // catalog, names its source page like a source map figure, is read-only and is never a topo or drawing base.
+    if(media.kind==='GUIDE_DRAWING'){
+      if(!media.source||!media.problemIds.length||media.presentation||media.publication||media.imageView||media.preparation||(media.provider&&media.provider!=='CATALOG'))
+        issue('A guide drawing comes from the catalog, names its source page and the climbs it shows, and is never a topo base');
+      if(!['BOULDER','CLIFF','SECTOR','PROBLEM','ROUTE','PITCH'].includes(record.kind))issue('A guide drawing belongs to a rock, a sector or a climb');
+      if(media.source?.role==='PAGE'&&(media.source.crop||media.source.joinedPages||media.source.joins))issue('An original page retains its full image');
+      if(media.source?.role==='FIGURE'&&!media.source.crop&&!media.source.joinedPages)issue('A figure requires a crop or joined originals');
+      continue;
+    }
+    if(media.kind!=='SOURCE_MAP'){if(media.source)issue('Only a source map or a guide drawing names a source page');continue;}
     if(!media.source||media.problemIds.length||media.presentation||(media.provider&&media.provider!=='CATALOG'))
       issue('A source map comes from the catalog, names its source page, and draws no problems');
     if(!media.source)continue;
