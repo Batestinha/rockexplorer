@@ -2803,7 +2803,8 @@
                               "enum": [
                                 "PHOTO",
                                 "TOPO",
-                                "SOURCE_MAP"
+                                "SOURCE_MAP",
+                                "GUIDE_DRAWING"
                               ]
                             },
                             "assetId": {
@@ -10634,7 +10635,8 @@
                                   "enum": [
                                     "PHOTO",
                                     "TOPO",
-                                    "SOURCE_MAP"
+                                    "SOURCE_MAP",
+                                    "GUIDE_DRAWING"
                                   ]
                                 },
                                 "assetId": {
