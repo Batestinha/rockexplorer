@@ -153,3 +153,23 @@ describe('user rule 2026-11-20: trad and sport always are on cliffs',()=>{
     expect(refusal(roped('BOULDER','PROBLEM'))).toBeUndefined();
   });
 });
+describe('user rule 2026-11-20 on every other write path',()=>{
+  const r=(id:string,kind:string,parentId:string|null,stage='DEVELOPMENT_ADVANCED')=>({record:{id,kind,parentId,stage}});
+  const map=(...rows:ReturnType<typeof r>[])=>new Map(rows.map(row=>[row.record.id,row]));
+  it('refuses creating or moving a route or pitch onto a boulder, and turning a rock holding routes into a boulder',async()=>{
+    const {routeOnBoulderWrite}=await import('../src/climbing/rock-kind.js');
+    const current=map(r('boulder','BOULDER','sector'),r('cliff','CLIFF','sector'),r('route','ROUTE','cliff'));
+    expect(routeOnBoulderWrite(current,map(r('new','ROUTE','boulder')))).toBe('new');
+    expect(routeOnBoulderWrite(current,map(r('route','ROUTE','boulder')))).toBe('route');
+    expect(routeOnBoulderWrite(current,map(r('pitch','PITCH','boulder')))).toBe('pitch');
+    expect(routeOnBoulderWrite(current,map(r('cliff','BOULDER','sector')))).toBe('cliff');
+    expect(routeOnBoulderWrite(current,map(r('new','ROUTE','cliff'),r('problem','PROBLEM','cliff')))).toBeUndefined();
+  });
+  it('still lets a route already on a misread boulder be edited, and its rock be corrected to a cliff',async()=>{
+    const {routeOnBoulderWrite}=await import('../src/climbing/rock-kind.js');
+    const current=map(r('azul','BOULDER','sector'),r('route','ROUTE','azul'));
+    expect(routeOnBoulderWrite(current,map(r('route','ROUTE','azul')))).toBeUndefined();
+    expect(routeOnBoulderWrite(current,map(r('azul','CLIFF','sector')))).toBeUndefined();
+    expect(routeOnBoulderWrite(current,map(r('route','ROUTE','azul','ARCHIVED')))).toBeUndefined();
+  });
+});

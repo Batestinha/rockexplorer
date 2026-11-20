@@ -12,6 +12,7 @@ import {CLIMB_OBSOLETE_ACTOR,ClimbObsoleteRefusal,OBSOLETE_RECORDS_ACTOR,OBSOLET
 import type {Pool,PoolClient} from 'pg';
 import {isClimbSourceContribution,protectedClimbContext,isClimbComplete,type RockSuiteClimbDelivery} from '../../../dist/climbing/climb-delivery.js';
 import {pathKey} from '../../../dist/climbing/unverified.js';
+import {routeOnBoulderWrite} from '../../../dist/climbing/rock-kind.js';
 import {ClimbingRecordSchema,RecordIdSchema,SourceReferenceSchema,assertClimbingGraph,type ClimbingRecord,type Visibility} from '../../../dist/climbing/model.js';
 import {RecordStateSchema,contribute,markProducerUpdate,clearProducerMark,releaseProducerMarks,editRecord,observeRecord,problemLifecycle,orderPhotos,confirmRecord,newHumanRecord,newSourceRecord,canonicalValue,CoreConflict,withCompletionHold,
   MergeSchema,ClimbingCommandBatchSchema,mergeRecordStates,replaceRecordReferences,resolveRecordState,type Merge,type Contribution,type Edit,type Observe,type RecordState,type ClimbingCommandBatch} from '../../../dist/climbing/record-state.js';
@@ -797,6 +798,9 @@ export class ClimbingStore{
       if(record.kind==='REGION'||!parent||!(record.kind==='AREA'?['REGION']:['AREA','REGION']).includes(parent.kind))
         throw new CoreConflict('DELIVERY_CONFLICT','Containers require the immediate parent level: region, area, sector');
     }
+    // User rule 2026-11-20: trad and sport always are on cliffs. No write puts a route or pitch on a boulder.
+    const onBoulder=routeOnBoulderWrite(current,changed);
+    if(onBoulder)throw new CoreConflict('DELIVERY_CONFLICT','Routes and pitches belong on a cliff, not a boulder: '+onBoulder);
     const redirects=new Map<string,string>();
     const policy=(await client.query('SELECT policy FROM climbing.grouping_policy_revisions ORDER BY revision DESC LIMIT 1')).rows[0];
     if(policy&&!['CLIMB_DELIVERY','SOURCE_WITHDRAWAL','COMMUNITY_VOTE','FACILITY_DELIVERY'].includes(operation)){

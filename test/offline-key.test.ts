@@ -33,5 +33,5 @@ describe('offline store key policy',()=>{
     expect(await roundTrip(await unwrapOfflineKey(withPin,{pin:'998877'}))).toBe('saved map');
     const back=await rewrapOfflineKey(withPin,{deviceStore:store,currentPin:'998877',to:{device:true}});expect(back.mode).toBe('DEVICE');
     await expect(rewrapOfflineKey(withPin,{deviceStore:store,currentPin:'000000',to:{device:true}})).rejects.toThrow();
-  });
+  },20_000); // Several PIN key derivations: CPU-bound, and slower than 5 s when the whole suite runs in parallel.
 });

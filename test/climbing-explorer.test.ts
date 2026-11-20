@@ -79,7 +79,7 @@ describe('shared climbing explorer',()=>{
     expect(items.filter(item=>item.kind==='PROBLEM')).toHaveLength(6002);
     expect(items.some(item=>item.id==='parking')).toBe(true);expect(items.some(item=>item.id==='other')).toBe(false);
     expect(second).toMatchObject({next:null,revision:'stable-export'});
-  });
+  },20_000); // Builds and pages 5000+ records: about 1.3 s alone, past 5 s when the suite shares a loaded machine.
   it('handles a line crossing the viewport and rejects malformed bounds',()=>{
     const {index}=fixture();
     expect(index.page({bounds:'0.2,-0.1,0.3,0.1'}).items.map(i=>i.id)).toEqual(['approach']);
