@@ -7033,7 +7033,8 @@
               "type": "string",
               "enum": [
                 "GUIDE_TRACE_START",
-                "NEARBY_ROAD"
+                "NEARBY_ROAD",
+                "GUIDE_SKETCH"
               ]
             },
             "evidenceIds": {
@@ -16050,7 +16051,8 @@
                 "type": "string",
                 "enum": [
                   "GUIDE_TRACE_START",
-                  "NEARBY_ROAD"
+                  "NEARBY_ROAD",
+                  "GUIDE_SKETCH"
                 ]
               },
               "evidenceIds": {

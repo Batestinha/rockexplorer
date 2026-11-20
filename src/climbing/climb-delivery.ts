@@ -13,6 +13,7 @@ import {assertImportedBoundaries} from './imported-boundaries.js';
 import {approachLength,joinApproachCoordinates} from './approach-network.js';
 import {assertPositionedRockHierarchy} from './container-definitions.js';
 import {UnverifiedReadingsSchema,pathKey,statesPath,unverifiedPathIssue} from './unverified.js';
+import {servesParkingOnly} from './shared-parking.js';
 
 const Sha=z.string().regex(/^[a-f0-9]{64}$/u);
 const Uuid=z.string().uuid();
@@ -122,7 +123,7 @@ export const RockSuiteClimbDeliverySchema=z.object({
       issue('Only this source can replace its own previous contributions');
   }
   if([...records.values()].some(r=>r.discoveryOrigins?.length))issue('Discovery provenance is owner-retained and cannot be supplied by a source delivery');
-  if([...records.values()].some(r=>r.ratings||r.sourceResolution||r.verification||r.media.some(m=>m.publication)))issue('Resolved fields and rendered publications are owner-issued');
+  if([...records.values()].some(r=>r.ratings||r.sourceResolution||r.verification||r.parkingEstimate?.basis==='GUIDE_SKETCH'||r.media.some(m=>m.publication)))issue('Resolved fields and rendered publications are owner-issued');
   const climbs=[...records.values()].filter(r=>isClimb(r.kind)),climb=records.get(delivery.climbId);
   if(climbs.length!==1||!climb||!isClimb(climb.kind)||!climb.climb){issue('One identified RockSuite Climb is required');return;}
   const details=climb.climb;
@@ -250,8 +251,12 @@ export function validateCurrentClimbDelivery(raw:unknown):RockSuiteClimbDelivery
     'climb_missing_element_unverified');
   require(hasClimbLocation(record),'climb_whereabouts_required');
   const approaches=delivery.records.filter(r=>r.fields.kind==='APPROACH'&&r.fields.approachClassification).map(r=>r.id).sort();
-  for(const {id,fields:r,referenceRevision} of delivery.records){
+  for(const {id,fields:r,referenceRevision,assertedFields} of delivery.records){
     if(referenceRevision!==undefined)continue;
+    // A parking the guide only draws keeps its drawing as evidence (user 2026-11-20). A served-by contribution
+    // (servesParkingOnly) copies the printed parking's position and states none of it.
+    if(r.kind==='PARKING'&&r.spatial.precision==='SKETCH'&&!servesParkingOnly({key:'rocksuite:',fields:r,assertedFields}))
+      require(r.spatial.point&&r.spatial.evidenceIds.length&&r.spatial.evidenceIds.every(e=>evidence.has(e)),'sketch_parking_evidence_required');
     if(['SECTOR','AREA','REGION'].includes(r.kind)){
       require(r.container||r.generated,'container_preparation_required');
       if(r.container){const c=r.container;

@@ -14,6 +14,7 @@ import {isClimbSourceContribution,protectedClimbContext,isClimbComplete,type Roc
 import {pathKey} from '../../../dist/climbing/unverified.js';
 import {routeOnBoulderWrite} from '../../../dist/climbing/rock-kind.js';
 import {ClimbingRecordSchema,RecordIdSchema,SourceReferenceSchema,assertClimbingGraph,type ClimbingRecord,type Visibility} from '../../../dist/climbing/model.js';
+import {servesParkingOnly} from '../../../dist/climbing/shared-parking.js';
 import {RecordStateSchema,contribute,markProducerUpdate,clearProducerMark,releaseProducerMarks,editRecord,observeRecord,problemLifecycle,orderPhotos,confirmRecord,newHumanRecord,newSourceRecord,canonicalValue,CoreConflict,withCompletionHold,
   MergeSchema,ClimbingCommandBatchSchema,mergeRecordStates,replaceRecordReferences,resolveRecordState,type Merge,type Contribution,type Edit,type Observe,type RecordState,type ClimbingCommandBatch} from '../../../dist/climbing/record-state.js';
 import {learningSupport} from '../../../dist/climbing/learning.js';
@@ -606,6 +607,16 @@ export class ClimbingStore{
         }
         if(before.contributions.some(c=>!c.withdrawn&&isClimbSourceContribution(c.key,payload.sourceId,c.fields)&&c.key!==prefix+input.id))
           throw new CoreConflict('SOURCE_REVISION_CONFLICT','The producer must reconcile its retained contributions');
+      }
+      // A served-by contribution (shared-parking.ts) names a parking another source prints, as the owner shows it now:
+      // it can never create, move or re-parent one. A stale copy is re-assembled, like a changed context reference.
+      if(payload.operation==='UPSERT'&&servesParkingOnly({key:prefix+input.id,fields:input.fields,assertedFields:input.assertedFields})){
+        const shown=current.get(input.id);
+        if(!shown||shown.record.stage==='ARCHIVED'||shown.record.kind!=='PARKING'||!shown.contributions.some(c=>!c.withdrawn&&
+          c.key.startsWith('rocksuite:')&&!c.key.startsWith(prefix)&&!servesParkingOnly(c)))
+          throw new CoreConflict('DELIVERY_CONFLICT','A shared parking must be one another source prints: '+input.id);
+        if(shown.record.parentId!==input.fields.parentId||canonicalValue(shown.record.spatial.point)!==canonicalValue(input.fields.spatial.point))
+          throw new CoreConflict('SOURCE_REVISION_CONFLICT','The shared parking changed after assembly: '+input.id);
       }
       let fields=input.fields;
       // Pending work may update other facts while the last accepted, directly assigned set stays visible.

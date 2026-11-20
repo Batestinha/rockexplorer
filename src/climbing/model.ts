@@ -179,7 +179,10 @@ export const ClimbingRecordSchema=z.object({
    * TRACE chunks of a source stretch, or one ROUTE between two known endpoints. Delivery rules 5 require every
    * field and a pinned graph; rows written before them decode without `mode`, `chunkId` and `traceSha256`. */
   traceComparisons:z.array(TraceComparisonSchema).max(4096).optional(),
-  parkingEstimate:z.object({basis:z.enum(['GUIDE_TRACE_START','NEARBY_ROAD']),evidenceIds:z.array(RecordIdSchema).min(1).max(256)}).strict().optional(),
+  /** An estimated parking position. GUIDE_TRACE_START and NEARBY_ROAD are producer-stated, at APPROXIMATE precision.
+   * GUIDE_SKETCH (2.6.6) is owner-issued for a parking the guide only draws, placed by calibrating that drawing and
+   * delivered at SKETCH precision (user 2026-11-20); its evidence is the position's own. */
+  parkingEstimate:z.object({basis:z.enum(['GUIDE_TRACE_START','NEARBY_ROAD','GUIDE_SKETCH']),evidenceIds:z.array(RecordIdSchema).min(1).max(256)}).strict().optional(),
   /** Owner-written: how far a parking is from the nearest way cars can use, on the pinned way network. */
   parkingRoad:z.object({distanceMetres:z.number().finite().nonnegative().nullable(),searchedMetres:z.number().positive(),
     /** Whether the pinned network maps any way at all within the search: without one, no distance is known. */
@@ -271,7 +274,8 @@ export const ClimbingRecordSchema=z.object({
       (figures.length&&figures[0]!.page!==pages[0]))issue('A guide figure must identify every consecutive original page exactly once');
   }
   if(record.sourceGradeFindings&&!isClimb(record.kind))issue('Only a climb has grade findings');
-  if(record.parkingEstimate&&(record.kind!=='PARKING'||!record.spatial.point||record.spatial.precision!=='APPROXIMATE'))issue('An estimated parking needs its approximate point');
+  if(record.parkingEstimate&&(record.kind!=='PARKING'||!record.spatial.point||
+    record.spatial.precision!==(record.parkingEstimate.basis==='GUIDE_SKETCH'?'SKETCH':'APPROXIMATE')))issue('An estimated parking needs its approximate point');
   if(record.parkingRoad&&record.kind!=='PARKING')issue('Only a parking has a road distance');
   if(record.variantOfId){
     if(record.kind!=='PROBLEM')issue('Only a problem is a variant of another');

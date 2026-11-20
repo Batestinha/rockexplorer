@@ -18,6 +18,8 @@ import {ClimbingRecordSchema,RecordFieldsSchema,EditableRecordFieldsSchema,Recor
   PointSchema,PolygonSchema,DevelopmentStageSchema,type ClimbingRecord,type RecordFields,type RecordPatch,type Obsolete} from './model.js';
 import {isLegacyContribution,ProducerMarkSchema,type ProducerMark} from './obsolete.js';
 import {canonicalValue} from './canonical-value.js';
+import {servesParkingOnly} from './shared-parking.js';
+export {servesParkingOnly} from './shared-parking.js';
 import {ConfirmationSchema,StoredUnverifiedReadingSchema,UnverifiedPathSchema,confirmationValueSha256,deriveVerification,fieldVerification,pathKey,
   unverifiedPathIssue,type Confirmation,type MarkableField,type MarkingClaim} from './unverified.js';
 
@@ -177,7 +179,9 @@ function verified(state:RecordState,active:readonly Contribution[],record:Record
 }
 export function resolveRecordState(state:RecordState):ClimbingRecord{
   const current=state.contributions.filter(c=>!c.withdrawn).sort((a,b)=>a.key.localeCompare(b.key));
-  const active=activeSourceEditions(state);
+  // A served-by contribution (servesParkingOnly) never resolves a field: it only adds its sectors and credit below.
+  const active=activeSourceEditions(state).filter(c=>!servesParkingOnly(c));
+  const servedBy=current.filter(servesParkingOnly);
   // Resolution is deterministic and does not depend on transport arrival order.
   // Conflicting source values remain in contributions; a correction selects one.
   const {id:_id,revision:_revision,...base}=state.record;
@@ -202,12 +206,21 @@ export function resolveRecordState(state:RecordState):ClimbingRecord{
   // line without sections (an import whose network was unavailable) clears sections it
   // stated earlier instead of keeping ones that no longer reproduce the line.
   if(Object.hasOwn(state.corrections,'spatial')||stated&&!stated.parkingEstimate)delete fields.parkingEstimate;
+  // A parking the guide only draws (user 2026-11-20) is placed by calibrating the drawing and delivered at SKETCH precision.
+  // The owner marks it estimated, so every reader that shows a parking estimate shows this one too.
+  if(fields.kind==='PARKING'&&fields.spatial.point&&fields.spatial.precision==='SKETCH'&&fields.spatial.evidenceIds.length)
+    fields.parkingEstimate={basis:'GUIDE_SKETCH',evidenceIds:[...new Set(fields.spatial.evidenceIds)].sort().slice(0,256)};
+  else if(fields.parkingEstimate?.basis==='GUIDE_SKETCH')delete fields.parkingEstimate;
   if(Object.hasOwn(state.corrections,'line')&&!Object.hasOwn(state.corrections,'pathSections'))delete fields.pathSections;
   if(stated&&!Object.hasOwn(stated,'pathSections')&&!Object.hasOwn(state.corrections,'pathSections')&&!Object.hasOwn(state.derivations??{},'pathSections'))delete fields.pathSections;
   for(const field of ['roped','route','pitch','cliff','facility','climb','rock','container','approachClassification','approachNotStated','information'] as const)if(stated&&!Object.hasOwn(stated,field)&&!Object.hasOwn(state.corrections,field)&&(assembled||!Object.hasOwn(state.derivations??{},field)))delete fields[field];
   if(active.length){
-    if(!Object.hasOwn(state.corrections,'sources'))fields.sources=active.flatMap(c=>c.fields.sources)
+    if(!Object.hasOwn(state.corrections,'sources'))fields.sources=[...active,...servedBy].flatMap(c=>c.fields.sources)
       .filter((s,i,all)=>all.findIndex(other=>other.sourceId===s.sourceId&&other.subjectId===s.subjectId)===i);
+    // A parking belongs to every sector it serves (user 2026-11-05): the sectors a served-by source names are added, not a
+    // conflict. A person's choice of sectors stands.
+    if(fields.kind==='PARKING'&&servedBy.length&&!Object.hasOwn(state.corrections,'sectorIds'))
+      fields.sectorIds=[...new Set([...fields.sectorIds,...servedBy.flatMap(c=>c.fields.sectorIds)])];
     // Independent development observations supplement source observations. They
     // must not freeze the source's old coordinates or survive its retraction as
     // though an editor had independently observed them. An explicit correction
@@ -362,7 +375,7 @@ export class WithdrawalWithoutRecord extends Error{
  * obsolete; any current contribution (another source, a venue, an unannounced delivery) makes the record current. */
 function obsoleteStatus(state:RecordState):Obsolete|undefined{
   if(state.createdByHuman)return undefined;
-  const active=state.contributions.filter(c=>!c.withdrawn);
+  const active=state.contributions.filter(c=>!c.withdrawn&&!servesParkingOnly(c));
   if(!active.length)return undefined;
   const marks=new Map((state.producerMarks??[]).map(mark=>[mark.key,mark]));
   if(active.some(c=>!marks.has(c.key)&&!isLegacyContribution(c.key)))return undefined;
@@ -511,7 +524,7 @@ export function observeRecord(state:RecordState,input:Observe,actorId:string,rec
   return editRecord(state,{mutationId:request.mutationId,expectedRevision:request.expectedRevision,patch,reset:[]});
 }
 export function sourceConflicts(state:RecordState){
-  const active=activeSourceEditions(state),fields=Object.keys(RecordFieldsSchema.shape) as (keyof RecordFields)[];
+  const active=activeSourceEditions(state).filter(c=>!servesParkingOnly(c)),fields=Object.keys(RecordFieldsSchema.shape) as (keyof RecordFields)[];
   return fields.flatMap(field=>{
     const claims=active.map(c=>({contribution:c.key,publicationDate:c.publicationDate??null,value:c.fields[field]}));
     return new Set(claims.map(c=>canonicalValue(c.value))).size>1?[{field,claims,corrected:Object.hasOwn(state.corrections,field)}]:[];

@@ -1564,6 +1564,43 @@ by 18 m with every rating UNKNOWN. Praia da Adraga's guide gives the parking and
      Arribas Direitas, Praia da Aroeira and Praia da Adraga, on desktop and phone.
 - **Rollout.** Core, owner and the apps' vendoring; no migration.
 
+## Drawn and same-book parkings — 2026-11-20 (2.6.6)
+
+The user, 2026-11-20 ~16:15Z, after ingestion quality checked the 1,025 parking-held climbs against the original pages (none
+truly lacked a parking):
+
+1. **A parking the guide only draws** (a P mark or car pictogram on a sketch) is placed by calibrating the drawing against the
+   guide's positioned boulders, roads or linked map, delivered at SKETCH precision, and shown marked as approximate. It must
+   still be within 25 m of a road or path (`parking_off_road`, 2026-11-19). Approaches are routed from it as from any
+   parking: access completion, computed approaches and the terminal pass use its point whatever its precision.
+   - The delivery carries the drawing as the position's evidence: `spatial.evidenceIds`, all in the delivery
+     (422 `sketch_parking_evidence_required`). The producer states no `parkingEstimate`.
+   - The owner marks it: `parkingEstimate {basis: GUIDE_SKETCH, evidenceIds: spatial.evidenceIds}` on every PARKING with a
+     point at SKETCH precision, removed once a re-read or an edit places it otherwise. GUIDE_SKETCH pairs only with SKETCH
+     precision; GUIDE_TRACE_START and NEARBY_ROAD stay producer-stated at APPROXIMATE. A delivery stating GUIDE_SKETCH is
+     refused (owner-issued). Every reader that shows an estimated parking (RockDB's and Rockdev's pins, access cards, the
+     Details tag, offline vaults) shows this one with no app change beyond vendoring 2.6.6.
+   - Readers before 2.6.6 refuse GUIDE_SKETCH, so the owner flag `CLIMBING_SKETCH_PARKINGS` (default `off`) refuses a
+     delivery carrying a SKETCH parking (422 `sketch_parkings_disabled`) before any proof or write. e7 sets
+     `on:readers-checked:<who>@<date>` once both apps are live on 2.6.6 and Rockdev web has been live a few days (saved
+     offline vaults). No SKETCH parking existed when 2.6.6 was built.
+2. **A parking printed in another excerpt of the same book** serves the climbs whose own pages name it (Purgatório's
+   "park P1/P2", printed only on the FHM excerpt's Tapada page). There is no cross-source parking reference: the naming
+   source delivers a *served-by* contribution (`servesParkingOnly`, `src/climbing/shared-parking.ts`):
+   - under the printed parking's owner id, as its own contribution, with `assertedFields` exactly `['sectorIds']`:
+     the sectors its own pages say park there; `sources` is its own entry; its evidence is its own page's words;
+   - kind, name, parentId and spatial copy the parking as the owner shows it (they satisfy the branch and approach-start
+     checks and are never claims). The branch rule (parentId is the climb's area or region) keeps the sharing inside the
+     area; "same book" is Rockingest's rule.
+   - The owner adds its sectors to the parking (`sectorIds` = shown value ∪ every served-by contribution's, no conflict) and
+     its credit to `sources`. It never resolves any other field. Without the printing source the parking is gone (archived),
+     never kept on a copy. Withdrawing the served-by contribution leaves the parking exactly as its printer states it.
+   - At accept, a served-by contribution must name a live PARKING another rocksuite source prints, with the shown
+     parentId and point: otherwise 409 `DELIVERY_CONFLICT` (it can never create a parking) or `SOURCE_REVISION_CONFLICT`
+     (stale copy: re-assemble). When the printer moves the parking, the producer re-assembles the naming climbs, whose
+     walks must start on it.
+   - Existing data is byte-identical: no served-by contribution existed before 2.6.6. Owner-only; no reader change.
+
 ## Routes only on cliffs — 2026-11-20 (2.6.3–2.6.5)
 
 The user, 2026-11-20 14:30Z (via e7, after "a boulder? with trad gear?" on Boulder Azul in Ponta Atlântica): "only

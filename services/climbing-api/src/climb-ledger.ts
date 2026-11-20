@@ -15,7 +15,7 @@ export interface ApproachProof {verify(payload:RockSuiteClimbDelivery):Promise<s
 /** No source interpretation: the receipt commits with the assembled records. */
 export class ClimbLedger{
   constructor(private readonly pool:Pool,private readonly store:Pick<ClimbingStore,'acceptClimb'>,private readonly proof:ClimbProof,
-    private readonly approaches:ApproachProof,private readonly options:{unverifiedReadings?:boolean}={}){}
+    private readonly approaches:ApproachProof,private readonly options:{unverifiedReadings?:boolean;sketchParkings?:boolean}={}){}
   async receipt(id:string,hash:string){
     const row=(await this.pool.query('SELECT receipt,payload_sha256 FROM climbing.climb_deliveries WHERE idempotency_key=$1',[id])).rows[0];
     if(row&&row.payload_sha256!==hash)throw new SourceLedgerConflict('climb_idempotency_conflict');
@@ -67,6 +67,9 @@ export class ClimbLedger{
     if(replay)return replay;
     // Until every reader accepts `record.verification`, a marked reading stays with its producer (unverified-readings.ts).
     if(!this.options.unverifiedReadings&&payload.records.some(r=>r.unverified))throw new ClimbRulesRefusal('unverified_readings_disabled');
+    // Until every reader accepts a GUIDE_SKETCH parking estimate, a drawn parking stays with its producer (sketch-parkings.ts).
+    if(!this.options.sketchParkings&&payload.operation==='UPSERT'&&payload.records.some(r=>r.referenceRevision===undefined&&
+      r.fields.kind==='PARKING'&&r.fields.spatial.precision==='SKETCH'))throw new ClimbRulesRefusal('sketch_parkings_disabled');
     validateCurrentClimbDelivery(payload);
     // Network proof checks must not hold the shared climbing write lock. The
     // immutable receipt and revision are checked again after acquiring it.

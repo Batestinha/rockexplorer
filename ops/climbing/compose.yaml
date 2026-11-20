@@ -64,6 +64,7 @@ services:
       CLIMBING_OBSOLETE_RECORDS: ${CLIMBING_OBSOLETE_RECORDS:-off}
       # Unverified readings (2.6.0): off until every reader runs 2.6.0; on:readers-checked:<who>@<time> (unverified-readings.ts).
       CLIMBING_UNVERIFIED_READINGS: ${CLIMBING_UNVERIFIED_READINGS:-off}
+      CLIMBING_SKETCH_PARKINGS: ${CLIMBING_SKETCH_PARKINGS:-off}
       # Approach derivations (2.4.4): off until every reader accepts the new fields, then on:readers-checked:<who>@<date>.
       CLIMBING_APPROACH_DERIVATIONS: ${CLIMBING_APPROACH_DERIVATIONS:-off}
       # The pinned DTM approach metrics read through the geography service; unset leaves every metric UNKNOWN.

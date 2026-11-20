@@ -120,6 +120,43 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
     const audit=await store.unverifiedAudit();
     expect(audit.failures).toEqual([]);expect(audit.ok).toBe(true);
   });
+  it('adds a same-book source\'s sectors to a parking another source prints, refuses stale or invented copies, and marks drawn parkings',async()=>{
+    // Core 2.6.6, user decisions 2026-11-20: Purgatório's "park P1/P2" is printed only on the FHM excerpt's Tapada page; a
+    // parking the guide only draws is delivered at SKETCH precision once every reader shows it estimated.
+    const named=(prefix:string,shared:Record<string,string>={})=>JSON.parse(JSON.stringify(completeDelivery(),(_k,v)=>
+      typeof v==='string'&&['climb','rock','sector','area','region'].includes(v)?shared[v]??prefix+v:v)) as RockSuiteClimbDelivery;
+    const point={type:'Point' as const,coordinates:[-9.31,38.71]};
+    const printing=named('printed-'),evidence=randomUUID();
+    printing.records.push({id:'printed-parking',revision:1,aliases:['printed-parking'],replaces:[],evidenceIds:[evidence],
+      fields:{...emptySourceFields('PARKING','P1'),parentId:'printed-area',sectorIds:['printed-sector'],sources:[{sourceId:printing.sourceId,subjectId:randomUUID()}],
+        spatial:{point,footprint:null,precision:'APPROXIMATE',horizontalUncertaintyMetres:20,evidenceIds:[evidence]}}});
+    await ledger.receive(printing);
+    const shown=await store.record('printed-parking',['PUBLIC']);
+    const naming=named('naming-',{area:'printed-area',region:'printed-region'});
+    const copy=(id:string)=>({id,revision:1,aliases:[],replaces:[],evidenceIds:[randomUUID()],assertedFields:['sectorIds' as const],
+      fields:{...emptySourceFields('PARKING',shown.name),parentId:'printed-area',sectorIds:['naming-sector'],
+        sources:[{sourceId:naming.sourceId,subjectId:randomUUID()}],spatial:shown.spatial}});
+    naming.records.push(copy('printed-parking'));
+    await ledger.receive(naming);
+    const served=await store.record('printed-parking',['PUBLIC']);
+    expect(served.sectorIds).toEqual(['printed-sector','naming-sector']);
+    expect(served.spatial).toEqual(shown.spatial);expect(served.name).toBe('P1');
+    expect(served.sources.map(s=>s.sourceId)).toEqual([printing.sourceId,naming.sourceId]);
+    expect(served.sourceResolution?.unresolved).toEqual([]);
+    const stale=next(naming);
+    stale.records=stale.records.map(r=>r.id==='printed-parking'?{...r,fields:{...r.fields,spatial:{...r.fields.spatial,point:{type:'Point',coordinates:[-9.3,38.7]}}}}:r);
+    await expect(ledger.receive(stale)).rejects.toThrow('The shared parking changed after assembly');
+    const invented=next(naming);invented.records.push({...copy('invented-parking'),revision:2});
+    await expect(ledger.receive(invented)).rejects.toThrow('A shared parking must be one another source prints');
+    expect((await store.record('printed-parking',['PUBLIC'])).revision).toBe(served.revision);
+    const drawn=named('drawn-'),drawing=randomUUID();
+    drawn.records.push({id:'drawn-parking',revision:1,aliases:['drawn-parking'],replaces:[],evidenceIds:[drawing],
+      fields:{...emptySourceFields('PARKING','P2'),parentId:'drawn-area',sectorIds:['drawn-sector'],sources:[{sourceId:drawn.sourceId,subjectId:randomUUID()}],
+        spatial:{point,footprint:null,precision:'SKETCH',horizontalUncertaintyMetres:60,evidenceIds:[drawing]}}});
+    await expect(ledger.receive(drawn)).rejects.toThrow('sketch_parkings_disabled');
+    await new ClimbLedger(pool,store,proof,approaches,{sketchParkings:true}).receive(drawn);
+    expect((await store.record('drawn-parking',['PUBLIC'])).parkingEstimate).toEqual({basis:'GUIDE_SKETCH',evidenceIds:[drawing]});
+  });
   it('accepts atomically, reconciles lost acknowledgements without new proof, and counts identities once',async()=>{
     const p=completeDelivery(),receipt=await ledger.receive(p);
     expect((await store.assemblySnapshot(p.sourceId)).records).toHaveLength(5);

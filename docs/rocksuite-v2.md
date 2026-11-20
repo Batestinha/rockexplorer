@@ -93,6 +93,15 @@ From owner 2.6.3 (user rule 2026-11-20), every accepted delivery, rules 5 or 6, 
 rules-version change, so readers are unaffected. A misread rock is corrected as the same identity with a new revision
 (BOULDER → CLIFF), with all of its climbs assembled against that revision, never as a new identity plus a withdrawal.
 
+From owner 2.6.6 (user decisions 2026-11-20, docs/climbing-core.md "Drawn and same-book parkings"):
+- a PARKING at SKETCH precision (a parking the guide only draws, placed by calibration) needs its drawing as
+  `spatial.evidenceIds` in the delivery (422 `sketch_parking_evidence_required`), states no `parkingEstimate` (the owner
+  issues `GUIDE_SKETCH`), and is refused with 422 `sketch_parkings_disabled` until `CLIMBING_SKETCH_PARKINGS` is on;
+- a parking printed by another source of the same book is named with a *served-by* contribution: the printed parking's
+  owner id, `assertedFields: ['sectorIds']`, the naming source's sectors, sources and evidence, and the rest copied from the
+  owner's current record. A stale copy is 409 `SOURCE_REVISION_CONFLICT`; one naming no live printed parking is 409
+  `DELIVERY_CONFLICT`. A served-by contribution never creates, moves, names or re-parents a parking.
+
 **Withdrawal until complete.** A producer withdraws an accepted climb with
 withdrawal kind `PENDING_COMPLETION`. The record is hidden even when people edited
 it; corrections, votes, ratings, aliases and history are kept, and the next
