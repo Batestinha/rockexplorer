@@ -1305,36 +1305,47 @@ export class ClimbingStore{
         rehearsal:null as Record<string,unknown>|null};
       if(!writes||!plan.pairs.length){await client.query('ROLLBACK');return response;}
       if(options.mode==='apply'&&planSha256!==options.expectedSha256)throw Error('The archived twins differ from the reviewed preview; preview again');
-      // What each merge may touch: the two records and every record referencing the archived one (its references move).
-      const allowed=new Set<string>();
-      for(const pair of plan.pairs){allowed.add(pair.sourceId);allowed.add(pair.targetId);
-        for(const [id,state] of states)if(canonicalValue(replaceRecordReferences(state,pair.sourceId,pair.targetId))!==canonicalValue(state))allowed.add(id);}
-      const shown=(id:string)=>{const {revision:_r,...rest}=states.get(id)!.record;return canonicalValue(rest);};
+      // Each pair under its own savepoint (e7 2026-11-21): it stays only when it proves out, otherwise it waits. A merge may
+      // touch the two records and every record referencing the archived one (its references move); the live twin may change
+      // only by gaining the archived twin's photos.
       const actor={id:'service:rockexplorer:archived-twins',decisionId:'e7:archived-twins-20261121'+(options.approvedBy?':'+options.approvedBy:'')};
-      const merged:{sourceId:string;targetId:string;mutationId:string}[]=[];
+      const merged:Record<string,unknown>[]=[],waited:Record<string,unknown>[]=[];
       for(const pair of plan.pairs){
-        const revisions=(await client.query<{id:string;revision:string}>('SELECT id,revision::text FROM climbing.records WHERE id=ANY($1::text[])',
-          [[pair.sourceId,pair.targetId]])).rows;
-        const revision=(id:string)=>Number(revisions.find(row=>row.id===id)!.revision);
+        const allowed=new Set([pair.sourceId,pair.targetId]);
+        for(const [id,state] of states)if(canonicalValue(replaceRecordReferences(state,pair.sourceId,pair.targetId))!==canonicalValue(state))allowed.add(id);
+        await client.query('SAVEPOINT archived_twin');
+        const mark=(await client.query('SELECT coalesce(max(sequence),0)::text s FROM climbing.changes')).rows[0].s as string;
+        const graph=await this.loadGraph(client),targetBefore=graph.get(pair.targetId)!.record,sourceBefore=graph.get(pair.sourceId)!.record;
         const request=MergeSchema.parse({mutationId:randomUUID(),sourceId:pair.sourceId,targetId:pair.targetId,
-          expectedSourceRevision:revision(pair.sourceId),expectedTargetRevision:revision(pair.targetId),choices:{}});
+          expectedSourceRevision:sourceBefore.revision,expectedTargetRevision:targetBefore.revision,choices:{}});
         await this.mergeLocked(client,actor,request,digest({operation:'MERGE',...request}),{archivedSource:true});
-        merged.push({sourceId:pair.sourceId,targetId:pair.targetId,mutationId:request.mutationId});
+        const after=await this.loadGraph(client),targetAfter=after.get(pair.targetId)!.record;
+        const revised=(await client.query<{id:string}>('SELECT DISTINCT record_id id FROM climbing.changes WHERE sequence>$1::bigint',[mark])).rows.map(row=>row.id);
+        const left=Number((await client.query<{n:string}>('SELECT count(*)::text n FROM climbing.aliases WHERE record_id=$1',[pair.sourceId])).rows[0]!.n);
+        const beforeMedia=new Map(targetBefore.media.map(m=>[m.id,canonicalValue(m)]));
+        const keepsMedia=[...beforeMedia].every(([id,value])=>canonicalValue(targetAfter.media.find(m=>m.id===id))===value);
+        const addedPhotos=targetAfter.media.filter(m=>!beforeMedia.has(m.id));
+        const sameOrder=(()=>{const a=targetBefore.presentation,b=targetAfter.presentation;if(!a||!b)return canonicalValue(a)===canonicalValue(b);
+          const {mediaOrder:ao,...ar}=a,{mediaOrder:bo,...br}=b;
+          return canonicalValue(ar)===canonicalValue(br)&&ao.every(id=>bo.includes(id))&&bo.every(id=>ao.includes(id)||addedPhotos.some(m=>m.id===id));})();
+        const changedFields=[...new Set([...Object.keys(targetBefore),...Object.keys(targetAfter)])].filter(key=>key!=='revision'&&
+          canonicalValue((targetBefore as Record<string,unknown>)[key])!==canonicalValue((targetAfter as Record<string,unknown>)[key])).sort();
+        const proof={kind:pair.kind,name:pair.name,sourceId:pair.sourceId,targetId:pair.targetId,metres:pair.metres,mutationId:request.mutationId,
+          revisedWithinPlan:revised.every(id=>allowed.has(id)),aliasesLeftOnArchived:left,archivedStaysArchived:after.get(pair.sourceId)?.record.stage==='ARCHIVED',
+          changedFields,addedPhotos:addedPhotos.filter(m=>m.kind==='PHOTO').length,
+          onlyPhotosAdded:keepsMedia&&sameOrder&&changedFields.every(key=>key==='media'||key==='presentation')&&addedPhotos.every(m=>m.kind==='PHOTO')&&
+            addedPhotos.length<=pair.photos};
+        const ok=proof.revisedWithinPlan&&proof.aliasesLeftOnArchived===0&&proof.archivedStaysArchived&&proof.onlyPhotosAdded;
+        if(ok){await client.query('RELEASE SAVEPOINT archived_twin');merged.push(proof);}
+        else{await client.query('ROLLBACK TO SAVEPOINT archived_twin');waited.push(proof);}
       }
       const after=await counters();
-      const revised=(await client.query<{id:string}>('SELECT DISTINCT record_id id FROM climbing.changes WHERE sequence>$1::bigint ORDER BY 1',[before.sequence])).rows.map(row=>row.id);
-      const left=(await client.query<{n:string}>('SELECT count(*)::text n FROM climbing.aliases WHERE record_id=ANY($1::text[])',[plan.pairs.map(p=>p.sourceId)])).rows[0]!.n;
-      const after_=await this.loadGraph(client);
-      const proof={merges:merged.length,changesAdded:Number(after.changes)-Number(before.changes),
-        revisedWithinPlan:revised.every(id=>allowed.has(id)),aliasesLeftOnArchived:Number(left),
-        archivedStayArchived:plan.pairs.every(p=>after_.get(p.sourceId)?.record.stage==='ARCHIVED'),
-        // A live twin shows exactly what it showed: only its revision moves (the archived side brings withdrawn contributions).
-        liveTwinsUnchanged:plan.pairs.every(p=>{const {revision:_r,...rest}=after_.get(p.targetId)!.record;return canonicalValue(rest)===shown(p.targetId);})};
-      const ok=proof.revisedWithinPlan&&proof.aliasesLeftOnArchived===0&&proof.archivedStayArchived&&proof.liveTwinsUnchanged;
+      const proof={merged:merged.length,waited,mergedPairs:merged,changesAdded:Number(after.changes)-Number(before.changes),
+        mergesAdded:Number(after.merges)-Number(before.merges)};
       if(options.mode==='rehearse'){await client.query('ROLLBACK');const afterRollback=await counters();
-        return {...response,rehearsal:{...proof,ok,before,afterRollback,unchangedAfterRollback:canonicalValue(afterRollback)===canonicalValue(before)}};}
-      if(!ok)throw Error('The archived-twin merges did not prove out; nothing was written');
-      await client.query('COMMIT');return {...response,through:after.sequence,merged,rehearsal:proof};
+        return {...response,rehearsal:{...proof,before,afterRollback,unchangedAfterRollback:canonicalValue(afterRollback)===canonicalValue(before)}};}
+      if(!merged.length){await client.query('ROLLBACK');return {...response,rehearsal:proof};}
+      await client.query('COMMIT');return {...response,through:after.sequence,rehearsal:proof};
     }catch(error){await client.query('ROLLBACK').catch(()=>undefined);throw error;}finally{client.release();}
   }
   recordRepair(kind:RecordRepairKind,options:{mode:'preview'|'rehearse'|'apply';expectedSha256?:string;readersChecked?:string}){
