@@ -16,7 +16,7 @@ import {routeOnBoulderWrite} from '../../../dist/climbing/rock-kind.js';
 import {ClimbingRecordSchema,RecordIdSchema,SourceReferenceSchema,assertClimbingGraph,type ClimbingRecord,type Visibility} from '../../../dist/climbing/model.js';
 import {servesParkingOnly} from '../../../dist/climbing/shared-parking.js';
 import {approachPassagesAllowed,passageClimbScope,passagesWrite} from './approach-passages-gate.js';
-import {RecordStateSchema,contribute,markProducerUpdate,clearProducerMark,releaseProducerMarks,editRecord,observeRecord,problemLifecycle,orderPhotos,confirmRecord,newHumanRecord,newSourceRecord,canonicalValue,CoreConflict,withCompletionHold,
+import {RecordStateSchema,ContributionSchema,contribute,markProducerUpdate,clearProducerMark,releaseProducerMarks,editRecord,observeRecord,problemLifecycle,orderPhotos,confirmRecord,newHumanRecord,newSourceRecord,canonicalValue,CoreConflict,withCompletionHold,
   MergeSchema,ClimbingCommandBatchSchema,mergeRecordStates,replaceRecordReferences,resolveRecordState,type Merge,type Contribution,type Edit,type Observe,type RecordState,type ClimbingCommandBatch} from '../../../dist/climbing/record-state.js';
 import {learningSupport} from '../../../dist/climbing/learning.js';
 import {ClimbingExplorerIndex} from '../../../dist/climbing/explorer.js';
@@ -71,6 +71,11 @@ const visible=(includeArchived:boolean)=>`id IN(SELECT id FROM climbing.${includ
 
 /** This pool belongs only to the climbing service. Applications never receive
  * its credentials. A write, its aliases, history and acknowledgement commit once. */
+/** True when a claim states exactly the held contribution apart from its revision (2.8.9). */
+export function sameContribution(held:Contribution,claim:Contribution){
+  const parsed=ContributionSchema.safeParse({...claim,revision:held.revision});
+  return parsed.success&&canonicalValue(parsed.data)===canonicalValue(held);
+}
 export class ClimbingStore{
   private identityThrough:string|undefined;
   private async communityRatingState(client:PoolClient,state:RecordState,additionalIds:readonly string[]=[]):Promise<RecordState>{
@@ -684,6 +689,11 @@ export class ClimbingStore{
         fields,claimIds:input.evidenceIds,...(input.publicationDate!==undefined?{publicationDate:input.publicationDate}:{}),
         ...(input.assertedFields?{assertedFields:input.assertedFields}:{}),...(unverified?{unverified}:{})};
       const previous=before?.contributions.find(c=>c.key===claim.key);
+      // 2.8.9 (e7 2026-11-21): a re-delivery stating exactly what the owner holds for this key (fields, evidence, publication,
+      // asserted fields, unverified marks, withdrawal) keeps the held contribution and its revision. Content-free deliveries
+      // (15% of consecutive pairs, train 16) then bump no record revision, change row or snapshot tag, and leave every
+      // other climb's referenceRevision current. contribute() returns the state unchanged for an equal revision and content.
+      if(previous&&previous.revision<claim.revision&&sameContribution(previous,claim))claim.revision=previous.revision;
       // A neighbour can carry an older, unchanged shared parent. It cannot overwrite a newer contribution.
       if(previous&&previous.revision>claim.revision){
         if(canonicalValue(previous.fields)!==canonicalValue(claim.fields)||previous.withdrawn!==claim.withdrawn)

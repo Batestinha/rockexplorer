@@ -184,6 +184,10 @@ function verified(state:RecordState,active:readonly Contribution[],record:Record
  * reader accepts it (services/climbing-api/src/sketch-parkings.ts). Off, no resolution issues one and any issued is removed. */
 let sketchParkingEstimates=false;
 export function setSketchParkingEstimates(enabled:boolean){sketchParkingEstimates=enabled;}
+/** A guide-map page's identity (2.8.9): its map, printed page and role (PAGE or FIGURE). Undefined for any other media. */
+export function guideMapPage(media:{kind:string;source?:{mapId:string;page:number;role:string}|null|undefined}){
+  return media.kind==='SOURCE_MAP'&&media.source?media.source.mapId+'\0'+media.source.page+'\0'+media.source.role:undefined;
+}
 export function resolveRecordState(state:RecordState):ClimbingRecord{
   const current=state.contributions.filter(c=>!c.withdrawn).sort((a,b)=>a.key.localeCompare(b.key));
   // A served-by contribution (servesParkingOnly) never resolves a field: it only adds its sectors and credit below.
@@ -262,7 +266,13 @@ export function resolveRecordState(state:RecordState):ClimbingRecord{
       const visibility=choices.get(media.id)?.visibility;
       return {...media,...(visibility?{visibility}:{})};
     });
-    fields.media=[...new Map([...fields.media.filter(media=>!managed.has(media.id)),...available].map(media=>[media.id,media])).values()];
+    // 2.8.9 (e7 2026-11-21): a guide-map page the catalog provides is shown once, as the provider's. A contributed copy of the
+    // same page (map, page, role) under its own id would repeat it and break the guide-figure rule (Altos Picos abc1837b:
+    // d6c44b29 beside the provider's 49f143fa; 26 adopted records on 11-21). A page a person suppressed stays suppressed:
+    // its copy does not stand in for it.
+    const providerPages=new Set(state.providerMedia.flatMap(snapshot=>snapshot.media).flatMap(media=>{const key=guideMapPage(media);return key?[key]:[];}));
+    const copied=(media:RecordFields['media'][number])=>{const key=guideMapPage(media);return key!==undefined&&providerPages.has(key);};
+    fields.media=[...new Map([...fields.media.filter(media=>!managed.has(media.id)&&!copied(media)),...available].map(media=>[media.id,media])).values()];
     fields.presentation??={mediaOrder:[],numberingRevision:0,numberingPending:false,stableCode:null,photoId:null,documentId:null};
     if(fields.presentation){const ids=new Set(fields.media.map(media=>media.id)),order=fields.presentation.mediaOrder.filter(id=>ids.has(id));
       fields.presentation={...fields.presentation,mediaOrder:[...order,...fields.media.map(media=>media.id).filter(id=>!order.includes(id))]};}

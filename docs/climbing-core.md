@@ -1564,6 +1564,26 @@ by 18 m with every rating UNKNOWN. Praia da Adraga's guide gives the parking and
      Arribas Direitas, Praia da Aroeira and Praia da Adraga, on desktop and phone.
 - **Rollout.** Core, owner and the apps' vendoring; no migration.
 
+## One guide-map page per map; content-free re-deliveries change nothing — 2026-11-21 (2.8.9)
+
+**Guide-map pages.** A guide-map page the catalog provides (`providerMedia`) is shown once, as the provider's. A contributed
+copy of the same page, under its own id, is dropped from the resolved record. "The same page" means the same map, page and
+role (PAGE or FIGURE). A copy used to repeat the page and break the guide-figure rule: Altos Picos abc1837b had d6c44b29
+beside the provider's 49f143fa, and 26 adopted records were refused on 2026-11-21. Rockingest's hotfix-4 already sends the
+provider's own object. This makes the owner safe against any producer, or any stored contribution, that still carries a
+copy. Contributed pages the provider does not hold stay. A provider page a person suppressed stays suppressed: its copy does
+not stand in for it. `guideMapPage()` gives a page's identity.
+
+**Content-free re-deliveries.** About 15% of consecutive delivered revisions (32 of 219 in 24 h) state exactly the same
+records, with only bookkeeping changed: assembly, dependency hash, revision numbers and consumed `replaces`. The owner
+stored each claim with the producer's new record revision. So every carried record got a new revision and a change row.
+That moved the global change sequence, and with it every source's snapshot tag, and made other climbs' `referenceRevision`
+stale (409, re-assembly). Now `acceptClimb` keeps the held contribution and its revision when a claim states exactly what
+the owner holds for that key apart from the revision (`sameContribution`): fields, evidence, publication, asserted fields,
+unverified marks and withdrawal. The climb head still advances. Rockingest's train 16 also skips such deliveries.
+
+No new shape for readers: the apps receive resolved records from the owner, and an older reader accepts the result.
+
 ## The catalog's own maps need no climb-asset receipt — 2026-11-21 (2.8.8, owner only)
 
 Since Rockingest's hotfix-4, a delivery carries a guide map the catalog already provides (`providerMedia`) as the

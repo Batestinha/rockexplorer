@@ -207,6 +207,23 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
     expect((await pool.query("SELECT state ? 'pendingCompletion' held FROM climbing.records WHERE id='pending-climb'")).rows[0].held).toBe(false);
     expect(await store.importSummary(p.sourceId)).toMatchObject({imported:1});
   });
+  // 2.8.9 (e7 2026-11-21): a content-free re-delivery (only bookkeeping differs) bumps no record revision and no change row.
+  it('keeps every record revision when a re-delivery restates exactly what the owner holds',async()=>{
+    const p=JSON.parse(JSON.stringify(completeDelivery(),(_k,v)=>typeof v==='string'&&['climb','rock','sector','area','region'].includes(v)?'same-'+v:v)) as RockSuiteClimbDelivery;
+    await ledger.receive(p);
+    const ids=p.records.map(r=>r.id);
+    const revisions=async()=>(await pool.query('SELECT id,revision::text revision FROM climbing.records WHERE id=ANY($1::text[]) ORDER BY id',[ids])).rows;
+    const sequence=async()=>(await pool.query('SELECT coalesce(max(sequence),0)::text s FROM climbing.changes')).rows[0].s;
+    const head=async()=>(await pool.query('SELECT revision::text revision FROM climbing.climb_heads WHERE source_id=$1 AND climb_id=$2',[p.sourceId,p.climbId])).rows[0].revision;
+    const before=await revisions(),seq=await sequence();
+    const same=next(p);await ledger.receive(same);
+    expect(await revisions()).toEqual(before);expect(await sequence()).toBe(seq);expect(await head()).toBe(String(same.revision));
+    const changed=next(same);changed.records.find(r=>r.id===p.climbId)!.fields.description='Later enrichment';
+    await ledger.receive(changed);
+    const after=await revisions(),climb=(rows:{id:string;revision:string}[])=>rows.find(r=>r.id===p.climbId)!.revision;
+    expect(Number(climb(after))).toBe(Number(climb(before))+1);expect(await head()).toBe(String(changed.revision));
+    expect((await store.record(p.climbId,['PUBLIC'])).description).toBe('Later enrichment');
+  });
   it('keeps issued approach evidence for 30 days unless a delivery used it, and accepts geometry only against it',async()=>{
     const evidence=new ApproachEvidenceLedger(pool),sha=(v:unknown)=>createHash('sha256').update(canonicalJson(v)).digest('hex');
     const from:[number,number]=[-9.4,38.7],to:[number,number]=[-9.3998,38.7003],proofSha256=sha(['no-route',randomUUID()]);
