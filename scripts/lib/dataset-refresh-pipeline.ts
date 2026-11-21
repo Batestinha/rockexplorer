@@ -8,7 +8,7 @@ import {canonicalJson,RockdevMapCatalogSchema,NavigationDatasetSchema} from '@to
 import {buildNavigationBundle} from '../build-navigation-bundle.js';
 import {importGeographicSearch} from '../import-geographic-search.js';
 import {exportGeographicSnapshot,installGeographicSnapshot} from '../geographic-snapshot-copy.js';
-import {buildApproachNetworkArtifacts} from '../approach-network-artifacts.js';
+import {buildApproachNetworkArtifacts,approachNetworkReleaseId} from '../approach-network-artifacts.js';
 import {boundedJson,GEOFABRIK_PORTUGAL,pinnedGeofabrikPortugal,providerResponse,runDatasetCommand} from './dataset-refresh-providers.js';
 import type {BuildClaim} from './dataset-refresh-state.js';
 import {openLocalPmtiles} from './local-pmtiles.js';
@@ -138,8 +138,8 @@ export async function buildDatasetStage(claim:BuildClaim,root:string,pool:pg.Poo
       }
     }else if(claim.stage==='approaches'){
       const output=join(work,'approach-map');await mkdir(output,{recursive:true,mode:0o700});
-      const receiptPath=join(output,'approach-network',`osm-pedestrian-${input.sha256.slice(0,24)}-v1`,'build-receipt.json');
-      if(!await exists(receiptPath))await rm(join(output,'approach-network',`osm-pedestrian-${input.sha256.slice(0,24)}-v1`),{recursive:true,force:true});
+      const receiptPath=join(output,'approach-network',approachNetworkReleaseId(input.sha256),'build-receipt.json');
+      if(!await exists(receiptPath))await rm(join(output,'approach-network',approachNetworkReleaseId(input.sha256)),{recursive:true,force:true});
       checkpoint.approach=await exists(receiptPath)?await boundedJson(receiptPath):
         (await buildApproachNetworkArtifacts({sourceRoot:join(work,'highways'),mapStoreRoot:output,expectedSourceSha256:input.sha256})).receipt;
     }else if(claim.stage==='geographic-classify'){

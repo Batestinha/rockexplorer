@@ -13,6 +13,21 @@ const shard=(edges:ApproachNetworkEdge[],shardId='one')=>ApproachNetworkShardSch
 const failure=(run:()=>unknown,code:string)=>{try{run();throw Error('Expected snapping failure');}catch(e){expect(e).toBeInstanceOf(ApproachSnapError);expect((e as ApproachSnapError).code).toBe(code);}};
 const network={releaseId:'fixture-1',manifestSha256:'a'.repeat(64)};
 
+// 2.11.0 (Baía Assentiz): the real tags of OSM way 634101868 "Estrada do Cabo da Roca" and footway 634101866.
+describe('which ways are walked',()=>{
+  it('lets an explicit foot permission override a prohibitive access, as Valhalla does',()=>{
+    expect(pedestrianDirection({highway:'service',access:'private',foot:'yes',name:'Estrada do Cabo da Roca',surface:'asphalt'})).toBe('BOTH');
+    expect(pedestrianDirection({highway:'pedestrian',foot:'designated',surface:'dirt'})).toBe('BOTH');
+    for(const foot of ['designated','permissive','destination','official'])expect(pedestrianDirection({highway:'track',access:'no',foot})).toBe('BOTH');
+  });
+  it('still drops a way people may not walk',()=>{
+    expect(pedestrianDirection({highway:'service',access:'private'})).toBeUndefined();
+    expect(pedestrianDirection({highway:'service',access:'private',foot:'private'})).toBeUndefined();
+    expect(pedestrianDirection({highway:'path',foot:'no'})).toBeUndefined();
+    expect(pedestrianDirection({highway:'service',access:'no',foot:'customers'})).toBeUndefined();
+    expect(pedestrianDirection({highway:'motorway',foot:'yes'})).toBeUndefined();
+  });
+});
 describe('pinned pedestrian approach network',()=>{
   it('preserves all original nodes and geometry, including an interior junction',()=>{
     const road={highway:'residential',surface:'asphalt'};

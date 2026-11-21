@@ -34,6 +34,11 @@ function intersects(edge:ApproachNetworkEdge,bounds:readonly number[]){
     Math.min(a[1],b[1])<=bounds[3]!&&Math.max(a[1],b[1])>=bounds[1]!;
 }
 
+/** V2 (2026-11-21): an explicit foot permission overrides a prohibitive access (pedestrianDirection), as Valhalla does;
+ * V1 dropped access=private + foot=yes ways (Serra de Sintra's park roads, Cabo da Roca's service road). A release is
+ * immutable, so the new rule is a new release identity; V1 releases are kept (user 2026-11-09). */
+export const APPROACH_NETWORK_ALGORITHM='ORIGINAL_OSM_NODE_PEDESTRIAN_V2';
+export const approachNetworkReleaseId=(sourceSha256:string)=>`osm-pedestrian-${sourceSha256.slice(0,24)}-v2`;
 /** Produce a dedicated pedestrian authoring network from a pinned original-node
  * export. Rendered trails and all historical navigation graphs are independent. */
 export async function buildApproachNetworkArtifacts(input:{sourceRoot:string;mapStoreRoot:string;expectedSourceSha256:string}){
@@ -42,7 +47,7 @@ export async function buildApproachNetworkArtifacts(input:{sourceRoot:string;map
   const receipt=Receipt.parse(JSON.parse(await readFile(receiptPath,'utf8')));
   if(receipt.inputSha256!==Sha.parse(input.expectedSourceSha256))throw Error('Highway export differs from the reviewed source digest');
   if(new Set(receipt.shards.map(s=>s.fileName)).size!==receipt.shards.length)throw Error('Duplicate highway export shards');
-  const releaseId=`osm-pedestrian-${receipt.inputSha256.slice(0,24)}-v1`;
+  const releaseId=approachNetworkReleaseId(receipt.inputSha256);
   const directory=join(input.mapStoreRoot,'approach-network',releaseId);
   await mkdir(join(input.mapStoreRoot,'approach-network'),{recursive:true,mode:0o750});
   await mkdir(directory,{mode:0o750}); // An existing release is never overwritten.
@@ -96,7 +101,7 @@ export async function buildApproachNetworkArtifacts(input:{sourceRoot:string;map
       license:'ODbL-1.0',attribution:'© OpenStreetMap contributors'},shards:descriptors.sort((a,b)=>a.shardId.localeCompare(b.shardId))});
   const manifestSha256=digest(canonicalJson(manifest));
   await writeFile(join(directory,'manifest.json'),canonicalJson(manifest),{flag:'wx',mode:0o440});
-  const buildReceipt={schemaVersion:1,algorithm:'ORIGINAL_OSM_NODE_PEDESTRIAN_V1',releaseId,manifestSha256,
+  const buildReceipt={schemaVersion:1,algorithm:APPROACH_NETWORK_ALGORITHM,releaseId,manifestSha256,
     sourceSha256:receipt.inputSha256,sourceExportReceiptSha256:digest(await readFile(receiptPath,'utf8')),
     shardCount:descriptors.length,totalByteSize:totalBytes};
   await writeFile(join(directory,'build-receipt.json'),`${JSON.stringify(buildReceipt,null,2)}\n`,{flag:'wx',mode:0o440});

@@ -20,9 +20,14 @@ const walkingHighways=new Set(['path','footway','steps','pedestrian','bridleway'
   'tertiary_link','secondary_link','primary_link']);
 
 const prohibited=new Set(['no','private','use_sidepath']);
+/** OSM's own precedence: the more specific `foot` overrides `access` (2026-11-21, Baía Assentiz: the service road
+ * "Estrada do Cabo da Roca", way 634101868, is access=private + foot=yes; Valhalla walks it, and the network dropped it,
+ * so a guide walk over it stayed an unverified straight line). */
+const footAllowed=new Set(['yes','designated','permissive','destination','official']);
 
 export function pedestrianDirection(tags:Record<string,string>):'BOTH'|'FORWARD'|'BACKWARD'|undefined{
-  if(!walkingHighways.has(tags.highway??'')||tags.area==='yes'||prohibited.has(tags.access??'')||prohibited.has(tags.foot??''))return undefined;
+  if(!walkingHighways.has(tags.highway??'')||tags.area==='yes'||prohibited.has(tags.foot??'')||
+    prohibited.has(tags.access??'')&&!footAllowed.has(tags.foot??''))return undefined;
   let forward=!prohibited.has(tags['foot:forward']??''),backward=!prohibited.has(tags['foot:backward']??'');
   if(['yes','1','true'].includes(tags['oneway:foot']??''))backward=false;
   if(tags['oneway:foot']==='-1')forward=false;
