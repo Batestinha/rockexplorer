@@ -16,6 +16,7 @@ import {routeOnBoulderWrite} from '../../../dist/climbing/rock-kind.js';
 import {ClimbingRecordSchema,RecordIdSchema,SourceReferenceSchema,assertClimbingGraph,type ClimbingRecord,type Visibility} from '../../../dist/climbing/model.js';
 import {servesParkingOnly} from '../../../dist/climbing/shared-parking.js';
 import {approachPassagesAllowed,passageClimbScope,passagesWrite} from './approach-passages-gate.js';
+import {approachRocksAllowed,approachRockScope,rocksWrite} from './approach-rocks-gate.js';
 import {RecordStateSchema,ContributionSchema,contribute,markProducerUpdate,clearProducerMark,releaseProducerMarks,editRecord,observeRecord,problemLifecycle,orderPhotos,confirmRecord,newHumanRecord,newSourceRecord,canonicalValue,CoreConflict,withCompletionHold,
   MergeSchema,ClimbingCommandBatchSchema,mergeRecordStates,replaceRecordReferences,resolveRecordState,type Merge,type Contribution,type Edit,type Observe,type RecordState,type ClimbingCommandBatch} from '../../../dist/climbing/record-state.js';
 import {learningSupport} from '../../../dist/climbing/learning.js';
@@ -757,6 +758,9 @@ export class ClimbingStore{
       // No second copy of a place the source already has (duplicate-containers.ts, e7 2026-11-21).
       const duplicate=duplicateContainerSameSource(current,changed,payload.sourceId);
       if(duplicate)refuseDelivery(payload,'duplicate_container_same_source',duplicate);
+      // A walk names only rocks of its own sector (2.10.0): refused 422, not the graph check's 409 a producer would retry.
+      const outside=approachRockScope(current,changed);
+      if(outside)refuseDelivery(payload,'approach_rock_outside_sector',outside);
       assertImportedBoundaries([...new Map([...current,...changed]).values()].map(s=>s.record),new Set(payload.records.map(r=>r.id)));
     }
     await this.persistGraph(client,{id:'service:rockingest',decisionId:payload.assembly.id},payload.idempotencyKey,current,changed,adopted,'CLIMB_DELIVERY');
@@ -901,6 +905,9 @@ export class ClimbingStore{
     if(passages)throw new CoreConflict('DELIVERY_CONFLICT','Technical passages wait until every reader accepts them: '+passages);
     const scope=passageClimbScope(current,changed);
     if(scope)throw new CoreConflict('DELIVERY_CONFLICT','A passage serves only climbs of its approach\'s sector: '+scope);
+    // The rocks an approach reaches (2.10.0) reach records only once every reader accepts them (approach-rocks-gate.ts).
+    const rocks=approachRocksAllowed()?undefined:rocksWrite(current,changed);
+    if(rocks)throw new CoreConflict('DELIVERY_CONFLICT','The rocks an approach reaches wait until every reader accepts them: '+rocks);
     const redirects=new Map<string,string>();
     const policy=(await client.query('SELECT policy FROM climbing.grouping_policy_revisions ORDER BY revision DESC LIMIT 1')).rows[0];
     if(policy&&!['CLIMB_DELIVERY','SOURCE_WITHDRAWAL','COMMUNITY_VOTE','FACILITY_DELIVERY'].includes(operation)){

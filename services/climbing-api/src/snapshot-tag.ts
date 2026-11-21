@@ -8,7 +8,7 @@ import {createHash} from 'node:crypto';
  * - the source's climb heads are part of the body;
  * - the build (a deploy may serialise differently) and every flag that reaches what the owner stores or reports. */
 export const ASSEMBLY_SNAPSHOT_TAG_VERSION=1;
-export const SNAPSHOT_FLAGS=['CLIMBING_SKETCH_PARKINGS','CLIMBING_GUIDE_DRAWINGS','CLIMBING_APPROACH_PASSAGES','CLIMBING_UNVERIFIED_READINGS',
+export const SNAPSHOT_FLAGS=['CLIMBING_SKETCH_PARKINGS','CLIMBING_GUIDE_DRAWINGS','CLIMBING_APPROACH_PASSAGES','CLIMBING_APPROACH_ROCKS','CLIMBING_UNVERIFIED_READINGS',
   'CLIMBING_VIEW_CHILD_DETAILS','CLIMBING_APPROACH_EXPOSURE_V2','CLIMBING_OBSOLETE_RECORDS','CLIMBING_APPROACH_DERIVATIONS',
   'CLIMBING_UNNAMED_APPROACHES','CLIMBING_SNAPSHOT_RETAINED_ALIASES'] as const;
 export type SnapshotTagInputs={sourceId:string;changeSequence:string;aliasCount:string;aliasNewest:string;

@@ -35,6 +35,7 @@ import {withdrawSource} from './withdraw-source.js';
 import {CLIMBING_MIGRATIONS} from './migrations.js';
 import {applySketchParkings} from './sketch-parkings.js';
 import {applyApproachPassages} from './approach-passages-gate.js';
+import {applyApproachRocks} from './approach-rocks-gate.js';
 
 async function privateInput(path:string,maximum:number){
   if(!isAbsolute(path))throw Error('An absolute private input path is required');
@@ -48,6 +49,7 @@ let pool:pg.Pool|undefined;
 applySketchParkings(process.env);
 // Operator writes keep the same passages gate as the API.
 applyApproachPassages(process.env);
+applyApproachRocks(process.env);
 // Operator writes name unnamed approaches as the API does (#145).
 applyUnnamedApproaches(process.env);
 // Operator snapshots (release identity checks) list aliases as the API does.

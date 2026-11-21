@@ -15,7 +15,7 @@ export interface ApproachProof {verify(payload:RockSuiteClimbDelivery):Promise<s
 /** No source interpretation: the receipt commits with the assembled records. */
 export class ClimbLedger{
   constructor(private readonly pool:Pool,private readonly store:Pick<ClimbingStore,'acceptClimb'>,private readonly proof:ClimbProof,
-    private readonly approaches:ApproachProof,private readonly options:{unverifiedReadings?:boolean;sketchParkings?:boolean;guideDrawings?:boolean;approachPassages?:boolean}={}){}
+    private readonly approaches:ApproachProof,private readonly options:{unverifiedReadings?:boolean;sketchParkings?:boolean;guideDrawings?:boolean;approachPassages?:boolean;approachRocks?:boolean}={}){}
   async receipt(id:string,hash:string){
     const row=(await this.pool.query('SELECT receipt,payload_sha256 FROM climbing.climb_deliveries WHERE idempotency_key=$1',[id])).rows[0];
     if(row&&row.payload_sha256!==hash)throw new SourceLedgerConflict('climb_idempotency_conflict');
@@ -73,6 +73,9 @@ export class ClimbLedger{
     // Until every reader accepts GUIDE_DRAWING media, a guide's drawn topo stays with its producer (guide-drawings.ts).
     if(!this.options.guideDrawings&&payload.operation==='UPSERT'&&payload.records.some(r=>r.referenceRevision===undefined&&
       r.fields.media.some(m=>m.kind==='GUIDE_DRAWING')))throw new ClimbRulesRefusal('guide_drawings_disabled');
+    // Until every reader accepts rockIds (2.10.0), the rocks a walk reaches stay with its producer (approach-rocks-gate.ts).
+    if(!this.options.approachRocks&&payload.operation==='UPSERT'&&payload.records.some(r=>r.fields.rockIds?.length))
+      throw new ClimbRulesRefusal('approach_rocks_disabled');
     // Until every reader accepts approachPassages, a guide's technical passages stay with its producer (approach-passages-gate.ts).
     if(!this.options.approachPassages&&payload.operation==='UPSERT'&&payload.records.some(r=>r.fields.approachPassages?.length))
       throw new ClimbRulesRefusal('approach_passages_disabled');

@@ -45,6 +45,8 @@ try{
   applyViewChildDetails(process.env);
   // Record views say whether each record is placed on the map only once every reader runs 2.9.0 (view-location.ts).
   applyViewLocation(process.env);
+  // Approaches name the rocks they reach only once every reader runs 2.10.0 (approach-rocks-gate.ts).
+  const approachRocks=applyApproachRocks(process.env);
   pool=new pg.Pool({connectionString:await privateFile('CLIMBING_DATABASE_URL_FILE',4096),max:8,options:'-c jit=off',
     connectionTimeoutMillis:5000,query_timeout:30000,idleTimeoutMillis:30000});
   // An idle connection the database ends (a restart, an administrator command) is dropped from the pool and logged;
@@ -83,7 +85,7 @@ try{
     authorization:new PlatformAuthorization(platformOrigin,platformToken),sourceIntake:{clients:sources.clients,service:intake},
     climbIntake:new ClimbLedger(pool,store,new HttpClimbProof({...sources.providers,catalog:mediaProviders.CATALOG},new PlatformSourceApproval(platformOrigin,platformToken),
       fetch,heldProviderMedia(pool)),
-      new ApproachLedgerVerification(evidenceLedger,approachNetwork),{unverifiedReadings:unverifiedReadingsEnabled(process.env),sketchParkings,guideDrawings:guideDrawingsEnabled(process.env),approachPassages}),
+      new ApproachLedgerVerification(evidenceLedger,approachNetwork),{unverifiedReadings:unverifiedReadingsEnabled(process.env),sketchParkings,guideDrawings:guideDrawingsEnabled(process.env),approachPassages,approachRocks}),
     // Rockingest-fed gyms: the producer seals each venue on its climb seal endpoint; sources are retained archive copies.
     facilityIntake:new FacilityLedger(pool,store,new HttpFacilityProof({rockingest:sources.providers.rockingest,archive:sources.providers.archive},
       new PlatformSourceApproval(platformOrigin,platformToken)))});
@@ -118,6 +120,7 @@ import {guideDrawingsEnabled} from './guide-drawings.js';
 import {applyApproachPassages} from './approach-passages-gate.js';
 import {applyViewChildDetails} from './view-child-details.js';
 import {applyViewLocation} from './view-location.js';
+import {applyApproachRocks} from './approach-rocks-gate.js';
 import {ByteBudgetCache,responseCacheBudget} from './byte-cache.js';
 import {applyApproachExposureV2} from './approach-exposure-gate.js';
 import {applyUnnamedApproaches} from './unnamed-approaches.js';
