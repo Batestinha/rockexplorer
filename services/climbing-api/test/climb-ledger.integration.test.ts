@@ -252,6 +252,31 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
     expect(JSON.stringify(followed.value)).toBe(JSON.stringify(fresh.value));expect(followed.tag).toBe(fresh.tag);
     expect(followed.value.records.find(r=>r.record.id===p.climbId)!.record.description).toBe('Followed the write');
   });
+  // r2101 (2026-11-21): r2100 was rolled back at heapUsed 917 MiB. A staged graph the database moved past (another writer
+  // between the delivery and the build) was never dropped, and a delivery parsed while both older graphs were held.
+  it('never holds more than one parsed graph under interleaved writes',async()=>{
+    const p=JSON.parse(JSON.stringify(completeDelivery(),(_k,v)=>typeof v==='string'&&['climb','rock','sector','area','region'].includes(v)?'held-'+v:v)) as RockSuiteClimbDelivery;
+    const held=()=>store.heldSnapshotGraphs();
+    await ledger.receive(p);expect(held()).toBe(1);
+    expect((await store.assemblySnapshotTagged(p.sourceId)).timings.graphFollowedWrite).toBe(true);expect(held()).toBe(1);
+    // Delivery, then another writer, then a build: the staged graph is stale and is dropped before the fresh parse.
+    let revision=next(p);revision.records.find(r=>r.id===p.climbId)!.fields.description='Delivered again';
+    await ledger.receive(revision);expect(held()).toBe(1);
+    const climb=await store.record(p.climbId,['PUBLIC']);
+    await store.edit(actor,climb.id,{mutationId:randomUUID(),expectedRevision:climb.revision,patch:{description:'A person wrote this'},reset:[]});
+    const rebuilt=await store.assemblySnapshotTagged(p.sourceId);
+    expect(rebuilt.timings).toMatchObject({graphReused:false,graphFollowedWrite:false});expect(held()).toBe(1);
+    // Two deliveries, then a build: the first's staged graph never outlives the second; the build adopts the second's.
+    for(const text of ['Second','Third']){revision=next(revision);revision.records.find(r=>r.id===p.climbId)!.fields.description=text;
+      await ledger.receive(revision);expect(held()).toBe(1);}
+    const followed=await store.assemblySnapshotTagged(p.sourceId);
+    expect(followed.timings).toMatchObject({graphReused:true,graphFollowedWrite:true});expect(held()).toBe(1);
+    // A build running while a delivery commits cannot leave a second graph behind (it re-sets the shared graph mid-delivery).
+    revision=next(revision);revision.records.find(r=>r.id===p.climbId)!.fields.description='Fourth';
+    await Promise.all([ledger.receive(revision),store.assemblySnapshotTagged(p.sourceId)]);expect(held()).toBeLessThanOrEqual(1);
+    const fresh=await new ClimbingStore(pool).assemblySnapshotTagged(p.sourceId),last=await store.assemblySnapshotTagged(p.sourceId);
+    expect(JSON.stringify(last.value)).toBe(JSON.stringify(fresh.value));expect(held()).toBe(1);
+  });
   it('keeps issued approach evidence for 30 days unless a delivery used it, and accepts geometry only against it',async()=>{
     const evidence=new ApproachEvidenceLedger(pool),sha=(v:unknown)=>createHash('sha256').update(canonicalJson(v)).digest('hex');
     const from:[number,number]=[-9.4,38.7],to:[number,number]=[-9.3998,38.7003],proofSha256=sha(['no-route',randomUUID()]);

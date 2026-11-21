@@ -107,7 +107,7 @@ try{
   // told apart from growth.
   const mib=(bytes:number)=>Math.round(bytes/1048576);
   const memory=setInterval(()=>{const m=process.memoryUsage(),c=responseCache.stats();console.log(JSON.stringify({event:'climbing-memory',uptimeMin:Math.round(process.uptime()/60),
-    rssMiB:mib(m.rss),heapUsedMiB:mib(m.heapUsed),heapTotalMiB:mib(m.heapTotal),externalMiB:mib(m.external),
+    rssMiB:mib(m.rss),heapUsedMiB:mib(m.heapUsed),heapTotalMiB:mib(m.heapTotal),externalMiB:mib(m.external),heldGraphs:store.heldSnapshotGraphs(),
     responseCacheMiB:mib(c.bytes),responseCacheEntries:c.entries,responseCacheByKind:Object.fromEntries(Object.entries(c.byKind).map(([k,v])=>[k,{entries:v.entries,MiB:mib(v.bytes)}]))}));},60_000);memory.unref();
   let closing:Promise<void>|undefined;const close=()=>closing??=(async()=>{clearInterval(memory);await stopMedia();await stopOutlines();await stopTerminals();await stopDerivations();obsoleteRecords?.stop();await stopIdentities();await server.close();await pool!.end();})();
   process.once('SIGTERM',()=>void close());process.once('SIGINT',()=>void close());

@@ -604,14 +604,19 @@ export class ClimbingStore{
     const alias=(await client.query("SELECT count(*)::text count,coalesce(max(created_at),'epoch'::timestamptz)::text newest FROM climbing.aliases")).rows[0];
     return sequence+'\0'+alias.count+'\0'+alias.newest;
   }
+  /** r2101 (2026-11-21, r2100 rolled back at heapUsed 917 MiB): never more than one held graph. A staged graph whose key
+   * the database has moved past (another writer between the delivery and the build) is dropped, never kept beside the
+   * fresh parse; held graphs are dropped before any parse. */
   private async sharedSnapshotGraph(client:PoolClient){
     const key=await this.snapshotGraphKey(client);
+    if(this.pendingSnapshotGraph&&this.pendingSnapshotGraph.key!==key)this.pendingSnapshotGraph=undefined;
     if(this.snapshotGraph?.key===key)return {states:this.snapshotGraph.states,aliases:this.snapshotGraph.aliases,reused:true,followed:false};
     if(this.pendingSnapshotGraph?.key===key){this.snapshotGraph=this.pendingSnapshotGraph;this.pendingSnapshotGraph=undefined;
       return {states:this.snapshotGraph.states,aliases:this.snapshotGraph.aliases,reused:true,followed:true};}
     this.snapshotGraph=undefined;
     const {states,aliases}=await this.sourceSnapshot(client);
-    this.snapshotGraph={key,states,aliases};
+    // A delivery that committed during this parse staged a newer graph: this one is stale, so it is used once, not held.
+    if(!this.pendingSnapshotGraph)this.snapshotGraph={key,states,aliases};
     return {states,aliases,reused:false,followed:false};
   }
   /** "The graph follows the writes" (2.10.0, e7 2026-11-21: every delivery cost two full parses, its own and the next
@@ -619,8 +624,14 @@ export class ClimbingStore{
    * shared graph is staged as the delivery leaves it: the states it loaded, with exactly its changed rows read back and
    * parsed as loadGraph does, in loadGraph's id order, and the alias rows as sourceSnapshot reads them. So a snapshot body
    * from it is byte-identical to one from a fresh load. Any failure only skips the staging: the next build parses as before. */
+  /** Held graphs, for tests and the memory line: at most one at any time (r2101). */
+  heldSnapshotGraphs(){return (this.snapshotGraph?1:0)+(this.pendingSnapshotGraph?1:0);}
+  /** A delivery makes every held graph stale once it commits; it drops them before its own parse (r2101), so its parse is
+   * the only full graph in the heap. A rollback costs one re-parse at the next build, nothing else. */
+  private dropSnapshotGraphs(){this.snapshotGraph=undefined;this.pendingSnapshotGraph=undefined;}
   private async stageSnapshotGraph(client:PoolClient,current:ReadonlyMap<string,RecordState>,changed:ReadonlyMap<string,RecordState>){
-    this.pendingSnapshotGraph=undefined;
+    // A build that ran during this delivery may have set the shared graph again from the pre-delivery state.
+    this.dropSnapshotGraphs();
     try{
       const key=await this.snapshotGraphKey(client);
       const reread=new Map((await client.query('SELECT state FROM climbing.records WHERE id=ANY($1::text[])',[[...changed.keys()]])).rows
@@ -675,6 +686,7 @@ export class ClimbingStore{
     }
   }
   async acceptClimb(client:PoolClient,payload:RockSuiteClimbDelivery,released:readonly string[]){
+    this.dropSnapshotGraphs();
     const {states:current,aliases}=await this.sourceSnapshot(client),changed=new Map<string,RecordState>(),adopted=new Map<string,string>();
     const carried=new Set<string>(),receivedAt=new Date().toISOString();
     const prefix='rocksuite:'+payload.sourceId+':';
