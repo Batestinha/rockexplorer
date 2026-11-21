@@ -1566,15 +1566,23 @@ by 18 m with every rating UNKNOWN. Praia da Adraga's guide gives the parking and
 
 ## A container's boundary and footprint resolve together — 2026-11-21 (2.8.7)
 
-Core + owner; no record shape changes and readers need nothing new. `container.boundary` (its basis GUIDEBOOK or UNKNOWN)
-and `spatial.footprint` are one source assertion: `assertImportedBoundaries` requires a GUIDEBOOK boundary to come with a
-footprint and an UNKNOWN one without. Source resolution chose them independently, so a newer reading that restated only
-the position won `spatial` and dropped the guidebook outline beside a GUIDEBOOK boundary, or a newer UNKNOWN boundary kept
-an older claim's outline (Serra da Freita, `source_boundary_basis_mismatch`, raised in Rockingest's assembler, which
-resolves on vendored core). `resolveSourceFields` now takes the footprint from the claim the container was selected from,
-as `pathSections` follow their `line`; the rest of `spatial` resolves as before. Rollout (e7): this core, then the owner
-on it, then Rockingest's bundle vendors it (train 16). Before activation, the release kit re-resolves every stored record
-with the new core and lists each whose footprint would change.
+Core + owner; no record shape changes and readers need nothing new. `container.boundary` (basis GUIDEBOOK or UNKNOWN) and
+`spatial.footprint` are one source assertion. Source resolution chose them independently, so a newer reading that restated
+only the position won `spatial` and dropped a guidebook outline beside its GUIDEBOOK boundary (Serra da Freita,
+`source_boundary_basis_mismatch`, raised in Rockingest's assembler on vendored core). The decision (e7 with ingestion
+quality, 2026-11-21):
+- A claim that STATES geometry (a GUIDEBOOK block with its footprint) owns both: the record's boundary and footprint
+  resolve from it together, whichever claim wins the rest of the block or of `spatial`.
+- An UNKNOWN block asserts no geometry and never displaces one. Rockingest's honest UNKNOWN block on a record it adopts
+  (whose outline other contributors state) keeps rules 5/6 satisfied and that outline: the footprint stays with whoever
+  states one, apart from the rest of `spatial`.
+- Records with no container block anywhere resolve `spatial` as before.
+- `assertImportedBoundaries`: on a resolved record a GUIDEBOOK boundary needs a footprint, and an UNKNOWN one may show
+  another contributor's outline. A delivered claim (`{claims:true}`, delivery validation) is strict: its boundary is
+  GUIDEBOOK exactly when it carries its own footprint.
+Rollout (e7): this core, then the owner on it, then Rockingest's bundle vendors it (train 16), with the owner live first.
+The release kit re-resolves every stored record on the old and new core, and simulates Rockingest's next claims on
+adopted records (Serra de Sintra, Serra da Freita, Tapada, Capuchos).
 ## Shared panel wording — 2026-11-21 (2.8.6)
 
 UI only, no owner change. It is based on 2.8.5, so the package is a superset of what the owner runs.

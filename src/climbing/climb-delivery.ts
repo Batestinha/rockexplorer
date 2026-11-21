@@ -364,7 +364,8 @@ export function validateCurrentClimbDelivery(raw:unknown):RockSuiteClimbDelivery
   const stated=approaches.filter(id=>{const p=records.get(id)?.approachClassification?.preference;return p?.policy==='SOURCE_STATED'&&p.preferred;})
     .map(id=>records.get(id)!.sectorId);
   require(new Set(stated).size===stated.length,'one_stated_preferred_approach');
-  assertImportedBoundaries(delivery.records.map(r=>ClimbingRecordSchema.parse({...r.fields,id:r.id,revision:r.revision})));
+  // Each delivered record is one claim: its boundary basis and its own outline must agree (2.8.7).
+  assertImportedBoundaries(delivery.records.map(r=>ClimbingRecordSchema.parse({...r.fields,id:r.id,revision:r.revision})),undefined,{claims:true});
   return delivery;
 }
 export const RockSuiteClimbReceiptSchema=z.object({schemaVersion:z.literal(1),contract:z.literal('rocksuite.climb-receipt.v1'),

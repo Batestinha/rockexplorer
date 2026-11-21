@@ -83,13 +83,23 @@ export function resolveSourceFields(claims:readonly Claim[],previous:RecordField
     }
   }
   // A container's boundary and the record's footprint are one source assertion (2.8.7, e7 2026-11-21: Serra da Freita's
-  // source_boundary_basis_mismatch). The footprint follows the claim the container was selected from, as sections follow
-  // their line: a GUIDEBOOK boundary never loses its outline to another claim's spatial, and an UNKNOWN one never borrows one.
-  const containerClaims=claims.filter(c=>states(c,'container'));
-  if(containerClaims.length&&fields.spatial){
-    const paired=select(containerClaims,previous.container,c=>c.fields.container).selected;
-    const footprint=paired?.fields.spatial?.footprint??null;
-    if(paired&&!same(fields.spatial.footprint??null,footprint))fields.spatial={...fields.spatial,footprint};
+  // source_boundary_basis_mismatch; ingestion quality's adopted records). A claim that STATES geometry (a GUIDEBOOK block
+  // with its footprint) owns both: its boundary and its footprint resolve together, whatever else of the block or of
+  // `spatial` another claim wins. An UNKNOWN block asserts no geometry and never displaces one: then the footprint stays
+  // with whoever states an outline, apart from the rest of `spatial` (a newer point-only reading keeps it too).
+  const blocks=claims.filter(c=>states(c,'container')&&c.fields.container);
+  if(blocks.length&&fields.spatial&&fields.container){
+    const geometry=blocks.filter(c=>c.fields.container!.boundary.basis==='GUIDEBOOK'&&c.fields.spatial?.footprint);
+    if(geometry.length){
+      const chosen=select(geometry,previous.spatial?.footprint??undefined,c=>c.fields.spatial.footprint).selected!;
+      fields.container={...fields.container,boundary:chosen.fields.container!.boundary};
+      fields.spatial={...fields.spatial,footprint:chosen.fields.spatial.footprint};
+    }else{
+      const outlines=claims.filter(c=>c.fields.spatial?.footprint&&states(c,'spatial')&&
+        !(states(c,'container')&&c.fields.container?.boundary.basis==='UNKNOWN'));
+      const footprint=outlines.length?select(outlines,previous.spatial?.footprint??undefined,c=>c.fields.spatial.footprint).value??null:null;
+      if(!same(fields.spatial.footprint??null,footprint))fields.spatial={...fields.spatial,footprint};
+    }
   }
   // Characteristics are independently stated fields. A newer rock type cannot
   // erase an older source's quality merely by replacing the array container.

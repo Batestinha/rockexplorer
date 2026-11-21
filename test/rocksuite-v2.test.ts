@@ -99,26 +99,39 @@ it('uses publication dates per stated field and preserves a tied prior baseline'
   const tied={...older,publicationDate:newer.publicationDate};
   expect(resolveSourceFields([newer,tied],older.fields)).toMatchObject({fields:{name:'Older'},unresolved:expect.arrayContaining(['name'])});
 });
-it('resolves a container boundary and its footprint from one claim (2.8.7, source_boundary_basis_mismatch)',()=>{
+it('keeps a stated outline with its GUIDEBOOK boundary; an UNKNOWN block never displaces it (2.8.7)',()=>{
   const {id:_,revision:__,...fields}=record('s','SECTOR');
   const square={type:'Polygon' as const,coordinates:[[[-9.49,38.78],[-9.48,38.78],[-9.48,38.79],[-9.49,38.79],[-9.49,38.78]]]};
   const container=(basis:'GUIDEBOOK'|'UNKNOWN')=>({schemaVersion:1 as const,neighbourEvidenceIds:['n'],
     boundary:{basis,evidenceIds:basis==='GUIDEBOOK'?['b']:[]},guideMaps:{status:'PRESENT' as const,mapIds:['m']}});
+  const at={type:'Point' as const,coordinates:[-9.485,38.785] as [number,number]};
   const outlined={key:'guide',publicationDate:'2010',fields:{...fields,container:container('GUIDEBOOK'),spatial:{...fields.spatial,footprint:square,evidenceIds:['b']}}};
-  // A newer reading restates only the position: its spatial wins, and before 2.8.7 the outline was lost beside a GUIDEBOOK boundary.
-  const located={key:'web',publicationDate:'2024',fields:{...fields,spatial:{...fields.spatial,
-    point:{type:'Point' as const,coordinates:[-9.485,38.785] as [number,number]},precision:'APPROXIMATE' as const,evidenceIds:['p']}}};
+  const check=(r:typeof fields,claims=false)=>()=>assertImportedBoundaries([{...r,id:'s',revision:1} as ClimbingRecord],undefined,{claims});
+  // A newer reading restates only the position: its spatial wins, the outline stays with the guidebook boundary.
+  const located={key:'web',publicationDate:'2024',fields:{...fields,spatial:{...fields.spatial,point:at,precision:'APPROXIMATE' as const,evidenceIds:['p']}}};
   const a=resolveSourceFields([outlined,located],fields).fields;
-  expect(a.container?.boundary.basis).toBe('GUIDEBOOK');expect(a.spatial.footprint).toEqual(square);
-  expect(a.spatial.point?.coordinates).toEqual([-9.485,38.785]);
-  expect(()=>assertImportedBoundaries([{...a,id:'s',revision:1} as ClimbingRecord])).not.toThrow();
-  // A newer reading states an UNKNOWN boundary: it does not borrow the older claim's outline.
-  const unknown={key:'web',publicationDate:'2024',fields:{...fields,container:container('UNKNOWN')}};
-  const b=resolveSourceFields([outlined,unknown],fields).fields;
-  expect(b.container?.boundary.basis).toBe('UNKNOWN');expect(b.spatial.footprint).toBeNull();
-  expect(()=>assertImportedBoundaries([{...b,id:'s',revision:1} as ClimbingRecord])).not.toThrow();
-  // One claim stating both resolves exactly as it states them.
+  expect(a.container?.boundary.basis).toBe('GUIDEBOOK');expect(a.spatial.footprint).toEqual(square);expect(a.spatial.point).toEqual(at);
+  expect(check(a)).not.toThrow();
+  // e7 (a): a later contributor's UNKNOWN block beside another's GUIDEBOOK outline keeps the outline and the GUIDEBOOK basis,
+  // while the rest of the block (its guide maps) follows the newer claim.
+  const later={key:'rocksuite:later',publicationDate:'2024',fields:{...fields,container:{...container('UNKNOWN'),guideMaps:{status:'PRESENT' as const,mapIds:['m2']}},
+    spatial:{...fields.spatial,point:at,precision:'APPROXIMATE' as const,evidenceIds:['p']}}};
+  const b=resolveSourceFields([outlined,later],fields).fields;
+  expect(b.container?.boundary).toEqual(outlined.fields.container.boundary);expect(b.container?.guideMaps).toEqual({status:'PRESENT',mapIds:['m2']});
+  expect(b.spatial.footprint).toEqual(square);expect(b.spatial.point).toEqual(at);expect(check(b)).not.toThrow();
+  // Ingestion quality's adopted records: outlines from contributors that state no block, then Rockingest's honest UNKNOWN
+  // block. The outline stays; the record shows UNKNOWN beside it, which a resolved record may.
+  const outlineOnly={key:'source_access:'+'a'.repeat(64),publicationDate:'2015',fields:{...fields,spatial:{...fields.spatial,footprint:square,evidenceIds:['o']}}};
+  const adopted={key:'rocksuite:adopt',publicationDate:'2024',fields:{...fields,container:container('UNKNOWN')}};
+  const c=resolveSourceFields([outlineOnly,adopted],fields).fields;
+  expect(c.container?.boundary.basis).toBe('UNKNOWN');expect(c.spatial.footprint).toEqual(square);expect(check(c)).not.toThrow();
+  // A delivered claim is checked strictly: UNKNOWN with its own outline, or GUIDEBOOK without one, is refused.
+  expect(check({...fields,container:container('UNKNOWN'),spatial:{...fields.spatial,footprint:square}},true)).toThrow('source_boundary_basis_mismatch');
+  expect(check({...fields,container:container('GUIDEBOOK')},true)).toThrow('source_boundary_basis_mismatch');
+  expect(check({...fields,container:container('GUIDEBOOK')})).toThrow('source_boundary_basis_mismatch');
+  // One claim stating both resolves exactly as it states them; with no block anywhere, spatial resolves as before.
   expect(resolveSourceFields([outlined],fields).fields.spatial.footprint).toEqual(square);
+  expect(resolveSourceFields([outlineOnly,located],fields).fields.spatial).toEqual(located.fields.spatial);
 });
 it('does not turn a newer partial source into erasure and preserves unknown-date conflicts',()=>{
   const {id:_,revision:__,...fields}=record('p','PROBLEM');

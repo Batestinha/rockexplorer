@@ -93,9 +93,11 @@ From owner 2.6.3 (user rule 2026-11-20), every accepted delivery, rules 5 or 6, 
 rules-version change, so readers are unaffected. A misread rock is corrected as the same identity with a new revision
 (BOULDER → CLIFF), with all of its climbs assembled against that revision, never as a new identity plus a withdrawal.
 
-From core 2.8.7, a container's `container.boundary` and its record's `spatial.footprint` resolve from the same contribution:
-the footprint follows the claim the container block was selected from. A container block always states `boundary`
-(`basis` GUIDEBOOK with a footprint, or UNKNOWN without one); a record may omit the whole block only when it is generated.
+From core 2.8.7, a container's `container.boundary` and its record's `spatial.footprint` are one assertion. A claim stating
+geometry (a GUIDEBOOK block with its footprint) owns both; an UNKNOWN block asserts no geometry and never displaces an
+outline another contributor states. A container block always states `boundary`: in a delivered claim GUIDEBOOK exactly when
+the claim carries its own footprint, UNKNOWN when it does not (no foreign outline copied in). A record may omit the whole
+block only when it is generated.
 
 From owner 2.8.4 (e7 2026-11-21, after Serra da Freita's re-assembled climbs re-keyed their whole context), two identity
 rules refuse a delivery with a named reason (422 `climb_rules_refused`), so a producer holds the climb instead of

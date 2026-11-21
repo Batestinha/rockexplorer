@@ -31,12 +31,15 @@ function shape(record:ClimbingRecord,anchor:number):Multi|null{
 /** Validate retained source geometry as evidence. Its coordinates need not
  * enclose, distinguish or position canonical containers: those shapes derive
  * from current children in the shared owner. Never rewrite source vertices. */
-export function assertImportedBoundaries(records:readonly ClimbingRecord[],focus?:ReadonlySet<string>){
+/** `claims`: the records are single delivered claims, not resolved records. A claim states its outline exactly when its
+ * boundary is GUIDEBOOK; a resolved record may show another contributor's outline beside an UNKNOWN block (2.8.7). */
+export function assertImportedBoundaries(records:readonly ClimbingRecord[],focus?:ReadonlySet<string>,options:{claims?:boolean}={}){
   const all=new Map(records.filter(r=>r.stage!=='ARCHIVED'&&r.stage!=='BUSTED').map(r=>[r.id,r]));
   const containers=[...all.values()].filter(container);
   for(const r of containers){
     if(focus&&!focus.has(r.id)||!r.container)continue;
-    if((r.container.boundary.basis==='GUIDEBOOK')!==Boolean(r.spatial.footprint))throw Error('source_boundary_basis_mismatch:'+r.id);
+    const guidebook=r.container.boundary.basis==='GUIDEBOOK',outline=Boolean(r.spatial.footprint);
+    if(guidebook&&!outline||options.claims&&!guidebook&&outline)throw Error('source_boundary_basis_mismatch:'+r.id);
     if(!r.spatial.footprint)continue;
     const anchor=r.spatial.footprint.type==='Polygon'?r.spatial.footprint.coordinates[0]![0]![0]!:
       r.spatial.footprint.coordinates[0]![0]![0]![0]!;
