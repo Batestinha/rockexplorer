@@ -1564,6 +1564,26 @@ by 18 m with every rating UNKNOWN. Praia da Adraga's guide gives the parking and
      Arribas Direitas, Praia da Aroeira and Praia da Adraga, on desktop and phone.
 - **Rollout.** Core, owner and the apps' vendoring; no migration.
 
+## Delivery identity guards — 2026-11-21 (2.8.4)
+
+Owner-side only; no record shape changes and readers need nothing new. Serra da Freita's two climbs (2026-11-21) were
+re-assembled after the guide outline gave every container a node subject: their delivery named a new region, area,
+sector, parking and walks beside the live ones. Only the parking's content-keyed alias stopped it; a source without such
+a parking would have been accepted, duplicating its places.
+- `duplicate-containers.ts`: a delivery may not create a second copy of a place its source has. A NEW region, area or
+  sector with the same normalised name under the same parent as a live one of that kind holding the source is refused,
+  and so is a NEW parking with the same name within 100 m of one. A re-identified chain is caught at its topmost new
+  container; a container the same delivery retires is a replacement. Reason `duplicate_container_same_source`.
+- A delivered alias owned by another record is a named refusal, `delivered_alias_owned_elsewhere`, no longer a 409.
+  Rockingest re-assembled 409s every 45–70 s; it holds 422s.
+- Every refusal logs `climbing-delivery-refused` with its ids, and every 409 logs `climbing-conflict` (code, message,
+  route). Before, neither left an owner log line.
+- `CLIMBING_SNAPSHOT_RETAINED_ALIASES` (`off` | `on:readers-checked:<who/when>`, both compose blocks, in the snapshot tag):
+  the assembly snapshot also lists the aliases of records the source once contributed and no longer does (every
+  contribution withdrawn). Their `source_access:<sha256>` aliases carry no source id, so the list missed them (the
+  archived parking e7478e70 was invisible to Rockingest). Such a record is not in `records`: Rockingest must accept an
+  alias whose record is absent before this is turned on. Off, the snapshot is byte-identical.
+
 ## Owner release after r271: exposure v2, Proj routes, placeholder repair, response budget — 2026-11-20 (2.8.3)
 
 Owner-side only; readers need nothing new beyond 2.8.2. Everything that changes stored records is dark or an explicit pass.

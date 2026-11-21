@@ -109,7 +109,12 @@ export function createClimbingServer(input:{store:CoreStore;authorization:Author
     if(error instanceof AuthorizationFailure)return reply.code(error.status).send({error:'authorization_required'});
     if(error instanceof CoreUnavailable)return reply.code(404).send({error:'record_unavailable'});
     // The reason names the rule that refused it, so a producer can act on it.
-    if(error instanceof CoreConflict)return reply.code(409).send({error:error.code,message:error.message});
+    // One log line per conflict (2.8.4): the 409s of 2026-11-21 left no owner log line, only the producer saw why. The
+    // message names records and rules, never private values (it is the response body too).
+    if(error instanceof CoreConflict){
+      _request.log.warn({event:'climbing-conflict',code:error.code,message:error.message.slice(0,300),route:_request.routeOptions?.url},'climbing conflict');
+      return reply.code(409).send({error:error.code,message:error.message});
+    }
     if(error instanceof RockdevSharedApproachError)return reply.code(['revision_conflict','missing_owner_context','idempotency_conflict','no_change'].includes(error.code)?409:
       ['resource_not_found','resource_unavailable'].includes(error.code)?404:422).send({error:error.code});
     if(error instanceof EditorBrowseCursorError)return reply.code(409).send({error:'browse_changed'});

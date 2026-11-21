@@ -23,6 +23,8 @@ import {ClimbingExplorerIndex} from '../../../dist/climbing/explorer.js';
 import {ClimbingEvidenceSchema} from '../../../dist/climbing/evidence.js';
 import {canonicalHash} from './canonical-hash.js';
 import {assemblySnapshotTag} from './snapshot-tag.js';
+import {duplicateContainerSameSource,refuseDelivery} from './duplicate-containers.js';
+import {retainedSourceAliases,snapshotRetainedAliasesOn} from './retained-aliases.js';
 import {planRecordRepair,type RecordRepairKind} from './record-repairs.js';
 import {unnamedApproachesEnabled} from './unnamed-approaches.js';
 import {humanCorrectedPositions} from './corrected-positions.js';
@@ -603,7 +605,9 @@ export class ClimbingStore{
       const boundaryRecords=[...states.values()].map(s=>s.record).filter(r=>
         ['REGION','AREA','SECTOR'].includes(r.kind)&&r.stage!=='ARCHIVED'&&r.stage!=='BUSTED');
       if(boundaryRecords.length>50000)throw Error('Climb boundary inventory exceeds its record bound');
-      const result={sourceId,aliases:[...aliases].filter(([,id])=>selected.has(id)),
+      const listed=[...aliases].filter(([,id])=>selected.has(id));
+      // Off by default: the list as before. On, it also names aliases of records the source no longer holds (retained-aliases.ts).
+      const result={sourceId,aliases:snapshotRetainedAliasesOn()?[...listed,...retainedSourceAliases(states,aliases,selected,sourceId)]:listed,
         boundaryRecords,
         records:[...selected].flatMap(id=>{const s=states.get(id);return s?[{...s,
           independent:s.createdByHuman||Object.keys(s.corrections).length>0||s.contributions.some(c=>!c.withdrawn&&!isClimbSourceContribution(c.key,sourceId,c.fields))}]:[];}),heads,
@@ -632,7 +636,9 @@ export class ClimbingStore{
       if(resolved!==input.id)throw new CoreConflict('DELIVERY_CONFLICT','Resolve the permanent climb identity before delivery');
       for(const alias of new Set([input.id,...input.aliases])){
         const existing=aliases.get(alias)??adopted.get(alias)??(current.has(alias)?alias:undefined);
-        if(existing&&existing!==input.id)throw new CoreConflict('DELIVERY_CONFLICT','A delivered alias belongs to another record');
+        // A named rule, not a conflict (2.8.4): re-assembling cannot change who owns an alias, and Rockingest re-assembled
+        // a 409 every 45–70 s (Serra da Freita, 2026-11-21). A 422 is held until the producer's inputs change.
+        if(existing&&existing!==input.id)refuseDelivery(payload,'delivered_alias_owned_elsewhere',{recordId:input.id,alias,ownerId:existing});
         if(!aliases.has(alias))adopted.set(alias,input.id);
       }
       let before=current.get(input.id);
@@ -711,7 +717,12 @@ export class ClimbingStore{
       const next=releaseProducerMarks(carried.has(id)?clearProducerMark(state,prefix+id):state,payload.climbId);
       if(next!==state)changed.set(id,{...next,record:{...next.record,revision:(current.get(id)?.record.revision??0)+1}});
     }
-    if(payload.operation==='UPSERT')assertImportedBoundaries([...new Map([...current,...changed]).values()].map(s=>s.record),new Set(payload.records.map(r=>r.id)));
+    if(payload.operation==='UPSERT'){
+      // No second copy of a place the source already has (duplicate-containers.ts, e7 2026-11-21).
+      const duplicate=duplicateContainerSameSource(current,changed,payload.sourceId);
+      if(duplicate)refuseDelivery(payload,'duplicate_container_same_source',duplicate);
+      assertImportedBoundaries([...new Map([...current,...changed]).values()].map(s=>s.record),new Set(payload.records.map(r=>r.id)));
+    }
     await this.persistGraph(client,{id:'service:rockingest',decisionId:payload.assembly.id},payload.idempotencyKey,current,changed,adopted,'CLIMB_DELIVERY');
     const graph=new Map([...current,...changed].map(([id,s])=>[id,s.record])),record=graph.get(payload.climbId)!;
     return isClimbComplete({...record,media:mediaForRecord(record,graph)});

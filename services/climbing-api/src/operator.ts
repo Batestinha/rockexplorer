@@ -27,6 +27,7 @@ import {repairAccessParents} from './repair-access-parents.js';
 import {approachNetworkFromEnvironment} from './approach-network-client.js';
 import {applyApproachExposureV2,setApproachExposureV2} from './approach-exposure-gate.js';
 import {applyUnnamedApproaches} from './unnamed-approaches.js';
+import {applySnapshotRetainedAliases} from './retained-aliases.js';
 import {summarizeImportFindings} from './import-findings.js';
 import {importFacilities} from './facility-import.js';
 import {resetCorrections} from './reset-corrections.js';
@@ -49,6 +50,8 @@ applySketchParkings(process.env);
 applyApproachPassages(process.env);
 // Operator writes name unnamed approaches as the API does (#145).
 applyUnnamedApproaches(process.env);
+// Operator snapshots (release identity checks) list aliases as the API does.
+applySnapshotRetainedAliases(process.env);
 try{
   if(command==='convert'){
     const rd=parseLegacyExport(await privateInput(z.string().parse(process.argv[3]),512*1024*1024),'rockdev');

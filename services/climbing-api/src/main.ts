@@ -62,6 +62,8 @@ try{
   applyApproachExposureV2(process.env,approachNetwork);
   // The owner writes unnamed approaches as '' only once every reader runs 2.8.2 (#145); off, the old placeholder.
   applyUnnamedApproaches(process.env);
+  // Assembly snapshots name the aliases of records a source no longer holds only once Rockingest accepts them (2.8.4).
+  applySnapshotRetainedAliases(process.env);
   const intake=new SourceIntake(new SourceFactLedger(pool,(client,input)=>projector.project(client,input)),
     new PlatformSourceApproval(platformOrigin,platformToken),new HttpSourceProof(sources.providers));
   const mediaProviders=z.object({ROCKDEV:Provider,ROCKINGEST:Provider.optional(),CATALOG:Provider.optional()}).strict()
@@ -114,3 +116,4 @@ import {applyViewChildDetails} from './view-child-details.js';
 import {ByteBudgetCache,RESPONSE_CACHE_BYTES,RESPONSE_CACHE_ENTRY_BYTES} from './byte-cache.js';
 import {applyApproachExposureV2} from './approach-exposure-gate.js';
 import {applyUnnamedApproaches} from './unnamed-approaches.js';
+import {applySnapshotRetainedAliases} from './retained-aliases.js';
