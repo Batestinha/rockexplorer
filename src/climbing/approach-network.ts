@@ -15,14 +15,17 @@ const NodeId=z.string().regex(/^[1-9][0-9]{0,19}$/u);
 const Tags=z.record(z.string().min(1).max(80),z.string().max(500)).refine(t=>Object.keys(t).length<=64,'Too many OSM tags');
 const walkingHighways=new Set(['path','footway','steps','pedestrian','bridleway','track','cycleway',
   'living_street','residential','service','unclassified','tertiary','secondary','primary',
-  'tertiary_link','secondary_link','primary_link']);
+  'tertiary_link','secondary_link','primary_link',
+  // V2 (user 2026-11-21, "the roads are also foot navigable"): Valhalla walks trunk, trunk_link and road in Portugal;
+  // dropping them made the graphs disagree. A motorroad ("via reservada a automóveis") stays out, as Portuguese law says.
+  'trunk','trunk_link','road']);
 const prohibited=new Set(['no','private','use_sidepath']);
 /** OSM's own precedence: the more specific `foot` overrides `access` (2.11.0, Baía Assentiz: way 634101868 is
  * access=private + foot=yes; Valhalla walks it, the pinned network dropped it). Keep identical to geography-contracts:
  * shards built with this rule (network algorithm V2) validate only against it. */
 const footAllowed=new Set(['yes','designated','permissive','destination','official']);
 export function pedestrianDirection(tags:Record<string,string>):'BOTH'|'FORWARD'|'BACKWARD'|undefined{
-  if(!walkingHighways.has(tags.highway??'')||tags.area==='yes'||prohibited.has(tags.foot??'')||
+  if(!walkingHighways.has(tags.highway??'')||tags.area==='yes'||tags.motorroad==='yes'||prohibited.has(tags.foot??'')||
     prohibited.has(tags.access??'')&&!footAllowed.has(tags.foot??''))return undefined;
   let forward=!prohibited.has(tags['foot:forward']??''),backward=!prohibited.has(tags['foot:backward']??'');
   if(['yes','1','true'].includes(tags['oneway:foot']??''))backward=false;
