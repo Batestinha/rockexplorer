@@ -601,6 +601,7 @@ export const portuguese:Record<string,string>={
   "Opportunities": "Oportunidades",
   "Parking connection · internal route not mapped": "Ligação do estacionamento · percurso interno não mapeado",
   "Preferred approach": "Aproximação preferida",
+  "Leads to: {rocks}": "Para: {rocks}",
   "Preview unavailable": "Pré-visualização indisponível",
   "Previous": "Anterior",
   "Private verified": "Privado verificado",

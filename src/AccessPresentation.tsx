@@ -29,7 +29,9 @@ export function UnmappedAccessCards({access}:{access:UnmappedAccess}){
 }
 
 /** Shared parking and approach surface; adapters provide data and permitted actions. */
-export function AccessCard({id,name:recordName,kind,parkingName,children,actions,onOpen,onRoute,obsolete,sources,preferred,border}:{id?:string;name:string;kind:'parking'|'approach'|'unassigned';
+export function AccessCard({id,name:recordName,kind,parkingName,rocks,children,actions,onOpen,onRoute,obsolete,sources,preferred,border}:{id?:string;name:string;kind:'parking'|'approach'|'unassigned';
+ /** 2.10.0: the rocks an approach reaches (its rockIds' names): the card reads "Para: Baieta". */
+ rocks?:readonly string[]|undefined;
  /** An approach's start parking: an approach without a name of its own reads "Approach from <parking>" (2.8.2). */
  parkingName?:string|null|undefined;
  children?:ReactNode;actions?:readonly ProblemMenuAction[];onOpen?:()=>void;onRoute?:()=>void;
@@ -45,6 +47,7 @@ export function AccessCard({id,name:recordName,kind,parkingName,children,actions
   data-obsolete={obsolete?'true':undefined} data-preferred={isPreferred?'true':undefined}>
   <header>{onOpen?<Button type="link" onClick={onOpen}>{name}</Button>:<strong>{name}</strong>}
    {isPreferred?<Tag className="rockexplorer-access-preferred-tag">{t('Preferred approach')}</Tag>:null}
+   {kind==='approach'&&rocks?.length?<Tag className="rockexplorer-access-rocks-tag">{t('Leads to: {rocks}',{rocks:rocks.join(', ')})}</Tag>:null}
    {actions?.length?<Dropdown trigger={['click']} menu={{items:actions.map(({onSelect,...item})=>({...item,onClick:onSelect}))}}>
     <Button type="text" aria-label={t('Actions for {name}',{name})} icon={<EllipsisVertical size={18}/>}/>
    </Dropdown>:null}</header>

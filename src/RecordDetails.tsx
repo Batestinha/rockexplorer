@@ -147,6 +147,7 @@ export function RecordDetails({view,section,imageUrl,onSelect,onRoute,onHighligh
       {approachesForRock(view.access,r.climb?.rockId??(r.kind==='BOULDER'||r.kind==='CLIFF'?r.id:null)).map(access=>{const shown=approachDisplayCharacteristics(access);
         return <AccessCard key={access.id} name={access.name} kind={access.kind==='PARKING'?'parking':'approach'}
         parkingName={access.kind==='APPROACH'&&access.parkingId?view.access.find(p=>p.id===access.parkingId)?.name:undefined}
+        rocks={access.kind==='APPROACH'&&access.rockIds?.length?access.rockIds.flatMap(id=>{const rock=[...view.ancestors,...view.children,r].find(x=>x.id===id&&(x.kind==='BOULDER'||x.kind==='CLIFF'));return rock?.name?[rock.name]:[];}):undefined}
         id={`access-${access.kind.toLowerCase()}-${access.id}`}
         {...(onRoute&&access.kind==='PARKING'&&access.spatial.point?{onRoute:()=>onRoute(access.spatial.point!.coordinates)}:{})}
         obsolete={access.obsolete} sources={access.sources} preferred={access.kind==='APPROACH'&&shownPreferred(access)}
