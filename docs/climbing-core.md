@@ -1570,7 +1570,8 @@ UI only, no owner change. It is based on 2.8.5, so the package is a superset of 
 
 - **Grade and quality rows.** With nothing recorded, the row reads "Grau Não registado" once. The status tag is shown only when
   the value comes from somewhere (consensus, provisional, source, starting grade, scale unknown). Until now, both apps read
-  "Grau Não registado [Não registado]" (11-21 browser check).
+  "Grau Não registado [Não registado]" (11-21 browser check). An unscaled quality reads "4 · escala desconhecida" with the tag
+  "Fonte", not "[Escala da fonte desconhecida]" a second time (a2).
 - **Portuguese.** Strings the shared UI picks by a condition now have the core's Portuguese, for example
   `t(failed?'Topo processing failed':'Original topo · processing incomplete')`, panel states, search and thematic-layer
   messages. The coverage test reads both literal branches of t()'s first argument; a default after `??` is a map key, not a key.

@@ -13,6 +13,11 @@ describe('grade and quality rows (2.8.6)',()=>{
     expect(text).toContain('Grau Não registado Qualidade Não registado');
     expect(text.match(/Não registado/gu)).toHaveLength(2);
   });
+  it('an unscaled quality says "escala desconhecida" once, its tag only that it comes from the source',()=>{
+    const text=render(resolveRatings({kind:'PROBLEM',createdByHuman:false,baseline:null,sourceQuality:{stars:4}}));
+    expect(text).toContain('Qualidade 4 · escala desconhecida Fonte');
+    expect(text.match(/escala desconhecida/giu)).toHaveLength(1);
+  });
   it('a recorded value keeps the tag that says where it comes from',()=>{
     const text=render(resolveRatings({kind:'PROBLEM',createdByHuman:false,baseline:{system:'Font',value:'6A'},sourceQuality:{stars:2,outOf:3}}));
     expect(text).toContain('6A');expect(text).not.toContain('Não registado');
