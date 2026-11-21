@@ -1564,6 +1564,20 @@ by 18 m with every rating UNKNOWN. Praia da Adraga's guide gives the parking and
      Arribas Direitas, Praia da Aroeira and Praia da Adraga, on desktop and phone.
 - **Rollout.** Core, owner and the apps' vendoring; no migration.
 
+## Grading-system names; one background-work read per address — 2026-11-21 (2.9.1)
+
+UI-only, from the 11-21 checks:
+
+- **Grading-system names.** A route's source and obligatory grades printed the system's key ("Grau da fonte: FRENCH V+"
+  on Diedrito). `statedGradeText` names the system (`routeGradeSystemLabel`: French, British technical/adjectival, Saxon,
+  Finnish, Norwegian, Brazilian, with the core's Portuguese; YDS, UIAA and Ewbank as their own names; unknown keys as given),
+  and prints only the value when the source states no system (UNSPECIFIED). Cabo da Roca's Roman numerals stay French by its
+  reviewer's 2026-11-12 statement (1.16.2); only their display changed.
+- **Background work.** Every RockDB page load sent two `/v1/background-work` reads 13–51 ms apart (the header remounts the
+  chip and each mount read at once). `readBackgroundWork` shares one read per address (and fetch implementation) for
+  `MIN_POLL_GAP_MS` (5 s), in flight or done; a refusal (401/403) hides the chip as before and is not an unreadable reply.
+- **Rollout.** Vendored into RockDB and Rockdev after 2.9.0 is live in both; no owner change.
+
 ## "Por localizar": records nothing places on the map — 2026-11-21 (2.9.0)
 
 e7's ruling (2026-11-21): a guide's "Por Localizar/Documentar" climbs deliver with the location as an explicit omission and
