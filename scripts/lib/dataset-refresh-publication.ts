@@ -2,7 +2,7 @@ import {recordGeographicArtifact} from '../../services/geography-api/src/artifac
 import {configuration,ConfigurationSchema} from '../../services/geography-api/src/configuration.js';
 import {randomUUID,createHash} from 'node:crypto';
 import {constants} from 'node:fs';
-import {mkdir,writeFile,open,copyFile,link,unlink} from 'node:fs/promises';
+import {mkdir,writeFile,open,copyFile,link,unlink,stat} from 'node:fs/promises';
 import {join,dirname} from 'node:path';
 import type pg from 'pg';
 import {z} from 'zod';
@@ -96,6 +96,45 @@ export async function prepareDatasetPublication(pool:pg.Pool,claim:BuildClaim,ro
     WHERE version_id=$1 AND claim_token=$2 AND claim_until>clock_timestamp()`,[claim.versionId,claim.token,id]);
   if(!owned.rowCount)throw Error('Publication preparation lease expired');
   return plan;
+}
+/** The rows stageDatasetPublication's osm-portugal branch writes for an approach network release: one ARCHIVE inventory row
+ * per shard (its manifest path, digest and size) and the release row with the manifest it pins. */
+function approachNetworkRows(network:z.infer<typeof ApproachNetworkManifestSchema>){
+  return {inventory:network.shards.map(a=>({kind:'ARCHIVE' as const,key:a.path,sha256:a.sha256,byteSize:a.byteSize})),
+    release:{releaseId:network.releaseId,manifestSha256:sha(network),shards:network.shards.length,bytes:network.shards.reduce((sum,a)=>sum+a.byteSize,0)}};
+}
+/** Network V2 (2026-11-21): register an approach network release BUILT IN PLACE under the map root, so its shards are never
+ * copied (retainRefreshFile copies and fsyncs every file: +4.9 GB written for the national network). The same rows and
+ * conflict checks as stageDatasetPublication, in one transaction. Never switches the runtime network.
+ * - dryRun: hashes every shard against its manifest descriptor and writes the rows it would insert, with their digest, to
+ *   `receiptPath`; nothing is written to the database.
+ * - commit: re-derives the rows from the manifest, checks every shard's size, and requires the dry run's receipt for exactly
+ *   those rows (so the full hash pass is not repeated), then inserts them. */
+export async function registerApproachNetworkInPlace(pool:pg.Pool,mapRoot:string,releaseId:string,options:{mode:'dryRun'|'commit';receiptPath:string}){
+  const prefix=join('approach-network',z.string().regex(/^osm-pedestrian-[a-f0-9]{24}-v[0-9]+$/u).parse(releaseId));
+  const network=ApproachNetworkManifestSchema.parse(await boundedJson(join(mapRoot,prefix,'manifest.json'),8*1024**2));
+  if(network.releaseId!==releaseId)throw Error('The in-place manifest names another release');
+  if(network.shards.some(a=>!a.path.startsWith(prefix+'/')))throw Error('An in-place shard lies outside its release directory');
+  const rows=approachNetworkRows(network),digest=sha(rows);
+  if(options.mode==='dryRun'){
+    for(const a of network.shards){const actual=await fileBinding(join(mapRoot,a.path),64*1024**3);
+      if(actual.sha256!==a.sha256||actual.byteSize!==a.byteSize)throw Error('In-place shard does not match its manifest: '+a.path);}
+    await writeFile(options.receiptPath,canonicalJson({schemaVersion:1,verified:'sha256+size',rowsSha256:digest,...rows}),{flag:'wx',mode:0o640});
+    return {mode:'dryRun' as const,rowsSha256:digest,release:rows.release};
+  }
+  const receipt=z.object({rowsSha256:z.string()}).passthrough().parse(await boundedJson(options.receiptPath,64*1024**2));
+  if(receipt.rowsSha256!==digest)throw Error('The dry-run receipt is for other rows');
+  for(const a of network.shards){const info=await stat(join(mapRoot,a.path));if(!info.isFile()||info.size!==a.byteSize)throw Error('In-place shard size changed: '+a.path);}
+  const db=await pool.connect();
+  try{
+    await db.query('BEGIN');
+    for(const row of rows.inventory)await recordGeographicArtifact(db,row);
+    await db.query(`INSERT INTO rockexplorer.approach_network_releases(release_id,manifest_sha256,manifest) VALUES($1,$2,$3) ON CONFLICT DO NOTHING`,[releaseId,sha(network),canonicalJson(network)]);
+    if((await db.query('SELECT manifest_sha256 FROM rockexplorer.approach_network_releases WHERE release_id=$1',[releaseId])).rows[0]?.manifest_sha256!==sha(network))
+      throw Error('Prepared approach network conflicts with a retained version');
+    await db.query('COMMIT');
+  }catch(error){await db.query('ROLLBACK').catch(()=>undefined);throw error;}finally{db.release();}
+  return {mode:'commit' as const,rowsSha256:digest,release:rows.release};
 }
 export async function stageDatasetPublication(pool:pg.Pool,claim:BuildClaim,root:string,publicationId:string){
   const directory=join(root,'publications',z.string().uuid().parse(publicationId)),plan=z.record(z.any()).parse(await boundedJson(join(directory,'publication.json')));
