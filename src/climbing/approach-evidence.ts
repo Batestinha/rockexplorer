@@ -62,12 +62,35 @@ export async function verifyApproachEvidence(raw:unknown,expected:{sourceId:stri
  * explicit; NO_MATCH and NO_ROUTE are definite graph answers, issued only for allow-listed Valhalla error codes.
  * Any other failure issues no proof at all: an unavailable or failed call is never a comparison result. */
 export const ApproachEvidenceRequestSchema=ApproachTrailRequestSchema.extend({
-  route:z.object({from:ApproachCoordinateSchema,to:ApproachCoordinateSchema}).strict().optional(),
+  /** `stubs` (2.11.0, rules 7): the asker accepts a route over as much of the walk as the network allows, with the
+   * off-network remainder at either end returned as a stub (see ROUTE_STUB_MAX_METRES). Without it, as before. */
+  route:z.object({from:ApproachCoordinateSchema,to:ApproachCoordinateSchema,stubs:z.literal(true).optional()}).strict().optional(),
 }).strict().refine(r=>!(r.trace&&r.route),'Approach evidence answers one trace or one route');
 export type ApproachEvidenceRequest=z.infer<typeof ApproachEvidenceRequestSchema>;
 /** Valhalla's definite "the graph has no answer" error codes (HTTP 400): docs/rocksuite-v2.md, "Valhalla answers"
  * (171 and 444 observed on the pinned image). Everything else (limits, parse errors, timeouts) is unavailable. */
 export const VALHALLA_NO_ROUTE_CODES:readonly number[]=[170,171,442];
+/** Route stubs (2.11.0; user 2026-11-21, Altos Picos: "you could take existing trails to much closer and only then is no
+ * route truthful"). When an endpoint lies off the walkable network (Valhalla 171 at the alignment radius), the route runs
+ * from and to the NEAREST network points, and only the remainder is a stub: a straight, unverified piece. A stub within
+ * the alignment radius stays inside the mapped line, as before (user 2026-11-19: short joins stay). The bounds refuse
+ * absurd snaps only, never keep a stub long: */
+export const ROUTE_STUB_SNAP_METRES=10;
+/** - an endpoint farther than this from any walkable way (sea, islands) is no route at all; */
+export const ROUTE_STUB_MAX_METRES=150;
+/** - the network must carry the walk: the stubs together stay under this share of the straight distance; */
+export const ROUTE_STUB_SHARE=.5;
+/** - and the route is not another valley's path: at most this factor of the straight distance, plus the slack. */
+export const ROUTE_STUB_DETOUR_FACTOR=2,ROUTE_STUB_DETOUR_SLACK_METRES=200;
+export const RouteStubsSchema=z.object({from:z.number().finite().nonnegative().max(ROUTE_STUB_MAX_METRES),
+  to:z.number().finite().nonnegative().max(ROUTE_STUB_MAX_METRES)}).strict().refine(s=>s.from>0||s.to>0,'Route stubs name at least one stub');
+export type RouteStubs=z.infer<typeof RouteStubsSchema>;
+/** Whether a route with these stubs replaces the straight connector (the guards above). Metres throughout. */
+export function routeStubsAcceptable(input:{straightMetres:number;stubs:RouteStubs;routeMetres:number}){
+  const {straightMetres,stubs,routeMetres}=input;
+  return stubs.from<=ROUTE_STUB_MAX_METRES&&stubs.to<=ROUTE_STUB_MAX_METRES&&stubs.from+stubs.to<ROUTE_STUB_SHARE*straightMetres&&
+    routeMetres<=ROUTE_STUB_DETOUR_FACTOR*straightMetres+ROUTE_STUB_DETOUR_SLACK_METRES;
+}
 export const VALHALLA_NO_MATCH_CODES:readonly number[]=[171,443,444];
 const ValhallaCode=z.number().int().min(100).max(999);
 export const ApproachTraceResultSchema=z.discriminatedUnion('status',[
@@ -76,8 +99,10 @@ export const ApproachTraceResultSchema=z.discriminatedUnion('status',[
   z.object({status:z.literal('OUTSIDE_COVERAGE')}).strict(),
 ]);
 export const ApproachRouteResultSchema=z.discriminatedUnion('status',[
+  /** With `stubs`, coordinates are [from, network…, to]: the first edge is the `from` stub when stubs.from>0 and the
+   * last edge the `to` stub when stubs.to>0; everything between is Valhalla's path. */
   z.object({status:z.literal('ROUTED'),coordinates:z.array(ApproachCoordinateSchema).min(2).max(16384),
-    distanceMetres:z.number().finite().nonnegative()}).strict(),
+    distanceMetres:z.number().finite().nonnegative(),stubs:RouteStubsSchema.optional()}).strict(),
   z.object({status:z.literal('NO_ROUTE'),valhallaErrorCode:ValhallaCode.refine(c=>VALHALLA_NO_ROUTE_CODES.includes(c))}).strict(),
   z.object({status:z.literal('OUTSIDE_COVERAGE')}).strict(),
 ]);
@@ -89,7 +114,8 @@ export const GeographyTraceReplySchema=z.discriminatedUnion('status',[
   z.object({status:z.literal('OUTSIDE_COVERAGE')}).strict(),
 ]);
 export const GeographyRouteReplySchema=z.discriminatedUnion('status',[
-  z.object({status:z.literal('ROUTED'),coordinates:z.array(ApproachCoordinateSchema).min(2).max(16384),distanceMetres:z.number().finite().nonnegative(),...Graph}).strict(),
+  z.object({status:z.literal('ROUTED'),coordinates:z.array(ApproachCoordinateSchema).min(2).max(16384),distanceMetres:z.number().finite().nonnegative(),
+    stubs:RouteStubsSchema.optional(),...Graph}).strict(),
   z.object({status:z.literal('NO_ROUTE'),valhallaErrorCode:ValhallaCode,...Graph}).strict(),
   z.object({status:z.literal('OUTSIDE_COVERAGE')}).strict(),
 ]);
@@ -115,6 +141,11 @@ export const ApproachEvidenceV2Schema=z.object({schemaVersion:z.literal(2),contr
   if(evidence.coverage==='OUTSIDE'&&(evidence.graphSha256!==null||results.some(r=>r!.status!=='OUTSIDE_COVERAGE')))issue('Outside coverage nothing is compared');
   if(evidence.coverage==='INSIDE'&&(!evidence.graphSha256||results.some(r=>r!.status==='OUTSIDE_COVERAGE')))issue('Inside coverage the pinned graph answers');
   if(evidence.trace?.status==='MATCHED'&&evidence.trace.points.length!==request.trace?.length)issue('Trace response must cover the submitted points');
+  if(evidence.route?.status==='ROUTED'&&evidence.route.stubs){
+    if(!request.route?.stubs)issue('Route stubs are answered only when asked');
+    const c=evidence.route.coordinates,inner=c.length-(evidence.route.stubs.from>0?1:0)-(evidence.route.stubs.to>0?1:0);
+    if(inner<2)issue('A stubbed route keeps a mapped path between its stubs');
+  }
   const network=evidence.network;if(!network)return;
   const expected=approachEvidenceRequestShards(network.manifest,request),ids=new Set(network.shards.map(s=>s.shardId));
   if(network.binding.releaseId!==network.manifest.releaseId||ids.size!==network.shards.length||expected.length!==ids.size||

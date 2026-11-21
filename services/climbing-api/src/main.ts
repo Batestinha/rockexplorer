@@ -47,6 +47,8 @@ try{
   applyViewLocation(process.env);
   // Approaches name the rocks they reach only once every reader runs 2.10.0 (approach-rocks-gate.ts).
   const approachRocks=applyApproachRocks(process.env);
+  // Route stubs are answered only once every reader runs 2.11.0 (route-stubs-gate.ts).
+  applyRouteStubs(process.env);
   pool=new pg.Pool({connectionString:await privateFile('CLIMBING_DATABASE_URL_FILE',4096),max:8,options:'-c jit=off',
     connectionTimeoutMillis:5000,query_timeout:30000,idleTimeoutMillis:30000});
   // An idle connection the database ends (a restart, an administrator command) is dropped from the pool and logged;
@@ -121,6 +123,7 @@ import {applyApproachPassages} from './approach-passages-gate.js';
 import {applyViewChildDetails} from './view-child-details.js';
 import {applyViewLocation} from './view-location.js';
 import {applyApproachRocks} from './approach-rocks-gate.js';
+import {applyRouteStubs} from './route-stubs-gate.js';
 import {ByteBudgetCache,responseCacheBudget} from './byte-cache.js';
 import {applyApproachExposureV2} from './approach-exposure-gate.js';
 import {applyUnnamedApproaches} from './unnamed-approaches.js';

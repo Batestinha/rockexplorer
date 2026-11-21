@@ -103,7 +103,7 @@ export function buildServer(input:ServerInput){
         if(await authorize(request)!=='climbing')return reply.code(403).send({error:'provider_permission_denied'});
         const sha=process.env.ROCKEXPLORER_NAVIGATION_IMAGE?.match(/@sha256:([a-f0-9]{64})$/u)?.[1];
         if(!navigation||!sha)throw new ProjectionError('trace_graph_unavailable',503);
-        result=operation==='network.traceComparison'?await navigation.traceComparison(args[0],sha):await navigation.routeBetween(args[0],sha);break;
+        result=operation==='network.traceComparison'?await navigation.traceComparison(args[0],sha):await navigation.routeBetween(args[0],sha,args[1]);break;
       }
       case 'network.current':result=await network.current();break;
       case 'network.manifest':result=await network.manifest(args[0]);break;

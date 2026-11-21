@@ -8,9 +8,10 @@ import {ApproachNetworkManifestSchema,ApproachNetworkShardSchema,approachNetwork
 import {ApproachTrailRequestSchema,ApproachTrailProofSchema} from '../../../dist/climbing/approach-network.js';
 import {boundedJson} from './source-proof.js';
 import {isTrailEvidence} from '../../../dist/climbing/guide-access.js';
+import {routeStubsAllowed} from './route-stubs-gate.js';
 import {mappedApproachOutlineRoute} from '../../../dist/climbing/approach-terminal-routing.js';
 import {ApproachEvidenceRequestSchema,ApproachEvidenceV2Schema,GeographyTraceReplySchema,GeographyRouteReplySchema,approachEvidenceRequestShards,
-  VALHALLA_NO_MATCH_CODES,VALHALLA_NO_ROUTE_CODES,APPROACH_EVIDENCE_SHARD_BYTES,APPROACH_EVIDENCE_MAX_BYTES,
+  VALHALLA_NO_MATCH_CODES,VALHALLA_NO_ROUTE_CODES,APPROACH_EVIDENCE_SHARD_BYTES,APPROACH_EVIDENCE_MAX_BYTES,routeStubsAcceptable,
   type ApproachEvidenceV2,type GeographyTraceReply,type GeographyRouteReply} from '../../../dist/climbing/approach-evidence.js';
 import {DEFAULT_APPROACH_SNAP_RADIUS_METRES} from '../../../dist/climbing/approach-network.js';
 import {MAXIMUM_FOLLOW_ANCHORS,nearestApproachEdge,prepareApproachNetwork,routeApproachLine,followApproachAnchors,ApproachSnapError,
@@ -28,7 +29,7 @@ export interface ApproachNetworkSource{
   /** Map-match one stretch on the pinned Valhalla pedestrian graph (approach evidence v2). */
   traceComparison?(coordinates:ApproachCoordinate[]):Promise<GeographyTraceReply>;
   /** A pedestrian route between two known endpoints on the same graph. */
-  routeBetween?(from:ApproachCoordinate,to:ApproachCoordinate):Promise<GeographyRouteReply>;
+  routeBetween?(from:ApproachCoordinate,to:ApproachCoordinate,options?:{stubs?:boolean}):Promise<GeographyRouteReply>;
   current():Promise<ApproachNetworkBinding|null>;
   manifest(releaseId:string):Promise<{manifest:unknown;sha256:string}>;
   shard(releaseId:string,shardId:string):Promise<Buffer>;
@@ -91,7 +92,8 @@ export class GeographyApproachNetworkClient implements ApproachNetworkSource{
     return bytes;
   }
   async traceComparison(coordinates:ApproachCoordinate[]){return GeographyTraceReplySchema.parse(JSON.parse((await this.call('network.traceComparison',[coordinates],256*1024)).toString('utf8')));}
-  async routeBetween(from:ApproachCoordinate,to:ApproachCoordinate){return GeographyRouteReplySchema.parse(JSON.parse((await this.call('network.routeBetween',[[from,to]],4*1024**2)).toString('utf8')));}
+  async routeBetween(from:ApproachCoordinate,to:ApproachCoordinate,options:{stubs?:boolean}={}){return GeographyRouteReplySchema.parse(JSON.parse((await this.call('network.routeBetween',
+    [[from,to],...(options.stubs?[{stubs:true}]:[])],4*1024**2)).toString('utf8')));}
   async current(){return BindingReplySchema.parse(JSON.parse((await this.call('network.current',[],4096)).toString('utf8')));}
   async manifest(releaseId:string){const reply=ManifestReplySchema.parse(JSON.parse((await this.call('network.manifest',[releaseId],8*1024**2)).toString('utf8')));return {manifest:reply.manifest as unknown,sha256:reply.sha256};}
   async shard(releaseId:string,shardId:string){return this.call('network.shard',[releaseId,shardId],16*1024**2);}
@@ -198,7 +200,7 @@ export class ImportApproachNetwork{
       }
       network={binding,manifest,shards};
     }
-    const answer=request.trace?await this.traceAnswer(request.trace):request.route?await this.routeAnswer(request.route.from,request.route.to):undefined;
+    const answer=request.trace?await this.traceAnswer(request.trace):request.route?await this.routeAnswer(request.route.from,request.route.to,Boolean(request.route.stubs)&&routeStubsAllowed()):undefined;
     const coverage=answer?answer.result.status==='OUTSIDE_COVERAGE'?'OUTSIDE' as const:'INSIDE' as const:undefined;
     const issuedAt=new Date().toISOString(),proof={schemaVersion:2 as const,contract:'rocksuite.approach-evidence.v2' as const,
       sourceId,request,issuedAt,expiresAt:new Date(Date.parse(issuedAt)+60_000).toISOString(),
@@ -218,16 +220,19 @@ export class ImportApproachNetwork{
     const {graphSha256,...result}=reply.status==='OUTSIDE_COVERAGE'?{graphSha256:null,...reply}:reply;
     return {kind:'trace' as const,graphSha256,result};
   }
-  private async routeAnswer(from:ApproachCoordinate,to:ApproachCoordinate){
+  private async routeAnswer(from:ApproachCoordinate,to:ApproachCoordinate,stubs=false){
     let reply:GeographyRouteReply;
-    try{if(!this.source.routeBetween)throw Error('unconfigured');reply=await this.source.routeBetween(from,to);}
+    try{if(!this.source.routeBetween)throw Error('unconfigured');reply=await this.source.routeBetween(from,to,stubs?{stubs:true}:{});}
     catch{throw new ApproachNetworkUnavailable('approach_route_unavailable',503);}
     if(reply.status==='NO_ROUTE'&&!VALHALLA_NO_ROUTE_CODES.includes(reply.valhallaErrorCode))throw new ApproachNetworkUnavailable('approach_route_unavailable',503);
     if(reply.status==='ROUTED'){
       // The connector starts and ends exactly on its endpoints; each snap leg stays within the alignment radius.
-      const c=reply.coordinates,first=c[0]!,last=c.at(-1)!;
-      if(first[0]!==from[0]||first[1]!==from[1]||last[0]!==to[0]||last[1]!==to[1]||
-        approachMetres(c[0]!,c[1]!)>DEFAULT_APPROACH_SNAP_RADIUS_METRES+0.5&&c.length>2||approachMetres(c.at(-2)!,c.at(-1)!)>DEFAULT_APPROACH_SNAP_RADIUS_METRES+0.5&&c.length>2)
+      // 2.11.0: a declared stub is that end's leg exactly (≤ ROUTE_STUB_MAX_METRES), answered only when asked, and the
+      // route with its stubs passes the same guards the geography service applied.
+      const c=reply.coordinates,first=c[0]!,last=c.at(-1)!,legFrom=approachMetres(c[0]!,c[1]!),legTo=approachMetres(c.at(-2)!,c.at(-1)!),s=reply.stubs;
+      const leg=(metres:number,stub:number|undefined)=>stub?Math.abs(metres-stub)<=.5:metres<=DEFAULT_APPROACH_SNAP_RADIUS_METRES+0.5||c.length<=2;
+      if(first[0]!==from[0]||first[1]!==from[1]||last[0]!==to[0]||last[1]!==to[1]||!leg(legFrom,s?.from)||!leg(legTo,s?.to)||
+        s&&(!stubs||!routeStubsAcceptable({straightMetres:approachMetres(from,to),stubs:s,routeMetres:reply.distanceMetres+legFrom+legTo})))
         throw new ApproachNetworkUnavailable('approach_route_unavailable',503);
     }
     const {graphSha256,...result}=reply.status==='OUTSIDE_COVERAGE'?{graphSha256:null,...reply}:reply;
