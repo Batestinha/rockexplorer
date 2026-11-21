@@ -5170,6 +5170,16 @@
             }
           ]
         },
+        "rockIds": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512,
+            "pattern": "^[^\\s\\x00-\\x1f\\x7f]+$"
+          },
+          "maxItems": 32
+        },
         "pathSections": {
           "type": "array",
           "items": {
@@ -16254,6 +16264,16 @@
                 "type": "null"
               }
             ]
+          },
+          "rockIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512,
+              "pattern": "^[^\\s\\x00-\\x1f\\x7f]+$"
+            },
+            "maxItems": 32
           },
           "pathSections": {
             "type": "array",
