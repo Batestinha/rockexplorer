@@ -1,5 +1,6 @@
 import {describe,it,expect,vi} from 'vitest';
-import {NavigationService,decodePolyline6,ROUTE_ENDPOINT_RADIUS_METRES} from '../src/navigation-service.js';
+import {readFileSync} from 'node:fs';
+import {NavigationService,decodePolyline6,ROUTE_ENDPOINT_RADIUS_METRES,ROUTE_STUB_MAX_METRES} from '../src/navigation-service.js';
 
 const graph='9'.repeat(64);
 /** Valhalla's polyline6 encoding, so fixtures state real shapes. */
@@ -40,6 +41,42 @@ describe('Valhalla answers for approach evidence',()=>{
     await expect(service(async()=>{throw new TypeError('fetch failed');}).routeBetween(ends,graph)).rejects.toMatchObject({status:503});
     expect(await service(async()=>reply(400,{error_code:443})).traceComparison(ends,graph)).toEqual({status:'NO_MATCH',graphSha256:graph,valhallaErrorCode:443});
     await expect(service(async()=>reply(400,{error_code:442})).traceComparison(ends,graph)).rejects.toMatchObject({status:503,code:'trace_unavailable'});
+  });
+  // 2.11.0 (user 2026-11-21, Altos Picos): the real walk, its guide end 88 m off the network. Asked for stubs, a 171 at the
+  // alignment radius is retried with each end snapped to its nearest way; the remainder is a stub.
+  describe('route stubs',()=>{
+    const altos=JSON.parse(readFileSync(new URL('../../../test/fixtures/approach-altos-picos.json',import.meta.url),'utf8')) as
+      {parking:[number,number];to:[number,number];shape:[number,number][]};
+    const ends:[[number,number],[number,number]]=[altos.parking,altos.to];
+    const twoPass=(second:()=>Response)=>vi.fn(async(_url:unknown,init?:RequestInit)=>{
+      const location=JSON.parse(String(init!.body)).locations[0];
+      return location.search_cutoff===ROUTE_ENDPOINT_RADIUS_METRES?reply(400,{error_code:171,error:'No suitable edges near location'}):second();
+    });
+    it('routes as much of the walk as the network allows and states the off-network remainder',async()=>{
+      const fetch=twoPass(()=>reply(200,{trip:{legs:[{shape:encode(altos.shape),summary:{length:.368}}]}}));
+      const answer=await new NavigationService('http://navigation:8002',fetch as never,square).routeBetween(ends,graph,{stubs:true});
+      // The second pass snaps each end to its NEAREST way within the bound: no radius, search_cutoff 150 m.
+      expect(JSON.parse(String(fetch.mock.calls[1]![1]!.body)).locations).toEqual(ends.map(([lon,lat])=>({lon,lat,search_cutoff:ROUTE_STUB_MAX_METRES})));
+      expect(answer).toMatchObject({status:'ROUTED',graphSha256:graph,distanceMetres:expect.closeTo(368,6),coordinates:[altos.parking,...altos.shape,altos.to]});
+      // The parking's 5 m snap stays inside the mapped line; only the ~88 m end is a stub.
+      const stubs=(answer as {stubs:{from:number;to:number}}).stubs;
+      expect(stubs.from).toBe(0);expect(stubs.to).toBeGreaterThan(80);expect(stubs.to).toBeLessThan(95);
+    });
+    it('keeps the definite 171 when the network does not carry the walk, and is unavailable when the second call fails',async()=>{
+      const service=(second:()=>Response)=>new NavigationService('http://navigation:8002',twoPass(second) as never,square);
+      // Both ends snap to one point: the stubs are the whole walk.
+      const nowhere=[altos.shape.at(-1)!,altos.shape.at(-1)!];
+      expect(await service(()=>reply(200,{trip:{legs:[{shape:encode(nowhere),summary:{length:0}}]}})).routeBetween(ends,graph,{stubs:true}))
+        .toEqual({status:'NO_ROUTE',graphSha256:graph,valhallaErrorCode:171});
+      expect(await service(()=>reply(400,{error_code:171})).routeBetween(ends,graph,{stubs:true})).toEqual({status:'NO_ROUTE',graphSha256:graph,valhallaErrorCode:171});
+      await expect(service(()=>reply(500,{error:'boom'})).routeBetween(ends,graph,{stubs:true})).rejects.toMatchObject({status:503,code:'route_unavailable'});
+    });
+    it('asks once, as before, when stubs are not asked for',async()=>{
+      const fetch=twoPass(()=>reply(200,{trip:{legs:[{shape:encode(altos.shape),summary:{length:.368}}]}}));
+      expect(await new NavigationService('http://navigation:8002',fetch as never,square).routeBetween(ends,graph))
+        .toEqual({status:'NO_ROUTE',graphSha256:graph,valhallaErrorCode:171});
+      expect(fetch).toHaveBeenCalledTimes(1);
+    });
   });
   it('states outside coverage without asking Valhalla',async()=>{
     const fetch=vi.fn();const service=new NavigationService('http://navigation:8002',fetch as never,square);

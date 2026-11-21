@@ -67,7 +67,11 @@ export class ApproachLedgerVerification{
       if(!route||!row.route||row.route.status==='OUTSIDE_COVERAGE'||row.route.status!==c.outcome)this.refuse(payload,id,c.chunkId,'route_mismatch');
       if(sha([route.from,route.to])!==c.traceSha256)this.refuse(payload,id,c.chunkId,'stretch_mismatch');
       const expected=row.route.status==='ROUTED'?row.route.coordinates:[route.from,route.to];
-      if(!same(line,expected)||sections.length!==1||!same(sections[0]!.coordinates,expected))this.refuse(payload,id,c.chunkId,'geometry_mismatch');
+      // Rules 7: a stubbed route is exactly its ledger split, [from stub] + Valhalla's path + [to stub].
+      const stubs=row.route.status==='ROUTED'?row.route.stubs:undefined,lead=stubs&&stubs.from>0?1:0,tail=stubs&&stubs.to>0?1:0;
+      const parts=[...(lead?[expected.slice(0,2)]:[]),expected.slice(lead,expected.length-tail),...(tail?[expected.slice(-2)]:[])];
+      if(!same(line,expected)||sections.length!==parts.length||parts.some((part,i)=>!same(sections[i]!.coordinates,part)))
+        this.refuse(payload,id,c.chunkId,'geometry_mismatch');
       return;
     }
     const expected:ApproachSection[]=[];let previous:ApproachCoordinate|undefined;

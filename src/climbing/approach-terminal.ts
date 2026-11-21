@@ -59,6 +59,26 @@ export function nearestOnOutline(polygon:SectorPolygon,point:ApproachPoint){
   for(const ring of rings){const found=ring.length>1?nearestOn(ring,point):undefined;if(found&&(!best||found.distance<best.distance))best=found;}
   return best;
 }
+/** 2.11.0 (route stubs; user 2026-11-21, Altos Picos): the point of a walk nearest its sector's outline, for a walk that
+ * does not reach it: the walk segment holding it, the point, the nearest outline point, and their distance. Exact for
+ * straight edges: two disjoint segments are nearest at an endpoint of one of them. */
+export function walkNearestToOutline(segments:readonly (readonly ApproachPoint[])[],polygon:SectorPolygon){
+  const rings=polygon.type==='MultiPolygon'?polygon.coordinates.flat():polygon.coordinates;
+  let best:{segment:number;at:Point;border:Point;distance:number}|undefined;
+  const consider=(segment:number,at:Point)=>{const border=nearestOnOutline(polygon,at);
+    if(border&&(!best||border.distance<best.distance-1e-9))best={segment,at,border:border.coordinate,distance:border.distance};};
+  segments.forEach((line,segment)=>{
+    for(const point of line)consider(segment,copy(point));
+    if(line.length>1)for(const ring of rings)for(const vertex of ring){const on=nearestOn(line,vertex);if(on)consider(segment,on.coordinate);}
+  });
+  return best;
+}
+/** A walk retained through `at` on segment `segment`: the segments before it, and that segment up to the point. */
+export function walkThrough(segments:readonly (readonly ApproachPoint[])[],segment:number,at:ApproachPoint):Point[][]{
+  const line=segments[segment]!,on=nearestOn(line,at);if(!on)return segments.slice(0,segment+1).map(l=>l.map(copy));
+  const kept=line.slice(0,on.edge+1).map(copy);if(metres(kept.at(-1)!,at)>1e-3)kept.push(copy(at));
+  return [...segments.slice(0,segment).map(l=>l.map(copy)),kept.length>1?kept:[copy(line[0]!),copy(at)]];
+}
 /** A line up to where it first reaches the sector; undefined when it never does. */
 function toArrival(polygon:SectorPolygon,line:readonly ApproachPoint[]):Point[]|undefined{
   if(line.length<2)return undefined;

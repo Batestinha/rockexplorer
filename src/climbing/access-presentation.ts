@@ -76,8 +76,13 @@ export function presentApproachSections(parts:readonly (readonly ApproachSection
   const edgeParts:boolean[][]=[],kindParts:(ConnectorKind|undefined)[][]=[];
   for(const [part,sections] of parts.entries()){
     const edges:boolean[]=[];
-    for(const section of sections){const marked=sectionEdges(section);if(!marked)return undefined;edges.push(...marked);}
-    edgeParts.push(edges);kindParts.push(edges.map(()=>kinds?.[part]));
+    const partKinds:(ConnectorKind|undefined)[]=[];
+    for(const section of sections){const marked=sectionEdges(section);if(!marked)return undefined;edges.push(...marked);
+      // 2.11.0 (rules 7): a route stub inside a ROUTED connector is the off-network remainder Valhalla could not route,
+      // so it is drawn as unverified (dashed, "Não verificado"), not as the mapped path around it.
+      const stub=kinds?.[part]==='ROUTED'&&section.mode==='FREE'&&section.path?.classification==='ESTIMATED_CONNECTOR';
+      partKinds.push(...marked.map(()=>stub?'NO_ROUTE' as const:kinds?.[part]));}
+    edgeParts.push(edges);kindParts.push(partKinds);
   }
   const hasExtension=Boolean(terminal?.extensionId)&&lines.length>1,
     authored=terminalAuthoredLines(hasExtension?lines.slice(0,-1):lines,terminal?.adoptedJoins);

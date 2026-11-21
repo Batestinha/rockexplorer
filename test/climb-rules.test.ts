@@ -67,8 +67,8 @@ describe('delivery rules 6: the owner derives approach ratings and the preferred
 
 describe('delivery rules 5 and 6: complete climbs only',()=>{
   it('is the current rules version and accepts the complete fixture, under rules 5 too while the producer moves over',()=>{
-    expect(CLIMB_RULES_VERSION).toBe(6);expect(refusal(preparedDelivery())).toBeUndefined();
-    const p=preparedDelivery();p.assembly.rulesVersion=6;expect(refusal(p)).toBeUndefined();
+    expect(CLIMB_RULES_VERSION).toBe(7);expect(refusal(preparedDelivery())).toBeUndefined();
+    for(const version of [5,6] as const){const p=preparedDelivery();p.assembly.rulesVersion=version;expect(refusal(p)).toBeUndefined();}
   });
   it('names the rule for history, pending work and placeholder rocks',()=>{
     let p=preparedDelivery();p.assembly.rulesVersion=4;expect(refusal(p)).toBe('climb_preparation_rules_required');
@@ -109,6 +109,23 @@ describe('delivery rules 5 and 6: complete climbs only',()=>{
     expect(refusal(withApproach(routed,'ESTIMATED_CONNECTOR',[route('NO_ROUTE')]))).toBe('approach_trace_comparison_required');
     expect(refusal(withApproach(straight,'ESTIMATED_CONNECTOR',[route('NO_ROUTE'),trace(0,1)]))).toBe('approach_trace_comparison_required');
     expect(traceComparisonIssue({traceComparisons:[route('NO_ROUTE')],pathSections:undefined,line:null})).toBe('route_sections');
+  });
+  // Rules 7 (2.11.0; user 2026-11-21, Altos Picos): a ROUTED connector may begin and end with a route stub.
+  it('lets a ROUTED connector carry route stubs around its one mapped section, and nothing else',()=>{
+    const free=(classification:string,coordinates:[number,number][],kind='OSM')=>({mode:'FREE',coordinates,
+      path:{classification,sources:[{kind}]}}) as never;
+    const a=point(0),b=point(5,1),c=point(20,4),d=point(30,4),mapped=free('PHYSICAL_PATH',[b,c]),line={type:'LineString',coordinates:[a,b,c,d]} as never;
+    const issue=(sections:never[])=>traceComparisonIssue({traceComparisons:[route('ROUTED')],pathSections:sections,line});
+    expect(issue([free('ESTIMATED_CONNECTOR',[a,b]),mapped,free('ESTIMATED_CONNECTOR',[c,d])])).toBeUndefined();
+    expect(issue([mapped,free('ESTIMATED_CONNECTOR',[c,d])])).toBeUndefined();
+    expect(issue([free('ESTIMATED_CONNECTOR',[a,b]),mapped])).toBeUndefined();
+    // A stub is a straight two-point piece at an end; the mapped section is one OSM path.
+    expect(issue([free('ESTIMATED_CONNECTOR',[a,b,c]),free('PHYSICAL_PATH',[c,d])])).toBe('route_sections');
+    expect(issue([mapped,free('PHYSICAL_PATH',[c,d])])).toBe('route_sections');
+    expect(issue([free('ESTIMATED_CONNECTOR',[a,b]),free('ESTIMATED_CONNECTOR',[b,c])])).toBe('routed_geometry');
+    expect(issue([free('ESTIMATED_CONNECTOR',[a,b]),free('PHYSICAL_PATH',[b,c],'GUIDEBOOK'),free('ESTIMATED_CONNECTOR',[c,d])])).toBe('routed_geometry');
+    // NO_ROUTE stays exactly the one straight connector.
+    expect(traceComparisonIssue({traceComparisons:[route('NO_ROUTE')],pathSections:[free('ESTIMATED_CONNECTOR',[a,b]),free('ESTIMATED_CONNECTOR',[b,d])],line})).toBe('route_sections');
   });
   it('accepts a PENDING_COMPLETION withdrawal, which needs no approval',()=>{
     const p=preparedDelivery(),w:RockSuiteClimbDelivery={...p,operation:'WITHDRAW',approvals:[],revision:2,previousRevisionId:randomUUID(),

@@ -57,3 +57,19 @@ describe('connectors routed over Valhalla are walking paths; definite no-route c
     expect(shown.unverifiedRanges).toBeUndefined();expect(guideWalk(shown).legs[0]?.instruction).toBe('ESTIMATED');
   });
 });
+
+// 2.11.0 (rules 7; user 2026-11-21, Altos Picos): a ROUTED connector with a route stub at its sector end. The mapped path
+// is drawn solid (walking path from OpenStreetMap via Valhalla); only the stub is dashed and labelled unverified.
+describe('a routed connector with a route stub',()=>{
+  it('draws the mapped part as a walking path and only the stub as unverified',()=>{
+    const a=point(0),b=point(5,2),c=point(20,6),d=point(60,10);
+    const leg=segment(10,[a,b,c,d],'UNVERIFIED','OSM',[comparison('ROUTE','ROUTED')]);
+    const mapped=leg.pathSections![0]!,path=(mapped as {path:object}).path;
+    leg.pathSections=[{...mapped,coordinates:[a,b,c]},{mode:'FREE',coordinates:[c,d],path:{...path,classification:'ESTIMATED_CONNECTOR'}}] as never;
+    const sector={...emptySourceFields('SECTOR','Sector'),id:id(1),revision:1,parentId:id(2)} as ClimbingRecord;
+    const approach={...emptySourceFields('APPROACH','Walk in'),id:id(3),revision:1,parentId:id(2),sectorId:id(1),segmentIds:[leg.id]} as ClimbingRecord;
+    const shown=approachPresentation(approach,new Map([sector,approach,leg].map(r=>[r.id,r])))!;
+    expect(shown.coordinates).toEqual([a,b,c,d]);
+    expect(shown.routedRanges).toEqual([[0,2]]);expect(shown.connectorRanges).toEqual([[2,3]]);expect(shown.unverifiedRanges).toEqual([[2,3]]);
+  });
+});

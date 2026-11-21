@@ -43,6 +43,20 @@ describe('owner verification of delivered approach geometry against its own Valh
     expect(await verifier([routeRow('NO_ROUTE')]).verify(payload([from,to],[guideSection([from,to],'s','ESTIMATED_CONNECTOR')],[routeComparison('NO_ROUTE')])))
       .toEqual(['a'.repeat(64)]);
   });
+  // Rules 7 (2.11.0): a stubbed route is exactly its ledger split, [from stub] + Valhalla's path + [to stub].
+  it('accepts a stubbed ROUTED connector split exactly as its receipt states, and refuses any other split',async()=>{
+    const stubbedRow=(stubs:{from:number;to:number})=>routeRow('ROUTED',{request:{requestId:randomUUID(),point:from,route:{from,to,stubs:true}},
+      route:{status:'ROUTED',coordinates:routed,distanceMetres:48,stubs}});
+    const both=[guideSection(routed.slice(0,2),'a','ESTIMATED_CONNECTOR'),guideSection(routed.slice(1,3),'b','UNVERIFIED','OSM'),guideSection(routed.slice(2),'c','ESTIMATED_CONNECTOR')];
+    expect(await verifier([stubbedRow({from:20,to:30})]).verify(payload(routed,both,[routeComparison('ROUTED')]))).toEqual(['a'.repeat(64)]);
+    const tail=[guideSection(routed.slice(0,3),'b','UNVERIFIED','OSM'),guideSection(routed.slice(2),'c','ESTIMATED_CONNECTOR')];
+    expect(await verifier([stubbedRow({from:0,to:30})]).verify(payload(routed,tail,[routeComparison('ROUTED')]))).toEqual(['a'.repeat(64)]);
+    // The receipt states both stubs: one mapped section over the whole line, or only the tail split, is not that route.
+    expect(await reason(verifier([stubbedRow({from:20,to:30})]).verify(payload(routed,tail,[routeComparison('ROUTED')])))).toBe('geometry_mismatch');
+    expect(await reason(verifier([stubbedRow({from:20,to:30})]).verify(payload(routed,[guideSection(routed,'s','UNVERIFIED','OSM')],[routeComparison('ROUTED')])))).toBe('geometry_mismatch');
+    // No stubs on the receipt: a delivered split is refused.
+    expect(await reason(verifier([routeRow('ROUTED')]).verify(payload(routed,tail,[routeComparison('ROUTED')])))).toBe('geometry_mismatch');
+  });
   it('names every refusal: unknown receipt, other source, graph, coverage, stretch, outcome and geometry',async()=>{
     const good=()=>payload(routed,[guideSection(routed,'s','UNVERIFIED','OSM')],[routeComparison('ROUTED')]);
     expect(await reason(verifier([]).verify(good()))).toBe('receipt_unknown');

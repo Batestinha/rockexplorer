@@ -1,11 +1,12 @@
 import {createHash,randomUUID} from 'node:crypto';
 import {describe,it,expect,vi} from 'vitest';
 import {ImportApproachNetwork} from '../src/approach-network-client.js';
+import {applyRouteStubs} from '../src/route-stubs-gate.js';
 import {verifyApproachEvidenceV2 as verifyApproachEvidence,ApproachEvidenceV2Schema as ApproachEvidenceSchema,comparisonTraceSha256} from '../../../src/climbing/approach-evidence.js';
 import {computeApproachTerminalWithTrails} from '../../../src/climbing/approach-terminal-routing.js';
 import {canonicalJson} from '../../../src/map/canonical-json.js';
 import {nearestOnOutline} from '../../../src/climbing/approach-terminal.js';
-import {approachLength,type ApproachCoordinate,type ApproachNetworkManifest,type ApproachNetworkShard,type ApproachSection} from '../../../src/climbing/approach-network.js';
+import {approachLength,approachMetres,type ApproachCoordinate,type ApproachNetworkManifest,type ApproachNetworkShard,type ApproachSection} from '../../../src/climbing/approach-network.js';
 import type {SectorPolygon} from '../../../src/map/approach-clip.js';
 import type {GeographyTraceReply,GeographyRouteReply} from '../../../src/climbing/approach-evidence.js';
 const graph='9'.repeat(64);
@@ -124,6 +125,30 @@ describe('approach evidence v2: definite Valhalla answers only, recorded before 
     f.trails.near.mockResolvedValueOnce([section('GUIDEBOOK','11111111-1111-4111-8111-111111111111'),section('SURVEY','22222222-2222-4222-8222-222222222222')]);
     const proof=await f.provider.evidence(sourceId,request);
     expect(proof.authoredSections.map(s=>s.mode==='FREE'?s.path?.segmentId:undefined)).toEqual(['22222222-2222-4222-8222-222222222222']);
+  });
+  // 2.11.0 (rules 7): route stubs only when the asker opts in AND the owner's CLIMBING_ROUTE_STUBS is on.
+  it('passes the stubs opt-in only when the owner allows it, and checks each declared stub against its leg',async()=>{
+    const f=fixture(),from=p(0),to=p(300,0),asked={requestId:randomUUID(),point:from,route:{from,to,stubs:true as const}};
+    const stubbed=(declared:number):GeographyRouteReply=>({status:'ROUTED',graphSha256:graph,coordinates:[from,p(1,0),p(260,0),to],distanceMetres:259,stubs:{from:0,to:declared}});
+    try{
+      // Off: today's answer, and a stubbed reply nobody may ask for is no answer.
+      applyRouteStubs({});
+      f.source.routeBetween.mockResolvedValueOnce({status:'ROUTED',graphSha256:graph,coordinates:[from,p(1,0),p(299,0),to],distanceMetres:298});
+      await f.provider.evidence(sourceId,asked);expect(f.source.routeBetween).toHaveBeenLastCalledWith(from,to,{});
+      f.source.routeBetween.mockResolvedValueOnce(stubbed(40));
+      await expect(f.provider.evidence(sourceId,asked)).rejects.toMatchObject({status:503,code:'approach_route_unavailable'});
+      // On: asked for, a stub equal to its leg is the answer, and the proof records it.
+      applyRouteStubs({CLIMBING_ROUTE_STUBS:'on:readers-checked:test'});
+      f.source.routeBetween.mockResolvedValueOnce(stubbed(approachMetres(p(260,0),to)));
+      const proof=await f.provider.evidence(sourceId,asked);
+      expect(f.source.routeBetween).toHaveBeenLastCalledWith(from,to,{stubs:true});
+      expect(proof.route).toMatchObject({status:'ROUTED',stubs:{from:0,to:expect.closeTo(40,0)}});
+      // A declared stub that is not its leg, or an end leg beyond the alignment radius without a stub, is no answer.
+      f.source.routeBetween.mockResolvedValueOnce(stubbed(30));
+      await expect(f.provider.evidence(sourceId,asked)).rejects.toMatchObject({status:503,code:'approach_route_unavailable'});
+      f.source.routeBetween.mockResolvedValueOnce({status:'ROUTED',graphSha256:graph,coordinates:[from,p(1,0),p(260,0),to],distanceMetres:259});
+      await expect(f.provider.evidence(sourceId,asked)).rejects.toMatchObject({status:503,code:'approach_route_unavailable'});
+    }finally{applyRouteStubs({});}
   });
   it('answers one trace or one route, never both',async()=>{
     const f=fixture();

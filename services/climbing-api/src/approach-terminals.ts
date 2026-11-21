@@ -1,6 +1,8 @@
 import {createHash,randomUUID} from 'node:crypto';
-import {terminalAuthoredLines,terminalLine,computeApproachTerminal,nearestOnOutline,APPROACH_TERMINAL_TRAIL_SNAP_METRES,type ApproachTerminal,type ComputedTerminal} from '../../../dist/climbing/approach-terminal.js';
-import {segmentWalk,type ApproachCoordinate,type ApproachSection} from '../../../dist/climbing/approach-network.js';
+import {terminalAuthoredLines,terminalLine,computeApproachTerminal,nearestOnOutline,walkNearestToOutline,walkThrough,APPROACH_TERMINAL_TRAIL_SNAP_METRES,
+  type ApproachTerminal,type ComputedTerminal} from '../../../dist/climbing/approach-terminal.js';
+import {routeStubSection} from '../../../dist/climbing/climb-delivery.js';
+import {segmentWalk,approachMetres,type ApproachCoordinate,type ApproachSection} from '../../../dist/climbing/approach-network.js';
 import type {ClimbingRecord,RecordFields,TraceComparison} from '../../../dist/climbing/model.js';
 import {canonicalValue,resolveRecordState,type RecordState} from '../../../dist/climbing/record-state.js';
 import type {SectorPolygon} from '../../../dist/map/approach-clip.js';
@@ -118,30 +120,63 @@ const shortOf=(gap:number):ComputedTerminal=>({terminal:{outcome:'UNREACHED',cut
  * - Valhalla unavailable: DEFERRED (unchanged, retried). The same outline and gap as the stored end: UNCHANGED, so a pass
  *   never asks Valhalla again, or rewrites a proof, for an end that did not move. */
 async function importedEnd(lines:Point[][],outline:PublishedOutline,router:Router|undefined,sourceId:string|undefined,
-  previous:ApproachTerminal|undefined,extensionLive:boolean):Promise<ImportedAnswer|'DEFERRED'|'UNCHANGED'>{
+  previous:ApproachTerminal|undefined,extensionLive:boolean,stubTail=false):Promise<ImportedAnswer|'DEFERRED'|'UNCHANGED'>{
   const base=computeApproachTerminal(lines,outline.footprint,{trails:[]});
   if(base.terminal.outcome==='STARTS_INSIDE')return {computed:base,finding:'STARTS_INSIDE'};
+  // 2.11.0 (rules 7; user 2026-11-21, Altos Picos): a walk delivered with a route stub at its end follows the mapped path
+  // as far as it brings it toward the sector. When that path passes nearer the outline than the stub's own unverified
+  // remainder, the walk is cut at the path's point nearest the outline and finished straight to the border from there
+  // (a dashed NO_ROUTE end, or Valhalla's path where it reaches). A path that enters the sector is cut where it enters.
+  if(stubTail){
+    const routed=lines.map((line,i)=>i===lines.length-1?line.slice(0,-1):line);
+    const reach=routed.at(-1)!.length>=2?computeApproachTerminal(routed,outline.footprint,{trails:[]}):undefined;
+    const near=reach&&reach.terminal.gapMetres!==null?walkNearestToOutline(routed,outline.footprint):undefined;
+    if(near){
+      const routedEnd=routed.at(-1)!.at(-1)!,stubEnd=lines.at(-1)!.at(-1)!;
+      const remainder=base.terminal.outcome==='CROSSED'&&base.terminal.cut?approachMetres(routedEnd,base.terminal.cut.at as Point):
+        approachMetres(routedEnd,stubEnd)+(base.terminal.gapMetres??0);
+      if(near.distance<remainder-1e-6){
+        const answer=await toOutline(walkThrough(routed,near.segment,near.at),near.at,near.border,near.distance,
+          {segment:near.segment,at:near.at},outline,router,sourceId,previous,extensionLive);
+        if(answer==='DEFERRED'||answer==='UNCHANGED'||answer.computed.terminal.outcome!=='UNREACHED')return answer;
+      }
+    }
+  }
   const gap=base.terminal.gapMetres;if(gap===null)return {computed:base,finding:null};
   const end=lines.filter(line=>line.length).at(-1)!.at(-1)!,border=nearestOnOutline(outline.footprint,end);
   if(!border)return {computed:shortOf(gap),finding:'NO_BORDER'};
-  if(previous&&previous.outlineSha256===outline.sha256&&previous.gapMetres!==null&&Math.abs(previous.gapMetres-gap)<1e-6&&
+  return toOutline(lines,end,border.coordinate as Point,gap,null,outline,router,sourceId,previous,extensionLive);
+}
+/** A walk end that stops short of the outline, finished over Valhalla from `end` to the outline point `border`. `cut`: the
+ * walk is retained only through that point (2.11.0 route-stub ends); the extension continues from it. */
+async function toOutline(lines:Point[][],end:Point,border:Point,gap:number,cut:ApproachTerminal['cut'],outline:PublishedOutline,
+  router:Router|undefined,sourceId:string|undefined,previous:ApproachTerminal|undefined,extensionLive:boolean):Promise<ImportedAnswer|'DEFERRED'|'UNCHANGED'>{
+  const sameCut=canonicalValue(previous?.cut??null)===canonicalValue(cut);
+  if(previous&&sameCut&&previous.outlineSha256===outline.sha256&&previous.gapMetres!==null&&Math.abs(previous.gapMetres-gap)<1e-6&&
     (previous.outcome==='UNREACHED'||previous.outcome==='EXTENDED'&&Boolean(previous.extensionId)&&extensionLive))return 'UNCHANGED';
   if(!router?.evidence||!sourceId)return 'DEFERRED';
   let evidence:Awaited<ReturnType<NonNullable<Router['evidence']>>>;
-  try{evidence=await router.evidence(sourceId,{requestId:randomUUID(),point:end,route:{from:end,to:border.coordinate as Point}});}
+  try{evidence=await router.evidence(sourceId,{requestId:randomUUID(),point:end,route:{from:end,to:border}});}
   catch(error){if(error instanceof ApproachNetworkUnavailable)return 'DEFERRED';throw error;}
   const route=evidence.route;
   if(evidence.coverage!=='INSIDE'||!route||route.status==='OUTSIDE_COVERAGE')return {computed:shortOf(gap),finding:'OUTSIDE_COVERAGE'};
   const comparison=(last:number,outcome:'ROUTED'|'NO_ROUTE'):TraceComparison=>({mode:'ROUTE',proofSha256:evidence.proofSha256,
     graphSha256:evidence.graphSha256??null,first:0,last,outcome});
+  const withCut=(answer:ImportedAnswer):ImportedAnswer=>cut&&answer.computed.terminal.outcome==='EXTENDED'?
+    {...answer,computed:{...answer.computed,terminal:{...answer.computed.terminal,cut}}}:answer;
   if(route.status==='ROUTED'){
     const routed=computeApproachTerminal(lines,outline.footprint,{trails:[],connect:()=>route.coordinates as Point[]});
-    if(routed.terminal.route==='OSM'&&routed.extension)return {computed:routed,valhalla:{comparison:comparison(routed.extension.length-1,'ROUTED'),estimated:false},finding:null};
+    if(routed.terminal.route==='OSM'&&routed.extension)return withCut({computed:routed,valhalla:{comparison:comparison(routed.extension.length-1,'ROUTED'),estimated:false},finding:null});
     return {computed:shortOf(gap),finding:'ROUTE_TOO_LONG'};
   }
-  if(gap<=IMPORTED_ESTIMATED_CONNECTOR_METRES)return {computed:{terminal:{outcome:'EXTENDED',cut:null,route:'FREE',gapMetres:gap},
-    extension:[[end[0],end[1]],[border.coordinate[0]!,border.coordinate[1]!]]},valhalla:{comparison:comparison(1,'NO_ROUTE'),estimated:true},finding:null};
+  if(gap<=IMPORTED_ESTIMATED_CONNECTOR_METRES)return withCut({computed:{terminal:{outcome:'EXTENDED',cut:null,route:'FREE',gapMetres:gap},
+    extension:[[end[0],end[1]],[border[0]!,border[1]!]]},valhalla:{comparison:comparison(1,'NO_ROUTE'),estimated:true},finding:null});
   return {computed:shortOf(gap),finding:'NO_ROUTE_BEYOND_BOUND'};
+}
+/** A delivered segment whose ROUTED connector ends in a route stub (rules 7): its last section is the stub. */
+export function routeStubTail(segment:Pick<ClimbingRecord,'traceComparisons'|'pathSections'>):boolean{
+  const sections=segment.pathSections??[];
+  return Boolean(segment.traceComparisons?.some(c=>c.mode==='ROUTE'&&c.outcome==='ROUTED'))&&sections.length>1&&routeStubSection(sections.at(-1));
 }
 /** The owner requests the Valhalla evidence for the ends it stores under its own source identity (a stable name-based
  * UUID): a producer's source id need not be a UUID (legacy guide sources are names), and the proof is the owner's. */
@@ -185,6 +220,8 @@ export async function planApproachTerminals(graph:ReadonlyMap<string,RecordState
     // own end (no stored end) and an owner extension is retired. A cut where it crosses the hull and a start inside stay as
     // they are; walks people drew in Rockdev keep today's rule. Not when people adopted part of an extension.
     const keepsOwnEnd=imported&&!rockTarget&&!sectorHasOwnBorder(sector.record)&&!adopted.length&&!joins.length;
+    // 2.11.0: the last delivered segment ends in a route stub (rules 7).
+    const last=graph.get(authored.at(-1)!)?.record,stubTail=Boolean(imported&&last&&!adopted.length&&!joins.length&&routeStubTail(last));
     const keepOwnEnd=()=>{
       const pending=new Map<string,RecordState>(),retired=legacy&&!adopted.includes(legacy)?legacy:extensionId;
       if(retired&&extension&&stillGenerated(extension)&&active(extension)){
@@ -201,10 +238,11 @@ export async function planApproachTerminals(graph:ReadonlyMap<string,RecordState
     // walks, e7 2026-11-21), so it keeps its own end too: no label, no stored end.
     if(keepsOwnEnd){
       const base=computeApproachTerminal(lines,outline.footprint,{trails:[]});
-      if(base.terminal.outcome!=='STARTS_INSIDE'&&base.terminal.gapMetres!==null){keepOwnEnd();continue;}
+      // A route stub on such a sector runs to the sector's own point (2.11.0): it keeps its own end, never cut at the hull.
+      if(base.terminal.outcome!=='STARTS_INSIDE'&&(base.terminal.gapMetres!==null||stubTail)){keepOwnEnd();continue;}
     }
     if(imported){
-      const answer=await importedEnd(lines,outline,router,OWNER_TERMINAL_EVIDENCE_SOURCE,previous,Boolean(extension&&active(extension)&&stillGenerated(extension)));
+      const answer=await importedEnd(lines,outline,router,OWNER_TERMINAL_EVIDENCE_SOURCE,previous,Boolean(extension&&active(extension)&&stillGenerated(extension)),stubTail);
       if(answer==='DEFERRED'){deferred.push(approach.id);continue;}
       if(answer==='UNCHANGED'){entries.push({approachId:approach.id,sectorId:approach.sectorId,outcome:previous!.outcome,route:previous!.route,
         gapMetres:previous!.gapMetres===null?null:Math.round(previous!.gapMetres*10)/10,extensionId:previous!.extensionId,changed:false,adopted,

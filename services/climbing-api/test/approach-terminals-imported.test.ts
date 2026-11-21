@@ -1,4 +1,5 @@
 import {randomUUID} from 'node:crypto';
+import {readFileSync} from 'node:fs';
 import {describe,it,expect} from 'vitest';
 import {newSourceRecord,resolveRecordState,type RecordState} from '../../../src/climbing/record-state.js';
 import {nearestOnOutline} from '../../../src/climbing/approach-terminal.js';
@@ -219,5 +220,50 @@ describe('a walk that names the rock it reaches',()=>{
     both([a.record.id,b.record.id]);const ab=(await planApproachTerminals(setup.graph,setup.outlines,undefined)).changed.get(id)!.derivations?.approachTerminal;
     both([b.record.id,a.record.id]);const ba=(await planApproachTerminals(setup.graph,setup.outlines,undefined)).changed.get(id)!.derivations?.approachTerminal;
     expect(ab).toEqual(ba);expect(ab?.outcome).toBe('CROSSED');expect(first.entries[0]).toMatchObject({outcome:'CROSSED'});
+  });
+});
+
+// 2.11.0 (rules 7; user 2026-11-21, Altos Picos): "you could take existing trails to much closer and only then is no route
+// truthful". The real walk: Valhalla's route from the parking to the network point nearest the guide's end, then a route
+// stub (88 m) to that end, which lies 22 m inside the sector's border. The mapped path passes 19 m from the border earlier.
+describe('a delivered walk ending in a route stub (Altos Picos)',()=>{
+  const altos=JSON.parse(readFileSync(new URL('../../../test/fixtures/approach-altos-picos.json',import.meta.url),'utf8')) as
+    {parking:Point;to:Point;shape:Point[];footprint:{type:'Polygon';coordinates:Point[][]}};
+  const path=(classification:string,kind:string)=>({schemaVersion:1,segmentId:randomUUID(),revision:1,classification,
+    sources:[{sourceId:'valhalla',edition:'c'.repeat(64),kind,permission:'UNKNOWN',recordedAt:'2026-11-21T12:51:47.906Z'}],
+    evidence:{method:'UNKNOWN',notes:'',photoIds:[]},attributes:{},derivedFrom:[]});
+  function stubbed(border:boolean){
+    const mapped:Point[]=[altos.parking,...altos.shape],line:Point[]=[...mapped,altos.to];
+    const sector=imported('SECTOR','Altos Picos',border?{spatial:{point:null,footprint:altos.footprint,precision:'APPROXIMATE',horizontalUncertaintyMetres:null,evidenceIds:[EVIDENCE]}}:{});
+    const parking=imported('PARKING','Altos Picos',{spatial:{point:{type:'Point',coordinates:altos.parking},footprint:null,horizontalUncertaintyMetres:null,
+      precision:'APPROXIMATE',evidenceIds:[EVIDENCE]},sectorIds:[sector.record.id]});
+    const segment=imported('PATH_SEGMENT','Approach segment',{line:{type:'LineString',coordinates:line},
+      pathSections:[{mode:'FREE',coordinates:mapped,path:path('PHYSICAL_PATH','OSM')},{mode:'FREE',coordinates:[altos.shape.at(-1)!,altos.to],path:path('ESTIMATED_CONNECTOR','OSM')}],
+      traceComparisons:[{mode:'ROUTE',proofSha256:'b'.repeat(64),graphSha256:'c'.repeat(64),first:0,last:1,outcome:'ROUTED',chunkId:randomUUID(),traceSha256:'d'.repeat(64)}]});
+    const approach=imported('APPROACH','Approach',{sectorId:sector.record.id,parkingId:parking.record.id,segmentIds:[segment.record.id]});
+    const graph=new Map<string,RecordState>([[sector.record.id,sector],[parking.record.id,parking],[segment.record.id,segment],[approach.record.id,approach]]);
+    return {graph,approach:approach.record.id,segment:segment.record.id,outlines:new Map([[sector.record.id,{footprint:altos.footprint,sha256:'e'.repeat(64)}]])};
+  }
+  it('is cut at the mapped point nearest the border and finished straight from there, not along its 88 m stub',async()=>{
+    const {graph,approach,segment,outlines}=stubbed(true),{router,calls}=valhalla('NO_ROUTE');
+    const plan=await planApproachTerminals(graph,outlines,router);
+    expect(plan.entries[0]).toMatchObject({approachId:approach,outcome:'EXTENDED',route:'FREE',imported:true,finding:null});
+    const terminal=plan.changed.get(approach)!.derivations!.approachTerminal!;
+    expect(terminal.cut?.segment).toBe(0);expect(terminal.gapMetres!).toBeLessThan(20);expect(terminal.gapMetres!).toBeGreaterThan(10);
+    // The one Valhalla question asked: from that point to the nearest border point (the stub's end is never routed from).
+    expect(calls).toEqual([{from:terminal.cut!.at,to:nearestOnOutline(altos.footprint as never,terminal.cut!.at)!.coordinate}]);
+    expect(plan.changed.has(segment)).toBe(false);
+    const presented=approachPresentation(plan.changed.get(approach)!.record,records(apply(graph,plan.changed)))!;
+    // Drawn: the mapped path up to the cut (routed, solid), then the dashed unverified finish to the border.
+    expect(presented.coordinates.at(-2)).toEqual(terminal.cut!.at);expect(presented.unverifiedRanges).toEqual([[presented.coordinates.length-2,presented.coordinates.length-1]]);
+    expect(presented.coordinates.some(p=>p[0]===altos.to[0]&&p[1]===altos.to[1])).toBe(false);
+    // The same outline next pass: unchanged, no new question.
+    apply(graph,plan.changed);const again=await planApproachTerminals(graph,outlines,router);
+    expect(again.changed.size).toBe(0);expect(calls).toHaveLength(1);
+  });
+  it('keeps its own end, stub included, on a sector with no border of its own',async()=>{
+    const {graph,approach,outlines}=stubbed(false),{router,calls}=valhalla('NO_ROUTE');
+    const plan=await planApproachTerminals(graph,outlines,router);
+    expect(plan.entries[0]).toMatchObject({approachId:approach,outcome:'OWN_END',finding:'SECTOR_WITHOUT_BORDER'});expect(calls).toHaveLength(0);
   });
 });

@@ -10,7 +10,7 @@ import type {RecordState} from './record-state.js';
 import {ropedReferences} from './roped-records.js';
 import {pointReachesSector} from '../map/approach-clip.js';
 import {assertImportedBoundaries} from './imported-boundaries.js';
-import {approachLength,joinApproachCoordinates} from './approach-network.js';
+import {approachLength,joinApproachCoordinates,type ApproachSection} from './approach-network.js';
 import {assertPositionedRockHierarchy} from './container-definitions.js';
 import {UnverifiedReadingsSchema,pathKey,statesPath,unverifiedPathIssue} from './unverified.js';
 import {servesParkingOnly} from './shared-parking.js';
@@ -26,8 +26,10 @@ const Uuid=z.string().uuid();
  * sector's preferred approach. A producer no longer ranks approaches; its classification is optional and counts only as
  * source-stated claims; a sector may state that its source gives no approach (approachNotStated). The owner accepts
  * rules 5 too while the producer moves over: rules 6 only relaxes rules 5, so a rules-5 delivery meets it. */
-export const CLIMB_RULES_VERSION=6;
-export const ACCEPTED_CLIMB_RULES:readonly number[]=[5,6];
+/** Rules 7 (2.11.0; user 2026-11-21, Altos Picos): a ROUTED connector may carry route stubs, the off-network remainder
+ * at either end ([stub] + mapped path + [stub]); rules 7 only relaxes rules 6. */
+export const CLIMB_RULES_VERSION=7;
+export const ACCEPTED_CLIMB_RULES:readonly number[]=[5,6,7];
 export const RockSuiteRecordSchema=z.object({id:RecordIdSchema,revision:z.number().int().positive().safe(),
   fields:RecordFieldsSchema,aliases:z.array(RecordIdSchema).max(4096),evidenceIds:z.array(RecordIdSchema).max(4096),
   publicationDate:PublicationDateSchema.nullable().optional(),
@@ -63,7 +65,7 @@ export function protectedClimbContext(states:ReadonlyMap<string,RecordState>,sou
   return protectedIds;
 }
 export const ClimbAssemblySchema=z.object({id:Uuid,recipe:z.string().min(1).max(200),dependencySha256:Sha,
-  rulesVersion:z.union([z.literal(2),z.literal(3),z.literal(4),z.literal(5),z.literal(6)]).optional(),
+  rulesVersion:z.union([z.literal(2),z.literal(3),z.literal(4),z.literal(5),z.literal(6),z.literal(7)]).optional(),
   completedAt:z.string().datetime({offset:true}),assessmentIds:z.array(Uuid).max(4096),
 }).strict();
 /** References prove decisions; they contain no source observations to interpret. */
@@ -188,7 +190,11 @@ export function verifiedOmission(delivery:Pick<RockSuiteClimbDelivery,'assembly'
 /** Why a PATH_SEGMENT's Valhalla comparisons are incomplete, or undefined when they are complete.
  * TRACE chunks chain from vertex 0 of the compared stretch (each next `first` is the previous `last`, at most
  * 512 points each); a ROUTE is the segment's only entry and fixes its geometry: ROUTED is a solid mapped path,
- * NO_ROUTE exactly the straight [from, to] estimated connector. The owner checks the bytes against its ledger. */
+ * NO_ROUTE exactly the straight [from, to] estimated connector. Rules 7: a ROUTED connector may begin and end with a route
+ * stub, a straight two-point estimated connector, around its one mapped section. The owner checks the bytes against its ledger. */
+export function routeStubSection(section:ApproachSection|undefined):boolean{
+  return section?.mode==='FREE'&&section.path?.classification==='ESTIMATED_CONNECTOR'&&section.coordinates.length===2;
+}
 export function traceComparisonIssue(fields:Pick<ClimbingRecord,'traceComparisons'|'pathSections'|'line'>):string|undefined{
   const list=fields.traceComparisons;
   if(!list?.length)return 'missing';
@@ -196,9 +202,16 @@ export function traceComparisonIssue(fields:Pick<ClimbingRecord,'traceComparison
   if(list.some(c=>c.mode==='ROUTE')){
     const c=list[0]!,sections=fields.pathSections??[],section=sections[0];
     if(list.length!==1||c.first!==0||c.last!==1)return 'route_range';
-    if(sections.length!==1||section?.mode!=='FREE'||!section.path||!fields.line)return 'route_sections';
-    if(c.outcome==='NO_ROUTE')return section.path.classification==='ESTIMATED_CONNECTOR'&&fields.line.coordinates.length===2?undefined:'no_route_geometry';
-    return !['ESTIMATED_CONNECTOR','OFF_PATH'].includes(section.path.classification)&&section.path.sources.some(s=>s.kind==='OSM')?undefined:'routed_geometry';
+    if(!fields.line)return 'route_sections';
+    if(c.outcome==='NO_ROUTE'){
+      if(sections.length!==1||section?.mode!=='FREE'||!section.path)return 'route_sections';
+      return section.path.classification==='ESTIMATED_CONNECTOR'&&fields.line.coordinates.length===2?undefined:'no_route_geometry';
+    }
+    const lead=sections.length>1&&routeStubSection(sections[0])?1:0,tail=sections.length-lead>1&&routeStubSection(sections.at(-1))?1:0;
+    const mapped=sections.slice(lead,sections.length-tail);
+    if(mapped.length!==1||mapped[0]!.mode!=='FREE'||!mapped[0]!.path)return 'route_sections';
+    const path=mapped[0]!.path;
+    return !['ESTIMATED_CONNECTOR','OFF_PATH'].includes(path.classification)&&path.sources.some(s=>s.kind==='OSM')?undefined:'routed_geometry';
   }
   const ordered=[...list].sort((a,b)=>a.first-b.first);
   if(ordered[0]!.first!==0)return 'chain';
