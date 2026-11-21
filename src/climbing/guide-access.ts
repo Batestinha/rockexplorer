@@ -31,7 +31,11 @@ export function isGuideSection(section:ApproachSection):section is Free&{path:Pa
 /** User 2026-11-21: "clear out all invented trails from imports". A section drawn from a guidebook (any GUIDEBOOK source) is
  * the guide's drawing, never trail evidence: no walk may follow it as a path, whoever materialized it as a trail (Rockdev
  * made trails from delivered imports: every one of the 103 authored sections in the owner's recent proofs was one). */
-export function isTrailEvidence(section:ApproachSection):boolean{return !isGuideSection(section);}
+export function isTrailEvidence(section:ApproachSection&{origin?:'IMPORTER'|'PERSON'}):boolean{
+  // 2.11.0: Rockdev's origin marker decides when present (only a person's section is evidence); without it (older Rockdev,
+  // retained proofs) a guide-drawn section never is.
+  return section.origin?section.origin==='PERSON':!isGuideSection(section);
+}
 
 const radius=DEFAULT_APPROACH_SNAP_RADIUS_METRES;
 type Candidate={id:string;coordinates:Point[];trail?:Free;edge?:ApproachNetworkEdge};

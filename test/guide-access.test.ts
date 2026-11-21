@@ -90,6 +90,13 @@ describe('guidebook access',()=>{
     // The same line materialized from an import (a GUIDEBOOK source) is the guide's drawing: nothing follows it.
     path.path!.sources=[{...source,kind:'GUIDEBOOK'}];expect(f.run()).toEqual([guideSection(line,id,basis)]);
     path.path!.sources=[{...source,kind:'SURVEY'},{...source,kind:'GUIDEBOOK'}];expect(f.run()).toEqual([guideSection(line,id,basis)]);
+    // 2.11.0: Rockdev's origin marker decides when present: the importer's section never counts, a person's does.
+    const traced=(origin:'IMPORTER'|'PERSON',kind:'SURVEY'|'GUIDEBOOK')=>{path.path!.sources=[{...source,kind}];
+      f.proof.authoredSections=[{...path,topology:{nodeIds:[id,other]},origin} as never];return f.run().some(s=>s.mode==='FREE'&&Boolean(s.traversal));};
+    expect(traced('IMPORTER','SURVEY')).toBe(false);expect(traced('PERSON','GUIDEBOOK')).toBe(true);expect(traced('PERSON','SURVEY')).toBe(true);
+    // The followed section carries the trail's path, never the read's origin.
+    expect(f.run().find(s=>s.mode==='FREE'&&s.traversal)).not.toHaveProperty('origin');
+    f.proof.authoredSections=[{...path,topology:{nodeIds:[id,other]}}];
     path.path!.sources=[{...source,kind:'SURVEY'}];path.path!.classification='ESTIMATED_CONNECTOR';expect(f.run()).toEqual([guideSection(line,id,basis)]);
   });
   it('shows one dashed and spoken estimate between supported legs, ending at the first sector edge',()=>{

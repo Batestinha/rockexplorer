@@ -71,7 +71,10 @@ export const ApproachTrailRequestSchema=z.object({requestId:z.string().uuid(),po
 export const APPROACH_TRAIL_READ_METRES=320;
 export const ApproachTrailProofSchema=z.object({schemaVersion:z.literal(1),request:ApproachTrailRequestSchema,
   issuedAt:IsoDateTimeSchema,expiresAt:IsoDateTimeSchema,
-  sections:z.array(ApproachFreeSectionSchema.extend({coordinates:z.array(ApproachCoordinateSchema).min(2).max(16384)}).refine(s=>Boolean(s.path)&&!s.traversal&&Boolean(s.topology)&&
+  // `origin` (2.11.0, 032a79 2026-11-21): who wrote the section's current revision in Rockdev, the guide importer or a person.
+  // Beside `path`, never inside it: it describes this read, and must not travel into a walk that follows the trail.
+  sections:z.array(ApproachFreeSectionSchema.extend({coordinates:z.array(ApproachCoordinateSchema).min(2).max(16384),
+    origin:z.enum(['IMPORTER','PERSON']).optional()}).refine(s=>Boolean(s.path)&&!s.traversal&&Boolean(s.topology)&&
     s.topology!.nodeIds.length===s.coordinates.length,'A trail read needs its complete path and topology')).max(128),
   proofSha256:Sha256Schema}).strict();
 export const ApproachFollowSectionSchema=z.object({mode:z.literal('FOLLOW'),network:ApproachNetworkBindingSchema,
