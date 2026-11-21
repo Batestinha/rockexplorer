@@ -28,3 +28,10 @@ export class ByteBudgetCache{
 }
 /** 128 MB for every serialized response together (e7, 2026-11-20); one editor page or snapshot may use at most 32 MB. */
 export const RESPONSE_CACHE_BYTES=128*1024*1024,RESPONSE_CACHE_ENTRY_BYTES=32*1024*1024;
+/** CLIMBING_RESPONSE_CACHE_MIB (2.8.4, e7 2026-11-21): the budget in MiB, 16–512, default 128, so it can be cut without a
+ * release. The budget counts UTF-8 bytes; a cached string with any non-Latin-1 character takes up to twice that in V8. */
+export function responseCacheBudget(env:NodeJS.ProcessEnv):{bytes:number;entryBytes:number}{
+  const raw=env.CLIMBING_RESPONSE_CACHE_MIB??'128';
+  if(!/^\d{2,3}$/u.test(raw)||Number(raw)<16||Number(raw)>512)throw Error('CLIMBING_RESPONSE_CACHE_MIB must be a whole number of MiB from 16 to 512');
+  const bytes=Number(raw)*1024*1024;return {bytes,entryBytes:Math.min(RESPONSE_CACHE_ENTRY_BYTES,bytes)};
+}

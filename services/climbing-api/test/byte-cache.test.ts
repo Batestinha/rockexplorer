@@ -41,3 +41,13 @@ describe('the assembly snapshot tag',()=>{
     expect(new Set(changed).size).toBe(changed.length);
   });
 });
+
+describe('the response cache budget knob (CLIMBING_RESPONSE_CACHE_MIB, 2.8.4)',()=>{
+  it('defaults to 128 MiB, accepts 16–512 and keeps an entry within the total',async()=>{
+    const {responseCacheBudget}=await import('../src/byte-cache.js');
+    expect(responseCacheBudget({})).toEqual({bytes:128*1024*1024,entryBytes:32*1024*1024});
+    expect(responseCacheBudget({CLIMBING_RESPONSE_CACHE_MIB:'64'}).bytes).toBe(64*1024*1024);
+    expect(responseCacheBudget({CLIMBING_RESPONSE_CACHE_MIB:'16'})).toEqual({bytes:16*1024*1024,entryBytes:16*1024*1024});
+    for(const bad of ['8','1024','64.5','x',''])expect(()=>responseCacheBudget({CLIMBING_RESPONSE_CACHE_MIB:bad})).toThrow();
+  });
+});

@@ -1584,6 +1584,11 @@ a parking would have been accepted, duplicating its places.
   contribution withdrawn). Their `source_access:<sha256>` aliases carry no source id, so the list missed them (the
   archived parking e7478e70 was invisible to Rockingest). Such a record is not in `records`: Rockingest must accept an
   alias whose record is absent before this is turned on. Off, the snapshot is byte-identical.
+- Memory (b9 2026-11-21, r283 rss swinging 260–745 MiB): a snapshot build loads the whole graph (~350 MiB for ~1.6 s), so
+  builds now run one at a time. A request that waited answers from the cache when the build ahead of it made its tag;
+  tag checks and cached answers stay concurrent. `CLIMBING_RESPONSE_CACHE_MIB` (16–512, default 128, API block) sets the
+  shared response budget without a release. The budget counts UTF-8 bytes; a string with any non-Latin-1 character takes
+  up to twice that in V8.
 
 ## Owner release after r271: exposure v2, Proj routes, placeholder repair, response budget — 2026-11-20 (2.8.3)
 

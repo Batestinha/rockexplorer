@@ -71,7 +71,7 @@ try{
   // Obsolete records: the writers stay off until every reader accepts `record.obsolete` (the flip check).
   const obsolete=obsoleteRecordsEnabled(process.env);
   // Every serialized-response cache shares one byte budget (byte-cache.ts); the memory line below reports it.
-  const responseCache=new ByteBudgetCache(RESPONSE_CACHE_BYTES,RESPONSE_CACHE_ENTRY_BYTES);
+  const budget=responseCacheBudget(process.env),responseCache=new ByteBudgetCache(budget.bytes,budget.entryBytes);
   const server=createClimbingServer({store,ready,tls,responseCache,...(obsolete?{climbObsolete:store}:{}),
     ...(approachNetwork?{approachEvidence:approachNetwork}:{}),
     mediaProof:new HttpMediaProof(mediaProviders),
@@ -113,7 +113,7 @@ import {applySketchParkings} from './sketch-parkings.js';
 import {guideDrawingsEnabled} from './guide-drawings.js';
 import {applyApproachPassages} from './approach-passages-gate.js';
 import {applyViewChildDetails} from './view-child-details.js';
-import {ByteBudgetCache,RESPONSE_CACHE_BYTES,RESPONSE_CACHE_ENTRY_BYTES} from './byte-cache.js';
+import {ByteBudgetCache,responseCacheBudget} from './byte-cache.js';
 import {applyApproachExposureV2} from './approach-exposure-gate.js';
 import {applyUnnamedApproaches} from './unnamed-approaches.js';
 import {applySnapshotRetainedAliases} from './retained-aliases.js';

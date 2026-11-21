@@ -74,6 +74,7 @@ services:
       CLIMBING_APPROACH_EXPOSURE_V2: ${CLIMBING_APPROACH_EXPOSURE_V2:-off}
       CLIMBING_UNNAMED_APPROACHES: ${CLIMBING_UNNAMED_APPROACHES:-off}
       CLIMBING_SNAPSHOT_RETAINED_ALIASES: ${CLIMBING_SNAPSHOT_RETAINED_ALIASES:-off}
+      CLIMBING_RESPONSE_CACHE_MIB: ${CLIMBING_RESPONSE_CACHE_MIB:-128}
       # Approach derivations (2.4.4): off until every reader accepts the new fields, then on:readers-checked:<who>@<date>.
       CLIMBING_APPROACH_DERIVATIONS: ${CLIMBING_APPROACH_DERIVATIONS:-off}
       # The pinned DTM approach metrics read through the geography service; unset leaves every metric UNKNOWN.

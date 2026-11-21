@@ -294,6 +294,26 @@ describe('the assembly snapshot route',()=>{
   });
 });
 
+describe('assembly snapshot builds run one at a time (2.8.4)',()=>{
+  it('builds a tag once for concurrent requests; the one that waited answers from the cache',async()=>{
+    const token=Buffer.alloc(32,7).toString('base64url'),sourceId='4f643465-c4a3-40e7-9366-c5afbcea65b8';
+    const intake={receive:vi.fn(),receipt:vi.fn(async()=>undefined)} as unknown as NonNullable<Parameters<typeof fixture>[2]>;
+    const {server,store}=fixture({clients:[{id:'rockingest',tokenSha256:createHash('sha256').update(token).digest('hex')}],
+      service:{receive:vi.fn()} as unknown as NonNullable<Parameters<typeof fixture>[0]>['service']},undefined,intake);
+    const tag='c'.repeat(64),value={sourceId,aliases:[],boundaryRecords:[],records:[],heads:[],imports:[]};
+    let release!:()=>void;const gate=new Promise<void>(resolve=>{release=resolve;});
+    const tagged=vi.fn(async()=>{await gate;return {tag,value,timings:{loadMs:1,closureMs:1,assembleMs:1,records:0,states:0}};});
+    Object.assign(store,{assemblySnapshotTag:vi.fn(async()=>tag),assemblySnapshotTagged:tagged});
+    const url=`/v1/climbing/sources/${sourceId}/assembly-snapshot`,headers={authorization:'Bearer '+token};
+    try{
+      const first=server.inject({method:'GET',url,headers}),second=server.inject({method:'GET',url,headers});
+      await new Promise(resolve=>setTimeout(resolve,20));release();
+      const [a,b]=await Promise.all([first,second]);
+      expect([a.statusCode,b.statusCode]).toEqual([200,200]);expect(b.body).toBe(a.body);expect(tagged).toHaveBeenCalledTimes(1);
+    }finally{await server.close();}
+  });
+});
+
 describe('Platform decision verification',()=>{
   const input={application:'catalog' as const,credential:{kind:'BEARER' as const,authorization:'Bearer synthetic-human'},method:'GET' as const,
     path:'/v1/climbing/records',permission:'catalog.view' as const,bodySha256:'a'.repeat(64)};

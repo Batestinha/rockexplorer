@@ -60,6 +60,7 @@ export function createClimbingServer(input:{store:CoreStore;authorization:Author
   sourceIntake?:{clients:z.infer<typeof ProducerClientsSchema>;service:Pick<SourceIntake,'receive'>}}){
   const clients=ClientsSchema.parse(input.clients);
   const responses=input.responseCache??new ByteBudgetCache(RESPONSE_CACHE_BYTES,RESPONSE_CACHE_ENTRY_BYTES);
+  let snapshotBuilds:Promise<unknown>=Promise.resolve();
   const producers=input.sourceIntake?ProducerClientsSchema.parse(input.sourceIntake.clients):[];
   const maintenance=input.maintenanceClients?MaintenanceClientsSchema.parse(input.maintenanceClients):[];
   if(maintenance.some(m=>[...clients,...producers].some(c=>c.tokenSha256===m.tokenSha256)))throw Error('Maintenance credentials must be distinct');
@@ -232,12 +233,22 @@ export function createClimbingServer(input:{store:CoreStore;authorization:Author
     if(sent.includes(etag)){log({outcome:'not-modified'});return reply.code(304).send();}
     let body=responses.get(key+tag);
     if(body!==undefined){log({outcome:'cached',bytes:Buffer.byteLength(body)});return json(reply,body);}
-    const built=await store.assemblySnapshotTagged(sourceId),serializing=performance.now();
-    body=JSON.stringify(built.value);
-    // One body per source: a newer one replaces the last.
-    responses.deletePrefix(key);responses.set(key+built.tag,body);
+    // Single flight (2.8.4): each build loads the whole graph (~350 MiB for ~1.6 s), so builds run one at a time instead of
+    // stacking; tag checks and cached answers stay concurrent. A request that waited answers from the cache when the build
+    // ahead of it produced its tag.
+    const queued=performance.now(),turn=snapshotBuilds.then(async()=>{
+      const ready=responses.get(key+tag);if(ready!==undefined)return {ready};
+      const built=await store.assemblySnapshotTagged!(sourceId),serializing=performance.now(),value=JSON.stringify(built.value);
+      responses.deletePrefix(key);responses.set(key+built.tag,value);
+      return {built,value,serializeMs:Math.round(performance.now()-serializing)};
+    });
+    snapshotBuilds=turn.catch(()=>undefined);
+    const outcome=await turn,waitedMs=Math.round(performance.now()-queued);
+    if('ready' in outcome){log({outcome:'cached',bytes:Buffer.byteLength(outcome.ready),waitedMs});return json(reply,outcome.ready);}
+    const {built,serializeMs}=outcome;body=outcome.value;
+    // One body per source (set inside the build turn): a newer one replaces the last.
     if(built.tag!==tag)reply.header('etag',`"${built.tag}"`);
-    log({outcome:'built',bytes:Buffer.byteLength(body),...built.timings,serializeMs:Math.round(performance.now()-serializing)});
+    log({outcome:'built',bytes:Buffer.byteLength(body),...built.timings,serializeMs,waitedMs});
     return json(reply,body);
   });
   // Rockingest-fed venues, relayed by RockDB with the producer's credential like climb deliveries.
