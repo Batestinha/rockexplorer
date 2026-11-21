@@ -32,6 +32,24 @@ export type TerminalPlanEntry={approachId:string;sectorId:string;
   /** Why the planned records were dropped (finding INVALID_PLAN). */
   error?:string};
 export type ImportedFinding='STARTS_INSIDE'|'NO_BORDER'|'OUTSIDE_COVERAGE'|'NO_ROUTE_BEYOND_BOUND'|'ROUTE_TOO_LONG'|'INVALID_PLAN'|'SECTOR_WITHOUT_BORDER';
+/** How far round a rock's point its ground reaches, when the rock has no outline (SECTOR_MARGIN_METRES in sector-outlines). */
+export const ROCK_TARGET_METRES=15;
+const ring=(x:number,y:number,metres:number):[number,number][]=>{const dy=metres/111_320,dx=metres/(111_320*Math.cos(y*Math.PI/180));
+  const points=Array.from({length:32},(_,i)=>{const a=2*Math.PI*i/32;return [Math.round((x+dx*Math.cos(a))*1e9)/1e9,Math.round((y+dy*Math.sin(a))*1e9)/1e9] as [number,number];});
+  return [...points,points[0]!];};
+/** 2.10.0: an approach that names the rocks it reaches (rockIds) is judged at its end against its first live, positioned rock
+ * (its outline, or a PRECISE/APPROXIMATE point with ROCK_TARGET_METRES round it; a sketch point says only which place) instead
+ * of a sector hull. Undefined without one. The planner and
+ * the border audit share this, so the stored outlineSha256 matches. */
+export function rockTargetOutline(approach:Pick<ClimbingRecord,'rockIds'>,graph:ReadonlyMap<string,RecordState>):PublishedOutline|undefined{
+  for(const id of approach.rockIds??[]){const rock=graph.get(id)?.record;
+    if(!rock||rock.stage==='ARCHIVED'||!['BOULDER','CLIFF'].includes(rock.kind))continue;
+    const footprint:SectorPolygon|undefined=rock.spatial.footprint?rock.spatial.footprint as SectorPolygon:
+      rock.spatial.point&&['PRECISE','APPROXIMATE'].includes(rock.spatial.precision)?{type:'Polygon',coordinates:[ring(rock.spatial.point.coordinates[0],rock.spatial.point.coordinates[1],ROCK_TARGET_METRES)]}:undefined;
+    if(footprint)return {footprint,sha256:createHash('sha256').update('rock:'+id+':'+JSON.stringify(footprint)).digest('hex')};
+  }
+  return undefined;
+}
 /** A sector has a border of its own when it states an outline (its own footprint) or a guide's boundary (GUIDEBOOK). Without
  * one, its drawn outline is only the hull of whatever of it has been delivered: one cliff gives a 15 m circle (Espinhaço,
  * 2026-11-21). */
@@ -138,7 +156,7 @@ export async function planApproachTerminals(graph:ReadonlyMap<string,RecordState
     // A producer's delivered walk keeps its segments and classification; the owner maintains only its end against the
     // current outline (importedEnd). This supersedes the 2026-11-18 skip (user 2026-11-19).
     const imported=approach.approachClassification?.owner==='ROCKINGEST'||state.contributions.some(c=>!c.withdrawn);
-    const sector=graph.get(approach.sectorId),outline=outlines.get(approach.sectorId);
+    const sector=graph.get(approach.sectorId),rockTarget=rockTargetOutline(approach,graph),outline=rockTarget??outlines.get(approach.sectorId);
     if(!active(sector)||sector.record.kind!=='SECTOR'||!outline)continue;
     const previous=state.derivations?.approachTerminal,adopted=[...previous?.adoptedIds??[]],joins=[...previous?.adoptedJoins??[]];
     let extensionId=previous?.extensionId??null;const extension=extensionId?graph.get(extensionId):undefined;
@@ -161,7 +179,7 @@ export async function planApproachTerminals(graph:ReadonlyMap<string,RecordState
     // so a delivered walk that stops short of that hull is neither EXTENDED to it nor marked short (UNREACHED): it keeps its
     // own end (no stored end) and an owner extension is retired. A cut where it crosses the hull and a start inside stay as
     // they are; walks people drew in Rockdev keep today's rule. Not when people adopted part of an extension.
-    const keepsOwnEnd=imported&&!sectorHasOwnBorder(sector.record)&&!adopted.length&&!joins.length;
+    const keepsOwnEnd=imported&&!rockTarget&&!sectorHasOwnBorder(sector.record)&&!adopted.length&&!joins.length;
     const keepOwnEnd=()=>{
       const pending=new Map<string,RecordState>(),retired=legacy&&!adopted.includes(legacy)?legacy:extensionId;
       if(retired&&extension&&stillGenerated(extension)&&active(extension)){

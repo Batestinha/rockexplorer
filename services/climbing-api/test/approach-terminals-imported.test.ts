@@ -5,7 +5,7 @@ import {nearestOnOutline} from '../../../src/climbing/approach-terminal.js';
 import {approachPresentation} from '../../../src/climbing/access-presentation.js';
 import type {ClimbingRecord} from '../../../src/climbing/model.js';
 import {emptySourceFields} from '../src/source-record.js';
-import {planApproachTerminals,IMPORTED_ESTIMATED_CONNECTOR_METRES,type PublishedOutline} from '../src/approach-terminals.js';
+import {planApproachTerminals,rockTargetOutline,IMPORTED_ESTIMATED_CONNECTOR_METRES,type PublishedOutline} from '../src/approach-terminals.js';
 import {ApproachNetworkUnavailable} from '../src/approach-network-client.js';
 
 // User 2026-11-19 (Arribas Direitas): "approaches are supposed to end at the sector's border, even as the sector's border
@@ -174,5 +174,37 @@ describe('a sector with no border of its own',()=>{
     const again=await planApproachTerminals(short.graph,short.outlines,outside.router);
     expect(again.entries[0]).toMatchObject({outcome:'OWN_END',changed:true,before:{outcome:'UNREACHED',extension:false}});
     expect(again.changed.get(short.approaches[0]!)!.record.approachTerminal).toBeUndefined();expect(outside.calls).toHaveLength(1);
+  });
+});
+
+// 2.10.0 (e7 2026-11-21): a walk that names the rock it reaches is judged at its end against that rock, not a sector hull.
+describe('a walk that names the rock it reaches',()=>{
+  const rockAt=(x:number,precision:'APPROXIMATE'|'SKETCH',sector:string)=>imported('CLIFF','Baieta',{parentId:sector,
+    spatial:{point:{type:'Point',coordinates:[x,Y]},footprint:null,precision,horizontalUncertaintyMetres:precision==='SKETCH'?600:20,evidenceIds:[EVIDENCE]}});
+  const naming=(rockId:string,setup:ReturnType<typeof borderlessWith>)=>{const id=setup.approaches[0]!,s=setup.graph.get(id)!;
+    const next={...s,contributions:s.contributions.map(c=>({...c,fields:{...c.fields,rockIds:[rockId]}}))};
+    setup.graph.set(id,{...next,record:resolveRecordState(next)});return setup;};
+  it('cuts the walk where it reaches its placed rock, even on a sector with no border of its own',async()=>{
+    const setup=borderlessWith(shortWalk(-9.0015)),rock=rockAt(-9.0016,'APPROXIMATE',setup.sector);
+    setup.graph.set(rock.record.id,rock);naming(rock.record.id,setup);
+    const plan=await planApproachTerminals(setup.graph,setup.outlines,undefined);
+    expect(plan.entries[0]).toMatchObject({outcome:'CROSSED'});
+    expect(plan.changed.get(setup.approaches[0]!)!.derivations?.approachTerminal?.outlineSha256).toBe(rockTargetOutline({rockIds:[rock.record.id]},setup.graph)!.sha256);
+  });
+  it('ignores a rock placed only by a sketch (which place, not where): the walk keeps its own end',async()=>{
+    const setup=borderlessWith(shortWalk(-9.0015)),rock=rockAt(-9.0016,'SKETCH',setup.sector);
+    setup.graph.set(rock.record.id,rock);naming(rock.record.id,setup);
+    expect(rockTargetOutline({rockIds:[rock.record.id]},setup.graph)).toBeUndefined();
+    expect((await planApproachTerminals(setup.graph,setup.outlines,undefined)).entries[0]).toMatchObject({outcome:'OWN_END'});
+  });
+  it('draws a placed rock as its outline, or its point with 15 m round it, and skips archived ones',()=>{
+    const {graph,sector}=borderlessWith(shortWalk(-9.0015)),point=rockAt(-9.0016,'APPROXIMATE',sector);graph.set(point.record.id,point);
+    const ring=rockTargetOutline({rockIds:[point.record.id]},graph)!.footprint;
+    expect(ring.type).toBe('Polygon');expect((ring.coordinates[0] as unknown[]).length).toBe(33);
+    const outlined=imported('BOULDER','Bloco',{parentId:sector,spatial:{point:null,footprint:{type:'Polygon',coordinates:[SQUARE]},precision:'APPROXIMATE',horizontalUncertaintyMetres:null,evidenceIds:[EVIDENCE]}});
+    graph.set(outlined.record.id,outlined);
+    expect(rockTargetOutline({rockIds:[outlined.record.id]},graph)!.footprint).toEqual({type:'Polygon',coordinates:[SQUARE]});
+    const gone=imported('CLIFF','Gone',{parentId:sector,stage:'ARCHIVED',spatial:point.record.spatial});graph.set(gone.record.id,gone);
+    expect(rockTargetOutline({rockIds:[gone.record.id,point.record.id]},graph)!.sha256).toBe(rockTargetOutline({rockIds:[point.record.id]},graph)!.sha256);
   });
 });

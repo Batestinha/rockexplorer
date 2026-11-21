@@ -1,7 +1,7 @@
 import {approachPresentation} from '../../../dist/climbing/access-presentation.js';
 import {approachBorderCheck,type ApproachBorderProblem} from '../../../dist/climbing/approach-terminal.js';
 import type {RecordState} from '../../../dist/climbing/record-state.js';
-import {sectorHasOwnBorder,type PublishedOutline} from './approach-terminals.js';
+import {rockTargetOutline,sectorHasOwnBorder,type PublishedOutline} from './approach-terminals.js';
 
 /** The border audit (2.4.6, the user via e7 on Ponta Atlântica: approaches end at the sector border). Read-only: every
  * active approach of an active sector, drawn exactly as core presents it, is checked against the sector's CURRENT
@@ -28,7 +28,7 @@ export function auditApproachBorders(graph:ReadonlyMap<string,RecordState>,outli
   let approaches=0,drawn=0;
   for(const state of [...graph.values()].sort((a,b)=>a.record.id.localeCompare(b.record.id))){
     const r=state.record;if(r.kind!=='APPROACH'||!active(state)||!r.sectorId||!active(graph.get(r.sectorId)))continue;
-    approaches++;const terminal=r.approachTerminal,outline=outlines.get(r.sectorId),outcome=terminal?.outcome??null;
+    approaches++;const terminal=r.approachTerminal,rockTarget=rockTargetOutline(r,graph),outline=rockTarget??outlines.get(r.sectorId),outcome=terminal?.outcome??null;
     outcomes[outcome??'NONE']=(outcomes[outcome??'NONE']??0)+1;
     const entry=(problem:BorderAuditEntry['problem'],metres:number|null,isDrawn:boolean):BorderAuditEntry=>({approachId:r.id,sectorId:r.sectorId!,
       name:r.name,outcome,drawn:isDrawn,problem,metres:metres===null?null:Math.round(metres*10)/10});
@@ -43,7 +43,7 @@ export function auditApproachBorders(graph:ReadonlyMap<string,RecordState>,outli
     if(!outline)continue;
     // 2.9.0: on a sector with no border of its own a delivered walk keeps its own end (no stored end): nothing to check it
     // against. Stored cuts and short ends there are still checked.
-    if(!terminal&&!sectorHasOwnBorder(graph.get(r.sectorId)!.record))continue;
+    if(!terminal&&!rockTarget&&!sectorHasOwnBorder(graph.get(r.sectorId)!.record))continue;
     if(terminal&&terminal.outlineSha256!==outline.sha256){failures.push(entry('OUTLINE_STALE',null,true));continue;}
     const check=approachBorderCheck(presented.coordinates,outline.footprint);
     if(check.ok||check.problem==='ENTERS_BEFORE_END'&&check.metres!==null&&check.metres<=BORDER_TOLERANCE_METRES)continue;
