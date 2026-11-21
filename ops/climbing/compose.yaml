@@ -41,7 +41,7 @@ services:
     oom_score_adj: 500
     security_opt: [apparmor=topomare-rockexplorer, no-new-privileges:true]
     pids_limit: 160
-    mem_limit: 1536m
+    mem_limit: 2048m  # r2101 (e7 2026-11-21): 1.5 -> 2 GiB; the JS heap stays capped at 1024 MiB
     cpus: 2
     tmpfs: ["/tmp:rw,noexec,nosuid,nodev,size=64m,mode=1777"]
     environment:
