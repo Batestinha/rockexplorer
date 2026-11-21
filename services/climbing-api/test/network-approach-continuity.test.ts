@@ -48,8 +48,13 @@ describe('owner imported access routing',()=>{
   const imported=approach.segmentIds.map(id=>first.graph.get(id)!.record);
   expect(imported).toHaveLength(2);expect(imported[0]!.name).toBe('Parking connection');
   expect(imported[0]!.pathSections![0]!.mode).toBe('FOLLOW');expect(imported[0]!.description).not.toMatch(/not mapped/);
-  const outlines=new Map([[sector.id,{footprint:fixture.outline,sha256:'b'.repeat(64)}]]),
-   terminal=await planApproachTerminals(first.graph,outlines,provider,new Set([approach.id]));
+  const outlines=new Map([[sector.id,{footprint:fixture.outline,sha256:'b'.repeat(64)}]]);
+  // 2.9.0: on a sector with no border of its own the delivered walk keeps its own end (nothing stored, no Valhalla question).
+  expect((await planApproachTerminals(first.graph,outlines,provider,new Set([approach.id]))).entries)
+    .toEqual([expect.objectContaining({approachId:approach.id,outcome:'OWN_END',finding:'SECTOR_WITHOUT_BORDER',changed:false})]);
+  // The rest of this test is about a sector that states its border (its outline): there the end waits for Valhalla.
+  const stated=first.graph.get(sector.id)!;first.graph.set(sector.id,{...stated,record:{...stated.record,spatial:{...stated.record.spatial,footprint:fixture.outline}}});
+  const terminal=await planApproachTerminals(first.graph,outlines,provider,new Set([approach.id]));
   // User 2026-11-19 supersedes the 2026-11-18 skip: the owner stores where an imported walk meets the CURRENT outline
   // (its end), never editing or adding to the producer's delivered segments, and a second pass changes nothing.
   // This fixture's walk stops short of its outline and its network has no Valhalla route service, so the end is
