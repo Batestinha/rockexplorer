@@ -171,6 +171,7 @@ export const portuguese:Record<string,string>={
  "Unnamed climb":"Escalada sem nome",
  "Precise or estimated position":"Posição precisa ou estimada",
  "Source whereabouts":"Localização indicada pela fonte",
+ "Unlocated":"Por localizar",
  "Sources":"Fontes",
  "Source document":"Documento de origem",
  "Source photo · cleanup not verified":"Fotografia de origem · limpeza não verificada",

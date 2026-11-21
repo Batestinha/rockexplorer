@@ -8,6 +8,7 @@ import {RopedDetails} from './RopedDetails.js';
 import {AscentHistory,CLIMBING_CHARACTERISTICS,ClimbingInformation,parseCharacteristicValues} from './ClimbingInformation.js';
 import {CharacteristicTags} from './CharacteristicTags.js';
 import {ClimbDeliveryDetails} from './ClimbDeliveryDetails.js';
+import {recordUnlocatedLocally} from './climbing/unlocated.js';
 import {PublishedTopos} from './PublishedTopos.js';
 import {useExplorerLanguage} from './ExplorerProvider.js';
 import {GradeChip,PlaceBreadcrumb,PlaceChildList,PlaceSections,ProblemDetails} from './PlacePresentation.js';
@@ -65,6 +66,8 @@ export function RecordNavigation({view,section,onSection,onSelect,actions,conten
   const items=recordSections(view,options),active=normalizeRecordSection(section,view,options);
   return <><Space className="rockexplorer-record-summary" wrap><Tag>{t(recordKindLabel(record.kind))}</Tag>
     {record.kind!=='CLIMBING_FACILITY'&&record.kind!=='SEARCH_AREA'?<Tag>{t(lifecyclePresentation[record.stage].label)}</Tag>:null}
+    {/* 2.9.0: nothing places it on the map (the owner's `located`, else what this record tells). */}
+    {(view.located===undefined?recordUnlocatedLocally(record):!view.located)?<Tag className="rockexplorer-unlocated-tag">{t('Unlocated')}</Tag>:null}
     {record.grade?<GradeChip grade={record.grade.value}/>:null}<UnverifiedTag entry={fieldVerification(record,'grade')} subject={t('Grade')}/>
     <QualityChip view={view}/>
     <UnverifiedTag entry={fieldVerification(record,'name')??(record.name?undefined:fieldVerification(record,'printedLabel'))} subject={t('Name')}/><ObsoleteTag record={record}/>
@@ -125,6 +128,7 @@ export function RecordDetails({view,section,imageUrl,onSelect,onRoute,onHighligh
     <ObsoleteNotice record={r}/><UnverifiedSummary record={r}/>
     {active==='climbing'?<>
       {r.climb?<ClimbDeliveryDetails name={r.name} nameKnown={Boolean(r.name)} details={r.climb} media={view.media}
+        locationKnown={Boolean(r.spatial.point&&['PRECISE','APPROXIMATE'].includes(r.spatial.precision))}
         lineKnown={view.media.some(m=>m.publication?.expectedClimbIds.includes(r.id))}
         imageUrl={photo=>{const m=view.media.find(m=>m.id===photo.id&&m.sha256===photo.sha256);return m?imageUrl(m):undefined;}}/>:
         photoTopos.length?<PublishedTopos name={r.name} media={photoTopos} imageUrl={imageUrl} onClimb={onSelect}
@@ -161,8 +165,10 @@ export function RecordDetails({view,section,imageUrl,onSelect,onRoute,onHighligh
       {(()=>{const shown=approachDisplayCharacteristics(r);return <ClimbingInformation kind={r.kind} characteristics={shown.characteristics} computed={shown.computed}
         information={r.information} section="approach" verification={r.verification}/>;})()}</>:null}
     {active==='places'?<PlaceChildList children={[...recordChildPlaces(view),...(r.kind==='SECTOR'?childClimbs:[])].map(c=>({placeId:c.id,name:c.name,kind:c.kind,
-      ...(c.verification?{verification:c.verification}:{})}))} onSelect={id=>onSelect?.(id)} onHighlight={place=>onHighlight?.(place)}/>:null}
+      grade:c.grade,...(c.located!==undefined?{located:c.located}:{}),...(c.verification?{verification:c.verification}:{})}))} onSelect={id=>onSelect?.(id)} onHighlight={place=>onHighlight?.(place)}/>:null}
     {active==='details'?(()=>{const shown=approachDisplayCharacteristics(r);return <>
+      {/* 2.9.0: where the source says it is, first, when nothing places it more exactly. */}
+      {r.climb?.locationHint?<p className="rockexplorer-location-hint"><strong>{t('Source whereabouts')}</strong>: {r.climb.locationHint.description} <UnverifiedTag entry={fieldVerification(r,'climb','locationHint')}/></p>:null}
       {climb?<RatingDetails ratings={r.ratings} verification={r.verification}/>:null}
       {/* A climb's description and tags stand with its topo when it has one. */}
       {climb?shownKeys.has('climbing')?null:climbFacts:<>{r.description?<p style={{whiteSpace:'pre-wrap'}}>{r.description}</p>:null}

@@ -39,7 +39,7 @@ export function recordChildClimbs(view:RecordViewV2){return view.children.filter
 export function recordHasDetails(view:RecordViewV2){
   const r=view.record,information=r.information as Record<string,unknown[]|undefined>|undefined;
   return Boolean(r.description)||r.characteristics.length>0||Boolean(information&&Object.values(information).some(v=>Array.isArray(v)&&v.length))||
-    Boolean(r.ratings)||Boolean(r.roped||r.route||r.pitch||r.cliff||r.facility)||Boolean(r.parentOmission)||
+    Boolean(r.ratings)||Boolean(r.roped||r.route||r.pitch||r.cliff||r.facility)||Boolean(r.parentOmission)||Boolean(r.climb?.locationHint)||
     (!isClimb(r.kind)&&r.spatial.point!==null)||r.kind==='PARKING'||r.kind==='APPROACH'||Boolean(view.walks?.[r.id]);
 }
 function hasSources(view:RecordViewV2){

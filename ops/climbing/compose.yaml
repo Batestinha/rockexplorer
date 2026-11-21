@@ -67,6 +67,7 @@ services:
       # Drawn parkings (2.6.6/2.6.7): off until every reader (both apps, Rockingest's bundle) accepts GUIDE_SKETCH (sketch-parkings.ts).
       CLIMBING_SKETCH_PARKINGS: ${CLIMBING_SKETCH_PARKINGS:-off}
       CLIMBING_VIEW_CHILD_DETAILS: ${CLIMBING_VIEW_CHILD_DETAILS:-off}
+      CLIMBING_VIEW_LOCATION: ${CLIMBING_VIEW_LOCATION:-off}
       # Guide drawings (2.7.1): off until every reader (both apps, Rockingest's bundle) accepts GUIDE_DRAWING (guide-drawings.ts).
       CLIMBING_GUIDE_DRAWINGS: ${CLIMBING_GUIDE_DRAWINGS:-off}
       # Technical passages (2.8.0): off until every reader (both apps, Rockingest's bundle) accepts approachPassages.

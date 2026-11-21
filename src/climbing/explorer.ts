@@ -11,6 +11,7 @@ import {isVeryRough} from './very-rough.js';
 import {climbingRecordName,ClimbingRecordSchema,MediaReferenceSchema,RecordIdSchema,PointSchema,LineSchema,FootprintSchema,DevelopmentStageSchema,type ClimbingRecord} from './model.js';
 import {mediaForRecord,remainingClimbProcessing} from './published-media.js';
 import {EXPLORER_RECORD_LIMIT,RecordViewV2Schema,type RecordViewV2} from './record-view.js';
+import {recordUnlocated} from './unlocated.js';
 import {identityMatches} from './identity-policy.js';
 import {guideWalk} from './guide-walk.js';
 import {approachPresentation,shownPreferred} from './access-presentation.js';
@@ -113,6 +114,11 @@ function unionBox(a:OpeningBox|undefined,b:OpeningBox|undefined):OpeningBox|unde
  * 2.7.0. Off, a view lists each child's name, grade and roped facts as before. */
 let viewChildDetails=false;
 export function setRecordViewChildDetails(on:boolean){viewChildDetails=on;}
+/** Whether a view says if the record and each child are placed on the map (2.9.0, `located`): readers before 2.9.0 refuse
+ * it (strict), so only the owner turns it on, from CLIMBING_VIEW_LOCATION, once RockDB, Rockdev and its offline vaults run
+ * 2.9.0. Off, views are as before. */
+let viewLocation=false;
+export function setRecordViewLocation(on:boolean){viewLocation=on;}
 function childDetails(child:ClimbingRecord){
   const pitches=child.route?(child.route.pitchIds.length||child.route.statedPitchCount||0):0;
   return {...(child.printedLabel?{printedLabel:child.printedLabel}:{}),...(child.description?{description:child.description}:{}),...(child.characteristics.length?{characteristics:child.characteristics}:{}),
@@ -122,6 +128,9 @@ export class ClimbingExplorerIndex{
   readonly records:ReadonlyMap<string,ClimbingRecord>;
   private readonly entries:Map<string,ClimbingExplorerEntry>;
   private readonly children=new Map<string,string[]>();
+  /** recordUnlocated answers for this graph, shared by every view built from it. */
+  private readonly unlocatedMemo=new Map<string,boolean>();
+  private located(id:string){return !recordUnlocated(id,this.records,this.children,this.unlocatedMemo);}
   private readonly aliasesById=new Map<string,string[]>();
   private readonly items=new Map<string,ClimbingExplorerItem>();
   private readonly parkingBounds=new Map<string,[[number,number],[number,number]]>();
@@ -345,9 +354,11 @@ export class ClimbingExplorerIndex{
       credits:sourceCredits({source,provenance:{owner:'ROCKEXPLORER',sources:sourceReferences??r.sources,createdByHuman,humanEdited}}),
       media:resolvedMedia.map(m=>({...m,...(m.presentation?{presentation:currentPresentation(m.presentation)}:{})})),
       ancestors:path.filter(p=>p.id!==r.id).map(p=>({...p,kind:this.records.get(p.id)!.kind})),counts:this.counts.get(r.id)??{climbs:0,problems:0,routes:0,pitches:0},
+      ...(viewLocation?{located:this.located(r.id)}:{}),
       children:[...new Set([...this.children.get(r.id)??[],...r.route?.pitchIds??[]])].flatMap(id=>{const child=this.records.get(id);
         return child&&child.stage!=='ARCHIVED'&&this.resolve(id)===id?[{id:child.id,kind:child.kind,name:climbingRecordName(child),grade:child.grade?.value??null,...(child.roped?{roped:child.roped}:{}),
-          ...(child.verification?{verification:child.verification}:{}),...(viewChildDetails?childDetails(child):{})}]:[];}),
+          ...(child.verification?{verification:child.verification}:{}),...(viewChildDetails?childDetails(child):{}),
+          ...(viewLocation?{located:this.located(child.id)}:{})}]:[];}),
       access,...(Object.keys(walks).length?{walks}:{}),
       capabilities:{editFactsIn:'ROCKDEV',voteIn:'ROCKDB',editStartingGrade:r.ratings?.grade.editableInRockDev??false,editQuality:false},
       unresolvedSourceFields:r.sourceResolution?.unresolved??[],possibleDuplicates:this.duplicates.get(r.id)??[]};

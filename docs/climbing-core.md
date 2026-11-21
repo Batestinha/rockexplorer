@@ -1564,6 +1564,29 @@ by 18 m with every rating UNKNOWN. Praia da Adraga's guide gives the parking and
      Arribas Direitas, Praia da Aroeira and Praia da Adraga, on desktop and phone.
 - **Rollout.** Core, owner and the apps' vendoring; no migration.
 
+## "Por localizar": records nothing places on the map — 2026-11-21 (2.9.0)
+
+e7's ruling (2026-11-21): a guide's "Por Localizar/Documentar" climbs deliver with the location as an explicit omission and
+nothing invented. They must show visibly as unlocated. 032a79 found that both apps listed such climbs (95 legacy
+sector-owned problems are live) by name only, with no marker and nothing saying unlocated.
+
+- `recordUnlocated(id, records, children)` (core `unlocated.ts`):
+  - A climb is placed by its own stated point, or by its rock (the first BOULDER or CLIFF up its parents, itself placed).
+  - Any other place is placed by its own point or outline.
+  - A container is placed by its own point or outline, or by any placed descendant that is not archived.
+- `recordUnlocatedLocally(record)` is what one record tells when the owner does not say: a sector-owned climb with no point,
+  or a rock or parking with no point or outline. Containers are left unmarked.
+- Record views carry `located` for the record and for each child, but only with **CLIMBING_VIEW_LOCATION** on. The view and
+  its children are strict, so readers before 2.9.0 refuse the field: RockDB, Rockdev and Rockdev's offline vaults run 2.9.0
+  first, readers-first.
+- Presentation:
+  - a "Por localizar" tag beside the kind and stage tags;
+  - the source whereabouts (`climb.locationHint`) first in Details;
+  - ClimbDeliveryDetails gets `locationKnown`, so a later located position ends the location omission's notice;
+  - child rows show the grade and "Por localizar".
+
+Learning and LiDAR need nothing new: placement learning labels only placed rocks.
+
 ## One guide-map page per map; content-free re-deliveries change nothing — 2026-11-21 (2.8.9)
 
 **Guide-map pages.** A guide-map page the catalog provides (`providerMedia`) is shown once, as the provider's. A contributed
