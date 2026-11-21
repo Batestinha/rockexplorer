@@ -3,7 +3,7 @@ import {randomUUID} from 'node:crypto';
 import {newSourceRecord,contribute,type RecordState} from '../../../dist/climbing/record-state.js';
 import {ClimbRulesRefusal} from '../../../dist/climbing/climb-delivery.js';
 import {emptySourceFields} from '../src/source-record.js';
-import {duplicateContainerSameSource,placeNameKey,refuseDelivery,DUPLICATE_PARKING_METRES} from '../src/duplicate-containers.js';
+import {aliasCollisionIsRace,duplicateContainerSameSource,placeNameKey,refuseDelivery,DUPLICATE_PARKING_METRES} from '../src/duplicate-containers.js';
 import {retainedSourceAliases,snapshotRetainedAliasesEnabled} from '../src/retained-aliases.js';
 
 const SRC=randomUUID(),OTHER=randomUUID();
@@ -54,6 +54,17 @@ describe('a delivery never creates a second copy of a place its source has (e7 2
       expect(()=>refuseDelivery({sourceId:SRC,climbId:'c',revision:3},'duplicate_container_same_source',{id:'n',existingId:'e'})).toThrow(ClimbRulesRefusal);
       expect(JSON.parse(String(log.mock.calls[0]![0]))).toMatchObject({event:'climbing-delivery-refused',reason:'duplicate_container_same_source',climbId:'c',revision:3,existingId:'e'});
     }finally{log.mockRestore();}
+  });
+});
+
+describe('an alias another record owns: held unless it moved after the assembly read the owner (e7 2026-11-21)',()=>{
+  const completed='2026-11-21T01:26:00Z';
+  it('is a producer error (422) when the owner held it long before, a race (409) when it arrived after',()=>{
+    expect(aliasCollisionIsRace({assemblyCompletedAt:completed,aliasCreatedAt:'2026-11-08T16:33:18Z',ownerMergedAt:null})).toBe(false);
+    expect(aliasCollisionIsRace({assemblyCompletedAt:completed,aliasCreatedAt:'2026-11-21T01:20:00Z',ownerMergedAt:null})).toBe(true);
+    // Moved by a merge: the row keeps its old created_at, the merge's change says when.
+    expect(aliasCollisionIsRace({assemblyCompletedAt:completed,aliasCreatedAt:new Date('2026-11-06T11:29:17Z'),ownerMergedAt:new Date('2026-11-21T01:30:00Z')})).toBe(true);
+    expect(aliasCollisionIsRace({assemblyCompletedAt:'not a time',aliasCreatedAt:'2026-11-21T01:20:00Z',ownerMergedAt:null})).toBe(false);
   });
 });
 

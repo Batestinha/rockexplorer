@@ -1575,7 +1575,8 @@ a parking would have been accepted, duplicating its places.
   and so is a NEW parking with the same name within 100 m of one. A re-identified chain is caught at its topmost new
   container; a container the same delivery retires is a replacement. Reason `duplicate_container_same_source`.
 - A delivered alias owned by another record is a named refusal, `delivered_alias_owned_elsewhere`, no longer a 409.
-  Rockingest re-assembled 409s every 45–70 s; it holds 422s.
+  Rockingest re-assembled 409s every 45–70 s; it holds 422s. A race stays a 409 (e7): the alias row created, or its
+  record a MERGE target, after the assembly completed less 10 minutes.
 - Every refusal logs `climbing-delivery-refused` with its ids, and every 409 logs `climbing-conflict` (code, message,
   route). Before, neither left an owner log line.
 - `CLIMBING_SNAPSHOT_RETAINED_ALIASES` (`off` | `on:readers-checked:<who/when>`, both compose blocks, in the snapshot tag):

@@ -23,7 +23,7 @@ import {ClimbingExplorerIndex} from '../../../dist/climbing/explorer.js';
 import {ClimbingEvidenceSchema} from '../../../dist/climbing/evidence.js';
 import {canonicalHash} from './canonical-hash.js';
 import {assemblySnapshotTag} from './snapshot-tag.js';
-import {duplicateContainerSameSource,refuseDelivery} from './duplicate-containers.js';
+import {aliasCollisionIsRace,duplicateContainerSameSource,refuseDelivery} from './duplicate-containers.js';
 import {retainedSourceAliases,snapshotRetainedAliasesOn} from './retained-aliases.js';
 import {planRecordRepair,type RecordRepairKind} from './record-repairs.js';
 import {unnamedApproachesEnabled} from './unnamed-approaches.js';
@@ -636,9 +636,16 @@ export class ClimbingStore{
       if(resolved!==input.id)throw new CoreConflict('DELIVERY_CONFLICT','Resolve the permanent climb identity before delivery');
       for(const alias of new Set([input.id,...input.aliases])){
         const existing=aliases.get(alias)??adopted.get(alias)??(current.has(alias)?alias:undefined);
-        // A named rule, not a conflict (2.8.4): re-assembling cannot change who owns an alias, and Rockingest re-assembled
-        // a 409 every 45–70 s (Serra da Freita, 2026-11-21). A 422 is held until the producer's inputs change.
-        if(existing&&existing!==input.id)refuseDelivery(payload,'delivered_alias_owned_elsewhere',{recordId:input.id,alias,ownerId:existing});
+        // A named rule (2.8.4): re-assembling cannot change who owns an alias, and Rockingest re-assembled the old 409 every
+        // 45–70 s (Serra da Freita, 2026-11-21); a 422 is held. Only an alias that moved after the assembly read the owner is
+        // still a 409, re-read and re-assemble (duplicate-containers.ts aliasCollisionIsRace).
+        if(existing&&existing!==input.id){
+          const row=aliases.has(alias)?(await client.query(`SELECT a.created_at,(SELECT max(c.created_at) FROM climbing.changes c
+            WHERE c.record_id=a.record_id AND c.operation='MERGE') merged_at FROM climbing.aliases a WHERE a.alias=$1`,[alias])).rows[0]:undefined;
+          if(row&&aliasCollisionIsRace({assemblyCompletedAt:payload.assembly.completedAt,aliasCreatedAt:row.created_at,ownerMergedAt:row.merged_at}))
+            throw new CoreConflict('DELIVERY_CONFLICT','A delivered alias moved to another record after assembly: '+alias);
+          refuseDelivery(payload,'delivered_alias_owned_elsewhere',{recordId:input.id,alias,ownerId:existing});
+        }
         if(!aliases.has(alias))adopted.set(alias,input.id);
       }
       let before=current.get(input.id);

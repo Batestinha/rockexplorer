@@ -100,7 +100,9 @@ re-assembling it. Both are new reasons only, with no schema or rules-version cha
   accents and punctuation ignored) under the same parent as a live one of that kind holding this source, or a NEW parking
   with the same name within 100 m of one. Deliver the existing identity, adding the new subject's aliases to it.
 - `delivered_alias_owned_elsewhere`: a delivered record's id or alias already belongs to another owner record (before
-  2.8.4 this was a 409 `DELIVERY_CONFLICT`, "A delivered alias belongs to another record").
+  2.8.4 this was a 409 `DELIVERY_CONFLICT`, "A delivered alias belongs to another record"). If the alias reached that
+  record after the assembly read the owner (created, or its record a MERGE target, after `assembly.completedAt` less
+  10 minutes), it is still a 409 `DELIVERY_CONFLICT` ("moved to another record after assembly"): re-read and re-assemble.
 The owner logs one `climbing-delivery-refused` line per refusal with the record ids. A re-delivery may add new aliases to a
 record it already owns: they are adopted onto it, and aliases are never removed by a later delivery.
 

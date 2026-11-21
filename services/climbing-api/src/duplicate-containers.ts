@@ -28,6 +28,16 @@ function holdsSource(state:RecordState,sourceId:string):boolean{
   return state.record.sources.some(s=>s.sourceId===sourceId)||
     state.contributions.some(c=>!c.withdrawn&&isClimbSourceContribution(c.key,sourceId,c.fields));
 }
+/** A delivered alias another record owns is a producer identity error (422 delivered_alias_owned_elsewhere, held), unless
+ * the alias reached that record after the producer read the owner (e7 2026-11-21): created, or its record the target of a
+ * MERGE, after the assembly completed less a 10-minute margin for the read before it. Such a race is still a 409, "owner
+ * changed, re-read and re-assemble". Moves keep the alias row's created_at, so a merge is read from its change. */
+export const ALIAS_RACE_MARGIN_MS=10*60_000;
+export function aliasCollisionIsRace(input:{assemblyCompletedAt:string;aliasCreatedAt:Date|string|null;ownerMergedAt:Date|string|null}):boolean{
+  const since=Date.parse(input.assemblyCompletedAt)-ALIAS_RACE_MARGIN_MS;if(!Number.isFinite(since))return false;
+  const at=(value:Date|string|null)=>value===null?-Infinity:new Date(value).getTime();
+  return at(input.aliasCreatedAt)>since||at(input.ownerMergedAt)>since;
+}
 type Coordinate=readonly [number,number,...number[]];
 function metres(a:Coordinate,b:Coordinate):number{
   const k=Math.PI/180,x=(b[0]-a[0])*k*Math.cos((a[1]+b[1])/2*k),y=(b[1]-a[1])*k;
