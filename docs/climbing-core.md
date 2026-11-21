@@ -1593,6 +1593,19 @@ Baieta (e7 and ingestion quality, 2026-11-21). An APPROACH may now name those ro
   its point with the 15 m margin), instead of a sector hull.
 - Then Rockingest fills `rockIds` from its name resolution.
 
+**The graph follows the writes (owner, 2.10.0).**
+- Under writes each delivery cost two full parses of ~7,900 states: its own load under the write lock, and the next
+  snapshot build's, since the write moved the change sequence. After a burst the process kept the parse high-water mark
+  (r292, 11-21 13:42: anon 554 → 1,025 MiB for 8 deliveries, given back after a few idle minutes).
+- Now a delivery, after writing its records and still inside its transaction, stages the shared graph as it leaves it:
+  - the states it already loaded, with exactly its changed rows read back and parsed as a fresh load does;
+  - in the same id order, with the alias rows read the same way;
+  - keyed by its post-write key.
+- The next snapshot build adopts it when its own key matches (`graphFollowedWrite`), so a rolled-back delivery is never
+  adopted. Bodies are byte-identical to a fresh load.
+- Other writers still invalidate the graph by key.
+- Each rule refusal now leaves one owner log line, `climbing-rules-refused`.
+
 ## The record view's JSON schema says `located` — 2026-11-21 (2.9.2)
 
 2.9.0 added the optional `located` boolean to RecordViewV2 (the record and each child, sent only with CLIMBING_VIEW_LOCATION

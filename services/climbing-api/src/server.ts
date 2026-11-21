@@ -129,7 +129,12 @@ export function createClimbingServer(input:{store:CoreStore;authorization:Author
     }
     if(error instanceof ApproachNetworkUnavailable)return reply.code(error.status).send({error:error.code});
     // A delivery rule refused the climb. The body is a stable contract: {error, reason} naming the rule.
-    if(error instanceof ClimbRulesRefusal)return reply.code(422).send({error:'climb_rules_refused',reason:error.reason});
+    if(error instanceof ClimbRulesRefusal){
+      // One line per refused delivery rule (2.10.0): two 11-21 refusals (climb_rock_kind_mismatch) left no owner log line,
+      // since only refuseDelivery logged. The body stays the stable {error, reason}.
+      _request.log.warn({event:'climbing-rules-refused',reason:error.reason,route:_request.routeOptions?.url},'climbing rules refused');
+      return reply.code(422).send({error:'climb_rules_refused',reason:error.reason});
+    }
     // A facility rule refused the venue: {error, reason} is a stable contract, logged once like other refusals.
     if(error instanceof FacilityRulesRefusal){
       console.error(JSON.stringify({event:'climbing-facility-delivery-refused',code:'facility_rules_refused',status:422,reason:error.reason}));

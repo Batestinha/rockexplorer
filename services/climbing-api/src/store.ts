@@ -595,20 +595,48 @@ export class ClimbingStore{
    * Only snapshot builds share it; every write still loads its own graph under the lock. The old graph is released before
    * a new one is parsed, so at most one is held. */
   private snapshotGraph?:{key:string;states:SourceSnapshot['states'];aliases:SourceSnapshot['aliases']}|undefined;
-  private async sharedSnapshotGraph(client:PoolClient){
+  /** 2.10.0 (e7 2026-11-21): the graph a delivery leaves, staged inside its transaction under the write lock and keyed by
+   * the key that transaction will have committed. A snapshot build adopts it only when its own key equals that key, so a
+   * delivery that rolled back (its sequence numbers are never reused) is never adopted. */
+  private pendingSnapshotGraph?:{key:string;states:SourceSnapshot['states'];aliases:SourceSnapshot['aliases']}|undefined;
+  private async snapshotGraphKey(client:Pick<PoolClient,'query'>){
     const sequence=(await client.query('SELECT coalesce(max(sequence),0)::text sequence FROM climbing.changes')).rows[0].sequence as string;
     const alias=(await client.query("SELECT count(*)::text count,coalesce(max(created_at),'epoch'::timestamptz)::text newest FROM climbing.aliases")).rows[0];
-    const key=sequence+'\0'+alias.count+'\0'+alias.newest;
-    if(this.snapshotGraph?.key===key)return {states:this.snapshotGraph.states,aliases:this.snapshotGraph.aliases,reused:true};
+    return sequence+'\0'+alias.count+'\0'+alias.newest;
+  }
+  private async sharedSnapshotGraph(client:PoolClient){
+    const key=await this.snapshotGraphKey(client);
+    if(this.snapshotGraph?.key===key)return {states:this.snapshotGraph.states,aliases:this.snapshotGraph.aliases,reused:true,followed:false};
+    if(this.pendingSnapshotGraph?.key===key){this.snapshotGraph=this.pendingSnapshotGraph;this.pendingSnapshotGraph=undefined;
+      return {states:this.snapshotGraph.states,aliases:this.snapshotGraph.aliases,reused:true,followed:true};}
     this.snapshotGraph=undefined;
     const {states,aliases}=await this.sourceSnapshot(client);
     this.snapshotGraph={key,states,aliases};
-    return {states,aliases,reused:false};
+    return {states,aliases,reused:false,followed:false};
+  }
+  /** "The graph follows the writes" (2.10.0, e7 2026-11-21: every delivery cost two full parses, its own and the next
+   * snapshot build's). After a delivery's records are written, inside its transaction under the climbing write lock, the
+   * shared graph is staged as the delivery leaves it: the states it loaded, with exactly its changed rows read back and
+   * parsed as loadGraph does, in loadGraph's id order, and the alias rows as sourceSnapshot reads them. So a snapshot body
+   * from it is byte-identical to one from a fresh load. Any failure only skips the staging: the next build parses as before. */
+  private async stageSnapshotGraph(client:PoolClient,current:ReadonlyMap<string,RecordState>,changed:ReadonlyMap<string,RecordState>){
+    this.pendingSnapshotGraph=undefined;
+    try{
+      const key=await this.snapshotGraphKey(client);
+      const reread=new Map((await client.query('SELECT state FROM climbing.records WHERE id=ANY($1::text[])',[[...changed.keys()]])).rows
+        .map(row=>{const state=RecordStateSchema.parse(row.state);return [state.record.id,state] as const;}));
+      const states=new Map<string,RecordState>();
+      for(const row of (await client.query('SELECT id FROM climbing.records ORDER BY id')).rows){const id=row.id as string,state=reread.get(id)??current.get(id);
+        if(!state)return;states.set(id,state);}
+      const aliasRows=(await client.query('SELECT alias,record_id FROM climbing.aliases LIMIT 250001')).rows;
+      if(aliasRows.length>250000)return;
+      this.pendingSnapshotGraph={key,states,aliases:new Map<string,string>(aliasRows.map(row=>[row.alias,row.record_id]))};
+    }catch{this.pendingSnapshotGraph=undefined;}
   }
   private async buildAssemblySnapshot(client:PoolClient,sourceId:string){
     {
       const t0=performance.now();
-      const {states,aliases,reused}=await this.sharedSnapshotGraph(client);
+      const {states,aliases,reused,followed}=await this.sharedSnapshotGraph(client);
       const t1=performance.now();
       const selected=new Set([...states].filter(([,state])=>state.record.sources.some(s=>s.sourceId===sourceId)).map(([id])=>id));
       for(const [alias,id] of aliases)if(alias.startsWith(sourceId+':')||alias.includes(':'+sourceId+':'))selected.add(id);
@@ -643,7 +671,7 @@ export class ClimbingStore{
             records??=new Map([...states].map(([id,s])=>[id,s.record]));
             return [{id:r.id,complete:isClimbComplete({...r,media:mediaForRecord(r,records)})}];});})()};
       const t3=performance.now(),ms=(a:number,b:number)=>Math.round(b-a);
-      return {result,timings:{loadMs:ms(t0,t1),closureMs:ms(t1,t2),assembleMs:ms(t2,t3),records:result.records.length,states:states.size,graphReused:reused}};
+      return {result,timings:{loadMs:ms(t0,t1),closureMs:ms(t1,t2),assembleMs:ms(t2,t3),records:result.records.length,states:states.size,graphReused:reused,graphFollowedWrite:followed}};
     }
   }
   async acceptClimb(client:PoolClient,payload:RockSuiteClimbDelivery,released:readonly string[]){
@@ -764,6 +792,7 @@ export class ClimbingStore{
       assertImportedBoundaries([...new Map([...current,...changed]).values()].map(s=>s.record),new Set(payload.records.map(r=>r.id)));
     }
     await this.persistGraph(client,{id:'service:rockingest',decisionId:payload.assembly.id},payload.idempotencyKey,current,changed,adopted,'CLIMB_DELIVERY');
+    await this.stageSnapshotGraph(client,current,changed);
     const graph=new Map([...current,...changed].map(([id,s])=>[id,s.record])),record=graph.get(payload.climbId)!;
     return isClimbComplete({...record,media:mediaForRecord(record,graph)});
   }

@@ -237,6 +237,19 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
     expect(third.timings.graphReused).toBe(false);expect(third.tag).not.toBe(first.tag);
     expect(third.value.records.find(r=>r.record.id===p.climbId)!.record.description).toBe('Seen after the write');
   });
+  // 2.10.0 (e7 2026-11-21): the shared snapshot graph follows a delivery instead of being parsed again.
+  it('lets the snapshot graph follow a delivery, byte-identical to a fresh load',async()=>{
+    const p=JSON.parse(JSON.stringify(completeDelivery(),(_k,v)=>typeof v==='string'&&['climb','rock','sector','area','region'].includes(v)?'follow-'+v:v)) as RockSuiteClimbDelivery;
+    await ledger.receive(p);await store.assemblySnapshotTagged(p.sourceId);
+    const changed=next(p);changed.records.find(r=>r.id===p.climbId)!.fields.description='Followed the write';
+    await ledger.receive(changed);
+    const followed=await store.assemblySnapshotTagged(p.sourceId);
+    expect(followed.timings.graphFollowedWrite).toBe(true);expect(followed.timings.graphReused).toBe(true);
+    const fresh=await new ClimbingStore(pool).assemblySnapshotTagged(p.sourceId);
+    expect(fresh.timings.graphReused).toBe(false);
+    expect(JSON.stringify(followed.value)).toBe(JSON.stringify(fresh.value));expect(followed.tag).toBe(fresh.tag);
+    expect(followed.value.records.find(r=>r.record.id===p.climbId)!.record.description).toBe('Followed the write');
+  });
   it('keeps issued approach evidence for 30 days unless a delivery used it, and accepts geometry only against it',async()=>{
     const evidence=new ApproachEvidenceLedger(pool),sha=(v:unknown)=>createHash('sha256').update(canonicalJson(v)).digest('hex');
     const from:[number,number]=[-9.4,38.7],to:[number,number]=[-9.3998,38.7003],proofSha256=sha(['no-route',randomUUID()]);
