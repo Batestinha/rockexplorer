@@ -1576,6 +1576,7 @@ UI only, no owner change. It is based on 2.8.5, so the package is a superset of 
   messages. The coverage test reads both literal branches of t()'s first argument; a default after `??` is a map key, not a key.
 - **Explorer media.** `ExplorerMedia` names `GUIDE_DRAWING`, every kind the explorer item carries. A drawing is ordered after
   topos and never has a topo presentation, so an application no longer drops drawings by hand to narrow an item's media.
+- **One opportunity, one name.** `candidateGroupPresentation` gives each group an `item` label ("Boulder opportunity", "Oportunidade de bloco") next to the group's `label` ("Boulder opportunities"). A panel title or a choice names one opportunity with `item`; Rockdev titled a single opportunity with the plural group name (11-21 browser check).
 - **Rollout.** Vendor into RockDB and Rockdev; no flags, no migration.
 
 ## Delivery identity guards — 2026-11-21 (2.8.4)

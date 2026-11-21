@@ -956,4 +956,7 @@ export const portuguese:Record<string,string>={
   "Topo processing failed": "O processamento do croqui falhou",
   "Original topo · processing incomplete": "Croqui original · processamento incompleto",
   "Calculated": "Calculado",
+  "Boulder opportunity": "Oportunidade de bloco",
+  "Cliff opportunity": "Oportunidade de falésia",
+  "Terrain opportunity": "Oportunidade de terreno",
 };

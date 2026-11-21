@@ -47,19 +47,22 @@ export function candidateDisplay(candidate: Pick<CandidateMarkerPresentation, "c
   return { artwork, label: presentation.label, color: presentation.ring };
 }
 
+/** Opportunity groups: `label` names the group (legend, filters), `item` one opportunity of it (a panel title, a choice; 2.8.6). */
 export const candidateGroupPresentation = {
-  CLIFF: {label:"Cliff opportunities",description:"Observed cliff geometry. Rock quality, protection and access require field review.",artworks:["MACHINE_CLIFF"]},
+  CLIFF: {label:"Cliff opportunities",item:"Cliff opportunity",description:"Observed cliff geometry. Rock quality, protection and access require field review.",artworks:["MACHINE_CLIFF"]},
   DIRECT: {
     label: "Boulder opportunities",
+    item: "Boulder opportunity",
     description: "A possible boulder or climbing feature, proposed by the scanner or by an imported cave or map record. Height, faces and landings still need review.",
     artworks: ["MACHINE_BOULDER"],
   },
   LOCATION: {
     label: "Terrain opportunities",
+    item: "Terrain opportunity",
     description: "Terrain where boulders are likely: rock clusters, rockfall receiving slopes or exposed bedrock. Individual boulders still need field review, or a search area.",
     artworks: ["COMPLEX_CLUSTER", "ROCKFALL_RECEIVING", "EXPOSED_BEDROCK"],
   },
-} as const satisfies Record<string, { label: string; description: string; artworks: readonly PlaceArtworkKey[] }>;
+} as const satisfies Record<string, { label: string; item: string; description: string; artworks: readonly PlaceArtworkKey[] }>;
 
 /** Unreviewed candidates are Opportunities: a family of their own, drawn with an amber outline and the "?" badge. */
 export const candidateStatusPresentation = {
