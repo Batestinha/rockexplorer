@@ -629,7 +629,7 @@ export function replaceRecordReferences(state:RecordState,sourceId:string,target
     if(result.characteristics)result.characteristics=result.characteristics.map(value=>value.key==='START_POSITION'||value.key==='FINISH_RULE'
       ?CharacteristicMutationValueSchema.parse({...value,value:{observations:value.value.observations.map(observation=>({...observation,
         ...(observation.relatedClimbId?{relatedClimbId:replace(observation.relatedClimbId)}:{})}))}}):value);
-    for(const key of ['sectorIds','segmentIds'] as const)if(result[key])result[key]=[...new Set(result[key]!.map(id=>replace(id)!))];
+    for(const key of ['sectorIds','segmentIds','rockIds'] as const)if(result[key])result[key]=[...new Set(result[key]!.map(id=>replace(id)!))];
     if(result.route)result.route={...result.route,
       pitchIds:[...new Set(result.route.pitchIds.map(id=>replace(id)!))],variantOfId:replace(result.route.variantOfId),
       startSegmentIds:result.route.startSegmentIds.map(id=>replace(id)!),

@@ -171,6 +171,10 @@ export const ClimbingRecordSchema=z.object({
   // are parented beside that sector (its area or region), never inside it.
   sectorIds:Ids,sectorId:RecordIdSchema.nullable(),parkingId:RecordIdSchema.nullable(),
   segmentIds:Ids,line:LineSchema.nullable(),
+  /** 2.10.0 (e7 2026-11-21, Espinhaço): the rocks (BOULDER or CLIFF) an approach reaches, among its sector's rocks. A guide's
+   * "Acesso Baieta" leads to rock Baieta: a climb lists the walk to its own rock first, and the owner judges the walk's end
+   * against that rock when it has a position. Optional; an approach without it serves its whole sector as before. */
+  rockIds:z.array(RecordIdSchema).max(32).optional(),
   pathSections:z.array(ApproachSectionSchema).min(1).max(512).optional(),
   access:AccessMetadataSchema.optional(),
   sourceAccess:SourceAccessEstimateSchema.optional(),
@@ -241,6 +245,8 @@ export const ClimbingRecordSchema=z.object({
     if(record.line)issue('An approach resolves its line from ordered shared segments');
   }else if(record.sectorId||record.parkingId||record.segmentIds.length)issue('Only an approach has an owner, parking and segment references');
   if(record.kind!=='PARKING'&&record.sectorIds.length)issue('Only parking has many sector links');
+  if(record.rockIds&&record.kind!=='APPROACH')issue('Only an approach names the rocks it reaches');
+  if(record.rockIds&&new Set(record.rockIds).size!==record.rockIds.length)issue('An approach names each rock it reaches once');
   if(record.kind==='PATH_SEGMENT'&&!record.line)issue('A path segment needs a line');
   if(record.kind!=='PATH_SEGMENT'&&record.line)issue('Only path segments store authored lines');
   if(record.pathSections){
@@ -446,6 +452,11 @@ export function assertClimbingGraph(records:readonly ClimbingRecord[]):void{
     for(const media of record.media)if(media.presentation?.schemaVersion===2)for(const route of media.presentation.routes)
       requireKind(route.climb.id,[route.climb.kind],record,'typed topo');
     for(const media of record.media)for(const id of media.problemIds)requireKind(id,['PROBLEM','ROUTE','PITCH'],record,'media');
+    // 2.10.0: the rocks an approach reaches are rocks of its own sector (a rock since archived or merged away is history).
+    if(record.kind==='APPROACH')for(const id of record.rockIds??[]){
+      const rock=requireKind(id,['BOULDER','CLIFF'],record,'rockIds');
+      if(rock.stage!=='ARCHIVED'&&rock.parentId!==record.sectorId)throw Error('An approach reaches only the rocks of its own sector: '+id);
+    }
     if(record.kind==='APPROACH'){
       // The walk as drawn (2.4.6): the same geometry the terminal planner cuts and the presentation draws.
       const lines=record.segmentIds.map(id=>{const segment=byId.get(id)!;return segmentWalk(segment)??segment.line!.coordinates;});

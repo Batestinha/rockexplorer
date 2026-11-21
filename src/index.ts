@@ -77,6 +77,7 @@ export {PublishedTopos} from './PublishedTopos.js';
 export {RecordDetails,RecordNavigation,type RecordSectionContent} from './RecordDetails.js';
 export * from './climbing/record-sections.js';
 export * from './climbing/unlocated.js';
+export * from './climbing/approach-rocks.js';
 export {useRecordSection} from './record-section-state.js';
 export {RatingDetails} from './RatingDetails.js';
 export {mediaViews,type PublishedMedia} from './climbing/media-views.js';

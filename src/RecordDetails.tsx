@@ -9,6 +9,7 @@ import {AscentHistory,CLIMBING_CHARACTERISTICS,ClimbingInformation,parseCharacte
 import {CharacteristicTags} from './CharacteristicTags.js';
 import {ClimbDeliveryDetails} from './ClimbDeliveryDetails.js';
 import {recordUnlocatedLocally} from './climbing/unlocated.js';
+import {approachesForRock} from './climbing/approach-rocks.js';
 import {PublishedTopos} from './PublishedTopos.js';
 import {useExplorerLanguage} from './ExplorerProvider.js';
 import {GradeChip,PlaceBreadcrumb,PlaceChildList,PlaceSections,ProblemDetails} from './PlacePresentation.js';
@@ -143,7 +144,7 @@ export function RecordDetails({view,section,imageUrl,onSelect,onRoute,onHighligh
       </section>:null}
     </>:null}
     {active==='access'?<>{view.walks?.[r.id]?<ApproachDirections walk={view.walks[r.id]!}/>:null}<SourceMaps maps={sourceMapViews(r.media,imageUrl)}/>
-      {view.access.map(access=>{const shown=approachDisplayCharacteristics(access);
+      {approachesForRock(view.access,r.climb?.rockId??(r.kind==='BOULDER'||r.kind==='CLIFF'?r.id:null)).map(access=>{const shown=approachDisplayCharacteristics(access);
         return <AccessCard key={access.id} name={access.name} kind={access.kind==='PARKING'?'parking':'approach'}
         parkingName={access.kind==='APPROACH'&&access.parkingId?view.access.find(p=>p.id===access.parkingId)?.name:undefined}
         id={`access-${access.kind.toLowerCase()}-${access.id}`}

@@ -1578,6 +1578,21 @@ UI-only, from the 11-21 checks:
   `MIN_POLL_GAP_MS` (5 s), in flight or done; a refusal (401/403) hides the chip as before and is not an unreadable reply.
 - **Rollout.** Vendored into RockDB and Rockdev after 2.9.0 is live in both; no owner change.
 
+## The rocks an approach reaches — 2026-11-21 (2.10.0, readers first)
+
+A guide's walk often leads to one rock of a sector, not the sector as a whole: Espinhaço's "Acesso Baieta" leads to rock
+Baieta (e7 and ingestion quality, 2026-11-21). An APPROACH may now name those rocks in `rockIds`.
+- Each is a BOULDER or CLIFF of the approach's own sector (`sectorId`). The walk stays parented beside its sector, on its area
+  or region, as before.
+- A rock archived or merged away since is kept as history. A merge rewrites the id.
+- `approachesForRock(approaches, rockId)` lists first the walks that reach a climb's own rock, then the sector's others. The
+  record panel uses it.
+- Optional and readers first: before 2.10.0 the strict record schema refuses the field. So the owner accepts it from
+  producers only with CLIMBING_APPROACH_ROCKS on, once RockDB, Rockdev and Rockingest's bundle run 2.10.0.
+- In that owner release, an approach that names a positioned rock is judged at its end against that rock (its footprint, or
+  its point with the 15 m margin), instead of a sector hull.
+- Then Rockingest fills `rockIds` from its name resolution.
+
 ## The record view's JSON schema says `located` — 2026-11-21 (2.9.2)
 
 2.9.0 added the optional `located` boolean to RecordViewV2 (the record and each child, sent only with CLIMBING_VIEW_LOCATION
