@@ -225,7 +225,7 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
     expect((await store.record(p.climbId,['PUBLIC'])).description).toBe('Later enrichment');
   });
   // 2.8.9 (e7 2026-11-21): one parsed graph per change sequence, shared by every snapshot build at that sequence.
-  it('shares one parsed graph across snapshot builds until a write moves the change sequence',async()=>{
+  it('shares one parsed graph across snapshot builds; a delivery hands on the graph it leaves (2.10.0)',async()=>{
     const p=JSON.parse(JSON.stringify(completeDelivery(),(_k,v)=>typeof v==='string'&&['climb','rock','sector','area','region'].includes(v)?'graph-'+v:v)) as RockSuiteClimbDelivery;
     await ledger.receive(p);
     const first=await store.assemblySnapshotTagged(p.sourceId),second=await store.assemblySnapshotTagged(p.sourceId);
@@ -234,7 +234,8 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
     const changed=next(p);changed.records.find(r=>r.id===p.climbId)!.fields.description='Seen after the write';
     await ledger.receive(changed);
     const third=await store.assemblySnapshotTagged(p.sourceId);
-    expect(third.timings.graphReused).toBe(false);expect(third.tag).not.toBe(first.tag);
+    // The write moved the sequence; since 2.10.0 the delivery staged the graph it left, so this build adopts it.
+    expect(third.timings.graphReused).toBe(true);expect(third.timings.graphFollowedWrite).toBe(true);expect(third.tag).not.toBe(first.tag);
     expect(third.value.records.find(r=>r.record.id===p.climbId)!.record.description).toBe('Seen after the write');
   });
   // 2.10.0 (e7 2026-11-21): the shared snapshot graph follows a delivery instead of being parsed again.
