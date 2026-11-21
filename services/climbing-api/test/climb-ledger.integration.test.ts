@@ -229,7 +229,8 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
     const p=JSON.parse(JSON.stringify(completeDelivery(),(_k,v)=>typeof v==='string'&&['climb','rock','sector','area','region'].includes(v)?'graph-'+v:v)) as RockSuiteClimbDelivery;
     await ledger.receive(p);
     const first=await store.assemblySnapshotTagged(p.sourceId),second=await store.assemblySnapshotTagged(p.sourceId);
-    expect(first.timings.graphReused).toBe(false);expect(second.timings.graphReused).toBe(true);
+    // The delivery staged the graph it left: the first build adopts it, the second reuses it as it stands.
+    expect(first.timings.graphFollowedWrite).toBe(true);expect(second.timings.graphReused).toBe(true);expect(second.timings.graphFollowedWrite).toBe(false);
     expect(JSON.stringify(second.value)).toBe(JSON.stringify(first.value));expect(second.tag).toBe(first.tag);
     const changed=next(p);changed.records.find(r=>r.id===p.climbId)!.fields.description='Seen after the write';
     await ledger.receive(changed);
