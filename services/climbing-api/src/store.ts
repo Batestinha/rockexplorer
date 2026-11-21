@@ -1120,7 +1120,10 @@ export class ClimbingStore{
       const beforeHeads=(await client.query('SELECT * FROM climbing.climb_heads WHERE climb_id=ANY($1::text[]) OR $2=ANY(context_ids) ORDER BY source_id,climb_id',[[request.sourceId,request.targetId],request.sourceId])).rows;
       const combined=replaceRecordReferences(mergeRecordStates(target,source,request),request.sourceId,request.targetId);
       const resolved=await this.communityRatingState(client,combined,[request.sourceId]);
-      const merged={...resolved,record:{...resolved.record,revision:target.record.revision+1}};
+      // An archived twin's merge keeps the live twin's owner-computed grouping: re-resolving an assembled record clears what
+      // no claim states (source-resolution.ts), and the grouping pass may not run for it (archived-twins, e7 2026-11-21).
+      const keptGrouping=options.archivedSource&&target.record.grouping&&!resolved.record.grouping?{grouping:target.record.grouping}:{};
+      const merged={...resolved,record:{...resolved.record,...keptGrouping,revision:target.record.revision+1}};
       const changed=new Map<string,RecordState>();changed.set(request.targetId,merged);
       changed.set(request.sourceId,{...source,record:{...source.record,stage:'ARCHIVED',revision:source.record.revision+1},
         corrections:{...source.corrections,stage:'ARCHIVED'}});
