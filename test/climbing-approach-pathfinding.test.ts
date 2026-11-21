@@ -27,6 +27,13 @@ describe('which ways are walked',()=>{
     expect(pedestrianDirection({highway:'service',access:'no',foot:'customers'})).toBeUndefined();
     expect(pedestrianDirection({highway:'motorway',foot:'yes'})).toBeUndefined();
   });
+  it('walks the roads Valhalla walks, never a motorroad or a busway',()=>{
+    for(const highway of ['trunk','trunk_link','road'])expect(pedestrianDirection({highway})).toBe('BOTH');
+    expect(pedestrianDirection({highway:'trunk',motorroad:'yes'})).toBeUndefined();
+    expect(pedestrianDirection({highway:'trunk',motorroad:'yes',foot:'yes'})).toBeUndefined();
+    expect(pedestrianDirection({highway:'trunk',foot:'no'})).toBeUndefined();
+    expect(pedestrianDirection({highway:'busway'})).toBeUndefined();
+  });
 });
 describe('pinned pedestrian approach network',()=>{
   it('preserves all original nodes and geometry, including an interior junction',()=>{
