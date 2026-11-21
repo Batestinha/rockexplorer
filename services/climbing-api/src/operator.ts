@@ -166,6 +166,13 @@ try{
         ...(process.argv[5]?{readersChecked:z.string().min(3).max(120).parse(process.argv[5])}:{})});
       const tally=(key:'kind'|'stage')=>result.entries.reduce<Record<string,number>>((o,e)=>(o[e[key]]=(o[e[key]]??0)+1,o),{});
       console.info(JSON.stringify({...result,kinds:tally('kind'),stages:tally('stage')}));
+    }else if(command==='archived-twins'){
+      // `archived-twins preview|rehearse|apply <plan sha256> <approved who@time>` (archived-twins.ts, 2.8.4): merges each archived
+      // twin into its live twin. preview reads; rehearse merges, proves and rolls back; apply needs the reviewed sha and approval.
+      const mode=z.enum(['preview','rehearse','apply']).parse(process.argv[3]);
+      const result=await new ClimbingStore(pool).archivedTwins({mode,
+        ...(mode==='apply'?{expectedSha256:z.string().regex(/^[a-f0-9]{64}$/u).parse(process.argv[4]),approvedBy:z.string().min(3).max(120).parse(process.argv[5])}:{})});
+      console.info(JSON.stringify(result));
     }else if(command==='obsolete-records'){
       // `obsolete-records preview|apply`: the automatic LEGACY_PIPELINE pass, run once by hand (the flip check's preview).
       const mode=z.enum(['preview','apply']).parse(process.argv[3]);

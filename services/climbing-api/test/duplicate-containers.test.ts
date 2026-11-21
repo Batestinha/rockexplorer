@@ -3,11 +3,12 @@ import {randomUUID} from 'node:crypto';
 import {newSourceRecord,contribute,type RecordState} from '../../../dist/climbing/record-state.js';
 import {ClimbRulesRefusal} from '../../../dist/climbing/climb-delivery.js';
 import {emptySourceFields} from '../src/source-record.js';
-import {aliasCollisionIsRace,duplicateContainerSameSource,placeNameKey,refuseDelivery,DUPLICATE_PARKING_METRES} from '../src/duplicate-containers.js';
+import {aliasCollisionIsRace,duplicateContainerSameSource,placeNameKey,placeholderPlaceName,refuseDelivery,DUPLICATE_PARKING_METRES,DUPLICATE_ROCK_METRES} from '../src/duplicate-containers.js';
+import {planArchivedTwins} from '../src/archived-twins.js';
 import {retainedSourceAliases,snapshotRetainedAliasesEnabled} from '../src/retained-aliases.js';
 
 const SRC=randomUUID(),OTHER=randomUUID();
-type Kind='REGION'|'AREA'|'SECTOR'|'PARKING';
+type Kind='REGION'|'AREA'|'SECTOR'|'PARKING'|'CLIFF'|'BOULDER';
 const place=(kind:Kind,name:string,parentId:string|null,o:{source?:string;key?:string;point?:[number,number];id?:string}={})=>{
   const id=o.id??randomUUID(),source=o.source??SRC;
   return newSourceRecord(id,{key:o.key??`rocksuite:${source}:${id}`,revision:1,withdrawn:false,claimIds:[],fields:{...emptySourceFields(kind,name),parentId,
@@ -54,6 +55,42 @@ describe('a delivery never creates a second copy of a place its source has (e7 2
       expect(()=>refuseDelivery({sourceId:SRC,climbId:'c',revision:3},'duplicate_container_same_source',{id:'n',existingId:'e'})).toThrow(ClimbRulesRefusal);
       expect(JSON.parse(String(log.mock.calls[0]![0]))).toMatchObject({event:'climbing-delivery-refused',reason:'duplicate_container_same_source',climbId:'c',revision:3,existingId:'e'});
     }finally{log.mockRestore();}
+  });
+});
+
+describe('rocks and archived twins (Cabo Placa Deitada, e7 2026-11-21)',()=>{
+  const sector=randomUUID(),at=(dx:number):[number,number]=>[-9.4921311+dx,38.7919436];
+  it('refuses a same-named cliff or boulder under the same parent within 50 m, never by a placeholder name or a prime',()=>{
+    const live=place('CLIFF','Placa Deitada',sector,{point:at(0)});
+    expect(DUPLICATE_ROCK_METRES).toBe(50);
+    expect(duplicateContainerSameSource(graph(live),graph(place('CLIFF','Placa deitada',sector,{point:at(0.0003)})),SRC)).toMatchObject({existingId:live.record.id});
+    expect(duplicateContainerSameSource(graph(live),graph(place('CLIFF','Placa Deitada',sector,{point:at(0.002)})),SRC)).toBeUndefined();
+    expect(duplicateContainerSameSource(graph(live),graph(place('CLIFF','Placa Deitada',sector)),SRC)).toBeUndefined();
+    const unnamed=place('BOULDER','Unnamed boulder',sector,{point:at(0)});
+    expect(placeholderPlaceName(placeNameKey('Unnamed boulder'))).toBe(true);
+    expect(duplicateContainerSameSource(graph(unnamed),graph(place('BOULDER','Unnamed boulder',sector,{point:at(0.0001)})),SRC)).toBeUndefined();
+    expect(placeNameKey("Boulder I'")).not.toBe(placeNameKey('Boulder I'));
+    const one=place('BOULDER','Boulder I',sector,{point:at(0)});
+    expect(duplicateContainerSameSource(graph(one),graph(place('BOULDER',"Boulder I′",sector,{point:at(0.0001)})),SRC)).toBeUndefined();
+  });
+  it('refuses bringing an archived twin back beside its live twin',()=>{
+    const archived=place('CLIFF','Placa Deitada',sector,{point:at(0)}),live=place('CLIFF','Placa Deitada',sector,{point:at(0.0001)});
+    const gone=contribute(archived,{...archived.contributions[0]!,revision:2,withdrawn:true});
+    expect(gone.record.stage).toBe('ARCHIVED');
+    const revived=contribute(gone,{...archived.contributions[0]!,revision:3});
+    expect(duplicateContainerSameSource(graph(gone,live),graph(revived),SRC)).toMatchObject({id:archived.record.id,existingId:live.record.id});
+  });
+  it('plans each archived twin into its single live twin; placeholders, person work, primes and ambiguity are left',()=>{
+    const archive=(state:RecordState)=>contribute(state,{...state.contributions[0]!,revision:2,withdrawn:true});
+    const live=place('CLIFF','Placa Deitada',sector),gone=archive(place('CLIFF','Placa Deitada',sector));
+    const unnamedLive=place('BOULDER','Unnamed boulder',sector),unnamedGone=archive(place('BOULDER','Unnamed boulder',sector));
+    const prime=archive(place('BOULDER',"Boulder I'",sector)),plain=place('BOULDER','Boulder I',sector);
+    const corrected:RecordState={...archive(place('SECTOR','Praia',null)),corrections:{description:'x'}},praia=place('SECTOR','Praia',null);
+    const twinA=place('AREA','Ursa',null),twinB=place('AREA','Ursa',null),goneArea=archive(place('AREA','Ursa',null));
+    const states=graph(live,gone,unnamedLive,unnamedGone,prime,plain,corrected,praia,twinA,twinB,goneArea);
+    const plan=planArchivedTwins(states,new Map([[`climbing_ingest:${SRC}:legacy`,gone.record.id],[gone.record.id,gone.record.id]]));
+    expect(plan.pairs).toEqual([expect.objectContaining({sourceId:gone.record.id,targetId:live.record.id,kind:'CLIFF',source:SRC,aliases:2})]);
+    expect(plan.excluded).toEqual({placeholder:1,personWork:1,ambiguous:1});
   });
 });
 

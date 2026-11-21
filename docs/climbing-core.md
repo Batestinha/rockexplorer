@@ -1574,6 +1574,14 @@ a parking would have been accepted, duplicating its places.
   sector with the same normalised name under the same parent as a live one of that kind holding the source is refused,
   and so is a NEW parking with the same name within 100 m of one. A re-identified chain is caught at its topmost new
   container; a container the same delivery retires is a replacement. Reason `duplicate_container_same_source`.
+  Cliffs and boulders too (Cabo's Placa Deitada): the same real name (not "Unnamed …"; a prime counts, "Boulder I'" is not
+  "Boulder I") under the same parent within 50 m. Bringing back an ARCHIVED twin counts as creating one.
+- Operator `archived-twins preview|rehearse|apply <sha> <who@time>` (`archived-twins.ts`): an archived place still holding a
+  source's aliases beside a live place of the same kind, name and parent from that source is merged INTO the live one with
+  the owner's identity merge (aliases, contributions and references move; recorded in identity_merges, reversible). Only
+  this pass may merge an archived source. Rock placeholders, parkings, twins with person work and ambiguous twins are left
+  for a person. Rehearse proves: only the pairs and their referrers revised, no alias left on an archived twin, archived
+  stays archived, every live twin shows exactly what it showed; then rolls back.
 - A delivered alias owned by another record is a named refusal, `delivered_alias_owned_elsewhere`, no longer a 409.
   Rockingest re-assembled 409s every 45–70 s; it holds 422s. A race stays a 409 (e7): the alias row created, or its
   record a MERGE target, after the assembly completed less 10 minutes.

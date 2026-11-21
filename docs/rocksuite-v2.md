@@ -97,8 +97,10 @@ From owner 2.8.4 (e7 2026-11-21, after Serra da Freita's re-assembled climbs re-
 rules refuse a delivery with a named reason (422 `climb_rules_refused`), so a producer holds the climb instead of
 re-assembling it. Both are new reasons only, with no schema or rules-version change:
 - `duplicate_container_same_source`: the delivery would create a NEW region, area or sector with the same name (case,
-  accents and punctuation ignored) under the same parent as a live one of that kind holding this source, or a NEW parking
-  with the same name within 100 m of one. Deliver the existing identity, adding the new subject's aliases to it.
+  accents and punctuation ignored; a prime counts) under the same parent as a live one of that kind holding this source, a
+  NEW parking with the same name within 100 m of one, or a NEW cliff or boulder with the same real name (not "Unnamed …")
+  under the same parent within 50 m of one. Bringing back an ARCHIVED twin counts as new. Deliver the existing identity,
+  adding the new subject's aliases to it.
 - `delivered_alias_owned_elsewhere`: a delivered record's id or alias already belongs to another owner record (before
   2.8.4 this was a 409 `DELIVERY_CONFLICT`, "A delivered alias belongs to another record"). If the alias reached that
   record after the assembly read the owner (created, or its record a MERGE target, after `assembly.completedAt` less
