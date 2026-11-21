@@ -9209,6 +9209,9 @@
       ],
       "additionalProperties": false
     },
+    "located": {
+      "type": "boolean"
+    },
     "credits": {
       "type": "array",
       "items": {
@@ -10990,6 +10993,9 @@
             "type": "integer",
             "exclusiveMinimum": 0,
             "maximum": 100
+          },
+          "located": {
+            "type": "boolean"
           }
         },
         "required": [

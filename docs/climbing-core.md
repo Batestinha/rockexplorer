@@ -1578,6 +1578,14 @@ UI-only, from the 11-21 checks:
   `MIN_POLL_GAP_MS` (5 s), in flight or done; a refusal (401/403) hides the chip as before and is not an unreadable reply.
 - **Rollout.** Vendored into RockDB and Rockdev after 2.9.0 is live in both; no owner change.
 
+## The record view's JSON schema says `located` — 2026-11-21 (2.9.2)
+
+2.9.0 added the optional `located` boolean to RecordViewV2 (the record and each child, sent only with CLIMBING_VIEW_LOCATION
+on) in the Zod schema. But `schemas/climbing/rockexplorer.rocksuite_record_view_v2.schema.json` was not regenerated, so
+2.9.0 and 2.9.1 shipped a JSON schema without it, and `npm run schemas:climbing:check` failed. Regenerated; no other schema
+changed. Consumers that validate record views with the JSON schema need 2.9.2 before CLIMBING_VIEW_LOCATION is turned on.
+The release kits now run the schema check.
+
 ## "Por localizar": records nothing places on the map — 2026-11-21 (2.9.0)
 
 e7's ruling (2026-11-21): a guide's "Por Localizar/Documentar" climbs deliver with the location as an explicit omission and
