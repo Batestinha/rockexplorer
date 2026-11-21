@@ -1564,6 +1564,79 @@ by 18 m with every rating UNKNOWN. Praia da Adraga's guide gives the parking and
      Arribas Direitas, Praia da Aroeira and Praia da Adraga, on desktop and phone.
 - **Rollout.** Core, owner and the apps' vendoring; no migration.
 
+## Delivery identity guards — 2026-11-21 (2.8.4)
+
+Owner-side only; no record shape changes and readers need nothing new. Serra da Freita's two climbs (2026-11-21) were
+re-assembled after the guide outline gave every container a node subject: their delivery named a new region, area,
+sector, parking and walks beside the live ones. Only the parking's content-keyed alias stopped it; a source without such
+a parking would have been accepted, duplicating its places.
+- `duplicate-containers.ts`: a delivery may not create a second copy of a place its source has. A NEW region, area or
+  sector with the same normalised name under the same parent as a live one of that kind holding the source is refused,
+  and so is a NEW parking with the same name within 100 m of one. A re-identified chain is caught at its topmost new
+  container; a container the same delivery retires is a replacement. Reason `duplicate_container_same_source`.
+  Cliffs and boulders too (Cabo's Placa Deitada): the same real name (not "Unnamed …"; a prime counts, "Boulder I'" is not
+  "Boulder I") under the same parent within 50 m. Bringing back an ARCHIVED twin counts as creating one.
+- Operator `archived-twins preview|rehearse|apply <sha> <who@time>` (`archived-twins.ts`): an archived place still holding a
+  source's aliases beside a live place of the same kind, name and parent from that source is merged INTO the live one with
+  the owner's identity merge (aliases, contributions and references move; recorded in identity_merges, reversible). Only
+  this pass may merge an archived source. Rock placeholders, parkings, twins with person work and ambiguous twins are left
+  for a person. Rehearse proves: only the pairs and their referrers revised, no alias left on an archived twin, archived
+  stays archived, every live twin shows exactly what it showed; then rolls back.
+- A delivered alias owned by another record is a named refusal, `delivered_alias_owned_elsewhere`, no longer a 409.
+  Rockingest re-assembled 409s every 45–70 s; it holds 422s. A race stays a 409 (e7): the alias row created, or its
+  record a MERGE target, after the assembly completed less 10 minutes.
+- Every refusal logs `climbing-delivery-refused` with its ids, and every 409 logs `climbing-conflict` (code, message,
+  route). Before, neither left an owner log line.
+- `CLIMBING_SNAPSHOT_RETAINED_ALIASES` (`off` | `on:readers-checked:<who/when>`, both compose blocks, in the snapshot tag):
+  the assembly snapshot also lists the aliases of records the source once contributed and no longer does (every
+  contribution withdrawn). Their `source_access:<sha256>` aliases carry no source id, so the list missed them (the
+  archived parking e7478e70 was invisible to Rockingest). Such a record is not in `records`: Rockingest must accept an
+  alias whose record is absent before this is turned on. Off, the snapshot is byte-identical.
+- Memory (b9 2026-11-21, r283 rss swinging 260–745 MiB): a snapshot build loads the whole graph (~350 MiB for ~1.6 s), so
+  builds now run one at a time. A request that waited answers from the cache when the build ahead of it made its tag;
+  tag checks and cached answers stay concurrent. `CLIMBING_RESPONSE_CACHE_MIB` (16–512, default 128, API block) sets the
+  shared response budget without a release. The budget counts UTF-8 bytes; a string with any non-Latin-1 character takes
+  up to twice that in V8.
+
+## Owner release after r271: exposure v2, Proj routes, placeholder repair, response budget — 2026-11-20 (2.8.3)
+
+Owner-side only; readers need nothing new beyond 2.8.2. Everything that changes stored records is dark or an explicit pass.
+
+- **Approach exposure v2** (plan `docs/approach-exposure-sac.md`, e7's rulings Q1–Q6), behind `CLIMBING_APPROACH_EXPOSURE_V2`
+  (`off` | `on:readers-checked:<who/when>`, both compose blocks):
+  - `approach-exposure-v2.ts` (core, pure): SAC distribution and graded fraction of the walk's 10 m samples; the rating is
+    the worse of SAC (T4–T6 HIGH, T2–T3 MODERATE, strolling/T1 LOW only with 80% graded, else UNKNOWN) and the passages;
+  - a vertical passage's span (top to bottom, else ±max(10 m, height)) is skipped by steepness and walking time, and its
+    allowance goes to `passageSeconds`; the result is metrics v2;
+  - `approach-grading.ts` (owner): a sample's grade comes from the bound network edge of a FOLLOW step (read from that
+    release's shard), else from Rockdev path metadata, else it is ungraded. Map matching of imported free sections comes
+    later; until then they are UNKNOWN, never guessed;
+  - traversed OSM ways tagged as ladders, rungs, stemples, safety ropes, assisted trails or via ferratas give derived
+    passages (origin OSM, way ids); a stated passage of the same kind within 25 m counts once;
+  - Q4: under v2 an UNKNOWN exposure ranks as MODERATE (×1.15) in the preferred-approach ranking only;
+  - `approach-derivations preview --exposure-v2` previews it before the flip and writes nothing. Off, v1 is unchanged.
+- **Project routes** (user 2026-11-10 "introduce a Proj grade"; routes 2026-11-20): a roped climb whose stated grade leads
+  with a project marker resolves to `{UNSPECIFIED,'Proj'}`; the conversion keeps the printed source ("Proj. (8?)"); no
+  `route_grade_unresolved`. The operator pass `project-routes` re-resolves the stored ones.
+- **The "Approach" placeholder** (#145, `docs/approach-placeholder-names.md`): behind `CLIMBING_UNNAMED_APPROACHES`
+  (`off` | `on:readers-checked:<who/when>`, both compose blocks), the owner writes `''` for an unnamed approach or segment.
+  Off (the default), it keeps the old placeholder, because Rockingest's bundle parses snapshots strictly and refuses an
+  unnamed approach until it runs 2.8.2 (train 15b). The operator pass `approach-placeholder-names` empties the stored placeholder on producer-named records only.
+  It skips a person's correction, a human-created record, a person mutation, or another source's name. Apply requires the flag
+  on and the readers-checked note (every reader on 2.8.2).
+- **Repair passes** (`record-repairs.ts`): `preview` (read-only), `rehearse` (applies inside the transaction, proves that
+  exactly the planned records were revised and nothing outside them, rolls back, and reads the counters again), and `apply
+  <plan sha256>`. A record whose re-resolution would change any other field is left alone and reported.
+- **Passage climbs** (2.8.2 `climbIds`): they must be climbs of the approach's sector. The delivery rule
+  `approach_passage_climb_scope` checks those the delivery carries; the write funnel checks the rest, also when a named
+  climb moves sector.
+- **Response budget** (`byte-cache.ts`): editor map pages, the editor workspace and assembly snapshots share 128 MB (32 MB
+  per entry, least recently used first). The editor page cache was bounded by count alone (64 × up to 30 MB per snapshot).
+- **Assembly snapshots** (`snapshot-tag.ts`): the ETag names the highest change sequence, the alias count and newest alias,
+  the source's climb heads, the build commit (`ROCKSUITE_SOURCE_COMMIT`) and every content flag. A matching
+  `If-None-Match` gets 304; a known tag is served from the budget; the body is byte-identical to before.
+- **Memory line** (`climbing-memory`): every minute, with the response caches' size by kind.
+
 ## Unnamed approaches and leaves opened from far out — 2026-11-20 (2.8.2)
 
 e7 for the user, 2026-11-20, after the RockDB 2.6.6 release check (032a79):

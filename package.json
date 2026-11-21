@@ -1,6 +1,6 @@
 {
   "name": "@batestinha/rockexplorer",
-  "version": "2.8.2",
+  "version": "2.8.4",
   "description": "Shared climbing model, services and presentation for Rockdev and Rockdb",
   "type": "module",
   "license": "UNLICENSED",

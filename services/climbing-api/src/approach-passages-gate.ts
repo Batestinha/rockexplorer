@@ -1,3 +1,4 @@
+import {isClimb} from '../../../dist/climbing/roped-model.js';
 import {canonicalValue,type RecordState} from '../../../dist/climbing/record-state.js';
 
 /** CLIMBING_APPROACH_PASSAGES lets records carry technical passages (`approachPassages`, core 2.8.0; user 2026-11-20: rappels,
@@ -16,6 +17,23 @@ let enabled=false;
 export function applyApproachPassages(env:NodeJS.ProcessEnv):boolean{enabled=approachPassagesEnabled(env);return enabled;}
 export const approachPassagesAllowed=()=>enabled;
 /** The first record a write would give new or changed passages, or undefined. Unchanged passages always pass. */
+/** A passage's climbs (2.8.2 climbIds: "Para as vias 1 e 2 … rapel") are climbs of the approach's own sector. Checked on
+ * every write against the graph as it will be, so a delivery, an edit or a later move of a climb cannot break it unseen.
+ * Returns the first approach whose passages name something else. */
+export function passageClimbScope(current:ReadonlyMap<string,RecordState>,changed:ReadonlyMap<string,RecordState>):string|undefined{
+  const after=(id:string)=>(changed.get(id)??current.get(id))?.record;
+  const approaches=new Set([...changed.values()].filter(s=>s.record.kind==='APPROACH'&&s.record.approachPassages?.some(p=>p.climbIds?.length)).map(s=>s.record.id));
+  // A climb that moved sector, or an approach that did: re-check every approach naming it.
+  const moved=new Set([...changed.keys()].filter(id=>{const c=current.get(id)?.record,n=changed.get(id)!.record;
+    return isClimb(n.kind)&&(c?.climb?.sectorId??null)!==(n.climb?.sectorId??null);}));
+  if(moved.size)for(const state of current.values())if(state.record.kind==='APPROACH'&&state.record.approachPassages?.some(p=>p.climbIds?.some(id=>moved.has(id))))approaches.add(state.record.id);
+  for(const id of approaches){const approach=after(id);if(!approach||approach.stage==='ARCHIVED')continue;
+    for(const passage of approach.approachPassages??[])for(const climbId of passage.climbIds??[]){
+      const climb=after(climbId);
+      if(!climb||!isClimb(climb.kind)||climb.stage==='ARCHIVED'||!approach.sectorId||climb.climb?.sectorId!==approach.sectorId)return id;
+    }}
+  return undefined;
+}
 export function passagesWrite(current:ReadonlyMap<string,RecordState>,changed:ReadonlyMap<string,RecordState>):string|undefined{
   for(const [id,next] of changed){
     const after=next.record.approachPassages??[],before=current.get(id)?.record.approachPassages??[];

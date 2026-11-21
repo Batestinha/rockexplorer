@@ -31,7 +31,10 @@ export type PreferenceCandidate={approachId:string;
 export type PreferenceDecision={approachId:string;preferred:boolean;tier:number|null;basis:PreferenceBasis};
 
 const TIE_SECONDS=1;
-export function decideSectorPreference(candidates:readonly PreferenceCandidate[]):PreferenceDecision[]{
+/** `unknownRanksModerate` (exposure v2, e7 Q4): every timed candidate is compared, an UNKNOWN exposure costing as MODERATE
+ * (×1.15) in the ranking only; it is never shown as moderate. Off, only known exposures compete (2.4.4). */
+export function decideSectorPreference(candidates:readonly PreferenceCandidate[],options:{unknownRanksModerate?:boolean}={}):PreferenceDecision[]{
+  const byTime=(list:readonly PreferenceCandidate[])=>rankByTime(list,options.unknownRanksModerate===true);
   const sorted=[...candidates].sort((a,b)=>a.approachId.localeCompare(b.approachId));
   const reaching=sorted.filter(c=>c.endsOnSector);
   const out=new Map<string,PreferenceDecision>(sorted.map(c=>[c.approachId,{approachId:c.approachId,preferred:false,tier:null,basis:'NOT_CANDIDATE'}]));
@@ -55,12 +58,13 @@ export function decideSectorPreference(candidates:readonly PreferenceCandidate[]
   const timed=free.filter(c=>c.toblerSeconds!==null);
   if(!timed.length){for(const c of free)out.set(c.approachId,{approachId:c.approachId,preferred:false,tier:null,basis:'NO_TERRAIN'});return [...out.values()];}
   const known=timed.filter(c=>c.exposure!=='UNKNOWN');
-  const pool=known.length?known:timed,order=byTime(pool),best=order[0]!;
+  const pool=known.length&&!options.unknownRanksModerate?known:timed,order=byTime(pool),best=order[0]!;
   ranked([...order,...byTime(free.filter(c=>!pool.includes(c)))],known.length?'COMPUTED':'COMPUTED_EXPOSURE_UNKNOWN',best);
   return [...out.values()];
 }
-const score=(c:PreferenceCandidate)=>c.toblerSeconds===null?Infinity:c.toblerSeconds*TOBLER_EXPOSURE_PENALTY[c.exposure];
-function byTime(candidates:readonly PreferenceCandidate[]){
-  return [...candidates].sort((a,b)=>{const d=score(a)-score(b);if(Math.abs(d)>TIE_SECONDS)return d;
+const score=(c:PreferenceCandidate,unknownRanksModerate=false)=>c.toblerSeconds===null?Infinity:
+  c.toblerSeconds*TOBLER_EXPOSURE_PENALTY[unknownRanksModerate&&c.exposure==='UNKNOWN'?'MODERATE':c.exposure];
+function rankByTime(candidates:readonly PreferenceCandidate[],unknownRanksModerate:boolean){
+  return [...candidates].sort((a,b)=>{const d=score(a,unknownRanksModerate)-score(b,unknownRanksModerate);if(Math.abs(d)>TIE_SECONDS)return d;
     return (a.distanceMetres??Infinity)-(b.distanceMetres??Infinity)||a.approachId.localeCompare(b.approachId);});
 }

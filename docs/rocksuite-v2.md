@@ -93,6 +93,21 @@ From owner 2.6.3 (user rule 2026-11-20), every accepted delivery, rules 5 or 6, 
 rules-version change, so readers are unaffected. A misread rock is corrected as the same identity with a new revision
 (BOULDER → CLIFF), with all of its climbs assembled against that revision, never as a new identity plus a withdrawal.
 
+From owner 2.8.4 (e7 2026-11-21, after Serra da Freita's re-assembled climbs re-keyed their whole context), two identity
+rules refuse a delivery with a named reason (422 `climb_rules_refused`), so a producer holds the climb instead of
+re-assembling it. Both are new reasons only, with no schema or rules-version change:
+- `duplicate_container_same_source`: the delivery would create a NEW region, area or sector with the same name (case,
+  accents and punctuation ignored; a prime counts) under the same parent as a live one of that kind holding this source, a
+  NEW parking with the same name within 100 m of one, or a NEW cliff or boulder with the same real name (not "Unnamed …")
+  under the same parent within 50 m of one. Bringing back an ARCHIVED twin counts as new. Deliver the existing identity,
+  adding the new subject's aliases to it.
+- `delivered_alias_owned_elsewhere`: a delivered record's id or alias already belongs to another owner record (before
+  2.8.4 this was a 409 `DELIVERY_CONFLICT`, "A delivered alias belongs to another record"). If the alias reached that
+  record after the assembly read the owner (created, or its record a MERGE target, after `assembly.completedAt` less
+  10 minutes), it is still a 409 `DELIVERY_CONFLICT` ("moved to another record after assembly"): re-read and re-assemble.
+The owner logs one `climbing-delivery-refused` line per refusal with the record ids. A re-delivery may add new aliases to a
+record it already owns: they are adopted onto it, and aliases are never removed by a later delivery.
+
 From owner 2.6.6 (user decisions 2026-11-20, docs/climbing-core.md "Drawn and same-book parkings"):
 - a PARKING at SKETCH precision (a parking the guide only draws, placed by calibration) needs its drawing as
   `spatial.evidenceIds` in the delivery (422 `sketch_parking_evidence_required`), states no `parkingEstimate` (the owner

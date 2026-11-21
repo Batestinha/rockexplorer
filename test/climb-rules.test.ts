@@ -190,4 +190,11 @@ describe('technical passages a source states (2.8.0)',()=>{
     approach.fields.approachPassages=[passage(approach.evidenceIds[0]!,point(40,60))];expect(refusal(p)).toBe('approach_passage_off_walk');
     approach.fields.approachPassages=[{...passage(approach.evidenceIds[0]!,null),origin:'PERSON'}];expect(refusal(p)).toBe('approach_passage_origin');
   });
+  it('scopes a passage to climbs of the approach\'s sector (2.8.3, "Para as vias 1 e 2 … rapel")',()=>{
+    const p=withApproach(line,'UNVERIFIED',[trace(0,2)]),approach=p.records.at(-1)!;
+    // The fixture's climb ids are not UUIDs; the owner-side test covers a named climb of the sector (approach-passages-gate).
+    const segment=p.records.find(x=>x.fields.kind==='PATH_SEGMENT')!;
+    approach.fields.approachPassages=[{...passage(approach.evidenceIds[0]!,null),climbIds:[segment.id]}];expect(refusal(p)).toBe('approach_passage_climb_scope');
+    approach.fields.approachPassages=[{...passage(approach.evidenceIds[0]!,null),climbIds:[randomUUID()]}];expect(refusal(p)).toBeUndefined();   // owner checks it
+  });
 });

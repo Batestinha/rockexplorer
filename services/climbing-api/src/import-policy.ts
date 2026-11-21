@@ -1,3 +1,4 @@
+import {isProjectGrade} from '../../../dist/climbing/grade-normalize.js';
 import {approachMetres} from '../../../dist/climbing/approach-network.js';
 import type {ClimbingRecord} from '../../../dist/climbing/model.js';
 import type {RecordState} from '../../../dist/climbing/record-state.js';
@@ -95,7 +96,8 @@ export function evaluateImportPolicy(states:ReadonlyMap<string,RecordState>):Imp
     const parent=r.parentId?active.get(r.parentId):undefined;
     if(r.kind==='PITCH'&&parent?.kind!=='ROUTE')note(r,'pitch_without_route');
     if(r.kind==='ROUTE'&&!['CLIFF','SECTOR'].includes(parent?.kind??''))note(r,'route_without_parent');
-    if(r.gradeConversion?.status==='UNRESOLVED')note(r,'route_grade_unresolved',{source:r.gradeConversion.source});
+    // A project's grade is its marker, not an unresolved reading (2026-11-20).
+    if(r.gradeConversion?.status==='UNRESOLVED'&&!isProjectGrade(r.grade))note(r,'route_grade_unresolved',{source:r.gradeConversion.source});
   }
   for(const id of ids){const state=states.get(id)!,r=active.get(id);if(r?.kind==='CLIFF'&&imported(state)&&!of(id,['ROUTE']).some(acceptable))note(r,'cliff_without_routes');}
   // A cliff holding only problems is allowed (problems at a cliff's base) but usually a misread boulder: reported for review.

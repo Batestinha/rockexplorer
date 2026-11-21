@@ -25,6 +25,9 @@ import {retireUnverifiedImports} from './retire-unverified-imports.js';
 import {repairSourceIntegrity} from './repair-source-integrity.js';
 import {repairAccessParents} from './repair-access-parents.js';
 import {approachNetworkFromEnvironment} from './approach-network-client.js';
+import {applyApproachExposureV2,setApproachExposureV2} from './approach-exposure-gate.js';
+import {applyUnnamedApproaches} from './unnamed-approaches.js';
+import {applySnapshotRetainedAliases} from './retained-aliases.js';
 import {summarizeImportFindings} from './import-findings.js';
 import {importFacilities} from './facility-import.js';
 import {resetCorrections} from './reset-corrections.js';
@@ -39,12 +42,16 @@ async function privateInput(path:string,maximum:number){
   try{const st=await fd.stat();if(!st.isFile()||st.size<1||st.size>maximum||(st.mode&0o077)!==0)throw Error('Invalid private input');
     return await fd.readFile('utf8');}finally{await fd.close();}
 }
-const command=z.enum(['reverse-merge','match-identities','preview-guide-access','upgrade-contract-v2','activate-contract-v2','withdraw-source','migrate','import-facilities','approach-terminals','approach-derivations','approach-border-audit','unverified-audit','obsolete-records','repair-unbacked-corrections','convert','plan','backfill','compare','refresh-sector-outlines','refresh-grades','repair-grouping','repair-container-hierarchy','restore-access-metadata','repair-source-access','retire-unverified-imports','repair-source-integrity','repair-access-parents','import-findings','reset-corrections']).parse(process.argv[2]);
+const command=z.enum(['reverse-merge','match-identities','preview-guide-access','upgrade-contract-v2','activate-contract-v2','withdraw-source','migrate','import-facilities','approach-terminals','approach-derivations','approach-border-audit','unverified-audit','obsolete-records','repair-unbacked-corrections','convert','plan','backfill','compare','refresh-sector-outlines','refresh-grades','repair-grouping','repair-container-hierarchy','restore-access-metadata','repair-source-access','retire-unverified-imports','repair-source-integrity','repair-access-parents','import-findings','reset-corrections','approach-placeholder-names','project-routes','archived-twins']).parse(process.argv[2]);
 let pool:pg.Pool|undefined;
 // Operator passes resolve records exactly as the API does: GUIDE_SKETCH estimates only with CLIMBING_SKETCH_PARKINGS on.
 applySketchParkings(process.env);
 // Operator writes keep the same passages gate as the API.
 applyApproachPassages(process.env);
+// Operator writes name unnamed approaches as the API does (#145).
+applyUnnamedApproaches(process.env);
+// Operator snapshots (release identity checks) list aliases as the API does.
+applySnapshotRetainedAliases(process.env);
 try{
   if(command==='convert'){
     const rd=parseLegacyExport(await privateInput(z.string().parse(process.argv[3]),512*1024*1024),'rockdev');
@@ -150,6 +157,22 @@ try{
       // on a mismatch, so a release check can gate on it.
       const audit=await new ClimbingStore(pool).unverifiedAudit();
       console.info(JSON.stringify(audit));if(!audit.ok)process.exitCode=1;
+    }else if(command==='approach-placeholder-names'||command==='project-routes'){
+      // `<repair> preview|rehearse|apply <plan sha256> [readers-checked who@time]` (record-repairs.ts; plan
+      // docs/approach-placeholder-names.md): preview reads, rehearse writes and rolls back with its proof, apply writes the plan.
+      const mode=z.enum(['preview','rehearse','apply']).parse(process.argv[3]);
+      const result=await new ClimbingStore(pool).recordRepair(command,{mode,
+        ...(mode==='apply'?{expectedSha256:z.string().regex(/^[a-f0-9]{64}$/u).parse(process.argv[4])}:{}),
+        ...(process.argv[5]?{readersChecked:z.string().min(3).max(120).parse(process.argv[5])}:{})});
+      const tally=(key:'kind'|'stage')=>result.entries.reduce<Record<string,number>>((o,e)=>(o[e[key]]=(o[e[key]]??0)+1,o),{});
+      console.info(JSON.stringify({...result,kinds:tally('kind'),stages:tally('stage')}));
+    }else if(command==='archived-twins'){
+      // `archived-twins preview|rehearse|apply <plan sha256> <approved who@time>` (archived-twins.ts, 2.8.4): merges each archived
+      // twin into its live twin. preview reads; rehearse merges, proves and rolls back; apply needs the reviewed sha and approval.
+      const mode=z.enum(['preview','rehearse','apply']).parse(process.argv[3]);
+      const result=await new ClimbingStore(pool).archivedTwins({mode,
+        ...(mode==='apply'?{expectedSha256:z.string().regex(/^[a-f0-9]{64}$/u).parse(process.argv[4]),approvedBy:z.string().min(3).max(120).parse(process.argv[5])}:{})});
+      console.info(JSON.stringify(result));
     }else if(command==='obsolete-records'){
       // `obsolete-records preview|apply`: the automatic LEGACY_PIPELINE pass, run once by hand (the flip check's preview).
       const mode=z.enum(['preview','apply']).parse(process.argv[3]);
@@ -161,7 +184,12 @@ try{
       // proven by the change sequence and the mutation count before and after; apply (unscoped) seeds the pass's watermark.
       const mode=z.enum(['preview','apply']).parse(process.argv[3]);
       if(mode==='apply'&&!approachDerivationsEnabled(process.env))throw Error('approach-derivations apply needs CLIMBING_APPROACH_DERIVATIONS=on:readers-checked:<who/when>');
-      const ids=process.argv[4]===undefined?undefined:z.array(z.string().uuid()).min(1).max(64).parse(process.argv[4].split(','));
+      // `--exposure-v2` previews the v2 metrics before the flip (read-only); apply follows CLIMBING_APPROACH_EXPOSURE_V2 only.
+      const v2Preview=process.argv.includes('--exposure-v2'),args=process.argv.slice(4).filter(a=>a!=='--exposure-v2');
+      if(v2Preview&&mode==='apply')throw Error('--exposure-v2 is a preview; apply follows CLIMBING_APPROACH_EXPOSURE_V2');
+      const network=await approachNetworkFromEnvironment((name,maximum)=>privateInput(z.string().parse(process.env[name]),maximum));
+      if(v2Preview)setApproachExposureV2({network});else applyApproachExposureV2(process.env,network);
+      const ids=args[0]===undefined?undefined:z.array(z.string().uuid()).min(1).max(64).parse(args[0].split(','));
       const terrain=await terrainFromEnvironment((name,maximum)=>privateInput(z.string().parse(process.env[name]),maximum));
       const db=pool!,store=new ClimbingStore(db),probe=async()=>(await db.query<{changes:string;mutations:string;records:string}>(`SELECT
         (SELECT coalesce(max(sequence),0)::text FROM climbing.changes) changes,(SELECT count(*)::text FROM climbing.mutations) mutations,
