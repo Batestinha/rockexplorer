@@ -586,10 +586,28 @@ export class ClimbingStore{
       await client.query('COMMIT');return {tag,value:result,timings};
     }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
   }
+  /** 2.8.9 (e7 2026-11-21): ONE parsed graph per change sequence, shared by every assembly-snapshot build at that sequence
+   * (any source). Each build re-read and re-parsed all ~7,900 states (1.5–4.5 s, ~250 MiB transient); after a burst of builds
+   * the process kept that churn as a ~1.2 GiB plateau. The key is the snapshot tag's own graph part, read in the build's
+   * transaction: the newest change sequence plus the alias count and newest alias. Every record write adds a change row
+   * under the climbing write lock and aliases are never reassigned, so an equal key means the same states and aliases.
+   * Only snapshot builds share it; every write still loads its own graph under the lock. The old graph is released before
+   * a new one is parsed, so at most one is held. */
+  private snapshotGraph?:{key:string;states:SourceSnapshot['states'];aliases:SourceSnapshot['aliases']}|undefined;
+  private async sharedSnapshotGraph(client:PoolClient){
+    const sequence=(await client.query('SELECT coalesce(max(sequence),0)::text sequence FROM climbing.changes')).rows[0].sequence as string;
+    const alias=(await client.query("SELECT count(*)::text count,coalesce(max(created_at),'epoch'::timestamptz)::text newest FROM climbing.aliases")).rows[0];
+    const key=sequence+'\0'+alias.count+'\0'+alias.newest;
+    if(this.snapshotGraph?.key===key)return {states:this.snapshotGraph.states,aliases:this.snapshotGraph.aliases,reused:true};
+    this.snapshotGraph=undefined;
+    const {states,aliases}=await this.sourceSnapshot(client);
+    this.snapshotGraph={key,states,aliases};
+    return {states,aliases,reused:false};
+  }
   private async buildAssemblySnapshot(client:PoolClient,sourceId:string){
     {
       const t0=performance.now();
-      const {states,aliases}=await this.sourceSnapshot(client);
+      const {states,aliases,reused}=await this.sharedSnapshotGraph(client);
       const t1=performance.now();
       const selected=new Set([...states].filter(([,state])=>state.record.sources.some(s=>s.sourceId===sourceId)).map(([id])=>id));
       for(const [alias,id] of aliases)if(alias.startsWith(sourceId+':')||alias.includes(':'+sourceId+':'))selected.add(id);
@@ -624,7 +642,7 @@ export class ClimbingStore{
             records??=new Map([...states].map(([id,s])=>[id,s.record]));
             return [{id:r.id,complete:isClimbComplete({...r,media:mediaForRecord(r,records)})}];});})()};
       const t3=performance.now(),ms=(a:number,b:number)=>Math.round(b-a);
-      return {result,timings:{loadMs:ms(t0,t1),closureMs:ms(t1,t2),assembleMs:ms(t2,t3),records:result.records.length,states:states.size}};
+      return {result,timings:{loadMs:ms(t0,t1),closureMs:ms(t1,t2),assembleMs:ms(t2,t3),records:result.records.length,states:states.size,graphReused:reused}};
     }
   }
   async acceptClimb(client:PoolClient,payload:RockSuiteClimbDelivery,released:readonly string[]){

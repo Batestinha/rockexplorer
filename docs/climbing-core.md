@@ -1582,6 +1582,15 @@ stale (409, re-assembly). Now `acceptClimb` keeps the held contribution and its 
 the owner holds for that key apart from the revision (`sameContribution`): fields, evidence, publication, asserted fields,
 unverified marks and withdrawal. The climb head still advances. Rockingest's train 16 also skips such deliveries.
 
+**One parsed graph per change sequence.** Every assembly-snapshot build re-read and re-parsed all ~7,900 states: 1.5–4.5 s
+and ~250 MiB transient each. After a burst of builds the process kept that churn as a plateau of ~1.2 GiB; the same happens
+on r287 and with retained aliases off (25 builds in a throwaway: ~770–805 MiB, kept after a forced GC). Builds at the same
+change sequence now share one parsed graph, for every source. The key is the snapshot tag's graph part, read in the
+build's own transaction: the newest change sequence plus the alias count and newest alias. Every record write adds a
+change row under the climbing write lock, and every alias change comes with record changes, so an equal key means the
+same states and aliases. Writes still load their own graph under the lock. At most one graph is held. The build log line
+says `graphReused`.
+
 No new shape for readers: the apps receive resolved records from the owner, and an older reader accepts the result.
 
 ## The catalog's own maps need no climb-asset receipt — 2026-11-21 (2.8.8, owner only)

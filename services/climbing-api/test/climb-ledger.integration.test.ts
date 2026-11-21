@@ -224,6 +224,19 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
     expect(Number(climb(after))).toBe(Number(climb(before))+1);expect(await head()).toBe(String(changed.revision));
     expect((await store.record(p.climbId,['PUBLIC'])).description).toBe('Later enrichment');
   });
+  // 2.8.9 (e7 2026-11-21): one parsed graph per change sequence, shared by every snapshot build at that sequence.
+  it('shares one parsed graph across snapshot builds until a write moves the change sequence',async()=>{
+    const p=JSON.parse(JSON.stringify(completeDelivery(),(_k,v)=>typeof v==='string'&&['climb','rock','sector','area','region'].includes(v)?'graph-'+v:v)) as RockSuiteClimbDelivery;
+    await ledger.receive(p);
+    const first=await store.assemblySnapshotTagged(p.sourceId),second=await store.assemblySnapshotTagged(p.sourceId);
+    expect(first.timings.graphReused).toBe(false);expect(second.timings.graphReused).toBe(true);
+    expect(JSON.stringify(second.value)).toBe(JSON.stringify(first.value));expect(second.tag).toBe(first.tag);
+    const changed=next(p);changed.records.find(r=>r.id===p.climbId)!.fields.description='Seen after the write';
+    await ledger.receive(changed);
+    const third=await store.assemblySnapshotTagged(p.sourceId);
+    expect(third.timings.graphReused).toBe(false);expect(third.tag).not.toBe(first.tag);
+    expect(third.value.records.find(r=>r.record.id===p.climbId)!.record.description).toBe('Seen after the write');
+  });
   it('keeps issued approach evidence for 30 days unless a delivery used it, and accepts geometry only against it',async()=>{
     const evidence=new ApproachEvidenceLedger(pool),sha=(v:unknown)=>createHash('sha256').update(canonicalJson(v)).digest('hex');
     const from:[number,number]=[-9.4,38.7],to:[number,number]=[-9.3998,38.7003],proofSha256=sha(['no-route',randomUUID()]);
