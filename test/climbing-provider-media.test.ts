@@ -60,10 +60,10 @@ describe('provider media is evidence under owner publication rules',()=>{
 });
 // 2.8.9 (e7 2026-11-21): a guide-map page the catalog provides is shown once, as the provider's (Altos Picos abc1837b).
 describe('a guide-map page the catalog provides is shown once',()=>{
-  const source=(page:number)=>({sourceId:'11111111-1111-4111-8111-111111111111',sourceDocumentId:'22222222-2222-4222-8222-222222222222',
-    mapId:'map-1',page,role:'PAGE' as const,crop:null,order:page});
-  const copy=(id:string,page:number)=>({id,kind:'SOURCE_MAP' as const,assetId:id,revision:1,problemIds:[],provider:'CATALOG' as const,
-    status:'READY' as const,sha256:'a'.repeat(64),byteSize:10,mimeType:'image/jpeg',attribution:'Guide p. '+page+' (original guide map)',source:source(page)});
+  const source=(page:number,mapId='map-1')=>({sourceId:'11111111-1111-4111-8111-111111111111',sourceDocumentId:'22222222-2222-4222-8222-222222222222',
+    mapId,page,role:'PAGE' as const,crop:null,order:page});
+  const copy=(id:string,page:number,mapId='map-1')=>({id,kind:'SOURCE_MAP' as const,assetId:id,revision:1,problemIds:[],provider:'CATALOG' as const,
+    status:'READY' as const,sha256:'a'.repeat(64),byteSize:10,mimeType:'image/jpeg',attribution:'Guide p. '+page+' (original guide map)',source:source(page,mapId)});
   const provided=(id:string,page:number):MediaSnapshotContent['media'][number]=>({...copy(id,page),versionId:null});
   const sector=(media:ReturnType<typeof copy>[])=>ClimbingRecordSchema.parse({id:'guide-sector',revision:1,kind:'SECTOR',name:'Sector',description:'',
     parentId:'area',visibility:'PUBLIC',stage:'DEVELOPMENT_ADVANCED',generated:false,
@@ -74,8 +74,8 @@ describe('a guide-map page the catalog provides is shown once',()=>{
     const state=apply(newHumanRecord(sector([copy('copy-5',5)])),catalog([provided('provider-5',5)]));
     expect(state.record.media.map(m=>m.id)).toEqual(['provider-5']);
   });
-  it('keeps a contributed page the provider does not hold',()=>{
-    const state=apply(newHumanRecord(sector([copy('own-6',6)])),catalog([provided('provider-5',5)]));
+  it('keeps a contributed page the provider does not hold (another map, as Tapada\'s own page 6)',()=>{
+    const state=apply(newHumanRecord(sector([copy('own-6',6,'map-2')])),catalog([provided('provider-5',5)]));
     expect(state.record.media.map(m=>m.id).sort()).toEqual(['own-6','provider-5']);
   });
   it('does not let a copy stand in for a provider page a person suppressed',()=>{
