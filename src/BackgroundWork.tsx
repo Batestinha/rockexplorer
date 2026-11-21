@@ -40,7 +40,8 @@ export function readBackgroundWork(url:string,fetchImpl:typeof fetch,now=Date.no
   const last=byUrl.get(url);if(last&&now-last.at<MIN_POLL_GAP_MS)return last.reading;
   const reading=(async():Promise<BackgroundWorkReading>=>{
     const reply=await fetchImpl(url,{credentials:'same-origin',headers:{accept:'application/json'}});
-    if(reply.status===401||reply.status===403||!reply.ok)return {status:reply.status,unreadable:!reply.ok};
+    if(reply.status===401||reply.status===403)return {status:reply.status,unreadable:false};
+    if(!reply.ok)return {status:reply.status,unreadable:true};
     const parsed=BackgroundWorkSchema.safeParse(await reply.json());
     return parsed.success?{status:reply.status,work:parsed.data}:{status:reply.status,unreadable:true};
   })().catch(():BackgroundWorkReading=>({status:0,unreadable:true}));
