@@ -2,6 +2,7 @@ import type {ReactNode} from 'react';
 import {Button,Descriptions,Space,Tag,Typography} from 'antd';
 import {RopedClimbSchema,RouteStructureSchema,CliffDetailsSchema} from './climbing/roped-model.js';
 import {RouteGradeConversionSchema} from './climbing/route-grades.js';
+import {statedGradeText} from './climbing/route-grade-table.js';
 import {useExplorerLanguage} from './ExplorerProvider.js';
 import {RopedSymbol} from './RopedSymbol.js';
 import {UnverifiedTag} from './UnverifiedPresentation.js';
@@ -29,7 +30,7 @@ export function RopedDetails({item,related=[],onSelect,section='all'}:{item:Item
   ...(typeof roped.ropeLengthMetres==='number'?[{key:'rope',label:t('Rope length'),children:metres(roped.ropeLengthMetres)}]:[]),
   {key:'gear',label:t('Gear'),children:roped.gearNotes||t('Not recorded')},
   ...(section==='all'?[{key:'fa',label:t('First ascent'),children:roped.firstAscent||t('Not recorded')}]:[]),
-  ...(roped.obligatoryGrade?[{key:'obligatory',label:t('Obligatory grade'),children:`${roped.obligatoryGrade.system} ${roped.obligatoryGrade.value}`}]:[]),
+  ...(roped.obligatoryGrade?[{key:'obligatory',label:t('Obligatory grade'),children:statedGradeText(roped.obligatoryGrade,t)}]:[]),
   ...(roped.aidGrade?[{key:'aid',label:t('Aid grade'),children:roped.aidGrade}]:[]),
   ...(roped.seriousness?[{key:'seriousness',label:t('Seriousness / commitment'),children:roped.seriousness}]:[])]:[]),
   ...(cliff?[{key:'height',label:t('Height'),children:metres(cliff.heightMetres)},
@@ -38,7 +39,7 @@ export function RopedDetails({item,related=[],onSelect,section='all'}:{item:Item
   .map(field=>{const path=MARKED[field.key];return path&&fieldVerification({verification},path[0],path[1])?{...field,children:<Space wrap>{field.children}{mark(path[0],path[1])}</Space>}:field;});
  return <section aria-label={t(item.kind==='CLIFF'?'Cliff details':'Route details')}>
   {fields.length?<Descriptions size="small" column={1} items={fields}/>:null}
-  {conversion?<p><Typography.Text type="secondary">{t('Source grade')}: {conversion.source.system} {conversion.source.value}
+  {conversion?<p><Typography.Text type="secondary">{t('Source grade')}: {statedGradeText(conversion.source,t)}
     {conversion.status==='CONVERTED'?` · ${t('Approximate French equivalent')}: ${conversion.french?.value}`:conversion.status==='UNRESOLVED'?` · ${t('Conversion unavailable')}`:''}
   </Typography.Text></p>:null}
   {roped?.equipmentObservations.length?<><Typography.Title level={5}>{t('Equipment observations')} {mark('roped','equipmentObservations')}</Typography.Title>

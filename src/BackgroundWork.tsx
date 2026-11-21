@@ -29,6 +29,24 @@ export type BackgroundTask=z.infer<typeof BackgroundTaskSchema>;
 
 /** Polling stays cheap: each poll ends in the applications' activity projections. */
 const VISIBLE_MS=30_000,OPEN_MS=10_000,MAX_BACKOFF_MS=300_000;
+/** One read per address at a time, shared by every chip and every remount (11-21: RockDB sent two reads 13-51 ms apart on
+ * each page load as its header remounted the chip). A read started less than MIN_POLL_GAP_MS ago is reused, in flight or
+ * finished; a later one reads again. Kept per fetch implementation, so each test's fetch has its own. */
+export const MIN_POLL_GAP_MS=5_000;
+export type BackgroundWorkReading={status:number;work?:BackgroundWork|undefined;unreadable?:boolean|undefined};
+const readings=new WeakMap<typeof fetch,Map<string,{at:number;reading:Promise<BackgroundWorkReading>}>>();
+export function readBackgroundWork(url:string,fetchImpl:typeof fetch,now=Date.now()):Promise<BackgroundWorkReading>{
+  let byUrl=readings.get(fetchImpl);if(!byUrl){byUrl=new Map();readings.set(fetchImpl,byUrl);}
+  const last=byUrl.get(url);if(last&&now-last.at<MIN_POLL_GAP_MS)return last.reading;
+  const reading=(async():Promise<BackgroundWorkReading>=>{
+    const reply=await fetchImpl(url,{credentials:'same-origin',headers:{accept:'application/json'}});
+    if(reply.status===401||reply.status===403)return {status:reply.status,unreadable:false};
+    if(!reply.ok)return {status:reply.status,unreadable:true};
+    const parsed=BackgroundWorkSchema.safeParse(await reply.json());
+    return parsed.success?{status:reply.status,work:parsed.data}:{status:reply.status,unreadable:true};
+  })().catch(():BackgroundWorkReading=>({status:0,unreadable:true}));
+  byUrl.set(url,{at:now,reading});return reading;
+}
 const ATTENTION=new Set(['failed','blocked','interrupted','expired','rolled_back']);
 const WAITING=new Set(['waiting','retrying','paused','deferred']);
 
@@ -65,14 +83,9 @@ export function BackgroundWorkChip({source,endpoint='/platform-api/v1/background
     timer.current=setTimeout(poll,wait);
   },[]);
   const poll=useCallback(async()=>{
-    try{
-      const reply=await (fetchImpl??fetch)(`${endpoint}?source=${encodeURIComponent(source)}`,{credentials:'same-origin',headers:{accept:'application/json'}});
-      if(reply.status===401||reply.status===403){setHidden(true);return;}
-      if(!reply.ok)throw Error(String(reply.status));
-      const parsed=BackgroundWorkSchema.safeParse(await reply.json());
-      if(!parsed.success)throw Error('unreadable');
-      failures.current=0;setHidden(false);setWork(parsed.data);
-    }catch{failures.current=Math.min(failures.current+1,8);}
+    const reading=await readBackgroundWork(`${endpoint}?source=${encodeURIComponent(source)}`,fetchImpl??fetch);
+    if(reading.status===401||reading.status===403){setHidden(true);return;}
+    if(reading.work){failures.current=0;setHidden(false);setWork(reading.work);}else failures.current=Math.min(failures.current+1,8);
     schedule(()=>void poll());
   },[endpoint,fetchImpl,schedule,source]);
   useEffect(()=>{
