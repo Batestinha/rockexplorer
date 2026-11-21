@@ -7,6 +7,7 @@ import {ClimbingRecordSchema,assertClimbingGraph,type ClimbingRecord} from '../s
 import {newHumanRecord,newSourceRecord,contribute,editRecord,resolveRecordState,mergeRecordStates,type RecordState} from '../src/climbing/record-state.js';
 import {completePhysicalHierarchy} from '../src/climbing/automatic-hierarchy.js';
 import {resolveSourceFields} from '../src/climbing/source-resolution.js';
+import {assertImportedBoundaries} from '../src/climbing/imported-boundaries.js';
 import {routeSummary} from '../src/climbing/roped-records.js';
 import {ClimbingExplorerIndex} from '../src/climbing/explorer.js';
 import {TopoPublicationV2Schema} from '../src/climbing/topo-publication.js';
@@ -97,6 +98,27 @@ it('uses publication dates per stated field and preserves a tied prior baseline'
   expect(resolveSourceFields([older,newer],fields).fields).toMatchObject({name:'Newer',description:'Old description'});
   const tied={...older,publicationDate:newer.publicationDate};
   expect(resolveSourceFields([newer,tied],older.fields)).toMatchObject({fields:{name:'Older'},unresolved:expect.arrayContaining(['name'])});
+});
+it('resolves a container boundary and its footprint from one claim (2.8.7, source_boundary_basis_mismatch)',()=>{
+  const {id:_,revision:__,...fields}=record('s','SECTOR');
+  const square={type:'Polygon' as const,coordinates:[[[-9.49,38.78],[-9.48,38.78],[-9.48,38.79],[-9.49,38.79],[-9.49,38.78]]]};
+  const container=(basis:'GUIDEBOOK'|'UNKNOWN')=>({schemaVersion:1 as const,neighbourEvidenceIds:['n'],
+    boundary:{basis,evidenceIds:basis==='GUIDEBOOK'?['b']:[]},guideMaps:{status:'PRESENT' as const,mapIds:['m']}});
+  const outlined={key:'guide',publicationDate:'2010',fields:{...fields,container:container('GUIDEBOOK'),spatial:{...fields.spatial,footprint:square,evidenceIds:['b']}}};
+  // A newer reading restates only the position: its spatial wins, and before 2.8.7 the outline was lost beside a GUIDEBOOK boundary.
+  const located={key:'web',publicationDate:'2024',fields:{...fields,spatial:{...fields.spatial,
+    point:{type:'Point' as const,coordinates:[-9.485,38.785] as [number,number]},precision:'APPROXIMATE' as const,evidenceIds:['p']}}};
+  const a=resolveSourceFields([outlined,located],fields).fields;
+  expect(a.container?.boundary.basis).toBe('GUIDEBOOK');expect(a.spatial.footprint).toEqual(square);
+  expect(a.spatial.point?.coordinates).toEqual([-9.485,38.785]);
+  expect(()=>assertImportedBoundaries([{...a,id:'s',revision:1} as ClimbingRecord])).not.toThrow();
+  // A newer reading states an UNKNOWN boundary: it does not borrow the older claim's outline.
+  const unknown={key:'web',publicationDate:'2024',fields:{...fields,container:container('UNKNOWN')}};
+  const b=resolveSourceFields([outlined,unknown],fields).fields;
+  expect(b.container?.boundary.basis).toBe('UNKNOWN');expect(b.spatial.footprint).toBeNull();
+  expect(()=>assertImportedBoundaries([{...b,id:'s',revision:1} as ClimbingRecord])).not.toThrow();
+  // One claim stating both resolves exactly as it states them.
+  expect(resolveSourceFields([outlined],fields).fields.spatial.footprint).toEqual(square);
 });
 it('does not turn a newer partial source into erasure and preserves unknown-date conflicts',()=>{
   const {id:_,revision:__,...fields}=record('p','PROBLEM');

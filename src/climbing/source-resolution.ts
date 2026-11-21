@@ -82,6 +82,15 @@ export function resolveSourceFields(claims:readonly Claim[],previous:RecordField
       }
     }
   }
+  // A container's boundary and the record's footprint are one source assertion (2.8.7, e7 2026-11-21: Serra da Freita's
+  // source_boundary_basis_mismatch). The footprint follows the claim the container was selected from, as sections follow
+  // their line: a GUIDEBOOK boundary never loses its outline to another claim's spatial, and an UNKNOWN one never borrows one.
+  const containerClaims=claims.filter(c=>states(c,'container'));
+  if(containerClaims.length&&fields.spatial){
+    const paired=select(containerClaims,previous.container,c=>c.fields.container).selected;
+    const footprint=paired?.fields.spatial?.footprint??null;
+    if(paired&&!same(fields.spatial.footprint??null,footprint))fields.spatial={...fields.spatial,footprint};
+  }
   // Characteristics are independently stated fields. A newer rock type cannot
   // erase an older source's quality merely by replacing the array container.
   const characteristicKeys=new Set(claims.flatMap(c=>c.fields.characteristics.map(value=>value.key)));
