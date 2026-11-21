@@ -42,6 +42,9 @@ services:
     security_opt: [apparmor=topomare-rockexplorer, no-new-privileges:true]
     pids_limit: 160
     mem_limit: 2048m  # r2101 (e7 2026-11-21): 1.5 -> 2 GiB; the JS heap stays capped at 1024 MiB
+    # r2110 (e7 2026-11-21): no swap for the API. Host reclaim paged its cold V8 pages out and back in (~40 MiB/min on the
+    # root disk) far below its limit; the bounded graph (heap 1024, at most one held graph) fits in 2 GiB.
+    memswap_limit: 2048m
     cpus: 2
     tmpfs: ["/tmp:rw,noexec,nosuid,nodev,size=64m,mode=1777"]
     environment:
