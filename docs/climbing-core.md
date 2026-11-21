@@ -1564,6 +1564,20 @@ by 18 m with every rating UNKNOWN. Praia da Adraga's guide gives the parking and
      Arribas Direitas, Praia da Aroeira and Praia da Adraga, on desktop and phone.
 - **Rollout.** Core, owner and the apps' vendoring; no migration.
 
+## Shared panel wording — 2026-11-21 (2.8.6)
+
+UI only, no owner change. It is based on 2.8.5, so the package is a superset of what the owner runs.
+
+- **Grade and quality rows.** With nothing recorded, the row reads "Grau Não registado" once. The status tag is shown only when
+  the value comes from somewhere (consensus, provisional, source, starting grade, scale unknown). Until now, both apps read
+  "Grau Não registado [Não registado]" (11-21 browser check).
+- **Portuguese.** Strings the shared UI picks by a condition now have the core's Portuguese, for example
+  `t(failed?'Topo processing failed':'Original topo · processing incomplete')`, panel states, search and thematic-layer
+  messages. The coverage test reads both literal branches of t()'s first argument; a default after `??` is a map key, not a key.
+- **Explorer media.** `ExplorerMedia` names `GUIDE_DRAWING`, every kind the explorer item carries. A drawing is ordered after
+  topos and never has a topo presentation, so an application no longer drops drawings by hand to narrow an item's media.
+- **Rollout.** Vendor into RockDB and Rockdev; no flags, no migration.
+
 ## Delivery identity guards — 2026-11-21 (2.8.4)
 
 Owner-side only; no record shape changes and readers need nothing new. Serra da Freita's two climbs (2026-11-21) were

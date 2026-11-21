@@ -56,4 +56,10 @@ describe('original guide maps on a place\'s Overview',()=>{
     expect(orderedExplorerMedia([map,topo]).map(item=>item.id)).toEqual(['t','m']);
     expect(presentationForMedia(map,{documentId:'m',revisionId:null,sha256:'a'.repeat(64),routes:[]})).toBeUndefined();
   });
+  it('takes a guide drawing as explorer media: after topos, never a topo presentation (2.8.6)',()=>{
+    const drawing={id:'d',kind:'GUIDE_DRAWING' as const,status:'READY' as const,sha256:'c'.repeat(64),revisionId:null,attribution:'Guide, p. 7'};
+    const topo={...drawing,id:'t',kind:'TOPO' as const};
+    expect(orderedExplorerMedia([drawing,topo]).map(item=>item.id)).toEqual(['t','d']);
+    expect(presentationForMedia(drawing,{documentId:'d',revisionId:null,sha256:'c'.repeat(64),routes:[]})).toBeUndefined();
+  });
 });

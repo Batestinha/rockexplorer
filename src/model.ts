@@ -76,8 +76,10 @@ export const TopoPresentationSchema=z.union([TopoPresentationV1Object,TopoPresen
 });
 export type TopoPresentation=z.infer<typeof TopoPresentationSchema>;
 
-/** Explorer item media. A guide's own map (SOURCE_MAP, owner schema 14) is ordered after topos and never has a topo presentation. */
-export type ExplorerMedia={id:string;kind:'PHOTO'|'TOPO'|'SOURCE_MAP';status:'READY'|'PENDING';sha256:string|null;revisionId:string|null;attribution:string};
+/** Explorer item media, every kind the explorer item carries. A guide's own map (SOURCE_MAP, owner schema 14) and a guide's drawn
+ * topo shown read-only (GUIDE_DRAWING, 2.8.0) are ordered after topos and never have a topo presentation (2.8.6: the kind was
+ * missing here, so an application narrowing an explorer item's media had to drop drawings by hand). */
+export type ExplorerMedia={id:string;kind:'PHOTO'|'TOPO'|'SOURCE_MAP'|'GUIDE_DRAWING';status:'READY'|'PENDING';sha256:string|null;revisionId:string|null;attribution:string};
 export function orderedExplorerMedia<T extends ExplorerMedia>(media:readonly T[],order:readonly string[]=[]):T[]{
   const rank=new Map(order.map((id,index)=>[id,index]));
   return [...media].sort((a,b)=>Number(b.kind==='TOPO')-Number(a.kind==='TOPO')||
