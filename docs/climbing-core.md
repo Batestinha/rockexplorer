@@ -1579,9 +1579,14 @@ a parking would have been accepted, duplicating its places.
 - Operator `archived-twins preview|rehearse|apply <sha> <who@time>` (`archived-twins.ts`): an archived place still holding a
   source's aliases beside a live place of the same kind, name and parent from that source is merged INTO the live one with
   the owner's identity merge (aliases, contributions and references move; recorded in identity_merges, reversible). Only
-  this pass may merge an archived source. Rock placeholders, parkings, twins with person work and ambiguous twins are left
-  for a person. Rehearse proves: only the pairs and their referrers revised, no alias left on an archived twin, archived
-  stays archived, every live twin shows exactly what it showed; then rolls back.
+  this pass may merge an archived source. Rock placeholders, parkings, twins with person work (a correction on the archived
+  twin, or on the live one when photos move), rocks more than 50 m apart and ambiguous twins are left
+  for a person. 2.8.5 (e7 in the user's stead, 2026-11-21): photos people took in Rockdev on an archived twin (BLOCO 4/6,
+  invisible since it was archived) move to the live twin when the two are the same rock: same name and parent, within 10 m
+  when both positions are known (the archived one's from its newest contribution), no person correction on either. Each
+  pair runs under its own savepoint and stays only when it proves out: only the pair and its referrers revised, no alias
+  left on the archived twin, archived stays archived, and the live twin changes only by the added photos (and their order);
+  otherwise that pair waits. Rehearse rolls everything back; apply commits the pairs that proved out.
 - A delivered alias owned by another record is a named refusal, `delivered_alias_owned_elsewhere`, no longer a 409.
   Rockingest re-assembled 409s every 45–70 s; it holds 422s. A race stays a 409 (e7): the alias row created, or its
   record a MERGE target, after the assembly completed less 10 minutes.

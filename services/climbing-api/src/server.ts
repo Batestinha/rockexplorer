@@ -236,14 +236,16 @@ export function createClimbingServer(input:{store:CoreStore;authorization:Author
     // Single flight (2.8.4): each build loads the whole graph (~350 MiB for ~1.6 s), so builds run one at a time instead of
     // stacking; tag checks and cached answers stay concurrent. A request that waited answers from the cache when the build
     // ahead of it produced its tag.
-    const queued=performance.now(),turn=snapshotBuilds.then(async()=>{
+    const queued=performance.now();let turnStarted=queued;
+    const turn=snapshotBuilds.then(async()=>{turnStarted=performance.now();
       const ready=responses.get(key+tag);if(ready!==undefined)return {ready};
       const built=await store.assemblySnapshotTagged!(sourceId),serializing=performance.now(),value=JSON.stringify(built.value);
       responses.deletePrefix(key);responses.set(key+built.tag,value);
       return {built,value,serializeMs:Math.round(performance.now()-serializing)};
     });
     snapshotBuilds=turn.catch(()=>undefined);
-    const outcome=await turn,waitedMs=Math.round(performance.now()-queued);
+    // waitedMs: time queued behind another build (2.8.5; 2.8.4 logged queue + build).
+    const outcome=await turn,waitedMs=Math.round(turnStarted-queued);
     if('ready' in outcome){log({outcome:'cached',bytes:Buffer.byteLength(outcome.ready),waitedMs});return json(reply,outcome.ready);}
     const {built,serializeMs}=outcome;body=outcome.value;
     // One body per source (set inside the build turn): a newer one replaces the last.

@@ -86,11 +86,24 @@ describe('rocks and archived twins (Cabo Placa Deitada, e7 2026-11-21)',()=>{
     const unnamedLive=place('BOULDER','Unnamed boulder',sector),unnamedGone=archive(place('BOULDER','Unnamed boulder',sector));
     const prime=archive(place('BOULDER',"Boulder I'",sector)),plain=place('BOULDER','Boulder I',sector);
     const corrected:RecordState={...archive(place('SECTOR','Praia',null)),corrections:{description:'x'}},praia=place('SECTOR','Praia',null);
+    const photos=(n:number)=>[{provider:'ROCKDEV',placeId:'p',revision:'1',assetIds:['a'],
+      media:Array.from({length:n},(_,i)=>({id:`photo-${i}`,kind:'PHOTO'}))}] as unknown as NonNullable<RecordState['providerMedia']>;
+    // BLOCO 6: people's photos on the archived twin of the same rock (4 m apart) move to the live one.
+    const photographed:RecordState={...archive(place('BOULDER','BLOCO 6',sector,{point:at(0)})),providerMedia:photos(2)};
+    const bloco=place('BOULDER','BLOCO 6',sector,{point:at(0.00005)});
+    // BLOCO 4: the live twin carries a person's correction, so its photos wait. BLOCO 9: 26 m apart, not the same rock.
+    const photographed4:RecordState={...archive(place('BOULDER','BLOCO 4',sector,{point:at(0)})),providerMedia:photos(1)};
+    const bloco4:RecordState={...place('BOULDER','BLOCO 4',sector,{point:at(0)}),corrections:{description:'Bloco alto.'}};
+    const photographed9:RecordState={...archive(place('BOULDER','BLOCO 9',sector,{point:at(0)})),providerMedia:photos(1)};
+    const bloco9=place('BOULDER','BLOCO 9',sector,{point:at(0.0003)});
     const twinA=place('AREA','Ursa',null),twinB=place('AREA','Ursa',null),goneArea=archive(place('AREA','Ursa',null));
-    const states=graph(live,gone,unnamedLive,unnamedGone,prime,plain,corrected,praia,twinA,twinB,goneArea);
+    const states=graph(live,gone,unnamedLive,unnamedGone,prime,plain,corrected,praia,twinA,twinB,goneArea,photographed,bloco,
+      photographed4,bloco4,photographed9,bloco9);
     const plan=planArchivedTwins(states,new Map([[`climbing_ingest:${SRC}:legacy`,gone.record.id],[gone.record.id,gone.record.id]]));
-    expect(plan.pairs).toEqual([expect.objectContaining({sourceId:gone.record.id,targetId:live.record.id,kind:'CLIFF',source:SRC,aliases:2})]);
-    expect(plan.excluded).toEqual({placeholder:1,personWork:1,ambiguous:1});
+    expect(plan.pairs).toEqual([
+      expect.objectContaining({sourceId:photographed.record.id,targetId:bloco.record.id,kind:'BOULDER',photos:2,metres:4.3}),
+      expect.objectContaining({sourceId:gone.record.id,targetId:live.record.id,kind:'CLIFF',source:SRC,aliases:2,photos:0,metres:null})]);
+    expect(plan.excluded).toEqual({placeholder:1,personWork:2,ambiguous:1,apart:1});
   });
 });
 
