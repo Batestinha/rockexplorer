@@ -9,12 +9,13 @@ import {fieldVerification,type Verification} from './climbing/unverified.js';
 const labels={CONSENSUS:'Community consensus',PROVISIONAL:'Provisional community result',SOURCE:'Source',CREATION:'Starting grade',UNSCALED:'Source scale unknown',NONE:'Not recorded'};
 export function RatingDetails({ratings,verification}:{ratings:ResolvedRatings|undefined;verification?:Verification|undefined}){
   const {t}=useExplorerLanguage();if(!ratings)return null;
+  const qualityOrigin=ratings.quality.status==='UNSCALED'?'SOURCE':ratings.quality.status;
   return <section className="rockexplorer-ratings" aria-label={t('Grade and quality')}>
     <div><strong>{t('Grade')}</strong> {ratings.grade.value?<GradeChip grade={ratings.grade.value.value}/>:t('Not recorded')}
       {ratings.grade.status!=='NONE'?<Tag>{t(labels[ratings.grade.status])}</Tag>:null}<UnverifiedTag entry={fieldVerification({verification},'grade')}/>{ratings.grade.voters?<small>{t('{count} votes',{count:ratings.grade.voters})}</small>:null}</div>
     <div><strong>{t('Quality')}</strong> {ratings.quality.value!==null?`${Number(ratings.quality.value.toFixed(2))} / 3`:
       ratings.quality.status==='UNSCALED'?`${ratings.quality.baseline!.stars} · ${t('scale unknown')}`:t('Not recorded')}
-      {ratings.quality.status!=='NONE'?<Tag>{t(labels[ratings.quality.status==='UNSCALED'?'SOURCE':ratings.quality.status])}</Tag>:null}<UnverifiedTag entry={fieldVerification({verification},'characteristics','QUALITY')}/>{ratings.quality.voters?<small>{t('{count} votes',{count:ratings.quality.voters})}</small>:null}</div>
+      {ratings.quality.status!=='NONE'?<Tag>{t(labels[qualityOrigin])}</Tag>:null}<UnverifiedTag entry={fieldVerification({verification},'characteristics','QUALITY')}/>{ratings.quality.voters?<small>{t('{count} votes',{count:ratings.quality.voters})}</small>:null}</div>
     {ratings.grade.everEstablished&&ratings.grade.baseline?<Typography.Text type="secondary">{t('Starting/source grade')}: {ratings.grade.baseline.value}</Typography.Text>:null}
   </section>;
 }
