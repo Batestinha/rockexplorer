@@ -11,6 +11,7 @@ import {RockdevGeospatialDeploymentManifestSchema} from '../publish-geospatial-m
 import {prepareOutdoorDeployment,OutdoorBuildReceiptSchema,NavigationBuildReceiptSchema} from '../prepare-outdoor-deployment.js';
 import {prepareAuthorityRouteDeployment} from '../prepare-authority-route-deployment.js';
 import {activateGeographicSnapshot} from '../activate-geographic-snapshot.js';
+import {approachNetworkReleaseId} from '../approach-network-artifacts.js';
 import {importGeologyDataRelease,activateGeologyDataRelease} from '../../services/geography-api/src/published-geology-service.js';
 import {DiscoveryArtifactStore} from '../../services/geography-api/src/discovery-artifact-store.js';
 import {replaceRefreshArchive} from './refresh-map-manifest.js';
@@ -64,7 +65,7 @@ export async function prepareDatasetPublication(pool:pg.Pool,claim:BuildClaim,ro
       ready.coverage.receipt.implementationSha256!==(await fileBinding(new URL('../extract-geographic-search.py',import.meta.url).pathname)).sha256)
       throw Error('Prepared geographic snapshot uses a different implementation');
     activation.geographic={snapshotId:ready.snapshot_id,sourceSha256:outdoor.source.sourceSha256,expectedPreviousSnapshotId:current.snapshot_id,
-      approachReleaseId:'osm-pedestrian-'+outdoor.source.sourceSha256.slice(0,24)+'-v1'};
+      approachReleaseId:approachNetworkReleaseId(outdoor.source.sourceSha256)};
     rollback.geographic={snapshotId:current.snapshot_id,sourceSha256:current.source_sha256,expectedPreviousSnapshotId:ready.snapshot_id,
       approachReleaseId:approach.network_release_id,approachSourceSha256:previousApproach.source.sha256};
   }else if(claim.key.startsWith('routes-')){

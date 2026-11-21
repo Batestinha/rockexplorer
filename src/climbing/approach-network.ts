@@ -17,8 +17,13 @@ const walkingHighways=new Set(['path','footway','steps','pedestrian','bridleway'
   'living_street','residential','service','unclassified','tertiary','secondary','primary',
   'tertiary_link','secondary_link','primary_link']);
 const prohibited=new Set(['no','private','use_sidepath']);
+/** OSM's own precedence: the more specific `foot` overrides `access` (2.11.0, Baía Assentiz: way 634101868 is
+ * access=private + foot=yes; Valhalla walks it, the pinned network dropped it). Keep identical to geography-contracts:
+ * shards built with this rule (network algorithm V2) validate only against it. */
+const footAllowed=new Set(['yes','designated','permissive','destination','official']);
 export function pedestrianDirection(tags:Record<string,string>):'BOTH'|'FORWARD'|'BACKWARD'|undefined{
-  if(!walkingHighways.has(tags.highway??'')||tags.area==='yes'||prohibited.has(tags.access??'')||prohibited.has(tags.foot??''))return undefined;
+  if(!walkingHighways.has(tags.highway??'')||tags.area==='yes'||prohibited.has(tags.foot??'')||
+    prohibited.has(tags.access??'')&&!footAllowed.has(tags.foot??''))return undefined;
   let forward=!prohibited.has(tags['foot:forward']??''),backward=!prohibited.has(tags['foot:backward']??'');
   if(['yes','1','true'].includes(tags['oneway:foot']??''))backward=false;
   if(tags['oneway:foot']==='-1')forward=false;
