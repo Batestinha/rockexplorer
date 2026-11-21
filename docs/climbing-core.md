@@ -1595,9 +1595,10 @@ Learning and LiDAR need nothing new: placement learning labels only placed rocks
   wall (e7, 2026-11-21).
 - Such a delivered walk is never EXTENDED: it keeps its own end, nothing is stored (outcome `OWN_END`, finding
   `SECTOR_WITHOUT_BORDER`), the owner's extension is retired, and Valhalla is not asked.
+- An end marked short (UNREACHED) was measured against that same partial hull ("ends 363 m from the sector", Espinhaço's Baieta
+  walks): from owner r291 it keeps its own end too, with no label (e7, 2026-11-21).
 - These stay as they are:
   - a cut where a walk crosses the hull (it ends where its rocks begin, the user's 11-19 rule);
-  - an end already marked short (UNREACHED: a real finding);
   - a start inside;
   - walks people drew in Rockdev;
   - any walk whose extension people adopted.

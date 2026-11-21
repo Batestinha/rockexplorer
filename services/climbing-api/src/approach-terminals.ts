@@ -158,9 +158,9 @@ export async function planApproachTerminals(graph:ReadonlyMap<string,RecordState
     const end=lines.at(-1)!.at(-1)!,mine=new Set(approach.segmentIds);
     let computed:ComputedTerminal&{extensionSections?:ApproachSection[]},valhalla:ImportedAnswer['valhalla'],finding:ImportedFinding|null=null;
     // 2.9.0 (e7 2026-11-21, Espinhaço): a sector with no border of its own is drawn round whatever of it has been delivered,
-    // so a delivered walk is never EXTENDED to that hull: it keeps its own end (no stored end) and an owner extension is
-    // retired. A cut where it crosses the hull, an end marked short (UNREACHED) and a start inside stay as they are; walks
-    // people drew in Rockdev keep today's rule. Not when people adopted part of an extension (their segments stay).
+    // so a delivered walk that stops short of that hull is neither EXTENDED to it nor marked short (UNREACHED): it keeps its
+    // own end (no stored end) and an owner extension is retired. A cut where it crosses the hull and a start inside stay as
+    // they are; walks people drew in Rockdev keep today's rule. Not when people adopted part of an extension.
     const keepsOwnEnd=imported&&!sectorHasOwnBorder(sector.record)&&!adopted.length&&!joins.length;
     const keepOwnEnd=()=>{
       const pending=new Map<string,RecordState>(),retired=legacy&&!adopted.includes(legacy)?legacy:extensionId;
@@ -174,7 +174,9 @@ export async function planApproachTerminals(graph:ReadonlyMap<string,RecordState
       entries.push({approachId:approach.id,sectorId:approach.sectorId!,outcome:'OWN_END',route:null,gapMetres:null,extensionId:null,
         changed:pending.size>0,adopted,imported:true,finding:'SECTOR_WITHOUT_BORDER',before:beforeOf(previous)});
     };
-    if(keepsOwnEnd&&previous?.outcome!=='UNREACHED'){
+    // An end marked short is measured against that same partial hull ("ends 363 m from the sector", Espinhaço's Baieta
+    // walks, e7 2026-11-21), so it keeps its own end too: no label, no stored end.
+    if(keepsOwnEnd){
       const base=computeApproachTerminal(lines,outline.footprint,{trails:[]});
       if(base.terminal.outcome!=='STARTS_INSIDE'&&base.terminal.gapMetres!==null){keepOwnEnd();continue;}
     }
@@ -185,7 +187,7 @@ export async function planApproachTerminals(graph:ReadonlyMap<string,RecordState
         gapMetres:previous!.gapMetres===null?null:Math.round(previous!.gapMetres*10)/10,extensionId:previous!.extensionId,changed:false,adopted,
         imported,finding:previous!.outcome==='UNREACHED'?'NO_ROUTE_BEYOND_BOUND':null,before:beforeOf(previous)});continue;}
       ({computed,valhalla,finding}=answer);
-      if(keepsOwnEnd&&computed.terminal.outcome==='EXTENDED'){keepOwnEnd();continue;}
+      if(keepsOwnEnd&&(computed.terminal.outcome==='EXTENDED'||computed.terminal.outcome==='UNREACHED')){keepOwnEnd();continue;}
     }else{
       const nearby=trails.filter(t=>!mine.has(t.id)&&near(t.box,end,APPROACH_TERMINAL_TRAIL_SNAP_METRES+1)).map(t=>t.line);
       let sections:ApproachSection[]=[];
