@@ -8,6 +8,11 @@ export const ROUTE_GRADE_TABLE_VERSION='uiaa-scales-table-1d.v1';
 export const ROUTE_GRADE_TABLE_SOURCE='https://www.theuiaa.org/documents/sport/THE-SCALES-OF-DIFFICULTY-IN-CLIMBING_p1b.pdf';
 export const ROUTE_GRADE_SYSTEMS=['FRENCH','YDS','UIAA','BRITISH_TECH','BRITISH_ADJECTIVAL','EWBANK','SAXON','FINNISH','NORWEGIAN','BRAZILIAN'] as const;
 export type RouteGradeSystem=typeof ROUTE_GRADE_SYSTEMS[number];
+/** How a source's grading system is named (11-21: a route printed "Grau da fonte: FRENCH V+", the system's key). Proper names
+ * (YDS, UIAA, Ewbank) are their own label; anything unknown is shown as given. */
+export const ROUTE_GRADE_SYSTEM_LABELS:Record<RouteGradeSystem,string>={FRENCH:'French',YDS:'YDS',UIAA:'UIAA',BRITISH_TECH:'British technical',
+  BRITISH_ADJECTIVAL:'British adjectival',EWBANK:'Ewbank',SAXON:'Saxon',FINNISH:'Finnish',NORWEGIAN:'Norwegian',BRAZILIAN:'Brazilian'};
+export function routeGradeSystemLabel(system:string):string{return (ROUTE_GRADE_SYSTEM_LABELS as Record<string,string>)[system]??system;}
 // French | YDS | UIAA | Saxon | Ewbank | Finnish | Norwegian | Brazilian
 const rows=[
   '1|5.2|I|I||||Isup',
