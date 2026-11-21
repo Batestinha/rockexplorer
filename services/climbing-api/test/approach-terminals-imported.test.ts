@@ -165,13 +165,14 @@ describe('a sector with no border of its own',()=>{
     apply(graph,plan.changed);
     expect((await planApproachTerminals(graph,outlines,router)).changed.size).toBe(0);
   });
-  it('keeps a cut where the walk crosses the hull, and an end already marked short',async()=>{
+  it('keeps a cut where the walk crosses the hull; an end marked short keeps its own end instead',async()=>{
     const crossing=borderlessWith([[-9.003,Y],[-9.0002,Y],[-9.0001,38.7004]]);
     expect((await planApproachTerminals(crossing.graph,crossing.outlines,undefined)).entries[0]).toMatchObject({outcome:'CROSSED'});
     const short=sectorWith(shortWalk(-9.0015)),outside=valhalla('OUTSIDE');
     apply(short.graph,(await planApproachTerminals(short.graph,short.outlines,outside.router)).changed);
     withoutBorder(short.graph,short.sector);
     const again=await planApproachTerminals(short.graph,short.outlines,outside.router);
-    expect(again.entries[0]).toMatchObject({outcome:'UNREACHED',changed:false});
+    expect(again.entries[0]).toMatchObject({outcome:'OWN_END',changed:true,before:{outcome:'UNREACHED',extension:false}});
+    expect(again.changed.get(short.approaches[0]!)!.record.approachTerminal).toBeUndefined();expect(outside.calls).toHaveLength(1);
   });
 });
