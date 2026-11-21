@@ -1593,6 +1593,54 @@ Baieta (e7 and ingestion quality, 2026-11-21). An APPROACH may now name those ro
   its point with the 15 m margin), instead of a sector hull.
 - Then Rockingest fills `rockIds` from its name resolution.
 
+## Route stubs, rules 7, network V2 — 2026-11-21 (2.11.0, owner r2110)
+
+The user, on Altos Picos: "you could take existing trails to much closer and only then is no route truthful". The walk
+was a 388 m dashed straight line beside the OSM paths. Its guide end lay 88 m from any walkable way, so Valhalla answered
+171 at the 10 m alignment radius, and the whole walk became a NO_ROUTE connector. Valhalla now routes as much of a walk
+as the network allows, and only the off-network remainder is unverified.
+
+**Route evidence with stubs.**
+- A route request may opt in with `route.stubs: true`. The owner passes it on only while `CLIMBING_ROUTE_STUBS` is on,
+  which happens after the readers check, since older readers would draw a stub as a plain connector.
+- On a 171 at the alignment radius, geography asks again with each end snapped to its nearest walkable way
+  (`search_cutoff` 150 m, no radius).
+- The answer is ROUTED with `stubs: {from, to}` in metres. A snap leg of 10 m or less stays inside the mapped line, as
+  before (user, 11-19: short joins stay).
+- Guards, in `ROUTE_STUB_*` / `routeStubsAcceptable`. Each falls back to today's NO_ROUTE 171:
+  - a stub over 150 m (sea, islands);
+  - stubs totalling half the straight distance or more (the network doesn't carry the walk);
+  - a route longer than 2× the straight distance plus 200 m (another valley's path).
+- A failed second call is unavailable, never a result.
+
+**Rules 7.**
+- A ROUTED connector may be [stub] + one OSM section + [stub], each stub a straight two-point estimated connector.
+- The owner checks that split exactly against its ledger receipt.
+- Readers draw a stub inside a ROUTED connector dashed, as "Não verificado", and the mapped part as the walking path
+  from OpenStreetMap via Valhalla.
+- Rules 7 only relaxes rules 6, so 5, 6 and 7 are accepted.
+
+**The terminal pass (owner).**
+- A delivered walk ending in a route stub, on a sector with its own border, follows its mapped path as far as that path
+  brings it toward the sector.
+- When the path passes nearer the outline than the stub's unverified remainder does, the walk is cut at the path's point
+  nearest the outline (`walkNearestToOutline`) and finished straight to the border from there.
+- On the real Altos fixture that's ~19 m dashed instead of the 88 m stub.
+- On a sector with no border of its own, the stub runs to the sector's point (OWN_END).
+- The owner's own extensions don't opt into stubs yet; that's a follow-up.
+
+**Network V2.**
+- The pinned pedestrian network dropped every access=no|private way even with foot=yes|designated|permissive, while
+  Valhalla walks them. Examples: Cabo da Roca's service road 634101868, which left Baía Assentiz with a 75 m unverified
+  piece, and the Serra de Sintra park roads, e.g. 122716475 on the Altos Picos route.
+- `pedestrianDirection` (core and geography-contracts, kept identical) now lets an explicit foot permission override a
+  prohibitive access.
+- Network builds are `ORIGINAL_OSM_NODE_PEDESTRIAN_V2`, with release ids `osm-pedestrian-<sha24>-v2`. V1 releases are
+  kept.
+- The core shard schema validates edges with this rule, so the runtime switches to a V2 release only after the owner,
+  Rockingest and the readers all run 2.11.0.
+- Sintra–Cascais fixture: +310 distinct edges, 0 removed.
+
 **The graph follows the writes (owner, 2.10.0).**
 - Under writes each delivery cost two full parses of ~7,900 states: its own load under the write lock, and the next
   snapshot build's, since the write moved the change sequence. After a burst the process kept the parse high-water mark
