@@ -1,5 +1,5 @@
 import {describe,expect,it} from 'vitest';
-import {guideSection,compareGuideTrace,estimatedEntry} from '../src/climbing/guide-access.js';
+import {guideSection,compareGuideTrace,compareGuideTraceWithGaps,estimatedEntry} from '../src/climbing/guide-access.js';
 import {presentApproachSections} from '../src/climbing/access-presentation.js';
 import {guideWalk} from '../src/climbing/guide-walk.js';
 import type {ApproachEvidence} from '../src/climbing/approach-evidence.js';
@@ -107,3 +107,38 @@ describe('guidebook access',()=>{
     expect(guideWalk(presented).legs.map(l=>l.instruction)).toEqual(['FOLLOW','ESTIMATED','FOLLOW']);
   });
 });
+
+// Rules 7 (2.11.0; user 2026-11-21, "the roads are also foot navigable"; Baia Assentiz 57d312ff): a stretch the guide drew
+// between two network pieces gets one more network leg, end to start; it stays drawn only when none qualifies, with why.
+describe('gaps between network pieces',()=>{
+  const way=(id:string,wayId:string,line:Point[],from:string,to:string)=>({...road(id,wayId,line,from,to)});
+  // Way A ends where way B starts (node n1); C is an isolated way the guide's middle vertex lies beside.
+  const A=way('a','10',[p(0),p(100)],'n0','n1'),B=way('b','20',[p(100),p(200)],'n1','n2'),C=way('c','30',[p(100,40),p(110,40)],'c0','c1');
+  const line=[p(0,3),p(80,3),p(105,38),p(130,3),p(200,3)];
+  const points=[{wayId:'10',distance:3},{wayId:'10',distance:3},{wayId:'30',distance:2},{wayId:'20',distance:3},{wayId:'20',distance:3}];
+  const proof=(edges:ReturnType<typeof road>[],trace=points,l=line)=>({network:{binding:{releaseId:'r',manifestSha256:'f'.repeat(64)},shards:[{edges}]},
+    authoredSections:[],trace:{graphSha256:'e'.repeat(64),points:trace}} as unknown as ApproachEvidence);
+  const run=(edges:ReturnType<typeof road>[],options?:{bridges:boolean},l=line,trace=points)=>compareGuideTraceWithGaps(l,proof(edges,trace,l),guideSection(l,id,basis),key=>key,options);
+  it('routes the gap when both ends are on linked ways, and only under rules 7',()=>{
+    const v5=run([A,B,C]);
+    expect(v5.gaps).toEqual([]);expect(v5.sections.filter(s=>s.mode==='FOLLOW')).toHaveLength(3);
+    expect(v5.sections.some(s=>s.mode==='FREE'&&s.path?.classification==='UNVERIFIED')).toBe(false);expect(chained(v5.sections)).toBe(true);
+    // Rules 6 and earlier keep the v4 answer: the guide's drawing between the two runs.
+    const v4=compareGuideTrace(line,proof([A,B,C]),guideSection(line,id,basis),key=>key);
+    expect(v4.filter(s=>s.mode==='FOLLOW')).toHaveLength(2);expect(v4.some(s=>s.mode==='FREE'&&s.path?.classification==='UNVERIFIED')).toBe(true);
+    expect(run([A,B,C],{bridges:false}).gaps).toEqual([]);
+  });
+  it('keeps the drawing and says why: no link, a detour, or an end off the network',()=>{
+    const B2=way('b','20',[p(100.5),p(200)],'m1','n2');
+    expect(run([A,B2,C]).gaps).toEqual([{first:1,last:3,reason:'NO_NETWORK_LINK'}]);
+    // The only link leaves the corridor (300 m south and back).
+    const out=way('d','40',[p(100),p(100,-300)],'n1','far'),back=way('e','41',[p(100,-300),p(100.5)],'far','m1');
+    expect(run([A,B2,C,out,back]).gaps).toEqual([{first:1,last:3,reason:'DETOUR_TOO_LONG'}]);
+    // A tail that leaves the network (into the beach): off the network.
+    const tail=[...line,p(260,80)],tailPoints=[...points,null];
+    expect(run([A,B,C],undefined,tail,tailPoints).gaps).toEqual([{first:4,last:5,reason:'OFF_NETWORK'}]);
+    // Nothing matched at all: the whole chunk.
+    expect(run([],undefined,line,line.map(()=>null))).toEqual({sections:[guideSection(line,id,basis)],gaps:[{first:0,last:4,reason:'OFF_NETWORK'}]});
+  });
+});
+

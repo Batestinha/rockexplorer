@@ -97,9 +97,13 @@ type Leg={first:number;last:number;steps:ApproachEdgeStep[];coordinates:Point[];
 type Run={first:number;last:number;legs:Leg[];steps:number;coordinates:number};
 /** Each vertex Valhalla matched, projected onto the pinned edges of the way it chose, and the routed legs between
  * consecutive matched vertices that follow the guide's own drawing without a detour. */
-function networkLegs(line:Point[],proof:GuideComparisonEvidence):Leg[]{
+/** 2.11.0 (rules 7): why a stretch the guide drew between two network pieces stays its drawing. */
+export type GuideGapReason='NO_NETWORK_LINK'|'DETOUR_TOO_LONG'|'OFF_NETWORK';
+export type GuideGap={first:number;last:number;reason:GuideGapReason};
+type Bridge=(from:ApproachEdgeProjection,to:ApproachEdgeProjection,guide:Point[])=>Leg|GuideGapReason;
+function networkLegs(line:Point[],proof:GuideComparisonEvidence):{legs:Leg[];bridge?:Bridge}{
   const points=proof.trace?.points;
-  if(!proof.network||!points||points.length!==line.length)return [];
+  if(!proof.network||!points||points.length!==line.length)return {legs:[]};
   const byId=new Map<string,ApproachNetworkEdge>();
   for(const shard of proof.network.shards??[])for(const edge of shard.edges)if(!byId.has(edge.edgeId))byId.set(edge.edgeId,edge);
   const edges=[...byId.values()].sort((a,b)=>a.edgeId<b.edgeId?-1:a.edgeId>b.edgeId?1:0);
@@ -116,26 +120,31 @@ function networkLegs(line:Point[],proof:GuideComparisonEvidence):Leg[]{
     const area=grow(box([point]),GUIDE_MATCH_METRES);
     return (ways&&project(point,ways))??project(point,edges.filter(e=>meets(boxes.get(e.edgeId)!,area)));
   });
-  const route=(first:number,last:number):Leg|undefined=>{
-    const guide=line.slice(first,last+1),from=projections[first]!,to=projections[last]!,area=grow(box(guide),GUIDE_CORRIDOR_METRES);
+  // A network leg between two projections that follows the guide's drawing without a detour, or why there is none.
+  const leg=(from:ApproachEdgeProjection,to:ApproachEdgeProjection,guide:Point[]):Omit<Leg,'first'|'last'>|GuideGapReason=>{
+    const area=grow(box(guide),GUIDE_CORRIDOR_METRES);
     let steps:ApproachEdgeStep[];
     try{steps=shortestApproachSteps(edges.filter(e=>meets(boxes.get(e.edgeId)!,area)),from,to,20_000);}
-    catch(error){if(error instanceof ApproachSnapError)return undefined;throw error;}
+    catch(error){if(error instanceof ApproachSnapError)return 'NO_NETWORK_LINK';throw error;}
     // No steps: both vertices meet the network at the same point, i.e. the guide leaves the paths there.
-    if(!steps.length)return undefined;
+    if(!steps.length)return 'OFF_NETWORK';
     const coordinates=joinApproachCoordinates(steps.map(s=>approachEdgeFragment(byId.get(s.edgeId)!,s.fromFraction,s.toFraction)));
     if(coordinates.length<2||approachLength(coordinates)>GUIDE_DETOUR_FACTOR*approachLength(guide)+GUIDE_DETOUR_SLACK_METRES||
-      !alongWithin(guide,coordinates,GUIDE_CORRIDOR_METRES)||!alongWithin(coordinates,guide,GUIDE_CORRIDOR_METRES))return undefined;
-    return {first,last,steps,coordinates,from,to};
+      !alongWithin(guide,coordinates,GUIDE_CORRIDOR_METRES)||!alongWithin(coordinates,guide,GUIDE_CORRIDOR_METRES))return 'DETOUR_TOO_LONG';
+    return {steps,coordinates,from,to};
+  };
+  const route=(first:number,last:number):Leg|undefined=>{
+    const found=leg(projections[first]!,projections[last]!,line.slice(first,last+1));
+    return typeof found==='string'?undefined:{first,last,...found};
   };
   const legs:Leg[]=[],matched=projections.flatMap((p,k)=>p?[k]:[]);
   for(let i=1;i<matched.length;i++){
     const first=matched[i-1]!,last=matched[i]!,skipped=last-first-1;
     if(skipped>GUIDE_BRIDGE_VERTICES||skipped>0&&approachLength(line.slice(first,last+1))>GUIDE_BRIDGE_METRES)continue;
-    const leg=route(first,last);
-    if(leg)legs.push(leg);
+    const found=route(first,last);
+    if(found)legs.push(found);
   }
-  return legs;
+  return {legs,bridge:(from,to,guide)=>{const found=leg(from,to,guide);return typeof found==='string'?found:{first:-1,last:-1,...found};}};
 }
 /** Consecutive legs sharing a vertex form one Follow section, within the stored section limits. */
 function networkRuns(legs:readonly Leg[]):Run[]{
@@ -166,8 +175,19 @@ function mergeSteps(steps:readonly ApproachEdgeStep[]){
  * pinned edges. Spans no route follows may follow a unique authored trail; the rest keep the guide's drawing,
  * meeting the followed paths where they end. Nothing matched keeps the original. */
 export function compareGuideTrace(line:Point[],proof:GuideComparisonEvidence,original:Free,identity:(key:string)=>string):ApproachSection[]{
-  if(!original.path||line.length<2||original.path.classification==='ESTIMATED_CONNECTOR')return [original];
-  const runs=networkRuns(networkLegs(line,proof)),trails:Candidate[]=[];
+  return compareGuideTraceWithGaps(line,proof,original,identity,{bridges:false}).sections;
+}
+/** Rules 7 (2.11.0; user 2026-11-21, "the roads are also foot navigable"): as compareGuideTrace, and a stretch the guide drew
+ * between two network pieces gets one more network leg, from the previous piece's end to the next piece's start, under
+ * the same acceptance; it stays the guide's drawing only when none qualifies. `gaps` names every stretch that stays drawn,
+ * with why (vertex indices into `line`, the compared chunk). The producer writes them on its TRACE comparison; the owner
+ * reproduces them exactly. Rules 6 and earlier keep compareGuideTrace's answer. */
+export function compareGuideTraceWithGaps(line:Point[],proof:GuideComparisonEvidence,original:Free,identity:(key:string)=>string,
+  options:{bridges:boolean}={bridges:true}):{sections:ApproachSection[];gaps:GuideGap[]}{
+  const gaps:GuideGap[]=[],whole=():{sections:ApproachSection[];gaps:GuideGap[]}=>
+    ({sections:[original],gaps:options.bridges&&line.length>=2?[{first:0,last:line.length-1,reason:'OFF_NETWORK'}]:[]});
+  if(!original.path||line.length<2||original.path.classification==='ESTIMATED_CONNECTOR')return {sections:[original],gaps:[]};
+  const network=networkLegs(line,proof),runs=networkRuns(network.legs),trails:Candidate[]=[];
   for(const s of proof.authoredSections){
     if(!s.path||!isTrailEvidence(s)||s.path.segmentId===original.path.segmentId||['OFF_PATH','ESTIMATED_CONNECTOR'].includes(s.path.classification)||
       [s.path.attributes.foot,s.path.attributes.access,s.path.attributes.tags?.foot,s.path.attributes.tags?.access].some(a=>a==='private'||a==='no'))continue;
@@ -188,7 +208,7 @@ export function compareGuideTrace(line:Point[],proof:GuideComparisonEvidence,ori
       if(match&&last.match){last.match.to=match.to;last.match.coordinates=traversePath(last.match.candidate.coordinates,{fromFraction:last.match.from,toFraction:match.to});}
     }else pieces.push({first:i-1,last:i,...(match?{match}:{})});
   }
-  if(!runs.length&&pieces.every(p=>!p.match))return [original];
+  if(!runs.length&&pieces.every(p=>!p.match))return whole();
   const sections:ApproachSection[]=[];
   const free=(coordinates:Point[],key:string,estimated:boolean)=>{
     if(coordinates.length<2||approachLength(coordinates)<.01)return;
@@ -216,16 +236,27 @@ export function compareGuideTrace(line:Point[],proof:GuideComparisonEvidence,ori
       end=coordinates.at(-1)!;
     }else{
       // The guide's own drawing, meeting the followed paths exactly where they end: no dashed join between them.
-      const coordinates=line.slice(first,last+1);
-      if(pieces[index-1]?.run)coordinates[0]=end;
-      if(next?.run)coordinates[coordinates.length-1]=next.run.legs[0]!.from.coordinate;
+      const coordinates=line.slice(first,last+1),before=pieces[index-1]?.run,after=next?.run;
+      if(before)coordinates[0]=end;
+      if(after)coordinates[coordinates.length-1]=after.legs[0]!.from.coordinate;
+      if(options.bridges){
+        // Rules 7: both ends on the network, so the network decides first.
+        const bridged=before&&after&&network.bridge?network.bridge(before.legs.at(-1)!.to,after.legs[0]!.from,coordinates):'OFF_NETWORK';
+        if(typeof bridged!=='string'){
+          free([end,bridged.coordinates[0]!],`join:${first}`,true);
+          sections.push({mode:'FOLLOW',network:proof.network!.binding,radiusMetres:GUIDE_MATCH_METRES,anchors:[bridged.from.coordinate,bridged.to.coordinate],
+            coordinates:bridged.coordinates,connectors:[],steps:mergeSteps(bridged.steps)});
+          end=bridged.coordinates.at(-1)!;return;
+        }
+        gaps.push({first,last,reason:bridged});
+      }
       free([end,coordinates[0]!],`join:${first}`,true);
       free(coordinates,`source:${first}:${last}`,false);
       end=coordinates.at(-1)!;
     }
   });
   free([end,line.at(-1)!],'end',true);
-  return sections;
+  return {sections,gaps};
 }
 
 

@@ -23,9 +23,15 @@ export const ApproachPreferenceBasisSchema=z.enum(['SOURCE_STATED','SINGLE_CANDI
 export const TraceComparisonSchema=z.object({mode:z.enum(['TRACE','ROUTE']).optional(),proofSha256:ComparisonSha,
   graphSha256:ComparisonSha.nullable(),chunkId:z.string().uuid().optional(),
   first:z.number().int().nonnegative(),last:z.number().int().positive(),traceSha256:ComparisonSha.optional(),
-  outcome:z.enum(['GUIDEBOOK','ALIGNED','ROUTED','NO_ROUTE'])}).strict().superRefine((c,ctx)=>{
+  outcome:z.enum(['GUIDEBOOK','ALIGNED','ROUTED','NO_ROUTE']),
+  /** Rules 7 (2.11.0): the stretches of this TRACE chunk that stay the guide's drawing, and why (compareGuideTraceWithGaps);
+   * vertex indices into the chunk. Absent before rules 7. */
+  gaps:z.array(z.object({first:z.number().int().nonnegative(),last:z.number().int().positive(),
+    reason:z.enum(['NO_NETWORK_LINK','DETOUR_TOO_LONG','OFF_NETWORK'])}).strict()).max(512).optional()}).strict().superRefine((c,ctx)=>{
   if((c.mode==='ROUTE')!==['ROUTED','NO_ROUTE'].includes(c.outcome))ctx.addIssue({code:'custom',message:'A comparison outcome must belong to its mode'});
   if(c.last<=c.first)ctx.addIssue({code:'custom',message:'A comparison covers at least one edge'});
+  if(c.gaps&&(c.mode==='ROUTE'||c.gaps.some(g=>g.last<=g.first||g.last>c.last-c.first)))
+    ctx.addIssue({code:'custom',message:'Gaps belong to a TRACE chunk and lie within it'});
 });
 export type TraceComparison=z.infer<typeof TraceComparisonSchema>;
 import {RopedClimbSchema,RouteStructureSchema,PitchStructureSchema,CliffDetailsSchema,isClimb,isRopedClimb,routePathReferences} from './roped-model.js';

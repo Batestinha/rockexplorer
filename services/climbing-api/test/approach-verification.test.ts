@@ -104,6 +104,20 @@ describe('owner verification of delivered approach geometry against its own Valh
     expect(await reason(verifier([receipt]).verify(payload(line,aligned,[comparison('ALIGNED')])))).toBe('geometry_mismatch');
     expect(await verifier([receipt]).verify(payload(stretch,[guideSection(stretch,chunkId)],[comparison('GUIDEBOOK')]))).toEqual(['c'.repeat(64)]);
   });
+  // Rules 7 (2.11.0): the stated gaps are the rule's own. With nothing to align with, the whole chunk is one OFF_NETWORK gap.
+  it('reproduces the gaps a rules-7 delivery states, and refuses gaps before rules 7',async()=>{
+    const stretch=[point(0),point(50)],chunkId=randomUUID();
+    const receipt=row({proofSha256:'d'.repeat(64),request:{requestId:randomUUID(),point:point(50),trace:stretch},trace:{status:'MATCHED',points:[null,null]}});
+    const comparison=(gaps?:TraceComparison['gaps']):TraceComparison=>({mode:'TRACE',proofSha256:'d'.repeat(64),graphSha256:graph,chunkId,
+      first:0,last:1,traceSha256:sha(stretch),outcome:'GUIDEBOOK',...(gaps?{gaps}:{})});
+    const delivery=(rules:number,gaps?:TraceComparison['gaps'])=>({...payload(stretch,[guideSection(stretch,chunkId)],[comparison(gaps)]),assembly:{rulesVersion:rules}}) as never;
+    const whole=[{first:0,last:1,reason:'OFF_NETWORK' as const}];
+    expect(await verifier([receipt]).verify(delivery(7,whole))).toEqual(['d'.repeat(64)]);
+    expect(await reason(verifier([receipt]).verify(delivery(7)))).toBe('geometry_mismatch');
+    expect(await reason(verifier([receipt]).verify(delivery(7,[{first:0,last:1,reason:'NO_NETWORK_LINK'}])))).toBe('geometry_mismatch');
+    expect(await verifier([receipt]).verify(delivery(6))).toEqual(['d'.repeat(64)]);
+    expect(await reason(verifier([receipt]).verify(delivery(6,whole)))).toBe('geometry_mismatch');
+  });
   it('refuses chunks that do not chain end to start',async()=>{
     const a=[point(0),point(10),point(20)],b=[point(21),point(30)];
     const rows=[row({proofSha256:'c'.repeat(64),request:{requestId:randomUUID(),point:point(20),trace:a},trace:{status:'MATCHED',points:[null,null,null]}}),

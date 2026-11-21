@@ -1,7 +1,7 @@
 import {createHash} from 'node:crypto';
 import type {PoolClient} from 'pg';
 import {canonicalJson} from '../../../dist/map/canonical-json.js';
-import {compareGuideTrace} from '../../../dist/climbing/guide-access.js';
+import {compareGuideTrace,compareGuideTraceWithGaps} from '../../../dist/climbing/guide-access.js';
 import {guideComparisonEvidence} from '../../../dist/climbing/approach-evidence.js';
 import type {ApproachCoordinate,ApproachSection,ApproachNetworkShard} from '../../../dist/climbing/approach-network.js';
 import type {RockSuiteClimbDelivery} from '../../../dist/climbing/climb-delivery.js';
@@ -87,8 +87,13 @@ export class ApproachLedgerVerification{
         evidence:{method:'UNKNOWN',notes:'',photoIds:[]},attributes:{},derivedFrom:[]}};
       // Reproduce the comparison: GUIDEBOOK must be the rule's own answer (no unique match), not a choice.
       const network=row.network?await this.shards(row.network):null;
-      const result=compareGuideTrace(trace!,guideComparisonEvidence({network,authoredSections:row.authoredSections,trace:row.trace!}),original,key=>key);
+      // Rules 7 (2.11.0): gaps between network pieces are re-routed, and the stated gaps must be the rule's own.
+      const evidence=guideComparisonEvidence({network,authoredSections:row.authoredSections,trace:row.trace!});
+      const rules7=(payload.assembly?.rulesVersion??0)>=7,detailed=rules7?compareGuideTraceWithGaps(trace!,evidence,original,key=>key):undefined;
+      const result=detailed?detailed.sections:compareGuideTrace(trace!,evidence,original,key=>key);
       if((result.length===1&&result[0]===original?'GUIDEBOOK':'ALIGNED')!==c.outcome)this.refuse(payload,id,c.chunkId,'geometry_mismatch');
+      // Gaps are written only when there are any; before rules 7 none may be stated.
+      if(detailed?canonicalJson(detailed.gaps)!==canonicalJson(c.gaps??[]):c.gaps!==undefined)this.refuse(payload,id,c.chunkId,'geometry_mismatch');
       expected.push(...result);
     }
     if(!same(sections.map(shape),expected.map(shape))||!same(line,joined(expected)))this.refuse(payload,id,list[0]!.chunkId,'geometry_mismatch');
