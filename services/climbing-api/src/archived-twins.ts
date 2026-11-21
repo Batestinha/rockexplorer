@@ -7,7 +7,8 @@ import {placeNameKey,placeholderPlaceName} from './duplicate-containers.js';
  * twin INTO its live twin with the owner's identity merge: its aliases, contributions and references move to the live
  * record, the archived one stays archived and the merge is recorded (identity_merges, reversible).
  * Left for a person: rock placeholders ("Unnamed boulder"), parkings (an archived parking keeps no position to compare),
- * a twin with person work (created by a person or with any correction), and any archived place with more than one live twin. */
+ * a twin with person work (created by a person, with any correction, or with people's photos), and any archived place
+ * with more than one live twin. */
 const KINDS=new Set(['REGION','AREA','SECTOR','CLIFF','BOULDER']);
 const SOURCE_KEY=/^(?:rocksuite|climbing_ingest|source_context:climbing_ingest|source_topology:climbing_ingest|source_access:climbing_ingest|source_whereabouts:climbing_ingest|source_context|source_topology|source_whereabouts):([0-9a-f-]{36}):/u;
 export type ArchivedTwin={sourceId:string;targetId:string;kind:string;name:string;targetName:string;parentId:string|null;
@@ -33,7 +34,9 @@ export function planArchivedTwins(states:ReadonlyMap<string,RecordState>,aliases
     if(!twins.length)continue;
     if((r.kind==='CLIFF'||r.kind==='BOULDER')&&placeholderPlaceName(name)){excluded.placeholder++;continue;}
     // Any correction is person work, and a merge carries corrections to the target (a stage correction would archive it).
-    if(state.createdByHuman||Object.keys(state.corrections).length){excluded.personWork++;continue;}
+    // So are photos people took on the archived twin (Rockdev providerMedia, BLOCO 4/6 2026-11-21): a merge would add them
+    // to the live twin, a visible change a person decides.
+    if(state.createdByHuman||Object.keys(state.corrections).length||state.providerMedia?.length||state.suppressedMediaIds?.length){excluded.personWork++;continue;}
     if(twins.length>1){excluded.ambiguous++;continue;}
     const target=twins[0]!.record;
     pairs.push({sourceId:id,targetId:target.id,kind:r.kind,name:r.name,targetName:target.name,parentId:r.parentId??null,

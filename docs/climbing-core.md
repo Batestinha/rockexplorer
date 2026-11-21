@@ -1579,7 +1579,8 @@ a parking would have been accepted, duplicating its places.
 - Operator `archived-twins preview|rehearse|apply <sha> <who@time>` (`archived-twins.ts`): an archived place still holding a
   source's aliases beside a live place of the same kind, name and parent from that source is merged INTO the live one with
   the owner's identity merge (aliases, contributions and references move; recorded in identity_merges, reversible). Only
-  this pass may merge an archived source. Rock placeholders, parkings, twins with person work and ambiguous twins are left
+  this pass may merge an archived source. Rock placeholders, parkings, twins with person work (corrections, or photos people
+  took on the archived twin: a merge would add them to the live one, 2.8.5) and ambiguous twins are left
   for a person. Rehearse proves: only the pairs and their referrers revised, no alias left on an archived twin, archived
   stays archived, every live twin shows exactly what it showed; then rolls back.
 - A delivered alias owned by another record is a named refusal, `delivered_alias_owned_elsewhere`, no longer a 409.

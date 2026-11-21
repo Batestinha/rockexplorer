@@ -86,11 +86,14 @@ describe('rocks and archived twins (Cabo Placa Deitada, e7 2026-11-21)',()=>{
     const unnamedLive=place('BOULDER','Unnamed boulder',sector),unnamedGone=archive(place('BOULDER','Unnamed boulder',sector));
     const prime=archive(place('BOULDER',"Boulder I'",sector)),plain=place('BOULDER','Boulder I',sector);
     const corrected:RecordState={...archive(place('SECTOR','Praia',null)),corrections:{description:'x'}},praia=place('SECTOR','Praia',null);
+    const photographed:RecordState={...archive(place('BOULDER','BLOCO 6',sector)),
+      providerMedia:[{provider:'ROCKDEV',placeId:'p',revision:'1',assetIds:['a'],media:[]}] as unknown as NonNullable<RecordState['providerMedia']>};
+    const bloco=place('BOULDER','BLOCO 6',sector);
     const twinA=place('AREA','Ursa',null),twinB=place('AREA','Ursa',null),goneArea=archive(place('AREA','Ursa',null));
-    const states=graph(live,gone,unnamedLive,unnamedGone,prime,plain,corrected,praia,twinA,twinB,goneArea);
+    const states=graph(live,gone,unnamedLive,unnamedGone,prime,plain,corrected,praia,twinA,twinB,goneArea,photographed,bloco);
     const plan=planArchivedTwins(states,new Map([[`climbing_ingest:${SRC}:legacy`,gone.record.id],[gone.record.id,gone.record.id]]));
     expect(plan.pairs).toEqual([expect.objectContaining({sourceId:gone.record.id,targetId:live.record.id,kind:'CLIFF',source:SRC,aliases:2})]);
-    expect(plan.excluded).toEqual({placeholder:1,personWork:1,ambiguous:1});
+    expect(plan.excluded).toEqual({placeholder:1,personWork:2,ambiguous:1});
   });
 });
 
