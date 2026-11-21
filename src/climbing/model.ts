@@ -257,7 +257,9 @@ export const ClimbingRecordSchema=z.object({
   if(record.approachPassages&&record.kind!=='APPROACH')issue('Only an approach has technical passages');
   if(record.media.filter(m=>m.kind!=='SOURCE_MAP').length>4096)issue('Too many climbing media references');
   const maps=new Map<string,NonNullable<z.infer<typeof MediaReferenceSchema>['source']>[]>();
-  for(const media of record.media){
+  // Where each map source sits, so a refusal names the media and its path (2.8.7: Rockingest's assemblyFailure had neither).
+  const at=new Map<object,{index:number;id:string}>();
+  for(const [mediaIndex,media] of record.media.entries()){
     // A guide's drawn topo (user, 2026-11-20): the guide's original illustration of the climbs it lists. It comes from the
     // catalog, names its source page like a source map figure, is read-only and is never a topo or drawing base.
     if(media.kind==='GUIDE_DRAWING'){
@@ -273,7 +275,7 @@ export const ClimbingRecordSchema=z.object({
       issue('A source map comes from the catalog, names its source page, and draws no problems');
     if(!media.source)continue;
     const source=media.source,group=maps.get(source.mapId)??[];
-    group.push(source);maps.set(source.mapId,group);
+    group.push(source);maps.set(source.mapId,group);at.set(source,{index:mediaIndex,id:media.id});
     if(source.role==='PAGE'&&(source.crop||source.joinedPages||source.joins))issue('An original page retains its full image');
     if(source.role==='FIGURE'&&!source.crop&&!source.joinedPages)issue('A figure requires a crop or joined originals');
   }
@@ -287,7 +289,13 @@ export const ClimbingRecordSchema=z.object({
     if(!pages.length||figures.length>1||new Set(pages).size!==pages.length||
       group.some(s=>s.order!==group[0]!.order||s.sourceId!==group[0]!.sourceId||s.sourceDocumentId!==group[0]!.sourceDocumentId)||
       (joined?JSON.stringify(joined)!==JSON.stringify(pages)||joined.some((p,i)=>i>0&&p!==joined[i-1]!+1):pages.length!==1)||
-      (figures.length&&figures[0]!.page!==pages[0]))issue('A guide figure must identify every consecutive original page exactly once');
+      (figures.length&&figures[0]!.page!==pages[0])){
+      const where=at.get(figures[0]??group[0]!);
+      ctx.addIssue({code:'custom',path:where?['media',where.index]:[],message:'A guide figure must identify every consecutive original page exactly once: '+
+        `${where?.id??'?'} (map ${group[0]!.mapId}) pages [${group.filter(s=>s.role==='PAGE').map(s=>s.page).join(',')}]`+
+        (joined?` joined [${joined.join(',')}]`:'')+(figures.length>1?` figures ${figures.length}`:'')+(figures[0]?` figure page ${figures[0].page}`:'')+
+        (group.some(s=>s.order!==group[0]!.order||s.sourceId!==group[0]!.sourceId||s.sourceDocumentId!==group[0]!.sourceDocumentId)?' mixed order or source':'')});
+    }
   }
   if(record.sourceGradeFindings&&!isClimb(record.kind))issue('Only a climb has grade findings');
   if(record.parkingEstimate&&(record.kind!=='PARKING'||!record.spatial.point||

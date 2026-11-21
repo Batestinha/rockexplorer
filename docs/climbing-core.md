@@ -1580,6 +1580,10 @@ quality, 2026-11-21):
 - `assertImportedBoundaries`: on a resolved record a GUIDEBOOK boundary needs a footprint, and an UNKNOWN one may show
   another contributor's outline. A delivered claim (`{claims:true}`, delivery validation) is strict: its boundary is
   GUIDEBOOK exactly when it carries its own footprint.
+Also in 2.8.7 (diagnosis only, no rule change): the guide-map refusal "A guide figure must identify every consecutive
+original page exactly once" names the figure's media id, its map, the page list (and the joined pages, the figure's page, a
+second figure or a mixed order/source) and sets its path to that media entry. Rockingest's assemblyFailure could not say
+which figure or pages (4 Altos Picos climbs, 2026-11-21).
 Rollout (e7): this core, then the owner on it, then Rockingest's bundle vendors it (train 16), with the owner live first.
 The release kit re-resolves every stored record on the old and new core, and simulates Rockingest's next claims on
 adopted records (Serra de Sintra, Serra da Freita, Tapada, Capuchos).

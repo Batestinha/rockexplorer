@@ -54,6 +54,9 @@ describe('guide maps on places',()=>{
   });
   it('refuses a map without its page image, a figure without a crop, on a boulder, or from another provider',()=>{
     expect(()=>record('s','SECTOR','area',{media:[map('FIGURE')]})).toThrow(/every consecutive original page/u);
+    // 2.8.7: the refusal names the figure, its map and the pages, and points at the figure (Altos Picos, 2026-11-21).
+    expect(()=>record('s','SECTOR','area',{media:[map('PAGE'),{...map('PAGE'),id:'PAGEmap-1b'},map('FIGURE')]}))
+      .toThrow(/every consecutive original page exactly once: FIGUREmap-1 \(map map-1\) pages \[24,24\] figure page 24/u);
     expect(()=>record('s','SECTOR','area',{media:[{...map('FIGURE'),source:{...source('FIGURE'),crop:null}},map('PAGE')]})).toThrow(/requires a crop or joined originals/u);
     expect(()=>record('b','BOULDER','sector',{media:[map('PAGE')]})).toThrow(/region, area or sector/u);
     expect(()=>record('s','SECTOR','area',{media:[{...map('PAGE'),provider:'ROCKDEV'}]})).toThrow(/catalog/u);
