@@ -19,7 +19,9 @@ export const APPROACH_TERMINAL_ACTOR='service:rockexplorer:approach-terminals';
 export const APPROACH_TERMINAL_DECISION='approach-terminals:v1';
 
 export type PublishedOutline={footprint:SectorPolygon;sha256:string};
-export type TerminalPlanEntry={approachId:string;sectorId:string;outcome:ApproachTerminal['outcome'];route:ApproachTerminal['route'];
+export type TerminalPlanEntry={approachId:string;sectorId:string;
+  /** OWN_END (2.9.0): a delivered walk on a sector with no border of its own keeps its own end; nothing is stored. */
+  outcome:ApproachTerminal['outcome']|'OWN_END';route:ApproachTerminal['route'];
   gapMetres:number|null;extensionId:string|null;changed:boolean;adopted:string[];
   /** Delivered by a producer (Rockingest): its own segments are never edited, only its stored end. */
   imported?:boolean;
@@ -29,7 +31,13 @@ export type TerminalPlanEntry={approachId:string;sectorId:string;outcome:Approac
   before?:{outcome:ApproachTerminal['outcome'];cut:[number,number]|null;route:ApproachTerminal['route'];gapMetres:number|null;extension:boolean}|null;
   /** Why the planned records were dropped (finding INVALID_PLAN). */
   error?:string};
-export type ImportedFinding='STARTS_INSIDE'|'NO_BORDER'|'OUTSIDE_COVERAGE'|'NO_ROUTE_BEYOND_BOUND'|'ROUTE_TOO_LONG'|'INVALID_PLAN';
+export type ImportedFinding='STARTS_INSIDE'|'NO_BORDER'|'OUTSIDE_COVERAGE'|'NO_ROUTE_BEYOND_BOUND'|'ROUTE_TOO_LONG'|'INVALID_PLAN'|'SECTOR_WITHOUT_BORDER';
+/** A sector has a border of its own when it states an outline (its own footprint) or a guide's boundary (GUIDEBOOK). Without
+ * one, its drawn outline is only the hull of whatever of it has been delivered: one cliff gives a 15 m circle (Espinhaço,
+ * 2026-11-21). */
+export function sectorHasOwnBorder(sector:Pick<ClimbingRecord,'spatial'|'container'>):boolean{
+  return Boolean(sector.spatial.footprint)||sector.container?.boundary.basis==='GUIDEBOOK';
+}
 export type TerminalPlan={changed:Map<string,RecordState>;created:Set<string>;entries:TerminalPlanEntry[];parkings:{parkingId:string;distanceMetres:number|null;covered:boolean}[];
   /** Imported approaches whose end needs Valhalla, which did not answer: left unchanged, and the pass is retried. */
   deferred:string[];
@@ -149,6 +157,27 @@ export async function planApproachTerminals(graph:ReadonlyMap<string,RecordState
     const lines=terminalAuthoredLines(original,joins);
     const end=lines.at(-1)!.at(-1)!,mine=new Set(approach.segmentIds);
     let computed:ComputedTerminal&{extensionSections?:ApproachSection[]},valhalla:ImportedAnswer['valhalla'],finding:ImportedFinding|null=null;
+    // 2.9.0 (e7 2026-11-21, Espinhaço): a sector with no border of its own is drawn round whatever of it has been delivered,
+    // so a delivered walk is never EXTENDED to that hull: it keeps its own end (no stored end) and an owner extension is
+    // retired. A cut where it crosses the hull, an end marked short (UNREACHED) and a start inside stay as they are; walks
+    // people drew in Rockdev keep today's rule. Not when people adopted part of an extension (their segments stay).
+    const keepsOwnEnd=imported&&!sectorHasOwnBorder(sector.record)&&!adopted.length&&!joins.length;
+    const keepOwnEnd=()=>{
+      const pending=new Map<string,RecordState>(),retired=legacy&&!adopted.includes(legacy)?legacy:extensionId;
+      if(retired&&extension&&stillGenerated(extension)&&active(extension)){
+        const fields={...extension.derivations,stage:'ARCHIVED'} as RecordFields,next:RecordState={...extension,derivations:fields};
+        pending.set(retired,{...next,record:resolveRecordState(next)});
+      }
+      if(previous){const {approachTerminal:_dropped,...rest}=state.derivations??{},next:RecordState={...state,derivations:rest};
+        pending.set(approach.id,{...next,record:resolveRecordState(next)});}
+      for(const [id,next] of pending)changed.set(id,next);
+      entries.push({approachId:approach.id,sectorId:approach.sectorId!,outcome:'OWN_END',route:null,gapMetres:null,extensionId:null,
+        changed:pending.size>0,adopted,imported:true,finding:'SECTOR_WITHOUT_BORDER',before:beforeOf(previous)});
+    };
+    if(keepsOwnEnd&&previous?.outcome!=='UNREACHED'){
+      const base=computeApproachTerminal(lines,outline.footprint,{trails:[]});
+      if(base.terminal.outcome!=='STARTS_INSIDE'&&base.terminal.gapMetres!==null){keepOwnEnd();continue;}
+    }
     if(imported){
       const answer=await importedEnd(lines,outline,router,OWNER_TERMINAL_EVIDENCE_SOURCE,previous,Boolean(extension&&active(extension)&&stillGenerated(extension)));
       if(answer==='DEFERRED'){deferred.push(approach.id);continue;}
@@ -156,6 +185,7 @@ export async function planApproachTerminals(graph:ReadonlyMap<string,RecordState
         gapMetres:previous!.gapMetres===null?null:Math.round(previous!.gapMetres*10)/10,extensionId:previous!.extensionId,changed:false,adopted,
         imported,finding:previous!.outcome==='UNREACHED'?'NO_ROUTE_BEYOND_BOUND':null,before:beforeOf(previous)});continue;}
       ({computed,valhalla,finding}=answer);
+      if(keepsOwnEnd&&computed.terminal.outcome==='EXTENDED'){keepOwnEnd();continue;}
     }else{
       const nearby=trails.filter(t=>!mine.has(t.id)&&near(t.box,end,APPROACH_TERMINAL_TRAIL_SNAP_METRES+1)).map(t=>t.line);
       let sections:ApproachSection[]=[];

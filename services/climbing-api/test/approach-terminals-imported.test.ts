@@ -1,6 +1,6 @@
 import {randomUUID} from 'node:crypto';
 import {describe,it,expect} from 'vitest';
-import {newSourceRecord,type RecordState} from '../../../src/climbing/record-state.js';
+import {newSourceRecord,resolveRecordState,type RecordState} from '../../../src/climbing/record-state.js';
 import {nearestOnOutline} from '../../../src/climbing/approach-terminal.js';
 import {approachPresentation} from '../../../src/climbing/access-presentation.js';
 import type {ClimbingRecord} from '../../../src/climbing/model.js';
@@ -25,8 +25,11 @@ function imported(kind:ClimbingRecord['kind'],name:string,extra:Record<string,un
   Object.assign(fields,{stage:'DEVELOPMENT_ADVANCED',sources:[{sourceId:SOURCE,subjectId:id}],...extra});
   return newSourceRecord(id,{key:`rocksuite:${SOURCE}:${id}`,revision:1,withdrawn:false,fields:fields as never,claimIds:[]});
 }
-function sectorWith(...walks:Point[][]){
-  const sector=imported('SECTOR','Arribas'),parking=imported('PARKING','Parking',{spatial:{point:{type:'Point',coordinates:walks[0]![0]},
+// The sector states its own outline (the square), so its walks end on it; 2.9.0's borderless rule is tested on its own.
+const OWN_BORDER={spatial:{point:null,footprint:{type:'Polygon',coordinates:[SQUARE]},precision:'APPROXIMATE',horizontalUncertaintyMetres:null,evidenceIds:[EVIDENCE]}};
+const sectorWith=(...walks:Point[][])=>build(true,...walks),borderlessWith=(...walks:Point[][])=>build(false,...walks);
+function build(border:boolean,...walks:Point[][]){
+  const sector=imported('SECTOR','Arribas',border?OWN_BORDER:{}),parking=imported('PARKING','Parking',{spatial:{point:{type:'Point',coordinates:walks[0]![0]},
     footprint:null,horizontalUncertaintyMetres:null,precision:'UNKNOWN',evidenceIds:[EVIDENCE]},sectorIds:[sector.record.id]});
   const graph=new Map<string,RecordState>([[sector.record.id,sector],[parking.record.id,parking]]),approaches:string[]=[];
   for(const walk of walks){
@@ -133,5 +136,42 @@ describe('a pass survives one approach whose planned records fail validation',()
     expect(plan.changed.has(approaches[0]!)).toBe(false);
     expect(plan.entries.find(e=>e.approachId===approaches[1])).toMatchObject({outcome:'CROSSED',changed:true});
     expect(plan.changed.has(approaches[1]!)).toBe(true);
+  });
+});
+
+// 2.9.0 (e7 2026-11-21, Espinhaço 24b6f5b3): a sector with no border of its own is drawn round whatever of it has been
+// delivered (one cliff: a 15 m circle). A delivered walk is never EXTENDED to that hull; it keeps its own end.
+describe('a sector with no border of its own',()=>{
+  const withoutBorder=(graph:Map<string,RecordState>,sector:string)=>{const s=graph.get(sector)!;
+    const next={...s,contributions:s.contributions.map(c=>({...c,fields:{...c.fields,spatial:{...c.fields.spatial,footprint:null}}}))};
+    graph.set(sector,{...next,record:resolveRecordState(next)});return graph;};
+  it('keeps a short delivered walk\'s own end: no extension, no stored end, no Valhalla question',async()=>{
+    const {graph,approaches,outlines}=borderlessWith(shortWalk(-9.0015)),{router,calls}=valhalla('ROUTED');
+    const plan=await planApproachTerminals(graph,outlines,router);
+    expect(plan.entries).toEqual([expect.objectContaining({approachId:approaches[0],outcome:'OWN_END',finding:'SECTOR_WITHOUT_BORDER',changed:false,extensionId:null})]);
+    expect(plan.changed.size).toBe(0);expect(plan.created.size).toBe(0);expect(calls).toHaveLength(0);
+  });
+  it('retires an earlier owner extension and the stored end, once, and then leaves the walk alone',async()=>{
+    const {graph,approaches,outlines,sector}=sectorWith(shortWalk(-9.0015)),{router}=valhalla('NO_ROUTE');
+    const first=await planApproachTerminals(graph,outlines,router);apply(graph,first.changed);
+    const extension=[...first.created][0]!;expect(graph.get(approaches[0]!)!.record.approachTerminal?.outcome).toBe('EXTENDED');
+    withoutBorder(graph,sector);
+    const plan=await planApproachTerminals(graph,outlines,router);
+    expect(plan.entries[0]).toMatchObject({outcome:'OWN_END',changed:true,before:{outcome:'EXTENDED',extension:true}});
+    expect(plan.changed.get(extension)!.record.stage).toBe('ARCHIVED');
+    const walk=plan.changed.get(approaches[0]!)!;
+    expect(walk.derivations?.approachTerminal).toBeUndefined();expect(walk.record.approachTerminal).toBeUndefined();
+    expect(walk.record.segmentIds).toEqual(graph.get(approaches[0]!)!.record.segmentIds.filter(id=>id!==extension));
+    apply(graph,plan.changed);
+    expect((await planApproachTerminals(graph,outlines,router)).changed.size).toBe(0);
+  });
+  it('keeps a cut where the walk crosses the hull, and an end already marked short',async()=>{
+    const crossing=borderlessWith([[-9.003,Y],[-9.0002,Y],[-9.0001,38.7004]]);
+    expect((await planApproachTerminals(crossing.graph,crossing.outlines,undefined)).entries[0]).toMatchObject({outcome:'CROSSED'});
+    const short=sectorWith(shortWalk(-9.0015)),outside=valhalla('OUTSIDE');
+    apply(short.graph,(await planApproachTerminals(short.graph,short.outlines,outside.router)).changed);
+    withoutBorder(short.graph,short.sector);
+    const again=await planApproachTerminals(short.graph,short.outlines,outside.router);
+    expect(again.entries[0]).toMatchObject({outcome:'UNREACHED',changed:false});
   });
 });

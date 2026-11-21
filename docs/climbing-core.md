@@ -1587,6 +1587,22 @@ sector-owned problems are live) by name only, with no marker and nothing saying 
 
 Learning and LiDAR need nothing new: placement learning labels only placed rocks.
 
+**Owner, in the same release (r290): delivered walks on a sector with no border of its own keep their own end.**
+- A sector states a border when it has its own outline (footprint) or a guide's boundary (GUIDEBOOK); see
+  `sectorHasOwnBorder`.
+- Without one, its drawn outline is only the hull of whatever of it has been delivered. Espinhaço's one cliff gave a 15 m
+  circle, and the terminal pass drew FREE extensions of 68–116 m back to it from three guide walks that end at the guide's
+  wall (e7, 2026-11-21).
+- Such a delivered walk is never EXTENDED: it keeps its own end, nothing is stored (outcome `OWN_END`, finding
+  `SECTOR_WITHOUT_BORDER`), the owner's extension is retired, and Valhalla is not asked.
+- These stay as they are:
+  - a cut where a walk crosses the hull (it ends where its rocks begin, the user's 11-19 rule);
+  - an end already marked short (UNREACHED: a real finding);
+  - a start inside;
+  - walks people drew in Rockdev;
+  - any walk whose extension people adopted.
+- The border audit does not check a terminal-less walk on such a sector against the hull.
+
 ## One guide-map page per map; content-free re-deliveries change nothing — 2026-11-21 (2.8.9)
 
 **Guide-map pages.** A guide-map page the catalog provides (`providerMedia`) is shown once, as the provider's. A contributed
