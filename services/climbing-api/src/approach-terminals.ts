@@ -37,18 +37,23 @@ export const ROCK_TARGET_METRES=15;
 const ring=(x:number,y:number,metres:number):[number,number][]=>{const dy=metres/111_320,dx=metres/(111_320*Math.cos(y*Math.PI/180));
   const points=Array.from({length:32},(_,i)=>{const a=2*Math.PI*i/32;return [Math.round((x+dx*Math.cos(a))*1e9)/1e9,Math.round((y+dy*Math.sin(a))*1e9)/1e9] as [number,number];});
   return [...points,points[0]!];};
-/** 2.10.0: an approach that names the rocks it reaches (rockIds) is judged at its end against its first live, positioned rock
- * (its outline, or a PRECISE/APPROXIMATE point with ROCK_TARGET_METRES round it; a sketch point says only which place) instead
- * of a sector hull. Undefined without one. The planner and
- * the border audit share this, so the stored outlineSha256 matches. */
+/** 2.10.0: an approach that names the rocks it reaches (rockIds) is judged at its end against the union of those rocks' areas:
+ * each live rock's outline, or a PRECISE/APPROXIMATE point with ROCK_TARGET_METRES round it (a sketch point says only which
+ * place), instead of a sector hull. Order-independent (e7 2026-11-21: one trail to Força na Verga and Moedinhas): rocks are
+ * taken in id order, so the outline and its sha256 are the same whichever order rockIds lists them. Undefined without one.
+ * The planner and the border audit share this, so the stored outlineSha256 matches. */
 export function rockTargetOutline(approach:Pick<ClimbingRecord,'rockIds'>,graph:ReadonlyMap<string,RecordState>):PublishedOutline|undefined{
-  for(const id of approach.rockIds??[]){const rock=graph.get(id)?.record;
+  const polygons:[number,number][][][]=[],used:string[]=[];
+  for(const id of [...new Set(approach.rockIds??[])].sort()){const rock=graph.get(id)?.record;
     if(!rock||rock.stage==='ARCHIVED'||!['BOULDER','CLIFF'].includes(rock.kind))continue;
-    const footprint:SectorPolygon|undefined=rock.spatial.footprint?rock.spatial.footprint as SectorPolygon:
-      rock.spatial.point&&['PRECISE','APPROXIMATE'].includes(rock.spatial.precision)?{type:'Polygon',coordinates:[ring(rock.spatial.point.coordinates[0],rock.spatial.point.coordinates[1],ROCK_TARGET_METRES)]}:undefined;
-    if(footprint)return {footprint,sha256:createHash('sha256').update('rock:'+id+':'+JSON.stringify(footprint)).digest('hex')};
+    const footprint=rock.spatial.footprint as SectorPolygon|null;
+    if(footprint){polygons.push(...(footprint.type==='Polygon'?[footprint.coordinates]:footprint.coordinates) as [number,number][][][]);used.push(id);}
+    else if(rock.spatial.point&&['PRECISE','APPROXIMATE'].includes(rock.spatial.precision)){
+      polygons.push([ring(rock.spatial.point.coordinates[0],rock.spatial.point.coordinates[1],ROCK_TARGET_METRES)]);used.push(id);}
   }
-  return undefined;
+  if(!polygons.length)return undefined;
+  const footprint:SectorPolygon=polygons.length===1?{type:'Polygon',coordinates:polygons[0]!}:{type:'MultiPolygon',coordinates:polygons};
+  return {footprint,sha256:createHash('sha256').update('rocks:'+used.join(',')+':'+JSON.stringify(footprint)).digest('hex')};
 }
 /** A sector has a border of its own when it states an outline (its own footprint) or a guide's boundary (GUIDEBOOK). Without
  * one, its drawn outline is only the hull of whatever of it has been delivered: one cliff gives a 15 m circle (Espinhaço,

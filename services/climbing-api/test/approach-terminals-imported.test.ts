@@ -207,4 +207,17 @@ describe('a walk that names the rock it reaches',()=>{
     const gone=imported('CLIFF','Gone',{parentId:sector,stage:'ARCHIVED',spatial:point.record.spatial});graph.set(gone.record.id,gone);
     expect(rockTargetOutline({rockIds:[gone.record.id,point.record.id]},graph)!.sha256).toBe(rockTargetOutline({rockIds:[point.record.id]},graph)!.sha256);
   });
+  it('judges a walk serving two rocks against both, whichever order it lists them (e7: Força na Verga and Moedinhas)',async()=>{
+    const build=(order:'ab'|'ba')=>{const setup=borderlessWith(shortWalk(-9.0015)),a=rockAt(-9.0016,'APPROXIMATE',setup.sector),b=rockAt(-9.0004,'APPROXIMATE',setup.sector);
+      setup.graph.set(a.record.id,a);setup.graph.set(b.record.id,b);return {setup,a,b,ids:order==='ab'?[a.record.id,b.record.id]:[b.record.id,a.record.id]};};
+    const {setup,a,b}=build('ab');
+    const forward=rockTargetOutline({rockIds:[a.record.id,b.record.id]},setup.graph)!,backward=rockTargetOutline({rockIds:[b.record.id,a.record.id]},setup.graph)!;
+    expect(forward.footprint.type).toBe('MultiPolygon');expect(backward).toEqual(forward);
+    const first=await planApproachTerminals(naming(a.record.id,setup).graph,setup.outlines,undefined);
+    const id=setup.approaches[0]!,s0=setup.graph.get(id)!;
+    const both=(ids:string[])=>{const next={...s0,contributions:s0.contributions.map(c=>({...c,fields:{...c.fields,rockIds:ids}}))};setup.graph.set(id,{...next,record:resolveRecordState(next)});};
+    both([a.record.id,b.record.id]);const ab=(await planApproachTerminals(setup.graph,setup.outlines,undefined)).changed.get(id)!.derivations?.approachTerminal;
+    both([b.record.id,a.record.id]);const ba=(await planApproachTerminals(setup.graph,setup.outlines,undefined)).changed.get(id)!.derivations?.approachTerminal;
+    expect(ab).toEqual(ba);expect(ab?.outcome).toBe('CROSSED');expect(first.entries[0]).toMatchObject({outcome:'CROSSED'});
+  });
 });
