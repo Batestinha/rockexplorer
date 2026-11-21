@@ -28,6 +28,10 @@ export function guideSection(coordinates:Point[],segmentId:string,basis:GuideSec
 export function isGuideSection(section:ApproachSection):section is Free&{path:PathSectionMetadata}{
   return section.mode==='FREE'&&Boolean(section.path?.sources.some(s=>s.kind==='GUIDEBOOK'));
 }
+/** User 2026-11-21: "clear out all invented trails from imports". A section drawn from a guidebook (any GUIDEBOOK source) is
+ * the guide's drawing, never trail evidence: no walk may follow it as a path, whoever materialized it as a trail (Rockdev
+ * made trails from delivered imports: every one of the 103 authored sections in the owner's recent proofs was one). */
+export function isTrailEvidence(section:ApproachSection):boolean{return !isGuideSection(section);}
 
 const radius=DEFAULT_APPROACH_SNAP_RADIUS_METRES;
 type Candidate={id:string;coordinates:Point[];trail?:Free;edge?:ApproachNetworkEdge};
@@ -161,7 +165,7 @@ export function compareGuideTrace(line:Point[],proof:GuideComparisonEvidence,ori
   if(!original.path||line.length<2||original.path.classification==='ESTIMATED_CONNECTOR')return [original];
   const runs=networkRuns(networkLegs(line,proof)),trails:Candidate[]=[];
   for(const s of proof.authoredSections){
-    if(!s.path||s.path.segmentId===original.path.segmentId||['OFF_PATH','ESTIMATED_CONNECTOR'].includes(s.path.classification)||
+    if(!s.path||!isTrailEvidence(s)||s.path.segmentId===original.path.segmentId||['OFF_PATH','ESTIMATED_CONNECTOR'].includes(s.path.classification)||
       [s.path.attributes.foot,s.path.attributes.access,s.path.attributes.tags?.foot,s.path.attributes.tags?.access].some(a=>a==='private'||a==='no'))continue;
     trails.push({id:s.path.segmentId,coordinates:s.coordinates,trail:s});
   }

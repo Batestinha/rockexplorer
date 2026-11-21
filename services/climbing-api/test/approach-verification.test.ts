@@ -74,6 +74,22 @@ describe('owner verification of delivered approach geometry against its own Valh
     expect(await verifier([traceRow([trail])]).verify(payload(line,aligned,[comparison('ALIGNED')]))).toEqual(['b'.repeat(64)]);
     expect(await reason(verifier([traceRow([trail])]).verify(payload(stretch,[guideSection(stretch,chunkId)],[comparison('GUIDEBOOK')])))).toBe('geometry_mismatch');
   });
+  // User 2026-11-21 ("clear out all invented trails from imports"): the same line as an import-made trail (GUIDEBOOK
+  // source) in an old receipt never vouches. A delivery that followed it is refused; the guide's own stretch is the answer.
+  it('never lets an import-made trail in a receipt vouch for a delivered walk',async()=>{
+    const stretch=[point(0),point(50)],chunkId=randomUUID(),trail=guideSection([point(-10),point(60)],randomUUID());
+    trail.path!.sources=[{sourceId:'rockdev',edition:'1',kind:'SURVEY',permission:'ALLOWED',recordedAt:'2026-11-01T00:00:00Z'}];
+    trail.topology={nodeIds:[randomUUID(),randomUUID()]};
+    const aligned=compareGuideTrace(stretch,guideComparisonEvidence({network:null,authoredSections:[trail] as ApproachEvidenceRow['authoredSections'],
+      trace:{status:'MATCHED',points:[null,null]}}),guideSection(stretch,chunkId),key=>key),line=aligned.flatMap((s,i)=>s.coordinates.slice(i?1:0));
+    const imported={...trail,path:{...trail.path!,sources:[{sourceId:'4f643465-c4a3-40e7-9366-c5afbcea65b8',edition:'guide',kind:'GUIDEBOOK' as const,permission:'UNKNOWN' as const,recordedAt:'2026-11-19T00:00:00Z'}]}};
+    const receipt=row({proofSha256:'c'.repeat(64),request:{requestId:randomUUID(),point:point(50),trace:stretch},
+      trace:{status:'MATCHED',points:[null,null]},authoredSections:[imported] as ApproachEvidenceRow['authoredSections']});
+    const comparison=(outcome:'GUIDEBOOK'|'ALIGNED'):TraceComparison=>({mode:'TRACE',proofSha256:'c'.repeat(64),graphSha256:graph,chunkId,
+      first:0,last:1,traceSha256:sha(stretch),outcome});
+    expect(await reason(verifier([receipt]).verify(payload(line,aligned,[comparison('ALIGNED')])))).toBe('geometry_mismatch');
+    expect(await verifier([receipt]).verify(payload(stretch,[guideSection(stretch,chunkId)],[comparison('GUIDEBOOK')]))).toEqual(['c'.repeat(64)]);
+  });
   it('refuses chunks that do not chain end to start',async()=>{
     const a=[point(0),point(10),point(20)],b=[point(21),point(30)];
     const rows=[row({proofSha256:'c'.repeat(64),request:{requestId:randomUUID(),point:point(20),trace:a},trace:{status:'MATCHED',points:[null,null,null]}}),

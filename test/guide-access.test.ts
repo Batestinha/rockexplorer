@@ -82,10 +82,15 @@ describe('guidebook access',()=>{
   });
   it('traverses the same physical trail backwards and ignores an estimated connector as corroboration',()=>{
     const line=[p(70),p(30)],f=fixture(line);
-    const path=guideSection([p(0),p(100)],other,basis);
+    const path=guideSection([p(0),p(100)],other,basis),source=path.path!.sources[0]!;
+    // A person's surveyed Rockdev trail (user 2026-11-21: a guide-drawn section is never trail evidence).
+    path.path!.sources=[{...source,kind:'SURVEY'}];
     f.proof.authoredSections=[{...path,topology:{nodeIds:[id,other]}}];
     expect(f.run().find(s=>s.mode==='FREE'&&s.traversal)).toMatchObject({path:{segmentId:other,revision:1},traversal:{fromFraction:expect.closeTo(.7),toFraction:expect.closeTo(.3)}});
-    path.path!.classification='ESTIMATED_CONNECTOR';expect(f.run()).toEqual([guideSection(line,id,basis)]);
+    // The same line materialized from an import (a GUIDEBOOK source) is the guide's drawing: nothing follows it.
+    path.path!.sources=[{...source,kind:'GUIDEBOOK'}];expect(f.run()).toEqual([guideSection(line,id,basis)]);
+    path.path!.sources=[{...source,kind:'SURVEY'},{...source,kind:'GUIDEBOOK'}];expect(f.run()).toEqual([guideSection(line,id,basis)]);
+    path.path!.sources=[{...source,kind:'SURVEY'}];path.path!.classification='ESTIMATED_CONNECTOR';expect(f.run()).toEqual([guideSection(line,id,basis)]);
   });
   it('shows one dashed and spoken estimate between supported legs, ending at the first sector edge',()=>{
     const outline={type:'Polygon' as const,coordinates:[[p(90,-20),p(120,-20),p(120,20),p(90,20),p(90,-20)]]};

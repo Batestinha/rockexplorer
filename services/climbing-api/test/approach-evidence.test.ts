@@ -116,6 +116,15 @@ describe('approach evidence v2: definite Valhalla answers only, recorded before 
     await expect(f.provider.evidence(sourceId,routed)).rejects.toMatchObject({status:503,code:'approach_route_unavailable'});
     expect(()=>ApproachEvidenceSchema.parse({...proof,route:{status:'NO_ROUTE',valhallaErrorCode:154}})).toThrow();
   });
+  // User 2026-11-21: a trail Rockdev materialized from an import (GUIDEBOOK source) never enters a proof; a person's does.
+  it('issues proofs without import-made trails, keeping the ones people drew',async()=>{
+    const f=fixture(),section=(kind:'GUIDEBOOK'|'SURVEY',segmentId:string):ApproachSection=>({mode:'FREE',coordinates:[p(0),p(30,0)],backing:'ROCKDEV',
+      path:{schemaVersion:1,segmentId,revision:1,classification:'UNVERIFIED',sources:[{sourceId:'s',edition:'1',kind,permission:'UNKNOWN',recordedAt:'2026-11-01T00:00:00Z'}],
+        evidence:{method:'UNKNOWN',notes:'',photoIds:[]},attributes:{},derivedFrom:[]},topology:{nodeIds:[randomUUID(),randomUUID()]}} as ApproachSection);
+    f.trails.near.mockResolvedValueOnce([section('GUIDEBOOK','11111111-1111-4111-8111-111111111111'),section('SURVEY','22222222-2222-4222-8222-222222222222')]);
+    const proof=await f.provider.evidence(sourceId,request);
+    expect(proof.authoredSections.map(s=>s.mode==='FREE'?s.path?.segmentId:undefined)).toEqual(['22222222-2222-4222-8222-222222222222']);
+  });
   it('answers one trace or one route, never both',async()=>{
     const f=fixture();
     await expect(f.provider.evidence(sourceId,{requestId:randomUUID(),point:p(0),trace,route:{from:p(0),to:p(1)}})).rejects.toThrow();

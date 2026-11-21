@@ -7,6 +7,7 @@ import {ApproachNetworkManifestSchema,ApproachNetworkShardSchema,approachNetwork
   approachMetres,type ApproachCoordinate,type ApproachNetworkManifest,type ApproachNetworkShard,type ApproachSection} from '../../../dist/climbing/approach-network.js';
 import {ApproachTrailRequestSchema,ApproachTrailProofSchema} from '../../../dist/climbing/approach-network.js';
 import {boundedJson} from './source-proof.js';
+import {isTrailEvidence} from '../../../dist/climbing/guide-access.js';
 import {mappedApproachOutlineRoute} from '../../../dist/climbing/approach-terminal-routing.js';
 import {ApproachEvidenceRequestSchema,ApproachEvidenceV2Schema,GeographyTraceReplySchema,GeographyRouteReplySchema,approachEvidenceRequestShards,
   VALHALLA_NO_MATCH_CODES,VALHALLA_NO_ROUTE_CODES,APPROACH_EVIDENCE_SHARD_BYTES,APPROACH_EVIDENCE_MAX_BYTES,
@@ -148,7 +149,9 @@ export class ImportApproachNetwork{
     private readonly trails?:Pick<RockdevApproachTrails,'near'>,private readonly ledger?:ApproachEvidenceRecorder){
     this.budget={...DEFAULT_APPROACH_NETWORK_BUDGET,...budget};
   }
-  async authoredTrails(point:ApproachCoordinate,trace?:ApproachCoordinate[]){return this.trails?this.trails.near(point,trace):[];}
+  /** Rockdev's authored trails near a point, without guide-drawn ones: a trail Rockdev materialized from an import is the
+   * guide's drawing, never a path (isTrailEvidence; user 2026-11-21). Applies to new proofs and the terminal pass alike. */
+  async authoredTrails(point:ApproachCoordinate,trace?:ApproachCoordinate[]){return this.trails?(await this.trails.near(point,trace)).filter(isTrailEvidence):[];}
   /** Map-matched ways along a walk (approach exposure v2, plan §A.3): the pinned Valhalla graph's way per point (≤512 per
    * call; a matched point within its trace distance, no route discontinuity) and each matched way's tags from the current
    * network release's shards. Undefined when the service or the release is unreachable: the samples then stay ungraded. */

@@ -32,7 +32,8 @@ export function authoredTrailLines(state:RecordState,visibility:Visibility):Poin
 }
 /** Full sections read through Rockdev's authenticated trail provider use the same eligibility rules. */
 export function authoredSectionTrailLines(sections:readonly ApproachSection[]):Point[][]{
-  return trailLines(authoredSectionParts(sections));
+  // Guide-drawn sections (import-made trails) are never trail evidence (isTrailEvidence, user 2026-11-21).
+  return trailLines(authoredSectionParts(sections.filter(s=>!(s.mode==='FREE'&&s.path?.sources.some(x=>x.kind==='GUIDEBOOK')))));
 }
 function trailLines(parts:ReturnType<typeof authoredSectionParts>):Point[][]{
   const result:Point[][]=[];
