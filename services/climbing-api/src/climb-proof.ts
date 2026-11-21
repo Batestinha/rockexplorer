@@ -3,11 +3,12 @@ import {boundedJson,SourceProofFailure} from './source-proof.js';
 import {canonicalHash} from './canonical-hash.js';
 import type {PlatformSourceApproval} from './source-authorization.js';
 import type {ClimbProof} from './climb-ledger.js';
+import {ownerHoldsProviderMedia,type HeldProviderMedia} from './held-provider-media.js';
 
 type Endpoint={origin:string;token:string};
 export class HttpClimbProof implements ClimbProof{
   constructor(private readonly providers:{rockingest:Endpoint;archive:Endpoint;catalog?:Endpoint|undefined},private readonly approvals:Pick<PlatformSourceApproval,'verifyReference'>,
-    private readonly transport:typeof fetch=fetch){}
+    private readonly transport:typeof fetch=fetch,private readonly held?:HeldProviderMedia){}
   private async request(provider:Endpoint,path:string,body?:unknown){
     const signal=AbortSignal.timeout(10000);
     try{
@@ -17,8 +18,9 @@ export class HttpClimbProof implements ClimbProof{
     }catch(error){
       // A seal or receipt that times out or cannot be reached is unavailable evidence (503, retried by the producer),
       // not an owner failure (11-19 05:06: the first PENDING_COMPLETION withdrawal answered 500).
-      if(error instanceof SourceProofFailure)throw error;
-      throw new SourceProofFailure();
+      const label=path.includes('climb-seal')?'seal':path.includes('source-copies')?'source_receipt':'catalog_receipt';
+      if(error instanceof SourceProofFailure)throw error.reason?error:new SourceProofFailure(error.status,label+'_unavailable');
+      throw new SourceProofFailure(503,label+'_unavailable');
     }
   }
   async verify(payload:RockSuiteClimbDelivery){
@@ -28,38 +30,45 @@ export class HttpClimbProof implements ClimbProof{
     const {evidenceSha256,...unsigned}=proof,now=Date.now(),generated=Date.parse(proof.generatedAt),expires=Date.parse(proof.expiresAt);
     if(canonicalHash(unsigned)!==evidenceSha256||proof.idempotencyKey!==payload.idempotencyKey||proof.payloadSha256!==payloadSha256||
       proof.assemblyId!==payload.assembly.id||proof.dependencySha256!==payload.assembly.dependencySha256||
-      generated>now+30000||generated<now-120000||expires<=now||expires>generated+120000||expires<=generated)throw new SourceProofFailure();
+      generated>now+30000||generated<now-120000||expires<=now||expires>generated+120000||expires<=generated)throw new SourceProofFailure(503,'seal_mismatch');
     for(const approval of payload.approvals)if(approval.kind==='HUMAN')await this.approvals.verifyReference('rockingest',{
       authorizationId:approval.authorizationId,payloadSha256:approval.payloadSha256,idempotencyKey:approval.requestId,approvingUserId:approval.actorId});
     if(payload.operation==='WITHDRAW'){
-      if(Date.now()>=expires)throw new SourceProofFailure();
+      if(Date.now()>=expires)throw new SourceProofFailure(503,'seal_expired');
       return proof;
     }
     for(const source of payload.sources){
       const receipt=await this.request(this.providers.archive,'/v1/source-copies/'+source.sourceDocumentId+'/receipt?sha256='+source.sha256) as Record<string,unknown>;
       const {receiptSha256,...data}=receipt;
-      if(receipt.sourceDocumentId!==source.sourceDocumentId||receipt.sha256!==source.sha256||canonicalHash(data)!==receiptSha256)throw new SourceProofFailure();
+      if(receipt.sourceDocumentId!==source.sourceDocumentId||receipt.sha256!==source.sha256||canonicalHash(data)!==receiptSha256)throw new SourceProofFailure(503,'source_receipt_mismatch');
     }
-    const catalogMedia=payload.records.flatMap(r=>r.fields.media).filter(m=>m.provider==='CATALOG');
-    const assets=new Map(catalogMedia.map(m=>[m.assetId,m]));
-    for(const media of catalogMedia){
+    const catalog=payload.records.flatMap(r=>r.fields.media.filter(m=>m.provider==='CATALOG').map(media=>({recordId:r.id,media})));
+    const assets=new Map(catalog.map(({media})=>[media.assetId,media]));
+    for(const {media} of catalog){
       const same=assets.get(media.assetId)!;
-      if(media.sha256!==same.sha256||media.byteSize!==same.byteSize||media.mimeType!==same.mimeType)throw new SourceProofFailure();
+      if(media.sha256!==same.sha256||media.byteSize!==same.byteSize||media.mimeType!==same.mimeType)throw new SourceProofFailure(503,'catalog_media_inconsistent');
     }
-    const items=[...assets.values()];
+    // 2.8.8a (e7 2026-11-21): a delivery may carry the catalog's own map exactly as the owner already holds it on that same
+    // record (hotfix-4 sends the provider's SOURCE_MAP object, e.g. 49f143fa on Altos Picos abc1837b). Its evidence is the
+    // owner's own snapshot of the catalog, and the catalog keeps such maps outside its climb assets, so it has no
+    // climb-asset receipt to give (07:48: 7 receipts for 8 ids → 503 on every retry). Any other occurrence still needs one.
+    let held:Awaited<ReturnType<HeldProviderMedia>>=new Map();
+    if(this.held&&catalog.length)try{held=await this.held(catalog.map(c=>c.recordId));}catch{held=new Map();}
+    const items=[...new Map(catalog.filter(({recordId,media})=>!ownerHoldsProviderMedia(held.get(recordId),media))
+      .map(({media})=>[media.assetId,media])).values()];
     for(let offset=0;offset<items.length;offset+=128){
-      if(!this.providers.catalog)throw new SourceProofFailure();
+      if(!this.providers.catalog)throw new SourceProofFailure(503,'catalog_unconfigured');
       const group=items.slice(offset,offset+128);
       const result=group.length===1?[await this.request(this.providers.catalog,'/v1/climb-assets/'+encodeURIComponent(group[0]!.assetId)+'/receipt')]:
         await this.request(this.providers.catalog,'/v1/climb-assets/receipts',{ids:group.map(m=>m.assetId)});
-      if(!Array.isArray(result)||result.length!==group.length)throw new SourceProofFailure();
+      if(!Array.isArray(result)||result.length!==group.length)throw new SourceProofFailure(503,'catalog_receipt_missing');
       const receipts=new Map(result.map(receipt=>[receipt.assetId,receipt]));
-      for(const media of group){const receipt=receipts.get(media.assetId);if(!receipt)throw new SourceProofFailure();
+      for(const media of group){const receipt=receipts.get(media.assetId);if(!receipt)throw new SourceProofFailure(503,'catalog_receipt_missing');
         const {receiptSha256,...data}=receipt;
-        if(receipt.sha256!==media.sha256||receipt.byteSize!==media.byteSize||receipt.mimeType!==media.mimeType||canonicalHash(data)!==receiptSha256)throw new SourceProofFailure();
+        if(receipt.sha256!==media.sha256||receipt.byteSize!==media.byteSize||receipt.mimeType!==media.mimeType||canonicalHash(data)!==receiptSha256)throw new SourceProofFailure(503,'catalog_receipt_mismatch');
       }
     }
-    if(Date.now()>=expires)throw new SourceProofFailure();
+    if(Date.now()>=expires)throw new SourceProofFailure(503,'seal_expired');
     return proof;
   }
 }

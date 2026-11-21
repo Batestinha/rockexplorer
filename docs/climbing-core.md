@@ -1564,6 +1564,31 @@ by 18 m with every rating UNKNOWN. Praia da Adraga's guide gives the parking and
      Arribas Direitas, Praia da Aroeira and Praia da Adraga, on desktop and phone.
 - **Rollout.** Core, owner and the apps' vendoring; no migration.
 
+## The catalog's own maps need no climb-asset receipt — 2026-11-21 (2.8.8, owner only)
+
+Since Rockingest's hotfix-4, a delivery carries a guide map the catalog already provides (`providerMedia`) as the
+provider's own media object, with the provider's id, instead of a copy under a new id: a copy repeated the map's page and
+failed the guide-figure rule. The owner's evidence step asked the catalog for a climb-asset receipt for every CATALOG item.
+The catalog keeps its source maps outside its climb assets, so it answered 7 receipts for 8 ids. Every such delivery got 503
+`source_evidence_unavailable` on every retry (Altos Picos, 2026-11-21 07:48).
+
+The rule (e7): a CATALOG item that the owner already holds as provider media, READY, on the same record needs no
+climb-asset receipt. "The same" means id = assetId, sha256, byteSize and mimeType all equal. The owner's evidence for it is
+its own snapshot of the catalog (media synchronization), read from the owner's records outside the write lock, like every
+proof.
+
+Everything else still needs its receipt:
+- the same id on a different record;
+- a different hash, size or type;
+- a provider item that is not READY;
+- an item whose id differs from its asset id.
+
+If the owner cannot read what it holds, every item needs its receipt, as before.
+
+Each unverifiable delivery now leaves one owner log line, `climbing-evidence-unavailable`, naming the failed check: `seal_*`,
+`source_receipt_*`, `catalog_receipt_*` or `catalog_media_inconsistent`. The response body stays
+`source_evidence_unavailable`. No schema, rules or core-package change; the core tarball stays 2.8.7.
+
 ## A container's boundary and footprint resolve together — 2026-11-21 (2.8.7)
 
 Core + owner; no record shape changes and readers need nothing new. `container.boundary` (basis GUIDEBOOK or UNKNOWN) and

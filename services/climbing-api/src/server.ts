@@ -121,7 +121,12 @@ export function createClimbingServer(input:{store:CoreStore;authorization:Author
     if(error instanceof EditorBrowseCursorError)return reply.code(409).send({error:'browse_changed'});
     if(error instanceof ClimbingExplorerBoundError)return reply.code(413).send({error:'snapshot_too_large'});
     if(error instanceof SourceAuthorizationFailure)return reply.code(error.status).send({error:'source_approval_unavailable'});
-    if(error instanceof SourceProofFailure)return reply.code(error.status).send({error:'source_evidence_unavailable'});
+    if(error instanceof SourceProofFailure){
+      // One line per unverifiable delivery (2.8.8a): the 503s of 2026-11-21 07:48 left no owner log line, so nobody could
+      // tell which check failed. The reason names the check only; the body stays the stable source_evidence_unavailable.
+      _request.log.warn({event:'climbing-evidence-unavailable',status:error.status,reason:error.reason??'unspecified',route:_request.routeOptions?.url},'climbing evidence unavailable');
+      return reply.code(error.status).send({error:'source_evidence_unavailable'});
+    }
     if(error instanceof ApproachNetworkUnavailable)return reply.code(error.status).send({error:error.code});
     // A delivery rule refused the climb. The body is a stable contract: {error, reason} naming the rule.
     if(error instanceof ClimbRulesRefusal)return reply.code(422).send({error:'climb_rules_refused',reason:error.reason});

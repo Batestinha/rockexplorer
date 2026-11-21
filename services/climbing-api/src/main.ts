@@ -13,6 +13,7 @@ import {SourceProjector} from './source-projection.js';
 import {SourceIntake} from './source-intake.js';
 import {ClimbLedger} from './climb-ledger.js';
 import {HttpClimbProof} from './climb-proof.js';
+import {heldProviderMedia} from './held-provider-media.js';
 import {FacilityLedger} from './facility-ledger.js';
 import {HttpFacilityProof} from './facility-proof.js';
 import {HttpMediaProof} from './media-proof.js';
@@ -78,7 +79,8 @@ try{
     clients:ClientsSchema.parse(JSON.parse(await privateFile('CLIMBING_CLIENTS_FILE'))),
     ...(process.env.CLIMBING_MAINTENANCE_CLIENTS_FILE?{maintenanceClients:MaintenanceClientsSchema.parse(JSON.parse(await privateFile('CLIMBING_MAINTENANCE_CLIENTS_FILE')))}:{}),
     authorization:new PlatformAuthorization(platformOrigin,platformToken),sourceIntake:{clients:sources.clients,service:intake},
-    climbIntake:new ClimbLedger(pool,store,new HttpClimbProof({...sources.providers,catalog:mediaProviders.CATALOG},new PlatformSourceApproval(platformOrigin,platformToken)),
+    climbIntake:new ClimbLedger(pool,store,new HttpClimbProof({...sources.providers,catalog:mediaProviders.CATALOG},new PlatformSourceApproval(platformOrigin,platformToken),
+      fetch,heldProviderMedia(pool)),
       new ApproachLedgerVerification(evidenceLedger,approachNetwork),{unverifiedReadings:unverifiedReadingsEnabled(process.env),sketchParkings,guideDrawings:guideDrawingsEnabled(process.env),approachPassages}),
     // Rockingest-fed gyms: the producer seals each venue on its climb seal endpoint; sources are retained archive copies.
     facilityIntake:new FacilityLedger(pool,store,new HttpFacilityProof({rockingest:sources.providers.rockingest,archive:sources.providers.archive},

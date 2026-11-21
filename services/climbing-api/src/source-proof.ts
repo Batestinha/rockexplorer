@@ -3,7 +3,8 @@ import {RockdevReviewSealV1Schema,RockingestApprovalSealV2Schema,type ReviewedFa
 import {canonicalHash} from './canonical-hash.js';
 
 export class SourceProofFailure extends Error{
-  constructor(readonly status:400|503=503){super('Source evidence could not be verified');}
+  /** `reason` (2.8.8a) names the failed check for the owner's log only; the response body stays source_evidence_unavailable. */
+  constructor(readonly status:400|503=503,readonly reason?:string){super('Source evidence could not be verified');}
 }
 export type SourceProof={evidenceSha256:string;sources:{sourceDocumentId:string;sha256:string}[]};
 export interface SourceProofProvider{verify(authorizationId:string,payload:ReviewedFactsEnvelope):Promise<SourceProof>}
