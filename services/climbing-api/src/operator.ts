@@ -31,6 +31,7 @@ import {applySnapshotRetainedAliases} from './retained-aliases.js';
 import {summarizeImportFindings} from './import-findings.js';
 import {importFacilities} from './facility-import.js';
 import {resetCorrections} from './reset-corrections.js';
+import {clearMigrationCorrections,parseClearPlan} from './clear-migration-corrections.js';
 import {withdrawSource} from './withdraw-source.js';
 import {CLIMBING_MIGRATIONS} from './migrations.js';
 import {applySketchParkings} from './sketch-parkings.js';
@@ -44,7 +45,7 @@ async function privateInput(path:string,maximum:number){
   try{const st=await fd.stat();if(!st.isFile()||st.size<1||st.size>maximum||(st.mode&0o077)!==0)throw Error('Invalid private input');
     return await fd.readFile('utf8');}finally{await fd.close();}
 }
-const command=z.enum(['reverse-merge','match-identities','preview-guide-access','upgrade-contract-v2','activate-contract-v2','withdraw-source','migrate','import-facilities','approach-terminals','approach-derivations','approach-border-audit','unverified-audit','obsolete-records','repair-unbacked-corrections','convert','plan','backfill','compare','refresh-sector-outlines','refresh-grades','repair-grouping','repair-container-hierarchy','restore-access-metadata','repair-source-access','retire-unverified-imports','repair-source-integrity','repair-access-parents','import-findings','reset-corrections','approach-placeholder-names','project-routes','archived-twins']).parse(process.argv[2]);
+const command=z.enum(['clear-migration-corrections','reverse-merge','match-identities','preview-guide-access','upgrade-contract-v2','activate-contract-v2','withdraw-source','migrate','import-facilities','approach-terminals','approach-derivations','approach-border-audit','unverified-audit','obsolete-records','repair-unbacked-corrections','convert','plan','backfill','compare','refresh-sector-outlines','refresh-grades','repair-grouping','repair-container-hierarchy','restore-access-metadata','repair-source-access','retire-unverified-imports','repair-source-integrity','repair-access-parents','import-findings','reset-corrections','approach-placeholder-names','project-routes','archived-twins']).parse(process.argv[2]);
 let pool:pg.Pool|undefined;
 // Operator passes resolve records exactly as the API does: GUIDE_SKETCH estimates only with CLIMBING_SKETCH_PARKINGS on.
 applySketchParkings(process.env);
@@ -206,6 +207,11 @@ try{
         wroteNothing:mode==='preview'?before.changes===after.changes&&before.mutations===after.mutations&&before.records===after.records:undefined,before,after,
         approaches:pass.plan.entries.length,changedRecords:pass.plan.changed.size,deferredSectors:pass.plan.deferred.length,errors:pass.plan.entries.filter(e=>e.error).length,
         steepness:count(e=>e.steepnessStars),exposure:count(e=>e.exposure),basis:count(e=>e.basis),preferred:count(e=>e.preferred),entries:pass.plan.entries}));
+    }else if(command==='clear-migration-corrections'){
+      // e7 2026-11-21 (correction provenance): clear correction fields a migration or service wrote, never a person's.
+      // clear-migration-corrections preview|apply <mutation-uuid> <id>:<field>+<field>,<id>:<field>… [plan-hash]
+      console.info(JSON.stringify(await clearMigrationCorrections(pool,z.enum(['preview','apply']).parse(process.argv[3]),z.string().uuid().parse(process.argv[4]),
+        parseClearPlan(z.string().parse(process.argv[5])),process.argv[6])));
     }else if(command==='reset-corrections'){
       // The editor's reset, run by the owner: drop one field's human correction on the named records so the
       // source resolution shows again. reset-corrections <mutation-uuid> <field> <record-id>[,<record-id>...]

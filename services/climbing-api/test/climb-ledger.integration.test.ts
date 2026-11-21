@@ -6,6 +6,7 @@ import {readFile,readdir} from 'node:fs/promises';
 import pg from 'pg';
 import {ClimbingStore} from '../src/store.js';
 import {ClimbLedger} from '../src/climb-ledger.js';
+import {clearMigrationCorrections} from '../src/clear-migration-corrections.js';
 import {preparedDelivery as completeDelivery} from '../../../test/fixtures/climb-delivery.js';
 import {canonicalHash} from '../src/canonical-hash.js';
 import {missingClimbElements,type RockSuiteClimbDelivery} from '../../../src/climbing/climb-delivery.js';
@@ -276,6 +277,25 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
     await Promise.all([ledger.receive(revision),store.assemblySnapshotTagged(p.sourceId)]);expect(held()).toBeLessThanOrEqual(1);
     const fresh=await new ClimbingStore(pool).assemblySnapshotTagged(p.sourceId),last=await store.assemblySnapshotTagged(p.sourceId);
     expect(JSON.stringify(last.value)).toBe(JSON.stringify(fresh.value));expect(held()).toBe(1);
+  });
+  // e7 2026-11-21 (correction provenance): only corrections a migration or a service set are cleared, previewed first.
+  it('clears only the corrections a migration or service set, previewed and bound to its plan hash',async()=>{
+    const p=JSON.parse(JSON.stringify(completeDelivery(),(_k,v)=>typeof v==='string'&&['climb','rock','sector','area','region'].includes(v)?'prov-'+v:v)) as RockSuiteClimbDelivery;
+    await ledger.receive(p);
+    let sector=await store.record('prov-sector',['PUBLIC']);const original=sector.description;
+    await store.edit({id:'service:rockexplorer:test-repair',decisionId:'test'},sector.id,{mutationId:randomUUID(),expectedRevision:sector.revision,patch:{description:'A service wrote this'},reset:[]});
+    const mutation=randomUUID(),plan=[{id:sector.id,fields:['description' as const]}];
+    const preview=await clearMigrationCorrections(pool,'preview',mutation,plan);
+    expect(preview.entries[0]).toMatchObject({fields:['description'],setters:{description:{actor:'service:rockexplorer:test-repair'}},
+      resolvedChanges:{description:{before:'A service wrote this',after:original}}});
+    expect((await store.record(sector.id,['PUBLIC'])).description).toBe('A service wrote this');
+    await expect(clearMigrationCorrections(pool,'apply',mutation,plan,'0'.repeat(64))).rejects.toThrow(/plan changed/u);
+    expect((await clearMigrationCorrections(pool,'apply',mutation,plan,preview.planHash)).results).toEqual([expect.objectContaining({id:sector.id,cleared:['description']})]);
+    sector=await store.record(sector.id,['PUBLIC']);expect(sector.description).toBe(original);
+    // A person's correction is never cleared here, whatever is asked.
+    await store.edit(actor,sector.id,{mutationId:randomUUID(),expectedRevision:sector.revision,patch:{description:'A person wrote this'},reset:[]});
+    await expect(clearMigrationCorrections(pool,'preview',randomUUID(),plan)).rejects.toThrow(/not a migration or service/u);
+    await expect(clearMigrationCorrections(pool,'preview',randomUUID(),[{id:sector.id,fields:['name']}])).rejects.toThrow(/No name correction/u);
   });
   it('keeps issued approach evidence for 30 days unless a delivery used it, and accepts geometry only against it',async()=>{
     const evidence=new ApproachEvidenceLedger(pool),sha=(v:unknown)=>createHash('sha256').update(canonicalJson(v)).digest('hex');
