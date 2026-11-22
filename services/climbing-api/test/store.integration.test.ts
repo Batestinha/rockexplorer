@@ -378,6 +378,22 @@ suite('climbing database transactions',()=>{
     expect((await store.explorer(['PUBLIC','MEMBERS'])).media(sha)).toBeNull();
     expect((await store.attachMedia({...actor,scope:['PUBLIC','MEMBERS']},id,request,async()=>proof)).replayed).toBe(true);
   });
+  // r2111 (e7 2026-11-22): the 11-18 media sync wrapped 37 sectorless problems in 106 invented containers.
+  it('never completes a hierarchy from a media synchronization',async()=>{
+    const sector=randomUUID(),problem=randomUUID(),native='native:'+problem,asset=randomUUID();
+    await store.create(actor,randomUUID(),record(sector,'SECTOR'));
+    await store.create(actor,randomUUID(),record(problem,'PROBLEM',sector),[native]);
+    // The legacy husk: a problem whose stated container is gone.
+    await pool.query(`UPDATE climbing.records SET state=jsonb_set(jsonb_set(state,'{record,parentId}','null'),'{corrections,parentId}','null') WHERE id=$1`,[problem]);
+    const before=Number((await pool.query('SELECT count(*) FROM climbing.records')).rows[0].count);
+    const content={provider:'ROCKDEV' as const,placeId:native,revision:'1',assetIds:[asset],media:[{
+      id:asset,assetId:asset,provider:'ROCKDEV' as const,kind:'PHOTO' as const,revision:1,versionId:null,status:'READY' as const,
+      sha256:'e'.repeat(64),byteSize:42,mimeType:'image/jpeg',problemIds:[]}]};
+    const proof={requestId:randomUUID(),content,issuedAt:new Date().toISOString(),expiresAt:new Date(Date.now()+60000).toISOString(),proofSha256:'f'.repeat(64)};
+    const synced=await store.syncProviderMedia(content,async()=>proof);
+    expect(synced.record).toMatchObject({id:problem,parentId:null,media:[{assetId:asset}]});
+    expect(Number((await pool.query('SELECT count(*) FROM climbing.records')).rows[0].count)).toBe(before);
+  });
   it('synchronizes provider snapshots once while preserving protected media scopes and retained evidence',async()=>{
     const id=randomUUID(),native='native:'+id,asset=randomUUID();
     await store.create(actor,randomUUID(),{...record(id,'SECTOR'),media:[{id:asset,assetId:asset,kind:'PHOTO',revision:1,problemIds:[],visibility:'PRIVATE'}]},[native]);

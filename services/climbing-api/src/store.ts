@@ -957,7 +957,10 @@ export class ClimbingStore{
     if(rocks)throw new CoreConflict('DELIVERY_CONFLICT','The rocks an approach reaches wait until every reader accepts them: '+rocks);
     const redirects=new Map<string,string>();
     const policy=(await client.query('SELECT policy FROM climbing.grouping_policy_revisions ORDER BY revision DESC LIMIT 1')).rows[0];
-    if(policy&&!['CLIMB_DELIVERY','SOURCE_WITHDRAWAL','COMMUNITY_VOTE','FACILITY_DELIVERY'].includes(operation)){
+    // r2111 (e7 2026-11-22): media never creates or moves places. A provider sync (or a photo attached) on a record with no
+    // container completed an invented "Unnamed problem · sector / · area / · region" chain on 2026-11-18 (106 records).
+    const placeless=['CLIMB_DELIVERY','SOURCE_WITHDRAWAL','COMMUNITY_VOTE','FACILITY_DELIVERY','MEDIA'];
+    if(policy&&!placeless.includes(operation)){
       const grouped=await reconcileAutomaticGrouping(new Map([...current,...changed]),GroupingPolicySchema.parse(policy.policy).distances,
         new PostgisGroupingGeometry(client),this.groupingIdentity(identitySeed),redirects,
         operation==='GROUPING_POLICY'?undefined:geographicChanges(current,changed),current);
@@ -966,7 +969,7 @@ export class ClimbingStore{
         if(!current.has(id))adopted.set(id,id);
       }
     }
-    if(!['CLIMB_DELIVERY','SOURCE_WITHDRAWAL','COMMUNITY_VOTE','FACILITY_DELIVERY'].includes(operation))
+    if(!placeless.includes(operation))
       for(const [id,state] of completePhysicalHierarchy(new Map([...current,...changed]),this.groupingIdentity(identitySeed))){
         changed.set(id,{...state,record:{...state.record,revision:(current.get(id)?.record.revision??0)+1}});
         if(!current.has(id))adopted.set(id,id);
