@@ -43,7 +43,8 @@ async function planOf(client:Pick<PoolClient,'query'>,mutationId:string,input:re
     const before=resolveRecordState(state),after=resolveRecordState({...state,corrections} as RecordState);
     const changed=[...new Set([...Object.keys(before),...Object.keys(after)])]
       .filter(k=>k!=='revision'&&JSON.stringify((before as Record<string,unknown>)[k])!==JSON.stringify((after as Record<string,unknown>)[k]));
-    entries.push({id:row.id,name:before.name,kind:before.kind,revision:before.revision,fields:[...fields].sort(),setters,
+    // The stored revision: resolveRecordState answers the NEXT one (revision + 1), which the editor would refuse.
+    entries.push({id:row.id,name:before.name,kind:before.kind,revision:state.record.revision,fields:[...fields].sort(),setters,
       resolvedChanges:Object.fromEntries(changed.map(k=>[k,{before:(before as Record<string,unknown>)[k],after:(after as Record<string,unknown>)[k]}]))});
   }
   return {mutationId,entries,planHash:canonicalHash({mutationId,entries})};
