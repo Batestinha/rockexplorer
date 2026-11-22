@@ -641,6 +641,9 @@ export class ClimbingStore{
         if(!state)return;states.set(id,state);}
       const aliasRows=(await client.query('SELECT alias,record_id FROM climbing.aliases LIMIT 250001')).rows;
       if(aliasRows.length>250000)return;
+      // r2110 (b9 2026-11-22 04:03Z, heldGraphs 2 on r2101): a build that finished its parse while this stage awaited its
+      // queries stored the pre-commit graph beside it. Set the staged graph and drop any shared one in one synchronous step.
+      this.snapshotGraph=undefined;
       this.pendingSnapshotGraph={key,states,aliases:new Map<string,string>(aliasRows.map(row=>[row.alias,row.record_id]))};
     }catch{this.pendingSnapshotGraph=undefined;}
   }
