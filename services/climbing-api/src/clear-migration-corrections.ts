@@ -41,16 +41,26 @@ async function planOf(client:Pick<PoolClient,'query'>,mutationId:string,input:re
     }
     // The editor's own checks, dry-run on every entry, so preview and apply refuse the whole plan BEFORE any write
     // (2026-11-22: Purgatório had no current source value; the record-by-record apply had already cleared 3 of 4).
-    let edited:RecordState;
+    let edited:RecordState,mode:'RESET'|'DROP'='RESET';
     try{edited=editRecord(state,{mutationId,expectedRevision:state.record.revision,patch:{},reset:fields as never});}
-    catch(error){throw Error(`The editor would refuse ${row.id}: ${error instanceof Error?error.message:String(error)}`);}
+    catch(error){
+      // r2111 (quality + e7 2026-11-22, Purgatório's circular wait): an ARCHIVED record with no current source value cannot
+      // be reset, and the producer's delivery that would give it one is held by these very pins. Its machine-set pins are
+      // then DROPPED, never restored, and only when the record resolves exactly as before: it stays as stored (archived),
+      // and the producer's next delivery revives it with source values.
+      const orphan=state.record.stage==='ARCHIVED'&&!state.contributions.some(c=>!c.withdrawn);
+      const dropped:RecordState={...state,corrections:Object.fromEntries(Object.entries(state.corrections).filter(([k])=>!fields.includes(k as never))) as RecordState['corrections']};
+      const same=(()=>{const {revision:_a,...a}=resolveRecordState(dropped),{revision:_b,...b}=resolveRecordState(state);return JSON.stringify(a)===JSON.stringify(b);})();
+      if(!orphan||!same)throw Error(`The editor would refuse ${row.id}: ${error instanceof Error?error.message:String(error)}`);
+      edited={...dropped,record:resolveRecordState(dropped)};mode='DROP';
+    }
     next.set(row.id,{expectedRevision:state.record.revision,state:{...edited,record:{...edited.record,revision:state.record.revision+1}}});
     const corrections=Object.fromEntries(Object.entries(state.corrections).filter(([k])=>!fields.includes(k as never)));
     const before=resolveRecordState(state),after=resolveRecordState({...state,corrections} as RecordState);
     const changed=[...new Set([...Object.keys(before),...Object.keys(after)])]
       .filter(k=>k!=='revision'&&JSON.stringify((before as Record<string,unknown>)[k])!==JSON.stringify((after as Record<string,unknown>)[k]));
     // The stored revision: resolveRecordState answers the NEXT one (revision + 1), which the editor would refuse.
-    entries.push({id:row.id,name:before.name,kind:before.kind,revision:state.record.revision,fields:[...fields].sort(),setters,
+    entries.push({id:row.id,name:before.name,kind:before.kind,revision:state.record.revision,mode,fields:[...fields].sort(),setters,
       resolvedChanges:Object.fromEntries(changed.map(k=>[k,{before:(before as Record<string,unknown>)[k],after:(after as Record<string,unknown>)[k]}]))});
   }
   return {mutationId,entries,planHash:canonicalHash({mutationId,entries}),next};

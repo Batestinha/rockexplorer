@@ -339,6 +339,20 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
     await store.edit({id:'service:rockexplorer:test-repair',decisionId:'test'},orphan.id,{mutationId:randomUUID(),expectedRevision:orphan.revision,patch:{description:'Service-set'},reset:[]});
     await pool.query(`UPDATE climbing.records SET state=jsonb_set(state,'{contributions}',(SELECT jsonb_agg(c||'{"withdrawn":true}') FROM jsonb_array_elements(state->'contributions') c)) WHERE id=$1`,[orphan.id]);
     await expect(clearMigrationCorrections(pool,'preview',randomUUID(),[{id:orphan.id,fields:['description']}])).rejects.toThrow(/editor would refuse/u);
+    // ... but an ARCHIVED one (Purgatório) has its machine-set pins DROPPED, resolving exactly as stored, so the producer's
+    // next delivery can revive it.
+    // A person's correction on the same record is never dropped (e7): it is refused, and stays.
+    await store.edit(actor,orphan.id,{mutationId:randomUUID(),expectedRevision:(await store.record(orphan.id,['PUBLIC'])).revision,patch:{name:'Named by a person'},reset:[]});
+    await store.edit({id:'service:rockexplorer:test-repair',decisionId:'test'},orphan.id,{mutationId:randomUUID(),expectedRevision:(await store.record(orphan.id,['PUBLIC'],true)).revision,patch:{stage:'ARCHIVED'},reset:[]});
+    await expect(clearMigrationCorrections(pool,'preview',randomUUID(),[{id:orphan.id,fields:['description','name']}])).rejects.toThrow(/not a migration or service/u);
+    const archivedBefore=await store.record(orphan.id,['PUBLIC'],true),drop=randomUUID();
+    const dropPlan=[{id:orphan.id,fields:['description' as const,'stage' as const]}],dropPreview=await clearMigrationCorrections(pool,'preview',drop,dropPlan);
+    expect(dropPreview.entries[0]).toMatchObject({mode:'DROP',resolvedChanges:{}});
+    await clearMigrationCorrections(pool,'apply',drop,dropPlan,dropPreview.planHash);
+    const archivedAfter=await store.record(orphan.id,['PUBLIC'],true);
+    expect({...archivedAfter,revision:0}).toEqual({...archivedBefore,revision:0});expect(archivedAfter.stage).toBe('ARCHIVED');
+    expect(Object.keys((await pool.query('SELECT state FROM climbing.records WHERE id=$1',[orphan.id])).rows[0].state.corrections)).toEqual(['name']);
+    expect(archivedAfter.name).toBe('Named by a person');
   });
   it('keeps issued approach evidence for 30 days unless a delivery used it, and accepts geometry only against it',async()=>{
     const evidence=new ApproachEvidenceLedger(pool),sha=(v:unknown)=>createHash('sha256').update(canonicalJson(v)).digest('hex');
