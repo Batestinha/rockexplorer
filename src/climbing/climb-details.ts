@@ -5,7 +5,7 @@ const Sha=z.string().regex(/^[a-f0-9]{64}$/u);
 /** 2.11.0: the ancestor a source whereabouts was inherited from, as a record view shows it: by id, else (a delivered id
  * can be an alias of the owner's record) the nearest ancestor of that kind. Undefined when the text is the record's own. */
 export function locationHintOrigin<A extends {id:string;name:string;kind:string}>(ancestors:readonly A[],
-  hint:{inheritedFrom?:{id:string;kind:string}}|undefined):A|undefined{
+  hint:{inheritedFrom?:{id:string;kind:string}|undefined}|undefined):A|undefined{
   const from=hint?.inheritedFrom;if(!from)return undefined;
   return ancestors.find(a=>a.id===from.id)??[...ancestors].reverse().find(a=>a.kind===from.kind);
 }
