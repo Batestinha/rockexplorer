@@ -54,8 +54,10 @@ export async function clearMigrationCorrections(pool:Pool,mode:'preview'|'apply'
   z.string().uuid().parse(mutationId);
   if(mode==='preview'){
     const client=await pool.connect();
+    // A refused plan must not hand the pool a connection still inside this read-only transaction (r2110 pass 2: the next
+    // user's DELETE failed 'read-only transaction').
     try{await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');const plan=await planOf(client,mutationId,input);await client.query('ROLLBACK');
-      return {mode,...plan};}finally{client.release();}
+      return {mode,...plan};}catch(error){await client.query('ROLLBACK').catch(()=>undefined);throw error;}finally{client.release();}
   }
   const plan=await planOf(pool,mutationId,input);
   if(plan.planHash!==z.string().regex(/^[a-f0-9]{64}$/u).parse(expectedPlanHash))throw Error('The plan changed since its preview: preview again');
