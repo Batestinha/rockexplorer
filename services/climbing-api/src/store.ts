@@ -610,7 +610,10 @@ export class ClimbingStore{
   private async sharedSnapshotGraph(client:PoolClient){
     const key=await this.snapshotGraphKey(client);
     if(this.pendingSnapshotGraph&&this.pendingSnapshotGraph.key!==key)this.pendingSnapshotGraph=undefined;
-    if(this.snapshotGraph?.key===key)return {states:this.snapshotGraph.states,aliases:this.snapshotGraph.aliases,reused:true,followed:false};
+    // A staged graph with the same key (a delivery that changed nothing, e.g. an identical re-delivery) is the same graph:
+    // keep one (b9 2026-11-22: two held at one key survived every reuse until a real write).
+    if(this.snapshotGraph?.key===key){this.pendingSnapshotGraph=undefined;
+      return {states:this.snapshotGraph.states,aliases:this.snapshotGraph.aliases,reused:true,followed:false};}
     if(this.pendingSnapshotGraph?.key===key){this.snapshotGraph=this.pendingSnapshotGraph;this.pendingSnapshotGraph=undefined;
       return {states:this.snapshotGraph.states,aliases:this.snapshotGraph.aliases,reused:true,followed:true};}
     this.snapshotGraph=undefined;

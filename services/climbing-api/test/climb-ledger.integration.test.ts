@@ -292,6 +292,16 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
     expect(calls).toBeGreaterThan(0);expect(store.heldSnapshotGraphs()).toBe(1);
     expect((await store.assemblySnapshotTagged(p.sourceId)).timings).toMatchObject({graphReused:true,graphFollowedWrite:true});
   });
+  // The persistent case (b9 04:03–04:07Z): a delivery that changes nothing stages at the CURRENT key, so a shared graph at
+  // that same key was reused by every build and both stayed held until a real write. A reuse keeps one.
+  it('keeps one graph when a delivery that changed nothing staged at the current key',async()=>{
+    const p=JSON.parse(JSON.stringify(completeDelivery(),(_k,v)=>typeof v==='string'&&['climb','rock','sector','area','region'].includes(v)?'noop-'+v:v)) as RockSuiteClimbDelivery;
+    await ledger.receive(p);await store.assemblySnapshotTagged(p.sourceId);
+    const internal=store as unknown as {snapshotGraph?:{key:string};pendingSnapshotGraph?:{key:string}};
+    // The state the race left: shared and staged graphs at one key.
+    internal.pendingSnapshotGraph={...internal.snapshotGraph!};expect(store.heldSnapshotGraphs()).toBe(2);
+    expect((await store.assemblySnapshotTagged(p.sourceId)).timings.graphReused).toBe(true);expect(store.heldSnapshotGraphs()).toBe(1);
+  });
   // e7 2026-11-21 (correction provenance): only corrections a migration or a service set are cleared, previewed first.
   it('clears only the corrections a migration or service set, previewed and bound to its plan hash',async()=>{
     const p=JSON.parse(JSON.stringify(completeDelivery(),(_k,v)=>typeof v==='string'&&['climb','rock','sector','area','region'].includes(v)?'prov-'+v:v)) as RockSuiteClimbDelivery;
