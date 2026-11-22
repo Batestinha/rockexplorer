@@ -7,6 +7,7 @@ import {ClimbingExplorerIndex} from '../src/climbing/explorer.js';
 import {ClimbingEditorBrowseIndex} from '../src/climbing/editor-browse.js';
 import {emptySourceFields} from '../services/climbing-api/src/source-record.js';
 import {completeDelivery} from './fixtures/climb-delivery.js';
+import {locationHintOrigin} from '../src/climbing/climb-details.js';
 
 const graph=(p:RockSuiteClimbDelivery)=>p.records.map(r=>({...r.fields,id:r.id,revision:r.revision}));
 describe('one RockSuite Climb per import',()=>{
@@ -47,6 +48,20 @@ describe('one RockSuite Climb per import',()=>{
   delete c.fields.climb.locationHint;expect(RockSuiteClimbDeliverySchema.safeParse(p).success).toBe(false);
   c.fields.climb.locationHint={description:'Mito Alentejano',evidenceIds:c.evidenceIds};
   c.fields.climb.omissions.pop();expect(RockSuiteClimbDeliverySchema.safeParse(p).success).toBe(false);
+ });
+ // 2.11.0 (e7/032a79, Diedrito): an ancestor's whereabouts says whose it is, and names one of the climb's declared ancestors.
+ it('accepts an inherited whereabouts only from a declared ancestor of its kind, and attributes it in a view',()=>{
+  const p=completeDelivery(),c=p.records.find(r=>r.id==='climb')!;
+  c.fields.climb!.locationHint={description:'Junto à Casa da Pirolita',evidenceIds:c.evidenceIds,inheritedFrom:{id:'area',kind:'AREA'}};
+  expect(RockSuiteClimbDeliverySchema.safeParse(p).success).toBe(true);
+  c.fields.climb!.locationHint.inheritedFrom={id:'area',kind:'SECTOR'};expect(RockSuiteClimbDeliverySchema.safeParse(p).success).toBe(false);
+  c.fields.climb!.locationHint.inheritedFrom={id:'elsewhere',kind:'AREA'};expect(RockSuiteClimbDeliverySchema.safeParse(p).success).toBe(false);
+  delete c.fields.climb!.locationHint.inheritedFrom;expect(RockSuiteClimbDeliverySchema.safeParse(p).success).toBe(true);
+  const ancestors=[{id:'r',name:'Sintra',kind:'REGION'},{id:'a',name:'Casa da Pirolita',kind:'AREA'},{id:'s1',name:'Alto',kind:'SECTOR'},{id:'s2',name:'Baixo',kind:'SECTOR'}];
+  expect(locationHintOrigin(ancestors,{inheritedFrom:{id:'a',kind:'AREA'}})?.name).toBe('Casa da Pirolita');
+  // A delivered id the owner merged under another record: the nearest ancestor of that kind.
+  expect(locationHintOrigin(ancestors,{inheritedFrom:{id:'delivered-sector',kind:'SECTOR'}})?.name).toBe('Baixo');
+  expect(locationHintOrigin(ancestors,{})).toBeUndefined();expect(locationHintOrigin(ancestors,undefined)).toBeUndefined();
  });
  it('reads a historical low cliff as the same boulder and forbids new low cliffs',()=>{
   const rock=graph(completeDelivery()).find(r=>r.id==='rock')!;

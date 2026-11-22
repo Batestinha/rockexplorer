@@ -2,6 +2,13 @@ import {z} from 'zod';
 
 const Id=z.string().min(1).max(512).regex(/^[^\s\x00-\x1f\x7f]+$/u);
 const Sha=z.string().regex(/^[a-f0-9]{64}$/u);
+/** 2.11.0: the ancestor a source whereabouts was inherited from, as a record view shows it: by id, else (a delivered id
+ * can be an alias of the owner's record) the nearest ancestor of that kind. Undefined when the text is the record's own. */
+export function locationHintOrigin<A extends {id:string;name:string;kind:string}>(ancestors:readonly A[],
+  hint:{inheritedFrom?:{id:string;kind:string}}|undefined):A|undefined{
+  const from=hint?.inheritedFrom;if(!from)return undefined;
+  return ancestors.find(a=>a.id===from.id)??[...ancestors].reverse().find(a=>a.kind===from.kind);
+}
 export const ClimbElementSchema=z.enum(['name','photograph','line','location','sector','area','region']);
 export const ClimbOmissionSchema=z.object({
   element:ClimbElementSchema,reason:z.string().trim().min(1).max(2000),
@@ -21,7 +28,10 @@ export const ClimbDetailsSchema=z.object({
   /** A source-supported whereabouts description, never a fabricated point.
    * This can identify a broad place even when no valid ancestry is known. */
   locationHint:z.object({description:z.string().trim().min(1).max(4000),
-    evidenceIds:z.array(Id).min(1).max(1000)}).strict().optional(),
+    evidenceIds:z.array(Id).min(1).max(1000),
+    /** 2.11.0: set when the text is an ancestor's own whereabouts (the nearest one stating any), never the climb's, so a
+     * reader attributes it ("Localização indicada pela fonte (área Casa da Pirolita)"). Optional: readers vendor first. */
+    inheritedFrom:z.object({id:Id,kind:z.enum(['BOULDER','CLIFF','SECTOR','AREA','REGION'])}).strict().optional()}).strict().optional(),
   omissions:z.array(ClimbOmissionSchema).max(7),
   processing:z.array(ClimbProcessingSchema).max(512).optional(),
   drawings:z.array(z.object({photoId:Id,photoSha256:Sha,

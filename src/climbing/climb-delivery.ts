@@ -137,6 +137,10 @@ export const RockSuiteClimbDeliverySchema=z.object({
   const evidenceIds=new Set(delivery.records.flatMap(r=>r.evidenceIds));
   if(delivery.operation==='UPSERT'&&[...climb.spatial.evidenceIds,...details.locationHint?.evidenceIds??[]].some(id=>!evidenceIds.has(id)))
     issue('Climb location must retain its supporting evidence');
+  // 2.11.0: an inherited whereabouts names one of the climb's own declared ancestors, of the kind it states.
+  const origin=details.locationHint?.inheritedFrom;
+  if(origin&&(![details.rockId,details.sectorId,details.areaId,details.regionId].includes(origin.id)||records.get(origin.id)?.kind!==origin.kind))
+    issue('An inherited location hint names one of its climb\'s declared ancestors');
   if(climb.parentId!==(details.ownership==='ROCK'?details.rockId:details.sectorId))issue('A climb must retain its declared physical ownership');
   if(delivery.revision===1?delivery.previousRevisionId!==null:delivery.previousRevisionId===null)issue('Invalid climb revision lineage');
   const expected=new Set<string>([climb.id]);

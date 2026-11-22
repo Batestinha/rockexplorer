@@ -1,3 +1,4 @@
+import {locationHintOrigin} from './climbing/climb-details.js';
 import {ApproachDirections} from './ApproachDirections.js';
 import {RecordDescription} from './RecordDescription.js';
 import type {ReactNode} from 'react';
@@ -38,6 +39,7 @@ import {UnverifiedNotes,UnverifiedSummary,UnverifiedTag} from './UnverifiedPrese
 import {fieldVerification} from './climbing/unverified.js';
 import {recordDisplayName} from './climbing/approach-name.js';
 import {normalizeRecordSection,recordChildClimbs,recordChildPlaces,recordHasDetails,recordSections,recordTopos,type RecordSection} from './climbing/record-sections.js';
+const HINT_ORIGIN_KIND:Record<string,string>={BOULDER:'Boulder',CLIFF:'Cliff',SECTOR:'Sector',AREA:'Area',REGION:'Region'};
 
 function recordKindLabel(kind:ClimbingRecord['kind']){
   if(kind in placeKindPresentation)return placeKindPresentation[kind as keyof typeof placeKindPresentation].label;
@@ -177,7 +179,10 @@ export function RecordDetails({view,section,imageUrl,onSelect,onRoute,onHighligh
       grade:c.grade,...(c.located!==undefined?{located:c.located}:{}),...(c.verification?{verification:c.verification}:{})}))} onSelect={id=>onSelect?.(id)} onHighlight={place=>onHighlight?.(place)}/>:null}
     {active==='details'?(()=>{const shown=approachDisplayCharacteristics(r);return <>
       {/* 2.9.0: where the source says it is, first, when nothing places it more exactly. */}
-      {r.climb?.locationHint?<p className="rockexplorer-location-hint"><strong>{t('Source whereabouts')}</strong>: {r.climb.locationHint.description} <UnverifiedTag entry={fieldVerification(r,'climb','locationHint')}/></p>:null}
+      {r.climb?.locationHint?<p className="rockexplorer-location-hint"><strong>{t('Source whereabouts')}{(()=>{
+        // 2.11.0: an ancestor's whereabouts is attributed to it, never read as the guide's words about this climb.
+        const from=locationHintOrigin(view.ancestors,r.climb.locationHint);
+        return from?` (${t(HINT_ORIGIN_KIND[from.kind]??from.kind).toLocaleLowerCase()} ${from.name})`:'';})()}</strong>: {r.climb.locationHint.description} <UnverifiedTag entry={fieldVerification(r,'climb','locationHint')}/></p>:null}
       {climb?<RatingDetails ratings={r.ratings} verification={r.verification}/>:null}
       {/* A climb's description and tags stand with its topo when it has one. */}
       {climb?shownKeys.has('climbing')?null:climbFacts:<>{r.description?<RecordDescription text={r.description}/>:null}
