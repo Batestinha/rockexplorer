@@ -29,6 +29,7 @@ import {retainedSourceAliases,snapshotRetainedAliasesOn} from './retained-aliase
 import {planRecordRepair,type RecordRepairKind} from './record-repairs.js';
 import {planArchivedTwins} from './archived-twins.js';
 import {planMergeArchived} from './merge-archived.js';
+import {LEGACY_ACCESS_KINDS,LEGACY_CONTEXT_KINDS,legacyAccessRefusal} from './legacy-access-retirement.js';
 import {unnamedApproachesEnabled} from './unnamed-approaches.js';
 import {humanCorrectedPositions} from './corrected-positions.js';
 import {ClimbingReplicaSchema,CommunityReplicaV2Schema,type ClimbingReplicaConsumer} from '../../../dist/climbing/replica.js';
@@ -783,13 +784,21 @@ export class ClimbingStore{
       const next=contribute(before,{...claim,withdrawn:true,revision:claim.revision+1});
       changed.set(id,{...next,record:{...next.record,revision:(current.get(id)?.record.revision??0)+1}});
     }
+    // r2111b: legacy access (PARKING / APPROACH / PATH_SEGMENT) retires too, guarded (legacy-access-retirement.ts). The graph
+    // is the one this delivery leaves before its retirements; a record retired by this same delivery is not a dependent.
+    const retiring=new Set(payload.retireLegacyContext.map(r=>r.id)),retiredKeys=new Map<string,Set<string>>();
+    for(const r of payload.retireLegacyContext)retiredKeys.set(r.id,(retiredKeys.get(r.id)??new Set<string>()).add(r.key));
+    const accessGraph=payload.retireLegacyContext.length?new Map([...current,...changed]):undefined;
     for(const retirement of payload.retireLegacyContext){
       const before=changed.get(retirement.id)??current.get(retirement.id);
       const old=before?.contributions.find(c=>c.key===retirement.key);
       if(!before||!old||!isClimbSourceContribution(old.key,payload.sourceId,old.fields)||old.revision!==retirement.revision&&!old.withdrawn)
         throw new CoreConflict('SOURCE_REVISION_CONFLICT','Legacy context changed after assembly');
-      if(!['REGION','AREA','SECTOR','BOULDER','CLIFF'].includes(before.record.kind))
+      const access=LEGACY_ACCESS_KINDS.includes(before.record.kind);
+      if(!LEGACY_CONTEXT_KINDS.includes(before.record.kind)&&!access)
         throw new CoreConflict('DELIVERY_CONFLICT','Legacy retirement must identify source context');
+      if(access){const refusal=legacyAccessRefusal(before,retiredKeys.get(retirement.id)!,accessGraph!,retiring);
+        if(refusal)refuseDelivery(payload,'legacy_access_retained',{recordId:retirement.id,kind:before.record.kind,...refusal});}
       if(old.withdrawn)continue;
       const next=contribute(before,{...old,revision:old.revision+1,withdrawn:true});
       changed.set(retirement.id,{...next,record:{...next.record,revision:before.record.revision+1}});

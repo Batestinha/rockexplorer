@@ -10,7 +10,7 @@ import {clearMigrationCorrections} from '../src/clear-migration-corrections.js';
 import {preparedDelivery as completeDelivery} from '../../../test/fixtures/climb-delivery.js';
 import {canonicalHash} from '../src/canonical-hash.js';
 import {missingClimbElements,type RockSuiteClimbDelivery} from '../../../src/climbing/climb-delivery.js';
-import {newHumanRecord} from '../../../src/climbing/record-state.js';
+import {newHumanRecord,newSourceRecord} from '../../../src/climbing/record-state.js';
 import {emptySourceFields} from '../src/source-record.js';
 import {withdrawSource} from '../src/withdraw-source.js';
 import {applySketchParkings} from '../src/sketch-parkings.js';
@@ -209,6 +209,37 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
     expect(await store.importSummary(p.sourceId)).toMatchObject({imported:1});
   });
   // 2.8.9 (e7 2026-11-21): a content-free re-delivery (only bookkeeping differs) bumps no record revision and no change row.
+  it('retires a re-delivered sector\'s legacy parking and approach only when nothing else holds them (r2111b)',async()=>{
+    const p=JSON.parse(JSON.stringify(completeDelivery(),(_k,v)=>typeof v==='string'&&['climb','rock','sector','area','region'].includes(v)?'lar-'+v:v)) as RockSuiteClimbDelivery;
+    await ledger.receive(p);
+    const sector=p.records.find(r=>r.fields.kind==='SECTOR')!.id,area=p.records.find(r=>r.fields.kind==='AREA')!.id;
+    // The old pipeline's access records: owner-made source_access keys stating this source (Sintra, 2026-11-22).
+    const seed=async(kind:'PARKING'|'APPROACH',extra:Record<string,unknown>,corrections:Record<string,unknown>={})=>{
+      const id=randomUUID(),key='source_access:'+createHash('sha256').update(id).digest('hex');
+      const fields={...emptySourceFields(kind,'Legacy '+kind.toLowerCase()),parentId:area,sources:[{sourceId:p.sourceId,subjectId:id}],...extra};
+      const state={...newSourceRecord(id,{key,revision:7,withdrawn:false,fields,claimIds:[]} as never),corrections};
+      await pool.query('INSERT INTO climbing.records(id,revision,state) VALUES($1,1,$2)',[id,JSON.stringify({...state,record:{...state.record,revision:1}})]);
+      await pool.query('INSERT INTO climbing.aliases(alias,record_id) VALUES($1,$1)',[id]);
+      return {id,key,revision:7};
+    };
+    const parking=await seed('PARKING',{sectorIds:[sector]}),approach=await seed('APPROACH',{sectorId:sector,parkingId:parking.id});
+    const lone=await seed('PARKING',{sectorIds:[sector]}),corrected=await seed('APPROACH',{sectorId:sector,parkingId:lone.id},{description:'A person wrote this'});
+    const shared=await seed('PARKING',{sectorIds:[sector]}),user=await seed('APPROACH',{sectorId:sector,parkingId:shared.id});
+    const stage=async(id:string)=>(await pool.query("SELECT state#>>'{record,stage}' stage FROM climbing.records WHERE id=$1",[id])).rows[0].stage;
+    let last=p;const retire=(entries:{id:string;key:string;revision:number}[])=>{last={...next(last),retireLegacyContext:entries};return last;};
+    // Refused, nothing written: a person's correction, and a parking another live approach still uses.
+    await expect(ledger.receive(retire([corrected]))).rejects.toMatchObject({name:'ClimbRulesRefusal',reason:'legacy_access_retained'});
+    last=p;await expect(ledger.receive(retire([shared]))).rejects.toMatchObject({name:'ClimbRulesRefusal',reason:'legacy_access_retained'});
+    expect(await stage(corrected.id)).not.toBe('ARCHIVED');expect(await stage(shared.id)).not.toBe('ARCHIVED');
+    // A stale revision is a 409, as for containers.
+    last=p;await expect(ledger.receive(retire([{...approach,revision:6}]))).rejects.toMatchObject({code:'SOURCE_REVISION_CONFLICT'});
+    // The parking and its only approach retire together, kept withdrawn (reversible).
+    last=p;await ledger.receive(retire([approach,parking]));
+    expect(await stage(approach.id)).toBe('ARCHIVED');expect(await stage(parking.id)).toBe('ARCHIVED');
+    const held=(await pool.query('SELECT state FROM climbing.records WHERE id=$1',[parking.id])).rows[0].state;
+    expect(held.contributions).toEqual([expect.objectContaining({key:parking.key,withdrawn:true,revision:8})]);
+    expect(await stage(user.id)).not.toBe('ARCHIVED');expect(await stage(shared.id)).not.toBe('ARCHIVED');
+  });
   it('keeps every record revision when a re-delivery restates exactly what the owner holds',async()=>{
     const p=JSON.parse(JSON.stringify(completeDelivery(),(_k,v)=>typeof v==='string'&&['climb','rock','sector','area','region'].includes(v)?'same-'+v:v)) as RockSuiteClimbDelivery;
     await ledger.receive(p);
