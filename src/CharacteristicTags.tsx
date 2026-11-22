@@ -18,10 +18,12 @@ export function characteristicLabel(value:CharacteristicValue,t:(key:string,valu
  const label=t(characteristicLabels[value.key]);
  if('observations' in value.value)return label;
  if(value.key==='SIT_START'||value.key==='TRAVERSE')return label;
- // A rating keeps its own scale: 0 stars is a rating, and the top is shown only when the source states it.
+ // A rating keeps its own scale: 0 stars is a rating, and stars are drawn only on a scale the source states. Without one
+ // the number is shown as printed, "5 · scale unknown" as in the ratings (e7 for the user, 2026-11-22: five stars implied a
+ // 5-of-5 scale the guide never stated).
  if(value.key==='QUALITY'){const {stars,outOf}=value.value;
   if(outOf!==undefined)return `${'★'.repeat(stars)}${'☆'.repeat(Math.max(0,outOf-stars))} · ${label.toLowerCase()} · ${stars}/${outOf}`;
-  return stars?`${'★'.repeat(stars)} · ${label.toLowerCase()}`:`☆ · ${label.toLowerCase()} · ${t('no stars')}`;}
+  return `${label.toLowerCase()} ${stars} · ${t('scale unknown')}`;}
  if(value.key==='ROCK_TYPE'){
   const named=(value.value.rockTypeIds??[]).map(id=>rockTypeNames.get(id)).filter((leaf):leaf is NonNullable<typeof leaf>=>Boolean(leaf))
    .map(leaf=>language==='pt'?leaf.portuguese:leaf.name);
