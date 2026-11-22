@@ -22,8 +22,9 @@ export const APPROACH_TERMINAL_DECISION='approach-terminals:v1';
 
 export type PublishedOutline={footprint:SectorPolygon;sha256:string};
 export type TerminalPlanEntry={approachId:string;sectorId:string;
-  /** OWN_END (2.9.0): a delivered walk on a sector with no border of its own keeps its own end; nothing is stored. */
-  outcome:ApproachTerminal['outcome']|'OWN_END';route:ApproachTerminal['route'];
+  /** OWN_END (2.9.0): a delivered walk on a sector with no border of its own keeps its own end; nothing is stored.
+   * NO_WALK (r2111): the approach has no walk left, so the owner's end and extension are retired. */
+  outcome:ApproachTerminal['outcome']|'OWN_END'|'NO_WALK';route:ApproachTerminal['route'];
   gapMetres:number|null;extensionId:string|null;changed:boolean;adopted:string[];
   /** Delivered by a producer (Rockingest): its own segments are never edited, only its stored end. */
   imported?:boolean;
@@ -207,6 +208,28 @@ export async function planApproachTerminals(graph:ReadonlyMap<string,RecordState
     if(legacy&&extensionId===legacy)extensionId=null;
     const owned=new Set([...adopted,...extensionId?[extensionId]:[],...legacy&&!adopted.includes(legacy)?[legacy]:[]]);
     const authored=[...approach.segmentIds.filter(id=>!owned.has(id)),...adopted];
+    // r2111 (e7 2026-11-22, Monte da Cruz): with no walk left (a producer re-delivered the approach without one, as 19h does
+    // for a whole-walk straight line, or its segments were removed) there is nothing to extend. The owner's own end is
+    // retired: its generated extension is archived and the stored end dropped. Kept, the projection still drew it (66 m of
+    // straight "not verified" line from nowhere to the border). An extension people adopted is theirs and counts as walk.
+    if(!authored.length){
+      const pending=new Map<string,RecordState>();
+      for(const id of new Set([...extensionId?[extensionId]:[],...legacy?[legacy]:[]])){
+        const own=graph.get(id);
+        if(own&&stillGenerated(own)&&active(own)){
+          const next:RecordState={...own,derivations:{...own.derivations,stage:'ARCHIVED'} as RecordFields};
+          pending.set(id,{...next,record:resolveRecordState(next)});
+        }
+      }
+      if(previous){const {approachTerminal:_dropped,...rest}=state.derivations??{},next:RecordState={...state,derivations:rest};
+        pending.set(approach.id,{...next,record:resolveRecordState(next)});}
+      if(pending.size){
+        for(const [id,next] of pending)changed.set(id,next);
+        entries.push({approachId:approach.id,sectorId:approach.sectorId,outcome:'NO_WALK',route:null,gapMetres:null,extensionId:null,
+          changed:true,adopted:[],imported,finding:null,before:beforeOf(previous)});
+      }
+      continue;
+    }
     // The walk as drawn (2.4.6): each segment's sections joined, else its line, so the cut lands on the drawn line.
     const original=authored.map(id=>graph.get(id)).filter(active).filter(s=>s.record.kind==='PATH_SEGMENT'&&s.record.line)
       .map(s=>segmentWalk(s.record) as Point[]|undefined).filter((walk):walk is Point[]=>Boolean(walk&&walk.length>=2));
