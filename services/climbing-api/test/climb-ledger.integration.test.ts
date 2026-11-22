@@ -278,6 +278,20 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
     const fresh=await new ClimbingStore(pool).assemblySnapshotTagged(p.sourceId),last=await store.assemblySnapshotTagged(p.sourceId);
     expect(JSON.stringify(last.value)).toBe(JSON.stringify(fresh.value));expect(held()).toBe(1);
   });
+  // r2110 (b9 2026-11-22): a build that stores its graph while a delivery's stage awaits its queries must not stay held
+  // beside the staged graph. Deterministic: the build's store lands between the stage's drop and its assignment.
+  it('never leaves the shared graph beside a freshly staged one',async()=>{
+    const p=JSON.parse(JSON.stringify(completeDelivery(),(_k,v)=>typeof v==='string'&&['climb','rock','sector','area','region'].includes(v)?'race-'+v:v)) as RockSuiteClimbDelivery;
+    await ledger.receive(p);await store.assemblySnapshotTagged(p.sourceId);
+    const internal=store as unknown as {snapshotGraphKey:(c:unknown)=>Promise<string>;snapshotGraph?:unknown};
+    const original=internal.snapshotGraphKey.bind(store);let calls=0;
+    // The stage's own key read is where a concurrent build's store can land: simulate it there.
+    internal.snapshotGraphKey=async(c:unknown)=>{const key=await original(c);if(++calls===1)internal.snapshotGraph={key:'pre-commit',states:new Map(),aliases:new Map()};return key;};
+    try{const revision=next(p);revision.records.find(r=>r.id===p.climbId)!.fields.description='Raced';await ledger.receive(revision);}
+    finally{internal.snapshotGraphKey=original;}
+    expect(calls).toBeGreaterThan(0);expect(store.heldSnapshotGraphs()).toBe(1);
+    expect((await store.assemblySnapshotTagged(p.sourceId)).timings).toMatchObject({graphReused:true,graphFollowedWrite:true});
+  });
   // e7 2026-11-21 (correction provenance): only corrections a migration or a service set are cleared, previewed first.
   it('clears only the corrections a migration or service set, previewed and bound to its plan hash',async()=>{
     const p=JSON.parse(JSON.stringify(completeDelivery(),(_k,v)=>typeof v==='string'&&['climb','rock','sector','area','region'].includes(v)?'prov-'+v:v)) as RockSuiteClimbDelivery;
