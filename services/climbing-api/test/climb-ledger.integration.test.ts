@@ -320,6 +320,11 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
     await store.edit(actor,sector.id,{mutationId:randomUUID(),expectedRevision:sector.revision,patch:{description:'A person wrote this'},reset:[]});
     await expect(clearMigrationCorrections(pool,'preview',randomUUID(),plan)).rejects.toThrow(/not a migration or service/u);
     await expect(clearMigrationCorrections(pool,'preview',randomUUID(),[{id:sector.id,fields:['name']}])).rejects.toThrow(/No name correction/u);
+    // r2111 (2026-11-22, Purgatório): a record with no current source value is refused in preview, before any write.
+    const orphan=await store.record('prov-area',['PUBLIC']);
+    await store.edit({id:'service:rockexplorer:test-repair',decisionId:'test'},orphan.id,{mutationId:randomUUID(),expectedRevision:orphan.revision,patch:{description:'Service-set'},reset:[]});
+    await pool.query(`UPDATE climbing.records SET state=jsonb_set(state,'{contributions}',(SELECT jsonb_agg(c||'{"withdrawn":true}') FROM jsonb_array_elements(state->'contributions') c)) WHERE id=$1`,[orphan.id]);
+    await expect(clearMigrationCorrections(pool,'preview',randomUUID(),[{id:orphan.id,fields:['description']}])).rejects.toThrow(/editor would refuse/u);
   });
   it('keeps issued approach evidence for 30 days unless a delivery used it, and accepts geometry only against it',async()=>{
     const evidence=new ApproachEvidenceLedger(pool),sha=(v:unknown)=>createHash('sha256').update(canonicalJson(v)).digest('hex');

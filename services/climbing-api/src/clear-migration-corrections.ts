@@ -1,7 +1,7 @@
 import type {Pool,PoolClient} from 'pg';
 import {z} from 'zod';
 import {EditableRecordFieldsSchema,RecordIdSchema} from '../../../dist/climbing/model.js';
-import {RecordStateSchema,resolveRecordState,type RecordState} from '../../../dist/climbing/record-state.js';
+import {RecordStateSchema,editRecord,resolveRecordState,type RecordState} from '../../../dist/climbing/record-state.js';
 import {ClimbingStore} from './store.js';
 import {canonicalHash} from './canonical-hash.js';
 
@@ -39,6 +39,10 @@ async function planOf(client:Pick<PoolClient,'query'>,mutationId:string,input:re
       if(!machine(setter.actor))throw Error(`${row.id}'s ${field} correction was set by ${setter.actor}, not a migration or service: never cleared here`);
       setters[field]=setter;
     }
+    // The editor's own checks, dry-run on every entry, so preview and apply refuse the whole plan BEFORE any write
+    // (2026-11-22: Purgatório had no current source value; the record-by-record apply had already cleared 3 of 4).
+    try{editRecord(state,{mutationId,expectedRevision:state.record.revision,patch:{},reset:fields as never});}
+    catch(error){throw Error(`The editor would refuse ${row.id}: ${error instanceof Error?error.message:String(error)}`);}
     const corrections=Object.fromEntries(Object.entries(state.corrections).filter(([k])=>!fields.includes(k as never)));
     const before=resolveRecordState(state),after=resolveRecordState({...state,corrections} as RecordState);
     const changed=[...new Set([...Object.keys(before),...Object.keys(after)])]
