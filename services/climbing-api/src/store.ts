@@ -691,9 +691,26 @@ export class ClimbingStore{
       return {result,timings:{loadMs:ms(t0,t1),closureMs:ms(t1,t2),assembleMs:ms(t2,t3),records:result.records.length,states:states.size,graphReused:reused,graphFollowedWrite:followed}};
     }
   }
+  /** r2112 (e7 2026-11-22): when false, every accept parses the graph afresh (the equivalence proof's control path). */
+  reuseHeldGraph=true;
+  /** Whether the last accept reused the held graph (tests and the proof read it). */
+  lastAcceptReusedGraph=false;
+  /** The held graph whose key is the current one, or undefined. acceptClimb runs under the write lock (climb-ledger), so
+   * nothing can commit between this check and its own write. The states are shared read-only (no accept or stage writes
+   * into them); the aliases are copied, because acceptClimb adds the adopted ones. */
+  private async currentSnapshotGraph(client:PoolClient):Promise<{states:SourceSnapshot['states'];aliases:SourceSnapshot['aliases']}|undefined>{
+    if(!this.reuseHeldGraph||(!this.snapshotGraph&&!this.pendingSnapshotGraph))return undefined;
+    const key=await this.snapshotGraphKey(client);
+    const held=this.snapshotGraph?.key===key?this.snapshotGraph:this.pendingSnapshotGraph?.key===key?this.pendingSnapshotGraph:undefined;
+    return held?{states:held.states,aliases:new Map(held.aliases)}:undefined;
+  }
   async acceptClimb(client:PoolClient,payload:RockSuiteClimbDelivery,released:readonly string[]){
+    // r2112: reuse the held graph when its key is current (POST 4.2 s → ~1 s on a warm key), else today's full parse.
+    const t0=performance.now(),held=await this.currentSnapshotGraph(client);
     this.dropSnapshotGraphs();
-    const {states:current,aliases}=await this.sourceSnapshot(client),changed=new Map<string,RecordState>(),adopted=new Map<string,string>();
+    const {states:current,aliases}=held??await this.sourceSnapshot(client),changed=new Map<string,RecordState>(),adopted=new Map<string,string>();
+    this.lastAcceptReusedGraph=Boolean(held);
+    console.log(JSON.stringify({event:'climbing-accept-graph',sourceId:payload.sourceId,graphReused:Boolean(held),loadMs:Math.round(performance.now()-t0),states:current.size}));
     const carried=new Set<string>(),receivedAt=new Date().toISOString();
     const prefix='rocksuite:'+payload.sourceId+':';
     for(const input of payload.records){

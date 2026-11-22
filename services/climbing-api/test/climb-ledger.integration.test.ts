@@ -302,6 +302,34 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
     internal.pendingSnapshotGraph={...internal.snapshotGraph!};expect(store.heldSnapshotGraphs()).toBe(2);
     expect((await store.assemblySnapshotTagged(p.sourceId)).timings.graphReused).toBe(true);expect(store.heldSnapshotGraphs()).toBe(1);
   });
+  // r2112 (e7 2026-11-22): an accept on a warm key reuses the held graph, leaves what readers hold untouched, and writes
+  // exactly what a fresh parse would.
+  it('reuses the held graph on a warm key without touching what a reader holds',async()=>{
+    const p=JSON.parse(JSON.stringify(completeDelivery(),(_k,v)=>typeof v==='string'&&['climb','rock','sector','area','region'].includes(v)?'reuse-'+v:v)) as RockSuiteClimbDelivery;
+    await ledger.receive(p);await store.assemblySnapshotTagged(p.sourceId);
+    const internal=store as unknown as {snapshotGraph?:{key:string;states:Map<string,unknown>;aliases:Map<string,string>}};
+    const reader=internal.snapshotGraph!,statesBefore=canonicalJson([...reader.states]),aliasesBefore=canonicalJson([...reader.aliases]);
+    const revision=next(p);revision.records.find(r=>r.id===p.climbId)!.fields.description='Reused';await ledger.receive(revision);
+    expect(store.lastAcceptReusedGraph).toBe(true);
+    // The reader's graph (the object a concurrent snapshot build may still be iterating) is byte-identical.
+    expect(canonicalJson([...reader.states])).toBe(statesBefore);expect(canonicalJson([...reader.aliases])).toBe(aliasesBefore);
+    expect((await store.record('reuse-climb',['PUBLIC'])).description).toBe('Reused');
+  });
+  it('writes the same graph whether an accept reuses the held graph or parses afresh, from the same start',async()=>{
+    const p=JSON.parse(JSON.stringify(completeDelivery(),(_k,v)=>typeof v==='string'&&['climb','rock','sector','area','region'].includes(v)?'equal-'+v:v)) as RockSuiteClimbDelivery;
+    await ledger.receive(p);
+    const revision=next(p);revision.records.find(r=>r.id===p.climbId)!.fields.description='Same either way';
+    // Each path runs inside its own transaction under the write lock and is rolled back, so both start from one state.
+    const attempt=async(reuse:boolean)=>{
+      await store.assemblySnapshotTagged(p.sourceId);store.reuseHeldGraph=reuse;const client=await pool.connect();
+      try{await client.query('BEGIN');await client.query("SELECT pg_advisory_xact_lock(hashtextextended('climbing:write',0))");
+        await store.acceptClimb(client,revision,[]);const reused=store.lastAcceptReusedGraph;
+        const rows=canonicalJson((await client.query('SELECT id,state FROM climbing.records ORDER BY id')).rows);
+        return {reused,rows};}finally{await client.query('ROLLBACK');client.release();store.reuseHeldGraph=true;}};
+    const warm=await attempt(true),cold=await attempt(false);
+    expect(warm.reused).toBe(true);expect(cold.reused).toBe(false);
+    expect(warm.rows).toBe(cold.rows);
+  });
   // e7 2026-11-21 (correction provenance): only corrections a migration or a service set are cleared, previewed first.
   it('clears only the corrections a migration or service set, previewed and bound to its plan hash',async()=>{
     const p=JSON.parse(JSON.stringify(completeDelivery(),(_k,v)=>typeof v==='string'&&['climb','rock','sector','area','region'].includes(v)?'prov-'+v:v)) as RockSuiteClimbDelivery;
