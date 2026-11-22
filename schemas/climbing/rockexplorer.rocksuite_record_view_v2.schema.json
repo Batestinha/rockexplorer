@@ -4020,6 +4020,32 @@
                   },
                   "minItems": 1,
                   "maxItems": 1000
+                },
+                "inheritedFrom": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 512,
+                      "pattern": "^[^\\s\\x00-\\x1f\\x7f]+$"
+                    },
+                    "kind": {
+                      "type": "string",
+                      "enum": [
+                        "BOULDER",
+                        "CLIFF",
+                        "SECTOR",
+                        "AREA",
+                        "REGION"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "kind"
+                  ],
+                  "additionalProperties": false
                 }
               },
               "required": [
@@ -4222,6 +4248,32 @@
                   },
                   "minItems": 1,
                   "maxItems": 1000
+                },
+                "inheritedFrom": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 512,
+                      "pattern": "^[^\\s\\x00-\\x1f\\x7f]+$"
+                    },
+                    "kind": {
+                      "type": "string",
+                      "enum": [
+                        "BOULDER",
+                        "CLIFF",
+                        "SECTOR",
+                        "AREA",
+                        "REGION"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "kind"
+                  ],
+                  "additionalProperties": false
                 }
               },
               "required": [
@@ -7024,6 +7076,37 @@
                   "ROUTED",
                   "NO_ROUTE"
                 ]
+              },
+              "gaps": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "first": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "last": {
+                      "type": "integer",
+                      "exclusiveMinimum": 0
+                    },
+                    "reason": {
+                      "type": "string",
+                      "enum": [
+                        "NO_NETWORK_LINK",
+                        "DETOUR_TOO_LONG",
+                        "OFF_NETWORK"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "first",
+                    "last",
+                    "reason"
+                  ],
+                  "additionalProperties": false
+                },
+                "maxItems": 512
               }
             },
             "required": [
@@ -15115,6 +15198,32 @@
                     },
                     "minItems": 1,
                     "maxItems": 1000
+                  },
+                  "inheritedFrom": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 512,
+                        "pattern": "^[^\\s\\x00-\\x1f\\x7f]+$"
+                      },
+                      "kind": {
+                        "type": "string",
+                        "enum": [
+                          "BOULDER",
+                          "CLIFF",
+                          "SECTOR",
+                          "AREA",
+                          "REGION"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "kind"
+                    ],
+                    "additionalProperties": false
                   }
                 },
                 "required": [
@@ -15317,6 +15426,32 @@
                     },
                     "minItems": 1,
                     "maxItems": 1000
+                  },
+                  "inheritedFrom": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 512,
+                        "pattern": "^[^\\s\\x00-\\x1f\\x7f]+$"
+                      },
+                      "kind": {
+                        "type": "string",
+                        "enum": [
+                          "BOULDER",
+                          "CLIFF",
+                          "SECTOR",
+                          "AREA",
+                          "REGION"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "kind"
+                    ],
+                    "additionalProperties": false
                   }
                 },
                 "required": [
@@ -18119,6 +18254,37 @@
                     "ROUTED",
                     "NO_ROUTE"
                   ]
+                },
+                "gaps": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "first": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "last": {
+                        "type": "integer",
+                        "exclusiveMinimum": 0
+                      },
+                      "reason": {
+                        "type": "string",
+                        "enum": [
+                          "NO_NETWORK_LINK",
+                          "DETOUR_TOO_LONG",
+                          "OFF_NETWORK"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "first",
+                      "last",
+                      "reason"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "maxItems": 512
                 }
               },
               "required": [
