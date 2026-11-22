@@ -42,7 +42,7 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
       await pool.query(await readFile(new URL(name,directory),'utf8'));
     }
     await currentTestSchema(pool);store=new ClimbingStore(pool);
-    approaches=new ApproachLedgerVerification(new ApproachEvidenceLedger(pool));ledger=new ClimbLedger(pool,store,proof,approaches);
+    approaches=new ApproachLedgerVerification(new ApproachEvidenceLedger(pool),undefined,payload=>store.unchangedSupport(payload));ledger=new ClimbLedger(pool,store,proof,approaches);
   });
   afterAll(async()=>{await pool?.end();if(admin&&database){await admin.query(`DROP DATABASE ${database}`);await admin.end();}});
   const next=(p:RockSuiteClimbDelivery)=>({...structuredClone(p),revision:p.revision+1,previousRevisionId:p.revisionId,
@@ -390,6 +390,15 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
     await expect(ledger.receive(forged)).rejects.toMatchObject({code:'approach_valhalla_verification_required',detail:{reason:'receipt_unknown'}});
     const receipt=await ledger.receive(p);
     expect((await pool.query('SELECT referenced_by FROM climbing.approach_evidence_receipts WHERE proof_sha256=$1',[proofSha256])).rows[0].referenced_by).toBe(receipt.id);
+    // r2111 (e7 2026-11-22, Arribas Direitas): the walk becomes unverifiable (its receipt gone). The climb's next revision
+    // carries it unchanged at its accepted revision and is accepted; a changed walk is still verified and refused.
+    await pool.query('DELETE FROM climbing.approach_evidence_receipts WHERE proof_sha256=$1',[proofSha256]);
+    const same=next(p);for(const r of same.records)if([segmentId,approachId].includes(r.id))r.revision=1;
+    same.records.find(r=>r.id==='walk-sector')!.fields.description='The sector changed, the walk did not';
+    await ledger.receive(same);
+    const changed=next(same);for(const r of changed.records)if(r.id===approachId)r.revision=1;
+    changed.records.find(r=>r.id===segmentId)!.fields.description='The walk changed';
+    await expect(ledger.receive(changed)).rejects.toMatchObject({code:'approach_valhalla_verification_required',detail:{reason:'receipt_unknown'}});
   });
   it('refuses Raw Facts and invalid context without creating any supporting records',async()=>{
     const p=completeDelivery();p.sourceId=randomUUID();p.records[0]!.id='orphan';

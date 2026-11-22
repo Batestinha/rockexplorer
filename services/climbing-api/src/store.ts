@@ -1365,6 +1365,25 @@ export class ClimbingStore{
       return {mutationId,through:at,entries:plan.entries};
     }catch(error){await client.query('ROLLBACK').catch(()=>undefined);throw error;}finally{client.release();}
   }
+  /** r2111 (e7 2026-11-22): the supporting records of a delivery that the owner already holds at the same revision with an
+   * identical contribution (fields, evidence, publication, asserted fields, unverified marks). Anything else is new. */
+  async unchangedSupport(payload:RockSuiteClimbDelivery):Promise<Set<string>>{
+    const prefix='rocksuite:'+payload.sourceId+':',records=payload.records.filter(r=>r.referenceRevision===undefined&&r.id!==payload.climbId);
+    if(payload.operation!=='UPSERT'||!records.length)return new Set();
+    const rows=(await this.pool.query(`SELECT a.alias,r.state FROM unnest($1::text[]) a(alias)
+      JOIN climbing.records r ON r.id=coalesce((SELECT record_id FROM climbing.aliases WHERE alias=a.alias),a.alias)`,[records.map(r=>r.id)])).rows;
+    const held=new Map<string,Contribution[]>();
+    for(const row of rows){const parsed=RecordStateSchema.safeParse(row.state);if(parsed.success)held.set(row.alias as string,parsed.data.contributions as Contribution[]);}
+    const out=new Set<string>();
+    for(const r of records){
+      const c=held.get(r.id)?.find(x=>x.key===prefix+r.id);
+      const claim={key:prefix+r.id,revision:r.revision,withdrawn:false,fields:r.fields,claimIds:r.evidenceIds,
+        ...(r.publicationDate!==undefined?{publicationDate:r.publicationDate}:{}),...(r.assertedFields?{assertedFields:r.assertedFields}:{}),
+        ...(r.unverified?{unverified:r.unverified}:{})} as Contribution;
+      if(c&&!c.withdrawn&&c.revision===r.revision&&sameContribution(c,claim))out.add(r.id);
+    }
+    return out;
+  }
   /** A reviewed multi-record change set (clear-migration-corrections, r2111), all or nothing: under the write lock every
    * entry must still be at its reviewed revision, and the whole set is written in one transaction like the repairs (no
    * grouping, hierarchy or ancestry work). A record that moved rolls everything back and is named. */
