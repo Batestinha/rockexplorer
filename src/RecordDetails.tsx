@@ -5,6 +5,12 @@ import {Alert,Button,Space,Tag} from 'antd';
 import type {RecordViewV2} from './climbing/record-view.js';
 import type {ClimbingRecord} from './climbing/model.js';
 import {RatingDetails} from './RatingDetails.js';
+/** A climb's quality is shown once, in its ratings (RatingDetails: community result, or the source's stars with "scale
+ * unknown"); its QUALITY characteristic is not repeated in the facts below (e7 for the user, 2026-11-22: Diedrito showed
+ * "Qualidade 5 · escala desconhecida" and "Qualidade ★★★★★" for one source value). */
+export function withoutRatedQuality(characteristics:unknown):unknown{
+  return Array.isArray(characteristics)?characteristics.filter(value=>!(value&&typeof value==='object'&&(value as {key?:unknown}).key==='QUALITY')):characteristics;
+}
 import {RopedDetails} from './RopedDetails.js';
 import {AscentHistory,CLIMBING_CHARACTERISTICS,ClimbingInformation,parseCharacteristicValues} from './ClimbingInformation.js';
 import {CharacteristicTags} from './CharacteristicTags.js';
@@ -187,7 +193,7 @@ export function RecordDetails({view,section,imageUrl,onSelect,onRoute,onHighligh
       <FacilityDetails item={{kind:r.kind,details:{facility:r.facility}}}/>
       {(climb&&!ropedFactsInTopo)||r.kind==='CLIFF'?roped:null}
       <AscentHistory information={r.information} firstAscent={r.roped?.firstAscent} verification={r.verification}/>
-      <ClimbingInformation kind={r.kind} characteristics={shown.characteristics} computed={shown.computed} information={r.information} sources={r.sources}
+      <ClimbingInformation kind={r.kind} characteristics={climb?withoutRatedQuality(shown.characteristics):shown.characteristics} computed={shown.computed} information={r.information} sources={r.sources}
         section="details" approachElsewhere={r.kind==='SECTOR'} verification={r.verification}/>
     </>;})():null}
     {active==='sources'?<>
