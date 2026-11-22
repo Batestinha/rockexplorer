@@ -37,6 +37,7 @@ import {CLIMBING_MIGRATIONS} from './migrations.js';
 import {applySketchParkings} from './sketch-parkings.js';
 import {applyApproachPassages} from './approach-passages-gate.js';
 import {applyApproachRocks} from './approach-rocks-gate.js';
+import {applyTraceGaps} from './trace-gaps-gate.js';
 import {applyRouteStubs} from './route-stubs-gate.js';
 
 async function privateInput(path:string,maximum:number){
@@ -51,7 +52,7 @@ let pool:pg.Pool|undefined;
 applySketchParkings(process.env);
 // Operator writes keep the same passages gate as the API.
 applyApproachPassages(process.env);
-applyApproachRocks(process.env);
+applyApproachRocks(process.env);applyTraceGaps(process.env);
 applyRouteStubs(process.env);
 // Operator writes name unnamed approaches as the API does (#145).
 applyUnnamedApproaches(process.env);
