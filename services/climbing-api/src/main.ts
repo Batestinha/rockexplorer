@@ -1,3 +1,4 @@
+import {HeapTrough} from './heap-trough.js';
 import {constants} from 'node:fs';
 import {open,readFile} from 'node:fs/promises';
 import {isAbsolute} from 'node:path';
@@ -108,10 +109,12 @@ try{
   // Memory trend for leak checks (11-20): one line a minute (e7/b9), with the response caches' bytes, so a full cache is
   // told apart from growth.
   const mib=(bytes:number)=>Math.round(bytes/1048576);
-  const memory=setInterval(()=>{const m=process.memoryUsage(),c=responseCache.stats();console.log(JSON.stringify({event:'climbing-memory',uptimeMin:Math.round(process.uptime()/60),
-    rssMiB:mib(m.rss),heapUsedMiB:mib(m.heapUsed),heapTotalMiB:mib(m.heapTotal),externalMiB:mib(m.external),heldGraphs:store.heldSnapshotGraphs(),
+  // r2111 (e7/b9 2026-11-22): heapTrough5mMiB, the lowest heapUsed of the last 5 minutes: the leak signal is rising troughs.
+  const trough=new HeapTrough(),sampler=setInterval(()=>trough.add(process.memoryUsage().heapUsed),5_000);sampler.unref();
+  const memory=setInterval(()=>{const m=process.memoryUsage(),c=responseCache.stats(),low=trough.min();console.log(JSON.stringify({event:'climbing-memory',uptimeMin:Math.round(process.uptime()/60),
+    rssMiB:mib(m.rss),heapUsedMiB:mib(m.heapUsed),heapTrough5mMiB:low===undefined?null:mib(low),heapTotalMiB:mib(m.heapTotal),externalMiB:mib(m.external),heldGraphs:store.heldSnapshotGraphs(),
     responseCacheMiB:mib(c.bytes),responseCacheEntries:c.entries,responseCacheByKind:Object.fromEntries(Object.entries(c.byKind).map(([k,v])=>[k,{entries:v.entries,MiB:mib(v.bytes)}]))}));},60_000);memory.unref();
-  let closing:Promise<void>|undefined;const close=()=>closing??=(async()=>{clearInterval(memory);await stopMedia();await stopOutlines();await stopTerminals();await stopDerivations();obsoleteRecords?.stop();await stopIdentities();await server.close();await pool!.end();})();
+  let closing:Promise<void>|undefined;const close=()=>closing??=(async()=>{clearInterval(memory);clearInterval(sampler);await stopMedia();await stopOutlines();await stopTerminals();await stopDerivations();obsoleteRecords?.stop();await stopIdentities();await server.close();await pool!.end();})();
   process.once('SIGTERM',()=>void close());process.once('SIGINT',()=>void close());
 }catch{await pool?.end();console.error(JSON.stringify({event:'climbing-startup-failed'}));process.exitCode=1;}
 import {startIdentityMatching} from './identity-schedule.js';
