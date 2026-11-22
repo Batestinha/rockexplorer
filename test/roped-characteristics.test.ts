@@ -65,8 +65,9 @@ describe('quality and rock type of a climb',()=>{
   });
   it('labels a rating with its scale only when the scale is known, and a rock type by name',()=>{
     expect(characteristicLabel({key:'QUALITY',value:{stars:3,outOf:5}})).toBe('★★★☆☆ · quality · 3/5');
-    expect(characteristicLabel({key:'QUALITY',value:{stars:2}})).toBe('★★ · quality');
-    expect(characteristicLabel({key:'QUALITY',value:{stars:0}})).toBe('☆ · quality · no stars');
+    // Without a stated scale no stars are drawn (2026-11-22): the number as printed, scale unknown.
+    expect(characteristicLabel({key:'QUALITY',value:{stars:2}})).toBe('quality 2 · scale unknown');
+    expect(characteristicLabel({key:'QUALITY',value:{stars:0}})).toBe('quality 0 · scale unknown');
     expect(characteristicLabel({key:'ROCK_TYPE',value:{printed:'Limestone and Marble',rockTypeIds:['limestone','marble']}},undefined,'pt'))
       .toBe('Rock type · Calcário, Mármore');
     expect(characteristicLabel({key:'ROCK_TYPE',value:{printed:'basalt dike'}})).toBe('Rock type · basalt dike');
