@@ -1,4 +1,5 @@
 import {ProblemDescription} from './ProblemDescription.js';
+import {RecordDescription} from './RecordDescription.js';
 import {RopedSymbol} from './RopedSymbol.js';
 import type {ProtectionStyle} from './climbing/roped-model.js';
 import type {ProblemReference} from './problem-reference-text.js';
@@ -64,7 +65,7 @@ export function ProblemDetails({id,name,number,label,color,grade,description,cha
    </Dropdown>:null}</header>
   {description!==undefined||characteristics!==undefined||badges||notice||actions||facts?<div className="rockexplorer-problem-body">
    {badges?<div className="rockexplorer-problem-badges">{badges}</div>:null}
-   {description!==undefined?<Typography.Paragraph className="rockexplorer-problem-description">{description?<ProblemDescription value={description} references={references} onReference={onReference}/>:t('Not recorded')}</Typography.Paragraph>:null}
+   {description!==undefined?<Typography.Paragraph className="rockexplorer-problem-description">{description?<RecordDescription compact text={description} paragraph={value=><ProblemDescription value={value} references={references} onReference={onReference}/>}/>:t('Not recorded')}</Typography.Paragraph>:null}
    {facts}{characteristics!==undefined?<CharacteristicTags values={characteristics}/>:null}{notice}
    {actions?<div className="rockexplorer-problem-actions">{actions}</div>:null}
   </div>:null}

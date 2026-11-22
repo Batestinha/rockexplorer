@@ -1,4 +1,5 @@
 import {ApproachDirections} from './ApproachDirections.js';
+import {RecordDescription} from './RecordDescription.js';
 import type {ReactNode} from 'react';
 import {Alert,Button,Space,Tag} from 'antd';
 import type {RecordViewV2} from './climbing/record-view.js';
@@ -101,8 +102,8 @@ export function RecordDetails({view,section,imageUrl,onSelect,onRoute,onHighligh
   // A route's length, protection and pitches stand with its topo; without one, in Details. A cliff's facts are details.
   const ropedFactsInTopo=climb&&shownKeys.has('climbing');
   const roped=<RopedDetails item={item} related={view.children.map(c=>({id:c.id,kind:c.kind,name:c.name,details:{roped:c.roped,gradeValue:c.grade}}))} {...(onSelect?{onSelect}:{})} section="climbing"/>;
-  const climbFacts=<>{r.description?<p className="rockexplorer-record-description" style={{whiteSpace:'pre-wrap'}}>{r.description}
-      <UnverifiedTag entry={fieldVerification(r,'description')} subject={t('Description')}/></p>:null}
+  const climbFacts=<>{r.description?<><RecordDescription className="rockexplorer-record-description" text={r.description}/>
+      <UnverifiedTag entry={fieldVerification(r,'description')} subject={t('Description')}/></>:null}
     {(()=>{const values=parseCharacteristicValues(r.characteristics).filter(v=>CLIMBING_CHARACTERISTICS.includes(v.key));
       return values.length?<CharacteristicTags values={values}/>:null;})()}</>;
   const childClimbs=recordChildClimbs(view),loose=rock?childClimbs.filter(c=>!onTopo(topos,c.id)):[];
@@ -156,7 +157,7 @@ export function RecordDetails({view,section,imageUrl,onSelect,onRoute,onHighligh
         {...(onSelect?{onOpen:()=>onSelect(access.id)}:{})}>
         <UnverifiedTag entry={fieldVerification(access,'name')} subject={t('Name')}/>
         <ApproachPassageBadges passages={access.approachPassages??[]}/>
-        {access.description?<><p style={{whiteSpace:'pre-wrap'}}>{access.description}</p><UnverifiedTag entry={fieldVerification(access,'description')} subject={t('Description')}/></>:
+        {access.description?<><RecordDescription text={access.description}/><UnverifiedTag entry={fieldVerification(access,'description')} subject={t('Description')}/></>:
           shown.characteristics.length||shown.walk?null:<p>{t('Not recorded')}</p>}
         {view.walks?.[access.id]?<ApproachDirections walk={view.walks[access.id]!}/>:null}
         {access.parkingEstimate?<Tag>{t('Estimated parking')}</Tag>:null}
@@ -173,7 +174,7 @@ export function RecordDetails({view,section,imageUrl,onSelect,onRoute,onHighligh
       {r.climb?.locationHint?<p className="rockexplorer-location-hint"><strong>{t('Source whereabouts')}</strong>: {r.climb.locationHint.description} <UnverifiedTag entry={fieldVerification(r,'climb','locationHint')}/></p>:null}
       {climb?<RatingDetails ratings={r.ratings} verification={r.verification}/>:null}
       {/* A climb's description and tags stand with its topo when it has one. */}
-      {climb?shownKeys.has('climbing')?null:climbFacts:<>{r.description?<p style={{whiteSpace:'pre-wrap'}}>{r.description}</p>:null}
+      {climb?shownKeys.has('climbing')?null:climbFacts:<>{r.description?<RecordDescription text={r.description}/>:null}
         <UnverifiedTag entry={fieldVerification(r,'description')} subject={t('Description')}/></>}
       {!recordHasDetails(view)&&!content?.details?<p>{t('Not recorded')}</p>:null}
       {r.kind==='PARKING'?<>{r.parkingEstimate?<Tag>{t('Estimated parking')}</Tag>:null}

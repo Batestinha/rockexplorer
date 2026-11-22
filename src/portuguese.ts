@@ -101,7 +101,12 @@ export const portuguese:Record<string,string>={
   "Climbing":"Escalada",
   "Topos":"Croquis",
   "Parking and Approach":"Estacionamento e Aproximação",
-  "History":"Histórico",
+  "History":"História",
+  // Labelled description paragraphs (2026-11-22): Access, Hazards, History, Approach, Restrictions, Description, Notes.
+  "Access":"Acesso",
+  "Hazards":"Perigos",
+  "Restrictions":"Restrições",
+  "Notes":"Notas",
   "Section":"Secção",
   "Descent / Downclimb":"Descida / Destrepe",
   "Drying time":"Tempo de secagem",
