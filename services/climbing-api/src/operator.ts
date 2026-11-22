@@ -188,6 +188,15 @@ try{
       const result=await new ClimbingStore(pool).archivedTwins({mode,
         ...(mode==='apply'?{expectedSha256:z.string().regex(/^[a-f0-9]{64}$/u).parse(process.argv[4]),approvedBy:z.string().min(3).max(120).parse(process.argv[5])}:{})});
       console.info(JSON.stringify(result));
+    }else if(command==='merge-archived'){
+      // `merge-archived <source id> <target id> preview|rehearse|apply <plan sha256> <approved who@time> <decision>` (merge-archived.ts,
+      // r2111): one reviewed merge of an archived record into an archived record; both stay archived, no correction is written.
+      const sourceId=z.string().uuid().parse(process.argv[3]),targetId=z.string().uuid().parse(process.argv[4]);
+      const mode=z.enum(['preview','rehearse','apply']).parse(process.argv[5]);
+      const result=await new ClimbingStore(pool).mergeArchived({mode,sourceId,targetId,
+        ...(mode==='apply'?{expectedSha256:z.string().regex(/^[a-f0-9]{64}$/u).parse(process.argv[6]),approvedBy:z.string().min(3).max(120).parse(process.argv[7]),
+          decision:z.string().min(3).max(300).parse(process.argv[8])}:{})});
+      console.info(JSON.stringify(result));
     }else if(command==='obsolete-records'){
       // `obsolete-records preview|apply`: the automatic LEGACY_PIPELINE pass, run once by hand (the flip check's preview).
       const mode=z.enum(['preview','apply']).parse(process.argv[3]);

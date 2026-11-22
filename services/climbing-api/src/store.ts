@@ -28,6 +28,7 @@ import {aliasCollisionIsRace,duplicateContainerSameSource,refuseDelivery} from '
 import {retainedSourceAliases,snapshotRetainedAliasesOn} from './retained-aliases.js';
 import {planRecordRepair,type RecordRepairKind} from './record-repairs.js';
 import {planArchivedTwins} from './archived-twins.js';
+import {planMergeArchived} from './merge-archived.js';
 import {unnamedApproachesEnabled} from './unnamed-approaches.js';
 import {humanCorrectedPositions} from './corrected-positions.js';
 import {ClimbingReplicaSchema,CommunityReplicaV2Schema,type ClimbingReplicaConsumer} from '../../../dist/climbing/replica.js';
@@ -1195,12 +1196,14 @@ export class ClimbingStore{
     }catch(error){await client.query('ROLLBACK').catch(()=>undefined);throw error;}finally{client.release();}
   }
   /** One identity merge inside the caller's transaction, which holds the climbing write lock. Only the archived-twins pass
-   * (archived-twins.ts) may merge an ARCHIVED source into a live target; every other merge joins two live records. */
-  private async mergeLocked(client:PoolClient,actor:CoreActor,request:Merge,sha:string,options:{archivedSource?:boolean}):Promise<CoreReceipt>{
+   * (archived-twins.ts) may merge an ARCHIVED source into a live target, and only merge-archived (merge-archived.ts, r2111)
+   * into an ARCHIVED target; every other merge joins two live records. */
+  private async mergeLocked(client:PoolClient,actor:CoreActor,request:Merge,sha:string,options:{archivedSource?:boolean;archivedTarget?:boolean}):Promise<CoreReceipt>{
     {
       const current=await this.loadGraph(client);
       const source=current.get(request.sourceId),target=current.get(request.targetId);
-      if(!source||!target||(source.record.stage==='ARCHIVED'&&!options.archivedSource)||target.record.stage==='ARCHIVED')throw new CoreUnavailable('Record unavailable');
+      if(!source||!target||(source.record.stage==='ARCHIVED'&&!options.archivedSource)||(target.record.stage==='ARCHIVED'&&!options.archivedTarget))
+        throw new CoreUnavailable('Record unavailable');
       const beforeAliases=(await client.query('SELECT alias,record_id FROM climbing.aliases WHERE record_id=ANY($1::text[]) ORDER BY alias',[[request.sourceId,request.targetId]])).rows;
       const beforeHeads=(await client.query('SELECT * FROM climbing.climb_heads WHERE climb_id=ANY($1::text[]) OR $2=ANY(context_ids) ORDER BY source_id,climb_id',[[request.sourceId,request.targetId],request.sourceId])).rows;
       const combined=replaceRecordReferences(mergeRecordStates(target,source,request),request.sourceId,request.targetId);
@@ -1411,6 +1414,59 @@ export class ClimbingStore{
    * one transaction, proves what moved and rolls back; apply needs the reviewed plan sha256 and who approved it (who@time). */
   archivedTwins(options:{mode:'preview'|'rehearse'|'apply';expectedSha256?:string;approvedBy?:string}){
     return this.serialPass(()=>this.archivedTwinsNow(options));
+  }
+  /** merge-archived (merge-archived.ts, r2111): one reviewed merge of an ARCHIVED record into an ARCHIVED record. preview reads
+   * only; rehearse merges in one transaction, proves what moved and rolls back; apply re-plans under the write lock, needs the
+   * reviewed plan sha256, who approved it (who@time) and the decision, and writes only when the same proofs hold. */
+  mergeArchived(options:{mode:'preview'|'rehearse'|'apply';sourceId:string;targetId:string;expectedSha256?:string;approvedBy?:string;decision?:string}){
+    return this.serialPass(()=>this.mergeArchivedNow(options));
+  }
+  private async mergeArchivedNow(options:{mode:'preview'|'rehearse'|'apply';sourceId:string;targetId:string;expectedSha256?:string;approvedBy?:string;decision?:string}){
+    const writes=options.mode!=='preview';
+    if(options.mode==='apply'&&(!/^[a-f0-9]{64}$/u.test(options.expectedSha256??'')||!/^\S+@\d{4}-\d{2}-\d{2}T\d{2}:\d{2}Z?\S*$/u.test(options.approvedBy??'')||
+      !/^[^\x00-\x1f\x7f]{3,300}$/u.test(options.decision??'')))
+      throw Error('Apply names the reviewed plan sha256, who approved it (who@time) and the decision');
+    const client=await this.pool.connect();
+    try{
+      await client.query(writes?'BEGIN':'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');await client.query("SET LOCAL statement_timeout='120s'");
+      if(writes)await client.query("SELECT pg_advisory_xact_lock(hashtextextended('climbing:write',0))");
+      const counters=async()=>(await client.query(`SELECT (SELECT coalesce(max(sequence),0) FROM climbing.changes)::text sequence,
+        (SELECT count(*) FROM climbing.changes)::text changes,(SELECT count(*) FROM climbing.mutations)::text mutations,
+        (SELECT count(*) FROM climbing.identity_merges)::text merges,(SELECT md5(string_agg(alias||':'||record_id,',' ORDER BY alias)) FROM climbing.aliases) aliases,
+        (SELECT md5(string_agg(id||':'||revision,',' ORDER BY id)) FROM climbing.records) records`)).rows[0] as Record<string,string>;
+      const before=await counters();
+      const {states,aliases}=await this.sourceSnapshot(client);
+      const {plan,refusals}=planMergeArchived(states,aliases,options.sourceId,options.targetId),planSha256=plan?canonicalHash(plan):null;
+      const response={mode:options.mode,planSha256,plan,refusals,through:before.sequence,rehearsal:null as Record<string,unknown>|null};
+      if(!writes||!plan||refusals.length){await client.query('ROLLBACK');
+        if(options.mode==='apply')throw Error('merge-archived refused, nothing written: '+refusals.join('; '));return response;}
+      if(options.mode==='apply'&&planSha256!==options.expectedSha256)throw Error('The merge differs from the reviewed preview; preview again');
+      const actor={id:'service:rockexplorer:merge-archived',decisionId:('merge-archived:'+(options.decision??'rehearsal')+(options.approvedBy?':'+options.approvedBy:'')).slice(0,512)};
+      const allowed=new Set([plan.source.id,plan.target.id,...plan.references.map(r=>r.id)]);
+      const mark=(await client.query('SELECT coalesce(max(sequence),0)::text s FROM climbing.changes')).rows[0].s as string;
+      const request=MergeSchema.parse({mutationId:randomUUID(),sourceId:plan.source.id,targetId:plan.target.id,
+        expectedSourceRevision:plan.source.revision,expectedTargetRevision:plan.target.revision,choices:{}});
+      await this.mergeLocked(client,actor,request,digest({operation:'MERGE',...request}),{archivedSource:true,archivedTarget:true});
+      const after=await this.loadGraph(client),targetBefore=states.get(plan.target.id)!,targetAfter=after.get(plan.target.id)!;
+      const revised=(await client.query<{id:string}>('SELECT DISTINCT record_id id FROM climbing.changes WHERE sequence>$1::bigint',[mark])).rows.map(row=>row.id).sort();
+      const resolvedTo=(await client.query<{alias:string;record_id:string}>('SELECT alias,record_id FROM climbing.aliases WHERE alias=ANY($1::text[]) ORDER BY alias',[plan.aliasesAfter])).rows;
+      const proof={mutationId:request.mutationId,decisionId:actor.decisionId,revised,
+        revisedWithinPlan:revised.every(id=>allowed.has(id)),
+        aliasesLeftOnSource:Number((await client.query<{n:string}>('SELECT count(*)::text n FROM climbing.aliases WHERE record_id=$1',[plan.source.id])).rows[0]!.n),
+        everyAliasOnTarget:resolvedTo.length===plan.aliasesAfter.length&&resolvedTo.every(row=>row.record_id===plan.target.id),
+        bothStayArchived:after.get(plan.source.id)?.record.stage==='ARCHIVED'&&targetAfter.record.stage==='ARCHIVED',
+        targetCorrectionsUnchanged:canonicalValue(targetAfter.corrections)===canonicalValue(targetBefore.corrections),
+        target:{before:{name:targetBefore.record.name,parentId:targetBefore.record.parentId,stage:targetBefore.record.stage},
+          after:{name:targetAfter.record.name,parentId:targetAfter.record.parentId,stage:targetAfter.record.stage,
+            contributions:targetAfter.contributions.map(c=>c.key+(c.withdrawn?' (withdrawn)':'')).sort()}}};
+      const ok=proof.revisedWithinPlan&&proof.aliasesLeftOnSource===0&&proof.everyAliasOnTarget&&proof.bothStayArchived&&proof.targetCorrectionsUnchanged;
+      if(options.mode==='rehearse'||!ok){await client.query('ROLLBACK');const afterRollback=await counters();
+        const rehearsal={...proof,ok,before,afterRollback,unchangedAfterRollback:canonicalValue(afterRollback)===canonicalValue(before)};
+        if(options.mode==='apply')throw Error('merge-archived proof failed, nothing written: '+JSON.stringify(rehearsal).slice(0,600));
+        return {...response,rehearsal};}
+      const done=await counters();await client.query('COMMIT');
+      return {...response,through:done.sequence,rehearsal:{...proof,ok,changesAdded:Number(done.changes)-Number(before.changes),mergesAdded:Number(done.merges)-Number(before.merges)}};
+    }catch(error){await client.query('ROLLBACK').catch(()=>undefined);throw error;}finally{client.release();}
   }
   private async archivedTwinsNow(options:{mode:'preview'|'rehearse'|'apply';expectedSha256?:string;approvedBy?:string}){
     const writes=options.mode!=='preview';
