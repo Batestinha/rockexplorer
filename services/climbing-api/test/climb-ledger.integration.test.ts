@@ -314,6 +314,20 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
       resolvedChanges:{description:{before:'A service wrote this',after:original}}});
     expect((await store.record(sector.id,['PUBLIC'])).description).toBe('A service wrote this');
     await expect(clearMigrationCorrections(pool,'apply',mutation,plan,'0'.repeat(64))).rejects.toThrow(/plan changed/u);
+    // r2111 (e7): all or nothing. A second record that moves after the preview refuses the whole plan, names it, writes none.
+    let area=await store.record('prov-area',['PUBLIC']);
+    await store.edit({id:'service:rockexplorer:test-repair',decisionId:'test'},area.id,{mutationId:randomUUID(),expectedRevision:area.revision,patch:{description:'Also a service'},reset:[]});
+    area=await store.record(area.id,['PUBLIC']);
+    const both=[...plan,{id:area.id,fields:['description' as const]}],pair=randomUUID(),reviewed=await clearMigrationCorrections(pool,'preview',pair,both);
+    await store.edit({id:'service:rockexplorer:test-repair',decisionId:'test'},area.id,{mutationId:randomUUID(),expectedRevision:area.revision,patch:{description:'Moved after review'},reset:[]});
+    await expect(clearMigrationCorrections(pool,'apply',pair,both,reviewed.planHash)).rejects.toThrow(new RegExp(`plan changed.*${area.id}@${area.revision+1}`,'u'));
+    expect((await store.record(sector.id,['PUBLIC'])).description).toBe('A service wrote this');
+    expect((await store.record(area.id,['PUBLIC'])).description).toBe('Moved after review');
+    // The lock-time check: a reviewed revision that no longer matches writes nothing and names the record.
+    const now=(await store.record(sector.id,['PUBLIC'])).revision;
+    const stale=new Map([[sector.id,{expectedRevision:now-1,state:(await pool.query('SELECT state FROM climbing.records WHERE id=$1',[sector.id])).rows[0].state}]]);
+    await expect(store.applyReviewedStates({id:'service:test',decisionId:'test'},randomUUID(),stale,{})).rejects.toThrow(new RegExp(`${sector.id}@${now} \\(reviewed ${now-1}\\)`,'u'));
+    expect((await store.record(sector.id,['PUBLIC'])).revision).toBe(now);
     expect((await clearMigrationCorrections(pool,'apply',mutation,plan,preview.planHash)).results).toEqual([expect.objectContaining({id:sector.id,cleared:['description']})]);
     sector=await store.record(sector.id,['PUBLIC']);expect(sector.description).toBe(original);
     // A person's correction is never cleared here, whatever is asked.

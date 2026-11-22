@@ -1365,6 +1365,25 @@ export class ClimbingStore{
       return {mutationId,through:at,entries:plan.entries};
     }catch(error){await client.query('ROLLBACK').catch(()=>undefined);throw error;}finally{client.release();}
   }
+  /** A reviewed multi-record change set (clear-migration-corrections, r2111), all or nothing: under the write lock every
+   * entry must still be at its reviewed revision, and the whole set is written in one transaction like the repairs (no
+   * grouping, hierarchy or ancestry work). A record that moved rolls everything back and is named. */
+  async applyReviewedStates(actor:CoreActor,mutationId:string,changes:ReadonlyMap<string,{expectedRevision:number;state:RecordState}>,request:Record<string,unknown>){
+    const client=await this.pool.connect();
+    try{
+      await client.query('BEGIN');await client.query("SET LOCAL statement_timeout='60s'");
+      await client.query("SELECT pg_advisory_xact_lock(hashtextextended('climbing:write',0))");
+      const current=await this.loadGraph(client),changed=new Map<string,RecordState>();
+      const moved=[...changes].filter(([id,c])=>current.get(id)?.record.revision!==c.expectedRevision)
+        .map(([id,c])=>`${id}@${current.get(id)?.record.revision??'gone'} (reviewed ${c.expectedRevision})`);
+      if(moved.length)throw new CoreConflict('REVISION_CONFLICT','Changed since the reviewed plan, nothing written: '+moved.join(', '));
+      for(const [id,c] of changes)changed.set(id,c.state);
+      await this.persistGraph(client,actor,mutationId,current,changed,new Map(),'SOURCE_WITHDRAWAL');
+      await client.query('INSERT INTO climbing.mutations(actor,mutation_id,request_sha256,response,request) VALUES($1,$2,$3,$4,$5)',
+        [actor.id,mutationId,canonicalHash(request),JSON.stringify({mutationId,records:changes.size}),JSON.stringify(request)]);
+      await client.query('COMMIT');
+    }catch(error){await client.query('ROLLBACK').catch(()=>undefined);throw error;}finally{client.release();}
+  }
   /** One-off owner repairs (record-repairs.ts). `preview` plans on a read-only snapshot. `rehearse` applies inside the
    * transaction, reads what changed and rolls back: the house proof that a preview writes nothing and the counts are right.
    * `apply` re-plans under the write lock and writes only the reviewed plan (its sha256); an unchanged plan applied twice
