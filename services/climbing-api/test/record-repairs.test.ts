@@ -3,7 +3,7 @@ import {randomUUID} from 'node:crypto';
 import {newSourceRecord,editRecord,type RecordState} from '../../../dist/climbing/record-state.js';
 import {ClimbingRecordSchema} from '../../../dist/climbing/model.js';
 import {emptySourceFields} from '../src/source-record.js';
-import {planPlaceholderNames,planProjectRoutes} from '../src/record-repairs.js';
+import {planPlaceholderNames,planProjectRoutes,planArchivePlaceholders} from '../src/record-repairs.js';
 
 const SECTOR=randomUUID();
 const approach=(name:string,key=`source_access:${'a'.repeat(64)}`)=>newSourceRecord(randomUUID(),
@@ -64,5 +64,34 @@ describe('the owner names an unnamed approach only once every reader runs 2.8.2 
       expect(unnamedApproachName('APPROACH')).toBe('');expect(unnamedApproachName('PATH_SEGMENT')).toBe('');
       expect(()=>unnamedApproachesEnabled({CLIMBING_UNNAMED_APPROACHES:'on'})).toThrow();
     }finally{applyUnnamedApproaches({});}
+  });
+});
+
+// e7 2026-11-22 (in the user's stead): the 11-18 media sync's invented chains and the empty legacy husks they hold.
+describe('the supervised placeholder archive',()=>{
+  const legacy=()=>`climbing_ingest:${randomUUID()}:${randomUUID()}`;
+  const place=(kind:'REGION'|'AREA'|'SECTOR'|'BOULDER'|'PROBLEM',name:string,parentId:string|null,key=legacy())=>newSourceRecord(randomUUID(),
+    {key,revision:1,withdrawn:false,claimIds:[],fields:{...emptySourceFields(kind,name),parentId}});
+  const chain=()=>{const region=place('REGION','Unnamed problem · sector · area · region',null),area=place('AREA','Unnamed problem · sector · area',region.record.id);
+    const sector=place('SECTOR','Unnamed problem · sector',area.record.id),problem=place('PROBLEM','Unnamed problem',sector.record.id);return [region,area,sector,problem];};
+  it('archives an exact, legacy-only, unreferenced placeholder chain and changes nothing but its stage',()=>{
+    const states=chain(),plan=planArchivePlaceholders(graph(...states),states.map(s=>s.record.id),new Set());
+    expect(plan.changed.size).toBe(4);
+    for(const before of states){const after=plan.changed.get(before.record.id)!;
+      expect(after.record).toMatchObject({stage:'ARCHIVED',name:before.record.name,parentId:before.record.parentId,revision:before.record.revision+1});
+      expect(after.beforeArchiveStage).toBe(before.record.stage);expect(ClimbingRecordSchema.safeParse(after.record).success).toBe(true);}
+    expect(plan.entries.map(e=>e.kind).sort()).toEqual(['AREA','PROBLEM','REGION','SECTOR']);
+  });
+  it('refuses the whole list when anything fails: a live reference, a producer key, a real name or a person',()=>{
+    const ids=(states:RecordState[])=>states.map(s=>s.record.id);
+    const referenced=chain(),live=place('PROBLEM','Fissura',referenced[2]!.record.id);
+    expect(()=>planArchivePlaceholders(graph(...referenced,live),ids(referenced),new Set())).toThrow(/referenced by live/);
+    const delivered=chain();delivered[3]!.contributions[0]={...delivered[3]!.contributions[0]!,key:`rocksuite:${randomUUID()}:${randomUUID()}`};
+    expect(()=>planArchivePlaceholders(graph(...delivered),ids(delivered),new Set())).toThrow(/current producer delivery/);
+    const named=chain(),real=place('PROBLEM','Fissura',named[2]!.record.id);
+    expect(()=>planArchivePlaceholders(graph(...named,real),[...ids(named),real.record.id],new Set())).toThrow(/not a placeholder/);
+    const touched=chain();
+    expect(()=>planArchivePlaceholders(graph(...touched),ids(touched),new Set([touched[1]!.record.id]))).toThrow(/a person created or changed it/);
+    expect(()=>planArchivePlaceholders(graph(),[],new Set())).toThrow(/distinct record ids/);
   });
 });

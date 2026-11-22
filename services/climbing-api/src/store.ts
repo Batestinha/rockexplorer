@@ -1436,15 +1436,17 @@ export class ClimbingStore{
       await client.query('COMMIT');return {...response,through:after.sequence,rehearsal:proof};
     }catch(error){await client.query('ROLLBACK').catch(()=>undefined);throw error;}finally{client.release();}
   }
-  recordRepair(kind:RecordRepairKind,options:{mode:'preview'|'rehearse'|'apply';expectedSha256?:string;readersChecked?:string}){
+  recordRepair(kind:RecordRepairKind,options:{mode:'preview'|'rehearse'|'apply';expectedSha256?:string;readersChecked?:string;ids?:readonly string[]}){
     return this.serialPass(()=>this.recordRepairNow(kind,options));
   }
-  private async recordRepairNow(kind:RecordRepairKind,options:{mode:'preview'|'rehearse'|'apply';expectedSha256?:string;readersChecked?:string}){
+  private async recordRepairNow(kind:RecordRepairKind,options:{mode:'preview'|'rehearse'|'apply';expectedSha256?:string;readersChecked?:string;ids?:readonly string[]}){
     const writes=options.mode!=='preview';
     if(options.mode==='apply'){
       if(!/^[a-f0-9]{64}$/u.test(options.expectedSha256??''))throw Error('Apply names the reviewed plan sha256');
       if(kind==='approach-placeholder-names'&&(!unnamedApproachesEnabled(process.env)||!/^\S+@\d{4}-\d{2}-\d{2}T\d{2}:\d{2}Z?\S*$/u.test(options.readersChecked??'')))
         throw Error('Unnamed approaches wait until every reader runs core 2.8.2: CLIMBING_UNNAMED_APPROACHES on, and name who checked them (who@time)');
+      if(kind==='archive-placeholders'&&!/^\S+@\d{4}-\d{2}-\d{2}T\d{2}:\d{2}Z?\S*$/u.test(options.readersChecked??''))
+        throw Error('Archiving placeholders names who approved the reviewed plan (who@time)');
     }
     const client=await this.pool.connect();
     try{
@@ -1459,18 +1461,21 @@ export class ClimbingStore{
       const current=await this.loadGraph(client);
       const touched=kind==='approach-placeholder-names'?new Set((await client.query<{id:string}>(`SELECT r.id FROM climbing.records r
         WHERE r.state#>>'{record,kind}' IN ('APPROACH','PATH_SEGMENT') AND r.state#>>'{record,name}' IN ('Approach','Approach segment')
-          AND EXISTS(SELECT 1 FROM climbing.mutations m WHERE m.actor NOT LIKE 'service:%' AND m.request::text LIKE '%'||r.id||'%')`)).rows.map(row=>row.id)):new Set<string>();
-      const plan=planRecordRepair(kind,current,touched),ids=[...plan.changed.keys()].sort();
+          AND EXISTS(SELECT 1 FROM climbing.mutations m WHERE m.actor NOT LIKE 'service:%' AND m.request::text LIKE '%'||r.id||'%')`)).rows.map(row=>row.id)):
+        kind==='archive-placeholders'?new Set((await client.query<{id:string}>(`SELECT DISTINCT record_id id FROM climbing.changes
+          WHERE record_id=ANY($1::text[]) AND actor NOT LIKE 'service:%' AND actor NOT LIKE 'migration:%'`,[options.ids??[]])).rows.map(row=>row.id)):new Set<string>();
+      const plan=planRecordRepair(kind,current,touched,options.ids??[]),ids=[...plan.changed.keys()].sort();
       const planSha256=canonicalHash(plan.entries);
       const response={kind,mode:options.mode,planSha256,records:plan.entries.length,excluded:plan.excluded,entries:plan.entries,
         through:before.sequence,mutationId:null as string|null,rehearsal:null as Record<string,unknown>|null};
       if(!writes||!plan.changed.size){await client.query('ROLLBACK');return response;}
       if(options.mode==='apply'&&planSha256!==options.expectedSha256)throw Error('The repair changes differ from the reviewed preview; preview again');
       const outsideBefore=await outside(ids);
-      const mutationId=randomUUID(),actor={id:`service:rockexplorer:${kind}`,decisionId:kind==='project-routes'?'user:proj-grade-20261110':'e7:approach-placeholder-20261120'};
+      const mutationId=randomUUID(),actor={id:`service:rockexplorer:${kind}`,decisionId:kind==='project-routes'?'user:proj-grade-20261110':
+        kind==='archive-placeholders'?'e7-in-user-stead:archive-placeholders-20261122:a2-evidence'+(options.readersChecked?':'+options.readersChecked:''):'e7:approach-placeholder-20261120'};
       // Like the obsolete pass: a correction of what the owner itself resolved, with no grouping, hierarchy or ancestry work.
       await this.persistGraph(client,actor,mutationId,current,new Map(plan.changed),new Map(),'SOURCE_WITHDRAWAL');
-      const request={operation:kind==='project-routes'?'PROJECT_ROUTES':'APPROACH_PLACEHOLDER_NAMES',planSha256,
+      const request={operation:kind==='project-routes'?'PROJECT_ROUTES':kind==='archive-placeholders'?'ARCHIVE_PLACEHOLDERS':'APPROACH_PLACEHOLDER_NAMES',planSha256,
         readersChecked:options.readersChecked??null,records:ids};
       await client.query('INSERT INTO climbing.mutations(actor,mutation_id,request_sha256,response,request) VALUES($1,$2,$3,$4,$5)',
         [actor.id,mutationId,canonicalHash(request),JSON.stringify({mutationId,planSha256,records:ids.length,excluded:plan.excluded}),JSON.stringify(request)]);

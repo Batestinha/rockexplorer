@@ -45,7 +45,7 @@ async function privateInput(path:string,maximum:number){
   try{const st=await fd.stat();if(!st.isFile()||st.size<1||st.size>maximum||(st.mode&0o077)!==0)throw Error('Invalid private input');
     return await fd.readFile('utf8');}finally{await fd.close();}
 }
-const command=z.enum(['clear-migration-corrections','reverse-merge','match-identities','preview-guide-access','upgrade-contract-v2','activate-contract-v2','withdraw-source','migrate','import-facilities','approach-terminals','approach-derivations','approach-border-audit','unverified-audit','obsolete-records','repair-unbacked-corrections','convert','plan','backfill','compare','refresh-sector-outlines','refresh-grades','repair-grouping','repair-container-hierarchy','restore-access-metadata','repair-source-access','retire-unverified-imports','repair-source-integrity','repair-access-parents','import-findings','reset-corrections','approach-placeholder-names','project-routes','archived-twins']).parse(process.argv[2]);
+const command=z.enum(['archive-placeholders','clear-migration-corrections','reverse-merge','match-identities','preview-guide-access','upgrade-contract-v2','activate-contract-v2','withdraw-source','migrate','import-facilities','approach-terminals','approach-derivations','approach-border-audit','unverified-audit','obsolete-records','repair-unbacked-corrections','convert','plan','backfill','compare','refresh-sector-outlines','refresh-grades','repair-grouping','repair-container-hierarchy','restore-access-metadata','repair-source-access','retire-unverified-imports','repair-source-integrity','repair-access-parents','import-findings','reset-corrections','approach-placeholder-names','project-routes','archived-twins']).parse(process.argv[2]);
 let pool:pg.Pool|undefined;
 // Operator passes resolve records exactly as the API does: GUIDE_SKETCH estimates only with CLIMBING_SKETCH_PARKINGS on.
 applySketchParkings(process.env);
@@ -169,6 +169,15 @@ try{
       const result=await new ClimbingStore(pool).recordRepair(command,{mode,
         ...(mode==='apply'?{expectedSha256:z.string().regex(/^[a-f0-9]{64}$/u).parse(process.argv[4])}:{}),
         ...(process.argv[5]?{readersChecked:z.string().min(3).max(120).parse(process.argv[5])}:{})});
+      const tally=(key:'kind'|'stage')=>result.entries.reduce<Record<string,number>>((o,e)=>(o[e[key]]=(o[e[key]]??0)+1,o),{});
+      console.info(JSON.stringify({...result,kinds:tally('kind'),stages:tally('stage')}));
+    }else if(command==='archive-placeholders'){
+      // `archive-placeholders preview|rehearse|apply <ids file> [plan sha256] [approved who@time]` (record-repairs.ts, e7
+      // 2026-11-22): the reviewed id list, one per line (a private file); every id must prove out or nothing is planned.
+      const mode=z.enum(['preview','rehearse','apply']).parse(process.argv[3]);
+      const ids=(await privateInput(z.string().parse(process.argv[4]),1024*1024)).split(/\s+/u).filter(Boolean).map(id=>z.string().uuid().parse(id));
+      const result=await new ClimbingStore(pool).recordRepair('archive-placeholders',{mode,ids,
+        ...(mode==='apply'?{expectedSha256:z.string().regex(/^[a-f0-9]{64}$/u).parse(process.argv[5]),readersChecked:z.string().min(3).max(120).parse(process.argv[6])}:{})});
       const tally=(key:'kind'|'stage')=>result.entries.reduce<Record<string,number>>((o,e)=>(o[e[key]]=(o[e[key]]??0)+1,o),{});
       console.info(JSON.stringify({...result,kinds:tally('kind'),stages:tally('stage')}));
     }else if(command==='archived-twins'){
