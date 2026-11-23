@@ -1,5 +1,5 @@
 export { ALL_LAND_SOURCES } from "./rockdev-cadastral.js";
-export { ApproachCoordinateSchema } from "./approach-network.js";
+export { ApproachCoordinateSchema, approachMetres } from "./approach-network.js";
 export type { ApproachNetworkEdge } from "./approach-network.js";
 export type { ApproachNetworkManifest } from "./approach-network.js";
 export { ApproachNetworkManifestSchema } from "./approach-network.js";
