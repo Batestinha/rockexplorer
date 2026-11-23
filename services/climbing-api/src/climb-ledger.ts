@@ -1,3 +1,4 @@
+import {traceGapsRecord} from './trace-gaps-gate.js';
 import {DeliveryPageSchema,DeliveryCommitSchema,DELIVERY_PAGE_BYTES} from '../../../dist/climbing/delivery-pages.js';
 import {createHash,randomUUID} from 'node:crypto';
 import type {Pool,PoolClient} from 'pg';
@@ -15,7 +16,7 @@ export interface ApproachProof {verify(payload:RockSuiteClimbDelivery):Promise<s
 /** No source interpretation: the receipt commits with the assembled records. */
 export class ClimbLedger{
   constructor(private readonly pool:Pool,private readonly store:Pick<ClimbingStore,'acceptClimb'>,private readonly proof:ClimbProof,
-    private readonly approaches:ApproachProof,private readonly options:{unverifiedReadings?:boolean;sketchParkings?:boolean;guideDrawings?:boolean;approachPassages?:boolean;approachRocks?:boolean}={}){}
+    private readonly approaches:ApproachProof,private readonly options:{unverifiedReadings?:boolean;sketchParkings?:boolean;guideDrawings?:boolean;approachPassages?:boolean;approachRocks?:boolean;traceGaps?:boolean}={}){}
   async receipt(id:string,hash:string){
     const row=(await this.pool.query('SELECT receipt,payload_sha256 FROM climbing.climb_deliveries WHERE idempotency_key=$1',[id])).rows[0];
     if(row&&row.payload_sha256!==hash)throw new SourceLedgerConflict('climb_idempotency_conflict');
@@ -76,6 +77,8 @@ export class ClimbLedger{
     // Until every reader accepts rockIds (2.10.0), the rocks a walk reaches stay with its producer (approach-rocks-gate.ts).
     if(!this.options.approachRocks&&payload.operation==='UPSERT'&&payload.records.some(r=>r.fields.rockIds?.length))
       throw new ClimbRulesRefusal('approach_rocks_disabled');
+    // r2111 (e7 2026-11-22): rules-7 TRACE gaps wait until every reader runs core 2.11.0 (Rockdev's web is on 2.9.2).
+    if(!this.options.traceGaps&&payload.operation==='UPSERT'&&traceGapsRecord(payload))throw new ClimbRulesRefusal('trace_gaps_disabled');
     // Until every reader accepts approachPassages, a guide's technical passages stay with its producer (approach-passages-gate.ts).
     if(!this.options.approachPassages&&payload.operation==='UPSERT'&&payload.records.some(r=>r.fields.approachPassages?.length))
       throw new ClimbRulesRefusal('approach_passages_disabled');

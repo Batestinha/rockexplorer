@@ -10,7 +10,7 @@ import {clearMigrationCorrections} from '../src/clear-migration-corrections.js';
 import {preparedDelivery as completeDelivery} from '../../../test/fixtures/climb-delivery.js';
 import {canonicalHash} from '../src/canonical-hash.js';
 import {missingClimbElements,type RockSuiteClimbDelivery} from '../../../src/climbing/climb-delivery.js';
-import {newHumanRecord} from '../../../src/climbing/record-state.js';
+import {newHumanRecord,newSourceRecord} from '../../../src/climbing/record-state.js';
 import {emptySourceFields} from '../src/source-record.js';
 import {withdrawSource} from '../src/withdraw-source.js';
 import {applySketchParkings} from '../src/sketch-parkings.js';
@@ -42,7 +42,7 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
       await pool.query(await readFile(new URL(name,directory),'utf8'));
     }
     await currentTestSchema(pool);store=new ClimbingStore(pool);
-    approaches=new ApproachLedgerVerification(new ApproachEvidenceLedger(pool));ledger=new ClimbLedger(pool,store,proof,approaches);
+    approaches=new ApproachLedgerVerification(new ApproachEvidenceLedger(pool),undefined,payload=>store.unchangedSupport(payload));ledger=new ClimbLedger(pool,store,proof,approaches);
   });
   afterAll(async()=>{await pool?.end();if(admin&&database){await admin.query(`DROP DATABASE ${database}`);await admin.end();}});
   const next=(p:RockSuiteClimbDelivery)=>({...structuredClone(p),revision:p.revision+1,previousRevisionId:p.revisionId,
@@ -209,6 +209,37 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
     expect(await store.importSummary(p.sourceId)).toMatchObject({imported:1});
   });
   // 2.8.9 (e7 2026-11-21): a content-free re-delivery (only bookkeeping differs) bumps no record revision and no change row.
+  it('retires a re-delivered sector\'s legacy parking and approach only when nothing else holds them (r2111b)',async()=>{
+    const p=JSON.parse(JSON.stringify(completeDelivery(),(_k,v)=>typeof v==='string'&&['climb','rock','sector','area','region'].includes(v)?'lar-'+v:v)) as RockSuiteClimbDelivery;
+    await ledger.receive(p);
+    const sector=p.records.find(r=>r.fields.kind==='SECTOR')!.id,area=p.records.find(r=>r.fields.kind==='AREA')!.id;
+    // The old pipeline's access records: owner-made source_access keys stating this source (Sintra, 2026-11-22).
+    const seed=async(kind:'PARKING'|'APPROACH',extra:Record<string,unknown>,corrections:Record<string,unknown>={})=>{
+      const id=randomUUID(),key='source_access:'+createHash('sha256').update(id).digest('hex');
+      const fields={...emptySourceFields(kind,'Legacy '+kind.toLowerCase()),parentId:area,sources:[{sourceId:p.sourceId,subjectId:id}],...extra};
+      const state={...newSourceRecord(id,{key,revision:7,withdrawn:false,fields,claimIds:[]} as never),corrections};
+      await pool.query('INSERT INTO climbing.records(id,revision,state) VALUES($1,1,$2)',[id,JSON.stringify({...state,record:{...state.record,revision:1}})]);
+      await pool.query('INSERT INTO climbing.aliases(alias,record_id) VALUES($1,$1)',[id]);
+      return {id,key,revision:7};
+    };
+    const parking=await seed('PARKING',{sectorIds:[sector]}),approach=await seed('APPROACH',{sectorId:sector,parkingId:parking.id});
+    const lone=await seed('PARKING',{sectorIds:[sector]}),corrected=await seed('APPROACH',{sectorId:sector,parkingId:lone.id},{description:'A person wrote this'});
+    const shared=await seed('PARKING',{sectorIds:[sector]}),user=await seed('APPROACH',{sectorId:sector,parkingId:shared.id});
+    const stage=async(id:string)=>(await pool.query("SELECT state#>>'{record,stage}' stage FROM climbing.records WHERE id=$1",[id])).rows[0].stage;
+    let last=p;const retire=(entries:{id:string;key:string;revision:number}[])=>{last={...next(last),retireLegacyContext:entries};return last;};
+    // Refused, nothing written: a person's correction, and a parking another live approach still uses.
+    await expect(ledger.receive(retire([corrected]))).rejects.toMatchObject({name:'ClimbRulesRefusal',reason:'legacy_access_retained'});
+    last=p;await expect(ledger.receive(retire([shared]))).rejects.toMatchObject({name:'ClimbRulesRefusal',reason:'legacy_access_retained'});
+    expect(await stage(corrected.id)).not.toBe('ARCHIVED');expect(await stage(shared.id)).not.toBe('ARCHIVED');
+    // A stale revision is a 409, as for containers.
+    last=p;await expect(ledger.receive(retire([{...approach,revision:6}]))).rejects.toMatchObject({code:'SOURCE_REVISION_CONFLICT'});
+    // The parking and its only approach retire together, kept withdrawn (reversible).
+    last=p;await ledger.receive(retire([approach,parking]));
+    expect(await stage(approach.id)).toBe('ARCHIVED');expect(await stage(parking.id)).toBe('ARCHIVED');
+    const held=(await pool.query('SELECT state FROM climbing.records WHERE id=$1',[parking.id])).rows[0].state;
+    expect(held.contributions).toEqual([expect.objectContaining({key:parking.key,withdrawn:true,revision:8})]);
+    expect(await stage(user.id)).not.toBe('ARCHIVED');expect(await stage(shared.id)).not.toBe('ARCHIVED');
+  });
   it('keeps every record revision when a re-delivery restates exactly what the owner holds',async()=>{
     const p=JSON.parse(JSON.stringify(completeDelivery(),(_k,v)=>typeof v==='string'&&['climb','rock','sector','area','region'].includes(v)?'same-'+v:v)) as RockSuiteClimbDelivery;
     await ledger.receive(p);
@@ -314,12 +345,45 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
       resolvedChanges:{description:{before:'A service wrote this',after:original}}});
     expect((await store.record(sector.id,['PUBLIC'])).description).toBe('A service wrote this');
     await expect(clearMigrationCorrections(pool,'apply',mutation,plan,'0'.repeat(64))).rejects.toThrow(/plan changed/u);
+    // r2111 (e7): all or nothing. A second record that moves after the preview refuses the whole plan, names it, writes none.
+    let area=await store.record('prov-area',['PUBLIC']);
+    await store.edit({id:'service:rockexplorer:test-repair',decisionId:'test'},area.id,{mutationId:randomUUID(),expectedRevision:area.revision,patch:{description:'Also a service'},reset:[]});
+    area=await store.record(area.id,['PUBLIC']);
+    const both=[...plan,{id:area.id,fields:['description' as const]}],pair=randomUUID(),reviewed=await clearMigrationCorrections(pool,'preview',pair,both);
+    await store.edit({id:'service:rockexplorer:test-repair',decisionId:'test'},area.id,{mutationId:randomUUID(),expectedRevision:area.revision,patch:{description:'Moved after review'},reset:[]});
+    await expect(clearMigrationCorrections(pool,'apply',pair,both,reviewed.planHash)).rejects.toThrow(new RegExp(`plan changed.*${area.id}@${area.revision+1}`,'u'));
+    expect((await store.record(sector.id,['PUBLIC'])).description).toBe('A service wrote this');
+    expect((await store.record(area.id,['PUBLIC'])).description).toBe('Moved after review');
+    // The lock-time check: a reviewed revision that no longer matches writes nothing and names the record.
+    const now=(await store.record(sector.id,['PUBLIC'])).revision;
+    const stale=new Map([[sector.id,{expectedRevision:now-1,state:(await pool.query('SELECT state FROM climbing.records WHERE id=$1',[sector.id])).rows[0].state}]]);
+    await expect(store.applyReviewedStates({id:'service:test',decisionId:'test'},randomUUID(),stale,{})).rejects.toThrow(new RegExp(`${sector.id}@${now} \\(reviewed ${now-1}\\)`,'u'));
+    expect((await store.record(sector.id,['PUBLIC'])).revision).toBe(now);
     expect((await clearMigrationCorrections(pool,'apply',mutation,plan,preview.planHash)).results).toEqual([expect.objectContaining({id:sector.id,cleared:['description']})]);
     sector=await store.record(sector.id,['PUBLIC']);expect(sector.description).toBe(original);
     // A person's correction is never cleared here, whatever is asked.
     await store.edit(actor,sector.id,{mutationId:randomUUID(),expectedRevision:sector.revision,patch:{description:'A person wrote this'},reset:[]});
     await expect(clearMigrationCorrections(pool,'preview',randomUUID(),plan)).rejects.toThrow(/not a migration or service/u);
     await expect(clearMigrationCorrections(pool,'preview',randomUUID(),[{id:sector.id,fields:['name']}])).rejects.toThrow(/No name correction/u);
+    // r2111 (2026-11-22, Purgatório): a record with no current source value is refused in preview, before any write.
+    const orphan=await store.record('prov-area',['PUBLIC']);
+    await store.edit({id:'service:rockexplorer:test-repair',decisionId:'test'},orphan.id,{mutationId:randomUUID(),expectedRevision:orphan.revision,patch:{description:'Service-set'},reset:[]});
+    await pool.query(`UPDATE climbing.records SET state=jsonb_set(state,'{contributions}',(SELECT jsonb_agg(c||'{"withdrawn":true}') FROM jsonb_array_elements(state->'contributions') c)) WHERE id=$1`,[orphan.id]);
+    await expect(clearMigrationCorrections(pool,'preview',randomUUID(),[{id:orphan.id,fields:['description']}])).rejects.toThrow(/editor would refuse/u);
+    // ... but an ARCHIVED one (Purgatório) has its machine-set pins DROPPED, resolving exactly as stored, so the producer's
+    // next delivery can revive it.
+    // A person's correction on the same record is never dropped (e7): it is refused, and stays.
+    await store.edit(actor,orphan.id,{mutationId:randomUUID(),expectedRevision:(await store.record(orphan.id,['PUBLIC'])).revision,patch:{name:'Named by a person'},reset:[]});
+    await store.edit({id:'service:rockexplorer:test-repair',decisionId:'test'},orphan.id,{mutationId:randomUUID(),expectedRevision:(await store.record(orphan.id,['PUBLIC'],true)).revision,patch:{stage:'ARCHIVED'},reset:[]});
+    await expect(clearMigrationCorrections(pool,'preview',randomUUID(),[{id:orphan.id,fields:['description','name']}])).rejects.toThrow(/not a migration or service/u);
+    const archivedBefore=await store.record(orphan.id,['PUBLIC'],true),drop=randomUUID();
+    const dropPlan=[{id:orphan.id,fields:['description' as const,'stage' as const]}],dropPreview=await clearMigrationCorrections(pool,'preview',drop,dropPlan);
+    expect(dropPreview.entries[0]).toMatchObject({mode:'DROP',resolvedChanges:{}});
+    await clearMigrationCorrections(pool,'apply',drop,dropPlan,dropPreview.planHash);
+    const archivedAfter=await store.record(orphan.id,['PUBLIC'],true);
+    expect({...archivedAfter,revision:0}).toEqual({...archivedBefore,revision:0});expect(archivedAfter.stage).toBe('ARCHIVED');
+    expect(Object.keys((await pool.query('SELECT state FROM climbing.records WHERE id=$1',[orphan.id])).rows[0].state.corrections)).toEqual(['name']);
+    expect(archivedAfter.name).toBe('Named by a person');
   });
   it('keeps issued approach evidence for 30 days unless a delivery used it, and accepts geometry only against it',async()=>{
     const evidence=new ApproachEvidenceLedger(pool),sha=(v:unknown)=>createHash('sha256').update(canonicalJson(v)).digest('hex');
@@ -357,6 +421,15 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
     await expect(ledger.receive(forged)).rejects.toMatchObject({code:'approach_valhalla_verification_required',detail:{reason:'receipt_unknown'}});
     const receipt=await ledger.receive(p);
     expect((await pool.query('SELECT referenced_by FROM climbing.approach_evidence_receipts WHERE proof_sha256=$1',[proofSha256])).rows[0].referenced_by).toBe(receipt.id);
+    // r2111 (e7 2026-11-22, Arribas Direitas): the walk becomes unverifiable (its receipt gone). The climb's next revision
+    // carries it unchanged at its accepted revision and is accepted; a changed walk is still verified and refused.
+    await pool.query('DELETE FROM climbing.approach_evidence_receipts WHERE proof_sha256=$1',[proofSha256]);
+    const same=next(p);for(const r of same.records)if([segmentId,approachId].includes(r.id))r.revision=1;
+    same.records.find(r=>r.id==='walk-sector')!.fields.description='The sector changed, the walk did not';
+    await ledger.receive(same);
+    const changed=next(same);for(const r of changed.records)if(r.id===approachId)r.revision=1;
+    changed.records.find(r=>r.id===segmentId)!.fields.description='The walk changed';
+    await expect(ledger.receive(changed)).rejects.toMatchObject({code:'approach_valhalla_verification_required',detail:{reason:'receipt_unknown'}});
   });
   it('refuses Raw Facts and invalid context without creating any supporting records',async()=>{
     const p=completeDelivery();p.sourceId=randomUUID();p.records[0]!.id='orphan';

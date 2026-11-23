@@ -94,6 +94,22 @@ describe('imported approaches end on the current sector border (user 2026-11-19)
     const again=await planApproachTerminals(graph,outlines,router);
     expect(again.changed.size).toBe(0);expect(calls).toHaveLength(1);expect(again.entries[0]).toMatchObject({outcome:'EXTENDED',changed:false});
   });
+  it('retires its own end when the producer re-delivers the approach with no walk (r2111, Monte da Cruz)',async()=>{
+    const near=sectorWith(shortWalk(-9.0015)),{router}=valhalla('NO_ROUTE'),id=near.approaches[0]!;
+    const first=await planApproachTerminals(near.graph,near.outlines,router),extension=[...first.created][0]!;
+    const graph=apply(near.graph,first.changed),state=graph.get(id)!,c=state.contributions[0]!;
+    // 19h withholds a whole-walk straight line: the approach comes back with segmentIds [] and the extension dangles.
+    const redelivered:RecordState={...state,contributions:[{...c,revision:2,fields:{...c.fields,segmentIds:[]}}]};
+    graph.set(id,{...redelivered,record:resolveRecordState(redelivered)});
+    expect(graph.get(id)!.record.segmentIds).toEqual([extension]);
+    const plan=await planApproachTerminals(graph,near.outlines,router);
+    expect(plan.entries).toEqual([expect.objectContaining({approachId:id,outcome:'NO_WALK',changed:true,extensionId:null,
+      before:expect.objectContaining({outcome:'EXTENDED',extension:true})})]);
+    expect(plan.changed.get(extension)!.record.stage).toBe('ARCHIVED');expect(plan.created.size).toBe(0);
+    expect(plan.changed.get(id)!.record).toMatchObject({segmentIds:[]});expect(plan.changed.get(id)!.record.approachTerminal).toBeUndefined();
+    // Settled: the next pass finds nothing to do.
+    expect((await planApproachTerminals(apply(graph,plan.changed),near.outlines,router)).entries).toEqual([]);
+  });
   it('bridges a definite NO_ROUTE with a dashed estimated connector up to the plausibility bound only',async()=>{
     const near=sectorWith(shortWalk(-9.0015)),{router}=valhalla('NO_ROUTE');
     const plan=await planApproachTerminals(near.graph,near.outlines,router);

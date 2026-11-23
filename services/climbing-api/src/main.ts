@@ -1,3 +1,4 @@
+import {HeapTrough} from './heap-trough.js';
 import {constants} from 'node:fs';
 import {open,readFile} from 'node:fs/promises';
 import {isAbsolute} from 'node:path';
@@ -46,7 +47,7 @@ try{
   // Record views say whether each record is placed on the map only once every reader runs 2.9.0 (view-location.ts).
   applyViewLocation(process.env);
   // Approaches name the rocks they reach only once every reader runs 2.10.0 (approach-rocks-gate.ts).
-  const approachRocks=applyApproachRocks(process.env);
+  const approachRocks=applyApproachRocks(process.env),traceGaps=applyTraceGaps(process.env);
   // Route stubs are answered only once every reader runs 2.11.0 (route-stubs-gate.ts).
   applyRouteStubs(process.env);
   pool=new pg.Pool({connectionString:await privateFile('CLIMBING_DATABASE_URL_FILE',4096),max:8,options:'-c jit=off',
@@ -87,7 +88,7 @@ try{
     authorization:new PlatformAuthorization(platformOrigin,platformToken),sourceIntake:{clients:sources.clients,service:intake},
     climbIntake:new ClimbLedger(pool,store,new HttpClimbProof({...sources.providers,catalog:mediaProviders.CATALOG},new PlatformSourceApproval(platformOrigin,platformToken),
       fetch,heldProviderMedia(pool)),
-      new ApproachLedgerVerification(evidenceLedger,approachNetwork),{unverifiedReadings:unverifiedReadingsEnabled(process.env),sketchParkings,guideDrawings:guideDrawingsEnabled(process.env),approachPassages,approachRocks}),
+      new ApproachLedgerVerification(evidenceLedger,approachNetwork,payload=>store.unchangedSupport(payload)),{unverifiedReadings:unverifiedReadingsEnabled(process.env),sketchParkings,guideDrawings:guideDrawingsEnabled(process.env),approachPassages,approachRocks,traceGaps}),
     // Rockingest-fed gyms: the producer seals each venue on its climb seal endpoint; sources are retained archive copies.
     facilityIntake:new FacilityLedger(pool,store,new HttpFacilityProof({rockingest:sources.providers.rockingest,archive:sources.providers.archive},
       new PlatformSourceApproval(platformOrigin,platformToken)))});
@@ -108,10 +109,12 @@ try{
   // Memory trend for leak checks (11-20): one line a minute (e7/b9), with the response caches' bytes, so a full cache is
   // told apart from growth.
   const mib=(bytes:number)=>Math.round(bytes/1048576);
-  const memory=setInterval(()=>{const m=process.memoryUsage(),c=responseCache.stats();console.log(JSON.stringify({event:'climbing-memory',uptimeMin:Math.round(process.uptime()/60),
-    rssMiB:mib(m.rss),heapUsedMiB:mib(m.heapUsed),heapTotalMiB:mib(m.heapTotal),externalMiB:mib(m.external),heldGraphs:store.heldSnapshotGraphs(),
+  // r2111 (e7/b9 2026-11-22): heapTrough5mMiB, the lowest heapUsed of the last 5 minutes: the leak signal is rising troughs.
+  const trough=new HeapTrough(),sampler=setInterval(()=>trough.add(process.memoryUsage().heapUsed),5_000);sampler.unref();
+  const memory=setInterval(()=>{const m=process.memoryUsage(),c=responseCache.stats(),low=trough.min();console.log(JSON.stringify({event:'climbing-memory',uptimeMin:Math.round(process.uptime()/60),
+    rssMiB:mib(m.rss),heapUsedMiB:mib(m.heapUsed),heapTrough5mMiB:low===undefined?null:mib(low),heapTotalMiB:mib(m.heapTotal),externalMiB:mib(m.external),heldGraphs:store.heldSnapshotGraphs(),
     responseCacheMiB:mib(c.bytes),responseCacheEntries:c.entries,responseCacheByKind:Object.fromEntries(Object.entries(c.byKind).map(([k,v])=>[k,{entries:v.entries,MiB:mib(v.bytes)}]))}));},60_000);memory.unref();
-  let closing:Promise<void>|undefined;const close=()=>closing??=(async()=>{clearInterval(memory);await stopMedia();await stopOutlines();await stopTerminals();await stopDerivations();obsoleteRecords?.stop();await stopIdentities();await server.close();await pool!.end();})();
+  let closing:Promise<void>|undefined;const close=()=>closing??=(async()=>{clearInterval(memory);clearInterval(sampler);await stopMedia();await stopOutlines();await stopTerminals();await stopDerivations();obsoleteRecords?.stop();await stopIdentities();await server.close();await pool!.end();})();
   process.once('SIGTERM',()=>void close());process.once('SIGINT',()=>void close());
 }catch{await pool?.end();console.error(JSON.stringify({event:'climbing-startup-failed'}));process.exitCode=1;}
 import {startIdentityMatching} from './identity-schedule.js';
@@ -123,6 +126,7 @@ import {applyApproachPassages} from './approach-passages-gate.js';
 import {applyViewChildDetails} from './view-child-details.js';
 import {applyViewLocation} from './view-location.js';
 import {applyApproachRocks} from './approach-rocks-gate.js';
+import {applyTraceGaps} from './trace-gaps-gate.js';
 import {applyRouteStubs} from './route-stubs-gate.js';
 import {ByteBudgetCache,responseCacheBudget} from './byte-cache.js';
 import {applyApproachExposureV2} from './approach-exposure-gate.js';

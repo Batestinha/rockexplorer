@@ -8,7 +8,7 @@ import pg from 'pg';
 import {ClimbingStore} from '../src/store.js';
 import {ClimbingRecordSchema,type ClimbingRecord} from '../../../src/climbing/model.js';
 import type {Contribution} from '../../../src/climbing/record-state.js';
-import {newHumanRecord,canonicalValue} from '../../../src/climbing/record-state.js';
+import {newHumanRecord,newSourceRecord,canonicalValue} from '../../../src/climbing/record-state.js';
 import {createHash} from 'node:crypto';
 import {planBackfill,installBackfill} from '../src/backfill.js';
 import {repairAutomaticGrouping} from '../src/repair-grouping.js';
@@ -377,6 +377,61 @@ suite('climbing database transactions',()=>{
     await store.edit(actor,id,{mutationId:randomUUID(),expectedRevision:2,patch:{stage:'ARCHIVED'},reset:[]});
     expect((await store.explorer(['PUBLIC','MEMBERS'])).media(sha)).toBeNull();
     expect((await store.attachMedia({...actor,scope:['PUBLIC','MEMBERS']},id,request,async()=>proof)).replayed).toBe(true);
+  });
+  // r2111 (e7 2026-11-22): the 11-18 media sync wrapped 37 sectorless problems in 106 invented containers.
+  it('merges an archived record into an archived record only as reviewed, leaving both archived and uncorrected',async()=>{
+    // Cabo's Cascata (r2111): one wall delivered as two records, both withdrawn; the producer adopts one archived holder only.
+    const wall=randomUUID(),husk=randomUUID(),child=randomUUID(),sourceId=randomUUID(),live=randomUUID();
+    await store.create(actor,randomUUID(),record(live,'SECTOR'));
+    const seed=async(id:string,name:string,kind:ClimbingRecord['kind'],parentId:string|null)=>{
+      const {id:_id,revision:_revision,...fields}={...record(id,kind,parentId),name},key=`climbing_ingest:${sourceId}:${id}`;
+      const state=newSourceRecord(id,{key,revision:1,withdrawn:false,fields,claimIds:[]} as Contribution);
+      const archived={...state,record:{...state.record,stage:'ARCHIVED',revision:1},contributions:state.contributions.map(c=>({...c,withdrawn:true}))};
+      await pool.query('INSERT INTO climbing.records(id,revision,state) VALUES($1,1,$2)',[id,JSON.stringify(archived)]);
+      await pool.query('INSERT INTO climbing.aliases(alias,record_id) VALUES($1,$1),($2,$1)',[id,key]);
+      return key;
+    };
+    const wallKey=await seed(wall,'Cascata','SECTOR',null),huskKey=await seed(husk,'Unnamed sector','SECTOR',null);
+    await seed(child,'Unnamed cliff','CLIFF',husk);
+    const refused=await store.mergeArchived({mode:'preview',sourceId:husk,targetId:live});
+    expect(refused.refusals.join(' ')).toContain('target is DEVELOPMENT_ADVANCED');
+    const preview=await store.mergeArchived({mode:'preview',sourceId:husk,targetId:wall});
+    expect(preview.refusals).toEqual([]);
+    expect(preview.plan!.aliasesAfter).toEqual([husk,huskKey,wall,wallKey].sort());
+    expect(preview.plan!.references).toEqual([expect.objectContaining({id:child,stage:'ARCHIVED'})]);
+    const rehearsal=await store.mergeArchived({mode:'rehearse',sourceId:husk,targetId:wall});
+    expect(rehearsal.rehearsal).toMatchObject({ok:true,unchangedAfterRollback:true,aliasesLeftOnSource:0,everyAliasOnTarget:true,
+      bothStayArchived:true,targetCorrectionsUnchanged:true,revisedWithinPlan:true});
+    expect((await pool.query('SELECT record_id FROM climbing.aliases WHERE alias=$1',[huskKey])).rows[0].record_id).toBe(husk);
+    const approvedBy='e7@2026-11-22T15:00Z',decision='sidecar-e7 in the user\'s stead, 2026-11-22, synthetic evidence';
+    await expect(store.mergeArchived({mode:'apply',sourceId:husk,targetId:wall,expectedSha256:preview.planSha256!,approvedBy})).rejects.toThrow(/decision/);
+    await expect(store.mergeArchived({mode:'apply',sourceId:husk,targetId:wall,expectedSha256:'0'.repeat(64),approvedBy,decision})).rejects.toThrow(/preview again/);
+    const applied=await store.mergeArchived({mode:'apply',sourceId:husk,targetId:wall,expectedSha256:preview.planSha256!,approvedBy,decision});
+    expect(applied.rehearsal).toMatchObject({ok:true,mergesAdded:1});
+    expect((await pool.query('SELECT alias,record_id FROM climbing.aliases WHERE alias=ANY($1::text[]) ORDER BY alias',[[husk,huskKey,wall,wallKey]])).rows
+      .every(row=>row.record_id===wall)).toBe(true);
+    const states=new Map((await pool.query('SELECT id,state FROM climbing.records WHERE id=ANY($1::text[])',[[wall,husk,child]])).rows.map(row=>[row.id,row.state]));
+    expect(states.get(wall)).toMatchObject({record:{stage:'ARCHIVED',name:'Cascata',parentId:hierarchyArea},corrections:{}});
+    expect(states.get(husk).record.stage).toBe('ARCHIVED');expect(states.get(child).record.parentId).toBe(wall);
+    expect((await pool.query('SELECT evidence FROM climbing.identity_merges WHERE source_id=$1 AND target_id=$2',[husk,wall])).rows[0].evidence.decisionId)
+      .toContain('merge-archived:sidecar-e7 in the user');
+    // Applying the same reviewed plan again finds nothing to do and writes nothing.
+    await expect(store.mergeArchived({mode:'apply',sourceId:husk,targetId:wall,expectedSha256:preview.planSha256!,approvedBy,decision})).rejects.toThrow(/refused/);
+  });
+  it('never completes a hierarchy from a media synchronization',async()=>{
+    const sector=randomUUID(),problem=randomUUID(),native='native:'+problem,asset=randomUUID();
+    await store.create(actor,randomUUID(),record(sector,'SECTOR'));
+    await store.create(actor,randomUUID(),record(problem,'PROBLEM',sector),[native]);
+    // The legacy husk: a problem whose stated container is gone.
+    await pool.query(`UPDATE climbing.records SET state=jsonb_set(jsonb_set(state,'{record,parentId}','null'),'{corrections,parentId}','null') WHERE id=$1`,[problem]);
+    const before=Number((await pool.query('SELECT count(*) FROM climbing.records')).rows[0].count);
+    const content={provider:'ROCKDEV' as const,placeId:native,revision:'1',assetIds:[asset],media:[{
+      id:asset,assetId:asset,provider:'ROCKDEV' as const,kind:'PHOTO' as const,revision:1,versionId:null,status:'READY' as const,
+      sha256:'e'.repeat(64),byteSize:42,mimeType:'image/jpeg',problemIds:[]}]};
+    const proof={requestId:randomUUID(),content,issuedAt:new Date().toISOString(),expiresAt:new Date(Date.now()+60000).toISOString(),proofSha256:'f'.repeat(64)};
+    const synced=await store.syncProviderMedia(content,async()=>proof);
+    expect(synced.record).toMatchObject({id:problem,parentId:null,media:[{assetId:asset}]});
+    expect(Number((await pool.query('SELECT count(*) FROM climbing.records')).rows[0].count)).toBe(before);
   });
   it('synchronizes provider snapshots once while preserving protected media scopes and retained evidence',async()=>{
     const id=randomUUID(),native='native:'+id,asset=randomUUID();

@@ -1,7 +1,7 @@
 import type {Pool,PoolClient} from 'pg';
 import {z} from 'zod';
 import {EditableRecordFieldsSchema,RecordIdSchema} from '../../../dist/climbing/model.js';
-import {RecordStateSchema,resolveRecordState,type RecordState} from '../../../dist/climbing/record-state.js';
+import {RecordStateSchema,editRecord,resolveRecordState,type RecordState} from '../../../dist/climbing/record-state.js';
 import {ClimbingStore} from './store.js';
 import {canonicalHash} from './canonical-hash.js';
 
@@ -22,7 +22,7 @@ export function parseClearPlan(raw:string):Entry[]{
 }
 
 async function planOf(client:Pick<PoolClient,'query'>,mutationId:string,input:readonly Entry[]){
-  const entries=[];
+  const entries=[],next=new Map<string,{expectedRevision:number;state:RecordState}>();
   for(const {id,fields} of input){
     const row=(await client.query('SELECT id,state FROM climbing.records WHERE id=coalesce((SELECT record_id FROM climbing.aliases WHERE alias=$1),$1)',[id])).rows[0];
     if(!row)throw Error('Record unavailable: '+id);
@@ -39,15 +39,31 @@ async function planOf(client:Pick<PoolClient,'query'>,mutationId:string,input:re
       if(!machine(setter.actor))throw Error(`${row.id}'s ${field} correction was set by ${setter.actor}, not a migration or service: never cleared here`);
       setters[field]=setter;
     }
+    // The editor's own checks, dry-run on every entry, so preview and apply refuse the whole plan BEFORE any write
+    // (2026-11-22: Purgatório had no current source value; the record-by-record apply had already cleared 3 of 4).
+    let edited:RecordState,mode:'RESET'|'DROP'='RESET';
+    try{edited=editRecord(state,{mutationId,expectedRevision:state.record.revision,patch:{},reset:fields as never});}
+    catch(error){
+      // r2111 (quality + e7 2026-11-22, Purgatório's circular wait): an ARCHIVED record with no current source value cannot
+      // be reset, and the producer's delivery that would give it one is held by these very pins. Its machine-set pins are
+      // then DROPPED, never restored, and only when the record resolves exactly as before: it stays as stored (archived),
+      // and the producer's next delivery revives it with source values.
+      const orphan=state.record.stage==='ARCHIVED'&&!state.contributions.some(c=>!c.withdrawn);
+      const dropped:RecordState={...state,corrections:Object.fromEntries(Object.entries(state.corrections).filter(([k])=>!fields.includes(k as never))) as RecordState['corrections']};
+      const same=(()=>{const {revision:_a,...a}=resolveRecordState(dropped),{revision:_b,...b}=resolveRecordState(state);return JSON.stringify(a)===JSON.stringify(b);})();
+      if(!orphan||!same)throw Error(`The editor would refuse ${row.id}: ${error instanceof Error?error.message:String(error)}`);
+      edited={...dropped,record:resolveRecordState(dropped)};mode='DROP';
+    }
+    next.set(row.id,{expectedRevision:state.record.revision,state:{...edited,record:{...edited.record,revision:state.record.revision+1}}});
     const corrections=Object.fromEntries(Object.entries(state.corrections).filter(([k])=>!fields.includes(k as never)));
     const before=resolveRecordState(state),after=resolveRecordState({...state,corrections} as RecordState);
     const changed=[...new Set([...Object.keys(before),...Object.keys(after)])]
       .filter(k=>k!=='revision'&&JSON.stringify((before as Record<string,unknown>)[k])!==JSON.stringify((after as Record<string,unknown>)[k]));
     // The stored revision: resolveRecordState answers the NEXT one (revision + 1), which the editor would refuse.
-    entries.push({id:row.id,name:before.name,kind:before.kind,revision:state.record.revision,fields:[...fields].sort(),setters,
+    entries.push({id:row.id,name:before.name,kind:before.kind,revision:state.record.revision,mode,fields:[...fields].sort(),setters,
       resolvedChanges:Object.fromEntries(changed.map(k=>[k,{before:(before as Record<string,unknown>)[k],after:(after as Record<string,unknown>)[k]}]))});
   }
-  return {mutationId,entries,planHash:canonicalHash({mutationId,entries})};
+  return {mutationId,entries,planHash:canonicalHash({mutationId,entries}),next};
 }
 
 export async function clearMigrationCorrections(pool:Pool,mode:'preview'|'apply',mutationId:string,input:readonly Entry[],expectedPlanHash?:string){
@@ -56,16 +72,17 @@ export async function clearMigrationCorrections(pool:Pool,mode:'preview'|'apply'
     const client=await pool.connect();
     // A refused plan must not hand the pool a connection still inside this read-only transaction (r2110 pass 2: the next
     // user's DELETE failed 'read-only transaction').
-    try{await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');const plan=await planOf(client,mutationId,input);await client.query('ROLLBACK');
+    try{await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');const {next:_next,...plan}=await planOf(client,mutationId,input);await client.query('ROLLBACK');
       return {mode,...plan};}catch(error){await client.query('ROLLBACK').catch(()=>undefined);throw error;}finally{client.release();}
   }
   const plan=await planOf(pool,mutationId,input);
-  if(plan.planHash!==z.string().regex(/^[a-f0-9]{64}$/u).parse(expectedPlanHash))throw Error('The plan changed since its preview: preview again');
-  const store=new ClimbingStore(pool),actor={id:CORRECTION_PROVENANCE_ACTOR,decisionId:'e7:correction-provenance-20261121:'+mutationId},results=[];
-  for(const entry of plan.entries){
-    const h=canonicalHash([mutationId,entry.id]),perRecord=`${h.slice(0,8)}-${h.slice(8,12)}-4${h.slice(13,16)}-a${h.slice(17,20)}-${h.slice(20,32)}`;
-    const receipt=await store.edit(actor,entry.id,{mutationId:perRecord,expectedRevision:entry.revision,patch:{},reset:entry.fields as never});
-    results.push({id:entry.id,revision:receipt.record.revision,cleared:entry.fields});
-  }
-  return {mode,planHash:plan.planHash,results};
+  // A record that moved since the preview changes its entry (the revision is hashed): name every record's current revision.
+  if(plan.planHash!==z.string().regex(/^[a-f0-9]{64}$/u).parse(expectedPlanHash))
+    throw Error('The plan changed since its preview: preview again (now '+plan.entries.map(e=>`${e.id}@${e.revision}`).join(', ')+')');
+  // r2111 (e7 2026-11-22): ONE transaction under the write lock, all or nothing. Every entry must still be at its reviewed
+  // revision; a delivery that moved any of them rolls the whole plan back and is named.
+  const actor={id:CORRECTION_PROVENANCE_ACTOR,decisionId:'e7:correction-provenance-20261121:'+mutationId};
+  await new ClimbingStore(pool).applyReviewedStates(actor,mutationId,plan.next,{operation:'CLEAR_MIGRATION_CORRECTIONS',planHash:plan.planHash,
+    entries:plan.entries.map(e=>({id:e.id,revision:e.revision,fields:e.fields}))});
+  return {mode,planHash:plan.planHash,results:plan.entries.map(e=>({id:e.id,revision:e.revision+1,cleared:e.fields}))};
 }

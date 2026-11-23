@@ -28,6 +28,8 @@ import {aliasCollisionIsRace,duplicateContainerSameSource,refuseDelivery} from '
 import {retainedSourceAliases,snapshotRetainedAliasesOn} from './retained-aliases.js';
 import {planRecordRepair,type RecordRepairKind} from './record-repairs.js';
 import {planArchivedTwins} from './archived-twins.js';
+import {planMergeArchived} from './merge-archived.js';
+import {LEGACY_ACCESS_KINDS,LEGACY_CONTEXT_KINDS,legacyAccessRefusal} from './legacy-access-retirement.js';
 import {unnamedApproachesEnabled} from './unnamed-approaches.js';
 import {humanCorrectedPositions} from './corrected-positions.js';
 import {ClimbingReplicaSchema,CommunityReplicaV2Schema,type ClimbingReplicaConsumer} from '../../../dist/climbing/replica.js';
@@ -782,13 +784,21 @@ export class ClimbingStore{
       const next=contribute(before,{...claim,withdrawn:true,revision:claim.revision+1});
       changed.set(id,{...next,record:{...next.record,revision:(current.get(id)?.record.revision??0)+1}});
     }
+    // r2111b: legacy access (PARKING / APPROACH / PATH_SEGMENT) retires too, guarded (legacy-access-retirement.ts). The graph
+    // is the one this delivery leaves before its retirements; a record retired by this same delivery is not a dependent.
+    const retiring=new Set(payload.retireLegacyContext.map(r=>r.id)),retiredKeys=new Map<string,Set<string>>();
+    for(const r of payload.retireLegacyContext)retiredKeys.set(r.id,(retiredKeys.get(r.id)??new Set<string>()).add(r.key));
+    const accessGraph=payload.retireLegacyContext.length?new Map([...current,...changed]):undefined;
     for(const retirement of payload.retireLegacyContext){
       const before=changed.get(retirement.id)??current.get(retirement.id);
       const old=before?.contributions.find(c=>c.key===retirement.key);
       if(!before||!old||!isClimbSourceContribution(old.key,payload.sourceId,old.fields)||old.revision!==retirement.revision&&!old.withdrawn)
         throw new CoreConflict('SOURCE_REVISION_CONFLICT','Legacy context changed after assembly');
-      if(!['REGION','AREA','SECTOR','BOULDER','CLIFF'].includes(before.record.kind))
+      const access=LEGACY_ACCESS_KINDS.includes(before.record.kind);
+      if(!LEGACY_CONTEXT_KINDS.includes(before.record.kind)&&!access)
         throw new CoreConflict('DELIVERY_CONFLICT','Legacy retirement must identify source context');
+      if(access){const refusal=legacyAccessRefusal(before,retiredKeys.get(retirement.id)!,accessGraph!,retiring);
+        if(refusal)refuseDelivery(payload,'legacy_access_retained',{recordId:retirement.id,kind:before.record.kind,...refusal});}
       if(old.withdrawn)continue;
       const next=contribute(before,{...old,revision:old.revision+1,withdrawn:true});
       changed.set(retirement.id,{...next,record:{...next.record,revision:before.record.revision+1}});
@@ -957,7 +967,10 @@ export class ClimbingStore{
     if(rocks)throw new CoreConflict('DELIVERY_CONFLICT','The rocks an approach reaches wait until every reader accepts them: '+rocks);
     const redirects=new Map<string,string>();
     const policy=(await client.query('SELECT policy FROM climbing.grouping_policy_revisions ORDER BY revision DESC LIMIT 1')).rows[0];
-    if(policy&&!['CLIMB_DELIVERY','SOURCE_WITHDRAWAL','COMMUNITY_VOTE','FACILITY_DELIVERY'].includes(operation)){
+    // r2111 (e7 2026-11-22): media never creates or moves places. A provider sync (or a photo attached) on a record with no
+    // container completed an invented "Unnamed problem · sector / · area / · region" chain on 2026-11-18 (106 records).
+    const placeless=['CLIMB_DELIVERY','SOURCE_WITHDRAWAL','COMMUNITY_VOTE','FACILITY_DELIVERY','MEDIA'];
+    if(policy&&!placeless.includes(operation)){
       const grouped=await reconcileAutomaticGrouping(new Map([...current,...changed]),GroupingPolicySchema.parse(policy.policy).distances,
         new PostgisGroupingGeometry(client),this.groupingIdentity(identitySeed),redirects,
         operation==='GROUPING_POLICY'?undefined:geographicChanges(current,changed),current);
@@ -966,7 +979,7 @@ export class ClimbingStore{
         if(!current.has(id))adopted.set(id,id);
       }
     }
-    if(!['CLIMB_DELIVERY','SOURCE_WITHDRAWAL','COMMUNITY_VOTE','FACILITY_DELIVERY'].includes(operation))
+    if(!placeless.includes(operation))
       for(const [id,state] of completePhysicalHierarchy(new Map([...current,...changed]),this.groupingIdentity(identitySeed))){
         changed.set(id,{...state,record:{...state.record,revision:(current.get(id)?.record.revision??0)+1}});
         if(!current.has(id))adopted.set(id,id);
@@ -1192,12 +1205,14 @@ export class ClimbingStore{
     }catch(error){await client.query('ROLLBACK').catch(()=>undefined);throw error;}finally{client.release();}
   }
   /** One identity merge inside the caller's transaction, which holds the climbing write lock. Only the archived-twins pass
-   * (archived-twins.ts) may merge an ARCHIVED source into a live target; every other merge joins two live records. */
-  private async mergeLocked(client:PoolClient,actor:CoreActor,request:Merge,sha:string,options:{archivedSource?:boolean}):Promise<CoreReceipt>{
+   * (archived-twins.ts) may merge an ARCHIVED source into a live target, and only merge-archived (merge-archived.ts, r2111)
+   * into an ARCHIVED target; every other merge joins two live records. */
+  private async mergeLocked(client:PoolClient,actor:CoreActor,request:Merge,sha:string,options:{archivedSource?:boolean;archivedTarget?:boolean}):Promise<CoreReceipt>{
     {
       const current=await this.loadGraph(client);
       const source=current.get(request.sourceId),target=current.get(request.targetId);
-      if(!source||!target||(source.record.stage==='ARCHIVED'&&!options.archivedSource)||target.record.stage==='ARCHIVED')throw new CoreUnavailable('Record unavailable');
+      if(!source||!target||(source.record.stage==='ARCHIVED'&&!options.archivedSource)||(target.record.stage==='ARCHIVED'&&!options.archivedTarget))
+        throw new CoreUnavailable('Record unavailable');
       const beforeAliases=(await client.query('SELECT alias,record_id FROM climbing.aliases WHERE record_id=ANY($1::text[]) ORDER BY alias',[[request.sourceId,request.targetId]])).rows;
       const beforeHeads=(await client.query('SELECT * FROM climbing.climb_heads WHERE climb_id=ANY($1::text[]) OR $2=ANY(context_ids) ORDER BY source_id,climb_id',[[request.sourceId,request.targetId],request.sourceId])).rows;
       const combined=replaceRecordReferences(mergeRecordStates(target,source,request),request.sourceId,request.targetId);
@@ -1362,6 +1377,44 @@ export class ClimbingStore{
       return {mutationId,through:at,entries:plan.entries};
     }catch(error){await client.query('ROLLBACK').catch(()=>undefined);throw error;}finally{client.release();}
   }
+  /** r2111 (e7 2026-11-22): the supporting records of a delivery that the owner already holds at the same revision with an
+   * identical contribution (fields, evidence, publication, asserted fields, unverified marks). Anything else is new. */
+  async unchangedSupport(payload:RockSuiteClimbDelivery):Promise<Set<string>>{
+    const prefix='rocksuite:'+payload.sourceId+':',records=payload.records.filter(r=>r.referenceRevision===undefined&&r.id!==payload.climbId);
+    if(payload.operation!=='UPSERT'||!records.length)return new Set();
+    const rows=(await this.pool.query(`SELECT a.alias,r.state FROM unnest($1::text[]) a(alias)
+      JOIN climbing.records r ON r.id=coalesce((SELECT record_id FROM climbing.aliases WHERE alias=a.alias),a.alias)`,[records.map(r=>r.id)])).rows;
+    const held=new Map<string,Contribution[]>();
+    for(const row of rows){const parsed=RecordStateSchema.safeParse(row.state);if(parsed.success)held.set(row.alias as string,parsed.data.contributions as Contribution[]);}
+    const out=new Set<string>();
+    for(const r of records){
+      const c=held.get(r.id)?.find(x=>x.key===prefix+r.id);
+      const claim={key:prefix+r.id,revision:r.revision,withdrawn:false,fields:r.fields,claimIds:r.evidenceIds,
+        ...(r.publicationDate!==undefined?{publicationDate:r.publicationDate}:{}),...(r.assertedFields?{assertedFields:r.assertedFields}:{}),
+        ...(r.unverified?{unverified:r.unverified}:{})} as Contribution;
+      if(c&&!c.withdrawn&&c.revision===r.revision&&sameContribution(c,claim))out.add(r.id);
+    }
+    return out;
+  }
+  /** A reviewed multi-record change set (clear-migration-corrections, r2111), all or nothing: under the write lock every
+   * entry must still be at its reviewed revision, and the whole set is written in one transaction like the repairs (no
+   * grouping, hierarchy or ancestry work). A record that moved rolls everything back and is named. */
+  async applyReviewedStates(actor:CoreActor,mutationId:string,changes:ReadonlyMap<string,{expectedRevision:number;state:RecordState}>,request:Record<string,unknown>){
+    const client=await this.pool.connect();
+    try{
+      await client.query('BEGIN');await client.query("SET LOCAL statement_timeout='60s'");
+      await client.query("SELECT pg_advisory_xact_lock(hashtextextended('climbing:write',0))");
+      const current=await this.loadGraph(client),changed=new Map<string,RecordState>();
+      const moved=[...changes].filter(([id,c])=>current.get(id)?.record.revision!==c.expectedRevision)
+        .map(([id,c])=>`${id}@${current.get(id)?.record.revision??'gone'} (reviewed ${c.expectedRevision})`);
+      if(moved.length)throw new CoreConflict('REVISION_CONFLICT','Changed since the reviewed plan, nothing written: '+moved.join(', '));
+      for(const [id,c] of changes)changed.set(id,c.state);
+      await this.persistGraph(client,actor,mutationId,current,changed,new Map(),'SOURCE_WITHDRAWAL');
+      await client.query('INSERT INTO climbing.mutations(actor,mutation_id,request_sha256,response,request) VALUES($1,$2,$3,$4,$5)',
+        [actor.id,mutationId,canonicalHash(request),JSON.stringify({mutationId,records:changes.size}),JSON.stringify(request)]);
+      await client.query('COMMIT');
+    }catch(error){await client.query('ROLLBACK').catch(()=>undefined);throw error;}finally{client.release();}
+  }
   /** One-off owner repairs (record-repairs.ts). `preview` plans on a read-only snapshot. `rehearse` applies inside the
    * transaction, reads what changed and rolls back: the house proof that a preview writes nothing and the counts are right.
    * `apply` re-plans under the write lock and writes only the reviewed plan (its sha256); an unchanged plan applied twice
@@ -1370,6 +1423,59 @@ export class ClimbingStore{
    * one transaction, proves what moved and rolls back; apply needs the reviewed plan sha256 and who approved it (who@time). */
   archivedTwins(options:{mode:'preview'|'rehearse'|'apply';expectedSha256?:string;approvedBy?:string}){
     return this.serialPass(()=>this.archivedTwinsNow(options));
+  }
+  /** merge-archived (merge-archived.ts, r2111): one reviewed merge of an ARCHIVED record into an ARCHIVED record. preview reads
+   * only; rehearse merges in one transaction, proves what moved and rolls back; apply re-plans under the write lock, needs the
+   * reviewed plan sha256, who approved it (who@time) and the decision, and writes only when the same proofs hold. */
+  mergeArchived(options:{mode:'preview'|'rehearse'|'apply';sourceId:string;targetId:string;expectedSha256?:string;approvedBy?:string;decision?:string}){
+    return this.serialPass(()=>this.mergeArchivedNow(options));
+  }
+  private async mergeArchivedNow(options:{mode:'preview'|'rehearse'|'apply';sourceId:string;targetId:string;expectedSha256?:string;approvedBy?:string;decision?:string}){
+    const writes=options.mode!=='preview';
+    if(options.mode==='apply'&&(!/^[a-f0-9]{64}$/u.test(options.expectedSha256??'')||!/^\S+@\d{4}-\d{2}-\d{2}T\d{2}:\d{2}Z?\S*$/u.test(options.approvedBy??'')||
+      !/^[^\x00-\x1f\x7f]{3,300}$/u.test(options.decision??'')))
+      throw Error('Apply names the reviewed plan sha256, who approved it (who@time) and the decision');
+    const client=await this.pool.connect();
+    try{
+      await client.query(writes?'BEGIN':'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');await client.query("SET LOCAL statement_timeout='120s'");
+      if(writes)await client.query("SELECT pg_advisory_xact_lock(hashtextextended('climbing:write',0))");
+      const counters=async()=>(await client.query(`SELECT (SELECT coalesce(max(sequence),0) FROM climbing.changes)::text sequence,
+        (SELECT count(*) FROM climbing.changes)::text changes,(SELECT count(*) FROM climbing.mutations)::text mutations,
+        (SELECT count(*) FROM climbing.identity_merges)::text merges,(SELECT md5(string_agg(alias||':'||record_id,',' ORDER BY alias)) FROM climbing.aliases) aliases,
+        (SELECT md5(string_agg(id||':'||revision,',' ORDER BY id)) FROM climbing.records) records`)).rows[0] as Record<string,string>;
+      const before=await counters();
+      const {states,aliases}=await this.sourceSnapshot(client);
+      const {plan,refusals}=planMergeArchived(states,aliases,options.sourceId,options.targetId),planSha256=plan?canonicalHash(plan):null;
+      const response={mode:options.mode,planSha256,plan,refusals,through:before.sequence,rehearsal:null as Record<string,unknown>|null};
+      if(!writes||!plan||refusals.length){await client.query('ROLLBACK');
+        if(options.mode==='apply')throw Error('merge-archived refused, nothing written: '+refusals.join('; '));return response;}
+      if(options.mode==='apply'&&planSha256!==options.expectedSha256)throw Error('The merge differs from the reviewed preview; preview again');
+      const actor={id:'service:rockexplorer:merge-archived',decisionId:('merge-archived:'+(options.decision??'rehearsal')+(options.approvedBy?':'+options.approvedBy:'')).slice(0,512)};
+      const allowed=new Set([plan.source.id,plan.target.id,...plan.references.map(r=>r.id)]);
+      const mark=(await client.query('SELECT coalesce(max(sequence),0)::text s FROM climbing.changes')).rows[0].s as string;
+      const request=MergeSchema.parse({mutationId:randomUUID(),sourceId:plan.source.id,targetId:plan.target.id,
+        expectedSourceRevision:plan.source.revision,expectedTargetRevision:plan.target.revision,choices:{}});
+      await this.mergeLocked(client,actor,request,digest({operation:'MERGE',...request}),{archivedSource:true,archivedTarget:true});
+      const after=await this.loadGraph(client),targetBefore=states.get(plan.target.id)!,targetAfter=after.get(plan.target.id)!;
+      const revised=(await client.query<{id:string}>('SELECT DISTINCT record_id id FROM climbing.changes WHERE sequence>$1::bigint',[mark])).rows.map(row=>row.id).sort();
+      const resolvedTo=(await client.query<{alias:string;record_id:string}>('SELECT alias,record_id FROM climbing.aliases WHERE alias=ANY($1::text[]) ORDER BY alias',[plan.aliasesAfter])).rows;
+      const proof={mutationId:request.mutationId,decisionId:actor.decisionId,revised,
+        revisedWithinPlan:revised.every(id=>allowed.has(id)),
+        aliasesLeftOnSource:Number((await client.query<{n:string}>('SELECT count(*)::text n FROM climbing.aliases WHERE record_id=$1',[plan.source.id])).rows[0]!.n),
+        everyAliasOnTarget:resolvedTo.length===plan.aliasesAfter.length&&resolvedTo.every(row=>row.record_id===plan.target.id),
+        bothStayArchived:after.get(plan.source.id)?.record.stage==='ARCHIVED'&&targetAfter.record.stage==='ARCHIVED',
+        targetCorrectionsUnchanged:canonicalValue(targetAfter.corrections)===canonicalValue(targetBefore.corrections),
+        target:{before:{name:targetBefore.record.name,parentId:targetBefore.record.parentId,stage:targetBefore.record.stage},
+          after:{name:targetAfter.record.name,parentId:targetAfter.record.parentId,stage:targetAfter.record.stage,
+            contributions:targetAfter.contributions.map(c=>c.key+(c.withdrawn?' (withdrawn)':'')).sort()}}};
+      const ok=proof.revisedWithinPlan&&proof.aliasesLeftOnSource===0&&proof.everyAliasOnTarget&&proof.bothStayArchived&&proof.targetCorrectionsUnchanged;
+      if(options.mode==='rehearse'||!ok){await client.query('ROLLBACK');const afterRollback=await counters();
+        const rehearsal={...proof,ok,before,afterRollback,unchangedAfterRollback:canonicalValue(afterRollback)===canonicalValue(before)};
+        if(options.mode==='apply')throw Error('merge-archived proof failed, nothing written: '+JSON.stringify(rehearsal).slice(0,600));
+        return {...response,rehearsal};}
+      const done=await counters();await client.query('COMMIT');
+      return {...response,through:done.sequence,rehearsal:{...proof,ok,changesAdded:Number(done.changes)-Number(before.changes),mergesAdded:Number(done.merges)-Number(before.merges)}};
+    }catch(error){await client.query('ROLLBACK').catch(()=>undefined);throw error;}finally{client.release();}
   }
   private async archivedTwinsNow(options:{mode:'preview'|'rehearse'|'apply';expectedSha256?:string;approvedBy?:string}){
     const writes=options.mode!=='preview';
@@ -1433,15 +1539,17 @@ export class ClimbingStore{
       await client.query('COMMIT');return {...response,through:after.sequence,rehearsal:proof};
     }catch(error){await client.query('ROLLBACK').catch(()=>undefined);throw error;}finally{client.release();}
   }
-  recordRepair(kind:RecordRepairKind,options:{mode:'preview'|'rehearse'|'apply';expectedSha256?:string;readersChecked?:string}){
+  recordRepair(kind:RecordRepairKind,options:{mode:'preview'|'rehearse'|'apply';expectedSha256?:string;readersChecked?:string;ids?:readonly string[]}){
     return this.serialPass(()=>this.recordRepairNow(kind,options));
   }
-  private async recordRepairNow(kind:RecordRepairKind,options:{mode:'preview'|'rehearse'|'apply';expectedSha256?:string;readersChecked?:string}){
+  private async recordRepairNow(kind:RecordRepairKind,options:{mode:'preview'|'rehearse'|'apply';expectedSha256?:string;readersChecked?:string;ids?:readonly string[]}){
     const writes=options.mode!=='preview';
     if(options.mode==='apply'){
       if(!/^[a-f0-9]{64}$/u.test(options.expectedSha256??''))throw Error('Apply names the reviewed plan sha256');
       if(kind==='approach-placeholder-names'&&(!unnamedApproachesEnabled(process.env)||!/^\S+@\d{4}-\d{2}-\d{2}T\d{2}:\d{2}Z?\S*$/u.test(options.readersChecked??'')))
         throw Error('Unnamed approaches wait until every reader runs core 2.8.2: CLIMBING_UNNAMED_APPROACHES on, and name who checked them (who@time)');
+      if(kind==='archive-placeholders'&&!/^\S+@\d{4}-\d{2}-\d{2}T\d{2}:\d{2}Z?\S*$/u.test(options.readersChecked??''))
+        throw Error('Archiving placeholders names who approved the reviewed plan (who@time)');
     }
     const client=await this.pool.connect();
     try{
@@ -1456,18 +1564,21 @@ export class ClimbingStore{
       const current=await this.loadGraph(client);
       const touched=kind==='approach-placeholder-names'?new Set((await client.query<{id:string}>(`SELECT r.id FROM climbing.records r
         WHERE r.state#>>'{record,kind}' IN ('APPROACH','PATH_SEGMENT') AND r.state#>>'{record,name}' IN ('Approach','Approach segment')
-          AND EXISTS(SELECT 1 FROM climbing.mutations m WHERE m.actor NOT LIKE 'service:%' AND m.request::text LIKE '%'||r.id||'%')`)).rows.map(row=>row.id)):new Set<string>();
-      const plan=planRecordRepair(kind,current,touched),ids=[...plan.changed.keys()].sort();
+          AND EXISTS(SELECT 1 FROM climbing.mutations m WHERE m.actor NOT LIKE 'service:%' AND m.request::text LIKE '%'||r.id||'%')`)).rows.map(row=>row.id)):
+        kind==='archive-placeholders'?new Set((await client.query<{id:string}>(`SELECT DISTINCT record_id id FROM climbing.changes
+          WHERE record_id=ANY($1::text[]) AND actor NOT LIKE 'service:%' AND actor NOT LIKE 'migration:%'`,[options.ids??[]])).rows.map(row=>row.id)):new Set<string>();
+      const plan=planRecordRepair(kind,current,touched,options.ids??[]),ids=[...plan.changed.keys()].sort();
       const planSha256=canonicalHash(plan.entries);
       const response={kind,mode:options.mode,planSha256,records:plan.entries.length,excluded:plan.excluded,entries:plan.entries,
         through:before.sequence,mutationId:null as string|null,rehearsal:null as Record<string,unknown>|null};
       if(!writes||!plan.changed.size){await client.query('ROLLBACK');return response;}
       if(options.mode==='apply'&&planSha256!==options.expectedSha256)throw Error('The repair changes differ from the reviewed preview; preview again');
       const outsideBefore=await outside(ids);
-      const mutationId=randomUUID(),actor={id:`service:rockexplorer:${kind}`,decisionId:kind==='project-routes'?'user:proj-grade-20261110':'e7:approach-placeholder-20261120'};
+      const mutationId=randomUUID(),actor={id:`service:rockexplorer:${kind}`,decisionId:kind==='project-routes'?'user:proj-grade-20261110':
+        kind==='archive-placeholders'?'e7-in-user-stead:archive-placeholders-20261122:a2-evidence'+(options.readersChecked?':'+options.readersChecked:''):'e7:approach-placeholder-20261120'};
       // Like the obsolete pass: a correction of what the owner itself resolved, with no grouping, hierarchy or ancestry work.
       await this.persistGraph(client,actor,mutationId,current,new Map(plan.changed),new Map(),'SOURCE_WITHDRAWAL');
-      const request={operation:kind==='project-routes'?'PROJECT_ROUTES':'APPROACH_PLACEHOLDER_NAMES',planSha256,
+      const request={operation:kind==='project-routes'?'PROJECT_ROUTES':kind==='archive-placeholders'?'ARCHIVE_PLACEHOLDERS':'APPROACH_PLACEHOLDER_NAMES',planSha256,
         readersChecked:options.readersChecked??null,records:ids};
       await client.query('INSERT INTO climbing.mutations(actor,mutation_id,request_sha256,response,request) VALUES($1,$2,$3,$4,$5)',
         [actor.id,mutationId,canonicalHash(request),JSON.stringify({mutationId,planSha256,records:ids.length,excluded:plan.excluded}),JSON.stringify(request)]);

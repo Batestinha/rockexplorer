@@ -30,17 +30,25 @@ const joined=(sections:readonly ApproachSection[])=>sections.flatMap((s,i)=>s.co
 /** Intake check of every delivered PATH_SEGMENT against the owner's own ledger of issued Valhalla evidence.
  * The producer's statement alone is not verification: the owner finds the proof it issued, checks its source,
  * coverage, pinned graph and stretch, and reproduces the comparison result before accepting the geometry. */
+/** r2111 (e7 2026-11-22): the delivered supporting records the owner already holds unchanged (same key, revision and
+ * contribution). A climb's envelope carries its walks at full content every time (walks have no reference form). */
+export type UnchangedSupport=(payload:RockSuiteClimbDelivery)=>Promise<ReadonlySet<string>>;
 export class ApproachLedgerVerification{
   constructor(private readonly ledger:Pick<ApproachEvidenceLedger,'find'>,
-    private readonly network?:Pick<ImportApproachNetwork,'manifest'|'shard'>|undefined){}
+    private readonly network?:Pick<ImportApproachNetwork,'manifest'|'shard'>|undefined,
+    private readonly unchanged?:UnchangedSupport|undefined){}
   /** Returns the proofs the accepted delivery relies on. */
   async verify(payload:RockSuiteClimbDelivery):Promise<string[]>{
     if(payload.operation!=='UPSERT')return [];
     const segments=payload.records.filter(r=>r.referenceRevision===undefined&&r.fields.kind==='PATH_SEGMENT');
     const proofs=[...new Set(segments.flatMap(s=>(s.fields.traceComparisons??[]).map(c=>c.proofSha256)))];
     if(!segments.length)return [];
+    // r2111 (e7 2026-11-22, Arribas Direitas 2d6ab6a3): a walk at the owner's currently accepted revision with an identical
+    // contribution was verified when it was accepted. Re-verifying it under a later rule refused whole climbs whose
+    // walk had not changed. Only new revisions and changed walks are verified; nothing new is accepted unverified.
+    const skip=this.unchanged?await this.unchanged(payload):new Set<string>();
     const rows=await this.ledger.find(proofs);
-    for(const segment of segments)await this.segment(payload,segment.id,segment.fields,rows);
+    for(const segment of segments)if(!skip.has(segment.id))await this.segment(payload,segment.id,segment.fields,rows);
     return proofs;
   }
   async markReferenced(client:Pick<PoolClient,'query'>,proofs:readonly string[],deliveryId:string){
