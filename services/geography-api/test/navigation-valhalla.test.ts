@@ -113,6 +113,13 @@ describe('Valhalla answers for approach evidence',()=>{
       expect(await service(()=>reply(400,{error_code:171})).routeBetween(ends,graph,{stubs:true})).toEqual({status:'NO_ROUTE',graphSha256:graph,valhallaErrorCode:171});
       await expect(service(()=>reply(500,{error:'boom'})).routeBetween(ends,graph,{stubs:true})).rejects.toMatchObject({status:503,code:'route_unavailable'});
     });
+    it('does not send a snap above the bound accepted by the owner contract',async()=>{
+      const justTooFar:[number,number]=[altos.to[0],altos.to[1]-.001352];
+      const shape=[...altos.shape.slice(0,-1),justTooFar];
+      const fetch=twoPass(()=>reply(200,{trip:{legs:[{shape:encode(shape),summary:{length:.368}}]}}));
+      const answer=await new NavigationService('http://navigation:8002',fetch as never,square).routeBetween(ends,graph,{stubs:true});
+      expect(answer).toEqual({status:'NO_ROUTE',graphSha256:graph,valhallaErrorCode:171});
+    });
     it('asks once, as before, when stubs are not asked for',async()=>{
       const fetch=twoPass(()=>reply(200,{trip:{legs:[{shape:encode(altos.shape),summary:{length:.368}}]}}));
       expect(await new NavigationService('http://navigation:8002',fetch as never,square).routeBetween(ends,graph))
