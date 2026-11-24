@@ -117,7 +117,7 @@ export async function markOutlinesDirty(db:Pick<PoolClient,'query'>,mutationId:s
  * each child is then clipped to its parent, so no child is larger than its parent.
  */
 export async function sectorOutlines(db:Pick<PoolClient,'query'>,records:readonly ClimbingRecord[],
-  visibilities:readonly Visibility[],includeArchived=false,cacheOwner:object=db):Promise<ClimbingRecord[]>{
+  visibilities:readonly Visibility[],includeArchived:OutlineMembers=false,cacheOwner:object=db):Promise<ClimbingRecord[]>{
   const containers=records.filter(r=>isContainerKind(r.kind));
   // A rough boulder alone still needs the outlines: they work out the anchor it is drawn near.
   if(!containers.length&&!records.some(r=>!r.rock&&['BOULDER'].includes(r.kind)&&r.spatial.point&&
@@ -128,13 +128,14 @@ export async function sectorOutlines(db:Pick<PoolClient,'query'>,records:readonl
   // whose every member was archived takes its outline from them, so the editor can still find it.
   // Pending review is the opposite: the editor's live outline includes pending members, and the viewer outline does not.
   const active=await outlineShapes(db,visibilities,false,cacheOwner);
-  const pending=includeArchived?await outlineShapes(db,visibilities,'pending',cacheOwner):active;
-  const editor=includeArchived?await outlineShapes(db,visibilities,true,cacheOwner):active;
+  const wantPending=includeArchived===true||includeArchived==='pending';
+  const pending=wantPending?await outlineShapes(db,visibilities,'pending',cacheOwner):active;
+  const editor=includeArchived===true?await outlineShapes(db,visibilities,true,cacheOwner):active;
   return records.map(record=>{
     // Physical positions stay as delivered. Source container preparation is
     // provenance, not an exemption from deriving geometry from its children.
     if(record.rock)return record;
-    const shape=record.stage==='ARCHIVED'?editor.get(record.id):includeArchived?pending.get(record.id)??active.get(record.id):active.get(record.id)??editor.get(record.id);
+    const shape=record.stage==='ARCHIVED'?editor.get(record.id):wantPending?pending.get(record.id)??active.get(record.id):active.get(record.id)??editor.get(record.id);
     if(isContainerKind(record.kind)){
       // Source measurements describe the retained pin, not the current child
       // envelope. An empty container is unlocated, never a precise null point.

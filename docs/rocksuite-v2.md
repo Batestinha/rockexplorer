@@ -207,7 +207,10 @@ delivery is stored accepted and is public in Rockdev and RockDB. A delivery that
 still needs a person sets `assembly.humanReview` to `REQUIRED`. The owner stores
 that record pending: Rockdev shows it with the same editors used to create a
 place, and RockDB does not, because `readable_ids` omits a pending record the
-way it omits an archived one. A missing flag means accepted, so a producer that
+way it omits an archived one. The editor's active map and list use
+`editor_outline_ids`: a pending record is visible and a pending child can move
+the editor outline, while an archived record stays out. The published outline
+stays on `readable_ids`, so that child does not move RockDB. A missing flag means accepted, so a producer that
 has not moved over stays public. An already accepted record is never put back to
 pending; a later delivery that still needs a person waits as an overlay, and
 RockDB keeps the last accepted field values.
@@ -217,5 +220,6 @@ Saving an edit does not publish. Submit is `ACCEPT_REVIEW`, authorized by
 and, for a sector, its pending parkings and approaches. Each accepted revision
 writes one row to `climbing.review_receipts`: the delivered value, the accepted
 value and whether it changed, for each source-owned field. The receipt carries
-no source text, prompt or model output. Rockingest's learning stack is the
-consumer of those receipts. A pending record is not a learning label.
+no source text, prompt or model output. Rockingest reads them with the producer
+credential at `GET /v1/climbing/review-receipts`, in pages of at most 50 ordered
+by `(created_at, record_id, revision)`. A pending record is not a learning label.

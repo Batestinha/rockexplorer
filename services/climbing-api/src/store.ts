@@ -21,6 +21,7 @@ import {RecordStateSchema,ContributionSchema,contribute,markProducerUpdate,clear
   MergeSchema,ClimbingCommandBatchSchema,mergeRecordStates,replaceRecordReferences,resolveRecordState,type Merge,type Contribution,type Edit,type Observe,type RecordState,type ClimbingCommandBatch} from '../../../dist/climbing/record-state.js';
 import {learningSupport} from '../../../dist/climbing/learning.js';
 import {ClimbingExplorerIndex} from '../../../dist/climbing/explorer.js';
+import {editorMembership,editorOverlay,editorOutlines,type EditorScope} from '../../../dist/climbing/editor-scope.js';
 import {ClimbingEvidenceSchema} from '../../../dist/climbing/evidence.js';
 import {canonicalHash} from './canonical-hash.js';
 import {assemblySnapshotTag} from './snapshot-tag.js';
@@ -68,15 +69,22 @@ export type SourceContribution={id:string;contribution:Contribution;aliases:stri
 export type SourceSnapshot={client:PoolClient;states:Map<string,RecordState>;aliases:Map<string,string>};
 const digest=(value:unknown)=>createHash('sha256').update(canonicalValue(value)).digest('hex');
 export class CoreUnavailable extends Error{}
-const visible=(includeArchived:boolean)=>`id IN(SELECT id FROM climbing.${includeArchived?'editor_readable_ids':'readable_ids'}($1::text[]))`;
+function membershipCall(scope:EditorScope){
+  switch(editorMembership(scope)){
+    case 'editor_outline_ids':return 'climbing.editor_outline_ids';
+    case 'editor_readable_ids':return 'climbing.editor_readable_ids';
+    case 'readable_ids':return 'climbing.readable_ids';
+  }
+}
+const visible=(scope:EditorScope)=>`id IN(SELECT id FROM ${membershipCall(scope)}($1::text[]))`;
 /** Editor reads re-resolve only a row that holds a pending delivery. The viewer keeps the stored accepted snapshot. */
-function withPendingOverlay(record:unknown,reviewState:unknown,includeArchived:boolean):ClimbingRecord{
+function withPendingOverlay(record:unknown,reviewState:unknown,scope:EditorScope):ClimbingRecord{
   const parsed=ClimbingRecordSchema.parse(record);
-  if(!includeArchived||reviewState==null)return parsed;
+  if(!editorOverlay(scope)||reviewState==null)return parsed;
   const state=RecordStateSchema.parse(reviewState);
   return state.pendingUpdate?previewPendingUpdate(state):parsed;
 }
-const reviewStateSql=(includeArchived:boolean)=>includeArchived?`CASE WHEN state ? 'pendingUpdate' THEN state ELSE NULL END`:`NULL::jsonb`;
+const reviewStateSql=(scope:EditorScope)=>editorOverlay(scope)?`CASE WHEN state ? 'pendingUpdate' THEN state ELSE NULL END`:`NULL::jsonb`;
 
 /** This pool belongs only to the climbing service. Applications never receive
  * its credentials. A write, its aliases, history and acknowledgement commit once. */
@@ -332,11 +340,11 @@ export class ClimbingStore{
     const records=rows.slice(0,limit).map(row=>withPendingOverlay(row.record,row.review_state,includeArchived));
     return {records:await this.readProjection(records,visibilities,includeArchived),next:rows.length>limit?records.at(-1)!.id:null};
   }
-  private async readProjection(records:ClimbingRecord[],visibilities:readonly Visibility[],includeArchived=false,db:Pick<PoolClient,'query'>=this.pool,drawOutlines=true){
+  private async readProjection(records:ClimbingRecord[],visibilities:readonly Visibility[],includeArchived:EditorScope=false,db:Pick<PoolClient,'query'>=this.pool,drawOutlines=true){
     const references=[...new Set(records.flatMap(record=>[...ropedReferences(record),...characteristicReferences(record),...record.sectorIds,...record.media.flatMap(media=>[
       ...media.problemIds,...media.presentation?.routes.map(route=>route.problemId)??[]])]))];
-    const readable=new Set((await db.query(`SELECT id FROM climbing.${includeArchived?'editor_readable_ids':'readable_ids'}($1::text[]) WHERE id=ANY($2::text[])`,[visibilities,references])).rows.map(row=>row.id as string));
-    const outlined=drawOutlines?await sectorOutlines(db,records,visibilities,includeArchived,this.pool):records;
+    const readable=new Set((await db.query(`SELECT id FROM ${membershipCall(includeArchived)}($1::text[]) WHERE id=ANY($2::text[])`,[visibilities,references])).rows.map(row=>row.id as string));
+    const outlined=drawOutlines?await sectorOutlines(db,records,visibilities,editorOutlines(includeArchived),this.pool):records;
     return outlined.map(record=>{
       const media=record.media.filter(media=>media.status!=='ARCHIVED'&&(!media.visibility||visibilities.includes(media.visibility))&&media.problemIds.every(id=>readable.has(id))&&
         (media.presentation?.routes.every(route=>readable.has(route.problemId))??true)),ids=new Set(media.map(m=>m.id));
@@ -346,7 +354,7 @@ export class ClimbingStore{
   }
   /** Counts, paths, aliases, media and access all come from one authorized
    * snapshot. Application-side pagination cannot race a visibility change. */
-  async explorer(visibilities:readonly Visibility[],includeArchived=false):Promise<ClimbingExplorerIndex>{
+  async explorer(visibilities:readonly Visibility[],includeArchived:EditorScope=false):Promise<ClimbingExplorerIndex>{
     // Authorization still runs for every request. Reuse only an identical audience/archive projection at the exact
     // committed owner epoch, and share concurrent builds so opening several widgets cannot multiply it. A request
     // waiting for a shared build holds no connection: only the build does, so a burst cannot drain the pool.
@@ -378,7 +386,7 @@ export class ClimbingStore{
     try{return await cached.value;}catch(error){if(this.explorerCache.get(scope)===cached)this.explorerCache.delete(scope);throw error;}
   }
   /** One authorized snapshot, read at the epoch its own transaction sees. */
-  private async buildExplorer(visibilities:readonly Visibility[],includeArchived:boolean){
+  private async buildExplorer(visibilities:readonly Visibility[],includeArchived:EditorScope){
     const client=await this.pool.connect();
     try{
       await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
@@ -388,7 +396,7 @@ export class ClimbingStore{
       await client.query('COMMIT');return {sequence,value:result};
     }catch(error){await client.query('ROLLBACK').catch(()=>undefined);throw error;}finally{client.release();}
   }
-  private async explorerSnapshot(client:PoolClient,visibilities:readonly Visibility[],includeArchived:boolean,sequence:string){
+  private async explorerSnapshot(client:PoolClient,visibilities:readonly Visibility[],includeArchived:EditorScope,sequence:string){
       const bound=(await client.query(`SELECT count(*)::int count,coalesce(sum(pg_column_size(state)),0)::text bytes
         FROM climbing.records WHERE ${visible(includeArchived)}`,[visibilities])).rows[0];
       if(bound.count>50000||Number(bound.bytes)>64*1024*1024)throw Error('Climbing explorer exceeds its bound');
@@ -416,7 +424,7 @@ export class ClimbingStore{
         WHERE ${visible(includeArchived)} ORDER BY id COLLATE "C"`,[visibilities])).rows;
       const projected=await this.readProjection(rows.map(row=>withPendingOverlay(row.record,row.review_state,includeArchived)),visibilities,includeArchived,client);
       const aliases=(await client.query(`SELECT alias,record_id FROM climbing.aliases WHERE record_id IN
-        (SELECT id FROM climbing.${includeArchived?'editor_readable_ids':'readable_ids'}($1::text[])) ORDER BY alias COLLATE "C" LIMIT 250001`,[visibilities])).rows;
+        (SELECT id FROM ${membershipCall(includeArchived)}($1::text[])) ORDER BY alias COLLATE "C" LIMIT 250001`,[visibilities])).rows;
       if(aliases.length>250000)throw Error('Climbing explorer aliases exceed their bound');
       // An eviction must change the snapshot token even when its last readable
       // record has disappeared. This is an opaque owner epoch, not a count.
@@ -576,6 +584,21 @@ export class ClimbingStore{
       const {result}=await this.buildAssemblySnapshot(client,sourceId);
       await client.query('COMMIT');return result;
     }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
+  }
+  /** Submit receipts, oldest first. The cursor is the last row, so two receipts at one timestamp are both returned. */
+  async reviewReceipts(query:{after?:string;afterRecord?:string;afterRevision?:number;limit?:number}){
+    const after=query.after,afterRecord=query.afterRecord,afterRevision=query.afterRevision;
+    const named=[after,afterRecord,afterRevision].filter(value=>value!==undefined).length;
+    if(named!==0&&named!==3)throw Error('A receipt cursor names the time, the record and the revision');
+    const limit=Math.min(50,Math.max(1,query.limit??50));
+    const rows=(await this.pool.query(`SELECT record_id,revision::text revision,request_id,actor_id,contribution_key,fields,created_at
+      FROM climbing.review_receipts
+      WHERE ($1::timestamptz IS NULL) OR (created_at,record_id,revision)>($1::timestamptz,$2::text,$3::bigint)
+      ORDER BY created_at,record_id,revision LIMIT $4`,[after??null,afterRecord??null,afterRevision??null,limit])).rows;
+    return rows.map(row=>({recordId:String(row.record_id),revision:Number(row.revision),requestId:String(row.request_id),
+      actorId:String(row.actor_id),contributionKey:String(row.contribution_key),
+      fields:row.fields as {field:string;delivered:unknown;accepted:unknown;changed:boolean}[],
+      createdAt:new Date(row.created_at as string|Date).toISOString()}));
   }
   /** The snapshot's tag (snapshot-tag.ts): a few indexed reads, no graph load. Inside a transaction it describes that snapshot. */
   async assemblySnapshotTag(sourceId:string,client?:PoolClient):Promise<string>{

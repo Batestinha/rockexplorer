@@ -38,6 +38,8 @@ CREATE TABLE climbing.review_receipts (
   created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
   PRIMARY KEY(record_id,revision)
 );
+-- Rockingest pages new receipts by this order. The cursor is the last row, not a timestamp alone.
+CREATE INDEX review_receipts_created ON climbing.review_receipts (created_at, record_id, revision);
 CREATE TRIGGER review_receipts_immutable BEFORE UPDATE OR DELETE ON climbing.review_receipts
   FOR EACH ROW EXECUTE FUNCTION climbing.immutable_history();
 CREATE TRIGGER review_receipts_no_truncate BEFORE TRUNCATE ON climbing.review_receipts

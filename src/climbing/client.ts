@@ -109,6 +109,10 @@ export class ClimbingClient{
   explorerPage(credential:string,query:unknown={},signal?:AbortSignal){
     return this.request(credential,'GET','/v1/climbing/explorer?'+this.explorerQuery(query),ClimbingExplorerPageSchema,undefined,signal);
   }
+  /** The editor's active index: pending records are included, archived records are not. */
+  editorExplorerPage(credential:string,query:unknown={},signal?:AbortSignal){
+    return this.request(credential,'GET','/v1/climbing/editor/explorer?'+this.explorerQuery(query),ClimbingExplorerPageSchema,undefined,signal);
+  }
   editorBrowse(credential:string,raw:unknown={},signal?:AbortSignal){
     const query=ClimbingEditorBrowseQuerySchema.parse(raw),parameters=new URLSearchParams();
     for(const [key,value] of Object.entries(query))if(value!==undefined)

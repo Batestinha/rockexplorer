@@ -25,7 +25,9 @@ export const ClimbingEditorBrowseQuerySchema=z.object({
   kind:z.enum(['REGION','AREA','SECTOR','BOULDER','SEARCH_AREA','PLACE','CLIFF_TO_APRON','PHOTO','PROBLEM','CLIFF','ROUTE','PITCH','CLIMBING_FACILITY','CANDIDATE']).optional(),
   stage:z.string().trim().min(1).max(80).optional(),
   includeBusted:z.union([z.boolean(),z.enum(['true','false']).transform(v=>v==='true')]).optional(),
-  archive:z.enum(['ACTIVE','ARCHIVED','ALL']).default('ACTIVE'),sort:z.enum(['PATH_ASC','LAST_EDIT_DESC','GRADE_ASC']).default('PATH_ASC'),
+  archive:z.enum(['ACTIVE','ARCHIVED','ALL']).default('ACTIVE'),
+  pendingReview:z.union([z.boolean(),z.enum(['true','false']).transform(v=>v==='true')]).optional(),
+  sort:z.enum(['PATH_ASC','LAST_EDIT_DESC','GRADE_ASC']).default('PATH_ASC'),
   characteristicFilters:CharacteristicFilterQueryParameterV2Schema,
   cursor:z.string().min(1).max(512).optional(),limit:z.coerce.number().int().min(1).max(100).default(50),
 }).strict();
@@ -50,6 +52,8 @@ export const ClimbingEditorBrowseNodeSchema=z.object({
   facility:FacilityDetailsSchema.optional(),characteristics:z.array(ClimbingCharacteristicReadSchema).max(32),matched:z.boolean(),hasChildren:z.boolean(),
   /** The record's unverified readings (2.6.1): the list tags a marked name or grade. Absent when none. */
   verification:VerificationSchema.optional(),
+  /** The record is waiting for a person in Rockdev. Absent when it is accepted. */
+  pendingReview:z.literal(true).optional(),
 }).strict().superRefine((node,ctx)=>{
   if(node.path.at(-1)?.nodeId!==node.nodeId||(node.path.at(-2)?.nodeId??null)!==node.parentNodeId)
     ctx.addIssue({code:'custom',message:'The path must end with this node and its parent'});
@@ -95,7 +99,8 @@ export class ClimbingEditorBrowseIndex{
         lastEditedAt:item.updatedAt,grade:record.grade?shownGrade(record.grade):null,
         description:record.description||null,...(record.facility?{facility:record.facility}:{}),characteristics:record.characteristics.map(value=>({...value,resolution:'DIRECT',
           sourceSubject:{kind:isClimb(record.kind)?'PROBLEM':'PLACE',subjectId:record.id}})),matched:true,hasChildren:false,
-        ...(record.verification?{verification:record.verification}:{})};
+        ...(record.verification?{verification:record.verification}:{}),
+        ...(record.review==='PENDING'?{pendingReview:true as const}:{})};
       this.entries.set(node.nodeId,{node,record,lineage,featureKind:record.kind});
     }
     const photoOwners=new Map<string,number>();
@@ -117,7 +122,7 @@ export class ClimbingEditorBrowseIndex{
         if(this.entries.has(id))throw Error('Duplicate photo reference');
         if(this.entries.size>=100000)throw Error('Editor inventory exceeds its bound');
         // A photo row shows no name or grade of its own, so it carries no unverified marks.
-        const {verification:_marks,...base}=parent.node;
+        const {verification:_marks,pendingReview:_pending,...base}=parent.node;
         const node:Node={...base,nodeId:id,parentNodeId:parent.node.nodeId,kind:'PHOTO',name,path,
           photoId:media.assetId,problemId:null,characteristics:[],description:null,grade:null,
           lastEditedAt:media.capturedAt??parent.node.lastEditedAt,hasChildren:false};
@@ -144,6 +149,9 @@ export class ClimbingEditorBrowseIndex{
     }
     const eligible=(lineage:ClimbingRecord[])=>
       (busted||!lineage.some(r=>r.stage==='BUSTED'))&&(q.archive!=='ACTIVE'||!lineage.some(r=>r.stage==='ARCHIVED'));
+    const pendingAncestors=q.pendingReview?new Set<string>():undefined;
+    if(pendingAncestors)for(const {node,record} of this.entries.values())
+      if(record.review==='PENDING')for(const part of node.path)pendingAncestors.add(part.nodeId);
     const matching=new Set<string>();
     if(q.characteristicFilters.length)for(const {node,record,lineage} of this.entries.values()){
       if(!eligible(lineage))continue;
@@ -161,6 +169,7 @@ export class ClimbingEditorBrowseIndex{
       if(q.stage&&q.stage!==node.stage&&!(q.stage==='ARCHIVED'&&node.archiveState==='ARCHIVED'))return false;
       if(!busted&&lineage.some(r=>r.stage==='BUSTED'))return false;
       if(q.archive!=='ALL'&&node.archiveState!==q.archive)return false;
+      if(pendingAncestors&&!pendingAncestors.has(node.nodeId))return false;
       if(q.q&&!normalized([node.name,node.description,node.grade,record.climb?.locationHint?.description,facilitySearchText(record.facility),record.presentation?.stableCode,
         ...record.characteristics.map(value=>value.key.replaceAll('_',' '))].filter(Boolean).join(' ')).includes(normalized(q.q)))return false;
       if(q.characteristicFilters.length&&!matching.has(node.nodeId))return false;

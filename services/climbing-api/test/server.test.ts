@@ -39,7 +39,8 @@ function fixture(sourceIntake?:Parameters<typeof createClimbingServer>[0]['sourc
     observe:vi.fn(async()=>({record,sequence:'2',replayed:false})),
     field:vi.fn(async()=>({record,sequence:'2',replayed:false})),
     attachMedia:vi.fn(async()=>({record,sequence:'2',replayed:false})),
-    merge:vi.fn(async()=>({record,sequence:'3',replayed:false})),batch:vi.fn(async()=>({records:[record],sequence:'4',replayed:false}))} satisfies CoreStore;
+    merge:vi.fn(async()=>({record,sequence:'3',replayed:false})),batch:vi.fn(async()=>({records:[record],sequence:'4',replayed:false})),
+    reviewReceipts:vi.fn(async()=>[])} satisfies CoreStore;
   const authorization:AuthorizationProvider={authorize:vi.fn(async input=>({contract:'topomare.climbing.authorization.v1',requestId:randomUUID(),
     allowed:true,actor:{id:user,displayName:'Test'},visibilities:input.application==='catalog'?['PUBLIC','MEMBERS']:['PUBLIC','MEMBERS','PRIVATE'],
     evidence:{decisionId,issuedAt:new Date().toISOString(),expiresAt:new Date(Date.now()+60000).toISOString(),decisionSha256:'a'.repeat(64)}}))};
@@ -260,6 +261,35 @@ describe('climbing service authority boundary',()=>{
       expect((await server.inject({method:'POST',url,headers:auth,payload:oversized})).statusCode).toBe(413);
       expect((await server.inject({method:'POST',url:'/v1/climbing/commands',headers:headers(),payload:{padding:'x'.repeat(2*1024*1024)}})).statusCode).toBe(413);
       expect(service.receive).toHaveBeenCalledTimes(1);expect(store.batch).not.toHaveBeenCalled();
+    }finally{await server.close();}
+  });
+});
+
+describe('review receipts',()=>{
+  it('pages submit receipts for the rockingest producer and refuses everyone else',async()=>{
+    const token=Buffer.alloc(32,9).toString('base64url');
+    const receipt={recordId:'climb',revision:2,requestId:randomUUID(),actorId:user,contributionKey:'rocksuite:s:climb',
+      fields:[{field:'name',delivered:'Old',accepted:'New',changed:true}],createdAt:'2026-11-24T12:00:00.000Z'};
+    const intake={receive:vi.fn(),receipt:vi.fn(async()=>undefined)} as unknown as NonNullable<Parameters<typeof fixture>[2]>;
+    const {server,store}=fixture({clients:[{id:'rockingest',tokenSha256:createHash('sha256').update(token).digest('hex')}],
+      service:{receive:vi.fn()} as unknown as NonNullable<Parameters<typeof fixture>[0]>['service']},undefined,intake);
+    store.reviewReceipts.mockResolvedValue([receipt]);
+    const auth={authorization:'Bearer '+token},url='/v1/climbing/review-receipts';
+    try{
+      expect((await server.inject({method:'GET',url})).statusCode).toBe(401);
+      expect((await server.inject({method:'GET',url,headers:headers()})).statusCode).toBe(401);
+      expect((await server.inject({method:'GET',url,headers:{...auth,cookie:'browser=1'}})).statusCode).toBe(401);
+      expect(store.reviewReceipts).not.toHaveBeenCalled();
+      const page=await server.inject({method:'GET',url,headers:auth});
+      expect(page.statusCode).toBe(200);
+      expect(page.json()).toEqual({contract:'rocksuite.review-receipts.v1',receipts:[receipt]});
+      expect(store.reviewReceipts).toHaveBeenCalledExactlyOnceWith({});
+      const next=await server.inject({method:'GET',url:url+'?after=2026-11-24T12:00:00.000Z&afterRecord=climb&afterRevision=2&limit=10',headers:auth});
+      expect(next.statusCode).toBe(200);
+      expect(store.reviewReceipts).toHaveBeenLastCalledWith({after:'2026-11-24T12:00:00.000Z',afterRecord:'climb',afterRevision:2,limit:10});
+      expect((await server.inject({method:'GET',url:url+'?after=2026-11-24T12:00:00.000Z',headers:auth})).statusCode).toBe(400);
+      expect((await server.inject({method:'GET',url:url+'?limit=51',headers:auth})).statusCode).toBe(400);
+      expect(store.batch).not.toHaveBeenCalled();
     }finally{await server.close();}
   });
 });

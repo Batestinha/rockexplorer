@@ -35,7 +35,7 @@ import {CommunityVoteEventV1Schema,ConsensusHistoryEventV1Schema} from '../../..
 
 export const ClientsSchema=z.array(z.object({id:z.enum(['rockdev','rockdb']),tokenSha256:z.string().regex(/^[a-f0-9]{64}$/u)}).strict())
   .min(1).max(2).refine(values=>new Set(values.map(v=>v.id)).size===values.length&&new Set(values.map(v=>v.tokenSha256)).size===values.length);
-export type CoreStore=Pick<ClimbingStore,'record'|'page'|'changes'|'create'|'edit'|'field'|'observe'|'attachMedia'|'merge'|'batch'|'access'|'explorer'|'evidence'|'replica'|'groupingPolicy'|'previewGrouping'|'applyGrouping'|'parentCandidates'|'sourceReview'|'sharing'|'correctedPositions'|'importFindings'|'assemblySnapshot'|'importSummary'>&Partial<Pick<ClimbingStore,'assemblySnapshotTag'|'assemblySnapshotTagged'>>;
+export type CoreStore=Pick<ClimbingStore,'record'|'page'|'changes'|'create'|'edit'|'field'|'observe'|'attachMedia'|'merge'|'batch'|'access'|'explorer'|'evidence'|'replica'|'groupingPolicy'|'previewGrouping'|'applyGrouping'|'parentCandidates'|'sourceReview'|'sharing'|'correctedPositions'|'importFindings'|'assemblySnapshot'|'importSummary'|'reviewReceipts'>&Partial<Pick<ClimbingStore,'assemblySnapshotTag'|'assemblySnapshotTagged'>>;
 export const MaintenanceClientsSchema=z.array(z.object({id:z.enum(['rockdev-cache','rockdb-community']),tokenSha256:z.string().regex(/^[a-f0-9]{64}$/u)}).strict())
   .min(1).max(2).refine(values=>new Set(values.map(v=>v.id)).size===values.length&&new Set(values.map(v=>v.tokenSha256)).size===values.length);
 export const ProducerClientsSchema=z.array(z.object({id:z.enum(['rockingest','rockdev']),tokenSha256:z.string().regex(/^[a-f0-9]{64}$/u)}).strict())
@@ -263,6 +263,19 @@ export function createClimbingServer(input:{store:CoreStore;authorization:Author
     log({outcome:'built',bytes:Buffer.byteLength(body),...built.timings,serializeMs,waitedMs});
     return json(reply,body);
   });
+  // One page of submit receipts. Separate from the assembly snapshot, which is the whole graph.
+  if(input.climbIntake)server.get('/v1/climbing/review-receipts',{onRequest:producerRequest('rockingest')},async request=>{
+    const query=z.object({
+      after:z.string().datetime({offset:true}).optional(),
+      afterRecord:z.string().min(1).max(240).optional(),
+      afterRevision:z.coerce.number().int().positive().optional(),
+      limit:z.coerce.number().int().min(1).max(50).optional(),
+    }).strict().refine(value=>(value.after===undefined)===(value.afterRecord===undefined)&&(value.after===undefined)===(value.afterRevision===undefined)).parse(request.query);
+    const cursor=query.after!==undefined&&query.afterRecord!==undefined&&query.afterRevision!==undefined
+      ?{after:query.after,afterRecord:query.afterRecord,afterRevision:query.afterRevision}:{};
+    return {contract:'rocksuite.review-receipts.v1' as const,
+      receipts:await input.store.reviewReceipts({...cursor,...(query.limit!==undefined?{limit:query.limit}:{})})};
+  });
   // Rockingest-fed venues, relayed by RockDB with the producer's credential like climb deliveries.
   if(input.facilityIntake){
     const facilities=input.facilityIntake;
@@ -323,10 +336,14 @@ export function createClimbingServer(input:{store:CoreStore;authorization:Author
   server.get('/v1/climbing/explorer',async request=>{
     const auth=await authorize(request);return (await input.store.explorer(auth.visibilities)).page(request.query);
   });
+  server.get('/v1/climbing/editor/explorer',async request=>{
+    const auth=await authorize(request);if(auth.application!=='rockdev')throw new AuthorizationFailure(403);
+    return (await input.store.explorer(auth.visibilities,'live')).page(request.query);
+  });
   server.get('/v1/climbing/editor/browse',async request=>{
     const auth=await authorize(request);if(auth.application!=='rockdev')throw new AuthorizationFailure(403);
     const query=ClimbingEditorBrowseQuerySchema.parse(request.query);
-    const index=await input.store.explorer(auth.visibilities,query.archive!=='ACTIVE');
+    const index=await input.store.explorer(auth.visibilities,query.archive==='ACTIVE'?'live':true);
     return new ClimbingEditorBrowseIndex(index).page(query,digest);
   });
   // One places index per explorer snapshot, and the serialized pages and workspace it answers, so panning the editor
@@ -340,7 +357,7 @@ export function createClimbingServer(input:{store:CoreStore;authorization:Author
   server.get('/v1/climbing/editor/places',async(request,reply)=>{
     const auth=await authorize(request);if(auth.application!=='rockdev')throw new AuthorizationFailure(403);
     const query=ClimbingEditorPlacesQuerySchema.parse(request.query);
-    const places=placesFor(await input.store.explorer(auth.visibilities,query.archive!=='ACTIVE')),key=`editor:${places.token}:${canonicalValue(query)}`;
+    const places=placesFor(await input.store.explorer(auth.visibilities,query.archive==='ACTIVE'?'live':true)),key=`editor:${places.token}:${canonicalValue(query)}`;
     let body=responses.get(key);
     if(body===undefined){
       body=JSON.stringify(places.index.page(query,digest));
@@ -368,7 +385,7 @@ export function createClimbingServer(input:{store:CoreStore;authorization:Author
   server.get('/v1/climbing/editor/place-list',async request=>{
     const auth=await authorize(request);if(auth.application!=='rockdev')throw new AuthorizationFailure(403);
     const query=ClimbingEditorPlacesQuerySchema.parse(request.query);
-    return placesFor(await input.store.explorer(auth.visibilities,query.archive!=='ACTIVE')).index.list(query,digest);
+    return placesFor(await input.store.explorer(auth.visibilities,query.archive==='ACTIVE'?'live':true)).index.list(query,digest);
   });
   server.get('/v1/climbing/editor/place',async request=>{
     const auth=await authorize(request);if(auth.application!=='rockdev')throw new AuthorizationFailure(403);
