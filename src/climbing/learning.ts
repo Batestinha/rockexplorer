@@ -14,18 +14,21 @@ export function stageLearningSql(alias:string):string{
   return `(${alias}.method<>'PLACE_STAGE' OR (((${alias}.observation->>'horizontalUncertaintyMetres')::numeric BETWEEN 0 AND ${LEARNING_POSITION_TOLERANCE_METRES}) AND ((${alias}.presence='PRESENT' AND ${alias}.observation->>'lifecycle'='DEVELOPMENT_ADVANCED') OR (${alias}.presence='ABSENT' AND ${alias}.observation->>'lifecycle'='BUSTED'))))`;
 }
 export type LearningEligibility={eligible:true;evidence:EstablishmentEvidence}|{
-  eligible:false;reason:'NOT_PHYSICAL'|'NOT_ADVANCED'|'NO_INDEPENDENT_EVIDENCE'|'POSITION_UNRESOLVED'|'POSITION_APPROXIMATE'|'POSITION_CHANGED'|'WITHDRAWN_OR_ABSENT'};
+  eligible:false;reason:'PENDING_REVIEW'|'NOT_PHYSICAL'|'NOT_ADVANCED'|'NO_INDEPENDENT_EVIDENCE'|'POSITION_UNRESOLVED'|'POSITION_APPROXIMATE'|'POSITION_CHANGED'|'WITHDRAWN_OR_ABSENT'};
 /** Eligibility for an individual object label, not for all learning.
  * Same rule for guidebooks and development. Origin is provenance, not a gate.
  * Independence belongs to an observation: a scanner-discovered object can later
  * be confirmed by field work, but its prediction cannot confirm itself. */
-export function learningEligibility(record:Pick<ClimbingRecord,'kind'|'stage'|'spatial'|'establishment'>):LearningEligibility{
+type LearningSubject=Pick<ClimbingRecord,'kind'|'stage'|'spatial'|'establishment'>&{review?:ClimbingRecord['review']|undefined};
+export function learningEligibility(record:LearningSubject):LearningEligibility{
   return physicalLearningEligibility(record,['BOULDER']);
 }
-export function cliffLearningEligibility(record:Pick<ClimbingRecord,'kind'|'stage'|'spatial'|'establishment'>):LearningEligibility{
+export function cliffLearningEligibility(record:LearningSubject):LearningEligibility{
   return physicalLearningEligibility(record,['CLIFF']);
 }
-function physicalLearningEligibility(record:Pick<ClimbingRecord,'kind'|'stage'|'spatial'|'establishment'>,kinds:readonly string[]):LearningEligibility{
+function physicalLearningEligibility(record:LearningSubject,kinds:readonly string[]):LearningEligibility{
+  // Pending is not a label about the ground. Callers must not treat this as absence.
+  if(record.review==='PENDING')return {eligible:false,reason:'PENDING_REVIEW'};
   if(!kinds.includes(record.kind))return {eligible:false,reason:'NOT_PHYSICAL'};
   if(record.stage!=='DEVELOPMENT_ADVANCED')return {eligible:false,reason:'NOT_ADVANCED'};
   if(!record.spatial.point)return {eligible:false,reason:'POSITION_UNRESOLVED'};
@@ -48,13 +51,14 @@ export type AreaLearningSupport={eligible:true;kind:'AREA_PRESENCE';evidence:Est
   region:{type:'POSITION_UNCERTAINTY';point:NonNullable<ClimbingRecord['spatial']['point']>;radiusMetres:number}|
     {type:'STATED_AREA';polygon:NonNullable<EstablishmentEvidence['containingArea']>};
   confidenceLevel:number|null;meaning:'AT_LEAST_ONE_PRESENT';instanceLabels:'UNKNOWN'}|
-  {eligible:false;reason:'NOT_ESTABLISHED_PHYSICAL_PLACE'|'NO_CURRENT_INDEPENDENT_PRESENCE'|'NO_BOUNDED_AREA'|'AREA_TOO_BROAD'|'POSITION_SKETCH'};
+  {eligible:false;reason:'PENDING_REVIEW'|'NOT_ESTABLISHED_PHYSICAL_PLACE'|'NO_CURRENT_INDEPENDENT_PRESENCE'|'NO_BOUNDED_AREA'|'AREA_TOO_BROAD'|'POSITION_SKETCH'};
 
 /** A coarse location is a positive bag: some object in its supported area is a
  * climbing boulder. It never labels every candidate or the surrounding terrain.
  * The core carries geometry and uncertainty; a learner must check source
  * coverage and keep the entire area within one geographic evaluation partition. */
-export function areaLearningSupport(record:Pick<ClimbingRecord,'kind'|'stage'|'spatial'|'establishment'>):AreaLearningSupport{
+export function areaLearningSupport(record:LearningSubject):AreaLearningSupport{
+  if(record.review==='PENDING')return {eligible:false,reason:'PENDING_REVIEW'};
   const area=['SECTOR','AREA'].includes(record.kind);
   if(!['BOULDER','SECTOR','AREA'].includes(record.kind)||record.stage!=='DEVELOPMENT_ADVANCED')
     return {eligible:false,reason:'NOT_ESTABLISHED_PHYSICAL_PLACE'};
@@ -92,7 +96,7 @@ export function areaLearningSupport(record:Pick<ClimbingRecord,'kind'|'stage'|'s
   return {eligible:false,reason:sketch?'POSITION_SKETCH':tooBroad?'AREA_TOO_BROAD':'NO_BOUNDED_AREA'};
 }
 
-export function learningSupport(record:Pick<ClimbingRecord,'kind'|'stage'|'spatial'|'establishment'>){
+export function learningSupport(record:LearningSubject){
   return {object:learningEligibility(record),area:areaLearningSupport(record)};
 }
 

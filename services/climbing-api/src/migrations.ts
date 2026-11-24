@@ -7,4 +7,4 @@ export const CLIMBING_MIGRATIONS=[[1,'001_core.sql'],[2,'002_backfill.sql'],[3,'
   [14,'014_approach_terminals.sql'],[15,'015_roped_climbing.sql'],[16,'016_climbing_facilities.sql'],[17,'017_public_records.sql'],
   [18,'018_rocksuite_climbs.sql'],[19,'019_climb_preparation.sql'],[20,'020_discovery_lead_lifecycle.sql'],[21,'021_retire_potential_stage.sql'],
   [22,'022_authoritative_ratings.sql'],[23,'023_delivery_pages.sql'],[24,'024_approach_evidence_receipts.sql'],
-  [25,'025_facility_contributions.sql']] as const;
+  [25,'025_facility_contributions.sql'],[26,'026_pending_review.sql']] as const;

@@ -69,6 +69,12 @@ export type RecordState={record:ClimbingRecord;createdByHuman:boolean;generatedB
  beforeArchiveStage?:Exclude<ClimbingRecord['stage'],'ARCHIVED'>|undefined;
  /** The producer withdrew this climb until it is complete again (PENDING_COMPLETION). Hidden, people's work kept. */
  pendingCompletion?:{requestId:string}|undefined;
+ /** A delivery that still needs a person. The stored record is pending and absent from the viewer. */
+ reviewHold?:{requestId:string}|undefined;
+ /** A later delivery for a record that is already public. The stored record stays the last accepted snapshot. */
+ pendingUpdate?:{requestId:string;contribution:Contribution}|undefined;
+ /** Edits made while an accepted record has a pending delivery. They stay off the published snapshot until submit. */
+ pendingCorrections?:OptionalRecordFields|undefined;
  /** The gym properties people changed in their `facility` correction; the sources keep the rest current. Absent with a
   * facility correction (a person-created venue, or a correction from before 2026-11-19): the whole correction wins. */
  facilityCorrections?:FacilityProperty[]|undefined;
@@ -92,6 +98,9 @@ export const RecordStateSchema:z.ZodType<RecordState,z.ZodTypeDef,unknown>=z.pre
   suppressedMediaIds:z.array(RecordIdSchema).max(4096).optional(),
   beforeArchiveStage:DevelopmentStageSchema.exclude(['ARCHIVED']).optional(),
   pendingCompletion:z.object({requestId:z.string().uuid()}).strict().optional(),
+  reviewHold:z.object({requestId:z.string().uuid()}).strict().optional(),
+  pendingUpdate:z.object({requestId:z.string().uuid(),contribution:ContributionSchema}).strict().optional(),
+  pendingCorrections:RecordFieldsSchema.partial().strict().optional(),
   facilityCorrections:z.array(FacilityDetailsSchema.innerType().keyof()).max(32).optional(),
   producerMarks:z.array(ProducerMarkSchema).max(4096).optional(),
   confirmations:z.array(ConfirmationSchema).max(100).optional(),
@@ -127,6 +136,8 @@ export const ClimbingCommandSchema=z.discriminatedUnion('operation',[
   /** A person confirms unverified shown values without changing them (rocksuite.editor-command.v2, 2.6.0). */
   z.object({operation:z.literal('CONFIRM'),id:RecordIdSchema,expectedRevision:RevisionSchema,
     paths:z.array(UnverifiedPathSchema).min(1).max(100)}).strict(),
+  /** Submit a pending delivery. Saving an edit does not do this. rockdev.review.accept, not rockdev.curate. */
+  z.object({operation:z.literal('ACCEPT_REVIEW'),id:RecordIdSchema,expectedRevision:RevisionSchema}).strict(),
   PositionCommandSchema,StageCommandSchema,GeometryCommandSchema,ReparentCommandSchema,RadiusCommandSchema,CreatePlaceCommandSchema,
   ProblemLifecycleCommandSchema,PhotoOrderCommandSchema,
 ]);
@@ -308,6 +319,8 @@ export function resolveRecordState(state:RecordState):ClimbingRecord{
   if(obsolete)fields.obsolete=obsolete;else delete fields.obsolete;
   // Only the owner marks unverified shown values, from the final record (verified below).
   delete fields.verification;
+  // Pending review is the owner's hold, not a source or a person's field. Absent means accepted.
+  if(state.reviewHold)fields.review='PENDING';else delete fields.review;
   if(isClimb(fields.kind)){
     // Ordinary factual corrections cannot become subjective ratings. The
     // dedicated starting grade exists only for a human-created climb.
@@ -364,7 +377,7 @@ export function resolveClimbingGrade<T extends RecordFields>(fields:T):T{
 export function newHumanRecord(record:ClimbingRecord):RecordState{
   if(record.ratings||record.sourceResolution||record.media.some(m=>m.publication)||record.characteristics.some(value=>value.key==='QUALITY'))
     throw new CoreConflict('DELIVERY_CONFLICT','Quality and consensus are resolved by the owner from sources and eligible votes');
-  const parsed=ClimbingRecordSchema.parse(record),{id:_id,revision:_revision,visibility:_visibility,...fields}=parsed;
+  const parsed=ClimbingRecordSchema.parse(record),{id:_id,revision:_revision,visibility:_visibility,review:_review,...fields}=parsed;
   assertClimbingCharacteristics(parsed.kind,parsed.characteristics);
   const grouping=!parsed.grouping&&parsed.parentId&&['BOULDER'].includes(parsed.kind)?
     {membership:'EXPLICIT' as const,nameComponents:[]}:parsed.grouping;
@@ -457,6 +470,106 @@ export function withCompletionHold(state:RecordState,hold:{requestId:string}|und
   const next:RecordState={...rest,...(hold?{pendingCompletion:{requestId:hold.requestId}}:{})};
   return {...next,record:resolveRecordState(next)};
 }
+/** Hold a delivery for a person. A record that is already pending keeps its hold, so an identical redelivery
+ * does not bump a revision. The hold is not an archive: the editor still shows the place. */
+export function withReviewHold(state:RecordState,hold:{requestId:string}|undefined):RecordState{
+  if(!hold&&!state.reviewHold)return state;
+  if(hold&&state.reviewHold&&state.record.review==='PENDING')return state;
+  const {reviewHold:_previous,...rest}=state;
+  const next:RecordState={...rest,...(hold?{reviewHold:{requestId:hold.requestId}}:{})};
+  return {...next,record:resolveRecordState(next)};
+}
+/** Keep the last accepted snapshot and remember the new delivery until someone submits it.
+ * Returns the same state when the delivery restates the accepted contribution or the overlay already held. */
+export function stashPendingUpdate(state:RecordState,claim:Contribution,requestId:string):RecordState{
+  const contribution=ContributionSchema.parse(claim);
+  const current=state.contributions.find(c=>c.key===contribution.key&&!c.withdrawn);
+  if(current&&canonicalValue(current)===canonicalValue(contribution)){
+    if(!state.pendingUpdate)return state;
+    const {pendingUpdate:_drop,pendingCorrections:_edits,...rest}=state;
+    return rest;
+  }
+  if(state.pendingUpdate&&canonicalValue(state.pendingUpdate.contribution)===canonicalValue(contribution))return state;
+  return {...state,pendingUpdate:{requestId,contribution}};
+}
+/** The editor's view of an accepted record that has a newer delivery. The stored record is unchanged. */
+export function previewPendingUpdate(state:RecordState):ClimbingRecord{
+  if(!state.pendingUpdate)return state.record;
+  const {pendingUpdate,reviewHold:_hold,pendingCorrections,...base}=state;
+  const corrections=pendingCorrections?{...base.corrections,...pendingCorrections}:base.corrections;
+  const applied=contribute({...base,corrections},pendingUpdate.contribution);
+  return {...applied.record,revision:state.record.revision,review:'PENDING'};
+}
+export function pendingReview(state:RecordState|undefined):boolean{
+  return Boolean(state&&(state.reviewHold||state.pendingUpdate||state.record.review==='PENDING'));
+}
+/** Submit accepts this record, every still-pending ancestor, and — for a sector — its pending parkings and approaches.
+ * A parking or an approach submits alone only once each sector it serves is already accepted. */
+export function recordsAcceptedWith(root:string,states:ReadonlyMap<string,RecordState>):string[]{
+  const rootState=states.get(root);
+  if(!rootState||!pendingReview(rootState))throw new CoreConflict('DELIVERY_CONFLICT','This record is not pending review');
+  const ids=[root];
+  const seen=new Set<string>([root]);
+  let parentId=rootState.record.parentId;
+  while(parentId&&!seen.has(parentId)){
+    seen.add(parentId);
+    const parent=states.get(parentId);
+    if(!parent)break;
+    if(pendingReview(parent))ids.push(parentId);
+    parentId=parent.record.parentId;
+  }
+  if(rootState.record.kind==='SECTOR'){
+    for(const [id,state] of states){
+      if(seen.has(id)||!pendingReview(state))continue;
+      const record=state.record;
+      if(record.kind==='PARKING'&&record.sectorIds.includes(root)||record.kind==='APPROACH'&&record.sectorId===root)ids.push(id);
+    }
+  }
+  if(rootState.record.kind==='PARKING'||rootState.record.kind==='APPROACH'){
+    const sectorIds=rootState.record.kind==='APPROACH'?rootState.record.sectorId?[rootState.record.sectorId]:[]:rootState.record.sectorIds;
+    for(const sectorId of sectorIds)if(pendingReview(states.get(sectorId)))
+      throw new CoreConflict('DELIVERY_CONFLICT','Submit the sector before its parking or approach');
+  }
+  return ids;
+}
+/** Accept the pending delivery. One resolve, so the stored revision advances once. */
+export function acceptReview(state:RecordState,expectedRevision:number):RecordState{
+  if(state.record.revision!==expectedRevision)throw new CoreConflict('REVISION_CONFLICT','The record changed; compare the review with its current revision');
+  if(!state.reviewHold&&!state.pendingUpdate)throw new CoreConflict('DELIVERY_CONFLICT','This record is not pending review');
+  const {reviewHold:_hold,pendingUpdate,pendingCorrections,...base}=state;
+  const corrections=pendingCorrections?{...base.corrections,...pendingCorrections}:base.corrections;
+  const held:RecordState={...base,corrections};
+  return pendingUpdate?contribute(held,pendingUpdate.contribution):{...held,record:resolveRecordState(held)};
+}
+const REVIEW_RECEIPT_SKIP=new Set(['visibility','ratings','sourceResolution','obsolete','verification','review','approachTerminal','approachMetrics','parkingRoad','computedApproach','gradeConversion','presentation']);
+export type ReviewReceipt={requestId:string;contributionKey:string;fields:{field:string;delivered:unknown;accepted:unknown;changed:boolean}[]};
+/** Delivered canonical value against the accepted value, per source-owned field. No source text, prompt or model output. */
+export function reviewReceipt(before:RecordState,after:RecordState):ReviewReceipt|undefined{
+  const requestId=before.pendingUpdate?.requestId??before.reviewHold?.requestId;
+  const contribution=before.pendingUpdate?.contribution??[...before.contributions].reverse().find(c=>!c.withdrawn);
+  if(!requestId||!contribution)return undefined;
+  const asserted=contribution.assertedFields?new Set<string>(contribution.assertedFields):undefined;
+  const fields=(Object.keys(contribution.fields) as (keyof RecordFields)[]).filter(field=>!REVIEW_RECEIPT_SKIP.has(field)&&(!asserted||asserted.has(field))).sort()
+    .map(field=>{const delivered=contribution.fields[field],accepted=after.record[field];
+      return {field,delivered,accepted,changed:canonicalValue(delivered)!==canonicalValue(accepted)};});
+  return {requestId,contributionKey:contribution.key,fields};
+}
+/** The delivery branch: a public record keeps its snapshot and stashes the new claim; anything else is stored pending
+ * when the delivery still needs a person. Missing means accepted. completion is only for the climb itself. */
+export function applyDeliveredClaim(before:RecordState|undefined,id:string,claim:Contribution,review:{requestId:string}|undefined,completion:{requestId:string}|undefined,isClimbRecord:boolean):RecordState{
+  const alreadyPublic=Boolean(before&&!before.reviewHold&&before.record.review!=='PENDING'&&!before.pendingCompletion&&before.record.stage!=='ARCHIVED');
+  if(review&&alreadyPublic)return stashPendingUpdate(before!,claim,review.requestId);
+  // A delivery that is not itself pending replaces the overlay. Edits made on that overlay stay, and win over the new source.
+  let base=before;
+  if(before&&(before.pendingUpdate||before.pendingCorrections)){
+    const {pendingUpdate:_drop,pendingCorrections,...rest}=before;
+    base={...rest,...(pendingCorrections?{corrections:{...rest.corrections,...pendingCorrections}}:{})};
+  }
+  let next=base?contribute(base,claim):newSourceRecord(id,claim);
+  if(review)next=withReviewHold(next,{requestId:review.requestId});
+  if(isClimbRecord)next=withCompletionHold(next,completion);
+  return next;
+}
 export function newSourceRecord(id:string,contribution:Contribution):RecordState{
   const c=ContributionSchema.parse(contribution);
   assertClimbingCharacteristics(c.fields.kind,c.fields.characteristics);
@@ -483,24 +596,34 @@ export function contribute(state:RecordState,input:Contribution):RecordState{
 }
 export function editRecord(state:RecordState,input:Edit,verifiedMedia:readonly ClimbingRecord['media'][number][]=[]):RecordState{
   const edit=EditSchema.parse(input);
+  // An accepted record's pending delivery is edited on the overlay. The published snapshot stays until submit.
+  const shown=state.pendingUpdate?previewPendingUpdate(state):state.record;
   const protectedMedia=(media:ClimbingRecord['media'][number])=>{const {visibility:_,...content}=media;return canonicalValue(content);};
   for(const media of edit.patch.media??[])if(media.publication&&
-    ![...state.record.media,...verifiedMedia].some(previous=>protectedMedia(previous)===protectedMedia(media)))
+    ![...shown.media,...verifiedMedia].some(previous=>protectedMedia(previous)===protectedMedia(media)))
     throw new CoreConflict('DELIVERY_CONFLICT','Published topos require a verified media-provider proof');
   // A guide drawing is the guide's original (user 2026-11-20, "read-only, never editable"): people may hide one, never
   // add, change or remove it. Only its producer's delivery does.
   const drawings=(media:readonly ClimbingRecord['media'][number][])=>canonicalValue(media.filter(m=>m.kind==='GUIDE_DRAWING').map(protectedMedia).sort());
-  if(edit.patch.media&&drawings(edit.patch.media)!==drawings(state.record.media))
+  if(edit.patch.media&&drawings(edit.patch.media)!==drawings(shown.media))
     throw new CoreConflict('DELIVERY_CONFLICT','A guide drawing is the guide\'s original: it cannot be added, changed or removed');
   if((Object.hasOwn(edit.patch,'grade')||edit.reset.includes('grade'))&&
     (!state.createdByHuman||state.ratingAuthority?.gradeEverEstablished))
     throw new CoreConflict('DELIVERY_CONFLICT','Only a RockDev-created starting grade can be edited before consensus');
   const quality=(values:ClimbingRecord['characteristics'])=>values.find(value=>value.key==='QUALITY')??null;
-  if(edit.reset.includes('characteristics')&&quality(state.record.characteristics)||
-    edit.patch.characteristics&&canonicalValue(quality(edit.patch.characteristics))!==canonicalValue(quality(state.record.characteristics)))
+  if(edit.reset.includes('characteristics')&&quality(shown.characteristics)||
+    edit.patch.characteristics&&canonicalValue(quality(edit.patch.characteristics))!==canonicalValue(quality(shown.characteristics)))
     throw new CoreConflict('DELIVERY_CONFLICT','Quality is determined by sources and community votes, not editor corrections');
   if(edit.expectedRevision!==state.record.revision)throw new CoreConflict('REVISION_CONFLICT','The record changed; compare the saved edit with its current revision');
-  if(edit.reset.length&&!state.contributions.some(c=>!c.withdrawn))throw new CoreConflict('SOURCE_REVISION_CONFLICT','There is no current source value to restore');
+  if(edit.reset.length&&!state.contributions.some(c=>!c.withdrawn)&&!state.pendingUpdate)throw new CoreConflict('SOURCE_REVISION_CONFLICT','There is no current source value to restore');
+  if(state.pendingUpdate){
+    const pendingCorrections:OptionalRecordFields={...state.pendingCorrections,...edit.patch};
+    if(Object.hasOwn(edit.patch,'line')&&!Object.hasOwn(edit.patch,'pathSections'))delete pendingCorrections.pathSections;
+    for(const key of edit.reset)delete pendingCorrections[key];
+    const {pendingCorrections:_previous,...rest}=state;
+    const next:RecordState={...rest,...(Object.keys(pendingCorrections).length?{pendingCorrections}:{})};
+    return {...next,record:{...state.record,revision:state.record.revision+1}};
+  }
   const corrections:RecordPatch={...state.corrections,...edit.patch};
   // A raw geometry edit replaces its old section geometry too; explicit paired sections remain authoritative.
   if(Object.hasOwn(edit.patch,'line')&&!Object.hasOwn(edit.patch,'pathSections'))delete corrections.pathSections;
@@ -576,7 +699,7 @@ export function mergeRecordStates(target:RecordState,source:RecordState,input:Me
   for(const [field,value] of Object.entries(source.corrections)){
     const key=field as keyof RecordFields;
     // Owner-written fields are never a person's correction to carry over (obsolete is the owner's mark).
-    if(key==='visibility'||key==='ratings'||key==='sourceResolution'||key==='obsolete'||key==='verification')continue;
+    if(key==='visibility'||key==='ratings'||key==='sourceResolution'||key==='obsolete'||key==='verification'||key==='review')continue;
     if(Object.hasOwn(corrections,key)&&canonicalValue(corrections[key])!==canonicalValue(value)&&!request.choices[key])
       throw new CoreConflict('DELIVERY_CONFLICT','A merge must resolve conflicting human field: '+key);
     if(!Object.hasOwn(corrections,key)||request.choices[key]==='SOURCE')corrections[key]=value;

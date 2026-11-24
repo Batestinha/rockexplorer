@@ -67,6 +67,9 @@ export function protectedClimbContext(states:ReadonlyMap<string,RecordState>,sou
 export const ClimbAssemblySchema=z.object({id:Uuid,recipe:z.string().min(1).max(200),dependencySha256:Sha,
   rulesVersion:z.union([z.literal(2),z.literal(3),z.literal(4),z.literal(5),z.literal(6),z.literal(7)]).optional(),
   completedAt:z.string().datetime({offset:true}),assessmentIds:z.array(Uuid).max(4096),
+  /** REQUIRED: this delivery still needs a person, so the owner stores it pending in Rockdev.
+   * SETTLED or absent: machine-clean, stored accepted and public. Old producers omit it and stay public. */
+  humanReview:z.enum(['REQUIRED','SETTLED']).optional(),
 }).strict();
 /** References prove decisions; they contain no source observations to interpret. */
 export const ClimbApprovalReferenceSchema=z.object({requestId:Uuid,authorizationId:Uuid,payloadSha256:Sha,
@@ -127,7 +130,7 @@ export const RockSuiteClimbDeliverySchema=z.object({
       issue('Only this source can replace its own previous contributions');
   }
   if([...records.values()].some(r=>r.discoveryOrigins?.length))issue('Discovery provenance is owner-retained and cannot be supplied by a source delivery');
-  if([...records.values()].some(r=>r.ratings||r.sourceResolution||r.verification||r.parkingEstimate?.basis==='GUIDE_SKETCH'||r.media.some(m=>m.publication)))issue('Resolved fields and rendered publications are owner-issued');
+  if([...records.values()].some(r=>r.ratings||r.sourceResolution||r.verification||r.review||r.parkingEstimate?.basis==='GUIDE_SKETCH'||r.media.some(m=>m.publication)))issue('Resolved fields and rendered publications are owner-issued');
   const climbs=[...records.values()].filter(r=>isClimb(r.kind)),climb=records.get(delivery.climbId);
   if(climbs.length!==1||!climb||!isClimb(climb.kind)||!climb.climb){issue('One identified RockSuite Climb is required');return;}
   const details=climb.climb;

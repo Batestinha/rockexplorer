@@ -17,7 +17,7 @@ import {ClimbingRecordSchema,RecordIdSchema,SourceReferenceSchema,assertClimbing
 import {servesParkingOnly} from '../../../dist/climbing/shared-parking.js';
 import {approachPassagesAllowed,passageClimbScope,passagesWrite} from './approach-passages-gate.js';
 import {approachRocksAllowed,approachRockScope,rocksWrite} from './approach-rocks-gate.js';
-import {RecordStateSchema,ContributionSchema,contribute,markProducerUpdate,clearProducerMark,releaseProducerMarks,editRecord,observeRecord,problemLifecycle,orderPhotos,confirmRecord,newHumanRecord,newSourceRecord,canonicalValue,CoreConflict,withCompletionHold,
+import {RecordStateSchema,ContributionSchema,contribute,markProducerUpdate,clearProducerMark,releaseProducerMarks,editRecord,observeRecord,problemLifecycle,orderPhotos,confirmRecord,newHumanRecord,newSourceRecord,canonicalValue,CoreConflict,applyDeliveredClaim,acceptReview,recordsAcceptedWith,reviewReceipt,previewPendingUpdate,
   MergeSchema,ClimbingCommandBatchSchema,mergeRecordStates,replaceRecordReferences,resolveRecordState,type Merge,type Contribution,type Edit,type Observe,type RecordState,type ClimbingCommandBatch} from '../../../dist/climbing/record-state.js';
 import {learningSupport} from '../../../dist/climbing/learning.js';
 import {ClimbingExplorerIndex} from '../../../dist/climbing/explorer.js';
@@ -69,6 +69,14 @@ export type SourceSnapshot={client:PoolClient;states:Map<string,RecordState>;ali
 const digest=(value:unknown)=>createHash('sha256').update(canonicalValue(value)).digest('hex');
 export class CoreUnavailable extends Error{}
 const visible=(includeArchived:boolean)=>`id IN(SELECT id FROM climbing.${includeArchived?'editor_readable_ids':'readable_ids'}($1::text[]))`;
+/** Editor reads re-resolve only a row that holds a pending delivery. The viewer keeps the stored accepted snapshot. */
+function withPendingOverlay(record:unknown,reviewState:unknown,includeArchived:boolean):ClimbingRecord{
+  const parsed=ClimbingRecordSchema.parse(record);
+  if(!includeArchived||reviewState==null)return parsed;
+  const state=RecordStateSchema.parse(reviewState);
+  return state.pendingUpdate?previewPendingUpdate(state):parsed;
+}
+const reviewStateSql=(includeArchived:boolean)=>includeArchived?`CASE WHEN state ? 'pendingUpdate' THEN state ELSE NULL END`:`NULL::jsonb`;
 
 /** This pool belongs only to the climbing service. Applications never receive
  * its credentials. A write, its aliases, history and acknowledgement commit once. */
@@ -313,15 +321,15 @@ export class ClimbingStore{
   }
   async record(id:string,visibilities:readonly Visibility[],includeArchived=false,purpose:'DISPLAY'|'AUTHORIZATION'='DISPLAY'):Promise<ClimbingRecord>{
     RecordIdSchema.parse(id);
-    const row=(await this.pool.query(`SELECT state->'record' record FROM climbing.records WHERE id=
+    const row=(await this.pool.query(`SELECT state->'record' record, ${reviewStateSql(includeArchived)} review_state FROM climbing.records WHERE id=
       coalesce((SELECT record_id FROM climbing.aliases WHERE alias=$2),$2) AND ${visible(includeArchived)}`,[visibilities,id])).rows[0];
-    if(!row)throw new CoreUnavailable('Record unavailable');return (await this.readProjection([ClimbingRecordSchema.parse(row.record)],visibilities,includeArchived,this.pool,purpose==='DISPLAY'))[0]!;
+    if(!row)throw new CoreUnavailable('Record unavailable');return (await this.readProjection([withPendingOverlay(row.record,row.review_state,includeArchived)],visibilities,includeArchived,this.pool,purpose==='DISPLAY'))[0]!;
   }
   async page(visibilities:readonly Visibility[],after='',limit=250,includeArchived=false){
     if(!Number.isSafeInteger(limit)||limit<1||limit>1000)throw Error('Invalid page limit');
-    const rows=(await this.pool.query(`SELECT state->'record' record FROM climbing.records
+    const rows=(await this.pool.query(`SELECT state->'record' record, ${reviewStateSql(includeArchived)} review_state FROM climbing.records
       WHERE ${visible(includeArchived)} AND id COLLATE "C">$2 COLLATE "C" ORDER BY id COLLATE "C" LIMIT $3`,[visibilities,after,limit+1])).rows;
-    const records=rows.slice(0,limit).map(row=>ClimbingRecordSchema.parse(row.record));
+    const records=rows.slice(0,limit).map(row=>withPendingOverlay(row.record,row.review_state,includeArchived));
     return {records:await this.readProjection(records,visibilities,includeArchived),next:rows.length>limit?records.at(-1)!.id:null};
   }
   private async readProjection(records:ClimbingRecord[],visibilities:readonly Visibility[],includeArchived=false,db:Pick<PoolClient,'query'>=this.pool,drawOutlines=true){
@@ -388,7 +396,7 @@ export class ClimbingStore{
       // actual editor history, including explicit markers from the immutable
       // pre-cutover exports. A scalar lookup uses the export's unique identity
       // instead of scanning unrelated retained fact payloads for each snapshot.
-      const rows=(await client.query(`SELECT state->'record' record,updated_at,
+      const rows=(await client.query(`SELECT state->'record' record, ${reviewStateSql(includeArchived)} review_state,updated_at,
         coalesce((state->>'createdByHuman')::boolean,false) created_by_human,
         jsonb_path_query_array(state,'$.contributions[*].fields.sources[*]')||jsonb_path_query_array(state,'$.priorEditions[*].fields.sources[*]') source_references,
         (EXISTS(SELECT 1 FROM climbing.changes c JOIN climbing.changes previous
@@ -406,7 +414,7 @@ export class ClimbingStore{
              AND legacy.record_id=r.id AND legacy.payload#>>'{data,last_human_editor_id}' IS NOT NULL)) human_edited
         FROM climbing.records r
         WHERE ${visible(includeArchived)} ORDER BY id COLLATE "C"`,[visibilities])).rows;
-      const projected=await this.readProjection(rows.map(row=>ClimbingRecordSchema.parse(row.record)),visibilities,includeArchived,client);
+      const projected=await this.readProjection(rows.map(row=>withPendingOverlay(row.record,row.review_state,includeArchived)),visibilities,includeArchived,client);
       const aliases=(await client.query(`SELECT alias,record_id FROM climbing.aliases WHERE record_id IN
         (SELECT id FROM climbing.${includeArchived?'editor_readable_ids':'readable_ids'}($1::text[])) ORDER BY alias COLLATE "C" LIMIT 250001`,[visibilities])).rows;
       if(aliases.length>250000)throw Error('Climbing explorer aliases exceed their bound');
@@ -498,7 +506,7 @@ export class ClimbingStore{
       const ids=[...new Set(events.map(event=>event.record_id as string))];
       const bound=(await client.query('SELECT coalesce(sum(pg_column_size(state)),0)::text bytes FROM climbing.records WHERE id=ANY($1::text[])',[ids])).rows[0];
       if(Number(bound.bytes)>24*1024*1024)throw Error('Replica page exceeds its bound');
-      const rows=(await client.query(`SELECT id,state->'record' record,id IN(SELECT id FROM climbing.readable_ids($2::text[])) available,
+      const rows=(await client.query(`SELECT id,state->'record' record, CASE WHEN state ? 'pendingUpdate' THEN state ELSE NULL END review_state,id IN(SELECT id FROM climbing.readable_ids($2::text[])) available,
         (SELECT min(c.created_at) FROM climbing.changes c WHERE c.record_id=r.id) created_at,
         (SELECT jsonb_build_object('sequence',c.sequence::text,'actor',c.actor,'decisionId',c.decision_id,
           'mutationId',c.mutation_id,'occurredAt',c.created_at) FROM climbing.changes c
@@ -509,7 +517,7 @@ export class ClimbingStore{
       const byId=new Map<string,string[]>();for(const row of aliases){
         const values=byId.get(row.record_id)??[];values.push(row.alias);byId.set(row.record_id,values);
       }
-      const records=rows.map(row=>ClimbingRecordSchema.parse(row.record));
+      const records=rows.map(row=>consumer==='rockdev-cache'?withPendingOverlay(row.record,row.review_state,true):ClimbingRecordSchema.parse(row.record));
       const projected=consumer==='rockdev-cache'?await sectorOutlines(client,records,scopes,false,this.pool):records;
       const entries=rows.map((row,i)=>{
         const record=projected[i]!,common={id:record.id,revision:record.revision,available:Boolean(row.available),aliases:byId.get(record.id)??[]};
@@ -765,10 +773,11 @@ export class ClimbingStore{
           throw new CoreConflict('SOURCE_REVISION_CONFLICT','A supporting record changed after assembly');
         continue;
       }
-      let next=before?contribute(before,claim):newSourceRecord(input.id,claim);carried.add(input.id);
-      // PENDING_COMPLETION hides the climb until a complete revision arrives; any other outcome clears the hold.
-      if(input.id===payload.climbId)next=withCompletionHold(next,payload.operation==='WITHDRAW'&&payload.withdrawal?.kind==='PENDING_COMPLETION'?
-        {requestId:payload.withdrawal.requestId}:undefined);
+      // A delivery that still needs a person is pending in Rockdev. A missing flag stays accepted.
+      // An already public record keeps the accepted snapshot; the new claim waits as an overlay.
+      const review=payload.assembly.humanReview==='REQUIRED'&&payload.operation==='UPSERT'?{requestId:payload.assembly.id}:undefined;
+      const completion=payload.operation==='WITHDRAW'&&payload.withdrawal?.kind==='PENDING_COMPLETION'?{requestId:payload.withdrawal.requestId}:undefined;
+      let next=applyDeliveredClaim(before,input.id,claim,review,completion,input.id===payload.climbId);carried.add(input.id);
       if(canonicalValue(next)!==canonicalValue(current.get(input.id)))changed.set(input.id,{...next,record:{...next.record,revision:(current.get(input.id)?.record.revision??0)+1}});
     }
     // Retiring a source must not strand another source's or an editor's work.
@@ -957,7 +966,7 @@ export class ClimbingStore{
     if(rocks)throw new CoreConflict('DELIVERY_CONFLICT','The rocks an approach reaches wait until every reader accepts them: '+rocks);
     const redirects=new Map<string,string>();
     const policy=(await client.query('SELECT policy FROM climbing.grouping_policy_revisions ORDER BY revision DESC LIMIT 1')).rows[0];
-    if(policy&&!['CLIMB_DELIVERY','SOURCE_WITHDRAWAL','COMMUNITY_VOTE','FACILITY_DELIVERY'].includes(operation)){
+    if(policy&&!['CLIMB_DELIVERY','SOURCE_WITHDRAWAL','COMMUNITY_VOTE','FACILITY_DELIVERY','ACCEPT_REVIEW'].includes(operation)){
       const grouped=await reconcileAutomaticGrouping(new Map([...current,...changed]),GroupingPolicySchema.parse(policy.policy).distances,
         new PostgisGroupingGeometry(client),this.groupingIdentity(identitySeed),redirects,
         operation==='GROUPING_POLICY'?undefined:geographicChanges(current,changed),current);
@@ -966,14 +975,14 @@ export class ClimbingStore{
         if(!current.has(id))adopted.set(id,id);
       }
     }
-    if(!['CLIMB_DELIVERY','SOURCE_WITHDRAWAL','COMMUNITY_VOTE','FACILITY_DELIVERY'].includes(operation))
+    if(!['CLIMB_DELIVERY','SOURCE_WITHDRAWAL','COMMUNITY_VOTE','FACILITY_DELIVERY','ACCEPT_REVIEW'].includes(operation))
       for(const [id,state] of completePhysicalHierarchy(new Map([...current,...changed]),this.groupingIdentity(identitySeed))){
         changed.set(id,{...state,record:{...state.record,revision:(current.get(id)?.record.revision??0)+1}});
         if(!current.has(id))adopted.set(id,id);
       }
     // Moving an authored rock or container also moves its climbs' explicit
     // organisational ancestry. This is an editor command, never source assembly.
-    if(!['CLIMB_DELIVERY','SOURCE_WITHDRAWAL','FACILITY_DELIVERY'].includes(operation)){
+    if(!['CLIMB_DELIVERY','SOURCE_WITHDRAWAL','FACILITY_DELIVERY','ACCEPT_REVIEW'].includes(operation)){
       const graph=new Map([...current,...changed]);
       for(const [id,state] of graph){
         const record=state.record,c=record.climb;if(!c||record.stage==='ARCHIVED')continue;
@@ -1041,7 +1050,21 @@ export class ClimbingStore{
         await client.query('COMMIT');return {...previous.response,replayed:true};}
       const current=await this.loadGraph(client);
       const changed=new Map<string,RecordState>(),adopted=new Map<string,string>();
+      const acceptedReviews:{before:RecordState;after:RecordState}[]=[];
       for(const command of batch.commands){
+        if(command.operation==='ACCEPT_REVIEW'){
+          const graph=new Map([...current,...changed]);
+          const ids=recordsAcceptedWith(command.id,graph);
+          for(const id of ids)if(changed.has(id))throw new CoreConflict('DELIVERY_CONFLICT','A batch changes each identity once');
+          for(const id of ids){
+            const before=graph.get(id)!;
+            const accepted=await this.normalizeAliases(client,acceptReview(before,id===command.id?command.expectedRevision:before.record.revision));
+            if(changed.has(accepted.record.id))throw new CoreConflict('DELIVERY_CONFLICT','A batch changes each identity once');
+            changed.set(accepted.record.id,accepted);graph.set(id,accepted);
+            acceptedReviews.push({before,after:accepted});
+          }
+          continue;
+        }
         let state:RecordState;
         if(command.operation==='CREATE'||command.operation==='CREATE_PLACE'){
           const record=command.operation==='CREATE'?command.record:placeCreationRecord(command);
@@ -1071,7 +1094,13 @@ export class ClimbingStore{
       const requested=[...changed.keys()];
       await this.authorizeWrite(client,actor,[...changed.values()].map(s=>s.record),
         new Set(batch.commands.flatMap(c=>c.operation==='CREATE'?[c.record.id]:c.operation==='CREATE_PLACE'?[c.id]:[])));
-      await this.persistGraph(client,actor,batch.mutationId,current,changed,adopted,'EDIT');
+      const operation=batch.commands.some(c=>c.operation==='ACCEPT_REVIEW')?'ACCEPT_REVIEW':'EDIT';
+      await this.persistGraph(client,actor,batch.mutationId,current,changed,adopted,operation);
+      for(const item of acceptedReviews){
+        const receipt=reviewReceipt(item.before,item.after);if(!receipt)continue;
+        await client.query(`INSERT INTO climbing.review_receipts(record_id,revision,request_id,actor_id,contribution_key,fields)
+          VALUES($1,$2,$3,$4,$5,$6::jsonb)`,[item.after.record.id,item.after.record.revision,receipt.requestId,actor.id,receipt.contributionKey,JSON.stringify(receipt.fields)]);
+      }
       const sequence=(await client.query('SELECT max(sequence)::text sequence FROM climbing.changes')).rows[0].sequence as string;
       const response={records:requested.map(id=>changed.get(id)!.record),sequence,replayed:false};
       await client.query('INSERT INTO climbing.mutations(actor,mutation_id,request_sha256,response,authorization_decisions,request) VALUES($1,$2,$3,$4,$5,$6)',

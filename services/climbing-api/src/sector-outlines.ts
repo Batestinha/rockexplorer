@@ -94,7 +94,7 @@ export function outlinesMayChange(current:ReadonlyMap<string,RecordState>,change
     if(!container(record)&&!container(previous)&&!record.spatial.point&&!previous?.spatial.point)continue;
     if(!previous&&!record.spatial.point&&!record.spatial.footprint)continue;
     // Container coordinates are retained evidence, not calculation inputs.
-    const signature=(r:ClimbingRecord|undefined)=>r&&[r.kind,r.parentId,r.stage==='ARCHIVED',r.visibility,
+    const signature=(r:ClimbingRecord|undefined)=>r&&[r.kind,r.parentId,r.stage==='ARCHIVED',r.review==='PENDING',r.visibility,
       container(r)?null:r.spatial.point,Boolean(r.rock),
       container(r)?null:r.spatial.precision==='SKETCH'||(r.spatial.horizontalUncertaintyMetres??0)>ROUGH_POSITION_METRES,
     ];
@@ -126,13 +126,15 @@ export async function sectorOutlines(db:Pick<PoolClient,'query'>,records:readonl
   // A place in use has one outline everywhere. The editor also sees archived places, but what was archived
   // never stretches or cuts a place in use, so those keep the outline every other reader gets; only a place
   // whose every member was archived takes its outline from them, so the editor can still find it.
+  // Pending review is the opposite: the editor's live outline includes pending members, and the viewer outline does not.
   const active=await outlineShapes(db,visibilities,false,cacheOwner);
+  const pending=includeArchived?await outlineShapes(db,visibilities,'pending',cacheOwner):active;
   const editor=includeArchived?await outlineShapes(db,visibilities,true,cacheOwner):active;
   return records.map(record=>{
     // Physical positions stay as delivered. Source container preparation is
     // provenance, not an exemption from deriving geometry from its children.
     if(record.rock)return record;
-    const shape=record.stage==='ARCHIVED'?editor.get(record.id):active.get(record.id)??editor.get(record.id);
+    const shape=record.stage==='ARCHIVED'?editor.get(record.id):includeArchived?pending.get(record.id)??active.get(record.id):active.get(record.id)??editor.get(record.id);
     if(isContainerKind(record.kind)){
       // Source measurements describe the retained pin, not the current child
       // envelope. An empty container is unlocated, never a precise null point.
@@ -149,8 +151,12 @@ export async function sectorOutlines(db:Pick<PoolClient,'query'>,records:readonl
 }
 /** The displayed outline of every container, and the drawn position of every rough boulder, for one
  * audience, computed from the records as they stand (no cache). */
-async function computeOutlineRows(db:Pick<PoolClient,'query'>,visibilities:readonly Visibility[],includeArchived:boolean){
-  const readable=includeArchived?'editor_readable_ids':'readable_ids';
+type OutlineMembers=boolean|'pending';
+function outlineMembers(includeArchived:OutlineMembers){
+  return includeArchived==='pending'?'editor_outline_ids':includeArchived?'editor_readable_ids':'readable_ids';
+}
+async function computeOutlineRows(db:Pick<PoolClient,'query'>,visibilities:readonly Visibility[],includeArchived:OutlineMembers){
+  const readable=outlineMembers(includeArchived);
   const rows=(await db.query<OutlineRow>(`WITH RECURSIVE
     visible AS MATERIALIZED (
       SELECT id,state->'record' r FROM climbing.records
@@ -453,8 +459,8 @@ export async function displayedShapes(db:Pick<PoolClient,'query'>,visibilities:r
     kind:row.footprint===null?'drawn-point':'outline',point:roundCoordinates(row.point),footprint:roundCoordinates(row.footprint)})).digest('hex')}]));
 }
 
-async function outlineShapes(db:Pick<PoolClient,'query'>,visibilities:readonly Visibility[],includeArchived:boolean,cacheOwner:object){
-  const readable=includeArchived?'editor_readable_ids':'readable_ids',scope=JSON.stringify([[...visibilities].sort(),includeArchived]);
+async function outlineShapes(db:Pick<PoolClient,'query'>,visibilities:readonly Visibility[],includeArchived:OutlineMembers,cacheOwner:object){
+  const readable=outlineMembers(includeArchived),scope=JSON.stringify([[...visibilities].sort(),includeArchived]);
   // Cache only display inputs. Source delivery receipts and unrelated metadata
   // must not make every pan/detail request rebuild the same complete geometry.
   // The fingerprint reads every container and boulder (about 165 ms of database time). Every record change writes a

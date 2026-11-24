@@ -215,6 +215,9 @@ export const ClimbingRecordSchema=z.object({
   /** Owner-written (unverified readings, user decision 2026-11-20): which SHOWN values are readings the producer could not
    * verify. Absent when none. Sources and people cannot state it; see deriveVerification. */
   verification:VerificationSchema.optional(),
+  /** Owner-written (human review in Rockdev, 2026-11-24). PENDING is visible in the editor only.
+   * Absent means accepted, so a row written before this field is public. Sources and edits cannot set it. */
+  review:z.enum(['PENDING','ACCEPTED']).optional(),
   /** Owner-written (approach derivations, 2026-11-19): terrain-derived metrics of the stored walk. */
   approachMetrics:ApproachMetricsSchema.optional(),
   /** Technical passages on the walk (2.8.0): rappels, via ferratas, climbs, scrambles, ladders… (approach-passages.ts). */
@@ -351,7 +354,7 @@ export function climbingRecordName(record:Pick<ClimbingRecord,'name'|'printedLab
   return record.name||(record.printedLabel?`${label} · ${record.printedLabel}`:label);
 }
 export const RecordFieldsSchema=ClimbingRecordSchema.innerType().omit({id:true,revision:true});
-export const EditableRecordFieldsSchema=RecordFieldsSchema.omit({visibility:true,ratings:true,sourceResolution:true,obsolete:true,verification:true});
+export const EditableRecordFieldsSchema=RecordFieldsSchema.omit({visibility:true,ratings:true,sourceResolution:true,obsolete:true,verification:true,review:true});
 export const RecordPatchSchema=EditableRecordFieldsSchema.partial().strict().refine(patch=>Object.keys(patch).length>0,'An edit must change a field');
 export type RecordPatch=z.infer<typeof RecordPatchSchema>;
 

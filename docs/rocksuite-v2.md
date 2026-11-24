@@ -199,3 +199,23 @@ with read-only requests:
 170 (unconnected regions), 442 (no path) and 443 (exact route match failed) stay on
 the allow-list as Valhalla's documented definite answers; no tested input produced
 them on this graph. Re-confirm the table whenever the navigation image changes.
+
+## Human review in Rockdev (2026-11-24)
+
+Machine checks, assembly and delivery rules stay in Rockingest. A machine-clean
+delivery is stored accepted and is public in Rockdev and RockDB. A delivery that
+still needs a person sets `assembly.humanReview` to `REQUIRED`. The owner stores
+that record pending: Rockdev shows it with the same editors used to create a
+place, and RockDB does not, because `readable_ids` omits a pending record the
+way it omits an archived one. A missing flag means accepted, so a producer that
+has not moved over stays public. An already accepted record is never put back to
+pending; a later delivery that still needs a person waits as an overlay, and
+RockDB keeps the last accepted field values.
+
+Saving an edit does not publish. Submit is `ACCEPT_REVIEW`, authorized by
+`rockdev.review.accept`. It accepts that record, its still-pending ancestors,
+and, for a sector, its pending parkings and approaches. Each accepted revision
+writes one row to `climbing.review_receipts`: the delivered value, the accepted
+value and whether it changed, for each source-owned field. The receipt carries
+no source text, prompt or model output. Rockingest's learning stack is the
+consumer of those receipts. A pending record is not a learning label.
