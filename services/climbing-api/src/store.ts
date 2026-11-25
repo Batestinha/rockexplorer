@@ -113,7 +113,7 @@ export class ClimbingStore{
     const event=ConsensusHistoryEventV1Schema.parse(raw);
     return this.mutate({id:'service:rockdb-community',decisionId:event.contract},event.eventId,event,async client=>{
       const state=await this.load(client,event.climbId);
-      if(!state||!['PROBLEM','ROUTE','PITCH'].includes(state.record.kind))throw new CoreUnavailable('Climb unavailable');
+      if(!state||state.record.review==='PENDING'||!['PROBLEM','ROUTE','PITCH'].includes(state.record.kind))throw new CoreUnavailable('Climb unavailable');
       const old=(await client.query('SELECT event FROM climbing.consensus_history_events WHERE event_id=$1',[event.eventId])).rows[0];
       if(old&&canonicalValue(old.event)!==canonicalValue(event))throw new CoreConflict('DELIVERY_CONFLICT','Consensus history cannot change');
       if(!old)await client.query('INSERT INTO climbing.consensus_history_events(event_id,climb_id,event) VALUES($1,$2,$3)',[event.eventId,event.climbId,JSON.stringify(event)]);
@@ -125,7 +125,7 @@ export class ClimbingStore{
     const event=CommunityVoteEventV1Schema.parse(raw),sha=digest(event);
     return this.mutate({id:'service:rockdb-community',decisionId:'rocksuite.community-vote.v1'},event.eventId,event,async client=>{
       const state=await this.load(client,event.climbId);
-      if(!state||!['PROBLEM','ROUTE','PITCH'].includes(state.record.kind))throw new CoreUnavailable('Climb unavailable');
+      if(!state||state.record.review==='PENDING'||!['PROBLEM','ROUTE','PITCH'].includes(state.record.kind))throw new CoreUnavailable('Climb unavailable');
       if(event.scale!==(state.record.kind==='PROBLEM'?'FONT':'FRENCH'))throw new CoreConflict('DELIVERY_CONFLICT','Vote scale differs from climb discipline');
       const old=(await client.query(`SELECT payload_sha256 FROM climbing.community_vote_events WHERE
         event_id=$1 OR (climb_id=$2 AND voter_id=$3 AND revision=$4)`,[event.eventId,event.climbId,event.voterId,event.revision])).rows;
