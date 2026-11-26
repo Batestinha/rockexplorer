@@ -413,7 +413,9 @@ export function createClimbingServer(input:{store:CoreStore;authorization:Author
   });
   server.get('/v1/climbing/explorer/detail',async request=>{
     const auth=await authorize(request),{id}=z.object({id:RecordIdSchema}).strict().parse(request.query);
-    const item=(await input.store.explorer(auth.visibilities)).item(id);if(!item)throw new CoreUnavailable('Record unavailable');return item;
+    // The detail uses the same projection as the calling application's map, including an editor's pending updates.
+    const index=await input.store.explorer(auth.visibilities,auth.application==='rockdev'?'live':false);
+    const item=index.item(id);if(!item)throw new CoreUnavailable('Record unavailable');return item;
   });
   server.get('/v1/climbing/explorer/snapshot',async request=>{
     const auth=await authorize(request),snapshot=(await input.store.explorer(auth.visibilities)).snapshot(request.query);

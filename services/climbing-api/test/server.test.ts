@@ -169,7 +169,10 @@ describe('climbing service authority boundary',()=>{
     const {server,store,authorization}=fixture();try{
       const result=await server.inject({method:'GET',url:'/v1/climbing/explorer/detail?id=old-region',headers:headers(viewerToken)});
       expect(result.statusCode).toBe(200);expect(result.json().id).toBe('region');
-      expect(store.explorer).toHaveBeenCalledWith(['PUBLIC','MEMBERS']);
+      expect(store.explorer).toHaveBeenCalledWith(['PUBLIC','MEMBERS'],false);
+      const editor=await server.inject({method:'GET',url:'/v1/climbing/explorer/detail?id=old-region',headers:headers()});
+      expect(editor.statusCode).toBe(200);
+      expect(store.explorer).toHaveBeenCalledWith(['PUBLIC','MEMBERS','PRIVATE'],'live');
       expect((await server.inject({method:'GET',url:'/v1/climbing/explorer?visibility=PRIVATE',headers:headers(viewerToken)})).statusCode).toBe(400);
       vi.mocked(authorization.authorize).mockRejectedValue(new AuthorizationFailure(403));store.explorer.mockClear();
       expect((await server.inject({method:'GET',url:'/v1/climbing/explorer/snapshot',headers:headers(viewerToken)})).statusCode).toBe(403);
