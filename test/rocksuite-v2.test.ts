@@ -55,6 +55,25 @@ it('retains a cited guide classification in the current record view without gues
   const withChildren={...after.record,route:{...emptyRouteStructure(),pitchSequenceComplete:true,pitchIds:[pitch.id,otherPitch.id]}};
   expect(routeSummary(withChildren,id=>id===pitch.id?pitch:otherPitch)).toMatchObject({complete:true,pitchCount:2});
 });
+it('keeps printed readings from each active source, alongside independently resolved difficulty',()=>{
+  const {id:_,revision:__,...fields}=record('route','ROUTE','cliff');
+  const table={id:'one-table',kind:'TABLE' as const,text:'V+V+, 6c+?/A0, 6a?',sourceId:'one',evidenceIds:['table']};
+  const caption={...table,id:'one-caption',kind:'PHOTO_CAPTION' as const,text:'V+, 6c+?/A0, 6a?',evidenceIds:['caption']};
+  const first={key:'guide-one',revision:1,withdrawn:false,publicationDate:'2024',claimIds:['table','caption'],
+    fields:{...fields,grade:{system:'French',value:'6a'},roped:emptyRopedClimb(),route:emptyRouteStructure(),
+      information:{schemaVersion:1 as const,gradeReadings:[table,caption]}}};
+  const other={...table,id:'two-table',sourceId:'two',text:'6a or 6a+',evidenceIds:['other-table']};
+  const second={...first,key:'guide-two',publicationDate:'2025',claimIds:other.evidenceIds,
+    fields:{...first.fields,information:{schemaVersion:1 as const,gradeReadings:[other]}}};
+  const state=contribute(newSourceRecord('route',first),second);
+  const view=RecordViewV2Schema.parse(new ClimbingExplorerIndex(
+    [record('cliff','CLIFF'),state.record].map(record=>({record,updatedAt:'2026-11-17T00:00:00Z'})),
+    new Map(),'1').item('route')!.view);
+  expect(view.record.information?.gradeReadings).toEqual([other,table,caption]);
+  expect(view.record.grade).toEqual({system:'French',value:'6a'});
+  expect(view.record.route).toMatchObject({pitchIds:[],statedPitchCount:null});
+  expect(contribute(state,second)).toEqual(state);
+});
 describe('one rating authority',()=>{
   it('counts voters separately per field and uses equal-weight medians and normalized means',()=>{
     const votes=[vote(1,'6A',0),vote(2,'6B',1),vote(3,'6B',2),vote(4,'6B+',3),vote(5,'6C',3),vote(6,'6C',null)];

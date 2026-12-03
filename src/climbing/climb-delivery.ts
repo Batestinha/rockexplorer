@@ -125,6 +125,10 @@ export const RockSuiteClimbDeliverySchema=z.object({
       if(!['SECTOR','AREA','REGION'].includes(parsed.data.kind)||input.aliases.length||input.replaces.length||input.evidenceIds.length)
         issue('Existing context references cannot assert source claims or aliases');
     }else if(!parsed.data.sources.some(s=>s.sourceId===delivery.sourceId))issue('Each record must retain its source identity');
+    for(const reading of delivery.operation==='UPSERT'?parsed.data.information?.gradeReadings??[]:[]){
+      if(reading.sourceId!==delivery.sourceId||!reading.evidenceIds?.length||
+        reading.evidenceIds.some(id=>!input.evidenceIds.includes(id)))issue('A printed grade must cite its own record’s source evidence');
+    }
     if(records.has(input.id))issue('Duplicate RockSuite Record');records.set(input.id,parsed.data);
     if(new Set(input.replaces.map(r=>r.key)).size!==input.replaces.length||input.replaces.some(r=>!replacementKey(r.key,delivery.sourceId)||r.key==='rocksuite:'+delivery.sourceId+':'+input.id))
       issue('Only this source can replace its own previous contributions');

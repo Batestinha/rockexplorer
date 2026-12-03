@@ -102,6 +102,19 @@ describe('record panel rendering',()=>{
     const html=pt(<RecordDetails view={index.item(route.id)!.view!} section="details" imageUrl={()=>undefined}/>);
     for(const text of ['Classificações do guia','Estilo','Adventure','Tipo','Multipitch','Follow the crack.'])expect(html).toContain(text);
   });
+  it('shows exact table and caption grades with their source in Details',()=>{
+    const table='V+V+, 6c+?/A0,  6a?',caption='V+, 6c+?/A0, 6a?';
+    const route={...record('grade-route','ROUTE'),roped:emptyRopedClimb(),
+      sources:[{sourceId:'guide',subjectId:'route',title:'Publisher Guide',url:'https://guide.test/route'}],
+      information:{schemaVersion:1 as const,gradeReadings:[
+        {id:'table',kind:'TABLE' as const,text:table,sourceId:'guide',evidenceIds:['table-proof']},
+        {id:'caption',kind:'PHOTO_CAPTION' as const,text:caption,sourceId:'guide',evidenceIds:['caption-proof']},
+      ]}};
+    const index=new ClimbingExplorerIndex([{record:ClimbingRecordSchema.parse(route),updatedAt:'2026-11-20T00:00:00.000Z'}],new Map(),'1');
+    const html=pt(<RecordDetails view={index.item(route.id)!.view!} section="details" imageUrl={()=>undefined}/>);
+    for(const text of ['Graduações no guia','Tabela do guia','Legenda da fotografia',table,caption,'https://guide.test/route','Publisher Guide'])
+      expect(html).toContain(text);
+  });
   it('a climb\'s Topo shows its description beside the topo, and Details does not repeat it',()=>{
     expect(pt(<RecordDetails view={view('on-topo')} imageUrl={()=>undefined}/>)).toContain('Start on the low rail.');
     expect(pt(<RecordDetails view={view('on-topo')} section="details" imageUrl={()=>undefined}/>)).not.toContain('Start on the low rail.');
