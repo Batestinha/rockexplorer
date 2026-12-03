@@ -92,6 +92,16 @@ describe('record panel rendering',()=>{
     expect(html).toContain('Aberta por Yolanda Safont, Paulo Roxo em 24/04/1999');
     expect(html.match(/24\/04\/1999/gu)).toHaveLength(1);
   });
+  it('shows original guide classifications separately in a route’s Details',()=>{
+    const route={...record('guide-route','ROUTE'),description:'Follow the crack.',
+      roped:emptyRopedClimb(),information:{schemaVersion:1 as const,classifications:[
+        {id:'style',kind:'STYLE' as const,text:'Adventure',sourceId:'guide',evidenceIds:['style-reading']},
+        {id:'type',kind:'TYPE' as const,text:'Multipitch',sourceId:'guide',evidenceIds:['type-reading']},
+      ]}};
+    const index=new ClimbingExplorerIndex([{record:ClimbingRecordSchema.parse(route),updatedAt:'2026-11-20T00:00:00.000Z'}],new Map(),'1');
+    const html=pt(<RecordDetails view={index.item(route.id)!.view!} section="details" imageUrl={()=>undefined}/>);
+    for(const text of ['Classificações do guia','Estilo','Adventure','Tipo','Multipitch','Follow the crack.'])expect(html).toContain(text);
+  });
   it('a climb\'s Topo shows its description beside the topo, and Details does not repeat it',()=>{
     expect(pt(<RecordDetails view={view('on-topo')} imageUrl={()=>undefined}/>)).toContain('Start on the low rail.');
     expect(pt(<RecordDetails view={view('on-topo')} section="details" imageUrl={()=>undefined}/>)).not.toContain('Start on the low rail.');

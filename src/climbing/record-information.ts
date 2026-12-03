@@ -37,6 +37,11 @@ export const DescentInstructionSchema=entry.extend({
   kind:z.enum(['DOWNCLIMB','WALK','RAPPEL','LOWER_OFF']).optional(),
   lengthMetres:z.number().finite().positive().max(100000).optional(),
 }).strict();
+/** A publisher's category is a source statement, independent of protection and pitch structure. */
+export const SourceClassificationSchema=entry.extend({
+  kind:z.enum(['STYLE','TYPE']),
+  text:z.string().trim().min(1).max(240),
+}).strict();
 const entries=<T extends z.ZodType<{id:string}>>(schema:T)=>z.array(schema).max(64)
   .refine(values=>new Set(values.map(v=>v.id)).size===values.length,'Each entry has a unique stable identity');
 /** Optional additions preserve old serialized records. These are assembled
@@ -44,13 +49,15 @@ const entries=<T extends z.ZodType<{id:string}>>(schema:T)=>z.array(schema).max(
 export const RecordInformationSchema=z.object({schemaVersion:z.literal(1),
   accessRules:entries(AccessRuleSchema).optional(),history:entries(HistoryEventSchema).optional(),
   equipment:entries(EquipmentConditionSchema).optional(),descents:entries(DescentInstructionSchema).optional(),
+  classifications:entries(SourceClassificationSchema).optional(),
 }).strict();
 export type RecordInformation=z.infer<typeof RecordInformationSchema>;
 export type RecordInformationField=Exclude<keyof RecordInformation,'schemaVersion'>;
-export const INFORMATION_FIELDS=['accessRules','history','equipment','descents'] as const;
+export const INFORMATION_FIELDS=['accessRules','history','equipment','descents','classifications'] as const;
 export const INFORMATION_SUBJECTS={
   accessRules:['REGION','AREA','SECTOR','BOULDER','CLIFF','PROBLEM','ROUTE','PITCH','PARKING','APPROACH','PATH_SEGMENT','CLIMBING_FACILITY'],
   history:['PROBLEM','ROUTE','PITCH'],equipment:['ROUTE','PITCH'],descents:['BOULDER','CLIFF','PROBLEM','ROUTE','PITCH'],
+  classifications:['PROBLEM','ROUTE','PITCH'],
 } as const;
 export function informationAppliesTo(field:RecordInformationField,kind:string):boolean{
   return (INFORMATION_SUBJECTS[field] as readonly string[]).includes(kind);
@@ -58,4 +65,8 @@ export function informationAppliesTo(field:RecordInformationField,kind:string):b
 export function assertRecordInformation(kind:string,value:RecordInformation|undefined):void{
   for(const key of INFORMATION_FIELDS)if(value?.[key]?.length&&!informationAppliesTo(key,kind))
     throw new Error(`${key} does not apply to ${kind}`);
+}
+
+export function sourceStatesMultipitch(information:RecordInformation|undefined):boolean{
+  return information?.classifications?.some(entry=>entry.kind==='TYPE'&&/^multi[ -]?pitch$/iu.test(entry.text))??false;
 }

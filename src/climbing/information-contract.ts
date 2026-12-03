@@ -1,4 +1,4 @@
-import {INFORMATION_SUBJECTS} from './record-information.js';
+import {INFORMATION_FIELDS,INFORMATION_SUBJECTS} from './record-information.js';
 
 /** JSON Schema cannot compare sibling values or enforce identity uniqueness.
  * Producers interpret these owner-controlled rules after JSON validation.
@@ -7,7 +7,7 @@ export const INFORMATION_CONTRACT={schemaVersion:1,contract:'rockexplorer.inform
   appliesTo:INFORMATION_SUBJECTS,
   rules:[
     {schema:'characteristic',when:{key:'DRYING_TIME'},path:'value.observations[]',operation:'ordered',lower:'minimumHours',upper:'maximumHours'},
-    ...(['accessRules','history','equipment','descents'] as const).map(field=>({schema:'record_information',path:field,operation:'uniqueBy',field:'id'})),
+    ...INFORMATION_FIELDS.map(field=>({schema:'record_information',path:field,operation:'uniqueBy',field:'id'})),
     {schema:'record_information',path:'accessRules[]',operation:'ordered',lower:'validFrom',upper:'validUntil'},
     {schema:'record_information',path:'history[]',operation:'ordered',lower:'from',upper:'until'},
     ...['accessRules[].validFrom','accessRules[].validUntil','history[].from','history[].until'].map(path=>({schema:'record_information',path,operation:'calendarDate'})),
@@ -45,6 +45,14 @@ export const INFORMATION_PARITY_FIXTURES=[
   {name:'boulder descent',kind:'BOULDER',field:'record_information',value:info('descents',[{id:'descent',kind:'DOWNCLIMB',text:'Destrepe pela placa do lado direito.'}]),valid:true},
   {name:'descent narrative without inferred mode',kind:'BOULDER',field:'record_information',value:info('descents',[{id:'descent',text:'Descent on the right.'}]),valid:true},
   {name:'descent is not parking information',kind:'PARKING',field:'record_information',value:info('descents',[{id:'descent',kind:'DOWNCLIMB',text:'Destrepe pela placa do lado direito.'}]),valid:false},
+  {name:'printed route style and type are separate statements',kind:'ROUTE',field:'record_information',
+    value:info('classifications',[{id:'style',kind:'STYLE',text:'Adventure'},{id:'type',kind:'TYPE',text:'Multipitch'}]),valid:true},
+  {name:'printed boulder style',kind:'PROBLEM',field:'record_information',
+    value:info('classifications',[{id:'style',kind:'STYLE',text:'Boulder'}]),valid:true},
+  {name:'climb classifications do not apply to sectors',kind:'SECTOR',field:'record_information',
+    value:info('classifications',[{id:'style',kind:'STYLE',text:'Aid'}]),valid:false},
+  {name:'classification cannot assert protection',kind:'ROUTE',field:'record_information',
+    value:info('classifications',[{id:'style',kind:'STYLE',text:'Adventure',protectionStyle:'TRAD'}]),valid:false},
   {name:'impossible dated event',kind:'ROUTE',field:'record_information',value:info('history',[{id:'event',kind:'OPENED',text:'Opened.',from:'2025-02-29'}]),valid:false},
   {name:'landing rating remains unchanged',kind:'PROBLEM',field:'characteristic',value:{schemaVersion:1,evidence:'Guide',key:'LANDING',valueSchemaVersion:1,value:{stars:2}},valid:true},
   {name:'no landing narrative extension',kind:'PROBLEM',field:'characteristic',value:{schemaVersion:1,evidence:'Guide',key:'LANDING',valueSchemaVersion:1,value:{stars:2,terrain:'rocks'}},valid:false},

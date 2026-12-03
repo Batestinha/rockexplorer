@@ -15,8 +15,8 @@ export const ACCESS_CHARACTERISTICS:readonly CharacteristicKey[]=['DRYING_TIME',
 /** How a place is reached: shown with a sector's approaches, and with every other record's details. */
 export const APPROACH_CHARACTERISTICS:readonly CharacteristicKey[]=['APPROACH_STEEPNESS','APPROACH_SAFETY','APPROACH_DISTANCE'];
 export const CLIMBING_CHARACTERISTICS:readonly CharacteristicKey[]=['QUALITY','LANDING','HIGHBALL','ROCK_TYPE','WALL_ANGLE','HOLD_TYPES','MOVEMENT_STYLE','MORPHO','ROCK_STABILITY','SIT_START','TRAVERSE','START_POSITION','FINISH_RULE'];
-const headings={accessRules:'Access restrictions and site rules',history:'Ascent and development history',equipment:'Equipment observations',descents:'Descent / Downclimb'};
-const kinds:Record<string,string>={CLOSURE:'Closure',CAPACITY_LIMIT:'Capacity limit',PERMISSION:'Permission',SITE_PRACTICE:'Local practice',FIRST_ASCENT:'First ascent',OPENED:'Opening',EQUIPPED:'Equipping',FIRST_FREE_ASCENT:'First free ascent',REBOLTED:'Rebolting',DEVELOPMENT:'Development',DOWNCLIMB:'Downclimb',WALK:'Walk',RAPPEL:'Rappel',LOWER_OFF:'Lower off',BOLTS:'Bolts',BELAY:'Belay',ANCHOR:'Anchor',OTHER:'Other equipment'};
+const headings={accessRules:'Access restrictions and site rules',history:'Ascent and development history',equipment:'Equipment observations',descents:'Descent / Downclimb',classifications:'Guide classifications'};
+const kinds:Record<string,string>={CLOSURE:'Closure',CAPACITY_LIMIT:'Capacity limit',PERMISSION:'Permission',SITE_PRACTICE:'Local practice',FIRST_ASCENT:'First ascent',OPENED:'Opening',EQUIPPED:'Equipping',FIRST_FREE_ASCENT:'First free ascent',REBOLTED:'Rebolting',DEVELOPMENT:'Development',DOWNCLIMB:'Downclimb',WALK:'Walk',RAPPEL:'Rappel',LOWER_OFF:'Lower off',BOLTS:'Bolts',BELAY:'Belay',ANCHOR:'Anchor',OTHER:'Other equipment',STYLE:'Style',TYPE:'Type'};
 type Basis=z.infer<typeof ObservationBasisSchema>;
 /** A record's characteristics as the shared tags read them; values that no longer parse are left out. */
 export function parseCharacteristicValues(characteristics:unknown):CharacteristicValue[]{
@@ -57,8 +57,8 @@ export function ClimbingInformation({kind,characteristics,information,section,so
  const details=RecordInformationSchema.safeParse(information).data;
  const keys:readonly CharacteristicKey[]=section==='details'?[...CLIMBING_CHARACTERISTICS,...ACCESS_CHARACTERISTICS.filter(key=>!(approachElsewhere&&APPROACH_CHARACTERISTICS.includes(key)))]:
   section==='approach'?APPROACH_CHARACTERISTICS:section==='climbing'?CLIMBING_CHARACTERISTICS:section==='access'?ACCESS_CHARACTERISTICS:section==='sources'?values.map(v=>v.key):[];
- const fields:RecordInformationField[]=section==='details'?['equipment','descents',...(approachElsewhere?[]:['accessRules' as const])]:section==='approach'?['accessRules']:
-  section==='climbing'?['equipment','descents']:section==='access'?['accessRules']:section==='history'?['history']:['accessRules','history','equipment','descents'];
+ const fields:RecordInformationField[]=section==='details'?['classifications','equipment','descents',...(approachElsewhere?[]:['accessRules' as const])]:section==='approach'?['accessRules']:
+  section==='climbing'?['equipment','descents']:section==='access'?['accessRules']:section==='history'?['history']:['accessRules','history','equipment','descents','classifications'];
  const enumLabel=(value:string)=>t(value.toLowerCase().replaceAll('_',' '));
  const qualifications=(entry:Basis)=>{
   const value=entry as Basis&Record<string,unknown>,parts:string[]=[];
