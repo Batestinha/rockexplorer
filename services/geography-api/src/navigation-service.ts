@@ -135,7 +135,7 @@ export class NavigationService {
       throw unavailable(error,'route_unavailable');
     }
     const first=value.shape[0]!,last=value.shape.at(-1)!,legFrom=approachMetres(from,first),legTo=approachMetres(last,to);
-    if(legFrom>ROUTE_STUB_MAX_METRES+.5||legTo>ROUTE_STUB_MAX_METRES+.5)return undefined;
+    if(legFrom>ROUTE_STUB_MAX_METRES||legTo>ROUTE_STUB_MAX_METRES)return undefined;
     const stubs={from:legFrom>ROUTE_ENDPOINT_RADIUS_METRES?legFrom:0,to:legTo>ROUTE_ENDPOINT_RADIUS_METRES?legTo:0};
     const coordinates=[...(same(first,from)?[]:[from]),...value.shape,...(same(last,to)?[]:[to])];
     const straight=approachMetres(from,to),routeMetres=value.metres+legFrom+legTo;
