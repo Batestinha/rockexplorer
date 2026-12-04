@@ -15,7 +15,7 @@ export function ClimbDeliveryDetails({name,details,media,imageUrl,sources,nameKn
   if(!parsed.success)return null;
   const value=parsed.data,labels={name:'Name',photograph:'Rock photograph',line:'Drawn line',location:'Precise or estimated position',sector:'Sector',area:'Area',region:'Region'};
   const credits=z.array(SourceReferenceSchema).safeParse(sources);
-  const omissions=value.omissions.filter(o=>o.element==='name'?!nameKnown:o.element==='location'?!locationKnown:o.element==='photograph'?!media.some(m=>m.kind==='PHOTO'&&m.sha256):o.element==='line'?!lineKnown&&!value.drawings.some(d=>media.some(m=>m.kind==='PHOTO'&&m.id===d.photoId&&m.sha256===d.photoSha256)):!value[`${o.element}Id`]);
+  const omissions=value.omissions.filter(o=>o.element==='name'?!nameKnown:o.element==='location'?!locationKnown:o.element==='photograph'?!media.some(m=>m.kind==='PHOTO'&&!m.documentaryPhoto&&m.sha256):o.element==='line'?!lineKnown&&!value.drawings.some(d=>media.some(m=>m.kind==='PHOTO'&&m.id===d.photoId&&m.sha256===d.photoSha256)):!value[`${o.element}Id`]);
   return <section aria-label={t('Imported climb')}>
     {value.locationHint?<p><strong>{t('Source whereabouts')}</strong>: {value.locationHint.description}</p>:null}
     {omissions.length?<Alert type="info" message={t('Imported with missing information')} description={<ul>

@@ -77,7 +77,7 @@ export const ClimbApprovalReferenceSchema=z.object({requestId:Uuid,authorization
 }).strict();
 export function missingClimbElements(record:ClimbingRecord):ClimbElement[]{
   const details=record.climb;
-  const photos=record.media.filter(m=>m.kind==='PHOTO'&&m.status==='READY'&&m.sha256);
+  const photos=record.media.filter(m=>m.kind==='PHOTO'&&!m.documentaryPhoto&&m.status==='READY'&&m.sha256);
   const line=details?.drawings.some(d=>photos.some(p=>p.id===d.photoId&&p.sha256===d.photoSha256))||record.media.some(m=>m.kind==='TOPO'&&m.status==='READY'&&m.presentation?.sha256===m.sha256&&m.presentation?.routes.some(r=>r.problemId===record.id&&r.labelDrawn)&&photos.some(p=>p.id===m.presentation!.photoId||p.assetId===m.presentation!.photoId));
   return [
     ...(!record.name?['name' as const]:[]),
@@ -283,7 +283,7 @@ export function validateCurrentClimbDelivery(raw:unknown):RockSuiteClimbDelivery
     'climb_missing_element_unverified');
   require(hasClimbLocation(record),'climb_whereabouts_required');
   const approaches=delivery.records.filter(r=>r.fields.kind==='APPROACH'&&r.fields.approachClassification).map(r=>r.id).sort();
-  for(const {id,fields:r,referenceRevision,assertedFields} of delivery.records){
+  for(const {id,fields:r,referenceRevision,assertedFields,evidenceIds} of delivery.records){
     if(referenceRevision!==undefined)continue;
     // A parking the guide only draws keeps its drawing as evidence (user 2026-11-20). A served-by contribution
     // (servesParkingOnly) copies the printed parking's position and states none of it.
@@ -378,6 +378,12 @@ export function validateCurrentClimbDelivery(raw:unknown):RockSuiteClimbDelivery
     for(const media of r.media)if(media.kind==='GUIDE_DRAWING')
       require(media.source?.sourceId===delivery.sourceId&&delivery.sources.some(s=>s.sourceDocumentId===media.source?.sourceDocumentId),'guide_drawing_source_binding');
     for(const media of r.media)if(media.kind==='PHOTO'){
+      if(media.documentaryPhoto){
+        const citation=media.documentaryPhoto;
+        require(id===delivery.climbId&&citation.sourceId===delivery.sourceId&&citation.sourceDocumentId===delivery.sourceDocumentId&&
+          evidenceIds.includes(citation.evidenceId),'documentary_photo_source_binding');
+        continue;
+      }
       if(media.imageView?.role==='ORIGINAL'){
         require(media.sha256===media.imageView.originalSha256,'original_topo_binding');
         require(!climb.climb?.drawings.some(d=>d.photoId===media.id),'original_topo_cannot_receive_overlay');

@@ -199,6 +199,7 @@ export function setSketchParkingEstimates(enabled:boolean){sketchParkingEstimate
 export function guideMapPage(media:{kind:string;source?:{mapId:string;page:number;role:string}|null|undefined}){
   return media.kind==='SOURCE_MAP'&&media.source?media.source.mapId+'\0'+media.source.page+'\0'+media.source.role:undefined;
 }
+const sourceOwnedMedia=(media:ClimbingRecord['media'][number])=>media.kind==='GUIDE_DRAWING'||Boolean(media.documentaryPhoto);
 export function resolveRecordState(state:RecordState):ClimbingRecord{
   const current=state.contributions.filter(c=>!c.withdrawn).sort((a,b)=>a.key.localeCompare(b.key));
   // A served-by contribution (servesParkingOnly) never resolves a field: it only adds its sectors and credit below.
@@ -220,12 +221,11 @@ export function resolveRecordState(state:RecordState):ClimbingRecord{
     ...(!stated.spatial.point&&!stated.spatial.footprint&&state.derivations?.spatial?{spatial:state.derivations.spatial}:{}),
   }:{...stated,...state.derivations};
   const fields=RecordFieldsSchema.parse({...base,...completed,...state.corrections});
-  // Guide drawings stay their sources' even under a person's media correction: the source's current drawings, each with
-  // the person's visibility choice for the same media id (a producer's TOPO→GUIDE_DRAWING replacement is a media change).
+  // A media correction can choose visibility without replacing the source's current illustrations or documentary photos.
   if(Object.hasOwn(state.corrections,'media')&&stated){
-    const chosen=new Map((state.corrections.media??[]).filter(m=>m.kind==='GUIDE_DRAWING'&&m.visibility).map(m=>[m.id,m.visibility]));
-    fields.media=[...fields.media.filter(m=>m.kind!=='GUIDE_DRAWING'),
-      ...stated.media.filter(m=>m.kind==='GUIDE_DRAWING').map(m=>chosen.has(m.id)?{...m,visibility:chosen.get(m.id)}:m)];
+    const chosen=new Map((state.corrections.media??[]).filter(m=>sourceOwnedMedia(m)&&m.visibility).map(m=>[m.id,m.visibility]));
+    fields.media=[...fields.media.filter(m=>!sourceOwnedMedia(m)),
+      ...stated.media.filter(sourceOwnedMedia).map(m=>chosen.has(m.id)?{...m,visibility:chosen.get(m.id)}:m)];
   }
   if(state.facilityCorrections&&state.corrections.facility&&stated?.facility)
     fields.facility=correctedFacility(stated.facility,state.corrections.facility,state.facilityCorrections);
@@ -375,6 +375,8 @@ export function resolveClimbingGrade<T extends RecordFields>(fields:T):T{
   const next={...fields,grade:fields.kind==='PROBLEM'?normalizeGrade(fields.grade):fields.grade};delete next.gradeConversion;return next;
 }
 export function newHumanRecord(record:ClimbingRecord):RecordState{
+  if(record.media.some(m=>m.documentaryPhoto))
+    throw new CoreConflict('DELIVERY_CONFLICT','Only a source contribution can add a documentary photograph');
   if(record.ratings||record.sourceResolution||record.media.some(m=>m.publication)||record.characteristics.some(value=>value.key==='QUALITY'))
     throw new CoreConflict('DELIVERY_CONFLICT','Quality and consensus are resolved by the owner from sources and eligible votes');
   const parsed=ClimbingRecordSchema.parse(record),{id:_id,revision:_revision,visibility:_visibility,review:_review,...fields}=parsed;
@@ -607,6 +609,9 @@ export function editRecord(state:RecordState,input:Edit,verifiedMedia:readonly C
   const drawings=(media:readonly ClimbingRecord['media'][number][])=>canonicalValue(media.filter(m=>m.kind==='GUIDE_DRAWING').map(protectedMedia).sort());
   if(edit.patch.media&&drawings(edit.patch.media)!==drawings(shown.media))
     throw new CoreConflict('DELIVERY_CONFLICT','A guide drawing is the guide\'s original: it cannot be added, changed or removed');
+  const documentary=(media:readonly ClimbingRecord['media'][number][])=>canonicalValue(media.filter(m=>m.documentaryPhoto).map(protectedMedia).sort());
+  if(edit.patch.media&&documentary(edit.patch.media)!==documentary(shown.media))
+    throw new CoreConflict('DELIVERY_CONFLICT','Only a source contribution can add, change or remove a documentary photograph');
   if((Object.hasOwn(edit.patch,'grade')||edit.reset.includes('grade'))&&
     (!state.createdByHuman||state.ratingAuthority?.gradeEverEstablished))
     throw new CoreConflict('DELIVERY_CONFLICT','Only a RockDev-created starting grade can be edited before consensus');
