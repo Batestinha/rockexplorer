@@ -3,7 +3,7 @@ import {CONTAINER_DEFINITIONS} from './container-definitions.js';
 import {DiscoveryOriginSchema} from './discovery-provenance.js';
 import {SearchAreaDetailsSchema} from './place-domain.js';
 import {CharacteristicMutationValueSchema,characteristicReferences} from './characteristics.js';
-import {RecordInformationSchema,INFORMATION_FIELDS,informationAppliesTo} from './record-information.js';
+import {RecordInformationSchema,recordInformationIssues} from './record-information.js';
 import {TopoPresentationSchema} from '../model.js';
 import {ApproachSectionSchema,joinApproachCoordinates,segmentWalk} from './approach-network.js';
 import {CoordinateSchema,PointSchema} from './source-common.js';
@@ -338,8 +338,7 @@ export const ClimbingRecordSchema=z.object({
   if(record.grouping&&!['REGION','AREA','SECTOR','BOULDER','CLIFF'].includes(record.kind))issue('Only grouped climbing places carry grouping metadata');
   if(record.grouping?.nameComponents.length&&!['REGION','AREA','SECTOR'].includes(record.kind))issue('Only containers retain combined names');
   if(new Set(record.characteristics.map(c=>c.key)).size!==record.characteristics.length)issue('Characteristic keys must be unique');
-  for(const field of INFORMATION_FIELDS)if(record.information?.[field]?.length&&!informationAppliesTo(field,record.kind))
-    issue(`${field} does not apply to ${record.kind}`);
+  for(const violation of recordInformationIssues(record.kind,record.information))issue(violation);
   for(const media of record.media)if(media.presentation?.routes.some(route=>!media.problemIds.includes(route.problemId)))
     issue('Topo routes must be included in the media problem references');
   for(const media of record.media)if(media.publication&&(media.kind!=='TOPO'||media.sha256!==media.publication.imageSha256||
