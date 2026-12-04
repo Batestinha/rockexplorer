@@ -30,6 +30,7 @@ import {placeCreationRecord} from '../../../dist/climbing/place-command.js';
 import {AccessCommandSchema} from '../../../dist/climbing/access-command.js';
 import {RockdevSharedApproachError} from '../../../dist/climbing/access-errors.js';
 import {SourceIdParamSchema} from './corrected-positions.js';
+import {PublicAppearanceRequest,PublicAppearanceChanged} from './public-appearance-cuts.js';
 import {ApproachNetworkUnavailable,type ImportApproachNetwork} from './approach-network-client.js';
 import {CommunityVoteEventV1Schema,ConsensusHistoryEventV1Schema} from '../../../dist/climbing/ratings.js';
 
@@ -51,6 +52,7 @@ export function createClimbingServer(input:{store:CoreStore;authorization:Author
   mediaProof?:MediaProofProvider;
   climbIntake?:Pick<ClimbLedger,'receive'|'receipt'>&Partial<Pick<ClimbLedger,'stagePage'|'commitPages'>>;
   approachEvidence?:Pick<ImportApproachNetwork,'evidence'>;
+  publicAppearance?:Pick<ClimbingStore,'publicAppearanceCuts'>;
   /** Rockingest-fed climbing facilities (rocksuite.facility-contribution.v1). */
   facilityIntake?:Pick<FacilityLedger,'receive'|'receipt'|'snapshot'>;
   /** Producer announcements (rocksuite.climb-obsolete.v1). Absent while obsolete records are off: the route answers 503. */
@@ -221,6 +223,17 @@ export function createClimbingServer(input:{store:CoreStore;authorization:Author
     server.post(path,{onRequest:producerRequest('rockingest')},async(_request,reply)=>reply.code(410).send({error:'raw_fact_delivery_retired'}));
   if(input.climbIntake)server.post('/v1/climbing/climb-deliveries',{bodyLimit:8*1024*1024,onRequest:producerRequest('rockingest')},
     async request=>input.climbIntake!.receive(request.body));
+  if(input.publicAppearance)server.post('/v1/climbing/sources/:sourceId/public-appearance-cuts',
+    {bodyLimit:64*1024,onRequest:producerRequest('rockingest')},async(request,reply)=>{
+      const {sourceId}=z.object({sourceId:z.string().uuid()}).strict().parse(request.params);
+      const query=PublicAppearanceRequest.parse(request.body);
+      reply.header('Cache-Control','no-store');
+      try{return await input.publicAppearance!.publicAppearanceCuts(sourceId,query);}
+      catch(error){
+        if(error instanceof PublicAppearanceChanged)return reply.code(503).send({error:'public_appearance_epoch_changed'});
+        throw error;
+      }
+    });
   if(input.climbIntake)server.get('/v1/climbing/climb-deliveries/:id/receipt',{onRequest:producerRequest('rockingest')},async(request,reply)=>{
     const {id}=z.object({id:z.string().uuid()}).strict().parse(request.params);
     const {payloadSha256}=z.object({payloadSha256:z.string().regex(/^[a-f0-9]{64}$/u)}).strict().parse(request.query);

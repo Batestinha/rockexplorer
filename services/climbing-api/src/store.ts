@@ -21,6 +21,7 @@ import {RecordStateSchema,ContributionSchema,contribute,markProducerUpdate,clear
   MergeSchema,ClimbingCommandBatchSchema,mergeRecordStates,replaceRecordReferences,resolveRecordState,type Merge,type Contribution,type Edit,type Observe,type RecordState,type ClimbingCommandBatch} from '../../../dist/climbing/record-state.js';
 import {learningSupport} from '../../../dist/climbing/learning.js';
 import {ClimbingExplorerIndex} from '../../../dist/climbing/explorer.js';
+import {publicAppearanceCard,PublicAppearanceChanged,type AppearanceRequest} from './public-appearance-cuts.js';
 import {editorMembership,editorOverlay,editorOutlines,type EditorScope} from '../../../dist/climbing/editor-scope.js';
 import {ClimbingEvidenceSchema} from '../../../dist/climbing/evidence.js';
 import {canonicalHash} from './canonical-hash.js';
@@ -352,9 +353,44 @@ export class ClimbingStore{
         ...(record.presentation?{presentation:{...record.presentation,mediaOrder:record.presentation.mediaOrder.filter(id=>ids.has(id))}}:{})};
     });
   }
+  async publicAppearanceCuts(sourceId:string, request:AppearanceRequest){
+    const audiences=['PUBLIC'] as const;
+    const index=await this.explorer(audiences,false,false);
+    const client=await this.pool.connect();
+    try{
+      await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+      await client.query("SET LOCAL statement_timeout='15s'");
+      const sequence=(await client.query('SELECT coalesce(max(sequence),0)::text sequence FROM climbing.changes')).rows[0].sequence as string;
+      if(index.revision!==this.explorerRevision(sequence,audiences,false))throw new PublicAppearanceChanged();
+      const {rows}=await client.query(`SELECT d.id,d.idempotency_key,d.climb_id,d.revision,d.revision_id,d.payload_sha256,
+        jsonb_path_query_array(d.payload,'$.records[*] ? (@.id == $id).fields.sources[*]',jsonb_build_object('id',d.climb_id)) sources
+        FROM climbing.climb_deliveries d JOIN climbing.climb_heads h ON h.revision_id=d.revision_id
+          AND h.source_id=d.source_id AND h.climb_id=d.climb_id AND h.revision=d.revision
+        WHERE h.operation='UPSERT' AND d.source_id=$1 AND d.idempotency_key=ANY($2::uuid[])
+          AND d.payload->>'sourceDocumentId'=$3 AND d.payload->>'sourceSha256'=$4 AND d.payload->>'operation'='UPSERT'`,
+      [sourceId,request.targets.map(t=>t.idempotencyKey),request.sourceDocumentId,request.sourceSha256]);
+      const current=new Map(rows.map(row=>[row.idempotency_key,row]));
+      const targets=request.targets.map(target=>{
+        const row=current.get(target.idempotencyKey);
+        const subjects=new Set(row?.sources.filter((s:{sourceId:string})=>s.sourceId===sourceId)
+          .map((s:{subjectId:string})=>s.subjectId));
+        const result=row&&row.climb_id===target.climbId&&row.id===target.receiptId&&row.revision_id===target.revisionId&&
+          Number(row.revision)===target.revision&&row.payload_sha256===target.payloadSha256&&
+          subjects.size===1&&subjects.has(target.subjectId)?
+          publicAppearanceCard(index.item(target.climbId),sourceId,request.sourceDocumentId,target):
+          {status:'delivery_not_current' as const};
+        return {target,...result};
+      });
+      await client.query('COMMIT');
+      return {schemaVersion:1,sourceId,sourceDocumentId:request.sourceDocumentId,sourceSha256:request.sourceSha256,targets};
+    }catch(error){await client.query('ROLLBACK').catch(()=>undefined);throw error;}finally{client.release();}
+  }
+  private explorerRevision(sequence:string,visibilities:readonly Visibility[],includeArchived:EditorScope){
+    return canonicalHash({sequence,visibilities:[...visibilities].sort(),includeArchived,projection:'source-attribution-v1'});
+  }
   /** Counts, paths, aliases, media and access all come from one authorized
    * snapshot. Application-side pagination cannot race a visibility change. */
-  async explorer(visibilities:readonly Visibility[],includeArchived:EditorScope=false):Promise<ClimbingExplorerIndex>{
+  async explorer(visibilities:readonly Visibility[],includeArchived:EditorScope=false,allowServiceStaleness=true):Promise<ClimbingExplorerIndex>{
     // Authorization still runs for every request. Reuse only an identical audience/archive projection at the exact
     // committed owner epoch, and share concurrent builds so opening several widgets cannot multiply it. A request
     // waiting for a shared build holds no connection: only the build does, so a burst cannot drain the pool.
@@ -366,9 +402,9 @@ export class ClimbingStore{
     // full snapshots building at once while deliveries advanced the epoch.
     if(cached&&!cached.settled&&cached.sequence!==sequence){
       try{await cached.value;}catch(error){if(this.explorerCache.get(scope)===cached)this.explorerCache.delete(scope);throw error;}
-      return this.explorer(visibilities,includeArchived);
+      return this.explorer(visibilities,includeArchived,allowServiceStaleness);
     }
-    if(cached&&cached.sequence!==sequence&&cached.settled&&Date.now()-cached.builtAt<ClimbingStore.SERVICE_STALENESS_MS&&
+    if(allowServiceStaleness&&cached&&cached.sequence!==sequence&&cached.settled&&Date.now()-cached.builtAt<ClimbingStore.SERVICE_STALENESS_MS&&
       !(await this.pool.query(`SELECT EXISTS(SELECT 1 FROM climbing.changes WHERE sequence>$1::bigint AND sequence<=$2::bigint
         AND (actor NOT LIKE 'service:%' OR actor='service:rockdb-community')) human`,[cached.sequence,sequence])).rows[0].human)
       return cached.value;
@@ -428,7 +464,7 @@ export class ClimbingStore{
       if(aliases.length>250000)throw Error('Climbing explorer aliases exceed their bound');
       // An eviction must change the snapshot token even when its last readable
       // record has disappeared. This is an opaque owner epoch, not a count.
-      const revision=canonicalHash({sequence,visibilities:[...visibilities].sort(),includeArchived,projection:'source-attribution-v1'});
+      const revision=this.explorerRevision(sequence,visibilities,includeArchived);
       return new ClimbingExplorerIndex(projected.map((record,i)=>({record,updatedAt:new Date(rows[i]!.updated_at).toISOString(),
         createdByHuman:rows[i]!.created_by_human,humanEdited:rows[i]!.human_edited,
         // Withdrawal stops a claim from supplying facts; it does not erase a

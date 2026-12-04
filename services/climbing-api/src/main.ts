@@ -81,6 +81,7 @@ try{
   const budget=responseCacheBudget(process.env),responseCache=new ByteBudgetCache(budget.bytes,budget.entryBytes);
   const server=createClimbingServer({store,ready,tls,responseCache,...(obsolete?{climbObsolete:store}:{}),
     ...(approachNetwork?{approachEvidence:approachNetwork}:{}),
+    ...(process.env.CLIMBING_PUBLIC_APPEARANCE_CUTS==='1'?{publicAppearance:store}:{}),
     mediaProof:new HttpMediaProof(mediaProviders),
     clients:ClientsSchema.parse(JSON.parse(await privateFile('CLIMBING_CLIENTS_FILE'))),
     ...(process.env.CLIMBING_MAINTENANCE_CLIENTS_FILE?{maintenanceClients:MaintenanceClientsSchema.parse(JSON.parse(await privateFile('CLIMBING_MAINTENANCE_CLIENTS_FILE')))}:{}),
