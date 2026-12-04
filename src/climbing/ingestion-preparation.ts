@@ -6,6 +6,11 @@ const Evidence=z.array(Id).min(1).max(4096);
 /** Producer decisions are retained data. The owner never recreates them on read. */
 export const SourceAbsenceSchema=z.object({reason:z.string().trim().min(1).max(2000),
   sourceDocumentId:z.string().uuid(),sourceSha256:Sha,assessmentId:z.string().uuid(),evidenceSha256:Sha}).strict();
+export type SectorSourceAccessOmission={kind:'PARKING_AND_APPROACH_NOT_STATED';sourceSubjectId:string;
+  wholeSourceEvidenceSha256:string;assessment:z.infer<typeof SourceAbsenceSchema>};
+const SectorSourceAccessOmissionSchema:z.ZodType<SectorSourceAccessOmission>=z.object({
+  kind:z.literal('PARKING_AND_APPROACH_NOT_STATED'),sourceSubjectId:z.string().uuid(),
+  wholeSourceEvidenceSha256:Sha,assessment:SourceAbsenceSchema}).strict();
 /** Source grouping/maps are evidence. `boundary` describes the retained source
  * observation only; canonical container geometry is derived from children. */
 export const ContainerPreparationSchema=z.object({schemaVersion:z.literal(1),neighbourEvidenceIds:Evidence,
@@ -15,7 +20,9 @@ export const ContainerPreparationSchema=z.object({schemaVersion:z.literal(1),nei
     z.object({status:z.literal('ABSENT'),assessment:SourceAbsenceSchema}).strict(),
   ]),
   access:z.object({complete:z.boolean(),parkingIds:z.array(Id).max(256),approachIds:z.array(Id).max(256),
-    missing:z.array(z.enum(['parking','approach','parking_connection','sector_border'])).max(4)}).strict().optional(),
+    missing:z.array(z.enum(['parking','approach','parking_connection','sector_border'])).max(4),
+    // This edition gives neither parking nor a walk. Physical access and routing remain open.
+    sourceOmission:SectorSourceAccessOmissionSchema.optional()}).strict().optional(),
 }).strict();
 const Rating=<T extends [string,...string[]]>(values:T)=>z.object({rating:z.enum(values),
   reason:z.string().trim().min(1).max(2000),evidenceIds:Evidence}).strict();

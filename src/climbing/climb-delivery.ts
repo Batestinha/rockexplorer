@@ -310,6 +310,17 @@ export function validateCurrentClimbDelivery(raw:unknown):RockSuiteClimbDelivery
         require(a.complete===(!a.missing.length),'sector_access_completeness_conflict');
         require(a.parkingIds.every(p=>records.get(p)?.kind==='PARKING')&&
           a.approachIds.every(p=>records.get(p)?.kind==='APPROACH'&&records.get(p)?.sectorId===id),'sector_access_references_invalid');
+        if(a.sourceOmission){
+          const omission=a.sourceOmission,sources=r.sources.filter(s=>s.sourceId===delivery.sourceId);
+          require(!r.generated&&!a.complete&&!a.parkingIds.length&&!a.approachIds.length&&!r.approachNotStated&&
+            (['parking','approach','parking_connection'] as const).every(gap=>a.missing.includes(gap))&&
+            ![...records.values()].some(p=>p.kind==='PARKING'&&p.sectorIds.includes(id)||p.kind==='APPROACH'&&p.sectorId===id),
+            'sector_source_access_absence_conflict');
+          require(sources.length===1&&sources[0]!.subjectId===omission.sourceSubjectId&&
+            c.neighbourEvidenceIds.some(e=>evidenceIds.includes(e))&&delivery.approvals.length&&
+            omission.assessment.sourceDocumentId===delivery.sourceDocumentId&&omission.assessment.sourceSha256===delivery.sourceSha256&&
+            delivery.assembly.assessmentIds.includes(omission.assessment.assessmentId),'sector_source_access_absence_unverified');
+        }
         // Rules 6: a source that gives the parking but states no walk (boulders by the lot, Praia da Adraga) is complete
         // with its verified NOT_STATED verdict; the owner computes the walk.
         if(r.approachNotStated)require(r.approachNotStated.evidenceIds.every(e=>evidence.has(e))&&!a.approachIds.length,'approach_not_stated_evidence_required');

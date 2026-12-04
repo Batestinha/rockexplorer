@@ -7,6 +7,39 @@ import {planSourceWithdrawal} from '../src/climbing/source-withdrawal.js';
 import {completeDelivery,preparedDelivery} from './fixtures/climb-delivery.js';
 import {emptySourceFields} from '../services/climbing-api/src/source-record.js';
 describe('current climb preparation gate',()=>{
+ it('retains a source absence on its own sector without asserting a usable access graph',()=>{
+  const p=preparedDelivery(),sector=p.records.find(r=>r.id==='sector')!;
+  const access=sector.fields.container!.access!;
+  const assessment={reason:'The inspected guide gives no parking or approach.',sourceDocumentId:p.sourceDocumentId,
+    sourceSha256:p.sourceSha256,assessmentId:randomUUID(),evidenceSha256:'c'.repeat(64)};
+  const sourceOmission={kind:'PARKING_AND_APPROACH_NOT_STATED' as const,sourceSubjectId:sector.fields.sources[0]!.subjectId,
+    wholeSourceEvidenceSha256:'d'.repeat(64),assessment};
+  p.assembly.assessmentIds.push(assessment.assessmentId);
+  sector.fields.container!.access={...access,sourceOmission};
+  expect(validateCurrentClimbDelivery(p)).toEqual(p);
+  const state=newSourceRecord(sector.id,{key:'rocksuite:'+p.sourceId+':'+sector.id,revision:1,withdrawn:false,
+    fields:sector.fields,claimIds:sector.evidenceIds});
+  expect(state.record.container?.access).toEqual({...access,sourceOmission});
+  for(const incompatible of [
+    {complete:true,missing:[]},
+    {parkingIds:['a-parking']},
+    {approachIds:['a-walk']},
+    {missing:['approach','parking_connection'] as typeof access.missing},
+    {sourceOmission:{...sourceOmission,sourceSubjectId:p.records[1]!.fields.sources[0]!.subjectId}},
+    {sourceOmission:{...sourceOmission,assessment:{...assessment,sourceSha256:'b'.repeat(64)}}},
+    {sourceOmission:{...sourceOmission,assessment:{...assessment,sourceDocumentId:randomUUID()}}},
+    {sourceOmission:{...sourceOmission,assessment:{...assessment,assessmentId:randomUUID()}}},
+  ]){
+    sector.fields.container!.access={...access,sourceOmission,...incompatible};
+    expect(()=>validateCurrentClimbDelivery(p)).toThrow();
+  }
+  sector.fields.container!.access={...access,sourceOmission};
+  sector.fields.approachNotStated={evidenceIds:sector.evidenceIds};
+  expect(()=>validateCurrentClimbDelivery(p)).toThrow('sector_source_access_absence_conflict');
+  delete sector.fields.approachNotStated;
+  sector.fields.container!.access=access;
+  expect(validateCurrentClimbDelivery(p)).toEqual(p);
+ });
  it('decodes history but refuses a new upsert under historical preparation rules',()=>{expect(RockSuiteClimbDeliverySchema.safeParse(completeDelivery()).success).toBe(true);expect(()=>validateCurrentClimbDelivery(completeDelivery())).toThrow('source_contribution_v2_required');});
  it('accepts one climb on its physical rock with verified preparation',()=>{const p=preparedDelivery();expect(validateCurrentClimbDelivery(p)).toEqual(p);assertClimbingGraph(p.records.map(r=>({...r.fields,id:r.id,revision:r.revision})));});
  it('retains original-photo history but never admits it as cleaned display preparation',()=>{
