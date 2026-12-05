@@ -1,3 +1,4 @@
+import {fieldVerification} from './unverified.js';
 import type {ClimbingRecord} from './model.js';
 import {isClimb} from './roped-model.js';
 
@@ -25,7 +26,7 @@ export function recordUnlocated(id:string,records:ReadonlyMap<string,ClimbingRec
     else if(isClimb(r.kind)){
       result=stated(r);
       // Up the parents to the first rock (a pitch sits on its route, the route on its rock).
-      for(let parent=r.parentId?records.get(r.parentId):undefined,steps=0;!result&&parent&&steps<8;parent=parent.parentId?records.get(parent.parentId):undefined,steps++){
+      for(let parent=r.parentId&&!fieldVerification(r,'climb','rockId')?records.get(r.parentId):undefined,steps=0;!result&&parent&&steps<8;parent=parent.parentId?records.get(parent.parentId):undefined,steps++){
         if(ROCKS.has(parent.kind)){result=parent.stage!=='ARCHIVED'&&own(parent);break;}
         if(!isClimb(parent.kind))break;
       }
@@ -39,8 +40,8 @@ export function recordUnlocated(id:string,records:ReadonlyMap<string,ClimbingRec
 /** What an app can tell from one record when the owner did not say (older owner, or its view flag off): a sector-owned
  * climb with no point of its own, or a rock or parking with no point or outline. A container is left unmarked here: its
  * placement depends on its descendants, which only the owner sees whole. */
-export function recordUnlocatedLocally(r:Pick<ClimbingRecord,'kind'|'spatial'|'climb'|'stage'>):boolean{
+export function recordUnlocatedLocally(r:Pick<ClimbingRecord,'kind'|'spatial'|'climb'|'stage'|'verification'>):boolean{
   if(r.stage==='ARCHIVED'||CONTAINERS.has(r.kind))return false;
-  if(isClimb(r.kind))return !stated(r)&&!r.climb?.rockId;
+  if(isClimb(r.kind))return !stated(r)&&(!r.climb?.rockId||Boolean(fieldVerification(r,'climb','rockId')));
   return !own(r);
 }

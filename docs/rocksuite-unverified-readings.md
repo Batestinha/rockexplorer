@@ -1,5 +1,9 @@
 # Unverified readings (plan, 2026-11-20)
 
+Rules 8 add a cited provisional cliff relationship and a separate public pending-review
+disposition under reader-first writer flags. See the [2026-12-05 contract](rocksuite-marked-pending.md)
+for this exception to the historical frozen field list, and for reader and owner requirements.
+
 Status: shape APPROVED by e7 (contract) and 032a79 (RockDB and Rockdev display), 2026-11-20. The markable field list is
 FROZEN after ingestion quality's census (step 0, done). Owner and core side: a2. Implemented in core 2.6.0 (branch
 feat/unverified-readings-20261120); see docs/climbing-core.md, "Unverified readings".

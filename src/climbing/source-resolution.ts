@@ -1,6 +1,7 @@
 import type {RecordFields} from './model.js';
 import {MAX_SOURCE_GRADE_READINGS,type RecordInformation} from './record-information.js';
 import {z} from 'zod';
+import {isCliffPlacementMark,pathKey,statesPath,type StoredUnverifiedReading} from './unverified.js';
 
 /** Publication precision stays intact; an edition year never invents a day. */
 export const PublicationDateSchema=z.string().regex(/^\d{4}(?:-\d{2}(?:-\d{2})?)?$/u).refine(value=>{
@@ -11,7 +12,14 @@ export const PublicationDateSchema=z.string().regex(/^\d{4}(?:-\d{2}(?:-\d{2})?)
 const bounds=(value:string)=>[value.length===4?value+'-01-01':value.length===7?value+'-01':value,
   value.length===4?value+'-12-31':value.length===7?value+'-31':value] as const;
 
-type Claim={key:string;fields:RecordFields;publicationDate?:string|null|undefined;assertedFields?:readonly (keyof RecordFields)[]|undefined};
+type Claim={key:string;fields:RecordFields;publicationDate?:string|null|undefined;assertedFields?:readonly (keyof RecordFields)[]|undefined;
+  markedReview?:{requestId:string}|undefined;unverified?:readonly StoredUnverifiedReading[]|undefined};
+function preference(field:keyof RecordFields,key?:string){
+  const path={field,key};
+  const match=pathKey(path);
+  return (claims:readonly Claim[])=>claims.some(c=>c.markedReview&&c.unverified?.some(mark=>pathKey(mark)===match))?
+    claims.filter(c=>!c.unverified?.some(mark=>pathKey(mark)===match)&&statesPath(c.fields,c.assertedFields,path)):undefined;
+}
 const same=(a:unknown,b:unknown)=>JSON.stringify(a)===JSON.stringify(b);
 /** Owner precedence for climbing facilities (user decision 2026-11-19): the Rockingest-fed contribution
  * (`rocksuite-facility:`) supersedes every other contribution, the reviewed seed included, for each value it states.
@@ -76,13 +84,13 @@ export function resolveSourceFields(claims:readonly Claim[],previous:RecordField
           return v!==undefined&&(c.assertedFields?.includes(key)||v!==null&&v!==''&&v!=='UNKNOWN'&&(!Array.isArray(v)||v.length>0));});
         if(key==='facility'&&Object.hasOwn(ACCUMULATED_FACILITY_PROPERTIES,property)&&entries.length>1){result[property]=accumulate(property,entries);continue;}
         if(key==='information'&&property==='gradeReadings'){result[property]=gradeReadings(entries);continue;}
-        const choice=select(entries,prior?.[property],c=>(c.fields[key] as Record<string,unknown>)[property]);
+        const choice=select(entries,prior?.[property],c=>(c.fields[key] as Record<string,unknown>)[property],preference(key,property));
         if(choice.conflict&&!unresolved.includes(key))unresolved.push(key);
         result[property]=entries.length?choice.value:(candidates[0]!.fields[key] as Record<string,unknown>)[property];
       }
       (fields as Record<string,unknown>)[key]=result;
     }else{
-      const choice=select(candidates,previous[key],c=>c.fields[key]);
+      const choice=select(candidates,previous[key],c=>c.fields[key],preference(key));
       if(choice.conflict)unresolved.push(key);
       (fields as Record<string,unknown>)[key]=choice.value;
       if(key==='line'){
@@ -90,6 +98,17 @@ export function resolveSourceFields(claims:readonly Claim[],previous:RecordField
         if(paired?.fields.pathSections)fields.pathSections=paired.fields.pathSections;
         else delete fields.pathSections;
       }
+    }
+  }
+  // The documented but uncertain relation must never be split across sources. A verified physical relationship
+  // takes precedence, while a verified conflict remains visible in source resolution.
+  if(claims.some(c=>c.markedReview&&c.unverified?.some(isCliffPlacementMark))){
+    const path={field:'climb',key:'rockId'},paired=claims.filter(c=>statesPath(c.fields,c.assertedFields,path));
+    const choice=select(paired,previous.parentId,c=>c.fields.parentId,preference('climb','rockId'));
+    if(choice.selected){
+      fields.parentId=choice.selected.fields.parentId;
+      fields.climb=choice.selected.fields.climb;
+      if(choice.conflict&&!unresolved.includes('parentId'))unresolved.push('parentId');
     }
   }
   // A container's boundary and the record's footprint are one source assertion (2.8.7, e7 2026-11-21: Serra da Freita's
@@ -117,20 +136,24 @@ export function resolveSourceFields(claims:readonly Claim[],previous:RecordField
   fields.characteristics=[...characteristicKeys].flatMap(characteristic=>{
     const relevant=claims.filter(c=>c.fields.characteristics.some(v=>v.key===characteristic));
     const prior=previous.characteristics.find(v=>v.key===characteristic);
-    const choice=select(relevant,prior,c=>c.fields.characteristics.find(v=>v.key===characteristic));
+    const choice=select(relevant,prior,c=>c.fields.characteristics.find(v=>v.key===characteristic),preference('characteristics',characteristic));
     if(choice.conflict&&!unresolved.includes('characteristics'))unresolved.push('characteristics');
     return choice.value?[choice.value]:[];
   });
   return {fields,unresolved};
 }
-function select<T>(claims:readonly Claim[],prior:T|undefined,value:(c:Claim)=>T){
+function select<T>(claims:readonly Claim[],prior:T|undefined,value:(c:Claim)=>T,
+  definitive?:(claims:readonly Claim[])=>Claim[]|undefined){
   if(!claims.length)return {value:undefined,conflict:false,selected:undefined};
   // A higher-precedence statement decides; it is not a conflict with the claims it supersedes.
-  const rank=Math.max(...claims.map(precedence)),candidates=claims.filter(c=>precedence(c)===rank);
+  const confirmed=definitive?.(claims);
+  const contenders=confirmed?.length?confirmed:claims;
+  const rank=Math.max(...contenders.map(precedence)),candidates=contenders.filter(c=>precedence(c)===rank);
   const latest=candidates.flatMap(c=>c.publicationDate?[bounds(c.publicationDate)[0]]:[]).sort().at(-1);
   const preferred=latest?candidates.filter(c=>!c.publicationDate||bounds(c.publicationDate)[1]>=latest):candidates;
   const conflict=preferred.some(c=>!same(value(c),value(preferred[0]!)));
   const retained=conflict?candidates.find(c=>same(value(c),prior)):undefined;
   const selected=retained??[...preferred].sort((a,b)=>a.key.localeCompare(b.key))[0]!;
-  return {value:value(selected),conflict,selected};
+  return {value:value(selected),conflict:conflict||Boolean(confirmed?.length&&claims.some(c=>
+    c.markedReview&&!contenders.includes(c)&&!same(value(c),value(selected)))),selected};
 }

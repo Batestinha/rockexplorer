@@ -10,7 +10,8 @@ import type {ClimbingRecord} from './model.js';
  * A producer marks the exact fields it delivers unverified: a settled review root it could not decide
  * (SETTLED_UNREVIEWED), or a doubtful fact automatic mode approved (DOUBTFUL). The owner alone writes the record's
  * `verification`, and only while the SHOWN value comes from such a reading and nothing independent confirms it.
- * Geometry, position and identity are never markable: they keep their own rules, and their doubts stay held. */
+ * Geometry, coordinates and identity keep their own rules. A documented provisional cliff relationship has
+ * a scoped mark on the atomic physical relationship, not on the rock's latitude or longitude. */
 
 export const UnverifiedReasonSchema=z.enum(['SETTLED_UNREVIEWED','DOUBTFUL']);
 export type UnverifiedReason=z.infer<typeof UnverifiedReasonSchema>;
@@ -23,15 +24,17 @@ export const MARKABLE_KEYS:Readonly<Partial<Record<MarkableField,readonly string
   information:INFORMATION_FIELDS,
   roped:without(RopedClimbSchema.keyof().options,'schemaVersion'),
   cliff:without(CliffDetailsSchema.keyof().options,'schemaVersion'),
-  // Whereabouts text, markable only beside other whereabouts (unverifiedPathIssue).
-  climb:['locationHint'],
+  climb:['locationHint','rockId'],
 };
 /** A field and, for keyed fields, the key within it. The wire takes any spelling so a refusal can name the rule. */
 export const UnverifiedPathSchema=z.object({field:z.string().regex(/^[A-Za-z]{1,64}$/u),key:z.string().regex(/^[A-Za-z_]{1,64}$/u).optional()}).strict();
 export type UnverifiedPath={field:string;key?:string|undefined};
+export const isCliffPlacementMark=(path:UnverifiedPath)=>path.field==='climb'&&path.key==='rockId';
+const Evidence=z.array(z.string().min(1).max(512).regex(/^[^\s\x00-\x1f\x7f]+$/u)).min(1).max(64)
+  .refine(ids=>new Set(ids).size===ids.length,'Each evidence ID once');
 const Note=z.string().trim().min(1).max(200).regex(/^[^\r\n]*$/u,'A note is one line');
 /** On a delivered RockSuite record, beside `assertedFields`. */
-export const UnverifiedReadingSchema=UnverifiedPathSchema.extend({reason:UnverifiedReasonSchema,note:Note.optional()}).strict();
+export const UnverifiedReadingSchema=UnverifiedPathSchema.extend({reason:UnverifiedReasonSchema,note:Note.optional(),evidenceIds:Evidence.optional()}).strict();
 export const UnverifiedReadingsSchema=z.array(UnverifiedReadingSchema).min(1).max(100);
 export type UnverifiedReading=z.infer<typeof UnverifiedReadingSchema>;
 /** The owner's copy on the stored contribution: `since` is when the owner first received this path's mark. */
@@ -47,8 +50,9 @@ export function unverifiedPathIssue(path:UnverifiedPath):'unverified_field_not_m
   return undefined;
 }
 const EntryBase=z.object({field:z.enum(MARKABLE_FIELDS),key:z.string().min(1).max(64).optional(),reason:UnverifiedReasonSchema,
-  sourceIds:z.array(z.string().min(1).max(240)).min(1).max(64),since:z.string().datetime({offset:true}),note:Note.optional()}).strict();
-export const VerificationEntrySchema=EntryBase.refine(entry=>!unverifiedPathIssue(entry),'Not a markable path');
+  sourceIds:z.array(z.string().min(1).max(240)).min(1).max(64),since:z.string().datetime({offset:true}),note:Note.optional(),evidenceIds:Evidence.optional()}).strict();
+export const VerificationEntrySchema=EntryBase.refine(entry=>!unverifiedPathIssue(entry)&&
+  (isCliffPlacementMark(entry)?Boolean(entry.evidenceIds):entry.evidenceIds===undefined),'Not a markable path or missing placement evidence');
 export type VerificationEntry=z.infer<typeof VerificationEntrySchema>;
 /** Owner-issued, like `ratings`, `sourceResolution` and `obsolete`: never accepted from a source or an editor. Absent when
  * nothing shown is unverified. */
@@ -64,6 +68,10 @@ type Fields=Partial<Record<string,unknown>>&{characteristics?:readonly {key:stri
 /** The value a path names in a record's (or a claim's) fields; undefined when the record states none. */
 export function pathValue(fields:Fields,path:UnverifiedPath):unknown{
   const value=fields[path.field];
+  if(isCliffPlacementMark(path)){
+    const climb=value as {rockId?:unknown;ownership?:unknown}|undefined;
+    return climb?.ownership==='ROCK'&&climb.rockId===fields.parentId?climb.rockId:undefined;
+  }
   if(path.field==='characteristics')return fields.characteristics?.find(c=>c.key===path.key)?.value;
   if(path.key!==undefined)return value&&typeof value==='object'?(value as Record<string,unknown>)[path.key]:undefined;
   return value;
@@ -71,7 +79,8 @@ export function pathValue(fields:Fields,path:UnverifiedPath):unknown{
 const stated=(value:unknown)=>value!==undefined&&value!==null&&value!==''&&value!=='UNKNOWN'&&(!Array.isArray(value)||value.length>0);
 /** Whether a delivered record states the path: listed in its field mask, or a non-empty value. */
 export function statesPath(fields:Fields,assertedFields:readonly string[]|undefined,path:UnverifiedPath):boolean{
-  return (assertedFields?assertedFields.includes(path.field):true)&&stated(pathValue(fields,path));
+  return (assertedFields?assertedFields.includes(path.field)&&(!isCliffPlacementMark(path)||assertedFields.includes('parentId')):true)
+    &&stated(pathValue(fields,path));
 }
 
 /** The shown value of a path, or `null` when what is shown is not the source's reading (votes decide it, nothing shown). */
@@ -97,7 +106,8 @@ export function deriveVerification(input:{record:Pick<ClimbingRecord,'grade'|'ra
   if(input.record.stage==='ARCHIVED')return undefined;
   const entries=new Map<string,VerificationEntry>();
   for(const claim of input.claims)for(const mark of claim.unverified??[]){
-    if(unverifiedPathIssue(mark)||Object.hasOwn(input.corrections,mark.field))continue;
+    // Editing another member of the composite climb object cannot confirm the physical parent.
+    if(unverifiedPathIssue(mark)||!isCliffPlacementMark(mark)&&Object.hasOwn(input.corrections,mark.field))continue;
     const shown=shownValue(input.record,mark);
     if(!stated(shown)||canonicalValue(shown)!==canonicalValue(pathValue(claim.fields,mark)))continue;
     const key=pathKey(mark);
@@ -109,11 +119,13 @@ export function deriveVerification(input:{record:Pick<ClimbingRecord,'grade'|'ra
     const previous=entries.get(key);
     if(previous){
       entries.set(key,{...previous,sourceIds:[...new Set([...previous.sourceIds,claim.sourceId])].slice(0,64),
-        since:Date.parse(mark.since)<Date.parse(previous.since)?mark.since:previous.since});
+        since:Date.parse(mark.since)<Date.parse(previous.since)?mark.since:previous.since,
+        ...(mark.evidenceIds?{evidenceIds:[...new Set([...previous.evidenceIds??[],...mark.evidenceIds])].sort().slice(0,64)}:{})});
       continue;
     }
     entries.set(key,{field:mark.field as MarkableField,...(mark.key!==undefined?{key:mark.key}:{}),reason:mark.reason,
-      sourceIds:[claim.sourceId],since:mark.since,...(mark.note?{note:mark.note}:{})});
+      sourceIds:[claim.sourceId],since:mark.since,...(mark.note?{note:mark.note}:{}),
+      ...(mark.evidenceIds?{evidenceIds:mark.evidenceIds}:{})});
   }
   const unverified=[...entries.values()].sort((a,b)=>pathKey(a).localeCompare(pathKey(b))).slice(0,100);
   return unverified.length?{unverified}:undefined;

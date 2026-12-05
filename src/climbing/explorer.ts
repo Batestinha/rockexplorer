@@ -285,7 +285,8 @@ export class ClimbingExplorerIndex{
       this.accessByPlace=new Map([...byPlace].map(([id,records])=>[id,[...records.values()].sort((a,b)=>a.id.localeCompare(b.id))]));
     }
     const currentPresentation=(p:TopoPresentation)=>TopoPresentationSchema.parse({...p,routes:p.routes.map(route=>({...route,
-      name:this.records.get(route.problemId)?.name??null,grade:this.records.get(route.problemId)?.grade?.value??null}))});
+      name:fieldVerification(this.records.get(route.problemId),'name')?null:this.records.get(route.problemId)?.name??null,
+      grade:fieldVerification(this.records.get(route.problemId),'grade')?null:this.records.get(route.problemId)?.grade?.value??null}))});
     if(!this.counts){const counts=new Map<string,RecordViewV2['counts']>();
       for(const climb of this.records.values()){
         if(!isClimb(climb.kind)||climb.stage==='ARCHIVED'||this.resolve(climb.id)!==climb.id)continue;
@@ -309,6 +310,7 @@ export class ClimbingExplorerIndex{
       ...(this.openingBeyondOutline(r)?{openingBounds:this.openingBounds.get(r.id)}:{}),
       // Awaiting an update from its producer: shown, marked (obsolete records, 2026-11-19).
       ...(r.obsolete?{obsolete:r.obsolete}:{}),
+      ...(r.review==='MARKED_PENDING'?{review:r.review}:{}),
       // Unverified readings (2026-11-20): the record's marks, and whether its name (the map label) is one.
       ...(r.verification?{verification:r.verification,unverifiedName:Boolean(fieldVerification(r,'name')??(r.name?undefined:fieldVerification(r,'printedLabel')))}:{}),
       approximate:r.spatial.precision!=='PRECISE',sketch:r.spatial.precision==='SKETCH',veryRough:isVeryRough(r.spatial),horizontalUncertaintyMetres:r.spatial.horizontalUncertaintyMetres,
@@ -357,7 +359,10 @@ export class ClimbingExplorerIndex{
       ...(viewLocation?{located:this.located(r.id)}:{}),
       children:[...new Set([...this.children.get(r.id)??[],...r.route?.pitchIds??[]])].flatMap(id=>{const child=this.records.get(id);
         return child&&child.stage!=='ARCHIVED'&&this.resolve(id)===id?[{id:child.id,kind:child.kind,name:climbingRecordName(child),grade:child.grade?.value??null,...(child.roped?{roped:child.roped}:{}),
-          ...(child.verification?{verification:child.verification}:{}),...(viewChildDetails?childDetails(child):{}),
+          ...(child.verification?{verification:child.verification}:{}),
+          ...(child.review==='MARKED_PENDING'?{review:child.review}:{}),
+          ...(child.climb?.processing?.some(p=>p.source)?{processing:remainingClimbProcessing(child)}:{}),
+          ...(viewChildDetails?childDetails(child):{}),
           ...(viewLocation?{located:this.located(child.id)}:{})}]:[];}),
       access,...(Object.keys(walks).length?{walks}:{}),
       capabilities:{editFactsIn:'ROCKDEV',voteIn:'ROCKDB',editStartingGrade:r.ratings?.grade.editableInRockDev??false,editQuality:false},

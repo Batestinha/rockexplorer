@@ -47,6 +47,25 @@ function fixture(sourceIntake?:Parameters<typeof createClimbingServer>[0]['sourc
   return {store,authorization,server:createClimbingServer({store,authorization,clients,...(approachEvidence?{approachEvidence}:{}),...(climbIntake?{climbIntake}:{}),...(sourceIntake?{sourceIntake}:{}),...(maintenanceClients?{maintenanceClients}:{})})};
 }
 describe('climbing service authority boundary',()=>{
+  it('advertises effective owner writer capabilities only to the scoped Rockingest producer',async()=>{
+    const token=Buffer.alloc(32,9).toString('base64url'),never=vi.fn();
+    const available={contract:'rocksuite.climb-delivery-capabilities.v1' as const,rulesVersion:8 as const,
+      pendingSourceLines:true,markedCliffPlacement:false,markedPublicReview:false};
+    const capabilities=vi.fn(()=>available);
+    const {server,authorization}=fixture({clients:[{id:'rockingest',tokenSha256:createHash('sha256').update(token).digest('hex')}],
+      service:{receive:never}},undefined,{receive:never,receipt:never,capabilities});
+    const url='/v1/climbing/climb-delivery-capabilities',auth={authorization:'Bearer '+token};
+    try{
+      for(const invalid of [{},headers(),headers(viewerToken),{...auth,cookie:'browser=1'}])
+        expect((await server.inject({method:'GET',url,headers:invalid})).statusCode).toBe(401);
+      expect(capabilities).not.toHaveBeenCalled();
+      const response=await server.inject({method:'GET',url,headers:auth});
+      expect(response.statusCode).toBe(200);
+      expect(response.json()).toEqual(available);
+      expect(response.headers['cache-control']).toBe('no-store');
+      expect(authorization.authorize).not.toHaveBeenCalled();expect(never).not.toHaveBeenCalled();
+    }finally{await server.close();}
+  });
   it('keeps raw trail evidence read-only and behind the existing producer credential',async()=>{
     const token=Buffer.alloc(32,9).toString('base64url'),never=vi.fn(async()=>{throw Error('Unexpected record mutation');}),
       sourceId=randomUUID(),payload={requestId:randomUUID(),point:[-8,40]},proof={contract:'rocksuite.approach-evidence.v1'},

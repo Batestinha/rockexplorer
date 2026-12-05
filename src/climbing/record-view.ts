@@ -1,3 +1,4 @@
+import {ClimbProcessingSchema} from './climb-details.js';
 import {GuideWalkSchema,type GuideWalk} from './guide-walk.js';
 import {z} from 'zod';
 import {ClimbingRecordSchema,MediaReferenceSchema,RecordIdSchema,ClimbingKindSchema,type ClimbingRecord} from './model.js';
@@ -23,6 +24,9 @@ export type RecordViewV2={
   children:{id:string;name:string;kind:ClimbingRecord['kind'];grade:string|null;roped?:z.infer<typeof RopedClimbSchema>|undefined;
     /** The child's own unverified readings, so its listed name and grade carry the mark (2.6.0). */
     verification?:Verification|undefined;
+    /** Source work and review are child-scoped, including in an ancestor's topo/list. */
+    processing?:z.infer<typeof ClimbProcessingSchema>[]|undefined;
+    review?:'MARKED_PENDING'|undefined;
     /** What its row shows besides name and grade (2.7.0; the owner sends them with CLIMBING_VIEW_CHILD_DETAILS on, after every
      * reader accepts them): description, characteristics, stated equipment condition, pitch count. */
     /** The guide's printed number, as the row's number on a guide drawing. */
@@ -43,7 +47,8 @@ export const RecordViewV2Schema:z.ZodType<RecordViewV2,z.ZodTypeDef,unknown>=z.o
   located:z.boolean().optional(),
   credits:z.array(z.object({label:z.string(),url:z.string().url().optional()}).strict()).max(4096),
   children:z.array(z.object({id:RecordIdSchema,name:z.string(),kind:ClimbingKindSchema,grade:z.string().nullable(),roped:RopedClimbSchema.optional(),
-    verification:VerificationSchema.optional(),printedLabel:z.string().trim().min(1).max(24).optional(),description:z.string().max(100_000).optional(),
+    verification:VerificationSchema.optional(),processing:z.array(ClimbProcessingSchema).max(512).optional(),
+    review:z.literal('MARKED_PENDING').optional(),printedLabel:z.string().trim().min(1).max(24).optional(),description:z.string().max(100_000).optional(),
     characteristics:z.array(CharacteristicMutationValueSchema).max(32).optional(),equipment:z.array(EquipmentConditionSchema).max(100).optional(),
     pitchCount:z.number().int().positive().max(100).optional(),located:z.boolean().optional()}).strict()).max(EXPLORER_RECORD_LIMIT),
   walks:z.record(GuideWalkSchema).optional(),

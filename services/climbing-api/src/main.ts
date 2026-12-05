@@ -87,7 +87,10 @@ try{
     authorization:new PlatformAuthorization(platformOrigin,platformToken),sourceIntake:{clients:sources.clients,service:intake},
     climbIntake:new ClimbLedger(pool,store,new HttpClimbProof({...sources.providers,catalog:mediaProviders.CATALOG},new PlatformSourceApproval(platformOrigin,platformToken),
       fetch,heldProviderMedia(pool)),
-      new ApproachLedgerVerification(evidenceLedger,approachNetwork),{unverifiedReadings:unverifiedReadingsEnabled(process.env),sketchParkings,guideDrawings:guideDrawingsEnabled(process.env),documentaryPhotos:documentaryPhotosEnabled(process.env),approachPassages,approachRocks}),
+      new ApproachLedgerVerification(evidenceLedger,approachNetwork),{unverifiedReadings:unverifiedReadingsEnabled(process.env),sketchParkings,guideDrawings:guideDrawingsEnabled(process.env),documentaryPhotos:documentaryPhotosEnabled(process.env),approachPassages,approachRocks,
+        pendingSourceLines:partialPublicationEnabled(process.env,'CLIMBING_PENDING_SOURCE_LINES'),
+        markedCliffPlacement:partialPublicationEnabled(process.env,'CLIMBING_MARKED_CLIFF_PLACEMENT'),
+        markedPublicReview:partialPublicationEnabled(process.env,'CLIMBING_MARKED_PUBLIC_REVIEW')}),
     // Rockingest-fed gyms: the producer seals each venue on its climb seal endpoint; sources are retained archive copies.
     facilityIntake:new FacilityLedger(pool,store,new HttpFacilityProof({rockingest:sources.providers.rockingest,archive:sources.providers.archive},
       new PlatformSourceApproval(platformOrigin,platformToken)))});
@@ -117,6 +120,7 @@ try{
 import {startIdentityMatching} from './identity-schedule.js';
 import {obsoleteRecordsEnabled,startObsoleteRecords} from './obsolete-records.js';
 import {unverifiedReadingsEnabled} from './unverified-readings.js';
+import {partialPublicationEnabled} from './partial-publication.js';
 import {applySketchParkings} from './sketch-parkings.js';
 import {guideDrawingsEnabled} from './guide-drawings.js';
 import {documentaryPhotosEnabled} from './documentary-photos.js';

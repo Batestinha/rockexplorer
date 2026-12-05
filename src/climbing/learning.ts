@@ -28,7 +28,7 @@ export function cliffLearningEligibility(record:LearningSubject):LearningEligibi
 }
 function physicalLearningEligibility(record:LearningSubject,kinds:readonly string[]):LearningEligibility{
   // Pending is not a label about the ground. Callers must not treat this as absence.
-  if(record.review==='PENDING')return {eligible:false,reason:'PENDING_REVIEW'};
+  if(record.review==='PENDING'||record.review==='MARKED_PENDING')return {eligible:false,reason:'PENDING_REVIEW'};
   if(!kinds.includes(record.kind))return {eligible:false,reason:'NOT_PHYSICAL'};
   if(record.stage!=='DEVELOPMENT_ADVANCED')return {eligible:false,reason:'NOT_ADVANCED'};
   if(!record.spatial.point)return {eligible:false,reason:'POSITION_UNRESOLVED'};
@@ -58,7 +58,7 @@ export type AreaLearningSupport={eligible:true;kind:'AREA_PRESENCE';evidence:Est
  * The core carries geometry and uncertainty; a learner must check source
  * coverage and keep the entire area within one geographic evaluation partition. */
 export function areaLearningSupport(record:LearningSubject):AreaLearningSupport{
-  if(record.review==='PENDING')return {eligible:false,reason:'PENDING_REVIEW'};
+  if(record.review==='PENDING'||record.review==='MARKED_PENDING')return {eligible:false,reason:'PENDING_REVIEW'};
   const area=['SECTOR','AREA'].includes(record.kind);
   if(!['BOULDER','SECTOR','AREA'].includes(record.kind)||record.stage!=='DEVELOPMENT_ADVANCED')
     return {eligible:false,reason:'NOT_ESTABLISHED_PHYSICAL_PLACE'};

@@ -221,7 +221,7 @@ export const ClimbingRecordSchema=z.object({
   verification:VerificationSchema.optional(),
   /** Owner-written (human review in Rockdev, 2026-11-24). PENDING is visible in the editor only.
    * Absent means accepted, so a row written before this field is public. Sources and edits cannot set it. */
-  review:z.enum(['PENDING','ACCEPTED']).optional(),
+  review:z.enum(['PENDING','ACCEPTED','MARKED_PENDING']).optional(),
   /** Owner-written (approach derivations, 2026-11-19): terrain-derived metrics of the stored walk. */
   approachMetrics:ApproachMetricsSchema.optional(),
   /** Technical passages on the walk (2.8.0): rappels, via ferratas, climbs, scrambles, ladders… (approach-passages.ts). */

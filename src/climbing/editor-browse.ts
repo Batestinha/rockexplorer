@@ -3,6 +3,7 @@ import {facilitySearchText,FacilityDetailsSchema} from './facility.js';
 import {isClimb,isRopedClimb} from './roped-model.js';
 import {frenchRouteRank} from './route-grades.js';
 import {gradeRank} from './grade-normalize.js';
+import {ClimbProcessingSchema} from './climb-details.js';
 import {ClimbingExplorerIndex,shownGrade} from './explorer.js';
 import {climbingRecordName,RecordIdSchema,type ClimbingRecord} from './model.js';
 import {CharacteristicReadValueSchema,type CharacteristicReadValue} from './characteristics.js';
@@ -54,6 +55,9 @@ export const ClimbingEditorBrowseNodeSchema=z.object({
   verification:VerificationSchema.optional(),
   /** The record is waiting for a person in Rockdev. Absent when it is accepted. */
   pendingReview:z.literal(true).optional(),
+  /** Public and awaiting review of the individual marked facts. */
+  review:z.literal('MARKED_PENDING').optional(),
+  processing:z.array(ClimbProcessingSchema).max(512).optional(),
 }).strict().superRefine((node,ctx)=>{
   if(node.path.at(-1)?.nodeId!==node.nodeId||(node.path.at(-2)?.nodeId??null)!==node.parentNodeId)
     ctx.addIssue({code:'custom',message:'The path must end with this node and its parent'});
@@ -100,7 +104,9 @@ export class ClimbingEditorBrowseIndex{
         description:record.description||null,...(record.facility?{facility:record.facility}:{}),characteristics:record.characteristics.map(value=>({...value,resolution:'DIRECT',
           sourceSubject:{kind:isClimb(record.kind)?'PROBLEM':'PLACE',subjectId:record.id}})),matched:true,hasChildren:false,
         ...(record.verification?{verification:record.verification}:{}),
-        ...(record.review==='PENDING'?{pendingReview:true as const}:{})};
+        ...(record.review==='PENDING'||record.review==='MARKED_PENDING'?{pendingReview:true as const}:{}),
+        ...(record.review==='MARKED_PENDING'?{review:record.review}:{}),
+        ...(record.climb?.processing?.some(p=>p.source)?{processing:record.climb.processing}:{})};
       this.entries.set(node.nodeId,{node,record,lineage,featureKind:record.kind});
     }
     const photoOwners=new Map<string,number>();
@@ -122,7 +128,7 @@ export class ClimbingEditorBrowseIndex{
         if(this.entries.has(id))throw Error('Duplicate photo reference');
         if(this.entries.size>=100000)throw Error('Editor inventory exceeds its bound');
         // A photo row shows no name or grade of its own, so it carries no unverified marks.
-        const {verification:_marks,pendingReview:_pending,...base}=parent.node;
+        const {verification:_marks,pendingReview:_pending,review:_review,processing:_processing,...base}=parent.node;
         const node:Node={...base,nodeId:id,parentNodeId:parent.node.nodeId,kind:'PHOTO',name,path,
           photoId:media.assetId,problemId:null,characteristics:[],description:null,grade:null,
           lastEditedAt:media.capturedAt??parent.node.lastEditedAt,hasChildren:false};
@@ -151,7 +157,7 @@ export class ClimbingEditorBrowseIndex{
       (busted||!lineage.some(r=>r.stage==='BUSTED'))&&(q.archive!=='ACTIVE'||!lineage.some(r=>r.stage==='ARCHIVED'));
     const pendingAncestors=q.pendingReview?new Set<string>():undefined;
     if(pendingAncestors)for(const {node,record} of this.entries.values())
-      if(record.review==='PENDING')for(const part of node.path)pendingAncestors.add(part.nodeId);
+      if(record.review==='PENDING'||record.review==='MARKED_PENDING')for(const part of node.path)pendingAncestors.add(part.nodeId);
     const matching=new Set<string>();
     if(q.characteristicFilters.length)for(const {node,record,lineage} of this.entries.values()){
       if(!eligible(lineage))continue;
