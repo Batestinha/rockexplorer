@@ -9,6 +9,7 @@ import {ClimbingEditorPlacesIndex} from '../../dist/climbing/editor-places.js';
 import {ClimbingEditorBrowseIndex} from '../../dist/climbing/editor-browse.js';
 import {findMountedAccessMap} from './mounted-access-map.mjs';
 import {pendingMapControl} from './pending-map-control.mjs';
+import {gradeFormItemXPath,gradeEditorScope,validGradeEditorScope} from './grade-editor-scope.mjs';
 import {guideSection} from '../../dist/climbing/guide-access.js';
 import {paintRoute,routeLabelsSvg} from '../../dist/climbing/topo-renderer.js';
 
@@ -293,12 +294,17 @@ export async function exerciseMarkedRecordContract({page,app,base,sharp,pendingA
       await modal.locator('button[data-section="climbing"]').click();
       const editorGrade=modal.getByRole('textbox',{name:'Source grade',exact:true}).first();await editorGrade.waitFor();
       assert.equal(await editorGrade.inputValue(),expectedGrade);
-      const wrapper=editorGrade.locator('xpath=ancestor::*[contains(@class,"ant-form-item")][1]');await checkMark(wrapper);
+      const wrapper=editorGrade.locator(gradeFormItemXPath);
+      await checkMark(wrapper.locator('.ant-form-item-label'));
       const converted=wrapper.locator('xpath=following-sibling::*[1]');
-      await converted.waitFor();assert.ok((await converted.innerText()).includes('French:')&&(await converted.innerText()).includes(expectedGrade));
+      await converted.waitFor();
       const conversionTag=converted.locator('xpath=following-sibling::*[1]');
+      await conversionTag.waitFor();
       assert.equal(await conversionTag.getAttribute('data-unverified-field'),'grade');
       assert.match(await conversionTag.getAttribute('aria-label'),new RegExp(note));
+      const editorWitness=await editorGrade.evaluate(gradeEditorScope);
+      assert.ok(validGradeEditorScope(editorWitness,expectedGrade,note),
+        'exact grade input, local visible uncertainty and independently marked adjacent French conversion: '+JSON.stringify(editorWitness));
       editor=true;
       await modal.getByRole('button',{name:'Cancel',exact:true}).click();
     }

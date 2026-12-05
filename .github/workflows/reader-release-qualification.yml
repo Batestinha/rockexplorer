@@ -178,6 +178,7 @@ jobs:
         run: |
           node --input-type=module -e 'import {requiresMarkedGrades} from "./scripts/reader-release/candidate.mjs"; import {readFileSync} from "node:fs"; if(!requiresMarkedGrades(JSON.parse(readFileSync("../rockexplorer/package.json")).version)) process.exit(3)' || { code=$?; [[ "$code" == 3 ]] && exit 0; exit "$code"; }
           node test/browser/grade-fixture-projection.node-check.mjs ../rockdev
+          node --test test/browser/grade-editor-scope.node-check.mjs
           node --import ../rockdev/node_modules/tsx/dist/loader.mjs test/browser/applications.mjs
       - name: Seal the exact accepted bytes
         run: node acceptance/scripts/reader-release/candidate.mjs seal "$GITHUB_WORKSPACE" "$RUNNER_TEMP/marked-reader"

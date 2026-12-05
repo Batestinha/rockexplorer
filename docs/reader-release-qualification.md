@@ -111,3 +111,18 @@ requires the positive viewport/coordinate witness from every pending case.
 No pin is substituted or inserted:
 the same known owner point must be visible in the real mounted source, and
 the absent cliff/route and all pending marks must stay truthful.
+
+### 2.15.2 RockDev grade editor control
+
+The hosted 47504107862 diagnostics confirmed both RockDB grade cases and the
+entire pending-source suite. In the two RockDev cases the optimized editor
+showed the imported grade, the visible `Grade · Unverified` label, the
+independent rendered French equivalent and its `Source grade · Unverified`
+mark. The test, however, matched any ancestor with a class containing
+`ant-form-item`, stopping at the inner `ant-form-item-control-input-content`
+that intentionally does not contain the label. The exact Ant Form.Item class
+token now scopes the associated label; both marks must be visible, carry the
+same independent uncertainty note, and be bound to the exact actual input and
+adjacent rendered conversion. Missing/hidden or unrelated field marks remain
+failures. A separate Chromium DOM control demonstrates the prefix trap and
+negative controls; no production rendering or mark is changed.
