@@ -40,7 +40,9 @@ accepted records but have no new write authority.
 2.15.0 remains immutable. The 2.15.1 reader patch additionally carries the
 already accepted pending-only sector map assessment in the legacy owner
 editor-place detail, list and ancestor chain. A descendant result receives
-the exact sector's assessment on its breadcrumb; unrelated sectors do not.
+the exact sector's assessment on its breadcrumb;
+the thin list and ancestor labels likewise retain the exact displayed name
+mark (and no unrelated field marks), unrelated sectors do not.
 These read projections neither imply map absence nor introduce a source
 assessment, geographic point or permission. RockDev's owner-backed legacy
 place search must use the ordinary scoped editor-place list and preserve its

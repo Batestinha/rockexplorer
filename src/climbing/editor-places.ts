@@ -8,7 +8,7 @@ import {ClimbingEditorBrowseIndex,ClimbingEditorBrowseQuerySchema,ClimbingCharac
 import {buildMapNodesV1,MAP_PLACE_EXPANSION_ZOOMS} from '../map/hierarchy.js';
 import type {CharacteristicReadValue} from './characteristics.js';
 import {DisciplineMixSchema,type DisciplineMix} from '../map/discipline-mix.js';
-import {fieldVerification} from './unverified.js';
+import {fieldVerification,DisplayNameVerificationSchema} from './unverified.js';
 
 /** Shared presentation of canonical places for the editor. Field names retained
  * by existing widgets are views, not another model: the exact record accompanies
@@ -56,7 +56,7 @@ export const ClimbingEditorPlaceSchema:z.ZodType<ClimbingEditorPlace>=z.discrimi
     positionSource:z.literal('ROCKEXPLORER').nullable(),originatingCandidateId:z.null(),notes:z.string().max(100000)}).strict(),
 ]);
 export const ClimbingEditorAncestorSchema=z.object({placeId:RecordIdSchema,name:z.string(),
-  kind:ClimbingEditorPlaceKindSchema,lifecycle:DevelopmentStageSchema,guideMaps:PendingGuideMapsSchema.optional()}).strict();
+  kind:ClimbingEditorPlaceKindSchema,lifecycle:DevelopmentStageSchema,guideMaps:PendingGuideMapsSchema.optional(),verification:DisplayNameVerificationSchema.optional()}).strict();
 export const ClimbingEditorPlaceDetailSchema=z.object({schemaVersion:z.literal(1),contract:z.literal('rockexplorer.editor-place.v1'),
   requestedId:RecordIdSchema,place:ClimbingEditorPlaceSchema,ancestorChain:z.array(ClimbingEditorAncestorSchema).max(34),revision:z.string()}).strict();
 export const ClimbingEditorPlaceMutationSchema=z.object({place:ClimbingEditorPlaceSchema,replayed:z.boolean(),sequence:z.string().regex(/^\d{1,19}$/u)}).strict();
@@ -103,8 +103,8 @@ export const ClimbingEditorWorkspaceSchema:z.ZodType<EditorWorkspace,z.ZodTypeDe
 export const ClimbingEditorPlaceListEntrySchema=z.object({placeId:RecordIdSchema,name:z.string(),kind:ClimbingEditorPlaceKindSchema,
   source:z.literal('ROCKEXPLORER'),featureKind:z.enum(['BOULDER']).nullable(),lifecycle:DevelopmentStageSchema,
   parentPlaceId:RecordIdSchema.nullable(),depth:z.number().int().min(0).max(34),location:PointSchema.nullable(),hasChildren:z.boolean(),
-  characteristics:z.array(ClimbingCharacteristicReadSchema).max(32),guideMaps:PendingGuideMapsSchema.optional(),breadcrumbs:z.array(z.object({placeId:RecordIdSchema,name:z.string(),
-    kind:ClimbingEditorPlaceKindSchema.exclude(['BOULDER']),guideMaps:PendingGuideMapsSchema.optional()}).strict()).max(34)}).strict();
+  characteristics:z.array(ClimbingCharacteristicReadSchema).max(32),guideMaps:PendingGuideMapsSchema.optional(),verification:DisplayNameVerificationSchema.optional(),breadcrumbs:z.array(z.object({placeId:RecordIdSchema,name:z.string(),
+    kind:ClimbingEditorPlaceKindSchema.exclude(['BOULDER']),guideMaps:PendingGuideMapsSchema.optional(),verification:DisplayNameVerificationSchema.optional()}).strict()).max(34)}).strict();
 export const ClimbingEditorPlaceListSchema=z.object({schemaVersion:z.literal(1),contract:z.literal('rockexplorer.editor-place-list.v1'),
   places:z.array(ClimbingEditorPlaceListEntrySchema).max(5000),parentPlaceId:RecordIdSchema.nullable(),
   nextCursor:z.string().max(512).nullable(),revision:z.string()}).strict();
@@ -168,8 +168,9 @@ export class ClimbingEditorPlacesIndex{
     const place=this.place(id);if(!place)return null;
     return ClimbingEditorPlaceDetailSchema.parse({schemaVersion:1,contract:'rockexplorer.editor-place.v1',requestedId:id,place,revision:this.index.revision,
       ancestorChain:this.index.item(place.placeId)!.path.slice(0,-1).map(part=>{
-        const parent=this.index.records.get(part.id)!;return {placeId:parent.id,name:parent.name,kind:placeKind(parent),lifecycle:parent.stage,
-          ...(parent.kind==='SECTOR'&&parent.container?.guideMaps.status==='PENDING'?{guideMaps:parent.container.guideMaps}:{})};})});
+        const parent=this.index.records.get(part.id)!,mark=fieldVerification(parent,'name');return {placeId:parent.id,name:parent.name,kind:placeKind(parent),lifecycle:parent.stage,
+          ...(parent.kind==='SECTOR'&&parent.container?.guideMaps.status==='PENDING'?{guideMaps:parent.container.guideMaps}:{}),
+          ...(mark?{verification:{unverified:[mark]}}:{})};})});
   }
   list(raw:unknown,scopeHash:(value:unknown)=>string){
     const query=ClimbingEditorPlacesQuerySchema.parse(raw),page=this.page(query,scopeHash),parents=new Set<string>();
@@ -181,11 +182,11 @@ export class ClimbingEditorPlacesIndex{
     }
     return ClimbingEditorPlaceListSchema.parse({schemaVersion:1,contract:'rockexplorer.editor-place-list.v1',
       parentPlaceId:page.parentPlaceId,nextCursor:page.nextCursor,revision:page.revision,
-      places:page.places.map(place=>({placeId:place.placeId,name:place.name,kind:place.kind,source:place.source,
+      places:page.places.map(place=>{const mark=fieldVerification(place.record,'name');return {placeId:place.placeId,name:place.name,kind:place.kind,source:place.source,
         featureKind:place.kind==='BOULDER'?place.featureKind:null,lifecycle:place.lifecycle,parentPlaceId:place.parentPlaceId,depth:place.depth,
         location:place.kind==='BOULDER'?place.location:place.labelPoint,hasChildren:parents.has(place.placeId),characteristics:place.characteristics,
-        ...(place.guideMaps?{guideMaps:place.guideMaps}:{}),
-        breadcrumbs:this.detail(place.placeId)!.ancestorChain.map(({placeId,name,kind,guideMaps})=>({placeId,name,kind,...(guideMaps?{guideMaps}:{})}))}))});
+        ...(place.guideMaps?{guideMaps:place.guideMaps}:{}),...(mark?{verification:{unverified:[mark]}}:{}),
+        breadcrumbs:this.detail(place.placeId)!.ancestorChain.map(({placeId,name,kind,guideMaps,verification})=>({placeId,name,kind,...(guideMaps?{guideMaps}:{}),...(verification?{verification}:{})}))};})});
   }
   page(raw:unknown,scopeHash:(value:unknown)=>string){
     const query=ClimbingEditorPlacesQuerySchema.parse(raw),{cursor,...scope}=query,hash=scopeHash(scope);

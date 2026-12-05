@@ -32,6 +32,19 @@ describe('shared editor place presentation',()=>{
     expect(list.places.find(place=>place.placeId==='cliff')?.breadcrumbs.find(part=>part.placeId==='sector')?.guideMaps).toEqual(pending);
     expect(list.places.find(place=>place.placeId==='unlocated:source')?.breadcrumbs.some(part=>part.guideMaps)).toBe(false);
   });
+  it('projects only the actual displayed name mark in old editor search and breadcrumbs',()=>{
+    const rows=records(),sector=rows[2]!;
+    const nameMark={field:'name' as const,reason:'DOUBTFUL' as const,sourceIds:['source'],since:'2026-11-06T00:00:00Z'};
+    const descMark={...nameMark,field:'description' as const};
+    sector.verification={unverified:[nameMark,descMark]};
+    const owner=index(rows);
+    expect(owner.detail('cliff')?.ancestorChain.find(part=>part.placeId===sector.id)?.verification).toEqual({unverified:[nameMark]});
+    const entries=owner.list({view:'INVENTORY',q:'sector'},hash).places;
+    expect(entries.find(place=>place.placeId===sector.id)?.verification).toEqual({unverified:[nameMark]});
+    const all=owner.list({view:'INVENTORY'},hash).places;
+    expect(all.find(place=>place.placeId==='cliff')?.breadcrumbs.find(part=>part.placeId===sector.id)?.verification).toEqual({unverified:[nameMark]});
+    expect(all.find(place=>place.placeId==='unlocated:source')?.breadcrumbs.some(part=>part.verification)).toBe(false);
+  });
   it('gives editor viewports and viewer detail the same complete discipline mix, including unlocated cliffs',()=>{
     const rows=records(),boulder=rows[3]!;rows.push(record('confirmed-problem','PROBLEM',boulder.id));
     boulder.spatial.point={type:'Point',coordinates:[-9,38]};
