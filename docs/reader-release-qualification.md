@@ -84,6 +84,26 @@ Omit `--approve-interrupted` when the original Drawpile role has never launched.
 Linked frontends serve the complete accepted application under a fresh nginx document root. Their URLs stay fixed. RockDev retains the separate map-volume routes and provider include with the supplied MIME, range and isolation settings. Linked stage reads back the new configs and selected static entry points from each actual image. The hosted browser checks exercise the same sealed web trees. Linked RockDev API retains its lock-selected nested map decoder and rechecks the stock API boot path. The revision image preserves the exact native manifest and two native tools while copying the identical executable verifier and protocol. Stage recomputes all these native digests.
 
 
+## Registry-only recovery from a cold base
+
+A linked BuildKit target can still cause the exporter to fetch retained compressed parent layers. If the exact guarded attempt stops, retain its launch logs and reconcile the candidate tag without repeating the solve. The registry-only preparation operates after the reviewed linked plan and the completed Catalog API and operator images. It also requires the reviewed original Catalog web interrupted-launch receipt. It does not change the prior plans or their metadata.
+
+```bash
+rebase=/absolute/accepted/rockexplorer/scripts/reader-release/rebase_readers.py
+python3 -B "$rebase" prepare --linked "$linked_directory" --approve-linked "$reviewed_linked_sha" \
+  --output "$rebase_directory" --approve-interrupted-web "$reviewed_web_interrupt_sha"
+# Independently review the new build-plan.json and each role scratch-plan.json.
+python3 -B "$rebase" run --plan "$rebase_directory" --approve "$reviewed_rebase_sha" \
+  --role rockdb-web --approve-scratch "$reviewed_catalog_web_scratch_sha"
+```
+
+The same command takes each of the four role names and its own scratch-plan digest. Each call holds the installed stock storage lock and allocation lease around both the BuildKit image creation and the registry composition. The exact scratch tag and context path are emitted by preparation for the external exact-buildx-PID pressure watcher. The composition also checks kernel and protected pressure directly before publication and during bounded layer verification. The scratch image is a single regular-file layer using the shared `topomare-guarded` builder, with no parent image or build-time application command. Scratch tags are content-addressed to the approved runtime file manifest and their labels. Reuse requires re-reading the same image and validating all its files. A conflicting final tag is an explicit refusal.
+
+The registry tool opens only the retained manifest, selected platform manifest and configuration, plus HEAD receipts for every retained base layer. It never GETs a retained base layer. It fetches only the new compressed scratch layer, verifies its compressed length/digest, the uncompressed tar digest and every selected regular file's path, owner, mode, length and hash. It appends the verified descriptor and diff ID to the ordered original history and produces new manifest and configuration metadata using the same image media format and platform. The entire base runtime configuration is carried forward with the new admitted role labels. Existing recognized base build attestations remain attached to their original index. The composed image receives its own signed-release evidence and does not claim inherited attestations as its own. A multi-platform index, unknown provenance, unrelated layer, missing base descriptor or existing conflicting tag blocks the process.
+
+Final stage uses the original build plan and `--amended-plan "$rebase_directory" --approve-amended "$reviewed_rebase_sha"`. The four final role metadata files reference the independently verified composed images, while the completed Catalog API and operator remain from their original approved build. Their ordinary unprivileged runtime checks and the signed activation gate remain required. Keep completed manifests, scratch proof and interrupted attempts with the release receipt. The temporary per-role scratch filesystem is removed after the guarded packaging operation.
+
+
 ## Admit the candidate to the normal signed release set
 
 The private layout JSON includes `activeReleaseSha256` and `projects`. The projects map has `rockdb` and `rockdev` entries. Each provides the exact current Compose project `directory`, its ordered Compose `files`, the hash `releaseEnvironmentSha256` of the active set's `environments/<app>.env`, and the separate `runtimeSha256` of `/etc/topomare/<app>/runtime.env`. Refresh the metadata and approval if another signed release becomes active. In particular, rebase on any later WABP release that completes before the readers.

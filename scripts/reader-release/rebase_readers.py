@@ -113,7 +113,8 @@ def labels_for(role, linked):
     return labels
 
 
-SCRATCH_DOCKERFILE = b"FROM scratch\nCOPY --link --chown=0:0 layer/ /\n"
+def scratch_dockerfile(role):
+    return f"FROM scratch AS {role}\nCOPY --link --chown=0:0 layer/ /\n".encode()
 
 
 def role_spec(role, linked_root, linked):
@@ -121,7 +122,7 @@ def role_spec(role, linked_root, linked):
     labels = labels_for(role, linked)
     # The tag addresses this precise role filesystem, modes, build recipe and platform.
     identity = hashlib.sha256(encoded({"role": role, "paths": paths, "platform": "linux/amd64",
-                                       "dockerfileSha256": hashlib.sha256(SCRATCH_DOCKERFILE).hexdigest(),
+                                       "dockerfileSha256": hashlib.sha256(scratch_dockerfile(role)).hexdigest(),
                                        "artifactLabels": labels})).hexdigest()
     repository, _ = checked_reference(linked["tags"][role])
     return {"paths": paths, "labels": labels, "scratchTag": f"169.254.74.1:5055/{repository}:reader-layer-{identity}",
@@ -162,8 +163,8 @@ def prepare(args):
                                 for role, value in roles.items()}}))
 
 
-def copy_layer(linked_root, scratch, paths):
-    (scratch / "Dockerfile").write_bytes(SCRATCH_DOCKERFILE)
+def copy_layer(linked_root, scratch, role, paths):
+    (scratch / "Dockerfile").write_bytes(scratch_dockerfile(role))
     layer = scratch / "layer"
     layer.mkdir(mode=0o755)
     for target, entry in sorted(paths.items()):
@@ -195,7 +196,7 @@ def copy_layer(linked_root, scratch, paths):
 
 
 def stock_guard_parent(args):
-    command = [sys.executable, str(Path(__file__).resolve()), "_construct", "--plan", args.plan,
+    command = [sys.executable, "-B", str(Path(__file__).resolve()), "_construct", "--plan", args.plan,
                "--approve", args.approve, "--role", args.role, "--approve-scratch", args.approve_scratch]
     parent = os.getppid()
     cmdline = Path(f"/proc/{parent}/cmdline").read_bytes().split(b"\0")
@@ -209,17 +210,36 @@ def stock_guard_parent(args):
                    b"/run/lock/topomare-docker-storage.lock" in flock, "guarded build storage lock was not held")
 
 
+def packaging_pressure():
+    deploy.guard()
+    pressure = deploy.json_file(deploy.PRESSURE)
+    paths = [Path("/proc/pressure/io")] + [
+        Path("/sys/fs/cgroup/topomare.slice") / f"topomare-{app}.slice" / "io.pressure"
+        for app in ("rockdb", "rockdev", "rockingest")
+    ]
+    samples = [float(re.search(r"^full avg10=([0-9.]+)", filename.read_text(), re.MULTILINE)[1])
+               for filename in paths]
+    deploy.require(max(*samples, pressure["ioFullAvg10"], pressure["hostIoFullAvg10"]) <= 8,
+                   "registry composition stopped on host or protected full pressure")
+
+
 def scratch_build(root, role, linked_root, spec):
     scratch = root / (role + "-scratch")
+    intent = root / (role + ".scratch-init.json")
+    earlier = intent.exists()
+    deploy.write_json(intent, {"role": role, "tag": spec["scratchTag"]}, reuse=True)
+    if scratch.exists():
+        deploy.require(earlier and scratch.is_dir() and not scratch.is_symlink(), "scratch staging is not an owned directory")
+        shutil.rmtree(scratch)
     scratch.mkdir(mode=0o700)
     try:
-        copy_layer(linked_root, scratch, spec["paths"])
-        deploy.guard()
+        copy_layer(linked_root, scratch, role, spec["paths"])
+        packaging_pressure()
         metadata = root / (role + ".scratch-buildkit.json")
         deploy.require(not metadata.exists(), "scratch build already returned metadata but its tag is unavailable")
         command = ["docker", "buildx", "build", "--builder", "topomare-guarded", "--platform", "linux/amd64",
-                   "--progress", "plain", "--provenance=false", "--sbom=false", "--tag", spec["scratchTag"],
-                   "--output", f"type=image,name={spec['scratchTag']},push=true,oci-mediatypes=true,compression=gzip",
+                   "--progress", "plain", "--provenance=false", "--sbom=false", "--target", role, "--tag", spec["scratchTag"],
+                   "--output", "type=image,push=true,oci-mediatypes=true,compression=gzip",
                    "--metadata-file", str(metadata), "--build-arg", "SOURCE_DATE_EPOCH=0"]
         for label, value in spec["scratchLabels"].items():
             command.extend(["--label", label + "=" + value])
@@ -247,10 +267,10 @@ def construct(args):
                            "a candidate already exists without the matching verified scratch image")
             expect = scratch_build(root, args.role, linked_root, spec)
             deploy.require(registry.head_manifest(repo, scratch_name) == expect, "scratch tag differs from BuildKit output")
-        deploy.guard()
+        packaging_pressure()
         proof = compose_rebase(registry, base=plan["bases"][args.role], scratch_tag=spec["scratchTag"],
                                target=plan["tags"][args.role], scratch_labels=spec["scratchLabels"],
-                               artifact_labels=spec["labels"], files=spec["paths"])
+                               artifact_labels=spec["labels"], files=spec["paths"], admit=packaging_pressure)
         reused = proof.pop("reused")
         metadata = {**proof, "format": "rocksuite.registry-rebased-role.v1", "role": args.role,
                     "planSha256": args.approve, "scratchPlanSha256": args.approve_scratch}
@@ -267,7 +287,7 @@ def run(args):
     deploy.checked(root / (args.role + ".scratch-plan.json"), args.approve_scratch)
     command = [deploy.GUARD, "run", "--profile", deploy.PROFILE, "--expected-growth-gib", "1",
                "--label", "Reader scratch and rebase " + args.role, "--",
-               sys.executable, str(Path(__file__).resolve()), "_construct", "--plan", args.plan,
+               sys.executable, "-B", str(Path(__file__).resolve()), "_construct", "--plan", args.plan,
                "--approve", args.approve, "--role", args.role, "--approve-scratch", args.approve_scratch]
     deploy.require(subprocess.run(command, check=False).returncode == 0, "guarded reader packaging failed")
 

@@ -5,9 +5,10 @@ import hashlib
 import io
 import tarfile
 import unittest
+from unittest.mock import patch
 
 from registry_layer_rebase import (OCI_MANIFEST, DOCKER_MANIFEST, OCI_INDEX, DOCKER_INDEX, GZIP_LAYER, CONFIG,
-    PLATFORM, assemble, compose_rebase, descriptor, digest, encoded, verify_overlay_layer)
+    PLATFORM, Registry, assemble, compose_rebase, descriptor, digest, encoded, verify_overlay_layer)
 
 REPO = "topomare/qualified-reader-fixture"
 PREFIX = "169.254.74.1:5055/" + REPO
@@ -80,7 +81,7 @@ class FakeRegistry:
         self.layer_data[layer["digest"]] = layer_raw
         self.scratch_config = {**PLATFORM, "config": {"Labels": WITNESS},
                                "rootfs": {"type": "layers", "diff_ids": [digest(raw)]},
-                               "history": [{"created_by": "COPY linked inputs"}]}
+                               "history": [{"created_by": "COPY --link --chown=0:0 layer/ / # buildkit"}]}
         self.scratch = self.add_manifest(OCI_MANIFEST, self.scratch_config, [layer])
         self.tags["reader-layer-fixture"] = self.scratch
 
@@ -172,6 +173,21 @@ class RegistryRebaseCheck(unittest.TestCase):
             peer.compose()
         self.assertFalse(peer.writes)
 
+    def test_rejects_unsupported_scratch_runtime_and_missing_ancestor(self):
+        peer = FakeRegistry()
+        peer.scratch_config["config"]["Entrypoint"] = ["/bin/sh"]
+        with self.assertRaisesRegex(ValueError, "unexpected runtime configuration"):
+            peer.compose()
+        peer = FakeRegistry()
+        peer.scratch_config["history"][0]["created_by"] = "RUN unexpected"
+        with self.assertRaisesRegex(ValueError, "unexpected filesystem build history"):
+            peer.compose()
+        peer = FakeRegistry()
+        peer.layers.clear()
+        with self.assertRaisesRegex(ValueError, "retained base layers are absent"):
+            peer.compose()
+        self.assertFalse(peer.writes)
+
     def test_overlay_scope_and_content_must_be_verified_before_any_publish(self):
         for raw in [scratch_tar(contents=b"Different bytes from trusted archive"), scratch_tar(mode=0o777),
                     scratch_tar(name="../escape"), scratch_tar(additional=(PATH, CONTENT))]:
@@ -186,6 +202,37 @@ class RegistryRebaseCheck(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "uncompressed digest differs"):
             peer.compose()
         self.assertFalse(peer.writes)
+
+
+class RegistryTransportCheck(unittest.TestCase):
+    def test_config_upload_never_uses_a_foreign_location(self):
+        registry = object.__new__(Registry)
+        raw = b'{"fixture":true}'
+        entry = descriptor(CONFIG[OCI_MANIFEST], raw)
+        with patch.object(registry, 'head_blob', return_value=False), patch.object(registry, 'metadata') as requests:
+            requests.return_value = (202, {'location':'https://foreign.example/v2/' + REPO + '/blobs/uploads/ref'}, b'')
+            with self.assertRaisesRegex(ValueError, 'unexpected destination'):
+                registry.upload_config(REPO, entry, raw)
+            self.assertEqual(requests.call_count, 1)
+
+    def test_registry_exact_content_and_idempotent_blob_contract(self):
+        registry = object.__new__(Registry)
+        raw = b'{"fixture":"config"}'
+        entry = descriptor(CONFIG[OCI_MANIFEST], raw)
+        with patch.object(registry, 'metadata') as request:
+            request.return_value = (200, {'docker-content-digest':entry['digest'], 'content-length':str(len(raw))}, b'')
+            registry.upload_config(REPO, entry, raw)
+            self.assertEqual(request.call_count, 1)
+        with patch.object(registry, 'metadata') as request:
+            request.side_effect = [
+                (404, {}, b''), (202, {'location':'/v2/' + REPO + '/blobs/uploads/fixture?_state=opaque'}, b''),
+                (201, {'docker-content-digest':entry['digest']}, b''),
+                (200, {'docker-content-digest':entry['digest'], 'content-length':str(len(raw))}, b''),
+            ]
+            registry.upload_config(REPO, entry, raw)
+            self.assertEqual([call.args[0] for call in request.call_args_list], ['HEAD','POST','PUT','HEAD'])
+            self.assertTrue(request.call_args_list[2].args[1].endswith('digest='+entry['digest']))
+            self.assertEqual(request.call_args_list[2].kwargs['body'], raw)
 
 
 if __name__ == "__main__":

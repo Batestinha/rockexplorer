@@ -250,7 +250,7 @@ class MeasuredStream:
         return "sha256:" + self.hash.hexdigest()
 
 
-def verify_overlay_layer(stream, layer, diff_id, expected_files):
+def verify_overlay_layer(stream, layer, diff_id, expected_files, admit=lambda: None):
     total = sum(entry["bytes"] for entry in expected_files.values())
     require(0 < total <= MAX_OVERLAY and layer["size"] <= MAX_OVERLAY and 0 < len(expected_files) <= 20_000,
             "scratch layer has no bounded file manifest")
@@ -258,10 +258,14 @@ def verify_overlay_layer(stream, layer, diff_id, expected_files):
     compressed = MeasuredStream(stream, layer["size"])
     seen = set()
     seen_dirs = set()
+    next_guard = 0
     with gzip.GzipFile(fileobj=compressed) as archive:
         plain = MeasuredStream(archive, total + 12 * 1024 * 1024)
         with tarfile.open(fileobj=plain, mode="r|") as files:
             for entry in files:
+                if compressed.count >= next_guard:
+                    admit()
+                    next_guard = compressed.count + 2 * 1024 * 1024
                 rel = PurePosixPath(entry.name)
                 path = rel.as_posix()
                 require(not rel.is_absolute() and ".." not in rel.parts and
@@ -305,12 +309,13 @@ def assemble(base_config, base_manifest, scratch_config, scratch_manifest, label
     return raw_config, encoded(result)
 
 
-def compose_rebase(registry, *, base, scratch_tag, target, scratch_labels, artifact_labels, files):
+def compose_rebase(registry, *, base, scratch_tag, target, scratch_labels, artifact_labels, files, admit=lambda: None):
     repository, target_name = checked_reference(target)
     base_repo, base_digest = checked_reference(base)
     scratch_repo, scratch_name = checked_reference(scratch_tag)
     require(repository == base_repo == scratch_repo and not target_name.startswith("sha256:"),
             "scratch, retained base and candidate must share one existing repository")
+    admit()
     top, selected, base_manifest = read_base(registry, base)
     base_config, original_layers = image_config(registry, repository, base_manifest)
     candidate_scratch = registry.head_manifest(repository, scratch_name)
@@ -319,11 +324,22 @@ def compose_rebase(registry, *, base, scratch_tag, target, scratch_labels, artif
     require(scratch_manifest["mediaType"] == OCI_MANIFEST, "scratch result includes an index or unexpected provenance")
     scratch_config, scratch_layers = image_config(registry, repository, scratch_manifest, overlay=True)
     require(scratch_config["config"].get("Labels") == scratch_labels, "scratch image lacks the approved role identity")
+    effective_scratch = scratch_config["config"]
+    standard_path = ["PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"]
+    require(all(key == "Labels" or key == "Env" and value == standard_path or value in (None, "", [], {}, False)
+                for key, value in effective_scratch.items()), "scratch image contains an unexpected runtime configuration")
+    layer_history = [entry for entry in scratch_config["history"] if not entry.get("empty_layer")]
+    require(len(layer_history) == 1, "scratch image contains unexpected filesystem build history")
+    operation = layer_history[0].get("created_by", "").split(" # buildkit")[0].split()
+    flags = operation[1:-2]
+    require(operation[:1] == ["COPY"] and operation[-2:] == ["layer/", "/"] and
+            set(flags) <= {"--link", "--chown=0:0"} and len(flags) == len(set(flags)),
+            "scratch image contains unexpected filesystem build history")
     require(all(registry.head_blob(repository, entry) for entry in original_layers),
             "one or more exact retained base layers are absent")
     overlay = scratch_layers[0]
     with registry.read_overlay_layer(repository, overlay) as stream:
-        counts = verify_overlay_layer(stream, overlay, scratch_config["rootfs"]["diff_ids"][0], files)
+        counts = verify_overlay_layer(stream, overlay, scratch_config["rootfs"]["diff_ids"][0], files, admit)
     config, manifest = assemble(base_config, base_manifest, scratch_config, scratch_manifest, artifact_labels)
     manifest_kind = base_manifest["mediaType"]
     image_digest = digest(manifest)
@@ -337,6 +353,7 @@ def compose_rebase(registry, *, base, scratch_tag, target, scratch_labels, artif
     require(existing is None or existing == expected,
             f"pre-existing candidate tag differs ({existing}, expected {expected})")
     if existing is None:
+        admit()
         registry.upload_config(repository, descriptor(CONFIG[manifest_kind], config), config)
         registry.publish_manifest(repository, image_digest, manifest_kind, manifest)
         if index is None:
@@ -344,6 +361,11 @@ def compose_rebase(registry, *, base, scratch_tag, target, scratch_labels, artif
         else:
             registry.publish_manifest(repository, expected, top["mediaType"], index)
             registry.publish_manifest(repository, target_name, top["mediaType"], index)
+    final = registry.read_manifest(repository, expected)
+    require(final == json.loads(index if index is not None else manifest), "published candidate manifest differs")
+    leaf = registry.read_manifest(repository, image_digest) if index is not None else final
+    require(leaf == json.loads(manifest) and
+            registry.read_config(repository, leaf["config"]) == json.loads(config), "published candidate configuration differs")
     return {"containerimage.digest": expected, "runtimeManifestDigest": image_digest,
             "originalBaseDigest": base_digest, "originalBaseManifestDigest": selected["digest"] if selected else base_digest,
             "scratchManifestDigest": candidate_scratch, "baseLayers": len(original_layers),
