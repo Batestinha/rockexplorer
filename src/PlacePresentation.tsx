@@ -14,6 +14,8 @@ import {MarkedCharacteristicTags,UnverifiedTag,unverifiedAccessibleName} from '.
 import {fieldVerification,type Verification,type VerificationEntry} from './climbing/unverified.js';
 import type {PendingClimbLine} from './climbing/line-presentation.js';
 import {ClimbLinePending} from './ClimbLineStatus.js';
+import {SourceAssessmentStatus} from './SourceAssessmentStatus.js';
+import type {PendingSourceAssessment} from './climbing/source-assessment-presentation.js';
 export function SectionNavigation({label,active,items,onChange}:{label:string;active:string;
  items:readonly {key:string;label:ReactNode}[];onChange:(key:string)=>void}){
  return <nav className="rockexplorer-sections" aria-label={label}>{items.map(item=><Button key={item.key} data-section={item.key}
@@ -48,7 +50,7 @@ export type ProblemDetailsProps={
  /** A roped climb's facts at a glance (ClimbRowFacts): protection, length, bolts, rope, gear, equipment condition. */
  facts?:ReactNode;
  menuActions?:readonly ProblemMenuAction[]|undefined;
- protectionStyle?:ProtectionStyle|undefined;linePendingReason?:string|undefined;pendingLines?:readonly PendingClimbLine[]|undefined;verification?:Verification|undefined;
+ protectionStyle?:ProtectionStyle|undefined;linePendingReason?:string|undefined;sourceAssessments?:readonly PendingSourceAssessment[]|undefined;pendingLines?:readonly PendingClimbLine[]|undefined;verification?:Verification|undefined;
 };
 /** A grade is never part of a problem's name: it stands after the name as a small rounded chip (user, 11-09). The same
  * chip style marks other short states in the shared UI, such as background work. */
@@ -58,7 +60,7 @@ export function GradeChip({grade}:{grade:string}){
 /** A problem listed with a topo. variantOfId names the main problem a variant (a sit or stand start, another finish)
  * belongs to: the viewer lists it right after that problem, and a variant with no line of its own says so. */
 export type TopoProblemDetails=ProblemDetailsProps&{id:string;variantOfId?:string|null|undefined};
-export function ProblemDetails({id,name,number,label,color,grade,description,characteristics,badges,actions,notice,onOpen,references,onReference,menuActions,protectionStyle,facts,linePendingReason,verification}:ProblemDetailsProps){
+export function ProblemDetails({id,name,number,label,color,grade,description,characteristics,badges,actions,notice,onOpen,references,onReference,menuActions,protectionStyle,facts,linePendingReason,sourceAssessments,verification}:ProblemDetailsProps){
  const {t}=useExplorerLanguage(),marks={verification},nameMark=fieldVerification(marks,'name')??
    (name===label?fieldVerification(marks,'printedLabel'):undefined);
  const accessible=unverifiedAccessibleName(name,nameMark,t);
@@ -68,7 +70,7 @@ export function ProblemDetails({id,name,number,label,color,grade,description,cha
    {protectionStyle!==undefined?<RopedSymbol protectionStyle={protectionStyle} size={32}/>:null}
    <div className="rockexplorer-problem-title">{onOpen?<Button type="link" aria-label={accessible} onClick={onOpen}>{name}</Button>:<strong>{name}</strong>}
    <UnverifiedTag entry={nameMark} subject={t('Name')}/>{grade?<><GradeChip grade={grade}/><UnverifiedTag entry={fieldVerification(marks,'grade')} subject={t('Grade')}/></>:null}
-   <ClimbLinePending reason={linePendingReason}/><UnverifiedTag entry={fieldVerification(marks,'climb','rockId')} subject={t('Physical cliff placement')}/></div>
+   <ClimbLinePending reason={linePendingReason}/><SourceAssessmentStatus items={sourceAssessments}/><UnverifiedTag entry={fieldVerification(marks,'climb','rockId')} subject={t('Physical cliff placement')}/></div>
    {menuActions?.length?<Dropdown trigger={['click']} menu={{items:menuActions.map(({onSelect,...item})=>({...item,onClick:onSelect}))}}>
     <Button className="rockexplorer-problem-menu" type="text" aria-label={t('Actions for {name}',{name:accessible})} icon={<EllipsisVertical size={18}/>}/>
    </Dropdown>:null}</header>
@@ -107,7 +109,7 @@ type ChildPlace={placeId:string;name:string;kind:string;
   /** A climb row's grade and whether anything places the child on the map (2.9.0: false reads "Por localizar"). */
   grade?:string|null|undefined;located?:boolean|undefined;
  /** The child's unverified readings: a marked name carries "Unverified" (2.6.0). */
- verification?:Verification|undefined};
+ verification?:Verification|undefined;sourceAssessments?:readonly PendingSourceAssessment[]|undefined};
 const childKinds=['REGION','AREA','SECTOR','SEARCH_AREA','BOULDER','CLIFF','CLIMBING_FACILITY','PROBLEM','ROUTE','PITCH'];
 const childHeadings:Record<string,string>={REGION:'Regions',AREA:'Areas',SECTOR:'Sectors',SEARCH_AREA:'Scouting areas',BOULDER:'Boulders',CLIFF:'Cliffs',CLIMBING_FACILITY:'Climbing gyms',PROBLEM:'Problems',ROUTE:'Routes',PITCH:'Pitches'};
 const childCollator=new Intl.Collator(undefined,{numeric:true,sensitivity:'base'});
@@ -117,7 +119,7 @@ export function PlaceChildList<T extends ChildPlace>({children,onSelect,onHighli
  return <section className="rockexplorer-place-children" aria-label={t('Places inside')} onMouseLeave={()=>onHighlight(undefined)}>
   {childKinds.map(kind=>{const values=children.filter(c=>c.kind===kind).sort((a,b)=>childCollator.compare(a.name,b.name));if(!values.length)return null;
    const open=expanded.has(kind);return <div key={kind}><h5>{t(childHeadings[kind]!)} <Tag>{values.length}</Tag></h5><ul>
-    {(open?values:values.slice(0,12)).map(child=><li key={child.placeId}><Button type="link" onClick={()=>onSelect(child.placeId)} onMouseEnter={()=>onHighlight(child)} onFocus={()=>onHighlight(child)} onBlur={()=>onHighlight(undefined)}>{child.name}</Button>{child.grade?<GradeChip grade={child.grade}/>:null}<UnverifiedTag entry={fieldVerification(child,'name')}/>{child.located===false?<Tag className="rockexplorer-unlocated-tag">{t('Unlocated')}</Tag>:null}</li>)}
+    {(open?values:values.slice(0,12)).map(child=><li key={child.placeId}><Button type="link" onClick={()=>onSelect(child.placeId)} onMouseEnter={()=>onHighlight(child)} onFocus={()=>onHighlight(child)} onBlur={()=>onHighlight(undefined)}>{child.name}</Button>{child.grade?<GradeChip grade={child.grade}/>:null}<UnverifiedTag entry={fieldVerification(child,'name')}/><SourceAssessmentStatus items={child.sourceAssessments}/>{child.located===false&&!child.sourceAssessments?.some(p=>p.element==='location')?<Tag className="rockexplorer-unlocated-tag">{t('Unlocated')}</Tag>:null}</li>)}
    </ul>{values.length>12?<Button size="small" type="text" onClick={()=>setExpanded(current=>{const next=new Set(current);if(open)next.delete(kind);else next.add(kind);return next;})}>{open?t('Show fewer'):t('Show all {count}',{count:values.length})}</Button>:null}</div>;})}
  </section>;
 }

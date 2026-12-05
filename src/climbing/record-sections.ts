@@ -1,6 +1,7 @@
 import type {RecordViewV2} from './record-view.js';
 import {isClimb} from './roped-model.js';
 import {climbLinePendingReason} from './line-presentation.js';
+import {sourceAssessmentPending} from './source-assessment-presentation.js';
 
 /** The record panel's sections (user, 2026-11-20). Each kind has its own ordered list. A section appears only when it has
  * something to show, and the panel opens on the first one shown:
@@ -41,7 +42,7 @@ export function recordHasDetails(view:RecordViewV2){
   const r=view.record,information=r.information as Record<string,unknown[]|undefined>|undefined;
   return Boolean(r.description)||r.characteristics.length>0||Boolean(information&&Object.values(information).some(v=>Array.isArray(v)&&v.length))||
     Boolean(r.ratings)||Boolean(r.roped||r.route||r.pitch||r.cliff||r.facility)||Boolean(r.parentOmission)||Boolean(r.climb?.locationHint)||
-    Boolean(climbLinePendingReason(r.climb))||
+    Boolean(climbLinePendingReason(r.climb))||sourceAssessmentPending(r,view.ancestors).length>0||
     (!isClimb(r.kind)&&r.spatial.point!==null)||r.kind==='PARKING'||r.kind==='APPROACH'||Boolean(view.walks?.[r.id]);
 }
 function hasSources(view:RecordViewV2){
@@ -56,7 +57,7 @@ function has(view:RecordViewV2,key:RecordSection):boolean{
     // A climb's topo(s); a rock's topos, then its climbs not on a topo yet.
     case 'climbing':return recordTopos(view).length>0||Boolean(climbLinePendingReason(view.record.climb))||
       (ROCKS.has(kind)&&recordChildClimbs(view).length>0);
-    case 'access':return view.access.length>0||recordSourceMaps(view).length>0||Boolean(view.walks?.[view.record.id]);
+    case 'access':return sourceAssessmentPending(view.record).some(p=>p.element==='container_maps')||view.access.length>0||recordSourceMaps(view).length>0||Boolean(view.walks?.[view.record.id]);
     case 'places':return recordChildPlaces(view).length>0||(kind==='SECTOR'&&recordChildClimbs(view).length>0);
     case 'details':return recordHasDetails(view);
     case 'sources':return hasSources(view);

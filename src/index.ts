@@ -69,6 +69,8 @@ export * from './FacilityDetails.js';
 
 export {ClimbDeliveryDetails} from './ClimbDeliveryDetails.js';
 export {ClimbLinePending} from './ClimbLineStatus.js';
+export {SourceAssessmentStatus} from './SourceAssessmentStatus.js';
+export {sourceAssessmentPending,type PendingSourceAssessment} from './climbing/source-assessment-presentation.js';
 export {climbPendingLines,climbLinePendingReason,pendingLinesForPhoto} from './climbing/line-presentation.js';
 export {IngestionDetails} from './IngestionDetails.js';
 

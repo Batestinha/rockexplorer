@@ -9,6 +9,7 @@ import {RopedSymbol} from './RopedSymbol.js';
 import {UnverifiedTag,unverifiedAccessibleName} from './UnverifiedPresentation.js';
 import {fieldVerification} from './climbing/unverified.js';
 import {ClimbLinePending} from './ClimbLineStatus.js';
+import {SourceAssessmentStatus} from './SourceAssessmentStatus.js';
 
 export type ListViewProps={
   nodes:readonly ExplorerNode[]|undefined;mode:ExplorerListMode;sort:ExplorerSort;
@@ -50,7 +51,7 @@ export function ListView(props:ListViewProps){
     <Button type="link" aria-current={selected(node)?'true':undefined}
       aria-label={unverifiedAccessibleName(node.name,fieldVerification(node,'name'),t)} onClick={()=>props.onOpen(node)}>{node.name}</Button>
     <UnverifiedTag entry={fieldVerification(node,'name')} subject={t('Name')}/>
-    <ClimbLinePending reason={node.linePendingReason}/>
+    <ClimbLinePending reason={node.linePendingReason}/><SourceAssessmentStatus items={node.sourceAssessments}/>
     {props.mode==='tree'?<UnverifiedTag entry={fieldVerification(node,'climb','rockId')} subject={t('Physical cliff placement')}/>:null}
     {node.review==='MARKED_PENDING'?<Tag>{t('Awaiting human review')}</Tag>:null}
     <Tag>{t(node.kind==='CLIMBING_FACILITY'?'Climbing Gym':node.kind.toLowerCase().replaceAll('_',' '))}</Tag>{badges(node)}
@@ -68,7 +69,7 @@ export function ListView(props:ListViewProps){
         aria-label={`${t(expanded?'Collapse':'Expand')} ${item.name}`} onClick={toggle}
         icon={hasChildren?expanded?<ChevronDown size={16}/>:<ChevronRight size={16}/>:<Dot size={16}/>}/>
         {node?record(node):<span>{item.kind==='BRANCH'?t(item.name):item.name}
-          <UnverifiedTag entry={fieldVerification(item,'name')??fieldVerification(item,'printedLabel')} subject={t('Name')}/></span>}
+          <UnverifiedTag entry={fieldVerification(item,'name')??fieldVerification(item,'printedLabel')} subject={t('Name')}/><SourceAssessmentStatus items={item.sourceAssessments}/></span>}
         {props.filtering&&node?.matched?<Tag color="green">{t('Match')}</Tag>:null}
         {node?.grade?<GradeChip grade={node.grade}/>:null}{node?<UnverifiedTag entry={fieldVerification(node,'grade')} subject={t('Grade')}/>:null}
         {node?<span className="explorer-row-actions">{actions(node)}</span>:null}
