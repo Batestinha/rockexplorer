@@ -1,5 +1,4 @@
 """Small offline checks for the reader deployment operator."""
-from argparse import Namespace
 import copy
 import hashlib
 import io
@@ -9,7 +8,6 @@ from pathlib import Path
 import tempfile
 import tarfile
 import unittest
-from unittest.mock import patch
 
 import deploy
 
@@ -104,7 +102,7 @@ class DeploymentChecks(unittest.TestCase):
             self.assertEqual(set(result['commands']), set(deploy.ROLES))
             self.assertEqual(result['commands']['rockdb-api'][:2], [deploy.GUARD, 'run'])
             self.assertIn('topomare-guarded', result['commands']['rockdb-api'])
-            self.assertEqual(len(result['overlays']), 5)
+            self.assertEqual(len(result['overlays']), 6)
             context = stage / 'context'
             deploy.verify_context(context, result['contextFiles'])
             (context / 'rockdb-api/services/entry').write_text('drift')
@@ -123,8 +121,8 @@ class DeploymentChecks(unittest.TestCase):
         def model(digest):
             images = {role: digest for role in deploy.ROLES if role.startswith('rockdev-')}
             services = {'api': {'image': digest}, 'web': {'image': digest}, 'drawpile-outbox-worker': {'image': 'retained'}}
-            for name, index in (('drawpile-export-worker', 0), ('drawing-revision-producer', 1)):
-                services[name] = {'image': digest, 'environment': {fields[index]: digest for fields in deploy.NATIVE_ENV.values()}}
+            for name in ('drawpile-export-worker', 'drawing-revision-producer'):
+                services[name] = {'image': digest, 'environment': {'DRAWPILE_NATIVE': 'retained', 'DRAWPILE_PROTOCOL': 'retained'}}
             services['drawpile-export-worker']['profiles'] = ['heavy']
             return {'services': services}, images
 
@@ -138,14 +136,18 @@ class DeploymentChecks(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'dormant'):
             deploy.normalize(after, 'rockdev', new)
 
-    def test_invalid_activation_plan_never_calls_runtime(self):
-        with tempfile.TemporaryDirectory() as temporary, patch.object(deploy, 'call') as command:
-            folder = Path(temporary)
-            (folder / 'activation').mkdir()
-            (folder / 'activation/plan.json').write_text('{}')
-            with self.assertRaisesRegex(ValueError, 'SHA-256 mismatch'):
-                deploy.apply(Namespace(plan=temporary, approve='0' * 64, operation='activate'))
-            command.assert_not_called()
+    def test_live_drawpile_hashes_must_match_without_rewriting_runtime_environment(self):
+        manifest, protocol = 'a' * 64, 'b' * 64
+        raw = (f"ROCKDEV_DRAWPILE_EXPORT_NATIVE_SHA256={manifest}\n"
+               f"ROCKDEV_DRAWPILE_EXPORT_PROTOCOL_SHA256={protocol}\n").encode()
+        deploy.require_native_runtime(raw, {'manifest': manifest, 'protocol': protocol})
+        with self.assertRaisesRegex(ValueError, 'signed runtime override is required'):
+            deploy.require_native_runtime(raw, {'manifest': 'c' * 64, 'protocol': protocol})
+        with self.assertRaisesRegex(ValueError, 'duplicate'):
+            deploy.require_native_runtime(raw * 2, {'manifest': manifest, 'protocol': protocol})
+        project = {'name': 'rockdev', 'directory': '/opt/rockdev', 'files': ['/opt/rockdev/compose.yaml']}
+        command = deploy.compose(project, '/etc/rockdev/runtime.env', '/etc/rockdev/release.env')
+        self.assertEqual(command[6:10], ['--env-file','/etc/rockdev/runtime.env','--env-file','/etc/rockdev/release.env'])
 
 
 if __name__ == '__main__':

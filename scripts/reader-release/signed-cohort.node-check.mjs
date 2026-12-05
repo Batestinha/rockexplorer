@@ -1,0 +1,67 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {planReaderRelease} from './signed-cohort.mjs';
+
+const roles={
+  'rockdb-api':'ROCKDB_API_IMAGE','rockdb-web':'ROCKDB_WEB_IMAGE','rockdb-operator':'ROCKDB_OPERATOR_IMAGE',
+  'rockdev-api':'ROCKDEV_API_IMAGE','rockdev-web':'ROCKDEV_WEB_IMAGE','rockdev-drawpile-revision':'ROCKDEV_DRAWPILE_EXPORT_WORKER_IMAGE',
+};
+const image=(role,digit)=>`169.254.74.1:5055/topomare/fixture-${role}@sha256:${digit.repeat(64)}`;
+const record=(name,selected)=>({
+  name, enabled:true, source:{commit:'1'.repeat(40),tree:'2'.repeat(40)},
+  compose:{files:['compose.yaml'],profiles:['core']},securityOverlay:'security.yaml',configurationSchemaSha256:'2'.repeat(64),
+  images:[...selected,{name:'UNRELATED_IMAGE',reference:image(name,'c'),digest:'sha256:'+'c'.repeat(64)}],
+});
+
+function fixture(mutate=()=>{}) {
+  const sources={rockdb:{commit:'3'.repeat(40),tree:'4'.repeat(40)},rockdev:{commit:'5'.repeat(40),tree:'6'.repeat(40)}};
+  const handoff={format:'rocksuite.signed-reader-candidate.v1',sources,
+    before:Object.fromEntries(Object.keys(roles).map(role=>[role,image(role,'a')])),
+    after:Object.fromEntries(Object.keys(roles).map(role=>[role,image(role,'b')]))};
+  const prior={releaseSetId:'retained',services:['platform','rockdb','rockdev','rockexplorer','rockingest','wabp'].map(app=>{
+    return record(app,Object.entries(roles).filter(([role])=>role.startsWith(app+'-')).map(([role,name])=>({
+      name,reference:handoff.before[role],digest:'sha256:'+'a'.repeat(64),
+    })));
+  })};
+  const calls=[];
+  const stock={
+    canonicalJson:JSON.stringify,
+    validateReleaseSet:(candidate)=>calls.push(['validate',candidate.releaseSetId]),
+    assertActivationScope:(old,_,services)=>{assert.equal(old,prior); assert.deepEqual(services,['rockdb','rockdev']); calls.push(['scope']);},
+    async buildServiceReleaseSet({previous,input}) {
+      assert.equal(previous,prior);
+      calls.push(['plan',input.service,input.images.length]);
+      const old=previous.services.find(item=>item.name===input.service);
+      const next={...old,source:input.source,images:old.images.map(item=>input.images.find(update=>update.name===item.name)??item)};
+      mutate(next);
+      return {...previous,services:previous.services.map(item=>item.name===input.service?next:item)};
+    },
+  };
+  return {calls,opts:{prior,profile:{},handoff,id:'qualified-readers',createdAt:'2026-12-05T00:00:00.000Z',sourcesRoot:'/approved',stock}};
+}
+
+test('constructs both reader entries from the same signed baseline while preserving all peers',async()=>{
+  const {opts,calls}=fixture(), result=await planReaderRelease(opts);
+  assert.deepEqual(calls,[['plan','rockdb',3],['plan','rockdev',3],['validate','qualified-readers'],['scope']]);
+  assert.deepEqual(result.services.filter(entry=>!['rockdb','rockdev'].includes(entry.name)),
+    opts.prior.services.filter(entry=>!['rockdb','rockdev'].includes(entry.name)));
+  for (const app of ['rockdb','rockdev']) {
+    const next=result.services.find(entry=>entry.name===app);
+    assert.deepEqual(next.source,opts.handoff.sources[app]);
+    assert.deepEqual(next.images.filter(item=>item.name!=='UNRELATED_IMAGE').map(item=>item.reference),
+      Object.entries(opts.handoff.after).filter(([role])=>role.startsWith(app+'-')).map(([,reference])=>reference));
+  }
+});
+
+test('rejects missing operator, replaced base, changed layout and unselected image drift',async()=>{
+  const missing=fixture();
+  delete missing.opts.handoff.after['rockdb-operator'];
+  await assert.rejects(planReaderRelease(missing.opts),/Unexpected object fields/);
+  const stale=fixture();
+  stale.opts.handoff.before['rockdb-api']=image('rockdb-api','f');
+  await assert.rejects(planReaderRelease(stale.opts),/Active image differs/);
+  await assert.rejects(planReaderRelease(fixture(service=>{service.compose={files:['elsewhere'],profiles:['core']};}).opts),
+    /Application host layout changed/);
+  await assert.rejects(planReaderRelease(fixture(service=>{service.images.at(-1).reference=image('unrelated','f');}).opts),
+    /An unselected role image changed/);
+});

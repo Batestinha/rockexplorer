@@ -10,6 +10,7 @@ import shutil
 import stat
 import subprocess
 import tarfile
+import tempfile
 import time
 
 HERE = Path(__file__).resolve().parent
@@ -17,11 +18,7 @@ GUARD = "/usr/local/libexec/topomare-guarded-build"
 PROFILE = "/etc/topomare/host-profile.json"
 PRESSURE = Path("/run/topomare/pressure-state.json")
 STARVATION = Path("/run/topomare/workload-summary/background-throttle.json")
-PROBES = {
-    "rockdb-api": "http://127.0.0.1:3340/health/ready",
-    "rockdb-web": "http://127.0.0.1:3341/health/live",
-    "rockdev-web": "http://127.0.0.1:3330/",
-}
+CONFIG = Path("/etc/topomare")
 REGISTRY = r"169\.254\.74\.1:5055/topomare/[a-z0-9][a-z0-9._/-]{0,112}"
 DIGEST = r"[a-f0-9]{64}"
 COMMIT = r"[a-f0-9]{40}"
@@ -29,14 +26,11 @@ IMAGE = REGISTRY + r"@sha256:" + DIGEST
 ROLES = {
     "rockdb-api": ("rockdb", "api", "ROCKDB_API_IMAGE", {"packages", "services", "node_modules"}),
     "rockdb-web": ("rockdb", "web", "ROCKDB_WEB_IMAGE", {"dist"}),
+    "rockdb-operator": ("rockdb", "migration", "ROCKDB_OPERATOR_IMAGE", {"packages", "operator", "db", "ops", "node_modules"}),
     "rockdev-drawpile-revision": ("rockdev", "drawing-revision-producer", "ROCKDEV_DRAWPILE_EXPORT_WORKER_IMAGE",
                                  {"packages", "services", "node_modules", "scripts"}),
     "rockdev-api": ("rockdev", "api", "ROCKDEV_API_IMAGE", {"packages", "services", "node_modules", "ops"}),
     "rockdev-web": ("rockdev", "web", "ROCKDEV_WEB_IMAGE", {"dist"}),
-}
-NATIVE_ENV = {
-    "ROCKDEV_DRAWPILE_EXPORT_NATIVE_SHA256": ["ROCKDEV_DRAWPILE_EXPORT_NATIVE_SHA256", "ROCKDEV_DRAWPILE_REVISION_NATIVE_SHA256"],
-    "ROCKDEV_DRAWPILE_EXPORT_PROTOCOL_SHA256": ["ROCKDEV_DRAWPILE_EXPORT_PROTOCOL_SHA256", "ROCKDEV_DRAWPILE_REVISION_PROTOCOL_SHA256"],
 }
 MANIFEST = "/app/services/drawpile-export-worker/runtime-integrity-v1.json"
 PROTOCOL = "/app/services/drawpile-export-worker/export-protocol-v1.json"
@@ -94,12 +88,16 @@ def write_new(path, data):
         output.write(data)
 
 
-def write_json(path, value):
-    write_new(path, (json.dumps(value, indent=2, sort_keys=True) + "\n").encode())
+def write_json(path, value, *, reuse=False):
+    data = (json.dumps(value, indent=2, sort_keys=True) + "\n").encode()
+    try:
+        write_new(path, data)
+    except FileExistsError:
+        require(reuse and checked(path) == data, "existing stage receipt differs")
 
 
 def call(args, timeout=30, cwd=None, capture=True):
-    env = {k: v for k, v in os.environ.items() if not k.startswith(("COMPOSE_", "DOCKER_"))}
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("COMPOSE_", "DOCKER_", "ROCKDB_", "ROCKDEV_"))}
     result = subprocess.run(args, cwd=cwd, env=env, stdout=subprocess.PIPE if capture else None,
                             stderr=subprocess.PIPE, timeout=timeout, check=False)
     require(result.returncode == 0, "command failed: " + Path(args[0]).name + " " + args[1])
@@ -170,8 +168,8 @@ def prepare(args):
             "missing accepted browser results")
     prefixes = config["outputRepositories"]
     bases = config["bases"]
-    require(set(prefixes) == set(bases) == set(ROLES), "expected exact five role images")
-    require(len(set(prefixes.values())) == 5, "distinct output repositories required")
+    require(set(prefixes) == set(bases) == set(ROLES), "expected exact six role images")
+    require(len(set(prefixes.values())) == len(ROLES), "distinct output repositories required")
     for role, base in bases.items():
         match(IMAGE, base, role + " base is not a reviewed local digest reference")
         match(REGISTRY, prefixes[role], role + " output repository is outside the local registry")
@@ -328,9 +326,10 @@ def replace_env(raw, changes):
     return "".join(lines).encode()
 
 
-def compose(project, env):
+def compose(project, runtime, release):
     return ["docker", "compose", "--project-name", project["name"], "--project-directory", project["directory"],
-            "--env-file", str(env), *[value for path in project["files"] for value in ("--file", path)]]
+            "--env-file", str(runtime), "--env-file", str(release),
+            *[value for path in project["files"] for value in ("--file", path)]]
 
 
 def normalize(compose_model, project_name, image_map):
@@ -345,19 +344,38 @@ def normalize(compose_model, project_name, image_map):
         require(dormant["image"] == image_map["rockdev-drawpile-revision"] and dormant.get("profiles") == ["heavy"],
                 "the dormant export service does not use the reviewed heavy image")
         dormant["image"] = "<reviewed overlay>"
-        for service, key_set in (("drawing-revision-producer", [pair[1] for pair in NATIVE_ENV.values()]),
-                                 ("drawpile-export-worker", [pair[0] for pair in NATIVE_ENV.values()])):
-            if service in services:
-                for key in key_set:
-                    match(DIGEST, services[service]["environment"].pop(key), "missing runtime integrity SHA")
     return compose_model
+
+
+def environment_values(raw):
+    values = {}
+    for line in raw.decode("utf8").splitlines():
+        if line.strip() and not line.lstrip().startswith("#"):
+            name, sep, value = line.partition("=")
+            require(sep and re.fullmatch(r"[a-zA-Z_][a-zA-Z0-9_]*", name) and name not in values,
+                    "invalid or duplicate environment entry")
+            values[name] = value
+    return values
+
+
+def require_native_runtime(raw, hashes):
+    values = environment_values(raw)
+    require(values.get("ROCKDEV_DRAWPILE_EXPORT_NATIVE_SHA256") == hashes["manifest"] and
+            values.get("ROCKDEV_DRAWPILE_EXPORT_PROTOCOL_SHA256") == hashes["protocol"],
+            "candidate Drawpile integrity differs from approved runtime.env; signed runtime override is required")
 
 
 def stage(args):
     root = absolute(args.plan)
     plan = json_file(root / "build-plan.json", args.approve)
     layout = json_file(absolute(args.inputs))
-    require(set(layout) == {"rockdb", "rockdev"}, "expected both Compose projects")
+    require(set(layout) == {"activeReleaseSha256", "projects"} and set(layout["projects"]) == {"rockdb", "rockdev"},
+            "expected one active release and both Compose projects")
+    base_sha = match(DIGEST, layout["activeReleaseSha256"], "invalid active release pin")
+    base_dir = CONFIG / "release-sets" / base_sha
+    active = CONFIG / "enabled-release-set.json"
+    require(active.resolve(strict=True) == base_dir / "release.json", "enabled signed release moved")
+    checked(base_dir / "release.json", base_sha)
     images = {}
     for role, (app, _, _, _) in ROLES.items():
         image = extract_digest(root, plan, role)
@@ -372,112 +390,51 @@ def stage(args):
     guard()
     probe_name = "reader-drawpile-inspect-" + args.approve[:16]
     hashes = native_binding(images["rockdev-drawpile-revision"], probe_name)
-    out = root / "activation"
-    out.mkdir(mode=0o700)
+    for digest in hashes.values():
+        match(DIGEST, digest, "invalid Drawpile integrity digest")
+    write_json(root / "candidate-image-readback.json", {"images": images, "nativeIntegrity": hashes, "nativeProbeName": probe_name}, reuse=True)
     projects = {}
-    for name, entry in layout.items():
-        raw = checked(absolute(entry["environment"]), entry["environmentSha256"])
+    for name, entry in layout["projects"].items():
+        release = base_dir / "environments" / (name + ".env")
+        require((CONFIG / name / "release.env").resolve(strict=True) == release, name + " active release environment moved")
+        raw = checked(release, entry["releaseEnvironmentSha256"])
+        runtime = CONFIG / name / "runtime.env"
+        runtime_raw = checked(runtime, entry["runtimeSha256"])
+        require(not environment_values(raw).keys() & environment_values(runtime_raw).keys(),
+                name + " release variables already exist in runtime.env")
+        if name == "rockdev":
+            require_native_runtime(runtime_raw, hashes)
         directory = str(absolute(entry["directory"]))
         files = [str(absolute(path)) for path in entry["files"]]
         require(files and len(files) == len(set(files)) and len(files) <= 16, "invalid exact Compose file list")
         project = {"name": name, "directory": directory, "files": files, "composeSha256": {
             path: hashlib.sha256(checked(Path(path), limit=1024 * 1024)).hexdigest() for path in files}}
         changes = {key: images[role] for role, (app, _, key, _) in ROLES.items() if app == name}
-        if name == "rockdev":
-            changes.update(ROCKDEV_DRAWPILE_EXPORT_NATIVE_SHA256=match(DIGEST, hashes["manifest"], "invalid native manifest hash"),
-                           ROCKDEV_DRAWPILE_EXPORT_PROTOCOL_SHA256=match(DIGEST, hashes["protocol"], "invalid protocol hash"))
-        old, new = out / (name + ".rollback.env"), out / (name + ".candidate.env")
+        require(all(environment_values(raw).get(key) == plan["bases"][role]
+                    for role, (app, _, key, _) in ROLES.items() if app == name), name + " changed base image")
         updated = replace_env(raw, changes)
-        write_new(old, raw)
-        write_new(new, updated)
-        inputs = ["--profile", "*", "config", "--format", "json"]
-        baseline = json.loads(call(compose(project, old) + inputs))
-        candidate = json.loads(call(compose(project, new) + inputs))
-        require(normalize(baseline, name, plan["bases"]) == normalize(candidate, name, images),
-                "rendered stack changed beyond the reviewed reader roles")
-        for role, (app, service, _, _) in ROLES.items():
-            if app == name:
-                require(observed(project, old, role) == (plan["bases"][role], True), "retained role is no longer ready: " + service)
-        if name == "rockdev":
-            outbox = service_state(project, old, "drawpile-outbox-worker")
-            require(outbox[1], "the existing outbox worker is unavailable")
-            project["outbox"] = outbox[0]
         repo = absolute(plan["repos"][name])
-        require(git(repo, "rev-parse", "HEAD").decode().strip() == plan["sources"][name]["commit"],
-                "the production validator worktree is not on the accepted source")
-        require(not git(repo, "status", "--porcelain", "--untracked-files=no"), "the validator checkout is dirty")
-        call(["node", "ops/production/validate-deployment.mjs", "release", "--env", str(new)], cwd=repo, timeout=90)
-        project["validator"] = str(repo)
-        project["commit"] = plan["sources"][name]["commit"]
-        projects[name] = {**project, "old": hashlib.sha256(raw).hexdigest(), "new": hashlib.sha256(updated).hexdigest()}
-    write_json(out / "plan.json", {"projects": projects, "before": plan["bases"], "after": images,
-                                 "nativeIntegrity": hashes, "nativeProbeName": probe_name, "buildPlanSha256": args.approve})
-
-
-def service_state(project, env, service):
-    ids = call(compose(project, env) + ["ps", "-a", "-q", service]).decode().splitlines()
-    require(len(ids) == 1 and re.fullmatch(r"[a-f0-9]{12,64}", ids[0]), "running service identity changed: " + service)
-    fields = "{{.Config.Image}}|{{.State.Running}}|{{if .State.Health}}{{.State.Health.Status}}{{end}}"
-    image, running, health = call(["docker", "inspect", "--format", fields, ids[0]]).decode().strip().split("|")
-    return match(IMAGE, image, "service image is not pinned: " + service), running == "true" and health in {"healthy", ""}
-
-
-def observed(project, env, role):
-    image, ready = service_state(project, env, ROLES[role][1])
-    if ready and role in PROBES:
-        try:
-            call(["curl", "--noproxy", "*", "-fsS", "--max-time", "5", "-o", "/dev/null", PROBES[role]], timeout=7)
-        except (ValueError, subprocess.TimeoutExpired):
-            ready = False
-    return image, ready
-
-
-def apply(args):
-    root = absolute(args.plan) / "activation"
-    plan = json_file(root / "plan.json", args.approve)
-    activate = args.operation == "activate"
-    target = plan["after" if activate else "before"]
-    guard()
-    envs = {}
-    for app, project in plan["projects"].items():
-        for path, digest in project["composeSha256"].items():
-            checked(Path(path), digest)
-        previous = root / (app + ".rollback.env")
-        candidate = root / (app + ".candidate.env")
-        checked(previous, project["old"])
-        checked(candidate, project["new"])
-        envs[app] = candidate if activate else previous
-        if "outbox" in project:
-            require(service_state(project, envs[app], "drawpile-outbox-worker") == (project["outbox"], True),
-                    "the existing outbox worker changed")
-        repo = absolute(project["validator"])
-        require(git(repo, "rev-parse", "HEAD").decode().strip() == project["commit"] and
-                not git(repo, "status", "--porcelain", "--untracked-files=no"), "the validator checkout changed")
-    for role, (app, _, _, _) in ROLES.items():
-        current_image, ready = observed(plan["projects"][app], envs[app], role)
-        allowed = {plan["before"][role]} if activate else {plan["before"][role], plan["after"][role]}
-        require(current_image in allowed and (ready or not activate), "unreviewed starting state: " + role)
-        image_labels(target[role])
-    marker = root / ("attempt-" + args.operation + ".json")
-    write_json(marker, {"approvedPlanSha256": args.approve, "operation": args.operation})
-    for role, (app, service, _, _) in ROLES.items():
-        guard()
-        project, env = plan["projects"][app], envs[app]
-        if observed(project, env, role) != (target[role], True):
-            call(compose(project, env) + ["up", "-d", "--no-deps", "--pull", "never",
-                 "--wait", "--wait-timeout", "90", service], timeout=105, capture=False)
-        require(observed(project, env, role) == (target[role], True), "unexpected readiness or digest after changing " + role)
-        write_json(root / (args.operation + "-" + role + ".json"), {"image": target[role], "status": "ready"})
-    for app, project in plan["projects"].items():
-        guard()
-        if "outbox" in project:
-            require(service_state(project, envs[app], "drawpile-outbox-worker") == (project["outbox"], True),
-                    "the existing outbox worker changed")
-        if activate:
-            receipt = call(["node", "ops/production/validate-deployment.mjs", "live", "--env", str(envs[app])],
-                           cwd=project["validator"], timeout=90)
-            write_json(root / (app + ".live.json"), json.loads(receipt))
-    write_json(root / ("applied-" + args.operation + ".json"), {"images": target, "approvedPlanSha256": args.approve})
+        require(git(repo, "rev-parse", "HEAD").decode().strip() == plan["sources"][name]["commit"] and
+                not git(repo, "status", "--porcelain", "--untracked-files=no"), "the accepted source checkout changed")
+        with tempfile.TemporaryDirectory(prefix="reader-validator-", dir=root) as temporary:
+            candidate_release = Path(temporary) / "release.env"
+            combined = Path(temporary) / "validator.env"
+            write_new(candidate_release, updated)
+            write_new(combined, runtime_raw.rstrip(b"\r\n") + b"\n" + updated)
+            inspect = ["--profile", "*", "config", "--format", "json"]
+            before = json.loads(call(compose(project, runtime, release) + inspect))
+            after = json.loads(call(compose(project, runtime, candidate_release) + inspect))
+            require(normalize(before, name, plan["bases"]) == normalize(after, name, images),
+                    "rendered stack changed beyond the reviewed reader roles")
+            call(["node", "ops/production/validate-deployment.mjs", "release", "--env", str(combined)], cwd=repo, timeout=90)
+        projects[name] = {**project, "runtimeSha256": entry["runtimeSha256"],
+                          "releaseEnvironmentSha256": entry["releaseEnvironmentSha256"]}
+    require(active.resolve(strict=True) == base_dir / "release.json", "enabled signed release moved during preflight")
+    readback = {"format": "rocksuite.signed-reader-candidate.v1", "activeReleaseSha256": base_sha, "projects": projects,
+        "before": plan["bases"], "after": images, "sources": plan["sources"], "packageSha256": plan["packageSha256"],
+        "nativeIntegrity": hashes, "imageEvidenceSha256": hashlib.sha256(checked(root / "candidate-image-readback.json")).hexdigest(),
+        "buildPlanSha256": args.approve}
+    write_json(root / "signed-handoff.json", readback, reuse=True)
 
 
 def main():
@@ -487,7 +444,7 @@ def main():
     p.add_argument("--inputs", required=True)
     p.add_argument("--output", required=True)
     p.add_argument("--offline", action="store_true", help="prepare artifact files on a workstation without the host pressure guard")
-    for operation in ("build", "stage", "activate", "rollback"):
+    for operation in ("build", "stage"):
         p = sub.add_parser(operation)
         p.add_argument("--plan", required=True)
         p.add_argument("--approve", required=True)
@@ -496,7 +453,7 @@ def main():
         if operation == "stage":
             p.add_argument("--inputs", required=True)
     args = parser.parse_args()
-    action = {"prepare": prepare, "build": build, "stage": stage, "activate": apply, "rollback": apply}[args.operation]
+    action = {"prepare": prepare, "build": build, "stage": stage}[args.operation]
     try:
         action(args)
     except (ValueError, KeyError, TypeError, subprocess.TimeoutExpired, OSError, tarfile.TarError) as error:

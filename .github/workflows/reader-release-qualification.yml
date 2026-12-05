@@ -68,7 +68,8 @@ jobs:
           node-version: '22.23.2'
       - name: Verify the two vendored package artifacts and normal workspace lock pins
         run: |
-          node --test acceptance/scripts/reader-release/candidate.node-check.mjs
+          node --test acceptance/scripts/reader-release/candidate.node-check.mjs acceptance/scripts/reader-release/signed-cohort.node-check.mjs
+          python3 -B acceptance/scripts/reader-release/deploy_check.py
           node acceptance/scripts/reader-release/candidate.mjs prepare "$GITHUB_WORKSPACE" "$RUNNER_TEMP/marked-reader"
       - name: Install locked dependencies and the fixture runtime
         env:
