@@ -208,13 +208,16 @@ export async function exerciseMarkedRecordContract({page,app,base,sharp}){
   await cliffDetail.waitFor();
   assert.equal(await placement.count(),0);
   const map=await page.evaluateHandle(findMountedAccessMap,'rockdev-places');
-  const point=await page.waitForFunction(async ({map,cliff,route})=>{
-    const data=await map.getSource('rockdev-places')?.getData(),features=data?.features??[];
-    const pin=features.find(feature=>feature.properties?.id===cliff&&feature.geometry.type==='Point');
-    return pin&&!features.some(feature=>feature.properties?.id===route)?pin.geometry.coordinates:false;
-  },{map,cliff,route},{timeout:12000});
-  assert.deepEqual(await point.jsonValue(),[-9.08891,38.43977]);
-  await point.dispose();
+  let coordinates;
+  for(let attempt=0;attempt<24&&!coordinates;attempt++){
+    coordinates=await map.evaluate(async (mounted,{cliff,route})=>{
+      const data=await mounted.getSource('rockdev-places')?.getData(),features=data?.features??[];
+      const pin=features.find(feature=>feature.properties?.id===cliff&&feature.geometry.type==='Point');
+      return pin&&!features.some(feature=>feature.properties?.id===route)?pin.geometry.coordinates:undefined;
+    },{cliff,route});
+    if(!coordinates)await new Promise(resolve=>setTimeout(resolve,500));
+  }
+  assert.deepEqual(coordinates,[-9.08891,38.43977]);
   await map.dispose();
   return {route,cliff,cliffPin:true,routePin:false,markedPlacement:true,hiddenLegacy:true,verifiedPhoto:true};
 }
