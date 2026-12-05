@@ -10,6 +10,24 @@ const App = {
   rockdb: {web: 'apps/catalog-web', consumers: ['apps/catalog-web', 'packages/contracts', 'services/api']},
   rockdev: {web: 'apps/rockdev-web', consumers: ['apps/rockdev-web', 'packages/contracts', 'services/api', 'services/drawpile-export-worker']},
 };
+const Package = entry => ['packages/' + entry + '/package.json', 'packages/' + entry + '/dist'];
+const Core = 'node_modules/@topomare/rockexplorer';
+const RuntimeOverlays = [
+  {app: 'rockdb', role: 'rockdb-api', paths: [
+    ...Package('contracts'), 'services/api/package.json', 'services/api/dist', 'services/api/guidebook-map', 'services/api/assets',
+    Core, 'node_modules/@topomare/geography-client', 'node_modules/pmtiles', 'node_modules/fflate',
+  ]},
+  {app: 'rockdev', role: 'rockdev-api', paths: [
+    ...Package('contracts'), ...Package('map-delivery'), 'services/api/package.json', 'services/api/dist',
+    Core, 'node_modules/@mapbox', 'node_modules/pbf', 'node_modules/@topomare/geography-contracts',
+    'node_modules/@topomare/geography-client', 'ops/production/pending-heavy-work.mjs',
+    ['scripts/verify-api-release.mjs', 'ops/production/verify-api-release.mjs'],
+  ]},
+  {app: 'rockdev', role: 'rockdev-drawpile-revision', paths: [
+    ...Package('contracts'), ...Package('pixel-decoder'), Core, 'services/drawpile-export-worker/package.json', 'services/drawpile-export-worker/dist',
+    'services/drawpile-export-worker/export-protocol-v1.json', 'scripts/create-drawpile-runtime-integrity.mjs',
+  ]},
+];
 const Flags = {
   VITE_ROCKDEV_SHARED_APPROACHES_ENABLED: 'true',
   VITE_ROCKDEV_DRAWPILE_MODAL_ENABLED: 'true',
@@ -92,6 +110,20 @@ export function productionInputs(raw) {
       !['localhost', '127.0.0.1'].includes(url.hostname), 'Expected an uncredentialed public origin or template: ' + key);
   }
   return {...Flags, ...Object.fromEntries(required.map(key => [key, input[key]]))};
+}
+
+export function publicInputsFromEnvironment(text) {
+  const relevant = new Set([...PublicUrls, ...PublicText]), selected = {};
+  for (const line of text.split(/\r?\n/u)) {
+    const equals = line.indexOf('=');
+    if (equals < 1) continue;
+    const key = line.slice(0, equals);
+    if (!relevant.has(key)) continue;
+    assert.ok(!Object.hasOwn(selected, key), 'Duplicate public release variable: ' + key);
+    selected[key] = line.slice(equals + 1);
+  }
+  productionInputs(JSON.stringify(selected));
+  return selected;
 }
 
 async function prepare(root, output) {
@@ -189,21 +221,22 @@ async function seal(root, output) {
       '-cf', join(output, filename), 'dist']);
     overlays.push({app, role: 'web', filename, ...await artifact(join(output, filename), 768 * 1024 * 1024)});
   }
-  const api = join(output, 'rockdb-api');
-  const apiPaths = [
-    'packages/contracts/package.json', 'packages/contracts/dist', 'services/api/dist', 'services/api/guidebook-map', 'services/api/assets',
-    'node_modules/@topomare/rockexplorer', 'node_modules/@topomare/geography-client', 'node_modules/pmtiles', 'node_modules/fflate',
-  ];
-  for (const entry of apiPaths) {
-    const from = join(root, 'rockdb', entry), info = await lstat(from);
-    if (info.isDirectory()) await checkTree(from);
-    else assert.ok(info.isFile(), 'Release API input must be a regular file or directory: ' + entry);
-    await cp(from, join(api, entry), {recursive: true, force: false, errorOnExist: true});
+  for (const overlay of RuntimeOverlays) {
+    const directory = join(output, overlay.role);
+    for (const entry of overlay.paths) {
+      const [input, target = input] = typeof entry === 'string' ? [entry] : entry;
+      const from = join(root, overlay.app, input), info = await lstat(from);
+      if (info.isDirectory()) await checkTree(from);
+      else assert.ok(info.isFile(), 'Release input must be a regular file or directory: ' + input);
+      await cp(from, join(directory, target), {recursive: true, force: false, errorOnExist: true});
+    }
+    const filename = overlay.role + '.tar';
+    const top = (await readdir(directory)).sort();
+    run('tar', ['--sort=name', '--mtime=@0', '--owner=0', '--group=0', '--numeric-owner', '-C', directory,
+      '-cf', join(output, filename), ...top]);
+    overlays.push({app: overlay.app, role: overlay.role.slice(overlay.app.length + 1), filename,
+      ...await artifact(join(output, filename), 256 * 1024 * 1024)});
   }
-  const filename = 'rockdb-api.tar';
-  run('tar', ['--sort=name', '--mtime=@0', '--owner=0', '--group=0', '--numeric-owner', '-C', api,
-    '-cf', join(output, filename), 'packages', 'services', 'node_modules']);
-  overlays.push({app: 'rockdb', role: 'api', filename, ...await artifact(join(output, filename), 256 * 1024 * 1024)});
   const browser = await artifact(reportPath, 2 * 1024 * 1024);
   await writeJson(join(output, 'receipt.json'), {format: 'rocksuite.reader-release.v1', ...inputs,
     runtime: {node: process.version, platform: process.platform, arch: process.arch},
@@ -213,8 +246,17 @@ async function seal(root, output) {
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1])) {
   const [operation, suite, evidence, ...rest] = process.argv.slice(2);
+  if (operation === 'public-inputs') {
+    assert.ok(suite && evidence && !rest.length, 'Usage: candidate.mjs public-inputs <trusted release-build.env> <expected SHA-256>');
+    const file = await artifact(resolve(suite), 1024 * 1024);
+    assert.equal(file.sha256, sha(evidence, 'Expected release build environment SHA-256', 64));
+    const text = await readFile(resolve(suite), 'utf8');
+    assert.equal(createHash('sha256').update(text).digest('hex'), file.sha256, 'Release input changed');
+    process.stdout.write(JSON.stringify(publicInputsFromEnvironment(text)) + '\n');
+  } else {
   assert.ok(suite && evidence && !rest.length && [prepare, installFixtureRuntime, snapshotWeb, seal].some(fn => fn.name === operation),
     'Usage: candidate.mjs prepare|installFixtureRuntime|snapshotWeb|seal <suite root> <evidence directory>');
   const commands = {prepare, installFixtureRuntime, snapshotWeb, seal};
   await commands[operation](resolve(suite), resolve(evidence));
+  }
 }

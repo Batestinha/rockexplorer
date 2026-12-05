@@ -6,7 +6,7 @@ import {tmpdir} from 'node:os';
 import {dirname, join, relative} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {test} from 'node:test';
-import {productionInputs} from './candidate.mjs';
+import {productionInputs, publicInputsFromEnvironment} from './candidate.mjs';
 
 const script = fileURLToPath(new URL('./candidate.mjs', import.meta.url));
 const publicInputs = {
@@ -42,6 +42,9 @@ function register(root) {
 
 test('reads only exact reviewed public configuration and preserves production flags', () => {
   assert.equal(productionInputs(JSON.stringify(publicInputs)).VITE_ROCKDEV_OFFLINE_FIELD_ENABLED, 'true');
+  const publicEnvironment = Object.entries(publicInputs).map(([key,value])=>key+'='+value).join('\n');
+  assert.deepEqual(publicInputsFromEnvironment('PRODUCTION_PASSWORD=do-not-export\n'+publicEnvironment), publicInputs);
+  assert.throws(()=>publicInputsFromEnvironment(publicEnvironment+'\nVITE_DRAWPILE_EXTAUTH_GROUP=duplicate'));
   for (const patch of [
     {NODE_OPTIONS: 'unsafe'}, {VITE_DRAWPILE_EXTAUTH_GROUP: 'reviewers\nextra'},
     {VITE_ROCKDEV_MERGIN_URL: 'https://user:password@mergin.example.org/'},
@@ -97,13 +100,22 @@ test('qualifies matching package pins, captures tested bytes and detects changes
   for (const file of [
     'packages/contracts/dist/index.js', 'node_modules/@topomare/rockexplorer/package.json',
     'node_modules/@topomare/geography-client/package.json', 'node_modules/pmtiles/package.json', 'node_modules/fflate/package.json',
-    'services/api/dist/main.js', 'services/api/assets/source.png', 'services/api/guidebook-map/guidebook-map.html',
+    'services/api/package.json', 'services/api/dist/main.js', 'services/api/assets/source.png', 'services/api/guidebook-map/guidebook-map.html',
   ]) await put(join(root, 'rockdb', file), 'synthetic file');
+  for (const file of [
+    'packages/contracts/dist/index.js', 'packages/map-delivery/package.json', 'packages/map-delivery/dist/index.js',
+    'packages/pixel-decoder/package.json', 'packages/pixel-decoder/dist/index.js', 'services/api/dist/catalog-supervisor.js',
+    'ops/production/pending-heavy-work.mjs', 'scripts/verify-api-release.mjs',
+    'node_modules/@topomare/rockexplorer/package.json', 'node_modules/@mapbox/fixture/package.json',
+    'node_modules/pbf/package.json', 'node_modules/@topomare/geography-contracts/package.json',
+    'node_modules/@topomare/geography-client/package.json', 'scripts/create-drawpile-runtime-integrity.mjs',
+    'services/drawpile-export-worker/export-protocol-v1.json', 'services/drawpile-export-worker/dist/revision-main.js',
+  ]) await put(join(root, 'rockdev', file), 'synthetic file');
   const result = run('seal');
   assert.equal(result.status, 0, result.stderr);
   const receipt = JSON.parse(await readFile(join(output, 'receipt.json'), 'utf8'));
   assert.equal(receipt.pins.rockdev.sha256, sha256);
-  assert.equal(receipt.overlays.length, 3);
+  assert.equal(receipt.overlays.length, 5);
   assert.equal(receipt.webTrees.rockdev.files, 2);
   for (const entry of receipt.overlays) assert.equal(hex(await readFile(join(output, entry.filename))), entry.sha256);
 });
