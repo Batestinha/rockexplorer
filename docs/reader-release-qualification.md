@@ -162,3 +162,30 @@ evidence. Rollback to the earlier signed release remains possible using the
 stock rollback path even if the candidate's browser artifacts are no longer
 available. Neither this qualification nor the app release enables an owner
 write capability.
+
+### Fresh registry composition (no interrupted builds)
+
+After completing the two stock Catalog roles and preparing the linked
+amendment, a fresh run can compose the other four verified overlays directly
+on the signed registry parents, without first attempting a linked Docker
+build of a large runtime. Use the fresh mode only before any of those four
+original or linked build intents, launches, or output metadata exist. It
+requires authenticated registry HEAD of each exact base digest and an actual
+404 for each unique candidate tag. An inaccessible role or preexisting goal
+is a refusal, not a synthetic interruption. Offline preparation cannot
+produce first-use authority.
+
+    python3 rebase_readers.py prepare --fresh \
+      --linked "$linked_directory" --approve-linked "$linked_sha" \
+      --output "$fresh_rebase_directory"
+
+Independently review the returned plan SHA and every role's scratch-plan SHA.
+Use the existing guarded `run --plan … --approve … --role … --approve-scratch
+…` operation for each role. The first-use witness is part of the immutable
+plan; the parent signature path, immutable base references, absence of older
+original/linked launch files and both independent browser reports are
+rechecked on consumption. The stock scratch payload and decompressed layer
+verifier, exact parent descriptor composition and role labels are unchanged.
+The existing interrupted-build mode still requires its actual interrupted
+launch receipts and is separate. Use the normal six-role signed staging and
+activation path, never make up an interruption or relabel an older artifact.

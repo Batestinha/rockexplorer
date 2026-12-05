@@ -77,6 +77,58 @@ def prior_receipts(original, linked_root, linked, rockdb_launch):
     ]
 
 
+def fresh_unlaunched(original, linked_root, old, linked):
+    """No obsolete plan or fabricated failed launch can admit a fresh rebase."""
+    deploy.require(linked["priorAttempts"] == {}, "fresh registry assembly cannot reuse prior interruptions")
+    deploy.require(set(linked["tags"]) == set(deploy.LINKED_ROLES) and
+                   set(linked["bases"]) == set(deploy.LINKED_ROLES), "fresh role roster differs")
+    for role in deploy.LINKED_ROLES:
+        for key in ("bases", "tags", "overlays"):
+            deploy.require(linked[key][role] == old[key][role], "fresh role differs from original plan: " + role)
+        for directory in (original, linked_root):
+            for suffix in (".build-intent.json", ".build-launch.json", ".metadata.json"):
+                candidate = directory / (role + suffix)
+                deploy.require(not candidate.exists() and not candidate.is_symlink(),
+                               "fresh role has a prior original or linked launch: " + role)
+
+
+def fresh_first_use(original, linked_root, old, linked, *, offline):
+    deploy.require(not offline, "fresh registry assembly requires live authenticated first-use proof")
+    fresh_unlaunched(original, linked_root, old, linked)
+    proofs = {}
+    for role in deploy.LINKED_ROLES:
+        base, target = linked["bases"][role], linked["tags"][role]
+        deploy.require(deploy.registry_head(base) == (200, base.rsplit("@", 1)[1]),
+                       "fresh signed parent registry digest unavailable: " + role)
+        deploy.require(deploy.registry_head(target) == (404, None),
+                       "fresh target tag is not authentically absent: " + role)
+        proofs[role] = {"base": base, "baseStatus": 200, "target": target, "targetStatus": 404}
+    # Recheck no launch appeared during the bounded registry reads.
+    fresh_unlaunched(original, linked_root, old, linked)
+    return {"format": "rocksuite.registry-reader-first-use.v1", "roles": proofs}
+
+
+def fresh_active_parent(linked):
+    parent = deploy.match(deploy.DIGEST, linked["activeReleaseSha256"], "invalid fresh signed parent digest")
+    expected = deploy.CONFIG / "release-sets" / parent / "release.json"
+    deploy.require((deploy.CONFIG / "enabled-release-set.json").resolve(strict=True) == expected,
+                   "fresh signed parent changed")
+    release = deploy.json_file(expected, parent)
+    for role in deploy.LINKED_ROLES:
+        app, _, key, _ = deploy.ROLES[role]
+        service = next(item for item in release["services"] if item["name"] == app)
+        current = next(item["reference"] for item in service["images"] if item["name"] == key)
+        deploy.require(current == linked["bases"][role], "fresh signed parent role changed: " + role)
+
+
+def verify_fresh_first_use(original, linked_root, old, linked, proof):
+    fresh_unlaunched(original, linked_root, old, linked)
+    expected = {"format": "rocksuite.registry-reader-first-use.v1", "roles": {
+        role: {"base": linked["bases"][role], "baseStatus": 200, "target": linked["tags"][role], "targetStatus": 404}
+        for role in deploy.LINKED_ROLES}}
+    deploy.require(proof == expected, "fresh registry first-use receipt differs from approved role identities")
+
+
 def retained(plan):
     original = deploy.absolute(plan["parentPlanRoot"])
     linked_root = deploy.absolute(plan["linkedPlanRoot"])
@@ -91,8 +143,15 @@ def retained(plan):
     for key in ("bases", "tags", "overlays", "sources", "configs", "contextFiles", "nativeIntegrity",
                 "nestedMapPbf", "packageSha256", "receiptSha256", "browserQualification"):
         deploy.require(plan[key] == linked[key], "rebased release differs from the accepted linked plan: " + key)
-    deploy.require(prior_receipts(original, linked_root, linked, plan["priorFailedLaunches"][1]["sha256"]) ==
-                   plan["priorFailedLaunches"], "interrupted launch receipts changed")
+    if "freshFirstUse" in plan:
+        deploy.require(plan["priorFailedLaunches"] == [], "fresh plan cannot carry interrupted launch authority")
+        for key in ("activeReleaseSha256", "parentPlanRoot", "parentPlanSha256", "layoutSha256", "completedReceipt", "repos"):
+            deploy.require(plan[key] == linked[key], "fresh signed parent or lineage changed: " + key)
+        fresh_active_parent(linked)
+        verify_fresh_first_use(original, linked_root, source_plan, linked, plan["freshFirstUse"])
+    else:
+        deploy.require(prior_receipts(original, linked_root, linked, plan["priorFailedLaunches"][1]["sha256"]) ==
+                       plan["priorFailedLaunches"], "interrupted launch receipts changed")
     return linked_root, linked
 
 
@@ -151,13 +210,24 @@ def prepare(args):
                        "active signed release moved")
         deploy.checked(expected, linked["activeReleaseSha256"])
     deploy.verify_context(linked_root / "context", linked["contextFiles"])
-    receipts = prior_receipts(original, linked_root, linked, args.approve_interrupted_web)
+    fresh = getattr(args, "fresh", False)
+    deploy.require(not fresh or not args.approve_interrupted_web, "fresh and interrupted modes are separate")
+    if fresh:
+        deploy.require(not args.offline, "fresh registry assembly requires live authenticated first-use proof")
+        fresh_active_parent(linked)
+        first_use = fresh_first_use(original, linked_root, old, linked, offline=args.offline)
+        receipts = []
+    else:
+        first_use = None
+        receipts = prior_receipts(original, linked_root, linked, args.approve_interrupted_web)
     deploy.require(not out.exists(), "rebased role directory already exists")
     plan = {key: linked[key] for key in ("sources", "receiptSha256", "packageSha256", "repos", "browserQualification", "bases", "tags", "overlays",
             "configs", "contextFiles", "activeReleaseSha256", "parentPlanRoot", "parentPlanSha256", "layoutSha256",
             "completedReceipt", "completedImages", "nativeIntegrity", "nestedMapPbf")}
     plan.update(linkedPlanRoot=str(linked_root), linkedPlanSha256=args.approve_linked, priorFailedLaunches=receipts,
                 commands={}, format="rocksuite.registry-rebased-readers.v1")
+    if first_use is not None:
+        plan["freshFirstUse"] = first_use
     roles = {role: role_spec(role, linked_root, linked) for role in deploy.LINKED_ROLES}
     out.mkdir(mode=0o700)
     deploy.write_json(out / "build-plan.json", plan)
@@ -304,8 +374,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     modes = parser.add_subparsers(dest="mode", required=True)
     p = modes.add_parser("prepare")
-    for key in ("linked", "approve-linked", "output", "approve-interrupted-web"):
+    for key in ("linked", "approve-linked", "output"):
         p.add_argument("--" + key, required=True)
+    admission = p.add_mutually_exclusive_group(required=True)
+    admission.add_argument("--approve-interrupted-web")
+    admission.add_argument("--fresh", action="store_true")
     p.add_argument("--offline", action="store_true")
     for action in ("run", "_construct"):
         p = modes.add_parser(action)
