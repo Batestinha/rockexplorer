@@ -66,6 +66,25 @@ describe('climbing service authority boundary',()=>{
       expect(authorization.authorize).not.toHaveBeenCalled();expect(never).not.toHaveBeenCalled();
     }finally{await server.close();}
   });
+  it('negotiates documentary capability without changing old strict capabilities or accepting query/cookie credentials',async()=>{
+    const token=Buffer.alloc(32,9).toString('base64url'),never=vi.fn();
+    const state={contract:'rocksuite.climb-delivery-documentary-capability.v1' as const,documentaryPhotos:false};
+    const documentaryCapability=vi.fn(()=>state);
+    const {server,authorization}=fixture({clients:[{id:'rockingest',tokenSha256:createHash('sha256').update(token).digest('hex')}],
+      service:{receive:never}},undefined,{receive:never,receipt:never,documentaryCapability});
+    const url='/v1/climbing/climb-delivery-documentary-capability',auth={authorization:'Bearer '+token};
+    try{
+      for(const invalid of [{},headers(),headers(viewerToken),{...auth,cookie:'browser=1'}])
+        expect((await server.inject({method:'GET',url,headers:invalid})).statusCode).toBe(401);
+      expect((await server.inject({method:'GET',url:url+'?enable=true',headers:auth})).statusCode).toBe(400);
+      expect(documentaryCapability).not.toHaveBeenCalled();
+      const first=await server.inject({method:'GET',url,headers:auth});
+      expect(first.json()).toEqual(state);expect(first.headers['cache-control']).toBe('no-store');
+      state.documentaryPhotos=true;
+      expect((await server.inject({method:'GET',url,headers:auth})).json()).toEqual(state);
+      expect(authorization.authorize).not.toHaveBeenCalled();expect(never).not.toHaveBeenCalled();
+    }finally{await server.close();}
+  });
   it('keeps raw trail evidence read-only and behind the existing producer credential',async()=>{
     const token=Buffer.alloc(32,9).toString('base64url'),never=vi.fn(async()=>{throw Error('Unexpected record mutation');}),
       sourceId=randomUUID(),payload={requestId:randomUUID(),point:[-8,40]},proof={contract:'rocksuite.approach-evidence.v1'},

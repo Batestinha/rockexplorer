@@ -6,6 +6,7 @@ import {TopoPublicationV2Schema} from '../dist/climbing/topo-publication.js';
 import {ClimbingPlaceKindSchema,ClimbingPlaceStageSchema,OpportunityScopeSchema,SearchAreaDetailsSchema} from '../dist/climbing/place-domain.js';
 import {DiscoveryOriginSchema} from '../dist/climbing/discovery-provenance.js';
 import {ClimbDeliveryCapabilitiesSchema,RockSuiteClimbDeliverySchema,RockSuiteClimbReceiptSchema,RockSuiteClimbSealSchema} from '../dist/climbing/climb-delivery.js';
+import {ClimbDocumentaryCapabilitySchema} from '../dist/climbing/documentary-capability.js';
 import {FacilityDetailsSchema} from '../dist/climbing/facility.js';
 import {RockSuiteFacilityContributionSchema,RockSuiteFacilityReceiptSchema,RockSuiteFacilitySealSchema} from '../dist/climbing/facility-contribution.js';
 import {RopedClimbSchema,CliffDetailsSchema} from '../dist/climbing/roped-model.js';
@@ -22,7 +23,7 @@ import {SourceSpatialObservationV1Schema,SourceSubjectRelationV1Schema,ClimbingD
 
 const directory=new URL('../schemas/climbing/',import.meta.url),check=process.argv.includes('--check');
 if(!check)await mkdir(directory,{recursive:true});
-const definitions={rocksuite_climb_delivery_capabilities_v1:ClimbDeliveryCapabilitiesSchema,rocksuite_climb_seal_v1:RockSuiteClimbSealSchema,
+const definitions={rocksuite_climb_delivery_capabilities_v1:ClimbDeliveryCapabilitiesSchema,rocksuite_climb_documentary_capability_v1:ClimbDocumentaryCapabilitySchema,rocksuite_climb_seal_v1:RockSuiteClimbSealSchema,
   rocksuite_source_contribution_v2:SourceContributionV2Schema,rocksuite_facility_contribution_v1:RockSuiteFacilityContributionSchema,
   rocksuite_facility_receipt_v1:RockSuiteFacilityReceiptSchema,rocksuite_facility_seal_v1:RockSuiteFacilitySealSchema,rocksuite_record_view_v2:RecordViewV2Schema,rocksuite_editor_command_v2:EditorCommandV2Schema,rocksuite_community_vote_v1:CommunityVoteEventV1Schema,rocksuite_consensus_history_v1:ConsensusHistoryEventV1Schema,rocksuite_topo_publication_v2:TopoPublicationV2Schema,climbing_place_kind:ClimbingPlaceKindSchema,climbing_place_stage:ClimbingPlaceStageSchema,opportunity_scope:OpportunityScopeSchema,search_area_details:SearchAreaDetailsSchema,discovery_origin:DiscoveryOriginSchema,climb_delivery:RockSuiteClimbDeliverySchema,climb_receipt:RockSuiteClimbReceiptSchema,climbing_facility:FacilityDetailsSchema,roped_climb:RopedClimbSchema,pitch_sequence:SourcePitchSequenceSchema,cliff_details:CliffDetailsSchema,served_by_parking:ServedByParkingClaimSchema,approach_route:ApproachClaimSchema,characteristic:SourceCharacteristicClaimSchema,
   record_information:RecordInformationSchema,development_stage:DevelopmentStageSchema,spatial_observation:SourceSpatialObservationV1Schema,

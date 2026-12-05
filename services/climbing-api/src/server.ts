@@ -49,7 +49,7 @@ export function createClimbingServer(input:{store:CoreStore;authorization:Author
   maintenanceClients?:z.infer<typeof MaintenanceClientsSchema>;
   communityVotes?:Pick<ClimbingStore,'communityVote'|'consensusHistory'>;
   mediaProof?:MediaProofProvider;
-  climbIntake?:Pick<ClimbLedger,'receive'|'receipt'>&Partial<Pick<ClimbLedger,'stagePage'|'commitPages'|'capabilities'>>;
+  climbIntake?:Pick<ClimbLedger,'receive'|'receipt'>&Partial<Pick<ClimbLedger,'stagePage'|'commitPages'|'capabilities'|'documentaryCapability'>>;
   approachEvidence?:Pick<ImportApproachNetwork,'evidence'>;
   /** Rockingest-fed climbing facilities (rocksuite.facility-contribution.v1). */
   facilityIntake?:Pick<FacilityLedger,'receive'|'receipt'|'snapshot'>;
@@ -221,6 +221,10 @@ export function createClimbingServer(input:{store:CoreStore;authorization:Author
     server.post(path,{onRequest:producerRequest('rockingest')},async(_request,reply)=>reply.code(410).send({error:'raw_fact_delivery_retired'}));
   if(input.climbIntake?.capabilities)server.get('/v1/climbing/climb-delivery-capabilities',{onRequest:producerRequest('rockingest')},
     async(_request,reply)=>reply.header('cache-control','no-store').send(input.climbIntake!.capabilities!()));
+  if(input.climbIntake?.documentaryCapability)server.get('/v1/climbing/climb-delivery-documentary-capability',{
+    onRequest:async(request,reply)=>{reply.header('cache-control','no-store');await producerRequest('rockingest')(request);}},
+    async(request,reply)=>{z.object({}).strict().parse(request.query);
+      return reply.send(input.climbIntake!.documentaryCapability!());});
   if(input.climbIntake)server.post('/v1/climbing/climb-deliveries',{bodyLimit:8*1024*1024,onRequest:producerRequest('rockingest')},
     async request=>input.climbIntake!.receive(request.body));
   if(input.climbIntake)server.get('/v1/climbing/climb-deliveries/:id/receipt',{onRequest:producerRequest('rockingest')},async(request,reply)=>{

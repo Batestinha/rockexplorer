@@ -3,6 +3,7 @@ import {createHash,randomUUID} from 'node:crypto';
 import type {Pool,PoolClient} from 'pg';
 import {RockSuiteClimbDeliverySchema,validateCurrentClimbDelivery,RockSuiteClimbReceiptSchema,ClimbRulesRefusal,
   CLIMB_RULES_VERSION,type ClimbDeliveryCapabilities,type RockSuiteClimbDelivery} from '../../../dist/climbing/climb-delivery.js';
+import type {ClimbDocumentaryCapability} from '../../../dist/climbing/documentary-capability.js';
 import {isCliffPlacementMark} from '../../../dist/climbing/unverified.js';
 import {canonicalHash} from './canonical-hash.js';
 import {SourceLedgerConflict} from './source-ledger.js';
@@ -23,6 +24,9 @@ export class ClimbLedger{
       ...(this.options.pendingSourceAssessments?{pendingSourceAssessments:true}:{}),
       pendingSourceLines:Boolean(this.options.pendingSourceLines),
       markedCliffPlacement:markedPublicReview&&Boolean(this.options.markedCliffPlacement),markedPublicReview};
+  }
+  documentaryCapability():ClimbDocumentaryCapability{
+    return {contract:'rocksuite.climb-delivery-documentary-capability.v1',documentaryPhotos:Boolean(this.options.documentaryPhotos)};
   }
   async receipt(id:string,hash:string){
     const row=(await this.pool.query('SELECT receipt,payload_sha256 FROM climbing.climb_deliveries WHERE idempotency_key=$1',[id])).rows[0];

@@ -53,6 +53,7 @@ describe('captioned documentary photographs at the shared receiver',()=>{
   it('retains the cited photo in the current record and projects it as ready, without changing topo media',async()=>{
     const {delivery,record,photo}=sample();
     const {ledger,pool,proof,states,acceptClimb}=receiver(true);
+    expect(ledger.documentaryCapability()).toEqual({contract:'rocksuite.climb-delivery-documentary-capability.v1',documentaryPhotos:true});
     validateCurrentClimbDelivery(delivery);
     const receipt=await ledger.receive(delivery);
     expect(receipt.payloadSha256).toBe(canonicalHash(delivery));
@@ -76,6 +77,7 @@ describe('captioned documentary photographs at the shared receiver',()=>{
   it('needs reader readiness, a separate topographic photograph and no editor authority to invent an attribution',async()=>{
     const {delivery,record,photo}=sample();
     const {ledger,proof}=receiver(false);
+    expect(ledger.documentaryCapability()).toEqual({contract:'rocksuite.climb-delivery-documentary-capability.v1',documentaryPhotos:false});
     await expect(ledger.receive(delivery)).rejects.toThrow('documentary_photos_disabled');
     expect(proof.verify).not.toHaveBeenCalled();
     expect(documentaryPhotosEnabled({})).toBe(false);

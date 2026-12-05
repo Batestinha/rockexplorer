@@ -223,3 +223,26 @@ value and whether it changed, for each source-owned field. The receipt carries
 no source text, prompt or model output. Rockingest reads them with the producer
 credential at `GET /v1/climbing/review-receipts`, in pages of at most 50 ordered
 by `(created_at, record_id, revision)`. A pending record is not a learning label.
+
+#### Documentary writer capability negotiation
+
+The authenticated Rockingest producer can explicitly negotiate
+`GET /v1/climbing/climb-delivery-documentary-capability` (Catalog relays the
+same existing producer authority). The separate strict
+`rocksuite.climb-delivery-documentary-capability.v1` response contains only
+`contract` and `documentaryPhotos: boolean`. It reflects the owner's effective
+`CLIMBING_DOCUMENTARY_PHOTOS` gate, defaults false, cannot alter the flag and is
+never cached. Browser/cookie, wrong producer, query override or non-GET requests
+do not grant a writer capability. Legacy clients continue to receive the
+identical Rules 8/9 capability response; a legacy owner without the new route
+is explicitly unknown to a capability-aware producer.
+
+This is read advertisement only, not admission of any source media, and
+not authorization to enable the flag. Upgrade owner/relay/producer readers
+first; independently qualify the actual public photo/media readers before the
+external operator sets the existing reader-checked documentary gate. A false
+or missing answer retains prior immutable refused work without repeated POST.
+Owner acceptance continues to require exact source/approval/asset evidence,
+the same protected source contribution verifier, and normal ledger state.
+Rollback the flag to off (or release rollback) without changing existing
+documentary receipts or their protected read representation.
