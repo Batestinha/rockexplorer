@@ -3,7 +3,7 @@ import {CONTAINER_DEFINITIONS} from './container-definitions.js';
 import {DiscoveryOriginSchema} from './discovery-provenance.js';
 import {SearchAreaDetailsSchema} from './place-domain.js';
 import {CharacteristicMutationValueSchema,characteristicReferences} from './characteristics.js';
-import {RecordInformationSchema,INFORMATION_FIELDS,informationAppliesTo} from './record-information.js';
+import {RecordInformationSchema,recordInformationIssues} from './record-information.js';
 import {TopoPresentationSchema} from '../model.js';
 import {ApproachSectionSchema,joinApproachCoordinates,segmentWalk} from './approach-network.js';
 import {CoordinateSchema,PointSchema} from './source-common.js';
@@ -128,6 +128,10 @@ export const MediaReferenceSchema=z.object({
   imageView:z.object({id:RecordIdSchema,role:z.enum(['ORIGINAL','CLEANED','PROCESSED']),originalSha256:z.string().regex(/^[a-f0-9]{64}$/u),
     processing:z.enum(['PENDING','FAILED','READY'])}).strict().optional(),
   preparation:TopoPreparationSchema.optional(),
+  /** A captioned source photograph that is displayed as supplied and carries no topo or drawing authority. */
+  documentaryPhoto:z.object({sourceId:z.string().uuid(),sourceDocumentId:z.string().uuid(),
+    sourceSubjectId:z.string().uuid(),evidenceId:z.string().uuid(),
+    evidenceSha256:z.string().regex(/^[a-f0-9]{64}$/u),originalSha256:z.string().regex(/^[a-f0-9]{64}$/u)}).strict().optional(),
   /** A guide's own map of a place (SOURCE_MAP): one PAGE image (the printed page) per map, and a FIGURE image (its
    * crop, same mapId) when the map is a figure on the page. Both come from the catalog provider. */
   source:z.object({sourceId:z.string().uuid(),sourceDocumentId:z.string().uuid(),mapId:RecordIdSchema,page:z.number().int().positive().max(100_000),
@@ -275,6 +279,24 @@ export const ClimbingRecordSchema=z.object({
   // Where each map source sits, so a refusal names the media and its path (2.8.7: Rockingest's assemblyFailure had neither).
   const at=new Map<object,{index:number;id:string}>();
   for(const [mediaIndex,media] of record.media.entries()){
+    if(media.documentaryPhoto){
+      const citation=media.documentaryPhoto;
+      const assetIds=new Set([media.id,media.assetId]);
+      const hashes=new Set([media.sha256,citation.originalSha256]);
+      if(!isClimb(record.kind)||media.kind!=='PHOTO'||media.provider!=='CATALOG'||media.status!=='READY'||
+        media.id!==media.assetId||!media.sha256||!media.byteSize||media.mimeType!=='image/jpeg'||!media.attribution?.trim()||
+        media.problemIds.length||media.versionId||media.source||media.imageView||media.preparation||media.presentation||media.publication||
+        !record.sources.some(s=>s.sourceId===citation.sourceId&&s.subjectId===citation.sourceSubjectId))
+        issue('A documentary photograph is a ready, separately cited Catalog photo of its own climb');
+      if(record.climb?.drawings.some(d=>assetIds.has(d.photoId)||hashes.has(d.photoSha256))||
+        record.media.some((other,i)=>i!==mediaIndex&&(assetIds.has(other.id)||assetIds.has(other.assetId)||
+          Boolean(other.sha256&&hashes.has(other.sha256))||Boolean(other.imageView&&hashes.has(other.imageView.originalSha256))||
+          Boolean(other.preparation&&hashes.has(other.preparation.originalSha256))||
+          Boolean(other.presentation&&assetIds.has(other.presentation.photoId))||
+          Boolean(other.publication&&(assetIds.has(other.publication.viewId)||hashes.has(other.publication.photoSha256)||
+            hashes.has(other.publication.originalSha256))))))
+        issue('A documentary photograph cannot be a topo or drawing base');
+    }
     // A guide's drawn topo (user, 2026-11-20): the guide's original illustration of the climbs it lists. It comes from the
     // catalog, names its source page like a source map figure, is read-only and is never a topo or drawing base.
     if(media.kind==='GUIDE_DRAWING'){
@@ -338,8 +360,7 @@ export const ClimbingRecordSchema=z.object({
   if(record.grouping&&!['REGION','AREA','SECTOR','BOULDER','CLIFF'].includes(record.kind))issue('Only grouped climbing places carry grouping metadata');
   if(record.grouping?.nameComponents.length&&!['REGION','AREA','SECTOR'].includes(record.kind))issue('Only containers retain combined names');
   if(new Set(record.characteristics.map(c=>c.key)).size!==record.characteristics.length)issue('Characteristic keys must be unique');
-  for(const field of INFORMATION_FIELDS)if(record.information?.[field]?.length&&!informationAppliesTo(field,record.kind))
-    issue(`${field} does not apply to ${record.kind}`);
+  for(const violation of recordInformationIssues(record.kind,record.information))issue(violation);
   for(const media of record.media)if(media.presentation?.routes.some(route=>!media.problemIds.includes(route.problemId)))
     issue('Topo routes must be included in the media problem references');
   for(const media of record.media)if(media.publication&&(media.kind!=='TOPO'||media.sha256!==media.publication.imageSha256||

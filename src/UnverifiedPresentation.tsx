@@ -12,6 +12,7 @@ export const UNVERIFIED_REASON_TEXT:Record<UnverifiedReason,string>={
 const FIELD_LABELS:Record<string,string>={name:'Name',description:'Description',grade:'Grade',printedLabel:'Printed number',
   'information[accessRules]':'Access restrictions and site rules','information[history]':'Ascent and development history',
   'information[equipment]':'Equipment observations','information[descents]':'Descent / Downclimb',
+  'information[classifications]':'Guide classifications','information[gradeReadings]':'Grades as printed',
   'roped[protectionStyle]':'Protection','roped[lengthMetres]':'Length','roped[boltCount]':'Bolts','roped[gearNotes]':'Gear',
   'roped[firstAscent]':'First ascent','roped[obligatoryGrade]':'Obligatory grade','roped[aidGrade]':'Aid grade',
   'roped[seriousness]':'Seriousness / commitment','roped[equipmentObservations]':'Equipment observations',

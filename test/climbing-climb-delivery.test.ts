@@ -23,6 +23,17 @@ describe('one RockSuite Climb per import',()=>{
   const index=new ClimbingExplorerIndex(graph(p).map(record=>({record,updatedAt:new Date().toISOString()})),new Map(),'1');
   expect(index.item('rock')?.hasProblems).toBe(true);expect(index.page({related:'rock'}).items.map(r=>r.id)).toContain('climb');
  });
+ it('requires a printed grade to bind evidence of the same delivered climb and source',()=>{
+  const p=completeDelivery(),climb=p.records.at(-1)!;
+  const reading={id:'table',kind:'TABLE' as const,text:'?',sourceId:p.sourceId,evidenceIds:climb.evidenceIds};
+  climb.fields.information={schemaVersion:1,gradeReadings:[reading]};
+  expect(RockSuiteClimbDeliverySchema.parse(p).records.at(-1)!.fields.information!.gradeReadings).toEqual([reading]);
+  for(const candidate of [{...reading,evidenceIds:[]},{...reading,evidenceIds:p.records[0]!.evidenceIds},
+    {...reading,sourceId:randomUUID()}]){
+    climb.fields.information.gradeReadings=[candidate];
+    expect(()=>RockSuiteClimbDeliverySchema.parse(p)).toThrow(/printed grade must cite its own record/);
+  }
+ });
  it('rejects Raw Facts, parent-only imports, two climbs and disconnected context',()=>{
   const p=completeDelivery();expect(RockSuiteClimbDeliverySchema.safeParse({...p,facts:[]} ).success).toBe(false);
   expect(RockSuiteClimbDeliverySchema.safeParse({...p,records:p.records.slice(0,-1)}).success).toBe(false);

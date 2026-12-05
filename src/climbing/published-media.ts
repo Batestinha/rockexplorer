@@ -6,21 +6,22 @@ import {TopoPublicationV2Schema} from './topo-publication.js';
  * annotation. A failed promotion leaves originals available. Historical provider
  * snapshots stay retained; they do not acquire v2 proof through migration. */
 type PublicationIndex={photos:Map<string,ClimbingRecord['media']>;required:Map<string,Set<string>>;
-  native:Map<string,ClimbingRecord['media']>;children:Map<string,ClimbingRecord[]>};
+  native:Map<string,ClimbingRecord['media']>;children:Map<string,ClimbingRecord[]>;documentary:Set<string>};
 const indexes=new WeakMap<ReadonlyMap<string,ClimbingRecord>,PublicationIndex>();
 function publicationIndex(records:ReadonlyMap<string,ClimbingRecord>):PublicationIndex{
   const cached=indexes.get(records);if(cached)return cached;
   const photos=new Map<string,ClimbingRecord['media']>(),required=new Map<string,Set<string>>(),
-    native=new Map<string,ClimbingRecord['media']>(),children=new Map<string,ClimbingRecord[]>();
+    native=new Map<string,ClimbingRecord['media']>(),children=new Map<string,ClimbingRecord[]>(),documentary=new Set<string>();
   for(const r of records.values()){
     if(r.stage==='ARCHIVED')continue;
     if(r.parentId)children.set(r.parentId,[...children.get(r.parentId)??[],r]);
     for(const m of r.media)for(const id of m.publication?.expectedClimbIds??[])native.set(id,[...native.get(id)??[],m]);
     for(const photo of r.media)if(photo.provider==='CATALOG'&&photo.kind==='PHOTO'&&photo.sha256){
+      if(photo.documentaryPhoto){documentary.add(photo.sha256);documentary.add(photo.documentaryPhoto.originalSha256);continue;}
       const list=photos.get(photo.sha256)??[];list.push(photo);photos.set(photo.sha256,list);}
     for(const drawing of r.climb?.drawings??[]){const ids=required.get(drawing.photoSha256)??new Set<string>();ids.add(r.id);required.set(drawing.photoSha256,ids);}
   }
-  const value={photos,required,native,children};indexes.set(records,value);return value;
+  const value={photos,required,native,children,documentary};indexes.set(records,value);return value;
 }
 export function publishedMedia(media:ClimbingRecord['media'],records:ReadonlyMap<string,ClimbingRecord>):ClimbingRecord['media']{
   if(!media.some(m=>m.kind==='TOPO'&&m.provider==='ROCKDEV'))return media;
@@ -33,7 +34,7 @@ export function publishedMedia(media:ClimbingRecord['media'],records:ReadonlyMap
     const sourcePhotos=index.photos.get(p.photoSha256)??[];
     const clean=sourcePhotos.find(photo=>photo.preparation?.outputSha256===p.photoSha256&&
       ['CLEANED','ALREADY_CLEAN'].includes(photo.preparation.outcome))?.preparation;
-    if(sourcePhotos.length&&!clean)return [];
+    if((sourcePhotos.length||index.documentary.has(p.photoSha256)||index.documentary.has(p.originalSha256))&&!clean)return [];
     const required=[...index.required.get(p.photoSha256)??[]];
     if(required.some(id=>!p.expectedClimbIds.includes(id)))return [];
     if(p.routes.some(route=>{const r=records.get(route.climbId);return !r||r.kind!==route.kind||r.stage==='ARCHIVED';}))return [];
@@ -49,9 +50,9 @@ export function mediaForRecord(record:ClimbingRecord,records:ReadonlyMap<string,
   const index=publicationIndex(records);
   const related=[...index.native.get(record.id)??[],...(record.climb?[record.climb.rockId,record.climb.routeId,record.climb.sectorId].flatMap(id=>id?records.get(id)?.media??[]:[]):[])];
   const topos=related.filter(m=>m.publication?.expectedClimbIds.includes(record.id));
-  const photos=related.filter(m=>m.sha256&&topos.some(t=>[t.publication!.photoSha256,t.publication!.originalSha256].includes(m.sha256!)));
-  const bound=(r:ClimbingRecord)=>r.media.map(m=>r.climb&&['PHOTO','TOPO'].includes(m.kind)&&!m.publication?{...m,problemIds:[...new Set([...m.problemIds,r.id])]}:m);
-  const owned=[...bound(record),...index.children.get(record.id)?.filter(r=>r.climb).flatMap(bound)??[]];
+  const photos=related.filter(m=>!m.documentaryPhoto&&m.sha256&&topos.some(t=>[t.publication!.photoSha256,t.publication!.originalSha256].includes(m.sha256!)));
+  const bound=(r:ClimbingRecord)=>r.media.map(m=>r.climb&&['PHOTO','TOPO'].includes(m.kind)&&!m.publication&&!m.documentaryPhoto?{...m,problemIds:[...new Set([...m.problemIds,r.id])]}:m);
+  const owned=[...bound(record),...index.children.get(record.id)?.filter(r=>r.climb).flatMap(r=>bound(r).filter(m=>!m.documentaryPhoto))??[]];
   // Guide drawings (2.7.0) sit on a rock, a sector or a climb and list the climbs they show: a climb sees the drawings of
   // its holders that list it, a rock those of its sector that list one of its climbs. Unknown ids are ignored.
   const climbIds=new Set([record.id,...(index.children.get(record.id)??[]).map(child=>child.id)]);

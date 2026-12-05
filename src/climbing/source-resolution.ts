@@ -1,4 +1,5 @@
 import type {RecordFields} from './model.js';
+import {MAX_SOURCE_GRADE_READINGS,type RecordInformation} from './record-information.js';
 import {z} from 'zod';
 
 /** Publication precision stays intact; an edition year never invents a day. */
@@ -31,6 +32,14 @@ function accumulate(property:string,claims:readonly Claim[]):unknown[]{
     else if(property==='references'&&Date.parse(String(value.checkedAt))>Date.parse(String(previous.checkedAt)))values.set(key,value);
   }
   return [...values.values()].slice(0,rule.bound);
+}
+function gradeReadings(claims:readonly Claim[]):NonNullable<RecordInformation['gradeReadings']>{
+  const readings=new Map<string,NonNullable<RecordInformation['gradeReadings']>[number]>();
+  const ordered=[...claims].sort((a,b)=>(b.publicationDate??'').localeCompare(a.publicationDate??'')||a.key.localeCompare(b.key));
+  for(const claim of ordered)for(const reading of claim.fields.information?.gradeReadings??[]){
+    if(!readings.has(reading.id))readings.set(reading.id,reading);
+  }
+  return [...readings.values()].slice(0,MAX_SOURCE_GRADE_READINGS);
 }
 /** A v1 empty value did not assert absence. V2 carries an explicit field mask,
  * including intentional nulls. Ingestion time is never publication precedence. */
@@ -66,6 +75,7 @@ export function resolveSourceFields(claims:readonly Claim[],previous:RecordField
         const entries=candidates.filter(c=>{const v=(c.fields[key] as Record<string,unknown>)[property];
           return v!==undefined&&(c.assertedFields?.includes(key)||v!==null&&v!==''&&v!=='UNKNOWN'&&(!Array.isArray(v)||v.length>0));});
         if(key==='facility'&&Object.hasOwn(ACCUMULATED_FACILITY_PROPERTIES,property)&&entries.length>1){result[property]=accumulate(property,entries);continue;}
+        if(key==='information'&&property==='gradeReadings'){result[property]=gradeReadings(entries);continue;}
         const choice=select(entries,prior?.[property],c=>(c.fields[key] as Record<string,unknown>)[property]);
         if(choice.conflict&&!unresolved.includes(key))unresolved.push(key);
         result[property]=entries.length?choice.value:(candidates[0]!.fields[key] as Record<string,unknown>)[property];

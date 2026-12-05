@@ -15,6 +15,7 @@ import {mediaViews} from '../src/climbing/media-views.js';
 import {identityMatches} from '../src/climbing/identity-policy.js';
 import {canHostClimbMedia,topoNumberingPlan} from '../src/climbing/topo-numbering.js';
 import {PublicationDateSchema} from '../src/climbing/source-resolution.js';
+import {emptyRopedClimb,emptyRouteStructure} from '../src/climbing/roped-model.js';
 
 const uuid=(n:number)=>`00000000-0000-4000-8000-${String(n).padStart(12,'0')}`;
 const vote=(n:number,grade='6B',quality:number|null=2):CommunityVoteEventV1=>({contract:'rocksuite.community-vote.v1',eventId:uuid(n),
@@ -25,6 +26,54 @@ const record=(id:string,kind:ClimbingRecord['kind'],parentId:string|null=null)=>
   grade:kind==='PROBLEM'?{system:'Font',value:'6A'}:null,characteristics:[],sources:[],media:[],establishment:[],
   sectorIds:[],sectorId:null,parkingId:null,segmentIds:[],line:null});
 const edit=(state:RecordState,patch:object)=>editRecord(state,{mutationId:uuid(100),expectedRevision:state.record.revision,patch,reset:[]});
+it('retains a cited guide classification in the current record view without guessing pitches or protection',()=>{
+  const {id:_,revision:__,...fields}=record('route','ROUTE','cliff');
+  const type={id:'type',kind:'TYPE' as const,text:'Multipitch',sourceId:'guide',evidenceIds:['type-proof']};
+  const style={id:'style',kind:'STYLE' as const,text:'Adventure',sourceId:'guide',evidenceIds:['style-proof']};
+  const contribution={key:'guide',revision:1,withdrawn:false,claimIds:['type-proof','style-proof'],
+    fields:{...fields,description:'Follow the crack.',roped:emptyRopedClimb(),route:emptyRouteStructure(),
+      information:{schemaVersion:1 as const,classifications:[style,type]}}};
+  const before=newSourceRecord('route',contribution);
+  const view=(state:RecordState)=>RecordViewV2Schema.parse(new ClimbingExplorerIndex(
+    [record('cliff','CLIFF'),state.record].map(record=>({record,updatedAt:'2026-11-17T00:00:00Z'})),
+    new Map(),'1').item('route')!.view);
+  expect(view(before).record).toMatchObject({description:'Follow the crack.',roped:{protectionStyle:'UNKNOWN'},
+    information:{classifications:[style,type]},route:{statedPitchCount:null,pitchIds:[]}});
+  expect(routeSummary(view(before).record,()=>undefined)).toMatchObject({complete:false,pitchCount:null});
+  const aid={...style,text:'Aid',evidenceIds:['updated-style-proof']};
+  const revised={...contribution,revision:2,claimIds:['type-proof','updated-style-proof'],
+    fields:{...contribution.fields,information:{schemaVersion:1 as const,classifications:[aid,type]}}};
+  const after=contribute(before,revised);
+  expect(view(after).record.information?.classifications).toEqual([aid,type]);
+  expect(view(after).record.roped!.protectionStyle).toBe('UNKNOWN');
+  expect(contribute(after,revised)).toEqual(after);
+  const single={...after.record,information:{schemaVersion:1 as const,classifications:[{...type,text:'Single'}]}};
+  expect(routeSummary(single,()=>undefined)).toMatchObject({complete:true,pitchCount:1});
+  const stated={...after.record,route:{...emptyRouteStructure(),statedPitchCount:3}};
+  expect(routeSummary(stated,()=>undefined)).toMatchObject({complete:false,pitchCount:3});
+  const pitch=record('p1','PITCH','route'),otherPitch=record('p2','PITCH','route');
+  const withChildren={...after.record,route:{...emptyRouteStructure(),pitchSequenceComplete:true,pitchIds:[pitch.id,otherPitch.id]}};
+  expect(routeSummary(withChildren,id=>id===pitch.id?pitch:otherPitch)).toMatchObject({complete:true,pitchCount:2});
+});
+it('keeps printed readings from each active source, alongside independently resolved difficulty',()=>{
+  const {id:_,revision:__,...fields}=record('route','ROUTE','cliff');
+  const table={id:'one-table',kind:'TABLE' as const,text:'V+V+, 6c+?/A0, 6a?',sourceId:'one',evidenceIds:['table']};
+  const caption={...table,id:'one-caption',kind:'PHOTO_CAPTION' as const,text:'V+, 6c+?/A0, 6a?',evidenceIds:['caption']};
+  const first={key:'guide-one',revision:1,withdrawn:false,publicationDate:'2024',claimIds:['table','caption'],
+    fields:{...fields,grade:{system:'French',value:'6a'},roped:emptyRopedClimb(),route:emptyRouteStructure(),
+      information:{schemaVersion:1 as const,gradeReadings:[table,caption]}}};
+  const other={...table,id:'two-table',sourceId:'two',text:'6a or 6a+',evidenceIds:['other-table']};
+  const second={...first,key:'guide-two',publicationDate:'2025',claimIds:other.evidenceIds,
+    fields:{...first.fields,information:{schemaVersion:1 as const,gradeReadings:[other]}}};
+  const state=contribute(newSourceRecord('route',first),second);
+  const view=RecordViewV2Schema.parse(new ClimbingExplorerIndex(
+    [record('cliff','CLIFF'),state.record].map(record=>({record,updatedAt:'2026-11-17T00:00:00Z'})),
+    new Map(),'1').item('route')!.view);
+  expect(view.record.information?.gradeReadings).toEqual([other,table,caption]);
+  expect(view.record.grade).toEqual({system:'French',value:'6a'});
+  expect(view.record.route).toMatchObject({pitchIds:[],statedPitchCount:null});
+  expect(contribute(state,second)).toEqual(state);
+});
 describe('one rating authority',()=>{
   it('counts voters separately per field and uses equal-weight medians and normalized means',()=>{
     const votes=[vote(1,'6A',0),vote(2,'6B',1),vote(3,'6B',2),vote(4,'6B+',3),vote(5,'6C',3),vote(6,'6C',null)];

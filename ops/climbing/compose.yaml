@@ -73,6 +73,7 @@ services:
       CLIMBING_VIEW_LOCATION: ${CLIMBING_VIEW_LOCATION:-off}
       # Guide drawings (2.7.1): off until every reader (both apps, Rockingest's bundle) accepts GUIDE_DRAWING (guide-drawings.ts).
       CLIMBING_GUIDE_DRAWINGS: ${CLIMBING_GUIDE_DRAWINGS:-off}
+      CLIMBING_DOCUMENTARY_PHOTOS: ${CLIMBING_DOCUMENTARY_PHOTOS:-off}
       # Technical passages (2.8.0): off until every reader (both apps, Rockingest's bundle) accepts approachPassages.
       CLIMBING_APPROACH_PASSAGES: ${CLIMBING_APPROACH_PASSAGES:-off}
       CLIMBING_APPROACH_ROCKS: ${CLIMBING_APPROACH_ROCKS:-off}

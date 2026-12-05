@@ -5,6 +5,7 @@ export type PublishedMedia={id:string;kind:string;sha256?:string|null|undefined;
   attribution?:string|undefined;provider?:string|undefined;revision?:number|undefined;revisionId?:string|null|undefined;
   problemIds?:readonly string[]|undefined;
   publication?:TopoPublicationV2|undefined;presentation?:TopoPresentation|undefined;
+  documentaryPhoto?:object|undefined;
   preparation?:{originalSha256:string;outputSha256:string}|undefined;
   imageView?:{id:string;role:'ORIGINAL'|'CLEANED'|'PROCESSED';originalSha256:string;processing:'PENDING'|'FAILED'|'READY'}|undefined};
 
@@ -32,7 +33,7 @@ export function mediaViews<T extends PublishedMedia>(media:readonly T[]){
     group.processed=rendered.filter(m=>[...expected].every(id=>m.publication!.expectedClimbIds.includes(id)))
       .sort((a,b)=>(b.revision??0)-(a.revision??0)||a.id.localeCompare(b.id))[0];
     group.original??=group.members.find(m=>m.kind==='PHOTO'&&!m.publication);
-    group.pending=!group.processed&&group.members.some(m=>m.imageView?.processing==='PENDING'||m.imageView?.processing==='FAILED'||m.provider==='CATALOG'&&!m.imageView);
+    group.pending=!group.processed&&group.members.some(m=>m.imageView?.processing==='PENDING'||m.imageView?.processing==='FAILED'||m.provider==='CATALOG'&&!m.imageView&&!m.documentaryPhoto);
   }
   return [...groups.values()].filter(group=>group.original||group.processed);
 }

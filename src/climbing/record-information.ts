@@ -37,25 +37,53 @@ export const DescentInstructionSchema=entry.extend({
   kind:z.enum(['DOWNCLIMB','WALK','RAPPEL','LOWER_OFF']).optional(),
   lengthMetres:z.number().finite().positive().max(100000).optional(),
 }).strict();
-const entries=<T extends z.ZodType<{id:string}>>(schema:T)=>z.array(schema).max(64)
+/** A publisher's category is a source statement, independent of protection and pitch structure. */
+export const SourceClassificationSchema=entry.extend({
+  kind:z.enum(['STYLE','TYPE']),
+  text:z.string().trim().min(1).max(240),
+}).strict();
+/** A published grade expression is evidence of what was printed, independent of normalized difficulty. */
+export const SourceGradeReadingSchema=entry.extend({
+  kind:z.enum(['TABLE','PHOTO_CAPTION']),
+  text:z.string().trim().min(1).max(2000),
+}).strict();
+export const MAX_SOURCE_GRADE_READINGS=64;
+const entries=<T extends z.ZodType<{id:string}>>(schema:T,bound=64)=>z.array(schema).max(bound)
   .refine(values=>new Set(values.map(v=>v.id)).size===values.length,'Each entry has a unique stable identity');
 /** Optional additions preserve old serialized records. These are assembled
  * records, not a bag of source fields. Every statement retains its own context. */
 export const RecordInformationSchema=z.object({schemaVersion:z.literal(1),
   accessRules:entries(AccessRuleSchema).optional(),history:entries(HistoryEventSchema).optional(),
   equipment:entries(EquipmentConditionSchema).optional(),descents:entries(DescentInstructionSchema).optional(),
+  classifications:entries(SourceClassificationSchema).optional(),
+  gradeReadings:entries(SourceGradeReadingSchema,MAX_SOURCE_GRADE_READINGS).optional(),
 }).strict();
 export type RecordInformation=z.infer<typeof RecordInformationSchema>;
 export type RecordInformationField=Exclude<keyof RecordInformation,'schemaVersion'>;
-export const INFORMATION_FIELDS=['accessRules','history','equipment','descents'] as const;
+export const INFORMATION_FIELDS=['accessRules','history','equipment','descents','classifications','gradeReadings'] as const;
+export const STRUCTURED_EQUIPMENT_FIELDS=['component','condition','material','belayId'] as const;
 export const INFORMATION_SUBJECTS={
   accessRules:['REGION','AREA','SECTOR','BOULDER','CLIFF','PROBLEM','ROUTE','PITCH','PARKING','APPROACH','PATH_SEGMENT','CLIMBING_FACILITY'],
-  history:['PROBLEM','ROUTE','PITCH'],equipment:['ROUTE','PITCH'],descents:['BOULDER','CLIFF','PROBLEM','ROUTE','PITCH'],
+  history:['PROBLEM','ROUTE','PITCH'],equipment:['PROBLEM','ROUTE','PITCH'],descents:['BOULDER','CLIFF','PROBLEM','ROUTE','PITCH'],
+  classifications:['PROBLEM','ROUTE','PITCH'],gradeReadings:['PROBLEM','ROUTE','PITCH'],
 } as const;
 export function informationAppliesTo(field:RecordInformationField,kind:string):boolean{
   return (INFORMATION_SUBJECTS[field] as readonly string[]).includes(kind);
 }
-export function assertRecordInformation(kind:string,value:RecordInformation|undefined):void{
+export function recordInformationIssues(kind:string,value:RecordInformation|undefined):string[]{
+  const issues:string[]=[];
   for(const key of INFORMATION_FIELDS)if(value?.[key]?.length&&!informationAppliesTo(key,kind))
-    throw new Error(`${key} does not apply to ${kind}`);
+    issues.push(`${key} does not apply to ${kind}`);
+  // A boulder problem can retain an equipment observation without taking on the roped equipment model.
+  if(kind==='PROBLEM'&&value?.equipment?.some(entry=>STRUCTURED_EQUIPMENT_FIELDS.some(field=>entry[field]!==undefined)))
+    issues.push('Structured equipment belongs to a route or pitch');
+  return issues;
+}
+export function assertRecordInformation(kind:string,value:RecordInformation|undefined):void{
+  const [issue]=recordInformationIssues(kind,value);
+  if(issue)throw new Error(issue);
+}
+
+export function sourceStatesMultipitch(information:RecordInformation|undefined):boolean{
+  return information?.classifications?.some(entry=>entry.kind==='TYPE'&&/^multi[ -]?pitch$/iu.test(entry.text))??false;
 }

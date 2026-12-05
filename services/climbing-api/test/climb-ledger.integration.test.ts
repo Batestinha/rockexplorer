@@ -48,6 +48,29 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
   const next=(p:RockSuiteClimbDelivery)=>({...structuredClone(p),revision:p.revision+1,previousRevisionId:p.revisionId,
     idempotencyKey:randomUUID(),revisionId:randomUUID(),records:p.records.map(r=>({...structuredClone(r),revision:r.revision+1}))});
 
+  it('persists cited problem equipment, preserves the physical boulder and replays one receipt',async()=>{
+    const payload=JSON.parse(JSON.stringify(completeDelivery(),(_k,v)=>typeof v==='string'&&['climb','rock','sector','area','region'].includes(v)?
+      'equipment-'+v:v)) as RockSuiteClimbDelivery;
+    const problem=payload.records.find(r=>r.id===payload.climbId)!,bolt=randomUUID(),rebolted=randomUUID();
+    problem.evidenceIds=[...problem.evidenceIds,bolt,rebolted];
+    const equipment=[
+      {id:'bolt-cell',text:'Bolt Conditions: No bolts',sourceId:payload.sourceId,evidenceIds:[bolt]},
+      {id:'rebolted-cell',text:'Rebolted: No',sourceId:payload.sourceId,evidenceIds:[rebolted]},
+    ];
+    problem.fields.information={schemaVersion:1,equipment};
+    const receipt=await ledger.receive(payload);
+    expect(await ledger.receive(payload)).toEqual(receipt);
+    expect((await pool.query('SELECT count(*)::int AS n FROM climbing.climb_deliveries WHERE idempotency_key=$1',
+      [payload.idempotencyKey])).rows[0].n).toBe(1);
+    const actual=await store.record(problem.id,['PUBLIC']);
+    expect(actual.kind).toBe('PROBLEM');
+    expect(actual.roped).toBeUndefined();
+    expect(actual.information).toEqual({schemaVersion:1,equipment});
+    const parent=await store.record('equipment-rock',['PUBLIC']);
+    expect(parent.kind).toBe('BOULDER');
+    expect(parent.information?.equipment).toBeUndefined();
+  });
+
   it('publishes a paged contribution only after every hash-bound piece is present',async()=>{
     const payload=JSON.parse(JSON.stringify(completeDelivery(),(_k,v)=>typeof v==='string'&&['climb','rock','sector','area','region'].includes(v)?'paged-'+v:v)) as RockSuiteClimbDelivery;
     payload.idempotencyKey=randomUUID();

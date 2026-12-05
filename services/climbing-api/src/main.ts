@@ -87,7 +87,7 @@ try{
     authorization:new PlatformAuthorization(platformOrigin,platformToken),sourceIntake:{clients:sources.clients,service:intake},
     climbIntake:new ClimbLedger(pool,store,new HttpClimbProof({...sources.providers,catalog:mediaProviders.CATALOG},new PlatformSourceApproval(platformOrigin,platformToken),
       fetch,heldProviderMedia(pool)),
-      new ApproachLedgerVerification(evidenceLedger,approachNetwork),{unverifiedReadings:unverifiedReadingsEnabled(process.env),sketchParkings,guideDrawings:guideDrawingsEnabled(process.env),approachPassages,approachRocks}),
+      new ApproachLedgerVerification(evidenceLedger,approachNetwork),{unverifiedReadings:unverifiedReadingsEnabled(process.env),sketchParkings,guideDrawings:guideDrawingsEnabled(process.env),documentaryPhotos:documentaryPhotosEnabled(process.env),approachPassages,approachRocks}),
     // Rockingest-fed gyms: the producer seals each venue on its climb seal endpoint; sources are retained archive copies.
     facilityIntake:new FacilityLedger(pool,store,new HttpFacilityProof({rockingest:sources.providers.rockingest,archive:sources.providers.archive},
       new PlatformSourceApproval(platformOrigin,platformToken)))});
@@ -119,6 +119,7 @@ import {obsoleteRecordsEnabled,startObsoleteRecords} from './obsolete-records.js
 import {unverifiedReadingsEnabled} from './unverified-readings.js';
 import {applySketchParkings} from './sketch-parkings.js';
 import {guideDrawingsEnabled} from './guide-drawings.js';
+import {documentaryPhotosEnabled} from './documentary-photos.js';
 import {applyApproachPassages} from './approach-passages-gate.js';
 import {applyViewChildDetails} from './view-child-details.js';
 import {applyViewLocation} from './view-location.js';

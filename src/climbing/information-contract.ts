@@ -1,4 +1,4 @@
-import {INFORMATION_SUBJECTS} from './record-information.js';
+import {INFORMATION_FIELDS,INFORMATION_SUBJECTS,STRUCTURED_EQUIPMENT_FIELDS} from './record-information.js';
 
 /** JSON Schema cannot compare sibling values or enforce identity uniqueness.
  * Producers interpret these owner-controlled rules after JSON validation.
@@ -7,7 +7,8 @@ export const INFORMATION_CONTRACT={schemaVersion:1,contract:'rockexplorer.inform
   appliesTo:INFORMATION_SUBJECTS,
   rules:[
     {schema:'characteristic',when:{key:'DRYING_TIME'},path:'value.observations[]',operation:'ordered',lower:'minimumHours',upper:'maximumHours'},
-    ...(['accessRules','history','equipment','descents'] as const).map(field=>({schema:'record_information',path:field,operation:'uniqueBy',field:'id'})),
+    ...INFORMATION_FIELDS.map(field=>({schema:'record_information',path:field,operation:'uniqueBy',field:'id'})),
+    {schema:'record_information',subjectKind:'PROBLEM',path:'equipment[]',operation:'forbidKeys',fields:STRUCTURED_EQUIPMENT_FIELDS},
     {schema:'record_information',path:'accessRules[]',operation:'ordered',lower:'validFrom',upper:'validUntil'},
     {schema:'record_information',path:'history[]',operation:'ordered',lower:'from',upper:'until'},
     ...['accessRules[].validFrom','accessRules[].validUntil','history[].from','history[].until'].map(path=>({schema:'record_information',path,operation:'calendarDate'})),
@@ -42,9 +43,32 @@ export const INFORMATION_PARITY_FIXTURES=[
   {name:'history has climb ownership',kind:'AREA',field:'record_information',value:info('history',[{id:'fa',kind:'FIRST_ASCENT',text:'FA: climber.'}]),valid:false},
   {name:'dated condition without installation inference',kind:'PITCH',field:'record_information',value:info('equipment',[{id:'bolts',component:'BOLTS',text:'Good.',condition:'GOOD'}]),valid:true},
   {name:'equipment narrative without inferred component',kind:'ROUTE',field:'record_information',value:info('equipment',[{id:'equipment',text:'Equipment was in good condition in 2021.',sourceDate:'2021'}]),valid:true},
+  {name:'cited boulder problem equipment wording',kind:'PROBLEM',field:'record_information',
+    value:info('equipment',[{id:'equipment',text:'Bolt Conditions: No bolts',sourceId:'guide',evidenceIds:['table-cell']}]),valid:true},
+  {name:'problem equipment does not assert structured hardware',kind:'PROBLEM',field:'record_information',
+    value:info('equipment',[{id:'equipment',text:'Bolt Conditions: No bolts',component:'BOLTS',condition:'MISSING'}]),valid:false},
+  {name:'problem equipment does not belong to a physical boulder',kind:'BOULDER',field:'record_information',
+    value:info('equipment',[{id:'equipment',text:'Bolt Conditions: No bolts'}]),valid:false},
   {name:'boulder descent',kind:'BOULDER',field:'record_information',value:info('descents',[{id:'descent',kind:'DOWNCLIMB',text:'Destrepe pela placa do lado direito.'}]),valid:true},
   {name:'descent narrative without inferred mode',kind:'BOULDER',field:'record_information',value:info('descents',[{id:'descent',text:'Descent on the right.'}]),valid:true},
   {name:'descent is not parking information',kind:'PARKING',field:'record_information',value:info('descents',[{id:'descent',kind:'DOWNCLIMB',text:'Destrepe pela placa do lado direito.'}]),valid:false},
+  {name:'printed route style and type are separate statements',kind:'ROUTE',field:'record_information',
+    value:info('classifications',[{id:'style',kind:'STYLE',text:'Adventure'},{id:'type',kind:'TYPE',text:'Multipitch'}]),valid:true},
+  {name:'printed boulder style',kind:'PROBLEM',field:'record_information',
+    value:info('classifications',[{id:'style',kind:'STYLE',text:'Boulder'}]),valid:true},
+  {name:'climb classifications do not apply to sectors',kind:'SECTOR',field:'record_information',
+    value:info('classifications',[{id:'style',kind:'STYLE',text:'Aid'}]),valid:false},
+  {name:'classification cannot assert protection',kind:'ROUTE',field:'record_information',
+    value:info('classifications',[{id:'style',kind:'STYLE',text:'Adventure',protectionStyle:'TRAD'}]),valid:false},
+  {name:'distinct printed table and caption grades stay literal',kind:'ROUTE',field:'record_information',
+    value:info('gradeReadings',[{id:'table',kind:'TABLE',text:'V+V+, 6c+?/A0, 6a?'},
+      {id:'caption',kind:'PHOTO_CAPTION',text:'V+, 6c+?/A0, 6a?'}]),valid:true},
+  {name:'literal unknown grade is a printed reading',kind:'PROBLEM',field:'record_information',
+    value:info('gradeReadings',[{id:'unknown',kind:'TABLE',text:'?'}]),valid:true},
+  {name:'grade readings require a climb',kind:'SECTOR',field:'record_information',
+    value:info('gradeReadings',[{id:'reading',kind:'TABLE',text:'6a'}]),valid:false},
+  {name:'a printed grade cannot assert normalized difficulty',kind:'ROUTE',field:'record_information',
+    value:info('gradeReadings',[{id:'table',kind:'TABLE',text:'?',grade:{system:'French',value:'6a'}}]),valid:false},
   {name:'impossible dated event',kind:'ROUTE',field:'record_information',value:info('history',[{id:'event',kind:'OPENED',text:'Opened.',from:'2025-02-29'}]),valid:false},
   {name:'landing rating remains unchanged',kind:'PROBLEM',field:'characteristic',value:{schemaVersion:1,evidence:'Guide',key:'LANDING',valueSchemaVersion:1,value:{stars:2}},valid:true},
   {name:'no landing narrative extension',kind:'PROBLEM',field:'characteristic',value:{schemaVersion:1,evidence:'Guide',key:'LANDING',valueSchemaVersion:1,value:{stars:2,terrain:'rocks'}},valid:false},

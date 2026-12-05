@@ -1,6 +1,7 @@
 import type {ClimbingRecord,RecordFields} from './model.js';
 import {routePathReferences} from './roped-model.js';
 import {frenchRouteRank} from './route-grades.js';
+import {sourceStatesMultipitch} from './record-information.js';
 
 export function ropedReferences(record:Pick<Partial<RecordFields>,'route'|'climb'>):string[]{
   const r=record.route,c=record.climb;return [...new Set([...(r?[...r.pitchIds,...routePathReferences(r),...r.variantOfId?[r.variantOfId]:[]]:[]),
@@ -18,7 +19,8 @@ export function projectRopedRecord(record:ClimbingRecord,readable:ReadonlySet<st
 }
 export function routeSummary(record:ClimbingRecord,lookup:(id:string)=>ClimbingRecord|undefined){
   const route=record.route,pitches=route?.pitchIds.flatMap(id=>{const p=lookup(id);return p?.kind==='PITCH'&&p.stage!=='ARCHIVED'?[p]:[]})??[];
-  const singlePitch=!route||!route.pitchIds.length&&(route.statedPitchCount===null||route.statedPitchCount===1);
+  const singlePitch=!route?.pitchIds.length&&
+    (route?.statedPitchCount===1||route?.statedPitchCount==null&&!sourceStatesMultipitch(record.information));
   const complete=singlePitch||Boolean(route?.pitchSequenceComplete&&pitches.length===route.pitchIds.length&&pitches.length);
   const lengths=pitches.map(p=>p.roped?.lengthMetres??null),grades=pitches.map(p=>p.grade);
   const derivedLength=complete&&lengths.length>0&&lengths.every((l):l is number=>l!==null)?lengths.reduce((s,l)=>s+l,0):null;
