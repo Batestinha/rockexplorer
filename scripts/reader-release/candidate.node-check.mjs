@@ -6,7 +6,7 @@ import {tmpdir} from 'node:os';
 import {dirname, join, relative} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {test} from 'node:test';
-import {productionInputs, publicInputsFromEnvironment, requiresPendingAssessments, requiresMarkedGrades, validateBrowserReport} from './candidate.mjs';
+import {productionInputs, publicInputsFromEnvironment, requiresPendingAssessments, requiresMarkedGrades, requiresDocumentaryPhotos, validateBrowserReport} from './candidate.mjs';
 
 const script = fileURLToPath(new URL('./candidate.mjs', import.meta.url));
 const publicInputs = {
@@ -161,4 +161,20 @@ test('2.15.2 requires genuine four modern grade renderer reports with actual Roc
   assert.throws(()=>validateBrowserReport(alter('routePin',true),'grade'));
   assert.throws(()=>validateBrowserReport({...report,cases:cases.slice(1)},'grade'));
   assert.throws(()=>validateBrowserReport(report,'pending'));
+});
+
+
+test('2.15.3 requires four documentary reader witnesses without losing scoped line or legacy control',()=>{
+  assert.equal(requiresDocumentaryPhotos('2.15.2'),false);
+  for(const version of ['2.15.3','2.15.10','2.16.0','3.0.0'])assert.equal(requiresDocumentaryPhotos(version),true);
+  const names=['rockdev','rockdb'].flatMap(app=>['desktop','mobile'].map(view=>['chromium',app,view].join('-')));
+  const documentary={documentaryPhoto:'40000000-0000-4000-8000-000000000074',documentarySha256:'a'.repeat(64),
+    documentaryLabel:true,credit:true,accessible:true,noTopoLegend:true,noTopoAction:true,noDocumentaryPending:true,
+    climbLinePending:true,verifiedOtherView:true,withholdsStale:true,noCliffInheritance:true,legacyWithoutFlag:true,legacyPendingUnchanged:true};
+  const cases=names.map(name=>({name,passed:true,documentary:{...documentary}})),report={fixtureErrors:[],cases};
+  assert.doesNotThrow(()=>validateBrowserReport(report,'documentary'));
+  for(const field of ['credit','accessible','noDocumentaryPending','verifiedOtherView','legacyWithoutFlag','withholdsStale'])
+    assert.throws(()=>validateBrowserReport({...report,cases:[{...cases[0],documentary:{...documentary,[field]:false}},...cases.slice(1)]},'documentary'));
+  assert.throws(()=>validateBrowserReport({...report,cases:cases.slice(1)},'documentary'));
+  assert.throws(()=>validateBrowserReport(report,'grade'));
 });

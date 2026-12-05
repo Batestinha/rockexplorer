@@ -214,8 +214,13 @@ export function requiresMarkedGrades(version){
   const [major,minor,patch]=version.split(/[.+-]/u).slice(0,3).map(Number);
   return major>2||(major===2&&(minor>15||minor===15&&patch>=2));
 }
+export function requiresDocumentaryPhotos(version){
+  assert.match(version,/^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/u,'Reader package version');
+  const [major,minor,patch]=version.split(/[.+-]/u).slice(0,3).map(Number);
+  return major>2||(major===2&&(minor>15||minor===15&&patch>=3));
+}
 export function validateBrowserReport(report,kind){
-  assert.ok(kind==='marked'||kind==='pending'||kind==='grade');
+  assert.ok(kind==='marked'||kind==='pending'||kind==='grade'||kind==='documentary');
   const names=['rockdev','rockdb'].flatMap(app=>['desktop','mobile'].map(view=>`chromium-${app}-${view}`)).sort();
   assert.deepEqual(report.fixtureErrors,[]);
   assert.deepEqual(report.cases.map(test=>test.name).sort(),names);
@@ -237,12 +242,19 @@ export function validateBrowserReport(report,kind){
       assert.ok(Number.isInteger(witness.viewport?.width)&&witness.viewport.width>0&&
                 Number.isInteger(witness.viewport?.height)&&witness.viewport.height>0);
       assert.ok(Number.isInteger(witness.observations)&&witness.observations>=1&&witness.observations<=24);
-    }else {
+    }else if(kind==='grade') {
       const v=test.markedGrades;
       for(const key of ['gradeRead','gradeReason','sourceConversion','markedPitch','verifiedSibling','independentCommunity','markedSourceBaseline','cliffPin'])
         assert.equal(v[key],true,test.name+' '+key);
       assert.equal(v.routePin,false,test.name+' route position must remain unlocated');
       assert.equal(v.editor,test.name.startsWith('chromium-rockdev-')?true:'not_applicable',test.name+' editor control');
+    }else {
+      const v=test.documentary;
+      for(const key of ['documentaryLabel','credit','accessible','noTopoLegend','noTopoAction','noDocumentaryPending',
+        'climbLinePending','verifiedOtherView','withholdsStale','noCliffInheritance','legacyWithoutFlag','legacyPendingUnchanged'])
+        assert.equal(v[key],true,test.name+' '+key);
+      assert.match(v.documentarySha256,/^[a-f0-9]{64}$/u);
+      assert.match(v.documentaryPhoto,/^[a-f0-9-]{36}$/u);
     }
   }
 }
@@ -266,6 +278,12 @@ async function seal(root, output) {
     const gradePath=join(output,'marked-grade-browser/report.json');
     validateBrowserReport(await json(gradePath),'grade');
     markedGradeBrowser=await artifact(gradePath,2*1024*1024);
+  }
+  let documentaryPhotoBrowser;
+  if(requiresDocumentaryPhotos(inputs.pins.rockdev.version)){
+    const documentaryPath=join(output,'documentary-photo-browser/report.json');
+    validateBrowserReport(await json(documentaryPath),'documentary');
+    documentaryPhotoBrowser=await artifact(documentaryPath,2*1024*1024);
   }
   const overlays = [];
   for (const [app, spec] of Object.entries(App)) {
@@ -295,7 +313,7 @@ async function seal(root, output) {
   await writeJson(join(output, 'receipt.json'), {format: 'rocksuite.reader-release.v1', ...inputs,
     runtime: {node: process.version, platform: process.platform, arch: process.arch},
     run: {id: process.env.GITHUB_RUN_ID, attempt: process.env.GITHUB_RUN_ATTEMPT, workflowCommit: process.env.GITHUB_WORKFLOW_SHA},
-    browser, ...(pendingSourceAssessmentBrowser?{pendingSourceAssessmentBrowser}:{}), ...(markedGradeBrowser?{markedGradeBrowser}:{}), webTrees: webBefore, overlays});
+    browser, ...(pendingSourceAssessmentBrowser?{pendingSourceAssessmentBrowser}:{}), ...(markedGradeBrowser?{markedGradeBrowser}:{}), ...(documentaryPhotoBrowser?{documentaryPhotoBrowser}:{}), webTrees: webBefore, overlays});
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1])) {

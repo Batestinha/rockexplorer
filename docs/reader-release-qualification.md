@@ -126,3 +126,22 @@ same independent uncertainty note, and be bound to the exact actual input and
 adjacent rendered conversion. Missing/hidden or unrelated field marks remain
 failures. A separate Chromium DOM control demonstrates the prefix trap and
 negative controls; no production rendering or mark is changed.
+
+
+### Documentary source readers (2.15.3)
+In addition to prior marked, pending source assessment and marked-grade
+controls, the seal requires a fourth separate Chromium report for both
+optimized apps on desktop and mobile. The ordinary owner projection fixture
+contains a typed documentary photo with source/evidence identity and original
+caption/credit, a different current verified photo topo, a held source line
+whose stale artwork must not be exposed, and a legacy attributed photo
+without a documentary flag. Each app must show the documentary photograph
+visibly and accessibly, fetch and display its exact JPEG digest, retain its
+credit, not label it as waiting for cleanup, not present routes/actions in it,
+keep actual line work pending, leave the other verified topo visible, not
+inherit it to the physical cliff, and render the old untyped photo with its
+old behavior. All four witnesses and their report digest are required to
+seal. The app-level proposal, list, offline/full-view fallback and guidebook
+regressions execute with the exact installed SDK; a private real source
+readback can be compared separately without publishing the original evidence
+or claiming the controlled CI scene is a real owner receipt.

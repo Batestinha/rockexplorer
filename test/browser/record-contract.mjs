@@ -17,7 +17,7 @@ const host='30000000-0000-4000-8000-000000000099';
 const id=n=>'40000000-0000-4000-8000-'+String(n).padStart(12,'0');
 const hash=buffer=>createHash('sha256').update(buffer).digest('hex');
 
-export async function ownerFixture(sharp,marked=false,pendingAssessments=false,gradeMarks=false){
+export async function ownerFixture(sharp,marked=false,pendingAssessments=false,gradeMarks=false,documentary=false){
   const width=240,height=150,raw={width,height,channels:4};
   const pixels=await sharp({create:{...raw,background:'#58646e'}}).raw().toBuffer();
   const original=await sharp(pixels,{raw}).png().toBuffer();
@@ -66,11 +66,12 @@ export async function ownerFixture(sharp,marked=false,pendingAssessments=false,g
     spatial:{point:{type:'Point',coordinates:[-9.09,38.44]},precision:'PRECISE',horizontalUncertaintyMetres:2,evidenceIds:[],footprint:null}}));
   for(const line of lines)records.push(record(line.id,line.kind,line.name,host,{grade:{system:line.kind==='PROBLEM'?'Font':'French',value:line.grade},
     climb:{schemaVersion:1,ownership:'ROCK',rockId:host,sectorId:id(3),areaId:id(2),regionId:id(1),routeId:null,omissions:[],drawings:[]}}));
+  let documentaryControls,staleDigest;
   if(marked){
     const cliffId=id(60),routeId=id(61),heldId=id(62),holdingPhoto=id(63),verifiedPhoto=id(64);
     const raw=await sharp({create:{width,height,channels:3,background:'#788977'}}).png().toBuffer(),rawSha=hash(raw);
     const stale=await sharp({create:{width,height,channels:3,background:'#544877'}}).png().toBuffer(),staleSha=hash(stale);
-    images.set(rawSha,raw);images.set(staleSha,stale);
+    images.set(rawSha,raw);images.set(staleSha,stale);staleDigest=staleSha;
     const originalA={...photo,id:holdingPhoto,assetId:holdingPhoto,sha256:rawSha,byteSize:raw.length,problemIds:[routeId]};
     const originalB={...photo,id:verifiedPhoto,assetId:verifiedPhoto,problemIds:[routeId]};
     const renderedA={...topo,id:id(65),assetId:id(65),sha256:staleSha,problemIds:[routeId],
@@ -89,6 +90,23 @@ export async function ownerFixture(sharp,marked=false,pendingAssessments=false,g
     const route=record(routeId,'ROUTE','Fixture marked route',cliffId,{review:'MARKED_PENDING',climb,media,grade:{system:'French',value:'6a+'},
       verification:{unverified:[{...clue,field:'name'},{...clue,field:'climb',key:'rockId',evidenceIds:[id(23)]}]}});
     const held=record(heldId,'ROUTE','Legacy private pending route',cliffId,{review:'PENDING'});
+    if(documentary){
+      const jpg=await sharp({create:{width:120,height:90,channels:3,background:'#42566c'}}).jpeg().toBuffer();
+      const jpegSha=hash(jpg),credit='Fixture authored documentary caption credit',scope=id(73),legacyId=id(76);
+      const oldBytes=await sharp({create:{width:128,height:92,channels:3,background:'#8f7745'}}).jpeg().toBuffer(),oldSha=hash(oldBytes);
+      images.set(jpegSha,jpg);images.set(oldSha,oldBytes);
+      const documentaryPhoto={id:id(74),assetId:id(74),kind:'PHOTO',provider:'CATALOG',status:'READY',revision:1,problemIds:[],
+        mimeType:'image/jpeg',byteSize:jpg.length,sha256:jpegSha,attribution:credit,documentaryPhoto:{
+          sourceId:scope,sourceDocumentId:id(71),sourceSubjectId:routeId,evidenceId:id(23),evidenceSha256:hash('fixture caption evidence'),originalSha256:jpegSha}};
+      route.sources.push({sourceId:scope,subjectId:routeId,title:'Fixture guide documentary source'});
+      route.media.push(documentaryPhoto);ClimbingRecordSchema.parse(route);
+      // Legacy no-flag control, never made a documentary citation merely by attribution.
+      const legacy={...documentaryPhoto,id:id(77),assetId:id(77),sha256:oldSha,byteSize:oldBytes.length,attribution:'Fixture ordinary caption credit'};
+      delete legacy.documentaryPhoto;
+      records.push(record(legacyId,'ROUTE','Fixture ordinary photo control',cliffId,{climb:{...climb,processing:[]},media:[legacy]}));
+      documentaryControls={photo:documentaryPhoto,legacyId,legacySha:oldSha,legacyCredit:legacy.attribution};
+    }
+
     if(gradeMarks){
       const gradeClue={reason:'DOUBTFUL',sourceIds:[id(70)],since:'2026-11-01T00:00:00Z',field:'grade',note:'Independent historical grade reading differs'};
       const conversion=convertRouteGrade({system:'YDS',value:'5.11b'});
@@ -136,7 +154,13 @@ export async function ownerFixture(sharp,marked=false,pendingAssessments=false,g
     records.push(cliff,route,adjacent);
   }
   const index=new ClimbingExplorerIndex(records.filter(record=>record.review!=='PENDING').map(record=>({record,updatedAt:'2026-11-01T00:00:00Z'})),new Map(),'fixture-v2');
-  return {index,images,processed:hash(processed),original:hash(original),stale:marked?[...images.keys()].at(-1):undefined,lines};
+  if(documentary){
+    const selected=index.item(id(61)),short=selected.media.find(m=>m.id===documentaryControls.photo.id);
+    assert.deepEqual(short.documentaryPhoto,documentaryControls.photo.documentaryPhoto);
+    assert.ok(!index.item(id(60)).media.some(m=>m.documentaryPhoto));
+    assert.ok(!index.item(documentaryControls.legacyId).media.some(m=>m.documentaryPhoto));
+  }
+  return {index,images,processed:hash(processed),original:hash(original),stale:staleDigest,lines,documentaryControls};
 }
 
 export async function exerciseRecordContract({page,app,base,sharp}){
@@ -198,8 +222,8 @@ export async function exerciseRecordContract({page,app,base,sharp}){
 }
 
 
-export async function exerciseMarkedRecordContract({page,app,base,sharp,pendingAssessments=false,gradeMarks=false}){
-  const fixture=await ownerFixture(sharp,!pendingAssessments,pendingAssessments,gradeMarks),db=app==='rockdb',
+export async function exerciseMarkedRecordContract({page,app,base,sharp,pendingAssessments=false,gradeMarks=false,documentary=false}){
+  const fixture=await ownerFixture(sharp,!pendingAssessments,pendingAssessments,gradeMarks,documentary),db=app==='rockdb',
     cliff=id(pendingAssessments?160:60),route=id(pendingAssessments?161:61),held=id(62);
   const items=[...Array.from({length:3},(_,n)=>fixture.index.item(id(n+1))),fixture.index.item(cliff),fixture.index.item(route)].filter(Boolean);
   assert.ok(!fixture.index.item(held));
@@ -240,7 +264,7 @@ export async function exerciseMarkedRecordContract({page,app,base,sharp,pendingA
   }
   await page.route(db?'**/api/v1/explorer/media/*':'**/api/v1/rockdev/climbing/media/*',r=>{
     const body=fixture.images.get(new URL(r.request().url()).pathname.split('/').at(-1));
-    return body?r.fulfill({body,contentType:'image/png'}):r.fulfill({status:404});
+    return body?r.fulfill({body,contentType:body[0]===0xff&&body[1]===0xd8?'image/jpeg':'image/png'}):r.fulfill({status:404});
   });
   const url=db?'/?view=map&selected='+cliff+'&tab=climbing&lng=-9.09&lat=38.44&zoom=17':
     '/?view=map&place='+cliff+'&tab=climbing&map=-9.09%2C38.44%2C17%2C0';
@@ -248,6 +272,39 @@ export async function exerciseMarkedRecordContract({page,app,base,sharp,pendingA
   const panel=page.locator('.explorer-panel-host:visible');
   const cliffDetail=panel.locator('[data-record-id="'+cliff+'"]');
   await cliffDetail.waitFor();
+  if(documentary){
+    const {photo,legacyId,legacySha,legacyCredit}=fixture.documentaryControls;
+    const docLabel='Documentary photo',pendingLabel='Drawn line pending';
+    assert.equal(await cliffDetail.getByText(docLabel,{exact:true}).count(),0,'source documentary photo is not inherited by the cliff');
+    await cliffDetail.getByRole('button',{name:/Fixture marked route/}).first().click();
+    const routeDetail=panel.locator('[data-record-id="'+route+'"]');await routeDetail.waitFor();
+    const doc=routeDetail.locator('.rockexplorer-topo-card').filter({has:page.getByText(docLabel,{exact:true})});
+    await doc.waitFor();assert.equal(await doc.count(),1);
+    await doc.getByText(photo.attribution,{exact:true}).waitFor();
+    const img=doc.locator('img.boulder-photo');await img.waitFor();
+    const alt=await img.getAttribute('alt');assert.ok(alt.startsWith('Fixture marked route')&&alt.endsWith(docLabel),'documentary accessible identity');
+    const digest=await img.evaluate(async image=>{await image.decode();const bytes=await (await fetch(image.currentSrc)).arrayBuffer();
+      return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),v=>v.toString(16).padStart(2,'0')).join('');});
+    assert.equal(digest,photo.sha256);
+    assert.equal(await doc.locator('.rockexplorer-topo-routes').count(),0,'documentary image has no drawn routes or legend');
+    assert.equal(await doc.locator('.rockexplorer-topo-actions').count(),0,'no native topo action on documentary image');
+    assert.equal(await doc.getByText(/processing incomplete|Drawn line pending/u).count(),0,'no manufactured documentary processing status');
+    await routeDetail.getByText(pendingLabel,{exact:true}).first().waitFor();
+    const shown=await routeDetail.locator('img.boulder-photo').evaluateAll(imgs=>imgs.map(img=>img.getAttribute('src')));
+    assert.ok(shown.some(url=>url.includes('/'+fixture.processed)),'different verified source line stays visible');
+    assert.ok(shown.every(url=>!url.includes('/'+fixture.stale)),'stale scoped ink stays withheld');
+    await panel.getByRole('navigation',{name:'Place hierarchy'}).getByRole('button',{name:/Independently positioned cliff/}).click();
+    await cliffDetail.waitFor();
+    await cliffDetail.getByRole('button',{name:'Fixture ordinary photo control',exact:true}).first().click();
+    const old=panel.locator('[data-record-id="'+legacyId+'"]');await old.waitFor();
+    const legacy=old.locator('.rockexplorer-topo-card').filter({has:page.getByText(legacyCredit,{exact:true})});
+    await legacy.waitFor();assert.equal(await legacy.getByText(docLabel,{exact:true}).count(),0);
+    await legacy.getByText('Original topo · processing incomplete',{exact:true}).waitFor();
+    assert.ok((await legacy.locator('img.boulder-photo').getAttribute('src')).includes('/'+legacySha));
+    return {route,cliff,documentaryPhoto:photo.id,documentarySha256:digest,documentaryLabel:true,credit:true,accessible:true,
+      noTopoLegend:true,noTopoAction:true,noDocumentaryPending:true,climbLinePending:true,verifiedOtherView:true,withholdsStale:true,
+      noCliffInheritance:true,legacyWithoutFlag:true,legacyPendingUnchanged:true};
+  }
   if(gradeMarks){
     const marked=fixture.index.item(route).view.record,expectedGrade=marked.grade.value,gradeMarker='[data-unverified-field="grade"]',
       note='Independent historical grade reading differs';

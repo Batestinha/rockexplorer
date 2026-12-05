@@ -94,6 +94,13 @@ jobs:
         run: |
           node --input-type=module -e 'import {requiresMarkedGrades} from "../acceptance/scripts/reader-release/candidate.mjs"; import {readFileSync} from "node:fs"; if(!requiresMarkedGrades(JSON.parse(readFileSync("../rockexplorer/package.json")).version)) process.exit(3)' || { code=$?; [[ "$code" == 3 ]] && exit 0; exit "$code"; }
           npm --workspace @topomare/rockdev-web run test -- --maxWorkers=1 test/roped-grade-verification.test.ts test/roped-editor-batch.test.ts
+      - name: Qualify RockDev documentary source read-only proposal preview
+        working-directory: rockdev
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
+        run: |
+          node --input-type=module -e 'import {requiresDocumentaryPhotos} from "../acceptance/scripts/reader-release/candidate.mjs"; import {readFileSync} from "node:fs"; if(!requiresDocumentaryPhotos(JSON.parse(readFileSync("../rockexplorer/package.json")).version)) process.exit(3)' || { code=$?; [[ "$code" == 3 ]] && exit 0; exit "$code"; }
+          npm --workspace @topomare/rockdev-web run test -- --maxWorkers=1 test/import-record-preview.test.tsx
       - name: Exercise RockDev's Climbing reader and both Drawpile revision entry paths
         working-directory: rockdev
         env:
@@ -134,6 +141,13 @@ jobs:
         run: |
           node --input-type=module -e 'import {requiresMarkedGrades} from "../acceptance/scripts/reader-release/candidate.mjs"; import {readFileSync} from "node:fs"; if(!requiresMarkedGrades(JSON.parse(readFileSync("../rockexplorer/package.json")).version)) process.exit(3)' || { code=$?; [[ "$code" == 3 ]] && exit 0; exit "$code"; }
           npm exec -- vitest run --maxWorkers=1 services/api/test/roped-guide.test.ts apps/catalog-web/src/grade-reading-mark.test.ts
+      - name: Qualify RockDB documentary list, cached full view and guidebook export
+        working-directory: rockdb
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
+        run: |
+          node --input-type=module -e 'import {requiresDocumentaryPhotos} from "../acceptance/scripts/reader-release/candidate.mjs"; import {readFileSync} from "node:fs"; if(!requiresDocumentaryPhotos(JSON.parse(readFileSync("../rockexplorer/package.json")).version)) process.exit(3)' || { code=$?; [[ "$code" == 3 ]] && exit 0; exit "$code"; }
+          npm exec -- vitest run --maxWorkers=1 apps/catalog-web/test/documentary-list.test.ts services/api/test/guidebook.test.ts
       - name: Record the exact compiled web assets before opening either browser
         run: node acceptance/scripts/reader-release/candidate.mjs snapshotWeb "$GITHUB_WORKSPACE" "$RUNNER_TEMP/marked-reader"
       - name: Exercise marked reader on both compiled applications on desktop and mobile
@@ -180,6 +194,20 @@ jobs:
           node test/browser/grade-fixture-projection.node-check.mjs ../rockdev
           node --test test/browser/grade-editor-scope.node-check.mjs
           node --import ../rockdev/node_modules/tsx/dist/loader.mjs test/browser/applications.mjs
+      - name: Exercise documentary source photos on both optimized apps
+        working-directory: acceptance
+        env:
+          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/reader-browsers
+          ROCKDB_CHECKOUT: ${{ github.workspace }}/rockdb
+          ROCKDEV_CHECKOUT: ${{ github.workspace }}/rockdev
+          PARITY_EVIDENCE: ${{ runner.temp }}/marked-reader/documentary-photo-browser
+          PARITY_APPS: rockdev,rockdb
+          PARITY_ENGINES: chromium
+          PARITY_BUNDLED_BROWSER: 'yes'
+          PARITY_DOCUMENTARY_ONLY: 'yes'
+        run: |
+          node --input-type=module -e 'import {requiresDocumentaryPhotos} from "./scripts/reader-release/candidate.mjs"; import {readFileSync} from "node:fs"; if(!requiresDocumentaryPhotos(JSON.parse(readFileSync("../rockexplorer/package.json")).version)) process.exit(3)' || { code=$?; [[ "$code" == 3 ]] && exit 0; exit "$code"; }
+          node --import ../rockdev/node_modules/tsx/dist/loader.mjs test/browser/applications.mjs
       - name: Seal the exact accepted bytes
         run: node acceptance/scripts/reader-release/candidate.mjs seal "$GITHUB_WORKSPACE" "$RUNNER_TEMP/marked-reader"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -194,6 +222,7 @@ jobs:
             ${{ runner.temp }}/marked-reader/browser/report.json
             ${{ runner.temp }}/marked-reader/pending-source-browser/report.json
             ${{ runner.temp }}/marked-reader/marked-grade-browser/report.json
+            ${{ runner.temp }}/marked-reader/documentary-photo-browser/report.json
             ${{ runner.temp }}/marked-reader/rockdev-web-validation.json
             ${{ runner.temp }}/marked-reader/rockdev-cesium-validation.txt
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -205,3 +234,4 @@ jobs:
             ${{ runner.temp }}/marked-reader/browser/
             ${{ runner.temp }}/marked-reader/pending-source-browser/
             ${{ runner.temp }}/marked-reader/marked-grade-browser/
+            ${{ runner.temp }}/marked-reader/documentary-photo-browser/
