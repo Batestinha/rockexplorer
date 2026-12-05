@@ -63,6 +63,27 @@ done
 
 The operator uses the shared `topomare-guarded` builder and checks the exact base and new tag over the host registry's installed TLS authority. The linked Catalog API build reuses base layer descriptors in its original registry repository and performs no inherited-base `RUN` step. Its guidebook assets are isolated by the app's existing root setting. The host does no npm, TypeScript or Vite build. Candidate imports run in the actual reused base runtimes without network. Preserve each role's returned metadata. Under the same admitted lane, make the returned six `output-repository@containerimage.digest` images available locally by exact digest. `stage` checks those immutable local images and their app, package, artifact and base labels.
 
+## Cold retained layers
+
+After Catalog API and Catalog operator have completed, an independently reviewed amendment can link the accepted bytes for both web roles, RockDev API and Drawpile. Use a new private directory. Preserve the original build plan, metadata and any original attempt logs. The completed-role receipt maps exactly `rockdb-api` and `rockdb-operator` to `metadataSha256` and `digest` values. The latter includes `sha256:`. The base roster is a bounded read of the accepted RockDev API and revision worker images, grouped by role and app-relative directory. For an interrupted Drawpile build, pass the approved SHA-256 of its existing `build-launch.json`; an authenticated registry HEAD must confirm the tag is absent. A published digest stops the amendment for reconciliation.
+
+```bash
+python3 "$operator" amend-linked --plan "$private_stage" --approve "$reviewed_build_sha" \
+  --inputs "$private_layout" --approve-inputs "$reviewed_layout_sha" --output "$linked_directory" \
+  --completed-receipt "$completed_receipt" --approve-completed "$completed_receipt_sha" \
+  --rockdev-inventory "$rockdev_roster" --approve-inventory "$rockdev_roster_sha" \
+  --native-manifest "$active_drawpile_manifest" --approve-native "$active_drawpile_manifest_sha" \
+  --approve-interrupted "$completed_interrupt_receipt_sha"
+sha256sum "$linked_directory/build-plan.json"
+# Each invocation acquires and releases the shared build admission lock.
+python3 "$operator" build --plan "$linked_directory" --approve "$reviewed_linked_sha" --role rockdb-web
+```
+
+Omit `--approve-interrupted` when the original Drawpile role has never launched. Final stage keeps the original build plan and adds `--amended-plan "$linked_directory" --approve-amended "$reviewed_linked_sha"`. The six published role digests feed the same signed-release handoff.
+
+Linked frontends serve the complete accepted application under a fresh nginx document root. Their URLs stay fixed. RockDev retains the separate map-volume routes and provider include with the supplied MIME, range and isolation settings. Linked stage reads back the new configs and selected static entry points from each actual image. The hosted browser checks exercise the same sealed web trees. Linked RockDev API retains its lock-selected nested map decoder and rechecks the stock API boot path. The revision image preserves the exact native manifest and two native tools while copying the identical executable verifier and protocol. Stage recomputes all these native digests.
+
+
 ## Admit the candidate to the normal signed release set
 
 The private layout JSON includes `activeReleaseSha256` and `projects`. The projects map has `rockdb` and `rockdev` entries. Each provides the exact current Compose project `directory`, its ordered Compose `files`, the hash `releaseEnvironmentSha256` of the active set's `environments/<app>.env`, and the separate `runtimeSha256` of `/etc/topomare/<app>/runtime.env`. Refresh the metadata and approval if another signed release becomes active. In particular, rebase on any later WABP release that completes before the readers.

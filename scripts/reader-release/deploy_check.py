@@ -164,6 +164,56 @@ class DeploymentChecks(unittest.TestCase):
         command = deploy.compose(project, '/etc/rockdev/runtime.env', '/etc/rockdev/release.env')
         self.assertEqual(command[6:10], ['--env-file','/etc/rockdev/runtime.env','--env-file','/etc/rockdev/release.env'])
 
+    def test_linked_web_isolates_the_application_and_preserves_known_map_routes(self):
+        old = b"  root /usr/share/nginx/html;\n"
+        catalog = deploy.linked_nginx("rockdb", b"server {\n" + old + b"  location = /health/live {}\n}\n")
+        self.assertIn(b"root /usr/share/nginx/qualified-reader;", catalog)
+        self.assertIn(b"location = /health/live {}", catalog)
+        self.assertNotIn(old, catalog)
+        maps = b"".join(
+            b"  location ~ ^/maps/" + suffix + b" {\n    try_files $uri =404;\n  }\n"
+            for suffix in (b"example.pmtiles", b"example.zip", b"example.pbf", b"example.nav", b"catalog.json")
+        )
+        spa = b"  location / {\n    try_files $uri $uri/ /index.html;\n  }\n"
+        rockdev = deploy.linked_nginx("rockdev", old + maps + spa)
+        self.assertEqual(rockdev.count(b"root /usr/share/nginx/html;"), 7)
+        self.assertEqual(rockdev.count(b"root /usr/share/nginx/qualified-reader;"), 1)
+        self.assertIn(b"location ^~ /assets/ {\n    try_files $uri =404;", rockdev)
+        with self.assertRaisesRegex(ValueError, "map routes differ"):
+            deploy.linked_nginx("rockdev", old + spa)
+
+    def test_linked_runtime_accepts_only_reviewed_inert_and_covered_files(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            source = Path(temporary)
+            (source / "services/api/dist").mkdir(parents=True)
+            (source / "services/api/dist/current.js").touch()
+            roots = {"packages/contracts", "services/api/dist", "packages/map-delivery"}
+            inventory = {
+                "packages/contracts": [["packages/contracts/dist/read.d.ts", "file"]],
+                "services/api/dist": [["services/api/dist/current.js", "file"]],
+                "packages/map-delivery": [["packages/map-delivery/node_modules/.bin/pbf", "symlink"],
+                                          ["packages/map-delivery/node_modules/pbf/index.js", "file"]],
+            }
+            deploy.check_rockdev_runtime_inventory(source, roots, inventory)
+            inventory["services/api/dist"].append(["services/api/dist/obsolete.js", "file"])
+            with self.assertRaisesRegex(ValueError, "would retain an old runtime file"):
+                deploy.check_rockdev_runtime_inventory(source, roots, inventory)
+
+    def test_interrupted_role_retains_launch_but_completed_role_refuses_amendment(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            role, tag = "rockdev-drawpile-revision", "test-candidate"
+            old = {"tags": {role: tag}}
+            launch = root / (role + ".build-launch.json")
+            deploy.write_json(launch, {"role": role, "tag": tag, "processId": 2**31 - 1})
+            pin = hashlib.sha256(launch.read_bytes()).hexdigest()
+            with self.assertRaisesRegex(ValueError, "unreviewed build attempt"):
+                deploy.prior_build_attempt(root, old, role, None)
+            self.assertEqual(deploy.prior_build_attempt(root, old, role, pin)["launchSha256"], pin)
+            (root / (role + ".metadata.json")).touch()
+            with self.assertRaisesRegex(ValueError, "already completed"):
+                deploy.prior_build_attempt(root, old, role, pin)
+
 
 if __name__ == '__main__':
     unittest.main()
