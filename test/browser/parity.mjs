@@ -105,13 +105,37 @@ try{
    await page.waitForFunction(({app,zoom})=>{const map=window.accessMaps[app],center=map.getCenter();return !map.isMoving()&&Math.abs(map.getZoom()-zoom)<1e-7&&Math.abs(center.lng+8)<1e-6&&Math.abs(center.lat-39.6)<1e-6;},{app,zoom:openingZoom})
     .catch(async error=>{console.error('Container reopen camera',JSON.stringify({app,width,before,openingZoom,after:await page.evaluate(app=>{const map=window.accessMaps[app];return {center:map.getCenter().toArray(),zoom:map.getZoom(),moving:map.isMoving()};},app)}));throw error;});
    await section.getByRole('button',{name:'Close container',exact:true}).click();
-   for(const name of ['Open gym','Open boulder'])for(const zoom of [4,21]){
-    await page.evaluate(({app,zoom})=>window.accessMaps[app].jumpTo({center:[-9,39],zoom,bearing:0}),{app,zoom});
+   const leafCases=[
+    {label:'region scale',startZoom:4,endZoom:16,visible:true},
+    {label:'visible neighborhood',startZoom:14,endZoom:14,visible:true,nearLeftEdge:true},
+    {label:'offscreen close-up',startZoom:21,endZoom:21,visible:false},
+   ];
+   for(const name of ['Open gym','Open boulder'])for(const scenario of leafCases){
+    const before=await page.evaluate(({app,scenario})=>{
+     const map=window.accessMaps[app],canvas=map.getCanvas();
+     map.jumpTo({center:scenario.nearLeftEdge?[-8,39.6]:[-9,39],zoom:scenario.startZoom,bearing:0});
+     if(scenario.nearLeftEdge)map.jumpTo({center:map.unproject([canvas.clientWidth-8,canvas.clientHeight/2])});
+     const p=map.project([-8,39.6]);
+     return {x:p.x,y:p.y,width:canvas.clientWidth,height:canvas.clientHeight};
+    },{app,scenario});
+    const context=JSON.stringify({app,width,name,scenario,before});
+    assert.equal(before.x>=0&&before.x<=before.width&&before.y>=0&&before.y<=before.height,scenario.visible,context);
+    if(scenario.nearLeftEdge)assert.ok(before.x<23,context);
     await section.getByRole('button',{name,exact:true}).click();
-    // The low-zoom target is already on screen; the high-zoom target is located
-    // without zooming back out. Neither selection may discard the current scale.
-    await page.waitForFunction(({app,zoom})=>{const map=window.accessMaps[app],p=map.project([-8,39.6]),canvas=map.getCanvas();
-     return !map.isMoving()&&Math.abs(map.getZoom()-zoom)<1e-7&&p.x>=0&&p.x<=canvas.clientWidth&&p.y>=0&&p.y<=canvas.clientHeight;},{app,zoom});
+    // The point must finish inside the rendered map. An edge hit pans clear of
+    // the left controls. At regional scale a pick opens the neighborhood, and
+    // a close-up pick keeps its current zoom even when the object was offscreen.
+    await page.waitForFunction(({app,scenario})=>{
+     const map=window.accessMaps[app],p=map.project([-8,39.6]),canvas=map.getCanvas();
+     return !map.isMoving()&&Math.abs(map.getZoom()-scenario.endZoom)<1e-7&&
+       p.x>=(scenario.nearLeftEdge?23:0)&&p.x<=canvas.clientWidth&&p.y>=0&&p.y<=canvas.clientHeight;
+    },{app,scenario}).catch(async error=>{
+     console.error('Leaf selection camera',context,await page.evaluate(app=>{
+      const map=window.accessMaps[app],p=map.project([-8,39.6]);
+      return {zoom:map.getZoom(),moving:map.isMoving(),x:p.x,y:p.y};
+     },app));
+     throw error;
+    });
     await section.getByRole('button',{name:'Close container',exact:true}).click();
    }
   }
