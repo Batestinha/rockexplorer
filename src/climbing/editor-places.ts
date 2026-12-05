@@ -1,4 +1,5 @@
 import {z} from 'zod';
+import {PendingGuideMapsSchema} from './ingestion-preparation.js';
 import {FacilityDetailsSchema,type FacilityDetails} from './facility.js';
 import {isRopedClimb,ProtectionStyleSchema,type ProtectionStyle} from './roped-model.js';
 import {ClimbingRecordSchema,RecordIdSchema,PointSchema,FootprintSchema,DevelopmentStageSchema,type ClimbingRecord} from './model.js';
@@ -32,14 +33,14 @@ const Common={placeId:RecordIdSchema,name:z.string().min(1).max(240),parentPlace
   createdAt:z.null(),updatedAt:z.string().datetime({offset:true}),record:ClimbingRecordSchema,
   characteristics:z.array(ClimbingCharacteristicReadSchema).max(32),
   prospect:z.object({origin:z.enum(['MANUAL','CANDIDATE']),areaType:z.null(),foundBoulders:z.number().int().nonnegative(),target:z.enum(['BOULDERS','CLIFFS'])}).strict().optional(),
-  parkingBounds:ParkingBoundsSchema.optional(),openingBounds:ParkingBoundsSchema.optional(),sketch:z.boolean().optional(),obsolete:z.boolean().optional(),unverifiedName:z.boolean().optional(),facility:FacilityDetailsSchema.optional(),protectionStyle:ProtectionStyleSchema.optional(),disciplineMix:DisciplineMixSchema.optional()};
+  parkingBounds:ParkingBoundsSchema.optional(),openingBounds:ParkingBoundsSchema.optional(),sketch:z.boolean().optional(),obsolete:z.boolean().optional(),unverifiedName:z.boolean().optional(),facility:FacilityDetailsSchema.optional(),protectionStyle:ProtectionStyleSchema.optional(),guideMaps:PendingGuideMapsSchema.optional(),disciplineMix:DisciplineMixSchema.optional()};
 export type ClimbingEditorPlaceCommon={placeId:string;name:string;parentPlaceId:string|null;depth:number;
   lifecycle:ClimbingRecord['stage'];source:'ROCKEXPLORER';aggregateRevision:number;geometryRevision:number;
   management:{renameMode:'DIRECT';deletion:{status:'ALLOWED';blockers:[]}|{status:'BLOCKED';blockers:['ALREADY_DELETED']}};
   createdAt:null;updatedAt:string;record:ClimbingRecord;characteristics:CharacteristicReadValue[];
   /** The position is only the arrangement of a guide's sketch around an anchor: drawn so, not surveyed. */
   prospect?:{origin:'MANUAL'|'CANDIDATE';areaType:null;foundBoulders:number;target:'BOULDERS'|'CLIFFS'}|undefined;
-  parkingBounds?:[[number,number],[number,number]]|undefined;openingBounds?:[[number,number],[number,number]]|undefined;sketch?:boolean|undefined;obsolete?:boolean|undefined;unverifiedName?:boolean|undefined;facility?:FacilityDetails|undefined;protectionStyle?:ProtectionStyle|undefined;disciplineMix?:DisciplineMix|undefined};
+  parkingBounds?:[[number,number],[number,number]]|undefined;openingBounds?:[[number,number],[number,number]]|undefined;sketch?:boolean|undefined;obsolete?:boolean|undefined;unverifiedName?:boolean|undefined;facility?:FacilityDetails|undefined;protectionStyle?:ProtectionStyle|undefined;guideMaps?:z.infer<typeof PendingGuideMapsSchema>|undefined;disciplineMix?:DisciplineMix|undefined};
 export type ClimbingEditorPlace=ClimbingEditorPlaceCommon&(
   {kind:'REGION'|'AREA'|'SECTOR'|'SEARCH_AREA'|'PLACE'|'CLIFF'|'CLIMBING_FACILITY';labelPoint:ClimbingRecord['spatial']['point'];
     footprint:ClimbingRecord['spatial']['footprint'];
@@ -55,7 +56,7 @@ export const ClimbingEditorPlaceSchema:z.ZodType<ClimbingEditorPlace>=z.discrimi
     positionSource:z.literal('ROCKEXPLORER').nullable(),originatingCandidateId:z.null(),notes:z.string().max(100000)}).strict(),
 ]);
 export const ClimbingEditorAncestorSchema=z.object({placeId:RecordIdSchema,name:z.string(),
-  kind:ClimbingEditorPlaceKindSchema,lifecycle:DevelopmentStageSchema}).strict();
+  kind:ClimbingEditorPlaceKindSchema,lifecycle:DevelopmentStageSchema,guideMaps:PendingGuideMapsSchema.optional()}).strict();
 export const ClimbingEditorPlaceDetailSchema=z.object({schemaVersion:z.literal(1),contract:z.literal('rockexplorer.editor-place.v1'),
   requestedId:RecordIdSchema,place:ClimbingEditorPlaceSchema,ancestorChain:z.array(ClimbingEditorAncestorSchema).max(34),revision:z.string()}).strict();
 export const ClimbingEditorPlaceMutationSchema=z.object({place:ClimbingEditorPlaceSchema,replayed:z.boolean(),sequence:z.string().regex(/^\d{1,19}$/u)}).strict();
@@ -102,8 +103,8 @@ export const ClimbingEditorWorkspaceSchema:z.ZodType<EditorWorkspace,z.ZodTypeDe
 export const ClimbingEditorPlaceListEntrySchema=z.object({placeId:RecordIdSchema,name:z.string(),kind:ClimbingEditorPlaceKindSchema,
   source:z.literal('ROCKEXPLORER'),featureKind:z.enum(['BOULDER']).nullable(),lifecycle:DevelopmentStageSchema,
   parentPlaceId:RecordIdSchema.nullable(),depth:z.number().int().min(0).max(34),location:PointSchema.nullable(),hasChildren:z.boolean(),
-  characteristics:z.array(ClimbingCharacteristicReadSchema).max(32),breadcrumbs:z.array(z.object({placeId:RecordIdSchema,name:z.string(),
-    kind:ClimbingEditorPlaceKindSchema.exclude(['BOULDER'])}).strict()).max(34)}).strict();
+  characteristics:z.array(ClimbingCharacteristicReadSchema).max(32),guideMaps:PendingGuideMapsSchema.optional(),breadcrumbs:z.array(z.object({placeId:RecordIdSchema,name:z.string(),
+    kind:ClimbingEditorPlaceKindSchema.exclude(['BOULDER']),guideMaps:PendingGuideMapsSchema.optional()}).strict()).max(34)}).strict();
 export const ClimbingEditorPlaceListSchema=z.object({schemaVersion:z.literal(1),contract:z.literal('rockexplorer.editor-place-list.v1'),
   places:z.array(ClimbingEditorPlaceListEntrySchema).max(5000),parentPlaceId:RecordIdSchema.nullable(),
   nextCursor:z.string().max(512).nullable(),revision:z.string()}).strict();
@@ -152,6 +153,7 @@ export class ClimbingEditorPlacesIndex{
       // Its name is an unverified reading (2.6.1): the shared map labels it "<name> · Unverified".
       ...(fieldVerification(r,'name')??(r.name?undefined:fieldVerification(r,'printedLabel'))?{unverifiedName:true}:{}),
       disciplineMix:this.index.disciplineMix(r.id),
+      ...(r.kind==='SECTOR'&&r.container?.guideMaps.status==='PENDING'?{guideMaps:r.container.guideMaps}:{}),
       ...placeOpeningFields(item.details),
       ...(r.kind==='CLIFF'?{protectionStyle:item.details.protectionStyle}:{}),...(r.facility?{facility:r.facility}:{}),
       management:{renameMode:'DIRECT',deletion:r.stage==='ARCHIVED'?{status:'BLOCKED',blockers:['ALREADY_DELETED']}:{status:'ALLOWED',blockers:[]}}};
@@ -166,7 +168,8 @@ export class ClimbingEditorPlacesIndex{
     const place=this.place(id);if(!place)return null;
     return ClimbingEditorPlaceDetailSchema.parse({schemaVersion:1,contract:'rockexplorer.editor-place.v1',requestedId:id,place,revision:this.index.revision,
       ancestorChain:this.index.item(place.placeId)!.path.slice(0,-1).map(part=>{
-        const parent=this.index.records.get(part.id)!;return {placeId:parent.id,name:parent.name,kind:placeKind(parent),lifecycle:parent.stage};})});
+        const parent=this.index.records.get(part.id)!;return {placeId:parent.id,name:parent.name,kind:placeKind(parent),lifecycle:parent.stage,
+          ...(parent.kind==='SECTOR'&&parent.container?.guideMaps.status==='PENDING'?{guideMaps:parent.container.guideMaps}:{})};})});
   }
   list(raw:unknown,scopeHash:(value:unknown)=>string){
     const query=ClimbingEditorPlacesQuerySchema.parse(raw),page=this.page(query,scopeHash),parents=new Set<string>();
@@ -181,7 +184,8 @@ export class ClimbingEditorPlacesIndex{
       places:page.places.map(place=>({placeId:place.placeId,name:place.name,kind:place.kind,source:place.source,
         featureKind:place.kind==='BOULDER'?place.featureKind:null,lifecycle:place.lifecycle,parentPlaceId:place.parentPlaceId,depth:place.depth,
         location:place.kind==='BOULDER'?place.location:place.labelPoint,hasChildren:parents.has(place.placeId),characteristics:place.characteristics,
-        breadcrumbs:this.detail(place.placeId)!.ancestorChain.map(({placeId,name,kind})=>({placeId,name,kind}))}))});
+        ...(place.guideMaps?{guideMaps:place.guideMaps}:{}),
+        breadcrumbs:this.detail(place.placeId)!.ancestorChain.map(({placeId,name,kind,guideMaps})=>({placeId,name,kind,...(guideMaps?{guideMaps}:{})}))}))});
   }
   page(raw:unknown,scopeHash:(value:unknown)=>string){
     const query=ClimbingEditorPlacesQuerySchema.parse(raw),{cursor,...scope}=query,hash=scopeHash(scope);
