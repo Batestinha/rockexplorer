@@ -183,6 +183,25 @@ class DeploymentChecks(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "map routes differ"):
             deploy.linked_nginx("rockdev", old + spa)
 
+    def test_repeated_web_overlay_isolates_old_assets(self):
+        import rebase_readers as rebase
+        root="/usr/share/nginx/qualified-reader-"
+        prior={"browserQualification":{"packageVersion":"2.15.2"},"overlays":{"rockdb-web":{"sha256":"a"*64}}}
+        new={"browserQualification":{"packageVersion":"2.15.2"},"overlays":{"rockdb-web":{"sha256":"b"*64}}}
+        self.assertEqual(deploy.isolated_web_root(prior,"rockdb-web"),root+"a"*64)
+        wanted=deploy.isolated_web_root(new,"rockdb-web")
+        self.assertEqual(wanted,root+"b"*64)
+        body=deploy.linked_nginx("rockdb",b"  root /usr/share/nginx/html;\n",wanted)
+        self.assertEqual(body,b"  root "+wanted.encode()+b";\n")
+        with tempfile.TemporaryDirectory() as temporary:
+            p=Path(temporary)
+            paths={"rockdb-web/dist/index.html":"1"*64,"rockdb-web-config/nginx.conf":"2"*64}
+            for name in paths:
+                q=p/name;q.parent.mkdir(parents=True,exist_ok=True);q.write_bytes(b"data")
+            roster=rebase.source_paths("rockdb-web",p,paths,wanted)
+            self.assertEqual(set(roster),{wanted.lstrip("/")+"/index.html","etc/nginx/conf.d/default.conf"})
+            self.assertNotIn(root.lstrip("/")+"a"*64+"/index.html",roster)
+
     def test_linked_runtime_accepts_only_reviewed_inert_and_covered_files(self):
         with tempfile.TemporaryDirectory() as temporary:
             source = Path(temporary)

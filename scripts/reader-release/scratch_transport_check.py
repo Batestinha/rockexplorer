@@ -72,7 +72,7 @@ class ScratchTransport(unittest.TestCase):
     def test_legacy_plan_immutable_amendment_and_old_tag_recheck(self):
         src=self.context/'input';src.write_bytes(b'canonical')
         paths={'app/input':{'source':'input','bytes':9,'mode':0o644,'sha256':h(b'canonical')}}
-        linked={'contextFiles':{},'tags':{self.role:'169.254.74.1:5055/topomare/fixture:target'}}
+        linked={'browserQualification':{'packageVersion':'2.15.1'},'contextFiles':{},'tags':{self.role:'169.254.74.1:5055/topomare/fixture:target'}}
         plan={'format':'rocksuite.registry-rebased-readers.v1','tags':linked['tags']}
         with patch.object(rebase,'source_paths',return_value=paths),patch.object(rebase,'labels_for',return_value={'label':'same'}):
             legacy=rebase.role_spec(self.role,self.linked,linked,legacy=True)

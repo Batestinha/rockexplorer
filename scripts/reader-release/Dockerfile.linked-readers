@@ -4,7 +4,8 @@ ARG ROCKDEV_API_BASE_IMAGE
 ARG ROCKDEV_DRAWPILE_REVISION_BASE_IMAGE
 
 FROM ${ROCKDB_WEB_BASE_IMAGE} AS rockdb-web
-COPY --link --chown=0:0 rockdb-web/dist/ /usr/share/nginx/qualified-reader/
+ARG ROCKDB_WEB_ROOT=/usr/share/nginx/qualified-reader
+COPY --link --chown=0:0 rockdb-web/dist/ ${ROCKDB_WEB_ROOT}/
 COPY --link --chown=0:0 --chmod=0444 rockdb-web-config/nginx.conf /etc/nginx/conf.d/default.conf
 ARG ROCKDB_SOURCE_COMMIT
 ARG ROCKDB_SOURCE_TREE
@@ -21,7 +22,8 @@ LABEL org.opencontainers.image.source="https://github.com/Batestinha/rockdb" \
       de.topomare.reader-overlay.base=${ROCKDB_WEB_BASE_IMAGE}
 
 FROM ${ROCKDEV_WEB_BASE_IMAGE} AS rockdev-web
-COPY --link --chown=0:0 rockdev-web/dist/ /usr/share/nginx/qualified-reader/
+ARG ROCKDEV_WEB_ROOT=/usr/share/nginx/qualified-reader
+COPY --link --chown=0:0 rockdev-web/dist/ ${ROCKDEV_WEB_ROOT}/
 COPY --link --chown=0:0 --chmod=0444 rockdev-web-config/nginx.conf /etc/nginx/conf.d/default.conf
 COPY --link --chown=0:0 --chmod=0444 rockdev-web-config/nginx-isolation-headers.inc /etc/nginx/rockdev-isolation-headers.inc
 COPY --link --chown=0:0 --chmod=0444 rockdev-web-config/explorer-provider.nginx.conf /etc/nginx/conf.d/explorer-provider.conf

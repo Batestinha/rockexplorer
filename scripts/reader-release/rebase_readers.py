@@ -19,7 +19,7 @@ import deploy
 from registry_layer_rebase import (OCI_MANIFEST, Registry, checked_reference, compose_rebase, encoded, MAX_OVERLAY)
 
 
-def source_paths(role, linked_context, context_hashes):
+def source_paths(role, linked_context, context_hashes, web_root="/usr/share/nginx/qualified-reader"):
     app = deploy.ROLES[role][0]
     paths = {}
     for original, digest in context_hashes.items():
@@ -28,7 +28,7 @@ def source_paths(role, linked_context, context_hashes):
             raise ValueError("linked context path escapes its approved role")
         mode = 0o644
         if original.startswith(role + "/dist/") and role in deploy.WEB_ROLES:
-            target = "usr/share/nginx/qualified-reader/" + original.removeprefix(role + "/dist/")
+            target = web_root.removeprefix("/") + "/" + original.removeprefix(role + "/dist/")
         elif role in deploy.WEB_ROLES and original.startswith(role + "-config/"):
             destinations = {
                 "nginx.conf": "etc/nginx/conf.d/default.conf",
@@ -48,7 +48,7 @@ def source_paths(role, linked_context, context_hashes):
         deploy.require(stat.S_ISREG(metadata.st_mode) and target not in paths, "linked context runtime path is ambiguous")
         paths[target] = {"source": original, "bytes": metadata.st_size, "mode": mode, "sha256": digest}
     deploy.require(bool(paths) and (role not in deploy.WEB_ROLES or
-                   "usr/share/nginx/qualified-reader/index.html" in paths and "etc/nginx/conf.d/default.conf" in paths),
+                   web_root.removeprefix("/") + "/index.html" in paths and "etc/nginx/conf.d/default.conf" in paths),
                    "linked role is missing its expected runtime payload")
     return paths
 
@@ -184,7 +184,7 @@ def scratch_dockerfile(role):
 CONTEXT_RECIPE = "sealed-tar-stdin-v2"
 
 def role_spec(role, linked_root, linked, *, legacy=False):
-    paths = source_paths(role, linked_root / "context", linked["contextFiles"])
+    paths = source_paths(role, linked_root / "context", linked["contextFiles"], deploy.isolated_web_root(linked, role) if role in deploy.WEB_ROLES else "/usr/share/nginx/qualified-reader")
     labels = labels_for(role, linked)
     # The tag addresses this precise role filesystem, modes, build recipe and platform.
     basis = {"role": role, "paths": paths, "platform": "linux/amd64",

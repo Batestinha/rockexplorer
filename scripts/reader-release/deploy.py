@@ -381,9 +381,18 @@ NGINX_PRIOR_ROOT = b"  root /usr/share/nginx/html;\n"
 NGINX_LINKED_ROOT = b"  root /usr/share/nginx/qualified-reader;\n"
 
 
-def linked_nginx(app, raw):
+def isolated_web_root(plan, role):
+    # A subsequent reader overlay must not serve stale assets inherited
+    # in the previous release's qualified-reader directory.
+    if marked_grades_required(plan["browserQualification"]["packageVersion"]):
+        return "/usr/share/nginx/qualified-reader-" + match(DIGEST, plan["overlays"][role]["sha256"], "invalid web artifact digest")
+    return "/usr/share/nginx/qualified-reader"
+
+
+def linked_nginx(app, raw, root="/usr/share/nginx/qualified-reader"):
+    require(re.fullmatch(r"/usr/share/nginx/qualified-reader(?:-[a-f0-9]{64})?", root), "invalid isolated web root")
     require(raw.count(NGINX_PRIOR_ROOT) == 1, "expected exactly one canonical web root")
-    config = raw.replace(NGINX_PRIOR_ROOT, NGINX_LINKED_ROOT)
+    config = raw.replace(NGINX_PRIOR_ROOT, b"  root " + root.encode() + b";\n")
     if app == "rockdev":
         # This is the separately provisioned map volume, not the application tree.
         maps = re.compile(rb'(?m)^(  location (?:(?:~\*? )"?\^|= )/maps/[^\n]* \{\n)')
@@ -540,12 +549,14 @@ def amend_linked(args):
             shutil.copytree(contents / config_dir, new_context / config_dir)
             nginx = new_context / config_dir / "nginx.conf"
             before = checked(nginx)
-            nginx.write_bytes(linked_nginx(app, before))
+            web_root = isolated_web_root(plan, role)
+            nginx.write_bytes(linked_nginx(app, before, web_root))
             paths = {f"{config_dir}/{entry.name}": hashlib.sha256(checked(entry)).hexdigest()
                      for entry in sorted((new_context / config_dir).iterdir())}
             configs[role] = {"nginxSha256": paths[f"{config_dir}/nginx.conf"],
                              "originalNginxSha256": hashlib.sha256(before).hexdigest(), "files": paths}
-            command[-1:-1] = ["--build-arg", app.upper() + "_WEB_CONFIG_SHA256=" + configs[role]["nginxSha256"]]
+            command[-1:-1] = ["--build-arg", app.upper() + "_WEB_CONFIG_SHA256=" + configs[role]["nginxSha256"],
+                               "--build-arg", app.upper() + "_WEB_ROOT=" + web_root]
         command[-1] = str(new_context)
         commands[role] = command
     new_files = context_digests(new_context)
@@ -657,11 +668,12 @@ await import('/app/node_modules/@topomare/rockexplorer/dist/climbing/learning.js
 
 
 def verify_linked_web(role, image, plan, name):
+    web_root = isolated_web_root(plan, role)
     targets = {"/etc/nginx/conf.d/default.conf": plan["configs"][role]["nginxSha256"],
-               "/usr/share/nginx/qualified-reader/index.html": plan["contextFiles"][role + "/dist/index.html"]}
+               web_root + "/index.html": plan["contextFiles"][role + "/dist/index.html"]}
     if role == "rockdev-web":
-        targets["/usr/share/nginx/qualified-reader/sw.js"] = plan["contextFiles"][role + "/dist/sw.js"]
-        targets["/usr/share/nginx/qualified-reader/drawpile-auth/index.html"] = \
+        targets[web_root + "/sw.js"] = plan["contextFiles"][role + "/dist/sw.js"]
+        targets[web_root + "/drawpile-auth/index.html"] = \
             plan["contextFiles"][role + "/dist/drawpile-auth/index.html"]
         targets["/etc/nginx/rockdev-isolation-headers.inc"] = \
             plan["contextFiles"]["rockdev-web-config/nginx-isolation-headers.inc"]
