@@ -79,7 +79,8 @@ class FakeRegistry:
         layer_raw = gzip.compress(raw, mtime=0)
         layer = descriptor(GZIP_LAYER[OCI_MANIFEST], layer_raw)
         self.layer_data[layer["digest"]] = layer_raw
-        self.scratch_config = {**PLATFORM, "config": {"Labels": WITNESS},
+        self.scratch_config = {**PLATFORM, "config": {"Labels": WITNESS, "WorkingDir": "/",
+                               "Env": ["PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"]},
                                "rootfs": {"type": "layers", "diff_ids": [digest(raw)]},
                                "history": [{"created_by": "COPY --link --chown=0:0 layer/ / # buildkit"}]}
         self.scratch = self.add_manifest(OCI_MANIFEST, self.scratch_config, [layer])
@@ -172,6 +173,17 @@ class RegistryRebaseCheck(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "unsupported runtime platform"):
             peer.compose()
         self.assertFalse(peer.writes)
+
+    def test_scratch_default_workdir_is_not_transferred_and_nondefault_is_refused(self):
+        peer = FakeRegistry()
+        result = peer.compose()
+        selected = peer.manifests[result["runtimeManifestDigest"]]
+        self.assertEqual(peer.configs[selected["config"]["digest"]]["config"]["WorkingDir"], "/app")
+        peer = FakeRegistry()
+        peer.scratch_config["config"]["WorkingDir"] = "/unexpected"
+        with self.assertRaisesRegex(ValueError, "unexpected runtime configuration"):
+            peer.compose()
+        self.assertEqual(peer.writes, [])
 
     def test_rejects_unsupported_scratch_runtime_and_missing_ancestor(self):
         peer = FakeRegistry()

@@ -326,7 +326,8 @@ def compose_rebase(registry, *, base, scratch_tag, target, scratch_labels, artif
     require(scratch_config["config"].get("Labels") == scratch_labels, "scratch image lacks the approved role identity")
     effective_scratch = scratch_config["config"]
     standard_path = ["PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"]
-    require(all(key == "Labels" or key == "Env" and value == standard_path or value in (None, "", [], {}, False)
+    require(all(key == "Labels" or key == "Env" and value == standard_path or key == "WorkingDir" and value == "/"
+                or value in (None, "", [], {}, False)
                 for key, value in effective_scratch.items()), "scratch image contains an unexpected runtime configuration")
     layer_history = [entry for entry in scratch_config["history"] if not entry.get("empty_layer")]
     require(len(layer_history) == 1, "scratch image contains unexpected filesystem build history")
