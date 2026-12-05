@@ -62,12 +62,28 @@ describe('delivery: a record marks the fields it delivers unverified',()=>{
     expect(RockSuiteClimbDeliverySchema.safeParse(p).success).toBe(false);
     expect(EditableRecordFieldsSchema.shape).not.toHaveProperty('verification');
   });
-  it('keeps the frozen field list: geometry, position and identity are not markable',()=>{
+  it('keeps geometry, position and identity outside the markable field list',()=>{
     for(const field of ['line','pathSections','spatial','establishment','parentId','kind','media','sources','route','pitch'])
       expect(unverifiedPathIssue({field})).toBe('unverified_field_not_markable');
     for(const path of [{field:'name'},{field:'grade'},{field:'characteristics',key:'QUALITY'},{field:'information',key:'history'},
       {field:'roped',key:'gearNotes'},{field:'cliff',key:'routeKinds'},{field:'climb',key:'locationHint'}])expect(unverifiedPathIssue(path)).toBeUndefined();
-    expect(unverifiedPathIssue({field:'climb',key:'rockId'})).toBe('unverified_field_not_markable');
+    for(const key of ['drawings','ownership','sectorId','routeId'])
+      expect(unverifiedPathIssue({field:'climb',key})).toBe('unverified_field_not_markable');
+  });
+  it('admits only the rock relationship path and refuses it outside a Rules 8 marked publication',()=>{
+    const path={field:'climb',key:'rockId'};
+    expect(unverifiedPathIssue(path)).toBeUndefined();
+    for(const rulesVersion of [5,6,7,8]){
+      const p=preparedDelivery(),climb=p.records.find(row=>row.id===p.climbId)!;
+      const rock=p.records.find(row=>row.id===climb.fields.climb!.rockId)!;
+      const evidenceId=climb.evidenceIds[0]!;
+      rock.fields.kind='CLIFF';
+      rock.evidenceIds.push(evidenceId);
+      climb.unverified=[{...path,reason:'DOUBTFUL',evidenceIds:[evidenceId]}];
+      p.assembly.rulesVersion=rulesVersion;
+      p.assembly.humanReview='REQUIRED';
+      expect(refusal(p)).toBe('marked_cliff_placement_invalid');
+    }
   });
 });
 
