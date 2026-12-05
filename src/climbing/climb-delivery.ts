@@ -297,6 +297,8 @@ export function validateCurrentClimbDelivery(raw:unknown):RockSuiteClimbDelivery
   // Source line work is independent per publisher original. A source may keep approved drawings on other
   // views; neither accepted artwork on the same view nor an unrelated false omission can coexist with its hold.
   const processing=details.processing??[],pendingLine=processing.length>0;
+  require(!delivery.records.some(row=>row.id!==main.id&&row.fields.climb?.processing?.some(work=>work.source)),
+    'climb_processing_not_allowed');
   if(details.processing!==undefined){
     require(delivery.assembly.rulesVersion===8&&pendingLine&&(!main.assertedFields||main.assertedFields.includes('climb'))&&processing.every(work=>work.element==='line'&&work.status==='PENDING'&&work.source),
       'climb_processing_not_allowed');
@@ -460,9 +462,14 @@ export const RockSuiteClimbReceiptSchema=z.object({schemaVersion:z.literal(1),co
   id:Uuid,idempotencyKey:Uuid,payloadSha256:Sha,climbId:RecordIdSchema,revisionId:Uuid,revision:z.number().int().positive().safe(),
   operation:z.enum(['UPSERT','WITHDRAW']),complete:z.boolean(),receivedAt:z.string().datetime({offset:true}),through:z.string().regex(/^\d+$/u),
 }).strict();
+export const PendingPhotoBindingSchema=z.object({
+  key:RecordIdSchema,sourceDocumentId:Uuid,sourceSha256:Sha,originalPhotoSha256:Sha,projectedPhotoSha256:Sha,
+  catalogAssetId:Uuid,catalogReceiptSha256:Sha,
+}).strict();
 export const RockSuiteClimbSealSchema=z.object({schemaVersion:z.literal(1),contract:z.literal('rocksuite.climb-seal.v1'),
   idempotencyKey:Uuid,payloadSha256:Sha,assemblyId:Uuid,dependencySha256:Sha,
   generatedAt:z.string().datetime({offset:true}),expiresAt:z.string().datetime({offset:true}),evidenceSha256:Sha,
+  pendingPhotoBindings:z.array(PendingPhotoBindingSchema).min(1).max(512).optional(),
 }).strict();
 
 export const SourceContributionV2Schema=RockSuiteClimbDeliverySchema.refine(value=>value.schemaVersion===2&&value.contract==='rocksuite.source-contribution.v2','SourceContributionV2 required');
