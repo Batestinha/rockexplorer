@@ -1,11 +1,13 @@
 import type {TopoPublicationV2} from './topo-publication.js';
 import type {TopoPresentation} from '../model.js';
+import type {MediaReferenceSchema} from './model.js';
+import type {z} from 'zod';
 
 export type PublishedMedia={id:string;kind:string;sha256?:string|null|undefined;status?:string|undefined;
   attribution?:string|undefined;provider?:string|undefined;revision?:number|undefined;revisionId?:string|null|undefined;
   problemIds?:readonly string[]|undefined;
   publication?:TopoPublicationV2|undefined;presentation?:TopoPresentation|undefined;
-  documentaryPhoto?:object|undefined;
+  documentaryPhoto?:z.infer<typeof MediaReferenceSchema.shape.documentaryPhoto>;
   preparation?:{originalSha256:string;outputSha256:string}|undefined;
   imageView?:{id:string;role:'ORIGINAL'|'CLEANED'|'PROCESSED';originalSha256:string;processing:'PENDING'|'FAILED'|'READY'}|undefined};
 
@@ -19,7 +21,9 @@ export function mediaViews<T extends PublishedMedia>(media:readonly T[]){
     if(!['PHOTO','TOPO'].includes(m.kind)||!m.sha256||m.status==='ARCHIVED')continue;
     if(m.kind==='TOPO'&&m.provider==='ROCKDEV'&&!m.publication)continue;
     const original=m.publication?.originalSha256??m.imageView?.originalSha256??m.preparation?.originalSha256??cleaned.get(m.sha256)??m.sha256;
-    const key=cleaned.get(original)??original;
+    // A captioned documentary asset is displayed as received, never merged with a
+    // background or replaced by a topo even if the underlying bytes match.
+    const key=m.documentaryPhoto?'documentary:'+m.id+':'+m.sha256:cleaned.get(original)??original;
     const group=groups.get(key)??{key,pending:true,failed:false,members:[]};
     const existing=group.members.findIndex(other=>other.id===m.id&&other.sha256===m.sha256);
     if(existing===-1)group.members.push(m);else group.members[existing]={...group.members[existing]!,problemIds:[...new Set([...group.members[existing]!.problemIds??[],...m.problemIds??[]])]};

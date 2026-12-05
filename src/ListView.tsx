@@ -33,7 +33,7 @@ export function ListView(props:ListViewProps){
   const actions=(node:ExplorerNode)=>props.actions?.(node)??<Space wrap>
     <Button size="small" onClick={()=>props.onOpen(node)}>{t('Open')}</Button>
     {node.mapTargetId&&props.onShowMap?<Button size="small" icon={<MapPin size={15}/>} onClick={()=>props.onShowMap!(node.mapTargetId!)}>{t('Show on map')}</Button>:null}
-    {node.mediaTargetId&&props.onShowMedia?<Button size="small" icon={<Images size={15}/>} onClick={()=>props.onShowMedia!(node.mediaTargetId!)}>{t(node.linePendingReason?'View source photo':props.mediaLabel??'View topo')}</Button>:null}
+    {node.mediaTargetId&&props.onShowMedia?<Button size="small" icon={<Images size={15}/>} onClick={()=>props.onShowMedia!(node.mediaTargetId!)}>{t(node.mediaLabel??(node.linePendingReason?'View source photo':props.mediaLabel??'View topo'))}</Button>:null}
   </Space>;
   const path=(node:ExplorerNode)=>{
     const parents=node.path.slice(0,-1),cliff=[...parents].reverse().find(part=>part.kind==='CLIFF');

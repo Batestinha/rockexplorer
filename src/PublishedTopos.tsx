@@ -44,6 +44,12 @@ export function PublishedTopos<T extends PublishedMedia>({media,name,nameVerific
   return <div className="rockexplorer-published-topos">{[...new Set(pendingLines.map(line=>line.reason))].map(reason=><ClimbLinePending key={reason} reason={reason} expanded/>)}
     {mediaViews(topoMediaWithoutPendingLines(safe,pending,pendingLines)).map(view=>{
     const primary=view.processed??view.original!;
+    // Documentary photographs have no route, cleanup or drawing authority. The
+    // climb's own processing holds are still shown above the photo collection.
+    if(primary.documentaryPhoto)return <TopoCard key={view.key} attribution={primary.attribution} preview={<>
+      <div>{t('Documentary photo')}</div>
+      <TopoViewer url={imageUrl(primary)} alt={`${accessibleName} · ${t('Documentary photo')}`}/>
+    </>}/>;
     const parsed=TopoPresentationSchema.safeParse(presentations[primary.id]??primary.presentation);
     const presentation=primary.publication&&parsed.success?parsed.data:undefined;
     const bound=new Set(primary.publication?.expectedClimbIds??view.members.flatMap(m=>m.problemIds??[]));

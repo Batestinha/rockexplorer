@@ -77,7 +77,11 @@ export function recordSectionLabel(view:RecordViewV2,key:RecordSection):string{
   switch(key){
     // A rock with no topo yet lists its climbs under the climbs' own name.
     // (An editor filling an empty rock's section, to add its first topo, sees "Topos".)
-    case 'climbing':return isClimb(kind)?'Topo':recordTopos(view).length||!recordChildClimbs(view).length?'Topos':kind==='CLIFF'?'Routes':'Problems';
+    case 'climbing':{
+      const media=recordTopos(view);
+      if(media.some(m=>m.documentaryPhoto))return media.every(m=>m.documentaryPhoto)?'Photos':'Topos and photos';
+      return isClimb(kind)?'Topo':media.length||!recordChildClimbs(view).length?'Topos':kind==='CLIFF'?'Routes':'Problems';
+    }
     case 'access':return 'Parking and Approach';
     case 'places':return placesLabel(view);
     case 'details':return 'Details';

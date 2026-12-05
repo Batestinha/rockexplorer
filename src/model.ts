@@ -1,6 +1,7 @@
 import type {PendingSourceAssessment} from './climbing/source-assessment-presentation.js';
 import type {FacilityDetails} from './climbing/facility.js';
 import type {Verification} from './climbing/unverified.js';
+import type {MediaReferenceSchema} from './climbing/model.js';
 import {z} from 'zod';
 
 export type ExplorerPathEntry = {id:string;name:string;kind:string;verification?:Verification|undefined;sourceAssessments?:readonly PendingSourceAssessment[]|undefined};
@@ -10,6 +11,7 @@ export type ExplorerNode = {
   path:readonly ExplorerPathEntry[]; updatedAt:string; grade:string|null;
   description?:string|undefined; source?:string|undefined;
   mapTargetId:string|null; mediaTargetId:string|null;
+  mediaLabel?:string|undefined;
   hasChildren:boolean; matched:boolean;
   badges?:readonly ExplorerBadge[]|undefined;
   thumbnail?:{url:string;alt:string}|undefined;
@@ -83,7 +85,7 @@ export type TopoPresentation=z.infer<typeof TopoPresentationSchema>;
 /** Explorer item media, every kind the explorer item carries. A guide's own map (SOURCE_MAP, owner schema 14) and a guide's drawn
  * topo shown read-only (GUIDE_DRAWING, 2.8.0) are ordered after topos and never have a topo presentation (2.8.6: the kind was
  * missing here, so an application narrowing an explorer item's media had to drop drawings by hand). */
-export type ExplorerMedia={id:string;kind:'PHOTO'|'TOPO'|'SOURCE_MAP'|'GUIDE_DRAWING';status:'READY'|'PENDING';sha256:string|null;revisionId:string|null;attribution:string};
+export type ExplorerMedia={id:string;kind:'PHOTO'|'TOPO'|'SOURCE_MAP'|'GUIDE_DRAWING';status:'READY'|'PENDING';sha256:string|null;revisionId:string|null;attribution:string;documentaryPhoto?:z.infer<typeof MediaReferenceSchema.shape.documentaryPhoto>};
 export function orderedExplorerMedia<T extends ExplorerMedia>(media:readonly T[],order:readonly string[]=[]):T[]{
   const rank=new Map(order.map((id,index)=>[id,index]));
   return [...media].sort((a,b)=>Number(b.kind==='TOPO')-Number(a.kind==='TOPO')||
@@ -91,6 +93,15 @@ export function orderedExplorerMedia<T extends ExplorerMedia>(media:readonly T[]
 }
 export function presentationForMedia(media:ExplorerMedia,raw:unknown):TopoPresentation|undefined{
   const parsed=TopoPresentationSchema.safeParse(raw);
-  return parsed.success&&media.kind==='TOPO'&&parsed.data.documentId===media.id&&
+  return parsed.success&&!media.documentaryPhoto&&media.kind==='TOPO'&&parsed.data.documentId===media.id&&
     parsed.data.revisionId===media.revisionId&&parsed.data.sha256===media.sha256?parsed.data:undefined;
+}
+
+
+/** Saved short Explorer items written before 2.15.3 may still have the
+ * authoritative documentary citation in their full, validated same view.
+ * Bind the fallback to the same media identity and bytes, never to a caption. */
+export function documentaryPhotoForMedia(item:{view?:{media:ReadonlyArray<{id:string;sha256?:string|null|undefined;documentaryPhoto?:ExplorerMedia['documentaryPhoto']}>}|undefined},
+  media:ExplorerMedia):ExplorerMedia['documentaryPhoto']{
+  return media.documentaryPhoto??item.view?.media.find(m=>m.id===media.id&&m.sha256===media.sha256)?.documentaryPhoto;
 }

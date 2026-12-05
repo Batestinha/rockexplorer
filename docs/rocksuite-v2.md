@@ -246,3 +246,28 @@ Owner acceptance continues to require exact source/approval/asset evidence,
 the same protected source contribution verifier, and normal ledger state.
 Rollback the flag to off (or release rollback) without changing existing
 documentary receipts or their protected read representation.
+
+
+#### Documentary photograph reader continuity (2.15.3)
+
+A captioned documentary source photograph is an attributed, independently
+identified photograph of its own climb. It is not the prepared rock
+photograph, a route line, an original topo or a topo waiting for cleanup.
+The strict Explorer short media item, complete record and resolved media all
+retain the same optional `documentaryPhoto` source/document/subject/evidence
+identities and original hash. Ordinary photos and old vaults without this
+optional object remain valid; absence of the field is not a documentary
+claim. Offline snapshots and exported Explorer pages carry the same short
+projection as detail and list reads.
+
+The shared photo card displays it as a documentary photograph, with its
+existing attribution and accessible name and no route legend, topo-editing
+action or per-image cleanup/line status. It cannot replace another view by
+matching bytes and it never satisfies a missing rock-photo/drawing
+requirement. Actual climb-level processing and other valid photo topologies
+remain visible. Deploy strict client decoders (Catalog, RockDB and RockDev,
+including offline and exports) using 2.15.3 before the owner begins emitting
+this additive strict DTO property. Reader rollout and rollback must keep the
+owner and clients mutually compatible; turning off new writes does not remove
+previously authorized documentary reads. No migration or new writer permission
+is involved in this reader change.

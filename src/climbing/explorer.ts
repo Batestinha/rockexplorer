@@ -60,7 +60,11 @@ export const ClimbingExplorerItemSchema=z.object({
     provider:z.enum(['ROCKDEV','ROCKINGEST','CATALOG']).optional(),assetId:RecordIdSchema.optional(),
     publication:MediaReferenceSchema.shape.publication,imageView:MediaReferenceSchema.shape.imageView,
     preparation:MediaReferenceSchema.shape.preparation,presentation:MediaReferenceSchema.shape.presentation,
-    source:MediaReferenceSchema.shape.source}).strict()),
+    documentaryPhoto:MediaReferenceSchema.shape.documentaryPhoto,
+    source:MediaReferenceSchema.shape.source}).strict().refine(m=>!m.documentaryPhoto||(
+      m.kind==='PHOTO'&&m.status==='READY'&&m.provider==='CATALOG'&&m.id===m.assetId&&Boolean(m.sha256&&m.byteSize&&m.attribution.trim())&&
+      m.mimeType==='image/jpeg'&&!m.revisionId&&!m.source&&!m.publication&&!m.imageView&&!m.preparation&&!m.presentation),
+      'A documentary photograph is a cited, ready Catalog photo, not a topo')),
   provenance:z.record(z.unknown()),path:z.array(z.object({id:RecordIdSchema,name:z.string(),kind:z.string(),
     verification:DisplayNameVerificationSchema.optional(),guideMaps:PendingGuideMapsSchema.optional()}).strict()).max(35),
   hasChildren:z.boolean(),hasProblems:z.boolean(),
@@ -318,6 +322,7 @@ export class ClimbingExplorerIndex{
       byteSize:m.byteSize??null,mimeType:m.mimeType??null,status:m.status==='READY'&&m.sha256&&m.byteSize&&m.mimeType?'READY' as const:'PENDING' as const,
       revisionId:m.versionId??null,attribution:m.attribution??'',...(m.provider?{provider:m.provider,assetId:m.assetId}:{}),...(m.source?{source:m.source}:{}),
       ...(m.publication?{publication:m.publication}:{}),...(m.imageView?{imageView:m.imageView}:{}),...(m.preparation?{preparation:m.preparation}:{}),
+      ...(m.documentaryPhoto?{documentaryPhoto:m.documentaryPhoto}:{}),
       ...(m.presentation?{presentation:currentPresentation(m.presentation)}:{})}));
     const summary=r.kind==='ROUTE'?routeSummary(r,id=>this.records.get(id)):null,grade=summary?.grade??r.grade;
     const direct=this.children.get(id)??[],details:Record<string,unknown>={...(r.searchArea?{searchArea:r.searchArea}:{}),
