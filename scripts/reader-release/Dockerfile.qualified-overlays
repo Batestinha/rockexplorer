@@ -9,11 +9,10 @@ ARG ROCKDEV_DRAWPILE_REVISION_BASE_IMAGE
 
 FROM ${ROCKDB_API_BASE_IMAGE} AS rockdb-api
 USER 0:0
-RUN rm -rf /app/packages/contracts /app/services/api/dist /app/services/api/assets /app/services/api/guidebook-map \
-    /app/node_modules/@topomare/rockexplorer /app/node_modules/@topomare/geography-client /app/node_modules/pmtiles /app/node_modules/fflate
-COPY --chown=0:0 rockdb-api/ /app/
-RUN --network=none node --input-type=module -e 'await import("/app/packages/contracts/dist/index.js"); await import("/app/node_modules/@topomare/rockexplorer/dist/climbing/learning.js")' \
- && test -r /app/services/api/guidebook-map/guidebook-map.html
+# Linked copies only for the large active API base. The print renderer uses
+# its existing root setting so no prior hashed guidebook assets are served.
+COPY --link --chown=0:0 rockdb-api/ /app/
+ENV ROCKDB_GUIDEBOOK_MAP_ROOT=/app/services/api/qualified-guidebook-map
 ARG ROCKDB_SOURCE_COMMIT
 ARG ROCKDB_SOURCE_TREE
 ARG SHARED_PACKAGE_SHA256

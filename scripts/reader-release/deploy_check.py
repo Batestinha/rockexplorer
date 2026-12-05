@@ -73,8 +73,11 @@ class DeploymentChecks(unittest.TestCase):
             for name, (app, _, _, roots) in deploy.ROLES.items():
                 path = artifacts / (name + '.tar')
                 with tarfile.open(path, 'w') as archive:
-                    for part in sorted(roots):
-                        member = tarfile.TarInfo(part + '/entry')
+                    members = [part + '/entry' for part in sorted(roots)]
+                    if name == 'rockdb-api':
+                        members += ['services/api/guidebook-map/guidebook-map.html','services/api/dist/main.js']
+                    for part in members:
+                        member = tarfile.TarInfo(part)
                         member.size = 4
                         archive.addfile(member, io.BytesIO(b'body'))
                 overlays.append({'app': app, 'role': name.removeprefix(app + '-'), 'filename': path.name,
@@ -88,12 +91,18 @@ class DeploymentChecks(unittest.TestCase):
                 'publicBuildInputs': {'VITE_ROCKDEV_MERGIN_URL': 'https://rockdevmap.topomare.de/projects/topomare/rockdev'},
                 'overlays': overlays})
             output_repos = {name: '169.254.74.1:5055/topomare/reader-fixture-' + name for name in deploy.ROLES}
+            inventory = work / 'api-inventory.json'
+            deploy.write_json(inventory, {path: [['services/api/dist/main.js','file']] if path == 'services/api/dist' else []
+                for path in ('packages/contracts','services/api/dist','services/api/assets','services/api/guidebook-map',
+                    'node_modules/@topomare/rockexplorer','node_modules/@topomare/geography-client','node_modules/pmtiles','node_modules/fflate')})
             inputs = work / 'inputs.json'
             deploy.write_json(inputs, {'artifacts': str(artifacts), 'runId': run['id'], 'attempt': run['attempt'],
                 'workflowCommit': run['workflowCommit'], 'packageSha256': package_sha,
                 'commits': {name: value['commit'] for name, value in source.items()},
                 'repos': {name: str(work / name) for name in ('rockdb', 'rockdev')},
                 'receiptSha256': hashlib.sha256(receipt.read_bytes()).hexdigest(), 'outputRepositories': output_repos,
+                'rockdbApiInventory': {'baseImage':output_repos['rockdb-api']+'@sha256:'+'b'*64,'path':str(inventory),
+                                      'sha256':hashlib.sha256(inventory.read_bytes()).hexdigest()},
                 'bases': {name: repo + '@sha256:' + 'b' * 64 for name, repo in output_repos.items()}})
             stage = work / 'stage'
             subprocess.run([sys.executable, str(deploy.HERE / 'deploy.py'), 'prepare', '--offline',
@@ -104,6 +113,12 @@ class DeploymentChecks(unittest.TestCase):
             self.assertIn('topomare-guarded', result['commands']['rockdb-api'])
             self.assertEqual(len(result['overlays']), 6)
             context = stage / 'context'
+            self.assertTrue((context / 'rockdb-api/services/api/qualified-guidebook-map/guidebook-map.html').is_file())
+            self.assertFalse((context / 'rockdb-api/services/api/guidebook-map').exists())
+            inventory_observation = deploy.json_file(inventory)
+            inventory_observation['services/api/dist'].append(['services/api/dist/stale.js','file'])
+            with self.assertRaisesRegex(ValueError, 'unexpected retained runtime file'):
+                deploy.check_catalog_api_inventory(context / 'rockdb-api', inventory_observation)
             deploy.verify_context(context, result['contextFiles'])
             (context / 'rockdb-api/services/entry').write_text('drift')
             with self.assertRaisesRegex(ValueError, 'context changed'):

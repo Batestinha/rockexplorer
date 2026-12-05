@@ -8,6 +8,7 @@ from pathlib import Path, PurePosixPath
 import re
 import shutil
 import stat
+import signal
 import subprocess
 import tarfile
 import tempfile
@@ -154,6 +155,28 @@ def unpack(path, destination, identity, roots):
     destination.chmod(0o755)
 
 
+def check_catalog_api_inventory(directory, inventory):
+    roots = {"packages/contracts", "services/api/dist", "services/api/assets", "services/api/guidebook-map",
+             "node_modules/@topomare/rockexplorer", "node_modules/@topomare/geography-client",
+             "node_modules/pmtiles", "node_modules/fflate"}
+    require(set(inventory) == roots, "Catalog API base receipt has unexpected roots")
+    inert = ("packages/contracts/fixtures/", "packages/contracts/schemas/", "packages/contracts/src/",
+             "packages/contracts/test/")
+    covered = 0
+    for root, entries in inventory.items():
+        require(isinstance(entries, list), "Catalog API base roster is invalid")
+        for path, kind in entries:
+            relative = PurePosixPath(path)
+            require(kind == "file" and relative.as_posix() == path and ".." not in relative.parts and
+                    path.startswith(root + "/"), "Catalog API base has a nonregular or escaping path")
+            if root == "services/api/guidebook-map" or path.startswith(inert) or path == "packages/contracts/tsconfig.json":
+                continue
+            require((directory / relative).is_file(), "Catalog API linked overlay leaves an unexpected retained runtime file")
+            covered += 1
+    require(covered > 0 and (directory / "services/api/guidebook-map/guidebook-map.html").is_file(),
+            "Catalog API overlay is missing its compiled guidebook")
+
+
 def prepare(args):
     config = json_file(absolute(args.inputs))
     artifacts = absolute(config["artifacts"])
@@ -173,6 +196,11 @@ def prepare(args):
     for role, base in bases.items():
         match(IMAGE, base, role + " base is not a reviewed local digest reference")
         match(REGISTRY, prefixes[role], role + " output repository is outside the local registry")
+    require(prefixes["rockdb-api"] == bases["rockdb-api"].split("@")[0],
+            "linked Catalog API must publish a new tag in its existing registry repository")
+    base_api = config["rockdbApiInventory"]
+    require(base_api["baseImage"] == bases["rockdb-api"], "Catalog API base receipt does not match the reviewed base")
+    inventory = json_file(absolute(base_api["path"]), base_api["sha256"])
     repos = {name: absolute(path) for name, path in config["repos"].items()}
     require(set(repos) == {"rockdb", "rockdev"}, "expected both application checkouts")
     require(receipt["run"]["workflowCommit"] == match(COMMIT, config["workflowCommit"], "invalid workflow commit"),
@@ -200,6 +228,9 @@ def prepare(args):
             guard()
         require(overlay["filename"] == role + ".tar", "unexpected artifact name")
         unpack(artifacts / overlay["filename"], contents / role, overlay, ROLES[role][3])
+    check_catalog_api_inventory(contents / "rockdb-api", inventory)
+    catalog_service = contents / "rockdb-api/services/api"
+    (catalog_service / "guidebook-map").rename(catalog_service / "qualified-guidebook-map")
     configs = {
         "rockdb": ["nginx.conf"],
         "rockdev": ["nginx.conf", "nginx-isolation-headers.inc", "explorer-provider.nginx.conf"],
@@ -230,9 +261,10 @@ def prepare(args):
         match(r"https://rockdevmap\.topomare\.de/projects/topomare/rockdev(?:-field-v[2-5])?", merger, "invalid public Mergin input")
         values.update(SHARED_PACKAGE_SHA256=package_sha, VITE_ROCKDEV_MERGIN_URL=merger)
         values[name + "_ARTIFACT_SHA256"] = overlays[role]["sha256"]
-        command = [GUARD, "run", "--profile", PROFILE, "--expected-growth-gib", "2",
+        growth = "1" if role == "rockdb-api" else "2"
+        command = [GUARD, "run", "--profile", PROFILE, "--expected-growth-gib", growth,
                    "--", "docker", "buildx", "build", "--builder", "topomare-guarded", "--platform", "linux/amd64",
-                   "--target", role, "--push", "--tag", tag, "--metadata-file", str(out / (role + ".metadata.json"))]
+                   "--progress", "plain", "--pull=false", "--target", role, "--push", "--tag", tag, "--metadata-file", str(out / (role + ".metadata.json"))]
         for key, value in values.items():
             command.extend(["--build-arg", key + "=" + value])
         commands[role] = command + [str(contents)]
@@ -266,7 +298,17 @@ def build(args):
     command = plan["commands"][args.role]
     require(command[:2] == [GUARD, "run"] and ["docker", "buildx", "build", "--builder", "topomare-guarded"] ==
             command[command.index("--") + 1:command.index("--") + 6], "build does not use the guarded shared builder")
-    call(command, timeout=180, capture=False)
+    receipt = root / (args.role + ".build-launch.json")
+    require(not receipt.exists(), "an exact guarded build attempt already exists; reconcile its output")
+    with subprocess.Popen(command, start_new_session=True) as process:
+        try:
+            write_json(receipt, {"processId": process.pid, "tag": tag, "role": args.role, "approvedPlanSha256": args.approve})
+            require(process.wait(timeout=240) == 0, "guarded build failed; reconcile any published digest")
+        except (KeyboardInterrupt, subprocess.TimeoutExpired):
+            if process.poll() is None:
+                os.killpg(process.pid, signal.SIGINT)
+                process.wait(timeout=45)
+            raise
 
 
 def extract_digest(root, plan, role):
@@ -277,6 +319,19 @@ def extract_digest(root, plan, role):
 
 def image_labels(image):
     return json.loads(call(["docker", "image", "inspect", "--format", "{{json .Config.Labels}}", image]))
+
+
+def verify_catalog_api_runtime(image, name):
+    probe = """import {access} from 'node:fs/promises';
+const expected='/app/services/api/qualified-guidebook-map';
+if(process.env.ROCKDB_GUIDEBOOK_MAP_ROOT!==expected) process.exit(5);
+await access(expected+'/guidebook-map.html');
+await import('/app/packages/contracts/dist/index.js');
+await import('/app/node_modules/@topomare/rockexplorer/dist/climbing/learning.js');"""
+    call(["docker", "run", "--rm", "--name", name, "--pull", "never", "--network", "none", "--read-only",
+          "--cgroup-parent", "topomare-work-light.slice", "--cpu-shares", "128", "--memory", "256m",
+          "--memory-swap", "256m", "--pids-limit", "32", "--entrypoint", "node", image,
+          "--input-type=module", "-e", probe], timeout=30)
 
 
 def native_binding(image, name):
@@ -388,6 +443,7 @@ def stage(args):
                 labels.get("de.topomare.reader-overlay.base") == plan["bases"][role], "candidate image label mismatch")
         images[role] = image
     guard()
+    verify_catalog_api_runtime(images["rockdb-api"], "reader-catalog-inspect-" + args.approve[:16])
     probe_name = "reader-drawpile-inspect-" + args.approve[:16]
     hashes = native_binding(images["rockdev-drawpile-revision"], probe_name)
     for digest in hashes.values():
