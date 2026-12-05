@@ -2,6 +2,8 @@
 
 Dispatch **Qualify pinned reader release** from a reviewed workflow revision after the shared package and both consumer pins exist. Supply the published Rockexplorer commit and actual tarball SHA-256, full RockDB and RockDev commits, and the reviewed RockDev public build values listed below. The three repositories are public. The workflow uses read-only repository access, exact checkouts, and synthetic loopback HTTP. It requires no deployment credentials or production sessions.
 
+Dispatch only after the workflow is present on the default branch. From a workstation with read access to the completed run and permission to dispatch the approved workflow, use `gh workflow run reader-release-qualification.yml --repo Batestinha/rockexplorer --ref "$workflow_ref" -f rockexplorer_commit="$owner_commit" -f rockexplorer_package_sha256="$package_sha256" -f rockdb_commit="$rockdb_commit" -f rockdev_commit="$rockdev_commit" -f rockdev_public_build_inputs="$(cat "$reviewed_public_json")"`. The operator retrieves the output from that exact successful run ID and attempt.
+
 The dispatch takes these public RockDev variables as a JSON object.
 
 - `VITE_DRAWPILE_EXTAUTH_GROUP`

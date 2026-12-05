@@ -15,11 +15,13 @@ ARG ROCKDB_SOURCE_COMMIT
 ARG ROCKDB_SOURCE_TREE
 ARG SHARED_PACKAGE_SHA256
 ARG ROCKDB_API_ARTIFACT_SHA256
+ARG ROCKDB_API_BASE_IMAGE
 LABEL org.opencontainers.image.source="https://github.com/Batestinha/rockdb" \
       org.opencontainers.image.revision=${ROCKDB_SOURCE_COMMIT} \
       de.topomare.source.tree=${ROCKDB_SOURCE_TREE} \
       de.topomare.rockexplorer.package.sha256=${SHARED_PACKAGE_SHA256} \
-      de.topomare.reader-overlay.sha256=${ROCKDB_API_ARTIFACT_SHA256}
+      de.topomare.reader-overlay.sha256=${ROCKDB_API_ARTIFACT_SHA256} \
+      de.topomare.reader-overlay.base=${ROCKDB_API_BASE_IMAGE}
 USER 62006:62006
 
 FROM ${ROCKDB_WEB_BASE_IMAGE} AS rockdb-web
@@ -32,11 +34,13 @@ ARG ROCKDB_SOURCE_COMMIT
 ARG ROCKDB_SOURCE_TREE
 ARG SHARED_PACKAGE_SHA256
 ARG ROCKDB_WEB_ARTIFACT_SHA256
+ARG ROCKDB_WEB_BASE_IMAGE
 LABEL org.opencontainers.image.source="https://github.com/Batestinha/rockdb" \
       org.opencontainers.image.revision=${ROCKDB_SOURCE_COMMIT} \
       de.topomare.source.tree=${ROCKDB_SOURCE_TREE} \
       de.topomare.rockexplorer.package.sha256=${SHARED_PACKAGE_SHA256} \
-      de.topomare.reader-overlay.sha256=${ROCKDB_WEB_ARTIFACT_SHA256}
+      de.topomare.reader-overlay.sha256=${ROCKDB_WEB_ARTIFACT_SHA256} \
+      de.topomare.reader-overlay.base=${ROCKDB_WEB_BASE_IMAGE}
 USER 101:101
 
 FROM ${ROCKDEV_WEB_BASE_IMAGE} AS rockdev-web
@@ -53,6 +57,7 @@ ARG ROCKDEV_SOURCE_COMMIT
 ARG ROCKDEV_SOURCE_TREE
 ARG SHARED_PACKAGE_SHA256
 ARG ROCKDEV_WEB_ARTIFACT_SHA256
+ARG ROCKDEV_WEB_BASE_IMAGE
 ARG VITE_ROCKDEV_MERGIN_URL
 LABEL org.opencontainers.image.source="https://github.com/Batestinha/rockdev" \
       org.opencontainers.image.revision=${ROCKDEV_SOURCE_COMMIT} \
@@ -62,5 +67,6 @@ LABEL org.opencontainers.image.source="https://github.com/Batestinha/rockdev" \
       de.topomare.rockdev.frontend.shared-approaches-enabled="true" \
       de.topomare.rockdev.frontend.mergin-url=${VITE_ROCKDEV_MERGIN_URL} \
       de.topomare.rockexplorer.package.sha256=${SHARED_PACKAGE_SHA256} \
-      de.topomare.reader-overlay.sha256=${ROCKDEV_WEB_ARTIFACT_SHA256}
+      de.topomare.reader-overlay.sha256=${ROCKDEV_WEB_ARTIFACT_SHA256} \
+      de.topomare.reader-overlay.base=${ROCKDEV_WEB_BASE_IMAGE}
 USER 101:101
