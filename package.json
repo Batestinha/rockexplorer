@@ -49,7 +49,7 @@
     "schemas:climbing": "npm run build && node scripts/climbing-schemas.mjs",
     "schemas:climbing:check": "node scripts/climbing-schemas.mjs --check",
     "build:climbing": "npm run build && npm run build -w @topomare/rockexplorer-climbing-api",
-    "pretest": "npm run build:geography",
+    "pretest": "npm run build && npm run build:geography",
     "test": "vitest run",
     "prepack": "npm run build",
     "test:browser": "node test/browser/roped-artwork.mjs && node test/browser/parity.mjs && node test/browser/composition.mjs && node test/browser/gym-groups.mjs && node test/browser/camera-intent.mjs && node test/browser/dash-alignment.mjs && node test/browser/panel-scroll.mjs",
