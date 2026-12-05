@@ -29,6 +29,12 @@ function fixture(){
   cliff=record('cliff','CLIFF','sector'),route=record('route','ROUTE','cliff'),adjacent=record('adjacent','ROUTE','cliff'),
   parking=record('parking','PARKING');
  sector.container={schemaVersion:1,neighbourEvidenceIds:['m'],boundary:{basis:'UNKNOWN',evidenceIds:[]},guideMaps:map};
+ // Projected read control: an independently retained different-source map
+ // remains visible. This is not a conflicting same-contribution admission.
+ sector.media=[{id:'independent-map',kind:'SOURCE_MAP',assetId:'independent-map',revision:1,problemIds:[],
+  provider:'CATALOG',versionId:null,sha256:'f'.repeat(64),byteSize:10,mimeType:'image/jpeg',status:'READY',
+  attribution:'Independent original guide map',source:{sourceId:'11111111-1111-4111-8111-111111111111',
+   sourceDocumentId:'22222222-2222-4222-8222-222222222222',mapId:'independent-map',page:12,role:'PAGE',crop:null,order:0}}];
  parking.spatial={point,precision:'PRECISE',horizontalUncertaintyMetres:1,footprint:null,evidenceIds:['parking']};
  parking.sectorIds=['sector'];
  route.climb={schemaVersion:1,sectorId:'sector',areaId:'area',regionId:'region',rockId:'cliff',routeId:null,omissions:[],drawings:[],
@@ -75,7 +81,7 @@ describe('source-assessment presentation is explicitly source scoped',()=>{
   expect(child).toContain('Cliff position under review');expect(child).toContain('Sector guide map under review');
   expect(recordSections(sector).map(s=>s.key)).toContain('access');
   const access=render(<RecordDetails view={sector} section="access" imageUrl={()=>undefined}/>);
-  expect(access).toContain(map.reason);expect(access).toContain('parking');
+  expect(access).toContain(map.reason);expect(access).toContain('parking');expect(access).toContain('Independent original guide map');
  });
  it('lists both desktop and mobile rows and translates the status labels',()=>{
   const items=sourceAssessmentPending({climb:{processing:[location,mapWork]}});
