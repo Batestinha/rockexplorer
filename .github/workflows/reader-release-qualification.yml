@@ -86,6 +86,14 @@ jobs:
           npm run typecheck
           npm run test:release-policies
           npm --workspace @topomare/rockdev-web run test -- --maxWorkers=1 test/unified-browse.test.ts test/place-inventory-model.test.ts
+      - name: Exercise RockDev's Climbing reader and both Drawpile revision entry paths
+        working-directory: rockdev
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
+        run: |
+          npm exec -- vitest run --maxWorkers=1 services/api/test/climbing-terminal-reader.test.ts services/drawpile-export-worker/test/revision-producer.test.ts services/drawpile-export-worker/test/revision-refusal.test.ts services/drawpile-export-worker/test/runtime-integrity.test.ts services/drawpile-export-worker/test/topo-presentation.test.ts
+          npm --workspace @topomare/rockdev-drawpile-export-worker run build
+          NODE_ENV=production node scripts/emit-release-js.mjs packages/contracts packages/map-delivery packages/web-ui services/api
       - name: Build and verify the optimized RockDev frontend
         working-directory: rockdev
         env:

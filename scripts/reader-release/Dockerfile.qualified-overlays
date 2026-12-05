@@ -3,6 +3,8 @@
 ARG ROCKDB_API_BASE_IMAGE
 ARG ROCKDB_WEB_BASE_IMAGE
 ARG ROCKDEV_WEB_BASE_IMAGE
+ARG ROCKDEV_API_BASE_IMAGE
+ARG ROCKDEV_DRAWPILE_REVISION_BASE_IMAGE
 
 FROM ${ROCKDB_API_BASE_IMAGE} AS rockdb-api
 USER 0:0
@@ -70,3 +72,61 @@ LABEL org.opencontainers.image.source="https://github.com/Batestinha/rockdev" \
       de.topomare.reader-overlay.sha256=${ROCKDEV_WEB_ARTIFACT_SHA256} \
       de.topomare.reader-overlay.base=${ROCKDEV_WEB_BASE_IMAGE}
 USER 101:101
+
+FROM ${ROCKDEV_API_BASE_IMAGE} AS rockdev-api
+USER 0:0
+WORKDIR /app
+RUN rm -rf /app/packages/contracts /app/packages/map-delivery /app/services/api/dist \
+    /app/node_modules/@mapbox /app/node_modules/pbf /app/node_modules/@topomare/rockexplorer \
+    /app/node_modules/@topomare/geography-client /app/node_modules/@topomare/geography-contracts
+COPY --chown=0:0 rockdev-api/ /app/
+RUN --network=none ln -sfnT ../../packages/contracts /app/node_modules/@topomare/rockdev-contracts \
+ && ln -sfnT ../../packages/map-delivery /app/node_modules/@topomare/rockdev-map-delivery \
+ && chmod -R a+rX /app/packages/contracts /app/packages/map-delivery /app/services/api/dist \
+    /app/node_modules/@mapbox /app/node_modules/pbf /app/node_modules/@topomare/rockexplorer \
+    /app/node_modules/@topomare/geography-client /app/node_modules/@topomare/geography-contracts
+ARG ROCKDEV_SOURCE_COMMIT
+ARG ROCKDEV_SOURCE_TREE
+ARG SHARED_PACKAGE_SHA256
+ARG ROCKDEV_API_ARTIFACT_SHA256
+ARG ROCKDEV_API_BASE_IMAGE
+LABEL org.opencontainers.image.source="https://github.com/Batestinha/rockdev" \
+      org.opencontainers.image.revision=${ROCKDEV_SOURCE_COMMIT} \
+      de.topomare.source.tree=${ROCKDEV_SOURCE_TREE} \
+      de.topomare.rockdev.source-tree=${ROCKDEV_SOURCE_TREE} \
+      de.topomare.rockexplorer.package.sha256=${SHARED_PACKAGE_SHA256} \
+      de.topomare.reader-overlay.sha256=${ROCKDEV_API_ARTIFACT_SHA256} \
+      de.topomare.reader-overlay.base=${ROCKDEV_API_BASE_IMAGE}
+USER 62004:62004
+RUN --network=none node /app/ops/production/verify-api-release.mjs
+
+FROM ${ROCKDEV_DRAWPILE_REVISION_BASE_IMAGE} AS rockdev-drawpile-revision
+USER 0:0
+WORKDIR /app
+RUN rm -rf /app/packages/contracts /app/packages/pixel-decoder /app/node_modules/@topomare/rockexplorer \
+    /app/services/drawpile-export-worker/dist /app/services/drawpile-export-worker/runtime-integrity-v1.json
+COPY --chown=0:0 rockdev-drawpile-revision/ /app/
+RUN --network=none ln -sfnT ../../packages/contracts /app/node_modules/@topomare/rockdev-contracts \
+ && ln -sfnT ../../packages/pixel-decoder /app/node_modules/@topomare/rockdev-pixel-decoder \
+ && chmod -R a+rX /app/packages/contracts /app/packages/pixel-decoder /app/node_modules/@topomare/rockexplorer /app/services/drawpile-export-worker/dist \
+ && chmod 0555 /app/services/drawpile-export-worker/dist/native-verifier-cli.js \
+ && node /app/scripts/create-drawpile-runtime-integrity.mjs \
+    --output /app/services/drawpile-export-worker/runtime-integrity-v1.json \
+    --native /app/services/drawpile-export-worker/dist/native-verifier-cli.js \
+    --dprectool /usr/local/bin/dprectool \
+    --drawpile-cmd /usr/local/bin/drawpile-cmd \
+    --protocol /app/services/drawpile-export-worker/export-protocol-v1.json \
+ && node --input-type=module -e 'await import("./packages/contracts/dist/index.js"); await import("./services/drawpile-export-worker/dist/topo-presentation.js")'
+ARG ROCKDEV_SOURCE_COMMIT
+ARG ROCKDEV_SOURCE_TREE
+ARG SHARED_PACKAGE_SHA256
+ARG ROCKDEV_DRAWPILE_REVISION_ARTIFACT_SHA256
+ARG ROCKDEV_DRAWPILE_REVISION_BASE_IMAGE
+LABEL org.opencontainers.image.source="https://github.com/Batestinha/rockdev" \
+      org.opencontainers.image.revision=${ROCKDEV_SOURCE_COMMIT} \
+      de.topomare.source.tree=${ROCKDEV_SOURCE_TREE} \
+      de.topomare.rockdev.source-tree=${ROCKDEV_SOURCE_TREE} \
+      de.topomare.rockexplorer.package.sha256=${SHARED_PACKAGE_SHA256} \
+      de.topomare.reader-overlay.sha256=${ROCKDEV_DRAWPILE_REVISION_ARTIFACT_SHA256} \
+      de.topomare.reader-overlay.base=${ROCKDEV_DRAWPILE_REVISION_BASE_IMAGE}
+USER 62004:62004
