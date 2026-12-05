@@ -35,7 +35,7 @@ export function ListView(props:ListViewProps){
     {node.mediaTargetId&&props.onShowMedia?<Button size="small" icon={<Images size={15}/>} onClick={()=>props.onShowMedia!(node.mediaTargetId!)}>{t(node.linePendingReason?'View source photo':props.mediaLabel??'View topo')}</Button>:null}
   </Space>;
   const path=(node:ExplorerNode)=>{
-    const parents=node.path.slice(0,-1),cliff=parents.findLast(part=>part.kind==='CLIFF');
+    const parents=node.path.slice(0,-1),cliff=[...parents].reverse().find(part=>part.kind==='CLIFF');
     const placement=fieldVerification(node,'climb','rockId');
     return parents.length?<>{parents.map((part,index)=><span key={part.id}>{index?' › ':null}
       {part.kind==='BRANCH'?t(part.name):part.name}
