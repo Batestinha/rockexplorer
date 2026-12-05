@@ -174,6 +174,20 @@ class RegistryRebaseCheck(unittest.TestCase):
             peer.compose()
         self.assertFalse(peer.writes)
 
+    def test_retained_long_history_preserved_and_bounded(self):
+        peer = FakeRegistry(base_index=False)
+        peer.base_config["history"].extend({"empty_layer": True, "created_by": f"prior release label {i}"} for i in range(360))
+        result = peer.compose()
+        selected = peer.manifests[result["runtimeManifestDigest"]]
+        config = peer.configs[selected["config"]["digest"]]
+        self.assertEqual(len(config["history"]), 363)
+        self.assertEqual(config["history"][:-1], peer.base_config["history"])
+        peer = FakeRegistry(base_index=False)
+        peer.base_config["history"].extend({"empty_layer": True} for _ in range(511))
+        with self.assertRaisesRegex(ValueError, "history disagree"):
+            peer.compose()
+        self.assertEqual(peer.writes, [])
+
     def test_scratch_default_workdir_is_not_transferred_and_nondefault_is_refused(self):
         peer = FakeRegistry()
         result = peer.compose()

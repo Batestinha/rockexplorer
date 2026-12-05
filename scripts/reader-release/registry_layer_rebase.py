@@ -225,7 +225,7 @@ def image_config(registry, repo, manifest, *, overlay=False):
     rootfs = config["rootfs"]
     history = config["history"]
     require(rootfs.get("type") == "layers" and len(rootfs["diff_ids"]) == len(layers) and
-            len(history) <= 256 and len([entry for entry in history if not entry.get("empty_layer")]) == len(layers),
+            len(history) <= (64 if overlay else 512) and len([entry for entry in history if not entry.get("empty_layer")]) == len(layers),
             "image diff IDs, layer descriptors and history disagree")
     for item in rootfs["diff_ids"]:
         checked_digest(item)
