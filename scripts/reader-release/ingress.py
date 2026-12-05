@@ -14,7 +14,7 @@ import time
 import zipfile
 
 from deploy import (ROLES, COMMIT, DIGEST, IMAGE, absolute, checked, file_open, guard, json_file,
-                    match, require, stable_file, write_json)
+                    match, require, stable_file, write_json, browser_specs, browser_report, browser_qualification)
 
 CAP = 768 * 1024 * 1024
 CHUNK = 1024 * 1024
@@ -93,9 +93,13 @@ def unpack(args):
         roles = {entry["filename"]: entry for entry in manifest["overlays"]}
         expect = {role + ".tar" for role in ROLES}
         require(set(roles) == expect and len(manifest["overlays"]) == len(expect), "accepted artifact is missing the reviewed role set")
-        required = expect | {"receipt.json", "browser/report.json"}
+        _, _, reports = browser_specs(manifest)
+        required = expect | {"receipt.json"} | reports.keys()
         require(required <= members.keys() <= required | OPTIONAL, "unexpected artifact members")
         require(sum(member.file_size for member in members.values()) <= CAP, "artifact expansion exceeds its cap")
+        for name, spec in reports.items():
+            require(members[name].file_size == spec["bytes"], "browser report length differs")
+            browser_report(zipped.read(name), spec, name)
         pending.mkdir(mode=0o700)
         try:
             for name in sorted(members):
@@ -103,7 +107,7 @@ def unpack(args):
                 target.parent.mkdir(parents=True, exist_ok=True)
                 member = members[name]
                 expected = roles[name]["sha256"] if name in roles else (
-                    manifest["browser"]["sha256"] if name == "browser/report.json" else
+                    reports[name]["sha256"] if name in reports else
                     args.receipt_sha256 if name == "receipt.json" else None)
                 if name in roles:
                     require(member.file_size == roles[name]["bytes"], "role ZIP member differs from the accepted length")
@@ -168,6 +172,7 @@ def verify_checkout(directory, app, source):
 def checkout(args):
     output = private(args.sources_root)
     manifest = json_file(absolute(args.receipt), args.receipt_sha256)
+    browser_qualification(absolute(args.receipt), args.receipt_sha256)
     require(manifest["format"] == "rocksuite.reader-release.v1", "unknown accepted reader receipt")
     source = manifest["sources"][args.app]
     commit = match(COMMIT, source["commit"], "invalid input commit")
@@ -196,6 +201,7 @@ def inputs(args):
     artifacts = absolute(args.artifacts)
     sources = private(args.sources_root)
     receipt = json_file(artifacts / "receipt.json", args.receipt_sha256)
+    browser_qualification(artifacts / "receipt.json", args.receipt_sha256)
     require(receipt["format"] == "rocksuite.reader-release.v1", "unknown accepted reader receipt")
     for app in ROCKSUITE:
         verify_checkout(absolute(sources / app), app, receipt["sources"][app])

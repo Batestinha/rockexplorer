@@ -82,10 +82,14 @@ def retained(plan):
     linked_root = deploy.absolute(plan["linkedPlanRoot"])
     source_plan = deploy.json_file(original / "build-plan.json", plan["parentPlanSha256"])
     linked = deploy.json_file(linked_root / "build-plan.json", plan["linkedPlanSha256"])
+    deploy.verify_plan_browser(source_plan)
+    deploy.verify_plan_browser(linked)
+    deploy.verify_plan_browser(plan)
+    deploy.require(source_plan["browserQualification"] == linked["browserQualification"], "linked browser qualification changed")
     deploy.require(deploy.verify_completed(original, source_plan, linked["completedReceipt"]) ==
                    linked["completedImages"] == plan["completedImages"], "completed Catalog images changed")
     for key in ("bases", "tags", "overlays", "sources", "configs", "contextFiles", "nativeIntegrity",
-                "nestedMapPbf", "packageSha256", "receiptSha256"):
+                "nestedMapPbf", "packageSha256", "receiptSha256", "browserQualification"):
         deploy.require(plan[key] == linked[key], "rebased release differs from the accepted linked plan: " + key)
     deploy.require(prior_receipts(original, linked_root, linked, plan["priorFailedLaunches"][1]["sha256"]) ==
                    plan["priorFailedLaunches"], "interrupted launch receipts changed")
@@ -134,6 +138,9 @@ def prepare(args):
     linked = deploy.json_file(linked_root / "build-plan.json", args.approve_linked)
     original = deploy.absolute(linked["parentPlanRoot"])
     old = deploy.json_file(original / "build-plan.json", linked["parentPlanSha256"])
+    deploy.verify_plan_browser(old)
+    deploy.verify_plan_browser(linked)
+    deploy.require(old["browserQualification"] == linked["browserQualification"], "linked browser qualification changed")
     deploy.require(set(linked["commands"]) == set(deploy.LINKED_ROLES) and
                    deploy.verify_completed(original, old, linked["completedReceipt"]) == linked["completedImages"],
                    "linked plan no longer preserves the completed Catalog images")
@@ -146,7 +153,7 @@ def prepare(args):
     deploy.verify_context(linked_root / "context", linked["contextFiles"])
     receipts = prior_receipts(original, linked_root, linked, args.approve_interrupted_web)
     deploy.require(not out.exists(), "rebased role directory already exists")
-    plan = {key: linked[key] for key in ("sources", "receiptSha256", "packageSha256", "repos", "bases", "tags", "overlays",
+    plan = {key: linked[key] for key in ("sources", "receiptSha256", "packageSha256", "repos", "browserQualification", "bases", "tags", "overlays",
             "configs", "contextFiles", "activeReleaseSha256", "parentPlanRoot", "parentPlanSha256", "layoutSha256",
             "completedReceipt", "completedImages", "nativeIntegrity", "nestedMapPbf")}
     plan.update(linkedPlanRoot=str(linked_root), linkedPlanSha256=args.approve_linked, priorFailedLaunches=receipts,
@@ -284,6 +291,7 @@ def run(args):
     root = deploy.absolute(args.plan)
     before = deploy.json_file(root / "build-plan.json", args.approve)
     deploy.require(before["format"] == "rocksuite.registry-rebased-readers.v1", "unknown rebased release plan")
+    deploy.verify_plan_browser(before)
     deploy.checked(root / (args.role + ".scratch-plan.json"), args.approve_scratch)
     command = [deploy.GUARD, "run", "--profile", deploy.PROFILE, "--expected-growth-gib", "1",
                "--label", "Reader scratch and rebase " + args.role, "--",

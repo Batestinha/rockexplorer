@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {planReaderRelease} from './signed-cohort.mjs';
+import {planReaderRelease,verifyBrowserQualification} from './signed-cohort.mjs';
 
 const roles={
   'rockdb-api':'ROCKDB_API_IMAGE','rockdb-web':'ROCKDB_WEB_IMAGE','rockdb-operator':'ROCKDB_OPERATOR_IMAGE',
@@ -64,4 +64,54 @@ test('rejects missing operator, replaced base, changed layout and unselected ima
     /Application host layout changed/);
   await assert.rejects(planReaderRelease(fixture(service=>{service.images.at(-1).reference=image('unrelated','f');}).opts),
     /An unselected role image changed/);
+});
+
+test('signing reopens the exact marked-only 2.14 or independent two-report 2.15 receipt and refuses crossed or missing proof',async()=>{
+  const {mkdtemp,mkdir,writeFile,rm}=await import('node:fs/promises');
+  const {tmpdir}=await import('node:os');
+  const {join}=await import('node:path');
+  const {createHash}=await import('node:crypto');
+  const root=await mkdtemp(join(tmpdir(),'signed-browser-check-'));
+  const raw=object=>Buffer.from(JSON.stringify(object));
+  const artifact=bytes=>({bytes:bytes.length,sha256:createHash('sha256').update(bytes).digest('hex')});
+  const controls={
+    markedRecord:{cliffPin:true,markedPlacement:true,hiddenLegacy:true,verifiedPhoto:true,routePin:false},
+    pendingAssessments:{verifiedPhoto:true,guideMapsPending:true,independentGuideMaps:true,parking:true,cliffPin:false,routePin:false,adjacentLocationPending:false},
+  };
+  const report=key=>raw({fixtureErrors:[],cases:['rockdb','rockdev'].flatMap(app=>['desktop','mobile'].map(view=>({
+    name:'chromium-'+app+'-'+view,passed:true,[key]:controls[key],
+  })))});
+  const marked=report('markedRecord'),pending=report('pendingAssessments');
+  const markedPath='browser/report.json',pendingPath='pending-source-browser/report.json';
+  const sources=fixture().opts.handoff.sources,packageSha256='1'.repeat(64);
+  try{
+    await mkdir(join(root,'browser'));await mkdir(join(root,'pending-source-browser'));
+    for(const version of ['2.14.0','2.15.1']){
+      const receipt={format:'rocksuite.reader-release.v1',sources,
+        pins:{rockdb:{version,sha256:packageSha256},rockdev:{version,sha256:packageSha256}},browser:artifact(marked)};
+      if(version==='2.15.1')receipt.pendingSourceAssessmentBrowser=artifact(pending);
+      const seal=async()=>{
+        const data=raw(receipt),path=join(root,'receipt.json');
+        await writeFile(path,data);
+        return {receipt:path,receiptSha256:artifact(data).sha256,packageVersion:version,packageSha256,
+          reports:{[markedPath]:receipt.browser,...(receipt.pendingSourceAssessmentBrowser?{[pendingPath]:receipt.pendingSourceAssessmentBrowser}:{})}};
+      };
+      await writeFile(join(root,markedPath),marked);await writeFile(join(root,pendingPath),pending);
+      const proof=await seal();
+      assert.deepEqual(await verifyBrowserQualification(proof,{sources,packageSha256}),proof);
+      await assert.rejects(verifyBrowserQualification(null,{sources,packageSha256}),/Missing browser qualification/);
+      await assert.rejects(verifyBrowserQualification(proof,{sources:{},packageSha256}),/Hosted source identity/);
+      if(version==='2.15.1'){
+        await rm(join(root,pendingPath));
+        await assert.rejects(verifyBrowserQualification(proof,{sources,packageSha256}));
+        await writeFile(join(root,pendingPath),marked);
+        await assert.rejects(verifyBrowserQualification(proof,{sources,packageSha256}),/SHA-256 differs/);
+        receipt.browser=artifact(pending);receipt.pendingSourceAssessmentBrowser=artifact(marked);
+        await writeFile(join(root,markedPath),pending);
+        await assert.rejects(verifyBrowserQualification(await seal(),{sources,packageSha256}),/wrong or missing independent controls/);
+        receipt.browser=artifact(marked);delete receipt.pendingSourceAssessmentBrowser;
+        await assert.rejects(verifyBrowserQualification(await seal(),{sources,packageSha256}),/Missing independent pending-source browser receipt/);
+      }
+    }
+  }finally{await rm(root,{recursive:true,force:true});}
 });

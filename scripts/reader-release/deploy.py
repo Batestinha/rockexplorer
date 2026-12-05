@@ -85,6 +85,73 @@ def json_file(path, expected=None):
     return json.loads(checked(path, expected))
 
 
+BROWSER_LIMIT = 2 * 1024 * 1024
+BROWSER_MARKED = "browser/report.json"
+BROWSER_PENDING = "pending-source-browser/report.json"
+
+
+def browser_specs(receipt):
+    """Use both admitted package pins, not a caller-declared release mode."""
+    pins = receipt["pins"]
+    version = pins["rockdev"]["version"]
+    require(version == pins["rockdb"]["version"], "browser package versions differ")
+    match(r"[0-9]+\.[0-9]+\.[0-9]+(?:[-+][0-9A-Za-z.-]+)?", version, "invalid browser package version")
+    major, minor = map(int, version.split(".")[:2])
+    digest = match(DIGEST, pins["rockdev"]["sha256"], "invalid browser package digest")
+    require(digest == pins["rockdb"]["sha256"], "browser package digests differ")
+    specs = {BROWSER_MARKED: receipt["browser"]}
+    if major > 2 or major == 2 and minor >= 15:
+        require("pendingSourceAssessmentBrowser" in receipt, "missing independent pending-source browser receipt")
+        specs[BROWSER_PENDING] = receipt["pendingSourceAssessmentBrowser"]
+    else:
+        require("pendingSourceAssessmentBrowser" not in receipt, "unexpected pending-source browser receipt")
+    for spec in specs.values():
+        require(set(spec) == {"sha256", "bytes"} and type(spec["bytes"]) is int and 0 < spec["bytes"] <= BROWSER_LIMIT,
+                "invalid bounded browser report")
+        match(DIGEST, spec["sha256"], "invalid browser report digest")
+    require(len({spec["sha256"] for spec in specs.values()}) == len(specs), "browser reports must be independent")
+    return version, digest, specs
+
+
+def browser_report(raw, spec, name):
+    require(len(raw) == spec["bytes"] and hashlib.sha256(raw).hexdigest() == spec["sha256"],
+            "browser report bytes differ from accepted seal")
+    data = json.loads(raw)
+    cases = data["cases"]
+    require(data["fixtureErrors"] == [] and len(cases) == 4 and
+            all(case["passed"] is True for case in cases) and
+            {case["name"] for case in cases} ==
+            {f"chromium-{app}-{view}" for app in ("rockdb", "rockdev") for view in ("desktop", "mobile")},
+            "missing accepted browser results")
+    for case in cases:
+        key, yes, no = ("markedRecord", ("cliffPin", "markedPlacement", "hiddenLegacy", "verifiedPhoto"), ("routePin",)) if name == BROWSER_MARKED else (
+            "pendingAssessments", ("verifiedPhoto", "guideMapsPending", "independentGuideMaps", "parking"),
+            ("cliffPin", "routePin", "adjacentLocationPending"))
+        controls = case.get(key, {})
+        require(all(controls.get(k) is True for k in yes) and all(controls.get(k) is False for k in no),
+                "browser report case has wrong or missing independent controls")
+
+
+def browser_qualification(path, expected):
+    path = absolute(path)
+    receipt = json_file(path, expected)
+    require(receipt["format"] == "rocksuite.reader-release.v1", "unknown hosted receipt")
+    version, digest, specs = browser_specs(receipt)
+    for name, spec in specs.items():
+        browser_report(checked(absolute(path.parent / name), spec["sha256"], BROWSER_LIMIT), spec, name)
+    return {"receipt": str(path), "receiptSha256": expected, "packageVersion": version,
+            "packageSha256": digest, "reports": specs}
+
+
+def verify_plan_browser(plan):
+    proof = plan.get("browserQualification")
+    require(isinstance(proof, dict), "missing browser qualification on approved plan")
+    require(browser_qualification(proof["receipt"], plan["receiptSha256"]) == proof and
+            proof["packageSha256"] == plan["packageSha256"] and
+            json_file(absolute(proof["receipt"]), plan["receiptSha256"])["sources"] == plan["sources"],
+            "approved plan browser qualification changed")
+    return proof
+
 def write_new(path, data):
     with open(path, "xb") as output:
         os.chmod(path, 0o600)
@@ -186,11 +253,7 @@ def prepare(args):
     receipt = json_file(artifacts / "receipt.json", config["receiptSha256"])
     require(receipt["format"] == "rocksuite.reader-release.v1", "unknown hosted receipt")
     require(receipt["run"]["id"] == config["runId"] and receipt["run"]["attempt"] == config["attempt"], "hosted run differs")
-    browser = json_file(artifacts / "browser/report.json", receipt["browser"]["sha256"])
-    require(not browser["fixtureErrors"] and len(browser["cases"]) == 4 and
-            {case["name"] for case in browser["cases"] if case["passed"]} ==
-            {f"chromium-{app}-{view}" for app in ("rockdb", "rockdev") for view in ("desktop", "mobile")},
-            "missing accepted browser results")
+    browser = browser_qualification(artifacts / "receipt.json", config["receiptSha256"])
     prefixes = config["outputRepositories"]
     bases = config["bases"]
     require(set(prefixes) == set(bases) == set(ROLES), "expected exact six role images")
@@ -272,6 +335,7 @@ def prepare(args):
         commands[role] = command + [str(contents)]
     write_json(out / "build-plan.json", {"commands": commands, "tags": tags, "bases": bases, "sources": receipt["sources"],
         "receiptSha256": config["receiptSha256"], "packageSha256": package_sha, "overlays": overlays,
+        "browserQualification": browser,
         "contextFiles": context_files, "repos": {k:str(v) for k,v in repos.items()}})
 
 
@@ -388,6 +452,7 @@ def prior_build_attempt(root, plan, role, approved):
 def amend_linked(args):
     root, out = absolute(args.plan), absolute(args.output)
     plan = json_file(root / "build-plan.json", args.approve)
+    verify_plan_browser(plan)
     layout = json_file(absolute(args.inputs), args.approve_inputs)
     base_sha = match(DIGEST, layout["activeReleaseSha256"], "invalid signed baseline digest")
     if not args.offline:
@@ -459,7 +524,7 @@ def amend_linked(args):
     require(all(new_files.get(path) == digest for path, digest in plan["contextFiles"].items()
                 if any(path.startswith(role + "/") for role in LINKED_ROLES)),
             "amended context did not preserve the qualified runtime bytes")
-    amended = {**{key: plan[key] for key in ("sources", "receiptSha256", "packageSha256", "repos")},
+    amended = {**{key: plan[key] for key in ("sources", "receiptSha256", "packageSha256", "repos", "browserQualification")},
                "parentPlanRoot": str(root), "parentPlanSha256": args.approve, "layoutSha256": args.approve_inputs,
                "activeReleaseSha256": base_sha, "completedReceipt": completed, "completedImages": preserved,
                "nativeIntegrity": runtime, "nestedMapPbf": nested_pbf,
@@ -508,6 +573,7 @@ def registry_head(reference):
 def build(args):
     root = absolute(args.plan)
     plan = json_file(root / "build-plan.json", args.approve)
+    verify_plan_browser(plan)
     require(args.role in plan["commands"], "role is outside this build plan")
     guard()
     verify_context(root / "context", plan["contextFiles"])
@@ -692,7 +758,7 @@ def reviewed_linked_plan(root, plan, args):
     require(linked["parentPlanRoot"] == str(root) and linked["parentPlanSha256"] == args.approve and
             linked["layoutSha256"] == hashlib.sha256(checked(absolute(args.inputs))).hexdigest(),
             "linked amendment no longer describes the reviewed release")
-    for key in ("sources", "receiptSha256", "packageSha256", "repos"):
+    for key in ("sources", "receiptSha256", "packageSha256", "repos", "browserQualification"):
         require(linked[key] == plan[key], "linked amendment changed the approved release")
     for key in ("bases", "tags", "overlays"):
         require(linked[key] == {role: plan[key][role] for role in LINKED_ROLES}, "linked role identity changed")
@@ -705,6 +771,7 @@ def reviewed_linked_plan(root, plan, args):
 def stage(args):
     root = absolute(args.plan)
     plan = json_file(root / "build-plan.json", args.approve)
+    verify_plan_browser(plan)
     layout = json_file(absolute(args.inputs))
     require(set(layout) == {"activeReleaseSha256", "projects"} and set(layout["projects"]) == {"rockdb", "rockdev"},
             "expected one active release and both Compose projects")
@@ -783,7 +850,7 @@ def stage(args):
     readback = {"format": "rocksuite.signed-reader-candidate.v1", "activeReleaseSha256": base_sha, "projects": projects,
         "before": plan["bases"], "after": images, "sources": plan["sources"], "packageSha256": plan["packageSha256"],
         "nativeIntegrity": hashes, "imageEvidenceSha256": hashlib.sha256(checked(root / "candidate-image-readback.json")).hexdigest(),
-        "buildPlanSha256": args.approve}
+        "buildPlanSha256": args.approve, "browserQualification": plan["browserQualification"]}
     if amendment is not None:
         readback["linkedPlanSha256"] = args.approve_amended
     write_json(root / "signed-handoff.json", readback, reuse=True)

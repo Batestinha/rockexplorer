@@ -44,6 +44,61 @@ async function directPath(filename, kind) {
   return filename;
 }
 
+const MARKED_BROWSER='browser/report.json';
+const PENDING_BROWSER='pending-source-browser/report.json';
+const browserNames=Services.flatMap(app=>['desktop','mobile'].map(view=>`chromium-${app}-${view}`)).sort();
+
+function browserReport(report, name) {
+  assert.deepEqual(report.fixtureErrors,[]);
+  assert.deepEqual(report.cases.map(c=>c.name).sort(),browserNames);
+  for(const entry of report.cases){
+    assert.equal(entry.passed,true);
+    const [key,yes,no]=name===MARKED_BROWSER?
+      ['markedRecord',['cliffPin','markedPlacement','hiddenLegacy','verifiedPhoto'],['routePin']]:
+      ['pendingAssessments',['verifiedPhoto','guideMapsPending','independentGuideMaps','parking'],
+       ['cliffPin','routePin','adjacentLocationPending']];
+    assert.ok(entry[key],'Browser report case has wrong or missing independent controls');
+    for(const value of yes)assert.equal(entry[key][value],true,'Missing successful browser control');
+    for(const value of no)assert.equal(entry[key][value],false,'Failed negative browser control');
+  }
+}
+
+/** Reopen the exact host-staged Actions receipt and each independent report.
+ * This is called before signing and again before stage/activation. A rollback
+ * must not require the proposed candidate's report to still be present. */
+export async function verifyBrowserQualification(proof, {sources,packageSha256}) {
+  assert.ok(proof,'Missing browser qualification on approved handoff');
+  shape(proof,['receipt','receiptSha256','packageVersion','packageSha256','reports']);
+  const path=await directPath(proof.receipt);
+  const receipt=await exactJson(path,proof.receiptSha256);
+  assert.equal(receipt.format,'rocksuite.reader-release.v1');
+  assert.deepEqual(receipt.sources,sources,'Hosted source identity differs');
+  const version=receipt.pins.rockdev.version;
+  assert.match(version,/^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/u);
+  assert.equal(version,receipt.pins.rockdb.version);
+  assert.equal(version,proof.packageVersion);
+  assert.match(packageSha256,Sha);
+  assert.equal(packageSha256,receipt.pins.rockdb.sha256);
+  assert.equal(packageSha256,receipt.pins.rockdev.sha256);
+  assert.equal(packageSha256,proof.packageSha256);
+  const [major,minor]=version.split('.').map(Number),requiresPending=major>2||(major===2&&minor>=15);
+  const expected={[MARKED_BROWSER]:receipt.browser};
+  if(requiresPending){
+    assert.ok(receipt.pendingSourceAssessmentBrowser,'Missing independent pending-source browser receipt');
+    expected[PENDING_BROWSER]=receipt.pendingSourceAssessmentBrowser;
+  }else assert.ok(!Object.hasOwn(receipt,'pendingSourceAssessmentBrowser'),'Unexpected pending-source browser receipt');
+  assert.deepEqual(proof.reports,expected);
+  assert.equal(new Set(Object.values(expected).map(s=>s.sha256)).size,Object.keys(expected).length,'Browser reports must be independent');
+  for(const [name,spec] of Object.entries(expected)){
+    shape(spec,['sha256','bytes']);
+    assert.ok(Number.isSafeInteger(spec.bytes)&&spec.bytes>0&&spec.bytes<=2*1024*1024);
+    const bytes=await exactBytes(await directPath(join(dirname(path),name)),spec.sha256,2*1024*1024);
+    assert.equal(bytes.length,spec.bytes,'Browser report length differs');
+    browserReport(JSON.parse(bytes),name);
+  }
+  return proof;
+}
+
 async function privateDirectory(directory) {
   await directPath(directory);
   const stat = await lstat(directory);
@@ -153,6 +208,7 @@ async function plan(argv) {
   const evidence = await exactJson(await directPath(options['--tool-receipt']), options['--approve-tools']);
   const stock = await toolchain(evidence.toolSha256);
   const handoff = await exactJson(await directPath(options['--handoff']), options['--approve']);
+  const browserQualification=await verifyBrowserQualification(handoff.browserQualification,handoff);
   const profile = stock.validateHostProfile(await exactJson(Profile));
   const sourcesRoot = await directPath(options['--sources-root']);
   const priorSha = handoff.activeReleaseSha256;
@@ -170,7 +226,8 @@ async function plan(argv) {
   const witness = {format:'rocksuite.signed-reader-plan.v1', priorSha, previousRelease,
     candidateSha:hash(await exactBytes(release)), release, sourcesRoot,
     hostProfileSha256:stock.jsonSha256(profile), toolSha256:evidence.toolSha256,
-    projects:handoff.projects, nativeIntegrity:handoff.nativeIntegrity, handoffSha256:options['--approve']};
+    projects:handoff.projects, nativeIntegrity:handoff.nativeIntegrity, handoffSha256:options['--approve'],
+    browserQualification, sources:handoff.sources, packageSha256:handoff.packageSha256};
   const receipt = join(root,'reader-cutover.json');
   await writeFile(receipt, stock.canonicalJson(witness)+'\n', {mode:0o600, flag:'wx'});
   console.log(JSON.stringify({receipt, sha256:hash(await exactBytes(receipt)), candidateSha:witness.candidateSha, priorSha}));
@@ -181,6 +238,7 @@ async function run(operation, argv) {
   const filename = await directPath(options['--plan']);
   const receipt = await exactJson(filename, options['--approve']);
   assert.equal(receipt.format, 'rocksuite.signed-reader-plan.v1');
+  if(operation!=='rollback')await verifyBrowserQualification(receipt.browserQualification,receipt);
   await privateDirectory(dirname(filename));
   const stock = await toolchain(receipt.toolSha256);
   const profile = stock.validateHostProfile(await exactJson(Profile));

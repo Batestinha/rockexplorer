@@ -137,3 +137,28 @@ These wrappers invoke the installed CLI's normal `stage-release` / `activate-rel
 RockDB's operator image supplies the source-bound dormant migration/reconciliation tooling. RockDev's active `drawing-revision-producer` and dormant heavy `drawpile-export-worker` share the verified export image. A normal core reload does not start the dormant operations. The independent Drawpile outbox retains its original image and configuration. Run the stock `verify-containers` command for both apps after cutover, and retain the guarded cutover receipt, exact running digests, and application and browser probes. Example health probes are RockDB API `3340/health/ready`, RockDB web `3341/health/live`, RockDev web `3330/`, RockDev API internal `3300/health/ready`, and Drawpile revision producer internal `3412/healthz`.
 
 Keep marked delivery disabled until both compatible readers and the owner pass production acceptance. For rollback after marked data exists, stop new marked delivery and confirm the owner's compatibility projection for already published values before restoring an older public reader.
+
+### Rules 9 reader releases (shared package 2.15 and later)
+
+Use the six-role release operator, not an older five-role or marked-only
+workflow. The immutable Actions receipt must pin the same package version and
+digest for both applications. For 2.15 and later it must independently seal
+both browser/report.json (marked placement) and
+pending-source-browser/report.json (pending location and sector maps). Each
+report has its own exact digest and length and four successful desktop/mobile
+application cases, including separate positive and negative controls. A crossed,
+duplicated or missing report, mismatched package pins or wrong source fails
+closed. The genuine 2.14 marked-only receipt still qualifies through this
+operator with its original separate browser report.
+
+Keep the extracted receipt and both accepted report files at their reviewed
+direct paths until activation is completed. Ingress, source checkout,
+preparation, linked and registry-rebased packaging, signed handoff, release
+planning and final stage/activation reopen these bytes and carry the common
+browserQualification witness. The signed plan size remains bounded. A prior
+unversioned build-plan or handoff cannot bypass the new check: reuse its
+immutable artifact receipt with the new preparation, rather than editing old
+evidence. Rollback to the earlier signed release remains possible using the
+stock rollback path even if the candidate's browser artifacts are no longer
+available. Neither this qualification nor the app release enables an owner
+write capability.

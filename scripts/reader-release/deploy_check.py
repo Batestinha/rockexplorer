@@ -66,7 +66,8 @@ class DeploymentChecks(unittest.TestCase):
             (artifacts / 'browser').mkdir()
             report = artifacts / 'browser/report.json'
             deploy.write_json(report, {'fixtureErrors': [], 'cases': [
-                {'name': f'chromium-{app}-{view}', 'passed': True}
+                {'name': f'chromium-{app}-{view}', 'passed': True,'markedRecord':{
+                    'cliffPin':True,'routePin':False,'markedPlacement':True,'hiddenLegacy':True,'verifiedPhoto':True}}
                 for app in ('rockdb', 'rockdev') for view in ('desktop', 'mobile')
             ]})
             overlays = []
@@ -86,8 +87,8 @@ class DeploymentChecks(unittest.TestCase):
             package_sha = '1' * 64
             receipt = artifacts / 'receipt.json'
             deploy.write_json(receipt, {'format': 'rocksuite.reader-release.v1', 'sources': source, 'run': run,
-                'browser': {'sha256': hashlib.sha256(report.read_bytes()).hexdigest()},
-                'pins': {app: {'sha256': package_sha} for app in ('rockdb', 'rockdev')},
+                'browser': {'sha256': hashlib.sha256(report.read_bytes()).hexdigest(),'bytes':report.stat().st_size},
+                'pins': {app: {'sha256': package_sha,'version':'2.14.0'} for app in ('rockdb', 'rockdev')},
                 'publicBuildInputs': {'VITE_ROCKDEV_MERGIN_URL': 'https://rockdevmap.topomare.de/projects/topomare/rockdev'},
                 'overlays': overlays})
             output_repos = {name: '169.254.74.1:5055/topomare/reader-fixture-' + name for name in deploy.ROLES}
