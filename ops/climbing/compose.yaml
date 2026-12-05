@@ -67,6 +67,10 @@ services:
       CLIMBING_OBSOLETE_RECORDS: ${CLIMBING_OBSOLETE_RECORDS:-off}
       # Unverified readings (2.6.0): off until every reader runs 2.6.0; on:readers-checked:<who>@<time> (unverified-readings.ts).
       CLIMBING_UNVERIFIED_READINGS: ${CLIMBING_UNVERIFIED_READINGS:-off}
+      # Rules 8 writers. Enable each only after the owner, RockDB, RockDev and Rockingest reader checks.
+      CLIMBING_PENDING_SOURCE_LINES: ${CLIMBING_PENDING_SOURCE_LINES:-off}
+      CLIMBING_MARKED_CLIFF_PLACEMENT: ${CLIMBING_MARKED_CLIFF_PLACEMENT:-off}
+      CLIMBING_MARKED_PUBLIC_REVIEW: ${CLIMBING_MARKED_PUBLIC_REVIEW:-off}
       # Drawn parkings (2.6.6/2.6.7): off until every reader (both apps, Rockingest's bundle) accepts GUIDE_SKETCH (sketch-parkings.ts).
       CLIMBING_SKETCH_PARKINGS: ${CLIMBING_SKETCH_PARKINGS:-off}
       CLIMBING_VIEW_CHILD_DETAILS: ${CLIMBING_VIEW_CHILD_DETAILS:-off}

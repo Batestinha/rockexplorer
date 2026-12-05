@@ -25,6 +25,7 @@ import {startOutlineReconciler} from './outline-reconciler.js';
 import {startApproachTerminals,startApproachDerivations} from './approach-terminal-schedule.js';
 import {terrainFromEnvironment} from './terrain-sampler.js';
 import {approachDerivationsEnabled} from './approach-derivations.js';
+import {setRecordViewNameVerification} from '../../../dist/climbing/explorer.js';
 
 const Provider=z.object({origin:z.string().url(),token:z.string().min(32).max(4096)}).strict();
 const SourceConfiguration=z.object({clients:ProducerClientsSchema,providers:z.object({rockingest:Provider,rockdev:Provider,archive:Provider}).strict()}).strict();
@@ -45,6 +46,8 @@ try{
   applyViewChildDetails(process.env);
   // Record views say whether each record is placed on the map only once every reader runs 2.9.0 (view-location.ts).
   applyViewLocation(process.env);
+  const markedPublicReview=partialPublicationEnabled(process.env,'CLIMBING_MARKED_PUBLIC_REVIEW');
+  setRecordViewNameVerification(markedPublicReview);
   // Approaches name the rocks they reach only once every reader runs 2.10.0 (approach-rocks-gate.ts).
   const approachRocks=applyApproachRocks(process.env);
   // Route stubs are answered only once every reader runs 2.11.0 (route-stubs-gate.ts).
@@ -90,7 +93,7 @@ try{
       new ApproachLedgerVerification(evidenceLedger,approachNetwork),{unverifiedReadings:unverifiedReadingsEnabled(process.env),sketchParkings,guideDrawings:guideDrawingsEnabled(process.env),documentaryPhotos:documentaryPhotosEnabled(process.env),approachPassages,approachRocks,
         pendingSourceLines:partialPublicationEnabled(process.env,'CLIMBING_PENDING_SOURCE_LINES'),
         markedCliffPlacement:partialPublicationEnabled(process.env,'CLIMBING_MARKED_CLIFF_PLACEMENT'),
-        markedPublicReview:partialPublicationEnabled(process.env,'CLIMBING_MARKED_PUBLIC_REVIEW')}),
+        markedPublicReview}),
     // Rockingest-fed gyms: the producer seals each venue on its climb seal endpoint; sources are retained archive copies.
     facilityIntake:new FacilityLedger(pool,store,new HttpFacilityProof({rockingest:sources.providers.rockingest,archive:sources.providers.archive},
       new PlatformSourceApproval(platformOrigin,platformToken)))});

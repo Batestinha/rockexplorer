@@ -3,7 +3,7 @@ import {GuideWalkSchema,type GuideWalk} from './guide-walk.js';
 import {z} from 'zod';
 import {ClimbingRecordSchema,MediaReferenceSchema,RecordIdSchema,ClimbingKindSchema,type ClimbingRecord} from './model.js';
 import {RopedClimbSchema} from './roped-model.js';
-import {VerificationSchema,type Verification} from './unverified.js';
+import {DisplayNameVerificationSchema,VerificationSchema,type Verification} from './unverified.js';
 import {CharacteristicMutationValueSchema} from './characteristics.js';
 import {EquipmentConditionSchema} from './record-information.js';
 
@@ -16,7 +16,7 @@ export const ClimbCountsSchema=z.object({climbs:z.number().int().nonnegative(),p
  * neither application resolves grades, kinds, ancestry, topo proof or counts. */
 export type RecordViewV2={
   contract:'rocksuite.record-view.v2';record:ClimbingRecord;media:ClimbingRecord['media'];
-  ancestors:{id:string;name:string;kind:ClimbingRecord['kind']}[];
+  ancestors:{id:string;name:string;kind:ClimbingRecord['kind'];verification?:Verification|undefined}[];
   counts:z.infer<typeof ClimbCountsSchema>;credits:{label:string;url?:string|undefined}[];
   /** Whether anything places the record on the map (2.9.0; the owner sends it with CLIMBING_VIEW_LOCATION on). False reads
    * "Por localizar". */
@@ -42,7 +42,8 @@ export type RecordViewV2={
 // types, not repeated expansions of every nested Zod field in each API shape.
 export const RecordViewV2Schema:z.ZodType<RecordViewV2,z.ZodTypeDef,unknown>=z.object({contract:z.literal('rocksuite.record-view.v2'),
   record:ClimbingRecordSchema,media:z.array(MediaReferenceSchema),
-  ancestors:z.array(z.object({id:RecordIdSchema,name:z.string(),kind:ClimbingKindSchema}).strict()).max(35),
+  ancestors:z.array(z.object({id:RecordIdSchema,name:z.string(),kind:ClimbingKindSchema,
+    verification:DisplayNameVerificationSchema.optional()}).strict()).max(35),
   counts:ClimbCountsSchema,
   located:z.boolean().optional(),
   credits:z.array(z.object({label:z.string(),url:z.string().url().optional()}).strict()).max(4096),

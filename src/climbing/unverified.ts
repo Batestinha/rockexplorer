@@ -140,6 +140,10 @@ export function fieldVerification(record:{verification?:Verification|undefined}|
   return record?.verification?.unverified.find(entry=>entry.field===field&&entry.key===key);
 }
 
+/** The mark for the only source value an ancestry label can display. */
+export const DisplayNameVerificationSchema=z.object({unverified:z.array(VerificationEntrySchema.refine(entry=>
+  entry.field==='name'||entry.field==='printedLabel','Expected the shown name or printed label mark')).length(1)}).strict();
+
 /** SHA-256 of a string's UTF-8 bytes, as lowercase hex. Synchronous and dependency-free, so the browser and the owner
  * compute the same confirmation hash. */
 export function sha256Hex(text:string):string{

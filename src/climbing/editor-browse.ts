@@ -8,7 +8,7 @@ import {ClimbingExplorerIndex,shownGrade} from './explorer.js';
 import {climbingRecordName,RecordIdSchema,type ClimbingRecord} from './model.js';
 import {CharacteristicReadValueSchema,type CharacteristicReadValue} from './characteristics.js';
 import {ADDITIONAL_CHARACTERISTIC_SCHEMAS} from './characteristic-details.js';
-import {VerificationSchema} from './unverified.js';
+import {DisplayNameVerificationSchema,VerificationSchema} from './unverified.js';
 import {CharacteristicFilterQueryParameterV2Schema,matchesCharacteristicPath,type CharacteristicFilterValue} from './characteristic-filters.js';
 
 /** Presentation of the shared records in the existing editor inventory. Photo
@@ -17,7 +17,8 @@ import {CharacteristicFilterQueryParameterV2Schema,matchesCharacteristicPath,typ
 const NodeId=z.string().min(1).max(1040).regex(/^(?:place|photo|problem|candidate|landmark):[^\s\x00-\x1f\x7f]+$|^branch:(?:ungrouped|candidates)$/u);
 export const ClimbingEditorBrowseKindSchema=z.enum(['REGION','AREA','SECTOR','BOULDER','SEARCH_AREA','PHOTO','PROBLEM','CLIFF','ROUTE','PITCH','CLIMBING_FACILITY','CANDIDATE','LANDMARK','BRANCH']);
 const Kinds=ClimbingEditorBrowseKindSchema;
-export const ClimbingEditorBrowsePathPartSchema=z.object({nodeId:NodeId,name:z.string(),kind:Kinds}).strict();
+export const ClimbingEditorBrowsePathPartSchema=z.object({nodeId:NodeId,name:z.string(),kind:Kinds,
+  verification:DisplayNameVerificationSchema.optional()}).strict();
 const PathPart=ClimbingEditorBrowsePathPartSchema;
 export const ClimbingEditorBrowseQuerySchema=z.object({
   mode:z.enum(['TREE','FLAT']).default('TREE'),records:z.enum(['ALL','PLACES','CANDIDATES']).optional(),
@@ -94,7 +95,10 @@ export class ClimbingEditorBrowseIndex{
     for(const record of index.records.values()){
       if(record.kind==='PATH_SEGMENT'||record.kind==='PARKING'||record.kind==='APPROACH')continue;
       const item=index.item(record.id)!,lineage=item.path.map(p=>index.records.get(p.id)!);
-      const path=lineage.map(r=>({nodeId:identity(r),name:climbingRecordName(r),kind:kind(r)}));
+      const path:Node['path']=item.path.map(({id,name,verification})=>{
+        const r=index.records.get(id)!;
+        return {nodeId:identity(r),name,kind:kind(r),...(verification?{verification}:{})};
+      });
       if(lineage[0]?.kind!=='REGION')path.unshift({nodeId:'branch:ungrouped',name:'Ungrouped',kind:'BRANCH'});
       const mapRecord=isClimb(record.kind)?(record.climb?.rockId?index.records.get(record.climb.rockId):undefined)??lineage.slice(0,-1).filter(r=>!isClimb(r.kind)).at(-1):record;
       const node:Node={nodeId:identity(record),parentNodeId:path.at(-2)?.nodeId??null,kind:kind(record),name:climbingRecordName(record),path,

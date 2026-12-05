@@ -1,9 +1,10 @@
 import {randomUUID} from 'node:crypto';
 import {expect,describe,it} from 'vitest';
 import {ClimbRulesRefusal,isClimbComplete,sourceContextReference,validateCurrentClimbDelivery,type RockSuiteClimbDelivery} from '../src/climbing/climb-delivery.js';
-import {ClimbingEditorBrowseIndex} from '../src/climbing/editor-browse.js';
-import {ClimbingExplorerIndex} from '../src/climbing/explorer.js';
+import {ClimbingEditorBrowseIndex,ClimbingEditorBrowsePathPartSchema} from '../src/climbing/editor-browse.js';
+import {ClimbingExplorerIndex,ClimbingExplorerItemSchema,recordViewNameProjection,setRecordViewNameVerification} from '../src/climbing/explorer.js';
 import {ClimbingRecordSchema} from '../src/climbing/model.js';
+import {RecordViewV2Schema} from '../src/climbing/record-view.js';
 import {emptyRopedClimb,emptyRouteStructure} from '../src/climbing/roped-model.js';
 import {pendingSourceLine,publishedMedia,remainingClimbProcessing} from '../src/climbing/published-media.js';
 import {acceptReview,applyDeliveredClaim,confirmRecord,contribute,editRecord,markedReviewUpdateIssue,newHumanRecord,newSourceRecord,
@@ -130,6 +131,43 @@ describe('rules 8 source-bound pending line',()=>{
     if(sector.fields.container!.guideMaps.status!=='ABSENT')throw Error('Fixture');
     sector.fields.container!.guideMaps.assessment.sourceSha256=digest;
     refused(attempt,'container_map_absence_unverified');
+  });
+});
+
+describe('displayed names and verification in ancestry',()=>{
+  it('carries only the displayed marked field across all path shapes and preserves legacy strict wire safely',()=>{
+    const p=uncertainCliff(),wall=rock(p),climb=primary(p);
+    const rows=p.records.map(row=>newSourceRecord(row.id,contribution(p,row)).record);
+    const prior=rows.find(row=>row.id===wall.id)!;
+    const label='Published name';
+    const mark=(field:'name'|'printedLabel'|'description')=>({field,reason:'DOUBTFUL' as const,sourceIds:['source-a'],since,note:'Faded text'});
+    const views=(record:typeof prior)=>{
+      const graph=new ClimbingExplorerIndex(rows.map(r=>({record:r.id===record.id?record:r,updatedAt:since})),new Map(),'1');
+      const item=ClimbingExplorerItemSchema.parse(graph.item(climb.id));
+      const node=new ClimbingEditorBrowseIndex(graph).nodes({mode:'FLAT',q:''}).find(n=>n.problemId===climb.id)!;
+      return [RecordViewV2Schema.parse(item.view).ancestors.find(r=>r.id===wall.id)!,
+        item.path.find(r=>r.id===wall.id)!,
+        ClimbingEditorBrowsePathPartSchema.parse(node.path.find(r=>r.nodeId==='place:'+wall.id))];
+    };
+    const wallRecord=ClimbingRecordSchema.parse({...prior,name:label,printedLabel:'7',description:'Source description',
+      verification:{unverified:[mark('name'),mark('description')]}});
+    const legacy=recordViewNameProjection();
+    expect(views(wallRecord).every(row=>row.name==='Unnamed cliff · 7'&&!row.verification)).toBe(true);
+    const pending=ClimbingRecordSchema.parse({...wallRecord,review:'MARKED_PENDING'});
+    expect(views(pending).every(row=>row.name===label&&row.verification?.unverified[0]?.field==='name')).toBe(true);
+    setRecordViewNameVerification(true);
+    try{
+      expect(recordViewNameProjection()).not.toBe(legacy);
+      for(const row of views(wallRecord))expect(row).toMatchObject({name:label,verification:{unverified:[mark('name')]}});
+      const numbered={...wallRecord,name:'',verification:{unverified:[mark('printedLabel'),mark('description')]}};
+      for(const row of views(numbered))expect(row).toMatchObject({
+        name:'Unnamed cliff · 7',verification:{unverified:[mark('printedLabel')]}});
+      const confirmed={...wallRecord,verification:{unverified:[mark('description')]}};
+      for(const row of views(confirmed)){
+        expect(row.name).toBe(label);
+        expect(row.verification).toBeUndefined();
+      }
+    } finally {setRecordViewNameVerification(false);}
   });
 });
 

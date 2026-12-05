@@ -21,7 +21,7 @@
     "rockexplorer.rocksuite_facility_contribution_v1.schema.json": "09ca431ac43736db205796f4e53c82d215271ab96c7d92354b649031ba0c8caa",
     "rockexplorer.rocksuite_facility_receipt_v1.schema.json": "737ce8cc5357d824e79de8666e99e79c23b07f85c736362f17d5e8cc315adb1b",
     "rockexplorer.rocksuite_facility_seal_v1.schema.json": "43f1612763686ea944fd236ea6817700b3045f4226a60445178735a5ff0b5357",
-    "rockexplorer.rocksuite_record_view_v2.schema.json": "6f27d6dbf7e9f7be705cbc6f0d678838f40d326d5bfbee66fec322c4fc25fb4f",
+    "rockexplorer.rocksuite_record_view_v2.schema.json": "7c8b61af34a2c611b6d1874253d0ed526f6fadc00e48ed9d9ea307dfaa154d92",
     "rockexplorer.rocksuite_editor_command_v2.schema.json": "c65173aada1cae38f7a4ab655bd0f8b80cee5e9e9718cfb935537b902eb99f1d",
     "rockexplorer.rocksuite_community_vote_v1.schema.json": "d241facebb327e55b4c161f47dd03e4bbbd730e01eceb85dab954f3ab9a3a022",
     "rockexplorer.rocksuite_consensus_history_v1.schema.json": "9741e7a2ba0f2e0ac4499955a5ede46fc06e4386da325384dbde9e405b02ef9c",

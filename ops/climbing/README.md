@@ -34,6 +34,24 @@ private configuration backup and activation receipt under the host release owner
 After activation, rollback must preserve core changes made since that boundary;
 switching to stale legacy writers would lose those accepted changes.
 
+For Rules 8, deploy the same reader-capable shared artifact on the owner,
+RockDB Catalog and viewer, RockDev detail, browse, replica and offline
+readers, and the Rockingest assembler before permitting new writes. Check both
+apps show only the exact marked label and reason on record, ancestry and map
+paths, and preserve independently verified drawings on different source
+photographs. Retain the reader and application qualification receipts.
+
+`CLIMBING_PENDING_SOURCE_LINES`, `CLIMBING_MARKED_CLIFF_PLACEMENT` and
+`CLIMBING_MARKED_PUBLIC_REVIEW` default to `off`. Enable each separately with
+`on:readers-checked:<receipt>`. The marked capabilities also require
+`CLIMBING_UNVERIFIED_READINGS`. Check the effective booleans on the authenticated
+`GET /v1/climbing/climb-delivery-capabilities` producer route before exercising
+the corresponding producer. To stop new writes, turn the corresponding owner
+gate back off and disable producer admission. Already accepted records and
+exact receipt replays remain available, so keep the reader-capable images.
+Resolve or withdraw accepted pending assertions through the ordinary owner
+workflow before restoring an older strict reader.
+
 `operator.js repair-source-access <mutation-uuid>` previews a bounded replay of
 retained parking and approach facts. Passing the returned plan SHA-256 as the
 next argument applies that exact snapshot through the owner store and change

@@ -143,7 +143,12 @@ export const ClimbingCommandSchema=z.discriminatedUnion('operation',[
   PositionCommandSchema,StageCommandSchema,GeometryCommandSchema,ReparentCommandSchema,RadiusCommandSchema,CreatePlaceCommandSchema,
   ProblemLifecycleCommandSchema,PhotoOrderCommandSchema,
 ]);
-export const ClimbingCommandBatchSchema=z.object({mutationId:z.string().uuid(),reason:z.string().max(2000).optional(),commands:z.array(ClimbingCommandSchema).min(1).max(101)}).strict()
+// Keep the full input, output and ZodEffects shape without expanding the entire record through every command in the declaration.
+type ClimbingCommandBatchObject=z.ZodObject<{
+  mutationId:z.ZodString;reason:z.ZodOptional<z.ZodString>;commands:z.ZodArray<typeof ClimbingCommandSchema>;
+},'strict'>;
+export const ClimbingCommandBatchSchema:z.ZodEffects<ClimbingCommandBatchObject>=z.object({
+  mutationId:z.string().uuid(),reason:z.string().max(2000).optional(),commands:z.array(ClimbingCommandSchema).min(1).max(101)}).strict()
   .refine(batch=>new Set(batch.commands.map(command=>command.operation==='CREATE'?command.record.id:command.id)).size===batch.commands.length,
     'A batch changes each identity once');
 export type ClimbingCommandBatch=z.infer<typeof ClimbingCommandBatchSchema>;
