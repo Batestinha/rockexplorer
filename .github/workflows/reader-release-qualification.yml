@@ -86,6 +86,7 @@ jobs:
           npm run typecheck
           npm run test:release-policies
           npm --workspace @topomare/rockdev-web run test -- --maxWorkers=1 test/unified-browse.test.ts test/place-inventory-model.test.ts
+          npm --workspace @topomare/rockdev-web run test -- --maxWorkers=1 test/legacy-owner-search.test.tsx
       - name: Exercise RockDev's Climbing reader and both Drawpile revision entry paths
         working-directory: rockdev
         env:
@@ -115,7 +116,7 @@ jobs:
           npm run production:validate:test
           npm run test:production-release
           npm exec -- vitest run --maxWorkers=1 services/api/test/climb-delivery-proxy.test.ts services/api/test/climbing-explorer.test.ts services/api/test/guidebook.test.ts apps/catalog-web/test/unverified-readings.test.ts
-          if test -f apps/catalog-web/test/source-assessment-reader.test.ts; then npm exec -- vitest run --maxWorkers=1 apps/catalog-web/test/source-assessment-reader.test.ts; fi
+          npm exec -- vitest run --maxWorkers=1 apps/catalog-web/test/source-assessment-reader.test.ts
           NODE_ENV=production npm run build
           NODE_ENV=production npm exec --workspace @topomare/rockdb-web -- vite build --config vite.guidebook-map.config.ts
           NODE_ENV=production npm exec -- tsc -p scripts/tsconfig.operator.json
