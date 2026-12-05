@@ -2,12 +2,14 @@
 """Stage and operate the reviewed RockSuite reader overlays from exact hosted bytes."""
 import argparse
 import hashlib
+import http.client
 import json
 import os
 from pathlib import Path, PurePosixPath
 import re
 import shutil
 import stat
+import ssl
 import signal
 import subprocess
 import tarfile
@@ -283,6 +285,27 @@ def verify_context(directory, expected):
     require(actual == expected, "build context changed after the plan was reviewed")
 
 
+def registry_head(reference):
+    registry = "169.254.74.1"
+    host_port = 5055
+    credentials = Path("/etc/docker/certs.d") / f"{registry}:{host_port}"
+    context = ssl.create_default_context(cafile=str(credentials / "ca.crt"))
+    context.load_cert_chain(str(credentials / "client.cert"), str(credentials / "client.key"))
+    source = reference.split("/", 1)[1]
+    separator = "@" if "@" in source else ":"
+    repository, tag = source.rsplit(separator, 1)
+    require(not any(part in {"", ".", ".."} for part in repository.split("/")), "unsafe registry repository")
+    accept = "application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json, " \
+             "application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.docker.distribution.manifest.v2+json"
+    connection = http.client.HTTPSConnection(registry, host_port, timeout=8, context=context)
+    try:
+        connection.request("HEAD", f"/v2/{repository}/manifests/{tag}", headers={"Accept": accept})
+        response = connection.getresponse()
+        return response.status, response.getheader("Docker-Content-Digest")
+    finally:
+        connection.close()
+
+
 def build(args):
     root = absolute(args.plan)
     plan = json_file(root / "build-plan.json", args.approve)
@@ -292,9 +315,9 @@ def build(args):
     metadata = root / (args.role + ".metadata.json")
     require(not metadata.exists(), "build metadata exists; reconcile the attempted image")
     tag = plan["tags"][args.role]
-    registry = subprocess.run(["docker", "buildx", "imagetools", "inspect", tag], capture_output=True, timeout=30)
-    require(registry.returncode != 0 and re.search(rb"manifest unknown|not found|name unknown", registry.stderr, re.I),
-            "candidate tag exists or registry absence was not proved")
+    base = plan["bases"][args.role]
+    require(registry_head(base) == (200, base.rsplit("@", 1)[1]), "retained base manifest is unavailable")
+    require(registry_head(tag)[0] == 404, "candidate tag exists or registry absence was not proved")
     command = plan["commands"][args.role]
     require(command[:2] == [GUARD, "run"] and ["docker", "buildx", "build", "--builder", "topomare-guarded"] ==
             command[command.index("--") + 1:command.index("--") + 6], "build does not use the guarded shared builder")
@@ -512,7 +535,7 @@ def main():
     action = {"prepare": prepare, "build": build, "stage": stage}[args.operation]
     try:
         action(args)
-    except (ValueError, KeyError, TypeError, subprocess.TimeoutExpired, OSError, tarfile.TarError) as error:
+    except (ValueError, KeyError, TypeError, subprocess.TimeoutExpired, OSError, http.client.HTTPException, tarfile.TarError) as error:
         parser.exit(1, f"reader deployment blocked: {error}\n")
 
 
