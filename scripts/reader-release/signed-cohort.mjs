@@ -47,9 +47,14 @@ async function directPath(filename, kind) {
 const MARKED_BROWSER='browser/report.json';
 const PENDING_BROWSER='pending-source-browser/report.json';
 const GRADE_BROWSER='marked-grade-browser/report.json';
+const DOCUMENTARY_BROWSER='documentary-photo-browser/report.json';
 const requiresGrades=version=>{
   const [,major,minor,patch]=version.match(/^(\d+)\.(\d+)\.(\d+)/u).map(Number);
   return major>2||(major===2&&(minor>15||(minor===15&&patch>=2)));
+};
+const requiresDocumentary=version=>{
+  const [,major,minor,patch]=version.match(/^(\d+)\.(\d+)\.(\d+)/u).map(Number);
+  return major>2||(major===2&&(minor>15||(minor===15&&patch>=3)));
 };
 const browserNames=Services.flatMap(app=>['desktop','mobile'].map(view=>`chromium-${app}-${view}`)).sort();
 
@@ -62,10 +67,12 @@ function browserReport(report, name, version) {
       ['markedRecord',['cliffPin','markedPlacement','hiddenLegacy','verifiedPhoto'],['routePin']]:
       name===PENDING_BROWSER?['pendingAssessments',['verifiedPhoto','guideMapsPending','independentGuideMaps','parking'],
        ['cliffPin','routePin','adjacentLocationPending']]:
-      ['markedGrades',['gradeRead','gradeReason','sourceConversion','markedPitch','verifiedSibling','independentCommunity','markedSourceBaseline','cliffPin'],['routePin']];
+      name===GRADE_BROWSER?['markedGrades',['gradeRead','gradeReason','sourceConversion','markedPitch','verifiedSibling','independentCommunity','markedSourceBaseline','cliffPin'],['routePin']]:
+      ['documentary',['documentaryLabel','credit','accessible','noTopoLegend','noTopoAction','noDocumentaryPending','climbLinePending','verifiedOtherView','withholdsStale','noCliffInheritance','legacyWithoutFlag','legacyPendingUnchanged'],[]];
     assert.ok(entry[key],'Browser report case has wrong or missing independent controls');
     for(const value of yes)assert.equal(entry[key][value],true,'Missing successful browser control');
     for(const value of no)assert.equal(entry[key][value],false,'Failed negative browser control');
+    if(name===DOCUMENTARY_BROWSER){assert.match(entry[key].documentarySha256,/^[a-f0-9]{64}$/u);assert.match(entry[key].documentaryPhoto,/^[a-f0-9-]{36}$/u);}
     if(name===GRADE_BROWSER)assert.equal(entry[key].editor,entry.name.startsWith('chromium-rockdev-')?true:'not_applicable','Missing marked grade editor control');
     if(name===PENDING_BROWSER&&requiresGrades(version)){
       const m=entry[key].mapControl;
@@ -106,6 +113,10 @@ export async function verifyBrowserQualification(proof, {sources,packageSha256})
     assert.ok(receipt.markedGradeBrowser,'Missing independent marked-grade browser receipt');
     expected[GRADE_BROWSER]=receipt.markedGradeBrowser;
   }else assert.ok(!Object.hasOwn(receipt,'markedGradeBrowser'),'Unexpected marked-grade browser receipt');
+  if(requiresDocumentary(version)){
+    assert.ok(receipt.documentaryPhotoBrowser,'Missing independent documentary-photo browser receipt');
+    expected[DOCUMENTARY_BROWSER]=receipt.documentaryPhotoBrowser;
+  }else assert.ok(!Object.hasOwn(receipt,'documentaryPhotoBrowser'),'Unexpected documentary-photo browser receipt');
   assert.deepEqual(proof.reports,expected);
   assert.equal(new Set(Object.values(expected).map(s=>s.sha256)).size,Object.keys(expected).length,'Browser reports must be independent');
   for(const [name,spec] of Object.entries(expected)){

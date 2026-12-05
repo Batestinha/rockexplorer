@@ -158,3 +158,47 @@ test('2.15.2 signed workflow requires sealed grade and positioned map controls',
     }
   } finally{await rm(root,{recursive:true,force:true});}
 });
+
+test('2.15.3 signed workflow requires independent documentary controls',async()=>{
+  const {mkdtemp,mkdir,writeFile,rm}=await import('node:fs/promises');
+  const {tmpdir}=await import('node:os');
+  const {join}=await import('node:path');
+  const {createHash}=await import('node:crypto');
+  const root=await mkdtemp(join(tmpdir(),'signed-grade-check-'));
+  const raw=object=>Buffer.from(JSON.stringify(object));
+  const artifact=bytes=>({bytes:bytes.length,sha256:createHash('sha256').update(bytes).digest('hex')});
+  const sources=fixture().opts.handoff.sources,packageSha256='1'.repeat(64),version='2.15.3';
+  const paths=['browser/report.json','pending-source-browser/report.json','marked-grade-browser/report.json','documentary-photo-browser/report.json'];
+  const keys=['browser','pendingSourceAssessmentBrowser','markedGradeBrowser','documentaryPhotoBrowser'];
+  try{
+    for(const path of paths)await mkdir(join(root,path.split('/')[0]));
+    for(const mode of ['correct','missing-documentary','missing-credit','wrong-photo','crossed','omitted']){
+      const reports=paths.map((_,i)=>({fixtureErrors:[],cases:['rockdb','rockdev'].flatMap(app=>['desktop','mobile'].map(view=>{
+        const result={name:'chromium-'+app+'-'+view,passed:true};
+        if(i===0)result.markedRecord={cliffPin:true,markedPlacement:true,hiddenLegacy:true,verifiedPhoto:true,routePin:false};
+        if(i===1)result.pendingAssessments={verifiedPhoto:true,guideMapsPending:true,independentGuideMaps:true,parking:true,cliffPin:false,routePin:false,adjacentLocationPending:false,mapControl:{finalPointInViewport:true,exactKnownPoint:true,initialPointInViewport:false,centeredToIndependentPoint:true,observations:2,viewport:{width:100,height:200}}};
+        if(i===2)result.markedGrades={gradeRead:true,gradeReason:true,sourceConversion:true,markedPitch:true,verifiedSibling:true,independentCommunity:true,markedSourceBaseline:true,cliffPin:true,routePin:false,editor:app==='rockdev'?true:'not_applicable'};
+        if(i===3)result.documentary={documentaryPhoto:'40000000-0000-4000-8000-000000000074',documentarySha256:'1'.repeat(64),documentaryLabel:true,credit:true,accessible:true,noTopoLegend:true,noTopoAction:true,noDocumentaryPending:true,climbLinePending:true,verifiedOtherView:true,withholdsStale:true,noCliffInheritance:true,legacyWithoutFlag:true,legacyPendingUnchanged:true};
+        return result;
+      }))}));
+      if(mode==='missing-credit')delete reports[3].cases[0].documentary.credit;
+      if(mode==='wrong-photo')reports[3].cases[0].documentary.documentaryPhoto='unknown';
+      
+      if(mode==='crossed')[reports[1],reports[3]]=[reports[3],reports[1]];
+      const receipt={format:'rocksuite.reader-release.v1',sources,pins:{rockdb:{version,sha256:packageSha256},rockdev:{version,sha256:packageSha256}}};
+      for(const [i,path] of paths.entries()){
+        const bytes=raw(reports[i]);receipt[keys[i]]=artifact(bytes);await writeFile(join(root,path),bytes);
+      }
+      if(mode==='missing-documentary')delete receipt.documentaryPhotoBrowser;
+      if(mode==='omitted')await rm(join(root,paths[3]));
+      const data=raw(receipt),path=join(root,'receipt.json');await writeFile(path,data);
+      const proof={receipt:path,receiptSha256:artifact(data).sha256,packageVersion:version,packageSha256,
+        reports:Object.fromEntries(paths.map((p,i)=>[p,receipt[keys[i]]]).filter(([,v])=>v))};
+      if(mode==='correct'){
+        assert.deepEqual(await verifyBrowserQualification(proof,{sources,packageSha256}),proof);
+        await writeFile(join(root,paths[3]),raw(reports[0]));
+        await assert.rejects(verifyBrowserQualification(proof,{sources,packageSha256}),/SHA-256 differs/);
+      } else await assert.rejects(verifyBrowserQualification(proof,{sources,packageSha256}));
+    }
+  } finally{await rm(root,{recursive:true,force:true});}
+});

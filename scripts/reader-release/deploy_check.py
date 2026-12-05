@@ -234,6 +234,19 @@ class DeploymentChecks(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "already completed"):
                 deploy.prior_build_attempt(root, old, role, pin)
 
+class DocumentaryBrowserChecks(unittest.TestCase):
+    def test_documentary_fourth_report_is_required_only_on_new_releases(self):
+        spec={'sha256':'a'*64,'bytes':123}
+        seed={'pins':{app:{'version':'2.15.3','sha256':'a'*64} for app in ('rockdb','rockdev')},
+              'browser':spec,'pendingSourceAssessmentBrowser':{**spec,'sha256':'b'*64},'markedGradeBrowser':{**spec,'sha256':'c'*64}}
+        with self.assertRaisesRegex(ValueError,'missing independent documentary'):
+            deploy.browser_specs(seed)
+        seed['documentaryPhotoBrowser']={**spec,'sha256':'d'*64}
+        self.assertEqual(len(deploy.browser_specs(seed)[2]),4)
+        for app in seed['pins']:seed['pins'][app]['version']='2.15.2'
+        with self.assertRaisesRegex(ValueError,'unexpected documentary'):
+            deploy.browser_specs(seed)
+
 
 if __name__ == '__main__':
     unittest.main()
