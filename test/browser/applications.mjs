@@ -109,6 +109,7 @@ try{
    };
    if(markedSource&&app==='rockdev')await page.route(url=>url.origin===markedSource.origin&&/^\/(api|platform-api|tiles)\//u.test(url.pathname),
      async route=>route.fulfill({response:await fetchFixture(route)}));
+   if(markedSource&&app==='rockdev')await page.route(/\/api\/v11\/rockdev\/places\/[^/]+\/events(?:\?|$)/u,r=>r.fulfill({status:204}));
    // Loopback HTTP is reachable in a network-isolated fixture even when Chromium reports offline.
    await context.addInitScript(()=>Object.defineProperty(navigator,'onLine',{get:()=>true}));
    await context.addInitScript(theme=>{if(window===window.top)localStorage.setItem('topomare-ui-preferences-v1',JSON.stringify({version:1,theme,language:'en'}));},process.env.PARITY_THEME??'dark');
@@ -152,7 +153,7 @@ try{
     if(process.env.PARITY_MARKED_RECORD_ONLY==='yes'){
       const {exerciseMarkedRecordContract}=await import('./record-contract.mjs');
       const markedRecord=await exerciseMarkedRecordContract({page,app,base:app==='rockdev'?(markedSource?.origin??dev.base):dbBase,sharp});
-      assert.deepEqual(errors,[]);report.cases.push({name,passed:true,markedRecord});await context.close();continue;
+      assert.deepEqual(errors,[]);report.cases.push({name,passed:true,markedRecord});await page.unrouteAll({behavior:'ignoreErrors'});await context.close();continue;
     }
     if(process.env.PARITY_RECORD_V2_ONLY==='yes'){
       const {exerciseRecordContract}=await import('./record-contract.mjs');
