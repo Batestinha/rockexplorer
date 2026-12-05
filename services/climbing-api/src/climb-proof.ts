@@ -28,9 +28,10 @@ export class HttpClimbProof implements ClimbProof{
     const primary=payload.records.find(r=>r.id===payload.climbId);
     const scoped=payload.operation==='UPSERT'?(primary?.fields.climb?.processing??[])
       .filter(work=>work.source?.originalPhotoSha256!==undefined):[];
+    const assessmentWork=payload.operation==='UPSERT'?(primary?.fields.climb?.processing??[]).filter(work=>work.sourceAssessment):[];
     const proof=RockSuiteClimbSealSchema.parse(await this.request(this.providers.rockingest,'/internal/v1/climb-seal',{
       schemaVersion:1,contract:'rocksuite.climb-seal.request.v1',idempotencyKey:payload.idempotencyKey,payloadSha256},
-      scoped.length?2*1024*1024:256*1024));
+      scoped.length||assessmentWork.length?2*1024*1024:256*1024));
     const {evidenceSha256,...unsigned}=proof,now=Date.now(),generated=Date.parse(proof.generatedAt),expires=Date.parse(proof.expiresAt);
     if(canonicalHash(unsigned)!==evidenceSha256||proof.idempotencyKey!==payload.idempotencyKey||proof.payloadSha256!==payloadSha256||
       proof.assemblyId!==payload.assembly.id||proof.dependencySha256!==payload.assembly.dependencySha256||
@@ -43,6 +44,15 @@ export class HttpClimbProof implements ClimbProof{
         return !binding||binding.sourceDocumentId!==source!.sourceDocumentId||binding.sourceSha256!==source!.sourceSha256||
           binding.originalPhotoSha256!==source!.originalPhotoSha256||binding.projectedPhotoSha256!==source!.projectedPhotoSha256;
       }))throw new ClimbRulesRefusal('climb_pending_line_photo_binding_mismatch');
+    const assessed=proof.pendingAssessmentBindings??[],byAssessment=new Map(assessed.map(binding=>[binding.key,binding]));
+    if(assessmentWork.length&&!proof.pendingAssessmentBindings)throw new SourceProofFailure(503,'pending_assessment_bindings_unavailable');
+    if(byAssessment.size!==assessed.length||assessed.length!==assessmentWork.length||assessmentWork.some(work=>{
+      const binding=byAssessment.get(work.key);
+      return !binding||binding.element!==work.element||canonicalHash(binding.source)!==canonicalHash(work.sourceAssessment)||
+        new Set(binding.originals.map(original=>original.id)).size!==binding.originals.length||
+        !binding.originals.some(original=>original.kind==='website-assessment-page')||
+        canonicalHash(binding.originals)!==binding.source.originalsSha256;
+    }))throw new ClimbRulesRefusal('climb_pending_assessment_binding_mismatch');
     for(const approval of payload.approvals)if(approval.kind==='HUMAN')await this.approvals.verifyReference('rockingest',{
       authorizationId:approval.authorizationId,payloadSha256:approval.payloadSha256,idempotencyKey:approval.requestId,approvingUserId:approval.actorId});
     if(payload.operation==='WITHDRAW'){

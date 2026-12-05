@@ -1,3 +1,4 @@
+import {PendingGuideMapsSchema} from './ingestion-preparation.js';
 import {TopoPresentationSchema,type TopoPresentation} from '../model.js';
 import {characteristicReferences} from './characteristics.js';
 import {isClimb,isRopedClimb,ProtectionStyleSchema} from './roped-model.js';
@@ -61,7 +62,7 @@ export const ClimbingExplorerItemSchema=z.object({
     preparation:MediaReferenceSchema.shape.preparation,presentation:MediaReferenceSchema.shape.presentation,
     source:MediaReferenceSchema.shape.source}).strict()),
   provenance:z.record(z.unknown()),path:z.array(z.object({id:RecordIdSchema,name:z.string(),kind:z.string(),
-    verification:DisplayNameVerificationSchema.optional()}).strict()).max(35),
+    verification:DisplayNameVerificationSchema.optional(),guideMaps:PendingGuideMapsSchema.optional()}).strict()).max(35),
   hasChildren:z.boolean(),hasProblems:z.boolean(),
 }).strict();
 export type ClimbingExplorerItem=z.infer<typeof ClimbingExplorerItemSchema>;
@@ -259,7 +260,7 @@ export class ClimbingExplorerIndex{
     const {record:r,updatedAt,createdByHuman,humanEdited,sourceReferences}=this.entries.get(id)!,path:ClimbingExplorerItem['path']=[],seen=new Set<string>();
     let ancestor:ClimbingRecord|undefined=r;
     while(ancestor){if(seen.has(ancestor.id)||path.length>=35)throw Error('Invalid explorer hierarchy');
-      seen.add(ancestor.id);path.unshift({id:ancestor.id,kind:ancestor.kind,...pathLabel(ancestor)});ancestor=ancestor.parentId?this.records.get(ancestor.parentId):undefined;}
+      seen.add(ancestor.id);path.unshift({id:ancestor.id,kind:ancestor.kind,...pathLabel(ancestor),...(ancestor.kind==='SECTOR'&&ancestor.container?.guideMaps.status==='PENDING'?{guideMaps:ancestor.container.guideMaps}:{})});ancestor=ancestor.parentId?this.records.get(ancestor.parentId):undefined;}
     const native=this.aliasesFor(id).map(alias=>/^rockdev:([^:]+):(.+)$/u.exec(alias)).find(Boolean),sourceRef=r.sources[0];
     const source=native||createdByHuman?'ROCKDEV':sourceRef?'CLIMBING_INGEST':'ROCKEXPLORER';
     const presented=r.kind==='APPROACH'?approachPresentation(r,this.records):null;
@@ -374,9 +375,10 @@ export class ClimbingExplorerIndex{
       ...(viewLocation?{located:this.located(r.id)}:{}),
       children:[...new Set([...this.children.get(r.id)??[],...r.route?.pitchIds??[]])].flatMap(id=>{const child=this.records.get(id);
         return child&&child.stage!=='ARCHIVED'&&this.resolve(id)===id?[{id:child.id,kind:child.kind,name:climbingRecordName(child),grade:child.grade?.value??null,...(child.roped?{roped:child.roped}:{}),
-          ...(child.verification?{verification:child.verification}:{}),
+           ...(child.verification?{verification:child.verification}:{}),
+          ...(child.kind==='SECTOR'&&child.container?.guideMaps.status==='PENDING'?{guideMaps:child.container.guideMaps}:{}),
           ...(child.review==='MARKED_PENDING'?{review:child.review}:{}),
-          ...(child.climb?.processing?.some(p=>p.source)?{processing:remainingClimbProcessing(child)}:{}),
+          ...(child.climb?.processing?.some(p=>p.source||p.sourceAssessment)?{processing:remainingClimbProcessing(child)}:{}),
           ...(viewChildDetails?childDetails(child):{}),
           ...(viewLocation?{located:this.located(child.id)}:{})}]:[];}),
       access,...(Object.keys(walks).length?{walks}:{}),

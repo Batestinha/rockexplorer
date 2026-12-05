@@ -1,4 +1,5 @@
 import {z} from 'zod';
+import {PendingSourceAssessmentSchema} from './ingestion-preparation.js';
 
 const Id=z.string().min(1).max(512).regex(/^[^\s\x00-\x1f\x7f]+$/u);
 const Sha=z.string().regex(/^[a-f0-9]{64}$/u);
@@ -27,8 +28,11 @@ export const ClimbProcessingSchema=z.object({
   status:z.enum(['PENDING','FAILED']),reason:z.string().trim().min(1).max(2000),
   /** The source prints a line still awaiting preparation. This is neither a drawing nor a verified omission. */
   source:PendingLineSourceSchema.optional(),
-}).strict().refine(work=>!work.source||work.element==='line'&&work.status==='PENDING',
-  'Source-bound pending work names a line');
+  /** Unlike a line, this concerns the named sector's entire captured inventory. */
+  sourceAssessment:PendingSourceAssessmentSchema.optional(),
+}).strict().refine(work=>(!work.source||work.element==='line'&&work.status==='PENDING')&&
+  (!work.sourceAssessment||['location','container_maps'].includes(work.element)&&work.status==='PENDING'&&!work.source),
+  'Source-bound pending work names a line or a scoped assessment');
 /** Organisational ancestry and physical associations are separate. Unknown is
  * null, never a fabricated container or a coordinate borrowed from its region. */
 export const ClimbDetailsSchema=z.object({

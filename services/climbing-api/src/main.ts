@@ -92,6 +92,7 @@ try{
       fetch,heldProviderMedia(pool)),
       new ApproachLedgerVerification(evidenceLedger,approachNetwork),{unverifiedReadings:unverifiedReadingsEnabled(process.env),sketchParkings,guideDrawings:guideDrawingsEnabled(process.env),documentaryPhotos:documentaryPhotosEnabled(process.env),approachPassages,approachRocks,
         pendingSourceLines:partialPublicationEnabled(process.env,'CLIMBING_PENDING_SOURCE_LINES'),
+        pendingSourceAssessments:partialPublicationEnabled(process.env,'CLIMBING_PENDING_SOURCE_ASSESSMENTS'),
         markedCliffPlacement:partialPublicationEnabled(process.env,'CLIMBING_MARKED_CLIFF_PLACEMENT'),
         markedPublicReview}),
     // Rockingest-fed gyms: the producer seals each venue on its climb seal endpoint; sources are retained archive copies.

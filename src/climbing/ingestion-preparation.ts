@@ -6,6 +6,13 @@ const Evidence=z.array(Id).min(1).max(4096);
 /** Producer decisions are retained data. The owner never recreates them on read. */
 export const SourceAbsenceSchema=z.object({reason:z.string().trim().min(1).max(2000),
   sourceDocumentId:z.string().uuid(),sourceSha256:Sha,assessmentId:z.string().uuid(),evidenceSha256:Sha}).strict();
+/** The exact current scoped assessment is unfinished, not an assertion of absence. */
+export const PendingSourceAssessmentSchema=z.object({
+  sourceDocumentId:z.string().uuid(),sourceSha256:Sha,scopeSha256:Sha,questionKey:Sha,originalsSha256:Sha,
+  evidenceIds:Evidence.max(64).refine(ids=>new Set(ids).size===ids.length,'Each evidence ID once'),
+  sectorId:Id,
+}).strict();
+export const PendingGuideMapsSchema=z.object({status:z.literal('PENDING'),reason:z.string().trim().min(1).max(2000),source:PendingSourceAssessmentSchema}).strict();
 /** Source grouping/maps are evidence. `boundary` describes the retained source
  * observation only; canonical container geometry is derived from children. */
 export const ContainerPreparationSchema=z.object({schemaVersion:z.literal(1),neighbourEvidenceIds:Evidence,
@@ -13,6 +20,7 @@ export const ContainerPreparationSchema=z.object({schemaVersion:z.literal(1),nei
   guideMaps:z.discriminatedUnion('status',[
     z.object({status:z.literal('PRESENT'),mapIds:z.array(Id).min(1)}).strict(),
     z.object({status:z.literal('ABSENT'),assessment:SourceAbsenceSchema}).strict(),
+    PendingGuideMapsSchema,
   ]),
   access:z.object({complete:z.boolean(),parkingIds:z.array(Id).max(256),approachIds:z.array(Id).max(256),
     missing:z.array(z.enum(['parking','approach','parking_connection','sector_border'])).max(4)}).strict().optional(),

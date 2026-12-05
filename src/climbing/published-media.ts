@@ -77,5 +77,5 @@ export function mediaForRecord(record:ClimbingRecord,records:ReadonlyMap<string,
 
 export function remainingClimbProcessing(record:ClimbingRecord,media:ClimbingRecord['media']=record.media){
   const drawn=media.some(m=>m.publication?.routes.some(route=>route.climbId===record.id));
-  return (record.climb?.processing??[]).filter(work=>work.source||!(drawn&&['line','topo_render'].includes(work.element)));
+  return (record.climb?.processing??[]).filter(work=>work.source||work.sourceAssessment||!(drawn&&['line','topo_render'].includes(work.element)));
 }

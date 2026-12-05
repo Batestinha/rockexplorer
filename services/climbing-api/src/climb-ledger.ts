@@ -16,10 +16,11 @@ export interface ApproachProof {verify(payload:RockSuiteClimbDelivery):Promise<s
 /** No source interpretation: the receipt commits with the assembled records. */
 export class ClimbLedger{
   constructor(private readonly pool:Pool,private readonly store:Pick<ClimbingStore,'acceptClimb'>,private readonly proof:ClimbProof,
-    private readonly approaches:ApproachProof,private readonly options:{unverifiedReadings?:boolean;sketchParkings?:boolean;guideDrawings?:boolean;documentaryPhotos?:boolean;approachPassages?:boolean;approachRocks?:boolean;pendingSourceLines?:boolean;markedCliffPlacement?:boolean;markedPublicReview?:boolean}={}){}
+    private readonly approaches:ApproachProof,private readonly options:{unverifiedReadings?:boolean;sketchParkings?:boolean;guideDrawings?:boolean;documentaryPhotos?:boolean;approachPassages?:boolean;approachRocks?:boolean;pendingSourceLines?:boolean;pendingSourceAssessments?:boolean;markedCliffPlacement?:boolean;markedPublicReview?:boolean}={}){}
   capabilities():ClimbDeliveryCapabilities{
     const markedPublicReview=Boolean(this.options.unverifiedReadings&&this.options.markedPublicReview);
-    return {contract:'rocksuite.climb-delivery-capabilities.v1',rulesVersion:CLIMB_RULES_VERSION,
+    return {contract:'rocksuite.climb-delivery-capabilities.v1',rulesVersion:this.options.pendingSourceAssessments?CLIMB_RULES_VERSION:8,
+      ...(this.options.pendingSourceAssessments?{pendingSourceAssessments:true}:{}),
       pendingSourceLines:Boolean(this.options.pendingSourceLines),
       markedCliffPlacement:markedPublicReview&&Boolean(this.options.markedCliffPlacement),markedPublicReview};
   }
@@ -74,6 +75,8 @@ export class ClimbLedger{
     if(replay)return replay;
     // Readers ship independently of writer admission. Unchanged/replayed receipts are returned above, even when off.
     if(payload.operation==='UPSERT'){
+      if(!this.options.pendingSourceAssessments&&payload.records.some(r=>r.fields.container?.guideMaps.status==='PENDING'||
+        r.fields.climb?.processing?.some(p=>p.sourceAssessment)))throw new ClimbRulesRefusal('pending_source_assessments_disabled');
       if(!this.options.pendingSourceLines&&payload.records.some(r=>r.fields.climb?.processing?.some(p=>p.source)))
         throw new ClimbRulesRefusal('pending_source_lines_disabled');
       if(!this.options.markedCliffPlacement&&payload.records.some(r=>r.unverified?.some(isCliffPlacementMark)||
