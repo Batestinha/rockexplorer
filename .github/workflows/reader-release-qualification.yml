@@ -114,11 +114,12 @@ jobs:
           npm run production:validate:test
           npm run test:production-release
           npm exec -- vitest run --maxWorkers=1 services/api/test/climb-delivery-proxy.test.ts services/api/test/climbing-explorer.test.ts services/api/test/guidebook.test.ts apps/catalog-web/test/unverified-readings.test.ts
+          if test -f apps/catalog-web/test/source-assessment-reader.test.ts; then npm exec -- vitest run --maxWorkers=1 apps/catalog-web/test/source-assessment-reader.test.ts; fi
           NODE_ENV=production npm run build
           NODE_ENV=production npm exec --workspace @topomare/rockdb-web -- vite build --config vite.guidebook-map.config.ts
       - name: Record the exact compiled web assets before opening either browser
         run: node acceptance/scripts/reader-release/candidate.mjs snapshotWeb "$GITHUB_WORKSPACE" "$RUNNER_TEMP/marked-reader"
-      - name: Exercise both compiled applications on desktop and mobile
+      - name: Exercise marked reader on both compiled applications on desktop and mobile
         working-directory: acceptance
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/reader-browsers
@@ -132,6 +133,20 @@ jobs:
         run: |
           npx playwright-core install --with-deps chromium
           node --import ../rockdev/node_modules/tsx/dist/loader.mjs test/browser/applications.mjs
+      - name: Exercise pending source assessment reader on both compiled applications
+        working-directory: acceptance
+        env:
+          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/reader-browsers
+          ROCKDB_CHECKOUT: ${{ github.workspace }}/rockdb
+          ROCKDEV_CHECKOUT: ${{ github.workspace }}/rockdev
+          PARITY_EVIDENCE: ${{ runner.temp }}/marked-reader/pending-source-browser
+          PARITY_APPS: rockdev,rockdb
+          PARITY_ENGINES: chromium
+          PARITY_BUNDLED_BROWSER: 'yes'
+          PARITY_PENDING_ASSESSMENTS_ONLY: 'yes'
+        run: |
+          node --input-type=module -e 'import {requiresPendingAssessments} from "./scripts/reader-release/candidate.mjs"; import {readFileSync} from "node:fs"; if(!requiresPendingAssessments(JSON.parse(readFileSync("../rockexplorer/package.json")).version)) process.exit(3)' || { code=$?; [[ "$code" == 3 ]] && exit 0; exit "$code"; }
+          node --import ../rockdev/node_modules/tsx/dist/loader.mjs test/browser/applications.mjs
       - name: Seal the exact accepted bytes
         run: node acceptance/scripts/reader-release/candidate.mjs seal "$GITHUB_WORKSPACE" "$RUNNER_TEMP/marked-reader"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -144,6 +159,7 @@ jobs:
             ${{ runner.temp }}/marked-reader/receipt.json
             ${{ runner.temp }}/marked-reader/*.tar
             ${{ runner.temp }}/marked-reader/browser/report.json
+            ${{ runner.temp }}/marked-reader/pending-source-browser/report.json
             ${{ runner.temp }}/marked-reader/rockdev-web-validation.json
             ${{ runner.temp }}/marked-reader/rockdev-cesium-validation.txt
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -151,4 +167,6 @@ jobs:
         with:
           name: reader-diagnostics-${{ github.run_id }}-${{ github.run_attempt }}
           retention-days: 7
-          path: ${{ runner.temp }}/marked-reader/browser/
+          path: |
+            ${{ runner.temp }}/marked-reader/browser/
+            ${{ runner.temp }}/marked-reader/pending-source-browser/

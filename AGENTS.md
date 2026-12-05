@@ -7,6 +7,9 @@ and RockDB; there is no fifth repository. Follow the accepted
 2026-12-05 user decision adds separately gated rules-8 writes for an explicitly pending
 source line, a cited provisional climb-to-cliff relationship and public review of marked
 values. Ship the shared owner and application readers before enabling those writers.
+Rules 9 additionally permits separately gated, exact source-scoped pending cliff
+position and sector guide-map assessment work. It does not approve absence or map
+coordinates, and the shared and application readers precede write activation.
 No uncertainty grants geometry, a geographic position, invented physical identity or
 another omission. Approach geometry still needs Valhalla comparisons against the owner's
 evidence ledger. See [the rules-8 contract](docs/rocksuite-marked-pending.md) and

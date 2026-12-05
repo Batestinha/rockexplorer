@@ -198,6 +198,29 @@ async function snapshotWeb(root, output) {
   await writeJson(join(output, 'web-before-browser.json'), await webTrees(root));
 }
 
+/** The new release may not seal from the earlier marked-only browser receipt. */
+export function requiresPendingAssessments(version){
+  assert.match(version,/^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/u,'Reader package version');
+  const [major,minor]=version.split('.').map(Number);
+  return major>2||(major===2&&minor>=15);
+}
+export function validateBrowserReport(report,kind){
+  assert.ok(kind==='marked'||kind==='pending');
+  const names=['rockdev','rockdb'].flatMap(app=>['desktop','mobile'].map(view=>`chromium-${app}-${view}`)).sort();
+  assert.deepEqual(report.fixtureErrors,[]);
+  assert.deepEqual(report.cases.map(test=>test.name).sort(),names);
+  for(const test of report.cases){
+    assert.equal(test.passed,true,test.name);
+    if(kind==='marked'){
+      for(const key of ['cliffPin','markedPlacement','hiddenLegacy','verifiedPhoto'])assert.equal(test.markedRecord[key],true);
+      assert.equal(test.markedRecord.routePin,false);
+    }else{
+      for(const key of ['verifiedPhoto','guideMapsPending','independentGuideMaps','parking'])assert.equal(test.pendingAssessments[key],true);
+      for(const key of ['cliffPin','routePin','adjacentLocationPending'])assert.equal(test.pendingAssessments[key],false);
+    }
+  }
+}
+
 async function seal(root, output) {
   const inputs = await json(join(output, 'inputs.json'));
   for (const [name, expected] of Object.entries(inputs.sources)) assert.deepEqual(source(join(root, name), expected.commit), expected);
@@ -205,13 +228,12 @@ async function seal(root, output) {
   assert.deepEqual(await webTrees(root), webBefore, 'Compiled web files changed while the browser exercised them');
   const reportPath = join(output, 'browser/report.json');
   const report = await json(reportPath);
-  const names = ['rockdev', 'rockdb'].flatMap(app => ['desktop', 'mobile'].map(view => `chromium-${app}-${view}`)).sort();
-  assert.deepEqual(report.fixtureErrors, []);
-  assert.deepEqual(report.cases.map(test => test.name).sort(), names);
-  for (const test of report.cases) {
-    assert.equal(test.passed, true, test.name);
-    for (const key of ['cliffPin', 'markedPlacement', 'hiddenLegacy', 'verifiedPhoto']) assert.equal(test.markedRecord[key], true);
-    assert.equal(test.markedRecord.routePin, false);
+  validateBrowserReport(report,'marked');
+  let pendingSourceAssessmentBrowser;
+  if(requiresPendingAssessments(inputs.pins.rockdev.version)){
+    const pendingPath=join(output,'pending-source-browser/report.json');
+    validateBrowserReport(await json(pendingPath),'pending');
+    pendingSourceAssessmentBrowser=await artifact(pendingPath,2*1024*1024);
   }
   const overlays = [];
   for (const [app, spec] of Object.entries(App)) {
@@ -241,7 +263,7 @@ async function seal(root, output) {
   await writeJson(join(output, 'receipt.json'), {format: 'rocksuite.reader-release.v1', ...inputs,
     runtime: {node: process.version, platform: process.platform, arch: process.arch},
     run: {id: process.env.GITHUB_RUN_ID, attempt: process.env.GITHUB_RUN_ATTEMPT, workflowCommit: process.env.GITHUB_WORKFLOW_SHA},
-    browser, webTrees: webBefore, overlays});
+    browser, ...(pendingSourceAssessmentBrowser?{pendingSourceAssessmentBrowser}:{}), webTrees: webBefore, overlays});
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1])) {

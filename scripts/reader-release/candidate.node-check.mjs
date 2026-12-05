@@ -6,7 +6,7 @@ import {tmpdir} from 'node:os';
 import {dirname, join, relative} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {test} from 'node:test';
-import {productionInputs, publicInputsFromEnvironment} from './candidate.mjs';
+import {productionInputs, publicInputsFromEnvironment, requiresPendingAssessments, validateBrowserReport} from './candidate.mjs';
 
 const script = fileURLToPath(new URL('./candidate.mjs', import.meta.url));
 const publicInputs = {
@@ -118,4 +118,19 @@ test('qualifies matching package pins, captures tested bytes and detects changes
   assert.equal(receipt.overlays.length, 5);
   assert.equal(receipt.webTrees.rockdev.files, 2);
   for (const entry of receipt.overlays) assert.equal(hex(await readFile(join(output, entry.filename))), entry.sha256);
+});
+
+
+test('Rules 9 requires separate full desktop/mobile pending-source browser evidence',()=>{
+  assert.equal(requiresPendingAssessments('2.14.0'),false);
+  assert.equal(requiresPendingAssessments('2.15.0'),true);
+  const names=['rockdev','rockdb'].flatMap(app=>['desktop','mobile'].map(view=>`chromium-${app}-${view}`));
+  const pendingAssessments={verifiedPhoto:true,guideMapsPending:true,independentGuideMaps:true,parking:true,
+    cliffPin:false,routePin:false,adjacentLocationPending:false};
+  const cases=names.map(name=>({name,passed:true,pendingAssessments}));
+  const report={fixtureErrors:[],cases};
+  assert.doesNotThrow(()=>validateBrowserReport(report,'pending'));
+  assert.throws(()=>validateBrowserReport(report,'marked'));
+  assert.throws(()=>validateBrowserReport({...report,cases:cases.slice(0,3)},'pending'));
+  assert.throws(()=>validateBrowserReport({...report,cases:cases.map((row,index)=>index?row:{...row,pendingAssessments:{...pendingAssessments,cliffPin:true}})},'pending'));
 });

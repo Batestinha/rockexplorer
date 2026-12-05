@@ -26,3 +26,20 @@ A deployment owner can assemble three thin images with `scripts/reader-release/D
 On strongsidecar the deployment owner uses the board and pressure guard, the shared guarded builder, and digest-pinned images. The thin recipe copies emitted files and checks them in the existing runtime images, so the host avoids npm, TypeScript and Vite. Validate the real digest-only Compose file with each application’s production validator before activation. Capture role digest, startup and readiness receipts. Retain the prior role digests for rollback. Unchanged database, operator, media and outbox worker roles can keep their independently attested running digests. The dormant Drawpile export package pin is part of source verification and is independent of the active outbox worker.
 
 Keep new marked delivery off until both compatible readers and the owner pass production acceptance. During rollback, stop new marked delivery first and retain a compatible reader for already published values until the owner’s compatibility projections are verified.
+
+## Rules 9 (shared package 2.15 and later)
+
+The same workflow first exercises the original marked-record case and writes
+its four browser results to browser/report.json. It then independently
+exercises the pending source-assessment case and writes its four results to
+pending-source-browser/report.json. Both use the unchanged exact optimized
+RockDB and RockDev web trees. The second case checks separate location and
+sector-map status, a named cliff without an invented marker, a verified
+drawing, an adjacent record without borrowed location processing and
+independent original map/parking visibility.
+
+The receipt sealer requires both exact report rosters for a 2.15 or later
+shared reader. It retains their separate hashes and byte counts; a passing
+marked-only or pending-only report cannot seal this release. An older 2.14
+reader retains its original marked-only qualification contract. No new
+producer write is enabled by this workflow.

@@ -52,6 +52,15 @@ exact receipt replays remain available, so keep the reader-capable images.
 Resolve or withdraw accepted pending assertions through the ordinary owner
 workflow before restoring an older strict reader.
 
+Rules 9 adds only the independently scoped pending source assessment writer.
+CLIMBING_PENDING_SOURCE_ASSESSMENTS defaults to off and accepts the same
+on:readers-checked:<receipt> gate after the shared 2.15.0 reader, both apps,
+and producer are independently qualified. The authenticated capability is
+pendingSourceAssessments; older clients receive the Rules 8 shape until
+explicitly enabled. Rollback disables that producer and this owner writer,
+not readers of already accepted pending geography. Never replace an unknown
+point or guide map with an inferred coordinate or verified absence.
+
 `operator.js repair-source-access <mutation-uuid>` previews a bounded replay of
 retained parking and approach facts. Passing the returned plan SHA-256 as the
 next argument applies that exact snapshot through the owner store and change
