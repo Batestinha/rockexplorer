@@ -2,19 +2,20 @@ import {describe,it,expect,vi} from 'vitest';
 import {HttpClimbProof} from '../src/climb-proof.js';
 import {canonicalHash} from '../src/canonical-hash.js';
 import {completeDelivery,preparedDelivery} from '../../../test/fixtures/climb-delivery.js';
-import {validateCurrentClimbDelivery,type PendingPhotoBindingSchema} from '../../../src/climbing/climb-delivery.js';
+import {validateCurrentClimbDelivery,type PendingPhotoBindingSchema,type PendingAssessmentBindingSchema} from '../../../src/climbing/climb-delivery.js';
 import type {z} from 'zod';
 import {heldCatalogMedia,type HeldMedia,type HeldProviderMedia} from '../src/held-provider-media.js';
 
 type PhotoBinding=z.infer<typeof PendingPhotoBindingSchema>;
+type AssessmentBinding=z.infer<typeof PendingAssessmentBindingSchema>;
 function fixture(held?:HeldProviderMedia,prepare?:(payload:ReturnType<typeof completeDelivery>)=>PhotoBinding|undefined|void,
-  payload=completeDelivery()){
-  const pending=prepare?.(payload);
+  payload=completeDelivery(),prepareAssessment?:(payload:ReturnType<typeof completeDelivery>)=>AssessmentBinding){
+  const pending=prepare?.(payload),assessment=prepareAssessment?.(payload);
   const approval=payload.approvals[0]!,media=payload.records.at(-1)!.fields.media[0]!;
   const seal={schemaVersion:1,contract:'rocksuite.climb-seal.v1',idempotencyKey:payload.idempotencyKey,payloadSha256:canonicalHash(payload),
     assemblyId:payload.assembly.id,dependencySha256:payload.assembly.dependencySha256,
     generatedAt:new Date().toISOString(),expiresAt:new Date(Date.now()+60000).toISOString(),
-    ...(pending?{pendingPhotoBindings:[pending]}:{})};
+    ...(pending?{pendingPhotoBindings:[pending]}:{}),...(assessment?{pendingAssessmentBindings:[assessment]}:{})};
   const source={sourceDocumentId:payload.sourceDocumentId,sha256:payload.sourceSha256};
   const asset={assetId:media.assetId,sha256:media.sha256,byteSize:media.byteSize,mimeType:media.mimeType};
   const pendingAsset=pending?{schemaVersion:1,contract:'rocksuite.photo-asset.receipt.v1',assetId:pending.catalogAssetId,
@@ -146,5 +147,33 @@ describe('provider media the owner already holds',()=>{
       {provider:'ROCKDEV',assetIds:['c'],media:[{...item,id:'c',assetId:'c'}]},null,'x'])).toEqual([
       {id:'a',assetId:'a',sha256:'c'.repeat(64),byteSize:1,mimeType:'image/jpeg',status:'READY'}]);
     expect(heldCatalogMedia(undefined)).toEqual([]);
+  });
+});
+
+describe('scoped unresolved source assessment seal',()=>{
+  const scoped=()=>fixture(undefined,undefined,preparedDelivery(),payload=>{
+    const root=payload.records.at(-1)!,sector=payload.records.find(r=>r.id==='sector')!;
+    payload.assembly.rulesVersion=9;
+    const originals=[{id:'1'.repeat(64),sha256:'2'.repeat(64),kind:'website-assessment-page' as const,role:'publisherPage'},
+      {id:'3'.repeat(64),sha256:'4'.repeat(64),kind:'website-assessment-image' as const,role:'publisherImage'}];
+    const source={sourceDocumentId:payload.sourceDocumentId,sourceSha256:payload.sourceSha256,scopeSha256:'8'.repeat(64),
+      questionKey:'9'.repeat(64),originalsSha256:canonicalHash(originals),evidenceIds:sector.evidenceIds,sectorId:sector.id};
+    root.evidenceIds.push(...source.evidenceIds);
+    root.fields.climb!.processing=[{key:'map-pending',element:'container_maps',status:'PENDING',reason:'Source map inspection open',sourceAssessment:source}];
+    sector.fields.container!.guideMaps={status:'PENDING',reason:'Source map inspection open',source};
+    return {key:'map-pending',element:'container_maps',source:{...source},originals};
+  });
+  it('requires intact source roster and historical source receipt beside ordinary media',async()=>{
+    const f=scoped();expect(()=>validateCurrentClimbDelivery(f.payload)).not.toThrow();
+    await expect(f.verifier.verify(f.payload)).resolves.toMatchObject({pendingAssessmentBindings:[{key:'map-pending'}]});
+  });
+  it.each(['missing','crossed question','changed image','repeated original'] as const)('refuses %s independently of a newly calculated envelope hash',async name=>{
+    const f=scoped(),binding=f.responses.seal.pendingAssessmentBindings![0]!;
+    if(name==='missing')delete f.responses.seal.pendingAssessmentBindings;
+    if(name==='crossed question')binding.source.questionKey='0'.repeat(64);
+    if(name==='changed image')binding.originals[1]!.sha256='0'.repeat(64);
+    if(name==='repeated original')binding.originals.push(binding.originals[0]!);
+    const {evidenceSha256:_,...seal}=f.responses.seal;f.responses.seal.evidenceSha256=canonicalHash(seal);
+    await expect(f.verifier.verify(f.payload)).rejects.toMatchObject({reason:name==='missing'?'pending_assessment_bindings_unavailable':'climb_pending_assessment_binding_mismatch'});
   });
 });
