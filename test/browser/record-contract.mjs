@@ -2,6 +2,9 @@ import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {ClimbingRecordSchema} from '../../dist/climbing/model.js';
 import {ClimbingExplorerIndex} from '../../dist/climbing/explorer.js';
+import {ClimbingEditorPlacesIndex} from '../../dist/climbing/editor-places.js';
+import {ClimbingEditorBrowseIndex} from '../../dist/climbing/editor-browse.js';
+import {findMountedAccessMap} from './mounted-access-map.mjs';
 import {guideSection} from '../../dist/climbing/guide-access.js';
 import {paintRoute,routeLabelsSvg} from '../../dist/climbing/topo-renderer.js';
 
@@ -80,10 +83,10 @@ async function ownerFixture(sharp,marked=false){
         source:{sourceDocumentId:id(71),sourceSha256:'c'.repeat(64),evidenceIds:[id(23)],originalPhotoSha256:rawSha,projectedPhotoSha256:rawSha}}]};
     const route=record(routeId,'ROUTE','Fixture marked route',cliffId,{review:'MARKED_PENDING',climb,media,grade:{system:'French',value:'6a+'},
       verification:{unverified:[{...clue,field:'name'},{...clue,field:'climb',key:'rockId',evidenceIds:[id(23)]}]}});
-    const held=record(heldId,'ROUTE','Legacy private pending route',cliffId,{review:'PENDING',visibility:'PRIVATE'});
+    const held=record(heldId,'ROUTE','Legacy private pending route',cliffId,{review:'PENDING'});
     records.push(publishedCliff,route,held);
   }
-  const index=new ClimbingExplorerIndex(records.map(record=>({record,updatedAt:'2026-11-01T00:00:00Z'})),new Map(),'fixture-v2');
+  const index=new ClimbingExplorerIndex(records.filter(record=>record.review!=='PENDING').map(record=>({record,updatedAt:'2026-11-01T00:00:00Z'})),new Map(),'fixture-v2');
   return {index,images,processed:hash(processed),original:hash(original),stale:marked?[...images.keys()].at(-1):undefined,lines};
 }
 
@@ -159,6 +162,18 @@ export async function exerciseMarkedRecordContract({page,app,base,sharp}){
     const params=Object.fromEntries(new URL(r.request().url()).searchParams),result=fixture.index.page(params);
     return r.fulfill({json:{...result,contract:'rockdb.explorer-page.v1'}});
   });
+  else {
+    const places=new ClimbingEditorPlacesIndex(fixture.index),browse=new ClimbingEditorBrowseIndex(fixture.index);
+    for(const suffix of ['/v7/rockdev/places/viewport','/v1/rockdev/map-nodes/viewport'])await page.route('**/api'+suffix+'?**',r=>{
+      const query=new URL(r.request().url()).searchParams,zoom=Number(query.get('zoom')??17);
+      return r.fulfill({json:places.page({view:'VIEWPORT',west:-10,south:38,east:-8,north:39,zoom,limit:100},()=> 'marked-fixture')});
+    });
+    for(const mode of ['browse','search'])await page.route('**/api/v7/rockdev/'+mode+'?**',r=>{
+      const query=new URL(r.request().url()).searchParams,mode=query.get('mode')==='TREE'?'TREE':'FLAT';
+      const result=browse.page({mode,q:query.get('q')??''},()=> 'marked-fixture');
+      return r.fulfill({json:{schemaVersion:2,contract:'topomare.rockdev.browse-page.v2',mode,nodes:result.nodes,nextCursor:result.nextCursor,filterCatalogVersion:1}});
+    });
+  }
   await page.route(db?'**/api/v1/explorer/media/*':'**/api/v1/rockdev/climbing/media/*',r=>{
     const body=fixture.images.get(new URL(r.request().url()).pathname.split('/').at(-1));
     return body?r.fulfill({body,contentType:'image/png'}):r.fulfill({status:404});
@@ -187,5 +202,11 @@ export async function exerciseMarkedRecordContract({page,app,base,sharp}){
   await panel.getByRole('navigation',{name:'Place hierarchy'}).getByRole('button',{name:/Independently positioned cliff/}).click();
   await cliffDetail.waitFor();
   assert.equal(await placement.count(),0);
+  const map=await page.evaluateHandle(findMountedAccessMap,'rockdev-places');
+  const pin=await map.evaluate(async (mounted,cliff)=>
+    (await mounted.getSource('rockdev-places').getData()).features.find(feature=>feature.properties?.id===cliff&&
+      feature.geometry.type==='Point')?.geometry.coordinates,cliff);
+  assert.deepEqual(pin,[-9.09,38.44]);
+  await map.dispose();
   return {route,cliff,cliffPin:true,routePin:false,markedPlacement:true,hiddenLegacy:true,verifiedPhoto:true};
 }

@@ -2,6 +2,8 @@
  * serialize React state or add a production inspection hook. Self-contained so
  * Playwright can pass this function directly to evaluateHandle. */
 export function findMountedAccessMap(scope=document){
+  const sourceId=typeof scope==='string'?scope:'rockdev-access-overlay';
+  if(typeof scope==='string')scope=document;
   if(scope!==document&&!(scope instanceof HTMLElement))throw Error('Mounted access map scope');
   const visible=element=>{
     if(!(element instanceof HTMLElement)||!element.isConnected)return false;
@@ -29,9 +31,9 @@ export function findMountedAccessMap(scope=document){
             typeof map.queryRenderedFeatures!=='function'||typeof map.project!=='function')continue;
           const container=map.getContainer();
           if(!visible(container)||!container.contains(canvas)||map.getCanvas()!==canvas)continue;
-          const source=map.getSource('rockdev-access-overlay'),layers=map.getStyle()?.layers;
+          const source=map.getSource(sourceId),layers=map.getStyle()?.layers;
           if(typeof source?.getData!=='function'||!Array.isArray(layers)||
-            !layers.some(layer=>layer.id==='rockdev-access-paths'&&layer.source==='rockdev-access-overlay'))continue;
+            !layers.some(layer=>layer.source===sourceId&&(sourceId!=='rockdev-access-overlay'||layer.id==='rockdev-access-paths')))continue;
           maps.add(map);
         }
       }
