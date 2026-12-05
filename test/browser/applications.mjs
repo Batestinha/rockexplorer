@@ -96,6 +96,10 @@ try{
   {const probe=await browser.newPage();assert(await probe.evaluate(()=>Boolean(document.createElement('canvas').getContext('webgl2'))),engine+' fixture requires WebGL2');await probe.close();}
   for(const mobile of (process.env.PARITY_MOBILE==='no'?[false]:[false,true]))for(const app of (process.env.PARITY_APPS?.split(',')??['rockdev','rockdb',...(reference?['reference']:[])])){
    const context=await browser.newContext({viewport:mobile?{width:390,height:844}:{width:1440,height:1000},serviceWorkers:'block',hasTouch:mobile}),page=await context.newPage(),errors=[];
+   if(process.env.PARITY_MARKED_RECORD_ONLY==='yes')await context.route('**/*',route=>{
+     const url=new URL(route.request().url());
+     return url.hostname==='127.0.0.1'||url.hostname==='localhost'?route.continue():route.abort();
+   });
    // Loopback HTTP is reachable in a network-isolated fixture even when Chromium reports offline.
    await context.addInitScript(()=>Object.defineProperty(navigator,'onLine',{get:()=>true}));
    await context.addInitScript(theme=>{if(window===window.top)localStorage.setItem('topomare-ui-preferences-v1',JSON.stringify({version:1,theme,language:'en'}));},process.env.PARITY_THEME??'dark');
