@@ -2,7 +2,7 @@ import type {FacilityDetails} from './climbing/facility.js';
 import type {Verification} from './climbing/unverified.js';
 import {z} from 'zod';
 
-export type ExplorerPathEntry = {id:string;name:string;kind:string};
+export type ExplorerPathEntry = {id:string;name:string;kind:string;verification?:Verification|undefined};
 export type ExplorerBadge = {label:string;color?:string|undefined};
 export type ExplorerNode = {
   id:string; parentId:string|null; name:string; kind:string;
@@ -32,7 +32,7 @@ export type ExplorerPage = {nodes:readonly ExplorerNode[];nextCursor:string|null
 export type ExplorerDataSource = {
   browse(input:{query:string;mode:ExplorerListMode;sort:ExplorerSort;parentId?:string;cursor?:string;signal:AbortSignal}):Promise<ExplorerPage>;
 };
-export type ExplorerTreeItem = {id:string;name:string;kind:string;record?:ExplorerNode;children:ExplorerTreeItem[]};
+export type ExplorerTreeItem = ExplorerPathEntry & {record?:ExplorerNode;children:ExplorerTreeItem[]};
 
 /** A filtered match carries its ancestry; ancestors are context, not extra matches. */
 export function explorerTree(nodes:readonly ExplorerNode[]):ExplorerTreeItem[] {
@@ -45,7 +45,7 @@ export function explorerTree(nodes:readonly ExplorerNode[]):ExplorerTreeItem[] {
       if(seen.has(part.id))break;
       seen.add(part.id);
       let item=items.get(part.id);
-      if(!item){item={id:part.id,name:part.name,kind:part.kind,children:[]};items.set(part.id,item);
+      if(!item){item={...part,children:[]};items.set(part.id,item);
         (parent?parent.children:roots).push(item);}
       if(part.id===node.id)item.record=node;
       parent=item;
