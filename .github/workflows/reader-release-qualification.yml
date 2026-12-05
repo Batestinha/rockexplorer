@@ -17,6 +17,10 @@ on:
       rockdev_public_build_inputs:
         description: Reviewed public RockDev VITE values as a JSON object
         required: true
+      operator_only:
+        description: Qualify the exact source-bound migration operator supplement
+        type: boolean
+        default: false
 permissions:
   contents: read
 
@@ -26,6 +30,7 @@ concurrency:
 
 jobs:
   qualify:
+    if: ${{ !inputs.operator_only }}
     runs-on: ubuntu-24.04
     timeout-minutes: 75
     env:
@@ -157,3 +162,63 @@ jobs:
           name: reader-diagnostics-${{ github.run_id }}-${{ github.run_attempt }}
           retention-days: 7
           path: ${{ runner.temp }}/marked-reader/browser/
+
+  qualify-migration-operator:
+    if: ${{ inputs.operator_only }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      ROCKDEV_COMMIT: ${{ inputs.rockdev_commit }}
+      PACKAGE_SHA256: ${{ inputs.rockexplorer_package_sha256 }}
+      BASE_OPERATOR_SOURCE: aee197c053371c21df470d8654eb23113e88badb
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          path: acceptance
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: Batestinha/rockdev
+          ref: ${{ inputs.rockdev_commit }}
+          path: rockdev
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22.23.2'
+      - name: Verify package and exact runtime lock, build the operator dependency
+        working-directory: rockdev
+        run: |
+          [[ "$ROCKDEV_COMMIT" =~ ^[0-9a-f]{40}$ && "$PACKAGE_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          test "$(git rev-parse HEAD)" = "$ROCKDEV_COMMIT"
+          git merge-base --is-ancestor "$BASE_OPERATOR_SOURCE" HEAD
+          test "$(find vendor/rockexplorer -maxdepth 1 -type f -name 'rockexplorer-2.15.3-*.tgz' -printf '%p\n' | wc -l)" = 1
+          echo "$PACKAGE_SHA256  $(find vendor/rockexplorer -maxdepth 1 -type f -name 'rockexplorer-2.15.3-*.tgz')" | sha256sum -c -
+          npm ci --no-audit --no-fund
+          npm --workspace @topomare/rockdev-contracts run build
+      - name: Actual isolated PostgreSQL index and rollback-boundary controls
+        working-directory: rockdev
+        shell: bash
+        run: |
+          pgbin="$(pg_config --bindir)"
+          test -x "$pgbin/initdb"
+          tmp="$(mktemp -d "$RUNNER_TEMP/source-topo-index-test-XXXXXXXX")"
+          trap '"$pgbin/pg_ctl" -D "$tmp/db" -m immediate stop >/dev/null 2>&1 || true; rm -rf -- "$tmp"' EXIT
+          "$pgbin/initdb" -D "$tmp/db" --auth=trust --no-locale >/dev/null
+          mkdir "$tmp/socket"
+          "$pgbin/pg_ctl" -D "$tmp/db" -l "$tmp/log" -o "-k $tmp/socket -h ''" -w start
+          export ROCKDEV_SOURCE_TOPO_INDEX_TEST_DATABASE_URL="postgresql://$(id -un)@localhost/postgres?host=$tmp/socket"
+          mkdir -p "$RUNNER_TEMP/operator-proof"
+          set -o pipefail
+          npm exec -- vitest run --maxWorkers=1 scripts/test/source-topo-photo-index.test.ts services/api/test/climbing-media-provider-current-photo.test.ts services/api/test/current-source-topo.test.ts | tee "$RUNNER_TEMP/operator-proof/regression.txt"
+          "$pgbin/postgres" --version > "$RUNNER_TEMP/operator-proof/database-version.txt"
+      - name: Seal complete migration tree and exact operator source dependency supplement
+        run: |
+          python3 acceptance/scripts/reader-release/operator_artifact.py "$GITHUB_WORKSPACE/rockdev" "$RUNNER_TEMP/operator-proof"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: qualified-reader-migration-operator-${{ github.run_id }}-${{ github.run_attempt }}
+          retention-days: 14
+          if-no-files-found: error
+          path: |
+            ${{ runner.temp }}/operator-proof/
