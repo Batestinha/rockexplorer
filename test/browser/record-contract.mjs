@@ -164,6 +164,11 @@ export async function exerciseMarkedRecordContract({page,app,base,sharp}){
   });
   else {
     const places=new ClimbingEditorPlacesIndex(fixture.index),browse=new ClimbingEditorBrowseIndex(fixture.index);
+    await page.route(/\/api\/v5\/rockdev\/places\/[^/?]+\?detailContract=6$/u,r=>{
+      const requested=new URL(r.request().url()).pathname.split('/').at(-1),detail=places.detail(requested);
+      const capabilities=Object.fromEntries(['rename','lifecycle','position','geometry'].map(key=>[key,{transport:'DIRECT'}]));
+      return r.fulfill(detail?{json:{...detail,capabilities}}:{status:404,json:{error:'climbing_unavailable'}});
+    });
     for(const suffix of ['/v7/rockdev/places/viewport','/v1/rockdev/map-nodes/viewport'])await page.route('**/api'+suffix+'?**',r=>{
       const query=new URL(r.request().url()).searchParams,zoom=Number(query.get('zoom')??17);
       return r.fulfill({json:places.page({view:'VIEWPORT',west:-10,south:38,east:-8,north:39,zoom,limit:100},()=> 'marked-fixture')});
