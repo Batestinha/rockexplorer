@@ -19,7 +19,7 @@ import {ClimbingRecordSchema,RecordIdSchema,SourceReferenceSchema,assertClimbing
 import {servesParkingOnly} from '../../../dist/climbing/shared-parking.js';
 import {approachPassagesAllowed,passageClimbScope,passagesWrite} from './approach-passages-gate.js';
 import {approachRocksAllowed,approachRockScope,rocksWrite} from './approach-rocks-gate.js';
-import {RecordStateSchema,ContributionSchema,contribute,markProducerUpdate,clearProducerMark,releaseProducerMarks,editRecord,observeRecord,problemLifecycle,orderPhotos,confirmRecord,newHumanRecord,newSourceRecord,canonicalValue,CoreConflict,applyDeliveredClaim,markedReviewUpdateIssue,acceptReview,recordsAcceptedWith,reviewReceipt,previewPendingUpdate,
+import {RecordStateSchema,ContributionSchema,assertNoPendingSourceAssessment,contribute,markProducerUpdate,clearProducerMark,releaseProducerMarks,editRecord,observeRecord,problemLifecycle,orderPhotos,confirmRecord,newHumanRecord,newSourceRecord,canonicalValue,CoreConflict,applyDeliveredClaim,markedReviewUpdateIssue,acceptReview,recordsAcceptedWith,reviewReceipt,previewPendingUpdate,
   MergeSchema,ClimbingCommandBatchSchema,mergeRecordStates,replaceRecordReferences,resolveRecordState,type Merge,type Contribution,type Edit,type Observe,type RecordState,type ClimbingCommandBatch} from '../../../dist/climbing/record-state.js';
 import {learningSupport} from '../../../dist/climbing/learning.js';
 import {ClimbingExplorerIndex,recordViewNameProjection} from '../../../dist/climbing/explorer.js';
@@ -567,6 +567,7 @@ export class ClimbingStore{
     });
   }
   async contribution(actor:CoreActor,mutationId:string,id:string,contribution:Contribution,aliases:string[]=[]){
+    assertNoPendingSourceAssessment(contribution.fields);
     return this.mutate(actor,mutationId,{operation:'CONTRIBUTE',id,contribution,aliases},async client=>{
       const current=await this.load(client,id);
       return {state:current?contribute(current,contribution):newSourceRecord(id,contribution),
@@ -989,6 +990,7 @@ export class ClimbingStore{
   }
   async projectSources(client:PoolClient,actor:CoreActor,mutationId:string,inputs:readonly SourceContribution[],snapshot?:SourceSnapshot){
     if(inputs.length>5000)throw Error('Source projection exceeds its transaction bound');
+    for(const input of inputs)assertNoPendingSourceAssessment(input.contribution.fields);
     if(snapshot&&snapshot.client!==client)throw Error('Source snapshot belongs to another transaction client');
     const {states:current,aliases:retainedAliases}=snapshot??await this.sourceSnapshot(client);
     const aliases=new Map(retainedAliases);

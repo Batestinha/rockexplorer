@@ -211,6 +211,38 @@ export function guideMapPage(media:{kind:string;source?:{mapId:string;page:numbe
   return media.kind==='SOURCE_MAP'&&media.source?media.source.mapId+'\0'+media.source.page+'\0'+media.source.role:undefined;
 }
 const sourceOwnedMedia=(media:ClimbingRecord['media'][number])=>media.kind==='GUIDE_DRAWING'||Boolean(media.documentaryPhoto);
+/** Receipt-only assessment work cannot be originated by a generic source
+ * projection, a human correction, or a facility. The authenticated climb
+ * ledger owns it. This guard is about new input, not decoding saved states. */
+export function assertNoPendingSourceAssessment(fields:Pick<RecordFields,'climb'|'container'>){
+  if(fields.container?.guideMaps.status==='PENDING'||fields.climb?.processing?.some(work=>work.sourceAssessment))
+    throw new CoreConflict('DELIVERY_CONFLICT','Pending source assessments require a signed climb delivery');
+}
+function currentSourceAssessments(fields:RecordFields,stated:RecordFields|undefined,id:string){
+  const required=(stated?.climb?.processing??[]).filter(work=>work.sourceAssessment);
+  if(fields.climb&&(required.length||fields.climb.processing?.some(work=>work.sourceAssessment))){
+    if(required.some(work=>work.sourceAssessment!.sectorId!==fields.climb!.sectorId))
+      throw new CoreConflict('DELIVERY_CONFLICT','A pending source assessment must be reassessed before changing its sector');
+    if(required.some(work=>work.element==='location')&&
+      (fields.kind!==stated?.kind||fields.parentId!==stated?.parentId||fields.climb.rockId!==stated?.climb?.rockId))
+      throw new CoreConflict('DELIVERY_CONFLICT','A pending source location must be reassessed before changing its physical cliff');
+    // People may edit other climb fields. Receipt-only work follows the
+    // selected current source, never a stale copy of an earlier correction.
+    const shown=fields.climb.processing??[],other=shown.filter(work=>!work.sourceAssessment);
+    if(other.some(work=>required.some(source=>source.key===work.key)))
+      throw new CoreConflict('DELIVERY_CONFLICT','A correction cannot reuse a pending source assessment identity');
+    if(canonicalValue(shown.filter(work=>work.sourceAssessment))!==canonicalValue(required))
+      fields.climb={...fields.climb,processing:[...other,...required]};
+  }
+  const sourceMap=stated?.container?.guideMaps;
+  if(sourceMap?.status==='PENDING'&&(fields.kind!=='SECTOR'||sourceMap.source.sectorId!==id))
+    throw new CoreConflict('DELIVERY_CONFLICT','A pending guide map belongs to its source sector');
+  if(fields.container&&(fields.container.guideMaps.status==='PENDING'||sourceMap?.status==='PENDING')){
+    if(sourceMap)fields.container={...fields.container,guideMaps:sourceMap};
+    else delete fields.container; // no invented absence after its only source withdraws
+  }
+}
+
 export function resolveRecordState(state:RecordState):ClimbingRecord{
   const current=state.contributions.filter(c=>!c.withdrawn).sort((a,b)=>a.key.localeCompare(b.key));
   // A served-by contribution (servesParkingOnly) never resolves a field: it only adds its sectors and credit below.
@@ -325,6 +357,7 @@ export function resolveRecordState(state:RecordState):ClimbingRecord{
     if(ranking||replaceable)fields.approachPreference=state.derivations.approachPreference;
   }
   if(fields.kind==='PARKING'&&state.derivations?.parkingRoad)fields.parkingRoad=state.derivations.parkingRoad;else delete fields.parkingRoad;
+  currentSourceAssessments(fields,stated,state.record.id);
   // Only the owner marks a record obsolete; sources and people cannot state it. An archived record is retired instead.
   const obsolete=fields.stage==='ARCHIVED'?undefined:obsoleteStatus(state);
   if(obsolete)fields.obsolete=obsolete;else delete fields.obsolete;
@@ -648,11 +681,22 @@ export function editRecord(state:RecordState,input:Edit,verifiedMedia:readonly C
     const submitted=edit.patch.climb?.processing?.filter(work=>work.source||work.sourceAssessment)??[];
     if(canonicalValue(retained)!==canonicalValue(submitted))
       throw new CoreConflict('DELIVERY_CONFLICT','Pending work stays bound to the source contribution');
+    if(submitted.some(work=>work.sourceAssessment)&&edit.patch.climb){
+      if(submitted.some(work=>work.sourceAssessment&&work.sourceAssessment.sectorId!==edit.patch.climb!.sectorId))
+        throw new CoreConflict('DELIVERY_CONFLICT','A pending source assessment must be reassessed before changing its sector');
+      if(canonicalValue(edit.patch.climb)===canonicalValue(shown.climb))delete edit.patch.climb;
+      else edit.patch.climb={...edit.patch.climb,processing:(edit.patch.climb.processing??[]).filter(work=>!work.sourceAssessment)};
+    }
   }
   if(Object.hasOwn(edit.patch,'container')){
     const prior=shown.container?.guideMaps,next=edit.patch.container?.guideMaps;
     if((prior?.status==='PENDING'||next?.status==='PENDING')&&canonicalValue(prior)!==canonicalValue(next))
       throw new CoreConflict('DELIVERY_CONFLICT','Pending map assessment stays bound to the source contribution');
+    if(prior?.status==='PENDING'){
+      if(canonicalValue(shown.container)!==canonicalValue(edit.patch.container))
+        throw new CoreConflict('DELIVERY_CONFLICT','Pending source map preparation is read-only');
+      delete edit.patch.container;
+    }
   }
   const protectedMedia=(media:ClimbingRecord['media'][number])=>{const {visibility:_,...content}=media;return canonicalValue(content);};
   for(const media of edit.patch.media??[])if(media.publication&&

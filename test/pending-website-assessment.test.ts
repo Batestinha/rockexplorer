@@ -1,4 +1,8 @@
 import {describe,it,expect} from 'vitest';
+import {randomUUID} from 'node:crypto';
+import {newHumanRecord,newSourceRecord,contribute,editRecord,assertNoPendingSourceAssessment} from '../src/climbing/record-state.js';
+import {validateFacilityContribution} from '../src/climbing/facility-contribution.js';
+import {facilityContribution} from './fixtures/facility-contribution.js';
 import {validateCurrentClimbDelivery,isClimbComplete,ClimbRulesRefusal,ClimbDeliveryCapabilitiesSchema} from '../src/climbing/climb-delivery.js';
 import {emptyRopedClimb,emptyRouteStructure} from '../src/climbing/roped-model.js';
 import type {ClimbingRecord} from '../src/climbing/model.js';
@@ -46,5 +50,59 @@ describe('Rules 9 scoped pending source assessments',()=>{
     const old={contract:'rocksuite.climb-delivery-capabilities.v1',rulesVersion:8,pendingSourceLines:true,markedCliffPlacement:true,markedPublicReview:true};
     expect(ClimbDeliveryCapabilitiesSchema.parse(old)).toEqual(old);
     expect(ClimbDeliveryCapabilitiesSchema.parse({...old,rulesVersion:9,pendingSourceAssessments:true}).pendingSourceAssessments).toBe(true);
+  });
+});
+
+
+describe('receipt-only source assessment authority across read and editor contracts',()=>{
+  const claim=(p:ReturnType<typeof candidate>['p'],r:ReturnType<typeof candidate>['root'])=>({
+    key:'rocksuite:'+p.sourceId+':'+r.id,revision:1,withdrawn:false,fields:r.fields,claimIds:r.evidenceIds,
+  });
+  const edit=(state:ReturnType<typeof newSourceRecord>,patch:Parameters<typeof editRecord>[1]['patch'])=>
+    editRecord(state,{mutationId:randomUUID(),expectedRevision:state.record.revision,patch,reset:[]});
+  it('rejects new human-created route or sector and generic raw contributions; facility validation rejects both fields',()=>{
+    const {p,root,sector}=candidate();
+    expect(()=>newHumanRecord({...root.fields,id:root.id,revision:1})).toThrow(/Only a source contribution/);
+    expect(()=>newHumanRecord({...sector.fields,id:sector.id,revision:1})).toThrow(/Only a source contribution/);
+    expect(()=>assertNoPendingSourceAssessment(root.fields)).toThrow(/signed climb delivery/);
+    expect(()=>assertNoPendingSourceAssessment(sector.fields)).toThrow(/signed climb delivery/);
+    const facility=facilityContribution();
+    expect(()=>validateFacilityContribution(facility)).not.toThrow();
+    for(const injected of [{climb:root.fields.climb},{container:sector.fields.container}]){
+      expect(()=>validateFacilityContribution({...facility,record:{...facility.record,fields:{...facility.record.fields,...injected}}})).toThrow();
+    }
+  });
+  it('keeps an exact received source assessment through normal correction and does not freeze it when the source resolves',()=>{
+    const {p,root,sector}=candidate(),original=claim(p,root);
+    let state=newSourceRecord(root.id,original);
+    const before=state.record.climb!.processing;
+    state=edit(state,{description:'Person checked the description',climb:state.record.climb});
+    expect(state.record.climb!.processing).toEqual(before);
+    expect(state.corrections.climb).toBeUndefined();
+    // Explicitly editing a different permitted climb field keeps the pending
+    // source question, not a copied receipt in the local correction.
+    state=edit(state,{climb:{...state.record.climb!,locationHint:{description:'A separately edited whereabouts description',evidenceIds:['person']}}});
+    expect(state.record.climb!.processing).toEqual(before);
+    expect(state.corrections.climb!.processing?.some(work=>work.sourceAssessment)).toBe(false);
+    expect(()=>edit(state,{climb:{...state.record.climb!,processing:[]}})).toThrow(/Pending work stays/);
+    expect(()=>edit(state,{climb:{...state.record.climb!,sectorId:'foreign'}})).toThrow(/reassessed/);
+    expect(()=>edit(state,{parentId:'different-cliff',climb:{...state.record.climb!,rockId:'different-cliff'}})).toThrow(/physical cliff/);
+    state=contribute(state,{...original,revision:2,fields:{...original.fields,climb:{...original.fields.climb!,processing:[]}}});
+    expect(state.record.climb!.processing).toEqual([]);
+    expect(state.record.description).toBe('Person checked the description');
+    expect(state.record.climb!.locationHint?.description).toBe('A separately edited whereabouts description');
+    let mapState=newSourceRecord(sector.id,claim(p,sector));
+    const guideMaps=mapState.record.container!.guideMaps;
+    mapState=edit(mapState,{description:'Checked sector text',container:mapState.record.container});
+    expect(mapState.record.container!.guideMaps).toEqual(guideMaps);
+    expect(mapState.corrections.container).toBeUndefined();
+    expect(()=>edit(mapState,{container:{...mapState.record.container!,neighbourEvidenceIds:['unrelated']}})).toThrow(/read-only/);
+  });
+  it('cannot add a pending assessment through an ordinary edit of an unmarked source record',()=>{
+    const {p,root,sector}=candidate();
+    const plain=claim(p,root);plain.fields={...plain.fields,climb:{...plain.fields.climb!,processing:[]}};
+    expect(()=>edit(newSourceRecord(root.id,plain),{climb:root.fields.climb})).toThrow(/Pending work stays/);
+    const unprepared=claim(p,sector);unprepared.fields={...unprepared.fields};delete unprepared.fields.container;
+    expect(()=>edit(newSourceRecord(sector.id,unprepared),{container:sector.fields.container})).toThrow(/Pending map assessment/);
   });
 });

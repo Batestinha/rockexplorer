@@ -24,3 +24,13 @@ parking, access paths, source maps and other media are not removed. Reader
 install comes before enabling any producer or owner gate; older payloads remain
 unchanged. A missing or malformed pending assessment is not inferred from
 unlocated geometry.
+
+The normal editor CREATE and EDIT (including batch and offline replay)
+paths cannot originate, replace, remove or rebind receipt-only assessment
+work. An exact copied source block is not a new manual correction: current
+source processing remains authoritative through unrelated edits and later
+signed resolution. A sector change cannot silently retarget an unfinished
+source question; map preparation with an active source hold is read-only.
+The separate facility ledger and legacy generic contribution/projection
+writers cannot introduce these assertions. Replica reads decode already
+accepted records but have no new write authority.
