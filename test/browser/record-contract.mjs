@@ -208,12 +208,13 @@ export async function exerciseMarkedRecordContract({page,app,base,sharp}){
   await cliffDetail.waitFor();
   assert.equal(await placement.count(),0);
   const map=await page.evaluateHandle(findMountedAccessMap,'rockdev-places');
-  await page.waitForFunction(async ({map,cliff})=>(await map.getSource('rockdev-places')?.getData())?.features.some(feature=>
-    feature.properties?.id===cliff&&feature.geometry.type==='Point'),{map,cliff},{timeout:12000});
-  const pin=await map.evaluate(async (mounted,cliff)=>
-    (await mounted.getSource('rockdev-places').getData()).features.find(feature=>feature.properties?.id===cliff&&
-      feature.geometry.type==='Point')?.geometry.coordinates,cliff);
-  assert.deepEqual(pin,[-9.08891,38.43977]);
+  const point=await page.waitForFunction(async ({map,cliff,route})=>{
+    const data=await map.getSource('rockdev-places')?.getData(),features=data?.features??[];
+    const pin=features.find(feature=>feature.properties?.id===cliff&&feature.geometry.type==='Point');
+    return pin&&!features.some(feature=>feature.properties?.id===route)?pin.geometry.coordinates:false;
+  },{map,cliff,route},{timeout:12000});
+  assert.deepEqual(await point.jsonValue(),[-9.08891,38.43977]);
+  await point.dispose();
   await map.dispose();
   return {route,cliff,cliffPin:true,routePin:false,markedPlacement:true,hiddenLegacy:true,verifiedPhoto:true};
 }
