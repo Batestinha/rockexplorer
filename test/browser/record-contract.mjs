@@ -5,6 +5,7 @@ import {ClimbingExplorerIndex} from '../../dist/climbing/explorer.js';
 import {ClimbingEditorPlacesIndex} from '../../dist/climbing/editor-places.js';
 import {ClimbingEditorBrowseIndex} from '../../dist/climbing/editor-browse.js';
 import {findMountedAccessMap} from './mounted-access-map.mjs';
+import {pendingMapControl} from './pending-map-control.mjs';
 import {guideSection} from '../../dist/climbing/guide-access.js';
 import {paintRoute,routeLabelsSvg} from '../../dist/climbing/topo-renderer.js';
 
@@ -228,16 +229,34 @@ export async function exerciseMarkedRecordContract({page,app,base,sharp,pendingA
     assert.equal(fixture.index.item(cliff).geometry,null);
     assert.equal(fixture.index.item(route).geometry,null);
     const map=await page.evaluateHandle(findMountedAccessMap,'rockdev-places');
-    let verified=false;
-    for(let attempt=0;attempt<24&&!verified;attempt++){
-      verified=await map.evaluate(async (mounted,{cliff,route,host})=>{
-        const data=await mounted.getSource('rockdev-places')?.getData(),features=data?.features??[];
-        return features.some(f=>f.properties?.id===host&&f.geometry.type==='Point')&&
-               !features.some(f=>f.properties?.id===cliff||f.properties?.id===route);
-      },{cliff,route,host});
-      if(!verified)await new Promise(resolve=>setTimeout(resolve,500));
-    }
-    await map.dispose();assert.ok(verified,'no invented cliff or route pin; existing rock remains mapped');
+    const known=fixture.index.item(host).geometry;
+    assert.equal(known.type,'Point','independent positive map control requires an actual owner point');
+    const controls={cliff,route,host,point:known.coordinates};
+    let before,observed,observations=0,centeredToIndependentPoint=false;
+    try{
+      before=await map.evaluate(pendingMapControl,controls);
+      assert.deepEqual(before.forbidden,[],'no invented cliff/route pin in the initial selected viewport');
+      // Opening an unlocated route may legitimately leave the camera near its
+      // independently known access/parking, rather than inventing a location.
+      // The positive boulder can then be outside a narrow mobile map. Navigate
+      // the real map to this *existing independently known* point at the same
+      // zoom; no source, feature, or selected climb is changed by the driver.
+      if(!before.pointInViewport){
+        await map.evaluate((mounted,point)=>mounted.jumpTo({center:point}),known.coordinates);
+        centeredToIndependentPoint=true;
+      }
+      for(let attempt=0;attempt<24;attempt++){
+        observed=await map.evaluate(pendingMapControl,controls);observations++;
+        assert.deepEqual(observed.forbidden,[],'no invented cliff/route pin while observing actual map data');
+        if(observed.verified)break;
+        await new Promise(resolve=>setTimeout(resolve,500));
+      }
+      assert.ok(observed?.verified,'no invented cliff or route pin; exact existing rock point must be mapped inside the actual viewport');
+    }finally{await map.dispose();}
+    await routeDetail.waitFor();await status.waitFor();
+    const mapControl={initialPointInViewport:before.pointInViewport,initialProjected:before.projected,
+      centeredToIndependentPoint,finalPointInViewport:observed.pointInViewport,exactKnownPoint:observed.exactKnownPoint,
+      viewport:observed.viewport,observations};
     await panel.getByRole('navigation',{name:'Place hierarchy'}).getByRole('button',{name:/Verified named unlocated cliff/}).click();
     await cliffDetail.waitFor();
     await cliffDetail.getByRole('button',{name:'Fixture adjacent route'}).first().click();
@@ -250,7 +269,7 @@ export async function exerciseMarkedRecordContract({page,app,base,sharp,pendingA
     await sectorDetail.getByText('Original guide maps',{exact:true}).first().waitFor();
     await sectorDetail.getByText('Guide parking',{exact:true}).first().waitFor();
     return {route,cliff,adjacent,cliffPin:false,routePin:false,verifiedPhoto:true,guideMapsPending:true,
-      adjacentLocationPending:false,independentGuideMaps:true,parking:true};
+      adjacentLocationPending:false,independentGuideMaps:true,parking:true,mapControl};
   }
   await cliffDetail.getByRole('button',{name:/Fixture marked route.*Unverified.*awaits human review/i}).first().click();
   const routeDetail=panel.locator('[data-record-id="'+route+'"]');

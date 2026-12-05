@@ -43,3 +43,26 @@ shared reader. It retains their separate hashes and byte counts; a passing
 marked-only or pending-only report cannot seal this release. An older 2.14
 reader retains its original marked-only qualification contract. No new
 producer write is enabled by this workflow.
+
+### Pending map positive control on mobile
+
+The pending-source browser check must actively observe an existing,
+independently positioned owner rock before crediting the negative cliff and
+route pin assertions. Opening a legitimately unlocated record can leave the
+camera near independently known access/parking, and the positive control may
+therefore lie outside a mobile viewport. The failed hosted run 47479815387
+recorded both 390×844 mobile maps at zoom 17 and longitude -9.093, while the
+fixture's existing owner boulder is at -9.09. This is about 559 CSS map pixels
+apart at that zoom, outside the available horizontal viewport; both desktop
+cases passed.
+
+The driver first inspects the actual mounted map and refuses any cliff/route
+feature already present. If the existing rock is outside the active camera,
+it performs a normal map camera move to that exact existing owner point,
+retaining the selected pending route, original source data and zoom. It waits
+for the genuine mounted map source, requires exactly the known rock's original
+point within the current viewport, and refuses either forbidden feature at
+every inspected step. The pending route status must still be present after
+the camera move. Empty, missing, off-viewport, duplicate or wrong-coordinate
+positive data never receives credit. This changes test navigation, not
+application behavior or the fixture's owner locations.
