@@ -17,6 +17,21 @@ function index(rows:ClimbingRecord[],epoch='one'){
     new Map([['saved-cliff','cliff']]),epoch));
 }
 describe('shared editor place presentation',()=>{
+  it('retains exact pending sector map on legacy place list and descendant breadcrumbs without inferring neighboring state',()=>{
+    const rows=records(),sector=rows[2]!;
+    const pending={status:'PENDING' as const,reason:'Full original scope still under review',source:{
+      sourceDocumentId:'00000000-0000-4000-8000-000000000001',sourceSha256:'a'.repeat(64),scopeSha256:'b'.repeat(64),
+      questionKey:'c'.repeat(64),originalsSha256:'d'.repeat(64),evidenceIds:['claim'],sectorId:'sector'}};
+    sector.container={schemaVersion:1,neighbourEvidenceIds:['claim'],boundary:{basis:'UNKNOWN',evidenceIds:[]},guideMaps:pending};
+    const owner=index(rows);
+    expect(owner.detail('cliff')?.ancestorChain.find(part=>part.placeId==='sector')?.guideMaps).toEqual(pending);
+    expect(owner.place('sector')?.guideMaps).toEqual(pending);
+    expect(owner.place('nested')?.guideMaps).toBeUndefined();
+    const list=owner.list({view:'TREE',maximumDepth:5,limit:20},hash);
+    expect(list.places.find(place=>place.placeId==='sector')?.guideMaps).toEqual(pending);
+    expect(list.places.find(place=>place.placeId==='cliff')?.breadcrumbs.find(part=>part.placeId==='sector')?.guideMaps).toEqual(pending);
+    expect(list.places.find(place=>place.placeId==='unlocated:source')?.breadcrumbs.some(part=>part.guideMaps)).toBe(false);
+  });
   it('gives editor viewports and viewer detail the same complete discipline mix, including unlocated cliffs',()=>{
     const rows=records(),boulder=rows[3]!;rows.push(record('confirmed-problem','PROBLEM',boulder.id));
     boulder.spatial.point={type:'Point',coordinates:[-9,38]};
