@@ -57,7 +57,7 @@ async function ownerFixture(sharp,marked=false){
   const topo={...common,id:id(8),assetId:id(8),versionId:id(9),kind:'TOPO',sha256:hash(processed),byteSize:processed.length,publication:{
     contract:'rocksuite.topo-publication.v2',renderer:'rocksuite.topo-renderer.v2',viewId:photo.id,revisionId:id(9),imageSha256:hash(processed),
     photoSha256:hash(original),originalSha256:hash(original),preparationEvidenceId:null,verificationEvidenceId:id(10),expectedClimbIds:lines.map(l=>l.id),routes}};
-  records.push(record(host,'BOULDER','Fixture boulder',id(3),{media:[photo,{...photo,id:id(11)},topo],
+  records.push(record(host,'BOULDER','Fixture boulder',id(3),{media:[photo,{...photo,id:id(11),assetId:id(11)},topo],
     spatial:{point:{type:'Point',coordinates:[-9.09,38.44]},precision:'PRECISE',horizontalUncertaintyMetres:2,evidenceIds:[],footprint:null}}));
   for(const line of lines)records.push(record(line.id,line.kind,line.name,host,{grade:{system:line.kind==='PROBLEM'?'Font':'French',value:line.grade},
     climb:{schemaVersion:1,ownership:'ROCK',rockId:host,sectorId:id(3),areaId:id(2),regionId:id(1),routeId:null,omissions:[],drawings:[]}}));
