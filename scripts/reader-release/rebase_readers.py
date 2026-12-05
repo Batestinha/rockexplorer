@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import http.client
+import io
 import json
 import os
 from pathlib import Path, PurePosixPath
@@ -15,7 +16,7 @@ import tarfile
 import tempfile
 
 import deploy
-from registry_layer_rebase import (OCI_MANIFEST, Registry, checked_reference, compose_rebase, encoded)
+from registry_layer_rebase import (OCI_MANIFEST, Registry, checked_reference, compose_rebase, encoded, MAX_OVERLAY)
 
 
 def source_paths(role, linked_context, context_hashes):
@@ -180,16 +181,26 @@ def scratch_dockerfile(role):
     return f"FROM scratch AS {role}\nCOPY --link --chown=0:0 layer/ /\n".encode()
 
 
-def role_spec(role, linked_root, linked):
+CONTEXT_RECIPE = "sealed-tar-stdin-v2"
+
+def role_spec(role, linked_root, linked, *, legacy=False):
     paths = source_paths(role, linked_root / "context", linked["contextFiles"])
     labels = labels_for(role, linked)
     # The tag addresses this precise role filesystem, modes, build recipe and platform.
-    identity = hashlib.sha256(encoded({"role": role, "paths": paths, "platform": "linux/amd64",
-                                       "dockerfileSha256": hashlib.sha256(scratch_dockerfile(role)).hexdigest(),
-                                       "artifactLabels": labels})).hexdigest()
+    basis = {"role": role, "paths": paths, "platform": "linux/amd64",
+             "dockerfileSha256": hashlib.sha256(scratch_dockerfile(role)).hexdigest(),
+             "artifactLabels": labels}
+    # A stable content-addressed tag must include the transport recipe; old
+    # local filesystem sync could cache equal-size/epoch files across runs.
+    if not legacy:
+        basis["contextRecipe"] = CONTEXT_RECIPE
+    identity = hashlib.sha256(encoded(basis)).hexdigest()
     repository, _ = checked_reference(linked["tags"][role])
-    return {"paths": paths, "labels": labels, "scratchTag": f"169.254.74.1:5055/{repository}:reader-layer-{identity}",
+    spec = {"paths": paths, "labels": labels, "scratchTag": f"169.254.74.1:5055/{repository}:reader-layer-{identity}",
             "scratchLabels": {"de.topomare.reader-layer.identity": identity, "de.topomare.reader-layer.role": role}}
+    if not legacy:
+        spec["contextRecipe"] = CONTEXT_RECIPE
+    return spec
 
 
 def prepare(args):
@@ -235,46 +246,159 @@ def prepare(args):
         deploy.write_json(out / (role + ".scratch-plan.json"), record)
     print(json.dumps({"planSha256": hashlib.sha256(deploy.checked(out / "build-plan.json")).hexdigest(),
                       "roles": {role: {"tag": value["scratchTag"],
-                                        "context": str(out / (role + "-scratch")),
+                                        "context": str(out / (role + "-scratch-v2")),
                                         "scratchPlanSha256": hashlib.sha256(deploy.checked(out / (role + ".scratch-plan.json"))).hexdigest()}
                                 for role, value in roles.items()}}))
 
 
-def copy_layer(linked_root, scratch, role, paths):
-    (scratch / "Dockerfile").write_bytes(scratch_dockerfile(role))
-    layer = scratch / "layer"
-    layer.mkdir(mode=0o755)
-    for target, entry in sorted(paths.items()):
-        source = linked_root / "context" / entry["source"]
-        data, initial = deploy.file_open(source, 128 * 1024 * 1024) if entry["bytes"] > 0 else (None, None)
-        output = layer / target
-        output.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
-        hasher = hashlib.sha256()
-        with output.open("xb") as sink:
-            if data is not None:
+class ContextFile:
+    def __init__(self, stream):
+        self.stream, self.hash, self.count = stream, hashlib.sha256(), 0
+
+    def read(self, length):
+        data = self.stream.read(length)
+        self.hash.update(data)
+        self.count += len(data)
+        return data
+
+
+def scratch_context(linked_root, target, role, paths):
+    """Send a deterministic tar by stdin, not a stat-deduplicated local tree."""
+    total = sum(entry["bytes"] for entry in paths.values())
+    deploy.require(0 < total <= MAX_OVERLAY and 0 < len(paths) <= 20_000,
+                   "scratch context exceeds its approved file budget")
+    names = set()
+    directories = {"layer"}
+    for path in paths:
+        rel = PurePosixPath(path)
+        deploy.require(rel.as_posix() == path and not rel.is_absolute() and ".." not in rel.parts and
+                       not any(part.startswith(".wh.") for part in rel.parts), "unsafe scratch context path")
+        name = "layer/" + path
+        names.add(name)
+        directories.update(parent.as_posix() for parent in PurePosixPath(name).parents if parent.as_posix() != ".")
+    deploy.require(not names & directories, "scratch context paths conflict with a directory")
+    # Each member is exact approved bytes, uid/gid, mode and normalized
+    # timestamp. The actual streamed tar content, not metadata, is the input.
+    with target.open("xb") as sink, tarfile.open(fileobj=sink, mode="w", format=tarfile.PAX_FORMAT) as archive:
+        dockerfile = scratch_dockerfile(role)
+        info = tarfile.TarInfo("Dockerfile")
+        info.size, info.mode = len(dockerfile), 0o644
+        archive.addfile(info, io.BytesIO(dockerfile))
+        for directory in sorted(directories):
+            info = tarfile.TarInfo(directory)
+            info.type, info.mode = tarfile.DIRTYPE, 0o755
+            archive.addfile(info)
+        for name in sorted(names):
+            entry = paths[name.removeprefix("layer/")]
+            source = linked_root / "context" / entry["source"]
+            info = tarfile.TarInfo(name)
+            info.size, info.mode = entry["bytes"], entry["mode"]
+            if entry["bytes"]:
+                data, initial = deploy.file_open(source, 128 * 1024 * 1024)
                 with data:
                     deploy.require(initial.st_size == entry["bytes"], "linked file size changed")
-                    while chunk := data.read(512 * 1024):
-                        hasher.update(chunk)
-                        sink.write(chunk)
+                    measured = ContextFile(data)
+                    archive.addfile(info, measured)
                     deploy.stable_file(data, initial)
+                    deploy.require(measured.count == entry["bytes"], "linked runtime length changed")
+                    checksum = measured.hash.hexdigest()
             else:
-                stat_result = source.lstat()
-                deploy.require(stat.S_ISREG(stat_result.st_mode) and stat_result.st_size == 0,
+                observed = source.lstat()
+                deploy.require(stat.S_ISREG(observed.st_mode) and observed.st_size == 0,
                                "linked empty file changed")
-        deploy.require(hasher.hexdigest() == entry["sha256"], "linked runtime bytes changed")
-        output.chmod(entry["mode"])
-        os.utime(output, (0, 0))
-    for directory in layer.rglob("*"):
-        if directory.is_dir():
-            directory.chmod(0o755)
-            os.utime(directory, (0, 0))
-    os.utime(layer, (0, 0))
+                archive.addfile(info, io.BytesIO(b""))
+                checksum = hashlib.sha256(b"").hexdigest()
+            deploy.require(checksum == entry["sha256"], "linked runtime bytes changed")
+    deploy.require(target.stat().st_size <= total + 12 * 1024 * 1024, "scratch context tar overhead exceeds bound")
+
+
+def previous_failure(root, role, legacy, observed, proof):
+    if observed is None:
+        deploy.require(proof is None, "absent legacy scratch cannot have a failure proof")
+        return
+    deploy.require(isinstance(proof, dict) and set(proof) == {"path", "sha256"},
+                   "retained scratch failure evidence required")
+    path = deploy.absolute(proof["path"])
+    deploy.require(path == root / (role + ".scratch-failure-proof.json"),
+                   "scratch failure proof must be the retained role-specific evidence")
+    value = deploy.json_file(path, proof["sha256"])
+    member = value.get("member")
+    expected = legacy["paths"].get(member)
+    deploy.require(expected is not None and value.get("scratch") == observed and
+                   value.get("tag") == legacy["scratchTag"] and value.get("finalTagDigest") is None and
+                   (value.get("expectedSha256"), value.get("bytes"), value.get("mode")) ==
+                   (expected["sha256"], expected["bytes"], expected["mode"]) and
+                   isinstance(value.get("actualSha256"), str) and re.fullmatch(deploy.DIGEST, value["actualSha256"]) and
+                   value["actualSha256"] != expected["sha256"],
+                   "retained scratch failure is not the approved content mismatch")
+
+
+def selected_spec(root, plan, linked_root, linked, args):
+    """Resolve a separately approved transport amendment without editing v1."""
+    expected = role_spec(args.role, linked_root, linked)
+    if not getattr(args, "amended_scratch", False):
+        spec = deploy.json_file(root / (args.role + ".scratch-plan.json"), args.approve_scratch)
+        deploy.require(spec == expected, "scratch specification differs from approved runtime paths")
+        return expected, None
+    repair = deploy.json_file(root / (args.role + ".scratch-v2-plan.json"), args.approve_scratch)
+    deploy.require(set(repair) == {"format", "planSha256", "role", "previousPlanSha256", "observedScratchManifest", "previousFailureProof", "spec"} and
+                   repair["format"] == "rocksuite.registry-scratch-transport-amendment.v1" and repair["planSha256"] == args.approve and
+                   repair["role"] == args.role and repair["spec"] == expected,
+                   "scratch transport amendment differs from approved paths")
+    legacy = deploy.json_file(root / (args.role + ".scratch-plan.json"), repair["previousPlanSha256"])
+    deploy.require(legacy == role_spec(args.role, linked_root, linked, legacy=True) and
+                   legacy["scratchTag"] != expected["scratchTag"], "prior scratch specification changed")
+    old = repair["observedScratchManifest"]
+    deploy.require(old is None or isinstance(old, str) and re.fullmatch(r"sha256:[a-f0-9]{64}", old),
+                   "prior scratch manifest digest invalid")
+    previous_failure(root, args.role, legacy, old, repair["previousFailureProof"])
+    return expected, (legacy["scratchTag"], old)
+
+
+def amend_scratch(args):
+    root = deploy.absolute(args.plan)
+    plan = deploy.json_file(root / "build-plan.json", args.approve)
+    deploy.require(plan["format"] == "rocksuite.registry-rebased-readers.v1", "unknown rebased release plan")
+    linked_root, linked = retained(plan)
+    legacy = deploy.json_file(root / (args.role + ".scratch-plan.json"), args.approve_scratch)
+    deploy.require(legacy == role_spec(args.role, linked_root, linked, legacy=True), "prior scratch specification changed")
+    expected = role_spec(args.role, linked_root, linked)
+    deploy.require(expected["scratchTag"] != legacy["scratchTag"] and not (root / (args.role + ".metadata.json")).exists(),
+                   "already composed role may not acquire a new scratch")
+    deploy.guard()
+    registry = Registry()
+    try:
+        repo, old_name = checked_reference(legacy["scratchTag"])
+        _, final_name = checked_reference(plan["tags"][args.role])
+        _, next_name = checked_reference(expected["scratchTag"])
+        old = registry.head_manifest(repo, old_name)
+        if args.failed_scratch is not None:
+            deploy.require(re.fullmatch(r"sha256:[a-f0-9]{64}", args.failed_scratch) is not None and old == args.failed_scratch,
+                           "prior failed scratch registry identity changed")
+        else:
+            deploy.require(old is None, "existing scratch requires its independently reviewed immutable failure digest")
+        proof = None
+        if args.failed_proof or args.failed_proof_sha256:
+            deploy.require(args.failed_proof and args.failed_proof_sha256, "exact paired scratch failure proof required")
+            proof = {"path": str(deploy.absolute(args.failed_proof)), "sha256": args.failed_proof_sha256}
+        previous_failure(root, args.role, legacy, old, proof)
+        deploy.require(registry.head_manifest(repo, final_name) is None and registry.head_manifest(repo, next_name) is None,
+                       "transport amendment requires absent final and new scratch tags")
+        value = {"format": "rocksuite.registry-scratch-transport-amendment.v1", "role": args.role, "planSha256": args.approve,
+                 "previousPlanSha256": args.approve_scratch, "observedScratchManifest": old, "previousFailureProof": proof, "spec": expected}
+        path = root / (args.role + ".scratch-v2-plan.json")
+        deploy.write_json(path, value, reuse=True)
+        print(json.dumps({"role": args.role, "scratchPlanSha256": hashlib.sha256(deploy.checked(path)).hexdigest(),
+                          "tag": expected["scratchTag"], "previousScratchManifest": old}, sort_keys=True))
+    finally:
+        registry.close()
 
 
 def stock_guard_parent(args):
     command = [sys.executable, "-B", str(Path(__file__).resolve()), "_construct", "--plan", args.plan,
                "--approve", args.approve, "--role", args.role, "--approve-scratch", args.approve_scratch]
+    if getattr(args, "amended_scratch", False):
+        command.append("--amended-scratch")
     parent = os.getppid()
     cmdline = Path(f"/proc/{parent}/cmdline").read_bytes().split(b"\0")
     encoded = [token.encode() for token in command]
@@ -301,8 +425,8 @@ def packaging_pressure():
 
 
 def scratch_build(root, role, linked_root, spec):
-    scratch = root / (role + "-scratch")
-    intent = root / (role + ".scratch-init.json")
+    scratch = root / (role + "-scratch-v2")
+    intent = root / (role + ".scratch-v2-init.json")
     earlier = intent.exists()
     deploy.write_json(intent, {"role": role, "tag": spec["scratchTag"]}, reuse=True)
     if scratch.exists():
@@ -310,17 +434,19 @@ def scratch_build(root, role, linked_root, spec):
         shutil.rmtree(scratch)
     scratch.mkdir(mode=0o700)
     try:
-        copy_layer(linked_root, scratch, role, spec["paths"])
+        context = scratch / "context.tar"
+        scratch_context(linked_root, context, role, spec["paths"])
         packaging_pressure()
-        metadata = root / (role + ".scratch-buildkit.json")
+        metadata = root / (role + ".scratch-v2-buildkit.json")
         deploy.require(not metadata.exists(), "scratch build already returned metadata but its tag is unavailable")
         command = ["docker", "buildx", "build", "--builder", "topomare-guarded", "--platform", "linux/amd64",
-                   "--progress", "plain", "--provenance=false", "--sbom=false", "--target", role, "--tag", spec["scratchTag"],
+                   "--progress", "plain", "--no-cache", "--provenance=false", "--sbom=false", "--target", role, "--tag", spec["scratchTag"],
                    "--output", "type=image,push=true,oci-mediatypes=true,compression=gzip",
                    "--metadata-file", str(metadata), "--build-arg", "SOURCE_DATE_EPOCH=0"]
         for label, value in spec["scratchLabels"].items():
             command.extend(["--label", label + "=" + value])
-        deploy.require(subprocess.run(command + [str(scratch)], check=False).returncode == 0, "guarded scratch build failed")
+        with context.open("rb") as source:
+            deploy.require(subprocess.run(command + ["-"], stdin=source, check=False).returncode == 0, "guarded scratch build failed")
         return deploy.json_file(metadata)["containerimage.digest"]
     finally:
         shutil.rmtree(scratch)
@@ -332,12 +458,15 @@ def construct(args):
     plan = deploy.json_file(root / "build-plan.json", args.approve)
     deploy.require(plan["format"] == "rocksuite.registry-rebased-readers.v1", "unknown rebased release plan")
     linked_root, linked = retained(plan)
-    spec = deploy.json_file(root / (args.role + ".scratch-plan.json"), args.approve_scratch)
-    deploy.require(spec == role_spec(args.role, linked_root, linked), "scratch specification differs from approved runtime paths")
+    spec, previous = selected_spec(root, plan, linked_root, linked, args)
     registry = Registry()
     try:
         repo, scratch_name = checked_reference(spec["scratchTag"])
         _, final_name = checked_reference(plan["tags"][args.role])
+        if previous is not None:
+            old_repo, old_name = checked_reference(previous[0])
+            deploy.require(old_repo == repo and registry.head_manifest(repo, old_name) == previous[1],
+                           "previous scratch registry identity changed after amendment")
         existing_scratch = registry.head_manifest(repo, scratch_name)
         if existing_scratch is None:
             deploy.require(registry.head_manifest(repo, final_name) is None,
@@ -362,11 +491,14 @@ def run(args):
     before = deploy.json_file(root / "build-plan.json", args.approve)
     deploy.require(before["format"] == "rocksuite.registry-rebased-readers.v1", "unknown rebased release plan")
     deploy.verify_plan_browser(before)
-    deploy.checked(root / (args.role + ".scratch-plan.json"), args.approve_scratch)
+    suffix = ".scratch-v2-plan.json" if getattr(args, "amended_scratch", False) else ".scratch-plan.json"
+    deploy.checked(root / (args.role + suffix), args.approve_scratch)
     command = [deploy.GUARD, "run", "--profile", deploy.PROFILE, "--expected-growth-gib", "1",
                "--label", "Reader scratch and rebase " + args.role, "--",
                sys.executable, "-B", str(Path(__file__).resolve()), "_construct", "--plan", args.plan,
                "--approve", args.approve, "--role", args.role, "--approve-scratch", args.approve_scratch]
+    if getattr(args, "amended_scratch", False):
+        command.append("--amended-scratch")
     deploy.require(subprocess.run(command, check=False).returncode == 0, "guarded reader packaging failed")
 
 
@@ -380,15 +512,21 @@ def main():
     admission.add_argument("--approve-interrupted-web")
     admission.add_argument("--fresh", action="store_true")
     p.add_argument("--offline", action="store_true")
-    for action in ("run", "_construct"):
+    for action in ("run", "_construct", "amend-scratch"):
         p = modes.add_parser(action)
         p.add_argument("--plan", required=True)
         p.add_argument("--approve", required=True)
         p.add_argument("--role", required=True, choices=deploy.LINKED_ROLES)
         p.add_argument("--approve-scratch", required=True)
+        if action == "amend-scratch":
+            p.add_argument("--failed-scratch")
+            p.add_argument("--failed-proof")
+            p.add_argument("--failed-proof-sha256")
+        else:
+            p.add_argument("--amended-scratch", action="store_true")
     args = parser.parse_args()
     try:
-        {"prepare": prepare, "run": run, "_construct": construct}[args.mode](args)
+        {"prepare": prepare, "run": run, "_construct": construct, "amend-scratch": amend_scratch}[args.mode](args)
     except (ValueError, KeyError, TypeError, OSError, tarfile.TarError, http.client.HTTPException) as error:
         parser.exit(1, f"reader registry composition blocked: {error}\n")
 
