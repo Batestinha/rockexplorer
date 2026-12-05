@@ -51,7 +51,7 @@ function metres(a:Coordinate,b:Coordinate):number{
 }
 export type DuplicateContainer={id:string;existingId:string;kind:string;name:string;existingName:string};
 export function duplicateContainerSameSource(current:ReadonlyMap<string,RecordState>,changed:ReadonlyMap<string,RecordState>,
-  sourceId:string):DuplicateContainer|undefined{
+  sourceId:string,provisionalCliffId?:string):DuplicateContainer|undefined{
   const created=[...changed].filter(([id,state])=>CONTAINERS.has(state.record.kind)&&state.record.stage!=='ARCHIVED'&&
     (!current.has(id)||current.get(id)!.record.stage==='ARCHIVED'));
   if(!created.length)return undefined;
@@ -63,7 +63,8 @@ export function duplicateContainerSameSource(current:ReadonlyMap<string,RecordSt
       const other=changed.get(otherId)??before,o=other.record;
       if(o.stage==='ARCHIVED'||placeNameKey(o.name)!==key||!holdsSource(other,sourceId))continue;
       if(r.kind!=='PARKING'&&(o.parentId??null)!==(r.parentId??null))continue;
-      if(r.kind==='PARKING'||ROCKS.has(r.kind)){
+      // A provisional unpinned cliff cannot establish a second, same-source same-name cliff in the same sector.
+      if((r.kind!=='CLIFF'||id!==provisionalCliffId)&&(r.kind==='PARKING'||ROCKS.has(r.kind))){
         const a=r.spatial.point?.coordinates,b=o.spatial.point?.coordinates;
         if(!a||!b||metres(a,b)>(r.kind==='PARKING'?DUPLICATE_PARKING_METRES:DUPLICATE_ROCK_METRES))continue;
       }

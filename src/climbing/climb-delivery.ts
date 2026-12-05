@@ -11,8 +11,7 @@ import {ropedReferences} from './roped-records.js';
 import {pointReachesSector} from '../map/approach-clip.js';
 import {assertImportedBoundaries} from './imported-boundaries.js';
 import {approachLength,joinApproachCoordinates,type ApproachSection} from './approach-network.js';
-import {assertPositionedRockHierarchy} from './container-definitions.js';
-import {UnverifiedReadingsSchema,pathKey,statesPath,unverifiedPathIssue} from './unverified.js';
+import {UnverifiedReadingsSchema,isCliffPlacementMark,pathKey,statesPath,unverifiedPathIssue} from './unverified.js';
 import {servesParkingOnly} from './shared-parking.js';
 import {PASSAGE_WALK_METRES} from './approach-passages.js';
 import {nearestOnLine} from './approach-snap.js';
@@ -28,8 +27,14 @@ const Uuid=z.string().uuid();
  * rules 5 too while the producer moves over: rules 6 only relaxes rules 5, so a rules-5 delivery meets it. */
 /** Rules 7 (2.11.0; user 2026-11-21, Altos Picos): a ROUTED connector may carry route stubs, the off-network remainder
  * at either end ([stub] + mapped path + [stub]); rules 7 only relaxes rules 6. */
-export const CLIMB_RULES_VERSION=7;
-export const ACCEPTED_CLIMB_RULES:readonly number[]=[5,6,7];
+// Rules 8 (2026-12-05): only the cited pending-line and conservative marked-placement exceptions below.
+export const CLIMB_RULES_VERSION=8;
+export const ACCEPTED_CLIMB_RULES:readonly number[]=[5,6,7,8];
+export const ClimbDeliveryCapabilitiesSchema=z.object({
+  contract:z.literal('rocksuite.climb-delivery-capabilities.v1'),rulesVersion:z.literal(CLIMB_RULES_VERSION),
+  pendingSourceLines:z.boolean(),markedCliffPlacement:z.boolean(),markedPublicReview:z.boolean(),
+}).strict();
+export type ClimbDeliveryCapabilities=z.infer<typeof ClimbDeliveryCapabilitiesSchema>;
 export const RockSuiteRecordSchema=z.object({id:RecordIdSchema,revision:z.number().int().positive().safe(),
   fields:RecordFieldsSchema,aliases:z.array(RecordIdSchema).max(4096),evidenceIds:z.array(RecordIdSchema).max(4096),
   publicationDate:PublicationDateSchema.nullable().optional(),
@@ -65,11 +70,13 @@ export function protectedClimbContext(states:ReadonlyMap<string,RecordState>,sou
   return protectedIds;
 }
 export const ClimbAssemblySchema=z.object({id:Uuid,recipe:z.string().min(1).max(200),dependencySha256:Sha,
-  rulesVersion:z.union([z.literal(2),z.literal(3),z.literal(4),z.literal(5),z.literal(6),z.literal(7)]).optional(),
+  rulesVersion:z.union([z.literal(2),z.literal(3),z.literal(4),z.literal(5),z.literal(6),z.literal(7),z.literal(8)]).optional(),
   completedAt:z.string().datetime({offset:true}),assessmentIds:z.array(Uuid).max(4096),
   /** REQUIRED: this delivery still needs a person, so the owner stores it pending in Rockdev.
    * SETTLED or absent: machine-clean, stored accepted and public. Old producers omit it and stay public. */
   humanReview:z.enum(['REQUIRED','SETTLED']).optional(),
+  /** Explicit opt-in; legacy REQUIRED still withholds the delivery. */
+  publication:z.literal('MARKED_PENDING').optional(),
 }).strict();
 /** References prove decisions; they contain no source observations to interpret. */
 export const ClimbApprovalReferenceSchema=z.object({requestId:Uuid,authorizationId:Uuid,payloadSha256:Sha,
@@ -88,7 +95,7 @@ export function missingClimbElements(record:ClimbingRecord):ClimbElement[]{
   ];
 }
 export function isClimbComplete(record:ClimbingRecord):boolean{
-  return missingClimbElements(record).length===0&&remainingClimbProcessing(record).length===0&&
+  return record.review!=='MARKED_PENDING'&&!record.verification?.unverified.some(isCliffPlacementMark)&&missingClimbElements(record).length===0&&remainingClimbProcessing(record).length===0&&
     (!record.climb?.drawings.length||record.media.some(m=>m.publication?.expectedClimbIds.includes(record.id)));
 }
 /** Minimum location is broader than a complete climb's measured/estimated point.
@@ -122,7 +129,9 @@ export const RockSuiteClimbDeliverySchema=z.object({
     if(!parsed.success){issue('Invalid RockSuite Record: '+input.id);continue;}
     if(delivery.operation==='UPSERT'&&parsed.data.stage==='ARCHIVED')issue('An import requires active climb context');
     if(input.referenceRevision!==undefined){
-      if(!['SECTOR','AREA','REGION'].includes(parsed.data.kind)||input.aliases.length||input.replaces.length||input.evidenceIds.length)
+      const exactCliff=delivery.assembly.rulesVersion===8&&parsed.data.kind==='CLIFF'&&
+        delivery.records.some(row=>row.id===delivery.climbId&&row.fields.climb?.rockId===input.id);
+      if(!(['SECTOR','AREA','REGION'].includes(parsed.data.kind)||exactCliff)||input.aliases.length||input.replaces.length||input.evidenceIds.length)
         issue('Existing context references cannot assert source claims or aliases');
     }else if(!parsed.data.sources.some(s=>s.sourceId===delivery.sourceId))issue('Each record must retain its source identity');
     if(records.has(input.id))issue('Duplicate RockSuite Record');records.set(input.id,parsed.data);
@@ -232,15 +241,27 @@ export function traceComparisonIssue(fields:Pick<ClimbingRecord,'traceComparison
  * current producer rules, at enqueue, send and the authenticated intake. */
 /** A record's unverified marks name markable paths, once each, that the record states. A climb's whereabouts text is
  * markable only beside other whereabouts: when it is the only one, the doubt is where the climb is, and that stays held. */
-function assertUnverifiedReadings(input:z.infer<typeof RockSuiteRecordSchema>,records:readonly z.infer<typeof RockSuiteRecordSchema>[]){
+function assertUnverifiedReadings(input:z.infer<typeof RockSuiteRecordSchema>,delivery:RockSuiteClimbDelivery){
   const keys=input.unverified!.map(pathKey);
   if(new Set(keys).size!==keys.length)throw new ClimbRulesRefusal('unverified_path_repeated');
   if(input.referenceRevision!==undefined)throw new ClimbRulesRefusal('unverified_field_not_stated');
   for(const mark of input.unverified!){
     const issue=unverifiedPathIssue(mark);if(issue)throw new ClimbRulesRefusal(issue);
     if(!statesPath(input.fields,input.assertedFields,mark))throw new ClimbRulesRefusal('unverified_field_not_stated');
+    if(isCliffPlacementMark(mark)){
+      const cliff=delivery.records.find(row=>row.id===input.fields.climb?.rockId);
+      if(delivery.assembly.rulesVersion!==8||delivery.assembly.publication!=='MARKED_PENDING'||delivery.climbId!==input.id||
+        cliff?.fields.kind!=='CLIFF'||!cliff.fields.name||cliff.fields.generated||input.fields.climb?.ownership!=='ROCK'||
+        input.fields.parentId!==cliff.id||cliff.fields.parentId!==input.fields.climb.sectorId)
+        throw new ClimbRulesRefusal('marked_cliff_placement_invalid');
+      if(!mark.evidenceIds?.every(id=>input.evidenceIds.includes(id)&&
+        (cliff.referenceRevision!==undefined||cliff.evidenceIds.includes(id))))
+        throw new ClimbRulesRefusal('marked_cliff_placement_evidence_required');
+      continue;
+    }
+    if(mark.evidenceIds)throw new ClimbRulesRefusal('unverified_field_evidence_not_supported');
     if(mark.field==='climb'){
-      const climb=input.fields.climb!,rock=climb.rockId?records.find(r=>r.id===climb.rockId):undefined;
+      const climb=input.fields.climb!,rock=climb.rockId?delivery.records.find(r=>r.id===climb.rockId):undefined;
       const elsewhere=hasClimbLocation({...input.fields,id:input.id,revision:input.revision,climb:{...climb,locationHint:undefined}} as ClimbingRecord)||
         climb.ownership==='ROCK'&&rock!==undefined&&['BOULDER','CLIFF'].includes(rock.fields.kind);
       if(!elsewhere)throw new ClimbRulesRefusal('unverified_whereabouts');
@@ -251,13 +272,42 @@ export function validateCurrentClimbDelivery(raw:unknown):RockSuiteClimbDelivery
   const delivery=RockSuiteClimbDeliverySchema.parse(raw);
   const require=(condition:unknown,reason:string)=>{if(!condition)throw new ClimbRulesRefusal(reason);};
   require(delivery.contract==='rocksuite.source-contribution.v2','source_contribution_v2_required');
-  if(delivery.operation==='WITHDRAW')return delivery;
-  for(const input of delivery.records)if(input.unverified)assertUnverifiedReadings(input,delivery.records);
+  if(delivery.operation==='WITHDRAW'){
+    require(!delivery.assembly.publication,'marked_publication_disposition_invalid');
+    return delivery;
+  }
+  const main=delivery.records.find(r=>r.id===delivery.climbId)!;
+  if(delivery.assembly.publication)require(delivery.assembly.rulesVersion===8&&delivery.assembly.humanReview==='REQUIRED'&&
+    main.unverified?.length&&!delivery.records.some(r=>r.id!==main.id&&r.unverified),
+    'marked_publication_disposition_invalid');
+  for(const input of delivery.records)if(input.unverified)assertUnverifiedReadings(input,delivery);
   require(ACCEPTED_CLIMB_RULES.includes(delivery.assembly.rulesVersion??0),'climb_preparation_rules_required');
   const records=new Map(delivery.records.map(r=>[r.id,r.fields]));
   const climb=records.get(delivery.climbId)!,details=climb.climb!;
-  // Complete climbs only: unfinished work is a producer blocker, never a delivered state.
-  require(details.processing===undefined,'climb_processing_not_allowed');
+  // Source line work is independent per publisher original. A source may keep approved drawings on other
+  // views; neither accepted artwork on the same view nor an unrelated false omission can coexist with its hold.
+  const processing=details.processing??[],pendingLine=processing.length>0;
+  if(details.processing!==undefined){
+    require(delivery.assembly.rulesVersion===8&&pendingLine&&(!main.assertedFields||main.assertedFields.includes('climb'))&&processing.every(work=>work.element==='line'&&work.status==='PENDING'&&work.source),
+      'climb_processing_not_allowed');
+    require(processing.every(({source})=>source!.sourceDocumentId===delivery.sourceDocumentId&&source!.sourceSha256===delivery.sourceSha256&&
+      source!.evidenceIds.every(id=>main.evidenceIds.includes(id))),'climb_pending_line_evidence_required');
+    require(new Set(processing.map(work=>work.key)).size===processing.length,'climb_pending_line_scope_conflict');
+    const blocked=new Set<string>();
+    for(const {source} of processing){
+      const ids=[...new Set([source!.originalPhotoSha256,source!.projectedPhotoSha256].filter((id):id is string=>Boolean(id)))];
+      require(!ids.some(id=>blocked.has(id)),'climb_pending_line_scope_conflict');
+      for(const id of ids)blocked.add(id);
+    }
+    const positiveOriginals=[...details.drawings.map(d=>climb.media.find(m=>m.id===d.photoId&&m.sha256===d.photoSha256&&m.kind==='PHOTO')?.preparation?.originalSha256),
+      ...climb.media.filter(m=>m.kind==='TOPO').map(m=>m.preparation?.originalSha256)];
+    const allScoped=processing.every(({source})=>source!.originalPhotoSha256!==undefined);
+    require(allScoped||processing.length===1,'climb_pending_line_scope_conflict');
+    require((!positiveOriginals.length||allScoped&&positiveOriginals.every(id=>id!==undefined&&!blocked.has(id)))&&
+      !climb.line&&!climb.pathSections?.length&&!details.omissions.some(o=>o.element==='line'),
+      'climb_pending_line_conflicting_assertion');
+  }
+  const markedCliff=main.unverified?.some(isCliffPlacementMark);
   require(details.sectorId&&details.areaId&&details.regionId,'climb_container_ancestry_required');
   const rock=details.rockId?records.get(details.rockId):undefined;
   require(details.ownership==='ROCK'&&rock&&['BOULDER','CLIFF'].includes(rock.kind)&&rock.parentId===details.sectorId&&
@@ -267,11 +317,13 @@ export function validateCurrentClimbDelivery(raw:unknown):RockSuiteClimbDelivery
   // problem on a cliff) was not ruled on and stays allowed (docs/rocksuite-v2.md: either rock holds a problem).
   require(!(['ROUTE','PITCH'].includes(climb.kind)&&rock!.kind==='BOULDER'),'climb_rock_kind_mismatch');
   const evidence=new Set(delivery.records.flatMap(r=>r.evidenceIds));
-  require(rock!.spatial.evidenceIds.every(id=>evidence.has(id)),'rock_position_evidence_required');
+  const cliffContext=delivery.records.find(row=>row.id===details.rockId)!;
+  require(cliffContext.referenceRevision!==undefined||rock!.spatial.evidenceIds.every(id=>evidence.has(id)),'rock_position_evidence_required');
   const record={...climb,id:delivery.climbId,revision:delivery.records.find(r=>r.id===delivery.climbId)!.revision} as ClimbingRecord;
-  require(missingClimbElements(record).every(element=>details.omissions.some(o=>o.element===element&&verifiedOmission(delivery,o))),
+  require(missingClimbElements(record).every(element=>element==='line'&&pendingLine||element==='location'&&markedCliff||
+    details.omissions.some(o=>o.element===element&&verifiedOmission(delivery,o))),
     'climb_missing_element_unverified');
-  require(hasClimbLocation(record),'climb_whereabouts_required');
+  require(hasClimbLocation(record)||markedCliff,'climb_whereabouts_required');
   const approaches=delivery.records.filter(r=>r.fields.kind==='APPROACH'&&r.fields.approachClassification).map(r=>r.id).sort();
   for(const {id,fields:r,referenceRevision,assertedFields} of delivery.records){
     if(referenceRevision!==undefined)continue;

@@ -15,10 +15,20 @@ export const ClimbOmissionSchema=z.object({
   sourceDocumentId:z.string().uuid(),sourceSha256:Sha,
   assessmentId:z.string().uuid(),evidenceSha256:Sha,
 }).strict();
+export const PendingLineSourceSchema=z.object({
+  sourceDocumentId:z.string().uuid(),sourceSha256:Sha,
+  /** A publisher original and the corresponding registered original before cleanup. */
+  originalPhotoSha256:Sha.optional(),projectedPhotoSha256:Sha.optional(),
+  evidenceIds:z.array(Id).min(1).max(64).refine(ids=>new Set(ids).size===ids.length,'Each evidence ID once'),
+}).strict().refine(source=>Boolean(source.originalPhotoSha256)===Boolean(source.projectedPhotoSha256),
+  'A scoped pending photo needs both original identities');
 export const ClimbProcessingSchema=z.object({
   key:Id,element:z.enum(['name','photograph','line','location','sector','area','region','source_review','container_maps','access','topo_render']),
   status:z.enum(['PENDING','FAILED']),reason:z.string().trim().min(1).max(2000),
-}).strict();
+  /** The source prints a line still awaiting preparation. This is neither a drawing nor a verified omission. */
+  source:PendingLineSourceSchema.optional(),
+}).strict().refine(work=>!work.source||work.element==='line'&&work.status==='PENDING',
+  'Source-bound pending work names a line');
 /** Organisational ancestry and physical associations are separate. Unknown is
  * null, never a fabricated container or a coordinate borrowed from its region. */
 export const ClimbDetailsSchema=z.object({

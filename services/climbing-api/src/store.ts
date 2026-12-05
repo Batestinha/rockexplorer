@@ -1,6 +1,8 @@
+import {ClimbProcessingSchema} from '../../../dist/climbing/climb-details.js';
+import {TopoPresentationSchema} from '../../../dist/model.js';
 import {TrailUpdateSchema} from '../../../dist/climbing/guide-access.js';
 import {joinApproachCoordinates} from '../../../dist/climbing/approach-network.js';
-import {mediaForRecord} from '../../../dist/climbing/published-media.js';
+import {mediaForRecord,pendingSourceLine} from '../../../dist/climbing/published-media.js';
 import {completePhysicalHierarchy} from '../../../dist/climbing/automatic-hierarchy.js';
 import {characteristicReferences} from '../../../dist/climbing/characteristics.js';
 import {z} from 'zod';
@@ -11,13 +13,13 @@ import {CLIMB_OBSOLETE_ACTOR,ClimbObsoleteRefusal,OBSOLETE_RECORDS_ACTOR,OBSOLET
   type ObsoleteRecordsPass} from './obsolete-records.js';
 import type {Pool,PoolClient} from 'pg';
 import {isClimbSourceContribution,protectedClimbContext,isClimbComplete,type RockSuiteClimbDelivery} from '../../../dist/climbing/climb-delivery.js';
-import {pathKey} from '../../../dist/climbing/unverified.js';
+import {fieldVerification,isCliffPlacementMark,pathKey} from '../../../dist/climbing/unverified.js';
 import {routeOnBoulderWrite} from '../../../dist/climbing/rock-kind.js';
 import {ClimbingRecordSchema,RecordIdSchema,SourceReferenceSchema,assertClimbingGraph,type ClimbingRecord,type Visibility} from '../../../dist/climbing/model.js';
 import {servesParkingOnly} from '../../../dist/climbing/shared-parking.js';
 import {approachPassagesAllowed,passageClimbScope,passagesWrite} from './approach-passages-gate.js';
 import {approachRocksAllowed,approachRockScope,rocksWrite} from './approach-rocks-gate.js';
-import {RecordStateSchema,ContributionSchema,contribute,markProducerUpdate,clearProducerMark,releaseProducerMarks,editRecord,observeRecord,problemLifecycle,orderPhotos,confirmRecord,newHumanRecord,newSourceRecord,canonicalValue,CoreConflict,applyDeliveredClaim,acceptReview,recordsAcceptedWith,reviewReceipt,previewPendingUpdate,
+import {RecordStateSchema,ContributionSchema,contribute,markProducerUpdate,clearProducerMark,releaseProducerMarks,editRecord,observeRecord,problemLifecycle,orderPhotos,confirmRecord,newHumanRecord,newSourceRecord,canonicalValue,CoreConflict,applyDeliveredClaim,markedReviewUpdateIssue,acceptReview,recordsAcceptedWith,reviewReceipt,previewPendingUpdate,
   MergeSchema,ClimbingCommandBatchSchema,mergeRecordStates,replaceRecordReferences,resolveRecordState,type Merge,type Contribution,type Edit,type Observe,type RecordState,type ClimbingCommandBatch} from '../../../dist/climbing/record-state.js';
 import {learningSupport} from '../../../dist/climbing/learning.js';
 import {ClimbingExplorerIndex} from '../../../dist/climbing/explorer.js';
@@ -113,7 +115,7 @@ export class ClimbingStore{
     const event=ConsensusHistoryEventV1Schema.parse(raw);
     return this.mutate({id:'service:rockdb-community',decisionId:event.contract},event.eventId,event,async client=>{
       const state=await this.load(client,event.climbId);
-      if(!state||state.record.review==='PENDING'||!['PROBLEM','ROUTE','PITCH'].includes(state.record.kind))throw new CoreUnavailable('Climb unavailable');
+      if(!state||(['PENDING','MARKED_PENDING'].includes(state.record.review??''))||!['PROBLEM','ROUTE','PITCH'].includes(state.record.kind))throw new CoreUnavailable('Climb unavailable');
       const old=(await client.query('SELECT event FROM climbing.consensus_history_events WHERE event_id=$1',[event.eventId])).rows[0];
       if(old&&canonicalValue(old.event)!==canonicalValue(event))throw new CoreConflict('DELIVERY_CONFLICT','Consensus history cannot change');
       if(!old)await client.query('INSERT INTO climbing.consensus_history_events(event_id,climb_id,event) VALUES($1,$2,$3)',[event.eventId,event.climbId,JSON.stringify(event)]);
@@ -125,7 +127,7 @@ export class ClimbingStore{
     const event=CommunityVoteEventV1Schema.parse(raw),sha=digest(event);
     return this.mutate({id:'service:rockdb-community',decisionId:'rocksuite.community-vote.v1'},event.eventId,event,async client=>{
       const state=await this.load(client,event.climbId);
-      if(!state||state.record.review==='PENDING'||!['PROBLEM','ROUTE','PITCH'].includes(state.record.kind))throw new CoreUnavailable('Climb unavailable');
+      if(!state||(['PENDING','MARKED_PENDING'].includes(state.record.review??''))||!['PROBLEM','ROUTE','PITCH'].includes(state.record.kind))throw new CoreUnavailable('Climb unavailable');
       if(event.scale!==(state.record.kind==='PROBLEM'?'FONT':'FRENCH'))throw new CoreConflict('DELIVERY_CONFLICT','Vote scale differs from climb discipline');
       const old=(await client.query(`SELECT payload_sha256 FROM climbing.community_vote_events WHERE
         event_id=$1 OR (climb_id=$2 AND voter_id=$3 AND revision=$4)`,[event.eventId,event.climbId,event.voterId,event.revision])).rows;
@@ -342,16 +344,34 @@ export class ClimbingStore{
   }
   private async readProjection(records:ClimbingRecord[],visibilities:readonly Visibility[],includeArchived:EditorScope=false,db:Pick<PoolClient,'query'>=this.pool,drawOutlines=true){
     const references=[...new Set(records.flatMap(record=>[...ropedReferences(record),...characteristicReferences(record),...record.sectorIds,...record.media.flatMap(media=>[
-      ...media.problemIds,...media.presentation?.routes.map(route=>route.problemId)??[]])]))];
-    const readable=new Set((await db.query(`SELECT id FROM ${membershipCall(includeArchived)}($1::text[]) WHERE id=ANY($2::text[])`,[visibilities,references])).rows.map(row=>row.id as string));
+      ...media.problemIds,...media.presentation?.routes.map(route=>route.problemId)??[],...media.publication?.expectedClimbIds??[]])]))];
+    const referenced=(await db.query<{id:string;pending_work:unknown;unverified_name:boolean;unverified_grade:boolean}>(`SELECT r.id,
+      r.state#>'{record,climb,processing}' pending_work,
+      coalesce(r.state#>'{record,verification,unverified}' @> '[{"field":"name"}]'::jsonb,false) unverified_name,
+      coalesce(r.state#>'{record,verification,unverified}' @> '[{"field":"grade"}]'::jsonb,false) unverified_grade
+      FROM ${membershipCall(includeArchived)}($1::text[]) readable JOIN climbing.records r ON r.id=readable.id
+      WHERE r.id=ANY($2::text[])`,[visibilities,references])).rows;
+    const readable=new Set(referenced.map(row=>row.id)),work=new Map(referenced.map(row=>[row.id,row]));
+    const processing=new Map(referenced.flatMap(row=>{if(!row.pending_work)return [];
+      const parsed=ClimbProcessingSchema.array().safeParse(row.pending_work);
+      return parsed.success?[[row.id,{climb:{processing:parsed.data}}] as const]:[];}));
     const outlined=drawOutlines?await sectorOutlines(db,records,visibilities,editorOutlines(includeArchived),this.pool):records;
     return outlined.map(record=>{
       const media=record.media.filter(media=>media.status!=='ARCHIVED'&&(!media.visibility||visibilities.includes(media.visibility))&&media.problemIds.every(id=>readable.has(id))&&
-        (media.presentation?.routes.every(route=>readable.has(route.problemId))??true)),ids=new Set(media.map(m=>m.id));
+        (media.presentation?.routes.every(route=>readable.has(route.problemId))??true)&&
+        (media.kind!=='TOPO'||!pendingSourceLine(record,media)&&
+          [...media.problemIds,...media.presentation?.routes.map(route=>route.problemId)??[],...media.publication?.expectedClimbIds??[]]
+            .every(id=>!pendingSourceLine(processing.get(id),media))))
+        .map(media=>media.presentation?{...media,presentation:TopoPresentationSchema.parse({...media.presentation,routes:media.presentation.routes.map(route=>{
+          const marks=work.get(route.problemId),own=route.problemId===record.id;
+          return {...route,...(marks?.unverified_name||own&&fieldVerification(record,'name')?{name:null}:{}),
+            ...(marks?.unverified_grade||own&&fieldVerification(record,'grade')?{grade:null}:{})};
+        })})}:media),ids=new Set(media.map(m=>m.id));
       return {...projectRopedRecord(record,readable),sectorIds:record.sectorIds.filter(id=>readable.has(id)),media,
         ...(record.presentation?{presentation:{...record.presentation,mediaOrder:record.presentation.mediaOrder.filter(id=>ids.has(id))}}:{})};
     });
   }
+
   /** Counts, paths, aliases, media and access all come from one authorized
    * snapshot. Application-side pagination cannot race a visibility change. */
   async explorer(visibilities:readonly Visibility[],includeArchived:EditorScope=false):Promise<ClimbingExplorerIndex>{
@@ -730,7 +750,9 @@ export class ClimbingStore{
     for(const input of payload.records){
       if(payload.operation==='WITHDRAW'&&input.id!==payload.climbId)continue;
       if(input.referenceRevision!==undefined){const existing=current.get(input.id)?.record;
-        if(!existing||existing.revision!==input.referenceRevision||existing.kind!==input.fields.kind||existing.parentId!==input.fields.parentId)
+        if(!existing||existing.revision!==input.referenceRevision||existing.kind!==input.fields.kind||existing.parentId!==input.fields.parentId||
+          existing.kind==='CLIFF'&&(existing.stage==='ARCHIVED'||existing.name!==input.fields.name||
+            canonicalValue(existing.spatial)!==canonicalValue(input.fields.spatial)))
           throw new CoreConflict('SOURCE_REVISION_CONFLICT','Referenced container changed after assembly');
         continue;
       }
@@ -770,6 +792,25 @@ export class ClimbingStore{
         if(shown.record.parentId!==input.fields.parentId||canonicalValue(shown.record.spatial.point)!==canonicalValue(input.fields.spatial.point))
           throw new CoreConflict('SOURCE_REVISION_CONFLICT','The shared parking changed after assembly: '+input.id);
       }
+      const publicMarked=payload.operation==='UPSERT'&&payload.assembly.publication==='MARKED_PENDING';
+      if(publicMarked&&before&&(before.reviewHold||before.pendingUpdate||before.pendingCompletion||before.record.review==='PENDING'))
+        refuseDelivery(payload,'marked_public_other_review_pending',{recordId:input.id});
+      const placementMark=publicMarked?input.unverified?.find(isCliffPlacementMark):undefined;
+      if(placementMark){
+        const candidate=input.fields.climb!.rockId!,actual=current.get(candidate)?.record;
+        const cliff=payload.records.find(r=>r.id===candidate)!;
+        const positioned=(spatial:ClimbingRecord['spatial'])=>Boolean(spatial.point||spatial.footprint||spatial.measurement);
+        if(actual&&(actual.kind!=='CLIFF'||actual.stage==='ARCHIVED'||actual.parentId!==input.fields.climb!.sectorId))
+          refuseDelivery(payload,'marked_cliff_current_identity_changed',{recordId:input.id,cliffId:candidate});
+        if(cliff.referenceRevision===undefined&&positioned(cliff.fields.spatial)&&
+          (!actual||canonicalValue(actual.spatial)!==canonicalValue(cliff.fields.spatial)))
+          refuseDelivery(payload,'marked_cliff_position_not_independently_established',{recordId:input.id,cliffId:candidate});
+        const spatial=input.fields.spatial;
+        if(positioned(spatial)&&canonicalValue(spatial)!==canonicalValue(before?.record.spatial)&&
+          (!spatial.evidenceIds.length||!spatial.evidenceIds.every(id=>input.evidenceIds.includes(id)&&!placementMark.evidenceIds?.includes(id))))
+          refuseDelivery(payload,'marked_climb_position_not_independently_established',{recordId:input.id});
+      }
+
       let fields=input.fields;
       // Pending work may update other facts while the last accepted, directly assigned set stays visible.
       if(before&&['AREA','REGION','SECTOR'].includes(fields.kind)&&!fields.container?.guideMaps){
@@ -779,11 +820,13 @@ export class ClimbingStore{
           ...(retained?.container?{container:retained.container}:{})};
       }
       // Unverified readings keep the time the owner first received each path's mark across re-deliveries.
-      const marked=before?.contributions.find(c=>c.key===prefix+input.id)?.unverified;
+      const retained=before?.contributions.find(c=>c.key===prefix+input.id);
+      const marked=retained?.unverified;
       const unverified=input.unverified?.map(mark=>({...mark,since:marked?.find(m=>pathKey(m)===pathKey(mark))?.since??receivedAt}));
       const claim={key:prefix+input.id,revision:input.revision,withdrawn:payload.operation==='WITHDRAW'&&input.id===payload.climbId,
         fields,claimIds:input.evidenceIds,...(input.publicationDate!==undefined?{publicationDate:input.publicationDate}:{}),
-        ...(input.assertedFields?{assertedFields:input.assertedFields}:{}),...(unverified?{unverified}:{})};
+        ...(input.assertedFields?{assertedFields:input.assertedFields}:{}),...(unverified?{unverified}:{}),
+        ...(publicMarked&&input.id===payload.climbId?{markedReview:retained?.markedReview??{requestId:payload.assembly.id}}:{})};
       const previous=before?.contributions.find(c=>c.key===claim.key);
       // 2.8.9 (e7 2026-11-21): a re-delivery stating exactly what the owner holds for this key (fields, evidence, publication,
       // asserted fields, unverified marks, withdrawal) keeps the held contribution and its revision. Content-free deliveries
@@ -798,9 +841,12 @@ export class ClimbingStore{
       }
       // A delivery that still needs a person is pending in Rockdev. A missing flag stays accepted.
       // An already public record keeps the accepted snapshot; the new claim waits as an overlay.
-      const review=payload.assembly.humanReview==='REQUIRED'&&payload.operation==='UPSERT'?{requestId:payload.assembly.id}:undefined;
+      const review=payload.assembly.humanReview==='REQUIRED'&&!publicMarked&&payload.operation==='UPSERT'?{requestId:payload.assembly.id}:undefined;
       const completion=payload.operation==='WITHDRAW'&&payload.withdrawal?.kind==='PENDING_COMPLETION'?{requestId:payload.withdrawal.requestId}:undefined;
-      let next=applyDeliveredClaim(before,input.id,claim,review,completion,input.id===payload.climbId);carried.add(input.id);
+      const next=applyDeliveredClaim(before,input.id,claim,review,completion,input.id===payload.climbId);
+      const publicIssue=publicMarked?markedReviewUpdateIssue(before,next,claim):undefined;
+      if(publicIssue)refuseDelivery(payload,publicIssue,{recordId:input.id});
+      carried.add(input.id);
       if(canonicalValue(next)!==canonicalValue(current.get(input.id)))changed.set(input.id,{...next,record:{...next.record,revision:(current.get(input.id)?.record.revision??0)+1}});
     }
     // Retiring a source must not strand another source's or an editor's work.
@@ -834,7 +880,9 @@ export class ClimbingStore{
     }
     if(payload.operation==='UPSERT'){
       // No second copy of a place the source already has (duplicate-containers.ts, e7 2026-11-21).
-      const duplicate=duplicateContainerSameSource(current,changed,payload.sourceId);
+      const root=payload.records.find(r=>r.id===payload.climbId)!;
+      const duplicate=duplicateContainerSameSource(current,changed,payload.sourceId,
+        root.unverified?.some(isCliffPlacementMark)?root.fields.climb?.rockId??undefined:undefined);
       if(duplicate)refuseDelivery(payload,'duplicate_container_same_source',duplicate);
       // A walk names only rocks of its own sector (2.10.0): refused 422, not the graph check's 409 a producer would retry.
       const outside=approachRockScope(current,changed);
@@ -844,7 +892,9 @@ export class ClimbingStore{
     await this.persistGraph(client,{id:'service:rockingest',decisionId:payload.assembly.id},payload.idempotencyKey,current,changed,adopted,'CLIMB_DELIVERY');
     await this.stageSnapshotGraph(client,current,changed);
     const graph=new Map([...current,...changed].map(([id,s])=>[id,s.record])),record=graph.get(payload.climbId)!;
-    return isClimbComplete({...record,media:mediaForRecord(record,graph)});
+    const root=payload.records.find(r=>r.id===payload.climbId)!;
+    return !root.fields.climb?.processing?.some(p=>p.source)&&
+      !root.unverified?.some(isCliffPlacementMark)&&isClimbComplete({...record,media:mediaForRecord(record,graph)});
   }
   /** One Rockingest-fed venue (rocksuite.facility-contribution.v1), inside the facility ledger's transaction holding the
    * climbing write lock. Identity comes from explicit outside identities only: alias rows, and the venues' current

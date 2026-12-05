@@ -1,4 +1,5 @@
 import type {ClimbingRecord,RecordFields} from './model.js';
+import {fieldVerification} from './unverified.js';
 import {routePathReferences} from './roped-model.js';
 import {frenchRouteRank} from './route-grades.js';
 
@@ -20,7 +21,10 @@ export function routeSummary(record:ClimbingRecord,lookup:(id:string)=>ClimbingR
   const route=record.route,pitches=route?.pitchIds.flatMap(id=>{const p=lookup(id);return p?.kind==='PITCH'&&p.stage!=='ARCHIVED'?[p]:[]})??[];
   const singlePitch=!route||!route.pitchIds.length&&(route.statedPitchCount===null||route.statedPitchCount===1);
   const complete=singlePitch||Boolean(route?.pitchSequenceComplete&&pitches.length===route.pitchIds.length&&pitches.length);
-  const lengths=pitches.map(p=>p.roped?.lengthMetres??null),grades=pitches.map(p=>p.grade);
+  // A route aggregate has no provenance field for a pitch's uncertainty. Only definitive
+  // pitch values can supply a value when the route makes no corresponding statement.
+  const lengths=pitches.map(p=>fieldVerification(p,'roped','lengthMetres')?null:p.roped?.lengthMetres??null);
+  const grades=pitches.map(p=>fieldVerification(p,'grade')?null:p.grade);
   const derivedLength=complete&&lengths.length>0&&lengths.every((l):l is number=>l!==null)?lengths.reduce((s,l)=>s+l,0):null;
   let derivedGrade:ClimbingRecord['grade']=null;
   if(complete&&grades.length>0&&grades.every(g=>g?.system==='French'&&frenchRouteRank(g.value)!==undefined)){

@@ -2,7 +2,8 @@ import {DeliveryPageSchema,DeliveryCommitSchema,DELIVERY_PAGE_BYTES} from '../..
 import {createHash,randomUUID} from 'node:crypto';
 import type {Pool,PoolClient} from 'pg';
 import {RockSuiteClimbDeliverySchema,validateCurrentClimbDelivery,RockSuiteClimbReceiptSchema,ClimbRulesRefusal,
-  type RockSuiteClimbDelivery} from '../../../dist/climbing/climb-delivery.js';
+  CLIMB_RULES_VERSION,type ClimbDeliveryCapabilities,type RockSuiteClimbDelivery} from '../../../dist/climbing/climb-delivery.js';
+import {isCliffPlacementMark} from '../../../dist/climbing/unverified.js';
 import {canonicalHash} from './canonical-hash.js';
 import {SourceLedgerConflict} from './source-ledger.js';
 import {SourceProofFailure} from './source-proof.js';
@@ -15,7 +16,13 @@ export interface ApproachProof {verify(payload:RockSuiteClimbDelivery):Promise<s
 /** No source interpretation: the receipt commits with the assembled records. */
 export class ClimbLedger{
   constructor(private readonly pool:Pool,private readonly store:Pick<ClimbingStore,'acceptClimb'>,private readonly proof:ClimbProof,
-    private readonly approaches:ApproachProof,private readonly options:{unverifiedReadings?:boolean;sketchParkings?:boolean;guideDrawings?:boolean;approachPassages?:boolean;approachRocks?:boolean}={}){}
+    private readonly approaches:ApproachProof,private readonly options:{unverifiedReadings?:boolean;sketchParkings?:boolean;guideDrawings?:boolean;approachPassages?:boolean;approachRocks?:boolean;pendingSourceLines?:boolean;markedCliffPlacement?:boolean;markedPublicReview?:boolean}={}){}
+  capabilities():ClimbDeliveryCapabilities{
+    const markedPublicReview=Boolean(this.options.unverifiedReadings&&this.options.markedPublicReview);
+    return {contract:'rocksuite.climb-delivery-capabilities.v1',rulesVersion:CLIMB_RULES_VERSION,
+      pendingSourceLines:Boolean(this.options.pendingSourceLines),
+      markedCliffPlacement:markedPublicReview&&Boolean(this.options.markedCliffPlacement),markedPublicReview};
+  }
   async receipt(id:string,hash:string){
     const row=(await this.pool.query('SELECT receipt,payload_sha256 FROM climbing.climb_deliveries WHERE idempotency_key=$1',[id])).rows[0];
     if(row&&row.payload_sha256!==hash)throw new SourceLedgerConflict('climb_idempotency_conflict');
@@ -65,6 +72,16 @@ export class ClimbLedger{
     const payload=RockSuiteClimbDeliverySchema.parse(raw),hash=canonicalHash(payload);
     const replay=await this.receipt(payload.idempotencyKey,hash);
     if(replay)return replay;
+    // Readers ship independently of writer admission. Unchanged/replayed receipts are returned above, even when off.
+    if(payload.operation==='UPSERT'){
+      if(!this.options.pendingSourceLines&&payload.records.some(r=>r.fields.climb?.processing?.some(p=>p.source)))
+        throw new ClimbRulesRefusal('pending_source_lines_disabled');
+      if(!this.options.markedCliffPlacement&&payload.records.some(r=>r.unverified?.some(isCliffPlacementMark)||
+        r.fields.kind==='CLIFF'&&r.referenceRevision!==undefined))
+        throw new ClimbRulesRefusal('marked_cliff_placement_disabled');
+      if(!this.options.markedPublicReview&&payload.assembly.publication==='MARKED_PENDING')
+        throw new ClimbRulesRefusal('marked_public_review_disabled');
+    }
     // Until every reader accepts `record.verification`, a marked reading stays with its producer (unverified-readings.ts).
     if(!this.options.unverifiedReadings&&payload.records.some(r=>r.unverified))throw new ClimbRulesRefusal('unverified_readings_disabled');
     // Until every reader accepts a GUIDE_SKETCH parking estimate, a drawn parking stays with its producer (sketch-parkings.ts).

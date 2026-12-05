@@ -1,6 +1,17 @@
 import {TopoPresentationSchema} from '../model.js';
 import type {ClimbingRecord} from './model.js';
 import {TopoPublicationV2Schema} from './topo-publication.js';
+import {fieldVerification} from './unverified.js';
+
+type WorkOwner={climb?:Pick<NonNullable<ClimbingRecord['climb']>,'processing'>|undefined};
+type LineView=Pick<ClimbingRecord['media'][number],'publication'|'preparation'|'imageView'|'sha256'>;
+export function pendingSourceLine(record:WorkOwner|undefined,photo?:LineView){
+  const identities=photo&&[photo.publication?.originalSha256,photo.publication?.photoSha256,photo.preparation?.originalSha256,
+    photo.imageView?.originalSha256,photo.imageView?.role==='ORIGINAL'?photo.sha256:undefined].filter(Boolean);
+  return record?.climb?.processing?.find(work=>work.element==='line'&&work.status==='PENDING'&&work.source&&
+    (!photo||!identities?.length||!work.source.originalPhotoSha256||
+      identities.includes(work.source.originalPhotoSha256)||identities.includes(work.source.projectedPhotoSha256)));
+}
 
 /** The owner binds renderer proof to the exact source cleanup and every expected
  * annotation. A failed promotion leaves originals available. Historical provider
@@ -36,11 +47,12 @@ export function publishedMedia(media:ClimbingRecord['media'],records:ReadonlyMap
     if(sourcePhotos.length&&!clean)return [];
     const required=[...index.required.get(p.photoSha256)??[]];
     if(required.some(id=>!p.expectedClimbIds.includes(id)))return [];
-    if(p.routes.some(route=>{const r=records.get(route.climbId);return !r||r.kind!==route.kind||r.stage==='ARCHIVED';}))return [];
+    if(p.routes.some(route=>{const r=records.get(route.climbId);return !r||r.kind!==route.kind||r.stage==='ARCHIVED'||pendingSourceLine(r,{...m,preparation:clean??m.preparation});}))return [];
     const publication={...p,...(clean?{originalSha256:clean.originalSha256,preparationEvidenceId:clean.verificationId}:{})};
     const presentation=TopoPresentationSchema.parse({schemaVersion:2,photoId:p.viewId,documentId:m.id,revisionId:p.revisionId,sha256:p.imageSha256,
       routes:p.routes.map(route=>{const climb=records.get(route.climbId)!;return {problemId:route.climbId,climb:{id:route.climbId,kind:route.kind},
-        number:route.number,color:route.color,labelDrawn:true,name:climb.name,grade:climb.grade?.value??null};})});
+        number:route.number,color:route.color,labelDrawn:true,name:fieldVerification(climb,'name')?null:climb.name,
+        grade:fieldVerification(climb,'grade')?null:climb.grade?.value??null};})});
     return [{...m,publication,presentation,imageView:{id:p.viewId,role:'PROCESSED' as const,originalSha256:publication.originalSha256,processing:'READY' as const}}];
   });
 }
@@ -64,5 +76,5 @@ export function mediaForRecord(record:ClimbingRecord,records:ReadonlyMap<string,
 
 export function remainingClimbProcessing(record:ClimbingRecord,media:ClimbingRecord['media']=record.media){
   const drawn=media.some(m=>m.publication?.routes.some(route=>route.climbId===record.id));
-  return (record.climb?.processing??[]).filter(work=>!(drawn&&['line','topo_render'].includes(work.element)));
+  return (record.climb?.processing??[]).filter(work=>work.source||!(drawn&&['line','topo_render'].includes(work.element)));
 }

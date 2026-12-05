@@ -21,7 +21,7 @@ import {canonicalValue} from './canonical-value.js';
 import {servesParkingOnly} from './shared-parking.js';
 export {servesParkingOnly} from './shared-parking.js';
 import {ConfirmationSchema,StoredUnverifiedReadingSchema,UnverifiedPathSchema,confirmationValueSha256,deriveVerification,fieldVerification,pathKey,
-  unverifiedPathIssue,type Confirmation,type MarkableField,type MarkingClaim} from './unverified.js';
+  unverifiedPathIssue,pathValue,statesPath,type Confirmation,type MarkableField,type MarkingClaim} from './unverified.js';
 
 const FieldSchema=EditableRecordFieldsSchema.keyof();
 export const ContributionSchema=z.object({
@@ -31,6 +31,8 @@ export const ContributionSchema=z.object({
   assertedFields:z.array(RecordFieldsSchema.keyof()).max(100).optional(),
   /** The producer's unverified readings for this contribution, with when the owner first received each mark. */
   unverified:z.array(StoredUnverifiedReadingSchema).min(1).max(100).optional(),
+  /** Owner disposition for a validated contribution eligible for marked public review. */
+  markedReview:z.object({requestId:z.string().uuid()}).strict().optional(),
 }).strict();
 export type Contribution=z.infer<typeof ContributionSchema>;
 /** Historical snapshots predate public records. Decode their obsolete access
@@ -175,7 +177,7 @@ function retainedEditions(current:readonly Contribution[],history:readonly Contr
 }
 function activeSourceEditions(state:RecordState):Contribution[]{
   const current=state.contributions.filter(c=>!c.withdrawn),keys=new Set(current.map(c=>c.key));
-  return [...current,...(state.priorEditions??[]).filter(c=>keys.has(c.key)&&!c.withdrawn)]
+  return [...current,...(state.priorEditions??[]).filter(c=>keys.has(c.key)&&!c.withdrawn&&!c.markedReview)]
     .sort((a,b)=>a.key.localeCompare(b.key)||b.revision-a.revision);
 }
 /** The source a contribution belongs to: the RockSuite key names it, otherwise the contribution's stated source. */
@@ -188,7 +190,11 @@ function verified(state:RecordState,active:readonly Contribution[],record:Record
   const verification=claims.some(c=>c.unverified?.length)?deriveVerification({record:record as ClimbingRecord,claims,
     corrections:state.corrections,confirmations:state.confirmations}):undefined;
   const {verification:_previous,...rest}=record;
-  return ClimbingRecordSchema.parse(verification?{...rest,verification}:rest);
+  const pending=verification?.unverified.some(entry=>active.some(c=>c.markedReview&&
+    c.unverified?.some(mark=>pathKey(mark)===pathKey(entry))&&
+    entry.sourceIds.includes(contributionSourceId(c))));
+  return ClimbingRecordSchema.parse({...rest,...(verification?{verification}:{}),
+    ...(pending&&rest.review!=='PENDING'?{review:'MARKED_PENDING'}:{})});
 }
 /** Owner-issued GUIDE_SKETCH parking estimates (2.6.7): off by default and in every app. Readers before 2.6.6, Rockingest's
  * assembler bundle among them, refuse that basis, so the owner turns them on only with CLIMBING_SKETCH_PARKINGS, once every
@@ -377,6 +383,8 @@ export function resolveClimbingGrade<T extends RecordFields>(fields:T):T{
 export function newHumanRecord(record:ClimbingRecord):RecordState{
   if(record.ratings||record.sourceResolution||record.media.some(m=>m.publication)||record.characteristics.some(value=>value.key==='QUALITY'))
     throw new CoreConflict('DELIVERY_CONFLICT','Quality and consensus are resolved by the owner from sources and eligible votes');
+  if(record.climb?.processing?.some(work=>work.source))
+    throw new CoreConflict('DELIVERY_CONFLICT','Only a source contribution can assert pending source work');
   const parsed=ClimbingRecordSchema.parse(record),{id:_id,revision:_revision,visibility:_visibility,review:_review,...fields}=parsed;
   assertClimbingCharacteristics(parsed.kind,parsed.characteristics);
   const grouping=!parsed.grouping&&parsed.parentId&&['BOULDER'].includes(parsed.kind)?
@@ -556,6 +564,36 @@ export function reviewReceipt(before:RecordState,after:RecordState):ReviewReceip
 }
 /** The delivery branch: a public record keeps its snapshot and stashes the new claim; anything else is stored pending
  * when the delivery still needs a person. Missing means accepted. completion is only for the climb itself. */
+const OwnerValues=new Set(['id','revision','review','verification','sourceResolution','ratings','obsolete','sources']);
+/** A human-gated public update of an existing head may fill unknown values or advance already marked values.
+ * Resolve first so ordinary corrections and independent source precedence remain authoritative. Do not silently
+ * publish a different unmarked value from the rest of the pending envelope. */
+export function markedReviewUpdateIssue(before:RecordState|undefined,after:RecordState,claim:Contribution):string|undefined{
+  if(!before||before.record.stage==='ARCHIVED')return undefined;
+  if(before.reviewHold||before.pendingUpdate||before.pendingCompletion||before.record.review==='PENDING')return 'marked_public_other_review_pending';
+  const original=before.record,next=after.record,marks=next.verification?.unverified??[];
+  const eligible=(path:{field:string;key?:string})=>{
+    if(!claim.unverified?.some(mark=>pathKey(mark)===pathKey(path))||!marks.some(mark=>pathKey(mark)===pathKey(path)))return false;
+    return !statesPath(original,undefined,path)||original.verification?.unverified.some(mark=>pathKey(mark)===pathKey(path));
+  };
+  const keys=new Set([...Object.keys(original),...Object.keys(next)] as (keyof ClimbingRecord)[]);
+  for(const field of keys){
+    if(OwnerValues.has(field)||canonicalValue(original[field])===canonicalValue(next[field]))continue;
+    if(field==='parentId'&&eligible({field:'climb',key:'rockId'}))continue;
+    if(field==='characteristics'){
+      const properties=new Set([...original.characteristics,...next.characteristics].map(v=>v.key));
+      if([...properties].every(key=>{const path={field,key};
+        return canonicalValue(pathValue(original,path))===canonicalValue(pathValue(next,path))||eligible(path);}))continue;
+    }
+    if(['climb','roped','cliff','information'].includes(field)&&original[field]&&next[field]){
+      const old=original[field] as Record<string,unknown>,fresh=next[field] as Record<string,unknown>;
+      if([...new Set([...Object.keys(old),...Object.keys(fresh)])].every(key=>
+        canonicalValue(old[key])===canonicalValue(fresh[key])||eligible({field,key})))continue;
+    }
+    if(!eligible({field}))return 'marked_public_verified_or_unmarked_change';
+  }
+  return undefined;
+}
 export function applyDeliveredClaim(before:RecordState|undefined,id:string,claim:Contribution,review:{requestId:string}|undefined,completion:{requestId:string}|undefined,isClimbRecord:boolean):RecordState{
   const alreadyPublic=Boolean(before&&!before.reviewHold&&before.record.review!=='PENDING'&&!before.pendingCompletion&&before.record.stage!=='ARCHIVED');
   if(review&&alreadyPublic)return stashPendingUpdate(before!,claim,review.requestId);
@@ -598,6 +636,12 @@ export function editRecord(state:RecordState,input:Edit,verifiedMedia:readonly C
   const edit=EditSchema.parse(input);
   // An accepted record's pending delivery is edited on the overlay. The published snapshot stays until submit.
   const shown=state.pendingUpdate?previewPendingUpdate(state):state.record;
+  if(Object.hasOwn(edit.patch,'climb')){
+    const retained=shown.climb?.processing?.filter(work=>work.source)??[];
+    const submitted=edit.patch.climb?.processing?.filter(work=>work.source)??[];
+    if(canonicalValue(retained)!==canonicalValue(submitted))
+      throw new CoreConflict('DELIVERY_CONFLICT','Pending work stays bound to the source contribution');
+  }
   const protectedMedia=(media:ClimbingRecord['media'][number])=>{const {visibility:_,...content}=media;return canonicalValue(content);};
   for(const media of edit.patch.media??[])if(media.publication&&
     ![...shown.media,...verifiedMedia].some(previous=>protectedMedia(previous)===protectedMedia(media)))

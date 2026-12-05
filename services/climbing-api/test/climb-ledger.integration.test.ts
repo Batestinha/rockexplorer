@@ -9,7 +9,8 @@ import {ClimbLedger} from '../src/climb-ledger.js';
 import {clearMigrationCorrections} from '../src/clear-migration-corrections.js';
 import {preparedDelivery as completeDelivery} from '../../../test/fixtures/climb-delivery.js';
 import {canonicalHash} from '../src/canonical-hash.js';
-import {missingClimbElements,type RockSuiteClimbDelivery} from '../../../src/climbing/climb-delivery.js';
+import {missingClimbElements,sourceContextReference,type RockSuiteClimbDelivery} from '../../../src/climbing/climb-delivery.js';
+import {emptyRopedClimb,emptyRouteStructure} from '../../../src/climbing/roped-model.js';
 import {newHumanRecord} from '../../../src/climbing/record-state.js';
 import {emptySourceFields} from '../src/source-record.js';
 import {withdrawSource} from '../src/withdraw-source.js';
@@ -121,6 +122,67 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
     expect(confirmed.records[0]!.verification).toBeUndefined();
     const audit=await store.unverifiedAudit();
     expect(audit.failures).toEqual([]);expect(audit.ok).toBe(true);
+  });
+  it('persists scoped line work and a public marked claim without a complete receipt, and keeps exact replay after disabling writers',async()=>{
+    const p=JSON.parse(JSON.stringify(completeDelivery(),(_k,v)=>typeof v==='string'&&['climb','rock','sector','area','region'].includes(v)?
+      'public-partial-'+v:v)) as RockSuiteClimbDelivery;
+    const climb=p.records.find(row=>row.id===p.climbId)!;
+    p.assembly.rulesVersion=8;
+    climb.fields.climb!.drawings=[];
+    climb.fields.climb!.processing=[{key:'pending-topo',element:'line',status:'PENDING',reason:'Printed fork needs verification',
+      source:{sourceDocumentId:p.sourceDocumentId,sourceSha256:p.sourceSha256,evidenceIds:climb.evidenceIds}}];
+    await expect(ledger.receive(p)).rejects.toMatchObject({reason:'pending_source_lines_disabled'});
+    const enabled=new ClimbLedger(pool,store,proof,approaches,
+      {pendingSourceLines:true,markedPublicReview:true,unverifiedReadings:true});
+    const first=await enabled.receive(p);
+    expect(first.complete).toBe(false);
+    expect(await ledger.receive(p)).toEqual(first);
+    const publicFirst=await store.record(p.climbId,['PUBLIC']);
+    expect(publicFirst.climb!.processing).toEqual(climb.fields.climb!.processing);
+    expect(publicFirst.review).toBeUndefined();
+    const update=next(p),offered=update.records.find(row=>row.id===p.climbId)!;
+    update.assembly.humanReview='REQUIRED';update.assembly.publication='MARKED_PENDING';
+    offered.fields.description='A plausible description from the guide';
+    offered.unverified=[{field:'description',reason:'DOUBTFUL',note:'One part of the text is unclear'}];
+    expect((await enabled.receive(update)).complete).toBe(false);
+    const published=await store.record(p.climbId,['PUBLIC']);
+    expect(published).toMatchObject({description:offered.fields.description,review:'MARKED_PENDING',
+      verification:{unverified:[{field:'description',reason:'DOUBTFUL',note:'One part of the text is unclear'}]}});
+    const reviewed=await store.batch(actor,{mutationId:randomUUID(),commands:[{operation:'CONFIRM',id:p.climbId,
+      expectedRevision:published.revision,paths:[{field:'description'}]}]});
+    expect(reviewed.records[0]!.review).toBeUndefined();
+    expect(reviewed.records[0]!.verification).toBeUndefined();
+    expect(reviewed.records[0]!.climb?.processing).toEqual(climb.fields.climb!.processing);
+  });
+  it('binds an uncertain route relationship to an existing cliff revision without replacing its verified pin',async()=>{
+    const known=JSON.parse(JSON.stringify(completeDelivery(),(_k,v)=>typeof v==='string'&&['climb','rock','sector','area','region'].includes(v)?
+      'public-reference-'+v:v)) as RockSuiteClimbDelivery;
+    const origin=known.records.find(row=>row.id===known.climbId)!;
+    const wall=known.records.find(row=>row.id===origin.fields.climb!.rockId)!;
+    wall.fields.kind='CLIFF';
+    await ledger.receive(known);
+    const held=await store.record(wall.id,['PUBLIC']);
+    expect(held.spatial.point).not.toBeNull();
+    const p=structuredClone(known),climb=p.records.find(row=>row.id===p.climbId)!;
+    p.climbId='public-provisional-route';climb.id=p.climbId;climb.aliases=[climb.id];
+    p.revisionId=randomUUID();p.idempotencyKey=randomUUID();p.assembly.id=randomUUID();
+    p.assembly.rulesVersion=8;p.assembly.humanReview='REQUIRED';p.assembly.publication='MARKED_PENDING';
+    climb.fields={...climb.fields,kind:'ROUTE',name:'Provisional route',roped:emptyRopedClimb(),route:emptyRouteStructure(),
+      spatial:emptySourceFields('ROUTE','').spatial};
+    climb.unverified=[{field:'climb',key:'rockId',reason:'DOUBTFUL',evidenceIds:[climb.evidenceIds[0]!]}];
+    p.records=p.records.map(row=>row.id===held.id?{...sourceContextReference(held),revision:held.revision}:row);
+    const marked=new ClimbLedger(pool,store,proof,approaches,
+      {markedPublicReview:true,markedCliffPlacement:true,unverifiedReadings:true});
+    const altered=structuredClone(p);
+    altered.records.find(row=>row.id===held.id)!.fields.spatial.point={type:'Point',coordinates:[-9,38]};
+    await expect(marked.receive(altered)).rejects.toThrow('Referenced container changed');
+    expect((await marked.receive(p)).complete).toBe(false);
+    const visible=await store.record(p.climbId,['PUBLIC']);
+    expect(visible).toMatchObject({parentId:held.id,climb:{rockId:held.id},review:'MARKED_PENDING',
+      spatial:{point:null},verification:{unverified:[{field:'climb',key:'rockId'}]}});
+    const after=await store.record(held.id,['PUBLIC']);
+    expect(after.spatial).toEqual(held.spatial);
+    expect(after.revision).toBe(held.revision);
   });
   it('adds a same-book source\'s sectors to a parking another source prints, refuses stale or invented copies, and marks drawn parkings',async()=>{
     // Core 2.6.6, user decisions 2026-11-20: Purgatório's "park P1/P2" is printed only on the FHM excerpt's Tapada page; a
