@@ -6,7 +6,7 @@ import {tmpdir} from 'node:os';
 import {dirname, join, relative} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {test} from 'node:test';
-import {productionInputs, publicInputsFromEnvironment, requiresPendingAssessments, validateBrowserReport} from './candidate.mjs';
+import {productionInputs, publicInputsFromEnvironment, requiresPendingAssessments, requiresMarkedGrades, validateBrowserReport} from './candidate.mjs';
 
 const script = fileURLToPath(new URL('./candidate.mjs', import.meta.url));
 const publicInputs = {
@@ -135,4 +135,22 @@ test('Rules 9 requires separate full desktop/mobile pending-source browser evide
   assert.throws(()=>validateBrowserReport(report,'marked'));
   assert.throws(()=>validateBrowserReport({...report,cases:cases.slice(0,3)},'pending'));
   assert.throws(()=>validateBrowserReport({...report,cases:cases.map((row,index)=>index?row:{...row,pendingAssessments:{...pendingAssessments,cliffPin:true}})},'pending'));
+});
+
+test('2.15.2 requires genuine four modern grade renderer reports with actual RockDev editor coverage',()=>{
+  assert.equal(requiresMarkedGrades('2.15.1'),false);
+  for(const version of ['2.15.2','2.15.10','2.16.0','3.0.0'])assert.equal(requiresMarkedGrades(version),true);
+  const names=['rockdev','rockdb'].flatMap(app=>['desktop','mobile'].map(view=>['chromium',app,view].join('-')));
+  const flags={gradeRead:true,gradeReason:true,sourceConversion:true,markedPitch:true,verifiedSibling:true,
+    independentCommunity:true,markedSourceBaseline:true,cliffPin:true,routePin:false};
+  const cases=names.map(name=>({name,passed:true,markedGrades:{...flags,editor:name.includes('-rockdev-')?true:'not_applicable'}}));
+  const report={fixtureErrors:[],cases};
+  assert.doesNotThrow(()=>validateBrowserReport(report,'grade'));
+  const alter=(key,value,index=0)=>({...report,cases:cases.map((row,n)=>n===index?{...row,markedGrades:{...row.markedGrades,[key]:value}}:row)});
+  assert.throws(()=>validateBrowserReport(alter('sourceConversion',false),'grade'));
+  assert.throws(()=>validateBrowserReport(alter('markedPitch',false),'grade'));
+  assert.throws(()=>validateBrowserReport(alter('editor','not_applicable'),'grade'));
+  assert.throws(()=>validateBrowserReport(alter('routePin',true),'grade'));
+  assert.throws(()=>validateBrowserReport({...report,cases:cases.slice(1)},'grade'));
+  assert.throws(()=>validateBrowserReport(report,'pending'));
 });

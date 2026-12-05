@@ -2,6 +2,9 @@ import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {ClimbingRecordSchema} from '../../dist/climbing/model.js';
 import {ClimbingExplorerIndex} from '../../dist/climbing/explorer.js';
+import {convertRouteGrade} from '../../dist/climbing/route-grades.js';
+import {resolveRatings,emptyRatingAuthority} from '../../dist/climbing/ratings.js';
+import {emptyRopedClimb,emptyRouteStructure} from '../../dist/climbing/roped-model.js';
 import {ClimbingEditorPlacesIndex} from '../../dist/climbing/editor-places.js';
 import {ClimbingEditorBrowseIndex} from '../../dist/climbing/editor-browse.js';
 import {findMountedAccessMap} from './mounted-access-map.mjs';
@@ -12,7 +15,7 @@ const host='30000000-0000-4000-8000-000000000099';
 const id=n=>'40000000-0000-4000-8000-'+String(n).padStart(12,'0');
 const hash=buffer=>createHash('sha256').update(buffer).digest('hex');
 
-async function ownerFixture(sharp,marked=false,pendingAssessments=false){
+export async function ownerFixture(sharp,marked=false,pendingAssessments=false,gradeMarks=false){
   const width=240,height=150,raw={width,height,channels:4};
   const pixels=await sharp({create:{...raw,background:'#58646e'}}).raw().toBuffer();
   const original=await sharp(pixels,{raw}).png().toBuffer();
@@ -84,6 +87,26 @@ async function ownerFixture(sharp,marked=false,pendingAssessments=false){
     const route=record(routeId,'ROUTE','Fixture marked route',cliffId,{review:'MARKED_PENDING',climb,media,grade:{system:'French',value:'6a+'},
       verification:{unverified:[{...clue,field:'name'},{...clue,field:'climb',key:'rockId',evidenceIds:[id(23)]}]}});
     const held=record(heldId,'ROUTE','Legacy private pending route',cliffId,{review:'PENDING'});
+    if(gradeMarks){
+      const gradeClue={reason:'DOUBTFUL',sourceIds:[id(70)],since:'2026-11-01T00:00:00Z',field:'grade',note:'Independent historical grade reading differs'};
+      const conversion=convertRouteGrade({system:'YDS',value:'5.11b'});
+      assert.equal(conversion.status,'CONVERTED');assert.ok(conversion.french?.value);
+      const grade={system:'French',value:conversion.french.value};
+      const rawRatings=resolveRatings({kind:'ROUTE',createdByHuman:false,baseline:grade,sourceQuality:null});
+      route.grade=grade;route.gradeConversion=conversion;route.ratings=rawRatings;
+      route.verification={unverified:[...route.verification.unverified,gradeClue]};
+      route.roped=emptyRopedClimb();route.route={...emptyRouteStructure(),pitchIds:[id(69),id(75)],pitchSequenceComplete:true,statedPitchCount:2};
+      const pitch=(pitchId,pitchName,grade,mark)=>record(pitchId,'PITCH',pitchName,routeId,{grade:{system:'French',value:grade},
+        roped:emptyRopedClimb(),climb:{...climb,routeId,processing:[]},...(mark?{review:'MARKED_PENDING',verification:{unverified:[gradeClue]}}:{})});
+      records.push(pitch(id(69),'Fixture marked pitch','6c',true),pitch(id(75),'Fixture verified pitch','6a',false));
+      const consensus=resolveRatings({kind:'ROUTE',createdByHuman:false,baseline:grade,sourceQuality:null,
+        authority:{...emptyRatingAuthority(),gradeEverEstablished:true,grade:{lower:'7a',upper:'7a',voters:5}}});
+      records.push(record(id(67),'ROUTE','Fixture community route',cliffId,{grade:{system:'French',value:'7a'},gradeConversion:conversion,ratings:consensus,
+        review:'MARKED_PENDING',verification:{unverified:[gradeClue]},climb:{...climb,processing:[]},roped:emptyRopedClimb()}),
+        record(id(68),'ROUTE','Fixture verified route',cliffId,{grade:{system:'French',value:'6a'},climb:{...climb,processing:[]},roped:emptyRopedClimb()}));
+      // These are ordinary read DTO controls, not owner-admission or source delivery claims.
+      for(const r of [route,...records.slice(-4)])ClimbingRecordSchema.parse(r);
+    }
     records.push(publishedCliff,route,held);
   }
   if(pendingAssessments){
@@ -173,11 +196,12 @@ export async function exerciseRecordContract({page,app,base,sharp}){
 }
 
 
-export async function exerciseMarkedRecordContract({page,app,base,sharp,pendingAssessments=false}){
-  const fixture=await ownerFixture(sharp,!pendingAssessments,pendingAssessments),db=app==='rockdb',
+export async function exerciseMarkedRecordContract({page,app,base,sharp,pendingAssessments=false,gradeMarks=false}){
+  const fixture=await ownerFixture(sharp,!pendingAssessments,pendingAssessments,gradeMarks),db=app==='rockdb',
     cliff=id(pendingAssessments?160:60),route=id(pendingAssessments?161:61),held=id(62);
   const items=[...Array.from({length:3},(_,n)=>fixture.index.item(id(n+1))),fixture.index.item(cliff),fixture.index.item(route)].filter(Boolean);
   assert.ok(!fixture.index.item(held));
+  let fixtureWriteAttempts=0;
   const detail=db?'/api/v1/explorer/detail':'/api/v1/rockdev/climbing/explorer/detail';
   await page.route('**'+detail+'?**',r=>{
     const item=fixture.index.item(new URL(r.request().url()).searchParams.get('id'));
@@ -189,6 +213,14 @@ export async function exerciseMarkedRecordContract({page,app,base,sharp,pendingA
   });
   else {
     const places=new ClimbingEditorPlacesIndex(fixture.index),browse=new ClimbingEditorBrowseIndex(fixture.index);
+    if(gradeMarks){
+      await page.route('**/api/v1/rockdev/climbing/explorer?**',r=>r.fulfill({json:fixture.index.page(Object.fromEntries(new URL(r.request().url()).searchParams))}));
+      await page.route('**/api/v1/rockdev/climbing/records/*',r=>{
+        const item=fixture.index.item(new URL(r.request().url()).pathname.split('/').at(-1));
+        return item?.view?.record?r.fulfill({json:item.view.record}):r.fulfill({status:404,json:{error:'climbing_unavailable'}});
+      });
+      await page.route('**/api/v1/rockdev/climbing/commands',r=>{fixtureWriteAttempts++;return r.fulfill({status:409,json:{error:'fixture_read_only'}});});
+    }
     await page.route(/\/api\/v5\/rockdev\/places\/[^/?]+\?detailContract=6$/u,r=>{
       const requested=new URL(r.request().url()).pathname.split('/').at(-1),detail=places.detail(requested);
       const capabilities=Object.fromEntries(['rename','lifecycle','position','geometry'].map(key=>[key,{transport:'DIRECT'}]));
@@ -214,6 +246,65 @@ export async function exerciseMarkedRecordContract({page,app,base,sharp,pendingA
   const panel=page.locator('.explorer-panel-host:visible');
   const cliffDetail=panel.locator('[data-record-id="'+cliff+'"]');
   await cliffDetail.waitFor();
+  if(gradeMarks){
+    const marked=fixture.index.item(route).view.record,expectedGrade=marked.grade.value,gradeMarker='[data-unverified-field="grade"]',
+      note='Independent historical grade reading differs';
+    const checkMark=async section=>{const tag=section.locator(gradeMarker).first();await tag.waitFor();assert.match(await tag.getAttribute('aria-label'),new RegExp(note));};
+    // Compact grade rows are the actual cliff's topology list, not a direct component render.
+    const compact=cliffDetail.locator('[data-problem-id="'+route+'"]').first();
+    await compact.waitFor();assert.ok((await compact.innerText()).includes(expectedGrade));await checkMark(compact);
+    const sibling=cliffDetail.locator('[data-problem-id="'+id(68)+'"]').first();await sibling.waitFor();assert.ok((await sibling.innerText()).includes('6a'));
+    assert.equal(await sibling.locator(gradeMarker).count(),0);
+    await cliffDetail.getByRole('button',{name:/Fixture marked route/}).first().click();
+    const routeDetail=panel.locator('[data-record-id="'+route+'"]');await routeDetail.waitFor();
+    const conversion=routeDetail.locator('p').filter({hasText:/Source grade/}).first();
+    await conversion.waitFor();const conversionText=await conversion.innerText();
+    assert.ok(conversionText.includes(marked.gradeConversion.source.value)&&conversionText.includes(marked.gradeConversion.french.value));
+    await checkMark(conversion);
+    const pitch=routeDetail.locator('li').filter({hasText:'Fixture marked pitch'}).first();
+    await pitch.waitFor();assert.ok((await pitch.innerText()).includes('6c'));await checkMark(pitch);
+    const verifiedPitch=routeDetail.locator('li').filter({hasText:'Fixture verified pitch'}).first();await verifiedPitch.waitFor();
+    assert.ok((await verifiedPitch.innerText()).includes('6a'));assert.equal(await verifiedPitch.locator(gradeMarker).count(),0);
+    // A separate independent community value must not inherit the source-baseline mark.
+    await panel.getByRole('navigation',{name:'Place hierarchy'}).getByRole('button',{name:/Independently positioned cliff/}).click();
+    await cliffDetail.waitFor();
+    await cliffDetail.getByRole('button',{name:'Fixture community route',exact:true}).first().click();
+    const community=panel.locator('[data-record-id="'+id(67)+'"]');await community.waitFor();
+    const ratings=community.getByRole('region',{name:'Grade and quality'});await ratings.waitFor();
+    const consensus=ratings.locator('div').filter({hasText:'Community consensus'}).first();await consensus.waitFor();
+    assert.ok((await consensus.innerText()).includes('7a'));assert.equal(await consensus.locator(gradeMarker).count(),0);
+    assert.ok((await ratings.innerText()).includes('Starting/source grade'));await checkMark(ratings);
+    await panel.getByRole('navigation',{name:'Place hierarchy'}).getByRole('button',{name:/Independently positioned cliff/}).click();await cliffDetail.waitFor();
+    const map=await page.evaluateHandle(findMountedAccessMap,'rockdev-places');let pin;
+    for(let attempt=0;attempt<24&&!pin;attempt++){
+      pin=await map.evaluate(async (mounted,{cliff,route})=>{const data=await mounted.getSource('rockdev-places')?.getData(),features=data?.features??[];
+        return features.find(f=>f.properties?.id===cliff&&f.geometry.type==='Point')&&!features.some(f=>f.properties?.id===route);},{cliff,route});
+      if(!pin)await new Promise(r=>setTimeout(r,500));
+    }
+    await map.dispose();assert.ok(pin,'independent cliff pin and no invented route position');
+    let editor='not_applicable';
+    if(!db){
+      // Actual optimized RockDev authoring drawer on the canonical cliff, using owner read responses.
+      const author=cliffDetail.locator('details.rockdev-record-authoring').first();
+      await author.locator('summary').click();
+      const open=author.getByRole('button',{name:/Fixture marked route/}).first();await open.waitFor();await open.click();
+      const modal=page.getByRole('dialog',{name:'Edit route'});await modal.waitFor();
+      await modal.locator('button[data-section="climbing"]').click();
+      const editorGrade=modal.getByRole('textbox',{name:'Source grade',exact:true}).first();await editorGrade.waitFor();
+      assert.equal(await editorGrade.inputValue(),expectedGrade);
+      const wrapper=editorGrade.locator('xpath=ancestor::*[contains(@class,"ant-form-item")][1]');await checkMark(wrapper);
+      const converted=wrapper.locator('xpath=following-sibling::*[1]');
+      await converted.waitFor();assert.ok((await converted.innerText()).includes('French:')&&(await converted.innerText()).includes(expectedGrade));
+      const conversionTag=converted.locator('xpath=following-sibling::*[1]');
+      assert.equal(await conversionTag.getAttribute('data-unverified-field'),'grade');
+      assert.match(await conversionTag.getAttribute('aria-label'),new RegExp(note));
+      editor=true;
+      await modal.getByRole('button',{name:'Cancel',exact:true}).click();
+    }
+    assert.equal(fixtureWriteAttempts,0,'grade renderer and edit fixture must not write anything');
+    return {route,cliff,gradeRead:true,gradeReason:true,sourceConversion:true,markedPitch:true,verifiedSibling:true,
+      independentCommunity:true,markedSourceBaseline:true,cliffPin:true,routePin:false,editor};
+  }
   if(pendingAssessments){
     const adjacent=id(162),sector=id(3);
     await cliffDetail.getByRole('button',{name:'Fixture pending source route'}).first().click();

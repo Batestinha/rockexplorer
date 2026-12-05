@@ -43,3 +43,35 @@ shared reader. It retains their separate hashes and byte counts; a passing
 marked-only or pending-only report cannot seal this release. An older 2.14
 reader retains its original marked-only qualification contract. No new
 producer write is enabled by this workflow.
+
+### Marked source grade reader gate (2.15.2 and later)
+
+In addition to the existing marked placement, per-photo pending line, and
+pending source assessment checks, the same immutable consumer builds must
+complete a separate four-case browser report under marked-grade-browser:
+RockDB and RockDev, desktop and phone. It uses the actual installed shared
+package's ordinary owner read DTO fixture and both optimized web bundles.
+The fixture has an explicitly provisional source grade with its original
+and approximate French conversion, two pitches, a verified unmarked
+neighbour, and an independent established community consensus whose old
+source baseline retains its own mark. It asserts the grade reason beside
+the grade in compact rows, source conversion, and its marked pitch (not
+an unrelated verified pitch), separate source-vs-community readings,
+and existing cliff coordinates with no invented route point. The actual
+RockDev editor is opened through its normal authoring panel and owner read
+endpoints; the grade and conversion have their marks and no edit command
+is sent. RockDB has no editor role. Its actual roped guide PDF/HTML export
+renderer and community grade paths also run targeted API/client tests.
+No synthetic read DTO is an owner-admission or genuine guide-delivery
+receipt.
+
+For package 2.15.2 and later, seal rejects missing/partial/old grade reports
+and records the new markedGradeBrowser artifact SHA/size in receipt.json,
+alongside pendingSourceAssessmentBrowser, original marked browser receipt,
+typed reader source commits, package pin and six tested runtime overlays.
+The release operator must verify all three report hashes, exact accepted
+assets and successful pinned hosted run. Old 2.15.1/2.14 qualification
+remains readable as its previously limited evidence, never as a newer
+grade gate. Enabling a writer remains separate and requires a genuine
+already-scoped ordinary marked-grade receipt and independent current public
+readback; the new CI alone is insufficient.

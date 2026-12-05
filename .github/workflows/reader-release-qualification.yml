@@ -87,6 +87,13 @@ jobs:
           npm run test:release-policies
           npm --workspace @topomare/rockdev-web run test -- --maxWorkers=1 test/unified-browse.test.ts test/place-inventory-model.test.ts
           npm --workspace @topomare/rockdev-web run test -- --maxWorkers=1 test/legacy-owner-search.test.tsx
+      - name: Qualify RockDev exact grade mark source and edit path
+        working-directory: rockdev
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
+        run: |
+          node --input-type=module -e 'import {requiresMarkedGrades} from "../acceptance/scripts/reader-release/candidate.mjs"; import {readFileSync} from "node:fs"; if(!requiresMarkedGrades(JSON.parse(readFileSync("../rockexplorer/package.json")).version)) process.exit(3)' || { code=$?; [[ "$code" == 3 ]] && exit 0; exit "$code"; }
+          npm --workspace @topomare/rockdev-web run test -- --maxWorkers=1 test/roped-grade-verification.test.ts test/roped-editor-batch.test.ts
       - name: Exercise RockDev's Climbing reader and both Drawpile revision entry paths
         working-directory: rockdev
         env:
@@ -120,6 +127,13 @@ jobs:
           NODE_ENV=production npm run build
           NODE_ENV=production npm exec --workspace @topomare/rockdb-web -- vite build --config vite.guidebook-map.config.ts
           NODE_ENV=production npm exec -- tsc -p scripts/tsconfig.operator.json
+      - name: Qualify RockDB community source grade and PDF export
+        working-directory: rockdb
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
+        run: |
+          node --input-type=module -e 'import {requiresMarkedGrades} from "../acceptance/scripts/reader-release/candidate.mjs"; import {readFileSync} from "node:fs"; if(!requiresMarkedGrades(JSON.parse(readFileSync("../rockexplorer/package.json")).version)) process.exit(3)' || { code=$?; [[ "$code" == 3 ]] && exit 0; exit "$code"; }
+          npm exec -- vitest run --maxWorkers=1 services/api/test/roped-guide.test.ts apps/catalog-web/src/grade-reading-mark.test.ts
       - name: Record the exact compiled web assets before opening either browser
         run: node acceptance/scripts/reader-release/candidate.mjs snapshotWeb "$GITHUB_WORKSPACE" "$RUNNER_TEMP/marked-reader"
       - name: Exercise marked reader on both compiled applications on desktop and mobile
@@ -150,6 +164,21 @@ jobs:
         run: |
           node --input-type=module -e 'import {requiresPendingAssessments} from "./scripts/reader-release/candidate.mjs"; import {readFileSync} from "node:fs"; if(!requiresPendingAssessments(JSON.parse(readFileSync("../rockexplorer/package.json")).version)) process.exit(3)' || { code=$?; [[ "$code" == 3 ]] && exit 0; exit "$code"; }
           node --import ../rockdev/node_modules/tsx/dist/loader.mjs test/browser/applications.mjs
+      - name: Exercise marked source grades on both optimized apps
+        working-directory: acceptance
+        env:
+          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/reader-browsers
+          ROCKDB_CHECKOUT: ${{ github.workspace }}/rockdb
+          ROCKDEV_CHECKOUT: ${{ github.workspace }}/rockdev
+          PARITY_EVIDENCE: ${{ runner.temp }}/marked-reader/marked-grade-browser
+          PARITY_APPS: rockdev,rockdb
+          PARITY_ENGINES: chromium
+          PARITY_BUNDLED_BROWSER: 'yes'
+          PARITY_MARKED_GRADES_ONLY: 'yes'
+        run: |
+          node --input-type=module -e 'import {requiresMarkedGrades} from "./scripts/reader-release/candidate.mjs"; import {readFileSync} from "node:fs"; if(!requiresMarkedGrades(JSON.parse(readFileSync("../rockexplorer/package.json")).version)) process.exit(3)' || { code=$?; [[ "$code" == 3 ]] && exit 0; exit "$code"; }
+          node test/browser/grade-fixture-projection.node-check.mjs ../rockdev
+          node --import ../rockdev/node_modules/tsx/dist/loader.mjs test/browser/applications.mjs
       - name: Seal the exact accepted bytes
         run: node acceptance/scripts/reader-release/candidate.mjs seal "$GITHUB_WORKSPACE" "$RUNNER_TEMP/marked-reader"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -163,6 +192,7 @@ jobs:
             ${{ runner.temp }}/marked-reader/*.tar
             ${{ runner.temp }}/marked-reader/browser/report.json
             ${{ runner.temp }}/marked-reader/pending-source-browser/report.json
+            ${{ runner.temp }}/marked-reader/marked-grade-browser/report.json
             ${{ runner.temp }}/marked-reader/rockdev-web-validation.json
             ${{ runner.temp }}/marked-reader/rockdev-cesium-validation.txt
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -173,3 +203,4 @@ jobs:
           path: |
             ${{ runner.temp }}/marked-reader/browser/
             ${{ runner.temp }}/marked-reader/pending-source-browser/
+            ${{ runner.temp }}/marked-reader/marked-grade-browser/

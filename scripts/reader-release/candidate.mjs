@@ -209,8 +209,13 @@ export function requiresPendingAssessments(version){
   const [major,minor]=version.split('.').map(Number);
   return major>2||(major===2&&minor>=15);
 }
+export function requiresMarkedGrades(version){
+  assert.match(version,/^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/u,'Reader package version');
+  const [major,minor,patch]=version.split(/[.+-]/u).slice(0,3).map(Number);
+  return major>2||(major===2&&(minor>15||minor===15&&patch>=2));
+}
 export function validateBrowserReport(report,kind){
-  assert.ok(kind==='marked'||kind==='pending');
+  assert.ok(kind==='marked'||kind==='pending'||kind==='grade');
   const names=['rockdev','rockdb'].flatMap(app=>['desktop','mobile'].map(view=>`chromium-${app}-${view}`)).sort();
   assert.deepEqual(report.fixtureErrors,[]);
   assert.deepEqual(report.cases.map(test=>test.name).sort(),names);
@@ -219,9 +224,15 @@ export function validateBrowserReport(report,kind){
     if(kind==='marked'){
       for(const key of ['cliffPin','markedPlacement','hiddenLegacy','verifiedPhoto'])assert.equal(test.markedRecord[key],true);
       assert.equal(test.markedRecord.routePin,false);
-    }else{
+    }else if(kind==='pending'){
       for(const key of ['verifiedPhoto','guideMapsPending','independentGuideMaps','parking'])assert.equal(test.pendingAssessments[key],true);
       for(const key of ['cliffPin','routePin','adjacentLocationPending'])assert.equal(test.pendingAssessments[key],false);
+    }else {
+      const v=test.markedGrades;
+      for(const key of ['gradeRead','gradeReason','sourceConversion','markedPitch','verifiedSibling','independentCommunity','markedSourceBaseline','cliffPin'])
+        assert.equal(v[key],true,test.name+' '+key);
+      assert.equal(v.routePin,false,test.name+' route position must remain unlocated');
+      assert.equal(v.editor,test.name.startsWith('chromium-rockdev-')?true:'not_applicable',test.name+' editor control');
     }
   }
 }
@@ -239,6 +250,12 @@ async function seal(root, output) {
     const pendingPath=join(output,'pending-source-browser/report.json');
     validateBrowserReport(await json(pendingPath),'pending');
     pendingSourceAssessmentBrowser=await artifact(pendingPath,2*1024*1024);
+  }
+  let markedGradeBrowser;
+  if(requiresMarkedGrades(inputs.pins.rockdev.version)){
+    const gradePath=join(output,'marked-grade-browser/report.json');
+    validateBrowserReport(await json(gradePath),'grade');
+    markedGradeBrowser=await artifact(gradePath,2*1024*1024);
   }
   const overlays = [];
   for (const [app, spec] of Object.entries(App)) {
@@ -268,7 +285,7 @@ async function seal(root, output) {
   await writeJson(join(output, 'receipt.json'), {format: 'rocksuite.reader-release.v1', ...inputs,
     runtime: {node: process.version, platform: process.platform, arch: process.arch},
     run: {id: process.env.GITHUB_RUN_ID, attempt: process.env.GITHUB_RUN_ATTEMPT, workflowCommit: process.env.GITHUB_WORKFLOW_SHA},
-    browser, ...(pendingSourceAssessmentBrowser?{pendingSourceAssessmentBrowser}:{}), webTrees: webBefore, overlays});
+    browser, ...(pendingSourceAssessmentBrowser?{pendingSourceAssessmentBrowser}:{}), ...(markedGradeBrowser?{markedGradeBrowser}:{}), webTrees: webBefore, overlays});
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1])) {
