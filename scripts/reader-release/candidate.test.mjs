@@ -1,0 +1,109 @@
+import assert from 'node:assert/strict';
+import {spawnSync} from 'node:child_process';
+import {createHash} from 'node:crypto';
+import {mkdtemp, mkdir, readFile, rm, writeFile} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {dirname, join, relative} from 'node:path';
+import {fileURLToPath} from 'node:url';
+import {test} from 'node:test';
+import {productionInputs} from './candidate.mjs';
+
+const script = fileURLToPath(new URL('./candidate.mjs', import.meta.url));
+const publicInputs = {
+  VITE_DRAWPILE_EXTAUTH_GROUP: 'reviewers',
+  VITE_ROCKDEV_MERGIN_URL: 'https://mergin.example.org/project',
+  VITE_ROCKDEV_DRAWPILE_CLIENT_URL: 'https://drawpile.example.org/',
+  VITE_ROCKDEV_CATALOG_REVIEW_URL_TEMPLATE: 'https://catalog.example.org/proposals/{proposalId}',
+  VITE_ROCKDEV_MAP_TILE_URL_TEMPLATE: 'https://tiles.example.org/{z}/{x}/{y}',
+  VITE_ROCKDEV_MAP_TILE_ATTRIBUTION: "Publisher's \$(false)",
+  VITE_ROCKDEV_MAP_PMTILES_URL: 'https://tiles.example.org/map.pmtiles',
+  VITE_ROCKDEV_MAP_SOURCE_VERSION: 'fixture-2026',
+};
+const base = {
+  rockdev: ['apps/rockdev-web', 'packages/contracts', 'services/api', 'services/drawpile-export-worker'],
+  rockdb: ['apps/catalog-web', 'packages/contracts', 'services/api'],
+};
+const hex = (bytes, algorithm = 'sha256', encoding = 'hex') => createHash(algorithm).update(bytes).digest(encoding);
+const commit = (root, ...args) => {
+  const result = spawnSync('git', ['-C', root, ...args], {encoding: 'utf8'});
+  assert.equal(result.status, 0, result.stderr);
+  return result.stdout.trim();
+};
+async function put(path, value) {
+  await mkdir(dirname(path), {recursive: true});
+  await writeFile(path, typeof value === 'string' ? value : JSON.stringify(value));
+}
+function register(root) {
+  commit(root, 'init', '--quiet');
+  commit(root, 'add', '.');
+  commit(root, '-c', 'user.name=Reader fixture', '-c', 'user.email=fixture@example.org', 'commit', '-qm', 'Fixture source');
+  return {commit: commit(root, 'rev-parse', 'HEAD'), tree: commit(root, 'rev-parse', 'HEAD^{tree}')};
+}
+
+test('reads only exact reviewed public configuration and preserves production flags', () => {
+  assert.equal(productionInputs(JSON.stringify(publicInputs)).VITE_ROCKDEV_OFFLINE_FIELD_ENABLED, 'true');
+  for (const patch of [
+    {NODE_OPTIONS: 'unsafe'}, {VITE_DRAWPILE_EXTAUTH_GROUP: 'reviewers\nextra'},
+    {VITE_ROCKDEV_MERGIN_URL: 'https://user:password@mergin.example.org/'},
+    {VITE_ROCKDEV_MERGIN_URL: 'https://mergin.example.org/?token=private'},
+  ]) assert.throws(() => productionInputs(JSON.stringify({...publicInputs, ...patch})));
+});
+
+test('qualifies matching package pins, captures tested bytes and detects changes', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'reader-workflow-test-'));
+  t.after(() => rm(root, {recursive: true, force: true}));
+  const output = join(root, 'results'), env = {...process.env, ROCKDEV_PUBLIC_BUILD_INPUTS: JSON.stringify(publicInputs)};
+  await put(join(root, 'rockexplorer/package.json'), {version: '2.14.0'});
+  const owner = register(join(root, 'rockexplorer'));
+  env.ROCKEXPLORER_COMMIT = owner.commit;
+  const bytes = 'synthetic artifact bytes for the integrity test', version = '2.14.0';
+  const name = '@topomare/rockexplorer', artifact = 'rockexplorer-2.14.0-fixture.tgz', vendor = 'vendor/rockexplorer/' + artifact;
+  const sha256 = hex(bytes), integrity = 'sha512-' + hex(bytes, 'sha512', 'base64');
+  env.ROCKEXPLORER_PACKAGE_SHA256 = sha256;
+  for (const [app, workspaces] of Object.entries(base)) {
+    const directory = join(root, app);
+    await put(join(directory, vendor), bytes);
+    await put(join(directory, 'vendor/rockexplorer/release.json'), {...owner, version, artifact, sha256, integrity});
+    const packages = {['node_modules/' + name]: {version, resolved: 'file:' + vendor, integrity}};
+    for (const workspace of workspaces) {
+      const pin = 'file:' + relative(join(directory, workspace), join(directory, vendor));
+      packages[workspace] = {dependencies: {[name]: pin}};
+      await put(join(directory, workspace, 'package.json'), packages[workspace]);
+    }
+    await put(join(directory, 'package-lock.json'), {packages});
+    env[app.toUpperCase() + '_COMMIT'] = register(directory).commit;
+    await put(join(directory, workspaces[0], 'dist/index.html'), app);
+    await put(join(directory, workspaces[0], 'dist/empty.txt'), '');
+  }
+  const run = (operation, customEnv = env) => spawnSync(process.execPath, [script, operation, root, output], {encoding: 'utf8', env: customEnv});
+  assert.notEqual(run('prepare', {...env, ROCKEXPLORER_PACKAGE_SHA256: 'a'.repeat(64)}).status, 0);
+  assert.equal(run('prepare').status, 0);
+  const vars = spawnSync('bash', ['-c', 'source "$1"; printf "%s" "$VITE_ROCKDEV_MAP_TILE_ATTRIBUTION"', 'fixture', join(output, 'rockdev-public.env')], {encoding: 'utf8'});
+  assert.equal(vars.status, 0);
+  assert.equal(vars.stdout, publicInputs.VITE_ROCKDEV_MAP_TILE_ATTRIBUTION);
+  const snapshot = run('snapshotWeb');
+  assert.equal(snapshot.status, 0, snapshot.stderr);
+  const index = join(root, 'rockdev/apps/rockdev-web/dist/index.html');
+  await put(index, 'changed candidate');
+  assert.match(run('seal').stderr, /Compiled web files changed/u);
+  await put(index, 'rockdev');
+  const cases = ['rockdev', 'rockdb'].flatMap(app => ['desktop', 'mobile'].map(view => ({
+    name: `chromium-${app}-${view}`, passed: true,
+    markedRecord: {cliffPin: true, markedPlacement: true, hiddenLegacy: true, verifiedPhoto: true, routePin: false},
+  })));
+  await put(join(output, 'browser/report.json'), {fixtureErrors: [], cases: cases.slice(1)});
+  assert.notEqual(run('seal').status, 0);
+  await put(join(output, 'browser/report.json'), {fixtureErrors: [], cases});
+  for (const file of [
+    'packages/contracts/dist/index.js', 'node_modules/@topomare/rockexplorer/package.json',
+    'node_modules/@topomare/geography-client/package.json', 'node_modules/pmtiles/package.json', 'node_modules/fflate/package.json',
+    'services/api/dist/main.js', 'services/api/assets/source.png', 'services/api/guidebook-map/guidebook-map.html',
+  ]) await put(join(root, 'rockdb', file), 'synthetic file');
+  const result = run('seal');
+  assert.equal(result.status, 0, result.stderr);
+  const receipt = JSON.parse(await readFile(join(output, 'receipt.json'), 'utf8'));
+  assert.equal(receipt.pins.rockdev.sha256, sha256);
+  assert.equal(receipt.overlays.length, 3);
+  assert.equal(receipt.webTrees.rockdev.files, 2);
+  for (const entry of receipt.overlays) assert.equal(hex(await readFile(join(output, entry.filename))), entry.sha256);
+});
