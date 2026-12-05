@@ -390,7 +390,7 @@ export function newHumanRecord(record:ClimbingRecord):RecordState{
     throw new CoreConflict('DELIVERY_CONFLICT','Only a source contribution can add a documentary photograph');
   if(record.ratings||record.sourceResolution||record.media.some(m=>m.publication)||record.characteristics.some(value=>value.key==='QUALITY'))
     throw new CoreConflict('DELIVERY_CONFLICT','Quality and consensus are resolved by the owner from sources and eligible votes');
-  if(record.climb?.processing?.some(work=>work.source))
+  if(record.container?.guideMaps.status==='PENDING'||record.climb?.processing?.some(work=>work.source||work.sourceAssessment))
     throw new CoreConflict('DELIVERY_CONFLICT','Only a source contribution can assert pending source work');
   const parsed=ClimbingRecordSchema.parse(record),{id:_id,revision:_revision,visibility:_visibility,review:_review,...fields}=parsed;
   assertClimbingCharacteristics(parsed.kind,parsed.characteristics);
@@ -644,10 +644,15 @@ export function editRecord(state:RecordState,input:Edit,verifiedMedia:readonly C
   // An accepted record's pending delivery is edited on the overlay. The published snapshot stays until submit.
   const shown=state.pendingUpdate?previewPendingUpdate(state):state.record;
   if(Object.hasOwn(edit.patch,'climb')){
-    const retained=shown.climb?.processing?.filter(work=>work.source)??[];
-    const submitted=edit.patch.climb?.processing?.filter(work=>work.source)??[];
+    const retained=shown.climb?.processing?.filter(work=>work.source||work.sourceAssessment)??[];
+    const submitted=edit.patch.climb?.processing?.filter(work=>work.source||work.sourceAssessment)??[];
     if(canonicalValue(retained)!==canonicalValue(submitted))
       throw new CoreConflict('DELIVERY_CONFLICT','Pending work stays bound to the source contribution');
+  }
+  if(Object.hasOwn(edit.patch,'container')){
+    const prior=shown.container?.guideMaps,next=edit.patch.container?.guideMaps;
+    if((prior?.status==='PENDING'||next?.status==='PENDING')&&canonicalValue(prior)!==canonicalValue(next))
+      throw new CoreConflict('DELIVERY_CONFLICT','Pending map assessment stays bound to the source contribution');
   }
   const protectedMedia=(media:ClimbingRecord['media'][number])=>{const {visibility:_,...content}=media;return canonicalValue(content);};
   for(const media of edit.patch.media??[])if(media.publication&&

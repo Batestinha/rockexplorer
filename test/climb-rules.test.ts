@@ -67,8 +67,8 @@ describe('delivery rules 6: the owner derives approach ratings and the preferred
 
 describe('delivery rules 5 and 6: complete climbs only',()=>{
   it('is the current rules version and accepts the complete fixture, under rules 5 too while the producer moves over',()=>{
-    expect(CLIMB_RULES_VERSION).toBe(8);expect(refusal(preparedDelivery())).toBeUndefined();
-    for(const version of [5,6,7,8] as const){const p=preparedDelivery();p.assembly.rulesVersion=version;expect(refusal(p)).toBeUndefined();}
+    expect(CLIMB_RULES_VERSION).toBe(9);expect(refusal(preparedDelivery())).toBeUndefined();
+    for(const version of [5,6,7,8,9] as const){const p=preparedDelivery();p.assembly.rulesVersion=version;expect(refusal(p)).toBeUndefined();}
   });
   it('names the rule for history, pending work and placeholder rocks',()=>{
     let p=preparedDelivery();p.assembly.rulesVersion=4;expect(refusal(p)).toBe('climb_preparation_rules_required');

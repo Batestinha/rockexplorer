@@ -1,3 +1,4 @@
+import {PendingGuideMapsSchema} from './ingestion-preparation.js';
 import {z} from 'zod';
 import {facilitySearchText,FacilityDetailsSchema} from './facility.js';
 import {isClimb,isRopedClimb} from './roped-model.js';
@@ -18,7 +19,7 @@ const NodeId=z.string().min(1).max(1040).regex(/^(?:place|photo|problem|candidat
 export const ClimbingEditorBrowseKindSchema=z.enum(['REGION','AREA','SECTOR','BOULDER','SEARCH_AREA','PHOTO','PROBLEM','CLIFF','ROUTE','PITCH','CLIMBING_FACILITY','CANDIDATE','LANDMARK','BRANCH']);
 const Kinds=ClimbingEditorBrowseKindSchema;
 export const ClimbingEditorBrowsePathPartSchema=z.object({nodeId:NodeId,name:z.string(),kind:Kinds,
-  verification:DisplayNameVerificationSchema.optional()}).strict();
+  verification:DisplayNameVerificationSchema.optional(),guideMaps:PendingGuideMapsSchema.optional()}).strict();
 const PathPart=ClimbingEditorBrowsePathPartSchema;
 export const ClimbingEditorBrowseQuerySchema=z.object({
   mode:z.enum(['TREE','FLAT']).default('TREE'),records:z.enum(['ALL','PLACES','CANDIDATES']).optional(),
@@ -53,7 +54,7 @@ export const ClimbingEditorBrowseNodeSchema=z.object({
   lastEditedAt:z.string().datetime({offset:true}),grade:z.string().nullable(),description:z.string().nullable(),
   facility:FacilityDetailsSchema.optional(),characteristics:z.array(ClimbingCharacteristicReadSchema).max(32),matched:z.boolean(),hasChildren:z.boolean(),
   /** The record's unverified readings (2.6.1): the list tags a marked name or grade. Absent when none. */
-  verification:VerificationSchema.optional(),
+  verification:VerificationSchema.optional(),guideMaps:PendingGuideMapsSchema.optional(),
   /** The record is waiting for a person in Rockdev. Absent when it is accepted. */
   pendingReview:z.literal(true).optional(),
   /** Public and awaiting review of the individual marked facts. */
@@ -95,9 +96,9 @@ export class ClimbingEditorBrowseIndex{
     for(const record of index.records.values()){
       if(record.kind==='PATH_SEGMENT'||record.kind==='PARKING'||record.kind==='APPROACH')continue;
       const item=index.item(record.id)!,lineage=item.path.map(p=>index.records.get(p.id)!);
-      const path:Node['path']=item.path.map(({id,name,verification})=>{
+      const path:Node['path']=item.path.map(({id,name,verification,guideMaps})=>{
         const r=index.records.get(id)!;
-        return {nodeId:identity(r),name,kind:kind(r),...(verification?{verification}:{})};
+        return {nodeId:identity(r),name,kind:kind(r),...(verification?{verification}:{}),...(guideMaps?{guideMaps}:{})};
       });
       if(lineage[0]?.kind!=='REGION')path.unshift({nodeId:'branch:ungrouped',name:'Ungrouped',kind:'BRANCH'});
       const mapRecord=isClimb(record.kind)?(record.climb?.rockId?index.records.get(record.climb.rockId):undefined)??lineage.slice(0,-1).filter(r=>!isClimb(r.kind)).at(-1):record;
@@ -108,9 +109,10 @@ export class ClimbingEditorBrowseIndex{
         description:record.description||null,...(record.facility?{facility:record.facility}:{}),characteristics:record.characteristics.map(value=>({...value,resolution:'DIRECT',
           sourceSubject:{kind:isClimb(record.kind)?'PROBLEM':'PLACE',subjectId:record.id}})),matched:true,hasChildren:false,
         ...(record.verification?{verification:record.verification}:{}),
+        ...(record.kind==='SECTOR'&&record.container?.guideMaps.status==='PENDING'?{guideMaps:record.container.guideMaps}:{}),
         ...(record.review==='PENDING'||record.review==='MARKED_PENDING'?{pendingReview:true as const}:{}),
         ...(record.review==='MARKED_PENDING'?{review:record.review}:{}),
-        ...(record.climb?.processing?.some(p=>p.source)?{processing:record.climb.processing}:{})};
+        ...(record.climb?.processing?.some(p=>p.source||p.sourceAssessment)?{processing:record.climb.processing}:{})};
       this.entries.set(node.nodeId,{node,record,lineage,featureKind:record.kind});
     }
     const photoOwners=new Map<string,number>();

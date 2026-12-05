@@ -812,6 +812,17 @@ export class ClimbingStore{
           refuseDelivery(payload,'marked_climb_position_not_independently_established',{recordId:input.id});
       }
 
+      if(payload.operation==='UPSERT'){
+        if(input.fields.container?.guideMaps.status==='PENDING'&&before?.record.container?.guideMaps.status&&
+          before.record.container.guideMaps.status!=='PENDING')
+          refuseDelivery(payload,'pending_assessment_cannot_replace_verified_map',{recordId:input.id});
+        if(input.fields.climb?.processing?.some(work=>work.element==='location'&&work.sourceAssessment)){
+          const root=before?.record,cliff=current.get(input.fields.climb.rockId!)?.record;
+          const placed=(r:ClimbingRecord|undefined)=>Boolean(r&&(r.spatial.point||r.spatial.footprint||r.spatial.measurement));
+          if(placed(root)||placed(cliff)||root?.climb?.omissions.some(omission=>omission.element==='location'))
+            refuseDelivery(payload,'pending_assessment_cannot_replace_verified_location',{recordId:input.id});
+        }
+      }
       let fields=input.fields;
       // Pending work may update other facts while the last accepted, directly assigned set stays visible.
       if(before&&['AREA','REGION','SECTOR'].includes(fields.kind)&&!fields.container?.guideMaps){
@@ -894,7 +905,7 @@ export class ClimbingStore{
     await this.stageSnapshotGraph(client,current,changed);
     const graph=new Map([...current,...changed].map(([id,s])=>[id,s.record])),record=graph.get(payload.climbId)!;
     const root=payload.records.find(r=>r.id===payload.climbId)!;
-    return !root.fields.climb?.processing?.some(p=>p.source)&&
+    return !root.fields.climb?.processing?.some(p=>p.source||p.sourceAssessment)&&
       !root.unverified?.some(isCliffPlacementMark)&&isClimbComplete({...record,media:mediaForRecord(record,graph)});
   }
   /** One Rockingest-fed venue (rocksuite.facility-contribution.v1), inside the facility ledger's transaction holding the
