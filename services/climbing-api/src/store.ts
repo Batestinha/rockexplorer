@@ -22,7 +22,7 @@ import {approachRocksAllowed,approachRockScope,rocksWrite} from './approach-rock
 import {RecordStateSchema,ContributionSchema,contribute,markProducerUpdate,clearProducerMark,releaseProducerMarks,editRecord,observeRecord,problemLifecycle,orderPhotos,confirmRecord,newHumanRecord,newSourceRecord,canonicalValue,CoreConflict,applyDeliveredClaim,markedReviewUpdateIssue,acceptReview,recordsAcceptedWith,reviewReceipt,previewPendingUpdate,
   MergeSchema,ClimbingCommandBatchSchema,mergeRecordStates,replaceRecordReferences,resolveRecordState,type Merge,type Contribution,type Edit,type Observe,type RecordState,type ClimbingCommandBatch} from '../../../dist/climbing/record-state.js';
 import {learningSupport} from '../../../dist/climbing/learning.js';
-import {ClimbingExplorerIndex} from '../../../dist/climbing/explorer.js';
+import {ClimbingExplorerIndex,recordViewNameProjection} from '../../../dist/climbing/explorer.js';
 import {editorMembership,editorOverlay,editorOutlines,type EditorScope} from '../../../dist/climbing/editor-scope.js';
 import {ClimbingEvidenceSchema} from '../../../dist/climbing/evidence.js';
 import {canonicalHash} from './canonical-hash.js';
@@ -448,7 +448,8 @@ export class ClimbingStore{
       if(aliases.length>250000)throw Error('Climbing explorer aliases exceed their bound');
       // An eviction must change the snapshot token even when its last readable
       // record has disappeared. This is an opaque owner epoch, not a count.
-      const revision=canonicalHash({sequence,visibilities:[...visibilities].sort(),includeArchived,projection:'source-attribution-v1'});
+      const revision=canonicalHash({sequence,visibilities:[...visibilities].sort(),includeArchived,
+        projection:'source-attribution-v1',names:recordViewNameProjection()});
       return new ClimbingExplorerIndex(projected.map((record,i)=>({record,updatedAt:new Date(rows[i]!.updated_at).toISOString(),
         createdByHuman:rows[i]!.created_by_human,humanEdited:rows[i]!.human_edited,
         // Withdrawal stops a claim from supplying facts; it does not erase a

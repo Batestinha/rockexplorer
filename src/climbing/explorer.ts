@@ -3,7 +3,7 @@ import {characteristicReferences} from './characteristics.js';
 import {isClimb,isRopedClimb,ProtectionStyleSchema} from './roped-model.js';
 import {routeSummary,ropedReferences,projectRopedRecord} from './roped-records.js';
 import {frenchRouteRank} from './route-grades.js';
-import {fieldVerification} from './unverified.js';
+import {DisplayNameVerificationSchema,fieldVerification} from './unverified.js';
 import {gradeRank,isProjectGrade} from './grade-normalize.js';
 import {z} from 'zod';
 import {facilitySearchText,FacilityClimbingFilterSchema,FacilityBoardSchema,FacilityDetailsSchema,matchesFacilityFilters} from './facility.js';
@@ -60,7 +60,8 @@ export const ClimbingExplorerItemSchema=z.object({
     publication:MediaReferenceSchema.shape.publication,imageView:MediaReferenceSchema.shape.imageView,
     preparation:MediaReferenceSchema.shape.preparation,presentation:MediaReferenceSchema.shape.presentation,
     source:MediaReferenceSchema.shape.source}).strict()),
-  provenance:z.record(z.unknown()),path:z.array(z.object({id:RecordIdSchema,name:z.string(),kind:z.string()}).strict()).max(35),
+  provenance:z.record(z.unknown()),path:z.array(z.object({id:RecordIdSchema,name:z.string(),kind:z.string(),
+    verification:DisplayNameVerificationSchema.optional()}).strict()).max(35),
   hasChildren:z.boolean(),hasProblems:z.boolean(),
 }).strict();
 export type ClimbingExplorerItem=z.infer<typeof ClimbingExplorerItemSchema>;
@@ -119,6 +120,19 @@ export function setRecordViewChildDetails(on:boolean){viewChildDetails=on;}
  * 2.9.0. Off, views are as before. */
 let viewLocation=false;
 export function setRecordViewLocation(on:boolean){viewLocation=on;}
+// Strict ancestry readers ship before legacy unverified labels receive this optional field.
+// Public marked-review records always keep the exact displayed name bound to its mark, including after stopping new writes.
+let viewNameVerification=false;
+export function setRecordViewNameVerification(on:boolean){viewNameVerification=on;}
+export function recordViewNameProjection(){return viewNameVerification?'ancestry-marks-v1':'ancestry-safe-legacy-v1';}
+function pathLabel(record:ClimbingRecord){
+  const mark=record.name?fieldVerification(record,'name'):record.printedLabel?fieldVerification(record,'printedLabel'):undefined;
+  if(!mark)return {name:climbingRecordName(record)};
+  if(viewNameVerification||record.review==='MARKED_PENDING')
+    return {name:climbingRecordName(record),verification:{unverified:[mark]}};
+  const printedLabel=record.name&&!fieldVerification(record,'printedLabel')?record.printedLabel:null;
+  return {name:climbingRecordName({kind:record.kind,name:'',printedLabel})};
+}
 function childDetails(child:ClimbingRecord){
   const pitches=child.route?(child.route.pitchIds.length||child.route.statedPitchCount||0):0;
   return {...(child.printedLabel?{printedLabel:child.printedLabel}:{}),...(child.description?{description:child.description}:{}),...(child.characteristics.length?{characteristics:child.characteristics}:{}),
@@ -245,7 +259,7 @@ export class ClimbingExplorerIndex{
     const {record:r,updatedAt,createdByHuman,humanEdited,sourceReferences}=this.entries.get(id)!,path:ClimbingExplorerItem['path']=[],seen=new Set<string>();
     let ancestor:ClimbingRecord|undefined=r;
     while(ancestor){if(seen.has(ancestor.id)||path.length>=35)throw Error('Invalid explorer hierarchy');
-      seen.add(ancestor.id);path.unshift({id:ancestor.id,name:climbingRecordName(ancestor),kind:ancestor.kind});ancestor=ancestor.parentId?this.records.get(ancestor.parentId):undefined;}
+      seen.add(ancestor.id);path.unshift({id:ancestor.id,kind:ancestor.kind,...pathLabel(ancestor)});ancestor=ancestor.parentId?this.records.get(ancestor.parentId):undefined;}
     const native=this.aliasesFor(id).map(alias=>/^rockdev:([^:]+):(.+)$/u.exec(alias)).find(Boolean),sourceRef=r.sources[0];
     const source=native||createdByHuman?'ROCKDEV':sourceRef?'CLIMBING_INGEST':'ROCKEXPLORER';
     const presented=r.kind==='APPROACH'?approachPresentation(r,this.records):null;
@@ -256,8 +270,9 @@ export class ClimbingExplorerIndex{
     const resolvedMedia=mediaForRecord(r,this.records);
     const topo=resolvedMedia.flatMap(media=>media.publication?media.presentation?.routes.filter(route=>route.problemId===r.id).map(route=>({media,route}))??[]:[])[0];
     if(!this.duplicates){const duplicates=new Map<string,RecordViewV2['possibleDuplicates']>();
-      for(const match of identityMatches([...this.records.values()]))for(const [id,other] of [[match.leftId,match.rightId],[match.rightId,match.leftId]] as const)
-        duplicates.set(id,[...duplicates.get(id)??[],{id:other,name:this.records.get(other)!.name,evidence:match.evidence}].slice(0,100));
+      for(const match of identityMatches([...this.records.values()]))for(const [id,other] of [[match.leftId,match.rightId],[match.rightId,match.leftId]] as const){
+        const record=this.records.get(other)!;
+        duplicates.set(id,[...duplicates.get(id)??[],{id:other,name:fieldVerification(record,'name')?'':record.name,evidence:match.evidence}].slice(0,100));}
       this.duplicates=duplicates;
     }
     if(!this.accessByPlace){
