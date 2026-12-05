@@ -117,6 +117,7 @@ jobs:
           npm exec -- vitest run --maxWorkers=1 services/api/test/climb-delivery-proxy.test.ts services/api/test/climbing-explorer.test.ts services/api/test/guidebook.test.ts apps/catalog-web/test/unverified-readings.test.ts
           NODE_ENV=production npm run build
           NODE_ENV=production npm exec --workspace @topomare/rockdb-web -- vite build --config vite.guidebook-map.config.ts
+          NODE_ENV=production npm exec -- tsc -p scripts/tsconfig.operator.json
       - name: Record the exact compiled web assets before opening either browser
         run: node acceptance/scripts/reader-release/candidate.mjs snapshotWeb "$GITHUB_WORKSPACE" "$RUNNER_TEMP/marked-reader"
       - name: Exercise both compiled applications on desktop and mobile
