@@ -275,14 +275,213 @@ def prepare(args):
         "contextFiles": context_files, "repos": {k:str(v) for k,v in repos.items()}})
 
 
-def verify_context(directory, expected):
+WEB_ROLES = ("rockdb-web", "rockdev-web")
+LINKED_ROLES = (*WEB_ROLES, "rockdev-api", "rockdev-drawpile-revision")
+COMPLETED_ROLES = ("rockdb-api", "rockdb-operator")
+ROCKDEV_API_ROOTS = {
+    "packages/contracts", "packages/map-delivery", "services/api/dist", "node_modules/@topomare/rockexplorer",
+    "node_modules/@topomare/geography-contracts", "node_modules/@topomare/geography-client",
+    "node_modules/@mapbox", "node_modules/pbf",
+}
+DRAWPILE_ROOTS = {"packages/contracts", "packages/pixel-decoder", "services/drawpile-export-worker/dist",
+                  "node_modules/@topomare/rockexplorer"}
+NGINX_PRIOR_ROOT = b"  root /usr/share/nginx/html;\n"
+NGINX_LINKED_ROOT = b"  root /usr/share/nginx/qualified-reader;\n"
+
+
+def linked_nginx(app, raw):
+    require(raw.count(NGINX_PRIOR_ROOT) == 1, "expected exactly one canonical web root")
+    config = raw.replace(NGINX_PRIOR_ROOT, NGINX_LINKED_ROOT)
+    if app == "rockdev":
+        # This is the separately provisioned map volume, not the application tree.
+        maps = re.compile(rb'(?m)^(  location (?:(?:~\*? )"?\^|= )/maps/[^\n]* \{\n)')
+        config, count = maps.subn(lambda match: match.group(1) + b"    root /usr/share/nginx/html;\n", config)
+        require(count == 5, "RockDev map routes differ from the approved retained layout")
+        spa = b"  location / {\n    try_files $uri $uri/ /index.html;\n  }\n"
+        require(config.count(spa) == 1, "RockDev SPA route differs from the accepted source")
+        config = config.replace(spa, spa + b"""
+  location = /maps {
+    root /usr/share/nginx/html;
+    try_files $uri $uri/ /index.html;
+  }
+
+  location /maps/ {
+    root /usr/share/nginx/html;
+    try_files $uri $uri/ /index.html;
+  }
+
+  location ^~ /assets/ {
+    try_files $uri =404;
+  }
+""")
+    return config
+
+
+def verify_completed(root, plan, completed):
+    require(set(completed) == set(COMPLETED_ROLES), "expected verified Catalog API and operator build results")
+    images = {}
+    for role, evidence in completed.items():
+        checked(root / (role + ".metadata.json"), evidence["metadataSha256"])
+        image = extract_digest(root, plan, role)
+        require(image.rsplit("@", 1)[1] == match(r"sha256:" + DIGEST, evidence["digest"], "invalid completed digest"),
+                "completed image differs from the reviewed build: " + role)
+        images[role] = image
+    return images
+
+
+def check_rockdev_runtime_inventory(context, roots, inventory):
+    require(set(inventory) == roots, "RockDev base receipt has unexpected roots")
+    inert_packages = {"packages/contracts", "packages/map-delivery", "packages/pixel-decoder"}
+    retained_contract_tests = {"rockdev-geology.test.js", "rockdev-map-nodes.test.js", "rockdev-rock-types.test.js"}
+    for root, entries in inventory.items():
+        require(isinstance(entries, list), "RockDev role base roster is invalid")
+        for path, kind in entries:
+            relative = PurePosixPath(path)
+            require(relative.as_posix() == path and ".." not in relative.parts and path.startswith(root + "/"),
+                    "RockDev role base has an escaping path")
+            if path == "packages/map-delivery/node_modules/.bin/pbf" and kind == "symlink":
+                continue
+            require(kind == "file", "RockDev role base has an unexpected nonregular path")
+            if root in inert_packages and str(relative.relative_to(root)).split("/")[0] in {
+                "src", "test", "tests", "fixtures", "schemas", "tsconfig.json", "MAKI-LICENSE.txt",
+            }:
+                continue
+            if root == "packages/contracts" and path.startswith(root + "/dist/") and (
+                path.endswith((".d.ts", ".js.map")) or relative.name in retained_contract_tests
+            ):
+                continue
+            if root == "packages/map-delivery" and path.startswith(root + "/node_modules/pbf/"):
+                continue
+            require((context / relative).is_file(), "linked RockDev overlay would retain an old runtime file: " + path)
+
+
+def verify_drawpile_payload(context, manifest, native):
+    require(manifest["schemaVersion"] == "rockdev.drawpile-export-runtime-integrity.v1" and
+            {item["name"] for item in manifest["files"]} == {"native-verifier-cli", "dprectool", "drawpile-cmd"} and
+            len(manifest["files"]) == 3, "invalid retained Drawpile runtime manifest")
+    binary = next(item for item in manifest["files"] if item["name"] == "native-verifier-cli")
+    checked(context / "services/drawpile-export-worker/dist/native-verifier-cli.js", binary["sha256"])
+    checked(context / "services/drawpile-export-worker/export-protocol-v1.json", manifest["protocolSha256"])
+    return {"manifest": native, "protocol": manifest["protocolSha256"]}
+
+
+def prior_build_attempt(root, plan, role, approved):
+    require(not (root / (role + ".metadata.json")).exists(), "original plan already completed this role: " + role)
+    launch = root / (role + ".build-launch.json")
+    intent = root / (role + ".build-intent.json")
+    if not launch.exists():
+        require(not intent.exists() and not approved, "original plan has an unresolved launch intent")
+        return None
+    require(role == "rockdev-drawpile-revision" and approved, "role already has an unreviewed build attempt")
+    attempt = json_file(launch, approved)
+    require(attempt["tag"] == plan["tags"][role] and attempt["role"] == role and
+            type(attempt["processId"]) is int and attempt["processId"] > 1, "interrupted build identity differs")
+    try:
+        running = Path(f"/proc/{attempt['processId']}/cmdline").read_bytes()
+        require(attempt["tag"].encode() not in running, "interrupted role build is still running")
+    except FileNotFoundError:
+        pass
+    return {"launchSha256": approved, "intentSha256": hashlib.sha256(checked(intent)).hexdigest() if intent.exists() else None,
+            "originalTag": attempt["tag"], "processId": attempt["processId"]}
+
+
+def amend_linked(args):
+    root, out = absolute(args.plan), absolute(args.output)
+    plan = json_file(root / "build-plan.json", args.approve)
+    layout = json_file(absolute(args.inputs), args.approve_inputs)
+    base_sha = match(DIGEST, layout["activeReleaseSha256"], "invalid signed baseline digest")
+    if not args.offline:
+        guard()
+        active = CONFIG / "enabled-release-set.json"
+        expected = CONFIG / "release-sets" / base_sha / "release.json"
+        require(active.resolve(strict=True) == expected, "enabled signed release moved")
+        old_release = json_file(expected, base_sha)
+        for role in ROLES:
+            app, _, image_key, _ = ROLES[role]
+            service = next(item for item in old_release["services"] if item["name"] == app)
+            image = next(item["reference"] for item in service["images"] if item["name"] == image_key)
+            require(image == plan["bases"][role], "signed role base changed")
+    contents = root / "context"
+    verify_context(contents, plan["contextFiles"])
+    completed = json_file(absolute(args.completed_receipt), args.approve_completed)
+    preserved = verify_completed(root, plan, completed)
+    base_roles = json_file(absolute(args.rockdev_inventory), args.approve_inventory)
+    require(set(base_roles) == {"rockdev-api", "rockdev-drawpile-revision"}, "expected both RockDev runtime rosters")
+    for role, paths in (("rockdev-api", ROCKDEV_API_ROOTS), ("rockdev-drawpile-revision", DRAWPILE_ROOTS)):
+        check_rockdev_runtime_inventory(contents / role, paths, base_roles[role])
+    rockdev_source = absolute(plan["repos"]["rockdev"])
+    lock = json.loads(git(rockdev_source, "show", plan["sources"]["rockdev"]["commit"] + ":package-lock.json"))
+    pbf = lock["packages"]["packages/map-delivery/node_modules/pbf"]
+    nested_pbf = {"version": match(r"[0-9]+\.[0-9]+\.[0-9]+", pbf["version"], "invalid locked pbf version"),
+                  "integrity": match(r"sha512-[A-Za-z0-9+/=]+", pbf["integrity"], "invalid locked pbf integrity")}
+    native = json_file(absolute(args.native_manifest), args.approve_native)
+    runtime = verify_drawpile_payload(contents / "rockdev-drawpile-revision", native, args.approve_native)
+    prior_attempts = {}
+    for role in LINKED_ROLES:
+        previous = prior_build_attempt(root, plan, role,
+                                       args.approve_interrupted if role == "rockdev-drawpile-revision" else None)
+        if previous is not None:
+            prior_attempts[role] = previous
+            if not args.offline:
+                status, digest = registry_head(previous["originalTag"])
+                require(status == 404, f"interrupted tag is not absent ({status}, {digest}); reconcile before retry")
+                previous["registryStatus"] = status
+        require(plan["tags"][role].rsplit(":", 1)[0] == plan["bases"][role].split("@")[0],
+                "linked build must reuse its existing registry repository")
+    out.mkdir(mode=0o700)
+    new_context = out / "context"
+    new_context.mkdir()
+    shutil.copyfile(HERE / "Dockerfile.linked-readers", new_context / "Dockerfile")
+    commands, configs = {}, {}
+    for role in LINKED_ROLES:
+        if not args.offline:
+            guard()
+        shutil.copytree(contents / role, new_context / role)
+        command = list(plan["commands"][role])
+        require(command[:2] == [GUARD, "run"] and command[-1] == str(contents), "unexpected original build command")
+        command[command.index("--metadata-file") + 1] = str(out / (role + ".metadata.json"))
+        command[command.index("--expected-growth-gib") + 1] = "1"
+        if role in WEB_ROLES:
+            app = role.removesuffix("-web")
+            config_dir = role + "-config"
+            shutil.copytree(contents / config_dir, new_context / config_dir)
+            nginx = new_context / config_dir / "nginx.conf"
+            before = checked(nginx)
+            nginx.write_bytes(linked_nginx(app, before))
+            paths = {f"{config_dir}/{entry.name}": hashlib.sha256(checked(entry)).hexdigest()
+                     for entry in sorted((new_context / config_dir).iterdir())}
+            configs[role] = {"nginxSha256": paths[f"{config_dir}/nginx.conf"],
+                             "originalNginxSha256": hashlib.sha256(before).hexdigest(), "files": paths}
+            command[-1:-1] = ["--build-arg", app.upper() + "_WEB_CONFIG_SHA256=" + configs[role]["nginxSha256"]]
+        command[-1] = str(new_context)
+        commands[role] = command
+    new_files = context_digests(new_context)
+    require(all(new_files.get(path) == digest for path, digest in plan["contextFiles"].items()
+                if any(path.startswith(role + "/") for role in LINKED_ROLES)),
+            "amended context did not preserve the qualified runtime bytes")
+    amended = {**{key: plan[key] for key in ("sources", "receiptSha256", "packageSha256", "repos")},
+               "parentPlanRoot": str(root), "parentPlanSha256": args.approve, "layoutSha256": args.approve_inputs,
+               "activeReleaseSha256": base_sha, "completedReceipt": completed, "completedImages": preserved,
+               "nativeIntegrity": runtime, "nestedMapPbf": nested_pbf,
+               "rockdevInventorySha256": args.approve_inventory, "priorAttempts": prior_attempts,
+               "configs": configs, "commands": commands, "contextFiles": new_files}
+    for key in ("bases", "tags", "overlays"):
+        amended[key] = {role: plan[key][role] for role in LINKED_ROLES}
+    write_json(out / "build-plan.json", amended)
+
+
+def context_digests(directory):
     actual = {}
     for entry in sorted(directory.rglob("*")):
         require(not entry.is_symlink() and (entry.is_dir() or entry.is_file()), "build context has a special file")
         if entry.is_file():
             with entry.open("rb") as data:
                 actual[entry.relative_to(directory).as_posix()] = hashlib.file_digest(data, "sha256").hexdigest()
-    require(actual == expected, "build context changed after the plan was reviewed")
+    return actual
+
+
+def verify_context(directory, expected):
+    require(context_digests(directory) == expected, "build context changed after the plan was reviewed")
 
 
 def registry_head(reference):
@@ -309,7 +508,7 @@ def registry_head(reference):
 def build(args):
     root = absolute(args.plan)
     plan = json_file(root / "build-plan.json", args.approve)
-    require(args.role in ROLES, "invalid role")
+    require(args.role in plan["commands"], "role is outside this build plan")
     guard()
     verify_context(root / "context", plan["contextFiles"])
     metadata = root / (args.role + ".metadata.json")
@@ -363,6 +562,40 @@ await import('/app/node_modules/@topomare/rockexplorer/dist/climbing/learning.js
           "--input-type=module", "-e", probe], timeout=30)
 
 
+def verify_linked_web(role, image, plan, name):
+    targets = {"/etc/nginx/conf.d/default.conf": plan["configs"][role]["nginxSha256"],
+               "/usr/share/nginx/qualified-reader/index.html": plan["contextFiles"][role + "/dist/index.html"]}
+    if role == "rockdev-web":
+        targets["/usr/share/nginx/qualified-reader/sw.js"] = plan["contextFiles"][role + "/dist/sw.js"]
+        targets["/usr/share/nginx/qualified-reader/drawpile-auth/index.html"] = \
+            plan["contextFiles"][role + "/dist/drawpile-auth/index.html"]
+        targets["/etc/nginx/rockdev-isolation-headers.inc"] = \
+            plan["contextFiles"]["rockdev-web-config/nginx-isolation-headers.inc"]
+        targets["/etc/nginx/conf.d/explorer-provider.conf"] = \
+            plan["contextFiles"]["rockdev-web-config/explorer-provider.nginx.conf"]
+    output = call(["docker", "run", "--rm", "--name", name, "--pull", "never", "--network", "none", "--read-only",
+                   "--cgroup-parent", "topomare-work-light.slice", "--cpu-shares", "128", "--memory", "64m",
+                   "--memory-swap", "64m", "--pids-limit", "16", "--entrypoint", "/bin/sh", image,
+                   "-c", 'exec sha256sum "$@"', "reader-check", *targets], timeout=20)
+    readback = {path: digest for digest, path in (line.split(None, 1) for line in output.decode().splitlines())}
+    require(readback == targets, "linked web runtime differs from its admitted nginx configuration or static shell")
+
+
+def verify_linked_rockdev_api(image, name, nested_pbf):
+    probe = f"""import {{createRequire}} from 'node:module';
+import {{readFile}} from 'node:fs/promises';
+const expected='/app/packages/map-delivery/node_modules/pbf/';
+const require=createRequire('/app/packages/map-delivery/package.json');
+if(!require.resolve('pbf').startsWith(expected)) process.exit(5);
+const pkg=JSON.parse(await readFile(expected+'package.json','utf8'));
+if(pkg.version!=={json.dumps(nested_pbf["version"])}) process.exit(5);
+await import('/app/ops/production/verify-api-release.mjs');"""
+    call(["docker", "run", "--rm", "--name", name, "--pull", "never", "--network", "none", "--read-only",
+          "--cgroup-parent", "topomare-work-light.slice", "--cpu-shares", "128", "--memory", "256m",
+          "--memory-swap", "256m", "--pids-limit", "32", "--entrypoint", "node", image,
+          "--input-type=module", "-e", probe], timeout=30)
+
+
 def native_binding(image, name):
     script = f"""const fs=require('node:fs/promises'),crypto=require('node:crypto');
 async function hash(path) {{
@@ -377,6 +610,7 @@ async function hash(path) {{
 }}
 async function main() {{
  const manifest=JSON.parse(await fs.readFile({json.dumps(MANIFEST)},'utf8'));
+ await fs.access('/app/services/drawpile-export-worker/dist/native-verifier-cli.js',1);
  const paths=[['native-verifier-cli','/app/services/drawpile-export-worker/dist/native-verifier-cli.js'],
   ['dprectool','/usr/local/bin/dprectool'],['drawpile-cmd','/usr/local/bin/drawpile-cmd']];
  const files=[];
@@ -449,6 +683,25 @@ def require_native_runtime(raw, hashes):
             "candidate Drawpile integrity differs from approved runtime.env; signed runtime override is required")
 
 
+def reviewed_linked_plan(root, plan, args):
+    require(bool(args.amended_plan) == bool(args.approve_amended), "linked plan and its approval are both required")
+    if not args.amended_plan:
+        return None, None
+    linked_root = absolute(args.amended_plan)
+    linked = json_file(linked_root / "build-plan.json", args.approve_amended)
+    require(linked["parentPlanRoot"] == str(root) and linked["parentPlanSha256"] == args.approve and
+            linked["layoutSha256"] == hashlib.sha256(checked(absolute(args.inputs))).hexdigest(),
+            "linked amendment no longer describes the reviewed release")
+    for key in ("sources", "receiptSha256", "packageSha256", "repos"):
+        require(linked[key] == plan[key], "linked amendment changed the approved release")
+    for key in ("bases", "tags", "overlays"):
+        require(linked[key] == {role: plan[key][role] for role in LINKED_ROLES}, "linked role identity changed")
+    require(verify_completed(root, plan, linked["completedReceipt"]) == linked["completedImages"], "completed roles changed")
+    for role in LINKED_ROLES:
+        require(not (root / (role + ".metadata.json")).exists(), "superseded role plan was also executed")
+    return linked_root, linked
+
+
 def stage(args):
     root = absolute(args.plan)
     plan = json_file(root / "build-plan.json", args.approve)
@@ -460,9 +713,11 @@ def stage(args):
     active = CONFIG / "enabled-release-set.json"
     require(active.resolve(strict=True) == base_dir / "release.json", "enabled signed release moved")
     checked(base_dir / "release.json", base_sha)
+    linked_root, amendment = reviewed_linked_plan(root, plan, args)
     images = {}
     for role, (app, _, _, _) in ROLES.items():
-        image = extract_digest(root, plan, role)
+        linked = amendment is not None and role in LINKED_ROLES
+        image = extract_digest(linked_root if linked else root, amendment if linked else plan, role)
         match(IMAGE, image, "unqualified output image")
         labels = image_labels(image)
         require(labels.get("org.opencontainers.image.revision") == plan["sources"][app]["commit"] and
@@ -470,6 +725,9 @@ def stage(args):
                 labels.get("de.topomare.rockexplorer.package.sha256") == plan["packageSha256"] and
                 labels.get("de.topomare.reader-overlay.sha256") == plan["overlays"][role]["sha256"] and
                 labels.get("de.topomare.reader-overlay.base") == plan["bases"][role], "candidate image label mismatch")
+        if linked and role in WEB_ROLES:
+            require(labels.get("de.topomare.reader-overlay.config-sha256") == amendment["configs"][role]["nginxSha256"],
+                    "candidate web image has the wrong isolated nginx configuration")
         images[role] = image
     guard()
     verify_catalog_api_runtime(images["rockdb-api"], "reader-catalog-inspect-" + args.approve[:16])
@@ -477,6 +735,13 @@ def stage(args):
     hashes = native_binding(images["rockdev-drawpile-revision"], probe_name)
     for digest in hashes.values():
         match(DIGEST, digest, "invalid Drawpile integrity digest")
+    if amendment is not None:
+        require(hashes == amendment["nativeIntegrity"], "actual linked Drawpile integrity changed")
+        for role in WEB_ROLES:
+            guard()
+            verify_linked_web(role, images[role], amendment, "reader-" + role + "-" + args.approve_amended[:16])
+        guard()
+        verify_linked_rockdev_api(images["rockdev-api"], "reader-rockdev-inspect-" + args.approve[:16], amendment["nestedMapPbf"])
     write_json(root / "candidate-image-readback.json", {"images": images, "nativeIntegrity": hashes, "nativeProbeName": probe_name}, reuse=True)
     projects = {}
     for name, entry in layout["projects"].items():
@@ -519,6 +784,8 @@ def stage(args):
         "before": plan["bases"], "after": images, "sources": plan["sources"], "packageSha256": plan["packageSha256"],
         "nativeIntegrity": hashes, "imageEvidenceSha256": hashlib.sha256(checked(root / "candidate-image-readback.json")).hexdigest(),
         "buildPlanSha256": args.approve}
+    if amendment is not None:
+        readback["linkedPlanSha256"] = args.approve_amended
     write_json(root / "signed-handoff.json", readback, reuse=True)
 
 
@@ -529,16 +796,25 @@ def main():
     p.add_argument("--inputs", required=True)
     p.add_argument("--output", required=True)
     p.add_argument("--offline", action="store_true", help="prepare artifact files on a workstation without the host pressure guard")
-    for operation in ("build", "stage"):
+    for operation in ("build", "amend-linked", "stage"):
         p = sub.add_parser(operation)
         p.add_argument("--plan", required=True)
         p.add_argument("--approve", required=True)
         if operation == "build":
             p.add_argument("--role", choices=ROLES, required=True)
-        if operation == "stage":
+        if operation in ("stage", "amend-linked"):
             p.add_argument("--inputs", required=True)
+        if operation == "stage":
+            p.add_argument("--amended-plan")
+            p.add_argument("--approve-amended")
+        if operation == "amend-linked":
+            for value in ("output", "approve-inputs", "completed-receipt", "approve-completed", "rockdev-inventory",
+                          "approve-inventory", "native-manifest", "approve-native"):
+                p.add_argument("--" + value, required=True)
+            p.add_argument("--approve-interrupted")
+            p.add_argument("--offline", action="store_true")
     args = parser.parse_args()
-    action = {"prepare": prepare, "build": build, "stage": stage}[args.operation]
+    action = {"prepare": prepare, "build": build, "amend-linked": amend_linked, "stage": stage}[args.operation]
     try:
         action(args)
     except (ValueError, KeyError, TypeError, subprocess.TimeoutExpired, OSError, http.client.HTTPException, tarfile.TarError) as error:

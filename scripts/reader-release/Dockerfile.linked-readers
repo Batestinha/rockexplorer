@@ -1,0 +1,76 @@
+ARG ROCKDB_WEB_BASE_IMAGE
+ARG ROCKDEV_WEB_BASE_IMAGE
+ARG ROCKDEV_API_BASE_IMAGE
+ARG ROCKDEV_DRAWPILE_REVISION_BASE_IMAGE
+
+FROM ${ROCKDB_WEB_BASE_IMAGE} AS rockdb-web
+COPY --link --chown=0:0 rockdb-web/dist/ /usr/share/nginx/qualified-reader/
+COPY --link --chown=0:0 --chmod=0444 rockdb-web-config/nginx.conf /etc/nginx/conf.d/default.conf
+ARG ROCKDB_SOURCE_COMMIT
+ARG ROCKDB_SOURCE_TREE
+ARG SHARED_PACKAGE_SHA256
+ARG ROCKDB_WEB_ARTIFACT_SHA256
+ARG ROCKDB_WEB_CONFIG_SHA256
+ARG ROCKDB_WEB_BASE_IMAGE
+LABEL org.opencontainers.image.source="https://github.com/Batestinha/rockdb" \
+      org.opencontainers.image.revision=${ROCKDB_SOURCE_COMMIT} \
+      de.topomare.source.tree=${ROCKDB_SOURCE_TREE} \
+      de.topomare.rockexplorer.package.sha256=${SHARED_PACKAGE_SHA256} \
+      de.topomare.reader-overlay.sha256=${ROCKDB_WEB_ARTIFACT_SHA256} \
+      de.topomare.reader-overlay.config-sha256=${ROCKDB_WEB_CONFIG_SHA256} \
+      de.topomare.reader-overlay.base=${ROCKDB_WEB_BASE_IMAGE}
+
+FROM ${ROCKDEV_WEB_BASE_IMAGE} AS rockdev-web
+COPY --link --chown=0:0 rockdev-web/dist/ /usr/share/nginx/qualified-reader/
+COPY --link --chown=0:0 --chmod=0444 rockdev-web-config/nginx.conf /etc/nginx/conf.d/default.conf
+COPY --link --chown=0:0 --chmod=0444 rockdev-web-config/nginx-isolation-headers.inc /etc/nginx/rockdev-isolation-headers.inc
+COPY --link --chown=0:0 --chmod=0444 rockdev-web-config/explorer-provider.nginx.conf /etc/nginx/conf.d/explorer-provider.conf
+ARG ROCKDEV_SOURCE_COMMIT
+ARG ROCKDEV_SOURCE_TREE
+ARG SHARED_PACKAGE_SHA256
+ARG ROCKDEV_WEB_ARTIFACT_SHA256
+ARG ROCKDEV_WEB_CONFIG_SHA256
+ARG ROCKDEV_WEB_BASE_IMAGE
+ARG VITE_ROCKDEV_MERGIN_URL
+LABEL org.opencontainers.image.source="https://github.com/Batestinha/rockdev" \
+      org.opencontainers.image.revision=${ROCKDEV_SOURCE_COMMIT} \
+      de.topomare.source.tree=${ROCKDEV_SOURCE_TREE} \
+      de.topomare.rockdev.source-tree=${ROCKDEV_SOURCE_TREE} \
+      de.topomare.rockdev.frontend.drawpile-modal-enabled="true" \
+      de.topomare.rockdev.frontend.shared-approaches-enabled="true" \
+      de.topomare.rockdev.frontend.mergin-url=${VITE_ROCKDEV_MERGIN_URL} \
+      de.topomare.rockexplorer.package.sha256=${SHARED_PACKAGE_SHA256} \
+      de.topomare.reader-overlay.sha256=${ROCKDEV_WEB_ARTIFACT_SHA256} \
+      de.topomare.reader-overlay.config-sha256=${ROCKDEV_WEB_CONFIG_SHA256} \
+      de.topomare.reader-overlay.base=${ROCKDEV_WEB_BASE_IMAGE}
+
+FROM ${ROCKDEV_API_BASE_IMAGE} AS rockdev-api
+COPY --link --chown=0:0 rockdev-api/ /app/
+ARG ROCKDEV_SOURCE_COMMIT
+ARG ROCKDEV_SOURCE_TREE
+ARG SHARED_PACKAGE_SHA256
+ARG ROCKDEV_API_ARTIFACT_SHA256
+ARG ROCKDEV_API_BASE_IMAGE
+LABEL org.opencontainers.image.source="https://github.com/Batestinha/rockdev" \
+      org.opencontainers.image.revision=${ROCKDEV_SOURCE_COMMIT} \
+      de.topomare.source.tree=${ROCKDEV_SOURCE_TREE} \
+      de.topomare.rockdev.source-tree=${ROCKDEV_SOURCE_TREE} \
+      de.topomare.rockexplorer.package.sha256=${SHARED_PACKAGE_SHA256} \
+      de.topomare.reader-overlay.sha256=${ROCKDEV_API_ARTIFACT_SHA256} \
+      de.topomare.reader-overlay.base=${ROCKDEV_API_BASE_IMAGE}
+
+FROM ${ROCKDEV_DRAWPILE_REVISION_BASE_IMAGE} AS rockdev-drawpile-revision
+COPY --link --chown=0:0 rockdev-drawpile-revision/ /app/
+COPY --link --chown=0:0 --chmod=0555 rockdev-drawpile-revision/services/drawpile-export-worker/dist/native-verifier-cli.js /app/services/drawpile-export-worker/dist/native-verifier-cli.js
+ARG ROCKDEV_SOURCE_COMMIT
+ARG ROCKDEV_SOURCE_TREE
+ARG SHARED_PACKAGE_SHA256
+ARG ROCKDEV_DRAWPILE_REVISION_ARTIFACT_SHA256
+ARG ROCKDEV_DRAWPILE_REVISION_BASE_IMAGE
+LABEL org.opencontainers.image.source="https://github.com/Batestinha/rockdev" \
+      org.opencontainers.image.revision=${ROCKDEV_SOURCE_COMMIT} \
+      de.topomare.source.tree=${ROCKDEV_SOURCE_TREE} \
+      de.topomare.rockdev.source-tree=${ROCKDEV_SOURCE_TREE} \
+      de.topomare.rockexplorer.package.sha256=${SHARED_PACKAGE_SHA256} \
+      de.topomare.reader-overlay.sha256=${ROCKDEV_DRAWPILE_REVISION_ARTIFACT_SHA256} \
+      de.topomare.reader-overlay.base=${ROCKDEV_DRAWPILE_REVISION_BASE_IMAGE}
