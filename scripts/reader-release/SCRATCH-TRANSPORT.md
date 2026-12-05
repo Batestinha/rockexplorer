@@ -50,3 +50,16 @@ fail closed. A role with an existing final metadata receipt cannot
 acquire a replacement scratch. The original final six-role readback,
 app-specific asset checks, both browser reports, and signed release gate
 remain independently necessary.
+
+### SDK 2.15.2 and newer
+
+All six roles require three independently sealed reports from the same actual
+hosted source and SDK pins: marked record, pending source assessment and marked
+grades. Ingress, plan/rebase verification and signing/stage verification reopen
+each file by exact digest and enforce all four desktop/mobile app controls.
+The pending assessment report must also establish the independently positioned
+map control; the grade report must demonstrate the RockDev editor and both
+apps' source conversion, per-pitch marks and unaffected sibling/community grade.
+Older version-specific report contracts remain supported. Rollback continues
+to rely on the already installed signed release and exact previous release,
+not the availability of a candidate report.

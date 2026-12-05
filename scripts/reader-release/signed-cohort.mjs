@@ -46,20 +46,35 @@ async function directPath(filename, kind) {
 
 const MARKED_BROWSER='browser/report.json';
 const PENDING_BROWSER='pending-source-browser/report.json';
+const GRADE_BROWSER='marked-grade-browser/report.json';
+const requiresGrades=version=>{
+  const [,major,minor,patch]=version.match(/^(\d+)\.(\d+)\.(\d+)/u).map(Number);
+  return major>2||(major===2&&(minor>15||(minor===15&&patch>=2)));
+};
 const browserNames=Services.flatMap(app=>['desktop','mobile'].map(view=>`chromium-${app}-${view}`)).sort();
 
-function browserReport(report, name) {
+function browserReport(report, name, version) {
   assert.deepEqual(report.fixtureErrors,[]);
   assert.deepEqual(report.cases.map(c=>c.name).sort(),browserNames);
   for(const entry of report.cases){
     assert.equal(entry.passed,true);
     const [key,yes,no]=name===MARKED_BROWSER?
       ['markedRecord',['cliffPin','markedPlacement','hiddenLegacy','verifiedPhoto'],['routePin']]:
-      ['pendingAssessments',['verifiedPhoto','guideMapsPending','independentGuideMaps','parking'],
-       ['cliffPin','routePin','adjacentLocationPending']];
+      name===PENDING_BROWSER?['pendingAssessments',['verifiedPhoto','guideMapsPending','independentGuideMaps','parking'],
+       ['cliffPin','routePin','adjacentLocationPending']]:
+      ['markedGrades',['gradeRead','gradeReason','sourceConversion','markedPitch','verifiedSibling','independentCommunity','markedSourceBaseline','cliffPin'],['routePin']];
     assert.ok(entry[key],'Browser report case has wrong or missing independent controls');
     for(const value of yes)assert.equal(entry[key][value],true,'Missing successful browser control');
     for(const value of no)assert.equal(entry[key][value],false,'Failed negative browser control');
+    if(name===GRADE_BROWSER)assert.equal(entry[key].editor,entry.name.startsWith('chromium-rockdev-')?true:'not_applicable','Missing marked grade editor control');
+    if(name===PENDING_BROWSER&&requiresGrades(version)){
+      const m=entry[key].mapControl;
+      assert.ok(m,'Missing independently positioned map control');
+      assert.equal(m.finalPointInViewport,true);assert.equal(m.exactKnownPoint,true);
+      assert.equal(typeof m.initialPointInViewport,'boolean');assert.equal(m.centeredToIndependentPoint,!m.initialPointInViewport);
+      assert.ok(Number.isSafeInteger(m.observations)&&m.observations>=1&&m.observations<=24);
+      for(const k of ['width','height'])assert.ok(Number.isSafeInteger(m.viewport?.[k])&&m.viewport[k]>0);
+    }
   }
 }
 
@@ -87,6 +102,10 @@ export async function verifyBrowserQualification(proof, {sources,packageSha256})
     assert.ok(receipt.pendingSourceAssessmentBrowser,'Missing independent pending-source browser receipt');
     expected[PENDING_BROWSER]=receipt.pendingSourceAssessmentBrowser;
   }else assert.ok(!Object.hasOwn(receipt,'pendingSourceAssessmentBrowser'),'Unexpected pending-source browser receipt');
+  if(requiresGrades(version)){
+    assert.ok(receipt.markedGradeBrowser,'Missing independent marked-grade browser receipt');
+    expected[GRADE_BROWSER]=receipt.markedGradeBrowser;
+  }else assert.ok(!Object.hasOwn(receipt,'markedGradeBrowser'),'Unexpected marked-grade browser receipt');
   assert.deepEqual(proof.reports,expected);
   assert.equal(new Set(Object.values(expected).map(s=>s.sha256)).size,Object.keys(expected).length,'Browser reports must be independent');
   for(const [name,spec] of Object.entries(expected)){
@@ -94,7 +113,7 @@ export async function verifyBrowserQualification(proof, {sources,packageSha256})
     assert.ok(Number.isSafeInteger(spec.bytes)&&spec.bytes>0&&spec.bytes<=2*1024*1024);
     const bytes=await exactBytes(await directPath(join(dirname(path),name)),spec.sha256,2*1024*1024);
     assert.equal(bytes.length,spec.bytes,'Browser report length differs');
-    browserReport(JSON.parse(bytes),name);
+    browserReport(JSON.parse(bytes),name,version);
   }
   return proof;
 }

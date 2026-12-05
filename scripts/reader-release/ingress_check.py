@@ -118,6 +118,55 @@ class IngressChecks(unittest.TestCase):
                         (output/'pending-source-browser/report.json').write_bytes(marked)
                         with self.assertRaises(ValueError):deploy.verify_plan_browser(plan)
 
+    def test_new_package_requires_third_report_and_independent_map(self):
+        with tempfile.TemporaryDirectory() as td, patch.object(ingress, 'guard'):
+            root=Path(td); marked=report('marked'); map_report=json.loads(report('pending'))
+            for c in map_report['cases']:
+                c['pendingAssessments']['mapControl']={'initialPointInViewport':False,
+                    'centeredToIndependentPoint':True,'finalPointInViewport':True,'exactKnownPoint':True,
+                    'observations':3,'viewport':{'width':320,'height':200}}
+            pending=json.dumps(map_report).encode()
+            roles={role+'.tar':role.encode() for role in ingress.ROLES}
+            grade={'fixtureErrors':[],'cases':[
+                {'name':f'chromium-{app}-{view}','passed':True,'markedGrades':{
+                    **dict.fromkeys(('gradeRead','gradeReason','sourceConversion','markedPitch','verifiedSibling','independentCommunity','markedSourceBaseline','cliffPin'),True),
+                    'routePin':False,'editor':True if app=='rockdev' else 'not_applicable'}}
+                for app in ('rockdb','rockdev') for view in ('desktop','mobile')]}
+            for mode in ('correct','omitted','missing-seal','crossed','duplicate','bad-grade','bad-editor','missing-map','bad-map','old-extra'):
+                g=json.loads(json.dumps(grade)); m=json.loads(pending)
+                if mode=='bad-grade':g['cases'][0]['markedGrades']['verifiedSibling']=False
+                if mode=='bad-editor':g['cases'][0]['markedGrades']['editor']=True
+                if mode=='missing-map':del m['cases'][0]['pendingAssessments']['mapControl']
+                if mode=='bad-map':m['cases'][0]['pendingAssessments']['mapControl']['exactKnownPoint']=False
+                p=json.dumps(m).encode(); b=json.dumps(g).encode()
+                names={deploy.BROWSER_MARKED:marked,deploy.BROWSER_PENDING:p,deploy.BROWSER_GRADE:b}
+                if mode=='crossed':names[deploy.BROWSER_GRADE],names[deploy.BROWSER_PENDING]=p,b
+                if mode=='duplicate':names[deploy.BROWSER_GRADE]=p
+                receipt={'format':'rocksuite.reader-release.v1','run':{'id':'123','attempt':'1'},
+                    'pins':{app:{'version':'2.15.1' if mode=='old-extra' else '2.15.2','sha256':'a'*64} for app in ('rockdb','rockdev')},
+                    'sources':{'rockdb':{'commit':'b'*40}},'browser':artifact(names[deploy.BROWSER_MARKED]),
+                    'pendingSourceAssessmentBrowser':artifact(names[deploy.BROWSER_PENDING]),
+                    'markedGradeBrowser':artifact(names[deploy.BROWSER_GRADE]),
+                    'overlays':[{'filename':n,**artifact(r)} for n,r in roles.items()]}
+                if mode=='missing-seal':del receipt['markedGradeBrowser']
+                if mode=='omitted':del names[deploy.BROWSER_GRADE]
+                raw=json.dumps(receipt).encode(); archive=root/(mode+'.zip'); out=root/mode
+                with zipfile.ZipFile(archive,'w') as z:
+                    for n,r in {'receipt.json':raw,**roles,**names}.items():z.writestr(n,r)
+                args=Namespace(archive=str(archive),output=str(out),receipt_sha256=artifact(raw)['sha256'],run='123',attempt='1')
+                with self.subTest(mode=mode):
+                    if mode!='correct':
+                        with self.assertRaises((ValueError,KeyError)):ingress.unpack(args)
+                        self.assertFalse(out.exists())
+                    else:
+                        ingress.unpack(args)
+                        proof=deploy.browser_qualification(out/'receipt.json',args.receipt_sha256)
+                        self.assertEqual(set(proof['reports']),set(names))
+                        plan={'browserQualification':proof,'receiptSha256':args.receipt_sha256,'packageSha256':'a'*64,'sources':receipt['sources']}
+                        self.assertEqual(deploy.verify_plan_browser(plan),proof)
+                        (out/deploy.BROWSER_GRADE).write_bytes(marked)
+                        with self.assertRaises(ValueError):deploy.verify_plan_browser(plan)
+
 
 if __name__ == '__main__':
     unittest.main()

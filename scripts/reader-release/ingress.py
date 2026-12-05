@@ -93,13 +93,13 @@ def unpack(args):
         roles = {entry["filename"]: entry for entry in manifest["overlays"]}
         expect = {role + ".tar" for role in ROLES}
         require(set(roles) == expect and len(manifest["overlays"]) == len(expect), "accepted artifact is missing the reviewed role set")
-        _, _, reports = browser_specs(manifest)
+        version, _, reports = browser_specs(manifest)
         required = expect | {"receipt.json"} | reports.keys()
         require(required <= members.keys() <= required | OPTIONAL, "unexpected artifact members")
         require(sum(member.file_size for member in members.values()) <= CAP, "artifact expansion exceeds its cap")
         for name, spec in reports.items():
             require(members[name].file_size == spec["bytes"], "browser report length differs")
-            browser_report(zipped.read(name), spec, name)
+            browser_report(zipped.read(name), spec, name, version)
         pending.mkdir(mode=0o700)
         try:
             for name in sorted(members):

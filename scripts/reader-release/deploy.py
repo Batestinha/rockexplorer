@@ -88,6 +88,11 @@ def json_file(path, expected=None):
 BROWSER_LIMIT = 2 * 1024 * 1024
 BROWSER_MARKED = "browser/report.json"
 BROWSER_PENDING = "pending-source-browser/report.json"
+BROWSER_GRADE = "marked-grade-browser/report.json"
+
+
+def marked_grades_required(version):
+    return tuple(map(int, re.match(r"(\d+)\.(\d+)\.(\d+)", version).groups())) >= (2, 15, 2)
 
 
 def browser_specs(receipt):
@@ -105,6 +110,11 @@ def browser_specs(receipt):
         specs[BROWSER_PENDING] = receipt["pendingSourceAssessmentBrowser"]
     else:
         require("pendingSourceAssessmentBrowser" not in receipt, "unexpected pending-source browser receipt")
+    if marked_grades_required(version):
+        require("markedGradeBrowser" in receipt, "missing independent marked-grade browser receipt")
+        specs[BROWSER_GRADE] = receipt["markedGradeBrowser"]
+    else:
+        require("markedGradeBrowser" not in receipt, "unexpected marked-grade browser receipt")
     for spec in specs.values():
         require(set(spec) == {"sha256", "bytes"} and type(spec["bytes"]) is int and 0 < spec["bytes"] <= BROWSER_LIMIT,
                 "invalid bounded browser report")
@@ -113,7 +123,7 @@ def browser_specs(receipt):
     return version, digest, specs
 
 
-def browser_report(raw, spec, name):
+def browser_report(raw, spec, name, version=None):
     require(len(raw) == spec["bytes"] and hashlib.sha256(raw).hexdigest() == spec["sha256"],
             "browser report bytes differ from accepted seal")
     data = json.loads(raw)
@@ -124,12 +134,30 @@ def browser_report(raw, spec, name):
             {f"chromium-{app}-{view}" for app in ("rockdb", "rockdev") for view in ("desktop", "mobile")},
             "missing accepted browser results")
     for case in cases:
-        key, yes, no = ("markedRecord", ("cliffPin", "markedPlacement", "hiddenLegacy", "verifiedPhoto"), ("routePin",)) if name == BROWSER_MARKED else (
-            "pendingAssessments", ("verifiedPhoto", "guideMapsPending", "independentGuideMaps", "parking"),
-            ("cliffPin", "routePin", "adjacentLocationPending"))
+        key, yes, no = {
+            BROWSER_MARKED: ("markedRecord", ("cliffPin", "markedPlacement", "hiddenLegacy", "verifiedPhoto"), ("routePin",)),
+            BROWSER_PENDING: ("pendingAssessments", ("verifiedPhoto", "guideMapsPending", "independentGuideMaps", "parking"),
+                              ("cliffPin", "routePin", "adjacentLocationPending")),
+            BROWSER_GRADE: ("markedGrades", ("gradeRead", "gradeReason", "sourceConversion", "markedPitch",
+                                             "verifiedSibling", "independentCommunity", "markedSourceBaseline", "cliffPin"), ("routePin",))
+        }[name]
         controls = case.get(key, {})
         require(all(controls.get(k) is True for k in yes) and all(controls.get(k) is False for k in no),
                 "browser report case has wrong or missing independent controls")
+        if name == BROWSER_GRADE:
+            expected = True if case["name"].startswith("chromium-rockdev-") else "not_applicable"
+            require(controls.get("editor") is expected if expected is True else controls.get("editor") == expected,
+                    "missing marked grade editor control")
+        if name == BROWSER_PENDING and version and marked_grades_required(version):
+            m = controls.get("mapControl", {})
+            v = m.get("viewport", {})
+            require(m.get("finalPointInViewport") is True and m.get("exactKnownPoint") is True and
+                    type(m.get("initialPointInViewport")) is bool and
+                    m.get("centeredToIndependentPoint") is not m["initialPointInViewport"] and
+                    type(m.get("centeredToIndependentPoint")) is bool and
+                    type(m.get("observations")) is int and 1 <= m["observations"] <= 24 and
+                    all(type(v.get(k)) is int and v[k] > 0 for k in ("width", "height")),
+                    "missing independently positioned map control")
 
 
 def browser_qualification(path, expected):
@@ -138,7 +166,7 @@ def browser_qualification(path, expected):
     require(receipt["format"] == "rocksuite.reader-release.v1", "unknown hosted receipt")
     version, digest, specs = browser_specs(receipt)
     for name, spec in specs.items():
-        browser_report(checked(absolute(path.parent / name), spec["sha256"], BROWSER_LIMIT), spec, name)
+        browser_report(checked(absolute(path.parent / name), spec["sha256"], BROWSER_LIMIT), spec, name, version)
     return {"receipt": str(path), "receiptSha256": expected, "packageVersion": version,
             "packageSha256": digest, "reports": specs}
 
