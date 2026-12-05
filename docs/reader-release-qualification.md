@@ -1,0 +1,26 @@
+# Reader release qualification
+
+Dispatch **Qualify pinned reader release** from a reviewed workflow revision after the shared package and both consumer pins exist. Supply the published Rockexplorer commit and actual tarball SHA-256, full RockDB and RockDev commits, and the reviewed RockDev public build values listed below. The three repositories are public. The workflow uses read-only repository access, exact checkouts, and synthetic loopback HTTP. It requires no deployment credentials or production sessions.
+
+The dispatch takes these public RockDev variables as a JSON object.
+
+- `VITE_DRAWPILE_EXTAUTH_GROUP`
+- `VITE_ROCKDEV_MERGIN_URL`
+- `VITE_ROCKDEV_DRAWPILE_CLIENT_URL`
+- `VITE_ROCKDEV_CATALOG_REVIEW_URL_TEMPLATE`
+- `VITE_ROCKDEV_MAP_TILE_URL_TEMPLATE`
+- `VITE_ROCKDEV_MAP_TILE_ATTRIBUTION`
+- `VITE_ROCKDEV_MAP_PMTILES_URL`
+- `VITE_ROCKDEV_MAP_SOURCE_VERSION`
+
+The workflow enables shared approaches, the Drawpile modal and offline field support. It verifies the package bytes, publisher tree and workspace lock entries, including RockDev’s dormant Drawpile export workspace. It uses RockDev’s optimized release Vite config and normal release validators. RockDB uses its normal web and API build, including the print-map bundle. The browser test exercises both built apps in Chromium at desktop and mobile sizes. It checks the marked association and its reason, the independent cliff pin, the absence of a route pin and stale ink, the verified sibling photo, and the hidden legacy review.
+
+## From a passing run to images
+
+The workflow uploads `qualified-reader-<run>-<attempt>` only after all checks pass. The receipt binds the checked-out commits and trees, the shared package SHA-256 and SRI, the public build inputs, the browser report hash, and each tar archive’s byte count and hash. The compiled web tree hashes must agree before and after the browser tests. Retain the successful Actions run, its artifact digest, and the internal receipt hash with the deployment record. Verify these and the three archive hashes before extracting or accepting any overlay.
+
+A deployment owner can assemble three thin images with `scripts/reader-release/Dockerfile.qualified-overlays`. Use a new private context and extract the verified archives into `rockdb-api/`, `rockdb-web/` and `rockdev-web/` within it. Supply the exact `ops/images/nginx.conf` from the receipt’s RockDB commit under `rockdb-web-config/`. Place the RockDev commit’s `ops/images/nginx.conf`, `nginx-isolation-headers.inc` and `explorer-provider.nginx.conf` under `rockdev-web-config/`. Copy the Dockerfile into this context. Supply the retained live base digest for each of the three named roles, exact source-and-package labels from the receipt, the matching role archive digest, and the receipt’s public Mergin URL. The RockDB API overlay assumes the retained runtime and native dependencies from the existing supported API overlay. If its runtime dependencies differ outside the reused application-release overlay inputs, use the normal API role build with reviewed base images.
+
+On strongsidecar the deployment owner uses the board and pressure guard, the shared guarded builder, and digest-pinned images. The thin recipe copies emitted files and checks them in the existing runtime images, so the host avoids npm, TypeScript and Vite. Validate the real digest-only Compose file with each application’s production validator before activation. Capture role digest, startup and readiness receipts. Retain the prior role digests for rollback. Unchanged database, operator, media and outbox worker roles can keep their independently attested running digests. The dormant Drawpile export package pin is part of source verification and is independent of the active outbox worker.
+
+Keep new marked delivery off until both compatible readers and the owner pass production acceptance. During rollback, stop new marked delivery first and retain a compatible reader for already published values until the owner’s compatibility projections are verified.

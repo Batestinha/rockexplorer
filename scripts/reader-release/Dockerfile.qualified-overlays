@@ -1,0 +1,66 @@
+# The only contexts are verified, receipt-bound release files. Base arguments
+# are the independently retained runtime digests for the corresponding role.
+ARG ROCKDB_API_BASE_IMAGE
+ARG ROCKDB_WEB_BASE_IMAGE
+ARG ROCKDEV_WEB_BASE_IMAGE
+
+FROM ${ROCKDB_API_BASE_IMAGE} AS rockdb-api
+USER 0:0
+RUN rm -rf /app/packages/contracts /app/services/api/dist /app/services/api/assets /app/services/api/guidebook-map \
+    /app/node_modules/@topomare/rockexplorer /app/node_modules/@topomare/geography-client /app/node_modules/pmtiles /app/node_modules/fflate
+COPY --chown=0:0 rockdb-api/ /app/
+RUN --network=none node --input-type=module -e 'await import("/app/packages/contracts/dist/index.js"); await import("/app/node_modules/@topomare/rockexplorer/dist/climbing/learning.js")' \
+ && test -r /app/services/api/guidebook-map/guidebook-map.html
+ARG ROCKDB_SOURCE_COMMIT
+ARG ROCKDB_SOURCE_TREE
+ARG SHARED_PACKAGE_SHA256
+ARG ROCKDB_API_ARTIFACT_SHA256
+LABEL org.opencontainers.image.source="https://github.com/Batestinha/rockdb" \
+      org.opencontainers.image.revision=${ROCKDB_SOURCE_COMMIT} \
+      de.topomare.source.tree=${ROCKDB_SOURCE_TREE} \
+      de.topomare.rockexplorer.package.sha256=${SHARED_PACKAGE_SHA256} \
+      de.topomare.reader-overlay.sha256=${ROCKDB_API_ARTIFACT_SHA256}
+USER 62006:62006
+
+FROM ${ROCKDB_WEB_BASE_IMAGE} AS rockdb-web
+USER 0:0
+RUN rm -rf /usr/share/nginx/html
+COPY --chown=0:0 rockdb-web/dist/ /usr/share/nginx/html/
+COPY --chown=0:0 --chmod=0444 rockdb-web-config/nginx.conf /etc/nginx/conf.d/default.conf
+RUN --network=none test -r /usr/share/nginx/html/index.html
+ARG ROCKDB_SOURCE_COMMIT
+ARG ROCKDB_SOURCE_TREE
+ARG SHARED_PACKAGE_SHA256
+ARG ROCKDB_WEB_ARTIFACT_SHA256
+LABEL org.opencontainers.image.source="https://github.com/Batestinha/rockdb" \
+      org.opencontainers.image.revision=${ROCKDB_SOURCE_COMMIT} \
+      de.topomare.source.tree=${ROCKDB_SOURCE_TREE} \
+      de.topomare.rockexplorer.package.sha256=${SHARED_PACKAGE_SHA256} \
+      de.topomare.reader-overlay.sha256=${ROCKDB_WEB_ARTIFACT_SHA256}
+USER 101:101
+
+FROM ${ROCKDEV_WEB_BASE_IMAGE} AS rockdev-web
+USER 0:0
+RUN rm -rf /usr/share/nginx/html
+COPY --chown=0:0 rockdev-web/dist/ /usr/share/nginx/html/
+COPY --chown=0:0 --chmod=0444 rockdev-web-config/nginx.conf /etc/nginx/conf.d/default.conf
+COPY --chown=0:0 --chmod=0444 rockdev-web-config/nginx-isolation-headers.inc /etc/nginx/rockdev-isolation-headers.inc
+COPY --chown=0:0 --chmod=0444 rockdev-web-config/explorer-provider.nginx.conf /etc/nginx/conf.d/explorer-provider.conf
+RUN --network=none test -r /usr/share/nginx/html/index.html \
+ && test -r /usr/share/nginx/html/sw.js \
+ && test -r /usr/share/nginx/html/drawpile-auth/index.html
+ARG ROCKDEV_SOURCE_COMMIT
+ARG ROCKDEV_SOURCE_TREE
+ARG SHARED_PACKAGE_SHA256
+ARG ROCKDEV_WEB_ARTIFACT_SHA256
+ARG VITE_ROCKDEV_MERGIN_URL
+LABEL org.opencontainers.image.source="https://github.com/Batestinha/rockdev" \
+      org.opencontainers.image.revision=${ROCKDEV_SOURCE_COMMIT} \
+      de.topomare.source.tree=${ROCKDEV_SOURCE_TREE} \
+      de.topomare.rockdev.source-tree=${ROCKDEV_SOURCE_TREE} \
+      de.topomare.rockdev.frontend.drawpile-modal-enabled="true" \
+      de.topomare.rockdev.frontend.shared-approaches-enabled="true" \
+      de.topomare.rockdev.frontend.mergin-url=${VITE_ROCKDEV_MERGIN_URL} \
+      de.topomare.rockexplorer.package.sha256=${SHARED_PACKAGE_SHA256} \
+      de.topomare.reader-overlay.sha256=${ROCKDEV_WEB_ARTIFACT_SHA256}
+USER 101:101
