@@ -100,7 +100,10 @@ try{
    const context=await browser.newContext({viewport:mobile?{width:390,height:844}:{width:1440,height:1000},serviceWorkers:'block',hasTouch:mobile}),page=await context.newPage(),errors=[];
    if(process.env.PARITY_MARKED_RECORD_ONLY==='yes')await context.route('**/*',route=>{
      const url=new URL(route.request().url());
-     return url.hostname==='127.0.0.1'||url.hostname==='localhost'?route.continue():route.abort();
+     const handled=url.hostname==='127.0.0.1'||url.hostname==='localhost'?route.continue():route.abort();
+     return handled.catch(error=>{
+       if(!/Route is already handled|Target page, context or browser has been closed/u.test(error.message))throw error;
+     });
    });
    const fetchFixture=route=>{
      const url=new URL(route.request().url());
@@ -109,6 +112,7 @@ try{
    };
    if(markedSource&&app==='rockdev')await page.route(url=>url.origin===markedSource.origin&&/^\/(api|platform-api|tiles)\//u.test(url.pathname),
      async route=>route.fulfill({response:await fetchFixture(route)}));
+   if(markedSource&&app==='rockdev')await page.route(/\/api\/v11\/rockdev\/places\/[^/]+\/events(?:\?|$)/u,r=>r.fulfill({status:204}));
    // Loopback HTTP is reachable in a network-isolated fixture even when Chromium reports offline.
    await context.addInitScript(()=>Object.defineProperty(navigator,'onLine',{get:()=>true}));
    await context.addInitScript(theme=>{if(window===window.top)localStorage.setItem('topomare-ui-preferences-v1',JSON.stringify({version:1,theme,language:'en'}));},process.env.PARITY_THEME??'dark');

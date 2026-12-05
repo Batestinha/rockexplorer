@@ -157,7 +157,7 @@ export function RecordDetails({view,section,imageUrl,onSelect,onRoute,onHighligh
         locationKnown={Boolean(r.spatial.point&&['PRECISE','APPROXIMATE'].includes(r.spatial.precision))}
         lineKnown={view.media.some(m=>m.publication?.expectedClimbIds.includes(r.id))}
         imageUrl={photo=>{const m=view.media.find(m=>m.id===photo.id&&m.sha256===photo.sha256);return m?imageUrl(m):undefined;}}/>:
-        photoTopos.length?<PublishedTopos name={r.name} media={photoTopos} imageUrl={imageUrl} onClimb={onSelect}
+        photoTopos.length?<PublishedTopos name={r.name} nameVerification={fieldVerification(r,'name')} media={photoTopos} imageUrl={imageUrl} onClimb={onSelect}
           problems={[...(climb?[selfRow]:[]),...childClimbs.map(row)]}/>:null}
       <GuideDrawings views={drawings} imageUrl={imageUrl} problems={[...(climb?[selfRow]:[]),...childClimbs.map(row)]} sources={r.sources} onClimb={onSelect}/>
       {/* An imported climb's topo comes with its delivery; its description and tags follow it. */}

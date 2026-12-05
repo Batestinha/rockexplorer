@@ -76,7 +76,7 @@ async function ownerFixture(sharp,marked=false){
         routes:[{...routes[1],climbId:routeId,number:1}]}};
     const media=[originalA,originalB,renderedA,renderedB];
     const publishedCliff=record(cliffId,'CLIFF','Independently positioned cliff',id(3),{media,
-      spatial:{point:{type:'Point',coordinates:[-9.09,38.44]},precision:'PRECISE',horizontalUncertaintyMetres:2,evidenceIds:[id(23)],footprint:null}});
+      spatial:{point:{type:'Point',coordinates:[-9.08891,38.43977]},precision:'PRECISE',horizontalUncertaintyMetres:2,evidenceIds:[id(23)],footprint:null}});
     const clue={reason:'DOUBTFUL',sourceIds:[id(70)],since:'2026-11-01T00:00:00Z',note:'The source sheet association awaits human review'};
     const climb={schemaVersion:1,ownership:'ROCK',rockId:cliffId,sectorId:id(3),areaId:id(2),regionId:id(1),routeId:null,omissions:[],drawings:[],
       processing:[{key:'pending-original-a',element:'line',status:'PENDING',reason:'The original drawing for the first photo is pending',
@@ -164,6 +164,11 @@ export async function exerciseMarkedRecordContract({page,app,base,sharp}){
   });
   else {
     const places=new ClimbingEditorPlacesIndex(fixture.index),browse=new ClimbingEditorBrowseIndex(fixture.index);
+    await page.route(/\/api\/v5\/rockdev\/places\/[^/?]+\?detailContract=6$/u,r=>{
+      const requested=new URL(r.request().url()).pathname.split('/').at(-1),detail=places.detail(requested);
+      const capabilities=Object.fromEntries(['rename','lifecycle','position','geometry'].map(key=>[key,{transport:'DIRECT'}]));
+      return r.fulfill(detail?{json:{...detail,capabilities}}:{status:404,json:{error:'climbing_unavailable'}});
+    });
     for(const suffix of ['/v7/rockdev/places/viewport','/v1/rockdev/map-nodes/viewport'])await page.route('**/api'+suffix+'?**',r=>{
       const query=new URL(r.request().url()).searchParams,zoom=Number(query.get('zoom')??17);
       return r.fulfill({json:places.page({view:'VIEWPORT',west:-10,south:38,east:-8,north:39,zoom,limit:100},()=> 'marked-fixture')});
@@ -203,10 +208,12 @@ export async function exerciseMarkedRecordContract({page,app,base,sharp}){
   await cliffDetail.waitFor();
   assert.equal(await placement.count(),0);
   const map=await page.evaluateHandle(findMountedAccessMap,'rockdev-places');
+  await page.waitForFunction(async ({map,cliff})=>(await map.getSource('rockdev-places')?.getData())?.features.some(feature=>
+    feature.properties?.id===cliff&&feature.geometry.type==='Point'),{map,cliff},{timeout:12000});
   const pin=await map.evaluate(async (mounted,cliff)=>
     (await mounted.getSource('rockdev-places').getData()).features.find(feature=>feature.properties?.id===cliff&&
       feature.geometry.type==='Point')?.geometry.coordinates,cliff);
-  assert.deepEqual(pin,[-9.09,38.44]);
+  assert.deepEqual(pin,[-9.08891,38.43977]);
   await map.dispose();
   return {route,cliff,cliffPin:true,routePin:false,markedPlacement:true,hiddenLegacy:true,verifiedPhoto:true};
 }

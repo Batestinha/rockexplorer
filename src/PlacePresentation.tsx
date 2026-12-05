@@ -70,7 +70,7 @@ export function ProblemDetails({id,name,number,label,color,grade,description,cha
    <UnverifiedTag entry={nameMark} subject={t('Name')}/>{grade?<><GradeChip grade={grade}/><UnverifiedTag entry={fieldVerification(marks,'grade')} subject={t('Grade')}/></>:null}
    <ClimbLinePending reason={linePendingReason}/><UnverifiedTag entry={fieldVerification(marks,'climb','rockId')} subject={t('Physical cliff placement')}/></div>
    {menuActions?.length?<Dropdown trigger={['click']} menu={{items:menuActions.map(({onSelect,...item})=>({...item,onClick:onSelect}))}}>
-    <Button className="rockexplorer-problem-menu" type="text" aria-label={t('Actions for {name}',{name})} icon={<EllipsisVertical size={18}/>}/>
+    <Button className="rockexplorer-problem-menu" type="text" aria-label={t('Actions for {name}',{name:accessible})} icon={<EllipsisVertical size={18}/>}/>
    </Dropdown>:null}</header>
   {description!==undefined||characteristics!==undefined||badges||notice||actions||facts?<div className="rockexplorer-problem-body">
    {badges?<div className="rockexplorer-problem-badges">{badges}</div>:null}

@@ -27,6 +27,6 @@ export function ClimbDeliveryDetails({name,details,media,imageUrl,sources,nameKn
     </ul>}/>:null}
     {credits.success?[...new Map(credits.data.filter(s=>s.title).map(s=>[s.sourceId,s])).values()].map(s=><p key={s.sourceId}><Typography.Text type="secondary">{s.url&&/^https?:/u.test(s.url)?<a href={s.url} target="_blank" rel="noreferrer">{s.title}</a>:s.title}{s.edition?' · '+s.edition:''}{s.guide?' · '+s.guide:''}</Typography.Text></p>):null}
     {otherProcessing?.length?<Alert type="info" message={t('Processing incomplete')} description={<ul>{otherProcessing.map(work=><li key={work.key}>{t(work.status==='FAILED'?'Failed':'Pending')}: {work.reason}</li>)}</ul>}/>:null}
-    <PublishedTopos media={media} name={name} pendingLines={pendingLines} imageUrl={photo=>photo.sha256?imageUrl({id:photo.id,sha256:photo.sha256}):undefined}/>
+    <PublishedTopos media={media} name={name} nameVerification={fieldVerification({verification},'name')} pendingLines={pendingLines} imageUrl={photo=>photo.sha256?imageUrl({id:photo.id,sha256:photo.sha256}):undefined}/>
   </section>;
 }
