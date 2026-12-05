@@ -3,6 +3,8 @@ from argparse import Namespace
 import copy
 import hashlib
 import io
+import sys
+import subprocess
 from pathlib import Path
 import tempfile
 import tarfile
@@ -39,6 +41,75 @@ class DeploymentChecks(unittest.TestCase):
                 else:
                     with self.assertRaisesRegex(ValueError, 'unsupported'):
                         deploy.unpack(source, folder / 'blocked', identity, {'dist'})
+
+    def test_prepare_reads_the_accepted_archive_bytes_through_cli(self):
+        def new_source(folder, files):
+            folder.mkdir()
+            for name in files:
+                dest = folder / 'ops/images' / name
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                dest.write_text(name)
+            subprocess.run(['git', 'init', '-q', str(folder)], check=True)
+            deploy.git(folder, 'add', '.')
+            deploy.git(folder, '-c', 'user.name=Reader Fixture', '-c', 'user.email=fixture@example.org',
+                       'commit', '-qm', 'Fixture source')
+            return {key: deploy.git(folder, 'rev-parse', target).decode().strip()
+                    for key, target in (('commit', 'HEAD'), ('tree', 'HEAD^{tree}'))}
+
+        with tempfile.TemporaryDirectory() as temporary:
+            work = Path(temporary).resolve()
+            source = {
+                'rockdb': new_source(work / 'rockdb', ['nginx.conf']),
+                'rockdev': new_source(work / 'rockdev', ['nginx.conf', 'nginx-isolation-headers.inc', 'explorer-provider.nginx.conf']),
+                'rockexplorer': {'commit': 'f' * 40, 'tree': 'e' * 40},
+            }
+            artifacts = work / 'artifacts'
+            artifacts.mkdir()
+            (artifacts / 'browser').mkdir()
+            report = artifacts / 'browser/report.json'
+            deploy.write_json(report, {'fixtureErrors': [], 'cases': [
+                {'name': f'chromium-{app}-{view}', 'passed': True}
+                for app in ('rockdb', 'rockdev') for view in ('desktop', 'mobile')
+            ]})
+            overlays = []
+            for name, (app, _, _, roots) in deploy.ROLES.items():
+                path = artifacts / (name + '.tar')
+                with tarfile.open(path, 'w') as archive:
+                    for part in sorted(roots):
+                        member = tarfile.TarInfo(part + '/entry')
+                        member.size = 4
+                        archive.addfile(member, io.BytesIO(b'body'))
+                overlays.append({'app': app, 'role': name.removeprefix(app + '-'), 'filename': path.name,
+                                 'bytes': path.stat().st_size, 'sha256': hashlib.sha256(path.read_bytes()).hexdigest()})
+            run = {'id': '123', 'attempt': '1', 'workflowCommit': '0' * 40}
+            package_sha = '1' * 64
+            receipt = artifacts / 'receipt.json'
+            deploy.write_json(receipt, {'format': 'rocksuite.reader-release.v1', 'sources': source, 'run': run,
+                'browser': {'sha256': hashlib.sha256(report.read_bytes()).hexdigest()},
+                'pins': {app: {'sha256': package_sha} for app in ('rockdb', 'rockdev')},
+                'publicBuildInputs': {'VITE_ROCKDEV_MERGIN_URL': 'https://rockdevmap.topomare.de/projects/topomare/rockdev'},
+                'overlays': overlays})
+            output_repos = {name: '169.254.74.1:5055/topomare/reader-fixture-' + name for name in deploy.ROLES}
+            inputs = work / 'inputs.json'
+            deploy.write_json(inputs, {'artifacts': str(artifacts), 'runId': run['id'], 'attempt': run['attempt'],
+                'workflowCommit': run['workflowCommit'], 'packageSha256': package_sha,
+                'commits': {name: value['commit'] for name, value in source.items()},
+                'repos': {name: str(work / name) for name in ('rockdb', 'rockdev')},
+                'receiptSha256': hashlib.sha256(receipt.read_bytes()).hexdigest(), 'outputRepositories': output_repos,
+                'bases': {name: repo + '@sha256:' + 'b' * 64 for name, repo in output_repos.items()}})
+            stage = work / 'stage'
+            subprocess.run([sys.executable, str(deploy.HERE / 'deploy.py'), 'prepare', '--offline',
+                            '--inputs', str(inputs), '--output', str(stage)], check=True)
+            result = deploy.json_file(stage / 'build-plan.json')
+            self.assertEqual(set(result['commands']), set(deploy.ROLES))
+            self.assertEqual(result['commands']['rockdb-api'][:2], [deploy.GUARD, 'run'])
+            self.assertIn('topomare-guarded', result['commands']['rockdb-api'])
+            self.assertEqual(len(result['overlays']), 5)
+            context = stage / 'context'
+            deploy.verify_context(context, result['contextFiles'])
+            (context / 'rockdb-api/services/entry').write_text('drift')
+            with self.assertRaisesRegex(ValueError, 'context changed'):
+                deploy.verify_context(context, result['contextFiles'])
 
     def test_only_exact_environment_fields_can_change(self):
         previous = b'# retained\nPRESERVE=hidden\nIMAGE=old\r\n'

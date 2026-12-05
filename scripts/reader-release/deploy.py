@@ -281,20 +281,34 @@ def image_labels(image):
     return json.loads(call(["docker", "image", "inspect", "--format", "{{json .Config.Labels}}", image]))
 
 
-def native_binding(image):
-    script = f"""const fs=require('node:fs'),crypto=require('node:crypto');
-const hash=p=>crypto.createHash('sha256').update(fs.readFileSync(p)).digest('hex');
-const manifest=JSON.parse(fs.readFileSync({json.dumps(MANIFEST)},'utf8'));
-const paths=[['native-verifier-cli','/app/services/drawpile-export-worker/dist/native-verifier-cli.js'],
- ['dprectool','/usr/local/bin/dprectool'],['drawpile-cmd','/usr/local/bin/drawpile-cmd']];
-const files=paths.map(([name,p])=>({{name,sha256:hash(p)}}));
-const protocol=hash({json.dumps(PROTOCOL)});
-if(manifest.schemaVersion!=='rockdev.drawpile-export-runtime-integrity.v1'||manifest.protocolSha256!==protocol||
- JSON.stringify(files)!==JSON.stringify(manifest.files))process.exit(5);
-console.log(JSON.stringify({{manifest:hash({json.dumps(MANIFEST)}),protocol}}));"""
-    return json.loads(call(["docker", "run", "--rm", "--pull", "never", "--network", "none", "--read-only",
-                            "--cgroup-parent", "topomare-work-light.slice", "--cpu-shares", "128",
-                            "--memory", "256m", "--memory-swap", "256m", "--pids-limit", "32",
+def native_binding(image, name):
+    script = f"""const fs=require('node:fs/promises'),crypto=require('node:crypto');
+async function hash(path) {{
+ const fd=await fs.open(path,'r');
+ try {{
+  const info=await fd.stat();
+  if(!info.isFile()||info.size<1||info.size>536870912) throw Error('bounded runtime file required');
+  const digest=crypto.createHash('sha256');
+  for await(const part of fd.createReadStream({{autoClose:false}})) digest.update(part);
+  return digest.digest('hex');
+ }} finally {{ await fd.close(); }}
+}}
+async function main() {{
+ const manifest=JSON.parse(await fs.readFile({json.dumps(MANIFEST)},'utf8'));
+ const paths=[['native-verifier-cli','/app/services/drawpile-export-worker/dist/native-verifier-cli.js'],
+  ['dprectool','/usr/local/bin/dprectool'],['drawpile-cmd','/usr/local/bin/drawpile-cmd']];
+ const files=[];
+ for(const [name,path] of paths) files.push({{name,sha256:await hash(path)}});
+ const protocol=await hash({json.dumps(PROTOCOL)});
+ if(manifest.schemaVersion!=='rockdev.drawpile-export-runtime-integrity.v1'||manifest.protocolSha256!==protocol||
+  JSON.stringify(files)!==JSON.stringify(manifest.files)) process.exit(5);
+ console.log(JSON.stringify({{manifest:await hash({json.dumps(MANIFEST)}),protocol}}));
+}}
+const deadline=setTimeout(()=>process.exit(5),20000);
+main().then(()=>clearTimeout(deadline)).catch(()=>process.exit(5));"""
+    return json.loads(call(["docker", "run", "--rm", "--name", name, "--pull", "never",
+                            "--network", "none", "--read-only", "--cgroup-parent", "topomare-work-light.slice",
+                            "--cpu-shares", "128", "--memory", "256m", "--memory-swap", "256m", "--pids-limit", "32",
                             "--entrypoint", "node", image, "-e", script], timeout=30))
 
 
@@ -356,7 +370,8 @@ def stage(args):
                 labels.get("de.topomare.reader-overlay.base") == plan["bases"][role], "candidate image label mismatch")
         images[role] = image
     guard()
-    hashes = native_binding(images["rockdev-drawpile-revision"])
+    probe_name = "reader-drawpile-inspect-" + args.approve[:16]
+    hashes = native_binding(images["rockdev-drawpile-revision"], probe_name)
     out = root / "activation"
     out.mkdir(mode=0o700)
     projects = {}
@@ -396,7 +411,7 @@ def stage(args):
         project["commit"] = plan["sources"][name]["commit"]
         projects[name] = {**project, "old": hashlib.sha256(raw).hexdigest(), "new": hashlib.sha256(updated).hexdigest()}
     write_json(out / "plan.json", {"projects": projects, "before": plan["bases"], "after": images,
-                                 "nativeIntegrity": hashes, "buildPlanSha256": args.approve})
+                                 "nativeIntegrity": hashes, "nativeProbeName": probe_name, "buildPlanSha256": args.approve})
 
 
 def service_state(project, env, service):
