@@ -123,7 +123,7 @@ def unpack(args):
     print(json.dumps({"artifacts": str(output), "run": args.run, "attempt": args.attempt, "receiptSha256": args.receipt_sha256}))
 
 
-def git(directory, *arguments, guarded=False, output=False):
+def git(directory, *arguments, guarded=False):
     args = ["git", "-c", "core.hooksPath=/dev/null", "-c", "protocol.file.allow=never",
             "-C", str(directory), *arguments]
     env = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}

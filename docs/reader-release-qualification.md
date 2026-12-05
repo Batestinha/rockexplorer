@@ -21,12 +21,33 @@ The workflow enables shared approaches, the Drawpile modal and offline field sup
 
 Download `qualified-reader-<run>-<attempt>` from the exact successful Actions run. Preserve its artifact digest and the internal `receipt.json` SHA-256. The receipt binds the checked-out commits and trees, exact shared package SHA-256 and SRI, public build inputs, accepted browser report and six archive digests. Both built web trees must match before and after the browser tests.
 
+Install the exact reviewed `scripts/reader-release/` directory on the host. Create a disk-backed mode-0700 work directory and hold the appropriate board lane while receiving the archive or materializing source files. Transfer the reviewed ZIP directly to `ingress.py receive` over standard input with your normal authenticated host transport. It checks the current pressure guard, exact byte cap and ZIP digest before publishing the local copy. The initial transfer is one compressed archive.
+
+```bash
+intake=/absolute/accepted/rockexplorer/scripts/reader-release/ingress.py
+# Run receive on the build host with the reviewed hosted ZIP on standard input.
+python3 -B "$intake" receive --output "$work/accepted.zip" --sha256 "$zip_sha" --bytes "$zip_bytes"
+python3 -B "$intake" unpack --archive "$work/accepted.zip" --output "$work/artifacts" \
+  --receipt-sha256 "$receipt_sha" --run "$actions_run" --attempt "$actions_attempt"
+install -d -o root -g root -m 0700 "$work/sources"
+for app in rockdb rockdev; do
+  python3 -B "$intake" checkout --sources-root "$work/sources" --receipt "$work/artifacts/receipt.json" \
+    --receipt-sha256 "$receipt_sha" --app "$app" || exit
+done
+python3 -B "$intake" inputs --artifacts "$work/artifacts" --sources-root "$work/sources" \
+  --receipt-sha256 "$receipt_sha" --bases "$reviewed_six_bases" --approve-bases "$reviewed_bases_sha" \
+  --api-inventory "$reviewed_api_path_inventory" --approve-inventory "$reviewed_inventory_sha" --output "$work/build-inputs.json"
+```
+
+Source fetches are exact shallow checkouts from the public canonical repositories and take one application at a time. The tool verifies origin, commit, tree and a clean checkout before publishing each directory. It sets wall-time and per-file caps and prints the process ID for each guarded Git step. The signed authority reuses the already verified retained trees for unchanged apps. A claimed build invocation holds only one role's stock Docker storage guard. Its exact process and unique tag are recorded in `<role>.build-launch.json`; reconcile the registry and returned build metadata after a guard stop.
+
 The build plan input is a private JSON file with these keys.
 
 - `artifacts` is the canonical absolute path holding the extracted Actions artifact.
 - `receiptSha256`, `runId`, `attempt`, `workflowCommit` and `packageSha256` come from the independently accepted run and released package. Use JSON strings for the run ID and attempt.
 - `commits` maps `rockexplorer`, `rockdb` and `rockdev` to the exact approved commits. `repos` maps `rockdb` and `rockdev` to separate canonical checkouts at those commits.
-- `bases` and `outputRepositories` map the exact same six roles to the reviewed digest from the active signed set and to a distinct new repository on `169.254.74.1:5055/topomare/`, respectively. The roles are `rockdb-api`, `rockdb-web`, `rockdb-operator`, `rockdev-drawpile-revision`, `rockdev-api` and `rockdev-web`. The output values are repository names without tags.
+- `bases` and `outputRepositories` map the exact same six roles to the reviewed digest from the active signed set and to a distinct existing repository on `169.254.74.1:5055/topomare/`, respectively. The roles are `rockdb-api`, `rockdb-web`, `rockdb-operator`, `rockdev-drawpile-revision`, `rockdev-api` and `rockdev-web`. The output values are repository names without tags.
+- `rockdbApiInventory` carries a basename-scoped file roster from the pinned live Catalog API as its `path`, `sha256` and signed `baseImage`. The loader accepts inert package source and fixtures from the existing runtime and requires the hosted archive to cover all populated runtime paths in the reviewed scope. The prior guidebook files are outside the candidate's dedicated print-map root.
 
 Claim the strongsidecar release lane through the board and use a disk-backed private stage. The operator checks fresh pressure and starvation receipts while staging and before each guarded role build. Prepare can also run on a workstation with `--offline` if the private stage, reviewed checkouts and their canonical absolute paths will be identical on the build host.
 
@@ -40,7 +61,7 @@ for role in rockdb-api rockdb-web rockdb-operator rockdev-drawpile-revision rock
 done
 ```
 
-The operator only uses the shared `topomare-guarded` builder, writes a bounded role overlay and rejects an existing candidate tag. The host does no npm, TypeScript or Vite build. Candidate imports run in the actual reused base runtimes without network. Preserve each role's returned metadata. Under the same admitted lane, make the returned six `output-repository@containerimage.digest` images available locally by exact digest. `stage` checks those immutable local images and their app, package, artifact and base labels.
+The operator uses the shared `topomare-guarded` builder and checks the exact base and new tag over the host registry's installed TLS authority. The linked Catalog API build reuses base layer descriptors in its original registry repository and performs no inherited-base `RUN` step. Its guidebook assets are isolated by the app's existing root setting. The host does no npm, TypeScript or Vite build. Candidate imports run in the actual reused base runtimes without network. Preserve each role's returned metadata. Under the same admitted lane, make the returned six `output-repository@containerimage.digest` images available locally by exact digest. `stage` checks those immutable local images and their app, package, artifact and base labels.
 
 ## Admit the candidate to the normal signed release set
 

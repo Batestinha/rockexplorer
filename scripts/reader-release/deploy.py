@@ -322,15 +322,21 @@ def build(args):
     require(command[:2] == [GUARD, "run"] and ["docker", "buildx", "build", "--builder", "topomare-guarded"] ==
             command[command.index("--") + 1:command.index("--") + 6], "build does not use the guarded shared builder")
     receipt = root / (args.role + ".build-launch.json")
-    require(not receipt.exists(), "an exact guarded build attempt already exists; reconcile its output")
+    intent = {"tag": tag, "role": args.role, "approvedPlanSha256": args.approve}
+    write_json(root / (args.role + ".build-intent.json"), intent)
     with subprocess.Popen(command, start_new_session=True) as process:
         try:
-            write_json(receipt, {"processId": process.pid, "tag": tag, "role": args.role, "approvedPlanSha256": args.approve})
+            write_json(receipt, {**intent, "processId": process.pid})
             require(process.wait(timeout=240) == 0, "guarded build failed; reconcile any published digest")
-        except (KeyboardInterrupt, subprocess.TimeoutExpired):
+        except (KeyboardInterrupt, OSError, subprocess.TimeoutExpired):
             if process.poll() is None:
-                os.killpg(process.pid, signal.SIGINT)
-                process.wait(timeout=45)
+                for sig, timeout in ((signal.SIGINT, 40), (signal.SIGTERM, 5), (signal.SIGKILL, 5)):
+                    os.killpg(process.pid, sig)
+                    try:
+                        process.wait(timeout=timeout)
+                        break
+                    except subprocess.TimeoutExpired:
+                        continue
             raise
 
 
