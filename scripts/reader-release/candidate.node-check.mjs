@@ -101,6 +101,7 @@ test('qualifies matching package pins, captures tested bytes and detects changes
     'packages/contracts/dist/index.js', 'node_modules/@topomare/rockexplorer/package.json',
     'node_modules/@topomare/geography-client/package.json', 'node_modules/pmtiles/package.json', 'node_modules/fflate/package.json',
     'services/api/dist/main.js', 'services/api/assets/source.png', 'services/api/guidebook-map/guidebook-map.html',
+    'operator-dist/migrate.js', 'db/migrations/001_fixture.sql', 'ops/operator/package.json', 'ops/images/migrate-and-verify.mjs',
   ]) await put(join(root, 'rockdb', file), 'synthetic file');
   for (const file of [
     'packages/contracts/dist/index.js', 'packages/map-delivery/package.json', 'packages/map-delivery/dist/index.js',
@@ -115,7 +116,8 @@ test('qualifies matching package pins, captures tested bytes and detects changes
   assert.equal(result.status, 0, result.stderr);
   const receipt = JSON.parse(await readFile(join(output, 'receipt.json'), 'utf8'));
   assert.equal(receipt.pins.rockdev.sha256, sha256);
-  assert.equal(receipt.overlays.length, 5);
+  assert.equal(receipt.overlays.length, 6);
+  assert.ok(receipt.overlays.some(item => item.filename === 'rockdb-operator.tar'));
   assert.equal(receipt.webTrees.rockdev.files, 2);
   for (const entry of receipt.overlays) assert.equal(hex(await readFile(join(output, entry.filename))), entry.sha256);
 });

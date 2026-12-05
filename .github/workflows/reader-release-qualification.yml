@@ -91,7 +91,8 @@ jobs:
         env:
           NODE_OPTIONS: --max-old-space-size=4096
         run: |
-          npm exec -- vitest run --maxWorkers=1 services/api/test/climbing-terminal-reader.test.ts services/drawpile-export-worker/test/revision-producer.test.ts services/drawpile-export-worker/test/revision-refusal.test.ts services/drawpile-export-worker/test/runtime-integrity.test.ts services/drawpile-export-worker/test/topo-presentation.test.ts
+          npm exec -- vitest run --maxWorkers=1 services/api/test/climbing-terminal-reader.test.ts
+          npm --workspace @topomare/rockdev-drawpile-export-worker run test -- --maxWorkers=1 test/revision-producer.test.ts test/revision-refusal.test.ts test/runtime-integrity.test.ts test/topo-presentation.test.ts
           npm --workspace @topomare/rockdev-drawpile-export-worker run build
           NODE_ENV=production node scripts/emit-release-js.mjs packages/contracts packages/map-delivery packages/web-ui services/api
       - name: Build and verify the optimized RockDev frontend
@@ -117,6 +118,7 @@ jobs:
           if test -f apps/catalog-web/test/source-assessment-reader.test.ts; then npm exec -- vitest run --maxWorkers=1 apps/catalog-web/test/source-assessment-reader.test.ts; fi
           NODE_ENV=production npm run build
           NODE_ENV=production npm exec --workspace @topomare/rockdb-web -- vite build --config vite.guidebook-map.config.ts
+          NODE_ENV=production npm exec -- tsc -p scripts/tsconfig.operator.json
       - name: Record the exact compiled web assets before opening either browser
         run: node acceptance/scripts/reader-release/candidate.mjs snapshotWeb "$GITHUB_WORKSPACE" "$RUNNER_TEMP/marked-reader"
       - name: Exercise marked reader on both compiled applications on desktop and mobile

@@ -2,6 +2,7 @@
 # are the independently retained runtime digests for the corresponding role.
 ARG ROCKDB_API_BASE_IMAGE
 ARG ROCKDB_WEB_BASE_IMAGE
+ARG ROCKDB_OPERATOR_BASE_IMAGE
 ARG ROCKDEV_WEB_BASE_IMAGE
 ARG ROCKDEV_API_BASE_IMAGE
 ARG ROCKDEV_DRAWPILE_REVISION_BASE_IMAGE
@@ -130,3 +131,23 @@ LABEL org.opencontainers.image.source="https://github.com/Batestinha/rockdev" \
       de.topomare.reader-overlay.sha256=${ROCKDEV_DRAWPILE_REVISION_ARTIFACT_SHA256} \
       de.topomare.reader-overlay.base=${ROCKDEV_DRAWPILE_REVISION_BASE_IMAGE}
 USER 62004:62004
+
+FROM ${ROCKDB_OPERATOR_BASE_IMAGE} AS rockdb-operator
+USER 0:0
+WORKDIR /app
+RUN rm -rf /app/packages/contracts /app/operator /app/db/migrations /app/node_modules/@topomare/rockexplorer
+COPY --chown=0:0 rockdb-operator/ /app/
+ARG ROCKDB_SOURCE_COMMIT
+ARG ROCKDB_SOURCE_TREE
+ARG SHARED_PACKAGE_SHA256
+ARG ROCKDB_OPERATOR_ARTIFACT_SHA256
+ARG ROCKDB_OPERATOR_BASE_IMAGE
+LABEL org.opencontainers.image.source="https://github.com/Batestinha/rockdb" \
+      org.opencontainers.image.revision=${ROCKDB_SOURCE_COMMIT} \
+      de.topomare.source.tree=${ROCKDB_SOURCE_TREE} \
+      de.topomare.rockexplorer.package.sha256=${SHARED_PACKAGE_SHA256} \
+      de.topomare.reader-overlay.sha256=${ROCKDB_OPERATOR_ARTIFACT_SHA256} \
+      de.topomare.reader-overlay.base=${ROCKDB_OPERATOR_BASE_IMAGE}
+USER 62012:62012
+RUN --network=none node --input-type=module -e 'await import("/app/packages/contracts/dist/index.js"); await import("/app/node_modules/@topomare/rockexplorer/dist/climbing/learning.js"); await import("/app/operator/migration-files.js")' \
+ && test -r /app/operator/migrate-and-verify.mjs
