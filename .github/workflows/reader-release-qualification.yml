@@ -1,0 +1,144 @@
+name: Qualify pinned reader release
+on:
+  workflow_dispatch:
+    inputs:
+      rockexplorer_commit:
+        description: Full commit that produced the released shared package
+        required: true
+      rockexplorer_package_sha256:
+        description: SHA-256 of the released tarball pinned by both apps
+        required: true
+      rockdb_commit:
+        description: Full pinned RockDB application commit
+        required: true
+      rockdev_commit:
+        description: Full pinned RockDev application commit
+        required: true
+      rockdev_public_build_inputs:
+        description: Reviewed public RockDev VITE values as a JSON object
+        required: true
+permissions:
+  contents: read
+
+concurrency:
+  group: reader-release-${{ inputs.rockdb_commit }}-${{ inputs.rockdev_commit }}
+  cancel-in-progress: false
+
+jobs:
+  qualify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    env:
+      ROCKEXPLORER_COMMIT: ${{ inputs.rockexplorer_commit }}
+      ROCKEXPLORER_PACKAGE_SHA256: ${{ inputs.rockexplorer_package_sha256 }}
+      ROCKDB_COMMIT: ${{ inputs.rockdb_commit }}
+      ROCKDEV_COMMIT: ${{ inputs.rockdev_commit }}
+      ROCKDEV_PUBLIC_BUILD_INPUTS: ${{ inputs.rockdev_public_build_inputs }}
+    steps:
+      - name: Validate immutable checkout inputs
+        shell: bash
+        run: |
+          for commit in "$ROCKEXPLORER_COMMIT" "$ROCKDB_COMMIT" "$ROCKDEV_COMMIT"; do
+            [[ "$commit" =~ ^[0-9a-f]{40}$ ]]
+          done
+          [[ "$ROCKEXPLORER_PACKAGE_SHA256" =~ ^[0-9a-f]{64}$ ]]
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          path: acceptance
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ inputs.rockexplorer_commit }}
+          path: rockexplorer
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: Batestinha/rockdb
+          ref: ${{ inputs.rockdb_commit }}
+          path: rockdb
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: Batestinha/rockdev
+          ref: ${{ inputs.rockdev_commit }}
+          path: rockdev
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22.23.2'
+      - name: Verify the two vendored package artifacts and normal workspace lock pins
+        run: node acceptance/scripts/reader-release/candidate.mjs prepare "$GITHUB_WORKSPACE" "$RUNNER_TEMP/marked-reader"
+      - name: Install locked dependencies and the fixture runtime
+        env:
+          npm_config_cache: ${{ runner.temp }}/reader-npm-cache
+        run: |
+          for project in acceptance rockexplorer rockdb rockdev; do
+            npm --prefix "$project" ci --no-audit --no-fund
+          done
+          node acceptance/scripts/reader-release/candidate.mjs installFixtureRuntime "$GITHUB_WORKSPACE" "$RUNNER_TEMP/marked-reader"
+      - name: Qualify RockDev types, release validators and marked inventory
+        working-directory: rockdev
+        env:
+          NODE_OPTIONS: --max-old-space-size=6144
+        run: |
+          npm run typecheck
+          npm run test:release-policies
+          npm --workspace @topomare/rockdev-web run test -- --maxWorkers=1 test/unified-browse.test.ts test/place-inventory-model.test.ts
+      - name: Build and verify the optimized RockDev frontend
+        working-directory: rockdev
+        env:
+          NODE_ENV: production
+          NODE_OPTIONS: --max-old-space-size=4096
+        run: |
+          source "$RUNNER_TEMP/marked-reader/rockdev-public.env"
+          node --test scripts/test/release-web-bundle.test.mjs
+          npm exec --workspace @topomare/rockdev-web -- vite build --config vite.release.config.mjs
+          node scripts/verify-web-release.mjs apps/rockdev-web/dist > "$RUNNER_TEMP/marked-reader/rockdev-web-validation.json"
+          node scripts/verify-cesium-release.mjs apps/rockdev-web/dist > "$RUNNER_TEMP/marked-reader/rockdev-cesium-validation.txt"
+      - name: Qualify the normal RockDB API and web build
+        working-directory: rockdb
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
+        run: |
+          npm run typecheck
+          npm run production:validate:test
+          npm run test:production-release
+          npm exec -- vitest run --maxWorkers=1 services/api/test/climb-delivery-proxy.test.ts services/api/test/climbing-explorer.test.ts services/api/test/guidebook.test.ts apps/catalog-web/test/unverified-readings.test.ts
+          NODE_ENV=production npm run build
+          NODE_ENV=production npm exec --workspace @topomare/rockdb-web -- vite build --config vite.guidebook-map.config.ts
+      - name: Record the exact compiled web assets before opening either browser
+        run: node acceptance/scripts/reader-release/candidate.mjs snapshotWeb "$GITHUB_WORKSPACE" "$RUNNER_TEMP/marked-reader"
+      - name: Exercise both compiled applications on desktop and mobile
+        working-directory: acceptance
+        env:
+          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/reader-browsers
+          ROCKDB_CHECKOUT: ${{ github.workspace }}/rockdb
+          ROCKDEV_CHECKOUT: ${{ github.workspace }}/rockdev
+          PARITY_EVIDENCE: ${{ runner.temp }}/marked-reader/browser
+          PARITY_APPS: rockdev,rockdb
+          PARITY_ENGINES: chromium
+          PARITY_BUNDLED_BROWSER: 'yes'
+          PARITY_MARKED_RECORD_ONLY: 'yes'
+        run: |
+          npx playwright-core install --with-deps chromium
+          node --import ../rockdev/node_modules/tsx/dist/loader.mjs test/browser/applications.mjs
+      - name: Seal the exact accepted bytes
+        run: node acceptance/scripts/reader-release/candidate.mjs seal "$GITHUB_WORKSPACE" "$RUNNER_TEMP/marked-reader"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: success()
+        with:
+          name: qualified-reader-${{ github.run_id }}-${{ github.run_attempt }}
+          retention-days: 14
+          if-no-files-found: error
+          path: |
+            ${{ runner.temp }}/marked-reader/receipt.json
+            ${{ runner.temp }}/marked-reader/*.tar
+            ${{ runner.temp }}/marked-reader/browser/report.json
+            ${{ runner.temp }}/marked-reader/rockdev-web-validation.json
+            ${{ runner.temp }}/marked-reader/rockdev-cesium-validation.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: failure()
+        with:
+          name: reader-diagnostics-${{ github.run_id }}-${{ github.run_attempt }}
+          retention-days: 7
+          path: ${{ runner.temp }}/marked-reader/browser/
