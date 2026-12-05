@@ -12,7 +12,7 @@ const host='30000000-0000-4000-8000-000000000099';
 const id=n=>'40000000-0000-4000-8000-'+String(n).padStart(12,'0');
 const hash=buffer=>createHash('sha256').update(buffer).digest('hex');
 
-async function ownerFixture(sharp,marked=false){
+async function ownerFixture(sharp,marked=false,pendingAssessments=false){
   const width=240,height=150,raw={width,height,channels:4};
   const pixels=await sharp({create:{...raw,background:'#58646e'}}).raw().toBuffer();
   const original=await sharp(pixels,{raw}).png().toBuffer();
@@ -86,6 +86,30 @@ async function ownerFixture(sharp,marked=false){
     const held=record(heldId,'ROUTE','Legacy private pending route',cliffId,{review:'PENDING'});
     records.push(publishedCliff,route,held);
   }
+  if(pendingAssessments){
+    const cliffId=id(160),routeId=id(161),adjacentId=id(162),sourceId=id(72),sourceDocumentId=id(73);
+    const base={sourceDocumentId,sourceSha256:'c'.repeat(64),scopeSha256:'d'.repeat(64),originalsSha256:'e'.repeat(64),
+      evidenceIds:[id(23)],sectorId:id(3)};
+    const locationScope={...base,questionKey:'a'.repeat(64)},mapScope={...base,questionKey:'b'.repeat(64)};
+    const guideMaps={status:'PENDING',reason:'Current sector originals await map review',source:mapScope};
+    // Existing independently retained map media, parking, trail and boulder
+    // are still in the real projection; these are read fixtures, not new
+    // conflicting same-contribution assertions.
+    records[2]=record(id(3),'SECTOR','Fixture sector',id(2),{media:sourceMedia,
+      container:{schemaVersion:1,neighbourEvidenceIds:[id(23)],boundary:{basis:'UNKNOWN',evidenceIds:[]},guideMaps}});
+    const originalPhoto={...photo,id:id(164),assetId:id(164),problemIds:[routeId]};
+    const verifiedTopo={...topo,id:id(166),assetId:id(166),problemIds:[routeId],
+      publication:{...topo.publication,viewId:originalPhoto.id,expectedClimbIds:[routeId],
+        routes:[{...routes[1],climbId:routeId,number:1}]}};
+    const media=[originalPhoto,verifiedTopo];
+    const cliff=record(cliffId,'CLIFF','Verified named unlocated cliff',id(3),{media});
+    const climb={schemaVersion:1,ownership:'ROCK',rockId:cliffId,sectorId:id(3),areaId:id(2),regionId:id(1),routeId:null,omissions:[],drawings:[],
+      processing:[{key:'position-assessment',element:'location',status:'PENDING',reason:'Current cliff position needs review',sourceAssessment:locationScope},
+        {key:'guide-map-assessment',element:'container_maps',status:'PENDING',reason:guideMaps.reason,sourceAssessment:mapScope}]};
+    const route=record(routeId,'ROUTE','Fixture pending source route',cliffId,{climb,media,grade:{system:'French',value:'6a+'}});
+    const adjacent=record(adjacentId,'ROUTE','Fixture adjacent route',cliffId,{climb:{...climb,processing:[]}});
+    records.push(cliff,route,adjacent);
+  }
   const index=new ClimbingExplorerIndex(records.filter(record=>record.review!=='PENDING').map(record=>({record,updatedAt:'2026-11-01T00:00:00Z'})),new Map(),'fixture-v2');
   return {index,images,processed:hash(processed),original:hash(original),stale:marked?[...images.keys()].at(-1):undefined,lines};
 }
@@ -149,8 +173,9 @@ export async function exerciseRecordContract({page,app,base,sharp}){
 }
 
 
-export async function exerciseMarkedRecordContract({page,app,base,sharp}){
-  const fixture=await ownerFixture(sharp,true),db=app==='rockdb',cliff=id(60),route=id(61),held=id(62);
+export async function exerciseMarkedRecordContract({page,app,base,sharp,pendingAssessments=false}){
+  const fixture=await ownerFixture(sharp,!pendingAssessments,pendingAssessments),db=app==='rockdb',
+    cliff=id(pendingAssessments?160:60),route=id(pendingAssessments?161:61),held=id(62);
   const items=[...Array.from({length:3},(_,n)=>fixture.index.item(id(n+1))),fixture.index.item(cliff),fixture.index.item(route)].filter(Boolean);
   assert.ok(!fixture.index.item(held));
   const detail=db?'/api/v1/explorer/detail':'/api/v1/rockdev/climbing/explorer/detail';
@@ -189,6 +214,44 @@ export async function exerciseMarkedRecordContract({page,app,base,sharp}){
   const panel=page.locator('.explorer-panel-host:visible');
   const cliffDetail=panel.locator('[data-record-id="'+cliff+'"]');
   await cliffDetail.waitFor();
+  if(pendingAssessments){
+    const adjacent=id(162),sector=id(3);
+    await cliffDetail.getByRole('button',{name:'Fixture pending source route'}).first().click();
+    const routeDetail=panel.locator('[data-record-id="'+route+'"]');
+    await routeDetail.waitFor();
+    const status=page.getByRole('status').filter({hasText:'Cliff position under review'}).filter({hasText:'Sector guide map under review'});
+    await status.waitFor();
+    await panel.getByText('Cliff position under review',{exact:true}).first().waitFor();
+    await panel.getByText('Sector guide map under review',{exact:true}).first().waitFor();
+    const shown=await routeDetail.locator('img.boulder-photo').evaluateAll(imgs=>imgs.map(img=>img.getAttribute('src')));
+    assert.ok(shown.some(url=>url.includes('/'+fixture.processed)),'independently verified drawing remains visible');
+    assert.equal(fixture.index.item(cliff).geometry,null);
+    assert.equal(fixture.index.item(route).geometry,null);
+    const map=await page.evaluateHandle(findMountedAccessMap,'rockdev-places');
+    let verified=false;
+    for(let attempt=0;attempt<24&&!verified;attempt++){
+      verified=await map.evaluate(async (mounted,{cliff,route,host})=>{
+        const data=await mounted.getSource('rockdev-places')?.getData(),features=data?.features??[];
+        return features.some(f=>f.properties?.id===host&&f.geometry.type==='Point')&&
+               !features.some(f=>f.properties?.id===cliff||f.properties?.id===route);
+      },{cliff,route,host});
+      if(!verified)await new Promise(resolve=>setTimeout(resolve,500));
+    }
+    await map.dispose();assert.ok(verified,'no invented cliff or route pin; existing rock remains mapped');
+    await panel.getByRole('navigation',{name:'Place hierarchy'}).getByRole('button',{name:/Verified named unlocated cliff/}).click();
+    await cliffDetail.waitFor();
+    await cliffDetail.getByRole('button',{name:'Fixture adjacent route'}).first().click();
+    const adjacentDetail=panel.locator('[data-record-id="'+adjacent+'"]');await adjacentDetail.waitFor();
+    await panel.getByText('Sector guide map under review',{exact:true}).first().waitFor();
+    assert.equal(await panel.getByText('Cliff position under review',{exact:true}).count(),0,'adjacent route does not inherit another climb position');
+    await panel.getByRole('navigation',{name:'Place hierarchy'}).getByRole('button',{name:'Fixture sector'}).click();
+    const sectorDetail=panel.locator('[data-record-id="'+sector+'"]');await sectorDetail.waitFor();
+    await sectorDetail.getByText('Sector guide map under review',{exact:true}).first().waitFor();
+    await sectorDetail.getByText('Original guide maps',{exact:true}).first().waitFor();
+    await sectorDetail.getByText('Guide parking',{exact:true}).first().waitFor();
+    return {route,cliff,adjacent,cliffPin:false,routePin:false,verifiedPhoto:true,guideMapsPending:true,
+      adjacentLocationPending:false,independentGuideMaps:true,parking:true};
+  }
   await cliffDetail.getByRole('button',{name:/Fixture marked route.*Unverified.*awaits human review/i}).first().click();
   const routeDetail=panel.locator('[data-record-id="'+route+'"]');
   await routeDetail.waitFor();

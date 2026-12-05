@@ -978,6 +978,8 @@ export const portuguese:Record<string,string>={
   "Original topo · processing incomplete": "Croqui original · processamento incompleto",
   "Source photo": "Fotografia da fonte",
   "Drawn line pending": "Linha do percurso pendente",
+  "Cliff position under review": "Localização da escarpa em revisão",
+  "Sector guide map under review": "Mapa do setor no guia em revisão",
   "View source photo": "Ver fotografia da fonte",
   "Calculated": "Calculado",
   "Boulder opportunity": "Oportunidade de bloco",

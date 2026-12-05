@@ -98,7 +98,7 @@ try{
   {const probe=await browser.newPage();assert(await probe.evaluate(()=>Boolean(document.createElement('canvas').getContext('webgl2'))),engine+' fixture requires WebGL2');await probe.close();}
   for(const mobile of (process.env.PARITY_MOBILE==='no'?[false]:[false,true]))for(const app of (process.env.PARITY_APPS?.split(',')??['rockdev','rockdb',...(reference?['reference']:[])])){
    const context=await browser.newContext({viewport:mobile?{width:390,height:844}:{width:1440,height:1000},serviceWorkers:'block',hasTouch:mobile}),page=await context.newPage(),errors=[];
-   if(process.env.PARITY_MARKED_RECORD_ONLY==='yes')await context.route('**/*',route=>{
+   if(process.env.PARITY_MARKED_RECORD_ONLY==='yes'||process.env.PARITY_PENDING_ASSESSMENTS_ONLY==='yes')await context.route('**/*',route=>{
      const url=new URL(route.request().url());
      const handled=url.hostname==='127.0.0.1'||url.hostname==='localhost'?route.continue():route.abort();
      return handled.catch(error=>{
@@ -158,6 +158,11 @@ try{
    const parcels={schemaVersion:1,status:'NO_MATCH',observedAt:'2026-10-22T12:00:00Z',sourceUrl:'https://snic.dgterritorio.gov.pt/',viewerUrl:'https://snic.dgterritorio.gov.pt/',message:null,parcels:[]};
    for(const [pattern,value] of [['**/api/v1/explorer/inspect/icnf',icnf],['**/api/v1/rockdev/icnf-overlay/identify',icnf],['**/api/v1/explorer/inspect/classification',land],['**/api/v1/explorer/inspect/ownership',land],['**/api/v1/rockdev/land-context',land],['**/api/v1/explorer/inspect/cadastral',parcels],['**/api/v1/rockdev/cadastral-context',parcels]])await page.route(pattern,r=>r.fulfill({json:value}));
    try{
+    if(process.env.PARITY_PENDING_ASSESSMENTS_ONLY==='yes'){
+      const {exerciseMarkedRecordContract}=await import('./record-contract.mjs');
+      const pendingAssessments=await exerciseMarkedRecordContract({page,app,base:app==='rockdev'?(markedSource?.origin??dev.base):dbBase,sharp,pendingAssessments:true});
+      assert.deepEqual(errors,[]);report.cases.push({name,passed:true,pendingAssessments});await page.unrouteAll({behavior:'ignoreErrors'});await context.close();continue;
+    }
     if(process.env.PARITY_MARKED_RECORD_ONLY==='yes'){
       const {exerciseMarkedRecordContract}=await import('./record-contract.mjs');
       const markedRecord=await exerciseMarkedRecordContract({page,app,base:app==='rockdev'?(markedSource?.origin??dev.base):dbBase,sharp});

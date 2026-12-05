@@ -1,8 +1,9 @@
+import type {PendingSourceAssessment} from './climbing/source-assessment-presentation.js';
 import type {FacilityDetails} from './climbing/facility.js';
 import type {Verification} from './climbing/unverified.js';
 import {z} from 'zod';
 
-export type ExplorerPathEntry = {id:string;name:string;kind:string;verification?:Verification|undefined};
+export type ExplorerPathEntry = {id:string;name:string;kind:string;verification?:Verification|undefined;sourceAssessments?:readonly PendingSourceAssessment[]|undefined};
 export type ExplorerBadge = {label:string;color?:string|undefined};
 export type ExplorerNode = {
   id:string; parentId:string|null; name:string; kind:string;
@@ -17,6 +18,7 @@ export type ExplorerNode = {
   /** The record's unverified readings (details.verification): a marked name or grade carries "Unverified" in the list. */
   verification?:Verification|undefined;
   linePendingReason?:string|undefined;
+  sourceAssessments?:readonly PendingSourceAssessment[]|undefined;
   review?:string|undefined;
 };
 export type ExplorerListMode = 'tree'|'flat';

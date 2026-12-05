@@ -11,3 +11,16 @@ The producer can retain these two obligations without pretending the work settle
 - The default writer flag `CLIMBING_PENDING_SOURCE_ASSESSMENTS` is `off`. While off, the capability endpoint remains a strict Rules 8 response without the added field. After all applications and producer bundle are checked, set `on:readers-checked:<receipt>` separately; response then advertises Rules 9 and `pendingSourceAssessments:true`. Previously accepted keys replay before checking this gate. Legacy delivery Rules 5–8 remain decodable, with their original conditions.
 
 The new reader package candidate does not activate any source ingestion. No historical delivery is rewritten. A model's apparent agreement with another model is not independent evidence of absence.
+
+## Presentation
+
+Consumers show independently scoped pending location and pending sector map
+with separate labels and the retained reason, without reading them as absence,
+a point, or a map. The thin sector ancestry carries its guide-map status to
+adjacent records; a sibling never inherits another climb's location
+processing. Navigation, access and details, child/topo rows and desktop/mobile
+inventories use one shared presentation helper. Previously verified drawings,
+parking, access paths, source maps and other media are not removed. Reader
+install comes before enabling any producer or owner gate; older payloads remain
+unchanged. A missing or malformed pending assessment is not inferred from
+unlocated geometry.
