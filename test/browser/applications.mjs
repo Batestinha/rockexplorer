@@ -102,11 +102,13 @@ try{
      const url=new URL(route.request().url());
      return url.hostname==='127.0.0.1'||url.hostname==='localhost'?route.continue():route.abort();
    });
-   if(markedSource&&app==='rockdev')await page.route(url=>url.origin===markedSource.origin&&/^\/(api|platform-api|tiles)\//u.test(url.pathname),async route=>{
+   const fetchFixture=route=>{
      const url=new URL(route.request().url());
-     const response=await route.fetch({url:new URL(url.pathname+url.search,dev.base).href});
-     await route.fulfill({response});
-   });
+     return url.origin===markedSource?.origin&&app==='rockdev'?
+       route.fetch({url:new URL(url.pathname+url.search,dev.base).href}):route.fetch();
+   };
+   if(markedSource&&app==='rockdev')await page.route(url=>url.origin===markedSource.origin&&/^\/(api|platform-api|tiles)\//u.test(url.pathname),
+     async route=>route.fulfill({response:await fetchFixture(route)}));
    // Loopback HTTP is reachable in a network-isolated fixture even when Chromium reports offline.
    await context.addInitScript(()=>Object.defineProperty(navigator,'onLine',{get:()=>true}));
    await context.addInitScript(theme=>{if(window===window.top)localStorage.setItem('topomare-ui-preferences-v1',JSON.stringify({version:1,theme,language:'en'}));},process.env.PARITY_THEME??'dark');
@@ -114,12 +116,12 @@ try{
    await page.route('https://rockdevdraw.topomare.de/**',r=>{const response=drawpile.respond(r.request().url());return r.fulfill({body:response.body,contentType:response.type,headers:isolatedBrowserHeaders});});
    await page.route('https://browser-fixture.invalid/tiles/**',r=>r.fulfill({contentType:'image/png',body:tile}));
    for(const path of ['/api/v7/rockdev/places/viewport','/api/v1/rockdev/map-nodes/viewport'])await page.route('**'+path+'?**',async route=>{
-     const response=await route.fetch(),body=await response.json();
+     const response=await fetchFixture(route),body=await response.json();
      body.places=[...body.places.filter(p=>p.placeId!==phoneSector.placeId),phoneSector];
      if(body.nodes){const {buildMapNodesV1,contractMapNodeV1}=await import(pathToFileURL(rd+'/packages/contracts/dist/index.js'));body.nodes=buildMapNodesV1(body.places,Number(new URL(route.request().url()).searchParams.get('zoom')??17)).map(contractMapNodeV1);}
      await route.fulfill({json:body});
    });
-   await page.route('**/api/v6/rockdev/map-catalog',async r=>{const response=await r.fetch(),body=await response.json();body.navigationEnabled=true;await r.fulfill({json:body});});
+   await page.route('**/api/v6/rockdev/map-catalog',async r=>{const response=await fetchFixture(r),body=await response.json();body.navigationEnabled=true;await r.fulfill({json:body});});
    const name=engine+'-'+app+'-'+(mobile?'mobile':'desktop');
    await page.route('**/api/v1/rockdev/geography',r=>r.fulfill({json:geographyProfile}));
    // Production builds report background work to the platform (presence, since 2026-11-10); the fixture answers it so the page settles.
@@ -139,7 +141,7 @@ try{
    await page.route('**/api/v2/rockdev/overlays',r=>r.fulfill({json:{schemaVersion:2,layers:overlays}}));
    await page.route('**/api/v2/rockdev/overlays/**',r=>r.fulfill({status:204}));
    await page.route('**/api/v4/rockdev/navigation/route',r=>r.fulfill({json:routeFixture}));
-   await page.route('**/api/v6/rockdev/search?**',async r=>{const response=await r.fetch(),body=await response.json();body.geographic=geographic;await r.fulfill({json:body});});
+   await page.route('**/api/v6/rockdev/search?**',async r=>{const response=await fetchFixture(r),body=await response.json();body.geographic=geographic;await r.fulfill({json:body});});
    await page.route('**/api/v2/rockdev/geographic-search?**',r=>r.fulfill({json:globalGeographic}));
    await page.route('**/api/v1/explorer/inspect/geology',r=>r.fulfill({json:{schemaVersion:5,contract:'topomare.rockdev.geology-context.v5',observedAt:'2026-10-22T12:00:00Z',source:'LNEG OGC API',samples:[{coordinate:[-9.1,38.4],status:'MISSING',selectedScale:null,units:[],maps:[]}]}}));
    const icnf={schemaVersion:1,releaseId:null,status:'READY',sources:[],expectedSources:0,items:[],nextCursor:null};
