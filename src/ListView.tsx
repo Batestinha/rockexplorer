@@ -35,9 +35,13 @@ export function ListView(props:ListViewProps){
     {node.mediaTargetId&&props.onShowMedia?<Button size="small" icon={<Images size={15}/>} onClick={()=>props.onShowMedia!(node.mediaTargetId!)}>{t(node.linePendingReason?'View source photo':props.mediaLabel??'View topo')}</Button>:null}
   </Space>;
   const path=(node:ExplorerNode)=>{
+    const parents=node.path.slice(0,-1),cliff=[...parents].reverse().find(part=>part.kind==='CLIFF');
     const placement=fieldVerification(node,'climb','rockId');
-    const names=node.path.slice(0,-1).map(p=>p.kind==='BRANCH'?t(p.name):p.name).join(' › ')||t('Root');
-    return <>{names} <UnverifiedTag entry={placement} subject={t('Physical cliff placement')}/></>;
+    return parents.length?<>{parents.map((part,index)=><span key={part.id}>{index?' › ':null}
+      {part.kind==='BRANCH'?t(part.name):part.name}
+      <UnverifiedTag entry={fieldVerification(part,'name')??fieldVerification(part,'printedLabel')} subject={t('Name')}/>
+      {part===cliff?<UnverifiedTag entry={placement} subject={t('Physical cliff placement')}/>:null}
+    </span>)}</>:t('Root');
   };
   const record=(node:ExplorerNode)=><Space wrap className="rockexplorer-record">
     {['CLIFF','ROUTE','PITCH'].includes(node.kind)?<RopedSymbol protectionStyle={node.protectionStyle} size={32}/>:null}
@@ -47,6 +51,7 @@ export function ListView(props:ListViewProps){
       aria-label={unverifiedAccessibleName(node.name,fieldVerification(node,'name'),t)} onClick={()=>props.onOpen(node)}>{node.name}</Button>
     <UnverifiedTag entry={fieldVerification(node,'name')} subject={t('Name')}/>
     <ClimbLinePending reason={node.linePendingReason}/>
+    {props.mode==='tree'?<UnverifiedTag entry={fieldVerification(node,'climb','rockId')} subject={t('Physical cliff placement')}/>:null}
     {node.review==='MARKED_PENDING'?<Tag>{t('Awaiting human review')}</Tag>:null}
     <Tag>{t(node.kind==='CLIMBING_FACILITY'?'Climbing Gym':node.kind.toLowerCase().replaceAll('_',' '))}</Tag>{badges(node)}
   </Space>;
@@ -62,7 +67,8 @@ export function ListView(props:ListViewProps){
       <div className="rockexplorer-tree-heading"><Button type="text" size="small" disabled={!hasChildren} aria-expanded={hasChildren?expanded:undefined}
         aria-label={`${t(expanded?'Collapse':'Expand')} ${item.name}`} onClick={toggle}
         icon={hasChildren?expanded?<ChevronDown size={16}/>:<ChevronRight size={16}/>:<Dot size={16}/>}/>
-        {node?record(node):<span>{item.kind==='BRANCH'?t(item.name):item.name}</span>}
+        {node?record(node):<span>{item.kind==='BRANCH'?t(item.name):item.name}
+          <UnverifiedTag entry={fieldVerification(item,'name')??fieldVerification(item,'printedLabel')} subject={t('Name')}/></span>}
         {props.filtering&&node?.matched?<Tag color="green">{t('Match')}</Tag>:null}
         {node?.grade?<GradeChip grade={node.grade}/>:null}{node?<UnverifiedTag entry={fieldVerification(node,'grade')} subject={t('Grade')}/>:null}
         {node?<span className="explorer-row-actions">{actions(node)}</span>:null}

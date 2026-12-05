@@ -19,12 +19,13 @@ export function SectionNavigation({label,active,items,onChange}:{label:string;ac
  return <nav className="rockexplorer-sections" aria-label={label}>{items.map(item=><Button key={item.key} data-section={item.key}
   type={active===item.key?'primary':'text'} aria-current={active===item.key?'page':undefined} onClick={()=>onChange(item.key)}>{item.label}</Button>)}</nav>;
 }
-export function PlaceBreadcrumb({ancestors,current,onSelect}:{ancestors:readonly {placeId:string;name:string;unverified?:VerificationEntry|undefined}[];current:string;onSelect:(id:string)=>void}){
+export function PlaceBreadcrumb({ancestors,current,currentVerification,onSelect}:{ancestors:readonly {placeId:string;name:string;unverified?:VerificationEntry|undefined;placement?:VerificationEntry|undefined}[];
+  current:string;currentVerification?:VerificationEntry|undefined;onSelect:(id:string)=>void}){
  const {t}=useExplorerLanguage();if(!ancestors.length)return null;
  return <nav className="rockexplorer-breadcrumb" aria-label={t('Place hierarchy')}><ol>{ancestors.map(a=><li key={a.placeId}>
-  <Button type="link" size="small" aria-label={unverifiedAccessibleName(a.name,a.unverified,t)} onClick={()=>onSelect(a.placeId)}>{a.name}</Button>
-  <UnverifiedTag entry={a.unverified}/><ChevronRight size={14} aria-hidden="true"/>
- </li>)}<li aria-current="page">{current}</li></ol></nav>;
+  <Button type="link" size="small" aria-label={unverifiedAccessibleName(unverifiedAccessibleName(a.name,a.unverified,t),a.placement,t)} onClick={()=>onSelect(a.placeId)}>{a.name}</Button>
+  <UnverifiedTag entry={a.unverified} subject={t('Name')}/><UnverifiedTag entry={a.placement} subject={t('Physical cliff placement')}/><ChevronRight size={14} aria-hidden="true"/>
+ </li>)}<li aria-current="page">{current}<UnverifiedTag entry={currentVerification} subject={t('Name')}/></li></ol></nav>;
 }
 /** One media surface in both apps. The available panel width, not the viewport,
  * determines the layout. Authoring capabilities occupy optional action slots. */

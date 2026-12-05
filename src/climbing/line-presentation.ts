@@ -19,6 +19,8 @@ export function climbLinePendingReason(details:unknown):string|undefined{
   const reasons=[...new Set(climbPendingLines(details).map(line=>line.reason))];
   return reasons.length?reasons.join(' · '):undefined;
 }
-export function pendingLinesForPhoto(lines:readonly PendingClimbLine[],originalSha256:string|undefined){
-  return lines.filter(line=>!line.originalPhotoSha256||!originalSha256||line.originalPhotoSha256===originalSha256||line.projectedPhotoSha256===originalSha256);
+export function pendingLinesForPhoto(lines:readonly PendingClimbLine[],...identities:(string|null|undefined)[]){
+  const identified=identities.some(Boolean);
+  return lines.filter(line=>!line.originalPhotoSha256||!identified||identities.includes(line.originalPhotoSha256)||
+    Boolean(line.projectedPhotoSha256&&identities.includes(line.projectedPhotoSha256)));
 }

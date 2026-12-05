@@ -9,20 +9,20 @@ import {pendingLinesForPhoto,type PendingClimbLine} from './climbing/line-presen
 import {ClimbLinePending} from './ClimbLineStatus.js';
 
 /** A rendered derivative can already contain ink. Hiding only the legend is insufficient. */
-function mediaOriginal(item:PublishedMedia){
-  return item.publication?.originalSha256??item.imageView?.originalSha256??item.preparation?.originalSha256??
-    (item.kind==='PHOTO'?item.sha256??undefined:undefined);
+function mediaIdentities(item:PublishedMedia){
+  return [item.publication?.originalSha256,item.publication?.photoSha256,item.imageView?.originalSha256,
+    item.preparation?.originalSha256,item.kind==='PHOTO'&&!item.publication&&!item.preparation?item.sha256:undefined];
 }
 export function topoMediaWithoutPendingLines<T extends PublishedMedia>(media:readonly T[],
     pending:ReadonlyMap<string,readonly PendingClimbLine[]>,ownLines:readonly PendingClimbLine[]=[]){
   if(!pending.size&&!ownLines.length)return media;
   return media.filter(item=>{
     if(item.kind==='PHOTO'&&!item.publication&&!item.presentation&&item.imageView?.role!=='PROCESSED')return true;
-    const original=mediaOriginal(item);
-    if(pendingLinesForPhoto(ownLines,original).length)return false;
+    const identities=mediaIdentities(item);
+    if(pendingLinesForPhoto(ownLines,...identities).length)return false;
     const subjects=[...(item.problemIds??[]),...(item.publication?.expectedClimbIds??[]),
       ...(item.presentation?.routes.map(route=>route.problemId)??[])];
-    return (subjects.length>0||!pending.size)&&subjects.every(subject=>!pendingLinesForPhoto(pending.get(subject)??[],original).length);
+    return (subjects.length>0||!pending.size)&&subjects.every(subject=>!pendingLinesForPhoto(pending.get(subject)??[],...identities).length);
   });
 }
 
@@ -53,7 +53,7 @@ export function PublishedTopos<T extends PublishedMedia>({media,name,imageUrl,pr
       actions={actions?.(primary)} preview={<>
         {view.pending?<Alert type={view.failed?'warning':'info'} message={t(view.failed?'Topo processing failed':'Original topo · processing incomplete')}/>:null}
         {[...new Set(viewReasons)].map(reason=><ClimbLinePending key={reason} reason={reason}/>)}
-        <TopoViewer url={imageUrl(primary)} alt={`${name} · ${t('Topo')}`} presentation={presentation} problems={rows} {...(onClimb?{onProblem:onClimb}:{})}/>
+        <TopoViewer url={imageUrl(primary)} alt={`${name} · ${t(viewReasons.length?'Source photo':'Topo')}`} presentation={presentation} problems={rows} {...(onClimb?{onProblem:onClimb}:{})}/>
       </>}/>;
   })}</div>;
 }

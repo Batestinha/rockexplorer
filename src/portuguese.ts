@@ -976,6 +976,7 @@ export const portuguese:Record<string,string>={
   "COS land use and cover. Open coordinate details for the full classification.": "Uso e ocupação do solo (COS). Abra os detalhes da coordenada para ver a classificação completa.",
   "Topo processing failed": "O processamento do croqui falhou",
   "Original topo · processing incomplete": "Croqui original · processamento incompleto",
+  "Source photo": "Fotografia da fonte",
   "Drawn line pending": "Linha do percurso pendente",
   "View source photo": "Ver fotografia da fonte",
   "Calculated": "Calculado",

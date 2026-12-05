@@ -13,6 +13,8 @@ await mkdir(proof,{recursive:true});
 process.chdir(rd);
 const {productionFixture}=await import(pathToFileURL(rd+'/scripts/ui-qualification/production-fixture.mjs'));
 const report={fixtureErrors:[],cases:[]},dev=await productionFixture({build:rd+'/apps/rockdev-web/dist',report});
+const markedSource=process.env.PARITY_MARKED_RECORD_ONLY==='yes'&&process.env.PARITY_ROCKDEV_WEB_ORIGIN?new URL(process.env.PARITY_ROCKDEV_WEB_ORIGIN):undefined;
+if(markedSource&&!['127.0.0.1','localhost'].includes(markedSource.hostname))throw Error('The RockDev source fixture requires loopback');
 const reference=process.env.ROCKDEV_REFERENCE_BUILD?await productionFixture({build:resolve(process.env.ROCKDEV_REFERENCE_BUILD),report}):undefined;
 const {workspaceDrawpileBoundary,isolatedBrowserHeaders}=await import(pathToFileURL(rd+'/scripts/tests/workspace-drawpile-boundary.mjs'));
 const drawpile=workspaceDrawpileBoundary(dev.base);
@@ -100,6 +102,11 @@ try{
      const url=new URL(route.request().url());
      return url.hostname==='127.0.0.1'||url.hostname==='localhost'?route.continue():route.abort();
    });
+   if(markedSource&&app==='rockdev')await page.route(url=>url.origin===markedSource.origin&&/^\/(api|platform-api|tiles)\//u.test(url.pathname),async route=>{
+     const url=new URL(route.request().url());
+     const response=await route.fetch({url:new URL(url.pathname+url.search,dev.base).href});
+     await route.fulfill({response});
+   });
    // Loopback HTTP is reachable in a network-isolated fixture even when Chromium reports offline.
    await context.addInitScript(()=>Object.defineProperty(navigator,'onLine',{get:()=>true}));
    await context.addInitScript(theme=>{if(window===window.top)localStorage.setItem('topomare-ui-preferences-v1',JSON.stringify({version:1,theme,language:'en'}));},process.env.PARITY_THEME??'dark');
@@ -142,7 +149,7 @@ try{
    try{
     if(process.env.PARITY_MARKED_RECORD_ONLY==='yes'){
       const {exerciseMarkedRecordContract}=await import('./record-contract.mjs');
-      const markedRecord=await exerciseMarkedRecordContract({page,app,base:app==='rockdev'?dev.base:dbBase,sharp});
+      const markedRecord=await exerciseMarkedRecordContract({page,app,base:app==='rockdev'?(markedSource?.origin??dev.base):dbBase,sharp});
       assert.deepEqual(errors,[]);report.cases.push({name,passed:true,markedRecord});await context.close();continue;
     }
     if(process.env.PARITY_RECORD_V2_ONLY==='yes'){

@@ -77,19 +77,22 @@ export function RecordNavigation({view,section,onSection,onSelect,actions,conten
   const items=recordSections(view,options),active=normalizeRecordSection(section,view,options);
   const placement=fieldVerification(record,'climb','rockId');
   const validPlacement=record.climb?.rockId&&record.climb.rockId===record.parentId;
-  const ancestors=view.ancestors.filter(a=>!placement||validPlacement||a.kind!=='CLIFF').map(a=>({placeId:a.id,name:a.name,
-    unverified:placement&&a.kind==='CLIFF'&&a.id===record.climb?.rockId?placement:
-      ('verification' in a?fieldVerification(a as typeof a&Pick<ClimbingRecord,'verification'>,'name'):undefined)}));
+  const currentName=fieldVerification(record,'name')??(record.name?undefined:fieldVerification(record,'printedLabel'));
+  const ancestors=view.ancestors.filter(a=>!placement||validPlacement||a.kind!=='CLIFF').map(a=>{
+    const ancestor=a as typeof a&Pick<ClimbingRecord,'verification'>;
+    return {placeId:a.id,name:a.name,unverified:fieldVerification(ancestor,'name')??fieldVerification(ancestor,'printedLabel'),
+      placement:placement&&a.kind==='CLIFF'&&a.id===record.climb?.rockId?placement:undefined};
+  });
   return <><Space className="rockexplorer-record-summary" wrap><Tag>{t(recordKindLabel(record.kind))}</Tag>
     {record.kind!=='CLIMBING_FACILITY'&&record.kind!=='SEARCH_AREA'?<Tag>{t(lifecyclePresentation[record.stage].label)}</Tag>:null}
     {/* 2.9.0: nothing places it on the map (the owner's `located`, else what this record tells). */}
     {(view.located===undefined?recordUnlocatedLocally(record):!view.located)?<Tag className="rockexplorer-unlocated-tag">{t('Unlocated')}</Tag>:null}
     {record.grade?<GradeChip grade={record.grade.value}/>:null}<UnverifiedTag entry={fieldVerification(record,'grade')} subject={t('Grade')}/>
-    <QualityChip view={view}/>
-    <UnverifiedTag entry={fieldVerification(record,'name')??(record.name?undefined:fieldVerification(record,'printedLabel'))} subject={t('Name')}/><ObsoleteTag record={record}/>
+    <QualityChip view={view}/><UnverifiedTag entry={fieldVerification(record,'characteristics','QUALITY')} subject={t('Quality')}/>
+    <UnverifiedTag entry={currentName} subject={t('Name')}/><ObsoleteTag record={record}/>
     {String(record.review)==='MARKED_PENDING'?<Tag>{t('Awaiting human review')}</Tag>:null}
     <ClimbCounts view={view}/>
-    </Space><PlaceBreadcrumb ancestors={ancestors} current={recordDisplayName(view,t)} onSelect={onSelect}/>
+    </Space><PlaceBreadcrumb ancestors={ancestors} current={recordDisplayName(view,t)} currentVerification={currentName} onSelect={onSelect}/>
     <div aria-label="Sources">{view.credits.map(credit=><Tag key={credit.label+':'+(credit.url??'')}>{credit.url?
       <a href={credit.url} target="_blank" rel="noreferrer">{t(credit.label)}</a>:t(credit.label)}</Tag>)}</div>
     {actions?<div className="rockexplorer-record-actions">{actions}</div>:null}
