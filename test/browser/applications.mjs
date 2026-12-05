@@ -136,6 +136,11 @@ try{
    const parcels={schemaVersion:1,status:'NO_MATCH',observedAt:'2026-10-22T12:00:00Z',sourceUrl:'https://snic.dgterritorio.gov.pt/',viewerUrl:'https://snic.dgterritorio.gov.pt/',message:null,parcels:[]};
    for(const [pattern,value] of [['**/api/v1/explorer/inspect/icnf',icnf],['**/api/v1/rockdev/icnf-overlay/identify',icnf],['**/api/v1/explorer/inspect/classification',land],['**/api/v1/explorer/inspect/ownership',land],['**/api/v1/rockdev/land-context',land],['**/api/v1/explorer/inspect/cadastral',parcels],['**/api/v1/rockdev/cadastral-context',parcels]])await page.route(pattern,r=>r.fulfill({json:value}));
    try{
+    if(process.env.PARITY_MARKED_RECORD_ONLY==='yes'){
+      const {exerciseMarkedRecordContract}=await import('./record-contract.mjs');
+      const markedRecord=await exerciseMarkedRecordContract({page,app,base:app==='rockdev'?dev.base:dbBase,sharp});
+      assert.deepEqual(errors,[]);report.cases.push({name,passed:true,markedRecord});await context.close();continue;
+    }
     if(process.env.PARITY_RECORD_V2_ONLY==='yes'){
       const {exerciseRecordContract}=await import('./record-contract.mjs');
       const recordContract=await exerciseRecordContract({page,app,base:app==='rockdev'?dev.base:dbBase,sharp});

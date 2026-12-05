@@ -9,7 +9,7 @@ const host='30000000-0000-4000-8000-000000000099';
 const id=n=>'40000000-0000-4000-8000-'+String(n).padStart(12,'0');
 const hash=buffer=>createHash('sha256').update(buffer).digest('hex');
 
-async function ownerFixture(sharp){
+async function ownerFixture(sharp,marked=false){
   const width=240,height=150,raw={width,height,channels:4};
   const pixels=await sharp({create:{...raw,background:'#58646e'}}).raw().toBuffer();
   const original=await sharp(pixels,{raw}).png().toBuffer();
@@ -58,8 +58,33 @@ async function ownerFixture(sharp){
     spatial:{point:{type:'Point',coordinates:[-9.09,38.44]},precision:'PRECISE',horizontalUncertaintyMetres:2,evidenceIds:[],footprint:null}}));
   for(const line of lines)records.push(record(line.id,line.kind,line.name,host,{grade:{system:line.kind==='PROBLEM'?'Font':'French',value:line.grade},
     climb:{schemaVersion:1,ownership:'ROCK',rockId:host,sectorId:id(3),areaId:id(2),regionId:id(1),routeId:null,omissions:[],drawings:[]}}));
+  if(marked){
+    const cliffId=id(60),routeId=id(61),heldId=id(62),holdingPhoto=id(63),verifiedPhoto=id(64);
+    const raw=await sharp({create:{width,height,channels:3,background:'#788977'}}).png().toBuffer(),rawSha=hash(raw);
+    const stale=await sharp({create:{width,height,channels:3,background:'#544877'}}).png().toBuffer(),staleSha=hash(stale);
+    images.set(rawSha,raw);images.set(staleSha,stale);
+    const originalA={...photo,id:holdingPhoto,assetId:holdingPhoto,sha256:rawSha,byteSize:raw.length,problemIds:[routeId]};
+    const originalB={...photo,id:verifiedPhoto,assetId:verifiedPhoto,problemIds:[routeId]};
+    const renderedA={...topo,id:id(65),assetId:id(65),sha256:staleSha,problemIds:[routeId],
+      publication:{...topo.publication,imageSha256:staleSha,viewId:holdingPhoto,photoSha256:rawSha,originalSha256:rawSha,
+        expectedClimbIds:[routeId],routes:[{...routes[0],climbId:routeId,kind:'ROUTE',number:1}]}};
+    const renderedB={...topo,id:id(66),assetId:id(66),problemIds:[routeId],
+      publication:{...topo.publication,viewId:verifiedPhoto,expectedClimbIds:[routeId],
+        routes:[{...routes[1],climbId:routeId,number:1}]}};
+    const media=[originalA,originalB,renderedA,renderedB];
+    const publishedCliff=record(cliffId,'CLIFF','Independently positioned cliff',id(3),{media,
+      spatial:{point:{type:'Point',coordinates:[-9.09,38.44]},precision:'PRECISE',horizontalUncertaintyMetres:2,evidenceIds:[id(23)],footprint:null}});
+    const clue={reason:'DOUBTFUL',sourceIds:[id(70)],since:'2026-11-01T00:00:00Z',note:'The source sheet association awaits human review'};
+    const climb={schemaVersion:1,ownership:'ROCK',rockId:cliffId,sectorId:id(3),areaId:id(2),regionId:id(1),routeId:null,omissions:[],drawings:[],
+      processing:[{key:'pending-original-a',element:'line',status:'PENDING',reason:'The original drawing for the first photo is pending',
+        source:{sourceDocumentId:id(71),sourceSha256:'c'.repeat(64),evidenceIds:[id(23)],originalPhotoSha256:rawSha,projectedPhotoSha256:rawSha}}]};
+    const route=record(routeId,'ROUTE','Fixture marked route',cliffId,{review:'MARKED_PENDING',climb,media,grade:{system:'French',value:'6a+'},
+      verification:{unverified:[{...clue,field:'name'},{...clue,field:'climb',key:'rockId',evidenceIds:[id(23)]}]}});
+    const held=record(heldId,'ROUTE','Legacy private pending route',cliffId,{review:'PENDING',visibility:'PRIVATE'});
+    records.push(publishedCliff,route,held);
+  }
   const index=new ClimbingExplorerIndex(records.map(record=>({record,updatedAt:'2026-11-01T00:00:00Z'})),new Map(),'fixture-v2');
-  return {index,images,processed:hash(processed),original:hash(original),lines};
+  return {index,images,processed:hash(processed),original:hash(original),stale:marked?[...images.keys()].at(-1):undefined,lines};
 }
 
 export async function exerciseRecordContract({page,app,base,sharp}){
@@ -118,4 +143,49 @@ export async function exerciseRecordContract({page,app,base,sharp}){
     assert.equal(await access.locator('p[aria-live]').innerText(),'End of recorded walk');
   }finally{await page.context().setOffline(false);}
   return {processed:actual[0],original:actual[1],cards:1,legend:labels,route,directMaps:4,originalPages:[21,22,23],offlineEstimatedLeg:true};
+}
+
+
+export async function exerciseMarkedRecordContract({page,app,base,sharp}){
+  const fixture=await ownerFixture(sharp,true),db=app==='rockdb',cliff=id(60),route=id(61),held=id(62);
+  const items=[...Array.from({length:3},(_,n)=>fixture.index.item(id(n+1))),fixture.index.item(cliff),fixture.index.item(route)].filter(Boolean);
+  assert.ok(!fixture.index.item(held));
+  const detail=db?'/api/v1/explorer/detail':'/api/v1/rockdev/climbing/explorer/detail';
+  await page.route('**'+detail+'?**',r=>{
+    const item=fixture.index.item(new URL(r.request().url()).searchParams.get('id'));
+    return r.fulfill(item?{json:item}:{status:404,json:{error:'climbing_unavailable'}});
+  });
+  if(db)for(const path of ['items','map'])await page.route('**/api/v1/explorer/'+path+'?**',r=>{
+    const params=Object.fromEntries(new URL(r.request().url()).searchParams),result=fixture.index.page(params);
+    return r.fulfill({json:{...result,contract:'rockdb.explorer-page.v1'}});
+  });
+  await page.route(db?'**/api/v1/explorer/media/*':'**/api/v1/rockdev/climbing/media/*',r=>{
+    const body=fixture.images.get(new URL(r.request().url()).pathname.split('/').at(-1));
+    return body?r.fulfill({body,contentType:'image/png'}):r.fulfill({status:404});
+  });
+  const url=db?'/?view=map&selected='+cliff+'&tab=climbing&lng=-9.09&lat=38.44&zoom=17':
+    '/?view=map&place='+cliff+'&tab=climbing&map=-9.09%2C38.44%2C17%2C0';
+  await page.goto(base+url,{waitUntil:'domcontentloaded'});
+  const panel=page.locator('.explorer-panel-host:visible');
+  const cliffDetail=panel.locator('[data-record-id="'+cliff+'"]');
+  await cliffDetail.waitFor();
+  await cliffDetail.getByRole('button',{name:/Fixture marked route.*Unverified.*awaits human review/i}).first().click();
+  const routeDetail=panel.locator('[data-record-id="'+route+'"]');
+  await routeDetail.waitFor();
+  await panel.getByText('Awaiting human review',{exact:true}).first().waitFor();
+  const placement=page.getByRole('status').filter({hasText:'Physical cliff placement'}).filter({hasText:'Independently positioned cliff'});
+  await placement.waitFor();
+  await placement.getByLabel(/Unverified.*awaits human review/i).focus();
+  await page.getByRole('tooltip').filter({hasText:'The source sheet association awaits human review'}).waitFor();
+  await routeDetail.getByText('Drawn line pending',{exact:true}).first().waitFor();
+  const shown=await routeDetail.locator('img.boulder-photo').evaluateAll(imgs=>imgs.map(img=>img.getAttribute('src')));
+  assert.ok(shown.some(url=>url.includes('/'+fixture.processed)),'the verified photo remains available');
+  assert.ok(shown.every(url=>!url.includes('/'+fixture.stale)),'matching stale ink is withheld');
+  assert.equal(await panel.getByText('Legacy private pending route',{exact:true}).count(),0);
+  assert.equal(items.find(item=>item.id===cliff).geometry.type,'Point');
+  assert.equal(items.find(item=>item.id===route).geometry,null);
+  await panel.getByRole('navigation',{name:'Place hierarchy'}).getByRole('button',{name:/Independently positioned cliff/}).click();
+  await cliffDetail.waitFor();
+  assert.equal(await placement.count(),0);
+  return {route,cliff,cliffPin:true,routePin:false,markedPlacement:true,hiddenLegacy:true,verifiedPhoto:true};
 }

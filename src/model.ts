@@ -16,6 +16,8 @@ export type ExplorerNode = {
   facility?:FacilityDetails|undefined;protectionStyle?:'SPORT'|'TRAD'|'MIXED'|'UNKNOWN'|undefined;
   /** The record's unverified readings (details.verification): a marked name or grade carries "Unverified" in the list. */
   verification?:Verification|undefined;
+  linePendingReason?:string|undefined;
+  review?:string|undefined;
 };
 export type ExplorerListMode = 'tree'|'flat';
 export type ExplorerSort = 'path'|'last-edit'|'grade';

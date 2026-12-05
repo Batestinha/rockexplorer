@@ -805,6 +805,8 @@ export const portuguese:Record<string,string>={
   "Printed number": "Número impresso",
   "Route kinds": "Tipos de via",
   "Whereabouts": "Localização descrita",
+  "Physical cliff placement": "Associação à escarpa",
+  "Awaiting human review": "A aguardar revisão humana",
   // Record panel sections (2.7.0).
   "Topo": "Croqui",
   "Details": "Detalhes",
@@ -974,6 +976,8 @@ export const portuguese:Record<string,string>={
   "COS land use and cover. Open coordinate details for the full classification.": "Uso e ocupação do solo (COS). Abra os detalhes da coordenada para ver a classificação completa.",
   "Topo processing failed": "O processamento do croqui falhou",
   "Original topo · processing incomplete": "Croqui original · processamento incompleto",
+  "Drawn line pending": "Linha do percurso pendente",
+  "View source photo": "Ver fotografia da fonte",
   "Calculated": "Calculado",
   "Boulder opportunity": "Oportunidade de bloco",
   "Cliff opportunity": "Oportunidade de falésia",

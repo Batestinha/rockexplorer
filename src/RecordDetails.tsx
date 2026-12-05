@@ -14,11 +14,12 @@ export function withoutRatedQuality(characteristics:unknown):unknown{
 }
 import {RopedDetails} from './RopedDetails.js';
 import {AscentHistory,CLIMBING_CHARACTERISTICS,ClimbingInformation,parseCharacteristicValues} from './ClimbingInformation.js';
-import {CharacteristicTags} from './CharacteristicTags.js';
 import {ClimbDeliveryDetails} from './ClimbDeliveryDetails.js';
 import {recordUnlocatedLocally} from './climbing/unlocated.js';
 import {approachesForRock} from './climbing/approach-rocks.js';
-import {PublishedTopos} from './PublishedTopos.js';
+import {PublishedTopos,topoMediaWithoutPendingLines} from './PublishedTopos.js';
+import {ClimbLinePending} from './ClimbLineStatus.js';
+import {climbPendingLines,climbLinePendingReason} from './climbing/line-presentation.js';
 import {useExplorerLanguage} from './ExplorerProvider.js';
 import {GradeChip,PlaceBreadcrumb,PlaceChildList,PlaceSections,ProblemDetails} from './PlacePresentation.js';
 import {ClimbRowFacts} from './ClimbRowFacts.js';
@@ -35,7 +36,7 @@ import {AccessCard,ApproachWalkSummary} from './AccessPresentation.js';
 import {approachDisplayCharacteristics} from './climbing/approach-display.js';
 import {shownPreferred} from './climbing/access-presentation.js';
 import {ObsoleteNotice,ObsoleteTag} from './ObsoleteNotice.js';
-import {UnverifiedNotes,UnverifiedSummary,UnverifiedTag} from './UnverifiedPresentation.js';
+import {MarkedCharacteristicTags,UnverifiedNotes,UnverifiedSummary,UnverifiedTag} from './UnverifiedPresentation.js';
 import {fieldVerification} from './climbing/unverified.js';
 import {recordDisplayName} from './climbing/approach-name.js';
 import {normalizeRecordSection,recordChildClimbs,recordChildPlaces,recordHasDetails,recordSections,recordTopos,type RecordSection} from './climbing/record-sections.js';
@@ -74,6 +75,11 @@ export function RecordNavigation({view,section,onSection,onSelect,actions,conten
   actions?:ReactNode;content?:RecordSectionContent|undefined}){
   const {t}=useExplorerLanguage(),record=view.record,options={filled:filledSections(content)};
   const items=recordSections(view,options),active=normalizeRecordSection(section,view,options);
+  const placement=fieldVerification(record,'climb','rockId');
+  const validPlacement=record.climb?.rockId&&record.climb.rockId===record.parentId;
+  const ancestors=view.ancestors.filter(a=>!placement||validPlacement||a.kind!=='CLIFF').map(a=>({placeId:a.id,name:a.name,
+    unverified:placement&&a.kind==='CLIFF'&&a.id===record.climb?.rockId?placement:
+      ('verification' in a?fieldVerification(a as typeof a&Pick<ClimbingRecord,'verification'>,'name'):undefined)}));
   return <><Space className="rockexplorer-record-summary" wrap><Tag>{t(recordKindLabel(record.kind))}</Tag>
     {record.kind!=='CLIMBING_FACILITY'&&record.kind!=='SEARCH_AREA'?<Tag>{t(lifecyclePresentation[record.stage].label)}</Tag>:null}
     {/* 2.9.0: nothing places it on the map (the owner's `located`, else what this record tells). */}
@@ -81,8 +87,9 @@ export function RecordNavigation({view,section,onSection,onSelect,actions,conten
     {record.grade?<GradeChip grade={record.grade.value}/>:null}<UnverifiedTag entry={fieldVerification(record,'grade')} subject={t('Grade')}/>
     <QualityChip view={view}/>
     <UnverifiedTag entry={fieldVerification(record,'name')??(record.name?undefined:fieldVerification(record,'printedLabel'))} subject={t('Name')}/><ObsoleteTag record={record}/>
+    {String(record.review)==='MARKED_PENDING'?<Tag>{t('Awaiting human review')}</Tag>:null}
     <ClimbCounts view={view}/>
-    </Space><PlaceBreadcrumb ancestors={view.ancestors.map(a=>({placeId:a.id,name:a.name}))} current={recordDisplayName(view,t)} onSelect={onSelect}/>
+    </Space><PlaceBreadcrumb ancestors={ancestors} current={recordDisplayName(view,t)} onSelect={onSelect}/>
     <div aria-label="Sources">{view.credits.map(credit=><Tag key={credit.label+':'+(credit.url??'')}>{credit.url?
       <a href={credit.url} target="_blank" rel="noreferrer">{t(credit.label)}</a>:t(credit.label)}</Tag>)}</div>
     {actions?<div className="rockexplorer-record-actions">{actions}</div>:null}
@@ -90,7 +97,7 @@ export function RecordNavigation({view,section,onSection,onSelect,actions,conten
 }
 
 /** Whether a climb appears on one of these topos. */
-function onTopo(media:RecordViewV2['media'],id:string){
+function onTopo(media:Readonly<RecordViewV2['media']>,id:string){
   return media.some(m=>m.problemIds.includes(id)||m.publication?.expectedClimbIds.includes(id)||m.presentation?.routes.some(route=>route.problemId===id));
 }
 
@@ -106,38 +113,44 @@ export function RecordDetails({view,section,imageUrl,onSelect,onRoute,onHighligh
   const {t}=useExplorerLanguage(),r=view.record,options={filled:filledSections(content)};
   const active=normalizeRecordSection(section,view,options),shownKeys=new Set(recordSections(view,options).map(s=>s.key));
   const item={id:r.id,kind:r.kind,name:r.name,details:{roped:r.roped,route:r.route,pitch:r.pitch,cliff:r.cliff,gradeConversion:r.gradeConversion,verification:r.verification}};
-  const climb=isClimb(r.kind),rock=r.kind==='BOULDER'||r.kind==='CLIFF',topos=recordTopos(view);
+  const climb=isClimb(r.kind),rock=r.kind==='BOULDER'||r.kind==='CLIFF',selfPending=climbLinePendingReason(r.climb);
+  const childClimbs=recordChildClimbs(view),childPending=new Map(childClimbs.flatMap(child=>{
+    const lines=climbPendingLines(child);
+    return lines.length?[[child.id,lines] as const]:[];
+  }));
+  const ownLines=climbPendingLines(r.climb);
+  const topos=topoMediaWithoutPendingLines(recordTopos(view),childPending,ownLines);
   // A route's length, protection and pitches stand with its topo; without one, in Details. A cliff's facts are details.
   const ropedFactsInTopo=climb&&shownKeys.has('climbing');
   const roped=<RopedDetails item={item} related={view.children.map(c=>({id:c.id,kind:c.kind,name:c.name,details:{roped:c.roped,gradeValue:c.grade}}))} {...(onSelect?{onSelect}:{})} section="climbing"/>;
   const climbFacts=<>{r.description?<><RecordDescription className="rockexplorer-record-description" text={r.description}/>
       <UnverifiedTag entry={fieldVerification(r,'description')} subject={t('Description')}/></>:null}
     {(()=>{const values=parseCharacteristicValues(r.characteristics).filter(v=>CLIMBING_CHARACTERISTICS.includes(v.key));
-      return values.length?<CharacteristicTags values={values}/>:null;})()}</>;
-  const childClimbs=recordChildClimbs(view),loose=rock?childClimbs.filter(c=>!onTopo(topos,c.id)):[];
+      return values.length?<MarkedCharacteristicTags values={values} verification={r.verification}/>:null;})()}</>;
+  const loose=rock?childClimbs.filter(c=>!onTopo(topos,c.id)):[];
   // Guide drawings (2.7.0): shown for the climbs no photo topo covers; a published photo topo supersedes them per climb.
   const photoTopos=topos.filter(m=>m.kind!=='GUIDE_DRAWING');
-  const drawings=guideDrawingViews(view.media,new Set(photoTopos.flatMap(m=>[...m.problemIds,...(m.publication?.expectedClimbIds??[]),...(m.presentation?.routes.map(route=>route.problemId)??[])])));
+  const drawings=guideDrawingViews([...topos],new Set(photoTopos.flatMap(m=>[...m.problemIds,...(m.publication?.expectedClimbIds??[]),...(m.presentation?.routes.map(route=>route.problemId)??[])])));
   // One row per climb wherever climbs are listed (user, 2026-11-20): name, grade, description, characteristic tags and, for a
   // roped climb, its facts at a glance (protection, length, bolts, rope, gear, equipment condition). Marks stay beside them.
   const climbing=(values:unknown)=>parseCharacteristicValues(values).filter(v=>CLIMBING_CHARACTERISTICS.includes(v.key));
-  const row=(c:RecordViewV2['children'][number])=>{const name=fieldVerification(c,'name'),grade=fieldVerification(c,'grade'),
-      description=fieldVerification(c,'description'),characteristics=climbing(c.characteristics);
+  const row=(c:RecordViewV2['children'][number])=>{const characteristics=climbing(c.characteristics);
     return {id:c.id,name:c.name,grade:c.grade,protectionStyle:c.kind==='PROBLEM'?undefined:c.roped?.protectionStyle??'UNKNOWN',...(c.printedLabel?{label:c.printedLabel}:{}),
       onOpen:onSelect?()=>onSelect(c.id):undefined,...(c.description?{description:c.description}:{}),...(characteristics.length?{characteristics}:{}),
       ...(c.kind==='PROBLEM'?{}:{facts:<ClimbRowFacts roped={c.roped} equipment={c.equipment} pitchCount={c.pitchCount} verification={c.verification}/>}),
-      ...(name||grade||description?{badges:<><UnverifiedTag entry={name} subject={t('Name')}/><UnverifiedTag entry={grade} subject={t('Grade')}/>
-        <UnverifiedTag entry={description} subject={t('Description')}/></>}:{})};};
+      verification:c.verification,linePendingReason:climbLinePendingReason(c),pendingLines:childPending.get(c.id)};};
   // A climb's own topo lists the climb first, with what it is (its full route facts follow the topo); then its pitches.
-  const selfCharacteristics=climbing(r.characteristics),selfDescription=fieldVerification(r,'description');
+  const selfCharacteristics=climbing(r.characteristics);
   const selfRow={id:r.id,name:climbingRecordName(r),grade:r.grade?.value??null,protectionStyle:r.kind==='PROBLEM'?undefined:r.roped?.protectionStyle??'UNKNOWN',
     ...(r.printedLabel?{label:r.printedLabel}:{}),
     ...(r.description?{description:r.description}:{}),...(selfCharacteristics.length?{characteristics:selfCharacteristics}:{}),
-    ...(selfDescription?{badges:<UnverifiedTag entry={selfDescription} subject={t('Description')}/>}:{})};
+    verification:r.verification,linePendingReason:selfPending,pendingLines:ownLines};
+  const placement=fieldVerification(r,'climb','rockId');
+  const cliff=placement&&r.parentId===r.climb?.rockId?view.ancestors.find(a=>a.kind==='CLIFF'&&a.id===r.parentId):undefined;
   return <section className="rockexplorer-record-details" data-record-id={r.id} data-section={active} data-obsolete={r.obsolete?'true':undefined}>
     <ObsoleteNotice record={r}/><UnverifiedSummary record={r}/>
     {active==='climbing'?<>
-      {r.climb?<ClimbDeliveryDetails name={r.name} nameKnown={Boolean(r.name)} details={r.climb} media={view.media}
+      {r.climb?<ClimbDeliveryDetails name={r.name} nameKnown={Boolean(r.name)} details={r.climb} media={topos} verification={r.verification}
         locationKnown={Boolean(r.spatial.point&&['PRECISE','APPROXIMATE'].includes(r.spatial.precision))}
         lineKnown={view.media.some(m=>m.publication?.expectedClimbIds.includes(r.id))}
         imageUrl={photo=>{const m=view.media.find(m=>m.id===photo.id&&m.sha256===photo.sha256);return m?imageUrl(m):undefined;}}/>:
@@ -178,6 +191,8 @@ export function RecordDetails({view,section,imageUrl,onSelect,onRoute,onHighligh
     {active==='places'?<PlaceChildList children={[...recordChildPlaces(view),...(r.kind==='SECTOR'?childClimbs:[])].map(c=>({placeId:c.id,name:c.name,kind:c.kind,
       grade:c.grade,...(c.located!==undefined?{located:c.located}:{}),...(c.verification?{verification:c.verification}:{})}))} onSelect={id=>onSelect?.(id)} onHighlight={place=>onHighlight?.(place)}/>:null}
     {active==='details'?(()=>{const shown=approachDisplayCharacteristics(r);return <>
+      <ClimbLinePending reason={selfPending} expanded/>
+      {placement&&cliff?<p><strong>{t('Physical cliff placement')}</strong> · {cliff.name} <UnverifiedTag entry={placement}/></p>:null}
       {/* 2.9.0: where the source says it is, first, when nothing places it more exactly. */}
       {r.climb?.locationHint?<p className="rockexplorer-location-hint"><strong>{t('Source whereabouts')}{(()=>{
         // 2.11.0: an ancestor's whereabouts is attributed to it, never read as the guide's words about this climb.

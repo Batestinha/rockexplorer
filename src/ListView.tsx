@@ -6,8 +6,9 @@ import {explorerTree,type ExplorerNode,type ExplorerListMode,type ExplorerSort,t
 import {useExplorerLanguage} from './ExplorerProvider.js';
 import {PlaceSymbol} from './PlaceSymbol.js';
 import {RopedSymbol} from './RopedSymbol.js';
-import {UnverifiedTag} from './UnverifiedPresentation.js';
+import {UnverifiedTag,unverifiedAccessibleName} from './UnverifiedPresentation.js';
 import {fieldVerification} from './climbing/unverified.js';
+import {ClimbLinePending} from './ClimbLineStatus.js';
 
 export type ListViewProps={
   nodes:readonly ExplorerNode[]|undefined;mode:ExplorerListMode;sort:ExplorerSort;
@@ -31,15 +32,22 @@ export function ListView(props:ListViewProps){
   const actions=(node:ExplorerNode)=>props.actions?.(node)??<Space wrap>
     <Button size="small" onClick={()=>props.onOpen(node)}>{t('Open')}</Button>
     {node.mapTargetId&&props.onShowMap?<Button size="small" icon={<MapPin size={15}/>} onClick={()=>props.onShowMap!(node.mapTargetId!)}>{t('Show on map')}</Button>:null}
-    {node.mediaTargetId&&props.onShowMedia?<Button size="small" icon={<Images size={15}/>} onClick={()=>props.onShowMedia!(node.mediaTargetId!)}>{t(props.mediaLabel??'View topo')}</Button>:null}
+    {node.mediaTargetId&&props.onShowMedia?<Button size="small" icon={<Images size={15}/>} onClick={()=>props.onShowMedia!(node.mediaTargetId!)}>{t(node.linePendingReason?'View source photo':props.mediaLabel??'View topo')}</Button>:null}
   </Space>;
-  const path=(node:ExplorerNode)=>node.path.slice(0,-1).map(p=>p.kind==='BRANCH'?t(p.name):p.name).join(' › ')||t('Root');
+  const path=(node:ExplorerNode)=>{
+    const placement=fieldVerification(node,'climb','rockId');
+    const names=node.path.slice(0,-1).map(p=>p.kind==='BRANCH'?t(p.name):p.name).join(' › ')||t('Root');
+    return <>{names} <UnverifiedTag entry={placement} subject={t('Physical cliff placement')}/></>;
+  };
   const record=(node:ExplorerNode)=><Space wrap className="rockexplorer-record">
     {['CLIFF','ROUTE','PITCH'].includes(node.kind)?<RopedSymbol protectionStyle={node.protectionStyle} size={32}/>:null}
     {node.kind==='CLIMBING_FACILITY'?<PlaceSymbol kind="CLIMBING_FACILITY" facility={node.facility} size={32}/>:null}
     {node.thumbnail?<Image width={56} height={42} style={{objectFit:'cover'}} src={node.thumbnail.url} alt={node.thumbnail.alt}/>:null}
-    <Button type="link" aria-current={selected(node)?'true':undefined} onClick={()=>props.onOpen(node)}>{node.name}</Button>
+    <Button type="link" aria-current={selected(node)?'true':undefined}
+      aria-label={unverifiedAccessibleName(node.name,fieldVerification(node,'name'),t)} onClick={()=>props.onOpen(node)}>{node.name}</Button>
     <UnverifiedTag entry={fieldVerification(node,'name')} subject={t('Name')}/>
+    <ClimbLinePending reason={node.linePendingReason}/>
+    {node.review==='MARKED_PENDING'?<Tag>{t('Awaiting human review')}</Tag>:null}
     <Tag>{t(node.kind==='CLIMBING_FACILITY'?'Climbing Gym':node.kind.toLowerCase().replaceAll('_',' '))}</Tag>{badges(node)}
   </Space>;
   const renderTree=(item:ExplorerTreeItem,depth=0):ReactNode=>{
