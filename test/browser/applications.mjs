@@ -100,7 +100,10 @@ try{
    const context=await browser.newContext({viewport:mobile?{width:390,height:844}:{width:1440,height:1000},serviceWorkers:'block',hasTouch:mobile}),page=await context.newPage(),errors=[];
    if(process.env.PARITY_MARKED_RECORD_ONLY==='yes')await context.route('**/*',route=>{
      const url=new URL(route.request().url());
-     return url.hostname==='127.0.0.1'||url.hostname==='localhost'?route.continue():route.abort();
+     const handled=url.hostname==='127.0.0.1'||url.hostname==='localhost'?route.continue():route.abort();
+     return handled.catch(error=>{
+       if(!/Route is already handled|Target page, context or browser has been closed/u.test(error.message))throw error;
+     });
    });
    const fetchFixture=route=>{
      const url=new URL(route.request().url());
@@ -153,7 +156,7 @@ try{
     if(process.env.PARITY_MARKED_RECORD_ONLY==='yes'){
       const {exerciseMarkedRecordContract}=await import('./record-contract.mjs');
       const markedRecord=await exerciseMarkedRecordContract({page,app,base:app==='rockdev'?(markedSource?.origin??dev.base):dbBase,sharp});
-      assert.deepEqual(errors,[]);report.cases.push({name,passed:true,markedRecord});await page.unrouteAll({behavior:'ignoreErrors'});await context.close();continue;
+      assert.deepEqual(errors,[]);report.cases.push({name,passed:true,markedRecord});await context.close();continue;
     }
     if(process.env.PARITY_RECORD_V2_ONLY==='yes'){
       const {exerciseRecordContract}=await import('./record-contract.mjs');
