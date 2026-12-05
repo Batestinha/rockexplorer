@@ -128,12 +128,20 @@ test('Rules 9 requires separate full desktop/mobile pending-source browser evide
   assert.equal(requiresPendingAssessments('2.15.0'),true);
   const names=['rockdev','rockdb'].flatMap(app=>['desktop','mobile'].map(view=>`chromium-${app}-${view}`));
   const pendingAssessments={verifiedPhoto:true,guideMapsPending:true,independentGuideMaps:true,parking:true,
-    cliffPin:false,routePin:false,adjacentLocationPending:false};
+    cliffPin:false,routePin:false,adjacentLocationPending:false,
+    mapControl:{initialPointInViewport:false,initialProjected:{x:748,y:213},centeredToIndependentPoint:true,
+      finalPointInViewport:true,exactKnownPoint:true,viewport:{width:390,height:844},observations:2}};
   const cases=names.map(name=>({name,passed:true,pendingAssessments}));
   const report={fixtureErrors:[],cases};
   assert.doesNotThrow(()=>validateBrowserReport(report,'pending'));
   assert.throws(()=>validateBrowserReport(report,'marked'));
   assert.throws(()=>validateBrowserReport({...report,cases:cases.slice(0,3)},'pending'));
+  for(const mapControl of [undefined,{...pendingAssessments.mapControl,exactKnownPoint:false},
+                           {...pendingAssessments.mapControl,finalPointInViewport:false},
+                           {...pendingAssessments.mapControl,centeredToIndependentPoint:false}]){
+    const invalid={...report,cases:cases.map((row,i)=>i?row:{...row,pendingAssessments:{...pendingAssessments,mapControl}})};
+    assert.throws(()=>validateBrowserReport(invalid,'pending'));
+  }
   assert.throws(()=>validateBrowserReport({...report,cases:cases.map((row,index)=>index?row:{...row,pendingAssessments:{...pendingAssessments,cliffPin:true}})},'pending'));
 });
 

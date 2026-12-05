@@ -227,6 +227,16 @@ export function validateBrowserReport(report,kind){
     }else if(kind==='pending'){
       for(const key of ['verifiedPhoto','guideMapsPending','independentGuideMaps','parking'])assert.equal(test.pendingAssessments[key],true);
       for(const key of ['cliffPin','routePin','adjacentLocationPending'])assert.equal(test.pendingAssessments[key],false);
+      const witness=test.pendingAssessments.mapControl;
+      assert.ok(witness,test.name+' missing positive map control');
+      assert.equal(witness.finalPointInViewport,true,test.name+' known owner point must be in viewport');
+      assert.equal(witness.exactKnownPoint,true,test.name+' known owner point must retain exact coordinates');
+      assert.equal(typeof witness.initialPointInViewport,'boolean');
+      assert.equal(witness.centeredToIndependentPoint,!witness.initialPointInViewport);
+      assert.ok(Number.isFinite(witness.initialProjected?.x)&&Number.isFinite(witness.initialProjected?.y));
+      assert.ok(Number.isInteger(witness.viewport?.width)&&witness.viewport.width>0&&
+                Number.isInteger(witness.viewport?.height)&&witness.viewport.height>0);
+      assert.ok(Number.isInteger(witness.observations)&&witness.observations>=1&&witness.observations<=24);
     }else {
       const v=test.markedGrades;
       for(const key of ['gradeRead','gradeReason','sourceConversion','markedPitch','verifiedSibling','independentCommunity','markedSourceBaseline','cliffPin'])

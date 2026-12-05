@@ -75,3 +75,39 @@ remains readable as its previously limited evidence, never as a newer
 grade gate. Enabling a writer remains separate and requires a genuine
 already-scoped ordinary marked-grade receipt and independent current public
 readback; the new CI alone is insufficient.
+
+### Pending map positive control on mobile
+
+The pending-source browser check must actively observe an existing,
+independently positioned owner rock before crediting the negative cliff and
+route pin assertions. Opening a legitimately unlocated record can leave the
+camera near independently known access/parking, and the positive control may
+therefore lie outside a mobile viewport. The failed hosted run 47479815387
+recorded both 390×844 mobile maps at zoom 17 and longitude -9.093, while the
+fixture's existing owner boulder is at -9.09. This is about 559 CSS map pixels
+apart at that zoom, outside the available horizontal viewport; both desktop
+cases passed.
+
+The driver first inspects the actual mounted map and refuses any cliff/route
+feature already present. If the existing rock is outside the active camera,
+it performs a normal map camera move to that exact existing owner point,
+retaining the selected pending route, original source data and zoom. It waits
+for the genuine mounted map source, requires exactly the known rock's original
+point within the current viewport, and refuses either forbidden feature at
+every inspected step. The pending route status must still be present after
+the camera move. Empty, missing, off-viewport, duplicate or wrong-coordinate
+positive data never receives credit. This changes test navigation, not
+application behavior or the fixture's owner locations.
+
+
+The 2.15.2 grade-fixture workflow regression in actual hosted run 47502746076
+removed that accepted control, yielding the same two empty mobile sources at
+zoom 17 (camera longitude −9.093; latitude 38.4391134). Both desktop pending
+cases and all original-marked cases passed. The combined qualification restores
+the independently verified 2.15.1 control from 238c6dbc, alongside the new
+grade-mark assertions. Hosted setup now runs the independent control's
+negative tests before browser execution, and the receipt sealer explicitly
+requires the positive viewport/coordinate witness from every pending case.
+No pin is substituted or inserted:
+the same known owner point must be visible in the real mounted source, and
+the absent cliff/route and all pending marks must stay truthful.
