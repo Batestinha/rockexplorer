@@ -100,7 +100,7 @@ test('qualifies matching package pins, captures tested bytes and detects changes
   for (const file of [
     'packages/contracts/dist/index.js', 'node_modules/@topomare/rockexplorer/package.json',
     'node_modules/@topomare/geography-client/package.json', 'node_modules/pmtiles/package.json', 'node_modules/fflate/package.json',
-    'services/api/package.json', 'services/api/dist/main.js', 'services/api/assets/source.png', 'services/api/guidebook-map/guidebook-map.html',
+    'services/api/dist/main.js', 'services/api/assets/source.png', 'services/api/guidebook-map/guidebook-map.html',
   ]) await put(join(root, 'rockdb', file), 'synthetic file');
   for (const file of [
     'packages/contracts/dist/index.js', 'packages/map-delivery/package.json', 'packages/map-delivery/dist/index.js',
