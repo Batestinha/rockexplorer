@@ -1,7 +1,7 @@
-import {Alert,Tag,Tooltip} from 'antd';
+import {Alert,Space,Tag,Tooltip} from 'antd';
 import {useExplorerLanguage} from './ExplorerProvider.js';
-import {characteristicLabels} from './CharacteristicTags.js';
-import {pathKey,type UnverifiedReason,type Verification,type VerificationEntry} from './climbing/unverified.js';
+import {characteristicLabels,CharacteristicTags,type CharacteristicValue} from './CharacteristicTags.js';
+import {fieldVerification,pathKey,type UnverifiedReason,type Verification,type VerificationEntry} from './climbing/unverified.js';
 
 /** Unverified readings (user decision 2026-11-20): every shown value the producer could not verify carries the same
  * "Unverified" / "Não verificado" tag as an unverified connector, with why in its tooltip. */
@@ -17,7 +17,7 @@ const FIELD_LABELS:Record<string,string>={name:'Name',description:'Description',
   'roped[seriousness]':'Seriousness / commitment','roped[equipmentObservations]':'Equipment observations',
   'roped[quickdrawCount]':'Quickdraws','roped[ropeLengthMetres]':'Rope length',
   'cliff[heightMetres]':'Height','cliff[aspectDegrees]':'Aspect','cliff[notes]':'Cliff notes','cliff[routeKinds]':'Route kinds',
-  'climb[locationHint]':'Whereabouts'};
+  'climb[locationHint]':'Whereabouts','climb[rockId]':'Physical cliff placement'};
 /** The English label of a marked path (translate with `t`). */
 export function unverifiedFieldLabel(entry:{field:string;key?:string|undefined}):string{
   if(entry.field==='characteristics'&&entry.key)return characteristicLabels[entry.key as keyof typeof characteristicLabels]??entry.key;
@@ -28,9 +28,28 @@ export function UnverifiedTag({entry,subject}:{entry?:VerificationEntry|undefine
   const {t}=useExplorerLanguage();
   if(!entry)return null;
   const text=subject?`${subject} · ${t('Unverified')}`:t('Unverified');
-  return <Tooltip title={t(UNVERIFIED_REASON_TEXT[entry.reason])}>
-    <Tag className="rockexplorer-unverified-tag" data-unverified-field={pathKey(entry)} aria-label={`${text}: ${t(UNVERIFIED_REASON_TEXT[entry.reason])}`}>{text}</Tag>
+  const reason=[t(UNVERIFIED_REASON_TEXT[entry.reason]),entry.note].filter(Boolean).join(' · ');
+  return <Tooltip title={reason} trigger={['hover','focus','click']}>
+    <Tag className="rockexplorer-unverified-tag" data-unverified-field={pathKey(entry)} tabIndex={0} aria-label={`${text}: ${reason}`}>{text}</Tag>
   </Tooltip>;
+}
+
+export function unverifiedAccessibleName(name:string,entry:VerificationEntry|undefined,t:(key:string)=>string){
+  return entry?`${name} · ${t('Unverified')}: ${t(UNVERIFIED_REASON_TEXT[entry.reason])}${entry.note?` · ${entry.note}`:''}`:name;
+}
+export function markedMapName(name:string,properties:Record<string,unknown>|null|undefined,t:(key:string)=>string){
+  if(!(properties?.unverified===true||properties?.unverifiedName===true))return name;
+  const reason=properties.nameUnverifiedReason;
+  const text=reason==='DOUBTFUL'||reason==='SETTLED_UNREVIEWED'?t(UNVERIFIED_REASON_TEXT[reason]):undefined;
+  return [name,t('Unverified'),text,typeof properties.nameUnverifiedNote==='string'?properties.nameUnverifiedNote:undefined]
+    .filter(Boolean).join(' · ');
+}
+
+export function MarkedCharacteristicTags({values,verification}:{values:readonly CharacteristicValue[];verification?:Verification|undefined}){
+  if(!values.some(value=>fieldVerification({verification},'characteristics',value.key)))return <CharacteristicTags values={values}/>;
+  return <Space wrap>{values.map(value=><Space key={value.key} size={3}>
+    <CharacteristicTags values={[value]}/><UnverifiedTag entry={fieldVerification({verification},'characteristics',value.key)}/>
+  </Space>)}</Space>;
 }
 /** At the top of a record's details: which shown values are unverified readings. */
 export function UnverifiedSummary({record}:{record:{verification?:Verification|undefined}}){

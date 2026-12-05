@@ -15,7 +15,7 @@ export function TopoViewer({url,alt,presentation,problems=[],pending=false,error
     ...details.get(route.problemId),id:route.problemId,name:details.get(route.problemId)?.name??route.name??t('Unnamed climb'),
     number:route.number,color:route.color,grade:details.has(route.problemId)?details.get(route.problemId)?.grade:route.grade,
     onOpen:details.get(route.problemId)?.onOpen??(onProblem?()=>onProblem(route.problemId):undefined),
-    notice:!route.labelDrawn?<><Typography.Text type="secondary">{t('Route line not drawn')}</Typography.Text>{details.get(route.problemId)?.notice}</>:details.get(route.problemId)?.notice,
+    notice:!route.labelDrawn&&!details.get(route.problemId)?.linePendingReason?<><Typography.Text type="secondary">{t('Route line not drawn')}</Typography.Text>{details.get(route.problemId)?.notice}</>:details.get(route.problemId)?.notice,
   }));
   const shown=new Set(rows.map(row=>row.id)),routed=new Set(shown);
   for(const problem of problems)if(!shown.has(problem.id))rows.push({...problem,color:problem.color??'#ff00e3'});
@@ -23,7 +23,7 @@ export function TopoViewer({url,alt,presentation,problems=[],pending=false,error
   // of its own on this topo is tagged so (user 2026-11-10, Karma da Serra's stand start).
   const ordered=groupProblemVariants(rows.map(row=>({...row,variantOfId:details.get(row.id)?.variantOfId??null}))).map(({problem,variant})=>{
     const {variantOfId:_variant,...row}=problem;
-    return variant&&!routed.has(row.id)?{...row,badges:<>{row.badges}<Tag>{t('Variant')}</Tag><Tag>{t('No line of its own')}</Tag></>}:row;});
+    return variant&&!routed.has(row.id)?{...row,badges:<>{row.badges}<Tag>{t('Variant')}</Tag>{row.linePendingReason?null:<Tag>{t('No line of its own')}</Tag>}</>}:row;});
   return <figure className="rockexplorer-topo">
     {url?<Image src={url} alt={alt} className="boulder-photo" referrerPolicy="no-referrer" onError={()=>setFailed(true)} preview={{mask:t('Open large viewer')}}/>:
       !error?<Skeleton.Image active/>:null}

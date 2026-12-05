@@ -1,3 +1,4 @@
+import {markedMapName} from './UnverifiedPresentation.js';
 import {PASSAGE_KIND_LABELS} from "./ApproachPassages.js";
 import {showObsoleteRecords,useShowObsoleteRecords,withoutObsoleteFeatures} from './map/obsolete-presentation.js';
 import type {FootprintPlace} from './map/container-footprints.js';
@@ -99,7 +100,7 @@ export type MapViewProps={
 export function MapView(props:MapViewProps){
   const {t}=useExplorerLanguage(),container=useRef<HTMLDivElement>(null),map=useRef<LibreMap|null>(null);
   const access=useRef<ReturnType<typeof attachAccessPresentation>|undefined>(undefined);
-  const latest=useRef(props),[error,setError]=useState(''),[revision,setRevision]=useState(0),[sheetRevision,setSheetRevision]=useState(0),[overlap,setOverlap]=useState<{id:string;name:string}[]>([]);
+  const latest=useRef(props),[error,setError]=useState(''),[revision,setRevision]=useState(0),[sheetRevision,setSheetRevision]=useState(0),[overlap,setOverlap]=useState<{id:string;name:string;properties?:Record<string,unknown>|undefined}[]>([]);
   const camera=useRef(props.initialCamera),privateCamera=useRef(false),centred=useRef(false),lastRoute=useRef<NavigationState['route']>(undefined);
   const placeData=useRef<{input:MapViewProps['featuresAt']|MapViewProps['features'];camera:string;selected:MapViewProps['selectedId'];data:GeoJSON.FeatureCollection}|undefined>(undefined);
   const handoff=useRef<number|undefined>(undefined),draft=useRef<maplibregl.Marker|undefined>(undefined),labels=useRef(t);labels.current=t;
@@ -209,8 +210,17 @@ export function MapView(props:MapViewProps){
         if(activateGymGroup(instance,event.point,latest.current.hierarchyPlaces??[],node=>{
           const p=latest.current;
           if(p.onNodeSelect)p.onNodeSelect(node);
-          else if(p.onMapHits)p.onMapHits(collectMapHits(node.children.map(child=>({key:child.key,id:child.placeId,name:child.name,kind:'PLACE',objectType:child.kind,geometry:{type:'Point',coordinates:child.point},marker:true})),{coordinate:node.point,zoom:instance.getZoom()}));
-          else setOverlap(node.children.map(child=>({id:child.placeId,name:child.name})));
+          else {
+            const names=new Map((p.hierarchyPlaces??[]).map(place=>[place.placeId,place.nameVerification]));
+            const children=node.children.map(child=>{
+              const mark=names.get(child.placeId);
+              return {id:child.placeId,name:child.name,key:child.key,kind:'PLACE' as const,objectType:child.kind,
+                geometry:{type:'Point' as const,coordinates:child.point},marker:true,
+                ...(mark?{properties:{unverified:true,nameUnverifiedReason:mark.reason,nameUnverifiedNote:mark.note}}:{})};
+            });
+            if(p.onMapHits)p.onMapHits(collectMapHits(children,{coordinate:node.point,zoom:instance.getZoom()}));
+            else setOverlap(children);
+          }
         },latest.current.hierarchyExpansion,latest.current.hierarchyOptions,latest.current.bottomInset))return;
         if(latest.current.onMapHits){
           const features=instance.queryRenderedFeatures([[event.point.x-3,event.point.y-3],[event.point.x+3,event.point.y+3]]),hits:MapHit[]=[];
@@ -323,7 +333,7 @@ export function MapView(props:MapViewProps){
   return <div className="rockexplorer-map" onPointerDown={touch.onPointerDown} onPointerMove={touch.onPointerMove} onPointerUp={touch.onPointerUp} onPointerCancel={touch.onPointerCancel}><MapCanvas containerRef={container} className={props.canvasClassName??''} aria-label={props.label??t('Climbing places map')}/>{props.tools}
     {props.onLocate?<div className="workspace-location-control"><LocationControl status={props.locationStatus} onClick={()=>{
       if(props.locationStatus==='DENIED'||props.locationStatus==='READY'&&centred.current){centred.current=false;props.onLocationOff?.();}else props.onLocate?.();}}/></div>:null}
-    {overlap.length?<section className="map-distance-panel" aria-label={t('Choose an object')}><strong>{t('Choose an object')}</strong>{overlap.map(hit=><Button key={hit.id} type="link" onClick={()=>{setOverlap([]);props.onSelect(hit.id);}}>{hit.name}</Button>)}<Button onClick={()=>setOverlap([])}>{t('Close')}</Button></section>:null}
+    {overlap.length?<section className="map-distance-panel" aria-label={t('Choose an object')}><strong>{t('Choose an object')}</strong>{overlap.map(hit=><Button key={hit.id} type="link" onClick={()=>{setOverlap([]);props.onSelect(hit.id);}}>{markedMapName(hit.name,hit.properties,t)}</Button>)}<Button onClick={()=>setOverlap([])}>{t('Close')}</Button></section>:null}
     {error?<Alert className="rockexplorer-map-message" type="warning" message={error} closable onClose={()=>setError('')}/>:null}
   </div>;
 }

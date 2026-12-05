@@ -2,6 +2,7 @@ import {useEffect,useState} from 'react';
 import {Button,Collapse,Space,Typography} from 'antd';
 import type {MapHit,MapHitCollection,MapHitKind} from './map/map-hits.js';
 import {useExplorerLanguage as useLanguage} from './ExplorerProvider.js';
+import {markedMapName} from './UnverifiedPresentation.js';
 const PAGE_SIZE=50;
 const CATEGORIES:readonly [MapHitKind,string][]=[
   ['PLACE','Places'],['CANDIDATE','Discovery candidates'],['APPROACH','Approach paths'],['PARKING','Parking'],
@@ -14,7 +15,7 @@ function HitCategory({hits,onSelect,onHighlight}:{hits:MapHit[];onSelect:(hit:Ma
   return <Space direction="vertical" style={{width:'100%'}}>
     {hits.slice(currentPage*PAGE_SIZE,(currentPage+1)*PAGE_SIZE).map(hit=><Button key={hit.key} className="map-hit-choice"
       onMouseEnter={()=>onHighlight(hit)} onMouseLeave={()=>onHighlight(undefined)} onFocus={()=>onHighlight(hit)} onBlur={()=>onHighlight(undefined)} onClick={()=>onSelect(hit)}>
-      <strong>{hit.name}</strong><span>{t(hit.objectType)}{hit.stage?` · ${t(hit.stage)}`:''}</span>{hit.context?<small>{hit.context}</small>:null}
+      <strong>{markedMapName(hit.name,hit.properties,t)}</strong><span>{t(hit.objectType)}{hit.stage?` · ${t(hit.stage)}`:''}</span>{hit.context?<small>{hit.context}</small>:null}
     </Button>)}
     {pages>1?<Space><Button disabled={currentPage===0} onClick={()=>setPage(value=>value-1)}>{t('Previous')}</Button><span>{currentPage+1} / {pages}</span>
       <Button disabled={currentPage+1>=pages} onClick={()=>setPage(value=>value+1)}>{t('Next')}</Button></Space>:null}

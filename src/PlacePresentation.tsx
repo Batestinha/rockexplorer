@@ -10,17 +10,20 @@ import {useExplorerLanguage} from './ExplorerProvider.js';
 import {CharacteristicTags} from './CharacteristicTags.js';
 import type {ComponentProps} from 'react';
 import {RECORD_SECTION_KEYS,type RecordSection} from './climbing/record-sections.js';
-import {UnverifiedTag} from './UnverifiedPresentation.js';
-import {fieldVerification,type Verification} from './climbing/unverified.js';
+import {MarkedCharacteristicTags,UnverifiedTag,unverifiedAccessibleName} from './UnverifiedPresentation.js';
+import {fieldVerification,type Verification,type VerificationEntry} from './climbing/unverified.js';
+import type {PendingClimbLine} from './climbing/line-presentation.js';
+import {ClimbLinePending} from './ClimbLineStatus.js';
 export function SectionNavigation({label,active,items,onChange}:{label:string;active:string;
  items:readonly {key:string;label:ReactNode}[];onChange:(key:string)=>void}){
  return <nav className="rockexplorer-sections" aria-label={label}>{items.map(item=><Button key={item.key} data-section={item.key}
   type={active===item.key?'primary':'text'} aria-current={active===item.key?'page':undefined} onClick={()=>onChange(item.key)}>{item.label}</Button>)}</nav>;
 }
-export function PlaceBreadcrumb({ancestors,current,onSelect}:{ancestors:readonly {placeId:string;name:string}[];current:string;onSelect:(id:string)=>void}){
+export function PlaceBreadcrumb({ancestors,current,onSelect}:{ancestors:readonly {placeId:string;name:string;unverified?:VerificationEntry|undefined}[];current:string;onSelect:(id:string)=>void}){
  const {t}=useExplorerLanguage();if(!ancestors.length)return null;
  return <nav className="rockexplorer-breadcrumb" aria-label={t('Place hierarchy')}><ol>{ancestors.map(a=><li key={a.placeId}>
-  <Button type="link" size="small" onClick={()=>onSelect(a.placeId)}>{a.name}</Button><ChevronRight size={14} aria-hidden="true"/>
+  <Button type="link" size="small" aria-label={unverifiedAccessibleName(a.name,a.unverified,t)} onClick={()=>onSelect(a.placeId)}>{a.name}</Button>
+  <UnverifiedTag entry={a.unverified}/><ChevronRight size={14} aria-hidden="true"/>
  </li>)}<li aria-current="page">{current}</li></ol></nav>;
 }
 /** One media surface in both apps. The available panel width, not the viewport,
@@ -44,7 +47,7 @@ export type ProblemDetailsProps={
  /** A roped climb's facts at a glance (ClimbRowFacts): protection, length, bolts, rope, gear, equipment condition. */
  facts?:ReactNode;
  menuActions?:readonly ProblemMenuAction[]|undefined;
- protectionStyle?:ProtectionStyle|undefined;
+ protectionStyle?:ProtectionStyle|undefined;linePendingReason?:string|undefined;pendingLines?:readonly PendingClimbLine[]|undefined;verification?:Verification|undefined;
 };
 /** A grade is never part of a problem's name: it stands after the name as a small rounded chip (user, 11-09). The same
  * chip style marks other short states in the shared UI, such as background work. */
@@ -54,19 +57,25 @@ export function GradeChip({grade}:{grade:string}){
 /** A problem listed with a topo. variantOfId names the main problem a variant (a sit or stand start, another finish)
  * belongs to: the viewer lists it right after that problem, and a variant with no line of its own says so. */
 export type TopoProblemDetails=ProblemDetailsProps&{id:string;variantOfId?:string|null|undefined};
-export function ProblemDetails({id,name,number,label,color,grade,description,characteristics,badges,actions,notice,onOpen,references,onReference,menuActions,protectionStyle,facts}:ProblemDetailsProps){
- const {t}=useExplorerLanguage();return <section className="rockexplorer-problem" aria-label={name} data-problem-id={id} data-numbered={Boolean(label??number)}>
-  <header>{label??number?<span className="rockexplorer-route-number" style={{borderColor:color??'var(--rd-border)'}}>{label??number}</span>:null}
+export function ProblemDetails({id,name,number,label,color,grade,description,characteristics,badges,actions,notice,onOpen,references,onReference,menuActions,protectionStyle,facts,linePendingReason,verification}:ProblemDetailsProps){
+ const {t}=useExplorerLanguage(),marks={verification},nameMark=fieldVerification(marks,'name')??
+   (name===label?fieldVerification(marks,'printedLabel'):undefined);
+ const accessible=unverifiedAccessibleName(name,nameMark,t);
+ return <section className="rockexplorer-problem" aria-label={accessible} data-problem-id={id} data-numbered={Boolean(label??number)}>
+  <header>{label??number?<><span className="rockexplorer-route-number" style={{borderColor:color??'var(--rd-border)'}}>{label??number}</span>
+    {label?<UnverifiedTag entry={fieldVerification(marks,'printedLabel')} subject={t('Printed number')}/>:null}</>:null}
    {protectionStyle!==undefined?<RopedSymbol protectionStyle={protectionStyle} size={32}/>:null}
-   <div className="rockexplorer-problem-title">{onOpen?<Button type="link" onClick={onOpen}>{name}</Button>:<strong>{name}</strong>}
-   {grade?<GradeChip grade={grade}/>:null}</div>
+   <div className="rockexplorer-problem-title">{onOpen?<Button type="link" aria-label={accessible} onClick={onOpen}>{name}</Button>:<strong>{name}</strong>}
+   <UnverifiedTag entry={nameMark} subject={t('Name')}/>{grade?<><GradeChip grade={grade}/><UnverifiedTag entry={fieldVerification(marks,'grade')} subject={t('Grade')}/></>:null}
+   <ClimbLinePending reason={linePendingReason}/><UnverifiedTag entry={fieldVerification(marks,'climb','rockId')} subject={t('Physical cliff placement')}/></div>
    {menuActions?.length?<Dropdown trigger={['click']} menu={{items:menuActions.map(({onSelect,...item})=>({...item,onClick:onSelect}))}}>
     <Button className="rockexplorer-problem-menu" type="text" aria-label={t('Actions for {name}',{name})} icon={<EllipsisVertical size={18}/>}/>
    </Dropdown>:null}</header>
   {description!==undefined||characteristics!==undefined||badges||notice||actions||facts?<div className="rockexplorer-problem-body">
    {badges?<div className="rockexplorer-problem-badges">{badges}</div>:null}
-   {description!==undefined?<Typography.Paragraph className="rockexplorer-problem-description">{description?<RecordDescription compact text={description} paragraph={value=><ProblemDescription value={value} references={references} onReference={onReference}/>}/>:t('Not recorded')}</Typography.Paragraph>:null}
-   {facts}{characteristics!==undefined?<CharacteristicTags values={characteristics}/>:null}{notice}
+   {description!==undefined?<><Typography.Paragraph className="rockexplorer-problem-description">{description?<RecordDescription compact text={description} paragraph={value=><ProblemDescription value={value} references={references} onReference={onReference}/>}/>:t('Not recorded')}</Typography.Paragraph>
+    {description?<UnverifiedTag entry={fieldVerification(marks,'description')} subject={t('Description')}/>:null}</>:null}
+   {facts}{characteristics!==undefined?<MarkedCharacteristicTags values={characteristics} verification={verification}/>:null}{notice}
    {actions?<div className="rockexplorer-problem-actions">{actions}</div>:null}
   </div>:null}
  </section>;

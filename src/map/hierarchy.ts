@@ -1,4 +1,5 @@
 import type {FacilityDetails} from '../climbing/facility.js';
+import type {VerificationEntry} from '../climbing/unverified.js';
 import type {DisciplineMix} from './discipline-mix.js';
 import {administrativeKeepOpen,collapseAdministrativeAreas,collapseOverlappingNodes,type MarkerFamily} from './marker-collapse.js';
 import type {AdministrativeAssignment} from './administrative-areas.js';
@@ -26,6 +27,7 @@ export type HierarchyPlace={placeId:string;parentPlaceId:string|null;name:string
   obsolete?:boolean|undefined;
   /** Its name is an unverified reading (details.unverifiedName): the label reads "<name> · Unverified". */
   unverifiedName?:boolean|undefined;
+  nameVerification?:VerificationEntry|undefined;
   /** Its country and region (useAdministrativePlaces): at far zooms the map collapses into these. */
   administrative?:AdministrativeAssignment|undefined};
 export type MapNodeV1={key:string;point:[number,number];bounds:[[number,number],[number,number]];containerBounds?:[[number,number],[number,number]];immediateMemberCount:number;underlyingPlaceCount:number;children:{key:string;placeId:string;name:string;kind:PlaceKind;point:[number,number];underlyingPlaceCount:number;family?:MarkerFamily}[];nextExpansionZoom:number|null}&({kind:'PLACE';placeId:string}|{kind:'COUNT_GROUP';

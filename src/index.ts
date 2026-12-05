@@ -68,6 +68,8 @@ export * from './RopedDetails.js';
 export * from './FacilityDetails.js';
 
 export {ClimbDeliveryDetails} from './ClimbDeliveryDetails.js';
+export {ClimbLinePending} from './ClimbLineStatus.js';
+export {climbPendingLines,climbLinePendingReason,pendingLinesForPhoto} from './climbing/line-presentation.js';
 export {IngestionDetails} from './IngestionDetails.js';
 
 export {DiscoveryProvenance} from './DiscoveryProvenance.js';

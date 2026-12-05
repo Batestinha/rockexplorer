@@ -16,6 +16,8 @@ export function hierarchyFeatures<T extends HierarchyPlace&{lifecycle:string}>(p
     type: "FeatureCollection",
     features: buildMapNodesV1(places, zoom,viewport,expansion,options).flatMap((node) => {
       const place = node.kind === "PLACE" ? byId.get(node.placeId) : undefined;
+      const named = place??(node.kind==='COUNT_GROUP'&&!node.area&&!isGymGroup(node)?
+        byId.get(groupFace(node)?.placeId??''):undefined);
       // Search areas are discovery context the applications draw themselves, except a guide's whereabouts, which the shared map marks.
       if (node.kind === "PLACE" && (!place||place.kind==='SEARCH_AREA'&&!place.sketch)) return [];
       return [{
@@ -33,7 +35,9 @@ export function hierarchyFeatures<T extends HierarchyPlace&{lifecycle:string}>(p
           sketch:Boolean(place?.sketch),
           veryRough:Boolean(place?.sketch&&place.veryRough),
           obsolete:Boolean(place?.obsolete),
-          unverified:Boolean(place?.unverifiedName),
+          unverified:Boolean(named?.unverifiedName||named?.nameVerification),
+          nameUnverifiedReason:named?.nameVerification?.reason,
+          nameUnverifiedNote:named?.nameVerification?.note,
         },
       }];
     }),

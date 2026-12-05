@@ -5,25 +5,54 @@ import {TopoCard,type TopoProblemDetails} from './PlacePresentation.js';
 import {useExplorerLanguage} from './ExplorerProvider.js';
 import {TopoPresentationSchema} from './model.js';
 import {mediaViews,type PublishedMedia} from './climbing/media-views.js';
+import {pendingLinesForPhoto,type PendingClimbLine} from './climbing/line-presentation.js';
+import {ClimbLinePending} from './ClimbLineStatus.js';
+
+/** A rendered derivative can already contain ink. Hiding only the legend is insufficient. */
+function mediaOriginal(item:PublishedMedia){
+  return item.publication?.originalSha256??item.imageView?.originalSha256??item.preparation?.originalSha256??
+    (item.kind==='PHOTO'?item.sha256??undefined:undefined);
+}
+export function topoMediaWithoutPendingLines<T extends PublishedMedia>(media:readonly T[],
+    pending:ReadonlyMap<string,readonly PendingClimbLine[]>,ownLines:readonly PendingClimbLine[]=[]){
+  if(!pending.size&&!ownLines.length)return media;
+  return media.filter(item=>{
+    if(item.kind==='PHOTO'&&!item.publication&&!item.presentation&&item.imageView?.role!=='PROCESSED')return true;
+    const original=mediaOriginal(item);
+    if(pendingLinesForPhoto(ownLines,original).length)return false;
+    const subjects=[...(item.problemIds??[]),...(item.publication?.expectedClimbIds??[]),
+      ...(item.presentation?.routes.map(route=>route.problemId)??[])];
+    return (subjects.length>0||!pending.size)&&subjects.every(subject=>!pendingLinesForPhoto(pending.get(subject)??[],original).length);
+  });
+}
 
 /** Identical publication, legend, disclosure and status in every application.
  * Adapters supply authorized URLs and explicit actions, never drawing geometry. */
-export function PublishedTopos<T extends PublishedMedia>({media,name,imageUrl,problems=[],presentations={},onClimb,actions}: {
+export function PublishedTopos<T extends PublishedMedia>({media,name,imageUrl,problems=[],presentations={},onClimb,actions,pendingLines=[]}: {
   media:readonly T[];name:string;imageUrl:(media:T)=>string|undefined;problems?:readonly TopoProblemDetails[]|undefined;
   presentations?:Readonly<Record<string,unknown>>|undefined;onClimb?:((id:string)=>void)|undefined;
-  actions?:((media:T)=>ReactNode)|undefined;
+  actions?:((media:T)=>ReactNode)|undefined;pendingLines?:readonly PendingClimbLine[]|undefined;
 }){
   const {t}=useExplorerLanguage();
-  return <div className="rockexplorer-published-topos">{mediaViews(media).map(view=>{
+  const pending=new Map(problems.flatMap(problem=>problem.pendingLines?.length?[[problem.id,problem.pendingLines] as const]:[]));
+  const safe=media.map(item=>{
+    const parsed=TopoPresentationSchema.safeParse(presentations[item.id]);
+    return parsed.success?{...item,presentation:parsed.data}:item;
+  });
+  return <div className="rockexplorer-published-topos">{[...new Set(pendingLines.map(line=>line.reason))].map(reason=><ClimbLinePending key={reason} reason={reason} expanded/>)}
+    {mediaViews(topoMediaWithoutPendingLines(safe,pending,pendingLines)).map(view=>{
     const primary=view.processed??view.original!;
     const parsed=TopoPresentationSchema.safeParse(presentations[primary.id]??primary.presentation);
     const presentation=primary.publication&&parsed.success?parsed.data:undefined;
     const bound=new Set(primary.publication?.expectedClimbIds??view.members.flatMap(m=>m.problemIds??[]));
-    const rows=problems.filter(p=>bound.has(p.id));
+    const rows=problems.filter(p=>bound.has(p.id)).map(row=>({...row,linePendingReason:
+      pendingLinesForPhoto(row.pendingLines??[],view.key).map(line=>line.reason).join(' · ')||undefined}));
+    const viewReasons=pendingLinesForPhoto(pendingLines,view.key).map(line=>line.reason);
     const original=view.processed&&view.original?<TopoViewer url={imageUrl(view.original)} alt={`${name} · ${t('Original topo')}`}/>:undefined;
     return <TopoCard key={view.key} attribution={primary.attribution} original={original}
       actions={actions?.(primary)} preview={<>
         {view.pending?<Alert type={view.failed?'warning':'info'} message={t(view.failed?'Topo processing failed':'Original topo · processing incomplete')}/>:null}
+        {[...new Set(viewReasons)].map(reason=><ClimbLinePending key={reason} reason={reason}/>)}
         <TopoViewer url={imageUrl(primary)} alt={`${name} · ${t('Topo')}`} presentation={presentation} problems={rows} {...(onClimb?{onProblem:onClimb}:{})}/>
       </>}/>;
   })}</div>;
