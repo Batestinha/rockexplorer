@@ -17,6 +17,11 @@ const RuntimeOverlays = [
     ...Package('contracts'), 'services/api/package.json', 'services/api/dist', 'services/api/guidebook-map', 'services/api/assets',
     Core, 'node_modules/@topomare/geography-client', 'node_modules/pmtiles', 'node_modules/fflate',
   ]},
+  {app: 'rockdb', role: 'rockdb-operator', paths: [
+    ...Package('contracts'), Core, ['operator-dist', 'operator'],
+    ['ops/images/migrate-and-verify.mjs', 'operator/migrate-and-verify.mjs'],
+    'db/migrations', 'ops/operator/package.json',
+  ]},
   {app: 'rockdev', role: 'rockdev-api', paths: [
     ...Package('contracts'), ...Package('map-delivery'), 'services/api/package.json', 'services/api/dist',
     Core, 'node_modules/@mapbox', 'node_modules/pbf', 'node_modules/@topomare/geography-contracts',
