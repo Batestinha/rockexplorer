@@ -266,3 +266,16 @@ App-owned displays must use the same helper:
 - APPROACH and PARKING `name` and `description` are markable (032a79's question); their geometry and links are not.
 - The markable field list is FROZEN after ingestion quality's census, with `climb[locationHint]` added under the
   whereabouts condition, and a whole-text `description` mark in v1.
+
+### Dependent source-grade presentations (consumer-first extension)
+
+A mark on the source grade follows the same literal when it is shown in a
+child list, a pitch list, or its grade conversion. A legacy compact topo
+presentation (without a mark field) suppresses the uncertain grade, while
+the complete structured owner view retains it alongside its mark. Community
+consensus/provisional community ratings are independent; when the old source
+baseline is displayed separately, the exact source mark belongs with that
+baseline, not the independent result. Derived route aggregates continue to
+exclude uncertain pitch inputs. This is reader-only behavior; public marked
+grade deliveries still require their own exact trusted writer contract and
+independent private first positive plus adverse qualification.

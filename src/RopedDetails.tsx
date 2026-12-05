@@ -41,7 +41,7 @@ export function RopedDetails({item,related=[],onSelect,section='all'}:{item:Item
   {fields.length?<Descriptions size="small" column={1} items={fields}/>:null}
   {conversion?<p><Typography.Text type="secondary">{t('Source grade')}: {statedGradeText(conversion.source,t)}
     {conversion.status==='CONVERTED'?` · ${t('Approximate French equivalent')}: ${conversion.french?.value}`:conversion.status==='UNRESOLVED'?` · ${t('Conversion unavailable')}`:''}
-  </Typography.Text></p>:null}
+  </Typography.Text><UnverifiedTag entry={fieldVerification({verification},'grade')} subject={t('Source grade')}/></p>:null}
   {roped?.equipmentObservations.length?<><Typography.Title level={5}>{t('Equipment observations')} {mark('roped','equipmentObservations')}</Typography.Title>
     <ul>{roped.equipmentObservations.map((o,i)=><li key={i}><time dateTime={o.observedAt}>{o.observedAt.slice(0,10)}</time> — {o.note}</li>)}</ul></>:null}
   {route?<>
@@ -52,7 +52,7 @@ export function RopedDetails({item,related=[],onSelect,section='all'}:{item:Item
     <ol>{route.pitchIds.map((id,index)=>{const pitch=byId.get(id);return <li key={id}>
       {pitch?<RopedSymbol protectionStyle={(pitch.details.roped as {protectionStyle?:unknown}|undefined)?.protectionStyle} size={32}/>:null}
       {onSelect?<Button type="link" onClick={()=>onSelect(id)}>{pitch?.name??`${t('Pitch')} ${index+1}`}</Button>:pitch?.name??`${t('Pitch')} ${index+1}`}
-      {typeof pitch?.details.gradeValue==='string'?<Tag>{pitch.details.gradeValue}</Tag>:null}
+      {typeof pitch?.details.gradeValue==='string'?<><Tag>{pitch.details.gradeValue}</Tag><UnverifiedTag entry={fieldVerification({verification:VerificationSchema.safeParse(pitch.details.verification).data},'grade')} subject={t('Grade')}/></>:null}
       {pitch?.details.roped?<span>{metres((pitch.details.roped as {lengthMetres?:unknown}).lengthMetres)}</span>:null}
     </li>;})}</ol>
     {route.belays.length?<><Typography.Title level={5}>{t('Belays')}</Typography.Title><ul>{route.belays.map(b=><li key={b.id}>

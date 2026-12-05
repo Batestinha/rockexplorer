@@ -32,6 +32,10 @@ describe('shared climbing explorer',()=>{
         routes:[{problemId:'problem',number:3,color:'#ffffff',labelDrawn:true,name:'Stale provider name',grade:'FONT 4'}]}}];
     const index=new ClimbingExplorerIndex(records.map(record=>({record,updatedAt:'2026-11-05T00:00:00.000Z'})),aliases,'8');
     expect(index.item('boulder')!.details.topoPresentations).toMatchObject({drawing:{routes:[{number:3,name:'Current name',grade:'FONT 6A'}]}});
+    problem.verification={unverified:[{field:'grade',reason:'DOUBTFUL',sourceIds:['source'],since:'2026-12-05T00:00:00Z'}]};
+    const marked=new ClimbingExplorerIndex(records.map(record=>({record,updatedAt:'2026-11-05T00:00:00.000Z'})),aliases,'9');
+    expect(marked.item('boulder')!.details.topoPresentations).toMatchObject({drawing:{routes:[{number:3,name:'Current name',grade:null}]}});
+    expect(marked.item('problem')!.details).toMatchObject({gradeValue:'6A',verification:problem.verification});
   });
   it('shows the guide\'s printed number and a grade without a stated system as its value alone',()=>{
     const {records,aliases}=fixture(),boulder=records.find(r=>r.id==='boulder')!,problem=records.find(r=>r.id==='problem')!;

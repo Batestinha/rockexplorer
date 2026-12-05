@@ -131,7 +131,7 @@ export function RecordDetails({view,section,imageUrl,onSelect,onRoute,onHighligh
   const topos=topoMediaWithoutPendingLines(recordTopos(view),childPending,ownLines);
   // A route's length, protection and pitches stand with its topo; without one, in Details. A cliff's facts are details.
   const ropedFactsInTopo=climb&&shownKeys.has('climbing');
-  const roped=<RopedDetails item={item} related={view.children.map(c=>({id:c.id,kind:c.kind,name:c.name,details:{roped:c.roped,gradeValue:c.grade}}))} {...(onSelect?{onSelect}:{})} section="climbing"/>;
+  const roped=<RopedDetails item={item} related={view.children.map(c=>({id:c.id,kind:c.kind,name:c.name,details:{roped:c.roped,gradeValue:c.grade,verification:c.verification}}))} {...(onSelect?{onSelect}:{})} section="climbing"/>;
   const climbFacts=<>{r.description?<><RecordDescription className="rockexplorer-record-description" text={r.description}/>
       <UnverifiedTag entry={fieldVerification(r,'description')} subject={t('Description')}/></>:null}
     {(()=>{const values=parseCharacteristicValues(r.characteristics).filter(v=>CLIMBING_CHARACTERISTICS.includes(v.key));

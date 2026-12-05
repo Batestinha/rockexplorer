@@ -359,7 +359,7 @@ export class ClimbingExplorerIndex{
         photoId:r.presentation.photoId,documentId:r.presentation.documentId,numberingPending:r.presentation.numberingPending}:{}),
       topoPresentations:Object.fromEntries(resolvedMedia.flatMap(m=>m.presentation?[[m.id,{...m.presentation,
         routes:m.presentation.routes.map(route=>{const problem=this.records.get(route.problemId);return {...route,
-          name:problem?.name??null,grade:problem?.grade?shownGrade(problem.grade):null};})}]]:[])),
+          name:fieldVerification(problem,'name')?null:problem?.name??null,grade:!fieldVerification(problem,'grade')&&problem?.grade?shownGrade(problem.grade):null};})}]]:[])),
       ...(isClimb(r.kind)&&(r.presentation?.documentId||topo)?{topoId:r.presentation?.documentId??topo?.media.id,
         ...(topo?{number:topo.route.number,...(topo.route.label!==undefined?{label:topo.route.label}:{})}:{})}:{}),
     };
