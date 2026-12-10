@@ -49,9 +49,9 @@ export function RopedDetails({item,related=[],onSelect,section='all'}:{item:Item
     {route.pitchIds.length>0||(route.statedPitchCount??1)>1?<Space wrap><Typography.Title level={5} style={{margin:0}}>{t('Pitches')}</Typography.Title>
       {typeof item.details.pitchCount==='number'?<Tag>{item.details.pitchCount}</Tag>:null}
       {!route.pitchSequenceComplete?<Tag>{t('Pitch sequence incomplete')}</Tag>:null}</Space>:null}
-    <ol>{route.pitchIds.map((id,index)=>{const pitch=byId.get(id);return <li key={id}>
+    <ol>{route.pitchIds.map((id,index)=>{const pitch=byId.get(id),label=pitch?.name.trim()||`${t('Pitch')} ${index+1}`;return <li key={id}>
       {pitch?<RopedSymbol protectionStyle={(pitch.details.roped as {protectionStyle?:unknown}|undefined)?.protectionStyle} size={32}/>:null}
-      {onSelect?<Button type="link" onClick={()=>onSelect(id)}>{pitch?.name??`${t('Pitch')} ${index+1}`}</Button>:pitch?.name??`${t('Pitch')} ${index+1}`}
+      {onSelect?<Button type="link" onClick={()=>onSelect(id)}>{label}</Button>:label}
       {typeof pitch?.details.gradeValue==='string'?<><Tag>{pitch.details.gradeValue}</Tag><UnverifiedTag entry={fieldVerification({verification:VerificationSchema.safeParse(pitch.details.verification).data},'grade')} subject={t('Grade')}/></>:null}
       {pitch?.details.roped?<span>{metres((pitch.details.roped as {lengthMetres?:unknown}).lengthMetres)}</span>:null}
     </li>;})}</ol>

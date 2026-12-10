@@ -44,6 +44,8 @@ describe('recorded protection artwork',()=>{
     const html=renderToStaticMarkup(<RopedDetails item={item} related={related}/>);
     expect(html).toContain('data-artwork="SPORT_ROUTE"');expect(html).toContain('Sport');
     expect(html).toContain('data-artwork="TRAD_ROUTE"');expect(html).toContain('Gear pitch');
+    const unnamed=renderToStaticMarkup(<RopedDetails item={item} related={[{...related[0]!,name:''}]} onSelect={()=>{}}/>);
+    expect(unnamed).toMatch(/<button[^>]*>\s*<span>Pitch 1<\/span>\s*<\/button>/u);
     expect(renderToStaticMarkup(<RopedDetails item={{...item,details:{roped:{...emptyRopedClimb()}}}}/>)).toContain('Not recorded');
   });
 });
