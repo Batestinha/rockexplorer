@@ -57,8 +57,11 @@ async function ownerFixture(sharp,marked=false,pendingAssessments=false){
   const topo={...common,id:id(8),assetId:id(8),versionId:id(9),kind:'TOPO',sha256:hash(processed),byteSize:processed.length,publication:{
     contract:'rocksuite.topo-publication.v2',renderer:'rocksuite.topo-renderer.v2',viewId:photo.id,revisionId:id(9),imageSha256:hash(processed),
     photoSha256:hash(original),originalSha256:hash(original),preparationEvidenceId:null,verificationEvidenceId:id(10),expectedClimbIds:lines.map(l=>l.id),routes}};
+  // The pending-assessment journey keeps the detail sheet open while it reads
+  // the map. Its known positive control belongs above the mobile sheet.
+  const hostPoint=[-9.09,pendingAssessments?38.44085:38.44];
   records.push(record(host,'BOULDER','Fixture boulder',id(3),{media:[photo,{...photo,id:id(11),assetId:id(11)},topo],
-    spatial:{point:{type:'Point',coordinates:[-9.09,38.44]},precision:'PRECISE',horizontalUncertaintyMetres:2,evidenceIds:[],footprint:null}}));
+    spatial:{point:{type:'Point',coordinates:hostPoint},precision:'PRECISE',horizontalUncertaintyMetres:2,evidenceIds:[],footprint:null}}));
   for(const line of lines)records.push(record(line.id,line.kind,line.name,host,{grade:{system:line.kind==='PROBLEM'?'Font':'French',value:line.grade},
     climb:{schemaVersion:1,ownership:'ROCK',rockId:host,sectorId:id(3),areaId:id(2),regionId:id(1),routeId:null,omissions:[],drawings:[]}}));
   if(marked){
@@ -228,16 +231,18 @@ export async function exerciseMarkedRecordContract({page,app,base,sharp,pendingA
     assert.equal(fixture.index.item(cliff).geometry,null);
     assert.equal(fixture.index.item(route).geometry,null);
     const map=await page.evaluateHandle(findMountedAccessMap,'rockdev-places');
-    let verified=false;
+    let verified=false,observed;
     for(let attempt=0;attempt<24&&!verified;attempt++){
-      verified=await map.evaluate(async (mounted,{cliff,route,host})=>{
+      observed=await map.evaluate(async (mounted,{cliff,route,host})=>{
         const data=await mounted.getSource('rockdev-places')?.getData(),features=data?.features??[];
-        return features.some(f=>f.properties?.id===host&&f.geometry.type==='Point')&&
-               !features.some(f=>f.properties?.id===cliff||f.properties?.id===route);
+        return {host:features.some(f=>f.properties?.id===host&&f.geometry.type==='Point'),
+          cliff:features.some(f=>f.properties?.id===cliff),route:features.some(f=>f.properties?.id===route),
+          zoom:mounted.getZoom(),centre:mounted.getCenter().toArray(),features:features.length};
       },{cliff,route,host});
+      verified=observed.host&&!observed.cliff&&!observed.route;
       if(!verified)await new Promise(resolve=>setTimeout(resolve,500));
     }
-    await map.dispose();assert.ok(verified,'no invented cliff or route pin; existing rock remains mapped');
+    await map.dispose();assert.ok(verified,'no invented cliff or route pin and mapped fixture boulder '+JSON.stringify(observed));
     await panel.getByRole('navigation',{name:'Place hierarchy'}).getByRole('button',{name:/Verified named unlocated cliff/}).click();
     await cliffDetail.waitFor();
     await cliffDetail.getByRole('button',{name:'Fixture adjacent route'}).first().click();
