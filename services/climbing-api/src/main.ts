@@ -57,8 +57,11 @@ try{
   // An idle connection the database ends (a restart, an administrator command) is dropped from the pool and logged;
   // without a listener the pool's 'error' event ends the whole process (11-09, owner DB recreation).
   pool.on('error',error=>console.error(JSON.stringify({event:'climbing-database-idle-connection-lost',reason:error.message.slice(0,200)})));
+  const guideOccurrences=process.env.CLIMBING_GUIDE_OCCURRENCES==='on';
   const ready=async()=>{const version=(await pool!.query('SELECT max(version)::int version FROM climbing.migrations')).rows[0]?.version;
-    if(version!==26)throw Error('Climbing migration mismatch');
+    if(version!==26||guideOccurrences){
+      if(version!==27)throw Error('Climbing migration mismatch');
+    }
     await pool!.query('SELECT postgis_version()');};await ready();
   const certPath=process.env.CLIMBING_TLS_CERT_FILE;if(!certPath||!isAbsolute(certPath))throw Error('Missing TLS certificate');
   const tls={key:await privateFile('CLIMBING_TLS_KEY_FILE'),cert:await readFile(certPath,'utf8')};
@@ -93,7 +96,7 @@ try{
       new ApproachLedgerVerification(evidenceLedger,approachNetwork),{unverifiedReadings:unverifiedReadingsEnabled(process.env),sketchParkings,guideDrawings:guideDrawingsEnabled(process.env),documentaryPhotos:documentaryPhotosEnabled(process.env),approachPassages,approachRocks,
         pendingSourceLines:partialPublicationEnabled(process.env,'CLIMBING_PENDING_SOURCE_LINES'),
         pendingSourceAssessments:partialPublicationEnabled(process.env,'CLIMBING_PENDING_SOURCE_ASSESSMENTS'),
-        guideOccurrences:process.env.CLIMBING_GUIDE_OCCURRENCES==='on',
+        guideOccurrences,
         markedCliffPlacement:partialPublicationEnabled(process.env,'CLIMBING_MARKED_CLIFF_PLACEMENT'),
         markedPublicReview}),
     // Rockingest-fed gyms: the producer seals each venue on its climb seal endpoint; sources are retained archive copies.
