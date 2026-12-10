@@ -1,4 +1,4 @@
-import {type ClimbingRecord,type RecordFields} from './model.js';
+import {guideRockWithoutSector,type ClimbingRecord,type RecordFields} from './model.js';
 import {CoreConflict,canonicalValue,type RecordState} from './record-state.js';
 import {isClimb} from './roped-model.js';
 import {pointReachesSector} from '../map/approach-clip.js';
@@ -72,6 +72,7 @@ export function completePhysicalHierarchy(input:ReadonlyMap<string,RecordState>,
   };
   for(const {record} of input.values()){
     if(!['BOULDER','CLIFF'].includes(record.kind))continue;
+    if(!record.parentId&&guideRockWithoutSector(record))continue;
     const parent=lookup(record.parentId);if(parent?.kind==='SECTOR')continue;
     patch(record.id,{parentId:sectorFor(record,parent)});
   }
@@ -85,6 +86,10 @@ export function completePhysicalHierarchy(input:ReadonlyMap<string,RecordState>,
     const rock=lookup(declared?.rockId??(parent&&['BOULDER','CLIFF'].includes(parent.kind)?parent.id:route?.climb?.rockId??null));
     if(rock&&!['BOULDER','CLIFF'].includes(rock.kind))throw new CoreConflict('DELIVERY_CONFLICT','A climb rock must be a physical rock');
     const supportedSector=lookup(rock?.parentId??declared?.sectorId??route?.climb?.sectorId??(parent&&['SECTOR','AREA','REGION'].includes(parent.kind)?parent.id:null));
+    if(rock&&!supportedSector&&guideRockWithoutSector(rock)){
+      guideOnly.add(record.id);
+      continue;
+    }
     if(!rock&&!parent&&!supportedSector&&declared&&!declared.ownership&&
        record.sources.some(source=>source.citations?.some(c=>['guide_entry','subject_relation','source_whereabouts'].includes(c.field)))){
       guideOnly.add(record.id);

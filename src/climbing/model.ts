@@ -106,6 +106,11 @@ export const SourceReferenceSchema=z.object({sourceId:RecordIdSchema,subjectId:R
   citations:z.array(GuideCitationSchema).max(512).optional(),
   gaps:z.array(z.object({field:z.string().min(1).max(128),
     state:z.enum(['UNKNOWN','PENDING','FAILED','CONFLICT'])}).strict()).max(128).optional()}).strict();
+/** A documented rock can have a source identity while its containing sector remains unresolved. */
+export function guideRockWithoutSector(record:{sources:z.infer<typeof SourceReferenceSchema>[]}){
+  return record.sources.some(s=>s.gaps?.some(g=>g.field==='sector')&&
+    s.citations?.some(c=>Boolean(c.quote)&&['name','source_name','source_label'].includes(c.field)));
+}
 export const SpatialEvidenceSchema=z.object({
   point:PointSchema.nullable(),footprint:FootprintSchema.nullable(),
   horizontalUncertaintyMetres:z.number().finite().nonnegative().max(20_000_000).nullable(),
@@ -416,7 +421,8 @@ export function assertClimbingGraph(records:readonly ClimbingRecord[]):void{
       if(record.parentId)requireKind(record.parentId,PARENT_KINDS[record.kind],record,'parentId');
     }
     if(record.kind==='BOULDER'||record.kind==='CLIFF'){
-      if(!record.parentId&&!record.parentOmission)throw Error('An unknown rock sector requires an explicit omission');
+      const guideSectorGap=!record.parentId&&guideRockWithoutSector(record);
+      if(!record.parentId&&!record.parentOmission&&!guideSectorGap)throw Error('An unknown rock sector requires an explicit omission');
       let ancestor=record.parentId?requireKind(record.parentId,['SECTOR'],record,'parentId'):undefined;
       const seen=new Set([record.id]);let area=false,region=false;
       while(ancestor){
@@ -426,7 +432,7 @@ export function assertClimbingGraph(records:readonly ClimbingRecord[]):void{
         if(!ancestor.parentId){if(ancestor.parentOmission)break;else if(ancestor.kind!=='REGION')throw Error('Unexplained missing ancestor');break;}
         ancestor=requireKind(ancestor.parentId,PARENT_KINDS[ancestor.kind],ancestor,'parentId');
       }
-      if((!area||!region)&&!record.parentOmission&&!ancestor?.parentOmission)throw Error('A rock needs its known ancestry or explicit omissions');
+      if((!area||!region)&&!guideSectorGap&&!record.parentOmission&&!ancestor?.parentOmission)throw Error('A rock needs its known ancestry or explicit omissions');
     }
     if(record.stage==='ARCHIVED'){
       for(const id of [record.parentId,record.sectorId,record.parkingId,...record.sectorIds,...record.segmentIds,...record.route?.pitchIds??[],...characteristicReferences(record),...(record.route?routePathReferences(record.route):[]),...record.media.flatMap(m=>m.problemIds)])
