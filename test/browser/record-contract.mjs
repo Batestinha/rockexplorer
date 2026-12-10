@@ -57,9 +57,9 @@ async function ownerFixture(sharp,marked=false,pendingAssessments=false){
   const topo={...common,id:id(8),assetId:id(8),versionId:id(9),kind:'TOPO',sha256:hash(processed),byteSize:processed.length,publication:{
     contract:'rocksuite.topo-publication.v2',renderer:'rocksuite.topo-renderer.v2',viewId:photo.id,revisionId:id(9),imageSha256:hash(processed),
     photoSha256:hash(original),originalSha256:hash(original),preparationEvidenceId:null,verificationEvidenceId:id(10),expectedClimbIds:lines.map(l=>l.id),routes}};
-  // The pending-assessment journey keeps the detail sheet open while it reads
-  // the map. Its known positive control belongs above the mobile sheet.
-  const hostPoint=[-9.09,pendingAssessments?38.44085:38.44];
+  // The pending route opens with the cited parking in view. Keep the known
+  // positive control in that viewport, above the mobile detail sheet.
+  const hostPoint=pendingAssessments?[-9.0928,38.44025]:[-9.09,38.44];
   records.push(record(host,'BOULDER','Fixture boulder',id(3),{media:[photo,{...photo,id:id(11),assetId:id(11)},topo],
     spatial:{point:{type:'Point',coordinates:hostPoint},precision:'PRECISE',horizontalUncertaintyMetres:2,evidenceIds:[],footprint:null}}));
   for(const line of lines)records.push(record(line.id,line.kind,line.name,host,{grade:{system:line.kind==='PROBLEM'?'Font':'French',value:line.grade},
