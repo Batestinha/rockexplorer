@@ -108,8 +108,9 @@ function onTopo(media:Readonly<RecordViewV2['media']>,id:string){
   return media.some(m=>m.problemIds.includes(id)||m.publication?.expectedClimbIds.includes(id)||m.presentation?.routes.some(route=>route.problemId===id));
 }
 
-export function RecordDetails({view,section,imageUrl,onSelect,onRoute,onHighlight,actions,content}:{view:RecordViewV2;section?:string|undefined;
+export function RecordDetails({view,section,imageUrl,guideOriginalPath,onSelect,onRoute,onHighlight,actions,content}:{view:RecordViewV2;section?:string|undefined;
   imageUrl:(media:ClimbingRecord['media'][number])=>string|undefined;
+  guideOriginalPath?:string|undefined;
   onSelect?:((id:string)=>void)|undefined;onRoute?:((coordinate:[number,number])=>void)|undefined;
   /** A child place under the pointer or focus in the places section (the map highlights it). */
   onHighlight?:((place:{placeId:string;name:string;kind:string}|undefined)=>void)|undefined;
@@ -159,7 +160,7 @@ export function RecordDetails({view,section,imageUrl,onSelect,onRoute,onHighligh
   return <section className="rockexplorer-record-details" data-record-id={r.id} data-section={active} data-obsolete={r.obsolete?'true':undefined}>
     <ObsoleteNotice record={r}/><UnverifiedSummary record={r}/>
     {active==='climbing'?<>
-      {r.climb?<ClimbDeliveryDetails name={r.name} nameKnown={Boolean(r.name)} details={r.climb} media={topos} verification={r.verification}
+      {r.climb?<ClimbDeliveryDetails name={r.name} nameKnown={Boolean(r.name)} details={r.climb} media={topos} sources={r.sources} verification={r.verification}
         locationKnown={Boolean(r.spatial.point&&['PRECISE','APPROXIMATE'].includes(r.spatial.precision))}
         lineKnown={view.media.some(m=>m.publication?.expectedClimbIds.includes(r.id))}
         imageUrl={photo=>{const m=view.media.find(m=>m.id===photo.id&&m.sha256===photo.sha256);return m?imageUrl(m):undefined;}}/>:
@@ -229,7 +230,23 @@ export function RecordDetails({view,section,imageUrl,onSelect,onRoute,onHighligh
       {view.possibleDuplicates.length?<Alert type="info" message={t('Possible duplicate')} description={view.possibleDuplicates.map(other=><Button key={other.id} onClick={()=>onSelect?.(other.id)}>{other.name||t('Compare record')}</Button>)}/>:null}
       <DiscoveryProvenance origins={r.discoveryOrigins}/>
       <IngestionDetails container={r.container} classification={r.approachClassification} topos={view.media.flatMap(m=>m.preparation?[m.preparation]:[])}/>
-      {r.sources.map(s=><p key={s.sourceId+':'+s.subjectId}>{s.url?<a href={s.url} rel="noreferrer" target="_blank">{s.title??s.url}</a>:s.title}</p>)}
+      {r.sources.map(s=><section key={s.sourceId+':'+s.subjectId} aria-label={t('Source document')}>
+        {s.url?<p><a href={s.url} rel="noreferrer" target="_blank">{s.title??s.url}</a></p>:s.title&&<p>{s.title}</p>}
+        {s.citations?.map((c,i)=><details key={i} data-guide-citation>
+          <summary>{t(c.field)}{c.quote?' · '+c.quote:''}</summary>
+          {guideOriginalPath&&<p><a data-source-url={c.url} data-source-sha256={c.sha256}
+            href={guideOriginalPath+'?'+new URLSearchParams({id:r.id,documentId:c.documentId,sha256:c.sha256})+
+            (c.page?'#page='+c.page:'')} target="_blank" rel="noreferrer">{t('Open archived original')}</a></p>}
+          {c.url&&<a href={c.url} rel="noreferrer" target="_blank">{c.url}</a>}
+          {c.page&&<p>{t('Page')} {c.page}</p>}
+          {c.path&&<p><code>{c.path}</code></p>}
+          {c.qualifier&&<blockquote>{c.qualifier.text}</blockquote>}
+          {c.region&&<p>{t('Image region')} {Object.values(c.region).join(', ')}</p>}
+          <p>SHA-256 <code>{c.sha256}</code></p>
+        </details>)}
+        {s.gaps?.map(gap=><p key={gap.field}>{t(gap.field)} · {t(gap.state)}</p>)}
+      </section>)}
+      {view.acceptedGuideRevisions?.map(rev=><p key={rev.revisionId}>{t('Accepted guide revision')} {rev.revision} · <code>{rev.revisionId}</code></p>)}
       {r.climb?.locationHint?<p>{r.climb.locationHint.description} <UnverifiedTag entry={fieldVerification(r,'climb','locationHint')}/></p>:null}
       {(()=>{const shown=approachDisplayCharacteristics(r);return <ClimbingInformation kind={r.kind} characteristics={shown.characteristics} computed={shown.computed}
         information={r.information} sources={r.sources} section="sources" verification={r.verification}/>;})()}

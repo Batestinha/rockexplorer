@@ -228,6 +228,19 @@ export class ClimbingStore{
     const index=await this.explorer(visibilities),geometry=new PostgisGroupingGeometry(this.pool);
     return parentCandidates(index,raw,(records,point)=>geometry.parentMeasurements(records,point));
   }
+  async acceptedGuideRevisions(record:ClimbingRecord){
+    const sources=record.sources.map(s=>s.sourceId).filter(id=>/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/iu.test(id));
+    if(!sources.length)return [];
+    // Both reads describe the same public record revision. An owner update during a detail
+    // read must never attach another revision's receipt to the fields already in the view.
+    const rows=await this.pool.query(`SELECT h.source_id,h.revision_id,h.revision
+      FROM climbing.records r LEFT JOIN climbing.climb_heads h ON h.climb_id=r.id
+        AND h.source_id=ANY($3::uuid[]) AND h.operation='UPSERT'
+      WHERE r.id=$1 AND (r.state->'record'->>'revision')::bigint=$2 ORDER BY h.source_id`,
+      [record.id,record.revision,sources]);
+    if(!rows.rowCount)throw new CoreConflict('SOURCE_REVISION_CONFLICT','Climb changed during guide revision lookup');
+    return rows.rows.filter(r=>r.revision_id).map(r=>({sourceId:String(r.source_id),revisionId:String(r.revision_id),revision:Number(r.revision)}));
+  }
   async sourceReview(id:string,visibilities:readonly Visibility[]){
     const evidence=await this.evidence(id,visibilities,true);
     const row=(await this.pool.query(`SELECT state FROM climbing.records WHERE id=$2 AND ${visible(true)}`,[visibilities,evidence.id])).rows[0];

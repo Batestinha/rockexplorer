@@ -30,12 +30,12 @@ const Uuid=z.string().uuid();
  * at either end ([stub] + mapped path + [stub]); rules 7 only relaxes rules 6. */
 // Rules 8 (2026-12-05): only the cited pending-line and conservative marked-placement exceptions below.
 /** Rules 9: source assessments may be explicitly pending over a complete named-sector inventory. */
-export const CLIMB_RULES_VERSION=9;
-export const ACCEPTED_CLIMB_RULES:readonly number[]=[5,6,7,8,9];
+export const CLIMB_RULES_VERSION=10;
+export const ACCEPTED_CLIMB_RULES:readonly number[]=[5,6,7,8,9,10];
 export const ClimbDeliveryCapabilitiesSchema=z.object({
-  contract:z.literal('rocksuite.climb-delivery-capabilities.v1'),rulesVersion:z.union([z.literal(8),z.literal(CLIMB_RULES_VERSION)]),
+  contract:z.literal('rocksuite.climb-delivery-capabilities.v1'),rulesVersion:z.union([z.literal(8),z.literal(9),z.literal(CLIMB_RULES_VERSION)]),
   pendingSourceLines:z.boolean(),markedCliffPlacement:z.boolean(),markedPublicReview:z.boolean(),
-  pendingSourceAssessments:z.boolean().optional(),
+  pendingSourceAssessments:z.boolean().optional(),guideOccurrences:z.boolean().optional(),
 }).strict();
 export type ClimbDeliveryCapabilities=z.infer<typeof ClimbDeliveryCapabilitiesSchema>;
 export const RockSuiteRecordSchema=z.object({id:RecordIdSchema,revision:z.number().int().positive().safe(),
@@ -73,7 +73,7 @@ export function protectedClimbContext(states:ReadonlyMap<string,RecordState>,sou
   return protectedIds;
 }
 export const ClimbAssemblySchema=z.object({id:Uuid,recipe:z.string().min(1).max(200),dependencySha256:Sha,
-  rulesVersion:z.union([z.literal(2),z.literal(3),z.literal(4),z.literal(5),z.literal(6),z.literal(7),z.literal(8),z.literal(9)]).optional(),
+  rulesVersion:z.union([z.literal(2),z.literal(3),z.literal(4),z.literal(5),z.literal(6),z.literal(7),z.literal(8),z.literal(9),z.literal(10)]).optional(),
   completedAt:z.string().datetime({offset:true}),assessmentIds:z.array(Uuid).max(4096),
   /** REQUIRED: this delivery still needs a person, so the owner stores it pending in Rockdev.
    * SETTLED or absent: machine-clean, stored accepted and public. Old producers omit it and stay public. */
@@ -297,6 +297,29 @@ export function validateCurrentClimbDelivery(raw:unknown):RockSuiteClimbDelivery
   require(ACCEPTED_CLIMB_RULES.includes(delivery.assembly.rulesVersion??0),'climb_preparation_rules_required');
   const records=new Map(delivery.records.map(r=>[r.id,r.fields]));
   const climb=records.get(delivery.climbId)!,details=climb.climb!;
+  const occurrence=delivery.assembly.rulesVersion===10;
+  if(occurrence){
+    for(const input of delivery.records){
+      if(input.referenceRevision!==undefined)continue;
+      for(const source of input.fields.sources){
+        const cited=source.citations??[];
+        require(cited.every(c=>source.sourceId===delivery.sourceId&&input.evidenceIds.includes(c.evidenceId)&&
+          delivery.sources.some(s=>s.sourceDocumentId===c.documentId&&s.sha256===c.sha256)),'guide_citation_binding_required');
+        require(new Set(source.gaps?.map(g=>g.field)).size===(source.gaps?.length??0),'guide_gap_duplicate');
+      }
+    }
+    const sources=climb.sources.filter(s=>s.sourceId===delivery.sourceId);
+    const citations=sources.flatMap(s=>s.citations??[]);
+    const identity=climb.name||climb.printedLabel;
+    require(identity&&citations.some(c=>['name','source_name','source_label'].includes(c.field)&&c.quote===identity),
+      'guide_occurrence_identity_required');
+    const printedEntry=sources.some(s=>s.citations?.some(entry=>entry.field==='guide_entry'&&entry.page&&entry.path&&
+      identity&&entry.quote?.includes(identity)&&s.citations?.some(c=>['name','source_name','source_label'].includes(c.field)&&
+        c.quote===identity&&c.documentId===entry.documentId&&c.sha256===entry.sha256&&c.page===entry.page&&c.path===entry.path)));
+    require(citations.some(c=>c.field==='subject_relation'||c.field==='source_whereabouts')||details.routeId||printedEntry,
+      'guide_occurrence_context_required');
+    if(climb.grade)require(citations.some(c=>c.field==='grade'&&!c.qualifier&&c.quote?.trim()===climb.grade!.value.trim()),'guide_grade_citation_required');
+  }
   // Source line work is independent per publisher original. A source may keep approved drawings on other
   // views; neither accepted artwork on the same view nor an unrelated false omission can coexist with its hold.
   const allWork=details.processing??[],processing=allWork.filter(work=>work.element==='line'),pendingLine=processing.length>0,
@@ -336,17 +359,17 @@ export function validateCurrentClimbDelivery(raw:unknown):RockSuiteClimbDelivery
       source.sectorId===details.sectorId&&source.evidenceIds.every(id=>main.evidenceIds.includes(id));
   }), 'climb_pending_assessment_evidence_required');
   const markedCliff=main.unverified?.some(isCliffPlacementMark);
-  require(details.sectorId&&details.areaId&&details.regionId,'climb_container_ancestry_required');
+  if(!occurrence)require(details.sectorId&&details.areaId&&details.regionId,'climb_container_ancestry_required');
   const rock=details.rockId?records.get(details.rockId):undefined;
-  require(details.ownership==='ROCK'&&rock&&['BOULDER','CLIFF'].includes(rock.kind)&&rock.parentId===details.sectorId&&
-    climb.parentId===details.rockId,'climb_physical_rock_required');
+  if(!occurrence||details.rockId)require(details.ownership==='ROCK'&&rock&&['BOULDER','CLIFF'].includes(rock.kind)&&
+    rock.parentId===details.sectorId&&climb.parentId===details.rockId,'climb_physical_rock_required');
   // User rule 2026-11-20 (via e7, Boulder Azul): "only bouldering problems get a physical boulder. trad and sport always are
   // on cliffs". A route or pitch on a boulder is a misread rock (or climb); it never reaches the apps. The converse (a
   // problem on a cliff) was not ruled on and stays allowed (docs/rocksuite-v2.md: either rock holds a problem).
-  require(!(['ROUTE','PITCH'].includes(climb.kind)&&rock!.kind==='BOULDER'),'climb_rock_kind_mismatch');
+  require(!(['ROUTE','PITCH'].includes(climb.kind)&&rock?.kind==='BOULDER'),'climb_rock_kind_mismatch');
   const evidence=new Set(delivery.records.flatMap(r=>r.evidenceIds));
   const cliffContext=delivery.records.find(row=>row.id===details.rockId)!;
-  require(cliffContext.referenceRevision!==undefined||rock!.spatial.evidenceIds.every(id=>evidence.has(id)),'rock_position_evidence_required');
+  if(rock)require(cliffContext.referenceRevision!==undefined||rock.spatial.evidenceIds.every(id=>evidence.has(id)),'rock_position_evidence_required');
   const record={...climb,id:delivery.climbId,revision:delivery.records.find(r=>r.id===delivery.climbId)!.revision} as ClimbingRecord;
   if(pendingLocation)require(['ROUTE','PITCH'].includes(climb.kind)&&rock!.kind==='CLIFF'&&Boolean(rock!.name)&&!rock!.generated&&
     !climb.spatial.point&&!climb.spatial.footprint&&!climb.spatial.measurement&&climb.spatial.precision==='UNKNOWN'&&
@@ -364,9 +387,10 @@ export function validateCurrentClimbDelivery(raw:unknown):RockSuiteClimbDelivery
       source[key as keyof typeof source]===mapScope.source[key as keyof typeof source])&&pendingMap.reason===mapScope.reason,'climb_pending_map_scope_conflict');
   }
   require(missingClimbElements(record).every(element=>element==='line'&&pendingLine||element==='location'&&(markedCliff||pendingLocation)||
-    details.omissions.some(o=>o.element===element&&verifiedOmission(delivery,o))),
+    details.omissions.some(o=>o.element===element&&verifiedOmission(delivery,o))||
+    occurrence&&climb.sources.some(s=>s.sourceId===delivery.sourceId&&s.gaps?.some(g=>g.field===element))),
     'climb_missing_element_unverified');
-  require(hasClimbLocation(record)||markedCliff||pendingLocation,'climb_whereabouts_required');
+  require(hasClimbLocation(record)||markedCliff||pendingLocation||occurrence,'climb_whereabouts_required');
   const approaches=delivery.records.filter(r=>r.fields.kind==='APPROACH'&&r.fields.approachClassification).map(r=>r.id).sort();
   for(const {id,fields:r,referenceRevision,assertedFields,evidenceIds} of delivery.records){
     if(r.container?.guideMaps.status==='PENDING')require(id===details.sectorId&&Boolean(pendingMap), 'climb_pending_map_scope_conflict');
@@ -376,7 +400,7 @@ export function validateCurrentClimbDelivery(raw:unknown):RockSuiteClimbDelivery
     if(r.kind==='PARKING'&&r.spatial.precision==='SKETCH'&&!servesParkingOnly({key:'rocksuite:',fields:r,assertedFields}))
       require(r.spatial.point&&r.spatial.evidenceIds.length&&r.spatial.evidenceIds.every(e=>evidence.has(e)),'sketch_parking_evidence_required');
     if(['SECTOR','AREA','REGION'].includes(r.kind)){
-      require(r.container||r.generated,'container_preparation_required');
+      require(r.container||r.generated||occurrence,'container_preparation_required');
       if(r.container){const c=r.container;
       require(c.neighbourEvidenceIds.every(e=>evidence.has(e)),'container_neighbour_evidence_required');
       require(c.boundary.basis==='UNKNOWN'||c.boundary.evidenceIds.length&&c.boundary.evidenceIds.every(e=>evidence.has(e)),
@@ -472,7 +496,14 @@ export function validateCurrentClimbDelivery(raw:unknown):RockSuiteClimbDelivery
       }
       if(media.imageView?.role==='ORIGINAL'){
         require(media.sha256===media.imageView.originalSha256,'original_topo_binding');
-        require(!climb.climb?.drawings.some(d=>d.photoId===media.id),'original_topo_cannot_receive_overlay');
+        const overlays=details.drawings.filter(d=>d.photoId===media.id);
+        const citations=r.sources.filter(s=>s.sourceId===delivery.sourceId).flatMap(s=>s.citations??[]);
+        if(occurrence&&media.kind==='PHOTO')require(citations.some(c=>c.field==='rock_photo'&&c.frame?.sha256===media.sha256),
+          'guide_photograph_citation_required');
+        require(overlays.every(d=>occurrence&&id===delivery.climbId&&media.kind==='PHOTO'&&
+          citations.some(c=>c.field==='topo_line'&&c.frame?.sha256===d.photoSha256&&
+            JSON.stringify(c.frame.points?.map(p=>[p.x,p.y]))===JSON.stringify(d.points.map(p=>[p.x,p.y])))),
+          'original_topo_cannot_receive_overlay');
         continue;
       }
       require(media.preparation&&media.preparation.outputSha256===media.sha256,'topo_preparation_required');

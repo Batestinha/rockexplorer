@@ -9,7 +9,8 @@
       "type": "number",
       "enum": [
         8,
-        9
+        9,
+        10
       ]
     },
     "pendingSourceLines": {
@@ -22,6 +23,9 @@
       "type": "boolean"
     },
     "pendingSourceAssessments": {
+      "type": "boolean"
+    },
+    "guideOccurrences": {
       "type": "boolean"
     }
   },

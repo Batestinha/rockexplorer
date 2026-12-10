@@ -35,7 +35,7 @@ import {CommunityVoteEventV1Schema,ConsensusHistoryEventV1Schema} from '../../..
 
 export const ClientsSchema=z.array(z.object({id:z.enum(['rockdev','rockdb']),tokenSha256:z.string().regex(/^[a-f0-9]{64}$/u)}).strict())
   .min(1).max(2).refine(values=>new Set(values.map(v=>v.id)).size===values.length&&new Set(values.map(v=>v.tokenSha256)).size===values.length);
-export type CoreStore=Pick<ClimbingStore,'record'|'page'|'changes'|'create'|'edit'|'field'|'observe'|'attachMedia'|'merge'|'batch'|'access'|'explorer'|'evidence'|'replica'|'groupingPolicy'|'previewGrouping'|'applyGrouping'|'parentCandidates'|'sourceReview'|'sharing'|'correctedPositions'|'importFindings'|'assemblySnapshot'|'importSummary'|'reviewReceipts'>&Partial<Pick<ClimbingStore,'assemblySnapshotTag'|'assemblySnapshotTagged'>>;
+export type CoreStore=Pick<ClimbingStore,'record'|'page'|'changes'|'create'|'edit'|'field'|'observe'|'attachMedia'|'merge'|'batch'|'access'|'explorer'|'evidence'|'replica'|'groupingPolicy'|'previewGrouping'|'applyGrouping'|'parentCandidates'|'sourceReview'|'sharing'|'correctedPositions'|'importFindings'|'assemblySnapshot'|'importSummary'|'reviewReceipts'>&Partial<Pick<ClimbingStore,'assemblySnapshotTag'|'assemblySnapshotTagged'|'acceptedGuideRevisions'>>;
 export const MaintenanceClientsSchema=z.array(z.object({id:z.enum(['rockdev-cache','rockdb-community']),tokenSha256:z.string().regex(/^[a-f0-9]{64}$/u)}).strict())
   .min(1).max(2).refine(values=>new Set(values.map(v=>v.id)).size===values.length&&new Set(values.map(v=>v.tokenSha256)).size===values.length);
 export const ProducerClientsSchema=z.array(z.object({id:z.enum(['rockingest','rockdev']),tokenSha256:z.string().regex(/^[a-f0-9]{64}$/u)}).strict())
@@ -49,6 +49,7 @@ export function createClimbingServer(input:{store:CoreStore;authorization:Author
   maintenanceClients?:z.infer<typeof MaintenanceClientsSchema>;
   communityVotes?:Pick<ClimbingStore,'communityVote'|'consensusHistory'>;
   mediaProof?:MediaProofProvider;
+  guideOriginals?:{original(documentId:string,sha256:string,range?:string):Promise<Response>};
   climbIntake?:Pick<ClimbLedger,'receive'|'receipt'>&Partial<Pick<ClimbLedger,'stagePage'|'commitPages'|'capabilities'|'documentaryCapability'>>;
   approachEvidence?:Pick<ImportApproachNetwork,'evidence'>;
   /** Rockingest-fed climbing facilities (rocksuite.facility-contribution.v1). */
@@ -421,7 +422,29 @@ export function createClimbingServer(input:{store:CoreStore;authorization:Author
     const auth=await authorize(request),{id}=z.object({id:RecordIdSchema}).strict().parse(request.query);
     // The detail uses the same projection as the calling application's map, including an editor's pending updates.
     const index=await input.store.explorer(auth.visibilities,auth.application==='rockdev'?'live':false);
-    const item=index.item(id);if(!item)throw new CoreUnavailable('Record unavailable');return item;
+    const item=index.item(id);if(!item)throw new CoreUnavailable('Record unavailable');
+    if(request.headers['x-rocksuite-guide-revisions']==='1'&&item.view&&input.store.acceptedGuideRevisions){
+      const revisions=await input.store.acceptedGuideRevisions(item.view.record);
+      if(revisions.length)return {...item,view:{...item.view,acceptedGuideRevisions:revisions}};
+    }
+    return item;
+  });
+  server.get('/v1/climbing/explorer/guide-original',async(request,reply)=>{
+    const auth=await authorize(request);
+    const q=z.object({id:RecordIdSchema,documentId:z.string().uuid(),sha256:z.string().regex(/^[a-f0-9]{64}$/u)}).strict().parse(request.query);
+    const index=await input.store.explorer(auth.visibilities,auth.application==='rockdev'?'live':false);
+    const record=index.item(q.id)?.view?.record;
+    if(!input.guideOriginals||!record?.sources.some(s=>s.citations?.some(c=>c.documentId===q.documentId&&c.sha256===q.sha256)))
+      throw new CoreUnavailable('Guide original unavailable');
+    const source=await input.guideOriginals.original(q.documentId,q.sha256,request.headers.range);
+    if(![200,206,416].includes(source.status)||(source.status!==416&&source.headers.get('x-content-sha256')!==q.sha256)){
+      await source.body?.cancel();throw new CoreUnavailable('Guide original unavailable');
+    }
+    reply.code(source.status).header('cache-control','private, no-store').header('x-content-type-options','nosniff');
+    for(const key of ['content-length','content-type','content-range','accept-ranges','content-disposition','x-content-sha256']){
+      const value=source.headers.get(key);if(value)reply.header(key,value);
+    }
+    return reply.send(source.body??undefined);
   });
   server.get('/v1/climbing/explorer/snapshot',async request=>{
     const auth=await authorize(request),snapshot=(await input.store.explorer(auth.visibilities)).snapshot(request.query);

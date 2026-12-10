@@ -46,6 +46,23 @@ export class ClimbingClient{
   sharing(credential:string,id:string,signal?:AbortSignal){
     return this.request(credential,'GET','/v1/climbing/editor/sharing/'+encodeURIComponent(RecordIdSchema.parse(id)),ClimbingSharingSchema,undefined,signal);
   }
+  async guideOriginal(credential:string,id:string,documentId:string,sha256:string,range?:string){
+    if(!/^[A-Za-z0-9_-]{1,32768}$/u.test(credential))throw new ClimbingTransportError(401,'authorization_required');
+    const query=new URLSearchParams({id:RecordIdSchema.parse(id),documentId:z.string().uuid().parse(documentId),
+      sha256:z.string().regex(/^[a-f0-9]{64}$/u).parse(sha256)});
+    const response=await this.transport(this.origin+'/v1/climbing/explorer/guide-original?'+query,{redirect:'error',cache:'no-store',
+      headers:{authorization:'Bearer '+this.token,'x-topomare-climbing-credential':credential,...(range?{range}:{})}});
+    if(![200,206,416].includes(response.status)){
+      await response.body?.cancel();
+      throw new ClimbingTransportError([400,401,403,404].includes(response.status)?response.status:503,'guide_original_unavailable');
+    }
+    const headers=new Headers({'cache-control':'private, no-store','x-content-type-options':'nosniff',
+      'cross-origin-resource-policy':'same-origin','content-security-policy':"sandbox; default-src 'none'"});
+    for(const key of ['content-length','content-type','content-range','accept-ranges','content-disposition','x-content-sha256']){
+      const value=response.headers.get(key);if(value)headers.set(key,value);
+    }
+    return new Response(response.body,{status:response.status,headers});
+  }
   private readonly origin:string;
   constructor(origin:string,private readonly token:string,private readonly transport:typeof fetch=fetch){
     const url=new URL(origin);
@@ -65,6 +82,7 @@ export class ClimbingClient{
     try{
       const response=await this.transport(this.origin+path,{method,redirect:'error',cache:'no-store',signal:controller.signal,
         headers:{authorization:'Bearer '+this.token,...(credential?{'x-topomare-climbing-credential':credential}:{}),accept:'application/json',
+          ...(path.startsWith('/v1/climbing/explorer/detail?')?{'x-rocksuite-guide-revisions':'1'}:{}),
           ...(body===undefined?{}:{'content-type':'application/json'})},...(body===undefined?{}:{body:JSON.stringify(body)})});
       if(!response.ok){
         await response.body?.cancel();

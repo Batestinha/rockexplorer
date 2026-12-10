@@ -10,6 +10,9 @@ import {EquipmentConditionSchema} from './record-information.js';
 
 export const EXPLORER_RECORD_LIMIT=50000;
 export const ROCKSUITE_CONTRACT='rocksuite.contract.v2' as const;
+export const AcceptedGuideRevisionSchema=z.object({
+  sourceId:RecordIdSchema,revisionId:z.string().uuid(),revision:z.number().int().positive().safe(),
+}).strict();
 export const ClimbCountsSchema=z.object({climbs:z.number().int().nonnegative(),problems:z.number().int().nonnegative(),
   routes:z.number().int().nonnegative(),pitches:z.number().int().nonnegative()}).strict()
   .refine(c=>c.climbs===c.problems+c.routes,'Pitches are separate from climb totals');
@@ -17,6 +20,7 @@ export const ClimbCountsSchema=z.object({climbs:z.number().int().nonnegative(),p
  * neither application resolves grades, kinds, ancestry, topo proof or counts. */
 export type RecordViewV2={
   contract:'rocksuite.record-view.v2';record:ClimbingRecord;media:ClimbingRecord['media'];
+  acceptedGuideRevisions?:z.infer<typeof AcceptedGuideRevisionSchema>[]|undefined;
   ancestors:{id:string;name:string;kind:ClimbingRecord['kind'];verification?:Verification|undefined;guideMaps?:z.infer<typeof PendingGuideMapsSchema>|undefined}[];
   counts:z.infer<typeof ClimbCountsSchema>;credits:{label:string;url?:string|undefined}[];
   /** Whether anything places the record on the map (2.9.0; the owner sends it with CLIMBING_VIEW_LOCATION on). False reads
@@ -44,6 +48,7 @@ export type RecordViewV2={
 // types, not repeated expansions of every nested Zod field in each API shape.
 export const RecordViewV2Schema:z.ZodType<RecordViewV2,z.ZodTypeDef,unknown>=z.object({contract:z.literal('rocksuite.record-view.v2'),
   record:ClimbingRecordSchema,media:z.array(MediaReferenceSchema),
+  acceptedGuideRevisions:z.array(AcceptedGuideRevisionSchema).max(4096).optional(),
   ancestors:z.array(z.object({id:RecordIdSchema,name:z.string(),kind:ClimbingKindSchema,
     verification:DisplayNameVerificationSchema.optional(),guideMaps:PendingGuideMapsSchema.optional()}).strict()).max(35),
   counts:ClimbCountsSchema,

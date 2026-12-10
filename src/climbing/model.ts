@@ -84,9 +84,28 @@ export function accessParentId(sectorId:string|null,record:(id:string)=>Pick<Cli
     if(parent&&PARENT_KINDS[kind].includes(parent.kind))return parent.id;current=parent;}
   return null;
 }
+const PublisherUrlSchema=z.string().url().max(4096).refine(value=>{
+  if(!URL.canParse(value))return false;
+  const url=new URL(value);return ['https:','http:'].includes(url.protocol)&&!url.username&&!url.password;
+},'A publisher link needs an HTTP or HTTPS address');
+/** A published field points back to an immutable edition and the exact part of the original the reader used. */
+export const GuideCitationSchema=z.object({
+  field:z.string().min(1).max(128),evidenceId:RecordIdSchema,documentId:RecordIdSchema,sha256:z.string().regex(/^[a-f0-9]{64}$/u),
+  url:PublisherUrlSchema.optional(),page:z.number().int().positive().optional(),
+  path:z.string().min(1).max(4000).optional(),quote:z.string().min(1).max(4000).optional(),
+  qualifier:z.object({text:z.string().min(1).max(4000),path:z.string().min(1).max(4000)}).strict().optional(),
+  frame:z.object({sha256:z.string().regex(/^[a-f0-9]{64}$/u),points:z.array(z.object({
+    x:z.number().min(0).max(1),y:z.number().min(0).max(1)}).strict()).min(2).max(4096).optional()}).strict().optional(),
+  region:z.object({x:z.number().min(0).max(1),y:z.number().min(0).max(1),
+    width:z.number().positive().max(1),height:z.number().positive().max(1)}).strict()
+    .refine(r=>r.x+r.width<=1.000001&&r.y+r.height<=1.000001).optional(),
+}).strict().refine(c=>Boolean(c.page||c.path||c.region),'A guide citation needs a source placement');
 export const SourceReferenceSchema=z.object({sourceId:RecordIdSchema,subjectId:RecordIdSchema,
   title:z.string().max(500).optional(),url:z.string().url().nullable().optional(),kind:z.string().max(100).optional(),
-  edition:z.string().max(200).nullable().optional(),guide:z.string().max(500).nullable().optional()}).strict();
+  edition:z.string().max(200).nullable().optional(),guide:z.string().max(500).nullable().optional(),
+  citations:z.array(GuideCitationSchema).max(512).optional(),
+  gaps:z.array(z.object({field:z.string().min(1).max(128),
+    state:z.enum(['UNKNOWN','PENDING','FAILED','CONFLICT'])}).strict()).max(128).optional()}).strict();
 export const SpatialEvidenceSchema=z.object({
   point:PointSchema.nullable(),footprint:FootprintSchema.nullable(),
   horizontalUncertaintyMetres:z.number().finite().nonnegative().max(20_000_000).nullable(),

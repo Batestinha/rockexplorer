@@ -82,7 +82,7 @@ try{
   const obsolete=obsoleteRecordsEnabled(process.env);
   // Every serialized-response cache shares one byte budget (byte-cache.ts); the memory line below reports it.
   const budget=responseCacheBudget(process.env),responseCache=new ByteBudgetCache(budget.bytes,budget.entryBytes);
-  const server=createClimbingServer({store,ready,tls,responseCache,...(obsolete?{climbObsolete:store}:{}),
+  const server=createClimbingServer({store,ready,tls,responseCache,guideOriginals:new HttpSourceProof(sources.providers),...(obsolete?{climbObsolete:store}:{}),
     ...(approachNetwork?{approachEvidence:approachNetwork}:{}),
     mediaProof:new HttpMediaProof(mediaProviders),
     clients:ClientsSchema.parse(JSON.parse(await privateFile('CLIMBING_CLIENTS_FILE'))),
@@ -93,6 +93,7 @@ try{
       new ApproachLedgerVerification(evidenceLedger,approachNetwork),{unverifiedReadings:unverifiedReadingsEnabled(process.env),sketchParkings,guideDrawings:guideDrawingsEnabled(process.env),documentaryPhotos:documentaryPhotosEnabled(process.env),approachPassages,approachRocks,
         pendingSourceLines:partialPublicationEnabled(process.env,'CLIMBING_PENDING_SOURCE_LINES'),
         pendingSourceAssessments:partialPublicationEnabled(process.env,'CLIMBING_PENDING_SOURCE_ASSESSMENTS'),
+        guideOccurrences:process.env.CLIMBING_GUIDE_OCCURRENCES==='on',
         markedCliffPlacement:partialPublicationEnabled(process.env,'CLIMBING_MARKED_CLIFF_PLACEMENT'),
         markedPublicReview}),
     // Rockingest-fed gyms: the producer seals each venue on its climb seal endpoint; sources are retained archive copies.

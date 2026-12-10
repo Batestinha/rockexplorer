@@ -65,7 +65,8 @@ const registryName='rockexplorer.characteristics.json';hashes[registryName]=crea
 const {CONTAINER_DEFINITIONS}=await import('../dist/climbing/container-definitions.js');
 const hierarchy=JSON.stringify({schemaVersion:1,containerKinds:['REGION','AREA','SECTOR'],parentKinds:PARENT_KINDS,
   containerDefinitions:CONTAINER_DEFINITIONS,newImportRules:{version:5,completeAncestry:true,unknownRockAllowed:false,verifiedSubsetsVisible:false,positionedRocks:false,containerGeometry:'SOURCE_OR_EXPLICIT_UNKNOWN',
-    optIn:{version:9,pendingSourceLines:true,markedCliffPlacement:true,markedPublicReview:true,pendingSourceAssessments:true,defaultWrites:false}}},null,2)+'\n';
+    optIn:{version:9,pendingSourceLines:true,markedCliffPlacement:true,markedPublicReview:true,pendingSourceAssessments:true,defaultWrites:false},
+    guideOccurrences:{version:10,requiresSourceIdentityAndContext:true,physicalLocationOptional:true,defaultWrites:false}}},null,2)+'\n';
 const hierarchyName='rockexplorer.hierarchy.json';hashes[hierarchyName]=createHash('sha256').update(hierarchy).digest('hex');
 const informationFiles=[['rockexplorer.information.json',INFORMATION_CONTRACT],['rockexplorer.information-fixtures.json',INFORMATION_PARITY_FIXTURES]]
   .map(([name,value])=>[name,JSON.stringify(value,null,2)+'\n']);

@@ -103,6 +103,12 @@
       "markedPublicReview": true,
       "pendingSourceAssessments": true,
       "defaultWrites": false
+    },
+    "guideOccurrences": {
+      "version": 10,
+      "requiresSourceIdentityAndContext": true,
+      "physicalLocationOptional": true,
+      "defaultWrites": false
     }
   }
 }

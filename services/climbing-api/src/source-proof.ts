@@ -47,6 +47,11 @@ export class HttpSourceProof implements SourceProofProvider{
       headers:{authorization:'Bearer '+provider.token,accept:'application/json','content-type':'application/json','cache-control':'no-store'},
       ...(body===undefined?{}:{body:JSON.stringify(body)})}),maximum,signal);
   }
+  async original(documentId:string,sha256:string,range?:string){
+    const id=z.string().uuid().parse(documentId),sha=z.string().regex(/^[a-f0-9]{64}$/u).parse(sha256);
+    return this.transport(this.archive.origin+'/v1/source-copies/'+id+'/content?sha256='+sha,{redirect:'error',
+      headers:{authorization:'Bearer '+this.archive.token,...(range?{range}:{})}});
+  }
   async verify(authorizationId:string,payload:ReviewedFactsEnvelope):Promise<SourceProof>{
     const binding={authorizationId,payloadSha256:canonicalHash(payload),idempotencyKey:payload.idempotencyKey};
     const deadline=AbortSignal.timeout(30000);

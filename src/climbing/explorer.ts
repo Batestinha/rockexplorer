@@ -404,7 +404,13 @@ export class ClimbingExplorerIndex{
       within=q.within?this.resolve(q.within):null,related=q.related?this.resolve(q.related):null;
     const items=(q.parent&&!parent||q.within&&!within||q.related&&!related)?[]:[...this.records.keys()].flatMap(id=>{
       const item=this.item(id)!;if(item.kind==='PATH_SEGMENT')return [];
-      if(q.q&&!`${item.name} ${item.description} ${this.records.get(id)!.climb?.locationHint?.description??''} ${facilitySearchText(this.records.get(id)!.facility)}`.toLowerCase().includes(q.q.toLowerCase()))return [];
+      if(q.q){
+        const record=this.records.get(id)!;
+        const guideTerms=record.sources.filter(s=>s.citations?.length).flatMap(s=>[s.title,s.guide,
+          ...s.citations!.filter(c=>c.field==='source_whereabouts').map(c=>c.quote)]);
+        if(![item.name,item.description,record.climb?.locationHint?.description,facilitySearchText(record.facility),...guideTerms]
+          .filter(Boolean).join(' ').toLowerCase().includes(q.q.toLowerCase()))return [];
+      }
       if(q.kind&&item.kind!==q.kind||q.source&&item.source!==q.source&&!(q.source==='CLIMBING_INGEST'&&this.records.get(id)!.sources.length))return [];
       if(!matchesClimbingFilters(item,q))return [];
       if(q.mode==='TREE'&&(item.parentId!==parent||!parent&&['PARKING','APPROACH'].includes(item.kind)))return [];

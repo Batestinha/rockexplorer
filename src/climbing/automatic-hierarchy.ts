@@ -77,6 +77,7 @@ export function completePhysicalHierarchy(input:ReadonlyMap<string,RecordState>,
   }
   // Routes first, so separately described pitches inherit the route's context.
   const climbs=[...input.values()].filter(s=>isClimb(s.record.kind)&&s.record.stage!=='ARCHIVED').sort((a,b)=>Number(a.record.kind==='PITCH')-Number(b.record.kind==='PITCH'));
+  const guideOnly=new Set<string>();
   for(const {record:original} of climbs){
     const record=states.get(original.id)!.record,parent=lookup(record.parentId),declared=record.climb;
     const route=record.kind==='PITCH'?lookup(declared?.routeId??(parent?.kind==='ROUTE'?parent.id:null)):undefined;
@@ -84,6 +85,11 @@ export function completePhysicalHierarchy(input:ReadonlyMap<string,RecordState>,
     const rock=lookup(declared?.rockId??(parent&&['BOULDER','CLIFF'].includes(parent.kind)?parent.id:route?.climb?.rockId??null));
     if(rock&&!['BOULDER','CLIFF'].includes(rock.kind))throw new CoreConflict('DELIVERY_CONFLICT','A climb rock must be a physical rock');
     const supportedSector=lookup(rock?.parentId??declared?.sectorId??route?.climb?.sectorId??(parent&&['SECTOR','AREA','REGION'].includes(parent.kind)?parent.id:null));
+    if(!rock&&!parent&&!supportedSector&&declared&&!declared.ownership&&
+       record.sources.some(source=>source.citations?.some(c=>['guide_entry','subject_relation','source_whereabouts'].includes(c.field)))){
+      guideOnly.add(record.id);
+      continue;
+    }
     const sectorId=sectorFor(record,supportedSector);
     const climb={schemaVersion:1 as const,omissions:[],drawings:[],areaId:null,regionId:null,...declared,sectorId,
       ownership:rock?'ROCK' as const:'SECTOR' as const,rockId:rock?.id??null,routeId:route?.id??null};
@@ -100,6 +106,7 @@ export function completePhysicalHierarchy(input:ReadonlyMap<string,RecordState>,
     patch(record.id,{parentId:container('REGION',record,null)});
   }
   for(const {record:original} of climbs){
+    if(guideOnly.has(original.id))continue;
     const record=states.get(original.id)!.record,c=record.climb!,sector=lookup(c.sectorId)!,area=lookup(sector.parentId)!;
     patch(record.id,{climb:{...c,areaId:area.id,regionId:area.parentId,
       omissions:c.omissions.filter(o=>!['sector','area','region'].includes(o.element))}});

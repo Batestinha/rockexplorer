@@ -1,5 +1,6 @@
 import {Alert} from 'antd';
-import type {ReactNode} from 'react';
+import {useState,type ReactNode} from 'react';
+import type {ClimbDetails} from './climbing/climb-details.js';
 import {TopoViewer} from './TopoViewer.js';
 import {TopoCard,type TopoProblemDetails} from './PlacePresentation.js';
 import {useExplorerLanguage} from './ExplorerProvider.js';
@@ -28,12 +29,29 @@ export function topoMediaWithoutPendingLines<T extends PublishedMedia>(media:rea
   });
 }
 
+function SourceTrace({url,name,drawings}:{url:string;name:string;drawings:ClimbDetails['drawings']}){
+  const {t}=useExplorerLanguage(),[visible,setVisible]=useState(true),[loaded,setLoaded]=useState(false);
+  return <figure className="rockexplorer-topo">
+    <div style={{position:'relative',width:'fit-content',maxWidth:'100%'}}>
+      <img className="boulder-photo" src={url} alt={name+' · '+t('Source photo')} onLoad={()=>setLoaded(true)} onError={()=>setLoaded(false)}
+        style={{display:'block',maxWidth:'100%',height:'auto'}}/>
+      {visible&&loaded&&<svg viewBox="0 0 1 1" preserveAspectRatio="none" role="img" aria-label={name+' · '+t('Drawn line')}
+        style={{position:'absolute',inset:0,width:'100%',height:'100%',pointerEvents:'none'}}>
+        {drawings.map((d,i)=><polyline key={i} points={d.points.map(p=>p.x+','+p.y).join(' ')}
+          fill="none" stroke="#dc2072" strokeWidth="2.5" strokeLinejoin="round" strokeLinecap="round" vectorEffect="non-scaling-stroke">
+          <title>{d.label??name}</title></polyline>)}
+      </svg>}
+    </div>
+    <figcaption><label><input type="checkbox" checked={visible} onChange={event=>setVisible(event.target.checked)}/>{t('Show route line')}</label></figcaption>
+  </figure>;
+}
+
 /** Identical publication, legend, disclosure and status in every application.
  * Adapters supply authorized URLs and explicit actions, never drawing geometry. */
-export function PublishedTopos<T extends PublishedMedia>({media,name,nameVerification,imageUrl,problems=[],presentations={},onClimb,actions,pendingLines=[]}: {
+export function PublishedTopos<T extends PublishedMedia>({media,name,nameVerification,imageUrl,problems=[],presentations={},onClimb,actions,pendingLines=[],sourceDrawings=[]}: {
   media:readonly T[];name:string;nameVerification?:VerificationEntry|undefined;imageUrl:(media:T)=>string|undefined;problems?:readonly TopoProblemDetails[]|undefined;
   presentations?:Readonly<Record<string,unknown>>|undefined;onClimb?:((id:string)=>void)|undefined;
-  actions?:((media:T)=>ReactNode)|undefined;pendingLines?:readonly PendingClimbLine[]|undefined;
+  actions?:((media:T)=>ReactNode)|undefined;pendingLines?:readonly PendingClimbLine[]|undefined;sourceDrawings?:ClimbDetails['drawings']|undefined;
 }){
   const {t}=useExplorerLanguage(),accessibleName=unverifiedAccessibleName(name,nameVerification,t);
   const pending=new Map(problems.flatMap(problem=>problem.pendingLines?.length?[[problem.id,problem.pendingLines] as const]:[]));
@@ -56,12 +74,15 @@ export function PublishedTopos<T extends PublishedMedia>({media,name,nameVerific
     const rows=problems.filter(p=>bound.has(p.id)).map(row=>({...row,linePendingReason:
       pendingLinesForPhoto(row.pendingLines??[],view.key).map(line=>line.reason).join(' · ')||undefined}));
     const viewReasons=pendingLinesForPhoto(pendingLines,view.key).map(line=>line.reason);
+    const url=imageUrl(primary),drawings=primary.imageView?.role==='ORIGINAL'&&primary.kind==='PHOTO'&&!viewReasons.length?
+      sourceDrawings.filter(d=>d.photoId===primary.id&&d.photoSha256===primary.sha256):[];
     const original=view.processed&&view.original?<TopoViewer url={imageUrl(view.original)} alt={`${accessibleName} · ${t('Original topo')}`}/>:undefined;
     return <TopoCard key={view.key} attribution={primary.attribution} original={original}
       actions={actions?.(primary)} preview={<>
         {view.pending?<Alert type={view.failed?'warning':'info'} message={t(view.failed?'Topo processing failed':'Original topo · processing incomplete')}/>:null}
         {[...new Set(viewReasons)].map(reason=><ClimbLinePending key={reason} reason={reason}/>)}
-        <TopoViewer url={imageUrl(primary)} alt={`${accessibleName} · ${t(viewReasons.length?'Source photo':'Topo')}`} presentation={presentation} problems={rows} {...(onClimb?{onProblem:onClimb}:{})}/>
+        {url&&drawings.length?<SourceTrace key={primary.sha256} url={url} name={accessibleName} drawings={drawings}/>:
+          <TopoViewer url={url} alt={`${accessibleName} · ${t(viewReasons.length?'Source photo':'Topo')}`} presentation={presentation} problems={rows} {...(onClimb?{onProblem:onClimb}:{})}/>}
       </>}/>;
   })}</div>;
 }

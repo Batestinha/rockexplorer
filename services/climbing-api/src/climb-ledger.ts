@@ -17,10 +17,11 @@ export interface ApproachProof {verify(payload:RockSuiteClimbDelivery):Promise<s
 /** No source interpretation: the receipt commits with the assembled records. */
 export class ClimbLedger{
   constructor(private readonly pool:Pool,private readonly store:Pick<ClimbingStore,'acceptClimb'>,private readonly proof:ClimbProof,
-    private readonly approaches:ApproachProof,private readonly options:{unverifiedReadings?:boolean;sketchParkings?:boolean;guideDrawings?:boolean;documentaryPhotos?:boolean;approachPassages?:boolean;approachRocks?:boolean;pendingSourceLines?:boolean;pendingSourceAssessments?:boolean;markedCliffPlacement?:boolean;markedPublicReview?:boolean}={}){}
+    private readonly approaches:ApproachProof,private readonly options:{unverifiedReadings?:boolean;sketchParkings?:boolean;guideDrawings?:boolean;documentaryPhotos?:boolean;approachPassages?:boolean;approachRocks?:boolean;pendingSourceLines?:boolean;pendingSourceAssessments?:boolean;markedCliffPlacement?:boolean;markedPublicReview?:boolean;guideOccurrences?:boolean}={}){}
   capabilities():ClimbDeliveryCapabilities{
     const markedPublicReview=Boolean(this.options.unverifiedReadings&&this.options.markedPublicReview);
-    return {contract:'rocksuite.climb-delivery-capabilities.v1',rulesVersion:this.options.pendingSourceAssessments?CLIMB_RULES_VERSION:8,
+    return {contract:'rocksuite.climb-delivery-capabilities.v1',rulesVersion:this.options.guideOccurrences?CLIMB_RULES_VERSION:this.options.pendingSourceAssessments?9:8,
+      ...(this.options.guideOccurrences?{guideOccurrences:true}:{}),
       ...(this.options.pendingSourceAssessments?{pendingSourceAssessments:true}:{}),
       pendingSourceLines:Boolean(this.options.pendingSourceLines),
       markedCliffPlacement:markedPublicReview&&Boolean(this.options.markedCliffPlacement),markedPublicReview};
@@ -79,6 +80,8 @@ export class ClimbLedger{
     if(replay)return replay;
     // Readers ship independently of writer admission. Unchanged/replayed receipts are returned above, even when off.
     if(payload.operation==='UPSERT'){
+      if(!this.options.guideOccurrences&&payload.assembly.rulesVersion===10)
+        throw new ClimbRulesRefusal('guide_occurrences_disabled');
       if(!this.options.pendingSourceAssessments&&payload.records.some(r=>r.fields.container?.guideMaps.status==='PENDING'||
         r.fields.climb?.processing?.some(p=>p.sourceAssessment)))throw new ClimbRulesRefusal('pending_source_assessments_disabled');
       if(!this.options.pendingSourceLines&&payload.records.some(r=>r.fields.climb?.processing?.some(p=>p.source)))
