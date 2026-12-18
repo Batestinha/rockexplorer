@@ -1,5 +1,11 @@
 import {describe,it,expect,vi} from 'vitest';
-import {readFileSync} from 'node:fs';
+import {createHash} from 'node:crypto';
+import {mkdtempSync,readFileSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {ConfigurationSchema} from '../src/configuration.js';
+import type {DatabasePool} from '../src/database.js';
+import {buildServer} from '../src/server.js';
 import {NavigationService,decodePolyline6,ROUTE_ENDPOINT_RADIUS_METRES,ROUTE_STUB_MAX_METRES} from '../src/navigation-service.js';
 
 const graph='9'.repeat(64);
@@ -62,6 +68,42 @@ describe('Valhalla answers for approach evidence',()=>{
       const stubs=(answer as {stubs:{from:number;to:number}}).stubs;
       expect(stubs.from).toBe(0);expect(stubs.to).toBeGreaterThan(80);expect(stubs.to).toBeLessThan(95);
     });
+    it('keeps the pinned graph and opt-in across the authenticated geography RPC',async()=>{
+      const router=twoPass(()=>reply(200,{trip:{legs:[{shape:encode(altos.shape),summary:{length:.368}}]}}));
+      const root=mkdtempSync(join(tmpdir(),'geography-route-rpc-'));
+      const token='c'.repeat(48),reader='b'.repeat(48);
+      const hash=(value:string)=>createHash('sha256').update(value).digest('hex');
+      const configuration=ConfigurationSchema.parse(JSON.parse(readFileSync(new URL('./configuration.json',import.meta.url),'utf8')));
+      const pool={query:vi.fn(async()=>({rowCount:0,rows:[]}))} as unknown as DatabasePool;
+      vi.stubEnv('ROCKEXPLORER_NAVIGATION_IMAGE',`navigation@sha256:${graph}`);
+      vi.stubGlobal('fetch',router);
+      const server=buildServer({configuration,pool,archiveRoot:root,globalMapRoot:root,cacheRoot:root,
+        navigationOrigin:'http://navigation:8002',credentials:[
+          {client:'climbing',sha256:hash(token),permissions:['read']},
+          {client:'rockdb',sha256:hash(reader),permissions:['read']},
+        ]});
+      const request=(key:string,args:unknown[])=>server.inject({method:'POST',url:'/v1/rpc/network.routeBetween',
+        headers:{authorization:`Bearer ${key}`},payload:{args}});
+      try{
+        expect((await request(reader,[ends,{stubs:true}])).statusCode).toBe(403);
+        expect((await request(token,[ends,{stubs:'true'}])).statusCode).toBe(400);
+        expect(router).not.toHaveBeenCalled();
+        const strict=await request(token,[ends]);
+        expect(strict.statusCode).toBe(200);
+        expect(strict.json()).toEqual({status:'NO_ROUTE',graphSha256:graph,valhallaErrorCode:171});
+        expect(router).toHaveBeenCalledTimes(1);
+
+        const routed=await request(token,[ends,{stubs:true}]);
+        expect(routed.statusCode).toBe(200);
+        expect(routed.json()).toMatchObject({status:'ROUTED',graphSha256:graph,distanceMetres:368,
+          coordinates:[altos.parking,...altos.shape,altos.to],stubs:{from:0,to:expect.any(Number)}});
+        expect(routed.json().stubs.to).toBeGreaterThan(80);
+        expect(routed.json().stubs.to).toBeLessThan(95);
+        expect(router).toHaveBeenCalledTimes(3);
+      }finally{
+        try{await server.close();}finally{vi.unstubAllGlobals();vi.unstubAllEnvs();rmSync(root,{recursive:true,force:true});}
+      }
+    });
     it('keeps the definite 171 when the network does not carry the walk, and is unavailable when the second call fails',async()=>{
       const service=(second:()=>Response)=>new NavigationService('http://navigation:8002',twoPass(second) as never,square);
       // Both ends snap to one point: the stubs are the whole walk.
@@ -70,6 +112,13 @@ describe('Valhalla answers for approach evidence',()=>{
         .toEqual({status:'NO_ROUTE',graphSha256:graph,valhallaErrorCode:171});
       expect(await service(()=>reply(400,{error_code:171})).routeBetween(ends,graph,{stubs:true})).toEqual({status:'NO_ROUTE',graphSha256:graph,valhallaErrorCode:171});
       await expect(service(()=>reply(500,{error:'boom'})).routeBetween(ends,graph,{stubs:true})).rejects.toMatchObject({status:503,code:'route_unavailable'});
+    });
+    it('does not send a snap above the bound accepted by the owner contract',async()=>{
+      const justTooFar:[number,number]=[altos.to[0],altos.to[1]-.001352];
+      const shape=[...altos.shape.slice(0,-1),justTooFar];
+      const fetch=twoPass(()=>reply(200,{trip:{legs:[{shape:encode(shape),summary:{length:.368}}]}}));
+      const answer=await new NavigationService('http://navigation:8002',fetch as never,square).routeBetween(ends,graph,{stubs:true});
+      expect(answer).toEqual({status:'NO_ROUTE',graphSha256:graph,valhallaErrorCode:171});
     });
     it('asks once, as before, when stubs are not asked for',async()=>{
       const fetch=twoPass(()=>reply(200,{trip:{legs:[{shape:encode(altos.shape),summary:{length:.368}}]}}));
