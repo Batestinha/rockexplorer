@@ -194,7 +194,7 @@ function useFormValue(name: NamePath | ((values: any) => unknown), form?: FormCo
   const store = form ? stores.get(form) : ctx?.store;
   const subscribe = React.useCallback((l: () => void) => store?.subscribe(l) ?? (() => undefined), [store]);
   const last = React.useRef<{ key: string; value: unknown } | null>(null);
-  const value = React.useSyncExternalStore(subscribe, () => {
+  const snapshot = () => {
     if (!store) return undefined;
     if (typeof name !== "function") return getIn(store.values, toPath(name));
     const next = name(store.values);
@@ -202,8 +202,8 @@ function useFormValue(name: NamePath | ((values: any) => unknown), form?: FormCo
     try { key = JSON.stringify(next) ?? "undefined"; } catch { return next; }
     if (last.current?.key !== key) last.current = { key, value: next };
     return last.current.value;
-  });
-  return value;
+  };
+  return React.useSyncExternalStore(subscribe, snapshot, snapshot);
 }
 
 /* Form ---------------------------------------------------------------------------------------- */
@@ -288,7 +288,8 @@ function FormField({ name, label, rules, bindChecked, initialValue, description,
   const store = ctx?.store;
   const path = name === undefined ? undefined : toPath(name);
   const key = path ? keyOf(path) : undefined;
-  React.useSyncExternalStore(store ? store.subscribe : noopSubscribe, store ? store.getVersion : zero);
+  const version = store ? store.getVersion : zero;
+  React.useSyncExternalStore(store ? store.subscribe : noopSubscribe, version, version);
 
   React.useEffect(() => {
     if (!store || !path || !key) return;
