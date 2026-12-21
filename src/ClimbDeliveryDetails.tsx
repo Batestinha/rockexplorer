@@ -1,6 +1,7 @@
+import { Alert, BodyText } from "@topomare/ui";
 import {z} from 'zod';
 import {SourceReferenceSchema} from './climbing/model.js';
-import {Alert,Typography} from 'antd';
+
 import {ClimbDetailsSchema} from './climbing/climb-details.js';
 import {useExplorerLanguage} from './ExplorerProvider.js';
 import {PublishedTopos} from './PublishedTopos.js';
@@ -25,12 +26,12 @@ export function ClimbDeliveryDetails({name,details,media,imageUrl,sources,nameKn
   const otherProcessing=value.processing?.filter(entry=>!(pendingLine&&entry.element==='line'&&entry.status==='PENDING')&&!assessments.some(p=>p.element===entry.element&&p.reason===entry.reason));
   return <section aria-label={t('Imported climb')}>
     {value.locationHint?<p><strong>{t('Source whereabouts')}</strong>: {value.locationHint.description} <UnverifiedTag entry={fieldVerification({verification},'climb','locationHint')}/></p>:null}
-    {omissions.length?<Alert type="info" message={t('Imported with missing information')} description={<ul>
+    {omissions.length?<Alert tone="info" title={t('Imported with missing information')} detail={<ul>
       {omissions.map(o=><li key={o.element}><strong>{t(labels[o.element])}</strong>: {o.reason}</li>)}
-    </ul>}/>:null}
-    {credits.success?[...new Map(credits.data.filter(s=>s.title).map(s=>[s.sourceId,s])).values()].map(s=><p key={s.sourceId}><Typography.Text type="secondary">{s.url&&/^https?:/u.test(s.url)?<a href={s.url} target="_blank" rel="noreferrer">{s.title}</a>:s.title}{s.edition?' · '+s.edition:''}{s.guide?' · '+s.guide:''}</Typography.Text></p>):null}
+    </ul>} />:null}
+    {credits.success?[...new Map(credits.data.filter(s=>s.title).map(s=>[s.sourceId,s])).values()].map(s=><p key={s.sourceId}><BodyText type="secondary">{s.url&&/^https?:/u.test(s.url)?<a href={s.url} target="_blank" rel="noreferrer">{s.title}</a>:s.title}{s.edition?' · '+s.edition:''}{s.guide?' · '+s.guide:''}</BodyText></p>):null}
     <SourceAssessmentStatus items={assessments} expanded/>
-    {otherProcessing?.length?<Alert type="info" message={t('Processing incomplete')} description={<ul>{otherProcessing.map(work=><li key={work.key}>{t(work.status==='FAILED'?'Failed':'Pending')}: {work.reason}</li>)}</ul>}/>:null}
+    {otherProcessing?.length?<Alert tone="info" title={t('Processing incomplete')} detail={<ul>{otherProcessing.map(work=><li key={work.key}>{t(work.status==='FAILED'?'Failed':'Pending')}: {work.reason}</li>)}</ul>} />:null}
     <PublishedTopos media={media} name={name} nameVerification={fieldVerification({verification},'name')} pendingLines={pendingLines} imageUrl={photo=>photo.sha256?imageUrl({id:photo.id,sha256:photo.sha256}):undefined}/>
   </section>;
 }

@@ -1,5 +1,6 @@
+import { Accordion, BodyText, Button, Space } from "@topomare/ui";
 import {useEffect,useState} from 'react';
-import {Button,Collapse,Space,Typography} from 'antd';
+
 import type {MapHit,MapHitCollection,MapHitKind} from './map/map-hits.js';
 import {useExplorerLanguage as useLanguage} from './ExplorerProvider.js';
 import {markedMapName} from './UnverifiedPresentation.js';
@@ -13,8 +14,7 @@ function HitCategory({hits,onSelect,onHighlight}:{hits:MapHit[];onSelect:(hit:Ma
   const currentPage=Math.min(page,pages-1);
   useEffect(()=>setPage(current=>Math.min(current,pages-1)),[pages]);
   return <Space direction="vertical" style={{width:'100%'}}>
-    {hits.slice(currentPage*PAGE_SIZE,(currentPage+1)*PAGE_SIZE).map(hit=><Button key={hit.key} className="map-hit-choice"
-      onMouseEnter={()=>onHighlight(hit)} onMouseLeave={()=>onHighlight(undefined)} onFocus={()=>onHighlight(hit)} onBlur={()=>onHighlight(undefined)} onClick={()=>onSelect(hit)}>
+    {hits.slice(currentPage*PAGE_SIZE,(currentPage+1)*PAGE_SIZE).map(hit=><Button key={hit.key} className="map-hit-choice" onMouseEnter={()=>onHighlight(hit)} onMouseLeave={()=>onHighlight(undefined)} onFocus={()=>onHighlight(hit)} onBlur={()=>onHighlight(undefined)} onClick={()=>onSelect(hit)}>
       <strong>{markedMapName(hit.name,hit.properties,t)}</strong><span>{t(hit.objectType)}{hit.stage?` · ${t(hit.stage)}`:''}</span>{hit.context?<small>{hit.context}</small>:null}
     </Button>)}
     {pages>1?<Space><Button disabled={currentPage===0} onClick={()=>setPage(value=>value-1)}>{t('Previous')}</Button><span>{currentPage+1} / {pages}</span>
@@ -28,15 +28,14 @@ export function MapHitChooser({collection,onSelect,onHighlight,onZoom}:{collecti
   useEffect(()=>{onHighlight(undefined);},[collection,onHighlight]);
   useEffect(()=>()=>onHighlight(undefined),[onHighlight]);
   return <Space direction="vertical" className="map-hit-chooser">
-    <Typography.Text>{t('{count} objects at this location',{count:collection.hits.length})}</Typography.Text>
-    {collection.truncated?<Typography.Text type="secondary">{t('More objects overlap here. Zoom to separate or narrow the filters.')}</Typography.Text>:null}
-    {collection.hits.length===0?<Typography.Text role="status">{t('No matching objects remain. Change the filters or choose another location.')}</Typography.Text>:null}
-    {collection.hits.length?<Collapse size="small" activeKey={expanded} onChange={keys=>{setExpanded(typeof keys==='string'?[keys]:keys);onHighlight(undefined);}}
-      items={CATEGORIES.flatMap(([kind,label])=>{
+    <BodyText>{t('{count} objects at this location',{count:collection.hits.length})}</BodyText>
+    {collection.truncated?<BodyText type="secondary">{t('More objects overlap here. Zoom to separate or narrow the filters.')}</BodyText>:null}
+    {collection.hits.length===0?<BodyText role="status">{t('No matching objects remain. Change the filters or choose another location.')}</BodyText>:null}
+    {collection.hits.length?<Accordion size="small" value={expanded} onValueChange={keys=>{setExpanded(typeof keys==='string'?[keys]:keys);onHighlight(undefined);}} sections={CATEGORIES.flatMap(([kind,label])=>{
         const hits=collection.hits.filter(hit=>hit.kind===kind);return hits.length?[{key:kind,
           label:<span data-map-hit-category={kind}>{t(label)} ({hits.length})</span>,
           children:<HitCategory key={`${kind}:${collection.coordinate?.join(',')??''}`} hits={hits} onSelect={onSelect} onHighlight={onHighlight}/> }]:[];
-      })}/>:null}
+      })} />:null}
     <Button disabled={!collection.hits.length} onClick={onZoom}>{t('Zoom to separate')}</Button>
   </Space>;
 }

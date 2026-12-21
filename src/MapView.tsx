@@ -1,3 +1,4 @@
+import { Alert, Button } from "@topomare/ui";
 import {markedMapName} from './UnverifiedPresentation.js';
 import {PASSAGE_KIND_LABELS} from "./ApproachPassages.js";
 import {showObsoleteRecords,useShowObsoleteRecords,withoutObsoleteFeatures} from './map/obsolete-presentation.js';
@@ -12,7 +13,7 @@ import {accessSelection,exploreMapNode,focusMapObject,mapHierarchyViewport,place
 import {SelectionCameraIntent} from './map/camera-intent.js';
 import type {MapNodeV1} from './map/hierarchy.js';
 import {useEffect,useLayoutEffect,useMemo,useRef,useState,type ReactNode} from 'react';
-import {Alert,Button} from 'antd';
+
 import maplibregl,{type Map as LibreMap,type MapMouseEvent,type StyleSpecification,type GeoJSONSource,type LngLatBoundsLike,type PaddingOptions,type PointLike} from 'maplibre-gl';
 import {MapCanvas} from './MapCanvas.js';
 import {LocationControl} from './LocationControl.js';
@@ -333,7 +334,7 @@ export function MapView(props:MapViewProps){
   return <div className="rockexplorer-map" onPointerDown={touch.onPointerDown} onPointerMove={touch.onPointerMove} onPointerUp={touch.onPointerUp} onPointerCancel={touch.onPointerCancel}><MapCanvas containerRef={container} className={props.canvasClassName??''} aria-label={props.label??t('Climbing places map')}/>{props.tools}
     {props.onLocate?<div className="workspace-location-control"><LocationControl status={props.locationStatus} onClick={()=>{
       if(props.locationStatus==='DENIED'||props.locationStatus==='READY'&&centred.current){centred.current=false;props.onLocationOff?.();}else props.onLocate?.();}}/></div>:null}
-    {overlap.length?<section className="map-distance-panel" aria-label={t('Choose an object')}><strong>{t('Choose an object')}</strong>{overlap.map(hit=><Button key={hit.id} type="link" onClick={()=>{setOverlap([]);props.onSelect(hit.id);}}>{markedMapName(hit.name,hit.properties,t)}</Button>)}<Button onClick={()=>setOverlap([])}>{t('Close')}</Button></section>:null}
-    {error?<Alert className="rockexplorer-map-message" type="warning" message={error} closable onClose={()=>setError('')}/>:null}
+    {overlap.length?<section className="map-distance-panel" aria-label={t('Choose an object')}><strong>{t('Choose an object')}</strong>{overlap.map(hit=><Button key={hit.id} variant="link" onClick={()=>{setOverlap([]);props.onSelect(hit.id);}}>{markedMapName(hit.name,hit.properties,t)}</Button>)}<Button onClick={()=>setOverlap([])}>{t('Close')}</Button></section>:null}
+    {error?<Alert className="rockexplorer-map-message" tone="warning" title={error} dismissible onDismiss={()=>setError('')} />:null}
   </div>;
 }

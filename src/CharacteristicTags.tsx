@@ -1,4 +1,5 @@
-import {Space,Tag,Typography} from 'antd';
+import { BodyText, Space, Tag } from "@topomare/ui";
+
 import {useExplorerLanguage} from './ExplorerProvider.js';
 import {ROCK_TYPE_LEAVES} from './map/rock-types.js';
 import {ADDITIONAL_CHARACTERISTIC_DEFINITIONS,type AdditionalCharacteristic} from './climbing/characteristic-details.js';
@@ -35,7 +36,7 @@ export function characteristicLabel(value:CharacteristicValue,t:(key:string,valu
 }
 export function CharacteristicTags({values}:{values:readonly CharacteristicValue[]}){
  const {t,language}=useExplorerLanguage();
- if(!values.length)return <Typography.Text type="secondary">{t('No characteristics recorded')}</Typography.Text>;
+ if(!values.length)return <BodyText type="secondary">{t('No characteristics recorded')}</BodyText>;
  return <Space wrap>{values.map(value=>{const label=characteristicLabel(value,t,language==='pt'?'pt':'en');
   return <Tag key={value.key} aria-label={label}>{label}</Tag>;})}</Space>;
 }

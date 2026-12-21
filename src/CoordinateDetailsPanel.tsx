@@ -1,5 +1,6 @@
+import { Alert, BodyParagraph, Button, Heading, Space } from "@topomare/ui";
 import {useEffect,useState,type ReactNode} from 'react';
-import {Alert,Button,Space,Typography} from 'antd';
+
 import type {IcnfIdentifyResponse,LandRecord,InspectionProvider} from './map/inspection-types.js';
 import {WorkspacePanel} from './WorkspacePanel.js';
 import {useExplorerLanguage as useLanguage} from './ExplorerProvider.js';
@@ -18,9 +19,9 @@ function useDetails<T>(coordinate:MapCoordinate,online:boolean,read:(signal:Abor
   return {...(state.key===key?state:{key,loading:true}),retry:()=>setRetry(v=>v+1)};
 }
 function Section({title,loading,error,online,retry,children}:{title:string;loading:boolean;error?:string|undefined;online:boolean;retry:()=>void;children:ReactNode}){
-  const {t}=useLanguage();return <section className="coordinate-detail-section"><Space><Typography.Title level={5}>{t(title)}</Typography.Title>
+  const {t}=useLanguage();return <section className="coordinate-detail-section"><Space><Heading level={5}>{t(title)}</Heading>
     <Button size="small" onClick={retry} disabled={!online||loading}>{t(error?'Retry':'Refresh')}</Button></Space>
-    {loading?<p role="status">{t('Loading…')}</p>:null}{error?<Alert type="warning" message={error}/>:null}
+    {loading?<p role="status">{t('Loading…')}</p>:null}{error?<Alert tone="warning" title={error} />:null}
     {!online?<small>{t('Offline · showing already loaded details where available')}</small>:null}{children}</section>;
 }
 function Properties({properties}:{properties:Record<string,unknown>}){
@@ -48,7 +49,7 @@ export function CoordinateDetailsPanel({coordinate,online,onClose,geology,onRetr
   },[page,coordinate,icnf.value,online]);
   const data=more??icnf.value,cos=classification.value?.classification,owner=ownership.value?.ownership;
   return <WorkspacePanel open className="coordinate-details-panel" title={t('Coordinate details')} onClose={onClose}>
-    <Typography.Paragraph copyable>{coordinate[1].toFixed(6)}, {coordinate[0].toFixed(6)}</Typography.Paragraph>
+    <BodyParagraph copyable>{coordinate[1].toFixed(6)}, {coordinate[0].toFixed(6)}</BodyParagraph>
     <Section title="Geology" loading={false} online={online} retry={onRetryGeology}>{geology}</Section>
     <Section title="ICNF" {...icnf} online={online}>
       {data?<>{statusLabels[data.status]?<p>{t(statusLabels[data.status]!)}</p>:null}
@@ -58,7 +59,7 @@ export function CoordinateDetailsPanel({coordinate,online,onClose,geology,onRetr
           <small><a href={item.sourceUrl??undefined} target="_blank" rel="noreferrer">ICNF</a> · {item.acquiredAt.slice(0,10)}</small><Properties properties={item.properties}/>
         </article>)}<details><summary>{t('Source release')}</summary><p>{data.sources.length}/{data.expectedSources} {t('sources')}</p><small>{data.releaseId}</small>{data.sources.map(s=><p key={s.sourceId}>
           <a href={s.sourceUrl} target="_blank" rel="noreferrer">{s.title}</a> · {s.acquiredAt.slice(0,10)} · {t('Source date')}: {s.sourceDate??t('Not reported')}</p>)}</details>
-        {data.nextCursor?<Button loading={moreBusy} disabled={!online} onClick={()=>setPage(v=>v+1)}>{t('More records')}</Button>:null}{moreError?<Alert type="warning" message={moreError}/>:null}
+        {data.nextCursor?<Button busy={moreBusy} disabled={!online} onClick={()=>setPage(v=>v+1)}>{t('More records')}</Button>:null}{moreError?<Alert tone="warning" title={moreError} />:null}
       </>:null}
     </Section>
     <Section title="Land classification" {...classification} online={online}>
@@ -75,7 +76,7 @@ export function CoordinateDetailsPanel({coordinate,online,onClose,geology,onRetr
       <Section title="Cadastral parcels" {...parcels} online={online}>
         {parcels.value?<>{statusLabels[parcels.value.status]?<p>{t(statusLabels[parcels.value.status]!)}</p>:null}{parcels.value.message?<small>{t(parcels.value.message)}</small>:null}
           {parcels.value.status!=='UNAVAILABLE'?<p><small>{t('Last downloaded')}: {new Date(parcels.value.observedAt).toLocaleString()}</small></p>:null}
-          {parcels.value.parcels.map(p=><article key={p.reference}><Typography.Paragraph copyable>{p.reference}</Typography.Paragraph><Properties properties={p.properties}/></article>)}
+          {parcels.value.parcels.map(p=><article key={p.reference}><BodyParagraph copyable>{p.reference}</BodyParagraph><Properties properties={p.properties}/></article>)}
           <p><small>{t('Parcel references identify mapped parcels; they do not identify or prove the legal owner.')}</small></p></>:null}
       </Section>
     </Section>

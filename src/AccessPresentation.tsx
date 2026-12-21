@@ -1,7 +1,8 @@
+import { ActionMenu, Button, Tag } from "@topomare/ui";
 import {ObsoleteNotice} from './ObsoleteNotice.js';
 import type {Obsolete} from './climbing/model.js';
 import type {ReactNode} from 'react';
-import {Button,Dropdown,Tag} from 'antd';
+
 import {EllipsisVertical,Navigation} from 'lucide-react';
 import {useExplorerLanguage} from './ExplorerProvider.js';
 import type {ProblemMenuAction} from './PlacePresentation.js';
@@ -45,12 +46,12 @@ export function AccessCard({id,name:recordName,kind,parkingName,rocks,children,a
  const name=kind==='approach'?approachDisplayName(recordName,parkingName,t):recordName;
  return <article id={id} className={`rockexplorer-access-card rockexplorer-access-card--${kind}${isPreferred?' rockexplorer-access-card--preferred':''}`} aria-label={name}
   data-obsolete={obsolete?'true':undefined} data-preferred={isPreferred?'true':undefined}>
-  <header>{onOpen?<Button type="link" onClick={onOpen}>{name}</Button>:<strong>{name}</strong>}
+  <header>{onOpen?<Button variant="link" onClick={onOpen}>{name}</Button>:<strong>{name}</strong>}
    {isPreferred?<Tag className="rockexplorer-access-preferred-tag">{t('Preferred approach')}</Tag>:null}
    {kind==='approach'&&rocks?.length?<Tag className="rockexplorer-access-rocks-tag">{t('Leads to: {rocks}',{rocks:rocks.join(', ')})}</Tag>:null}
-   {actions?.length?<Dropdown trigger={['click']} menu={{items:actions.map(({onSelect,...item})=>({...item,onClick:onSelect}))}}>
-    <Button type="text" aria-label={t('Actions for {name}',{name})} icon={<EllipsisVertical size={18}/>}/>
-   </Dropdown>:null}</header>
+   {actions?.length?<ActionMenu activation="click" actions={actions.map(({onSelect,...item})=>({...item,onClick:onSelect}))}>
+    <Button variant="text" aria-label={t('Actions for {name}',{name})} icon={<EllipsisVertical size={18}/>} />
+   </ActionMenu>:null}</header>
   {onRoute?<Button className="rockexplorer-access-route" icon={<Navigation size={15}/>} onClick={onRoute}>{t('Route to here')}</Button>:null}
   <ObsoleteNotice record={{obsolete,sources:sources??[]}}/>
   {border?<p className="rockexplorer-access-border" data-border={border.outcome}><Tag color="warning">{border.outcome==='STARTS_INSIDE'?
@@ -72,8 +73,7 @@ export function ApproachWalkSummary({walk}:{walk:{seconds:number|null;ascentMetr
 }
 export type AccessRating={label:string;stars:1|2|3|undefined;basis:'calculated'|'estimated'|'manual'|'unknown';detail?:string};
 export function AccessRatingTags({values}:{values:readonly AccessRating[]}){
- const {t}=useExplorerLanguage();return <div className="rockexplorer-access-ratings">{values.map(value=><Tag key={value.label}
-  title={[t(value.basis==='manual'?'Manual override':value.basis==='estimated'?'Estimated':value.basis==='calculated'?'Calculated':'Unknown'),value.detail].filter(Boolean).join(' · ')}>
+ const {t}=useExplorerLanguage();return <div className="rockexplorer-access-ratings">{values.map(value=><Tag key={value.label} title={[t(value.basis==='manual'?'Manual override':value.basis==='estimated'?'Estimated':value.basis==='calculated'?'Calculated':'Unknown'),value.detail].filter(Boolean).join(' · ')}>
   {value.label} {value.stars?'★'.repeat(value.stars):'—'}{value.basis==='manual'?<span aria-label={t('Manual override')}> ✎</span>:value.basis==='estimated'?<span aria-label={t('Estimated')}> ≈</span>:null}
  </Tag>)}</div>;
 }

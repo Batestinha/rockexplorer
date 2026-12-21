@@ -1,5 +1,6 @@
+import { BodyText, Button, Checkbox, ComboBox, Empty, ListRow, ListRowContent, Progress, RecordList, Space } from "@topomare/ui";
 import type {ReactNode} from 'react';
-import {Button,Checkbox,Empty,List,Progress,Select,Space,Typography} from 'antd';
+
 import {Download,FolderOpen,Trash2} from 'lucide-react';
 import {useExplorerLanguage} from './ExplorerProvider.js';
 export type OfflineAreaInclude={key:string;label:string;checked:boolean;onChange:(checked:boolean)=>void};
@@ -18,12 +19,12 @@ export type OfflinePackListProps={
 /** The areas saved on this device, with resume for incomplete ones, and open or delete for each. */
 export function OfflinePackList({busy,packs,canResume,onResume,onDelete,onOpen}:OfflinePackListProps){
   const {t,dateLocale}=useExplorerLanguage();
-  return <List className="rockexplorer-offline-packs" header={<Typography.Text strong>{t('Saved areas')}</Typography.Text>} dataSource={[...packs]} locale={{emptyText:<Empty description={t('No saved areas yet.')}/>}} renderItem={pack=><List.Item actions={[
+  return <RecordList className="rockexplorer-offline-packs" header={<BodyText strong>{t('Saved areas')}</BodyText>} records={[...packs]} emptyMessage={<Empty description={t('No saved areas yet.')} />} renderRow={pack=><ListRow actions={[
     ...(!pack.complete&&canResume?[<Button key="resume" disabled={busy} onClick={()=>onResume(pack)}>{t('Resume')}</Button>]:[]),
     ...(pack.complete&&onOpen?[<Button key="open" disabled={busy} icon={<FolderOpen size={15} aria-hidden="true"/>} onClick={()=>onOpen(pack)}>{t('Open area')}</Button>]:[]),
-    <Button key="delete" disabled={busy} icon={<Trash2 size={15} aria-hidden="true"/>} aria-label={t('Delete download {name}',{name:pack.name})} onClick={()=>onDelete(pack)}/>]}>
-    <List.Item.Meta title={pack.name} description={`${new Date(pack.savedAt).toLocaleString(dateLocale)}${pack.detail?` · ${pack.detail}`:''}${pack.complete?'':` · ${t('incomplete')} ${pack.done}/${pack.total}`}`}/>
-  </List.Item>}/>;
+    <Button key="delete" disabled={busy} icon={<Trash2 size={15} aria-hidden="true"/>} aria-label={t('Delete download {name}',{name:pack.name})} onClick={()=>onDelete(pack)} />]}>
+    <ListRowContent title={pack.name} description={`${new Date(pack.savedAt).toLocaleString(dateLocale)}${pack.detail?` · ${pack.detail}`:''}${pack.complete?'':` · ${t('incomplete')} ${pack.done}/${pack.total}`}`} />
+  </ListRow>} />;
 }
 export type OfflineAreaPanelProps=OfflinePackListProps&{
   /** Absent while the store is locked or the application is offline: only the saved areas show. */area?:OfflineAreaChoices|undefined;
@@ -34,12 +35,12 @@ export function OfflineAreaPanel({area,...list}:OfflineAreaPanelProps){
   const {t}=useExplorerLanguage(),{busy}=list;
   return <Space direction="vertical" size="middle" style={{width:'100%'}} className="rockexplorer-offline-area">
     {area?<>
-    <Select aria-label={t('Download area')} value={area.scope.value} disabled={area.scope.disabled??false} onChange={area.scope.onChange} options={area.scope.options} style={{width:'100%'}}/>
-    <Select aria-label={t('Map detail')} value={area.detail.value} onChange={area.detail.onChange} options={area.detail.options.map(value=>({value,label:`${t('Map detail')} ${value}`}))} style={{width:'100%'}}/>
+    <ComboBox aria-label={t('Download area')} value={area.scope.value} disabled={area.scope.disabled??false} onChange={area.scope.onChange} options={area.scope.options} style={{width:'100%'}} />
+    <ComboBox aria-label={t('Map detail')} value={area.detail.value} onChange={area.detail.onChange} options={area.detail.options.map(value=>({value,label:`${t('Map detail')} ${value}`}))} style={{width:'100%'}} />
     {area.includes.map(include=><Checkbox key={include.key} checked={include.checked} onChange={e=>include.onChange(e.target.checked)}>{include.label}</Checkbox>)}
     {area.notice}
-    <Space wrap><Button disabled={busy} onClick={area.onEstimate}>{t('Estimate size')}</Button><Button type="primary" icon={<Download size={17} aria-hidden="true"/>} loading={busy} onClick={area.onDownload}>{t('Download / resume')}</Button></Space>
-    {area.estimate?<Typography.Text>{area.estimate}</Typography.Text>:null}{busy?<Progress percent={area.progress}/>:null}
+    <Space wrap><Button disabled={busy} onClick={area.onEstimate}>{t('Estimate size')}</Button><Button variant="primary" icon={<Download size={17} aria-hidden="true"/>} busy={busy} onClick={area.onDownload}>{t('Download / resume')}</Button></Space>
+    {area.estimate?<BodyText>{area.estimate}</BodyText>:null}{busy?<Progress percent={area.progress} />:null}
     </>:null}
     <OfflinePackList {...list}/>
   </Space>;

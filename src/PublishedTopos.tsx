@@ -1,4 +1,5 @@
-import {Alert} from 'antd';
+import { Alert } from "@topomare/ui";
+
 import type {ReactNode} from 'react';
 import {TopoViewer} from './TopoViewer.js';
 import {TopoCard,type TopoProblemDetails} from './PlacePresentation.js';
@@ -59,7 +60,7 @@ export function PublishedTopos<T extends PublishedMedia>({media,name,nameVerific
     const original=view.processed&&view.original?<TopoViewer url={imageUrl(view.original)} alt={`${accessibleName} · ${t('Original topo')}`}/>:undefined;
     return <TopoCard key={view.key} attribution={primary.attribution} original={original}
       actions={actions?.(primary)} preview={<>
-        {view.pending?<Alert type={view.failed?'warning':'info'} message={t(view.failed?'Topo processing failed':'Original topo · processing incomplete')}/>:null}
+        {view.pending?<Alert tone={view.failed?'warning':'info'} title={t(view.failed?'Topo processing failed':'Original topo · processing incomplete')} />:null}
         {[...new Set(viewReasons)].map(reason=><ClimbLinePending key={reason} reason={reason}/>)}
         <TopoViewer url={imageUrl(primary)} alt={`${accessibleName} · ${t(viewReasons.length?'Source photo':'Topo')}`} presentation={presentation} problems={rows} {...(onClimb?{onProblem:onClimb}:{})}/>
       </>}/>;

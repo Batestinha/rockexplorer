@@ -1,4 +1,5 @@
-import {Alert,Tag} from 'antd';
+import { Alert, Tag } from "@topomare/ui";
+
 import type {ClimbingRecord,Obsolete} from './climbing/model.js';
 import {useExplorerLanguage} from './ExplorerProvider.js';
 
@@ -17,10 +18,7 @@ export function ObsoleteNotice({record}:{record:Marked}){
   const since=new Intl.DateTimeFormat(dateLocale,{day:'numeric',month:'short',year:'numeric'}).format(new Date(obsolete.since));
   const why=obsolete.reason==='PRODUCER_UPDATE'?obsolete.detail??t('Its producer announced an update.'):
     t('Read by the retired import pipeline. The current import has not delivered it again yet, so it may be out of date.');
-  return <Alert className="rockexplorer-obsolete-notice" type="warning" showIcon icon={<span className="rockexplorer-obsolete-badge" aria-hidden="true"/>}
-    data-obsolete-reason={obsolete.reason}
-    message={t('Obsolete: awaiting an update from {source}',{source:obsoleteSourceName(record)??'Rockingest'})}
-    description={<>{why} <span className="rockexplorer-obsolete-since">{t('Since {date}',{date:since})}</span></>}/>;
+  return <Alert className="rockexplorer-obsolete-notice" tone="warning" withIcon icon={<span className="rockexplorer-obsolete-badge" aria-hidden="true"/>} data-obsolete-reason={obsolete.reason} title={t('Obsolete: awaiting an update from {source}',{source:obsoleteSourceName(record)??'Rockingest'})} detail={<>{why} <span className="rockexplorer-obsolete-since">{t('Since {date}',{date:since})}</span></>} />;
 }
 export function ObsoleteTag({record}:{record:Pick<ClimbingRecord,'obsolete'>}){
   const {t}=useExplorerLanguage();

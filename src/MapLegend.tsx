@@ -1,6 +1,7 @@
+import { BodyParagraph, BodyText, Switch } from "@topomare/ui";
 import {LegendHelp} from './LegendHelp.js';
 import {ExplorerDisclosure} from './ExplorerDisclosure.js';
-import {Switch,Typography} from 'antd';
+
 import {useState,type ReactNode} from 'react';
 import {OSM_ROAD_CASING} from './map/osm-roads.js';
 import {OUTDOOR_ROAD_COLORS,OUTDOOR_DIFFICULTIES,OUTDOOR_LANDSCAPES,OUTDOOR_NEUTRAL,OUTDOOR_VIA_FERRATA,OUTDOOR_VISIBILITY,OUTDOOR_OFFICIAL_ROUTE,OUTDOOR_WAY_COLORS} from './map/vocabulary.js';
@@ -54,7 +55,7 @@ const SURFACE_LEGEND=[
 export function LegendToggleRow({symbol,label,title,help,checked,onChange}:{symbol:ReactNode;label:string;title?:string|undefined;help?:string|undefined;checked:boolean;onChange:(checked:boolean)=>void}){
   const {t}=useExplorerLanguage();
   return <div className="map-tool-toggle legend-toggle-row"><span className="legend-row">{symbol}<span>{label}</span>{help?<LegendHelp label={label}>{help}</LegendHelp>:null}</span>
-    <Switch size="small" aria-label={t('Show {layer}',{layer:title??label})} checked={checked} onChange={onChange}/></div>;
+    <Switch size="small" aria-label={t('Show {layer}',{layer:title??label})} checked={checked} onChange={onChange} /></div>;
 }
 /** Sector access uses the same symbols in both applications, nested under its owner. */
 export function SectorAccessLegend({parking=true,approaches=true,parkingToggle,approachesToggle}:{parking?:boolean;approaches?:boolean;parkingToggle?:LegendToggle|undefined;approachesToggle?:LegendToggle|undefined}){
@@ -76,8 +77,8 @@ export function MapLegend({content,open,onOpenChange}:{content:ExplorerLegendCon
   const [closed,setClosed]=useState<Record<string,boolean>>(()=>{try{return JSON.parse(sessionStorage.getItem(SECTIONS_KEY)??'null')??{};}catch{return {};}});
   const section=({key,title,body,toggle,help}:LegendGroup)=><details className="map-key-section" key={key} data-legend-section={key} aria-label={t(title)} open={closed[key]!==true}
     onToggle={event=>{const isClosed=!event.currentTarget.open;if((closed[key]===true)===isClosed)return;const next={...closed,[key]:isClosed};setClosed(next);try{sessionStorage.setItem(SECTIONS_KEY,JSON.stringify(next));}catch{}}}>
-    <summary><Typography.Text strong>{t(title)}</Typography.Text>{help?<LegendHelp label={t(title)}>{t(help)}</LegendHelp>:null}
-      {toggle?<span className="map-key-switch" onClick={event=>{event.preventDefault();event.stopPropagation();}}><Switch size="small" aria-label={t('Show {layer}',{layer:t(title)})} checked={toggle.checked} onChange={toggle.onChange}/></span>:null}</summary>
+    <summary><BodyText strong>{t(title)}</BodyText>{help?<LegendHelp label={t(title)}>{t(help)}</LegendHelp>:null}
+      {toggle?<span className="map-key-switch" onClick={event=>{event.preventDefault();event.stopPropagation();}}><Switch size="small" aria-label={t('Show {layer}',{layer:t(title)})} checked={toggle.checked} onChange={toggle.onChange} /></span>:null}</summary>
     <div className="map-key-body" data-off={toggle&&!toggle.checked?'true':undefined}>{body}</div></details>;
   const row=(symbol:ReactNode,label:ReactNode,key?:string)=><span className="legend-row" key={key}>{symbol}<span>{label}</span></span>;
   const trailsOn=!!content.trailsToggle;
@@ -98,7 +99,7 @@ export function MapLegend({content,open,onOpenChange}:{content:ExplorerLegendCon
       {graded?<>
         {OUTDOOR_DIFFICULTIES.map(item=><span className="legend-row legend-row--explained" key={item.tag}>{gradeLine(item.color)}<span>{t(item.label)}</span><LegendHelp label={t(item.label)}>{t(sacDefinitions[item.grade]!)}</LegendHelp></span>)}
         {row(pathLine(OUTDOOR_NEUTRAL),t('Unrated path'))}
-        <Typography.Paragraph type="secondary">{t('SAC grades describe mapped difficulty, not guaranteed access or suitability.')}</Typography.Paragraph></>:null}
+        <BodyParagraph type="secondary">{t('SAC grades describe mapped difficulty, not guaranteed access or suitability.')}</BodyParagraph></>:null}
       {content.rockdevTrails?row(pathLine(OUTDOOR_NEUTRAL,OUTDOOR_AUTHORED_DASH),t('Rockdev trail · dashed, coloured by difficulty')):null}
       {content.osmTrails&&!content.outdoor?Object.values(trailPresentation).map(item=>row(line(item.color,item.dash[1]?'4 3':undefined),t(item.label),item.label)):null}
       {content.outdoor&&graded?Object.entries(OUTDOOR_VISIBILITY).map(([name,dash])=>row(pathLine(OUTDOOR_NEUTRAL,dash),t('Trail visibility: {value}',{value:t(name)}),name)):null}
@@ -115,13 +116,13 @@ export function MapLegend({content,open,onOpenChange}:{content:ExplorerLegendCon
       {row(line(OUTDOOR_WATER.color,OUTDOOR_WATER.seasonalDash.map(n=>n*1.8).join(' '),1.8),t('Seasonal watercourse'))}
       {OUTDOOR_LANDSCAPES.map(landscape=>row(<svg width="34" height="26" viewBox="0 0 34 26" aria-hidden="true"><rect width="34" height="26" rx="3" fill={landscape.color}/>
         <path transform="translate(7 3)" d={landscape.path} fill="none" stroke={landscape.ink} strokeWidth="1.15" strokeLinecap="round" strokeLinejoin="round"/></svg>,t(landscape.label),landscape.id))}
-      <Typography.Paragraph type="secondary">{t('Brown contours show elevations in metres.')}</Typography.Paragraph></>}):null,
+      <BodyParagraph type="secondary">{t('Brown contours show elevations in metres.')}</BodyParagraph></>}):null,
     ...content.rasters.filter(layer=>layer.legend.length).map(layer=>section({key:'raster:'+layer.id,title:layer.title,body:<div className="map-key-ramp">
       {layer.legend.map(stop=>row(<i className="map-key-ramp-swatch" style={{background:stop.color}}/>,`${stop.value}${layer.units??''}`,String(stop.value)))}</div>})),
     ...(content.lateGroups??[]).map(section),
   ].filter(Boolean);
   return <ExplorerDisclosure className="rockdev-map-key" title="Legend" label="Map legend" open={open} onOpenChange={onOpenChange}>
-    <div className="map-key-content">{!open?null:sections.length?sections:<Typography.Text type="secondary">{t('Nothing on the map needs a key here. Zoom in or turn on layers.')}</Typography.Text>}</div>
+    <div className="map-key-content">{!open?null:sections.length?sections:<BodyText type="secondary">{t('Nothing on the map needs a key here. Zoom in or turn on layers.')}</BodyText>}</div>
   </ExplorerDisclosure>;
 }
 import {APPROACH_COLOR,PREFERRED_APPROACH_COLOR} from './map/access-presentation.js';

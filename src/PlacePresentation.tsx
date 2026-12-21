@@ -1,10 +1,11 @@
+import { Accordion, ActionMenu, BodyParagraph, Button, Space, Tag } from "@topomare/ui";
 import {ProblemDescription} from './ProblemDescription.js';
 import {RecordDescription} from './RecordDescription.js';
 import {RopedSymbol} from './RopedSymbol.js';
 import type {ProtectionStyle} from './climbing/roped-model.js';
 import type {ProblemReference} from './problem-reference-text.js';
 import {useState,type ReactNode} from 'react';
-import {Button,Typography,Collapse,Space,Tag,Dropdown} from 'antd';
+
 import {ChevronRight,Mountain,EllipsisVertical} from 'lucide-react';
 import {useExplorerLanguage} from './ExplorerProvider.js';
 import {CharacteristicTags} from './CharacteristicTags.js';
@@ -18,14 +19,13 @@ import {SourceAssessmentStatus} from './SourceAssessmentStatus.js';
 import type {PendingSourceAssessment} from './climbing/source-assessment-presentation.js';
 export function SectionNavigation({label,active,items,onChange}:{label:string;active:string;
  items:readonly {key:string;label:ReactNode}[];onChange:(key:string)=>void}){
- return <nav className="rockexplorer-sections" aria-label={label}>{items.map(item=><Button key={item.key} data-section={item.key}
-  type={active===item.key?'primary':'text'} aria-current={active===item.key?'page':undefined} onClick={()=>onChange(item.key)}>{item.label}</Button>)}</nav>;
+ return <nav className="rockexplorer-sections" aria-label={label}>{items.map(item=><Button key={item.key} data-section={item.key} variant={active===item.key?'primary':'text'} aria-current={active===item.key?'page':undefined} onClick={()=>onChange(item.key)}>{item.label}</Button>)}</nav>;
 }
 export function PlaceBreadcrumb({ancestors,current,currentVerification,onSelect}:{ancestors:readonly {placeId:string;name:string;unverified?:VerificationEntry|undefined;placement?:VerificationEntry|undefined}[];
   current:string;currentVerification?:VerificationEntry|undefined;onSelect:(id:string)=>void}){
  const {t}=useExplorerLanguage();if(!ancestors.length)return null;
  return <nav className="rockexplorer-breadcrumb" aria-label={t('Place hierarchy')}><ol>{ancestors.map(a=><li key={a.placeId}>
-  <Button type="link" size="small" aria-label={unverifiedAccessibleName(unverifiedAccessibleName(a.name,a.unverified,t),a.placement,t)} onClick={()=>onSelect(a.placeId)}>{a.name}</Button>
+  <Button variant="link" size="small" aria-label={unverifiedAccessibleName(unverifiedAccessibleName(a.name,a.unverified,t),a.placement,t)} onClick={()=>onSelect(a.placeId)}>{a.name}</Button>
   <UnverifiedTag entry={a.unverified} subject={t('Name')}/><UnverifiedTag entry={a.placement} subject={t('Physical cliff placement')}/><ChevronRight size={14} aria-hidden="true"/>
  </li>)}<li aria-current="page">{current}<UnverifiedTag entry={currentVerification} subject={t('Name')}/></li></ol></nav>;
 }
@@ -68,15 +68,15 @@ export function ProblemDetails({id,name,number,label,color,grade,description,cha
   <header>{label??number?<><span className="rockexplorer-route-number" style={{borderColor:color??'var(--rd-border)'}}>{label??number}</span>
     {label?<UnverifiedTag entry={fieldVerification(marks,'printedLabel')} subject={t('Printed number')}/>:null}</>:null}
    {protectionStyle!==undefined?<RopedSymbol protectionStyle={protectionStyle} size={32}/>:null}
-   <div className="rockexplorer-problem-title">{onOpen?<Button type="link" aria-label={accessible} onClick={onOpen}>{name}</Button>:<strong>{name}</strong>}
+   <div className="rockexplorer-problem-title">{onOpen?<Button variant="link" aria-label={accessible} onClick={onOpen}>{name}</Button>:<strong>{name}</strong>}
    <UnverifiedTag entry={nameMark} subject={t('Name')}/>{grade?<><GradeChip grade={grade}/><UnverifiedTag entry={fieldVerification(marks,'grade')} subject={t('Grade')}/></>:null}
    <ClimbLinePending reason={linePendingReason}/><SourceAssessmentStatus items={sourceAssessments}/><UnverifiedTag entry={fieldVerification(marks,'climb','rockId')} subject={t('Physical cliff placement')}/></div>
-   {menuActions?.length?<Dropdown trigger={['click']} menu={{items:menuActions.map(({onSelect,...item})=>({...item,onClick:onSelect}))}}>
-    <Button className="rockexplorer-problem-menu" type="text" aria-label={t('Actions for {name}',{name:accessible})} icon={<EllipsisVertical size={18}/>}/>
-   </Dropdown>:null}</header>
+   {menuActions?.length?<ActionMenu activation="click" actions={menuActions.map(({onSelect,...item})=>({...item,onClick:onSelect}))}>
+    <Button className="rockexplorer-problem-menu" variant="text" aria-label={t('Actions for {name}',{name:accessible})} icon={<EllipsisVertical size={18}/>} />
+   </ActionMenu>:null}</header>
   {description!==undefined||characteristics!==undefined||badges||notice||actions||facts?<div className="rockexplorer-problem-body">
    {badges?<div className="rockexplorer-problem-badges">{badges}</div>:null}
-   {description!==undefined?<><Typography.Paragraph className="rockexplorer-problem-description">{description?<RecordDescription compact text={description} paragraph={value=><ProblemDescription value={value} references={references} onReference={onReference}/>}/>:t('Not recorded')}</Typography.Paragraph>
+   {description!==undefined?<><BodyParagraph className="rockexplorer-problem-description">{description?<RecordDescription compact text={description} paragraph={value=><ProblemDescription value={value} references={references} onReference={onReference}/>}/>:t('Not recorded')}</BodyParagraph>
     {description?<UnverifiedTag entry={fieldVerification(marks,'description')} subject={t('Description')}/>:null}</>:null}
    {facts}{characteristics!==undefined?<MarkedCharacteristicTags values={characteristics} verification={verification}/>:null}{notice}
    {actions?<div className="rockexplorer-problem-actions">{actions}</div>:null}
@@ -101,8 +101,7 @@ export function PlaceSections({kind,items,active,onChange,extra=[]}:{kind:string
  </div>;
 }
 export function MediaGroups({groups,expanded=false}:{groups:readonly {id:string;name:string;count:number;content:ReactNode}[];expanded?:boolean}){
- const {t}=useExplorerLanguage();return <Collapse className="rockexplorer-media-groups" {...(expanded?{defaultActiveKey:groups.map(g=>g.id)}:{})}
-  items={groups.map(g=>({key:g.id,label:<Space wrap><Mountain size={17}/><span>{g.name}</span><Tag>{t('{count} photos',{count:g.count})}</Tag></Space>,children:g.content}))}/>;
+ const {t}=useExplorerLanguage();return <Accordion className="rockexplorer-media-groups" {...(expanded?{defaultActiveKey:groups.map(g=>g.id)}:{})} sections={groups.map(g=>({key:g.id,label:<Space wrap><Mountain size={17}/><span>{g.name}</span><Tag>{t('{count} photos',{count:g.count})}</Tag></Space>,children:g.content}))} />;
 }
 
 type ChildPlace={placeId:string;name:string;kind:string;
@@ -119,7 +118,7 @@ export function PlaceChildList<T extends ChildPlace>({children,onSelect,onHighli
  return <section className="rockexplorer-place-children" aria-label={t('Places inside')} onMouseLeave={()=>onHighlight(undefined)}>
   {childKinds.map(kind=>{const values=children.filter(c=>c.kind===kind).sort((a,b)=>childCollator.compare(a.name,b.name));if(!values.length)return null;
    const open=expanded.has(kind);return <div key={kind}><h5>{t(childHeadings[kind]!)} <Tag>{values.length}</Tag></h5><ul>
-    {(open?values:values.slice(0,12)).map(child=><li key={child.placeId}><Button type="link" onClick={()=>onSelect(child.placeId)} onMouseEnter={()=>onHighlight(child)} onFocus={()=>onHighlight(child)} onBlur={()=>onHighlight(undefined)}>{child.name}</Button>{child.grade?<><GradeChip grade={child.grade}/><UnverifiedTag entry={fieldVerification(child,'grade')} subject={t('Grade')}/></>:null}<UnverifiedTag entry={fieldVerification(child,'name')}/><SourceAssessmentStatus items={child.sourceAssessments}/>{child.located===false&&!child.sourceAssessments?.some(p=>p.element==='location')?<Tag className="rockexplorer-unlocated-tag">{t('Unlocated')}</Tag>:null}</li>)}
-   </ul>{values.length>12?<Button size="small" type="text" onClick={()=>setExpanded(current=>{const next=new Set(current);if(open)next.delete(kind);else next.add(kind);return next;})}>{open?t('Show fewer'):t('Show all {count}',{count:values.length})}</Button>:null}</div>;})}
+    {(open?values:values.slice(0,12)).map(child=><li key={child.placeId}><Button variant="link" onClick={()=>onSelect(child.placeId)} onMouseEnter={()=>onHighlight(child)} onFocus={()=>onHighlight(child)} onBlur={()=>onHighlight(undefined)}>{child.name}</Button>{child.grade?<><GradeChip grade={child.grade}/><UnverifiedTag entry={fieldVerification(child,'grade')} subject={t('Grade')}/></>:null}<UnverifiedTag entry={fieldVerification(child,'name')}/><SourceAssessmentStatus items={child.sourceAssessments}/>{child.located===false&&!child.sourceAssessments?.some(p=>p.element==='location')?<Tag className="rockexplorer-unlocated-tag">{t('Unlocated')}</Tag>:null}</li>)}
+   </ul>{values.length>12?<Button size="small" variant="text" onClick={()=>setExpanded(current=>{const next=new Set(current);if(open)next.delete(kind);else next.add(kind);return next;})}>{open?t('Show fewer'):t('Show all {count}',{count:values.length})}</Button>:null}</div>;})}
  </section>;
 }

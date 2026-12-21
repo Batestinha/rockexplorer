@@ -1,8 +1,9 @@
+import { Button, Heading } from "@topomare/ui";
 import {PANEL_EXPAND_EVENT} from './ExplorerPanelHost.js';
 import {useExplorerLanguage as useLanguage} from './ExplorerProvider.js';
 import {createContext,useContext,useEffect,useLayoutEffect,useState,useRef,type ReactNode} from 'react';
 import {createPortal} from 'react-dom';
-import {Button,Typography} from 'antd';
+
 import {X,Maximize2,Minimize2} from 'lucide-react';
 import {recordPanelBackLabel,type RecordPanelBackTarget} from './panel-navigation.js';
 
@@ -84,13 +85,12 @@ export function WorkspacePanel({open,title,summary,onClose,onBack,backLabel,back
   return target&&(open||visited)?createPortal(<section ref={panel} className={`explorer-detail-panel ${className}${compact?' explorer-detail-panel--compact':''}`} hidden={!open} data-expanded={expanded}
     aria-label={typeof title==='string' ? title : t("Workspace details")}>
     <div ref={heading} className="explorer-panel-heading">
-      <div className="explorer-panel-title"><Typography.Title level={4}>{title}</Typography.Title>{summary}</div>
+      <div className="explorer-panel-title"><Heading level={4}>{title}</Heading>{summary}</div>
       {/* A destination label needs its own row, independent of the title and icon controls. */}
       {back?<Button className="explorer-panel-back" title={label??t("Back")} onClick={back}><span>{label??t("Back")}</span></Button>:null}
       <div className="explorer-panel-heading-actions">
-        <Button className="explorer-panel-expand" type="text" icon={expanded?<Minimize2 size={18}/>:<Maximize2 size={18}/>}
-          aria-label={t(expanded?'Reduce workspace':'Expand workspace')} aria-pressed={expanded} onClick={()=>{setExpanded(value=>!value);target?.dispatchEvent(new CustomEvent(PANEL_EXPAND_EVENT,{detail:!expanded}));}}/>
-        <Button type="text" icon={<X size={20}/>} aria-label={t("Close selection")} title={t("Close selection")} onClick={onClose}/>
+        <Button className="explorer-panel-expand" variant="text" icon={expanded?<Minimize2 size={18}/>:<Maximize2 size={18}/>} aria-label={t(expanded?'Reduce workspace':'Expand workspace')} aria-pressed={expanded} onClick={()=>{setExpanded(value=>!value);target?.dispatchEvent(new CustomEvent(PANEL_EXPAND_EVENT,{detail:!expanded}));}} />
+        <Button variant="text" icon={<X size={20}/>} aria-label={t("Close selection")} title={t("Close selection")} onClick={onClose} />
       </div>
     </div>
     <div className="explorer-detail-content">{children}</div>

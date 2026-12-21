@@ -1,4 +1,4 @@
-/** Shared by Ant Design, the component gallery and contrast qualification. */
+/** Shared by the map, the component gallery and contrast qualification. */
 export const explorerPalette = {
   light: {
     canvas:'#f4f6f3', surface:'#ffffff', raised:'#ffffff', muted:'#edf2ed',

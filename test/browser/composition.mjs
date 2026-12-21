@@ -1,3 +1,4 @@
+import tailwindcss from '@tailwindcss/vite';
 import assert from 'node:assert/strict';
 import {deflateSync} from 'node:zlib';
 import {fileURLToPath} from 'node:url';
@@ -24,7 +25,7 @@ function png(dem){
 }
 const assets={base:png(false),dem:png(true),detail:vector('landcover',true),contours:vector('contours',false)};
 const root=fileURLToPath(new URL('.',import.meta.url));
-const server=await createServer({root,configFile:false,...(process.env.VITE_CACHE_DIR?{cacheDir:process.env.VITE_CACHE_DIR}:{}),server:{host:'127.0.0.1',port:0,fs:{allow:[fileURLToPath(new URL('../..',import.meta.url))]}}});
+const server=await createServer({root,configFile:false,plugins:[tailwindcss()],...(process.env.VITE_CACHE_DIR?{cacheDir:process.env.VITE_CACHE_DIR}:{}),server:{host:'127.0.0.1',port:0,fs:{allow:[fileURLToPath(new URL('../..',import.meta.url))]}}});
 const allowed=new Map(),waiting=new Map(),seen=new Set();
 const key=(scene,source)=>scene+'/'+source;
 function allow(scene,source,status=200){const k=key(scene,source);allowed.set(k,status);for(const resume of waiting.get(k)??[])resume(status);waiting.delete(k);}

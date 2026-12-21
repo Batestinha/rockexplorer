@@ -1,5 +1,6 @@
+import { BodyText, Button, Heading, DialogPanel, SkeletonImage } from "@topomare/ui";
 import {useState} from 'react';
-import {Button,Image,Skeleton,Typography} from 'antd';
+
 import {Expand} from 'lucide-react';
 import type {ClimbingRecord} from './climbing/model.js';
 import {useExplorerLanguage} from './ExplorerProvider.js';
@@ -43,21 +44,26 @@ export function SourceMaps({maps,title}:{maps:readonly SourceMapView[];title?:st
   if(!maps.length)return null;
   const heading=title??t('Original guide maps');
   return <section className="rockexplorer-source-maps" aria-label={heading}>
-    <Typography.Title level={5}>{heading}</Typography.Title>
+    <Heading level={5}>{heading}</Heading>
     {maps.slice(0,limit).map(map=>{
       const caption=map.citation||t('Page {page}').replace('{page}',String(map.pageNumber));
       return <figure key={map.mapId} className="rockexplorer-source-map">
-        {map.shownUrl?<Image src={map.shownUrl} alt={caption} referrerPolicy="no-referrer"
-          preview={{src:open?.id===map.mapId?open.src:map.shownUrl,visible:open?.id===map.mapId,onVisibleChange:visible=>setOpen(visible?{id:map.mapId,src:map.shownUrl!}:null),mask:t('Open large viewer')}}/>:<Skeleton.Image active/>}
+        {map.shownUrl?<button type="button" aria-label={t('Open large viewer') + ': ' + caption}
+          onClick={()=>setOpen({id:map.mapId,src:map.shownUrl!})}>
+          <img src={map.shownUrl} alt={caption} referrerPolicy="no-referrer" />
+        </button>:<SkeletonImage />}
         <figcaption>
-          <Typography.Text type="secondary">{caption}</Typography.Text>
+          <BodyText type="secondary">{caption}</BodyText>
           {/* Phones have no hover mask: the full page needs its own named control. */}
-          {map.originals.map(page=>page.url?<Button key={page.number} size="small" type="link" icon={<Expand size={14} aria-hidden/>}
-            onClick={()=>setOpen({id:map.mapId,src:page.url!})}>{map.originals.length>1?t('Page {page}').replace('{page}',String(page.number)):
+          {map.originals.map(page=>page.url?<Button key={page.number} size="small" variant="link" icon={<Expand size={14} aria-hidden/>} onClick={()=>setOpen({id:map.mapId,src:page.url!})}>{map.originals.length>1?t('Page {page}').replace('{page}',String(page.number)):
               t(map.cropped?'Full page':'Open large viewer')}</Button>:null)}
         </figcaption>
       </figure>;
     })}
+    {open && <DialogPanel open title={maps.find(map=>map.mapId===open.id)?.citation || heading}
+      width="min(96vw, 1280px)" onDismiss={()=>setOpen(null)}>
+      <img src={open.src} alt={heading} referrerPolicy="no-referrer" style={{maxHeight:'80vh',margin:'auto'}} />
+    </DialogPanel>}
     {limit<maps.length?<Button onClick={()=>setLimit(limit+12)}>{t('More guide maps')}</Button>:null}
   </section>;
 }

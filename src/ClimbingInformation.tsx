@@ -1,5 +1,6 @@
+import { BodyText } from "@topomare/ui";
 import type {ReactNode} from 'react';
-import {Typography} from 'antd';
+
 import {useExplorerLanguage} from './ExplorerProvider.js';
 import {CharacteristicTags,characteristicLabels,type CharacteristicValue} from './CharacteristicTags.js';
 import {CharacteristicMutationValueSchema,ApproachDistanceCharacteristicValueV1Schema,type CharacteristicKey} from './climbing/characteristics.js';
@@ -90,7 +91,7 @@ export function ClimbingInformation({kind,characteristics,information,section,so
    return <section key={key} aria-label={t(characteristicLabels[key])}><div className="rockexplorer-information-heading"><h5>{t(characteristicLabels[key])}</h5><UnverifiedTag entry={fieldVerification({verification},'characteristics',key)}/>{action}</div>
     {value&&'observations' in value.value?<ul>{value.value.observations.map((observation,index)=><li key={index}><p>{observation.text}</p>{qualifications(observation)}{provenance(observation)}</li>)}</ul>:
      value?<><CharacteristicTags values={[value]}/>{derived.has(key)?<small title={t('Calculated by Rockexplorer from the walk and the terrain')}>{t('Computed')}</small>:null}</>:
-      <Typography.Text type="secondary">{t('Not recorded')}</Typography.Text>}
+      <BodyText type="secondary">{t('Not recorded')}</BodyText>}
    </section>;
   })}
   {fields.map(field=>{
@@ -104,7 +105,7 @@ export function ClimbingInformation({kind,characteristics,information,section,so
       {qualifications(entry)}
       {provenance(entry,field==='gradeReadings'||section==='sources')}
      </li>;
-    })}</ul>:<Typography.Text type="secondary">{t('Not recorded')}</Typography.Text>}
+    })}</ul>:<BodyText type="secondary">{t('Not recorded')}</BodyText>}
    </section>;
   })}
  </div>;

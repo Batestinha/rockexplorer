@@ -1,6 +1,7 @@
+import { Alert, BodyText, Button, ComboBox, DataTable, Empty, Image, Segmented, Skeleton, Space, Tag } from "@topomare/ui";
 import {GradeChip} from './PlacePresentation.js';
 import {useMemo,useState,type ReactNode} from 'react';
-import {Alert,Button,Empty,Image,Segmented,Select,Skeleton,Space,Table,Tag,Typography} from 'antd';
+
 import {ChevronDown,ChevronRight,Dot,Images,MapPin} from 'lucide-react';
 import {explorerTree,type ExplorerNode,type ExplorerListMode,type ExplorerSort,type ExplorerTreeItem} from './model.js';
 import {useExplorerLanguage} from './ExplorerProvider.js';
@@ -47,9 +48,8 @@ export function ListView(props:ListViewProps){
   const record=(node:ExplorerNode)=><Space wrap className="rockexplorer-record">
     {['CLIFF','ROUTE','PITCH'].includes(node.kind)?<RopedSymbol protectionStyle={node.protectionStyle} size={32}/>:null}
     {node.kind==='CLIMBING_FACILITY'?<PlaceSymbol kind="CLIMBING_FACILITY" facility={node.facility} size={32}/>:null}
-    {node.thumbnail?<Image width={56} height={42} style={{objectFit:'cover'}} src={node.thumbnail.url} alt={node.thumbnail.alt}/>:null}
-    <Button type="link" aria-current={selected(node)?'true':undefined}
-      aria-label={unverifiedAccessibleName(node.name,fieldVerification(node,'name'),t)} onClick={()=>props.onOpen(node)}>{node.name}</Button>
+    {node.thumbnail?<Image width={56} height={42} style={{objectFit:'cover'}} src={node.thumbnail.url} alt={node.thumbnail.alt} />:null}
+    <Button variant="link" aria-current={selected(node)?'true':undefined} aria-label={unverifiedAccessibleName(node.name,fieldVerification(node,'name'),t)} onClick={()=>props.onOpen(node)}>{node.name}</Button>
     <UnverifiedTag entry={fieldVerification(node,'name')} subject={t('Name')}/>
     <ClimbLinePending reason={node.linePendingReason}/><SourceAssessmentStatus items={node.sourceAssessments}/>
     {props.mode==='tree'?<UnverifiedTag entry={fieldVerification(node,'climb','rockId')} subject={t('Physical cliff placement')}/>:null}
@@ -65,9 +65,7 @@ export function ListView(props:ListViewProps){
       if(!expanded&&node?.hasChildren&&!item.children.length)props.onLoadChildren?.(node);
     };
     return <div key={item.id} className="explorer-tree-row" style={{paddingLeft:depth?18:0}} data-node-id={item.id} data-selected={node&&selected(node)}>
-      <div className="rockexplorer-tree-heading"><Button type="text" size="small" disabled={!hasChildren} aria-expanded={hasChildren?expanded:undefined}
-        aria-label={`${t(expanded?'Collapse':'Expand')} ${item.name}`} onClick={toggle}
-        icon={hasChildren?expanded?<ChevronDown size={16}/>:<ChevronRight size={16}/>:<Dot size={16}/>}/>
+      <div className="rockexplorer-tree-heading"><Button variant="text" size="small" disabled={!hasChildren} aria-expanded={hasChildren?expanded:undefined} aria-label={`${t(expanded?'Collapse':'Expand')} ${item.name}`} onClick={toggle} icon={hasChildren?expanded?<ChevronDown size={16}/>:<ChevronRight size={16}/>:<Dot size={16}/>} />
         {node?record(node):<span>{item.kind==='BRANCH'?t(item.name):item.name}
           <UnverifiedTag entry={fieldVerification(item,'name')??fieldVerification(item,'printedLabel')} subject={t('Name')}/><SourceAssessmentStatus items={item.sourceAssessments}/></span>}
         {props.filtering&&node?.matched?<Tag color="green">{t('Match')}</Tag>:null}
@@ -76,36 +74,33 @@ export function ListView(props:ListViewProps){
       </div>
       {expanded?item.children.map(child=>renderTree(child,depth+1)):null}
       {expanded&&node?.hasChildren&&(!item.children.length||props.childHasMore?.(node.id))&&(props.onLoadChildren||props.onLoadMore)?
-        <Button size="small" loading={props.loading===true} onClick={()=>props.onLoadChildren?props.onLoadChildren(node):props.onLoadMore?.()}>{t('Load children')}</Button>:null}
+        <Button size="small" busy={props.loading===true} onClick={()=>props.onLoadChildren?props.onLoadChildren(node):props.onLoadMore?.()}>{t('Load children')}</Button>:null}
     </div>;
   };
   const sortLabels:Record<ExplorerSort,string>={'path':'Order by place','last-edit':'Order by last edit','grade':'Order by grade'};
   return <section className="rockexplorer-list explorer-inventory" hidden={props.active===false} aria-label={t('List places, photos, problems and candidates')}>
     <div className="explorer-inventory-heading"><div role="status">{props.heading??(props.nodes?t('{count} records loaded').replace('{count}',String(props.nodes.length)):null)}</div>
-      <Space wrap><Segmented aria-label={t('List mode')} value={props.mode} options={[{value:'tree',label:t('Tree')},{value:'flat',label:t('Flat')}]}
-        onChange={value=>props.onMode(value as ExplorerListMode)}/>
-        <Select aria-label={t('List sort')} value={props.sort} onChange={props.onSort} options={(props.sortOptions??['path','last-edit','grade']).map(value=>({value,label:t(sortLabels[value])}))}/>
+      <Space wrap><Segmented aria-label={t('List mode')} value={props.mode} options={[{value:'tree',label:t('Tree')},{value:'flat',label:t('Flat')}]} onChange={value=>props.onMode(value as ExplorerListMode)} />
+        <ComboBox aria-label={t('List sort')} value={props.sort} onChange={props.onSort} options={(props.sortOptions??['path','last-edit','grade']).map(value=>({value,label:t(sortLabels[value])}))} />
       </Space></div>
     <div className="explorer-inventory-body" aria-busy={Boolean(props.loading)}>{props.notice}
-      {props.error?<Alert type="error" message={t('List unavailable')} description={props.error} action={props.onRetry?<Button onClick={props.onRetry}>{t('Retry')}</Button>:null}/>:null}
-      {props.loading&&!props.nodes?<Skeleton active/>:null}
-      {!props.loading&&props.nodes?.length===0?<Empty description={t('No matching records')}/>:null}
+      {props.error?<Alert tone="error" title={t('List unavailable')} detail={props.error} action={props.onRetry?<Button onClick={props.onRetry}>{t('Retry')}</Button>:null} />:null}
+      {props.loading&&!props.nodes?<Skeleton />:null}
+      {!props.loading&&props.nodes?.length===0?<Empty description={t('No matching records')} />:null}
       {props.mode==='tree'?tree.map(item=>renderTree(item)):props.nodes?.length?<>
         <div className="explorer-inventory-mobile-cards">{props.nodes?.map(node=><article className="explorer-inventory-mobile-card" key={node.id} data-node-id={node.id} data-selected={selected(node)}>
-          {record(node)}<Typography.Text type="secondary">{path(node)}</Typography.Text>
-          {node.grade?<GradeChip grade={node.grade}/>:null}<UnverifiedTag entry={fieldVerification(node,'grade')} subject={t('Grade')}/><Typography.Text type="secondary">{new Date(node.updatedAt).toLocaleString(locale)}</Typography.Text>{actions(node)}
+          {record(node)}<BodyText type="secondary">{path(node)}</BodyText>
+          {node.grade?<GradeChip grade={node.grade}/>:null}<UnverifiedTag entry={fieldVerification(node,'grade')} subject={t('Grade')}/><BodyText type="secondary">{new Date(node.updatedAt).toLocaleString(locale)}</BodyText>{actions(node)}
         </article>)}</div>
-        <Table<ExplorerNode> className="explorer-inventory-desktop-table" rowKey="id" size="small" scroll={{x:700}} pagination={false}
-          dataSource={props.nodes?[...props.nodes]:[]} rowClassName={node=>selected(node)?'explorer-inventory-selected':''}
-          onRow={node=>({'data-node-id':node.id,'aria-selected':selected(node)})} columns={[
+        <DataTable<ExplorerNode> className="explorer-inventory-desktop-table" getRowKey="id" size="small" minTableWidth={700} records={props.nodes?[...props.nodes]:[]} rowClassName={node=>selected(node)?'explorer-inventory-selected':''} rowProps={node=>({'data-node-id':node.id,'aria-selected':selected(node)})} columns={[
             {title:t('Record'),render:(_,node)=>record(node)},{title:t('Place path'),render:(_,node)=>path(node)},
             {title:t('Grade'),render:(_,node)=>node.grade?<Space size={4}><GradeChip grade={node.grade}/><UnverifiedTag entry={fieldVerification(node,'grade')}/></Space>:'—'},
             ...(props.columns??[]).map(column=>({key:column.key,title:column.title,render:(_:unknown,node:ExplorerNode)=>column.render(node)})),
             {title:t('Last edit'),render:(_,node)=>new Date(node.updatedAt).toLocaleString(locale)},
             {title:t('Actions'),render:(_,node)=>actions(node)},
-          ]}/>
+          ]} />
       </>:null}
-      {props.onLoadMore?<Button loading={Boolean(props.loading)} onClick={props.onLoadMore}>{t('Load more results')}</Button>:null}
+      {props.onLoadMore?<Button busy={Boolean(props.loading)} onClick={props.onLoadMore}>{t('Load more results')}</Button>:null}
       {props.footer}
     </div>
   </section>;

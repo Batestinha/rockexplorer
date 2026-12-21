@@ -1,5 +1,6 @@
+import { BodyText, Button, Empty, Popover, Progress } from "@topomare/ui";
 import {useCallback,useEffect,useRef,useState} from 'react';
-import {Button,Empty,Popover,Progress,Typography} from 'antd';
+
 import {z} from 'zod';
 import {useExplorerLanguage} from './ExplorerProvider.js';
 
@@ -100,24 +101,23 @@ export function BackgroundWorkChip({source,endpoint='/platform-api/v1/background
   const tone=work.counts.attention?'attention':running?'running':work.counts.waiting?'waiting':'idle';
   const groups=new Map<string,BackgroundTask[]>();for(const task of work.tasks)groups.set(task.activity,[...(groups.get(task.activity)??[]),task]);
   const content=<div className="rockexplorer-background-work" role="dialog" aria-label={t('Background work')}>
-    {speed?<Typography.Text type="secondary">{t(SPEED_LABEL[speed])}</Typography.Text>:null}
-    {!work.tasks.length?<Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={running||work.counts.waiting?
-      t('{running} running, {waiting} waiting',{running,waiting:work.counts.waiting}):t('No background work')}/>:
+    {speed?<BodyText type="secondary">{t(SPEED_LABEL[speed])}</BodyText>:null}
+    {!work.tasks.length?<Empty compact description={running||work.counts.waiting?
+      t('{running} running, {waiting} waiting',{running,waiting:work.counts.waiting}):t('No background work')} />:
       [...groups].map(([activity,tasks])=><section key={activity} className="rockexplorer-background-group">
-        <Typography.Text strong>{activity}</Typography.Text>
+        <BodyText strong>{activity}</BodyText>
         {tasks.map(task=><div key={task.id} className="rockexplorer-background-task">
           <div className="rockexplorer-background-task-title">
             {task.path?<a href={task.path}>{task.title}</a>:<span>{task.title}</span>}
             <span className="rockexplorer-chip" data-tone={stateTone(task.state)}>{t(task.state.replace('_',' '))}</span></div>
-          {task.stage?<Typography.Text type="secondary">{task.stage}</Typography.Text>:null}
-          {task.progress?<Progress size="small" percent={Math.round(100*task.progress.completed/task.progress.total)}
-            format={()=>`${task.progress!.completed}/${task.progress!.total} ${t(task.progress!.unit)}`}/>:null}
-          {task.startedAt?<Typography.Text type="secondary">{t('Started {when}',{when:ago(task.startedAt,now,t)!})}</Typography.Text>:null}
+          {task.stage?<BodyText type="secondary">{task.stage}</BodyText>:null}
+          {task.progress?<Progress size="small" percent={Math.round(100*task.progress.completed/task.progress.total)} format={()=>`${task.progress!.completed}/${task.progress!.total} ${t(task.progress!.unit)}`} />:null}
+          {task.startedAt?<BodyText type="secondary">{t('Started {when}',{when:ago(task.startedAt,now,t)!})}</BodyText>:null}
         </div>)}
       </section>)}
   </div>;
   return <Popover trigger="click" placement="bottomRight" open={open} onOpenChange={setOpen} content={content} title={t('Background work')}>
-    <Button type="text" className="rockexplorer-background-button" aria-haspopup="dialog" aria-expanded={open}>
+    <Button variant="text" className="rockexplorer-background-button" aria-haspopup="dialog" aria-expanded={open}>
       <span className="rockexplorer-chip" data-tone={tone}><span className="rockexplorer-chip-dot" aria-hidden="true"/>
         {t('Background · {count} running',{count:running})}</span>
       {speed?<span className="rockexplorer-background-held" data-speed={speed}>{t(SPEED_LABEL[speed])}</span>:null}

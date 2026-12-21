@@ -249,7 +249,7 @@ try{
         await page.getByRole('menuitem',{name:'Edit problem',exact:true}).waitFor();await page.getByRole('menuitem',{name:'Archive problem',exact:true}).waitFor();
         await page.screenshot({path:proof+'/'+name+'-problem-menu.png'});await page.keyboard.press('Escape');
       }else assert.equal(await host.locator('.rockexplorer-problem-menu').count(),0);
-      const overflow=await host.evaluate(e=>[...e.querySelectorAll('.rockexplorer-topo-card,.rockexplorer-problem,.rockexplorer-topo-card .ant-btn')].filter(n=>n.clientWidth&&n.scrollWidth>n.clientWidth+2).map(n=>({text:n.textContent?.slice(0,50),width:n.clientWidth,scroll:n.scrollWidth})));
+      const overflow=await host.evaluate(e=>[...e.querySelectorAll('.rockexplorer-topo-card,.rockexplorer-problem,.rockexplorer-topo-card [data-ui=button]')].filter(n=>n.clientWidth&&n.scrollWidth>n.clientWidth+2).map(n=>({text:n.textContent?.slice(0,50),width:n.clientWidth,scroll:n.scrollWidth})));
       assert.deepEqual(overflow,[]);await rows.first().scrollIntoViewIfNeeded();await page.screenshot({path:proof+'/'+name+'-problem-rows.png'});
       const sectorUrl=app==='rockdev'?dev.base+'/?view=map&place='+phoneSector.placeId+'&map=-9.091%2C38.439%2C16%2C0':dbBase+'/?view=map&selected='+dbId(2)+'&lng=-9.09&lat=38.44&zoom=17';
       await page.goto(sectorUrl,{waitUntil:'networkidle'});await page.locator('.rockexplorer-parking-marker').first().waitFor();
@@ -272,7 +272,7 @@ try{
         assert.equal(await parking.count(),1,'The walking route retains its attached parking');
         assert.equal(await parking.getByRole('button',{name:'Edit',exact:true}).count(),0);await parking.getByRole('button',{name:'Route to parking',exact:true}).waitFor();
         await approach.locator('.approach-metrics__details > summary').click();
-        assert.equal(await approach.locator('.rockexplorer-access-ratings .ant-tag').count(),3);
+        assert.equal(await approach.locator('.rockexplorer-access-ratings [data-ui=tag]').count(),3);
         await approach.getByRole('button',{name:'Ratings',exact:true}).click();await page.getByRole('dialog',{name:'Approach ratings',exact:true}).waitFor();
         assert.equal(await page.getByRole('dialog').getByRole('combobox').count(),3);await page.screenshot({path:proof+'/'+name+'-ratings.png'});await page.getByRole('dialog').getByRole('button',{name:'Close',exact:true}).click();
         const overflow=await approach.evaluate(e=>e.scrollWidth>e.clientWidth+2);assert.equal(overflow,false);await approach.scrollIntoViewIfNeeded();
@@ -455,7 +455,7 @@ try{
     await page.waitForFunction(()=>[...document.querySelectorAll('.rockexplorer-topo img')].length===2&&[...document.querySelectorAll('.rockexplorer-topo img')].every(i=>i.complete&&i.naturalWidth>0));
     const host=page.locator('.explorer-panel-host:visible');
     if(app==='rockdev')await host.getByRole('button',{name:'Sync',exact:true}).waitFor();
-    const overflow=await host.evaluate(e=>[...e.querySelectorAll('.rockexplorer-topo-card,.rockexplorer-problem,.rockexplorer-topo-card .ant-btn,.rockexplorer-topo-card .ant-tag')].filter(n=>n.scrollWidth>n.clientWidth+2).map(n=>({tag:n.tagName,class:n.className,text:n.textContent?.slice(0,60),width:n.clientWidth,scroll:n.scrollWidth})));
+    const overflow=await host.evaluate(e=>[...e.querySelectorAll('.rockexplorer-topo-card,.rockexplorer-problem,.rockexplorer-topo-card [data-ui=button],.rockexplorer-topo-card [data-ui=tag]')].filter(n=>n.scrollWidth>n.clientWidth+2).map(n=>({tag:n.tagName,class:n.className,text:n.textContent?.slice(0,60),width:n.clientWidth,scroll:n.scrollWidth})));
     assert.deepEqual(overflow,[],'all photo/problem content must fit the actual panel width');
     const panelOverflow=await host.evaluate(e=>({width:e.clientWidth,scroll:e.scrollWidth,children:[...e.querySelectorAll('*')].filter(n=>n.clientWidth&&n.scrollWidth>n.clientWidth+2).map(n=>({tag:n.tagName,class:n.className,text:n.textContent?.slice(0,80),width:n.clientWidth,scroll:n.scrollWidth}))}));
     await writeFile(proof+'/'+name+'-panel-overflow.json',JSON.stringify(panelOverflow,null,2));

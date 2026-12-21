@@ -1,10 +1,11 @@
+import tailwindcss from '@tailwindcss/vite';
 import assert from 'node:assert/strict';
 import {fileURLToPath} from 'node:url';
 import {createServer} from 'vite';
 import {chromium} from 'playwright-core';
 import {findMountedAccessMap} from './mounted-access-map.mjs';
 const root=fileURLToPath(new URL('.',import.meta.url));
-const server=await createServer({root,configFile:false,...(process.env.VITE_CACHE_DIR?{cacheDir:process.env.VITE_CACHE_DIR}:{}),server:{host:'127.0.0.1',port:0,fs:{allow:[fileURLToPath(new URL('../..',import.meta.url))]}}});
+const server=await createServer({root,configFile:false,plugins:[tailwindcss()],...(process.env.VITE_CACHE_DIR?{cacheDir:process.env.VITE_CACHE_DIR}:{}),server:{host:'127.0.0.1',port:0,fs:{allow:[fileURLToPath(new URL('../..',import.meta.url))]}}});
 let browser;
 try{
  await server.listen();
@@ -212,7 +213,7 @@ try{
  for(const width of [1440,390]){
   await page.setViewportSize({width,height:844});
   const search=page.getByRole('region',{name:'Search visibility'});await search.scrollIntoViewIfNeeded();
-  const position=await search.evaluate(el=>({top:el.getBoundingClientRect().top,poi:el.querySelector('[aria-label="Places & POIs"] .ant-list-item button')?.getBoundingClientRect().bottom}));
+  const position=await search.evaluate(el=>({top:el.getBoundingClientRect().top,poi:el.querySelector('[aria-label="Places & POIs"] [data-ui=list-item] button')?.getBoundingClientRect().bottom}));
   assert(position.poi-position.top<275,'An empty inventory must leave the first POI visible inside a mobile map panel: '+JSON.stringify(position));
   assert.equal(await search.getByLabel('List mode').isVisible(),false);
   await search.getByRole('button',{name:'Town POI',exact:true}).click();assert.equal(await search.locator('output').textContent(),'Town POI');

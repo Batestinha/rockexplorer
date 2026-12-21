@@ -1,4 +1,5 @@
-import {Descriptions,Space,Tag,Typography} from 'antd';
+import { Descriptions, Heading, Space, Tag } from "@topomare/ui";
+
 import {FacilityDetailsSchema,facilityAccessLabels,facilityStatusLabels,facilityBoardLabels,facilityVerification} from './climbing/facility.js';
 import {useExplorerLanguage} from './ExplorerProvider.js';
 
@@ -22,8 +23,8 @@ export function FacilityDetails({item}:{item:{kind:string;details:Record<string,
    {key:'boards',label:t('Training boards'),children:f.boards.length?<Space wrap>{f.boards.map(board=><Tag key={board}>{t(facilityBoardLabels[board])}</Tag>)}</Space>:t('Not recorded')},
    {key:'verified',label:t('Last verified'),children:f.verifiedAt?<time dateTime={f.verifiedAt}>{f.verifiedAt.slice(0,10)}</time>:t('Not recorded')},
    {key:'verificationDue',label:t('Next verification'),children:verification.due?<Tag color="gold">{t('Verification due')}</Tag>:<time dateTime={verification.dueAt!}>{verification.dueAt!.slice(0,10)}</time>},
-  ]}/>
-  {f.references.length?<><Typography.Title level={5}>{t('Sources')}</Typography.Title><ul>{f.references.map((ref,i)=><li key={i}>
+  ]} />
+  {f.references.length?<><Heading level={5}>{t('Sources')}</Heading><ul>{f.references.map((ref,i)=><li key={i}>
    <a href={ref.url} target="_blank" rel="noreferrer">{ref.note||new URL(ref.url).hostname}</a>{' · '}<time dateTime={ref.checkedAt}>{ref.checkedAt.slice(0,10)}</time>
   </li>)}</ul></>:null}
  </section>;

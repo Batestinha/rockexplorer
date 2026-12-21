@@ -1,3 +1,4 @@
+import './ui.css';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import React,{useState} from 'react';
 import {createRoot} from 'react-dom/client';

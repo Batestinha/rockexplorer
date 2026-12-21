@@ -1,8 +1,9 @@
+import { Alert, Button, Space, Tag } from "@topomare/ui";
 import {locationHintOrigin} from './climbing/climb-details.js';
 import {ApproachDirections} from './ApproachDirections.js';
 import {RecordDescription} from './RecordDescription.js';
 import type {ReactNode} from 'react';
-import {Alert,Button,Space,Tag} from 'antd';
+
 import type {RecordViewV2} from './climbing/record-view.js';
 import type {ClimbingRecord} from './climbing/model.js';
 import {RatingDetails} from './RatingDetails.js';
@@ -226,7 +227,7 @@ export function RecordDetails({view,section,imageUrl,onSelect,onRoute,onHighligh
         section="details" approachElsewhere={r.kind==='SECTOR'} verification={r.verification}/>
     </>;})():null}
     {active==='sources'?<>
-      {view.possibleDuplicates.length?<Alert type="info" message={t('Possible duplicate')} description={view.possibleDuplicates.map(other=><Button key={other.id} onClick={()=>onSelect?.(other.id)}>{other.name||t('Compare record')}</Button>)}/>:null}
+      {view.possibleDuplicates.length?<Alert tone="info" title={t('Possible duplicate')} detail={view.possibleDuplicates.map(other=><Button key={other.id} onClick={()=>onSelect?.(other.id)}>{other.name||t('Compare record')}</Button>)} />:null}
       <DiscoveryProvenance origins={r.discoveryOrigins}/>
       <IngestionDetails container={r.container} classification={r.approachClassification} topos={view.media.flatMap(m=>m.preparation?[m.preparation]:[])}/>
       {r.sources.map(s=><p key={s.sourceId+':'+s.subjectId}>{s.url?<a href={s.url} rel="noreferrer" target="_blank">{s.title??s.url}</a>:s.title}</p>)}
@@ -234,7 +235,7 @@ export function RecordDetails({view,section,imageUrl,onSelect,onRoute,onHighligh
       {(()=>{const shown=approachDisplayCharacteristics(r);return <ClimbingInformation kind={r.kind} characteristics={shown.characteristics} computed={shown.computed}
         information={r.information} sources={r.sources} section="sources" verification={r.verification}/>;})()}
       <UnverifiedNotes record={r}/>
-      {view.unresolvedSourceFields.length?<Alert type="info" message={t('Source preference unresolved')} description={view.unresolvedSourceFields.join(', ')}/>:null}
+      {view.unresolvedSourceFields.length?<Alert tone="info" title={t('Source preference unresolved')} detail={view.unresolvedSourceFields.join(', ')} />:null}
     </>:null}
     {content?.[active]}{actions}
   </section>;

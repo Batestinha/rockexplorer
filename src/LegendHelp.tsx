@@ -1,4 +1,4 @@
-import {theme} from 'antd';
+
 import {Info} from 'lucide-react';
 import {useEffect,useId,useLayoutEffect,useRef,useState} from 'react';
 import {createPortal} from 'react-dom';
@@ -6,7 +6,7 @@ import {useExplorerLanguage} from './ExplorerProvider.js';
 
 /** Short, non-interactive help. Portaled outside the scroll panel; works with hover, focus and tap. */
 export function LegendHelp({label,children}:{label:string;children:string}){
-  const {t}=useExplorerLanguage(),{token}=theme.useToken(),id=useId();
+  const {t}=useExplorerLanguage(),id=useId();
   const [open,setOpen]=useState(false),[position,setPosition]=useState<{left:number;top:number}>();
   const button=useRef<HTMLButtonElement>(null),popup=useRef<HTMLDivElement>(null);
   const pinned=useRef(false),touch=useRef(false),hovered=useRef(false),dismissed=useRef(false);
@@ -49,7 +49,7 @@ export function LegendHelp({label,children}:{label:string;children:string}){
       <Info size={16} aria-hidden="true"/>
     </button>
     {open?createPortal(<div ref={popup} id={id} role="tooltip" className="legend-help-popup"
-      style={{...position,visibility:position?'visible':'hidden',background:token.colorBgElevated,color:token.colorText,borderColor:token.colorBorder,boxShadow:token.boxShadowSecondary}}
+      style={{...position,visibility:position?'visible':'hidden',background:"var(--adw-popover)",color:"var(--adw-text)",borderColor:"var(--adw-border)",boxShadow:"0 4px 16px #0003"}}
       onPointerEnter={()=>{hovered.current=true;cancel();}}
       onPointerLeave={()=>{hovered.current=false;if(!dismissed.current)leave();}}
       onPointerDown={event=>event.stopPropagation()} onClick={event=>event.stopPropagation()}>{children}</div>,document.body):null}

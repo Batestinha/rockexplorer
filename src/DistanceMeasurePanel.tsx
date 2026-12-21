@@ -1,4 +1,5 @@
-import {Button,Space} from 'antd';
+import { Button, Space } from "@topomare/ui";
+
 import {distanceSegments,formatDistance,type MapCoordinate} from './map/map-distance.js';
 import {useExplorerLanguage as useLanguage} from './ExplorerProvider.js';
 export function DistanceMeasurePanel({points,measuring,onUndo,onFinish,onClear}:{points:readonly MapCoordinate[];measuring:boolean;onUndo:()=>void;onFinish:()=>void;onClear:()=>void}){

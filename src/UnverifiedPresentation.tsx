@@ -1,4 +1,5 @@
-import {Alert,Space,Tag,Tooltip} from 'antd';
+import { Alert, Space, Tag, Popover } from "@topomare/ui";
+
 import {useExplorerLanguage} from './ExplorerProvider.js';
 import {characteristicLabels,CharacteristicTags,type CharacteristicValue} from './CharacteristicTags.js';
 import {fieldVerification,pathKey,type UnverifiedReason,type Verification,type VerificationEntry} from './climbing/unverified.js';
@@ -30,9 +31,9 @@ export function UnverifiedTag({entry,subject}:{entry?:VerificationEntry|undefine
   if(!entry)return null;
   const text=subject?`${subject} · ${t('Unverified')}`:t('Unverified');
   const reason=[t(UNVERIFIED_REASON_TEXT[entry.reason]),entry.note].filter(Boolean).join(' · ');
-  return <Tooltip title={reason} trigger={['hover','focus','click']}>
+  return <Popover content={reason} trigger={['hover','focus','click']}>
     <Tag className="rockexplorer-unverified-tag" data-unverified-field={pathKey(entry)} tabIndex={0} aria-label={`${text}: ${reason}`}>{text}</Tag>
-  </Tooltip>;
+  </Popover>;
 }
 
 export function unverifiedAccessibleName(name:string,entry:VerificationEntry|undefined,t:(key:string)=>string){
@@ -56,8 +57,7 @@ export function MarkedCharacteristicTags({values,verification}:{values:readonly 
 export function UnverifiedSummary({record}:{record:{verification?:Verification|undefined}}){
   const {t}=useExplorerLanguage(),entries=record.verification?.unverified??[];
   if(!entries.length)return null;
-  return <Alert className="rockexplorer-unverified-summary" type="info" showIcon data-unverified={entries.map(pathKey).join(' ')}
-    message={t('Some details are not verified: {fields}',{fields:entries.map(entry=>t(unverifiedFieldLabel(entry))).join(', ')})}/>;
+  return <Alert className="rockexplorer-unverified-summary" tone="info" withIcon data-unverified={entries.map(pathKey).join(' ')} title={t('Some details are not verified: {fields}',{fields:entries.map(entry=>t(unverifiedFieldLabel(entry))).join(', ')})} />;
 }
 /** In the record's sources: each unverified reading, why, since when, and the producer's own note. Shown to everyone. */
 export function UnverifiedNotes({record}:{record:{verification?:Verification|undefined}}){

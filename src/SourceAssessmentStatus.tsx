@@ -1,4 +1,5 @@
-import {Tag,Tooltip} from 'antd';
+import { Tag, Popover } from "@topomare/ui";
+
 import {useExplorerLanguage} from './ExplorerProvider.js';
 import type {PendingSourceAssessment} from './climbing/source-assessment-presentation.js';
 
@@ -9,8 +10,8 @@ export function SourceAssessmentStatus({items,expanded=false}:{items?:readonly P
  return <>{items?.map(({element,reason,sectorId})=>{
    const label=t(labels[element]),key=JSON.stringify([element,sectorId,reason]);
    return expanded?<p key={key} data-source-assessment-pending={element}><strong>{label}</strong> · {reason}</p>:
-     <Tooltip key={key} title={reason} trigger={['hover','focus','click']}>
+     <Popover key={key} content={reason} trigger={['hover','focus','click']}>
        <Tag data-source-assessment-pending={element} tabIndex={0} aria-label={`${label}: ${reason}`}>{label}</Tag>
-     </Tooltip>;
+     </Popover>;
  })}</>;
 }

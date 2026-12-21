@@ -1,5 +1,6 @@
+import { Button } from "@topomare/ui";
 import {Fragment} from 'react';
-import {Button} from 'antd';
+
 import {displayProblemReferences,type ProblemReference} from './problem-reference-text.js';
 import {useExplorerLanguage} from './ExplorerProvider.js';
 
@@ -18,7 +19,7 @@ export function ProblemDescription({value,references=[],onReference}:{value:stri
   let cursor=0;
   const parts=display.mentions.map(mention=>{const text=display.text.slice(cursor,mention.start);cursor=mention.end;
     const label=display.text.slice(mention.start,mention.end),available=references.some(reference=>reference.id===mention.id);
-    return <Fragment key={mention.start}>{text}{available?<Button className="rockexplorer-problem-reference" type="link" onClick={event=>{const root=event.currentTarget.closest('.explorer-panel-host')??document;if(!focusProblemRow(mention.id,root))onReference?.(mention.id);}}>{label}</Button>:
+    return <Fragment key={mention.start}>{text}{available?<Button className="rockexplorer-problem-reference" variant="link" onClick={event=>{const root=event.currentTarget.closest('.explorer-panel-host')??document;if(!focusProblemRow(mention.id,root))onReference?.(mention.id);}}>{label}</Button>:
       <span className="rockexplorer-problem-reference">{label}</span>}</Fragment>;});
   return <>{parts}{display.text.slice(cursor)}</>;
 }

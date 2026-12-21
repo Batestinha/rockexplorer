@@ -1,3 +1,4 @@
+import tailwindcss from '@tailwindcss/vite';
 import assert from 'node:assert/strict';
 import {fileURLToPath} from 'node:url';
 import {mkdir} from 'node:fs/promises';
@@ -6,7 +7,7 @@ import {createServer} from 'vite';
 import {chromium} from 'playwright-core';
 const root=fileURLToPath(new URL('.',import.meta.url));
 const evidence=process.env.PARITY_EVIDENCE??'/tmp/line-clarity';await mkdir(evidence,{recursive:true});
-const server=await createServer({root,configFile:false,cacheDir:process.env.VITE_CACHE_DIR??'/tmp/line-vite',server:{host:'127.0.0.1',port:0,fs:{allow:[fileURLToPath(new URL('../..',import.meta.url))]}}});
+const server=await createServer({root,configFile:false,plugins:[tailwindcss()],cacheDir:process.env.VITE_CACHE_DIR??'/tmp/line-vite',server:{host:'127.0.0.1',port:0,fs:{allow:[fileURLToPath(new URL('../..',import.meta.url))]}}});
 const crc=bytes=>{let c=0xffffffff;for(const byte of bytes){c^=byte;for(let k=0;k<8;k++)c=(c>>>1)^((c&1)?0xedb88320:0);}return(c^0xffffffff)>>>0;};
 const chunk=(name,data)=>{const type=Buffer.from(name),size=Buffer.alloc(4),hash=Buffer.alloc(4);size.writeUInt32BE(data.length);hash.writeUInt32BE(crc(Buffer.concat([type,data])));return Buffer.concat([size,type,data,hash]);};
 const header=Buffer.alloc(13);header.writeUInt32BE(256);header.writeUInt32BE(256,4);header[8]=8;header[9]=6;

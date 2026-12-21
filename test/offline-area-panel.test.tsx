@@ -11,7 +11,7 @@ describe('offline area panel',()=>{
     const html=panel({area:area('120 files · ~9.6 MB')});
     for(const text of ['Current map area','Map detail 15','Include photos','Estimate size','Download / resume','120 files','Sintra','Arrábida','incomplete 3/9','Resume','Delete download Arrábida'])expect(html).toContain(text);
     expect(panel({packs:[]})).toContain('No saved areas yet.');
-    expect(panel({busy:true})).toContain('ant-progress');
+    expect(panel({busy:true})).toContain('data-ui="progress"');
     const locked=panel({area:undefined});expect(locked).toContain('Sintra');expect(locked).not.toContain('Estimate size');
   });
   it('speaks Portuguese through the shared table',()=>{

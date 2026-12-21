@@ -1,4 +1,5 @@
-import {Alert} from 'antd';
+import { Alert } from "@topomare/ui";
+
 import {ContainerPreparationSchema,TopoPreparationSchema,ApproachClassificationSchema} from './climbing/ingestion-preparation.js';
 import {useExplorerLanguage} from './ExplorerProvider.js';
 
@@ -15,6 +16,6 @@ export function IngestionDetails({container,classification,topos}:{container?:un
    <p><strong>{t('Exposure')}</strong>: {t(a.data.exposure.rating)} · {a.data.exposure.reason}</p>
    <p>{a.data.preference.preferred?t('Preferred approach'):t('Alternative approach')}{a.data.preference.uncertain?' · '+t('Comparison includes unknown information'):''}</p>
   </section>:null}
-  {photos.filter(p=>p.outcome==='ORIGINAL_PRESERVED').map(p=><Alert key={p.verificationId} type="info" message={t('Original topo photograph preserved')} description={p.reason}/>)}
+  {photos.filter(p=>p.outcome==='ORIGINAL_PRESERVED').map(p=><Alert key={p.verificationId} tone="info" title={t('Original topo photograph preserved')} detail={p.reason} />)}
  </>;
 }

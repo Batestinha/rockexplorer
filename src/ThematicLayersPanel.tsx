@@ -1,4 +1,5 @@
-import {Alert,Button,Checkbox,Slider,Space,Switch,Typography} from 'antd';
+import { Alert, BodyText, Button, Checkbox, Slider, Space, Switch } from "@topomare/ui";
+
 import type {ThematicLayer,ThematicLayerState} from './map/thematic-types.js';
 import {useExplorerLanguage} from './ExplorerProvider.js';
 import {landOverlayDefinition} from './map/land-overlays.js';
@@ -13,9 +14,9 @@ export function ThematicLayersPanel({model,online,canAdmin}:{model:ThematicContr
   const {t}=useExplorerLanguage(),tm=t,available=availableMapOverlays(model.layers),datasets=available.filter(l=>l.key.startsWith('icnf.')&&l.key!=='icnf.composite');
   const render=(layers:typeof model.layers)=>{
     return <>{layers.map(layer=>{const state=model.states.find(s=>s.id===layer.id)!,land=landOverlayDefinition(layer.key);return <div key={layer.id} className="thematic-layer-row">
-      <div className="map-tool-toggle"><Typography.Text strong>{t(layer.title)}</Typography.Text>
-        <Switch size="small" aria-label={t('Show {layer}',{layer:t(layer.title)})} checked={state.visible} disabled={!layer.tiles} onChange={visible=>model.change({...state,visible})}/></div>
-      {state.visible?<Slider aria-label={t('Fill opacity')} min={0} max={1} step={.05} value={state.opacity} onChange={opacity=>model.change({...state,opacity})}/>:null}
+      <div className="map-tool-toggle"><BodyText strong>{t(layer.title)}</BodyText>
+        <Switch size="small" aria-label={t('Show {layer}',{layer:t(layer.title)})} checked={state.visible} disabled={!layer.tiles} onChange={visible=>model.change({...state,visible})} /></div>
+      {state.visible?<Slider aria-label={t('Fill opacity')} min={0} max={1} step={.05} value={state.opacity} onChange={opacity=>model.change({...state,opacity})} />:null}
       {/* One reserved line: a status appearing above a list would move every checkbox under the pointer. */}
       {state.visible?(()=>{const status=t(model.statuses[layer.id]==='ZOOM_IN'?'Zoom in to see parcels.':model.statuses[layer.id]==='LOADING'?'Loading map layer…':model.filteredEmpty[layer.id]?'No selected categories in this area.':model.statuses[layer.id]==='EMPTY'?(land?.key==='land.ownership'?'No ownership evidence in this area. Ownership remains unknown.':'No mapped data in this area.'):'');
         return <p role="status" className="thematic-status" title={status||undefined}>{status}</p>;})():null}
@@ -30,8 +31,7 @@ export function ThematicLayersPanel({model,online,canAdmin}:{model:ThematicContr
         {layer.key==='geology.rock-types'?<RockTypeTree selection={model.rockTypes.selection} onChange={model.rockTypes.setSelection}/>:null}
         {land?<><Space><Button size="small" onClick={()=>model.setCategories(layer,Object.keys(land.colors))}>{t('All')}</Button>
           <Button size="small" onClick={()=>model.setCategories(layer,[])}>{t('None')}</Button></Space>
-          <div className="land-overlay-legend">{Object.entries(land.colors).filter(([key])=>key!=='UNKNOWN'||model.availableCategories(layer).has('UNKNOWN')||land.key==='land.ownership').map(([key,color])=><Checkbox key={key}
-            checked={model.categories(layer).includes(key)} onChange={e=>model.setCategories(layer,e.target.checked?[...model.categories(layer),key]:model.categories(layer).filter(k=>k!==key))}>
+          <div className="land-overlay-legend">{Object.entries(land.colors).filter(([key])=>key!=='UNKNOWN'||model.availableCategories(layer).has('UNKNOWN')||land.key==='land.ownership').map(([key,color])=><Checkbox key={key} checked={model.categories(layer).includes(key)} onChange={e=>model.setCategories(layer,e.target.checked?[...model.categories(layer),key]:model.categories(layer).filter(k=>k!==key))}>
             <i aria-hidden="true" style={{background:color}}/>{t((land.labels as Record<string,string>)[key]??key)}</Checkbox>)}</div>
           <small>{t(land.key==='land.ownership'?'Colours show selected ownership evidence. Hidden or uncoloured areas do not establish ownership or access permission.':'COS land use and cover. Open coordinate details for the full classification.')}</small></>:null}
         {layer.sourceUrl?<a href={layer.sourceUrl} target="_blank" rel="noreferrer">{t('Source')}</a>:null}{layer.metadataUrl?<a href={layer.metadataUrl} target="_blank" rel="noreferrer">{t('Metadata')}</a>:null}
@@ -47,7 +47,7 @@ export function ThematicLayersPanel({model,online,canAdmin}:{model:ThematicContr
     {render(available.filter(l=>l.key==='icnf.composite'))}
     {render(available.filter(l=>!l.key.startsWith('icnf.')&&!(model.rockTypesOnGeologicalMap&&l.key==='geology.rock-types')))}
     {!model.icnfDatasets&&datasets.length?<details><summary>{t('Advanced · individual datasets')}</summary>{render(datasets)}</details>:null}
-    {model.limited?<Alert type="info" message={t('Some layers are using a simpler complete overview.')}/>:null}
-    {model.error?<Alert type="error" message={tm(model.error)}/>:null}
+    {model.limited?<Alert tone="info" title={t('Some layers are using a simpler complete overview.')} />:null}
+    {model.error?<Alert tone="error" title={tm(model.error)} />:null}
   </div>;
 }

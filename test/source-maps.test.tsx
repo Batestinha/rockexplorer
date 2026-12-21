@@ -30,7 +30,8 @@ describe('original guide maps on a place\'s Overview',()=>{
     expect(html).toContain('Guide, p. 12 (original guide map)');
     expect(html).toContain(`src="${url(reference('b','map-a','FIGURE',0))}"`);
     // The cropped map offers the full page; a map that fills its page offers the large viewer.
-    expect(html.match(/<button[^>]*>.*?<\/button>/gu)?.map(button=>button.replace(/<[^>]+>/gu,''))).toEqual(['Full page','Open large viewer']);
+    expect(html.match(/<button[^>]*>.*?<\/button>/gu)?.map(button=>button.replace(/<[^>]+>/gu,'')).filter(Boolean)).toEqual(['Full page','Open large viewer']);
+    expect(html.match(/<button [^>]*aria-label="Open large viewer: /gu)).toHaveLength(2);
     expect(renderToStaticMarkup(<SourceMaps maps={[]}/>)).toBe('');
   });
   it('falls back to the page number for a caption and speaks Portuguese',()=>{

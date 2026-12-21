@@ -1,4 +1,5 @@
-import {Tag,Typography} from 'antd';
+import { BodyText, Tag } from "@topomare/ui";
+
 import type {ResolvedRatings} from './climbing/ratings.js';
 import {useExplorerLanguage} from './ExplorerProvider.js';
 import {GradeChip} from './PlacePresentation.js';
@@ -16,6 +17,6 @@ export function RatingDetails({ratings,verification}:{ratings:ResolvedRatings|un
     <div><strong>{t('Quality')}</strong> {ratings.quality.value!==null?`${Number(ratings.quality.value.toFixed(2))} / 3`:
       ratings.quality.status==='UNSCALED'?`${ratings.quality.baseline!.stars} · ${t('scale unknown')}`:t('Not recorded')}
       {ratings.quality.status!=='NONE'?<Tag>{t(labels[qualityOrigin])}</Tag>:null}<UnverifiedTag entry={fieldVerification({verification},'characteristics','QUALITY')}/>{ratings.quality.voters?<small>{t('{count} votes',{count:ratings.quality.voters})}</small>:null}</div>
-    {ratings.grade.everEstablished&&ratings.grade.baseline?<><Typography.Text type="secondary">{t('Starting/source grade')}: {ratings.grade.baseline.value}</Typography.Text><UnverifiedTag entry={fieldVerification({verification},'grade')} subject={t('Starting/source grade')}/></>:null}
+    {ratings.grade.everEstablished&&ratings.grade.baseline?<><BodyText type="secondary">{t('Starting/source grade')}: {ratings.grade.baseline.value}</BodyText><UnverifiedTag entry={fieldVerification({verification},'grade')} subject={t('Starting/source grade')}/></>:null}
   </section>;
 }

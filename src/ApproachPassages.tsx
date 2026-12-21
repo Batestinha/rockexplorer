@@ -1,4 +1,5 @@
-import {Space,Tag} from 'antd';
+import { Space, Tag } from "@topomare/ui";
+
 import {useExplorerLanguage} from './ExplorerProvider.js';
 import {ApproachPassagesSchema,passageRating,type ApproachPassage,type ApproachPassageKind} from './climbing/approach-passages.js';
 

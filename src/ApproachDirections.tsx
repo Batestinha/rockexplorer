@@ -1,5 +1,6 @@
+import { Button } from "@topomare/ui";
 import {useEffect,useState} from 'react';
-import {Button} from 'antd';
+
 import {useExplorerLanguage} from './ExplorerProvider.js';
 import {approachMetres} from './climbing/approach-network.js';
 import type {GuideWalk} from './climbing/guide-walk.js';

@@ -1,5 +1,6 @@
+import { BodyText, Button, Descriptions, Heading, Space, Tag } from "@topomare/ui";
 import type {ReactNode} from 'react';
-import {Button,Descriptions,Space,Tag,Typography} from 'antd';
+
 import {RopedClimbSchema,RouteStructureSchema,CliffDetailsSchema} from './climbing/roped-model.js';
 import {RouteGradeConversionSchema} from './climbing/route-grades.js';
 import {statedGradeText} from './climbing/route-grade-table.js';
@@ -38,28 +39,28 @@ export function RopedDetails({item,related=[],onSelect,section='all'}:{item:Item
    ...(cliff.notes?[{key:'notes',label:t('Cliff notes'),children:cliff.notes}]:[])]:[])] as {key:string;label:string;children:ReactNode}[])
   .map(field=>{const path=MARKED[field.key];return path&&fieldVerification({verification},path[0],path[1])?{...field,children:<Space wrap>{field.children}{mark(path[0],path[1])}</Space>}:field;});
  return <section aria-label={t(item.kind==='CLIFF'?'Cliff details':'Route details')}>
-  {fields.length?<Descriptions size="small" column={1} items={fields}/>:null}
-  {conversion?<p><Typography.Text type="secondary">{t('Source grade')}: {statedGradeText(conversion.source,t)}
+  {fields.length?<Descriptions size="small" column={1} items={fields} />:null}
+  {conversion?<p><BodyText type="secondary">{t('Source grade')}: {statedGradeText(conversion.source,t)}
     {conversion.status==='CONVERTED'?` · ${t('Approximate French equivalent')}: ${conversion.french?.value}`:conversion.status==='UNRESOLVED'?` · ${t('Conversion unavailable')}`:''}
-  </Typography.Text><UnverifiedTag entry={fieldVerification({verification},'grade')} subject={t('Source grade')}/></p>:null}
-  {roped?.equipmentObservations.length?<><Typography.Title level={5}>{t('Equipment observations')} {mark('roped','equipmentObservations')}</Typography.Title>
+  </BodyText><UnverifiedTag entry={fieldVerification({verification},'grade')} subject={t('Source grade')}/></p>:null}
+  {roped?.equipmentObservations.length?<><Heading level={5}>{t('Equipment observations')} {mark('roped','equipmentObservations')}</Heading>
     <ul>{roped.equipmentObservations.map((o,i)=><li key={i}><time dateTime={o.observedAt}>{o.observedAt.slice(0,10)}</time> — {o.note}</li>)}</ul></>:null}
   {route?<>
-    {route.startDirections?<><Typography.Title level={5}>{t('Route start')}</Typography.Title><p style={{whiteSpace:'pre-wrap'}}>{route.startDirections}</p></>:null}
-    {route.pitchIds.length>0||(route.statedPitchCount??1)>1?<Space wrap><Typography.Title level={5} style={{margin:0}}>{t('Pitches')}</Typography.Title>
+    {route.startDirections?<><Heading level={5}>{t('Route start')}</Heading><p style={{whiteSpace:'pre-wrap'}}>{route.startDirections}</p></>:null}
+    {route.pitchIds.length>0||(route.statedPitchCount??1)>1?<Space wrap><Heading level={5} style={{margin:0}}>{t('Pitches')}</Heading>
       {typeof item.details.pitchCount==='number'?<Tag>{item.details.pitchCount}</Tag>:null}
       {!route.pitchSequenceComplete?<Tag>{t('Pitch sequence incomplete')}</Tag>:null}</Space>:null}
     <ol>{route.pitchIds.map((id,index)=>{const pitch=byId.get(id);return <li key={id}>
       {pitch?<RopedSymbol protectionStyle={(pitch.details.roped as {protectionStyle?:unknown}|undefined)?.protectionStyle} size={32}/>:null}
-      {onSelect?<Button type="link" onClick={()=>onSelect(id)}>{pitch?.name??`${t('Pitch')} ${index+1}`}</Button>:pitch?.name??`${t('Pitch')} ${index+1}`}
+      {onSelect?<Button variant="link" onClick={()=>onSelect(id)}>{pitch?.name??`${t('Pitch')} ${index+1}`}</Button>:pitch?.name??`${t('Pitch')} ${index+1}`}
       {typeof pitch?.details.gradeValue==='string'?<><Tag>{pitch.details.gradeValue}</Tag><UnverifiedTag entry={fieldVerification({verification:VerificationSchema.safeParse(pitch.details.verification).data},'grade')} subject={t('Grade')}/></>:null}
       {pitch?.details.roped?<span>{metres((pitch.details.roped as {lengthMetres?:unknown}).lengthMetres)}</span>:null}
     </li>;})}</ol>
-    {route.belays.length?<><Typography.Title level={5}>{t('Belays')}</Typography.Title><ul>{route.belays.map(b=><li key={b.id}>
+    {route.belays.length?<><Heading level={5}>{t('Belays')}</Heading><ul>{route.belays.map(b=><li key={b.id}>
       <strong>{b.name||t('Belay')}</strong> · {t(b.kind.toLowerCase())}{b.description?` · ${b.description}`:''}
       {b.observations.map((o,i)=><p key={i}>{o.observedAt.slice(0,10)} — {o.note}</p>)}
     </li>)}</ul></>:null}
-    {route.descents.length?<><Typography.Title level={5}>{t('Descent / Downclimb')}</Typography.Title>{route.descents.map(d=><div key={d.id}>
+    {route.descents.length?<><Heading level={5}>{t('Descent / Downclimb')}</Heading>{route.descents.map(d=><div key={d.id}>
       <strong>{d.name||t('Descent')}</strong><ol>{d.steps.map((s,i)=><li key={i}><Tag>{t(s.kind==='WALK'?'Walk':'Rappel')}</Tag>
         {s.lengthMetres!==null?`${s.lengthMetres} m · `:''}{s.directions||t('Directions not recorded')}
         {s.kind==='RAPPEL'&&s.fromBelayId?` · ${route.belays.find(b=>b.id===s.fromBelayId)?.name??t('Belay')}`:''}

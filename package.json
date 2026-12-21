@@ -1,6 +1,6 @@
 {
   "name": "@batestinha/rockexplorer",
-  "version": "2.15.3",
+  "version": "2.15.4",
   "description": "Shared climbing model, services and presentation for Rockdev and Rockdb",
   "type": "module",
   "license": "UNLICENSED",
@@ -44,6 +44,7 @@
     "**/*.css"
   ],
   "scripts": {
+    "check:ui": "node scripts/check-ui-boundary.mjs",
     "build": "tsc -p tsconfig.json && node scripts/copy-assets.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "schemas:climbing": "npm run build && node scripts/climbing-schemas.mjs",
@@ -64,12 +65,12 @@
   "peerDependencies": {
     "@stadiamaps/ferrostar": "0.57.0",
     "@topomare/administrative-areas": "2024.1.0",
-    "antd": "^5.29.3",
     "lucide-react": "^1.21.0",
     "maplibre-gl": "5.19.0",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
-    "routewasm": "0.3.3"
+    "routewasm": "0.3.3",
+    "@topomare/ui": "0.1.0"
   },
   "dependencies": {
     "pmtiles": "^4.4.0",
@@ -84,7 +85,9 @@
     "tsx": "^4.20.6",
     "typescript": "^5.9.2",
     "vitest": "^3.2.4",
-    "zod-to-json-schema": "^3.25.1"
+    "zod-to-json-schema": "^3.25.1",
+    "tailwindcss": "^4.3.5",
+    "@tailwindcss/vite": "^4.3.5"
   },
   "workspaces": [
     "packages/*",
