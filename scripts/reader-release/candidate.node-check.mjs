@@ -6,7 +6,7 @@ import {tmpdir} from 'node:os';
 import {dirname, join, relative} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {test} from 'node:test';
-import {productionInputs, publicInputsFromEnvironment, requiresPendingAssessments, validateBrowserReport} from './candidate.mjs';
+import {productionInputs, publicInputsFromEnvironment, requiresPendingAssessments, requiresMarkedGrades, requiresDocumentaryPhotos, validateBrowserReport} from './candidate.mjs';
 
 const script = fileURLToPath(new URL('./candidate.mjs', import.meta.url));
 const publicInputs = {
@@ -128,11 +128,53 @@ test('Rules 9 requires separate full desktop/mobile pending-source browser evide
   assert.equal(requiresPendingAssessments('2.15.0'),true);
   const names=['rockdev','rockdb'].flatMap(app=>['desktop','mobile'].map(view=>`chromium-${app}-${view}`));
   const pendingAssessments={verifiedPhoto:true,guideMapsPending:true,independentGuideMaps:true,parking:true,
-    cliffPin:false,routePin:false,adjacentLocationPending:false};
+    cliffPin:false,routePin:false,adjacentLocationPending:false,
+    mapControl:{initialPointInViewport:false,initialProjected:{x:748,y:213},centeredToIndependentPoint:true,
+      finalPointInViewport:true,exactKnownPoint:true,viewport:{width:390,height:844},observations:2}};
   const cases=names.map(name=>({name,passed:true,pendingAssessments}));
   const report={fixtureErrors:[],cases};
   assert.doesNotThrow(()=>validateBrowserReport(report,'pending'));
   assert.throws(()=>validateBrowserReport(report,'marked'));
   assert.throws(()=>validateBrowserReport({...report,cases:cases.slice(0,3)},'pending'));
+  for(const mapControl of [undefined,{...pendingAssessments.mapControl,exactKnownPoint:false},
+                           {...pendingAssessments.mapControl,finalPointInViewport:false},
+                           {...pendingAssessments.mapControl,centeredToIndependentPoint:false}]){
+    const invalid={...report,cases:cases.map((row,i)=>i?row:{...row,pendingAssessments:{...pendingAssessments,mapControl}})};
+    assert.throws(()=>validateBrowserReport(invalid,'pending'));
+  }
   assert.throws(()=>validateBrowserReport({...report,cases:cases.map((row,index)=>index?row:{...row,pendingAssessments:{...pendingAssessments,cliffPin:true}})},'pending'));
+});
+
+test('2.15.2 requires genuine four modern grade renderer reports with actual RockDev editor coverage',()=>{
+  assert.equal(requiresMarkedGrades('2.15.1'),false);
+  for(const version of ['2.15.2','2.15.10','2.16.0','3.0.0'])assert.equal(requiresMarkedGrades(version),true);
+  const names=['rockdev','rockdb'].flatMap(app=>['desktop','mobile'].map(view=>['chromium',app,view].join('-')));
+  const flags={gradeRead:true,gradeReason:true,sourceConversion:true,markedPitch:true,verifiedSibling:true,
+    independentCommunity:true,markedSourceBaseline:true,cliffPin:true,routePin:false};
+  const cases=names.map(name=>({name,passed:true,markedGrades:{...flags,editor:name.includes('-rockdev-')?true:'not_applicable'}}));
+  const report={fixtureErrors:[],cases};
+  assert.doesNotThrow(()=>validateBrowserReport(report,'grade'));
+  const alter=(key,value,index=0)=>({...report,cases:cases.map((row,n)=>n===index?{...row,markedGrades:{...row.markedGrades,[key]:value}}:row)});
+  assert.throws(()=>validateBrowserReport(alter('sourceConversion',false),'grade'));
+  assert.throws(()=>validateBrowserReport(alter('markedPitch',false),'grade'));
+  assert.throws(()=>validateBrowserReport(alter('editor','not_applicable'),'grade'));
+  assert.throws(()=>validateBrowserReport(alter('routePin',true),'grade'));
+  assert.throws(()=>validateBrowserReport({...report,cases:cases.slice(1)},'grade'));
+  assert.throws(()=>validateBrowserReport(report,'pending'));
+});
+
+
+test('2.15.3 requires four documentary reader witnesses without losing scoped line or legacy control',()=>{
+  assert.equal(requiresDocumentaryPhotos('2.15.2'),false);
+  for(const version of ['2.15.3','2.15.10','2.16.0','3.0.0'])assert.equal(requiresDocumentaryPhotos(version),true);
+  const names=['rockdev','rockdb'].flatMap(app=>['desktop','mobile'].map(view=>['chromium',app,view].join('-')));
+  const documentary={documentaryPhoto:'40000000-0000-4000-8000-000000000074',documentarySha256:'a'.repeat(64),
+    documentaryLabel:true,credit:true,accessible:true,noTopoLegend:true,noTopoAction:true,noDocumentaryPending:true,
+    climbLinePending:true,verifiedOtherView:true,withholdsStale:true,noCliffInheritance:true,legacyWithoutFlag:true,legacyPendingUnchanged:true};
+  const cases=names.map(name=>({name,passed:true,documentary:{...documentary}})),report={fixtureErrors:[],cases};
+  assert.doesNotThrow(()=>validateBrowserReport(report,'documentary'));
+  for(const field of ['credit','accessible','noDocumentaryPending','verifiedOtherView','legacyWithoutFlag','withholdsStale'])
+    assert.throws(()=>validateBrowserReport({...report,cases:[{...cases[0],documentary:{...documentary,[field]:false}},...cases.slice(1)]},'documentary'));
+  assert.throws(()=>validateBrowserReport({...report,cases:cases.slice(1)},'documentary'));
+  assert.throws(()=>validateBrowserReport(report,'grade'));
 });

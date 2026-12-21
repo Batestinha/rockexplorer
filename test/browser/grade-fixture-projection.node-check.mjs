@@ -1,0 +1,24 @@
+/** Normal compiled owner read DTO shape; explicitly NOT admission or a delivered source. */
+import assert from 'node:assert/strict';
+import {createRequire} from 'node:module';
+import {resolve} from 'node:path';
+import {ownerFixture} from './record-contract.mjs';
+const app=resolve(process.argv[2]??'../rockdev');
+const sharp=createRequire(app+'/package.json')('sharp');
+const n=i=>'40000000-0000-4000-8000-'+String(i).padStart(12,'0');
+const {index}=await ownerFixture(sharp,true,false,true);
+const route=index.item(n(61)),cliff=index.item(n(60)),consensus=index.item(n(67)),verified=index.item(n(68));
+const mark=record=>record.verification?.unverified?.find(m=>m.field==='grade');
+assert.ok(mark(route.view.record));
+assert.equal(route.view.record.gradeConversion.status,'CONVERTED');
+assert.equal(route.view.record.gradeConversion.source.value,'5.11b');
+assert.equal(route.view.record.grade.value,route.view.record.gradeConversion.french.value);
+assert.ok(mark(cliff.view.children.find(r=>r.id===n(61))));
+assert.ok(mark(route.view.children.find(r=>r.id===n(69))));
+assert.equal(mark(route.view.children.find(r=>r.id===n(75))),undefined);
+assert.equal(mark(verified.view.record),undefined);
+assert.equal(consensus.view.record.ratings.grade.status,'CONSENSUS');
+assert.equal(consensus.view.record.ratings.grade.value.value,'7a');
+assert.ok(mark(consensus.view.record));
+assert.equal(route.geometry,null);assert.equal(cliff.geometry.type,'Point');
+console.log('Ordinary compiled reader DTO fixture binds grade, conversion, pitch marks, independent consensus and no climb pin; no source delivery.');
