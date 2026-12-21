@@ -183,7 +183,7 @@ does not set `gradeEverEstablished`, which locks Rockdev editing.
 One helper decides, and one component shows it:
 
 - `fieldVerification(record, field, key?)` returns the entry or `undefined`. Exported from the core root.
-- `<UnverifiedTag/>`: an antd `Tag` with the "Não verificado" text, class `rockexplorer-unverified-tag` and
+- `<UnverifiedTag/>`: a `Tag` from `@topomare/ui` with the "Não verificado" text, class `rockexplorer-unverified-tag` and
   `data-unverified-field`. Its tooltip is the reason line.
 
 Where core shows a marked value, it shows the tag next to it:

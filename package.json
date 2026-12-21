@@ -96,6 +96,9 @@
   "peerDependenciesMeta": {
     "@topomare/administrative-areas": {
       "optional": true
+    },
+    "@topomare/ui": {
+      "optional": true
     }
   }
 }
