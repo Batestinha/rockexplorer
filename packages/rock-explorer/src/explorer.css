@@ -116,10 +116,13 @@
 .rx-crumbs button { font-size:var(--ui-text-caption); min-height:32px; text-align:start; overflow-wrap:anywhere }
 .rx-crumbs button:hover,.rx-detail a { text-decoration:underline }
 .rx-gallery img,.rx-lightbox img { display:block; width:100%; max-height:60dvh; object-fit:contain; margin:auto }
+.rx-frame { display:block; position:relative; overflow:hidden; width:100%; margin:auto }
+.rx-icon .rx-frame { max-height:100% }
+.rx-lightbox[data-zoom=true] .rx-frame { min-width:160% }
 .rx-gallery figcaption { padding:8px 12px }
 .rx-caption + small { display:block; margin-block:4px }
 .rx-missing { display:grid; gap:8px; padding:24px; justify-items:center }
-.rx-lightbox[data-zoom=true] img { width:auto; min-width:160%; max-width:none; max-height:none }
+.rx-lightbox[data-zoom=true] > img { width:auto; min-width:160%; max-width:none; max-height:none }
 .rx-form,.rx-stack { display:grid; grid-template-columns:minmax(0,1fr); gap:12px }
 .rx-form > label,.rx-form > div > label { display:grid; gap:4px; min-width:0 }
 .rx-form > div:not([data-ui]) { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px }

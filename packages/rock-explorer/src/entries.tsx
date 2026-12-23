@@ -3,7 +3,7 @@ import { Button } from '@topomare/ui'
 import { Building2, ChevronRight, CircleParking, Footprints, HelpCircle, MapPin, Mountain, MountainSnow, Route, Shapes, Trees, Waypoints } from 'lucide-react'
 import type { Context } from '@rock/contract'
 import { ancestors, grade, label, marked, unlocated, type Entry, type Item, type Translate } from './records'
-import { mediaUrl, photos } from './gallery'
+import { Cover } from './gallery'
 
 const icons: Record<string, typeof Mountain> = {
   REGION: Trees, AREA: MountainSnow, SECTOR: Mountain, CLIFF: Mountain, BOULDER: Shapes,
@@ -37,14 +37,12 @@ export function Row({ entry, ctx, onChoose, active = false }: {
   const { t } = ctx
   const item = 'details' in entry ? entry : null
   const Icon = icons[entry.kind] ?? MapPin
-  const cover = item && photos(item)[0]
   const difficulty = item ? grade(item) : entry.grade
   const parent = item && ancestors(item).at(-1)
-  const [failed, setFailed] = useState(false)
+  const fallback = entry.printedLabel || <Icon />
   return <button type="button" className="rx-row" aria-current={active || undefined} onClick={onChoose}>
     <span className="rx-icon" aria-hidden>
-      {cover && !failed ? <img loading="lazy" decoding="async" alt="" src={mediaUrl(cover)} onError={() => setFailed(true)} />
-        : entry.printedLabel || <Icon />}
+      {item ? <Cover key={item.id} item={item} fallback={fallback} /> : fallback}
     </span>
     <span className="rx-entry">
       <strong><Name entry={entry} t={t} /></strong>

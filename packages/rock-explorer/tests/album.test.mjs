@@ -1,0 +1,78 @@
+const { test } = process.env.VITEST ? await import('vitest') : await import('node:test')
+import assert from 'node:assert/strict'
+import {photos,photoPanels,splitPhoto,preferPanels,linkedSheet} from '../src/album.ts'
+
+const raw='a'.repeat(64), output='b'.repeat(64), published='c'.repeat(64)
+const original={kind:'PHOTO',id:'raw',status:'READY',sha256:raw,provider:'CATALOG'}
+const clean={...original,id:'clean',sha256:output,
+  imageView:{role:'CLEANED',originalSha256:raw,processing:'PENDING'},
+  preparation:{outcome:'CLEANED',originalSha256:raw,outputSha256:output}}
+const render={...original,id:'render',kind:'TOPO',sha256:published,revisionId:'r',
+  publication:{revisionId:'r',imageSha256:published,originalSha256:raw,photoSha256:output,
+    routes:[{climbId:'one',start:[40,100],number:1},{climbId:'other',start:[40,300],number:4}]}}
+const item={kind:'PROBLEM',id:'other',details:{mediaOrder:['raw','alias','clean']},
+  media:[original,clean,{...original,sha256:output,id:'alias'},render]}
+
+test('published cleaned topo replaces page, aliases and background, falling back only when necessary',()=>{
+  const ids=(input,failed)=>photos(input,failed).map(m=>m.id)
+  assert.deepEqual(ids(item),['render'])
+  assert.deepEqual(ids(item,new Set([published])),['clean'])
+  assert.deepEqual(ids(item,new Set([published,output])),['raw'])
+  assert.deepEqual(ids({...item,media:[original,{...clean,status:'PENDING'}]}),['raw'])
+  assert.deepEqual(ids({...item,media:[original,clean,{...render,revisionId:'old'}]}),['clean'])
+  assert.deepEqual(ids({...item,media:[original,clean,{...render,publication:{...render.publication,photoSha256:raw}}]}),['clean'])
+})
+
+test('retain original source maps, map figures, documentary images and unrelated viewpoints',()=>{
+  const extra=[{...original,kind:'SOURCE_MAP',id:'page',source:{role:'PAGE'}},
+    {...original,kind:'SOURCE_MAP',id:'figure',source:{role:'FIGURE'}},
+    {...original,id:'caption',documentaryPhoto:{}},{...original,id:'other',sha256:'d'.repeat(64)}]
+  const result=photos({...item,media:[...item.media,...extra]})
+  assert.deepEqual(result.map(m=>m.id),['render','page','figure','caption','other'])
+  assert.ok(result.slice(1,4).every(m=>!m.inspect))
+})
+
+test('hide a child sheet or guide drawing only when its climbs have individual replacements',()=>{
+  const drawing={...original,id:'drawing',kind:'GUIDE_DRAWING'}
+  const view={children:[{kind:'PROBLEM',id:'one'}],media:[clean,drawing].map(m=>({...m,problemIds:['one']}))}
+  const separate={...render,publication:{...render.publication,originalSha256:'d'.repeat(64),photoSha256:'d'.repeat(64)}}
+  const holder={kind:'BOULDER',id:'rock',media:[clean,drawing,separate],view,details:{}}
+  assert.deepEqual(photos(holder).map(m=>m.id),['render'])
+  assert.deepEqual(photos({...holder,media:[clean,drawing]}).map(m=>m.id),['clean','drawing'])
+})
+
+test('split photo rows from captions, select by verified route start, and retain the correct printed numbers',()=>{
+  const width=400,height=400, pixels=new Uint8ClampedArray(width*height*4).fill(255)
+  for(let y=5;y<395;y++) for(let x=5;x<395;x++){
+    if(Math.abs(y-200)<4 || Math.abs(x-200)<4)continue
+    const v=x<200?(x+y)%2*90:170
+    pixels.fill(v,4*(width*y+x),4*(width*y+x)+3)
+  }
+  const panels=photoPanels(pixels,width,height)
+  assert.equal(panels.length,2)
+  // Route ink crosses both the lower border and the right edge.
+  for(let i=193;i<=198;i++) for(const j of [40*width+i,i*width+40])pixels.set([255,0,227,255],j*4)
+  const [ink]=photoPanels(pixels,width,height,['#ff00e3'])
+  assert.ok(ink.x+ink.width>=199/400 && ink.y+ink.height>=199/400)
+  const sheet={width,height,panels},image=photos(item)[0]
+  const selected=splitPhoto(item,image,sheet)
+  assert.equal(selected.length,1)
+  assert.equal(selected[0].crop,panels[1])
+  assert.deepEqual(selected[0].publication.routes.map(r=>r.number),[4])
+  assert.equal(splitPhoto({...item,kind:'BOULDER'},image,sheet).length,2)
+  assert.equal(splitPhoto({...item,details:{climb:{drawings:[{photoSha256:output,points:[{x:.22,y:.9}]}]}}},
+    {...clean,inspect:true},sheet)[0].crop,panels[1])
+  assert.deepEqual(photoPanels(pixels.fill(80),width,height),[])
+})
+
+test('a boulder can use a cleaned child panel while preserving separate climbs and maps',()=>{
+  const older={...render,id:'older',publication:{...render.publication,routes:[{climbId:'other',number:20}]}}
+  const panel={...render,cleaned:true,crop:{},publication:{...render.publication,routes:[render.publication.routes[1]]}}
+  const map={...original,kind:'SOURCE_MAP'}
+  const holder={kind:'BOULDER',media:[clean],view:{children:[{id:'other'}],media:[{...clean,problemIds:['other']}]}}
+  assert.deepEqual(linkedSheet(holder,older),{id:'other',sha256:output})
+  assert.equal(linkedSheet(holder,render),undefined)
+  assert.equal(linkedSheet(holder,panel),undefined)
+  assert.deepEqual(preferPanels([older,panel,render,map]),[panel,render,map])
+  assert.deepEqual(preferPanels([older,render,map]),[older,render,map])
+})

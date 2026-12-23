@@ -1,0 +1,229 @@
+import type { Item, Media } from './records'
+
+type Point = [number, number]
+export interface Panel { x: number; y: number; width: number; height: number }
+export interface Sheet { width: number; height: number; panels: Panel[] }
+export type Slide = Media & { crop?: Panel; inspect?: boolean; cleaned?: boolean }
+
+const hash = (value?: string | null) => !!value && /^[a-f0-9]{64}$/i.test(value)
+function prepared(m: Media) {
+  const p = m.preparation
+  return p && p.outputSha256 === m.sha256 && hash(p.originalSha256)
+    && (p.outcome === 'CLEANED' || p.outcome === 'ALREADY_CLEAN')
+}
+
+export function photos(item: Item, failed = new Set<string>()): Slide[] {
+  const ready = item.media.filter(m => m.status === 'READY' && hash(m.sha256) && !failed.has(m.sha256!)
+    && (m.kind !== 'TOPO' || Boolean(m.publication && m.publication.imageSha256 === m.sha256 &&
+      m.publication.revisionId === m.revisionId)))
+  const order = new Map((item.details.mediaOrder ?? []).map((id, index) => [id, index]))
+  const sourceOrder = new Map(item.media.map((m,i)=>[m.id,i]))
+  const rank = (m: Media) => order.get(m.id) ?? (order.size + sourceOrder.get(m.id)!)
+  const bindings = new Map(item.view?.media?.map(m => [m.id, m]))
+  const views = new Map<string, Media[]>()
+  const cleaned = new Map<string, string>()
+  for (const m of ready) {
+    if (m.kind !== 'PHOTO' || m.documentaryPhoto) continue
+    if (prepared(m)) cleaned.set(m.sha256!, m.preparation!.originalSha256)
+    else if (m.imageView?.role === 'CLEANED' && m.imageView.processing === 'READY')
+      cleaned.set(m.sha256!, m.imageView.originalSha256)
+  }
+  const separate: Slide[] = []
+  for (const m of ready) {
+    // Map figures and their source pages have independent identities, even
+    // when an image is also referenced as the background for a topo.
+    if (m.kind === 'SOURCE_MAP' || m.kind === 'GUIDE_DRAWING' || m.documentaryPhoto) {
+      separate.push(m)
+      continue
+    }
+    if (m.imageView?.role === 'CLEANED' && !cleaned.has(m.sha256!)) continue
+    const base = m.publication?.originalSha256 ?? m.imageView?.originalSha256 ?? m.sha256!
+    const key = cleaned.get(m.publication?.photoSha256 ?? m.sha256!) ?? cleaned.get(base) ?? base
+    const group = views.get(key) ?? []
+    group.push(m)
+    views.set(key, group)
+  }
+
+  const slides: Slide[] = []
+  for (const [original, members] of views) {
+    const clean = members.find(m=>prepared(m)) ?? members.find(m => m.kind === 'PHOTO' && cleaned.has(m.sha256!))
+    const renders = members.filter(m => m.publication && (!clean || cleaned.has(m.publication.photoSha256 ?? '')))
+      .sort((a,b) => b.publication!.routes.length - a.publication!.routes.length || rank(a) - rank(b))
+    const shown = new Set<string>()
+    const distinct = new Set<string>()
+    for (const render of renders) {
+      if (distinct.has(render.sha256!)) continue
+      const routes = render.publication!.routes
+      if (routes.length && routes.every(r => shown.has(r.climbId))) continue
+      routes.forEach(r => shown.add(r.climbId))
+      distinct.add(render.sha256!)
+      slides.push({ ...render, inspect: true, cleaned: Boolean(clean) })
+    }
+    if (!renders.length) {
+      const photo = clean ?? members.find(m => m.sha256 === original) ?? members[0]
+      slides.push({ ...photo, inspect: Boolean(clean || photo.provider === 'CATALOG' || photo.imageView) })
+    }
+  }
+  // An illustration is temporary only for the climbs it actually depicts.
+  const covered = new Set(slides.flatMap(m => m.publication?.routes.map(r => r.climbId) ?? []))
+  for (const m of separate) {
+    const binding = bindings.get(m.id)
+    if (m.kind === 'GUIDE_DRAWING' && binding?.sha256 === m.sha256 && binding.problemIds?.length &&
+        binding.problemIds.every(id => covered.has(id))) continue
+    slides.push(m)
+  }
+  const priority = (m: Media) => {
+    if (m.publication?.routes.some(r => r.climbId === item.id)) return cleaned.has(m.publication.photoSha256 ?? '') ? 0 : 1
+    return m.publication ? 2 : 3
+  }
+  // A holder can inherit a child's entire cleaned background sheet (including
+  // adjacent rocks). Its own individual topos already cover those climbs.
+  const children = item.view?.children?.filter(c => c.kind === 'PROBLEM' || c.kind === 'ROUTE') ?? []
+  const complete = children.length > 0 && children.every(c=>covered.has(c.id))
+  return slides.filter(m => {
+    if (!complete || m.kind !== 'PHOTO' || !prepared(m) || m.documentaryPhoto) return true
+    const binding = bindings.get(m.id)
+    return !(binding?.sha256 === m.sha256 && binding.problemIds?.length && binding.problemIds.every(id=>covered.has(id)))
+  }).sort((a,b) => priority(a) - priority(b) || rank(a) - rank(b))
+}
+
+// Scanned photo tables have broad, light gutters and repeated textured cells.
+// Work on a small preview only. The original, full-resolution pixels are shown.
+export function photoPanels(pixels: Uint8ClampedArray, width: number, height: number, ink: string[] = []): Panel[] {
+  if (Math.min(width,height) < 120) return []
+  const light = (x: number,y: number) => {
+    const i = (y*width+x)*4
+    return Math.min(pixels[i],pixels[i+1],pixels[i+2]) >= 192
+  }
+  function spans(length: number, gutter: (i: number) => boolean) {
+    const result: [number,number][] = []
+    let start = 0
+    for (let i=0; i<=length; i++) {
+      if (i<length && !gutter(i)) continue
+      if (i-start >= length*.1) result.push([start,i])
+      start = i+1
+    }
+    return result
+  }
+  const columns = spans(width, x => {
+    let count = 0
+    for (let y=0;y<height;y++) if (light(x,y)) count++
+    return count > height*.58
+  })
+  if (!columns.length || columns.length > 5) return []
+  // The renderer may draw a route number across a light gutter. Follow
+  // its ink for a few pixels without taking in a neighbouring caption.
+  const colors = [...new Set(ink)].filter(c=>/^#[0-9a-f]{6}$/i.test(c)).map(c=>parseInt(c.slice(1),16))
+  function painted(x: number, y: number) {
+    const i = (y*width+x)*4
+    return colors.some(rgb=>Math.abs(pixels[i]-(rgb>>16)) + Math.abs(pixels[i+1]-((rgb>>8)&255))
+      + Math.abs(pixels[i+2]-(rgb&255)) < 110)
+  }
+  function fit(left: number, top: number, right: number, bottom: number) {
+    if (colors.length) {
+      function row(y: number) {
+        for(let x=left;x<right;x++) if(painted(x,y)) return true
+        return false
+      }
+      function column(x: number) {
+        for(let y=top;y<bottom;y++) if(painted(x,y)) return true
+        return false
+      }
+      const limit = Math.ceil(Math.min(right-left,bottom-top)*.035)
+      const previous = panels.find(p=>Math.abs(p.x*width-left)<2 && p.y<top/height &&
+        (p.y+p.height)*height>=top-1)
+      if (previous) top = Math.max(top,Math.round((previous.y+previous.height)*height))
+      if (row(bottom-1)) {
+        const end = Math.min(height,bottom+limit)
+        while(bottom<end && row(bottom)) bottom++
+        bottom = Math.min(end,bottom+1)
+      }
+      if (column(right-1)) {
+        const end = Math.min(width,right+limit)
+        while(right<end && column(right)) right++
+        right = Math.min(end,right+1)
+      }
+    }
+    return {x:left/width,y:top/height,width:(right-left)/width,height:(bottom-top)/height}
+  }
+  const panels: Panel[] = []
+  for (const [left,right] of columns) {
+    const rows = spans(height, y => {
+      let count = 0
+      for (let x=left;x<right;x++) if (light(x,y)) count++
+      return count > (right-left)*.68
+    })
+    for (const [top,bottom] of rows) {
+      const w = right-left, h = bottom-top
+      if (w/h < .4 || w/h > 3.2 || w < width*.18) continue
+      // A caption or route list has large areas of flat paper. Require
+      // substantial texture across the cell, not just ink along one edge.
+      let textured = 0
+      for (let row=0;row<4;row++) for (let col=0;col<4;col++) {
+        let edges = 0, dark = 0, total = 0
+        for (let y=top+Math.floor(h*row/4);y<top+h*(row+1)/4;y++) {
+          for (let x=left+Math.floor(w*col/4)+1;x<left+w*(col+1)/4;x++) {
+            const i = (y*width+x)*4+1
+            if (Math.abs(pixels[i]-pixels[i-4]) > 12) edges++
+            if (pixels[i]<145) dark++
+            total++
+          }
+        }
+        if (edges > total*.12 && dark > total*.2) textured++
+      }
+      if (textured >= 8) panels.push(fit(left,top,right,bottom))
+    }
+  }
+  return panels.length >= 2 ? panels.sort((a,b) => Math.abs(a.y-b.y)<.02 ? a.x-b.x : a.y-b.y) : []
+}
+
+export function splitPhoto(item: Item, image: Slide, sheet: Sheet): Slide[] {
+  if (!image.inspect || !sheet.panels.length) return [image]
+  const {publication} = image
+  const contains = (box: Panel, [x,y]: Point) => x >= box.x && x <= box.x+box.width && y >= box.y && y <= box.y+box.height
+  const climb = ['PROBLEM','ROUTE','PITCH'].includes(item.kind)
+  const relevant = new Set([item.id,...(item.view?.children ?? []).map(c => c.id)])
+  const views = new Set([image.sha256,image.imageView?.originalSha256])
+  const drawings = item.details.climb?.drawings?.filter(d => views.has(d.photoSha256)) ?? []
+  const slides: Slide[] = []
+  for (const crop of sheet.panels) {
+    if (publication) {
+      const routes = publication.routes.filter(r => r.start && contains(crop,[r.start[0]/sheet.width,r.start[1]/sheet.height]))
+      if (!routes.length || ((climb || relevant.size>1) && !routes.some(r=>relevant.has(r.climbId)))) continue
+      slides.push({...image,crop,publication:{...publication,routes}})
+    } else {
+      if (drawings.length && !drawings.some(d=>d.points.some(p=>contains(crop,[p.x,p.y])))) continue
+      slides.push({...image,crop})
+    }
+  }
+  // Never attach a climb or a route number to a guessed panel.
+  return slides.length ? slides : [image]
+}
+
+
+// Route numbers are local to a publication and may change between editions.
+// Only replace a separate topo when the complete panel covers the same climbs.
+export function sameClimbs(a: Slide, b: Slide) {
+  const ids = new Set(a.publication?.routes.map(r=>r.climbId))
+  const other = new Set(b.publication?.routes.map(r=>r.climbId))
+  return ids.size > 0 && ids.size === other.size && [...ids].every(id=>other.has(id))
+}
+
+export function preferPanels(slides: Slide[]) {
+  const panels = slides.filter(m=>m.cleaned && m.crop && m.publication)
+  return slides.filter(m=>m.cleaned || !m.publication || !panels.some(panel=>sameClimbs(m,panel)))
+}
+
+// A boulder can own the separate topos while the cleaned publication belongs
+// to a child problem. Look up only the current photo, using its bound sheet.
+export function linkedSheet(item: Item, image?: Slide) {
+  if (item.kind !== 'BOULDER' || image?.cleaned || !image?.publication?.routes.length) return
+  const routes = image.publication.routes
+  const sheet = item.media.find(m => {
+    if (m.kind !== 'PHOTO' || m.status !== 'READY' || m.documentaryPhoto || !prepared(m)) return false
+    const binding = item.view?.media?.find(v=>v.id===m.id && v.sha256===m.sha256)
+    return routes.every(r => binding?.problemIds?.includes(r.climbId))
+  })
+  const id = routes[0].climbId
+  if (sheet && item.view?.children?.some(c=>c.id === id)) return {id,sha256:sheet.sha256}
+}

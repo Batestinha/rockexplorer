@@ -28,11 +28,17 @@ export interface Media {
   status: string
   attribution: string
   revisionId?: string | null
+  provider?: string
+  documentaryPhoto?: unknown
+  imageView?: { role: 'ORIGINAL' | 'CLEANED' | 'PROCESSED'; originalSha256: string; processing: string }
+  preparation?: { originalSha256: string; outputSha256: string; outcome: string }
   source?: { page: number; printedPage?: number }
   publication?: {
     imageSha256: string
+    originalSha256?: string
+    photoSha256?: string
     revisionId: string
-    routes: Array<{ climbId: string; number: number; color: string }>
+    routes: Array<{ climbId: string; number: number; color: string; start?: [number, number] }>
   }
   presentation?: { routes: Array<{ problemId: string; name?: string; label?: string; grade?: string }> }
 }
@@ -60,7 +66,7 @@ interface Facts {
   endsShortMetres?: number
   preferred?: boolean
   protectionStyle?: string
-  climb?: { locationHint?: { description?: string }; rockId?: string }
+  climb?: { locationHint?: { description?: string }; rockId?: string; drawings?: Array<{ photoSha256: string; points: Array<{ x: number; y: number }> }> }
   cliff?: { heightMetres?: number; aspectDegrees?: number; notes?: string }
   roped?: {
     lengthMetres?: number
@@ -103,6 +109,7 @@ export interface Item extends Entry {
   view?: {
     record?: { spatial?: { precision?: string; point?: Shape; footprint?: Shape } }
     children: Entry[]
+    media?: Array<{ id: string; sha256?: string; problemIds?: string[] }>
     access: Entry[]
     ancestors: Entry[]
     located?: boolean
