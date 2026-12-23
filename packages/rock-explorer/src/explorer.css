@@ -25,7 +25,8 @@
 .rx-body { display:flex; overflow:hidden }
 .rx-results,.rx-pane { display:flex; flex-direction:column; container: pane / inline-size }
 .rx-map { height:100%; overflow:hidden }
-.rx-canvas { position:absolute; inset:0 }
+/* MapLibre loads its own position:relative rule after the workspace CSS. */
+.rx-map > .rx-canvas { position:absolute; inset:0; width:100%; height:100% }
 .rx-map-tools,.rx-map-status,.rx-area.adw-button,.rx-attribution {
   position:absolute; z-index:1; background:var(--ui-popover-bg); color:var(--ui-window-fg);
   box-shadow:var(--adw-card-shadow); border-radius:var(--adw-radius-md)
