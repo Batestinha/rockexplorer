@@ -45,6 +45,7 @@ export async function prepareDatasetPublication(pool:pg.Pool,claim:BuildClaim,ro
     for(const [expected,path] of [[outdoor.source.implementationSha256,'../extract-outdoor-features.py'],
       [outdoor.implementationSha256,'../build-outdoor-display.ts'],[outdoor.classifierSha256,'../../packages/geography-contracts/src/outdoor-features.ts'],
       [outdoor.labelPointSha256,'./outdoor-label-point.ts'],[navigation.implementationSha256,'../build-navigation-bundle.ts'],
+      ...(outdoor.encoderSha256?[[outdoor.encoderSha256,'./compact_outdoor.py']]:[]),
       ...(outdoor.labelPolicySha256?[[outdoor.labelPolicySha256,'../../packages/geography-contracts/src/osm-label-policy.ts']]:[])]){
       if(expected!==(await fileBinding(new URL(path!,import.meta.url).pathname)).sha256)throw Error('Prepared OSM data uses a different implementation');
     }

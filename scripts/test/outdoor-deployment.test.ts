@@ -1,3 +1,4 @@
+import {execFileSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import {describe,expect,it} from 'vitest';
@@ -73,4 +74,12 @@ describe('outdoor and routing publication',()=>{
       (value:typeof next)=>{value.nationalDerivations.at(-1)!.outputs[0]!.sha256='e'.repeat(64);},
     ]){const altered=structuredClone(next);change(altered);expect(RockdevGeospatialDeploymentV6Schema.safeParse(altered).success).toBe(false);}
   });
+});
+
+it('packs and validates the displayed pyramid with intact directed paths',()=>{
+  execFileSync('python3',['-B','scripts/test/compact_outdoor_test.py'],{stdio:'pipe'});
+  const data=input();
+  const next=prepareOutdoorDeployment({...data,outdoorReceipt:{...data.outdoorReceipt,minimumZoom:10,encoderSha256:'c'.repeat(64)}});
+  expect(next.catalog.sources.find(s=>'outdoorContract' in s)).toMatchObject({minimumZoom:10,maximumZoom:16});
+  expect(()=>prepareOutdoorDeployment({...data,outdoorReceipt:{...data.outdoorReceipt,minimumZoom:10}})).toThrow();
 });

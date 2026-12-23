@@ -1,7 +1,7 @@
 /** Operator-only, bounded display derivation. Run host builds through topomare-guarded-build. */
 import {createHash} from 'node:crypto';
 import {createReadStream} from 'node:fs';
-import {open,readFile,stat,rename} from 'node:fs/promises';
+import {open,readFile,stat,rename,unlink} from 'node:fs/promises';
 import {resolve,join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {spawn} from 'node:child_process';
@@ -121,14 +121,25 @@ async function main(){
   const receipt=Receipt.parse(JSON.parse(await readFile(receiptPath,'utf8'))),binding=await digest(input,12*1024**3);
   if(binding.sha256!==receipt.featureSha256||binding.byteSize!==receipt.featureByteSize)throw Error('Extraction bytes differ from receipt');
   const sequence=join(outputRoot,'outdoor-display.geojsonseq'),archive=join(outputRoot,'outdoor.pmtiles');
+  const raw=join(outputRoot,'outdoor-raw.pmtiles');
+  const encoder=fileURLToPath(new URL('./lib/compact_outdoor.py',import.meta.url));
   const classification=await classifyOutdoorSequence(input,sequence);
-  await new Promise<void>((accept,reject)=>{const child=spawn(tippecanoe,['--output',archive,'--minimum-zoom=0','--maximum-zoom=16',
+  await new Promise<void>((accept,reject)=>{const child=spawn(tippecanoe,['--output',raw,'--minimum-zoom=10','--maximum-zoom=16',
     '--name='+OSM_LABEL_SCHEMA,'--description='+JSON.stringify({labelSchema:OSM_LABEL_SCHEMA,labelReference:OSM_LABEL_REFERENCE,labelPolicyVersion:OSM_LABEL_POLICY_VERSION}),'--no-feature-limit','--no-tile-size-limit','--no-tiny-polygon-reduction','--buffer=8','--attribution=© OpenStreetMap contributors',sequence],{stdio:'inherit'});
     child.on('error',reject);child.on('exit',code=>code===0?accept():reject(Error('Outdoor tiling failed: '+code)));});
+  // Keep the overview below the shared outdoor threshold. Validate every
+  // decoded tile, including tiles that Tippecanoe compressed below 8 MiB.
+  await new Promise<void>((accept,reject)=>{
+    const child=spawn('python3',['-B',encoder,raw,archive],{stdio:['ignore',process.stderr,process.stderr]});
+    child.once('error',reject);
+    child.once('exit',code=>code===0?accept():reject(Error('Outdoor tile validation failed: '+code)));
+  });
+  await unlink(raw);
   const archiveBinding=await digest(archive,4*1024**3),fileName='outdoor-'+archiveBinding.sha256+'.pmtiles';
   await rename(archive,join(outputRoot,fileName));
   const result={schemaVersion:1,contract:'topomare.rockdev.outdoor-display-build.v1',source:receipt,
-    classification,archive:{fileName,...archiveBinding},minimumZoom:0,maximumZoom:16,featureDropping:false,
+    classification,archive:{fileName,...archiveBinding},minimumZoom:10,maximumZoom:16,featureDropping:false,
+    encoderSha256:(await digest(encoder,1024**2)).sha256,
     implementationSha256:(await digest(fileURLToPath(import.meta.url),1024**2)).sha256,
     classifierSha256:(await digest(fileURLToPath(new URL('../packages/geography-contracts/src/outdoor-features.ts',import.meta.url)),1024**2)).sha256,
     labelSchema:OSM_LABEL_SCHEMA,labelReference:OSM_LABEL_REFERENCE,labelPolicyVersion:OSM_LABEL_POLICY_VERSION,labelPolicySha256:(await digest(fileURLToPath(new URL('../packages/geography-contracts/src/osm-label-policy.ts',import.meta.url)),1024**2)).sha256,
