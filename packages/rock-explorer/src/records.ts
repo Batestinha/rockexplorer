@@ -1,0 +1,213 @@
+import { useEffect, useRef, useState } from 'react'
+import type { Context } from '@rock/contract'
+
+export type Translate = Context['t']
+export type Point = [number, number]
+export type Shape =
+  | { type: 'Point'; coordinates: Point }
+  | { type: 'LineString'; coordinates: Point[] }
+  | { type: 'Polygon'; coordinates: Point[][] }
+  | { type: 'MultiPolygon'; coordinates: Point[][][] }
+
+interface Verification {
+  unverified: Array<{ field: string; key?: string; note?: string }>
+}
+export interface Entry {
+  id: string
+  kind: string
+  name: string
+  grade?: string | null
+  verification?: Verification
+  printedLabel?: string
+  located?: boolean
+}
+export interface Media {
+  id: string
+  kind: 'TOPO' | 'PHOTO' | 'SOURCE_MAP' | 'GUIDE_DRAWING'
+  sha256: string | null
+  status: string
+  attribution: string
+  revisionId?: string | null
+  source?: { page: number; printedPage?: number }
+  publication?: {
+    imageSha256: string
+    revisionId: string
+    routes: Array<{ climbId: string; number: number; color: string }>
+  }
+  presentation?: { routes: Array<{ problemId: string; name?: string; label?: string; grade?: string }> }
+}
+interface Observation {
+  text: string
+  observedAt?: string
+  sourceDate?: string
+}
+interface Facts {
+  gradeValue?: string
+  gradeSystem?: string
+  grade?: string
+  verification?: Verification
+  unverifiedName?: boolean
+  obsolete?: unknown
+  approximate?: boolean
+  veryRough?: boolean
+  sketch?: boolean
+  mediaOrder?: string[]
+  horizontalUncertaintyMetres?: number
+  lengthMetres?: number
+  pitchCount?: number
+  pitchSequenceComplete?: boolean
+  distanceMetres?: number
+  endsShortMetres?: number
+  preferred?: boolean
+  protectionStyle?: string
+  climb?: { locationHint?: { description?: string }; rockId?: string }
+  cliff?: { heightMetres?: number; aspectDegrees?: number; notes?: string }
+  roped?: {
+    lengthMetres?: number
+    boltCount?: number
+    quickdrawCount?: number
+    ropeLengthMetres?: number
+    gearNotes?: string
+    firstAscent?: string
+    seriousness?: string
+    obligatoryGrade?: { value: string; system: string }
+    aidGrade?: string
+    equipmentObservations?: Array<{ observedAt: string; note: string }>
+  }
+  route?: {
+    pitchIds: string[]
+    startDirections: string
+    descents: Array<{ name: string; steps: Array<{ kind: string; directions: string; lengthMetres?: number }> }>
+  }
+  information?: Partial<Record<'accessRules' | 'equipment' | 'history' | 'descents' | 'classifications' | 'gradeReadings', Observation[]>>
+  characteristics?: Array<{ key: string; value: {
+    heightMetres?: number; stars?: number; outOf?: number; distanceMetres?: number; printed?: string
+    rockTypeIds?: string[]; observations?: Observation[]
+  } }>
+  facility?: {
+    address: string; openingHours: string; website?: string; status: string; access: string; accessNotes: string
+    boards: string[]; bouldering: boolean; lead: boolean; topRope: boolean; autoBelay: boolean
+  }
+}
+export interface Item extends Entry {
+  description: string
+  source: string
+  parentId: string | null
+  path?: Entry[]
+  details: Facts
+  geometry: Shape | null
+  extent: Shape | null
+  hasChildren?: boolean
+  media: Media[]
+  provenance?: { documents?: Array<{ title: string; url?: string; edition?: string }> }
+  view?: {
+    record?: { spatial?: { precision?: string; point?: Shape; footprint?: Shape } }
+    children: Entry[]
+    access: Entry[]
+    ancestors: Entry[]
+    located?: boolean
+    counts: { climbs: number; problems: number; routes: number; pitches: number }
+    walks?: Record<string, { legs: Array<{ instruction: string; metres: number; basis?: string }> }>
+    credits: Array<{ label: string; url?: string }>
+  }
+}
+export interface PageData { items: Item[]; total: number; offset: number; limit: number; unlocated: number }
+
+export const kinds = {
+  REGION: ['Region','Região'], AREA: ['Area','Zona'], SECTOR: ['Sector','Setor'],
+  PLACE: ['Place','Local'], BOULDER: ['Boulder','Bloco'], PROBLEM: ['Problem','Problema'],
+  CLIFF: ['Cliff','Falésia'], ROUTE: ['Route','Via'], PITCH: ['Pitch','Largo'],
+  CLIMBING_FACILITY: ['Climbing gym','Ginásio de escalada'], APPROACH: ['Approach','Aproximação'],
+  PARKING: ['Parking','Estacionamento'], SEARCH_AREA: ['Search area','Zona de pesquisa']
+} as const
+const labels: Record<string, readonly [string, string]> = {
+  ...kinds, SPORT: ['Sport','Desportiva'], TRAD: ['Trad','Tradicional'], MIXED: ['Mixed','Mista'],
+  UNKNOWN: ['Unknown','Desconhecido'], ROPED: ['Roped','Com corda'], BOULDERING: ['Bouldering','Boulder'],
+  KILTER: ['Kilter Board','Kilter Board'], TENSION: ['Tension Board','Tension Board'],
+  TENSION_2: ['Tension Board 2','Tension Board 2'], MOON: ['MoonBoard','MoonBoard'],
+  QUANTUM: ['Quantum Board','Quantum Board'], SPRAY: ['Spray wall','Spray wall'], OTHER: ['Other board','Outro painel'],
+  PUBLIC: ['Public','Público'], BOOKING: ['Booking required','Com reserva'],
+  MEMBERSHIP: ['Membership required','Sócios'], PRIVATE: ['Private','Privado'],
+  BOTH: ['Both','Ambas'], BOARDS: ['Training boards','Painéis de treino'],
+  OPEN: ['Open','Aberto'], TEMPORARILY_CLOSED: ['Temporarily closed','Temporariamente fechado'],
+  CLOSED: ['Closed','Fechado'], PLANNED: ['Planned','Planeado'],
+  LANDING: ['Landing','Receção'], HIGHBALL: ['Highball','Bloco alto'], TIDE_DEPENDENT: ['Tide dependent','Depende da maré'],
+  QUALITY: ['Quality','Qualidade'], ROCK_TYPE: ['Rock type','Tipo de rocha'], TRAVERSE: ['Traverse','Travessia'],
+  SIT_START: ['Sit start','Início sentado'], APPROACH_DISTANCE: ['Distance','Distância'],
+  APPROACH_SAFETY: ['Approach safety','Segurança da aproximação'], APPROACH_STEEPNESS: ['Slope','Declive'],
+  WALL_ANGLE: ['Wall angle','Inclinação'], DRYING_TIME: ['Drying time','Tempo de secagem'],
+  RAPPEL: ['Rappel','Rapel'], WALK: ['Walk','A pé'], LEFT: ['Turn left','Virar à esquerda'],
+  RIGHT: ['Turn right','Virar à direita'], FOLLOW: ['Continue','Continuar'],
+  ESTIMATED: ['Estimated section','Troço estimado'], UNVERIFIED: ['Unverified section','Troço por confirmar'],
+  TOPO: ['Published topo','Croqui publicado'], PHOTO: ['Photo','Fotografia'],
+  SOURCE_MAP: ['Guide map','Mapa do guia'], GUIDE_DRAWING: ['Guide illustration','Ilustração do guia'],
+  NAME: ['Name','Nome'], GRADE: ['Grade','Grau'], UPDATED: ['Recently updated','Atualização recente'],
+  ROCKDEV: ['Rockdev','Rockdev'], ROCKEXPLORER: ['Rockexplorer','Rockexplorer'],
+  CLIMBING_INGEST: ['Imported sources','Fontes importadas']
+}
+export function label(t: Translate, key: string) {
+  const pair = Object.hasOwn(labels, key) && labels[key]
+  return pair ? t(...pair) : key.replaceAll('_', ' ').toLowerCase()
+}
+export function grade(item: Item) {
+  const { gradeSystem, gradeValue, grade } = item.details
+  const value = gradeValue || grade
+  return value && gradeSystem && !['UNSPECIFIED','Font'].includes(gradeSystem) ? gradeSystem + ' ' + value : value
+}
+export const isClimb = (kind: string) => ['PROBLEM','ROUTE','PITCH'].includes(kind)
+export const ancestors = (item: Item) => (item.view?.ancestors ?? item.path ?? []).filter(entry => entry.id !== item.id)
+export function marked(entry: Entry, field: string, key?: string) {
+  const facts = 'details' in entry ? (entry as Item).details : undefined
+  return (field === 'name' && facts?.unverifiedName) || (entry.verification ?? facts?.verification)?.unverified
+    .some(mark => (mark.field === field || (field === 'name' && mark.field === 'printedLabel')) && (!key || key === mark.key))
+}
+
+// A sector is never a substitute for an unlocated climb. Respect the owner's placement
+// verdict and only fall back to a recorded, verified rock when a climb has no direct point.
+export function placement(item: Item): { hostId?: string; pin?: Item } {
+  const spatial = item.view?.record?.spatial
+  const geometry = item.geometry ?? (spatial?.precision !== 'UNKNOWN' ? spatial?.point : null) ?? null
+  const extent = item.extent ?? spatial?.footprint ?? null
+  if (item.view?.located === false) return {}
+  if (geometry || extent) return { pin: { ...item, geometry, extent } }
+  if (isClimb(item.kind) && !marked(item,'climb','rockId')) {
+    for (const part of ancestors(item).reverse()) {
+      if (['CLIFF','BOULDER'].includes(part.kind)) return { hostId: part.id }
+      if (!isClimb(part.kind)) break
+    }
+  }
+  return {}
+}
+export function unlocated(item: Item) {
+  if (item.view?.located !== undefined) return !item.view.located
+  if (['REGION','AREA','SECTOR','SEARCH_AREA'].includes(item.kind)) return false
+  const { hostId, pin } = placement(item)
+  return !hostId && !pin
+}
+
+// Bind each response to the full request. A cancelled or slow read can never replace a newer selection.
+export function useRead<T>(ctx: Context, path: string | null) {
+  const [stamp, setStamp] = useState(0)
+  const [result, setResult] = useState<{ key: string; data?: T; failed?: boolean }>()
+  // The host keeps Explorer mounted while an editor, logbook or offline view is
+  // open. Invalidate in-flight reads as well as already displayed records.
+  useEffect(() => {
+    const refresh = () => setStamp(current => current + 1)
+    window.addEventListener('rockdb:records-changed', refresh)
+    return () => window.removeEventListener('rockdb:records-changed', refresh)
+  }, [])
+  const request = useRef(ctx.request)
+  useEffect(() => { request.current = ctx.request }, [ctx.request])
+  const key = JSON.stringify([ctx.access.user.id, ctx.access.actions, path, stamp])
+  useEffect(() => {
+    if (!path || ctx.page !== 'explore' || result?.key === key) return
+    const controller = new AbortController()
+    request.current<T>(path, { signal: controller.signal }).then(
+      data => { if (!controller.signal.aborted) setResult({ key, data }) },
+      () => { if (!controller.signal.aborted) setResult({ key, failed: true }) }
+    )
+    return () => controller.abort()
+  }, [path, key, ctx.page, result?.key])
+  const current = result?.key === key ? result : undefined
+  return { data: current?.data, loading: Boolean(path && !current), failed: current?.failed, retry: () => setStamp(n => n + 1) }
+}

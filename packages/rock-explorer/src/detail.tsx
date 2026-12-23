@@ -1,0 +1,120 @@
+import { Alert, Button } from '@topomare/ui'
+import { BookPlus, BookmarkPlus, MapPinned, Pencil, PenTool } from 'lucide-react'
+import type { Context } from '@rock/contract'
+import { grade, isClimb, label, marked, unlocated, useRead, type Item, type PageData } from './records'
+import { Gallery } from './gallery'
+import { Crumbs, Group, Mark, Name } from './entries'
+
+const safe = (url?: string) => url && /^https?:\/\//i.test(url) ? url : undefined
+const metres = (n?: number) => n != null ? n + ' m' : undefined
+
+function Facts({ ctx, item }: { ctx: Context; item: Item }) {
+  const { t } = ctx
+  const d = item.details, r = d.roped, gym = d.facility
+  const facts: [string, string | number | undefined, string?, string?][] = [
+    [t('Protection','Proteção'), d.protectionStyle && label(t,d.protectionStyle), 'roped','protectionStyle'],
+    [t('Length','Comprimento'), metres(d.lengthMetres ?? r?.lengthMetres), 'roped','lengthMetres'],
+    [t('Height','Altura'), metres(d.cliff?.heightMetres),'cliff','heightMetres'],
+    [t('Pitches','Largos'), d.pitchCount],
+    [t('Bolts','Plaquetes'), r?.boltCount,'roped','boltCount'],
+    [t('Quickdraws','Expressos'), r?.quickdrawCount,'roped','quickdrawCount'],
+    [t('Rope','Corda'), metres(r?.ropeLengthMetres),'roped','ropeLengthMetres'],
+    [t('Gear','Material'), r?.gearNotes,'roped','gearNotes'],
+    [t('First ascent','Primeira ascensão'), r?.firstAscent,'roped','firstAscent'],
+    [t('Commitment','Compromisso'), r?.seriousness,'roped','seriousness'],
+    [t('Obligatory grade','Grau obrigatório'), r?.obligatoryGrade?.value,'roped','obligatoryGrade'],
+    [t('Aid grade','Grau artificial'), r?.aidGrade,'roped','aidGrade'],
+    [t('Start','Início'), d.route?.startDirections],
+    [t('Location','Localização'), d.climb?.locationHint?.description,'climb','locationHint'],
+    [t('Notes','Notas'), d.cliff?.notes,'cliff','notes'],
+    [t('Distance','Distância'), metres(d.distanceMetres)],
+    [t('Status','Estado'), gym && label(t,gym.status)],
+    [t('Address','Morada'), gym?.address],
+    [t('Opening hours','Horário'), gym?.openingHours],
+    [t('Access','Acesso'), gym?.access && label(t,gym.access)],
+    [t('Access notes','Notas de acesso'), gym?.accessNotes],
+    [t('Climbing','Escalada'), gym && [gym.bouldering && label(t,'BOULDERING'), gym.lead && t('Lead','À frente'),
+      gym.topRope && 'Top rope', gym.autoBelay && t('Auto belay','Autoassegurador')].filter(Boolean).join(', ')],
+    [t('Training boards','Painéis de treino'), gym?.boards.map(key => label(t,key)).join(', ')]
+  ]
+  for (const {key,value} of d.characteristics ?? []) {
+    const description = [value.printed || value.rockTypeIds?.join(', '), metres(value.heightMetres ?? value.distanceMetres),
+      value.stars != null ? value.stars + (value.outOf ? '/' + value.outOf : '') + ' ★' : null,
+      value.observations?.map(v => v.text).join(' · ')].filter(Boolean).join(' · ')
+    facts.push([label(t,key), description || t('Recorded','Registado'), 'characteristics', key])
+  }
+  const visible = facts.filter(([,value]) => value != null && value !== '')
+  const info = {
+    accessRules: t('Access rules','Regras de acesso'), equipment: t('Equipment','Equipamento'),
+    descents: t('Descent','Descida'), history: t('History','História'), classifications: t('Style','Estilo'),
+    gradeReadings: t('Grades in sources','Graus nas fontes')
+  }
+  return <>
+    {!!visible.length && <dl className="rx-group">{visible.map(([key,value,field,part],i) =>
+      <div key={i}><dt>{key}</dt><dd>{value}{field && marked(item,field,part) && <Mark t={t} />}</dd></div>)}</dl>}
+    {safe(gym?.website) && <a href={safe(gym?.website)} rel="noreferrer" target="_blank">{gym?.website}</a>}
+    {d.pitchSequenceComplete === false && <Alert tone="warning" title={t('Incomplete pitch sequence','Sequência de largos incompleta')} />}
+    {r?.equipmentObservations?.map((row,i) => <p key={i}>{row.observedAt.slice(0,10)} · {row.note}</p>)}
+    {d.route?.descents?.map((descent,i) => <section key={i}><h3>{descent.name || t('Descent','Descida')}</h3>
+      {descent.steps.map((step,k) => <p key={k}>{label(t,step.kind)} {metres(step.lengthMetres)} · {step.directions}</p>)}
+    </section>)}
+    {(Object.keys(info) as (keyof typeof info)[]).map(key => {
+      const rows = d.information?.[key]
+      return rows?.length ? <section key={key}><h3>{info[key]}{marked(item,'information',key) && <Mark t={t} />}</h3>
+        {rows.map((row,i) => <p key={i}>{row.text} <small>{row.sourceDate || row.observedAt?.slice(0,10)}</small></p>)}
+      </section> : null
+    })}
+  </>
+}
+
+export function Detail({ ctx, item, showMap }: { ctx: Context; item: Item; showMap?: () => void }) {
+  const { t, navigate, access, development } = ctx
+  const { id, kind, details, view } = item
+  const may = (key: string) => development && access.actions.includes(key)
+  const related = useRead<PageData>(ctx, !view && item.hasChildren ?
+    '/v1/explorer/items?' + new URLSearchParams({ related: id, limit: '100' }) : null)
+  const children = view?.children ?? related.data?.items ?? []
+  const accessEntries = view?.access ?? []
+  const paths = new Set(accessEntries.map(child => child.id))
+  const credits = view?.credits ?? item.provenance?.documents?.map(doc => ({label:doc.title,url:doc.url}))
+  const walk = view?.walks?.[id]
+  const difficulty = grade(item)
+  return <article className="rx-detail">
+    <Crumbs ctx={ctx} item={item} />
+    <div><small>{label(t,kind)}{unlocated(item) && <> · {t('Unlocated','Por localizar')}</>}</small>
+      <h2><Name entry={item} t={t} /> {difficulty && <span className="rx-grade">{difficulty}{marked(item,'grade') && <Mark t={t} />}</span>}</h2>
+      {view && view.counts.climbs > 0 && !isClimb(kind) && <small>{t('Problems','Problemas')} {view.counts.problems} · {t('Routes','Vias')} {view.counts.routes}</small>}
+    </div>
+    <div className="rx-actions">
+      {isClimb(kind) && <Button variant="primary" icon={<BookPlus />} onClick={() => navigate('log',{selected:id})}>{t('Log ascent','Registar ascensão')}</Button>}
+      {showMap && <Button icon={<MapPinned />} onClick={showMap}>{t('Show on map','Ver no mapa')}</Button>}
+      <Button icon={<BookmarkPlus />} onClick={() => navigate('collections',{selected:id})}>{t('Save','Guardar')}</Button>
+      {may('rockdev.curate') && <Button icon={<Pencil />} onClick={() => navigate('edit',{selected:id})}>{t('Edit','Editar')}</Button>}
+      {may('rockdev.topo.draw') && ['BOULDER','CLIFF'].includes(kind) && <Button icon={<PenTool />}
+        onClick={() => navigate('draw',{selected:id})}>{t('Draw topo','Desenhar croqui')}</Button>}
+    </div>
+    {!!details.obsolete && <Alert tone="warning" title={t('Awaiting an update','A aguardar atualização')} />}
+    {!!details.verification?.unverified.length && <Alert tone="warning" title={t('Unverified information','Informação por confirmar')}
+      detail={details.verification.unverified.map(mark => (mark.key ?? mark.field) + (mark.note ? ' · ' + mark.note : '')).join(', ')} />}
+    {details.approximate && (item.extent || item.geometry) && <Alert tone="info" title={details.veryRough || details.sketch
+      ? t('Very approximate location','Localização muito aproximada') : t('Approximate location','Localização aproximada')}
+      detail={metres(details.horizontalUncertaintyMetres)} />}
+    {item.description && <p>{item.description}{marked(item,'description') && <Mark t={t} />}</p>}
+    <Gallery item={item} ctx={ctx} />
+    <Facts item={item} ctx={ctx} />
+    {details.endsShortMetres != null && <Alert tone="warning" title={t('Approach ends short of the sector','A aproximação termina antes do setor')}
+      detail={metres(details.endsShortMetres)} />}
+    {walk && <section><h3>{t('Approach','Aproximação')}</h3>
+      <ol className="rx-walk">{walk.legs.map((leg,i) => <li key={i}>{label(t,leg.instruction)} · {Math.round(leg.metres)} m
+        {leg.basis && ' · OpenStreetMap'}</li>)}</ol>
+    </section>}
+    <Group entries={children.filter(child => !paths.has(child.id))} ctx={ctx} title={kind === 'ROUTE' ? t('Pitches','Largos') : t('Here','Neste local')} />
+    {(children.length > 0 || item.hasChildren) && <Button onClick={() => navigate('explore',{within:id,selected:null,view:'list',offset:null})}>
+      {t('Search within','Pesquisar neste local')}</Button>}
+    <Group entries={accessEntries} ctx={ctx} title={t('Parking and approaches','Estacionamento e aproximações')} />
+    <section><h3>{t('Sources','Fontes')}</h3>
+      {credits?.length ? credits.map((credit,i) => <p key={i}>{safe(credit.url)
+        ? <a rel="noreferrer" target="_blank" href={safe(credit.url)}>{credit.label}</a> : credit.label}</p>) : label(t,item.source)}
+    </section>
+  </article>
+}
