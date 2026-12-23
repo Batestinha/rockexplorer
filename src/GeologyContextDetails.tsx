@@ -1,3 +1,4 @@
+import {Button} from '@topomare/ui';
 import {useExplorerLanguage as useLanguage} from './ExplorerProvider.js';
 import {useLayoutEffect,useRef,useState} from 'react';
 export type LnegUnit={collectionId:string;featureId:string;scale:50000|200000|1000000;name:string;lithology:string|null;age:string|null};
@@ -15,15 +16,15 @@ export function GeologyContextDetails({geology,geologyLoading,geologyError,conte
       {live?.units.map(unit=><div className="map-context-units" key={`${unit.collectionId}:${unit.featureId}`}>
         <strong>{unit.name}</strong><small>{[unit.lithology,unit.age].filter(Boolean).join(' · ')}</small>
         <small>{t("LNEG 1:{value1} · {value2} · feature {value3}", {value1: unit.scale.toLocaleString(), value2: unit.collectionId, value3: unit.featureId})}</small>
-        {onHighlightUnit?<button type="button" onClick={()=>onHighlightUnit(unit)}>{t("Highlight mapped unit")}</button>:null}
+        {onHighlightUnit?<Button flat size="small" type="button" onClick={()=>onHighlightUnit(unit)}>{t("Highlight mapped unit")}</Button>:null}
       </div>)}
       {live?<><strong>{t("Matching local maps")}</strong>{live.maps.length?live.maps.map(map=>onOpenMap
-        ?<button type="button" key={map.id} onClick={()=>{onOpenMap(map);}}>{t("{value1} · 1:{value2} · printed legend", {value1: map.title, value2: map.scale.toLocaleString()})}</button>
+        ?<Button flat size="small" type="button" key={map.id} onClick={()=>{onOpenMap(map);}}>{t("{value1} · 1:{value2} · printed legend", {value1: map.title, value2: map.scale.toLocaleString()})}</Button>
         :<a key={map.id} href={map.sourcePage} target="_blank" rel="noreferrer">{map.title}</a>)
         :<span>{t("No local map at the selected scale here.")}</span>}</>:null}
       {frozen?<><small>{t("Frozen geology from an earlier offline bundle")}</small>{frozen.units.map(unit=><span key={`${unit.sourceId}:${unit.unitId}`}>{unit.name} · 1:{unit.scaleDenominator.toLocaleString()}</span>)}
         {geologyLoading?<span>{t("Reading retained sheets…")}</span>:geologyError?<span>{geologyError}</span>:publishedSheets.map(sheet=>onOpenSheet
-          ?<button type="button" key={sheet.code} onClick={()=>{onOpenSheet(sheet.code);}}>{t("Open {value1}", {value1: sheet.title})}</button>
+          ?<Button flat size="small" type="button" key={sheet.code} onClick={()=>{onOpenSheet(sheet.code);}}>{t("Open {value1}", {value1: sheet.title})}</Button>
           :<a key={sheet.code} href={sheet.url} target="_blank" rel="noreferrer">{sheet.title}</a>)}</>:null}
       <small>{t("Mapped units describe regional context, not confirmed material at a particular rock.")}</small></div></>;
 }

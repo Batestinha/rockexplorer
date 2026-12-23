@@ -121,7 +121,7 @@
 
 .map-key-content { display:grid; gap:12px; padding:10px; overflow-wrap:anywhere; }
 .map-key-section > summary { display:flex; align-items:center; gap:8px; min-height:28px; cursor:pointer; }
-.map-key-section > summary .map-key-switch { margin-inline-start:auto; display:inline-flex; }
+.map-key-section .map-key-switch { display:inline-flex; align-items:center; gap:4px; }
 .legend-toggle-row .legend-row { min-width:0; }
 .legend-control-group,.legend-control-section { grid-template-columns:minmax(0,1fr); }
 .geology-rock-toggles,.rock-type-filters,.raster-layer-panel,.raster-layer-row,.raster-layer-group { min-width:0; max-width:100%; }
@@ -186,7 +186,7 @@
 .rockexplorer-workspace .maplibregl-ctrl-group:not(:empty){background:var(--rd-surface);border-radius:8px;box-shadow:0 0 0 1px var(--rd-border),0 2px 8px #10271b30}
 .rockexplorer-workspace .maplibregl-ctrl-group button+button{border-top:1px solid var(--rd-border)}
 :root[data-theme=dark] .rockexplorer-workspace .maplibregl-ctrl-icon{filter:invert(1) hue-rotate(180deg)}
-.rockexplorer-workspace [data-ui=switch]:has([aria-checked=true]){background:var(--rd-primary)}
+.rockexplorer-workspace:not(.rx-map) [data-ui=switch]:has([aria-checked=true]){background:var(--rd-primary)}
 .rockexplorer-workspace .legend-control-section [data-ui=segmented]{width:100%}
 @media(max-width:800px),(max-width:1000px) and (max-height:500px){
  .app-shell-content:has(.rockexplorer-workspace){position:relative!important;flex:1 1 auto;min-height:0;height:100dvh;padding:0!important;overflow:hidden}

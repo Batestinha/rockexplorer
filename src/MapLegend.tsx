@@ -1,4 +1,4 @@
-import { BodyParagraph, BodyText, Switch } from "@topomare/ui";
+import { Accordion, BodyParagraph, BodyText, Switch } from "@topomare/ui";
 import {LegendHelp} from './LegendHelp.js';
 import {ExplorerDisclosure} from './ExplorerDisclosure.js';
 
@@ -75,11 +75,16 @@ const SECTIONS_KEY='rockexplorer-legend-sections-v1';
 export function MapLegend({content,open,onOpenChange}:{content:ExplorerLegendContent;open:boolean;onOpenChange:(open:boolean)=>void}){
   const {t}=useExplorerLanguage(),showObsolete=useShowObsoleteRecords();
   const [closed,setClosed]=useState<Record<string,boolean>>(()=>{try{return JSON.parse(sessionStorage.getItem(SECTIONS_KEY)??'null')??{};}catch{return {};}});
-  const section=({key,title,body,toggle,help}:LegendGroup)=><details className="map-key-section" key={key} data-legend-section={key} aria-label={t(title)} open={closed[key]!==true}
-    onToggle={event=>{const isClosed=!event.currentTarget.open;if((closed[key]===true)===isClosed)return;const next={...closed,[key]:isClosed};setClosed(next);try{sessionStorage.setItem(SECTIONS_KEY,JSON.stringify(next));}catch{}}}>
-    <summary><BodyText strong>{t(title)}</BodyText>{help?<LegendHelp label={t(title)}>{t(help)}</LegendHelp>:null}
-      {toggle?<span className="map-key-switch" onClick={event=>{event.preventDefault();event.stopPropagation();}}><Switch size="small" aria-label={t('Show {layer}',{layer:t(title)})} checked={toggle.checked} onChange={toggle.onChange} /></span>:null}</summary>
-    <div className="map-key-body" data-off={toggle&&!toggle.checked?'true':undefined}>{body}</div></details>;
+  const section=({key,title,body,toggle,help}:LegendGroup)=><Accordion flat size="small" className="map-key-section"
+    key={key} data-legend-section={key} aria-label={t(title)} value={closed[key]?[]:[key]}
+    onValueChange={keys=>{
+      const next={...closed,[key]:!keys.includes(key)};
+      setClosed(next);
+      try{sessionStorage.setItem(SECTIONS_KEY,JSON.stringify(next));}catch{/* Session storage is optional. */}
+    }} sections={[{key,label:t(title),extra:<span className="map-key-switch">
+      {help?<LegendHelp label={t(title)}>{t(help)}</LegendHelp>:null}
+      {toggle?<Switch size="small" aria-label={t('Show {layer}',{layer:t(title)})} checked={toggle.checked} onChange={toggle.onChange}/>:null}
+    </span>,children:<div className="map-key-body" data-off={toggle&&!toggle.checked?'true':undefined}>{body}</div>}]} />;
   const row=(symbol:ReactNode,label:ReactNode,key?:string)=><span className="legend-row" key={key}>{symbol}<span>{label}</span></span>;
   const trailsOn=!!content.trailsToggle;
   const graded=content.osmTrails||content.rockdevTrails||trailsOn;

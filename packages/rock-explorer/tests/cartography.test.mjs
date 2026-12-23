@@ -1,6 +1,6 @@
 const { test } = process.env.VITEST ? await import('vitest') : await import('node:test')
 import assert from 'node:assert/strict'
-import { firstZoom, mapStyle, overlayChoices, tileChoices } from '../src/cartography.ts'
+import { firstZoom, extendMapStyle, overlayChoices, tileChoices } from '../src/cartography.ts'
 
 const osm = { id: 'world', title: 'OSM', kind: 'vector', role: 'VECTOR_BASEMAP',
   vectorSchema: 'PROTOMAPS', revision: 'r1', tileSize: 256, minzoom: 0, maxzoom: 14, offlineAllowed: true }
@@ -11,7 +11,8 @@ const geology = { ...imagery, id: 'geology', role: 'GEOLOGY_OVERLAY', minzoom: 9
 const contours = { ...osm, id: 'height', role: 'LIDAR_CONTOURS', sourceLayer: 'contour' }
 const parcels = { ...osm, id: 'parcels', role: 'THEMATIC_OVERLAY', sourceLayer: 'objects',
   overlay: { status: 'STALE', color: '#338833' } }
-const style = (base, overlays = [], relief = false) => mapStyle(base, overlays, relief, 'https://app.test', () => '#111111')
+const catalog = {version:8, glyphs:'labels', sources:{world:osm}, layers:[{id:'roads'},{id:'labels'}]}
+const style = (base, overlays = [], relief = false) => extendMapStyle(catalog,base,overlays,relief,'https://app.test')
 
 test('choices exclude unrenderable, restricted and analysis-only sources', () => {
   const manifest = { sources: [imagery, osm, dem, trails, geology, contours, parcels,
@@ -25,14 +26,14 @@ test('choices exclude unrenderable, restricted and analysis-only sources', () =>
 
 test('height data only loads on demand and a 3D view has a dedicated elevation source', () => {
   const flat = style(osm, [], true)
-  assert.deepEqual(Object.keys(flat.sources).sort(), ['base','places-data'])
+  assert.equal(flat, catalog)
   assert.equal(flat.terrain, undefined)
   const shade = style(osm, [dem])
   assert.equal(shade.terrain, undefined)
   assert.equal(shade.sources['overlay-dtm'].encoding, 'terrarium')
   assert.equal(shade.layers.find(l => l.type === 'hillshade').source, 'overlay-dtm')
   const tilted = style(imagery, [dem], true)
-  assert.equal(tilted.terrain.source, 'elevation')
+  assert.equal(tilted.terrain, undefined, 'wait for decoded elevation tiles before enabling terrain')
   assert.equal(tilted.sources.elevation.type, 'raster-dem')
   assert.deepEqual(tilted.sources.elevation.tiles, ['https://app.test/api/v1/explorer/tiles/dtm/r1/{z}/{x}/{y}'])
 })
@@ -41,23 +42,20 @@ test('raster and vector overlays render beneath selectable records with provider
   const { sources, layers } = style(imagery, [contours, trails, parcels, geology])
   const index = id => layers.findIndex(l => l.id === id)
   assert.equal(sources['overlay-geology'].minzoom, 9)
-  assert.ok(index('imagery') < index('overlay-geology'))
+  assert.ok(index('customBase') < index('overlay-geology'))
   assert.ok(index('overlay-geology') < index('overlay-height'))
-  assert.ok(index('overlay-walks') < index('areas'))
+  assert.ok(index('overlay-walks') > index('overlay-geology'))
   assert.equal(layers[index('overlay-height')]['source-layer'], 'contour')
   assert.equal(layers[index('fill-overlay-parcels')].paint['fill-color'], '#338833')
 })
 
-test('outdoor geometry and declared labels use their own schema', () => {
-  const outdoor = { ...osm, vectorSchema: 'ROCKDEV_OUTDOOR_V1', labelSchema: 'topomare.rockdev.osm-labels.v1',
-    labelMetadata: { vector_layers: [{ id: 'label_lines' }] } }
-  const { layers } = style(outdoor)
-  assert.ok(layers.some(l => l['source-layer'] === 'trails'))
-  assert.ok(!layers.some(l => l['source-layer'] === 'label_points'))
-  const names = layers.find(l => l['source-layer'] === 'label_lines')
-  assert.equal(names.layout['symbol-placement'], 'line')
-  assert.deepEqual(names.layout['text-field'], ['get','label_text'])
-  assert.ok(style({ ...osm, vectorSchema: 'OPENMAPTILES' }).layers.some(l => l['source-layer'] === 'transportation'))
+test('extensions preserve the original outdoor labels and never install replacement pins', () => {
+  const enhanced = style(osm, [contours])
+  assert.equal(enhanced.glyphs, catalog.glyphs)
+  assert.deepEqual(enhanced.layers.slice(0,2),catalog.layers)
+  assert.equal(enhanced.sources.world,osm)
+  assert.equal(enhanced.sources['places-data'],undefined)
+  assert.equal(catalog.layers.length,2)
 })
 
 test('zoom guidance accounts for raster tile size without shifting vector tiles', () => {

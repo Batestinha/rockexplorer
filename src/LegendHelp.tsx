@@ -1,3 +1,4 @@
+import {Button} from '@topomare/ui';
 
 import {Info} from 'lucide-react';
 import {useEffect,useId,useLayoutEffect,useRef,useState} from 'react';
@@ -37,7 +38,7 @@ export function LegendHelp({label,children}:{label:string;children:string}){
     return ()=>{document.removeEventListener('pointerdown',outside);document.removeEventListener('keydown',escape,true);};
   },[open]);
   return <>
-    <button ref={button} type="button" className="legend-help" aria-label={t('Help: {topic}',{topic:label})}
+    <Button flat size="small" ref={button} type="button" className="legend-help" aria-label={t('Help: {topic}',{topic:label})}
       aria-expanded={open} aria-describedby={open?id:undefined}
       onPointerDown={event=>{touch.current=event.pointerType==='touch';event.stopPropagation();}}
       onPointerEnter={event=>{if(event.pointerType!=='touch'){hovered.current=true;show();}}}
@@ -47,7 +48,7 @@ export function LegendHelp({label,children}:{label:string;children:string}){
       onKeyDown={event=>{if(event.key===' '||event.key==='Enter')event.stopPropagation();}}
       onClick={event=>{event.preventDefault();event.stopPropagation();if(pinned.current){close();}else{pinned.current=true;show();}}}>
       <Info size={16} aria-hidden="true"/>
-    </button>
+    </Button>
     {open?createPortal(<div ref={popup} id={id} role="tooltip" className="legend-help-popup"
       style={{...position,visibility:position?'visible':'hidden',background:"var(--adw-popover)",color:"var(--adw-text)",borderColor:"var(--adw-border)",boxShadow:"0 4px 16px #0003"}}
       onPointerEnter={()=>{hovered.current=true;cancel();}}

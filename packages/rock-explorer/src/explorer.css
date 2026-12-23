@@ -25,17 +25,48 @@
 .rx-body { display:flex; overflow:hidden }
 .rx-results,.rx-pane { display:flex; flex-direction:column; container: pane / inline-size }
 .rx-map { height:100%; overflow:hidden }
-/* MapLibre loads its own position:relative rule after the workspace CSS. */
-.rx-map > .rx-canvas { position:absolute; inset:0; width:100%; height:100% }
-.rx-map-tools,.rx-map-status,.rx-area.adw-button,.rx-attribution {
-  position:absolute; z-index:1; background:var(--ui-popover-bg); color:var(--ui-window-fg);
-  box-shadow:var(--adw-card-shadow); border-radius:var(--adw-radius-md)
+/* Keep the original cartography and placement, and inherit the workspace kit's chrome. */
+:root[data-theme] .rx-map.rockexplorer-workspace, :root .rx-map.rockexplorer-workspace {
+  --explorer-top:12px;
+  --rd-surface:var(--ui-popover-bg); --rd-border:var(--ui-divider); --rd-text:var(--ui-window-fg);
+  --rd-secondary:var(--ui-dim-fg); --rd-primary:var(--ui-accent); --rd-primary-text:var(--ui-accent-fg);
+  --explorer-selection:var(--ui-selected); font-family:inherit; container:map / size;
 }
-.rx-map-tools { display:grid; top:12px; right:12px; padding:3px }
-.rx-map-tools button { min-width:38px; min-height:38px }
-.rx-map-status { bottom:36px; left:12px; right:auto; max-width:calc(100% - 24px); padding:4px 8px; font-size:var(--ui-text-caption) }
-.rx-attribution { right:0; bottom:0; padding:2px 6px; font-size:11px; max-width:100%; overflow-wrap:anywhere; border-radius:0 }
-.rx-area.adw-button { top:12px; left:50%; transform:translateX(-50%) }
+.rx-map.rockexplorer-workspace { --explorer-right:12px; --explorer-bottom:12px }
+/* Clip the scroll layer even when Chromium composites it over WebGL. */
+.rx-map .map-options > [data-ui=card-body] { min-height:0; overflow:auto; background:var(--ui-popover-bg); overscroll-behavior:contain }
+.rx-map .rockexplorer-panel-switches > button[aria-expanded=true] {
+  box-shadow:var(--adw-card-shadow); background:var(--ui-accent); color:var(--ui-accent-fg)
+}
+.rx-map.rockexplorer-workspace:has(.map-options) :is(.workspace-location-control,.rx-map-status) { display:none }
+.rx-map .map-navigation [data-ui=button]+[data-ui=button] { border-top:1px solid var(--ui-divider) }
+.rx-map .explorer-map-shell,.rx-map .rockexplorer-map > .rx-canvas {
+  position:absolute; inset:0; width:100%; height:100%; min-height:0;
+}
+.rx-map .rockexplorer-map { min-height:0 }
+.rx-map .map-navigation { position:absolute; top:var(--explorer-top); left:12px; z-index:6 }
+.rx-map .map-navigation [data-ui=button] { display:grid; place-items:center; width:36px; height:36px; padding:0 }
+.rx-map .map-navigation .maplibregl-ctrl-icon { display:block; width:26px; height:26px; background-position:center; background-repeat:no-repeat }
+.rx-map .maplibregl-ctrl-compass { touch-action:none }
+.rx-map .map-navigation,.rx-map .rockexplorer-panel-switches > * {
+  pointer-events:auto; box-shadow:var(--adw-card-shadow); border-radius:var(--adw-radius-md)
+}
+.rx-map .rockdev-map-key { grid-column:2; grid-row:1 }
+.rx-map .rockdev-map-legend { grid-column:3; grid-row:1 }
+.rx-map .rockexplorer-panel-switches .map-options {
+  grid-column:1/-1; grid-row:2; min-height:0; overflow:hidden; background:transparent;
+  clip-path:inset(0 round var(--adw-radius-md)); transform:translateZ(0); isolation:isolate
+}
+.rx-map .rx-map-status { position:absolute; bottom:12px; left:12px; z-index:5; max-width:calc(100% - 84px) }
+.rx-map .rx-area.adw-button { position:absolute; z-index:5; bottom:12px; left:50%; transform:translateX(-50%); box-shadow:var(--adw-card-shadow) }
+.rx-map:has(.rx-map-status,.map-options,.map-tool-hint,.map-distance-panel,.rockdev-navigation-panel) .rx-area { display:none }
+@container map (max-width:640px) {
+  .rx-map .map-navigation [data-ui=button] { width:40px; height:40px }
+  .rx-map .rockexplorer-map .map-tool-hint { top:auto; bottom:68px; left:8px; max-width:calc(100% - 16px) }
+  .rx-map .rockexplorer-map-controls { width:calc(100% - 76px) }
+  .rx-map .rockexplorer-tool-buttons { flex-wrap:wrap; justify-content:flex-end }
+  .rx-map .map-options { max-height:100% }
+}
 .rx[data-mode=map] :is(.rx-results,.rx-pane) { flex:0 0 clamp(20rem,36%,29rem); border-left:1px solid var(--ui-divider) }
 .rx[data-mode=list][data-record=true] .rx-results { flex:0 0 clamp(18rem,36%,28rem); border-right:1px solid var(--ui-divider) }
 .rx-meta { flex:none; min-height:48px; padding:6px 10px }
@@ -145,12 +176,3 @@
 .rx-layers legend { font-weight:650; margin-bottom:4px }
 .rx-layers label { min-height:44px }
 .rx-layers small { display:block; font-size:var(--ui-text-caption); color:var(--ui-dim-fg) }
-.rx-map { container: map / size }
-.rx-map-tools { max-height:calc(100% - 44px); overflow:auto }
-.rx-map .maplibregl-ctrl-scale { background:var(--ui-popover-bg); color:var(--ui-window-fg); border-color:currentColor; margin:0 0 4px 6px }
-.rx-attribution { max-width:calc(100% - 100px); max-height:3.3em; overflow:auto }
-.rx-map-status { bottom:44px }
-@container map (max-height:300px) {
-  .rx-map-tools { display:flex; flex-wrap:wrap; top:6px; right:6px; max-width:calc(100% - 12px) }
-  .rx-area.adw-button { top:64px }
-}

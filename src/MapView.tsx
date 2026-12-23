@@ -17,6 +17,7 @@ import {useEffect,useLayoutEffect,useMemo,useRef,useState,type ReactNode} from '
 import maplibregl,{type Map as LibreMap,type MapMouseEvent,type StyleSpecification,type GeoJSONSource,type LngLatBoundsLike,type PaddingOptions,type PointLike} from 'maplibre-gl';
 import {MapCanvas} from './MapCanvas.js';
 import {LocationControl} from './LocationControl.js';
+import {MapNavigation} from './MapNavigation.js';
 import {useExplorerLanguage} from './ExplorerProvider.js';
 import {useMapRenderer} from './map/use-map-renderer.js';
 import {installOutdoorImages} from './map/outdoor-map-style.js';
@@ -99,7 +100,7 @@ export type MapViewProps={
   /** The accessible name of the map region. */label?:string|undefined;canvasClassName?:string|undefined;
 };
 export function MapView(props:MapViewProps){
-  const {t}=useExplorerLanguage(),container=useRef<HTMLDivElement>(null),map=useRef<LibreMap|null>(null);
+  const {t,kitControls}=useExplorerLanguage(),container=useRef<HTMLDivElement>(null),map=useRef<LibreMap|null>(null);
   const access=useRef<ReturnType<typeof attachAccessPresentation>|undefined>(undefined);
   const latest=useRef(props),[error,setError]=useState(''),[revision,setRevision]=useState(0),[sheetRevision,setSheetRevision]=useState(0),[overlap,setOverlap]=useState<{id:string;name:string;properties?:Record<string,unknown>|undefined}[]>([]);
   const camera=useRef(props.initialCamera),privateCamera=useRef(false),centred=useRef(false),lastRoute=useRef<NavigationState['route']>(undefined);
@@ -184,7 +185,7 @@ export function MapView(props:MapViewProps){
     }
     p.onSelect(best.id);return true;
   };
-  useMapRenderer({container,map,active:props.active,identity:props.identity,compositionLabels:{loading:t('Loading map…'),delayed:t('The map is taking longer than expected to load.'),retry:t('Retry')},prepare:()=>{
+  useMapRenderer({container,map,navigationPosition:kitControls?false:'top-left',active:props.active,identity:props.identity,compositionLabels:{loading:t('Loading map…'),delayed:t('The map is taking longer than expected to load.'),retry:t('Retry')},prepare:()=>{
     const request=latest.current.cameraRequest,initial=request&&request.revision!==handoff.current?{center:request.center,zoom:request.zoom,bearing:request.bearing}:camera.current;
     lastStyle.current=latest.current.style;
     return {options:{style:latest.current.style,
@@ -331,7 +332,8 @@ export function MapView(props:MapViewProps){
     else instance.easeTo({center:entry.location.coordinates,zoom:Math.max(instance.getZoom(),15),duration:500});
     return()=>{marker.remove();};
   },[props.geographicSelection,props.active,revision]);
-  return <div className="rockexplorer-map" onPointerDown={touch.onPointerDown} onPointerMove={touch.onPointerMove} onPointerUp={touch.onPointerUp} onPointerCancel={touch.onPointerCancel}><MapCanvas containerRef={container} className={props.canvasClassName??''} aria-label={props.label??t('Climbing places map')}/>{props.tools}
+  return <div className="rockexplorer-map" onPointerDown={touch.onPointerDown} onPointerMove={touch.onPointerMove} onPointerUp={touch.onPointerUp} onPointerCancel={touch.onPointerCancel}><MapCanvas containerRef={container} className={props.canvasClassName??''} aria-label={props.label??t('Climbing places map')}/>
+    {kitControls&&props.active!==false&&map.current?<MapNavigation map={map.current}/>:null}{props.tools}
     {props.onLocate?<div className="workspace-location-control"><LocationControl status={props.locationStatus} onClick={()=>{
       if(props.locationStatus==='DENIED'||props.locationStatus==='READY'&&centred.current){centred.current=false;props.onLocationOff?.();}else props.onLocate?.();}}/></div>:null}
     {overlap.length?<section className="map-distance-panel" aria-label={t('Choose an object')}><strong>{t('Choose an object')}</strong>{overlap.map(hit=><Button key={hit.id} variant="link" onClick={()=>{setOverlap([]);props.onSelect(hit.id);}}>{markedMapName(hit.name,hit.properties,t)}</Button>)}<Button onClick={()=>setOverlap([])}>{t('Close')}</Button></section>:null}

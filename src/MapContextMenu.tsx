@@ -1,3 +1,4 @@
+import {Button,Card,Input} from '@topomare/ui';
 import {useExplorerLanguage as useLanguage} from './ExplorerProvider.js';
 import {useLayoutEffect,useRef,useState} from 'react';
 export interface MapContextPoint {coordinate:[number,number];x:number;y:number}
@@ -34,13 +35,15 @@ export function MapContextMenu({point,onClose,actions}:{point:MapContextPoint;on
       const forward=e.key==='ArrowDown'||(e.key==='Tab'&&!e.shiftKey);
       items[e.key==='Home'?0:e.key==='End'?items.length-1:(at+(forward?1:-1)+items.length)%items.length]?.focus();
     }}>
-    <button type="button" role="menuitem" className="map-context-coordinate" onClick={()=>{
+    <Card bodyStyle={{padding:0}} variant="filled">
+    <Button flat role="menuitem" className="map-context-coordinate" onClick={()=>{
       const value=`${point.coordinate[1].toFixed(6)}, ${point.coordinate[0].toFixed(6)}`;
       void Promise.resolve().then(()=>navigator.clipboard.writeText(value)).then(()=>setCopied(true)).catch(()=>setFallback(true));
-    }}>{point.coordinate[1].toFixed(6)}, {point.coordinate[0].toFixed(6)}{copied?` · ${t('Copied')}`:''}</button>
-    {fallback?<input aria-label={t('Coordinates to copy')} readOnly value={`${point.coordinate[1].toFixed(6)}, ${point.coordinate[0].toFixed(6)}`} onFocus={e=>e.currentTarget.select()} autoFocus/>:null}
+    }}>{point.coordinate[1].toFixed(6)}, {point.coordinate[0].toFixed(6)}{copied?` · ${t('Copied')}`:''}</Button>
+    {fallback?<Input aria-label={t('Coordinates to copy')} readOnly value={`${point.coordinate[1].toFixed(6)}, ${point.coordinate[0].toFixed(6)}`} onFocus={e=>e.currentTarget.select()} autoFocus/>:null}
 
-    {actions.map(action=><button type="button" role="menuitem" key={action.label} disabled={action.disabled} title={action.disabled?action.reason:undefined} onClick={()=>{onClose();action.run();}}>{action.label}{action.disabled&&action.reason?<small>{action.reason}</small>:null}</button>)}
+    {actions.map(action=><Button flat role="menuitem" key={action.label} disabled={action.disabled} title={action.disabled?action.reason:undefined} onClick={()=>{onClose();action.run();}}>{action.label}{action.disabled&&action.reason?<small>{action.reason}</small>:null}</Button>)}
+    </Card>
   </div>;
 }
 

@@ -1,12 +1,13 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
-import { AdwaitaStatusPage, Button, DialogPanel, LoadingIndicator } from '@topomare/ui'
-import { Compass, Focus, Layers, List, MapPinOff, Minus, Plus, Search, X } from 'lucide-react'
-import { Map as LibreMap, ScaleControl, type GeoJSONSource } from 'maplibre-gl'
-import 'maplibre-gl/dist/maplibre-gl.css'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { AdwaitaStatusPage, Alert, Button, LoadingIndicator } from '@topomare/ui'
+import { Compass, Focus, List, MapPinOff, Search } from 'lucide-react'
+import type { Map as LibreMap, StyleSpecification } from 'maplibre-gl'
 import type { Context } from '@rock/contract'
-import { label, marked, useRead, type Item, type PageData } from './records'
+import { ExplorerPanelHost, ExplorerProvider } from '@topomare/rockexplorer'
+import { ExplorerMap as CatalogMap, mapText, readAppearance, missingAncestorIds, withMatchedAncestors, type ExplorerItemV1, type MapManifest } from '@rock/map'
+import { useRead, type Item, type PageData } from './records'
 import { LayerDialog, type LayerSelection } from './layers'
-import { overlayChoices, firstZoom, cameraScope, openingCamera, extent, styleFor, tileChoices, type Camera, type Manifest } from './cartography'
+import { available, overlayChoices, cameraScope, openingCamera, extent, extendMapStyle, tileChoices, type Manifest } from './cartography'
 
 interface MapProps {
   ctx: Context
@@ -17,9 +18,6 @@ interface MapProps {
   focus: number
 }
 
-function camera(map: LibreMap): Camera {
-  return { center: map.getCenter().toArray(), zoom: map.getZoom(), bearing: map.getBearing(), pitch: map.getPitch() }
-}
 function bounds(map: LibreMap) {
   const box = map.getBounds()
   const west = Math.max(-180, box.getWest()), east = Math.min(180, box.getEast())
@@ -33,7 +31,7 @@ const empty: Item[] = []
 
 export default function ExplorerMap({ ctx, query, selected, active, choose, focus }: MapProps) {
   const { t, navigate } = ctx
-  const manifest = useRead<Manifest>(ctx, '/v2/explorer/maps')
+  const manifest = useRead<Manifest & MapManifest>(ctx, '/v2/explorer/maps')
   const sources = useMemo(() => manifest.data ? tileChoices(manifest.data) : [], [manifest.data])
   const options = useMemo(() => manifest.data ? overlayChoices(manifest.data) : [], [manifest.data])
   const [layers, setLayers] = useState<LayerSelection>({ base: '', terrain: '', relief: false, overlays: [] })
@@ -41,196 +39,121 @@ export default function ExplorerMap({ ctx, query, selected, active, choose, focu
   const overlays = useMemo(() => options.filter(s => s.kind === 'dem'
     ? s.id === layers.terrain : layers.overlays.includes(s.id)), [options, layers])
   const relief = layers.relief && overlays.some(s => s.kind === 'dem')
-  const credits = [...new Set([tile, ...overlays].map(s => s?.attribution).filter(Boolean))].join(' · ')
   const [picker, setPicker] = useState(false)
-  const [overlapIds, setOverlap] = useState<string[]>([])
-  const container = useRef<HTMLDivElement>(null)
   const [map, setMap] = useState<LibreMap>()
+  const [appearance, setAppearance] = useState(readAppearance)
+  const [inspection, setInspection] = useState(false)
+  const [dismissal, dismiss] = useState(0)
+  const [moved, setMoved] = useState(false)
   const scope = manifest.data ? cameraScope(ctx.access.user.id, manifest.data) : ''
   const [visibleArea, setVisibleArea] = useState<{ scope: string; box: string }>()
   const viewport = visibleArea?.scope === scope ? visibleArea.box : ''
-  const [styleEpoch, setStyleEpoch] = useState(0)
-  const [failed, setFailed] = useState(false)
-  const [zoomLevel, setZoomLevel] = useState<number>()
-  const [tileError, setTileError] = useState(false)
-  const [moved, setMoved] = useState(false)
-  const saved = useRef<{ scope: string; view: Camera; relief: boolean } | null>(null)
-  const liveMap = useRef<LibreMap | null>(null)
-  const appliedFocus = useRef(0)
-  const fitted = useRef('')
-  const initial = manifest.data?.geography?.initialCamera
+  const camera = openingCamera(manifest.data?.geography?.initialCamera, undefined)
+  const catalog = useMemo(() => {
+    const data = manifest.data
+    if (!data || !tile) return null
+    const sources = available(data).filter(source =>
+      tile.kind !== 'vector' || source.role !== 'VECTOR_BASEMAP' || source.outdoorContract || source.id === tile.id)
+    return { ...data, sources } as MapManifest
+  }, [manifest.data, tile])
+  const augmentStyle = useCallback((base: StyleSpecification) =>
+    extendMapStyle(base, tile, overlays, relief, location.origin), [tile, overlays, relief])
   const search = new URLSearchParams(query)
   const global = Array.from(search.keys()).some(key => key !== 'sort')
   if (!global && viewport) search.set('bounds', viewport)
-  search.set('limit', '600')
-  const places = useRead<PageData>(ctx, active && tile && (viewport || global) && !failed ? '/v1/explorer/map?' + search : null)
+  search.set('limit', '5000')
+  search.set('mode', 'FLAT')
+  const places = useRead<PageData>(ctx, active && tile && (viewport || global) ? '/v1/explorer/map?' + search : null)
   const items = places.data?.items ?? empty
-  const overlap = items.filter(item => overlapIds.includes(item.id))
-  const priorCamera = useRef<Camera | null>(null)
-  useEffect(() => { setOverlap([]); setPicker(false) }, [active, query])
-
+  // A filtered climb may have no point of its own. Include only its ancestors
+  // from the unfiltered catalog, so the original rock and sector stay visible.
+  const matches = items as ExplorerItemV1[]
+  const needsContext = useMemo(() => global && missingAncestorIds(matches).size > 0, [global, matches])
+  const context = useRead<{items: ExplorerItemV1[]}>(ctx, active && needsContext
+    ? '/v1/explorer/map?mode=FLAT&hideEmptyBoulders=false&limit=5000&offset=0' : null)
+  const markers = useMemo(() => context.data ? withMatchedAncestors(matches, context.data.items) : matches,
+    [matches, context.data])
+  const fitted = useRef('')
   useEffect(() => {
-    const node = container.current
-    if (!node || !tile || failed) return
-    const last = saved.current?.scope === scope ? saved.current : undefined
-    const previous = last?.view
-    if (!previous) {
-      priorCamera.current = null
-      fitted.current = ''
-      setMoved(false)
-    }
-    setTileError(false)
-    let instance: LibreMap
-    try {
-      // A published terrain layer may have no coverage here (HTTP 204).
-      // Wait for a decoded hillshade tile before allocating a 3D terrain mesh.
-      const { terrain, ...style } = styleFor(node, tile, overlays, relief)
-      instance = new LibreMap({
-        container: node,
-        style,
-        ...openingCamera(initial, previous),
-        renderWorldCopies: false,
-        attributionControl: false, dragRotate: relief, pitchWithRotate: relief,
-        pitch: relief ? (last?.relief ? previous?.pitch : 45) : 0, maxPitch: relief ? 65 : 0,
-        ...(last?.relief && !relief ? { bearing: 0 } : {}),
-        locale: { 'Map.Title': t('Map','Mapa') }
-      })
-      if (terrain) {
-        const ready = instance.on('sourcedata', event => {
-          if (event.source.type !== 'raster-dem' || !event.tile?.dem || event.tile.dem.dim < 2) return
-          ready.unsubscribe()
-          instance.setTerrain(terrain)
-        })
-      }
-    } catch {
-      setFailed(true)
+    if (!active || !map) return
+    const move = (event: {originalEvent?: unknown}) => { if (event.originalEvent) setMoved(true) }
+    map.on('moveend', move)
+    return () => { map.off('moveend', move) }
+  }, [active, map])
+  useEffect(() => {
+    if (!map || !active || !places.data || selected || fitted.current === query) return
+    fitted.current = query
+    if (global && !ctx.params.has('bounds') && items.length) fit(map, items)
+  }, [active, map, places.data, query, selected, items, global, ctx.params])
+  useEffect(() => {
+    if (!map || !active) return
+    if (!relief) {
+      if (map.getTerrain()) map.setTerrain(null)
       return
     }
-    if (!relief) instance.touchZoomRotate.disableRotation()
-    instance.addControl(new ScaleControl({ maxWidth: 88, unit: 'metric' }), 'bottom-left')
-    liveMap.current = instance
-    const resize = new ResizeObserver(() => {
-      if (node.clientWidth && node.clientHeight) instance.resize()
+    // A published DEM may return 204. Build a mesh only after decoding a real tile.
+    const ready = map.on('sourcedata', event => {
+      if (event.sourceId !== 'overlay-' + layers.terrain || !event.tile?.dem || event.tile.dem.dim < 2) return
+      ready.unsubscribe()
+      if (map.getSource('elevation')) {
+        map.setTerrain({source:'elevation',exaggeration:1})
+        map.easeTo({pitch:45})
+      }
     })
-    resize.observe(node)
-    const update = () => {
-      setZoomLevel(instance.getZoom())
-      clearTimeout(timer)
-      timer = window.setTimeout(() => {
-        if (node.clientWidth && node.clientHeight) setVisibleArea({ scope, box: bounds(instance) })
-      }, 240)
-    }
-    let timer: number
-    instance.on('style.load', () => { setMap(instance); update() })
-    instance.on('error', event => {
-      if ('sourceId' in event && event.sourceId !== 'places-data') setTileError(true)
-    })
-    instance.on('moveend', event => { if (event.originalEvent) setMoved(true); update() })
-    const watchdog = window.setTimeout(() => {
-      if (!instance.getSource('places-data')) setFailed(true)
-    }, 10000)
-    const theme = new MutationObserver(() => setStyleEpoch(value => value + 1))
-    theme.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] })
     return () => {
-      clearTimeout(watchdog)
-      theme.disconnect()
-      resize.disconnect()
-      clearTimeout(timer)
-      liveMap.current = null
-      saved.current = { scope, view: camera(instance), relief }
-      setMap(undefined)
-      instance.remove()
+      ready.unsubscribe()
+      if (map.getTerrain()) map.setTerrain(null)
     }
-  }, [tile, initial, styleEpoch, failed, scope, overlays, relief, ctx.lang])
-  useEffect(() => { if (active && map && map === liveMap.current) map.resize() }, [active, map])
-  useEffect(() => {
-    if (!map || !active || map !== liveMap.current) return
-    if (focus !== appliedFocus.current && selected) {
-      priorCamera.current ??= camera(map)
-      appliedFocus.current = focus
-      fit(map, [selected])
-    } else if (!ctx.params.has('selected') && priorCamera.current) {
-      map.jumpTo(priorCamera.current)
-      priorCamera.current = null
-    } else if (places.data && !ctx.params.has('selected') && fitted.current !== query) {
-      fitted.current = query
-      if (global && !ctx.params.has('bounds') && items.length) fit(map, items)
-    }
-  }, [map, active, focus, selected, places.data, query, items, global, ctx.params])
-
-  useEffect(() => {
-    if (!map || !active || map !== liveMap.current) return
-    const entries = selected ? [...items.filter(item => item.id !== selected.id), selected] : items
-    const data = map.getSource<GeoJSONSource>('places-data')
-    data?.setData({
-      type: 'FeatureCollection',
-      features: entries.flatMap(item => [item.extent, item.geometry].flatMap(geometry =>
-        geometry ? [{ type: 'Feature' as const, geometry, properties: {
-          key: item.id, active: item.id === selected?.id,
-          label: (item.name || label(t,item.kind)) + (marked(item, 'name') ? ' (?)' : '')
-        } }] : []))
-    })
-    const select = (event: { point: { x: number; y: number } }) => {
-      const { x, y } = event.point
-      const hits = map.queryRenderedFeatures([[x-8,y-8],[x+8,y+8]], { layers: ['pins','pin-labels','paths','areas'] })
-      const nearest = ['pins','pin-labels','paths','areas'].find(name => hits.some(hit => hit.layer.id === name))
-      const keys = new Set(hits.filter(hit => hit.layer.id === nearest).map(hit => hit.properties.key))
-      const found = entries.filter(entry => keys.has(entry.id))
-      if (found.length === 1 && found[0]) choose(found[0])
-      else if (found.length > 1) setOverlap(found.map(entry => entry.id))
-    }
-    map.on('click', select)
-    return () => { map.off('click', select) }
-  }, [map, items, selected, choose, t, active])
-
+  }, [map, active, relief, layers.terrain, augmentStyle])
   const showList = () => navigate('explore', { view: 'list', selected: null })
-  if (failed || manifest.failed || (manifest.data && !tile)) {
+  if (manifest.failed || (manifest.data && !tile)) {
     return <AdwaitaStatusPage icon={<MapPinOff />} title={t('Map unavailable','Mapa indisponível')}
       action={<div className="rx-actions">
-        <Button onClick={() => {
-          setLayers({ base: '', terrain: '', relief: false, overlays: [] })
-          setFailed(false)
-          manifest.retry()
-        }}>{t('Try again','Tentar novamente')}</Button>
+        <Button onClick={manifest.retry}>{t('Try again','Tentar novamente')}</Button>
         <Button variant="primary" icon={<List />} onClick={showList}>{t('Show list','Ver lista')}</Button>
       </div>} />
   }
-  const zoom = (step: number) => { if (map) { map.zoomTo(map.getZoom() + step, { duration: 0 }); setMoved(true) } }
-  const summary = places.data
-  const minimum = tile ? Math.max(firstZoom(tile), ...overlays.map(firstZoom)) : 0
-  const needZoom = zoomLevel !== undefined && zoomLevel < minimum
   const msg = places.failed ? t('Places unavailable','Locais indisponíveis')
-    : tileError ? t('Some map tiles are unavailable','Parte do mapa está indisponível')
-    : needZoom ? t('Zoom in to see all layers','Aproxime para ver todas as camadas')
-    : summary && summary.total > items.length ? t('Only the first results are mapped','Só os primeiros resultados estão no mapa')
-    : global && summary && !extent(items) ? t('No mapped results','Sem resultados no mapa') : null
-  return <section className="rx-map" aria-label={t('Map','Mapa')}>
-    <div ref={container} className="rx-canvas" />
-    {manifest.loading && <LoadingIndicator label={t('Loading map…','A carregar o mapa…')} />}
-    {map && <div className="rx-map-tools">
-      <Button flat icon={<Plus />} aria-label={t('Zoom in','Aproximar')} onClick={() => zoom(1)} />
-      <Button flat icon={<Minus />} aria-label={t('Zoom out','Afastar')} onClick={() => zoom(-1)} />
-      <Button flat icon={<Focus />} aria-label={t('Fit results','Enquadrar resultados')}
-        disabled={!extent(selected ? [selected] : items)} onClick={() => fit(map, selected ? [selected] : items)} />
-      {(sources.length > 1 || options.length > 0) && <Button flat icon={<Layers />} aria-haspopup="dialog"
-        aria-expanded={picker} aria-label={t('Map layers','Camadas')} title={t('Map layers','Camadas')}
-        onClick={() => setPicker(true)} />}
-      {relief && <Button flat icon={<Compass />} aria-label={t('Reset orientation','Repor orientação')}
-        onClick={() => map.jumpTo({ pitch: 45, bearing: 0 })} />}
-    </div>}
+    : places.data && places.data.total > items.length ? t('Only the first results are mapped','Só os primeiros resultados estão no mapa')
+    : global && places.data && !extent(items) ? t('No mapped results','Sem resultados no mapa') : null
+  return <section className="rx-map rockexplorer-workspace" aria-label={t('Map','Mapa')}>
+    {catalog && tile ? <ExplorerProvider kitControls locale={ctx.lang} t={mapText}>
+      <CatalogMap key={scope} active={active} manifest={catalog} offline={Boolean(manifest.data?.offlinePack)}
+        items={markers} selected={(selected ?? null) as ExplorerItemV1 | null}
+        selectionRevision={focus} onSelect={id => {
+          const record = items.find(item => item.id === id)
+          if (record) choose(record)
+          else navigate('explore', { selected:id, search:null })
+        }}
+        appearance={appearance} onAppearance={next => {
+          setAppearance(next)
+          try { localStorage.setItem('rockdb-map-presentation-v1', JSON.stringify(next)) } catch { /* session only */ }
+        }}
+        initialCamera={{lng:camera.center[0],lat:camera.center[1],zoom:camera.zoom}}
+        onReady={setMap} onCamera={()=>{}} onInspectOpen={setInspection} closeInspectionRevision={dismissal}
+        onBounds={box => {
+          const next = box.map(n => n.toFixed(7)).join(',')
+          setVisibleArea(old => old?.scope === scope && old.box === next ? old : {scope,box:next})
+        }}
+        augmentStyle={augmentStyle} relief={relief}
+        toolbarExtension={<>
+          <Button icon={<Focus size={18}/>} aria-label={t('Fit results','Enquadrar resultados')}
+            disabled={!map || !extent(selected ? [selected] : items)} onClick={() => map && fit(map, selected ? [selected] : items)} />
+          {relief && <Button icon={<Compass size={18}/>} aria-label={t('Reset orientation','Repor orientação')}
+            onClick={() => map?.jumpTo({ pitch: 45, bearing: 0 })} />}
+        </>}
+        layerExtension={(sources.length > 1 || options.length > 0) &&
+          <Button aria-haspopup="dialog" onClick={()=>setPicker(true)}>{t('More map sources','Mais fontes do mapa')}</Button>}
+      />
+      <ExplorerPanelHost open={inspection} onClose={()=>dismiss(n=>n+1)} />
+    </ExplorerProvider> : <LoadingIndicator label={t('Loading map…','A carregar o mapa…')} />}
     {moved && map && <Button className="rx-area" pill icon={<Search />} onClick={() => {
       navigate('explore', { bounds: bounds(map), offset: null, selected: null })
       setMoved(false)
     }}>{t('Search here','Pesquisar aqui')}</Button>}
-    {msg && <div role="status" className="rx-map-status">{msg}
-      <Button flat onClick={() => {
-        if (places.failed) places.retry()
-        else if (tileError) { setTileError(false); setStyleEpoch(n => n + 1) }
-        else if (needZoom && map) zoom(minimum - map.getZoom())
-        else showList()
-      }}>{places.failed || tileError ? t('Retry','Repetir') : needZoom ? t('Zoom in','Aproximar') : t('List','Lista')}</Button>
-    </div>}
-    {credits && <div className="rx-attribution">{credits}</div>}
+    {msg && <Alert className="rx-map-status" tone="info" title={msg}
+      action={<Button flat onClick={places.failed ? places.retry : showList}>
+        {places.failed ? t('Retry','Repetir') : t('List','Lista')}</Button>} />}
     {active && picker && tile && <LayerDialog t={t} bases={sources} options={options}
       value={{ base: tile.id, terrain: overlays.find(s => s.kind === 'dem')?.id ?? '', relief,
         overlays: overlays.filter(s => s.kind !== 'dem').map(s => s.id) }}
@@ -241,15 +164,5 @@ export default function ExplorerMap({ ctx, query, selected, active, choose, focu
           setLayers(next)
         }
       }} />}
-    {active && !picker && overlap.length > 0 && <DialogPanel open unmountOnClose
-      title={t('Choose a place','Escolher local')}
-      closable={false} onDismiss={() => setOverlap([])}
-      actions={<Button icon={<X />} onClick={() => setOverlap([])}>{t('Close','Fechar')}</Button>}>
-      <div className="rx-stack">
-        {overlap.map(entry => <Button key={entry.id} onClick={() => { setOverlap([]); choose(entry) }}>
-            {entry.name}{marked(entry, 'name') ? ' (?)' : ''} · {label(t,entry.kind)}
-          </Button>)}
-      </div>
-    </DialogPanel>}
   </section>
 }

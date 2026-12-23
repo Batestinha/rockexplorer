@@ -16,8 +16,8 @@ export function RockTypeTree({selection,onChange,note='Striped units contain mix
     const leaves=rockTypeLeaves(node),count=leaves.filter(leaf=>selected.has(leaf.id)).length,open=!!search||expanded.includes(node.id);
     return <div key={node.id}>
       <div className="rock-type-row" style={{paddingLeft:depth*10}}>
-        {node.children?<button className="rock-type-expand" type="button" aria-label={`${t(open?'Collapse':'Expand')} ${language==='pt'?node.portuguese:node.name}`} aria-expanded={open}
-          onClick={()=>setExpanded(ids=>ids.includes(node.id)?ids.filter(id=>id!==node.id):[...ids,node.id])}>{open?<ChevronDown size={14} aria-hidden="true"/>:<ChevronRight size={14} aria-hidden="true"/>}</button>:<i className="rock-type-swatch" style={{background:node.color}}/>}
+        {node.children?<Button flat size="small" className="rock-type-expand" type="button" aria-label={`${t(open?'Collapse':'Expand')} ${language==='pt'?node.portuguese:node.name}`} aria-expanded={open}
+          onClick={()=>setExpanded(ids=>ids.includes(node.id)?ids.filter(id=>id!==node.id):[...ids,node.id])}>{open?<ChevronDown size={14} aria-hidden="true"/>:<ChevronRight size={14} aria-hidden="true"/>}</Button>:<i className="rock-type-swatch" style={{background:node.color}}/>}
         <Checkbox checked={count===leaves.length} indeterminate={count>0&&count<leaves.length} onChange={event=>onChange(toggleRockType(selection,node,event.target.checked))} title={language==='pt'?node.name:node.portuguese}>{language==='pt'?node.portuguese:node.name}</Checkbox>
       </div>
       {node.children&&open?node.children.map(child=>render(child,depth+1,parentMatches||ownMatch)):null}

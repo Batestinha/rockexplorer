@@ -1,4 +1,4 @@
-import { BodyText, Checkbox, Switch } from "@topomare/ui";
+import { Accordion, BodyText, Checkbox, Switch } from "@topomare/ui";
 import {useState,type ReactNode} from 'react';
 
 import {POI_CATEGORIES} from './map/map-annotations.js';
@@ -20,9 +20,12 @@ export interface MapLayerControls {
 export function MapLayers({controls}:{controls:MapLayerControls}){
   const {t}=useExplorerLanguage();
   const [sections,setSections]=useState(()=>{try{return JSON.parse(sessionStorage.getItem('rockexplorer-layer-sections-v1')??'null')??{paths:true,environment:false};}catch{return {paths:true,environment:false};}});
-  const section=(key:string,title:string,content:ReactNode)=><details className="legend-control-group" data-map-control-section={key} open={sections[key]===true}
-    onToggle={event=>{const open=event.currentTarget.open;if(sections[key]===open)return;const next={...sections,[key]:open};setSections(next);try{sessionStorage.setItem('rockexplorer-layer-sections-v1',JSON.stringify(next));}catch{}}}>
-    <summary>{t(title)}</summary>{content}</details>;
+  const section=(key:string,title:string,content:ReactNode)=><Accordion flat size="small" data-map-control-section={key}
+    value={sections[key]?[key]:[]} onValueChange={keys=>{
+      const next={...sections,[key]:keys.includes(key)};
+      setSections(next);
+      try{sessionStorage.setItem('rockexplorer-layer-sections-v1',JSON.stringify(next));}catch{/* Session storage is optional. */}
+    }} sections={[{key,label:t(title),children:<div className="legend-control-group">{content}</div>}]}/>;
   return <ExplorerDisclosure className="rockdev-map-legend" title="Layers" label="Map legend and controls" open={controls.open} onOpenChange={controls.onOpenChange}>
     <div className="map-legend-content">
       {/* A closed panel renders nothing but its credits: every control here would otherwise re-render with each map update. */}

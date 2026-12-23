@@ -1,4 +1,4 @@
-import { Alert, Button, Segmented, Switch } from "@topomare/ui";
+import { Card, Alert, Button, Segmented, Switch } from "@topomare/ui";
 import {useEffect,useState,type ReactNode} from 'react';
 
 import {ArrowLeft,ArrowRight,ArrowUp,ArrowUpDown,ArrowUpLeft,ArrowUpRight,Bike,Car,Clock,CornerUpLeft,CornerUpRight,Flag,Footprints,LocateFixed,MapPin,Merge,RotateCw,Search,Split,Undo2,X} from 'lucide-react';
@@ -53,7 +53,7 @@ export function NavigationPanel({navigation,searchSelection,open:requestedOpen,o
       <div className="route-endpoint-actions">{actions}
         <Button size="small" icon={<MapPin size={14}/>} aria-pressed={picking===target} variant={picking===target?'primary':'default'} onClick={()=>onPick?.(picking===target?undefined:target)}>{t(picking===target?'Cancel':'Choose on map')}</Button></div></div></li>;
   const steps=state.route?.steps??[];
-  return <section className="rockdev-navigation-panel" data-phase={state.phase} aria-label={t('Route planner')}>
+  return <Card bodyStyle={{padding:0}} variant="filled" role="region" className="rockdev-navigation-panel" data-phase={state.phase} aria-label={t('Route planner')}>
     <div className="navigation-panel-heading"><strong>{t('Route planner')}</strong>
       <Button variant="text" size="small" icon={<X size={16}/>} aria-label={t('Close route')} onClick={()=>setOpen(false)} /></div>
     <div className="navigation-panel-content">
@@ -82,5 +82,5 @@ export function NavigationPanel({navigation,searchSelection,open:requestedOpen,o
     {state.phase!=='IDLE'||state.pending?<Button fullWidth onClick={()=>controller.stop()}>{t(state.pending?'Cancel':'Clear route')}</Button>:null}
     {state.error||error?<Alert tone="warning" withIcon role="alert" title={t(state.error??error!)} />:null}
     </div>
-  </section>;
+  </Card>;
 }

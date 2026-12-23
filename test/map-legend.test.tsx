@@ -1,5 +1,5 @@
 import {renderToStaticMarkup} from 'react-dom/server';
-import {describe,it,expect} from 'vitest';
+import {describe,it,expect,vi} from 'vitest';
 import {SectorAccessLegend,LegendToggleRow,MapLegend,type ExplorerLegendContent} from '../src/MapLegend.js';
 import {MapLayers} from '../src/MapLayers.js';
 import {explorerLegendContent,placesLegendGroup,SKETCH_OUTLINE_LABEL,SKETCH_RING_LABEL} from '../src/legend-content.js';
@@ -27,7 +27,7 @@ describe('map legend',()=>{
   const html=legend({roads:false,osmTrails:false,trailsToggle:{checked:false,onChange(){}},roadsToggle:{checked:false,onChange(){}}});
   for(const label of ['Trails &amp; paths','Help: T1','Motorway','Show Roads'])expect(html).toContain(label);
   expect(html).not.toContain('Well-trodden path, flat or gently sloped');expect(html).not.toContain('What each grade means');expect(html).not.toContain('Difficulty (SAC');
-  expect(html.match(/data-off="true"/g)?.length).toBe(2);expect(html).toContain('<details class="map-key-section"');
+  expect(html.match(/data-off="true"/g)?.length).toBe(2);expect(html).toContain('data-ui="collapse-header"');expect(html).toContain('class="min-w-0 map-key-section"');
  });
  it('gives an entry its own named toggle',()=>{
   const html=renderToStaticMarkup(<LegendToggleRow symbol={<i/>} label="Rock cluster" title="Rock cluster · LiDAR" checked onChange={()=>{}}/>);
@@ -65,6 +65,12 @@ describe('map legend',()=>{
   const closed=renderToStaticMarkup(<MapLayers controls={controls}/>);
   expect(built).toBe(0);expect(closed).toContain('credit');expect(closed).not.toContain('<input');
   const open=renderToStaticMarkup(<MapLayers controls={{...(controls as object),open:true} as never}/>);
-  expect(built).toBe(2);expect(open).toContain('credit');
+  expect(open).toContain('credit');expect(open).toContain('Environment');
+  expect(built).toBe(0); // Closed accordion panels mount lazily.
+  vi.stubGlobal('sessionStorage',{getItem:()=>JSON.stringify({environment:true})});
+  try{
+    const expanded=renderToStaticMarkup(<MapLayers controls={{...(controls as object),open:true} as never}/>);
+    expect(built).toBe(2);expect(expanded).toContain('credit');
+  }finally{vi.unstubAllGlobals();}
  });
 });
