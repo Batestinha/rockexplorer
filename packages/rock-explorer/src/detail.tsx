@@ -1,3 +1,4 @@
+import { browsePath } from './visibility'
 import { Alert, Button } from '@topomare/ui'
 import { BookPlus, BookmarkPlus, MapPinned, Pencil, PenTool } from 'lucide-react'
 import type { Context } from '@rock/contract'
@@ -71,9 +72,14 @@ export function Detail({ ctx, item, showMap }: { ctx: Context; item: Item; showM
   const { t, navigate, access, development } = ctx
   const { id, kind, details, view } = item
   const may = (key: string) => development && access.actions.includes(key)
-  const related = useRead<PageData>(ctx, !view && item.hasChildren ?
-    '/v1/explorer/items?' + new URLSearchParams({ related: id, limit: '100' }) : null)
-  const children = view?.children ?? related.data?.items ?? []
+  // The compact child summaries lack problem counts. Resolve all boulders
+  // together and preserve the owner's order, labels and non-boulder entries.
+  const checkChildren = !access.development && view?.children.some(c => c.kind === 'BOULDER')
+  const related = useRead<PageData>(ctx, checkChildren || (!view && item.hasChildren)
+    ? browsePath('items', new URLSearchParams({related:id, limit:checkChildren ? '5000' : '100'}), access) : null)
+  const visible = new Set(related.data?.items.map(c => c.id))
+  const children = view?.children.filter(c => !checkChildren || c.kind !== 'BOULDER' || visible.has(c.id))
+    ?? related.data?.items ?? []
   const accessEntries = view?.access ?? []
   const paths = new Set(accessEntries.map(child => child.id))
   const credits = view?.credits ?? item.provenance?.documents?.map(doc => ({label:doc.title,url:doc.url}))

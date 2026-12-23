@@ -1,3 +1,4 @@
+import { browsePath } from './visibility'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AdwaitaStatusPage, Alert, Button, LoadingIndicator } from '@topomare/ui'
 import { Compass, Focus, List, MapPinOff, Search } from 'lucide-react'
@@ -65,7 +66,7 @@ export default function ExplorerMap({ ctx, query, selected, active, choose, focu
   search.set('mode', 'FLAT')
   // A camera move changes the bounds, not the catalog. Keep the last complete
   // page so pins and outlines can reproject together until its replacement arrives.
-  const path = active && tile && (viewport || global) ? '/v1/explorer/map?' + search : null
+  const path = active && tile && (viewport || global) ? browsePath('map', search, ctx.access) : null
   const places = useRead<PageData>(ctx, path, {
     retainWhileLoading: JSON.stringify([scope, manifest.data?.revision, query])
   })
@@ -75,7 +76,7 @@ export default function ExplorerMap({ ctx, query, selected, active, choose, focu
   const matches = items as ExplorerItemV1[]
   const needsContext = useMemo(() => global && missingAncestorIds(matches).size > 0, [global, matches])
   const context = useRead<{items: ExplorerItemV1[]}>(ctx, active && needsContext
-    ? '/v1/explorer/map?mode=FLAT&hideEmptyBoulders=false&limit=5000&offset=0' : null)
+    ? browsePath('map', new URLSearchParams({mode:'FLAT', limit:'5000', offset:'0'}), ctx.access) : null)
   const markers = useMemo(() => context.data ? withMatchedAncestors(matches, context.data.items) : matches,
     [matches, context.data])
   const fitted = useRef('')

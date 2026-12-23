@@ -1,10 +1,10 @@
 import { useState } from 'react'
-import { Alert, Button, Checkbox, DialogPanel, Input } from '@topomare/ui'
+import { Alert, Button, DialogPanel, Input } from '@topomare/ui'
 import type { Context } from '@rock/contract'
 import { kinds, label } from './records'
 
 const fields = ['kind','discipline','protectionStyle','minimumGrade','maximumGrade','minimumPitches','maximumPitches',
-  'facilityClimbing','facilityBoard','hideEmptyBoulders','source','sort'] as const
+  'facilityClimbing','facilityBoard','source','sort'] as const
 type Key = typeof fields[number]
 export const clearFilters = Object.fromEntries(fields.map(key => [key, null]))
 export function filters(params: URLSearchParams) {
@@ -97,10 +97,6 @@ export function Filters({ ctx, close }: { ctx: Context; close: () => void }) {
       </>}
       {select('source', t('Source','Fonte'), ['ROCKDEV','CLIMBING_INGEST','ROCKEXPLORER'])}
       {select('sort', t('Sort by','Ordenar por'), ['UPDATED','GRADE'], label(t, 'NAME'))}
-      <Checkbox checked={get('hideEmptyBoulders') === 'true'}
-        onChange={event => change('hideEmptyBoulders', event.target.checked ? 'true' : '')}>
-        {t('Hide boulders without problems','Ocultar blocos sem problemas')}
-      </Checkbox>
     </form>
   </DialogPanel>
 }

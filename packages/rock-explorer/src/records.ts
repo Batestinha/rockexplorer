@@ -105,6 +105,7 @@ export interface Item extends Entry {
   geometry: Shape | null
   extent: Shape | null
   hasChildren?: boolean
+  hasProblems?: boolean
   media: Media[]
   provenance?: { documents?: Array<{ title: string; url?: string; edition?: string }> }
   view?: {

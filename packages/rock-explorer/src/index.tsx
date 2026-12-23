@@ -1,3 +1,4 @@
+import { browsePath, matchesProblemFilter } from './visibility'
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { AdwaitaStatusPage, Button, LoadingIndicator, PageActionToolbar, SearchField, Segmented } from '@topomare/ui'
 import { ChevronLeft, ChevronRight, LayoutGrid, List, Map as MapIcon, Plus, SearchX, SlidersHorizontal, X } from 'lucide-react'
@@ -70,11 +71,12 @@ export default function Explorer(ctx: Context) {
   const query = filters(params)
   const filtered = Array.from(query.keys()).some(key => key !== 'sort')
   const count = Object.keys(clearFilters).filter(key => query.has(key)).length
-  const path = '/v1/explorer/items?' + new URLSearchParams({
+  const path = browsePath('items', new URLSearchParams({
     ...Object.fromEntries(query), mode: filtered ? 'FLAT' : 'TREE', limit: String(limit), offset: params.get('offset') || '0'
-  })
+  }), ctx.access)
   const detail = useRead<Item>(ctx, selected ? '/v1/explorer/detail?' + new URLSearchParams({ id: selected }) : null)
-  const item = detail.data
+  const empty = detail.data && !ctx.access.development && !matchesProblemFilter(detail.data)
+  const item = empty ? undefined : detail.data
   const detailsPane = useRef<HTMLDivElement>(null)
   const detailsScroll = useRef(0)
   useLayoutEffect(() => { detailsScroll.current = 0 }, [selected])
@@ -155,7 +157,8 @@ export default function Explorer(ctx: Context) {
           {detail.loading && loading}
           {detail.failed && <AdwaitaStatusPage title={t('Record unavailable','Registo indisponível')}
             action={<Button onClick={detail.retry}>{t('Retry','Repetir')}</Button>} />}
-          {detail.data && <Detail ctx={ctx} item={detail.data}
+          {empty && <AdwaitaStatusPage title={t('No problems recorded yet','Ainda sem problemas registados')} />}
+          {item && <Detail ctx={ctx} item={item}
             {...(pin?.extent || pin?.geometry ? { showMap: () => {
               navigate('explore',{view:'map'},true); setFocus(n => n + 1); setCompact(true)
             } } : {})} />}
