@@ -138,3 +138,18 @@
   .rx-toolbar .rx-dismiss { display:inline-flex; min-height:32px; min-width:32px }
   .rx-search { padding-inline-end:3px }
 }
+
+.rx-layers { display:grid; gap:16px; overflow-wrap:anywhere }
+.rx-layers fieldset,.rx-layers [data-ui=radio-group] { display:grid; min-width:0; gap:2px; padding:0; border:none }
+.rx-layers legend { font-weight:650; margin-bottom:4px }
+.rx-layers label { min-height:44px }
+.rx-layers small { display:block; font-size:var(--ui-text-caption); color:var(--ui-dim-fg) }
+.rx-map { container: map / size }
+.rx-map-tools { max-height:calc(100% - 44px); overflow:auto }
+.rx-map .maplibregl-ctrl-scale { background:var(--ui-popover-bg); color:var(--ui-window-fg); border-color:currentColor; margin:0 0 4px 6px }
+.rx-attribution { max-width:calc(100% - 100px); max-height:3.3em; overflow:auto }
+.rx-map-status { bottom:44px }
+@container map (max-height:300px) {
+  .rx-map-tools { display:flex; flex-wrap:wrap; top:6px; right:6px; max-width:calc(100% - 12px) }
+  .rx-area.adw-button { top:64px }
+}
