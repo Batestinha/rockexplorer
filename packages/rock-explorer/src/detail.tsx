@@ -99,7 +99,7 @@ export function Detail({ ctx, item, showMap }: { ctx: Context; item: Item; showM
     {details.approximate && (item.extent || item.geometry) && <Alert tone="info" title={details.veryRough || details.sketch
       ? t('Very approximate location','Localização muito aproximada') : t('Approximate location','Localização aproximada')}
       detail={metres(details.horizontalUncertaintyMetres)} />}
-    {item.description && <p>{item.description}{marked(item,'description') && <Mark t={t} />}</p>}
+    {item.description && <p className="rx-description">{item.description}{marked(item,'description') && <Mark t={t} />}</p>}
     <Gallery key={item.id} item={item} ctx={ctx} />
     <Facts item={item} ctx={ctx} />
     {details.endsShortMetres != null && <Alert tone="warning" title={t('Approach ends short of the sector','A aproximação termina antes do setor')}

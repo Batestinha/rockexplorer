@@ -119,6 +119,12 @@
 .rx-frame { display:block; position:relative; overflow:hidden; width:100%; margin:auto }
 .rx-icon .rx-frame { max-height:100% }
 .rx-lightbox[data-zoom=true] .rx-frame { min-width:160% }
+.rx-legend-row { display:flex; align-items:center; gap:4px; padding-inline-end:4px }
+.rx-legend-row .rx-row { flex:1; min-width:0; align-items:start }
+.rx-legend-row .rx-entry { align-self:center }
+.rx-legend-title { display:flex; flex-wrap:wrap; justify-content:space-between; gap:4px 10px }
+.rx-description { white-space:pre-wrap; overflow-wrap:anywhere }
+.rx-legend-row .rx-description { display:block; font-size:var(--ui-text-body-small); line-height:1.45; margin-top:4px }
 .rx-gallery figcaption { padding:8px 12px }
 .rx-caption + small { display:block; margin-block:4px }
 .rx-missing { display:grid; gap:8px; padding:24px; justify-items:center }

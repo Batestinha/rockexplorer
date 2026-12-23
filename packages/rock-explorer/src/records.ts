@@ -96,6 +96,7 @@ interface Facts {
   }
 }
 export interface Item extends Entry {
+  savedClimbNotes?: Array<{ id: string; name: string; description: string }>
   description: string
   source: string
   parentId: string | null

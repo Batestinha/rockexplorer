@@ -1,9 +1,10 @@
 import { useState } from 'react'
 import { Button, DialogPanel } from '@topomare/ui'
-import { ChevronLeft, ChevronRight, Expand, ImageOff, ZoomIn, ZoomOut } from 'lucide-react'
+import { ChevronLeft, ChevronRight, Expand, ImageOff, Pencil, ZoomIn, ZoomOut } from 'lucide-react'
 import type { Context } from '@rock/contract'
-import { label, useRead, type Item } from './records'
+import { isClimb, label, useRead, type Item, type Media, type PageData } from './records'
 
+import { climbNotes, legendPath, type Note } from './legend'
 import { photos, photoPanels, splitPhoto, preferPanels, linkedSheet, sameClimbs, type Slide, type Sheet } from './album'
 
 function inspect(img: HTMLImageElement, image: Slide): Sheet {
@@ -55,8 +56,38 @@ export function Cover({item,fallback}:{item:Item;fallback:React.ReactNode}) {
   return media[0] ? render(media[0],'',true) : fallback
 }
 
-export function Gallery({ ctx, item }: { ctx: Context; item: Item }) {
+type Route = NonNullable<Media['publication']>['routes'][number]
+
+function LegendRow({ctx, image, item, route, note, lookup}: {
+  ctx: Context; image: Slide; item: Item; route: Route; note?: Note | undefined; lookup: boolean
+}) {
   const { t, navigate } = ctx
+  const id = route.climbId
+  // A large cliff can have more climbs than the first page. Only request
+  // missing climbs in the visible panel, never every image on a guide sheet.
+  const extra = useRead<Item>(ctx, lookup && !note ? '/v1/explorer/detail?' + new URLSearchParams({id}) : null)
+  const record = note ?? (extra.data?.id === id ? extra.data : undefined)
+  const part = image.presentation?.routes.find(value => value.problemId === id)
+  const name = record?.name || part?.name || t('Climb','Escalada')
+  const number = part?.label || route.number
+  const edit = ctx.development && ctx.access.development && ctx.access.actions.includes('rockdev.curate')
+  const editLabel = t('Edit description','Editar descrição') + ' · ' + number + ' · ' + name
+  return <li className="rx-legend-row">
+    <button className="rx-row" type="button" aria-current={id === item.id || undefined}
+      onClick={() => { if (id !== item.id) navigate('explore', { selected:id }) }}>
+      <strong className="rx-num" style={{borderColor:route.color}}>{number}</strong>
+      <span className="rx-entry">
+        <span className="rx-legend-title"><strong>{name}</strong>{part?.grade && <strong className="rx-grade">{part.grade}</strong>}</span>
+        {record?.description && <span className="rx-description">{record.description}</span>}
+      </span>
+    </button>
+    {edit && <Button flat icon={<Pencil />} title={editLabel} aria-label={editLabel}
+      onClick={() => navigate('edit',{selected:id})} />}
+  </li>
+}
+
+export function Gallery({ ctx, item }: { ctx: Context; item: Item }) {
+  const { t } = ctx
   const {media,render,failed,sheets,retry}=useAlbum(item)
   const [position,setPosition] = useState(0)
   const [large, setLarge] = useState(false)
@@ -72,6 +103,10 @@ export function Gallery({ ctx, item }: { ctx: Context; item: Item }) {
   const image = replacement && sheet
     ? splitPhoto(item,replacement,sheet).find(m=>sameClimbs(m,current)) ?? current
     : replacement ?? current
+  const parent = isClimb(item.kind) ? item.parentId : item.id
+  const hasSiblings = image?.publication?.routes.some(r => r.climbId !== item.id && r.climbId !== child.data?.id)
+  const siblings = useRead<PageData>(ctx, parent && hasSiblings ? legendPath(parent) : null)
+  const notes = climbNotes(item, siblings.data?.items ?? [], child.data)
   if (!image) return failed.size ? <div className="rx-missing">
     <ImageOff aria-hidden />{t('Image unavailable','Imagem indisponível')}
     <Button onClick={retry}>{t('Retry','Repetir')}</Button>
@@ -95,15 +130,10 @@ export function Gallery({ ctx, item }: { ctx: Context; item: Item }) {
         <Button flat icon={<Expand />} aria-label={t('Enlarge','Ampliar')} onClick={() => setLarge(true)} />
       </div>
       {image.attribution && <small>{image.attribution}</small>}
-      {legend && <ol className="rx-group">{legend.map(route => {
-        const part = image.presentation?.routes.find(value => value.problemId === route.climbId)
-        return <li key={route.climbId}><button className="rx-row" type="button" aria-current={route.climbId === item.id || undefined}
-          onClick={() => { if (item.id !== route.climbId) navigate('explore', { selected: route.climbId }) }}>
-          <strong className="rx-num" style={{ borderColor: route.color }}>{part?.label || route.number}</strong>
-          <span>{part?.name || t('Climb','Escalada')}</span>
-          {part?.grade && <strong>{part.grade}</strong>}
-        </button></li>
-      })}</ol>}
+      {legend && <ol className="rx-group">{legend.map(route =>
+        <LegendRow key={route.climbId} ctx={ctx} item={item} image={image} route={route}
+          note={notes.get(route.climbId)} lookup={!siblings.loading && !siblings.failed} />
+      )}</ol>}
     </figcaption>
     {large && ctx.page === 'explore' && <DialogPanel open unmountOnClose width="96vw" title={kind} closable={false}
       onDismiss={() => setLarge(false)} actions={<>
