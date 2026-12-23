@@ -181,8 +181,8 @@
 /* App headers and task panels wrap this viewport; none of their old grid/sheet offsets apply here. */
 .rockexplorer-workspace.rockdev-map-workspace{position:absolute;inset:0;display:block;width:100%;height:100%;margin:0;padding:0;z-index:0}
 .rockexplorer-workspace .rockexplorer-panel-switches{flex:0 1 auto}
-.rockexplorer-workspace .rockexplorer-tool-buttons [data-ui=button],.rockexplorer-workspace .workspace-location-button,.rockexplorer-workspace .rockexplorer-toolbar [data-ui=button]{background:var(--rd-surface);color:var(--rd-text);border-color:var(--rd-border)}
-.rockexplorer-workspace .rockexplorer-tool-buttons [data-variant=primary],.rockexplorer-workspace .rockexplorer-toolbar [data-variant=primary]{background:var(--rd-primary);color:var(--rd-primary-text);border-color:var(--rd-primary)}
+.rockexplorer-workspace .rockexplorer-tool-buttons [data-ui=button],.rockexplorer-workspace .workspace-location-button[data-ui=button],.rockexplorer-workspace .rockexplorer-toolbar [data-ui=button]{background:var(--rd-surface);color:var(--rd-text);border-color:var(--rd-border)}
+.rockexplorer-workspace .workspace-location-button[data-variant=primary],.rockexplorer-workspace .rockexplorer-tool-buttons [data-variant=primary],.rockexplorer-workspace .rockexplorer-toolbar [data-variant=primary]{background:var(--rd-primary);color:var(--rd-primary-text);border-color:var(--rd-primary)}
 .rockexplorer-workspace .maplibregl-ctrl-group:not(:empty){background:var(--rd-surface);border-radius:8px;box-shadow:0 0 0 1px var(--rd-border),0 2px 8px #10271b30}
 .rockexplorer-workspace .maplibregl-ctrl-group button+button{border-top:1px solid var(--rd-border)}
 :root[data-theme=dark] .rockexplorer-workspace .maplibregl-ctrl-icon{filter:invert(1) hue-rotate(180deg)}
