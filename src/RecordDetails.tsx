@@ -98,7 +98,7 @@ export function RecordNavigation({view,section,onSection,onSelect,actions,conten
     <SourceAssessmentStatus items={assessments}/>
     <ClimbCounts view={view}/>
     </Space><PlaceBreadcrumb ancestors={ancestors} current={recordDisplayName(view,t)} currentVerification={currentName} onSelect={onSelect}/>
-    <div aria-label="Sources">{view.credits.map(credit=><Tag key={credit.label+':'+(credit.url??'')}>{credit.url?
+    <div role="group" aria-label="Sources">{view.credits.map(credit=><Tag key={credit.label+':'+(credit.url??'')}>{credit.url?
       <a href={credit.url} target="_blank" rel="noreferrer">{t(credit.label)}</a>:t(credit.label)}</Tag>)}</div>
     {actions?<div className="rockexplorer-record-actions">{actions}</div>:null}
     <PlaceSections kind={record.kind} items={items.map(item=>({key:item.key,label:t(item.label)}))} active={active} onChange={key=>onSection(key as RecordSection)}/></>;
