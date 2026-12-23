@@ -186,9 +186,9 @@ export function unlocated(item: Item) {
 }
 
 // Bind each response to the full request. A cancelled or slow read can never replace a newer selection.
-export function useRead<T>(ctx: Context, path: string | null) {
+export function useRead<T>(ctx: Context, path: string | null, options?: { retainWhileLoading: string }) {
   const [stamp, setStamp] = useState(0)
-  const [result, setResult] = useState<{ key: string; data?: T; failed?: boolean }>()
+  const [result, setResult] = useState<{ key: string; scope: string; data?: T; failed?: boolean }>()
   // The host keeps Explorer mounted while an editor, logbook or offline view is
   // open. Invalidate in-flight reads as well as already displayed records.
   useEffect(() => {
@@ -198,16 +198,21 @@ export function useRead<T>(ctx: Context, path: string | null) {
   }, [])
   const request = useRef(ctx.request)
   useEffect(() => { request.current = ctx.request }, [ctx.request])
-  const key = JSON.stringify([ctx.access.user.id, ctx.access.actions, path, stamp])
+  // Only an explicit presentation scope may reuse a previous result. A refresh
+  // or a grant change invalidates both the data and any pending request.
+  const scope = JSON.stringify([ctx.access.user.id, ctx.access.actions, ctx.access.development, stamp, options?.retainWhileLoading])
+  const key = JSON.stringify([scope, path])
   useEffect(() => {
     if (!path || ctx.page !== 'explore' || result?.key === key) return
     const controller = new AbortController()
     request.current<T>(path, { signal: controller.signal }).then(
-      data => { if (!controller.signal.aborted) setResult({ key, data }) },
-      () => { if (!controller.signal.aborted) setResult({ key, failed: true }) }
+      data => { if (!controller.signal.aborted) setResult({ key, scope, data }) },
+      () => { if (!controller.signal.aborted) setResult({ key, scope, failed: true }) }
     )
     return () => controller.abort()
-  }, [path, key, ctx.page, result?.key])
+  }, [path, key, scope, ctx.page, result?.key])
   const current = result?.key === key ? result : undefined
-  return { data: current?.data, loading: Boolean(path && !current), failed: current?.failed, retry: () => setStamp(n => n + 1) }
+  const loading = Boolean(path && !current)
+  const pendingData = loading && options && result?.scope === scope ? result.data : undefined
+  return { data: current ? current.data : pendingData, loading, failed: current?.failed, retry: () => setStamp(n => n + 1) }
 }

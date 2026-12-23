@@ -63,7 +63,12 @@ export default function ExplorerMap({ ctx, query, selected, active, choose, focu
   if (!global && viewport) search.set('bounds', viewport)
   search.set('limit', '5000')
   search.set('mode', 'FLAT')
-  const places = useRead<PageData>(ctx, active && tile && (viewport || global) ? '/v1/explorer/map?' + search : null)
+  // A camera move changes the bounds, not the catalog. Keep the last complete
+  // page so pins and outlines can reproject together until its replacement arrives.
+  const path = active && tile && (viewport || global) ? '/v1/explorer/map?' + search : null
+  const places = useRead<PageData>(ctx, path, {
+    retainWhileLoading: JSON.stringify([scope, manifest.data?.revision, query])
+  })
   const items = places.data?.items ?? empty
   // A filtered climb may have no point of its own. Include only its ancestors
   // from the unfiltered catalog, so the original rock and sector stay visible.
