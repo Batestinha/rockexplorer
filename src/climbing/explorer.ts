@@ -19,6 +19,7 @@ import {approachPresentation,shownPreferred} from './access-presentation.js';
 import {mapSourceIntersectsViewport} from '../map/coverage.js';
 import {lineMetres} from '../map/approach-clip.js';
 import {approachDerived} from './approach-display.js';
+import {accessText} from './access-text.js';
 import {ClimbingMediaDownloadSchema} from './media.js';
 import {disciplineMixes,EMPTY_MIX,type DisciplineMix} from '../map/discipline-mix.js';
 import {sourceCredits} from '../source-credits.js';
@@ -143,6 +144,15 @@ function childDetails(child:ClimbingRecord){
   return {...(child.printedLabel?{printedLabel:child.printedLabel}:{}),...(child.description?{description:child.description}:{}),...(child.characteristics.length?{characteristics:child.characteristics}:{}),
     ...(child.information?.equipment?.length?{equipment:child.information.equipment}:{}),...(pitches>1?{pitchCount:pitches}:{})};
 }
+/** Where a record's access leads: the places its parkings and approaches serve, by name. */
+export type AccessPlace={id:string;kind:string;name:string};
+/** A restriction in its source's words, with the place it was stated for. */
+export type AccessNotice={placeId:string;placeKind:string;placeName:string;text:string;unverified?:true};
+/** Details only a record's own page shows; list and map pages leave them out. */
+const PAGE_ONLY_DETAILS=['accessPlaces','accessNotices'] as const;
+function listDetails(details:Record<string,unknown>){
+  const listed={...details};for(const key of PAGE_ONLY_DETAILS)delete listed[key];return listed;
+}
 export class ClimbingExplorerIndex{
   readonly records:ReadonlyMap<string,ClimbingRecord>;
   private readonly entries:Map<string,ClimbingExplorerEntry>;
@@ -230,6 +240,45 @@ export class ClimbingExplorerIndex{
     sport=kinds.includes('sport');trad=kinds.includes('trad');
     return sport&&trad?'MIXED':sport?'SPORT':trad?'TRAD':'UNKNOWN';
   }
+  /** The restrictions that hold for a record: its own, and those of the sectors and areas it lies in or leads to. A region's
+   * text often names only some of its sectors, so it stays on the region's page. */
+  private accessNotices(r:ClimbingRecord):AccessNotice[]{
+    const places=new Map<string,ClimbingRecord>(),notices:AccessNotice[]=[];
+    const add=(raw:string|null|undefined)=>{
+      const seen=new Set<string>();let place=raw?this.records.get(this.resolve(raw)??''):undefined;
+      while(place&&!seen.has(place.id)){
+        seen.add(place.id);if(place.id===r.id||['SECTOR','AREA'].includes(place.kind))places.set(place.id,place);
+        place=place.parentId?this.records.get(place.parentId):undefined;
+      }
+    };
+    add(r.id);add(r.climb?.sectorId);add(r.sectorId);r.sectorIds.forEach(add);
+    for(const place of places.values()){
+      const rules=(place.information?.accessRules??[]).filter(rule=>rule.kind!=='SITE_PRACTICE').map(rule=>rule.text);
+      const name=pathLabel(place).name;
+      const push=(text:string,unverified:boolean)=>{if(!notices.some(n=>n.text===text))
+        notices.push({placeId:place.id,placeKind:place.kind,placeName:name,text,...(unverified?{unverified:true as const}:{})});};
+      rules.forEach(text=>push(text,Boolean(fieldVerification(place,'information','accessRules'))));
+      accessText(place.description).notices.forEach(text=>push(text,Boolean(fieldVerification(place,'description'))));
+    }
+    return notices;
+  }
+  private walkEnds(r:ClimbingRecord){
+    const name=(id:string|null)=>{const place=id?this.records.get(this.resolve(id)??''):undefined;return place&&pathLabel(place).name;};
+    const sectorName=name(r.sectorId),parkingName=name(r.parkingId);
+    return {...(sectorName?{sectorName}:{}),...(parkingName?{parkingName}:{})};
+  }
+  /** A walk leads to its own sector; a parking to those it serves; a wider place names only the sectors inside it. */
+  private accessPlaces(r:ClimbingRecord,access:readonly ClimbingRecord[]):AccessPlace[]{
+    const places=new Map<string,AccessPlace>(),own=['PARKING','APPROACH'].includes(r.kind);
+    const inside=(place:ClimbingRecord)=>{const seen=new Set<string>();
+      for(let at:ClimbingRecord|undefined=place;at&&!seen.has(at.id);at=at.parentId?this.records.get(at.parentId):undefined){if(at.id===r.id)return true;seen.add(at.id);}
+      return false;};
+    for(const a of own?(r.kind==='PARKING'?[r,...access]:[r]):access)for(const raw of [a.sectorId,...a.sectorIds]){
+      const place=raw?this.records.get(this.resolve(raw)??''):undefined;
+      if(place&&place.stage!=='ARCHIVED'&&(own||inside(place)))places.set(place.id,{id:place.id,kind:place.kind,name:pathLabel(place).name});
+    }
+    return [...places.values()];
+  }
   /** Whole-place presentation from this authorized owner epoch. Geography,
    * page size and application filters never remove an unlocated descendant
    * from its region's discipline ring. Historical merged and inactive branches
@@ -302,6 +351,15 @@ export class ClimbingExplorerIndex{
           }
         }
       }
+      // A parking's page lists the walks that start there; a walk's page names its parking.
+      const link=(id:string,access:ClimbingRecord)=>{
+        const records=byPlace.get(id)??new Map<string,ClimbingRecord>();records.set(access.id,access);byPlace.set(id,records);};
+      for(const walk of this.records.values()){
+        if(walk.kind!=='APPROACH'||walk.stage==='ARCHIVED'||!walk.parkingId||this.resolve(walk.id)!==walk.id)continue;
+        const parking=this.records.get(this.resolve(walk.parkingId)??'');
+        if(!parking||parking.stage==='ARCHIVED')continue;
+        link(parking.id,walk);link(walk.id,parking);
+      }
       this.accessByPlace=new Map([...byPlace].map(([id,records])=>[id,[...records.values()].sort((a,b)=>a.id.localeCompare(b.id))]));
     }
     const currentPresentation=(p:TopoPresentation)=>TopoPresentationSchema.parse({...p,routes:p.routes.map(route=>({...route,
@@ -353,6 +411,8 @@ export class ClimbingExplorerIndex{
       characteristics:[...r.characteristics.map(value=>({...value,resolution:'DIRECT'})),...derived.characteristics],
       ...(r.kind==='PARKING'?{places:r.sectorIds,...(r.parkingEstimate?{estimated:true}:{})}:{}),
       ...(r.kind==='APPROACH'?{sectors:[r.sectorId],parkingId:r.parkingId,segmentIds:r.segmentIds,
+        // Most guides leave a walk unnamed: every list can then say where it leads.
+        ...this.walkEnds(r),
         // Its technical passages (2.8.0), for the map's passage markers in every application.
         ...(r.approachPassages?.length?{passages:r.approachPassages}:{}),
         ...(r.sourceAccess?{sourceAccess:r.sourceAccess}:{}),...(classification?{classification}:{}),preferred:shownPreferred(r),tier:r.approachPreference?.tier??null,
@@ -368,7 +428,10 @@ export class ClimbingExplorerIndex{
       ...(isClimb(r.kind)&&(r.presentation?.documentId||topo)?{topoId:r.presentation?.documentId??topo?.media.id,
         ...(topo?{number:topo.route.number,...(topo.route.label!==undefined?{label:topo.route.label}:{})}:{})}:{}),
     };
-    const access=this.accessByPlace.get(['REGION','AREA','SECTOR'].includes(r.kind)?r.id:r.climb?.sectorId??path.find(a=>a.kind==='SECTOR')?.id??'')??[];
+    const access=this.accessByPlace.get(['REGION','AREA','SECTOR','PARKING','APPROACH'].includes(r.kind)?r.id:r.climb?.sectorId??path.find(a=>a.kind==='SECTOR')?.id??'')??[];
+    const accessPlaces=this.accessPlaces(r,access),accessNotices=this.accessNotices(r);
+    if(accessPlaces.length)details.accessPlaces=accessPlaces;
+    if(accessNotices.length)details.accessNotices=accessNotices;
     const walks:NonNullable<RecordViewV2['walks']>={};
     for(const a of [...access,...(r.kind==='APPROACH'?[r]:[])])if(a.kind==='APPROACH'){
       const route=approachPresentation(a,this.records);if(route)walks[a.id]=guideWalk(route);
@@ -425,7 +488,7 @@ export class ClimbingExplorerIndex{
     const byGrade=(a:ClimbingExplorerItem,b:ClimbingExplorerItem)=>{const x=gradeKey(a),y=gradeKey(b);return x[0]-y[0]||compare(x[1],y[1]);};
     items.sort((a,b)=>(q.sort==='UPDATED'?compare(b.updatedAt,a.updatedAt):q.sort==='GRADE'?byGrade(a,b):0)||
       compare(a.name.toLowerCase(),b.name.toLowerCase())||compare(a.id,b.id));
-    return {schemaVersion:1 as const,contract:'rockexplorer.explorer-page.v1' as const,items:items.slice(q.offset,q.offset+q.limit).map(({view,...summary})=>summary),
+    return {schemaVersion:1 as const,contract:'rockexplorer.explorer-page.v1' as const,items:items.slice(q.offset,q.offset+q.limit).map(({view,details,...summary})=>({...summary,details:listDetails(details)})),
       total:items.length,unlocated:items.filter(i=>!i.geometry).length,offset:q.offset,limit:q.limit,revision:this.revision};
   }
   private selection(raw:unknown,maximum:number){

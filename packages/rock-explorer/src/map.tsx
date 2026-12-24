@@ -91,6 +91,9 @@ export default function ExplorerMap({ ctx, query, selected, active, choose, focu
     fitted.current = query
     if (global && !ctx.params.has('bounds') && items.length) fit(map, items)
   }, [active, map, places.data, query, selected, items, global, ctx.params])
+  // The shared map frames places. A walk is a line without a place of its own, so frame its path here.
+  const walk = selected?.kind === 'APPROACH' ? selected : undefined
+  useEffect(() => { if (map && active && walk) fit(map, [walk]) }, [map, active, walk?.id, focus])
   useEffect(() => {
     if (!map || !active) return
     if (!relief) {
@@ -124,7 +127,7 @@ export default function ExplorerMap({ ctx, query, selected, active, choose, focu
     : global && places.data && !extent(items) ? t('No mapped results','Sem resultados no mapa') : null
   return <section className="rx-map rockexplorer-workspace" aria-label={t('Map','Mapa')}>
     {catalog && tile ? <ExplorerProvider kitControls locale={ctx.lang} t={mapText}>
-      <CatalogMap key={scope} active={active} manifest={catalog} offline={Boolean(manifest.data?.offlinePack)}
+      <CatalogMap key={scope} active={active} accessActive={['PARKING','APPROACH'].includes(selected?.kind ?? '')} manifest={catalog} offline={Boolean(manifest.data?.offlinePack)}
         items={markers} selected={(selected ?? null) as ExplorerItemV1 | null}
         selectionRevision={focus} onSelect={id => {
           const record = items.find(item => item.id === id)

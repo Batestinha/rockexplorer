@@ -111,6 +111,20 @@
 .rx-detail p + p { margin-top:8px }
 .rx-detail dl > div { display:grid; grid-template-columns: minmax(0,38%) minmax(0,1fr); gap:10px; padding:12px }
 .rx-detail dd { margin:0; white-space:pre-line }
+.rx-there { display:grid; grid-template-columns:minmax(0,1fr); gap:10px }
+.rx-there > h3 { margin-bottom:0 }
+.rx-access { display:grid; grid-template-columns:minmax(0,1fr); gap:8px }
+.rx-access h4 { margin:6px 0 0; font-size:var(--ui-text-row-heading); font-weight:650 }
+.rx-access h4 button { padding:0; border:0; background:none; font:inherit; color:var(--ui-accent-ink); text-align:start }
+.rx-parking ul { margin:0; padding:0; list-style:none; border-top:1px solid var(--ui-divider) }
+.rx-parking li + li { border-top:1px solid var(--ui-divider) }
+.rx-parking .rx-walk-row { padding-inline-start:30px; min-height:48px }
+.rx-walk-row > svg { flex:none; color:var(--ui-accent-ink) }
+.rx-walk-row [data-ui=tag] { margin-inline-start:8px }
+.rx-clamp { display:-webkit-box !important; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden }
+.rx-detail .rx-unknown { padding:10px 12px; color:var(--ui-dim-fg); font-size:var(--ui-text-body-small) }
+.rx-dim { color:var(--ui-dim-fg) }
+.rx-steps summary { cursor:pointer; min-height:32px; font-weight:650 }
 .rx-actions,.rx-crumbs,.rx-caption { flex-wrap:wrap }
 .rx-crumbs:empty { display:none }
 .rx-crumbs button { font-size:var(--ui-text-caption); min-height:32px; text-align:start; overflow-wrap:anywhere }

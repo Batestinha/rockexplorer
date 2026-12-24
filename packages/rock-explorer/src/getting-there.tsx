@@ -1,0 +1,168 @@
+import { useState } from 'react'
+import { Alert, Button, Tag } from '@topomare/ui'
+import { ChevronRight, CircleParking, Footprints } from 'lucide-react'
+import type { Context } from '@rock/contract'
+import { accessText } from '@topomare/rockexplorer/climbing/access-text'
+import { approachDerived } from '@topomare/rockexplorer/climbing/approach-display'
+import { shownPreferred } from '@topomare/rockexplorer/climbing/access-presentation'
+import { accessSections, orderWalks, readableLegs, shownMetres, type AccessRecord, type AccessSection, type Leg, type Place, type Walk } from './access'
+import { ancestors, label, marked, type Item, type Translate } from './records'
+import { Mark, Name, Row } from './entries'
+
+type OwnerApproach = Parameters<typeof approachDerived>[0] & Parameters<typeof shownPreferred>[0] & { sourceAccess?: { minutes: number | null } }
+const derived = (record: AccessRecord) => approachDerived(record as unknown as OwnerApproach)
+function measure(record: AccessRecord) {
+  const owner = record as unknown as OwnerApproach, facts = derived({ ...record, ...(owner.characteristics ? {} : { characteristics: [] }) } as AccessRecord)
+  const stated = owner.sourceAccess?.minutes
+  return { preferred: shownPreferred(owner), metres: facts.distanceMetres, seconds: facts.walk?.seconds ?? (stated ? stated * 60 : null) }
+}
+const distance = (ctx: Context, metres: number) => {
+  const { value, unit } = shownMetres(metres)
+  return value.toLocaleString(ctx.lang) + ' ' + unit
+}
+const minutes = (t: Translate, seconds: number) => t('about ','cerca de ') + Math.max(1, Math.round(seconds / 60)) + ' min'
+
+function WalkRow({ ctx, walk }: { ctx: Context; walk: Walk }) {
+  const { t } = ctx
+  const facts = [walk.seconds != null && minutes(t, walk.seconds), walk.metres != null && distance(ctx, walk.metres)].filter(Boolean).join(' · ')
+  return <button type="button" className="rx-row rx-walk-row" onClick={() => ctx.navigate('explore', { selected: walk.record.id })}>
+    <Footprints aria-hidden size={18} />
+    <span className="rx-entry">
+      <strong><Name entry={walk.record} t={t} />{walk.preferred && <Tag color="green">{t('Preferred','Preferida')}</Tag>}</strong>
+      {facts && <small>{facts}</small>}
+      {walk.record.description && <small className="rx-clamp">{walk.record.description}</small>}
+    </span>
+    <ChevronRight className="rx-next" aria-hidden size={16} />
+  </button>
+}
+const Walks = ({ ctx, walks }: { ctx: Context; walks: Walk[] }) =>
+  <ul>{walks.map(walk => <li key={walk.record.id}><WalkRow ctx={ctx} walk={walk} /></li>)}</ul>
+
+function Section({ ctx, section }: { ctx: Context; section: AccessSection }) {
+  const { t, navigate } = ctx
+  return <div className="rx-access">
+    {section.place && <h4><button type="button" onClick={() => navigate('explore', { selected: section.place!.id })}>{section.place.name}</button></h4>}
+    {section.parkings.map(({ parking, walks }) => <div key={parking.id} className="rx-group rx-parking">
+      <button type="button" className="rx-row" onClick={() => navigate('explore', { selected: parking.id })}>
+        <span className="rx-icon" aria-hidden><CircleParking /></span>
+        <span className="rx-entry"><strong><Name entry={parking} t={t} /></strong>
+          <small>{t('Park here','Estacionar aqui')}{!walks.length && <> · {t('no approach recorded from here','sem aproximação registada a partir daqui')}</>}</small></span>
+        <ChevronRight className="rx-next" aria-hidden size={16} />
+      </button>
+      {!!walks.length && <Walks ctx={ctx} walks={walks} />}
+    </div>)}
+    {!!section.unknown.length && <div className="rx-group rx-parking">
+      <p className="rx-unknown">{t('Parking not known','Estacionamento desconhecido')}</p>
+      <Walks ctx={ctx} walks={section.unknown} />
+    </div>}
+  </div>
+}
+
+/** Restrictions come before anything else on the page, in the words of the guide or landowner. */
+export function Restrictions({ ctx, item }: { ctx: Context; item: Item }) {
+  const { t } = ctx
+  // A place saved offline before the owner sent notices still warns from its own text.
+  const notices = item.details.accessNotices ?? accessText(item.description).notices.map(text => ({ placeId: item.id, placeName: item.name, text, unverified: marked(item, 'description') }))
+  if (!notices.length) return null
+  return <Alert tone="warning" title={t('Restrictions','Restrições')} detail={<>
+    {notices.map((notice, i) => <p key={i}>{notice.placeId !== item.id && <strong>{notice.placeName}: </strong>}{notice.text}{notice.unverified && <Mark t={t} />}</p>)}
+  </>} />
+}
+
+function placesOf(item: Item): Place[] {
+  return [...item.view?.children ?? [], ...ancestors(item), item, ...item.details.accessPlaces ?? []]
+}
+
+/** How a climber reaches a place: where to park first, because that decides which walks are open to them. */
+export function GettingThere({ ctx, item }: { ctx: Context; item: Item }) {
+  const { t } = ctx
+  const [limit, setLimit] = useState(6)
+  if (!item.view || ['PARKING','APPROACH','CLIMBING_FACILITY','SEARCH_AREA'].includes(item.kind)) return null
+  const places = placesOf(item), names = new Map(places.map(p => [p.id, p.name]))
+  const entries = (item.view.access as AccessRecord[]).map(e => {
+    const sectorName = e.sectorId ? names.get(e.sectorId) : undefined
+    return { ...e, ...(sectorName ? { sectorName } : {}) }
+  })
+  const wide = ['REGION','AREA'].includes(item.kind)
+  const sections = accessSections(entries, places, wide, measure)
+  const { notes } = accessText(item.description)
+  const sector = item.kind === 'SECTOR' ? undefined : ancestors(item).filter(p => p.kind === 'SECTOR').at(-1)
+  if (!sections.length && !notes.length && (wide || !(sector || item.kind === 'SECTOR'))) return null
+  return <section className="rx-there">
+    <h3>{t('Getting there','Como chegar')}{sector && !!sections.length && <small> · {sector.name}</small>}</h3>
+    {notes.map((note, i) => <p key={i}>{note}{marked(item, 'description') && <Mark t={t} />}</p>)}
+    {sections.slice(0, limit).map(section => <Section key={section.place?.id ?? 'other'} ctx={ctx} section={section} />)}
+    {sections.length > limit && <Button fullWidth onClick={() => setLimit(n => n + 12)}>{t('Show more','Mostrar mais')}</Button>}
+    {!sections.length && <p className="rx-dim">{t('No parking or approach recorded yet','Ainda sem estacionamento ou aproximação registados')}</p>}
+  </section>
+}
+
+/** A parking's own page: the sectors it serves, each with the walks that start here. */
+export function FromParking({ ctx, item }: { ctx: Context; item: Item }) {
+  const { t } = ctx
+  const walks = ((item.view?.access ?? []) as AccessRecord[]).filter(e => e.kind === 'APPROACH')
+  const places = item.details.accessPlaces ?? []
+  if (!walks.length && !places.length) return null
+  return <section className="rx-there"><h3>{t('Where you can go from here','Onde pode ir a partir daqui')}</h3>
+    {places.map(place => {
+      const own = orderWalks(walks.filter(w => w.sectorId === place.id).map(w => ({ record: { ...w, sectorName: place.name }, ...measure(w) })))
+      return <div key={place.id} className="rx-group rx-parking">
+        <Row entry={place} ctx={ctx} onChoose={() => ctx.navigate('explore', { selected: place.id })} />
+        {own.length ? <Walks ctx={ctx} walks={own} />
+          : <p className="rx-unknown">{t('No approach recorded from here','Sem aproximação registada a partir daqui')}</p>}
+      </div>
+    })}
+  </section>
+}
+
+const words: Record<string, [[string, string], [string, string], [string, string]]> = {
+  APPROACH_STEEPNESS: [['Steep','Íngreme'], ['Moderate','Moderado'], ['Gentle','Suave']],
+  APPROACH_SAFETY: [['High','Elevada'], ['Moderate','Moderada'], ['Low','Baixa']]
+}
+export const approachKeys = ['APPROACH_DISTANCE', 'APPROACH_STEEPNESS', 'APPROACH_SAFETY']
+
+/** A walk's own page: where it starts, where it leads, and what it asks of you. */
+export function ApproachFacts({ ctx, item }: { ctx: Context; item: Item }) {
+  const { t } = ctx
+  const record = item.view?.record as unknown as AccessRecord | undefined
+  const walk = record && derived(record).walk, time = record && measure(record).seconds
+  const rated = (key: string) => {
+    const stars = item.details.characteristics?.find(c => c.key === key)?.value.stars
+    const pair = stars && words[key]?.[stars - 1]
+    return pair ? t(...pair) : undefined
+  }
+  const climb = walk && [walk.ascentMetres != null && Math.round(walk.ascentMetres) + ' m ' + t('up','a subir'),
+    walk.descentMetres != null && Math.round(walk.descentMetres) + ' m ' + t('down','a descer')].filter(Boolean).join(' · ')
+  const facts = [
+    [t('Walking time','Tempo a pé'), time ? minutes(t, time) : undefined],
+    [t('Distance','Distância'), item.details.distanceMetres ? distance(ctx, item.details.distanceMetres) : undefined],
+    [t('Climb','Desnível'), climb || undefined],
+    [t('Steepest part','Parte mais inclinada'), rated('APPROACH_STEEPNESS')],
+    [t('Exposure beside the path','Exposição junto ao trilho'), rated('APPROACH_SAFETY')]
+  ].filter(([, value]) => value)
+  const parking = item.view?.access.find(e => e.kind === 'PARKING')
+  const sector = item.details.accessPlaces?.[0]
+  return <>
+    {(parking || sector) && <section><h3>{t('Route','Percurso')}</h3><ul className="rx-group">
+      <li>{parking ? <End ctx={ctx} title={t('Park at','Estacionar em')} entry={parking} />
+        : <p className="rx-unknown">{t('Parking not known','Estacionamento desconhecido')}</p>}</li>
+      {sector && <li><End ctx={ctx} title={t('Leads to','Leva a')} entry={sector} /></li>}
+    </ul></section>}
+    {!!facts.length && <dl className="rx-group">{facts.map(([key, value]) => <div key={key}><dt>{key}</dt><dd>{value}</dd></div>)}</dl>}
+  </>
+}
+function End({ ctx, title, entry }: { ctx: Context; title: string; entry: Place }) {
+  return <button type="button" className="rx-row" onClick={() => ctx.navigate('explore', { selected: entry.id })}>
+    <span className="rx-icon" aria-hidden>{entry.kind === 'PARKING' ? <CircleParking /> : <Footprints />}</span>
+    <span className="rx-entry"><small>{title}</small><strong><Name entry={entry} t={ctx.t} /></strong></span>
+    <ChevronRight className="rx-next" aria-hidden size={16} />
+  </button>
+}
+
+export function Directions({ ctx, legs }: { ctx: Context; legs: Leg[] }) {
+  const { t } = ctx, steps = readableLegs(legs)
+  if (!steps.length) return null
+  return <details className="rx-steps"><summary>{t('Turn-by-turn directions','Indicações passo a passo')} <small>{steps.length}</small></summary>
+    <ol className="rx-walk">{steps.map((leg, i) => <li key={i}>{label(t, leg.instruction)} · {distance(ctx, leg.metres)}{leg.basis && ' · OpenStreetMap'}</li>)}</ol>
+  </details>
+}
