@@ -82,10 +82,48 @@ for (const input of inputs){
 assert.equal(keys.size,plan.climbs.length)
 for(const place of plan.places)assert(parents.has(place.id)&&(!!place.rev!==ids.has(place.id)))
 console.log(JSON.stringify({validated:ids.size,climbs:keys.size,referenced:expected.size-ids.size,sha256:hash}))
+// The operator mounts a Platform verification socket and pinned public key separately
+// from the packet. Neither a reader nor a cohort session can issue a machine grant.
+import {createPublicKey,randomBytes,verify as verifySignature} from 'node:crypto'
+import {get} from 'node:http'
+async function machineGrant(){
+  const nonce=randomBytes(32).toString('hex')
+  const {bytes,signature}=await new Promise((resolve,reject)=>{
+    const req=get({socketPath:'/authority/verify.sock',path:'/verify/'+nonce,agent:false,
+        signal:AbortSignal.timeout(5000)},res=>{
+      const chunks=[]
+      let size=0
+      res.on('error',reject)
+      if(res.statusCode!==200){res.resume();reject(Error('Guide authorization unavailable'));return}
+      res.on('data',data=>{
+        size+=data.length
+        if(size>4096)res.destroy(Error('Oversize grant'))
+        else chunks.push(data)
+      })
+      res.on('end',()=>resolve({bytes:Buffer.concat(chunks),signature:res.headers['x-topomare-grant-signature']}))
+    })
+    req.on('error',reject)
+  })
+  const pin=Buffer.from(read('/run/secrets/guide-authority.pub','utf8').trim(),'base64')
+  assert.equal(pin.length,32)
+  const publicKey=createPublicKey({format:'jwk',key:{kty:'OKP',crv:'Ed25519',x:pin.toString('base64url')}})
+  assert(verifySignature(null,bytes,publicKey,Buffer.from(signature,'base64')))
+  const response=JSON.parse(bytes)
+  const {actor,expires}=response.grant
+  const id=uuid.parse(process.env.GUIDE_INDEX_ID)
+  assert(Number.isSafeInteger(expires)&&expires>Date.now()/1000&&expires<=Math.ceil(Date.now()/1000)+3600)
+  assert.deepEqual(response,{nonce,grant:{
+    contract:'platform.guide-index.v1',kind:'SERVICE',destination:'rockdb',operation:'CREATE',
+    actor:uuid.parse(actor),id,expires,request:mutation,manifest:hash,recordsHash:sha(raw),
+    importer:sha(read(new URL(import.meta.url))),climbs:keys.size,records:ids.size
+  }})
+  return {id:'service:rockingest',decisionId:id}
+}
 const action=process.env.GUIDE_ACTION
-assert(['validate','rehearse','publish'].includes(action))
+assert(['validate','rehearse','publish','verify-machine','publish-machine'].includes(action))
 if(action==='validate')process.exit(0)
-const live=action==='publish'
+if(action==='verify-machine'){await machineGrant();console.log('Platform grant verified');process.exit(0)}
+const live=action==='publish'||action==='publish-machine'
 const secret=name=>read(process.env[name],'utf8').trim()
 const config=live?{connectionString:secret('CLIMBING_DATABASE_URL_FILE')}:
  {host:'native-guides-db-1224',user:'postgres',database:'postgres'}
@@ -93,6 +131,7 @@ const pool=new pg.Pool({...config,connectionTimeoutMillis:5000,max:1,options:'-c
 const store=new ClimbingStore(pool)
 const verify=async()=>{
   if(!live)return {id:'qa:guide-index',decisionId:mutation}
+  if(action==='publish-machine')return machineGrant()
   const a=JSON.parse(read('/packet/authorization.json'))
   assert.equal(a.contract,'platform.approved-delivery.v1')
   assert.equal(a.applicationKey,'climbing-ingest')

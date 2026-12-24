@@ -97,3 +97,13 @@ configuration and the matching queued Platform approval in authorization.json.
 Only mount files from a sealed, rehearsed delivery after checking the publisher
 outbox for the exact queued digest and rechecking source revisions. Never
 include credentials or library content in source control.
+
+For a private guide index under explicit Platform service delegation, mount the
+reviewed command as /workspace/guide-index.mjs, the packet read-only at /packet,
+the Platform verification socket directory read-only at /authority and the
+trusted raw base64 Ed25519 public key at /run/secrets/guide-authority.pub.
+Supply EXPECTED_MANIFEST and GUIDE_INDEX_ID independently. Run GUIDE_ACTION
+verify-machine before publish-machine. The publisher uses the existing
+CLIMBING_DATABASE_URL_FILE and checks a new signed challenge before commit.
+Record the request and decision IDs and compare every climb and mapped parent
+through the Explorer projection. Revoke the grant after use.
