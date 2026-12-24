@@ -18,4 +18,11 @@ describe('sector-owned access presentation',()=>{
   expect(sectorAccess(data,{id:'s3',kind:'SECTOR'})).toEqual({parkings:[other],lines:[]});
   expect(sectorAccess(data,null)).toEqual({parkings:[],lines:[]});
  });
+ it('narrows to the walks from a selected parking, and to a selected walk with its parking',()=>{
+  const lines=[{id:'w1',parkingId:'shared',ownerSectorIds:['s1']},{id:'w2',parkingId:'other',ownerSectorIds:['s1']},{id:'w3',ownerSectorIds:['s1']}];
+  const full={parkings:data.parkings,lines};
+  expect(sectorAccess(full,{id:'shared',kind:'PARKING'},['s1'],[])).toEqual({parkings:[parking],lines:[lines[0]]});
+  expect(sectorAccess(full,{id:'w2',kind:'APPROACH'},['s1'],[])).toEqual({parkings:[other],lines:[lines[1]]});
+  expect(sectorAccess(full,{id:'w3',kind:'APPROACH'})).toEqual({parkings:[],lines:[lines[2]]});
+ });
 });

@@ -70,6 +70,11 @@ interface Facts {
   distanceMetres?: number
   endsShortMetres?: number
   preferred?: boolean
+  sectorName?: string
+  parkingName?: string
+  accessPlaces?: Array<{ id: string; kind: string; name: string }>
+  accessNotices?: Array<{ placeId: string; placeName: string; text: string; unverified?: boolean }>
+  connectorRanges?: unknown[]
   protectionStyle?: string
   climb?: { locationHint?: { description?: string }; rockId?: string; drawings?: Array<{ photoSha256: string; points: Array<{ x: number; y: number }> }> }
   cliff?: { heightMetres?: number; aspectDegrees?: number; notes?: string }
@@ -179,6 +184,8 @@ export function marked(entry: Entry, field: string, key?: string) {
 // A sector is never a substitute for an unlocated climb. Respect the owner's placement
 // verdict and only fall back to a recorded, verified rock when a climb has no direct point.
 export function placement(item: Item): { hostId?: string; pin?: Item } {
+  // A walk is placed by its drawn path; it has no point of its own.
+  if (item.kind === 'APPROACH') return item.geometry ? { pin: item } : {}
   const spatial = item.view?.record?.spatial
   const geometry = item.geometry ?? (spatial?.precision !== 'UNKNOWN' ? spatial?.point : null) ?? null
   const extent = item.extent ?? spatial?.footprint ?? null
@@ -193,6 +200,7 @@ export function placement(item: Item): { hostId?: string; pin?: Item } {
   return {}
 }
 export function unlocated(item: Item) {
+  if (item.kind === 'APPROACH') return !item.geometry
   if (item.view?.located !== undefined) return !item.view.located
   if (['REGION','AREA','SECTOR','SEARCH_AREA'].includes(item.kind)) return false
   const { hostId, pin } = placement(item)

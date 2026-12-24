@@ -1,0 +1,72 @@
+import type { Entry } from './records'
+
+/** A parking or approach as its owner sends it in a record's access list. */
+export interface AccessRecord extends Entry {
+  parkingId?: string | null
+  sectorId?: string | null
+  sectorIds?: string[]
+  sectorName?: string
+  parkingName?: string
+  description?: string
+}
+export interface Place { id: string; kind: string; name: string }
+export interface Walk { record: AccessRecord; preferred: boolean; seconds: number | null; metres: number | null }
+export interface ParkingGroup { parking: AccessRecord; walks: Walk[] }
+export interface AccessSection { place: Place | null; parkings: ParkingGroup[]; unknown: Walk[] }
+export type Measure = (record: AccessRecord) => Omit<Walk, 'record'>
+
+const byName = (a: string, b: string) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' })
+/** The preferred walk first, then the shortest one. A walk nobody measured follows the measured ones. */
+export function orderWalks(walks: Walk[]) {
+  const last = Number.MAX_SAFE_INTEGER
+  return [...walks].sort((a, b) => Number(b.preferred) - Number(a.preferred)
+    || (a.seconds ?? last) - (b.seconds ?? last) || (a.metres ?? last) - (b.metres ?? last)
+    || byName(a.record.name, b.record.name) || byName(a.record.id, b.record.id))
+}
+
+/** Where to park, then the walks that start there. A walk whose parking is not in the list is never guessed onto one. */
+function parkFirst(entries: AccessRecord[], measure: Measure, serves: (parking: AccessRecord) => boolean) {
+  const walks = entries.filter(e => e.kind === 'APPROACH').map(record => ({ record, ...measure(record) }))
+  const parkings = entries.filter(e => e.kind === 'PARKING')
+    .map(parking => ({ parking, walks: orderWalks(walks.filter(w => w.record.parkingId === parking.id)) }))
+    .filter(group => group.walks.length || serves(group.parking))
+    .sort((a, b) => Number(b.walks.length > 0) - Number(a.walks.length > 0) || byName(a.parking.name, b.parking.name) || byName(a.parking.id, b.parking.id))
+  const known = new Set(parkings.map(group => group.parking.id))
+  return { parkings, unknown: orderWalks(walks.filter(w => !w.record.parkingId || !known.has(w.record.parkingId))) }
+}
+
+/** Access for one sector, or for every sector of a wider place. A shared parking appears under each sector it serves,
+ * with only the walks to that sector. */
+export function accessSections(entries: AccessRecord[], places: Place[], split: boolean, measure: Measure): AccessSection[] {
+  if (!entries.length) return []
+  if (!split) return [{ place: null, ...parkFirst(entries, measure, () => true) }]
+  const names = new Map(places.map(place => [place.id, place]))
+  const ids = new Set(entries.flatMap(e => e.kind === 'APPROACH' ? e.sectorId ?? [] : e.sectorIds ?? []).filter(id => names.has(id)))
+  const parkings = entries.filter(e => e.kind === 'PARKING')
+  const sections: AccessSection[] = [...ids].map(id => ({
+    place: names.get(id)!,
+    ...parkFirst([...parkings, ...entries.filter(e => e.kind === 'APPROACH' && e.sectorId === id)], measure,
+      parking => parking.sectorIds?.includes(id) ?? false)
+  })).sort((a, b) => byName(a.place!.name, b.place!.name))
+  const placed = new Set(sections.flatMap(s => [...s.parkings.flatMap(g => [g.parking, ...g.walks.map(w => w.record)]), ...s.unknown.map(w => w.record)]).map(e => e.id))
+  const rest = entries.filter(e => !placed.has(e.id))
+  return rest.length ? [...sections, { place: null, ...parkFirst(rest, measure, () => true) }] : sections
+}
+
+export function shownMetres(metres: number) {
+  return metres >= 1000 ? { value: Math.round(metres / 100) / 10, unit: 'km' } : { value: metres < 50 ? Math.round(metres) : Math.round(metres / 10) * 10, unit: 'm' }
+}
+
+export interface Leg { instruction: string; metres: number; basis?: string }
+/** A traced path bends every few metres. A leg too short to act on joins the one before it, so its distance is kept.
+ * Sections that are estimated or unverified always stay visible. */
+export function readableLegs(legs: Leg[], shortest = 25): Leg[] {
+  const doubtful = (leg: Leg) => ['ESTIMATED', 'UNVERIFIED'].includes(leg.instruction)
+  const merged: Leg[] = []
+  for (const leg of legs) {
+    const previous = merged.at(-1)
+    if (previous && leg.metres < shortest && !doubtful(leg) && !doubtful(previous) && leg.basis === previous.basis) previous.metres += leg.metres
+    else merged.push({ ...leg })
+  }
+  return merged
+}

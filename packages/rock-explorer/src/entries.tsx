@@ -3,6 +3,7 @@ import { Button } from '@topomare/ui'
 import { Building2, ChevronRight, CircleParking, Footprints, HelpCircle, MapPin, Mountain, MountainSnow, Route, Shapes, Trees, Waypoints } from 'lucide-react'
 import type { Context } from '@rock/contract'
 import { ancestors, grade, label, marked, unlocated, type Entry, type Item, type Translate } from './records'
+import { givenApproachName } from '@topomare/rockexplorer/climbing/approach-name'
 import { Cover } from './gallery'
 
 const icons: Record<string, typeof Mountain> = {
@@ -15,8 +16,17 @@ export function Mark({ t }: { t: Translate }) {
   return <span className="rx-mark" title={hint}><HelpCircle size={15} role="img" aria-label={hint} /></span>
 }
 
+/** Most guides leave a walk unnamed. It is then called by where it leads, or where it starts. */
+export function entryName(entry: Entry, t: Translate) {
+  if (entry.kind === 'APPROACH' && !givenApproachName(entry.name)) {
+    const { sectorName, parkingName } = 'details' in entry ? (entry as Item).details : entry as { sectorName?: string; parkingName?: string }
+    if (sectorName) return t('Approach to ','Aproximação a ') + sectorName
+    if (parkingName) return t('Approach from ','Aproximação desde ') + parkingName
+  }
+  return entry.name || label(t, entry.kind)
+}
 export function Name({ entry, t }: { entry: Entry; t: Translate }) {
-  return <>{entry.name || label(t, entry.kind)}{marked(entry,'name') && <Mark t={t} />}</>
+  return <>{entryName(entry, t)}{marked(entry,'name') && <Mark t={t} />}</>
 }
 
 export function Crumbs({ item, ctx }: { item: Item; ctx: Context }) {

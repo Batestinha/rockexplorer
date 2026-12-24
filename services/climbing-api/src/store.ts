@@ -450,7 +450,7 @@ export class ClimbingStore{
       // An eviction must change the snapshot token even when its last readable
       // record has disappeared. This is an opaque owner epoch, not a count.
       const revision=canonicalHash({sequence,visibilities:[...visibilities].sort(),includeArchived,
-        projection:'source-attribution-v1',names:recordViewNameProjection()});
+        projection:'source-attribution-v1',access:'getting-there-v1',names:recordViewNameProjection()});
       return new ClimbingExplorerIndex(projected.map((record,i)=>({record,updatedAt:new Date(rows[i]!.updated_at).toISOString(),
         createdByHuman:rows[i]!.created_by_human,humanEdited:rows[i]!.human_edited,
         // Withdrawal stops a claim from supplying facts; it does not erase a

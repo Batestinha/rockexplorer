@@ -4,6 +4,8 @@ import { BookPlus, BookmarkPlus, MapPinned, Pencil, PenTool } from 'lucide-react
 import type { Context } from '@rock/contract'
 import { grade, isClimb, label, marked, unlocated, useRead, type Item, type PageData } from './records'
 import { Gallery } from './gallery'
+import { accessText } from '@topomare/rockexplorer/climbing/access-text'
+import { ApproachFacts, approachKeys, Directions, FromParking, GettingThere, Restrictions } from './getting-there'
 import { Crumbs, Group, Mark, Name } from './entries'
 
 const safe = (url?: string) => url && /^https?:\/\//i.test(url) ? url : undefined
@@ -28,7 +30,7 @@ function Facts({ ctx, item }: { ctx: Context; item: Item }) {
     [t('Start','Início'), d.route?.startDirections],
     [t('Location','Localização'), d.climb?.locationHint?.description,'climb','locationHint'],
     [t('Notes','Notas'), d.cliff?.notes,'cliff','notes'],
-    [t('Distance','Distância'), metres(d.distanceMetres)],
+    [t('Distance','Distância'), item.kind === 'APPROACH' ? undefined : metres(d.distanceMetres)],
     [t('Status','Estado'), gym && label(t,gym.status)],
     [t('Address','Morada'), gym?.address],
     [t('Opening hours','Horário'), gym?.openingHours],
@@ -39,6 +41,7 @@ function Facts({ ctx, item }: { ctx: Context; item: Item }) {
     [t('Training boards','Painéis de treino'), gym?.boards.map(key => label(t,key)).join(', ')]
   ]
   for (const {key,value} of d.characteristics ?? []) {
+    if (item.kind === 'APPROACH' && approachKeys.includes(key)) continue
     const description = [value.printed || value.rockTypeIds?.join(', '), metres(value.heightMetres ?? value.distanceMetres),
       value.stars != null ? value.stars + (value.outOf ? '/' + value.outOf : '') + ' ★' : null,
       value.observations?.map(v => v.text).join(' · ')].filter(Boolean).join(' · ')
@@ -83,7 +86,8 @@ export function Detail({ ctx, item, showMap }: { ctx: Context; item: Item; showM
   const accessEntries = view?.access ?? []
   const paths = new Set(accessEntries.map(child => child.id))
   const credits = view?.credits ?? item.provenance?.documents?.map(doc => ({label:doc.title,url:doc.url}))
-  const walk = view?.walks?.[id]
+  const walk = kind === 'APPROACH' ? view?.walks?.[id] : undefined
+  const description = accessText(item.description).description
   const difficulty = grade(item)
   return <article className="rx-detail">
     <Crumbs ctx={ctx} item={item} />
@@ -99,25 +103,26 @@ export function Detail({ ctx, item, showMap }: { ctx: Context; item: Item; showM
       {may('rockdev.topo.draw') && ['BOULDER','CLIFF'].includes(kind) && <Button icon={<PenTool />}
         onClick={() => navigate('draw',{selected:id})}>{t('Draw topo','Desenhar croqui')}</Button>}
     </div>
+    <Restrictions ctx={ctx} item={item} />
     {!!details.obsolete && <Alert tone="warning" title={t('Awaiting an update','A aguardar atualização')} />}
     {!!details.verification?.unverified.length && <Alert tone="warning" title={t('Unverified information','Informação por confirmar')}
       detail={details.verification.unverified.map(mark => (mark.key ?? mark.field) + (mark.note ? ' · ' + mark.note : '')).join(', ')} />}
-    {details.approximate && (item.extent || item.geometry) && <Alert tone="info" title={details.veryRough || details.sketch
+    {kind === 'APPROACH' && !!details.connectorRanges?.length && <Alert tone="info" title={t('Part of this path is estimated','Parte deste trilho é estimada')} />}
+    {kind !== 'APPROACH' && details.approximate && (item.extent || item.geometry) && <Alert tone="info" title={details.veryRough || details.sketch
       ? t('Very approximate location','Localização muito aproximada') : t('Approximate location','Localização aproximada')}
       detail={metres(details.horizontalUncertaintyMetres)} />}
-    {item.description && <p className="rx-description">{item.description}{marked(item,'description') && <Mark t={t} />}</p>}
+    {description && <p className="rx-description">{description}{marked(item,'description') && <Mark t={t} />}</p>}
     <Gallery key={item.id} item={item} ctx={ctx} />
+    {kind === 'APPROACH' && <ApproachFacts ctx={ctx} item={item} />}
     <Facts item={item} ctx={ctx} />
     {details.endsShortMetres != null && <Alert tone="warning" title={t('Approach ends short of the sector','A aproximação termina antes do setor')}
       detail={metres(details.endsShortMetres)} />}
-    {walk && <section><h3>{t('Approach','Aproximação')}</h3>
-      <ol className="rx-walk">{walk.legs.map((leg,i) => <li key={i}>{label(t,leg.instruction)} · {Math.round(leg.metres)} m
-        {leg.basis && ' · OpenStreetMap'}</li>)}</ol>
-    </section>}
+    {walk && <Directions ctx={ctx} legs={walk.legs} />}
+    {kind === 'PARKING' && <FromParking ctx={ctx} item={item} />}
+    <GettingThere key={'access-' + id} ctx={ctx} item={item} />
     <Group entries={children.filter(child => !paths.has(child.id))} ctx={ctx} title={kind === 'ROUTE' ? t('Pitches','Largos') : t('Here','Neste local')} />
     {(children.length > 0 || item.hasChildren) && <Button onClick={() => navigate('explore',{within:id,selected:null,view:'list',offset:null})}>
       {t('Search within','Pesquisar neste local')}</Button>}
-    <Group entries={accessEntries} ctx={ctx} title={t('Parking and approaches','Estacionamento e aproximações')} />
     <section><h3>{t('Sources','Fontes')}</h3>
       {credits?.length ? credits.map((credit,i) => <p key={i}>{safe(credit.url)
         ? <a rel="noreferrer" target="_blank" href={safe(credit.url)}>{credit.label}</a> : credit.label}</p>) : label(t,item.source)}
