@@ -25,6 +25,7 @@ import {learningSupport} from '../../../dist/climbing/learning.js';
 import {ClimbingExplorerIndex,recordViewNameProjection} from '../../../dist/climbing/explorer.js';
 import {editorMembership,editorOverlay,editorOutlines,type EditorScope} from '../../../dist/climbing/editor-scope.js';
 import {ClimbingEvidenceSchema} from '../../../dist/climbing/evidence.js';
+import {confirmedGuidePlaces,GuideProofs,reviewGuideChanges} from './guide-confirmations.js';
 import {canonicalHash} from './canonical-hash.js';
 import {assemblySnapshotTag} from './snapshot-tag.js';
 import {aliasCollisionIsRace,duplicateContainerSameSource,refuseDelivery} from './duplicate-containers.js';
@@ -1455,8 +1456,12 @@ export class ClimbingStore{
   private serialPass<T>(run:()=>Promise<T>):Promise<T>{
     const next=this.passChain.then(run,run);this.passChain=next.catch(()=>undefined);return next;
   }
+  /** Internal maintenance only. Never accept guide proof packets over a user route. */
+  guideRecheck(proofs:unknown,expected?:string):Promise<ObsoleteRecordsPass>{
+    return this.serialPass(()=>this.obsoleteRecordsNow({apply:expected!==undefined,guide:{proofs,expected}}));
+  }
   obsoleteRecords(options:{apply:boolean}={apply:false}):Promise<ObsoleteRecordsPass>{return this.serialPass(()=>this.obsoleteRecordsNow(options));}
-  private async obsoleteRecordsNow(options:{apply:boolean}):Promise<ObsoleteRecordsPass>{
+  private async obsoleteRecordsNow(options:{apply:boolean;guide?:{proofs:unknown;expected:string|undefined}}):Promise<ObsoleteRecordsPass>{
     const client=await this.pool.connect();
     try{
       await client.query(options.apply?'BEGIN':'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');await client.query("SET LOCAL statement_timeout='30s'");
@@ -1464,14 +1469,25 @@ export class ClimbingStore{
       const current=await this.loadGraph(client);
       const used=new Set((await client.query<{id:string}>(`SELECT DISTINCT unnest(context_ids||climb_id) id FROM climbing.climb_heads
         WHERE operation='UPSERT'`)).rows.map(row=>row.id));
-      const plan=planObsoleteRecords(current,used,new Date().toISOString());
+      // Only audited warning transitions may extend the recheck ledger. The
+      // operator supplies page receipts via the private maintenance command.
+      const prior=await client.query(`SELECT request->'guideConfirmations' proofs FROM climbing.mutations
+        WHERE actor=$1 AND request->>'operation'='OBSOLETE_RECORDS' AND request ? 'guideConfirmations'`,[OBSOLETE_RECORDS_ACTOR]);
+      const retained=prior.rows.flatMap(row=>GuideProofs.parse(row.proofs));
+      const proposed=options.guide?GuideProofs.parse(options.guide.proofs):[];
+      const confirmed=confirmedGuidePlaces(current,[...retained,...proposed]);
+      const plan=planObsoleteRecords(current,used,new Date().toISOString(),confirmed);
+      const review=options.guide?reviewGuideChanges(current,proposed,plan.changed):undefined;
+      if(options.apply&&review&&plan.changed.size&&review.sha256!==options.guide?.expected)
+        throw Error('Guide plan changed since preview');
       const through=async()=>String((await client.query('SELECT coalesce(max(sequence),0)::text value FROM climbing.changes')).rows[0].value);
-      if(!options.apply||!plan.changed.size){const at=await through();await client.query('ROLLBACK');return {mutationId:null,through:at,entries:plan.entries};}
+      if(!options.apply||!plan.changed.size){const at=await through();await client.query('ROLLBACK');return {mutationId:null,through:at,entries:plan.entries,...(review?{guidePlan:review.sha256}:{})};}
       const mutationId=randomUUID(),actor={id:OBSOLETE_RECORDS_ACTOR,decisionId:OBSOLETE_RECORDS_DECISION};
       // A mark on the retired pipeline's own contributions: no grouping, hierarchy or ancestry work belongs to it, so it
       // persists like that pipeline's withdrawals do.
       await this.persistGraph(client,actor,mutationId,current,new Map(plan.changed),new Map(),'SOURCE_WITHDRAWAL');
-      const request={operation:'OBSOLETE_RECORDS',records:[...plan.changed.keys()].sort()};
+      const request={operation:'OBSOLETE_RECORDS',records:[...plan.changed.keys()].sort(),
+        ...(review?{guideConfirmations:review.support,guidePlan:review.sha256}:{})};
       await client.query('INSERT INTO climbing.mutations(actor,mutation_id,request_sha256,response,request) VALUES($1,$2,$3,$4,$5)',
         [actor.id,mutationId,canonicalHash(request),JSON.stringify({mutationId,entries:plan.entries}),JSON.stringify(request)]);
       const at=await through();await client.query('COMMIT');
