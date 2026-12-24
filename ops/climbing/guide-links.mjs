@@ -28,11 +28,14 @@ try{
  const ids=plan.map(p=>p.row.owner).sort()
  const keys=[...new Set(plan.flatMap(p=>[p.row.owner,p.row.rock,p.row.sector,...(p.fromRock?[p.fromRock]:[])]))].sort()
  check(ids.length>0&&ids.length<=1500&&new Set(ids).size===ids.length,'size')
+ const logged=await c.query("SELECT 1 FROM climbing.climb_heads WHERE operation='UPSERT' AND climb_id=ANY($1::text[]) LIMIT 1",[ids])
+ check(!logged.rowCount,'logbook reference')
  const snapshot=async()=>new Map((await c.query('SELECT id,state FROM climbing.records WHERE id=ANY($1::text[])',[keys])).rows.map(r=>[r.id,RecordStateSchema.parse(r.state)]))
  const before=await snapshot(),changed=new Map()
  const proof=g=>Object.fromEntries(keys.map(k=>[k,canonicalHash(g.get(k))]))
  const norm=x=>x.normalize('NFC').trim().toLowerCase().replace(/\s+/gu,' ')
  const labels=new Set()
+ const slot=(rock,label)=>rock+'/'+norm(label).replace(/[’′]/gu,"'")
  for(const {row,rev,rockRevision,sectorRevision,beforeEvidence,priorKey,fromRock,priorHeading} of plan){
   const {owner:id,rock,sector,source,book}=row
   const state=before.get(id),r=state.record,b=before.get(rock).record,s=before.get(sector).record
@@ -44,14 +47,18 @@ try{
   check([s,b,r].every(x=>x.stage!=='ARCHIVED'&&x.visibility==='PUBLIC'&&x.review!=='PENDING'),'inactive '+id)
   check(b.revision===rockRevision&&s.revision===sectorRevision&&b.kind==='BOULDER'&&b.parentId===sector&&b.spatial.point&&s.kind==='SECTOR','placement '+id)
   check(rev===1&&r.revision===rev&&r.kind==='PROBLEM'&&norm(kind)==='problem'&&r.parentId===(fromRock||sector)&&r.climb.sectorId===sector&&r.climb.ownership===(fromRock?'ROCK':'SECTOR')&&r.climb.rockId===fromRock,'current owner '+id)
-  if(fromRock){
+  if(fromRock===rock){
+   check(priorHeading.length===1&&norm(r.climb.locationHint.description).endsWith(' · '+norm(priorHeading[0])),'changed heading')
+   const heading=norm(priorHeading[0]).replace(/^boulder /u,'')
+   check(heading===norm(b.name)||heading.endsWith(' ('+norm(b.name)+')'),'wrong rock alias')
+  }else if(fromRock){
    const old=before.get(fromRock).record
    check(rock!==fromRock&&old.parentId===sector&&old.kind==='BOULDER'&&old.stage!=='ARCHIVED'&&priorHeading.length===1&&norm(priorHeading[0])===norm(b.name)&&norm(r.climb.locationHint.description).endsWith(' · '+norm(b.name)),'different printed rock')
   }
   check(r.grade.system==='Font'&&r.grade.value===grade.trim().toUpperCase()&&norm(name)===norm(r.name)&&!r.printedLabel&&r.sources.length===1&&r.sources[0].guide===book,'facts '+id)
-  check(!labels.has(rock+'/'+label),'label reuse')
-  labels.add(rock+'/'+label)
-  const patch={parentId:rock,printedLabel:label,climb:{...r.climb,ownership:'ROCK',rockId:rock,locationHint:{...r.climb.locationHint,description:[s.name,b.name,'#'+label].join(' · ')}}}
+  check(/^[0-9]+[a-z'’′]?$/iu.test(label)&&!labels.has(slot(rock,label)),'invalid or duplicate label')
+  labels.add(slot(rock,label))
+  const patch=fromRock===rock?{printedLabel:label}:{parentId:rock,printedLabel:label,climb:{...r.climb,ownership:'ROCK',rockId:rock,locationHint:{...r.climb.locationHint,description:[s.name,b.name,'#'+label].join(' · ')}}}
   const next=editRecord(state,{expectedRevision:rev,mutationId:uuid,patch,reset:[]})
   const want={...r,...patch,revision:rev+1}
   const drift=Object.keys({...want,...next.record}).filter(k=>canonicalHash(want[k]??null)!==canonicalHash(next.record[k]??null))
@@ -68,7 +75,7 @@ try{
   const graph=await store.loadGraph(c)
   assert.deepEqual(proof(graph),request.before)
   for(const {record:r} of graph.values())if(r.kind==='PROBLEM'&&r.stage!=='ARCHIVED'&&r.printedLabel)
-    check(!labels.has(r.parentId+'/'+r.printedLabel),'occupied label '+r.id)
+    check(!labels.has(slot(r.parentId,r.printedLabel)),'occupied label '+r.id)
   await store.persistGraph(c,actor,uuid,graph,changed,new Map(),'SOURCE_WITHDRAWAL')
   assert.deepEqual([...changed.keys()].sort(),ids)
   const response={mutationId:uuid,hash,records:ids}

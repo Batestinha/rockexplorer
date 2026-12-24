@@ -12,7 +12,9 @@ import {z} from 'zod'
 const sha=value=>createHash("sha256").update(value).digest("hex")
 const bytes=read('/packet/draft.json'), raw=read('/packet/records.json')
 const plan=JSON.parse(bytes), inputs=JSON.parse(raw)
-const atlas=plan.reader==='atlas-paired-v1'
+const physical=plan.reader==='atlas-physical-v1'
+const atlas=plan.reader==='atlas-paired-v1'||physical
+const slot=(id,n)=>id+'/'+n.normalize('NFKC').trim().toLowerCase().replace(/[’′]/gu,"'")
 const slots=new Set()
 const hash=sha(bytes), uuid=z.string().uuid(), hex=z.string().regex(/^[0-9a-f]{64}$/)
 assert.equal(plan.contract,'rocksuite.reviewed-guide-index.v1')
@@ -40,18 +42,30 @@ for (const input of inputs){
   assert.deepEqual(Object.keys(f).sort(),[
     'kind','name','parentId','description','visibility','stage','generated','spatial','sectorId','sectorIds',
     'parkingId','segmentIds','line','sources','media','characteristics','establishment','grade',
-    ...(ref.key?['climb']:[]),...(atlas?['printedLabel']:[])].sort())
+    ...(ref.key?['climb']:[]),...(atlas&&ref.key?['printedLabel']:[])].sort())
   assert.equal(f.name,ref.name)
   assert.equal(f.kind,ref.kind)
   assert.equal(f.stage,'DEVELOPMENT_STARTED')
   assert(!f.generated&&f.visibility==='PUBLIC'&&f.sources.length>0&&(f.name||atlas&&f.printedLabel))
-  if(atlas){
+  if(physical&&!ref.key){
+    // A guide-named rock is searchable under its sector. Never copy a
+    // sector's coordinates, or infer a map point from a photograph.
+    const sector=expected.get(ref.parent)
+    assert(ref.kind==='BOULDER'&&sector?.kind==='SECTOR'&&sector.rev&&ref.name.trim())
+    assert(!f.spatial.point&&f.spatial.precision==='UNKNOWN'&&!f.spatial.evidenceIds.length)
+    assert.equal(f.sources.length,1)
+    assert.equal(f.sources[0].guide,ref.book)
+    assert.equal(f.sources[0].kind,'file')
+    assert.deepEqual(c.claimIds,[hex.parse(ref.evidence)])
+    const children=plan.climbs.filter(x=>x.rock===id)
+    assert(children.length&&children.every(x=>x.sector===ref.parent&&x.book===ref.book&&x.sha256===ref.sha256))
+  }else if(atlas){
     assert(ref.key&&ref.rock&&ref.kind==='PROBLEM'&&ref.page.startsWith(ref.sha256.slice(0,16)+'-'))
     assert.equal(f.printedLabel,ref.label)
     assert.match(ref.label,/^[0-9]+[a-z'’′]?$/u)
-    const slot=ref.rock+'/'+ref.label
-    assert(!slots.has(slot))
-    slots.add(slot)
+    const position=slot(ref.rock,ref.label)
+    assert(!slots.has(position))
+    slots.add(position)
   }
   for(const s of f.sources){
     uuid.parse(s.sourceId)
@@ -180,8 +194,14 @@ try{
      const key=(s,n)=>s+'/'+n.normalize('NFKC').trim().toLowerCase()
      const names=new Set(plan.climbs.filter(x=>x.name).map(x=>key(x.sector,x.name)))
      assert.equal(names.size,plan.climbs.filter(x=>x.name).length)
+     const rocks=plan.places.filter(p=>!p.rev)
+     const rockKeys=new Set(rocks.map(p=>key(p.parent,p.name)))
+     assert.equal(rockKeys.size,rocks.length)
+     for(const r of all)if(r.kind==='BOULDER'){
+       assert(!rockKeys.has(key(r.parentId,r.name)),'Rock already present in owner history')
+     }
      for(const r of all)if(r.kind==='PROBLEM'&&r.stage!=='ARCHIVED'){
-       assert(!slots.has(r.parentId+'/'+r.printedLabel),'Problem number already present on this boulder')
+       assert(!r.printedLabel||!slots.has(slot(r.parentId,r.printedLabel)),'Problem number already present on this boulder')
        assert(!names.has(key(r.climb?.sectorId,r.name)),'Problem already present in this sector')
      }
    }
@@ -203,7 +223,7 @@ try{
      assert.equal(record.name,x.name)
      assert.equal(record.parentId,x.key?x.rock??x.sector:x.parent)
      if(x.key)assert(record.grade?.value&&record.climb.processing.length===5)
-     if(atlas){
+     if(atlas&&x.key){
        assert.equal(record.printedLabel,x.label)
        assert.equal(record.climb.rockId,x.rock)
        assert.equal(record.climb.sectorId,x.sector)
