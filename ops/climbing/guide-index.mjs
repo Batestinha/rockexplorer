@@ -12,6 +12,8 @@ import {z} from 'zod'
 const sha=value=>createHash("sha256").update(value).digest("hex")
 const bytes=read('/packet/draft.json'), raw=read('/packet/records.json')
 const plan=JSON.parse(bytes), inputs=JSON.parse(raw)
+const atlas=plan.reader==='atlas-paired-v1'
+const slots=new Set()
 const hash=sha(bytes), uuid=z.string().uuid(), hex=z.string().regex(/^[0-9a-f]{64}$/)
 assert.equal(plan.contract,'rocksuite.reviewed-guide-index.v1')
 assert.equal(plan.recordsSha256,sha(raw))
@@ -38,11 +40,19 @@ for (const input of inputs){
   assert.deepEqual(Object.keys(f).sort(),[
     'kind','name','parentId','description','visibility','stage','generated','spatial','sectorId','sectorIds',
     'parkingId','segmentIds','line','sources','media','characteristics','establishment','grade',
-    ...(ref.key?['climb']:[])].sort())
+    ...(ref.key?['climb']:[]),...(atlas?['printedLabel']:[])].sort())
   assert.equal(f.name,ref.name)
   assert.equal(f.kind,ref.kind)
   assert.equal(f.stage,'DEVELOPMENT_STARTED')
-  assert(!f.generated&&f.visibility==='PUBLIC'&&f.sources.length>0&&f.name)
+  assert(!f.generated&&f.visibility==='PUBLIC'&&f.sources.length>0&&(f.name||atlas&&f.printedLabel))
+  if(atlas){
+    assert(ref.key&&ref.rock&&ref.kind==='PROBLEM'&&ref.page.startsWith(ref.sha256.slice(0,16)+'-'))
+    assert.equal(f.printedLabel,ref.label)
+    assert.match(ref.label,/^[0-9]+[a-z'’′]?$/u)
+    const slot=ref.rock+'/'+ref.label
+    assert(!slots.has(slot))
+    slots.add(slot)
+  }
   for(const s of f.sources){
     uuid.parse(s.sourceId)
     if(s.url)assert(/^https:\/\/(www\.)?cabodaroca\.pt\//.test(s.url))
@@ -120,10 +130,11 @@ async function machineGrant(){
   return {id:'service:rockingest',decisionId:id}
 }
 const action=process.env.GUIDE_ACTION
-assert(['validate','rehearse','publish','verify-machine','publish-machine'].includes(action))
+assert(['validate','rehearse','publish','verify-machine','publish-machine','rehearse-machine'].includes(action))
 if(action==='validate')process.exit(0)
 if(action==='verify-machine'){await machineGrant();console.log('Platform grant verified');process.exit(0)}
-const live=action==='publish'||action==='publish-machine'
+const commit=action==='publish'||action==='publish-machine'
+const live=commit||action==='rehearse-machine'
 const secret=name=>read(process.env[name],'utf8').trim()
 const config=live?{connectionString:secret('CLIMBING_DATABASE_URL_FILE')}:
  {host:'native-guides-db-1224',user:'postgres',database:'postgres'}
@@ -131,7 +142,7 @@ const pool=new pg.Pool({...config,connectionTimeoutMillis:5000,max:1,options:'-c
 const store=new ClimbingStore(pool)
 const verify=async()=>{
   if(!live)return {id:'qa:guide-index',decisionId:mutation}
-  if(action==='publish-machine')return machineGrant()
+  if(action==='publish-machine'||action==='rehearse-machine')return machineGrant()
   const a=JSON.parse(read('/packet/authorization.json'))
   assert.equal(a.contract,'platform.approved-delivery.v1')
   assert.equal(a.applicationKey,'climbing-ingest')
@@ -165,6 +176,15 @@ try{
      assert(r&&r.revision===ref.rev&&r.kind===ref.kind&&r.name===ref.name&&r.stage!=='ARCHIVED'&&r.parentId===ref.parent)
    }
    const all=[...snap.states.values()].map(s=>s.record)
+   if(atlas){
+     const key=(s,n)=>s+'/'+n.normalize('NFKC').trim().toLowerCase()
+     const names=new Set(plan.climbs.filter(x=>x.name).map(x=>key(x.sector,x.name)))
+     assert.equal(names.size,plan.climbs.filter(x=>x.name).length)
+     for(const r of all)if(r.kind==='PROBLEM'&&r.stage!=='ARCHIVED'){
+       assert(!slots.has(r.parentId+'/'+r.printedLabel),'Problem number already present on this boulder')
+       assert(!names.has(key(r.climb?.sectorId,r.name)),'Problem already present in this sector')
+     }
+   }
    assertClimbingGraph([...all,...inputs.map(x=>({id:x.id,revision:1,...x.contribution.fields}))])
    console.log('graph validated',all.length)
    // Each chunk carries parents before children and the whole index shares one transaction.
@@ -183,9 +203,15 @@ try{
      assert.equal(record.name,x.name)
      assert.equal(record.parentId,x.key?x.rock??x.sector:x.parent)
      if(x.key)assert(record.grade?.value&&record.climb.processing.length===5)
+     if(atlas){
+       assert.equal(record.printedLabel,x.label)
+       assert.equal(record.climb.rockId,x.rock)
+       assert.equal(record.climb.sectorId,x.sector)
+       assert.deepEqual(record.grade,{system:x.grade[0],value:x.grade[1]})
+     }
    }
    assert.deepEqual(await verify(),actor)
-   await db.query(live?'COMMIT':'ROLLBACK')
-   console.log(JSON.stringify({committed:live,mutation,hash,count:result.rowCount}))
+   await db.query(commit?'COMMIT':'ROLLBACK')
+   console.log(JSON.stringify({committed:commit,mutation,hash,count:result.rowCount}))
  }
 }finally{await db.query('ROLLBACK').catch(()=>{});db.release();await pool.end()}
