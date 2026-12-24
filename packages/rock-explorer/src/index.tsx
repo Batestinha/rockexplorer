@@ -1,61 +1,16 @@
-import { browsePath, matchesProblemFilter } from './visibility'
+import { matchesProblemFilter } from './visibility'
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { AdwaitaStatusPage, Button, LoadingIndicator, PageActionToolbar, SearchField, Segmented } from '@topomare/ui'
-import { ChevronLeft, ChevronRight, LayoutGrid, List, Map as MapIcon, Plus, SearchX, SlidersHorizontal, X } from 'lucide-react'
+import { List, Map as MapIcon, Plus, SlidersHorizontal, X } from 'lucide-react'
 import type { Context } from '@rock/contract'
-import { placement, useRead, type Item, type PageData } from './records'
+import { placement, placeUnknownLabel, useRead, type Item } from './records'
 import { Filters, filters, clearFilters } from './filters'
-import { Row, Name } from './entries'
+import { Name } from './entries'
+import { Results } from './results'
 import { Detail } from './detail'
 import './explorer.css'
 
 const ExplorerMap = lazy(() => import('./map'))
-const limit = 36
-
-function Results({ ctx, path, choose, reset }: {
-  ctx: Context; path: string; choose: (entry: Item) => void; reset: () => void
-}) {
-  const { t, navigate, params } = ctx
-  const result = useRead<PageData>(ctx,path)
-  const data = result.data
-  const [cards, setCards] = useState(false)
-  const selected = params.get('selected')
-  const container = useRef<HTMLDivElement>(null)
-  const scroll = useRef({ path, top: 0 })
-  useLayoutEffect(() => {
-    if (scroll.current.path !== path) scroll.current = { path, top: 0 }
-    if (container.current) container.current.scrollTop = scroll.current.top
-  }, [path, data])
-  const page = (offset: number) => navigate('explore',{offset: String(Math.max(0,offset)), selected: null})
-  return <section className="rx-results" aria-label={t('Results','Resultados')} aria-busy={result.loading}>
-    {result.loading && <LoadingIndicator label={t('Searching…','A pesquisar…')} />}
-    {result.failed && <AdwaitaStatusPage title={t('Could not load places','Não foi possível carregar os locais')}
-      action={<Button onClick={result.retry}>{t('Try again','Tentar novamente')}</Button>} />}
-    {data && (data.items.length ? <>
-      <div className="rx-meta">
-        <strong role="status">{t('Results','Resultados')} · {data.total.toLocaleString(ctx.lang)}</strong>
-        <Button flat icon={cards ? <List /> : <LayoutGrid />} aria-label={cards ? t('Rows','Linhas') : t('Cards','Cartões')}
-          onClick={() => setCards(v => !v)} />
-      </div>
-      <div className="rx-scroll" ref={container} onScroll={event => { scroll.current.top = event.currentTarget.scrollTop }}>
-        <ul className={cards ? 'rx-cards' : 'rx-group'}>
-          {data.items.map(entry => <li key={entry.id}>
-            <Row ctx={ctx} entry={entry} onChoose={() => choose(entry)} active={selected === entry.id} />
-          </li>)}
-        </ul>
-      </div>
-      {data.total > limit && <nav className="rx-pages" aria-label={t('Pagination','Paginação')}>
-        <Button flat icon={<ChevronLeft />} aria-label={t('Previous page','Página anterior')}
-          disabled={data.offset <= 0} onClick={() => page(data.offset - limit)} />
-        <span>{data.offset + 1}–{data.offset + data.items.length} / {data.total.toLocaleString(ctx.lang)}</span>
-        <Button flat icon={<ChevronRight />} aria-label={t('Next page','Página seguinte')}
-          disabled={data.offset + data.items.length >= data.total} onClick={() => page(data.offset + limit)} />
-      </nav>}
-    </> : <AdwaitaStatusPage icon={<SearchX />} title={t('No results','Sem resultados')}
-      action={<Button onClick={reset}>{t('Clear search and filters','Limpar pesquisa e filtros')}</Button>} />)}
-  </section>
-}
-
 export default function Explorer(ctx: Context) {
   const { params, navigate, t, page } = ctx
   const list = params.get('view') === 'list'
@@ -71,9 +26,6 @@ export default function Explorer(ctx: Context) {
   const query = filters(params)
   const filtered = Array.from(query.keys()).some(key => key !== 'sort')
   const count = Object.keys(clearFilters).filter(key => query.has(key)).length
-  const path = browsePath('items', new URLSearchParams({
-    ...Object.fromEntries(query), mode: filtered ? 'FLAT' : 'TREE', limit: String(limit), offset: params.get('offset') || '0'
-  }), ctx.access)
   const detail = useRead<Item>(ctx, selected ? '/v1/explorer/detail?' + new URLSearchParams({ id: selected }) : null)
   const empty = detail.data && !ctx.access.development && !matchesProblemFilter(detail.data)
   const item = empty ? undefined : detail.data
@@ -105,7 +57,7 @@ export default function Explorer(ctx: Context) {
     const handle = window.setTimeout(() => commit(draft), 320)
     return () => clearTimeout(handle)
   }, [draft, q, active, navigate])
-  const reset = () => navigate('explore', { ...clearFilters, q:null, search:null, within:null, bounds:null, offset:null, selected:null })
+  const reset = () => navigate('explore', { ...clearFilters, q:null, search:null, within:null, bounds:null, placeUnknown:null, show:null, offset:null, selected:null })
   const dismissSearch = () => {
     setDraft('')
     navigate('explore', { search:null, q:null, offset:null }, true)
@@ -136,16 +88,17 @@ export default function Explorer(ctx: Context) {
           }} />}
       </div>
     </div>
-    {(query.has('within') || query.has('bounds')) && <div className="rx-actions rx-scopes">
+    {(query.has('within') || query.has('bounds') || query.has('placeUnknown')) && <div className="rx-actions rx-scopes">
       {query.has('within') && <Button size="small" icon={<X />} onClick={() => navigate('explore',{within:null,offset:null})}>{t('Within place','Neste local')}</Button>}
       {query.has('bounds') && <Button size="small" icon={<X />} onClick={() => navigate('explore',{bounds:null,offset:null})}>{t('Map area','Área do mapa')}</Button>}
+      {query.has('placeUnknown') && <Button size="small" icon={<X />} onClick={() => navigate('explore',{placeUnknown:null,offset:null})}>{placeUnknownLabel(t)}</Button>}
     </div>}
     <div className="rx-body">
       {(mounted || !list) && <div className="rx-map-wrap" hidden={list}>
         <Suspense fallback={loading}><ExplorerMap ctx={ctx} query={query.toString()} selected={pin} active={active && !list}
           choose={choose} focus={focus} /></Suspense>
       </div>}
-      {browse && <Results ctx={ctx} path={path} choose={choose} reset={reset} />}
+      {browse && <Results ctx={ctx} query={query} choose={choose} reset={reset} />}
       {selected && <section key={selected} className="rx-pane" tabIndex={-1} aria-label={t('Details','Detalhes')}>
         <div className="rx-meta">
           <strong>{item ? <Name entry={item} t={t} /> : t('Details','Detalhes')}</strong>

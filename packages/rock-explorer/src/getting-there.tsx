@@ -5,7 +5,7 @@ import type { Context } from '@rock/contract'
 import { accessText } from '@topomare/rockexplorer/climbing/access-text'
 import { approachDerived } from '@topomare/rockexplorer/climbing/approach-display'
 import { shownPreferred } from '@topomare/rockexplorer/climbing/access-presentation'
-import { accessSections, orderWalks, readableLegs, shownMetres, type AccessRecord, type AccessSection, type Leg, type Place, type Walk } from './access'
+import { accessSections, credibleSeconds, orderWalks, readableLegs, shownMetres, type AccessRecord, type AccessSection, type Leg, type Place, type Walk } from './access'
 import { ancestors, label, marked, type Item, type Translate } from './records'
 import { Mark, Name, Row } from './entries'
 
@@ -14,7 +14,7 @@ const derived = (record: AccessRecord) => approachDerived(record as unknown as O
 function measure(record: AccessRecord) {
   const owner = record as unknown as OwnerApproach, facts = derived({ ...record, ...(owner.characteristics ? {} : { characteristics: [] }) } as AccessRecord)
   const stated = owner.sourceAccess?.minutes
-  return { preferred: shownPreferred(owner), metres: facts.distanceMetres, seconds: facts.walk?.seconds ?? (stated ? stated * 60 : null) }
+  return { preferred: shownPreferred(owner), metres: facts.distanceMetres, seconds: credibleSeconds(facts.walk?.seconds, facts.distanceMetres) ?? (stated ? stated * 60 : null) }
 }
 const distance = (ctx: Context, metres: number) => {
   const { value, unit } = shownMetres(metres)

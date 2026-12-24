@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Alert, Button, DialogPanel, Input } from '@topomare/ui'
 import type { Context } from '@rock/contract'
-import { kinds, label } from './records'
+import { isClimb, kinds, label } from './records'
 
 const fields = ['kind','discipline','protectionStyle','minimumGrade','maximumGrade','minimumPitches','maximumPitches',
   'facilityClimbing','facilityBoard','source','sort'] as const
@@ -9,11 +9,17 @@ type Key = typeof fields[number]
 export const clearFilters = Object.fromEntries(fields.map(key => [key, null]))
 export function filters(params: URLSearchParams) {
   const values = new URLSearchParams()
-  for (const key of [...fields, 'q', 'within', 'bounds']) {
+  for (const key of [...fields, 'q', 'within', 'bounds', 'placeUnknown']) {
     const value = params.get(key)
     if (value) values.set(key, value)
   }
   return values
+}
+
+/** Whether the filters ask for climbs, which are then shown by the sectors they lie in. */
+export function asksForClimbs(query: URLSearchParams) {
+  return isClimb(query.get('kind') ?? '') || (!query.has('kind') &&
+    ['discipline','protectionStyle','minimumGrade','maximumGrade','minimumPitches','maximumPitches'].some(key => query.has(key)))
 }
 
 function scale(roped: boolean) {
@@ -63,6 +69,8 @@ export function Filters({ ctx, close }: { ctx: Context; close: () => void }) {
   function apply() {
     navigate('explore', {
       ...Object.fromEntries(fields.map(key => [key, get(key) || null])),
+      // An order of climbs only shows in a list of climbs.
+      show: ['GRADE','QUALITY'].includes(get('sort')) ? 'climbs' : null,
       selected: null, offset: null, search: null
     })
     close()
@@ -96,7 +104,7 @@ export function Filters({ ctx, close }: { ctx: Context; close: () => void }) {
         {(invalidGrade || invalidPitch) && <Alert tone="error" title={t('The minimum exceeds the maximum.','O mínimo é superior ao máximo.')} />}
       </>}
       {select('source', t('Source','Fonte'), ['ROCKDEV','CLIMBING_INGEST','ROCKEXPLORER'])}
-      {select('sort', t('Sort by','Ordenar por'), ['UPDATED','GRADE'], label(t, 'NAME'))}
+      {select('sort', t('Sort by','Ordenar por'), ['GRADE','QUALITY','UPDATED'], params.get('q') ? t('Best match','Mais relevante') : label(t, 'NAME'))}
     </form>
   </DialogPanel>
 }

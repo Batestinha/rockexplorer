@@ -1,4 +1,4 @@
-import type {ClimbingExplorerIndex} from './explorer.js';
+import {ClimbingExplorerQuerySchema,type ClimbingExplorerIndex} from './explorer.js';
 import {locateAdministrativeAreas,type AdministrativeAssignment} from '../map/administrative-areas.js';
 
 type Page=ReturnType<ClimbingExplorerIndex['page']>;
@@ -25,7 +25,7 @@ export async function explorerPage(index:ClimbingExplorerIndex,raw:unknown):Prom
   // The index parses the whole query either way, so an invalid one is refused as before.
   const asked=index.page(raw);
   if(typeof area!=='string'||!DISTRICT.test(area)||index.item(area))return asked;
-  const {within:_within,...rest}=query,items:Item[]=[];
+  const {within:_within,group,...rest}=query,items:Item[]=[];
   for(let offset=0;;offset+=PAGE){
     const page=index.page({...rest,offset,limit:PAGE});items.push(...page.items);
     if(offset+page.items.length>=page.total||!page.items.length)break;
@@ -35,5 +35,7 @@ export async function explorerPage(index:ClimbingExplorerIndex,raw:unknown):Prom
   for(const item of items)if(!known.has(item.id)){const point=pointOf(index,item);if(point)points.set(item.id,point);else known.set(item.id,null);}
   if(points.size){const found=await locateAdministrativeAreas(points);for(const id of points.keys())known.set(id,found.get(id)??null);}
   const inside=items.filter(item=>{const at=known.get(item.id);return at?.country.id===area||at?.region?.id===area;});
+  // Climbs are counted by sector once the area has been applied.
+  if(group)return index.sectorPage(inside,ClimbingExplorerQuerySchema.parse(raw));
   return {...asked,items:inside.slice(asked.offset,asked.offset+asked.limit),total:inside.length,unlocated:inside.filter(i=>!i.geometry).length};
 }
