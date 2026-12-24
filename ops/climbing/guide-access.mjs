@@ -41,7 +41,22 @@ try{
  check(!used.rows.length,'current delivery dependency')
  for(const id of ids){
   const item=plan.rows[id],s=before.get(id),r=s.record
-  check(['PARKING','APPROACH'].includes(r.kind)&&!s.createdByHuman&&!s.pendingUpdate&&!s.pendingCorrections&&!s.reviewHold&&!s.pendingCompletion&&!s.confirmations?.length&&!r.media.length&&!r.segmentIds.length&&r.review!=='PENDING'&&!Object.keys(s.corrections).length,'protected '+id)
+  // Some migrated duplicate parking labels carry an explicit UNKNOWN
+  // position. Only accept that exact original, with a matching same-source
+  // successor and a reviewed manifest. Keep the correction in the archive.
+  if(item.migratedUnknown){
+   check(item.retire&&r.kind==='PARKING'&&!r.description&&!r.establishment.length&&!r.parkingRoad,'parking label only')
+   assert.deepEqual(s.corrections,{spatial:item.migratedUnknown})
+   assert.deepEqual(r.spatial,item.migratedUnknown)
+   check(r.spatial.precision==='UNKNOWN'&&!r.spatial.point&&!r.spatial.footprint&&!r.spatial.measurement&&
+     r.spatial.horizontalUncertaintyMetres===null&&r.spatial.evidenceIds.length>0,'unlocated only')
+   const original=await c.query("SELECT state->'corrections' AS corrections FROM climbing.changes WHERE record_id=$1 AND actor='migration:climbing-core' AND operation='CREATE'",[id])
+   assert.deepEqual(original.rows,[{corrections:s.corrections}])
+   const located=before.get(item.retire).record
+   check(r.name===located.name&&r.parentId===located.parentId&&r.sources.length===1&&
+     located.sources.some(x=>x.sourceId===r.sources[0].sourceId),'different original parking')
+  }
+  check(['PARKING','APPROACH'].includes(r.kind)&&!s.createdByHuman&&!s.pendingUpdate&&!s.pendingCorrections&&!s.reviewHold&&!s.pendingCompletion&&!s.confirmations?.length&&!r.media.length&&!r.segmentIds.length&&r.review!=='PENDING'&&(!Object.keys(s.corrections).length||item.migratedUnknown),'protected '+id)
   const active=s.contributions.filter(x=>!x.withdrawn)
   check(active.length&&item.evidence.length&&item.evidence.every(e=>/^[0-9a-f]{64}$/.test(e.source)&&Number.isSafeInteger(e.page)&&e.page>0&&/^[0-9a-f]{64}$/.test(e.job)),'source')
   const patch=item.retire?{stage:'ARCHIVED'}:item.patch
@@ -57,6 +72,7 @@ try{
    check(!r.obsolete&&r.spatial.point&&patch.sectorIds.length>r.sectorIds.length&&r.sectorIds.every(k=>patch.sectorIds.includes(k)),'add sectors only')
   }
   const next=editRecord(s,{expectedRevision:r.revision,mutationId:uuid,patch,reset:[]})
+  if(item.migratedUnknown)assert.deepEqual(next.corrections.spatial,s.corrections.spatial)
   next.record.revision=r.revision+1
   const want={...r,...patch,revision:r.revision+1}
   if(item.retire)delete want.obsolete
