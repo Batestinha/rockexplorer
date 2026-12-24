@@ -1530,9 +1530,10 @@ by 18 m with every rating UNKNOWN. Praia da Adraga's guide gives the parking and
     (named constants; 10%/25% over 50 m was the alternative considered);
   - exposure: DTM-derived slope (`DTM_DERIVED_10M`) at 2.5 m and 5 m on both sides: >20 m of walk beside ≥45° is HIGH,
     beside ≥30° MODERATE, else LOW; below 80% terrain coverage UNKNOWN, never guessed. APPROACH_SAFETY stars LOW 3, MODERATE 2, HIGH 1;
-  - Tobler walking time (6·e^(−3.5·|slope+0.05|) km/h).
+  - Tobler walking time (6·e^(−3.5·|slope+0.05|) km/h). A step steeper than about 75 % takes at most its flat time plus 1 min
+    per 5 m of height, the scrambling pace of a passage: Tobler's exponential gave Acesso base do Espinhaço 408 min for 1.3 km.
   Each record keeps `approachMetrics` with its basis (DTM source, sha256, walk sha256). A walk and DTM that did not change are
-  never re-read. Precedence: a person's value, then a source-stated one, then the computed value (`resolution: 'DERIVED'`,
+  never re-read, unless an operator names the approach (`approach-derivations apply <id>`). Precedence: a person's value, then a source-stated one, then the computed value (`resolution: 'DERIVED'`,
   labelled "Computed" in panels).
 - **Preferred approach** (`src/climbing/approach-preference.ts`), per sector, rerun on every relevant change:
   1. a sector with one approach prefers it (SINGLE_CANDIDATE);
