@@ -6,7 +6,9 @@ import { grade, isClimb, label, marked, unlocated, useRead, type Item, type Page
 import { Gallery } from './gallery'
 import { accessText } from '@topomare/rockexplorer/climbing/access-text'
 import { ApproachFacts, approachKeys, Directions, FromParking, GettingThere, Restrictions } from './getting-there'
-import { Crumbs, Group, Mark, Name } from './entries'
+import { Crumbs, Mark, Name } from './entries'
+import { Here } from './here'
+import { asksForClimbs, filters } from './filters'
 
 const safe = (url?: string) => url && /^https?:\/\//i.test(url) ? url : undefined
 const metres = (n?: number) => n != null ? n + ' m' : undefined
@@ -103,6 +105,8 @@ export function Detail({ ctx, item, showMap }: { ctx: Context; item: Item; showM
       {may('rockdev.topo.draw') && ['BOULDER','CLIFF'].includes(kind) && <Button icon={<PenTool />}
         onClick={() => navigate('draw',{selected:id})}>{t('Draw topo','Desenhar croqui')}</Button>}
     </div>
+    {['REGION','AREA','SECTOR'].includes(kind) && asksForClimbs(filters(ctx.params)) && ctx.params.get('within') !== id &&
+      <Button onClick={() => navigate('explore',{within:id,show:'climbs',selected:null,view:'list',offset:null})}>{t('Show matching climbs here','Mostrar escaladas correspondentes')}</Button>}
     <Restrictions ctx={ctx} item={item} />
     {!!details.obsolete && <Alert tone="warning" title={t('Awaiting an update','A aguardar atualização')} />}
     {!!details.verification?.unverified.length && <Alert tone="warning" title={t('Unverified information','Informação por confirmar')}
@@ -120,7 +124,7 @@ export function Detail({ ctx, item, showMap }: { ctx: Context; item: Item; showM
     {walk && <Directions ctx={ctx} legs={walk.legs} />}
     {kind === 'PARKING' && <FromParking ctx={ctx} item={item} />}
     <GettingThere key={'access-' + id} ctx={ctx} item={item} />
-    <Group entries={children.filter(child => !paths.has(child.id))} ctx={ctx} title={kind === 'ROUTE' ? t('Pitches','Largos') : t('Here','Neste local')} />
+    <Here key={'here-' + id} ctx={ctx} item={item} entries={children.filter(child => !paths.has(child.id))} />
     {(children.length > 0 || item.hasChildren) && <Button onClick={() => navigate('explore',{within:id,selected:null,view:'list',offset:null})}>
       {t('Search within','Pesquisar neste local')}</Button>}
     <section><h3>{t('Sources','Fontes')}</h3>

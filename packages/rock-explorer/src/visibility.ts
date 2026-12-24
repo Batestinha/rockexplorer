@@ -5,6 +5,8 @@ import type { Context } from '@rock/contract'
 export function browsePath(endpoint: 'items' | 'map', query: URLSearchParams, access: Context['access']) {
   const request = new URLSearchParams(query)
   request.set('hideEmptyBoulders', String(!access.development))
+  // Places made only to hold an unplaced climb say nothing about where it is. A record's own page still lists what it holds.
+  if (endpoint === 'items' && !request.has('related')) request.set('browse', 'true')
   return '/v1/explorer/' + endpoint + '?' + request
 }
 

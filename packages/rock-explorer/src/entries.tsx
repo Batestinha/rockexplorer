@@ -1,8 +1,8 @@
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { Button } from '@topomare/ui'
 import { Building2, ChevronRight, CircleParking, Footprints, HelpCircle, MapPin, Mountain, MountainSnow, Route, Shapes, Trees, Waypoints } from 'lucide-react'
 import type { Context } from '@rock/contract'
-import { ancestors, grade, label, marked, unlocated, type Entry, type Item, type Translate } from './records'
+import { ancestors, grade, label, marked, placeUnknown, placeUnknownLabel, unlocated, type Entry, type Item, type Translate } from './records'
 import { givenApproachName } from '@topomare/rockexplorer/climbing/approach-name'
 import { Cover } from './gallery'
 
@@ -31,6 +31,7 @@ export function Name({ entry, t }: { entry: Entry; t: Translate }) {
 
 export function Crumbs({ item, ctx }: { item: Item; ctx: Context }) {
   const path = ancestors(item)
+  if (placeUnknown(item)) return <small>{placeUnknownLabel(ctx.t)}</small>
   if (!path.length) return null
   return <nav className="rx-crumbs" aria-label={ctx.t('Hierarchy','Hierarquia')}>
     {path.map(part => <button key={part.id} type="button" onClick={() => ctx.navigate('explore', { selected: part.id })}>
@@ -41,8 +42,8 @@ export function Crumbs({ item, ctx }: { item: Item; ctx: Context }) {
   </nav>
 }
 
-export function Row({ entry, ctx, onChoose, active = false }: {
-  entry: Item | Entry; ctx: Context; onChoose: () => void; active?: boolean
+export function Row({ entry, ctx, onChoose, active = false, note }: {
+  entry: Item | Entry; ctx: Context; onChoose: () => void; active?: boolean; note?: string | undefined
 }) {
   const { t } = ctx
   const item = 'details' in entry ? entry : null
@@ -57,8 +58,10 @@ export function Row({ entry, ctx, onChoose, active = false }: {
     <span className="rx-entry">
       <strong><Name entry={entry} t={t} /></strong>
       <small>{label(t,entry.kind)}{parent && <> · <Name entry={parent} t={t} />{marked(entry,'climb','rockId') && <Mark t={t} />}</>}
+        {item && !parent && placeUnknown(item) && <> · {placeUnknownLabel(t)}</>}
         {(item ? unlocated(item) : entry.located === false) && <> · {t('Unlocated','Por localizar')}</>}
         {item?.details.approximate && (item.geometry || item.extent) && <> · {t('Approximate','Aproximado')}</>}
+        {note && <> · {note}</>}
       </small>
     </span>
     {difficulty && <strong className="rx-grade">{difficulty}{marked(entry,'grade') && <Mark t={t} />}</strong>}
@@ -66,14 +69,16 @@ export function Row({ entry, ctx, onChoose, active = false }: {
   </button>
 }
 
-export function Group({ entries, ctx, title }: { entries: Entry[]; ctx: Context; title: string }) {
+export function Group({ entries, ctx, title, sort, note }: {
+  entries: Entry[]; ctx: Context; title: string; sort?: ReactNode; note?: (entry: Entry) => string | undefined
+}) {
   const [limit, setLimit] = useState(20)
   if (!entries.length) return null
   return <section>
-    <h3>{title} <small>{entries.length.toLocaleString(ctx.lang)}</small></h3>
+    <div className="rx-heading"><h3>{title} <small>{entries.length.toLocaleString(ctx.lang)}</small></h3>{sort}</div>
     <ul className="rx-group">
       {entries.slice(0,limit).map(entry => <li key={entry.id}>
-        <Row entry={entry} ctx={ctx} onChoose={() => ctx.navigate('explore', { selected: entry.id })} />
+        <Row entry={entry} ctx={ctx} note={note?.(entry)} onChoose={() => ctx.navigate('explore', { selected: entry.id })} />
       </li>)}
     </ul>
     {entries.length > limit && <Button fullWidth onClick={() => setLimit(n => n + 40)}>{ctx.t('Show more','Mostrar mais')}</Button>}

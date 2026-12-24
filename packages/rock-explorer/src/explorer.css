@@ -72,7 +72,7 @@
 .rx-meta { flex:none; min-height:48px; padding:6px 10px }
 .rx-meta strong,.rx-caption strong { flex:1; white-space:nowrap; text-overflow:ellipsis; overflow:hidden }
 .rx-scroll { flex:1; min-height:0; overflow:auto; overscroll-behavior:contain; padding:14px; scroll-padding-block:12px }
-.rx-scroll > ul { max-width:62rem; margin-inline:auto }
+.rx-scroll > :is(ul,.rx-opening,.rx-hint) { max-width:62rem; margin-inline:auto }
 .rx-pages { justify-content:center; gap:18px; border-bottom:none; border-top:1px solid var(--ui-divider); font-variant-numeric:tabular-nums }
 .rx-group,.rx-cards,.rx-gallery,.rx-detail :is(h2,h3,p) { margin:0; padding:0; list-style:none }
 .rx-group,.rx-cards li,.rx-gallery {
@@ -199,3 +199,13 @@
 .rx-layers legend { font-weight:650; margin-bottom:4px }
 .rx-layers label { min-height:44px }
 .rx-layers small { display:block; font-size:var(--ui-text-caption); color:var(--ui-dim-fg) }
+.rx-heading { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:8px }
+.rx-detail .rx-heading h3 { margin:0 }
+.rx-sort { display:flex; align-items:center; gap:8px; font-size:var(--ui-text-caption); color:var(--ui-dim-fg) }
+.rx-sort select { min-height:44px; padding:6px 9px; color:var(--ui-window-fg); background:var(--ui-view-bg); border:1px solid var(--ui-frame); border-radius:var(--adw-radius-xs); font:inherit }
+.rx-opening { display:grid; grid-template-columns:minmax(0,1fr); gap:8px }
+.rx-opening + .rx-opening { margin-top:20px }
+.rx-opening h3 { margin:0; padding:0 4px; font-size:var(--ui-text-heading); font-weight:650 }
+.rx-scroll > .rx-hint { margin-block:0 10px; padding:0 4px; font-size:var(--ui-text-caption); color:var(--ui-dim-fg) }
+.rx-hint button { padding:0; border:0; background:none; font:inherit; color:var(--ui-accent-ink); text-decoration:underline }
+.rx-results .rx-group + .rx-group { margin-top:10px }

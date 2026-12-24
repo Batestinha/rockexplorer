@@ -23,3 +23,10 @@ test('boulder visibility follows problems, never development stage',()=>{
     assert.equal(matchesProblemFilter({kind:'SECTOR',lifecycle,hasProblems:false}),true)
   }
 })
+
+test('browsing leaves machine-made places out of lists, never off a record\'s own page or the map',()=>{
+  const browse=(endpoint,query)=>new URL(browsePath(endpoint,new URLSearchParams(query),{development:true}),'https://test.invalid').searchParams.get('browse')
+  assert.equal(browse('items',{mode:'TREE'}),'true')
+  assert.equal(browse('items',{related:'sector'}),null)
+  assert.equal(browse('map',{mode:'FLAT'}),null)
+})

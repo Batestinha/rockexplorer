@@ -1,6 +1,6 @@
 const { test } = process.env.VITEST ? await import('vitest') : await import('node:test')
 import assert from 'node:assert/strict'
-import { accessSections, orderWalks, readableLegs, shownMetres } from '../src/access.ts'
+import {credibleSeconds, accessSections, orderWalks, readableLegs, shownMetres } from '../src/access.ts'
 
 const parking = (id, sectorIds, name = id) => ({ id, kind: 'PARKING', name, sectorIds })
 const walk = (id, sectorId, parkingId, extra = {}) => ({ id, kind: 'APPROACH', name: id, sectorId, parkingId, ...extra })
@@ -37,4 +37,12 @@ test('short bends join the step before; uncertain sections stay and no distance 
   const steps = readableLegs(legs)
   assert.deepEqual(steps.map(l => [l.instruction, l.metres]), [['ESTIMATED', 4], ['FOLLOW', 582], ['RIGHT', 299], ['UNVERIFIED', 9], ['LEFT', 12]])
   assert.equal(legs[1].metres, 554)
+})
+
+test('a computed time no walker could match is left out',()=>{
+  assert.equal(credibleSeconds(24480,1318),null)
+  assert.equal(credibleSeconds(4020,1314),4020)
+  assert.equal(credibleSeconds(45,5),45)
+  assert.equal(credibleSeconds(900,null),900)
+  assert.equal(credibleSeconds(undefined,100),null)
 })

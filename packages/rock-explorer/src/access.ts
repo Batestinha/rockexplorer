@@ -53,6 +53,11 @@ export function accessSections(entries: AccessRecord[], places: Place[], split: 
   return rest.length ? [...sections, { place: null, ...parkFirst(rest, measure, () => true) }] : sections
 }
 
+/** A computed time can be badly wrong where the terrain model meets a cliff edge: one 1.3 km walk came out at 408 minutes.
+ * Slower than 6 seconds a metre (0.6 km/h) is not a walking pace, so no time is better than that one. */
+export function credibleSeconds(seconds: number | null | undefined, metres: number | null) {
+  return seconds != null && !(metres && seconds > 60 && seconds / metres > 6) ? seconds : null
+}
 export function shownMetres(metres: number) {
   return metres >= 1000 ? { value: Math.round(metres / 100) / 10, unit: 'km' } : { value: metres < 50 ? Math.round(metres) : Math.round(metres / 10) * 10, unit: 'm' }
 }

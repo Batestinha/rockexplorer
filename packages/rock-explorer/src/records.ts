@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { Context } from '@rock/contract'
+import { isMachinePlace, placeNotKnown, type ChildFacts } from '@topomare/rockexplorer/climbing/explorer-browse'
 
 export type Translate = Context['t']
 export type Point = [number, number]
@@ -72,6 +73,8 @@ interface Facts {
   preferred?: boolean
   sectorName?: string
   parkingName?: string
+  matches?: number
+  childFacts?: Record<string, ChildFacts>
   accessPlaces?: Array<{ id: string; kind: string; name: string }>
   accessNotices?: Array<{ placeId: string; placeName: string; text: string; unverified?: boolean }>
   connectorRanges?: unknown[]
@@ -130,7 +133,7 @@ export interface Item extends Entry {
     credits: Array<{ label: string; url?: string }>
   }
 }
-export interface PageData { items: Item[]; total: number; offset: number; limit: number; unlocated: number }
+export interface PageData { items: Item[]; total: number; offset: number; limit: number; unlocated: number; matches?: number; unplaced?: number }
 
 export const kinds = {
   REGION: ['Region','Região'], AREA: ['Area','Zona'], SECTOR: ['Sector','Setor'],
@@ -174,7 +177,10 @@ export function grade(item: Item) {
   return value && gradeSystem && !['UNSPECIFIED','Font'].includes(gradeSystem) ? gradeSystem + ' ' + value : value
 }
 export const isClimb = (kind: string) => ['PROBLEM','ROUTE','PITCH'].includes(kind)
-export const ancestors = (item: Item) => (item.view?.ancestors ?? item.path ?? []).filter(entry => entry.id !== item.id)
+/** Machine-made places are never shown as where something is. */
+export const ancestors = (item: Item) => (item.view?.ancestors ?? item.path ?? []).filter(entry => entry.id !== item.id && !isMachinePlace(entry))
+export const placeUnknown = (item: Item) => placeNotKnown({ ...item, path: item.view?.ancestors ?? item.path ?? [] })
+export const placeUnknownLabel = (t: Translate) => t('Place not known yet','Local ainda desconhecido')
 export function marked(entry: Entry, field: string, key?: string) {
   const facts = 'details' in entry ? (entry as Item).details : undefined
   return (field === 'name' && facts?.unverifiedName) || (entry.verification ?? facts?.verification)?.unverified
