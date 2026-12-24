@@ -3,7 +3,7 @@ import type { Item, Media } from './records'
 type Point = [number, number]
 export interface Panel { x: number; y: number; width: number; height: number }
 export interface Sheet { width: number; height: number; panels: Panel[] }
-export type Slide = Media & { crop?: Panel; inspect?: boolean; cleaned?: boolean }
+export type Slide = Media & { crop?: Panel; inspect?: boolean; cleaned?: boolean; rock?: string | null; pages?: number[] }
 
 const hash = (value?: string | null) => !!value && /^[a-f0-9]{64}$/i.test(value)
 function prepared(m: Media) {
@@ -12,7 +12,82 @@ function prepared(m: Media) {
     && (p.outcome === 'CLEANED' || p.outcome === 'ALREADY_CLEAN')
 }
 
+export const guidePlace = (item: Item) => ['SECTOR','AREA','REGION'].includes(item.kind)
+
 export function photos(item: Item, failed = new Set<string>()): Slide[] {
+  return guidePlace(item) ? guideAlbum(item, [], failed) : standardPhotos(item,failed)
+}
+
+// Rebuild the legend from the current authorized publication. Page crops carry
+// only the precise climb and number bindings, never a cached name or grade.
+export function guideAlbum(item: Item, rows: Item[], failed = new Set<string>()): Slide[] {
+  const available = new Map(item.media.filter(m=>m.status==='READY' && hash(m.sha256)).map(m=>[m.sha256!,m]))
+  const visuals = item.details.guideVisuals ?? []
+  const hidden = new Set(visuals.map(v=>v.sha))
+  const joined = new Set<string>()
+  const maps = new Map<string,Slide>()
+  const panels: Slide[] = []
+  const covered = new Set<string>()
+  const parents = new Map(rows.map(row=>[row.id,row.parentId]))
+  const arranged = visuals.slice().sort((a,b)=>
+    item.media.findIndex(m=>m.sha256===a.inputs[0])-item.media.findIndex(m=>m.sha256===b.inputs[0]) ||
+    (a.kind==='panel' && b.kind==='panel' ? a.index-b.index : 0))
+  for (const v of arranged) {
+    const asset=available.get(v.sha), source=available.get(v.inputs[0])
+    if (!source || !v.inputs.every(h=>available.has(h))) continue
+    if (v.kind==='spread') {
+      if (!asset || failed.has(v.sha) || source.kind!=='SOURCE_MAP') continue
+      v.maps.forEach(id=>joined.add(id))
+      maps.set(v.sha,{...asset,kind:'SOURCE_MAP',pages:v.pages,
+        source:source.source ?? {page:v.pages[0]}})
+      continue
+    }
+    const pub=source.publication
+    if (!pub || pub.originalSha256!==v.original || pub.revisionId!==source.revisionId || pub.imageSha256!==source.sha256) continue
+    for (const h of [v.inputs[0],v.original,pub.photoSha256]) if (h) hidden.add(h)
+    if (!asset || failed.has(v.sha)) continue
+    const routes=v.links.flatMap(link=>{
+      const r=pub.routes.find(r=>r.climbId===link.id && r.number===link.number)
+      return r ? [{...r,start:[link.x,link.y] as [number,number]}] : []
+    })
+    if (!routes.length || routes.length!==v.links.length) continue
+    const rocks=new Set(routes.map(r=>parents.get(r.climbId)))
+    v.duplicates?.forEach(h=>covered.add(h))
+    panels.push({...asset,kind:'TOPO',rock:rocks.size===1 ? parents.get(routes[0].climbId) ?? null : null,
+      publication:{...pub,imageSha256:v.sha,routes},...(source.presentation ? {presentation:source.presentation} : {})})
+  }
+  for (const m of available.values()) {
+    if (m.kind!=='SOURCE_MAP' || failed.has(m.sha256!)) continue
+    const id=m.source?.mapId ?? m.id
+    if (!joined.has(id) && (!maps.has(id) || m.source?.role==='FIGURE')) maps.set(id,m)
+  }
+  const frames: Slide[]=[]
+  const seen=new Set<string>()
+  function add(m: Slide) {
+    if (!seen.has(m.sha256!)) { frames.push(m); seen.add(m.sha256!) }
+  }
+  for (const m of [...maps.values()].sort((a,b)=>(a.source?.order??0)-(b.source?.order??0))) add(m)
+  const show=(m:Slide)=>m.kind!=='SOURCE_MAP' && !hidden.has(m.sha256!) && !covered.has(m.sha256!)
+    && !hidden.has(m.publication?.originalSha256 ?? m.imageView?.originalSha256 ?? '')
+  for (const m of standardPhotos(item,failed).filter(show)) add(m)
+  const byRock=new Map<string,Slide[]>()
+  for (const row of rows) {
+    if (row.parentId!==item.id || !['BOULDER','CLIFF'].includes(row.kind)) continue
+    byRock.set(row.id,standardPhotos(row,failed).filter(show).map(m=>({...m,rock:row.id})))
+  }
+  const flush=(id:string)=>{
+    byRock.get(id)?.forEach(add)
+    byRock.delete(id)
+  }
+  panels.forEach((frame,i)=>{
+    add(frame)
+    if (frame.rock && panels[i+1]?.rock!==frame.rock) flush(frame.rock)
+  })
+  for (const key of byRock.keys()) flush(key)
+  return frames
+}
+
+function standardPhotos(item: Item, failed: Set<string>): Slide[] {
   const ready = item.media.filter(m => m.status === 'READY' && hash(m.sha256) && !failed.has(m.sha256!)
     && (m.kind !== 'TOPO' || Boolean(m.publication && m.publication.imageSha256 === m.sha256 &&
       m.publication.revisionId === m.revisionId)))

@@ -32,7 +32,7 @@ export interface Media {
   documentaryPhoto?: unknown
   imageView?: { role: 'ORIGINAL' | 'CLEANED' | 'PROCESSED'; originalSha256: string; processing: string }
   preparation?: { originalSha256: string; outputSha256: string; outcome: string }
-  source?: { page: number; printedPage?: number }
+  source?: { page: number; printedPage?: number; role?: string; mapId?: string; order?: number }
   publication?: {
     imageSha256: string
     originalSha256?: string
@@ -58,6 +58,11 @@ interface Facts {
   veryRough?: boolean
   sketch?: boolean
   mediaOrder?: string[]
+  guideVisuals?: Array<{ sha: string; inputs: string[] } & (
+    { kind: 'spread'; maps: string[]; pages: number[] } |
+    { kind: 'panel'; original: string; index: number; duplicates?: string[]
+      links: {id: string; number: number; x: number; y: number}[] }
+  )>
   horizontalUncertaintyMetres?: number
   lengthMetres?: number
   pitchCount?: number

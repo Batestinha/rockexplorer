@@ -76,3 +76,25 @@ test('a boulder can use a cleaned child panel while preserving separate climbs a
   assert.deepEqual(preferPanels([older,panel,render,map]),[panel,render,map])
   assert.deepEqual(preferPanels([older,render,map]),[older,render,map])
 })
+
+test('sector uses only the authorized spread, individual climbs and distinct rock views',async()=>{
+  const {guideAlbum}=await import('../src/album.ts')
+  const pic=(id,c)=>({...original,id,sha256:c.repeat(64)})
+  const map=(n,c,role='PAGE')=>({...pic(n+role,c),kind:'SOURCE_MAP',source:{role,page:n,mapId:String(n)}})
+  const visuals=[{kind:'spread',maps:['1','2'],pages:[1,2],inputs:[map(1,'d').sha256,map(2,'e').sha256],sha:pic('spread','f').sha256},
+    {kind:'panel',original:raw,inputs:[published],sha:pic('panel','1').sha256,index:1,
+      duplicates:[pic('dup','2').sha256],links:[{id:'one',number:1,x:25,y:17}]}]
+  const sector={id:'s',kind:'SECTOR',details:{guideVisuals:visuals},media:[original,render,map(1,'d'),map(2,'e'),map(1,'3','FIGURE'),
+    map(3,'4'),map(3,'5','FIGURE'),pic('spread','f'),pic('panel','1')]}
+  const rows=[{id:'one',parentId:'b',kind:'PROBLEM'},{id:'b',parentId:'s',kind:'BOULDER',details:{},
+    media:[pic('dup','2'),pic('other-view','6'),original,render]}]
+  const slides=guideAlbum(sector,rows)
+  assert.deepEqual(slides.map(s=>s.id),['spread','3FIGURE','panel','other-view'])
+  assert.deepEqual(slides[2].publication.routes,[{climbId:'one',number:1,start:[25,17]}])
+  assert.equal(slides[2].rock,'b')
+  assert.deepEqual(guideAlbum(sector,rows,new Set(['f'.repeat(64)])).filter(s=>s.kind==='SOURCE_MAP').map(s=>s.id),
+    ['1FIGURE','2PAGE','3FIGURE'])
+  const empty={...sector,media:[],details:{}}
+  assert.deepEqual(guideAlbum(empty,[]),[])
+  assert.deepEqual(guideAlbum(empty,rows).filter(s=>s.kind==='SOURCE_MAP'),[])
+})
