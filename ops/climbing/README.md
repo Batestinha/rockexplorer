@@ -72,3 +72,28 @@ the optional `sourceAccess` and `unmapped` fields before applying it.
 explicitly reviewed public-facility entries through the owner's contribution
 resolver. Preview first and retain the exact manifest hash and receipts. See
 `docs/climbing-facilities.md`; no live directory scraping runs in the service.
+
+### Reviewed guide index
+
+The offline guide-index.mjs command accepts rocksuite.reviewed-guide-index.v1
+for an explicitly reviewed initial index. It uses the owner's existing
+source projection and change feed. This is a separate, intentionally partial
+record set for the catalog. It never writes completion receipts for a v2
+delivery. The unit is a named climb with a grade, source and resolved sector
+or physical parent. Photos, line, location, access and maps remain pending.
+An overview or parking point cannot locate a rock. Existing parents require
+exact revision checks. No replacement, alias adoption on existing records or
+incidental existing edits are allowed. A single conflicting revision aborts
+the transaction. Replays check the owner change history.
+
+Run with node --input-type=module from the packaged owner working directory
+using the script on standard input, with /packet mounted read-only and
+EXPECTED_MANIFEST set to the SHA-256 of draft.json. The latter binds
+records.json. GUIDE_ACTION=validate checks the envelope and individual
+records without credentials. GUIDE_ACTION=rehearse additionally checks the
+graph and rolls the entire transaction back against the isolated QA copy.
+GUIDE_ACTION=publish needs the owner connection, Platform verification
+configuration and the matching queued Platform approval in authorization.json.
+Only mount files from a sealed, rehearsed delivery after checking the publisher
+outbox for the exact queued digest and rechecking source revisions. Never
+include credentials or library content in source control.

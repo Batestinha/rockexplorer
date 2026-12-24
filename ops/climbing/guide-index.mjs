@@ -1,0 +1,152 @@
+// Operator entry point for an exact, reviewed guide index. Run in the pinned climbing API
+// runtime. The QA runner has a separate network, no credentials and no commit option.
+import {readFileSync as read} from 'node:fs'
+import {createHash} from 'node:crypto'
+import assert from 'node:assert/strict'
+import pg from 'pg'
+import {ClimbingStore} from './services/climbing-api/dist/store.js'
+import {PlatformSourceApproval} from './services/climbing-api/dist/source-authorization.js'
+import {ClimbingRecordSchema,assertClimbingGraph} from './dist/climbing/model.js'
+import {ContributionSchema} from './dist/climbing/record-state.js'
+import {z} from 'zod'
+const sha=value=>createHash("sha256").update(value).digest("hex")
+const bytes=read('/packet/draft.json'), raw=read('/packet/records.json')
+const plan=JSON.parse(bytes), inputs=JSON.parse(raw)
+const hash=sha(bytes), uuid=z.string().uuid(), hex=z.string().regex(/^[0-9a-f]{64}$/)
+assert.equal(plan.contract,'rocksuite.reviewed-guide-index.v1')
+assert.equal(plan.recordsSha256,sha(raw))
+assert.equal(hash,process.env.EXPECTED_MANIFEST)
+assert.equal(plan.climbs.length+plan.held,plan.inventory)
+const mutation=uuid.parse(plan.idempotencyKey)
+const expected=new Map([...plan.places,...plan.climbs].map(row=>[uuid.parse(row.id),row]))
+assert.equal(expected.size,plan.places.length+plan.climbs.length)
+assert(inputs.length>0&&inputs.length<=9000)
+const ids=new Set(), parents=new Set(), keys=new Set()
+for (const input of inputs){
+  const {id,contribution:c}=input
+  assert.deepEqual(input,{id,contribution:c,aliases:[]})
+  const ref=expected.get(id)
+  assert(ref&&!ref.rev&&!ids.has(id))
+  ids.add(id)
+  assert.equal(c.key,'guide_index:'+id)
+  assert.deepEqual(Object.keys(c).sort(),['claimIds','fields','key','revision','withdrawn'])
+  assert.equal(c.revision,1)
+  assert.equal(c.withdrawn,false)
+  const f=c.fields
+  assert.deepEqual(ContributionSchema.parse(c),c)
+  assert.deepEqual(ClimbingRecordSchema.parse({id,revision:1,...f}),{id,revision:1,...f})
+  assert.deepEqual(Object.keys(f).sort(),[
+    'kind','name','parentId','description','visibility','stage','generated','spatial','sectorId','sectorIds',
+    'parkingId','segmentIds','line','sources','media','characteristics','establishment','grade',
+    ...(ref.key?['climb']:[])].sort())
+  assert.equal(f.name,ref.name)
+  assert.equal(f.kind,ref.kind)
+  assert.equal(f.stage,'DEVELOPMENT_STARTED')
+  assert(!f.generated&&f.visibility==='PUBLIC'&&f.sources.length>0&&f.name)
+  for(const s of f.sources){
+    uuid.parse(s.sourceId)
+    if(s.url)assert(/^https:\/\/(www\.)?cabodaroca\.pt\//.test(s.url))
+  }
+  assert(!f.media.length&&!f.line&&!f.establishment.length&&!f.description&&!f.characteristics.length)
+  assert(!f.spatial.footprint&&!f.spatial.measurement)
+  assert(!f.spatial.point||(['SECTOR','BOULDER'].includes(f.kind)&&f.spatial.precision==='APPROXIMATE'&&c.claimIds.includes(plan.mapSha256)))
+  assert.deepEqual(f.spatial.point?.coordinates??null,ref.gps??null)
+  if(ref.key){
+    assert(['PROBLEM','ROUTE'].includes(f.kind)&&!keys.has(ref.key))
+    keys.add(ref.key)
+    assert.equal(f.parentId,ref.rock??ref.sector)
+    assert.deepEqual(c.claimIds,[hex.parse(ref.evidence)])
+    hex.parse(ref.sha256)
+    assert.deepEqual(f.grade,{system:ref.grade[0],value:ref.grade[1]})
+    assert.equal(f.sources.length,1)
+    assert.equal(f.sources[0].guide,ref.book)
+    assert.equal(f.sources[0].url,ref.url)
+    assert.equal(f.climb.sectorId,ref.sector)
+    assert.equal(f.climb.rockId,ref.rock)
+    assert(!f.climb.omissions.length&&!f.climb.drawings.length&&f.climb.locationHint)
+    assert.deepEqual(f.climb.processing.map(p=>[p.element,p.status]),
+      ['location','photograph','line','access','container_maps'].map(e=>[e,'PENDING']))
+    let parent=f.parentId
+    while(parent){
+      assert(!parents.has(id))
+      if(parents.has(parent))break
+      parents.add(parent)
+      parent=expected.get(parent).parent
+    }
+  }else{
+    assert(['REGION','AREA','SECTOR','BOULDER'].includes(f.kind))
+    assert.equal(f.parentId,ref.parent)
+    assert(!f.grade&&!f.climb)
+  }
+}
+assert.equal(keys.size,plan.climbs.length)
+for(const place of plan.places)assert(parents.has(place.id)&&(!!place.rev!==ids.has(place.id)))
+console.log(JSON.stringify({validated:ids.size,climbs:keys.size,referenced:expected.size-ids.size,sha256:hash}))
+const action=process.env.GUIDE_ACTION
+assert(['validate','rehearse','publish'].includes(action))
+if(action==='validate')process.exit(0)
+const live=action==='publish'
+const secret=name=>read(process.env[name],'utf8').trim()
+const config=live?{connectionString:secret('CLIMBING_DATABASE_URL_FILE')}:
+ {host:'native-guides-db-1224',user:'postgres',database:'postgres'}
+const pool=new pg.Pool({...config,connectionTimeoutMillis:5000,max:1,options:'-c jit=off -c enable_seqscan=off -c enable_hashjoin=off -c enable_mergejoin=off -c lock_timeout=1500 -c statement_timeout=30000'})
+const store=new ClimbingStore(pool)
+const verify=async()=>{
+  if(!live)return {id:'qa:guide-index',decisionId:mutation}
+  const a=JSON.parse(read('/packet/authorization.json'))
+  assert.equal(a.contract,'platform.approved-delivery.v1')
+  assert.equal(a.applicationKey,'climbing-ingest')
+  assert.equal(a.destination,'rockdb')
+  assert.equal(a.payloadSha256,hash)
+  assert.equal(a.idempotencyKey,mutation)
+  const service=new PlatformSourceApproval(process.env.CLIMBING_PLATFORM_ORIGIN,secret('CLIMBING_PLATFORM_TOKEN_FILE'))
+  const check=await service.verifyReference('rockingest',{authorizationId:uuid.parse(a.id),
+      approvingUserId:uuid.parse(a.approvingUserId),idempotencyKey:mutation,payloadSha256:hash})
+  return {id:'service:rockingest',decisionId:check.authorizationId}
+}
+const actor=await verify()
+const db=await pool.connect()
+try{
+ await db.query("BEGIN")
+ await db.query("SELECT pg_advisory_xact_lock(hashtextextended('climbing:write',0))")
+ const active=await db.query('SELECT active FROM climbing.contract_activation WHERE version=2')
+ assert(active.rows[0]?.active)
+ const prior=await db.query('SELECT record_id,decision_id,actor FROM climbing.changes WHERE mutation_id=$1',[mutation])
+ if(prior.rows.length){
+   assert.equal(prior.rows.length,ids.size)
+   assert.equal(new Set(prior.rows.map(r=>r.record_id)).size,ids.size)
+   for(const row of prior.rows)assert(ids.has(row.record_id)&&row.decision_id===actor.decisionId&&row.actor===actor.id)
+   console.log(JSON.stringify({replayed:true,mutation,count:prior.rows.length}))
+   await db.query("ROLLBACK")
+ }else{
+   const snap=await store.sourceSnapshot(db)
+   for(const id of ids)assert(!snap.states.has(id)&&!snap.aliases.has(id),'New identity collides')
+   for(const ref of plan.places.filter(p=>p.rev)){
+     const r=snap.states.get(ref.id)?.record
+     assert(r&&r.revision===ref.rev&&r.kind===ref.kind&&r.name===ref.name&&r.stage!=='ARCHIVED'&&r.parentId===ref.parent)
+   }
+   const all=[...snap.states.values()].map(s=>s.record)
+   assertClimbingGraph([...all,...inputs.map(x=>({id:x.id,revision:1,...x.contribution.fields}))])
+   console.log('graph validated',all.length)
+   // Each chunk carries parents before children and the whole index shares one transaction.
+   for(let pos=0;pos<inputs.length;pos+=4800){
+     await store.projectSources(db,actor,mutation,inputs.slice(pos,pos+4800),pos?undefined:snap)
+     console.log('projected',Math.min(pos+4800,inputs.length))
+   }
+   await db.query('SET CONSTRAINTS ALL IMMEDIATE')
+   const result=await db.query('SELECT record_id,revision,state->\'record\' AS record FROM climbing.changes WHERE mutation_id=$1',[mutation])
+   console.log('changed',result.rowCount,'outside',[...result.rows.filter(r=>!ids.has(r.record_id))].length)
+   assert.equal(result.rowCount,ids.size)
+   assert.equal(new Set(result.rows.map(r=>r.record_id)).size,ids.size)
+   for(const {record_id:id,revision,record} of result.rows){
+     const x=expected.get(id)
+     assert(ids.has(id)&&Number(revision)===1&&record.stage!=='ARCHIVED')
+     assert.equal(record.name,x.name)
+     assert.equal(record.parentId,x.key?x.rock??x.sector:x.parent)
+     if(x.key)assert(record.grade?.value&&record.climb.processing.length===5)
+   }
+   assert.deepEqual(await verify(),actor)
+   await db.query(live?'COMMIT':'ROLLBACK')
+   console.log(JSON.stringify({committed:live,mutation,hash,count:result.rowCount}))
+ }
+}finally{await db.query('ROLLBACK').catch(()=>{});db.release();await pool.end()}
