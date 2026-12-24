@@ -97,15 +97,19 @@ export function approachExposure(points:readonly ApproachElevationPoint[],beside
 export const approachSafetyStars=(exposure:ApproachExposureRating):1|2|3|undefined=>exposure==='LOW'?3:exposure==='MODERATE'?2:exposure==='HIGH'?1:undefined;
 
 /** Tobler's hiking function (1993): speed = 6·e^(−3.5·|slope + 0.05|) km/h. The walking time over the profile ranks
- * approaches; exposure adds a caution penalty so a short exposed walk does not beat a safe one by seconds. */
+ * approaches; exposure adds a caution penalty so a short exposed walk does not beat a safe one by seconds.
+ *
+ * The function is for walking slopes. Past about 70 % its exponential runs away: a terrain step on a cliff edge would take
+ * hours. There a step takes at most its flat time plus the scrambling pace of a vertical passage, 1 min per 5 m of height. */
+export const STEEP_SECONDS_PER_VERTICAL_METRE=12;
 export const TOBLER_EXPOSURE_PENALTY:Readonly<Record<ApproachExposureRating,number>>={LOW:1,UNKNOWN:1,MODERATE:1.15,HIGH:1.5};
 export function toblerSeconds(points:readonly ApproachElevationPoint[],heights:readonly (number|null)[]):number|null{
   if(points.length<2||points.length!==heights.length||heights.some(h=>h===null||!Number.isFinite(h)))return null;
   let seconds=0;
   for(let i=1;i<points.length;i++){
     const run=points[i]!.distanceMetres-points[i-1]!.distanceMetres;if(run<=0)continue;
-    const slope=(heights[i]!-heights[i-1]!)/run,kmh=6*Math.exp(-3.5*Math.abs(slope+0.05));
-    seconds+=run/(kmh/3.6);
+    const rise=heights[i]!-heights[i-1]!,pace=(slope:number)=>3.6/(6*Math.exp(-3.5*Math.abs(slope+0.05)));
+    seconds+=Math.min(run*pace(rise/run),run*pace(0)+Math.abs(rise)*STEEP_SECONDS_PER_VERTICAL_METRE);
   }
   return seconds;
 }

@@ -27,4 +27,13 @@ describe('approach metrics from terrain (user 2026-11-19)',()=>{
     expect(toblerSeconds(walk,heights(15))!).toBeGreaterThan(flat);
     expect(toblerSeconds(walk,heights(0).map((h,i)=>i===3?null:h))).toBeNull();
   });
+  it('gives a cliff-steep step a scrambling pace instead of hours, and leaves walking slopes to Tobler',()=>{
+    const step=walk.slice(0,2),run=step[1]!.distanceMetres,over=(slope:number)=>toblerSeconds(step,[0,run*slope])!;
+    const tobler=(slope:number)=>run*3.6/(6*Math.exp(-3.5*Math.abs(slope+0.05)));
+    for(const slope of [-0.6,-0.3,0,0.3,0.6])expect(over(slope)).toBeCloseTo(tobler(slope),6);
+    // Acesso base do Espinhaço, 2026-12-24: 408 min for 1.3 km. A 30 m drop within 10 m is about 6 min, not 25 h.
+    expect(tobler(-3)).toBeGreaterThan(20*3600);expect(over(-3)/60).toBeCloseTo(6.1,0);
+    // Steeper never becomes quicker.
+    const times=Array.from({length:41},(_,i)=>over(i/10));expect(times.every((t,i)=>!i||t>times[i-1]!)).toBe(true);
+  });
 });

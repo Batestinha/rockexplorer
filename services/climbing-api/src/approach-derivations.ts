@@ -112,9 +112,10 @@ export async function planApproachDerivations(graph:ReadonlyMap<string,RecordSta
     try{
       const presented=approachPresentation(r,records);
       if(presented&&presented.coordinates.length>=2&&approachLength(presented.coordinates)>0){
-        const v2=approachExposureV2();
-        ({metrics,reused}=v2?await metricsV2For(r,records,presented.coordinates as ApproachCoordinate[],terrain,state.derivations?.approachMetrics,v2):
-          await metricsFor(presented.coordinates as ApproachCoordinate[],terrain,state.derivations?.approachMetrics));
+        // An approach named by an operator is measured again, also when its walk and terrain are unchanged.
+        const v2=approachExposureV2(),previous=only?.has(r.id)?undefined:state.derivations?.approachMetrics;
+        ({metrics,reused}=v2?await metricsV2For(r,records,presented.coordinates as ApproachCoordinate[],terrain,previous,v2):
+          await metricsFor(presented.coordinates as ApproachCoordinate[],terrain,previous));
       }
     }catch(e){if(e instanceof TerrainIncomplete)deferred.add(r.sectorId);error=(e instanceof Error?e.message:String(e)).slice(0,300);}
     const list=bySector.get(r.sectorId)??[];list.push({state,metrics});bySector.set(r.sectorId,list);

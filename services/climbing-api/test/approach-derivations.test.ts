@@ -71,6 +71,13 @@ describe('approach derivations (user 2026-11-19)',()=>{
     const second=terrain(),again=await planApproachDerivations(graph,second.sampler);
     expect(again.changed.size).toBe(0);expect(second.reads).toEqual({heights:0,slopes:0});expect(again.entries[0]).toMatchObject({reused:true});
   });
+  it('measures an approach again when an operator names it, and leaves the others alone',async()=>{
+    const {graph,approaches}=await withTerminals({line:[[-9.003,Y],[-9.0002,Y]]},{line:[[-9.002,Y],[-9.0002,Y]]});
+    apply(graph,(await planApproachDerivations(graph,terrain().sampler)).changed);
+    const again=terrain(0.3),plan=await planApproachDerivations(graph,again.sampler,new Set([approaches[0]!]));
+    expect(again.reads.heights).toBe(1);expect([...plan.changed.keys()]).toEqual([approaches[0]]);
+    expect(plan.changed.get(approaches[0]!)!.record.approachMetrics!.toblerSeconds!).toBeGreaterThan(derived(graph,approaches[0]!).approachMetrics!.toblerSeconds!);
+  });
   it('Praia da Aroeira: the walk that reaches another feature over an estimated connector is no candidate',async()=>{
     // "acesso Espigão" stops 44.8 m short (a dashed NO_ROUTE connector, beyond the 40 m straight step); the source ranked it first.
     const {graph,approaches}=await withTerminals({line:[[-9.003,Y],[-9.0002,Y]],preference:{preferred:false,tier:2}},
