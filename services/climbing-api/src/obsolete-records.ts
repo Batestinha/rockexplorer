@@ -31,13 +31,35 @@ const legacyOnly=(state:RecordState)=>{
 };
 const legacySources=(state:RecordState)=>[...new Set(state.contributions.filter(c=>!c.withdrawn).map(legacySourceId))].sort().slice(0,64);
 
+/** Guide indexes are projected directly by the owner. Unlike a climb_heads
+ * delivery, a guide climb references live parents without copying their fields.
+ * Follow the resolved hierarchy after corrections and merges on each pass. */
+export function guideContext(states:ReadonlyMap<string,RecordState>):Set<string>{
+  const ids=new Set<string>();
+  for(const [id,state] of states){
+    const r=state.record;
+    if(!['PROBLEM','ROUTE','PITCH'].includes(r.kind)||state.pendingCompletion||state.reviewHold||
+      r.stage==='ARCHIVED'||r.obsolete?.reason==='PRODUCER_UPDATE'||
+      !state.contributions.some(c=>!c.withdrawn&&c.key.startsWith('guide_index:')))continue;
+    let current:string|null=id;
+    while(current&&!ids.has(current)){
+      const node:RecordState|undefined=states.get(current);
+      if(!node||node.record.stage==='ARCHIVED'||node.pendingCompletion||node.reviewHold)break;
+      ids.add(current);
+      current=node.record.parentId;
+    }
+  }
+  return ids;
+}
+
 export type ObsoletePlanEntry={id:string;kind:string;name:string;change:'MARKED'|'CLEARED'|'SOURCES'};
 /** Which records the retired pipeline alone still holds, among those no current delivery uses (`used`: every record a
  * climb's latest UPSERT carried or referenced). People's own records are never obsolete; people's edits keep the mark. */
 export function planObsoleteRecords(states:ReadonlyMap<string,RecordState>,used:ReadonlySet<string>,now:string){
+  const guide=guideContext(states);
   const changed=new Map<string,RecordState>(),entries:ObsoletePlanEntry[]=[];
   for(const [id,state] of states){
-    const want=legacyOnly(state)&&!used.has(id),had=state.derivations?.obsolete;
+    const want=legacyOnly(state)&&!used.has(id)&&!guide.has(id),had=state.derivations?.obsolete;
     const sourceIds=want?legacySources(state):[];
     if(!want&&!had)continue;
     if(want&&had?.reason==='LEGACY_PIPELINE'&&canonicalValue(had.sourceIds)===canonicalValue(sourceIds))continue;
@@ -46,7 +68,10 @@ export function planObsoleteRecords(states:ReadonlyMap<string,RecordState>,used:
     const derivations={...rest,...(mark?{obsolete:mark}:{})};
     const {derivations:_old,...base}=state;
     const next:RecordState={...base,...(Object.keys(derivations).length?{derivations}:{})};
-    const resolved={...next,record:resolveRecordState(next)};
+    // A warning change must not re-materialize unrelated field defaults on older records.
+    const {obsolete:_oldMark,...record}=state.record;
+    const updated=resolveRecordState(next).obsolete;
+    const resolved={...next,record:{...record,...(updated?{obsolete:updated}:{})}};
     if(canonicalValue(resolved)===canonicalValue(state))continue;
     changed.set(id,{...resolved,record:{...resolved.record,revision:state.record.revision+1}});
     entries.push({id,kind:state.record.kind,name:state.record.name,change:!want?'CLEARED':had?'SOURCES':'MARKED'});

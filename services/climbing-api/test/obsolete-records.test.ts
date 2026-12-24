@@ -69,3 +69,21 @@ describe('obsolete records configuration and identities',()=>{
     }finally{vi.useRealTimers();}
   });
 });
+
+describe('guide index context',()=>{
+  it('uses the live ancestry only while a guide climb is present',()=>{
+    const parent=newSourceRecord(randomUUID(),legacy('SECTOR'));
+    const other=newSourceRecord(randomUUID(),legacy('SECTOR'));
+    const leaf=newSourceRecord(randomUUID(),legacy());
+    const key='guide_index:'+leaf.record.id;
+    const guide:RecordState={...leaf,record:{...leaf.record,kind:'PROBLEM',parentId:parent.record.id},
+      contributions:[{...legacy(),key}]};
+    const run=(s:RecordState)=>planObsoleteRecords(states(s,parent,other),new Set(),'2026-12-24T10:00:00.000Z').changed;
+    expect(run(guide).has(parent.record.id)).toBe(false);
+    expect(run(guide).has(other.record.id)).toBe(true);
+    expect(run({...guide,record:{...guide.record,parentId:other.record.id}}).has(parent.record.id)).toBe(true);
+    expect(run({...guide,record:{...guide.record,stage:'ARCHIVED'}}).has(parent.record.id)).toBe(true);
+    expect(run({...guide,contributions:guide.contributions.map(c=>({...c,withdrawn:true}))}).has(parent.record.id)).toBe(true);
+    expect(run({...guide,reviewHold:{requestId:randomUUID()}}).has(parent.record.id)).toBe(true);
+  });
+});
