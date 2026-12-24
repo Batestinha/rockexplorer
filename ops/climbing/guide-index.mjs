@@ -16,6 +16,10 @@ const physical=plan.reader==='atlas-physical-v1'
 const atlas=plan.reader==='atlas-paired-v1'||physical
 const slot=(id,n)=>id+'/'+n.normalize('NFKC').trim().toLowerCase().replace(/[’′]/gu,"'")
 const slots=new Set()
+// These rows are evidence for a new parent only. The CREATE grant never
+// changes a current problem. Moving one requires the separate owner review.
+const existing=plan.existingChildren??[]
+assert(Array.isArray(existing)&&existing.length<=1500&&(!existing.length||physical))
 const hash=sha(bytes), uuid=z.string().uuid(), hex=z.string().regex(/^[0-9a-f]{64}$/)
 assert.equal(plan.contract,'rocksuite.reviewed-guide-index.v1')
 assert.equal(plan.recordsSha256,sha(raw))
@@ -58,7 +62,13 @@ for (const input of inputs){
     assert.equal(f.sources[0].kind,'file')
     assert.deepEqual(c.claimIds,[hex.parse(ref.evidence)])
     const children=plan.climbs.filter(x=>x.rock===id)
-    assert(children.length&&children.every(x=>x.sector===ref.parent&&x.book===ref.book&&x.sha256===ref.sha256))
+    const attached=existing.filter(x=>x.rock===id)
+    if(ref.members){
+      assert.deepEqual(ref.members,[...children,...attached].map(x=>hex.parse(x.evidence)))
+      assert.equal(ref.evidence,sha(JSON.stringify(ref.members)))
+      assert.match(ref.name,/^Boulder [A-Z]['’′]?$/u)
+    }else assert(!attached.length&&!ref.retiredPredecessor)
+    assert(children.length+attached.length&&[...children,...attached].every(x=>x.sector===ref.parent&&x.book===ref.book&&x.sha256===ref.sha256))
   }else if(atlas){
     assert(ref.key&&ref.rock&&ref.kind==='PROBLEM'&&ref.page.startsWith(ref.sha256.slice(0,16)+'-'))
     assert.equal(f.printedLabel,ref.label)
@@ -104,6 +114,22 @@ for (const input of inputs){
   }
 }
 assert.equal(keys.size,plan.climbs.length)
+assert.equal(new Set(existing.map(x=>uuid.parse(x.id))).size,existing.length)
+for(const x of existing){
+  const b=expected.get(x.rock)
+  assert(!expected.has(x.id)&&b?.members&&!b.rev&&b.kind==='BOULDER')
+  hex.parse(x.beforeEvidence)
+  hex.parse(x.sha256)
+  assert(x.page.startsWith(x.sha256.slice(0,16)+'-')&&x.name.trim())
+  assert.match(x.label,/^[0-9]+[a-z'’′]?$/u)
+  const position=slot(x.rock,x.label)
+  assert(!slots.has(position))
+  slots.add(position)
+  for(let id=x.rock;id;id=expected.get(id).parent){
+    if(parents.has(id))break
+    parents.add(id)
+  }
+}
 for(const place of plan.places)assert(parents.has(place.id)&&(!!place.rev!==ids.has(place.id)))
 console.log(JSON.stringify({validated:ids.size,climbs:keys.size,referenced:expected.size-ids.size,sha256:hash}))
 // The operator mounts a Platform verification socket and pinned public key separately
@@ -197,8 +223,38 @@ try{
      const rocks=plan.places.filter(p=>!p.rev)
      const rockKeys=new Set(rocks.map(p=>key(p.parent,p.name)))
      assert.equal(rockKeys.size,rocks.length)
-     for(const r of all)if(r.kind==='BOULDER'){
+     const retired=new Map()
+     for(const ref of rocks)if(ref.retiredPredecessor){
+       const {id,rev}=ref.retiredPredecessor
+       const old=snap.states.get(uuid.parse(id)),r=old?.record
+       assert(physical&&ref.members&&r?.kind==='BOULDER'&&r.stage==='ARCHIVED'&&r.revision===rev)
+       assert(r.parentId===ref.parent&&key(r.parentId,r.name)===key(ref.parent,ref.name))
+       assert(!old.createdByHuman&&!Object.keys(old.corrections).length&&!old.reviewHold&&!old.confirmations?.length)
+       assert(!old.pendingUpdate&&!old.pendingCorrections&&!old.pendingCompletion)
+       retired.set(id,ref.id)
+     }
+     if(retired.size){
+       // Only the recorded automatic retirement of unverified imports is eligible.
+       // The old record, any media and its entire history stay archived.
+       const verified=await db.query("SELECT DISTINCT record_id FROM climbing.changes WHERE record_id=ANY($1::text[]) AND mutation_id='2e0c20a4-2dc0-4075-a4fd-e1c18a21ca86' AND actor='service:rockexplorer:retire-unverified-imports' AND state#>>'{record,stage}'='ARCHIVED'",[[...retired.keys()]])
+       assert.equal(verified.rowCount,retired.size)
+     }
+     if(existing.length||retired.size){
+       const referenced=await db.query("SELECT 1 FROM climbing.climb_heads WHERE operation='UPSERT' AND (climb_id=ANY($1::text[]) OR context_ids && $2::text[]) LIMIT 1",[existing.map(x=>x.id),[...retired.keys()]])
+       assert(!referenced.rowCount,'Logbook reference')
+     }
+     for(const r of all)if(r.kind==='BOULDER'&&!retired.has(r.id)){
        assert(!rockKeys.has(key(r.parentId,r.name)),'Rock already present in owner history')
+     }
+     for(const x of existing){
+       const state=snap.states.get(x.id),r=state?.record
+       assert(r?.kind==='PROBLEM'&&r.parentId===x.sector&&r.climb.ownership==='SECTOR'&&r.climb.sectorId===x.sector&&r.climb.rockId===null)
+       assert(r.stage!=='ARCHIVED'&&r.visibility==='PUBLIC'&&r.review!=='PENDING'&&r.revision===1&&!r.printedLabel)
+       assert(!state.createdByHuman&&!state.pendingUpdate&&!state.pendingCorrections&&!state.reviewHold&&!state.pendingCompletion&&!state.confirmations?.length&&!Object.keys(state.corrections).length)
+       const [claim]=state.contributions
+       assert(state.contributions.length===1&&claim.key==='guide_index:'+x.id&&!claim.withdrawn&&claim.claimIds.includes(x.beforeEvidence))
+       assert(r.sources.length===1&&r.sources[0].guide===x.book&&key(x.sector,r.name)===key(x.sector,x.name))
+       assert.deepEqual(r.grade,{system:x.grade[0],value:x.grade[1]})
      }
      for(const r of all)if(r.kind==='PROBLEM'&&r.stage!=='ARCHIVED'){
        assert(!r.printedLabel||!slots.has(slot(r.parentId,r.printedLabel)),'Problem number already present on this boulder')

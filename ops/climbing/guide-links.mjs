@@ -36,7 +36,7 @@ try{
  const norm=x=>x.normalize('NFC').trim().toLowerCase().replace(/\s+/gu,' ')
  const labels=new Set()
  const slot=(rock,label)=>rock+'/'+norm(label).replace(/[’′]/gu,"'")
- for(const {row,rev,rockRevision,sectorRevision,beforeEvidence,priorKey,fromRock,priorHeading} of plan){
+ for(const {row,rev,rockRevision,sectorRevision,beforeEvidence,priorKey,fromRock,priorHeading,printedRock} of plan){
   const {owner:id,rock,sector,source,book}=row
   const state=before.get(id),r=state.record,b=before.get(rock).record,s=before.get(sector).record
   const [printed,name,grade,kind]=row.listing.split('|')
@@ -45,7 +45,18 @@ try{
   check(state.contributions.length===1&&state.contributions[0].key==='guide_index:'+id&&!state.contributions[0].withdrawn&&state.contributions[0].claimIds.includes(beforeEvidence),'unverified source')
   check(!state.createdByHuman&&!state.pendingUpdate&&!state.pendingCorrections&&!state.reviewHold&&!state.pendingCompletion&&!state.confirmations?.length&&!Object.keys(state.corrections).length,'protected '+id)
   check([s,b,r].every(x=>x.stage!=='ARCHIVED'&&x.visibility==='PUBLIC'&&x.review!=='PENDING'),'inactive '+id)
-  check(b.revision===rockRevision&&s.revision===sectorRevision&&b.kind==='BOULDER'&&b.parentId===sector&&b.spatial.point&&s.kind==='SECTOR','placement '+id)
+  if(!b.spatial.point){
+   // The reviewed new parent commits to each individual paired observation.
+   // links.json uses sorted keys and integral coordinates. Refuse other encodings.
+   const bs=before.get(rock),[claim]=bs.contributions
+   check(printedRock&&printedRock.id===rock&&printedRock.parent===sector&&printedRock.name===b.name&&printedRock.sha256===source&&printedRock.book===book,'printed parent')
+   check(!fromRock&&rockRevision===1&&row.status==='sector_only'&&row.mapEvidence.source===source&&row.panelProof.source===source,'unlocated assignment')
+   check(!bs.createdByHuman&&!bs.pendingUpdate&&!bs.pendingCorrections&&!bs.reviewHold&&!bs.pendingCompletion&&!bs.confirmations?.length&&!Object.keys(bs.corrections).length,'protected rock')
+   check(bs.contributions.length===1&&claim.key==='guide_index:'+rock&&!claim.withdrawn&&claim.claimIds.length===1,'parent claim')
+   check(printedRock.members.includes(digest(JSON.stringify(row)))&&digest(JSON.stringify(printedRock.members))===claim.claimIds[0]&&printedRock.evidence===claim.claimIds[0],'unverified member')
+   check(b.sources.length===1&&b.sources[0].guide===book&&norm(b.name)==='boulder '+norm(row.tag)&&norm(s.name)===norm(row.heading),'different printed group')
+  }
+  check(b.revision===rockRevision&&s.revision===sectorRevision&&b.kind==='BOULDER'&&b.parentId===sector&&s.kind==='SECTOR','placement '+id)
   check(rev===1&&r.revision===rev&&r.kind==='PROBLEM'&&norm(kind)==='problem'&&r.parentId===(fromRock||sector)&&r.climb.sectorId===sector&&r.climb.ownership===(fromRock?'ROCK':'SECTOR')&&r.climb.rockId===fromRock,'current owner '+id)
   if(fromRock===rock){
    check(priorHeading.length===1&&norm(r.climb.locationHint.description).endsWith(' · '+norm(priorHeading[0])),'changed heading')
