@@ -1253,6 +1253,12 @@ approach serves (or adds a sector to a parking) and puts it beside that sector;
 REPARENT onto an area or region only moves it. Explorer `within` and the editor
 browse filters still treat access as belonging to the sector it serves.
 
+Explorer page `within` also takes an administrative area by the identity the map
+gives it: `country:PT` or `region:nuts:PT1A` (`src/climbing/explorer-districts.ts`).
+Membership is the map's own (`locateAdministrativeAreas`: the outline, then the
+coastal reach). A climb without a point is placed by its nearest placed ancestor.
+Snapshots and exports take records only.
+
 Imported approach lines (`approach_route` claims with a linked-map `line`) now
 follow existing trails the way the editor's Follow paths flow does
 (`services/climbing-api/src/approach-snap.ts`): where the line runs within the

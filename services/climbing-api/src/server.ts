@@ -8,6 +8,7 @@ import {z,ZodError} from 'zod';
 import {ClimbingCredentialSchema,type ClimbingPermission} from '@topomare/climbing-authorization';
 import {ClimbingRecordSchema,RecordIdSchema} from '../../../dist/climbing/model.js';
 import {ClimbingExplorerBoundError} from '../../../dist/climbing/explorer.js';
+import {explorerPage} from '../../../dist/climbing/explorer-districts.js';
 import {EditSchema,ObserveSchema,MergeSchema,ClimbingCommandBatchSchema,CoreConflict,canonicalValue} from '../../../dist/climbing/record-state.js';
 import {ClimbingStore,CoreUnavailable} from './store.js';
 import {AuthorizationFailure,type AuthorizationProvider} from './authorization.js';
@@ -340,11 +341,11 @@ export function createClimbingServer(input:{store:CoreStore;authorization:Author
     return input.store.changes(auth.visibilities,q.after,q.limit);
   });
   server.get('/v1/climbing/explorer',async request=>{
-    const auth=await authorize(request);return (await input.store.explorer(auth.visibilities)).page(request.query);
+    const auth=await authorize(request);return explorerPage(await input.store.explorer(auth.visibilities),request.query);
   });
   server.get('/v1/climbing/editor/explorer',async request=>{
     const auth=await authorize(request);if(auth.application!=='rockdev')throw new AuthorizationFailure(403);
-    return (await input.store.explorer(auth.visibilities,'live')).page(request.query);
+    return explorerPage(await input.store.explorer(auth.visibilities,'live'),request.query);
   });
   server.get('/v1/climbing/editor/browse',async request=>{
     const auth=await authorize(request);if(auth.application!=='rockdev')throw new AuthorizationFailure(403);
