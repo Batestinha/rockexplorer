@@ -122,7 +122,7 @@ export interface Item extends Entry {
   media: Media[]
   provenance?: { documents?: Array<{ title: string; url?: string; edition?: string }> }
   view?: {
-    record?: { spatial?: { precision?: string; point?: Shape; footprint?: Shape } }
+    record?: { printedLabel?: string; spatial?: { precision?: string; point?: Shape; footprint?: Shape } }
     children: Entry[]
     media?: Array<{ id: string; sha256?: string; problemIds?: string[] }>
     access: Entry[]

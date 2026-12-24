@@ -1,6 +1,6 @@
 const { test } = process.env.VITEST ? await import('vitest') : await import('node:test')
 import assert from 'node:assert/strict'
-import {photos,photoPanels,splitPhoto,preferPanels,linkedSheet,sameNumbering,coversNumbering} from '../src/album.ts'
+import {printedMembers,printedNumber,printedPhoto,photos,photoPanels,splitPhoto,preferPanels,linkedSheet,sameNumbering,coversNumbering} from '../src/album.ts'
 
 const raw='a'.repeat(64), output='b'.repeat(64), published='c'.repeat(64)
 const original={kind:'PHOTO',id:'raw',status:'READY',sha256:raw,provider:'CATALOG'}
@@ -134,4 +134,23 @@ test('numbering follows the exact publication across a sheet, a climb and a sect
   assert.equal(guideAlbum(sector,[])[0].sha256,panelHash)
   rows[0].parentId='another'
   assert.equal(guideAlbum(sector,rows)[0].sha256,panelHash)
+})
+
+test('printed panels retain local numbers and require a matching visible binding',()=>{
+  const m={...original,id:'guide-photo:'+raw}
+  const view={record:{printedLabel:'7′'},media:[{id:m.id,sha256:raw,problemIds:['c','d']}]}
+  const row={...item,id:'c',parentId:'b',view,media:[m]}
+  assert.equal(printedPhoto(m),true)
+  assert.equal(photos(row)[0].inspect,false)
+  assert.deepEqual(printedMembers(row,m),['c','d'])
+  assert.equal(printedNumber(row,'b',m),'7′')
+  assert.equal(printedNumber(row,'other',m),undefined)
+  assert.equal(printedNumber({...row,id:'e'},'b',m),undefined)
+  assert.equal(printedNumber({...row,view:undefined},'b',m),undefined)
+  assert.equal(printedNumber({...row,details:{verification:{unverified:[{field:'printedLabel'}]}}},'b',m),undefined)
+  assert.deepEqual(printedMembers(row,{...m,sha256:output}),[])
+  assert.deepEqual(printedMembers(row,{...m,provider:'ROCKDEV'}),[])
+  assert.deepEqual(printedMembers(row,{...m,documentaryPhoto:{}}),[])
+  view.media[0].problemIds=['d','d']
+  assert.deepEqual(printedMembers(row,m),[])
 })

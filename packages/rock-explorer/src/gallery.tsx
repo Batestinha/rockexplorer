@@ -6,7 +6,7 @@ import { browsePath } from './visibility'
 import { grade, isClimb, label, useRead, type Item, type Media, type PageData } from './records'
 
 import { climbNotes, legendPath, type Note } from './legend'
-import { guideAlbum, guidePlace, photos, photoPanels, splitPhoto, preferPanels, linkedSheet, coversNumbering, sameNumbering, type Slide, type Sheet } from './album'
+import { printedPhoto, printedMembers, printedNumber, guideAlbum, guidePlace, photos, photoPanels, splitPhoto, preferPanels, linkedSheet, coversNumbering, sameNumbering, type Slide, type Sheet } from './album'
 
 function inspect(img: HTMLImageElement, image: Slide): Sheet {
   const width=img.naturalWidth, height=img.naturalHeight
@@ -57,7 +57,7 @@ export function Cover({item,fallback}:{item:Item;fallback:React.ReactNode}) {
   return media[0] ? render(media[0],'',true) : fallback
 }
 
-type Route = NonNullable<Media['publication']>['routes'][number]
+type Route = {climbId:string; number:string|number; color:string}
 
 function LegendRow({ctx, image, item, route, note, lookup}: {
   ctx: Context; image: Slide; item: Item; route: Route; note?: Note | undefined; lookup: boolean
@@ -86,6 +86,31 @@ function LegendRow({ctx, image, item, route, note, lookup}: {
     {edit && <Button flat icon={<Pencil />} title={editLabel} aria-label={editLabel}
       onClick={() => navigate('edit',{selected:id})} />}
   </li>
+}
+
+function PrintedProblem({ctx,item,image,rock,id}:{
+  ctx:Context; item:Item; image:Slide; rock:string; id:string
+}) {
+  const other=useRead<Item>(ctx,id===item.id ? null : '/v1/explorer/detail?'+new URLSearchParams({id}))
+  const problem=id===item.id ? item : other.data
+  const number=printedNumber(problem,rock,image)
+  if (other.failed) return <li><Button flat onClick={other.retry}>{ctx.t('Retry climb','Repetir escalada')}</Button></li>
+  if (!number || problem?.id!==id) return null
+  return <LegendRow ctx={ctx} item={item} image={image} note={problem} lookup={false}
+    route={{climbId:id,number,color:'currentColor'}} />
+}
+
+function PrintedLegend({ctx,item,image}:{ctx:Context;item:Item;image:Slide}) {
+  const rock=image.rock ?? (isClimb(item.kind) ? item.parentId : item.id)
+  // Sector lists contain photos but omit their bindings. Fetch only the
+  // selected boulder and only accept its direct problem children.
+  const owner=useRead<Item>(ctx,image.rock ? '/v1/explorer/detail?'+new URLSearchParams({id:image.rock}) : null)
+  const holder=image.rock ? owner.data : item
+  if (owner.failed) return <Button flat onClick={owner.retry}>{ctx.t('Retry photo','Repetir foto')}</Button>
+  if (!rock || !holder || (image.rock && (holder.id!==rock || holder.parentId!==item.id))) return null
+  const ids=printedMembers(holder,image)
+  return ids.length ? <ol className="rx-group">{ids.map(id=>
+    <PrintedProblem key={id} ctx={ctx} item={item} image={image} rock={rock} id={id} />)}</ol> : null
 }
 
 export function Gallery({ ctx, item }: { ctx: Context; item: Item }) {
@@ -132,7 +157,8 @@ export function Gallery({ ctx, item }: { ctx: Context; item: Item }) {
   </>
   const measuring = image.inspect && !sheets.has(image.sha256!)
   const legend = measuring ? undefined : image.publication?.routes.slice().sort((a,b) => a.number - b.number)
-  const kind = label(t, image.kind)
+  const printed=printedPhoto(image)
+  const kind = printed ? t('Guide photo','Foto do guia') : label(t, image.kind)
   const photo = render(image,kind+' · '+item.name)
   return <>
     {tabs && <Segmented<'maps'|'photos'> size="small" aria-label={t('Guide images','Imagens do guia')}
@@ -151,6 +177,7 @@ export function Gallery({ ctx, item }: { ctx: Context; item: Item }) {
         <Button flat icon={<Expand />} aria-label={t('Enlarge','Ampliar')} onClick={() => setLarge(true)} />
       </div>
       {image.attribution && <small>{image.attribution}</small>}
+      {printed && <PrintedLegend ctx={ctx} item={item} image={image} />}
       {legend && <ol className="rx-group">{legend.map(route =>
         <LegendRow key={route.climbId} ctx={ctx} item={item} image={image} route={route}
           note={notes.get(route.climbId)} lookup={!contents.loading && !siblings.loading && !siblings.failed} />

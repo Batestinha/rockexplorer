@@ -96,6 +96,29 @@ export function guideAlbum(item: Item, rows: Item[], failed = new Set<string>())
   return frames
 }
 
+// A guide photo is the immutable annotated crop. Its labels are printed in
+// the pixels and are independent of any editor's rendered topo numbering.
+export function printedPhoto(m?:Media) {
+  return !!m && m.kind==='PHOTO' && m.provider==='CATALOG' && m.status==='READY'
+    && hash(m.sha256) && m.id==='guide-photo:'+m.sha256 && !m.publication && !m.documentaryPhoto
+    && !m.imageView && !m.preparation
+}
+
+export function printedMembers(holder: Item | undefined, image: Media) {
+  if (!holder || !printedPhoto(image)) return []
+  const links=holder.view?.media?.filter(m=>m.id===image.id && m.sha256===image.sha256)
+  const ids=links?.length===1 && links[0].problemIds
+  return ids && ids.length<=32 && new Set(ids).size===ids.length ? ids : []
+}
+
+export function printedNumber(problem: Item | undefined, rock: string, image: Media) {
+  if (!problem || problem.kind!=='PROBLEM' || problem.parentId!==rock ||
+      !printedMembers(problem,image).includes(problem.id) ||
+      problem.details.verification?.unverified.some(m=>m.field==='printedLabel')) return
+  const label=problem.view?.record?.printedLabel
+  return label && /^[0-9]+[a-z'’′]?$/iu.test(label) ? label : undefined
+}
+
 function standardPhotos(item: Item, failed: Set<string>): Slide[] {
   const ready = item.media.filter(m => m.status === 'READY' && hash(m.sha256) && !failed.has(m.sha256!)
     && (m.kind !== 'TOPO' || Boolean(m.publication && m.publication.imageSha256 === m.sha256 &&
@@ -145,7 +168,7 @@ function standardPhotos(item: Item, failed: Set<string>): Slide[] {
     }
     if (!renders.length) {
       const photo = clean ?? members.find(m => m.sha256 === original) ?? members[0]
-      slides.push({ ...photo, inspect: Boolean(clean || photo.provider === 'CATALOG' || photo.imageView) })
+      slides.push({ ...photo, inspect: !printedPhoto(photo) && Boolean(clean || photo.provider === 'CATALOG' || photo.imageView) })
     }
   }
   // An illustration is temporary only for the climbs it actually depicts.
