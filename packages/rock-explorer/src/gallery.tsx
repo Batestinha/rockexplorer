@@ -6,7 +6,7 @@ import { browsePath } from './visibility'
 import { grade, isClimb, label, useRead, type Item, type Media, type PageData } from './records'
 
 import { climbNotes, legendPath, type Note } from './legend'
-import { guideAlbum, guidePlace, photos, photoPanels, splitPhoto, preferPanels, linkedSheet, sameClimbs, type Slide, type Sheet } from './album'
+import { guideAlbum, guidePlace, photos, photoPanels, splitPhoto, preferPanels, linkedSheet, coversNumbering, sameNumbering, type Slide, type Sheet } from './album'
 
 function inspect(img: HTMLImageElement, image: Slide): Sheet {
   const width=img.naturalWidth, height=img.naturalHeight
@@ -108,11 +108,11 @@ export function Gallery({ ctx, item }: { ctx: Context; item: Item }) {
   const link = linkedSheet(item,current)
   const child = useRead<Item>(ctx, link ? '/v1/explorer/detail?' + new URLSearchParams({id:link.id}) : null)
   const replacement = link && child.data?.id === link.id && child.data.parentId === item.id
-    ? photos(child.data,failed).find(m=>m.cleaned && m.publication?.photoSha256 === link.sha256)
+    ? photos(child.data,failed).find(m=>m.cleaned && m.publication?.photoSha256 === link.sha256 && coversNumbering(current,m))
     : undefined
   const sheet = replacement && sheets.get(replacement.sha256!)
   const image = replacement && sheet
-    ? splitPhoto(item,replacement,sheet).find(m=>sameClimbs(m,current)) ?? current
+    ? splitPhoto(item,replacement,sheet).find(m=>sameNumbering(m,current)) ?? current
     : replacement ?? current
   const parent = isClimb(item.kind) ? item.parentId : item.id
   const hasSiblings = image?.publication?.routes.some(r => r.climbId !== item.id && r.climbId !== child.data?.id)

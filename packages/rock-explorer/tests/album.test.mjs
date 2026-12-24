@@ -1,6 +1,6 @@
 const { test } = process.env.VITEST ? await import('vitest') : await import('node:test')
 import assert from 'node:assert/strict'
-import {photos,photoPanels,splitPhoto,preferPanels,linkedSheet} from '../src/album.ts'
+import {photos,photoPanels,splitPhoto,preferPanels,linkedSheet,sameNumbering,coversNumbering} from '../src/album.ts'
 
 const raw='a'.repeat(64), output='b'.repeat(64), published='c'.repeat(64)
 const original={kind:'PHOTO',id:'raw',status:'READY',sha256:raw,provider:'CATALOG'}
@@ -73,7 +73,7 @@ test('a boulder can use a cleaned child panel while preserving separate climbs a
   assert.deepEqual(linkedSheet(holder,older),{id:'other',sha256:output})
   assert.equal(linkedSheet(holder,render),undefined)
   assert.equal(linkedSheet(holder,panel),undefined)
-  assert.deepEqual(preferPanels([older,panel,render,map]),[panel,render,map])
+  assert.deepEqual(preferPanels([older,panel,render,map]),[older,render,map])
   assert.deepEqual(preferPanels([older,render,map]),[older,render,map])
 })
 
@@ -97,4 +97,41 @@ test('sector uses only the authorized spread, individual climbs and distinct roc
   const empty={...sector,media:[],details:{}}
   assert.deepEqual(guideAlbum(empty,[]),[])
   assert.deepEqual(guideAlbum(empty,rows).filter(s=>s.kind==='SOURCE_MAP'),[])
+})
+
+test('numbering follows the exact publication across a sheet, a climb and a sector',async()=>{
+  const {guideAlbum}=await import('../src/album.ts')
+  const ids=['bubble','trinca','puro']
+  const routes=nums=>nums.map((number,i)=>({climbId:ids[i],number,start:[50+i*100,200]}))
+  const localHash='4'.repeat(64), panelHash='5'.repeat(64)
+  const local={...render,id:'local',sha256:localHash,publication:{...render.publication,
+    imageSha256:localHash,originalSha256:'6'.repeat(64),photoSha256:'6'.repeat(64),routes:routes([1,2,3])}}
+  const page={...render,publication:{...render.publication,routes:routes([1,7,9])}}
+  const panel={...page,cleaned:true,crop:{}}
+  const sheet={...page,publication:{...page.publication,routes:[...page.publication.routes,{climbId:'elsewhere',number:2}]}}
+  assert.equal(coversNumbering(local,sheet),false)
+  assert.equal(coversNumbering(panel,sheet),true)
+  assert.equal(sameNumbering(panel,sheet),false)
+  assert.equal(sameNumbering(local,panel),false)
+  assert.deepEqual(preferPanels([panel,local]),[local])
+  assert.deepEqual(preferPanels([panel]),[panel])
+  const swapped={...panel,publication:{...panel.publication,routes:routes([1,3,2])}}
+  assert.equal(sameNumbering(local,swapped),false)
+  const equal={...panel,publication:{...panel.publication,routes:routes([1,2,3]).reverse()}}
+  assert.equal(sameNumbering(local,equal),true)
+  assert.deepEqual(preferPanels([local,equal]),[equal])
+  const visual={kind:'panel',original:raw,inputs:[published],sha:panelHash,index:1,duplicates:[localHash],
+    links:page.publication.routes.map(r=>({id:r.climbId,number:r.number,x:r.start[0],y:r.start[1]}))}
+  const sector={id:'s',kind:'SECTOR',details:{guideVisuals:[visual]},media:[page,{...original,id:'panel',sha256:panelHash}]}
+  const rows=[...ids.map(id=>({id,parentId:'b',kind:'PROBLEM'})),
+    {id:'b',parentId:'s',kind:'BOULDER',details:{},media:[local]}]
+  const [slide,...rest]=guideAlbum(sector,rows)
+  assert.equal(rest.length,0)
+  assert.equal(slide.sha256,localHash)
+  assert.deepEqual(slide.publication.routes,routes([1,2,3]))
+  assert.equal(guideAlbum(sector,rows,new Set([localHash]))[0].sha256,panelHash)
+  assert.equal(guideAlbum(sector,rows,new Set([panelHash]))[0].sha256,localHash)
+  assert.equal(guideAlbum(sector,[])[0].sha256,panelHash)
+  rows[0].parentId='another'
+  assert.equal(guideAlbum(sector,rows)[0].sha256,panelHash)
 })

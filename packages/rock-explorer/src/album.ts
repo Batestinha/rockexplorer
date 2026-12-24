@@ -27,6 +27,7 @@ export function guideAlbum(item: Item, rows: Item[], failed = new Set<string>())
   const joined = new Set<string>()
   const maps = new Map<string,Slide>()
   const panels: Slide[] = []
+  const equivalents = new Map<string,string[]>()
   const covered = new Set<string>()
   const parents = new Map(rows.map(row=>[row.id,row.parentId]))
   const arranged = visuals.slice().sort((a,b)=>
@@ -53,6 +54,7 @@ export function guideAlbum(item: Item, rows: Item[], failed = new Set<string>())
     if (!routes.length || routes.length!==v.links.length) continue
     const rocks=new Set(routes.map(r=>parents.get(r.climbId)))
     v.duplicates?.forEach(h=>covered.add(h))
+    equivalents.set(v.sha,v.duplicates ?? [])
     panels.push({...asset,kind:'TOPO',rock:rocks.size===1 ? parents.get(routes[0].climbId) ?? null : null,
       publication:{...pub,imageSha256:v.sha,routes},...(source.presentation ? {presentation:source.presentation} : {})})
   }
@@ -71,16 +73,23 @@ export function guideAlbum(item: Item, rows: Item[], failed = new Set<string>())
     && !hidden.has(m.publication?.originalSha256 ?? m.imageView?.originalSha256 ?? '')
   for (const m of standardPhotos(item,failed).filter(show)) add(m)
   const byRock=new Map<string,Slide[]>()
+  const local=new Map<string,Slide>()
   for (const row of rows) {
     if (row.parentId!==item.id || !['BOULDER','CLIFF'].includes(row.kind)) continue
-    byRock.set(row.id,standardPhotos(row,failed).filter(show).map(m=>({...m,rock:row.id})))
+    const slides=standardPhotos(row,failed).map(m=>({...m,rock:row.id}))
+    for (const m of slides) if (m.publication && covered.has(m.sha256!)) local.set(m.sha256!,m)
+    byRock.set(row.id,slides.filter(show))
   }
   const flush=(id:string)=>{
     byRock.get(id)?.forEach(add)
     byRock.delete(id)
   }
   panels.forEach((frame,i)=>{
-    add(frame)
+    // A verified duplicate can carry the rock's local numbering. Move its
+    // entire rendering and legend together, never just the visible digits.
+    const matches=equivalents.get(frame.sha256!)?.map(h=>local.get(h))
+      .filter((m): m is Slide=>!!m && m.rock===frame.rock && sameClimbs(frame,m)) ?? []
+    add(matches.length===1 && !sameNumbering(frame,matches[0]) ? matches[0] : frame)
     if (frame.rock && panels[i+1]?.rock!==frame.rock) flush(frame.rock)
   })
   for (const key of byRock.keys()) flush(key)
@@ -277,16 +286,31 @@ export function splitPhoto(item: Item, image: Slide, sheet: Sheet): Slide[] {
 
 
 // Route numbers are local to a publication and may change between editions.
-// Only replace a separate topo when the complete panel covers the same climbs.
+// Matching IDs establish coverage. The numbers must be compared separately.
 export function sameClimbs(a: Slide, b: Slide) {
   const ids = new Set(a.publication?.routes.map(r=>r.climbId))
   const other = new Set(b.publication?.routes.map(r=>r.climbId))
   return ids.size > 0 && ids.size === other.size && [...ids].every(id=>other.has(id))
 }
 
+// Check the known local numbers before fetching and measuring a whole sheet.
+export function coversNumbering(local: Slide, sheet: Slide) {
+  const routes=local.publication?.routes
+  if (!routes?.length || !sheet.publication) return false
+  const numbers=new Map(sheet.publication.routes.map(r=>[r.climbId,r.number]))
+  return routes.every(r=>numbers.get(r.climbId)===r.number)
+}
+
+export function sameNumbering(a: Slide, b: Slide) {
+  return a.publication?.routes.length===b.publication?.routes.length && coversNumbering(a,b)
+}
+
 export function preferPanels(slides: Slide[]) {
   const panels = slides.filter(m=>m.cleaned && m.crop && m.publication)
-  return slides.filter(m=>m.cleaned || !m.publication || !panels.some(panel=>sameClimbs(m,panel)))
+  const local = slides.filter(m=>!m.cleaned && m.publication)
+  const preferred = new Set(panels.filter(panel=>!local.some(m=>sameClimbs(m,panel) && !sameNumbering(m,panel))))
+  return slides.filter(m=>panels.includes(m) ? preferred.has(m)
+    : m.cleaned || !m.publication || !panels.some(panel=>preferred.has(panel) && sameNumbering(m,panel)))
 }
 
 // A boulder can own the separate topos while the cleaned publication belongs
