@@ -25,6 +25,7 @@ import {learningSupport} from '../../../dist/climbing/learning.js';
 import {ClimbingExplorerIndex,recordViewNameProjection} from '../../../dist/climbing/explorer.js';
 import {editorMembership,editorOverlay,editorOutlines,type EditorScope} from '../../../dist/climbing/editor-scope.js';
 import {ClimbingEvidenceSchema} from '../../../dist/climbing/evidence.js';
+import {ACCESS_REVIEW_ACTOR,ACCESS_REVIEW_OPERATION,confirmedGuideAccess} from './guide-access-review.js';
 import {confirmedGuidePlaces,GuideProofs,reviewGuideChanges} from './guide-confirmations.js';
 import {canonicalHash} from './canonical-hash.js';
 import {assemblySnapshotTag} from './snapshot-tag.js';
@@ -1476,6 +1477,10 @@ export class ClimbingStore{
       const retained=prior.rows.flatMap(row=>GuideProofs.parse(row.proofs));
       const proposed=options.guide?GuideProofs.parse(options.guide.proofs):[];
       const confirmed=confirmedGuidePlaces(current,[...retained,...proposed]);
+      const access=await client.query("SELECT request,request_sha256 FROM climbing.mutations WHERE actor=$1 AND request->>'operation'=$2",
+        [ACCESS_REVIEW_ACTOR,ACCESS_REVIEW_OPERATION]);
+      for(const row of access.rows)
+        for(const id of confirmedGuideAccess(current,row.request,row.request_sha256))confirmed.add(id);
       const plan=planObsoleteRecords(current,used,new Date().toISOString(),confirmed);
       const review=options.guide?reviewGuideChanges(current,proposed,plan.changed):undefined;
       if(options.apply&&review&&plan.changed.size&&review.sha256!==options.guide?.expected)
