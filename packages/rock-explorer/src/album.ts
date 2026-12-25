@@ -58,17 +58,33 @@ export function guideAlbum(item: Item, rows: Item[], failed = new Set<string>())
     panels.push({...asset,kind:'TOPO',rock:rocks.size===1 ? parents.get(routes[0].climbId) ?? null : null,
       publication:{...pub,imageSha256:v.sha,routes},...(source.presentation ? {presentation:source.presentation} : {})})
   }
+  // One owner map can bind several full pages to a single joined figure.
+  // Keep the originals in page order when the figure cannot be loaded.
+  const originals=new Map<string,Slide[]>()
   for (const m of available.values()) {
     if (m.kind!=='SOURCE_MAP' || failed.has(m.sha256!)) continue
     const id=m.source?.mapId ?? m.id
-    if (!joined.has(id) && (!maps.has(id) || m.source?.role==='FIGURE')) maps.set(id,m)
+    if (joined.has(id)) continue
+    if (m.source?.role==='PAGE' && m.source.mapId) {
+      const pages=originals.get(id) ?? []
+      pages.push(m)
+      originals.set(id,pages)
+    }
+    if (!maps.has(id) || m.source?.role==='FIGURE') maps.set(id,m)
   }
   const frames: Slide[]=[]
   const seen=new Set<string>()
   function add(m: Slide) {
     if (!seen.has(m.sha256!)) { frames.push(m); seen.add(m.sha256!) }
   }
-  for (const m of [...maps.values()].sort((a,b)=>(a.source?.order??0)-(b.source?.order??0))) add(m)
+  for (const [id,m] of [...maps].sort(([,a],[,b])=>(a.source?.order??0)-(b.source?.order??0))) {
+    const pages=originals.get(id)
+    if (!pages || pages.length<2) { add(m); continue }
+    pages.sort((a,b)=>a.source!.page-b.source!.page)
+    if (m.source?.role!=='FIGURE') { pages.forEach(add); continue }
+    const printed=pages.every(p=>p.source!.printedPage!==undefined)
+    add({...m,pages:pages.map(p=>printed ? p.source!.printedPage! : p.source!.page)})
+  }
   const show=(m:Slide)=>m.kind!=='SOURCE_MAP' && !hidden.has(m.sha256!) && !covered.has(m.sha256!)
     && !hidden.has(m.publication?.originalSha256 ?? m.imageView?.originalSha256 ?? '')
   for (const m of standardPhotos(item,failed).filter(show)) add(m)
@@ -108,15 +124,24 @@ export function printedMembers(holder: Item | undefined, image: Media) {
   if (!holder || !printedPhoto(image)) return []
   const links=holder.view?.media?.filter(m=>m.id===image.id && m.sha256===image.sha256)
   const ids=links?.length===1 && links[0].problemIds
-  return ids && ids.length<=32 && new Set(ids).size===ids.length ? ids : []
+  return ids && ids.length<=64 && new Set(ids).size===ids.length ? ids : []
 }
 
-export function printedNumber(problem: Item | undefined, rock: string, image: Media) {
-  if (!problem || problem.kind!=='PROBLEM' || problem.parentId!==rock ||
-      !printedMembers(problem,image).includes(problem.id) ||
+export function printedNumber(problem: Item | undefined, parent: string, image: Media, holder?: Item) {
+  if (!problem || !['PROBLEM','ROUTE'].includes(problem.kind) ||
       problem.details.verification?.unverified.some(m=>m.field==='printedLabel')) return
+  const ids=printedMembers(problem,image)
+  if (!ids.includes(problem.id)) return
+  if (problem.parentId!==parent) {
+    // A panorama can span sectors. Both authorized views must carry the
+    // same ordered bindings, including the selected climb, for this photo.
+    if (!holder || !['SECTOR','ROUTE','PROBLEM'].includes(holder.kind)) return
+    if (holder.kind==='SECTOR' ? holder.id!==parent : holder.parentId!==parent || !ids.includes(holder.id)) return
+    const peers=printedMembers(holder,image)
+    if (peers.length!==ids.length || !peers.every((id,i)=>id===ids[i])) return
+  }
   const label=problem.view?.record?.printedLabel
-  return label && /^[0-9]+[a-z'’′]?$/iu.test(label) ? label : undefined
+  return label && /^(?:[0-9]+[a-z'’′″]?|[a-z])$/iu.test(label) ? label : undefined
 }
 
 // A sibling's publication cannot stand in for the selected climb.

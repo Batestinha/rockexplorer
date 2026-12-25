@@ -104,7 +104,7 @@ function PrintedProblem({ctx,item,image,rock,id}:{
 }) {
   const other=useRead<Item>(ctx,id===item.id ? null : '/v1/explorer/detail?'+new URLSearchParams({id}))
   const problem=id===item.id ? item : other.data
-  const number=printedNumber(problem,rock,image)
+  const number=printedNumber(problem,rock,image,item)
   if (other.failed) return <li><Button flat onClick={other.retry}>{ctx.t('Retry climb','Repetir escalada')}</Button></li>
   if (!number || problem?.id!==id) return null
   return <LegendRow ctx={ctx} item={item} image={image} note={problem} lookup={false}
@@ -113,8 +113,7 @@ function PrintedProblem({ctx,item,image,rock,id}:{
 
 function PrintedLegend({ctx,item,image}:{ctx:Context;item:Item;image:Slide}) {
   const rock=image.rock ?? (isClimb(item.kind) ? item.parentId : item.id)
-  // Sector lists contain photos but omit their bindings. Fetch only the
-  // selected boulder and only accept its direct problem children.
+  // Fetch a child rock only for slides inherited from its gallery.
   const owner=useRead<Item>(ctx,image.rock ? '/v1/explorer/detail?'+new URLSearchParams({id:image.rock}) : null)
   const holder=image.rock ? owner.data : item
   if (owner.failed) return <Button flat onClick={owner.retry}>{ctx.t('Retry photo','Repetir foto')}</Button>
