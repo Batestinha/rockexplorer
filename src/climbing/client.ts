@@ -32,7 +32,9 @@ const Change=z.object({sequence:Sequence,id:RecordIdSchema,revision:z.number().i
 }).transform(change=>({...change,learning:change.record?learningSupport(change.record):null}));
 const Changes=z.object({changes:z.array(Change).max(250),next:Sequence,hasMore:z.boolean()}).strict();
 export class ClimbingTransportError extends Error{
-  constructor(readonly status:number,readonly code:string){super(code);}
+  /** `reason` and `detail` are the owner's own conflict code and explanation. They name records and rules, never private
+   * values, so an application may show them to the person whose save was refused. */
+  constructor(readonly status:number,readonly code:string,readonly reason?:string,readonly detail?:string){super(code);}
 }
 
 /** One transport for both applications. The credential is the original human
@@ -67,9 +69,16 @@ export class ClimbingClient{
         headers:{authorization:'Bearer '+this.token,...(credential?{'x-topomare-climbing-credential':credential}:{}),accept:'application/json',
           ...(body===undefined?{}:{'content-type':'application/json'})},...(body===undefined?{}:{body:JSON.stringify(body)})});
       if(!response.ok){
-        await response.body?.cancel();
         const status=[400,401,403,404,409,413,422].includes(response.status)?response.status:503;
-        throw new ClimbingTransportError(status,status===409?'climbing_conflict':status===503?'climbing_unavailable':'climbing_request_rejected');
+        let reason:string|undefined,detail:string|undefined;
+        // Only a conflict carries an explanation worth keeping; it is one short JSON object by construction.
+        if(response.status===409&&Number(response.headers.get('content-length')??'0')<=4096)try{
+          const body=JSON.parse(await response.text()) as {error?:unknown;message?:unknown};
+          if(typeof body.error==='string')reason=body.error.slice(0,64);
+          if(typeof body.message==='string')detail=body.message.slice(0,600);
+        }catch{/* The status alone is the answer. */}
+        else await response.body?.cancel();
+        throw new ClimbingTransportError(status,status===409?'climbing_conflict':status===503?'climbing_unavailable':'climbing_request_rejected',reason,detail);
       }
       if(!response.headers.get('content-type')?.toLowerCase().startsWith('application/json'))throw new Error('Unexpected response type');
       const maximum=32*1024*1024,reader=response.body?.getReader();if(!reader)throw Error('Missing climbing response');

@@ -1,5 +1,5 @@
 import {describe,it,expect} from 'vitest';
-import {applyPlaceCommand} from '../src/climbing/place-command-state.js';
+import {applyPlaceCommand,isDrawnBoundary} from '../src/climbing/place-command-state.js';
 import {newHumanRecord,resolveRecordState,type RecordState} from '../src/climbing/record-state.js';
 import {learningSupport} from '../src/climbing/learning.js';
 import type {ClimbingRecord} from '../src/climbing/model.js';
@@ -37,12 +37,35 @@ describe('owner place commands',()=>{
     expect(learningSupport(moved.record)).toMatchObject({object:{eligible:false},area:{eligible:false}});
     expect(()=>applyPlaceCommand(moved,command,context())).toThrow(/record changed/);
   });
-  it('refuses independent container geometry while leaving its stored evidence intact',()=>{
-    const sector=newHumanRecord({...record('sector','SECTOR'),generated:true});
+  it('lets a person draw a container boundary that encloses its located rocks, and clear it again',()=>{
+    const sector=newHumanRecord({...record('sector','SECTOR'),generated:true,spatial:{point:null,footprint:null,horizontalUncertaintyMetres:null,precision:'UNKNOWN',evidenceIds:[]}});
+    const boulder=newHumanRecord(record()),far=newHumanRecord({...record('far'),spatial:{...record().spatial,point:{type:'Point',coordinates:[-8.2,40.2]}}});
+    const elsewhere=newHumanRecord({...record('elsewhere'),parentId:'other',spatial:{...record().spatial,point:{type:'Point',coordinates:[-7,41]}}});
     const before=structuredClone(sector);
-    expect(()=>applyPlaceCommand(sector,{operation:'GEOMETRY',id:'sector',expectedRevision:1,point:null,
-      footprint:{type:'Polygon',coordinates:[[[-8,40],[-8.01,40],[-8.01,40.01],[-8,40]]]}},context())).toThrow('Container geometry comes from its children');
+    const tight={type:'Polygon' as const,coordinates:[[[-8.005,39.995],[-7.995,39.995],[-7.995,40.005],[-8.005,40.005],[-8.005,39.995]]]};
+    const draw=(footprint:typeof tight|null,states:RecordState[],state=sector,expectedRevision=1)=>applyPlaceCommand(state,
+      {operation:'GEOMETRY',id:'sector',expectedRevision,point:footprint?{type:'Point',coordinates:[-8,40]}:null,footprint},context(states));
+    // A rock of this sector left outside names itself; rocks of other sectors and archived rocks do not matter.
+    expect(()=>draw(tight,[sector,boulder,far,elsewhere])).toThrow(/must enclose the located rocks of this place: far/);
     expect(sector).toEqual(before);
+    const archived={...far,record:{...far.record,stage:'ARCHIVED' as const}};
+    const drawn=draw(tight,[sector,boulder,archived,elsewhere]);
+    expect(drawn.record).toMatchObject({revision:2,spatial:{footprint:tight,point:{coordinates:[-8,40]},precision:'UNKNOWN',evidenceIds:[],
+      measurement:{method:'MANUAL',observedAt:'2026-11-06T09:00:00.000Z'}}});
+    expect(isDrawnBoundary(drawn.corrections.spatial)).toBe(true);
+    // A retained polygon without the manual mark is evidence, not a drawn boundary: there is nothing to clear.
+    const legacy={...sector,corrections:{spatial:{point:null,footprint:tight,precision:'UNKNOWN' as const,horizontalUncertaintyMetres:null,evidenceIds:[]}}};
+    expect(()=>draw(null,[legacy],legacy)).toThrow(/already follows its children/);
+    expect(()=>applyPlaceCommand(sector,{operation:'GEOMETRY',id:'sector',expectedRevision:1,point:{type:'Point',coordinates:[-9,40]},footprint:tight},
+      context([sector,boulder]))).toThrow(/label point must lie inside/);
+    expect(resolveRecordState(drawn).spatial.footprint).toEqual(tight);
+    // The drawn outline is a correction: clearing it returns to what the children give, and there is nothing to clear twice.
+    expect(()=>draw(null,[sector],sector)).toThrow(/already follows its children/);
+    const cleared=draw(null,[drawn,boulder],drawn,2);
+    expect(cleared.record.revision).toBe(3);
+    expect(Object.hasOwn(cleared.corrections,'spatial')).toBe(false);
+    expect(()=>applyPlaceCommand(sector,{operation:'GEOMETRY',id:'sector',expectedRevision:1,point:{type:'Point',coordinates:[-8,40]},footprint:null},context([sector])))
+      .toThrow(/outline/);
   });
   it('checks the saved parent revision and explicitly releases a pinned member back to grouping',()=>{
     const before=newHumanRecord(record()),parent=newHumanRecord(record('other','SECTOR'));

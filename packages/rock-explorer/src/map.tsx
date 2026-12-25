@@ -18,6 +18,10 @@ interface MapProps {
   active: boolean
   choose: (entry: Item) => void
   focus: number
+  /** The live map, for the drawing canvas. */
+  onMap?: (map: LibreMap | undefined) => void
+  /** Takes map clicks while a tool draws on the map. */
+  pointConsumer?: ((point: [number, number], detail: { point: { x: number; y: number } }) => boolean) | undefined
 }
 
 function bounds(map: LibreMap) {
@@ -31,7 +35,7 @@ function fit(map: LibreMap, items: Item[]) {
 }
 const empty: Item[] = []
 
-export default function ExplorerMap({ ctx, query, selected, active, choose, focus }: MapProps) {
+export default function ExplorerMap({ ctx, query, selected, active, choose, focus, onMap, pointConsumer }: MapProps) {
   const { t, navigate } = ctx
   const manifest = useRead<Manifest & MapManifest>(ctx, '/v2/explorer/maps', { acrossRefresh: true })
   const sources = useMemo(() => manifest.data ? tileChoices(manifest.data) : [], [manifest.data])
@@ -43,6 +47,7 @@ export default function ExplorerMap({ ctx, query, selected, active, choose, focu
   const relief = layers.relief && overlays.some(s => s.kind === 'dem')
   const [picker, setPicker] = useState(false)
   const [map, setMap] = useState<LibreMap>()
+  useEffect(() => { onMap?.(map); return () => onMap?.(undefined) }, [map, onMap])
   const [appearance, setAppearance] = useState(readAppearance)
   const [inspection, setInspection] = useState(false)
   const [dismissal, dismiss] = useState(0)
@@ -156,7 +161,7 @@ export default function ExplorerMap({ ctx, query, selected, active, choose, focu
           const next = box.map(n => n.toFixed(7)).join(',')
           setVisibleArea(old => old?.scope === scope && old.box === next ? old : {scope,box:next})
         }}
-        augmentStyle={augmentStyle} relief={relief} contextActions={contextActions}
+        augmentStyle={augmentStyle} relief={relief} contextActions={contextActions} pointConsumer={pointConsumer}
         toolbarExtension={<>
           <Button icon={<Focus size={18}/>} aria-label={t('Fit results','Enquadrar resultados')}
             disabled={!map || !extent(selected ? [selected] : items)} onClick={() => map && fit(map, selected ? [selected] : items)} />

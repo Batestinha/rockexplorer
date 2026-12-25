@@ -41,7 +41,7 @@ export function contextualActions(item: ActionSubject, granted: (action: string)
     if (granted('rockdev.topo.draw')) add('draw', 'draw', ['Draw topo', 'Desenhar croqui'])
     if (kind === 'BOULDER' && (granted('rockdev.photo.add') || granted('rockdev.topo.draw'))) add('photograph', 'photos', ['Photograph', 'Fotografar'])
     if (create) add('climb', 'add', kind === 'BOULDER' ? ['Add problem', 'Adicionar problema'] : ['Add route', 'Adicionar via'])
-    if (kind === 'BOULDER' ? granted('rockdev.boulder.add') : curate) add('reposition', 'edit', ['Reposition', 'Reposicionar'], { draw: 'position' })
+    if (kind === 'BOULDER' ? granted('rockdev.boulder.add') : curate) add('reposition', 'position', ['Reposition', 'Reposicionar'])
   } else if (climbs.includes(kind)) {
     if (curate) add('edit', 'edit', ['Edit', 'Editar'])
     const rock = item.rockId ?? (rocks.includes(item.parentKind ?? '') ? item.parentId : null)
@@ -54,7 +54,7 @@ export function contextualActions(item: ActionSubject, granted: (action: string)
   } else if (kind === 'SEARCH_AREA') {
     const open = !closed.includes(item.lifecycle ?? '')
     if (open && create) add('searched', 'area', ['Mark searched ground', 'Marcar terreno percorrido'], { draw: 'searched' })
-    if (create) add('boundary', 'area', ['Edit boundary', 'Editar limite'], { draw: 'boundary' })
+    if (curate) add('boundary', 'area', ['Edit boundary', 'Editar limite'], { draw: 'boundary' })
     if (open && granted('rockdev.location.transition')) {
       add('complete', 'area', ['Complete', 'Concluir'], { draw: 'complete' })
       add('bust', 'area', ['Bust', 'Sem interesse'], { draw: 'bust' })

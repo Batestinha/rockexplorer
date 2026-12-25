@@ -246,3 +246,25 @@
   .rx-tool-body { padding-bottom:env(safe-area-inset-bottom) }
 }
 @media (prefers-reduced-motion: reduce) { .rx-tool { transition:none !important } }
+
+/* Map canvas: drawing controls over the map. The handles themselves are map layers. */
+.rx-map-wrap > .rx-draw { position:absolute; inset:0; pointer-events:none; z-index:6 }
+.rx-draw-bar {
+  position:absolute; left:50%; bottom:14px; transform:translateX(-50%); max-width:calc(100% - 24px);
+  display:flex; align-items:center; gap:4px; padding:4px 6px 4px 12px; pointer-events:auto;
+  background:var(--ui-popover-bg); color:var(--ui-window-fg); border-radius:var(--adw-radius-md); box-shadow:var(--adw-card-shadow)
+}
+.rx-draw-bar strong { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0 }
+.rx-draw-bar [role=status] { font-size:var(--ui-text-caption); color:var(--ui-dim-fg); white-space:nowrap; margin-inline:6px 4px; font-variant-numeric:tabular-nums }
+.rx-draw-centre { position:absolute; left:50%; top:50%; transform:translate(-50%,-50%); color:var(--ui-accent); opacity:.85 }
+.rx-draw-centre svg { width:26px; height:26px; display:block }
+.rx-map-wrap:has(> .rx-draw) :is(.rx-area,.rx-map-status) { display:none }
+@container explorer (max-width: 720px) {
+  /* The sheet already names the tool: one row of status and finger-sized controls leaves the map to the drawing. */
+  .rx-draw-bar { left:8px; right:64px; bottom:22px; transform:none; max-width:none; flex-wrap:wrap; justify-content:center; padding:4px 6px; gap:0 2px }
+  .rx-draw-bar strong { display:none }
+  .rx-draw-bar [role=status] { flex:1 0 100%; text-align:center; margin:2px 0 0; overflow:hidden; text-overflow:ellipsis }
+  .rx-draw-bar .adw-button { min-width:44px; min-height:44px }
+  /* Legend and layer panels would sit where corners are tapped; they return when the drawing ends. */
+  .rx-map-wrap:has(> .rx-draw) :is(.rockdev-map-legend,.rockdev-map-key) { display:none }
+}

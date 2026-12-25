@@ -21,6 +21,11 @@ const containerEnvelope=`(SELECT CASE WHEN shifted THEN ST_ShiftLongitude(buffer
   FROM (SELECT ST_Buffer(ST_ConvexHull(CASE WHEN ST_XMax(Box3D(child_shapes))-ST_XMin(Box3D(child_shapes))>180
     THEN ST_ShiftLongitude(child_shapes) ELSE child_shapes END)::geography,
     ${CONTAINER_MARGIN_METRES},'quad_segs=8')::geometry buffered) parent_shape)`;
+/** A higher container with a drawn boundary: exactly that boundary while it encloses its children's outlines, and
+ * grown to take them in when one has since spread beyond it. Never across the date line, where the envelope is shifted. */
+const drawnEnvelope=`CASE WHEN original IS NULL OR ST_XMax(Box3D(child_shapes))-ST_XMin(Box3D(child_shapes))>180 THEN ${containerEnvelope}
+  WHEN ST_Covers(original,child_shapes) THEN original
+  ELSE ST_UnaryUnion(ST_Collect(original,${containerEnvelope})) END`;
 /** Where a sector must hug its boulders, no neck of its ground is narrower than twice this. */
 export const CLOSING_METRES=25;
 /** A boulder position rougher than this (or a sketch placement) says which place it is in, not where in it. */
@@ -95,6 +100,8 @@ export function outlinesMayChange(current:ReadonlyMap<string,RecordState>,change
     if(!previous&&!record.spatial.point&&!record.spatial.footprint)continue;
     // Container coordinates are retained evidence, not calculation inputs.
     const signature=(r:ClimbingRecord|undefined)=>r&&[r.kind,r.parentId,r.stage==='ARCHIVED',r.review==='PENDING',r.visibility,
+      // ...except a boundary a person drew, which is the outline.
+      container(r)&&r.spatial.measurement?.method==='MANUAL'?r.spatial.footprint:null,
       container(r)?null:r.spatial.point,Boolean(r.rock),
       container(r)?null:r.spatial.precision==='SKETCH'||(r.spatial.horizontalUncertaintyMetres??0)>ROUGH_POSITION_METRES,
     ];
@@ -139,10 +146,12 @@ export async function sectorOutlines(db:Pick<PoolClient,'query'>,records:readonl
     if(isContainerKind(record.kind)){
       // Source measurements describe the retained pin, not the current child
       // envelope. An empty container is unlocated, never a precise null point.
-      const {measurement:_sourceMeasurement,...spatial}=record.spatial;
+      // A manual measurement with an outline is a boundary a person drew: readers keep the mark so an editor can offer
+      // to hand the boundary back to the members.
+      const {measurement,...spatial}=record.spatial,drawn=shape&&measurement?.method==='MANUAL'&&record.spatial.footprint;
       return {...record,spatial:{...spatial,point:shape?structuredClone(shape.point):null,
         footprint:shape&&'footprint' in shape?structuredClone(shape.footprint):null,
-        precision:shape?'APPROXIMATE':'UNKNOWN',horizontalUncertaintyMetres:null}};
+        precision:shape?'APPROXIMATE':'UNKNOWN',horizontalUncertaintyMetres:null,...(drawn?{measurement}:{})}};
     }
     // A rough boulder drawn nearer its anchor is shown as provisional: a sketch placement, not its real position.
     if(shape&&!('footprint' in shape))return {...record,spatial:{...record.spatial,point:structuredClone(shape.point),precision:'SKETCH'}};
@@ -160,12 +169,17 @@ async function computeOutlineRows(db:Pick<PoolClient,'query'>,visibilities:reado
   const readable=outlineMembers(includeArchived);
   const rows=(await db.query<OutlineRow>(`WITH RECURSIVE
     visible AS MATERIALIZED (
-      SELECT id,state->'record' r FROM climbing.records
+      SELECT id,state->'record' r,
+        -- A boundary a person drew for a container (GEOMETRY command; marked by its manual measurement). Any other
+        -- retained container polygon is evidence only and shapes nothing.
+        CASE WHEN state#>>'{corrections,spatial,measurement,method}'='MANUAL' AND state#>>'{record,kind}' IN('SECTOR','AREA','REGION')
+          AND jsonb_typeof(state#>'{corrections,spatial,footprint}')='object' THEN state#>'{corrections,spatial,footprint}' END drawn
+      FROM climbing.records
       WHERE id IN(SELECT id FROM climbing.${readable}($1::text[]))
     ), siblings AS (
       -- Every container of one kind shares one partition: sectors of different areas, like siblings,
       -- never cover the same ground. Nesting below then keeps each child inside its parent.
-      SELECT v.id,v.r,(v.r->>'kind') family,
+      SELECT v.id,v.r,v.drawn,(v.r->>'kind') family,
         (v.r->>'generated')::boolean AND v.r->'sources'='[]'::jsonb AND
           coalesce(v.r#>>'{grouping,membership}','AUTOMATIC')='AUTOMATIC' automatic
       FROM visible v WHERE v.r->>'kind' IN('SECTOR','AREA','REGION')
@@ -222,11 +236,13 @@ async function computeOutlineRows(db:Pick<PoolClient,'query'>,visibilities:reado
       UNION ALL SELECT a.member,p.r->>'parentId',a.point,a.shaping,a.depth+1
       FROM ancestry a JOIN visible p ON p.id=a.parent WHERE a.depth<35
     ), members AS (
-      SELECT s.id,s.family,NULL::geometry label,NULL::geometry original,
+      SELECT s.id,s.family,NULL::geometry label,
+        CASE WHEN s.drawn IS NOT NULL THEN ST_CollectionExtract(ST_MakeValid(ST_SetSRID(ST_GeomFromGeoJSON(s.drawn),4326)),3) END original,
         ST_Collect(a.point ORDER BY a.member) FILTER(WHERE a.shaping) points
-      FROM siblings s LEFT JOIN ancestry a ON a.parent=s.id GROUP BY s.id,s.family,s.r,s.automatic
+      FROM siblings s LEFT JOIN ancestry a ON a.parent=s.id GROUP BY s.id,s.family,s.r,s.automatic,s.drawn
     ), combined AS (
-      SELECT m.*,m.points geometry,
+      -- A sector nobody located yet still shows the boundary a person drew for it.
+      SELECT m.*,coalesce(m.points,CASE WHEN m.family='SECTOR' THEN m.original END) geometry,
         EXISTS(SELECT 1 FROM siblings child WHERE child.r->>'parentId'=m.id) children
       FROM members m
     ), checked AS (
@@ -236,6 +252,9 @@ async function computeOutlineRows(db:Pick<PoolClient,'query'>,visibilities:reado
           CASE WHEN shifted THEN ST_ShiftLongitude(original) ELSE original END,
           CASE WHEN shifted THEN ST_ShiftLongitude(points) ELSE points END))
         THEN CASE WHEN shifted THEN ST_ShiftLongitude(original) ELSE original END
+        -- A boulder added outside a drawn boundary still lies inside its sector: the boundary grows to take it in.
+        WHEN original IS NOT NULL AND NOT children AND NOT shifted THEN ST_UnaryUnion(ST_Collect(original,
+          ST_Buffer(ST_ConvexHull(points)::geography,${SECTOR_MARGIN_METRES},'quad_segs=8')::geometry))
         -- A sector is drawn like an area: its boulders' hull with the sector margin. Only where that hull would take in
         -- another place's boulder does it hug its own boulders instead.
         WHEN family='SECTOR' AND points IS NOT NULL AND original IS NULL AND NOT shifted THEN CASE WHEN EXISTS(
@@ -253,7 +272,7 @@ async function computeOutlineRows(db:Pick<PoolClient,'query'>,visibilities:reado
       GROUP BY m.id,m.family,m.label,m.original,m.points,m.geometry,m.children,m.shifted
     ), area_envelopes AS (
       SELECT id,family,label,original,points,geometry,children,shifted,
-        ${containerEnvelope} envelope FROM area_inputs
+        ${drawnEnvelope} envelope FROM area_inputs
     ), region_inputs AS (
       SELECT m.*,ST_Collect(child.envelope ORDER BY child.id) child_shapes
       FROM checked m JOIN visible v ON v.r->>'parentId'=m.id
@@ -261,7 +280,7 @@ async function computeOutlineRows(db:Pick<PoolClient,'query'>,visibilities:reado
       GROUP BY m.id,m.family,m.label,m.original,m.points,m.geometry,m.children,m.shifted
     ), region_envelopes AS (
       SELECT id,family,label,original,points,geometry,children,shifted,
-        ${containerEnvelope} envelope FROM region_inputs
+        ${drawnEnvelope} envelope FROM region_inputs
     ), envelopes AS (
       SELECT * FROM sector_envelopes UNION ALL SELECT * FROM area_envelopes UNION ALL SELECT * FROM region_envelopes
     ), expanded AS (
@@ -474,7 +493,8 @@ async function outlineShapes(db:Pick<PoolClient,'query'>,visibilities:readonly V
   const fullFingerprint=async()=>(await db.query<{key:string}>(`WITH visible AS(
     SELECT id,state->'record' r FROM climbing.records WHERE id IN(SELECT id FROM climbing.${readable}($1::text[]))
   ) SELECT md5(coalesce(jsonb_agg(jsonb_build_array(id,r->'kind',r->'parentId',r ? 'rock',
-    CASE WHEN r->>'kind' IN('SECTOR','AREA','REGION') THEN NULL ELSE r->'spatial' END) ORDER BY id)::text,'[]')) key
+    CASE WHEN r->>'kind' NOT IN('SECTOR','AREA','REGION') THEN r->'spatial'
+      WHEN r#>>'{spatial,measurement,method}'='MANUAL' THEN r#>'{spatial,footprint}' END) ORDER BY id)::text,'[]')) key
     FROM visible WHERE r->>'kind' IN('SECTOR','AREA','REGION','BOULDER','CLIFF')`,[visibilities])).rows[0]!.key;
   const key=await fingerprint(),cache=outlineCache.get(cacheOwner)??new Map<string,OutlineEntry>();outlineCache.set(cacheOwner,cache);
   let entry=cache.get(scope);

@@ -2,7 +2,9 @@ import { matchesProblemFilter } from './visibility'
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { AdwaitaStatusPage, Button, LoadingIndicator, PageActionToolbar, SearchField, Segmented } from '@topomare/ui'
 import { List, Map as MapIcon, Plus, SlidersHorizontal, X } from 'lucide-react'
-import type { Context, ExploreTool } from '@rock/contract'
+import { MapCanvasContext, type Context, type ExploreTool } from '@rock/contract'
+import type { Map as LibreMap } from 'maplibre-gl'
+import { useMapCanvas } from './canvas'
 import { placement, placeUnknownLabel, useRead, type Item } from './records'
 import { Filters, filters, clearFilters } from './filters'
 import { Name } from './entries'
@@ -81,6 +83,9 @@ export default function Explorer({ tool, ...ctx }: Context & { tool?: ExploreToo
   }
   const browse = list || filtered
   const loading = <LoadingIndicator label={t('Loading…','A carregar…')} />
+  const [map, setMap] = useState<LibreMap>()
+  const showMap = useCallback(() => navigate('explore', { view: 'map' }, true), [navigate])
+  const drawing = useMapCanvas({ ctx, map: list ? undefined : map, available: !list && !!map, showMap: tool ? () => ctx.navigate(tool.page, { view: 'map' }, true) : showMap })
   return <div ref={frame} className="rx" data-mode={list ? 'list' : 'map'} data-record={!!selected} data-compact={compact && !list}
     data-tool={tool?.page}>
     <div className="rx-toolbar" data-search={searching || !!draft}>
@@ -114,10 +119,13 @@ export default function Explorer({ tool, ...ctx }: Context & { tool?: ExploreToo
     <div className="rx-body">
       {(mounted || !list) && <div className="rx-map-wrap" hidden={list}>
         <Suspense fallback={loading}><ExplorerMap ctx={ctx} query={query.toString()} selected={pin} active={active && !list}
-          choose={choose} focus={focus} /></Suspense>
+          choose={choose} focus={focus} onMap={setMap} pointConsumer={drawing.consume} /></Suspense>
+        {drawing.overlay}
       </div>}
       {browse && <Results ctx={ctx} query={query} choose={choose} reset={reset} />}
-      {tool && <ToolPanel ctx={ctx} tool={tool} compact={narrow} canvas={canvasTools.includes(tool.page)} />}
+      {tool && <MapCanvasContext.Provider value={drawing.canvas}>
+        <ToolPanel ctx={ctx} tool={tool} compact={narrow} canvas={canvasTools.includes(tool.page)} />
+      </MapCanvasContext.Provider>}
       {selected && <section key={selected} className="rx-pane" hidden={!!tool} tabIndex={-1} aria-label={t('Details','Detalhes')}>
         <div className="rx-meta">
           <strong>{item ? <Name entry={item} t={t} /> : t('Details','Detalhes')}</strong>
