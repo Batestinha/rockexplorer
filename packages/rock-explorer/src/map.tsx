@@ -142,9 +142,10 @@ export default function ExplorerMap({ ctx, query, selected, active, choose, focu
     const at = coordinate.map(n => n.toFixed(7)).join(',')
     return [
       ...(mayCreate ? [{ label: t('Add place here','Adicionar local aqui'), run: () => navigate('add', { at, selected: null }) }] : []),
-      ...(mayCreate ? [{ label: t('Report lead here','Comunicar pista aqui'), run: () => navigate('lead', { at, lead: null, selected: null, reported: null }) }] : [])
+      ...(mayCreate ? [{ label: t('Report lead here','Comunicar pista aqui'), run: () => navigate('lead', { at, lead: null, selected: null, reported: null }) }] : []),
+      ...(ctx.access.development ? [{ label: t('Draw an area here','Desenhar uma área aqui'), run: () => navigate('ground', { at, lead: null, selected: null, draw: null }) }] : [])
     ]
-  }, [ctx.development, mayCreate, navigate, t])
+  }, [ctx.development, ctx.access.development, mayCreate, navigate, t])
   if (manifest.failed || (manifest.data && !tile)) {
     return <AdwaitaStatusPage icon={<MapPinOff />} title={t('Map unavailable','Mapa indisponível')}
       action={<div className="rx-actions">

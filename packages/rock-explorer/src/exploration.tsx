@@ -26,6 +26,8 @@ export interface ExplorationSettings {
   searched: boolean
   /** Where the installed datasets have data. */
   datasets: boolean
+  /** How far analysis has come, cell by cell. */
+  processing: boolean
   bustedSearchAreas: boolean
   bustedLeads: boolean
   /** Areas that were completed and leads that were confirmed, beside the open ones. */
@@ -38,7 +40,7 @@ export interface ExplorationSettings {
   evidence: 'any' | 'detected' | 'imported' | 'reported' | 'several'
   sort: LeadSort
 }
-export const defaultExploration: ExplorationSettings = { searchAreas: true, boulderLeads: false, cliffLeads: false, searchTerrain: false, searched: false, datasets: false,
+export const defaultExploration: ExplorationSettings = { searchAreas: true, boulderLeads: false, cliffLeads: false, searchTerrain: false, searched: false, datasets: false, processing: false,
   bustedSearchAreas: false, bustedLeads: false, closed: false, source: '', minimumConfidence: 0, minimumHeightMetres: 0, minimumAreaSquareMetres: 0,
   visited: 'any', evidence: 'any', sort: 'DEFAULT' }
 const KEY = 'rockdb-exploration-v2', EARLIER = 'rockdb-exploration-v1'
@@ -60,7 +62,7 @@ export function readExploration(): ExplorationSettings {
   const flag = (key: keyof ExplorationSettings) => typeof saved[key] === 'boolean' ? saved[key] as boolean : defaultExploration[key] as boolean
   const amount = (key: keyof ExplorationSettings, most: number) => typeof saved[key] === 'number' && Number.isFinite(saved[key]) ? Math.min(most, Math.max(0, saved[key] as number)) : 0
   current = { searchAreas: flag('searchAreas'), boulderLeads: flag('boulderLeads'), cliffLeads: flag('cliffLeads'), searchTerrain: flag('searchTerrain'), searched: flag('searched'),
-    datasets: flag('datasets'), bustedSearchAreas: flag('bustedSearchAreas'), bustedLeads: flag('bustedLeads'), closed: flag('closed'),
+    datasets: flag('datasets'), processing: flag('processing'), bustedSearchAreas: flag('bustedSearchAreas'), bustedLeads: flag('bustedLeads'), closed: flag('closed'),
     source: typeof saved.source === 'string' && /^[A-Za-z][A-Za-z0-9_.:-]{1,80}$/.test(saved.source) ? saved.source : '',
     minimumConfidence: amount('minimumConfidence', 1), minimumHeightMetres: amount('minimumHeightMetres', 2000), minimumAreaSquareMetres: amount('minimumAreaSquareMetres', 1e9),
     visited: pick(saved.visited, ['any', 'unsearched', 'searched'], 'any'), evidence: pick(saved.evidence, ['any', 'detected', 'imported', 'reported', 'several'], 'any'),
@@ -135,8 +137,8 @@ export function leadArtwork(lead: Pick<LeadSummary, 'target' | 'scope' | 'areaTy
 }
 const searchArtwork = (area: Pick<SearchArea, 'target'>) => area.target === 'CLIFF' ? 'CLIFF_SEARCH_AREA' as const : 'BOULDER_SEARCH_AREA' as const
 const leadArtworks: PlaceArtworkKey[] = ['MACHINE_CLIFF', 'MACHINE_BOULDER', ...areaArtwork as PlaceArtworkKey[]]
-const LEADS = 'rx-leads', LEAD_SHAPES = 'rx-lead-shapes', AREAS = 'rx-search-areas', AREA_SHAPES = 'rx-search-area-shapes', SEARCHED = 'rx-searched', DATA = 'rx-data-coverage'
-const amber = '#e8930c', grey = '#737373', slate = '#334155', green = '#2f855a', blue = '#2b6cb0'
+const LEADS = 'rx-leads', LEAD_SHAPES = 'rx-lead-shapes', AREAS = 'rx-search-areas', AREA_SHAPES = 'rx-search-area-shapes', SEARCHED = 'rx-searched', DATA = 'rx-data-coverage', CELLS = 'rx-processing'
+const amber = '#e8930c', grey = '#737373', slate = '#334155', green = '#2f855a', blue = '#2b6cb0', teal = '#0f766e', red = '#b42318'
 const flag = (name: string) => ['==', ['get', name], true] as unknown as boolean
 
 function addLayers(map: LibreMap) {
@@ -149,12 +151,18 @@ function addLayers(map: LibreMap) {
   installDemandImages(map, factories)
   void loadPlaceArtwork().then(() => { if (map.getStyle()) installDemandImages(map, factories, true) }, () => undefined)
   const none = { type: 'FeatureCollection' as const, features: [] }
-  for (const id of [DATA, AREA_SHAPES, LEAD_SHAPES, SEARCHED, AREAS]) map.addSource(id, { type: 'geojson', data: none })
+  for (const id of [DATA, CELLS, AREA_SHAPES, LEAD_SHAPES, SEARCHED, AREAS]) map.addSource(id, { type: 'geojson', data: none })
   map.addSource(LEADS, { type: 'geojson', data: none, cluster: true, clusterRadius: 44, clusterMaxZoom: 13 })
   const upright = { 'icon-allow-overlap': true, 'icon-ignore-placement': true, 'icon-pitch-alignment': 'viewport', 'icon-rotation-alignment': 'viewport' } as const
   // Underneath everything: where the installed datasets reach.
   map.addLayer({ id: 'rx-data-coverage-fill', type: 'fill', source: DATA, paint: { 'fill-color': blue, 'fill-opacity': 0.06 } })
   map.addLayer({ id: 'rx-data-coverage-line', type: 'line', source: DATA, paint: { 'line-color': blue, 'line-width': 1.2, 'line-opacity': 0.7 } })
+  // Analysis, cell by cell: finished ground is tinted, waiting ground only outlined, failed ground marked.
+  const cellColour = ['match', ['get', 'state'], 'COMPLETED', teal, 'RUNNING', blue, 'FAILED', red, grey] as unknown as string
+  map.addLayer({ id: 'rx-processing-fill', type: 'fill', source: CELLS,
+    paint: { 'fill-color': cellColour, 'fill-opacity': ['match', ['get', 'state'], 'COMPLETED', 0.16, 'RUNNING', 0.22, 'FAILED', 0.2, 0.03] } })
+  map.addLayer({ id: 'rx-processing-line', type: 'line', source: CELLS,
+    paint: { 'line-color': cellColour, 'line-opacity': 0.75, 'line-width': ['case', flag('prioritised'), 2.4, 0.8], 'line-dasharray': [2, 2] } })
   map.addLayer({ id: 'rx-lead-fill', type: 'fill', source: LEAD_SHAPES,
     paint: { 'fill-color': ['case', flag('busted'), grey, amber], 'fill-opacity': ['case', flag('selected'), 0.22, 0.1] } })
   map.addLayer({ id: 'rx-lead-line', type: 'line', source: LEAD_SHAPES, layout: { 'line-join': 'round' },
@@ -279,6 +287,12 @@ export function ExplorationLayers({ ctx, map, active, box, selected, lead }: { c
     ...(groundRead.data?.patches ?? []).map(patch => ({ id: patch.id, shape: patch.geometry }))
   ], [shown, settings.searched, areas, groundRead.data])
   const data = useDatasetCoverage(ctx, !!shown && settings.datasets, box)
+  // Cells are small: they are read once the map is close enough for them to mean something.
+  const close = !!map && map.getZoom() >= 10.5
+  const cellRead = useRead<{ cells: { regionId: string; key: string; state: string; prioritised: boolean; geometry: Shape }[]; limited: boolean }>(ctx,
+    shown && settings.processing && box && close ? '/development/v1/rockdev/detection/coverage?' + new URLSearchParams({ west, south, east, north }) : null,
+    { retainWhileLoading: 'cells', acrossRefresh: true })
+  const cells = useMemo(() => shown && settings.processing && close ? cellRead.data?.cells ?? [] : [], [shown, settings.processing, close, cellRead.data])
   useEffect(() => {
     if (!map) return
     // The layers stay with the map once added and are emptied when nothing is shown: taking symbol layers out of a
@@ -291,6 +305,8 @@ export function ExplorationLayers({ ctx, map, active, box, selected, lead }: { c
         if (shown) addLayers(map)
         set(AREAS, features.areas); set(AREA_SHAPES, features.areaShapes); set(LEADS, features.leads); set(LEAD_SHAPES, features.leadShapes)
         set(SEARCHED, ground); set(DATA, collection(shown ? data : []))
+        set(CELLS, collection(cells.map(cell => ({ type: 'Feature' as const, geometry: cell.geometry,
+          properties: { id: cell.regionId + ':' + cell.key, state: cell.state, prioritised: cell.prioritised } }))))
       } catch { /* The style is between two states; the next styledata event redraws. */ }
     }
     draw()
@@ -301,7 +317,7 @@ export function ExplorationLayers({ ctx, map, active, box, selected, lead }: { c
     const later = () => { if (!pending) pending = window.setTimeout(() => { pending = 0; draw() }, 0) }
     map.on('styledata', later)
     return () => { map.off('styledata', later); window.clearTimeout(pending) }
-  }, [map, shown, areas, leads, selected, searched, data])
+  }, [map, shown, areas, leads, selected, searched, data, cells])
   // A lead opened from the list, from Library or from another lead is brought into view once.
   const brought = useRef<string | null>(null)
   const target = selected && lead ? leads.find(item => item.id === selected) : undefined
@@ -317,7 +333,12 @@ export function ExplorationLayers({ ctx, map, active, box, selected, lead }: { c
     <span hidden data-search-areas={areas.length} data-search-areas-busted={areas.filter(area => area.state === 'BUSTED').length}
       data-leads-shown={leads.length} data-leads-busted={count(item => item.resolution === 'BUSTED')}
       data-boulder-leads={count(item => item.scope === 'OBJECT' && item.target === 'BOULDER')} data-cliff-leads={count(item => item.scope === 'OBJECT' && item.target === 'CLIFF')}
-      data-search-terrain={count(item => item.scope === 'AREA')} data-searched-patches={searched.length} data-dataset-coverage={data.length} />
+      data-search-terrain={count(item => item.scope === 'AREA')} data-searched-patches={searched.length} data-dataset-coverage={data.length}
+      data-processing-cells={cells.length} data-processing-completed={cells.filter(cell => cell.state === 'COMPLETED').length}
+      data-processing-prioritised={cells.filter(cell => cell.prioritised).length} />
+    {shown && settings.processing && !close && <span className="rx-lead-key" role="status">{ctx.t('Zoom in to see how far analysis has come', 'Aproxime para ver o estado da análise')}</span>}
+    {shown && settings.processing && close && cellRead.data?.limited && <span className="rx-lead-key" role="status">{ctx.t('Showing part of the analysis cells in view · zoom in for all',
+      'A mostrar parte das células de análise na vista · aproxime para ver todas')}</span>}
     {more && <span className="rx-lead-key" role="status">{ctx.t('Showing the 500 most promising leads in view · zoom in for all',
       'A mostrar as 500 pistas mais promissoras na vista · aproxime para ver todas')}</span>}
   </>
@@ -328,7 +349,7 @@ export function ExplorationControls({ ctx }: { ctx: Context }) {
   const { t, navigate } = ctx
   const settings = useExplorationSettings()
   if (!explores(ctx)) return null
-  type Switched = 'searchAreas' | 'boulderLeads' | 'cliffLeads' | 'searchTerrain' | 'searched' | 'datasets' | 'bustedSearchAreas' | 'bustedLeads'
+  type Switched = 'searchAreas' | 'boulderLeads' | 'cliffLeads' | 'searchTerrain' | 'searched' | 'datasets' | 'processing' | 'bustedSearchAreas' | 'bustedLeads'
   const row = (key: Switched, label: string) => <div className="map-tool-toggle">
     <span>{label}</span><Switch size="small" aria-label={label} checked={settings[key]} onChange={value => writeExploration({ [key]: value })} />
   </div>
@@ -341,8 +362,10 @@ export function ExplorationControls({ ctx }: { ctx: Context }) {
     {row('searchTerrain', t('Search terrain', 'Terreno a explorar'))}
     {row('searched', t('Searched ground', 'Terreno percorrido'))}
     {row('datasets', t('Dataset coverage', 'Cobertura de dados'))}
+    {row('processing', t('Analysis coverage', 'Cobertura da análise'))}
     {row('bustedSearchAreas', t('Show busted search areas', 'Mostrar áreas de procura sem interesse'))}
     {row('bustedLeads', t('Show busted leads', 'Mostrar pistas sem interesse'))}
+    <Button size="small" onClick={() => navigate('ground', { selected: null, at: null, lead: null, draw: null })}>{t('Draw an area', 'Desenhar uma área')}</Button>
     <Button size="small" onClick={() => navigate('explore', { view: 'list', list: 'leads', selected: null })}>
       {t('Lead list and filters', 'Lista e filtros de pistas')}{narrowed ? ' · ' + narrowed : ''}</Button>
   </section>
