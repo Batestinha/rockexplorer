@@ -20,9 +20,12 @@ try{
   // The dataset catalogue runs where it has been given storage. Mounts are directories the host's administrator chose.
   const uploadRoot=process.env.ROCKEXPLORER_CATALOGUE_UPLOAD_ROOT?required('ROCKEXPLORER_CATALOGUE_UPLOAD_ROOT'):undefined;
   const mounts=process.env.ROCKEXPLORER_CATALOGUE_MOUNTS_FILE?z.record(z.string().regex(/^[a-z][a-z0-9-]{0,62}[a-z0-9]$/u),z.string().refine(isAbsolute,'Mounts are absolute paths'))
-    .parse(JSON.parse(await readFile(required('ROCKEXPLORER_CATALOGUE_MOUNTS_FILE'),'utf8'))):{};
+    .parse(JSON.parse(await readFile(required('ROCKEXPLORER_CATALOGUE_MOUNTS_FILE'),'utf8').catch(error=>{
+      // No file yet means no directories are offered; anything else about the file is a mistake worth stopping for.
+      if((error as NodeJS.ErrnoException).code==='ENOENT')return '{}';throw error;}))):{};
   const bytes=(name:string,fallback:number)=>z.coerce.number().int().positive().safe().parse(process.env[name]??fallback);
-  const catalogue=uploadRoot?{tasks:isolatedTasks(),storage:{uploadRoot,mounts,uploadBytes:bytes('ROCKEXPLORER_CATALOGUE_UPLOAD_BYTES',8*1024**3),
+  // Readers run as separate processes inside this container's memory limit, so their heap is bounded to fit beside the service.
+  const catalogue=uploadRoot?{tasks:isolatedTasks({memoryMegabytes:bytes('ROCKEXPLORER_CATALOGUE_WORKER_MEGABYTES',512)}),storage:{uploadRoot,mounts,uploadBytes:bytes('ROCKEXPLORER_CATALOGUE_UPLOAD_BYTES',8*1024**3),
     groupBytes:bytes('ROCKEXPLORER_CATALOGUE_GROUP_BYTES',64*1024**3),featureLimit:bytes('ROCKEXPLORER_CATALOGUE_FEATURE_LIMIT',500_000)}}:undefined;
   const server=buildServer({pool,configuration:config,credentials,archiveRoot:required('ROCKEXPLORER_ARCHIVE_ROOT'),globalMapRoot:required('ROCKEXPLORER_GLOBAL_MAP_ROOT'),cacheRoot:required('ROCKEXPLORER_CACHE_ROOT'),
     ...(geoapifyKey?{geoapifyKey}:{}),...(catalogue?{catalogue}:{}),...(process.env.ROCKEXPLORER_NAVIGATION_ORIGIN?{navigationOrigin:process.env.ROCKEXPLORER_NAVIGATION_ORIGIN}:{}),tls:{key:tlsKey,cert:tlsCert}});

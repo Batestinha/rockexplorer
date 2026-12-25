@@ -67,6 +67,19 @@ describe.skipIf(!existsSync(entry))('isolated dataset worker',()=>{
     const slow=isolatedTasks({entry,seconds:0.001});
     await expect(slow.inspect({files:[rock],systems:[],region:SPAIN})).rejects.toMatchObject({code:'invalid',message:/took too long/u});
   });
+  it('runs one reader at a time and gives the turn on, also after a reader was stopped',async()=>{
+    const events:string[]=[];
+    const ingest=(id:number)=>{let first=true;return tasks.ingest({files:[rock],declaration,systems:[],region:SPAIN,limit:5000},async()=>{if(first)events.push('reads:'+id);first=false;}).then(()=>{events.push('done:'+id);});};
+    await Promise.all([ingest(0),ingest(1),ingest(2)]);
+    expect(events).toEqual(['reads:0','done:0','reads:1','done:1','reads:2','done:2']);
+    // With two turns, the first reader can wait for the second to begin: with one turn this would never finish.
+    const two=isolatedTasks({entry,seconds:60,concurrent:2});let secondReads=()=>{};const second=new Promise<void>(done=>{secondReads=done;});
+    const task={files:[rock],declaration,systems:[],region:SPAIN,limit:5000};
+    await Promise.all([two.ingest(task,async()=>{await second;}),two.ingest(task,async()=>{secondReads();})]);
+    // A reader that is killed at its deadline still hands its turn to the next.
+    const slow=isolatedTasks({entry,seconds:0.001}),outcomes=await Promise.allSettled([slow.inspect({files:[rock],systems:[],region:SPAIN}),slow.inspect({files:[rock],systems:[],region:SPAIN})]);
+    expect(outcomes.map(outcome=>outcome.status)).toEqual(['rejected','rejected']);
+  });
   it('hashes files by streaming them',async()=>{
     const {createHash}=await import('node:crypto');
     expect(await hashFile(rock.path)).toEqual({byteSize:readFileSync(rock.path).byteLength,sha256:createHash('sha256').update(readFileSync(rock.path)).digest('hex')});

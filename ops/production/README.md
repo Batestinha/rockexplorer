@@ -69,6 +69,34 @@ input snapshots remain application state. Its retired imagery publication receip
 are immutable producer inputs to the initial geographic handoff. No Rockdev code
 or mutable data mount is required by the geographic runtime.
 
+## Dataset catalogue
+
+The catalogue holds the regions of this installation and the datasets registered
+in them. It is switched on in two steps, so the service never starts against
+storage that is not there:
+
+1. Release the service and run the operator's `migrate`. It applies the catalogue
+   schema and creates `catalogue/uploads` inside the geographic data volume.
+2. Add `ops/production/compose.catalogue.yaml` to the release's compose files and
+   release again. The service then mounts only that directory writable, bounds its
+   reader processes to its own memory limit, and serves `catalogue.*` operations
+   to callers holding `datasets.manage`.
+
+Regions are installed from their configuration files (`data/regions/`) through
+Rockdev's Administration. Installing Portugal registers the existing DGT, LNEG,
+EspeleoPT and OSM integrations as providers and changes none of their data.
+
+Uploaded sources that became part of an edition are retained files. They are
+listed in the artifact inventory as `CATALOGUE_SOURCE` and are captured and
+verified by recovery like every other retained artifact; restoring a capture
+that lists them needs `ROCKEXPLORER_CATALOGUE_UPLOAD_ROOT`.
+
+To offer a directory of data that is already on the host, bind it read-only
+into the `api` service and name it in `catalogue/mounts.json` inside the
+geographic data volume, for example `{"lidar":"/datasets/lidar"}`. Only names in
+that file can be registered, files are read where they are, and a path can never
+leave its mount. Without the file no directory is offered.
+
 ## Recovery
 
 `operator.js capture <new absolute directory>` exports the owned schema and a

@@ -12,6 +12,7 @@ import type {DatabasePool} from './database.js';
 import {ProjectionError} from './errors.js';
 import {InspectionError} from './datasets/byte-source.js';
 import type {CatalogueFeature,IngestSummary} from './datasets/ingest.js';
+import {recordGeographicArtifact} from './artifact-inventory.js';
 import {formatOf,geographicExtent,inspectRemote,type Footprint} from './datasets/inspect.js';
 import {readRemote,type RemoteRead} from './datasets/remote.js';
 import {hashFile,type DatasetTasks,type StoredFile} from './datasets/tasks.js';
@@ -594,6 +595,8 @@ export class DatasetCatalogueService{
             ...[0,1,2,3].map(index=>hashed.map(file=>footprints.get(file.name)?.[index]??null))]);
         const uploads=hashed.flatMap(file=>file.uploadId?[file.uploadId]:[]);
         if(uploads.length)await client.query("UPDATE rockexplorer.catalogue_uploads SET state='IN_EDITION' WHERE id=ANY($1::uuid[])",[uploads]);
+        // Uploaded sources of an edition are retained files: recovery captures list them and restores verify them.
+        for(const file of hashed)if(file.uploadId&&file.byteSize>0)await recordGeographicArtifact(client,{kind:'CATALOGUE_SOURCE',key:file.location,sha256:file.sha256,byteSize:file.byteSize});
         await client.query("UPDATE rockexplorer.catalogue_datasets SET active_edition_id=$2,title=$3,detectors=$4,state=CASE WHEN state='RETIRED' THEN 'ACTIVE' ELSE state END,revision=revision+1,updated_at=clock_timestamp() WHERE id=$1",
           [dataset.id,editionId,declaration.title,detectors]);
         await client.query(`INSERT INTO rockexplorer.catalogue_dataset_events(dataset_id,edition_id,action,detectors,actor_user_id,mutation_id) VALUES($1,$2,'EDITION_ACTIVATED',$3,$4,$5)`,

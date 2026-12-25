@@ -104,7 +104,13 @@ describe.skipIf(!url)('independent geography publication',()=>{
       await writeFile(join(root,'retained-evidence.bin'),'corrupted evidence');
       await expect(restoreGeographyRecovery(target.href,directory,roots(),recoveryTools)).rejects.toThrow(/size|checksum/u);
       await writeFile(join(root,'retained-evidence.bin'),asset);
-      expect(await restoreGeographyRecovery(target.href,directory,roots(),recoveryTools)).toMatchObject({restored:true,configuration:capture.configuration});
+      // An uploaded dataset source is restored from the catalogue's own root, and not without it.
+      const sources=join(root,'catalogue-sources'),upload=Buffer.from('an uploaded dataset source'),second=join(root,'recovery-with-sources');await mkdir(sources);await writeFile(join(sources,'9d1f6c1e-0000-4000-8000-000000000001'),upload);
+      await pool.query("INSERT INTO rockexplorer.artifact_inventory(kind,key,sha256,byte_size) VALUES('CATALOGUE_SOURCE','9d1f6c1e-0000-4000-8000-000000000001',$1,$2)",[sha(upload),upload.length]);
+      expect((await captureGeographyRecovery(source.href,second,recoveryTools)).artifactCount).toBe(2);
+      await expect(restoreGeographyRecovery(target.href,second,roots(),recoveryTools)).rejects.toThrow(/uploaded dataset sources/u);
+      await expect(restoreGeographyRecovery(target.href,second,{...roots(),CATALOGUE_SOURCE:root},recoveryTools)).rejects.toThrow();
+      expect(await restoreGeographyRecovery(target.href,second,{...roots(),CATALOGUE_SOURCE:sources},recoveryTools)).toMatchObject({restored:true,configuration:capture.configuration});
       const restored=new pg.Pool({connectionString:target.href});try{expect((await restored.query('SELECT count(*)::int n FROM rockexplorer.map_appearance_revisions')).rows[0].n).toBeGreaterThan(0);}finally{await restored.end();}
       await expect(restoreGeographyRecovery(target.href,directory,roots(),recoveryTools)).rejects.toThrow(/already contains/);
     }finally{await admin.query(`DROP DATABASE "${destination}"`);console.info(JSON.stringify({testDatabaseRemoved:destination}));}

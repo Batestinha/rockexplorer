@@ -112,6 +112,7 @@ services:
       ROCKEXPLORER_MAP_DATA_ROOT: /geography/archives
       ROCKEXPLORER_GLOBAL_MAP_ROOT: /geography/global
       ROCKEXPLORER_REFRESH_ROOT: /work
+      ROCKEXPLORER_CATALOGUE_UPLOAD_ROOT: /geography/catalogue/uploads
       ROCKEXPLORER_PUBLIC_MAP_ORIGIN: https://rockexplorer:8443
       ROCKEXPLORER_REFRESH_PYTHON: /opt/geospatial/bin/python
     secrets:

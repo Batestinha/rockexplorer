@@ -51,9 +51,16 @@ export async function hashFile(path:string):Promise<{byteSize:number;sha256:stri
  * code, may write nothing, starts no processes of its own, has none of the service's environment (no database
  * address, no credentials), and has a memory ceiling and a deadline.
  */
-export function isolatedTasks(options:{entry?:string;memoryMegabytes?:number;seconds?:number}={}):DatasetTasks{
+export function isolatedTasks(options:{entry?:string;memoryMegabytes?:number;seconds?:number;/** How many readers may run at once; the rest wait their turn. */concurrent?:number}={}):DatasetTasks{
   const entry=options.entry??resolve(dirname(fileURLToPath(import.meta.url)),'worker.js'),code=resolve(dirname(entry),'../../../..');
-  async function run<T>(task:InspectTask|IngestTask,each:(features:CatalogueFeature[])=>Promise<void>):Promise<T>{
+  // Readers share the service's memory limit, so only a bounded number run together.
+  let free=Math.max(1,options.concurrent??1);const waiting:(()=>void)[]=[];
+  const admitted=async<T>(work:()=>Promise<T>):Promise<T>=>{
+    if(free>0)free--;else await new Promise<void>(turn=>waiting.push(turn));
+    try{return await work();}finally{const next=waiting.shift();if(next)next();else free++;}
+  };
+  const run=<T>(task:InspectTask|IngestTask,each:(features:CatalogueFeature[])=>Promise<void>)=>admitted(()=>read<T>(task,each));
+  async function read<T>(task:InspectTask|IngestTask,each:(features:CatalogueFeature[])=>Promise<void>):Promise<T>{
     const child=spawn(process.execPath,['--experimental-permission','--allow-fs-read='+code,...task.files.map(file=>'--allow-fs-read='+file.path),
       '--max-old-space-size='+(options.memoryMegabytes??1536),'--disable-warning=ExperimentalWarning',entry],{env:{},stdio:['pipe','pipe','pipe'],windowsHide:true});
     const deadline=setTimeout(()=>child.kill('SIGKILL'),(options.seconds??900)*1000);

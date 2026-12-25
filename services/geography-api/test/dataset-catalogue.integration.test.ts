@@ -183,6 +183,10 @@ describe.skipIf(!url)('dataset catalogue',()=>{
     const mutation=randomUUID(),activated=await service.activate(requestId,4,mutation,['geology-interpretation'],actor,60_000) as {created:boolean;edition:{editionId:string;sequence:number;features:number;contentSha256:string;supersedes:string|null;source:{files:unknown[]}};dataset:{id:string;revision:number}};
     expect(activated).toMatchObject({created:true,edition:{sequence:1,features:2,supersedes:null,declaration:{detectors:['geology-interpretation']},processing:{eligible:true}},dataset:{state:'ACTIVE'}});
     expect(activated.edition.source.files).toHaveLength(3);
+    // The three uploaded files are retained sources now: listed for recovery under the name they are stored by, with the edition's own hashes.
+    const retained=(await pool.query<{key:string;sha256:string;byte_size:string}>("SELECT key,sha256,byte_size FROM rockexplorer.artifact_inventory WHERE kind='CATALOGUE_SOURCE' ORDER BY sha256")).rows;
+    expect(retained.map(row=>row.sha256)).toEqual((activated.edition.source.files as {sha256:string}[]).map(file=>file.sha256).sort());
+    for(const row of retained)expect(createHash('sha256').update(readFileSync(join(uploads,row.key))).digest('hex')).toBe(row.sha256);
     // The same request again returns the same edition; nothing is made twice.
     expect(await service.activate(requestId,4,mutation,['geology-interpretation'],actor,60_000)).toMatchObject({created:false,edition:{editionId:activated.edition.editionId}});
     expect(await service.activate(requestId,4,randomUUID(),['geology-interpretation'],actor,60_000)).toMatchObject({created:false,edition:{editionId:activated.edition.editionId}});
