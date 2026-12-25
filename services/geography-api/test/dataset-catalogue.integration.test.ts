@@ -99,6 +99,12 @@ describe.skipIf(!url)('dataset catalogue',()=>{
     expect(by('austral-elevation').edition).toMatchObject({format:'ASCII_GRID',crs:'REGION:fixture-zone-55',vertical:{unit:'foot'},processing:{eligible:true,reasons:[]}});
     const detail=await service.dataset(by('austral-elevation').id);
     expect(detail.editions[0]!.transformations.map(step=>step.step)).toEqual(['INSPECTED','UNITS_CONVERTED','VALIDATED']);
+    // What may read the edition in use is stated with the dataset. A coarse model is elevation too, and still does not qualify.
+    const allowed=(dataset:{eligibility:{key:string;eligible:boolean;reason:string|null}[]})=>Object.fromEntries(dataset.eligibility.map(entry=>[entry.key,entry.eligible?'ELIGIBLE':entry.reason]));
+    expect(allowed(detail)).toEqual({'lidar-objects':'NOT_CONFIGURED_FOR_REGION','elevation-escarpments':'ELIGIBLE','terrain-morphology':'TOO_COARSE','exposed-rock':'ELIGIBLE',
+      'geology-interpretation':'MISSING_CAPABILITY','feature-import':'MISSING_CAPABILITY'});
+    expect(allowed(await service.dataset(by('austral-coarse-elevation').id))).toMatchObject({'elevation-escarpments':'TOO_COARSE','terrain-morphology':'TOO_COARSE','exposed-rock':'TOO_COARSE'});
+    expect(detail.eligibility.find(entry=>entry.key==='elevation-escarpments')).toMatchObject({selected:true});
     const where=(await pool.query<{x:number;y:number}>('SELECT ST_X(ST_Centroid(coverage)) x,ST_Y(ST_Centroid(coverage)) y FROM rockexplorer.catalogue_editions WHERE id=$1',[by('austral-elevation').edition!.editionId])).rows[0]!;
     expect(where.x).toBeCloseTo(146.5,1);expect(where.y).toBeCloseTo(-42,1);
     // Three of four features are inside the region; the national Lambert coordinates were transformed, and the GPX track was not imported.

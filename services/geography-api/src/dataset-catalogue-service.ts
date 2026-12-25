@@ -279,7 +279,7 @@ export class DatasetCatalogueService{
     const metresPerUnit=!system?null:system.method==='GEOGRAPHIC'?111_320:(()=>{const transform=projector(system);return transform.fromNative([1,0])[0]-transform.fromNative([0,0])[0];})();
     const resolution=raster?.pixelSize&&metresPerUnit?Math.round(raster.pixelSize[0]*metresPerUnit*1000)/1000:points?.densityPerSquareMetre?Math.round(1000/Math.sqrt(points.densityPerSquareMetre))/1000:null;
     const stem=(inspection.files[0]?.name??inspection.metadata.title??row.kind).replace(/\.[A-Za-z0-9.]+$/u,'');
-    const key=stem.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/gu,'-').replace(/^-+|-+$/gu,'').replace(/^([^a-z])/u,'d-$1').slice(0,60)||'dataset';
+    const key=stem.toLowerCase().normalize('NFKD').replace(/\p{M}+/gu,'').replace(/[^a-z0-9]+/gu,'-').replace(/^-+|-+$/gu,'').replace(/^([^a-z])/u,'d-$1').slice(0,60)||'dataset';
     return {key:key.length<2?key+'-1':key,title:stem.replace(/[_-]+/gu,' ').slice(0,240),crs:inspection.crs.declared,vertical:inspection.vertical,resolutionMetres:resolution,
       mapping:{layer:inspection.structure.layers.length>1?layer?.name??null:null,
         fields:{id:pick(/^(id|fid|gid|ref|objectid|osm_id|codigo|code)$/iu),name:pick(/^(name|nome|nombre|label|title|designacao)$/iu),
@@ -290,6 +290,16 @@ export class DatasetCatalogueService{
    * Step 6: what stands between this declaration and a usable dataset. Errors stop activation; warnings are stated on
    * the edition. An unknown coordinate system or unit is never filled in by a guess.
    */
+  /** Which detectors may read this data in this region, and for each that may not, why. */
+  private eligibility(region:Region,data:{capabilities:readonly DatasetCapability[];processing:DatasetEdition['processing'];declaration:{resolutionMetres:number|null}},chosen:readonly string[]){
+    const configured=new Map(region.configuration.detectors.map(entry=>[entry.key,entry.enabled]));
+    return DETECTORS.filter(definition=>definition.requires.length).map(definition=>{
+      const eligibility=detectorEligibility(definition,data);
+      const available=configured.get(definition.key)===true;
+      return {key:definition.key,title:definition.title,outputs:definition.outputs,maximumResolutionMetres:definition.maximumResolutionMetres,
+        eligible:eligibility.eligible&&available,reason:!available?'NOT_CONFIGURED_FOR_REGION':eligibility.reason??null,selected:chosen.includes(definition.key)};
+    });
+  }
   private validate(region:Region,inspection:DatasetInspection,declaration:DatasetDeclaration){
     const issues:Issue[]=[],systems=region.configuration.coordinateSystems,add=(severity:Issue['severity'],code:string,detail:string)=>issues.push({severity,code,detail});
     const vector=VECTOR.has(declaration.format),service=declaration.format==='XYZ'||declaration.format==='WMTS'||declaration.format==='PROVIDER';
@@ -328,13 +338,7 @@ export class DatasetCatalogueService{
     }
     if(!declaration.rights.processingAllowed)add('WARNING','PROCESSING_NOT_LICENSED','The stated rights do not allow processing. The dataset is listed for reference only.');
     const capabilities=datasetCapabilities(declaration,inspection),processing=processingEligibility(declaration,systems);
-    const configured=new Map(region.configuration.detectors.map(entry=>[entry.key,entry.enabled]));
-    const detectors=DETECTORS.filter(definition=>definition.requires.length).map(definition=>{
-      const eligibility=detectorEligibility(definition,{capabilities,processing,declaration});
-      const available=configured.get(definition.key)===true;
-      return {key:definition.key,title:definition.title,outputs:definition.outputs,maximumResolutionMetres:definition.maximumResolutionMetres,
-        eligible:eligibility.eligible&&available,reason:!available?'NOT_CONFIGURED_FOR_REGION':eligibility.reason??null,selected:declaration.detectors.includes(definition.key)};
-    });
+    const detectors=this.eligibility(region,{capabilities,processing,declaration},declaration.detectors);
     for(const key of declaration.detectors){
       const entry=detectors.find(item=>item.key===key);
       if(!entry)add('ERROR','DETECTOR_UNKNOWN',`This release has no detector called ${key}.`);
@@ -626,8 +630,13 @@ export class DatasetCatalogueService{
     const editions=(await this.pool.query<{edition:unknown}>('SELECT edition FROM rockexplorer.catalogue_editions WHERE dataset_id=$1 ORDER BY sequence DESC LIMIT 100',[id])).rows.map(row=>DatasetEditionSchema.parse(row.edition));
     const events=(await this.pool.query<{action:string;edition_id:string|null;detectors:string[];actor_user_id:string;occurred_at:Date}>(
       'SELECT action,edition_id,detectors,actor_user_id,occurred_at FROM rockexplorer.catalogue_dataset_events WHERE dataset_id=$1 ORDER BY id DESC LIMIT 100',[id])).rows;
+    // What the edition in use allows, so a change of detectors is offered only where it can be accepted.
+    const active=editions.find(edition=>edition.editionId===dataset!.active_edition_id);
+    // A retired region runs no detectors, so nothing is offered there.
+    const region=active?await this.region(dataset!.region_id).catch(error=>{if(error instanceof CatalogueError&&error.code==='region_unknown')return undefined;throw error;}):undefined;
+    const eligibility=active&&region?this.eligibility(region,active,dataset!.detectors):[];
     return {id:dataset!.id,regionId:dataset!.region_id,key:dataset!.key,kind:dataset!.kind,title:dataset!.title,state:dataset!.state,revision:Number(dataset!.revision),detectors:dataset!.detectors,
-      activeEditionId:dataset!.active_edition_id,editions,events:events.map(event=>({action:event.action,editionId:event.edition_id,detectors:event.detectors,actor:event.actor_user_id,at:event.occurred_at.toISOString()}))};
+      activeEditionId:dataset!.active_edition_id,eligibility,editions,events:events.map(event=>({action:event.action,editionId:event.edition_id,detectors:event.detectors,actor:event.actor_user_id,at:event.occurred_at.toISOString()}))};
   }
   /** Pause, resume or retire a dataset, or change which detectors run on it. History is kept; nothing is deleted. */
   async change(id:string,expectedRevision:number,input:unknown,mutationId:string,actor:string){
