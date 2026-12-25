@@ -24,7 +24,7 @@ interface MapProps {
   /** Takes map clicks while a tool draws on the map. */
   pointConsumer?: ((point: [number, number], detail: { point: { x: number; y: number } }) => boolean) | undefined
   /** The search area or lead whose tool is open, drawn as selected. */
-  exploring?: string | null | undefined
+  exploring?: { kind: 'area' | 'lead'; id: string } | null | undefined
 }
 
 function bounds(map: LibreMap) {
@@ -132,7 +132,7 @@ export default function ExplorerMap({ ctx, query, selected, active, choose, focu
     if (!hit) return false
     if (hit.kind === 'cluster') map.easeTo({ center: point, zoom: Math.min(18, map.getZoom() + 2) })
     else if (hit.kind === 'area') navigate('area', { selected: hit.id, draw: null, at: null, lead: null, search: null })
-    else navigate('lead', { lead: hit.id, selected: null, at: null, draw: null, search: null })
+    else navigate('lead', { lead: hit.id, selected: null, at: null, draw: null, search: null, reported: null })
     return true
   }, [pointConsumer, map, navigate])
   const mayCreate = ctx.development && ctx.access.actions.includes('rockdev.location.create')
@@ -142,7 +142,7 @@ export default function ExplorerMap({ ctx, query, selected, active, choose, focu
     const at = coordinate.map(n => n.toFixed(7)).join(',')
     return [
       ...(mayCreate ? [{ label: t('Add place here','Adicionar local aqui'), run: () => navigate('add', { at, selected: null }) }] : []),
-      { label: t('Report lead here','Comunicar pista aqui'), run: () => navigate('lead', { at, lead: null, selected: null }) }
+      ...(mayCreate ? [{ label: t('Report lead here','Comunicar pista aqui'), run: () => navigate('lead', { at, lead: null, selected: null, reported: null }) }] : [])
     ]
   }, [ctx.development, mayCreate, navigate, t])
   if (manifest.failed || (manifest.data && !tile)) {
@@ -188,7 +188,7 @@ export default function ExplorerMap({ ctx, query, selected, active, choose, focu
             <Button aria-haspopup="dialog" onClick={()=>setPicker(true)}>{t('More map sources','Mais fontes do mapa')}</Button>}
         </>}
       />
-      <ExplorationLayers ctx={ctx} map={map} active={active} box={viewport} selected={exploring} />
+      <ExplorationLayers ctx={ctx} map={map} active={active} box={viewport} selected={exploring?.id ?? null} lead={exploring?.kind === 'lead'} />
       <ExplorerPanelHost open={inspection} onClose={()=>dismiss(n=>n+1)} />
     </ExplorerProvider> : <LoadingIndicator label={t('Loading map…','A carregar o mapa…')} />}
     {moved && map && <Button className="rx-area" pill icon={<Search />} onClick={() => {

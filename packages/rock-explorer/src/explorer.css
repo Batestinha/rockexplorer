@@ -271,3 +271,16 @@
 .rx-exploration { display:grid; gap:2px; margin:0 0 8px }
 .rx-lead-key { position:absolute; z-index:2; left:50%; bottom:12px; transform:translateX(-50%); max-width:calc(100% - 24px); padding:4px 10px;
   border-radius:999px; background:var(--ui-popover-bg, var(--ui-window-bg)); color:var(--ui-window-fg); font-size:var(--ui-text-caption); box-shadow:0 1px 4px rgb(0 0 0 / .25) }
+.rx-lead-filters { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,13rem),1fr)); gap:10px 14px; max-width:62rem; margin:0 auto 12px; padding:12px;
+  border:1px solid var(--ui-divider); border-radius:12px }
+.rx-lead-filters :is(fieldset,label) { display:grid; gap:4px; margin:0; padding:0; border:0; min-width:0; font-size:var(--ui-text-caption) }
+.rx-lead-filters legend { padding:0; font-weight:600 }
+.rx-lead-filters select { font:inherit; color:inherit; background:var(--ui-card-bg, Canvas); border:1px solid var(--ui-divider); border-radius:7px; padding:7px; min-width:0 }
+.rx-lead-filters .rx-check { display:flex; align-items:center; gap:8px; min-height:32px; font-size:inherit }
+.rx-lead-filters .rx-check input { inline-size:18px; block-size:18px; accent-color:var(--ui-accent) }
+.rx-lead-filters small { grid-column:1 / -1; color:var(--ui-dim-fg) }
+.rx-exploration > button { justify-self:start; margin-top:4px }
+.rx-results[data-lead-list] .rx-meta strong { flex:1 0 auto }
+.rx-results[data-lead-list] .rx-sort { min-width:0 }
+.rx-results[data-lead-list] .rx-sort select { min-width:0; max-width:100% }
+@container pane (max-width: 34rem) { .rx-results[data-lead-list] .rx-sort span { display:none } }

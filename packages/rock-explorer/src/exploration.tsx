@@ -2,8 +2,8 @@
 // The shared renderer leaves both to the application, so they are drawn here, over the same map, with the shared
 // artwork they always had: the lens for a search area, the amber outline for a lead, each crossed out when busted.
 // Busted search areas and busted leads each have their own switch, and both are off until someone turns them on.
-import { useEffect, useMemo, useSyncExternalStore } from 'react'
-import { Switch } from '@topomare/ui'
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { Button, Switch } from '@topomare/ui'
 import type { GeoJSONSource, Map as LibreMap } from 'maplibre-gl'
 import type { Context } from '@rock/contract'
 import { installDemandImages } from '@topomare/rockexplorer/map/demand-images'
@@ -14,22 +14,57 @@ import { markerIconSize, markerScale } from '@topomare/rockexplorer/map/place-la
 import { mapMarkerImageId, markerImage } from '@topomare/rockexplorer/map/presentation-registry'
 import { useRead } from './records'
 
+export type LeadSort = 'DEFAULT' | 'CONFIDENCE' | 'DISTANCE' | 'HEIGHT' | 'AREA' | 'POTENTIAL' | 'ACCESSIBILITY' | 'UNCERTAINTY' | 'NEWEST'
+/** What of exploration is drawn, and which leads are wanted. The map and the list read the same choices. */
 export interface ExplorationSettings {
   searchAreas: boolean
-  leads: boolean
+  /** Leads about one boulder, about one cliff, and about terrain worth searching: each its own layer. */
+  boulderLeads: boolean
+  cliffLeads: boolean
+  searchTerrain: boolean
+  /** Ground people recorded as searched. */
+  searched: boolean
+  /** Where the installed datasets have data. */
+  datasets: boolean
   bustedSearchAreas: boolean
   bustedLeads: boolean
+  /** Areas that were completed and leads that were confirmed, beside the open ones. */
+  closed: boolean
+  source: string
+  minimumConfidence: number
+  minimumHeightMetres: number
+  minimumAreaSquareMetres: number
+  visited: 'any' | 'unsearched' | 'searched'
+  evidence: 'any' | 'detected' | 'imported' | 'reported' | 'several'
+  sort: LeadSort
 }
-export const defaultExploration: ExplorationSettings = { searchAreas: true, leads: false, bustedSearchAreas: false, bustedLeads: false }
-const KEY = 'rockdb-exploration-v1'
+export const defaultExploration: ExplorationSettings = { searchAreas: true, boulderLeads: false, cliffLeads: false, searchTerrain: false, searched: false, datasets: false,
+  bustedSearchAreas: false, bustedLeads: false, closed: false, source: '', minimumConfidence: 0, minimumHeightMetres: 0, minimumAreaSquareMetres: 0,
+  visited: 'any', evidence: 'any', sort: 'DEFAULT' }
+const KEY = 'rockdb-exploration-v2', EARLIER = 'rockdb-exploration-v1'
 const listeners = new Set<() => void>()
 let current: ExplorationSettings | undefined
+const pick = <T extends string>(value: unknown, allowed: readonly T[], fallback: T) => allowed.includes(value as T) ? value as T : fallback
 export function readExploration(): ExplorationSettings {
   if (current) return current
-  let saved: Partial<Record<keyof ExplorationSettings, unknown>> = {}
-  try { saved = JSON.parse(localStorage.getItem(KEY) ?? '{}') ?? {} } catch { /* this session only */ }
-  const flag = (key: keyof ExplorationSettings) => typeof saved[key] === 'boolean' ? saved[key] as boolean : defaultExploration[key]
-  current = { searchAreas: flag('searchAreas'), leads: flag('leads'), bustedSearchAreas: flag('bustedSearchAreas'), bustedLeads: flag('bustedLeads') }
+  let saved: Record<string, unknown> = {}
+  try {
+    const stored = localStorage.getItem(KEY)
+    if (stored) saved = JSON.parse(stored) ?? {}
+    else {
+      // The one Leads switch of the first version stood for all three kinds.
+      const earlier = JSON.parse(localStorage.getItem(EARLIER) ?? '{}') ?? {}
+      saved = { ...earlier, ...(typeof earlier.leads === 'boolean' ? { boulderLeads: earlier.leads, cliffLeads: earlier.leads, searchTerrain: earlier.leads } : {}) }
+    }
+  } catch { /* this session only */ }
+  const flag = (key: keyof ExplorationSettings) => typeof saved[key] === 'boolean' ? saved[key] as boolean : defaultExploration[key] as boolean
+  const amount = (key: keyof ExplorationSettings, most: number) => typeof saved[key] === 'number' && Number.isFinite(saved[key]) ? Math.min(most, Math.max(0, saved[key] as number)) : 0
+  current = { searchAreas: flag('searchAreas'), boulderLeads: flag('boulderLeads'), cliffLeads: flag('cliffLeads'), searchTerrain: flag('searchTerrain'), searched: flag('searched'),
+    datasets: flag('datasets'), bustedSearchAreas: flag('bustedSearchAreas'), bustedLeads: flag('bustedLeads'), closed: flag('closed'),
+    source: typeof saved.source === 'string' && /^[A-Za-z][A-Za-z0-9_.:-]{1,80}$/.test(saved.source) ? saved.source : '',
+    minimumConfidence: amount('minimumConfidence', 1), minimumHeightMetres: amount('minimumHeightMetres', 2000), minimumAreaSquareMetres: amount('minimumAreaSquareMetres', 1e9),
+    visited: pick(saved.visited, ['any', 'unsearched', 'searched'], 'any'), evidence: pick(saved.evidence, ['any', 'detected', 'imported', 'reported', 'several'], 'any'),
+    sort: pick<LeadSort>(saved.sort, ['DEFAULT', 'CONFIDENCE', 'DISTANCE', 'HEIGHT', 'AREA', 'POTENTIAL', 'ACCESSIBILITY', 'UNCERTAINTY', 'NEWEST'], 'DEFAULT') }
   return current
 }
 export function writeExploration(changes: Partial<ExplorationSettings>) {
@@ -41,6 +76,37 @@ export function writeExploration(changes: Partial<ExplorationSettings>) {
 export function useExplorationSettings(): ExplorationSettings {
   return useSyncExternalStore(listener => { listeners.add(listener); return () => { listeners.delete(listener) } }, readExploration, () => defaultExploration)
 }
+/** Which kinds of lead are switched on. With none on, busted leads of every kind still come when their switch asks. */
+const kindsOn = (settings: ExplorationSettings) => settings.boulderLeads || settings.cliffLeads || settings.searchTerrain
+export const wantsLeads = (settings: ExplorationSettings) => kindsOn(settings) || settings.bustedLeads
+export function showsLead(settings: ExplorationSettings, lead: Pick<LeadSummary, 'target' | 'scope' | 'resolution'>) {
+  const kind = lead.scope === 'AREA' ? settings.searchTerrain : lead.target === 'CLIFF' ? settings.cliffLeads : settings.boulderLeads
+  if (lead.resolution === 'BUSTED') return settings.bustedLeads && (kind || !kindsOn(settings))
+  return kind && (lead.resolution === 'OPEN' || settings.closed)
+}
+/** How many of the lead filters narrow the result. */
+export const leadFilterCount = (settings: ExplorationSettings) => [settings.source !== '', settings.minimumConfidence > 0, settings.minimumHeightMetres > 0,
+  settings.minimumAreaSquareMetres > 0, settings.visited !== 'any', settings.evidence !== 'any', settings.closed].filter(Boolean).length
+/** The read for the leads in a box, as the switches and filters ask. The service narrows; kinds it cannot narrow in
+ * one read are narrowed again on arrival. */
+export function leadQuery(settings: ExplorationSettings, box: readonly [string, string, string, string], more: Record<string, string> = {}) {
+  const [west, south, east, north] = box
+  const query = new URLSearchParams({ west, south, east, north, busted: String(settings.bustedLeads), ...more })
+  if (kindsOn(settings)) {
+    if (!settings.searchTerrain) {
+      query.set('scope', 'OBJECT')
+      if (settings.boulderLeads !== settings.cliffLeads) query.set('target', settings.cliffLeads ? 'CLIFF' : 'BOULDER')
+    } else if (!settings.boulderLeads && !settings.cliffLeads) query.set('scope', 'AREA')
+  }
+  if (settings.closed) query.set('resolved', 'true')
+  if (settings.source) query.set('sources', settings.source)
+  if (settings.minimumConfidence > 0) query.set('minimumConfidence', String(settings.minimumConfidence))
+  if (settings.minimumHeightMetres > 0) query.set('minimumHeightMetres', String(settings.minimumHeightMetres))
+  if (settings.minimumAreaSquareMetres > 0) query.set('minimumAreaSquareMetres', String(settings.minimumAreaSquareMetres))
+  if (settings.visited !== 'any') query.set('exploration', settings.visited)
+  if (settings.evidence !== 'any') query.set('evidence', settings.evidence)
+  return query
+}
 /** Who sees exploration at all: people with RockDev access. Climbers keep the map they had. */
 export const explores = (ctx: Context) => ctx.development && ctx.access.development
 
@@ -49,12 +115,17 @@ export interface SearchArea {
   location: { type: 'Point'; coordinates: [number, number] } | null
   footprint: { type: 'Polygon' | 'MultiPolygon'; coordinates: unknown[] } | null
   exploration: { revision: number; discoveries: number; searched: { share: number | null; squareMetres: number | null; areaSquareMetres: number | null; patches: number } }
+  searchedGround?: { id: string; whole: boolean; geometry: Shape | null }[]
   updatedAt: string
 }
+type Shape = { type: 'Polygon' | 'MultiPolygon'; coordinates: unknown[] }
 export interface LeadSummary {
   id: string; target: 'BOULDER' | 'CLIFF'; scope: 'OBJECT' | 'AREA'; areaType: string | null; resolution: string; label: string | null
   location: { type: 'Point'; coordinates: [number, number] }
   geometry?: { type: 'Point' | 'Polygon' | 'MultiPolygon'; coordinates: unknown[] }
+  confidence?: number | null; heightMetres?: number | null; areaSquareMetres?: number | null; potential?: number | null; accessibility?: number | null
+  uncertainty?: number | null; distanceMetres?: number; sources?: string[]; evidenceCount?: number; findingCount?: number; discoveryCount?: number
+  searched?: { share: number | null }; createdAt?: string
 }
 const areaArtwork = ['COMPLEX_CLUSTER', 'ROCKFALL_RECEIVING', 'EXPOSED_BEDROCK', 'UNCLASSIFIED']
 /** The artwork opportunities always had: a boulder, a cliff, or the terrain an area lead is about. */
@@ -64,8 +135,8 @@ export function leadArtwork(lead: Pick<LeadSummary, 'target' | 'scope' | 'areaTy
 }
 const searchArtwork = (area: Pick<SearchArea, 'target'>) => area.target === 'CLIFF' ? 'CLIFF_SEARCH_AREA' as const : 'BOULDER_SEARCH_AREA' as const
 const leadArtworks: PlaceArtworkKey[] = ['MACHINE_CLIFF', 'MACHINE_BOULDER', ...areaArtwork as PlaceArtworkKey[]]
-const LEADS = 'rx-leads', LEAD_SHAPES = 'rx-lead-shapes', AREAS = 'rx-search-areas', AREA_SHAPES = 'rx-search-area-shapes'
-const amber = '#e8930c', grey = '#737373', slate = '#334155'
+const LEADS = 'rx-leads', LEAD_SHAPES = 'rx-lead-shapes', AREAS = 'rx-search-areas', AREA_SHAPES = 'rx-search-area-shapes', SEARCHED = 'rx-searched', DATA = 'rx-data-coverage'
+const amber = '#e8930c', grey = '#737373', slate = '#334155', green = '#2f855a', blue = '#2b6cb0'
 const flag = (name: string) => ['==', ['get', name], true] as unknown as boolean
 
 function addLayers(map: LibreMap) {
@@ -78,9 +149,12 @@ function addLayers(map: LibreMap) {
   installDemandImages(map, factories)
   void loadPlaceArtwork().then(() => { if (map.getStyle()) installDemandImages(map, factories, true) }, () => undefined)
   const none = { type: 'FeatureCollection' as const, features: [] }
-  for (const id of [AREA_SHAPES, LEAD_SHAPES, AREAS]) map.addSource(id, { type: 'geojson', data: none })
+  for (const id of [DATA, AREA_SHAPES, LEAD_SHAPES, SEARCHED, AREAS]) map.addSource(id, { type: 'geojson', data: none })
   map.addSource(LEADS, { type: 'geojson', data: none, cluster: true, clusterRadius: 44, clusterMaxZoom: 13 })
   const upright = { 'icon-allow-overlap': true, 'icon-ignore-placement': true, 'icon-pitch-alignment': 'viewport', 'icon-rotation-alignment': 'viewport' } as const
+  // Underneath everything: where the installed datasets reach.
+  map.addLayer({ id: 'rx-data-coverage-fill', type: 'fill', source: DATA, paint: { 'fill-color': blue, 'fill-opacity': 0.06 } })
+  map.addLayer({ id: 'rx-data-coverage-line', type: 'line', source: DATA, paint: { 'line-color': blue, 'line-width': 1.2, 'line-opacity': 0.7 } })
   map.addLayer({ id: 'rx-lead-fill', type: 'fill', source: LEAD_SHAPES,
     paint: { 'fill-color': ['case', flag('busted'), grey, amber], 'fill-opacity': ['case', flag('selected'), 0.22, 0.1] } })
   map.addLayer({ id: 'rx-lead-line', type: 'line', source: LEAD_SHAPES, layout: { 'line-join': 'round' },
@@ -90,6 +164,9 @@ function addLayers(map: LibreMap) {
     paint: { 'fill-color': ['case', flag('busted'), grey, slate], 'fill-opacity': ['case', flag('selected'), 0.2, 0.08] } })
   map.addLayer({ id: 'rx-search-area-line', type: 'line', source: AREA_SHAPES, layout: { 'line-join': 'round' },
     paint: { 'line-color': ['case', flag('busted'), grey, slate], 'line-width': ['case', flag('selected'), 3, 1.8], 'line-dasharray': [3, 2] } })
+  // Ground people searched lies over the outlines it belongs to.
+  map.addLayer({ id: 'rx-searched-fill', type: 'fill', source: SEARCHED, paint: { 'fill-color': green, 'fill-opacity': 0.28 } })
+  map.addLayer({ id: 'rx-searched-line', type: 'line', source: SEARCHED, paint: { 'line-color': green, 'line-width': 1.4 } })
   map.addLayer({ id: 'rx-lead-cluster', type: 'circle', source: LEADS, filter: ['has', 'point_count'], paint: {
     'circle-color': ['step', ['get', 'point_count'], '#ffc53d', 25, amber, 100, '#d48806'], 'circle-stroke-color': '#ffffff', 'circle-stroke-width': 2,
     'circle-radius': ['step', ['get', 'point_count'], 11, 25, 15, 100, 19] } })
@@ -147,35 +224,73 @@ export function explorationHit(map: LibreMap, point: { x: number; y: number }): 
   return null
 }
 
+interface Region { id: string; title: string; bounds: [number, number, number, number] }
+/** Where the active datasets of the regions in view have data. Read once per region and kept while the map is open. */
+function useDatasetCoverage(ctx: Context, wanted: boolean, box: string) {
+  const regions = useRead<{ regions: Region[] }>(ctx, wanted ? '/development/v1/rockdev/geography/catalogue' : null, { acrossRefresh: true })
+  const [coverage, setCoverage] = useState<Record<string, object[]>>({})
+  const [west, south, east, north] = box.split(',').map(Number)
+  const inView = useMemo(() => wanted && box ? (regions.data?.regions ?? []).filter(region =>
+    region.bounds[0] <= east! && region.bounds[2] >= west! && region.bounds[1] <= north! && region.bounds[3] >= south!).slice(0, 6).map(region => region.id) : [],
+  [wanted, box, regions.data])
+  const missing = inView.filter(id => !(id in coverage)).join(',')
+  useEffect(() => {
+    if (!missing) return
+    let live = true
+    for (const id of missing.split(',')) void ctx.request<{ features?: object[] }>('/development/v1/rockdev/geography/catalogue/regions/' + encodeURIComponent(id) + '/coverage')
+      .then(answer => { if (live) setCoverage(old => ({ ...old, [id]: answer.features ?? [] })) }, () => { if (live) setCoverage(old => ({ ...old, [id]: [] })) })
+    return () => { live = false }
+  }, [missing, ctx.request])
+  return useMemo(() => inView.flatMap(id => coverage[id] ?? []), [inView, coverage])
+}
+
 /** Search areas and leads in view, drawn over the shared map. Busted ones come only when their own switch is on. */
-export function ExplorationLayers({ ctx, map, active, box, selected }: { ctx: Context; map: LibreMap | undefined; active: boolean; box: string
+export function ExplorationLayers({ ctx, map, active, box, selected, lead }: { ctx: Context; map: LibreMap | undefined; active: boolean; box: string
   /** The search area or lead whose tool is open. */
-  selected: string | null }) {
+  selected: string | null
+  /** Whether what is open is a lead: it is then drawn even while its layer is off, and brought into view. */
+  lead?: boolean }) {
   const settings = useExplorationSettings()
   const shown = active && explores(ctx)
   const wantAreas = shown && (settings.searchAreas || settings.bustedSearchAreas)
   const areaRead = useRead<{ areas: SearchArea[] }>(ctx, wantAreas
-    ? '/development/v1/rockdev/search-areas?' + new URLSearchParams({ busted: String(settings.bustedSearchAreas) }) : null, { acrossRefresh: true })
+    ? '/development/v1/rockdev/search-areas?' + new URLSearchParams({ busted: String(settings.bustedSearchAreas), completed: String(settings.closed) }) : null, { acrossRefresh: true })
   const allAreas = areaRead.data?.areas
   const areas = useMemo(() => wantAreas ? (allAreas ?? []).filter(area => area.state === 'BUSTED' ? settings.bustedSearchAreas : settings.searchAreas) : [],
     [allAreas, wantAreas, settings.searchAreas, settings.bustedSearchAreas])
-  const wantLeads = shown && (settings.leads || settings.bustedLeads) && !!box
+  const wantLeads = shown && wantsLeads(settings) && !!box
   const [west = '', south = '', east = '', north = ''] = box.split(',')
-  const leadRead = useRead<{ leads: LeadSummary[]; nextCursor: string | null }>(ctx, wantLeads ? '/development/v1/rockdev/leads?' + new URLSearchParams({
-    west, south, east, north, shapes: 'true', limit: '500', busted: String(settings.bustedLeads) }) : null, { retainWhileLoading: 'leads', acrossRefresh: true })
+  const leadRead = useRead<{ leads: LeadSummary[]; nextCursor: string | null }>(ctx, wantLeads ? '/development/v1/rockdev/leads?' +
+    leadQuery(settings, [west, south, east, north], { shapes: 'true', limit: '500' }) : null, { retainWhileLoading: 'leads', acrossRefresh: true })
   const allLeads = leadRead.data?.leads
-  const leads = useMemo(() => wantLeads ? (allLeads ?? []).filter(lead => lead.resolution === 'BUSTED' ? settings.bustedLeads : settings.leads) : [],
-    [allLeads, wantLeads, settings.leads, settings.bustedLeads])
+  // The lead whose dossier is open is on the map whatever the switches say.
+  const listed = !!selected && !!lead && (allLeads ?? []).some(item => item.id === selected && showsLead(settings, item))
+  const openRead = useRead<{ lead: LeadSummary }>(ctx, shown && selected && lead && !listed ? '/development/v1/rockdev/leads/' + encodeURIComponent(selected) : null, { acrossRefresh: true })
+  const opened = selected && lead && openRead.data?.lead.id === selected ? openRead.data.lead : undefined
+  const leads = useMemo(() => {
+    const visible = wantLeads ? (allLeads ?? []).filter(item => showsLead(settings, item)) : []
+    return opened && !visible.some(item => item.id === opened.id) ? [...visible, opened] : visible
+  }, [allLeads, wantLeads, settings, opened])
+  const groundRead = useRead<{ patches: { id: string; geometry: Shape }[]; limited: boolean }>(ctx, shown && settings.searched && box
+    ? '/development/v1/rockdev/leads/searched?' + new URLSearchParams({ west, south, east, north }) : null, { retainWhileLoading: 'patches', acrossRefresh: true })
+  // Search areas carry their own searched patches; a patch that covers all of its area has the area's shape.
+  const searched = useMemo(() => !shown || !settings.searched ? [] : [
+    ...areas.flatMap(area => (area.searchedGround ?? []).flatMap(patch => { const shape = patch.whole ? area.footprint : patch.geometry; return shape ? [{ id: patch.id, shape }] : [] })),
+    ...(groundRead.data?.patches ?? []).map(patch => ({ id: patch.id, shape: patch.geometry }))
+  ], [shown, settings.searched, areas, groundRead.data])
+  const data = useDatasetCoverage(ctx, !!shown && settings.datasets, box)
   useEffect(() => {
     if (!map) return
     // The layers stay with the map once added and are emptied when nothing is shown: taking symbol layers out of a
     // style while it is placing labels breaks the placement.
-    const data = explorationFeatures(shown ? areas : [], shown ? leads : [], selected)
-    const set = (id: string, features: object) => (map.getSource(id) as GeoJSONSource | undefined)?.setData(features as never)
+    const features = explorationFeatures(shown ? areas : [], shown ? leads : [], selected)
+    const ground = collection(searched.map(patch => ({ type: 'Feature' as const, geometry: patch.shape, properties: { id: patch.id } })))
+    const set = (id: string, value: object) => (map.getSource(id) as GeoJSONSource | undefined)?.setData(value as never)
     const draw = () => {
       try {
         if (shown) addLayers(map)
-        set(AREAS, data.areas); set(AREA_SHAPES, data.areaShapes); set(LEADS, data.leads); set(LEAD_SHAPES, data.leadShapes)
+        set(AREAS, features.areas); set(AREA_SHAPES, features.areaShapes); set(LEADS, features.leads); set(LEAD_SHAPES, features.leadShapes)
+        set(SEARCHED, ground); set(DATA, collection(shown ? data : []))
       } catch { /* The style is between two states; the next styledata event redraws. */ }
     }
     draw()
@@ -186,11 +301,23 @@ export function ExplorationLayers({ ctx, map, active, box, selected }: { ctx: Co
     const later = () => { if (!pending) pending = window.setTimeout(() => { pending = 0; draw() }, 0) }
     map.on('styledata', later)
     return () => { map.off('styledata', later); window.clearTimeout(pending) }
-  }, [map, shown, areas, leads, selected])
+  }, [map, shown, areas, leads, selected, searched, data])
+  // A lead opened from the list, from Library or from another lead is brought into view once.
+  const brought = useRef<string | null>(null)
+  const target = selected && lead ? leads.find(item => item.id === selected) : undefined
+  useEffect(() => {
+    if (!map || !shown || !target || brought.current === target.id) return
+    brought.current = target.id
+    const [lon, lat] = target.location.coordinates
+    if (!map.getBounds().contains([lon, lat])) map.easeTo({ center: [lon, lat], zoom: Math.max(map.getZoom(), 14) })
+  }, [map, shown, target])
   const more = wantLeads && leadRead.data?.nextCursor
+  const count = (test: (item: LeadSummary) => boolean) => leads.filter(test).length
   return <>
     <span hidden data-search-areas={areas.length} data-search-areas-busted={areas.filter(area => area.state === 'BUSTED').length}
-      data-leads-shown={leads.length} data-leads-busted={leads.filter(lead => lead.resolution === 'BUSTED').length} />
+      data-leads-shown={leads.length} data-leads-busted={count(item => item.resolution === 'BUSTED')}
+      data-boulder-leads={count(item => item.scope === 'OBJECT' && item.target === 'BOULDER')} data-cliff-leads={count(item => item.scope === 'OBJECT' && item.target === 'CLIFF')}
+      data-search-terrain={count(item => item.scope === 'AREA')} data-searched-patches={searched.length} data-dataset-coverage={data.length} />
     {more && <span className="rx-lead-key" role="status">{ctx.t('Showing the 500 most promising leads in view · zoom in for all',
       'A mostrar as 500 pistas mais promissoras na vista · aproxime para ver todas')}</span>}
   </>
@@ -198,17 +325,25 @@ export function ExplorationLayers({ ctx, map, active, box, selected }: { ctx: Co
 
 /** The switches, in the map's Layers panel. */
 export function ExplorationControls({ ctx }: { ctx: Context }) {
-  const { t } = ctx
+  const { t, navigate } = ctx
   const settings = useExplorationSettings()
   if (!explores(ctx)) return null
-  const row = (key: keyof ExplorationSettings, label: string) => <div className="map-tool-toggle">
+  type Switched = 'searchAreas' | 'boulderLeads' | 'cliffLeads' | 'searchTerrain' | 'searched' | 'datasets' | 'bustedSearchAreas' | 'bustedLeads'
+  const row = (key: Switched, label: string) => <div className="map-tool-toggle">
     <span>{label}</span><Switch size="small" aria-label={label} checked={settings[key]} onChange={value => writeExploration({ [key]: value })} />
   </div>
+  const narrowed = leadFilterCount(settings)
   return <section className="legend-control-section rx-exploration" aria-label={t('Exploration', 'Exploração')} data-exploration-controls>
     <strong>{t('Exploration', 'Exploração')}</strong>
     {row('searchAreas', t('Search areas', 'Áreas de procura'))}
-    {row('leads', t('Leads', 'Pistas'))}
+    {row('boulderLeads', t('Boulder leads', 'Pistas de bloco'))}
+    {row('cliffLeads', t('Cliff leads', 'Pistas de falésia'))}
+    {row('searchTerrain', t('Search terrain', 'Terreno a explorar'))}
+    {row('searched', t('Searched ground', 'Terreno percorrido'))}
+    {row('datasets', t('Dataset coverage', 'Cobertura de dados'))}
     {row('bustedSearchAreas', t('Show busted search areas', 'Mostrar áreas de procura sem interesse'))}
     {row('bustedLeads', t('Show busted leads', 'Mostrar pistas sem interesse'))}
+    <Button size="small" onClick={() => navigate('explore', { view: 'list', list: 'leads', selected: null })}>
+      {t('Lead list and filters', 'Lista e filtros de pistas')}{narrowed ? ' · ' + narrowed : ''}</Button>
   </section>
 }

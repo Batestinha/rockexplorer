@@ -9,6 +9,8 @@ import { placement, placeUnknownLabel, useRead, type Item } from './records'
 import { Filters, filters, clearFilters } from './filters'
 import { Name } from './entries'
 import { Results } from './results'
+import { LeadResults } from './leads'
+import { explores } from './exploration'
 import { Detail } from './detail'
 import { ToolPanel } from './tool'
 import './explorer.css'
@@ -60,6 +62,8 @@ export default function Explorer({ tool, ...ctx }: Context & { tool?: ExploreToo
   const host = useRead<Item>(ctx, hostId ? '/v1/explorer/detail?' + new URLSearchParams({ id: hostId }) : null, { acrossRefresh: true })
   const pin = location.pin ?? (hostId && host.data?.view?.located !== false ? host.data : undefined)
   const active = page === 'explore'
+  const exploringArea = tool?.page === 'area' ? params.get('selected') : null, exploringLead = tool?.page === 'lead' ? params.get('lead') : null
+  const exploring = useMemo(() => exploringArea ? { kind: 'area' as const, id: exploringArea } : exploringLead ? { kind: 'lead' as const, id: exploringLead } : null, [exploringArea, exploringLead])
   const choose = useCallback((entry: Item) => {
     setCompact(false)
     navigate('explore', { selected: entry.id, search: null })
@@ -83,6 +87,9 @@ export default function Explorer({ tool, ...ctx }: Context & { tool?: ExploreToo
     navigate('explore', { search:null, q:null, offset:null }, true)
   }
   const browse = list || filtered
+  // People who work in RockDev can turn the list to leads; climbers have the list of places they always had.
+  const explorer = !!explores(ctx)
+  const leadList = explorer && list && params.get('list') === 'leads'
   const loading = <LoadingIndicator label={t('Loading…','A carregar…')} />
   const [map, setMap] = useState<LibreMap>()
   const showMap = useCallback(() => navigate('explore', { view: 'map' }, true), [navigate])
@@ -112,6 +119,11 @@ export default function Explorer({ tool, ...ctx }: Context & { tool?: ExploreToo
           }} />}
       </div>
     </div>
+    {explorer && list && <div className="rx-actions rx-scopes">
+      <Segmented<'places'|'leads'> size="small" aria-label={t('List','Lista')} value={leadList ? 'leads' : 'places'}
+        options={[{ value:'places', label:t('Places','Locais') },{ value:'leads', label:t('Leads','Pistas') }]}
+        onChange={value => navigate('explore',{ list: value === 'leads' ? 'leads' : null, offset:null, selected:null }, true)} />
+    </div>}
     {(query.has('within') || query.has('bounds') || query.has('placeUnknown')) && <div className="rx-actions rx-scopes">
       {query.has('within') && <Button size="small" icon={<X />} onClick={() => navigate('explore',{within:null,offset:null})}>{t('Within place','Neste local')}</Button>}
       {query.has('bounds') && <Button size="small" icon={<X />} onClick={() => navigate('explore',{bounds:null,offset:null})}>{t('Map area','Área do mapa')}</Button>}
@@ -121,10 +133,10 @@ export default function Explorer({ tool, ...ctx }: Context & { tool?: ExploreToo
       {(mounted || !list) && <div className="rx-map-wrap" hidden={list}>
         <Suspense fallback={loading}><ExplorerMap ctx={ctx} query={query.toString()} selected={pin} active={active && !list}
           choose={choose} focus={focus} onMap={setMap} pointConsumer={drawing.consume}
-          exploring={tool?.page === 'area' ? params.get('selected') : tool?.page === 'lead' ? params.get('lead') : null} /></Suspense>
+          exploring={exploring} /></Suspense>
         {drawing.overlay}
       </div>}
-      {browse && <Results ctx={ctx} query={query} choose={choose} reset={reset} />}
+      {leadList ? <LeadResults ctx={ctx} /> : browse && <Results ctx={ctx} query={query} choose={choose} reset={reset} />}
       {tool && <MapCanvasContext.Provider value={drawing.canvas}>
         <ToolPanel ctx={ctx} tool={tool} compact={narrow} canvas={canvasTools.includes(tool.page)} />
       </MapCanvasContext.Provider>}
