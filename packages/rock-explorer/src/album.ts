@@ -181,7 +181,12 @@ function standardPhotos(item: Item, failed: Set<string>): Slide[] {
   }
   const priority = (m: Media) => {
     if (m.publication?.routes.some(r => r.climbId === item.id)) return cleaned.has(m.publication.photoSha256 ?? '') ? 0 : 1
-    return m.publication ? 2 : 3
+    if (m.publication?.routes.length) return 2
+    // Older boulders often list bare reference photos before their guide crops.
+    // Prefer a numbered view only when the owner binds it to this selection.
+    const ids = printedMembers(item,m)
+    if ((item.kind === 'BOULDER' && ids.length) || (item.kind === 'PROBLEM' && ids.includes(item.id))) return 3
+    return 4
   }
   // A holder can inherit a child's entire cleaned background sheet (including
   // adjacent rocks). Its own individual topos already cover those climbs.

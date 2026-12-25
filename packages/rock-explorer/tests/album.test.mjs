@@ -1,6 +1,6 @@
 const { test } = process.env.VITEST ? await import('vitest') : await import('node:test')
 import assert from 'node:assert/strict'
-import {printedMembers,printedNumber,printedPhoto,photos,photoPanels,splitPhoto,preferPanels,linkedSheet,sameNumbering,coversNumbering} from '../src/album.ts'
+import {guideAlbum,printedMembers,printedNumber,printedPhoto,photos,photoPanels,splitPhoto,preferPanels,linkedSheet,sameNumbering,coversNumbering} from '../src/album.ts'
 
 const raw='a'.repeat(64), output='b'.repeat(64), published='c'.repeat(64)
 const original={kind:'PHOTO',id:'raw',status:'READY',sha256:raw,provider:'CATALOG'}
@@ -153,4 +153,19 @@ test('printed panels retain local numbers and require a matching visible binding
   assert.deepEqual(printedMembers(row,{...m,documentaryPhoto:{}}),[])
   view.media[0].problemIds=['d','d']
   assert.deepEqual(printedMembers(row,m),[])
+})
+
+test('numbered views lead on a boulder and its problems, retaining the bare photos as fallback',()=>{
+  const marked={...original,id:'guide-photo:'+output,sha256:output}
+  const link={id:marked.id,sha256:output,problemIds:['other']}
+  const rock={...item,id:'rock',kind:'BOULDER',media:[original,marked],view:{media:[link]}}
+  const ids=(r,failed)=>photos(r,failed).map(m=>m.id)
+  assert.deepEqual(ids(rock),[marked.id,'raw'])
+  assert.deepEqual(ids({...rock,kind:'PROBLEM',id:'other'}),[marked.id,'raw'])
+  assert.deepEqual(ids({...rock,kind:'PROBLEM',id:'unrelated'}),['raw',marked.id])
+  assert.deepEqual(ids({...rock,view:{media:[]}}),['raw',marked.id])
+  assert.deepEqual(ids(rock,new Set([output])),['raw'])
+  assert.deepEqual(ids({...rock,media:[...rock.media,render]}),['render',marked.id])
+  const sector={id:'s',kind:'SECTOR',media:[],details:{}}
+  assert.deepEqual(guideAlbum(sector,[{...rock,parentId:'s'}]).map(m=>m.id),[marked.id,'raw'])
 })
