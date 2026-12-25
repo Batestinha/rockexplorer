@@ -22,11 +22,12 @@ export function DisplayPositions({ctx,map,active,scope,hiddenKinds,hiddenStages}
         let offset=0
         while(!signal.aborted){
           const q=new URLSearchParams({kind,mode:'FLAT',limit:'500',offset:String(offset)})
-          const {items,total}=await ref.current.request<{items:(Place&{context?:boolean})[];total:number}>(
+          const {items,total}=await ref.current.request<{items:Place[];total:number}>(
             browsePath('items',q,ref.current.access),{signal})
           for(const row of items){
             const {id,kind,name,parentId,extent,geometry,lifecycle}=row
-            if(!row.context)places.push({id,kind,name,parentId,extent,geometry,lifecycle})
+            // Browse has already removed placeholders. Generated sectors can carry surveyed extents.
+            places.push({id,kind,name,parentId,extent,geometry,lifecycle})
           }
           offset+=items.length
           if(!items.length||offset>=total)break

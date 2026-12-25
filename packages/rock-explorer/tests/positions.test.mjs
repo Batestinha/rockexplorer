@@ -27,3 +27,9 @@ test('unanchored places stay unplaced, known geometry wins and cycles stop',()=>
  assert.equal(displayPins([rock,holder,anchored]).find(p=>p.id==='r').anchor,'s')
  assert.deepEqual(displayPins([anchored,{...rock,parentId:'s',geometry:anchored.geometry}]),[])
 })
+test('a generated sector returned by browse can anchor a real unlocated boulder',()=>{
+ const source={...sector,context:true}
+ const [pin]=displayPins([source,{kind:'BOULDER',id:'b',parentId:'s',name:'D'}])
+ assert.equal(pin.anchor,'s')
+ assert.equal(pin.id,'b')
+})
