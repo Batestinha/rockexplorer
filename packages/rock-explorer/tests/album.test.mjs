@@ -144,6 +144,9 @@ test('printed panels retain local numbers and require a matching visible binding
   assert.equal(photos(row)[0].inspect,false)
   assert.deepEqual(printedMembers(row,m),['c','d'])
   assert.equal(printedNumber(row,'b',m),'7′')
+  const label=printedLabel=>printedNumber({...row,view:{...view,record:{printedLabel}}},'b',m)
+  assert.equal(label('7″'),'7″')
+  assert.equal(label('7″x'),undefined)
   assert.equal(printedNumber(row,'other',m),undefined)
   assert.equal(printedNumber({...row,id:'e'},'b',m),undefined)
   assert.equal(printedNumber({...row,view:undefined},'b',m),undefined)
@@ -252,4 +255,17 @@ test('verified photo swaps preserve owner, original printed numbering and comple
     {routes:routes.map(r=>({...r,inkPixels:0}))},{routes:routes.map(r=>({...r,labelDrawn:false}))}]){
     assert.equal(show(updates)[0].id,source.id)
   }
+})
+
+test('joined maps use one page numbering system and fall back to both originals',()=>{
+  const map=(role,page,printedPage,c)=>({...original,id:c,kind:'SOURCE_MAP',sha256:c.repeat(64),
+    source:{role,page,printedPage,mapId:'joined'}})
+  const figure=map('FIGURE',4,422,'a')
+  const left=map('PAGE',4,422,'b')
+  const right=map('PAGE',5,423,'c')
+  const place={kind:'SECTOR',media:[right,figure,left],details:{}}
+  assert.deepEqual(photos(place).map(m=>m.pages),[[422,423]])
+  assert.deepEqual(photos(place,new Set([figure.sha256])).map(m=>m.id),['b','c'])
+  delete right.source.printedPage
+  assert.deepEqual(photos(place).map(m=>m.pages),[[4,5]])
 })
