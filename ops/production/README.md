@@ -72,15 +72,18 @@ or mutable data mount is required by the geographic runtime.
 ## Dataset catalogue
 
 The catalogue holds the regions of this installation and the datasets registered
-in them. It is switched on in two steps, so the service never starts against
-storage that is not there:
-
-1. Release the service and run the operator's `migrate`. It applies the catalogue
-   schema and creates `catalogue/uploads` inside the geographic data volume.
-2. Add `ops/production/compose.catalogue.yaml` to the release's compose files and
-   release again. The service then mounts only that directory writable, bounds its
-   reader processes to its own memory limit, and serves `catalogue.*` operations
-   to callers holding `datasets.manage`.
+in them. Its uploaded sources live in `catalogue/uploads` inside the geographic
+data volume, the one part of that volume the service mounts writable. The
+operator's `migrate` creates that directory together with the catalogue schema,
+so **`migrate` runs from a release before that release's service starts**: on a
+new installation as part of the first start, on an existing one from the staged
+release directory before it is activated (the schema is additive; the running
+service is not affected). The service does not start while the directory is
+missing. It serves `catalogue.*` operations to callers holding
+`datasets.manage`, reads sources one at a time in child processes bounded to
+its own memory limit, and answers `catalogue_unavailable` when
+`ROCKEXPLORER_CATALOGUE_UPLOAD_ROOT=` (empty) is set in the runtime
+environment.
 
 Regions are installed from their configuration files (`data/regions/`) through
 Rockdev's Administration. Installing Portugal registers the existing DGT, LNEG,
