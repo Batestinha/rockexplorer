@@ -192,3 +192,34 @@ export function osmPbfHeader(options:{bounds:[number,number,number,number];requi
   return concat([length,blobHeader,blob]);
 }
 export const text=bytesOf;
+
+const packedInts=(values:number[],signed:boolean)=>concat(values.map(value=>signed?zigzag(value):varint(value)));
+export interface OsmData{nodes:{id:number;lon:number;lat:number;tags?:Record<string,string>}[];ways?:{id:number;refs:number[];tags?:Record<string,string>}[];
+  relations?:{id:number;tags:Record<string,string>;members:{way:number;role:'outer'|'inner'}[]}[]}
+/** A complete OSM PBF extract: a header block, then dense nodes, ways and relations in separate compressed blocks. */
+export function osmPbf(bounds:[number,number,number,number],data:OsmData):Uint8Array{
+  const blob=(type:string,block:Uint8Array)=>{
+    const body=concat([field(2,0,varint(block.byteLength)),field(3,2,deflateSync(block))]),header=concat([field(1,2,bytesOf(type)),field(3,0,varint(body.byteLength))]),length=new Uint8Array(4);
+    new DataView(length.buffer).setUint32(0,header.byteLength,false);return concat([length,header,body]);
+  };
+  const block=(build:(string:(text:string)=>number)=>Uint8Array)=>{
+    const strings=[''],index=(text:string)=>{let at=strings.indexOf(text);if(at<0){at=strings.length;strings.push(text);}return at;};
+    const group=build(index);
+    return concat([field(1,2,concat(strings.map(text=>field(1,2,bytesOf(text))))),field(2,2,group)]);
+  };
+  const delta=(values:number[])=>values.map((value,at)=>value-(values[at-1]??0));
+  const nodes=block(string=>{
+    const keyValues:number[]=[];
+    for(const node of data.nodes){for(const [key,value] of Object.entries(node.tags??{}))keyValues.push(string(key),string(value));keyValues.push(0);}
+    return field(2,2,concat([field(1,2,packedInts(delta(data.nodes.map(node=>node.id)),true)),field(8,2,packedInts(delta(data.nodes.map(node=>Math.round(node.lat*1e7))),true)),
+      field(9,2,packedInts(delta(data.nodes.map(node=>Math.round(node.lon*1e7))),true)),field(10,2,packedInts(keyValues,false))]));
+  });
+  const parts=[osmPbfHeader({bounds}),blob('OSMData',nodes)];
+  if(data.ways?.length)parts.push(blob('OSMData',block(string=>concat(data.ways!.map(way=>field(3,2,concat([field(1,0,varint(way.id)),
+    field(2,2,packedInts(Object.keys(way.tags??{}).map(string),false)),field(3,2,packedInts(Object.values(way.tags??{}).map(string),false)),field(8,2,packedInts(delta(way.refs),true))])))))));
+  if(data.relations?.length)parts.push(blob('OSMData',block(string=>concat(data.relations!.map(relation=>field(4,2,concat([field(1,0,varint(relation.id)),
+    field(2,2,packedInts(Object.keys(relation.tags).map(string),false)),field(3,2,packedInts(Object.values(relation.tags).map(string),false)),
+    field(8,2,packedInts(relation.members.map(member=>string(member.role)),false)),field(9,2,packedInts(delta(relation.members.map(member=>member.way)),true)),
+    field(10,2,packedInts(relation.members.map(()=>1),false))])))))));
+  return concat(parts);
+}

@@ -1,5 +1,6 @@
 // Bounded random access to a dataset's bytes. Inspectors read headers and small samples through this, never a whole
 // file, so looking at a 40 GB point cloud costs the same as looking at a small one.
+import {constants} from 'node:fs';
 import {open} from 'node:fs/promises';
 
 export interface ByteSource{
@@ -15,9 +16,13 @@ const MOST=64*1024*1024;
 export function bufferSource(name:string,bytes:Uint8Array):ByteSource{
   return {name,size:bytes.byteLength,read:async(offset,length)=>bytes.subarray(Math.min(offset,bytes.byteLength),Math.min(offset+length,bytes.byteLength))};
 }
-/** A file on disk. The caller closes it. */
+/**
+ * A file on disk. The caller closes it. A link is refused rather than followed: the service hands over the real path
+ * of a file it has confined, so a link in its place means the file was swapped afterwards.
+ */
 export async function fileSource(path:string,name:string):Promise<ByteSource&{close():Promise<void>}>{
-  const handle=await open(path,'r'),{size}=await handle.stat();
+  const handle=await open(path,constants.O_RDONLY|constants.O_NOFOLLOW),stat=await handle.stat(),size=stat.size;
+  if(!stat.isFile()){await handle.close();throw new InspectionError('invalid',`${name} is not a file`);}
   return {name,size,close:()=>handle.close(),
     async read(offset,length){
       if(length>MOST)throw new InspectionError('too_large','A single read is limited to 64 MB');

@@ -185,3 +185,4 @@ export * from "./publication.js";
 export * from "./coordinate-systems.js";
 export * from "./processing-grid.js";
 export * from "./dataset-catalogue.js";
+export * from "./detectors.js";

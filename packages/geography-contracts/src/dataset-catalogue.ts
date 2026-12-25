@@ -222,8 +222,8 @@ export function datasetCapabilities(dataset:Pick<DatasetDeclaration,'kind'|'mapp
   return [...capabilities];
 }
 
-/** Which class a source feature takes under a mapping. The first matching rule decides. */
-export function classifyFeature(mapping:DatasetMapping,properties:Record<string,unknown>):{class:z.infer<typeof FeatureClassSchema>;suitability?:string}{
+/** The first rule of a mapping that a source feature satisfies, if any. */
+export function matchingRule(mapping:DatasetMapping,properties:Record<string,unknown>){
   for(const rule of mapping.rules){
     const raw=properties[rule.field];
     if(raw===undefined||raw===null)continue;
@@ -231,7 +231,12 @@ export function classifyFeature(mapping:DatasetMapping,properties:Record<string,
     let hit=false;
     if(rule.equals)hit=rule.equals.includes(value);
     else try{hit=new RegExp(rule.matches!,'iu').test(value);}catch{hit=false;}
-    if(hit)return {class:rule.class,...(rule.suitability?{suitability:rule.suitability}:{})};
+    if(hit)return rule;
   }
-  return {class:mapping.defaultClass};
+  return undefined;
+}
+/** Which class a source feature takes under a mapping. The first matching rule decides. */
+export function classifyFeature(mapping:DatasetMapping,properties:Record<string,unknown>):{class:z.infer<typeof FeatureClassSchema>;suitability?:string}{
+  const rule=matchingRule(mapping,properties);
+  return rule?{class:rule.class,...(rule.suitability?{suitability:rule.suitability}:{})}:{class:mapping.defaultClass};
 }

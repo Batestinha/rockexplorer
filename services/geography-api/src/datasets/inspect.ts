@@ -31,7 +31,7 @@ export function geographicExtent(native:Box,system:CoordinateSystem):Box|null{
   for(let i=0;i<=steps;i++)for(let j=0;j<=steps;j++){
     if(i>0&&i<steps&&j>0&&j<steps)continue;
     const x=native[0]+(native[2]-native[0])*i/steps,y=native[1]+(native[3]-native[1])*j/steps;
-    const [lon,lat]=transform.geographic?[x,y]:transform.inverse(transform.fromNative([x,y]));
+    const [lon,lat]=transform.inverse(transform.fromNative([x,y]));
     if(!Number.isFinite(lon)||!Number.isFinite(lat)||Math.abs(lat)>90.000001||Math.abs(lon)>540)return null;
     box=union(box,[lon,lat,lon,lat]);
   }
@@ -115,8 +115,21 @@ function fromPoints(all:PointCloudFacts[],files:readonly ByteSource[],context:In
 }
 
 const HEADER_FILES=5000;
+export interface Footprint{name:string;geographic:Box|null}
 /** Inspect local files: one dataset, possibly of many tiles or with sidecar files. */
 export async function inspectFiles(files:readonly InspectableFile[],context:InspectionContext={},wanted?:DatasetFormat):Promise<DatasetInspection>{
+  return (await inspectWithFootprints(files,context,wanted)).inspection;
+}
+/** The inspection, and for tiled sources where each file's data lies, so the files a piece of ground needs can be found. */
+export async function inspectWithFootprints(files:readonly InspectableFile[],context:InspectionContext={},wanted?:DatasetFormat):Promise<{inspection:DatasetInspection;footprints:Footprint[]}>{
+  const footprints:Footprint[]=[];
+  const place=(name:string,native:Box|null,declared:string|null)=>{
+    const system=declared?resolveCoordinateSystem(declared,context.systems??[]):undefined;
+    footprints.push({name,geographic:native&&system?geographicExtent(native,system):null});
+  };
+  return {inspection:await inspectEach(files,context,wanted,place),footprints};
+}
+async function inspectEach(files:readonly InspectableFile[],context:InspectionContext,wanted:DatasetFormat|undefined,place:(name:string,native:Box|null,declared:string|null)=>void):Promise<DatasetInspection>{
   if(!files.length)throw new InspectionError('invalid','There is nothing to inspect');
   const format=wanted&&wanted!=='PROVIDER'?wanted:formatOf(files);
   if(!format)throw new InspectionError('unsupported','The files are not in one supported format. Supported: LAS, LAZ, COPC, GeoTIFF, COG, ASCII Grid, GeoPackage, Shapefile, GeoJSON, KML, OSM PBF, CSV and GPX.');
@@ -125,13 +138,13 @@ export async function inspectFiles(files:readonly InspectableFile[],context:Insp
   switch(format){
     case 'LAS':case 'LAZ':case 'COPC':{
       const facts:PointCloudFacts[]=[];
-      for(const [index,file] of main.slice(0,HEADER_FILES).entries())facts.push(await inspectPointCloud(file,index<4));
+      for(const [index,file] of main.slice(0,HEADER_FILES).entries()){const cloud=await inspectPointCloud(file,index<4);facts.push(cloud);place(file.name,cloud.bounds,cloud.crs);}
       const inspection=fromPoints(facts,main,context);
       if(main.length>HEADER_FILES)inspection.warnings.push({code:'TRUNCATED_SAMPLE',detail:`Only the first ${HEADER_FILES} of ${main.length} files were read.`});
       return inspection;
     }
     case 'GEOTIFF':case 'COG':{
-      const facts:RasterFacts[]=[];for(const file of main.slice(0,HEADER_FILES))facts.push(await inspectGeoTiff(file));
+      const facts:RasterFacts[]=[];for(const file of main.slice(0,HEADER_FILES)){const raster=await inspectGeoTiff(file);facts.push(raster);place(file.name,raster.bounds,raster.crs);}
       return fromRasters(facts,main,format,context);
     }
     case 'ASCII_GRID':{
@@ -139,7 +152,7 @@ export async function inspectFiles(files:readonly InspectableFile[],context:Insp
       for(const file of main.slice(0,HEADER_FILES)){
         const grid=await inspectAsciiGrid(file),prj=files.find(other=>other.name.toLowerCase()===file.name.replace(/\.[^.]+$/u,'.prj').toLowerCase());
         if(prj){const wkt=new TextDecoder().decode(await prj.read(0,65536));grid.crs=coordinateSystemIdentity(wkt)??null;grid.crsDescription=wkt.slice(0,2000);}
-        facts.push(grid);
+        facts.push(grid);place(file.name,grid.bounds,grid.crs);
       }
       return fromRasters(facts,main,format,context);
     }
