@@ -6,7 +6,7 @@ import {join,sep} from 'node:path';
 import type {PoolClient} from 'pg';
 import {z} from 'zod';
 import {DATASET_CATALOGUE_CONTRACT,DATASET_FORMATS,DETECTORS,DatasetAccessSchema,DatasetDeclarationSchema,DatasetEditionSchema,DatasetFormatSchema,DatasetInspectionSchema,DatasetKindSchema,
-  RegionalConfigurationSchema,canonicalJson,cellKey,cellsCovering,datasetCapabilities,detector,detectorEligibility,processingEligibility,projector,resolveCoordinateSystem,
+  RegionalConfigurationSchema,canonicalJson,cellKey,cellOf,cellWindow,cellsCovering,datasetCapabilities,detector,detectorEligibility,parseCellKey,processingEligibility,projector,resolveCoordinateSystem,verticalMetres,
   type DatasetAccess,type DatasetCapability,type DatasetDeclaration,type DatasetEdition,type DatasetFormat,type DatasetInspection,type RegionalConfiguration} from '@topomare/geography-contracts';
 import type {DatabasePool} from './database.js';
 import {ProjectionError} from './errors.js';
@@ -674,6 +674,90 @@ export class DatasetCatalogueService{
       await this.audit(client,actor,'dataset.'+next.toLowerCase(),'dataset',id,{});
     });
     return this.dataset(id);
+  }
+  // ── Processing ────────────────────────────────────────────────────────────────────────────────────────────────
+  private async editionRow(editionId:string){
+    const row=(await this.pool.query<{dataset_id:string;region_id:string;content_sha256:string;edition:unknown;coverage:string|null;processing_eligible:boolean}>(`
+      SELECT edition.dataset_id,dataset.region_id,edition.content_sha256,edition.edition,ST_AsGeoJSON(edition.coverage,7) coverage,edition.processing_eligible
+      FROM rockexplorer.catalogue_editions edition JOIN rockexplorer.catalogue_datasets dataset ON dataset.id=edition.dataset_id WHERE edition.id=$1`,[Uuid.parse(editionId)])).rows[0];
+    if(!row)fail('edition_unknown',404,'There is no edition with that identifier.');
+    return {...row!,edition:DatasetEditionSchema.parse(row!.edition)};
+  }
+  private gridOf(region:Region){
+    const grid=region.configuration.grid,system=resolveCoordinateSystem(grid.crs,region.configuration.coordinateSystems);
+    if(!system)fail('grid_unresolved',409,"The region's processing grid uses a coordinate system this installation cannot resolve.");
+    return {grid,system:system!,project:projector(system!)};
+  }
+  /**
+   * The cells of the region's grid an edition has data in, in a stable order, each with the identity of what a job
+   * for it would read. A cell's identity changes only when its own input does, so a new edition that adds or replaces
+   * some files leaves every other cell's finished work standing.
+   */
+  async editionCells(editionId:string,after=0,limit=5000){
+    const row=await this.editionRow(editionId),region=await this.region(row.region_id),{grid,project}=this.gridOf(region),declaration=row.edition.declaration;
+    const head={contract:'topomare.geography.processing-cells.v1' as const,editionId,datasetId:row.dataset_id,regionId:region.id,regionRevision:region.revision,contentSha256:row.content_sha256,grid};
+    if(!row.coverage)return {...head,total:0,truncated:false,cells:[] as {key:string;input:string}[],next:null as number|null};
+    const {cells,truncated}=cellsCovering(grid,project,(JSON.parse(row.coverage) as {coordinates:[number,number][][][]}).coordinates,200_000);
+    const reading=sha256(canonicalJson({format:declaration.format,crs:declaration.crs,vertical:declaration.vertical,resolutionMetres:declaration.resolutionMetres,mapping:declaration.mapping}));
+    const files=(await this.pool.query<{sha256:string;w:number;s:number;e:number;n:number}>(`SELECT sha256,ST_XMin(footprint) w,ST_YMin(footprint) s,ST_XMax(footprint) e,ST_YMax(footprint) n
+      FROM rockexplorer.catalogue_edition_files WHERE edition_id=$1 AND footprint IS NOT NULL ORDER BY ordinal`,[editionId])).rows;
+    const touching=new Map<string,string[]>();
+    if(files.length>1)for(const file of files){
+      let minX=Infinity,minY=Infinity,maxX=-Infinity,maxY=-Infinity;
+      for(const u of [0,0.5,1])for(const v of [0,0.5,1]){
+        const [x,y]=project.forward([file.w+(file.e-file.w)*u,file.s+(file.n-file.s)*v]);
+        minX=Math.min(minX,x);minY=Math.min(minY,y);maxX=Math.max(maxX,x);maxY=Math.max(maxY,y);
+      }
+      // A cell reads its margin too, so a file just across its edge is part of its input.
+      const from=cellOf(grid,[minX-grid.overlapMetres,minY-grid.overlapMetres]),to=cellOf(grid,[maxX+grid.overlapMetres,maxY+grid.overlapMetres]);
+      if((to.x-from.x+1)*(to.y-from.y+1)>2_000_000)continue;
+      for(let y=from.y;y<=to.y;y++)for(let x=from.x;x<=to.x;x++){const key=cellKey({x,y}),list=touching.get(key);if(list)list.push(file.sha256);else touching.set(key,[file.sha256]);}
+    }
+    const start=z.number().int().min(0).max(10_000_000).parse(after),page=cells.slice(start,start+z.number().int().min(1).max(5000).parse(limit)).map(cell=>{
+      const key=cellKey(cell),own=touching.get(key);
+      return {key,input:sha256(reading+'\n'+(own?own.sort().join('\n'):row.content_sha256)).slice(0,32)};
+    });
+    return {...head,total:cells.length,truncated,cells:page,next:start+page.length<cells.length?start+page.length:null};
+  }
+  /** One cell's elevation on the region's grid, in metres: the cell and its overlap margin. */
+  async editionElevation(editionId:string,key:string,resolution:number){
+    const row=await this.editionRow(editionId),region=await this.region(row.region_id),{grid,system,project}=this.gridOf(region),declaration=row.edition.declaration;
+    const resolutionMetres=z.number().min(0.1).max(1000).parse(resolution);
+    if(!row.processing_eligible)fail('edition_not_processable',409,'This edition is not eligible for processing.');
+    if(!row.edition.capabilities.includes('ELEVATION')||!['GEOTIFF','COG','ASCII_GRID'].includes(declaration.format))fail('edition_without_elevation',422,'This edition is not an elevation raster.');
+    const source=declaration.crs?resolveCoordinateSystem(declaration.crs,region.configuration.coordinateSystems):undefined,unitMetres=verticalMetres(declaration.vertical?.unit);
+    if(!source||unitMetres===undefined)fail('edition_not_processable',409,'This edition does not state its coordinate system and vertical unit.');
+    if(declaration.mapping.raster.band!==1)fail('edition_band_unsupported',422,'Only the first band of an elevation raster can be read cell by cell.');
+    const bounds=cellWindow(grid,parseCellKey(z.string().max(24).parse(key))),[minX,minY,maxX,maxY]=bounds,ring:[number,number][]=[];
+    for(const [fromX,fromY,toX,toY] of [[minX,minY,maxX,minY],[maxX,minY,maxX,maxY],[maxX,maxY,minX,maxY],[minX,maxY,minX,minY]] as const)
+      for(let step=0;step<4;step++)ring.push(project.inverse([fromX+(toX-fromX)*step/4,fromY+(toY-fromY)*step/4]));
+    ring.push(ring[0]!);
+    const files=(await this.pool.query<{name:string;sha256:string;storage:string;location:string}>(`SELECT name,sha256,storage,location FROM rockexplorer.catalogue_edition_files
+      WHERE edition_id=$1 AND name ~* '\\.(tiff?|asc|grd)$' AND (footprint IS NULL OR ST_Intersects(footprint,ST_SetSRID(ST_GeomFromGeoJSON($2),4326))) ORDER BY ordinal LIMIT 17`,
+      [editionId,JSON.stringify({type:'Polygon',coordinates:[ring]})])).rows;
+    if(files.length>16)fail('edition_too_fragmented',422,'More than sixteen files cover this cell. Register the dataset with larger tiles.');
+    const head={contract:'topomare.geography.elevation-window.v1' as const,editionId,contentSha256:row.content_sha256,cell:key,crs:grid.crs,bounds,resolutionMetres,unit:'metre' as const,
+      encoding:'float32-le-base64' as const,files:files.map(file=>({name:file.name,sha256:file.sha256}))};
+    if(!files.length)return {...head,width:0,height:0,validFraction:0,values:''};
+    const stored:StoredFile[]=[];
+    for(const file of files){
+      if(file.storage==='UPLOAD')stored.push({name:file.name,path:join(this.storage.uploadRoot,file.location)});
+      else if(file.storage==='MOUNT'){const at=file.location.indexOf(':');stored.push({name:file.name,path:(await this.confined(file.location.slice(0,at),file.location.slice(at+1))).target});}
+      else fail('edition_remote',422,'A remote raster is not read cell by cell. Register its files instead.');
+    }
+    const raster=declaration.mapping.raster;
+    const result=await explain(()=>this.tasks.elevation({files:stored,request:{source:source!,grid:system,bounds,resolutionMetres,scale:raster.scale,offset:raster.offset,unitMetres:unitMetres!,noData:raster.noData}}));
+    return {...head,width:result.width,height:result.height,validFraction:result.valid/Math.max(1,result.width*result.height),values:result.values};
+  }
+  /** The features of a vector edition, a page at a time in their stored order. */
+  async editionFeatures(editionId:string,after=-1,limit=500){
+    const row=await this.editionRow(editionId),most=z.number().int().min(1).max(1000).parse(limit);
+    const rows=(await this.pool.query<{ordinal:number;source_key:string;class:string;suitability:string|null;name:string|null;properties:Record<string,unknown>;geometry:string}>(`
+      SELECT ordinal,source_key,class,suitability,name,properties,ST_AsGeoJSON(geometry,7) geometry FROM rockexplorer.catalogue_features WHERE edition_id=$1 AND ordinal>$2 ORDER BY ordinal LIMIT $3`,
+      [editionId,z.number().int().min(-1).parse(after),most])).rows;
+    return {contract:'topomare.geography.edition-features.v1' as const,editionId,datasetId:row.dataset_id,regionId:row.region_id,contentSha256:row.content_sha256,
+      features:rows.map(feature=>({ordinal:feature.ordinal,sourceKey:feature.source_key,class:feature.class,suitability:feature.suitability,name:feature.name,properties:feature.properties,
+        geometry:JSON.parse(feature.geometry) as unknown})),next:rows.length===most?rows[rows.length-1]!.ordinal:null};
   }
   /** Where each active dataset of a region has data, for the map. */
   async coverage(regionId:string){

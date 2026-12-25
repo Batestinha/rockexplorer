@@ -156,6 +156,9 @@ export function buildServer(input:ServerInput){
       case 'catalogue.regions':result=await cataloguing().regions();break;
       case 'catalogue.coverage':result=await cataloguing().coverage(z.string().max(64).parse(args[0]));break;
       case 'catalogue.datasets':result=await cataloguing().datasets(z.string().max(64).parse(args[0]));break;
+      case 'catalogue.edition.cells':result=await cataloguing().editionCells(z.string().uuid().parse(args[0]),z.number().int().optional().parse(args[1]),z.number().int().optional().parse(args[2]));break;
+      case 'catalogue.edition.elevation':result=await cataloguing().editionElevation(z.string().uuid().parse(args[0]),z.string().max(24).parse(args[1]),z.number().parse(args[2]));break;
+      case 'catalogue.edition.features':result=await cataloguing().editionFeatures(z.string().uuid().parse(args[0]),z.number().int().optional().parse(args[1]),z.number().int().optional().parse(args[2]));break;
       case 'catalogue.dataset':result=await cataloguing().dataset(z.string().uuid().parse(args[0]));break;
       case 'catalogue.region.retire':await manage(request);result=await cataloguing().retireRegion(z.string().max(64).parse(args[0]),z.string().uuid().parse(args[1]),z.string().uuid().parse(args[2]));break;
       case 'catalogue.mount.list':await manage(request);result=await cataloguing().listMount(z.string().max(64).parse(args[0]),z.string().max(1000).optional().parse(args[1]));break;

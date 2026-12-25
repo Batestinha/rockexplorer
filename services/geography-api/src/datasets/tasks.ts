@@ -10,15 +10,20 @@ import type {CoordinateSystem,DatasetDeclaration,DatasetFormat,DatasetInspection
 import {fileSource,InspectionError} from './byte-source.js';
 import {ingestFeatures,type CatalogueFeature,type IngestSummary} from './ingest.js';
 import {inspectWithFootprints,type Footprint} from './inspect.js';
+import {elevationWindow,openAsciiGrid,openGeoTiff,type ElevationWindowRequest} from './read-raster.js';
 
 type Box=[number,number,number,number];
 export interface StoredFile{name:string;/** An absolute path the service has already confined to an upload or a mount. */path:string}
 export interface InspectTask{kind:'inspect';files:StoredFile[];format?:DatasetFormat;systems:CoordinateSystem[];region:Box}
 export interface IngestTask{kind:'ingest';files:StoredFile[];declaration:DatasetDeclaration;systems:CoordinateSystem[];region:Box;limit:number;sample?:number}
+/** One processing cell's elevation: the rasters that cover it, and the window wanted on the region's grid. */
+export interface ElevationTask{kind:'elevation';files:StoredFile[];request:ElevationWindowRequest}
+export interface ElevationResult{width:number;height:number;valid:number;/** Little-endian 32-bit floats, base64. */values:string}
 export interface InspectResult{inspection:DatasetInspection;footprints:Footprint[]}
 export interface DatasetTasks{
   inspect(task:Omit<InspectTask,'kind'>):Promise<InspectResult>;
   ingest(task:Omit<IngestTask,'kind'>,sink:(features:CatalogueFeature[])=>Promise<void>):Promise<IngestSummary>;
+  elevation(task:Omit<ElevationTask,'kind'>):Promise<ElevationResult>;
 }
 
 async function opened<T>(files:readonly StoredFile[],work:(sources:Awaited<ReturnType<typeof fileSource>>[])=>Promise<T>){
@@ -37,8 +42,15 @@ export async function runIngest(task:Omit<IngestTask,'kind'>,sink:(features:Cata
   if(batch.length)await sink(batch);
   return summary;
 }
+export const runElevation=(task:Omit<ElevationTask,'kind'>):Promise<ElevationResult>=>opened(task.files,async sources=>{
+  const rasters=[];
+  for(const source of sources)rasters.push(/\.(asc|grd)$/iu.test(source.name)?await openAsciiGrid(source):await openGeoTiff(source));
+  const window=await elevationWindow(rasters,task.request),bytes=Buffer.alloc(window.values.length*4);
+  for(let index=0;index<window.values.length;index++)bytes.writeFloatLE(window.values[index]!,index*4);
+  return {width:window.width,height:window.height,valid:window.valid,values:bytes.toString('base64')};
+});
 /** The same work in the service's own process. For tests and tools; the service uses the isolated worker. */
-export const inProcessTasks:DatasetTasks={inspect:runInspect,ingest:runIngest};
+export const inProcessTasks:DatasetTasks={inspect:runInspect,ingest:runIngest,elevation:runElevation};
 
 export async function hashFile(path:string):Promise<{byteSize:number;sha256:string}>{
   const hash=createHash('sha256');let byteSize=0;
@@ -59,8 +71,8 @@ export function isolatedTasks(options:{entry?:string;memoryMegabytes?:number;sec
     if(free>0)free--;else await new Promise<void>(turn=>waiting.push(turn));
     try{return await work();}finally{const next=waiting.shift();if(next)next();else free++;}
   };
-  const run=<T>(task:InspectTask|IngestTask,each:(features:CatalogueFeature[])=>Promise<void>)=>admitted(()=>read<T>(task,each));
-  async function read<T>(task:InspectTask|IngestTask,each:(features:CatalogueFeature[])=>Promise<void>):Promise<T>{
+  const run=<T>(task:InspectTask|IngestTask|ElevationTask,each:(features:CatalogueFeature[])=>Promise<void>)=>admitted(()=>read<T>(task,each));
+  async function read<T>(task:InspectTask|IngestTask|ElevationTask,each:(features:CatalogueFeature[])=>Promise<void>):Promise<T>{
     const child=spawn(process.execPath,['--experimental-permission','--allow-fs-read='+code,...task.files.map(file=>'--allow-fs-read='+file.path),
       '--max-old-space-size='+(options.memoryMegabytes??1536),'--disable-warning=ExperimentalWarning',entry],{env:{},stdio:['pipe','pipe','pipe'],windowsHide:true});
     const deadline=setTimeout(()=>child.kill('SIGKILL'),(options.seconds??900)*1000);
@@ -83,5 +95,6 @@ export function isolatedTasks(options:{entry?:string;memoryMegabytes?:number;sec
     if(status!==0||result===undefined)throw new InspectionError('invalid',status===null?'Reading this dataset took too long or too much memory and was stopped':'The dataset could not be read');
     return result;
   }
-  return {inspect:task=>run<InspectResult>({kind:'inspect',...task},async()=>undefined),ingest:(task,sink)=>run<IngestSummary>({kind:'ingest',...task},sink)};
+  return {inspect:task=>run<InspectResult>({kind:'inspect',...task},async()=>undefined),ingest:(task,sink)=>run<IngestSummary>({kind:'ingest',...task},sink),
+    elevation:task=>run<ElevationResult>({kind:'elevation',...task},async()=>undefined)};
 }

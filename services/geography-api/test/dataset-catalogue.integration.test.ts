@@ -4,7 +4,7 @@ import {tmpdir} from 'node:os';
 import {join,resolve} from 'node:path';
 import pg from 'pg';
 import {afterAll,beforeAll,describe,expect,it} from 'vitest';
-import {RegionalConfigurationSchema,projector,resolveCoordinateSystem} from '@topomare/geography-contracts';
+import {RegionalConfigurationSchema,cellKey,cellOf,projector,resolveCoordinateSystem} from '@topomare/geography-contracts';
 import {ConfigurationSchema} from '../src/configuration.js';
 import {CatalogueError,DatasetCatalogueService} from '../src/dataset-catalogue-service.js';
 import {inProcessTasks,isolatedTasks} from '../src/datasets/tasks.js';
@@ -12,7 +12,7 @@ import type {RemoteRead} from '../src/datasets/remote.js';
 import {migrate} from '../src/migrate.js';
 import {buildServer} from '../src/server.js';
 import {las,shapefile,text} from './dataset-fixtures.js';
-import {writeRegionFixtures} from './region-fixtures.js';
+import {AUSTRAL_ZONE,terrain,writeRegionFixtures} from './region-fixtures.js';
 
 const url=process.env.GEOGRAPHY_TEST_DATABASE_URL;
 const regionFile=(name:string)=>JSON.parse(readFileSync(resolve(import.meta.dirname,'../../../data/regions',name+'.json'),'utf8')) as Record<string,unknown>;
@@ -127,6 +127,58 @@ describe.skipIf(!url)('dataset catalogue',()=>{
     expect((await service.change(fine.id,fine.revision,{action:'DETECTORS',detectors:['elevation-escarpments']},randomUUID(),actor)).detectors).toEqual(['elevation-escarpments']);
   });
 
+  it('gives each processing cell its elevation on the region’s own grid, in metres, and a vector edition its features',async()=>{
+    const floats=(window:{values:string})=>{const bytes=Buffer.from(window.values,'base64');return Float32Array.from({length:bytes.length/4},(_,index)=>bytes.readFloatLE(index*4));};
+    // Spain: the model is already on the grid's projection. The cells are the grid's, in a stable order, each naming what a job would read.
+    const spain=(await service.datasets('fixture-spain')).datasets,elevation=spain.find(dataset=>dataset.key==='spain-elevation')!.edition!.editionId;
+    const cells=await service.editionCells(elevation);
+    expect(cells).toMatchObject({contract:'topomare.geography.processing-cells.v1',regionId:'fixture-spain',grid:{crs:'EPSG:25830',cellSizeMetres:500,overlapMetres:25},truncated:false,next:null});
+    expect(cells.total).toBe(cells.cells.length);expect(cells.total).toBeGreaterThanOrEqual(1);expect(cells.total).toBeLessThanOrEqual(4);
+    expect(await service.editionCells(elevation)).toEqual(cells);
+    const owner=cellOf(cells.grid,[spainOrigin[0]+100,spainOrigin[1]+100]),key=cellKey(owner);
+    expect(cells.cells.map(cell=>cell.key)).toContain(key);
+    expect((await service.editionCells(elevation,0,1)).cells).toEqual(cells.cells.slice(0,1));
+    const window=await service.editionElevation(elevation,key,2),values=floats(window);
+    expect(window).toMatchObject({contract:'topomare.geography.elevation-window.v1',crs:'EPSG:25830',width:275,height:275,unit:'metre',resolutionMetres:2,files:[{name:'elevation.tif'}]});
+    expect(window.bounds).toEqual([owner.x*500-25,owner.y*500-25,owner.x*500+525,owner.y*500+525]);
+    const at=(x:number,y:number)=>values[Math.floor((window.bounds[3]-(spainOrigin[1]+y))/2)*275+Math.floor((spainOrigin[0]+x-window.bounds[0])/2)]!;
+    // Pixel centres of the source and of the window coincide here (both 2 m, whole-metre origins), so heights are exact.
+    expect(at(101,101)).toBeCloseTo(terrain(101,101),2);expect(at(121,91)).toBeCloseTo(terrain(121,91),2);
+    // The 18 m step of the fixture's escarpment, read from whichever cell owns each side of it.
+    const heightAt=async(x:number,y:number)=>{
+      const cell=cellOf(cells.grid,[spainOrigin[0]+x,spainOrigin[1]+y]),other=await service.editionElevation(elevation,cellKey(cell),2),data=floats(other);
+      return data[Math.floor((other.bounds[3]-(spainOrigin[1]+y))/2)*other.width+Math.floor((spainOrigin[0]+x-other.bounds[0])/2)]!;
+    };
+    expect(await heightAt(101,191)-await heightAt(101,171)).toBeCloseTo(18,1);
+    expect(window.validFraction).toBeGreaterThan(0.05);expect(window.validFraction).toBeLessThan(1);
+    // The southern region: a text grid in feet, in a zone only its configuration knows, onto a continental Lambert grid.
+    const austral=(await service.datasets('fixture-austral')).datasets,southern=austral.find(dataset=>dataset.key==='austral-elevation')!.edition!.editionId;
+    const southCells=await service.editionCells(southern);
+    expect(southCells.grid).toMatchObject({crs:'EPSG:3112',cellSizeMetres:400});expect(southCells.total).toBeGreaterThanOrEqual(1);
+    const zone=projector(AUSTRAL_ZONE),lambert=projector(resolveCoordinateSystem('EPSG:3112')!),[ze,zn]=zone.forward([146.5,-42]).map(Math.round) as [number,number];
+    const spot=lambert.forward(zone.inverse([ze+302.5,zn+302.5])),southKey=cellKey(cellOf(southCells.grid,spot));
+    const south=await service.editionElevation(southern,southKey,5),southValues=floats(south);
+    expect(south).toMatchObject({crs:'EPSG:3112',width:88,height:88,unit:'metre'});
+    const pixel=Math.floor((south.bounds[3]-spot[1])/5)*88+Math.floor((spot[0]-south.bounds[0])/5);
+    // The fixture stores terrain(x/1.5, y/1.5) in feet; within a pixel of the spot the surface changes by well under a metre.
+    expect(Math.abs(southValues[pixel]!-terrain(302.5/1.5,302.5/1.5))).toBeLessThan(0.6);
+    expect(Math.abs(southValues[pixel]!-terrain(302.5/1.5,302.5/1.5)/0.3048)).toBeGreaterThan(100);
+    // A coarse model can be read too; whether a detector may use it is decided by the detector's own requirement.
+    const coarse=austral.find(dataset=>dataset.key==='austral-coarse-elevation')!.edition!.editionId,coarseCells=await service.editionCells(coarse);
+    expect((await service.editionElevation(coarse,coarseCells.cells[0]!.key,30)).validFraction).toBeGreaterThan(0);
+    // A cell's identity is its own input: registering the same files again changes nothing.
+    expect(southCells.cells.every(cell=>/^[a-f0-9]{32}$/u.test(cell.input))).toBe(true);
+    // Not elevation, not readable this way.
+    const points=spain.find(dataset=>dataset.key==='spain-points')!.edition!.editionId;
+    expect(await refusal(service.editionElevation(points,key,1))).toMatchObject({code:'edition_without_elevation',status:422});
+    expect(await refusal(service.editionElevation(elevation,key,0.2))).toMatchObject({code:'dataset_too_large',status:413});
+    expect(await refusal(service.editionCells(randomUUID()))).toMatchObject({code:'edition_unknown',status:404});
+    // Features, a page at a time in stored order.
+    const mapped=spain.find(dataset=>dataset.key==='spain-features')!.edition!.editionId,first=await service.editionFeatures(mapped,-1,2);
+    expect(first).toMatchObject({contract:'topomare.geography.edition-features.v1',regionId:'fixture-spain',features:[{ordinal:0,sourceKey:'cueva-1',name:'Cueva del Agua',geometry:{type:'Point'}},{ordinal:1,sourceKey:'pared-1'}],next:1});
+    const rest=await service.editionFeatures(mapped,first.next!,2);
+    expect(rest.features.map(feature=>feature.sourceKey)).toEqual(['prado-1']);expect(rest.next).toBeNull();
+  });
   it('registers an uploaded dataset step by step, refusing a wrong coordinate system and a stale edit',async()=>{
     const group=randomUUID(),[e,n]=spainOrigin;
     const outline=(x:number,y:number,size:number):[number,number][]=>[[e+x,n+y],[e+x,n+y+size],[e+x+size,n+y+size],[e+x+size,n+y],[e+x,n+y]];

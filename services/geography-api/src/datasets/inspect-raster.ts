@@ -101,3 +101,20 @@ export async function inspectAsciiGrid(source:ByteSource):Promise<RasterFacts>{
   return {format:'ASCII_GRID',width:columns,height:rows,bands:1,sampleType:'text',tiled:false,overviews:0,noData:fields.get('nodata_value')??null,
     pixelSize:[dx,dy],bounds:[west,south,west+columns*dx,south+rows*dy],crs:null,crsDescription:null,verticalUnit:null,cloudOptimised:false,metadata:{}};
 }
+
+/** Where a TIFF keeps the samples of its full-resolution image, for reading part of it. */
+export interface TiffLayout{little:boolean;width:number;height:number;bits:number;sampleFormat:number;samples:number;planar:number;compression:number;predictor:number;tiled:boolean;
+  blockWidth:number;blockHeight:number;across:number;offsets:number[];counts:number[]}
+export async function tiffLayout(source:ByteSource):Promise<TiffLayout>{
+  const head=await source.read(0,16),order=head.byteLength>=8?String.fromCharCode(head[0]!,head[1]!):'';
+  if(order!=='II'&&order!=='MM')throw new InspectionError('not_this_format',`${source.name} is not a TIFF file`);
+  const little=order==='II',big=view(head).getUint16(2,little)===43,first=big?Number(view(head).getBigUint64(8,little)):view(head).getUint32(4,little);
+  const main=await directory(source,first,little,big),tag=(id:number)=>main.entries.get(id);
+  const one=async(id:number,otherwise:number)=>(await values(source,tag(id),little))[0]??otherwise,many=(id:number)=>values(source,tag(id),little,4_000_000);
+  const width=await one(256,0),height=await one(257,0),tiled=tag(322)!==undefined;
+  const blockWidth=tiled?await one(322,0):width,blockHeight=tiled?await one(323,0):Math.min(height,await one(278,height));
+  const offsets=await many(tiled?324:273),counts=await many(tiled?325:279);
+  if(!width||!height||!blockWidth||!blockHeight||!offsets.length||offsets.length!==counts.length)throw new InspectionError('invalid',`${source.name} does not say where its samples are`);
+  return {little,width,height,bits:await one(258,1),sampleFormat:await one(339,1),samples:await one(277,1),planar:await one(284,1),compression:await one(259,1),predictor:await one(317,1),tiled,
+    blockWidth,blockHeight,across:Math.ceil(width/blockWidth),offsets,counts};
+}
