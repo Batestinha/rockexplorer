@@ -97,7 +97,7 @@
   },
   {
    "key": "austral-coarse-elevation",
-   "title": "Synthetic coarse elevation model",
+   "title": "Synthetic coarse elevation model (context only)",
    "kind": "ELEVATION",
    "format": "GEOTIFF",
    "crs": "EPSG:4326",
@@ -120,9 +120,7 @@
     "offlineAllowed": true,
     "redistributionAllowed": true
    },
-   "detectors": [
-    "elevation-escarpments"
-   ]
+   "detectors": []
   },
   {
    "key": "austral-features",

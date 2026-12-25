@@ -33,8 +33,15 @@ import {ImageryLandClip,imageryOtherTerritories} from './imagery-land-clip.js';
 import {ProjectionError} from './errors.js';
 import {ImageryWarmer} from './imagery-warmer.js';
 import type {PoolClient} from 'pg';
+import {CatalogueError,DatasetCatalogueService,type CatalogueStorage} from './dataset-catalogue-service.js';
+import type {DatasetTasks} from './datasets/tasks.js';
+import type {RemoteRead} from './datasets/remote.js';
 
-export type ServerInput={pool:DatabasePool;configuration:Configuration;credentials:ProviderCredentials;archiveRoot:string;globalMapRoot:string;cacheRoot:string;geoapifyKey?:string;navigationOrigin?:string;serverOptions?:FastifyServerOptions;tls?:{key:string;cert:string}};
+/** The most one part of an uploaded dataset file may hold. */
+export const UPLOAD_PART_BYTES=16*1024*1024;
+export type ServerInput={pool:DatabasePool;configuration:Configuration;credentials:ProviderCredentials;archiveRoot:string;globalMapRoot:string;cacheRoot:string;geoapifyKey?:string;navigationOrigin?:string;serverOptions?:FastifyServerOptions;tls?:{key:string;cert:string};
+  /** The dataset catalogue runs where its storage and worker are configured. */
+  catalogue?:{storage:CatalogueStorage;tasks:DatasetTasks;remote?:RemoteRead}};
 export function buildServer(input:ServerInput){
   const server=Fastify({...input.serverOptions,...(input.tls?{https:input.tls}:{}),logger:false,bodyLimit:256*1024,requestTimeout:65000});
   const authorize=providerAuthorization(input.credentials),authenticate=async(request:Parameters<typeof authorize>[0])=>{await authorize(request);};
@@ -50,7 +57,8 @@ export function buildServer(input:ServerInput){
   const read=<T>(fn:(client:PoolClient)=>Promise<T>)=>budgeted(budgetMapRead,fn);
   server.setErrorHandler((error,request,reply)=>{
     const e=error as Error&{code?:string;status?:number;statusCode?:number};const status=error instanceof z.ZodError?400:e.status??e.statusCode??503;
-    return reply.code(status>=400&&status<=599?status:503).header('cache-control','no-store').send({error:error instanceof z.ZodError?'invalid_geography_request':e.code??(status<500?e.message:'geography_unavailable')});
+    return reply.code(status>=400&&status<=599?status:503).header('cache-control','no-store').send({error:error instanceof z.ZodError?'invalid_geography_request':e.code??(status<500?e.message:'geography_unavailable'),
+      ...(error instanceof CatalogueError?{detail:error.detail}:{})});
   });
   const lowZoomTiles=new AbortController(),lowZoomStart=setTimeout(()=>{void layers.geology.prepareLowZoomTiles(join(input.cacheRoot,'geology-tiles'),lowZoomTiles.signal).catch(()=>{});},60_000);
   void cadastre.prepare(join(input.cacheRoot,'cadastral-tiles')).catch(()=>{});lowZoomStart.unref();
@@ -85,6 +93,26 @@ export function buildServer(input:ServerInput){
     const section=z.enum(['icnf','classification','ownership','cadastral','geology']).parse((request.params as {section:string}).section),body=section==='icnf'?IcnfIdentifyRequestSchema.parse(request.body):CoordinateContextRequestSchema.parse(request.body);
     if(!global.profile.regional?.inspection||!global.regionalAt(body.coordinate))throw new ProjectionError('inspection_outside_coverage',422);
     if(section==='cadastral')return cadastre.context(body,AbortSignal.timeout(15000));if(section==='classification'||section==='ownership')return land.context({...body,section});if(section==='geology')return layers.lneg.context({coordinates:[body.coordinate]});return read(c=>identifyIcnf(c,body));
+  });
+  const catalogue=input.catalogue?new DatasetCatalogueService(pool,input.catalogue.storage,input.catalogue.tasks,input.catalogue.remote):undefined;
+  const cataloguing=()=>catalogue??(()=>{throw new ProjectionError('catalogue_unavailable',503);})();
+  const manage=async(request:Parameters<typeof authorize>[0])=>{await authorize(request,'datasets.manage');};
+  // Dataset files arrive in parts and are appended to storage as they come; this process never parses them.
+  server.addContentTypeParser('application/octet-stream',{parseAs:'buffer',bodyLimit:UPLOAD_PART_BYTES},(_request,body,done)=>done(null,body));
+  server.put('/v1/catalogue/uploads/:group/:name',{onRequest:manage,bodyLimit:UPLOAD_PART_BYTES},async(request,reply)=>{
+    const params=z.object({group:z.string().uuid(),name:z.string().min(1).max(400)}).parse(request.params);
+    const query=z.object({actor:z.string().uuid(),offset:z.coerce.number().int().nonnegative().safe(),final:z.enum(['0','1'])}).strict().parse(request.query);
+    if(!Buffer.isBuffer(request.body))throw new ProjectionError('upload_content_type',415);
+    try{return await cataloguing().storeUpload(params.group,params.name,query.offset,query.final==='1',request.body,query.actor);}
+    catch(error){
+      if(error instanceof CatalogueError&&error.code==='upload_out_of_order')return reply.code(409).header('cache-control','no-store').send({error:error.code,detail:error.detail,held:(error as CatalogueError&{held:number}).held});
+      throw error;
+    }
+  });
+  // A regional configuration carries its coverage outline, which is larger than an ordinary request.
+  server.post('/v1/catalogue/regions',{onRequest:manage,bodyLimit:8*1024*1024},async request=>{
+    const body=z.object({configuration:z.unknown(),actor:z.string().uuid(),mutationId:z.string().uuid()}).strict().parse(request.body);
+    return cataloguing().installRegion(body.configuration,body.actor,body.mutationId);
   });
   const Rpc=z.object({args:z.array(z.unknown()).max(12)}).strict();
   server.post('/v1/rpc/:operation',opts,async(request,reply)=>{
@@ -125,6 +153,21 @@ export function buildServer(input:ServerInput){
       case 'national.warm':result=warmer.enqueue(args[0]);break;
       case 'national.warmStatus':result=warmer.status();break;
       case 'national.tile':{const a=z.tuple([z.string().regex(/^[A-Za-z0-9._-]{1,240}$/u),z.string().regex(/^[A-Za-z0-9._-]{1,240}$/u),z.number().int().min(0).max(24),z.number().int().nonnegative(),z.number().int().nonnegative(),z.string().optional()]).parse(args);if(a[3]>=2**a[2]||a[4]>=2**a[2])throw new ProjectionError('invalid_tile',400);const tile=await tiles.browserTile(...a);reply.header('x-rockdev-imagery',tile.complete?'complete':'partial');if(tile.diagnostics)reply.header('x-rockdev-imagery-diagnostics',JSON.stringify(tile.diagnostics));result=tile.bytes;break;}
+      case 'catalogue.regions':result=await cataloguing().regions();break;
+      case 'catalogue.coverage':result=await cataloguing().coverage(z.string().max(64).parse(args[0]));break;
+      case 'catalogue.datasets':result=await cataloguing().datasets(z.string().max(64).parse(args[0]));break;
+      case 'catalogue.dataset':result=await cataloguing().dataset(z.string().uuid().parse(args[0]));break;
+      case 'catalogue.region.retire':await manage(request);result=await cataloguing().retireRegion(z.string().max(64).parse(args[0]),z.string().uuid().parse(args[1]),z.string().uuid().parse(args[2]));break;
+      case 'catalogue.mount.list':await manage(request);result=await cataloguing().listMount(z.string().max(64).parse(args[0]),z.string().max(1000).optional().parse(args[1]));break;
+      case 'catalogue.registrations':await manage(request);result=await cataloguing().openRegistrations(z.string().max(64).parse(args[0]));break;
+      case 'catalogue.registration.start':await manage(request);result=await cataloguing().start(args[0],z.string().uuid().parse(args[1]));break;
+      case 'catalogue.registration.read':await manage(request);result=await cataloguing().read(z.string().uuid().parse(args[0]));break;
+      case 'catalogue.registration.declare':await manage(request);result=await cataloguing().declare(z.string().uuid().parse(args[0]),z.number().parse(args[1]),args[2],z.string().uuid().parse(args[3]));break;
+      case 'catalogue.registration.preview':await manage(request);result=await cataloguing().preview(z.string().uuid().parse(args[0]));break;
+      case 'catalogue.registration.estimate':await manage(request);result=await cataloguing().estimate(z.string().uuid().parse(args[0]));break;
+      case 'catalogue.registration.activate':await manage(request);result=await cataloguing().activate(z.string().uuid().parse(args[0]),z.number().parse(args[1]),z.string().uuid().parse(args[2]),args[3],z.string().uuid().parse(args[4]));break;
+      case 'catalogue.registration.abandon':await manage(request);result=await cataloguing().abandon(z.string().uuid().parse(args[0]),z.number().parse(args[1]),z.string().uuid().parse(args[2]));break;
+      case 'catalogue.dataset.change':await manage(request);result=await cataloguing().change(z.string().uuid().parse(args[0]),z.number().parse(args[1]),args[2],z.string().uuid().parse(args[3]),z.string().uuid().parse(args[4]));break;
       case 'datasets.status':await authorize(request,'datasets.manage');result=await datasetRefreshStatus(pool);break;
       case 'datasets.request':await authorize(request,'datasets.manage');result=await requestDatasetCheck(pool,args[0],args[1],z.string().uuid().parse(args[2]));break;
       case 'appearance.read':result=await appearance.read();break;

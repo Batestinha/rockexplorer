@@ -75,8 +75,10 @@ ALTER TABLE rockexplorer.catalogue_datasets ADD CONSTRAINT catalogue_datasets_ac
   FOREIGN KEY(active_edition_id) REFERENCES rockexplorer.catalogue_editions(id);
 CREATE INDEX catalogue_editions_coverage ON rockexplorer.catalogue_editions USING gist(coverage);
 
+-- Files and features are written before the edition row that describes them (an edition is immutable, so it is
+-- written once, complete); their references are checked when the transaction commits.
 CREATE TABLE rockexplorer.catalogue_edition_files(
-  edition_id uuid NOT NULL REFERENCES rockexplorer.catalogue_editions(id),
+  edition_id uuid NOT NULL REFERENCES rockexplorer.catalogue_editions(id) DEFERRABLE INITIALLY DEFERRED,
   ordinal integer NOT NULL CHECK(ordinal>=0),
   name text NOT NULL CHECK(length(name) BETWEEN 1 AND 400),
   byte_size bigint NOT NULL CHECK(byte_size>=0),
@@ -92,7 +94,7 @@ CREATE INDEX catalogue_edition_files_footprint ON rockexplorer.catalogue_edition
 
 -- Features read from a vector edition, already in longitude and latitude and classified by the edition's mapping.
 CREATE TABLE rockexplorer.catalogue_features(
-  edition_id uuid NOT NULL REFERENCES rockexplorer.catalogue_editions(id),
+  edition_id uuid NOT NULL REFERENCES rockexplorer.catalogue_editions(id) DEFERRABLE INITIALLY DEFERRED,
   ordinal integer NOT NULL CHECK(ordinal>=0),
   -- The source's own durable identifier when it has one; otherwise a hash of the feature's content.
   source_key text NOT NULL CHECK(length(source_key) BETWEEN 1 AND 300),
