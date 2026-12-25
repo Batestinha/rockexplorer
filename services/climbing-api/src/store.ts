@@ -47,6 +47,7 @@ import {isClimbingPlaceKind} from '../../../dist/climbing/place-domain.js';
 import {consumeSearchAreas} from '../../../dist/climbing/search-area-consumption.js';
 import {recordSearchAreaDiscoveries,reopenFirstFind} from '../../../dist/climbing/search-area-exploration.js';
 import {withoutExploration} from './assembler-reader.js';
+import {partialPublicationEnabled} from './partial-publication.js';
 import {placeCreationRecord} from '../../../dist/climbing/place-command.js';
 import {AccessCommandSchema,type AccessCommand} from '../../../dist/climbing/access-command.js';
 import {reduceAccessCommand} from '../../../dist/climbing/access-state.js';
@@ -156,7 +157,13 @@ export class ClimbingStore{
   /** `progressiveSearchAreas` (CLIMBING_PROGRESSIVE_SEARCH_AREAS): a find inside a search area is recorded and the area
    * stays open, and areas accept searched ground, completion and reopening. Off, the first find closes the area as
    * before and those commands are refused, because readers of an older record model refuse the new details. */
-  constructor(private readonly pool:Pool,private readonly options:{progressiveSearchAreas?:boolean}={}){}
+  private readonly options:{progressiveSearchAreas:boolean};
+  /** Every process that writes through a store follows the one switch: the API passes what it read at start, and a
+   * process that passes nothing (the delivery of reviewed guide entries builds its own store) reads the same
+   * environment setting. Two writers that disagreed would close an area in one and keep it open in the other. */
+  constructor(private readonly pool:Pool,options:{progressiveSearchAreas?:boolean}={}){
+    this.options={progressiveSearchAreas:options.progressiveSearchAreas??partialPublicationEnabled(process.env,'CLIMBING_PROGRESSIVE_SEARCH_AREAS')};
+  }
   /** Progressive exploration's historical migration: search areas that only a first find closed are opened again,
    * the closure kept inside the record. Busted, archived and completed areas are not touched. A reopened area no
    * longer matches, so running this again changes nothing. */

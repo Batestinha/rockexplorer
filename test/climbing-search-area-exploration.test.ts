@@ -146,6 +146,23 @@ describe('progressive exploration of a search area',()=>{
     const more=recordSearchAreaDiscoveries(new Map([['search',reopened],...places]),new Map([['c',newHumanRecord(record('c','BOULDER'))]]),'create-c',time).get('search')!;
     expect(explorationSummary(more.record)).toMatchObject({state:'OPEN',discoveries:3});
   });
+  it('gives every store the one switch: what it is told, else the environment setting, and refuses a malformed one',async()=>{
+    const {ClimbingStore}=await import('../services/climbing-api/src/store.js');
+    const idle={query(){throw Error('idle');},connect(){throw Error('idle');}} as never;
+    const refusal=(store:InstanceType<typeof ClimbingStore>)=>store.reopenFirstFindSearchAreas().then(()=>'ran',error=>String((error as Error).message));
+    const before=process.env.CLIMBING_PROGRESSIVE_SEARCH_AREAS;
+    try{
+      delete process.env.CLIMBING_PROGRESSIVE_SEARCH_AREAS;
+      expect(await refusal(new ClimbingStore(idle))).toBe('Progressive exploration is not switched on');
+      process.env.CLIMBING_PROGRESSIVE_SEARCH_AREAS='on:readers-checked:someone@2026-12-25';
+      // Switched on by the environment alone: the store goes on to its first query.
+      expect(await refusal(new ClimbingStore(idle))).toBe('idle');
+      // What the caller says wins over the environment.
+      expect(await refusal(new ClimbingStore(idle,{progressiveSearchAreas:false}))).toBe('Progressive exploration is not switched on');
+      process.env.CLIMBING_PROGRESSIVE_SEARCH_AREAS='yes';
+      expect(()=>new ClimbingStore(idle)).toThrow(/must be off, or on:readers-checked/u);
+    }finally{if(before===undefined)delete process.env.CLIMBING_PROGRESSIVE_SEARCH_AREAS;else process.env.CLIMBING_PROGRESSIVE_SEARCH_AREAS=before;}
+  });
   it('hands a reader of the earlier record model a search area without exploration details and everything else untouched',()=>{
     const search=area(),place=newHumanRecord(record('a','BOULDER'));
     expect(withoutExploration(search)).toBe(search);expect(withoutExploration(place)).toBe(place);
