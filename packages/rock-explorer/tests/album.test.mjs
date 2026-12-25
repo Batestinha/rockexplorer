@@ -1,6 +1,6 @@
 const { test } = process.env.VITEST ? await import('vitest') : await import('node:test')
 import assert from 'node:assert/strict'
-import {originalFallback,guideAlbum,printedMembers,printedNumber,printedPhoto,photos,photoPanels,splitPhoto,preferPanels,linkedSheet,sameNumbering,coversNumbering} from '../src/album.ts'
+import {fullFrames,originalFallback,guideAlbum,printedMembers,printedNumber,printedPhoto,photos,photoPanels,splitPhoto,preferPanels,linkedSheet,sameNumbering,coversNumbering} from '../src/album.ts'
 
 const raw='a'.repeat(64), output='b'.repeat(64), published='c'.repeat(64)
 const original={kind:'PHOTO',id:'raw',status:'READY',sha256:raw,provider:'CATALOG'}
@@ -16,11 +16,11 @@ const item={kind:'PROBLEM',id:'other',details:{mediaOrder:['raw','alias','clean'
 test('published cleaned topo replaces page, aliases and background, falling back only when necessary',()=>{
   const ids=(input,failed)=>photos(input,failed).map(m=>m.id)
   assert.deepEqual(ids(item),['render'])
-  assert.deepEqual(ids(item,new Set([published])),['clean'])
+  assert.deepEqual(ids(item,new Set([published])),['raw'])
   assert.deepEqual(ids(item,new Set([published,output])),['raw'])
   assert.deepEqual(ids({...item,media:[original,{...clean,status:'PENDING'}]}),['raw'])
-  assert.deepEqual(ids({...item,media:[original,clean,{...render,revisionId:'old'}]}),['clean'])
-  assert.deepEqual(ids({...item,media:[original,clean,{...render,publication:{...render.publication,photoSha256:raw}}]}),['clean'])
+  assert.deepEqual(ids({...item,media:[original,clean,{...render,revisionId:'old'}]}),['raw'])
+  assert.deepEqual(ids({...item,media:[original,clean,{...render,publication:{...render.publication,photoSha256:raw}}]}),['raw'])
 })
 
 test('retain original source maps, map figures, documentary images and unrelated viewpoints',()=>{
@@ -180,7 +180,7 @@ test('original preview covers bare and missing photos, never maps or a marked vi
   for(const kind of ['SECTOR','AREA','REGION']) assert.equal(preview({...holder,kind}),undefined)
   const marked={...holder,media:item.media}
   assert.equal(preview(marked),undefined)
-  assert.equal(preview(marked,new Set([published])),ref)
+  assert.equal(preview(marked,new Set([published])),undefined)
   assert.equal(preview({...marked,id:'other',kind:'ROUTE'}),undefined)
   assert.equal(preview({...marked,id:'unmarked',kind:'ROUTE'}),ref)
   const crop={...original,sha256:'f'.repeat(64),id:'guide-photo:'+'f'.repeat(64)}
@@ -189,4 +189,32 @@ test('original preview covers bare and missing photos, never maps or a marked vi
   assert.equal(preview(row),undefined)
   assert.equal(photos(row)[0].id,crop.id)
   assert.equal(preview({...row,view:{media:[]}}),ref)
+})
+
+test('sector and holder restore each pre-cleanup photo without replacing a marked sibling',()=>{
+  const marked={...original,sha256:'d'.repeat(64),id:'guide-photo:'+'d'.repeat(64)}
+  const rock={kind:'BOULDER',id:'rock',parentId:'s',details:{originals:[{raster:'sector'}]},
+    media:[clean,original,marked],view:{media:[{...marked,problemIds:['other']}]}}
+  const sector={kind:'SECTOR',id:'s',details:{},media:[]}
+  const slides=guideAlbum(sector,[rock])
+  assert.deepEqual(slides.map(m=>m.sha256),[marked.sha256,raw])
+  assert.equal(slides[1].beforeCleanup,true)
+  assert.equal(slides[1].rock,rock.id)
+  assert.equal(photos(rock)[1].sha256,raw)
+  assert.equal(photos({...rock,media:[original,clean,{...render,publication:{...render.publication,routes:[]}}]})[0].sha256,raw)
+  assert.equal(photos({...rock,media:[original,clean,render]})[0].sha256,published)
+  assert.equal(originalFallback(rock,photos({...rock,media:[original,clean]})),undefined)
+  assert.equal(originalFallback(rock,photos({...rock,media:[clean]})).raster,'sector')
+})
+
+test('only approved matching crops use the full source image, once, and never replace a publication',()=>{
+  const frame={raster:'full',title:'Uncut'}
+  const holder={details:{originals:[{frames:{[raw]:frame,[output]:frame,[published]:frame}}]}}
+  const imgs=[{...original,inspect:true},clean,render]
+  const views=fullFrames(holder,imgs,new Set())
+  assert.equal(views.length,2)
+  assert.equal(views[0].frame,frame)
+  assert.equal(views[0].inspect,false)
+  assert.equal(views[1],render)
+  assert.deepEqual(fullFrames(holder,imgs,new Set(['full'])),imgs)
 })

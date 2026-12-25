@@ -1,9 +1,9 @@
-import type { Item, Media } from './records'
+import type { Item, Media, OriginalFrame } from './records'
 
 type Point = [number, number]
 export interface Panel { x: number; y: number; width: number; height: number }
 export interface Sheet { width: number; height: number; panels: Panel[] }
-export type Slide = Media & { crop?: Panel; inspect?: boolean; cleaned?: boolean; rock?: string | null; pages?: number[] }
+export type Slide = Media & { frame?: OriginalFrame; beforeCleanup?: boolean; crop?: Panel; inspect?: boolean; cleaned?: boolean; rock?: string | null; pages?: number[] }
 
 const hash = (value?: string | null) => !!value && /^[a-f0-9]{64}$/i.test(value)
 function prepared(m: Media) {
@@ -135,7 +135,29 @@ export function markedView(item: Item, image: Slide) {
 export function originalFallback(item: Item, slides: Slide[]) {
   if (!['BOULDER','CLIFF','PROBLEM','ROUTE','PITCH'].includes(item.kind)) return
   if (slides.some(image => markedView(item,image))) return
-  return item.details.originals?.find(ref => ref.raster)
+  const ref = item.details.originals?.find(ref => ref.raster)
+  if (slides.some(image => image.frame || image.beforeCleanup) &&
+    (ref?.section || item.kind === 'BOULDER' || item.kind === 'CLIFF')) return
+  return ref
+}
+
+// Only a reviewed match can replace a crop. A full gallery image already
+// carries its own printed marks, so never re-split it or reuse overlay positions.
+export function fullFrames(item: Item, slides: Slide[], failed: Set<string>) {
+  const sources = item.details.originals?.filter(ref => ref.frames)
+  if (!sources?.length) return slides
+  const seen = new Set<string>()
+  const result: Slide[] = []
+  for (const slide of slides) {
+    const frame = slide.kind === 'PHOTO' && !slide.publication && !slide.documentaryPhoto && !printedPhoto(slide)
+      && sources.map(ref => ref.frames?.[slide.sha256!]).find(Boolean)
+    if (!frame || failed.has(frame.raster)) result.push(slide)
+    else if (!seen.has(frame.raster)) {
+      result.push({...slide,frame,inspect:false,attribution:frame.title || slide.attribution})
+      seen.add(frame.raster)
+    }
+  }
+  return result
 }
 
 function standardPhotos(item: Item, failed: Set<string>): Slide[] {
@@ -173,7 +195,7 @@ function standardPhotos(item: Item, failed: Set<string>): Slide[] {
   const slides: Slide[] = []
   for (const [original, members] of views) {
     const clean = members.find(m=>prepared(m)) ?? members.find(m => m.kind === 'PHOTO' && cleaned.has(m.sha256!))
-    const renders = members.filter(m => m.publication && (!clean || cleaned.has(m.publication.photoSha256 ?? '')))
+    const renders = members.filter(m => m.publication?.routes.length && (!clean || cleaned.has(m.publication.photoSha256 ?? '')))
       .sort((a,b) => b.publication!.routes.length - a.publication!.routes.length || rank(a) - rank(b))
     const shown = new Set<string>()
     const distinct = new Set<string>()
@@ -186,7 +208,14 @@ function standardPhotos(item: Item, failed: Set<string>): Slide[] {
       slides.push({ ...render, inspect: true, cleaned: Boolean(clean) })
     }
     if (!renders.length) {
-      const photo = clean ?? members.find(m => m.sha256 === original) ?? members[0]
+      // Without a replacement drawing the cleaned background erases the ink.
+      // Resolve each frame independently, including photos in a sector carousel.
+      const source = members.find(m => m.kind === 'PHOTO' && m.sha256 === original)
+      if (source && clean && source.sha256 !== clean.sha256 && clean.preparation?.outcome !== 'ALREADY_CLEAN') {
+        slides.push({...source,beforeCleanup:true})
+        continue
+      }
+      const photo = clean ?? source ?? members[0]
       slides.push({ ...photo, inspect: !printedPhoto(photo) && Boolean(clean || photo.provider === 'CATALOG' || photo.imageView) })
     }
   }
@@ -198,12 +227,13 @@ function standardPhotos(item: Item, failed: Set<string>): Slide[] {
         binding.problemIds.every(id => covered.has(id))) continue
     slides.push(m)
   }
-  const priority = (m: Media) => {
+  const priority = (m: Slide) => {
     if (m.publication?.routes.some(r => r.climbId === item.id)) return cleaned.has(m.publication.photoSha256 ?? '') ? 0 : 1
     if (m.publication?.routes.length && markedView(item,m)) return 2
     if (markedView(item,m)) return 3
-    if (m.publication?.routes.length) return 4
-    return 5
+    if (m.beforeCleanup) return 4
+    if (m.publication?.routes.length) return 5
+    return 6
   }
   // A holder can inherit a child's entire cleaned background sheet (including
   // adjacent rocks). Its own individual topos already cover those climbs.

@@ -6,7 +6,7 @@ import { browsePath } from './visibility'
 import { grade, isClimb, label, useRead, type Item, type Media, type PageData } from './records'
 
 import { climbNotes, legendPath, type Note } from './legend'
-import { originalFallback, printedPhoto, printedMembers, printedNumber, guideAlbum, guidePlace, photos, photoPanels, splitPhoto, preferPanels, linkedSheet, coversNumbering, sameNumbering, type Slide, type Sheet } from './album'
+import { fullFrames, originalFallback, printedPhoto, printedMembers, printedNumber, guideAlbum, guidePlace, photos, photoPanels, splitPhoto, preferPanels, linkedSheet, coversNumbering, sameNumbering, type Slide, type Sheet } from './album'
 
 function inspect(img: HTMLImageElement, image: Slide): Sheet {
   const width=img.naturalWidth, height=img.naturalHeight
@@ -23,10 +23,11 @@ function inspect(img: HTMLImageElement, image: Slide): Sheet {
 
 // Inspect only a requested image. Never download the rest of the gallery to
 // decide what to show, or save additional copies outside the offline vault.
-function useAlbum(item: Item, rows?: Item[]) {
+function useAlbum(item: Item, rows?: Item[], preview?: Context['originalPreview']) {
   const [sheets, setSheets] = useState<Map<string,Sheet>>(()=>new Map())
   const [failed, setFailed] = useState<Set<string>>(()=>new Set())
-  const views = rows ? guideAlbum(item,rows,failed) : photos(item,failed)
+  const available = rows ? guideAlbum(item,rows,failed) : photos(item,failed)
+  const views = preview ? fullFrames(item,available,failed) : available
   const media = preferPanels(views.flatMap(m => {
     const sheet = m.inspect && sheets.get(m.sha256!)
     return sheet ? splitPhoto(item,m,sheet) : [m]
@@ -35,7 +36,8 @@ function useAlbum(item: Item, rows?: Item[]) {
     const hash=image.sha256!, sheet=sheets.get(hash)
     const pending=image.inspect && !sheet
     const box=image.crop
-    const img=<img key={hash} src={'/api/v1/explorer/media/'+hash} alt={alt}
+    const raster=image.frame?.raster
+    const img=<img key={raster ?? hash} src={raster && preview ? preview(raster) : '/api/v1/explorer/media/'+hash} alt={alt}
       loading={thumbnail?'lazy':'eager'} decoding="async"
       style={box?{position:'absolute',width:(100/box.width)+'%',height:(100/box.height)+'%',
         left:(-100*box.x/box.width)+'%',top:(-100*box.y/box.height)+'%',maxWidth:'none',maxHeight:'none'}
@@ -44,7 +46,7 @@ function useAlbum(item: Item, rows?: Item[]) {
         const measured=inspect(event.currentTarget,image)
         setSheets(current=>new Map(current).set(hash,measured))
       }:undefined}
-      onError={()=>setFailed(current=>new Set(current).add(hash))} />
+      onError={()=>setFailed(current=>new Set(current).add(raster ?? hash))} />
     if (!box || !sheet) return img
     const ratio=sheet.width*box.width/(sheet.height*box.height)
     return <span className="rx-frame" style={{aspectRatio:ratio,maxWidth:'min(100%,'+(60*ratio)+'dvh)'}}>{img}</span>
@@ -119,7 +121,7 @@ export function Gallery({ ctx, item }: { ctx: Context; item: Item }) {
   const contents=useRead<PageData>(ctx,item.kind==='SECTOR' && (item.hasChildren || item.view?.children.length)
     ? browsePath('items',new URLSearchParams({within:item.id,mode:'FLAT',limit:'5000'}),ctx.access) : null)
   const rows=contents.data?.items ?? []
-  const {media:all,render,failed,sheets,retry}=useAlbum(item,guide ? rows : undefined)
+  const {media:all,render,failed,sheets,retry}=useAlbum(item,guide ? rows : undefined,ctx.originalPreview)
   const [section,setSection]=useState<'maps'|'photos'>('maps')
   const maps=all.filter(m=>m.kind==='SOURCE_MAP')
   const frames=all.filter(m=>m.kind!=='SOURCE_MAP')
@@ -181,7 +183,7 @@ export function Gallery({ ctx, item }: { ctx: Context; item: Item }) {
   const measuring = image.inspect && !sheets.has(image.sha256!)
   const legend = measuring ? undefined : image.publication?.routes.slice().sort((a,b) => a.number - b.number)
   const printed=printedPhoto(image)
-  const kind = printed ? t('Guide photo','Foto do guia') : label(t, image.kind)
+  const kind = image.frame || image.beforeCleanup ? originalLabel : printed ? t('Guide photo','Foto do guia') : label(t, image.kind)
   const photo = render(image,kind+' · '+item.name)
   return <>
     {toggle}

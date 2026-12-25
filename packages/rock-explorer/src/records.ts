@@ -48,8 +48,9 @@ interface Observation {
   observedAt?: string
   sourceDate?: string
 }
+export type OriginalFrame = {raster:string;title:string}
 interface Facts {
-  originals?: Array<{book:string;page:number;title:string;raster?:string;section?:string}>
+  originals?: Array<{book:string;page:number;title:string;raster?:string;section?:string;frames?:Record<string,OriginalFrame>}>
   gradeValue?: string
   gradeSystem?: string
   grade?: string
