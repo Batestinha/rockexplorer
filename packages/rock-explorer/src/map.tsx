@@ -160,6 +160,8 @@ export default function ExplorerMap({ ctx, query, selected, active, choose, focu
     element.className = 'rx-mark-pin'
     element.setAttribute('role', 'img')
     element.setAttribute('aria-label', t('Marked location','Localização marcada'))
+    // The map positions this element with its own transform, so the pin's shape is drawn by a child.
+    element.append(document.createElement('span'))
     const marker = new Marker({ element, anchor: 'bottom' }).setLngLat(mark).addTo(map)
     setCopied(false)
     return () => { marker.remove() }
