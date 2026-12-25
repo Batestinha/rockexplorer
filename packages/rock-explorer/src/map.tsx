@@ -1,3 +1,4 @@
+import { DisplayPositions } from './DisplayPositions'
 import { browsePath } from './visibility'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AdwaitaStatusPage, Alert, Button, LoadingIndicator } from '@topomare/ui'
@@ -126,6 +127,7 @@ export default function ExplorerMap({ ctx, query, selected, active, choose, focu
     : places.data && places.data.total > items.length ? t('Only the first results are mapped','Só os primeiros resultados estão no mapa')
     : global && places.data && !extent(items) ? t('No mapped results','Sem resultados no mapa') : null
   return <section className="rx-map rockexplorer-workspace" aria-label={t('Map','Mapa')}>
+    <DisplayPositions ctx={ctx} map={map??null} scope={scope+JSON.stringify([ctx.access.actions,ctx.access.development])} active={Boolean(active && catalog && !global && !manifest.data?.offlinePack)} hiddenKinds={appearance.hiddenKinds} hiddenStages={appearance.hiddenStages} />
     {catalog && tile ? <ExplorerProvider kitControls locale={ctx.lang} t={mapText}>
       <CatalogMap key={scope} active={active} accessActive={['PARKING','APPROACH'].includes(selected?.kind ?? '')} manifest={catalog} offline={Boolean(manifest.data?.offlinePack)}
         items={markers} selected={(selected ?? null) as ExplorerItemV1 | null}

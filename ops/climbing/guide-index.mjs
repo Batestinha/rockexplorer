@@ -7,13 +7,18 @@ import pg from 'pg'
 import {ClimbingStore} from './services/climbing-api/dist/store.js'
 import {PlatformSourceApproval} from './services/climbing-api/dist/source-authorization.js'
 import {ClimbingRecordSchema,assertClimbingGraph} from './dist/climbing/model.js'
-import {ContributionSchema} from './dist/climbing/record-state.js'
+import {ContributionSchema,resolveClimbingGrade} from './dist/climbing/record-state.js'
 import {z} from 'zod'
 const sha=value=>createHash("sha256").update(value).digest("hex")
 const bytes=read('/packet/draft.json'), raw=read('/packet/records.json')
 const plan=JSON.parse(bytes), inputs=JSON.parse(raw)
 const physical=plan.reader==='atlas-physical-v1'
-const atlas=plan.reader==='atlas-paired-v1'||physical
+const listings=plan.reader==='atlas-listings-v2'
+const atlas=plan.reader==='atlas-paired-v1'||physical||listings
+if(listings){
+  assert(plan.places.every(p=>Number.isSafeInteger(p.rev)&&p.rev>0))
+  assert(!plan.existingChildren&&!plan.mapSha256)
+}
 const slot=(id,n)=>id+'/'+n.normalize('NFKC').trim().toLowerCase().replace(/[’′]/gu,"'")
 const slots=new Set()
 // These rows are evidence for a new parent only. The CREATE grant never
@@ -69,6 +74,27 @@ for (const input of inputs){
       assert.match(ref.name,/^Boulder [A-Z]['’′]?$/u)
     }else assert(!attached.length&&!ref.retiredPredecessor)
     assert(children.length+attached.length&&[...children,...attached].every(x=>x.sector===ref.parent&&x.book===ref.book&&x.sha256===ref.sha256))
+  }else if(listings){
+    assert(ref.key==='source/'+ref.edition+'/'+ref.sourceKey)
+    assert(/^[a-z0-9-]+$/.test(ref.edition)&&Number.isSafeInteger(ref.sheet)&&ref.sheet>0)
+    assert(ref.url ? ref.edition==='cabo-da-roca'&&/^web-\d+$/.test(ref.page) :
+      ref.page.startsWith(ref.sha256.slice(0,16)+'-')&&/^[a-f0-9]{64}$/.test(ref.sourceKey))
+    assert.equal(f.printedLabel,ref.label)
+    assert.match(ref.label,/^(?:[0-9]+(?:[.]\d+)?[a-z'’′]?|[A-Za-z]['’′]?)$/u)
+    const sector=expected.get(ref.sector)
+    assert(sector?.kind==='SECTOR'&&sector.rev)
+    assert.equal(f.climb.ownership,ref.rock?'ROCK':'SECTOR')
+    assert.equal(f.climb.areaId,sector.parent)
+    assert.equal(f.climb.regionId,expected.get(sector.parent).parent)
+    assert(!f.spatial.point&&f.spatial.precision==='UNKNOWN')
+    assert(f.name||ref.rock&&ref.kind==='PROBLEM')
+    if(ref.rock){
+      const rock=expected.get(ref.rock)
+      assert(rock?.parent===ref.sector&&(rock.kind==='CLIFF'||rock.kind==='BOULDER'&&ref.kind==='PROBLEM'))
+      const k=slot(ref.rock,ref.label)
+      assert(!slots.has(k))
+      slots.add(k)
+    }
   }else if(atlas){
     assert(ref.key&&ref.rock&&ref.kind==='PROBLEM'&&ref.page.startsWith(ref.sha256.slice(0,16)+'-'))
     assert.equal(f.printedLabel,ref.label)
@@ -256,7 +282,7 @@ try{
        assert(r.sources.length===1&&r.sources[0].guide===x.book&&key(x.sector,r.name)===key(x.sector,x.name))
        assert.deepEqual(r.grade,{system:x.grade[0],value:x.grade[1]})
      }
-     for(const r of all)if(r.kind==='PROBLEM'&&r.stage!=='ARCHIVED'){
+     for(const r of all)if((r.kind==='PROBLEM'||listings&&r.kind==='ROUTE')&&r.stage!=='ARCHIVED'){
        assert(!r.printedLabel||!slots.has(slot(r.parentId,r.printedLabel)),'Problem number already present on this boulder')
        assert(!names.has(key(r.climb?.sectorId,r.name)),'Problem already present in this sector')
      }
@@ -283,7 +309,7 @@ try{
        assert.equal(record.printedLabel,x.label)
        assert.equal(record.climb.rockId,x.rock)
        assert.equal(record.climb.sectorId,x.sector)
-       assert.deepEqual(record.grade,{system:x.grade[0],value:x.grade[1]})
+       assert.deepEqual(record.grade,resolveClimbingGrade({kind:x.kind,grade:{system:x.grade[0],value:x.grade[1]}}).grade)
      }
    }
    assert.deepEqual(await verify(),actor)

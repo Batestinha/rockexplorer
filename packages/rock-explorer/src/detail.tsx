@@ -118,6 +118,11 @@ export function Detail({ ctx, item, showMap }: { ctx: Context; item: Item; showM
     {!!details.verification?.unverified.length && <Alert tone="warning" title={t('Unverified information','Informação por confirmar')}
       detail={details.verification.unverified.map(mark => (mark.key ?? mark.field) + (mark.note ? ' · ' + mark.note : '')).join(', ')} />}
     {kind === 'APPROACH' && !!details.connectorRanges?.length && <Alert tone="info" title={t('Part of this path is estimated','Parte deste trilho é estimada')} />}
+    {['BOULDER','CLIFF','AREA','SECTOR','REGION'].includes(kind) && !item.geometry && !item.extent &&
+      <Alert tone="info" title={t('Position unknown','Posição desconhecida')}
+        detail={t('A dotted pin is for browsing only. Do not use it for directions.','O marcador pontilhado serve apenas para consulta. Não o use para navegação.')} />}
+    {isClimb(kind) && item.view?.ancestors.at(-1)?.kind==='SECTOR' && !details.climb?.rockId &&
+      <Alert tone="info" title={t('Exact rock pending','Rocha por identificar')} />}
     {kind !== 'APPROACH' && details.approximate && (item.extent || item.geometry) && <Alert tone="info" title={details.veryRough || details.sketch
       ? t('Very approximate location','Localização muito aproximada') : t('Approximate location','Localização aproximada')}
       detail={metres(details.horizontalUncertaintyMetres)} />}

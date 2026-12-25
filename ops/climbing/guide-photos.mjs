@@ -36,6 +36,7 @@ try{
  }
  const crops=readJson('panels',plan.review).panels
  const assets=readJson('assets',plan.assets)
+ const group=plan.verifiedLabels?readJson('request',plan.verifiedLabels).group:null
  const ids=panels.flatMap(p=>p.children.map(c=>c.id)).sort()
  const keys=[...new Set([...ids,...panels.flatMap(p=>[p.rock,p.sector])])].sort()
  check(ids.length>0&&ids.length<=1500&&new Set(ids).size===ids.length,'size')
@@ -69,7 +70,19 @@ try{
      const {id,revision,label,grade,name,claim}=child
      const state=before.get(id),r=state.record
      check(active(r)&&!r.obsolete&&r.kind==='PROBLEM'&&r.revision===revision&&r.parentId===rock&&r.climb.rockId===rock&&r.climb.sectorId===sector,'current placement '+id)
-     check(r.name===name&&r.grade.value===grade&&label===r.printedLabel&&/^[0-9]+[a-z'’′]?$/iu.test(label),'printed facts')
+     const restoreLabel=group&&!r.printedLabel
+     if(restoreLabel){
+       check(!Object.hasOwn(state.corrections,'printedLabel')&&revision===1&&group.title===b.name,'protected label')
+       const [p,...extra]=group.panels.filter(v=>v.children.some(child=>child.id===id))
+       check(p&&!extra.length&&p.observations.length===2&&group.page===original.page,'ambiguous citation')
+       const index=p.children.findIndex(x=>x.id===id)
+       assert.deepEqual(p.children[index],child)
+       const listing=p.listings[index]
+       check(listing.paired&&listing.marked&&listing.key===child.listing&&listing.label===label&&
+             listing.name===name&&listing.kind==='PROBLEM'&&listing.sector===s.name,'missing printed label')
+       for(const obs of p.observations)check(obs.labels[index]===label&&obs.place===b.name,'inconsistent label')
+     }
+     check(r.name===name&&r.grade.value===grade&&(restoreLabel||label===r.printedLabel)&&/^[0-9]+[a-z'’′]?$/iu.test(label),'printed facts')
      check(r.sources.length===1&&r.sources[0].guide===book&&hex(claim)&&hex(child.listing),'citation')
      const [contribution]=state.contributions
      check(state.contributions.length===1&&contribution.key==='guide_index:'+id&&!contribution.withdrawn&&contribution.claimIds.includes(claim),'claim')
@@ -78,7 +91,7 @@ try{
      const work=r.climb.processing??[]
      const pending=work.filter(x=>x.element==='photograph')
      check(pending.length===1&&pending[0].status==='PENDING'&&!pending[0].source&&!pending[0].sourceAssessment,'protected processing')
-     const patch={media:[media],climb:{...r.climb,processing:work.filter(x=>x.element!=='photograph')}}
+     const patch={...(restoreLabel?{printedLabel:label}:{}),media:[media],climb:{...r.climb,processing:work.filter(x=>x.element!=='photograph')}}
      const next=editRecord(state,{expectedRevision:revision,mutationId:uuid,patch,reset:[]},[media])
      assert.deepEqual(next.record,{...r,...patch,revision:revision+1})
      assert.deepEqual(next.contributions,state.contributions)

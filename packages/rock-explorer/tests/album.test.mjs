@@ -218,3 +218,14 @@ test('only approved matching crops use the full source image, once, and never re
   assert.equal(views[1],render)
   assert.deepEqual(fullFrames(holder,imgs,new Set(['full'])),imgs)
 })
+
+test('confirmed panels follow source order and suppress only proven duplicates while both load',()=>{
+  const marked=sha=>({id:'guide-photo:'+sha,sha256:sha,provider:'CATALOG',kind:'PHOTO',status:'READY'})
+  const pictures=[marked(output),marked(published)]
+  const old={...original,provider:'ROCKDEV',imageView:{role:'ORIGINAL'}}
+  const rock={id:'r',kind:'BOULDER',media:[old,...pictures],details:{originals:[{panels:[published,output],duplicates:[raw]}]},
+    view:{media:pictures.map(p=>({...p,problemIds:['x']}))}}
+  assert.deepEqual(photos(rock).map(s=>s.sha256),[published,output])
+  assert(photos(rock,new Set([output])).some(s=>s.sha256===raw))
+  assert(photos({...rock,details:{}}).some(s=>s.sha256===raw))
+})

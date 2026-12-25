@@ -164,9 +164,19 @@ function standardPhotos(item: Item, failed: Set<string>): Slide[] {
   const ready = item.media.filter(m => m.status === 'READY' && hash(m.sha256) && !failed.has(m.sha256!)
     && (m.kind !== 'TOPO' || Boolean(m.publication && m.publication.imageSha256 === m.sha256 &&
       m.publication.revisionId === m.revisionId)))
+  // The reader can explicitly pair alternate crops with a complete ordered set.
+  // Never discard an independent viewpoint or suppress a fallback on failure.
+  const sequence=new Map<string,number>(), redundant=new Set<string>()
+  for(const ref of item.details.originals??[]){
+    if(!ref.panels?.length || !ref.panels.every(sha=>ready.some(m=>
+      m.sha256===sha && printedPhoto(m) && markedView(item,m))))continue
+    for(const sha of ref.panels)sequence.set(sha,sequence.size)
+    for(const sha of ref.duplicates??[])redundant.add(sha)
+  }
   const order = new Map((item.details.mediaOrder ?? []).map((id, index) => [id, index]))
   const sourceOrder = new Map(item.media.map((m,i)=>[m.id,i]))
-  const rank = (m: Media) => order.get(m.id) ?? (order.size + sourceOrder.get(m.id)!)
+  const rank = (m: Media) => sequence.get(m.sha256!) ??
+    (sequence.size + (order.get(m.id) ?? (order.size + sourceOrder.get(m.id)!)))
   const bindings = new Map(item.view?.media?.map(m => [m.id, m]))
   const views = new Map<string, Media[]>()
   const cleaned = new Map<string, string>()
@@ -240,6 +250,8 @@ function standardPhotos(item: Item, failed: Set<string>): Slide[] {
   const children = item.view?.children?.filter(c => c.kind === 'PROBLEM' || c.kind === 'ROUTE') ?? []
   const complete = children.length > 0 && children.every(c=>covered.has(c.id))
   return slides.filter(m => {
+    if (redundant.has(m.sha256!) && m.kind==='PHOTO' && !m.documentaryPhoto && !m.publication &&
+      !m.beforeCleanup && !printedPhoto(m) && m.imageView?.role==='ORIGINAL') return false
     if (!complete || m.kind !== 'PHOTO' || !prepared(m) || m.documentaryPhoto) return true
     const binding = bindings.get(m.id)
     return !(binding?.sha256 === m.sha256 && binding.problemIds?.length && binding.problemIds.every(id=>covered.has(id)))
