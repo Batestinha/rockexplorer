@@ -10,11 +10,11 @@ export function consumeSearchAreas(current:ReadonlyMap<string,RecordState>,chang
   if(!created.length)return result;
   for(const [id,state] of new Map([...current,...changed])){
     const area=state.record;
-    if(area.kind!=='SEARCH_AREA'||area.stage!=='DEVELOPMENT_STARTED'||area.searchArea?.consumption||!area.spatial.footprint)continue;
+    if(area.kind!=='SEARCH_AREA'||area.stage!=='DEVELOPMENT_STARTED'||area.searchArea?.consumption||area.searchArea?.exploration?.completion||!area.spatial.footprint)continue;
     const target=area.searchArea?.target??'BOULDER';
     const matches=created.filter(r=>r.kind===target&&mapAreaCoversPoint(area.spatial.footprint!,r.spatial.point!.coordinates));
     const place=matches[0];if(!place)continue;
-    const searchArea={target,consumption:{outcome:'SUCCEEDED' as const,placeId:place.id,placeKind:target,placeIds:matches.map(place=>place.id),placeRevision:place.revision,mutationId,consumedAt}};
+    const searchArea={...area.searchArea,target,consumption:{outcome:'SUCCEEDED' as const,placeId:place.id,placeKind:target,placeIds:matches.map(place=>place.id),placeRevision:place.revision,mutationId,consumedAt}};
     const next={...state,record:{...area,searchArea,revision:(current.get(id)?.record.revision??0)+1},
       corrections:{...state.corrections,searchArea}};
     if(canonicalValue(next)!==canonicalValue(state))result.set(id,next);

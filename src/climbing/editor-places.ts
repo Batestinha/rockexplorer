@@ -1,3 +1,4 @@
+import {explorationSummary} from './search-area-exploration.js';
 import {z} from 'zod';
 import {PendingGuideMapsSchema} from './ingestion-preparation.js';
 import {FacilityDetailsSchema,type FacilityDetails} from './facility.js';
@@ -146,7 +147,7 @@ export class ClimbingEditorPlacesIndex{
     }
     const common={placeId:r.id,name:r.name,parentPlaceId:r.parentId,depth:lineage.length-1,lifecycle:r.stage,source:'ROCKEXPLORER',
       aggregateRevision:r.revision,geometryRevision:r.revision,createdAt:null,updatedAt:item.updatedAt,record:r,characteristics:[...values.values()],
-      ...(r.kind==='SEARCH_AREA'?{prospect:{origin:'MANUAL' as const,areaType:null,foundBoulders:r.searchArea?.consumption?.outcome==='SUCCEEDED'&&r.searchArea.consumption.placeKind==='BOULDER'?1:0,target:r.searchArea?.target==='CLIFF'?'CLIFFS' as const:'BOULDERS' as const}}:{}),
+      ...(r.kind==='SEARCH_AREA'?{prospect:{origin:'MANUAL' as const,areaType:null,foundBoulders:(r.searchArea?.target??'BOULDER')==='BOULDER'?explorationSummary(r).discoveries:0,target:r.searchArea?.target==='CLIFF'?'CLIFFS' as const:'BOULDERS' as const}}:{}),
       ...(r.spatial.precision==='SKETCH'?{sketch:true}:{}),
       // Awaiting an update from its producer: the shared map fades it and adds the clock badge (obsolete records).
       ...(r.obsolete?{obsolete:true}:{}),
@@ -203,7 +204,7 @@ export class ClimbingEditorPlacesIndex{
     for(const node of nodes){
       const id=node.mapPlaceId;if(!id||selected.has(id))continue;
       const item=this.index.item(id)!;
-      if(query.view==='VIEWPORT'&&(this.index.records.get(id)?.searchArea?.consumption?.outcome==='SUCCEEDED'||item.path.some(part=>this.index.records.get(part.id)?.stage==='ARCHIVED')))continue;
+      if(query.view==='VIEWPORT'&&(this.index.records.get(id)?.searchArea?.consumption?.outcome==='SUCCEEDED'||this.index.records.get(id)?.searchArea?.exploration?.completion||item.path.some(part=>this.index.records.get(part.id)?.stage==='ARCHIVED')))continue;
       if(query.view==='CHILDREN'&&item.parentId!==parent)continue;
       const depth=root?item.path.findIndex(p=>p.id===root):-1;
       if(root&&depth<0||query.view==='TREE'&&item.path.length-1-(root?depth:0)>query.maximumDepth)continue;

@@ -107,3 +107,24 @@ verify-machine before publish-machine. The publisher uses the existing
 CLIMBING_DATABASE_URL_FILE and checks a new signed challenge before commit.
 Record the request and decision IDs and compare every climb and mapped parent
 through the Explorer projection. Revoke the grant after use.
+
+## Progressive exploration of search areas
+
+`CLIMBING_PROGRESSIVE_SEARCH_AREAS` defaults to `off`: the first boulder or cliff created inside a search area closes
+it, as before. With `on:readers-checked:<receipt>`:
+
+- a boulder or cliff created or imported inside an open search area (an editor batch or a sealed Rockingest delivery
+  alike) is recorded under `searchArea.exploration.discoveries` and the area stays open;
+- the `SEARCH_AREA_EXPLORATION` command records searched ground, completes and reopens an area;
+- at start-up, every search area that only a first find had closed is opened again
+  (`progressive_search_areas_reopened` in the log). The closure is kept inside the record under
+  `searchArea.exploration.reopened`. Busted, archived and completed areas are not touched, and a later start finds
+  nothing to do.
+
+Records then carry `searchArea.exploration`, which readers of rockexplorer before 2.17.0 refuse. Release RockDev,
+RockDB and Rockingest with 2.17.0 first and check that each reads a search area with exploration details. Switch on
+together with RockDev's `ROCKDEV_PROGRESSIVE_AREAS`, which does the same for predicted area leads.
+
+To go back, set it to `off`: new finds close areas again and the new commands are refused. Areas already reopened
+stay open and keep their recorded discoveries and searched ground; nothing is removed.
+

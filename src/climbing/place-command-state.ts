@@ -3,6 +3,7 @@ import {PlaceCommandSchema,type PlaceCommand} from './place-command.js';
 import {CoreConflict,editRecord,observeRecord,resolveRecordState,type RecordState} from './record-state.js';
 import {isContainerKind,isPositionedRockKind} from './container-definitions.js';
 import {mapAreaCoversPoint} from '../map/coverage.js';
+import {applyExploration} from './search-area-exploration.js';
 
 /** A container boundary a person drew (GEOMETRY command), as opposed to a retained source or legacy polygon. */
 export function isDrawnBoundary(spatial:ClimbingRecord['spatial']|undefined):spatial is ClimbingRecord['spatial']&{footprint:NonNullable<ClimbingRecord['spatial']['footprint']>}{
@@ -29,6 +30,7 @@ export function applyPlaceCommand(state:RecordState,raw:PlaceCommand,context:{mu
   if(command.expectedRevision!==record.revision)throw new CoreConflict('REVISION_CONFLICT','The record changed; compare the saved edit with its current revision');
   const physical=isPositionedRockKind(record.kind);
   const edit=(patch:RecordPatch)=>editRecord(state,{mutationId:context.mutationId,expectedRevision:command.expectedRevision,patch,reset:[]});
+  if(command.operation==='SEARCH_AREA_EXPLORATION')return applyExploration(state,command.action,context);
   if(command.operation==='POSITION'){
     if(!physical)throw new CoreConflict('DELIVERY_CONFLICT','A physical position belongs to a boulder or cliff');
     if(command.observedAt&&Date.parse(command.observedAt)>context.recordedAt+30_000)
@@ -39,14 +41,14 @@ export function applyPlaceCommand(state:RecordState,raw:PlaceCommand,context:{mu
   }
   if(command.operation==='STAGE'){
     if(command.stage==='BUSTED'&&record.kind!=='SEARCH_AREA')throw new CoreConflict('DELIVERY_CONFLICT','Only a search area or opportunity can be busted; archive this place instead');
-    if(record.searchArea?.consumption&&command.stage!=='ARCHIVED')throw new CoreConflict('DELIVERY_CONFLICT','A successful search area remains consumed');
+    if(record.searchArea?.consumption&&command.stage!=='ARCHIVED')throw new CoreConflict('DELIVERY_CONFLICT',record.searchArea.consumption.outcome==='BUSTED'?'A busted search area stays busted':'This search area was closed by its first find; reopen it first');
     if(physical&&command.stage==='DEVELOPMENT_ADVANCED')return observeRecord(state,{
       mutationId:context.mutationId,expectedRevision:command.expectedRevision,observation:{origin:'DEVELOPMENT',
         presence:command.stage==='DEVELOPMENT_ADVANCED'?'PRESENT':'ABSENT',position:record.spatial.point,
         horizontalUncertaintyMetres:record.spatial.point?record.spatial.horizontalUncertaintyMetres:null,containingArea:null,
         observedAt:command.observedAt??new Date(context.recordedAt).toISOString(),stage:command.stage}},
       context.actorId,context.recordedAt,context.evidenceId);
-    return edit({stage:command.stage,...(record.kind==='SEARCH_AREA'&&command.stage==='BUSTED'?{searchArea:{target:record.searchArea?.target??'BOULDER',consumption:{outcome:'BUSTED' as const,mutationId:context.mutationId,consumedAt:new Date(context.recordedAt).toISOString()}}}:{})});
+    return edit({stage:command.stage,...(record.kind==='SEARCH_AREA'&&command.stage==='BUSTED'?{searchArea:{...record.searchArea,target:record.searchArea?.target??'BOULDER',consumption:{outcome:'BUSTED' as const,mutationId:context.mutationId,consumedAt:new Date(context.recordedAt).toISOString()}}}:{})});
   }
   if(command.operation==='GEOMETRY'){
     if(isContainerKind(record.kind)){
