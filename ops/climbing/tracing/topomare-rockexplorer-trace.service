@@ -1,0 +1,10 @@
+[Unit]
+Description=RockExplorer original image tracing queue
+After=docker.service
+Requires=docker.service
+[Service]
+RuntimeDirectory=topomare-rockexplorer-trace
+RuntimeDirectoryMode=0755
+TimeoutStopSec=45
+ExecStart=/usr/bin/python3 -B @ROOT@/code/admission.py /usr/bin/docker run --rm --init --name topomare-rockexplorer-trace --pull=never --read-only --memory 610m --memory-swap 610m --cpu-shares 96 --cpus .65 --cgroup-parent topomare-work-light.slice --pids-limit 50 --cap-drop ALL --security-opt no-new-privileges --tmpfs /tmp:rw,noexec,size=30m,mode=1777 -w /trace --network none --user 62014:62014 -e HOME=/tmp -e PYTHONPATH=/vision -e OPENBLAS_NUM_THREADS=1 -e OMP_NUM_THREADS=1 -e OPENCV_IO_MAX_IMAGE_PIXELS=12000000 -v @ROOT@/code:/trace:ro -v @ROOT@/vision:/vision:ro -v @ROOT@/state:/state -v @ROOT@/input.json:/state/input.json:ro -v @ROOT@/originals:/state/originals:ro -v /run/topomare-rockexplorer-trace:/gate:ro --entrypoint /usr/local/bin/python 169.254.74.1:5055/topomare/rockingest-engine-qualified@sha256:3625db918368e11d68e8d12257ec3535f6e7432143ed238e6a8dcc83d3c9e68e -B -u -S queue_worker.py /state
+ExecStop=-/usr/bin/docker stop -t 25 topomare-rockexplorer-trace
