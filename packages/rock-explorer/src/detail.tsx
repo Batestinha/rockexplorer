@@ -1,6 +1,6 @@
 import { browsePath } from './visibility'
 import { Alert, Button } from '@topomare/ui'
-import { BookPlus, BookmarkPlus, MapPinned, Pencil, PenTool } from 'lucide-react'
+import { BookOpen, BookPlus, BookmarkPlus, MapPinned, Pencil, PenTool } from 'lucide-react'
 import type { Context } from '@rock/contract'
 import { grade, isClimb, label, marked, unlocated, useRead, type Item, type PageData } from './records'
 import { Gallery } from './gallery'
@@ -107,6 +107,12 @@ export function Detail({ ctx, item, showMap }: { ctx: Context; item: Item; showM
     </div>
     {['REGION','AREA','SECTOR'].includes(kind) && asksForClimbs(filters(ctx.params)) && ctx.params.get('within') !== id &&
       <Button onClick={() => navigate('explore',{within:id,show:'climbs',selected:null,view:'list',offset:null})}>{t('Show matching climbs here','Mostrar escaladas correspondentes')}</Button>}
+    {details.originals?.length && ctx.openOriginal ? <div className="rx-actions">
+      {details.originals.map(ref=><Button key={ref.book} icon={<BookOpen />} title={ref.title}
+        onClick={()=>ctx.openOriginal?.(ref.book,ref.page)}>
+        {details.originals!.length===1?t('Original topo','Croqui original'):ref.title}
+      </Button>)}
+    </div> : null}
     <Restrictions ctx={ctx} item={item} />
     {!!details.obsolete && <Alert tone="warning" title={t('Awaiting an update','A aguardar atualização')} />}
     {!!details.verification?.unverified.length && <Alert tone="warning" title={t('Unverified information','Informação por confirmar')}
