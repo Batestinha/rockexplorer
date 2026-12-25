@@ -438,6 +438,7 @@ export const portuguese:Record<string,string>={
   "Location unavailable": "Localização indisponível",
   "Next step": "Passo seguinte",
   "Stop guidance": "Terminar navegação",
+  "Reconstructed": "Reconstruído",
   "Estimated parking": "Estacionamento estimado",
   "Full page": "Página completa",
   "Geographic search unavailable.": "A pesquisa geográfica não está disponível.",

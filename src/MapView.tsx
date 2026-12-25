@@ -142,7 +142,7 @@ export function MapView(props:MapViewProps){
     updateContainerFootprints(instance,showObsolete?p.footprints??[]:(p.footprints??[]).filter(footprint=>!footprint.place.obsolete),p.containerColors);
     updateOverlapFan(instance,p.fanNode);
     const shownAccess=p.access??{parkings:[],lines:[]};
-    access.current?.update(showObsolete?shownAccess:obsoleteHidden(shownAccess),{interactive:!p.cursor,parkingLabel:t('Parking'),estimatedParkingLabel:t('Estimated parking'),unverifiedConnectorLabel:t('Unverified'),
+    access.current?.update(showObsolete?shownAccess:obsoleteHidden(shownAccess),{interactive:!p.cursor,parkingLabel:t('Parking'),estimatedParkingLabel:t('Estimated parking'),unverifiedConnectorLabel:t('Unverified'),reconstructedLabel:t('Reconstructed'),
       obsoleteLabel:t('Obsolete'),endsShortLabel:t('Ends {metres} m short of the sector'),
       approachLabel:t('Approach'),approachFromLabel:t('Approach from {parking}'),
       passageLabels:Object.fromEntries(Object.entries(PASSAGE_KIND_LABELS).map(([kind,label])=>[kind,t(label)])),onParking:parking=>{

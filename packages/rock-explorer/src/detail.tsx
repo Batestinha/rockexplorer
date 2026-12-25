@@ -130,7 +130,10 @@ export function Detail({ ctx, item, showMap }: { ctx: Context; item: Item; showM
     {!!details.obsolete && <Alert tone="warning" title={t('Awaiting an update','A aguardar atualização')} />}
     {!!details.verification?.unverified.length && <Alert tone="warning" title={t('Unverified information','Informação por confirmar')}
       detail={details.verification.unverified.map(mark => (mark.key ?? mark.field) + (mark.note ? ' · ' + mark.note : '')).join(', ')} />}
-    {kind === 'APPROACH' && !!details.connectorRanges?.length && <Alert tone="info" title={t('Part of this path is estimated','Parte deste trilho é estimada')} />}
+    {kind === 'APPROACH' && !!details.reconstructedRanges?.length &&
+      <Alert tone="warning" title={t('Reconstructed trail section','Troço de trilho reconstruído')}
+        detail={t('Estimated from guide maps and imagery. No field verification.','Estimativa com base em mapas do guia e imagens. Sem confirmação no terreno.')} />}
+    {kind === 'APPROACH' && !details.reconstructedRanges?.length && !!details.connectorRanges?.length && <Alert tone="info" title={t('Part of this path is estimated','Parte deste trilho é estimada')} />}
     {['BOULDER','CLIFF','AREA','SECTOR','REGION'].includes(kind) && !item.geometry && !item.extent &&
       <Alert tone="info" title={t('Position unknown','Posição desconhecida')}
         detail={t('A dotted pin is for browsing only. Do not use it for directions.','O marcador pontilhado serve apenas para consulta. Não o use para navegação.')} />}

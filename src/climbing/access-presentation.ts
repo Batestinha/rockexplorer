@@ -21,13 +21,23 @@ export function hasEstimatedSection(sections:readonly ApproachSection[]|undefine
  * a walking path from OpenStreetMap via Valhalla). `unverifiedRanges`: connectors Valhalla definitely could not
  * route (dashed, "Unverified"); always inside `connectorRanges`. Both are present only when non-empty. */
 export type PresentedApproach={coordinates:ApproachCoordinate[];connectorRanges:[number,number][];
-  routedRanges?:[number,number][];unverifiedRanges?:[number,number][]};
+  reconstructedRanges?:[number,number][];routedRanges?:[number,number][];unverifiedRanges?:[number,number][]};
 /** What a path segment's Valhalla ROUTE comparison established, for presentation. */
 export type ConnectorKind='ROUTED'|'NO_ROUTE';
 export function connectorKind(segment:Pick<ClimbingRecord,'traceComparisons'>):ConnectorKind|undefined{
   const route=segment.traceComparisons?.find(c=>c.mode==='ROUTE');
   return route?.outcome==='ROUTED'||route?.outcome==='NO_ROUTE'?route.outcome:undefined;
 }
+// Explicitly cited private reconstruction. Never infer one from a generic FREE section,
+// an old connector, a trace failure or someone's manually drawn imagery path.
+function reconstructed(section:ApproachSection):boolean{
+  if(section.mode!=='FREE')return false;
+  const path=section.path;
+  return path?.classification==='ESTIMATED_CONNECTOR'&&path.evidence.method==='PERMITTED_IMAGERY'&&
+    path.sources.every(s=>s.permission==='ALLOWED')&&path.sources.some(s=>s.kind==='IMAGERY')&&
+    path.sources.some(s=>s.kind==='GUIDEBOOK'&&/^rockingest:trail:v1:[0-9a-f]{64}$/.test(s.sourceId));
+}
+type EdgeKind=ConnectorKind|'RECONSTRUCTED'|undefined;
 const rangesOf=(flags:readonly boolean[])=>{
   const ranges:[number,number][]=[];let start:number|undefined;
   for(let i=0;i<=flags.length;i++){
@@ -73,15 +83,16 @@ export function presentApproachSections(parts:readonly (readonly ApproachSection
   let lines:ApproachCoordinate[][];
   try{lines=parts.map(sections=>joinApproachCoordinates(sections.map(section=>section.coordinates)));}catch{return undefined;}
   const coordinates=continuousTerminalLine(lines,terminal);if(!coordinates||coordinates.length<2)return undefined;
-  const edgeParts:boolean[][]=[],kindParts:(ConnectorKind|undefined)[][]=[];
+  const edgeParts:boolean[][]=[],kindParts:EdgeKind[][]=[];
   for(const [part,sections] of parts.entries()){
     const edges:boolean[]=[];
-    const partKinds:(ConnectorKind|undefined)[]=[];
+    const partKinds:EdgeKind[]=[];
     for(const section of sections){const marked=sectionEdges(section);if(!marked)return undefined;edges.push(...marked);
       // 2.11.0 (rules 7): a route stub inside a ROUTED connector is the off-network remainder Valhalla could not route,
       // so it is drawn as unverified (dashed, "Não verificado"), not as the mapped path around it.
       const stub=kinds?.[part]==='ROUTED'&&section.mode==='FREE'&&section.path?.classification==='ESTIMATED_CONNECTOR';
-      partKinds.push(...marked.map(()=>stub?'NO_ROUTE' as const:kinds?.[part]));}
+      const kind:EdgeKind=stub||kinds?.[part]==='NO_ROUTE'?'NO_ROUTE':reconstructed(section)?'RECONSTRUCTED':kinds?.[part];
+      partKinds.push(...marked.map(()=>kind));}
     edgeParts.push(edges);kindParts.push(partKinds);
   }
   const hasExtension=Boolean(terminal?.extensionId)&&lines.length>1,
@@ -119,10 +130,15 @@ export function presentApproachSections(parts:readonly (readonly ApproachSection
     edgeKinds.push(...kindParts.at(-1)!);
   }
   if(edges.length!==coordinates.length-1)return undefined;
-  const connectorRanges=rangesOf(edges),
+  // A reconstruction remains an estimated leg even for clients without the new label.
+  // Keep its endpoints separate from adjacent connectors and respect terminal trims.
+  const reconstructedRanges=rangesOf(edgeKinds.map((kind,i)=>kind==='RECONSTRUCTED'&&edges[i]!)),
+    connectorRanges=reconstructedRanges.length
+      ?[...rangesOf(edges.map((yes,i)=>yes&&edgeKinds[i]!=='RECONSTRUCTED')),...reconstructedRanges].sort((a,b)=>a[0]-b[0])
+      :rangesOf(edges),
     routedRanges=rangesOf(edgeKinds.map((kind,i)=>kind==='ROUTED'&&!edges[i])),
     unverifiedRanges=rangesOf(edgeKinds.map((kind,i)=>kind==='NO_ROUTE'&&edges[i]!));
-  return {coordinates,connectorRanges,...(routedRanges.length?{routedRanges}:{}),...(unverifiedRanges.length?{unverifiedRanges}:{})};
+  return {coordinates,connectorRanges,...(reconstructedRanges.length?{reconstructedRanges}:{}),...(routedRanges.length?{routedRanges}:{}),...(unverifiedRanges.length?{unverifiedRanges}:{})};
 }
 
 /** Resolve only the authorized graph. The displayed complete approach is the line the owner stores: its authored

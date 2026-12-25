@@ -82,6 +82,7 @@ interface Facts {
   childFacts?: Record<string, ChildFacts>
   accessPlaces?: Array<{ id: string; kind: string; name: string }>
   accessNotices?: Array<{ placeId: string; placeName: string; text: string; unverified?: boolean }>
+  reconstructedRanges?: unknown[]
   connectorRanges?: unknown[]
   protectionStyle?: string
   climb?: { locationHint?: { description?: string }; rockId?: string; drawings?: Array<{ photoSha256: string; points: Array<{ x: number; y: number }> }> }

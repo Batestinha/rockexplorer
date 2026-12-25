@@ -15,6 +15,7 @@ export type ExplorerApproachLine={id:string;name:string;coordinates:[number,numb
   /** Metres the drawn walk stops short of its sector's border (owner terminal UNREACHED, 2.4.6): its label says so. */
   endsShortMetres?:number|undefined;arrival?:[number,number]|undefined;routeIds?:readonly string[]|undefined;connectorRanges?:readonly (readonly [number,number])[]|undefined;
   /** Connectors Valhalla definitely could not route (inside connectorRanges): dashed and labelled "Unverified". */
+  reconstructedRanges?:readonly (readonly [number,number])[]|undefined;
   unverifiedRanges?:readonly (readonly [number,number])[]|undefined;preferred?:boolean|undefined;
   /** Awaiting an update from its producer: grey and solid, labelled "Obsolete", never preferred. */obsolete?:boolean|undefined;
   /** Its name is an unverified reading (2.6.1): labelled "<name> · Unverified". */unverifiedName?:boolean|undefined;
@@ -36,7 +37,7 @@ export function accessPassageFeatures(markers:readonly ExplorerPassageMarker[],l
     return [...m.bottom?[{type:'Feature' as const,id:m.id+':drop',properties:{...properties,drop:true},geometry:{type:'LineString' as const,coordinates:[m.point,m.bottom]}}]:[],
       {type:'Feature',id:m.id,properties,geometry:{type:'Point',coordinates:m.point}}];})};
 }
-export type AccessActions={estimatedParkingLabel?:string|undefined;unverifiedConnectorLabel?:string|undefined;obsoleteLabel?:string|undefined;
+export type AccessActions={reconstructedLabel?:string|undefined;estimatedParkingLabel?:string|undefined;unverifiedConnectorLabel?:string|undefined;obsoleteLabel?:string|undefined;
   /** "Ends {metres} m short of the sector" with {metres} replaced. */endsShortLabel?:string|undefined;onParking?:(parking:ExplorerParkingMarker)=>void;onLine?:(line:ExplorerApproachLine,event:MapMouseEvent)=>void;
   interactive?:boolean;parkingLabel?:string;
   /** Each passage kind's translated name, for its map label (2.8.0). */passageLabels?:Readonly<Record<string,string>>|undefined;
@@ -89,27 +90,29 @@ export function readConnectorRanges(value:unknown,vertices:number):[number,numbe
   }return ranges;
 }
 export function accessLineFeatures(input:ExplorerApproachLine,unverifiedLabel='Unverified',obsoleteLabel='Obsolete',
-  endsShortLabel='Ends {metres} m short of the sector',approachLabel='Approach',approachFromLabel='Approach from {parking}'):GeoJSON.Feature[]{
+  endsShortLabel='Ends {metres} m short of the sector',approachLabel='Approach',approachFromLabel='Approach from {parking}',reconstructedLabel='Reconstructed'):GeoJSON.Feature[]{
   const clipped=input.arrival?clipLineAtArrival(input.coordinates,input.arrival):undefined;
   // Ranges are read against the authored vertices, then cut at the arrival vertex.
   const ranges=readConnectorRanges(input.connectorRanges,input.coordinates.length).flatMap(([from,to]):[number,number][]=>
     !clipped?.reached?[[from,to]]:from>=clipped.lastVertex?[]:[[from,Math.min(to,clipped.lastVertex)]]);
   const line=clipped?.reached?{...input,coordinates:clipped.coordinates}:input;
   const unverified=readConnectorRanges(input.unverifiedRanges,input.coordinates.length);
-  const pieces:{coordinates:[number,number][];connector:boolean;unverified?:boolean}[]=[];let cursor=0;
+  const reconstructed=readConnectorRanges(input.reconstructedRanges,input.coordinates.length);
+  const pieces:{coordinates:[number,number][];connector:boolean;unverified?:boolean;reconstructed?:boolean}[]=[];let cursor=0;
   for(const [from,to] of ranges){
     if(from>cursor)pieces.push({coordinates:line.coordinates.slice(cursor,from+1),connector:false});
     pieces.push({coordinates:line.coordinates.slice(from,to+1),connector:true,
-      ...(unverified.some(([a,b])=>from>=a&&to<=b)?{unverified:true}:{})});cursor=to;
+      ...(unverified.some(([a,b])=>from>=a&&to<=b)?{unverified:true}:
+        reconstructed.some(([a,b])=>from>=a&&to<=b)?{reconstructed:true}:{})});cursor=to;
   }
   if(cursor<line.coordinates.length-1)pieces.push({coordinates:line.coordinates.slice(cursor),connector:false});
   return pieces.flatMap((piece,index):GeoJSON.Feature[]=>{
     const obsolete=line.obsolete===true,own=givenApproachName(line.name)??(line.parkingName?approachFromLabel.replace('{parking}',line.parkingName):approachLabel),
       named=line.unverifiedName?`${own} · ${unverifiedLabel}`:own;
     const properties={...line.properties,id:line.id,lineId:line.id,preferred:line.preferred===true&&!obsolete,connector:piece.connector,
-      ...(piece.unverified?{unverified:true}:{}),...(obsolete?{obsolete:true}:{}),
+      ...(piece.unverified?{unverified:true}:{}),...(piece.reconstructed&&!obsolete?{reconstructed:true}:{}),...(obsolete?{obsolete:true}:{}),
       ...(line.endsShortMetres!==undefined?{endsShort:true}:{}),
-      label:piece.unverified?unverifiedLabel:piece.connector?'':obsolete?`${named} · ${obsoleteLabel}`:
+      label:piece.unverified?unverifiedLabel:piece.reconstructed&&!obsolete?reconstructedLabel:piece.connector?'':obsolete?`${named} · ${obsoleteLabel}`:
         line.endsShortMetres!==undefined?`${named} · ${endsShortLabel.replace('{metres}',String(Math.round(line.endsShortMetres)))}`:named,name:line.name,
       ...(line.unverifiedName?{unverifiedName:true}:{})};
     const feature:GeoJSON.Feature={type:'Feature',id:`${line.id}:${index}`,properties,geometry:{type:'LineString',coordinates:piece.coordinates}};
@@ -151,11 +154,12 @@ export function attachAccessPresentation(map:LibreMap){
       const changed=data!==previous;previous=data;
       if(actions.interactive===false||hovered&&!lines.some(line=>line.id===hovered))clearHover();
       if(changed||!map.getSource(ACCESS_SOURCE)){
-        const features:GeoJSON.FeatureCollection={type:'FeatureCollection',features:orderedAccessLines(lines).flatMap(line=>accessLineFeatures(line,actions.unverifiedConnectorLabel,actions.obsoleteLabel,actions.endsShortLabel,actions.approachLabel,actions.approachFromLabel))};
+        const features:GeoJSON.FeatureCollection={type:'FeatureCollection',features:orderedAccessLines(lines).flatMap(line=>accessLineFeatures(line,actions.unverifiedConnectorLabel,actions.obsoleteLabel,actions.endsShortLabel,actions.approachLabel,actions.approachFromLabel,actions.reconstructedLabel))};
         const source=map.getSource(ACCESS_SOURCE) as GeoJSONSource|undefined;
         if(source)setMapSourceData(source,features);else{
           map.addSource(ACCESS_SOURCE,{type:'geojson',data:features});
           const color:maplibregl.ExpressionSpecification=['case',['boolean',['get','obsolete'],false],obsoletePresentation.color,
+            ['boolean',['get','reconstructed'],false],'#00695c',
             ['boolean',['get','preferred'],false],PREFERRED_APPROACH_COLOR,APPROACH_COLOR];
           const fade:maplibregl.ExpressionSpecification=['case',['boolean',['get','obsolete'],false],obsoletePresentation.lineOpacity,1];
           accessStrokeLayers(map,'rockdev-access-path-casing',8,9,'#ffffff',['*',.95,fade]);
