@@ -26,12 +26,17 @@ function inspect(img: HTMLImageElement, image: Slide): Sheet {
 function useAlbum(item: Item, rows?: Item[], preview?: Context['originalPreview']) {
   const [sheets, setSheets] = useState<Map<string,Sheet>>(()=>new Map())
   const [failed, setFailed] = useState<Set<string>>(()=>new Set())
-  const available = rows ? guideAlbum(item,rows,failed) : photos(item,failed)
+  // Keep the slot of a broken render. Removing it here would change the
+  // ordering and can silently jump to the next viewpoint of the same climb.
+  const [unloaded,setUnloaded]=useState<Map<string,string>>(()=>new Map())
+  const excluded=new Set(failed)
+  for(const [render,original] of unloaded) if(failed.has(original)) excluded.add(render)
+  const available = rows ? guideAlbum(item,rows,excluded) : photos(item,excluded)
   const views = preview ? fullFrames(item,available,failed) : available
   const media = preferPanels(views.flatMap(m => {
     const sheet = m.inspect && sheets.get(m.sha256!)
     return sheet ? splitPhoto(item,m,sheet) : [m]
-  }))
+  })).map(m=>unloaded.has(m.sha256!) ? pairedOriginal(m) ?? m : m)
   function render(image: Slide, alt: string, thumbnail=false) {
     const hash=image.sha256!, sheet=sheets.get(hash)
     const pending=image.inspect && !sheet
@@ -46,12 +51,16 @@ function useAlbum(item: Item, rows?: Item[], preview?: Context['originalPreview'
         const measured=inspect(event.currentTarget,image)
         setSheets(current=>new Map(current).set(hash,measured))
       }:undefined}
-      onError={()=>setFailed(current=>new Set(current).add(raster ?? hash))} />
+      onError={()=>{
+        const original=image.originalPhoto?.sha256
+        if(original && !raster)setUnloaded(current=>new Map(current).set(hash,original))
+        else setFailed(current=>new Set(current).add(raster ?? hash))
+      }} />
     if (!box || !sheet) return img
     const ratio=sheet.width*box.width/(sheet.height*box.height)
     return <span className="rx-frame" style={{aspectRatio:ratio,maxWidth:'min(100%,'+(60*ratio)+'dvh)'}}>{img}</span>
   }
-  return {media,render,failed,sheets,retry:()=>setFailed(new Set())}
+  return {media,render,failed:new Set([...failed,...unloaded.keys()]),sheets,retry:()=>{setFailed(new Set());setUnloaded(new Map())}}
 }
 
 export function Cover({item,fallback}:{item:Item;fallback:React.ReactNode}) {
