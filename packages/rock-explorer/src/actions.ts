@@ -18,6 +18,9 @@ export interface ActionSubject {
   /** The boulder or cliff a climb is on, when the catalog knows it. */
   rockId?: string | null | undefined
   parentKind?: string | undefined
+  /** Whether the record has a place on the map. The owner lets anyone who may add boulders give a boulder its first
+   *  position; moving one that already has a position is a curator's step (`positionPermissions`). Unknown counts as placed. */
+  positioned?: boolean | undefined
 }
 
 const containers = ['REGION', 'AREA', 'SECTOR']
@@ -42,7 +45,7 @@ export function contextualActions(item: ActionSubject, granted: (action: string)
     if (granted('rockdev.topo.draw')) add('draw', 'draw', ['Draw topo', 'Desenhar croqui'])
     if (kind === 'BOULDER' && (granted('rockdev.photo.add') || granted('rockdev.topo.draw'))) add('photograph', 'photos', ['Photograph', 'Fotografar'])
     if (create) add('climb', 'add', kind === 'BOULDER' ? ['Add problem', 'Adicionar problema'] : ['Add route', 'Adicionar via'])
-    if (kind === 'BOULDER' ? granted('rockdev.boulder.add') : curate) add('reposition', 'position', ['Reposition', 'Reposicionar'])
+    if (curate || (kind === 'BOULDER' && item.positioned === false && granted('rockdev.boulder.add'))) add('reposition', 'position', ['Reposition', 'Reposicionar'])
     // Reading the ground needs no grant beyond working in RockDev: it changes nothing.
     if (working) add('terrain', 'terrain', ['Terrain', 'Terreno'])
   } else if (climbs.includes(kind)) {

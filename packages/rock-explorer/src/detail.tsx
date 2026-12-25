@@ -85,7 +85,8 @@ export function Detail({ ctx, item, showMap }: { ctx: Context; item: Item; showM
   const may = (key: string) => development && access.actions.includes(key)
   const owner = view?.ancestors.at(-1)
   const tools = contextualActions({ id, kind, parentId: item.parentId, lifecycle: item.lifecycle,
-    rockId: details.climb?.rockId, parentKind: owner?.id === item.parentId ? owner?.kind : undefined }, may, development && access.development)
+    rockId: details.climb?.rockId, parentKind: owner?.id === item.parentId ? owner?.kind : undefined,
+    positioned: !!(item.geometry || item.extent) }, may, development && access.development)
   // The first two stay one tap away; the rest follow in the menu so a narrow pane never wraps into a wall of buttons.
   const direct = tools.length > 3 ? 2 : 3
   // The compact child summaries lack problem counts. Resolve all boulders

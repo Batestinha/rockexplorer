@@ -27,6 +27,13 @@ test('actions follow effective grants and a climber gets none',()=>{
   assert.deepEqual(contextualActions({id:'b',kind:'BOULDER'},none,true).map(a=>[a.id,a.page,a.changes.selected]),[['terrain','terrain','b']])
   assert.deepEqual(contextualActions({id:'c',kind:'CLIFF'},all,true).map(a=>a.id),['edit','draw','climb','reposition','terrain'])
   assert.deepEqual(contextualActions({id:'s',kind:'SECTOR'},none,true),[])
+  // Moving a boulder that has a position is a curator's step; placing one that has none needs only the right to add boulders.
+  const adds=action=>action==='rockdev.boulder.add'
+  assert.deepEqual(ids({id:'b',kind:'BOULDER',positioned:true},adds),[])
+  assert.deepEqual(ids({id:'b',kind:'BOULDER'},adds),[])
+  assert.deepEqual(ids({id:'b',kind:'BOULDER',positioned:false},adds),['reposition'])
+  assert.deepEqual(ids({id:'c',kind:'CLIFF',positioned:false},adds),[])
+  assert.deepEqual(ids({id:'b',kind:'BOULDER',positioned:true},action=>action==='rockdev.curate'),['edit','reposition'])
   const photos=action=>action==='rockdev.photo.add'
   assert.deepEqual(ids({id:'p',kind:'PROBLEM',parentId:'b',parentKind:'BOULDER'},photos),['photos'])
 })
