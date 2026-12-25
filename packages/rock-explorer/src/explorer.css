@@ -61,7 +61,7 @@
 .rx-map .rx-area.adw-button { position:absolute; z-index:5; bottom:12px; left:50%; transform:translateX(-50%); box-shadow:var(--adw-card-shadow) }
 /* A marked location: a pin on the map and one line that says where it is and what can be done there. */
 .rx-mark-pin { width:20px; height:26px }
-.rx-mark-pin > span { display:block; width:20px; height:20px; box-sizing:border-box; border-radius:50% 50% 50% 0; transform:rotate(-45deg); background:var(--adw-accent-bg-color,#3584e4); border:2px solid var(--adw-window-bg-color,#fff); box-shadow:0 1px 4px rgb(0 0 0 / .45) }
+.rx-mark-pin > span { display:block; width:20px; height:20px; box-sizing:border-box; border-radius:50% 50% 50% 0; transform:rotate(-45deg); background:var(--ui-accent); border:2px solid var(--ui-view-bg,#fff); box-shadow:0 1px 4px rgb(0 0 0 / .45) }
 .rx-map .rx-mark { position:absolute; z-index:5; left:12px; bottom:12px; max-width:calc(100% - 24px); display:flex; flex-wrap:wrap; align-items:center; gap:2px 6px; padding:4px 6px 4px 10px;
   border-radius:12px; background:var(--adw-card-bg-color,#fff); color:var(--adw-card-fg-color,inherit); box-shadow:var(--adw-card-shadow); font-size:.875rem }
 .rx-map .rx-mark output { font-variant-numeric:tabular-nums }
