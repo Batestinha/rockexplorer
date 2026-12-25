@@ -1,7 +1,7 @@
 import { matchesProblemFilter } from './visibility'
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { AdwaitaStatusPage, Button, LoadingIndicator, PageActionToolbar, SearchField, Segmented } from '@topomare/ui'
-import { List, Map as MapIcon, Plus, SlidersHorizontal, X } from 'lucide-react'
+import { ClipboardList, Footprints, List, Map as MapIcon, Plus, SlidersHorizontal, Waypoints, X } from 'lucide-react'
 import { MapCanvasContext, type Context, type ExploreTool } from '@rock/contract'
 import type { Map as LibreMap } from 'maplibre-gl'
 import { useMapCanvas } from './canvas'
@@ -113,10 +113,16 @@ export default function Explorer({ tool, ...ctx }: Context & { tool?: ExploreToo
         <span className="rx-word">{t('Filters','Filtros')}</span>{count || null}
       </Button>
       <div className="rx-add">
-        {ctx.development && ctx.access.actions.includes('rockdev.location.create') &&
-          <PageActionToolbar primary={{
+        {/* What Fieldwork used to hold is reached from here: recent and unfinished work, approach trails, map contributions. */}
+        {ctx.development && <PageActionToolbar overflowLabel={t('More tools','Mais ferramentas')}
+          primary={ctx.access.actions.includes('rockdev.location.create') ? {
             id:'add-place', label:t('Add place','Adicionar local'), icon:<Plus />, run:() => navigate('add',{selected:null})
-          }} />}
+          } : undefined}
+          secondary={[
+            { id:'my-work', label:t('My work','O meu trabalho'), icon:<ClipboardList />, run:() => navigate('mywork') },
+            { id:'paths', label:t('Approach trails','Trilhos de acesso'), icon:<Footprints />, run:() => navigate('paths') },
+            { id:'osm', label:t('Map contributions','Contribuições para o mapa'), icon:<Waypoints />, run:() => navigate('osm') }
+          ]} />}
       </div>
     </div>
     {explorer && list && <div className="rx-actions rx-scopes">

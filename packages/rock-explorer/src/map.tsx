@@ -2,8 +2,8 @@ import { DisplayPositions } from './DisplayPositions'
 import { browsePath } from './visibility'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AdwaitaStatusPage, Alert, Button, LoadingIndicator } from '@topomare/ui'
-import { Compass, Focus, List, MapPinOff, Search } from 'lucide-react'
-import type { Map as LibreMap, StyleSpecification } from 'maplibre-gl'
+import { Compass, Copy, Focus, List, MapPin, MapPinOff, Search, X } from 'lucide-react'
+import { Marker, type Map as LibreMap, type StyleSpecification } from 'maplibre-gl'
 import type { Context } from '@rock/contract'
 import { ExplorerPanelHost, ExplorerProvider } from '@topomare/rockexplorer'
 import { ExplorerMap as CatalogMap, mapText, readAppearance, missingAncestorIds, withMatchedAncestors, type ExplorerItemV1, type MapManifest } from '@rock/map'
@@ -143,9 +143,27 @@ export default function ExplorerMap({ ctx, query, selected, active, choose, focu
     return [
       ...(mayCreate ? [{ label: t('Add place here','Adicionar local aqui'), run: () => navigate('add', { at, selected: null }) }] : []),
       ...(mayCreate ? [{ label: t('Report lead here','Comunicar pista aqui'), run: () => navigate('lead', { at, lead: null, selected: null, reported: null }) }] : []),
-      ...(ctx.access.development ? [{ label: t('Draw an area here','Desenhar uma área aqui'), run: () => navigate('ground', { at, lead: null, selected: null, draw: null }) }] : [])
+      ...(ctx.access.development ? [{ label: t('Draw an area here','Desenhar uma área aqui'), run: () => navigate('ground', { at, lead: null, selected: null, draw: null }) }] : []),
+      // A mark is nothing but a position kept in view and in the link: something to come back to, or to send someone.
+      { label: t('Mark location','Marcar localização'), run: () => navigate('explore', { mark: at }, true) }
     ]
   }, [ctx.development, ctx.access.development, mayCreate, navigate, t])
+  const markParam = ctx.development ? ctx.params.get('mark') : null
+  const mark = useMemo(() => {
+    const pair = markParam?.split(',').map(Number)
+    return pair?.length === 2 && pair.every(Number.isFinite) && Math.abs(pair[0]!) <= 180 && Math.abs(pair[1]!) <= 90 ? pair as [number, number] : null
+  }, [markParam])
+  const [copied, setCopied] = useState(false)
+  useEffect(() => {
+    if (!map || !mark) return
+    const element = document.createElement('div')
+    element.className = 'rx-mark-pin'
+    element.setAttribute('role', 'img')
+    element.setAttribute('aria-label', t('Marked location','Localização marcada'))
+    const marker = new Marker({ element, anchor: 'bottom' }).setLngLat(mark).addTo(map)
+    setCopied(false)
+    return () => { marker.remove() }
+  }, [map, mark, t])
   if (manifest.failed || (manifest.data && !tile)) {
     return <AdwaitaStatusPage icon={<MapPinOff />} title={t('Map unavailable','Mapa indisponível')}
       action={<div className="rx-actions">
@@ -192,6 +210,18 @@ export default function ExplorerMap({ ctx, query, selected, active, choose, focu
       <ExplorationLayers ctx={ctx} map={map} active={active} box={viewport} selected={exploring?.id ?? null} lead={exploring?.kind === 'lead'} />
       <ExplorerPanelHost open={inspection} onClose={()=>dismiss(n=>n+1)} />
     </ExplorerProvider> : <LoadingIndicator label={t('Loading map…','A carregar o mapa…')} />}
+    {mark && <div className="rx-mark" data-mark={markParam} role="group" aria-label={t('Marked location','Localização marcada')}>
+      <MapPin size={16} aria-hidden />
+      <output>{mark[1].toFixed(5)}, {mark[0].toFixed(5)}</output>
+      <Button flat size="small" icon={<Focus size={16}/>} aria-label={t('Show the mark','Mostrar a marca')} onClick={() => map?.easeTo({ center: mark, zoom: Math.max(map.getZoom(), 15) })} />
+      <Button flat size="small" icon={<Copy size={16}/>} aria-label={t('Copy coordinates','Copiar coordenadas')} onClick={() => {
+        void navigator.clipboard?.writeText(mark[1].toFixed(6) + ', ' + mark[0].toFixed(6)).then(() => setCopied(true), () => setCopied(false))
+      }} />
+      {copied && <small role="status">{t('Copied','Copiado')}</small>}
+      {mayCreate && <Button flat size="small" onClick={() => navigate('add', { at: markParam, selected: null })}>{t('Add place','Adicionar local')}</Button>}
+      {mayCreate && <Button flat size="small" onClick={() => navigate('lead', { at: markParam, lead: null, selected: null, reported: null })}>{t('Report lead','Comunicar pista')}</Button>}
+      <Button flat size="small" icon={<X size={16}/>} aria-label={t('Remove the mark','Remover a marca')} onClick={() => navigate('explore', { mark: null }, true)} />
+    </div>}
     {moved && map && <Button className="rx-area" pill icon={<Search />} onClick={() => {
       navigate('explore', { bounds: bounds(map), offset: null, selected: null })
       setMoved(false)
