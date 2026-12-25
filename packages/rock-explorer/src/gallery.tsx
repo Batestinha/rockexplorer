@@ -6,7 +6,7 @@ import { browsePath } from './visibility'
 import { grade, isClimb, label, useRead, type Item, type Media, type PageData } from './records'
 
 import { climbNotes, legendPath, type Note } from './legend'
-import { pairedOriginal, fullFrames, originalFallback, printedPhoto, printedMembers, printedNumber, guideAlbum, guidePlace, photos, photoPanels, splitPhoto, preferPanels, linkedSheet, coversNumbering, sameNumbering, type Slide, type Sheet } from './album'
+import { guideKey, pairedOriginal, fullFrames, originalFallback, printedPhoto, printedMembers, printedNumber, guideAlbum, guidePlace, photos, photoPanels, splitPhoto, preferPanels, linkedSheet, coversNumbering, sameNumbering, type Slide, type Sheet } from './album'
 
 function inspect(img: HTMLImageElement, image: Slide): Sheet {
   const width=img.naturalWidth, height=img.naturalHeight
@@ -140,7 +140,9 @@ export function Gallery({ ctx, item }: { ctx: Context; item: Item }) {
   const original = ctx.openOriginal && ctx.originalPreview ? originalFallback(item,all) : undefined
   const preview = original?.raster && original.raster !== broken && ctx.originalPreview?.(original.raster)
   const showingOriginal = !!preview && (!showPhotos || !media.length)
-  const [position,setPosition] = useState(0)
+  const sourceMap=ctx.params.get('guideMap')
+  const [position,setPosition] = useState(()=>Math.max(0,
+    maps.findIndex(m=>m.sha256 && sourceMap===item.id+'/'+m.sha256)))
   const [large, setLarge] = useState(false)
   const [zoom, setZoom] = useState(false)
   const index = Math.min(position,media.length-1)
@@ -200,6 +202,13 @@ export function Gallery({ ctx, item }: { ctx: Context; item: Item }) {
   const legend = measuring ? undefined : image.publication?.routes.slice().sort((a,b) => a.number - b.number)
   const printed=printedPhoto(image)
   const kind = image.frame || image.beforeCleanup ? originalLabel : printed ? t('Guide photo','Foto do guia') : label(t, image.kind)
+  const references=guideKey(item,image,rows)
+  const back=item.kind==='BOULDER' && item.parentId && sourceMap?.startsWith(item.parentId+'/')
+    && /^[a-f0-9]{64}$/.test(sourceMap.slice(item.parentId.length+1))
+  const mapLinks=references.length>0 && <nav className="rx-map-key" aria-label={t('Boulders on this map','Blocos neste mapa')}>
+    {references.map(ref=><Button flat size="small" key={ref.id} title={ref.name} aria-label={ref.name}
+      onClick={()=>{setLarge(false);ctx.navigate('explore',{selected:ref.id,search:null,guideMap:item.id+'/'+image.sha256})}}>{ref.number}</Button>)}
+  </nav>
   const photo = render(image,kind+' · '+item.name)
   return <>
     {toggle}
@@ -209,6 +218,8 @@ export function Gallery({ ctx, item }: { ctx: Context; item: Item }) {
         {value:'photos',label:t('Photos','Fotos')+' ('+frames.length+')'}
       ]} onChange={value=>{setRaw(undefined);setSection(value);setPosition(0);setZoom(false)}} />}
     {unavailable}
+    {back && <Button flat onClick={()=>ctx.navigate('explore',{selected:item.parentId,search:null})}>
+      {t('Back to guide map','Voltar ao mapa do guia')}</Button>}
     {rock && <Button flat onClick={()=>ctx.navigate('explore',{selected:rock.id})}>{rock.name}</Button>}
     {!large && versions}
     <figure className="rx-gallery">
@@ -220,6 +231,7 @@ export function Gallery({ ctx, item }: { ctx: Context; item: Item }) {
         <Button flat icon={<Expand />} aria-label={t('Enlarge','Ampliar')} onClick={() => setLarge(true)} />
       </div>
       {image.attribution && <small>{image.attribution}</small>}
+      {!large && mapLinks}
       {printed && <PrintedLegend ctx={ctx} item={item} image={image} />}
       {legend && <ol className="rx-group">{legend.map(route =>
         <LegendRow key={route.climbId} ctx={ctx} item={item} image={image} route={route}
@@ -234,7 +246,8 @@ export function Gallery({ ctx, item }: { ctx: Context; item: Item }) {
         <Button onClick={() => setLarge(false)}>{t('Close','Fechar')}</Button>
       </>}>
       {versions}
-      <div className="rx-lightbox" data-zoom={zoom}>{photo}</div>
+      <div className="rx-lightbox" data-zoom={zoom} tabIndex={0}>{photo}</div>
+      {mapLinks}
       {image.attribution && <small>{image.attribution}</small>}
     </DialogPanel>}
   </figure></>
