@@ -197,6 +197,10 @@
   .rx-add { flex-basis:44px }
   .rx-add [data-primary-action] { font-size:0; gap:0; padding-inline:5px }
 }
+/* People who develop have a second button there, for their other tools. A climber's toolbar is untouched. */
+.rx-add[data-tools] { flex-basis:13.5rem }
+@media (max-width:760px) { .rx-add[data-tools] { flex-basis:84px } }
+@container explorer (max-width: 720px) { .rx-add[data-tools] { flex-basis:84px } }
 @container explorer (max-width: 500px) {
   .rx-toolbar[data-search=false] .rx-search { display:none }
   .rx-toolbar .rx-dismiss { display:inline-flex; min-height:32px; min-width:32px }

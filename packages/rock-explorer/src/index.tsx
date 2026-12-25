@@ -112,16 +112,16 @@ export default function Explorer({ tool, ...ctx }: Context & { tool?: ExploreToo
         variant={count ? 'tonal' : 'text'} onClick={() => openDialog(true)}>
         <span className="rx-word">{t('Filters','Filtros')}</span>{count || null}
       </Button>
-      <div className="rx-add">
+      <div className="rx-add" data-tools={ctx.development || undefined}>
         {/* What Fieldwork used to hold is reached from here: recent and unfinished work, approach trails, map contributions. */}
         {ctx.development && <PageActionToolbar overflowLabel={t('More tools','Mais ferramentas')}
           primary={ctx.access.actions.includes('rockdev.location.create') ? {
             id:'add-place', label:t('Add place','Adicionar local'), icon:<Plus />, run:() => navigate('add',{selected:null})
           } : undefined}
-          secondary={[
-            { id:'my-work', label:t('My work','O meu trabalho'), icon:<ClipboardList />, run:() => navigate('mywork') },
-            { id:'paths', label:t('Approach trails','Trilhos de acesso'), icon:<Footprints />, run:() => navigate('paths') },
-            { id:'osm', label:t('Map contributions','Contribuições para o mapa'), icon:<Waypoints />, run:() => navigate('osm') }
+          menu={[
+            { key:'my-work', label:t('My work','O meu trabalho'), icon:<ClipboardList />, onClick:() => navigate('mywork') },
+            { key:'paths', label:t('Approach trails','Trilhos de acesso'), icon:<Footprints />, onClick:() => navigate('paths') },
+            { key:'osm', label:t('Map contributions','Contribuições para o mapa'), icon:<Waypoints />, onClick:() => navigate('osm') }
           ]} />}
       </div>
     </div>
