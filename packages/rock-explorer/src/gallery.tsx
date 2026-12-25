@@ -6,7 +6,7 @@ import { browsePath } from './visibility'
 import { grade, isClimb, label, useRead, type Item, type Media, type PageData } from './records'
 
 import { climbNotes, legendPath, type Note } from './legend'
-import { printedPhoto, printedMembers, printedNumber, guideAlbum, guidePlace, photos, photoPanels, splitPhoto, preferPanels, linkedSheet, coversNumbering, sameNumbering, type Slide, type Sheet } from './album'
+import { originalFallback, printedPhoto, printedMembers, printedNumber, guideAlbum, guidePlace, photos, photoPanels, splitPhoto, preferPanels, linkedSheet, coversNumbering, sameNumbering, type Slide, type Sheet } from './album'
 
 function inspect(img: HTMLImageElement, image: Slide): Sheet {
   const width=img.naturalWidth, height=img.naturalHeight
@@ -125,12 +125,17 @@ export function Gallery({ ctx, item }: { ctx: Context; item: Item }) {
   const frames=all.filter(m=>m.kind!=='SOURCE_MAP')
   const tabs=guide && maps.length>0 && frames.length>0
   const media=tabs ? (section==='maps' ? maps : frames) : all
+  const [showPhotos,setShowPhotos] = useState(false)
+  const [broken,setBroken] = useState<string>()
+  const original = ctx.openOriginal && ctx.originalPreview ? originalFallback(item,all) : undefined
+  const preview = original?.raster && original.raster !== broken && ctx.originalPreview?.(original.raster)
+  const showingOriginal = !!preview && (!showPhotos || !media.length)
   const [position,setPosition] = useState(0)
   const [large, setLarge] = useState(false)
   const [zoom, setZoom] = useState(false)
   const index = Math.min(position,media.length-1)
   const current = media[index]
-  const link = linkedSheet(item,current)
+  const link = showingOriginal ? undefined : linkedSheet(item,current)
   const child = useRead<Item>(ctx, link ? '/v1/explorer/detail?' + new URLSearchParams({id:link.id}) : null)
   const replacement = link && child.data?.id === link.id && child.data.parentId === item.id
     ? photos(child.data,failed).find(m=>m.cleaned && m.publication?.photoSha256 === link.sha256 && coversNumbering(current,m))
@@ -141,13 +146,31 @@ export function Gallery({ ctx, item }: { ctx: Context; item: Item }) {
     : replacement ?? current
   const parent = isClimb(item.kind) ? item.parentId : item.id
   const hasSiblings = image?.publication?.routes.some(r => r.climbId !== item.id && r.climbId !== child.data?.id)
-  const siblings = useRead<PageData>(ctx, !guide && parent && hasSiblings ? legendPath(parent) : null)
+  const siblings = useRead<PageData>(ctx, !showingOriginal && !guide && parent && hasSiblings ? legendPath(parent) : null)
   const notes = climbNotes(item, guide ? rows : siblings.data?.items ?? [], child.data)
   const rock=image?.rock && notes.get(image.rock)
   const unavailable=contents.failed && <Button onClick={contents.retry}>{t('Retry sector photos','Repetir fotos do setor')}</Button>
-  if (!image) return failed.size ? <div className="rx-missing">
+  const originalLabel = t('Original topo','Croqui original')
+  const toggle = preview && media.length > 0 && <Segmented<'original'|'photos'> size="small"
+    aria-label={t('Topo and photos','Croqui e fotos')} value={showPhotos?'photos':'original'}
+    options={[{value:'original',label:t('Guide','Guia')},{value:'photos',label:t('Photos','Fotos')+' ('+media.length+')'}]}
+    onChange={value=>setShowPhotos(value==='photos')} />
+  if (showingOriginal && preview && original) {
+    const title = original.section ? t('Sector gallery','Galeria do setor')+' · '+original.section : originalLabel
+    return <>{toggle}<figure className="rx-gallery">
+      <button className="rx-original" type="button" aria-label={t('Open in reader','Abrir no leitor')+' · '+original.title}
+        onClick={()=>ctx.openOriginal?.(original.book,original.page)}>
+        <img src={preview} alt={title+' · '+item.name} decoding="async" onError={()=>setBroken(original.raster)} />
+      </button>
+      <figcaption><div className="rx-caption"><strong>{title}</strong>
+        <Button flat icon={<Expand />} aria-label={t('Enlarge','Ampliar')}
+          onClick={()=>ctx.openOriginal?.(original.book,original.page)} />
+      </div><small>{original.title}</small></figcaption>
+    </figure></>
+  }
+  if (!image) return failed.size || broken ? <div className="rx-missing">
     <ImageOff aria-hidden />{t('Image unavailable','Imagem indisponível')}
-    <Button onClick={retry}>{t('Retry','Repetir')}</Button>
+    <Button onClick={()=>{setBroken(undefined);retry()}}>{t('Retry','Repetir')}</Button>
   </div> : unavailable || null
   const change = (step: number) => { setPosition((index + step + media.length) % media.length); setZoom(false) }
   const pager = media.length > 1 && <>
@@ -161,6 +184,7 @@ export function Gallery({ ctx, item }: { ctx: Context; item: Item }) {
   const kind = printed ? t('Guide photo','Foto do guia') : label(t, image.kind)
   const photo = render(image,kind+' · '+item.name)
   return <>
+    {toggle}
     {tabs && <Segmented<'maps'|'photos'> size="small" aria-label={t('Guide images','Imagens do guia')}
       value={section} options={[
         {value:'maps',label:t('Maps','Mapas')+' ('+maps.length+')'},

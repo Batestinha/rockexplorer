@@ -1,6 +1,6 @@
 const { test } = process.env.VITEST ? await import('vitest') : await import('node:test')
 import assert from 'node:assert/strict'
-import {guideAlbum,printedMembers,printedNumber,printedPhoto,photos,photoPanels,splitPhoto,preferPanels,linkedSheet,sameNumbering,coversNumbering} from '../src/album.ts'
+import {originalFallback,guideAlbum,printedMembers,printedNumber,printedPhoto,photos,photoPanels,splitPhoto,preferPanels,linkedSheet,sameNumbering,coversNumbering} from '../src/album.ts'
 
 const raw='a'.repeat(64), output='b'.repeat(64), published='c'.repeat(64)
 const original={kind:'PHOTO',id:'raw',status:'READY',sha256:raw,provider:'CATALOG'}
@@ -32,13 +32,13 @@ test('retain original source maps, map figures, documentary images and unrelated
   assert.ok(result.slice(1,4).every(m=>!m.inspect))
 })
 
-test('hide a child sheet or guide drawing only when its climbs have individual replacements',()=>{
+test('prioritize a bound drawing over a bare sheet until individual topos replace it',()=>{
   const drawing={...original,id:'drawing',kind:'GUIDE_DRAWING'}
   const view={children:[{kind:'PROBLEM',id:'one'}],media:[clean,drawing].map(m=>({...m,problemIds:['one']}))}
   const separate={...render,publication:{...render.publication,originalSha256:'d'.repeat(64),photoSha256:'d'.repeat(64)}}
   const holder={kind:'BOULDER',id:'rock',media:[clean,drawing,separate],view,details:{}}
   assert.deepEqual(photos(holder).map(m=>m.id),['render'])
-  assert.deepEqual(photos({...holder,media:[clean,drawing]}).map(m=>m.id),['clean','drawing'])
+  assert.deepEqual(photos({...holder,media:[clean,drawing]}).map(m=>m.id),['drawing','clean'])
 })
 
 test('split photo rows from captions, select by verified route start, and retain the correct printed numbers',()=>{
@@ -168,4 +168,25 @@ test('numbered views lead on a boulder and its problems, retaining the bare phot
   assert.deepEqual(ids({...rock,media:[...rock.media,render]}),['render',marked.id])
   const sector={id:'s',kind:'SECTOR',media:[],details:{}}
   assert.deepEqual(guideAlbum(sector,[{...rock,parentId:'s'}]).map(m=>m.id),[marked.id,'raw'])
+})
+
+test('original preview covers bare and missing photos, never maps or a marked view',()=>{
+  const ref={book:'guide',page:15,raster:'page'}
+  const holder={id:'rock',kind:'BOULDER',details:{originals:[ref]},media:[original]}
+  const preview=(row,failed)=>originalFallback(row,photos(row,failed))
+  assert.equal(preview(holder),ref)
+  assert.equal(preview({...holder,media:[]}),ref)
+  assert.equal(preview({...holder,details:{}}),undefined)
+  for(const kind of ['SECTOR','AREA','REGION']) assert.equal(preview({...holder,kind}),undefined)
+  const marked={...holder,media:item.media}
+  assert.equal(preview(marked),undefined)
+  assert.equal(preview(marked,new Set([published])),ref)
+  assert.equal(preview({...marked,id:'other',kind:'ROUTE'}),undefined)
+  assert.equal(preview({...marked,id:'unmarked',kind:'ROUTE'}),ref)
+  const crop={...original,sha256:'f'.repeat(64),id:'guide-photo:'+'f'.repeat(64)}
+  const row={...marked,kind:'PROBLEM',id:'unmarked',media:[...marked.media,crop],
+    view:{media:[{...crop,problemIds:['unmarked']}]}}
+  assert.equal(preview(row),undefined)
+  assert.equal(photos(row)[0].id,crop.id)
+  assert.equal(preview({...row,view:{media:[]}}),ref)
 })

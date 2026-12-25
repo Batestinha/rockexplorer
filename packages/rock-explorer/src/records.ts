@@ -49,7 +49,7 @@ interface Observation {
   sourceDate?: string
 }
 interface Facts {
-  originals?: Array<{book:string;page:number;title:string}>
+  originals?: Array<{book:string;page:number;title:string;raster?:string;section?:string}>
   gradeValue?: string
   gradeSystem?: string
   grade?: string

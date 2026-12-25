@@ -119,6 +119,25 @@ export function printedNumber(problem: Item | undefined, rock: string, image: Me
   return label && /^[0-9]+[a-z'’′]?$/iu.test(label) ? label : undefined
 }
 
+// A sibling's publication cannot stand in for the selected climb.
+// Printed guide labels are bound by the owner, not inferred from filenames.
+export function markedView(item: Item, image: Slide) {
+  const holder = item.kind === 'BOULDER' || item.kind === 'CLIFF'
+  const depicts = (ids: string[]) => holder ? ids.length > 0 : ids.includes(item.id)
+  if (image.publication) return depicts(image.publication.routes.map(r => r.climbId))
+  if (image.kind === 'GUIDE_DRAWING') {
+    const link = item.view?.media?.find(m => m.id === image.id && m.sha256 === image.sha256)
+    return depicts(link?.problemIds ?? [])
+  }
+  return depicts(printedMembers(item,image))
+}
+
+export function originalFallback(item: Item, slides: Slide[]) {
+  if (!['BOULDER','CLIFF','PROBLEM','ROUTE','PITCH'].includes(item.kind)) return
+  if (slides.some(image => markedView(item,image))) return
+  return item.details.originals?.find(ref => ref.raster)
+}
+
 function standardPhotos(item: Item, failed: Set<string>): Slide[] {
   const ready = item.media.filter(m => m.status === 'READY' && hash(m.sha256) && !failed.has(m.sha256!)
     && (m.kind !== 'TOPO' || Boolean(m.publication && m.publication.imageSha256 === m.sha256 &&
@@ -181,12 +200,10 @@ function standardPhotos(item: Item, failed: Set<string>): Slide[] {
   }
   const priority = (m: Media) => {
     if (m.publication?.routes.some(r => r.climbId === item.id)) return cleaned.has(m.publication.photoSha256 ?? '') ? 0 : 1
-    if (m.publication?.routes.length) return 2
-    // Older boulders often list bare reference photos before their guide crops.
-    // Prefer a numbered view only when the owner binds it to this selection.
-    const ids = printedMembers(item,m)
-    if ((item.kind === 'BOULDER' && ids.length) || (item.kind === 'PROBLEM' && ids.includes(item.id))) return 3
-    return 4
+    if (m.publication?.routes.length && markedView(item,m)) return 2
+    if (markedView(item,m)) return 3
+    if (m.publication?.routes.length) return 4
+    return 5
   }
   // A holder can inherit a child's entire cleaned background sheet (including
   // adjacent rocks). Its own individual topos already cover those climbs.
