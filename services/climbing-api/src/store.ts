@@ -147,6 +147,10 @@ export class ClimbingStore{
    * person's edit always shows at once; an import shows within this, instead of every delivery rebuilding the
    * whole snapshot while someone pans the editor map. */
   static readonly SERVICE_STALENESS_MS=120_000;
+  /** Audiences someone asked for, latest last: the snapshots worth keeping current between requests. */
+  private readonly explorerUse=new Map<string,{visibilities:readonly Visibility[],includeArchived:EditorScope,usedAt:number}>();
+  private explorerRefresh:{scope:string;done:Promise<unknown>}|undefined;
+  static readonly WARM={scopes:3,quietMs:15_000,idleMs:7*24*3_600_000,busyAgeMs:80_000,busyUseMs:10*60_000} as const;
   constructor(private readonly pool:Pool){}
   async updateTrailSections(raw:unknown){
     const request=TrailUpdateSchema.parse(raw),client=await this.pool.connect();
@@ -382,6 +386,7 @@ export class ClimbingStore{
     // waiting for a shared build holds no connection: only the build does, so a burst cannot drain the pool.
     const sequence=(await this.pool.query('SELECT coalesce(max(sequence),0)::text sequence FROM climbing.changes')).rows[0].sequence as string;
     const scope=JSON.stringify([[...new Set(visibilities)].sort(),includeArchived]);
+    this.explorerUse.delete(scope);this.explorerUse.set(scope,{visibilities:[...visibilities],includeArchived,usedAt:Date.now()});
     let cached=this.explorerCache.get(scope);
     // A newer epoch waits for the existing build before checking visibility
     // and human changes again. Replacing a pending entry used to leave several
@@ -394,6 +399,10 @@ export class ClimbingStore{
       !(await this.pool.query(`SELECT EXISTS(SELECT 1 FROM climbing.changes WHERE sequence>$1::bigint AND sequence<=$2::bigint
         AND (actor NOT LIKE 'service:%' OR actor='service:rockdb-community')) human`,[cached.sequence,sequence])).rows[0].human)
       return cached.value;
+    // The background is already reading this audience's newer snapshot: check again with it instead of building another.
+    if(cached?.sequence!==sequence&&this.explorerRefresh?.scope===scope){
+      await this.explorerRefresh.done;return this.explorer(visibilities,includeArchived);
+    }
     if(cached?.sequence!==sequence){
       // Audience scopes stay separate, but only one snapshot is built at a
       // time across them. A failed build releases the queue for the next scope.
@@ -406,6 +415,39 @@ export class ClimbingStore{
       cached=entry;this.explorerCache.set(scope,cached);
     }
     try{return await cached.value;}catch(error){if(this.explorerCache.get(scope)===cached)this.explorerCache.delete(scope);throw error;}
+  }
+  /**
+   * Brings one recently used snapshot up to date before anybody asks for it, so a reader does not wait the several
+   * seconds a build takes. The snapshot being served stays in place until its successor is complete, and what a request
+   * may be served is still decided in `explorer`. Runs once changes have been quiet for a moment; during a long import,
+   * only for an audience in use, before its snapshot passes SERVICE_STALENESS_MS. Returns whether it built one.
+   */
+  async refreshExplorer(prepare?:(index:ClimbingExplorerIndex)=>Promise<unknown>):Promise<boolean>{
+    if(this.explorerRefresh)return false;
+    const warm=ClimbingStore.WARM,now=Date.now();
+    for(const [scope,use] of this.explorerUse)if(now-use.usedAt>warm.idleMs)this.explorerUse.delete(scope);
+    if(!this.explorerUse.size)return false;
+    const head=(await this.pool.query(`SELECT sequence::text sequence,(extract(epoch FROM clock_timestamp()-created_at)*1000)::float8 quiet_ms
+      FROM climbing.changes ORDER BY climbing.changes.sequence DESC LIMIT 1`)).rows[0] as {sequence:string;quiet_ms:number}|undefined;
+    if(!head||this.explorerRefresh)return false;
+    const due=[...this.explorerUse].reverse().slice(0,warm.scopes).find(([scope,use])=>{
+      const cached=this.explorerCache.get(scope);
+      if(!cached?.settled||cached.sequence===head.sequence)return false;
+      return head.quiet_ms>=warm.quietMs||now-cached.builtAt>=warm.busyAgeMs&&now-use.usedAt<=warm.busyUseMs;
+    });
+    if(!due)return false;
+    const [scope,use]=due,previous=this.explorerCache.get(scope),builtAt=Date.now();
+    const build=this.explorerBuild.then(()=>this.buildExplorer(use.visibilities,use.includeArchived));
+    this.explorerBuild=build.then(()=>undefined,()=>undefined);
+    const stored=build.then(async result=>{
+      await prepare?.(result.value).catch(()=>undefined);
+      // A request that could not use the previous snapshot may have replaced it meanwhile.
+      if(this.explorerCache.get(scope)===previous)
+        this.explorerCache.set(scope,{sequence:result.sequence,builtAt,settled:true,value:Promise.resolve(result.value)});
+    });
+    const refresh={scope,done:stored.catch(()=>undefined).finally(()=>{if(this.explorerRefresh===refresh)this.explorerRefresh=undefined;})};
+    this.explorerRefresh=refresh;
+    await stored;return true;
   }
   /** One authorized snapshot, read at the epoch its own transaction sees. */
   private async buildExplorer(visibilities:readonly Visibility[],includeArchived:EditorScope){
