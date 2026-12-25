@@ -33,7 +33,8 @@ export default function Explorer({ tool, ...ctx }: Context & { tool?: ExploreToo
     return () => observer.disconnect()
   }, [])
   const search = useRef<HTMLInputElement>(null)
-  const selected = params.get('selected')
+  // A search area is explored in its own tool and has no catalogue record to read underneath it.
+  const selected = tool?.page === 'area' ? null : params.get('selected')
   const q = params.get('q') ?? ''
   const [draft, setDraft] = useState(q)
   const searching = params.get('search') === '1'
@@ -119,7 +120,8 @@ export default function Explorer({ tool, ...ctx }: Context & { tool?: ExploreToo
     <div className="rx-body">
       {(mounted || !list) && <div className="rx-map-wrap" hidden={list}>
         <Suspense fallback={loading}><ExplorerMap ctx={ctx} query={query.toString()} selected={pin} active={active && !list}
-          choose={choose} focus={focus} onMap={setMap} pointConsumer={drawing.consume} /></Suspense>
+          choose={choose} focus={focus} onMap={setMap} pointConsumer={drawing.consume}
+          exploring={tool?.page === 'area' ? params.get('selected') : tool?.page === 'lead' ? params.get('lead') : null} /></Suspense>
         {drawing.overlay}
       </div>}
       {browse && <Results ctx={ctx} query={query} choose={choose} reset={reset} />}

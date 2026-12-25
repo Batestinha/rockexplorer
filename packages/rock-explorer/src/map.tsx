@@ -9,6 +9,7 @@ import { ExplorerPanelHost, ExplorerProvider } from '@topomare/rockexplorer'
 import { ExplorerMap as CatalogMap, mapText, readAppearance, missingAncestorIds, withMatchedAncestors, type ExplorerItemV1, type MapManifest } from '@rock/map'
 import { useRead, type Item, type PageData } from './records'
 import { LayerDialog, type LayerSelection } from './layers'
+import { ExplorationControls, ExplorationLayers, explorationHit } from './exploration'
 import { available, overlayChoices, cameraScope, openingCamera, extent, extendMapStyle, tileChoices, type Manifest } from './cartography'
 
 interface MapProps {
@@ -22,6 +23,8 @@ interface MapProps {
   onMap?: (map: LibreMap | undefined) => void
   /** Takes map clicks while a tool draws on the map. */
   pointConsumer?: ((point: [number, number], detail: { point: { x: number; y: number } }) => boolean) | undefined
+  /** The search area or lead whose tool is open, drawn as selected. */
+  exploring?: string | null | undefined
 }
 
 function bounds(map: LibreMap) {
@@ -35,7 +38,7 @@ function fit(map: LibreMap, items: Item[]) {
 }
 const empty: Item[] = []
 
-export default function ExplorerMap({ ctx, query, selected, active, choose, focus, onMap, pointConsumer }: MapProps) {
+export default function ExplorerMap({ ctx, query, selected, active, choose, focus, onMap, pointConsumer, exploring = null }: MapProps) {
   const { t, navigate } = ctx
   const manifest = useRead<Manifest & MapManifest>(ctx, '/v2/explorer/maps', { acrossRefresh: true })
   const sources = useMemo(() => manifest.data ? tileChoices(manifest.data) : [], [manifest.data])
@@ -121,6 +124,17 @@ export default function ExplorerMap({ ctx, query, selected, active, choose, focu
     }
   }, [map, active, relief, layers.terrain, augmentStyle])
   const showList = () => navigate('explore', { view: 'list', selected: null })
+  // A drawing in progress takes the tap first. Otherwise a search area or a lead under it opens as what it is: ground
+  // being explored, with its own tool, before the map looks for a place beneath.
+  const consume = useCallback((point: [number, number], detail: { point: { x: number; y: number } }) => {
+    if (pointConsumer) return pointConsumer(point, detail)
+    const hit = map && explorationHit(map, detail.point)
+    if (!hit) return false
+    if (hit.kind === 'cluster') map.easeTo({ center: point, zoom: Math.min(18, map.getZoom() + 2) })
+    else if (hit.kind === 'area') navigate('area', { selected: hit.id, draw: null, at: null, lead: null, search: null })
+    else navigate('lead', { lead: hit.id, selected: null, at: null, draw: null, search: null })
+    return true
+  }, [pointConsumer, map, navigate])
   const mayCreate = ctx.development && ctx.access.actions.includes('rockdev.location.create')
   // An empty map location is a selection too: its actions open tools at that point.
   const contextActions = useCallback((coordinate: [number, number]) => {
@@ -161,16 +175,20 @@ export default function ExplorerMap({ ctx, query, selected, active, choose, focu
           const next = box.map(n => n.toFixed(7)).join(',')
           setVisibleArea(old => old?.scope === scope && old.box === next ? old : {scope,box:next})
         }}
-        augmentStyle={augmentStyle} relief={relief} contextActions={contextActions} pointConsumer={pointConsumer}
+        augmentStyle={augmentStyle} relief={relief} contextActions={contextActions} pointConsumer={consume}
         toolbarExtension={<>
           <Button icon={<Focus size={18}/>} aria-label={t('Fit results','Enquadrar resultados')}
             disabled={!map || !extent(selected ? [selected] : items)} onClick={() => map && fit(map, selected ? [selected] : items)} />
           {relief && <Button icon={<Compass size={18}/>} aria-label={t('Reset orientation','Repor orientação')}
             onClick={() => map?.jumpTo({ pitch: 45, bearing: 0 })} />}
         </>}
-        layerExtension={(sources.length > 1 || options.length > 0) &&
-          <Button aria-haspopup="dialog" onClick={()=>setPicker(true)}>{t('More map sources','Mais fontes do mapa')}</Button>}
+        layerExtension={<>
+          <ExplorationControls ctx={ctx} />
+          {(sources.length > 1 || options.length > 0) &&
+            <Button aria-haspopup="dialog" onClick={()=>setPicker(true)}>{t('More map sources','Mais fontes do mapa')}</Button>}
+        </>}
       />
+      <ExplorationLayers ctx={ctx} map={map} active={active} box={viewport} selected={exploring} />
       <ExplorerPanelHost open={inspection} onClose={()=>dismiss(n=>n+1)} />
     </ExplorerProvider> : <LoadingIndicator label={t('Loading map…','A carregar o mapa…')} />}
     {moved && map && <Button className="rx-area" pill icon={<Search />} onClick={() => {

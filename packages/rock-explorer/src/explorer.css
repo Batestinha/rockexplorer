@@ -268,3 +268,6 @@
   /* Legend and layer panels would sit where corners are tapped; they return when the drawing ends. */
   .rx-map-wrap:has(> .rx-draw) :is(.rockdev-map-legend,.rockdev-map-key) { display:none }
 }
+.rx-exploration { display:grid; gap:2px; margin:0 0 8px }
+.rx-lead-key { position:absolute; z-index:2; left:50%; bottom:12px; transform:translateX(-50%); max-width:calc(100% - 24px); padding:4px 10px;
+  border-radius:999px; background:var(--ui-popover-bg, var(--ui-window-bg)); color:var(--ui-window-fg); font-size:var(--ui-text-caption); box-shadow:0 1px 4px rgb(0 0 0 / .25) }
