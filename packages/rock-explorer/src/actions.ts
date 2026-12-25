@@ -5,7 +5,7 @@ import type { ExploreToolPage } from '@rock/contract'
  * record; the list follows the record's kind and the user's effective RockDev grants, never the URL.
  */
 export interface ToolAction {
-  id: 'edit' | 'boundary' | 'child' | 'reposition' | 'photograph' | 'climb' | 'photos' | 'draw' | 'geometry' | 'searched' | 'complete' | 'bust'
+  id: 'edit' | 'boundary' | 'child' | 'reposition' | 'photograph' | 'climb' | 'photos' | 'draw' | 'geometry' | 'searched' | 'complete' | 'bust' | 'terrain'
   page: ExploreToolPage
   changes: Record<string, string | null>
   label: [english: string, portuguese: string]
@@ -25,7 +25,8 @@ const rocks = ['BOULDER', 'CLIFF']
 const climbs = ['PROBLEM', 'ROUTE', 'PITCH']
 const closed = ['BUSTED', 'ARCHIVED']
 
-export function contextualActions(item: ActionSubject, granted: (action: string) => boolean): ToolAction[] {
+/** `working` says the person works in RockDev at all: it opens the tools that only read, such as terrain. */
+export function contextualActions(item: ActionSubject, granted: (action: string) => boolean, working = false): ToolAction[] {
   const { id, kind } = item
   const at = { selected: id, at: null, draw: null, lead: null }
   const actions: ToolAction[] = []
@@ -42,6 +43,8 @@ export function contextualActions(item: ActionSubject, granted: (action: string)
     if (kind === 'BOULDER' && (granted('rockdev.photo.add') || granted('rockdev.topo.draw'))) add('photograph', 'photos', ['Photograph', 'Fotografar'])
     if (create) add('climb', 'add', kind === 'BOULDER' ? ['Add problem', 'Adicionar problema'] : ['Add route', 'Adicionar via'])
     if (kind === 'BOULDER' ? granted('rockdev.boulder.add') : curate) add('reposition', 'position', ['Reposition', 'Reposicionar'])
+    // Reading the ground needs no grant beyond working in RockDev: it changes nothing.
+    if (working) add('terrain', 'terrain', ['Terrain', 'Terreno'])
   } else if (climbs.includes(kind)) {
     if (curate) add('edit', 'edit', ['Edit', 'Editar'])
     const rock = item.rockId ?? (rocks.includes(item.parentKind ?? '') ? item.parentId : null)

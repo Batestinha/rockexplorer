@@ -17,7 +17,7 @@ import './explorer.css'
 
 const ExplorerMap = lazy(() => import('./map'))
 /** Tools that draw on the map keep it in view; the rest may cover it on a phone. */
-const canvasTools: readonly ExploreTool['page'][] = ['add', 'paths', 'area', 'lead', 'ground']
+const canvasTools: readonly ExploreTool['page'][] = ['add', 'paths', 'area', 'lead', 'ground', 'terrain']
 export default function Explorer({ tool, ...ctx }: Context & { tool?: ExploreTool | undefined }) {
   const { params, navigate, t, page } = ctx
   const list = params.get('view') === 'list'

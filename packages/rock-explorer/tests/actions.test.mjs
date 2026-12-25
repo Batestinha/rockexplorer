@@ -23,6 +23,10 @@ test('actions follow effective grants and a climber gets none',()=>{
     assert.deepEqual(ids({id:'x',kind},none),[])
   const draw=action=>action==='rockdev.topo.draw'
   assert.deepEqual(ids({id:'b',kind:'BOULDER'},draw),['draw','photograph'])
+  // Someone who works in RockDev without any editing grant can still read the terrain of a boulder or a cliff.
+  assert.deepEqual(contextualActions({id:'b',kind:'BOULDER'},none,true).map(a=>[a.id,a.page,a.changes.selected]),[['terrain','terrain','b']])
+  assert.deepEqual(contextualActions({id:'c',kind:'CLIFF'},all,true).map(a=>a.id),['edit','draw','climb','reposition','terrain'])
+  assert.deepEqual(contextualActions({id:'s',kind:'SECTOR'},none,true),[])
   const photos=action=>action==='rockdev.photo.add'
   assert.deepEqual(ids({id:'p',kind:'PROBLEM',parentId:'b',parentKind:'BOULDER'},photos),['photos'])
 })

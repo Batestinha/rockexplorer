@@ -144,6 +144,7 @@ export default function ExplorerMap({ ctx, query, selected, active, choose, focu
       ...(mayCreate ? [{ label: t('Add place here','Adicionar local aqui'), run: () => navigate('add', { at, selected: null }) }] : []),
       ...(mayCreate ? [{ label: t('Report lead here','Comunicar pista aqui'), run: () => navigate('lead', { at, lead: null, selected: null, reported: null }) }] : []),
       ...(ctx.access.development ? [{ label: t('Draw an area here','Desenhar uma área aqui'), run: () => navigate('ground', { at, lead: null, selected: null, draw: null }) }] : []),
+      ...(ctx.access.development ? [{ label: t('Terrain here','Terreno aqui'), run: () => navigate('terrain', { at, u: null, lead: null, selected: null, draw: null }) }] : []),
       // A mark is nothing but a position kept in view and in the link: something to come back to, or to send someone.
       { label: t('Mark location','Marcar localização'), run: () => navigate('explore', { mark: at }, true) }
     ]
