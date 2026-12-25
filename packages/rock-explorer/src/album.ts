@@ -124,15 +124,24 @@ export function printedMembers(holder: Item | undefined, image: Media) {
   if (!holder || !printedPhoto(image)) return []
   const links=holder.view?.media?.filter(m=>m.id===image.id && m.sha256===image.sha256)
   const ids=links?.length===1 && links[0].problemIds
-  return ids && ids.length<=32 && new Set(ids).size===ids.length ? ids : []
+  return ids && ids.length<=64 && new Set(ids).size===ids.length ? ids : []
 }
 
-export function printedNumber(problem: Item | undefined, rock: string, image: Media) {
-  if (!problem || problem.kind!=='PROBLEM' || problem.parentId!==rock ||
-      !printedMembers(problem,image).includes(problem.id) ||
+export function printedNumber(problem: Item | undefined, parent: string, image: Media, holder?: Item) {
+  if (!problem || !['PROBLEM','ROUTE'].includes(problem.kind) ||
       problem.details.verification?.unverified.some(m=>m.field==='printedLabel')) return
+  const ids=printedMembers(problem,image)
+  if (!ids.includes(problem.id)) return
+  if (problem.parentId!==parent) {
+    // A panorama can span sectors. Both authorized views must carry the
+    // same ordered bindings, including the selected climb, for this photo.
+    if (!holder || !['SECTOR','ROUTE','PROBLEM'].includes(holder.kind)) return
+    if (holder.kind==='SECTOR' ? holder.id!==parent : holder.parentId!==parent || !ids.includes(holder.id)) return
+    const peers=printedMembers(holder,image)
+    if (peers.length!==ids.length || !peers.every((id,i)=>id===ids[i])) return
+  }
   const label=problem.view?.record?.printedLabel
-  return label && /^[0-9]+[a-z'’′″]?$/iu.test(label) ? label : undefined
+  return label && /^(?:[0-9]+[a-z'’′″]?|[a-z])$/iu.test(label) ? label : undefined
 }
 
 // A sibling's publication cannot stand in for the selected climb.

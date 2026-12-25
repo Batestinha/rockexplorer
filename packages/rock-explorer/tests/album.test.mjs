@@ -269,3 +269,20 @@ test('joined maps use one page numbering system and fall back to both originals'
   delete right.source.printedPage
   assert.deepEqual(photos(place).map(m=>m.pages),[[4,5]])
 })
+
+test('sector panoramas bind numbered routes and lettered problems across views',()=>{
+  const image={...original,id:'guide-photo:'+raw}
+  const itemFor=(id,kind,printedLabel,problemIds,parentId)=>({...item,id,kind,parentId,
+    view:{record:{printedLabel},media:[{id:image.id,sha256:raw,problemIds}]},media:[image]})
+  const ids=Array.from({length:48},(_,i)=>String(42+i))
+  const sector=itemFor('sport','SECTOR',null,ids)
+  const route=itemFor('89','ROUTE','89',ids,'sport')
+  const trad=itemFor('66','ROUTE','66',ids,'trad')
+  assert.equal(printedNumber(route,'sport',image),'89')
+  assert.equal(printedNumber(trad,'sport',image),undefined)
+  assert.equal(printedNumber(trad,'sport',image,sector),'66')
+  assert.equal(printedNumber(trad,'sport',image,route),'66')
+  assert.equal(printedNumber(trad,'sport',image,itemFor('sport','SECTOR',null,ids.slice(0,40))),undefined)
+  assert.equal(printedNumber(itemFor('a','PROBLEM','A',['a'],'blocks'),'blocks',image),'A')
+  assert.deepEqual(printedMembers(itemFor('a','SECTOR',null,Array.from({length:65},(_,i)=>String(i))),image),[])
+})
