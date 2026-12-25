@@ -1,0 +1,18 @@
+[Unit]
+Description=RockExplorer delivery of reviewed RockDB guide entries
+After=docker.service
+Requires=docker.service
+RequiresMountsFor=@DELIVERY_ROOT@
+StartLimitIntervalSec=600
+StartLimitBurst=2
+
+[Service]
+Type=simple
+Restart=on-failure
+RestartSec=60
+TimeoutStopSec=85
+ExecStart=/usr/bin/docker run --rm --init --name topomare-rockexplorer-reader-delivery --pull=never --read-only --memory=2000m --memory-swap=2000m --cpus=1.8 --cpu-shares=256 --cgroup-parent @OWNER_SLICE@ --pids-limit=90 --cap-drop=ALL --security-opt apparmor=@OWNER_PROFILE@ --security-opt no-new-privileges --user @OWNER_UID@:@OWNER_GID@ --network @DATABASE_NETWORK@ --network @PROVIDERS_NETWORK@ -w /workspace -v @DELIVERY_ROOT@/channel:/channel -v @DELIVERY_ROOT@/owner.mjs:/workspace/reader-owner.mjs:ro -v @DELIVERY_ROOT@/index.json:/index.json:ro -v @OWNER_SECRETS@/api-database-url:/run/secrets/api-database-url:ro -v @OWNER_SECRETS@/platform-token:/run/secrets/platform-token:ro -e CLIMBING_PLATFORM_ORIGIN=@PLATFORM_ORIGIN@ -e INDEX_SHA=@INDEX_SHA256@ --entrypoint node @OWNER_IMAGE_BY_DIGEST@ --max-old-space-size=1500 reader-owner.mjs
+ExecStop=/usr/bin/docker stop -t 70 topomare-rockexplorer-reader-delivery
+
+[Install]
+WantedBy=multi-user.target
