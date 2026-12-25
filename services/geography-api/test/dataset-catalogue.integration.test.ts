@@ -1,6 +1,7 @@
 import {randomUUID,createHash} from 'node:crypto';
 import {existsSync,mkdirSync,mkdtempSync,readFileSync,readdirSync,rmSync,symlinkSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
+import {gzipSync} from 'node:zlib';
 import {join,resolve} from 'node:path';
 import pg from 'pg';
 import {afterAll,beforeAll,describe,expect,it} from 'vitest';
@@ -179,6 +180,37 @@ describe.skipIf(!url)('dataset catalogue',()=>{
     const rest=await service.editionFeatures(mapped,first.next!,2);
     expect(rest.features.map(feature=>feature.sourceKey)).toEqual(['prado-1']);expect(rest.next).toBeNull();
   });
+  // For the services that schedule detection on this catalogue: the answers of the operations they call, for every
+  // installed region, written to a file they replay in their own tests. Made only when a path is given.
+  it.skipIf(!process.env.GEOGRAPHY_RECORDING)('records what a detection schedule reads, for the consumers’ tests',async()=>{
+    const answers:Record<string,unknown>={},keep=(operation:string,args:unknown[],answer:unknown)=>{answers[JSON.stringify([operation,args])]=answer;return answer;};
+    const regions=keep('catalogue.regions',[],await service.regions()) as Awaited<ReturnType<typeof service.regions>>;
+    for(const region of regions.regions){
+      const {datasets}=keep('catalogue.datasets',[region.id],await service.datasets(region.id)) as Awaited<ReturnType<typeof service.datasets>>;
+      for(const dataset of datasets){
+        const edition=dataset.edition;
+        if(!edition||edition.format==='PROVIDER'||!dataset.detectors.length)continue;
+        if(edition.capabilities.includes('ELEVATION')){
+          const cells:string[]=[];
+          for(let after:number|null=0;after!==null;){
+            const page=keep('catalogue.edition.cells',[edition.editionId,after,2000],await service.editionCells(edition.editionId,after,2000)) as Awaited<ReturnType<typeof service.editionCells>>;
+            cells.push(...page.cells.map(cell=>cell.key));after=page.next;
+          }
+          // The resolution a schedule asks for: the data's own, unless a cell would not fit one window at that.
+          const side=region.grid.cellSizeMetres+2*region.grid.overlapMetres,resolution=Math.max(edition.resolutionMetres??1,Math.ceil(side/1090*100)/100,0.1);
+          for(const key of cells)keep('catalogue.edition.elevation',[edition.editionId,key,resolution],await service.editionElevation(edition.editionId,key,resolution));
+        }else if(['POINT_FEATURES','LINE_FEATURES','AREA_FEATURES','LEAD_IMPORT'].some(capability=>edition.capabilities.includes(capability as never))){
+          for(let after:number|null=-1;after!==null;){
+            const page=keep('catalogue.edition.features',[edition.editionId,after,500],await service.editionFeatures(edition.editionId,after,500)) as Awaited<ReturnType<typeof service.editionFeatures>>;
+            after=page.next;
+          }
+        }
+      }
+    }
+    expect(Object.keys(answers).some(key=>key.includes('catalogue.edition.elevation'))).toBe(true);
+    writeFileSync(process.env.GEOGRAPHY_RECORDING!,gzipSync(Buffer.from(JSON.stringify({contract:'topomare.geography.recording.v1',answers}))));
+  });
+
   it('registers an uploaded dataset step by step, refusing a wrong coordinate system and a stale edit',async()=>{
     const group=randomUUID(),[e,n]=spainOrigin;
     const outline=(x:number,y:number,size:number):[number,number][]=>[[e+x,n+y],[e+x,n+y+size],[e+x+size,n+y+size],[e+x+size,n+y],[e+x,n+y]];
