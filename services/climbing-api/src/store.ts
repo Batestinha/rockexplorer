@@ -46,6 +46,7 @@ import {DiscoveryOriginsRequestSchema} from '../../../dist/climbing/discovery-pr
 import {isClimbingPlaceKind} from '../../../dist/climbing/place-domain.js';
 import {consumeSearchAreas} from '../../../dist/climbing/search-area-consumption.js';
 import {recordSearchAreaDiscoveries,reopenFirstFind} from '../../../dist/climbing/search-area-exploration.js';
+import {withoutExploration} from './assembler-reader.js';
 import {placeCreationRecord} from '../../../dist/climbing/place-command.js';
 import {AccessCommandSchema,type AccessCommand} from '../../../dist/climbing/access-command.js';
 import {reduceAccessCommand} from '../../../dist/climbing/access-state.js';
@@ -805,7 +806,8 @@ export class ClimbingStore{
       // Off by default: the list as before. On, it also names aliases of records the source no longer holds (retained-aliases.ts).
       const result={sourceId,aliases:snapshotRetainedAliasesOn()?[...listed,...retainedSourceAliases(states,aliases,selected,sourceId)]:listed,
         boundaryRecords,
-        records:[...selected].flatMap(id=>{const s=states.get(id);return s?[{...s,
+        // The assembler reads the record model it was built with: search areas go out without exploration details.
+        records:[...selected].flatMap(id=>{const found=states.get(id),s=found&&withoutExploration(found);return s?[{...s,
           independent:s.createdByHuman||Object.keys(s.corrections).length>0||s.contributions.some(c=>!c.withdrawn&&!isClimbSourceContribution(c.key,sourceId,c.fields))}]:[];}),heads,
         imports:(()=>{
           // One record map for every import (it was rebuilt per UPSERT head: 51 × 7,898 entries for one source).

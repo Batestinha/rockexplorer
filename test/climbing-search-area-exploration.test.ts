@@ -4,6 +4,7 @@ import {newHumanRecord,ClimbingCommandBatchSchema,CoreConflict,type RecordState}
 import {applyPlaceCommand} from '../src/climbing/place-command-state.js';
 import {consumeSearchAreas} from '../src/climbing/search-area-consumption.js';
 import {applyExploration,areaSquareMetres,explorationSummary,recordSearchAreaDiscoveries,reopenFirstFind,searchAreaOpen,searchedCoverage} from '../src/climbing/search-area-exploration.js';
+import {withoutExploration} from '../services/climbing-api/src/assembler-reader.js';
 import {SearchAreaDetailsSchema,type SearchedGeometry,type SearchedPatch} from '../src/climbing/place-domain.js';
 
 // A square of 0.004 degrees at the equator with a hole in the middle quarter of its width.
@@ -144,5 +145,19 @@ describe('progressive exploration of a search area',()=>{
     // A new find in the reopened area is one more discovery.
     const more=recordSearchAreaDiscoveries(new Map([['search',reopened],...places]),new Map([['c',newHumanRecord(record('c','BOULDER'))]]),'create-c',time).get('search')!;
     expect(explorationSummary(more.record)).toMatchObject({state:'OPEN',discoveries:3});
+  });
+  it('hands a reader of the earlier record model a search area without exploration details and everything else untouched',()=>{
+    const search=area(),place=newHumanRecord(record('a','BOULDER'));
+    expect(withoutExploration(search)).toBe(search);expect(withoutExploration(place)).toBe(place);
+    const found=recordSearchAreaDiscoveries(new Map([['search',search]]),new Map([['a',place]]),'create-a',time).get('search')!;
+    const searched=explore(found,{type:'SEARCHED',patchId:uuid(7),geometry:polygon(...box(0,0,0.001,0.001)),searchedAt:null});
+    expect(searched.record.searchArea?.exploration?.searched).toHaveLength(1);
+    const plain=withoutExploration(searched);
+    expect(plain.record.searchArea).toEqual({target:'BOULDER'});expect(plain.corrections.searchArea).toEqual({target:'BOULDER'});
+    expect(JSON.stringify(plain)).not.toContain('exploration');
+    expect({...plain,record:{...plain.record,searchArea:undefined},corrections:{...plain.corrections,searchArea:undefined}})
+      .toEqual({...searched,record:{...searched.record,searchArea:undefined},corrections:{...searched.corrections,searchArea:undefined}});
+    // The stored state is not changed by presenting it.
+    expect(searched.record.searchArea?.exploration?.discoveries).toHaveLength(1);
   });
 });
