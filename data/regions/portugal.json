@@ -55,7 +55,14 @@
    "kind": "POINT_CLOUD",
    "configuration": {
     "nativeCrs": "EPSG:3763",
-    "acquisition": "rockdev.dgt-acquisition-agent"
+    "acquisition": "rockdev.dgt-acquisition-agent",
+    "scanner": {
+     "contract": "rockdev.national-scanning.v1",
+     "acquisitionCellMetres": 8000,
+     "territory": "MAINLAND",
+     "surveyName": "mainland Portugal",
+     "boundary": "DGT_REVIEWED_MAINLAND"
+    }
    },
    "rights": {
     "licence": "CC BY 4.0",
