@@ -108,8 +108,8 @@ export class DatasetCatalogueService{
       regions:rows.map(row=>{
         const configuration=RegionalConfigurationSchema.parse(row.configuration);
         return {id:row.region_id,revision:row.revision,state:row.state,title:configuration.title,countryCodes:configuration.countryCodes,coverage:configuration.coverage,bounds:boundsOf(configuration),
-          grid:configuration.grid,coordinateSystems:configuration.coordinateSystems.map(system=>({id:system.id,name:system.name})),vertical:configuration.transformation.vertical,
-          detectors:configuration.detectors.map(entry=>({key:entry.key,enabled:entry.enabled})),providers:configuration.providers.map(provider=>({key:provider.key,title:provider.title,kind:provider.kind,integration:provider.integration,configuration:provider.configuration})),
+          grid:configuration.grid,coordinateSystems:configuration.coordinateSystems,vertical:configuration.transformation.vertical,
+          detectors:configuration.detectors.map(entry=>({key:entry.key,enabled:entry.enabled,settings:entry.settings})),providers:configuration.providers.map(provider=>({key:provider.key,title:provider.title,kind:provider.kind,integration:provider.integration,configuration:provider.configuration})),
           attribution:configuration.attribution,datasets:Number(row.datasets),editions:Number(row.editions),activatedAt:row.activated_at.toISOString()};
       })};
   }
