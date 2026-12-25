@@ -21,6 +21,8 @@ export interface Entry {
   verification?: Verification
   printedLabel?: string
   located?: boolean
+  /** Development stage or discovery outcome, when the catalog publishes it. */
+  lifecycle?: string
 }
 export interface Media {
   id: string
@@ -217,9 +219,18 @@ export function unlocated(item: Item) {
 }
 
 // Bind each response to the full request. A cancelled or slow read can never replace a newer selection.
-export function useRead<T>(ctx: Context, path: string | null, options?: { retainWhileLoading: string }) {
+export interface ReadOptions {
+  /** A presentation scope within which a previous result may stay on screen while the next one loads. */
+  retainWhileLoading?: string
+  /**
+   * Keep the previous result of the same request on screen while a refresh (a saved edit, a reconnect) reloads it, and keep
+   * its identity when the reload returns the same content. A tool beside the map must not blank the map or the record.
+   */
+  acrossRefresh?: boolean
+}
+export function useRead<T>(ctx: Context, path: string | null, options?: ReadOptions) {
   const [stamp, setStamp] = useState(0)
-  const [result, setResult] = useState<{ key: string; scope: string; data?: T; failed?: boolean }>()
+  const [result, setResult] = useState<{ key: string; scope: string; identity: string; path: string; data?: T; text?: string; failed?: boolean }>()
   // The host keeps Explorer mounted while an editor, logbook or offline view is
   // open. Invalidate in-flight reads as well as already displayed records.
   useEffect(() => {
@@ -231,19 +242,29 @@ export function useRead<T>(ctx: Context, path: string | null, options?: { retain
   useEffect(() => { request.current = ctx.request }, [ctx.request])
   // Only an explicit presentation scope may reuse a previous result. A refresh
   // or a grant change invalidates both the data and any pending request.
-  const scope = JSON.stringify([ctx.access.user.id, ctx.access.actions, ctx.access.development, stamp, options?.retainWhileLoading])
+  const identity = JSON.stringify([ctx.access.user.id, ctx.access.actions, ctx.access.development, options?.retainWhileLoading])
+  const scope = JSON.stringify([identity, stamp])
   const key = JSON.stringify([scope, path])
+  const keep = options?.acrossRefresh === true
   useEffect(() => {
     if (!path || ctx.page !== 'explore' || result?.key === key) return
     const controller = new AbortController()
     request.current<T>(path, { signal: controller.signal }).then(
-      data => { if (!controller.signal.aborted) setResult({ key, scope, data }) },
-      () => { if (!controller.signal.aborted) setResult({ key, scope, failed: true }) }
+      data => {
+        if (controller.signal.aborted) return
+        const text = keep ? JSON.stringify(data) : undefined
+        setResult(old => ({ key, scope, identity, path, text,
+          data: keep && old && old.path === path && old.identity === identity && old.text === text && old.data !== undefined ? old.data : data }))
+      },
+      () => { if (!controller.signal.aborted) setResult({ key, scope, identity, path, failed: true }) }
     )
     return () => controller.abort()
-  }, [path, key, scope, ctx.page, result?.key])
+  }, [path, key, scope, identity, keep, ctx.page, result?.key])
   const current = result?.key === key ? result : undefined
   const loading = Boolean(path && !current)
-  const pendingData = loading && options && result?.scope === scope ? result.data : undefined
+  const stale = loading && result && !result.failed && (
+    (options?.retainWhileLoading !== undefined && result.scope === scope) ||
+    (keep && result.identity === identity && (result.path === path || options?.retainWhileLoading !== undefined)))
+  const pendingData = stale ? result.data : undefined
   return { data: current ? current.data : pendingData, loading, failed: current?.failed, retry: () => setStamp(n => n + 1) }
 }

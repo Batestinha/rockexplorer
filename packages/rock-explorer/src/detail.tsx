@@ -1,6 +1,7 @@
 import { browsePath } from './visibility'
-import { Alert, Button } from '@topomare/ui'
-import { BookOpen, BookPlus, BookmarkPlus, MapPinned, Pencil, PenTool } from 'lucide-react'
+import { ActionMenu, Alert, Button } from '@topomare/ui'
+import { BookOpen, BookPlus, BookmarkPlus, Camera, CircleCheck, CircleSlash, Ellipsis, Footprints, MapPinned, Move, Pencil, PenTool, Plus, Route as PathIcon, Spline } from 'lucide-react'
+import { contextualActions, type ToolAction } from './actions'
 import type { Context } from '@rock/contract'
 import { grade, isClimb, label, marked, unlocated, useRead, type Item, type PageData } from './records'
 import { Gallery } from './gallery'
@@ -73,10 +74,20 @@ function Facts({ ctx, item }: { ctx: Context; item: Item }) {
   </>
 }
 
+const toolIcons: Record<ToolAction['id'], typeof Pencil> = {
+  edit: Pencil, boundary: Spline, child: Plus, reposition: Move, photograph: Camera, climb: Plus, photos: Camera,
+  draw: PenTool, geometry: PathIcon, searched: Footprints, complete: CircleCheck, bust: CircleSlash
+}
+
 export function Detail({ ctx, item, showMap }: { ctx: Context; item: Item; showMap?: () => void }) {
   const { t, navigate, access, development } = ctx
   const { id, kind, details, view } = item
   const may = (key: string) => development && access.actions.includes(key)
+  const owner = view?.ancestors.at(-1)
+  const tools = contextualActions({ id, kind, parentId: item.parentId, lifecycle: item.lifecycle,
+    rockId: details.climb?.rockId, parentKind: owner?.id === item.parentId ? owner?.kind : undefined }, may)
+  // The first two stay one tap away; the rest follow in the menu so a narrow pane never wraps into a wall of buttons.
+  const direct = tools.length > 3 ? 2 : 3
   // The compact child summaries lack problem counts. Resolve all boulders
   // together and preserve the owner's order, labels and non-boulder entries.
   const checkChildren = !access.development && view?.children.some(c => c.kind === 'BOULDER')
@@ -101,9 +112,11 @@ export function Detail({ ctx, item, showMap }: { ctx: Context; item: Item; showM
       {isClimb(kind) && <Button variant="primary" icon={<BookPlus />} onClick={() => navigate('log',{selected:id})}>{t('Log ascent','Registar ascensão')}</Button>}
       {showMap && <Button icon={<MapPinned />} onClick={showMap}>{t('Show on map','Ver no mapa')}</Button>}
       <Button icon={<BookmarkPlus />} onClick={() => navigate('collections',{selected:id})}>{t('Save','Guardar')}</Button>
-      {may('rockdev.curate') && <Button icon={<Pencil />} onClick={() => navigate('edit',{selected:id})}>{t('Edit','Editar')}</Button>}
-      {may('rockdev.topo.draw') && ['BOULDER','CLIFF'].includes(kind) && <Button icon={<PenTool />}
-        onClick={() => navigate('draw',{selected:id})}>{t('Draw topo','Desenhar croqui')}</Button>}
+      {tools.slice(0, direct).map(action => { const Icon = toolIcons[action.id]; return <Button key={action.id} icon={<Icon />}
+        data-tool-action={action.id} onClick={() => navigate(action.page, action.changes)}>{t(...action.label)}</Button> })}
+      {tools.length > direct && <ActionMenu placement="bottomRight" actions={tools.slice(direct).map(action => { const Icon = toolIcons[action.id]; return {
+        key: action.id, label: t(...action.label), icon: <Icon size={16} />, danger: action.id === 'bust', onClick: () => navigate(action.page, action.changes)
+      } })}><Button icon={<Ellipsis />} aria-label={t('More actions','Mais ações')} aria-haspopup="menu" /></ActionMenu>}
     </div>
     {['REGION','AREA','SECTOR'].includes(kind) && asksForClimbs(filters(ctx.params)) && ctx.params.get('within') !== id &&
       <Button onClick={() => navigate('explore',{within:id,show:'climbs',selected:null,view:'list',offset:null})}>{t('Show matching climbs here','Mostrar escaladas correspondentes')}</Button>}

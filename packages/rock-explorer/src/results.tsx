@@ -40,7 +40,7 @@ export function Results({ ctx, query, choose, reset }: {
   const { t, navigate, params } = ctx
   const { opening, climbs, sectors, limit, request } = listing(params, query)
   const path = browsePath('items', request, ctx.access)
-  const result = useRead<PageData>(ctx,path)
+  const result = useRead<PageData>(ctx,path,{ acrossRefresh: true })
   const data = result.data
   const last = !!data && data.offset + data.items.length >= data.total
   // Climbs nobody has placed belong to no region. The opening list says so rather than hiding them.

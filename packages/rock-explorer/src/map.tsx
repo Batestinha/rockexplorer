@@ -33,7 +33,7 @@ const empty: Item[] = []
 
 export default function ExplorerMap({ ctx, query, selected, active, choose, focus }: MapProps) {
   const { t, navigate } = ctx
-  const manifest = useRead<Manifest & MapManifest>(ctx, '/v2/explorer/maps')
+  const manifest = useRead<Manifest & MapManifest>(ctx, '/v2/explorer/maps', { acrossRefresh: true })
   const sources = useMemo(() => manifest.data ? tileChoices(manifest.data) : [], [manifest.data])
   const options = useMemo(() => manifest.data ? overlayChoices(manifest.data) : [], [manifest.data])
   const [layers, setLayers] = useState<LayerSelection>({ base: '', terrain: '', relief: false, overlays: [] })
@@ -69,7 +69,7 @@ export default function ExplorerMap({ ctx, query, selected, active, choose, focu
   // page so pins and outlines can reproject together until its replacement arrives.
   const path = active && tile && (viewport || global) ? browsePath('map', search, ctx.access) : null
   const places = useRead<PageData>(ctx, path, {
-    retainWhileLoading: JSON.stringify([scope, manifest.data?.revision, query])
+    retainWhileLoading: JSON.stringify([scope, manifest.data?.revision, query]), acrossRefresh: true
   })
   const items = places.data?.items ?? empty
   // A filtered climb may have no point of its own. Include only its ancestors
@@ -116,6 +116,16 @@ export default function ExplorerMap({ ctx, query, selected, active, choose, focu
     }
   }, [map, active, relief, layers.terrain, augmentStyle])
   const showList = () => navigate('explore', { view: 'list', selected: null })
+  const mayCreate = ctx.development && ctx.access.actions.includes('rockdev.location.create')
+  // An empty map location is a selection too: its actions open tools at that point.
+  const contextActions = useCallback((coordinate: [number, number]) => {
+    if (!ctx.development) return []
+    const at = coordinate.map(n => n.toFixed(7)).join(',')
+    return [
+      ...(mayCreate ? [{ label: t('Add place here','Adicionar local aqui'), run: () => navigate('add', { at, selected: null }) }] : []),
+      { label: t('Report lead here','Comunicar pista aqui'), run: () => navigate('lead', { at, lead: null, selected: null }) }
+    ]
+  }, [ctx.development, mayCreate, navigate, t])
   if (manifest.failed || (manifest.data && !tile)) {
     return <AdwaitaStatusPage icon={<MapPinOff />} title={t('Map unavailable','Mapa indisponível')}
       action={<div className="rx-actions">
@@ -146,7 +156,7 @@ export default function ExplorerMap({ ctx, query, selected, active, choose, focu
           const next = box.map(n => n.toFixed(7)).join(',')
           setVisibleArea(old => old?.scope === scope && old.box === next ? old : {scope,box:next})
         }}
-        augmentStyle={augmentStyle} relief={relief}
+        augmentStyle={augmentStyle} relief={relief} contextActions={contextActions}
         toolbarExtension={<>
           <Button icon={<Focus size={18}/>} aria-label={t('Fit results','Enquadrar resultados')}
             disabled={!map || !extent(selected ? [selected] : items)} onClick={() => map && fit(map, selected ? [selected] : items)} />
