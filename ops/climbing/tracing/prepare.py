@@ -56,9 +56,20 @@ def prepare(raw,draft,inspection,root):
         require(not np.any(stencil & remove),'overlapping source markings')
         stencil|=remove
         stroke=np.zeros_like(area)
-        cv.polylines(stroke,[np.array(pts,np.int32)],False,255,max(3,round(min(w,h)*.008)),cv.LINE_AA)
+        # Each pair is an observed dash. The gap between pairs has no ink.
+        weight=max(3,round(min(w,h)*.008))
+        for start,end in zip(pts[::2],pts[1::2],strict=True):
+            delta=np.subtract(end,start)
+            length=np.linalg.norm(delta)
+            require(length>weight+3,'short dash')
+            # Keep rounded caps and the renderer outline inside the original extent.
+            inset=delta*(weight*.5+1)/length
+            cv.line(stroke,np.rint(start+inset).astype(int),np.rint(end-inset).astype(int),255,weight,cv.LINE_AA)
+        for end,start in zip(pts[1:-1:2],pts[2::2],strict=True):
+            x,y=np.rint(np.mean([end,start],axis=0)).astype(int)
+            require(not np.any(stroke[y-2:y+3,x-2:x+3]),'dash gap too narrow')
         masks.append(stroke)
-        records.append(dict(climbId=claim['id'],kind=claim['kind'],points=pts,printed=item['printed']))
+        records.append(dict(climbId=claim['id'],kind=claim['kind'],points=pts,style='source-dashes',printed=item['printed']))
     require(np.count_nonzero(stencil)<h*w*.09,'large erase region')
     background=cv.inpaint(frame,stencil,3,cv.INPAINT_TELEA)
     require(np.array_equal(background[stencil==0],frame[stencil==0]),'unexpected pixel change')

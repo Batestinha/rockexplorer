@@ -37,6 +37,12 @@ const decoded=await sharp(image).ensureAlpha().raw().toBuffer()
 const placements=placeRouteLabels(labels,width,height)
 const routes=ordered.map(({line,number},i)=>{
   const mask=read(line.index+'.mask')
+  assert.equal(line.style,'source-dashes')
+  for(let j=1;j<line.points.length-1;j+=2){
+    const [x,y]=line.points[j].map((v,c)=>Math.round((v+line.points[j+1][c])/2))
+    const offset=4*(y*width+x)
+    assert.ok(color.every((_,c)=>Math.abs(decoded[offset+c]-data[offset+c])<24),'gap painted over')
+  }
   let inkPixels=0,expected=0,glyph=0
   const {x,y,size}=placements[i]
   for(let p=0;p<mask.length;p++){

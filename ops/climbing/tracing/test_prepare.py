@@ -27,4 +27,8 @@ class PrepareTest(unittest.TestCase):
             prepare(raw,d,i,out)
             self.assertTrue((out/'revision.json').exists())
             self.assertEqual(len((out/'0.mask').read_bytes()),460*550)
+            mask=np.fromfile(out/'0.mask',np.uint8).reshape(460,550)
+            for y in range(60,400,38):
+                self.assertEqual(mask[y+10,100],255)
+                self.assertEqual(mask[y+30,100],0)
             with self.assertRaises(FileExistsError):prepare(raw,d,i,out)

@@ -44,8 +44,15 @@ try{
  for(const line of lines){
    const route=p.routes.find(r=>r.climbId===line.climbId)
    assert.ok(route.labelDrawn && route.inkPixels>20 && route.color==='#ff00e3')
-   for(const [x,y] of line.points){
+   assert.equal(line.style,'source-dashes')
+   for(let j=0;j<line.points.length;j+=2){
+     const [x,y]=line.points[j].map((v,c)=>Math.round((v+line.points[j+1][c])/2))
      const k=3*(y*width+x)
+     if(j>0){
+       const [a,b]=line.points[j].map((v,c)=>Math.round((v+line.points[j-1][c])/2))
+       const gap=3*(b*width+a)
+       assert.ok(pixels[gap]<180 || pixels[gap+1]>70 || pixels[gap+2]<150,'joined dashes')
+     }
      assert.ok(pixels[k]>225 && pixels[k+1]<30 && pixels[k+2]>196,'lost line')
    }
  }

@@ -54,6 +54,20 @@ try{
  assert.equal(asset.sha256,p.imageSha256)
  assert.equal(asset.mimeType,'image/jpeg')
  assert.equal(asset.byteSize,read('/review/render.jpg').length)
+ // A change in stroke style may only supersede this exact approved revision.
+ const prior=plan.previous ? receipt('previous.json',plan.previous) : null
+ if(prior){
+   const old=TopoPublicationV2Schema.parse(prior.candidate)
+   assert.equal(old.originalSha256,p.originalSha256)
+   assert.equal(old.viewId,p.viewId)
+   assert.equal(old.photoSha256,p.photoSha256)
+   assert.equal(old.preparationEvidenceId,p.preparationEvidenceId)
+   assert.notEqual(old.imageSha256,p.imageSha256)
+   assert.notEqual(old.revisionId,p.revisionId)
+   assert.deepEqual(old.expectedClimbIds,p.expectedClimbIds)
+   assert.deepEqual(prior.evidence.review,review)
+   assert.deepEqual(old.routes.map(r=>[r.climbId,r.number,r.kind]),p.routes.map(r=>[r.climbId,r.number,r.kind]))
+ }
  const ids=source.climbs.map(c=>c.id)
  assert.deepEqual(p.expectedClimbIds,ids)
  assert.equal(lines.length,ids.length)
@@ -71,7 +85,7 @@ try{
    check(visible(r)&&r.kind===claim.kind&&r.kind==='PROBLEM'&&r.parentId===rock.id&&
      r.climb.rockId===rock.id&&r.climb.sectorId===rock.parentId,'placement')
    assert.equal(r.name,claim.name)
-   assert.equal(r.revision,claim.revision)
+   assert.equal(r.revision,claim.revision+(prior?1:0))
    assert.equal(r.printedLabel,claim.label)
    assert.equal(lines.find(l=>l.climbId===r.id).printed,claim.label)
    assert.equal(review.lines.find(l=>l.id===r.id).printed,claim.label)
@@ -80,13 +94,25 @@ try{
      !state.reviewHold&&!state.suppressedMediaIds?.length&&!state.confirmations?.length,'protected')
    const [origin]=r.media.filter(m=>m.id==='guide-photo:'+source.photo)
    check(origin&&origin.sha256===source.photo&&origin.assetId===source.asset&&origin.kind==='PHOTO'&&
-     origin.provider===source.provider&&origin.status==='READY'&&!origin.preparation&&!origin.publication&&
-     !r.media.some(m=>m.publication||m.kind==='TOPO'),'source binding')
+     origin.provider===source.provider&&origin.status==='READY'&&!origin.preparation&&!origin.publication,'source binding')
+   const topos=r.media.filter(m=>m.publication||m.kind==='TOPO')
+   assert.equal(topos.length,prior?1:0)
+   if(prior){
+     const old=topos[0]
+     assert.equal(old.id,'guide-trace:'+source.photo)
+     assert.equal(old.provider,'CATALOG')
+     assert.equal(old.status,'READY')
+     assert.equal(old.sha256,prior.candidate.imageSha256)
+     assert.equal(old.versionId,prior.candidate.revisionId)
+     assert.deepEqual(old.publication,prior.candidate)
+     assert.deepEqual(old.problemIds,ids)
+     check(!old.visibility,'protected visibility')
+   }
    assert.deepEqual(origin.problemIds,ids)
-   const media={id:'guide-trace:'+source.photo,kind:'TOPO',assetId:asset.assetId,revision:1,provider:'CATALOG',
+   const media={id:'guide-trace:'+source.photo,kind:'TOPO',assetId:asset.assetId,revision:prior?topos[0].revision+1:1,provider:'CATALOG',
      versionId:p.revisionId,sha256:p.imageSha256,status:'READY',byteSize:asset.byteSize,mimeType:asset.mimeType,
      attribution:origin.attribution,problemIds:ids,publication:p}
-   const patch={media:[...r.media,media]}
+   const patch={media:prior?r.media.map(m=>m===topos[0]?media:m):[...r.media,media]}
    const next=editRecord(state,{expectedRevision:r.revision,mutationId:uuid,patch,reset:[]},[media])
    assert.deepEqual(next.record,{...r,...patch,revision:r.revision+1})
    assert.deepEqual(next.contributions,state.contributions)
