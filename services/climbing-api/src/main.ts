@@ -102,6 +102,9 @@ try{
   const stopMedia=startMediaSynchronization(new MediaSynchronization(pool,store,new HttpMediaSnapshots(mediaProviders)),
     error=>console.error(JSON.stringify({event:'climbing-media-sync-retained-for-retry',
       reason:error instanceof Error?error.constructor.name+': '+error.message.slice(0,200):'unknown'})));
+  // Snapshots people use are brought up to date after a change, before the next request needs them.
+  const stopWarm=startWarmExplorer(store,error=>console.error(JSON.stringify({event:'climbing-explorer-refresh-retained-for-retry',
+    reason:error instanceof Error?error.constructor.name+': '+error.message.slice(0,200):'unknown'})));
   // Neighbouring outlines moved by a write get their revisions here, after the write, outside its lock.
   const stopOutlines=startOutlineReconciler(pool);
   // Approaches whose sector outline, path or segments changed get their stored end recomputed after the write.
@@ -118,10 +121,11 @@ try{
   const memory=setInterval(()=>{const m=process.memoryUsage(),c=responseCache.stats();console.log(JSON.stringify({event:'climbing-memory',uptimeMin:Math.round(process.uptime()/60),
     rssMiB:mib(m.rss),heapUsedMiB:mib(m.heapUsed),heapTotalMiB:mib(m.heapTotal),externalMiB:mib(m.external),heldGraphs:store.heldSnapshotGraphs(),
     responseCacheMiB:mib(c.bytes),responseCacheEntries:c.entries,responseCacheByKind:Object.fromEntries(Object.entries(c.byKind).map(([k,v])=>[k,{entries:v.entries,MiB:mib(v.bytes)}]))}));},60_000);memory.unref();
-  let closing:Promise<void>|undefined;const close=()=>closing??=(async()=>{clearInterval(memory);await stopMedia();await stopOutlines();await stopTerminals();await stopDerivations();obsoleteRecords?.stop();await stopIdentities();await server.close();await pool!.end();})();
+  let closing:Promise<void>|undefined;const close=()=>closing??=(async()=>{clearInterval(memory);await stopWarm();await stopMedia();await stopOutlines();await stopTerminals();await stopDerivations();obsoleteRecords?.stop();await stopIdentities();await server.close();await pool!.end();})();
   process.once('SIGTERM',()=>void close());process.once('SIGINT',()=>void close());
 }catch{await pool?.end();console.error(JSON.stringify({event:'climbing-startup-failed'}));process.exitCode=1;}
 import {startIdentityMatching} from './identity-schedule.js';
+import {startWarmExplorer} from './warm-explorer.js';
 import {obsoleteRecordsEnabled,startObsoleteRecords} from './obsolete-records.js';
 import {unverifiedReadingsEnabled} from './unverified-readings.js';
 import {partialPublicationEnabled} from './partial-publication.js';
