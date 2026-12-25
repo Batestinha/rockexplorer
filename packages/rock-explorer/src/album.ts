@@ -3,7 +3,7 @@ import type { Item, Media, OriginalFrame } from './records'
 type Point = [number, number]
 export interface Panel { x: number; y: number; width: number; height: number }
 export interface Sheet { width: number; height: number; panels: Panel[] }
-export type Slide = Media & { frame?: OriginalFrame; beforeCleanup?: boolean; crop?: Panel; inspect?: boolean; cleaned?: boolean; rock?: string | null; pages?: number[] }
+export type Slide = Media & { originalPhoto?: Media; frame?: OriginalFrame; beforeCleanup?: boolean; crop?: Panel; inspect?: boolean; cleaned?: boolean; rock?: string | null; pages?: number[] }
 
 const hash = (value?: string | null) => !!value && /^[a-f0-9]{64}$/i.test(value)
 function prepared(m: Media) {
@@ -160,6 +160,26 @@ export function fullFrames(item: Item, slides: Slide[], failed: Set<string>) {
   return result
 }
 
+// Only switch the picture and its legend as a pair. A published revision
+// may have been produced against older bindings for the very same photo.
+function completeRender(m: Media, ids: string[]) {
+  const p=m.publication
+  if (!p?.routes.length) return false
+  const actual=new Set(p.routes.map(route=>route.climbId))
+  const exact=(expected:string[])=>expected.length===actual.size && new Set(expected).size===actual.size &&
+    expected.every(id=>actual.has(id))
+  if (actual.size!==p.routes.length || (ids.length && !exact(ids))) return false
+  if (p.expectedClimbIds && !exact(p.expectedClimbIds)) return false
+  return p.routes.every(r=>
+    (r.labelDrawn===true || (!p.expectedClimbIds && r.labelDrawn===undefined)) &&
+    ((Number.isInteger(r.inkPixels) && r.inkPixels!>0) || (!p.expectedClimbIds && r.inkPixels===undefined)))
+}
+
+export function pairedOriginal(slide: Slide | undefined): Slide | undefined {
+  if (!slide?.originalPhoto) return
+  return {...slide.originalPhoto,beforeCleanup:true,...(slide.rock!==undefined?{rock:slide.rock}:{})}
+}
+
 function standardPhotos(item: Item, failed: Set<string>): Slide[] {
   const ready = item.media.filter(m => m.status === 'READY' && hash(m.sha256) && !failed.has(m.sha256!)
     && (m.kind !== 'TOPO' || Boolean(m.publication && m.publication.imageSha256 === m.sha256 &&
@@ -205,7 +225,12 @@ function standardPhotos(item: Item, failed: Set<string>): Slide[] {
   const slides: Slide[] = []
   for (const [original, members] of views) {
     const clean = members.find(m=>prepared(m)) ?? members.find(m => m.kind === 'PHOTO' && cleaned.has(m.sha256!))
-    const renders = members.filter(m => m.publication?.routes.length && (!clean || cleaned.has(m.publication.photoSha256 ?? '')))
+    const originals=members.filter(m=>m.kind==='PHOTO' && !m.publication && m.sha256===original &&
+      m.imageView?.role!=='CLEANED' && m.preparation?.outcome!=='CLEANED')
+    const source=originals.find(printedPhoto) ?? originals[0]
+    const ids=source ? printedMembers(item,source) : []
+    const renders = members.filter(m => m.publication && completeRender(m,ids) &&
+      (!clean || cleaned.has(m.publication.photoSha256 ?? '')))
       .sort((a,b) => b.publication!.routes.length - a.publication!.routes.length || rank(a) - rank(b))
     const shown = new Set<string>()
     const distinct = new Set<string>()
@@ -215,17 +240,19 @@ function standardPhotos(item: Item, failed: Set<string>): Slide[] {
       if (routes.length && routes.every(r => shown.has(r.climbId))) continue
       routes.forEach(r => shown.add(r.climbId))
       distinct.add(render.sha256!)
-      slides.push({ ...render, inspect: true, cleaned: Boolean(clean) })
+      const paired=source && render.publication!.originalSha256===source.sha256
+      slides.push({ ...render, inspect: !printedPhoto(source), cleaned: Boolean(clean),
+        ...(paired ? {originalPhoto:source} : {}) })
     }
     if (!renders.length) {
       // Without a replacement drawing the cleaned background erases the ink.
       // Resolve each frame independently, including photos in a sector carousel.
-      const source = members.find(m => m.kind === 'PHOTO' && m.sha256 === original)
       if (source && clean && source.sha256 !== clean.sha256 && clean.preparation?.outcome !== 'ALREADY_CLEAN') {
         slides.push({...source,beforeCleanup:true})
         continue
       }
-      const photo = clean ?? source ?? members[0]
+      const photo = source ?? (clean?.preparation?.outcome==='ALREADY_CLEAN' ? clean : undefined)
+      if (!photo) continue
       slides.push({ ...photo, inspect: !printedPhoto(photo) && Boolean(clean || photo.provider === 'CATALOG' || photo.imageView) })
     }
   }

@@ -6,7 +6,7 @@ import { browsePath } from './visibility'
 import { grade, isClimb, label, useRead, type Item, type Media, type PageData } from './records'
 
 import { climbNotes, legendPath, type Note } from './legend'
-import { fullFrames, originalFallback, printedPhoto, printedMembers, printedNumber, guideAlbum, guidePlace, photos, photoPanels, splitPhoto, preferPanels, linkedSheet, coversNumbering, sameNumbering, type Slide, type Sheet } from './album'
+import { pairedOriginal, fullFrames, originalFallback, printedPhoto, printedMembers, printedNumber, guideAlbum, guidePlace, photos, photoPanels, splitPhoto, preferPanels, linkedSheet, coversNumbering, sameNumbering, type Slide, type Sheet } from './album'
 
 function inspect(img: HTMLImageElement, image: Slide): Sheet {
   const width=img.naturalWidth, height=img.naturalHeight
@@ -143,9 +143,17 @@ export function Gallery({ ctx, item }: { ctx: Context; item: Item }) {
     ? photos(child.data,failed).find(m=>m.cleaned && m.publication?.photoSha256 === link.sha256 && coversNumbering(current,m))
     : undefined
   const sheet = replacement && sheets.get(replacement.sha256!)
-  const image = replacement && sheet
+  const [raw,setRaw]=useState<string>()
+  const selected = replacement && sheet
     ? splitPhoto(item,replacement,sheet).find(m=>sameNumbering(m,current)) ?? current
     : replacement ?? current
+  const pair=pairedOriginal(selected)
+  const key=item.id+'/'+selected?.sha256
+  const image=pair && raw===key ? pair : selected
+  const versions=pair && <Segmented<'digital'|'original'> size="small"
+    aria-label={t('Topo version','Versão do croqui')} value={raw===key?'original':'digital'}
+    options={[{value:'digital',label:t('Digital topo','Croqui digital')},{value:'original',label:t('Original','Original')}]}
+    onChange={value=>{setRaw(value==='original'?key:undefined);setZoom(false)}} />
   const parent = isClimb(item.kind) ? item.parentId : item.id
   const hasSiblings = image?.publication?.routes.some(r => r.climbId !== item.id && r.climbId !== child.data?.id)
   const siblings = useRead<PageData>(ctx, !showingOriginal && !guide && parent && hasSiblings ? legendPath(parent) : null)
@@ -174,7 +182,7 @@ export function Gallery({ ctx, item }: { ctx: Context; item: Item }) {
     <ImageOff aria-hidden />{t('Image unavailable','Imagem indisponível')}
     <Button onClick={()=>{setBroken(undefined);retry()}}>{t('Retry','Repetir')}</Button>
   </div> : unavailable || null
-  const change = (step: number) => { setPosition((index + step + media.length) % media.length); setZoom(false) }
+  const change = (step: number) => { setRaw(undefined); setPosition((index + step + media.length) % media.length); setZoom(false) }
   const pager = media.length > 1 && <>
     <Button flat icon={<ChevronLeft />} onClick={() => change(-1)} aria-label={t('Previous image','Imagem anterior')} />
     <span aria-live="polite">{index + 1} / {media.length}</span>
@@ -191,9 +199,10 @@ export function Gallery({ ctx, item }: { ctx: Context; item: Item }) {
       value={section} options={[
         {value:'maps',label:t('Maps','Mapas')+' ('+maps.length+')'},
         {value:'photos',label:t('Photos','Fotos')+' ('+frames.length+')'}
-      ]} onChange={value=>{setSection(value);setPosition(0);setZoom(false)}} />}
+      ]} onChange={value=>{setRaw(undefined);setSection(value);setPosition(0);setZoom(false)}} />}
     {unavailable}
     {rock && <Button flat onClick={()=>ctx.navigate('explore',{selected:rock.id})}>{rock.name}</Button>}
+    {!large && versions}
     <figure className="rx-gallery">
     {photo}
     <figcaption>
@@ -216,6 +225,7 @@ export function Gallery({ ctx, item }: { ctx: Context; item: Item }) {
           onClick={() => setZoom(value => !value)} />
         <Button onClick={() => setLarge(false)}>{t('Close','Fechar')}</Button>
       </>}>
+      {versions}
       <div className="rx-lightbox" data-zoom={zoom}>{photo}</div>
       {image.attribution && <small>{image.attribution}</small>}
     </DialogPanel>}

@@ -1,6 +1,6 @@
 const { test } = process.env.VITEST ? await import('vitest') : await import('node:test')
 import assert from 'node:assert/strict'
-import {fullFrames,originalFallback,guideAlbum,printedMembers,printedNumber,printedPhoto,photos,photoPanels,splitPhoto,preferPanels,linkedSheet,sameNumbering,coversNumbering} from '../src/album.ts'
+import {pairedOriginal,fullFrames,originalFallback,guideAlbum,printedMembers,printedNumber,printedPhoto,photos,photoPanels,splitPhoto,preferPanels,linkedSheet,sameNumbering,coversNumbering} from '../src/album.ts'
 
 const raw='a'.repeat(64), output='b'.repeat(64), published='c'.repeat(64)
 const original={kind:'PHOTO',id:'raw',status:'READY',sha256:raw,provider:'CATALOG'}
@@ -38,7 +38,7 @@ test('prioritize a bound drawing over a bare sheet until individual topos replac
   const separate={...render,publication:{...render.publication,originalSha256:'d'.repeat(64),photoSha256:'d'.repeat(64)}}
   const holder={kind:'BOULDER',id:'rock',media:[clean,drawing,separate],view,details:{}}
   assert.deepEqual(photos(holder).map(m=>m.id),['render'])
-  assert.deepEqual(photos({...holder,media:[clean,drawing]}).map(m=>m.id),['drawing','clean'])
+  assert.deepEqual(photos({...holder,media:[clean,drawing]}).map(m=>m.id),['drawing'])
 })
 
 test('split photo rows from captions, select by verified route start, and retain the correct printed numbers',()=>{
@@ -228,4 +228,28 @@ test('confirmed panels follow source order and suppress only proven duplicates w
   assert.deepEqual(photos(rock).map(s=>s.sha256),[published,output])
   assert(photos(rock,new Set([output])).some(s=>s.sha256===raw))
   assert(photos({...rock,details:{}}).some(s=>s.sha256===raw))
+})
+
+test('never expose a stripped background when original and redraw are unavailable',()=>{
+  assert.deepEqual(photos(item,new Set([published,raw])),[])
+  assert.deepEqual(photos({...item,media:[clean]}),[])
+  const untouched={...clean,preparation:{...clean.preparation,outcome:'ALREADY_CLEAN'}}
+  assert.deepEqual(photos({...item,media:[untouched]}).map(m=>m.id),['clean'])
+})
+
+test('verified photo swaps preserve owner, original printed numbering and complete membership',()=>{
+  const source={...original,id:'guide-photo:'+raw}
+  const ids=['one','other']
+  const routes=render.publication.routes.map(r=>({...r,inkPixels:8,labelDrawn:true}))
+  const show=(updates={},failed)=>photos({...item,kind:'BOULDER',id:'rock',
+    view:{media:[{...source,problemIds:ids}]},media:[source,clean,
+      {...render,publication:{...render.publication,expectedClimbIds:ids,routes,...updates}}]},failed)
+  const [slide]=show()
+  assert.equal(slide.id,'render')
+  assert.deepEqual(pairedOriginal({...slide,rock:'rock'}),{...source,beforeCleanup:true,rock:'rock'})
+  assert.equal(show({},new Set([published]))[0].id,source.id)
+  for(const updates of [{routes:routes.slice(1),expectedClimbIds:['other']},{expectedClimbIds:['one','one']},
+    {routes:routes.map(r=>({...r,inkPixels:0}))},{routes:routes.map(r=>({...r,labelDrawn:false}))}]){
+    assert.equal(show(updates)[0].id,source.id)
+  }
 })

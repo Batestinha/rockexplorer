@@ -39,7 +39,8 @@ export interface Media {
     originalSha256?: string
     photoSha256?: string
     revisionId: string
-    routes: Array<{ climbId: string; number: number; color: string; start?: [number, number] }>
+    expectedClimbIds?: string[]
+    routes: Array<{ climbId: string; number: number; color: string; labelDrawn?: boolean; inkPixels?: number; start?: [number, number] }>
   }
   presentation?: { routes: Array<{ problemId: string; name?: string; label?: string; grade?: string }> }
 }
