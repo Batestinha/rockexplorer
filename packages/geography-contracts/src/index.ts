@@ -182,3 +182,6 @@ export { tileBounds } from "./national-geography.js";
 export { valhallaRequest } from "./rockdev-navigation.js";
 export * from "./geographic-provider.js";
 export * from "./publication.js";
+export * from "./coordinate-systems.js";
+export * from "./processing-grid.js";
+export * from "./dataset-catalogue.js";

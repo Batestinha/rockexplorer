@@ -1,0 +1,261 @@
+{
+ "schemaVersion": 1,
+ "contract": "topomare.geography.dataset-catalogue.v1",
+ "id": "fixture-spain",
+ "revision": "fixture-spain-2026-12",
+ "title": "Spain fixture",
+ "countryCodes": [
+  "ES"
+ ],
+ "coverage": {
+  "type": "MultiPolygon",
+  "coordinates": [
+   [
+    [
+     [
+      -4,
+      39
+     ],
+     [
+      -3,
+      39
+     ],
+     [
+      -3,
+      40
+     ],
+     [
+      -4,
+      40
+     ],
+     [
+      -4,
+      39
+     ]
+    ]
+   ]
+  ]
+ },
+ "grid": {
+  "crs": "EPSG:25830",
+  "cellSizeMetres": 500,
+  "overlapMetres": 25
+ },
+ "transformation": {
+  "vertical": {
+   "datum": "Fixture mean sea level",
+   "unit": "metre"
+  }
+ },
+ "datasets": [
+  {
+   "key": "spain-points",
+   "title": "Fixture LiDAR tile",
+   "kind": "POINT_CLOUD",
+   "format": "LAS",
+   "crs": "EPSG:25830",
+   "vertical": {
+    "unit": "metre",
+    "datum": "Fixture mean sea level",
+    "system": null
+   },
+   "resolutionMetres": 0.5,
+   "access": {
+    "type": "MOUNT",
+    "mountId": "fixtures",
+    "path": "fixture-spain/tile.las"
+   },
+   "rights": {
+    "licence": "Fixture data, generated for qualification",
+    "attribution": "RockSuite Spain fixture",
+    "sourceUrl": null,
+    "processingAllowed": true,
+    "offlineAllowed": true,
+    "redistributionAllowed": true
+   },
+   "detectors": [
+    "lidar-objects",
+    "terrain-morphology"
+   ]
+  },
+  {
+   "key": "spain-elevation",
+   "title": "Fixture elevation model",
+   "kind": "ELEVATION",
+   "format": "GEOTIFF",
+   "crs": "EPSG:25830",
+   "vertical": {
+    "unit": "metre",
+    "datum": "Fixture mean sea level",
+    "system": null
+   },
+   "resolutionMetres": 2,
+   "access": {
+    "type": "MOUNT",
+    "mountId": "fixtures",
+    "path": "fixture-spain/elevation.tif"
+   },
+   "rights": {
+    "licence": "Fixture data, generated for qualification",
+    "attribution": "RockSuite Spain fixture",
+    "sourceUrl": null,
+    "processingAllowed": true,
+    "offlineAllowed": true,
+    "redistributionAllowed": true
+   },
+   "detectors": [
+    "elevation-escarpments"
+   ]
+  },
+  {
+   "key": "spain-geology",
+   "title": "Fixture geology",
+   "kind": "GEOLOGY",
+   "format": "GEOJSON",
+   "crs": "EPSG:4326",
+   "access": {
+    "type": "MOUNT",
+    "mountId": "fixtures",
+    "path": "fixture-spain/geology.geojson"
+   },
+   "mapping": {
+    "fields": {
+     "id": "unit_id",
+     "name": "unit"
+    },
+    "rules": [
+     {
+      "field": "lithology",
+      "equals": [
+       "granite",
+       "quartzite",
+       "limestone"
+      ],
+      "class": "GEOLOGY_UNIT",
+      "suitability": "FAVOURABLE"
+     },
+     {
+      "field": "lithology",
+      "equals": [
+       "clay",
+       "alluvium"
+      ],
+      "class": "GEOLOGY_UNIT",
+      "suitability": "UNFAVOURABLE"
+     }
+    ],
+    "defaultClass": "GEOLOGY_UNIT"
+   },
+   "rights": {
+    "licence": "Fixture data, generated for qualification",
+    "attribution": "RockSuite Spain fixture",
+    "sourceUrl": null,
+    "processingAllowed": true,
+    "offlineAllowed": true,
+    "redistributionAllowed": true
+   },
+   "detectors": [
+    "geology-interpretation"
+   ]
+  },
+  {
+   "key": "spain-features",
+   "title": "Fixture mapped rock",
+   "kind": "FEATURES",
+   "format": "KML",
+   "crs": "EPSG:4326",
+   "access": {
+    "type": "MOUNT",
+    "mountId": "fixtures",
+    "path": "fixture-spain/features.kml"
+   },
+   "mapping": {
+    "rules": [
+     {
+      "field": "name",
+      "matches": "^Cueva",
+      "class": "CAVE"
+     },
+     {
+      "field": "name",
+      "matches": "pared|cortado",
+      "class": "CLIFF"
+     }
+    ]
+   },
+   "rights": {
+    "licence": "Fixture data, generated for qualification",
+    "attribution": "RockSuite Spain fixture",
+    "sourceUrl": null,
+    "processingAllowed": true,
+    "offlineAllowed": true,
+    "redistributionAllowed": true
+   },
+   "detectors": [
+    "feature-import"
+   ]
+  },
+  {
+   "key": "spain-leads",
+   "title": "Fixture reported leads",
+   "kind": "LEADS",
+   "format": "CSV",
+   "crs": "EPSG:4326",
+   "access": {
+    "type": "MOUNT",
+    "mountId": "fixtures",
+    "path": "fixture-spain/leads.csv"
+   },
+   "mapping": {
+    "fields": {
+     "id": "ref",
+     "name": "nombre",
+     "longitude": "lon",
+     "latitude": "lat"
+    },
+    "defaultClass": "BOULDER"
+   },
+   "rights": {
+    "licence": "Fixture data, generated for qualification",
+    "attribution": "RockSuite Spain fixture",
+    "sourceUrl": null,
+    "processingAllowed": true,
+    "offlineAllowed": true,
+    "redistributionAllowed": true
+   },
+   "detectors": [
+    "feature-import"
+   ]
+  }
+ ],
+ "detectors": [
+  {
+   "key": "lidar-objects"
+  },
+  {
+   "key": "elevation-escarpments"
+  },
+  {
+   "key": "terrain-morphology"
+  },
+  {
+   "key": "exposed-rock"
+  },
+  {
+   "key": "geology-interpretation"
+  },
+  {
+   "key": "feature-import"
+  },
+  {
+   "key": "manual-reports"
+  }
+ ],
+ "attribution": [
+  {
+   "title": "RockSuite Spain fixture",
+   "licence": "Fixture data, generated for qualification",
+   "url": null
+  }
+ ]
+}
