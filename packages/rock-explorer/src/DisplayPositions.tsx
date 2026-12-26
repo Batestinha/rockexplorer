@@ -31,8 +31,8 @@ function groupPicture(ids:readonly string[],mixes:ReadonlyMap<string,DisciplineM
 /** One thing the map shows for places nobody has positioned: a place scattered inside the container that holds it, or
  * every such place of an approximate guide anchor, standing together at that anchor. */
 type Spot={id:string;display:[number,number];places:{id:string;kind:PlaceKind;name:string}[];anchor?:Place}
-/** How far under its anchor's own marker a lone anchor's places stand, so both can be read. */
-const UNDER_ANCHOR:[number,number]=[0,40]
+/** Where a lone anchor's places stand: beside the anchor's own marker, clear of it and of the name under it. */
+const BESIDE_ANCHOR:[number,number]=[44,0]
 
 type Props={ctx:Context;map:LibreMap|null;active:boolean;scope:string;hiddenKinds?:string[];hiddenStages?:string[]}
 
@@ -122,7 +122,7 @@ export function DisplayPositions({ctx,map,active,scope,hiddenKinds,hiddenStages}
             map.easeTo({center:group.point,zoom:Math.min(limit,Math.max(group.splitZoom,map.getZoom()+1))})
           else ref.current.navigate('explore',{selected:many&&spot!.anchor?spot!.anchor.id:place!.id,search:null})
         }
-        markers.push(new Marker(alone&&spot!.anchor?{element:el,offset:UNDER_ANCHOR}:{element:el}).setLngLat(group.point).addTo(map))
+        markers.push(new Marker(alone&&spot!.anchor?{element:el,offset:BESIDE_ANCHOR}:{element:el}).setLngLat(group.point).addTo(map))
         if(markers.length>=200)break
       }
       count(markers.length)
