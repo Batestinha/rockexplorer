@@ -1,4 +1,5 @@
 import {SourceLedgerConflict} from '../src/source-ledger.js';
+import {ClimbingClient} from '../../../src/climbing/client.js';
 import {ClimbRulesRefusal} from '../../../dist/climbing/climb-delivery.js';
 import {describe,it,expect,vi} from 'vitest';
 import {createHash,randomUUID} from 'node:crypto';
@@ -140,6 +141,33 @@ describe('climbing service authority boundary',()=>{
       const narrow=(await server.inject({method:'GET',url:'/v1/climbing/editor/workspace/manifest',headers:headers()})).json();
       expect(narrow.scope).not.toBe(manifest.scope);expect(narrow.token).not.toBe(newer.token);
       expect(store.explorer).toHaveBeenLastCalledWith(['PUBLIC'],true);
+    }finally{await server.close();}
+  });
+  it('is read whole by the shared client, page by page, and once for an unchanged snapshot',async()=>{
+    const {server,store}=fixture();try{
+      const rows=[record,...Array.from({length:40},(_,i)=>ClimbingRecordSchema.parse({...record,id:'boulder-'+i,kind:'BOULDER',parentId:'region',name:'Boulder '+i,description:'x'.repeat(400)}))];
+      const index=(epoch:string)=>new ClimbingExplorerIndex(rows.map(row=>({record:row,updatedAt:'2026-12-26T00:00:00.000Z'})),new Map(),epoch);
+      store.explorer.mockResolvedValue(index('1'));
+      const asked:string[]=[];
+      const transport:typeof fetch=async(input,init)=>{
+        const url=new URL(String(input));asked.push(url.pathname);
+        const answer=await server.inject({method:'GET',url:url.pathname+url.search,headers:init?.headers as Record<string,string>});
+        return new Response(answer.body,{status:answer.statusCode,headers:{'content-type':String(answer.headers['content-type']??'application/json')}});
+      };
+      const client=new ClimbingClient('https://climbing.internal',editorToken,transport);
+      const credential=Buffer.from(JSON.stringify({kind:'BEARER',authorization:'Bearer synthetic-human'})).toString('base64url');
+      const whole=(await server.inject({method:'GET',url:'/v1/climbing/editor/workspace',headers:headers()})).json();
+      const read=await client.editorWorkspace(credential);
+      expect(JSON.parse(JSON.stringify(read))).toEqual(whole);expect(read.places).toHaveLength(41);
+      expect(asked[0]).toBe('/v1/climbing/editor/workspace/manifest');expect(asked.slice(1).every(path=>path.includes('/pages/'))).toBe(true);
+      asked.length=0;
+      expect(await client.editorWorkspace(credential)).toBe(read);
+      expect(asked).toEqual(['/v1/climbing/editor/workspace/manifest']);
+      // The owner's next snapshot is read anew.
+      store.explorer.mockResolvedValue(index('2'));
+      const next=await client.editorWorkspace(credential);
+      expect(next).not.toBe(read);expect(next.revision).not.toBe(read.revision);expect(next.places).toHaveLength(41);
+      client.forgetWorkspaces();
     }finally{await server.close();}
   });
   it('serves editor map and detail from the same authorized owner graph, including archive, before any application lookup',async()=>{
