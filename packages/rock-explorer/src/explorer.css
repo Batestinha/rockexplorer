@@ -223,10 +223,8 @@
 .rx-scroll > .rx-hint { margin-block:0 10px; padding:0 4px; font-size:var(--ui-text-caption); color:var(--ui-dim-fg) }
 .rx-hint button { padding:0; border:0; background:none; font:inherit; color:var(--ui-accent-ink); text-decoration:underline }
 .rx-results .rx-group + .rx-group { margin-top:10px }
-.rx-map .rx-unknown-position{width:30px;height:30px;border:2px dashed #414c52;border-radius:50%;background:#eef1f1e8;color:#354047;font:bold 12px system-ui;cursor:pointer;box-shadow:0 1px 3px #0005;padding:0}
-.rx-map .rx-unknown-group{width:34px;height:34px;background:#414c52e8;color:#fff;border-color:#eef1f1;font-size:13px}
-.rx-map .rx-unknown-position:hover,.rx-map .rx-unknown-position:focus-visible{background:white;border-color:#067960;z-index:5}
-.rx-map .rx-unknown-group:hover,.rx-map .rx-unknown-group:focus-visible{background:#067960;border-color:#fff}
+.rx-map .rx-unknown-position{width:44px;height:44px;border:0;border-radius:50%;padding:0;background:center/100% 100% no-repeat;cursor:pointer;opacity:.86;outline:2px dashed #64748b;outline-offset:1px}
+.rx-map .rx-unknown-position:hover,.rx-map .rx-unknown-position:focus-visible{opacity:1;outline-color:#067960;z-index:5}
 .rx-map .rx-unknown-key{position:absolute;z-index:3;inset:auto auto 3.6rem .5rem;background:#20313bea;color:#fff;padding:.35rem .65rem;font-size:.75rem;border-radius:.6rem;pointer-events:none}
 
 /* Contextual tools: a side panel beside the map, a bottom sheet over it on a phone. The record pane stays mounted underneath. */

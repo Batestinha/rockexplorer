@@ -82,7 +82,7 @@ export function displayPins(places:Place[]):DisplayPin[]{
 /** Pins whose markers would overlap stand as one counted marker, like every other marker on the map: the group parts
  * at the first zoom where its members no longer touch. `partition` is the shared map's collision rule
  * (marker-collapse collisionPartitions), handed in so this file stays free of the renderer. */
-export const PIN_FOOTPRINT_PIXELS=30
+export const PIN_FOOTPRINT_PIXELS=48
 export type PinPartition=<T>(items:readonly T[],zoom:number,at:(item:T)=>{point:Point;footprint:number})=>T[][]
 export interface PinGroup {key:string;point:Point;pins:DisplayPin[];splitZoom:number|null}
 export function pinGroups(pins:readonly DisplayPin[],zoom:number,partition:PinPartition,maximumZoom=22):PinGroup[]{

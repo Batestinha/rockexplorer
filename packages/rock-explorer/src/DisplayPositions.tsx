@@ -2,13 +2,50 @@ import {useEffect,useRef,useState} from 'react'
 import {Marker,type Map as LibreMap} from 'maplibre-gl'
 import type {Context} from '@rock/contract'
 import {collisionPartitions} from '@topomare/rockexplorer/map/marker-collapse'
+import {disciplineMixes,mixKey,parseMixKey,sumMixes,type DisciplineMix} from '@topomare/rockexplorer/map/discipline-mix'
+import {containerImageId,groupMarkerImage} from '@topomare/rockexplorer/map/group-artwork'
+import {containerMarkerImage,mapMarkerImageId,markerImage,placeMarkerKey} from '@topomare/rockexplorer/map/presentation-registry'
+import {loadPlaceArtwork} from '@topomare/rockexplorer/map/place-artwork'
+import {hierarchyPlaces,type ExplorerItemV1} from '@rock/map'
 import {displayPins,pinGroups,placeKinds,pinZoom,type DisplayPin,type Place} from './positions'
 import {browsePath} from './visibility'
+
+/** What the shared map would draw a place with: its kind's artwork, its stage, and for a container the climbing it holds. */
+type Look=ReturnType<typeof hierarchyPlaces>[number]
+/** The shared map's own marker pictures, as page images: a pin is the marker its place has everywhere else. */
+const pictures=new Map<string,string>()
+function picture(id:string,make:()=>ImageData):string{
+  let url=pictures.get(id)
+  if(!url){
+    const image=make(),canvas=document.createElement('canvas')
+    canvas.width=image.width;canvas.height=image.height
+    canvas.getContext('2d')?.putImageData(image,0,0)
+    url=canvas.toDataURL()
+    if(pictures.size>600)pictures.clear()
+    pictures.set(id,url)
+  }
+  return url
+}
+const none={BOULDERING:0,SPORT:0,TRAD:0,UNKNOWN:0}
+function pinPicture(pin:DisplayPin,look:Look|undefined,mixes:ReadonlyMap<string,DisciplineMix>):{id:string;url:string}{
+  const stage=look?.lifecycle??'DEVELOPMENT_STARTED'
+  if(pin.kind==='REGION'||pin.kind==='AREA'||pin.kind==='SECTOR'){
+    // A container is ringed by the climbing it holds, as every container marker is.
+    const kind=pin.kind,mix=mixes.get(pin.id),id=containerImageId(kind,stage,mix)
+    return {id,url:picture(id,()=>containerMarkerImage(kind,stage,parseMixKey(mix?mixKey(mix):'none')??none))}
+  }
+  const key=placeMarkerKey(look??{kind:pin.kind}),id=mapMarkerImageId(key,stage)
+  return {id,url:picture(id,()=>markerImage(key,stage))}
+}
+function groupPicture(pins:readonly DisplayPin[],mixes:ReadonlyMap<string,DisciplineMix>):{id:string;url:string}{
+  const key=mixKey(sumMixes(pins.map(pin=>pin.id),mixes)),id='rx-unknown-group:'+pins.length+':'+key
+  return {id,url:picture(id,()=>groupMarkerImage(pins.length,0,parseMixKey(key)??none))}
+}
 
 type Props={ctx:Context;map:LibreMap|null;active:boolean;scope:string;hiddenKinds?:string[];hiddenStages?:string[]}
 
 export function DisplayPositions({ctx,map,active,scope,hiddenKinds,hiddenStages}:Props){
-  const [positions,set]=useState<{scope:string;pins:DisplayPin[]}>()
+  const [positions,set]=useState<{scope:string;pins:DisplayPin[];looks:Map<string,Look>;mixes:Map<string,DisciplineMix>}>()
   const ref=useRef(ctx)
   ref.current=ctx
   const enabled=active&&map!==null&&Boolean(scope)
@@ -18,7 +55,7 @@ export function DisplayPositions({ctx,map,active,scope,hiddenKinds,hiddenStages}
     const controller=new AbortController()
     const {signal}=controller
     const read=async()=>{
-      const places:Place[]=[]
+      const places:Place[]=[],looks=new Map<string,Look>()
       for(const kind of placeKinds){
         let offset=0
         while(!signal.aborted){
@@ -30,11 +67,17 @@ export function DisplayPositions({ctx,map,active,scope,hiddenKinds,hiddenStages}
             // Browse has already removed placeholders. Generated sectors can carry surveyed extents.
             places.push({id,kind,name,parentId,extent,geometry,lifecycle})
           }
+          // How the shared map draws each of them: read once here, so the rows themselves need not be kept.
+          let drawn:Look[]=[]
+          try{drawn=hierarchyPlaces(items as unknown as ExplorerItemV1[])}catch{/* A row the map cannot read keeps its kind's plain marker. */}
+          for(const look of drawn)looks.set(look.placeId,{placeId:look.placeId,parentPlaceId:look.parentPlaceId,
+            name:look.name,kind:look.kind,lifecycle:look.lifecycle,sketch:look.sketch,facility:look.facility,protectionStyle:look.protectionStyle,
+            disciplineMix:look.disciplineMix} as Look)
           offset+=items.length
           if(!items.length||offset>=total)break
         }
       }
-      if(!signal.aborted)set({scope,pins:displayPins(places)})
+      if(!signal.aborted)set({scope,pins:displayPins(places),looks,mixes:disciplineMixes([...looks.values()])})
     }
     const timer=setTimeout(()=>void read().catch(()=>{if(!signal.aborted)set(undefined)}),1100)
     return ()=>{clearTimeout(timer);controller.abort()}
@@ -56,7 +99,12 @@ export function DisplayPositions({ctx,map,active,scope,hiddenKinds,hiddenStages}
         const el=document.createElement('button')
         el.type='button'
         el.className=many?'rx-unknown-position rx-unknown-group':'rx-unknown-position'
-        el.textContent=many?(group.pins.length>99?'99+':group.pins.length+'?'):pin!.kind[0]+'?'
+        // The marker itself is the one this place has everywhere else on the map: its kind's artwork, its stage, and
+        // around a container the colours of the climbing it holds. The dashed ring alone says the position is unknown.
+        const shown=many?groupPicture(group.pins,positions.mixes):pinPicture(pin!,positions.looks.get(pin!.id),positions.mixes)
+        el.style.backgroundImage='url('+shown.url+')'
+        el.dataset.marker=shown.id
+        el.dataset.kind=many?'GROUP':pin!.kind
         el.title=(many?ref.current.t('{n} places','{n} locais').replace('{n}',String(group.pins.length)):pin!.name)+
           ' · '+ref.current.t('Position unknown','Posição desconhecida')
         el.setAttribute('aria-label',el.title)
@@ -73,9 +121,11 @@ export function DisplayPositions({ctx,map,active,scope,hiddenKinds,hiddenStages}
       }
       count(markers.length)
     }
-    paint()
-    map.on('moveend',paint)
-    return ()=>{map.off('moveend',paint);clear();count(0)}
+    // Boulders and cliffs are drawn from the shared artwork, which arrives once.
+    let live=true
+    const start=()=>{if(live){paint();map.on('moveend',paint)}}
+    void loadPlaceArtwork().then(start,start)
+    return ()=>{live=false;map.off('moveend',paint);clear();count(0)}
   },[map,active,positions,scope,hiddenKinds,hiddenStages,ctx.lang])
-  return active&&visible>0?<span className="rx-unknown-key">{ctx.t('Dotted pins · position unknown','Marcadores pontilhados · posição desconhecida')}</span>:null
+  return active&&visible>0?<span className="rx-unknown-key">{ctx.t('Dashed ring · position unknown','Anel tracejado · posição desconhecida')}</span>:null
 }

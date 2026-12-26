@@ -48,7 +48,7 @@ test('pins that would overlap stand as one counted group that parts when zoomed 
  const pins=[pin('a',-9,39),pin('b',-9.0004,39),pin('c',-8.5,39.4)]
  const far=pinGroups(pins,4,touching)
  assert.deepEqual(far.map(g=>g.pins.map(p=>p.id)),[['a','b','c']])
- assert.equal(far[0].splitZoom,6)
+ assert.equal(far[0].splitZoom,7)
  const near=pinGroups(pins,12,touching)
  assert.deepEqual(near.map(g=>g.pins.map(p=>p.id)).sort(),[['a','b'],['c']])
  const pair=near.find(g=>g.pins.length===2)
