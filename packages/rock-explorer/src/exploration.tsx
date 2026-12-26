@@ -1,3 +1,4 @@
+import { reserveLabel, type Slot } from './overview'
 import {ObjectIcon, leadKey} from '@topomare/rockexplorer/ObjectIcon'
 // Exploration on the shared map: the search areas people created and the leads, for people who work in RockDev.
 // The shared renderer leaves both to the application, so they are drawn here, over the same map, with the shared
@@ -7,7 +8,7 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'reac
 import { Button, Switch } from '@topomare/ui'
 import type { GeoJSONSource, Map as LibreMap } from 'maplibre-gl'
 import type { Context } from '@rock/contract'
-import { installDemandImages } from '@topomare/rockexplorer/map/demand-images'
+import { installMarkerImages } from '@topomare/rockexplorer/map/demand-images'
 import { discoveryMarkerImage, discoveryMarkerImageId } from '@topomare/rockexplorer/map/discovery-marker'
 import { MAP_FONT } from '@topomare/rockexplorer/map/map-annotations'
 import { MARKER_IMAGE_CSS_PIXELS, loadPlaceArtwork, markerDisplaySize, type PlaceArtworkKey } from '@topomare/rockexplorer/map/place-artwork'
@@ -154,8 +155,8 @@ function addLayers(map: LibreMap) {
     factories.set(discoveryMarkerImageId(artwork, status), () => discoveryMarkerImage(artwork, status))
   for (const artwork of ['BOULDER_SEARCH_AREA', 'CLIFF_SEARCH_AREA'] as const) for (const stage of ['DEVELOPMENT_STARTED', 'BUSTED'] as const)
     factories.set(mapMarkerImageId(artwork, stage), () => markerImage(artwork, stage))
-  installDemandImages(map, factories)
-  void loadPlaceArtwork().then(() => { if (map.getStyle()) installDemandImages(map, factories, true) }, () => undefined)
+  installMarkerImages(map, factories)
+  void loadPlaceArtwork().then(() => { if (map.getStyle()) installMarkerImages(map, factories, true) }, () => undefined)
   const none = { type: 'FeatureCollection' as const, features: [] }
   for (const id of [DATA, CELLS, AREA_SHAPES, LEAD_SHAPES, SEARCHED, AREAS, AREA_GROUPS, LEADS, LEAD_GROUPS]) map.addSource(id, { type: 'geojson', data: none })
   const upright = { 'icon-allow-overlap': true, 'icon-ignore-placement': true, 'icon-pitch-alignment': 'viewport', 'icon-rotation-alignment': 'viewport' } as const
@@ -185,11 +186,11 @@ function addLayers(map: LibreMap) {
   map.addLayer({ id: 'rx-lead-halo', type: 'circle', source: LEADS,
     paint: { 'circle-radius': markerScale(23 / 44, 17 / 36), 'circle-color': '#102a43', 'circle-opacity': ['case', flag('selected'), 0.9, 0] } })
   map.addLayer({ id: 'rx-lead-symbol', type: 'symbol', source: LEADS,
-    layout: { 'icon-image': ['get', 'image'], 'icon-size': markerIconSize, ...upright, 'symbol-sort-key': ['case', flag('selected'), 1, 0] } })
+    layout: { 'icon-image': ['get', 'image'], 'icon-size': markerIconSize, 'icon-offset': ['get','offset'], ...upright, 'symbol-sort-key': ['case', flag('selected'), 1, 0] } })
   map.addLayer({ id: 'rx-search-area-halo', type: 'circle', source: AREAS,
     paint: { 'circle-radius': markerScale(23 / 44, 17 / 36), 'circle-color': '#102a43', 'circle-opacity': ['case', flag('selected'), 0.9, 0] } })
   map.addLayer({ id: 'rx-search-area-symbol', type: 'symbol', source: AREAS,
-    layout: { 'icon-image': ['get', 'image'], 'icon-size': markerIconSize, ...upright, 'symbol-sort-key': ['case', flag('selected'), 1, 0] } })
+    layout: { 'icon-image': ['get', 'image'], 'icon-size': markerIconSize, 'icon-offset': ['get','offset'], ...upright, 'symbol-sort-key': ['case', flag('selected'), 1, 0] } })
   // Search areas whose markers would overlap stand as one lens with their count; far out, one per country or region,
   // beside that area's places.
   map.addLayer({ id: 'rx-search-area-group', type: 'symbol', source: AREA_GROUPS,
@@ -216,7 +217,7 @@ export function explorationFeatures(areas: readonly SearchArea[], leads: readonl
     areaShapes: collection(areas.filter(area => area.footprint).map(area => ({ type: 'Feature' as const,
       geometry: area.footprint as { type: 'Polygon'; coordinates: number[][][] }, properties: areaProperties(area) }))),
     leads: collection(leads.map(lead => ({ type: 'Feature' as const, geometry: lead.location, properties: {
-      ...leadProperties(lead), image: discoveryMarkerImageId(leadArtwork(lead), lead.resolution === 'BUSTED' ? 'BUSTED' : 'UNREVIEWED') } }))),
+      ...leadProperties(lead), offset:[0,0], image: discoveryMarkerImageId(leadArtwork(lead), lead.resolution === 'BUSTED' ? 'BUSTED' : 'UNREVIEWED') } }))),
     leadShapes: collection(leads.filter(lead => lead.geometry && lead.geometry.type !== 'Point').map(lead => ({ type: 'Feature' as const,
       geometry: lead.geometry as { type: 'Polygon'; coordinates: number[][][] }, properties: leadProperties(lead) })))
   }
@@ -228,7 +229,7 @@ export function searchAreaMarkers(areas: readonly SearchArea[], selected: string
   assignments: ReadonlyMap<string, AdministrativeAssignment> = new Map()) {
   const byId = new Map(areas.map(area => [area.id, area]))
   const single = (area: SearchArea, at: [number, number]) => ({ type: 'Feature' as const, geometry: { type: 'Point' as const, coordinates: at },
-    properties: { id: area.id, name: area.name, target:area.target, busted: area.state === 'BUSTED', selected: area.id === selected,
+    properties: { offset:[0,0], id: area.id, name: area.name, target:area.target, busted: area.state === 'BUSTED', selected: area.id === selected,
       image: mapMarkerImageId(searchArtwork(area), area.state === 'BUSTED' ? 'BUSTED' : 'DEVELOPMENT_STARTED') } })
   const singles: ReturnType<typeof single>[] = [], items: DiscoveryItem[] = []
   for (const area of areas) {
@@ -256,17 +257,52 @@ function discoveryGroup(node:DiscoveryNode, zoom:number) {
   }}
 }
 
+// Keep each family independently selectable. Reserve the actual rendered
+// places first, including the offset of administrative gym counts.
+function arrangeOverview(map:LibreMap, areas:ReturnType<typeof searchAreaMarkers>, leads:ReturnType<typeof leadMarkers>){
+  const zoom=map.getZoom()
+  if(zoom>=13)return
+  const {clientWidth:w,clientHeight:h}=map.getContainer()
+  const size=markerDisplaySize(zoom),groupSize=Math.max(40,size)
+  const taken:Slot[]=[]
+  if(map.getSource('rockdev-places')){
+    for(const f of map.querySourceFeatures('rockdev-places')){
+      if(f.geometry.type!=='Point')continue
+      const {x,y}=map.project(f.geometry.coordinates as [number,number])
+      if(x< -90||y< -90||x>w+90||y>h+90)continue
+      const props=f.properties,raw=props.groupOffset
+      const [dx,dy]=typeof raw==='string'?JSON.parse(raw):raw??[0,0]
+      taken.push({x:x+dx*groupSize/MARKER_IMAGE_CSS_PIXELS,y:y+dy*groupSize/MARKER_IMAGE_CSS_PIXELS,radius:props.selected?27:19})
+    }
+  }
+  const singles=[...areas.singles.features,...leads.singles.features]
+  for(const f of singles)if(f.properties.selected)taken.push({...map.project(f.geometry.coordinates),radius:25})
+  function place(f:typeof singles[number]|ReturnType<typeof discoveryGroup>,radius:number,pixels:number){
+    if(f.properties.selected)return
+    const {x,y}=map.project(f.geometry.coordinates)
+    const scale=pixels/MARKER_IMAGE_CSS_PIXELS,[ox=0,oy=0]=f.properties.offset
+    const [dx,dy]=reserveLabel(taken,{x:x+ox*scale,y:y+oy*scale,radius},w,h)
+    f.properties.offset=[ox+dx/scale,oy+dy/scale]
+  }
+  for(const f of areas.singles.features)place(f,17,size)
+  for(const f of areas.groups.features)place(f,18,groupSize)
+  for(const f of leads.groups.features)place(f,f.properties.label.length===1?13:18,groupSize)
+  for(const f of leads.singles.features)place(f,14,size)
+}
+
 export function leadMarkers(features:ReturnType<typeof explorationFeatures>['leads'],zoom:number,screen?:ContainerScreen){
   const items:DiscoveryItem[]=features.features.filter(f=>!f.properties.selected).map(f=>({
     key:f.properties.id,family:'CANDIDATE',point:f.geometry.coordinates,weight:1
   }))
-  const nodes=discoveryNodes(items,zoom,{screen})
+  const nodes=discoveryNodes(items,zoom,{screen,leadOverview:true})
   const visible=new Set(nodes.filter(n=>n.kind==='SINGLE').map(n=>n.key))
-  return {singles:collection(features.features.filter(f=>f.properties.selected||visible.has(f.properties.id))),
+  return {singles:collection(features.features.filter(f=>f.properties.selected||visible.has(f.properties.id)).map(f=>({
+      ...f,properties:{...f.properties}
+    }))),
     groups:collection(nodes.filter(n=>n.kind==='GROUP').map(n=>discoveryGroup(n,zoom)))}
 }
 
-export type Choice={kind:'area'|'lead'|'place';id:string;name:string;target:string;areaType?:string|null;busted?:boolean;mix?:unknown}
+export type Choice={kind:'area'|'lead'|'place';id:string;name:string;target:string;areaType?:string|null;busted?:boolean;mix?:unknown;artwork?:PlaceArtworkKey|undefined}
 type GroupHit={opensAt:number|null;bounds:[[number,number],[number,number]]}
 const membersByMap=new WeakMap<LibreMap,Map<string,Choice>>()
 export function openSearchAreaGroup(map: LibreMap, hit: GroupHit): boolean {
@@ -292,7 +328,7 @@ export function explorationHit(map: LibreMap, point: { x: number; y: number }) {
   for(const hit of hits){
     const p=hit.properties??{},layer=hit.layer.id
     if(layer==='rockdev-places'){
-      if(p.id)choices.set('place:'+p.id,{kind:'place',id:p.id,name:p.name,target:p.kind,mix:p.disciplineMix})
+      if(p.id)choices.set('place:'+p.id,{kind:'place',id:p.id,name:p.name,target:p.kind,mix:p.disciplineMix,artwork:p.placeArtwork})
       continue
     }
     const kind=layer.startsWith('rx-lead')?'lead':'area'
@@ -400,17 +436,20 @@ export function ExplorationLayers({ ctx, map, active, box, selected, lead }: { c
     const markers = () => {
       const made = searchAreaMarkers(shown ? areas : [], selected, map.getZoom(), mapContainerScreen(map), assignments)
       const found=leadMarkers(features.leads,map.getZoom(),mapContainerScreen(map))
-      const signature = JSON.stringify([found.singles.features.map(f=>f.properties.id),
-        found.groups.features.map(f=>[f.properties.key,f.properties.opensAt]), made.singles.features.map(feature => [feature.properties.id, feature.properties.selected, feature.properties.image]),
+      if(areas.length||leads.length)arrangeOverview(map,made,found)
+      const signature = JSON.stringify([found.singles.features.map(f=>[f.properties.id,f.properties.image,f.properties.offset]),
+        found.groups.features.map(f=>[f.properties.key,f.properties.opensAt,f.properties.offset]), made.singles.features.map(feature => [feature.properties.id, feature.properties.selected, feature.properties.image, feature.properties.offset]),
         made.groups.features.map(feature => [feature.properties.key, feature.properties.count, feature.properties.opensAt, feature.properties.offset])])
       if (signature === drawn && map.getSource(AREA_GROUPS)) return
-      installDemandImages(map, new Map(made.groups.features.map(feature =>
+      installMarkerImages(map, new Map(made.groups.features.map(feature =>
         [feature.properties.image, () => discoveryGroupImage('SEARCH_AREA', feature.properties.label, false)])))
-      installDemandImages(map,new Map(found.groups.features.map(f=>
+      installMarkerImages(map,new Map(found.groups.features.map(f=>
         [f.properties.image,()=>discoveryGroupImage('OPPORTUNITY',f.properties.label,false)])))
       set(LEADS,found.singles); set(LEAD_GROUPS,found.groups)
       set(AREAS, made.singles); set(AREA_GROUPS, made.groups)
       if (map.getSource(AREA_GROUPS)) drawn = signature
+      probe.current?.setAttribute('data-lead-markers',String(found.singles.features.length))
+      probe.current?.setAttribute('data-lead-groups',found.groups.features.map(f=>f.properties.count).join(','))
       probe.current?.setAttribute('data-search-area-markers', String(made.singles.features.length))
       probe.current?.setAttribute('data-search-area-groups', made.groups.features.map(feature => feature.properties.count).join(','))
     }
@@ -432,8 +471,10 @@ export function ExplorationLayers({ ctx, map, active, box, selected, lead }: { c
     const later = () => { if (!pending) pending = window.setTimeout(() => { pending = 0; draw() }, 0) }
     let frame = 0
     const regroup = () => { if (!frame) frame = requestAnimationFrame(() => { frame = 0; try { markers() } catch { /* between two styles */ } }) }
+    const placesChanged=(event:{sourceId?:string})=>{if(event.sourceId==='rockdev-places')regroup()}
+    map.on('sourcedata',placesChanged)
     map.on('styledata', later); map.on('zoom', regroup); map.on('moveend', regroup); map.on('resize', regroup)
-    return () => { membersByMap.delete(map); map.off('styledata', later); map.off('zoom', regroup); map.off('moveend', regroup); map.off('resize', regroup)
+    return () => { membersByMap.delete(map); map.off('sourcedata',placesChanged); map.off('styledata', later); map.off('zoom', regroup); map.off('moveend', regroup); map.off('resize', regroup)
       window.clearTimeout(pending); cancelAnimationFrame(frame) }
   }, [map, shown, areas, leads, selected, searched, data, cells, assignments])
   // A lead opened from the list, from Library or from another lead is brought into view once.
@@ -454,11 +495,13 @@ export function ExplorationLayers({ ctx, map, active, box, selected, lead }: { c
       data-search-terrain={count(item => item.scope === 'AREA')} data-searched-patches={searched.length} data-dataset-coverage={data.length}
       data-processing-cells={cells.length} data-processing-completed={cells.filter(cell => cell.state === 'COMPLETED').length}
       data-processing-prioritised={cells.filter(cell => cell.prioritised).length} />
+    <div className="rx-map-notices">
     {shown && settings.processing && !close && <span className="rx-lead-key" role="status">{ctx.t('Zoom in to see how far analysis has come', 'Aproxime para ver o estado da análise')}</span>}
     {shown && settings.processing && close && cellRead.data?.limited && <span className="rx-lead-key" role="status">{ctx.t('Showing part of the analysis cells in view · zoom in for all',
       'A mostrar parte das células de análise na vista · aproxime para ver todas')}</span>}
-    {more && <span className="rx-lead-key" role="status">{ctx.t('Showing the 500 most promising leads in view · zoom in for all',
-      'A mostrar as 500 pistas mais promissoras na vista · aproxime para ver todas')}</span>}
+    {more && <span className="rx-lead-key" role="status">{ctx.t('Top 500 leads · Zoom in for more',
+      '500 melhores pistas · Aproxime para ver mais')}</span>}
+    </div>
   </>
 }
 

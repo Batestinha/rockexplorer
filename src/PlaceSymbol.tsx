@@ -12,7 +12,7 @@ export function PlaceSymbol({kind,lifecycle,prospect,sketch,protectionStyle,faci
   if(artwork)return <PlaceArtworkSymbol artwork={artwork} badge={stageBadge} size={size} searchState={kind==='SEARCH_AREA'&&lifecycle==='BUSTED'?'SEARCHED':'OPEN'}/>;
   return <svg aria-hidden="true" width={size} height={size} viewBox="0 0 40 40" data-container={kind}>
     <circle cx="20" cy="20" r={containerDisc.r} fill={hierarchyArt[kind as keyof typeof hierarchyArt]?.fill??containerDisc.fill} stroke="white" strokeWidth="2"/>
-    <path d={(hierarchyArt[kind as keyof typeof hierarchyArt]??hierarchyArt.PLACE).path} transform="translate(10 10) scale(.833333)" fill="white" fillRule="evenodd"/>
+    <path d={(hierarchyArt[kind as keyof typeof hierarchyArt]??hierarchyArt.PLACE).path} transform="translate(9 9) scale(.916667)" fill="white" fillRule="evenodd"/>
     {stageBadge?<><circle cx={containerBadge.cx} cy={containerBadge.cy} r={containerBadge.r} fill={stageBadge.color} stroke="white" strokeWidth="1.6"/>
       <text x={containerBadge.cx} y={containerBadge.cy+.5} dominantBaseline="central" textAnchor="middle" fill="white" fontFamily="sans-serif" fontSize="8" fontWeight="bold">{stageBadge.glyph}</text></>:null}
   </svg>;

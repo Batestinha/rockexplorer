@@ -6,7 +6,7 @@ import {MARKER_SIZE,MARKER_IMAGE_CSS_PIXELS,VERY_ROUGH_RING_IMAGE,loadPlaceArtwo
 import {MAP_BOULDER_LABEL_MINIMUM_ZOOM} from './hierarchy.js';
 import {mapMarkerKinds,lifecyclePresentation,mapMarkerImageId,markerImage} from './presentation-registry.js';
 import {MAP_FONT} from './map-annotations.js';
-import {installDemandImages} from './demand-images.js';
+import {installMarkerImages} from './demand-images.js';
 import {groupImageFactory} from './group-artwork.js';
 import {GYM_GROUP_MARKER_LAYER} from './gym-group-interaction.js';
 /**
@@ -41,7 +41,7 @@ export function installPlaceImages(instance:MapLibreMap,replace=false){
   factories.set(VERY_ROUGH_RING_IMAGE,veryRoughRingImage);
   factories.set(OBSOLETE_BADGE_IMAGE,obsoleteBadgeImage);
   for(const id of groupIcons.get(instance)??[]){const factory=groupImageFactory(id);if(factory)factories.set(id,factory);}
-  installDemandImages(instance,factories,replace);
+  installMarkerImages(instance,factories,replace);
   if(!placeArtworkLoaded()&&!artworkPending.has(instance)){
     artworkPending.add(instance);
     void loadPlaceArtwork().then(()=>{if(instance.getStyle())installPlaceImages(instance,true);},()=>undefined).finally(()=>artworkPending.delete(instance));

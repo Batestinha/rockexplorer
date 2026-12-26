@@ -6,7 +6,7 @@ import type {LayerSpecification,Map as MapLibreMap} from 'maplibre-gl';
 import type {MapAnnotationPreferences} from './map-annotations.js';
 import {MAP_FONT,poiCategoryFilter} from './map-annotations.js';
 import {outdoorSources} from './outdoor-sources.js';
-import {mapRoadColor,mapWayWidth,mapTrailWidth,mapTrailDash,mapTrailVisibility,mapSurfaceColor,mapSurfaceDash} from './map-way-paint.js';
+import {mapRoadOpacity,mapRoadColor,mapWayWidth,mapTrailWidth,mapTrailDash,mapTrailVisibility,mapSurfaceColor,mapSurfaceDash} from './map-way-paint.js';
 import {OUTDOOR_LINE_HALO,OUTDOOR_WATER} from './vocabulary.js';
 import {hasOsmLabels,hasCanonicalGeographicLabels} from './osm-label-capability.js';
 import {installDemandImages} from './demand-images.js';
@@ -59,9 +59,10 @@ export function outdoorMapLayers(catalog:MapCatalog,preferences:MapAnnotationPre
         const stroke=kind+(visibility==='unknown'?'':'-'+visibility);
         const filter=path&&!ferrata?['all',way,['==',mapTrailVisibility,visibility]]:way;
         if(path)layer(stroke+'-halo','line',sourceKind,{'line-color':OUTDOOR_LINE_HALO,'line-width':mapTrailWidth(1.9),'line-dasharray':mapTrailDash(ferrata,1.9,visibility)},layout,filter,10);
-        layer(stroke+'-surface','line',sourceKind,{'line-color':mapSurfaceColor,
+        layer(stroke+'-surface','line',sourceKind,{'line-color':mapSurfaceColor,...(!path?{'line-opacity':mapRoadOpacity}:{}),
           'line-width':path?mapTrailWidth(1.5):mapWayWidth(['get','highway'],true),'line-dasharray':path?mapTrailDash(ferrata,1.5,visibility):mapSurfaceDash},layout,filter,path?10:6);
         layer(stroke,'line',sourceKind,{'line-color':ferrata?OUTDOOR_VIA_FERRATA.color:['match',['get','sac_scale'],...OUTDOOR_DIFFICULTIES.flatMap(item=>[item.tag,item.color]),sourceKind==='trails'?'#826a50':mapRoadColor(['get','highway'])],
+          ...(!path?{'line-opacity':mapRoadOpacity}:{}),
           'line-width':width,'line-dasharray':path?mapTrailDash(ferrata,1,visibility):[1,0]},layout,filter,path?10:6);
       }
       // A fine continuous cable across the rungs identifies ferratas without borrowing trail visibility.

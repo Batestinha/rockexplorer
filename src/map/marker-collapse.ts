@@ -227,7 +227,29 @@ const DISCOVERY_SLOTS:Readonly<Record<DiscoveryFamily,number>>={SEARCH_AREA:-1,C
 /** A short stable key for a group of many members. */
 function digest(text:string):string{let a=0x811c9dc5,b=0x01000193;for(let i=0;i<text.length;i++){const c=text.charCodeAt(i);a=Math.imul(a^c,16777619);b=Math.imul(b^c,2246822519);}
   return (a>>>0).toString(36)+(b>>>0).toString(36);}
+// A chain of neighbouring leads must not swallow a whole coastline. Use
+// stable seeds, with a bounded catchment that tightens as we zoom in.
+function overviewPartitions(items:readonly DiscoveryItem[],zoom:number) {
+  const reach=40+Math.max(0,Math.min(1,(13-zoom)/3))*38
+  const world=512*2**zoom
+  const seeds:{x:number;y:number;items:DiscoveryItem[]}[]=[]
+  for(const item of [...items].sort((a,b)=>a.key.localeCompare(b.key))){
+    const [x,y]=mercator(item.point,zoom)
+    let nearest:typeof seeds[number]|undefined, best=reach**2
+    for(const seed of seeds){
+      const dx=Math.abs(seed.x-x)
+      const distance=Math.min(dx,world-dx)**2+(seed.y-y)**2
+      if(distance<best){nearest=seed;best=distance}
+    }
+    if(nearest)nearest.items.push(item)
+    else seeds.push({x,y,items:[item]})
+  }
+  return seeds.map(seed=>seed.items)
+}
+
 export function discoveryNodes(items:readonly DiscoveryItem[],zoom:number,options:{
+  /** The filtered, capped lead feed on the overview map. */
+  leadOverview?:boolean;
   /** Assignments of the other markers on the map (the places), so every family opens at the same zoom. */
   otherAssignments?:Iterable<AdministrativeAssignment|undefined>;keepOpen?:ReadonlySet<string>;
   /** Whole-area totals (`${areaId}|${family}`), when the items hold only part of an area (a server summary). */
@@ -251,7 +273,9 @@ export function discoveryNodes(items:readonly DiscoveryItem[],zoom:number,option
     area:{id:entry.area.id,level:entry.area.level,name:entry.area.name}});}
 
   const at=(z:number)=>(item:DiscoveryItem)=>({point:item.point,footprint:footprintAt(z,item.family==='CANDIDATE',item.weight>1||!!item.aggregate)}),joins=(a:DiscoveryItem,b:DiscoveryItem)=>groupsWith(a.family,b.family);
-  for(const partition of collisionPartitions(loose,level,at(level),joins)){
+  const parts=(list:DiscoveryItem[],z:number)=>options.leadOverview&&z<13&&list.every(item=>item.family==='CANDIDATE')
+    ?overviewPartitions(list,z):collisionPartitions(list,z,at(z),joins)
+  for(const partition of parts(loose,level)){
     partition.sort((a,b)=>a.key.localeCompare(b.key));
     const first=partition[0]!,weight=partition.reduce((sum,item)=>sum+item.weight,0);
     if(partition.length===1&&first.weight<=1&&!first.aggregate){out.push({key:first.key,family:first.family,kind:'SINGLE',point:first.point,offset:[0,0],count:1,
@@ -262,7 +286,7 @@ export function discoveryNodes(items:readonly DiscoveryItem[],zoom:number,option
     const latitude=unwrapped.reduce((sum,p,i)=>sum+p[1]*partition[i]!.weight,0)/weight;
     let split:number|null=null;
     if(partition.length>1&&unwrapped.some(p=>p[0]!==unwrapped[0]![0]||p[1]!==unwrapped[0]![1]))for(let next=Math.floor(level)+1;next<=MAX_ZOOM;next++){
-      if(collisionPartitions(partition,next,at(next),joins).length>1){split=next;break;}
+      if(parts(partition,next).length>1){split=next;break;}
     }
     // An aggregate always has more to show one zoom closer: the server's cells shrink with the zoom.
     if(split===null&&level<MAX_ZOOM&&partition.some(item=>item.weight>1||item.aggregate))split=Math.min(MAX_ZOOM,Math.floor(level)+1);

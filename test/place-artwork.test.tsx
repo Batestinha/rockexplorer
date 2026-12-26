@@ -1,5 +1,5 @@
 import {ObjectIcon} from '../src/ObjectIcon.js';
-import {detailedImageId} from '../src/map/group-artwork.js';
+import {leadBadge,detailedImageId} from '../src/map/group-artwork.js';
 import {LEGEND_SYMBOL_SIZE,markerDisplaySize} from '../src/map/place-artwork.js';
 import {describe,expect,it} from 'vitest';
 import {placeArtworkModule} from '../scripts/build-place-artwork.mjs';
@@ -64,14 +64,24 @@ describe('place artwork',()=>{
     expect(groupImageFactory(discoveryGroupImageId('SEARCH_AREA',7))).toBeTypeOf('function');
     expect(groupImageFactory('rockexplorer-discovery-group:SEARCH_AREA:x:0')).toBeUndefined();
   });
-  it('draws a search-area group as a plain magnifying glass and an opportunity group with the ? badge',()=>{
+  it('draws a search-area group as a plain magnifying glass and an opportunity count with the shared amber diamond',()=>{
     const search=renderToStaticMarkup(<DiscoveryGroupSymbol family="SEARCH_AREA" label="5"/>);
     expect(search).toContain('data-family="SEARCH_AREA"');expect(search).toContain('>5</text>');
     // Neutral: no boulder or cliff artwork in the glass, and no badge.
     expect(search).not.toContain('<image');expect(search).not.toContain('>?</text>');
     const opportunities=renderToStaticMarkup(<DiscoveryGroupSymbol family="OPPORTUNITY" label="86"/>);
-    expect(opportunities).toContain('>86</text>');expect(opportunities).toContain(`>${candidateStatusPresentation.UNREVIEWED.glyph}</text>`);
-    expect(opportunities).toContain(`fill="${candidateStatusPresentation.UNREVIEWED.color}"`);
+    expect(opportunities).toContain('>86</text>');expect(opportunities).not.toContain('>?</text>');
+    expect(opportunities).toContain(leadBadge('86').diamond);
+  });
+  it('reuses the previous rock artwork and gear with the discipline ring',()=>{
+    for(const style of ['SPORT','TRAD','MIXED']){
+      const html=renderToStaticMarkup(<ObjectIcon kind="CLIFF" protectionStyle={style} mix={{BOULDERING:0,SPORT:1,TRAD:1,UNKNOWN:0}}/>);
+      expect(html).toContain('data-protection-gear="'+style+'"');
+      expect(html).toContain('data-mix="0/12/12/0"');
+    }
+    expect(renderToStaticMarkup(<ObjectIcon kind="CLIFF"/>)).not.toContain('data-protection-gear');
+    expect(renderToStaticMarkup(<ObjectIcon kind="BOULDER"/>)).toContain('data-artwork="BOULDER"');
+    expect(renderToStaticMarkup(<ObjectIcon kind="LEAD" target="CLIFF"/>)).toContain('data-artwork="MACHINE_CLIFF"');
   });
   it('keeps the generated text module in step with the artwork files',async()=>{
     expect(await readFile(path.resolve(import.meta.dirname,'../src/map/place-artwork-svg.ts'),'utf8')).toBe(await placeArtworkModule());

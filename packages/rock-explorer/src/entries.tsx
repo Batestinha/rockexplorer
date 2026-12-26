@@ -43,7 +43,7 @@ export function Row({ entry, ctx, onChoose, active = false, note }: {
 }) {
   const { t } = ctx
   const item = 'details' in entry ? entry : null
-  const icon = (context: "type" | "row") => <ObjectIcon kind={entry.kind} context={context} mix={item?.details.disciplineMix} lang={ctx.lang} />
+  const icon = (context: "type" | "row") => <ObjectIcon kind={entry.kind} context={context} mix={item?.details.disciplineMix} protectionStyle={item?.details.protectionStyle} facility={item?.details.facility} lang={ctx.lang} />
   const difficulty = item ? grade(item) : entry.grade
   const parent = item && ancestors(item).at(-1)
   const fallback = entry.printedLabel || icon('row')

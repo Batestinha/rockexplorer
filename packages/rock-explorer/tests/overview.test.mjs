@@ -1,0 +1,28 @@
+const {test}=process.env.VITEST?await import('vitest'):await import('node:test')
+import assert from 'node:assert/strict'
+import {reserveLabel} from '../src/overview.ts'
+import {discoveryNodes} from '@topomare/rockexplorer/map/marker-collapse'
+
+test('overlapping discovery labels leave room for the place at the viewport edge',()=>{
+  const place={x:15,y:60,radius:19}
+  const slots=[place]
+  for(const radius of [18,13,8]){
+    const [dx,dy]=reserveLabel(slots,{...place,radius},240,140)
+    assert.ok(place.x+dx>=radius&&place.y+dy>=radius)
+    assert.ok(Math.hypot(dx,dy)>=place.radius+radius+4)
+    assert.ok(Math.hypot(dx,dy)<=49)
+  }
+  assert.deepEqual(slots[0],place)
+  assert.deepEqual(reserveLabel(slots,{x:200,y:90,radius:14},240,140),[0,0])
+})
+
+test('coastal chains have bounded groups, stable membership and all 500 leads exactly once',()=>{
+  const items=Array.from({length:500},(_,i)=>({key:String(i),point:[-9+i%50*.012,38],family:'CANDIDATE',weight:1}))
+  const groups=discoveryNodes(items,10,{leadOverview:true})
+  assert.deepEqual(groups,discoveryNodes([...items].reverse(),10,{leadOverview:true}))
+  assert.ok(groups.length>=5&&groups.length<20)
+  assert.deepEqual(groups.flatMap(g=>g.itemKeys).sort(),items.map(i=>i.key).sort())
+  assert.equal(groups.reduce((sum,g)=>sum+g.count,0),500)
+  assert.ok(groups.every(g=>g.nextExpansionZoom>10))
+  assert.deepEqual(discoveryNodes(items,14,{leadOverview:true}),discoveryNodes(items,14))
+})

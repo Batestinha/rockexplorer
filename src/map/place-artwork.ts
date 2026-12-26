@@ -285,7 +285,8 @@ export function placeMarkerImage(key:PlaceArtworkKey,badge?:StageBadge,searchSta
   if(presentation.fillCircle)drawDisc(context,image,ring,{...centre,r:disc.r});
   else if(image){const {width,height}=naturalSize(image);drawOutlinedArt(context,image,artworkBox(width,height),markerOutlines(key));}
   else{context.beginPath();context.arc(centre.cx,centre.cy,disc.r*0.6,0,Math.PI*2);context.strokeStyle=ring;context.lineWidth=2;context.stroke();}
-  if(detail==='full'&&presentation.protectionGear){
+  // Gear identifies a discipline even when the lifecycle badge is hidden.
+  if(presentation.protectionGear){
     const gear=gearImages.get(presentation.protectionGear),g=protectionGearGeometry;
     if(gear){const {width,height}=naturalSize(gear);
       drawOutlinedArt(context,gear,artworkBox(width,height,{cx:g.cx,cy:g.cy,width:g.width,height:g.height}),protectionGearOutlines);}

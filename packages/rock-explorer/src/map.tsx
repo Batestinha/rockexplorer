@@ -193,7 +193,7 @@ export default function ExplorerMap({ ctx, query, selected, active, choose, focu
     {choices.length>0&&<DialogPanel open unmountOnClose title={t('Choose an object','Escolha um objeto')} onDismiss={()=>setChoices([])}>
       <div className="rx-group">{choices.map(hit=><button type="button" className="rx-row" key={hit.kind+':'+hit.id} onClick={()=>openChoice(hit)}>
         <ObjectIcon kind={hit.kind==='place'?hit.target:hit.kind==='lead'?'LEAD':'SEARCH_AREA'} target={hit.target}
-          areaType={hit.areaType} mix={hit.mix} lang={ctx.lang} busted={hit.busted}/>
+          areaType={hit.areaType} artwork={hit.artwork} mix={hit.mix} lang={ctx.lang} busted={hit.busted}/>
         <span className="rx-entry">{hit.name||(hit.kind!=='lead'?t('Unnamed','Sem nome'):leadTitle({label:null,scope:hit.areaType?'AREA':'OBJECT',target:hit.target==='CLIFF'?'CLIFF':'BOULDER',areaType:hit.areaType??null},t))}
           <small>{hit.kind==='lead'?t('Lead','Pista'):hit.kind==='area'?t('Search area','Área de procura'):label(t,hit.target)}{!hit.name && ' · '+hit.id.slice(-6)}</small>
         </span>

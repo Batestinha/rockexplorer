@@ -1,11 +1,11 @@
 import type { ReactNode } from "react";
-import { LEGEND_SYMBOL_SIZE, OPPORTUNITY_COLOR, SEARCH_LENS_COLOR, markerGeometry } from "./map/place-artwork.js";
-import { disciplineRing, opportunityGroupBadge, type DiscoveryGroupFamily } from "./map/group-artwork.js";
-import { candidateStatusPresentation } from "./map/presentation-registry.js";
+import { LEGEND_SYMBOL_SIZE, SEARCH_LENS_COLOR, markerGeometry } from "./map/place-artwork.js";
+import { leadBadge, type DiscoveryGroupFamily } from "./map/group-artwork.js";
+
 
 /**
  * DOM twin of discoveryGroupImage, for legends: a search-area group is a plain magnifying glass holding its count; an
- * opportunity group is a count ringed in amber with the "?" Opportunities badge.
+ * opportunity group is an amber diamond and a count.
  */
 export function DiscoveryGroupSymbol({ family, label = "12", size = LEGEND_SYMBOL_SIZE }: {
   family: DiscoveryGroupFamily; label?: string; size?: number;
@@ -27,15 +27,12 @@ export function DiscoveryGroupSymbol({ family, label = "12", size = LEGEND_SYMBO
       {text(cx, cy, "#1e293b")}
     </>);
   }
-  const { cx, cy } = markerGeometry.centre, r = markerGeometry.disc.r, b = opportunityGroupBadge;
-  const { color, glyph } = candidateStatusPresentation.UNREVIEWED;
+  const badge=leadBadge(label)
   return svg(<>
-    <circle cx={cx} cy={cy} r={r + 0.6} fill="#ffffff"/>
-    <circle cx={cx} cy={cy} r={disciplineRing.radius} fill="none" stroke={OPPORTUNITY_COLOR} strokeWidth={disciplineRing.width}/>
-    <circle cx={cx} cy={cy} r={r + 0.4} fill="none" stroke="rgba(58,36,0,.45)" strokeWidth="0.5"/>
-    {text(cx - 0.8, cy, "#3a2400")}
-    <circle cx={b.cx} cy={b.cy} r={b.r} fill={color} stroke="#ffffff" strokeWidth="1.6"/>
-    <text x={b.cx} y={b.cy + 0.5} textAnchor="middle" dominantBaseline="middle" fontFamily="sans-serif" fontWeight="bold"
-      fontSize={Math.round(b.r * 1.6)} fill="#ffffff">{glyph}</text>
-  </>);
+    <rect x={badge.x} y="10" width={badge.width} height="20" rx="10" fill={badge.fill} stroke="white" strokeWidth="2.8"/>
+    <rect x={badge.x} y="10" width={badge.width} height="20" rx="10" fill={badge.fill} stroke={badge.edge}/>
+    <path d={badge.diamond} fill={badge.accent}/>
+    <text x="24" y="20.6" textAnchor="middle" dominantBaseline="middle" fontFamily="sans-serif" fontWeight="bold"
+      fontSize={badge.font} fill={badge.ink}>{label}</text>
+  </>)
 }

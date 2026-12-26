@@ -8,11 +8,9 @@ export const hierarchyArt = {
 } as const
 
 export const wallSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 24 24">
-<path fill="#075762" d="M0 0h24v24H0z"/><path fill="#11909b" d="M0 0h14L8 15l4 9H0Z"/>
-<path fill="#64c8c0" d="M13 24l-3-9 5-13 9 4v18Z"/>
-<g stroke="#06454d" stroke-width=".8" stroke-linejoin="round"><path fill="#ffce58" d="m6 5 5-1-1 3-4 1Z"/>
-<path fill="#ff825d" d="m14 9 3-2 3 3-5 2Z"/><path fill="#f3f5cb" d="m4 13 3-2 1 4-3 1Z"/>
-<path fill="#ffce58" d="m12 18 4-3 2 3-5 2Z"/></g></svg>`
+<path fill="#074e58" d="M0 0h24v24H0z"/>
+<path fill="#f3fffa" d="M4 19 10 5h8l2 14H4Z"/>
+<path fill="#074e58" d="m12 7 4 1-1 3-4-1Zm-2 5 3 2-3 3-2-2Zm5 1h3v3h-3Z"/></svg>`
 
 export const terrainSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="36" height="26" viewBox="0 0 36 26">
 <path fill="#455b70" d="m1 18 8-12 8 6 8-10 10 16-9 6-14-4-10 3Z"/>

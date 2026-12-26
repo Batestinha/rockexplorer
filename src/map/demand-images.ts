@@ -25,3 +25,24 @@ export function installDemandImages(map:LibreMap,factories:ReadonlyMap<string,Fa
     const create=factories.get(id);if(create&&map.hasImage(id)){const image=create();if(image)map.updateImage(id,image);}
   }
 }
+
+// MapLibre samples the sprite atlas bilinearly. Filtering the large artwork
+// down to the display density first keeps small type and arcs from breaking
+// into jagged pixels. Preserve CSS dimensions, offsets and hit boxes.
+export function installMarkerImages(map:LibreMap, factories:ReadonlyMap<string,Factory>, replace=false) {
+  const divisor=window.devicePixelRatio>1?3:5
+  const scaled=new Map<string,Factory>()
+  for(const [id,create] of factories)scaled.set(id,()=>{
+    const image=create()
+    if(!image)return
+    const src=document.createElement('canvas'),out=document.createElement('canvas')
+    src.width=image.width;src.height=image.height
+    src.getContext('2d')!.putImageData(image,0,0)
+    out.width=image.width/divisor;out.height=image.height/divisor
+    const c=out.getContext('2d')!
+    c.imageSmoothingQuality='high'
+    c.drawImage(src,0,0,out.width,out.height)
+    return c.getImageData(0,0,out.width,out.height)
+  })
+  installDemandImages(map,scaled,replace,2/divisor)
+}

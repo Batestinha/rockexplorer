@@ -161,6 +161,9 @@ export function buildCatalogStyle(
     });
   }
   layers.push(...outdoorBackground.filter(layer=>layer.id.includes(':texture-')) as unknown as Record<string,unknown>[]);
+  // Soften the regional vector backdrop below imagery, routes, text and pins.
+  layers.push({id:'overview-paper',type:'background',maxzoom:13,
+    paint:{'background-color':'#f6f9fa','background-opacity':['interpolate',['linear'],['zoom'],10,.26,13,0]}});
   for (const base of bases.filter((source) => source.kind !== "VECTOR_PMTILES")) {
     const prefix = baseLayerPrefix(base.sourceId);
     const layout = visibility(base.sourceId === baseSourceId);

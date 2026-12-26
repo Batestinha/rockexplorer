@@ -31,7 +31,7 @@ export function hierarchyFeatures<T extends HierarchyPlace&{lifecycle:string}>(p
         type: "Feature" as const, id: node.key,
         geometry: {type:"Point" as const, coordinates:node.point},
         properties: {
-          id: place?.placeId, disciplineMix:place?.disciplineMix, nodeKey:node.key, nodeKind:node.kind,
+          id: place?.placeId, placeArtwork:place?placeMarkerKey(place):undefined, disciplineMix:place?.disciplineMix, nodeKey:node.key, nodeKind:node.kind,
           count:node.immediateMemberCount, name: place?.name ?? groupName(node),
           kind: place?.kind??(isGymGroup(node)?'CLIMBING_FACILITY':'GROUP'), state: place?.lifecycle,
           priority:place?(place.placeId===selectedPlaceId?1000:0)+(['REGION','AREA','SECTOR'].includes(place.kind)?10:0)+appearance(place,highlighted.has(place.placeId)).priority:0,

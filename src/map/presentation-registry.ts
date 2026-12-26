@@ -106,7 +106,7 @@ export function mapMarkerImageId(kind: MapMarkerKey, lifecycle: PlaceLifecycle):
 }
 
 /** A container's pictogram, centred on its point, inside the ring of its discipline mix. */
-export const containerDisc={r:11.4,fill:"#315c3a",ring:{radius:13.6,width:3.4}} as const;
+export const containerDisc={r:13.4,fill:"#315c3a",ring:{radius:16,width:4}} as const;
 export type ContainerKind = "REGION" | "AREA" | "SECTOR" | "PLACE";
 export function markerImage(kind: MapMarkerKey, lifecycle: PlaceLifecycle, detail:MarkerDetail='full'): ImageData {
   if (kind === "PARKING") return parkingMarkerImage();
@@ -132,7 +132,7 @@ export function containerMarkerImage(kind: ContainerKind, lifecycle: PlaceLifecy
   context.scale(MARKER_IMAGE_SCALE, MARKER_IMAGE_SCALE);
   context.clearRect(0, 0, 40, 40);
   context.save(); context.shadowColor = "rgba(16,42,67,.4)"; context.shadowBlur = 2; context.shadowOffsetY = .8;
-  context.beginPath(); context.arc(cx, cy, ring.radius + ring.width / 2 + 0.6, 0, Math.PI * 2); context.fillStyle = "#ffffff"; context.fill();
+  context.beginPath(); context.arc(cx, cy, ring.radius + ring.width / 2 + 1.4, 0, Math.PI * 2); context.fillStyle = "#ffffff"; context.fill();
   context.restore();
   context.beginPath();
   context.arc(cx, cy, containerDisc.r, 0, Math.PI * 2);
@@ -141,8 +141,8 @@ export function containerMarkerImage(kind: ContainerKind, lifecycle: PlaceLifecy
   context.fill();
   context.fillStyle = "#ffffff";
   context.save();
-  context.translate(10,10);
-  context.scale(20/24,20/24);
+  context.translate(9,9);
+  context.scale(22/24,22/24);
   context.fill(new Path2D(art.path), "evenodd");
   context.restore();
   if (detail!=="identity") drawStageBadge(context, badge, containerBadge);

@@ -2,7 +2,7 @@ import {drawDisciplineRing, mixTotal, type DisciplineMix} from './discipline-mix
 import {MARKER_IMAGE_PIXELS,MARKER_IMAGE_SCALE} from './place-artwork.js'
 
 // Keep the complete arc clear of stage and gear, even for one-step shares.
-export const mixRing={radius:17,width:3.2,innerScale:.73} as const
+export const mixRing={radius:16.8,width:4,innerScale:.73} as const
 export function withMix(image:ImageData,steps:DisciplineMix):ImageData {
   if(!mixTotal(steps))return image
   const side=MARKER_IMAGE_PIXELS

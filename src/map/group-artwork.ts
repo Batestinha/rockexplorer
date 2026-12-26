@@ -3,11 +3,11 @@ import {markerDetail,type MarkerDetail} from './marker-sizes.js';
 import {mapMarkerKinds,markerImage,type MapMarkerKey} from './presentation-registry.js';
 import type {PlaceLifecycle} from './vocabulary.js';
 import {isGymGroup} from './hierarchy.js';
-import {MARKER_IMAGE_PIXELS,MARKER_IMAGE_SCALE,OPPORTUNITY_COLOR,SEARCH_LENS_COLOR,drawStageBadge,markerGeometry} from './place-artwork.js';
+import {MARKER_IMAGE_PIXELS,MARKER_IMAGE_SCALE,OPPORTUNITY_COLOR,SEARCH_LENS_COLOR,markerGeometry} from './place-artwork.js';
 import {MARKER_FAMILIES,groupComposition,type MarkerFamily} from './marker-collapse.js';
 import type {MapNodeV1} from './hierarchy.js';
 import {type DisciplineMix,drawDisciplineRing,mixKey,parseMixKey,sumMixes,type Discipline} from './discipline-mix.js';
-import {candidateStatusPresentation,containerMarkerImage,type ContainerKind} from './presentation-registry.js';
+import {containerDisc,containerMarkerImage,type ContainerKind} from './presentation-registry.js';
 
 export function detailedImageId(kind:MapMarkerKey,lifecycle:string,zoom:number,selected:boolean,mix?:DisciplineMix){
   return `rock-art:${kind}:${lifecycle}:${markerDetail(zoom,selected)}:${mix?mixKey(mix):'none'}`;
@@ -56,7 +56,7 @@ export function groupCounts(count:number,composition:Readonly<Record<MarkerFamil
   return {places:total?total-opportunities:count,opportunities:total?opportunities:0};
 }
 /** Ring geometry shared by groups and containers, in the 40-unit box. */
-export const disciplineRing={radius:13.6,width:3.4} as const;
+export const disciplineRing=containerDisc.ring;
 /** A count on a white disc ringed by its discipline mix, centred on the group's point like every place marker. A group
  * of opportunities only is drawn as an opportunity group. */
 export function groupMarkerImage(places:number,opportunities:number,steps:Readonly<Record<Discipline,number>>,gym=false):ImageData{
@@ -64,7 +64,7 @@ export function groupMarkerImage(places:number,opportunities:number,steps:Readon
   const context=canvas.getContext('2d',{willReadFrequently:true});
   if(!context)throw Error('Browser cannot draw map groups');
   context.scale(MARKER_IMAGE_SCALE,MARKER_IMAGE_SCALE);
-  const {cx,cy}=markerGeometry.centre,r=markerGeometry.disc.r;
+  const {cx,cy}=markerGeometry.centre,r=18.6;
   context.textAlign='center';context.textBaseline='middle';
   if(!places)return discoveryGroupImage('OPPORTUNITY',compactCount(opportunities),false);
   context.save();context.shadowColor='rgba(16,42,67,.4)';context.shadowBlur=2;context.shadowOffsetY=.8;
@@ -73,7 +73,7 @@ export function groupMarkerImage(places:number,opportunities:number,steps:Readon
   context.beginPath();context.arc(cx,cy,r+0.4,0,Math.PI*2);context.strokeStyle='rgba(31,45,36,.55)';context.lineWidth=0.5;context.stroke();
   const label=compactCount(places);
   if(gym) {
-    context.beginPath();context.arc(cx,cy,11.3,0,Math.PI*2);context.fillStyle='#075762';context.fill();
+    context.beginPath();context.arc(cx,cy,13.4,0,Math.PI*2);context.fillStyle='#075762';context.fill();
     context.fillStyle='#ffce58';context.fill(new Path2D('M15 14l4-2 2 3-5 1Z'));
     context.fillStyle='#ff825d';context.fill(new Path2D('M22 13l3 1-1 3-3-2Z'));
   }
@@ -98,8 +98,7 @@ export function containerImageId(kind:ContainerKind,lifecycle:string,mix:Discipl
  * Discovery groups (user, 2026-11-13). Search areas group only with search areas, whatever they search for, and
  * opportunities only with opportunities. Neither joins the other or a place group.
  * - SEARCH_AREA: a plain magnifying glass, with no boulder or cliff in it, and the count in its glass.
- * - OPPORTUNITY: the count on a white disc ringed in amber, carrying the amber "?" Opportunities badge in the
- *   corner where a place carries its lifecycle badge. A bare count did not say what was grouped.
+ * - OPPORTUNITY: an amber diamond and a count on a pale capsule.
  * The label is the renderer's abbreviated count (supercluster's point_count_abbreviated, or compactCount), so the
  * number of distinct sprites stays bounded.
  */
@@ -120,9 +119,14 @@ export function parseDiscoveryGroupImageId(id:string):{family:DiscoveryGroupFami
 }
 /** Selection ink around a discovery group, as around a selected marker. */
 const SELECTED_INK='#102a43';
-/** The opportunity badge on an opportunity group: the legend's amber "?", a little larger than a place's badge so it
- * reads beside a count. */
-export const opportunityGroupBadge={cx:32,cy:31,r:6.4} as const;
+/** Amber diamond for discovery. A capsule distinguishes a lead count from a discipline ring. */
+export function leadBadge(label:string) {
+  const width=label.length===1?25:label.length===2?31:38
+  const x=20-width/2
+  return {x,width,fill:'#fff8e9',ink:'#493923',edge:'#9a7441',accent:'#c67a13',
+    diamond:'M'+(x+7)+' 15.5l3.5 4.5-3.5 4.5L'+(x+3.5)+' 20Z',
+    font:label.length>3?9:12}
+}
 const countFont=(label:string)=>label.length>3?8:label.length>2?10:12;
 /** One discovery group bitmap in the shared 40-unit box, centred on the group's point. `pixels` is the bitmap's
  * width: MARKER_IMAGE_PIXELS by default; renderers that hold many distinct counts may ask for a smaller one. */
@@ -141,15 +145,14 @@ export function discoveryGroupImage(family:DiscoveryGroupFamily,label:string,sel
     context.strokeStyle='#ffffff';context.lineWidth=4.4;context.stroke();context.strokeStyle=SEARCH_LENS_COLOR;context.lineWidth=2.6;context.stroke();
     context.fillStyle='#1e293b';context.font=`bold ${countFont(label)}px sans-serif`;context.fillText(label,cx,cy+0.6,glass*2-3);
   }else{
-    const {cx,cy}=markerGeometry.centre,r=markerGeometry.disc.r;
-    context.save();context.shadowColor='rgba(16,42,67,.4)';context.shadowBlur=2;context.shadowOffsetY=.8;
-    context.beginPath();context.arc(cx,cy,r+0.6,0,Math.PI*2);context.fillStyle='#ffffff';context.fill();context.restore();
-    if(selected){context.beginPath();context.arc(cx,cy,r+2.2,0,Math.PI*2);context.strokeStyle=SELECTED_INK;context.lineWidth=1.8;context.stroke();}
-    context.beginPath();context.arc(cx,cy,disciplineRing.radius,0,Math.PI*2);context.strokeStyle=OPPORTUNITY_COLOR;context.lineWidth=disciplineRing.width;context.stroke();
-    context.beginPath();context.arc(cx,cy,r+0.4,0,Math.PI*2);context.strokeStyle='rgba(58,36,0,.45)';context.lineWidth=0.5;context.stroke();
-    context.fillStyle='#3a2400';context.font=`bold ${countFont(label)}px sans-serif`;
-    context.fillText(label,cx-0.8,cy+0.6,(disciplineRing.radius-disciplineRing.width/2)*2-2);
-    const {color,glyph}=candidateStatusPresentation.UNREVIEWED;drawStageBadge(context,{color,glyph,ink:'#ffffff'},opportunityGroupBadge);
+    const badge=leadBadge(label)
+    context.beginPath();context.roundRect(badge.x,10,badge.width,20,10)
+    context.strokeStyle='#fff';context.lineWidth=2.8;context.stroke()
+    context.fillStyle=badge.fill;context.fill()
+    context.strokeStyle=selected?SELECTED_INK:badge.edge;context.lineWidth=selected?2:1;context.stroke()
+    context.fillStyle=badge.accent;context.fill(new Path2D(badge.diamond))
+    context.fillStyle=badge.ink;context.font='bold '+badge.font+'px sans-serif'
+    context.fillText(label,24,20.6,badge.width-14)
   }
   const data=context.getImageData(0,0,pixels,pixels);
   return new ImageData(new Uint8ClampedArray(data.data),pixels,pixels);
