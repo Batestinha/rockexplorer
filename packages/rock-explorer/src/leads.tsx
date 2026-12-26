@@ -84,9 +84,18 @@ function Page({ ctx, path, sort, more, last }: { ctx: Context; path: string; sor
 
 interface Region { id: string; title: string; bounds: [number, number, number, number] }
 interface Source { key: string; label: string }
+/** One choice per dataset that detectors run on, named by the dataset and its region; a source already listed is not repeated. */
+export function datasetSources(plans: readonly { source?: string; datasetTitle: string; regionTitle: string }[], listed: readonly string[] = []): [string, string][] {
+  const found = new Map<string, string>()
+  for (const plan of plans) if (plan.source && !listed.includes(plan.source) && !found.has(plan.source)) found.set(plan.source, plan.datasetTitle + ' · ' + plan.regionTitle)
+  return [...found].sort((a, b) => a[1].localeCompare(b[1]))
+}
 function LeadFilters({ ctx, settings, regions, region, choose }: { ctx: Context; settings: ExplorationSettings; regions: Region[]; region: string; choose: (id: string) => void }) {
   const { t } = ctx
   const sources = useRead<{ sources: Source[] }>(ctx, '/development/v1/rockdev/discovery/sources', { acrossRefresh: true })
+  // Registered datasets a detector runs on are sources too: each plan says which name its dataset's evidence carries.
+  const plans = useRead<{ plans: { source?: string; datasetTitle: string; regionTitle: string }[] }>(ctx, '/development/v1/rockdev/detection/plans', { acrossRefresh: true })
+  const datasets = datasetSources(plans.data?.plans ?? [], (sources.data?.sources ?? []).map(source => source.key))
   const check = (key: 'boulderLeads' | 'cliffLeads' | 'searchTerrain' | 'closed' | 'bustedLeads', label: string) => <label className="rx-check">
     <input type="checkbox" checked={settings[key]} onChange={event => writeExploration({ [key]: event.target.checked })} /><span>{label}</span></label>
   const select = <K extends 'visited' | 'evidence' | 'source'>(key: K, label: string, options: [string, string][]) => <label>{label}
@@ -108,7 +117,7 @@ function LeadFilters({ ctx, settings, regions, region, choose }: { ctx: Context;
         <option value="">{t('Everywhere', 'Em todo o lado')}</option>
         {regions.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}</select></label>}
     {select('source', t('Source', 'Fonte'), [['', any], ...(sources.data?.sources ?? []).map(source => [source.key, source.label] as [string, string]),
-      ['HUMAN_REPORT', t('Reported by a person', 'Comunicada por uma pessoa')]])}
+      ...datasets, ['HUMAN_REPORT', t('Reported by a person', 'Comunicada por uma pessoa')]])}
     {select('evidence', t('Evidence', 'Indícios'), [['any', any], ['detected', t('Detected', 'Detetada')], ['imported', t('Imported', 'Importada')],
       ['reported', t('Reported by a person', 'Comunicada por uma pessoa')], ['several', t('Several sources', 'Várias fontes')]])}
     {select('visited', t('Visits', 'Visitas'), [['any', any], ['unsearched', t('Nobody has looked', 'Ninguém foi ver')], ['searched', t('Someone has looked', 'Alguém foi ver')]])}
