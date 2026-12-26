@@ -11,7 +11,8 @@ import {ClimbingReplicaSchema,CommunityReplicaV2Schema,type ClimbingReplicaConsu
 import {MediaAttachSchema,ClimbingMediaDownloadSchema,type MediaAttach} from './media.js';
 import {FieldEditSchema,type FieldEdit} from './fields.js';
 import {ClimbingEditorBrowseQuerySchema,ClimbingEditorBrowsePageSchema} from './editor-browse.js';
-import {ClimbingEditorPlacesQuerySchema,ClimbingEditorPlacesPageSchema,ClimbingEditorPlaceDetailSchema,ClimbingEditorPlaceListSchema,ClimbingEditorWorkspaceSchema} from './editor-places.js';
+import {ClimbingEditorPlacesQuerySchema,ClimbingEditorPlacesPageSchema,ClimbingEditorPlaceDetailSchema,ClimbingEditorPlaceListSchema,ClimbingEditorWorkspaceSchema,
+  ClimbingEditorWorkspaceManifestSchema,ClimbingEditorWorkspacePageSchema,editorWorkspaceFromPages,type ClimbingEditorWorkspaceManifest,type EditorWorkspace,type EditorWorkspacePage} from './editor-places.js';
 import {GroupingPolicySchema,GroupingPreviewRequestSchema,GroupingPreviewSchema,GroupingApplySchema,GroupingReceiptSchema} from './grouping.js';
 import {ParentCandidatesQuerySchema,ParentCandidatesSchema} from './parent-candidates.js';
 import {ClimbingSourceReviewSchema} from './source-review.js';
@@ -41,6 +42,7 @@ export class ClimbingTransportError extends Error{
  * credential encoded by the application; it is never an asserted actor or a
  * locally calculated grant. Platform validates it on every core operation. */
 export const CLIMBING_RESPONSE_BYTES=48*1024*1024;
+type KeptWorkspace={scope:string;value:Promise<EditorWorkspace>;idle?:ReturnType<typeof setTimeout>};
 export class ClimbingClient{
   importSummary(credential:string,sourceId?:string,signal?:AbortSignal){
     return this.request(credential,'GET','/v1/climbing/import-summary'+(sourceId?'?sourceId='+z.string().uuid().parse(sourceId):''),ClimbImportSummarySchema,undefined,signal);
@@ -136,8 +138,70 @@ export class ClimbingClient{
       parameters.set(key,key==='characteristicFilters'?JSON.stringify(value):String(value));
     return this.request(credential,'GET','/v1/climbing/editor/places?'+parameters,ClimbingEditorPlacesPageSchema,undefined,signal);
   }
-  editorWorkspace(credential:string,signal?:AbortSignal){
-    return this.request(credential,'GET','/v1/climbing/editor/workspace',ClimbingEditorWorkspaceSchema,undefined,signal);
+  /** Parsed workspaces by the owner's snapshot token: every reader of one snapshot shares one copy, and an unchanged
+   * snapshot costs one small manifest read. Before 2.18 each read fetched and parsed about 34 MB of its own, some 86 MB
+   * of heap apiece. At most two are kept, one is read at a time, and one unused for ten minutes is let go. */
+  private readonly workspaces=new Map<string,KeptWorkspace>();
+  private workspaceReads:Promise<unknown>=Promise.resolve();
+  private wholeWorkspaceUntil=0;
+  static readonly WORKSPACES_KEPT=2;
+  static readonly WORKSPACE_IDLE_MS=10*60_000;
+  private forgetWorkspace(token:string){const entry=this.workspaces.get(token);if(entry){clearTimeout(entry.idle);this.workspaces.delete(token);}}
+  /** Lets every kept workspace go (a process that is shutting down, or a test). */
+  forgetWorkspaces(){for(const token of [...this.workspaces.keys()])this.forgetWorkspace(token);}
+  private readWorkspace(credential:string,manifest:ClimbingEditorWorkspaceManifest):Promise<EditorWorkspace>{
+    const read=async()=>{
+      const pages:EditorWorkspacePage[]=[];
+      for(let page=0;page<manifest.pages;page++)pages.push(await this.request(credential,'GET',
+        `/v1/climbing/editor/workspace/pages/${manifest.token}/${page}`,ClimbingEditorWorkspacePageSchema));
+      let workspace:EditorWorkspace;
+      try{workspace=editorWorkspaceFromPages(manifest,pages);}catch{throw new ClimbingTransportError(503,'climbing_unavailable');}
+      // Shared between requests: nobody may reorder or extend what another reader is using.
+      for(const list of [workspace.places,workspace.access,workspace.ropedClimbs,workspace.problems])Object.freeze(list);
+      return Object.freeze(workspace);
+    };
+    const value=this.workspaceReads.then(read,read);
+    this.workspaceReads=value.catch(()=>undefined);
+    return value;
+  }
+  /** Every place, problem, roped climb and access record the credential may edit, as one snapshot. The result is shared
+   * and frozen at its top level: copy before sorting or changing it. `signal` ends the caller's wait, not a shared read. */
+  async editorWorkspace(credential:string,signal?:AbortSignal):Promise<EditorWorkspace>{
+    const whole=()=>this.request(credential,'GET','/v1/climbing/editor/workspace',ClimbingEditorWorkspaceSchema,undefined,signal);
+    if(Date.now()<this.wholeWorkspaceUntil)return whole();
+    for(let attempt=0;;attempt++){
+      let manifest:ClimbingEditorWorkspaceManifest;
+      try{manifest=await this.request(credential,'GET','/v1/climbing/editor/workspace/manifest',ClimbingEditorWorkspaceManifestSchema,undefined,signal);}
+      catch(error){
+        // An owner from before 2.18 has no manifest: read the workspace whole, and look for the manifest again in a minute.
+        if(!(error instanceof ClimbingTransportError)||error.status!==404)throw error;
+        this.wholeWorkspaceUntil=Date.now()+60_000;return whole();
+      }
+      let entry=this.workspaces.get(manifest.token);
+      if(!entry){
+        // A newer snapshot for the same audience replaces the older one before it is read, so both are never held.
+        for(const [token,kept] of [...this.workspaces])if(kept.scope===manifest.scope)this.forgetWorkspace(token);
+        while(this.workspaces.size>=ClimbingClient.WORKSPACES_KEPT)this.forgetWorkspace(this.workspaces.keys().next().value!);
+        const made:KeptWorkspace={scope:manifest.scope,value:this.readWorkspace(credential,manifest)};
+        entry=made;this.workspaces.set(manifest.token,made);
+        made.value.catch(()=>{if(this.workspaces.get(manifest.token)===made)this.forgetWorkspace(manifest.token);});
+      }else{this.workspaces.delete(manifest.token);this.workspaces.set(manifest.token,entry);}
+      clearTimeout(entry.idle);
+      const token=manifest.token,kept=entry;
+      kept.idle=setTimeout(()=>{if(this.workspaces.get(token)===kept)this.workspaces.delete(token);},ClimbingClient.WORKSPACE_IDLE_MS);
+      (kept.idle as {unref?:()=>void}).unref?.();
+      try{
+        if(!signal)return await kept.value;
+        if(signal.aborted)throw signal.reason??Error('aborted');
+        let stop!:()=>void;
+        const aborted=new Promise<never>((_,reject)=>{stop=()=>reject(signal.reason??Error('aborted'));signal.addEventListener('abort',stop,{once:true});});
+        try{return await Promise.race([kept.value,aborted]);}finally{signal.removeEventListener('abort',stop);}
+      }catch(error){
+        // The snapshot was replaced while its pages were read: begin again from the manifest, a few times at most.
+        if(error instanceof ClimbingTransportError&&error.status===409&&attempt<3&&!signal?.aborted)continue;
+        throw error;
+      }
+    }
   }
   access(credential:string,command:AccessCommand,signal?:AbortSignal){
     return this.request(credential,'POST','/v1/climbing/access/commands',ApproachMutationResponseV3Schema,AccessCommandSchema.parse(command),signal);

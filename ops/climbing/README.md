@@ -131,10 +131,24 @@ stay open and keep their recorded discoveries and searched ground; nothing is re
 
 ## The editor workspace and its size
 
-`GET /v1/climbing/editor/workspace` hands RockDev every place, problem, roped climb and access record in one answer
-(work feed, offline packages, approach network). Its bound is 44 MiB (`EDITOR_WORKSPACE_BYTES`, 2.17.1); the shared
-client reads up to 48 MiB. On 2026-12-25 the catalogue passed the earlier 30 MiB bound (33.9 MB) and those RockDev
-features answered 413 until both sides were released with 2.17.1. The bound is a stop sign: RockDev's API parses the
-answer in a 512 MiB heap, so the workspace has to be handed over in pages before the catalogue reaches 44 MiB. To see
-where it stands, read `workspace` under `byKind` in the response cache statistics, or run the read-only measurement in
-the release receipt (`work/check-workspace.mjs`).
+RockDev reads every place, problem, roped climb and access record it may edit as one snapshot (work feed, offline
+packages, approach network). Since 2.18.0 it reads it in pages:
+
+- `GET /v1/climbing/editor/workspace/manifest` names the caller's current snapshot: `token`, `scope` (the audience it
+  was made for), `revision`, the number of pages, the record counts and the total bytes.
+- `GET /v1/climbing/editor/workspace/pages/<token>/<page>` is one page, about 4 MiB of records
+  (`EDITOR_WORKSPACE_PAGE_BYTES`), in a fixed order: places, access, roped climbs, problems.
+
+A snapshot's pages stay readable while they are in the response byte budget (`workspacepage` under `byKind` in the
+cache statistics), so a reader halfway through is not disturbed by a newer snapshot. A token whose pages are gone, a
+token made for another audience and an unknown token all answer 409 `workspace_changed`; the reader starts again
+from the manifest. The shared client (`ClimbingClient.editorWorkspace`) does all of this, keeps one parsed workspace
+per token for every reader in its process (two at most, ten minutes unused) and so asks an unchanged owner only for
+the manifest. Before, every read fetched and parsed the whole answer on its own, about 86 MB of heap each in RockDev.
+
+`GET /v1/climbing/editor/workspace`, the whole answer at once, remains for clients older than 2.18.0, with its bound
+of 44 MiB (`EDITOR_WORKSPACE_BYTES`, 2.17.1; the client reads up to 48 MiB). The catalogue passed the earlier 30 MiB
+bound on 2026-12-25 (33.9 MB) and those RockDev features answered 413 until both sides had 2.17.1. A 2.18.0 client
+talking to an older owner gets 404 for the manifest and reads the whole answer instead. What still bounds the
+workspace: 50,000 places and 50,000 problems per snapshot, and what RockDev can hold parsed in its heap.
+

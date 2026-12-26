@@ -16,7 +16,9 @@ describe('shared climbing transport',()=>{
     expect(CLIMBING_RESPONSE_BYTES).toBe(48*1024*1024);
     // A valid, empty workspace padded with the whitespace JSON allows: only its size matters here.
     const workspace=(megabytes:number)=>new Response(JSON.stringify({revision:'r1',places:[],problems:[]})+' '.repeat(megabytes*1024*1024),{headers:{'content-type':'application/json'}});
-    const client=(megabytes:number)=>new ClimbingClient('https://climbing.internal','a'.repeat(43),vi.fn<typeof fetch>().mockResolvedValue(workspace(megabytes)));
+    // An owner without the paged workspace (before 2.18): the manifest is unknown and the one whole answer is read.
+    const client=(megabytes:number)=>new ClimbingClient('https://climbing.internal','a'.repeat(43),vi.fn<typeof fetch>(async input=>
+      String(input).endsWith('/manifest')?new Response('{}',{status:404,headers:{'content-type':'application/json'}}):workspace(megabytes)));
     expect((await client(34).editorWorkspace('encoded')).places).toEqual([]);
     expect(await client(49).editorWorkspace('encoded').catch(error=>error)).toMatchObject({status:503,code:'climbing_unavailable'});
   });

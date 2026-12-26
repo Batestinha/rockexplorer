@@ -101,6 +101,47 @@ describe('climbing service authority boundary',()=>{
       expect(never).not.toHaveBeenCalled();expect(store.batch).not.toHaveBeenCalled();expect(store.create).not.toHaveBeenCalled();
     }finally{await server.close();}
   });
+  it('hands the editor workspace over in pages of one snapshot, only to the audience it was made for',async()=>{
+    const {server,store,authorization}=fixture();try{
+      const index=(epoch:string)=>new ClimbingExplorerIndex([{record,updatedAt:'2026-12-26T00:00:00.000Z'}],new Map(),epoch);
+      const first=index('1');store.explorer.mockResolvedValue(first);
+      for(const url of ['/v1/climbing/editor/workspace/manifest','/v1/climbing/editor/workspace/pages/11111111-1111-4111-8111-111111111111/0'])
+        expect((await server.inject({method:'GET',url,headers:headers(viewerToken)})).statusCode).toBe(403);
+      expect(store.explorer).not.toHaveBeenCalled();
+      const whole=(await server.inject({method:'GET',url:'/v1/climbing/editor/workspace',headers:headers()})).json();
+      const manifest=(await server.inject({method:'GET',url:'/v1/climbing/editor/workspace/manifest',headers:headers()})).json();
+      expect(manifest).toMatchObject({schemaVersion:1,contract:'rockexplorer.editor-workspace-manifest.v1',revision:whole.revision,pages:1,
+        counts:{places:1,access:0,ropedClimbs:0,problems:0}});
+      expect(store.explorer).toHaveBeenLastCalledWith(['PUBLIC','MEMBERS','PRIVATE'],true);
+      // The same snapshot answers the same manifest; its page holds what the whole answer holds.
+      expect((await server.inject({method:'GET',url:'/v1/climbing/editor/workspace/manifest',headers:headers()})).json()).toEqual(manifest);
+      const page=await server.inject({method:'GET',url:`/v1/climbing/editor/workspace/pages/${manifest.token}/0`,headers:headers()});
+      expect(page.statusCode).toBe(200);
+      expect(page.json()).toEqual({schemaVersion:1,contract:'rockexplorer.editor-workspace-page.v1',token:manifest.token,page:0,
+        places:whole.places,access:[],ropedClimbs:[],problems:whole.problems});
+      expect(manifest.bytes).toBe(Buffer.byteLength(page.body));
+      // A page beyond the last, a token nobody was given, and a query are refused.
+      for(const url of [`/v1/climbing/editor/workspace/pages/${manifest.token}/1`,'/v1/climbing/editor/workspace/pages/22222222-2222-4222-8222-222222222222/0']){
+        const refused=await server.inject({method:'GET',url,headers:headers()});
+        expect(refused.statusCode).toBe(409);expect(refused.json()).toEqual({error:'workspace_changed'});
+      }
+      expect((await server.inject({method:'GET',url:'/v1/climbing/editor/workspace/manifest?x=1',headers:headers()})).statusCode).toBe(400);
+      // A newer snapshot gets its own token; a reader halfway through the older one still gets its pages.
+      store.explorer.mockResolvedValue(index('2'));
+      const newer=(await server.inject({method:'GET',url:'/v1/climbing/editor/workspace/manifest',headers:headers()})).json();
+      expect(newer.token).not.toBe(manifest.token);expect(newer.scope).toBe(manifest.scope);expect(newer.revision).not.toBe(manifest.revision);
+      expect((await server.inject({method:'GET',url:`/v1/climbing/editor/workspace/pages/${manifest.token}/0`,headers:headers()})).json().places).toEqual(whole.places);
+      // Someone who may see less is another audience: the token says nothing to them, and their manifest is their own.
+      vi.mocked(authorization.authorize).mockImplementation(async()=>({contract:'topomare.climbing.authorization.v1',requestId:randomUUID(),
+        allowed:true,actor:{id:user,displayName:'Test'},visibilities:['PUBLIC'],
+        evidence:{decisionId,issuedAt:new Date().toISOString(),expiresAt:new Date(Date.now()+60000).toISOString(),decisionSha256:'a'.repeat(64)}}));
+      expect((await server.inject({method:'GET',url:`/v1/climbing/editor/workspace/pages/${newer.token}/0`,headers:headers()})).statusCode).toBe(409);
+      store.explorer.mockResolvedValue(index('3'));
+      const narrow=(await server.inject({method:'GET',url:'/v1/climbing/editor/workspace/manifest',headers:headers()})).json();
+      expect(narrow.scope).not.toBe(manifest.scope);expect(narrow.token).not.toBe(newer.token);
+      expect(store.explorer).toHaveBeenLastCalledWith(['PUBLIC'],true);
+    }finally{await server.close();}
+  });
   it('serves editor map and detail from the same authorized owner graph, including archive, before any application lookup',async()=>{
     const {server,store,authorization}=fixture();try{
       for(const path of ['/v1/climbing/editor/places','/v1/climbing/editor/place?id=old-region','/v1/climbing/editor/parent-candidates?kind=REGION&longitude=0&latitude=0','/v1/climbing/editor/place-list','/v1/climbing/editor/source?id=region']){

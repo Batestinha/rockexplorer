@@ -94,13 +94,65 @@ export const ClimbingEditorPlacesPageSchema=z.object({schemaVersion:z.literal(1)
   places:z.array(ClimbingEditorPlaceSchema).max(5000),nodes:z.array(ClimbingEditorMapNodeSchema).max(5000),
   parentPlaceId:RecordIdSchema.nullable(),truncated:z.boolean(),nextCursor:z.string().max(512).nullable(),revision:z.string()}).strict();
 type WorkspaceClimb={record:ClimbingRecord;updatedAt:string};
-type EditorWorkspace={revision:string;places:ClimbingEditorPlace[];access:ClimbingRecord[];ropedClimbs:WorkspaceClimb[];problems:WorkspaceClimb[]};
+export type EditorWorkspace={revision:string;places:ClimbingEditorPlace[];access:ClimbingRecord[];ropedClimbs:WorkspaceClimb[];problems:WorkspaceClimb[]};
 export const ClimbingEditorWorkspaceSchema:z.ZodType<EditorWorkspace,z.ZodTypeDef,unknown>=z.object({
   revision:z.string(),places:z.array(ClimbingEditorPlaceSchema).max(50_000),
   access:z.array(ClimbingRecordSchema).max(50_000).default([]),
   ropedClimbs:z.array(z.object({record:ClimbingRecordSchema.refine(record=>isRopedClimb(record.kind)),updatedAt:z.string().datetime({offset:true})}).strict()).max(50_000).default([]),
   problems:z.array(z.object({record:ClimbingRecordSchema.refine(record=>record.kind==='PROBLEM'),updatedAt:z.string().datetime({offset:true})}).strict()).max(50_000),
 }).strict();
+/** The workspace in pages (2.18.0). One answer for everything passed its 30 MiB bound on 2026-12-25; a manifest names
+ * one authorized snapshot and its pages are read one after another, each a few MiB, so the catalogue can keep growing
+ * and a reader can tell an unchanged snapshot from its token without reading it again.
+ * `scope` names the audience the snapshot was built for: two tokens of one scope are an older and a newer state. */
+export const EDITOR_WORKSPACE_PAGE_BYTES=4*1024*1024;
+const WorkspaceCount=z.number().int().nonnegative().max(50_000);
+export const ClimbingEditorWorkspaceManifestSchema=z.object({schemaVersion:z.literal(1),contract:z.literal('rockexplorer.editor-workspace-manifest.v1'),
+  token:z.string().uuid(),scope:z.string().regex(/^[0-9a-f]{32}$/u),revision:z.string(),pages:z.number().int().min(1).max(4096),
+  counts:z.object({places:WorkspaceCount,access:WorkspaceCount,ropedClimbs:WorkspaceCount,problems:WorkspaceCount}).strict(),
+  bytes:z.number().int().nonnegative().safe()}).strict();
+export type ClimbingEditorWorkspaceManifest=z.infer<typeof ClimbingEditorWorkspaceManifestSchema>;
+const WorkspaceClimbSchema=(kind:(record:ClimbingRecord)=>boolean)=>z.object({record:ClimbingRecordSchema.refine(kind),updatedAt:z.string().datetime({offset:true})}).strict();
+export type EditorWorkspacePage={schemaVersion:1;contract:'rockexplorer.editor-workspace-page.v1';token:string;page:number;
+  places:ClimbingEditorPlace[];access:ClimbingRecord[];ropedClimbs:WorkspaceClimb[];problems:WorkspaceClimb[]};
+export const ClimbingEditorWorkspacePageSchema:z.ZodType<EditorWorkspacePage,z.ZodTypeDef,unknown>=z.object({schemaVersion:z.literal(1),contract:z.literal('rockexplorer.editor-workspace-page.v1'),
+  token:z.string().uuid(),page:z.number().int().nonnegative().max(4095),
+  places:z.array(ClimbingEditorPlaceSchema).max(50_000),access:z.array(ClimbingRecordSchema).max(50_000),
+  ropedClimbs:z.array(WorkspaceClimbSchema(record=>isRopedClimb(record.kind))).max(50_000),
+  problems:z.array(WorkspaceClimbSchema(record=>record.kind==='PROBLEM')).max(50_000)}).strict();
+const WORKSPACE_SECTIONS=['places','access','ropedClimbs','problems'] as const;
+/** The workspace as serialized pages in a fixed order: places, access, roped climbs, problems. A page closes once it
+ * holds `maximumBytes` of records, so only a single record larger than that makes a larger page. */
+export function editorWorkspacePages(workspace:EditorWorkspace,token:string,maximumBytes=EDITOR_WORKSPACE_PAGE_BYTES):string[]{
+  const pages:string[]=[],encoder=new TextEncoder();
+  let parts:Record<typeof WORKSPACE_SECTIONS[number],string[]>={places:[],access:[],ropedClimbs:[],problems:[]},size=0;
+  const close=()=>{
+    pages.push(`{"schemaVersion":1,"contract":"rockexplorer.editor-workspace-page.v1","token":${JSON.stringify(token)},"page":${pages.length},`+
+      WORKSPACE_SECTIONS.map(section=>`"${section}":[${parts[section].join(',')}]`).join(',')+'}');
+    parts={places:[],access:[],ropedClimbs:[],problems:[]};size=0;
+  };
+  for(const section of WORKSPACE_SECTIONS)for(const item of workspace[section]){
+    const text=JSON.stringify(item),bytes=encoder.encode(text).length+1;
+    if(size&&size+bytes>maximumBytes)close();
+    parts[section].push(text);size+=bytes;
+  }
+  if(size||!pages.length)close();
+  return pages;
+}
+/** Pages read back into one workspace, in the order they were made. The counts must be the manifest's. */
+export function editorWorkspaceFromPages(manifest:ClimbingEditorWorkspaceManifest,pages:readonly EditorWorkspacePage[]):EditorWorkspace{
+  const workspace:EditorWorkspace={revision:manifest.revision,places:[],access:[],ropedClimbs:[],problems:[]};
+  pages.forEach((page,index)=>{
+    if(page.token!==manifest.token||page.page!==index)throw Error('Editor workspace page out of order');
+    for(const place of page.places)workspace.places.push(place);
+    for(const record of page.access)workspace.access.push(record);
+    for(const climb of page.ropedClimbs)workspace.ropedClimbs.push(climb);
+    for(const problem of page.problems)workspace.problems.push(problem);
+  });
+  if(pages.length!==manifest.pages||WORKSPACE_SECTIONS.some(section=>workspace[section].length!==manifest.counts[section]))
+    throw Error('Editor workspace pages do not add up to their manifest');
+  return workspace;
+}
 export const ClimbingEditorPlaceListEntrySchema=z.object({placeId:RecordIdSchema,name:z.string(),kind:ClimbingEditorPlaceKindSchema,
   source:z.literal('ROCKEXPLORER'),featureKind:z.enum(['BOULDER']).nullable(),lifecycle:DevelopmentStageSchema,
   parentPlaceId:RecordIdSchema.nullable(),depth:z.number().int().min(0).max(34),location:PointSchema.nullable(),hasChildren:z.boolean(),

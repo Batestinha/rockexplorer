@@ -30,7 +30,7 @@ import {MediaAttachSchema} from '../../../dist/climbing/media.js';
 import {FieldEditSchema,fieldValue} from '../../../dist/climbing/fields.js';
 import type {MediaProofProvider} from './media-proof.js';
 import {ClimbingEditorBrowseIndex,ClimbingEditorBrowseQuerySchema,EditorBrowseCursorError} from '../../../dist/climbing/editor-browse.js';
-import {ClimbingEditorPlacesIndex,ClimbingEditorPlacesQuerySchema} from '../../../dist/climbing/editor-places.js';
+import {ClimbingEditorPlacesIndex,ClimbingEditorPlacesQuerySchema,editorWorkspacePages,EDITOR_WORKSPACE_PAGE_BYTES} from '../../../dist/climbing/editor-places.js';
 import {GroupingPreviewRequestSchema,GroupingApplySchema} from '../../../dist/climbing/grouping.js';
 import {placeCreationRecord} from '../../../dist/climbing/place-command.js';
 import {AccessCommandSchema} from '../../../dist/climbing/access-command.js';
@@ -389,6 +389,50 @@ export function createClimbingServer(input:{store:CoreStore;authorization:Author
       responses.set(key,body);
     }
     return json(reply,body);
+  });
+  // The workspace in pages (2.18.0): the manifest names the caller's current snapshot, its pages are read one by one.
+  // A snapshot's pages stay readable while they are in the byte budget, so a reader halfway through is not disturbed by
+  // a newer snapshot; an older token whose pages are gone answers 409 and the reader starts again from the manifest.
+  // A token is served only to the audience it was made for.
+  const workspaceTokens=new Map<string,{scope:string;manifest:string;pages:number}>();
+  const workspaceScope=(visibilities:readonly string[])=>digest([...new Set(visibilities)].sort()).slice(0,32);
+  const pageKey=(token:string,page:number)=>`workspacepage:${token}:${page}`;
+  const buildWorkspacePages=(places:{index:ClimbingEditorPlacesIndex;token:string},scope:string)=>{
+    const workspace=places.index.workspace(),bodies=editorWorkspacePages(workspace,places.token);
+    let bytes=0;
+    bodies.forEach((body,page)=>{
+      const size=Buffer.byteLength(body);bytes+=size;
+      // One record cannot be split; a page far beyond its size is a record nobody should be handed.
+      if(size>4*EDITOR_WORKSPACE_PAGE_BYTES)throw new ClimbingExplorerBoundError('Editor workspace page exceeds its bound');
+      responses.set(pageKey(places.token,page),body);
+    });
+    const entry={scope,pages:bodies.length,manifest:JSON.stringify({schemaVersion:1,contract:'rockexplorer.editor-workspace-manifest.v1',
+      token:places.token,scope,revision:workspace.revision,pages:bodies.length,
+      counts:{places:workspace.places.length,access:workspace.access.length,ropedClimbs:workspace.ropedClimbs.length,problems:workspace.problems.length},bytes})};
+    workspaceTokens.delete(places.token);workspaceTokens.set(places.token,entry);
+    while(workspaceTokens.size>8){const oldest=workspaceTokens.keys().next().value!;workspaceTokens.delete(oldest);responses.deletePrefix(`workspacepage:${oldest}:`);}
+    return {entry,bodies};
+  };
+  server.get('/v1/climbing/editor/workspace/manifest',async(request,reply)=>{
+    const auth=await authorize(request);if(auth.application!=='rockdev')throw new AuthorizationFailure(403);
+    z.object({}).strict().parse(request.query);
+    const places=placesFor(await input.store.explorer(auth.visibilities,true)),scope=workspaceScope(auth.visibilities);
+    const known=workspaceTokens.get(places.token);
+    return json(reply,(known?.scope===scope?known:buildWorkspacePages(places,scope).entry).manifest);
+  });
+  server.get('/v1/climbing/editor/workspace/pages/:token/:page',async(request,reply)=>{
+    const auth=await authorize(request);if(auth.application!=='rockdev')throw new AuthorizationFailure(403);
+    const {token,page}=z.object({token:z.string().uuid(),page:z.coerce.number().int().min(0).max(4095)}).strict().parse(request.params);
+    z.object({}).strict().parse(request.query);
+    const scope=workspaceScope(auth.visibilities),known=workspaceTokens.get(token);
+    // Unknown, or made for another audience: the same answer, so a token says nothing to who may not read it.
+    if(!known||known.scope!==scope||page>=known.pages)return reply.code(409).send({error:'workspace_changed'});
+    const body=responses.get(pageKey(token,page));
+    if(body!==undefined)return json(reply,body);
+    // The byte budget let the page go. The caller's current snapshot is made again; an older one is gone for good.
+    const places=placesFor(await input.store.explorer(auth.visibilities,true));
+    if(places.token!==token)return reply.code(409).send({error:'workspace_changed'});
+    return json(reply,buildWorkspacePages(places,scope).bodies[page]!);
   });
   server.get('/v1/climbing/editor/sharing/:id',async request=>{
     const auth=await authorize(request);if(auth.application!=='rockdev')throw new AuthorizationFailure(403);
