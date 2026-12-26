@@ -78,3 +78,21 @@ export function displayPins(places:Place[]):DisplayPin[]{
   }
   return pins
 }
+
+/** Pins whose markers would overlap stand as one counted marker, like every other marker on the map: the group parts
+ * at the first zoom where its members no longer touch. `partition` is the shared map's collision rule
+ * (marker-collapse collisionPartitions), handed in so this file stays free of the renderer. */
+export const PIN_FOOTPRINT_PIXELS=30
+export type PinPartition=<T>(items:readonly T[],zoom:number,at:(item:T)=>{point:Point;footprint:number})=>T[][]
+export interface PinGroup {key:string;point:Point;pins:DisplayPin[];splitZoom:number|null}
+export function pinGroups(pins:readonly DisplayPin[],zoom:number,partition:PinPartition,maximumZoom=22):PinGroup[]{
+  const at=(pin:DisplayPin)=>({point:pin.display,footprint:PIN_FOOTPRINT_PIXELS})
+  return partition(pins,zoom,at).map(members=>{
+    const sorted=[...members].sort((a,b)=>a.id<b.id?-1:a.id>b.id?1:0),first=sorted[0]!
+    if(sorted.length===1)return {key:first.id,point:first.display,pins:sorted,splitZoom:null}
+    let splitZoom:number|null=null
+    for(let next=Math.floor(zoom)+1;next<=maximumZoom;next++)if(partition(sorted,next,at).length>1){splitZoom=next;break}
+    return {key:'group:'+first.id+':'+sorted.length,pins:sorted,splitZoom,
+      point:[sorted.reduce((sum,pin)=>sum+pin.display[0],0)/sorted.length,sorted.reduce((sum,pin)=>sum+pin.display[1],0)/sorted.length] as Point}
+  }).sort((a,b)=>a.key<b.key?-1:a.key>b.key?1:0)
+}

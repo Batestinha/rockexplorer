@@ -9,7 +9,7 @@ import { ExplorerPanelHost, ExplorerProvider } from '@topomare/rockexplorer'
 import { ExplorerMap as CatalogMap, mapText, readAppearance, missingAncestorIds, withMatchedAncestors, type ExplorerItemV1, type MapManifest } from '@rock/map'
 import { useRead, type Item, type PageData } from './records'
 import { LayerDialog, type LayerSelection } from './layers'
-import { ExplorationControls, ExplorationLayers, explorationHit } from './exploration'
+import { ExplorationControls, ExplorationLayers, explorationHit, openSearchAreaGroup } from './exploration'
 import { available, overlayChoices, cameraScope, openingCamera, extent, extendMapStyle, tileChoices, type Manifest } from './cartography'
 
 interface MapProps {
@@ -131,6 +131,7 @@ export default function ExplorerMap({ ctx, query, selected, active, choose, focu
     const hit = map && explorationHit(map, detail.point)
     if (!hit) return false
     if (hit.kind === 'cluster') map.easeTo({ center: point, zoom: Math.min(18, map.getZoom() + 2) })
+    else if (hit.kind === 'group') { if (!openSearchAreaGroup(map, hit) && hit.first) navigate('area', { selected: hit.first, draw: null, at: null, lead: null, search: null }) }
     else if (hit.kind === 'area') navigate('area', { selected: hit.id, draw: null, at: null, lead: null, search: null })
     else navigate('lead', { lead: hit.id, selected: null, at: null, draw: null, search: null, reported: null })
     return true

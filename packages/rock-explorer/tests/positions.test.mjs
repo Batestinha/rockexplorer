@@ -33,3 +33,29 @@ test('a generated sector returned by browse can anchor a real unlocated boulder'
  assert.equal(pin.anchor,'s')
  assert.equal(pin.id,'b')
 })
+
+// The shared map's rule in small: two markers touch when their centres are closer than a footprint on screen.
+const touching=(items,zoom,at)=>{
+ const xy=items.map(item=>{const {point}=at(item),scale=512*2**zoom,lat=point[1]*Math.PI/180
+  return [(point[0]+180)/360*scale,(1-Math.log(Math.tan(lat)+1/Math.cos(lat))/Math.PI)/2*scale]})
+ const parent=items.map((_,i)=>i),root=i=>parent[i]===i?i:parent[i]=root(parent[i])
+ items.forEach((a,i)=>items.forEach((b,j)=>{if(j<i&&Math.abs(xy[i][0]-xy[j][0])<at(a).footprint&&Math.abs(xy[i][1]-xy[j][1])<at(a).footprint)parent[root(i)]=root(j)}))
+ const groups=new Map();items.forEach((item,i)=>groups.set(root(i),[...(groups.get(root(i))??[]),item]));return [...groups.values()]
+}
+test('pins that would overlap stand as one counted group that parts when zoomed in',async()=>{
+ const {pinGroups}=await import('../src/positions.ts')
+ const pin=(id,lng,lat)=>({id,name:id,kind:'SECTOR',anchor:'a',display:[lng,lat]})
+ const pins=[pin('a',-9,39),pin('b',-9.0004,39),pin('c',-8.5,39.4)]
+ const far=pinGroups(pins,4,touching)
+ assert.deepEqual(far.map(g=>g.pins.map(p=>p.id)),[['a','b','c']])
+ assert.equal(far[0].splitZoom,6)
+ const near=pinGroups(pins,12,touching)
+ assert.deepEqual(near.map(g=>g.pins.map(p=>p.id)).sort(),[['a','b'],['c']])
+ const pair=near.find(g=>g.pins.length===2)
+ assert.ok(pair.splitZoom>12&&pair.splitZoom<=22)
+ assert.deepEqual(pinGroups(pins,pair.splitZoom,touching).map(g=>g.pins.length),[1,1,1])
+ // The same pins in another order give the same groups.
+ assert.deepEqual(pinGroups([...pins].reverse(),12,touching),near)
+ // Pins on one spot never part: the group says so.
+ assert.equal(pinGroups([pin('a',1,1),pin('b',1,1)],21,touching)[0].splitZoom,null)
+})

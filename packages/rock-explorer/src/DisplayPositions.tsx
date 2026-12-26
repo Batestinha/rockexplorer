@@ -1,7 +1,8 @@
 import {useEffect,useRef,useState} from 'react'
 import {Marker,type Map as LibreMap} from 'maplibre-gl'
 import type {Context} from '@rock/contract'
-import {displayPins,placeKinds,pinZoom,type DisplayPin,type Place} from './positions'
+import {collisionPartitions} from '@topomare/rockexplorer/map/marker-collapse'
+import {displayPins,pinGroups,placeKinds,pinZoom,type DisplayPin,type Place} from './positions'
 import {browsePath} from './visibility'
 
 type Props={ctx:Context;map:LibreMap|null;active:boolean;scope:string;hiddenKinds?:string[];hiddenStages?:string[]}
@@ -44,26 +45,31 @@ export function DisplayPositions({ctx,map,active,scope,hiddenKinds,hiddenStages}
     function clear(){while(markers.length)markers.pop()?.remove()}
     const paint=()=>{
       clear()
-      const cells=new Set<string>()
-      for(const pin of positions.pins){
-        if(map.getZoom()<pinZoom[pin.kind] || hiddenKinds?.includes(pin.kind) ||
-          hiddenStages?.includes(pin.stage??'') || !map.getBounds().contains(pin.display))continue
-        const p=map.project(pin.display)
-        const cell=Math.floor(p.x/28)+':'+Math.floor(p.y/28)
-        if(cells.has(cell))continue
-        cells.add(cell)
+      // Pins that would overlap stand as one counted marker, by the rule the place markers group by. Groups are made
+      // from every pin this zoom shows, not only those in view, so panning never changes a count.
+      const zoom=map.getZoom(),view=map.getBounds(),limit=map.getMaxZoom()
+      const shown=positions.pins.filter(pin=>zoom>=pinZoom[pin.kind] && !hiddenKinds?.includes(pin.kind) &&
+        !hiddenStages?.includes(pin.stage??''))
+      for(const group of pinGroups(shown,zoom,collisionPartitions,Math.floor(limit))){
+        if(!view.contains(group.point))continue
+        const [pin]=group.pins,many=group.pins.length>1
         const el=document.createElement('button')
         el.type='button'
-        el.className='rx-unknown-position'
-        el.textContent=pin.kind[0]+'?'
-        el.title=pin.name+' · '+ref.current.t('Position unknown','Posição desconhecida')
+        el.className=many?'rx-unknown-position rx-unknown-group':'rx-unknown-position'
+        el.textContent=many?(group.pins.length>99?'99+':group.pins.length+'?'):pin!.kind[0]+'?'
+        el.title=(many?ref.current.t('{n} places','{n} locais').replace('{n}',String(group.pins.length)):pin!.name)+
+          ' · '+ref.current.t('Position unknown','Posição desconhecida')
         el.setAttribute('aria-label',el.title)
+        if(many)el.dataset.count=String(group.pins.length)
         el.onclick=e=>{
           e.stopPropagation()
-          ref.current.navigate('explore',{selected:pin.id,search:null})
+          // A group opens where its members part; one that cannot part any further shows its first member.
+          if(many&&group.splitZoom!==null&&map.getZoom()<limit-.01)
+            map.easeTo({center:group.point,zoom:Math.min(limit,Math.max(group.splitZoom,map.getZoom()+1))})
+          else ref.current.navigate('explore',{selected:pin!.id,search:null})
         }
-        markers.push(new Marker({element:el}).setLngLat(pin.display).addTo(map))
-        if(markers.length>=150)break
+        markers.push(new Marker({element:el}).setLngLat(group.point).addTo(map))
+        if(markers.length>=200)break
       }
       count(markers.length)
     }
