@@ -1,3 +1,4 @@
+import { mapSourceFeatures } from '@topomare/rockexplorer/map/source-data'
 import { reserveLabel, type Slot } from './overview'
 import {ObjectIcon, leadKey} from '@topomare/rockexplorer/ObjectIcon'
 // Exploration on the shared map: the search areas people created and the leads, for people who work in RockDev.
@@ -265,15 +266,13 @@ function arrangeOverview(map:LibreMap, areas:ReturnType<typeof searchAreaMarkers
   const {clientWidth:w,clientHeight:h}=map.getContainer()
   const size=markerDisplaySize(zoom),groupSize=Math.max(40,size)
   const taken:Slot[]=[]
-  if(map.getSource('rockdev-places')){
-    for(const f of map.querySourceFeatures('rockdev-places')){
-      if(f.geometry.type!=='Point')continue
-      const {x,y}=map.project(f.geometry.coordinates as [number,number])
-      if(x< -90||y< -90||x>w+90||y>h+90)continue
-      const props=f.properties,raw=props.groupOffset
-      const [dx,dy]=typeof raw==='string'?JSON.parse(raw):raw??[0,0]
-      taken.push({x:x+dx*groupSize/MARKER_IMAGE_CSS_PIXELS,y:y+dy*groupSize/MARKER_IMAGE_CSS_PIXELS,radius:props.selected?27:19})
-    }
+  const places=mapSourceFeatures(map.getSource<GeoJSONSource>('rockdev-places'))
+  for(const f of places){
+    if(f.geometry.type!=='Point')continue
+    const {x,y}=map.project(f.geometry.coordinates as [number,number])
+    if(x< -90||y< -90||x>w+90||y>h+90)continue
+    const [dx,dy]=f.properties?.groupOffset??[0,0]
+    taken.push({x:x+dx*groupSize/MARKER_IMAGE_CSS_PIXELS,y:y+dy*groupSize/MARKER_IMAGE_CSS_PIXELS,radius:f.properties?.selected?27:19})
   }
   const singles=[...areas.singles.features,...leads.singles.features]
   for(const f of singles)if(f.properties.selected)taken.push({...map.project(f.geometry.coordinates),radius:25})
@@ -282,7 +281,12 @@ function arrangeOverview(map:LibreMap, areas:ReturnType<typeof searchAreaMarkers
     const {x,y}=map.project(f.geometry.coordinates)
     const scale=pixels/MARKER_IMAGE_CSS_PIXELS,[ox=0,oy=0]=f.properties.offset
     const [dx,dy]=reserveLabel(taken,{x:x+ox*scale,y:y+oy*scale,radius},w,h)
-    f.properties.offset=[ox+dx/scale,oy+dy/scale]
+    if('members' in f.properties && (dx||dy)){
+      // The count is a screen label. Its bounds, members and expansion
+      // camera still come from the original geographic group.
+      const point=map.unproject([x+dx,y+dy])
+      f.geometry.coordinates=[point.lng,point.lat]
+    }else f.properties.offset=[ox+dx/scale,oy+dy/scale]
   }
   for(const f of areas.singles.features)place(f,17,size)
   for(const f of areas.groups.features)place(f,18,groupSize)
@@ -438,8 +442,8 @@ export function ExplorationLayers({ ctx, map, active, box, selected, lead }: { c
       const found=leadMarkers(features.leads,map.getZoom(),mapContainerScreen(map))
       if(areas.length||leads.length)arrangeOverview(map,made,found)
       const signature = JSON.stringify([found.singles.features.map(f=>[f.properties.id,f.properties.image,f.properties.offset]),
-        found.groups.features.map(f=>[f.properties.key,f.properties.opensAt,f.properties.offset]), made.singles.features.map(feature => [feature.properties.id, feature.properties.selected, feature.properties.image, feature.properties.offset]),
-        made.groups.features.map(feature => [feature.properties.key, feature.properties.count, feature.properties.opensAt, feature.properties.offset])])
+        found.groups.features.map(f=>[f.properties.key,f.properties.opensAt,f.properties.offset,f.geometry.coordinates]), made.singles.features.map(feature => [feature.properties.id, feature.properties.selected, feature.properties.image, feature.properties.offset]),
+        made.groups.features.map(feature => [feature.properties.key, feature.properties.count, feature.properties.opensAt, feature.properties.offset,feature.geometry.coordinates])])
       if (signature === drawn && map.getSource(AREA_GROUPS)) return
       installMarkerImages(map, new Map(made.groups.features.map(feature =>
         [feature.properties.image, () => discoveryGroupImage('SEARCH_AREA', feature.properties.label, false)])))
@@ -448,6 +452,7 @@ export function ExplorationLayers({ ctx, map, active, box, selected, lead }: { c
       set(LEADS,found.singles); set(LEAD_GROUPS,found.groups)
       set(AREAS, made.singles); set(AREA_GROUPS, made.groups)
       if (map.getSource(AREA_GROUPS)) drawn = signature
+      probe.current?.setAttribute('data-anchor-count',String(mapSourceFeatures(map.getSource<GeoJSONSource>('rockdev-places')).length))
       probe.current?.setAttribute('data-lead-markers',String(found.singles.features.length))
       probe.current?.setAttribute('data-lead-groups',found.groups.features.map(f=>f.properties.count).join(','))
       probe.current?.setAttribute('data-search-area-markers', String(made.singles.features.length))

@@ -154,7 +154,7 @@ export function buildCatalogStyle(
     sources[hillshadeSource] = { ...(sources[source] as Record<string, unknown>) };
     layers.push({
       id: `terrain-hillshade-${dem.sourceId}`, type: "hillshade", source: hillshadeSource,
-      paint: { "hillshade-exaggeration": 0.85, "hillshade-shadow-color": "#34463d",
+      paint: { "hillshade-exaggeration": ["interpolate",["linear"],["zoom"],10,0.2,13,0.85], "hillshade-shadow-color": "#34463d",
         "hillshade-highlight-color": "#fff5da", "hillshade-accent-color": "#59634d",
         "hillshade-illumination-anchor": "map", "hillshade-illumination-direction": 315 },
       layout: { visibility: ports.hillshade?"visible":"none" },

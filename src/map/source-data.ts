@@ -9,3 +9,8 @@ export function setMapSourceData(source:GeoJSONSource|undefined,data:GeoJSON.Fea
   if(previous?.identity!==identity)source.setData(data);
   rendered.set(source,{data,identity,revision});
 }
+
+/** The committed anchors, including places whose worker tiles are still pending. */
+export function mapSourceFeatures(source:GeoJSONSource|undefined) {
+  return source ? rendered.get(source)?.data.features ?? [] : []
+}

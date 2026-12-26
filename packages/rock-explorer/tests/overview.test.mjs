@@ -26,3 +26,14 @@ test('coastal chains have bounded groups, stable membership and all 500 leads ex
   assert.ok(groups.every(g=>g.nextExpansionZoom>10))
   assert.deepEqual(discoveryNodes(items,14,{leadOverview:true}),discoveryNodes(items,14))
 })
+
+test('place reservations use the latest data even while workers still have the old tiles',async()=>{
+  const {mapSourceFeatures,setMapSourceData}=await import('@topomare/rockexplorer/map/source-data')
+  const source={setData(){}}
+  const place={type:'Feature',geometry:{type:'Point',coordinates:[-9,38]},properties:{}}
+  assert.deepEqual(mapSourceFeatures(source),[])
+  setMapSourceData(source,{type:'FeatureCollection',features:[place]})
+  assert.deepEqual(mapSourceFeatures(source),[place])
+  setMapSourceData(source,{type:'FeatureCollection',features:[]})
+  assert.deepEqual(mapSourceFeatures(source),[])
+})
