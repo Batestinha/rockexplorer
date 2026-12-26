@@ -118,3 +118,21 @@ The matching PostgreSQL 17 backup tools are included in the operator image.
 Database captures, editions, published artifacts and recovery receipts are durable
 service resources. Temporary builders, classifier databases, containers and exact
 attempt directories are recorded and removed after their consumers finish.
+
+### Additional walking coverage
+
+Provision a read-only `walking` directory in the geography volume before starting
+navigation. Leave `ROCKEXPLORER_WALKING_REGION_SHA256` empty for the national
+graph alone. To enable one regional dataset, publish its immutable directory
+under `walking/<sha256 of region.json>` before setting this pin for both services.
+Include region.json, approach-network/<releaseId>/ and graph/{binding.json,
+config.json,tiles.json,tiles/}. The descriptor binds the coverage polygon, OSM
+snapshot, manifest and graph binding. The binding pins the original Valhalla
+configuration and tile digest inventory. The supervisor checks these before
+starting the additional internal listener. Port 8002 remains national and 8003
+is private to the additional pedestrian graph. No host port is added.
+
+Roll out Geography before the climbing owner. Test the owner evidence endpoint
+in each region. Mixed-region walks, missing data and stale proof bindings must
+fail closed. Retain the old dataset until the last reference and rollback expire.
+Roll back the climbing owner before rolling back Geography.

@@ -1,3 +1,4 @@
+import {loadWalkingRegion} from './walking-region.js';
 import pg from 'pg';
 import Fastify from 'fastify';
 import {readFile} from 'node:fs/promises';
@@ -27,7 +28,10 @@ try{
   // Readers run as separate processes inside this container's memory limit, so their heap is bounded to fit beside the service.
   const catalogue=uploadRoot?{tasks:isolatedTasks({memoryMegabytes:bytes('ROCKEXPLORER_CATALOGUE_WORKER_MEGABYTES',512)}),storage:{uploadRoot,mounts,uploadBytes:bytes('ROCKEXPLORER_CATALOGUE_UPLOAD_BYTES',8*1024**3),
     groupBytes:bytes('ROCKEXPLORER_CATALOGUE_GROUP_BYTES',64*1024**3),featureLimit:bytes('ROCKEXPLORER_CATALOGUE_FEATURE_LIMIT',500_000)}}:undefined;
-  const server=buildServer({pool,configuration:config,credentials,archiveRoot:required('ROCKEXPLORER_ARCHIVE_ROOT'),globalMapRoot:required('ROCKEXPLORER_GLOBAL_MAP_ROOT'),cacheRoot:required('ROCKEXPLORER_CACHE_ROOT'),
+  const regionPin=process.env.ROCKEXPLORER_WALKING_REGION_SHA256;
+  const regional=regionPin?await loadWalkingRegion('/geography/walking/'+z.string().regex(/^[a-f0-9]{64}$/u).parse(regionPin),
+    regionPin,'http://navigation:8003'):undefined;
+  const server=buildServer({...(regional?{regional}:{}),pool,configuration:config,credentials,archiveRoot:required('ROCKEXPLORER_ARCHIVE_ROOT'),globalMapRoot:required('ROCKEXPLORER_GLOBAL_MAP_ROOT'),cacheRoot:required('ROCKEXPLORER_CACHE_ROOT'),
     ...(geoapifyKey?{geoapifyKey}:{}),...(catalogue?{catalogue}:{}),...(process.env.ROCKEXPLORER_NAVIGATION_ORIGIN?{navigationOrigin:process.env.ROCKEXPLORER_NAVIGATION_ORIGIN}:{}),tls:{key:tlsKey,cert:tlsCert}});
   const health=Fastify({logger:false,requestTimeout:6000});
   health.get('/health/live',async()=>({status:'ok',service:'rockexplorer'}));

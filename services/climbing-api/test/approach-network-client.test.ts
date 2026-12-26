@@ -25,6 +25,17 @@ describe('geography approach network client',()=>{
     expect(JSON.parse(String(calls[0]!.init.body))).toEqual({args:[]});
     expect(JSON.parse(String(calls[2]!.init.body))).toEqual({args:['r1','s1']});
   });
+  it('checks every batch and refuses a release change across the 2048-point boundary',async()=>{
+    const pt={releaseId:'pt',manifestSha256:'a'.repeat(64)},ar={releaseId:'ar',manifestSha256:'b'.repeat(64)};
+    const {calls,request}=fakeFetch((_,init)=>Response.json(JSON.parse(String(init.body)).args[0][0][0]<-2?pt:ar));
+    const client=new GeographyApproachNetworkClient({origin,token},request);
+    const points=Array.from({length:2049},():[number,number]=>[-9,39]);
+    expect(await client.current(points)).toEqual(pt);
+    expect(calls).toHaveLength(2);
+    points[2048]=[-1,40];
+    await expect(client.current(points)).rejects.toMatchObject({code:'network_region_changed'});
+    await expect(client.selection([[-1,40]])).rejects.toThrow();
+  });
   it('rejects a non-HTTPS or shared-path origin, a bad credential, service failures and altered bytes',async()=>{
     expect(()=>new GeographyApproachNetworkClient({origin:'http://geography.internal',token})).toThrow(/HTTPS/);
     expect(()=>new GeographyApproachNetworkClient({origin:origin+'/api',token})).toThrow(/HTTPS/);
