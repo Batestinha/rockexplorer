@@ -6,7 +6,7 @@ import {ropedArtworkSvg,ropedArtwork,type RopedArtworkKey} from './roped-artwork
 import {wallSvg,terrainSvg} from './pictograms.js';
 import type {MarkerDetail} from './marker-sizes.js';
 import {facilityCapabilities,type FacilityDetails} from '../climbing/facility.js';
-import {protectionGearGeometry,protectionGearOutlines,protectionGearSvg,type ProtectionGear} from './protection-gear.js';
+import {gearBox,markerGearSvg,protectionGearOutlines,protectionGearSvg,type ProtectionGear} from './protection-gear.js';
 
 /** One short shared URL per artwork; data URLs only where object URLs are unavailable. */
 export function artworkUrl(svg:string) {
@@ -14,7 +14,7 @@ export function artworkUrl(svg:string) {
     try{return URL.createObjectURL(new Blob([svg],{type:'image/svg+xml'}));}catch{/* fall through */}
   return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
 }
-export const protectionGearPresentation=Object.fromEntries(Object.entries(protectionGearSvg).map(([key,svg])=>[key,{svg,url:artworkUrl(svg)}])) as Record<ProtectionGear,{svg:string;url:string}>;
+export const protectionGearPresentation=Object.fromEntries(Object.entries(protectionGearSvg).map(([key,svg])=>[key,{svg,url:artworkUrl(svg),markerUrl:artworkUrl(markerGearSvg[key as ProtectionGear])}])) as Record<ProtectionGear,{svg:string;url:string;markerUrl:string}>;
 const boulderUrl=artworkUrl(boulderSvg),rockClusterUrl=artworkUrl(rockClusterSvg),
   rockfallReceivingUrl=artworkUrl(rockfallReceivingSvg),weatheredBedrockUrl=artworkUrl(weatheredBedrockSvg);
 
@@ -149,7 +149,7 @@ async function decodeArtwork(url:string) {
 /** Decode every artwork once. Markers drawn before this resolves show their outline only. */
 export function loadPlaceArtwork():Promise<void> {
   loading??=Promise.all([
-    ...Object.entries(protectionGearPresentation).map(async ([key,value])=>{gearImages.set(key as ProtectionGear,await decodeArtwork(value.url));}),
+    ...Object.entries(protectionGearPresentation).map(async ([key,value])=>{gearImages.set(key as ProtectionGear,await decodeArtwork(value.markerUrl));}),
     ...placeArtworkKeys.map(async key=>{images.set(key,await decodeArtwork(placeArtworkPresentation[key].url));}),
     (async()=>{images.set('PARKING',await decodeArtwork(parkingPinPresentation.url));})(),
   ]).then(()=>undefined,error=>{loading=undefined;throw error;});
@@ -295,7 +295,7 @@ export function placeMarkerImage(key:PlaceArtworkKey,badge?:StageBadge,searchSta
   else{context.beginPath();context.arc(centre.cx,centre.cy,disc.r*0.6,0,Math.PI*2);context.strokeStyle=ring;context.lineWidth=2;context.stroke();}
   // Gear identifies a discipline even when the lifecycle badge is hidden.
   if(presentation.protectionGear){
-    const gear=gearImages.get(presentation.protectionGear),g=ringedRock?rockFace.gear:protectionGearGeometry;
+    const gear=gearImages.get(presentation.protectionGear),g=gearBox(presentation.protectionGear,ringedRock);
     if(gear){const {width,height}=naturalSize(gear);
       drawOutlinedArt(context,gear,artworkBox(width,height,{cx:g.cx,cy:g.cy,width:g.width,height:g.height}),protectionGearOutlines);}
   }

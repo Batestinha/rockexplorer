@@ -1,3 +1,5 @@
+import {gearBox,markerGearSvg} from '../src/map/protection-gear.js';
+import {protectionGearPresentation} from '../src/map/place-artwork.js';
 import {rockFace, boulderSvg, cliffSvg} from '../src/map/rock-art.js';
 import {ObjectIcon} from '../src/ObjectIcon.js';
 import {leadBadge,detailedImageId} from '../src/map/group-artwork.js';
@@ -97,6 +99,21 @@ describe('place artwork',()=>{
       expect(mixed).not.toContain('stroke-width="1.8"');
       expect(renderToStaticMarkup(<ObjectIcon kind={kind}/>)).not.toContain('data-mix');
     }
+  });
+  it('keeps enlarged gear readable inside the ring and retains detailed illustrations for large symbols',()=>{
+    for(const style of ['SPORT','TRAD','MIXED'] as const){
+      const artwork=placeArtwork({kind:'CLIFF',protectionStyle:style})!;
+      const {markerUrl,url}=protectionGearPresentation[style];
+      const box=gearBox(style,true);
+      const html=renderToStaticMarkup(<ObjectIcon context="row" kind="CLIFF" protectionStyle={style}
+        mix={{BOULDERING:0,SPORT:1,TRAD:1,UNKNOWN:0}}/>);
+      expect(html).toContain(markerUrl);
+      expect(html).toContain('width="'+box.width+'" height="'+box.height+'"');
+      expect(box.height).toBeGreaterThanOrEqual(style==='MIXED'?18:22);
+      expect(renderToStaticMarkup(<PlaceArtworkSymbol artwork={artwork} size={96}/>)).toContain(url);
+      expect(markerGearSvg[style]).not.toMatch(/<image|<filter|<script/);
+    }
+    expect(gearBox('MIXED',true).width).toBeGreaterThan(gearBox('SPORT',true).width);
   });
   it('keeps the generated text module in step with the artwork files',async()=>{
     expect(await readFile(path.resolve(import.meta.dirname,'../src/map/place-artwork-svg.ts'),'utf8')).toBe(await placeArtworkModule());

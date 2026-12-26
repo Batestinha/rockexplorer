@@ -22,7 +22,8 @@ export const rockFace = {
   background: '#f6f5eb',
   boulder: {x: 6, y: 9.9, width: 28, height: 20.2},
   cliff: {x: 4, y: 4, width: 32, height: 32},
-  gear: {cx: 13.25, cy: 23, width: 14, height: 16},
+  gear: {cx: 13.75, cy: 20.5, width: 12, height: 23},
+  mixedGear: {cx: 15.75, cy: 19, width: 19.5, height: 18},
   stage: {cx: 27.5, cy: 26.5, r: 4},
   ring: {radius: 17.45, width: 3.1}
 } as const
