@@ -104,9 +104,9 @@ export function displayPins(places:Place[]):DisplayPin[]{
  * (marker-collapse collisionPartitions), handed in so this file stays free of the renderer. */
 export const PIN_FOOTPRINT_PIXELS=48
 export type PinPartition=<T>(items:readonly T[],zoom:number,at:(item:T)=>{point:Point;footprint:number})=>T[][]
-export interface PinGroup {key:string;point:Point;pins:DisplayPin[];splitZoom:number|null}
-export function pinGroups(pins:readonly DisplayPin[],zoom:number,partition:PinPartition,maximumZoom=22):PinGroup[]{
-  const at=(pin:DisplayPin)=>({point:pin.display,footprint:PIN_FOOTPRINT_PIXELS})
+export interface PinGroup<T extends {id:string;display:Point}=DisplayPin> {key:string;point:Point;pins:T[];splitZoom:number|null}
+export function pinGroups<T extends {id:string;display:Point}>(pins:readonly T[],zoom:number,partition:PinPartition,maximumZoom=22):PinGroup<T>[]{
+  const at=(pin:T)=>({point:pin.display,footprint:PIN_FOOTPRINT_PIXELS})
   return partition(pins,zoom,at).map(members=>{
     const sorted=[...members].sort((a,b)=>a.id<b.id?-1:a.id>b.id?1:0),first=sorted[0]!
     if(sorted.length===1)return {key:first.id,point:first.display,pins:sorted,splitZoom:null}

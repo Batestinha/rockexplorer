@@ -225,6 +225,13 @@
 .rx-results .rx-group + .rx-group { margin-top:10px }
 .rx-map .rx-unknown-position{width:44px;height:44px;border:0;border-radius:50%;padding:0;background:center/100% 100% no-repeat;cursor:pointer;opacity:.86;outline:2px dashed #64748b;outline-offset:1px}
 .rx-map .rx-unknown-position:hover,.rx-map .rx-unknown-position:focus-visible{opacity:1;outline-color:#067960;z-index:5}
+.rx-map .rx-waiting-place{width:44px;height:44px;border:0;border-radius:50%;padding:0;background:center/100% 100% no-repeat;cursor:pointer;outline:2px solid #b45309;outline-offset:1px}
+.rx-map .rx-waiting-place::after{content:'↑';position:absolute;inset:-5px -5px auto auto;width:17px;height:17px;border-radius:50%;background:#b45309;color:#fff;font:bold 11px/17px system-ui;text-align:center;box-shadow:0 1px 2px #0006}
+.rx-map .rx-waiting-place[data-state=ATTENTION]{outline-color:#b91c1c}
+.rx-map .rx-waiting-place[data-state=ATTENTION]::after{content:'!';background:#b91c1c}
+.rx-map .rx-waiting-place:hover,.rx-map .rx-waiting-place:focus-visible{outline-width:3px;z-index:5}
+.rx-map .rx-waiting-key{position:absolute;z-index:3;inset:auto auto 5.9rem .5rem;background:#7c2d12ea;color:#fff;padding:.35rem .65rem;font-size:.75rem;border-radius:.6rem;pointer-events:none}
+.rx-map .rx-waiting-key[data-state=ATTENTION]{background:#7f1d1dea}
 .rx-map .rx-unknown-key{position:absolute;z-index:3;inset:auto auto 3.6rem .5rem;background:#20313bea;color:#fff;padding:.35rem .65rem;font-size:.75rem;border-radius:.6rem;pointer-events:none}
 
 /* Contextual tools: a side panel beside the map, a bottom sheet over it on a phone. The record pane stays mounted underneath. */

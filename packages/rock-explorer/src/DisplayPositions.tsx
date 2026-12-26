@@ -9,23 +9,10 @@ import {loadPlaceArtwork} from '@topomare/rockexplorer/map/place-artwork'
 import {hierarchyPlaces,type ExplorerItemV1} from '@rock/map'
 import {groupAtAnchors,pinGroups,placeKinds,pinZoom,type DisplayPin,type PlaceKind,type Place} from './positions'
 import {browsePath} from './visibility'
+import {picture} from './pin-pictures'
 
 /** What the shared map would draw a place with: its kind's artwork, its stage, and for a container the climbing it holds. */
 type Look=ReturnType<typeof hierarchyPlaces>[number]
-/** The shared map's own marker pictures, as page images: a pin is the marker its place has everywhere else. */
-const pictures=new Map<string,string>()
-function picture(id:string,make:()=>ImageData):string{
-  let url=pictures.get(id)
-  if(!url){
-    const image=make(),canvas=document.createElement('canvas')
-    canvas.width=image.width;canvas.height=image.height
-    canvas.getContext('2d')?.putImageData(image,0,0)
-    url=canvas.toDataURL()
-    if(pictures.size>600)pictures.clear()
-    pictures.set(id,url)
-  }
-  return url
-}
 const none={BOULDERING:0,SPORT:0,TRAD:0,UNKNOWN:0}
 function pinPicture(pin:DisplayPin,look:Look|undefined,mixes:ReadonlyMap<string,DisciplineMix>):{id:string;url:string}{
   const stage=look?.lifecycle??'DEVELOPMENT_STARTED'
