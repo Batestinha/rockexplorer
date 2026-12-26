@@ -72,6 +72,7 @@ ENTRYPOINT ["node"]
 CMD ["services/geography-api/dist/operator.js"]
 
 FROM ${NAVIGATION_IMAGE} AS navigation
+COPY ops/images/serve-walking.py /usr/local/lib/serve-walking.py
 USER root
 RUN python3 -c "import json; p='/graph/config.json'; c=json.load(open(p)); c['loki']['actions']=list(dict.fromkeys([*c['loki']['actions'],'trace_attributes'])); open(p,'w').write(json.dumps(c))"
 ARG SOURCE_COMMIT

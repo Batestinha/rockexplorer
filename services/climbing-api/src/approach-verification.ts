@@ -32,7 +32,7 @@ const joined=(sections:readonly ApproachSection[])=>sections.flatMap((s,i)=>s.co
  * coverage, pinned graph and stretch, and reproduces the comparison result before accepting the geometry. */
 export class ApproachLedgerVerification{
   constructor(private readonly ledger:Pick<ApproachEvidenceLedger,'find'>,
-    private readonly network?:Pick<ImportApproachNetwork,'manifest'|'shard'>|undefined){}
+    private readonly network?:Pick<ImportApproachNetwork,'manifest'|'shard'>&Partial<Pick<ImportApproachNetwork,'isCurrent'>>|undefined){}
   /** Returns the proofs the accepted delivery relies on. */
   async verify(payload:RockSuiteClimbDelivery):Promise<string[]>{
     if(payload.operation!=='UPSERT')return [];
@@ -40,6 +40,16 @@ export class ApproachLedgerVerification{
     const proofs=[...new Set(segments.flatMap(s=>(s.fields.traceComparisons??[]).map(c=>c.proofSha256)))];
     if(!segments.length)return [];
     const rows=await this.ledger.find(proofs);
+    if(this.network?.isCurrent){
+      const checked=new Set<string>();
+      for(const segment of segments)for(const c of segment.fields.traceComparisons??[]){
+        if(checked.has(c.proofSha256))continue;
+        const row=this.receipt(payload,segment.id,c,rows);
+        if(!await this.network.isCurrent(row.request,row.network?.binding??null,row.graphSha256))
+          this.refuse(payload,segment.id,c.chunkId,'graph_mismatch');
+        checked.add(c.proofSha256);
+      }
+    }
     for(const segment of segments)await this.segment(payload,segment.id,segment.fields,rows);
     return proofs;
   }

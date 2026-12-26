@@ -13,7 +13,7 @@ import {ProblemLifecycleCommandSchema} from './problem-command.js';
 import {PhotoOrderCommandSchema} from './topo-numbering.js';
 import {assertClimbingCharacteristics} from './characteristic-registry.js';
 import {CharacteristicMutationValueSchema} from './characteristics.js';
-import {PositionCommandSchema,StageCommandSchema,GeometryCommandSchema,ReparentCommandSchema,RadiusCommandSchema,CreatePlaceCommandSchema} from './place-command.js';
+import {PositionCommandSchema,StageCommandSchema,GeometryCommandSchema,ReparentCommandSchema,RadiusCommandSchema,ExplorationCommandSchema,CreatePlaceCommandSchema} from './place-command.js';
 import {ClimbingRecordSchema,RecordFieldsSchema,EditableRecordFieldsSchema,RecordIdSchema,RecordPatchSchema,RevisionSchema,
   PointSchema,PolygonSchema,DevelopmentStageSchema,type ClimbingRecord,type RecordFields,type RecordPatch,type Obsolete} from './model.js';
 import {isLegacyContribution,ProducerMarkSchema,type ProducerMark} from './obsolete.js';
@@ -140,7 +140,7 @@ export const ClimbingCommandSchema=z.discriminatedUnion('operation',[
     paths:z.array(UnverifiedPathSchema).min(1).max(100)}).strict(),
   /** Submit a pending delivery. Saving an edit does not do this. rockdev.review.accept, not rockdev.curate. */
   z.object({operation:z.literal('ACCEPT_REVIEW'),id:RecordIdSchema,expectedRevision:RevisionSchema}).strict(),
-  PositionCommandSchema,StageCommandSchema,GeometryCommandSchema,ReparentCommandSchema,RadiusCommandSchema,CreatePlaceCommandSchema,
+  PositionCommandSchema,StageCommandSchema,GeometryCommandSchema,ReparentCommandSchema,RadiusCommandSchema,ExplorationCommandSchema,CreatePlaceCommandSchema,
   ProblemLifecycleCommandSchema,PhotoOrderCommandSchema,
 ]);
 // Keep the full input, output and ZodEffects shape without expanding the entire record through every command in the declaration.

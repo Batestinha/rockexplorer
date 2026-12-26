@@ -69,6 +69,37 @@ input snapshots remain application state. Its retired imagery publication receip
 are immutable producer inputs to the initial geographic handoff. No Rockdev code
 or mutable data mount is required by the geographic runtime.
 
+## Dataset catalogue
+
+The catalogue holds the regions of this installation and the datasets registered
+in them. Its uploaded sources live in `catalogue/uploads` inside the geographic
+data volume, the one part of that volume the service mounts writable. The
+operator's `migrate` creates that directory together with the catalogue schema,
+so **`migrate` runs from a release before that release's service starts**: on a
+new installation as part of the first start, on an existing one from the staged
+release directory before it is activated (the schema is additive; the running
+service is not affected). The service does not start while the directory is
+missing. It serves `catalogue.*` operations to callers holding
+`datasets.manage`, reads sources one at a time in child processes bounded to
+its own memory limit, and answers `catalogue_unavailable` when
+`ROCKEXPLORER_CATALOGUE_UPLOAD_ROOT=` (empty) is set in the runtime
+environment.
+
+Regions are installed from their configuration files (`data/regions/`) through
+Rockdev's Administration. Installing Portugal registers the existing DGT, LNEG,
+EspeleoPT and OSM integrations as providers and changes none of their data.
+
+Uploaded sources that became part of an edition are retained files. They are
+listed in the artifact inventory as `CATALOGUE_SOURCE` and are captured and
+verified by recovery like every other retained artifact; restoring a capture
+that lists them needs `ROCKEXPLORER_CATALOGUE_UPLOAD_ROOT`.
+
+To offer a directory of data that is already on the host, bind it read-only
+into the `api` service and name it in `catalogue/mounts.json` inside the
+geographic data volume, for example `{"lidar":"/datasets/lidar"}`. Only names in
+that file can be registered, files are read where they are, and a path can never
+leave its mount. Without the file no directory is offered.
+
 ## Recovery
 
 `operator.js capture <new absolute directory>` exports the owned schema and a
@@ -87,3 +118,21 @@ The matching PostgreSQL 17 backup tools are included in the operator image.
 Database captures, editions, published artifacts and recovery receipts are durable
 service resources. Temporary builders, classifier databases, containers and exact
 attempt directories are recorded and removed after their consumers finish.
+
+### Additional walking coverage
+
+Provision a read-only `walking` directory in the geography volume before starting
+navigation. Leave `ROCKEXPLORER_WALKING_REGION_SHA256` empty for the national
+graph alone. To enable one regional dataset, publish its immutable directory
+under `walking/<sha256 of region.json>` before setting this pin for both services.
+Include region.json, approach-network/<releaseId>/ and graph/{binding.json,
+config.json,tiles.json,tiles/}. The descriptor binds the coverage polygon, OSM
+snapshot, manifest and graph binding. The binding pins the original Valhalla
+configuration and tile digest inventory. The supervisor checks these before
+starting the additional internal listener. Port 8002 remains national and 8003
+is private to the additional pedestrian graph. No host port is added.
+
+Roll out Geography before the climbing owner. Test the owner evidence endpoint
+in each region. Mixed-region walks, missing data and stale proof bindings must
+fail closed. Retain the old dataset until the last reference and rollback expire.
+Roll back the climbing owner before rolling back Geography.

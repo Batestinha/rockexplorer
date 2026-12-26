@@ -1,7 +1,7 @@
 import pg from 'pg';
 import {captureGeographyRecovery,restoreGeographyRecovery} from './recovery.js';
 import {importQuotaHandoff} from './quota-handoff.js';
-import {readFile,open} from 'node:fs/promises';
+import {readFile,open,mkdir} from 'node:fs/promises';
 import {constants} from 'node:fs';
 import {resolve,isAbsolute} from 'node:path';
 import {privateFile} from './private-file.js';
@@ -10,13 +10,21 @@ import {importPublication} from './publication-import.js';
 import {z} from 'zod';
 const action=process.argv[2],pool=new pg.Pool({connectionString:(await privateFile(process.env.ROCKEXPLORER_DATABASE_URL_FILE,4096)).trim(),max:2});
 try{
-  if(action==='migrate'){await migrate(pool,resolve(import.meta.dirname,'../../../db/migrations'));console.info(JSON.stringify({action,status:'complete'}));}
+  if(action==='migrate'){
+    await migrate(pool,resolve(import.meta.dirname,'../../../db/migrations'));
+    // The dataset catalogue keeps uploaded sources inside the geographic data namespace. The service mounts only this
+    // directory writable, so it has to exist before the catalogue is switched on.
+    const catalogue=process.env.ROCKEXPLORER_CATALOGUE_UPLOAD_ROOT;
+    if(catalogue){if(!isAbsolute(catalogue))throw Error('The catalogue root must be an absolute path');await mkdir(catalogue,{recursive:true,mode:0o750});}
+    console.info(JSON.stringify({action,status:'complete',...(catalogue?{catalogueRoot:catalogue}:{})}));
+  }
   else if(action==='capture'||action==='restore'){
     const directory=process.argv[3];if(!directory||!isAbsolute(directory))throw Error('An absolute recovery directory is required');
     const connection=(await privateFile(process.env.ROCKEXPLORER_DATABASE_URL_FILE,4096)).trim();
     if(action==='capture')console.info(JSON.stringify(await captureGeographyRecovery(connection,directory)));
     else {const root=(name:string)=>{const path=process.env[name];if(!path||!isAbsolute(path))throw Error('Owned recovery root required');return path;};
-      console.info(JSON.stringify(await restoreGeographyRecovery(connection,directory,{ARCHIVE:root('ROCKEXPLORER_ARCHIVE_ROOT'),GLOBAL_ARCHIVE:root('ROCKEXPLORER_GLOBAL_MAP_ROOT'),ARTIFACT:root('ROCKEXPLORER_ARTIFACT_ROOT'),NAVIGATION:root('ROCKEXPLORER_ARCHIVE_ROOT')})));}
+      console.info(JSON.stringify(await restoreGeographyRecovery(connection,directory,{ARCHIVE:root('ROCKEXPLORER_ARCHIVE_ROOT'),GLOBAL_ARCHIVE:root('ROCKEXPLORER_GLOBAL_MAP_ROOT'),ARTIFACT:root('ROCKEXPLORER_ARTIFACT_ROOT'),NAVIGATION:root('ROCKEXPLORER_ARCHIVE_ROOT'),
+        ...(process.env.ROCKEXPLORER_CATALOGUE_UPLOAD_ROOT?{CATALOGUE_SOURCE:root('ROCKEXPLORER_CATALOGUE_UPLOAD_ROOT')}:{})})));}
   }
   else if(action==='import'){
     const directory=process.argv[3];if(!directory||!isAbsolute(directory))throw Error('An absolute publication directory is required');
@@ -37,7 +45,10 @@ try{
         await client.query(`GRANT USAGE ON SCHEMA rockexplorer TO ${entry.role}; GRANT SELECT ON ALL TABLES IN SCHEMA rockexplorer TO ${entry.role}; GRANT USAGE,SELECT ON ALL SEQUENCES IN SCHEMA rockexplorer TO ${entry.role}`);
         if(entry.role==='rockexplorer_api')await client.query(`GRANT INSERT ON rockexplorer.map_appearance_revisions,rockexplorer.storage_retention_events,rockexplorer.dataset_refresh_requests,rockexplorer.audit_events TO rockexplorer_api;
           GRANT INSERT,UPDATE ON rockexplorer.geographic_search_usage,rockexplorer.jobs,rockexplorer.land_data_sources,rockexplorer.dataset_refresh_schedules TO rockexplorer_api;
-          GRANT INSERT,UPDATE,DELETE ON rockexplorer.national_tile_cache TO rockexplorer_api`);
+          GRANT INSERT,UPDATE,DELETE ON rockexplorer.national_tile_cache TO rockexplorer_api;
+          GRANT INSERT ON rockexplorer.regional_configurations,rockexplorer.regional_activations,rockexplorer.catalogue_editions,rockexplorer.catalogue_edition_files,
+            rockexplorer.catalogue_features,rockexplorer.catalogue_dataset_events TO rockexplorer_api;
+          GRANT INSERT,UPDATE ON rockexplorer.catalogue_datasets,rockexplorer.catalogue_uploads,rockexplorer.catalogue_registrations TO rockexplorer_api`);
         else await client.query('GRANT INSERT,UPDATE,DELETE ON ALL TABLES IN SCHEMA rockexplorer TO rockexplorer_worker');
       }
       await client.query('GRANT UPDATE(next_refresh_at) ON rockexplorer.geographic_sources TO rockexplorer_api');

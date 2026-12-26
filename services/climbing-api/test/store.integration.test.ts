@@ -9,6 +9,7 @@ import {ClimbingStore} from '../src/store.js';
 import {ClimbingRecordSchema,type ClimbingRecord} from '../../../src/climbing/model.js';
 import type {Contribution} from '../../../src/climbing/record-state.js';
 import {newHumanRecord,canonicalValue} from '../../../src/climbing/record-state.js';
+import {explorationSummary} from '../../../src/climbing/search-area-exploration.js';
 import {createHash} from 'node:crypto';
 import {planBackfill,installBackfill} from '../src/backfill.js';
 import {repairAutomaticGrouping} from '../src/repair-grouping.js';
@@ -764,5 +765,71 @@ suite('climbing database transactions',()=>{
       const changed=structuredClone(snapshot);changed.entries[0]!.originals[0]!.payload.name='Altered';
       expect(()=>planBackfill(changed)).toThrow(/checksum/u);
     }finally{await db.end();await admin.query(`DROP DATABASE ${isolated}`);}
+  });
+  // Last on purpose: it reopens every area a first find closed in this database.
+  it('with progressive exploration records every find, keeps the area open, measures searched ground and reopens first-find closures once',async()=>{
+    const progressive=new ClimbingStore(pool,{progressiveSearchAreas:true});
+    const box=(west:number,south:number,east:number,north:number)=>({type:'Polygon' as const,coordinates:[[[west,south],[east,south],[east,north],[west,north],[west,south]]]});
+    const searchArea=(id:string,footprint:ReturnType<typeof box>)=>({...record(id,'SEARCH_AREA'),stage:'DEVELOPMENT_STARTED' as const,searchArea:{target:'BOULDER' as const},
+      spatial:{point:null,footprint,precision:'UNKNOWN' as const,horizontalUncertaintyMetres:null,evidenceIds:[]}});
+    const boulder=(id:string,parent:string,point:[number,number])=>({operation:'CREATE' as const,record:{...record(id,'BOULDER',parent),
+      spatial:{point:{type:'Point' as const,coordinates:point},footprint:null,precision:'APPROXIMATE' as const,horizontalUncertaintyMetres:100,evidenceIds:[]}}});
+    const open=randomUUID(),closed=randomUUID(),busted=randomUUID(),sector=randomUUID(),old=randomUUID(),first=randomUUID(),second=randomUUID(),third=randomUUID();
+    await store.batch(actor,{mutationId:randomUUID(),commands:[{operation:'CREATE',record:record(sector,'SECTOR')},
+      {operation:'CREATE',record:searchArea(open,box(-7.5,37.5,-7.4,37.6))},{operation:'CREATE',record:searchArea(closed,box(-7.3,37.5,-7.2,37.6))},
+      {operation:'CREATE',record:searchArea(busted,box(-7.1,37.5,-7.0,37.6))}]});
+    // Before the switch: the first find closes the area, and the new commands are refused.
+    await store.batch(actor,{mutationId:randomUUID(),commands:[boulder(old,sector,[-7.25,37.55])]});
+    const closure=(await store.record(closed,['PUBLIC'],true)).searchArea!.consumption!;
+    expect(closure).toMatchObject({outcome:'SUCCEEDED',placeId:old});
+    await store.batch(actor,{mutationId:randomUUID(),commands:[{operation:'STAGE',id:busted,expectedRevision:(await store.record(busted,['PUBLIC'],true)).revision,stage:'BUSTED',observedAt:null}]});
+    await expect(store.batch(actor,{mutationId:randomUUID(),commands:[{operation:'SEARCH_AREA_EXPLORATION',id:open,expectedRevision:1,action:{type:'COMPLETE'}}]})).rejects.toThrow(/not switched on/);
+    await expect(store.reopenFirstFindSearchAreas()).rejects.toThrow(/not switched on/);
+    // After it: two finds on two days, the area is still open and holds both.
+    const creation={mutationId:randomUUID(),commands:[boulder(first,sector,[-7.45,37.55])]};
+    await progressive.batch(actor,creation);
+    await progressive.batch(actor,{mutationId:randomUUID(),commands:[boulder(second,sector,[-7.44,37.56])]});
+    let lead=await progressive.record(open,['PUBLIC'],true);
+    expect(lead.stage).toBe('DEVELOPMENT_STARTED');expect(lead.searchArea?.consumption).toBeUndefined();
+    expect(lead.searchArea?.exploration?.discoveries.map(found=>found.placeId)).toEqual([first,second]);
+    for(const id of [first,second])expect((await progressive.record(id,['PUBLIC'])).discoveryOrigins).toContainEqual(expect.objectContaining({leadId:open,leadKind:'SEARCH_AREA',target:'BOULDER'}));
+    expect((await progressive.batch(actor,creation)).replayed).toBe(true);
+    expect((await progressive.record(open,['PUBLIC'],true)).revision).toBe(lead.revision);
+    // Two overlapping halves are three quarters of the area, whoever drew them and in whatever order.
+    const searched=(geometry:ReturnType<typeof box>)=>({operation:'SEARCH_AREA_EXPLORATION' as const,id:open,expectedRevision:lead.revision,
+      action:{type:'SEARCHED' as const,patchId:randomUUID(),geometry,searchedAt:null}});
+    await progressive.batch(actor,{mutationId:randomUUID(),commands:[searched(box(-7.5,37.5,-7.45,37.6))]});
+    await expect(progressive.batch(actor,{mutationId:randomUUID(),commands:[searched(box(-7.475,37.5,-7.425,37.6))]})).rejects.toThrow(/changed/);
+    lead=await progressive.record(open,['PUBLIC'],true);
+    await progressive.batch(actor,{mutationId:randomUUID(),commands:[searched(box(-7.475,37.5,-7.425,37.6))]});
+    lead=await progressive.record(open,['PUBLIC'],true);
+    expect(lead.searchArea?.exploration?.searched.map(patch=>[patch.actorId,patch.whole,patch.revision])).toEqual([[actor.id,false,lead.revision-2],[actor.id,false,lead.revision-1]]);
+    expect(explorationSummary(lead)).toMatchObject({state:'OPEN',discoveries:2,searched:{patches:2}});
+    expect(explorationSummary(lead).searched.share).toBeCloseTo(0.75,3);
+    // A third find after searching: still open, still three quarters searched.
+    await progressive.batch(actor,{mutationId:randomUUID(),commands:[boulder(third,sector,[-7.41,37.51])]});
+    lead=await progressive.record(open,['PUBLIC'],true);
+    expect(explorationSummary(lead)).toMatchObject({state:'OPEN',discoveries:3});expect(explorationSummary(lead).searched.share).toBeCloseTo(0.75,3);
+    // The historical migration reopens what only a first find closed, and nothing else.
+    const bustedBefore=await progressive.record(busted,['PUBLIC'],true);
+    const run=await progressive.reopenFirstFindSearchAreas();
+    expect(run.reopened).toContain(closed);expect(run.reopened).not.toContain(busted);expect(run.reopened).not.toContain(open);expect(run.remaining).toBe(0);
+    const reopened=await progressive.record(closed,['PUBLIC'],true);
+    expect(reopened.stage).toBe('DEVELOPMENT_STARTED');expect(reopened.searchArea?.consumption).toBeUndefined();
+    expect(reopened.searchArea?.exploration).toMatchObject({revision:2,searched:[],discoveries:[{placeId:old}],
+      reopened:[{basis:'FIRST_FIND_MIGRATION',mutationId:'progressive-reopen:'+closed,consumption:closure}]});
+    expect(explorationSummary(reopened)).toMatchObject({state:'OPEN',discoveries:1,searched:{share:null}});
+    expect((await progressive.record(old,['PUBLIC'])).discoveryOrigins).toContainEqual(expect.objectContaining({leadId:closed}));
+    expect(await progressive.record(busted,['PUBLIC'],true)).toEqual(bustedBefore);
+    const history=(await pool.query(`SELECT actor,decision_id,state#>'{record,searchArea,consumption}' consumption FROM climbing.changes WHERE record_id=$1 ORDER BY revision DESC LIMIT 2`,[closed])).rows;
+    expect(history[0]).toEqual({actor:'service:climbing:progressive-exploration',decision_id:'progressive-reopen',consumption:null});
+    expect(history[1]!.consumption).toEqual(closure);
+    // A second run finds nothing to do and writes nothing.
+    expect(await progressive.reopenFirstFindSearchAreas()).toEqual({reopened:[],remaining:0});
+    expect((await progressive.record(closed,['PUBLIC'],true)).revision).toBe(reopened.revision);
+    // Completing closes it for finds until someone reopens it.
+    await progressive.batch(actor,{mutationId:randomUUID(),commands:[{operation:'SEARCH_AREA_EXPLORATION',id:closed,expectedRevision:reopened.revision,action:{type:'COMPLETE'}}]});
+    await progressive.batch(actor,{mutationId:randomUUID(),commands:[boulder(randomUUID(),sector,[-7.26,37.56])]});
+    expect(explorationSummary(await progressive.record(closed,['PUBLIC'],true))).toMatchObject({state:'COMPLETED',discoveries:1});
   });
 });

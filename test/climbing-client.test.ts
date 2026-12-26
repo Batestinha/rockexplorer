@@ -11,6 +11,17 @@ describe('shared climbing transport',()=>{
     expect(String(transport.mock.calls[0]![0])).toContain('/internal/v2/climbing/replica?');
     expect(transport.mock.calls[0]![1]?.headers).not.toHaveProperty('x-topomare-climbing-credential');
   });
+  it('reads an editor workspace larger than the earlier 32 MiB limit and stops at 48 MiB',async()=>{
+    const {CLIMBING_RESPONSE_BYTES}=await import('../src/climbing/client.js');
+    expect(CLIMBING_RESPONSE_BYTES).toBe(48*1024*1024);
+    // A valid, empty workspace padded with the whitespace JSON allows: only its size matters here.
+    const workspace=(megabytes:number)=>new Response(JSON.stringify({revision:'r1',places:[],problems:[]})+' '.repeat(megabytes*1024*1024),{headers:{'content-type':'application/json'}});
+    // An owner without the paged workspace (before 2.18): the manifest is unknown and the one whole answer is read.
+    const client=(megabytes:number)=>new ClimbingClient('https://climbing.internal','a'.repeat(43),vi.fn<typeof fetch>(async input=>
+      String(input).endsWith('/manifest')?new Response('{}',{status:404,headers:{'content-type':'application/json'}}):workspace(megabytes)));
+    expect((await client(34).editorWorkspace('encoded')).places).toEqual([]);
+    expect(await client(49).editorWorkspace('encoded').catch(error=>error)).toMatchObject({status:503,code:'climbing_unavailable'});
+  });
   it('waits for bounded owner writes and still honors an explicit caller cancellation',async()=>{
     vi.useFakeTimers();
     try{

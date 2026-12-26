@@ -7,7 +7,7 @@ import {randomUUID} from 'node:crypto';
 
 describe('owner gates for source-bound partial and public marked writes',()=>{
   it('requires authored toggle values and existing unverified authority for marked capabilities',()=>{
-    for(const flag of ['CLIMBING_PENDING_SOURCE_LINES','CLIMBING_PENDING_SOURCE_ASSESSMENTS','CLIMBING_MARKED_CLIFF_PLACEMENT','CLIMBING_MARKED_PUBLIC_REVIEW'] as const){
+    for(const flag of ['CLIMBING_PENDING_SOURCE_LINES','CLIMBING_PENDING_SOURCE_ASSESSMENTS','CLIMBING_MARKED_CLIFF_PLACEMENT','CLIMBING_MARKED_PUBLIC_REVIEW','CLIMBING_PROGRESSIVE_SEARCH_AREAS'] as const){
       expect(partialPublicationEnabled({},flag)).toBe(false);
       expect(partialPublicationEnabled({[flag]:'on:readers-checked:owner-fixture'},flag)).toBe(true);
       expect(()=>partialPublicationEnabled({[flag]:'on'},flag)).toThrow('readers-checked');

@@ -1,4 +1,5 @@
 import {SourceLedgerConflict} from '../src/source-ledger.js';
+import {ClimbingClient} from '../../../src/climbing/client.js';
 import {ClimbRulesRefusal} from '../../../dist/climbing/climb-delivery.js';
 import {describe,it,expect,vi} from 'vitest';
 import {createHash,randomUUID} from 'node:crypto';
@@ -99,6 +100,74 @@ describe('climbing service authority boundary',()=>{
       expect(evidence).toHaveBeenCalledExactlyOnceWith(sourceId,payload);
       expect((await server.inject({method:'POST',url,headers:auth,payload:{padding:'x'.repeat(32*1024+1)}})).statusCode).toBe(413);
       expect(never).not.toHaveBeenCalled();expect(store.batch).not.toHaveBeenCalled();expect(store.create).not.toHaveBeenCalled();
+    }finally{await server.close();}
+  });
+  it('hands the editor workspace over in pages of one snapshot, only to the audience it was made for',async()=>{
+    const {server,store,authorization}=fixture();try{
+      const index=(epoch:string)=>new ClimbingExplorerIndex([{record,updatedAt:'2026-12-26T00:00:00.000Z'}],new Map(),epoch);
+      const first=index('1');store.explorer.mockResolvedValue(first);
+      for(const url of ['/v1/climbing/editor/workspace/manifest','/v1/climbing/editor/workspace/pages/11111111-1111-4111-8111-111111111111/0'])
+        expect((await server.inject({method:'GET',url,headers:headers(viewerToken)})).statusCode).toBe(403);
+      expect(store.explorer).not.toHaveBeenCalled();
+      const whole=(await server.inject({method:'GET',url:'/v1/climbing/editor/workspace',headers:headers()})).json();
+      const manifest=(await server.inject({method:'GET',url:'/v1/climbing/editor/workspace/manifest',headers:headers()})).json();
+      expect(manifest).toMatchObject({schemaVersion:1,contract:'rockexplorer.editor-workspace-manifest.v1',revision:whole.revision,pages:1,
+        counts:{places:1,access:0,ropedClimbs:0,problems:0}});
+      expect(store.explorer).toHaveBeenLastCalledWith(['PUBLIC','MEMBERS','PRIVATE'],true);
+      // The same snapshot answers the same manifest; its page holds what the whole answer holds.
+      expect((await server.inject({method:'GET',url:'/v1/climbing/editor/workspace/manifest',headers:headers()})).json()).toEqual(manifest);
+      const page=await server.inject({method:'GET',url:`/v1/climbing/editor/workspace/pages/${manifest.token}/0`,headers:headers()});
+      expect(page.statusCode).toBe(200);
+      expect(page.json()).toEqual({schemaVersion:1,contract:'rockexplorer.editor-workspace-page.v1',token:manifest.token,page:0,
+        places:whole.places,access:[],ropedClimbs:[],problems:whole.problems});
+      expect(manifest.bytes).toBe(Buffer.byteLength(page.body));
+      // A page beyond the last, a token nobody was given, and a query are refused.
+      for(const url of [`/v1/climbing/editor/workspace/pages/${manifest.token}/1`,'/v1/climbing/editor/workspace/pages/22222222-2222-4222-8222-222222222222/0']){
+        const refused=await server.inject({method:'GET',url,headers:headers()});
+        expect(refused.statusCode).toBe(409);expect(refused.json()).toEqual({error:'workspace_changed'});
+      }
+      expect((await server.inject({method:'GET',url:'/v1/climbing/editor/workspace/manifest?x=1',headers:headers()})).statusCode).toBe(400);
+      // A newer snapshot gets its own token; a reader halfway through the older one still gets its pages.
+      store.explorer.mockResolvedValue(index('2'));
+      const newer=(await server.inject({method:'GET',url:'/v1/climbing/editor/workspace/manifest',headers:headers()})).json();
+      expect(newer.token).not.toBe(manifest.token);expect(newer.scope).toBe(manifest.scope);expect(newer.revision).not.toBe(manifest.revision);
+      expect((await server.inject({method:'GET',url:`/v1/climbing/editor/workspace/pages/${manifest.token}/0`,headers:headers()})).json().places).toEqual(whole.places);
+      // Someone who may see less is another audience: the token says nothing to them, and their manifest is their own.
+      vi.mocked(authorization.authorize).mockImplementation(async()=>({contract:'topomare.climbing.authorization.v1',requestId:randomUUID(),
+        allowed:true,actor:{id:user,displayName:'Test'},visibilities:['PUBLIC'],
+        evidence:{decisionId,issuedAt:new Date().toISOString(),expiresAt:new Date(Date.now()+60000).toISOString(),decisionSha256:'a'.repeat(64)}}));
+      expect((await server.inject({method:'GET',url:`/v1/climbing/editor/workspace/pages/${newer.token}/0`,headers:headers()})).statusCode).toBe(409);
+      store.explorer.mockResolvedValue(index('3'));
+      const narrow=(await server.inject({method:'GET',url:'/v1/climbing/editor/workspace/manifest',headers:headers()})).json();
+      expect(narrow.scope).not.toBe(manifest.scope);expect(narrow.token).not.toBe(newer.token);
+      expect(store.explorer).toHaveBeenLastCalledWith(['PUBLIC'],true);
+    }finally{await server.close();}
+  });
+  it('is read whole by the shared client, page by page, and once for an unchanged snapshot',async()=>{
+    const {server,store}=fixture();try{
+      const rows=[record,...Array.from({length:40},(_,i)=>ClimbingRecordSchema.parse({...record,id:'boulder-'+i,kind:'BOULDER',parentId:'region',name:'Boulder '+i,description:'x'.repeat(400)}))];
+      const index=(epoch:string)=>new ClimbingExplorerIndex(rows.map(row=>({record:row,updatedAt:'2026-12-26T00:00:00.000Z'})),new Map(),epoch);
+      store.explorer.mockResolvedValue(index('1'));
+      const asked:string[]=[];
+      const transport:typeof fetch=async(input,init)=>{
+        const url=new URL(String(input));asked.push(url.pathname);
+        const answer=await server.inject({method:'GET',url:url.pathname+url.search,headers:init?.headers as Record<string,string>});
+        return new Response(answer.body,{status:answer.statusCode,headers:{'content-type':String(answer.headers['content-type']??'application/json')}});
+      };
+      const client=new ClimbingClient('https://climbing.internal',editorToken,transport);
+      const credential=Buffer.from(JSON.stringify({kind:'BEARER',authorization:'Bearer synthetic-human'})).toString('base64url');
+      const whole=(await server.inject({method:'GET',url:'/v1/climbing/editor/workspace',headers:headers()})).json();
+      const read=await client.editorWorkspace(credential);
+      expect(JSON.parse(JSON.stringify(read))).toEqual(whole);expect(read.places).toHaveLength(41);
+      expect(asked[0]).toBe('/v1/climbing/editor/workspace/manifest');expect(asked.slice(1).every(path=>path.includes('/pages/'))).toBe(true);
+      asked.length=0;
+      expect(await client.editorWorkspace(credential)).toBe(read);
+      expect(asked).toEqual(['/v1/climbing/editor/workspace/manifest']);
+      // The owner's next snapshot is read anew.
+      store.explorer.mockResolvedValue(index('2'));
+      const next=await client.editorWorkspace(credential);
+      expect(next).not.toBe(read);expect(next.revision).not.toBe(read.revision);expect(next.places).toHaveLength(41);
+      client.forgetWorkspaces();
     }finally{await server.close();}
   });
   it('serves editor map and detail from the same authorized owner graph, including archive, before any application lookup',async()=>{

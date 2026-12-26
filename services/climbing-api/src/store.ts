@@ -45,6 +45,9 @@ import {applyPlaceCommand} from '../../../dist/climbing/place-command-state.js';
 import {DiscoveryOriginsRequestSchema} from '../../../dist/climbing/discovery-provenance.js';
 import {isClimbingPlaceKind} from '../../../dist/climbing/place-domain.js';
 import {consumeSearchAreas} from '../../../dist/climbing/search-area-consumption.js';
+import {recordSearchAreaDiscoveries,reopenFirstFind} from '../../../dist/climbing/search-area-exploration.js';
+import {withoutExploration} from './assembler-reader.js';
+import {partialPublicationEnabled} from './partial-publication.js';
 import {placeCreationRecord} from '../../../dist/climbing/place-command.js';
 import {AccessCommandSchema,type AccessCommand} from '../../../dist/climbing/access-command.js';
 import {reduceAccessCommand} from '../../../dist/climbing/access-state.js';
@@ -151,7 +154,41 @@ export class ClimbingStore{
   private readonly explorerUse=new Map<string,{visibilities:readonly Visibility[],includeArchived:EditorScope,usedAt:number}>();
   private explorerRefresh:{scope:string;done:Promise<unknown>}|undefined;
   static readonly WARM={scopes:3,quietMs:15_000,idleMs:7*24*3_600_000,busyAgeMs:80_000,busyUseMs:10*60_000} as const;
-  constructor(private readonly pool:Pool){}
+  /** `progressiveSearchAreas` (CLIMBING_PROGRESSIVE_SEARCH_AREAS): a find inside a search area is recorded and the area
+   * stays open, and areas accept searched ground, completion and reopening. Off, the first find closes the area as
+   * before and those commands are refused, because readers of an older record model refuse the new details. */
+  private readonly options:{progressiveSearchAreas:boolean};
+  /** Every process that writes through a store follows the one switch: the API passes what it read at start, and a
+   * process that passes nothing (the delivery of reviewed guide entries builds its own store) reads the same
+   * environment setting. Two writers that disagreed would close an area in one and keep it open in the other. */
+  constructor(private readonly pool:Pool,options:{progressiveSearchAreas?:boolean}={}){
+    this.options={progressiveSearchAreas:options.progressiveSearchAreas??partialPublicationEnabled(process.env,'CLIMBING_PROGRESSIVE_SEARCH_AREAS')};
+  }
+  /** Progressive exploration's historical migration: search areas that only a first find closed are opened again,
+   * the closure kept inside the record. Busted, archived and completed areas are not touched. A reopened area no
+   * longer matches, so running this again changes nothing. */
+  async reopenFirstFindSearchAreas(limit=200){
+    if(!this.options.progressiveSearchAreas)throw new CoreConflict('DELIVERY_CONFLICT','Progressive exploration is not switched on');
+    const client=await this.pool.connect();
+    try{
+      await client.query('BEGIN');await client.query("SET LOCAL statement_timeout='60s'");
+      await client.query("SELECT pg_advisory_xact_lock(hashtextextended('climbing:write',0))");
+      const closed=`state#>>'{record,kind}'='SEARCH_AREA' AND state#>>'{record,stage}'='DEVELOPMENT_STARTED' AND state#>>'{record,searchArea,consumption,outcome}'='SUCCEEDED'`;
+      const ids=(await client.query<{id:string}>(`SELECT id FROM climbing.records WHERE ${closed} ORDER BY id COLLATE "C" LIMIT $1`,[limit])).rows.map(row=>row.id);
+      const reopened:string[]=[];
+      for(const id of ids){
+        const state=await this.load(client,id);if(!state||state.record.id!==id)continue;
+        const next=reopenFirstFind(state,'progressive-reopen:'+id,new Date().toISOString());if(!next)continue;
+        ClimbingRecordSchema.parse(next.record);
+        await client.query('UPDATE climbing.records SET revision=$2,state=$3,updated_at=clock_timestamp() WHERE id=$1',[id,next.record.revision,JSON.stringify(next)]);
+        await client.query(`INSERT INTO climbing.changes(record_id,revision,operation,actor,decision_id,mutation_id,state)
+          VALUES($1,$2,'EDIT','service:climbing:progressive-exploration','progressive-reopen',$3,$4)`,[id,next.record.revision,randomUUID(),JSON.stringify(next)]);
+        reopened.push(id);
+      }
+      const remaining=Number((await client.query<{n:string}>(`SELECT count(*) n FROM climbing.records WHERE ${closed}`)).rows[0]!.n);
+      await client.query('COMMIT');return {reopened,remaining};
+    }catch(error){await client.query('ROLLBACK').catch(()=>undefined);throw error;}finally{client.release();}
+  }
   async updateTrailSections(raw:unknown){
     const request=TrailUpdateSchema.parse(raw),client=await this.pool.connect();
     try{
@@ -776,7 +813,8 @@ export class ClimbingStore{
       // Off by default: the list as before. On, it also names aliases of records the source no longer holds (retained-aliases.ts).
       const result={sourceId,aliases:snapshotRetainedAliasesOn()?[...listed,...retainedSourceAliases(states,aliases,selected,sourceId)]:listed,
         boundaryRecords,
-        records:[...selected].flatMap(id=>{const s=states.get(id);return s?[{...s,
+        // The assembler reads the record model it was built with: search areas go out without exploration details.
+        records:[...selected].flatMap(id=>{const found=states.get(id),s=found&&withoutExploration(found);return s?[{...s,
           independent:s.createdByHuman||Object.keys(s.corrections).length>0||s.contributions.some(c=>!c.withdrawn&&!isClimbSourceContribution(c.key,sourceId,c.fields))}]:[];}),heads,
         imports:(()=>{
           // One record map for every import (it was rebuilt per UPSERT head: 51 × 7,898 entries for one source).
@@ -1131,8 +1169,9 @@ export class ClimbingStore{
         changed.set(id,{...next,record:{...resolveRecordState(next),revision:(current.get(id)?.record.revision??0)+1}});
       }
     }
-    // All creation paths, including sealed Rockingest deliveries, resolve area leads here.
-    for(const [id,state] of consumeSearchAreas(current,changed,mutationId,new Date().toISOString()))changed.set(id,state);
+    // All creation paths, including sealed Rockingest deliveries, resolve area leads here. With progressive exploration
+    // the find is recorded and the area stays open; without it the first find closes the area.
+    for(const [id,state] of (this.options.progressiveSearchAreas?recordSearchAreaDiscoveries:consumeSearchAreas)(current,changed,mutationId,new Date().toISOString()))changed.set(id,state);
     // Adding an alias changes what consumers must resolve, even when every
     // scalar source value stayed the same. Give replicas a retained event.
     for(const id of [...adopted.values(),...redirects.values()])if(!changed.has(id)&&current.has(id)){
@@ -1210,6 +1249,8 @@ export class ClimbingStore{
           state=this.humanState(actor,batch.mutationId,record);adopted.set(state.record.id,state.record.id);
         }else{
           const before=await this.loadForEdit(client,command.id);
+          if(command.operation==='SEARCH_AREA_EXPLORATION'&&!this.options.progressiveSearchAreas)
+            throw new CoreConflict('DELIVERY_CONFLICT','Progressive exploration is not switched on');
           state=command.operation==='PHOTO_ORDER'?orderPhotos(before,command):command.operation==='PROBLEM_LIFECYCLE'?problemLifecycle(before,command):
             command.operation==='CONFIRM'?confirmRecord(before,command,actor.id,new Date().toISOString()):command.operation==='OBSERVE'?observeRecord(before,{...command.observation,mutationId:batch.mutationId},actor.id,Date.now(),
             'field:'+digest([batch.mutationId,before.record.id])):command.operation==='EDIT'?

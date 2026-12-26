@@ -59,6 +59,14 @@
 }
 .rx-map .rx-map-status { position:absolute; bottom:12px; left:12px; z-index:5; max-width:calc(100% - 84px) }
 .rx-map .rx-area.adw-button { position:absolute; z-index:5; bottom:12px; left:50%; transform:translateX(-50%); box-shadow:var(--adw-card-shadow) }
+/* A marked location: a pin on the map and one line that says where it is and what can be done there. */
+.rx-mark-pin { width:20px; height:26px }
+.rx-mark-pin > span { display:block; width:20px; height:20px; box-sizing:border-box; border-radius:50% 50% 50% 0; transform:rotate(-45deg); background:var(--ui-accent); border:2px solid var(--ui-view-bg,#fff); box-shadow:0 1px 4px rgb(0 0 0 / .45) }
+.rx-map .rx-mark { position:absolute; z-index:5; left:12px; bottom:12px; max-width:calc(100% - 24px); display:flex; flex-wrap:wrap; align-items:center; gap:2px 6px; padding:4px 6px 4px 10px;
+  border-radius:12px; background:var(--adw-card-bg-color,#fff); color:var(--adw-card-fg-color,inherit); box-shadow:var(--adw-card-shadow); font-size:.875rem }
+.rx-map .rx-mark output { font-variant-numeric:tabular-nums }
+.rx-map:has(.rx-mark) .rx-area.adw-button { bottom:64px }
+.rx-map-wrap:has(> .rx-draw) .rx-mark { display:none }
 .rx-map:has(.rx-map-status,.map-options,.map-tool-hint,.map-distance-panel,.rockdev-navigation-panel) .rx-area { display:none }
 @container map (max-width:640px) {
   .rx-map .map-navigation [data-ui=button] { width:40px; height:40px }
@@ -190,6 +198,10 @@
   .rx-add { flex-basis:44px }
   .rx-add [data-primary-action] { font-size:0; gap:0; padding-inline:5px }
 }
+/* People who develop have a second button there, for their other tools. A climber's toolbar is untouched. */
+.rx-add[data-tools] { flex-basis:13.5rem }
+@media (max-width:760px) { .rx-add[data-tools] { flex-basis:84px } }
+@container explorer (max-width: 720px) { .rx-add[data-tools] { flex-basis:84px } }
 @container explorer (max-width: 500px) {
   .rx-toolbar[data-search=false] .rx-search { display:none }
   .rx-toolbar .rx-dismiss { display:inline-flex; min-height:32px; min-width:32px }
@@ -211,6 +223,87 @@
 .rx-scroll > .rx-hint { margin-block:0 10px; padding:0 4px; font-size:var(--ui-text-caption); color:var(--ui-dim-fg) }
 .rx-hint button { padding:0; border:0; background:none; font:inherit; color:var(--ui-accent-ink); text-decoration:underline }
 .rx-results .rx-group + .rx-group { margin-top:10px }
-.rx-map .rx-unknown-position{width:30px;height:30px;border:2px dashed #414c52;border-radius:50%;background:#eef1f1e8;color:#354047;font:bold 12px system-ui;cursor:pointer;box-shadow:0 1px 3px #0005;padding:0}
-.rx-map .rx-unknown-position:hover,.rx-map .rx-unknown-position:focus-visible{background:white;border-color:#067960;z-index:5}
+.rx-map .rx-unknown-position{width:44px;height:44px;border:0;border-radius:50%;padding:0;background:center/100% 100% no-repeat;cursor:pointer;opacity:.86;outline:2px dashed #64748b;outline-offset:1px}
+.rx-map .rx-unknown-position:hover,.rx-map .rx-unknown-position:focus-visible{opacity:1;outline-color:#067960;z-index:5}
+.rx-map .rx-waiting-place{width:44px;height:44px;border:0;border-radius:50%;padding:0;background:center/100% 100% no-repeat;cursor:pointer;outline:2px solid #b45309;outline-offset:1px}
+.rx-map .rx-waiting-place::after{content:'↑';position:absolute;inset:-5px -5px auto auto;width:17px;height:17px;border-radius:50%;background:#b45309;color:#fff;font:bold 11px/17px system-ui;text-align:center;box-shadow:0 1px 2px #0006}
+.rx-map .rx-waiting-place[data-state=ATTENTION]{outline-color:#b91c1c}
+.rx-map .rx-waiting-place[data-state=ATTENTION]::after{content:'!';background:#b91c1c}
+.rx-map .rx-waiting-place:hover,.rx-map .rx-waiting-place:focus-visible{outline-width:3px;z-index:5}
+.rx-map .rx-waiting-key{position:absolute;z-index:3;inset:auto auto 5.9rem .5rem;background:#7c2d12ea;color:#fff;padding:.35rem .65rem;font-size:.75rem;border-radius:.6rem;pointer-events:none}
+.rx-map .rx-waiting-key[data-state=ATTENTION]{background:#7f1d1dea}
 .rx-map .rx-unknown-key{position:absolute;z-index:3;inset:auto auto 3.6rem .5rem;background:#20313bea;color:#fff;padding:.35rem .65rem;font-size:.75rem;border-radius:.6rem;pointer-events:none}
+
+/* Contextual tools: a side panel beside the map, a bottom sheet over it on a phone. The record pane stays mounted underneath. */
+.rx-pane[hidden] { display:none }
+.rx-tool { position:relative; display:flex; flex-direction:column; min-width:0; min-height:0; container: pane / inline-size; background:var(--ui-window-bg) }
+.rx[data-mode=map] .rx-tool { flex:0 0 clamp(20rem,36%,29rem); border-left:1px solid var(--ui-divider) }
+.rx[data-mode=list] .rx-tool { flex:1 }
+.rx[data-mode=map][data-tool] .rx-results { display:none }
+.rx[data-mode=list][data-tool] .rx-results { flex:0 0 clamp(18rem,36%,28rem); border-right:1px solid var(--ui-divider) }
+.rx-tool-body { padding:0 }
+.rx-tool-body > .rd { max-inline-size:none; margin:0; padding:14px }
+.rx-tool-body > [role=status] { padding:14px; color:var(--ui-dim-fg) }
+.rx-grip { display:none }
+@container explorer (max-width: 720px) {
+  .rx[data-tool] .rx-body { flex-direction:column }
+  .rx[data-mode=list][data-tool] .rx-results { display:none }
+  .rx[data-mode=map] .rx-tool {
+    border:none; border-top:1px solid var(--ui-divider); border-radius:14px 14px 0 0;
+    box-shadow:0 -4px 18px #0003; margin-top:-14px; z-index:7; transition:flex-basis .18s ease
+  }
+  .rx[data-mode=map] .rx-tool[data-stop=peek] { flex:0 0 auto }
+  .rx[data-mode=map] .rx-tool[data-stop=peek] .rx-tool-body { display:none }
+  .rx[data-mode=map] .rx-tool[data-stop=half] { flex:0 0 52% }
+  .rx[data-mode=map] .rx-tool[data-stop=full] { flex:1 1 100%; margin-top:0; border-radius:0 }
+  .rx[data-mode=map]:has(.rx-tool[data-stop=full]) .rx-map-wrap { display:none }
+  .rx[data-mode=map] .rx-grip {
+    display:grid; place-items:center; flex:none; width:100%; height:22px; padding:0; border:0; background:none; touch-action:none; cursor:grab
+  }
+  .rx-grip > span { width:40px; height:4px; border-radius:2px; background:var(--ui-frame) }
+  .rx[data-mode=map] .rx-tool .rx-meta { background:none; border-bottom:none; min-height:40px; padding-block:0 6px }
+  .rx-tool-body { padding-bottom:env(safe-area-inset-bottom) }
+}
+@media (prefers-reduced-motion: reduce) { .rx-tool { transition:none !important } }
+
+/* Map canvas: drawing controls over the map. The handles themselves are map layers. */
+.rx-map-wrap > .rx-draw { position:absolute; inset:0; pointer-events:none; z-index:6 }
+.rx-draw-bar {
+  position:absolute; left:50%; bottom:14px; transform:translateX(-50%); max-width:calc(100% - 24px);
+  display:flex; align-items:center; gap:4px; padding:4px 6px 4px 12px; pointer-events:auto;
+  background:var(--ui-popover-bg); color:var(--ui-window-fg); border-radius:var(--adw-radius-md); box-shadow:var(--adw-card-shadow)
+}
+.rx-draw-bar strong { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0 }
+.rx-draw-bar [role=status] { font-size:var(--ui-text-caption); color:var(--ui-dim-fg); white-space:nowrap; margin-inline:6px 4px; font-variant-numeric:tabular-nums }
+.rx-draw-centre { position:absolute; left:50%; top:50%; transform:translate(-50%,-50%); color:var(--ui-accent); opacity:.85 }
+.rx-draw-centre svg { width:26px; height:26px; display:block }
+.rx-map-wrap:has(> .rx-draw) :is(.rx-area,.rx-map-status) { display:none }
+@container explorer (max-width: 720px) {
+  /* The sheet already names the tool: one row of status and finger-sized controls leaves the map to the drawing. */
+  .rx-draw-bar { left:8px; right:64px; bottom:22px; transform:none; max-width:none; flex-wrap:wrap; justify-content:center; padding:4px 6px; gap:0 2px }
+  .rx-draw-bar strong { display:none }
+  .rx-draw-bar [role=status] { flex:1 0 100%; text-align:center; margin:2px 0 0; overflow:hidden; text-overflow:ellipsis }
+  .rx-draw-bar .adw-button { min-width:44px; min-height:44px }
+  /* Legend and layer panels would sit where corners are tapped; they return when the drawing ends. */
+  .rx-map-wrap:has(> .rx-draw) :is(.rockdev-map-legend,.rockdev-map-key) { display:none }
+}
+.rx-exploration { display:grid; gap:2px; margin:0 0 8px }
+.rx-lead-key { position:absolute; z-index:2; left:50%; bottom:12px; transform:translateX(-50%); max-width:calc(100% - 24px); padding:4px 10px;
+  border-radius:999px; background:var(--ui-popover-bg, var(--ui-window-bg)); color:var(--ui-window-fg); font-size:var(--ui-text-caption); box-shadow:0 1px 4px rgb(0 0 0 / .25) }
+.rx-lead-filters { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,13rem),1fr)); gap:10px 14px; max-width:62rem; margin:0 auto 12px; padding:12px;
+  border:1px solid var(--ui-divider); border-radius:12px }
+.rx-lead-filters :is(fieldset,label) { display:grid; gap:4px; margin:0; padding:0; border:0; min-width:0; font-size:var(--ui-text-caption) }
+.rx-lead-filters legend { padding:0; font-weight:600 }
+.rx-lead-filters select { font:inherit; color:inherit; background:var(--ui-card-bg, Canvas); border:1px solid var(--ui-divider); border-radius:7px; padding:7px; min-width:0 }
+.rx-lead-filters .rx-check { display:flex; align-items:center; gap:8px; min-height:32px; font-size:inherit }
+.rx-lead-filters .rx-check input { inline-size:18px; block-size:18px; accent-color:var(--ui-accent) }
+.rx-lead-filters small { grid-column:1 / -1; color:var(--ui-dim-fg) }
+.rx-exploration > button { justify-self:start; margin-top:4px }
+.rx-results[data-lead-list] .rx-meta strong { flex:1 0 auto }
+.rx-results[data-lead-list] .rx-sort { min-width:0 }
+.rx-results[data-lead-list] .rx-sort select { min-width:0; max-width:100% }
+@container pane (max-width: 34rem) { .rx-results[data-lead-list] .rx-sort span { display:none } }
+
+.rx-map-key { display:flex; flex-wrap:wrap; gap:.3rem; padding:.45rem 0 }
+.rx-map-key button { min-width:2.5rem; min-height:2.5rem; border:1px solid currentColor; border-radius:50% }
+.rx-lightbox[data-zoom=true] { overflow:auto; max-height:72dvh; overscroll-behavior:contain }

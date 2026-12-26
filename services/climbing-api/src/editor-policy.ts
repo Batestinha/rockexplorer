@@ -36,5 +36,7 @@ export function positionPermissions(before:ClimbingRecord,point:ClimbingRecord['
 }
 export function placeCommandPermissions(before:ClimbingRecord,command:PlaceCommand):ClimbingPermission[]{
   return command.operation==='POSITION'?positionPermissions(before,command.position):
-    command.operation==='STAGE'?['rockdev.location.transition']:command.operation==='SEARCH_AREA_RADIUS'?['rockdev.location.create']:['rockdev.curate'];
+    command.operation==='STAGE'?['rockdev.location.transition']:command.operation==='SEARCH_AREA_RADIUS'?['rockdev.location.create']:
+    // Recording searched ground is a contribution; closing and reopening an area is a transition.
+    command.operation==='SEARCH_AREA_EXPLORATION'?[['COMPLETE','REOPEN'].includes(command.action.type)?'rockdev.location.transition':'rockdev.location.create']:['rockdev.curate'];
 }

@@ -8,10 +8,11 @@ import {z} from 'zod';
 import {canonicalJson} from '@topomare/geography-contracts';
 import {verifyFile} from './publication-import.js';
 const File=z.object({file:z.string().regex(/^[a-z-]+\.(dump|jsonl)$/u),sha256:z.string().regex(/^[a-f0-9]{64}$/u),byteSize:z.number().int().positive().safe()}).strict();
-const Asset=z.object({kind:z.enum(['ARCHIVE','GLOBAL_ARCHIVE','ARTIFACT','NAVIGATION']),key:z.string().min(1).max(1000),sha256:z.string().regex(/^[a-f0-9]{64}$/u),byteSize:z.number().int().positive().safe()}).strict();
+const Asset=z.object({kind:z.enum(['ARCHIVE','GLOBAL_ARCHIVE','ARTIFACT','NAVIGATION','CATALOGUE_SOURCE']),key:z.string().min(1).max(1000),sha256:z.string().regex(/^[a-f0-9]{64}$/u),byteSize:z.number().int().positive().safe()}).strict();
 const Manifest=z.object({schemaVersion:z.literal(1),contract:z.literal('topomare.geography-recovery.v1'),createdAt:z.string().datetime(),dump:File,inventory:File,artifactCount:z.number().int().nonnegative(),artifactBytes:z.number().int().nonnegative().safe(),configuration:z.object({id:z.string(),revision:z.string(),sha256:z.string().regex(/^[a-f0-9]{64}$/u)}).strict()}).strict();
 export type RecoveryTools={pgDump?:string;pgRestore?:string};
-export type RecoveryRoots=Record<z.infer<typeof Asset>['kind'],string>;
+/** Where each kind of retained file lives. The catalogue's root is needed only when the capture lists uploaded dataset sources. */
+export type RecoveryRoots=Record<Exclude<z.infer<typeof Asset>['kind'],'CATALOGUE_SOURCE'>,string>&{CATALOGUE_SOURCE?:string};
 async function digest(file:string){const info=await lstat(file);if(!info.isFile()||info.isSymbolicLink())throw Error('Recovery member must be a regular file');const hash=createHash('sha256');for await(const bytes of createReadStream(file))hash.update(bytes);return {sha256:hash.digest('hex'),byteSize:info.size};}
 async function postgres(command:'pg_dump'|'pg_restore',connection:string,args:string[],tools:RecoveryTools){
   const url=new URL(connection);if(url.protocol!=='postgresql:'||!url.hostname||!/^\/[A-Za-z_][A-Za-z0-9_]*$/u.test(url.pathname))throw Error('Private owned database URL required');
@@ -51,7 +52,8 @@ export async function restoreGeographyRecovery(connection:string,directory:strin
   let count=0,bytes=0;const seen=new Set<string>();
   for(const line of (await readFile(join(base,manifest.inventory.file),'utf8')).split('\n').filter(Boolean)){
     const asset=Asset.parse(JSON.parse(line)),id=asset.kind+':'+asset.key;if(seen.has(id))throw Error('Duplicate recovery artifact');seen.add(id);
-    await verifyFile(roots[asset.kind],asset.key,asset.sha256,asset.byteSize);count++;bytes+=asset.byteSize;
+    const owned=roots[asset.kind];if(!owned)throw Error('This capture holds uploaded dataset sources: the owned catalogue root is required to restore it');
+    await verifyFile(owned,asset.key,asset.sha256,asset.byteSize);count++;bytes+=asset.byteSize;
   }
   if(count!==manifest.artifactCount||bytes!==manifest.artifactBytes)throw Error('Recovery inventory totals differ');
   const pool=new pg.Pool({connectionString:connection,max:1});

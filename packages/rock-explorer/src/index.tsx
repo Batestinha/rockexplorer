@@ -1,32 +1,49 @@
 import { matchesProblemFilter } from './visibility'
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { AdwaitaStatusPage, Button, LoadingIndicator, PageActionToolbar, SearchField, Segmented } from '@topomare/ui'
-import { List, Map as MapIcon, Plus, SlidersHorizontal, X } from 'lucide-react'
-import type { Context } from '@rock/contract'
+import { ClipboardList, Footprints, List, Map as MapIcon, Plus, SlidersHorizontal, Waypoints, X } from 'lucide-react'
+import { MapCanvasContext, type Context, type ExploreTool } from '@rock/contract'
+import type { Map as LibreMap } from 'maplibre-gl'
+import { useMapCanvas } from './canvas'
 import { placement, placeUnknownLabel, useRead, type Item } from './records'
 import { Filters, filters, clearFilters } from './filters'
 import { Name } from './entries'
 import { Results } from './results'
+import { LeadResults } from './leads'
+import { explores } from './exploration'
 import { Detail } from './detail'
+import { ToolPanel } from './tool'
 import './explorer.css'
 
 const ExplorerMap = lazy(() => import('./map'))
-export default function Explorer(ctx: Context) {
+/** Tools that draw on the map keep it in view; the rest may cover it on a phone. */
+const canvasTools: readonly ExploreTool['page'][] = ['add', 'paths', 'area', 'lead', 'ground', 'terrain']
+export default function Explorer({ tool, ...ctx }: Context & { tool?: ExploreTool | undefined }) {
   const { params, navigate, t, page } = ctx
   const list = params.get('view') === 'list'
   const [mounted, setMounted] = useState(!list)
   const [dialog, openDialog] = useState(false)
   const [focus, setFocus] = useState(0)
   const [compact, setCompact] = useState(false)
+  const [narrow, setNarrow] = useState(false)
+  const frame = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const node = frame.current
+    if (!node || typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(([entry]) => setNarrow((entry?.contentRect.width ?? 1000) <= 720))
+    observer.observe(node)
+    return () => observer.disconnect()
+  }, [])
   const search = useRef<HTMLInputElement>(null)
-  const selected = params.get('selected')
+  // A search area is explored in its own tool and has no catalogue record to read underneath it.
+  const selected = tool?.page === 'area' ? null : params.get('selected')
   const q = params.get('q') ?? ''
   const [draft, setDraft] = useState(q)
   const searching = params.get('search') === '1'
   const query = filters(params)
   const filtered = Array.from(query.keys()).some(key => key !== 'sort')
   const count = Object.keys(clearFilters).filter(key => query.has(key)).length
-  const detail = useRead<Item>(ctx, selected ? '/v1/explorer/detail?' + new URLSearchParams({ id: selected }) : null)
+  const detail = useRead<Item>(ctx, selected ? '/v1/explorer/detail?' + new URLSearchParams({ id: selected }) : null, { acrossRefresh: true })
   const empty = detail.data && !ctx.access.development && !matchesProblemFilter(detail.data)
   const item = empty ? undefined : detail.data
   const detailsPane = useRef<HTMLDivElement>(null)
@@ -35,11 +52,18 @@ export default function Explorer(ctx: Context) {
   useLayoutEffect(() => {
     if (item && detailsPane.current) detailsPane.current.scrollTop = detailsScroll.current
   }, [item])
+  // A hidden pane loses its scroll offset with its box. Put the reader back where they were when the tool closes.
+  const toolOpen = !!tool
+  useLayoutEffect(() => {
+    if (!toolOpen && detailsPane.current) detailsPane.current.scrollTop = detailsScroll.current
+  }, [toolOpen])
   const location = useMemo<ReturnType<typeof placement>>(() => item ? placement(item) : {}, [item])
   const hostId = location.hostId
-  const host = useRead<Item>(ctx, hostId ? '/v1/explorer/detail?' + new URLSearchParams({ id: hostId }) : null)
+  const host = useRead<Item>(ctx, hostId ? '/v1/explorer/detail?' + new URLSearchParams({ id: hostId }) : null, { acrossRefresh: true })
   const pin = location.pin ?? (hostId && host.data?.view?.located !== false ? host.data : undefined)
   const active = page === 'explore'
+  const exploringArea = tool?.page === 'area' ? params.get('selected') : null, exploringLead = tool?.page === 'lead' ? params.get('lead') : null
+  const exploring = useMemo(() => exploringArea ? { kind: 'area' as const, id: exploringArea } : exploringLead ? { kind: 'lead' as const, id: exploringLead } : null, [exploringArea, exploringLead])
   const choose = useCallback((entry: Item) => {
     setCompact(false)
     navigate('explore', { selected: entry.id, search: null })
@@ -63,8 +87,15 @@ export default function Explorer(ctx: Context) {
     navigate('explore', { search:null, q:null, offset:null }, true)
   }
   const browse = list || filtered
+  // People who work in RockDev can turn the list to leads; climbers have the list of places they always had.
+  const explorer = !!explores(ctx)
+  const leadList = explorer && list && params.get('list') === 'leads'
   const loading = <LoadingIndicator label={t('Loading…','A carregar…')} />
-  return <div className="rx" data-mode={list ? 'list' : 'map'} data-record={!!selected} data-compact={compact && !list}>
+  const [map, setMap] = useState<LibreMap>()
+  const showMap = useCallback(() => navigate('explore', { view: 'map' }, true), [navigate])
+  const drawing = useMapCanvas({ ctx, map: list ? undefined : map, available: !list && !!map, showMap: tool ? () => ctx.navigate(tool.page, { view: 'map' }, true) : showMap })
+  return <div ref={frame} className="rx" data-mode={list ? 'list' : 'map'} data-record={!!selected} data-compact={compact && !list}
+    data-tool={tool?.page}>
     <div className="rx-toolbar" data-search={searching || !!draft}>
       <Segmented<'map'|'list'> size="small" aria-label={t('View','Vista')} value={list ? 'list' : 'map'}
         options={[{ value: 'map', label: t('Map','Mapa'), icon: <MapIcon /> },{ value:'list', label:t('List','Lista'), icon:<List /> }]}
@@ -81,13 +112,24 @@ export default function Explorer(ctx: Context) {
         variant={count ? 'tonal' : 'text'} onClick={() => openDialog(true)}>
         <span className="rx-word">{t('Filters','Filtros')}</span>{count || null}
       </Button>
-      <div className="rx-add">
-        {ctx.development && ctx.access.actions.includes('rockdev.location.create') &&
-          <PageActionToolbar primary={{
-            id:'add-place', label:t('Add place','Adicionar local'), icon:<Plus />, run:() => navigate('add')
-          }} />}
+      <div className="rx-add" data-tools={ctx.development || undefined}>
+        {/* What Fieldwork used to hold is reached from here: recent and unfinished work, approach trails, map contributions. */}
+        {ctx.development && <PageActionToolbar overflowLabel={t('More tools','Mais ferramentas')}
+          primary={ctx.access.actions.includes('rockdev.location.create') ? {
+            id:'add-place', label:t('Add place','Adicionar local'), icon:<Plus />, run:() => navigate('add',{selected:null})
+          } : undefined}
+          menu={[
+            { key:'my-work', label:t('My work','O meu trabalho'), icon:<ClipboardList />, onClick:() => navigate('mywork') },
+            { key:'paths', label:t('Approach trails','Trilhos de acesso'), icon:<Footprints />, onClick:() => navigate('paths') },
+            { key:'osm', label:t('Map contributions','Contribuições para o mapa'), icon:<Waypoints />, onClick:() => navigate('osm') }
+          ]} />}
       </div>
     </div>
+    {explorer && list && <div className="rx-actions rx-scopes">
+      <Segmented<'places'|'leads'> size="small" aria-label={t('List','Lista')} value={leadList ? 'leads' : 'places'}
+        options={[{ value:'places', label:t('Places','Locais') },{ value:'leads', label:t('Leads','Pistas') }]}
+        onChange={value => navigate('explore',{ list: value === 'leads' ? 'leads' : null, offset:null, selected:null }, true)} />
+    </div>}
     {(query.has('within') || query.has('bounds') || query.has('placeUnknown')) && <div className="rx-actions rx-scopes">
       {query.has('within') && <Button size="small" icon={<X />} onClick={() => navigate('explore',{within:null,offset:null})}>{t('Within place','Neste local')}</Button>}
       {query.has('bounds') && <Button size="small" icon={<X />} onClick={() => navigate('explore',{bounds:null,offset:null})}>{t('Map area','Área do mapa')}</Button>}
@@ -96,18 +138,26 @@ export default function Explorer(ctx: Context) {
     <div className="rx-body">
       {(mounted || !list) && <div className="rx-map-wrap" hidden={list}>
         <Suspense fallback={loading}><ExplorerMap ctx={ctx} query={query.toString()} selected={pin} active={active && !list}
-          choose={choose} focus={focus} /></Suspense>
+          choose={choose} focus={focus} onMap={setMap} pointConsumer={drawing.consume}
+          exploring={exploring} /></Suspense>
+        {drawing.overlay}
       </div>}
-      {browse && <Results ctx={ctx} query={query} choose={choose} reset={reset} />}
-      {selected && <section key={selected} className="rx-pane" tabIndex={-1} aria-label={t('Details','Detalhes')}>
+      {leadList ? <LeadResults ctx={ctx} /> : browse && <Results ctx={ctx} query={query} choose={choose} reset={reset} />}
+      {tool && <MapCanvasContext.Provider value={drawing.canvas}>
+        <ToolPanel ctx={ctx} tool={tool} compact={narrow} canvas={canvasTools.includes(tool.page)} />
+      </MapCanvasContext.Provider>}
+      {selected && <section key={selected} className="rx-pane" hidden={!!tool} tabIndex={-1} aria-label={t('Details','Detalhes')}>
         <div className="rx-meta">
           <strong>{item ? <Name entry={item} t={t} /> : t('Details','Detalhes')}</strong>
           {compact && !list && <Button onClick={() => setCompact(false)}>{t('Details','Detalhes')}</Button>}
           <Button flat icon={<X />} aria-label={t('Close','Fechar')} onClick={() => navigate('explore',{selected:null},true)} />
         </div>
         <div className="rx-scroll" ref={detailsPane}
-          onScroll={event => { if (item) detailsScroll.current = event.currentTarget.scrollTop }}>
-          {detail.loading && loading}
+          onScroll={event => {
+            // A scroll event can arrive after a tool has hidden the pane; its offset then reads zero and must not be kept.
+            if (item && !event.currentTarget.closest('[hidden]')) detailsScroll.current = event.currentTarget.scrollTop
+          }}>
+          {detail.loading && !detail.data && loading}
           {detail.failed && <AdwaitaStatusPage title={t('Record unavailable','Registo indisponível')}
             action={<Button onClick={detail.retry}>{t('Retry','Repetir')}</Button>} />}
           {empty && <AdwaitaStatusPage title={t('No problems recorded yet','Ainda sem problemas registados')} />}

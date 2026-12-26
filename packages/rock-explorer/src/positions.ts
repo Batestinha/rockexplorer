@@ -3,7 +3,7 @@ import type {Item,Point} from './records'
 export const placeKinds=['REGION','AREA','SECTOR','CLIFF','BOULDER'] as const
 export type PlaceKind=typeof placeKinds[number]
 export const pinZoom:Record<PlaceKind,number>={REGION:6,AREA:10,SECTOR:13,CLIFF:15,BOULDER:16}
-export type Place=Pick<Item,'id'|'kind'|'name'|'parentId'|'geometry'|'extent'> & {lifecycle?:string}
+export type Place=Pick<Item,'id'|'kind'|'name'|'parentId'|'geometry'|'extent'> & {lifecycle?:string;approximate?:boolean}
 export interface DisplayPin {id:string;name:string;kind:PlaceKind;anchor:string;display:Point;stage?:string}
 
 // Never write these screen positions to an Item, spatial evidence, map feature or navigation target.
@@ -51,7 +51,7 @@ function candidates(anchor:Place,id:string){
   return result
 }
 
-export function displayPins(places:Place[]):DisplayPin[]{
+function arrange(places:Place[], group?: (parent:Place,item:Place)=>void):DisplayPin[]{
   const known=new Map(places.map(x=>[x.id,x]))
   const used=new Map<string,Point[]>()
   const pins:DisplayPin[]=[]
@@ -64,6 +64,10 @@ export function displayPins(places:Place[]):DisplayPin[]{
       parent=known.get(parent.parentId??'')
     }
     if(!parent||seen.has(parent.id)||!placeKinds.includes(parent.kind as PlaceKind))continue
+    if(group&&parent.approximate&&parent.geometry?.type==='Point'){
+      group(parent,item)
+      continue
+    }
     const points=used.get(parent.id)??[]
     let best:Point|undefined,max=-1
     for(const p of candidates(parent,item.id)){
@@ -77,4 +81,38 @@ export function displayPins(places:Place[]):DisplayPin[]{
     pins.push({id:item.id,name:item.name,kind:item.kind as PlaceKind,anchor:parent.id,display:best,stage:item.lifecycle})
   }
   return pins
+}
+
+// Approximate guide anchors are discovery points. Unlocated children share a
+// single index at the anchor. No child is assigned a world or screen position.
+export function groupAtAnchors(places:Place[]) {
+  const grouped=new Map<string,{anchor:Place;members:Place[]}>()
+  const pins=arrange(places,(anchor,item)=>{
+    const group=grouped.get(anchor.id)??{anchor,members:[]}
+    group.members.push(item)
+    grouped.set(anchor.id,group)
+  })
+  return {pins,groups:[...grouped.values()]}
+}
+
+export function displayPins(places:Place[]):DisplayPin[]{
+  return groupAtAnchors(places).pins
+}
+
+/** Pins whose markers would overlap stand as one counted marker, like every other marker on the map: the group parts
+ * at the first zoom where its members no longer touch. `partition` is the shared map's collision rule
+ * (marker-collapse collisionPartitions), handed in so this file stays free of the renderer. */
+export const PIN_FOOTPRINT_PIXELS=48
+export type PinPartition=<T>(items:readonly T[],zoom:number,at:(item:T)=>{point:Point;footprint:number})=>T[][]
+export interface PinGroup<T extends {id:string;display:Point}=DisplayPin> {key:string;point:Point;pins:T[];splitZoom:number|null}
+export function pinGroups<T extends {id:string;display:Point}>(pins:readonly T[],zoom:number,partition:PinPartition,maximumZoom=22):PinGroup<T>[]{
+  const at=(pin:T)=>({point:pin.display,footprint:PIN_FOOTPRINT_PIXELS})
+  return partition(pins,zoom,at).map(members=>{
+    const sorted=[...members].sort((a,b)=>a.id<b.id?-1:a.id>b.id?1:0),first=sorted[0]!
+    if(sorted.length===1)return {key:first.id,point:first.display,pins:sorted,splitZoom:null}
+    let splitZoom:number|null=null
+    for(let next=Math.floor(zoom)+1;next<=maximumZoom;next++)if(partition(sorted,next,at).length>1){splitZoom=next;break}
+    return {key:'group:'+first.id+':'+sorted.length,pins:sorted,splitZoom,
+      point:[sorted.reduce((sum,pin)=>sum+pin.display[0],0)/sorted.length,sorted.reduce((sum,pin)=>sum+pin.display[1],0)/sorted.length] as Point}
+  }).sort((a,b)=>a.key<b.key?-1:a.key>b.key?1:0)
 }

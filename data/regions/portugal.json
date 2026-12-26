@@ -1,0 +1,362 @@
+{
+ "schemaVersion": 1,
+ "contract": "topomare.geography.dataset-catalogue.v1",
+ "id": "portugal",
+ "revision": "portugal-2026-12",
+ "title": "Portugal (mainland)",
+ "countryCodes": [
+  "PT"
+ ],
+ "coverage": {
+  "type": "MultiPolygon",
+  "coordinates": [
+   [
+    [
+     [
+      -10,
+      36.7
+     ],
+     [
+      -6,
+      36.7
+     ],
+     [
+      -6,
+      42.4
+     ],
+     [
+      -10,
+      42.4
+     ],
+     [
+      -10,
+      36.7
+     ]
+    ]
+   ]
+  ]
+ },
+ "grid": {
+  "crs": "EPSG:3763",
+  "cellSizeMetres": 512,
+  "overlapMetres": 32
+ },
+ "transformation": {
+  "vertical": {
+   "datum": "Cascais 1938 (as published by DGT)",
+   "unit": "metre"
+  }
+ },
+ "providers": [
+  {
+   "key": "dgt-lidar",
+   "title": "DGT — Levantamento LiDAR nacional",
+   "integration": "rockdev.dgt-lidar",
+   "kind": "POINT_CLOUD",
+   "configuration": {
+    "nativeCrs": "EPSG:3763",
+    "acquisition": "rockdev.dgt-acquisition-agent",
+    "scanner": {
+     "contract": "rockdev.national-scanning.v1",
+     "acquisitionCellMetres": 8000,
+     "territory": "MAINLAND",
+     "surveyName": "mainland Portugal",
+     "boundary": "DGT_REVIEWED_MAINLAND"
+    }
+   },
+   "rights": {
+    "licence": "CC BY 4.0",
+    "attribution": "Direção-Geral do Território (DGT)",
+    "sourceUrl": "https://cdd.dgterritorio.gov.pt/",
+    "processingAllowed": true,
+    "offlineAllowed": true,
+    "redistributionAllowed": true
+   }
+  },
+  {
+   "key": "dgt-orthophotos",
+   "title": "DGT — Ortofotomapas",
+   "integration": "rockexplorer.national-imagery",
+   "kind": "IMAGERY",
+   "rights": {
+    "licence": "CC BY 4.0",
+    "attribution": "Direção-Geral do Território (DGT)",
+    "sourceUrl": "https://www.dgterritorio.gov.pt/",
+    "processingAllowed": true,
+    "offlineAllowed": true,
+    "redistributionAllowed": true
+   }
+  },
+  {
+   "key": "lneg-geology",
+   "title": "LNEG — Carta Geológica de Portugal",
+   "integration": "rockexplorer.lneg-geology",
+   "kind": "GEOLOGY",
+   "rights": {
+    "licence": "LNEG open data terms",
+    "attribution": "LNEG — Laboratório Nacional de Energia e Geologia, I.P.",
+    "sourceUrl": "https://geoportal.lneg.pt/",
+    "processingAllowed": true,
+    "offlineAllowed": true,
+    "redistributionAllowed": false
+   }
+  },
+  {
+   "key": "espeleopt-caves",
+   "title": "espeleoPT — cave register",
+   "integration": "rockdev.espeleopt-kml",
+   "kind": "FEATURES",
+   "configuration": {
+    "pipeline": "ESPELEO_PT"
+   },
+   "rights": {
+    "licence": "No licence stated by the source; coordinates of vulnerable caves are withheld by it",
+    "attribution": "espeleoPT",
+    "sourceUrl": "https://espeleopt.com/",
+    "processingAllowed": true,
+    "offlineAllowed": false,
+    "redistributionAllowed": false
+   }
+  },
+  {
+   "key": "osm-features",
+   "title": "OpenStreetMap — mapped rock, cliffs and caves",
+   "integration": "rockdev.osm-features",
+   "kind": "FEATURES",
+   "configuration": {
+    "pipeline": "OSM_FEATURES",
+    "extract": "https://download.geofabrik.de/europe/portugal-latest.osm.pbf"
+   },
+   "rights": {
+    "licence": "ODbL 1.0",
+    "attribution": "© OpenStreetMap contributors",
+    "sourceUrl": "https://www.openstreetmap.org/copyright",
+    "processingAllowed": true,
+    "offlineAllowed": true,
+    "redistributionAllowed": true
+   }
+  }
+ ],
+ "datasets": [
+  {
+   "key": "dgt-lidar-points",
+   "title": "DGT LiDAR point cloud",
+   "kind": "POINT_CLOUD",
+   "format": "PROVIDER",
+   "crs": "EPSG:3763",
+   "vertical": {
+    "unit": "metre",
+    "datum": "Cascais 1938",
+    "system": null
+   },
+   "resolutionMetres": 0.5,
+   "access": {
+    "type": "PROVIDER",
+    "provider": "dgt-lidar",
+    "version": "current",
+    "configuration": {}
+   },
+   "rights": {
+    "licence": "CC BY 4.0",
+    "attribution": "Direção-Geral do Território (DGT)",
+    "sourceUrl": "https://cdd.dgterritorio.gov.pt/",
+    "processingAllowed": true,
+    "offlineAllowed": true,
+    "redistributionAllowed": true
+   },
+   "detectors": [
+    "lidar-objects",
+    "elevation-escarpments",
+    "terrain-morphology"
+   ]
+  },
+  {
+   "key": "dgt-orthophotos",
+   "title": "DGT orthophotos",
+   "kind": "IMAGERY",
+   "format": "PROVIDER",
+   "crs": null,
+   "access": {
+    "type": "PROVIDER",
+    "provider": "dgt-orthophotos",
+    "version": "current",
+    "configuration": {}
+   },
+   "rights": {
+    "licence": "CC BY 4.0",
+    "attribution": "Direção-Geral do Território (DGT)",
+    "sourceUrl": "https://www.dgterritorio.gov.pt/",
+    "processingAllowed": true,
+    "offlineAllowed": true,
+    "redistributionAllowed": true
+   }
+  },
+  {
+   "key": "lneg-geology-units",
+   "title": "LNEG geological units",
+   "kind": "GEOLOGY",
+   "format": "PROVIDER",
+   "crs": null,
+   "access": {
+    "type": "PROVIDER",
+    "provider": "lneg-geology",
+    "version": "current",
+    "configuration": {}
+   },
+   "rights": {
+    "licence": "LNEG open data terms",
+    "attribution": "LNEG — Laboratório Nacional de Energia e Geologia, I.P.",
+    "sourceUrl": "https://geoportal.lneg.pt/",
+    "processingAllowed": true,
+    "offlineAllowed": true,
+    "redistributionAllowed": false
+   },
+   "detectors": [
+    "geology-interpretation"
+   ]
+  },
+  {
+   "key": "espeleopt-caves",
+   "title": "espeleoPT caves",
+   "kind": "FEATURES",
+   "format": "PROVIDER",
+   "crs": null,
+   "access": {
+    "type": "PROVIDER",
+    "provider": "espeleopt-caves",
+    "version": "current",
+    "configuration": {}
+   },
+   "mapping": {
+    "defaultClass": "CAVE"
+   },
+   "rights": {
+    "licence": "No licence stated by the source; coordinates of vulnerable caves are withheld by it",
+    "attribution": "espeleoPT",
+    "sourceUrl": "https://espeleopt.com/",
+    "processingAllowed": true,
+    "offlineAllowed": false,
+    "redistributionAllowed": false
+   },
+   "detectors": [
+    "feature-import"
+   ]
+  },
+  {
+   "key": "osm-rock-features",
+   "title": "OpenStreetMap rock features",
+   "kind": "FEATURES",
+   "format": "PROVIDER",
+   "crs": null,
+   "access": {
+    "type": "PROVIDER",
+    "provider": "osm-features",
+    "version": "current",
+    "configuration": {}
+   },
+   "mapping": {
+    "rules": [
+     {
+      "field": "natural",
+      "equals": [
+       "cliff"
+      ],
+      "class": "CLIFF"
+     },
+     {
+      "field": "natural",
+      "equals": [
+       "bare_rock",
+       "rock"
+      ],
+      "class": "ROCK_AREA"
+     },
+     {
+      "field": "natural",
+      "equals": [
+       "stone"
+      ],
+      "class": "BOULDER"
+     },
+     {
+      "field": "natural",
+      "equals": [
+       "scree"
+      ],
+      "class": "SCREE"
+     },
+     {
+      "field": "natural",
+      "equals": [
+       "cave_entrance"
+      ],
+      "class": "CAVE"
+     },
+     {
+      "field": "landuse",
+      "equals": [
+       "quarry"
+      ],
+      "class": "QUARRY"
+     }
+    ]
+   },
+   "rights": {
+    "licence": "ODbL 1.0",
+    "attribution": "© OpenStreetMap contributors",
+    "sourceUrl": "https://www.openstreetmap.org/copyright",
+    "processingAllowed": true,
+    "offlineAllowed": true,
+    "redistributionAllowed": true
+   },
+   "detectors": [
+    "feature-import"
+   ]
+  }
+ ],
+ "detectors": [
+  {
+   "key": "lidar-objects"
+  },
+  {
+   "key": "elevation-escarpments"
+  },
+  {
+   "key": "terrain-morphology"
+  },
+  {
+   "key": "exposed-rock"
+  },
+  {
+   "key": "geology-interpretation"
+  },
+  {
+   "key": "feature-import"
+  },
+  {
+   "key": "manual-reports"
+  }
+ ],
+ "attribution": [
+  {
+   "title": "Direção-Geral do Território (DGT)",
+   "licence": "CC BY 4.0",
+   "url": "https://www.dgterritorio.gov.pt/"
+  },
+  {
+   "title": "LNEG — Laboratório Nacional de Energia e Geologia, I.P.",
+   "licence": "LNEG open data terms",
+   "url": "https://geoportal.lneg.pt/"
+  },
+  {
+   "title": "© OpenStreetMap contributors",
+   "licence": "ODbL 1.0",
+   "url": "https://www.openstreetmap.org/copyright"
+  },
+  {
+   "title": "espeleoPT",
+   "licence": "No licence stated by the source",
+   "url": "https://espeleopt.com/"
+  }
+ ]
+}

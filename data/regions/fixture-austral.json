@@ -1,0 +1,225 @@
+{
+ "schemaVersion": 1,
+ "contract": "topomare.geography.dataset-catalogue.v1",
+ "id": "fixture-austral",
+ "revision": "fixture-austral-2026-12",
+ "title": "Southern fixture (synthetic)",
+ "countryCodes": [
+  "AU"
+ ],
+ "coverage": {
+  "type": "MultiPolygon",
+  "coordinates": [
+   [
+    [
+     [
+      146,
+      -42.5
+     ],
+     [
+      147,
+      -42.5
+     ],
+     [
+      147,
+      -41.5
+     ],
+     [
+      146,
+      -41.5
+     ],
+     [
+      146,
+      -42.5
+     ]
+    ]
+   ]
+  ]
+ },
+ "coordinateSystems": [
+  {
+   "id": "REGION:fixture-zone-55",
+   "name": "Fixture grid, zone 55 south",
+   "method": "TRANSVERSE_MERCATOR",
+   "ellipsoid": "GRS80",
+   "datum": {
+    "name": "GDA94",
+    "toWgs84": "EQUIVALENT"
+   },
+   "latitudeOfOrigin": 0,
+   "centralMeridian": 147,
+   "scaleFactor": 0.9996,
+   "falseEasting": 500000,
+   "falseNorthing": 10000000,
+   "unit": "metre"
+  }
+ ],
+ "grid": {
+  "crs": "EPSG:3112",
+  "cellSizeMetres": 400,
+  "overlapMetres": 20
+ },
+ "transformation": {
+  "vertical": {
+   "datum": "Fixture height datum",
+   "unit": "metre"
+  }
+ },
+ "datasets": [
+  {
+   "key": "austral-elevation",
+   "title": "Synthetic elevation model in feet",
+   "kind": "ELEVATION",
+   "format": "ASCII_GRID",
+   "crs": "REGION:fixture-zone-55",
+   "vertical": {
+    "unit": "foot",
+    "datum": "Fixture height datum",
+    "system": null
+   },
+   "resolutionMetres": 5,
+   "access": {
+    "type": "MOUNT",
+    "mountId": "fixtures",
+    "path": "fixture-austral/elevation.asc"
+   },
+   "rights": {
+    "licence": "Fixture data, generated for qualification",
+    "attribution": "RockSuite synthetic fixture",
+    "sourceUrl": null,
+    "processingAllowed": true,
+    "offlineAllowed": true,
+    "redistributionAllowed": true
+   },
+   "detectors": [
+    "elevation-escarpments"
+   ]
+  },
+  {
+   "key": "austral-coarse-elevation",
+   "title": "Synthetic coarse elevation model (context only)",
+   "kind": "ELEVATION",
+   "format": "GEOTIFF",
+   "crs": "EPSG:4326",
+   "vertical": {
+    "unit": "metre",
+    "datum": "Fixture height datum",
+    "system": null
+   },
+   "resolutionMetres": 30,
+   "access": {
+    "type": "MOUNT",
+    "mountId": "fixtures",
+    "path": "fixture-austral/coarse.tif"
+   },
+   "rights": {
+    "licence": "Fixture data, generated for qualification",
+    "attribution": "RockSuite synthetic fixture",
+    "sourceUrl": null,
+    "processingAllowed": true,
+    "offlineAllowed": true,
+    "redistributionAllowed": true
+   },
+   "detectors": []
+  },
+  {
+   "key": "austral-features",
+   "title": "Synthetic mapped rock",
+   "kind": "FEATURES",
+   "format": "GEOJSON",
+   "crs": "EPSG:3112",
+   "access": {
+    "type": "MOUNT",
+    "mountId": "fixtures",
+    "path": "fixture-austral/features.geojson"
+   },
+   "mapping": {
+    "fields": {
+     "id": "fid",
+     "name": "label"
+    },
+    "rules": [
+     {
+      "field": "type",
+      "equals": [
+       "tor",
+       "boulder_field"
+      ],
+      "class": "ROCK_OUTCROP"
+     },
+     {
+      "field": "type",
+      "equals": [
+       "escarpment"
+      ],
+      "class": "CLIFF"
+     }
+    ]
+   },
+   "rights": {
+    "licence": "Fixture data, generated for qualification",
+    "attribution": "RockSuite synthetic fixture",
+    "sourceUrl": null,
+    "processingAllowed": true,
+    "offlineAllowed": true,
+    "redistributionAllowed": true
+   },
+   "detectors": [
+    "feature-import"
+   ]
+  },
+  {
+   "key": "austral-tracks",
+   "title": "Synthetic reported leads",
+   "kind": "LEADS",
+   "format": "GPX",
+   "crs": "EPSG:4326",
+   "access": {
+    "type": "MOUNT",
+    "mountId": "fixtures",
+    "path": "fixture-austral/leads.gpx"
+   },
+   "mapping": {
+    "defaultClass": "BOULDER"
+   },
+   "rights": {
+    "licence": "Fixture data, generated for qualification",
+    "attribution": "RockSuite synthetic fixture",
+    "sourceUrl": null,
+    "processingAllowed": true,
+    "offlineAllowed": true,
+    "redistributionAllowed": true
+   },
+   "detectors": [
+    "feature-import"
+   ]
+  }
+ ],
+ "detectors": [
+  {
+   "key": "elevation-escarpments"
+  },
+  {
+   "key": "terrain-morphology"
+  },
+  {
+   "key": "exposed-rock"
+  },
+  {
+   "key": "geology-interpretation"
+  },
+  {
+   "key": "feature-import"
+  },
+  {
+   "key": "manual-reports"
+  }
+ ],
+ "attribution": [
+  {
+   "title": "RockSuite synthetic fixture",
+   "licence": "Fixture data, generated for qualification",
+   "url": null
+  }
+ ]
+}

@@ -42,8 +42,10 @@ services:
     read_only: true
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
-    pids_limit: 160
-    mem_limit: 768m
+    # Readers of uploaded and mounted dataset sources run one at a time, as child processes inside this limit. Together
+    # with the database and navigation the service stays inside its 2560 MiB slice.
+    pids_limit: 200
+    mem_limit: 1024m
     cpus: 1
     tmpfs: ["/tmp:rw,noexec,nosuid,nodev,size=64m,mode=1777"]
     environment:
@@ -57,9 +59,19 @@ services:
       ROCKEXPLORER_MAP_DATA_ROOT: /geography/archives
       ROCKEXPLORER_GLOBAL_MAP_ROOT: /geography/global
       ROCKEXPLORER_CACHE_ROOT: /cache
+      ROCKEXPLORER_WALKING_REGION_SHA256: ${ROCKEXPLORER_WALKING_REGION_SHA256:-}
       ROCKEXPLORER_NAVIGATION_ORIGIN: http://navigation:8002
       ROCKEXPLORER_NAVIGATION_IMAGE: ${ROCKEXPLORER_NAVIGATION_IMAGE:?immutable Valhalla runtime image required}
       NODE_OPTIONS: --max-old-space-size=512
+      # Dataset catalogue. Its storage is created by the operator's `migrate`, which therefore runs from a release before
+      # that release's service starts (README). An empty ROCKEXPLORER_CATALOGUE_UPLOAD_ROOT in the runtime environment
+      # switches the catalogue off: the service then answers catalogue requests with `catalogue_unavailable`.
+      ROCKEXPLORER_CATALOGUE_UPLOAD_ROOT: ${ROCKEXPLORER_CATALOGUE_UPLOAD_ROOT-/catalogue/uploads}
+      ROCKEXPLORER_CATALOGUE_MOUNTS_FILE: /catalogue/mounts.json
+      ROCKEXPLORER_CATALOGUE_WORKER_MEGABYTES: "320"
+      # Uploads live on the hot filesystem. Larger sources are read in place from a mounted directory.
+      ROCKEXPLORER_CATALOGUE_UPLOAD_BYTES: "2147483648"
+      ROCKEXPLORER_CATALOGUE_GROUP_BYTES: "8589934592"
     secrets:
       - {source: api_database_url, target: api-database-url, uid: "62014", gid: "62014", mode: 0400}
       - {source: provider_credentials, target: provider-credentials, uid: "62014", gid: "62014", mode: 0400}
@@ -68,6 +80,8 @@ services:
       - {source: geoapify_key, target: geoapify-key, uid: "62014", gid: "62014", mode: 0400}
     volumes:
       - {type: volume, source: geography_data, target: /geography, read_only: true, volume: {nocopy: true}}
+      # The one part of the geographic data namespace the service may write: the rest stays read-only above.
+      - {type: volume, source: geography_data, target: /catalogue, volume: {nocopy: true, subpath: catalogue}}
       - {type: volume, source: geography_cache, target: /cache, volume: {nocopy: true}}
     ports: ["127.0.0.1:${ROCKEXPLORER_HEALTH_PORT:?private health port}:8081"]
     networks:
@@ -84,7 +98,11 @@ services:
     restart: unless-stopped
     user: "62014:62014"
     entrypoint: []
-    command: [valhalla_service, /graph/config.json, "1"]
+    command: [python3, -IB, /usr/local/lib/serve-walking.py]
+    environment:
+      ROCKEXPLORER_WALKING_REGION_SHA256: ${ROCKEXPLORER_WALKING_REGION_SHA256:-}
+    volumes:
+      - {type: volume, source: geography_data, target: /walking, read_only: true, volume: {nocopy: true, subpath: walking}}
     read_only: true
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
@@ -112,6 +130,7 @@ services:
       ROCKEXPLORER_MAP_DATA_ROOT: /geography/archives
       ROCKEXPLORER_GLOBAL_MAP_ROOT: /geography/global
       ROCKEXPLORER_REFRESH_ROOT: /work
+      ROCKEXPLORER_CATALOGUE_UPLOAD_ROOT: /geography/catalogue/uploads
       ROCKEXPLORER_PUBLIC_MAP_ORIGIN: https://rockexplorer:8443
       ROCKEXPLORER_REFRESH_PYTHON: /opt/geospatial/bin/python
     secrets:

@@ -1,8 +1,25 @@
 import {accessParentId,type ClimbingRecord,type RecordPatch} from './model.js';
 import {PlaceCommandSchema,type PlaceCommand} from './place-command.js';
-import {CoreConflict,editRecord,observeRecord,type RecordState} from './record-state.js';
+import {CoreConflict,editRecord,observeRecord,resolveRecordState,type RecordState} from './record-state.js';
 import {isContainerKind,isPositionedRockKind} from './container-definitions.js';
+import {mapAreaCoversPoint} from '../map/coverage.js';
+import {applyExploration} from './search-area-exploration.js';
 
+/** A container boundary a person drew (GEOMETRY command), as opposed to a retained source or legacy polygon. */
+export function isDrawnBoundary(spatial:ClimbingRecord['spatial']|undefined):spatial is ClimbingRecord['spatial']&{footprint:NonNullable<ClimbingRecord['spatial']['footprint']>}{
+  return Boolean(spatial?.footprint&&spatial.measurement?.method==='MANUAL');
+}
+/** Names of the located boulders and cliffs below a container that a drawn outline would leave outside. */
+function locatedRocksOutside(containerId:string,footprint:NonNullable<ClimbingRecord['spatial']['footprint']>,records:ReadonlyMap<string,RecordState>){
+  const outside:string[]=[];
+  for(const {record} of records.values()){
+    if(!isPositionedRockKind(record.kind)||!record.spatial.point||record.stage==='ARCHIVED')continue;
+    let parent=record.parentId,depth=0,member=false;
+    while(parent&&depth++<8){if(parent===containerId){member=true;break;}parent=records.get(parent)?.record.parentId??null;}
+    if(member&&!mapAreaCoversPoint(footprint,record.spatial.point.coordinates))outside.push(record.name||record.id);
+  }
+  return outside.sort();
+}
 /** No adapter supplies derived geometry, observations or current field values.
  * An advanced/busted physical stage is a retained human development decision;
  * an area stage alone never asserts that its whole display polygon is evidence. */
@@ -13,6 +30,7 @@ export function applyPlaceCommand(state:RecordState,raw:PlaceCommand,context:{mu
   if(command.expectedRevision!==record.revision)throw new CoreConflict('REVISION_CONFLICT','The record changed; compare the saved edit with its current revision');
   const physical=isPositionedRockKind(record.kind);
   const edit=(patch:RecordPatch)=>editRecord(state,{mutationId:context.mutationId,expectedRevision:command.expectedRevision,patch,reset:[]});
+  if(command.operation==='SEARCH_AREA_EXPLORATION')return applyExploration(state,command.action,context);
   if(command.operation==='POSITION'){
     if(!physical)throw new CoreConflict('DELIVERY_CONFLICT','A physical position belongs to a boulder or cliff');
     if(command.observedAt&&Date.parse(command.observedAt)>context.recordedAt+30_000)
@@ -23,17 +41,40 @@ export function applyPlaceCommand(state:RecordState,raw:PlaceCommand,context:{mu
   }
   if(command.operation==='STAGE'){
     if(command.stage==='BUSTED'&&record.kind!=='SEARCH_AREA')throw new CoreConflict('DELIVERY_CONFLICT','Only a search area or opportunity can be busted; archive this place instead');
-    if(record.searchArea?.consumption&&command.stage!=='ARCHIVED')throw new CoreConflict('DELIVERY_CONFLICT','A successful search area remains consumed');
+    if(record.searchArea?.consumption&&command.stage!=='ARCHIVED')throw new CoreConflict('DELIVERY_CONFLICT',record.searchArea.consumption.outcome==='BUSTED'?'A busted search area stays busted':'This search area was closed by its first find; reopen it first');
     if(physical&&command.stage==='DEVELOPMENT_ADVANCED')return observeRecord(state,{
       mutationId:context.mutationId,expectedRevision:command.expectedRevision,observation:{origin:'DEVELOPMENT',
         presence:command.stage==='DEVELOPMENT_ADVANCED'?'PRESENT':'ABSENT',position:record.spatial.point,
         horizontalUncertaintyMetres:record.spatial.point?record.spatial.horizontalUncertaintyMetres:null,containingArea:null,
         observedAt:command.observedAt??new Date(context.recordedAt).toISOString(),stage:command.stage}},
       context.actorId,context.recordedAt,context.evidenceId);
-    return edit({stage:command.stage,...(record.kind==='SEARCH_AREA'&&command.stage==='BUSTED'?{searchArea:{target:record.searchArea?.target??'BOULDER',consumption:{outcome:'BUSTED' as const,mutationId:context.mutationId,consumedAt:new Date(context.recordedAt).toISOString()}}}:{})});
+    return edit({stage:command.stage,...(record.kind==='SEARCH_AREA'&&command.stage==='BUSTED'?{searchArea:{...record.searchArea,target:record.searchArea?.target??'BOULDER',consumption:{outcome:'BUSTED' as const,mutationId:context.mutationId,consumedAt:new Date(context.recordedAt).toISOString()}}}:{})});
   }
   if(command.operation==='GEOMETRY'){
-    if(isContainerKind(record.kind))throw new CoreConflict('DELIVERY_CONFLICT','Container geometry comes from its children; edit their positions or membership');
+    if(isContainerKind(record.kind)){
+      // A person may draw a container's boundary in Explore. It is a correction laid over the outline the children give,
+      // never evidence of where rock is: it must still enclose every located rock of the container, and clearing it
+      // returns the membership-derived outline.
+      if(!command.footprint){
+        if(command.point)throw new CoreConflict('DELIVERY_CONFLICT','A container boundary is an outline; a point alone cannot place it');
+        if(!isDrawnBoundary(state.corrections.spatial))throw new CoreConflict('DELIVERY_CONFLICT','This boundary already follows its children');
+        // Not an ordinary reset: an owner-generated container has no source value to restore, only its children's outline,
+        // which the outline reconciler supplies again after this commit.
+        const {spatial:_drawn,...corrections}=state.corrections;
+        const empty={point:null,footprint:null,horizontalUncertaintyMetres:null,precision:'UNKNOWN' as const,evidenceIds:[]};
+        const next:RecordState={...state,record:{...record,spatial:state.derivations?.spatial??empty},corrections};
+        return {...next,record:{...resolveRecordState(next),revision:record.revision+1}};
+      }
+      const outside=locatedRocksOutside(record.id,command.footprint,context.records);
+      if(outside.length)throw new CoreConflict('DELIVERY_CONFLICT','The boundary must enclose the located rocks of this place: '+
+        outside.slice(0,5).join(', ')+(outside.length>5?` and ${outside.length-5} more`:''));
+      if(command.point&&!mapAreaCoversPoint(command.footprint,command.point.coordinates))
+        throw new CoreConflict('DELIVERY_CONFLICT','The label point must lie inside the drawn boundary');
+      // The manual measurement is what marks this correction as a drawn boundary. Older container corrections carry
+      // none: they stay retained evidence and never shape the displayed outline.
+      return edit({spatial:{point:command.point,footprint:command.footprint,precision:'UNKNOWN',horizontalUncertaintyMetres:null,evidenceIds:[],
+        measurement:{method:'MANUAL',observedAt:new Date(context.recordedAt).toISOString()}}});
+    }
     if(!['SEARCH_AREA','PLACE','PARKING'].includes(record.kind))
       throw new CoreConflict('DELIVERY_CONFLICT','This kind does not have an editable display boundary');
     return edit({spatial:{point:command.point,footprint:command.footprint,precision:'UNKNOWN',horizontalUncertaintyMetres:null,evidenceIds:[]}});

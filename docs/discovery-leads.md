@@ -17,3 +17,27 @@ Busting either kind of opportunity or a search area records **negative consumpti
 Rockexplorer resolves search areas atomically in the common write path for Rockdev creation and Rockingest sealed deliveries. Rockdev owns opportunity evidence and consumption receipts. Its owner-replica consumer resolves area opportunities, durably queues successful lineage, and sends only append-only discovery provenance through the narrowly scoped authenticated maintenance endpoint. This capability cannot alter place geometry, lifecycle, source approvals or human corrections. Replays do not add revisions or duplicate lineage.
 
 Consumption is a discovery outcome. It does not by itself turn scanner predictions into independent training truth. Existing source, field-observation, uncertainty and learning-partition checks continue to govern training examples.
+
+## Progressive exploration (2.17.0)
+
+The first-find rule above is the previous behaviour and stays in force while `CLIMBING_PROGRESSIVE_SEARCH_AREAS` is off.
+With it on, a search area supports many discoveries:
+
+- Creating or importing a boulder or cliff of the area's target inside its retained polygon **records a discovery**
+  (`searchArea.exploration.discoveries`), gives the place the same lineage as before, and **leaves the area open**.
+- **Searched ground is recorded explicitly**: a drawn patch or the whole area, each with who recorded it, when it was
+  searched and at which revision of the area. The searched share is the union of the patches clipped to the boundary as
+  it stands now, so overlapping patches count once and a hole of the boundary never counts
+  (`searchedCoverage` in `src/climbing/search-area-exploration.ts`). With no patch recorded the share is unknown, not
+  zero: a find never says how much ground was looked at.
+- **Completing and busting are explicit.** Completing keeps the discoveries, the searched ground and the history and
+  stops further finds from being recorded until someone reopens the area, which starts its next exploration
+  (`exploration.revision`). Busting records the negative outcome on the area, keeps the same details, makes no busted
+  climbing place and is final.
+- An area that only a first find had closed is **reopened once** by the owner at start-up. The original closure is kept
+  word for word under `exploration.reopened`, its places become the area's first discoveries, and searched ground
+  stays unknown.
+
+Data coverage and detector processing coverage are separate measures that belong to the geographical datasets and to
+RockDev's detectors; a search area's record holds only human searched ground and confirmed discoveries.
+

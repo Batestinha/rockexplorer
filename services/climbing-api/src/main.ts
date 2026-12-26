@@ -63,7 +63,14 @@ try{
   const certPath=process.env.CLIMBING_TLS_CERT_FILE;if(!certPath||!isAbsolute(certPath))throw Error('Missing TLS certificate');
   const tls={key:await privateFile('CLIMBING_TLS_KEY_FILE'),cert:await readFile(certPath,'utf8')};
   const platformOrigin=z.string().url().parse(process.env.CLIMBING_PLATFORM_ORIGIN),platformToken=await privateFile('CLIMBING_PLATFORM_TOKEN_FILE',256);
-  const sources=SourceConfiguration.parse(JSON.parse(await privateFile('CLIMBING_SOURCES_FILE'))),store=new ClimbingStore(pool);
+  const sources=SourceConfiguration.parse(JSON.parse(await privateFile('CLIMBING_SOURCES_FILE'))),progressiveSearchAreas=partialPublicationEnabled(process.env,'CLIMBING_PROGRESSIVE_SEARCH_AREAS'),
+    store=new ClimbingStore(pool,{progressiveSearchAreas});
+  // Areas a first find closed before the switch are opened again, a bounded batch at a time. Nothing to do on a later start.
+  if(progressiveSearchAreas)for(let turn=0;turn<50;turn++){
+    const {reopened,remaining}=await store.reopenFirstFindSearchAreas();
+    if(reopened.length)console.log(JSON.stringify({event:'progressive_search_areas_reopened',reopened:reopened.length,remaining}));
+    if(!remaining||!reopened.length)break;
+  }
   // CLIMBING_GEOGRAPHY_ORIGIN + CLIMBING_GEOGRAPHY_TOKEN_FILE: the geography service and the owner's own `climbing` credential there.
   // Every approach proof the owner issues is recorded first; intake verifies delivered geometry against it.
   const evidenceLedger=new ApproachEvidenceLedger(pool);
