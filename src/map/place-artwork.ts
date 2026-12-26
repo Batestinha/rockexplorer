@@ -1,5 +1,6 @@
 import type {AreaArtwork,CandidateMarkerPresentation,PlaceKind,SearchAreaPresentation} from './vocabulary.js';
-import {boulderSvg,parkingSvg,rockClusterSvg,rockfallReceivingSvg,weatheredBedrockSvg} from './place-artwork-svg.js';
+import {boulderSvg,rockFace} from './rock-art.js';
+import {parkingSvg,rockClusterSvg,rockfallReceivingSvg,weatheredBedrockSvg} from './place-artwork-svg.js';
 import {ropedArtworkSvg,ropedArtwork,type RopedArtworkKey} from './roped-artwork.js';
 
 import {wallSvg,terrainSvg} from './pictograms.js';
@@ -274,7 +275,7 @@ export function parkingMarkerImage():ImageData {
  * 120×120 bitmap of the 40-unit geometry, used by MapLibre, Google 3D and Cesium. Places carry their lifecycle badge and
  * opportunities the Opportunities "?" (user, 2026-11-13); search areas carry none. Busted leads keep their artwork, crossed out.
  */
-export function placeMarkerImage(key:PlaceArtworkKey,badge?:StageBadge,searchState:SearchState='OPEN',busted=false,detail:MarkerDetail='full'):ImageData {
+export function placeMarkerImage(key:PlaceArtworkKey,badge?:StageBadge,searchState:SearchState='OPEN',busted=false,detail:MarkerDetail='full',ringedRock=false):ImageData {
   const context=markerCanvas(),presentation=placeArtworkPresentation[key],image=images.get(key),{centre,disc}=markerGeometry;
   if(presentation.role==='SEARCH'){
     drawLens(context,key);if(busted||searchState==='SEARCHED')drawBustedStrike(context,'SEARCH');return markerPixels(context);
@@ -282,17 +283,24 @@ export function placeMarkerImage(key:PlaceArtworkKey,badge?:StageBadge,searchSta
   context.save();
   if(presentation.role==='OPPORTUNITY'){context.translate(centre.cx,centre.cy);context.scale(OPPORTUNITY_SCALE,OPPORTUNITY_SCALE);context.translate(-centre.cx,-centre.cy);}
   const ring=presentation.role==='OPPORTUNITY'?OPPORTUNITY_COLOR:presentation.ring;
-  if(presentation.fillCircle)drawDisc(context,image,ring,{...centre,r:disc.r});
+  if(ringedRock){
+    const box=key==='BOULDER'?rockFace.boulder:rockFace.cliff;
+    context.save();
+    context.beginPath();context.arc(centre.cx,centre.cy,rockFace.radius,0,Math.PI*2);context.clip();
+    context.fillStyle=rockFace.background;context.fill();
+    if(image)context.drawImage(image,box.x,box.y,box.width,box.height);
+    context.restore();
+  }else if(presentation.fillCircle)drawDisc(context,image,ring,{...centre,r:disc.r});
   else if(image){const {width,height}=naturalSize(image);drawOutlinedArt(context,image,artworkBox(width,height),markerOutlines(key));}
   else{context.beginPath();context.arc(centre.cx,centre.cy,disc.r*0.6,0,Math.PI*2);context.strokeStyle=ring;context.lineWidth=2;context.stroke();}
   // Gear identifies a discipline even when the lifecycle badge is hidden.
   if(presentation.protectionGear){
-    const gear=gearImages.get(presentation.protectionGear),g=protectionGearGeometry;
+    const gear=gearImages.get(presentation.protectionGear),g=ringedRock?rockFace.gear:protectionGearGeometry;
     if(gear){const {width,height}=naturalSize(gear);
       drawOutlinedArt(context,gear,artworkBox(width,height,{cx:g.cx,cy:g.cy,width:g.width,height:g.height}),protectionGearOutlines);}
   }
   context.restore();
-  if(detail!=='identity'&&badge&&presentation.role==='PLACE'&&key!=='CLIMBING_FACILITY'&&!key.startsWith('GYM_'))drawStageBadge(context,badge);
+  if(detail!=='identity'&&badge&&presentation.role==='PLACE'&&key!=='CLIMBING_FACILITY'&&!key.startsWith('GYM_'))drawStageBadge(context,badge,ringedRock?rockFace.stage:markerGeometry.badge);
   // An opportunity always carries its badge: the Opportunities "?" unless its review status names another stage.
   if(presentation.role==='OPPORTUNITY')drawStageBadge(context,badge??OPPORTUNITY_BADGE,opportunityBadgeGeometry);
   if(presentation.role==='OPPORTUNITY'&&busted)drawBustedStrike(context,'OPPORTUNITY');

@@ -1,3 +1,4 @@
+import {isRockArtwork} from './rock-art.js';
 import {withMix} from './mix-ring.js';
 import {markerDetail,type MarkerDetail} from './marker-sizes.js';
 import {mapMarkerKinds,markerImage,type MapMarkerKey} from './presentation-registry.js';
@@ -6,7 +7,7 @@ import {isGymGroup} from './hierarchy.js';
 import {MARKER_IMAGE_PIXELS,MARKER_IMAGE_SCALE,OPPORTUNITY_COLOR,SEARCH_LENS_COLOR,markerGeometry} from './place-artwork.js';
 import {MARKER_FAMILIES,groupComposition,type MarkerFamily} from './marker-collapse.js';
 import type {MapNodeV1} from './hierarchy.js';
-import {type DisciplineMix,drawDisciplineRing,mixKey,parseMixKey,sumMixes,type Discipline} from './discipline-mix.js';
+import {type DisciplineMix,drawDisciplineRing,mixTotal,mixKey,parseMixKey,sumMixes,type Discipline} from './discipline-mix.js';
 import {containerDisc,containerMarkerImage,type ContainerKind} from './presentation-registry.js';
 
 export function detailedImageId(kind:MapMarkerKey,lifecycle:string,zoom:number,selected:boolean,mix?:DisciplineMix){
@@ -35,7 +36,8 @@ export function groupImageFactory(id:string):(()=>ImageData)|undefined{
     const stage=lifecycle as PlaceLifecycle, mode=detail as MarkerDetail;
     if(kind==='REGION'||kind==='AREA'||kind==='SECTOR'||kind==='PLACE')
       return ()=>containerMarkerImage(kind,stage,steps,mode);
-    return ()=>withMix(markerImage(kind as MapMarkerKey,stage,mode),steps);
+    const rock=isRockArtwork(kind!)&&mixTotal(steps)>0;
+    return ()=>withMix(markerImage(kind as MapMarkerKey,stage,mode,rock),steps,rock);
   }
   const gym=id.startsWith(PREFIX+'gym:');
   const group=new RegExp(`^${PREFIX}(\\d+):(\\d+):([a-z0-9]+)$`,'u').exec(gym?id.replace(PREFIX+'gym:',PREFIX):id);

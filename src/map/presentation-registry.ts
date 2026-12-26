@@ -108,12 +108,12 @@ export function mapMarkerImageId(kind: MapMarkerKey, lifecycle: PlaceLifecycle):
 /** A container's pictogram, centred on its point, inside the ring of its discipline mix. */
 export const containerDisc={r:13.4,fill:"#315c3a",ring:{radius:16,width:4}} as const;
 export type ContainerKind = "REGION" | "AREA" | "SECTOR" | "PLACE";
-export function markerImage(kind: MapMarkerKey, lifecycle: PlaceLifecycle, detail:MarkerDetail='full'): ImageData {
+export function markerImage(kind: MapMarkerKey, lifecycle: PlaceLifecycle, detail:MarkerDetail='full', ringedRock=false): ImageData {
   if (kind === "PARKING") return parkingMarkerImage();
   const presentation = lifecyclePresentation[lifecycle] ?? lifecyclePresentation.DEVELOPMENT_STARTED;
   const badge = { color: presentation.color, glyph: presentation.glyph, ink: "#ffffff" };
   if (kind !== "REGION" && kind !== "AREA" && kind !== "SECTOR" && kind !== "PLACE")
-    return placeArtworkPresentation[kind].role === "SEARCH" ? placeMarkerImage(kind, undefined, lifecycle === "BUSTED" ? "SEARCHED" : "OPEN") : placeMarkerImage(kind, badge, 'OPEN', false, detail);
+    return placeArtworkPresentation[kind].role === "SEARCH" ? placeMarkerImage(kind, undefined, lifecycle === "BUSTED" ? "SEARCHED" : "OPEN") : placeMarkerImage(kind, badge, 'OPEN', false, detail, ringedRock);
   return containerMarkerImage(kind, lifecycle, undefined, detail);
 }
 /**

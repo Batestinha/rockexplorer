@@ -1,3 +1,4 @@
+import {rockFace, boulderSvg, cliffSvg} from '../src/map/rock-art.js';
 import {ObjectIcon} from '../src/ObjectIcon.js';
 import {leadBadge,detailedImageId} from '../src/map/group-artwork.js';
 import {LEGEND_SYMBOL_SIZE,markerDisplaySize} from '../src/map/place-artwork.js';
@@ -73,7 +74,7 @@ describe('place artwork',()=>{
     expect(opportunities).toContain('>86</text>');expect(opportunities).not.toContain('>?</text>');
     expect(opportunities).toContain(leadBadge('86').diamond);
   });
-  it('reuses the previous rock artwork and gear with the discipline ring',()=>{
+  it('keeps the simplified rock and original gear visible inside the discipline ring',()=>{
     for(const style of ['SPORT','TRAD','MIXED']){
       const html=renderToStaticMarkup(<ObjectIcon kind="CLIFF" protectionStyle={style} mix={{BOULDERING:0,SPORT:1,TRAD:1,UNKNOWN:0}}/>);
       expect(html).toContain('data-protection-gear="'+style+'"');
@@ -82,6 +83,20 @@ describe('place artwork',()=>{
     expect(renderToStaticMarkup(<ObjectIcon kind="CLIFF"/>)).not.toContain('data-protection-gear');
     expect(renderToStaticMarkup(<ObjectIcon kind="BOULDER"/>)).toContain('data-artwork="BOULDER"');
     expect(renderToStaticMarkup(<ObjectIcon kind="LEAD" target="CLIFF"/>)).toContain('data-artwork="MACHINE_CLIFF"');
+  });
+  it('gives ringed rocks a single frame and keeps small silhouettes free of texture',()=>{
+    for(const svg of [boulderSvg,cliffSvg]){
+      expect(svg).not.toMatch(/<image|<filter|<pattern|gradient/i);
+      expect(svg.match(/<path /g)?.length).toBeLessThanOrEqual(5);
+    }
+    for(const kind of ['BOULDER','CLIFF']){
+      const box=kind==='BOULDER'?rockFace.boulder:rockFace.cliff;
+      const mixed=renderToStaticMarkup(<ObjectIcon kind={kind} mix={{BOULDERING:1,SPORT:1,TRAD:1,UNKNOWN:1}}/>);
+      expect(mixed).toContain('data-mix="6/6/6/6"');
+      expect(mixed).toContain('width="'+box.width+'" height="'+box.height+'"');
+      expect(mixed).not.toContain('stroke-width="1.8"');
+      expect(renderToStaticMarkup(<ObjectIcon kind={kind}/>)).not.toContain('data-mix');
+    }
   });
   it('keeps the generated text module in step with the artwork files',async()=>{
     expect(await readFile(path.resolve(import.meta.dirname,'../src/map/place-artwork-svg.ts'),'utf8')).toBe(await placeArtworkModule());
