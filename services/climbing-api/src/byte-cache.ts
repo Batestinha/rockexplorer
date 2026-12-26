@@ -26,8 +26,9 @@ export class ByteBudgetCache{
     for(const [key,{bytes}] of this.entries){const kind=key.split(':',1)[0]!;const s=byKind[kind]??={entries:0,bytes:0};s.entries++;s.bytes+=bytes;}
     return {entries:this.entries.size,bytes:this.total,maxBytes:this.maxBytes,byKind};}
 }
-/** 128 MB for every serialized response together (e7, 2026-11-20); one editor page or snapshot may use at most 32 MB. */
-export const RESPONSE_CACHE_BYTES=128*1024*1024,RESPONSE_CACHE_ENTRY_BYTES=32*1024*1024;
+/** 128 MB for every serialized response together (e7, 2026-11-20); one entry may use at most 44 MB, the bound of the
+ * editor workspace (2.17.1; 32 MB before), so the largest answer is still built once per catalogue state. */
+export const RESPONSE_CACHE_BYTES=128*1024*1024,RESPONSE_CACHE_ENTRY_BYTES=44*1024*1024;
 /** CLIMBING_RESPONSE_CACHE_MIB (2.8.4, e7 2026-11-21): the budget in MiB, 16–512, default 128, so it can be cut without a
  * release. The budget counts UTF-8 bytes; a cached string with any non-Latin-1 character takes up to twice that in V8. */
 export function responseCacheBudget(env:NodeJS.ProcessEnv):{bytes:number;entryBytes:number}{

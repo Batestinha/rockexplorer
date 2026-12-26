@@ -40,6 +40,7 @@ export class ClimbingTransportError extends Error{
 /** One transport for both applications. The credential is the original human
  * credential encoded by the application; it is never an asserted actor or a
  * locally calculated grant. Platform validates it on every core operation. */
+export const CLIMBING_RESPONSE_BYTES=48*1024*1024;
 export class ClimbingClient{
   importSummary(credential:string,sourceId?:string,signal?:AbortSignal){
     return this.request(credential,'GET','/v1/climbing/import-summary'+(sourceId?'?sourceId='+z.string().uuid().parse(sourceId):''),ClimbImportSummarySchema,undefined,signal);
@@ -81,7 +82,8 @@ export class ClimbingClient{
         throw new ClimbingTransportError(status,status===409?'climbing_conflict':status===503?'climbing_unavailable':'climbing_request_rejected',reason,detail);
       }
       if(!response.headers.get('content-type')?.toLowerCase().startsWith('application/json'))throw new Error('Unexpected response type');
-      const maximum=32*1024*1024,reader=response.body?.getReader();if(!reader)throw Error('Missing climbing response');
+      // 48 MiB (2.17.1; 32 before): above the owner's largest answer, the editor workspace at 44 MiB.
+      const maximum=CLIMBING_RESPONSE_BYTES,reader=response.body?.getReader();if(!reader)throw Error('Missing climbing response');
       const chunks:Uint8Array[]=[];let size=0;
       try{while(true){const next=await reader.read();if(next.done)break;size+=next.value.byteLength;
         if(size>maximum)throw Error('Climbing response exceeds bound');chunks.push(next.value);}}

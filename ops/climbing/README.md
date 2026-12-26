@@ -128,3 +128,13 @@ together with RockDev's `ROCKDEV_PROGRESSIVE_AREAS`, which does the same for pre
 To go back, set it to `off`: new finds close areas again and the new commands are refused. Areas already reopened
 stay open and keep their recorded discoveries and searched ground; nothing is removed.
 
+
+## The editor workspace and its size
+
+`GET /v1/climbing/editor/workspace` hands RockDev every place, problem, roped climb and access record in one answer
+(work feed, offline packages, approach network). Its bound is 44 MiB (`EDITOR_WORKSPACE_BYTES`, 2.17.1); the shared
+client reads up to 48 MiB. On 2026-12-25 the catalogue passed the earlier 30 MiB bound (33.9 MB) and those RockDev
+features answered 413 until both sides were released with 2.17.1. The bound is a stop sign: RockDev's API parses the
+answer in a 512 MiB heap, so the workspace has to be handed over in pages before the catalogue reaches 44 MiB. To see
+where it stands, read `workspace` under `byKind` in the response cache statistics, or run the read-only measurement in
+the release receipt (`work/check-workspace.mjs`).

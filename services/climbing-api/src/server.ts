@@ -8,6 +8,11 @@ import {z,ZodError} from 'zod';
 import {ClimbingCredentialSchema,type ClimbingPermission} from '@topomare/climbing-authorization';
 import {ClimbingRecordSchema,RecordIdSchema} from '../../../dist/climbing/model.js';
 import {ClimbingExplorerBoundError} from '../../../dist/climbing/explorer.js';
+/** The whole editor workspace in one answer (2.17.1). It passed 30 MiB on 2026-12-25 (33.9 MB: 4 648 places, 7 570
+ * problems, 2 508 roped climbs, 1 190 access records) and RockDev's work feed, offline packages and approach network
+ * answered 413. The client reads up to 48 MiB; RockDev's API parses it in a 512 MiB heap, so this bound is a stop
+ * sign, not room to grow into: the workspace has to be handed over in pages before the catalogue reaches it. */
+export const EDITOR_WORKSPACE_BYTES=44*1024*1024;
 import {explorerPage} from '../../../dist/climbing/explorer-districts.js';
 import {EditSchema,ObserveSchema,MergeSchema,ClimbingCommandBatchSchema,CoreConflict,canonicalValue} from '../../../dist/climbing/record-state.js';
 import {ClimbingStore,CoreUnavailable} from './store.js';
@@ -380,7 +385,7 @@ export function createClimbingServer(input:{store:CoreStore;authorization:Author
     let body=responses.get(key);
     if(body===undefined){
       body=JSON.stringify(places.index.workspace());
-      if(Buffer.byteLength(body)>30*1024*1024)throw new ClimbingExplorerBoundError('Editor workspace exceeds its bound');
+      if(Buffer.byteLength(body)>EDITOR_WORKSPACE_BYTES)throw new ClimbingExplorerBoundError('Editor workspace exceeds its bound');
       responses.set(key,body);
     }
     return json(reply,body);
