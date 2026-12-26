@@ -25,12 +25,14 @@ const BindingReplySchema=z.object({releaseId:Id,manifestSha256:Sha256}).strict()
 const ManifestReplySchema=z.object({manifest:z.unknown(),sha256:Sha256}).strict();
 
 /** What the owner reads from the geography service's pinned approach network. */
+const WalkingSelection=z.object({binding:BindingReplySchema,graphSha256:Sha256}).strict();
 export interface ApproachNetworkSource{
+  selection?(points:readonly ApproachCoordinate[]):Promise<z.infer<typeof WalkingSelection>>;
   /** Map-match one stretch on the pinned Valhalla pedestrian graph (approach evidence v2). */
   traceComparison?(coordinates:ApproachCoordinate[]):Promise<GeographyTraceReply>;
   /** A pedestrian route between two known endpoints on the same graph. */
   routeBetween?(from:ApproachCoordinate,to:ApproachCoordinate,options?:{stubs?:boolean}):Promise<GeographyRouteReply>;
-  current():Promise<ApproachNetworkBinding|null>;
+  current(points?:readonly ApproachCoordinate[]):Promise<ApproachNetworkBinding|null>;
   manifest(releaseId:string):Promise<{manifest:unknown;sha256:string}>;
   shard(releaseId:string,shardId:string):Promise<Buffer>;
 }
@@ -94,7 +96,23 @@ export class GeographyApproachNetworkClient implements ApproachNetworkSource{
   async traceComparison(coordinates:ApproachCoordinate[]){return GeographyTraceReplySchema.parse(JSON.parse((await this.call('network.traceComparison',[coordinates],256*1024)).toString('utf8')));}
   async routeBetween(from:ApproachCoordinate,to:ApproachCoordinate,options:{stubs?:boolean}={}){return GeographyRouteReplySchema.parse(JSON.parse((await this.call('network.routeBetween',
     [[from,to],...(options.stubs?[{stubs:true}]:[])],4*1024**2)).toString('utf8')));}
-  async current(){return BindingReplySchema.parse(JSON.parse((await this.call('network.current',[],4096)).toString('utf8')));}
+  async selection(points:readonly ApproachCoordinate[]){
+    // A national-only server cannot vouch for a regional graph. Fail closed during a partial rollout.
+    return WalkingSelection.parse(JSON.parse((await this.call('network.current',[points,'walking-v1'],4096)).toString('utf8')));
+  }
+  async current(points:readonly ApproachCoordinate[]=[]){
+    // Projection batches can exceed an RPC. Every chunk must select the same immutable release.
+    let first:ApproachNetworkBinding|null=null;
+    const deadline=Date.now()+CALL_TIMEOUT_MS;
+    for(let i=0;i<Math.max(1,points.length);i+=2048){
+      if(i&&Date.now()>deadline)throw new ApproachNetworkUnavailable('network_region_timeout',503);
+      const args=points.length?[points.slice(i,i+2048)]:[];
+      const next=BindingReplySchema.parse(JSON.parse((await this.call('network.current',args,4096)).toString('utf8')));
+      if(i&&canonicalJson(next)!==canonicalJson(first))throw new ApproachNetworkUnavailable('network_region_changed',422);
+      first=next;
+    }
+    return first;
+  }
   async manifest(releaseId:string){const reply=ManifestReplySchema.parse(JSON.parse((await this.call('network.manifest',[releaseId],8*1024**2)).toString('utf8')));return {manifest:reply.manifest as unknown,sha256:reply.sha256};}
   async shard(releaseId:string,shardId:string){return this.call('network.shard',[releaseId,shardId],16*1024**2);}
 }
@@ -161,7 +179,7 @@ export class ImportApproachNetwork{
     ways:({wayId:string;distance:number}|null)[];tags:Map<string,Record<string,string>>}|undefined>{
     if(!this.source.traceComparison||points.length<2)return undefined;
     let binding:ApproachNetworkBinding|null,manifest:ApproachNetworkManifest;
-    try{binding=await this.source.current();if(!binding)return undefined;manifest=await this.manifest(binding);}
+    try{binding=await this.source.current(points);if(!binding)return undefined;manifest=await this.manifest(binding);}
     catch(error){this.log({event:'climbing-approach-network-unavailable',reason:reason(error)});return undefined;}
     const ways:({wayId:string;distance:number}|null)[]=[];let graphSha256:string|null=null;
     for(let i=0;i<points.length;i+=512){const chunk=points.slice(i,i+512) as ApproachCoordinate[];
@@ -169,6 +187,7 @@ export class ImportApproachNetwork{
       let reply:GeographyTraceReply;
       try{reply=await this.source.traceComparison(chunk);}catch(error){this.log({event:'climbing-approach-network-unavailable',reason:reason(error)});return undefined;}
       if(reply.status!=='MATCHED'){ways.push(...chunk.map(()=>null));continue;}
+      if(graphSha256&&graphSha256!==reply.graphSha256)return undefined;
       graphSha256=reply.graphSha256;ways.push(...reply.points);
     }
     const wanted=new Set(ways.filter((w):w is {wayId:string;distance:number}=>Boolean(w)).map(w=>w.wayId)),tags=new Map<string,Record<string,string>>();
@@ -177,6 +196,13 @@ export class ImportApproachNetwork{
       for(const edge of shard.edges)if(wanted.has(edge.wayId)&&!tags.has(edge.wayId))tags.set(edge.wayId,edge.tags);
     }
     return {graphSha256,releaseId:binding.releaseId,ways,tags};
+  }
+  /** Check selection again at issuance and when a recorded proof is consumed. */
+  async isCurrent(request:ApproachEvidenceV2['request'],binding:ApproachNetworkBinding|null,graphSha256:string|null){
+    if(!this.source.selection)return true;
+    const reach=request.trace??(request.route?[request.route.from,request.route.to]:[]);
+    const current=await this.source.selection([request.point,...reach]);
+    return current.graphSha256===graphSha256&&canonicalJson(current.binding)===canonicalJson(binding);
   }
   /** Raw, current map evidence for producer-owned routing (approach evidence v2). It does not plan, classify or
    * persist any imported record. A proof is issued only with a definite Valhalla answer, and only after the owner
@@ -187,7 +213,7 @@ export class ImportApproachNetwork{
     if(!this.trails)throw new ApproachNetworkUnavailable('authored_trails_unconfigured',503);
     if(options.record!==false&&!this.ledger)throw new ApproachNetworkUnavailable('approach_evidence_ledger_unconfigured',503);
     const reach=request.trace??(request.route?[request.route.from,request.route.to]:undefined);
-    const authoredSections=await this.authoredTrails(request.point,reach),binding=await this.source.current();
+    const authoredSections=await this.authoredTrails(request.point,reach),binding=await this.source.current([request.point,...(reach??[])]);
     let network:null|{binding:ApproachNetworkBinding;manifest:ApproachNetworkManifest;shards:ApproachNetworkShard[]}=null;
     if(binding){
       const manifest=await this.manifest(binding),selected=approachEvidenceRequestShards(manifest,request);
@@ -208,6 +234,8 @@ export class ImportApproachNetwork{
     const canonical=canonicalJson(proof);
     if(Buffer.byteLength(canonical)>APPROACH_EVIDENCE_MAX_BYTES-1024)throw new ApproachNetworkUnavailable('approach_evidence_too_large',413);
     const issued=ApproachEvidenceV2Schema.parse({...proof,proofSha256:digest(canonical)});
+    if(coverage==='INSIDE'&&!await this.isCurrent(request,binding,issued.graphSha256??null))
+      throw new ApproachNetworkUnavailable('walking_release_changed',409);
     if(options.record!==false)await this.ledger!.record(issued);
     return issued;
   }
@@ -275,7 +303,7 @@ export class ImportApproachNetwork{
   async forPoints(points:readonly ApproachCoordinate[],radiusMetres:number,now:()=>number=Date.now):Promise<PointNetwork|undefined>{
     const deadline=now()+this.budget.fetchMs;
     let binding:ApproachNetworkBinding|null;
-    try{binding=await this.source.current();}catch(error){this.log({event:'climbing-approach-network-unavailable',reason:reason(error)});return undefined;}
+    try{binding=await this.source.current(points);}catch(error){this.log({event:'climbing-approach-network-unavailable',reason:reason(error)});return undefined;}
     if(!binding){if(!this.reportedMissing)this.log({event:'climbing-approach-network-missing'});this.reportedMissing=true;return undefined;}
     let manifest:ApproachNetworkManifest;
     try{manifest=await this.manifest(binding);}catch(error){this.log({event:'climbing-approach-network-unavailable',reason:reason(error)});return undefined;}
@@ -307,7 +335,7 @@ export class ImportApproachNetwork{
   async forLines(lines:readonly (readonly ApproachCoordinate[])[],now:()=>number=Date.now):Promise<ImportApproachRouter|undefined>{
     const deadline=now()+this.budget.fetchMs;
     let binding:ApproachNetworkBinding|null;
-    try{binding=await this.source.current();}catch(error){this.log({event:'climbing-approach-network-unavailable',reason:reason(error)});return undefined;}
+    try{binding=await this.source.current(lines.flat());}catch(error){this.log({event:'climbing-approach-network-unavailable',reason:reason(error)});return undefined;}
     if(!binding){if(!this.reportedMissing)this.log({event:'climbing-approach-network-missing'});this.reportedMissing=true;return undefined;}
     let manifest:ApproachNetworkManifest;
     try{manifest=await this.manifest(binding);}catch(error){this.log({event:'climbing-approach-network-unavailable',reason:reason(error)});return undefined;}

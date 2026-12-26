@@ -43,6 +43,15 @@ describe('owner verification of delivered approach geometry against its own Valh
     expect(await verifier([routeRow('NO_ROUTE')]).verify(payload([from,to],[guideSection([from,to],'s','ESTIMATED_CONNECTOR')],[routeComparison('NO_ROUTE')])))
       .toEqual(['a'.repeat(64)]);
   });
+  it('refuses a previously issued route after its walking release changes',async()=>{
+    const r=routeRow('ROUTED');
+    const changed=new ApproachLedgerVerification({find:async()=>new Map([[r.proofSha256,r]])},{
+      manifest:async()=>{throw Error('wrong manifest read');},shard:async()=>{throw Error('wrong shard read');},
+      isCurrent:async()=>false,
+    });
+    const delivery=payload(routed,[guideSection(routed,'s','UNVERIFIED','OSM')],[routeComparison('ROUTED')]);
+    expect(await reason(changed.verify(delivery))).toBe('graph_mismatch');
+  });
   // Rules 7 (2.11.0): a stubbed route is exactly its ledger split, [from stub] + Valhalla's path + [to stub].
   it('accepts a stubbed ROUTED connector split exactly as its receipt states, and refuses any other split',async()=>{
     const stubbedRow=(stubs:{from:number;to:number})=>routeRow('ROUTED',{request:{requestId:randomUUID(),point:from,route:{from,to,stubs:true}},

@@ -1,3 +1,4 @@
+import type {WalkingRegion} from './walking-region.js';
 import {join} from 'node:path';
 import {GeographicApproachNetwork} from './approach-network.js';
 import {archiveMapCatalog} from './map-catalog.js';
@@ -39,7 +40,7 @@ import type {RemoteRead} from './datasets/remote.js';
 
 /** The most one part of an uploaded dataset file may hold. */
 export const UPLOAD_PART_BYTES=16*1024*1024;
-export type ServerInput={pool:DatabasePool;configuration:Configuration;credentials:ProviderCredentials;archiveRoot:string;globalMapRoot:string;cacheRoot:string;geoapifyKey?:string;navigationOrigin?:string;serverOptions?:FastifyServerOptions;tls?:{key:string;cert:string};
+export type ServerInput={regional?:WalkingRegion;pool:DatabasePool;configuration:Configuration;credentials:ProviderCredentials;archiveRoot:string;globalMapRoot:string;cacheRoot:string;geoapifyKey?:string;navigationOrigin?:string;serverOptions?:FastifyServerOptions;tls?:{key:string;cert:string};
   /** The dataset catalogue runs where its storage and worker are configured. */
   catalogue?:{storage:CatalogueStorage;tasks:DatasetTasks;remote?:RemoteRead}};
 export function buildServer(input:ServerInput){
@@ -118,24 +119,39 @@ export function buildServer(input:ServerInput){
   server.post('/v1/rpc/:operation',opts,async(request,reply)=>{
     const operation=z.string().regex(/^[a-z][a-zA-Z.]{0,79}$/u).parse((request.params as {operation:string}).operation),args=Rpc.parse(request.body).args.map(value=>value===null?undefined:value);
     const revision=(i:number)=>args[i]===undefined?undefined:z.string().regex(/^[0-9]{1,18}$/u).parse(args[i]);
+    const extra=input.regional;
     let result:unknown;
     switch(operation){
       case 'network.compareTrace':{
         if(await authorize(request)!=='climbing')return reply.code(403).send({error:'provider_permission_denied'});
-        const sha=process.env.ROCKEXPLORER_NAVIGATION_IMAGE?.match(/@sha256:([a-f0-9]{64})$/u)?.[1];
-        if(!navigation||!sha)throw new ProjectionError('trace_graph_unavailable',503);
-        result=await navigation.compareTrace(args[0],sha);break;
+        const active=extra?.applies(args[0])?extra:undefined;
+        const service=active?.navigation??navigation;
+        const sha=active?.graphSha256??process.env.ROCKEXPLORER_NAVIGATION_IMAGE?.match(/@sha256:([a-f0-9]{64})$/u)?.[1];
+        if(!service||!sha)throw new ProjectionError('trace_graph_unavailable',503);
+        result=await service.compareTrace(args[0],sha);break;
       }
       // Approach evidence v2: definite graph answers only; anything else is an error, never a result.
       case 'network.traceComparison':case 'network.routeBetween':{
         if(await authorize(request)!=='climbing')return reply.code(403).send({error:'provider_permission_denied'});
-        const sha=process.env.ROCKEXPLORER_NAVIGATION_IMAGE?.match(/@sha256:([a-f0-9]{64})$/u)?.[1];
-        if(!navigation||!sha)throw new ProjectionError('trace_graph_unavailable',503);
-        result=operation==='network.traceComparison'?await navigation.traceComparison(args[0],sha):await navigation.routeBetween(args[0],sha,args[1]);break;
+        const active=extra?.applies(args[0])?extra:undefined;
+        const service=active?.navigation??navigation;
+        const sha=active?.graphSha256??process.env.ROCKEXPLORER_NAVIGATION_IMAGE?.match(/@sha256:([a-f0-9]{64})$/u)?.[1];
+        if(!service||!sha)throw new ProjectionError('trace_graph_unavailable',503);
+        result=operation==='network.traceComparison'?await service.traceComparison(args[0],sha):await service.routeBetween(args[0],sha,args[1]);break;
       }
-      case 'network.current':result=await network.current();break;
-      case 'network.manifest':result=await network.manifest(args[0]);break;
-      case 'network.shard':result=(await network.shard(args[0],args[1])).bytes;break;
+      case 'network.current':{
+        const active=extra?.applies(args[0])?extra:undefined;
+        const binding=active?.binding??await network.current();
+        if(args[1]==='walking-v1'){
+          if(await authorize(request)!=='climbing')return reply.code(403).send({error:'provider_permission_denied'});
+          const graphSha256=active?.graphSha256??process.env.ROCKEXPLORER_NAVIGATION_IMAGE?.match(/@sha256:([a-f0-9]{64})$/u)?.[1];
+          if(!graphSha256)throw new ProjectionError('trace_graph_unavailable',503);
+          result={binding,graphSha256};
+        }else result=binding;
+        break;
+      }
+      case 'network.manifest':result=extra&&args[0]===extra.binding.releaseId?extra.manifest:await network.manifest(args[0]);break;
+      case 'network.shard':result=(extra&&args[0]===extra.binding.releaseId?await extra.shard(args[1]):await network.shard(args[0],args[1])).bytes;break;
       case 'packs.freeze':result=await freezeGeographicPack(pool,args[0],z.boolean().parse(args[1]),revision(2)??'0');break;
       case 'packs.search':result=await read(c=>loadGeographicRegion(c,args[0],GeographicSearchSnapshotSchema.parse(args[1])));break;
       case 'packs.imageryTile':{
