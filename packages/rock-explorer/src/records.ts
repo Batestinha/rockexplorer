@@ -53,6 +53,7 @@ interface Observation {
 }
 export type OriginalFrame = {raster:string;title:string}
 interface Facts {
+  disciplineMix?: unknown
   originals?: Array<{book:string;page:number;title:string;raster?:string;section?:string;panels?:string[];duplicates?:string[];frames?:Record<string,OriginalFrame>}>
   gradeValue?: string
   gradeSystem?: string

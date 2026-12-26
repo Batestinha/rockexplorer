@@ -9,8 +9,9 @@ export function activateGymGroup(map:LibreMap,point:PointLike,places:readonly Hi
   if(typeof key!=='string')return false;
   const node=buildMapNodesV1(places,map.getZoom(),mapHierarchyViewport(map,places,bottomInset),expansion,options).find(node=>node.key===key);
   if(!node||!isCountGroup(node))return true;
-  if(node.nextExpansionZoom!==null){if(node.kind==='COUNT_GROUP'&&node.area)exploreMapNode(map,node,bottomInset===undefined?{}:{bottomInset});
-    else map.easeTo({center:node.point,zoom:Math.max(map.getZoom(),node.nextExpansionZoom),duration:350});}
-  else choose(node);
+  const next=node.nextExpansionZoom;
+  if(next===null||next<=map.getZoom()||next>(map.getMaxZoom?.()??22))choose(node);
+  else if(node.kind==='COUNT_GROUP'&&node.area)exploreMapNode(map,node,bottomInset===undefined?{}:{bottomInset});
+  else map.easeTo({center:node.point,zoom:next,duration:350});
   return true;
 }

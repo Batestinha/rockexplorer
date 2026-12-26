@@ -2,7 +2,8 @@ import type {AreaArtwork,CandidateMarkerPresentation,PlaceKind,SearchAreaPresent
 import {boulderSvg,parkingSvg,rockClusterSvg,rockfallReceivingSvg,weatheredBedrockSvg} from './place-artwork-svg.js';
 import {ropedArtworkSvg,ropedArtwork,type RopedArtworkKey} from './roped-artwork.js';
 
-import {artificialClimbingSvg} from './facility-artwork-svg.js';
+import {wallSvg,terrainSvg} from './pictograms.js';
+import type {MarkerDetail} from './marker-sizes.js';
 import {facilityCapabilities,type FacilityDetails} from '../climbing/facility.js';
 import {protectionGearGeometry,protectionGearOutlines,protectionGearSvg,type ProtectionGear} from './protection-gear.js';
 
@@ -67,7 +68,7 @@ export const placeArtworkKeys=['CLIMBING_FACILITY','GYM_BOULDERING','GYM_ROPED',
 /** Kept for applications that still draw a generated whereabouts search area; sectors now carry their own sketch placement. */
 export const WHEREABOUTS_LABEL='Drawn where the guide\'s sketch hangs · the real position is not known';
 
-const cliffUrl=artworkUrl(ropedArtworkSvg.CLIFF),gymUrl=artworkUrl(artificialClimbingSvg);
+const cliffUrl=artworkUrl(ropedArtworkSvg.CLIFF),gymUrl=artworkUrl(wallSvg);
 /**
  * `fillCircle` artwork covers a disc edge to edge (cliff landscapes, gym holds); every other artwork is drawn on its
  * own, outlined, with no plate behind it. `ring` is the type colour of a disc's rim. Boulders carry no protection
@@ -88,7 +89,7 @@ export const placeArtworkPresentation:Record<PlaceArtworkKey,{label:string;ring:
   COMPLEX_CLUSTER:{label:'Rock cluster',ring:'#6b4fbb',url:rockClusterUrl,role:'OPPORTUNITY'},
   ROCKFALL_RECEIVING:{label:'Rockfall receiving area',ring:'#b5470b',url:rockfallReceivingUrl,role:'OPPORTUNITY'},
   EXPOSED_BEDROCK:{label:'Exposed bedrock',ring:'#2f6f3e',url:weatheredBedrockUrl,role:'OPPORTUNITY'},
-  UNCLASSIFIED:{label:'Imported area',ring:'#475569',url:boulderUrl,role:'OPPORTUNITY'},
+  UNCLASSIFIED:{label:'Imported area',ring:'#475569',url:artworkUrl(terrainSvg),role:'OPPORTUNITY'},
   BOULDER_SEARCH_AREA:{label:'Boulder search area',ring:SEARCH_LENS_COLOR,url:boulderUrl,role:'SEARCH'},
   CLIFF_SEARCH_AREA:{label:'Cliff search area',ring:SEARCH_LENS_COLOR,url:cliffUrl,role:'SEARCH',fillCircle:true},
   GUIDE_WHEREABOUTS:{label:WHEREABOUTS_LABEL,ring:SEARCH_LENS_COLOR,url:boulderUrl,role:'SEARCH'},
@@ -161,20 +162,9 @@ export const artworkRevision=()=>placeArtworkLoaded()?'art':'plate';
 export const MARKER_IMAGE_PIXELS=240;
 export const MARKER_IMAGE_CSS_PIXELS=MARKER_IMAGE_PIXELS/2;
 export const MARKER_IMAGE_SCALE=MARKER_IMAGE_PIXELS/40;
-/** Legend, filter, search-result and panel symbols share the map's size. */
+/** Full-size legend symbols match the closest map zoom. */
 export const LEGEND_SYMBOL_SIZE=44;
-/**
- * Maps and legends draw the same 40-unit artwork at the same CSS size. Zooming changes the geography, not the
- * symbol's legibility. Selection adds 20%. The artwork now spans the box, so 44 px shows more of it than the
- * 64 px plates did, and neighbours overlap far less.
- */
-export const MARKER_SIZE={regionZoom:11,region:LEGEND_SYMBOL_SIZE,detailZoom:18,detail:LEGEND_SYMBOL_SIZE,selectedScale:1.2} as const;
-/** Size at a whole zoom level, for renderers that rebuild markers when it changes. */
-export function markerDisplaySize(zoom:number,selected=false) {
-  const {regionZoom,region,detailZoom,detail,selectedScale}=MARKER_SIZE;
-  const t=Math.min(1,Math.max(0,(Math.round(zoom)-regionZoom)/(detailZoom-regionZoom)));
-  return Math.round((region+(detail-region)*t)*(selected?selectedScale:1));
-}
+export { MARKER_SIZE, markerDisplaySize } from './marker-sizes.js';
 
 export type StageBadge={color:string;glyph:string;ink:string};
 /** The Opportunities badge (user, 2026-11-13: opportunities carry the amber "?" of the legend, singly and in groups). */
@@ -284,7 +274,7 @@ export function parkingMarkerImage():ImageData {
  * 120×120 bitmap of the 40-unit geometry, used by MapLibre, Google 3D and Cesium. Places carry their lifecycle badge and
  * opportunities the Opportunities "?" (user, 2026-11-13); search areas carry none. Busted leads keep their artwork, crossed out.
  */
-export function placeMarkerImage(key:PlaceArtworkKey,badge?:StageBadge,searchState:SearchState='OPEN',busted=false):ImageData {
+export function placeMarkerImage(key:PlaceArtworkKey,badge?:StageBadge,searchState:SearchState='OPEN',busted=false,detail:MarkerDetail='full'):ImageData {
   const context=markerCanvas(),presentation=placeArtworkPresentation[key],image=images.get(key),{centre,disc}=markerGeometry;
   if(presentation.role==='SEARCH'){
     drawLens(context,key);if(busted||searchState==='SEARCHED')drawBustedStrike(context,'SEARCH');return markerPixels(context);
@@ -295,13 +285,13 @@ export function placeMarkerImage(key:PlaceArtworkKey,badge?:StageBadge,searchSta
   if(presentation.fillCircle)drawDisc(context,image,ring,{...centre,r:disc.r});
   else if(image){const {width,height}=naturalSize(image);drawOutlinedArt(context,image,artworkBox(width,height),markerOutlines(key));}
   else{context.beginPath();context.arc(centre.cx,centre.cy,disc.r*0.6,0,Math.PI*2);context.strokeStyle=ring;context.lineWidth=2;context.stroke();}
-  if(presentation.protectionGear){
+  if(detail==='full'&&presentation.protectionGear){
     const gear=gearImages.get(presentation.protectionGear),g=protectionGearGeometry;
     if(gear){const {width,height}=naturalSize(gear);
       drawOutlinedArt(context,gear,artworkBox(width,height,{cx:g.cx,cy:g.cy,width:g.width,height:g.height}),protectionGearOutlines);}
   }
   context.restore();
-  if(badge&&presentation.role==='PLACE'&&key!=='CLIMBING_FACILITY'&&!key.startsWith('GYM_'))drawStageBadge(context,badge);
+  if(detail!=='identity'&&badge&&presentation.role==='PLACE'&&key!=='CLIMBING_FACILITY'&&!key.startsWith('GYM_'))drawStageBadge(context,badge);
   // An opportunity always carries its badge: the Opportunities "?" unless its review status names another stage.
   if(presentation.role==='OPPORTUNITY')drawStageBadge(context,badge??OPPORTUNITY_BADGE,opportunityBadgeGeometry);
   if(presentation.role==='OPPORTUNITY'&&busted)drawBustedStrike(context,'OPPORTUNITY');

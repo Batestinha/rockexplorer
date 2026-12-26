@@ -1,6 +1,6 @@
 import type { Item } from './records'
 
-export type Note = Pick<Item, 'id' | 'name' | 'description'>
+export type Note = Pick<Item, 'id' | 'name' | 'description'> & {kind?:string}
 
 // A published number belongs to an image. The description belongs to a climb,
 // including when another publication assigns that climb a different number.

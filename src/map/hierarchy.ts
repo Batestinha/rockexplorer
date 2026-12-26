@@ -179,7 +179,7 @@ export function isCountGroup(node:MapNodeV1):boolean {
   return node.kind==='COUNT_GROUP'&&(node.children.length>1||Boolean(node.area));
 }
 export function isGymGroup(node:MapNodeV1):boolean {
-  return node.kind==='COUNT_GROUP'&&!node.area&&node.children.length>1&&node.children.every(child=>child.kind==='CLIMBING_FACILITY');
+  return isCountGroup(node)&&node.children.length>0&&node.children.every(child=>child.kind==='CLIMBING_FACILITY');
 }
 
 /** A tap-only chooser for overlapping named markers. Never put this node in a map feed. */

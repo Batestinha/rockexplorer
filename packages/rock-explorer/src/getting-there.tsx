@@ -1,6 +1,7 @@
+import {ObjectIcon} from '@topomare/rockexplorer/ObjectIcon'
 import { useState } from 'react'
 import { Alert, Button, Tag } from '@topomare/ui'
-import { ChevronRight, CircleParking, Footprints } from 'lucide-react'
+import { ChevronRight } from 'lucide-react'
 import type { Context } from '@rock/contract'
 import { accessText } from '@topomare/rockexplorer/climbing/access-text'
 import { approachDerived } from '@topomare/rockexplorer/climbing/approach-display'
@@ -26,7 +27,7 @@ function WalkRow({ ctx, walk }: { ctx: Context; walk: Walk }) {
   const { t } = ctx
   const facts = [walk.seconds != null && minutes(t, walk.seconds), walk.metres != null && distance(ctx, walk.metres)].filter(Boolean).join(' · ')
   return <button type="button" className="rx-row rx-walk-row" onClick={() => ctx.navigate('explore', { selected: walk.record.id })}>
-    <Footprints aria-hidden size={18} />
+    <ObjectIcon kind="APPROACH" context="type"/>
     <span className="rx-entry">
       <strong><Name entry={walk.record} t={t} />{walk.preferred && <Tag color="green">{t('Preferred','Preferida')}</Tag>}</strong>
       {facts && <small>{facts}</small>}
@@ -44,7 +45,7 @@ function Section({ ctx, section }: { ctx: Context; section: AccessSection }) {
     {section.place && <h4><button type="button" onClick={() => navigate('explore', { selected: section.place!.id })}>{section.place.name}</button></h4>}
     {section.parkings.map(({ parking, walks }) => <div key={parking.id} className="rx-group rx-parking">
       <button type="button" className="rx-row" onClick={() => navigate('explore', { selected: parking.id })}>
-        <span className="rx-icon" aria-hidden><CircleParking /></span>
+        <span className="rx-icon" aria-hidden><ObjectIcon kind="PARKING"/></span>
         <span className="rx-entry"><strong><Name entry={parking} t={t} /></strong>
           <small>{t('Park here','Estacionar aqui')}{!walks.length && <> · {t('no approach recorded from here','sem aproximação registada a partir daqui')}</>}</small></span>
         <ChevronRight className="rx-next" aria-hidden size={16} />
@@ -154,7 +155,7 @@ export function ApproachFacts({ ctx, item }: { ctx: Context; item: Item }) {
 }
 function End({ ctx, title, entry }: { ctx: Context; title: string; entry: Place }) {
   return <button type="button" className="rx-row" onClick={() => ctx.navigate('explore', { selected: entry.id })}>
-    <span className="rx-icon" aria-hidden>{entry.kind === 'PARKING' ? <CircleParking /> : <Footprints />}</span>
+    <span className="rx-icon" aria-hidden><ObjectIcon kind={entry.kind}/></span>
     <span className="rx-entry"><small>{title}</small><strong><Name entry={entry} t={ctx.t} /></strong></span>
     <ChevronRight className="rx-next" aria-hidden size={16} />
   </button>

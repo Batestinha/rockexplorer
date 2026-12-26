@@ -1,8 +1,17 @@
+import {withMix} from './mix-ring.js';
+import {markerDetail,type MarkerDetail} from './marker-sizes.js';
+import {mapMarkerKinds,markerImage,type MapMarkerKey} from './presentation-registry.js';
+import type {PlaceLifecycle} from './vocabulary.js';
+import {isGymGroup} from './hierarchy.js';
 import {MARKER_IMAGE_PIXELS,MARKER_IMAGE_SCALE,OPPORTUNITY_COLOR,SEARCH_LENS_COLOR,drawStageBadge,markerGeometry} from './place-artwork.js';
 import {MARKER_FAMILIES,groupComposition,type MarkerFamily} from './marker-collapse.js';
 import type {MapNodeV1} from './hierarchy.js';
 import {type DisciplineMix,drawDisciplineRing,mixKey,parseMixKey,sumMixes,type Discipline} from './discipline-mix.js';
 import {candidateStatusPresentation,containerMarkerImage,type ContainerKind} from './presentation-registry.js';
+
+export function detailedImageId(kind:MapMarkerKey,lifecycle:string,zoom:number,selected:boolean,mix?:DisciplineMix){
+  return `rock-art:${kind}:${lifecycle}:${markerDetail(zoom,selected)}:${mix?mixKey(mix):'none'}`;
+}
 
 const PREFIX='rockexplorer-group:';
 /**
@@ -13,14 +22,24 @@ const PREFIX='rockexplorer-group:';
 export function groupImageId(node:MapNodeV1,mixes?:ReadonlyMap<string,DisciplineMix>):string{
   const {places,opportunities}=groupCounts(node.immediateMemberCount,groupComposition(node));
   const counted=node.children.filter(child=>(child.family??'PLACE')!=='CANDIDATE').map(child=>child.placeId);
-  return `${PREFIX}${places}:${opportunities}:${mixes?mixKey(sumMixes(counted,mixes)):'none'}`;
+  return `${PREFIX}${isGymGroup(node)?'gym:':''}${places}:${opportunities}:${mixes?mixKey(sumMixes(counted,mixes)):'none'}`;
 }
 /** The image for a group or container sprite id, or undefined when the id is neither. */
 export function groupImageFactory(id:string):(()=>ImageData)|undefined{
   const discovery=parseDiscoveryGroupImageId(id);
   if(discovery)return()=>discoveryGroupImage(discovery.family,discovery.label,discovery.selected);
-  const group=new RegExp(`^${PREFIX}(\\d+):(\\d+):([a-z0-9]+)$`,'u').exec(id);
-  if(group){const steps=parseMixKey(group[3]!);return steps?()=>groupMarkerImage(Number(group[1]),Number(group[2]),steps):undefined;}
+  const decorated=/^rock-art:([A-Z_]+):(DEVELOPMENT_STARTED|DEVELOPMENT_ADVANCED|SCOUTED|BUSTED|ARCHIVED):(identity|stage|full):([a-z0-9]+)$/.exec(id);
+  if(decorated){
+    const [,kind,lifecycle,detail,key]=decorated, steps=parseMixKey(key!);
+    if(!steps||!mapMarkerKinds.includes(kind as MapMarkerKey))return undefined;
+    const stage=lifecycle as PlaceLifecycle, mode=detail as MarkerDetail;
+    if(kind==='REGION'||kind==='AREA'||kind==='SECTOR'||kind==='PLACE')
+      return ()=>containerMarkerImage(kind,stage,steps,mode);
+    return ()=>withMix(markerImage(kind as MapMarkerKey,stage,mode),steps);
+  }
+  const gym=id.startsWith(PREFIX+'gym:');
+  const group=new RegExp(`^${PREFIX}(\\d+):(\\d+):([a-z0-9]+)$`,'u').exec(gym?id.replace(PREFIX+'gym:',PREFIX):id);
+  if(group){const steps=parseMixKey(group[3]!);return steps?()=>groupMarkerImage(Number(group[1]),Number(group[2]),steps,gym):undefined;}
   const container=new RegExp(`^${CONTAINER_PREFIX}(REGION|AREA|SECTOR|PLACE):([A-Z_]+):([a-z0-9]+)$`,'u').exec(id);
   if(container){const steps=parseMixKey(container[3]!);return steps?()=>containerMarkerImage(container[1] as ContainerKind,container[2] as never,steps):undefined;}
   return undefined;
@@ -40,7 +59,7 @@ export function groupCounts(count:number,composition:Readonly<Record<MarkerFamil
 export const disciplineRing={radius:13.6,width:3.4} as const;
 /** A count on a white disc ringed by its discipline mix, centred on the group's point like every place marker. A group
  * of opportunities only is drawn as an opportunity group. */
-export function groupMarkerImage(places:number,opportunities:number,steps:Readonly<Record<Discipline,number>>):ImageData{
+export function groupMarkerImage(places:number,opportunities:number,steps:Readonly<Record<Discipline,number>>,gym=false):ImageData{
   const canvas=document.createElement('canvas');canvas.width=canvas.height=MARKER_IMAGE_PIXELS;
   const context=canvas.getContext('2d',{willReadFrequently:true});
   if(!context)throw Error('Browser cannot draw map groups');
@@ -52,9 +71,14 @@ export function groupMarkerImage(places:number,opportunities:number,steps:Readon
   context.beginPath();context.arc(cx,cy,r+0.6,0,Math.PI*2);context.fillStyle='#ffffff';context.fill();context.restore();
   drawDisciplineRing(context,cx,cy,disciplineRing.radius,disciplineRing.width,steps);
   context.beginPath();context.arc(cx,cy,r+0.4,0,Math.PI*2);context.strokeStyle='rgba(31,45,36,.55)';context.lineWidth=0.5;context.stroke();
-  const label=places>999?'999+':String(places);
-  context.fillStyle='#16241b';context.font=`bold ${label.length>3?8:label.length>2?10:12}px sans-serif`;
-  context.fillText(label,cx,cy+0.6,(disciplineRing.radius-disciplineRing.width/2)*2-2);
+  const label=compactCount(places);
+  if(gym) {
+    context.beginPath();context.arc(cx,cy,11.3,0,Math.PI*2);context.fillStyle='#075762';context.fill();
+    context.fillStyle='#ffce58';context.fill(new Path2D('M15 14l4-2 2 3-5 1Z'));
+    context.fillStyle='#ff825d';context.fill(new Path2D('M22 13l3 1-1 3-3-2Z'));
+  }
+  context.fillStyle=gym?'white':'#16241b';context.font=`bold ${label.length>3?8:label.length>2||gym?10:12}px sans-serif`;
+  context.fillText(label,cx,cy+(gym?3:0.6),(disciplineRing.radius-disciplineRing.width/2)*2-2);
   if(opportunities){
     const chip=compactCount(opportunities),width=Math.max(11,chip.length*5+5),height=9,x=cx+r-width+4,y=cy+r-height+3;
     context.beginPath();context.roundRect(x,y,width,height,height/2);context.fillStyle=OPPORTUNITY_COLOR;context.fill();

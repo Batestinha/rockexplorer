@@ -60,24 +60,24 @@ describe('administrative areas (plans/marker-collapse-pipeline.md, step 5)',()=>
       place('lisbon-gym','CLIMBING_FACILITY',-9.15,38.74),place('search','SEARCH_AREA',-8.0,39.5)]);
     const far=buildMapNodesV1(places,4);
     const country=far.find(node=>node.key==='area:country:PT')!;
-    expect(country).toMatchObject({kind:'COUNT_GROUP',area:{level:0,name:'Portugal'},immediateMemberCount:6});
+    expect(country).toMatchObject({kind:'COUNT_GROUP',area:{level:0,name:'Portugal'},immediateMemberCount:5});
     expect(isCountGroup(country)).toBe(true);
     // Search areas are still drawn by the applications themselves (step 2), so they stay out of area groups.
     expect(far.some(node=>node.kind==='PLACE'&&node.placeId==='search')).toBe(true);
     const regional=buildMapNodesV1(places,country.nextExpansionZoom!);
     const keys=regional.filter(node=>node.key.startsWith('area:')).map(node=>node.key).sort();
-    expect(keys).toEqual(['area:region:nuts:PT11','area:region:nuts:PT19','area:region:nuts:PT1A','area:region:nuts:PT1B']);
+    expect(keys).toEqual(['area:gym:region:nuts:PT1A','area:region:nuts:PT11','area:region:nuts:PT19','area:region:nuts:PT1A','area:region:nuts:PT1B']);
     const lisbon=regional.find(node=>node.key==='area:region:nuts:PT1A')!;
-    // Everything collapses, gyms included; the ring keeps the families apart.
-    expect(lisbon.children.map(child=>child.placeId).sort()).toEqual(['cabo','lisbon-gym','sintra']);
-    expect(lisbon.children.find(child=>child.placeId==='lisbon-gym')?.family).toBe('GYM');
+    expect(lisbon.children.map(child=>child.placeId).sort()).toEqual(['cabo','sintra']);
+    expect(regional.find(node=>node.key==='area:gym:region:nuts:PT1A')?.children)
+      .toMatchObject([{placeId:'lisbon-gym',family:'GYM'}]);
     // A region with one place is still its region at this distance.
     expect(regional.find(node=>node.key==='area:region:nuts:PT11')).toMatchObject({immediateMemberCount:1,area:{name:'Norte'}});
     const open=buildMapNodesV1(places,lisbon.nextExpansionZoom!);
     expect(open.some(node=>node.key==='area:region:nuts:PT1A')).toBe(false);
     expect(open.some(node=>node.kind==='PLACE'&&node.placeId==='sintra')).toBe(true);
     const feature=hierarchyFeatures(places,undefined,country.nextExpansionZoom!,appearance).features.find(f=>f.properties?.nodeKey==='area:region:nuts:PT1A')!;
-    expect(feature.properties).toMatchObject({kind:'GROUP',name:'Grande Lisboa',count:3});
+    expect(feature.properties).toMatchObject({kind:'GROUP',name:'Grande Lisboa',count:2});
     expect(buildMapNodesV1([...places].reverse(),4)).toEqual(far);
   });
   it('keeps the areas of a selected place open, and leaves places without areas as they were',async()=>{

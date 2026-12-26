@@ -1,3 +1,4 @@
+import {ObjectIcon} from '@topomare/rockexplorer/ObjectIcon'
 import { browsePath } from './visibility'
 import { ActionMenu, Alert, Button } from '@topomare/ui'
 import { BookOpen, BookPlus, BookmarkPlus, Camera, CircleCheck, CircleSlash, Ellipsis, Footprints, MapPinned, Move, Pencil, PenTool, Plus, Route as PathIcon, Spline, Mountain } from 'lucide-react'
@@ -111,7 +112,7 @@ export function Detail({ ctx, item, showMap }: { ctx: Context; item: Item; showM
     {returnToMap && <Button flat onClick={()=>ctx.navigate('explore',{selected:item.parentId,search:null})}>
       {t('Back to guide map','Voltar ao mapa do guia')}</Button>}
     <div><small>{label(t,kind)}{unlocated(item) && <> · {t('Unlocated','Por localizar')}</>}</small>
-      <h2><Name entry={item} t={t} /> {difficulty && <span className="rx-grade">{difficulty}{marked(item,'grade') && <Mark t={t} />}</span>}</h2>
+      <h2><ObjectIcon kind={item.kind} context="heading" mix={item.details.disciplineMix} lang={ctx.lang}/><Name entry={item} t={t} /> {difficulty && <span className="rx-grade">{difficulty}{marked(item,'grade') && <Mark t={t} />}</span>}</h2>
       {view && view.counts.climbs > 0 && !isClimb(kind) && <small>{t('Problems','Problemas')} {view.counts.problems} · {t('Routes','Vias')} {view.counts.routes}</small>}
     </div>
     <div className="rx-actions">

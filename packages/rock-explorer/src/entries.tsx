@@ -1,15 +1,11 @@
+import {ObjectIcon} from '@topomare/rockexplorer/ObjectIcon'
 import { useState, type ReactNode } from 'react'
 import { Button } from '@topomare/ui'
-import { Building2, ChevronRight, CircleParking, Footprints, HelpCircle, MapPin, Mountain, MountainSnow, Route, Shapes, Trees, Waypoints } from 'lucide-react'
+import { ChevronRight, HelpCircle } from 'lucide-react'
 import type { Context } from '@rock/contract'
 import { ancestors, grade, label, marked, placeUnknown, placeUnknownLabel, unlocated, type Entry, type Item, type Translate } from './records'
 import { givenApproachName } from '@topomare/rockexplorer/climbing/approach-name'
 import { Cover } from './gallery'
-
-const icons: Record<string, typeof Mountain> = {
-  REGION: Trees, AREA: MountainSnow, SECTOR: Mountain, CLIFF: Mountain, BOULDER: Shapes,
-  PROBLEM: Route, ROUTE: Route, PITCH: Waypoints, PARKING: CircleParking, APPROACH: Footprints, CLIMBING_FACILITY: Building2
-}
 
 export function Mark({ t }: { t: Translate }) {
   const hint = t('Unverified','Por confirmar')
@@ -35,7 +31,7 @@ export function Crumbs({ item, ctx }: { item: Item; ctx: Context }) {
   if (!path.length) return null
   return <nav className="rx-crumbs" aria-label={ctx.t('Hierarchy','Hierarquia')}>
     {path.map(part => <button key={part.id} type="button" onClick={() => ctx.navigate('explore', { selected: part.id })}>
-      <Name entry={part} t={ctx.t} />
+      <ObjectIcon kind={part.kind} context="inline" /><Name entry={part} t={ctx.t} />
       {part.id === item.details.climb?.rockId && marked(item, 'climb','rockId') && <Mark t={ctx.t} />}
       <ChevronRight aria-hidden size={14} />
     </button>)}
@@ -47,17 +43,17 @@ export function Row({ entry, ctx, onChoose, active = false, note }: {
 }) {
   const { t } = ctx
   const item = 'details' in entry ? entry : null
-  const Icon = icons[entry.kind] ?? MapPin
+  const icon = (context: "type" | "row") => <ObjectIcon kind={entry.kind} context={context} mix={item?.details.disciplineMix} lang={ctx.lang} />
   const difficulty = item ? grade(item) : entry.grade
   const parent = item && ancestors(item).at(-1)
-  const fallback = entry.printedLabel || <Icon />
+  const fallback = entry.printedLabel || icon('row')
   return <button type="button" className="rx-row" aria-current={active || undefined} onClick={onChoose}>
-    <span className="rx-icon" aria-hidden>
+    <span className="rx-icon">
       {item ? <Cover key={item.id} item={item} fallback={fallback} /> : fallback}
     </span>
     <span className="rx-entry">
       <strong><Name entry={entry} t={t} /></strong>
-      <small>{label(t,entry.kind)}{parent && <> · <Name entry={parent} t={t} />{marked(entry,'climb','rockId') && <Mark t={t} />}</>}
+      <small>{(entry.printedLabel || item) && icon('type')}{label(t,entry.kind)}{parent && <> · <Name entry={parent} t={t} />{marked(entry,'climb','rockId') && <Mark t={t} />}</>}
         {item && !parent && placeUnknown(item) && <> · {placeUnknownLabel(t)}</>}
         {(item ? unlocated(item) : entry.located === false) && <> · {t('Unlocated','Por localizar')}</>}
         {item?.details.approximate && (item.geometry || item.extent) && <> · {t('Approximate','Aproximado')}</>}

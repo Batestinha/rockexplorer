@@ -60,8 +60,7 @@
 .rx-map .rx-map-status { position:absolute; bottom:12px; left:12px; z-index:5; max-width:calc(100% - 84px) }
 .rx-map .rx-area.adw-button { position:absolute; z-index:5; bottom:12px; left:50%; transform:translateX(-50%); box-shadow:var(--adw-card-shadow) }
 /* A marked location: a pin on the map and one line that says where it is and what can be done there. */
-.rx-mark-pin { width:20px; height:26px }
-.rx-mark-pin > span { display:block; width:20px; height:20px; box-sizing:border-box; border-radius:50% 50% 50% 0; transform:rotate(-45deg); background:var(--ui-accent); border:2px solid var(--ui-view-bg,#fff); box-shadow:0 1px 4px rgb(0 0 0 / .45) }
+.rx-mark-pin { width:30px; height:30px; background-size:contain; filter:drop-shadow(0 1px 2px white) }
 .rx-map .rx-mark { position:absolute; z-index:5; left:12px; bottom:12px; max-width:calc(100% - 24px); display:flex; flex-wrap:wrap; align-items:center; gap:2px 6px; padding:4px 6px 4px 10px;
   border-radius:12px; background:var(--adw-card-bg-color,#fff); color:var(--adw-card-fg-color,inherit); box-shadow:var(--adw-card-shadow); font-size:.875rem }
 .rx-map .rx-mark output { font-variant-numeric:tabular-nums }
@@ -307,3 +306,14 @@
 .rx-map-key { display:flex; flex-wrap:wrap; gap:.3rem; padding:.45rem 0 }
 .rx-map-key button { min-width:2.5rem; min-height:2.5rem; border:1px solid currentColor; border-radius:50% }
 .rx-lightbox[data-zoom=true] { overflow:auto; max-height:72dvh; overscroll-behavior:contain }
+
+/* These are record illustrations, independent of the toolkit's action icon size. */
+[data-rock-icon] .rock-object-art > :is(svg,img) {
+  position:absolute; inset:0; display:block; width:100%; height:100%; max-width:none;
+  object-fit:contain; background:none; border-radius:0; margin:0; flex:none;
+}
+.rx-entry small [data-rock-icon], .rx-detail h2 [data-rock-icon], .rx-crumbs [data-rock-icon] {margin-inline-end:.28em}
+.rx-cards .rx-icon > [data-rock-icon] {width:44px!important;height:44px!important}
+
+/* A photo or a printed guide number keeps the lead slot. The type moves next to its label. */
+.rx-row:has(.rx-icon > [data-rock-icon]) .rx-entry small [data-rock-icon] {display:none!important}

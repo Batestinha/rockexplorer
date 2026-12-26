@@ -42,14 +42,14 @@ describe('discipline mix (user, 2026-11-12)',()=>{
     for(const rows of [[region],[region,place('b1','BOULDER','region')]]){
       expect(disciplineMixes(rows).get('region')).toEqual(mix);
       expect(hierarchyFeatures(rows,undefined,10,()=>({priority:1,color:'#000',iconId:'app'})).features[0]?.properties?.iconId)
-        .toBe('rockexplorer-container:REGION:DEVELOPMENT_ADVANCED:'+mixKey(mix));
+        .toBe('rock-art:REGION:DEVELOPMENT_ADVANCED:identity:'+mixKey(mix));
     }
     expect(disciplineMixes([place('parent','AREA',null),{...region,parentPlaceId:'parent'}]).get('parent')).toEqual(mix);
   });
   it('draws regions, areas and sectors with their discipline ring',()=>{
     const places=[place('sector','SECTOR',null),place('b1','BOULDER','sector'),place('cliff','CLIFF','sector',{protectionStyle:'SPORT'})];
     const feature=hierarchyFeatures(places,undefined,10,()=>({priority:1,color:'#000',iconId:'app-icon'})).features[0]!;
-    expect(feature.properties?.iconId).toBe('rockexplorer-container:SECTOR:DEVELOPMENT_ADVANCED:b0s12t0u12');
+    expect(feature.properties?.iconId).toBe('rock-art:SECTOR:DEVELOPMENT_ADVANCED:identity:b0s12t0u12');
     expect(groupImageFactory(feature.properties!.iconId)).toBeTypeOf('function');
     expect(groupImageFactory('rockdev-marker-BOULDER-DEVELOPMENT_STARTED')).toBeUndefined();
   });

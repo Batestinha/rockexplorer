@@ -4,7 +4,8 @@ import type {Context,WaitingPlace} from '@rock/contract'
 import {collisionPartitions} from '@topomare/rockexplorer/map/marker-collapse'
 import {groupMarkerImage} from '@topomare/rockexplorer/map/group-artwork'
 import {containerMarkerImage,mapMarkerImageId,markerImage,placeMarkerKey} from '@topomare/rockexplorer/map/presentation-registry'
-import {loadPlaceArtwork} from '@topomare/rockexplorer/map/place-artwork'
+import {markerDetail} from '@topomare/rockexplorer/map/marker-sizes'
+import {markerDisplaySize,loadPlaceArtwork} from '@topomare/rockexplorer/map/place-artwork'
 import {pinGroups} from './positions'
 import {picture} from './pin-pictures'
 
@@ -15,14 +16,15 @@ import {picture} from './pin-pictures'
  */
 const STAGE='DEVELOPMENT_STARTED',none={BOULDERING:0,SPORT:0,TRAD:0,UNKNOWN:0}
 type Pin=WaitingPlace&{display:[number,number]}
-function placePicture(place:WaitingPlace):{id:string;url:string}{
+function placePicture(place:WaitingPlace,zoom:number):{id:string;url:string}{
+  const detail=markerDetail(zoom)
   if(place.kind==='REGION'||place.kind==='AREA'||place.kind==='SECTOR'){
     const kind=place.kind,id='rx-waiting:'+kind
-    return {id,url:picture(id,()=>containerMarkerImage(kind,STAGE,none))}
+    return {id,url:picture(id+':'+detail,()=>containerMarkerImage(kind,STAGE,none,detail))}
   }
-  const kind=place.kind==='CLIFF'||place.kind==='SEARCH_AREA'?place.kind:'BOULDER'
+  const kind=place.kind==='CLIFF'||place.kind==='CLIMBING_FACILITY'||place.kind==='SEARCH_AREA'?place.kind:'BOULDER'
   const key=placeMarkerKey({kind}),id=mapMarkerImageId(key,STAGE)
-  return {id,url:picture(id,()=>markerImage(key,STAGE))}
+  return {id,url:picture(id+':'+detail,()=>markerImage(key,STAGE,detail))}
 }
 
 export function WaitingPlaces({ctx,map,active}:{ctx:Context;map:LibreMap|null;active:boolean}){
@@ -46,15 +48,16 @@ export function WaitingPlaces({ctx,map,active}:{ctx:Context;map:LibreMap|null;ac
       clear()
       const zoom=map.getZoom(),view=map.getBounds(),limit=map.getMaxZoom()
       const pins:Pin[]=places.map(place=>({...place,display:place.point}))
-      for(const group of pinGroups(pins,zoom,collisionPartitions,Math.floor(limit))){
+      for(const group of pinGroups(pins,zoom,collisionPartitions,Math.floor(limit),z=>markerDisplaySize(z)+4)){
         if(!view.contains(group.point))continue
         const [pin]=group.pins,many=group.pins.length>1
         const el=document.createElement('button')
         el.type='button'
         el.className='rx-waiting-place'
         const shown=many?{id:'rx-waiting-group:'+group.pins.length,url:picture('rx-waiting-group:'+group.pins.length,()=>groupMarkerImage(group.pins.length,0,none))}
-          :placePicture(pin!)
+          :placePicture(pin!,zoom)
         el.style.backgroundImage='url('+shown.url+')'
+        el.style.backgroundSize=Math.max(many?40:0,markerDisplaySize(zoom))+'px'
         el.dataset.marker=shown.id
         el.dataset.kind=many?'GROUP':pin!.kind
         // Anything refused among them is what the person has to see first.

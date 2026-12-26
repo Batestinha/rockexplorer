@@ -1,3 +1,4 @@
+import {footprintAt} from './marker-sizes.js';
 import type {HierarchyPlace,MapNodeV1} from './hierarchy.js';
 import {administrativeOpenZoom,countryOpenZoom,type AdministrativeAreaRef,type AdministrativeAssignment} from './administrative-areas.js';
 import {containerZoomSteps,type ContainerScreen} from './container-zoom.js';
@@ -10,8 +11,7 @@ export const MARKER_FAMILIES:readonly MarkerFamily[]=['PLACE','GYM','SEARCH_AREA
 /** Ring colours of a group marker, matching the markers themselves: green places, teal gyms, slate search areas (the
  * magnifying glass) and amber opportunities (their outline; plans/marker-language.md). */
 export const MARKER_FAMILY_COLORS:Readonly<Record<MarkerFamily,string>>={PLACE:'#2f6b3a',GYM:'#0f7f86',SEARCH_AREA:'#334155',CANDIDATE:'#e8930c'};
-/** A marker's on-screen size in CSS pixels, equal to what is drawn (place-artwork MARKER_SIZE, opportunities at 75%):
- * two markers group when their footprints overlap. */
+/** Maximum footprints for administrative fit. Local collisions use the interpolated sizes at each zoom. */
 export const MARKER_FOOTPRINT_PIXELS:Readonly<Record<MarkerFamily,number>>={PLACE:44,GYM:44,SEARCH_AREA:44,CANDIDATE:33};
 /** Which member is a group's face: a real place before a gym, a gym before discovery context. A candidate is
  * never the face of a group that holds a real place. */
@@ -77,8 +77,8 @@ export function collapseOverlappingNodes(nodes:readonly MapNodeV1[],places:Reado
   }
   if(members.length<2)return [...nodes];
   const level=Math.max(0,Math.min(MAX_ZOOM,zoom)),grouped=new Set<string>(),out:MapNodeV1[]=[];
-  const at=(m:Member)=>({point:m.node.point,footprint:MARKER_FOOTPRINT_PIXELS[m.family]}),joins=(a:Member,b:Member)=>groupsWith(a.family,b.family);
-  for(const partition of collisionPartitions(members,level,at,joins)){
+  const at=(z:number)=>(m:Member)=>({point:m.node.point,footprint:footprintAt(z)*(m.place.veryRough?1.52:m.place.sketch?1.12:1)}),joins=(a:Member,b:Member)=>groupsWith(a.family,b.family);
+  for(const partition of collisionPartitions(members,level,at(level),joins)){
     if(partition.length<2)continue;
     partition.sort((a,b)=>a.node.key.localeCompare(b.node.key));
     for(const m of partition)grouped.add(m.node.key);
@@ -90,7 +90,7 @@ export function collapseOverlappingNodes(nodes:readonly MapNodeV1[],places:Reado
     const longitude=unwrapped.reduce((sum,p)=>sum+p[0],0)/partition.length;
     let split:number|null=null;
     if(unwrapped.some(p=>p[0]!==unwrapped[0]![0]||p[1]!==unwrapped[0]![1]))for(let next=Math.floor(level)+1;next<=MAX_ZOOM;next++){
-      if(collisionPartitions(partition,next,at,joins).length>1){split=next;break;}
+      if(collisionPartitions(partition,next,at(next),joins).length>1){split=next;break;}
     }
     const opening=partition.map(m=>m.node.nextExpansionZoom).filter((z):z is number=>z!==null&&z>level);
     const candidates=[...(split===null?[]:[split]),...opening];
@@ -186,14 +186,15 @@ export function collapseAdministrativeAreas(nodes:readonly MapNodeV1[],places:Re
   const areas=new Map<string,{area:AdministrativeAreaRef;members:Member[]}>();
   for(const member of members){
     const area=opening.collapsedInto(member.place.administrative);if(!area)continue;
-    const entry=areas.get(area.id)??{area,members:[]};entry.members.push(member);areas.set(area.id,entry);
+    const key=member.family==='GYM'?'gym:'+area.id:area.id;
+    const entry=areas.get(key)??{area,members:[]};entry.members.push(member);areas.set(key,entry);
   }
   const grouped=new Set<string>(),out:MapNodeV1[]=[];
-  for(const entry of areas.values()){
+  for(const [key,entry] of areas){
     for(const member of entry.members)grouped.add(member.node.key);
     const sorted=[...entry.members].sort((a,b)=>a.node.key.localeCompare(b.node.key));
     const [w,s,e,n]=entry.area.openBounds;
-    out.push({kind:'COUNT_GROUP',key:`area:${entry.area.id}`,point:entry.area.label,bounds:[[w,s],[e,n]],
+    out.push({kind:'COUNT_GROUP',key:`area:${key}`,point:entry.area.label,bounds:[[w,s],[e,n]],
       immediateMemberCount:sorted.length,underlyingPlaceCount:sorted.reduce((sum,m)=>sum+m.node.underlyingPlaceCount,0),
       children:sorted.map(m=>({key:m.node.key,placeId:m.node.placeId,name:m.place.name,kind:m.place.kind,point:m.node.point,
         underlyingPlaceCount:m.node.underlyingPlaceCount,family:m.family})),
@@ -248,9 +249,9 @@ export function discoveryNodes(items:readonly DiscoveryItem[],zoom:number,option
     count:options.areaTotals?.get(key)??entry.items.reduce((sum,item)=>sum+item.weight,0),bounds:[[w,s],[e,n]],
     itemKeys:entry.items.map(item=>item.key).sort(),nextExpansionZoom:options.screen?opening.opensAt(entry.area):opensNode(opening.opensAt(entry.area),level),
     area:{id:entry.area.id,level:entry.area.level,name:entry.area.name}});}
-  const footprint=(item:DiscoveryItem)=>item.family==='CANDIDATE'&&item.weight<=1&&!item.aggregate?MARKER_FOOTPRINT_PIXELS.CANDIDATE:MARKER_FOOTPRINT_PIXELS.SEARCH_AREA;
-  const at=(item:DiscoveryItem)=>({point:item.point,footprint:footprint(item)}),joins=(a:DiscoveryItem,b:DiscoveryItem)=>groupsWith(a.family,b.family);
-  for(const partition of collisionPartitions(loose,level,at,joins)){
+
+  const at=(z:number)=>(item:DiscoveryItem)=>({point:item.point,footprint:footprintAt(z,item.family==='CANDIDATE',item.weight>1||!!item.aggregate)}),joins=(a:DiscoveryItem,b:DiscoveryItem)=>groupsWith(a.family,b.family);
+  for(const partition of collisionPartitions(loose,level,at(level),joins)){
     partition.sort((a,b)=>a.key.localeCompare(b.key));
     const first=partition[0]!,weight=partition.reduce((sum,item)=>sum+item.weight,0);
     if(partition.length===1&&first.weight<=1&&!first.aggregate){out.push({key:first.key,family:first.family,kind:'SINGLE',point:first.point,offset:[0,0],count:1,
@@ -261,7 +262,7 @@ export function discoveryNodes(items:readonly DiscoveryItem[],zoom:number,option
     const latitude=unwrapped.reduce((sum,p,i)=>sum+p[1]*partition[i]!.weight,0)/weight;
     let split:number|null=null;
     if(partition.length>1&&unwrapped.some(p=>p[0]!==unwrapped[0]![0]||p[1]!==unwrapped[0]![1]))for(let next=Math.floor(level)+1;next<=MAX_ZOOM;next++){
-      if(collisionPartitions(partition,next,at,joins).length>1){split=next;break;}
+      if(collisionPartitions(partition,next,at(next),joins).length>1){split=next;break;}
     }
     // An aggregate always has more to show one zoom closer: the server's cells shrink with the zoom.
     if(split===null&&level<MAX_ZOOM&&partition.some(item=>item.weight>1||item.aggregate))split=Math.min(MAX_ZOOM,Math.floor(level)+1);

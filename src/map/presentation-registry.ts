@@ -1,3 +1,5 @@
+import {hierarchyArt} from './pictograms.js';
+import type {MarkerDetail} from './marker-sizes.js';
 import { drawDisciplineRing, type Discipline } from "./discipline-mix.js";
 import { MARKER_IMAGE_PIXELS, MARKER_IMAGE_SCALE, OPPORTUNITY_BADGE, OPPORTUNITY_COLOR, candidateArtwork, drawStageBadge, markerGeometry, parkingMarkerImage, placeArtwork, placeArtworkKeys, placeArtworkPresentation, placeMarkerImage, type PlaceArtworkKey } from "./place-artwork.js";
 import type {
@@ -88,7 +90,7 @@ export const trailPresentation: Record<TrailClass, {
 export const restrictedAccess = new Set<TrailAccessClass>(["PRIVATE", "PROHIBITED"]);
 export const RESTRICTED_TRAIL_CASING = "#9d1c1c";
 
-/** Saved places draw containers as lettered discs and physical places and
+/** Saved places draw containers as pictograms and physical places and
  * search areas with their artwork. PARKING is the parking pin, the same artwork
  * the legend shows; it carries no lifecycle badge. */
 export type MapMarkerKey = "REGION" | "AREA" | "SECTOR" | "PLACE" | "PARKING" | PlaceArtworkKey;
@@ -103,22 +105,22 @@ export function mapMarkerImageId(kind: MapMarkerKey, lifecycle: PlaceLifecycle):
   return `rockdev-marker-${kind}-${lifecycle}`;
 }
 
-/** A container's lettered disc, centred on its point, inside the ring of its discipline mix. */
+/** A container's pictogram, centred on its point, inside the ring of its discipline mix. */
 export const containerDisc={r:11.4,fill:"#315c3a",ring:{radius:13.6,width:3.4}} as const;
 export type ContainerKind = "REGION" | "AREA" | "SECTOR" | "PLACE";
-export function markerImage(kind: MapMarkerKey, lifecycle: PlaceLifecycle): ImageData {
+export function markerImage(kind: MapMarkerKey, lifecycle: PlaceLifecycle, detail:MarkerDetail='full'): ImageData {
   if (kind === "PARKING") return parkingMarkerImage();
   const presentation = lifecyclePresentation[lifecycle] ?? lifecyclePresentation.DEVELOPMENT_STARTED;
   const badge = { color: presentation.color, glyph: presentation.glyph, ink: "#ffffff" };
   if (kind !== "REGION" && kind !== "AREA" && kind !== "SECTOR" && kind !== "PLACE")
-    return placeArtworkPresentation[kind].role === "SEARCH" ? placeMarkerImage(kind, undefined, lifecycle === "BUSTED" ? "SEARCHED" : "OPEN") : placeMarkerImage(kind, badge);
-  return containerMarkerImage(kind, lifecycle);
+    return placeArtworkPresentation[kind].role === "SEARCH" ? placeMarkerImage(kind, undefined, lifecycle === "BUSTED" ? "SEARCHED" : "OPEN") : placeMarkerImage(kind, badge, 'OPEN', false, detail);
+  return containerMarkerImage(kind, lifecycle, undefined, detail);
 }
 /**
- * A region, area or sector: its letter on a dark disc, its lifecycle badge, and around it the ring of what it holds by
+ * A region, area or sector: its pictogram on a dark disc, its lifecycle badge, and around it the ring of what it holds by
  * discipline (user, 2026-11-12: bouldering light blue, sport red, trad purple). With no steps the rim is plain white.
  */
-export function containerMarkerImage(kind: ContainerKind, lifecycle: PlaceLifecycle, steps?: Readonly<Record<Discipline, number>>): ImageData {
+export function containerMarkerImage(kind: ContainerKind, lifecycle: PlaceLifecycle, steps?: Readonly<Record<Discipline, number>>, detail:MarkerDetail='full'): ImageData {
   const presentation = lifecyclePresentation[lifecycle] ?? lifecyclePresentation.DEVELOPMENT_STARTED;
   const badge = { color: presentation.color, glyph: presentation.glyph, ink: "#ffffff" };
   const size = MARKER_IMAGE_PIXELS, { cx, cy } = markerGeometry.centre, { ring } = containerDisc;
@@ -132,23 +134,26 @@ export function containerMarkerImage(kind: ContainerKind, lifecycle: PlaceLifecy
   context.save(); context.shadowColor = "rgba(16,42,67,.4)"; context.shadowBlur = 2; context.shadowOffsetY = .8;
   context.beginPath(); context.arc(cx, cy, ring.radius + ring.width / 2 + 0.6, 0, Math.PI * 2); context.fillStyle = "#ffffff"; context.fill();
   context.restore();
-  if (steps) drawDisciplineRing(context, cx, cy, ring.radius, ring.width, steps);
   context.beginPath();
   context.arc(cx, cy, containerDisc.r, 0, Math.PI * 2);
-  context.fillStyle = containerDisc.fill;
+  const art=hierarchyArt[kind];
+  context.fillStyle = art.fill;
   context.fill();
   context.fillStyle = "#ffffff";
-  context.textAlign = "center";
-  context.textBaseline = "middle";
-  context.font = "bold 13px sans-serif";
-  context.fillText(placeKindPresentation[kind].badge, cx, cy + 0.5);
-  drawStageBadge(context, badge, containerBadge);
+  context.save();
+  context.translate(10,10);
+  context.scale(20/24,20/24);
+  context.fill(new Path2D(art.path), "evenodd");
+  context.restore();
+  if (detail!=="identity") drawStageBadge(context, badge, containerBadge);
+  // Paint the ring last so a badge can never hide a minority discipline.
+  if (steps) drawDisciplineRing(context, cx, cy, ring.radius, ring.width, steps);
   const image = context.getImageData(0, 0, size, size);
   // Always return a distinct buffer; MapLibre may retain and mutate its view.
   return new ImageData(new Uint8ClampedArray(image.data), size, size);
 }
 /** The lifecycle badge on a container's disc: at its rim, lower right. */
-export const containerBadge={cx:29.5,cy:29.5,r:5} as const;
+export const containerBadge={cx:32.7,cy:32.7,r:4.9} as const;
 
 export const mapOverlayPresentation = {
   selectedHalo: { label: "Selected item", color: "#102a43" },

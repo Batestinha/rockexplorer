@@ -1,17 +1,23 @@
+import {ObjectIcon} from '@topomare/rockexplorer/ObjectIcon'
 import { DisplayPositions } from './DisplayPositions'
 import { WaitingPlaces } from './WaitingPlaces'
 import { browsePath } from './visibility'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { AdwaitaStatusPage, Alert, Button, LoadingIndicator } from '@topomare/ui'
-import { Compass, Copy, Focus, List, MapPin, MapPinOff, Search, X } from 'lucide-react'
+import { AdwaitaStatusPage, Alert, Button, DialogPanel, LoadingIndicator } from '@topomare/ui'
+import {flagSvg} from '@topomare/rockexplorer/map/pictograms'
+import {artworkUrl} from '@topomare/rockexplorer/map/place-artwork'
+import { Compass, Copy, Focus, List, MapPinOff, Search, X } from 'lucide-react'
 import { Marker, type Map as LibreMap, type StyleSpecification } from 'maplibre-gl'
 import type { Context } from '@rock/contract'
 import { ExplorerPanelHost, ExplorerProvider } from '@topomare/rockexplorer'
 import { ExplorerMap as CatalogMap, mapText, readAppearance, missingAncestorIds, withMatchedAncestors, type ExplorerItemV1, type MapManifest } from '@rock/map'
-import { useRead, type Item, type PageData } from './records'
+import { label, useRead, type Item, type PageData } from './records'
 import { LayerDialog, type LayerSelection } from './layers'
-import { ExplorationControls, ExplorationLayers, explorationHit, openSearchAreaGroup } from './exploration'
+import { leadTitle } from './leads'
+import { type Choice, ExplorationControls, ExplorationLayers, explorationHit, openSearchAreaGroup } from './exploration'
 import { available, overlayChoices, cameraScope, openingCamera, extent, extendMapStyle, tileChoices, type Manifest } from './cartography'
+
+const flagUrl=artworkUrl(flagSvg)
 
 interface MapProps {
   ctx: Context
@@ -125,18 +131,23 @@ export default function ExplorerMap({ ctx, query, selected, active, choose, focu
     }
   }, [map, active, relief, layers.terrain, augmentStyle])
   const showList = () => navigate('explore', { view: 'list', selected: null })
-  // A drawing in progress takes the tap first. Otherwise a search area or a lead under it opens as what it is: ground
-  // being explored, with its own tool, before the map looks for a place beneath.
+  const [choices,setChoices]=useState<Choice[]>([])
+  useEffect(()=>setChoices([]),[scope,active,pointConsumer])
+  const openChoice=useCallback((hit:Choice)=>{
+    setChoices([])
+    if(hit.kind==='place')navigate('explore',{selected:hit.id,search:null})
+    else if(hit.kind==='area')navigate('area',{selected:hit.id,draw:null,at:null,lead:null,search:null})
+    else navigate('lead',{lead:hit.id,selected:null,at:null,draw:null,search:null,reported:null})
+  },[navigate])
   const consume = useCallback((point: [number, number], detail: { point: { x: number; y: number } }) => {
-    if (pointConsumer) return pointConsumer(point, detail)
-    const hit = map && explorationHit(map, detail.point)
-    if (!hit) return false
-    if (hit.kind === 'cluster') map.easeTo({ center: point, zoom: Math.min(18, map.getZoom() + 2) })
-    else if (hit.kind === 'group') { if (!openSearchAreaGroup(map, hit) && hit.first) navigate('area', { selected: hit.first, draw: null, at: null, lead: null, search: null }) }
-    else if (hit.kind === 'area') navigate('area', { selected: hit.id, draw: null, at: null, lead: null, search: null })
-    else navigate('lead', { lead: hit.id, selected: null, at: null, draw: null, search: null, reported: null })
+    if(pointConsumer)return pointConsumer(point,detail)
+    const hit=map&&explorationHit(map,detail.point)
+    if(!hit)return false
+    if(hit.group&&openSearchAreaGroup(map,hit.group))return true
+    if(hit.choices.length===1)openChoice(hit.choices[0]!)
+    else setChoices(hit.choices)
     return true
-  }, [pointConsumer, map, navigate])
+  },[pointConsumer,map,openChoice])
   const mayCreate = ctx.development && ctx.access.actions.includes('rockdev.location.create')
   // An empty map location is a selection too: its actions open tools at that point.
   const contextActions = useCallback((coordinate: [number, number]) => {
@@ -163,9 +174,8 @@ export default function ExplorerMap({ ctx, query, selected, active, choose, focu
     element.className = 'rx-mark-pin'
     element.setAttribute('role', 'img')
     element.setAttribute('aria-label', t('Marked location','Localização marcada'))
-    // The map positions this element with its own transform, so the pin's shape is drawn by a child.
-    element.append(document.createElement('span'))
-    const marker = new Marker({ element, anchor: 'bottom' }).setLngLat(mark).addTo(map)
+    element.style.backgroundImage = 'url(' + flagUrl + ')'
+    const marker = new Marker({ element, anchor: 'bottom', offset: [9, 2] }).setLngLat(mark).addTo(map)
     setCopied(false)
     return () => { marker.remove() }
   }, [map, mark, t])
@@ -180,7 +190,16 @@ export default function ExplorerMap({ ctx, query, selected, active, choose, focu
     : places.data && places.data.total > items.length ? t('Only the first results are mapped','Só os primeiros resultados estão no mapa')
     : global && places.data && !extent(items) ? t('No mapped results','Sem resultados no mapa') : null
   return <section className="rx-map rockexplorer-workspace" aria-label={t('Map','Mapa')}>
-    <DisplayPositions ctx={ctx} map={map??null} scope={scope+JSON.stringify([ctx.access.actions,ctx.access.development])} active={Boolean(active && catalog && !global && !manifest.data?.offlinePack)} hiddenKinds={appearance.hiddenKinds} hiddenStages={appearance.hiddenStages} />
+    {choices.length>0&&<DialogPanel open unmountOnClose title={t('Choose an object','Escolha um objeto')} onDismiss={()=>setChoices([])}>
+      <div className="rx-group">{choices.map(hit=><button type="button" className="rx-row" key={hit.kind+':'+hit.id} onClick={()=>openChoice(hit)}>
+        <ObjectIcon kind={hit.kind==='place'?hit.target:hit.kind==='lead'?'LEAD':'SEARCH_AREA'} target={hit.target}
+          areaType={hit.areaType} mix={hit.mix} lang={ctx.lang} busted={hit.busted}/>
+        <span className="rx-entry">{hit.name||(hit.kind!=='lead'?t('Unnamed','Sem nome'):leadTitle({label:null,scope:hit.areaType?'AREA':'OBJECT',target:hit.target==='CLIFF'?'CLIFF':'BOULDER',areaType:hit.areaType??null},t))}
+          <small>{hit.kind==='lead'?t('Lead','Pista'):hit.kind==='area'?t('Search area','Área de procura'):label(t,hit.target)}{!hit.name && ' · '+hit.id.slice(-6)}</small>
+        </span>
+      </button>)}</div>
+    </DialogPanel>}
+    <DisplayPositions choose={setChoices} ctx={ctx} map={map??null} scope={scope+JSON.stringify([ctx.access.actions,ctx.access.development])} active={Boolean(active && catalog && !global && !manifest.data?.offlinePack)} hiddenKinds={appearance.hiddenKinds} hiddenStages={appearance.hiddenStages} />
     <WaitingPlaces ctx={ctx} map={map??null} active={Boolean(active && catalog)} />
     {catalog && tile ? <ExplorerProvider kitControls locale={ctx.lang} t={mapText}>
       <CatalogMap key={scope} active={active} accessActive={['PARKING','APPROACH'].includes(selected?.kind ?? '')} manifest={catalog} offline={Boolean(manifest.data?.offlinePack)}
@@ -217,7 +236,7 @@ export default function ExplorerMap({ ctx, query, selected, active, choose, focu
       <ExplorerPanelHost open={inspection} onClose={()=>dismiss(n=>n+1)} />
     </ExplorerProvider> : <LoadingIndicator label={t('Loading map…','A carregar o mapa…')} />}
     {mark && <div className="rx-mark" data-mark={markParam} role="group" aria-label={t('Marked location','Localização marcada')}>
-      <MapPin size={16} aria-hidden />
+      <ObjectIcon kind="MARK" context="inline"/>
       <output>{mark[1].toFixed(5)}, {mark[0].toFixed(5)}</output>
       <Button flat size="small" icon={<Focus size={16}/>} aria-label={t('Show the mark','Mostrar a marca')} onClick={() => map?.easeTo({ center: mark, zoom: Math.max(map.getZoom(), 15) })} />
       <Button flat size="small" icon={<Copy size={16}/>} aria-label={t('Copy coordinates','Copiar coordenadas')} onClick={() => {

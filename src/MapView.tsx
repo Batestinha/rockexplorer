@@ -213,19 +213,19 @@ export function MapView(props:MapViewProps){
           const p=latest.current;
           if(p.onNodeSelect)p.onNodeSelect(node);
           else {
-            const names=new Map((p.hierarchyPlaces??[]).map(place=>[place.placeId,place.nameVerification]));
+            const members=new Map((p.hierarchyPlaces??[]).map(place=>[place.placeId,place]));
             const children=node.children.map(child=>{
-              const mark=names.get(child.placeId);
+              const member=members.get(child.placeId), mark=member?.nameVerification;
               return {id:child.placeId,name:child.name,key:child.key,kind:'PLACE' as const,objectType:child.kind,
                 geometry:{type:'Point' as const,coordinates:child.point},marker:true,
-                ...(mark?{properties:{unverified:true,nameUnverifiedReason:mark.reason,nameUnverifiedNote:mark.note}}:{})};
+                properties:{disciplineMix:member?.disciplineMix,...(mark?{unverified:true,nameUnverifiedReason:mark.reason,nameUnverifiedNote:mark.note}:{})}};
             });
             if(p.onMapHits)p.onMapHits(collectMapHits(children,{coordinate:node.point,zoom:instance.getZoom()}));
             else setOverlap(children);
           }
         },latest.current.hierarchyExpansion,latest.current.hierarchyOptions,latest.current.bottomInset))return;
         if(latest.current.onMapHits){
-          const features=instance.queryRenderedFeatures([[event.point.x-3,event.point.y-3],[event.point.x+3,event.point.y+3]]),hits:MapHit[]=[];
+          const features=instance.queryRenderedFeatures([[event.point.x-6,event.point.y-6],[event.point.x+6,event.point.y+6]]),hits:MapHit[]=[];
           for(const feature of features.slice(0,2000)){
             if(feature.source==='rockdev-places'&&feature.properties?.id){const p=feature.properties,id=String(p.id);
               hits.push({key:'place:'+id,id,name:String(p.name),kind:p.kind==='PARKING'?'PARKING':p.kind==='APPROACH'?'APPROACH':'PLACE',objectType:String(p.kind),geometry:feature.geometry,marker:feature.geometry.type==='Point',properties:p});

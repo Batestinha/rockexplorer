@@ -1,9 +1,10 @@
+import {ObjectIcon} from '@topomare/rockexplorer/ObjectIcon'
 // Leads as a list, beside the places: the same leads the map draws, narrowed by the same switches and filters, in an
 // order the reader chooses. The default order weighs climbing potential by how much is known; every other order puts
 // what it cannot measure last. Nothing is invented for a value nobody measured: it reads as unknown.
 import { useEffect, useMemo, useState } from 'react'
 import { AdwaitaStatusPage, Button, LoadingIndicator } from '@topomare/ui'
-import { ChevronRight, Mountain, Radar, SearchX } from 'lucide-react'
+import { ChevronRight, SearchX } from 'lucide-react'
 import type { Context } from '@rock/contract'
 import { leadFilterCount, leadQuery, useExplorationSettings, writeExploration, type ExplorationSettings, type LeadSort, type LeadSummary } from './exploration'
 import { useRead } from './records'
@@ -69,7 +70,7 @@ function Page({ ctx, path, sort, more, last }: { ctx: Context; path: string; sor
       {leads.map(lead => <li key={lead.id}>
         <button type="button" className="rx-row" data-lead={lead.id} aria-current={open === lead.id || undefined}
           onClick={() => navigate('lead', { lead: lead.id, selected: null, at: null, reported: null })}>
-          <span className="rx-icon" aria-hidden>{lead.scope === 'AREA' ? <Radar /> : <Mountain />}</span>
+          <span className="rx-icon" aria-hidden><ObjectIcon kind="LEAD" target={lead.target} areaType={lead.scope === 'AREA' ? lead.areaType ?? 'UNCLASSIFIED' : null} busted={lead.resolution === 'BUSTED'} /></span>
           <span className="rx-entry"><strong>{leadTitle(lead, t)}</strong><small>{facts(lead, t, lang)}</small></span>
           <strong className="rx-grade" data-measure>{measure(lead, sort, t, lang)}</strong>
           <ChevronRight className="rx-next" aria-hidden size={16} />

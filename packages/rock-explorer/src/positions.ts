@@ -105,13 +105,13 @@ export function displayPins(places:Place[]):DisplayPin[]{
 export const PIN_FOOTPRINT_PIXELS=48
 export type PinPartition=<T>(items:readonly T[],zoom:number,at:(item:T)=>{point:Point;footprint:number})=>T[][]
 export interface PinGroup<T extends {id:string;display:Point}=DisplayPin> {key:string;point:Point;pins:T[];splitZoom:number|null}
-export function pinGroups<T extends {id:string;display:Point}>(pins:readonly T[],zoom:number,partition:PinPartition,maximumZoom=22):PinGroup<T>[]{
-  const at=(pin:T)=>({point:pin.display,footprint:PIN_FOOTPRINT_PIXELS})
-  return partition(pins,zoom,at).map(members=>{
+export function pinGroups<T extends {id:string;display:Point}>(pins:readonly T[],zoom:number,partition:PinPartition,maximumZoom=22,sizeAt:(z:number)=>number=()=>PIN_FOOTPRINT_PIXELS):PinGroup<T>[]{
+  const at=(z:number)=>(pin:T)=>({point:pin.display,footprint:sizeAt(z)})
+  return partition(pins,zoom,at(zoom)).map(members=>{
     const sorted=[...members].sort((a,b)=>a.id<b.id?-1:a.id>b.id?1:0),first=sorted[0]!
     if(sorted.length===1)return {key:first.id,point:first.display,pins:sorted,splitZoom:null}
     let splitZoom:number|null=null
-    for(let next=Math.floor(zoom)+1;next<=maximumZoom;next++)if(partition(sorted,next,at).length>1){splitZoom=next;break}
+    for(let next=Math.floor(zoom)+1;next<=maximumZoom;next++)if(partition(sorted,next,at(next)).length>1){splitZoom=next;break}
     return {key:'group:'+first.id+':'+sorted.length,pins:sorted,splitZoom,
       point:[sorted.reduce((sum,pin)=>sum+pin.display[0],0)/sorted.length,sorted.reduce((sum,pin)=>sum+pin.display[1],0)/sorted.length] as Point}
   }).sort((a,b)=>a.key<b.key?-1:a.key>b.key?1:0)

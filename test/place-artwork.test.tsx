@@ -1,3 +1,5 @@
+import {ObjectIcon} from '../src/ObjectIcon.js';
+import {detailedImageId} from '../src/map/group-artwork.js';
 import {LEGEND_SYMBOL_SIZE,markerDisplaySize} from '../src/map/place-artwork.js';
 import {describe,expect,it} from 'vitest';
 import {placeArtworkModule} from '../scripts/build-place-artwork.mjs';
@@ -74,8 +76,24 @@ describe('place artwork',()=>{
   it('keeps the generated text module in step with the artwork files',async()=>{
     expect(await readFile(path.resolve(import.meta.dirname,'../src/map/place-artwork-svg.ts'),'utf8')).toBe(await placeArtworkModule());
   });
- it('keeps map and legend artwork equally legible at every zoom',()=>{
-  for(let zoom=0;zoom<=24;zoom++)expect(markerDisplaySize(zoom)).toBe(LEGEND_SYMBOL_SIZE);
-  expect(markerDisplaySize(18,true)).toBe(Math.round(LEGEND_SYMBOL_SIZE*1.2));
- });
+  it('scales the map progressively and keeps selected icons prominent',()=>{
+    expect([0,8,10,13,14,15,22].map(z=>markerDisplaySize(z))).toEqual([32,32,36,40,42,44,44]);
+    expect(markerDisplaySize(18,true)).toBeCloseTo(LEGEND_SYMBOL_SIZE*1.2);
+  });
+  it('retains the smallest shares on both map and panel icons at every size',()=>{
+    const mix={BOULDERING:999,SPORT:1,TRAD:1,UNKNOWN:1};
+    for(const [zoom,detail] of [[8,'identity'],[13,'stage'],[15,'full']] as const){
+      const id=detailedImageId('SECTOR','DEVELOPMENT_ADVANCED',zoom,false,mix);
+      expect(id).toBe('rock-art:SECTOR:DEVELOPMENT_ADVANCED:'+detail+':b21s1t1u1');
+      expect(groupImageFactory(id)).toBeTypeOf('function');
+    }
+    for(const kind of ['REGION','AREA','SECTOR','BOULDER','CLIFF','CLIMBING_FACILITY']){
+      const html=renderToStaticMarkup(<ObjectIcon kind={kind} context="inline" mix={mix}/>);
+      expect(html).toContain('data-mix="21/1/1/1"');
+      expect(html).toContain('Bouldering 999, Sport 1, Trad 1, Protection unknown 1');
+      expect(renderToStaticMarkup(<ObjectIcon kind={kind}/>)).not.toContain('data-mix');
+    }
+    expect(renderToStaticMarkup(<ObjectIcon kind="LEAD" mix={mix}/>)).not.toContain('data-mix');
+    expect(renderToStaticMarkup(<ObjectIcon kind="SECTOR" mix={{...mix,SPORT:-1}}/>)).not.toContain('data-mix');
+  });
 });

@@ -3,9 +3,10 @@ import {Marker,type Map as LibreMap} from 'maplibre-gl'
 import type {Context} from '@rock/contract'
 import {collisionPartitions} from '@topomare/rockexplorer/map/marker-collapse'
 import {disciplineMixes,mixKey,parseMixKey,sumMixes,type DisciplineMix} from '@topomare/rockexplorer/map/discipline-mix'
-import {containerImageId,groupMarkerImage} from '@topomare/rockexplorer/map/group-artwork'
-import {containerMarkerImage,mapMarkerImageId,markerImage,placeMarkerKey} from '@topomare/rockexplorer/map/presentation-registry'
-import {loadPlaceArtwork} from '@topomare/rockexplorer/map/place-artwork'
+import type {Choice} from './exploration'
+import {detailedImageId,groupImageFactory,groupMarkerImage} from '@topomare/rockexplorer/map/group-artwork'
+import {placeMarkerKey} from '@topomare/rockexplorer/map/presentation-registry'
+import {markerDisplaySize,loadPlaceArtwork} from '@topomare/rockexplorer/map/place-artwork'
 import {hierarchyPlaces,type ExplorerItemV1} from '@rock/map'
 import {groupAtAnchors,pinGroups,placeKinds,pinZoom,type PlaceKind,type Place} from './positions'
 import {browsePath} from './visibility'
@@ -14,15 +15,11 @@ import {picture} from './pin-pictures'
 /** What the shared map would draw a place with: its kind's artwork, its stage, and for a container the climbing it holds. */
 type Look=ReturnType<typeof hierarchyPlaces>[number]
 const none={BOULDERING:0,SPORT:0,TRAD:0,UNKNOWN:0}
-function pinPicture(pin:{id:string;kind:PlaceKind},look:Look|undefined,mixes:ReadonlyMap<string,DisciplineMix>):{id:string;url:string}{
-  const stage=look?.lifecycle??'DEVELOPMENT_STARTED'
-  if(pin.kind==='REGION'||pin.kind==='AREA'||pin.kind==='SECTOR'){
-    // A container is ringed by the climbing it holds, as every container marker is.
-    const kind=pin.kind,mix=mixes.get(pin.id),id=containerImageId(kind,stage,mix)
-    return {id,url:picture(id,()=>containerMarkerImage(kind,stage,parseMixKey(mix?mixKey(mix):'none')??none))}
-  }
-  const key=placeMarkerKey(look??{kind:pin.kind}),id=mapMarkerImageId(key,stage)
-  return {id,url:picture(id,()=>markerImage(key,stage))}
+function pinPicture(pin:{id:string;kind:PlaceKind},look:Look|undefined,mixes:ReadonlyMap<string,DisciplineMix>,zoom:number){
+  const key=placeMarkerKey(look??{kind:pin.kind})
+  const mix=['REGION','AREA','SECTOR'].includes(pin.kind)?mixes.get(pin.id):look?.disciplineMix
+  const id=detailedImageId(key,look?.lifecycle??'DEVELOPMENT_STARTED',zoom,false,mix)
+  return {id,url:picture(id,groupImageFactory(id)!)}
 }
 function groupPicture(ids:readonly string[],mixes:ReadonlyMap<string,DisciplineMix>):{id:string;url:string}{
   const key=mixKey(sumMixes(ids,mixes)),id='rx-unknown-group:'+ids.length+':'+key
@@ -34,9 +31,9 @@ type Spot={id:string;display:[number,number];places:{id:string;kind:PlaceKind;na
 /** Where a lone anchor's places stand: beside the anchor's own marker, clear of it and of the name under it. */
 const BESIDE_ANCHOR:[number,number]=[44,0]
 
-type Props={ctx:Context;map:LibreMap|null;active:boolean;scope:string;hiddenKinds?:string[];hiddenStages?:string[]}
+type Props={choose:(choices:Choice[])=>void;ctx:Context;map:LibreMap|null;active:boolean;scope:string;hiddenKinds?:string[];hiddenStages?:string[]}
 
-export function DisplayPositions({ctx,map,active,scope,hiddenKinds,hiddenStages}:Props){
+export function DisplayPositions({choose,ctx,map,active,scope,hiddenKinds,hiddenStages}:Props){
   const [positions,set]=useState<{scope:string;looks:Map<string,Look>;mixes:Map<string,DisciplineMix>}&ReturnType<typeof groupAtAnchors>>()
   const ref=useRef(ctx)
   ref.current=ctx
@@ -95,7 +92,7 @@ export function DisplayPositions({ctx,map,active,scope,hiddenKinds,hiddenStages}
         spots.push({id:pin.id,display:pin.display,places:[pin]})
       // Spots that would overlap stand as one counted marker, by the rule the place markers group by. Groups are made
       // from everything this zoom shows, not only what is in view, so panning never changes a count.
-      for(const group of pinGroups(spots,zoom,collisionPartitions,Math.floor(limit))){
+      for(const group of pinGroups(spots,zoom,collisionPartitions,Math.floor(limit),z=>markerDisplaySize(z)+4)){
         if(!view.contains(group.point))continue
         const [spot]=group.pins,alone=group.pins.length===1,places=group.pins.flatMap(member=>member.places),many=places.length>1,[place]=places
         const el=document.createElement('button')
@@ -104,8 +101,9 @@ export function DisplayPositions({ctx,map,active,scope,hiddenKinds,hiddenStages}
         // The marker itself is the one a place has everywhere else on the map: its kind's artwork, its stage, and
         // around a container or a group the colours of the climbing it holds. The dashed ring alone says the position
         // is unknown.
-        const shown=many?groupPicture(places.map(member=>member.id),positions.mixes):pinPicture(place!,positions.looks.get(place!.id),positions.mixes)
+        const shown=many?groupPicture(places.map(member=>member.id),positions.mixes):pinPicture(place!,positions.looks.get(place!.id),positions.mixes,zoom)
         el.style.backgroundImage='url('+shown.url+')'
+        el.style.backgroundSize=Math.max(many?40:0,markerDisplaySize(zoom))+'px'
         el.dataset.marker=shown.id
         el.dataset.kind=many?'GROUP':place!.kind
         if(many)el.dataset.count=String(places.length)
@@ -116,11 +114,11 @@ export function DisplayPositions({ctx,map,active,scope,hiddenKinds,hiddenStages}
         el.setAttribute('aria-label',el.title)
         el.onclick=e=>{
           e.stopPropagation()
-          // A group opens where its members part. What cannot part any further shows where its places are listed: the
-          // anchor that holds them, or the one place itself.
+          // Coincident records stay at the anchor and open in a chooser.
           if(!alone&&group.splitZoom!==null&&map.getZoom()<limit-.01)
             map.easeTo({center:group.point,zoom:Math.min(limit,Math.max(group.splitZoom,map.getZoom()+1))})
-          else ref.current.navigate('explore',{selected:many&&spot!.anchor?spot!.anchor.id:place!.id,search:null})
+          else if(many)choose(places.map(p=>({kind:'place',id:p.id,name:p.name,target:p.kind,mix:positions.looks.get(p.id)?.disciplineMix})))
+          else ref.current.navigate('explore',{selected:place!.id,search:null})
         }
         markers.push(new Marker(alone&&spot!.anchor?{element:el,offset:BESIDE_ANCHOR}:{element:el}).setLngLat(group.point).addTo(map))
         if(markers.length>=200)break
@@ -132,6 +130,6 @@ export function DisplayPositions({ctx,map,active,scope,hiddenKinds,hiddenStages}
     const start=()=>{if(live){paint();map.on('moveend',paint)}}
     void loadPlaceArtwork().then(start,start)
     return ()=>{live=false;map.off('moveend',paint);clear();count(0)}
-  },[map,active,positions,scope,hiddenKinds,hiddenStages,ctx.lang])
+  },[map,active,positions,scope,hiddenKinds,hiddenStages,ctx.lang,choose])
   return active&&visible>0?<span className="rx-unknown-key">{ctx.t('Dashed ring · position unknown','Anel tracejado · posição desconhecida')}</span>:null
 }

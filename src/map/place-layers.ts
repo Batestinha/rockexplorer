@@ -1,3 +1,4 @@
+import {markerStops} from './marker-sizes.js';
 import {OBSOLETE_BADGE_IMAGE,obsoleteBadgeImage,obsoletePresentation} from './obsolete-presentation.js';
 import type {Map as MapLibreMap,ExpressionSpecification} from 'maplibre-gl';
 import {ADMINISTRATIVE_ATTRIBUTION} from './administrative-areas.js';
@@ -13,10 +14,11 @@ import {GYM_GROUP_MARKER_LAYER} from './gym-group-interaction.js';
  * selected markers 20% larger. Companion circles pass their radius as a fraction of the marker size.
  */
 export function markerScale(selected: number, other = selected): ExpressionSpecification {
-  const { regionZoom, region, detailZoom, detail, selectedScale } = MARKER_SIZE;
+  const { selectedScale } = MARKER_SIZE;
   const at = (size: number) => ["case", ["get", "selected"], size * selectedScale * selected, size * other];
-  return ["interpolate", ["linear"], ["zoom"], regionZoom, at(region), detailZoom, at(detail)] as unknown as ExpressionSpecification;
+  return ["interpolate", ["linear"], ["zoom"], ...markerStops.flatMap(([z,s])=>[z,at(s)])] as unknown as ExpressionSpecification;
 }
+export const groupIconSize = ["interpolate",["linear"],["zoom"],13,40/MARKER_IMAGE_CSS_PIXELS,15,44/MARKER_IMAGE_CSS_PIXELS] as ExpressionSpecification;
 export const markerIconSize = markerScale(1 / MARKER_IMAGE_CSS_PIXELS);
 /** Radius of the selection ring, as a fraction of the (selected) marker size. */
 export const SELECTION_RING_SCALE = 0.62;
@@ -57,9 +59,9 @@ export function installPlaceLayers(instance:MapLibreMap,data:GeoJSON.FeatureColl
   if(!instance.getSource('rockdev-places'))instance.addSource('rockdev-places',{type:'geojson',data,attribution:ADMINISTRATIVE_ATTRIBUTION});
   instance.addLayer({
     id:GYM_GROUP_MARKER_LAYER,type:'symbol',source:'rockdev-places',
-    // Every group the shared collision pass makes: gyms keep their mosaic, mixed groups their family ring.
+    // Gym summaries sit above the natural hierarchy at the same administrative label.
     filter:['==',['get','nodeKind'],'COUNT_GROUP'],
-    layout:{'icon-image':['get','iconId'],'icon-size':markerIconSize,'icon-allow-overlap':true,'icon-ignore-placement':true,'icon-rotation-alignment':'viewport'},
+    layout:{'icon-image':['get','iconId'],'icon-size':groupIconSize,'icon-offset':['get','groupOffset'],'icon-allow-overlap':true,'icon-ignore-placement':true,'icon-rotation-alignment':'viewport'},
   });
   // No plate under markers: the artwork is the marker. A selected place gets a dark ring around it instead,
   // outside the sketch ring and inside the very-rough one.
@@ -78,7 +80,7 @@ export function installPlaceLayers(instance:MapLibreMap,data:GeoJSON.FeatureColl
     layout: {
       "icon-image": ["get", "iconId"], "icon-size": markerIconSize,
       "icon-allow-overlap": true,
-      "icon-ignore-placement": true,
+      "icon-ignore-placement": false,
       "icon-rotation-alignment": "viewport",
       "symbol-sort-key": ["get", "priority"],
     },
@@ -125,8 +127,8 @@ export function installPlaceLayers(instance:MapLibreMap,data:GeoJSON.FeatureColl
       "text-field": ["case", ["boolean", ["get", "unverified"], false], ["concat", ["get", "name"], " · ", unverifiedLabel], ["get", "name"]],
       "text-font": [MAP_FONT], "text-size": ["case", ["get", "selected"], 13, 12],
       // Below the artwork: discs reach 17 px under the point at 44 px, glyphs less.
-      "text-anchor": "top" as const, "text-offset": [0, 1.5], "text-max-width": 10, "text-padding": 2,
-      "text-optional": true, "symbol-sort-key": ["-", 0, ["get", "priority"]],
+      "text-anchor": "top" as const, "text-offset": ["case",["get","veryRough"],["literal",[0,3.55]],["get","selected"],["literal",[0,2.85]],["literal",[0,2.1]]], "text-max-width": 10, "text-padding": 2,
+      "symbol-sort-key": ["-", 0, ["get", "priority"]],
     },
     paint: { "text-color": "#102a43", "text-halo-color": "#ffffff", "text-halo-width": 1.5,
       "text-opacity": ["case", ["boolean", ["get", "dimmed"], false], 0.5, 1] },
@@ -134,5 +136,5 @@ export function installPlaceLayers(instance:MapLibreMap,data:GeoJSON.FeatureColl
   instance.addLayer({...labels,id:"rockdev-place-labels",
     filter: ["all", ["==", ["get", "nodeKind"], "PLACE"], ["in", ["get", "kind"], ["literal", ["REGION", "AREA", "SECTOR", "SEARCH_AREA"]]]]} as never);
   instance.addLayer({...labels,id:"rockdev-boulder-labels",minzoom:MAP_BOULDER_LABEL_MINIMUM_ZOOM,
-    filter: ["all", ["==", ["get", "nodeKind"], "PLACE"], ["==", ["get", "kind"], "BOULDER"]]} as never);
+    filter: ["all", ["==", ["get", "nodeKind"], "PLACE"], ["in", ["get","kind"], ["literal", ["BOULDER","CLIFF","CLIMBING_FACILITY"]]]]} as never);
 }

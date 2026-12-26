@@ -1,3 +1,4 @@
+import {ObjectIcon} from '@topomare/rockexplorer/ObjectIcon'
 import { useState } from 'react'
 import { Button, DialogPanel, Segmented } from '@topomare/ui'
 import { ChevronLeft, ChevronRight, Expand, ImageOff, Pencil, ZoomIn, ZoomOut } from 'lucide-react'
@@ -90,7 +91,7 @@ function LegendRow({ctx, image, item, route, note, lookup}: {
       onClick={() => { if (id !== item.id) navigate('explore', { selected:id }) }}>
       <strong className="rx-num" style={{borderColor:route.color}}>{number}</strong>
       <span className="rx-entry">
-        <span className="rx-legend-title"><strong>{name}</strong>{difficulty && <strong className="rx-grade">{difficulty}</strong>}</span>
+        <span className="rx-legend-title"><ObjectIcon context="type" kind={record?.kind ?? 'CLIMB'}/><strong>{name}</strong>{difficulty && <strong className="rx-grade">{difficulty}</strong>}</span>
         {record?.description && <span className="rx-description">{record.description}</span>}
       </span>
     </button>

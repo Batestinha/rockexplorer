@@ -1,3 +1,4 @@
+import {ObjectIcon} from '@topomare/rockexplorer/ObjectIcon'
 import { useState } from 'react'
 import { Alert, Button, DialogPanel, Input } from '@topomare/ui'
 import type { Context } from '@rock/contract'
@@ -59,7 +60,7 @@ export function Filters({ ctx, close }: { ctx: Context; close: () => void }) {
     setValues(next)
   }
   function select(key: Key, title: string, options: string[], empty = t('Any','Qualquer')) {
-    return <label>{title}
+    return <label><span>{key === 'kind' && get(key) && <ObjectIcon kind={get(key)} context="type"/>} {title}</span>
       <select value={get(key)} onChange={event => change(key, event.target.value)}>
         <option value="">{empty}</option>
         {options.map(value => <option key={value} value={value}>{grades.includes(value) ? value : label(t, value)}</option>)}
