@@ -48,19 +48,24 @@ export type MapNodeViewportBoundsV1 = {west:number;south:number;east:number;nort
 /** An explicit browse path overrides automatic zoom expansion. Containers on
  * the path reveal their immediate children; siblings remain named containers.
  * Undefined retains the legacy, zoom-driven browsing contract. */
-export type MapHierarchyExpansion = {openContainerIds:readonly string[]};
+export type MapHierarchyExpansion = {openContainerIds:readonly string[];selectedBoulder?:boolean};
+// A direct link can be framed before the viewport has returned any ancestors.
+// At the next whole zoom after sector scale, keep just that boulder's branch
+// open even for tiny boxes. Ordinary browsing still uses the full fit rule.
+export const BOULDER_REVEAL_ZOOM=Math.ceil(MAP_PLACE_EXPANSION_ZOOMS.SECTOR);
 
 export function mapHierarchyExpansion(places:readonly HierarchyPlace[],selectedId:string|undefined):MapHierarchyExpansion|undefined {
   if(!selectedId)return undefined;
   const byId=new Map(places.map(place=>[place.placeId,place])),seen=new Set<string>(),path:string[]=[];
   let current=byId.get(selectedId);
   if(!current)return undefined;
+  const selectedBoulder=current.kind==="BOULDER"&&Boolean(markerPoint(current));
   while(current&&!seen.has(current.placeId)){
     seen.add(current.placeId);
     if(current.kind!=="BOULDER"&&current.kind!=="CLIMBING_FACILITY")path.unshift(current.placeId);
     current=current.parentPlaceId?byId.get(current.parentPlaceId):undefined;
   }
-  return {openContainerIds:path};
+  return selectedBoulder?{openContainerIds:path,selectedBoulder}:{openContainerIds:path};
 }
 
 function mercator(point: Point, zoom: number): Point {
@@ -79,11 +84,12 @@ function markerPoint(place: HierarchyPlace): Point | null {
 
 /** The same open/closed decision for markers, boundaries and sector access.
  * An empty sector can still open its access even without loaded boulders. */
-export function isMapContainerOpen(place:HierarchyPlace,zoom:number,opened?:ReadonlySet<string>,viewport?:MapNodeViewportBoundsV1):boolean {
+export function isMapContainerOpen(place:HierarchyPlace,zoom:number,opened?:ReadonlySet<string>,viewport?:MapNodeViewportBoundsV1,selectedBoulder=false):boolean {
   if(place.kind==='BOULDER'||place.kind==='CLIMBING_FACILITY')return false;
   if(place.kind==='PLACE')return true;
   const level=Number(Math.max(0,Math.min(MAX_ZOOM,zoom)).toFixed(5));
   const bounds=containerOpeningBounds(place),steps=bounds&&viewport?.containerScreen&&containerZoomSteps(bounds,viewport.containerScreen);
+  if(selectedBoulder&&opened?.has(place.placeId)&&level>=BOULDER_REVEAL_ZOOM)return true;
   if(steps)return (!opened||opened.has(place.placeId))&&(level>=steps.open);
   return opened?opened.has(place.placeId):level>MAP_PLACE_EXPANSION_ZOOMS[place.kind]||place.kind!=='SECTOR'&&!markerPoint(place);
 }
@@ -95,7 +101,7 @@ export function openMapContainerIds(places:readonly HierarchyPlace[],zoom:number
   const opened=expansion?new Set(expansion.openContainerIds):undefined,result=new Set<string>(),visited=new Set<string>();
   const visit=(place:HierarchyPlace)=>{
     if(visited.has(place.placeId))return;visited.add(place.placeId);
-    if(!isMapContainerOpen(place,zoom,opened,viewport))return;
+    if(!isMapContainerOpen(place,zoom,opened,viewport,expansion?.selectedBoulder))return;
     result.add(place.placeId);for(const child of children.get(place.placeId)??[])visit(child);
   };
   for(const place of places)if(!place.parentPlaceId||!byId.has(place.parentPlaceId))visit(place);
@@ -149,7 +155,7 @@ export function buildMapNodesV1(places: readonly HierarchyPlace[], zoom: number,
     const descendants=children.get(place.placeId) ?? [];
     const box=geometryBounds(place.footprint),opening=containerOpeningBounds(place),steps=opening&&viewport?.containerScreen&&containerZoomSteps(opening,viewport.containerScreen);
     const threshold=place.kind==='BOULDER'?Infinity:MAP_PLACE_EXPANSION_ZOOMS[place.kind];
-    if (place.kind==='PLACE'||descendants.length && isMapContainerOpen(place,zoom,opened,viewport)) {
+    if (place.kind==='PLACE'||descendants.length && isMapContainerOpen(place,zoom,opened,viewport,expansion?.selectedBoulder)) {
       for (const child of descendants) visit(child);
       return;
     }

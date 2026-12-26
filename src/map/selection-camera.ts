@@ -1,5 +1,5 @@
 import type {Map as LibreMap} from 'maplibre-gl';
-import {MAP_PLACE_EXPANSION_ZOOMS,type MapNodeV1,type MapNodeViewportBoundsV1,type HierarchyPlace} from './hierarchy.js';
+import {BOULDER_REVEAL_ZOOM,MAP_PLACE_EXPANSION_ZOOMS,type MapNodeV1,type MapNodeViewportBoundsV1,type HierarchyPlace} from './hierarchy.js';
 import type {FootprintPlace} from './container-footprints.js';
 import {containerBoundsCenter,containerZoomSteps,containerOpeningBounds,type ContainerScreen} from './container-zoom.js';
 import {sheetHeight,type SheetDetent} from '../mobile-sheet.js';
@@ -93,9 +93,10 @@ export function placeSelection(place:FootprintPlace):({node:MapNodeV1;maximumZoo
   const point=coordinate.coordinates as [number,number];if(!point.every(Number.isFinite))return undefined;
   const node:MapNodeV1={kind:'PLACE',key:`place:${place.placeId}`,placeId:place.placeId,point,bounds:[point,point],
     immediateMemberCount:1,underlyingPlaceCount:1,children:[],nextExpansionZoom:OBJECT_SELECTION_ZOOM};
-  return {node,maximumZoom:OBJECT_SELECTION_ZOOM,intent:'select' as const};
+  return {node,maximumZoom:OBJECT_SELECTION_ZOOM,intent:'select' as const,
+    ...(place.kind==='BOULDER'&&place.parentPlaceId?{boulderParentId:place.parentPlaceId}:{})};
 }
-export type MapExploreOptions={fitBounds?:boolean;maximumZoom?:number;bottomInset?:number;direction?:'open'|'close';intent?:'select'|'open'|'overview'|'access'};
+export type MapExploreOptions={boulderParentId?:string;hierarchyPlaces?:readonly HierarchyPlace[]|undefined;fitBounds?:boolean;maximumZoom?:number;bottomInset?:number;direction?:'open'|'close';intent?:'select'|'open'|'overview'|'access'};
 /** An explicit Approach-tab click. It frames the same owner box as opening the sector. */
 export type AccessCameraRequest={key:string|number;placeId:string;place?:FootprintPlace|undefined};
 /** Frame the whole sector and all its parkings, even when a parking lies far away: the sector's opening box. */
@@ -103,11 +104,28 @@ export function accessSelection(place:FootprintPlace){
   const selection=containerSelection(place);if(!selection)return undefined;
   return {...selection,intent:'access' as const};
 }
+/** The point may be on screen while the marker is still inside a closed
+ * ancestor. Resolve the opening steps once per selection, never on refresh. */
+function boulderOpeningZoom(parentId:string,places:readonly HierarchyPlace[],screen:ContainerScreen){
+  const byId=new Map(places.map(p=>[p.placeId,p])),seen=new Set<string>();
+  let id:string|null=parentId,minimum=0;
+  while(id&&!seen.has(id)){
+    seen.add(id);
+    const parent=byId.get(id);
+    if(!parent)return BOULDER_REVEAL_ZOOM;
+    const box=containerOpeningBounds(parent),steps=box&&containerZoomSteps(box,screen);
+    // Without a measurable box the explicit hierarchy path already opens it.
+    if(steps)minimum=Math.max(minimum,steps.open);
+    id=parent.parentPlaceId;
+  }
+  return Math.min(minimum,BOULDER_REVEAL_ZOOM);
+}
 /** Keep a visible object in context; pan only enough to clear the detail panel. */
-export function focusMapObject(map:LibreMap,point:[number,number],bottomInset?:number){
+export function focusMapObject(map:LibreMap,point:[number,number],bottomInset?:number,minimumZoom=0){
   const {canvas,padding}=framing(map,bottomInset),pixel=map.project(point);
   const visible=pixel.x>=0&&pixel.y>=0&&pixel.x<=canvas.clientWidth&&pixel.y<=canvas.clientHeight;
-  if(!visible||map.getZoom()<OBJECT_CONTEXT_ZOOM){map.easeTo({center:point,zoom:Math.max(map.getZoom(),OBJECT_SELECTION_ZOOM),
+  const locate=!visible||map.getZoom()<OBJECT_CONTEXT_ZOOM;
+  if(locate||map.getZoom()<minimumZoom){map.easeTo({center:point,zoom:Math.max(map.getZoom(),locate?OBJECT_SELECTION_ZOOM:0,minimumZoom),
     offset:[(padding.left-padding.right)/2,(padding.top-padding.bottom)/2],duration:350});return;}
   const x=Math.min(Math.max(pixel.x,padding.left),canvas.clientWidth-padding.right),y=Math.min(Math.max(pixel.y,padding.top),canvas.clientHeight-padding.bottom);
   if(Math.abs(pixel.x-x)>.5||Math.abs(pixel.y-y)>.5)map.panBy([pixel.x-x,pixel.y-y],{duration:300});
@@ -118,7 +136,10 @@ export function focusMapObject(map:LibreMap,point:[number,number],bottomInset?:n
 export type MapCameraNode=Pick<MapNodeV1,'point'|'bounds'|'containerBounds'|'nextExpansionZoom'>&{kind:'PLACE'|'COUNT_GROUP'|'SINGLE'|'GROUP';area?:unknown};
 export function exploreMapNode(map:LibreMap,node:MapCameraNode,options:MapExploreOptions={}){
   if(node.nextExpansionZoom===null)return;
-  if(options.intent==='select'){focusMapObject(map,node.point,options.bottomInset);return;}
+  if(options.intent==='select'){
+    const minimum=options.boulderParentId?boulderOpeningZoom(options.boulderParentId,options.hierarchyPlaces??[],mapContainerScreen(map,options.bottomInset)):0;
+    focusMapObject(map,node.point,options.bottomInset,minimum);return;
+  }
   const container=node.kind==='PLACE'||Boolean(node.area)||options.fitBounds===true;
   if(container){const bounds=node.containerBounds??node.bounds,steps=containerZoomSteps(bounds,mapContainerScreen(map,options.bottomInset));
     // Same zoom as the opening rule (whole map width); only the centre moves clear of a desktop side panel.

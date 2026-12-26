@@ -1,6 +1,6 @@
 import {describe,it,expect} from 'vitest';
 import {hierarchyContext,type FootprintPlace} from '../src/map/container-footprints.js';
-import {buildMapNodesV1,MAP_PLACE_EXPANSION_ZOOMS} from '../src/map/hierarchy.js';
+import {buildMapNodesV1,mapHierarchyExpansion,openMapContainerIds,MAP_PLACE_EXPANSION_ZOOMS} from '../src/map/hierarchy.js';
 import {sectorAccess} from '../src/map/access-visibility.js';
 import {accessSelection,containerSelection,containerExploreMaximumZoom,placeSelection} from '../src/map/selection-camera.js';
 import {containerFootprintGeoJson} from '../src/map/container-footprints.js';
@@ -206,5 +206,41 @@ describe('explicit approach-tab camera',()=>{
   expect(eased[0]!.zoom).toBe(containerZoomSteps(selection.node.bounds,{width:1440,height:900})!.fitStep-.5);
   // A malformed box is ignored as a whole: the sector keeps its own point.
   expect(accessSelection({...sector,parkingBounds:[[-9.01,37.99],[NaN,38]]})!.node.bounds).toEqual([[-9,38],[-9,38]]);
+ });
+});
+
+describe('boulder selection in a collapsed hierarchy',()=>{
+ const boulder={...place('rock','BOULDER','sector'),footprint:null};
+ const select=placeSelection(boulder)!;
+ const view=(width:number,height:number)=>({west:-10,east:-8,south:37,north:39,containerScreen:{width,height}});
+ const visible=(places:FootprintPlace[],zoom:number,width:number,height:number)=>{
+  const expansion=mapHierarchyExpansion(places,'rock'),viewport=view(width,height);
+  expect(openMapContainerIds(places,zoom,expansion,viewport).has('sector')).toBe(true);
+  expect(buildMapNodesV1(places,zoom,viewport,expansion)).toContainEqual(expect.objectContaining({placeId:'rock'}));
+ };
+ it.each([[1440,940,0],[412,860,340]])('frames an on-screen coordinate inside a closed sector at %i px',(w,h,inset)=>{
+  const sector=sectorAt('sector',.002),places=[sector,boulder];
+  const open=containerZoomSteps(containerSelection(sector)!.node.bounds,{width:w,height:h-inset})!.open;
+  const {map}=fakeMap(13,w,h);
+  exploreMapNode(map,select.node,{...select,hierarchyPlaces:places,bottomInset:inset});
+  expect(map.getZoom()).toBe(Math.min(open,17));
+  visible(places,map.getZoom(),w,h-inset);
+ });
+ it('reveals only the selected branch when the viewport arrives after the camera',()=>{
+  const {map}=fakeMap(6);
+  exploreMapNode(map,select.node,select);
+  const sector=sectorAt('sector',.0001),places=[sector,boulder],zoom=map.getZoom();
+  expect(zoom).toBe(17);
+  visible(places,zoom,1440,900);
+  expect(openMapContainerIds(places,zoom,undefined,view(1440,900)).size).toBe(0);
+  expect(openMapContainerIds(places,zoom,mapHierarchyExpansion(places,'rock'),view(1440,900))).toEqual(new Set(['sector']));
+  expect(openMapContainerIds(places,zoom-.25,mapHierarchyExpansion(places,'rock'),view(1440,900)).size).toBe(0);
+ });
+ it('retains the current zoom for a visible boulder, including when a parent is tiny',()=>{
+  for(const [zoom,half] of [[15,.03],[20,.0001]] as const){
+   const {map,eased,panned}=fakeMap(zoom);
+   exploreMapNode(map,select.node,{...select,hierarchyPlaces:[sectorAt('sector',half),boulder]});
+   expect(eased).toEqual([]);expect(panned).toEqual([]);
+  }
  });
 });

@@ -291,7 +291,7 @@ export function MapView(props:MapViewProps){
     const instance=map.current,bounds=accessRequest?undefined:geometryBounds(props.selectedGeometry);
     if(!instance||!instance.getLayer('background')||props.active===false||(!selectionNode&&!bounds)||!selectionCamera.current.consume(selectionKey))return;
     privateCamera.current=false;centred.current=false;instance.stop();
-    if(selectionNode){exploreMapNode(instance,selectionNode.node,{fitBounds:true,...selectionNode,...(props.bottomInset!==undefined?{bottomInset:props.bottomInset}:{})});return;}
+    if(selectionNode){exploreMapNode(instance,selectionNode.node,{fitBounds:true,...selectionNode,hierarchyPlaces:props.hierarchyPlaces,...(props.bottomInset!==undefined?{bottomInset:props.bottomInset}:{})});return;}
     if(bounds)focusMapObject(instance,[(bounds[0]+bounds[2])/2,(bounds[1]+bounds[3])/2],props.bottomInset);
   },[selectionKey,props.selectionRevision,props.selectedGeometry,selectionNode,props.active,props.bottomInset,revision]);
   const explored=useRef<number|undefined>(undefined);
