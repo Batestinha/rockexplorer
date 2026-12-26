@@ -141,7 +141,7 @@ export function printedNumber(problem: Item | undefined, parent: string, image: 
     if (peers.length!==ids.length || !peers.every((id,i)=>id===ids[i])) return
   }
   const label=problem.view?.record?.printedLabel
-  return label && /^(?:[0-9]+[a-z'’′″]?|[a-z])$/iu.test(label) ? label : undefined
+  return label && /^(?:[0-9]+[a-z'’′″]?|[a-zñ])$/iu.test(label) ? label : undefined
 }
 
 // A sibling's publication cannot stand in for the selected climb.
@@ -464,4 +464,22 @@ export function linkedSheet(item: Item, image?: Slide) {
   })
   const id = routes[0].climbId
   if (sheet && item.view?.children?.some(c=>c.id === id)) return {id,sha256:sheet.sha256}
+}
+
+// Page keys are printed references, never world positions. Only accept the
+// reviewed page citation on a numbered direct child of this sector.
+export function guideKey(sector:Item, image:Slide, rows:Item[]) {
+  const page=image.source?.printedPage
+  if (sector.kind!=='SECTOR'||image.kind!=='SOURCE_MAP'||!page||image.pages) return []
+  if (sector.media.filter(m=>m.kind==='SOURCE_MAP'&&m.source?.printedPage===page).length!==1) return []
+  const found=new Map<number,Item[]>()
+  for (const row of rows) {
+    if(row.parentId!==sector.id||row.kind!=='BOULDER')continue
+    const match=/^Guide map p\. ([1-9]\d*) · ([1-9]\d{0,3})\. /.exec(row.description)
+    if(!match||Number(match[1])!==page||row.name!=='Boulder '+match[2])continue
+    const n=Number(match[2])
+    found.set(n,[...(found.get(n)??[]),row])
+  }
+  return [...found].sort(([a],[b])=>a-b).flatMap(([number,group])=>
+    group.length===1?[{number,id:group[0].id,name:group[0].name}]:[])
 }

@@ -1,6 +1,6 @@
 const {test}=process.env.VITEST ? await import('vitest') : await import('node:test')
 import assert from 'node:assert/strict'
-import {displayPins} from '../src/positions.ts'
+import {displayPins,groupAtAnchors} from '../src/positions.ts'
 
 const ring=(a,b)=>[[a,a],[b,a],[b,b],[a,b],[a,a]]
 const sector={id:'s',kind:'SECTOR',geometry:null,extent:{type:'Polygon',coordinates:[ring(0,4),ring(1,2)]}}
@@ -32,6 +32,15 @@ test('a generated sector returned by browse can anchor a real unlocated boulder'
  const [pin]=displayPins([source,{kind:'BOULDER',id:'b',parentId:'s',name:'D'}])
  assert.equal(pin.anchor,'s')
  assert.equal(pin.id,'b')
+})
+test('approximate points never scatter individual unlocated children',()=>{
+ const area={id:'a',kind:'AREA',approximate:true,geometry:{type:'Point',coordinates:[1,2]}}
+ const one={id:'s',kind:'SECTOR',parentId:'a'}
+ const two={id:'b',kind:'BOULDER',parentId:'s'}
+ const located={...two,id:'placed',geometry:area.geometry}
+ const input=[one,area,two,located]
+ assert.deepEqual(groupAtAnchors(input),{pins:[],groups:[{anchor:area,members:[two,one]}]})
+ assert.deepEqual(displayPins(input),[])
 })
 
 // The shared map's rule in small: two markers touch when their centres are closer than a footprint on screen.

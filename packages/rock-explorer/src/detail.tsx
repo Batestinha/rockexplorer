@@ -101,10 +101,15 @@ export function Detail({ ctx, item, showMap }: { ctx: Context; item: Item; showM
   const paths = new Set(accessEntries.map(child => child.id))
   const credits = view?.credits ?? item.provenance?.documents?.map(doc => ({label:doc.title,url:doc.url}))
   const walk = kind === 'APPROACH' ? view?.walks?.[id] : undefined
+  const guideMap = ctx.params.get('guideMap')
+  const returnToMap = kind==='BOULDER' && item.parentId && guideMap?.startsWith(item.parentId+'/')
+    && /^[a-f0-9]{64}$/.test(guideMap.slice(item.parentId.length+1))
   const description = accessText(item.description).description
   const difficulty = grade(item)
   return <article className="rx-detail">
     <Crumbs ctx={ctx} item={item} />
+    {returnToMap && <Button flat onClick={()=>ctx.navigate('explore',{selected:item.parentId,search:null})}>
+      {t('Back to guide map','Voltar ao mapa do guia')}</Button>}
     <div><small>{label(t,kind)}{unlocated(item) && <> · {t('Unlocated','Por localizar')}</>}</small>
       <h2><Name entry={item} t={t} /> {difficulty && <span className="rx-grade">{difficulty}{marked(item,'grade') && <Mark t={t} />}</span>}</h2>
       {view && view.counts.climbs > 0 && !isClimb(kind) && <small>{t('Problems','Problemas')} {view.counts.problems} · {t('Routes','Vias')} {view.counts.routes}</small>}

@@ -1,6 +1,6 @@
 const { test } = process.env.VITEST ? await import('vitest') : await import('node:test')
 import assert from 'node:assert/strict'
-import {pairedOriginal,fullFrames,originalFallback,guideAlbum,printedMembers,printedNumber,printedPhoto,photos,photoPanels,splitPhoto,preferPanels,linkedSheet,sameNumbering,coversNumbering} from '../src/album.ts'
+import {guideKey,pairedOriginal,fullFrames,originalFallback,guideAlbum,printedMembers,printedNumber,printedPhoto,photos,photoPanels,splitPhoto,preferPanels,linkedSheet,sameNumbering,coversNumbering} from '../src/album.ts'
 
 const raw='a'.repeat(64), output='b'.repeat(64), published='c'.repeat(64)
 const original={kind:'PHOTO',id:'raw',status:'READY',sha256:raw,provider:'CATALOG'}
@@ -145,6 +145,7 @@ test('printed panels retain local numbers and require a matching visible binding
   assert.deepEqual(printedMembers(row,m),['c','d'])
   assert.equal(printedNumber(row,'b',m),'7′')
   const label=printedLabel=>printedNumber({...row,view:{...view,record:{printedLabel}}},'b',m)
+  assert.equal(label('Ñ'),'Ñ')
   assert.equal(label('7″'),'7″')
   assert.equal(label('7″x'),undefined)
   assert.equal(printedNumber(row,'other',m),undefined)
@@ -285,4 +286,15 @@ test('sector panoramas bind numbered routes and lettered problems across views',
   assert.equal(printedNumber(trad,'sport',image,itemFor('sport','SECTOR',null,ids.slice(0,40))),undefined)
   assert.equal(printedNumber(itemFor('a','PROBLEM','A',['a'],'blocks'),'blocks',image),'A')
   assert.deepEqual(printedMembers(itemFor('a','SECTOR',null,Array.from({length:65},(_,i)=>String(i))),image),[])
+})
+test('map key only links unique reviewed numbers belonging to the displayed page and sector',()=>{
+  const map={kind:'SOURCE_MAP',source:{printedPage:170}}
+  const sector={id:'s',kind:'SECTOR',media:[map]}
+  const rock=n=>({parentId:'s',kind:'BOULDER',name:'Boulder '+n,id:String(n),description:'Guide map p. 170 · '+n+'. Example'})
+  const rows=[rock(10),rock(3),rock(2),{...rock(3),id:'copy'},{...rock(4),parentId:'different'},
+    {...rock(5),name:'Boulder 6'},{...rock(7),description:''}]
+  assert.deepEqual(guideKey(sector,map,rows).map(x=>x.number),[2,10])
+  assert.deepEqual(guideKey(sector,{...map,source:{printedPage:103}},rows),[])
+  assert.deepEqual(guideKey({...sector,media:[map,map]},map,rows),[])
+  assert.deepEqual(guideKey(sector,{...map,pages:[170,171]},rows),[])
 })

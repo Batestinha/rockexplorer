@@ -90,6 +90,7 @@ export function GettingThere({ ctx, item }: { ctx: Context; item: Item }) {
   if (!sections.length && !notes.length && (wide || !(sector || item.kind === 'SECTOR'))) return null
   return <section className="rx-there">
     <h3>{t('Getting there','Como chegar')}{sector && !!sections.length && <small> · {sector.name}</small>}</h3>
+    {!!notes.length && item.media.some(m=>m.kind==='SOURCE_MAP') && <strong>{t('Written directions','Indicações escritas')}</strong>}
     {notes.map((note, i) => <p key={i}>{note}{marked(item, 'description') && <Mark t={t} />}</p>)}
     {sections.slice(0, limit).map(section => <Section key={section.place?.id ?? 'other'} ctx={ctx} section={section} />)}
     {sections.length > limit && <Button fullWidth onClick={() => setLimit(n => n + 12)}>{t('Show more','Mostrar mais')}</Button>}

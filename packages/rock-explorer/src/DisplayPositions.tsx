@@ -7,7 +7,7 @@ import {containerImageId,groupMarkerImage} from '@topomare/rockexplorer/map/grou
 import {containerMarkerImage,mapMarkerImageId,markerImage,placeMarkerKey} from '@topomare/rockexplorer/map/presentation-registry'
 import {loadPlaceArtwork} from '@topomare/rockexplorer/map/place-artwork'
 import {hierarchyPlaces,type ExplorerItemV1} from '@rock/map'
-import {displayPins,pinGroups,placeKinds,pinZoom,type DisplayPin,type Place} from './positions'
+import {groupAtAnchors,pinGroups,placeKinds,pinZoom,type DisplayPin,type PlaceKind,type Place} from './positions'
 import {browsePath} from './visibility'
 
 /** What the shared map would draw a place with: its kind's artwork, its stage, and for a container the climbing it holds. */
@@ -45,7 +45,7 @@ function groupPicture(pins:readonly DisplayPin[],mixes:ReadonlyMap<string,Discip
 type Props={ctx:Context;map:LibreMap|null;active:boolean;scope:string;hiddenKinds?:string[];hiddenStages?:string[]}
 
 export function DisplayPositions({ctx,map,active,scope,hiddenKinds,hiddenStages}:Props){
-  const [positions,set]=useState<{scope:string;pins:DisplayPin[];looks:Map<string,Look>;mixes:Map<string,DisciplineMix>}>()
+  const [positions,set]=useState<{scope:string;looks:Map<string,Look>;mixes:Map<string,DisciplineMix>}&ReturnType<typeof groupAtAnchors>>()
   const ref=useRef(ctx)
   ref.current=ctx
   const enabled=active&&map!==null&&Boolean(scope)
@@ -60,12 +60,12 @@ export function DisplayPositions({ctx,map,active,scope,hiddenKinds,hiddenStages}
         let offset=0
         while(!signal.aborted){
           const q=new URLSearchParams({kind,mode:'FLAT',limit:'500',offset:String(offset)})
-          const {items,total}=await ref.current.request<{items:Place[];total:number}>(
+          const {items,total}=await ref.current.request<{items:(Place&{details?:{approximate?:boolean}})[];total:number}>(
             browsePath('items',q,ref.current.access),{signal})
           for(const row of items){
             const {id,kind,name,parentId,extent,geometry,lifecycle}=row
             // Browse has already removed placeholders. Generated sectors can carry surveyed extents.
-            places.push({id,kind,name,parentId,extent,geometry,lifecycle})
+            places.push({id,kind,name,parentId,extent,geometry,lifecycle,approximate:row.details?.approximate})
           }
           // How the shared map draws each of them: read once here, so the rows themselves need not be kept.
           let drawn:Look[]=[]
@@ -77,7 +77,7 @@ export function DisplayPositions({ctx,map,active,scope,hiddenKinds,hiddenStages}
           if(!items.length||offset>=total)break
         }
       }
-      if(!signal.aborted)set({scope,pins:displayPins(places),looks,mixes:disciplineMixes([...looks.values()])})
+      if(!signal.aborted)set({scope,...groupAtAnchors(places),looks,mixes:disciplineMixes([...looks.values()])})
     }
     const timer=setTimeout(()=>void read().catch(()=>{if(!signal.aborted)set(undefined)}),1100)
     return ()=>{clearTimeout(timer);controller.abort()}
@@ -88,9 +88,29 @@ export function DisplayPositions({ctx,map,active,scope,hiddenKinds,hiddenStages}
     function clear(){while(markers.length)markers.pop()?.remove()}
     const paint=()=>{
       clear()
+      const zoom=map.getZoom(),view=map.getBounds(),limit=map.getMaxZoom()
+      // Places without a position under an approximate guide anchor are one count at that anchor, never scattered.
+      for(const {anchor,members} of positions.groups){
+        if(anchor.geometry?.type!=='Point'||!view.contains(anchor.geometry.coordinates)
+          ||hiddenKinds?.includes(anchor.kind)||hiddenStages?.includes(anchor.lifecycle??''))continue
+        const n=members.filter(m=>zoom>=pinZoom[m.kind as PlaceKind]&&
+          !hiddenKinds?.includes(m.kind)&&!hiddenStages?.includes(m.lifecycle??'')).length
+        if(!n)continue
+        const el=document.createElement('button')
+        el.type='button'
+        el.className='rx-unknown-position rx-count'
+        el.textContent=n+' ?'
+        el.title=anchor.name+' · '+n+' '+ref.current.t('unlocated places','locais por localizar')
+        el.setAttribute('aria-label',el.title)
+        el.onclick=e=>{
+          e.stopPropagation()
+          ref.current.navigate('explore',{selected:anchor.id,search:null})
+        }
+        markers.push(new Marker({element:el,offset:[0,34]}).setLngLat(anchor.geometry.coordinates).addTo(map))
+        if(markers.length>=150)break
+      }
       // Pins that would overlap stand as one counted marker, by the rule the place markers group by. Groups are made
       // from every pin this zoom shows, not only those in view, so panning never changes a count.
-      const zoom=map.getZoom(),view=map.getBounds(),limit=map.getMaxZoom()
       const shown=positions.pins.filter(pin=>zoom>=pinZoom[pin.kind] && !hiddenKinds?.includes(pin.kind) &&
         !hiddenStages?.includes(pin.stage??''))
       for(const group of pinGroups(shown,zoom,collisionPartitions,Math.floor(limit))){

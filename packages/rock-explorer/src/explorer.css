@@ -296,3 +296,11 @@
 .rx-results[data-lead-list] .rx-sort { min-width:0 }
 .rx-results[data-lead-list] .rx-sort select { min-width:0; max-width:100% }
 @container pane (max-width: 34rem) { .rx-results[data-lead-list] .rx-sort span { display:none } }
+
+.rx-map-key { display:flex; flex-wrap:wrap; gap:.3rem; padding:.45rem 0 }
+.rx-map-key button { min-width:2.5rem; min-height:2.5rem; border:1px solid currentColor; border-radius:50% }
+.rx-lightbox[data-zoom=true] { overflow:auto; max-height:72dvh; overscroll-behavior:contain }
+/* The count of unlocated places at an approximate guide anchor is text, not a marker picture. */
+.rx-map .rx-unknown-position.rx-count { width:auto; height:30px; padding-inline:.55rem; border:2px dashed #414c52; border-radius:1rem; outline:0;
+  background:#eef1f1e8; color:#354047; font:bold 12px system-ui; box-shadow:0 1px 3px #0005; opacity:1 }
+.rx-map .rx-unknown-position.rx-count:hover,.rx-map .rx-unknown-position.rx-count:focus-visible { background:white; border-color:#067960 }
