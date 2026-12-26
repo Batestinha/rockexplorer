@@ -93,6 +93,9 @@ export async function buildApproachNetworkArtifacts(input:{sourceRoot:string;map
     if(west>=east||south>=north||east-west>.250001||north-south>.250001)throw Error('Unexpected highway export cell bounds');
     for(let x=0;x<4;x++)for(let y=0;y<4;y++){
       const bounds:[number,number,number,number]=[west+x*step,south+y*step,Math.min(east,west+(x+1)*step),Math.min(north,south+(y+1)*step)];
+      // A regional extract may occupy only part of the quarter-degree source cell.
+      // Ways can continue across its edge. They must not create zero-area coverage.
+      if(bounds[0]>=bounds[2]||bounds[1]>=bounds[3])continue;
       await publish(`cell-${source.fileName.replace('.geojsonseq','')}-${x}-${y}`,bounds,all.filter(e=>intersects(e,bounds)));
     }
   }
