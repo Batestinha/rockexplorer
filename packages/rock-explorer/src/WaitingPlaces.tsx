@@ -48,7 +48,7 @@ export function WaitingPlaces({ctx,map,active}:{ctx:Context;map:LibreMap|null;ac
       clear()
       const zoom=map.getZoom(),view=map.getBounds(),limit=map.getMaxZoom()
       const pins:Pin[]=places.map(place=>({...place,display:place.point}))
-      for(const group of pinGroups(pins,zoom,collisionPartitions,Math.floor(limit),z=>markerDisplaySize(z)+4)){
+      for(const group of pinGroups(pins,zoom,collisionPartitions,Math.floor(limit))){
         if(!view.contains(group.point))continue
         const [pin]=group.pins,many=group.pins.length>1
         const el=document.createElement('button')

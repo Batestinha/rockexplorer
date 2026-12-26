@@ -92,7 +92,7 @@ export function DisplayPositions({choose,ctx,map,active,scope,hiddenKinds,hidden
         spots.push({id:pin.id,display:pin.display,places:[pin]})
       // Spots that would overlap stand as one counted marker, by the rule the place markers group by. Groups are made
       // from everything this zoom shows, not only what is in view, so panning never changes a count.
-      for(const group of pinGroups(spots,zoom,collisionPartitions,Math.floor(limit),z=>markerDisplaySize(z)+4)){
+      for(const group of pinGroups(spots,zoom,collisionPartitions,Math.floor(limit))){
         if(!view.contains(group.point))continue
         const [spot]=group.pins,alone=group.pins.length===1,places=group.pins.flatMap(member=>member.places),many=places.length>1,[place]=places
         const el=document.createElement('button')
