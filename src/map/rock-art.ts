@@ -6,13 +6,16 @@ export const boulderSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="36" he
 <path fill="#415566" d="M30 7 32 4 34 9 29 20 24 22Z"/></svg>`
 
 // The ledge and vertical split distinguish this face from the low boulder.
+export const cliffLayers = [
+  ['#b9e5ed','M0 0h40v40H0z'],
+  ['#733d2c','M9 40 15 25 13 13 22 8 40 7V40Z'],
+  ['#ffcd84','M16 14 23 10 39 9 34 12 24 15 18 27Z'],
+  ['#d77b43','M18 27 24 15 28 14 25 23 27 27 22 40H11ZM31 15 40 10V40H27L31 27 29 22Z'],
+  ['#255342','M18 9 22 1 26 9Z']
+] as const
 export const cliffSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40" viewBox="0 0 40 40">
 <title>Simplified cliff landscape</title>
-<path fill="#b9e5ed" d="M0 0h40v40H0z"/>
-<path fill="#733d2c" d="M9 40 15 25 13 13 22 8 40 7V40Z"/>
-<path fill="#ffcd84" d="M16 14 23 10 39 9 34 12 24 15 18 27Z"/>
-<path fill="#d77b43" d="M18 27 24 15 28 14 25 23 27 27 22 40H11ZM31 15 40 10V40H27L31 27 29 22Z"/>
-<path fill="#255342" d="M18 9 22 1 26 9Z"/></svg>`
+${cliffLayers.map(([fill,d])=>`<path fill="${fill}" d="${d}"/>`).join('\n')}</svg>`
 
 // On a rock with a mix the discipline ring itself is the frame. Both
 // renderers draw at native scale and keep the lifecycle badge outside the ring.

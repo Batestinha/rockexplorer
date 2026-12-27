@@ -16,7 +16,21 @@ function OutlineFilter({id,rings}:{id:string;rings:readonly {color:string;width:
   </filter>;
 }
 
+function DiscGlyph({presentation}:{presentation:{url:string;ring:string}}){
+  const id=useId(),{centre,disc}=markerGeometry
+  const {ring}=presentation
+  return <>
+    <defs><clipPath id={`${id}-disc`}><circle cx={centre.cx} cy={centre.cy} r={disc.r}/></clipPath></defs>
+    <circle cx={centre.cx} cy={centre.cy + .6} r={disc.r} fill="rgba(16,42,67,.25)"/>
+    <circle cx={centre.cx} cy={centre.cy} r={disc.r} fill="#84cbe1"/>
+    <image href={presentation.url} x={centre.cx - disc.r} y={centre.cy - disc.r} width={disc.r * 2} height={disc.r * 2} preserveAspectRatio="xMidYMid slice" clipPath={`url(#${id}-disc)`}/>
+    <circle cx={centre.cx} cy={centre.cy} r={disc.r + .7} fill="none" stroke="#ffffff" strokeWidth="1.4"/>
+    <circle cx={centre.cx} cy={centre.cy} r={disc.r - .9} fill="none" stroke={ring} strokeWidth="1.8"/>
+  </>
+}
+
 export function LeadGlyph({artwork}:{artwork:LeadArtwork}){
+  if(artwork==='MACHINE_CLIFF')return <DiscGlyph presentation={placeArtworkPresentation[artwork]}/>
   const inset=20*(1-OPPORTUNITY_SCALE)
   return <g transform={`translate(${inset} ${inset}) scale(${OPPORTUNITY_SCALE})`} strokeLinejoin="round">
     {leadLayers(artwork).map((layer,i)=><path key={i} {...layer}/>)}
@@ -30,7 +44,7 @@ export function LeadGlyph({artwork}:{artwork:LeadArtwork}){
 export function PlaceArtworkSymbol({ artwork, ringedFace=false, badge, size = LEGEND_SYMBOL_SIZE, searchState = "OPEN", busted = false }: {
   artwork: PlaceArtworkKey; ringedFace?: boolean; badge?: StageBadge | undefined; size?: number; searchState?: SearchState; busted?: boolean;
 }) {
-  const id = useId(), presentation = placeArtworkPresentation[artwork], { centre, disc, glyph, badge: b, lens } = markerGeometry;
+  const id = useId(), presentation = placeArtworkPresentation[artwork], { centre, glyph, badge: b, lens } = markerGeometry;
   const box=artwork==='BOULDER'?rockFace.boulder:rockFace.disc
   const crossed = presentation.role === 'SEARCH' ? busted || searchState === 'SEARCHED' : presentation.role === 'OPPORTUNITY' && busted;
   const strike = (role: 'SEARCH' | 'OPPORTUNITY') => <g data-busted-strike="true" strokeLinecap="round">
@@ -59,7 +73,6 @@ export function PlaceArtworkSymbol({ artwork, ringedFace=false, badge, size = LE
       {crossed ? strike('SEARCH') : null}
     </g>);
   }
-  const ring = presentation.ring;
   const rings = markerOutlines(artwork);
   const stage = (at: { cx: number; cy: number; r: number }, shown: StageBadge) => <><circle cx={at.cx} cy={at.cy} r={at.r} fill={shown.color} stroke="white" strokeWidth="1.6"/>
     <text x={at.cx} y={at.cy + .5} dominantBaseline="central" textAnchor="middle" fill={shown.ink}
@@ -70,17 +83,11 @@ export function PlaceArtworkSymbol({ artwork, ringedFace=false, badge, size = LE
     {crossed ? strike('OPPORTUNITY') : null}
   </>);
   return svg(<>
-    <defs><clipPath id={`${id}-disc`}><circle cx={centre.cx} cy={centre.cy} r={ringedFace?rockFace.radius:disc.r}/></clipPath><OutlineFilter id={`${id}-outline`} rings={rings}/></defs>
+    <defs>{ringedFace ? <clipPath id={`${id}-disc`}><circle cx={centre.cx} cy={centre.cy} r={rockFace.radius}/></clipPath> : !presentation.fillCircle && <OutlineFilter id={`${id}-outline`} rings={rings}/>}</defs>
     {ringedFace ? <g clipPath={`url(#${id}-disc)`}>
       <circle cx={centre.cx} cy={centre.cy} r={rockFace.radius} fill={rockFace.background}/>
       <image href={presentation.url} {...box} preserveAspectRatio="none"/>
-    </g> : presentation.fillCircle ? <>
-      <circle cx={centre.cx} cy={centre.cy + .6} r={disc.r} fill="rgba(16,42,67,.25)"/>
-      <circle cx={centre.cx} cy={centre.cy} r={disc.r} fill="#84cbe1"/>
-      <image href={presentation.url} x={centre.cx - disc.r} y={centre.cy - disc.r} width={disc.r * 2} height={disc.r * 2} preserveAspectRatio="xMidYMid slice" clipPath={`url(#${id}-disc)`}/>
-      <circle cx={centre.cx} cy={centre.cy} r={disc.r + .7} fill="none" stroke="#ffffff" strokeWidth="1.4"/>
-      <circle cx={centre.cx} cy={centre.cy} r={disc.r - .9} fill="none" stroke={ring} strokeWidth="1.8"/>
-    </> : <image href={presentation.url} x={centre.cx - glyph.width / 2} y={centre.cy - glyph.height / 2} width={glyph.width} height={glyph.height}
+    </g> : presentation.fillCircle ? <DiscGlyph presentation={presentation}/> : <image href={presentation.url} x={centre.cx - glyph.width / 2} y={centre.cy - glyph.height / 2} width={glyph.width} height={glyph.height}
       preserveAspectRatio="xMidYMid meet" filter={`url(#${id}-outline)`}/>}
     {badge && presentation.role === "PLACE" ? stage(b, badge) : null}
   </>);

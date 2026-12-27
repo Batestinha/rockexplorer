@@ -1,11 +1,11 @@
 import {badgeSlots,withCorner} from './marker-badges.js';
 import type {AreaArtwork,CandidateMarkerPresentation,PlaceKind,SearchAreaPresentation} from './vocabulary.js';
-import {boulderSvg,rockFace} from './rock-art.js';
+import {boulderSvg,cliffLayers,rockFace} from './rock-art.js';
 import {parkingSvg} from './place-artwork-svg.js';
 import {ropedArtworkSvg,type RopedArtworkKey} from './roped-artwork.js';
 
 import {wallSvg} from './pictograms.js';
-import {drawLead,isLeadArtwork,leadPalette,leadSvg,leadKeys,type LeadArtwork} from './lead-artwork.js';
+import {drawLeadSilhouette,isLeadArtwork,leadPalette,leadSvg,leadKeys,type LeadArtwork} from './lead-artwork.js';
 import type {MarkerDetail} from './marker-sizes.js';
 import type {FacilityDetails} from '../climbing/facility.js';
 
@@ -79,7 +79,7 @@ export const placeArtworkPresentation:Record<PlaceArtworkKey,{label:string;ring:
   CLIMBING_FACILITY:gymFace,GYM_BOULDERING:gymFace,GYM_ROPED:gymFace,GYM_MIXED:gymFace,
   CLIFF:cliffFace,SPORT_ROUTE:cliffFace,TRAD_ROUTE:cliffFace,MIXED_ROUTE:cliffFace,
   LEAD:{label:'Lead',ring:OPPORTUNITY_COLOR,url:artworkUrl(leadSvg('LEAD')),role:'OPPORTUNITY'},
-  MACHINE_CLIFF:{label:'Cliff',ring:'#855a32',url:artworkUrl(leadSvg('MACHINE_CLIFF')),role:'OPPORTUNITY'},
+  MACHINE_CLIFF:{...cliffFace,ring:OPPORTUNITY_COLOR,role:'OPPORTUNITY'},
   BOULDER:{label:'Boulder',ring:'#1766b4',url:boulderUrl,role:'PLACE'},
   MACHINE_BOULDER:{label:'Boulder',ring:'#1766b4',url:artworkUrl(leadSvg('MACHINE_BOULDER')),role:'OPPORTUNITY'},
   COMPLEX_CLUSTER:{label:'Rock cluster',ring:'#6b4fbb',url:artworkUrl(leadSvg('COMPLEX_CLUSTER')),role:'OPPORTUNITY'},
@@ -211,6 +211,28 @@ function drawDisc(context:CanvasRenderingContext2D,image:CanvasImageSource|undef
   if(image){context.save();context.beginPath();context.arc(cx,cy,r,0,Math.PI*2);context.clip();context.drawImage(image,cx-r,cy-r,r*2,r*2);context.restore();}
   context.beginPath();context.arc(cx,cy,r+0.7,0,Math.PI*2);context.strokeStyle='#ffffff';context.lineWidth=1.4;context.stroke();
   context.beginPath();context.arc(cx,cy,r-0.9,0,Math.PI*2);context.strokeStyle=ring;context.lineWidth=1.8;context.stroke();
+}
+// Group sprites may be requested before SVG decoding finishes. Paint the
+// identical cliff paths once so the first group never caches an empty disc.
+let earlyCliff:HTMLCanvasElement|undefined;
+function cliffImage(){
+  const decoded=images.get('CLIFF');
+  if(decoded)return decoded;
+  if(!earlyCliff){
+    const c=markerCanvas();
+    for(const [fill,d] of cliffLayers){c.fillStyle=fill;c.fill(new Path2D(d));}
+    earlyCliff=c.canvas;
+  }
+  return earlyCliff;
+}
+export function drawLead(c:CanvasRenderingContext2D,key:LeadArtwork,selected=false){
+  if(key!=='MACHINE_CLIFF')return drawLeadSilhouette(c,key,selected);
+  const {centre,disc}=markerGeometry;
+  drawDisc(c,cliffImage(),placeArtworkPresentation[key].ring,{...centre,r:disc.r});
+  if(selected){
+    c.beginPath();c.arc(centre.cx,centre.cy,disc.r+1.6,0,Math.PI*2);
+    c.strokeStyle='#102a43';c.lineWidth=1.8;c.stroke();
+  }
 }
 function drawLens(context:CanvasRenderingContext2D,key:PlaceArtworkKey) {
   const {cx,cy,r,glass,handle}=markerGeometry.lens,color=SEARCH_LENS_COLOR,image=images.get(key);

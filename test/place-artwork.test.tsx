@@ -60,8 +60,18 @@ describe('place artwork',()=>{
     expect(leadKey('BOULDER','UNCLASSIFIED')).toBe('UNCLASSIFIED');
     expect(candidateArtwork({candidateKind:'SCOUTING_AREA'})).toBe('UNCLASSIFIED');
     expect(footprintAt(15,true)).toBeCloseTo(39.6);
-    expect(new Set(leadKeys.map(key=>leadArt[key].outline)).size).toBe(7);
+    expect(new Set(leadKeys.map(leadSvg)).size).toBe(7);
     for(const key of leadKeys){
+      if(key==='MACHINE_CLIFF'){
+        const cliff=placeArtworkPresentation.CLIFF;
+        expect(leadSvg(key)).toBe(cliffSvg);
+        expect(placeArtworkPresentation[key].url).toBe(cliff.url);
+        for(const html of [renderToStaticMarkup(<ObjectIcon kind="LEAD" target="CLIFF"/>),renderToStaticMarkup(<DiscoveryGroupSymbol family="OPPORTUNITY" artwork={key}/>)]) {
+          expect(html).toContain(cliff.url);
+          expect(html).toContain(placeArtworkPresentation[key].ring);
+        }
+        continue;
+      }
       const shape=leadArt[key].outline;
       expect(renderToStaticMarkup(<ObjectIcon kind="LEAD" artwork={key}/>)).toContain(shape);
       expect(renderToStaticMarkup(<DiscoveryGroupSymbol family="OPPORTUNITY" artwork={key}/>)).toContain(shape);

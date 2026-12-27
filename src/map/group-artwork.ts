@@ -1,12 +1,12 @@
 import {hasDiscArtwork} from './rock-art.js';
 import {withCount} from './marker-badges.js';
-import {drawLead,isLeadArtwork,type LeadArtwork} from './lead-artwork.js';
+import {isLeadArtwork,type LeadArtwork} from './lead-artwork.js';
 import {withMix} from './mix-ring.js';
 import {markerDetail,type MarkerDetail} from './marker-sizes.js';
 import {mapMarkerKinds,markerImage,type MapMarkerKey} from './presentation-registry.js';
 import type {PlaceLifecycle} from './vocabulary.js';
 import {isGymGroup} from './hierarchy.js';
-import {MARKER_IMAGE_PIXELS,SEARCH_LENS_COLOR,markerGeometry} from './place-artwork.js';
+import {drawLead,MARKER_IMAGE_PIXELS,SEARCH_LENS_COLOR,markerGeometry} from './place-artwork.js';
 import {MARKER_FAMILIES,groupComposition,type MarkerFamily} from './marker-collapse.js';
 import type {MapNodeV1} from './hierarchy.js';
 import {type DisciplineMix,mixTotal,mixKey,parseMixKey,sumMixes,type Discipline} from './discipline-mix.js';

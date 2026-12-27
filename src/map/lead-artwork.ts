@@ -1,9 +1,11 @@
+import {cliffSvg} from './rock-art.js'
 import type {AreaArtwork} from './presentation-types.js'
 import {OPPORTUNITY_SCALE} from './marker-sizes.js'
 
 // The editable originals live in assets/place-artwork. At marker size we keep
 // the slope, planes and negative spaces that distinguish each landform.
 export type LeadArtwork='LEAD'|'MACHINE_BOULDER'|'MACHINE_CLIFF'|AreaArtwork
+type Silhouette=Exclude<LeadArtwork,'MACHINE_CLIFF'>
 type Face={outline:string;planes:readonly (readonly [string,string])[];label:string}
 export const leadPalette={edge:'#563514',fill:'#ffbf31',ink:'#402b19',accent:'#e8930c'} as const
 const shadow='#30363a',stone='#776f63',sun='#e9dcc0',mid='#a69d87'
@@ -23,16 +25,7 @@ export const leadArt={
       ['#545249','M29 17 34 11 36 16 29 27 23 31Z']
     ]
   },
-  MACHINE_CLIFF:{
-    label:'Cliff lead',
-    outline:'M4 36 11 32 12 20 7 15 7 11 20 12 23 8 21 8 26 2 31 8 29 8 33 13 35 14V36Z',
-    planes:[
-      ['#723523','M5 35 12 32 13 19 8 15V12L34 14V35Z'],
-      ['#df7d41','M8 35 14 31 14 23 11 17 22 19 20 31 17 35Z M21 35 25 25 24 20 34 17V35Z'],
-      ['#ffd590','M8 13 34 15 28 19 19 18 12 16Z M14 18 20 20 18 26 15 31 16 25Z M26 20 32 18 29 23 29 29 24 34Z'],
-      ['#1b4837','M8 12 24 13V12H21L25 7H23L26 3 29 7H27L31 12H28V14L34 14V16L13 14Z']
-    ]
-  },
+  MACHINE_CLIFF:{label:'Cliff lead',svg:cliffSvg},
   COMPLEX_CLUSTER:{
     label:'Rock cluster',
     outline:'M3 29 4 19 10 14 14 17 17 9 23 6 29 15 28 20 33 18 37 24 36 31 26 34 15 32 8 33Z',
@@ -71,7 +64,7 @@ export const leadArt={
       ['#396d68','M5 24 14 16V22L5 30Z M16 16 24 21V27L16 22Z M26 21 33 15V21L26 27Z']
     ]
   }
-} as const satisfies Record<LeadArtwork,Face>
+} as const satisfies Record<Silhouette,Face> & {MACHINE_CLIFF:{label:string;svg:string}}
 export const leadKeys=Object.keys(leadArt) as LeadArtwork[]
 export function isLeadArtwork(value:string):value is LeadArtwork{
   return Object.hasOwn(leadArt,value)
@@ -91,7 +84,7 @@ export function leadGroupKey(members:readonly string[],artwork:ReadonlyMap<strin
 }
 
 type Layer={d:string;fill:string;stroke?:string;strokeWidth?:number}
-export function leadLayers(key:LeadArtwork,selected=false):Layer[]{
+export function leadLayers(key:Silhouette,selected=false):Layer[]{
   const {outline:d,planes}=leadArt[key],generic=key==='LEAD'
   const fill=generic?leadPalette.fill:shadow
   const layers:Layer[]=[{d,fill,stroke:'white',strokeWidth:generic?5:6}]
@@ -102,13 +95,14 @@ export function leadLayers(key:LeadArtwork,selected=false):Layer[]{
   return layers
 }
 export function leadSvg(key:LeadArtwork){
+  if(key==='MACHINE_CLIFF')return leadArt[key].svg
   const paths=leadLayers(key).map(({d,fill,stroke,strokeWidth})=>
     `<path d="${d}" fill="${fill}"${stroke?` stroke="${stroke}" stroke-width="${strokeWidth}"`:''}/>`).join('')
   return `<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40" viewBox="0 0 40 40" stroke-linejoin="round">${paths}</svg>`
 }
 // Paint the same paths synchronously on first render, including group sprites
 // which may be requested before the browser finishes decoding SVG images.
-export function drawLead(c:CanvasRenderingContext2D,key:LeadArtwork,selected=false){
+export function drawLeadSilhouette(c:CanvasRenderingContext2D,key:Silhouette,selected=false){
   c.save()
   const inset=20*(1-OPPORTUNITY_SCALE)
   c.translate(inset,inset)

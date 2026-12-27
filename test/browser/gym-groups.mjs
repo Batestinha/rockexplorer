@@ -65,11 +65,19 @@ try{
  assert.deepEqual(results,[])
  const discovery=await page.evaluate(async root=>{
   // Both discovery groups keep their counts outside the face.
-  const {discoveryGroupImage,groupMarkerImage}=await import(root+'/map/group-artwork.ts');const {leadKeys,leadPalette}=await import(root+'/map/lead-artwork.ts');const {OPPORTUNITY_COLOR,SEARCH_LENS_COLOR,placeMarkerImage}=await import(root+'/map/place-artwork.ts');
+  const {discoveryGroupImage,groupMarkerImage}=await import(root+'/map/group-artwork.ts');const {leadKeys,leadPalette}=await import(root+'/map/lead-artwork.ts');const {OPPORTUNITY_COLOR,SEARCH_LENS_COLOR,placeMarkerImage,loadPlaceArtwork,markerGeometry,MARKER_IMAGE_SCALE}=await import(root+'/map/place-artwork.ts');
   const rgb=hex=>[1,3,5].map(i=>parseInt(hex.slice(i,i+2),16));
   const count=(image,hex,faceOnly=false)=>{const [r,g,b]=rgb(hex);let n=0;for(let i=0;i<image.data.length;i+=4)if((!faceOnly||Math.hypot(i/4%image.width-image.width/2,Math.floor(i/4/image.width)-image.height/2)<120)&&Math.abs(image.data[i]-r)<10&&Math.abs(image.data[i+1]-g)<10&&Math.abs(image.data[i+2]-b)<10&&image.data[i+3]>240)n++;return n;};
   const search=discoveryGroupImage('SEARCH_AREA','24',false),opportunity=discoveryGroupImage('OPPORTUNITY','86',false),selected=discoveryGroupImage('OPPORTUNITY','86',true);
   const small=discoveryGroupImage('OPPORTUNITY','1.2k',false,120),legacy=groupMarkerImage(0,86,{BOULDERING:0,SPORT:0,TRAD:0,UNKNOWN:24});
+  await loadPlaceArtwork();
+  const cliff=placeMarkerImage('CLIFF'),lead=placeMarkerImage('MACHINE_CLIFF');
+  const inside=(markerGeometry.disc.r-2)*MARKER_IMAGE_SCALE;
+  for(let i=0;i<cliff.data.length;i+=4){
+    const x=i/4%cliff.width+.5-cliff.width/2,y=Math.floor(i/4/cliff.width)+.5-cliff.height/2;
+    if(Math.hypot(x,y)<inside&&cliff.data.subarray(i,i+4).some((v,j)=>v!==lead.data[i+j]))throw Error('Cliff lead must keep the confirmed cliff landscape');
+  }
+  if(!count(lead,OPPORTUNITY_COLOR))throw Error('Cliff lead lost its amber rim');
   for(const key of leadKeys){
     const pin=placeMarkerImage(key),group=discoveryGroupImage('OPPORTUNITY','123',false,pin.width,key);
     const dx=(group.width-pin.width)/2,dy=(group.height-pin.height)/2;

@@ -4,7 +4,7 @@ The central artwork identifies the object. Use R, A and S for a region, area and
 
 ## Leads
 
-Lead artwork is shared between panels, the legend and map sprites through `src/map/lead-artwork.ts`. Object leads use the boulder or cliff silhouette with an amber edge. Terrain leads show a rock cluster, falling blocks beside a slope, stepped bedrock or a folded map for an imported or unclassified area. The amber question mark stands for a lead with no specific kind.
+Lead artwork is shared between panels, the legend and map sprites through `src/map/lead-artwork.ts`. A cliff lead reuses the confirmed cliff landscape and circular crop with an amber rim. Boulder leads use the amber-edged boulder silhouette. Terrain leads show a rock cluster, falling blocks beside a slope, stepped bedrock or a folded map for an imported or unclassified area. The amber question mark stands for a lead with no specific kind.
 
 Keep leads in a single clustering family, separate from search areas and confirmed places. Resolve the group icon from its visible members after filtering and separating the selected lead. A group of one kind keeps that artwork. Mixed groups use the question mark. The count sits outside at the upper right in either case. A busted lead retains its own shape under the strike. Leads carry no discipline ring or development badge.
 
