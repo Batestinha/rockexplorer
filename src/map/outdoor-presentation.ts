@@ -1,3 +1,4 @@
+import {OUTDOOR_ROAD_COLORS,roadClass} from './road-classes.js';
 import type {PoiCategory} from './presentation-types.js';
 
 export const OUTDOOR_DIFFICULTIES=[
@@ -28,11 +29,10 @@ export function viaFerrataExpression():unknown[]{
 }
 export const OUTDOOR_WAY_COLORS={restricted:'#d32f49',paved:'#424952',unpaved:'#96602c',unknown:'#aaa297'} as const;
 export const OUTDOOR_SURFACE_DASH={restricted:[1,1],paved:[1,0],unpaved:[4,2],unknown:[1,2]} as const;
-export const OUTDOOR_ROAD_COLORS={motorway:'#e87554',trunk:'#efc449',primary:'#efc449',secondary:'#e2d7b6',other:'#fffdf7'} as const;
+export {OUTDOOR_ROAD_COLORS};
 export const OUTDOOR_VISIBILITY={clear:[5,2],faint:[1,3],unknown:[4,2,1,2]} as const;
 export function outdoorRoadWidth(highway:string):number {
-  const kind=highway.replace(/_link$/u,'');
-  return kind==='motorway'?7:['trunk','primary'].includes(kind)?5.5:['secondary','tertiary'].includes(kind)?4:kind==='track'?3:2.5;
+  return roadClass(highway).width;
 }
 export const OUTDOOR_WAY_ZOOMS={motorway:6,trunk:6,primary:6,secondary:8,tertiary:10,track:11} as const;
 export function outdoorWayMinimumZoom(properties:Record<string,unknown>):number {
@@ -103,9 +103,9 @@ export function outdoorWayFacts(p:Record<string,unknown>){
   const restricted=['private','no'].includes(String(p.access))||['private','no'].includes(String(p.foot))||['PRIVATE','PROHIBITED'].includes(String(p.accessClass));
   const viaFerrata=isViaFerrata(p),trail=viaFerrata||paths.has(highway);
   const edge=restricted?'restricted':surface;
-  return {highway,trail,viaFerrata,viaFerrataGrade:viaFerrata?String(p.via_ferrata_scale??''):null,difficulty:difficulty?.grade??null,visibility,surface,track,restricted,
+  return {highway,trail,edge,viaFerrata,viaFerrataGrade:viaFerrata?String(p.via_ferrata_scale??''):null,difficulty:difficulty?.grade??null,visibility,surface,track,restricted,
     casing:OUTDOOR_WAY_COLORS[edge],surfaceDash:OUTDOOR_SURFACE_DASH[edge],
-    color:viaFerrata?OUTDOOR_VIA_FERRATA.color:difficulty?.color??(trail?OUTDOOR_NEUTRAL:OUTDOOR_ROAD_COLORS[highway.replace(/_link$/u,'') as keyof typeof OUTDOOR_ROAD_COLORS]??OUTDOOR_ROAD_COLORS.other),width:viaFerrata?OUTDOOR_VIA_FERRATA.width:trail?3:outdoorRoadWidth(highway),
+    color:viaFerrata?OUTDOOR_VIA_FERRATA.color:difficulty?.color??(trail?OUTDOOR_NEUTRAL:roadClass(highway).color),width:viaFerrata?OUTDOOR_VIA_FERRATA.width:trail?3:outdoorRoadWidth(highway),
     dash:viaFerrata?OUTDOOR_VIA_FERRATA.dash:trail?OUTDOOR_VISIBILITY[visibility]:[1,0] as readonly number[]};
 }
 /** Original landscape glyphs, in a 20 × 20 viewBox. The map and legend use

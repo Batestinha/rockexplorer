@@ -1,3 +1,4 @@
+import {legendMetadata,type LegendLayer} from './legend-layer.js';
 import {osmGeographicMaximumZoomExpression,viaFerrataExpression,OUTDOOR_VIA_FERRATA} from './vocabulary.js';
 import {MAP_OBJECT_ZOOMS} from './zoom-levels.js';
 import {OUTDOOR_DIFFICULTIES,OUTDOOR_WAY_COLORS,OUTDOOR_LAND_COLORS,OUTDOOR_LANDSCAPES,OUTDOOR_VISIBILITY,OUTDOOR_PICTOGRAMS,OUTDOOR_CATEGORY_COLORS,OUTDOOR_PAVED_SURFACES,OUTDOOR_UNPAVED_SURFACES,
@@ -7,7 +8,7 @@ import type {MapAnnotationPreferences} from './map-annotations.js';
 import {MAP_FONT,poiCategoryFilter} from './map-annotations.js';
 import {outdoorSources} from './outdoor-sources.js';
 import {mapRoadOpacity,mapRoadColor,mapWayWidth,mapTrailWidth,mapTrailDash,mapTrailVisibility,mapSurfaceColor,mapSurfaceDash} from './map-way-paint.js';
-import {OUTDOOR_LINE_HALO,OUTDOOR_WATER} from './vocabulary.js';
+import {OUTDOOR_LINE_HALO,OUTDOOR_WATER,OUTDOOR_NEUTRAL} from './vocabulary.js';
 import {hasOsmLabels,hasCanonicalGeographicLabels} from './osm-label-capability.js';
 import {installDemandImages} from './demand-images.js';
 import {MAKI_PATHS,OSM_AMENITY_SYMBOLS,OSM_LABEL_FONT,OSM_LABEL_ITALIC_FONT} from './vocabulary.js';
@@ -20,8 +21,8 @@ export function outdoorMapLayers(catalog:MapCatalog,preferences:MapAnnotationPre
     const expanded=hasOsmLabels(source);
     const geographicFallback=!hasCanonicalGeographicLabels(source)&&catalog.sources.some(s=>!('outdoorContract' in s)&&s.kind==='VECTOR_PMTILES'&&s.vectorSchema==='PROTOMAPS');
     const name=`rockdev-map-${source.sourceId}`,prefix=`rockdev-outdoor:${source.sourceId}:`;
-    const layer=(id:string,type:string,sourceLayer:string,paint:unknown,layout:unknown={},filter?:unknown,minzoom:number=MAP_OBJECT_ZOOMS.outdoorDetail)=>{
-      layers.push({id:prefix+id,type,source:name,'source-layer':sourceLayer,minzoom,paint,layout,...(filter?{filter}:{})});};
+    const layer=(id:string,type:string,sourceLayer:string,paint:unknown,layout:unknown={},filter?:unknown,minzoom:number=MAP_OBJECT_ZOOMS.outdoorDetail,legend?:LegendLayer)=>{
+      layers.push({id:prefix+id,type,...(legend?{metadata:legendMetadata(legend)}:{}),source:name,'source-layer':sourceLayer,minzoom,paint,layout,...(filter?{filter}:{})});};
     const visible=(enabled:boolean)=>({visibility:enabled?'visible':'none'});
     const polygon=['==',['geometry-type'],'Polygon'],line=['==',['geometry-type'],'LineString'],point=['==',['geometry-type'],'Point'];
     const labels={'text-field':['coalesce',['get','name'],['get','name:pt'],''],'text-font':[MAP_FONT],'text-size':11,'text-max-width':8};
@@ -33,11 +34,11 @@ export function outdoorMapLayers(catalog:MapCatalog,preferences:MapAnnotationPre
     layer('landcover','fill','landcover',{'fill-color':['match',landKind,...Object.entries(OUTDOOR_LAND_COLORS).flat(),'#e6e0cb'],'fill-opacity':1},visible(true),landPolygon);
     for(const {id,kinds} of OUTDOOR_LANDSCAPES)
       layer('texture-'+id,'fill','landcover',{'fill-pattern':'rockdev-texture-'+id,
-        'fill-opacity':['interpolate',['linear'],['zoom'],13,.45,15,.72]},visible(topographic),['all',polygon,['in',landKind,['literal',kinds]]],MAP_OBJECT_ZOOMS.landTextures);
+        'fill-opacity':['interpolate',['linear'],['zoom'],13,.45,15,.72]},visible(topographic),['all',polygon,['in',landKind,['literal',kinds]]],MAP_OBJECT_ZOOMS.landTextures,{texture:id});
     layer('water','fill','water',{'fill-color':'#a9d2dd','fill-opacity':.85},{},polygon);
-    layer('seasonal-water','line','water',{'line-color':OUTDOOR_WATER.color,'line-width':1,'line-dasharray':[...OUTDOOR_WATER.seasonalDash]},{},['all',polygon,seasonal],MAP_OBJECT_ZOOMS.seasonalWater);
+    layer('seasonal-water','line','water',{'line-color':OUTDOOR_WATER.color,'line-width':1,'line-dasharray':[...OUTDOOR_WATER.seasonalDash]},{},['all',polygon,seasonal],MAP_OBJECT_ZOOMS.seasonalWater,'seasonal');
     layer('waterways','line','water',{'line-color':OUTDOOR_WATER.color,'line-width':['interpolate',['linear'],['zoom'],8,.7,16,1.8],
-      'line-dasharray':['case',seasonal,['literal',OUTDOOR_WATER.seasonalDash],['literal',[1,0]]]},{},line);
+      'line-dasharray':['case',seasonal,['literal',OUTDOOR_WATER.seasonalDash],['literal',[1,0]]]},{},line,undefined,'water');
     layer('boundaries','line','boundaries',{'line-color':['case',['==',['get','boundary'],'protected_area'],'#7a9470','#9b849b'],'line-width':.8,'line-dasharray':[5,3]},{},
       ['all',line,['>=',['zoom'],['case',['==',['get','boundary'],'administrative'],
         ['step',['to-number',['get','admin_level'],10],6,5,9,7,11,9,13],9]]]);
@@ -61,9 +62,9 @@ export function outdoorMapLayers(catalog:MapCatalog,preferences:MapAnnotationPre
         if(path)layer(stroke+'-halo','line',sourceKind,{'line-color':OUTDOOR_LINE_HALO,'line-width':mapTrailWidth(1.9),'line-dasharray':mapTrailDash(ferrata,1.9,visibility)},layout,filter,10);
         layer(stroke+'-surface','line',sourceKind,{'line-color':mapSurfaceColor,...(!path?{'line-opacity':mapRoadOpacity}:{}),
           'line-width':path?mapTrailWidth(1.5):mapWayWidth(['get','highway'],true),'line-dasharray':path?mapTrailDash(ferrata,1.5,visibility):mapSurfaceDash},layout,filter,path?10:6);
-        layer(stroke,'line',sourceKind,{'line-color':ferrata?OUTDOOR_VIA_FERRATA.color:['match',['get','sac_scale'],...OUTDOOR_DIFFICULTIES.flatMap(item=>[item.tag,item.color]),sourceKind==='trails'?'#826a50':mapRoadColor(['get','highway'])],
+        layer(stroke,'line',sourceKind,{'line-color':ferrata?OUTDOOR_VIA_FERRATA.color:['match',['get','sac_scale'],...OUTDOOR_DIFFICULTIES.flatMap(item=>[item.tag,item.color]),sourceKind==='trails'?OUTDOOR_NEUTRAL:mapRoadColor(['get','highway'])],
           ...(!path?{'line-opacity':mapRoadOpacity}:{}),
-          'line-width':width,'line-dasharray':path?mapTrailDash(ferrata,1,visibility):[1,0]},layout,filter,path?10:6);
+          'line-width':width,'line-dasharray':path?mapTrailDash(ferrata,1,visibility):[1,0]},layout,filter,path?10:6,ferrata?'ferrata':path?'trail':'road');
       }
       // A fine continuous cable across the rungs identifies ferratas without borrowing trail visibility.
       if(ferrata)layer(kind+'-cable','line',sourceKind,{'line-color':OUTDOOR_VIA_FERRATA.color,'line-width':1},layout,way,10);

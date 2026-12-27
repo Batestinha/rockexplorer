@@ -1,3 +1,4 @@
+import {legendMetadata} from './legend-layer.js';
 import {OSM_AMENITY_SYMBOLS,osmGeographicMaximumZoomExpression} from './vocabulary.js';
 import {MAP_OBJECT_ZOOMS} from './zoom-levels.js';
 import {hasOsmLabels,hasCanonicalGeographicLabels} from './osm-label-capability.js';
@@ -5,6 +6,7 @@ import {outsideOutdoorFilter} from './outdoor-sources.js';
 import {OUTDOOR_POI_GROUPS,outdoorPoiCategory,outdoorPoiCategoryExpression} from './vocabulary.js';
 import type { ExpressionSpecification, LayerSpecification, Map as MapLibreMap } from "maplibre-gl";
 import type { MapCatalog } from "./vocabulary.js";
+import {contextRoads} from './road-classes.js';
 import {OSM_ROAD_KINDS,OSM_ROAD_MIN_ZOOM} from './osm-roads.js';
 import {mapRoadOpacity,mapRoadColor,mapWayWidth} from './map-way-paint.js';
 import {OUTDOOR_WAY_COLORS} from './vocabulary.js';
@@ -55,11 +57,11 @@ export function mapAnnotationLayers(catalog: MapCatalog, preferences: MapAnnotat
     const name = `rockdev-map-${source.sourceId}`, prefix = annotationLayerPrefix(source.sourceId);
     const roadFilter:ExpressionSpecification=['all',['==',['geometry-type'],'LineString'],['in',['get','kind'],['literal',[...OSM_ROAD_KINDS]]],
       ['<=',['coalesce',['get','min_zoom'],0],['zoom']]];
-    const highway:ExpressionSpecification=['coalesce',['get','kind_detail'],['match',['get','kind'],'highway','motorway','major_road','primary','residential']];
+    const highway:ExpressionSpecification=['coalesce',['get','kind_detail'],['match',['get','kind'],'highway',contextRoads.highway,'major_road',contextRoads.major_road,contextRoads.minor_road]];
     layers.push({id:`${prefix}roads-casing`,type:'line',source:name,'source-layer':'roads',minzoom:OSM_ROAD_MIN_ZOOM,
       filter:roadFilter,layout:{...visibility(!!preferences.roadsEnabled),'line-cap':'round','line-join':'round'},
       paint:{'line-opacity':mapRoadOpacity,'line-color':OUTDOOR_WAY_COLORS.unknown,'line-width':mapWayWidth(highway,true),'line-dasharray':[1,2]}},
-      {id:`${prefix}roads-fill`,type:'line',source:name,'source-layer':'roads',minzoom:OSM_ROAD_MIN_ZOOM,
+      {id:`${prefix}roads-fill`,metadata:legendMetadata('context-road'),type:'line',source:name,'source-layer':'roads',minzoom:OSM_ROAD_MIN_ZOOM,
         filter:roadFilter,layout:{...visibility(!!preferences.roadsEnabled),'line-cap':'round','line-join':'round'},
         paint:{'line-opacity':mapRoadOpacity,'line-color':mapRoadColor(highway),'line-width':mapWayWidth(highway)}});
     layers.push({ id: `${prefix}buildings-3d`, type: "fill-extrusion", source: name, "source-layer": "buildings", minzoom: MAP_OBJECT_ZOOMS.buildings3d,
