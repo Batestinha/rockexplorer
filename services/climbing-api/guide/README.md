@@ -23,3 +23,5 @@ For a single verified climb on a marked original, omit the fourth argument to tr
 Keep a verified restriction separate from missing information. Send the withheld reason to the member probe in `scope.withheld`. The verifier checks the reason on both screens and rejects a conflicting mapped approach. No guidance is inferred from missing OSM data.
 
 Run `trace.py JOURNAL --batch ASSETS [LIMIT]` over an authorized read-only directory of originals named by SHA-256. A batch handles eight requests by default. Jobs requiring more evidence keep their pending status and yield priority to untried photos.
+
+Use the independent guide inventory to supply `expected.mapViews` and the corresponding probe scope. Count each displayed map once. Each entry carries its ordered PDF pages, owner map IDs, displayed SHA-256, numbered flag and any printed keys with their independently matched rock IDs and revisions. A joined view also needs its ordered original page hashes and join evidence digest. A figure and the backing full page may share an ID. The probe reads the displayed bytes at both viewport sizes. An edition with no map can supply a count of zero.

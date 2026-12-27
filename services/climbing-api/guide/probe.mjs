@@ -6,7 +6,7 @@ import {createHash} from 'node:crypto'
 export async function inspectGuide(page,base,scope,save=async()=>{}){
   const origin=new URL(base).origin
   const ensure=(condition,message)=>{if(!condition)throw Error(message)}
-  const result={marked:[],directions:[],withheld:[],checked:[],mobile:false,ok:false}
+  const result={maps:[],marked:[],directions:[],withheld:[],checked:[],mobile:false,ok:false}
   const tick=ms=>page.waitForTimeout(ms)
   const open=async id=>{
     ensure(new URL(page.url()).origin===origin,'wrong origin')
@@ -23,6 +23,29 @@ export async function inspectGuide(page,base,scope,save=async()=>{}){
   for(const [width,height] of [[1440,940],[412,860]]){
     await page.setViewportSize({width,height})
     const sector=await open(scope.sectorId)
+    if(scope.mapViews?.length){
+      const fig=sector.locator('figure.rx-gallery:visible').first()
+      const seen=new Set()
+      const img=fig.locator('img').first()
+      for(let i=0;i<scope.mapViews.length;i++){
+        if(i){
+          const prior=await img.getAttribute('src')
+          await fig.getByRole('button',{name:'Next image',exact:true}).first().click()
+          await page.waitForFunction(([img,prior])=>img.getAttribute('src')!==prior,[await img.elementHandle(),prior])
+        }
+        await img.waitFor()
+        const src=await img.evaluate(async i=>{await i.decode();return i.currentSrc||i.src})
+        ensure(new URL(src).origin===origin,'external map')
+        const response=await page.request.get(src,{maxRedirects:0})
+        try{
+          ensure(response.ok(),'could not read guide map')
+          const sha=createHash('sha256').update(await response.body()).digest('hex')
+          ensure(!seen.has(sha)&&scope.mapViews.some(v=>v.sha===sha),'wrong or duplicate guide map')
+          seen.add(sha)
+          result.maps.push({width,id:scope.sectorId,sha})
+        }finally{await response.dispose()}
+      }
+    }
     for(const reason of scope.withheld??[]){
       await sector.getByText(reason,{exact:false}).first().waitFor()
       const row=result.withheld.find(x=>x.reason===reason)??{reason,sectorId:scope.sectorId}

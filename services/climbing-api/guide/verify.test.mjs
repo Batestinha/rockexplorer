@@ -130,3 +130,28 @@ test('withheld guidance requires a visible reason and no route',()=>{
   assert.equal(accessStatus({...f.access[0],directions:'walk anyway'}),'unresolved')
   assert.equal(accessStatus({...f.access[0],segments:[]}), 'unresolved')
 })
+
+test('numbered spreads count once and require ordered page hashes, both views and current rocks',()=>{
+  const f=fixture(),left='b'.repeat(64),right='c'.repeat(64),spread='d'.repeat(64)
+  const base={kind:'SOURCE_MAP',provider:'CATALOG',status:'READY'}
+  f.records[0].record.media=[
+    {...base,sha256:left,source:{page:5,role:'PAGE',mapId:'map'}},
+    {...base,sha256:right,source:{page:6,role:'PAGE',mapId:'map'}},
+    {...base,sha256:spread,source:{page:5,role:'FIGURE',mapId:'map'}}]
+  f.expected.maps=1
+  const view={mapIds:['map'],pages:[5,6],sha:spread,joinProof:'e'.repeat(64),inputs:[left,right],
+    numbered:true,keys:[{id:'r',label:'1',revision:2}]}
+  f.expected.mapViews=[view]
+  f.member.maps=[{id:'s',sha:spread,width:1280},{id:'s',sha:spread,width:412}]
+  const ok=verify(f)
+  assert.deepEqual(ok.findings,[])
+  assert.equal(ok.counts.maps,1)
+  view.inputs.reverse()
+  assert.equal(verify(f).verified,false)
+  view.inputs.reverse()
+  view.keys[0].revision=1
+  assert.equal(verify(f).verified,false)
+  view.keys[0].revision=2
+  f.member.maps.pop()
+  assert.equal(verify(f).verified,false)
+})

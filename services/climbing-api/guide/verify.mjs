@@ -113,13 +113,36 @@ export function verify(input){
     if(!rock||rock.parentId!==sectorId||r.parentId!==rock.id)issue('climbing','physical-parent-unconfirmed',r)
   }
   const revisions=Object.fromEntries([sector,...rocks,...climbs].map(r=>[r.id,r.revision]))
-  let maps=0
-  for(const m of sector.media??[]){
-    if(m.kind!=='SOURCE_MAP'||m.status!=='READY')continue
-    maps++
-    if(!member?.sheets?.some(s=>s[1]===m.sha256))issue('topography','guide-map-unconfirmed',sector,'RockExplorer')
+  // Count guide views, not catalog assets. A figure and its full page share a map ID.
+  const media=(sector.media??[]).filter(m=>m.status==='READY')
+  const sources=media.filter(m=>m.kind==='SOURCE_MAP')
+  const mapIds=[...new Set(sources.map(m=>m.source?.mapId??m.id))]
+  const views=expected?.mapViews??[]
+  const maps=views.length
+  if(!Number.isInteger(expected?.maps)||maps!==expected.maps||
+      !exact(views.flatMap(v=>v.mapIds??[]),mapIds)||new Set(views.map(v=>v.sha)).size!==maps)
+    issue('topography','check-guide-maps')
+  for(const view of views){
+    const inputs=sources.filter(m=>view.mapIds?.includes(m.source?.mapId??m.id))
+    const pages=view.pages??[]
+    const marked=media.some(m=>m.sha256===view.sha&&m.provider==='CATALOG')
+    if(!marked||!digest.test(view.sha)||!inputs.length||!pages.length||!exact(pages,pages)||
+      !pages.every(n=>Number.isSafeInteger(n)&&n>0&&inputs.some(m=>m.source?.page===n))||
+      !inputs.every(m=>pages.includes(m.source?.page))||
+      (pages.length===1&&!inputs.some(m=>m.sha256===view.sha))||
+      (pages.length>1&&(!digest.test(view.joinProof)||!Array.isArray(view.inputs)||
+        !exact(view.inputs,inputs.filter(m=>m.source?.role==='PAGE').map(m=>m.sha256))||
+        view.inputs.length!==pages.length||view.inputs.some((h,i)=>!inputs.some(m=>m.sha256===h&&m.source?.page===pages[i])))))
+      issue('topography','guide-map-binding-unconfirmed')
+    const keys=view.keys??[]
+    if(typeof view.numbered!=='boolean'||view.numbered!==Boolean(keys.length)||
+      new Set(keys.map(k=>k.label)).size!==keys.length||
+      keys.some(k=>!k.label?.trim()||!rocks.some(r=>r.id===k.id&&r.revision===k.revision&&point(r.spatial?.point))))
+      issue('geography','map-key-unconfirmed')
+    const seen=member?.maps?.filter(x=>x.id===sector.id&&x.sha===view.sha)??[]
+    if(!seen.some(x=>x.width>=900)||!seen.some(x=>x.width<=600))
+      issue('topography','guide-map-unconfirmed',sector,'RockExplorer')
   }
-  if(!Number.isInteger(expected?.maps)||maps!==expected.maps)issue('topography','check-guide-maps')
   const eligible=new Set()
   for(const r of [sector,...rocks]){
     if(r!==sector){
