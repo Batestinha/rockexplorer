@@ -1,3 +1,4 @@
+import {readFileSync as readRegionFile} from 'node:fs';
 import {ClimbProcessingSchema} from '../../../dist/climbing/climb-details.js';
 import {TopoPresentationSchema} from '../../../dist/model.js';
 import {TrailUpdateSchema} from '../../../dist/climbing/guide-access.js';
@@ -492,9 +493,22 @@ export class ClimbingStore{
       if(aliases.length>250000)throw Error('Climbing explorer aliases exceed their bound');
       // An eviction must change the snapshot token even when its last readable
       // record has disappeared. This is an opaque owner epoch, not a count.
-      const revision=canonicalHash({sequence,visibilities:[...visibilities].sort(),includeArchived,
+      // Optional, owner-reviewed locality manifest. Never modify a spatial record or grant navigation.
+      const source=process.env.CLIMBING_REGION_LOCALITIES;
+      const hints=source?z.array(z.object({id:z.string().uuid(),revision:z.number().int().positive(),
+        evidence:z.string().min(1),name:z.string().trim().min(1).max(200),
+        point:z.tuple([z.number().min(-180).max(180),z.number().min(-90).max(90)])}).strict())
+        .max(500).parse(JSON.parse(readRegionFile(source,'utf8'))):[];
+      const localities=new Map(hints.map(h=>[h.id,h]));
+      if(localities.size!==hints.length)throw Error('Ambiguous region locality');
+      const locality=(r:typeof projected[number])=>{
+        const match=localities.get(r.id);
+        return r.kind==='REGION'&&match?.revision===r.revision&&!r.spatial.point&&!r.spatial.footprint
+          ? {regionLocality:{name:match.name,point:match.point,purpose:'BROWSE_ONLY' as const}}:{};
+      };
+      const revision=canonicalHash({sequence,hints,visibilities:[...visibilities].sort(),includeArchived,
         projection:'source-attribution-v1',access:'getting-there-v1',browse:'finding-a-place-v1',names:recordViewNameProjection()});
-      return new ClimbingExplorerIndex(projected.map((record,i)=>({record,updatedAt:new Date(rows[i]!.updated_at).toISOString(),
+      return new ClimbingExplorerIndex(projected.map((record,i)=>({record,...locality(record),updatedAt:new Date(rows[i]!.updated_at).toISOString(),
         createdByHuman:rows[i]!.created_by_human,humanEdited:rows[i]!.human_edited,
         // Withdrawal stops a claim from supplying facts; it does not erase a
         // retained record's guidebook origin or the editor's contribution.

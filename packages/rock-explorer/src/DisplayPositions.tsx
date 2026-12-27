@@ -27,7 +27,7 @@ export function DisplayPositions({ctx,map,active,scope,hiddenKinds,hiddenStages}
           for(const row of items){
             const {id,kind,name,parentId,extent,geometry,lifecycle}=row
             // Browse has already removed placeholders. Generated sectors can carry surveyed extents.
-            places.push({id,kind,name,parentId,extent,geometry,lifecycle})
+            places.push({id,kind,name,parentId,extent,geometry,lifecycle,details:row.details})
           }
           offset+=items.length
           if(!items.length||offset>=total)break
@@ -56,7 +56,7 @@ export function DisplayPositions({ctx,map,active,scope,hiddenKinds,hiddenStages}
         el.type='button'
         el.className='rx-unknown-position'
         el.textContent=pin.kind[0]+'?'
-        el.title=pin.name+' · '+ref.current.t('Position unknown','Posição desconhecida')
+        el.title=pin.name+' · '+pin.anchor+' · '+ref.current.t('Approximate region only','Apenas região aproximada')
         el.setAttribute('aria-label',el.title)
         el.onclick=e=>{
           e.stopPropagation()
@@ -71,5 +71,5 @@ export function DisplayPositions({ctx,map,active,scope,hiddenKinds,hiddenStages}
     map.on('moveend',paint)
     return ()=>{map.off('moveend',paint);clear();count(0)}
   },[map,active,positions,scope,hiddenKinds,hiddenStages,ctx.lang])
-  return active&&visible>0?<span className="rx-unknown-key">{ctx.t('Dotted pins · position unknown','Marcadores pontilhados · posição desconhecida')}</span>:null
+  return active&&visible>0?<span className="rx-unknown-key">{ctx.t('Dotted pins · regional centres only','Marcadores pontilhados · apenas centros regionais')}</span>:null
 }

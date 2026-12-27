@@ -92,7 +92,7 @@ export const ClimbingExplorerExportPageSchema=z.object({schemaVersion:z.literal(
   offset:z.number().int().nonnegative(),total:z.number().int().nonnegative(),next:z.number().int().nonnegative().nullable()}).strict();
 export const ClimbingExplorerResolutionSchema=z.object({revision:z.string(),items:z.array(z.object({
   id:RecordIdSchema,record:ClimbingExplorerItemSchema.nullable()}).strict()).max(40)}).strict();
-export type ClimbingExplorerEntry={record:ClimbingRecord;updatedAt:string;createdByHuman?:boolean;humanEdited?:boolean;sourceReferences?:ClimbingRecord['sources']};
+export type ClimbingExplorerEntry={regionLocality?:{name:string;point:[number,number];purpose:'BROWSE_ONLY'};record:ClimbingRecord;updatedAt:string;createdByHuman?:boolean;humanEdited?:boolean;sourceReferences?:ClimbingRecord['sources']};
 export class ClimbingExplorerBoundError extends Error{}
 
 /** Saved application projections carried producer-local references. New owner
@@ -412,6 +412,8 @@ export class ClimbingExplorerIndex{
       ...(m.presentation?{presentation:currentPresentation(m.presentation)}:{})}));
     const summary=r.kind==='ROUTE'?routeSummary(r,id=>this.records.get(id)):null,grade=summary?.grade??r.grade;
     const direct=this.children.get(id)??[],details:Record<string,unknown>={...(r.searchArea?{searchArea:r.searchArea}:{}),
+      ...(r.kind==='REGION'&&!r.spatial.point&&!r.spatial.footprint&&this.entries.get(r.id)?.regionLocality?
+        {regionLocality:this.entries.get(r.id)!.regionLocality}:{}),
       disciplineMix:this.disciplineMix(r.id),
       ...(this.parkingBounds.has(r.id)?{parkingBounds:this.parkingBounds.get(r.id)}:{}),
       ...(this.openingBeyondOutline(r)?{openingBounds:this.openingBounds.get(r.id)}:{}),
