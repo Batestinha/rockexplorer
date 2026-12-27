@@ -8,6 +8,8 @@ import { BookOpen, BookPlus, BookmarkPlus, Camera, CircleCheck, CircleSlash, Ell
 import { contextualActions, type ToolAction } from './actions'
 import type { Context } from '@rock/contract'
 import { grade, isClimb, label, marked, unlocated, useRead, type Item, type PageData } from './records'
+import { SectorGuide } from './SectorGuide'
+import { readSector, type GuideActions } from './guide'
 import { Gallery } from './gallery'
 import { accessText } from '@topomare/rockexplorer/climbing/access-text'
 import { ApproachFacts, approachKeys, Directions, FromParking, GettingThere, Restrictions } from './getting-there'
@@ -84,7 +86,7 @@ const toolIcons: Record<ToolAction['id'], typeof Pencil> = {
   draw: PenTool, geometry: PathIcon, searched: Footprints, complete: CircleCheck, bust: CircleSlash, terrain: Mountain
 }
 
-export function Detail({ ctx, item, showMap }: { ctx: Context; item: Item; showMap?: () => void }) {
+export function Detail({ ctx, item, showMap, guide }: { guide:GuideActions; ctx: Context; item: Item; showMap?: () => void }) {
   const { t, navigate, access, development } = ctx
   const { id, kind, details, view } = item
   const may = (key: string) => development && access.actions.includes(key)
@@ -96,12 +98,15 @@ export function Detail({ ctx, item, showMap }: { ctx: Context; item: Item; showM
   const direct = tools.length > 3 ? 2 : 3
   // The compact child summaries lack problem counts. Resolve all boulders
   // together and preserve the owner's order, labels and non-boulder entries.
-  const checkChildren = !access.development && view?.children.some(c => c.kind === 'BOULDER')
-  const related = useRead<PageData>(ctx, checkChildren || (!view && item.hasChildren)
+  const sector=kind==='SECTOR'
+  const inventory=useRead<PageData>(ctx,sector ? browsePath('items',new URLSearchParams({within:id,mode:'FLAT',limit:'5000'}),access):null,
+    {load:readSector,acrossRefresh:true})
+  const checkChildren = !sector && !access.development && view?.children.some(c => c.kind === 'BOULDER')
+  const related = useRead<PageData>(ctx, checkChildren || (!sector && !view && item.hasChildren)
     ? browsePath('items', new URLSearchParams({related:id, limit:checkChildren ? '5000' : '100'}), access) : null)
   const visible = new Set(related.data?.items.map(c => c.id))
   const children = view?.children.filter(c => !checkChildren || c.kind !== 'BOULDER' || visible.has(c.id))
-    ?? related.data?.items ?? []
+    ?? inventory.data?.items.filter(child=>child.parentId===id) ?? related.data?.items ?? []
   const accessEntries = view?.access ?? []
   const paths = new Set(accessEntries.map(child => child.id))
   const credits = view?.credits ?? item.provenance?.documents?.map(doc => ({label:doc.title,url:doc.url}))
@@ -152,7 +157,7 @@ export function Detail({ ctx, item, showMap }: { ctx: Context; item: Item; showM
       ? t('Very approximate location','Localização muito aproximada') : t('Approximate location','Localização aproximada')}
       detail={metres(details.horizontalUncertaintyMetres)} />}
     {description && <p className="rx-description">{description}{marked(item,'description') && <Mark t={t} />}</p>}
-    <Gallery key={item.id} item={item} ctx={ctx} />
+    {!sector && <Gallery key={item.id} item={item} ctx={ctx} childrenHere={children}/>}
     {kind === 'APPROACH' && <ApproachFacts ctx={ctx} item={item} />}
     <Facts item={item} ctx={ctx} />
     {details.endsShortMetres != null && <Alert tone="warning" title={t('Approach ends short of the sector','A aproximação termina antes do setor')}
@@ -160,7 +165,11 @@ export function Detail({ ctx, item, showMap }: { ctx: Context; item: Item; showM
     {walk && <Directions ctx={ctx} legs={walk.legs} />}
     {kind === 'PARKING' && <FromParking ctx={ctx} item={item} />}
     <GettingThere key={'access-' + id} ctx={ctx} item={item} />
-    <Here key={'here-' + id} ctx={ctx} item={item} entries={children.filter(child => !paths.has(child.id))} />
+    {inventory.loading && !inventory.data && <p role="status">{t('Loading sector…','A carregar setor…')}</p>}
+    {inventory.failed && <Button onClick={inventory.retry}>{t('Retry sector','Tentar carregar setor novamente')}</Button>}
+    {inventory.data && <SectorGuide ctx={ctx} item={item} rows={inventory.data.items} guide={guide}/>}
+    <Here key={'here-' + id} ctx={ctx} item={item} entries={children.filter(child => !paths.has(child.id)
+      && !(sector && child.kind==='BOULDER') && !(kind==='BOULDER' && child.kind==='PROBLEM'))} />
     {(children.length > 0 || item.hasChildren) && <Button onClick={() => navigate('explore',{within:id,selected:null,view:'list',offset:null})}>
       {t('Search within','Pesquisar neste local')}</Button>}
     <section><h3>{t('Sources','Fontes')}</h3>

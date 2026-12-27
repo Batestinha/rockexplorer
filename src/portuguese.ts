@@ -658,6 +658,8 @@ export const portuguese:Record<string,string>={
   "Sector": "Setor",
   "SECTOR": "SETOR",
   "Show approach paths": "Mostrar caminhos de aproximação",
+  "Follow my location": "Seguir a minha localização",
+  "Stop following my location": "Deixar de seguir a minha localização",
   "Show my location": "Mostrar a minha localização",
   "Show on map": "Mostrar no mapa",
   "Show OSM labels": "Mostrar nomes do OSM",

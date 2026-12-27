@@ -1,4 +1,5 @@
 import {ObjectIcon} from '@topomare/rockexplorer/ObjectIcon'
+import { useMapLocation } from '@topomare/rockexplorer/map/use-map-location'
 import { DisplayPositions } from './DisplayPositions'
 import { WaitingPlaces } from './WaitingPlaces'
 import { browsePath } from './visibility'
@@ -9,7 +10,7 @@ import {artworkUrl} from '@topomare/rockexplorer/map/place-artwork'
 import { Compass, Copy, Focus, List, MapPinOff, Search, X } from 'lucide-react'
 import { Marker, type Map as LibreMap, type StyleSpecification } from 'maplibre-gl'
 import type { Context } from '@rock/contract'
-import { ExplorerPanelHost, ExplorerProvider } from '@topomare/rockexplorer'
+import { ExplorerPanelHost, ExplorerProvider, leadLegendGroup } from '@topomare/rockexplorer'
 import { ExplorerMap as CatalogMap, mapText, readAppearance, missingAncestorIds, withMatchedAncestors, type ExplorerItemV1, type MapManifest } from '@rock/map'
 import { label, useRead, type Item, type PageData } from './records'
 import { LayerDialog, type LayerSelection } from './layers'
@@ -24,7 +25,9 @@ interface MapProps {
   query: string
   selected: Item | undefined
   active: boolean
-  choose: (entry: Item) => void
+  choose: (id: string) => void
+  highlight?: string
+  locateRevision:number
   focus: number
   /** The live map, for the drawing canvas. */
   onMap?: (map: LibreMap | undefined) => void
@@ -45,7 +48,7 @@ function fit(map: LibreMap, items: Item[]) {
 }
 const empty: Item[] = []
 
-export default function ExplorerMap({ ctx, query, selected, active, choose, focus, onMap, pointConsumer, exploring = null }: MapProps) {
+export default function ExplorerMap({ ctx, query, selected, active, choose, highlight, locateRevision, focus, onMap, pointConsumer, exploring = null }: MapProps) {
   const { t, navigate } = ctx
   const settings=useExplorationSettings()
   const discoveryOnly=explores(ctx)&&settings.focus==='discovery'&&!selected
@@ -75,6 +78,8 @@ export default function ExplorerMap({ ctx, query, selected, active, choose, focu
       tile.kind !== 'vector' || source.role !== 'VECTOR_BASEMAP' || source.outdoorContract || source.id === tile.id)
     return { ...data, sources } as MapManifest
   }, [manifest.data, tile])
+  const trackedLocation=useMapLocation(active && !!catalog,ctx.access.user.id,true)
+  useEffect(()=>trackedLocation.stopFollowing(),[locateRevision,trackedLocation.stopFollowing])
   const augmentStyle = useCallback((base: StyleSpecification) =>
     extendMapStyle(base, tile, overlays, relief, location.origin), [tile, overlays, relief])
   const search = new URLSearchParams(query)
@@ -137,10 +142,10 @@ export default function ExplorerMap({ ctx, query, selected, active, choose, focu
   useEffect(()=>setChoices([]),[scope,active,pointConsumer])
   const openChoice=useCallback((hit:Choice)=>{
     setChoices([])
-    if(hit.kind==='place')navigate('explore',{selected:hit.id,search:null})
+    if(hit.kind==='place')choose(hit.id)
     else if(hit.kind==='area')navigate('area',{selected:hit.id,draw:null,at:null,lead:null,search:null})
     else navigate('lead',{lead:hit.id,selected:null,at:null,draw:null,search:null,reported:null})
-  },[navigate])
+  },[navigate,choose])
   const consume = useCallback((point: [number, number], detail: { point: { x: number; y: number } }) => {
     if(pointConsumer)return pointConsumer(point,detail)
     const hit=map&&explorationHit(map,detail.point)
@@ -204,13 +209,9 @@ export default function ExplorerMap({ ctx, query, selected, active, choose, focu
     <DisplayPositions choose={setChoices} ctx={ctx} map={map??null} scope={scope+JSON.stringify([ctx.access.actions,ctx.access.development])} active={Boolean(active && catalog && !discoveryOnly && !global && !manifest.data?.offlinePack)} hiddenKinds={appearance.hiddenKinds} hiddenStages={appearance.hiddenStages} />
     <WaitingPlaces ctx={ctx} map={map??null} active={Boolean(active && catalog)} />
     {catalog && tile ? <ExplorerProvider kitControls locale={ctx.lang} t={mapText}>
-      <CatalogMap key={scope} leadLegend={explores(ctx)} active={active} accessActive={['PARKING','APPROACH'].includes(selected?.kind ?? '')} manifest={catalog} offline={Boolean(manifest.data?.offlinePack)}
+      <CatalogMap key={scope} trackedLocation={trackedLocation} leadLegend={explores(ctx)?leadLegendGroup():undefined} active={active} accessActive={['PARKING','APPROACH'].includes(selected?.kind ?? '')} manifest={catalog} offline={Boolean(manifest.data?.offlinePack)}
         items={discoveryOnly?empty as ExplorerItemV1[]:markers} selected={(selected ?? null) as ExplorerItemV1 | null}
-        selectionRevision={focus} onSelect={id => {
-          const record = items.find(item => item.id === id)
-          if (record) choose(record)
-          else navigate('explore', { selected:id, search:null })
-        }}
+        selectionRevision={focus} onSelect={choose} previewId={highlight}
         appearance={appearance} onAppearance={next => {
           setAppearance(next)
           try { localStorage.setItem('rockdb-map-presentation-v1', JSON.stringify(next)) } catch { /* session only */ }

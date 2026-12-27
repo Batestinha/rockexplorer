@@ -1,0 +1,46 @@
+const {test}=process.env.VITEST?await import('vitest'):await import('node:test')
+import assert from 'node:assert/strict'
+import {readSector,depicted} from '../src/guide.ts'
+import {photos} from '../src/album.ts'
+
+const raw={id:'a',kind:'PHOTO',status:'READY',sha256:'a'.repeat(64)}
+const annotated={...raw,provider:'CATALOG',id:'guide-photo:'+'b'.repeat(64),sha256:'b'.repeat(64)}
+const side={...raw,id:'c',sha256:'c'.repeat(64)}
+const holder={id:'rock',kind:'BOULDER',media:[raw,side,annotated],
+  view:{media:[{...annotated,problemIds:['north','west']},{...side,problemIds:['west']}],children:[]},
+  details:{originals:[{panels:[annotated.sha256],duplicates:[raw.sha256]}]}}
+
+test('a confirmed guide pair is one photo with an alternate, independent angles keep their bindings',()=>{
+  const slides=photos(holder)
+  assert.deepEqual(slides.map(s=>s.id),[annotated.id,side.id])
+  assert.equal(slides[0].barePhoto,raw)
+  assert.deepEqual(depicted(holder,slides[0]),['north','west'])
+  assert.deepEqual(depicted(holder,slides[1]),['west'])
+  assert.deepEqual(depicted(holder,{...side,sha256:raw.sha256}),[])
+  assert.deepEqual(depicted(holder,{...side,crop:{}}),[])
+  assert.ok(photos(holder,new Set([annotated.sha256])).some(s=>s.id===raw.id))
+  assert.equal(photos({...holder,details:{}}).length,3)
+})
+
+test('a direct publication uses its bound background and keeps the published route identity',()=>{
+  const topo={...annotated,kind:'TOPO',revisionId:'r',publication:{revisionId:'r',imageSha256:annotated.sha256,
+    photoSha256:raw.sha256,routes:[{climbId:'west',number:4}]}}
+  const slides=photos({...holder,media:[raw,topo],details:{}})
+  assert.equal(slides.length,1)
+  assert.equal(slides[0].barePhoto,raw)
+  assert.deepEqual(depicted(holder,slides[0]),['west'])
+})
+
+test('read every page with the same scope and reject inconsistent pages',async()=>{
+  const path='/v1/explorer/items?within=sector&hideEmptyBoulders=true&mode=FLAT'
+  const first={items:[{id:'one'}],revision:'1',offset:0,total:2}
+  const last={...first,items:[{id:'two'}],offset:1}
+  const load=next=>readSector(path,async url=>{
+    if(url===path)return first
+    assert.equal(url,path+'&offset=1')
+    return next
+  })
+  assert.deepEqual((await load(last)).items,[...first.items,...last.items])
+  for(const change of [{revision:'2'},{total:3},{offset:0},{items:[]},{items:first.items}])
+    await assert.rejects(load({...last,...change}),/inventory changed/)
+})

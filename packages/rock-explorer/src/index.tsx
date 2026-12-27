@@ -1,3 +1,4 @@
+import { extent } from './cartography'
 import { matchesProblemFilter } from './visibility'
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { AdwaitaStatusPage, Button, LoadingIndicator, PageActionToolbar, SearchField, Segmented } from '@topomare/ui'
@@ -11,6 +12,7 @@ import { Name } from './entries'
 import { Results } from './results'
 import { LeadResults } from './leads'
 import { explores } from './exploration'
+import { Drawer } from './Drawer'
 import { Detail } from './detail'
 import { ToolPanel } from './tool'
 import './explorer.css'
@@ -18,13 +20,15 @@ import './explorer.css'
 const ExplorerMap = lazy(() => import('./map'))
 /** Tools that draw on the map keep it in view; the rest may cover it on a phone. */
 const canvasTools: readonly ExploreTool['page'][] = ['add', 'paths', 'area', 'lead', 'ground', 'terrain']
-export default function Explorer({ tool, ...ctx }: Context & { tool?: ExploreTool | undefined }) {
+export default function Explorer({ tool, visible=true, ...ctx }: Context & { visible?:boolean; tool?: ExploreTool | undefined }) {
   const { params, navigate, t, page } = ctx
   const list = params.get('view') === 'list'
   const [mounted, setMounted] = useState(!list)
   const [dialog, openDialog] = useState(false)
   const [focus, setFocus] = useState(0)
-  const [compact, setCompact] = useState(false)
+  const [full, setFull] = useState(false)
+  const [highlight,setHighlight]=useState<string>()
+  const jump=useRef<((id:string)=>boolean) | null>(null)
   const [narrow, setNarrow] = useState(false)
   const frame = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
@@ -61,18 +65,21 @@ export default function Explorer({ tool, ...ctx }: Context & { tool?: ExploreToo
   const hostId = location.hostId
   const host = useRead<Item>(ctx, hostId ? '/v1/explorer/detail?' + new URLSearchParams({ id: hostId }) : null, { acrossRefresh: true })
   const pin = location.pin ?? (hostId && host.data?.view?.located !== false ? host.data : undefined)
-  const active = page === 'explore'
+  const active = visible && page === 'explore'
   const exploringArea = tool?.page === 'area' ? params.get('selected') : null, exploringLead = tool?.page === 'lead' ? params.get('lead') : null
   const exploring = useMemo(() => exploringArea ? { kind: 'area' as const, id: exploringArea } : exploringLead ? { kind: 'lead' as const, id: exploringLead } : null, [exploringArea, exploringLead])
+  const pickMarker=useCallback((id:string)=>{
+    if(!jump.current?.(id))navigate('explore',{selected:id,search:null})
+  },[navigate])
   const choose = useCallback((entry: Item) => {
-    setCompact(false)
+    setFull(false)
     navigate('explore', { selected: entry.id, search: null })
   }, [navigate])
   useEffect(() => { if (!list) setMounted(true) }, [list])
   useEffect(() => { setDraft(q) }, [q])
   useEffect(() => { if (active && searching) search.current?.focus() }, [active, searching])
   useEffect(() => { if (!active) openDialog(false) }, [active])
-  useEffect(() => { setCompact(false) }, [selected])
+  useLayoutEffect(() => { setFull(false); setHighlight(undefined) }, [selected])
   const commit = (value: string) => {
     if (value !== q) navigate('explore', { q: value || null, offset: null, selected: null }, true)
   }
@@ -92,14 +99,30 @@ export default function Explorer({ tool, ...ctx }: Context & { tool?: ExploreToo
   const leadList = explorer && list && params.get('list') === 'leads'
   const loading = <LoadingIndicator label={t('Loading…','A carregar…')} />
   const [map, setMap] = useState<LibreMap>()
+  const [destination,setDestination]=useState<Item>()
+  const [locateRevision,locateAgain]=useState(0)
+  useEffect(()=>{
+    if(!destination||!map||list||full)return
+    const frame=requestAnimationFrame(()=>{
+      map.resize()
+      const point=destination.geometry
+      if(point?.type==='Point')map.easeTo({center:point.coordinates,zoom:Math.max(17,map.getZoom())})
+      else {
+        const area=extent([destination])
+        if(area)map.fitBounds(area,{padding:24,maxZoom:18})
+      }
+      setDestination(undefined)
+    })
+    return ()=>cancelAnimationFrame(frame)
+  },[destination,map,list,full])
   const showMap = useCallback(() => navigate('explore', { view: 'map' }, true), [navigate])
   const drawing = useMapCanvas({ ctx, map: list ? undefined : map, available: !list && !!map, showMap: tool ? () => ctx.navigate(tool.page, { view: 'map' }, true) : showMap })
-  return <div ref={frame} className="rx" data-mode={list ? 'list' : 'map'} data-record={!!selected} data-compact={compact && !list}
+  return <div ref={frame} className="rx" data-mode={list ? 'list' : 'map'} data-record={!!selected}
     data-tool={tool?.page}>
     <div className="rx-toolbar" data-search={searching || !!draft}>
       <Segmented<'map'|'list'> size="small" aria-label={t('View','Vista')} value={list ? 'list' : 'map'}
         options={[{ value: 'map', label: t('Map','Mapa'), icon: <MapIcon /> },{ value:'list', label:t('List','Lista'), icon:<List /> }]}
-        onChange={view => { setCompact(false); navigate('explore',{view},true) }} />
+        onChange={view => { setFull(false); navigate('explore',{view},true) }} />
       <SearchField ref={search} className="rx-search" value={draft} maxLength={240}
         onChange={e => setDraft(e.target.value)} onSearch={commit}
         onKeyDown={event => {
@@ -138,7 +161,7 @@ export default function Explorer({ tool, ...ctx }: Context & { tool?: ExploreToo
     <div className="rx-body">
       {(mounted || !list) && <div className="rx-map-wrap" hidden={list}>
         <Suspense fallback={loading}><ExplorerMap ctx={ctx} query={query.toString()} selected={pin} active={active && !list}
-          choose={choose} focus={focus} onMap={setMap} pointConsumer={drawing.consume}
+          choose={pickMarker} highlight={highlight} locateRevision={locateRevision} focus={focus} onMap={setMap} pointConsumer={drawing.consume}
           exploring={exploring} /></Suspense>
         {drawing.overlay}
       </div>}
@@ -146,10 +169,9 @@ export default function Explorer({ tool, ...ctx }: Context & { tool?: ExploreToo
       {tool && <MapCanvasContext.Provider value={drawing.canvas}>
         <ToolPanel ctx={ctx} tool={tool} compact={narrow} canvas={canvasTools.includes(tool.page)} />
       </MapCanvasContext.Provider>}
-      {selected && <section key={selected} className="rx-pane" hidden={!!tool} tabIndex={-1} aria-label={t('Details','Detalhes')}>
+      {selected && <Drawer key={selected} hidden={!!tool} mobile={narrow&&!list} resizable={!narrow&&!list} full={full} setFull={setFull} t={t}>
         <div className="rx-meta">
           <strong>{item ? <Name entry={item} t={t} /> : t('Details','Detalhes')}</strong>
-          {compact && !list && <Button onClick={() => setCompact(false)}>{t('Details','Detalhes')}</Button>}
           <Button flat icon={<X />} aria-label={t('Close','Fechar')} onClick={() => navigate('explore',{selected:null},true)} />
         </div>
         <div className="rx-scroll" ref={detailsPane}
@@ -161,12 +183,19 @@ export default function Explorer({ tool, ...ctx }: Context & { tool?: ExploreToo
           {detail.failed && <AdwaitaStatusPage title={t('Record unavailable','Registo indisponível')}
             action={<Button onClick={detail.retry}>{t('Retry','Repetir')}</Button>} />}
           {empty && <AdwaitaStatusPage title={t('No problems recorded yet','Ainda sem problemas registados')} />}
-          {item && <Detail ctx={ctx} item={item}
+          {item && <Detail ctx={ctx} item={item} guide={{jump,highlight:setHighlight,locate:rock=>{
+            const target=placement(rock).pin
+            if(!target)return
+            setFull(false)
+            if(list)navigate('explore',{view:'map'},true)
+            locateAgain(n=>n+1)
+            setDestination(target)
+          }}}
             {...(pin?.extent || pin?.geometry ? { showMap: () => {
-              navigate('explore',{view:'map'},true); setFocus(n => n + 1); setCompact(true)
+              navigate('explore',{view:'map'},true); setFocus(n => n + 1); setFull(false)
             } } : {})} />}
         </div>
-      </section>}
+      </Drawer>}
     </div>
     {dialog && active && <Filters ctx={ctx} close={() => openDialog(false)} />}
   </div>

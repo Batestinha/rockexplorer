@@ -139,7 +139,7 @@ export interface Item extends Entry {
     credits: Array<{ label: string; url?: string }>
   }
 }
-export interface PageData { items: Item[]; total: number; offset: number; limit: number; unlocated: number; matches?: number; unplaced?: number }
+export interface PageData { revision?:string; items: Item[]; total: number; offset: number; limit: number; unlocated: number; matches?: number; unplaced?: number }
 
 export const kinds = {
   REGION: ['Region','Região'], AREA: ['Area','Zona'], SECTOR: ['Sector','Setor'],
@@ -220,7 +220,9 @@ export function unlocated(item: Item) {
 }
 
 // Bind each response to the full request. A cancelled or slow read can never replace a newer selection.
-export interface ReadOptions {
+export interface ReadOptions<T> {
+  /** Optional multi-page reader. All requests share the same cancellation signal. */
+  load?: (path:string, read:(url:string)=>Promise<T>)=>Promise<T>
   /** A presentation scope within which a previous result may stay on screen while the next one loads. */
   retainWhileLoading?: string
   /**
@@ -229,7 +231,7 @@ export interface ReadOptions {
    */
   acrossRefresh?: boolean
 }
-export function useRead<T>(ctx: Context, path: string | null, options?: ReadOptions) {
+export function useRead<T>(ctx: Context, path: string | null, options?: ReadOptions<T>) {
   const [stamp, setStamp] = useState(0)
   const [result, setResult] = useState<{ key: string; scope: string; identity: string; path: string; data?: T; text?: string; failed?: boolean }>()
   // The host keeps Explorer mounted while an editor, logbook or offline view is
@@ -250,7 +252,9 @@ export function useRead<T>(ctx: Context, path: string | null, options?: ReadOpti
   useEffect(() => {
     if (!path || ctx.page !== 'explore' || result?.key === key) return
     const controller = new AbortController()
-    request.current<T>(path, { signal: controller.signal }).then(
+    const read=(url:string)=>request.current<T>(url,{signal:controller.signal})
+    const response=options?.load ? options.load(path,read) : read(path)
+    response.then(
       data => {
         if (controller.signal.aborted) return
         const text = keep ? JSON.stringify(data) : undefined
@@ -260,7 +264,7 @@ export function useRead<T>(ctx: Context, path: string | null, options?: ReadOpti
       () => { if (!controller.signal.aborted) setResult({ key, scope, identity, path, failed: true }) }
     )
     return () => controller.abort()
-  }, [path, key, scope, identity, keep, ctx.page, result?.key])
+  }, [path, key, scope, identity, keep, ctx.page, result?.key, options?.load])
   const current = result?.key === key ? result : undefined
   const loading = Boolean(path && !current)
   const stale = loading && result && !result.failed && (

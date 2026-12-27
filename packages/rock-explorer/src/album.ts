@@ -3,7 +3,7 @@ import type { Item, Media, OriginalFrame } from './records'
 type Point = [number, number]
 export interface Panel { x: number; y: number; width: number; height: number }
 export interface Sheet { width: number; height: number; panels: Panel[] }
-export type Slide = Media & { originalPhoto?: Media; frame?: OriginalFrame; beforeCleanup?: boolean; crop?: Panel; inspect?: boolean; cleaned?: boolean; rock?: string | null; pages?: number[] }
+export type Slide = Media & { originalPhoto?: Media; barePhoto?: Media; replaces?:string[]; frame?: OriginalFrame; beforeCleanup?: boolean; crop?: Panel; inspect?: boolean; cleaned?: boolean; rock?: string | null; pages?: number[] }
 
 const hash = (value?: string | null) => !!value && /^[a-f0-9]{64}$/i.test(value)
 function prepared(m: Media) {
@@ -55,7 +55,7 @@ export function guideAlbum(item: Item, rows: Item[], failed = new Set<string>())
     const rocks=new Set(routes.map(r=>parents.get(r.climbId)))
     v.duplicates?.forEach(h=>covered.add(h))
     equivalents.set(v.sha,v.duplicates ?? [])
-    panels.push({...asset,kind:'TOPO',rock:rocks.size===1 ? parents.get(routes[0].climbId) ?? null : null,
+    panels.push({...asset,kind:'TOPO',replaces:[...(v.duplicates??[]),v.original,v.inputs[0]],rock:rocks.size===1 ? parents.get(routes[0].climbId) ?? null : null,
       publication:{...pub,imageSha256:v.sha,routes},...(source.presentation ? {presentation:source.presentation} : {})})
   }
   // One owner map can bind several full pages to a single joined figure.
@@ -212,11 +212,17 @@ function standardPhotos(item: Item, failed: Set<string>): Slide[] {
   // The reader can explicitly pair alternate crops with a complete ordered set.
   // Never discard an independent viewpoint or suppress a fallback on failure.
   const sequence=new Map<string,number>(), redundant=new Set<string>()
+  const alternatives=new Map<string,Media>()
   for(const ref of item.details.originals??[]){
     if(!ref.panels?.length || !ref.panels.every(sha=>ready.some(m=>
       m.sha256===sha && printedPhoto(m) && markedView(item,m))))continue
     for(const sha of ref.panels)sequence.set(sha,sequence.size)
     for(const sha of ref.duplicates??[])redundant.add(sha)
+    // Only an unambiguous single-photo pair can be switched in place.
+    if(ref.panels.length===1 && ref.duplicates?.length===1) {
+      const bare=ready.find(m=>m.sha256===ref.duplicates![0] && m.kind==='PHOTO' && !m.documentaryPhoto && !m.publication && !printedPhoto(m))
+      if(bare)alternatives.set(ref.panels[0],bare)
+    }
   }
   const order = new Map((item.details.mediaOrder ?? []).map((id, index) => [id, index]))
   const sourceOrder = new Map(item.media.map((m,i)=>[m.id,i]))
@@ -240,7 +246,7 @@ function standardPhotos(item: Item, failed: Set<string>): Slide[] {
       continue
     }
     if (m.imageView?.role === 'CLEANED' && !cleaned.has(m.sha256!)) continue
-    const base = m.publication?.originalSha256 ?? m.imageView?.originalSha256 ?? m.sha256!
+    const base = m.publication?.originalSha256 ?? m.imageView?.originalSha256 ?? m.publication?.photoSha256 ?? m.sha256!
     const key = cleaned.get(m.publication?.photoSha256 ?? m.sha256!) ?? cleaned.get(base) ?? base
     const group = views.get(key) ?? []
     group.push(m)
@@ -265,9 +271,11 @@ function standardPhotos(item: Item, failed: Set<string>): Slide[] {
       if (routes.length && routes.every(r => shown.has(r.climbId))) continue
       routes.forEach(r => shown.add(r.climbId))
       distinct.add(render.sha256!)
-      const paired=source && render.publication!.originalSha256===source.sha256
+      const paired=source && (render.publication!.originalSha256??render.publication!.photoSha256)===source.sha256
       slides.push({ ...render, inspect: !printedPhoto(source), cleaned: Boolean(clean),
-        ...(paired ? {originalPhoto:source} : {}) })
+        ...(paired ? {originalPhoto:source} : {}),
+        ...(clean && render.publication?.photoSha256===clean.sha256 && clean.sha256!==source?.sha256 ? {barePhoto:clean}
+          : paired && !printedPhoto(source) ? {barePhoto:source} : {}) })
     }
     if (!renders.length) {
       // Without a replacement drawing the cleaned background erases the ink.
@@ -303,11 +311,12 @@ function standardPhotos(item: Item, failed: Set<string>): Slide[] {
   const complete = children.length > 0 && children.every(c=>covered.has(c.id))
   return slides.filter(m => {
     if (redundant.has(m.sha256!) && m.kind==='PHOTO' && !m.documentaryPhoto && !m.publication &&
-      !m.beforeCleanup && !printedPhoto(m) && m.imageView?.role==='ORIGINAL') return false
+      !m.beforeCleanup && !printedPhoto(m)) return false
     if (!complete || m.kind !== 'PHOTO' || !prepared(m) || m.documentaryPhoto) return true
     const binding = bindings.get(m.id)
     return !(binding?.sha256 === m.sha256 && binding.problemIds?.length && binding.problemIds.every(id=>covered.has(id)))
-  }).sort((a,b) => priority(a) - priority(b) || rank(a) - rank(b))
+  }).map(m=>alternatives.has(m.sha256!)?{...m,barePhoto:alternatives.get(m.sha256!)}:m)
+    .sort((a,b) => priority(a) - priority(b) || rank(a) - rank(b))
 }
 
 // Scanned photo tables have broad, light gutters and repeated textured cells.

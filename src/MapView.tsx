@@ -96,7 +96,7 @@ export type MapViewProps={
   /** Lets the camera pitch (guidance, terrain); otherwise the map stays flat. */allowPitch?:boolean|undefined;maxPitch?:number|undefined;
   /** A draggable marker the user places, such as a draft location. */draftMarker?:[number,number]|undefined;onDraftMarkerChange?:((coordinate:[number,number])=>void)|undefined;
   locationSource?:MapLocationSource|undefined;locationStatus?:LocationStatus|undefined;locationRecenterRequest?:LocationRecenterRequest|undefined;
-  onLocate?:()=>void;onLocationOff?:()=>void;
+  locationFollowing?:boolean|undefined;onLocate?:()=>void;onLocationOff?:()=>void;
   geographicSelection?:{name?:string;location:{coordinates:[number,number]};bounds:{west:number;south:number;east:number;north:number}|null}|undefined;
   /** The accessible name of the map region. */label?:string|undefined;canvasClassName?:string|undefined;
 };
@@ -324,7 +324,7 @@ export function MapView(props:MapViewProps){
       marker.on('dragend',()=>{const c=marker.getLngLat();latest.current.onDraftMarkerChange?.([c.lng,c.lat]);});draft.current=marker;}
     else draft.current.setLngLat(point);
   },[props.draftMarker?.[0],props.draftMarker?.[1],revision]);
-  useEffect(()=>{const fix=props.locationRecenterRequest?.fix,instance=map.current;if(!fix||!instance)return;privateCamera.current=true;centred.current=true;
+  useEffect(()=>{const fix=props.locationRecenterRequest?.fix,instance=map.current;if(!fix||!instance||props.active===false)return;privateCamera.current=true;centred.current=true;
     selectionCamera.current.cancel();
     const pixels=Math.max(48,Math.min(instance.getContainer().clientWidth,instance.getContainer().clientHeight)*.3),m=40075016.686/512*Math.cos(fix.coordinate[1]*Math.PI/180);
     instance.easeTo({center:fix.coordinate,zoom:fix.accuracy>50?Math.max(0,Math.min(16,Math.log2(m*pixels/fix.accuracy))):16,duration:300});
@@ -338,7 +338,8 @@ export function MapView(props:MapViewProps){
   },[props.geographicSelection,props.active,revision]);
   return <div className="rockexplorer-map" onPointerDown={touch.onPointerDown} onPointerMove={touch.onPointerMove} onPointerUp={touch.onPointerUp} onPointerCancel={touch.onPointerCancel}><MapCanvas containerRef={container} className={props.canvasClassName??''} aria-label={props.label??t('Climbing places map')}/>
     {kitControls&&props.active!==false&&map.current?<MapNavigation map={map.current}/>:null}{props.tools}
-    {props.onLocate?<div className="workspace-location-control"><LocationControl status={props.locationStatus} onClick={()=>{
+    {props.onLocate?<div className="workspace-location-control"><LocationControl status={props.locationStatus} following={props.locationFollowing} onClick={()=>{
+      if(props.locationFollowing!==undefined){if(props.locationFollowing)props.onLocationOff?.();else props.onLocate?.();return;}
       if(props.locationStatus==='DENIED'||props.locationStatus==='READY'&&centred.current){centred.current=false;props.onLocationOff?.();}else props.onLocate?.();}}/></div>:null}
     {overlap.length?<section className="map-distance-panel" aria-label={t('Choose an object')}><strong>{t('Choose an object')}</strong>{overlap.map(hit=><Button key={hit.id} variant="link" onClick={()=>{setOverlap([]);props.onSelect(hit.id);}}>{markedMapName(hit.name,hit.properties,t)}</Button>)}<Button onClick={()=>setOverlap([])}>{t('Close')}</Button></section>:null}
     {error?<Alert className="rockexplorer-map-message" tone="warning" title={error} dismissible onDismiss={()=>setError('')} />:null}
