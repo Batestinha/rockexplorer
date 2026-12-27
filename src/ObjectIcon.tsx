@@ -18,23 +18,31 @@ export type ObjectIconProps={
 }
 export {leadKey} from './map/lead-artwork.js'
 function Mix({mix,lang}:{mix:DisciplineMix;lang?:string|undefined}){
-  const ring=rockFace.ring
   const steps=mixSteps(mix)
   const labels=lang?.startsWith('pt')?['Bloco','Desportiva','Clássica','Proteção desconhecida']:['Bouldering','Sport','Trad','Protection unknown']
   const description=DISCIPLINES.map((d,i)=>mix[d]?labels[i]+' '+mix[d]:null).filter(Boolean).join(', ')
-  let cursor=0
   return <svg viewBox="0 0 40 40" data-mix={DISCIPLINES.map(d=>steps[d]).join('/')} role="img" aria-label={description}
     style={{position:'absolute',inset:0,width:'100%',height:'100%',pointerEvents:'none'}} fill="none">
     <title>{description}</title>
+    <MixRing steps={steps}/>
+  </svg>
+}
+
+/** Map keys already carry rounded shares. Never round those a second time. */
+export function MixRing({steps}:{steps:DisciplineMix}){
+  const ring=rockFace.ring,total=mixTotal(steps)
+  if(!total)return null
+  let cursor=0
+  return <g fill="none" data-ring={DISCIPLINES.map(d=>steps[d]).join('/')}>
     <circle cx="20" cy="20" r={ring.radius} stroke="#253849" strokeWidth={ring.width+1.9}/>
     <circle cx="20" cy="20" r={ring.radius} stroke="white" strokeWidth={ring.width+1.2}/>
     {DISCIPLINES.map(d=>{
       const at=cursor
       cursor+=steps[d]
-      return steps[d]?<circle key={d} cx="20" cy="20" r={ring.radius} pathLength="24" transform="rotate(-90 20 20)"
-        stroke={DISCIPLINE_COLORS[d]} strokeWidth={ring.width} strokeDasharray={steps[d]+' 24'} strokeDashoffset={-at}/>:null
+      return steps[d]?<circle key={d} cx="20" cy="20" r={ring.radius} pathLength={total} transform="rotate(-90 20 20)"
+        stroke={DISCIPLINE_COLORS[d]} strokeWidth={ring.width} strokeDasharray={steps[d]+' '+total} strokeDashoffset={-at}/>:null
     })}
-  </svg>
+  </g>
 }
 
 function leadFace({kind,role,target,areaType,artwork}:ObjectIconProps){

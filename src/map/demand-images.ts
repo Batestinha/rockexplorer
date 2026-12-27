@@ -1,3 +1,4 @@
+import {MARKER_IMAGE_CSS_PIXELS} from './place-artwork.js';
 import type {Map as LibreMap} from 'maplibre-gl';
 type Factory=()=>ImageData|undefined;
 type Recipe={create:Factory;pixelRatio:number};
@@ -26,23 +27,41 @@ export function installDemandImages(map:LibreMap,factories:ReadonlyMap<string,Fa
   }
 }
 
+// A MapView draws its visible faces in SVG. Keep image adapters for standalone
+// map consumers that do not mount a vector surface.
+type Target=(id:string)=>[number,number]|undefined;
+const vectorTargets=new WeakMap<LibreMap,Target>();
+export function enableVectorTargets(map:LibreMap,target:Target){
+  vectorTargets.set(map,target);
+}
+
 // MapLibre samples the sprite atlas bilinearly. Filtering the large artwork
 // down to the display density first keeps small type and arcs from breaking
 // into jagged pixels. Preserve CSS dimensions, offsets and hit boxes.
 export function installMarkerImages(map:LibreMap, factories:ReadonlyMap<string,Factory>, replace=false) {
-  const divisor=window.devicePixelRatio>1?3:5
+  const target=vectorTargets.get(map)
+  const boxes=new Map<string,Factory>()
+  const divisor=(map.getPixelRatio?.()??globalThis.devicePixelRatio)>1?3:5
   const scaled=new Map<string,Factory>()
-  for(const [id,create] of factories)scaled.set(id,()=>{
-    const image=create()
-    if(!image)return
-    const src=document.createElement('canvas'),out=document.createElement('canvas')
-    src.width=image.width;src.height=image.height
-    src.getContext('2d')!.putImageData(image,0,0)
-    out.width=image.width/divisor;out.height=image.height/divisor
-    const c=out.getContext('2d')!
-    c.imageSmoothingQuality='high'
-    c.drawImage(src,0,0,out.width,out.height)
-    return c.getImageData(0,0,out.width,out.height)
-  })
-  installDemandImages(map,scaled,replace,2/divisor)
+  for(const [id,create] of factories){
+    const size=target?.(id)
+    if(size){
+      boxes.set(id,()=>new ImageData(...size))
+      continue
+    }
+    scaled.set(id,()=>{
+      const image=create()
+      if(!image)return
+      const src=document.createElement('canvas'),out=document.createElement('canvas')
+      src.width=image.width;src.height=image.height
+      src.getContext('2d')!.putImageData(image,0,0)
+      out.width=image.width/divisor;out.height=image.height/divisor
+      const c=out.getContext('2d')!
+      c.imageSmoothingQuality='high'
+      c.drawImage(src,0,0,out.width,out.height)
+      return c.getImageData(0,0,out.width,out.height)
+    })
+  }
+  if(boxes.size)installDemandImages(map,boxes,false,40/MARKER_IMAGE_CSS_PIXELS)
+  if(scaled.size)installDemandImages(map,scaled,replace,2/divisor)
 }

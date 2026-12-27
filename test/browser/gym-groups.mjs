@@ -15,11 +15,17 @@ try{
  await map.evaluate(map=>new Promise(resolve=>map.loaded()?resolve():map.once('idle',resolve)));
  const group=await map.evaluate(map=>map.queryRenderedFeatures({layers:['rockexplorer-gym-groups']}).map(feature=>({properties:feature.properties,geometry:feature.geometry})));
  assert.equal(group.length,1);assert.equal(group[0].properties.count,2);
+ const pins=page.locator('svg[data-map-markers="vector"]');
+ await pins.locator('[data-pin] [data-badge=count]').waitFor({state:'attached'});
+ assert.equal(await pins.locator('[data-pin] [data-ring]').getAttribute('data-ring'),'12/12/0/0');
+ assert.equal(await pins.evaluate(el=>getComputedStyle(el).pointerEvents),'none');
  const click=async coordinate=>{const p=await map.evaluate((map,coordinate)=>{const p=map.project(coordinate),b=map.getCanvas().getBoundingClientRect();return {x:b.left+p.x,y:b.top+p.y};},coordinate);await page.mouse.click(p.x,p.y);};
  await click(group[0].geometry.coordinates);
  await page.waitForFunction(()=>window.gymMap.getZoom()>16&&!window.gymMap.isMoving()&&window.gymMap.queryRenderedFeatures({layers:['rockexplorer-gym-groups']}).length===0);
  const openedZoom=await map.evaluate(map=>map.getZoom());assert(openedZoom>16);
  assert.equal(await map.evaluate(map=>map.queryRenderedFeatures({layers:['rockexplorer-gym-groups']}).length),0);
+ await pins.locator('[data-pin] [data-badge=count]').waitFor({state:'detached'});
+ await page.waitForFunction(()=>document.querySelectorAll('[data-map-markers] [data-pin]').length===2);
  await click([-9,38]);await page.getByLabel('Selected gym').filter({hasText:'a'}).waitFor();
  await page.waitForTimeout(500);assert.equal(await map.evaluate(map=>map.getZoom()),openedZoom,'Selecting a member must not undo cluster expansion');
  assert.equal(await map.evaluate(map=>map.queryRenderedFeatures({layers:['rockexplorer-gym-groups']}).length),0);

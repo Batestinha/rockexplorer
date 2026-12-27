@@ -36,9 +36,14 @@ function extend(face:ImageData,halfWidth:number,halfHeight:number,paint:(c:Canva
 export function withCorner(face:ImageData,paint:(c:CanvasRenderingContext2D)=>void){
   return extend(face,20+badgeBleed,20+badgeBleed,paint)
 }
+export function countFrame(label:string):[number,number]{
+  const b=countBox(label)
+  return [2*(b.x+b.width-18),66]
+}
 export function withCount(face:ImageData,label:string,paintStatus?:(c:CanvasRenderingContext2D)=>void){
   const b=countBox(label)
-  return extend(face,b.x+b.width-18,33,c=>{
+  const [width,height]=countFrame(label)
+  return extend(face,width/2,height/2,c=>{
     paintStatus?.(c)
     c.beginPath()
     c.roundRect(b.x,b.y,b.width,b.height,b.r)
