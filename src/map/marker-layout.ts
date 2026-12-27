@@ -41,7 +41,12 @@ for(let d=6;d<=78;d+=6)for(let i=0;i<16;i++){
 // compare every candidate position against every marker in the viewport.
 export class PinLayout{
   private cells=new Map<string,Slot[]>()
-  constructor(private width:number,private height:number){}
+  private readonly width:number
+  private readonly height:number
+  constructor(width:number,height:number){
+    this.width=width
+    this.height=height
+  }
   private cell(x:number,y:number){return Math.floor(x/80)+':'+Math.floor(y/80)}
   private overlaps(x:number,y:number,r:number){
     for(let dx=-80;dx<=80;dx+=80)for(let dy=-80;dy<=80;dy+=80){
