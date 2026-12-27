@@ -7,14 +7,13 @@ function layer(svg:string,x:number,y:number,width:number,height:number){
     .replace(/\s(?:x|y|width|height|preserveAspectRatio)="[^"]*"/g,'')+
     ` x="${x}" y="${y}" width="${width}" height="${height}" preserveAspectRatio="xMidYMid meet">`);
 }
-const pad=crashPadSvg.replace(/<rect\b[^>]*width="1024"[^>]*fill="#000000"[^>]*\/>/,'');
 /** Each gear's glyphs side by side in a box sized to them, so they fill the gear box when fitted. */
 const gear={
   SPORT:{width:18,height:34,art:layer(quickdrawSvg,0,0,18,34)},
   TRAD:{width:20,height:34,art:layer(purpleCammingDeviceSvg,0,0,20,34)},
   MIXED:{width:34,height:34,art:`${layer(quickdrawSvg,0,0,17,34)}${layer(purpleCammingDeviceSvg,16,0,18,34)}`},
-  BOULDER:{width:34,height:30,art:layer(pad,-6,-8,46,46)},
-  BOULDER_ROPED:{width:40,height:34,art:`${layer(pad,-4,-2,30,30)}${layer(quickdrawSvg,23,0,17,34)}`},
+  BOULDER:{width:34,height:30,art:layer(crashPadSvg,0,0,34,30)},
+  BOULDER_ROPED:{width:40,height:34,art:`${layer(crashPadSvg,0,7,22,20)}${layer(quickdrawSvg,23,0,17,34)}`},
 } satisfies Record<ProtectionGear,{width:number;height:number;art:string}>;
 export const protectionGearSvg=Object.fromEntries(Object.entries(gear).map(([key,{width,height,art}])=>[key,
   `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" overflow="hidden">${art}</svg>`
@@ -30,8 +29,6 @@ const quickdrawMark = `<g stroke="#c51e25" stroke-width="2.6" stroke-linejoin="r
 const camMark = `<path fill="#492283" d="M4.5 7h3v11h-3zM1 12h10v2.5H1z"/>
 <path fill="#7827bb" d="M1 9Q-1 2 4.5 0L6 8 7.5 0Q13 2 11 9Z"/>
 <circle fill="#572095" cx="6" cy="20" r="4"/><circle fill="white" cx="6" cy="20" r="1.7"/>`
-const padMark = `<path fill="#09588d" d="M0 13 4 0 23 3 20 17 10 22 0 17Z"/>
-<path fill="#47b7fa" d="M3 11 6 3 20 5 17 14Z"/><path fill="#a2e1ff" d="M2 14 16 16 10 20Z"/>`
 function mark(width:number,height:number,content:string) {
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">${content}</svg>`
 }
@@ -39,6 +36,6 @@ export const compactGearSvg:Record<ProtectionGear,string>={
   SPORT:mark(12,24,quickdrawMark),
   TRAD:mark(12,24,camMark),
   MIXED:mark(26,24,quickdrawMark+'<g transform="translate(14 0)">'+camMark+'</g>'),
-  BOULDER:mark(24,22,padMark),
-  BOULDER_ROPED:mark(32,24,'<g transform="translate(0 3) scale(.8)">'+padMark+'</g><g transform="translate(20 0)">'+quickdrawMark+'</g>')
+  BOULDER:crashPadSvg,
+  BOULDER_ROPED:mark(32,24,layer(crashPadSvg,0,3,19,18)+'<g transform="translate(20 0)">'+quickdrawMark+'</g>')
 }
