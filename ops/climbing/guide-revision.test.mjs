@@ -77,3 +77,22 @@ test('supersession requires a same-rock duplicate without dependants',()=>{
   graph.get(other).record.printedLabel='3'
   assert.throws(()=>revise(graph,changes,core))
 })
+
+test('written and withheld access are separate and cannot replace existing guidance',()=>{
+  const graph=sample()
+  const sector=machine(sectorId)
+  Object.assign(sector.record,{kind:'SECTOR',description:'',climb:null})
+  graph.set(sectorId,sector)
+  const apply=value=>revise(graph,{...p,plan:{...plan,subject:'access',actions:[{...action,recordId:sectorId}]},
+    edits:[{finding,assessment,field:'access',value}]},core).get(sectorId).record
+  const stop={status:'withheld',reason:'Local closure'}
+  assert.equal(apply(stop).description,'Access: Restriction — Local closure')
+  assert.throws(()=>apply({...stop,directions:'walk'}))
+  assert.throws(()=>apply({status:'mapped',coordinates:[]}))
+  assert.equal(apply({status:'directions',start:'P',destination:'Base',directions:'Path'}).description,'Access: Path')
+  graph.set('approach',{record:{kind:'APPROACH',sectorId}})
+  assert.throws(()=>apply(stop))
+  graph.delete('approach')
+  sector.record.description='Existing text'
+  assert.throws(()=>apply(stop))
+})

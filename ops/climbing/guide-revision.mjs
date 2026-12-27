@@ -71,8 +71,12 @@ function machine(state,p,revision){
   for(const vote of [r.ratings?.quality,r.ratings?.grade])assert(!vote?.voters&&!vote?.everEstablished)
   assert(r.sources.length===1&&r.sources[0].guide===p.guide&&r.sources[0].sourceId===p.sourceId)
   assert(state.contributions.length===1&&state.contributions[0].key==='guide_index:'+r.id&&!state.contributions[0].withdrawn)
-  assert(['PROBLEM','ROUTE','CLIFF','BOULDER'].includes(r.kind))
-  assert.equal(r.climb?.sectorId??r.parentId,p.plan.sectorId)
+  if(p.plan.subject==='access'){
+    assert(r.kind==='SECTOR'&&r.id===p.plan.sectorId)
+  }else{
+    assert(['PROBLEM','ROUTE','CLIFF','BOULDER'].includes(r.kind))
+    assert.equal(r.climb?.sectorId??r.parentId,p.plan.sectorId)
+  }
   return r
 }
 
@@ -103,7 +107,22 @@ export function revise(graph,p,core){
     }else{
       const {field,value}=item
       assert.deepEqual(item,{field,value,finding:a.finding,assessment:item.assessment})
-      if(field==='spatial'){
+      if(field==='access'){
+        assert(p.plan.subject==='access'&&r.kind==='SECTOR'&&!r.description.trim())
+        assert(!r.container?.access?.approachIds?.length)
+        for(const {record:t} of graph.values())assert(t.kind!=='APPROACH'||t.stage==='ARCHIVED'||t.sectorId!==r.id)
+        const valid=text=>typeof text==='string'&&text.trim()&&text.length<=10000&&!/\n\s*\n/u.test(text)
+        if(value.status==='directions'){
+          const {start,destination,directions}=value
+          assert.deepEqual(value,{status:'directions',start,destination,directions})
+          assert([start,destination,directions].every(valid))
+          patch={description:'Access: '+directions}
+        }else{
+          assert.deepEqual(value,{status:'withheld',reason:value.reason})
+          assert(valid(value.reason))
+          patch={description:'Access: Restriction — '+value.reason}
+        }
+      }else if(field==='spatial'){
         assert(p.plan.subject==='geography'&&['BOULDER','CLIFF'].includes(r.kind))
         assert(!r.spatial.point&&!r.spatial.footprint&&!r.spatial.measurement&&!r.spatial.evidenceIds.length)
         const {point,uncertaintyMetres}=value
