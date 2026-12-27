@@ -1,4 +1,4 @@
-import test from 'node:test'
+const {test}=process.env.VITEST ? await import('vitest') : await import('node:test')
 import assert from 'node:assert/strict'
 import {selectAccess,remnants} from './guide-access-selection.mjs'
 
