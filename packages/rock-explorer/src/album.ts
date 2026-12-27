@@ -237,6 +237,9 @@ function standardPhotos(item: Item, failed: Set<string>): Slide[] {
     else if (m.imageView?.role === 'CLEANED' && m.imageView.processing === 'READY')
       cleaned.set(m.sha256!, m.imageView.originalSha256)
   }
+  // A boulder may reference an absent background whose cleaned sheet is
+  // published on a child problem. Keep the parent drawing for linkedSheet.
+  const backgrounds=new Set(ready.filter(m=>m.kind==='PHOTO' && !m.documentaryPhoto && !m.publication).map(m=>m.sha256!))
   const separate: Slide[] = []
   for (const m of ready) {
     // Map figures and their source pages have independent identities, even
@@ -246,7 +249,8 @@ function standardPhotos(item: Item, failed: Set<string>): Slide[] {
       continue
     }
     if (m.imageView?.role === 'CLEANED' && !cleaned.has(m.sha256!)) continue
-    const base = m.publication?.originalSha256 ?? m.imageView?.originalSha256 ?? m.publication?.photoSha256 ?? m.sha256!
+    const photo=m.publication?.photoSha256
+    const base = m.publication?.originalSha256 ?? m.imageView?.originalSha256 ?? (photo && backgrounds.has(photo) ? photo : m.sha256!)
     const key = cleaned.get(m.publication?.photoSha256 ?? m.sha256!) ?? cleaned.get(base) ?? base
     const group = views.get(key) ?? []
     group.push(m)

@@ -1,7 +1,7 @@
 const {test}=process.env.VITEST?await import('vitest'):await import('node:test')
 import assert from 'node:assert/strict'
 import {readSector,depicted} from '../src/guide.ts'
-import {photos} from '../src/album.ts'
+import {photos,linkedSheet} from '../src/album.ts'
 
 const raw={id:'a',kind:'PHOTO',status:'READY',sha256:'a'.repeat(64)}
 const annotated={...raw,provider:'CATALOG',id:'guide-photo:'+'b'.repeat(64),sha256:'b'.repeat(64)}
@@ -43,4 +43,15 @@ test('read every page with the same scope and reject inconsistent pages',async()
   assert.deepEqual((await load(last)).items,[...first.items,...last.items])
   for(const change of [{revision:'2'},{total:3},{offset:0},{items:[]},{items:first.items}])
     await assert.rejects(load({...last,...change}),/inventory changed/)
+})
+
+test('a missing parent background keeps the drawing that links to a cleaned child sheet',()=>{
+  const sheet={...side,preparation:{outputSha256:side.sha256,originalSha256:raw.sha256,outcome:'CLEANED'}}
+  const drawing={...annotated,kind:'TOPO',revisionId:'r',publication:{revisionId:'r',imageSha256:annotated.sha256,
+    photoSha256:raw.sha256,routes:[{climbId:'west',number:1}]}}
+  const item={...holder,media:[drawing,sheet],details:{},view:{children:[{id:'west',kind:'PROBLEM'}],
+    media:[{...sheet,problemIds:['west']}]}}
+  const slides=photos(item)
+  assert.equal(slides.length,1)
+  assert.deepEqual(linkedSheet(item,slides[0]),{id:'west',sha256:sheet.sha256})
 })
