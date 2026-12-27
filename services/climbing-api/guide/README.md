@@ -25,3 +25,12 @@ Keep a verified restriction separate from missing information. Send the withheld
 Run `trace.py JOURNAL --batch ASSETS [LIMIT]` over an authorized read-only directory of originals named by SHA-256. A batch handles eight requests by default. Jobs requiring more evidence keep their pending status and yield priority to untried photos.
 
 Use the independent guide inventory to supply `expected.mapViews` and the corresponding probe scope. Count each displayed map once. Each entry carries its ordered PDF pages, owner map IDs, displayed SHA-256, numbered flag and any printed keys with their independently matched rock IDs and revisions. A joined view also needs its ordered original page hashes and join evidence digest. A figure and the backing full page may share an ID. The probe reads the displayed bytes at both viewport sizes. An edition with no map can supply a count of zero.
+
+For a live placement check use inspectPlacement from placement.mjs on an
+authenticated machine viewer. Supply sectorId, name, centre and the full list
+of rocks with id and point (null if unknown). This uses the browser test map
+helper and records only the scoped markers and camera checks. It opens Show
+on map and compares the initial camera with closer zooms at both sizes.
+A loaded marker can still be waiting for rendering. Count only stable views.
+Keep unexpected points and missing markers separate. A zoom expansion is
+diagnostic and cannot certify a cluster click or field accuracy.
