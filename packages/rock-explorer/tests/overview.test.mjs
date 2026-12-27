@@ -1,7 +1,11 @@
 const {test}=process.env.VITEST?await import('vitest'):await import('node:test')
 import assert from 'node:assert/strict'
-import {PinLayout} from '@topomare/rockexplorer/map/marker-layout'
-import {discoveryNodes} from '@topomare/rockexplorer/map/marker-collapse'
+// Vitest runs against this repository. The assembled app supplies its own map alias.
+const mapModule=name=>process.env.VITEST
+  ?import(`../../../src/map/${name}.ts`)
+  :import(`@topomare/rockexplorer/map/${name}`)
+const {PinLayout}=await mapModule('marker-layout')
+const {discoveryNodes}=await mapModule('marker-collapse')
 
 test('overlapping discovery labels leave room for the place at the viewport edge',()=>{
   const place={x:15,y:60,radius:19}
@@ -28,7 +32,7 @@ test('coastal chains have bounded groups, stable membership and all 500 leads ex
 })
 
 test('place reservations use the latest data even while workers still have the old tiles',async()=>{
-  const {mapSourceFeatures,setMapSourceData}=await import('@topomare/rockexplorer/map/source-data')
+  const {mapSourceFeatures,setMapSourceData}=await mapModule('source-data')
   const source={setData(){}}
   const place={type:'Feature',geometry:{type:'Point',coordinates:[-9,38]},properties:{}}
   assert.deepEqual(mapSourceFeatures(source),[])

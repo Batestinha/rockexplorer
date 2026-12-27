@@ -1,6 +1,6 @@
 import {createHash} from 'node:crypto';
 import {renderToStaticMarkup} from 'react-dom/server';
-import {describe,it,expect} from 'vitest';
+import {describe,it,expect,vi} from 'vitest';
 import {validateCurrentClimbDelivery,ClimbRulesRefusal,RockSuiteClimbDeliverySchema} from '../src/climbing/climb-delivery.js';
 import {contribute,newSourceRecord,editRecord,confirmRecord,resolveRecordState,ClimbingCommandSchema,CoreConflict,type RecordState} from '../src/climbing/record-state.js';
 import {sha256Hex,deriveVerification,fieldVerification,pathKey,unverifiedPathIssue,type StoredUnverifiedReading} from '../src/climbing/unverified.js';
@@ -173,7 +173,12 @@ describe('presentation: the same "Não verificado" wherever a marked value is sh
     const layers:Record<string,unknown>[]=[];
     const map={getLayer:()=>undefined,addLayer:(layer:Record<string,unknown>)=>layers.push(layer),addSource:()=>undefined,getSource:()=>undefined,
       on:()=>undefined,off:()=>undefined,hasImage:()=>false,addImage:()=>undefined,getStyle:()=>({})} as never;
-    installPlaceLayers(map,features,'Não verificado');
+    vi.stubGlobal('window',{devicePixelRatio:1});
+    try {
+      installPlaceLayers(map,features,'Não verificado');
+    } finally {
+      vi.unstubAllGlobals();
+    }
     const label=layers.find(l=>l.id==='rockdev-place-labels') as {layout:Record<string,unknown>}|undefined;
     expect(JSON.stringify(label?.layout['text-field'])).toContain('Não verificado');
   });

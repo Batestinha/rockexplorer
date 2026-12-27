@@ -38,7 +38,12 @@ describe('very rough sketch points (user 2026-11-10: visible, distinct, inside t
     const layers:Array<Record<string,unknown>>=[],handlers=new Map<string,(event:{id:string})=>void>();
     const map={getLayer:()=>undefined,getSource:()=>undefined,addSource:vi.fn(),addLayer:(layer:Record<string,unknown>)=>layers.push(layer),
       on:(name:string,handler:(event:{id:string})=>void)=>handlers.set(name,handler),off:vi.fn(),hasImage:()=>false,addImage:vi.fn(),getStyle:()=>({})};
-    installPlaceLayers(map as never,{type:'FeatureCollection',features:[]});
+    vi.stubGlobal('window',{devicePixelRatio:1});
+    try {
+      installPlaceLayers(map as never,{type:'FeatureCollection',features:[]});
+    } finally {
+      vi.unstubAllGlobals();
+    }
     const ids=layers.map(layer=>layer.id);
     expect(ids.indexOf('rockdev-place-very-rough-ring')).toBeGreaterThan(ids.indexOf('rockdev-place-sketch-ring'));
     const ring=layers.find(layer=>layer.id==='rockdev-place-very-rough-ring')!;
