@@ -1,3 +1,5 @@
+import {facetMatcher, facets, qualityOrder, validChoice, type Facet} from './explorer-filters.js';
+import {treeLevel} from './explorer-tree.js';
 import {PendingGuideMapsSchema} from './ingestion-preparation.js';
 import {TopoPresentationSchema,type TopoPresentation} from '../model.js';
 import {characteristicReferences} from './characteristics.js';
@@ -28,6 +30,7 @@ import type {HierarchyPlace} from '../map/hierarchy.js';
 import {geometryBounds} from '../map/primitives.js';
 
 const BooleanQuery=z.union([z.boolean(),z.enum(['true','false']).transform(value=>value==='true')]);
+const choice=(key:Facet)=>z.string().min(1).max(200).refine(text=>validChoice(key,text),'Invalid characteristic filter').optional();
 export const ClimbingExplorerQuerySchema=z.object({
   q:z.string().max(240).default(''),source:z.enum(['ROCKDEV','CLIMBING_INGEST','ROCKEXPLORER']).optional(),
   kind:z.string().regex(/^[A-Z_]{1,40}$/u).optional(),parent:RecordIdSchema.optional(),within:RecordIdSchema.optional(),related:RecordIdSchema.optional(),
@@ -40,6 +43,9 @@ export const ClimbingExplorerQuerySchema=z.object({
   // Optional without a default: strict readers of older versions refuse a coverage or query that names them.
   /** Leave out the places the owner made only to hold a climb nobody has placed. */
   browse:BooleanQuery.optional(),
+  outline:BooleanQuery.optional(),
+  quality:choice('quality'),landing:choice('landing'),angle:choice('angle'),holds:choice('holds'),
+  movement:choice('movement'),traits:choice('traits'),rock:choice('rock'),
   /** Only the climbs nobody has placed. */
   placeUnknown:BooleanQuery.optional(),
   /** The sectors the matching climbs lie in, with their counts, in place of the climbs. */
@@ -82,7 +88,7 @@ export type ClimbingExplorerItem=z.infer<typeof ClimbingExplorerItemSchema>;
 export const ClimbingExplorerPageSchema=z.object({schemaVersion:z.literal(1),contract:z.literal('rockexplorer.explorer-page.v1'),
   items:z.array(ClimbingExplorerItemSchema).max(5000),total:z.number().int().nonnegative(),unlocated:z.number().int().nonnegative(),
   offset:z.number().int().nonnegative(),limit:z.number().int().positive(),revision:z.string(),
-  // Sent only with `group`: all matching climbs, and those whose place nobody knows.
+  // Sent with group or outline: all matching climbs, and those whose place nobody knows.
   matches:z.number().int().nonnegative().optional(),unplaced:z.number().int().nonnegative().optional()}).strict();
 export const ClimbingExplorerSnapshotSchema=z.object({schemaVersion:z.literal(1),contract:z.literal('rockexplorer.explorer-snapshot.v1'),
   items:z.array(ClimbingExplorerItemSchema).max(10000),revision:z.string(),createdAt:z.string().datetime(),
@@ -495,14 +501,15 @@ export class ClimbingExplorerIndex{
     const q=ClimbingExplorerQuerySchema.parse(raw),parent=q.parent?this.resolve(q.parent):null,
       within=q.within?this.resolve(q.within):null,related=q.related?this.resolve(q.related):null;
     const search=explorerSearch(q.q),ranks=new Map<string,number>();
+    const accepts=facetMatcher(q,id=>this.item(id)??undefined);
     const items=(q.parent&&!parent||q.within&&!within||q.related&&!related)?[]:[...this.records.keys()].flatMap(id=>{
       const item=this.item(id)!;if(item.kind==='PATH_SEGMENT')return [];
       if(q.browse&&item.context&&isMachinePlace(item)||q.placeUnknown&&!placeNotKnown(item))return [];
       if(search){const rank=search(item,`${item.description} ${this.records.get(id)!.climb?.locationHint?.description??''} ${facilitySearchText(this.records.get(id)!.facility)}`);
         if(rank===null)return [];ranks.set(id,rank);}
       if(q.kind&&item.kind!==q.kind||q.source&&item.source!==q.source&&!(q.source==='CLIMBING_INGEST'&&this.records.get(id)!.sources.length))return [];
-      if(!matchesClimbingFilters(item,q))return [];
-      if(q.mode==='TREE'&&((q.browse?browseParent(item):item.parentId)!==parent||!parent&&(['PARKING','APPROACH'].includes(item.kind)||q.browse&&placeNotKnown(item))))return [];
+      if(!accepts(item)||!matchesClimbingFilters(item,q))return [];
+      if(!q.outline&&q.mode==='TREE'&&((q.browse?browseParent(item):item.parentId)!==parent||!parent&&(['PARKING','APPROACH'].includes(item.kind)||q.browse&&placeNotKnown(item))))return [];
       if(q.hideEmptyBoulders&&['BOULDER'].includes(item.kind)&&!item.hasProblems)return [];
       // Access lives beside its sector; it is still within the sector it serves.
       if(within&&!item.path.some(p=>p.id===within)){const r=this.records.get(id)!;
@@ -512,13 +519,14 @@ export class ClimbingExplorerIndex{
       if(q.bounds&&!explorerIntersects(item,q.bounds.split(',').map(Number) as [number,number,number,number]))return [];
       return [item];
     });
+    if(q.outline)return this.treePage(items,q);
     const compare=(a:string,b:string)=>a<b?-1:a>b?1:0;
     // Grades sort by their place on the scale, a range by its lower grade; grades off the scale follow, by text.
     const gradeKey=(item:ClimbingExplorerItem):[number,string]=>{const v=typeof item.details.gradeValue==='string'?item.details.gradeValue:null;
       if(v===null)return [Number.MAX_SAFE_INTEGER,'\uffff'];if(isProjectGrade(v))return [Number.MAX_SAFE_INTEGER-2,v];
       const rank=isRopedClimb(item.kind)?frenchRouteRank(v):gradeRank(v);return [rank??Number.MAX_SAFE_INTEGER-1,v];};
     const byGrade=(a:ClimbingExplorerItem,b:ClimbingExplorerItem)=>{const x=gradeKey(a),y=gradeKey(b);return x[0]-y[0]||compare(x[1],y[1]);};
-    const quality=(item:ClimbingExplorerItem)=>statedQuality(item.details.characteristics)??-1;
+    const quality=(item:ClimbingExplorerItem)=>qualityOrder(item.details);
     const opening=q.browse&&q.mode==='TREE'&&!parent,group=(item:ClimbingExplorerItem)=>opening?OPENING_GROUPS.indexOf(openingGroup(item.kind)):0;
     if(search&&q.sort==='NAME')items.sort((a,b)=>byRelevance({...nodeOf(a),rank:ranks.get(a.id)!},{...nodeOf(b),rank:ranks.get(b.id)!}));
     else items.sort((a,b)=>group(a)-group(b)||(q.sort==='UPDATED'?compare(b.updatedAt,a.updatedAt):q.sort==='GRADE'?byGrade(a,b):q.sort==='QUALITY'?quality(b)-quality(a):0)||
@@ -526,6 +534,17 @@ export class ClimbingExplorerIndex{
     if(q.group)return this.sectorPage(items,q);
     return {schemaVersion:1 as const,contract:'rockexplorer.explorer-page.v1' as const,items:items.slice(q.offset,q.offset+q.limit).map(({view,details,...summary})=>({...summary,details:listDetails(details)})),
       total:items.length,unlocated:items.filter(i=>!i.geometry).length,offset:q.offset,limit:q.limit,revision:this.revision};
+  }
+  treePage(items:readonly Omit<ClimbingExplorerItem,'view'>[],q:z.infer<typeof ClimbingExplorerQuerySchema>){
+    const filtered=!!(q.q||q.kind||q.source||q.discipline||q.protectionStyle||q.minimumPitches||q.maximumPitches||
+      q.bounds||q.facilityBoard||q.facilityClimbing||facets.some(key=>q[key]));
+    const level=treeLevel<ClimbingExplorerItem>(q.parent&&!this.resolve(q.parent)?[]:items,id=>this.item(id)??undefined,{
+      parent:q.parent?this.resolve(q.parent):null,within:q.within?this.resolve(q.within):null,filtered,
+      kind:q.kind,hideEmpty:q.hideEmptyBoulders});
+    return {schemaVersion:1 as const,contract:'rockexplorer.explorer-page.v1' as const,
+      items:level.items.slice(q.offset,q.offset+q.limit).map(({view,details,...summary})=>({...summary,details:listDetails(details)})),
+      total:level.items.length,unlocated:level.items.filter(i=>!i.geometry).length,offset:q.offset,limit:q.limit,
+      revision:this.revision,matches:level.matches,unplaced:level.unplaced};
   }
   /** One page of the sectors the given climbs lie in, those with the most matches first. */
   sectorPage(items:readonly Pick<ClimbingExplorerItem,'id'|'kind'|'name'|'parentId'|'path'>[],q:{kind?:string|undefined;offset:number;limit:number}){

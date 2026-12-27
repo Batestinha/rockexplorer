@@ -1,3 +1,4 @@
+import { qualityOf } from '@topomare/rockexplorer/climbing/explorer-filters'
 import {ObjectIcon} from '@topomare/rockexplorer/ObjectIcon'
 import { useState, type ReactNode } from 'react'
 import { Button } from '@topomare/ui'
@@ -38,25 +39,29 @@ export function Crumbs({ item, ctx }: { item: Item; ctx: Context }) {
   </nav>
 }
 
-export function Row({ entry, ctx, onChoose, active = false, note }: {
-  entry: Item | Entry; ctx: Context; onChoose: () => void; active?: boolean; note?: string | undefined
+export function Row({ entry, ctx, onChoose, active = false, nested, note }: {
+  entry: Item | Entry; ctx: Context; onChoose: () => void; active?: boolean; nested?: boolean; note?: string | undefined
 }) {
   const { t } = ctx
   const item = 'details' in entry ? entry : null
   const icon = (context: "type" | "row") => <ObjectIcon kind={entry.kind} context={context} mix={item?.details.disciplineMix} lang={ctx.lang} />
   const difficulty = item ? grade(item) : entry.grade
-  const parent = item && ancestors(item).at(-1)
+  const path = item ? ancestors(item) : []
+  const quality = qualityOf(item?.details)
   const fallback = entry.printedLabel || icon('row')
   return <button type="button" className="rx-row" aria-current={active || undefined} onClick={onChoose}>
     <span className="rx-icon">
       {item ? <Cover key={item.id} item={item} fallback={fallback} /> : fallback}
     </span>
     <span className="rx-entry">
+      {nested && item?.hasChildren && path.length > 0 && <small className="rx-trail">{path.map(part=>entryName(part,t)).join(' › ')}</small>}
       <strong><Name entry={entry} t={t} /></strong>
-      <small>{(entry.printedLabel || item) && icon('type')}{label(t,entry.kind)}{parent && <> · <Name entry={parent} t={t} />{marked(entry,'climb','rockId') && <Mark t={t} />}</>}
-        {item && !parent && placeUnknown(item) && <> · {placeUnknownLabel(t)}</>}
+      <small>{(entry.printedLabel || item) && icon('type')}{label(t,entry.kind)}{!nested && path.map(part => <span key={part.id}> · <Name entry={part} t={t} /></span>)}
+        {item && path.length > 0 && marked(entry,'climb','rockId') && <Mark t={t} />}
+        {item && placeUnknown(item) && <> · {placeUnknownLabel(t)}</>}
         {(item ? unlocated(item) : entry.located === false) && <> · {t('Unlocated','Por localizar')}</>}
         {item?.details.approximate && (item.geometry || item.extent) && <> · {t('Approximate','Aproximado')}</>}
+        {quality?.stars != null && <> · ★ {Number(quality.stars.toFixed(2)).toLocaleString(ctx.lang)}{quality.outOf ? '/'+quality.outOf : ''}</>}
         {note && <> · {note}</>}
       </small>
     </span>

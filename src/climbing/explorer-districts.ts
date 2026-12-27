@@ -25,9 +25,10 @@ export async function explorerPage(index:ClimbingExplorerIndex,raw:unknown):Prom
   // The index parses the whole query either way, so an invalid one is refused as before.
   const asked=index.page(raw);
   if(typeof area!=='string'||!DISTRICT.test(area)||index.item(area))return asked;
-  const {within:_within,group,...rest}=query,items:Item[]=[];
+  const {within:_within,group,outline:_outline,...rest}=query,items:Item[]=[];
+  const parsed=ClimbingExplorerQuerySchema.parse(raw);
   for(let offset=0;;offset+=PAGE){
-    const page=index.page({...rest,offset,limit:PAGE});items.push(...page.items);
+    const page=index.page({...rest,...(parsed.outline?{mode:'FLAT',parent:undefined}:{}),offset,limit:PAGE});items.push(...page.items);
     if(offset+page.items.length>=page.total||!page.items.length)break;
   }
   let known=located.get(index);if(!known)located.set(index,known=new Map());
@@ -36,6 +37,7 @@ export async function explorerPage(index:ClimbingExplorerIndex,raw:unknown):Prom
   if(points.size){const found=await locateAdministrativeAreas(points);for(const id of points.keys())known.set(id,found.get(id)??null);}
   const inside=items.filter(item=>{const at=known.get(item.id);return at?.country.id===area||at?.region?.id===area;});
   // Climbs are counted by sector once the area has been applied.
-  if(group)return index.sectorPage(inside,ClimbingExplorerQuerySchema.parse(raw));
+  if(parsed.outline)return index.treePage(inside,parsed);
+  if(group)return index.sectorPage(inside,parsed);
   return {...asked,items:inside.slice(asked.offset,asked.offset+asked.limit),total:inside.length,unlocated:inside.filter(i=>!i.geometry).length};
 }

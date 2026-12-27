@@ -34,6 +34,12 @@ describe('explorer pages within a district',()=>{
     expect(await ids(value,{kind:'PROBLEM',within:'region:nuts:PT1A'})).toEqual(['problem']);
     expect(await ids(value,{kind:'PROBLEM',within:'region:nuts:PT11'})).toEqual([]);
   });
+  it('filters a district before folding a matching branch',async()=>{
+    const value=index(places()),q={within:'region:nuts:PT1A',mode:'TREE',outline:'true',discipline:'BOULDERING'};
+    expect(await explorerPage(value,q)).toMatchObject({total:1,matches:1,items:[{id:'capuchos'}]});
+    expect(await ids(value,{...q,parent:'capuchos'})).toEqual(['boulder']);
+    expect(await ids(value,{...q,parent:'missing'})).toEqual([]);
+  });
   it('holds nothing for an unknown district and still refuses an invalid query',async()=>{
     const value=index(places());
     expect(await explorerPage(value,{within:'region:nuts:NOWHERE'})).toMatchObject({items:[],total:0});

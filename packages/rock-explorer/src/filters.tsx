@@ -1,3 +1,5 @@
+import { facets } from '@topomare/rockexplorer/climbing/explorer-filters'
+import { ClimbFacets } from './facets'
 import {ObjectIcon} from '@topomare/rockexplorer/ObjectIcon'
 import { useState } from 'react'
 import { Alert, Button, DialogPanel, Input } from '@topomare/ui'
@@ -5,7 +7,7 @@ import type { Context } from '@rock/contract'
 import { isClimb, kinds, label } from './records'
 
 const fields = ['kind','discipline','protectionStyle','minimumGrade','maximumGrade','minimumPitches','maximumPitches',
-  'facilityClimbing','facilityBoard','source','sort'] as const
+  'facilityClimbing','facilityBoard','source','sort',...facets] as const
 type Key = typeof fields[number]
 export const clearFilters = Object.fromEntries(fields.map(key => [key, null]))
 export function filters(params: URLSearchParams) {
@@ -20,7 +22,7 @@ export function filters(params: URLSearchParams) {
 /** Whether the filters ask for climbs, which are then shown by the sectors they lie in. */
 export function asksForClimbs(query: URLSearchParams) {
   return isClimb(query.get('kind') ?? '') || (!query.has('kind') &&
-    ['discipline','protectionStyle','minimumGrade','maximumGrade','minimumPitches','maximumPitches'].some(key => query.has(key)))
+    ['discipline','protectionStyle','minimumGrade','maximumGrade','minimumPitches','maximumPitches',...facets].some(key => query.has(key)))
 }
 
 function scale(roped: boolean) {
@@ -55,6 +57,13 @@ export function Filters({ ctx, close }: { ctx: Context; close: () => void }) {
     if (key === 'discipline' || (key === 'kind' && value)) {
       for (const k of ['protectionStyle','minimumGrade','maximumGrade','minimumPitches','maximumPitches']) next.delete(k)
     }
+    if (key === 'kind' && value && !isClimb(value)) for (const facet of facets) next.delete(facet)
+    if (next.get('discipline') === 'ROPED' || key === 'discipline' && value === 'ROPED') {
+      next.delete('landing')
+      const traits = next.get('traits')?.split(',').filter(v => !['HIGHBALL','SIT_START','TRAVERSE'].includes(v))
+      if (traits?.length) next.set('traits',traits.join(','))
+      else next.delete('traits')
+    }
     if (value) next.set(key, value)
     else next.delete(key)
     setValues(next)
@@ -71,7 +80,7 @@ export function Filters({ ctx, close }: { ctx: Context; close: () => void }) {
     navigate('explore', {
       ...Object.fromEntries(fields.map(key => [key, get(key) || null])),
       // An order of climbs only shows in a list of climbs.
-      show: ['GRADE','QUALITY'].includes(get('sort')) ? 'climbs' : null,
+      show: ['GRADE','QUALITY','UPDATED'].includes(get('sort')) ? 'climbs' : null,
       selected: null, offset: null, search: null
     })
     close()
@@ -89,6 +98,7 @@ export function Filters({ ctx, close }: { ctx: Context; close: () => void }) {
         {select('facilityBoard', t('Training board','Painel de treino'), ['KILTER','TENSION','TENSION_2','MOON','QUANTUM','SPRAY','OTHER'])}
       </> : <>
         {select('discipline', t('Discipline','Modalidade'), ['BOULDERING','ROPED'])}
+        {!discipline && !get('kind') && <small>{t('Choose a discipline to filter by grade.','Escolha uma modalidade para filtrar por grau.')}</small>}
         {discipline && <div>
           {select('minimumGrade', t('Min grade','Grau mínimo'), grades)}
           {select('maximumGrade', t('Max grade','Grau máximo'), grades)}
@@ -102,6 +112,7 @@ export function Filters({ ctx, close }: { ctx: Context; close: () => void }) {
               value={get('maximumPitches')} onChange={event => change('maximumPitches', event.target.value)} /></label>
           </div>
         </>}
+        {(!get('kind') || isClimb(get('kind'))) && <ClimbFacets t={t} values={values} change={change} />}
         {(invalidGrade || invalidPitch) && <Alert tone="error" title={t('The minimum exceeds the maximum.','O mínimo é superior ao máximo.')} />}
       </>}
       {select('source', t('Source','Fonte'), ['ROCKDEV','CLIMBING_INGEST','ROCKEXPLORER'])}

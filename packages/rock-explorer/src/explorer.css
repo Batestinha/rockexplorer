@@ -356,3 +356,35 @@
 .rx-rock-head > button:first-child:focus-visible { outline-offset:0 }
 .rx-inline .rock-grid { grid-template-columns:minmax(0,1fr) }
 .rx-map-wrap:has(~ .rx-pane[data-stop=full]:not([hidden])) { visibility:hidden }
+
+.rx-modes,.rx-chips { overflow-x:auto; flex:none; flex-wrap:nowrap }
+.rx-chips { padding-block:4px; scrollbar-width:thin }
+.rx-chips > * { flex:none; white-space:nowrap }
+.rx-modes > * { flex:none; white-space:nowrap }
+.rx-branch { list-style:none; margin:0 0 0 21px; padding:0 0 0 6px; border-left:1px solid var(--ui-divider) }
+.rx-branch .rx-node { border-top:1px solid var(--ui-divider) }
+.rx-node { display:flex; align-items:center; min-width:0; padding-right:6px }
+.rx-node .rx-row { flex:1; min-width:0; padding-inline:4px 8px }
+.rx-expand,.rx-leaf { display:grid; place-items:center; width:42px; flex:none }
+.rx-expand { min-height:44px; cursor:pointer; color:inherit; border:0; background:none; border-radius:var(--adw-radius-md) }
+.rx-expand:hover,.rx-facets button:hover { background:var(--ui-hover) }
+.rx-expand[aria-expanded=true] svg { transform:rotate(90deg) }
+.rx-facets { margin:0; padding:0; min-width:0; border:0 }
+.rx-facets legend { font-weight:600; padding:0 0 4px }
+.rx-facets button { border:1px solid var(--ui-frame); color:inherit; background:var(--ui-view-bg); padding:7px 12px; margin:2px; border-radius:20px; cursor:pointer }
+.rx-facets button[aria-pressed=true] { border-color:var(--ui-accent-ink); color:var(--ui-accent-ink); background:var(--ui-accent-tint) }
+@container pane (max-width:480px) {
+  .rx-branch { margin-left:9px; padding-left:1px }
+  .rx-node .rx-next,.rx-branch .rx-icon { display:none }
+  .rx-expand { width:36px }
+  .rx-leaf { width:14px }
+  .rx-node .rx-grade { max-width:32% }
+}
+
+.rx-tree { overflow:clip }
+.rx-entry .rx-trail { display:none }
+.rx-access-heading { margin:0; padding:10px 12px; color:var(--ui-dim-fg); font-size:var(--ui-text-caption) }
+@container pane (max-width:480px) {
+  .rx-node[data-open=true] { position:sticky; top:-10px; z-index:1; background:var(--ui-card-bg) }
+  .rx-node[data-open=true] .rx-entry .rx-trail { display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+}

@@ -1,6 +1,9 @@
+import { TreeRows, closed, type Branches } from './tree'
+import { facets } from '@topomare/rockexplorer/climbing/explorer-filters'
+import { facetLabel, facetTitle } from './facets'
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { AdwaitaStatusPage, Button, LoadingIndicator, Segmented } from '@topomare/ui'
-import { ChevronLeft, ChevronRight, HelpCircle, LayoutGrid, List, SearchX } from 'lucide-react'
+import { ChevronLeft, ChevronRight, ChevronsDownUp, X, HelpCircle, LayoutGrid, List, SearchX } from 'lucide-react'
 import type { Context } from '@rock/contract'
 import { openingGroup, OPENING_GROUPS, type OpeningGroup } from '@topomare/rockexplorer/climbing/explorer-browse'
 import { browsePath } from './visibility'
@@ -15,12 +18,17 @@ const groupTitle = (t: Translate, group: OpeningGroup) => group === 'GYMS' ? t('
 export function listing(params: URLSearchParams, query: URLSearchParams) {
   const opening = !Array.from(query.keys()).some(key => key !== 'sort')
   const climbs = asksForClimbs(query) && !query.has('placeUnknown')
-  const sectors = climbs && params.get('show') !== 'climbs'
+  const show = params.get('show')
+  const sectors = climbs && show === 'sectors'
+  const tree = !query.has('placeUnknown') && !sectors && (show === 'tree' ||
+    (show !== 'climbs' && (!query.has('q') || climbs) && !query.has('sort')))
+
   // Everything to start from fits on one page, so no group is cut in two.
   const limit = opening ? 100 : 36
-  const request = new URLSearchParams({ ...Object.fromEntries(query), mode: opening ? 'TREE' : 'FLAT', limit: String(limit), offset: params.get('offset') || '0' })
+  const request = new URLSearchParams({ ...Object.fromEntries(query), mode: tree ? 'TREE' : 'FLAT', limit: String(limit), offset: params.get('offset') || '0' })
+  if (tree) { request.set('outline','true'); request.delete('sort') }
   if (sectors) { request.set('group','SECTOR'); request.delete('sort') }
-  return { opening, climbs, sectors, limit, request }
+  return { tree, opening, climbs, sectors, limit, request }
 }
 
 function Unplaced({ ctx, count, open }: { ctx: Context; count: number; open: () => void }) {
@@ -34,17 +42,18 @@ function Unplaced({ ctx, count, open }: { ctx: Context; count: number; open: () 
   </button></li></ul>
 }
 
-export function Results({ ctx, query, choose, reset }: {
+export function Results({ ctx, query, choose, reset, branches, setBranches, locate }: {
+  branches:Branches; setBranches:(value:Branches)=>void; locate:(entry:Item)=>void
   ctx: Context; query: URLSearchParams; choose: (entry: Item) => void; reset: () => void
 }) {
   const { t, navigate, params } = ctx
-  const { opening, climbs, sectors, limit, request } = listing(params, query)
+  const { tree, opening, climbs, sectors, limit, request } = listing(params, query)
   const path = browsePath('items', request, ctx.access)
   const result = useRead<PageData>(ctx,path,{ acrossRefresh: true })
   const data = result.data
   const last = !!data && data.offset + data.items.length >= data.total
   // Climbs nobody has placed belong to no region. The opening list says so rather than hiding them.
-  const unknown = useRead<PageData>(ctx, opening && last ? browsePath('items', new URLSearchParams({ placeUnknown:'true', limit:'1' }), ctx.access) : null)
+  const unknown = useRead<PageData>(ctx, tree && opening && last && data?.unplaced == null ? browsePath('items', new URLSearchParams({ placeUnknown:'true', limit:'1' }), ctx.access) : null)
   // A guide often leaves protection out. A filter for it would otherwise drop those routes without a word.
   const style = query.get('protectionStyle')
   const unrecorded = new URLSearchParams(query)
@@ -68,13 +77,32 @@ export function Results({ ctx, query, choose, reset }: {
         note={sectors && entry.details.matches ? matching(entry.details.matches) : undefined} />
     </li>)}
   </ul>
-  const total = data && (sectors ? matching(data.matches ?? 0) : t('Results','Resultados') + ' · ' + number(data.total))
+  const scope = JSON.stringify([path,ctx.access.user.id,ctx.access.development,ctx.access.actions])
+  const state = branches.scope === scope ? branches : closed(scope, climbs && !!data && data.total <= 3 && (data.matches ?? Infinity) <= 3)
+  const display = (items:Item[]) => tree ? <TreeRows key={scope} ctx={ctx} choose={choose} locate={locate} items={items}
+    filtered={!opening && (climbs || !query.has('within'))} request={request} state={state} setState={setBranches} /> : rows(items)
+  const total = data && (sectors || tree && climbs ? matching(data.matches ?? 0) :
+    t('Results','Resultados') + ' · ' + number(tree && !opening && !query.has('within') ? data.matches ?? data.total : data.total))
+  const low = query.get('minimumGrade'), high = query.get('maximumGrade')
   const found = !!data && (data.items.length > 0 || !!data.unplaced)
   return <section className="rx-results" aria-label={t('Results','Resultados')} aria-busy={result.loading}>
-    {climbs && <div className="rx-actions rx-scopes">
-      <Segmented<'sectors'|'climbs'> size="small" aria-label={t('Show matches as','Mostrar resultados por')} value={sectors ? 'sectors' : 'climbs'}
-        options={[{ value:'sectors', label:t('Sectors','Setores') },{ value:'climbs', label:t('Climbs','Escaladas') }]}
-        onChange={value => navigate('explore',{ show: value === 'climbs' ? 'climbs' : null, offset:null, selected:null }, true)} />
+    {!query.has('placeUnknown') && <div className="rx-actions rx-scopes rx-modes">
+      <Segmented<'tree'|'sectors'|'climbs'> size="small" aria-label={t('Show matches as','Mostrar resultados por')}
+        value={tree ? 'tree' : sectors ? 'sectors' : 'climbs'}
+        options={[{value:'tree',label:t('Hierarchy','Hierarquia')},
+          ...(climbs ? [{ value:'sectors' as const, label:t('Sectors','Setores') }] : []),
+          { value:'climbs', label:climbs ? t('Climbs','Escaladas') : t('Flat list','Lista simples') }]}
+        onChange={show => navigate('explore',{show,offset:null,selected:null}, true)} />
+    </div>}
+    {(low || high || facets.some(key => query.has(key))) && <div className="rx-actions rx-scopes rx-chips">
+      {(low || high) && <Button size="small" icon={<X />}
+        onClick={() => navigate('explore',{minimumGrade:null,maximumGrade:null,offset:null,selected:null})}>
+        {t('Grade','Grau')} · {low && high ? low === high ? low : low+'–'+high : low ? '≥ '+low : '≤ '+high}
+      </Button>}
+      {facets.map(key => query.has(key) && <Button key={key} size="small" icon={<X />}
+        onClick={() => navigate('explore',{[key]:null,offset:null,selected:null})}>
+        {facetTitle(t,key)} · {query.get(key)!.split(',').map(value=>facetLabel(t,key,value)).join(', ')}
+      </Button>)}
     </div>}
     {result.loading && <LoadingIndicator label={t('Searching…','A pesquisar…')} />}
     {result.failed && <AdwaitaStatusPage title={t('Could not load places','Não foi possível carregar os locais')}
@@ -82,20 +110,21 @@ export function Results({ ctx, query, choose, reset }: {
     {data && (found || missing ? <>
       <div className="rx-meta">
         <strong role="status">{total}</strong>
-        <Button flat icon={cards ? <List /> : <LayoutGrid />} aria-label={cards ? t('Rows','Linhas') : t('Cards','Cartões')}
-          onClick={() => setCards(v => !v)} />
+        {tree ? <Button flat icon={<ChevronsDownUp />} aria-label={t('Collapse all','Recolher tudo')}
+          onClick={() => setBranches(closed(scope))} /> : <Button flat icon={cards ? <List /> : <LayoutGrid />} aria-label={cards ? t('Rows','Linhas') : t('Cards','Cartões')}
+          onClick={() => setCards(v => !v)} />}
       </div>
       <div className="rx-scroll" ref={container} onScroll={event => { scroll.current.top = event.currentTarget.scrollTop }}>
         {!!missing && <p className="rx-hint">{number(missing)} {missing === 1 ? t('more route has no protection recorded.','outra via não tem proteção registada.')
           : t('more routes have no protection recorded.','outras vias não têm proteção registada.')}{' '}
           <button type="button" onClick={() => navigate('explore',{ protectionStyle:'UNKNOWN', offset:null, selected:null })}>{t('Show them','Mostrar')}</button></p>}
-        {opening ? OPENING_GROUPS.map(group => {
+        {tree && opening ? OPENING_GROUPS.map(group => {
           const items = data.items.filter(entry => openingGroup(entry.kind) === group)
-          return items.length ? <section key={group} className="rx-opening"><h3>{groupTitle(t,group)}</h3>{rows(items)}
-            {group === 'PLACES' && <Unplaced ctx={ctx} count={unknown.data?.total ?? 0}
+          return items.length ? <section key={group} className="rx-opening"><h3>{groupTitle(t,group)}</h3>{display(items)}
+            {group === 'PLACES' && last && <Unplaced ctx={ctx} count={data.unplaced ?? unknown.data?.total ?? 0}
               open={() => navigate('explore',{ placeUnknown:'true', view:'list', offset:null, selected:null })} />}</section> : null
-        }) : !!data.items.length && rows(data.items)}
-        {last && <Unplaced ctx={ctx} count={data.unplaced ?? 0}
+        }) : !!data.items.length && display(data.items)}
+        {last && !(tree && opening && data.items.some(row=>openingGroup(row.kind)==='PLACES')) && <Unplaced ctx={ctx} count={data.unplaced ?? 0}
           open={() => navigate('explore',{ placeUnknown:'true', offset:null, selected:null })} />}
       </div>
       {data.total > limit && <nav className="rx-pages" aria-label={t('Pagination','Paginação')}>

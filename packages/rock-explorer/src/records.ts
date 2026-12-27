@@ -47,6 +47,7 @@ export interface Media {
   presentation?: { routes: Array<{ problemId: string; name?: string; label?: string; grade?: string }> }
 }
 interface Observation {
+  types?: string[]; position?: string
   text: string
   observedAt?: string
   sourceDate?: string

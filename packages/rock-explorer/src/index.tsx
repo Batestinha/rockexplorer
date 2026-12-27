@@ -1,3 +1,4 @@
+import { closed } from './tree'
 import { extent } from './cartography'
 import { matchesProblemFilter } from './visibility'
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
@@ -23,6 +24,7 @@ const canvasTools: readonly ExploreTool['page'][] = ['add', 'paths', 'area', 'le
 export default function Explorer({ tool, visible=true, ...ctx }: Context & { visible?:boolean; tool?: ExploreTool | undefined }) {
   const { params, navigate, t, page } = ctx
   const list = params.get('view') === 'list'
+  const [branches,setBranches] = useState(() => closed(''))
   const [mounted, setMounted] = useState(!list)
   const [dialog, openDialog] = useState(false)
   const [focus, setFocus] = useState(0)
@@ -165,7 +167,11 @@ export default function Explorer({ tool, visible=true, ...ctx }: Context & { vis
           exploring={exploring} /></Suspense>
         {drawing.overlay}
       </div>}
-      {leadList ? <LeadResults ctx={ctx} /> : browse && <Results ctx={ctx} query={query} choose={choose} reset={reset} />}
+      {leadList ? <LeadResults ctx={ctx} /> : browse && <Results ctx={ctx} query={query} choose={choose} reset={reset} branches={branches} setBranches={setBranches}
+        locate={row => {
+          navigate('explore',{view:'map',selected:row.id,search:null})
+          setFull(false); setFocus(n => n+1)
+        }} />}
       {tool && <MapCanvasContext.Provider value={drawing.canvas}>
         <ToolPanel ctx={ctx} tool={tool} compact={narrow} canvas={canvasTools.includes(tool.page)} />
       </MapCanvasContext.Provider>}

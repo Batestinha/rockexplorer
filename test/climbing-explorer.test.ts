@@ -98,3 +98,38 @@ describe('shared climbing explorer',()=>{
     expect(explorerReference({source:'ROCKDEV',sourceId:'legacy-project',provenance:{}},'sector')).toBe('rockdev:legacy-project:sector');
   });
 });
+
+describe('browse a matching branch',()=>{
+  const base={browse:true,outline:true,mode:'TREE',discipline:'BOULDERING',minimumGrade:'6A',maximumGrade:'6C'}
+  function climbs(){
+    const {records,aliases}=fixture(),problem=records.find(r=>r.id==='problem')!
+    problem.characteristics=[{key:'QUALITY',valueSchemaVersion:1,value:{stars:4,outOf:5}},
+      {key:'LANDING',valueSchemaVersion:1,value:{stars:2}},{key:'SIT_START',valueSchemaVersion:1,value:{}}]
+    const other=record('hard','PROBLEM','boulder')
+    other.grade={system:'Font',value:'7B'}
+    other.characteristics=[{key:'QUALITY',valueSchemaVersion:1,value:{stars:3,outOf:3}}]
+    const rock=records.find(r=>r.id==='boulder')!
+    rock.characteristics=[{key:'ROCK_TYPE',valueSchemaVersion:1,value:{rockTypeIds:['granite']}}]
+    return new ClimbingExplorerIndex([...records,other].map(record=>({record,updatedAt:'2026-11-05T00:00:00.000Z'})),aliases,'9')
+  }
+  it('counts matches on every ancestor, paginates siblings and never combines sibling facts',()=>{
+    const index=climbs()
+    const q={...base,quality:'2',traits:'SIT_START',rock:'granite',landing:'2'}
+    expect(index.page({...q,quality:'3'})).toMatchObject({items:[],matches:0})
+    expect(index.page({...q,rock:'limestone'}).total).toBe(0)
+    expect(index.page({...q,traits:'SIT_START,HIGHBALL'}).total).toBe(0)
+    for(const [parent,id] of [[undefined,'region'],['region','sector'],['old-sector','boulder'],['boulder','problem']]){
+      const page=index.page({...q,parent})
+      expect(page).toMatchObject({total:1,matches:1,items:[{id,hasChildren:id!=='problem',details:{matches:1}}]})
+      expect(page.items[0]).not.toHaveProperty('view')
+    }
+    const siblings={...base,parent:'boulder',maximumGrade:'8A',limit:1}
+    expect(index.page(siblings)).toMatchObject({total:2,matches:2,items:[{id:'hard'}]})
+    expect(index.page({...siblings,offset:1})).toMatchObject({total:2,matches:2,items:[{id:'problem'}]})
+    expect(index.page({...q,outline:false,mode:'FLAT',group:'SECTOR'})).toMatchObject({matches:1,items:[{id:'sector'}]})
+  })
+  it('rejects invalid facet names and values at the query boundary',()=>{
+    for(const q of [{quality:'0'},{quality:'4'},{landing:'3,2'},{holds:'JUG,JUG'},{rock:'unknown-rock'},{angle:'STEEP'}])
+      expect(ClimbingExplorerQuerySchema.safeParse(q).success).toBe(false)
+  })
+})
