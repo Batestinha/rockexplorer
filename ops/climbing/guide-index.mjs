@@ -54,7 +54,7 @@ for (const input of inputs){
     ...(ref.key?['climb']:[]),...(atlas&&ref.key?['printedLabel']:[])].sort())
   assert.equal(f.name,ref.name)
   assert.equal(f.kind,ref.kind)
-  assert.equal(f.stage,'DEVELOPMENT_STARTED')
+  assert.equal(f.stage,'DEVELOPMENT_ADVANCED')
   assert(!f.generated&&f.visibility==='PUBLIC'&&f.sources.length>0&&(f.name||atlas&&f.printedLabel))
   if(physical&&!ref.key){
     // A guide-named rock is searchable under its sector. Never copy a
