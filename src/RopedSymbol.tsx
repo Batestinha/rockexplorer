@@ -1,8 +1,7 @@
-import {PlaceArtworkSymbol} from './PlaceArtworkSymbol.js';
-import {ropedArtwork} from './map/roped-artwork.js';
-import {LEGEND_SYMBOL_SIZE} from './map/place-artwork.js';
+import {DisciplineIcon} from './DisciplineIcon.js'
 
-/** Decorative twin of the map artwork. Keep the protection text beside it. */
-export function RopedSymbol({protectionStyle,size=LEGEND_SYMBOL_SIZE}:{protectionStyle?:unknown;size?:number}){
-  return <PlaceArtworkSymbol artwork={ropedArtwork(protectionStyle)} size={size}/>;
+/** Only a recorded protection style identifies a roped discipline. */
+export function RopedSymbol({protectionStyle,size=22}:{protectionStyle?:unknown;size?:number}){
+  return protectionStyle==='SPORT'||protectionStyle==='TRAD'||protectionStyle==='MIXED'
+    ?<DisciplineIcon discipline={protectionStyle} size={size}/>:null
 }

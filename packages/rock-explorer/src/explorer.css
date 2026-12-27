@@ -323,3 +323,6 @@
 
 /* A photo or a printed guide number keeps the lead slot. The type moves next to its label. */
 .rx-row:has(.rx-icon > [data-rock-icon]) .rx-entry small [data-rock-icon] {display:none!important}
+.rx-disciplines {display:flex;flex-wrap:wrap;gap:6px 16px;margin-top:8px;font-size:var(--ui-text-body-small)}
+.rx-disciplines > span {display:inline-flex;align-items:center;gap:5px}
+.rx-detail dd [data-discipline-icon] {margin-inline-end:5px}

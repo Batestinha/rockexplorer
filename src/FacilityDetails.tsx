@@ -1,3 +1,4 @@
+import {DisciplineIcon} from './DisciplineIcon.js';
 import { Descriptions, Heading, Space, Tag } from "@topomare/ui";
 
 import {FacilityDetailsSchema,facilityAccessLabels,facilityStatusLabels,facilityBoardLabels,facilityVerification} from './climbing/facility.js';
@@ -16,7 +17,7 @@ export function FacilityDetails({item}:{item:{kind:string;details:Record<string,
    {key:'website',label:t('Website'),children:f.website?<a href={f.website} target="_blank" rel="noreferrer">{f.website}</a>:t('Not recorded')},
    {key:'hours',label:t('Opening hours'),children:f.openingHours||t('Not recorded')},
    {key:'access',label:t('Access notes'),children:f.accessNotes||t('Not recorded')},
-   {key:'bouldering',label:t('Bouldering'),children:answer(f.boards.length?true:f.bouldering)},
+   {key:'bouldering',label:<><DisciplineIcon discipline="BOULDERING"/> {t('Bouldering')}</>,children:answer(f.boards.length?true:f.bouldering)},
    {key:'lead',label:t('Lead climbing'),children:answer(f.lead)},
    {key:'topRope',label:t('Top rope'),children:answer(f.topRope)},
    {key:'autoBelay',label:t('Auto belay'),children:answer(f.autoBelay)},

@@ -1,8 +1,7 @@
 import { Fragment, useId, type ReactNode } from "react";
-import { LEGEND_SYMBOL_SIZE, OPPORTUNITY_BADGE, OPPORTUNITY_COLOR, OPPORTUNITY_SCALE, SEARCH_LENS_COLOR, bustedStrike, lensArtBox, markerGeometry, markerOutlines, opportunityBadgeGeometry, placeArtworkPresentation, protectionGearPresentation,
+import { LEGEND_SYMBOL_SIZE, OPPORTUNITY_BADGE, OPPORTUNITY_COLOR, OPPORTUNITY_SCALE, SEARCH_LENS_COLOR, bustedStrike, lensArtBox, markerGeometry, markerOutlines, opportunityBadgeGeometry, placeArtworkPresentation,
   type PlaceArtworkKey, type SearchState, type StageBadge } from "./map/place-artwork.js";
 import {rockFace} from './map/rock-art.js'
-import {gearBox,protectionGearOutlines} from "./map/protection-gear.js";
 
 /** An outline grown around the artwork's own shape: one colour per ring, outermost first, then the art. */
 function OutlineFilter({id,rings}:{id:string;rings:readonly {color:string;width:number}[]}) {
@@ -25,7 +24,6 @@ export function PlaceArtworkSymbol({ artwork, ringedRock=false, badge, size = LE
   artwork: PlaceArtworkKey; ringedRock?: boolean; badge?: StageBadge | undefined; size?: number; searchState?: SearchState; busted?: boolean;
 }) {
   const id = useId(), presentation = placeArtworkPresentation[artwork], { centre, disc, glyph, badge: b, lens } = markerGeometry;
-  const gear=gearBox(presentation.protectionGear,ringedRock)
   const box=artwork==='BOULDER'?rockFace.boulder:rockFace.cliff
   const crossed = presentation.role === 'SEARCH' ? busted || searchState === 'SEARCHED' : presentation.role === 'OPPORTUNITY' && busted;
   const strike = (role: 'SEARCH' | 'OPPORTUNITY') => <g data-busted-strike="true" strokeLinecap="round">
@@ -59,8 +57,7 @@ export function PlaceArtworkSymbol({ artwork, ringedRock=false, badge, size = LE
     <text x={at.cx} y={at.cy + .5} dominantBaseline="central" textAnchor="middle" fill={shown.ink}
       fontFamily="sans-serif" fontSize={Math.round(at.r * 1.6)} fontWeight="bold">{shown.glyph}</text></>;
   return svg(<><g transform={opportunity ? `translate(${centre.cx} ${centre.cy}) scale(${OPPORTUNITY_SCALE}) translate(${-centre.cx} ${-centre.cy})` : undefined}>
-    <defs><clipPath id={`${id}-disc`}><circle cx={centre.cx} cy={centre.cy} r={ringedRock?rockFace.radius:disc.r}/></clipPath><OutlineFilter id={`${id}-outline`} rings={rings}/>
-      {presentation.protectionGear ? <OutlineFilter id={`${id}-gear`} rings={protectionGearOutlines}/> : null}</defs>
+    <defs><clipPath id={`${id}-disc`}><circle cx={centre.cx} cy={centre.cy} r={ringedRock?rockFace.radius:disc.r}/></clipPath><OutlineFilter id={`${id}-outline`} rings={rings}/></defs>
     {ringedRock ? <g clipPath={`url(#${id}-disc)`}>
       <circle cx={centre.cx} cy={centre.cy} r={rockFace.radius} fill={rockFace.background}/>
       <image href={presentation.url} {...box} preserveAspectRatio="none"/>
@@ -72,9 +69,6 @@ export function PlaceArtworkSymbol({ artwork, ringedRock=false, badge, size = LE
       <circle cx={centre.cx} cy={centre.cy} r={disc.r - .9} fill="none" stroke={ring} strokeWidth="1.8"/>
     </> : <image href={presentation.url} x={centre.cx - glyph.width / 2} y={centre.cy - glyph.height / 2} width={glyph.width} height={glyph.height}
       preserveAspectRatio="xMidYMid meet" filter={`url(#${id}-outline)`}/>}
-    {presentation.protectionGear ? <image data-protection-gear={presentation.protectionGear}
-      href={protectionGearPresentation[presentation.protectionGear][size>56?"url":"markerUrl"]} preserveAspectRatio="xMidYMid meet" filter={`url(#${id}-gear)`}
-      x={gear.cx - gear.width / 2} y={gear.cy - gear.height / 2} width={gear.width} height={gear.height}/> : null}
     {badge && presentation.role === "PLACE" ? stage(ringedRock?rockFace.stage:b, badge) : null}
   </g>
   {/* An opportunity always carries its badge at full size, at the corner of its 75% artwork (user, 2026-11-13). */}

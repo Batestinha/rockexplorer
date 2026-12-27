@@ -10,15 +10,14 @@ import type {MapNodeV1} from './hierarchy.js';
 import {type DisciplineMix,drawDisciplineRing,mixTotal,mixKey,parseMixKey,sumMixes,type Discipline} from './discipline-mix.js';
 import {containerDisc,containerMarkerImage,type ContainerKind} from './presentation-registry.js';
 
-// A ring already shows the discipline mix. Share a clean map sprite across
-// gear variants, keeping the original artwork key for panels and unringed pins.
-const ringFaces:Partial<Record<MapMarkerKey,MapMarkerKey>>={
+// Normalize legacy keys before caching a physical place sprite.
+const placeFaces:Partial<Record<MapMarkerKey,MapMarkerKey>>={
   SPORT_ROUTE:'CLIFF',TRAD_ROUTE:'CLIFF',MIXED_ROUTE:'CLIFF',
   GYM_BOULDERING:'CLIMBING_FACILITY',GYM_ROPED:'CLIMBING_FACILITY',GYM_MIXED:'CLIMBING_FACILITY',
 };
 export function detailedImageId(kind:MapMarkerKey,lifecycle:string,zoom:number,selected:boolean,mix?:DisciplineMix){
   const key=mix?mixKey(mix):'none';
-  const face=key==='none'?kind:ringFaces[kind]??kind;
+  const face=placeFaces[kind]??kind;
   return `rock-art:${face}:${lifecycle}:${markerDetail(zoom,selected)}:${key}`;
 }
 

@@ -1,12 +1,11 @@
 import type {AreaArtwork,CandidateMarkerPresentation,PlaceKind,SearchAreaPresentation} from './vocabulary.js';
 import {boulderSvg,rockFace} from './rock-art.js';
 import {parkingSvg,rockClusterSvg,rockfallReceivingSvg,weatheredBedrockSvg} from './place-artwork-svg.js';
-import {ropedArtworkSvg,ropedArtwork,type RopedArtworkKey} from './roped-artwork.js';
+import {ropedArtworkSvg,type RopedArtworkKey} from './roped-artwork.js';
 
 import {wallSvg,terrainSvg} from './pictograms.js';
 import type {MarkerDetail} from './marker-sizes.js';
-import {facilityCapabilities,type FacilityDetails} from '../climbing/facility.js';
-import {gearBox,markerGearSvg,protectionGearOutlines,protectionGearSvg,type ProtectionGear} from './protection-gear.js';
+import type {FacilityDetails} from '../climbing/facility.js';
 
 /** One short shared URL per artwork; data URLs only where object URLs are unavailable. */
 export function artworkUrl(svg:string) {
@@ -14,7 +13,6 @@ export function artworkUrl(svg:string) {
     try{return URL.createObjectURL(new Blob([svg],{type:'image/svg+xml'}));}catch{/* fall through */}
   return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
 }
-export const protectionGearPresentation=Object.fromEntries(Object.entries(protectionGearSvg).map(([key,svg])=>[key,{svg,url:artworkUrl(svg),markerUrl:artworkUrl(markerGearSvg[key as ProtectionGear])}])) as Record<ProtectionGear,{svg:string;url:string;markerUrl:string}>;
 const boulderUrl=artworkUrl(boulderSvg),rockClusterUrl=artworkUrl(rockClusterSvg),
   rockfallReceivingUrl=artworkUrl(rockfallReceivingSvg),weatheredBedrockUrl=artworkUrl(weatheredBedrockSvg);
 
@@ -69,21 +67,17 @@ export const placeArtworkKeys=['CLIMBING_FACILITY','GYM_BOULDERING','GYM_ROPED',
 /** Kept for applications that still draw a generated whereabouts search area; sectors now carry their own sketch placement. */
 export const WHEREABOUTS_LABEL='Drawn where the guide\'s sketch hangs · the real position is not known';
 
-const cliffUrl=artworkUrl(ropedArtworkSvg.CLIFF),gymUrl=artworkUrl(wallSvg);
+const cliffUrl=artworkUrl(ropedArtworkSvg.CLIFF);
+const cliffFace={label:'Cliff',ring:'#855a32',url:cliffUrl,role:'PLACE',fillCircle:true} as const;
+const gymFace={label:'Climbing Gym',ring:'#087f8c',url:artworkUrl(wallSvg),role:'PLACE',fillCircle:true} as const;
 /**
  * `fillCircle` artwork covers a disc edge to edge (cliff landscapes, gym holds); every other artwork is drawn on its
- * own, outlined, with no plate behind it. `ring` is the type colour of a disc's rim. Boulders carry no protection
- * chip: every boulder is climbed over pads, so the chip said nothing and hid half the rock.
+ * own, outlined, with no plate behind it. `ring` is the type colour of a disc's rim.
+ * Earlier clients may still send gear-specific keys. They share the same physical face.
  */
-export const placeArtworkPresentation:Record<PlaceArtworkKey,{label:string;ring:string;url:string;role:MarkerRole;fillCircle?:boolean;protectionGear?:ProtectionGear}>={
-  CLIMBING_FACILITY:{label:'Climbing Gym',ring:'#087f8c',url:gymUrl,role:'PLACE',fillCircle:true},
-  GYM_BOULDERING:{label:'Climbing Gym · Bouldering',ring:'#087f8c',url:gymUrl,role:'PLACE',fillCircle:true,protectionGear:'BOULDER'},
-  GYM_ROPED:{label:'Climbing Gym · Sport climbing',ring:'#087f8c',url:gymUrl,role:'PLACE',fillCircle:true,protectionGear:'SPORT'},
-  GYM_MIXED:{label:'Climbing Gym · Mixed',ring:'#087f8c',url:gymUrl,role:'PLACE',fillCircle:true,protectionGear:'BOULDER_ROPED'},
-  CLIFF:{label:'Cliff',ring:'#855a32',url:cliffUrl,role:'PLACE',fillCircle:true},
-  SPORT_ROUTE:{label:'Sport climbing',ring:'#855a32',url:cliffUrl,role:'PLACE',fillCircle:true,protectionGear:'SPORT'},
-  TRAD_ROUTE:{label:'Traditional',ring:'#855a32',url:cliffUrl,role:'PLACE',fillCircle:true,protectionGear:'TRAD'},
-  MIXED_ROUTE:{label:'Mixed',ring:'#855a32',url:cliffUrl,role:'PLACE',fillCircle:true,protectionGear:'MIXED'},
+export const placeArtworkPresentation:Record<PlaceArtworkKey,{label:string;ring:string;url:string;role:MarkerRole;fillCircle?:boolean}>={
+  CLIMBING_FACILITY:gymFace,GYM_BOULDERING:gymFace,GYM_ROPED:gymFace,GYM_MIXED:gymFace,
+  CLIFF:cliffFace,SPORT_ROUTE:cliffFace,TRAD_ROUTE:cliffFace,MIXED_ROUTE:cliffFace,
   MACHINE_CLIFF:{label:'Cliff',ring:'#855a32',url:cliffUrl,role:'OPPORTUNITY',fillCircle:true},
   BOULDER:{label:'Boulder',ring:'#1766b4',url:boulderUrl,role:'PLACE'},
   MACHINE_BOULDER:{label:'Boulder',ring:'#1766b4',url:boulderUrl,role:'OPPORTUNITY'},
@@ -108,10 +102,7 @@ export const placeProspect=(place:object):SearchAreaPresentation|undefined=>(pla
 /** A search area searches for boulders unless it says cliffs; how it came about (by hand, from an opportunity,
  * from a guide's sketch) is told by its panel, not its marker. */
 export function placeArtwork(place:{kind:PlaceKind;prospect?:SearchAreaPresentation|undefined;sketch?:boolean|undefined;protectionStyle?:unknown;facility?:FacilityDetails|undefined}):PlaceObjectArtworkKey|undefined {
-  if(place.kind==='CLIMBING_FACILITY'){const {bouldering,roped}=facilityCapabilities(place.facility);
-    return bouldering&&roped?'GYM_MIXED':bouldering?'GYM_BOULDERING':roped?'GYM_ROPED':'CLIMBING_FACILITY';}
-  if(place.kind==='CLIFF')return ropedArtwork(place.protectionStyle);
-  if(place.kind==='BOULDER')return 'BOULDER';
+  if(place.kind==='CLIMBING_FACILITY'||place.kind==='CLIFF'||place.kind==='BOULDER')return place.kind;
   if(place.kind!=='SEARCH_AREA')return undefined;
   if(place.prospect?.target==='CLIFFS')return 'CLIFF_SEARCH_AREA';
   // A search area the owner made from a guide's rough sketch anchor: whereabouts, not a prospect anyone chose.
@@ -124,7 +115,7 @@ export function placeArtwork(place:{kind:PlaceKind;prospect?:SearchAreaPresentat
  * - glyph: the box free-standing artwork is fitted into, outlined by a thin white edge (`halo`) and, outside it, the
  *   place's type colour (`placeOutline`, blue for a boulder) or, for opportunities, amber (`opportunityOutline`). The
  *   coloured outline keeps a place legible on busy imagery and ahead of the opportunities around it;
- * - badge: the lifecycle badge, places only; gear: the protection chip at the opposite corner;
+ * - badge: the lifecycle badge, places only;
  * - lens: a search area's magnifying glass, its glass centred up-left so the handle reaches the corner.
  */
 export const markerGeometry={centre:{cx:20,cy:20},disc:{r:15},glyph:{width:36,height:26},halo:0.9,placeOutline:2.1,opportunityOutline:2.4,
@@ -139,7 +130,6 @@ export function artworkBox(width:number,height:number,box:{cx:number;cy:number;w
 export const lensArtBox={cx:markerGeometry.lens.cx,cy:markerGeometry.lens.cy+0.6,width:19,height:15} as const;
 
 const naturalSize=(image:HTMLImageElement)=>({width:image.naturalWidth||image.width,height:image.naturalHeight||image.height});
-const gearImages=new Map<ProtectionGear,HTMLImageElement>();
 const images=new Map<PlaceArtworkKey|'PARKING',HTMLImageElement>();
 let loading:Promise<void>|undefined;
 async function decodeArtwork(url:string) {
@@ -149,13 +139,12 @@ async function decodeArtwork(url:string) {
 /** Decode every artwork once. Markers drawn before this resolves show their outline only. */
 export function loadPlaceArtwork():Promise<void> {
   loading??=Promise.all([
-    ...Object.entries(protectionGearPresentation).map(async ([key,value])=>{gearImages.set(key as ProtectionGear,await decodeArtwork(value.markerUrl));}),
     ...placeArtworkKeys.map(async key=>{images.set(key,await decodeArtwork(placeArtworkPresentation[key].url));}),
     (async()=>{images.set('PARKING',await decodeArtwork(parkingPinPresentation.url));})(),
   ]).then(()=>undefined,error=>{loading=undefined;throw error;});
   return loading;
 }
-export const placeArtworkLoaded=()=>images.size===placeArtworkKeys.length+1&&gearImages.size===Object.keys(protectionGearSvg).length;
+export const placeArtworkLoaded=()=>images.size===placeArtworkKeys.length+1;
 /** Part of renderer image-cache keys, so markers drawn before decoding are replaced. */
 export const artworkRevision=()=>placeArtworkLoaded()?'art':'plate';
 
@@ -293,12 +282,6 @@ export function placeMarkerImage(key:PlaceArtworkKey,badge?:StageBadge,searchSta
   }else if(presentation.fillCircle)drawDisc(context,image,ring,{...centre,r:disc.r});
   else if(image){const {width,height}=naturalSize(image);drawOutlinedArt(context,image,artworkBox(width,height),markerOutlines(key));}
   else{context.beginPath();context.arc(centre.cx,centre.cy,disc.r*0.6,0,Math.PI*2);context.strokeStyle=ring;context.lineWidth=2;context.stroke();}
-  // Gear identifies a discipline even when the lifecycle badge is hidden.
-  if(presentation.protectionGear){
-    const gear=gearImages.get(presentation.protectionGear),g=gearBox(presentation.protectionGear,ringedRock);
-    if(gear){const {width,height}=naturalSize(gear);
-      drawOutlinedArt(context,gear,artworkBox(width,height,{cx:g.cx,cy:g.cy,width:g.width,height:g.height}),protectionGearOutlines);}
-  }
   context.restore();
   if(detail!=='identity'&&badge&&presentation.role==='PLACE'&&key!=='CLIMBING_FACILITY'&&!key.startsWith('GYM_'))drawStageBadge(context,badge,ringedRock?rockFace.stage:markerGeometry.badge);
   // An opportunity always carries its badge: the Opportunities "?" unless its review status names another stage.

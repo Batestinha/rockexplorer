@@ -46,7 +46,8 @@ export function ListView(props:ListViewProps){
     </span>)}</>:t('Root');
   };
   const record=(node:ExplorerNode)=><Space wrap className="rockexplorer-record">
-    {['CLIFF','ROUTE','PITCH'].includes(node.kind)?<RopedSymbol protectionStyle={node.protectionStyle} size={32}/>:null}
+    {(node.kind==='CLIFF'||node.kind==='BOULDER')?<PlaceSymbol kind={node.kind} size={32}/>:null}
+    {['ROUTE','PITCH'].includes(node.kind)?<RopedSymbol protectionStyle={node.protectionStyle} size={32}/>:null}
     {node.kind==='CLIMBING_FACILITY'?<PlaceSymbol kind="CLIMBING_FACILITY" facility={node.facility} size={32}/>:null}
     {node.thumbnail?<Image width={56} height={42} style={{objectFit:'cover'}} src={node.thumbnail.url} alt={node.thumbnail.alt} />:null}
     <Button variant="link" aria-current={selected(node)?'true':undefined} aria-label={unverifiedAccessibleName(node.name,fieldVerification(node,'name'),t)} onClick={()=>props.onOpen(node)}>{node.name}</Button>

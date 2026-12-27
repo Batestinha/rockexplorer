@@ -1,3 +1,6 @@
+import {Disciplines} from './disciplines'
+import {RopedSymbol} from '@topomare/rockexplorer/RopedSymbol'
+import {DisciplineIcon} from '@topomare/rockexplorer/DisciplineIcon'
 import {ObjectIcon} from '@topomare/rockexplorer/ObjectIcon'
 import { browsePath } from './visibility'
 import { ActionMenu, Alert, Button } from '@topomare/ui'
@@ -18,8 +21,10 @@ const metres = (n?: number) => n != null ? n + ' m' : undefined
 function Facts({ ctx, item }: { ctx: Context; item: Item }) {
   const { t } = ctx
   const d = item.details, r = d.roped, gym = d.facility
-  const facts: [string, string | number | undefined, string?, string?][] = [
-    [t('Protection','Proteção'), d.protectionStyle && label(t,d.protectionStyle), 'roped','protectionStyle'],
+  const activities = gym && [gym.bouldering && label(t,'BOULDERING'), gym.lead && t('Lead','À frente'),
+    gym.topRope && 'Top rope', gym.autoBelay && t('Auto belay','Autoassegurador')].filter(Boolean).join(', ')
+  const facts: [string, React.ReactNode, string?, string?][] = [
+    [t('Protection','Proteção'), d.protectionStyle && <><RopedSymbol protectionStyle={d.protectionStyle}/>{label(t,d.protectionStyle)}</>, 'roped','protectionStyle'],
     [t('Length','Comprimento'), metres(d.lengthMetres ?? r?.lengthMetres), 'roped','lengthMetres'],
     [t('Height','Altura'), metres(d.cliff?.heightMetres),'cliff','heightMetres'],
     [t('Pitches','Largos'), d.pitchCount],
@@ -40,8 +45,7 @@ function Facts({ ctx, item }: { ctx: Context; item: Item }) {
     [t('Opening hours','Horário'), gym?.openingHours],
     [t('Access','Acesso'), gym?.access && label(t,gym.access)],
     [t('Access notes','Notas de acesso'), gym?.accessNotes],
-    [t('Climbing','Escalada'), gym && [gym.bouldering && label(t,'BOULDERING'), gym.lead && t('Lead','À frente'),
-      gym.topRope && 'Top rope', gym.autoBelay && t('Auto belay','Autoassegurador')].filter(Boolean).join(', ')],
+    [t('Climbing','Escalada'), activities && <>{gym?.bouldering && <DisciplineIcon discipline="BOULDERING"/>}{activities}</>],
     [t('Training boards','Painéis de treino'), gym?.boards.map(key => label(t,key)).join(', ')]
   ]
   for (const {key,value} of d.characteristics ?? []) {
@@ -112,7 +116,8 @@ export function Detail({ ctx, item, showMap }: { ctx: Context; item: Item; showM
     {returnToMap && <Button flat onClick={()=>ctx.navigate('explore',{selected:item.parentId,search:null})}>
       {t('Back to guide map','Voltar ao mapa do guia')}</Button>}
     <div><small>{label(t,kind)}{unlocated(item) && <> · {t('Unlocated','Por localizar')}</>}</small>
-      <h2><ObjectIcon kind={item.kind} context="heading" mix={item.details.disciplineMix} protectionStyle={item.details.protectionStyle} facility={item.details.facility} lang={ctx.lang}/><Name entry={item} t={t} /> {difficulty && <span className="rx-grade">{difficulty}{marked(item,'grade') && <Mark t={t} />}</span>}</h2>
+      <h2><ObjectIcon kind={item.kind} context="heading" mix={item.details.disciplineMix} lang={ctx.lang}/><Name entry={item} t={t} /> {difficulty && <span className="rx-grade">{difficulty}{marked(item,'grade') && <Mark t={t} />}</span>}</h2>
+      <Disciplines mix={details.disciplineMix} t={t}/>
       {view && view.counts.climbs > 0 && !isClimb(kind) && <small>{t('Problems','Problemas')} {view.counts.problems} · {t('Routes','Vias')} {view.counts.routes}</small>}
     </div>
     <div className="rx-actions">

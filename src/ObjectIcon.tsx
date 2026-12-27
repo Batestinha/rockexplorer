@@ -5,8 +5,7 @@ import {flagPath} from './map/pictograms.js'
 import {DISCIPLINES, DISCIPLINE_COLORS, DisciplineMixSchema, mixSteps, mixTotal, type DisciplineMix} from './map/discipline-mix.js'
 import {rockFace} from './map/rock-art.js'
 import {mixRing} from './map/mix-ring.js'
-import {FacilityDetailsSchema} from './climbing/facility.js'
-import {placeArtwork, placeArtworkPresentation, type PlaceArtworkKey} from './map/place-artwork.js'
+import type {PlaceArtworkKey} from './map/place-artwork.js'
 
 export const iconSizes={inline:16,type:18,row:24,heading:32,legend:44} as const
 export type IconContext=keyof typeof iconSizes
@@ -42,17 +41,14 @@ function Mix({mix,lang,rock}:{rock:boolean;mix:DisciplineMix;lang?:string|undefi
   </svg>
 }
 
-function SymbolArt({kind,role,target,areaType,busted=false,protectionStyle,facility,artwork,ringedRock}:ObjectIconProps & {ringedRock:boolean}):ReactNode {
+function SymbolArt({kind,role,target,areaType,busted=false,ringedRock}:ObjectIconProps & {ringedRock:boolean}):ReactNode {
   if(role==='lead'||kind==='LEAD')return <PlaceArtworkSymbol artwork={leadKey(target??kind,areaType)} busted={busted}/>
   if((role==='search'||kind==='SEARCH_AREA')&&!target)return <svg viewBox="0 0 24 24" aria-hidden="true" stroke="#334155" strokeWidth="2.5" strokeLinecap="round"><path d="M15 15 22 22"/><circle cx="10" cy="10" r="8" fill="white"/></svg>
   if(role==='search'||kind==='SEARCH_AREA')return <PlaceArtworkSymbol artwork={target==='CLIFF'||target==='CLIFFS'?'CLIFF_SEARCH_AREA':'BOULDER_SEARCH_AREA'} busted={busted}/>
   if(kind==='PARKING')return <ParkingPinSymbol/>
   if(kind==='BOULDER'||kind==='CLIFF'||kind==='CLIMBING_FACILITY'||kind==='ROUTE'){
-    const physical=kind==='ROUTE'?'CLIFF':kind
-    const key=artwork&&placeArtworkPresentation[artwork]?.role==='PLACE'?artwork:
-      placeArtwork({kind:physical,protectionStyle,facility:facility?FacilityDetailsSchema.safeParse(facility).data:undefined})
-    if(kind!=='ROUTE')return <PlaceArtworkSymbol artwork={key??physical} ringedRock={ringedRock}/>
-    return <><PlaceArtworkSymbol artwork={key??'CLIFF'}/>{lineGlyph()}</>
+    if(kind==='ROUTE')return <><PlaceArtworkSymbol artwork="CLIFF"/>{lineGlyph()}</>
+    return <PlaceArtworkSymbol artwork={kind} ringedRock={ringedRock}/>
   }
   if(kind==='PROBLEM')return <><PlaceArtworkSymbol artwork="BOULDER"/>{lineGlyph()}</>
   function lineGlyph(){return <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" strokeLinecap="round" strokeLinejoin="round">

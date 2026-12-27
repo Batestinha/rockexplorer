@@ -8,6 +8,14 @@ import {parkingPinPresentation} from '../src/map/place-artwork.js';
 const content:ExplorerLegendContent={approaches:false,osmTrails:false,rockdevTrails:false,roads:true,viaFerratas:false,officialRoutes:false,outdoor:true,pois:true,rasters:[]};
 const legend=(change:Partial<ExplorerLegendContent>={})=>renderToStaticMarkup(<MapLegend open onOpenChange={()=>{}} content={{...content,...change}}/>);
 describe('map legend',()=>{
+ it('uses the place symbols once and keys disciplines separately by gear and color',()=>{
+  const html=renderToStaticMarkup(<>{placesLegendGroup({sketch:false,kinds:['CLIFF','BOULDER','CLIMBING_FACILITY']}).body}</>);
+  const [places,mix]=html.split('data-legend-rings="true"');
+  expect(places).not.toContain('data-discipline-icon');
+  for(const kind of ['CLIFF','BOULDER','CLIMBING_FACILITY'])expect(places?.split('data-artwork="'+kind+'"')).toHaveLength(2);
+  for(const discipline of ['BOULDERING','SPORT','TRAD'])expect(mix).toContain('data-discipline-icon="'+discipline+'"');
+  expect(mix).not.toContain('data-artwork');
+ });
  it('groups all four access symbols under Sector, independently of trail visibility',()=>{
   const html=legend({approaches:true,groups:[{key:'places',title:'Places',body:<div>Sector<SectorAccessLegend/></div>}]});
   for(const label of ['Sector access','Parking','Approach path · Rockdev','Preferred approach','Parking connection · internal route not mapped'])expect(html).toContain(label);

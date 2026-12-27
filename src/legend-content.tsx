@@ -8,8 +8,7 @@ import {VERY_ROUGH_METRES} from './climbing/very-rough.js';
 import {DISCIPLINES,DISCIPLINE_COLORS,DISCIPLINE_LABELS} from './map/discipline-mix.js';
 import {lifecyclePresentation,placeKindPresentation} from './map/presentation-registry.js';
 import type {PlaceLifecycle} from './map/vocabulary.js';
-import {PlaceArtworkSymbol} from './PlaceArtworkSymbol.js';
-import {RopedSymbol} from './RopedSymbol.js';
+import {DisciplineIcon} from './DisciplineIcon.js';
 
 /**
  * The legend content both applications build. Each application supplies the state it has (which
@@ -76,8 +75,6 @@ function PlacesLegendBody(options:PlacesLegendOptions) {
       const color=kind==='BOULDER'||kind==='CLIMBING_FACILITY'?undefined:colors[kind];
       return <div key={kind} data-legend-kind={kind}>
         {row(<><PlaceSymbol kind={kind} badge={false}/>{color?<i className="legend-container-boundary" aria-hidden="true" data-container-boundary={kind} style={{borderColor:color}}/>:null}</>,t(placeKindPresentation[kind].label),options.kindToggle?.(kind))}
-        {kind==='CLIFF'?<div className="legend-sub-rows">{(['SPORT','TRAD','MIXED'] as const).map(style=><span className="legend-row" key={style}><RopedSymbol protectionStyle={style}/><span>{t({SPORT:'Sport climbing',TRAD:'Traditional',MIXED:'Mixed'}[style])}</span></span>)}</div>:null}
-        {kind==='CLIMBING_FACILITY'?<div className="legend-sub-rows">{([{artwork:'GYM_BOULDERING',label:'Bouldering'}, {artwork:'GYM_ROPED',label:'Sport climbing'}, {artwork:'GYM_MIXED',label:'Mixed'}] as const).map(({artwork,label})=><span className="legend-row" key={artwork}><PlaceArtworkSymbol artwork={artwork}/><span>{t(label)}</span></span>)}</div>:null}
         {kind==='BOULDER'&&sketch?<div className="legend-sub-rows"><span className="legend-row"><SketchRingSymbol/><span>{t(SKETCH_RING_LABEL)}<LegendHelp label={t(SKETCH_RING_LABEL)}>{t(SKETCH_POSITION_HELP)}</LegendHelp></span></span>
           <span className="legend-row"><VeryRoughSymbol/><span>{veryRoughText(VERY_ROUGH_LABEL,t)}<LegendHelp label={veryRoughText(VERY_ROUGH_LABEL,t)}>{veryRoughText(VERY_ROUGH_NOTICE,t)}</LegendHelp></span></span></div>:null}
         {kind==='SECTOR'&&sketch?<div className="legend-sub-rows"><span className="legend-row"><SketchOutlineSymbol color={color}/><span>{t(SKETCH_OUTLINE_LABEL)}<LegendHelp label={t(SKETCH_OUTLINE_LABEL)}>{t(SKETCH_OUTLINE_HELP)}</LegendHelp></span></span></div>:null}
@@ -94,6 +91,7 @@ export function DisciplineRingLegend(){
     <span className="legend-label-help">{t('Climbing mix')}<LegendHelp label={t('Climbing mix')}>{t(DISCIPLINE_RING_DESCRIPTION)}</LegendHelp></span>
     {DISCIPLINES.map(discipline=><span className="legend-row" key={discipline} data-discipline={discipline}>
       <svg aria-hidden="true" width="22" height="22" viewBox="0 0 22 22"><circle cx="11" cy="11" r="8" fill="#ffffff" stroke={DISCIPLINE_COLORS[discipline]} strokeWidth="4"/></svg>
+      <DisciplineIcon discipline={discipline} size={22}/>
       <span>{t(DISCIPLINE_LABELS[discipline])}</span></span>)}
   </div>;
 }

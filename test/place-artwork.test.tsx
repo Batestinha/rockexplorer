@@ -1,6 +1,5 @@
-import {gearBox,markerGearSvg} from '../src/map/protection-gear.js';
-import {protectionGearPresentation} from '../src/map/place-artwork.js';
 import {rockFace, boulderSvg, cliffSvg} from '../src/map/rock-art.js';
+import {DisciplineIcon} from '../src/DisciplineIcon.js';
 import {ObjectIcon} from '../src/ObjectIcon.js';
 import {leadBadge,detailedImageId} from '../src/map/group-artwork.js';
 import {LEGEND_SYMBOL_SIZE,markerDisplaySize} from '../src/map/place-artwork.js';
@@ -22,8 +21,6 @@ describe('place artwork',()=>{
     expect(placeArtworkPresentation.MACHINE_BOULDER.role).toBe('OPPORTUNITY');
     expect(placeArtwork({kind:'BOULDER'})).toBe('BOULDER');
     expect(placeArtworkPresentation.BOULDER.role).toBe('PLACE');
-    // A boulder is climbed over pads; the protection chip said nothing and hid the rock.
-    expect(placeArtworkPresentation.BOULDER.protectionGear).toBeUndefined();
     for(const key of ['COMPLEX_CLUSTER','ROCKFALL_RECEIVING','EXPOSED_BEDROCK','UNCLASSIFIED','MACHINE_CLIFF'] as const)
       expect(placeArtworkPresentation[key].role).toBe('OPPORTUNITY');
     // Search areas show what they search for, whatever made them: never an opportunity's terrain type.
@@ -76,10 +73,12 @@ describe('place artwork',()=>{
     expect(opportunities).toContain('>86</text>');expect(opportunities).not.toContain('>?</text>');
     expect(opportunities).toContain(leadBadge('86').diamond);
   });
-  it('keeps the simplified rock and original gear visible inside the discipline ring',()=>{
+  it('shows the physical rock inside the discipline ring regardless of style',()=>{
     for(const style of ['SPORT','TRAD','MIXED']){
       const html=renderToStaticMarkup(<ObjectIcon kind="CLIFF" protectionStyle={style} mix={{BOULDERING:0,SPORT:1,TRAD:1,UNKNOWN:0}}/>);
-      expect(html).toContain('data-protection-gear="'+style+'"');
+      expect(html).toContain('data-artwork="CLIFF"');
+      expect(html).not.toContain('data-discipline-icon');
+      expect(placeArtwork({kind:'CLIFF',protectionStyle:style})).toBe('CLIFF');
       expect(html).toContain('data-mix="0/12/12/0"');
     }
     expect(renderToStaticMarkup(<ObjectIcon kind="CLIFF"/>)).not.toContain('data-protection-gear');
@@ -100,7 +99,7 @@ describe('place artwork',()=>{
       expect(renderToStaticMarkup(<ObjectIcon kind={kind}/>)).not.toContain('data-mix');
     }
   });
-  it('uses the ring alone for disciplines on the map while keeping gear in panels and on pins without mix data',()=>{
+  it('keeps gear off places with or without a mix, including older sprite keys',()=>{
     for(const artwork of ['SPORT_ROUTE','TRAD_ROUTE','MIXED_ROUTE','GYM_BOULDERING','GYM_ROPED','GYM_MIXED'] as const){
       const kind=artwork.startsWith('GYM_')?'CLIMBING_FACILITY':'CLIFF';
       const empty={BOULDERING:0,SPORT:0,TRAD:0,UNKNOWN:0};
@@ -111,26 +110,21 @@ describe('place artwork',()=>{
         expect(id).not.toBe(detailedImageId(kind,'DEVELOPMENT_ADVANCED',zoom,selected,empty));
       }
       for(const value of [undefined,empty])
-        expect(detailedImageId(artwork,'DEVELOPMENT_ADVANCED',15,false,value)).toContain(':'+artwork+':');
+        expect(detailedImageId(artwork,'DEVELOPMENT_ADVANCED',15,false,value)).toContain(':'+kind+':');
       const panel=renderToStaticMarkup(<ObjectIcon context="heading" kind={kind} artwork={artwork} mix={mix}/>);
-      expect(panel).toContain('data-protection-gear="'+placeArtworkPresentation[artwork].protectionGear+'"');
+      expect(panel).toContain('data-artwork="'+kind+'"');
+      expect(panel).not.toContain('data-discipline-icon');
       expect(panel).toContain('data-mix=');
     }
   });
-  it('keeps enlarged gear readable inside the ring and retains detailed illustrations for large symbols',()=>{
-    for(const style of ['SPORT','TRAD','MIXED'] as const){
-      const artwork=placeArtwork({kind:'CLIFF',protectionStyle:style})!;
-      const {markerUrl,url}=protectionGearPresentation[style];
-      const box=gearBox(style,true);
-      const html=renderToStaticMarkup(<ObjectIcon context="row" kind="CLIFF" protectionStyle={style}
-        mix={{BOULDERING:0,SPORT:1,TRAD:1,UNKNOWN:0}}/>);
-      expect(html).toContain(markerUrl);
-      expect(html).toContain('width="'+box.width+'" height="'+box.height+'"');
-      expect(box.height).toBeGreaterThanOrEqual(style==='MIXED'?18:22);
-      expect(renderToStaticMarkup(<PlaceArtworkSymbol artwork={artwork} size={96}/>)).toContain(url);
-      expect(markerGearSvg[style]).not.toMatch(/<image|<filter|<script/);
+  it('renders disciplines independently of any place and never guesses missing data',()=>{
+    for(const discipline of ['BOULDERING','SPORT','TRAD','MIXED'] as const){
+      const icon=renderToStaticMarkup(<DisciplineIcon discipline={discipline}/>);
+      expect(icon).toContain('data-discipline-icon="'+discipline+'"');
+      expect(icon).not.toContain('data-artwork');
+      expect(icon).not.toContain('data-rock-icon');
     }
-    expect(gearBox('MIXED',true).width).toBeGreaterThan(gearBox('SPORT',true).width);
+    expect(renderToStaticMarkup(<DisciplineIcon discipline="UNKNOWN"/>)).toBe('');
   });
   it('keeps the generated text module in step with the artwork files',async()=>{
     expect(await readFile(path.resolve(import.meta.dirname,'../src/map/place-artwork-svg.ts'),'utf8')).toBe(await placeArtworkModule());

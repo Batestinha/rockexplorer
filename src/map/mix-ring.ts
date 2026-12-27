@@ -2,7 +2,7 @@ import {rockFace} from './rock-art.js'
 import {drawDisciplineRing, mixTotal, type DisciplineMix} from './discipline-mix.js'
 import {MARKER_IMAGE_PIXELS,MARKER_IMAGE_SCALE} from './place-artwork.js'
 
-// Keep the complete arc clear of stage and gear, even for one-step shares.
+// Keep the complete arc clear of the stage indicator, even for one-step shares.
 export const mixRing={radius:16.8,width:4,innerScale:.73} as const
 export function withMix(image:ImageData,steps:DisciplineMix,rock=false):ImageData {
   if(!mixTotal(steps))return image

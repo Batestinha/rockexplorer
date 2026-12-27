@@ -33,6 +33,7 @@ export {PlaceSymbol,ParkingPinSymbol,SketchRingSymbol,SketchOutlineSymbol,VeryRo
 export {VERY_ROUGH_METRES,isVeryRough} from './climbing/very-rough.js';
 export {PlaceArtworkSymbol} from './PlaceArtworkSymbol.js';
 export {DiscoveryGroupSymbol} from './DiscoveryGroupSymbol.js';
+export {DisciplineIcon} from './DisciplineIcon.js';
 export {RopedSymbol} from './RopedSymbol.js';
 
 export * from './RockTypeTree.js';

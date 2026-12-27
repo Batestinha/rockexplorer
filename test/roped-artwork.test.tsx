@@ -17,7 +17,10 @@ describe('recorded protection artwork',()=>{
   it.each([['SPORT','SPORT_ROUTE'],['TRAD','TRAD_ROUTE'],['MIXED','MIXED_ROUTE'],['UNKNOWN','CLIFF'],[undefined,'CLIFF'],['bolts','CLIFF']] as const)(
     'presents %s without guessing missing protection', (style,key)=>{
       expect(ropedArtwork(style)).toBe(key);
-      expect(renderToStaticMarkup(<RopedSymbol protectionStyle={style}/>)).toContain(`data-artwork="${key}"`);
+      const symbol=renderToStaticMarkup(<RopedSymbol protectionStyle={style}/>);
+      expect(symbol).not.toContain('data-artwork');
+      if(key==='CLIFF')expect(symbol).toBe('');
+      else expect(symbol).toContain(`data-discipline-icon="${style}"`);
       expect(placeArtworkKeys).toContain(key);
       expect(placeArtworkPresentation[key].role).toBe('PLACE');
     });
@@ -34,16 +37,16 @@ describe('recorded protection artwork',()=>{
       expect(svg.includes('Vectorized red double carabiner')).toBe(key==='SPORT'||key==='MIXED'||key==='BOULDER_ROPED');
       expect(svg.includes('Purple spring-loaded camming device')).toBe(key==='TRAD'||key==='MIXED');
     }
-    expect(renderToStaticMarkup(<RopedSymbol protectionStyle="MIXED"/>)).toContain('data-protection-gear="MIXED"');
-    expect(renderToStaticMarkup(<RopedSymbol/>)).not.toContain('data-protection-gear');
+    expect(renderToStaticMarkup(<RopedSymbol protectionStyle="MIXED"/>)).toContain('data-discipline-icon="MIXED"');
+    expect(renderToStaticMarkup(<RopedSymbol/>)).not.toContain('data-discipline-icon');
   });
   it('keeps the text and icon together and uses each pitch\'s own recorded style',()=>{
     const item={id:'route',kind:'ROUTE',name:'Two pitches',details:{roped:{...emptyRopedClimb(),protectionStyle:'SPORT'},
       route:{schemaVersion:1,pitchIds:['pitch'],pitchSequenceComplete:true,statedPitchCount:1,variantOfId:null,belays:[],startDirections:'',startSegmentIds:[],descents:[]}}};
     const related=[{id:'pitch',kind:'PITCH',name:'Gear pitch',details:{roped:{...emptyRopedClimb(),protectionStyle:'TRAD'}}}];
     const html=renderToStaticMarkup(<RopedDetails item={item} related={related}/>);
-    expect(html).toContain('data-artwork="SPORT_ROUTE"');expect(html).toContain('Sport');
-    expect(html).toContain('data-artwork="TRAD_ROUTE"');expect(html).toContain('Gear pitch');
+    expect(html).toContain('data-discipline-icon="SPORT"');expect(html).toContain('Sport');
+    expect(html).toContain('data-discipline-icon="TRAD"');expect(html).toContain('Gear pitch');
     expect(renderToStaticMarkup(<RopedDetails item={{...item,details:{roped:{...emptyRopedClimb()}}}}/>)).toContain('Not recorded');
   });
 });
