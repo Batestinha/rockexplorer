@@ -204,7 +204,7 @@ export default function ExplorerMap({ ctx, query, selected, active, choose, focu
     <DisplayPositions choose={setChoices} ctx={ctx} map={map??null} scope={scope+JSON.stringify([ctx.access.actions,ctx.access.development])} active={Boolean(active && catalog && !discoveryOnly && !global && !manifest.data?.offlinePack)} hiddenKinds={appearance.hiddenKinds} hiddenStages={appearance.hiddenStages} />
     <WaitingPlaces ctx={ctx} map={map??null} active={Boolean(active && catalog)} />
     {catalog && tile ? <ExplorerProvider kitControls locale={ctx.lang} t={mapText}>
-      <CatalogMap key={scope} active={active} accessActive={['PARKING','APPROACH'].includes(selected?.kind ?? '')} manifest={catalog} offline={Boolean(manifest.data?.offlinePack)}
+      <CatalogMap key={scope} leadLegend={explores(ctx)} active={active} accessActive={['PARKING','APPROACH'].includes(selected?.kind ?? '')} manifest={catalog} offline={Boolean(manifest.data?.offlinePack)}
         items={discoveryOnly?empty as ExplorerItemV1[]:markers} selected={(selected ?? null) as ExplorerItemV1 | null}
         selectionRevision={focus} onSelect={id => {
           const record = items.find(item => item.id === id)

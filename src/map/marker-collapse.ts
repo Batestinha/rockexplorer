@@ -1,3 +1,4 @@
+import {OPPORTUNITY_SCALE} from './marker-sizes.js';
 import {footprintAt} from './marker-sizes.js';
 import type {HierarchyPlace,MapNodeV1} from './hierarchy.js';
 import {administrativeOpenZoom,countryOpenZoom,type AdministrativeAreaRef,type AdministrativeAssignment} from './administrative-areas.js';
@@ -19,7 +20,7 @@ export const MARKER_FAMILIES:readonly MarkerFamily[]=['PLACE','GYM','SEARCH_AREA
  * magnifying glass) and amber opportunities (their outline; plans/marker-language.md). */
 export const MARKER_FAMILY_COLORS:Readonly<Record<MarkerFamily,string>>={PLACE:'#2f6b3a',GYM:'#0f7f86',SEARCH_AREA:'#334155',CANDIDATE:'#e8930c'};
 /** Maximum footprints for administrative fit. Local collisions use the interpolated sizes at each zoom. */
-export const MARKER_FOOTPRINT_PIXELS:Readonly<Record<MarkerFamily,number>>={PLACE:44,GYM:44,SEARCH_AREA:44,CANDIDATE:33};
+export const MARKER_FOOTPRINT_PIXELS:Readonly<Record<MarkerFamily,number>>={PLACE:44,GYM:44,SEARCH_AREA:44,CANDIDATE:Math.ceil(44*OPPORTUNITY_SCALE)};
 /** Which member is a group's face: a real place before a gym, a gym before discovery context. A candidate is
  * never the face of a group that holds a real place. */
 const FACE_PRIORITY:Readonly<Record<MarkerFamily,number>>={PLACE:3,GYM:2,SEARCH_AREA:1,CANDIDATE:0};

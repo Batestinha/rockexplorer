@@ -69,7 +69,7 @@ export const candidateGroupPresentation = {
   },
 } as const satisfies Record<string, { label: string; item: string; description: string; artworks: readonly PlaceArtworkKey[] }>;
 
-/** Unreviewed candidates are Opportunities: a family of their own, drawn on an amber diamond. */
+/** Unreviewed candidates form the opportunity family with shared amber-edged artwork. */
 export const candidateStatusPresentation = {
   UNREVIEWED: { label: "Opportunities", color: OPPORTUNITY_BADGE.color, glyph: OPPORTUNITY_BADGE.glyph },
   ...lifecyclePresentation,

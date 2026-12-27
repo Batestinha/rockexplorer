@@ -1,6 +1,6 @@
 import {hasDiscArtwork} from './rock-art.js';
 import {withCount} from './marker-badges.js';
-import {leadPalette} from './pictograms.js';
+import {drawLead,isLeadArtwork,type LeadArtwork} from './lead-artwork.js';
 import {withMix} from './mix-ring.js';
 import {markerDetail,type MarkerDetail} from './marker-sizes.js';
 import {mapMarkerKinds,markerImage,type MapMarkerKey} from './presentation-registry.js';
@@ -42,7 +42,7 @@ export function groupImageId(node:MapNodeV1,mixes?:ReadonlyMap<string,Discipline
 /** The image for a group or container sprite id, or undefined when the id is neither. */
 export function groupImageFactory(id:string):(()=>ImageData)|undefined{
   const discovery=parseDiscoveryGroupImageId(id);
-  if(discovery)return()=>discoveryGroupImage(discovery.family,discovery.label,discovery.selected);
+  if(discovery)return()=>discoveryGroupImage(discovery.family,discovery.label,discovery.selected,MARKER_IMAGE_PIXELS,discovery.artwork);
   const decorated=/^rock-art:([A-Z_]+):(DEVELOPMENT_STARTED|DEVELOPMENT_ADVANCED|SCOUTED|BUSTED|ARCHIVED):(identity|stage|full):([a-z0-9]+)$/.exec(id);
   if(decorated){
     const [,kind,lifecycle,detail,key]=decorated, steps=parseMixKey(key!);
@@ -114,19 +114,24 @@ const DISCOVERY_PREFIX='rockexplorer-discovery-group:';
 const DISCOVERY_LABEL=/^~?(?:\d{1,4}|\d{1,3}(?:\.\d)?k|1M\+)$/u;
 /** The sprite id prefix of one discovery family, for renderers that build ids in a style expression. */
 export const discoveryGroupImagePrefix=(family:DiscoveryGroupFamily)=>`${DISCOVERY_PREFIX}${family}:`;
-export function discoveryGroupImageId(family:DiscoveryGroupFamily,count:number|string,selected=false):string{
-  return `${discoveryGroupImagePrefix(family)}${typeof count==='number'?compactCount(count):count}:${selected?1:0}`;
+// Keep legacy identifiers for a mixed group and for the search lens.
+// A uniform group also needs its artwork in the key: a filter can change
+// the face without changing the displayed number.
+export function discoveryGroupImageId(family:DiscoveryGroupFamily,count:number|string,selected=false,artwork:LeadArtwork='LEAD'):string{
+  const suffix=family==='OPPORTUNITY'&&artwork!=='LEAD'?':'+artwork:'';
+  return `${discoveryGroupImagePrefix(family)}${typeof count==='number'?compactCount(count):count}:${selected?1:0}${suffix}`;
 }
-export function parseDiscoveryGroupImageId(id:string):{family:DiscoveryGroupFamily;label:string;selected:boolean}|undefined{
+export function parseDiscoveryGroupImageId(id:string):{family:DiscoveryGroupFamily;label:string;selected:boolean;artwork?:LeadArtwork}|undefined{
   if(!id.startsWith(DISCOVERY_PREFIX))return undefined;
-  const match=/^(SEARCH_AREA|OPPORTUNITY):([^:]+):([01])$/u.exec(id.slice(DISCOVERY_PREFIX.length));
+  const match=/^(SEARCH_AREA|OPPORTUNITY):([^:]+):([01])(?::([A-Z_]+))?$/u.exec(id.slice(DISCOVERY_PREFIX.length));
   if(!match||!DISCOVERY_LABEL.test(match[2]!))return undefined;
-  return {family:match[1] as DiscoveryGroupFamily,label:match[2]!,selected:match[3]==='1'};
+  const artwork=match[4];
+  if(artwork!==undefined&&(match[1]!=='OPPORTUNITY'||!isLeadArtwork(artwork)))return undefined;
+  return {family:match[1] as DiscoveryGroupFamily,label:match[2]!,selected:match[3]==='1',...(artwork?{artwork}:{})};
 }
 /** Selection ink around a discovery group, as around a selected marker. */
 const SELECTED_INK='#102a43';
-export const leadGroup={path:'M17 5Q20 2 23 5L35 17Q38 20 35 23L23 35Q20 38 17 35L5 23Q2 20 5 17Z',...leadPalette};
-export function discoveryGroupImage(family:DiscoveryGroupFamily,label:string,selected:boolean,pixels=MARKER_IMAGE_PIXELS):ImageData{
+export function discoveryGroupImage(family:DiscoveryGroupFamily,label:string,selected:boolean,pixels=MARKER_IMAGE_PIXELS,artwork:LeadArtwork='LEAD'):ImageData{
   const canvas=document.createElement('canvas');canvas.width=canvas.height=pixels;
   const context=canvas.getContext('2d',{willReadFrequently:true});
   if(!context)throw Error('Browser cannot draw map groups');
@@ -140,10 +145,7 @@ export function discoveryGroupImage(family:DiscoveryGroupFamily,label:string,sel
     context.beginPath();context.arc(cx,cy,r,0,Math.PI*2);context.fillStyle='#ffffff';context.fill();
     context.strokeStyle='#ffffff';context.lineWidth=4.4;context.stroke();context.strokeStyle=SEARCH_LENS_COLOR;context.lineWidth=2.6;context.stroke();
   }else{
-    const path=new Path2D(leadGroup.path);
-    context.strokeStyle='white';context.lineWidth=5;context.stroke(path);
-    context.fillStyle=leadGroup.fill;context.fill(path);
-    context.strokeStyle=selected?SELECTED_INK:leadGroup.edge;context.lineWidth=2;context.stroke(path);
+    drawLead(context,artwork,selected);
   }
   return withCount(context.getImageData(0,0,pixels,pixels),label);
 }

@@ -4,7 +4,8 @@ import {boulderSvg,rockFace} from './rock-art.js';
 import {parkingSvg} from './place-artwork-svg.js';
 import {ropedArtworkSvg,type RopedArtworkKey} from './roped-artwork.js';
 
-import {wallSvg,leadSvg,leadPalette} from './pictograms.js';
+import {wallSvg} from './pictograms.js';
+import {drawLead,isLeadArtwork,leadPalette,leadSvg,leadKeys,type LeadArtwork} from './lead-artwork.js';
 import type {MarkerDetail} from './marker-sizes.js';
 import type {FacilityDetails} from '../climbing/facility.js';
 
@@ -34,14 +35,14 @@ export const VERY_ROUGH_RING_IMAGE='rockexplorer-very-rough-ring';
 /**
  * What a marker says (user decisions 2026-11-12, plans/marker-language.md). One visual language for every family:
  * - PLACE: a confirmed place. Its full-colour artwork is the marker (no white plate), with a lifecycle badge.
- * - OPPORTUNITY: a suggestion from a machine or an import. An amber target diamond at 75% size.
+ * - OPPORTUNITY: a suggestion from a machine or an import. Amber-edged target artwork or a standalone question mark.
  * - SEARCH: a search area someone chose. A magnifying glass whose glass shows what is searched for (a boulder or
  *   a cliff), with no lifecycle badge.
  */
 export type MarkerRole='PLACE'|'OPPORTUNITY'|'SEARCH';
 export const OPPORTUNITY_COLOR=leadPalette.accent;
 /** Opportunities recede behind places: drawn at this fraction of a place marker. */
-export const OPPORTUNITY_SCALE=0.75;
+export {OPPORTUNITY_SCALE} from './marker-sizes.js';
 export const SEARCH_LENS_COLOR='#334155';
 /** Search areas are open until someone searched and found nothing (stored as BUSTED). */
 export type SearchState='OPEN'|'SEARCHED';
@@ -59,10 +60,10 @@ function drawBustedStrike(context:CanvasRenderingContext2D,role:'SEARCH'|'OPPORT
  * One marker artwork per presented type. Direct candidates identify a possible boulder or cliff;
  * terrain opportunities show their terrain. Saved search areas show what they are searching for.
  */
-export type PlaceArtworkKey='CLIMBING_FACILITY'|'GYM_BOULDERING'|'GYM_ROPED'|'GYM_MIXED'|RopedArtworkKey|'MACHINE_CLIFF'|'BOULDER'|'MACHINE_BOULDER'|AreaArtwork|'BOULDER_SEARCH_AREA'|'CLIFF_SEARCH_AREA'|'GUIDE_WHEREABOUTS';
+export type PlaceArtworkKey='CLIMBING_FACILITY'|'GYM_BOULDERING'|'GYM_ROPED'|'GYM_MIXED'|RopedArtworkKey|'BOULDER'|LeadArtwork|'BOULDER_SEARCH_AREA'|'CLIFF_SEARCH_AREA'|'GUIDE_WHEREABOUTS';
 /** Candidate feeds never classify protection. Saved places may carry the owner’s recorded summary. */
 export type PlaceObjectArtworkKey=PlaceArtworkKey;
-export const placeArtworkKeys=['CLIMBING_FACILITY','GYM_BOULDERING','GYM_ROPED','GYM_MIXED','CLIFF','SPORT_ROUTE','TRAD_ROUTE','MIXED_ROUTE','MACHINE_CLIFF','BOULDER','MACHINE_BOULDER','COMPLEX_CLUSTER','ROCKFALL_RECEIVING','EXPOSED_BEDROCK','UNCLASSIFIED','BOULDER_SEARCH_AREA','CLIFF_SEARCH_AREA','GUIDE_WHEREABOUTS'] as const satisfies readonly PlaceArtworkKey[];
+export const placeArtworkKeys=['CLIMBING_FACILITY','GYM_BOULDERING','GYM_ROPED','GYM_MIXED','CLIFF','SPORT_ROUTE','TRAD_ROUTE','MIXED_ROUTE','BOULDER',...leadKeys,'BOULDER_SEARCH_AREA','CLIFF_SEARCH_AREA','GUIDE_WHEREABOUTS'] as const satisfies readonly PlaceArtworkKey[];
 /** Kept for applications that still draw a generated whereabouts search area; sectors now carry their own sketch placement. */
 export const WHEREABOUTS_LABEL='Drawn where the guide\'s sketch hangs · the real position is not known';
 
@@ -77,6 +78,7 @@ const gymFace={label:'Climbing Gym',ring:'#087f8c',url:artworkUrl(wallSvg),role:
 export const placeArtworkPresentation:Record<PlaceArtworkKey,{label:string;ring:string;url:string;role:MarkerRole;fillCircle?:boolean}>={
   CLIMBING_FACILITY:gymFace,GYM_BOULDERING:gymFace,GYM_ROPED:gymFace,GYM_MIXED:gymFace,
   CLIFF:cliffFace,SPORT_ROUTE:cliffFace,TRAD_ROUTE:cliffFace,MIXED_ROUTE:cliffFace,
+  LEAD:{label:'Lead',ring:OPPORTUNITY_COLOR,url:artworkUrl(leadSvg('LEAD')),role:'OPPORTUNITY'},
   MACHINE_CLIFF:{label:'Cliff',ring:'#855a32',url:artworkUrl(leadSvg('MACHINE_CLIFF')),role:'OPPORTUNITY'},
   BOULDER:{label:'Boulder',ring:'#1766b4',url:boulderUrl,role:'PLACE'},
   MACHINE_BOULDER:{label:'Boulder',ring:'#1766b4',url:artworkUrl(leadSvg('MACHINE_BOULDER')),role:'OPPORTUNITY'},
@@ -90,11 +92,11 @@ export const placeArtworkPresentation:Record<PlaceArtworkKey,{label:string;ring:
 };
 
 const AREA_KINDS=new Set<string>(['SCOUTING_AREA','CLIFF_TO_APRON']);
-/** Candidate areas without a recorded detector predate area types; they show as clusters. */
+/** Candidate areas without a recorded detector predate area types; use the unclassified area symbol. */
 export function candidateArtwork(candidate:{candidateKind:CandidateMarkerPresentation['candidateKind'];areaType?:AreaArtwork|undefined}):PlaceObjectArtworkKey {
   if(candidate.candidateKind==='POTENTIAL_CLIFF')return 'MACHINE_CLIFF';
   if(!AREA_KINDS.has(candidate.candidateKind))return 'MACHINE_BOULDER';
-  return candidate.areaType??(candidate.candidateKind==='CLIFF_TO_APRON'?'ROCKFALL_RECEIVING':'COMPLEX_CLUSTER');
+  return candidate.areaType??(candidate.candidateKind==='CLIFF_TO_APRON'?'ROCKFALL_RECEIVING':'UNCLASSIFIED');
 }
 /** Saved search areas carry their prospect on the current place contract. */
 export const placeProspect=(place:object):SearchAreaPresentation|undefined=>(place as {prospect?:SearchAreaPresentation}).prospect;
@@ -156,7 +158,7 @@ export const LEGEND_SYMBOL_SIZE=44;
 export { MARKER_SIZE, markerDisplaySize } from './marker-sizes.js';
 
 export type StageBadge={color:string;glyph:string;ink:string};
-/** Legend key for the unreviewed state. The map uses the diamond alone. */
+/** Legend key for the unreviewed state. The map uses the lead artwork alone. */
 export const OPPORTUNITY_BADGE:StageBadge={color:OPPORTUNITY_COLOR,glyph:'?',ink:leadPalette.ink};
 export const opportunityBadgeGeometry=badgeSlots.status;
 export function drawStageBadge(context:CanvasRenderingContext2D,badge:StageBadge,at:{cx:number;cy:number;r:number}=markerGeometry.badge) {
@@ -265,9 +267,8 @@ export function placeMarkerImage(key:PlaceArtworkKey,badge?:StageBadge,searchSta
   }
   context.save();
   const ring=presentation.ring;
-  if(presentation.role==='OPPORTUNITY'){
-    const side=40*OPPORTUNITY_SCALE;
-    if(image)context.drawImage(image,centre.cx-side/2,centre.cy-side/2,side,side);
+  if(isLeadArtwork(key)){
+    drawLead(context,key);
   }else if(ringedFace){
     const box=key==='BOULDER'?rockFace.boulder:rockFace.disc;
     context.save();

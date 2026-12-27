@@ -1,6 +1,7 @@
 import type {ReactNode} from 'react'
 import {PlaceArtworkSymbol} from './PlaceArtworkSymbol.js'
 import {ParkingPinSymbol, PlaceSymbol} from './PlaceSymbol.js'
+import {leadKey,isLeadArtwork} from './map/lead-artwork.js'
 import {flagPath} from './map/pictograms.js'
 import {DISCIPLINES, DISCIPLINE_COLORS, DisciplineMixSchema, mixSteps, mixTotal, type DisciplineMix} from './map/discipline-mix.js'
 import {rockFace} from './map/rock-art.js'
@@ -14,12 +15,7 @@ export type ObjectIconProps={
   protectionStyle?:unknown; facility?:unknown; artwork?:PlaceArtworkKey|undefined
   areaType?:string|null|undefined; busted?:boolean; mix?:unknown; lang?:string|undefined
 }
-export function leadKey(target:string,areaType?:string|null):PlaceArtworkKey {
-  switch(areaType){
-    case 'COMPLEX_CLUSTER':case 'ROCKFALL_RECEIVING':case 'EXPOSED_BEDROCK':case 'UNCLASSIFIED':return areaType
-    default:return target==='CLIFF'?'MACHINE_CLIFF':target==='BOULDER'?'MACHINE_BOULDER':'UNCLASSIFIED'
-  }
-}
+export {leadKey} from './map/lead-artwork.js'
 function Mix({mix,lang}:{mix:DisciplineMix;lang?:string|undefined}){
   const ring=rockFace.ring
   const steps=mixSteps(mix)
@@ -40,8 +36,8 @@ function Mix({mix,lang}:{mix:DisciplineMix;lang?:string|undefined}){
   </svg>
 }
 
-function SymbolArt({kind,role,target,areaType,busted=false,ringedFace}:ObjectIconProps & {ringedFace:boolean}):ReactNode {
-  if(role==='lead'||kind==='LEAD')return <PlaceArtworkSymbol artwork={leadKey(target??kind,areaType)} busted={busted}/>
+function SymbolArt({kind,role,target,areaType,artwork,busted=false,ringedFace}:ObjectIconProps & {ringedFace:boolean}):ReactNode {
+  if(role==='lead'||kind==='LEAD')return <PlaceArtworkSymbol artwork={artwork&&isLeadArtwork(artwork)?artwork:leadKey(target??kind,areaType)} busted={busted}/>
   if((role==='search'||kind==='SEARCH_AREA')&&!target)return <svg viewBox="0 0 24 24" aria-hidden="true" stroke="#334155" strokeWidth="2.5" strokeLinecap="round"><path d="M15 15 22 22"/><circle cx="10" cy="10" r="8" fill="white"/></svg>
   if(role==='search'||kind==='SEARCH_AREA')return <PlaceArtworkSymbol artwork={target==='CLIFF'||target==='CLIFFS'?'CLIFF_SEARCH_AREA':'BOULDER_SEARCH_AREA'} busted={busted}/>
   if(kind==='PARKING')return <ParkingPinSymbol/>

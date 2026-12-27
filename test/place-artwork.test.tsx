@@ -2,7 +2,9 @@ import {hierarchyArt,leadSvg,wallLayers} from '../src/map/pictograms.js';
 import {rockFace, boulderSvg, cliffSvg} from '../src/map/rock-art.js';
 import {DisciplineIcon} from '../src/DisciplineIcon.js';
 import {ObjectIcon} from '../src/ObjectIcon.js';
-import {leadGroup,detailedImageId} from '../src/map/group-artwork.js';
+import {leadArt,leadKeys,leadKey,leadGroupKey} from '../src/map/lead-artwork.js';
+import {footprintAt} from '../src/map/marker-sizes.js';
+import {detailedImageId} from '../src/map/group-artwork.js';
 import {LEGEND_SYMBOL_SIZE,markerDisplaySize} from '../src/map/place-artwork.js';
 import {describe,expect,it} from 'vitest';
 import {placeArtworkModule} from '../scripts/build-place-artwork.mjs';
@@ -53,6 +55,31 @@ describe('place artwork',()=>{
   it('keeps three bolted holds on the shared gym wall',()=>{
     expect(wallLayers.filter(([color])=>color==='#103447')).toHaveLength(3);
   });
+  it('keeps object, generic, and unclassified lead artwork distinct at every size',()=>{
+    expect(leadKey()).toBe('LEAD');
+    expect(leadKey('BOULDER','UNCLASSIFIED')).toBe('UNCLASSIFIED');
+    expect(candidateArtwork({candidateKind:'SCOUTING_AREA'})).toBe('UNCLASSIFIED');
+    expect(footprintAt(15,true)).toBeCloseTo(39.6);
+    expect(new Set(leadKeys.map(key=>leadArt[key].outline)).size).toBe(7);
+    for(const key of leadKeys){
+      const shape=leadArt[key].outline;
+      expect(renderToStaticMarkup(<ObjectIcon kind="LEAD" artwork={key}/>)).toContain(shape);
+      expect(renderToStaticMarkup(<DiscoveryGroupSymbol family="OPPORTUNITY" artwork={key}/>)).toContain(shape);
+      expect(leadSvg(key)).toContain(shape);
+    }
+  });
+  it('uses the current members for a uniform or mixed lead group, including the sprite key',()=>{
+    const faces=new Map([['a','MACHINE_CLIFF'],['b','MACHINE_CLIFF'],['c','UNCLASSIFIED']] as const);
+    const one=leadGroupKey(['a','b'],faces);
+    expect(one).toBe('MACHINE_CLIFF');
+    for(const ids of [[],['a','c'],['a','unknown']])expect(leadGroupKey(ids,faces)).toBe('LEAD');
+    const id=discoveryGroupImageId('OPPORTUNITY',2,true,one);
+    expect(id).not.toBe(discoveryGroupImageId('OPPORTUNITY',2,true));
+    expect(parseDiscoveryGroupImageId(id)).toEqual({family:'OPPORTUNITY',label:'2',selected:true,artwork:one});
+    expect(groupImageFactory(id)).toBeTypeOf('function');
+    expect(parseDiscoveryGroupImageId(id.replace('OPPORTUNITY','SEARCH_AREA'))).toBeUndefined();
+    expect(parseDiscoveryGroupImageId(id.replace(one,'BOULDER'))).toBeUndefined();
+  });
   it('distinguishes all six lead targets and preserves review marks without discipline rings',()=>{
     const targets=['MACHINE_BOULDER','MACHINE_CLIFF','COMPLEX_CLUSTER','ROCKFALL_RECEIVING','EXPOSED_BEDROCK','UNCLASSIFIED'] as const;
     expect(new Set(targets.map(leadSvg)).size).toBe(targets.length);
@@ -100,14 +127,14 @@ describe('place artwork',()=>{
     expect(groupImageFactory(discoveryGroupImageId('SEARCH_AREA',7))).toBeTypeOf('function');
     expect(groupImageFactory('rockexplorer-discovery-group:SEARCH_AREA:x:0')).toBeUndefined();
   });
-  it('draws a search-area group as a plain magnifying glass and an opportunity count with the shared amber diamond',()=>{
+  it('draws a search-area group as a plain magnifying glass and an opportunity count with the shared question mark',()=>{
     const search=renderToStaticMarkup(<DiscoveryGroupSymbol family="SEARCH_AREA" label="5"/>);
     expect(search).toContain('data-family="SEARCH_AREA"');expect(search).toContain('>5</text>');
     // Neutral: no boulder or cliff artwork in the glass, and no badge.
     expect(search).not.toContain('<image');expect(search).not.toContain('>?</text>');
     const opportunities=renderToStaticMarkup(<DiscoveryGroupSymbol family="OPPORTUNITY" label="86"/>);
     expect(opportunities).toContain('>86</text>');expect(opportunities).not.toContain('>?</text>');
-    expect(opportunities).toContain(leadGroup.path);
+    expect(opportunities).toContain(leadArt.LEAD.outline);
   });
   it('shows the physical rock inside the discipline ring regardless of style',()=>{
     for(const style of ['SPORT','TRAD','MIXED']){

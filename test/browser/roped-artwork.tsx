@@ -12,7 +12,7 @@ function ArtworkFixture(){
 }
 function BustedArtworkFixture(){
  return <section aria-label="Busted discovery artwork" style={{background:'#173529',color:'white',padding:16,fontSize:12}}><h2>Busted search areas and opportunities</h2><div style={{display:'flex',flexWrap:'wrap',gap:16}}>
-  {(['BOULDER_SEARCH_AREA','CLIFF_SEARCH_AREA','MACHINE_BOULDER','MACHINE_CLIFF','COMPLEX_CLUSTER','ROCKFALL_RECEIVING','EXPOSED_BEDROCK'] as const).map(artwork=><div data-discovery-artwork={artwork} key={artwork} style={{display:'flex',alignItems:'center',gap:8}}>
+  {(['BOULDER_SEARCH_AREA','CLIFF_SEARCH_AREA','MACHINE_BOULDER','MACHINE_CLIFF','COMPLEX_CLUSTER','ROCKFALL_RECEIVING','EXPOSED_BEDROCK','UNCLASSIFIED','LEAD'] as const).map(artwork=><div data-discovery-artwork={artwork} key={artwork} style={{display:'flex',alignItems:'center',gap:8}}>
     <PlaceArtworkSymbol artwork={artwork}/><PlaceArtworkSymbol artwork={artwork} busted/><span>{artwork}</span>
   </div>)}</div></section>;
 }

@@ -1,3 +1,4 @@
+import {isLeadArtwork,leadLayers,type LeadArtwork} from './map/lead-artwork.js'
 import { Fragment, useId, type ReactNode } from "react";
 import { LEGEND_SYMBOL_SIZE, OPPORTUNITY_SCALE, SEARCH_LENS_COLOR, bustedStrike, lensArtBox, markerGeometry, markerOutlines, opportunityBadgeGeometry, placeArtworkPresentation,
   type PlaceArtworkKey, type SearchState, type StageBadge } from "./map/place-artwork.js";
@@ -15,10 +16,16 @@ function OutlineFilter({id,rings}:{id:string;rings:readonly {color:string;width:
   </filter>;
 }
 
+export function LeadGlyph({artwork}:{artwork:LeadArtwork}){
+  const inset=20*(1-OPPORTUNITY_SCALE)
+  return <g transform={`translate(${inset} ${inset}) scale(${OPPORTUNITY_SCALE})`} strokeLinejoin="round">
+    {leadLayers(artwork).map((layer,i)=><path key={i} {...layer}/>)}
+  </g>
+}
+
 /**
  * DOM twin of placeMarkerImage: the same 40-unit geometry, centred on the point. Places show their artwork with a
- * white outline (or filling a disc) and a lifecycle badge; opportunities an amber diamond at
- * 75%; search areas a magnifying glass with what is searched for in its glass.
+ * white outline (or filling a disc) and a lifecycle badge; opportunities amber-edged silhouettes; search areas a magnifying glass with what is searched for in its glass.
  */
 export function PlaceArtworkSymbol({ artwork, ringedFace=false, badge, size = LEGEND_SYMBOL_SIZE, searchState = "OPEN", busted = false }: {
   artwork: PlaceArtworkKey; ringedFace?: boolean; badge?: StageBadge | undefined; size?: number; searchState?: SearchState; busted?: boolean;
@@ -52,14 +59,13 @@ export function PlaceArtworkSymbol({ artwork, ringedFace=false, badge, size = LE
       {crossed ? strike('SEARCH') : null}
     </g>);
   }
-  const opportunity = presentation.role === "OPPORTUNITY", ring = presentation.ring;
+  const ring = presentation.ring;
   const rings = markerOutlines(artwork);
   const stage = (at: { cx: number; cy: number; r: number }, shown: StageBadge) => <><circle cx={at.cx} cy={at.cy} r={at.r} fill={shown.color} stroke="white" strokeWidth="1.6"/>
     <text x={at.cx} y={at.cy + .5} dominantBaseline="central" textAnchor="middle" fill={shown.ink}
       fontFamily="sans-serif" fontSize={Math.round(at.r * 1.6)} fontWeight="bold">{shown.glyph}</text></>;
-  if(opportunity)return svg(<>
-    <image href={presentation.url} x={20*(1-OPPORTUNITY_SCALE)} y={20*(1-OPPORTUNITY_SCALE)}
-      width={40*OPPORTUNITY_SCALE} height={40*OPPORTUNITY_SCALE}/>
+  if(isLeadArtwork(artwork))return svg(<>
+    <LeadGlyph artwork={artwork}/>
     {badge && <g data-badge="status">{stage(opportunityBadgeGeometry,badge)}</g>}
     {crossed ? strike('OPPORTUNITY') : null}
   </>);

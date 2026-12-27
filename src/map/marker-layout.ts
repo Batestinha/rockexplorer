@@ -1,6 +1,6 @@
 import {MARKER_IMAGE_CSS_PIXELS} from './place-artwork.js'
 import {badgeSlots,countBox} from './marker-badges.js'
-import {markerDisplaySize} from './marker-sizes.js'
+import {markerDisplaySize,OPPORTUNITY_SCALE} from './marker-sizes.js'
 import {compactCount} from './group-artwork.js'
 
 export type Slot={x:number;y:number;radius:number}
@@ -115,7 +115,7 @@ export function hitsPin(map:Pick<Projector,'project'|'getZoom'>,where:Position|[
   f:Pick<GeoJSON.Feature,'properties'|'geometry'>,padding=3){
   if(!f.geometry||f.geometry.type!=='Point')return true
   const p=f.properties??{},zoom=map.getZoom(),size=markerDisplaySize(zoom,!!p.selected)
-  const pin=p.nodeKind?placeFootprint(p,zoom):p.members?{size:Math.max(40,size),count:p.label}:{size}
+  const pin=p.nodeKind?placeFootprint(p,zoom):p.members?{size:Math.max(40,size),count:p.label}:p.artwork?{size,radius:size*OPPORTUNITY_SCALE/2}:{size}
   const anchor=screenAnchor(map.project(f.geometry.coordinates as [number,number]),p.groupOffset??p.offset,pin.size)
   const [x,y]=Array.isArray(where)?where:[where.x,where.y]
   return footprint(pin).some(s=>(anchor.x+s.x-x)**2+(anchor.y+s.y-y)**2<=(s.radius+padding)**2)

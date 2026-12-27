@@ -2,12 +2,20 @@ import {renderToStaticMarkup} from 'react-dom/server';
 import {describe,it,expect,vi} from 'vitest';
 import {SectorAccessLegend,LegendToggleRow,MapLegend,type ExplorerLegendContent} from '../src/MapLegend.js';
 import {MapLayers} from '../src/MapLayers.js';
-import {explorerLegendContent,placesLegendGroup,SKETCH_OUTLINE_LABEL,SKETCH_RING_LABEL} from '../src/legend-content.js';
+import {leadLegendGroup,explorerLegendContent,placesLegendGroup,SKETCH_OUTLINE_LABEL,SKETCH_RING_LABEL} from '../src/legend-content.js';
 import {ExplorerProvider} from '../src/ExplorerProvider.js';
 import {parkingPinPresentation} from '../src/map/place-artwork.js';
 const content:ExplorerLegendContent={approaches:false,osmTrails:false,rockdevTrails:false,roads:true,viaFerratas:false,officialRoutes:false,outdoor:true,pois:true,rasters:[]};
 const legend=(change:Partial<ExplorerLegendContent>={})=>renderToStaticMarkup(<MapLegend open onOpenChange={()=>{}} content={{...content,...change}}/>);
 describe('map legend',()=>{
+ it('explains uniform and mixed leads independently of disciplines',()=>{
+  const group=leadLegendGroup();
+  const body=renderToStaticMarkup(<>{group.body}</>);
+  expect(body.match(/data-role="OPPORTUNITY"/g)).toHaveLength(7);
+  expect(body).toContain('Lead or mixed group');
+  expect(group.help).toContain('different kinds');
+  expect(body).not.toContain('data-discipline-icon');
+ });
  it('uses the place symbols once and keys disciplines separately by gear and color',()=>{
   const html=renderToStaticMarkup(<>{placesLegendGroup({sketch:false,kinds:['CLIFF','BOULDER','CLIMBING_FACILITY']}).body}</>);
   const [places,mix]=html.split('data-legend-rings="true"');

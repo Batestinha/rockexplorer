@@ -1,3 +1,5 @@
+import {leadArt,leadKeys} from './map/lead-artwork.js';
+import {PlaceArtworkSymbol} from './PlaceArtworkSymbol.js';
 import {WHEREABOUTS_LABEL} from './map/place-artwork.js';
 import {LegendHelp} from './LegendHelp.js';
 import type {ReactNode} from 'react';
@@ -127,11 +129,22 @@ export const SKETCH_POSITION_HELP="The guide's sketch gives the arrangement. The
 export const SKETCH_OUTLINE_HELP='This outline follows a guide sketch. Its real position has not been verified.';
 export const CONTAINER_LEGEND_HELP='R stands for region, A for area and S for sector. Zoom in to see the places inside. The stage reflects their development.';
 export const SEARCH_AREA_LEGEND_HELP='Creating or importing a matching boulder or cliff inside its search area consumes the area successfully. It leaves the map; the place keeps its provenance.';
-export const OPPORTUNITY_LEGEND_HELP='An amber diamond marks a lead. The silhouette shows what to look for. A boulder or cliff lead can become a confirmed place. Adding boulders inside an area lead closes it and preserves their source.';
+export const OPPORTUNITY_LEGEND_HELP='An amber edge marks a lead. The silhouette shows what to look for. A boulder or cliff lead can become a confirmed place. Adding boulders inside an area lead closes it and preserves their source.';
 export const BUSTED_LEGEND_HELP='Marked unsuccessful. Hidden unless this switch is on.';
 export const DIRECT_OPPORTUNITY_HELP='Direct candidate: convert it into a matching boulder or cliff. The opportunity leaves the map; the place keeps its provenance.';
 export const AREA_OPPORTUNITY_HELP='Area opportunity: creating or importing boulders inside consumes it successfully. The area leaves the map; the boulders keep its provenance.';
 export function ContainerLegendHelp(){
   const {t}=useExplorerLanguage();
   return <span className="legend-label-help">{t('Container marker behavior')}<LegendHelp label={t('Container marker behavior')}>{t(CONTAINER_LEGEND_HELP)}</LegendHelp></span>;
+}
+
+function LeadLegendBody(){
+  const {t}=useExplorerLanguage();
+  return <>{leadKeys.map(key=><span className="legend-row" key={key}>
+    <PlaceArtworkSymbol artwork={key} size={32}/>
+    <span>{t(key==='LEAD'?'Lead or mixed group':leadArt[key].label)}</span>
+  </span>)}</>;
+}
+export function leadLegendGroup():LegendGroup{
+  return {key:'leads',title:'Leads',help:'A number counts nearby leads. A question mark means the group includes different kinds of leads.',body:<LeadLegendBody/>};
 }

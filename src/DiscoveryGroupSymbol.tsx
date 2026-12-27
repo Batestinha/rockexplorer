@@ -1,15 +1,17 @@
 import {countBox} from './map/marker-badges.js'
 import type { ReactNode } from "react";
 import { LEGEND_SYMBOL_SIZE, SEARCH_LENS_COLOR, markerGeometry } from "./map/place-artwork.js";
-import { leadGroup, type DiscoveryGroupFamily } from "./map/group-artwork.js";
+import {LeadGlyph} from "./PlaceArtworkSymbol.js";
+import type {LeadArtwork} from "./map/lead-artwork.js";
+import type { DiscoveryGroupFamily } from "./map/group-artwork.js";
 
 
 /**
  * DOM twin of discoveryGroupImage, for legends: a search-area group is a plain magnifying glass with an external count; an
- * opportunity group is an amber diamond and a count.
+ * opportunity group is a shared lead face and an external count.
  */
-export function DiscoveryGroupSymbol({ family, label = "12", size = LEGEND_SYMBOL_SIZE }: {
-  family: DiscoveryGroupFamily; label?: string; size?: number;
+export function DiscoveryGroupSymbol({ family, label = "12", size = LEGEND_SYMBOL_SIZE, artwork="LEAD" }: {
+  family: DiscoveryGroupFamily; artwork?:LeadArtwork; label?: string; size?: number;
 }) {
   const b=countBox(label)
   const width=b.x+b.width+2
@@ -32,8 +34,5 @@ export function DiscoveryGroupSymbol({ family, label = "12", size = LEGEND_SYMBO
       <circle cx={cx} cy={cy} r={r} fill="none" stroke={SEARCH_LENS_COLOR} strokeWidth="2.6"/>
     </>);
   }
-  return svg(<>
-    <path d={leadGroup.path} stroke="white" strokeWidth="5"/>
-    <path d={leadGroup.path} fill={leadGroup.fill} stroke={leadGroup.edge} strokeWidth="2"/>
-  </>)
+  return svg(<LeadGlyph artwork={artwork}/>);
 }

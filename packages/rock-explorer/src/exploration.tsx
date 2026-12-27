@@ -1,6 +1,7 @@
 import { mapSourceFeatures } from '@topomare/rockexplorer/map/source-data'
 import {PinLayout,reservePlace,hitsPin} from '@topomare/rockexplorer/map/marker-layout'
-import {ObjectIcon, leadKey} from '@topomare/rockexplorer/ObjectIcon'
+import {leadKeys,leadGroupKey,leadKey,type LeadArtwork} from '@topomare/rockexplorer/map/lead-artwork'
+import {ObjectIcon} from '@topomare/rockexplorer/ObjectIcon'
 // Exploration on the shared map: the search areas people created and the leads, for people who work in RockDev.
 // The shared renderer leaves both to the application, so they are drawn here, over the same map, with the shared
 // artwork they always had: the lens for a search area, the amber outline for a lead, each crossed out when busted.
@@ -12,9 +13,9 @@ import type { Context } from '@rock/contract'
 import { installMarkerImages } from '@topomare/rockexplorer/map/demand-images'
 import { discoveryMarkerImage, discoveryMarkerImageId } from '@topomare/rockexplorer/map/discovery-marker'
 import { MAP_FONT } from '@topomare/rockexplorer/map/map-annotations'
-import { MARKER_IMAGE_CSS_PIXELS, loadPlaceArtwork, markerDisplaySize, type PlaceArtworkKey } from '@topomare/rockexplorer/map/place-artwork'
+import { MARKER_IMAGE_CSS_PIXELS, OPPORTUNITY_SCALE, loadPlaceArtwork, markerDisplaySize, type PlaceArtworkKey } from '@topomare/rockexplorer/map/place-artwork'
 import { discoveryNodes, type DiscoveryNode, type DiscoveryItem } from '@topomare/rockexplorer/map/marker-collapse'
-import { compactCount, discoveryGroupImage, discoveryGroupImageId } from '@topomare/rockexplorer/map/group-artwork'
+import { compactCount, groupImageFactory, discoveryGroupImageId } from '@topomare/rockexplorer/map/group-artwork'
 import { containerCamera, type ContainerScreen } from '@topomare/rockexplorer/map/container-zoom'
 import { mapContainerScreen } from '@topomare/rockexplorer/map/selection-camera'
 import { useAdministrativePlaces } from '@topomare/rockexplorer/map/administrative-places'
@@ -140,13 +141,11 @@ export interface LeadSummary {
   uncertainty?: number | null; distanceMetres?: number; sources?: string[]; evidenceCount?: number; findingCount?: number; discoveryCount?: number
   searched?: { share: number | null }; createdAt?: string
 }
-const areaArtwork = ['COMPLEX_CLUSTER', 'ROCKFALL_RECEIVING', 'EXPOSED_BEDROCK', 'UNCLASSIFIED']
 /** The artwork opportunities always had: a boulder, a cliff, or the terrain an area lead is about. */
-export function leadArtwork(lead: Pick<LeadSummary, 'target' | 'scope' | 'areaType'>): PlaceArtworkKey {
+export function leadArtwork(lead: Pick<LeadSummary, 'target' | 'scope' | 'areaType'>): LeadArtwork {
   return leadKey(lead.target,lead.scope === 'AREA' ? lead.areaType ?? 'UNCLASSIFIED' : null)
 }
 const searchArtwork = (area: Pick<SearchArea, 'target'>) => area.target === 'CLIFF' ? 'CLIFF_SEARCH_AREA' as const : 'BOULDER_SEARCH_AREA' as const
-const leadArtworks: PlaceArtworkKey[] = ['MACHINE_CLIFF', 'MACHINE_BOULDER', ...areaArtwork as PlaceArtworkKey[]]
 const LEAD_GROUPS = 'rx-lead-groups', LEADS = 'rx-leads', LEAD_SHAPES = 'rx-lead-shapes', AREAS = 'rx-search-areas', AREA_GROUPS = 'rx-search-area-groups', AREA_SHAPES = 'rx-search-area-shapes', SEARCHED = 'rx-searched', DATA = 'rx-data-coverage', CELLS = 'rx-processing'
 const amber = '#e8930c', grey = '#737373', slate = '#334155', green = '#2f855a', blue = '#2b6cb0', teal = '#0f766e', red = '#b42318'
 const flag = (name: string) => ['==', ['get', name], true] as unknown as boolean
@@ -154,7 +153,7 @@ const flag = (name: string) => ['==', ['get', name], true] as unknown as boolean
 function addLayers(map: LibreMap) {
   if (map.getSource(LEADS)) return
   const factories = new Map<string, () => ImageData>()
-  for (const artwork of leadArtworks) for (const status of ['UNREVIEWED', 'BUSTED'] as const)
+  for (const artwork of leadKeys) for (const status of ['UNREVIEWED', 'BUSTED'] as const)
     factories.set(discoveryMarkerImageId(artwork, status), () => discoveryMarkerImage(artwork, status))
   for (const artwork of ['BOULDER_SEARCH_AREA', 'CLIFF_SEARCH_AREA'] as const) for (const stage of ['DEVELOPMENT_STARTED', 'BUSTED'] as const)
     factories.set(mapMarkerImageId(artwork, stage), () => markerImage(artwork, stage))
@@ -220,8 +219,12 @@ export function explorationFeatures(areas: readonly SearchArea[], leads: readonl
   return {
     areaShapes: collection(areas.filter(area => area.footprint).map(area => ({ type: 'Feature' as const,
       geometry: area.footprint as { type: 'Polygon'; coordinates: number[][][] }, properties: areaProperties(area) }))),
-    leads: collection(leads.map(lead => ({ type: 'Feature' as const, geometry: lead.location, properties: {
-      ...leadProperties(lead), offset:[0,0], image: discoveryMarkerImageId(leadArtwork(lead), lead.resolution === 'BUSTED' ? 'BUSTED' : 'UNREVIEWED') } }))),
+    leads: collection(leads.map(lead => {
+      const artwork=leadArtwork(lead)
+      return {type:'Feature' as const,geometry:lead.location,properties:{
+        ...leadProperties(lead),artwork,offset:[0,0],image:discoveryMarkerImageId(artwork,lead.resolution==='BUSTED'?'BUSTED':'UNREVIEWED')
+      }}
+    })),
     leadShapes: collection(leads.filter(lead => lead.geometry && lead.geometry.type !== 'Point').map(lead => ({ type: 'Feature' as const,
       geometry: lead.geometry as { type: 'Polygon'; coordinates: number[][][] }, properties: leadProperties(lead) })))
   }
@@ -250,11 +253,11 @@ export function searchAreaMarkers(areas: readonly SearchArea[], selected: string
   return { singles: collection(singles), groups: collection(groups) }
 }
 
-function discoveryGroup(node:DiscoveryNode, zoom:number) {
+function discoveryGroup(node:DiscoveryNode, zoom:number, artwork?:LeadArtwork) {
   const label=compactCount(node.count)
   const family=node.family==='CANDIDATE'?'OPPORTUNITY':'SEARCH_AREA'
   return {type:'Feature' as const,geometry:{type:'Point' as const,coordinates:node.point},properties:{
-    key:node.key,count:node.count,label,selected:false,image:discoveryGroupImageId(family,label),
+    key:node.key,count:node.count,label,selected:false,image:discoveryGroupImageId(family,label,false,artwork),
     offset:node.offset.map(px=>px*MARKER_IMAGE_CSS_PIXELS/Math.max(40,markerDisplaySize(zoom))),
     opensAt:node.nextExpansionZoom??-1,west:node.bounds[0][0],south:node.bounds[0][1],east:node.bounds[1][0],north:node.bounds[1][1],
     members:JSON.stringify(node.itemKeys)
@@ -285,7 +288,7 @@ function arrangeOverview(map:LibreMap, areas:ReturnType<typeof searchAreaMarkers
   for(const f of areas.singles.features)place(f,size/2,size)
   for(const f of areas.groups.features)place(f,groupSize/2,groupSize)
   for(const f of leads.groups.features)place(f,groupSize/2,groupSize)
-  for(const f of leads.singles.features)place(f,size*.375,size)
+  for(const f of leads.singles.features)place(f,size*OPPORTUNITY_SCALE/2,size)
 }
 
 export function leadMarkers(features:ReturnType<typeof explorationFeatures>['leads'],zoom:number,screen?:ContainerScreen){
@@ -293,11 +296,12 @@ export function leadMarkers(features:ReturnType<typeof explorationFeatures>['lea
     key:f.properties.id,family:'CANDIDATE',point:f.geometry.coordinates,weight:1
   }))
   const nodes=discoveryNodes(items,zoom,{screen,leadOverview:true})
+  const faces=new Map(features.features.map(f=>[f.properties.id,f.properties.artwork]))
   const visible=new Set(nodes.filter(n=>n.kind==='SINGLE').map(n=>n.key))
   return {singles:collection(features.features.filter(f=>f.properties.selected||visible.has(f.properties.id)).map(f=>({
       ...f,properties:{...f.properties}
     }))),
-    groups:collection(nodes.filter(n=>n.kind==='GROUP').map(n=>discoveryGroup(n,zoom)))}
+    groups:collection(nodes.filter(n=>n.kind==='GROUP').map(n=>discoveryGroup(n,zoom,leadGroupKey(n.itemKeys,faces))))}
 }
 
 export type Choice={kind:'area'|'lead'|'place';id:string;name:string;target:string;areaType?:string|null;busted?:boolean;mix?:unknown;artwork?:PlaceArtworkKey|undefined}
@@ -437,13 +441,11 @@ export function ExplorationLayers({ ctx, map, active, box, selected, lead }: { c
       const found=leadMarkers(features.leads,map.getZoom(),mapContainerScreen(map))
       if(areas.length||leads.length)arrangeOverview(map,made,found)
       const signature = JSON.stringify([found.singles.features.map(f=>[f.properties.id,f.properties.image,f.properties.offset]),
-        found.groups.features.map(f=>[f.properties.key,f.properties.opensAt,f.properties.offset,f.geometry.coordinates]), made.singles.features.map(feature => [feature.properties.id, feature.properties.selected, feature.properties.image, feature.properties.offset]),
+        found.groups.features.map(f=>[f.properties.key,f.properties.image,f.properties.opensAt,f.properties.offset,f.geometry.coordinates]), made.singles.features.map(feature => [feature.properties.id, feature.properties.selected, feature.properties.image, feature.properties.offset]),
         made.groups.features.map(feature => [feature.properties.key, feature.properties.count, feature.properties.opensAt, feature.properties.offset,feature.geometry.coordinates])])
       if (signature === drawn && map.getSource(AREA_GROUPS)) return
-      installMarkerImages(map, new Map(made.groups.features.map(feature =>
-        [feature.properties.image, () => discoveryGroupImage('SEARCH_AREA', feature.properties.label, false)])))
-      installMarkerImages(map,new Map(found.groups.features.map(f=>
-        [f.properties.image,()=>discoveryGroupImage('OPPORTUNITY',f.properties.label,false)])))
+      const icons=[...made.groups.features,...found.groups.features].map(f=>f.properties.image)
+      installMarkerImages(map,new Map(icons.map(id=>[id,groupImageFactory(id)!])))
       set(LEADS,found.singles); set(LEAD_GROUPS,found.groups)
       set(AREAS, made.singles); set(AREA_GROUPS, made.groups)
       if (map.getSource(AREA_GROUPS)) drawn = signature
@@ -516,7 +518,7 @@ export function ExplorationControls({ ctx }: { ctx: Context }) {
       {key === 'searchAreas' && <ObjectIcon kind="SEARCH_AREA" context="type"/>}
       {key === 'boulderLeads' && <ObjectIcon kind="LEAD" context="type" target="BOULDER"/>}
       {key === 'cliffLeads' && <ObjectIcon kind="LEAD" context="type" target="CLIFF"/>}
-      {key === 'searchTerrain' && <ObjectIcon kind="LEAD" context="type" areaType="UNCLASSIFIED"/>}
+      {key === 'searchTerrain' && <ObjectIcon kind="LEAD" context="type"/>}
       {' '}{label}</span><Switch size="small" aria-label={label} checked={settings[key]} onChange={value => writeExploration({ [key]: value })} />
   </div>
   const narrowed = leadFilterCount(settings)
@@ -547,6 +549,6 @@ export function ExplorationControls({ ctx }: { ctx: Context }) {
     </>}
     <Button size="small" onClick={() => navigate('ground', { selected: null, at: null, lead: null, draw: null })}>{t('Draw an area', 'Desenhar uma área')}</Button>
     <Button size="small" onClick={() => navigate('explore', { view: 'list', list: 'leads', selected: null })}>
-      {t('Lead list and filters', 'Lista e filtros de pistas')}{narrowed ? ' · ' + narrowed : ''}</Button>
+      <ObjectIcon kind="LEAD" context="inline"/> {t('Lead list and filters', 'Lista e filtros de pistas')}{narrowed ? ' · ' + narrowed : ''}</Button>
   </section>
 }

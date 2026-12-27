@@ -48,7 +48,7 @@ try{
   const map={on:(name,handler)=>handlers.set(name,handler),off:()=>{},hasImage:id=>images.has(id),addImage:(id,image)=>images.set(id,image)};
   installPlaceImages(map);
   const results=[];
-  for(const key of ['BOULDER_SEARCH_AREA','CLIFF_SEARCH_AREA','MACHINE_BOULDER','MACHINE_CLIFF','COMPLEX_CLUSTER','ROCKFALL_RECEIVING','EXPOSED_BEDROCK']){
+  for(const key of ['BOULDER_SEARCH_AREA','CLIFF_SEARCH_AREA','MACHINE_BOULDER','MACHINE_CLIFF','COMPLEX_CLUSTER','ROCKFALL_RECEIVING','EXPOSED_BEDROCK','UNCLASSIFIED','LEAD']){
    const role=placeArtworkPresentation[key].role,base=placeMarkerImage(key),crossed=role==='SEARCH'?markerImage(key,'BUSTED'):discoveryMarkerImage(key,'BUSTED');
    if(role==='SEARCH'){
     const id=mapMarkerImageId(key,'BUSTED');handlers.get('styleimagemissing')({id});
@@ -68,7 +68,7 @@ try{
   return results;
  },'/@fs'+fileURLToPath(new URL('../../src',import.meta.url)));
  for(const result of busted){assert(result.red>100,result.key+' must have a visible strike');assert.equal(result.changedOutside,0,result.key+' must preserve original artwork outside the strike');}
- assert.equal(await page.locator('[data-discovery-artwork] [data-busted-strike]').count(),7);
+ assert.equal(await page.locator('[data-discovery-artwork] [data-busted-strike]').count(),busted.length);
  if(process.env.BUSTED_ARTWORK_SCREENSHOT)await page.getByRole('region',{name:'Busted discovery artwork',exact:true}).screenshot({path:process.env.BUSTED_ARTWORK_SCREENSHOT});
  console.log(JSON.stringify({busted}));
  for(const width of [1440,390]){

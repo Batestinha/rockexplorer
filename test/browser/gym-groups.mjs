@@ -65,12 +65,17 @@ try{
  assert.deepEqual(results,[])
  const discovery=await page.evaluate(async root=>{
   // Both discovery groups keep their counts outside the face.
-  const {discoveryGroupImage,groupMarkerImage}=await import(root+'/map/group-artwork.ts');const {OPPORTUNITY_COLOR,SEARCH_LENS_COLOR}=await import(root+'/map/place-artwork.ts');
+  const {discoveryGroupImage,groupMarkerImage}=await import(root+'/map/group-artwork.ts');const {leadKeys,leadPalette}=await import(root+'/map/lead-artwork.ts');const {OPPORTUNITY_COLOR,SEARCH_LENS_COLOR,placeMarkerImage}=await import(root+'/map/place-artwork.ts');
   const rgb=hex=>[1,3,5].map(i=>parseInt(hex.slice(i,i+2),16));
   const count=(image,hex,faceOnly=false)=>{const [r,g,b]=rgb(hex);let n=0;for(let i=0;i<image.data.length;i+=4)if((!faceOnly||Math.hypot(i/4%image.width-image.width/2,Math.floor(i/4/image.width)-image.height/2)<120)&&Math.abs(image.data[i]-r)<10&&Math.abs(image.data[i+1]-g)<10&&Math.abs(image.data[i+2]-b)<10&&image.data[i+3]>240)n++;return n;};
   const search=discoveryGroupImage('SEARCH_AREA','24',false),opportunity=discoveryGroupImage('OPPORTUNITY','86',false),selected=discoveryGroupImage('OPPORTUNITY','86',true);
   const small=discoveryGroupImage('OPPORTUNITY','1.2k',false,120),legacy=groupMarkerImage(0,86,{BOULDERING:0,SPORT:0,TRAD:0,UNKNOWN:24});
-  return {searchLens:count(search,SEARCH_LENS_COLOR),searchAmber:count(search,OPPORTUNITY_COLOR),opportunityAmber:count(opportunity,'#ffca54'),
+  for(const key of leadKeys){
+    const pin=placeMarkerImage(key),group=discoveryGroupImage('OPPORTUNITY','123',false,pin.width,key);
+    const dx=(group.width-pin.width)/2,dy=(group.height-pin.height)/2;
+    if(!pin.data.every((byte,i)=>!pin.data[i-i%4+3]||byte===group.data[i+4*(dy*group.width+dx+Math.floor(i/(4*pin.width))*(group.width-pin.width))]))throw Error('Count changed the '+key+' face');
+  }
+  return {searchLens:count(search,SEARCH_LENS_COLOR),searchAmber:count(search,OPPORTUNITY_COLOR),opportunityAmber:count(opportunity,leadPalette.fill),
     opportunityLens:count(opportunity,SEARCH_LENS_COLOR,true),navy:count(selected,'#102a43')-count(opportunity,'#102a43'),small:[small.width,small.height],
     legacySame:legacy.data.every((value,i)=>value===opportunity.data[i])};
  },'/@fs'+fileURLToPath(new URL('../../src',import.meta.url)));
