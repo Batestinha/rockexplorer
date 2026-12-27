@@ -1,0 +1,79 @@
+import {createHash,generateKeyPairSync,randomUUID,sign} from 'node:crypto'
+import {readFileSync as read} from 'node:fs'
+import assert from 'node:assert/strict'
+import {authenticate,packet,receipt,revise} from './guide-revision.mjs'
+const {test}=process.env.VITEST?await import('vitest'):await import('node:test')
+const sha=b=>createHash('sha256').update(b).digest('hex')
+const importer=sha(read(new URL('./guide-revision.mjs',import.meta.url)))
+const [scope,sectorId,rock,id,request,sourceId]=Array.from({length:6},()=>randomUUID())
+const finding='a'.repeat(64),assessment='b'.repeat(64)
+const action={decision:'correct',finding,recordId:id,revision:1}
+const plan={actions:[action],comparison:'c'.repeat(64),job:'d'.repeat(64),sectorId,subject:'climbing'}
+const p={contract:'rockingest.guide-revision.v1',operation:'AMEND',importer,scope,request,sourceId,guide:'Fixture',
+  original:'e'.repeat(64),plan,review:sha(JSON.stringify(plan)),edits:[{finding,assessment,field:'name',value:'New'}]}
+const bytes=Buffer.from(JSON.stringify(p)),hash=sha(bytes)
+const machine=id=>({createdByHuman:false,contributions:[{key:'guide_index:'+id}],record:{
+  kind:'PROBLEM',name:'Old',id,revision:1,parentId:rock,climb:{rockId:rock,sectorId},sources:[{sourceId,guide:p.guide}],
+  media:[],printedLabel:'1',grade:{value:'6A'},visibility:'PUBLIC',stage:'DEVELOPMENT_ADVANCED'}})
+function sample(){
+  return new Map([[sectorId,{record:{id:sectorId,kind:'SECTOR',visibility:'PUBLIC'}}],
+    [rock,{record:{id:rock,parentId:sectorId,media:[]}}],[id,machine(id)]])
+}
+const core={editRecord:(s,{patch})=>({...s,record:{...s.record,...patch,revision:2}}),
+  problemLifecycle:s=>({...s,record:{...s.record,stage:'ARCHIVED',revision:2}})}
+
+test('packet and durable lookup reject broader requests and conflicting retries',()=>{
+  assert.deepEqual(packet(bytes),p)
+  for(const delta of [{operation:'CREATE'},{importer:hash},{guide:' '},{review:hash},{extra:'write'}])
+    assert.throws(()=>packet(Buffer.from(JSON.stringify({...p,...delta}))))
+  const response={id:request,idempotencyKey:request,complete:true,payloadSha256:hash,
+    actions:[action],review:p.review,sectorId}
+  assert.deepEqual(receipt(p,hash,{request_sha256:hash,response}),response)
+  assert.throws(()=>receipt(p,hash,{request_sha256:finding,response}))
+  assert.throws(()=>receipt(p,hash,{request_sha256:hash,response:{...response,complete:false}}))
+})
+
+test('authority must sign a fresh challenge for the exact operation, sector and payload',()=>{
+  const {publicKey,privateKey}=generateKeyPairSync('ed25519')
+  const pin=Buffer.from(publicKey.export({format:'jwk'}).x,'base64url')
+  const grant={contract:'platform.guide-revision.v1',destination:'rockdb',kind:'SERVICE',actor:randomUUID(),
+    id:randomUUID(),expires:Math.floor(Date.now()/1000)+60,operation:p.operation,request,sector:sectorId,
+    original:p.original,scope,manifest:hash,importer,actions:1}
+  function check(delta,nonce=finding){
+    const body=Buffer.from(JSON.stringify({nonce,grant:{...grant,...delta}}))
+    return authenticate(p,hash,finding,body,sign(null,body,privateKey),pin)
+  }
+  assert.deepEqual(check({}),grant)
+  for(const delta of [{operation:'CREATE'},{expires:1},{sector:id},{manifest:finding},{actions:2}])
+    assert.throws(()=>check(delta))
+  assert.throws(()=>check({},hash))
+})
+
+test('only allow reviewed changes on an unchanged, unprotected source record',()=>{
+  assert.equal(revise(sample(),p,core).get(id).record.name,'New')
+  for(const change of [{createdByHuman:true},{pendingUpdate:{}},{reviewHold:{}},{confirmations:[{}]},{contributions:[]}]){
+    const graph=sample()
+    Object.assign(graph.get(id),change)
+    assert.throws(()=>revise(graph,p,core))
+  }
+  for(const change of [{revision:3},{stage:'DEVELOPMENT_STARTED'},{ratings:{grade:{voters:1}}},{sources:[]},{name:'New'}]){
+    const graph=sample()
+    Object.assign(graph.get(id).record,change)
+    assert.throws(()=>revise(graph,p,core))
+  }
+  for(const field of ['grade','stage','media','line','parentId','visibility'])
+    assert.throws(()=>revise(sample(),{...p,edits:[{...p.edits[0],field}]},core))
+})
+
+test('supersession requires a same-rock duplicate without dependants',()=>{
+  const other=randomUUID(),graph=sample()
+  graph.set(other,machine(other))
+  const changes={...p,operation:'SUPERSEDE',plan:{...plan,actions:[{...action,decision:'merge'}]},
+    edits:[{finding,assessment,replacement:other,revision:1}]}
+  assert.equal(revise(graph,changes,core).get(id).record.stage,'ARCHIVED')
+  graph.get(rock).record.media=[{problemIds:[id]}]
+  assert.throws(()=>revise(graph,changes,core))
+  graph.get(rock).record.media=[]
+  graph.get(other).record.printedLabel='3'
+  assert.throws(()=>revise(graph,changes,core))
+})
