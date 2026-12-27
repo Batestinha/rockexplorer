@@ -1,6 +1,6 @@
 const {test}=process.env.VITEST?await import('vitest'):await import('node:test')
 import assert from 'node:assert/strict'
-import {readSector,depicted} from '../src/guide.ts'
+import {readSector,depicted,sameView} from '../src/guide.ts'
 import {photos,linkedSheet} from '../src/album.ts'
 
 const raw={id:'a',kind:'PHOTO',status:'READY',sha256:'a'.repeat(64)}
@@ -54,4 +54,14 @@ test('a missing parent background keeps the drawing that links to a cleaned chil
   const slides=photos(item)
   assert.equal(slides.length,1)
   assert.deepEqual(linkedSheet(item,slides[0]),{id:'west',sha256:sheet.sha256})
+})
+
+test('only near-identical textured frames qualify for the legacy photo toggle',()=>{
+  const sample={aspect:1.4,pixels:Uint8ClampedArray.from({length:1280},(_,i)=>30+i%90)}
+  const ink={...sample,pixels:sample.pixels.map((v,i)=>i%47===0?v+35:v)}
+  assert(sameView(sample,ink))
+  assert(!sameView(sample,{...ink,aspect:1.6}))
+  assert(!sameView(sample,{...ink,pixels:ink.pixels.slice().reverse()}))
+  const flat={...sample,pixels:new Uint8ClampedArray(1280)}
+  assert(!sameView(flat,flat))
 })

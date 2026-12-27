@@ -33,3 +33,20 @@ export function depicted(item:Item, image:Slide):string[] {
   const links=item.view?.media?.filter(m=>m.id===image.id&&m.sha256===image.sha256)
   return links?.length===1 ? [...new Set(links[0].problemIds??[])] : []
 }
+
+// Some legacy imports have no explicit duplicate list. Compare only loaded
+// images, in memory. An inconclusive comparison keeps both views available.
+export type PhotoSample={aspect:number; pixels:Uint8ClampedArray}
+export function sameView(a:PhotoSample,b:PhotoSample) {
+  const x=a.pixels,y=b.pixels,n=x.length
+  if(!n || n!==y.length || Math.abs(a.aspect/b.aspect-1)>.02)return false
+  let sumX=0,sumY=0,xx=0,yy=0,xy=0,delta=0
+  for(let i=0;i<n;i++){
+    sumX+=x[i];sumY+=y[i]
+    xx+=x[i]*x[i];yy+=y[i]*y[i];xy+=x[i]*y[i]
+    delta+=Math.abs(x[i]-y[i])
+  }
+  const vx=xx-sumX*sumX/n,vy=yy-sumY*sumY/n
+  // Require texture, matching brightness and strongly correlated detail.
+  return Math.min(vx,vy)>100*n && delta<8*n && xy-sumX*sumY/n>.94*Math.sqrt(vx*vy)
+}
