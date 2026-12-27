@@ -1,6 +1,6 @@
 const {test}=process.env.VITEST?await import('vitest'):await import('node:test')
 import assert from 'node:assert/strict'
-import {readSector,depicted,sameView} from '../src/guide.ts'
+import {readSector,depicted,groupOriginal} from '../src/guide.ts'
 import {photos,linkedSheet} from '../src/album.ts'
 
 const raw={id:'a',kind:'PHOTO',status:'READY',sha256:'a'.repeat(64)}
@@ -56,12 +56,16 @@ test('a missing parent background keeps the drawing that links to a cleaned chil
   assert.deepEqual(linkedSheet(item,slides[0]),{id:'west',sha256:sheet.sha256})
 })
 
-test('only near-identical textured frames qualify for the legacy photo toggle',()=>{
-  const sample={aspect:1.4,pixels:Uint8ClampedArray.from({length:1280},(_,i)=>30+i%90)}
-  const ink={...sample,pixels:sample.pixels.map((v,i)=>i%47===0?v+35:v)}
-  assert(sameView(sample,ink))
-  assert(!sameView(sample,{...ink,aspect:1.6}))
-  assert(!sameView(sample,{...ink,pixels:ink.pixels.slice().reverse()}))
-  const flat={...sample,pixels:new Uint8ClampedArray(1280)}
-  assert(!sameView(flat,flat))
+test('a lone source photo remains available next to a printed guide without merging independent views',()=>{
+  const original={...raw,imageView:{role:'ORIGINAL',originalSha256:raw.sha256}}
+  const item={...holder,details:{},media:[original,annotated]}
+  const grouped=groupOriginal(item,photos(item))
+  assert.equal(grouped.length,1)
+  assert.equal(grouped[0].legacyOriginal,true)
+  assert.equal(grouped[0].barePhoto.sha256,raw.sha256)
+  assert.deepEqual(depicted(item,grouped[0]),['north','west'])
+  const independent={...item,view:{media:[...item.view.media,{...original,problemIds:['east']}]}}
+  assert.equal(groupOriginal(independent,photos(independent)).length,2)
+  assert.equal(groupOriginal(item,[original,annotated,side]).length,3)
+  assert.equal(groupOriginal(item,[raw,annotated]).length,2)
 })

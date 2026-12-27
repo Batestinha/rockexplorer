@@ -3,7 +3,7 @@ import { useState } from 'react'
 import { Button, DialogPanel, Segmented } from '@topomare/ui'
 import { ChevronLeft, ChevronRight, Expand, ImageOff, Pencil, ZoomIn, ZoomOut } from 'lucide-react'
 import type { Context } from '@rock/contract'
-import { depicted, sameView, type PhotoSample, type GuideActions } from './guide'
+import { depicted, groupOriginal, type GuideActions } from './guide'
 import { Mark } from './entries'
 import { grade, isClimb, label, marked, useRead, type Entry, type Item, type PageData } from './records'
 
@@ -21,21 +21,6 @@ function inspect(img: HTMLImageElement, image: Slide): Sheet {
   c.drawImage(img,0,0,canvas.width,canvas.height)
   const pixels=c.getImageData(0,0,canvas.width,canvas.height)
   return {width,height,panels:photoPanels(pixels.data,canvas.width,canvas.height,image.publication?.routes.map(r=>r.color))}
-}
-
-function samplePhoto(img:HTMLImageElement):PhotoSample|undefined {
-  const canvas=document.createElement('canvas')
-  canvas.width=40;canvas.height=32
-  const c=canvas.getContext('2d')
-  if(!c||!img.naturalHeight)return
-  try {
-    c.imageSmoothingQuality='high'
-    c.drawImage(img,0,0,40,32)
-    const {data}=c.getImageData(0,0,40,32)
-    const pixels=new Uint8ClampedArray(40*32)
-    for(let i=0;i<pixels.length;i++)pixels[i]=(data[4*i]+2*data[4*i+1]+data[4*i+2])/4
-    return {aspect:img.naturalWidth/img.naturalHeight,pixels}
-  } catch {return}
 }
 
 // Inspect only a requested image. Never download the rest of the gallery to
@@ -56,23 +41,11 @@ function useAlbum(item: Item, rows?: Item[], preview?: Context['originalPreview'
     const covered=new Set(extra.flatMap(m=>m.replaces??[]))
     available=[...extra,...available.filter(m=>!covered.has(m.sha256!))]
   }
-  const views = preview ? fullFrames(item,available,failed) : available
-  const slides = preferPanels(views.flatMap(m => {
+  const views = groupOriginal(item,preview ? fullFrames(item,available,failed) : available)
+  const media = preferPanels(views.flatMap(m => {
     const sheet = m.inspect && sheets.get(m.sha256!)
     return sheet ? splitPhoto(item,m,sheet) : [m]
   })).map(m=>unloaded.has(m.sha256!) ? pairedOriginal(m) ?? m : m)
-  // Compare a single marked panel and a single original only. Never transfer
-  // problem bindings across photos or collapse an independently linked angle.
-  const [samples,setSamples]=useState<Map<string,PhotoSample>>(()=>new Map())
-  const candidates=item.kind==='BOULDER' && slides.length===2 && !slides.some(m=>m.barePhoto||m.frame||m.crop)
-  const marked=candidates && slides.find(m=>printedPhoto(m) && printedMembers(item,m).length)
-  const plain=marked && slides.find(m=>m.kind==='PHOTO' && m.imageView?.role==='ORIGINAL' &&
-    !m.documentaryPhoto && !m.publication && !m.beforeCleanup &&
-    depicted(item,m).every(id=>printedMembers(item,marked).includes(id)))
-  const ink=marked && samples.get(marked.sha256!)
-  const background=plain && samples.get(plain.sha256!)
-  const media=marked && plain && ink && background && sameView(ink,background)
-    ? [{...marked,barePhoto:plain}] : slides
   function render(image: Slide, alt: string, thumbnail=false) {
     const hash=image.sha256!, sheet=sheets.get(hash)
     const pending=image.inspect && !sheet
@@ -83,15 +56,9 @@ function useAlbum(item: Item, rows?: Item[], preview?: Context['originalPreview'
       style={box?{position:'absolute',width:(100/box.width)+'%',height:(100/box.height)+'%',
         left:(-100*box.x/box.width)+'%',top:(-100*box.y/box.height)+'%',maxWidth:'none',maxHeight:'none'}
         :pending?{visibility:'hidden'}:undefined}
-      onLoad={pending || (plain && !samples.has(hash)) ? event=>{
-        if(pending){
-          const measured=inspect(event.currentTarget,image)
-          setSheets(current=>new Map(current).set(hash,measured))
-        }
-        if(plain && !samples.has(hash)){
-          const sample=samplePhoto(event.currentTarget)
-          if(sample)setSamples(current=>new Map(current).set(hash,sample))
-        }
+      onLoad={pending?event=>{
+        const measured=inspect(event.currentTarget,image)
+        setSheets(current=>new Map(current).set(hash,measured))
       }:undefined}
       onError={()=>{
         const original=image.originalPhoto?.sha256
@@ -263,7 +230,9 @@ function Photo({ctx,item,rows,guide,album,current,index,stack,setPosition,siblin
   const picture=pair && raw===key ? pair : selected
   const image:Slide=bare ? selected : picture
   const versions=bare ? <Button flat size="small" aria-pressed={raw!==key} onClick={()=>setRaw(raw===key?undefined:key)}>
-    {raw===key?t('Show lines','Mostrar linhas'):t('Hide lines','Ocultar linhas')}
+    {selected.legacyOriginal
+      ? raw===key?t('Show guide photo','Mostrar foto do guia'):t('Show original photo','Mostrar foto original')
+      : raw===key?t('Show lines','Mostrar linhas'):t('Hide lines','Ocultar linhas')}
   </Button> : pair && <Segmented<'digital'|'original'> size="small"
     aria-label={t('Topo version','Versão do croqui')} value={raw===key?'original':'digital'}
     options={[{value:'digital',label:t('Digital topo','Croqui digital')},{value:'original',label:t('Original','Original')}]}

@@ -34,19 +34,15 @@ export function depicted(item:Item, image:Slide):string[] {
   return links?.length===1 ? [...new Set(links[0].problemIds??[])] : []
 }
 
-// Some legacy imports have no explicit duplicate list. Compare only loaded
-// images, in memory. An inconclusive comparison keeps both views available.
-export type PhotoSample={aspect:number; pixels:Uint8ClampedArray}
-export function sameView(a:PhotoSample,b:PhotoSample) {
-  const x=a.pixels,y=b.pixels,n=x.length
-  if(!n || n!==y.length || Math.abs(a.aspect/b.aspect-1)>.02)return false
-  let sumX=0,sumY=0,xx=0,yy=0,xy=0,delta=0
-  for(let i=0;i<n;i++){
-    sumX+=x[i];sumY+=y[i]
-    xx+=x[i]*x[i];yy+=y[i]*y[i];xy+=x[i]*y[i]
-    delta+=Math.abs(x[i]-y[i])
-  }
-  const vx=xx-sumX*sumX/n,vy=yy-sumY*sumY/n
-  // Require texture, matching brightness and strongly correlated detail.
-  return Math.min(vx,vy)>100*n && delta<8*n && xy-sumX*sumY/n>.94*Math.sqrt(vx*vy)
+// Older catalogs often supply one printed guide view and one source photo
+// without declaring them duplicates. Offer the original by name. Do not
+// claim that it has matching lines, or fold away an independent problem.
+export function groupOriginal(item:Item,slides:Slide[]):Slide[] {
+  if(item.kind!=='BOULDER'||slides.length!==2||slides.some(m=>m.barePhoto||m.crop))return slides
+  const guide=slides.find(m=>printedPhoto(m)&&printedMembers(item,m).length)
+  const original=slides.find(m=>m.kind==='PHOTO'&&m.imageView?.role==='ORIGINAL'&&!m.documentaryPhoto&&!m.publication)
+  if(!guide||!original)return slides
+  const ids=printedMembers(item,guide)
+  if(depicted(item,original).some(id=>!ids.includes(id)))return slides
+  return [{...guide,barePhoto:original,legacyOriginal:true}]
 }
