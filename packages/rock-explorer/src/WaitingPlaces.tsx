@@ -54,7 +54,9 @@ export function WaitingPlaces({ctx,map,active}:{ctx:Context;map:LibreMap|null;ac
         const el=document.createElement('button')
         el.type='button'
         el.className='rx-waiting-place'
-        const shown=many?{id:'rx-waiting-group:'+group.pins.length,url:picture('rx-waiting-group:'+group.pins.length,()=>groupMarkerImage(group.pins.length,0,none))}
+        const gyms=many&&group.pins.every(member=>member.kind==='CLIMBING_FACILITY')
+        const id='rx-waiting-group:'+(gyms?'gym:':'')+group.pins.length
+        const shown=many?{id,url:picture(id,()=>groupMarkerImage(group.pins.length,0,none,gyms))}
           :placePicture(pin!,zoom)
         el.style.backgroundImage='url('+shown.url+')'
         el.style.backgroundSize=Math.max(many?40:0,markerDisplaySize(zoom))+'px'

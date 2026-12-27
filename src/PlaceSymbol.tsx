@@ -16,7 +16,7 @@ export function PlaceSymbol({kind,lifecycle,prospect,sketch,protectionStyle,faci
   const art=hierarchyArt[kind==='REGION'||kind==='AREA'||kind==='SECTOR'?kind:'PLACE'];
   return <svg aria-hidden="true" width={size} height={size} viewBox="0 0 40 40" data-container={kind}>
     <defs><clipPath id={id}><circle cx="20" cy="20" r={rockFace.radius}/></clipPath></defs>
-    <circle cx="20" cy="20" r={rockFace.radius} fill={art.sky} stroke="white" strokeWidth="2"/>
+    <circle cx="20" cy="20" r={rockFace.radius} fill={art.background} stroke="white" strokeWidth="2"/>
     <g clipPath={`url(#${id})`}>{art.layers.map(([color,path])=><path key={path} d={path} fill={color} fillRule="evenodd"/>)}</g>
     {stageBadge?<><circle cx={containerBadge.cx} cy={containerBadge.cy} r={containerBadge.r} fill={stageBadge.color} stroke="white" strokeWidth="1.6"/>
       <text x={containerBadge.cx} y={containerBadge.cy+.5} dominantBaseline="central" textAnchor="middle" fill="white" fontFamily="sans-serif" fontSize="8" fontWeight="bold">{stageBadge.glyph}</text></>:null}

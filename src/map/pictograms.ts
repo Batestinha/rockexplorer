@@ -1,38 +1,48 @@
-// Both renderers clip the same 40-unit landscapes to the circular face.
-// Peaks, a winding valley and a line of towers distinguish the three scales.
-type Scene = {sky:string; layers:readonly (readonly [string,string])[]}
+// SVG and canvas render the same shapes in a 40-unit square.
+type Layer = readonly [color:string,path:string]
+type Pictogram = {background:string;layers:readonly Layer[]}
 export const hierarchyArt = {
-  REGION: {sky:'#315479',layers:[
-    ['#91bed3','M0 26 11 13 22 27 30 14 40 27V40H0Z'],
-    ['#effbff','M4 32 19 7 34 32Z'],
-    ['#a4d3e2','M19 7 34 32 22 29Z'],
-    ['#1a374e','M2 32 13 17 16 21 20 16 23 22 27 20 37 32V40H2Z'],
-    ['#41728a','M0 24 16 28 40 23V40H0Z']
+  REGION: {background:'#213f59',layers:[
+    ['#fff','M9 13 16 10V27L9 30ZM24 13 31 10V27L24 30Z'],
+    ['#8cd5df','M16 10 24 13V30L16 27Z']
   ]},
-  AREA: {sky:'#c2e9ee',layers:[
-    ['#548c57','M0 9Q13 10 24 22L40 17V40H0Z'],
-    ['#9dc952','M0 29Q19 11 40 12V40H0Z'],
-    ['#216249','M0 16Q12 17 21 24Q29 19 40 19V40H0Z'],
-    ['#82e5ee','M17 19Q35 21 22 26Q13 29 30 32L18 39Q4 30 18 25Q29 22 17 19Z']
+  AREA: {background:'#145747',layers:[
+    ['#66c999','M11 16 24 11 29 23 14 29Z'],
+    ['#fff','M9 15 25 9 31 24 13 31Z M13 17 23 13 27 22 15 27Z'],
+    ['#fff','M8 16a3 3 0 1 0 6 0 3 3 0 1 0-6 0Z M21 11a3 3 0 1 0 6 0 3 3 0 1 0-6 0Z M26 23a3 3 0 1 0 6 0 3 3 0 1 0-6 0Z M11 29a3 3 0 1 0 6 0 3 3 0 1 0-6 0Z']
   ]},
-  SECTOR: {sky:'#ffe2a1',layers:[
-    ['#763e30','M0 31 5 18 12 16 12 30 14 11 22 8 24 14 23 30 26 17 32 15 37 32V40H0Z'],
-    ['#e68b43','M5 18 10 17 8 30 3 30ZM14 11 20 9 18 29 12 32ZM26 17 30 16 28 31 24 31Z'],
-    ['#3b3532','M0 26 10 29 21 26 32 28 40 23V40H0Z']
+  SECTOR: {background:'#844029',layers:[
+    ['#fff','M13 10H16.5V31H13Z'],
+    ['#ffda80','M16 11Q20 9 24 11T31 11L28 16 31 21Q27 23 23 21T16 21Z']
   ]},
-  PLACE: {sky:'#46586a',layers:[
+  PLACE: {background:'#46586a',layers:[
     ['#fff','M20 9a8 8 0 0 1 8 8c0 5-8 13-8 13s-8-8-8-13a8 8 0 0 1 8-8Zm0 5a3 3 0 1 0 0 6 3 3 0 1 0 0-6Z']
   ]}
-} as const satisfies Record<string,Scene>
+} as const satisfies Record<string,Pictogram>
 
-export const wallColor='#083e49'
+// Simplified from the supplied climbing_pattern_editable.svg. Keep the
+// curved profiles, dark shadows and bolt holes legible in a small circle.
+const holds = [
+  ['#ffe02b','M6 9Q6 6 10 7Q15 9 19 6C23 5 20 13 17 18Q15 21 13 17Z',15,12],
+  ['#ff498c','M21 18 31 7Q35 4 33 11L34 16Q30 16 29 21Q26 19 22 20Q19 20 21 18Z',28,15],
+  ['#08a5ff','M1 22Q2 20 8 17C13 14 13 25 10 26Q8 27 2 24Z',8,22],
+  ['#a0d354','M21 25Q29 20 35 21Q40 24 35 28Q33 30 22 27Q19 26 21 25Z',31,25],
+  ['#ff6c14','M9 32 14 25Q15 22 18 25Q20 28 25 29Q20 32 18 38Z',17,30],
+  ['#b2b1d1','M21 36Q24 31 29 31L37 29Q33 39 22 39Z',28,34]
+] as const
+
+// Gym groups use the same paths even before the SVG image cache is ready.
+export const wallLayers:readonly Layer[]=[
+  ['#004e65','M0 0H40V40H0Z'],
+  ['#002e40','M7 11 22 8Q18 28 13 19Z M22 20 34 10 35 18Q31 18 30 23Z M3 25 12 20Q15 33 3 25Z M22 27 37 23Q39 34 22 27Z M10 32 23 30 18 40Z'],
+  ...holds.flatMap(([color,path,x,y]):Layer[]=>[
+    [color,path],
+    ['#103447',`M${x-1.25} ${y}a1.25 1.25 0 1 0 2.5 0 1.25 1.25 0 1 0-2.5 0Z`]
+  ]),
+  ['#fff7','M8 9Q9 7 11 8Q15 10 18 8Q15 11 8 9Z M22 18 31 9 29 13Z M3 22 9 18Q11 19 3 22Z M23 25 32 22Q33 23 23 25Z M11 31 15 25 15 27Z']
+]
 export const wallSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40" viewBox="0 0 40 40">
-<path fill="${wallColor}" d="M0 0H40V40H0Z"/>
-<path fill="#146475" d="M0 0H28L16 23 0 32Z"/>
-<path fill="#218392" d="M28 0H40V21L16 23Z"/>
-<path fill="#ffdb61" d="M7 12Q8 9 17 8L20 12 15 17 8 16Z"/>
-<path fill="#ff8259" d="M23 15 29 11 35 17 31 22 24 21Z"/>
-<path fill="#effcf2" d="M11 27 17 21 23 25 21 30 14 32Z"/></svg>`
+${wallLayers.map(([color,path])=>`<path fill="${color}" d="${path}"/>`).join('')}</svg>`
 
 // Leads use the same amber diamond as their count capsule. The center
 // identifies the target even when it occupies only a few pixels.

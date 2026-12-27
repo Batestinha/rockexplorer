@@ -24,13 +24,14 @@ try{
  await page.waitForTimeout(500);assert.equal(await map.evaluate(map=>map.getZoom()),openedZoom,'Selecting a member must not undo cluster expansion');
  assert.equal(await map.evaluate(map=>map.queryRenderedFeatures({layers:['rockexplorer-gym-groups']}).length),0);
  const artwork=await page.evaluate(async root=>{
-  // Gyms share the one group marker (user, 2026-11-12): a count on a white disc ringed by discipline.
+  // Gym groups keep the wall visible around a clear count and a full discipline ring.
   const {groupMarkerImage}=await import(root+'/map/group-artwork.ts');const {DISCIPLINE_COLORS}=await import(root+'/map/discipline-mix.ts');
-  const group=groupMarkerImage(22,0,{BOULDERING:12,SPORT:12,TRAD:0,UNKNOWN:0});
+  const group=groupMarkerImage(22,0,{BOULDERING:12,SPORT:12,TRAD:0,UNKNOWN:0},true);
   const rgb=hex=>[1,3,5].map(i=>parseInt(hex.slice(i,i+2),16));
   const count=hex=>{const [r,g,b]=rgb(hex);let n=0;for(let i=0;i<group.data.length;i+=4)if(Math.abs(group.data[i]-r)<8&&Math.abs(group.data[i+1]-g)<8&&Math.abs(group.data[i+2]-b)<8&&group.data[i+3]>240)n++;return n;};
-  return {bouldering:count(DISCIPLINE_COLORS.BOULDERING),sport:count(DISCIPLINE_COLORS.SPORT),trad:count(DISCIPLINE_COLORS.TRAD)};
+  return {wall:count('#004e65'),yellow:count('#ffe02b'),pink:count('#ff498c'),ink:count('#073447'),bouldering:count(DISCIPLINE_COLORS.BOULDERING),sport:count(DISCIPLINE_COLORS.SPORT),trad:count(DISCIPLINE_COLORS.TRAD)};
  },'/@fs'+fileURLToPath(new URL('../../src',import.meta.url)));
+ assert(artwork.wall>500&&artwork.yellow>100&&artwork.pink>100&&artwork.ink>150,JSON.stringify(artwork));
  assert(artwork.bouldering>500&&artwork.sport>500,JSON.stringify(artwork));assert.equal(artwork.trad,0);
  const discovery=await page.evaluate(async root=>{
   // User, 2026-11-13: search areas group as a plain magnifying glass; opportunities as a count ringed in amber with the ? badge.

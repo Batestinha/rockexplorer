@@ -30,11 +30,11 @@ describe('place artwork',()=>{
     expect(placeArtwork({kind:'SEARCH_AREA',prospect:{origin:'MANUAL',target:'CLIFFS'}})).toBe('CLIFF_SEARCH_AREA');
     expect(placeArtworkPresentation.BOULDER_SEARCH_AREA.role).toBe('SEARCH');expect(placeArtworkPresentation.CLIFF_SEARCH_AREA.role).toBe('SEARCH');
   });
-  it('uses the same landscape layers in the list and the map with or without a mix',()=>{
+  it('uses the same hierarchy symbols in the list and the map with or without a mix',()=>{
     for(const kind of ['REGION','AREA','SECTOR'] as const){
       for(const mix of [undefined,{BOULDERING:1,SPORT:1,TRAD:0,UNKNOWN:0}]){
         const html=renderToStaticMarkup(<ObjectIcon kind={kind} mix={mix}/>);
-        expect(html).toContain(hierarchyArt[kind].sky);
+        expect(html).toContain(hierarchyArt[kind].background);
         for(const [color,path] of hierarchyArt[kind].layers){
           expect(html).toContain(color);
           expect(html).toContain(path);

@@ -1,6 +1,6 @@
-import {hasDiscArtwork} from './rock-art.js';
-import {leadPalette,wallColor} from './pictograms.js';
-import {withMix} from './mix-ring.js';
+import {hasDiscArtwork,rockFace} from './rock-art.js';
+import {leadPalette,wallLayers} from './pictograms.js';
+import {paintMix,withMix} from './mix-ring.js';
 import {markerDetail,type MarkerDetail} from './marker-sizes.js';
 import {mapMarkerKinds,markerImage,type MapMarkerKey} from './presentation-registry.js';
 import type {PlaceLifecycle} from './vocabulary.js';
@@ -65,6 +65,33 @@ export function groupCounts(count:number,composition:Readonly<Record<MarkerFamil
   const opportunities=composition.CANDIDATE;
   return {places:total?total-opportunities:count,opportunities:total?opportunities:0};
 }
+// Keep the count on a clear patch of the wall, inside the discipline ring.
+function gymGroupFace(context:CanvasRenderingContext2D,label:string,steps:DisciplineMix){
+  context.save();
+  context.beginPath();
+  context.arc(20,20,rockFace.radius,0,Math.PI*2);
+  context.clip();
+  context.save();
+  const box=rockFace.disc;
+  context.translate(box.x,box.y);
+  context.scale(box.width/40,box.height/40);
+  for(const [color,path] of wallLayers){
+    context.fillStyle=color;
+    context.fill(new Path2D(path));
+  }
+  context.restore();
+  const width=[0,15,21,25,27][label.length]??27;
+  context.beginPath();
+  context.roundRect(20-width/2,12.5,width,15,7.5);
+  context.strokeStyle='#00334a';context.lineWidth=2;context.stroke();
+  context.fillStyle='white';context.fill();
+  context.fillStyle='#073447';
+  context.font=`bold ${label.length>3?9:label.length>2?11:13}px sans-serif`;
+  context.fillText(label,20,20.6,width-4);
+  context.restore();
+  if(mixTotal(steps))paintMix(context,steps);
+}
+
 /** Ring geometry for group counts, in the 40-unit box. */
 export const disciplineRing={radius:16,width:4} as const;
 /** A count on a white disc ringed by its discipline mix, centred on the group's point like every place marker. A group
@@ -79,16 +106,14 @@ export function groupMarkerImage(places:number,opportunities:number,steps:Readon
   if(!places)return discoveryGroupImage('OPPORTUNITY',compactCount(opportunities),false);
   context.save();context.shadowColor='rgba(16,42,67,.4)';context.shadowBlur=2;context.shadowOffsetY=.8;
   context.beginPath();context.arc(cx,cy,r+0.6,0,Math.PI*2);context.fillStyle='#ffffff';context.fill();context.restore();
-  drawDisciplineRing(context,cx,cy,disciplineRing.radius,disciplineRing.width,steps);
-  context.beginPath();context.arc(cx,cy,r+0.4,0,Math.PI*2);context.strokeStyle='rgba(31,45,36,.55)';context.lineWidth=0.5;context.stroke();
   const label=compactCount(places);
-  if(gym) {
-    context.beginPath();context.arc(cx,cy,13.4,0,Math.PI*2);context.fillStyle=wallColor;context.fill();
-    context.fillStyle='#ffdb61';context.fill(new Path2D('M15 14l4-2 2 3-5 1Z'));
-    context.fillStyle='#ff8259';context.fill(new Path2D('M22 13l3 1-1 3-3-2Z'));
+  if(gym)gymGroupFace(context,label,steps);
+  else{
+    drawDisciplineRing(context,cx,cy,disciplineRing.radius,disciplineRing.width,steps);
+    context.beginPath();context.arc(cx,cy,r+0.4,0,Math.PI*2);context.strokeStyle='rgba(31,45,36,.55)';context.lineWidth=0.5;context.stroke();
+    context.fillStyle='#16241b';context.font=`bold ${countFont(label)}px sans-serif`;
+    context.fillText(label,cx,cy+0.6,(disciplineRing.radius-disciplineRing.width/2)*2-2);
   }
-  context.fillStyle=gym?'white':'#16241b';context.font=`bold ${label.length>3?8:label.length>2||gym?10:12}px sans-serif`;
-  context.fillText(label,cx,cy+(gym?3:0.6),(disciplineRing.radius-disciplineRing.width/2)*2-2);
   if(opportunities){
     const chip=compactCount(opportunities),width=Math.max(11,chip.length*5+5),height=9,x=cx+r-width+4,y=cy+r-height+3;
     context.beginPath();context.roundRect(x,y,width,height,height/2);context.fillStyle=OPPORTUNITY_COLOR;context.fill();

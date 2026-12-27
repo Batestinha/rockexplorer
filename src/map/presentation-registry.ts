@@ -118,7 +118,7 @@ export function markerImage(kind: MapMarkerKey, lifecycle: PlaceLifecycle, detai
   return containerMarkerImage(kind, lifecycle, undefined, detail);
 }
 /**
- * A region, area or sector: its landscape, its lifecycle badge, and around it the ring of what it holds by
+ * A region, area or sector: its symbol, its lifecycle badge, and around it the ring of what it holds by
  * discipline (user, 2026-11-12: bouldering light blue, sport red, trad purple). With no steps the rim is plain white.
  */
 export function containerMarkerImage(kind: ContainerKind, lifecycle: PlaceLifecycle, steps?: Readonly<Record<Discipline, number>>, detail:MarkerDetail='full'): ImageData {
@@ -135,7 +135,7 @@ export function containerMarkerImage(kind: ContainerKind, lifecycle: PlaceLifecy
   context.save();
   context.beginPath();
   context.arc(cx,cy,rockFace.radius,0,Math.PI*2);
-  context.fillStyle=art.sky;
+  context.fillStyle=art.background;
   context.fill();
   context.strokeStyle='white';
   context.lineWidth=2;
