@@ -1,4 +1,4 @@
-import {hierarchyArt,leadSvg} from '../src/map/pictograms.js';
+import {badgedInitial,hierarchyArt,leadSvg,wallLayers} from '../src/map/pictograms.js';
 import {rockFace, boulderSvg, cliffSvg} from '../src/map/rock-art.js';
 import {DisciplineIcon} from '../src/DisciplineIcon.js';
 import {ObjectIcon} from '../src/ObjectIcon.js';
@@ -41,6 +41,18 @@ describe('place artwork',()=>{
         }
       }
     }
+  });
+  it('makes room for the stage badge only on initialled markers that show it',()=>{
+    const {offsetX,offsetY,scale}=badgedInitial;
+    const move=`translate(${offsetX} ${offsetY}) scale(${scale})`;
+    for(const kind of ['REGION','AREA','SECTOR'] as const){
+      expect(renderToStaticMarkup(<PlaceSymbol kind={kind} lifecycle="DEVELOPMENT_ADVANCED"/>)).toContain(move);
+      expect(renderToStaticMarkup(<PlaceSymbol kind={kind} lifecycle="DEVELOPMENT_ADVANCED" badge={false}/>)).not.toContain(move);
+    }
+    expect(renderToStaticMarkup(<PlaceSymbol kind="PLACE" lifecycle="DEVELOPMENT_ADVANCED"/>)).not.toContain(move);
+  });
+  it('keeps three bolted holds on the shared gym wall',()=>{
+    expect(wallLayers.filter(([color])=>color==='#103447')).toHaveLength(3);
   });
   it('distinguishes all six lead targets and preserves review marks without discipline rings',()=>{
     const targets=['MACHINE_BOULDER','MACHINE_CLIFF','COMPLEX_CLUSTER','ROCKFALL_RECEIVING','EXPOSED_BEDROCK','UNCLASSIFIED'] as const;

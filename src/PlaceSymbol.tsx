@@ -1,6 +1,6 @@
 import {useId} from 'react';
 import {rockFace} from './map/rock-art.js';
-import {hierarchyArt} from './map/pictograms.js';
+import {badgedInitial,hierarchyArt} from './map/pictograms.js';
 import type {PlaceKind,PlaceLifecycle} from './map/vocabulary.js';
 import {PlaceArtworkSymbol} from './PlaceArtworkSymbol.js';
 import {LEGEND_SYMBOL_SIZE,parkingPinPresentation,placeArtwork,sketchPresentation,veryRoughPresentation} from './map/place-artwork.js';
@@ -14,10 +14,13 @@ export function PlaceSymbol({kind,lifecycle,prospect,sketch,protectionStyle,faci
   const stageBadge=badge&&stage&&kind!=='SEARCH_AREA'?{color:stage.color,glyph:stage.glyph,ink:'#ffffff'}:undefined;
   if(artwork)return <PlaceArtworkSymbol artwork={artwork} badge={stageBadge} size={size} searchState={kind==='SEARCH_AREA'&&lifecycle==='BUSTED'?'SEARCHED':'OPEN'}/>;
   const art=hierarchyArt[kind==='REGION'||kind==='AREA'||kind==='SECTOR'?kind:'PLACE'];
+  const {offsetX,offsetY,scale}=badgedInitial;
+  const transform=stageBadge&&art!==hierarchyArt.PLACE?`translate(${offsetX} ${offsetY}) scale(${scale})`:undefined;
   return <svg aria-hidden="true" width={size} height={size} viewBox="0 0 40 40" data-container={kind}>
     <defs><clipPath id={id}><circle cx="20" cy="20" r={rockFace.radius}/></clipPath></defs>
     <circle cx="20" cy="20" r={rockFace.radius} fill={art.background} stroke="white" strokeWidth="2"/>
-    <g clipPath={`url(#${id})`}>{art.layers.map(([color,path])=><path key={path} d={path} fill={color} fillRule="evenodd"/>)}</g>
+    <g clipPath={`url(#${id})`}>{art.layers.map(([color,path])=><path key={path} transform={transform} d={path} fill={color} fillRule="evenodd"/>)}</g>
+    {transform&&<circle cx={containerBadge.cx} cy={containerBadge.cy} r={containerBadge.r+badgedInitial.badgeClearance} fill={art.background}/>}
     {stageBadge?<><circle cx={containerBadge.cx} cy={containerBadge.cy} r={containerBadge.r} fill={stageBadge.color} stroke="white" strokeWidth="1.6"/>
       <text x={containerBadge.cx} y={containerBadge.cy+.5} dominantBaseline="central" textAnchor="middle" fill="white" fontFamily="sans-serif" fontSize="8" fontWeight="bold">{stageBadge.glyph}</text></>:null}
   </svg>;

@@ -1,19 +1,19 @@
 // SVG and canvas render the same shapes in a 40-unit square.
 type Layer = readonly [color:string,path:string]
 type Pictogram = {background:string;layers:readonly Layer[]}
+// Only detailed pins carry a stage badge. Leave its lower corner clear.
+export const badgedInitial = {offsetX:0.9,offsetY:1.1,scale:0.82,badgeClearance:2} as const
+
+// Outlined R, A and S keep their weight and spacing independent of system fonts.
 export const hierarchyArt = {
   REGION: {background:'#213f59',layers:[
-    ['#fff','M9 13 16 10V27L9 30ZM24 13 31 10V27L24 30Z'],
-    ['#8cd5df','M16 10 24 13V30L16 27Z']
+    ['white','M13 10H21Q28 10 28 16Q28 20 24 22L29 30H23L19 23H18V30H13Z M18 14V19H20Q23 19 23 16Q23 14 20 14Z']
   ]},
   AREA: {background:'#145747',layers:[
-    ['#66c999','M11 16 24 11 29 23 14 29Z'],
-    ['#fff','M9 15 25 9 31 24 13 31Z M13 17 23 13 27 22 15 27Z'],
-    ['#fff','M8 16a3 3 0 1 0 6 0 3 3 0 1 0-6 0Z M21 11a3 3 0 1 0 6 0 3 3 0 1 0-6 0Z M26 23a3 3 0 1 0 6 0 3 3 0 1 0-6 0Z M11 29a3 3 0 1 0 6 0 3 3 0 1 0-6 0Z']
+    ['white','M9 30 16.8 10H23L31 30H25.4L24 26H16L14.6 30Z M17.2 22H22.8L20 14Z']
   ]},
   SECTOR: {background:'#844029',layers:[
-    ['#fff','M13 10H16.5V31H13Z'],
-    ['#ffda80','M16 11Q20 9 24 11T31 11L28 16 31 21Q27 23 23 21T16 21Z']
+    ['white','M27 12 25 16C19 12 13 16 20 18Q29 19 28 25Q27 34 11 29L13 24C20 29 28 24 19 22Q9 20 13 13Q17 7 27 12Z']
   ]},
   PLACE: {background:'#46586a',layers:[
     ['#fff','M20 9a8 8 0 0 1 8 8c0 5-8 13-8 13s-8-8-8-13a8 8 0 0 1 8-8Zm0 5a3 3 0 1 0 0 6 3 3 0 1 0 0-6Z']
@@ -23,23 +23,20 @@ export const hierarchyArt = {
 // Simplified from the supplied climbing_pattern_editable.svg. Keep the
 // curved profiles, dark shadows and bolt holes legible in a small circle.
 const holds = [
-  ['#ffe02b','M6 9Q6 6 10 7Q15 9 19 6C23 5 20 13 17 18Q15 21 13 17Z',15,12],
-  ['#ff498c','M21 18 31 7Q35 4 33 11L34 16Q30 16 29 21Q26 19 22 20Q19 20 21 18Z',28,15],
-  ['#08a5ff','M1 22Q2 20 8 17C13 14 13 25 10 26Q8 27 2 24Z',8,22],
-  ['#a0d354','M21 25Q29 20 35 21Q40 24 35 28Q33 30 22 27Q19 26 21 25Z',31,25],
-  ['#ff6c14','M9 32 14 25Q15 22 18 25Q20 28 25 29Q20 32 18 38Z',17,30],
-  ['#b2b1d1','M21 36Q24 31 29 31L37 29Q33 39 22 39Z',28,34]
+  ['#ffe02b','M6 10Q4 6 10 7Q14 8 18 5C23 3 19 13 16 17Q14 20 12 16Z',14,11],
+  ['#ff498c','M23 20 33 10Q36 7 35 14L36 20Q32 20 31 25Q27 23 23 23Q20 23 23 20Z',30,18],
+  ['#08a5ff','M6 29Q4 27 14 23C20 20 22 34 17 35Q12 35 6 29Z',15,29]
 ] as const
 
 // Gym groups use the same paths even before the SVG image cache is ready.
 export const wallLayers:readonly Layer[]=[
   ['#004e65','M0 0H40V40H0Z'],
-  ['#002e40','M7 11 22 8Q18 28 13 19Z M22 20 34 10 35 18Q31 18 30 23Z M3 25 12 20Q15 33 3 25Z M22 27 37 23Q39 34 22 27Z M10 32 23 30 18 40Z'],
+  ['#002e40','M7 11 21 7Q17 24 13 18Z M23 24 35 13 37 22Q33 22 32 27Z M7 30 19 25Q25 46 7 30Z'],
   ...holds.flatMap(([color,path,x,y]):Layer[]=>[
     [color,path],
-    ['#103447',`M${x-1.25} ${y}a1.25 1.25 0 1 0 2.5 0 1.25 1.25 0 1 0-2.5 0Z`]
+    ['#103447',`M${x-1.6} ${y}a1.6 1.6 0 1 0 3.2 0 1.6 1.6 0 1 0-3.2 0Z`]
   ]),
-  ['#fff7','M8 9Q9 7 11 8Q15 10 18 8Q15 11 8 9Z M22 18 31 9 29 13Z M3 22 9 18Q11 19 3 22Z M23 25 32 22Q33 23 23 25Z M11 31 15 25 15 27Z']
+  ['#fff7','M7 9Q7 7 10 8Q14 9 18 7Q15 11 7 9Z M24 20 34 10 31 15Z M8 28 15 24Q18 24 8 28Z']
 ]
 export const wallSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40" viewBox="0 0 40 40">
 ${wallLayers.map(([color,path])=>`<path fill="${color}" d="${path}"/>`).join('')}</svg>`

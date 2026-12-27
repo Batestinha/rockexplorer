@@ -125,7 +125,7 @@ export function explorerLegendContent({places={},lifecycle={},groups=[],...rest}
 
 export const SKETCH_POSITION_HELP="The guide's sketch gives the arrangement. The real position has not been verified.";
 export const SKETCH_OUTLINE_HELP='This outline follows a guide sketch. Its real position has not been verified.';
-export const CONTAINER_LEGEND_HELP='A folded map marks a region, a boundary marks an area and a flag marks a sector. Zoom in to see the places inside. The stage reflects their development.';
+export const CONTAINER_LEGEND_HELP='R stands for region, A for area and S for sector. Zoom in to see the places inside. The stage reflects their development.';
 export const SEARCH_AREA_LEGEND_HELP='Creating or importing a matching boulder or cliff inside its search area consumes the area successfully. It leaves the map; the place keeps its provenance.';
 export const OPPORTUNITY_LEGEND_HELP='An amber diamond marks a lead. The silhouette shows what to look for. A boulder or cliff lead can become a confirmed place. Adding boulders inside an area lead closes it and preserves their source.';
 export const BUSTED_LEGEND_HELP='Marked unsuccessful. Hidden unless this switch is on.';

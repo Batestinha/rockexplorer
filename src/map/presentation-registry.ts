@@ -1,4 +1,4 @@
-import {hierarchyArt} from './pictograms.js';
+import {badgedInitial,hierarchyArt} from './pictograms.js';
 import type {MarkerDetail} from './marker-sizes.js';
 import {rockFace} from './rock-art.js';
 import {paintMix} from './mix-ring.js';
@@ -141,12 +141,26 @@ export function containerMarkerImage(kind: ContainerKind, lifecycle: PlaceLifecy
   context.lineWidth=2;
   context.stroke();
   context.clip();
+  if(detail!=='identity'&&kind!=='PLACE'){
+    const {offsetX,offsetY,scale}=badgedInitial;
+    context.translate(offsetX,offsetY);
+    context.scale(scale,scale);
+  }
   for(const [color,path] of art.layers){
     context.fillStyle=color;
     context.fill(new Path2D(path),'evenodd');
   }
   context.restore();
-  if(detail!=='identity')drawStageBadge(context,badge,containerBadge);
+  if(detail!=='identity'){
+    if(kind!=='PLACE'){
+      const {cx,cy,r}=containerBadge;
+      context.beginPath();
+      context.arc(cx,cy,r+badgedInitial.badgeClearance,0,Math.PI*2);
+      context.fillStyle=art.background;
+      context.fill();
+    }
+    drawStageBadge(context,badge,containerBadge);
+  }
   if(steps&&mixTotal(steps))paintMix(context,steps);
   const image = context.getImageData(0, 0, size, size);
   // Always return a distinct buffer; MapLibre may retain and mutate its view.
