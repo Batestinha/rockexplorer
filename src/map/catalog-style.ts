@@ -1,4 +1,3 @@
-import {legendMetadata} from './legend-layer.js';
 import type {StyleSpecification} from 'maplibre-gl';
 import {MAP_OBJECT_ZOOMS} from './zoom-levels.js';
 import {displayedSourceMinimumZoom} from './source-zoom.js';
@@ -201,7 +200,7 @@ export function buildCatalogStyle(
       });
     } else if (overlay.role === "LIDAR_CONTOURS" && overlay.kind === "VECTOR_PMTILES") {
       layers.push({
-        id: `${prefix}contours`, metadata:legendMetadata('contours'), type: "line", source, layout,
+        id: `${prefix}contours`, type: "line", source, layout,
         "source-layer": overlay.sourceLayer ?? "contours",
         paint: {
           "line-color": "#8b694a", "line-opacity": ['interpolate',['linear'],['zoom'],8,.28,10,.42,12,.6,15,.72],
@@ -217,7 +216,7 @@ export function buildCatalogStyle(
       layers.push({id:`${prefix}routes-halo`,type:'line',source,'source-layer':overlay.sourceLayer??'routes',
         minzoom:Math.max(MAP_OBJECT_ZOOMS.officialRoutes,overlay.minimumZoom),layout,filter:['==',['geometry-type'],'LineString'],
         paint:{'line-color':OUTDOOR_LINE_HALO,'line-width':5.4,'line-dasharray':OUTDOOR_OFFICIAL_ROUTE.dash.map(n=>n/1.8)}});
-      layers.push({id:`${prefix}routes`,metadata:legendMetadata('official'),type:'line',source,'source-layer':overlay.sourceLayer??'routes',
+      layers.push({id:`${prefix}routes`,type:'line',source,'source-layer':overlay.sourceLayer??'routes',
         minzoom:Math.max(MAP_OBJECT_ZOOMS.officialRoutes,overlay.minimumZoom),layout,filter:['==',['geometry-type'],'LineString'],
         paint:{'line-color':OUTDOOR_OFFICIAL_ROUTE.color,'line-width':3,'line-dasharray':[...OUTDOOR_OFFICIAL_ROUTE.dash]}});
     } else if (overlay.role === "TRAIL_OVERLAY" && overlay.kind === "VECTOR_TRAILS_PMTILES") {
@@ -236,16 +235,25 @@ export function buildCatalogStyle(
           },
         },
         {
-          id: `${prefix}trails`, metadata:legendMetadata('legacy-trail'), type: "line", source, layout,
+          id: `${prefix}trails`, type: "line", source, layout,
           filter:paths,
           "source-layer": overlay.sourceLayer, minzoom: Math.max(MAP_OBJECT_ZOOMS.trails,overlay.minimumZoom),
           paint: {
             "line-color": ["match", ["get", "trailClass"],
-              ...Object.entries(trailPresentation).flatMap(([key,{color}])=>[key,color]),
+              "TRACK", trailPresentation.TRACK.color,
+              "BRIDLEWAY", trailPresentation.BRIDLEWAY.color,
+              "STEPS", trailPresentation.STEPS.color,
+              "UNPAVED_ROAD", trailPresentation.UNPAVED_ROAD.color,
+              "FOOTWAY", trailPresentation.FOOTWAY.color,
               trailPresentation.PATH.color],
             "line-width": ["interpolate", ["linear"], ["zoom"], 12, 0.7, 16, 3.2, 19, 5],
             "line-dasharray": ["match", ["get", "trailClass"],
-              ...Object.entries(trailPresentation).flatMap(([key,{dash}])=>[key,["literal",[...dash]]]),
+              "PATH", ["literal", [...trailPresentation.PATH.dash]],
+              "FOOTWAY", ["literal", [...trailPresentation.FOOTWAY.dash]],
+              "TRACK", ["literal", [...trailPresentation.TRACK.dash]],
+              "BRIDLEWAY", ["literal", [...trailPresentation.BRIDLEWAY.dash]],
+              "STEPS", ["literal", [...trailPresentation.STEPS.dash]],
+              "UNPAVED_ROAD", ["literal", [...trailPresentation.UNPAVED_ROAD.dash]],
               ["literal", [...trailPresentation.PATH.dash]]],
           },
         },

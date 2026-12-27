@@ -10,7 +10,7 @@ import {artworkUrl} from '@topomare/rockexplorer/map/place-artwork'
 import { Compass, Copy, Focus, List, MapPinOff, Search, X } from 'lucide-react'
 import { Marker, type Map as LibreMap, type StyleSpecification } from 'maplibre-gl'
 import type { Context } from '@rock/contract'
-import { ExplorerPanelHost, ExplorerProvider, ViewportLegend } from '@topomare/rockexplorer'
+import { ExplorerPanelHost, ExplorerProvider, leadLegendGroup } from '@topomare/rockexplorer'
 import { ExplorerMap as CatalogMap, mapText, readAppearance, missingAncestorIds, withMatchedAncestors, type ExplorerItemV1, type MapManifest } from '@rock/map'
 import { label, useRead, type Item, type PageData } from './records'
 import { LayerDialog, type LayerSelection } from './layers'
@@ -218,8 +218,7 @@ export default function ExplorerMap({ ctx, query, selected, active, choose, high
     <DisplayPositions choose={setChoices} ctx={ctx} map={map??null} scope={scope+JSON.stringify([ctx.access.actions,ctx.access.development])} active={Boolean(active && catalog && !discoveryOnly && !global && !manifest.data?.offlinePack)} hiddenKinds={appearance.hiddenKinds} hiddenStages={appearance.hiddenStages} />
     <WaitingPlaces ctx={ctx} map={map??null} active={Boolean(active && catalog)} />
     {catalog && tile ? <ExplorerProvider kitControls locale={ctx.lang} t={mapText}>
-      <CatalogMap key={scope} trackedLocation={trackedLocation} active={active}
-        renderLegend={props=><ViewportLegend {...props} map={active?map:undefined} leads={explores(ctx)}/>} accessActive={['PARKING','APPROACH'].includes(selected?.kind ?? '')} manifest={catalog} offline={Boolean(manifest.data?.offlinePack)}
+      <CatalogMap key={scope} trackedLocation={trackedLocation} leadLegend={explores(ctx)?leadLegendGroup():undefined} active={active} accessActive={['PARKING','APPROACH'].includes(selected?.kind ?? '')} manifest={catalog} offline={Boolean(manifest.data?.offlinePack)}
         items={discoveryOnly?empty as ExplorerItemV1[]:markers} selected={(selected ?? null) as ExplorerItemV1 | null}
         selectionRevision={focus} onSelect={choose} previewId={highlight}
         appearance={appearance} onAppearance={next => {

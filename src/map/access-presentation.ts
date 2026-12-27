@@ -1,4 +1,3 @@
-import {legendMetadata} from './legend-layer.js';
 import {positionStatus} from './marker-badges.js';
 import {obsoletePresentation} from './obsolete-presentation.js';
 import maplibregl,{type Map as LibreMap,type GeoJSONSource,type MapMouseEvent} from 'maplibre-gl';
@@ -66,7 +65,7 @@ function accessStrokeLayers(map:LibreMap,id:string,width:number,preferredWidth:n
     if(preferredOnly)conditions.push(['==',['get','preferred'],true]);
     const filter:maplibregl.ExpressionSpecification=['all',...conditions];
     const layer=kind==='solid'?id:id+'-'+kind;
-    map.addLayer({id:layer,type:'line',source:ACCESS_SOURCE,...(id===ACCESS_PATH_LAYER+'-stroke'?{metadata:legendMetadata('access')}:{}),
+    map.addLayer({id:layer,type:'line',source:ACCESS_SOURCE,
       filter:hover?['all',filter,['==',['get','lineId'],'']]:filter,
       layout:{'line-cap':'butt','line-join':'round'},paint:{'line-color':color,'line-opacity':opacity,
         'line-width':connector?(preferred?preferredWidth:width):['case',['boolean',['get','preferred'],false],preferredWidth,width],
@@ -209,8 +208,6 @@ export function attachAccessPresentation(map:LibreMap){
           ...parking.estimated?[actions.estimatedParkingLabel??'Estimated parking']:[],
           ...parking.obsolete?[actions.obsoleteLabel??'Obsolete']:[]].join(' · ');
         value.button.classList.toggle('rockexplorer-parking-marker--obsolete',parking.obsolete===true);
-        if(parking.obsolete)value.button.dataset.legend='obsolete-access';
-        else delete value.button.dataset.legend;
         value.label.textContent=caption;value.button.title=caption;value.button.setAttribute('aria-label',`${actions.parkingLabel??'Parking'}: ${caption}`);
         value.button.style.pointerEvents=actions.interactive===false?'none':'';
       }

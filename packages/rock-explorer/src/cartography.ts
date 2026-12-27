@@ -19,8 +19,6 @@ export interface TileSet {
   terrainPurpose?: string
   labelSchema?: string
   labelMetadata?: { vector_layers: { id: string }[] }
-  legend?:readonly {value:string|number;color:string}[]
-  units?:string|null
   overlay?: { color: string; status: string }
   rights?: { viewAllowed?: boolean }
   offlineAllowed?: boolean
@@ -77,10 +75,6 @@ function tileParams(tile: TileSet, origin: string) {
   return { tiles, minzoom: tile.minzoom, maxzoom: Math.min(22, tile.maxzoom) }
 }
 
-function rasterLegend({id,title,legend,units}:TileSet){
-  return legend?.length?{metadata:{'rockexplorer:legend':{ramp:{id,title,legend,units}}}}:{}
-}
-
 function overlayStyle(overlays: TileSet[], relief: boolean, origin: string,
   colors: { line: string; paper: string; trail: string; route: string }) {
   const sources: StyleSpecification['sources'] = {}
@@ -99,13 +93,13 @@ function overlayStyle(overlays: TileSet[], relief: boolean, origin: string,
       } })
     } else if (tile.kind === 'raster') {
       sources[source] = { type: 'raster', tileSize: tile.tileSize, ...params }
-      layers.push({ id: source, type: 'raster', source, ...rasterLegend(tile), paint: { 'raster-opacity': .55 } })
+      layers.push({ id: source, type: 'raster', source, paint: { 'raster-opacity': .55 } })
     } else if (tile.sourceLayer) {
       sources[source] = { type: 'vector', ...params }
+      const vector = { source, 'source-layer': tile.sourceLayer }
       const contour = tile.role === 'LIDAR_CONTOURS'
       const color = tile.overlay?.color ?? (contour ? colors.line :
         tile.role === 'TRAIL_OVERLAY' ? colors.trail : colors.route)
-      const vector = { source, 'source-layer': tile.sourceLayer, metadata:{'rockexplorer:legend':{overlay:tile.id,key:tile.role,title:tile.title,color}} }
       if (tile.role === 'THEMATIC_OVERLAY') {
         layers.push({ ...vector, id: 'fill-' + source, type: 'fill', filter: ['==','$type','Polygon'],
           paint: { 'fill-color': color, 'fill-opacity': .23 } },
@@ -129,7 +123,7 @@ export function extendMapStyle(base: StyleSpecification, tile: TileSet | undefin
     { line: '#45443f', paper: '#fff', trail: '#228450', route: '#b45712' })
   if (tile?.kind === 'raster') {
     extra.sources.customBase = { type: 'raster', tileSize: tile.tileSize, ...tileParams(tile, origin) }
-    extra.layers.unshift({ id: 'customBase', type: 'raster', source: 'customBase', ...rasterLegend(tile) })
+    extra.layers.unshift({ id: 'customBase', type: 'raster', source: 'customBase' })
   }
   return { ...base, sources: { ...base.sources, ...extra.sources }, layers: [...base.layers, ...extra.layers] }
 }

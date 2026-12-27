@@ -108,7 +108,6 @@ export function DisplayPositions({choose,ctx,map,active,scope,hiddenKinds,hidden
         paintPin(el,shown.url,size)
         const offset=layout.reserve(map.project(group.point),{size,radius:25,status:false,
           development:!many&&zoom>=13,...(many?{count:compactCount(places.length)}:{})},78)
-        el.dataset.legend='unknown-position'
         el.dataset.marker=shown.id
         el.dataset.kind=many?'GROUP':place!.kind
         if(many)el.dataset.count=String(places.length)

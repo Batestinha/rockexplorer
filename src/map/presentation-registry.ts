@@ -25,15 +25,15 @@ const presentedStages = {
 export const lifecyclePresentation: Readonly<Record<PlaceLifecycle, StagePresentation>> =
   Object.defineProperties({ ...presentedStages }, {SCOUTED:{ value: presentedStages.DEVELOPMENT_STARTED, enumerable: false },BUSTED:{value:{label:"Busted",color:"#737373",glyph:"×"},enumerable:false}}) as Record<PlaceLifecycle, StagePresentation>;
 
-export const placeKindPresentation: Record<PlaceKind, { label: string; badge: string;legendOrder:number|null }> = {
-  REGION: { label: "Region", badge: "R",legendOrder:6},
-  AREA: { label: "Area", badge: "A",legendOrder:5},
-  SECTOR: { label: "Sector", badge: "S",legendOrder:4},
-  BOULDER: { label: "Boulder", badge: "B",legendOrder:1},
-  CLIMBING_FACILITY: {label:'Climbing Gym',badge:'G' ,legendOrder:3},
-  CLIFF: { label: "Cliff", badge: "C",legendOrder:2},
-  SEARCH_AREA: { label: "Search area", badge: "⌕",legendOrder:null},
-  PLACE: { label: "Place", badge: "P",legendOrder:null},
+export const placeKindPresentation: Record<PlaceKind, { label: string; badge: string }> = {
+  REGION: { label: "Region", badge: "R" },
+  AREA: { label: "Area", badge: "A" },
+  SECTOR: { label: "Sector", badge: "S" },
+  BOULDER: { label: "Boulder", badge: "B" },
+  CLIMBING_FACILITY: {label:'Climbing Gym',badge:'G'},
+  CLIFF: { label: "Cliff", badge: "C" },
+  SEARCH_AREA: { label: "Search area", badge: "⌕" },
+  PLACE: { label: "Place", badge: "P" },
 };
 
 // Every direct candidate is presented as a boulder opportunity, whichever pipeline or

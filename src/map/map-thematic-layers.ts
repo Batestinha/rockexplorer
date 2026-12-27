@@ -1,4 +1,3 @@
-import {legendMetadata} from './legend-layer.js';
 import type {Map as MapLibreMap,GeoJSONSource} from 'maplibre-gl';
 import {MAP_OBJECT_ZOOMS} from './zoom-levels.js';
 import {rockPatternPixels,rockPatternId} from './rock-type-pattern.js';
@@ -16,7 +15,7 @@ export function updateThematicLayers(map:MapLibreMap,features:readonly ThematicF
   for(const f of features)if(f.mixed&&f.rockTypeIds?.length){const key=rockPatternId(f.rockTypeIds);needed.add(key);if(!map.hasImage(key))map.addImage(key,rockPatternPixels(f.rockTypeIds));owned.add(key);}
   for(const key of owned)if(!needed.has(key)){if(map.hasImage(key))map.removeImage(key);owned.delete(key);}patterns.set(map,owned);
   const id='rockdev-thematic',data:GeoJSON.FeatureCollection={type:'FeatureCollection',features:features.flatMap(f=>{
-    const properties={difficulty:f.difficulty,interactiveRoute:!!(f.authorityRoute||f.authoredTrail),authoredTrail:f.authoredTrail?JSON.stringify(f.authoredTrail):'',authorityRoute:f.authorityRoute?JSON.stringify(f.authorityRoute):'',lineWidth:f.lineWidth??1.5,label:f.label??'',color:f.color,opacity:f.opacity,highlight:f.highlight,separateOutline:f.outline!==undefined,mixed:!!f.mixed,pattern:f.mixed&&f.rockTypeIds?.length?rockPatternId(f.rockTypeIds):'',stack:f.stack??10};
+    const properties={interactiveRoute:!!(f.authorityRoute||f.authoredTrail),authoredTrail:f.authoredTrail?JSON.stringify(f.authoredTrail):'',authorityRoute:f.authorityRoute?JSON.stringify(f.authorityRoute):'',lineWidth:f.lineWidth??1.5,label:f.label??'',color:f.color,opacity:f.opacity,highlight:f.highlight,separateOutline:f.outline!==undefined,mixed:!!f.mixed,pattern:f.mixed&&f.rockTypeIds?.length?rockPatternId(f.rockTypeIds):'',stack:f.stack??10};
     const items:GeoJSON.Feature[]=[{type:'Feature',id:f.key,geometry:f.geometry,properties}];
     if(f.outline?.length)items.push({type:'Feature',id:f.key+':outline',geometry:{type:'MultiLineString',coordinates:f.outline},properties});
     return items;
@@ -43,7 +42,7 @@ export function updateThematicLayers(map:MapLibreMap,features:readonly ThematicF
     const filter:import('maplibre-gl').ExpressionSpecification=['all',routeFilter,[official?'!=':'==',['get','authorityRoute'],'']];
     if(!map.getLayer(route+'-casing'))map.addLayer({id:route+'-casing',type:'line',source:id,filter,
       layout:{'line-cap':'butt','line-join':'round'},paint:{'line-color':OUTDOOR_LINE_HALO,'line-width':mapTrailWidth(1.8),'line-opacity':['get','opacity'],'line-dasharray':dash.map(n=>n/1.8)}},routeBefore);
-    if(!map.getLayer(route+'-line'))map.addLayer({id:route+'-line',metadata:legendMetadata(official?'official':'authored'),type:'line',source:id,filter,
+    if(!map.getLayer(route+'-line'))map.addLayer({id:route+'-line',type:'line',source:id,filter,
       layout:{'line-cap':'butt','line-join':'round'},paint:{'line-color':['get','color'],'line-width':mapTrailWidth(),'line-opacity':['get','opacity'],'line-dasharray':[...dash]}},routeBefore);
   }
   if(!map.getLayer(id+'-points'))map.addLayer({id:id+'-points',type:'circle',source:id,filter:['==',['geometry-type'],'Point'],

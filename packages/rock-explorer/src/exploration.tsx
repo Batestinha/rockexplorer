@@ -1,4 +1,3 @@
-import {legendMetadata} from '@topomare/rockexplorer/map/legend-layer'
 import { mapSourceFeatures } from '@topomare/rockexplorer/map/source-data'
 import {PinLayout,reservePlace,hitsPin,discoveryFootprint} from '@topomare/rockexplorer/map/marker-layout'
 import {leadKeys,leadGroupKey,leadKey,type LeadArtwork} from '@topomare/rockexplorer/map/lead-artwork'
@@ -165,13 +164,12 @@ function addLayers(map: LibreMap) {
   const upright = { 'icon-allow-overlap': true, 'icon-ignore-placement': true, 'icon-pitch-alignment': 'viewport', 'icon-rotation-alignment': 'viewport' } as const
   // Underneath everything: where the installed datasets reach.
   map.addLayer({ id: 'rx-data-coverage-fill', type: 'fill', source: DATA, paint: { 'fill-color': blue, 'fill-opacity': 0.06 } })
-  map.addLayer({ id: 'rx-data-coverage-line', metadata:legendMetadata({overlay:DATA,key:DATA,title:'Dataset coverage',color:blue}), type: 'line', source: DATA, paint: { 'line-color': blue, 'line-width': 1.2, 'line-opacity': 0.7 } })
+  map.addLayer({ id: 'rx-data-coverage-line', type: 'line', source: DATA, paint: { 'line-color': blue, 'line-width': 1.2, 'line-opacity': 0.7 } })
   // Analysis, cell by cell: finished ground is tinted, waiting ground only outlined, failed ground marked.
-  const stages = {COMPLETED:{color:teal,value:'Completed'},RUNNING:{color:blue,value:'Running'},FAILED:{color:red,value:'Failed'}}
-  const cellColour = ['match', ['get', 'state'], ...Object.entries(stages).flatMap(([state,item])=>[state,item.color]), grey] as unknown as string
+  const cellColour = ['match', ['get', 'state'], 'COMPLETED', teal, 'RUNNING', blue, 'FAILED', red, grey] as unknown as string
   map.addLayer({ id: 'rx-processing-fill', type: 'fill', source: CELLS,
     paint: { 'fill-color': cellColour, 'fill-opacity': ['match', ['get', 'state'], 'COMPLETED', 0.16, 'RUNNING', 0.22, 'FAILED', 0.2, 0.03] } })
-  map.addLayer({ id: 'rx-processing-line', metadata:legendMetadata({id:CELLS,title:'Analysis coverage',classes:{...stages,other:{value:'Waiting',color:grey}}}), type: 'line', source: CELLS,
+  map.addLayer({ id: 'rx-processing-line', type: 'line', source: CELLS,
     paint: { 'line-color': cellColour, 'line-opacity': 0.75, 'line-width': ['case', flag('prioritised'), 2.4, 0.8], 'line-dasharray': [2, 2] } })
   map.addLayer({ id: 'rx-lead-fill', type: 'fill', source: LEAD_SHAPES,
     paint: { 'fill-color': ['case', flag('busted'), grey, amber], 'fill-opacity': ['case', flag('selected'), 0.22, 0.1] } })
@@ -183,21 +181,21 @@ function addLayers(map: LibreMap) {
   map.addLayer({ id: 'rx-search-area-line', type: 'line', source: AREA_SHAPES, layout: { 'line-join': 'round' },
     paint: { 'line-color': ['case', flag('busted'), grey, slate], 'line-width': ['case', flag('selected'), 3, 1.8], 'line-dasharray': [3, 2] } })
   // Ground people searched lies over the outlines it belongs to.
-  map.addLayer({ id: 'rx-searched-fill', metadata:legendMetadata({overlay:SEARCHED,key:SEARCHED,title:'Searched ground',color:green}), type: 'fill', source: SEARCHED, paint: { 'fill-color': green, 'fill-opacity': 0.28 } })
+  map.addLayer({ id: 'rx-searched-fill', type: 'fill', source: SEARCHED, paint: { 'fill-color': green, 'fill-opacity': 0.28 } })
   map.addLayer({ id: 'rx-searched-line', type: 'line', source: SEARCHED, paint: { 'line-color': green, 'line-width': 1.4 } })
-  map.addLayer({ id: 'rx-lead-cluster', metadata:legendMetadata('lead'), type: 'symbol', source: LEAD_GROUPS,
+  map.addLayer({ id: 'rx-lead-cluster', type: 'symbol', source: LEAD_GROUPS,
     layout: { 'icon-image': ['get', 'image'], 'icon-size': groupIconSize, 'icon-offset': ['get', 'offset'], ...upright } })
   map.addLayer({ id: 'rx-lead-halo', type: 'circle', source: LEADS,
     paint: { 'circle-radius': markerScale(23 / 44, 17 / 36), 'circle-color': '#102a43', 'circle-opacity': ['case', flag('selected'), 0.9, 0] } })
-  map.addLayer({ id: 'rx-lead-symbol', metadata:legendMetadata('lead'), type: 'symbol', source: LEADS,
+  map.addLayer({ id: 'rx-lead-symbol', type: 'symbol', source: LEADS,
     layout: { 'icon-image': ['get', 'image'], 'icon-size': markerIconSize, 'icon-offset': ['get','offset'], ...upright, 'symbol-sort-key': ['case', flag('selected'), 1, 0] } })
   map.addLayer({ id: 'rx-search-area-halo', type: 'circle', source: AREAS,
     paint: { 'circle-radius': markerScale(23 / 44, 17 / 36), 'circle-color': '#102a43', 'circle-opacity': ['case', flag('selected'), 0.9, 0] } })
-  map.addLayer({ id: 'rx-search-area-symbol', metadata:legendMetadata('search'), type: 'symbol', source: AREAS,
+  map.addLayer({ id: 'rx-search-area-symbol', type: 'symbol', source: AREAS,
     layout: { 'icon-image': ['get', 'image'], 'icon-size': markerIconSize, 'icon-offset': ['get','offset'], ...upright, 'symbol-sort-key': ['case', flag('selected'), 1, 0] } })
   // Search areas whose markers would overlap stand as one lens with their count; far out, one per country or region,
   // beside that area's places.
-  map.addLayer({ id: 'rx-search-area-group', metadata:legendMetadata('search'), type: 'symbol', source: AREA_GROUPS,
+  map.addLayer({ id: 'rx-search-area-group', type: 'symbol', source: AREA_GROUPS,
     layout: { 'icon-image': ['get', 'image'], 'icon-size': groupIconSize, 'icon-offset': ['get', 'offset'], ...upright } })
   map.addLayer({ id: 'rx-search-area-label', type: 'symbol', source: AREAS, minzoom:13,
     filter:['!', ['boolean',['get','shifted'],false]],

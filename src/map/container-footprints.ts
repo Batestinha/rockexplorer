@@ -1,4 +1,3 @@
-import {legendMetadata} from './legend-layer.js';
 import {obsoletePresentation} from './obsolete-presentation.js';
 import type {Map as LibreMap,GeoJSONSource} from 'maplibre-gl';
 import {mapHierarchyExpansion,openMapContainerIds,type HierarchyPlace,type MapHierarchyExpansion,type MapNodeViewportBoundsV1} from './hierarchy.js';
@@ -64,9 +63,9 @@ export function updateContainerFootprints(map:LibreMap,footprints:readonly MapCo
     layout:{'fill-sort-key':['get','order']},paint:{'fill-color':['get','color'],'fill-opacity':['get','opacity']}},before);
   map.addLayer({id:CONTAINER_SOURCE+'-casing',type:'line',source:CONTAINER_SOURCE,
     layout:{'line-sort-key':['get','order']},paint:{'line-color':CONTAINER_BOUNDARY_CASING,'line-width':['+',['get','width'],2],'line-opacity':['get','lineOpacity']}},before);
-  map.addLayer({id:CONTAINER_SOURCE+'-line',type:'line',source:CONTAINER_SOURCE,metadata:legendMetadata('footprint'),filter:['!=',['get','sketch'],true],
+  map.addLayer({id:CONTAINER_SOURCE+'-line',type:'line',source:CONTAINER_SOURCE,filter:['!=',['get','sketch'],true],
     layout:{'line-sort-key':['get','order']},paint:{'line-color':['get','color'],'line-width':['get','width'],'line-opacity':['get','lineOpacity']}},before);
   // A place whose boulders are only placed by a guide's sketch is outlined with a dashed line: the drawing is right, the ground is not surveyed.
-  map.addLayer({id:CONTAINER_SOURCE+'-sketch',type:'line',source:CONTAINER_SOURCE,metadata:legendMetadata('footprint'),filter:['==',['get','sketch'],true],
+  map.addLayer({id:CONTAINER_SOURCE+'-sketch',type:'line',source:CONTAINER_SOURCE,filter:['==',['get','sketch'],true],
     layout:{'line-sort-key':['get','order']},paint:{'line-color':['get','color'],'line-width':['get','width'],'line-opacity':['get','lineOpacity'],'line-dasharray':[...sketchPresentation.dash]}},before);
 }

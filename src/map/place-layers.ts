@@ -1,4 +1,3 @@
-import {legendMetadata} from './legend-layer.js';
 import {markerStops} from './marker-sizes.js';
 import {OBSOLETE_BADGE_IMAGE,obsoleteBadgeImage,obsoletePresentation} from './obsolete-presentation.js';
 import type {Map as MapLibreMap,ExpressionSpecification} from 'maplibre-gl';
@@ -59,7 +58,7 @@ export function installPlaceLayers(instance:MapLibreMap,data:GeoJSON.FeatureColl
   // Far-zoom groups are countries and regions from EuroGeographics (NUTS) and Natural Earth boundaries.
   if(!instance.getSource('rockdev-places'))instance.addSource('rockdev-places',{type:'geojson',data,attribution:ADMINISTRATIVE_ATTRIBUTION});
   instance.addLayer({
-    id:GYM_GROUP_MARKER_LAYER,metadata:legendMetadata('marker'),type:'symbol',source:'rockdev-places',
+    id:GYM_GROUP_MARKER_LAYER,type:'symbol',source:'rockdev-places',
     filter:['==',['get','nodeKind'],'COUNT_GROUP'],
     layout:{'icon-image':['get','iconId'],'icon-size':groupIconSize,'icon-offset':['get','groupOffset'],'icon-allow-overlap':true,'icon-ignore-placement':true,'icon-rotation-alignment':'viewport'},
   });
@@ -75,7 +74,7 @@ export function installPlaceLayers(instance:MapLibreMap,data:GeoJSON.FeatureColl
     },
   });
   instance.addLayer({
-    id: "rockdev-places",metadata:legendMetadata('marker'), type: "symbol", source: "rockdev-places",
+    id: "rockdev-places", type: "symbol", source: "rockdev-places",
     filter: ["==", ["get", "nodeKind"], "PLACE"],
     layout: {
       "icon-image": ["get", "iconId"], "icon-size": markerIconSize, "icon-offset": ["coalesce", ["get","groupOffset"], ["literal",[0,0]]],
@@ -92,7 +91,7 @@ export function installPlaceLayers(instance:MapLibreMap,data:GeoJSON.FeatureColl
   });
   // An obsolete record (awaiting an update from its producer) wears a grey clock badge on its upper left.
   instance.addLayer({
-    id: OBSOLETE_BADGE_LAYER,metadata:legendMetadata('obsolete-place'), type: "symbol", source: "rockdev-places",
+    id: OBSOLETE_BADGE_LAYER, type: "symbol", source: "rockdev-places",
     filter: ["all", ["==", ["get", "nodeKind"], "PLACE"], ["==", ["get", "obsolete"], true]],
     layout: { "icon-image": OBSOLETE_BADGE_IMAGE, "icon-size": markerIconSize, "icon-offset": ["coalesce", ["get","groupOffset"], ["literal",[0,0]]], "icon-allow-overlap": true,
       "icon-ignore-placement": true, "icon-rotation-alignment": "viewport" },
@@ -102,7 +101,7 @@ export function installPlaceLayers(instance:MapLibreMap,data:GeoJSON.FeatureColl
   // sketch puts it, not where it was found. The ring sits behind the badge layer; the halo under it
   // is hidden by the icon, so a stroke there would never show.
   instance.addLayer({
-    id: "rockdev-place-sketch-ring",metadata:legendMetadata('sketch'), type: "circle", source: "rockdev-places",
+    id: "rockdev-place-sketch-ring", type: "circle", source: "rockdev-places",
     filter: ["all", ["==", ["get", "nodeKind"], "PLACE"], ["==", ["get", "sketch"], true]],
     paint: {
       "circle-radius": markerScale(sketchPresentation.ringScale),
@@ -115,7 +114,7 @@ export function installPlaceLayers(instance:MapLibreMap,data:GeoJSON.FeatureColl
   // A very rough sketch point (isVeryRough) also wears a dashed ring beyond the grey one: drawn inside its sector,
   // more than VERY_ROUGH_METRES from where it may be. MapLibre circles cannot dash, so the ring is an icon.
   instance.addLayer({
-    id: "rockdev-place-very-rough-ring",metadata:legendMetadata('rough'), type: "symbol", source: "rockdev-places",
+    id: "rockdev-place-very-rough-ring", type: "symbol", source: "rockdev-places",
     filter: ["all", ["==", ["get", "nodeKind"], "PLACE"], ["==", ["get", "veryRough"], true]],
     layout: { "icon-image": VERY_ROUGH_RING_IMAGE, "icon-size": markerIconSize, "icon-allow-overlap": true,
       "icon-ignore-placement": true, "icon-rotation-alignment": "viewport" },
