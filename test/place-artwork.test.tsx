@@ -100,6 +100,23 @@ describe('place artwork',()=>{
       expect(renderToStaticMarkup(<ObjectIcon kind={kind}/>)).not.toContain('data-mix');
     }
   });
+  it('uses the ring alone for disciplines on the map while keeping gear in panels and on pins without mix data',()=>{
+    for(const artwork of ['SPORT_ROUTE','TRAD_ROUTE','MIXED_ROUTE','GYM_BOULDERING','GYM_ROPED','GYM_MIXED'] as const){
+      const kind=artwork.startsWith('GYM_')?'CLIMBING_FACILITY':'CLIFF';
+      const empty={BOULDERING:0,SPORT:0,TRAD:0,UNKNOWN:0};
+      const mix={...empty,SPORT:3,[kind==='CLIFF'?'TRAD':'BOULDERING']:1};
+      for(const zoom of [8,13,15])for(const selected of [false,true]){
+        const id=detailedImageId(artwork,'DEVELOPMENT_ADVANCED',zoom,selected,mix);
+        expect(id).toBe(detailedImageId(kind,'DEVELOPMENT_ADVANCED',zoom,selected,mix));
+        expect(id).not.toBe(detailedImageId(kind,'DEVELOPMENT_ADVANCED',zoom,selected,empty));
+      }
+      for(const value of [undefined,empty])
+        expect(detailedImageId(artwork,'DEVELOPMENT_ADVANCED',15,false,value)).toContain(':'+artwork+':');
+      const panel=renderToStaticMarkup(<ObjectIcon context="heading" kind={kind} artwork={artwork} mix={mix}/>);
+      expect(panel).toContain('data-protection-gear="'+placeArtworkPresentation[artwork].protectionGear+'"');
+      expect(panel).toContain('data-mix=');
+    }
+  });
   it('keeps enlarged gear readable inside the ring and retains detailed illustrations for large symbols',()=>{
     for(const style of ['SPORT','TRAD','MIXED'] as const){
       const artwork=placeArtwork({kind:'CLIFF',protectionStyle:style})!;

@@ -22,7 +22,7 @@ export type LegendContainerKind=Exclude<LegendPlaceKind,'BOULDER'|'CLIMBING_FACI
 export const LEGEND_PLACES_DESCRIPTION='Climbing gyms, natural climbing and the sectors, areas and regions that organise it.';
 export const LEGEND_LIFECYCLE_DESCRIPTION='Development badges apply to places and containers. The amber ? identifies an opportunity, not a development stage.';
 /** What the rings around groups, regions, areas and sectors mean (user, 2026-11-12). */
-export const DISCIPLINE_RING_DESCRIPTION='Ring segments summarize the climbing disciplines within a group. Mixed cliffs and gyms can contribute to more than one discipline.';
+export const DISCIPLINE_RING_DESCRIPTION='Each color shows a climbing discipline. Larger segments mean a greater share of the climbing at this place or in this group.';
 export const SKETCH_RING_LABEL="Sketch position · unverified";
 export const SKETCH_OUTLINE_LABEL='Sketch outline · unverified';
 /** The legend row for a very rough sketch point; `{metres}` is VERY_ROUGH_METRES. */
