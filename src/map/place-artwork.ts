@@ -2,10 +2,10 @@ import {badgeSlots,withCorner} from './marker-badges.js';
 import type {AreaArtwork,CandidateMarkerPresentation,PlaceKind,SearchAreaPresentation} from './vocabulary.js';
 import {boulderSvg,cliffLayers,rockFace} from './rock-art.js';
 import {parkingSvg} from './place-artwork-svg.js';
-import {ropedArtworkSvg,type RopedArtworkKey} from './roped-artwork.js';
+import {ropedArtworkSvg} from './roped-artwork.js';
 
 import {wallSvg} from './pictograms.js';
-import {drawLeadBadge,drawLeadSilhouette,isLeadArtwork,leadPalette,leadSvg,leadKeys,type LeadArtwork} from './lead-artwork.js';
+import {drawLeadBadge,drawLeadSilhouette,isLeadArtwork,leadPalette,leadSvg,leadArt,leadKeys,type LeadArtwork} from './lead-artwork.js';
 import type {MarkerDetail} from './marker-sizes.js';
 import type {FacilityDetails} from '../climbing/facility.js';
 
@@ -21,7 +21,7 @@ const boulderUrl=artworkUrl(boulderSvg);
  * The parking pin: one SVG, drawn by the legend row, the 2D map marker and the marker bitmaps the 3D
  * renderers use. Its tip stands on the parking spot, so renderers anchor it at the bottom centre.
  */
-export const parkingPinPresentation={label:'Parking',color:'#1f2937',ink:'#ffffff',svg:parkingSvg,url:artworkUrl(parkingSvg),
+export const parkingPinPresentation={role:'ACCESS',label:'Parking',color:'#1f2937',ink:'#ffffff',svg:parkingSvg,url:artworkUrl(parkingSvg),
   /** Geometry inside the 40-unit marker box: head centre and radius, and the tip the pin stands on. */
   head:{cx:20,cy:15.5,r:12.5},tip:{x:20,y:38.5}} as const;
 
@@ -56,14 +56,6 @@ function drawBustedStrike(context:CanvasRenderingContext2D,role:'SEARCH'|'OPPORT
   context.strokeStyle=bustedStrike.color;context.lineWidth=bustedStrike.width;context.stroke();context.restore();
 }
 
-/**
- * One marker artwork per presented type. Direct candidates identify a possible boulder or cliff;
- * terrain opportunities show their terrain. Saved search areas show what they are searching for.
- */
-export type PlaceArtworkKey='CLIMBING_FACILITY'|'GYM_BOULDERING'|'GYM_ROPED'|'GYM_MIXED'|RopedArtworkKey|'BOULDER'|LeadArtwork|'BOULDER_SEARCH_AREA'|'CLIFF_SEARCH_AREA'|'GUIDE_WHEREABOUTS';
-/** Candidate feeds never classify protection. Saved places may carry the owner’s recorded summary. */
-export type PlaceObjectArtworkKey=PlaceArtworkKey;
-export const placeArtworkKeys=['CLIMBING_FACILITY','GYM_BOULDERING','GYM_ROPED','GYM_MIXED','CLIFF','SPORT_ROUTE','TRAD_ROUTE','MIXED_ROUTE','BOULDER',...leadKeys,'BOULDER_SEARCH_AREA','CLIFF_SEARCH_AREA','GUIDE_WHEREABOUTS'] as const satisfies readonly PlaceArtworkKey[];
 /** Kept for applications that still draw a generated whereabouts search area; sectors now carry their own sketch placement. */
 export const WHEREABOUTS_LABEL='Drawn where the guide\'s sketch hangs · the real position is not known';
 
@@ -75,21 +67,31 @@ const gymFace={label:'Climbing Gym',ring:'#087f8c',url:artworkUrl(wallSvg),role:
  * own, outlined, with no plate behind it. `ring` is the type colour of a disc's rim.
  * Earlier clients may still send gear-specific keys. They share the same physical face.
  */
-export const placeArtworkPresentation:Record<PlaceArtworkKey,{label:string;ring:string;url:string;role:MarkerRole;fillCircle?:boolean}>={
-  CLIMBING_FACILITY:gymFace,GYM_BOULDERING:gymFace,GYM_ROPED:gymFace,GYM_MIXED:gymFace,
-  CLIFF:cliffFace,SPORT_ROUTE:cliffFace,TRAD_ROUTE:cliffFace,MIXED_ROUTE:cliffFace,
-  LEAD:{label:'Lead',ring:OPPORTUNITY_COLOR,url:artworkUrl(leadSvg('LEAD')),role:'OPPORTUNITY'},
-  MACHINE_CLIFF:{...cliffFace,ring:OPPORTUNITY_COLOR,role:'OPPORTUNITY'},
-  BOULDER:{label:'Boulder',ring:'#1766b4',url:boulderUrl,role:'PLACE'},
-  MACHINE_BOULDER:{label:'Boulder',ring:'#1766b4',url:artworkUrl(leadSvg('MACHINE_BOULDER')),role:'OPPORTUNITY'},
-  COMPLEX_CLUSTER:{label:'Rock cluster',ring:'#6b4fbb',url:artworkUrl(leadSvg('COMPLEX_CLUSTER')),role:'OPPORTUNITY'},
-  ROCKFALL_RECEIVING:{label:'Rockfall receiving area',ring:'#b5470b',url:artworkUrl(leadSvg('ROCKFALL_RECEIVING')),role:'OPPORTUNITY'},
-  EXPOSED_BEDROCK:{label:'Exposed bedrock',ring:'#2f6f3e',url:artworkUrl(leadSvg('EXPOSED_BEDROCK')),role:'OPPORTUNITY'},
-  UNCLASSIFIED:{label:'Imported area',ring:'#475569',url:artworkUrl(leadSvg('UNCLASSIFIED')),role:'OPPORTUNITY'},
+type Artwork={label:string;ring:string;url:string;role:MarkerRole;fillCircle?:boolean;legend?:false;badge?:string;order?:number};
+const opportunities=Object.fromEntries(leadKeys.map(key=>{
+  const {label,ring}=leadArt[key];
+  const face=key==='MACHINE_CLIFF'?cliffFace:{url:artworkUrl(leadSvg(key))};
+  return [key,{...face,label,ring,role:'OPPORTUNITY'}];
+})) as Record<LeadArtwork,Artwork & {role:'OPPORTUNITY'}>;
+
+// A legacy key still resolves its sprite, but never adds a second legend row.
+const oldGym={...gymFace,legend:false} as const;
+const oldCliff={...cliffFace,legend:false} as const;
+export const artworkDefinitions={
+  BOULDER:{label:'Boulder',badge:'B',order:1,ring:'#1766b4',url:boulderUrl,role:'PLACE'},
+  CLIFF:{...cliffFace,badge:'C',order:2},
+  CLIMBING_FACILITY:{...gymFace,badge:'G',order:3},
+  GYM_BOULDERING:oldGym,GYM_ROPED:oldGym,GYM_MIXED:oldGym,
+  SPORT_ROUTE:oldCliff,TRAD_ROUTE:oldCliff,MIXED_ROUTE:oldCliff,
+  ...opportunities,
   BOULDER_SEARCH_AREA:{label:'Boulder search area',ring:SEARCH_LENS_COLOR,url:boulderUrl,role:'SEARCH'},
   CLIFF_SEARCH_AREA:{label:'Cliff search area',ring:SEARCH_LENS_COLOR,url:cliffUrl,role:'SEARCH',fillCircle:true},
-  GUIDE_WHEREABOUTS:{label:WHEREABOUTS_LABEL,ring:SEARCH_LENS_COLOR,url:boulderUrl,role:'SEARCH'},
-};
+  GUIDE_WHEREABOUTS:{label:WHEREABOUTS_LABEL,ring:SEARCH_LENS_COLOR,url:boulderUrl,role:'SEARCH',legend:false},
+} as const satisfies Record<string,Artwork>;
+export type PlaceArtworkKey=keyof typeof artworkDefinitions;
+export type PlaceObjectArtworkKey=PlaceArtworkKey;
+export const placeArtworkKeys=Object.keys(artworkDefinitions) as PlaceArtworkKey[];
+export const placeArtworkPresentation:Readonly<Record<PlaceArtworkKey,Artwork>>=artworkDefinitions;
 
 const AREA_KINDS=new Set<string>(['SCOUTING_AREA','CLIFF_TO_APRON']);
 /** Candidate areas without a recorded detector predate area types; use the unclassified area symbol. */
@@ -98,16 +100,22 @@ export function candidateArtwork(candidate:{candidateKind:CandidateMarkerPresent
   if(!AREA_KINDS.has(candidate.candidateKind))return 'MACHINE_BOULDER';
   return candidate.areaType??(candidate.candidateKind==='CLIFF_TO_APRON'?'ROCKFALL_RECEIVING':'UNCLASSIFIED');
 }
+function isPlaceArtwork(kind:string):kind is PlaceArtworkKey {
+  return Object.hasOwn(artworkDefinitions,kind)&&placeArtworkPresentation[kind as PlaceArtworkKey].role==='PLACE';
+}
+export function searchArtwork(target:'BOULDER'|'CLIFF'){
+  return target==='CLIFF'?'CLIFF_SEARCH_AREA':'BOULDER_SEARCH_AREA';
+}
 /** Saved search areas carry their prospect on the current place contract. */
 export const placeProspect=(place:object):SearchAreaPresentation|undefined=>(place as {prospect?:SearchAreaPresentation}).prospect;
 /** A search area searches for boulders unless it says cliffs; how it came about (by hand, from an opportunity,
  * from a guide's sketch) is told by its panel, not its marker. */
 export function placeArtwork(place:{kind:PlaceKind;prospect?:SearchAreaPresentation|undefined;sketch?:boolean|undefined;protectionStyle?:unknown;facility?:FacilityDetails|undefined}):PlaceObjectArtworkKey|undefined {
-  if(place.kind==='CLIMBING_FACILITY'||place.kind==='CLIFF'||place.kind==='BOULDER')return place.kind;
+  if(isPlaceArtwork(place.kind))return place.kind;
   if(place.kind!=='SEARCH_AREA')return undefined;
-  if(place.prospect?.target==='CLIFFS')return 'CLIFF_SEARCH_AREA';
+  if(place.prospect?.target==='CLIFFS')return searchArtwork('CLIFF');
   // A search area the owner made from a guide's rough sketch anchor: whereabouts, not a prospect anyone chose.
-  return place.sketch?'GUIDE_WHEREABOUTS':'BOULDER_SEARCH_AREA';
+  return place.sketch?'GUIDE_WHEREABOUTS':searchArtwork('BOULDER');
 }
 
 /**

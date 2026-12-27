@@ -4,7 +4,7 @@ import type {MarkerDetail} from './marker-sizes.js';
 import {rockFace} from './rock-art.js';
 import {paintMix} from './mix-ring.js';
 import { mixTotal, type Discipline } from "./discipline-mix.js";
-import { MARKER_IMAGE_PIXELS, MARKER_IMAGE_SCALE, OPPORTUNITY_BADGE, candidateArtwork, drawStageBadge, markerGeometry, parkingMarkerImage, placeArtwork, placeArtworkKeys, placeArtworkPresentation, placeMarkerImage, type PlaceArtworkKey } from "./place-artwork.js";
+import { MARKER_IMAGE_PIXELS, MARKER_IMAGE_SCALE, OPPORTUNITY_BADGE, candidateArtwork, drawStageBadge, markerGeometry, parkingMarkerImage, placeArtwork, artworkDefinitions, parkingPinPresentation, placeArtworkPresentation, placeMarkerImage, type MarkerRole, type PlaceArtworkKey } from "./place-artwork.js";
 import type {
   CandidateMarkerPresentation,
   PlaceKind,
@@ -25,15 +25,42 @@ const presentedStages = {
 export const lifecyclePresentation: Readonly<Record<PlaceLifecycle, StagePresentation>> =
   Object.defineProperties({ ...presentedStages }, {SCOUTED:{ value: presentedStages.DEVELOPMENT_STARTED, enumerable: false },BUSTED:{value:{label:"Busted",color:"#737373",glyph:"×"},enumerable:false}}) as Record<PlaceLifecycle, StagePresentation>;
 
-export const placeKindPresentation: Record<PlaceKind, { label: string; badge: string }> = {
-  REGION: { label: "Region", badge: "R" },
-  AREA: { label: "Area", badge: "A" },
-  SECTOR: { label: "Sector", badge: "S" },
-  BOULDER: { label: "Boulder", badge: "B" },
-  CLIMBING_FACILITY: {label:'Climbing Gym',badge:'G'},
-  CLIFF: { label: "Cliff", badge: "C" },
-  SEARCH_AREA: { label: "Search area", badge: "⌕" },
-  PLACE: { label: "Place", badge: "P" },
+// Map sprites and legend rows are two views of the same marker definitions.
+// Compatibility aliases and the generic fallback remain renderable without a row.
+type MarkerDefinition = {role: MarkerRole | 'ACCESS'; label: string; legend?: false; order?: number};
+export function indexMarkers<const T extends Record<string, MarkerDefinition>>(definitions: T) {
+  type Key = keyof T & string;
+  type Listed<R extends MarkerDefinition['role']> = {
+    [K in Key]: T[K] extends {legend: false} ? never : T[K]['role'] extends R ? K : never
+  }[Key];
+  const keys = Object.keys(definitions) as Key[];
+  const order = (key: Key) => definitions[key]!.order ?? Number.MAX_SAFE_INTEGER;
+  const rows = <R extends MarkerDefinition['role']>(role: R) => keys
+    .filter((key): key is Listed<R> => definitions[key]!.role === role && definitions[key]!.legend !== false)
+    .sort((a, b) => order(a) - order(b));
+  return {keys, places: rows('PLACE'), leads: rows('OPPORTUNITY'), search: rows('SEARCH'), access: rows('ACCESS')};
+}
+export const markerRegistry = {...hierarchyArt, ...artworkDefinitions, PARKING: parkingPinPresentation};
+export type MapMarkerKey = keyof typeof markerRegistry;
+export const markers = indexMarkers(markerRegistry);
+export const mapMarkerKinds = markers.keys;
+export type ContainerKind = keyof typeof hierarchyArt;
+export function isContainerKind(key: string): key is ContainerKind {
+  return Object.hasOwn(hierarchyArt, key);
+}
+
+// Hidden place kinds still need labels outside the legend (e.g. record details).
+type BadgedKind = {
+  [K in MapMarkerKey]: typeof markerRegistry[K] extends {badge: string} ? K : never
+}[MapMarkerKey];
+const placeLabels = Object.fromEntries(mapMarkerKinds
+  .filter((key): key is BadgedKind => 'badge' in markerRegistry[key])
+  .map(kind => {
+    const {label, badge} = markerRegistry[kind];
+    return [kind, {label, badge}];
+  })) as Record<BadgedKind, {label: string; badge: string}>;
+export const placeKindPresentation: Record<PlaceKind, {label: string; badge: string}> = {
+  ...placeLabels, SEARCH_AREA: {label: 'Search area', badge: '⌕'},
 };
 
 // Every direct candidate is presented as a boulder opportunity, whichever pipeline or
@@ -93,15 +120,9 @@ export const trailPresentation: Record<TrailClass, {
 export const restrictedAccess = new Set<TrailAccessClass>(["PRIVATE", "PROHIBITED"]);
 export const RESTRICTED_TRAIL_CASING = "#9d1c1c";
 
-/** Saved places draw containers as pictograms and physical places and
- * search areas with their artwork. PARKING is the parking pin, the same artwork
- * the legend shows; it carries no lifecycle badge. */
-export type MapMarkerKey = "REGION" | "AREA" | "SECTOR" | "PLACE" | "PARKING" | PlaceArtworkKey;
-export const mapMarkerKinds = ["REGION", "AREA", "SECTOR", "PLACE", "PARKING", ...placeArtworkKeys] as const satisfies readonly MapMarkerKey[];
-
 /** The marker a saved place is drawn with. */
 export function placeMarkerKey(place: { kind: PlaceKind; prospect?: Parameters<typeof placeArtwork>[0]["prospect"]; sketch?: boolean | undefined; protectionStyle?: unknown; facility?: Parameters<typeof placeArtwork>[0]['facility'] }): MapMarkerKey {
-  return place.kind === "REGION" || place.kind === "AREA" || place.kind === "SECTOR" || place.kind === "PLACE" ? place.kind : placeArtwork(place)!;
+  return isContainerKind(place.kind) ? place.kind : placeArtwork(place)!;
 }
 
 export function mapMarkerImageId(kind: MapMarkerKey, lifecycle: PlaceLifecycle): string {
@@ -109,12 +130,11 @@ export function mapMarkerImageId(kind: MapMarkerKey, lifecycle: PlaceLifecycle):
 }
 
 /** A container's pictogram, centred on its point, inside the ring of its discipline mix. */
-export type ContainerKind = "REGION" | "AREA" | "SECTOR" | "PLACE";
 export function markerImage(kind: MapMarkerKey, lifecycle: PlaceLifecycle, detail:MarkerDetail='full', ringedFace=false): ImageData {
   if (kind === "PARKING") return parkingMarkerImage();
   const presentation = lifecyclePresentation[lifecycle] ?? lifecyclePresentation.DEVELOPMENT_STARTED;
   const badge = { color: presentation.color, glyph: presentation.glyph, ink: "#ffffff" };
-  if (kind !== "REGION" && kind !== "AREA" && kind !== "SECTOR" && kind !== "PLACE")
+  if (!isContainerKind(kind))
     return placeArtworkPresentation[kind].role === "SEARCH" ? placeMarkerImage(kind, undefined, lifecycle === "BUSTED" ? "SEARCHED" : "OPEN") : placeMarkerImage(kind, badge, 'OPEN', false, detail, ringedFace);
   return containerMarkerImage(kind, lifecycle, undefined, detail);
 }

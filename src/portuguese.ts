@@ -333,6 +333,7 @@ export const portuguese:Record<string,string>={
  "Completion":"Conclusão",
  "Role":"Função",
  "Lead":"A guiar",
+ "Search areas":"Áreas de procura",
  "Lead or mixed group":"Pista ou grupo misto",
  "Leads":"Pistas",
  "Boulder lead":"Pista de bloco",

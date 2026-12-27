@@ -60,7 +60,7 @@ describe('place artwork',()=>{
     expect(leadKey('BOULDER','UNCLASSIFIED')).toBe('UNCLASSIFIED');
     expect(candidateArtwork({candidateKind:'SCOUTING_AREA'})).toBe('UNCLASSIFIED');
     expect(footprintAt(15,true)).toBeCloseTo(39.6);
-    expect(new Set(leadKeys.map(leadSvg)).size).toBe(7);
+    expect(new Set(leadKeys.map(leadSvg)).size).toBe(leadKeys.length);
     for(const key of leadKeys){
       if(key==='MACHINE_CLIFF'){
         const cliff=placeArtworkPresentation.CLIFF;

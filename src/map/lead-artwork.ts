@@ -5,19 +5,19 @@ import {OPPORTUNITY_SCALE} from './marker-sizes.js'
 
 // The editable originals live in assets/place-artwork. At marker size we keep
 // the slope, planes and negative spaces that distinguish each landform.
-export type LeadArtwork='LEAD'|'MACHINE_BOULDER'|'MACHINE_CLIFF'|AreaArtwork
+export type LeadArtwork=keyof typeof leadArt
 type Silhouette=Exclude<LeadArtwork,'MACHINE_CLIFF'>
-type Face={outline:string;planes:readonly (readonly [string,string])[];label:string}
+type Face={outline:string;planes:readonly (readonly [string,string])[];label:string;ring:string;area?:true}
 export const leadPalette={edge:'#563514',fill:'#ffbf31',ink:'#402b19',accent:'#e8930c'} as const
 const shadow='#30363a',stone='#776f63',sun='#e9dcc0',mid='#a69d87'
 export const leadArt={
   LEAD:{
-    label:'Lead',
+    label:'Lead or mixed group',ring:leadPalette.accent,
     outline:'M10 15C10 9 15 6 20 6C26 6 30 9 30 14C30 19 27 20 24 22Q22.5 23 22.5 25H16.5Q16 20 21 17Q24 15 23 13C22 10 16 11 16 15Z M23 30a3.5 3.5 0 1 1-7 0 3.5 3.5 0 1 1 7 0Z',
     planes:[]
   },
   MACHINE_BOULDER:{
-    label:'Boulder lead',
+    label:'Boulder lead',ring:'#1766b4',
     outline:'M3 26 9 16 18 13 27 7 35 9 37 16 30 28 24 33 6 33Z',
     planes:[
       [stone,'M4 26 10 17 19 14 27 8 34 10 27 18 20 31 7 32Z'],
@@ -26,9 +26,9 @@ export const leadArt={
       ['#545249','M29 17 34 11 36 16 29 27 23 31Z']
     ]
   },
-  MACHINE_CLIFF:{label:'Cliff lead',svg:cliffSvg},
+  MACHINE_CLIFF:{label:'Cliff lead',ring:leadPalette.accent,svg:cliffSvg},
   COMPLEX_CLUSTER:{
-    label:'Rock cluster',
+    label:'Rock cluster',ring:'#6b4fbb',area:true,
     outline:'M3 29 4 19 10 14 14 17 17 9 23 6 29 15 28 20 33 18 37 24 36 31 26 34 15 32 8 33Z',
     planes:[
       [stone,'M15 17 18 10 23 7 28 15 26 21 18 23Z M4 28 5 20 10 15 16 22 12 30 9 32Z M24 26 33 19 36 25 35 30 28 32Z'],
@@ -38,7 +38,7 @@ export const leadArt={
     ]
   },
   ROCKFALL_RECEIVING:{
-    label:'Rockfall receiving area',
+    label:'Rockfall receiving area',ring:'#b5470b',area:true,
     outline:'M15 36Q28 22 28 7H34V36Z M14 7 20 5 23 11 17 15 13 12Z M4 21 10 17 15 23 11 29 4 27Z',
     planes:[
       [stone,'M17 35Q29 22 29 8H33V32L30 35Z M15 8 20 6 22 11 17 14 14 11Z M5 22 10 18 14 23 10 28 5 26Z'],
@@ -47,7 +47,7 @@ export const leadArt={
     ]
   },
   EXPOSED_BEDROCK:{
-    label:'Exposed bedrock',
+    label:'Exposed bedrock',ring:'#2f6f3e',area:true,
     outline:'M3 22 12 18 12 13 23 9 35 12 35 20 37 22 37 29 25 33 3 28Z',
     planes:[
       [stone,'M4 23 25 27 36 23 36 28 25 32 4 27Z M13 14 25 17 34 14 34 20 25 23 13 20Z'],
@@ -57,7 +57,7 @@ export const leadArt={
     ]
   },
   UNCLASSIFIED:{
-    label:'Imported area',
+    label:'Imported area',ring:'#475569',area:true,
     outline:'M4 10 15 5 25 10 34 7V31L25 35 15 30 4 35Z',
     planes:[
       ['#fcf1d2','M5 11 14 7V29L5 33Z M26 11 33 8V30L26 33Z'],
@@ -65,17 +65,14 @@ export const leadArt={
       ['#396d68','M5 24 14 16V22L5 30Z M16 16 24 21V27L16 22Z M26 21 33 15V21L26 27Z']
     ]
   }
-} as const satisfies Record<Silhouette,Face> & {MACHINE_CLIFF:{label:string;svg:string}}
+} as const satisfies Record<AreaArtwork,Face & {area:true}> & Record<string,Face | {label:string;ring:string;svg:string}>
 export const leadKeys=Object.keys(leadArt) as LeadArtwork[]
 export function isLeadArtwork(value:string):value is LeadArtwork{
   return Object.hasOwn(leadArt,value)
 }
 export function leadKey(target?:string|null,areaType?:string|null):LeadArtwork{
   if(areaType!=null){
-    switch(areaType){
-      case 'COMPLEX_CLUSTER':case 'ROCKFALL_RECEIVING':case 'EXPOSED_BEDROCK':return areaType
-      default:return 'UNCLASSIFIED'
-    }
+    return isLeadArtwork(areaType)&&'area' in leadArt[areaType]?areaType:'UNCLASSIFIED'
   }
   return target==='CLIFF'?'MACHINE_CLIFF':target==='BOULDER'?'MACHINE_BOULDER':'LEAD'
 }

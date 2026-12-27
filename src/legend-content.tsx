@@ -1,4 +1,3 @@
-import {leadArt,leadKeys} from './map/lead-artwork.js';
 import {PlaceArtworkSymbol} from './PlaceArtworkSymbol.js';
 import {WHEREABOUTS_LABEL} from './map/place-artwork.js';
 import {LegendHelp} from './LegendHelp.js';
@@ -8,7 +7,7 @@ import {LegendToggleRow,SectorAccessLegend,type ExplorerLegendContent,type Legen
 import {PlaceSymbol,SketchOutlineSymbol,SketchRingSymbol,VeryRoughSymbol} from './PlaceSymbol.js';
 import {VERY_ROUGH_METRES} from './climbing/very-rough.js';
 import {DISCIPLINES,DISCIPLINE_COLORS,DISCIPLINE_LABELS} from './map/discipline-mix.js';
-import {lifecyclePresentation,placeKindPresentation} from './map/presentation-registry.js';
+import {lifecyclePresentation,markers,markerRegistry} from './map/presentation-registry.js';
 import type {PlaceLifecycle} from './map/vocabulary.js';
 import {DisciplineIcon} from './DisciplineIcon.js';
 
@@ -17,8 +16,8 @@ import {DisciplineIcon} from './DisciplineIcon.js';
  * kinds are shown, which switches it offers, its boundary colours) and appends its own groups; the
  * rows, symbols, wording and order of everything both apps show come from here.
  */
-export type LegendPlaceKind='BOULDER'|'CLIFF'|'CLIMBING_FACILITY'|'SECTOR'|'AREA'|'REGION';
-export const LEGEND_PLACE_KINDS:readonly LegendPlaceKind[]=['BOULDER','CLIFF','CLIMBING_FACILITY','SECTOR','AREA','REGION'];
+export type LegendPlaceKind=typeof markers.places[number];
+export const LEGEND_PLACE_KINDS:readonly LegendPlaceKind[]=markers.places;
 export type LegendContainerKind=Exclude<LegendPlaceKind,'BOULDER'|'CLIMBING_FACILITY'>;
 export const LEGEND_PLACES_DESCRIPTION='Climbing gyms, natural climbing and the sectors, areas and regions that organise it.';
 export const LEGEND_LIFECYCLE_DESCRIPTION='Counts appear at the upper right, development stages at the lower left and record status at the upper left. Colored rings show the discipline mix.';
@@ -76,7 +75,7 @@ function PlacesLegendBody(options:PlacesLegendOptions) {
     {kinds.map(kind=>{
       const color=kind==='BOULDER'||kind==='CLIMBING_FACILITY'?undefined:colors[kind];
       return <div key={kind} data-legend-kind={kind}>
-        {row(<><PlaceSymbol kind={kind} badge={false}/>{color?<i className="legend-container-boundary" aria-hidden="true" data-container-boundary={kind} style={{borderColor:color}}/>:null}</>,t(placeKindPresentation[kind].label),options.kindToggle?.(kind))}
+        {row(<><PlaceSymbol kind={kind} badge={false}/>{color?<i className="legend-container-boundary" aria-hidden="true" data-container-boundary={kind} style={{borderColor:color}}/>:null}</>,t(markerRegistry[kind].label),options.kindToggle?.(kind))}
         {kind==='BOULDER'&&sketch?<div className="legend-sub-rows"><span className="legend-row"><SketchRingSymbol/><span>{t(SKETCH_RING_LABEL)}<LegendHelp label={t(SKETCH_RING_LABEL)}>{t(SKETCH_POSITION_HELP)}</LegendHelp></span></span>
           <span className="legend-row"><VeryRoughSymbol/><span>{veryRoughText(VERY_ROUGH_LABEL,t)}<LegendHelp label={veryRoughText(VERY_ROUGH_LABEL,t)}>{veryRoughText(VERY_ROUGH_NOTICE,t)}</LegendHelp></span></span></div>:null}
         {kind==='SECTOR'&&sketch?<div className="legend-sub-rows"><span className="legend-row"><SketchOutlineSymbol color={color}/><span>{t(SKETCH_OUTLINE_LABEL)}<LegendHelp label={t(SKETCH_OUTLINE_LABEL)}>{t(SKETCH_OUTLINE_HELP)}</LegendHelp></span></span></div>:null}
@@ -138,13 +137,20 @@ export function ContainerLegendHelp(){
   return <span className="legend-label-help">{t('Container marker behavior')}<LegendHelp label={t('Container marker behavior')}>{t(CONTAINER_LEGEND_HELP)}</LegendHelp></span>;
 }
 
-function LeadLegendBody(){
+type DiscoveryMarker=typeof markers.leads[number]|typeof markers.search[number];
+function DiscoveryRows({keys}:{keys:readonly DiscoveryMarker[]}){
   const {t}=useExplorerLanguage();
-  return <>{leadKeys.map(key=><span className="legend-row" key={key}>
+  return <>{keys.map(key=><span className="legend-row" key={key}>
     <PlaceArtworkSymbol artwork={key} size={32}/>
-    <span>{t(key==='LEAD'?'Lead or mixed group':leadArt[key].label)}</span>
+    <span>{t(markerRegistry[key].label)}</span>
   </span>)}</>;
 }
 export function leadLegendGroup():LegendGroup{
-  return {key:'leads',title:'Leads',help:'An amber question mark identifies a lead. A number counts nearby leads. Groups of different kinds show the question mark alone with the count.',body:<LeadLegendBody/>};
+  return {key:'leads',title:'Leads',help:'An amber question mark identifies a lead. A number counts nearby leads. Groups of different kinds show the question mark alone with the count.',body:<DiscoveryRows keys={markers.leads}/>};
+}
+export function discoveryLegendGroups():LegendGroup[]{
+  const groups:LegendGroup[]=[];
+  if(markers.leads.length)groups.push(leadLegendGroup());
+  if(markers.search.length)groups.push({key:'search',title:'Search areas',body:<DiscoveryRows keys={markers.search}/>});
+  return groups;
 }

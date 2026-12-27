@@ -1,6 +1,6 @@
 import { mapSourceFeatures } from '@topomare/rockexplorer/map/source-data'
 import {PinLayout,reservePlace,hitsPin,discoveryFootprint} from '@topomare/rockexplorer/map/marker-layout'
-import {leadKeys,leadGroupKey,leadKey,type LeadArtwork} from '@topomare/rockexplorer/map/lead-artwork'
+import {leadGroupKey,leadKey,type LeadArtwork} from '@topomare/rockexplorer/map/lead-artwork'
 import {ObjectIcon} from '@topomare/rockexplorer/ObjectIcon'
 // Exploration on the shared map: the search areas people created and the leads, for people who work in RockDev.
 // The shared renderer leaves both to the application, so they are drawn here, over the same map, with the shared
@@ -13,7 +13,7 @@ import type { Context } from '@rock/contract'
 import { installMarkerImages } from '@topomare/rockexplorer/map/demand-images'
 import { discoveryMarkerImage, discoveryMarkerImageId } from '@topomare/rockexplorer/map/discovery-marker'
 import { MAP_FONT } from '@topomare/rockexplorer/map/map-annotations'
-import { MARKER_IMAGE_CSS_PIXELS, loadPlaceArtwork, markerDisplaySize, type PlaceArtworkKey } from '@topomare/rockexplorer/map/place-artwork'
+import { MARKER_IMAGE_CSS_PIXELS, searchArtwork, loadPlaceArtwork, markerDisplaySize, type PlaceArtworkKey } from '@topomare/rockexplorer/map/place-artwork'
 import { discoveryNodes, type DiscoveryNode, type DiscoveryItem } from '@topomare/rockexplorer/map/marker-collapse'
 import { compactCount, groupImageFactory, discoveryGroupImageId } from '@topomare/rockexplorer/map/group-artwork'
 import { containerCamera, type ContainerScreen } from '@topomare/rockexplorer/map/container-zoom'
@@ -21,7 +21,7 @@ import { mapContainerScreen } from '@topomare/rockexplorer/map/selection-camera'
 import { useAdministrativePlaces } from '@topomare/rockexplorer/map/administrative-places'
 import type { AdministrativeAssignment } from '@topomare/rockexplorer/map/administrative-areas'
 import { groupIconSize, markerIconSize, markerScale } from '@topomare/rockexplorer/map/place-layers'
-import { mapMarkerImageId, markerImage } from '@topomare/rockexplorer/map/presentation-registry'
+import { markers, mapMarkerImageId, markerImage } from '@topomare/rockexplorer/map/presentation-registry'
 import { useRead } from './records'
 
 export type LeadSort = 'DEFAULT' | 'CONFIDENCE' | 'DISTANCE' | 'HEIGHT' | 'AREA' | 'POTENTIAL' | 'ACCESSIBILITY' | 'UNCERTAINTY' | 'NEWEST'
@@ -145,7 +145,6 @@ export interface LeadSummary {
 export function leadArtwork(lead: Pick<LeadSummary, 'target' | 'scope' | 'areaType'>): LeadArtwork {
   return leadKey(lead.target,lead.scope === 'AREA' ? lead.areaType ?? 'UNCLASSIFIED' : null)
 }
-const searchArtwork = (area: Pick<SearchArea, 'target'>) => area.target === 'CLIFF' ? 'CLIFF_SEARCH_AREA' as const : 'BOULDER_SEARCH_AREA' as const
 const LEAD_GROUPS = 'rx-lead-groups', LEADS = 'rx-leads', LEAD_SHAPES = 'rx-lead-shapes', AREAS = 'rx-search-areas', AREA_GROUPS = 'rx-search-area-groups', AREA_SHAPES = 'rx-search-area-shapes', SEARCHED = 'rx-searched', DATA = 'rx-data-coverage', CELLS = 'rx-processing'
 const amber = '#e8930c', grey = '#737373', slate = '#334155', green = '#2f855a', blue = '#2b6cb0', teal = '#0f766e', red = '#b42318'
 const flag = (name: string) => ['==', ['get', name], true] as unknown as boolean
@@ -153,9 +152,9 @@ const flag = (name: string) => ['==', ['get', name], true] as unknown as boolean
 function addLayers(map: LibreMap) {
   if (map.getSource(LEADS)) return
   const factories = new Map<string, () => ImageData>()
-  for (const artwork of leadKeys) for (const status of ['UNREVIEWED', 'BUSTED'] as const)
+  for (const artwork of markers.leads) for (const status of ['UNREVIEWED', 'BUSTED'] as const)
     factories.set(discoveryMarkerImageId(artwork, status), () => discoveryMarkerImage(artwork, status))
-  for (const artwork of ['BOULDER_SEARCH_AREA', 'CLIFF_SEARCH_AREA'] as const) for (const stage of ['DEVELOPMENT_STARTED', 'BUSTED'] as const)
+  for (const artwork of markers.search) for (const stage of ['DEVELOPMENT_STARTED', 'BUSTED'] as const)
     factories.set(mapMarkerImageId(artwork, stage), () => markerImage(artwork, stage))
   installMarkerImages(map, factories)
   void loadPlaceArtwork().then(() => { if (map.getStyle()) installMarkerImages(map, factories, true) }, () => undefined)
@@ -237,7 +236,7 @@ export function searchAreaMarkers(areas: readonly SearchArea[], selected: string
   const byId = new Map(areas.map(area => [area.id, area]))
   const single = (area: SearchArea, at: [number, number]) => ({ type: 'Feature' as const, geometry: { type: 'Point' as const, coordinates: at },
     properties: { offset:[0,0], id: area.id, name: area.name, target:area.target, busted: area.state === 'BUSTED', selected: area.id === selected,
-      image: mapMarkerImageId(searchArtwork(area), area.state === 'BUSTED' ? 'BUSTED' : 'DEVELOPMENT_STARTED') } })
+      image: mapMarkerImageId(searchArtwork(area.target), area.state === 'BUSTED' ? 'BUSTED' : 'DEVELOPMENT_STARTED') } })
   const singles: ReturnType<typeof single>[] = [], items: DiscoveryItem[] = []
   for (const area of areas) {
     const at = anchor(area)

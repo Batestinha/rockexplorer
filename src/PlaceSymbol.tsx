@@ -4,7 +4,7 @@ import {hierarchyArt} from './map/pictograms.js';
 import type {PlaceKind,PlaceLifecycle} from './map/vocabulary.js';
 import {PlaceArtworkSymbol} from './PlaceArtworkSymbol.js';
 import {LEGEND_SYMBOL_SIZE,parkingPinPresentation,placeArtwork,sketchPresentation,veryRoughPresentation} from './map/place-artwork.js';
-import {containerBadge,lifecyclePresentation} from './map/presentation-registry.js';
+import {isContainerKind,containerBadge,lifecyclePresentation} from './map/presentation-registry.js';
 
 /** Legend rows pass badge={false} so Sector, Area and Region stay plain pictograms. Map markers still pass a lifecycle.
  * Search areas never carry a lifecycle badge; a busted one keeps its artwork, crossed out. */
@@ -13,7 +13,7 @@ export function PlaceSymbol({kind,lifecycle,prospect,sketch,protectionStyle,faci
   const stage=lifecycle&&kind!=='CLIMBING_FACILITY'?lifecyclePresentation[lifecycle]??lifecyclePresentation.DEVELOPMENT_STARTED:undefined, artwork=placeArtwork({kind,prospect,sketch,protectionStyle,facility});
   const stageBadge=badge&&stage&&kind!=='SEARCH_AREA'?{color:stage.color,glyph:stage.glyph,ink:'#ffffff'}:undefined;
   if(artwork)return <PlaceArtworkSymbol artwork={artwork} badge={stageBadge} size={size} searchState={kind==='SEARCH_AREA'&&lifecycle==='BUSTED'?'SEARCHED':'OPEN'}/>;
-  const art=hierarchyArt[kind==='REGION'||kind==='AREA'||kind==='SECTOR'?kind:'PLACE'];
+  const art=hierarchyArt[isContainerKind(kind)?kind:'PLACE'];
   const side=stageBadge?size*1.3:size;
   return <svg aria-hidden="true" width={side} height={side} viewBox={stageBadge?"-12 0 52 52":"0 0 40 40"} data-container={kind}>
     <defs><clipPath id={id}><circle cx="20" cy="20" r={rockFace.radius}/></clipPath></defs>

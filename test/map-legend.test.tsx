@@ -2,16 +2,40 @@ import {renderToStaticMarkup} from 'react-dom/server';
 import {describe,it,expect,vi} from 'vitest';
 import {SectorAccessLegend,LegendToggleRow,MapLegend,type ExplorerLegendContent} from '../src/MapLegend.js';
 import {MapLayers} from '../src/MapLayers.js';
-import {leadLegendGroup,explorerLegendContent,placesLegendGroup,SKETCH_OUTLINE_LABEL,SKETCH_RING_LABEL} from '../src/legend-content.js';
+import {discoveryLegendGroups,leadLegendGroup,explorerLegendContent,placesLegendGroup,SKETCH_OUTLINE_LABEL,SKETCH_RING_LABEL} from '../src/legend-content.js';
 import {ExplorerProvider} from '../src/ExplorerProvider.js';
+import {indexMarkers,markerRegistry,mapMarkerKinds,markers} from '../src/map/presentation-registry.js';
+import {leadKeys} from '../src/map/lead-artwork.js';
 import {parkingPinPresentation} from '../src/map/place-artwork.js';
 const content:ExplorerLegendContent={approaches:false,osmTrails:false,rockdevTrails:false,roads:true,viaFerratas:false,officialRoutes:false,outdoor:true,pois:true,rasters:[]};
 const legend=(change:Partial<ExplorerLegendContent>={})=>renderToStaticMarkup(<MapLegend open onOpenChange={()=>{}} content={{...content,...change}}/>);
 describe('map legend',()=>{
+ it('indexes additions and removals from the definitions alone',()=>{
+  const base={ROCK:{role:'PLACE',label:'Rock'},OLD:{role:'PLACE',label:'Alias',legend:false}} as const;
+  const before=indexMarkers(base);
+  const added=indexMarkers({...base,NEW:{role:'PLACE',label:'New rock'},LENS:{role:'SEARCH',label:'New lens'}});
+  expect(before.keys).toEqual(['ROCK','OLD']);
+  expect(before.places).toEqual(['ROCK']);
+  expect(added.keys).toEqual(['ROCK','OLD','NEW','LENS']);
+  expect(added.places).toEqual(['ROCK','NEW']);
+  expect(added.search).toEqual(['LENS']);
+  const removed=indexMarkers({OLD:base.OLD});
+  expect(removed.keys).not.toContain('ROCK');
+  expect(removed.places).toEqual([]);
+ });
+ it('renders exactly one row per public marker, using its registered label and artwork',()=>{
+  const html=legend(explorerLegendContent({...content,places:{sketch:false},groups:discoveryLegendGroups()}));
+  expect(mapMarkerKinds).toEqual(Object.keys(markerRegistry));
+  expect(markers.leads).toEqual(leadKeys);
+  const ids=[...html.matchAll(/data-(?:artwork|container)="([^"]+)"/g)].map(match=>match[1]);
+  const listed=mapMarkerKinds.filter(key=>!('legend' in markerRegistry[key] && markerRegistry[key].legend===false));
+  expect(ids.sort()).toEqual([...listed].sort());
+  for(const key of listed)expect(html).toContain('>'+markerRegistry[key].label+'<');
+ });
  it('explains uniform and mixed leads independently of disciplines',()=>{
   const group=leadLegendGroup();
   const body=renderToStaticMarkup(<>{group.body}</>);
-  expect(body.match(/data-role="OPPORTUNITY"/g)).toHaveLength(7);
+  expect(body.match(/data-role="OPPORTUNITY"/g)).toHaveLength(leadKeys.length);
   expect(body).toContain('Lead or mixed group');
   expect(group.help).toContain('different kinds');
   expect(body).not.toContain('data-discipline-icon');

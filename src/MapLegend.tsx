@@ -2,10 +2,10 @@ import { Accordion, BodyParagraph, BodyText, Switch } from "@topomare/ui";
 import {LegendHelp} from './LegendHelp.js';
 import {ExplorerDisclosure} from './ExplorerDisclosure.js';
 
-import {useState,type ReactNode} from 'react';
+import {Fragment,useState,type ReactNode} from 'react';
 import {OSM_ROAD_CASING} from './map/osm-roads.js';
 import {OUTDOOR_ROAD_COLORS,OUTDOOR_DIFFICULTIES,OUTDOOR_LANDSCAPES,OUTDOOR_NEUTRAL,OUTDOOR_VIA_FERRATA,OUTDOOR_VISIBILITY,OUTDOOR_OFFICIAL_ROUTE,OUTDOOR_WAY_COLORS} from './map/vocabulary.js';
-import {trailPresentation} from './map/presentation-registry.js';
+import {markerRegistry,markers,trailPresentation} from './map/presentation-registry.js';
 import {useExplorerLanguage} from './ExplorerProvider.js';
 import {ParkingPinSymbol} from './PlaceSymbol.js';
 import {OUTDOOR_LINE_HALO,OUTDOOR_SURFACE_DASH,OUTDOOR_WATER,OUTDOOR_AUTHORED_DASH} from './map/vocabulary.js';
@@ -62,7 +62,8 @@ export function SectorAccessLegend({parking=true,approaches=true,parkingToggle,a
   const {t}=useExplorerLanguage();
   const row=(symbol:ReactNode,label:string,toggle?:LegendToggle)=>toggle?<LegendToggleRow symbol={symbol} label={t(label)} {...toggle}/>:<span className="legend-row">{symbol}<span>{t(label)}</span></span>;
   return <div className="legend-sector-access" role="group" aria-label={t('Sector access')}>
-    {parking||parkingToggle?row(<ParkingPinSymbol size={32}/>,'Parking',parkingToggle):null}
+    {(parking||parkingToggle)&&markers.access.map(key=>
+      <Fragment key={key}>{row(<ParkingPinSymbol size={32}/>,markerRegistry[key].label,parkingToggle)}</Fragment>)}
     {approaches||approachesToggle?<>
       {row(approachLine(),'Approach path · Rockdev',approachesToggle)}
       {row(approachLine(true),'Preferred approach')}

@@ -1,18 +1,18 @@
 // SVG and canvas render the same shapes in a 40-unit square.
 type Layer = readonly [color:string,path:string]
-type Pictogram = {background:string;layers:readonly Layer[]}
+type Pictogram = {role:'PLACE';label:string;badge:string;legend?:false;order:number;background:string;layers:readonly Layer[]}
 // Outlined R, A and S keep their weight and spacing independent of system fonts.
 export const hierarchyArt = {
-  REGION: {background:'#213f59',layers:[
+  REGION: {role:'PLACE',label:'Region',badge:'R',order:6,background:'#213f59',layers:[
     ['white','M13 10H21Q28 10 28 16Q28 20 24 22L29 30H23L19 23H18V30H13Z M18 14V19H20Q23 19 23 16Q23 14 20 14Z']
   ]},
-  AREA: {background:'#145747',layers:[
+  AREA: {role:'PLACE',label:'Area',badge:'A',order:5,background:'#145747',layers:[
     ['white','M9 30 16.8 10H23L31 30H25.4L24 26H16L14.6 30Z M17.2 22H22.8L20 14Z']
   ]},
-  SECTOR: {background:'#844029',layers:[
+  SECTOR: {role:'PLACE',label:'Sector',badge:'S',order:4,background:'#844029',layers:[
     ['white','M27 12 25 16C19 12 13 16 20 18Q29 19 28 25Q27 34 11 29L13 24C20 29 28 24 19 22Q9 20 13 13Q17 7 27 12Z']
   ]},
-  PLACE: {background:'#46586a',layers:[
+  PLACE: {role:'PLACE',label:'Place',badge:'P',order:7,legend:false,background:'#46586a',layers:[
     ['#fff','M20 9a8 8 0 0 1 8 8c0 5-8 13-8 13s-8-8-8-13a8 8 0 0 1 8-8Zm0 5a3 3 0 1 0 0 6 3 3 0 1 0 0-6Z']
   ]}
 } as const satisfies Record<string,Pictogram>
