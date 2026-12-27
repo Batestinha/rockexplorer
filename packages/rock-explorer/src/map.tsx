@@ -62,6 +62,15 @@ export default function ExplorerMap({ ctx, query, selected, active, choose, high
   const relief = layers.relief && overlays.some(s => s.kind === 'dem')
   const [picker, setPicker] = useState(false)
   const [map, setMap] = useState<LibreMap>()
+  // The renderer disposes its style when Explore is hidden. Wait for the next
+  // onReady before letting the marker and terrain layers use a map again.
+  useEffect(() => {
+    if (!map) return
+    const clear = () => setMap(current => current === map ? undefined : current)
+    if (!active) { clear(); return }
+    const removed = map.on('remove', clear)
+    return () => removed.unsubscribe()
+  }, [active, map])
   useEffect(() => { onMap?.(map); return () => onMap?.(undefined) }, [map, onMap])
   const [appearance, setAppearance] = useState(readAppearance)
   const [inspection, setInspection] = useState(false)
