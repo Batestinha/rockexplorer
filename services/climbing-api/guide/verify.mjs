@@ -9,33 +9,48 @@ const hash=x=>createHash('sha256').update(JSON.stringify(x)).digest('hex')
 const digest=/^[a-f0-9]{64}$/
 const point=p=>p?.type==='Point'&&p.coordinates?.length===2 &&
   p.coordinates.every((x,i)=>Number.isFinite(x)&&Math.abs(x)<=(i?90:180))
-const exact=(xs,ys)=>xs.length===ys.length && new Set(xs).size===xs.length && xs.every(x=>ys.includes(x))
+const exact=(xs,ys)=>xs.length===ys.length && new Set(xs).size===xs.length && new Set(ys).size===ys.length && xs.every(x=>ys.includes(x))
 function require(ok,msg){if(!ok)throw new Error(msg)}
 export function accessStatus(a){
-  if(!a?.evidenceIds?.length)return 'unresolved'
+  if(!Array.isArray(a?.evidenceIds)||!a.evidenceIds.length||!a.evidenceIds.every(x=>typeof x==='string'&&x.trim()))return 'unresolved'
   if(a.status==='not_applicable'||a.status==='undocumented')return a.reason?.trim()?a.status:'unresolved'
   if(!a.start?.trim()||!a.destination?.trim()||!a.directions?.trim()||a.restrictionsChecked!==true)
     return 'unresolved'
   if(a.status==='directions')return 'directions'
-  if(a.status!=='mapped'||!a.networkChecked||!a.ownerProof||!a.boundaryVerified||
-      !a.parkingVerified||!a.memberVisible||!Array.isArray(a.segments)||!a.segments.length)return 'unresolved'
+  if(a.status!=='mapped'||a.networkChecked!==true||!digest.test(a.ownerProof)||a.boundaryVerified!==true||
+      a.parkingVerified!==true||a.memberVisible!==true||!Array.isArray(a.segments)||!a.segments.length)return 'unresolved'
   let node=a.startId
-  const seen=new Set([node])
+  const seen=new Set([node]),visited=new Set()
   for(const s of a.segments){
-    if(!node||s.from!==node||!s.to||seen.has(s.to)||!s.verified||s.restricted||
+    if(!node||s.from!==node||!s.to||seen.has(s.to)||s.verified!==true||s.restricted!==false||
       !Array.isArray(s.points)||s.points.length<2||!s.points.every(point))return 'unresolved'
     if(JSON.stringify(s.points[0])!==JSON.stringify(a.nodes?.[s.from])||
        JSON.stringify(s.points.at(-1))!==JSON.stringify(a.nodes?.[s.to]))return 'unresolved'
+    for(const pt of s.points.slice(visited.size?1:0)){
+      const key=JSON.stringify(pt.coordinates)
+      if(visited.has(key))return 'unresolved'
+      visited.add(key)
+    }
     node=s.to
     seen.add(node)
   }
   return node===a.entranceId?'mapped':'unresolved'
 }
 
+function mapCheck(c,id){
+  try{
+    const list=new URL(c.url,'https://local/').searchParams
+    const map=new URL(c.urlMap,'https://local/').searchParams
+    return list.get('selected')===id&&map.get('view')==='map'&&
+      (map.get('selected')===id||map.get('guideMap')?.split('/')[0]===id)
+  }catch{return false}
+}
+
 export function verify(input){
   const {records,sectorId,member,receipt,expected,access=[]}=input
   require(receipt?.committed===true && receipt.ownerMutation && digest.test(receipt.hash) &&
     receipt.verified===records.length && input.mutation===receipt.ownerMutation,'unbound owner readback')
+  require(records.every(x=>Number.isSafeInteger(x.record?.revision)&&x.record.revision>0),'missing record revision')
   const rows=records.map(x=>x.record).filter(r=>r.stage!=='ARCHIVED')
   const byId=new Map(rows.map(r=>[r.id,r]))
   const sector=byId.get(sectorId)
@@ -53,7 +68,7 @@ export function verify(input){
   if(!member?.ok||!member.mobile||member.issues?.length||member.status?.length||!summary||
     !member.marked?.some(x=>x.width>=900)||!member.marked?.some(x=>x.width<=600))
     issue('context','member-probe-incomplete',sector,'RockExplorer','error')
-  if(!point(summary?.geometry)||!member?.checks?.some(c=>c.url?.includes(sectorId)&&c.urlMap?.includes('view=map')))
+  if(!point(summary?.geometry)||!member?.checks?.some(c=>mapCheck(c,sectorId)))
     issue('geography','sector-not-confirmed-on-map',sector,'RockExplorer')
   if(!member?.drilldown?.some(d=>d.id===sectorId&&d.desktop&&d.mobile))
     issue('geography','cluster-expansion-unchecked',sector,'RockExplorer')
@@ -67,13 +82,14 @@ export function verify(input){
     const rock=r.climb.rockId&&byId.get(r.climb.rockId)
     if(!rock||rock.parentId!==sectorId||r.parentId!==rock.id)issue('climbing','physical-parent-unconfirmed',r)
   }
+  const revisions=Object.fromEntries([sector,...rocks,...climbs].map(r=>[r.id,r.revision]))
   let maps=0
   for(const m of sector.media??[]){
     if(m.kind!=='SOURCE_MAP'||m.status!=='READY')continue
     maps++
     if(!member?.sheets?.some(s=>s[1]===m.sha256))issue('topography','guide-map-unconfirmed',sector,'RockExplorer')
   }
-  if(!maps&&expected?.maps!==0)issue('topography','check-guide-maps')
+  if(!Number.isInteger(expected?.maps)||maps!==expected.maps)issue('topography','check-guide-maps')
   const eligible=new Set()
   for(const r of [sector,...rocks]){
     if(r!==sector){
@@ -91,11 +107,21 @@ export function verify(input){
         issue('topography','photo-association-uncertain',r)
         continue
       }
+      if(!m.id?.startsWith('guide-photo:')&&!expected?.marked?.includes(m.sha256)){
+        issue('topography','markings-unconfirmed',r)
+        continue
+      }
       for(const id of assigned)linked.add(id)
-      if(!member?.marked?.some(x=>x.sha===m.sha256&&x.id===r.id))
+      const views=member?.marked?.filter(x=>x.sha===m.sha256&&x.id===r.id)??[]
+      const expectedRows=assigned.map(id=>{
+        const climb=byId.get(id)
+        return JSON.stringify([climb.printedLabel??'',climb.name])
+      })
+      const hasRows=x=>Array.isArray(x.rows)&&exact(expectedRows,x.rows.map(row=>JSON.stringify(row)))
+      if(!views.some(x=>x.width>=900&&hasRows(x))||!views.some(x=>x.width<=600&&hasRows(x)))
         issue('topography','photo-render-unconfirmed',r,'RockExplorer')
-      if(!m.id.startsWith('guide-photo:')&&!expected?.marked?.includes(m.sha256))continue
-      const key=hash([r.id,m.sha256,[...assigned].sort()])
+      const key=hash([sectorId,r.id,r.revision,m.sha256,m.assetId,[...assigned].sort().map(id=>[id,revisions[id]])])
+      if(eligible.has(key))continue
       eligible.add(key)
       const paired=(r.media??[]).some(t=>t.status==='READY'&&t.publication?.originalSha256===m.sha256&&
         exact(t.publication.routes.map(l=>l.climbId),assigned)&&t.publication.routes.every(l=>l.inkPixels>0&&l.labelDrawn))
@@ -104,12 +130,20 @@ export function verify(input){
   }
   for(const c of climbs)if(!linked.has(c.id)&&!expected?.unillustrated?.includes(c.id))
     issue('topography','no-confirmed-marked-photo',c)
-  const approaches=access.length?access.map(accessStatus):['unresolved']
+  const approaches=access.length?access.map(a=>{
+    const status=accessStatus(a)
+    if(status==='mapped'&&!member?.approaches?.some(probe=>probe.sectorId===sectorId&&
+      probe.proofSha256===a.ownerProof&&probe.desktop===true&&probe.mobile===true&&
+      probe.geometrySha256===hash(a.segments.map(s=>s.points.map(p=>p.coordinates)))))return 'unresolved'
+    if(status==='directions'&&!member?.directions?.some(probe=>probe.sectorId===sectorId&&
+      probe.text===a.directions&&probe.desktop===true&&probe.mobile===true))return 'unresolved'
+    return status
+  }):['unresolved']
   if(approaches.some(x=>x==='unresolved'||x==='undocumented'))issue('access','verify-access')
   const counts={climbs:climbs.length,rocks:rocks.length,positioned:positioned.length,maps,paired:linked.size,
     eligible:eligible.size,queued:tasks.length}
   return {contract:'rockexplorer.guide-verification.v1',sectorId,mutation:receipt.ownerMutation,
-    evidence:hash(input),counts,approaches,findings,tasks,verified:findings.length===0}
+    revisions,evidence:hash(input),counts,approaches,findings,tasks,verified:findings.length===0}
 }
 
 export function record(db,report){
@@ -125,9 +159,22 @@ export function record(db,report){
       db.exec('ROLLBACK')
       return false
     }
+    const prior=db.prepare('SELECT report FROM verification WHERE sector=? ORDER BY rowid DESC LIMIT 1').get(report.sectorId)
+    if(prior){
+      const previous=JSON.parse(prior.report)
+      for(const [id,n] of Object.entries(previous.revisions??{})){
+        require(!Object.hasOwn(report.revisions,id)||report.revisions[id]>=n,'stale readback')
+        if(!Object.hasOwn(report.revisions,id))
+          require(report.revisions[report.sectorId]>previous.revisions[report.sectorId],'missing child without new sector review')
+      }
+    }
     db.prepare('INSERT INTO verification VALUES(?,?,?,?,?)').run(report.evidence,report.sectorId,
       report.mutation,JSON.stringify(report),Date.now())
-    const queue=db.prepare("INSERT OR IGNORE INTO trace VALUES(?,?,?,'pending',?,NULL)")
+    const current=new Set(report.tasks.map(t=>t.key))
+    const supersede=db.prepare("UPDATE trace SET state='superseded' WHERE id=? AND state IN ('pending','review')")
+    for(const row of db.prepare("SELECT id FROM trace WHERE sector=? AND state IN ('pending','review')").all(report.sectorId))
+      if(!current.has(row.id))supersede.run(row.id)
+    const queue=db.prepare("INSERT INTO trace VALUES(?,?,?,'pending',?,NULL) ON CONFLICT(id) DO UPDATE SET state='pending',result=NULL,request=excluded.request WHERE trace.state='superseded'")
     for(const task of report.tasks)queue.run(task.key,report.sectorId,task.photo,JSON.stringify(task))
     const feedback=db.prepare('INSERT OR IGNORE INTO feedback VALUES(?,?,?,?)')
     for(const finding of report.findings)
