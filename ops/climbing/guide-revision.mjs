@@ -125,8 +125,9 @@ export function revise(graph,p,core){
       }else if(field==='spatial'){
         assert(p.plan.subject==='geography'&&['BOULDER','CLIFF'].includes(r.kind))
         assert(!r.spatial.point&&!r.spatial.footprint&&!r.spatial.measurement&&!r.spatial.evidenceIds.length)
-        const {point,uncertaintyMetres}=value
-        assert.deepEqual(value,{point,uncertaintyMetres})
+        const {point,uncertaintyMetres,sectorRevision}=value
+        assert(Number.isSafeInteger(sectorRevision)&&sector.revision===sectorRevision,"Sector changed")
+        assert.deepEqual(value,{point,uncertaintyMetres,sectorRevision})
         assert(Array.isArray(point)&&point.length===2&&point.every(Number.isFinite)&&Math.abs(point[0])<=180&&Math.abs(point[1])<=90)
         assert(Number.isFinite(uncertaintyMetres)&&uncertaintyMetres>0)
         patch={spatial:{...r.spatial,point:{type:'Point',coordinates:point},precision:'SKETCH',

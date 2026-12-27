@@ -96,3 +96,18 @@ test('written and withheld access are separate and cannot replace existing guida
   sector.record.description='Existing text'
   assert.throws(()=>apply(stop))
 })
+
+test('estimate checks the sector revision and preserves the sketch label',()=>{
+  const graph=sample(),target=graph.get(id)
+  Object.assign(target.record,{kind:'BOULDER',parentId:sectorId,climb:null,spatial:{point:null,evidenceIds:[]}})
+  const value={point:[1,2],uncertaintyMetres:12,sectorRevision:3}
+  const work={...p,plan:{...plan,subject:'geography'},edits:[{finding,assessment,field:'spatial',value}]}
+  const parent=graph.get(sectorId).record
+  assert.throws(()=>revise(graph,work,core))
+  parent.revision=3
+  const corrected=revise(graph,work,core).get(id).record
+  assert.equal(corrected.spatial.precision,'SKETCH')
+  assert.equal(corrected.spatial.horizontalUncertaintyMetres,12)
+  parent.revision=4
+  assert.throws(()=>revise(graph,work,core))
+})
