@@ -225,7 +225,7 @@
 .rx-scroll > .rx-hint { margin-block:0 10px; padding:0 4px; font-size:var(--ui-text-caption); color:var(--ui-dim-fg) }
 .rx-hint button { padding:0; border:0; background:none; font:inherit; color:var(--ui-accent-ink); text-decoration:underline }
 .rx-results .rx-group + .rx-group { margin-top:10px }
-.rx-map .rx-unknown-position{width:44px;height:44px;border:0;border-radius:50%;padding:0;background:center/100% 100% no-repeat;cursor:pointer;opacity:.86;outline:2px dashed #64748b;outline-offset:1px}
+.rx-map .rx-unknown-position{width:44px;height:44px;border:0;border-radius:50%;padding:0;background:center/100% 100% no-repeat;cursor:pointer;opacity:.86;outline:var(--unknown-position-ring);outline-offset:1px}
 .rx-map .rx-unknown-position:hover,.rx-map .rx-unknown-position:focus-visible{opacity:1;outline-color:#067960;z-index:5}
 .rx-map .rx-waiting-place{width:44px;height:44px;border:0;border-radius:50%;padding:0;background:center/100% 100% no-repeat;cursor:pointer;outline:2px solid #b45309;outline-offset:1px}
 .rx-map .rx-waiting-place::after{content:'↑';position:absolute;top:var(--pin-status-y);left:var(--pin-status-x);transform:translate(-50%,-50%);width:17px;height:17px;border-radius:50%;background:#b45309;color:#fff;font:bold 11px/17px system-ui;text-align:center;box-shadow:0 1px 2px #0006}
@@ -356,3 +356,6 @@
 .rx-rock-head > button:first-child:focus-visible { outline-offset:0 }
 .rx-inline .rock-grid { grid-template-columns:minmax(0,1fr) }
 .rx-map-wrap:has(~ .rx-pane[data-stop=full]:not([hidden])) { visibility:hidden }
+
+.rx-map{--unknown-position-ring:2px dashed #64748b}
+.rx-map .legend-unknown-position{width:24px;height:24px;border-radius:50%;outline:var(--unknown-position-ring)}

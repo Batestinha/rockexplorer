@@ -1,3 +1,4 @@
+import {legendMetadata} from './legend-layer.js';
 import type {ExpressionSpecification,Map as MapLibreMap} from 'maplibre-gl';
 import {ROCK_TYPE_LEAVES} from './rock-types.js';
 import {landOverlayDefinition} from './land-overlays.js';
@@ -133,6 +134,7 @@ export class NativeThematicLayers {
         // display release is immutable, and the API rechecks publication access.
         this.map.addSource(id,{type:'vector',tiles:[this.origin+this.tileUrl(item.layer)],minzoom:item.layer.key===OUTLINE_KEY?OUTLINE_MINIMUM_ZOOM:0,maxzoom:18});
       }
+      const metadata=legendMetadata({overlay:item.layer.id,key:item.layer.key,title:item.layer.title,color:item.layer.color});
       const selected=nativeThematicFilter(item),color=nativeThematicColor(item);
       const fill:ExpressionSpecification=['all',selected,['==',['geometry-type'],'Polygon'],['!=',['get','mixed'],true]];
       const mixed:ExpressionSpecification=['all',selected,['==',['geometry-type'],'Polygon'],['==',['get','mixed'],true]];
@@ -141,13 +143,13 @@ export class NativeThematicLayers {
       if(!this.map.getLayer(id+'-fill')){
         // Fill parts share quantized edges. Stroking/antialiasing each subdivided
         // polygon would expose processing cells and tile clipping rectangles.
-        this.map.addLayer({id:id+'-fill',type:'fill',source:id,'source-layer':'objects',filter:fill,
+        this.map.addLayer({id:id+'-fill',type:'fill',source:id,metadata,'source-layer':'objects',filter:fill,
           paint:{'fill-color':color,'fill-opacity':item.state.opacity,'fill-antialias':false}},before);
-        this.map.addLayer({id:id+'-mixed',type:'fill',source:id,'source-layer':'objects',filter:mixed,
+        this.map.addLayer({id:id+'-mixed',type:'fill',source:id,metadata,'source-layer':'objects',filter:mixed,
           paint:{'fill-pattern':['concat',patternPrefix,['get','rockTypeIds']],'fill-opacity':item.state.opacity,'fill-antialias':false}},before);
-        this.map.addLayer({id:id+'-line',type:'line',source:id,'source-layer':'objects',filter:line,
+        this.map.addLayer({id:id+'-line',type:'line',source:id,metadata,'source-layer':'objects',filter:line,
           paint:{'line-color':color,'line-width':1.5,'line-opacity':.85}},before);
-        this.map.addLayer({id:id+'-points',type:'circle',source:id,'source-layer':'objects',filter:points,
+        this.map.addLayer({id:id+'-points',type:'circle',source:id,metadata,'source-layer':'objects',filter:points,
           paint:{'circle-color':color,'circle-radius':5,'circle-stroke-color':'#ffffff','circle-stroke-width':1}},before);
       }else{
         for(const [suffix,filter] of [['-fill',fill],['-mixed',mixed],['-line',line],['-points',points]] as const)this.map.setFilter(id+suffix,filter);

@@ -1,4 +1,5 @@
-import {OUTDOOR_ROAD_COLORS,OUTDOOR_VISIBILITY,OUTDOOR_VIA_FERRATA,OUTDOOR_SURFACE_DASH,OUTDOOR_PAVED_SURFACES,OUTDOOR_UNPAVED_SURFACES,OUTDOOR_WAY_COLORS} from './vocabulary.js';
+import {localRoad,roadClasses} from './road-classes.js';
+import {OUTDOOR_VISIBILITY,OUTDOOR_VIA_FERRATA,OUTDOOR_SURFACE_DASH,OUTDOOR_PAVED_SURFACES,OUTDOOR_UNPAVED_SURFACES,OUTDOOR_WAY_COLORS} from './vocabulary.js';
 import type {ExpressionSpecification} from 'maplibre-gl';
 
 // Context and detailed OSM geometry use one scale, including at the edge of
@@ -9,8 +10,7 @@ export {mapWayWidth} from './primitives.js';
 export const mapRoadOpacity:ExpressionSpecification=['interpolate',['linear'],['zoom'],10,.55,13,1]
 
 export function mapRoadColor(highway:ExpressionSpecification):ExpressionSpecification {
-  return ['match',highway,...Object.entries(OUTDOOR_ROAD_COLORS).filter(([kind])=>kind!=='other')
-    .flatMap(([kind,color])=>[[kind,kind+'_link'],color]),OUTDOOR_ROAD_COLORS.other] as ExpressionSpecification;
+  return ['match',highway,...roadClasses.flatMap(road=>[[...road.highways],road.color]),localRoad.color] as ExpressionSpecification;
 }
 export function mapTrailWidth(scale=1):ExpressionSpecification {
   return ['interpolate',['linear'],['zoom'],10,1.8*scale,14,3*scale,18,4*scale];
