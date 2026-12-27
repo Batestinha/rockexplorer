@@ -1,0 +1,24 @@
+# Map markers and panel icons
+
+The central artwork identifies the object. Use R, A and S for a region, area and sector, the climbing wall for a gym, and the original simplified silhouettes for a boulder or a cliff. A search uses the lens. A lead uses an amber diamond. In panels use the same object artwork and use gear only beside an explicit discipline.
+
+## Badge positions
+
+The coordinates in `src/map/marker-badges.ts` are relative to the 40-unit artwork box. Each purpose owns one position. Leave unused positions empty. A new status should reuse its position and put extra detail in the record panel. Keep the centre, all ring segments and the marker's geographic anchor unchanged.
+
+| Position | Meaning | When to show it |
+| --- | --- | --- |
+| Upper right | Count | Groups only. Expand long counts outwards. Keep the exact count in the group data. |
+| Upper left | Record status | Pending upload or attention on a local record, an outdated-record clock on an existing place or parking pin, or a review mark on a reviewed lead. |
+| Lower left | Development stage | Individual outdoor places at zoom 13 and closer, and on selection. A group has no shared stage. |
+| Lower right | Explicit discipline | Reserved. On the map the proportional ring already supplies discipline information. |
+
+A plain lead needs no question mark. The strike on a busted lead or search is a state of the artwork. Unknown discipline data never implies a rock type. Aggregate the recorded mix for group rings.
+
+## Grouping and placement
+
+Resolve the hierarchy and filters first. Keep a selected marker separate. Regions group only with regions, areas with areas, and sectors with sectors. Physical rocks may group across boulders and cliffs. Gyms, search areas and leads each have their own groups. A place group counts immediate markers. A discovery group counts records represented by its members. Access markers stay with the open container.
+
+Use the same bounded neighbour search for each class. Recompute the split with the same rule used to form the group. When no zoom separates the members, open the chooser. A group keeps the common artwork, or a composite of both rock silhouettes for mixed rocks.
+
+Use `PinLayout` for face and badge clearance. Reserve selected places first, then individual places and groups. Discovery reads the committed place offsets and reserves its own selected pins before positioning other discovery labels. Use screen offsets for layout. Keep original coordinates for editing, expansion, and navigation. Exclude transparent sprite padding from taps. If no clear position fits within the search radius, retain the anchor so records remain reachable.

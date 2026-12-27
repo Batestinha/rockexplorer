@@ -15,13 +15,12 @@ export const cliffSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="40" heig
 <path fill="#255342" d="M18 9 22 1 26 9Z"/></svg>`
 
 // On a rock with a mix the discipline ring itself is the frame. Both
-// renderers draw at native scale and keep the lifecycle badge inside its inner edge.
+// renderers draw at native scale and keep the lifecycle badge outside the ring.
 export const rockFace = {
   radius: 16,
   background: '#f6f5eb',
   boulder: {x: 6, y: 9.9, width: 28, height: 20.2},
   disc: {x: 4, y: 4, width: 32, height: 32},
-  stage: {cx: 27.5, cy: 26.5, r: 4},
   ring: {radius: 17.45, width: 3.1}
 } as const
 

@@ -1,19 +1,19 @@
 const {test}=process.env.VITEST?await import('vitest'):await import('node:test')
 import assert from 'node:assert/strict'
-import {reserveLabel} from '../src/overview.ts'
+import {PinLayout} from '@topomare/rockexplorer/map/marker-layout'
 import {discoveryNodes} from '@topomare/rockexplorer/map/marker-collapse'
 
 test('overlapping discovery labels leave room for the place at the viewport edge',()=>{
   const place={x:15,y:60,radius:19}
-  const slots=[place]
+  const layout=new PinLayout(240,140)
+  layout.reserve(place,{size:38},0)
   for(const radius of [18,13,8]){
-    const [dx,dy]=reserveLabel(slots,{...place,radius},240,140)
+    const [dx,dy]=layout.reserve(place,{size:radius*2},48)
     assert.ok(place.x+dx>=radius&&place.y+dy>=radius)
     assert.ok(Math.hypot(dx,dy)>=place.radius+radius+4)
     assert.ok(Math.hypot(dx,dy)<=49)
   }
-  assert.deepEqual(slots[0],place)
-  assert.deepEqual(reserveLabel(slots,{x:200,y:90,radius:14},240,140),[0,0])
+  assert.deepEqual(layout.reserve({x:200,y:90},{size:28}),[0,0])
 })
 
 test('coastal chains have bounded groups, stable membership and all 500 leads exactly once',()=>{

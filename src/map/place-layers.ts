@@ -50,7 +50,7 @@ export function installPlaceImages(instance:MapLibreMap,replace=false){
 /** `unverifiedLabel`: the suffix of a label whose name is an unverified reading ("<name> · Unverified", translated by MapView). */
 export function installPlaceLayers(instance:MapLibreMap,data:GeoJSON.FeatureCollection,unverifiedLabel='Unverified'){
   const icons=groupIcons.get(instance)??new Set<string>();
-  // Group and container sprites are made on demand from their id (count, chip and discipline ring).
+  // Group and container sprites are made on demand from their id (face, count and discipline ring).
   for(const feature of data.features){const id=feature.properties?.iconId;if(typeof id==='string'&&groupImageFactory(id))icons.add(id);}
   groupIcons.set(instance,icons);
   installPlaceImages(instance);
@@ -59,7 +59,6 @@ export function installPlaceLayers(instance:MapLibreMap,data:GeoJSON.FeatureColl
   if(!instance.getSource('rockdev-places'))instance.addSource('rockdev-places',{type:'geojson',data,attribution:ADMINISTRATIVE_ATTRIBUTION});
   instance.addLayer({
     id:GYM_GROUP_MARKER_LAYER,type:'symbol',source:'rockdev-places',
-    // Gym summaries sit above the natural hierarchy at the same administrative label.
     filter:['==',['get','nodeKind'],'COUNT_GROUP'],
     layout:{'icon-image':['get','iconId'],'icon-size':groupIconSize,'icon-offset':['get','groupOffset'],'icon-allow-overlap':true,'icon-ignore-placement':true,'icon-rotation-alignment':'viewport'},
   });
@@ -78,7 +77,7 @@ export function installPlaceLayers(instance:MapLibreMap,data:GeoJSON.FeatureColl
     id: "rockdev-places", type: "symbol", source: "rockdev-places",
     filter: ["==", ["get", "nodeKind"], "PLACE"],
     layout: {
-      "icon-image": ["get", "iconId"], "icon-size": markerIconSize,
+      "icon-image": ["get", "iconId"], "icon-size": markerIconSize, "icon-offset": ["coalesce", ["get","groupOffset"], ["literal",[0,0]]],
       "icon-allow-overlap": true,
       "icon-ignore-placement": false,
       "icon-rotation-alignment": "viewport",
@@ -90,16 +89,16 @@ export function installPlaceLayers(instance:MapLibreMap,data:GeoJSON.FeatureColl
       ["case", ["boolean", ["get", "dimmed"], false], veryRoughPresentation.markerOpacity * 0.6, veryRoughPresentation.markerOpacity],
       ["boolean", ["get", "dimmed"], false], 0.45, ["boolean", ["get", "sketch"], false], 0.7, 1]] },
   });
-  // An obsolete record (awaiting an update from its producer) wears a grey clock badge on its upper right.
+  // An obsolete record (awaiting an update from its producer) wears a grey clock badge on its upper left.
   instance.addLayer({
     id: OBSOLETE_BADGE_LAYER, type: "symbol", source: "rockdev-places",
     filter: ["all", ["==", ["get", "nodeKind"], "PLACE"], ["==", ["get", "obsolete"], true]],
-    layout: { "icon-image": OBSOLETE_BADGE_IMAGE, "icon-size": markerIconSize, "icon-allow-overlap": true,
+    layout: { "icon-image": OBSOLETE_BADGE_IMAGE, "icon-size": markerIconSize, "icon-offset": ["coalesce", ["get","groupOffset"], ["literal",[0,0]]], "icon-allow-overlap": true,
       "icon-ignore-placement": true, "icon-rotation-alignment": "viewport" },
     paint: { "icon-opacity": ["case", ["boolean", ["get", "dimmed"], false], 0.5, 1] },
   });
   // A sketch-placed marker wears a grey ring just outside its icon: it is drawn where the guide's
-  // sketch puts it, not where it was found. The ring sits above the icon layer; the halo under it
+  // sketch puts it, not where it was found. The ring sits behind the badge layer; the halo under it
   // is hidden by the icon, so a stroke there would never show.
   instance.addLayer({
     id: "rockdev-place-sketch-ring", type: "circle", source: "rockdev-places",
@@ -111,7 +110,7 @@ export function installPlaceLayers(instance:MapLibreMap,data:GeoJSON.FeatureColl
       "circle-stroke-width": sketchPresentation.ringWidth,
       "circle-stroke-opacity": ["case", ["boolean", ["get", "dimmed"], false], 0.45, 0.95],
     },
-  });
+  },"rockdev-places");
   // A very rough sketch point (isVeryRough) also wears a dashed ring beyond the grey one: drawn inside its sector,
   // more than VERY_ROUGH_METRES from where it may be. MapLibre circles cannot dash, so the ring is an icon.
   instance.addLayer({
@@ -120,21 +119,21 @@ export function installPlaceLayers(instance:MapLibreMap,data:GeoJSON.FeatureColl
     layout: { "icon-image": VERY_ROUGH_RING_IMAGE, "icon-size": markerIconSize, "icon-allow-overlap": true,
       "icon-ignore-placement": true, "icon-rotation-alignment": "viewport" },
     paint: { "icon-opacity": ["case", ["boolean", ["get", "dimmed"], false], 0.45, 0.95] },
-  });
+  },"rockdev-places");
   // Container names (as the 3D renderers already show), placed under the marker and dropped where they would collide.
   const labels={type:"symbol" as const,source:"rockdev-places",
     layout: {
       "text-field": ["case", ["boolean", ["get", "unverified"], false], ["concat", ["get", "name"], " · ", unverifiedLabel], ["get", "name"]],
       "text-font": [MAP_FONT], "text-size": ["case", ["get", "selected"], 13, 12],
       // Below the artwork: discs reach 17 px under the point at 44 px, glyphs less.
-      "text-anchor": "top" as const, "text-offset": ["case",["get","veryRough"],["literal",[0,3.55]],["get","selected"],["literal",[0,2.85]],["literal",[0,2.1]]], "text-max-width": 10, "text-padding": 2,
+      "text-anchor": "top" as const, "text-offset": ["case",["get","veryRough"],["literal",[0,3.55]],["get","selected"],["literal",[0,3.55]],["literal",[0,3.05]]], "text-max-width": 10, "text-padding": 2,
       "symbol-sort-key": ["-", 0, ["get", "priority"]],
     },
     paint: { "text-color": "#102a43", "text-halo-color": "#ffffff", "text-halo-width": 1.5,
       "text-opacity": ["case", ["boolean", ["get", "dimmed"], false], 0.5, 1] },
   } as const;
   instance.addLayer({...labels,id:"rockdev-place-labels",
-    filter: ["all", ["==", ["get", "nodeKind"], "PLACE"], ["in", ["get", "kind"], ["literal", ["REGION", "AREA", "SECTOR", "SEARCH_AREA"]]]]} as never);
+    filter: ["all", ["!", ["boolean", ["get","shifted"],false]], ["==", ["get", "nodeKind"], "PLACE"], ["in", ["get", "kind"], ["literal", ["REGION", "AREA", "SECTOR", "SEARCH_AREA"]]]]} as never);
   instance.addLayer({...labels,id:"rockdev-boulder-labels",minzoom:MAP_BOULDER_LABEL_MINIMUM_ZOOM,
-    filter: ["all", ["==", ["get", "nodeKind"], "PLACE"], ["in", ["get","kind"], ["literal", ["BOULDER","CLIFF","CLIMBING_FACILITY"]]]]} as never);
+    filter: ["all", ["!", ["boolean", ["get","shifted"],false]], ["==", ["get", "nodeKind"], "PLACE"], ["in", ["get","kind"], ["literal", ["BOULDER","CLIFF","CLIMBING_FACILITY"]]]]} as never);
 }

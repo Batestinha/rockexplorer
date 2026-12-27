@@ -2,7 +2,6 @@ import {buildMapNodesV1,isGymGroup,mapNodeSelectionAncestors,type HierarchyPlace
 import {placeMarkerKey} from './presentation-registry.js';
 import {detailedImageId,groupImageId} from './group-artwork.js';
 import {disciplineMixes} from './discipline-mix.js';
-import {MARKER_IMAGE_CSS_PIXELS,markerDisplaySize} from './place-artwork.js';
 import {groupFace} from './marker-collapse.js';
 export function hierarchyFeatures<T extends HierarchyPlace&{lifecycle:string}>(places:T[],selectedPlaceId:string|undefined,zoom:number,appearance:(place:T,selected:boolean)=>{priority:number;color:string;iconId:string},selectedNodeKey?:string,viewport?:MapNodeViewportBoundsV1,selectedNodePlaceIds:readonly string[]=[],expansion?:MapHierarchyExpansion,options?:MapNodeOptionsV1):GeoJSON.FeatureCollection {
   const byId = new Map(places.map(place => [place.placeId, place]));
@@ -21,7 +20,7 @@ export function hierarchyFeatures<T extends HierarchyPlace&{lifecycle:string}>(p
   const insideSelection=(place:T)=>{for(let id:string|null|undefined=place.parentPlaceId,steps=0;id&&steps<16;id=byId.get(id)?.parentPlaceId,steps++)if(id===selectedPlaceId)return true;return false;};
   return {
     type: "FeatureCollection",
-    features: buildMapNodesV1(places, zoom,viewport,expansion,options).flatMap((node) => {
+    features: buildMapNodesV1(places, zoom,viewport,expansion,{...options,selectedId:selectedPlaceId??options?.selectedId}).flatMap((node) => {
       const place = node.kind === "PLACE" ? byId.get(node.placeId) : undefined;
       const named = place??(node.kind==='COUNT_GROUP'&&!node.area&&!isGymGroup(node)?
         byId.get(groupFace(node)?.placeId??''):undefined);
@@ -36,11 +35,9 @@ export function hierarchyFeatures<T extends HierarchyPlace&{lifecycle:string}>(p
           kind: place?.kind??(isGymGroup(node)?'CLIMBING_FACILITY':'GROUP'), state: place?.lifecycle,
           priority:place?(place.placeId===selectedPlaceId?1000:0)+(['REGION','AREA','SECTOR'].includes(place.kind)?10:0)+appearance(place,highlighted.has(place.placeId)).priority:0,
           color:place?appearance(place,false).color:"#315c3a",
-          // Only the administrative summary moves. The gym's real coordinates never change.
-          groupOffset:node.kind==='COUNT_GROUP'&&node.area&&isGymGroup(node)
-            ?[0,-40*MARKER_IMAGE_CSS_PIXELS/Math.max(40,markerDisplaySize(zoom))]:[0,0],
+          groupOffset:[0,0],
           iconId:place?iconOf(place):groupImageId(node,mixes),
-          selected:node.key===selectedNodeKey || (place && highlighted.has(place.placeId)) || node.children.some(child=>highlighted.has(child.placeId)),
+          selected:node.key===selectedNodeKey || Boolean(place && highlighted.has(place.placeId)) || node.children.some(child=>highlighted.has(child.placeId)),
           dimmed:Boolean(selectedPlaceId&&place&&!highlighted.has(place.placeId)&&!insideSelection(place)),
           sketch:Boolean(place?.sketch),
           veryRough:Boolean(place?.sketch&&place.veryRough),

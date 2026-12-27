@@ -17,12 +17,13 @@ describe('gym-only map groups',()=>{
   expect(buildMapNodesV1([...places].reverse(),11)).toEqual(buildMapNodesV1(places,11));
   expect(buildMapNodesV1([places[0]!],11)[0]).toMatchObject({kind:'PLACE',placeId:'a'});
  });
- it('keeps exact counts through connected overlaps, filters, and a closed parent',()=>{
+ it('bounds a chain of overlaps and keeps exact counts through, filters, and a closed parent',()=>{
   const gyms=[gym('a',-9),gym('b',-9.006),gym('c',-9.012)].map(p=>({...p,parentPlaceId:'region'}));
   const region={...gym('region',-9),kind:'REGION' as const,labelPoint:{coordinates:[-9,38] as [number,number]}};
   // A gym stays apart from the natural hierarchy in the shared collision pass (its family table).
   const nodes=buildMapNodesV1([region,...gyms],12);
-  expect(nodes.find(isGymGroup)).toMatchObject({immediateMemberCount:3,underlyingPlaceCount:3});
+  expect(nodes.find(isGymGroup)).toMatchObject({immediateMemberCount:2,underlyingPlaceCount:2});
+  expect(nodes.filter(n=>n.kind==='PLACE'&&n.placeId!=='region')).toHaveLength(1);
   expect(nodes.find(node=>node.kind==='PLACE'&&node.placeId==='region')).toMatchObject({underlyingPlaceCount:1});
   expect(buildMapNodesV1([gyms[0]!,gyms[2]!],12).every(node=>node.kind==='PLACE')).toBe(true);
  });

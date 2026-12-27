@@ -1,13 +1,14 @@
+import {positionStatus} from '@topomare/rockexplorer/map/marker-badges'
 import {useEffect,useState} from 'react'
 import {Marker,type Map as LibreMap} from 'maplibre-gl'
 import type {Context,WaitingPlace} from '@rock/contract'
-import {collisionPartitions} from '@topomare/rockexplorer/map/marker-collapse'
-import {groupMarkerImage} from '@topomare/rockexplorer/map/group-artwork'
+import {clusterClass,collisionPartitions} from '@topomare/rockexplorer/map/marker-collapse'
+import {compactCount,groupArtwork,groupMarkerImage} from '@topomare/rockexplorer/map/group-artwork'
 import {containerMarkerImage,mapMarkerImageId,markerImage,placeMarkerKey} from '@topomare/rockexplorer/map/presentation-registry'
 import {markerDetail} from '@topomare/rockexplorer/map/marker-sizes'
 import {markerDisplaySize,loadPlaceArtwork} from '@topomare/rockexplorer/map/place-artwork'
 import {pinGroups} from './positions'
-import {picture} from './pin-pictures'
+import {picture,paintPin,localLayout} from './pin-pictures'
 
 /**
  * New places a person saved on this device that the service does not hold yet: drawn where they were put, with the
@@ -16,7 +17,7 @@ import {picture} from './pin-pictures'
  */
 const STAGE='DEVELOPMENT_STARTED',none={BOULDERING:0,SPORT:0,TRAD:0,UNKNOWN:0}
 type Pin=WaitingPlace&{display:[number,number]}
-function placePicture(place:WaitingPlace,zoom:number):{id:string;url:string}{
+function placePicture(place:WaitingPlace,zoom:number){
   const detail=markerDetail(zoom)
   if(place.kind==='REGION'||place.kind==='AREA'||place.kind==='SECTOR'){
     const kind=place.kind,id='rx-waiting:'+kind
@@ -48,18 +49,22 @@ export function WaitingPlaces({ctx,map,active}:{ctx:Context;map:LibreMap|null;ac
       clear()
       const zoom=map.getZoom(),view=map.getBounds(),limit=map.getMaxZoom()
       const pins:Pin[]=places.map(place=>({...place,display:place.point}))
-      for(const group of pinGroups(pins,zoom,collisionPartitions,Math.floor(limit))){
+      const layout=localLayout(map)
+      for(const group of pinGroups(pins,zoom,collisionPartitions,Math.floor(limit),p=>clusterClass(p.kind))){
         if(!view.contains(group.point))continue
         const [pin]=group.pins,many=group.pins.length>1
         const el=document.createElement('button')
         el.type='button'
         el.className='rx-waiting-place'
-        const gyms=many&&group.pins.every(member=>member.kind==='CLIMBING_FACILITY')
-        const id='rx-waiting-group:'+(gyms?'gym:':'')+group.pins.length
-        const shown=many?{id,url:picture(id,()=>groupMarkerImage(group.pins.length,0,none,gyms))}
+        const face=groupArtwork(group.pins.map(p=>p.kind))
+        const id='rx-waiting-group:'+face+':'+group.pins.length
+        const shown=many?{id,url:picture(id,()=>groupMarkerImage(group.pins.length,0,none,face))}
           :placePicture(pin!,zoom)
-        el.style.backgroundImage='url('+shown.url+')'
-        el.style.backgroundSize=Math.max(many?40:0,markerDisplaySize(zoom))+'px'
+        const size=Math.max(40,markerDisplaySize(zoom))
+        positionStatus(el)
+        paintPin(el,shown.url,size)
+        const offset=layout.reserve(map.project(group.point),{size,radius:25,status:true,
+          development:!many&&zoom>=13,...(many?{count:compactCount(group.pins.length)}:{})},78)
         el.dataset.marker=shown.id
         el.dataset.kind=many?'GROUP':pin!.kind
         // Anything refused among them is what the person has to see first.
@@ -75,7 +80,7 @@ export function WaitingPlaces({ctx,map,active}:{ctx:Context;map:LibreMap|null;ac
             map.easeTo({center:group.point,zoom:Math.min(limit,Math.max(group.splitZoom,map.getZoom()+1))})
           else ctx.navigate('activity')
         }
-        markers.push(new Marker({element:el}).setLngLat(group.point).addTo(map))
+        markers.push(new Marker({element:el,offset}).setLngLat(group.point).addTo(map))
         if(markers.length>=100)break
       }
       const attention=markers.some(marker=>marker.getElement().dataset.state==='ATTENTION')

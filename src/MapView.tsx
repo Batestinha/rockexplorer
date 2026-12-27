@@ -1,3 +1,4 @@
+import {hitsPin,placeLayout} from './map/marker-layout.js';
 import { Alert, Button } from "@topomare/ui";
 import {markedMapName} from './UnverifiedPresentation.js';
 import {PASSAGE_KIND_LABELS} from "./ApproachPassages.js";
@@ -22,7 +23,7 @@ import {useExplorerLanguage} from './ExplorerProvider.js';
 import {useMapRenderer} from './map/use-map-renderer.js';
 import {installOutdoorImages} from './map/outdoor-map-style.js';
 import {installPoiIcons,MAP_FONT} from './map/map-annotations.js';
-import {installPlaceLayers} from './map/place-layers.js';
+import {installPlaceLayers,OBSOLETE_BADGE_LAYER} from './map/place-layers.js';
 import {geometryBounds,normalizeMapBounds} from './map/primitives.js';
 import {attachMapLibreLocation} from './map/maplibre-location-overlay.js';
 import {applyNavigationMap,followNavigationMap,overviewNavigationMap} from './map/navigation-map.js';
@@ -132,8 +133,8 @@ export function MapView(props:MapViewProps){
     const input=p.featuresAt??p.features,view=JSON.stringify([instance.getZoom(),b.getWest(),b.getSouth(),b.getEast(),b.getNorth(),viewport(instance).containerScreen]);
     if(placeData.current?.input!==input||placeData.current.camera!==view||placeData.current.selected!==p.selectedId){
       const data=p.featuresAt?.(instance.getZoom(),viewport(instance))??p.features;
-      placeData.current={input,camera:view,selected:p.selectedId,data:{...data,features:data.features.map(feature=>({...feature,properties:{...feature.properties,
-        selected:feature.properties?.selected===true||feature.properties?.id===p.selectedId}}))}};
+      placeData.current={input,camera:view,selected:p.selectedId,data:placeLayout(instance,{...data,features:data.features.map(feature=>({...feature,properties:{...feature.properties,
+        selected:feature.properties?.selected===true||(p.selectedId!=null&&feature.properties?.id===p.selectedId)}}))})};
     }
     // Obsolete records are drawn unless the person chose to hide them ("Show obsolete records" in the legend).
     const showObsolete=showObsoleteRecords();
@@ -173,12 +174,15 @@ export function MapView(props:MapViewProps){
       if(typeof fanned==='string'){p.onSelect(fanned);return true;}}
     if(!instance.getLayer('rockdev-places'))return false;
     let best:{id:string;priority:number}|undefined;
-    for(const hit of instance.queryRenderedFeatures(point,{layers:['rockdev-places']})){const id=hit.properties?.id,priority=Number(hit.properties?.priority??0);
+    const layers=['rockdev-places',OBSOLETE_BADGE_LAYER].filter(id=>instance.getLayer(id));
+    for(const hit of instance.queryRenderedFeatures(point,{layers})){
+      if(!hitsPin(instance,point,hit))continue;
+      const id=hit.properties?.id,priority=Number(hit.properties?.priority??0);
       if(typeof id==='string'&&(!best||priority>best.priority))best={id,priority};}
     if(!best)return false;
     const places=p.hierarchyPlaces??[],place=places.find(item=>item.placeId===best!.id);
     if(p.onNodeSelect&&place){
-      const nodes=buildMapNodesV1(places,instance.getZoom(),viewport(instance),p.hierarchyExpansion,p.hierarchyOptions);
+      const nodes=buildMapNodesV1(places,instance.getZoom(),viewport(instance),p.hierarchyExpansion,{...p.hierarchyOptions,selectedId:p.selectedId});
       const peers=p.selectionPeers?nodes.filter(node=>node.kind!=='PLACE'||places.some(other=>other.placeId===node.placeId&&p.selectionPeers!(place,other))):nodes;
       const node=nodes.find(item=>item.kind==='PLACE'&&item.placeId===best!.id),group=mapPlaceOverlapV1(peers,`place:${best.id}`,instance.getZoom(),places);
       if(group||node){p.onNodeSelect((group??node)!);return true;}
@@ -223,7 +227,7 @@ export function MapView(props:MapViewProps){
             if(p.onMapHits)p.onMapHits(collectMapHits(children,{coordinate:node.point,zoom:instance.getZoom()}));
             else setOverlap(children);
           }
-        },latest.current.hierarchyExpansion,latest.current.hierarchyOptions,latest.current.bottomInset))return;
+        },latest.current.hierarchyExpansion,{...latest.current.hierarchyOptions,selectedId:latest.current.selectedId},latest.current.bottomInset))return;
         if(latest.current.onMapHits){
           const features=instance.queryRenderedFeatures([[event.point.x-6,event.point.y-6],[event.point.x+6,event.point.y+6]]),hits:MapHit[]=[];
           for(const feature of features.slice(0,2000)){

@@ -1,5 +1,5 @@
 import { Fragment, useId, type ReactNode } from "react";
-import { LEGEND_SYMBOL_SIZE, OPPORTUNITY_BADGE, OPPORTUNITY_SCALE, SEARCH_LENS_COLOR, bustedStrike, lensArtBox, markerGeometry, markerOutlines, opportunityBadgeGeometry, placeArtworkPresentation,
+import { LEGEND_SYMBOL_SIZE, OPPORTUNITY_SCALE, SEARCH_LENS_COLOR, bustedStrike, lensArtBox, markerGeometry, markerOutlines, opportunityBadgeGeometry, placeArtworkPresentation,
   type PlaceArtworkKey, type SearchState, type StageBadge } from "./map/place-artwork.js";
 import {rockFace} from './map/rock-art.js'
 
@@ -18,7 +18,7 @@ function OutlineFilter({id,rings}:{id:string;rings:readonly {color:string;width:
 /**
  * DOM twin of placeMarkerImage: the same 40-unit geometry, centred on the point. Places show their artwork with a
  * white outline (or filling a disc) and a lifecycle badge; opportunities an amber diamond at
- * 75% and the Opportunities "?" badge; search areas a magnifying glass with what is searched for in its glass.
+ * 75%; search areas a magnifying glass with what is searched for in its glass.
  */
 export function PlaceArtworkSymbol({ artwork, ringedFace=false, badge, size = LEGEND_SYMBOL_SIZE, searchState = "OPEN", busted = false }: {
   artwork: PlaceArtworkKey; ringedFace?: boolean; badge?: StageBadge | undefined; size?: number; searchState?: SearchState; busted?: boolean;
@@ -30,8 +30,9 @@ export function PlaceArtworkSymbol({ artwork, ringedFace=false, badge, size = LE
     <line {...bustedStrike[role]} stroke={bustedStrike.edge} strokeWidth={bustedStrike.edgeWidth}/>
     <line {...bustedStrike[role]} stroke={bustedStrike.color} strokeWidth={bustedStrike.width}/>
   </g>;
+  const extra=badge&&presentation.role!=='SEARCH'?12:0;
   const svg = (children: ReactNode) => <svg className="discovery-candidate-symbol place-artwork-symbol" data-artwork={artwork} data-role={presentation.role}
-    data-busted={crossed || undefined} aria-hidden="true" width={size} height={size} viewBox="0 0 40 40">{children}</svg>;
+    data-busted={crossed || undefined} aria-hidden="true" width={size*(1+extra/40)} height={size*(1+extra/40)} viewBox={`${-extra} ${presentation.role==="OPPORTUNITY"?-extra:0} ${40+extra} ${40+extra}`}>{children}</svg>;
   if (presentation.role === "SEARCH") {
     const color = SEARCH_LENS_COLOR;
     return svg(<g data-search-state={crossed ? 'SEARCHED' : searchState}>
@@ -59,7 +60,7 @@ export function PlaceArtworkSymbol({ artwork, ringedFace=false, badge, size = LE
   if(opportunity)return svg(<>
     <image href={presentation.url} x={20*(1-OPPORTUNITY_SCALE)} y={20*(1-OPPORTUNITY_SCALE)}
       width={40*OPPORTUNITY_SCALE} height={40*OPPORTUNITY_SCALE}/>
-    <g data-badge="opportunity">{stage(opportunityBadgeGeometry,badge??OPPORTUNITY_BADGE)}</g>
+    {badge && <g data-badge="status">{stage(opportunityBadgeGeometry,badge)}</g>}
     {crossed ? strike('OPPORTUNITY') : null}
   </>);
   return svg(<>
@@ -75,6 +76,6 @@ export function PlaceArtworkSymbol({ artwork, ringedFace=false, badge, size = LE
       <circle cx={centre.cx} cy={centre.cy} r={disc.r - .9} fill="none" stroke={ring} strokeWidth="1.8"/>
     </> : <image href={presentation.url} x={centre.cx - glyph.width / 2} y={centre.cy - glyph.height / 2} width={glyph.width} height={glyph.height}
       preserveAspectRatio="xMidYMid meet" filter={`url(#${id}-outline)`}/>}
-    {badge && presentation.role === "PLACE" ? stage(ringedFace?rockFace.stage:b, badge) : null}
+    {badge && presentation.role === "PLACE" ? stage(b, badge) : null}
   </>);
 }

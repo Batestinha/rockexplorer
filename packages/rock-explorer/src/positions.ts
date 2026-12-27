@@ -106,7 +106,17 @@ export function displayPins(places:Place[]):DisplayPin[]{
 export const PIN_FOOTPRINT_PIXELS=48
 export type PinPartition=<T>(items:readonly T[],zoom:number,at:(item:T)=>{point:Point;footprint:number})=>T[][]
 export interface PinGroup<T extends {id:string;display:Point}=DisplayPin> {key:string;point:Point;pins:T[];splitZoom:number|null}
-export function pinGroups<T extends {id:string;display:Point}>(pins:readonly T[],zoom:number,partition:PinPartition,maximumZoom=22):PinGroup<T>[]{
+export function pinGroups<T extends {id:string;display:Point}>(pins:readonly T[],zoom:number,partition:PinPartition,maximumZoom=22,bucket?:(pin:T)=>string|null):PinGroup<T>[]{
+  if(bucket){
+    const classes=new Map<string,T[]>()
+    for(const pin of pins){
+      const key=bucket(pin)??pin.id
+      const list=classes.get(key)??[]
+      list.push(pin)
+      classes.set(key,list)
+    }
+    return [...classes.values()].flatMap(list=>pinGroups(list,zoom,partition,maximumZoom)).sort((a,b)=>a.key.localeCompare(b.key))
+  }
   const at=(pin:T)=>({point:pin.display,footprint:PIN_FOOTPRINT_PIXELS})
   return partition(pins,zoom,at).map(members=>{
     const sorted=[...members].sort((a,b)=>a.id<b.id?-1:a.id>b.id?1:0),first=sorted[0]!

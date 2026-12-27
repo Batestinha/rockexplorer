@@ -1,8 +1,8 @@
-import {badgedInitial,hierarchyArt,leadSvg,wallLayers} from '../src/map/pictograms.js';
+import {hierarchyArt,leadSvg,wallLayers} from '../src/map/pictograms.js';
 import {rockFace, boulderSvg, cliffSvg} from '../src/map/rock-art.js';
 import {DisciplineIcon} from '../src/DisciplineIcon.js';
 import {ObjectIcon} from '../src/ObjectIcon.js';
-import {leadBadge,detailedImageId} from '../src/map/group-artwork.js';
+import {leadGroup,detailedImageId} from '../src/map/group-artwork.js';
 import {LEGEND_SYMBOL_SIZE,markerDisplaySize} from '../src/map/place-artwork.js';
 import {describe,expect,it} from 'vitest';
 import {placeArtworkModule} from '../scripts/build-place-artwork.mjs';
@@ -42,14 +42,13 @@ describe('place artwork',()=>{
       }
     }
   });
-  it('makes room for the stage badge only on initialled markers that show it',()=>{
-    const {offsetX,offsetY,scale}=badgedInitial;
-    const move=`translate(${offsetX} ${offsetY}) scale(${scale})`;
+  it('keeps the original initial and places development outside the lower left',()=>{
     for(const kind of ['REGION','AREA','SECTOR'] as const){
-      expect(renderToStaticMarkup(<PlaceSymbol kind={kind} lifecycle="DEVELOPMENT_ADVANCED"/>)).toContain(move);
-      expect(renderToStaticMarkup(<PlaceSymbol kind={kind} lifecycle="DEVELOPMENT_ADVANCED" badge={false}/>)).not.toContain(move);
+      const html=renderToStaticMarkup(<PlaceSymbol kind={kind} lifecycle="DEVELOPMENT_ADVANCED"/>);
+      expect(html).not.toContain('transform=');
+      expect(html).toContain('cx="-2" cy="42"');
+      expect(renderToStaticMarkup(<PlaceSymbol kind={kind} lifecycle="DEVELOPMENT_ADVANCED" badge={false}/>)).not.toContain('<text');
     }
-    expect(renderToStaticMarkup(<PlaceSymbol kind="PLACE" lifecycle="DEVELOPMENT_ADVANCED"/>)).not.toContain(move);
   });
   it('keeps three bolted holds on the shared gym wall',()=>{
     expect(wallLayers.filter(([color])=>color==='#103447')).toHaveLength(3);
@@ -60,7 +59,7 @@ describe('place artwork',()=>{
     for(const key of targets){
       const html=renderToStaticMarkup(<ObjectIcon kind="LEAD" target={key==='MACHINE_BOULDER'?'BOULDER':key==='MACHINE_CLIFF'?'CLIFF':null} areaType={key.startsWith('MACHINE_')?null:key} busted mix={{BOULDERING:1,SPORT:0,TRAD:0,UNKNOWN:0}}/>);
       expect(html).toContain('data-artwork="'+key+'"');
-      expect(html).toContain('data-badge="opportunity"');
+      expect(html).not.toContain('data-badge=');
       expect(html).toContain('data-busted-strike="true"');
       expect(html).not.toContain('data-mix=');
     }
@@ -76,10 +75,11 @@ describe('place artwork',()=>{
       expect(html).toContain('data-role="SEARCH"');expect(html).not.toContain('<text');
     }
     expect(renderToStaticMarkup(<PlaceSymbol kind="SEARCH_AREA" lifecycle="BUSTED"/>)).toContain('data-search-state="SEARCHED"');
-    // Opportunities carry the Opportunities "?" badge (user, 2026-11-13), with or without a badge passed in.
     const opportunity=renderToStaticMarkup(<PlaceArtworkSymbol artwork="MACHINE_BOULDER"/>);
-    expect(opportunity).toContain('data-role="OPPORTUNITY"');expect(opportunity).toContain('data-badge="opportunity"');
-    expect(opportunity).toContain(`fill="${candidateStatusPresentation.UNREVIEWED.color}"`);expect(opportunity).toContain('>?</text>');
+    expect(opportunity).toContain('data-role="OPPORTUNITY"');expect(opportunity).not.toContain('data-badge=');
+    expect(opportunity).not.toContain('>?</text>');
+    const reviewed=renderToStaticMarkup(<PlaceArtworkSymbol artwork="MACHINE_BOULDER" badge={{glyph:'✓',color:'green',ink:'white'}}/>);
+    expect(reviewed).toContain('cx="-2" cy="-2"');
     expect(renderToStaticMarkup(<PlaceArtworkSymbol artwork="BOULDER_SEARCH_AREA"/>)).not.toContain('<text');
     expect(renderToStaticMarkup(<PlaceSymbol kind="BOULDER" lifecycle="DEVELOPMENT_STARTED"/>)).toContain('<text');
   });
@@ -107,7 +107,7 @@ describe('place artwork',()=>{
     expect(search).not.toContain('<image');expect(search).not.toContain('>?</text>');
     const opportunities=renderToStaticMarkup(<DiscoveryGroupSymbol family="OPPORTUNITY" label="86"/>);
     expect(opportunities).toContain('>86</text>');expect(opportunities).not.toContain('>?</text>');
-    expect(opportunities).toContain(leadBadge('86').diamond);
+    expect(opportunities).toContain(leadGroup.path);
   });
   it('shows the physical rock inside the discipline ring regardless of style',()=>{
     for(const style of ['SPORT','TRAD','MIXED']){

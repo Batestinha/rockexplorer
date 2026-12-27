@@ -19,7 +19,7 @@ export type LegendPlaceKind='BOULDER'|'CLIFF'|'CLIMBING_FACILITY'|'SECTOR'|'AREA
 export const LEGEND_PLACE_KINDS:readonly LegendPlaceKind[]=['BOULDER','CLIFF','CLIMBING_FACILITY','SECTOR','AREA','REGION'];
 export type LegendContainerKind=Exclude<LegendPlaceKind,'BOULDER'|'CLIMBING_FACILITY'>;
 export const LEGEND_PLACES_DESCRIPTION='Climbing gyms, natural climbing and the sectors, areas and regions that organise it.';
-export const LEGEND_LIFECYCLE_DESCRIPTION='Development badges apply to places and containers. The amber ? identifies an opportunity, not a development stage.';
+export const LEGEND_LIFECYCLE_DESCRIPTION='Counts appear at the upper right, development stages at the lower left and record status at the upper left. Colored rings show the discipline mix.';
 /** What the rings around groups, regions, areas and sectors mean (user, 2026-11-12). */
 export const DISCIPLINE_RING_DESCRIPTION='Each color shows a climbing discipline. Larger segments mean a greater share of the climbing at this place or in this group.';
 export const SKETCH_RING_LABEL="Sketch position · unverified";

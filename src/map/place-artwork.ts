@@ -1,3 +1,4 @@
+import {badgeSlots,withCorner} from './marker-badges.js';
 import type {AreaArtwork,CandidateMarkerPresentation,PlaceKind,SearchAreaPresentation} from './vocabulary.js';
 import {boulderSvg,rockFace} from './rock-art.js';
 import {parkingSvg} from './place-artwork-svg.js';
@@ -33,8 +34,7 @@ export const VERY_ROUGH_RING_IMAGE='rockexplorer-very-rough-ring';
 /**
  * What a marker says (user decisions 2026-11-12, plans/marker-language.md). One visual language for every family:
  * - PLACE: a confirmed place. Its full-colour artwork is the marker (no white plate), with a lifecycle badge.
- * - OPPORTUNITY: a suggestion from a machine or an import. An amber target diamond at 75% size, and the
- *   amber "?" Opportunities badge (user, 2026-11-13; it had no badge before). Never a magnifying glass.
+ * - OPPORTUNITY: a suggestion from a machine or an import. An amber target diamond at 75% size.
  * - SEARCH: a search area someone chose. A magnifying glass whose glass shows what is searched for (a boulder or
  *   a cliff), with no lifecycle badge.
  */
@@ -118,7 +118,7 @@ export function placeArtwork(place:{kind:PlaceKind;prospect?:SearchAreaPresentat
  * - lens: a search area's magnifying glass, its glass centred up-left so the handle reaches the corner.
  */
 export const markerGeometry={centre:{cx:20,cy:20},disc:{r:15},glyph:{width:36,height:26},halo:0.9,placeOutline:2.1,
-  badge:{cx:32.5,cy:30.5,r:5.5},lens:{cx:17,cy:17,r:12.5,glass:11.2,handle:[[25.6,25.6],[35.4,35.4]] as const}} as const;
+  badge:badgeSlots.development,lens:{cx:17,cy:17,r:12.5,glass:11.2,handle:[[25.6,25.6],[35.4,35.4]] as const}} as const;
 
 /** Where free-standing artwork of this aspect ratio sits in the glyph box (or a smaller box, for the lens). */
 export function artworkBox(width:number,height:number,box:{cx:number;cy:number;width:number;height:number}={...markerGeometry.centre,...markerGeometry.glyph}) {
@@ -156,10 +156,9 @@ export const LEGEND_SYMBOL_SIZE=44;
 export { MARKER_SIZE, markerDisplaySize } from './marker-sizes.js';
 
 export type StageBadge={color:string;glyph:string;ink:string};
-/** The Opportunities badge (user, 2026-11-13: opportunities carry the amber "?" of the legend, singly and in groups). */
+/** Legend key for the unreviewed state. The map uses the diamond alone. */
 export const OPPORTUNITY_BADGE:StageBadge={color:OPPORTUNITY_COLOR,glyph:'?',ink:leadPalette.ink};
-// The review badge sits on the shoulder of the diamond, clear of its target.
-export const opportunityBadgeGeometry={cx:29,cy:29,r:6} as const;
+export const opportunityBadgeGeometry=badgeSlots.status;
 export function drawStageBadge(context:CanvasRenderingContext2D,badge:StageBadge,at:{cx:number;cy:number;r:number}=markerGeometry.badge) {
   const {cx,cy,r}=at;
   context.save();context.shadowColor='transparent';
@@ -256,8 +255,8 @@ export function parkingMarkerImage():ImageData {
 }
 
 /**
- * Scaled bitmap of the 40-unit geometry, used by MapLibre, Google 3D and Cesium. Places carry their lifecycle badge and
- * opportunities the Opportunities "?" (user, 2026-11-13); search areas carry none. Busted leads keep their artwork, crossed out.
+ * Scaled bitmap of the 40-unit geometry, used by MapLibre, Google 3D and Cesium. Places carry their lifecycle badge outside the ring.
+ * Only reviewed opportunities have a status badge. Busted leads keep their artwork, crossed out.
  */
 export function placeMarkerImage(key:PlaceArtworkKey,badge?:StageBadge,searchState:SearchState='OPEN',busted=false,detail:MarkerDetail='full',ringedFace=false):ImageData {
   const context=markerCanvas(),presentation=placeArtworkPresentation[key],image=images.get(key),{centre,disc}=markerGeometry;
@@ -280,9 +279,9 @@ export function placeMarkerImage(key:PlaceArtworkKey,badge?:StageBadge,searchSta
   else if(image){const {width,height}=naturalSize(image);drawOutlinedArt(context,image,artworkBox(width,height),markerOutlines(key));}
   else{context.beginPath();context.arc(centre.cx,centre.cy,disc.r*0.6,0,Math.PI*2);context.strokeStyle=ring;context.lineWidth=2;context.stroke();}
   context.restore();
-  if(detail!=='identity'&&badge&&presentation.role==='PLACE'&&key!=='CLIMBING_FACILITY'&&!key.startsWith('GYM_'))drawStageBadge(context,badge,ringedFace?rockFace.stage:markerGeometry.badge);
-  // An opportunity always carries its badge: the Opportunities "?" unless its review status names another stage.
-  if(presentation.role==='OPPORTUNITY')drawStageBadge(context,badge??OPPORTUNITY_BADGE,opportunityBadgeGeometry);
   if(presentation.role==='OPPORTUNITY'&&busted)drawBustedStrike(context,'OPPORTUNITY');
-  return markerPixels(context);
+  const face=markerPixels(context);
+  if(!badge||detail==='identity'||key==='CLIMBING_FACILITY'||key.startsWith('GYM_'))return face;
+  const slot=presentation.role==='OPPORTUNITY'?badgeSlots.status:badgeSlots.development;
+  return withCorner(face,c=>drawStageBadge(c,badge,slot));
 }

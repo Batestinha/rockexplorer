@@ -14,7 +14,7 @@ import { ExplorerMap as CatalogMap, mapText, readAppearance, missingAncestorIds,
 import { label, useRead, type Item, type PageData } from './records'
 import { LayerDialog, type LayerSelection } from './layers'
 import { leadTitle } from './leads'
-import { type Choice, ExplorationControls, ExplorationLayers, explorationHit, openSearchAreaGroup } from './exploration'
+import { type Choice, explores, useExplorationSettings, ExplorationControls, ExplorationLayers, explorationHit, openSearchAreaGroup } from './exploration'
 import { available, overlayChoices, cameraScope, openingCamera, extent, extendMapStyle, tileChoices, type Manifest } from './cartography'
 
 const flagUrl=artworkUrl(flagSvg)
@@ -47,6 +47,8 @@ const empty: Item[] = []
 
 export default function ExplorerMap({ ctx, query, selected, active, choose, focus, onMap, pointConsumer, exploring = null }: MapProps) {
   const { t, navigate } = ctx
+  const settings=useExplorationSettings()
+  const discoveryOnly=explores(ctx)&&settings.focus==='discovery'&&!selected
   const manifest = useRead<Manifest & MapManifest>(ctx, '/v2/explorer/maps', { acrossRefresh: true })
   const sources = useMemo(() => manifest.data ? tileChoices(manifest.data) : [], [manifest.data])
   const options = useMemo(() => manifest.data ? overlayChoices(manifest.data) : [], [manifest.data])
@@ -199,11 +201,11 @@ export default function ExplorerMap({ ctx, query, selected, active, choose, focu
         </span>
       </button>)}</div>
     </DialogPanel>}
-    <DisplayPositions choose={setChoices} ctx={ctx} map={map??null} scope={scope+JSON.stringify([ctx.access.actions,ctx.access.development])} active={Boolean(active && catalog && !global && !manifest.data?.offlinePack)} hiddenKinds={appearance.hiddenKinds} hiddenStages={appearance.hiddenStages} />
+    <DisplayPositions choose={setChoices} ctx={ctx} map={map??null} scope={scope+JSON.stringify([ctx.access.actions,ctx.access.development])} active={Boolean(active && catalog && !discoveryOnly && !global && !manifest.data?.offlinePack)} hiddenKinds={appearance.hiddenKinds} hiddenStages={appearance.hiddenStages} />
     <WaitingPlaces ctx={ctx} map={map??null} active={Boolean(active && catalog)} />
     {catalog && tile ? <ExplorerProvider kitControls locale={ctx.lang} t={mapText}>
       <CatalogMap key={scope} active={active} accessActive={['PARKING','APPROACH'].includes(selected?.kind ?? '')} manifest={catalog} offline={Boolean(manifest.data?.offlinePack)}
-        items={markers} selected={(selected ?? null) as ExplorerItemV1 | null}
+        items={discoveryOnly?empty as ExplorerItemV1[]:markers} selected={(selected ?? null) as ExplorerItemV1 | null}
         selectionRevision={focus} onSelect={id => {
           const record = items.find(item => item.id === id)
           if (record) choose(record)

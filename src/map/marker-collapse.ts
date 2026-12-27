@@ -3,9 +3,16 @@ import type {HierarchyPlace,MapNodeV1} from './hierarchy.js';
 import {administrativeOpenZoom,countryOpenZoom,type AdministrativeAreaRef,type AdministrativeAssignment} from './administrative-areas.js';
 import {containerZoomSteps,type ContainerScreen} from './container-zoom.js';
 
-/** Families in the shared collapse pipeline. Named places and gyms retain their own groups; search areas and
- * opportunities each group only with their own family (user, 2026-11-13). Boulders never group inside an opened
- * sector; parking and access belong to the open container and never group. */
+// Families share rendering policy. Within PLACE each hierarchy level has
+// its own bucket. Only physical rocks can mix different artwork.
+export function clusterClass(kind:string){
+  switch(kind){
+    case 'REGION':case 'AREA':case 'SECTOR':case 'SEARCH_AREA':case 'CANDIDATE':return kind;
+    case 'BOULDER':case 'CLIFF':return 'ROCK';
+    case 'CLIMBING_FACILITY':return 'GYM';
+    default:return null;
+  }
+}
 export type MarkerFamily='PLACE'|'GYM'|'SEARCH_AREA'|'CANDIDATE';
 export const MARKER_FAMILIES:readonly MarkerFamily[]=['PLACE','GYM','SEARCH_AREA','CANDIDATE'];
 /** Ring colours of a group marker, matching the markers themselves: green places, teal gyms, slate search areas (the
@@ -18,20 +25,11 @@ export const MARKER_FOOTPRINT_PIXELS:Readonly<Record<MarkerFamily,number>>={PLAC
 const FACE_PRIORITY:Readonly<Record<MarkerFamily,number>>={PLACE:3,GYM:2,SEARCH_AREA:1,CANDIDATE:0};
 const MAX_ZOOM=22;
 
-/** Families that may share a group, as one table. Step 1 (2026-11-12): named places merge with each other
- * (decision 1) and gyms with gyms. A gym stays apart from the natural hierarchy (gyms release, 11-12).
- * User, 2026-11-13: search areas group only with search areas (boulder and cliff searches alike) and opportunities
- * only with opportunities, never with each other or with places; this replaces decision 2. They group in
- * discoveryNodes (same footprints, opening and split rule), so they stay out of this place pass. */
-const GROUPS_WITH:Readonly<Record<MarkerFamily,readonly MarkerFamily[]>>={PLACE:['PLACE'],GYM:['GYM'],SEARCH_AREA:['SEARCH_AREA'],CANDIDATE:['CANDIDATE']};
-export function groupsWith(a:MarkerFamily,b:MarkerFamily):boolean{return GROUPS_WITH[a].includes(b)&&GROUPS_WITH[b].includes(a);}
-
+export function groupsWith(a:MarkerFamily,b:MarkerFamily):boolean{return a===b;}
 export function markerFamily(kind:string):MarkerFamily|null{
-  if(kind==='REGION'||kind==='AREA'||kind==='SECTOR')return 'PLACE';
-  if(kind==='CLIMBING_FACILITY')return 'GYM';
-  if(kind==='SEARCH_AREA')return 'SEARCH_AREA';
-  if(kind==='CANDIDATE')return 'CANDIDATE';
-  return null;
+  const bucket=clusterClass(kind);
+  if(bucket==='REGION'||bucket==='AREA'||bucket==='SECTOR'||bucket==='ROCK')return 'PLACE';
+  return bucket;
 }
 
 type Point=[number,number];
@@ -40,27 +38,30 @@ function mercator(point:Point,zoom:number):Point{
   return [(point[0]+180)/360*size,(1-Math.log(Math.tan(lat)+1/Math.cos(lat))/Math.PI)/2*size];
 }
 
-/** Connected overlaps: union-find on a pixel grid, independent of feed order and across the date line. */
+// A marker may join a nearby seed, never a seed's neighbour. This bounds
+// the catchment even along a continuous line of rocks. World pixels make
+// the result independent of pan, and adjacent wrapped cells cover the date line.
 export function collisionPartitions<T>(items:readonly T[],zoom:number,at:(item:T)=>{point:Point;footprint:number},
   joins:(a:T,b:T)=>boolean=()=>true):T[][]{
-  const placed=items.map(item=>{const {point,footprint}=at(item);return {xy:mercator(point,zoom),footprint};});
-  const parents=items.map((_,i)=>i),cells=new Map<string,number[]>(),world=512*2**zoom;
-  const size=Math.max(1,...placed.map(p=>p.footprint));
-  const root=(i:number):number=>{while(parents[i]!==i){parents[i]=parents[parents[i]!]!;i=parents[i]!;}return i;};
-  for(let i=0;i<items.length;i++){
-    const [x,y]=placed[i]!.xy,row=Math.floor(y/size);
-    for(const wrapped of [x-world,x,x+world]){
+  const placed=items.map(item=>{const {point,footprint}=at(item);return {item,xy:mercator(point,zoom),footprint};});
+  const world=512*2**zoom,size=placed.reduce((m,p)=>Math.max(m,p.footprint),1);
+  type Seed=typeof placed[number]&{members:T[]};
+  const cells=new Map<string,Seed[]>(),groups:T[][]=[];
+  for(const p of placed.sort((a,b)=>a.xy[0]-b.xy[0]||a.xy[1]-b.xy[1])){
+    const [x,y]=p.xy,row=Math.floor(y/size);
+    let best:Seed|undefined,nearest=Infinity;
+    for(const wrapped of x<size?[x,x+world]:x>world-size?[x,x-world]:[x]){
       const column=Math.floor(wrapped/size);
-      for(let dx=-1;dx<=1;dx++)for(let dy=-1;dy<=1;dy++)for(const j of cells.get(`${column+dx}:${row+dy}`)??[]){
-        const other=placed[j]!,reach=(placed[i]!.footprint+other.footprint)/2,distance=Math.abs(x-other.xy[0]);
-        if(Math.min(distance,world-distance)<reach&&Math.abs(y-other.xy[1])<reach&&joins(items[i]!,items[j]!))parents[root(i)]=root(j);
+      for(let dx=-1;dx<=1;dx++)for(let dy=-1;dy<=1;dy++)for(const seed of cells.get(`${column+dx}:${row+dy}`)??[]){
+        const reach=(p.footprint+seed.footprint)/2,squared=(wrapped-seed.xy[0])**2+(y-seed.xy[1])**2;
+        if(squared<reach*reach&&squared<nearest&&joins(p.item,seed.item)){best=seed;nearest=squared;}
       }
     }
-    const key=`${Math.floor(x/size)}:${row}`,cell=cells.get(key)??[];cell.push(i);cells.set(key,cell);
+    if(best){best.members.push(p.item);continue;}
+    const key=`${Math.floor(x/size)}:${row}`,cell=cells.get(key)??[],members=[p.item];
+    cell.push({...p,members});cells.set(key,cell);groups.push(members);
   }
-  const groups=new Map<number,T[]>();
-  items.forEach((item,i)=>{const key=root(i),group=groups.get(key)??[];group.push(item);groups.set(key,group);});
-  return [...groups.values()];
+  return groups;
 }
 
 type Member={node:MapNodeV1&{kind:'PLACE'};place:HierarchyPlace;family:MarkerFamily};
@@ -77,7 +78,7 @@ export function collapseOverlappingNodes(nodes:readonly MapNodeV1[],places:Reado
   }
   if(members.length<2)return [...nodes];
   const level=Math.max(0,Math.min(MAX_ZOOM,zoom)),grouped=new Set<string>(),out:MapNodeV1[]=[];
-  const at=(z:number)=>(m:Member)=>({point:m.node.point,footprint:footprintAt(z)*(m.place.veryRough?1.52:m.place.sketch?1.12:1)}),joins=(a:Member,b:Member)=>groupsWith(a.family,b.family);
+  const at=(z:number)=>(m:Member)=>({point:m.node.point,footprint:footprintAt(z)*(m.place.veryRough?1.52:m.place.sketch?1.12:1)}),joins=(a:Member,b:Member)=>clusterClass(a.place.kind)===clusterClass(b.place.kind);
   for(const partition of collisionPartitions(members,level,at(level),joins)){
     if(partition.length<2)continue;
     partition.sort((a,b)=>a.node.key.localeCompare(b.node.key));
@@ -178,7 +179,7 @@ export function collapseAdministrativeAreas(nodes:readonly MapNodeV1[],places:Re
   for(const node of nodes){
     if(node.kind!=='PLACE')continue;
     const place=places.get(node.placeId);if(!place?.administrative)continue;
-    const family=markerFamily(place.kind)??(place.kind==='BOULDER'?'PLACE':null);
+    const family=markerFamily(place.kind);
     if(family&&ADMINISTRATIVE_FAMILIES.includes(family))members.push({node,place,family});
   }
   if(!members.length)return [...nodes];
@@ -186,7 +187,8 @@ export function collapseAdministrativeAreas(nodes:readonly MapNodeV1[],places:Re
   const areas=new Map<string,{area:AdministrativeAreaRef;members:Member[]}>();
   for(const member of members){
     const area=opening.collapsedInto(member.place.administrative);if(!area)continue;
-    const key=member.family==='GYM'?'gym:'+area.id:area.id;
+    const bucket=clusterClass(member.place.kind)!;
+    const key=bucket==='REGION'?area.id:bucket.toLowerCase()+':'+area.id;
     const entry=areas.get(key)??{area,members:[]};entry.members.push(member);areas.set(key,entry);
   }
   const grouped=new Set<string>(),out:MapNodeV1[]=[];
@@ -227,26 +229,6 @@ const DISCOVERY_SLOTS:Readonly<Record<DiscoveryFamily,number>>={SEARCH_AREA:-1,C
 /** A short stable key for a group of many members. */
 function digest(text:string):string{let a=0x811c9dc5,b=0x01000193;for(let i=0;i<text.length;i++){const c=text.charCodeAt(i);a=Math.imul(a^c,16777619);b=Math.imul(b^c,2246822519);}
   return (a>>>0).toString(36)+(b>>>0).toString(36);}
-// A chain of neighbouring leads must not swallow a whole coastline. Use
-// stable seeds, with a bounded catchment that tightens as we zoom in.
-function overviewPartitions(items:readonly DiscoveryItem[],zoom:number) {
-  const reach=40+Math.max(0,Math.min(1,(13-zoom)/3))*38
-  const world=512*2**zoom
-  const seeds:{x:number;y:number;items:DiscoveryItem[]}[]=[]
-  for(const item of [...items].sort((a,b)=>a.key.localeCompare(b.key))){
-    const [x,y]=mercator(item.point,zoom)
-    let nearest:typeof seeds[number]|undefined, best=reach**2
-    for(const seed of seeds){
-      const dx=Math.abs(seed.x-x)
-      const distance=Math.min(dx,world-dx)**2+(seed.y-y)**2
-      if(distance<best){nearest=seed;best=distance}
-    }
-    if(nearest)nearest.items.push(item)
-    else seeds.push({x,y,items:[item]})
-  }
-  return seeds.map(seed=>seed.items)
-}
-
 export function discoveryNodes(items:readonly DiscoveryItem[],zoom:number,options:{
   /** The filtered, capped lead feed on the overview map. */
   leadOverview?:boolean;
@@ -272,9 +254,11 @@ export function discoveryNodes(items:readonly DiscoveryItem[],zoom:number,option
     itemKeys:entry.items.map(item=>item.key).sort(),nextExpansionZoom:options.screen?opening.opensAt(entry.area):opensNode(opening.opensAt(entry.area),level),
     area:{id:entry.area.id,level:entry.area.level,name:entry.area.name}});}
 
-  const at=(z:number)=>(item:DiscoveryItem)=>({point:item.point,footprint:footprintAt(z,item.family==='CANDIDATE',item.weight>1||!!item.aggregate)}),joins=(a:DiscoveryItem,b:DiscoveryItem)=>groupsWith(a.family,b.family);
-  const parts=(list:DiscoveryItem[],z:number)=>options.leadOverview&&z<13&&list.every(item=>item.family==='CANDIDATE')
-    ?overviewPartitions(list,z):collisionPartitions(list,z,at(z),joins)
+  const parts=(list:DiscoveryItem[],z:number)=>collisionPartitions(list,z,item=>({
+    point:item.point,
+    footprint:options.leadOverview&&z<13&&item.family==='CANDIDATE'
+      ?40+Math.min(1,(13-z)/3)*38:footprintAt(z,item.family==='CANDIDATE',item.weight>1||!!item.aggregate)
+  }),(a,b)=>groupsWith(a.family,b.family));
   for(const partition of parts(loose,level)){
     partition.sort((a,b)=>a.key.localeCompare(b.key));
     const first=partition[0]!,weight=partition.reduce((sum,item)=>sum+item.weight,0);

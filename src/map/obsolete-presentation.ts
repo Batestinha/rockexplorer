@@ -1,3 +1,4 @@
+import {badgeSlots} from './marker-badges.js'
 import {useSyncExternalStore} from 'react';
 import {MARKER_IMAGE_PIXELS,MARKER_IMAGE_SCALE} from './place-artwork.js';
 
@@ -6,20 +7,21 @@ import {MARKER_IMAGE_PIXELS,MARKER_IMAGE_SCALE} from './place-artwork.js';
  * obsolete line is grey and solid, an obsolete marker is faded and wears a grey clock badge, an obsolete outline is grey.
  * Children inherit nothing: each record is drawn obsolete only when it is obsolete itself. */
 export const obsoletePresentation={color:'#7b8494',badge:'#5b6475',ink:'#ffffff',markerOpacity:0.5,lineOpacity:0.8,
-  outlineOpacity:0.75,badgeScale:0.2} as const;
+  outlineOpacity:0.75,badgeScale:badgeSlots.status.r/40} as const;
 export const OBSOLETE_BADGE_IMAGE='rockexplorer-obsolete-badge';
 
 export function isObsolete(value:unknown):boolean{
   return Boolean(value&&typeof value==='object'&&'reason' in value);
 }
 
-/** The badge sits on the marker's upper right, in the same 80-unit box as the very-rough ring, so it scales with it. */
+/** The badge sits on the marker's upper left, in the same 80-unit box as the very-rough ring, so it scales with it. */
 export function obsoleteBadgeImage():ImageData{
   const pixels=MARKER_IMAGE_PIXELS*2,canvas=document.createElement('canvas');canvas.width=pixels;canvas.height=pixels;
   const context=canvas.getContext('2d',{willReadFrequently:true});
   if(!context)throw new Error('Browser cannot draw place markers');
   context.scale(MARKER_IMAGE_SCALE,MARKER_IMAGE_SCALE);
-  drawObsoleteBadge(context,54,26,40*obsoletePresentation.badgeScale);
+  const {cx,cy,r}=badgeSlots.status;
+  drawObsoleteBadge(context,20+cx,20+cy,r);
   const data=context.getImageData(0,0,pixels,pixels);
   return new ImageData(new Uint8ClampedArray(data.data),pixels,pixels);
 }

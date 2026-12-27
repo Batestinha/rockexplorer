@@ -1,5 +1,7 @@
 # One marker language (user decisions, 2026-11-12)
 
+> See [the current marker system](marker-system.md) for the updated badge positions, artwork and grouping rules. This document records the earlier design.
+
 The user asked for map markers that are legible, with as little dead space as possible (no white plates; outlines
 when the artwork does not fill the marker), one consistent visual language, and clear grouping on zoom and tap.
 Their decisions:

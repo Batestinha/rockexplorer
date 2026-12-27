@@ -1,5 +1,5 @@
 import { mapSourceFeatures } from '@topomare/rockexplorer/map/source-data'
-import { reserveLabel, type Slot } from './overview'
+import {PinLayout,reservePlace,hitsPin} from '@topomare/rockexplorer/map/marker-layout'
 import {ObjectIcon, leadKey} from '@topomare/rockexplorer/ObjectIcon'
 // Exploration on the shared map: the search areas people created and the leads, for people who work in RockDev.
 // The shared renderer leaves both to the application, so they are drawn here, over the same map, with the shared
@@ -25,7 +25,9 @@ import { useRead } from './records'
 
 export type LeadSort = 'DEFAULT' | 'CONFIDENCE' | 'DISTANCE' | 'HEIGHT' | 'AREA' | 'POTENTIAL' | 'ACCESSIBILITY' | 'UNCERTAINTY' | 'NEWEST'
 /** What of exploration is drawn, and which leads are wanted. The map and the list read the same choices. */
+export type MapFocus='explore'|'discovery'|'all'
 export interface ExplorationSettings {
+  focus?:MapFocus
   searchAreas: boolean
   /** Leads about one boulder, about one cliff, and about terrain worth searching: each its own layer. */
   boulderLeads: boolean
@@ -49,7 +51,7 @@ export interface ExplorationSettings {
   evidence: 'any' | 'detected' | 'imported' | 'reported' | 'several'
   sort: LeadSort
 }
-export const defaultExploration: ExplorationSettings = { searchAreas: true, boulderLeads: false, cliffLeads: false, searchTerrain: false, searched: false, datasets: false, processing: false,
+export const defaultExploration: ExplorationSettings = { focus:'all',searchAreas: true, boulderLeads: false, cliffLeads: false, searchTerrain: false, searched: false, datasets: false, processing: false,
   bustedSearchAreas: false, bustedLeads: false, closed: false, source: '', minimumConfidence: 0, minimumHeightMetres: 0, minimumAreaSquareMetres: 0,
   visited: 'any', evidence: 'any', sort: 'DEFAULT' }
 const KEY = 'rockdb-exploration-v2', EARLIER = 'rockdb-exploration-v1'
@@ -70,7 +72,7 @@ export function readExploration(): ExplorationSettings {
   } catch { /* this session only */ }
   const flag = (key: keyof ExplorationSettings) => typeof saved[key] === 'boolean' ? saved[key] as boolean : defaultExploration[key] as boolean
   const amount = (key: keyof ExplorationSettings, most: number) => typeof saved[key] === 'number' && Number.isFinite(saved[key]) ? Math.min(most, Math.max(0, saved[key] as number)) : 0
-  current = { searchAreas: flag('searchAreas'), boulderLeads: flag('boulderLeads'), cliffLeads: flag('cliffLeads'), searchTerrain: flag('searchTerrain'), searched: flag('searched'),
+  current = { focus:pick<MapFocus>(saved.focus,['explore','discovery','all'],'all'),searchAreas: flag('searchAreas'), boulderLeads: flag('boulderLeads'), cliffLeads: flag('cliffLeads'), searchTerrain: flag('searchTerrain'), searched: flag('searched'),
     datasets: flag('datasets'), processing: flag('processing'), bustedSearchAreas: flag('bustedSearchAreas'), bustedLeads: flag('bustedLeads'), closed: flag('closed'),
     source: typeof saved.source === 'string' && /^[A-Za-z][A-Za-z0-9_.:-]{1,80}$/.test(saved.source) ? saved.source : '',
     minimumConfidence: amount('minimumConfidence', 1), minimumHeightMetres: amount('minimumHeightMetres', 2000), minimumAreaSquareMetres: amount('minimumAreaSquareMetres', 1e9),
@@ -196,8 +198,9 @@ function addLayers(map: LibreMap) {
   // beside that area's places.
   map.addLayer({ id: 'rx-search-area-group', type: 'symbol', source: AREA_GROUPS,
     layout: { 'icon-image': ['get', 'image'], 'icon-size': groupIconSize, 'icon-offset': ['get', 'offset'], ...upright } })
-  map.addLayer({ id: 'rx-search-area-label', type: 'symbol', source: AREAS,
-    layout: { 'text-field': ['get', 'name'], 'text-font': [MAP_FONT], 'text-size': 12, 'text-anchor': 'top', 'text-offset': [0, 1.25], 'text-max-width': 10, 'text-padding': 2, 'text-optional': true },
+  map.addLayer({ id: 'rx-search-area-label', type: 'symbol', source: AREAS, minzoom:13,
+    filter:['!', ['boolean',['get','shifted'],false]],
+    layout: { 'text-field': ['get', 'name'], 'text-font': [MAP_FONT], 'text-size': 12, 'text-anchor': 'top', 'text-offset': [0, 2.45], 'text-max-width': 10, 'text-padding': 2, 'text-optional': true },
     paint: { 'text-color': '#102a43', 'text-halo-color': '#ffffff', 'text-halo-width': 1.5 } })
 }
 /** A point to hang the marker on when the owner recorded an outline only. */
@@ -259,39 +262,30 @@ function discoveryGroup(node:DiscoveryNode, zoom:number) {
 }
 
 // Keep each family independently selectable. Reserve the actual rendered
-// places first, including the offset of administrative gym counts.
+// places first, including the count and stage positions.
 function arrangeOverview(map:LibreMap, areas:ReturnType<typeof searchAreaMarkers>, leads:ReturnType<typeof leadMarkers>){
   const zoom=map.getZoom()
-  if(zoom>=13)return
   const {clientWidth:w,clientHeight:h}=map.getContainer()
   const size=markerDisplaySize(zoom),groupSize=Math.max(40,size)
-  const taken:Slot[]=[]
-  const places=mapSourceFeatures(map.getSource<GeoJSONSource>('rockdev-places'))
-  for(const f of places){
-    if(f.geometry.type!=='Point')continue
-    const {x,y}=map.project(f.geometry.coordinates as [number,number])
-    if(x< -90||y< -90||x>w+90||y>h+90)continue
-    const [dx,dy]=f.properties?.groupOffset??[0,0]
-    taken.push({x:x+dx*groupSize/MARKER_IMAGE_CSS_PIXELS,y:y+dy*groupSize/MARKER_IMAGE_CSS_PIXELS,radius:f.properties?.selected?27:19})
+  const layout=new PinLayout(w,h)
+  for(const f of mapSourceFeatures(map.getSource<GeoJSONSource>('rockdev-places'))){
+    reservePlace(layout,map,f)
   }
   const singles=[...areas.singles.features,...leads.singles.features]
-  for(const f of singles)if(f.properties.selected)taken.push({...map.project(f.geometry.coordinates),radius:25})
+  for(const f of singles)if(f.properties.selected)layout.reserve(map.project(f.geometry.coordinates),{size:size*1.2,radius:size*.7},0)
   function place(f:typeof singles[number]|ReturnType<typeof discoveryGroup>,radius:number,pixels:number){
     if(f.properties.selected)return
     const {x,y}=map.project(f.geometry.coordinates)
-    const scale=pixels/MARKER_IMAGE_CSS_PIXELS,[ox=0,oy=0]=f.properties.offset
-    const [dx,dy]=reserveLabel(taken,{x:x+ox*scale,y:y+oy*scale,radius},w,h)
-    if('members' in f.properties && (dx||dy)){
-      // The count is a screen label. Its bounds, members and expansion
-      // camera still come from the original geographic group.
-      const point=map.unproject([x+dx,y+dy])
-      f.geometry.coordinates=[point.lng,point.lat]
-    }else f.properties.offset=[ox+dx/scale,oy+dy/scale]
+    const group='members' in f.properties
+    const pin='members' in f.properties?{size:pixels,count:f.properties.label}:{size:pixels,radius}
+    const [dx,dy]=layout.reserve({x,y},pin,group?78:48)
+    Object.assign(f.properties,{shifted:!!(dx||dy)})
+    f.properties.offset=[dx*MARKER_IMAGE_CSS_PIXELS/pixels,dy*MARKER_IMAGE_CSS_PIXELS/pixels]
   }
-  for(const f of areas.singles.features)place(f,17,size)
-  for(const f of areas.groups.features)place(f,18,groupSize)
-  for(const f of leads.groups.features)place(f,f.properties.label.length===1?13:18,groupSize)
-  for(const f of leads.singles.features)place(f,14,size)
+  for(const f of areas.singles.features)place(f,size/2,size)
+  for(const f of areas.groups.features)place(f,groupSize/2,groupSize)
+  for(const f of leads.groups.features)place(f,groupSize/2,groupSize)
+  for(const f of leads.singles.features)place(f,size*.375,size)
 }
 
 export function leadMarkers(features:ReturnType<typeof explorationFeatures>['leads'],zoom:number,screen?:ContainerScreen){
@@ -330,6 +324,7 @@ export function explorationHit(map: LibreMap, point: { x: number; y: number }) {
   const choices=new Map<string,Choice>()
   let discovery=false,group:GroupHit|undefined
   for(const hit of hits){
+    if(!hitsPin(map,point,hit,reach))continue
     const p=hit.properties??{},layer=hit.layer.id
     if(layer==='rockdev-places'){
       if(p.id)choices.set('place:'+p.id,{kind:'place',id:p.id,name:p.name,target:p.kind,mix:p.disciplineMix,artwork:p.placeArtwork})
@@ -383,8 +378,8 @@ export function ExplorationLayers({ ctx, map, active, box, selected, lead }: { c
   lead?: boolean }) {
   const settings = useExplorationSettings()
   const probe = useRef<HTMLSpanElement>(null)
-  const shown = active && explores(ctx)
-  const wantAreas = shown && (settings.searchAreas || settings.bustedSearchAreas)
+  const shown = active && explores(ctx) && (settings.focus!=='explore'||!!selected)
+  const wantAreas = shown && (settings.focus!=='explore'||!lead) && (settings.searchAreas || settings.bustedSearchAreas)
   const areaRead = useRead<{ areas: SearchArea[] }>(ctx, wantAreas
     ? '/development/v1/rockdev/search-areas?' + new URLSearchParams({ busted: String(settings.bustedSearchAreas), completed: String(settings.closed) }) : null, { acrossRefresh: true })
   const allAreas = areaRead.data?.areas
@@ -394,7 +389,7 @@ export function ExplorationLayers({ ctx, map, active, box, selected, lead }: { c
   const anchored = useMemo(() => areas.flatMap(area => { const at = anchor(area); return at ? [{ placeId: area.id, labelPoint: { coordinates: at } }] : [] }), [areas])
   const located = useAdministrativePlaces(anchored, ctx.lang.startsWith('pt') ? 'pt' : 'en')
   const assignments = useMemo(() => new Map(located.flatMap(place => place.administrative ? [[place.placeId, place.administrative] as const] : [])), [located])
-  const wantLeads = shown && wantsLeads(settings) && !!box
+  const wantLeads = shown && settings.focus!=='explore' && wantsLeads(settings) && !!box
   const [west = '', south = '', east = '', north = ''] = box.split(',')
   const leadRead = useRead<{ leads: LeadSummary[]; nextCursor: string | null }>(ctx, wantLeads ? '/development/v1/rockdev/leads?' +
     leadQuery(settings, [west, south, east, north], { shapes: 'true', limit: '500' }) : null, { retainWhileLoading: 'leads', acrossRefresh: true })
@@ -527,6 +522,19 @@ export function ExplorationControls({ ctx }: { ctx: Context }) {
   const narrowed = leadFilterCount(settings)
   return <section className="legend-control-section rx-exploration" aria-label={t('Exploration', 'Exploração')} data-exploration-controls>
     <strong>{t('Exploration', 'Exploração')}</strong>
+    <label className="map-tool-toggle">
+      {t('Map focus','Foco do mapa')}
+      <select value={settings.focus??'all'} onChange={event=>{
+        const focus=event.target.value as MapFocus
+        writeExploration(focus==='discovery'&&!wantsLeads(settings)
+          ?{focus,searchAreas:true,boulderLeads:true,cliffLeads:true,searchTerrain:true}:{focus})
+      }}>
+        <option value="explore">{t('Explore','Explorar')}</option>
+        <option value="discovery">{t('Discovery','Descoberta')}</option>
+        <option value="all">{t('All layers','Todas as camadas')}</option>
+      </select>
+    </label>
+    {settings.focus==='explore'?<small>{t('Places and gyms only','Apenas locais e ginásios')}</small>:<>
     {row('searchAreas', t('Search areas', 'Áreas de procura'))}
     {row('boulderLeads', t('Boulder leads', 'Pistas de bloco'))}
     {row('cliffLeads', t('Cliff leads', 'Pistas de falésia'))}
@@ -536,6 +544,7 @@ export function ExplorationControls({ ctx }: { ctx: Context }) {
     {row('processing', t('Analysis coverage', 'Cobertura da análise'))}
     {row('bustedSearchAreas', t('Show busted search areas', 'Mostrar áreas de procura sem interesse'))}
     {row('bustedLeads', t('Show busted leads', 'Mostrar pistas sem interesse'))}
+    </>}
     <Button size="small" onClick={() => navigate('ground', { selected: null, at: null, lead: null, draw: null })}>{t('Draw an area', 'Desenhar uma área')}</Button>
     <Button size="small" onClick={() => navigate('explore', { view: 'list', list: 'leads', selected: null })}>
       {t('Lead list and filters', 'Lista e filtros de pistas')}{narrowed ? ' · ' + narrowed : ''}</Button>

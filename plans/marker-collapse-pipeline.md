@@ -1,5 +1,7 @@
 # One marker-collapse pipeline (approved 2026-11-12)
 
+> See [the current marker system](marker-system.md) for the updated badge positions, artwork and grouping rules. This document records the earlier design.
+
 The user asked for "an actual system for marker collapsing instead of each marker having their own parallel
 systems". Their screenshots show the problem:
 - Green "R" region pins sit on orange numbered clusters.

@@ -1,4 +1,5 @@
-import {badgedInitial,hierarchyArt} from './pictograms.js';
+import {badgeSlots,withCorner} from './marker-badges.js';
+import {hierarchyArt} from './pictograms.js';
 import type {MarkerDetail} from './marker-sizes.js';
 import {rockFace} from './rock-art.js';
 import {paintMix} from './mix-ring.js';
@@ -68,7 +69,7 @@ export const candidateGroupPresentation = {
   },
 } as const satisfies Record<string, { label: string; item: string; description: string; artworks: readonly PlaceArtworkKey[] }>;
 
-/** Unreviewed candidates are Opportunities: a family of their own, drawn on an amber diamond and the "?" badge. */
+/** Unreviewed candidates are Opportunities: a family of their own, drawn on an amber diamond. */
 export const candidateStatusPresentation = {
   UNREVIEWED: { label: "Opportunities", color: OPPORTUNITY_BADGE.color, glyph: OPPORTUNITY_BADGE.glyph },
   ...lifecyclePresentation,
@@ -141,33 +142,16 @@ export function containerMarkerImage(kind: ContainerKind, lifecycle: PlaceLifecy
   context.lineWidth=2;
   context.stroke();
   context.clip();
-  if(detail!=='identity'&&kind!=='PLACE'){
-    const {offsetX,offsetY,scale}=badgedInitial;
-    context.translate(offsetX,offsetY);
-    context.scale(scale,scale);
-  }
   for(const [color,path] of art.layers){
     context.fillStyle=color;
     context.fill(new Path2D(path),'evenodd');
   }
   context.restore();
-  if(detail!=='identity'){
-    if(kind!=='PLACE'){
-      const {cx,cy,r}=containerBadge;
-      context.beginPath();
-      context.arc(cx,cy,r+badgedInitial.badgeClearance,0,Math.PI*2);
-      context.fillStyle=art.background;
-      context.fill();
-    }
-    drawStageBadge(context,badge,containerBadge);
-  }
   if(steps&&mixTotal(steps))paintMix(context,steps);
-  const image = context.getImageData(0, 0, size, size);
-  // Always return a distinct buffer; MapLibre may retain and mutate its view.
-  return new ImageData(new Uint8ClampedArray(image.data), size, size);
+  const face=context.getImageData(0,0,size,size);
+  return detail==='identity'?face:withCorner(face,c=>drawStageBadge(c,badge,containerBadge));
 }
-/** The lifecycle badge on a container's disc: at its rim, lower right. */
-export const containerBadge=rockFace.stage;
+export const containerBadge=badgeSlots.development;
 
 export const mapOverlayPresentation = {
   selectedHalo: { label: "Selected item", color: "#102a43" },

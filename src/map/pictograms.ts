@@ -1,9 +1,6 @@
 // SVG and canvas render the same shapes in a 40-unit square.
 type Layer = readonly [color:string,path:string]
 type Pictogram = {background:string;layers:readonly Layer[]}
-// Only detailed pins carry a stage badge. Leave its lower corner clear.
-export const badgedInitial = {offsetX:0.9,offsetY:1.1,scale:0.82,badgeClearance:2} as const
-
 // Outlined R, A and S keep their weight and spacing independent of system fonts.
 export const hierarchyArt = {
   REGION: {background:'#213f59',layers:[

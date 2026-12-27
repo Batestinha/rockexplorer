@@ -1,16 +1,16 @@
 import {useEffect,useRef,useState} from 'react'
 import {Marker,type Map as LibreMap} from 'maplibre-gl'
 import type {Context} from '@rock/contract'
-import {collisionPartitions} from '@topomare/rockexplorer/map/marker-collapse'
+import {clusterClass,collisionPartitions} from '@topomare/rockexplorer/map/marker-collapse'
 import {disciplineMixes,mixKey,parseMixKey,sumMixes,type DisciplineMix} from '@topomare/rockexplorer/map/discipline-mix'
 import type {Choice} from './exploration'
-import {detailedImageId,groupImageFactory,groupMarkerImage} from '@topomare/rockexplorer/map/group-artwork'
+import {detailedImageId,groupImageFactory,compactCount,groupArtwork,groupMarkerImage} from '@topomare/rockexplorer/map/group-artwork'
 import {placeMarkerKey} from '@topomare/rockexplorer/map/presentation-registry'
 import {markerDisplaySize,loadPlaceArtwork} from '@topomare/rockexplorer/map/place-artwork'
 import {hierarchyPlaces,type ExplorerItemV1} from '@rock/map'
 import {groupAtAnchors,pinGroups,placeKinds,pinZoom,type PlaceKind,type Place} from './positions'
 import {browsePath} from './visibility'
-import {picture} from './pin-pictures'
+import {picture,paintPin,localLayout} from './pin-pictures'
 
 /** What the shared map would draw a place with: its kind's artwork, its stage, and for a container the climbing it holds. */
 type Look=ReturnType<typeof hierarchyPlaces>[number]
@@ -21,15 +21,14 @@ function pinPicture(pin:{id:string;kind:PlaceKind},look:Look|undefined,mixes:Rea
   const id=detailedImageId(key,look?.lifecycle??'DEVELOPMENT_STARTED',zoom,false,mix)
   return {id,url:picture(id,groupImageFactory(id)!)}
 }
-function groupPicture(ids:readonly string[],mixes:ReadonlyMap<string,DisciplineMix>):{id:string;url:string}{
+function groupPicture(places:Spot['places'],mixes:ReadonlyMap<string,DisciplineMix>){
+  const ids=places.map(p=>p.id),face=groupArtwork(places.map(p=>p.kind))
   const key=mixKey(sumMixes(ids,mixes)),id='rx-unknown-group:'+ids.length+':'+key
-  return {id,url:picture(id,()=>groupMarkerImage(ids.length,0,parseMixKey(key)??none))}
+  return {id,url:picture(id+':'+face,()=>groupMarkerImage(ids.length,0,parseMixKey(key)??none,face))}
 }
 /** One thing the map shows for places nobody has positioned: a place scattered inside the container that holds it, or
  * every such place of an approximate guide anchor, standing together at that anchor. */
 type Spot={id:string;display:[number,number];places:{id:string;kind:PlaceKind;name:string}[];anchor?:Place}
-/** Where a lone anchor's places stand: beside the anchor's own marker, clear of it and of the name under it. */
-const BESIDE_ANCHOR:[number,number]=[44,0]
 
 type Props={choose:(choices:Choice[])=>void;ctx:Context;map:LibreMap|null;active:boolean;scope:string;hiddenKinds?:string[];hiddenStages?:string[]}
 
@@ -85,14 +84,17 @@ export function DisplayPositions({choose,ctx,map,active,scope,hiddenKinds,hidden
         const places=members.filter(m=>zoom>=pinZoom[m.kind as PlaceKind]&&
           !hiddenKinds?.includes(m.kind)&&!hiddenStages?.includes(m.lifecycle??''))
         if(!places.length)continue
-        spots.push({id:'anchor:'+anchor.id,display:anchor.geometry.coordinates as [number,number],anchor,
-          places:places.map(m=>({id:m.id,kind:m.kind as PlaceKind,name:m.name}))})
+        for(const bucket of new Set(places.map(m=>clusterClass(m.kind)))){
+          spots.push({id:'anchor:'+anchor.id+':'+bucket,display:anchor.geometry.coordinates as [number,number],anchor,
+            places:places.filter(m=>clusterClass(m.kind)===bucket).map(m=>({id:m.id,kind:m.kind as PlaceKind,name:m.name}))})
+        }
       }
       for(const pin of positions.pins)if(zoom>=pinZoom[pin.kind]&&!hiddenKinds?.includes(pin.kind)&&!hiddenStages?.includes(pin.stage??''))
         spots.push({id:pin.id,display:pin.display,places:[pin]})
       // Spots that would overlap stand as one counted marker, by the rule the place markers group by. Groups are made
       // from everything this zoom shows, not only what is in view, so panning never changes a count.
-      for(const group of pinGroups(spots,zoom,collisionPartitions,Math.floor(limit))){
+      const layout=localLayout(map)
+      for(const group of pinGroups(spots,zoom,collisionPartitions,Math.floor(limit),s=>clusterClass(s.places[0]!.kind))){
         if(!view.contains(group.point))continue
         const [spot]=group.pins,alone=group.pins.length===1,places=group.pins.flatMap(member=>member.places),many=places.length>1,[place]=places
         const el=document.createElement('button')
@@ -101,9 +103,11 @@ export function DisplayPositions({choose,ctx,map,active,scope,hiddenKinds,hidden
         // The marker itself is the one a place has everywhere else on the map: its kind's artwork, its stage, and
         // around a container or a group the colours of the climbing it holds. The dashed ring alone says the position
         // is unknown.
-        const shown=many?groupPicture(places.map(member=>member.id),positions.mixes):pinPicture(place!,positions.looks.get(place!.id),positions.mixes,zoom)
-        el.style.backgroundImage='url('+shown.url+')'
-        el.style.backgroundSize=Math.max(many?40:0,markerDisplaySize(zoom))+'px'
+        const shown=many?groupPicture(places,positions.mixes):pinPicture(place!,positions.looks.get(place!.id),positions.mixes,zoom)
+        const size=Math.max(40,markerDisplaySize(zoom))
+        paintPin(el,shown.url,size)
+        const offset=layout.reserve(map.project(group.point),{size,radius:25,status:false,
+          development:!many&&zoom>=13,...(many?{count:compactCount(places.length)}:{})},78)
         el.dataset.marker=shown.id
         el.dataset.kind=many?'GROUP':place!.kind
         if(many)el.dataset.count=String(places.length)
@@ -120,7 +124,7 @@ export function DisplayPositions({choose,ctx,map,active,scope,hiddenKinds,hidden
           else if(many)choose(places.map(p=>({kind:'place',id:p.id,name:p.name,target:p.kind,mix:positions.looks.get(p.id)?.disciplineMix})))
           else ref.current.navigate('explore',{selected:place!.id,search:null})
         }
-        markers.push(new Marker(alone&&spot!.anchor?{element:el,offset:BESIDE_ANCHOR}:{element:el}).setLngLat(group.point).addTo(map))
+        markers.push(new Marker({element:el,offset}).setLngLat(group.point).addTo(map))
         if(markers.length>=200)break
       }
       count(markers.length)

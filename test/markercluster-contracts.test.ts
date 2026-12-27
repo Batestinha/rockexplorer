@@ -46,8 +46,8 @@ describe('Leaflet behavior ports: adding, removing and moving markers',()=>{
   it('RemoveLayer: removing an absent identity preserves membership',()=>{
     expect(nodes([a,b].filter(p=>p.placeId!=='absent'))).toEqual(nodes([a,b]));
   });
-  it('removeLayers: deleting a connecting member splits its connected group',()=>{
-    expect(group([a,b,c],12).immediateMemberCount).toBe(3);
+  it('removeLayers: a connecting member cannot turn a chain into a single group',()=>{
+    expect(group([a,b,c],12).immediateMemberCount).toBe(2);
     expect(nodes([a,c],12).every(n=>n.kind==='PLACE')).toBe(true);
   });
   it('clearLayers: empty input has no remaining groups or rendered features',()=>{
@@ -97,10 +97,9 @@ describe('Leaflet behavior ports: zoom, viewport and overlapping markers',()=>{
   it('spiderfy: coincident group remains selectable at maximum zoom',()=>{
     expect(group([a,place('b')],22)).toMatchObject({nextExpansionZoom:null,immediateMemberCount:2});
   });
-  it('spiderfy: boulders remain individual markers but expose a tap-only overlap chooser',()=>{
+  it('spiderfy: coincident boulders form a group that opens a chooser',()=>{
     const rocks=[place('ra',-9,38,'BOULDER'),place('rb',-9,38,'BOULDER')];
-    const feed=nodes(rocks,20);expect(feed.every(n=>n.kind==='PLACE')).toBe(true);
-    const chooser=mapPlaceOverlapV1(feed,'place:ra',20,rocks)!;
+    const chooser=group(rocks,20);
     expect(chooser.children.map(c=>c.placeId)).toEqual(['ra','rb']);expect(chooser.nextExpansionZoom).toBeNull();
   });
   it('spiderfy: each fanned marker has a leader to its real coordinate',()=>{

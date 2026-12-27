@@ -1,0 +1,122 @@
+import {MARKER_IMAGE_CSS_PIXELS} from './place-artwork.js'
+import {badgeSlots,countBox} from './marker-badges.js'
+import {markerDisplaySize} from './marker-sizes.js'
+import {compactCount} from './group-artwork.js'
+
+export type Slot={x:number;y:number;radius:number}
+type Position={x:number;y:number}
+type Pin={size:number;radius?:number;count?:string;development?:boolean;status?:boolean;discipline?:boolean}
+
+// Circle proxies for the face, the two ends of a count pill and each occupied
+// slot. Don't charge every pin for the transparent part of its sprite.
+export function footprint(pin:Pin):Slot[]{
+  const scale=pin.size/40
+  const circles=[{x:0,y:0,radius:pin.radius??pin.size/2}]
+  for(const key of ['status','development','discipline'] as const){
+    if(!pin[key])continue
+    const {cx,cy,r}=badgeSlots[key]
+    circles.push({x:(cx-20)*scale,y:(cy-20)*scale,radius:(r+1)*scale})
+  }
+  if(pin.count){
+    const box=countBox(pin.count),length=box.width-2*box.r
+    const segments=Math.ceil(length/box.r)
+    for(let i=0;i<=segments;i++){
+      const delta=segments?length*i/segments:0
+      circles.push({x:(box.x+box.r+delta-20)*scale,y:(box.y+box.r-20)*scale,radius:(box.r+2)*scale})
+    }
+  }
+  return circles
+}
+const offsets:[number,number][]=[[0,0]]
+for(let d=6;d<=78;d+=6)for(let i=0;i<16;i++){
+  const a=i*Math.PI/8
+  offsets.push([Math.round(d*Math.cos(a)),Math.round(d*Math.sin(a))])
+}
+
+// Deterministic near-to-far search. Use a grid so dense lead feeds do not
+// compare every candidate position against every marker in the viewport.
+export class PinLayout{
+  private cells=new Map<string,Slot[]>()
+  constructor(private width:number,private height:number){}
+  private cell(x:number,y:number){return Math.floor(x/80)+':'+Math.floor(y/80)}
+  private overlaps(x:number,y:number,r:number){
+    for(let dx=-80;dx<=80;dx+=80)for(let dy=-80;dy<=80;dy+=80){
+      const cell=this.cells.get(this.cell(x+dx,y+dy))
+      if(cell?.some(s=>(s.x-x)**2+(s.y-y)**2<(s.radius+r+4)**2))return true
+    }
+    return false
+  }
+  reserve({x,y}:Position,pin:Pin,limit=60):[number,number]{
+    if(x< -90||y< -90||x>this.width+90||y>this.height+90)return [0,0]
+    const parts=footprint(pin)
+    const inside=x>=0&&y>=0&&x<=this.width&&y<=this.height
+    const [dx,dy]=limit&&inside?offsets.find(([a,b])=>
+      a*a+b*b<=(limit+1)**2&&parts.every(p=>{
+        const u=x+a+p.x,v=y+b+p.y
+        return (!a&&!b||u>=p.radius&&v>=p.radius&&u<=this.width-p.radius&&v<=this.height-p.radius)&&!this.overlaps(u,v,p.radius)
+      }))??[0,0]:[0,0]
+    for(const p of parts){
+      const s={x:x+dx+p.x,y:y+dy+p.y,radius:p.radius}
+      const key=this.cell(s.x,s.y),cell=this.cells.get(key)??[]
+      cell.push(s);this.cells.set(key,cell)
+    }
+    return [dx,dy]
+  }
+}
+
+export function placeFootprint(p:Record<string,unknown>,zoom:number):Pin{
+  const size=markerDisplaySize(zoom,!!p.selected)
+  if(p.nodeKind==='COUNT_GROUP')return {size:Math.max(40,markerDisplaySize(zoom)),count:compactCount(Number(p.count))}
+  return {size,radius:size*(p.veryRough ? .76 : p.selected ? .66 : p.sketch ? .56 : .5),
+    development:p.kind!=='CLIMBING_FACILITY'&&p.kind!=='SEARCH_AREA'&&(!!p.selected||zoom>=13),status:!!p.obsolete}
+}
+
+type Projector=Pick<import('maplibre-gl').Map,'project'|'getContainer'|'getZoom'>
+export function placeLayout(map:Projector,data:GeoJSON.FeatureCollection){
+  const {clientWidth,clientHeight}=map.getContainer(),zoom=map.getZoom()
+  const layout=new PinLayout(clientWidth,clientHeight)
+  const priority=(p:GeoJSON.GeoJsonProperties)=>p?.selected?3:p?.nodeKind==='PLACE'?2:1
+  const order=[...data.features].sort((a,b)=>priority(b.properties)-priority(a.properties)||String(a.id).localeCompare(String(b.id)))
+  // Only modify the renderer copy. Camera targets, editing, bounds, chooser
+  // membership and underlying locations continue to use the original nodes.
+  for(const f of order){
+    const p=f.properties
+    if(!p?.nodeKind||f.geometry.type!=='Point')continue
+    const pos=map.project(f.geometry.coordinates as [number,number])
+    const pin=placeFootprint(p,zoom)
+    const [dx,dy]=layout.reserve(pos,pin,p.selected||p.sketch?0:p.nodeKind==='COUNT_GROUP'?78:48)
+    if(dx||dy){
+      const scale=MARKER_IMAGE_CSS_PIXELS/pin.size
+      p.groupOffset=[dx*scale,dy*scale]
+      p.shifted=true
+    }
+  }
+  return data
+}
+
+// MapLibre returns array properties as JSON strings on rendered hits.
+export function screenAnchor(pos:Position,raw:unknown,size:number){
+  let offset=raw
+  if(typeof raw==='string')try{offset=JSON.parse(raw)}catch{return pos}
+  if(!Array.isArray(offset))return pos
+  const scale=size/MARKER_IMAGE_CSS_PIXELS
+  return {x:pos.x+offset[0]*scale,y:pos.y+offset[1]*scale}
+}
+
+export function reservePlace(layout:PinLayout,map:Pick<Projector,'project'|'getZoom'>,f:GeoJSON.Feature){
+  if(f.geometry.type!=='Point')return
+  const pin=placeFootprint(f.properties??{},map.getZoom())
+  const pos=map.project(f.geometry.coordinates as [number,number])
+  layout.reserve(screenAnchor(pos,f.properties?.groupOffset,pin.size),pin,0)
+}
+
+// Never let the transparent padding of a large count steal a neighbour's tap.
+export function hitsPin(map:Pick<Projector,'project'|'getZoom'>,where:Position|[number,number],
+  f:Pick<GeoJSON.Feature,'properties'|'geometry'>,padding=3){
+  if(!f.geometry||f.geometry.type!=='Point')return true
+  const p=f.properties??{},zoom=map.getZoom(),size=markerDisplaySize(zoom,!!p.selected)
+  const pin=p.nodeKind?placeFootprint(p,zoom):p.members?{size:Math.max(40,size),count:p.label}:{size}
+  const anchor=screenAnchor(map.project(f.geometry.coordinates as [number,number]),p.groupOffset??p.offset,pin.size)
+  const [x,y]=Array.isArray(where)?where:[where.x,where.y]
+  return footprint(pin).some(s=>(anchor.x+s.x-x)**2+(anchor.y+s.y-y)**2<=(s.radius+padding)**2)
+}

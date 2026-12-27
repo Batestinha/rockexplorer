@@ -1,3 +1,4 @@
+import {positionStatus} from './marker-badges.js';
 import {obsoletePresentation} from './obsolete-presentation.js';
 import maplibregl,{type Map as LibreMap,type GeoJSONSource,type MapMouseEvent} from 'maplibre-gl';
 import {MAP_FONT} from './map-annotations.js';
@@ -198,7 +199,7 @@ export function attachAccessPresentation(map:LibreMap){
           // The same parking pin the legend shows; its tip stands on the parking spot.
           const button=document.createElement('button'),pin=document.createElement('img'),label=document.createElement('span');button.type='button';button.className='rockexplorer-parking-marker';
           pin.className='rockexplorer-parking-pin';pin.src=parkingPinPresentation.url;pin.alt='';pin.draggable=false;
-          label.className='rockexplorer-parking-label';button.append(pin,label);
+          positionStatus(button);label.className='rockexplorer-parking-label';button.append(pin,label);
           value={button,label,parking,marker:new maplibregl.Marker({element:button,anchor:'bottom'}).setLngLat(parking.coordinate).addTo(map)};markers.set(parking.id,value);
           button.addEventListener('click',event=>{event.stopPropagation();const item=markers.get(parking.id);if(item&&actions.interactive!==false)actions.onParking?.(item.parking);});
         }

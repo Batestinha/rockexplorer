@@ -7,7 +7,7 @@ import {containerZoomSteps,containerOpeningBounds,type ContainerScreen} from './
 import {geometryBounds} from './primitives.js';
 /** Markers drawn beside the places (search areas, opportunities): their countries and regions, so every family opens
  * at the same zoom (administrativeOpening). */
-export type MapNodeOptionsV1={otherAssignments?:Iterable<AdministrativeAssignment|undefined>|undefined};
+export type MapNodeOptionsV1={selectedId?:string|null|undefined;otherAssignments?:Iterable<AdministrativeAssignment|undefined>|undefined};
 import type {PlaceKind} from './presentation-types.js';
 export type HierarchyPlace={placeId:string;parentPlaceId:string|null;name:string;kind:PlaceKind;location?:{coordinates:[number,number]}|null|undefined;labelPoint?:{coordinates:[number,number]}|null|undefined;
   footprint?:GeoJSON.Geometry|null|undefined;
@@ -109,7 +109,7 @@ export function openMapContainerIds(places:readonly HierarchyPlace[],zoom:number
 }
 
 /** Shared named hierarchy for connected, saved, 2D and 3D maps. Apply filters first.
- * Natural places retain their named hierarchy. Only overlapping gyms collapse.
+ * Resolve the hierarchy before grouping compatible neighbours.
  */
 export function buildMapNodesV1(places: readonly HierarchyPlace[], zoom: number,
   viewport?: MapNodeViewportBoundsV1, expansion?:MapHierarchyExpansion, options:MapNodeOptionsV1={}): MapNodeV1[] {
@@ -171,7 +171,11 @@ export function buildMapNodesV1(places: readonly HierarchyPlace[], zoom: number,
   for (const place of places) if (place.kind==='CLIMBING_FACILITY'||!place.parentPlaceId || !byId.has(place.parentPlaceId)) visit(place);
   // Areas holding a place on an explicit browse path stay open, so a selection is never hidden inside its country.
   const keepOpen=administrativeKeepOpen(byId,expansion?.openContainerIds);
-  return collapseOverlappingNodes(collapseAdministrativeAreas(nodes,byId,zoom,keepOpen,options.otherAssignments,viewport?.containerScreen),byId,zoom).sort((a,b)=>a.key.localeCompare(b.key));
+  const path=options.selectedId?mapNodeSelectionAncestors([options.selectedId],places):new Set<string>();
+  const pinned=nodes.filter(n=>n.kind==='PLACE'&&path.has(n.placeId));
+  const others=pinned.length?nodes.filter(n=>!pinned.includes(n)):nodes;
+  const regional=collapseAdministrativeAreas(others,byId,zoom,keepOpen,options.otherAssignments,viewport?.containerScreen);
+  return [...pinned,...collapseOverlappingNodes(regional,byId,zoom)].sort((a,b)=>a.key.localeCompare(b.key));
 }
 
 /** Any group the collision pass made, whatever its families. */
