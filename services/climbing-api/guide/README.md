@@ -17,3 +17,9 @@ The journal stores verification reports, feedback and tracing requests. Feed onl
 `trace.py` takes the journal path, task ID, original image and a JSON file of reviewed landmarks keyed by exact climb ID. Each binding supplies rgb, normalized anchors and a style of solid or dashed. The draft stays private. A missing original, unsupported stroke, wrong style or partial legend stops tracing. An updated image, revision or climb binding supersedes the older work. Keep the original with its guide ink visible until the owner has approved an independently checked replacement.
 
 Validate locally with Node's test runner on `verify.test.mjs` with SQLite enabled and Python unittest on `test_trace.py` with NumPy and OpenCV installed.
+
+For a single verified climb on a marked original, omit the fourth argument to try automatic tracing. The detector requires a unique series of regular, facing strokes or an isolated straight stroke. Each dash stays separate. Multiple candidates and unsupported markings remain pending for review. The detector cannot approve a replacement.
+
+Keep a verified restriction separate from missing information. Send the withheld reason to the member probe in `scope.withheld`. The verifier checks the reason on both screens and rejects a conflicting mapped approach. No guidance is inferred from missing OSM data.
+
+Run `trace.py JOURNAL --batch ASSETS [LIMIT]` over an authorized read-only directory of originals named by SHA-256. A batch handles eight requests by default. Jobs requiring more evidence keep their pending status and yield priority to untried photos.

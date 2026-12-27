@@ -13,7 +13,7 @@ export function projectCoverage(snapshot, reports, scope){
     if(!sectors)return book
     if(new Set(sectors).size!==sectors.length||!sectors.length)throw Error('Invalid coverage scope')
     const checks={...book.checks}
-    const keys=['sectors','checked','verified','mapped','directions','undocumented','unresolved',
+    const keys=['sectors','checked','verified','mapped','directions','withheld','undocumented','unresolved',
       'not_applicable','rocks','positioned','eligible','queued','paired']
     for(const k of keys)checks['guide_'+k]=0
     checks.guide_sectors=sectors.length
@@ -24,7 +24,7 @@ export function projectCoverage(snapshot, reports, scope){
       if(report.verified)checks.guide_verified++
       for(const k of ['rocks','positioned','eligible','queued','paired'])checks['guide_'+k]+=report.counts[k]
       for(const a of report.approaches){
-        if(!['mapped','directions','undocumented','unresolved','not_applicable'].includes(a))
+        if(!['mapped','directions','withheld','undocumented','unresolved','not_applicable'].includes(a))
           throw Error('Unexpected access status')
         checks['guide_'+a]++
       }

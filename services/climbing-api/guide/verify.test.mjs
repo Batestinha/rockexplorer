@@ -117,3 +117,16 @@ test('a live approach needs the same owner parking, ordered segments, boundary a
   f.records[0].record.spatial.footprint=null
   assert.deepEqual(verify(f).approaches,['unresolved'])
 })
+
+test('withheld guidance requires a visible reason and no route',()=>{
+  const f=fixture()
+  const reason='No permission'
+  f.access=[{status:'withheld',reason,evidenceIds:['notice'],restrictionsChecked:true}]
+  assert.deepEqual(verify(f).approaches,['unresolved'])
+  f.member.withheld=[{sectorId:'s',reason,desktop:true,mobile:true}]
+  const report=verify(f)
+  assert.deepEqual(report.approaches,['withheld'])
+  assert.equal(projectCoverage({books:[{id:'b',checks:{}}]},[report],{b:['s']}).books[0].checks.guide_withheld,1)
+  assert.equal(accessStatus({...f.access[0],directions:'walk anyway'}),'unresolved')
+  assert.equal(accessStatus({...f.access[0],segments:[]}), 'unresolved')
+})

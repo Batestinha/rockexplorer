@@ -13,6 +13,8 @@ const exact=(xs,ys)=>xs.length===ys.length && new Set(xs).size===xs.length && ne
 function require(ok,msg){if(!ok)throw new Error(msg)}
 export function accessStatus(a){
   if(!Array.isArray(a?.evidenceIds)||!a.evidenceIds.length||!a.evidenceIds.every(x=>typeof x==='string'&&x.trim()))return 'unresolved'
+  if(a.status==='withheld')return a.reason?.trim()&&a.restrictionsChecked===true&&
+    !['directions','segments','coordinates','nodes','route','geometry'].some(k=>Object.hasOwn(a,k))?'withheld':'unresolved'
   if(a.status==='not_applicable'||a.status==='undocumented')return a.reason?.trim()?a.status:'unresolved'
   if(!a.start?.trim()||!a.destination?.trim()||!a.directions?.trim()||a.restrictionsChecked!==true)
     return 'unresolved'
@@ -160,6 +162,8 @@ export function verify(input){
     issue('topography','no-confirmed-marked-photo',c)
   const approaches=access.length?access.map(a=>{
     const status=accessStatus(a)
+    if(status==='withheld'&&(!member?.withheld?.some(x=>x.sectorId===sectorId&&x.desktop===true&&x.mobile===true&&
+      x.reason===a.reason)||rows.some(r=>r.kind==='APPROACH'&&r.sectorId===sectorId)))return 'unresolved'
     if(status==='mapped'&&!matchesOwner(a,byId,sector))return 'unresolved'
     if(status==='mapped'){
       for(const id of [a.id,a.parkingId,...a.segments.map(s=>s.id)])revisions[id]=byId.get(id).revision

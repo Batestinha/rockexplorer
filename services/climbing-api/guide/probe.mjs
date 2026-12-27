@@ -6,7 +6,7 @@ import {createHash} from 'node:crypto'
 export async function inspectGuide(page,base,scope,save=async()=>{}){
   const origin=new URL(base).origin
   const ensure=(condition,message)=>{if(!condition)throw Error(message)}
-  const result={marked:[],directions:[],checked:[],mobile:false,ok:false}
+  const result={marked:[],directions:[],withheld:[],checked:[],mobile:false,ok:false}
   const tick=ms=>page.waitForTimeout(ms)
   const open=async id=>{
     ensure(new URL(page.url()).origin===origin,'wrong origin')
@@ -23,6 +23,12 @@ export async function inspectGuide(page,base,scope,save=async()=>{}){
   for(const [width,height] of [[1440,940],[412,860]]){
     await page.setViewportSize({width,height})
     const sector=await open(scope.sectorId)
+    for(const reason of scope.withheld??[]){
+      await sector.getByText(reason,{exact:false}).first().waitFor()
+      const row=result.withheld.find(x=>x.reason===reason)??{reason,sectorId:scope.sectorId}
+      if(!result.withheld.includes(row))result.withheld.push(row)
+      row[width===412?'mobile':'desktop']=true
+    }
     for(const text of scope.directions){
       await sector.getByText(text,{exact:false}).first().waitFor()
       ensure((await sector.innerText()).replace(/\s+/gu,' ').includes(text.replace(/\s+/gu,' ')),'missing directions')
