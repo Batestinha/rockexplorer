@@ -18,11 +18,7 @@ export function DiscoveryGroupSymbol({ family, label = "12", size = LEGEND_SYMBO
   const width=left+b.x+b.width+2
   const svg = (children: ReactNode) => <svg className="discovery-group-symbol" data-family={family} aria-hidden="true"
     width={width*size/40} height={53*size/40} viewBox={`${-left} -13 ${width} 53`}>{children}
-    <g data-badge="count">
-      <rect x={b.x} y={b.y} width={b.width} height={b.height} rx={b.r} fill={b.fill} stroke="white" strokeWidth="1.5"/>
-      <text x={b.x+b.width/2} y={b.y+b.r+.5} textAnchor="middle" dominantBaseline="middle"
-        fontFamily="sans-serif" fontWeight="bold" fontSize={b.font} fill={b.ink}>{label}</text>
-    </g>
+    <CountBadge label={label}/>
   </svg>;
   if (family === "SEARCH_AREA") {
     const { cx, cy, r, handle } = markerGeometry.lens;
@@ -36,4 +32,13 @@ export function DiscoveryGroupSymbol({ family, label = "12", size = LEGEND_SYMBO
     </>);
   }
   return svg(<LeadGlyph artwork={artwork}/>);
+}
+
+export function CountBadge({label}:{label:string}){
+  const b=countBox(label)
+  return <g data-badge="count">
+      <rect x={b.x} y={b.y} width={b.width} height={b.height} rx={b.r} fill={b.fill} stroke="white" strokeWidth="1.5"/>
+      <text x={b.x+b.width/2} y={b.y+b.r+.5} textAnchor="middle" dominantBaseline="middle"
+        fontFamily="sans-serif" fontWeight="bold" fontSize={b.font} fill={b.ink}>{label}</text>
+    </g>
 }

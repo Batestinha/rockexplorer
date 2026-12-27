@@ -24,7 +24,7 @@ export function detailedImageId(kind:MapMarkerKey,lifecycle:string,zoom:number,s
 }
 
 const PREFIX='rockexplorer-group:';
-type GroupFace=ContainerKind|'BOULDER'|'CLIFF'|'ROCKS'|'CLIMBING_FACILITY';
+export type GroupFace=ContainerKind|'BOULDER'|'CLIFF'|'ROCKS'|'CLIMBING_FACILITY';
 export function groupArtwork(kinds:readonly string[]):GroupFace{
   const first=kinds[0];
   if(!kinds.every(k=>k===first))return kinds.every(k=>k==='BOULDER'||k==='CLIFF')?'ROCKS':'PLACE';
@@ -39,30 +39,39 @@ export function groupImageId(node:MapNodeV1,mixes?:ReadonlyMap<string,Discipline
   const face=isGymGroup(node)?'gym':groupArtwork(node.children.map(c=>c.kind));
   return `${PREFIX}${face}:${places}:${opportunities}:${mixes?mixKey(sumMixes(counted,mixes)):'none'}`;
 }
-/** The image for a group or container sprite id, or undefined when the id is neither. */
+// One decoder for 2D vector pins and the image adapters used by 3D maps.
+export function parsePlaceImageId(id:string){
+  const decorated=/^rock-art:([A-Z_]+):(DEVELOPMENT_STARTED|DEVELOPMENT_ADVANCED|SCOUTED|BUSTED|ARCHIVED):(identity|stage|full):([a-z0-9]+)$/.exec(id);
+  const legacy=/^rockexplorer-container:(REGION|AREA|SECTOR|PLACE):([A-Z_]+):([a-z0-9]+)$/.exec(id);
+  const plain=/^rockdev-marker-([A-Z_]+)-([A-Z_]+)$/.exec(id);
+  const match=decorated??legacy??plain;
+  if(!match)return;
+  const kind=match[1] as MapMarkerKey,stage=match[2] as PlaceLifecycle;
+  const steps=parseMixKey(decorated?.[4]??legacy?.[3]??'none');
+  if(!steps||!mapMarkerKinds.includes(kind))return;
+  return {kind,stage,detail:(decorated?.[3]??'full') as MarkerDetail,steps};
+}
+export function parsePlaceGroupId(id:string){
+  if(!id.startsWith(PREFIX))return;
+  const group=/^(?:(gym|REGION|AREA|SECTOR|PLACE|BOULDER|CLIFF|ROCKS):)?(\d+):(\d+):([a-z0-9]+)$/u.exec(id.slice(PREFIX.length));
+  if(!group)return;
+  const steps=parseMixKey(group[4]!);
+  const face=group[1]==='gym'?'CLIMBING_FACILITY':(group[1]??'PLACE') as GroupFace;
+  return steps?{face,places:Number(group[2]),opportunities:Number(group[3]),steps}:undefined;
+}
 export function groupImageFactory(id:string):(()=>ImageData)|undefined{
   const discovery=parseDiscoveryGroupImageId(id);
   if(discovery)return()=>discoveryGroupImage(discovery.family,discovery.label,discovery.selected,MARKER_IMAGE_PIXELS,discovery.artwork);
-  const decorated=/^rock-art:([A-Z_]+):(DEVELOPMENT_STARTED|DEVELOPMENT_ADVANCED|SCOUTED|BUSTED|ARCHIVED):(identity|stage|full):([a-z0-9]+)$/.exec(id);
-  if(decorated){
-    const [,kind,lifecycle,detail,key]=decorated, steps=parseMixKey(key!);
-    if(!steps||!mapMarkerKinds.includes(kind as MapMarkerKey))return undefined;
-    const stage=lifecycle as PlaceLifecycle, mode=detail as MarkerDetail;
-    if(kind==='REGION'||kind==='AREA'||kind==='SECTOR'||kind==='PLACE')
-      return ()=>containerMarkerImage(kind,stage,steps,mode);
-    const framed=hasDiscArtwork(kind!)&&mixTotal(steps)>0;
-    return ()=>withMix(markerImage(kind as MapMarkerKey,stage,mode,framed),steps,framed);
-  }
-  if(id.startsWith(PREFIX)){
-    const group=/^(?:(gym|REGION|AREA|SECTOR|PLACE|BOULDER|CLIFF|ROCKS):)?(\d+):(\d+):([a-z0-9]+)$/u.exec(id.slice(PREFIX.length));
-    if(!group)return undefined;
-    const steps=parseMixKey(group[4]!);
-    const face=group[1]==='gym'?'CLIMBING_FACILITY':group[1] as GroupFace|undefined;
-    return steps?()=>groupMarkerImage(Number(group[2]),Number(group[3]),steps,face):undefined;
-  }
-  const container=new RegExp(`^${CONTAINER_PREFIX}(REGION|AREA|SECTOR|PLACE):([A-Z_]+):([a-z0-9]+)$`,'u').exec(id);
-  if(container){const steps=parseMixKey(container[3]!);return steps?()=>containerMarkerImage(container[1] as ContainerKind,container[2] as never,steps):undefined;}
-  return undefined;
+  const group=parsePlaceGroupId(id);
+  if(group)return()=>groupMarkerImage(group.places,group.opportunities,group.steps,group.face);
+  if(id.startsWith('rockdev-marker-'))return;
+  const place=parsePlaceImageId(id);
+  if(!place)return;
+  const {kind,stage,detail,steps}=place;
+  if(kind==='REGION'||kind==='AREA'||kind==='SECTOR'||kind==='PLACE')
+    return ()=>containerMarkerImage(kind,stage,steps,detail);
+  const framed=hasDiscArtwork(kind)&&mixTotal(steps)>0;
+  return ()=>withMix(markerImage(kind,stage,detail,framed),steps,framed);
 }
 /** Group counts read at a glance: up to 999, then thousands. */
 export function compactCount(count:number):string{
@@ -77,6 +86,11 @@ export function groupCounts(count:number,composition:Readonly<Record<MarkerFamil
 }
 // A group retains the artwork and aggregate discipline ring of its members.
 // A mixed rock group uses both silhouettes, independent of climbing style.
+export const mixedBoulder=[
+  ['#243342','M6 23 14 16 22 17 25 22 20 30H10Z'],
+  ['#667d8c','M8 23 16 18 21 19 18 28H11Z'],
+  ['#c7d7db','M8 23 14 17 22 18 15 21Z'],
+] as const;
 function groupBase(face:GroupFace,steps:DisciplineMix){
   const stage='DEVELOPMENT_STARTED';
   if(face==='REGION'||face==='AREA'||face==='SECTOR'||face==='PLACE')
@@ -90,10 +104,7 @@ function groupBase(face:GroupFace,steps:DisciplineMix){
   const c=canvas.getContext('2d')!;
   c.putImageData(markerImage('CLIFF',stage,'identity',true),0,0);
   c.scale(MARKER_IMAGE_PIXELS/40,MARKER_IMAGE_PIXELS/40);
-  c.fillStyle='#243342';
-  c.fill(new Path2D('M6 23 14 16 22 17 25 22 20 30H10Z'));
-  c.fillStyle='#667d8c';c.fill(new Path2D('M8 23 16 18 21 19 18 28H11Z'));
-  c.fillStyle='#c7d7db';c.fill(new Path2D('M8 23 14 17 22 18 15 21Z'));
+  for(const [fill,path] of mixedBoulder){c.fillStyle=fill;c.fill(new Path2D(path));}
   return withMix(c.getImageData(0,0,canvas.width,canvas.height),steps,true);
 }
 export function groupMarkerImage(places:number,opportunities:number,steps:Readonly<Record<Discipline,number>>,face:GroupFace|boolean='PLACE'):ImageData{

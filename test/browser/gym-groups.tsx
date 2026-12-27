@@ -10,7 +10,7 @@ import 'maplibre-gl/dist/maplibre-gl.css';
 import '../../src/styles.css';
 import type {Map as LibreMap} from 'maplibre-gl';
 declare global{interface Window{gymMap:LibreMap}}
-const gyms=['a','b'].map((id,i)=>({placeId:id,parentPlaceId:null,name:'Gym '+id,kind:'CLIMBING_FACILITY' as const,lifecycle:'DEVELOPMENT_ADVANCED' as const,location:{coordinates:[-9-i*.00003,38] as [number,number]}}));
+const gyms=['a','b'].map((id,i)=>({placeId:id,parentPlaceId:null,name:'Gym '+id,disciplineMix:{BOULDERING:i,SPORT:1-i,TRAD:0,UNKNOWN:0},kind:'CLIMBING_FACILITY' as const,lifecycle:'DEVELOPMENT_ADVANCED' as const,location:{coordinates:[-9-i*.00003,38] as [number,number]}}));
 const featuresAt=(zoom:number)=>hierarchyFeatures(gyms,undefined,zoom,()=>({priority:300,color:'#087f8c',iconId:mapMarkerImageId('GYM_BOULDERING','DEVELOPMENT_ADVANCED')}));
 const style={version:8 as const,sources:{},layers:[{id:'background',type:'background' as const,paint:{'background-color':'#eef4ef'}}]};
 function Fixture(){const [selected,setSelected]=useState('');const place=gyms.find(gym=>gym.placeId===selected);return <ExplorerProvider locale="en-GB" t={key=>key}>

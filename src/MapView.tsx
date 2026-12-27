@@ -1,3 +1,6 @@
+import {VectorMapMarkers} from './VectorMapMarkers.js';
+import {enableVectorTargets} from './map/demand-images.js';
+import {vectorTarget} from './map/vector-markers.js';
 import {hitsPin,placeLayout} from './map/marker-layout.js';
 import { Alert, Button } from "@topomare/ui";
 import {markedMapName} from './UnverifiedPresentation.js';
@@ -195,6 +198,7 @@ export function MapView(props:MapViewProps){
     return {options:{style:latest.current.style,
     center:initial?.center??[0,20],zoom:initial?.zoom??2,bearing:initial?.bearing??0,
     pitch:0,maxPitch:0,attributionControl:false},attach:instance=>{
+      enableVectorTargets(instance,vectorTarget);
       access.current=attachAccessPresentation(instance);
       const releaseRecovery=attachMapLibreRasterRecovery(instance);
       let detachLocation:(()=>void)|undefined;
@@ -337,6 +341,7 @@ export function MapView(props:MapViewProps){
     return()=>{marker.remove();};
   },[props.geographicSelection,props.active,revision]);
   return <div className="rockexplorer-map" onPointerDown={touch.onPointerDown} onPointerMove={touch.onPointerMove} onPointerUp={touch.onPointerUp} onPointerCancel={touch.onPointerCancel}><MapCanvas containerRef={container} className={props.canvasClassName??''} aria-label={props.label??t('Climbing places map')}/>
+    {props.active!==false&&map.current?<VectorMapMarkers map={map.current}/>:null}
     {kitControls&&props.active!==false&&map.current?<MapNavigation map={map.current}/>:null}{props.tools}
     {props.onLocate?<div className="workspace-location-control"><LocationControl status={props.locationStatus} following={props.locationFollowing} onClick={()=>{
       if(props.locationFollowing!==undefined){if(props.locationFollowing)props.onLocationOff?.();else props.onLocate?.();return;}
