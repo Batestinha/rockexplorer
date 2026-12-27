@@ -1,5 +1,5 @@
 import {describe,it,expect} from 'vitest'
-import {PinLayout,footprint} from '../src/map/marker-layout.js'
+import {PinLayout,footprint,discoveryFootprint,hitsPin} from '../src/map/marker-layout.js'
 import {badgeSlots} from '../src/map/marker-badges.js'
 import {clusterClass,collisionPartitions} from '../src/map/marker-collapse.js'
 import {buildMapNodesV1,type HierarchyPlace} from '../src/map/hierarchy.js'
@@ -11,6 +11,20 @@ describe('pin layout',()=>{
     for(const count of ['1','22','999','1.2k','~1.2k']){
       const [, ...badges]=footprint({size:40,count,development:true,status:true,discipline:true})
       for(const b of badges)expect(Math.hypot(b.x,b.y)-b.radius).toBeGreaterThan(20)
+    }
+  })
+  it('reserves the lead badge and lets a tap on either badge reach its marker',()=>{
+    const map={getZoom:()=>13,project:()=>({x:100,y:100})} as Parameters<typeof hitsPin>[0]
+    const geometry={type:'Point' as const,coordinates:[0,0]}
+    for(const props of [{},{members:'["a","b"]',label:'2'}]){
+      const properties={...props,artwork:'MACHINE_CLIFF'}
+      const layout=new PinLayout(300,300)
+      layout.reserve({x:100,y:100},discoveryFootprint(properties,13))
+      expect(layout.reserve({x:64,y:64},{size:32})).not.toEqual([0,0])
+      expect(hitsPin(map,[78,78],{properties,geometry},0)).toBe(true)
+      expect(hitsPin(map,[123,78],{properties,geometry},0)).toBe('members' in props)
+      for(const other of [props,{...props,artwork:'LEAD'}])
+        expect(hitsPin(map,[78,78],{properties:other,geometry},0)).toBe(false)
     }
   })
   it('reserves the count even where two bare pins would fit',()=>{

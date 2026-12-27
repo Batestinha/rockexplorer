@@ -90,13 +90,25 @@ describe('place artwork',()=>{
     expect(parseDiscoveryGroupImageId(id.replace('OPPORTUNITY','SEARCH_AREA'))).toBeUndefined();
     expect(parseDiscoveryGroupImageId(id.replace(one,'BOULDER'))).toBeUndefined();
   });
+  it('marks each single and group once, without marking places or searches',()=>{
+    for(const key of leadKeys){
+      for(const html of [renderToStaticMarkup(<ObjectIcon kind="LEAD" artwork={key}/>),renderToStaticMarkup(<DiscoveryGroupSymbol family="OPPORTUNITY" artwork={key}/>)]) {
+        expect(html.match(/data-badge="lead"/g)).toHaveLength(1);
+        expect(html.split(leadArt.LEAD.outline)).toHaveLength(2);
+        expect(html.includes('translate(-2 -2)')).toBe(key!=='LEAD');
+      }
+    }
+    for(const key of ['BOULDER','CLIFF','CLIMBING_FACILITY','BOULDER_SEARCH_AREA','CLIFF_SEARCH_AREA'] as const)
+      expect(renderToStaticMarkup(<PlaceArtworkSymbol artwork={key}/>)).not.toContain('data-badge="lead"');
+    expect(renderToStaticMarkup(<DiscoveryGroupSymbol family="SEARCH_AREA"/>)).not.toContain('data-badge="lead"');
+  });
   it('distinguishes all six lead targets and preserves review marks without discipline rings',()=>{
     const targets=['MACHINE_BOULDER','MACHINE_CLIFF','COMPLEX_CLUSTER','ROCKFALL_RECEIVING','EXPOSED_BEDROCK','UNCLASSIFIED'] as const;
     expect(new Set(targets.map(leadSvg)).size).toBe(targets.length);
     for(const key of targets){
       const html=renderToStaticMarkup(<ObjectIcon kind="LEAD" target={key==='MACHINE_BOULDER'?'BOULDER':key==='MACHINE_CLIFF'?'CLIFF':null} areaType={key.startsWith('MACHINE_')?null:key} busted mix={{BOULDERING:1,SPORT:0,TRAD:0,UNKNOWN:0}}/>);
       expect(html).toContain('data-artwork="'+key+'"');
-      expect(html).not.toContain('data-badge=');
+      expect(html.match(/data-badge="lead"/g)).toHaveLength(1);
       expect(html).toContain('data-busted-strike="true"');
       expect(html).not.toContain('data-mix=');
     }
@@ -113,10 +125,11 @@ describe('place artwork',()=>{
     }
     expect(renderToStaticMarkup(<PlaceSymbol kind="SEARCH_AREA" lifecycle="BUSTED"/>)).toContain('data-search-state="SEARCHED"');
     const opportunity=renderToStaticMarkup(<PlaceArtworkSymbol artwork="MACHINE_BOULDER"/>);
-    expect(opportunity).toContain('data-role="OPPORTUNITY"');expect(opportunity).not.toContain('data-badge=');
+    expect(opportunity).toContain('data-role="OPPORTUNITY"');expect(opportunity).toContain('data-badge="lead"');
     expect(opportunity).not.toContain('>?</text>');
     const reviewed=renderToStaticMarkup(<PlaceArtworkSymbol artwork="MACHINE_BOULDER" badge={{glyph:'✓',color:'green',ink:'white'}}/>);
-    expect(reviewed).toContain('cx="-2" cy="-2"');
+    expect(reviewed).toContain('cx="-2" cy="42"');
+    expect(reviewed).toContain('data-badge="lead"');
     expect(renderToStaticMarkup(<PlaceArtworkSymbol artwork="BOULDER_SEARCH_AREA"/>)).not.toContain('<text');
     expect(renderToStaticMarkup(<PlaceSymbol kind="BOULDER" lifecycle="DEVELOPMENT_STARTED"/>)).toContain('<text');
   });

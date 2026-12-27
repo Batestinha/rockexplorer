@@ -7,6 +7,9 @@ export const badgeSlots={
   development:{cx:-2,cy:42,r:7.5},
   discipline:{cx:42,cy:42,r:7.5},
 } as const
+// A lead is a record status. Its question mark needs the same diameter as a count.
+export const leadBadgeSlot={...badgeSlots.status,r:badgeSlots.count.r}
+export const badgeBleed=12
 export type BadgeRole=keyof typeof badgeSlots
 
 export function countBox(label:string){
@@ -31,11 +34,12 @@ function extend(face:ImageData,halfWidth:number,halfHeight:number,paint:(c:Canva
   return c.getImageData(0,0,canvas.width,canvas.height)
 }
 export function withCorner(face:ImageData,paint:(c:CanvasRenderingContext2D)=>void){
-  return extend(face,32,32,paint)
+  return extend(face,20+badgeBleed,20+badgeBleed,paint)
 }
-export function withCount(face:ImageData,label:string){
+export function withCount(face:ImageData,label:string,paintStatus?:(c:CanvasRenderingContext2D)=>void){
   const b=countBox(label)
   return extend(face,b.x+b.width-18,33,c=>{
+    paintStatus?.(c)
     c.beginPath()
     c.roundRect(b.x,b.y,b.width,b.height,b.r)
     c.lineWidth=3

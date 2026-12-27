@@ -1,3 +1,4 @@
+import {badgeBleed} from './map/marker-badges.js'
 import type {ReactNode} from 'react'
 import {PlaceArtworkSymbol} from './PlaceArtworkSymbol.js'
 import {ParkingPinSymbol, PlaceSymbol} from './PlaceSymbol.js'
@@ -36,8 +37,10 @@ function Mix({mix,lang}:{mix:DisciplineMix;lang?:string|undefined}){
   </svg>
 }
 
-function SymbolArt({kind,role,target,areaType,artwork,busted=false,ringedFace}:ObjectIconProps & {ringedFace:boolean}):ReactNode {
-  if(role==='lead'||kind==='LEAD')return <PlaceArtworkSymbol artwork={artwork&&isLeadArtwork(artwork)?artwork:leadKey(target??kind,areaType)} busted={busted}/>
+function leadFace({kind,role,target,areaType,artwork}:ObjectIconProps){
+  if(role==='lead'||kind==='LEAD')return artwork&&isLeadArtwork(artwork)?artwork:leadKey(target??kind,areaType)
+}
+function SymbolArt({kind,role,target,busted=false,ringedFace}:ObjectIconProps & {ringedFace:boolean}):ReactNode {
   if((role==='search'||kind==='SEARCH_AREA')&&!target)return <svg viewBox="0 0 24 24" aria-hidden="true" stroke="#334155" strokeWidth="2.5" strokeLinecap="round"><path d="M15 15 22 22"/><circle cx="10" cy="10" r="8" fill="white"/></svg>
   if(role==='search'||kind==='SEARCH_AREA')return <PlaceArtworkSymbol artwork={target==='CLIFF'||target==='CLIFFS'?'CLIFF_SEARCH_AREA':'BOULDER_SEARCH_AREA'} busted={busted}/>
   if(kind==='PARKING')return <ParkingPinSymbol/>
@@ -67,6 +70,8 @@ function SymbolArt({kind,role,target,areaType,artwork,busted=false,ringedFace}:O
  * owner mix contributes additional accessible information. */
 export function ObjectIcon(props:ObjectIconProps){
   const {kind,context='row',size=iconSizes[context]}=props
+  const lead=leadFace(props)
+  const extent=lead&&lead!=='LEAD'?size*(1+badgeBleed/40):size
   // MapLibre serializes nested feature properties in hit results.
   let value=props.mix
   if(typeof value==='string'){
@@ -76,9 +81,9 @@ export function ObjectIcon(props:ObjectIconProps){
     ?DisciplineMixSchema.safeParse(value).data:undefined
   const ring=mix && mixTotal(mix)>0
   return <span data-rock-icon={kind} data-context={context}
-    style={{display:'inline-block',position:'relative',width:size,height:size,flex:'0 0 auto',verticalAlign:'middle',lineHeight:0}}>
+    style={{display:'inline-block',position:'relative',width:extent,height:extent,flex:'0 0 auto',verticalAlign:'middle',lineHeight:0}}>
     <span aria-hidden="true" className="rock-object-art" style={{position:'absolute',inset:0}}>
-      <SymbolArt {...props} ringedFace={!!ring}/>
+      {lead?<PlaceArtworkSymbol artwork={lead} busted={!!props.busted}/>:<SymbolArt {...props} ringedFace={!!ring}/>}
     </span>
     {ring&&<Mix mix={mix} lang={props.lang}/>}
   </span>

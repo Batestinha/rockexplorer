@@ -1,5 +1,5 @@
 import { mapSourceFeatures } from '@topomare/rockexplorer/map/source-data'
-import {PinLayout,reservePlace,hitsPin} from '@topomare/rockexplorer/map/marker-layout'
+import {PinLayout,reservePlace,hitsPin,discoveryFootprint} from '@topomare/rockexplorer/map/marker-layout'
 import {leadKeys,leadGroupKey,leadKey,type LeadArtwork} from '@topomare/rockexplorer/map/lead-artwork'
 import {ObjectIcon} from '@topomare/rockexplorer/ObjectIcon'
 // Exploration on the shared map: the search areas people created and the leads, for people who work in RockDev.
@@ -13,7 +13,7 @@ import type { Context } from '@rock/contract'
 import { installMarkerImages } from '@topomare/rockexplorer/map/demand-images'
 import { discoveryMarkerImage, discoveryMarkerImageId } from '@topomare/rockexplorer/map/discovery-marker'
 import { MAP_FONT } from '@topomare/rockexplorer/map/map-annotations'
-import { MARKER_IMAGE_CSS_PIXELS, OPPORTUNITY_SCALE, loadPlaceArtwork, markerDisplaySize, type PlaceArtworkKey } from '@topomare/rockexplorer/map/place-artwork'
+import { MARKER_IMAGE_CSS_PIXELS, loadPlaceArtwork, markerDisplaySize, type PlaceArtworkKey } from '@topomare/rockexplorer/map/place-artwork'
 import { discoveryNodes, type DiscoveryNode, type DiscoveryItem } from '@topomare/rockexplorer/map/marker-collapse'
 import { compactCount, groupImageFactory, discoveryGroupImageId } from '@topomare/rockexplorer/map/group-artwork'
 import { containerCamera, type ContainerScreen } from '@topomare/rockexplorer/map/container-zoom'
@@ -257,7 +257,7 @@ function discoveryGroup(node:DiscoveryNode, zoom:number, artwork?:LeadArtwork) {
   const label=compactCount(node.count)
   const family=node.family==='CANDIDATE'?'OPPORTUNITY':'SEARCH_AREA'
   return {type:'Feature' as const,geometry:{type:'Point' as const,coordinates:node.point},properties:{
-    key:node.key,count:node.count,label,selected:false,image:discoveryGroupImageId(family,label,false,artwork),
+    key:node.key,count:node.count,label,artwork,selected:false,image:discoveryGroupImageId(family,label,false,artwork),
     offset:node.offset.map(px=>px*MARKER_IMAGE_CSS_PIXELS/Math.max(40,markerDisplaySize(zoom))),
     opensAt:node.nextExpansionZoom??-1,west:node.bounds[0][0],south:node.bounds[0][1],east:node.bounds[1][0],north:node.bounds[1][1],
     members:JSON.stringify(node.itemKeys)
@@ -269,26 +269,19 @@ function discoveryGroup(node:DiscoveryNode, zoom:number, artwork?:LeadArtwork) {
 function arrangeOverview(map:LibreMap, areas:ReturnType<typeof searchAreaMarkers>, leads:ReturnType<typeof leadMarkers>){
   const zoom=map.getZoom()
   const {clientWidth:w,clientHeight:h}=map.getContainer()
-  const size=markerDisplaySize(zoom),groupSize=Math.max(40,size)
   const layout=new PinLayout(w,h)
   for(const f of mapSourceFeatures(map.getSource<GeoJSONSource>('rockdev-places'))){
     reservePlace(layout,map,f)
   }
   const singles=[...areas.singles.features,...leads.singles.features]
-  for(const f of singles)if(f.properties.selected)layout.reserve(map.project(f.geometry.coordinates),{size:size*1.2,radius:size*.7},0)
-  function place(f:typeof singles[number]|ReturnType<typeof discoveryGroup>,radius:number,pixels:number){
-    if(f.properties.selected)return
-    const {x,y}=map.project(f.geometry.coordinates)
-    const group='members' in f.properties
-    const pin='members' in f.properties?{size:pixels,count:f.properties.label}:{size:pixels,radius}
-    const [dx,dy]=layout.reserve({x,y},pin,group?78:48)
+  for(const f of singles)if(f.properties.selected)layout.reserve(map.project(f.geometry.coordinates),discoveryFootprint(f.properties,zoom),0)
+  for(const f of [...areas.singles.features,...areas.groups.features,...leads.groups.features,...leads.singles.features]){
+    if(f.properties.selected)continue
+    const pin=discoveryFootprint(f.properties,zoom)
+    const [dx,dy]=layout.reserve(map.project(f.geometry.coordinates),pin,pin.count?78:48)
     Object.assign(f.properties,{shifted:!!(dx||dy)})
-    f.properties.offset=[dx*MARKER_IMAGE_CSS_PIXELS/pixels,dy*MARKER_IMAGE_CSS_PIXELS/pixels]
+    f.properties.offset=[dx*MARKER_IMAGE_CSS_PIXELS/pin.size,dy*MARKER_IMAGE_CSS_PIXELS/pin.size]
   }
-  for(const f of areas.singles.features)place(f,size/2,size)
-  for(const f of areas.groups.features)place(f,groupSize/2,groupSize)
-  for(const f of leads.groups.features)place(f,groupSize/2,groupSize)
-  for(const f of leads.singles.features)place(f,size*OPPORTUNITY_SCALE/2,size)
 }
 
 export function leadMarkers(features:ReturnType<typeof explorationFeatures>['leads'],zoom:number,screen?:ContainerScreen){

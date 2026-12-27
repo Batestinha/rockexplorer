@@ -1,6 +1,6 @@
 import {hasDiscArtwork} from './rock-art.js';
 import {withCount} from './marker-badges.js';
-import {isLeadArtwork,type LeadArtwork} from './lead-artwork.js';
+import {drawLeadBadge,isLeadArtwork,type LeadArtwork} from './lead-artwork.js';
 import {withMix} from './mix-ring.js';
 import {markerDetail,type MarkerDetail} from './marker-sizes.js';
 import {mapMarkerKinds,markerImage,type MapMarkerKey} from './presentation-registry.js';
@@ -147,5 +147,6 @@ export function discoveryGroupImage(family:DiscoveryGroupFamily,label:string,sel
   }else{
     drawLead(context,artwork,selected);
   }
-  return withCount(context.getImageData(0,0,pixels,pixels),label);
+  const badge=family==='OPPORTUNITY'&&artwork!=='LEAD'?drawLeadBadge:undefined;
+  return withCount(context.getImageData(0,0,pixels,pixels),label,badge);
 }

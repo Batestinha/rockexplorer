@@ -1,4 +1,4 @@
-import {countBox} from './map/marker-badges.js'
+import {badgeBleed,countBox} from './map/marker-badges.js'
 import type { ReactNode } from "react";
 import { LEGEND_SYMBOL_SIZE, SEARCH_LENS_COLOR, markerGeometry } from "./map/place-artwork.js";
 import {LeadGlyph} from "./PlaceArtworkSymbol.js";
@@ -14,9 +14,10 @@ export function DiscoveryGroupSymbol({ family, label = "12", size = LEGEND_SYMBO
   family: DiscoveryGroupFamily; artwork?:LeadArtwork; label?: string; size?: number;
 }) {
   const b=countBox(label)
-  const width=b.x+b.width+2
+  const left=family==='OPPORTUNITY'&&artwork!=='LEAD'?badgeBleed:0
+  const width=left+b.x+b.width+2
   const svg = (children: ReactNode) => <svg className="discovery-group-symbol" data-family={family} aria-hidden="true"
-    width={width*size/40} height={53*size/40} viewBox={`0 -13 ${width} 53`}>{children}
+    width={width*size/40} height={53*size/40} viewBox={`${-left} -13 ${width} 53`}>{children}
     <g data-badge="count">
       <rect x={b.x} y={b.y} width={b.width} height={b.height} rx={b.r} fill={b.fill} stroke="white" strokeWidth="1.5"/>
       <text x={b.x+b.width/2} y={b.y+b.r+.5} textAnchor="middle" dominantBaseline="middle"

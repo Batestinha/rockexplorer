@@ -1,4 +1,5 @@
-import {isLeadArtwork,leadLayers,type LeadArtwork} from './map/lead-artwork.js'
+import {leadBadgeSlot,badgeBleed} from './map/marker-badges.js'
+import {isLeadArtwork,leadBadgeScale,leadLayers,type LeadArtwork} from './map/lead-artwork.js'
 import { Fragment, useId, type ReactNode } from "react";
 import { LEGEND_SYMBOL_SIZE, OPPORTUNITY_SCALE, SEARCH_LENS_COLOR, bustedStrike, lensArtBox, markerGeometry, markerOutlines, opportunityBadgeGeometry, placeArtworkPresentation,
   type PlaceArtworkKey, type SearchState, type StageBadge } from "./map/place-artwork.js";
@@ -30,11 +31,20 @@ function DiscGlyph({presentation}:{presentation:{url:string;ring:string}}){
 }
 
 export function LeadGlyph({artwork}:{artwork:LeadArtwork}){
-  if(artwork==='MACHINE_CLIFF')return <DiscGlyph presentation={placeArtworkPresentation[artwork]}/>
   const inset=20*(1-OPPORTUNITY_SCALE)
-  return <g transform={`translate(${inset} ${inset}) scale(${OPPORTUNITY_SCALE})`} strokeLinejoin="round">
-    {leadLayers(artwork).map((layer,i)=><path key={i} {...layer}/>)}
-  </g>
+  const {cx,cy}=leadBadgeSlot
+  const transform=artwork==='LEAD'
+    ?`translate(${inset} ${inset}) scale(${OPPORTUNITY_SCALE})`
+    :`translate(${cx} ${cy}) scale(${leadBadgeScale}) translate(-20 -20)`
+  return <>
+    {artwork==='MACHINE_CLIFF'?<DiscGlyph presentation={placeArtworkPresentation[artwork]}/>:
+      artwork!=='LEAD'&&<g transform={`translate(${inset} ${inset}) scale(${OPPORTUNITY_SCALE})`} strokeLinejoin="round">
+        {leadLayers(artwork).map((layer,i)=><path key={i} {...layer}/>)}
+      </g>}
+    <g data-badge="lead" transform={transform}>
+      {leadLayers('LEAD').map((layer,i)=><path key={i} {...layer}/>)}
+    </g>
+  </>
 }
 
 /**
@@ -51,9 +61,11 @@ export function PlaceArtworkSymbol({ artwork, ringedFace=false, badge, size = LE
     <line {...bustedStrike[role]} stroke={bustedStrike.edge} strokeWidth={bustedStrike.edgeWidth}/>
     <line {...bustedStrike[role]} stroke={bustedStrike.color} strokeWidth={bustedStrike.width}/>
   </g>;
-  const extra=badge&&presentation.role!=='SEARCH'?12:0;
+  const top=isLeadArtwork(artwork)&&artwork!=='LEAD'?badgeBleed:0
+  const bottom=badge&&presentation.role!=='SEARCH'?badgeBleed:0
+  const width=40+Math.max(top,bottom),height=40+top+bottom
   const svg = (children: ReactNode) => <svg className="discovery-candidate-symbol place-artwork-symbol" data-artwork={artwork} data-role={presentation.role}
-    data-busted={crossed || undefined} aria-hidden="true" width={size*(1+extra/40)} height={size*(1+extra/40)} viewBox={`${-extra} ${presentation.role==="OPPORTUNITY"?-extra:0} ${40+extra} ${40+extra}`}>{children}</svg>;
+    data-busted={crossed || undefined} aria-hidden="true" width={size*width/40} height={size*height/40} viewBox={`${40-width} ${-top} ${width} ${height}`}>{children}</svg>;
   if (presentation.role === "SEARCH") {
     const color = SEARCH_LENS_COLOR;
     return svg(<g data-search-state={crossed ? 'SEARCHED' : searchState}>

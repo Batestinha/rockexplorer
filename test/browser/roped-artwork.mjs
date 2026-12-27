@@ -56,13 +56,13 @@ try{
    }
    const line=bustedStrike[role],dx=line.x2-line.x1,dy=line.y2-line.y1;let red=0,changedOutside=0;
    for(let i=0;i<base.data.length;i+=4){
-    const x=(i/4%base.width+.5)/MARKER_IMAGE_SCALE,y=(Math.floor(i/4/base.width)+.5)/MARKER_IMAGE_SCALE;
+    const x=(i/4%base.width+.5-base.width/2)/MARKER_IMAGE_SCALE+20,y=(Math.floor(i/4/base.width)+.5-base.height/2)/MARKER_IMAGE_SCALE+20;
     const t=Math.max(0,Math.min(1,((x-line.x1)*dx+(y-line.y1)*dy)/(dx*dx+dy*dy)));
     const distance=Math.hypot(x-line.x1-t*dx,y-line.y1-t*dy);
     if(distance>bustedStrike.edgeWidth/2+1&&crossed.data.slice(i,i+4).some((v,c)=>v!==base.data[i+c]))changedOutside++;
     if(crossed.data[i]===185&&crossed.data[i+1]===28&&crossed.data[i+2]===28&&crossed.data[i+3]===255)red++;
    }
-   const row=document.querySelector(`[data-discovery-artwork="${key}"]`),canvas=document.createElement('canvas');canvas.width=crossed.width;canvas.height=crossed.height;canvas.style.width='44px';canvas.style.height='44px';canvas.getContext('2d').putImageData(crossed,0,0);row.insertBefore(canvas,row.lastChild);
+   const row=document.querySelector(`[data-discovery-artwork="${key}"]`),canvas=document.createElement('canvas');canvas.width=crossed.width;canvas.height=crossed.height;canvas.style.width=44*crossed.width/(40*MARKER_IMAGE_SCALE)+'px';canvas.style.height=44*crossed.height/(40*MARKER_IMAGE_SCALE)+'px';canvas.getContext('2d').putImageData(crossed,0,0);row.insertBefore(canvas,row.lastChild);
    results.push({key,red,changedOutside});
   }
   return results;

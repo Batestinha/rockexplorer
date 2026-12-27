@@ -1,11 +1,11 @@
 import {MARKER_IMAGE_CSS_PIXELS} from './place-artwork.js'
-import {badgeSlots,countBox} from './marker-badges.js'
+import {badgeSlots,countBox,leadBadgeSlot} from './marker-badges.js'
 import {markerDisplaySize,OPPORTUNITY_SCALE} from './marker-sizes.js'
 import {compactCount} from './group-artwork.js'
 
 export type Slot={x:number;y:number;radius:number}
 type Position={x:number;y:number}
-type Pin={size:number;radius?:number;count?:string;development?:boolean;status?:boolean;discipline?:boolean}
+type Pin={size:number;radius?:number;count?:string;development?:boolean;status?:boolean;lead?:boolean;discipline?:boolean}
 
 // Circle proxies for the face, the two ends of a count pill and each occupied
 // slot. Don't charge every pin for the transparent part of its sprite.
@@ -15,6 +15,10 @@ export function footprint(pin:Pin):Slot[]{
   for(const key of ['status','development','discipline'] as const){
     if(!pin[key])continue
     const {cx,cy,r}=badgeSlots[key]
+    circles.push({x:(cx-20)*scale,y:(cy-20)*scale,radius:(r+1)*scale})
+  }
+  if(pin.lead){
+    const {cx,cy,r}=leadBadgeSlot
     circles.push({x:(cx-20)*scale,y:(cy-20)*scale,radius:(r+1)*scale})
   }
   if(pin.count){
@@ -110,12 +114,20 @@ export function reservePlace(layout:PinLayout,map:Pick<Projector,'project'|'getZ
   layout.reserve(screenAnchor(pos,f.properties?.groupOffset,pin.size),pin,0)
 }
 
+// The same geometry drives collision avoidance and taps on both discovery layers.
+export function discoveryFootprint(p:Record<string,unknown>,zoom:number):Pin{
+  const size=markerDisplaySize(zoom,!!p.selected)
+  const lead=!!p.artwork&&p.artwork!=='LEAD'
+  if(p.members)return {size:Math.max(40,size),count:String(p.label),lead}
+  return {size,radius:size*(p.selected ? .6 : p.artwork ? OPPORTUNITY_SCALE/2 : .5),lead}
+}
+
 // Never let the transparent padding of a large count steal a neighbour's tap.
 export function hitsPin(map:Pick<Projector,'project'|'getZoom'>,where:Position|[number,number],
   f:Pick<GeoJSON.Feature,'properties'|'geometry'>,padding=3){
   if(!f.geometry||f.geometry.type!=='Point')return true
-  const p=f.properties??{},zoom=map.getZoom(),size=markerDisplaySize(zoom,!!p.selected)
-  const pin=p.nodeKind?placeFootprint(p,zoom):p.members?{size:Math.max(40,size),count:p.label}:p.artwork?{size,radius:size*OPPORTUNITY_SCALE/2}:{size}
+  const p=f.properties??{},zoom=map.getZoom()
+  const pin=p.nodeKind?placeFootprint(p,zoom):discoveryFootprint(p,zoom)
   const anchor=screenAnchor(map.project(f.geometry.coordinates as [number,number]),p.groupOffset??p.offset,pin.size)
   const [x,y]=Array.isArray(where)?where:[where.x,where.y]
   return footprint(pin).some(s=>(anchor.x+s.x-x)**2+(anchor.y+s.y-y)**2<=(s.radius+padding)**2)

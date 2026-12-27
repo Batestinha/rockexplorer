@@ -73,15 +73,28 @@ try{
   await loadPlaceArtwork();
   const cliff=placeMarkerImage('CLIFF'),lead=placeMarkerImage('MACHINE_CLIFF');
   const inside=(markerGeometry.disc.r-2)*MARKER_IMAGE_SCALE;
+  const bleed=(lead.width-cliff.width)/2;
   for(let i=0;i<cliff.data.length;i+=4){
+    const offset=i+4*(bleed*lead.width+bleed+Math.floor(i/(4*cliff.width))*(lead.width-cliff.width));
     const x=i/4%cliff.width+.5-cliff.width/2,y=Math.floor(i/4/cliff.width)+.5-cliff.height/2;
-    if(Math.hypot(x,y)<inside&&cliff.data.subarray(i,i+4).some((v,j)=>v!==lead.data[i+j]))throw Error('Cliff lead must keep the confirmed cliff landscape');
+    if(Math.hypot(x,y)<inside&&cliff.data.subarray(i,i+4).some((v,j)=>v!==lead.data[offset+j]))throw Error('Cliff lead must keep the confirmed cliff landscape');
   }
   if(!count(lead,OPPORTUNITY_COLOR))throw Error('Cliff lead lost its amber rim');
   for(const key of leadKeys){
-    const pin=placeMarkerImage(key),group=discoveryGroupImage('OPPORTUNITY','123',false,pin.width,key);
+    const pin=placeMarkerImage(key),group=discoveryGroupImage('OPPORTUNITY','123',false,cliff.width,key);
+    if(key!=='LEAD'){
+      const limit=(pin.width-cliff.width)/2;
+      if(!limit||!pin.data.some((v,i)=>i%4===0&&i/4%pin.width<limit&&Math.floor(i/4/pin.width)<limit&&v===255&&pin.data[i+1]===191&&pin.data[i+2]===49))throw Error('Missing lead badge for '+key);
+    }
     const dx=(group.width-pin.width)/2,dy=(group.height-pin.height)/2;
-    if(!pin.data.every((byte,i)=>!pin.data[i-i%4+3]||byte===group.data[i+4*(dy*group.width+dx+Math.floor(i/(4*pin.width))*(group.width-pin.width))]))throw Error('Count changed the '+key+' face');
+    // Compare the face exactly. Subpixel rounding on the outer badge halo
+    // can vary when the bitmap grows to accommodate a wider count.
+    for(let i=0;i<pin.data.length;i+=4){
+      if(!pin.data[i+3])continue;
+      const x=i/4%pin.width,y=Math.floor(i/(4*pin.width)),j=4*((y+dy)*group.width+x+dx);
+      const halo=(x<(pin.width-cliff.width)/2||y<(pin.height-cliff.height)/2)&&pin.data[i+3]<255;
+      if(pin.data.subarray(i,i+4).some((v,k)=>Math.abs(v-group.data[j+k])>(halo?5:0)))throw Error('Count changed the '+key+' face');
+    }
   }
   return {searchLens:count(search,SEARCH_LENS_COLOR),searchAmber:count(search,OPPORTUNITY_COLOR),opportunityAmber:count(opportunity,leadPalette.fill),
     opportunityLens:count(opportunity,SEARCH_LENS_COLOR,true),navy:count(selected,'#102a43')-count(opportunity,'#102a43'),small:[small.width,small.height],

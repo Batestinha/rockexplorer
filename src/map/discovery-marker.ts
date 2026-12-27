@@ -9,7 +9,7 @@ export function discoveryMarkerImageId(artwork: PlaceArtworkKey, status: Candida
 export const candidateMarkerImageId = (candidate: Pick<CandidateMarkerPresentation, "candidateKind" | "status" | "areaType">) =>
   discoveryMarkerImageId(candidateArtwork(candidate), candidate.status);
 
-/** An opportunity's marker: its artwork with an amber outline with a status badge only after review. */
+/** The lead badge remains visible through review and on busted leads. */
 export function discoveryMarkerImage(artwork: PlaceArtworkKey, status: CandidateMarkerPresentation["status"]): ImageData {
   if (status === 'UNREVIEWED') return placeMarkerImage(artwork);
   if (status === 'BUSTED') return placeMarkerImage(artwork, undefined, 'OPEN', true);

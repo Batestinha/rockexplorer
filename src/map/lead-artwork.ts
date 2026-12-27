@@ -1,3 +1,4 @@
+import {leadBadgeSlot} from './marker-badges.js'
 import {cliffSvg} from './rock-art.js'
 import type {AreaArtwork} from './presentation-types.js'
 import {OPPORTUNITY_SCALE} from './marker-sizes.js'
@@ -12,7 +13,7 @@ const shadow='#30363a',stone='#776f63',sun='#e9dcc0',mid='#a69d87'
 export const leadArt={
   LEAD:{
     label:'Lead',
-    outline:'M7 13C7 6 13 3 20 3C28 3 33 7 33 13C33 18 30 20 26 22Q23 23.5 23 26H15C15 21 17 19 21 17Q25 15 25 13C25 9 16 8 15 14Z M23.4 33.2a4.2 4.2 0 1 1-8.4 0 4.2 4.2 0 1 1 8.4 0Z',
+    outline:'M10 15C10 9 15 6 20 6C26 6 30 9 30 14C30 19 27 20 24 22Q22.5 23 22.5 25H16.5Q16 20 21 17Q24 15 23 13C22 10 16 11 16 15Z M23 30a3.5 3.5 0 1 1-7 0 3.5 3.5 0 1 1 7 0Z',
     planes:[]
   },
   MACHINE_BOULDER:{
@@ -85,11 +86,21 @@ export function leadGroupKey(members:readonly string[],artwork:ReadonlyMap<strin
 
 type Layer={d:string;fill:string;stroke?:string;strokeWidth?:number}
 export function leadLayers(key:Silhouette,selected=false):Layer[]{
-  const {outline:d,planes}=leadArt[key],generic=key==='LEAD'
-  const fill=generic?leadPalette.fill:shadow
-  const layers:Layer[]=[{d,fill,stroke:'white',strokeWidth:generic?5:6}]
-  if(!generic)layers.push({d,fill,stroke:leadPalette.accent,strokeWidth:4})
-  layers.push({d,fill,stroke:generic?leadPalette.edge:shadow,strokeWidth:generic?2.3:.9})
+  const {outline:d,planes}=leadArt[key]
+  // A generic lead or mixed group uses the badge itself as its face.
+  if(key==='LEAD'){
+    const disc='M20 2a18 18 0 1 1 0 36a18 18 0 1 1 0-36Z'
+    return [
+      {d:disc,fill:leadPalette.fill,stroke:'white',strokeWidth:3.6},
+      {d:disc,fill:leadPalette.fill,stroke:selected?'#102a43':leadPalette.edge,strokeWidth:selected?2.5:1.3},
+      {d,fill:'#142e3d'}
+    ]
+  }
+  const layers:Layer[]=[
+    {d,fill:shadow,stroke:'white',strokeWidth:6},
+    {d,fill:shadow,stroke:leadPalette.accent,strokeWidth:4},
+    {d,fill:shadow,stroke:shadow,strokeWidth:.9}
+  ]
   for(const [color,path] of planes)layers.push({d:path,fill:color})
   if(selected)layers.push({d,fill:'none',stroke:'#102a43',strokeWidth:2})
   return layers
@@ -102,16 +113,28 @@ export function leadSvg(key:LeadArtwork){
 }
 // Paint the same paths synchronously on first render, including group sprites
 // which may be requested before the browser finishes decoding SVG images.
+export const leadBadgeScale=leadBadgeSlot.r/18
+export function drawLeadBadge(c:CanvasRenderingContext2D){
+  c.save()
+  c.translate(leadBadgeSlot.cx,leadBadgeSlot.cy)
+  c.scale(leadBadgeScale,leadBadgeScale)
+  c.translate(-20,-20)
+  paintLayers(c,leadLayers('LEAD'))
+  c.restore()
+}
 export function drawLeadSilhouette(c:CanvasRenderingContext2D,key:Silhouette,selected=false){
   c.save()
   const inset=20*(1-OPPORTUNITY_SCALE)
   c.translate(inset,inset)
   c.scale(OPPORTUNITY_SCALE,OPPORTUNITY_SCALE)
+  paintLayers(c,leadLayers(key,selected))
+  c.restore()
+}
+function paintLayers(c:CanvasRenderingContext2D,layers:Layer[]){
   c.lineJoin='round'
-  for(const layer of leadLayers(key,selected)){
+  for(const layer of layers){
     const path=new Path2D(layer.d)
     if(layer.fill!=='none'){c.fillStyle=layer.fill;c.fill(path)}
     if(layer.stroke){c.lineWidth=layer.strokeWidth!;c.strokeStyle=layer.stroke;c.stroke(path)}
   }
-  c.restore()
 }

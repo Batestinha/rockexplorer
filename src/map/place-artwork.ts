@@ -5,7 +5,7 @@ import {parkingSvg} from './place-artwork-svg.js';
 import {ropedArtworkSvg,type RopedArtworkKey} from './roped-artwork.js';
 
 import {wallSvg} from './pictograms.js';
-import {drawLeadSilhouette,isLeadArtwork,leadPalette,leadSvg,leadKeys,type LeadArtwork} from './lead-artwork.js';
+import {drawLeadBadge,drawLeadSilhouette,isLeadArtwork,leadPalette,leadSvg,leadKeys,type LeadArtwork} from './lead-artwork.js';
 import type {MarkerDetail} from './marker-sizes.js';
 import type {FacilityDetails} from '../climbing/facility.js';
 
@@ -158,9 +158,9 @@ export const LEGEND_SYMBOL_SIZE=44;
 export { MARKER_SIZE, markerDisplaySize } from './marker-sizes.js';
 
 export type StageBadge={color:string;glyph:string;ink:string};
-/** Legend key for the unreviewed state. The map uses the lead artwork alone. */
+/** Legend key for the lead question mark. */
 export const OPPORTUNITY_BADGE:StageBadge={color:OPPORTUNITY_COLOR,glyph:'?',ink:leadPalette.ink};
-export const opportunityBadgeGeometry=badgeSlots.status;
+export const opportunityBadgeGeometry=badgeSlots.development;
 export function drawStageBadge(context:CanvasRenderingContext2D,badge:StageBadge,at:{cx:number;cy:number;r:number}=markerGeometry.badge) {
   const {cx,cy,r}=at;
   context.save();context.shadowColor='transparent';
@@ -280,7 +280,7 @@ export function parkingMarkerImage():ImageData {
 
 /**
  * Scaled bitmap of the 40-unit geometry, used by MapLibre, Google 3D and Cesium. Places carry their lifecycle badge outside the ring.
- * Only reviewed opportunities have a status badge. Busted leads keep their artwork, crossed out.
+ * The lead badge stays visible at every zoom. Busted leads keep their artwork, crossed out.
  */
 export function placeMarkerImage(key:PlaceArtworkKey,badge?:StageBadge,searchState:SearchState='OPEN',busted=false,detail:MarkerDetail='full',ringedFace=false):ImageData {
   const context=markerCanvas(),presentation=placeArtworkPresentation[key],image=images.get(key),{centre,disc}=markerGeometry;
@@ -304,7 +304,11 @@ export function placeMarkerImage(key:PlaceArtworkKey,badge?:StageBadge,searchSta
   context.restore();
   if(presentation.role==='OPPORTUNITY'&&busted)drawBustedStrike(context,'OPPORTUNITY');
   const face=markerPixels(context);
-  if(!badge||detail==='identity'||key==='CLIMBING_FACILITY'||key.startsWith('GYM_'))return face;
-  const slot=presentation.role==='OPPORTUNITY'?badgeSlots.status:badgeSlots.development;
-  return withCorner(face,c=>drawStageBadge(c,badge,slot));
+  const showStage=badge&&detail!=='identity'&&key!=='CLIMBING_FACILITY'&&!key.startsWith('GYM_');
+  const leadBadge=isLeadArtwork(key)&&key!=='LEAD';
+  if(!leadBadge&&!showStage)return face;
+  return withCorner(face,c=>{
+    if(leadBadge)drawLeadBadge(c);
+    if(showStage)drawStageBadge(c,badge,badgeSlots.development);
+  });
 }

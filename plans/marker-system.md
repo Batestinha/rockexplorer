@@ -15,11 +15,11 @@ The coordinates in `src/map/marker-badges.ts` are relative to the 40-unit artwor
 | Position | Meaning | When to show it |
 | --- | --- | --- |
 | Upper right | Count | Groups only. Expand long counts outwards. Keep the exact count in the group data. |
-| Upper left | Record status | Pending upload or attention on a local record, an outdated-record clock on an existing place or parking pin, or a review mark on a reviewed lead. |
-| Lower left | Development stage | Individual outdoor places at zoom 13 and closer, and on selection. A group has no shared stage. |
+| Upper left | Record status | Pending upload or attention on a local record, an outdated-record clock on an existing place or parking pin, or a question mark on a lead. |
+| Lower left | Development or review | Individual outdoor places at zoom 13 and closer, and on selection. On a reviewed lead this slot holds the review result. A group has no shared stage. |
 | Lower right | Explicit discipline | Reserved. On the map the proportional ring already supplies discipline information. |
 
-A plain lead needs no question mark. The strike on a busted lead or search is a state of the artwork. Unknown discipline data never implies a rock type. Aggregate the recorded mix for group rings.
+Every lead has one amber question-mark badge. Place it outside the upper left of each specific silhouette, including busted leads and same-kind groups. For generic leads and mixed groups, the badge itself is the central symbol. The strike on a busted lead or search is a state of the artwork. Unknown discipline data never implies a rock type. Aggregate the recorded mix for group rings.
 
 ## Grouping and placement
 
