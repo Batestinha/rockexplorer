@@ -37,6 +37,34 @@ export function accessStatus(a){
   return node===a.entranceId?'mapped':'unresolved'
 }
 
+function onBoundary(pt,polygon){
+  if(polygon?.type!=='Polygon'||!Array.isArray(polygon.coordinates?.[0]))return false
+  const ring=polygon.coordinates[0]
+  if(ring.length<4||JSON.stringify(ring[0])!==JSON.stringify(ring.at(-1)))return false
+  const [x,y]=pt
+  return ring.slice(1).some(([a,b],i)=>{
+    const [u,v]=ring[i]
+    const dx=u-a,dy=v-b,len=dx*dx+dy*dy
+    if(!len)return false
+    const t=Math.max(0,Math.min(1,((x-a)*dx+(y-b)*dy)/len))
+    return Math.hypot(x-a-t*dx,y-b-t*dy)<=1e-8
+  })
+}
+
+function matchesOwner(a,byId,sector){
+  const approach=byId.get(a.id),parking=byId.get(a.parkingId)
+  if(approach?.kind!=='APPROACH'||approach.sectorId!==sector.id||approach.parkingId!==parking?.id||
+    parking?.kind!=='PARKING'||parking.parkingEstimate||!point(parking.spatial?.point)||
+    approach.segmentIds?.length!==a.segments.length)return false
+  if(JSON.stringify(parking.spatial.point.coordinates)!==JSON.stringify(a.nodes[a.startId].coordinates)||
+    !onBoundary(a.nodes[a.entranceId].coordinates,sector.spatial?.footprint))return false
+  return a.segments.every((s,i)=>{
+    const r=byId.get(s.id)
+    return r?.kind==='PATH_SEGMENT'&&r.line?.type==='LineString'&&approach.segmentIds[i]===s.id&&
+      JSON.stringify(r.line.coordinates)===JSON.stringify(s.points.map(p=>p.coordinates))
+  })
+}
+
 function mapCheck(c,id){
   try{
     const list=new URL(c.url,'https://local/').searchParams
@@ -132,7 +160,11 @@ export function verify(input){
     issue('topography','no-confirmed-marked-photo',c)
   const approaches=access.length?access.map(a=>{
     const status=accessStatus(a)
-    if(status==='mapped'&&!member?.approaches?.some(probe=>probe.sectorId===sectorId&&
+    if(status==='mapped'&&!matchesOwner(a,byId,sector))return 'unresolved'
+    if(status==='mapped'){
+      for(const id of [a.id,a.parkingId,...a.segments.map(s=>s.id)])revisions[id]=byId.get(id).revision
+    }
+    if(status==='mapped'&&!member?.approaches?.some(probe=>probe.id===a.id&&probe.sectorId===sectorId&&
       probe.proofSha256===a.ownerProof&&probe.desktop===true&&probe.mobile===true&&
       probe.geometrySha256===hash(a.segments.map(s=>s.points.map(p=>p.coordinates)))))return 'unresolved'
     if(status==='directions'&&!member?.directions?.some(probe=>probe.sectorId===sectorId&&

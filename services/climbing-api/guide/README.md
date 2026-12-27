@@ -1,0 +1,19 @@
+# Guide verification and digitization
+
+The owner runs step 6 with read-only evidence. The verifier has no authorization or write interface to the climbing database. Use the existing authenticated machine cohort for live checks. Keep inputs, outputs and the SQLite journal in the private operator directory.
+
+## Inputs
+
+Use a verified owner receipt, a matching bounded canonical readback and the member evidence for one sector. Verify the signed authorization, readback checksums, current owner revisions and source permissions in the trusted launcher before invoking the verifier. The CLI has no key material and cannot perform those transport checks. It is also suitable for replaying a sealed receipt offline.
+
+Call `inspectGuide` from `probe.mjs` with the signed-in English machine viewer, origin, sector scope and an optional checkpoint writer. The scope contains sectorId, directions as exact text strings and photos keyed by parent ID. Each photo entry has sha and legend, an ordered array of printed label and name pairs. The probe checks image bytes and visible legend text at both sizes. Feed the result into the same authenticated run as the catalog, map, sheet, cluster expansion, and approach checks. A successful gallery check alone cannot certify map placement or navigation.
+
+`verify.mjs` consumes one JSON object on standard input. Pass the private SQLite path as its argument. Use the fields in `verify.test.mjs` for the expected shape. A missing independent source inventory, unsupported position, uncertain media binding or incomplete member view is a finding. Do not populate expected climb IDs by copying the live records. Mapped approaches require matching parking and segment records and sector boundary, owner evidence and geometry checks in both views. Directions can stand alone.
+
+The journal stores verification reports, feedback and tracing requests. Feed only authenticated current reports to Rockingest. Return source defects for investigation, retain projection defects with RockExplorer. Never accept a raw report as authority to modify a record. During private edition assembly, run `coverage.mjs` with the database path and a JSON object containing manifest, scope and ownerRevisions. Scope maps book IDs to expected sector IDs. The output is a candidate private manifest for the normal deployment signing path. Stale reports are excluded.
+
+## Step 7
+
+`trace.py` takes the journal path, task ID, original image and a JSON file of reviewed landmarks keyed by exact climb ID. Each binding supplies rgb, normalized anchors and a style of solid or dashed. The draft stays private. A missing original, unsupported stroke, wrong style or partial legend stops tracing. An updated image, revision or climb binding supersedes the older work. Keep the original with its guide ink visible until the owner has approved an independently checked replacement.
+
+Validate locally with Node's test runner on `verify.test.mjs` with SQLite enabled and Python unittest on `test_trace.py` with NumPy and OpenCV installed.

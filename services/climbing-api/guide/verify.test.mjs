@@ -98,3 +98,22 @@ test('only current verification counts cross the private manifest boundary',()=>
   assert.ok(Object.values(show(r.revisions)).every(Number.isInteger))
   db.close()
 })
+test('a live approach needs the same owner parking, ordered segments, boundary and rendered geometry',async()=>{
+  const {createHash}=await import('node:crypto')
+  const f=fixture()
+  f.records[0].record.spatial={footprint:{type:'Polygon',coordinates:[[[.01,0],[.02,0],[.02,.01],[.01,0]]]}}
+  const coordinates=[[0,0],[.01,0]]
+  f.records.push({record:{id:'park',kind:'PARKING',revision:1,spatial:{point:p(0)}}},
+    {record:{id:'seg',revision:1,kind:'PATH_SEGMENT',line:{type:'LineString',coordinates}}},
+    {record:{id:'approach',kind:'APPROACH',sectorId:'s',parkingId:'park',revision:1,segmentIds:['seg']}})
+  f.receipt.verified=f.records.length
+  f.access=[{...mapped,id:'approach',parkingId:'park',segments:[{...mapped.segments[0],id:'seg'}]}]
+  f.member.approaches=[{id:'approach',sectorId:'s',proofSha256:mapped.ownerProof,mobile:true,desktop:true,
+    geometrySha256:createHash('sha256').update(JSON.stringify([coordinates])).digest('hex')}]
+  assert.deepEqual(verify(f).approaches,['mapped'])
+  f.records[3].record.spatial.point=p(.0001)
+  assert.deepEqual(verify(f).approaches,['unresolved'])
+  f.records[3].record.spatial.point=p(0)
+  f.records[0].record.spatial.footprint=null
+  assert.deepEqual(verify(f).approaches,['unresolved'])
+})
