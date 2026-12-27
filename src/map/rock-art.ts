@@ -20,11 +20,11 @@ export const rockFace = {
   radius: 16,
   background: '#f6f5eb',
   boulder: {x: 6, y: 9.9, width: 28, height: 20.2},
-  cliff: {x: 4, y: 4, width: 32, height: 32},
+  disc: {x: 4, y: 4, width: 32, height: 32},
   stage: {cx: 27.5, cy: 26.5, r: 4},
   ring: {radius: 17.45, width: 3.1}
 } as const
 
-export function isRockArtwork(key:string) {
-  return key==='BOULDER'||key==='CLIFF'||key==='SPORT_ROUTE'||key==='TRAD_ROUTE'||key==='MIXED_ROUTE'
+export function hasDiscArtwork(key:string) {
+  return key==='CLIMBING_FACILITY'||key.startsWith('GYM_')||key==='BOULDER'||key==='CLIFF'||key==='SPORT_ROUTE'||key==='TRAD_ROUTE'||key==='MIXED_ROUTE'
 }

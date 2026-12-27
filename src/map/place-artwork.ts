@@ -1,9 +1,9 @@
 import type {AreaArtwork,CandidateMarkerPresentation,PlaceKind,SearchAreaPresentation} from './vocabulary.js';
 import {boulderSvg,rockFace} from './rock-art.js';
-import {parkingSvg,rockClusterSvg,rockfallReceivingSvg,weatheredBedrockSvg} from './place-artwork-svg.js';
+import {parkingSvg} from './place-artwork-svg.js';
 import {ropedArtworkSvg,type RopedArtworkKey} from './roped-artwork.js';
 
-import {wallSvg,terrainSvg} from './pictograms.js';
+import {wallSvg,leadSvg,leadPalette} from './pictograms.js';
 import type {MarkerDetail} from './marker-sizes.js';
 import type {FacilityDetails} from '../climbing/facility.js';
 
@@ -13,8 +13,7 @@ export function artworkUrl(svg:string) {
     try{return URL.createObjectURL(new Blob([svg],{type:'image/svg+xml'}));}catch{/* fall through */}
   return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
 }
-const boulderUrl=artworkUrl(boulderSvg),rockClusterUrl=artworkUrl(rockClusterSvg),
-  rockfallReceivingUrl=artworkUrl(rockfallReceivingSvg),weatheredBedrockUrl=artworkUrl(weatheredBedrockSvg);
+const boulderUrl=artworkUrl(boulderSvg);
 
 /**
  * The parking pin: one SVG, drawn by the legend row, the 2D map marker and the marker bitmaps the 3D
@@ -34,13 +33,13 @@ export const VERY_ROUGH_RING_IMAGE='rockexplorer-very-rough-ring';
 /**
  * What a marker says (user decisions 2026-11-12, plans/marker-language.md). One visual language for every family:
  * - PLACE: a confirmed place. Its full-colour artwork is the marker (no white plate), with a lifecycle badge.
- * - OPPORTUNITY: a suggestion from a machine or an import. The same artwork with an amber outline, 75% size, and the
+ * - OPPORTUNITY: a suggestion from a machine or an import. An amber target diamond at 75% size, and the
  *   amber "?" Opportunities badge (user, 2026-11-13; it had no badge before). Never a magnifying glass.
  * - SEARCH: a search area someone chose. A magnifying glass whose glass shows what is searched for (a boulder or
  *   a cliff), with no lifecycle badge.
  */
 export type MarkerRole='PLACE'|'OPPORTUNITY'|'SEARCH';
-export const OPPORTUNITY_COLOR='#e8930c';
+export const OPPORTUNITY_COLOR=leadPalette.accent;
 /** Opportunities recede behind places: drawn at this fraction of a place marker. */
 export const OPPORTUNITY_SCALE=0.75;
 export const SEARCH_LENS_COLOR='#334155';
@@ -57,7 +56,7 @@ function drawBustedStrike(context:CanvasRenderingContext2D,role:'SEARCH'|'OPPORT
 }
 
 /**
- * One marker artwork per presented type. Every direct candidate, from any pipeline, is a boulder opportunity;
+ * One marker artwork per presented type. Direct candidates identify a possible boulder or cliff;
  * terrain opportunities show their terrain. Saved search areas show what they are searching for.
  */
 export type PlaceArtworkKey='CLIMBING_FACILITY'|'GYM_BOULDERING'|'GYM_ROPED'|'GYM_MIXED'|RopedArtworkKey|'MACHINE_CLIFF'|'BOULDER'|'MACHINE_BOULDER'|AreaArtwork|'BOULDER_SEARCH_AREA'|'CLIFF_SEARCH_AREA'|'GUIDE_WHEREABOUTS';
@@ -78,13 +77,13 @@ const gymFace={label:'Climbing Gym',ring:'#087f8c',url:artworkUrl(wallSvg),role:
 export const placeArtworkPresentation:Record<PlaceArtworkKey,{label:string;ring:string;url:string;role:MarkerRole;fillCircle?:boolean}>={
   CLIMBING_FACILITY:gymFace,GYM_BOULDERING:gymFace,GYM_ROPED:gymFace,GYM_MIXED:gymFace,
   CLIFF:cliffFace,SPORT_ROUTE:cliffFace,TRAD_ROUTE:cliffFace,MIXED_ROUTE:cliffFace,
-  MACHINE_CLIFF:{label:'Cliff',ring:'#855a32',url:cliffUrl,role:'OPPORTUNITY',fillCircle:true},
+  MACHINE_CLIFF:{label:'Cliff',ring:'#855a32',url:artworkUrl(leadSvg('MACHINE_CLIFF')),role:'OPPORTUNITY'},
   BOULDER:{label:'Boulder',ring:'#1766b4',url:boulderUrl,role:'PLACE'},
-  MACHINE_BOULDER:{label:'Boulder',ring:'#1766b4',url:boulderUrl,role:'OPPORTUNITY'},
-  COMPLEX_CLUSTER:{label:'Rock cluster',ring:'#6b4fbb',url:rockClusterUrl,role:'OPPORTUNITY'},
-  ROCKFALL_RECEIVING:{label:'Rockfall receiving area',ring:'#b5470b',url:rockfallReceivingUrl,role:'OPPORTUNITY'},
-  EXPOSED_BEDROCK:{label:'Exposed bedrock',ring:'#2f6f3e',url:weatheredBedrockUrl,role:'OPPORTUNITY'},
-  UNCLASSIFIED:{label:'Imported area',ring:'#475569',url:artworkUrl(terrainSvg),role:'OPPORTUNITY'},
+  MACHINE_BOULDER:{label:'Boulder',ring:'#1766b4',url:artworkUrl(leadSvg('MACHINE_BOULDER')),role:'OPPORTUNITY'},
+  COMPLEX_CLUSTER:{label:'Rock cluster',ring:'#6b4fbb',url:artworkUrl(leadSvg('COMPLEX_CLUSTER')),role:'OPPORTUNITY'},
+  ROCKFALL_RECEIVING:{label:'Rockfall receiving area',ring:'#b5470b',url:artworkUrl(leadSvg('ROCKFALL_RECEIVING')),role:'OPPORTUNITY'},
+  EXPOSED_BEDROCK:{label:'Exposed bedrock',ring:'#2f6f3e',url:artworkUrl(leadSvg('EXPOSED_BEDROCK')),role:'OPPORTUNITY'},
+  UNCLASSIFIED:{label:'Imported area',ring:'#475569',url:artworkUrl(leadSvg('UNCLASSIFIED')),role:'OPPORTUNITY'},
   BOULDER_SEARCH_AREA:{label:'Boulder search area',ring:SEARCH_LENS_COLOR,url:boulderUrl,role:'SEARCH'},
   CLIFF_SEARCH_AREA:{label:'Cliff search area',ring:SEARCH_LENS_COLOR,url:cliffUrl,role:'SEARCH',fillCircle:true},
   GUIDE_WHEREABOUTS:{label:WHEREABOUTS_LABEL,ring:SEARCH_LENS_COLOR,url:boulderUrl,role:'SEARCH'},
@@ -113,12 +112,12 @@ export function placeArtwork(place:{kind:PlaceKind;prospect?:SearchAreaPresentat
  * Marker geometry in a 40×40 box centred on the place's point, shared by the canvas images and the SVG twin.
  * - disc: artwork that fills a circle, lettered containers and groups;
  * - glyph: the box free-standing artwork is fitted into, outlined by a thin white edge (`halo`) and, outside it, the
- *   place's type colour (`placeOutline`, blue for a boulder) or, for opportunities, amber (`opportunityOutline`). The
+ *   place's type colour (`placeOutline`, blue for a boulder). The
  *   coloured outline keeps a place legible on busy imagery and ahead of the opportunities around it;
  * - badge: the lifecycle badge, places only;
  * - lens: a search area's magnifying glass, its glass centred up-left so the handle reaches the corner.
  */
-export const markerGeometry={centre:{cx:20,cy:20},disc:{r:15},glyph:{width:36,height:26},halo:0.9,placeOutline:2.1,opportunityOutline:2.4,
+export const markerGeometry={centre:{cx:20,cy:20},disc:{r:15},glyph:{width:36,height:26},halo:0.9,placeOutline:2.1,
   badge:{cx:32.5,cy:30.5,r:5.5},lens:{cx:17,cy:17,r:12.5,glass:11.2,handle:[[25.6,25.6],[35.4,35.4]] as const}} as const;
 
 /** Where free-standing artwork of this aspect ratio sits in the glyph box (or a smaller box, for the lens). */
@@ -158,10 +157,9 @@ export { MARKER_SIZE, markerDisplaySize } from './marker-sizes.js';
 
 export type StageBadge={color:string;glyph:string;ink:string};
 /** The Opportunities badge (user, 2026-11-13: opportunities carry the amber "?" of the legend, singly and in groups). */
-export const OPPORTUNITY_BADGE:StageBadge={color:OPPORTUNITY_COLOR,glyph:'?',ink:'#ffffff'};
-/** Where an opportunity's badge sits: at the corner of its 75% artwork, at a place badge's full size. */
-export const opportunityBadgeGeometry={cx:markerGeometry.centre.cx+(markerGeometry.badge.cx-markerGeometry.centre.cx)*OPPORTUNITY_SCALE,
-  cy:markerGeometry.centre.cy+(markerGeometry.badge.cy-markerGeometry.centre.cy)*OPPORTUNITY_SCALE,r:markerGeometry.badge.r} as const;
+export const OPPORTUNITY_BADGE:StageBadge={color:OPPORTUNITY_COLOR,glyph:'?',ink:leadPalette.ink};
+// The review badge sits on the shoulder of the diamond, clear of its target.
+export const opportunityBadgeGeometry={cx:29,cy:29,r:6} as const;
 export function drawStageBadge(context:CanvasRenderingContext2D,badge:StageBadge,at:{cx:number;cy:number;r:number}=markerGeometry.badge) {
   const {cx,cy,r}=at;
   context.save();context.shadowColor='transparent';
@@ -202,11 +200,8 @@ function drawOutlinedArt(context:CanvasRenderingContext2D,image:CanvasImageSourc
   }
   context.drawImage(art,0,0,40,40);
 }
-/** Outlines grown around free-standing artwork, outermost first: the type colour of a place, amber for an opportunity. */
-export function markerOutlines(key:PlaceArtworkKey):{color:string;width:number}[]{
-  const {halo,placeOutline,opportunityOutline}=markerGeometry,presentation=placeArtworkPresentation[key];
-  return presentation.role==='OPPORTUNITY'?[{color:OPPORTUNITY_COLOR,width:opportunityOutline},{color:'#ffffff',width:0.7}]
-    :[{color:presentation.ring,width:placeOutline},{color:'#ffffff',width:halo}];
+export function markerOutlines(key:PlaceArtworkKey){
+  return [{color:placeArtworkPresentation[key].ring,width:markerGeometry.placeOutline},{color:'#ffffff',width:markerGeometry.halo}];
 }
 function drawDisc(context:CanvasRenderingContext2D,image:CanvasImageSource|undefined,ring:string,at:{cx:number;cy:number;r:number}) {
   const {cx,cy,r}=at;
@@ -247,7 +242,7 @@ export function veryRoughRingImage():ImageData {
 }
 
 /**
- * 120×120 bitmap of the parking pin in the 40-unit box, for renderers that draw bitmaps (Cesium, Google 3D).
+ * Scaled bitmap of the parking pin in the 40-unit box, for renderers that draw bitmaps (Cesium, Google 3D).
  * Before the SVG is decoded the pin's head is drawn plain, as place markers show their outline only.
  */
 export function parkingMarkerImage():ImageData {
@@ -261,19 +256,21 @@ export function parkingMarkerImage():ImageData {
 }
 
 /**
- * 120×120 bitmap of the 40-unit geometry, used by MapLibre, Google 3D and Cesium. Places carry their lifecycle badge and
+ * Scaled bitmap of the 40-unit geometry, used by MapLibre, Google 3D and Cesium. Places carry their lifecycle badge and
  * opportunities the Opportunities "?" (user, 2026-11-13); search areas carry none. Busted leads keep their artwork, crossed out.
  */
-export function placeMarkerImage(key:PlaceArtworkKey,badge?:StageBadge,searchState:SearchState='OPEN',busted=false,detail:MarkerDetail='full',ringedRock=false):ImageData {
+export function placeMarkerImage(key:PlaceArtworkKey,badge?:StageBadge,searchState:SearchState='OPEN',busted=false,detail:MarkerDetail='full',ringedFace=false):ImageData {
   const context=markerCanvas(),presentation=placeArtworkPresentation[key],image=images.get(key),{centre,disc}=markerGeometry;
   if(presentation.role==='SEARCH'){
     drawLens(context,key);if(busted||searchState==='SEARCHED')drawBustedStrike(context,'SEARCH');return markerPixels(context);
   }
   context.save();
-  if(presentation.role==='OPPORTUNITY'){context.translate(centre.cx,centre.cy);context.scale(OPPORTUNITY_SCALE,OPPORTUNITY_SCALE);context.translate(-centre.cx,-centre.cy);}
-  const ring=presentation.role==='OPPORTUNITY'?OPPORTUNITY_COLOR:presentation.ring;
-  if(ringedRock){
-    const box=key==='BOULDER'?rockFace.boulder:rockFace.cliff;
+  const ring=presentation.ring;
+  if(presentation.role==='OPPORTUNITY'){
+    const side=40*OPPORTUNITY_SCALE;
+    if(image)context.drawImage(image,centre.cx-side/2,centre.cy-side/2,side,side);
+  }else if(ringedFace){
+    const box=key==='BOULDER'?rockFace.boulder:rockFace.disc;
     context.save();
     context.beginPath();context.arc(centre.cx,centre.cy,rockFace.radius,0,Math.PI*2);context.clip();
     context.fillStyle=rockFace.background;context.fill();
@@ -283,7 +280,7 @@ export function placeMarkerImage(key:PlaceArtworkKey,badge?:StageBadge,searchSta
   else if(image){const {width,height}=naturalSize(image);drawOutlinedArt(context,image,artworkBox(width,height),markerOutlines(key));}
   else{context.beginPath();context.arc(centre.cx,centre.cy,disc.r*0.6,0,Math.PI*2);context.strokeStyle=ring;context.lineWidth=2;context.stroke();}
   context.restore();
-  if(detail!=='identity'&&badge&&presentation.role==='PLACE'&&key!=='CLIMBING_FACILITY'&&!key.startsWith('GYM_'))drawStageBadge(context,badge,ringedRock?rockFace.stage:markerGeometry.badge);
+  if(detail!=='identity'&&badge&&presentation.role==='PLACE'&&key!=='CLIMBING_FACILITY'&&!key.startsWith('GYM_'))drawStageBadge(context,badge,ringedFace?rockFace.stage:markerGeometry.badge);
   // An opportunity always carries its badge: the Opportunities "?" unless its review status names another stage.
   if(presentation.role==='OPPORTUNITY')drawStageBadge(context,badge??OPPORTUNITY_BADGE,opportunityBadgeGeometry);
   if(presentation.role==='OPPORTUNITY'&&busted)drawBustedStrike(context,'OPPORTUNITY');

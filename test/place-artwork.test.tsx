@@ -1,3 +1,4 @@
+import {hierarchyArt,leadSvg} from '../src/map/pictograms.js';
 import {rockFace, boulderSvg, cliffSvg} from '../src/map/rock-art.js';
 import {DisciplineIcon} from '../src/DisciplineIcon.js';
 import {ObjectIcon} from '../src/ObjectIcon.js';
@@ -28,6 +29,29 @@ describe('place artwork',()=>{
     expect(placeArtwork({kind:'SEARCH_AREA',prospect:{origin:'CANDIDATE',areaType:'EXPOSED_BEDROCK'}})).toBe('BOULDER_SEARCH_AREA');
     expect(placeArtwork({kind:'SEARCH_AREA',prospect:{origin:'MANUAL',target:'CLIFFS'}})).toBe('CLIFF_SEARCH_AREA');
     expect(placeArtworkPresentation.BOULDER_SEARCH_AREA.role).toBe('SEARCH');expect(placeArtworkPresentation.CLIFF_SEARCH_AREA.role).toBe('SEARCH');
+  });
+  it('uses the same landscape layers in the list and the map with or without a mix',()=>{
+    for(const kind of ['REGION','AREA','SECTOR'] as const){
+      for(const mix of [undefined,{BOULDERING:1,SPORT:1,TRAD:0,UNKNOWN:0}]){
+        const html=renderToStaticMarkup(<ObjectIcon kind={kind} mix={mix}/>);
+        expect(html).toContain(hierarchyArt[kind].sky);
+        for(const [color,path] of hierarchyArt[kind].layers){
+          expect(html).toContain(color);
+          expect(html).toContain(path);
+        }
+      }
+    }
+  });
+  it('distinguishes all six lead targets and preserves review marks without discipline rings',()=>{
+    const targets=['MACHINE_BOULDER','MACHINE_CLIFF','COMPLEX_CLUSTER','ROCKFALL_RECEIVING','EXPOSED_BEDROCK','UNCLASSIFIED'] as const;
+    expect(new Set(targets.map(leadSvg)).size).toBe(targets.length);
+    for(const key of targets){
+      const html=renderToStaticMarkup(<ObjectIcon kind="LEAD" target={key==='MACHINE_BOULDER'?'BOULDER':key==='MACHINE_CLIFF'?'CLIFF':null} areaType={key.startsWith('MACHINE_')?null:key} busted mix={{BOULDERING:1,SPORT:0,TRAD:0,UNKNOWN:0}}/>);
+      expect(html).toContain('data-artwork="'+key+'"');
+      expect(html).toContain('data-badge="opportunity"');
+      expect(html).toContain('data-busted-strike="true"');
+      expect(html).not.toContain('data-mix=');
+    }
   });
   it('names the development stages without Scouted, and the machine status Opportunities',()=>{
     expect(Object.keys(lifecyclePresentation)).not.toContain('SCOUTED');
@@ -91,7 +115,7 @@ describe('place artwork',()=>{
       expect(svg.match(/<path /g)?.length).toBeLessThanOrEqual(5);
     }
     for(const kind of ['BOULDER','CLIFF']){
-      const box=kind==='BOULDER'?rockFace.boulder:rockFace.cliff;
+      const box=kind==='BOULDER'?rockFace.boulder:rockFace.disc;
       const mixed=renderToStaticMarkup(<ObjectIcon kind={kind} mix={{BOULDERING:1,SPORT:1,TRAD:1,UNKNOWN:1}}/>);
       expect(mixed).toContain('data-mix="6/6/6/6"');
       expect(mixed).toContain('width="'+box.width+'" height="'+box.height+'"');

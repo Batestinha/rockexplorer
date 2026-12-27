@@ -125,9 +125,9 @@ export function explorerLegendContent({places={},lifecycle={},groups=[],...rest}
 
 export const SKETCH_POSITION_HELP="The guide's sketch gives the arrangement. The real position has not been verified.";
 export const SKETCH_OUTLINE_HELP='This outline follows a guide sketch. Its real position has not been verified.';
-export const CONTAINER_LEGEND_HELP='S, A and R mean sector, area and region. Zooming in opens their immediate children; nearby containers stay available. Early or Advanced summarizes child development stages.';
+export const CONTAINER_LEGEND_HELP='Peaks mark a region, a river valley marks an area and rock towers mark a sector. Zoom in to see the places inside. The stage reflects their development.';
 export const SEARCH_AREA_LEGEND_HELP='Creating or importing a matching boulder or cliff inside its search area consumes the area successfully. It leaves the map; the place keeps its provenance.';
-export const OPPORTUNITY_LEGEND_HELP='Amber outlines and ? mark opportunities. Direct boulder or cliff candidates can become matching places. Area opportunities are consumed when boulders are created or imported inside; resulting places keep provenance.';
+export const OPPORTUNITY_LEGEND_HELP='An amber diamond marks a lead. The silhouette shows what to look for. A boulder or cliff lead can become a confirmed place. Adding boulders inside an area lead closes it and preserves their source.';
 export const BUSTED_LEGEND_HELP='Marked unsuccessful. Hidden unless this switch is on.';
 export const DIRECT_OPPORTUNITY_HELP='Direct candidate: convert it into a matching boulder or cliff. The opportunity leaves the map; the place keeps its provenance.';
 export const AREA_OPPORTUNITY_HELP='Area opportunity: creating or importing boulders inside consumes it successfully. The area leaves the map; the boulders keep its provenance.';

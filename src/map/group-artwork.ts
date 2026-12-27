@@ -1,4 +1,5 @@
-import {isRockArtwork} from './rock-art.js';
+import {hasDiscArtwork} from './rock-art.js';
+import {leadPalette,wallColor} from './pictograms.js';
 import {withMix} from './mix-ring.js';
 import {markerDetail,type MarkerDetail} from './marker-sizes.js';
 import {mapMarkerKinds,markerImage,type MapMarkerKey} from './presentation-registry.js';
@@ -8,7 +9,7 @@ import {MARKER_IMAGE_PIXELS,MARKER_IMAGE_SCALE,OPPORTUNITY_COLOR,SEARCH_LENS_COL
 import {MARKER_FAMILIES,groupComposition,type MarkerFamily} from './marker-collapse.js';
 import type {MapNodeV1} from './hierarchy.js';
 import {type DisciplineMix,drawDisciplineRing,mixTotal,mixKey,parseMixKey,sumMixes,type Discipline} from './discipline-mix.js';
-import {containerDisc,containerMarkerImage,type ContainerKind} from './presentation-registry.js';
+import {containerMarkerImage,type ContainerKind} from './presentation-registry.js';
 
 // Normalize legacy keys before caching a physical place sprite.
 const placeFaces:Partial<Record<MapMarkerKey,MapMarkerKey>>={
@@ -43,8 +44,8 @@ export function groupImageFactory(id:string):(()=>ImageData)|undefined{
     const stage=lifecycle as PlaceLifecycle, mode=detail as MarkerDetail;
     if(kind==='REGION'||kind==='AREA'||kind==='SECTOR'||kind==='PLACE')
       return ()=>containerMarkerImage(kind,stage,steps,mode);
-    const rock=isRockArtwork(kind!)&&mixTotal(steps)>0;
-    return ()=>withMix(markerImage(kind as MapMarkerKey,stage,mode,rock),steps,rock);
+    const framed=hasDiscArtwork(kind!)&&mixTotal(steps)>0;
+    return ()=>withMix(markerImage(kind as MapMarkerKey,stage,mode,framed),steps,framed);
   }
   const gym=id.startsWith(PREFIX+'gym:');
   const group=new RegExp(`^${PREFIX}(\\d+):(\\d+):([a-z0-9]+)$`,'u').exec(gym?id.replace(PREFIX+'gym:',PREFIX):id);
@@ -64,8 +65,8 @@ export function groupCounts(count:number,composition:Readonly<Record<MarkerFamil
   const opportunities=composition.CANDIDATE;
   return {places:total?total-opportunities:count,opportunities:total?opportunities:0};
 }
-/** Ring geometry shared by groups and containers, in the 40-unit box. */
-export const disciplineRing=containerDisc.ring;
+/** Ring geometry for group counts, in the 40-unit box. */
+export const disciplineRing={radius:16,width:4} as const;
 /** A count on a white disc ringed by its discipline mix, centred on the group's point like every place marker. A group
  * of opportunities only is drawn as an opportunity group. */
 export function groupMarkerImage(places:number,opportunities:number,steps:Readonly<Record<Discipline,number>>,gym=false):ImageData{
@@ -82,9 +83,9 @@ export function groupMarkerImage(places:number,opportunities:number,steps:Readon
   context.beginPath();context.arc(cx,cy,r+0.4,0,Math.PI*2);context.strokeStyle='rgba(31,45,36,.55)';context.lineWidth=0.5;context.stroke();
   const label=compactCount(places);
   if(gym) {
-    context.beginPath();context.arc(cx,cy,13.4,0,Math.PI*2);context.fillStyle='#075762';context.fill();
-    context.fillStyle='#ffce58';context.fill(new Path2D('M15 14l4-2 2 3-5 1Z'));
-    context.fillStyle='#ff825d';context.fill(new Path2D('M22 13l3 1-1 3-3-2Z'));
+    context.beginPath();context.arc(cx,cy,13.4,0,Math.PI*2);context.fillStyle=wallColor;context.fill();
+    context.fillStyle='#ffdb61';context.fill(new Path2D('M15 14l4-2 2 3-5 1Z'));
+    context.fillStyle='#ff8259';context.fill(new Path2D('M22 13l3 1-1 3-3-2Z'));
   }
   context.fillStyle=gym?'white':'#16241b';context.font=`bold ${label.length>3?8:label.length>2||gym?10:12}px sans-serif`;
   context.fillText(label,cx,cy+(gym?3:0.6),(disciplineRing.radius-disciplineRing.width/2)*2-2);
@@ -98,7 +99,7 @@ export function groupMarkerImage(places:number,opportunities:number,steps:Readon
 }
 
 const CONTAINER_PREFIX='rockexplorer-container:';
-/** A region, area or sector marker: its letter, lifecycle badge and the discipline ring of what it holds. */
+/** A region, area or sector marker: its landscape, lifecycle badge and the discipline ring of what it holds. */
 export function containerImageId(kind:ContainerKind,lifecycle:string,mix:DisciplineMix|undefined):string{
   return `${CONTAINER_PREFIX}${kind}:${lifecycle}:${mix?mixKey(mix):'none'}`;
 }
@@ -132,8 +133,8 @@ const SELECTED_INK='#102a43';
 export function leadBadge(label:string) {
   const width=label.length===1?25:label.length===2?31:38
   const x=20-width/2
-  return {x,width,fill:'#fff8e9',ink:'#493923',edge:'#9a7441',accent:'#c67a13',
-    diamond:'M'+(x+7)+' 15.5l3.5 4.5-3.5 4.5L'+(x+3.5)+' 20Z',
+  return {x,width,fill:'#fff5da',ink:leadPalette.ink,edge:leadPalette.edge,accent:leadPalette.accent,
+    diamond:'M'+(x+7)+' 13.5l5 6.5-5 6.5L'+(x+2)+' 20Z',
     font:label.length>3?9:12}
 }
 const countFont=(label:string)=>label.length>3?8:label.length>2?10:12;

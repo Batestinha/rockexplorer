@@ -4,7 +4,6 @@ import {ParkingPinSymbol, PlaceSymbol} from './PlaceSymbol.js'
 import {flagPath} from './map/pictograms.js'
 import {DISCIPLINES, DISCIPLINE_COLORS, DisciplineMixSchema, mixSteps, mixTotal, type DisciplineMix} from './map/discipline-mix.js'
 import {rockFace} from './map/rock-art.js'
-import {mixRing} from './map/mix-ring.js'
 import type {PlaceArtworkKey} from './map/place-artwork.js'
 
 export const iconSizes={inline:16,type:18,row:24,heading:32,legend:44} as const
@@ -21,8 +20,8 @@ export function leadKey(target:string,areaType?:string|null):PlaceArtworkKey {
     default:return target==='CLIFF'?'MACHINE_CLIFF':target==='BOULDER'?'MACHINE_BOULDER':'UNCLASSIFIED'
   }
 }
-function Mix({mix,lang,rock}:{rock:boolean;mix:DisciplineMix;lang?:string|undefined}){
-  const ring=rock?rockFace.ring:mixRing
+function Mix({mix,lang}:{mix:DisciplineMix;lang?:string|undefined}){
+  const ring=rockFace.ring
   const steps=mixSteps(mix)
   const labels=lang?.startsWith('pt')?['Bloco','Desportiva','Clássica','Proteção desconhecida']:['Bouldering','Sport','Trad','Protection unknown']
   const description=DISCIPLINES.map((d,i)=>mix[d]?labels[i]+' '+mix[d]:null).filter(Boolean).join(', ')
@@ -41,14 +40,14 @@ function Mix({mix,lang,rock}:{rock:boolean;mix:DisciplineMix;lang?:string|undefi
   </svg>
 }
 
-function SymbolArt({kind,role,target,areaType,busted=false,ringedRock}:ObjectIconProps & {ringedRock:boolean}):ReactNode {
+function SymbolArt({kind,role,target,areaType,busted=false,ringedFace}:ObjectIconProps & {ringedFace:boolean}):ReactNode {
   if(role==='lead'||kind==='LEAD')return <PlaceArtworkSymbol artwork={leadKey(target??kind,areaType)} busted={busted}/>
   if((role==='search'||kind==='SEARCH_AREA')&&!target)return <svg viewBox="0 0 24 24" aria-hidden="true" stroke="#334155" strokeWidth="2.5" strokeLinecap="round"><path d="M15 15 22 22"/><circle cx="10" cy="10" r="8" fill="white"/></svg>
   if(role==='search'||kind==='SEARCH_AREA')return <PlaceArtworkSymbol artwork={target==='CLIFF'||target==='CLIFFS'?'CLIFF_SEARCH_AREA':'BOULDER_SEARCH_AREA'} busted={busted}/>
   if(kind==='PARKING')return <ParkingPinSymbol/>
   if(kind==='BOULDER'||kind==='CLIFF'||kind==='CLIMBING_FACILITY'||kind==='ROUTE'){
     if(kind==='ROUTE')return <><PlaceArtworkSymbol artwork="CLIFF"/>{lineGlyph()}</>
-    return <PlaceArtworkSymbol artwork={kind} ringedRock={ringedRock}/>
+    return <PlaceArtworkSymbol artwork={kind} ringedFace={ringedFace}/>
   }
   if(kind==='PROBLEM')return <><PlaceArtworkSymbol artwork="BOULDER"/>{lineGlyph()}</>
   function lineGlyph(){return <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" strokeLinecap="round" strokeLinejoin="round">
@@ -80,12 +79,11 @@ export function ObjectIcon(props:ObjectIconProps){
   const mix=value && (!props.role || props.role==='place') && ['REGION','AREA','SECTOR','CLIFF','BOULDER','CLIMBING_FACILITY'].includes(kind)
     ?DisciplineMixSchema.safeParse(value).data:undefined
   const ring=mix && mixTotal(mix)>0
-  const rock=kind==='BOULDER'||kind==='CLIFF'
   return <span data-rock-icon={kind} data-context={context}
     style={{display:'inline-block',position:'relative',width:size,height:size,flex:'0 0 auto',verticalAlign:'middle',lineHeight:0}}>
-    <span aria-hidden="true" className="rock-object-art" style={{position:'absolute',inset:ring && kind==='CLIMBING_FACILITY'?'10%':'0%'}}>
-      <SymbolArt {...props} ringedRock={rock&&!!ring}/>
+    <span aria-hidden="true" className="rock-object-art" style={{position:'absolute',inset:0}}>
+      <SymbolArt {...props} ringedFace={!!ring}/>
     </span>
-    {ring&&<Mix rock={rock} mix={mix} lang={props.lang}/>}
+    {ring&&<Mix mix={mix} lang={props.lang}/>}
   </span>
 }
