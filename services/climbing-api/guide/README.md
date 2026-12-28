@@ -56,3 +56,32 @@ and visible legend on both screens. Redrawn numbering may differ from print.
 The output cannot certify line geometry, a guide map join or a location.
 A timeout or a missing marker in the sampled cameras leaves the item open.
 This probe uses the stacked boulder layout. Other layouts need their own checks.
+
+## Original marked photographs and written access
+
+The private chapter operator in `ops/climbing` accepts one independently
+reviewed, single-panel boulder, new named problems and optional written walks.
+It leaves the printed map reference in the description. Neither an inset nor
+a page coordinate creates a geographic point. Existing records, retained
+aliases, logbook links, reviews, non-legacy claims and uncertain identities
+require a different review. The only supported archived predecessors are
+the exact automatic retirement with withdrawn claims and empty presentation.
+
+Supply sealed chapter plan, review, decisions, owners, approved asset receipt
+and a private selection in the packet directory. Check all source bytes,
+printed numbers, access limitations, current owner revisions and packet
+membership before granting. Run `chapter-index.py` with that directory as
+its argument and `guide-chapter.mjs` installed as `ops/chapter.mjs` alongside
+the directory. Use that same operator at `/workspace/ops/chapter.mjs` in the
+pinned owner runtime. The resulting review line binds the mutation, manifest,
+records and actual operator bytes. The exact Platform CREATE grant must also
+bind both counts. Validate, verify the grant, rehearse and require the exact
+rehearsal digest for publication. Revoke and check denial. A second attempt
+on a committed request must use readback. The operator never updates a record.
+
+Use `inspectPrinted` from `check-printed.mjs` in the authenticated viewer to
+wait for independent detail requests in sector and boulder views. Pass rock,
+sector, sectorName, title, zero-based slot, sha256, size and legend triples
+(number, name, grade). The companion `verifyPrinted` checks signed owner
+readback, both views and walks opened through the sector on both screen
+sizes. Keep the report separate from redrawn ink and geographic checks.
