@@ -542,8 +542,13 @@ export class ClimbingStore{
     RecordIdSchema.parse(id);const client=await this.pool.connect();
     try{
       await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');await client.query("SET LOCAL statement_timeout='15s'");
+      // A gallery requests evidence per climb. Walk only this record's structural
+      // dependencies, using the owner's current audiences. Empty audience queries
+      // retain their original semantics (metadata only, no source facts).
+      const readable=includeArchived||!visibilities.length?visible(includeArchived):
+        'climbing.record_audiences(id) && $1::text[]';
       const row=(await client.query(`SELECT id,revision,state FROM climbing.records WHERE id=
-        coalesce((SELECT record_id FROM climbing.aliases WHERE alias=$2),$2) AND ${visible(includeArchived)}`,[visibilities,id])).rows[0];
+        coalesce((SELECT record_id FROM climbing.aliases WHERE alias=$2),$2) AND ${readable}`,[visibilities,id])).rows[0];
       if(!row)throw new CoreUnavailable('Record unavailable');
       const state=RecordStateSchema.parse(row.state),contributions=state.contributions.filter(c=>!c.withdrawn),
         ids=[...new Set(contributions.flatMap(c=>c.claimIds))].filter(id=>z.string().uuid().safeParse(id).success);

@@ -139,6 +139,8 @@ suite('pending review stays off the public climbing database',()=>{
     expect(await audiences(sector.id)).toEqual(['PUBLIC','MEMBERS','PRIVATE']);
 
     await expect(store.record(far.id,['PUBLIC'])).rejects.toThrow('Record unavailable');
+    await expect(store.evidence(far.id,['PUBLIC'])).rejects.toThrow('Record unavailable');
+    await expect(store.evidence(pendingClimb.id,['PUBLIC'])).rejects.toThrow('Record unavailable');
     await expect(store.record(child.id,['PUBLIC'])).rejects.toThrow('Record unavailable');
     expect((await store.record(far.id,['PUBLIC'],true)).id).toBe(far.id);
     expect((await store.record(sector.id,['PUBLIC'])).id).toBe(sector.id);

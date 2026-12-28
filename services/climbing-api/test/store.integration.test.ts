@@ -332,6 +332,16 @@ suite('climbing database transactions',()=>{
     expect((await store.record(child,['PUBLIC'])).revision).toBeGreaterThan(1);
     expect(sourceCredits((await store.explorer(['PUBLIC'])).item(child)!)).toEqual([{label:'Cabo da Roca'}]);
   });
+  it('authorizes evidence against the current ancestor chain even after a successful read',async()=>{
+    const parent=randomUUID(),child=randomUUID();
+    await store.create(actor,randomUUID(),record(parent,'REGION'));
+    await store.create(actor,randomUUID(),record(child,'AREA',parent));
+    expect((await store.evidence(child,['PUBLIC'])).id).toBe(child);
+    await store.edit(actor,parent,{mutationId:randomUUID(),expectedRevision:1,patch:{stage:'ARCHIVED'},reset:[]});
+    await expect(store.evidence(child,['PUBLIC'])).rejects.toThrow(/unavailable/i);
+    await expect(store.evidence(child,[])).rejects.toThrow(/unavailable/i);
+    expect((await store.evidence(child,['PUBLIC'],true)).id).toBe(child);
+  });
   it('binds source review to the current authorized revision, including retained archived corrections',async()=>{
     const id=randomUUID(),{id:_,revision:__,...fields}=record(id,'PLACE'),claim:Contribution={key:'review-source',revision:1,withdrawn:false,fields,claimIds:[]};
     await store.contribution(actor,randomUUID(),id,claim);
