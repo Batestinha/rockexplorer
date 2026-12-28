@@ -8,9 +8,12 @@ export interface AccessRecord extends Entry {
   sectorName?: string
   parkingName?: string
   description?: string
+  segmentIds?: string[]
+  approachTerminal?: { outcome: string } | null
+  sourceAccess?: { minutes: number | null; metres: number | null }
 }
 export interface Place { id: string; kind: string; name: string }
-export interface Walk { record: AccessRecord; preferred: boolean; seconds: number | null; metres: number | null }
+export interface Walk { record: AccessRecord; mode: ApproachMode; preferred: boolean; seconds: number | null; metres: number | null }
 export interface ParkingGroup { parking: AccessRecord; walks: Walk[] }
 export interface AccessSection { place: Place | null; parkings: ParkingGroup[]; unknown: Walk[] }
 export type Measure = (record: AccessRecord) => Omit<Walk, 'record'>
@@ -74,4 +77,13 @@ export function readableLegs(legs: Leg[], shortest = 25): Leg[] {
     else merged.push({ ...leg })
   }
   return merged
+}
+
+export type ApproachMode = 'mapped' | 'partial' | 'written' | 'unmapped'
+/** Only the owner's assembled walk is navigable. A source line or a parking pin is insufficient. */
+export function approachMode(record: AccessRecord, walk?: { legs: Leg[] }): ApproachMode {
+  if (!record.segmentIds?.length || !walk?.legs.length)
+    return record.description?.trim() ? 'written' : 'unmapped'
+  return record.approachTerminal?.outcome === 'UNREACHED' || record.approachTerminal?.outcome === 'STARTS_INSIDE' ||
+    walk.legs.some(l => l.instruction === 'ESTIMATED' || l.instruction === 'UNVERIFIED') ? 'partial' : 'mapped'
 }

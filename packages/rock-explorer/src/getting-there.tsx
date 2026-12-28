@@ -6,16 +6,28 @@ import type { Context } from '@rock/contract'
 import { accessText } from '@topomare/rockexplorer/climbing/access-text'
 import { approachDerived } from '@topomare/rockexplorer/climbing/approach-display'
 import { shownPreferred } from '@topomare/rockexplorer/climbing/access-presentation'
-import { accessSections, credibleSeconds, orderWalks, readableLegs, shownMetres, type AccessRecord, type AccessSection, type Leg, type Place, type Walk } from './access'
+import { accessSections, approachMode, type ApproachMode, credibleSeconds, orderWalks, readableLegs, shownMetres, type AccessRecord, type AccessSection, type Leg, type Place, type Walk } from './access'
 import { ancestors, label, marked, type Item, type Translate } from './records'
 import { Mark, Name, Row } from './entries'
 
-type OwnerApproach = Parameters<typeof approachDerived>[0] & Parameters<typeof shownPreferred>[0] & { sourceAccess?: { minutes: number | null } }
+type OwnerApproach = Parameters<typeof approachDerived>[0] & Parameters<typeof shownPreferred>[0]
 const derived = (record: AccessRecord) => approachDerived(record as unknown as OwnerApproach)
-function measure(record: AccessRecord) {
+function modeLabel(t: Translate, mode: ApproachMode) {
+  switch (mode) {
+    case 'mapped': return t('Mapped approach','Aproximação no mapa')
+    case 'partial': return t('Incomplete or estimated path','Trilho incompleto ou estimado')
+    case 'written': return t('Written directions','Indicações escritas')
+    case 'unmapped': return t('No mapped path','Sem trilho no mapa')
+  }
+}
+function measure(record: AccessRecord, item: Item) {
+  const route = item.kind === 'APPROACH' && item.geometry?.type !== 'LineString' ? undefined : item.view?.walks?.[record.id]
+  const mode = approachMode(record, route)
+  if (mode !== 'mapped') return { mode, preferred: false, metres: record.sourceAccess?.metres ?? null,
+    seconds: record.sourceAccess?.minutes ? record.sourceAccess.minutes * 60 : null }
   const owner = record as unknown as OwnerApproach, facts = derived({ ...record, ...(owner.characteristics ? {} : { characteristics: [] }) } as AccessRecord)
-  const stated = owner.sourceAccess?.minutes
-  return { preferred: shownPreferred(owner), metres: facts.distanceMetres, seconds: credibleSeconds(facts.walk?.seconds, facts.distanceMetres) ?? (stated ? stated * 60 : null) }
+  const stated = record.sourceAccess?.minutes
+  return { mode, preferred: shownPreferred(owner), metres: facts.distanceMetres ?? record.sourceAccess?.metres ?? null, seconds: credibleSeconds(facts.walk?.seconds, facts.distanceMetres) ?? (stated ? stated * 60 : null) }
 }
 const distance = (ctx: Context, metres: number) => {
   const { value, unit } = shownMetres(metres)
@@ -25,13 +37,17 @@ const minutes = (t: Translate, seconds: number) => t('about ','cerca de ') + Mat
 
 function WalkRow({ ctx, walk }: { ctx: Context; walk: Walk }) {
   const { t } = ctx
+  const text = accessText(walk.record.description)
+  const summary = text.notes[0] || text.description
   const facts = [walk.seconds != null && minutes(t, walk.seconds), walk.metres != null && distance(ctx, walk.metres)].filter(Boolean).join(' · ')
   return <button type="button" className="rx-row rx-walk-row" onClick={() => ctx.navigate('explore', { selected: walk.record.id })}>
     <ObjectIcon kind="APPROACH" context="type"/>
     <span className="rx-entry">
       <strong><Name entry={walk.record} t={t} />{walk.preferred && <Tag color="green">{t('Preferred','Preferida')}</Tag>}</strong>
-      {facts && <small>{facts}</small>}
-      {walk.record.description && <small className="rx-clamp">{walk.record.description}</small>}
+      <small className="rx-access-mode">{modeLabel(t, walk.mode)}</small>
+      {facts && <small>{walk.mode !== 'mapped' && t('Guide estimate · ','Estimativa do guia · ')}{facts}</small>}
+      {text.notices.map((notice, i) => <small key={i}><strong>{t('Restrictions','Restrições')}</strong>{notice}</small>)}
+      {summary && <small className="rx-clamp">{summary}</small>}
     </span>
     <ChevronRight className="rx-next" aria-hidden size={16} />
   </button>
@@ -47,7 +63,7 @@ function Section({ ctx, section }: { ctx: Context; section: AccessSection }) {
       <button type="button" className="rx-row" onClick={() => navigate('explore', { selected: parking.id })}>
         <span className="rx-icon" aria-hidden><ObjectIcon kind="PARKING"/></span>
         <span className="rx-entry"><strong><Name entry={parking} t={t} /></strong>
-          <small>{t('Park here','Estacionar aqui')}{!walks.length && <> · {t('no approach recorded from here','sem aproximação registada a partir daqui')}</>}</small></span>
+          <small>{t('Parking','Estacionamento')}{!walks.length && <> · {t('no approach recorded from here','sem aproximação registada a partir daqui')}</>}</small></span>
         <ChevronRight className="rx-next" aria-hidden size={16} />
       </button>
       {!!walks.length && <Walks ctx={ctx} walks={walks} />}
@@ -85,17 +101,17 @@ export function GettingThere({ ctx, item }: { ctx: Context; item: Item }) {
     return { ...e, ...(sectorName ? { sectorName } : {}) }
   })
   const wide = ['REGION','AREA'].includes(item.kind)
-  const sections = accessSections(entries, places, wide, measure)
+  const sections = accessSections(entries, places, wide, record => measure(record, item))
   const { notes } = accessText(item.description)
   const sector = item.kind === 'SECTOR' ? undefined : ancestors(item).filter(p => p.kind === 'SECTOR').at(-1)
   if (!sections.length && !notes.length && (wide || !(sector || item.kind === 'SECTOR'))) return null
   return <section className="rx-there">
     <h3>{t('Getting there','Como chegar')}{sector && !!sections.length && <small> · {sector.name}</small>}</h3>
-    {!!notes.length && item.media.some(m=>m.kind==='SOURCE_MAP') && <strong>{t('Written directions','Indicações escritas')}</strong>}
+    {!!notes.length && <strong>{t('Written directions','Indicações escritas')}</strong>}
     {notes.map((note, i) => <p key={i}>{note}{marked(item, 'description') && <Mark t={t} />}</p>)}
     {sections.slice(0, limit).map(section => <Section key={section.place?.id ?? 'other'} ctx={ctx} section={section} />)}
     {sections.length > limit && <Button fullWidth onClick={() => setLimit(n => n + 12)}>{t('Show more','Mostrar mais')}</Button>}
-    {!sections.length && <p className="rx-dim">{t('No parking or approach recorded yet','Ainda sem estacionamento ou aproximação registados')}</p>}
+    {!sections.length && !notes.length && <p className="rx-dim">{t('No parking or approach recorded yet','Ainda sem estacionamento ou aproximação registados')}</p>}
   </section>
 }
 
@@ -107,7 +123,7 @@ export function FromParking({ ctx, item }: { ctx: Context; item: Item }) {
   if (!walks.length && !places.length) return null
   return <section className="rx-there"><h3>{t('Where you can go from here','Onde pode ir a partir daqui')}</h3>
     {places.map(place => {
-      const own = orderWalks(walks.filter(w => w.sectorId === place.id).map(w => ({ record: { ...w, sectorName: place.name }, ...measure(w) })))
+      const own = orderWalks(walks.filter(w => w.sectorId === place.id).map(w => ({ record: { ...w, sectorName: place.name }, ...measure(w, item) })))
       return <div key={place.id} className="rx-group rx-parking">
         <Row entry={place} ctx={ctx} onChoose={() => ctx.navigate('explore', { selected: place.id })} />
         {own.length ? <Walks ctx={ctx} walks={own} />
@@ -127,7 +143,13 @@ export const approachKeys = ['APPROACH_DISTANCE', 'APPROACH_STEEPNESS', 'APPROAC
 export function ApproachFacts({ ctx, item }: { ctx: Context; item: Item }) {
   const { t } = ctx
   const record = item.view?.record as unknown as AccessRecord | undefined
-  const walk = record && derived(record).walk, time = record && measure(record).seconds
+  const summary = record && measure(record, item)
+  const route = item.view?.walks?.[item.id]
+  const mode = summary?.mode ?? (item.description?.trim() ? 'written' : 'unmapped')
+  const mapped = mode === 'mapped'
+  const walk = mapped && record && derived(record).walk, time = summary?.seconds
+  const metres = mapped ? item.details.distanceMetres ?? summary?.metres : summary?.metres
+  const { notes, description } = accessText(item.description)
   const rated = (key: string) => {
     const stars = item.details.characteristics?.find(c => c.key === key)?.value.stars
     const pair = stars && words[key]?.[stars - 1]
@@ -136,8 +158,8 @@ export function ApproachFacts({ ctx, item }: { ctx: Context; item: Item }) {
   const climb = walk && [walk.ascentMetres != null && Math.round(walk.ascentMetres) + ' m ' + t('up','a subir'),
     walk.descentMetres != null && Math.round(walk.descentMetres) + ' m ' + t('down','a descer')].filter(Boolean).join(' · ')
   const facts = [
-    [t('Walking time','Tempo a pé'), time ? minutes(t, time) : undefined],
-    [t('Distance','Distância'), item.details.distanceMetres ? distance(ctx, item.details.distanceMetres) : undefined],
+    [mapped ? t('Walking time','Tempo a pé') : t('Guide time','Tempo no guia'), time ? minutes(t, time) : undefined],
+    [mapped ? t('Distance','Distância') : t('Guide distance','Distância no guia'), metres ? distance(ctx, metres) : undefined],
     [t('Climb','Desnível'), climb || undefined],
     [t('Steepest part','Parte mais inclinada'), rated('APPROACH_STEEPNESS')],
     [t('Exposure beside the path','Exposição junto ao trilho'), rated('APPROACH_SAFETY')]
@@ -145,12 +167,21 @@ export function ApproachFacts({ ctx, item }: { ctx: Context; item: Item }) {
   const parking = item.view?.access.find(e => e.kind === 'PARKING')
   const sector = item.details.accessPlaces?.[0]
   return <>
-    {(parking || sector) && <section><h3>{t('Route','Percurso')}</h3><ul className="rx-group">
-      <li>{parking ? <End ctx={ctx} title={t('Park at','Estacionar em')} entry={parking} />
-        : <p className="rx-unknown">{t('Parking not known','Estacionamento desconhecido')}</p>}</li>
-      {sector && <li><End ctx={ctx} title={t('Leads to','Leva a')} entry={sector} /></li>}
-    </ul></section>}
+    <section className="rx-there">
+      <h3>{modeLabel(t, mode)}</h3>
+      {mode === 'partial' && route?.legs.some(l => l.instruction === 'UNVERIFIED') &&
+        <small>{t('Part of this path could not be verified.','Não foi possível confirmar parte deste trilho.')}</small>}
+      {mode === 'written' && <small>{t('No mapped path or turn-by-turn directions.','Sem trilho no mapa nem indicações passo a passo.')}</small>}
+      {description && <p className="rx-description">{description}{marked(item,'description') && <Mark t={t} />}</p>}
+      {notes.map((note, i) => <p key={i}>{note}{marked(item, 'description') && <Mark t={t} />}</p>)}
+      {(parking || sector) && <ul className="rx-group">
+        <li>{parking ? <End ctx={ctx} title={t('Parking','Estacionamento')} entry={parking} />
+          : <p className="rx-unknown">{t('Parking not known','Estacionamento desconhecido')}</p>}</li>
+        {sector && <li><End ctx={ctx} title={t('Sector','Setor')} entry={sector} /></li>}
+      </ul>}
+    </section>
     {!!facts.length && <dl className="rx-group">{facts.map(([key, value]) => <div key={key}><dt>{key}</dt><dd>{value}</dd></div>)}</dl>}
+    {mapped && route && <Directions ctx={ctx} legs={route.legs} />}
   </>
 }
 function End({ ctx, title, entry }: { ctx: Context; title: string; entry: Place }) {

@@ -12,7 +12,7 @@ import { SectorGuide } from './SectorGuide'
 import { readSector, type GuideActions } from './guide'
 import { Gallery } from './gallery'
 import { accessText } from '@topomare/rockexplorer/climbing/access-text'
-import { ApproachFacts, approachKeys, Directions, FromParking, GettingThere, Restrictions } from './getting-there'
+import { ApproachFacts, approachKeys, FromParking, GettingThere, Restrictions } from './getting-there'
 import { Crumbs, Mark, Name } from './entries'
 import { Here } from './here'
 import { asksForClimbs, filters } from './filters'
@@ -110,11 +110,12 @@ export function Detail({ ctx, item, showMap, guide }: { guide:GuideActions; ctx:
   const accessEntries = view?.access ?? []
   const paths = new Set(accessEntries.map(child => child.id))
   const credits = view?.credits ?? item.provenance?.documents?.map(doc => ({label:doc.title,url:doc.url}))
-  const walk = kind === 'APPROACH' ? view?.walks?.[id] : undefined
+  const walk = kind === 'APPROACH' && item.geometry?.type === 'LineString' ? view?.walks?.[id] : undefined
   const guideMap = ctx.params.get('guideMap')
   const returnToMap = kind==='BOULDER' && item.parentId && guideMap?.startsWith(item.parentId+'/')
     && /^[a-f0-9]{64}$/.test(guideMap.slice(item.parentId.length+1))
-  const description = accessText(item.description).description
+  const copy = accessText(item.description)
+  const description = kind === 'PARKING' ? [copy.description, ...copy.notes].filter(Boolean).join('\n\n') : copy.description
   const difficulty = grade(item)
   return <article className="rx-detail">
     <Crumbs ctx={ctx} item={item} />
@@ -127,7 +128,7 @@ export function Detail({ ctx, item, showMap, guide }: { guide:GuideActions; ctx:
     </div>
     <div className="rx-actions">
       {isClimb(kind) && <Button variant="primary" icon={<BookPlus />} onClick={() => navigate('log',{selected:id})}>{t('Log ascent','Registar ascensão')}</Button>}
-      {showMap && <Button icon={<MapPinned />} onClick={showMap}>{t('Show on map','Ver no mapa')}</Button>}
+      {showMap && (kind !== 'APPROACH' || !!walk) && <Button icon={<MapPinned />} onClick={showMap}>{t('Show on map','Ver no mapa')}</Button>}
       <Button icon={<BookmarkPlus />} onClick={() => navigate('collections',{selected:id})}>{t('Save','Guardar')}</Button>
       {tools.slice(0, direct).map(action => { const Icon = toolIcons[action.id]; return <Button key={action.id} icon={<Icon />}
         data-tool-action={action.id} onClick={() => navigate(action.page, action.changes)}>{t(...action.label)}</Button> })}
@@ -156,13 +157,12 @@ export function Detail({ ctx, item, showMap, guide }: { guide:GuideActions; ctx:
     {kind !== 'APPROACH' && details.approximate && (item.extent || item.geometry) && <Alert tone="info" title={details.veryRough || details.sketch
       ? t('Very approximate location','Localização muito aproximada') : t('Approximate location','Localização aproximada')}
       detail={metres(details.horizontalUncertaintyMetres)} />}
-    {description && <p className="rx-description">{description}{marked(item,'description') && <Mark t={t} />}</p>}
+    {kind !== 'APPROACH' && description && <p className="rx-description">{description}{marked(item,'description') && <Mark t={t} />}</p>}
     {!sector && <Gallery key={item.id} item={item} ctx={ctx} childrenHere={children}/>}
     {kind === 'APPROACH' && <ApproachFacts ctx={ctx} item={item} />}
     <Facts item={item} ctx={ctx} />
     {details.endsShortMetres != null && <Alert tone="warning" title={t('Approach ends short of the sector','A aproximação termina antes do setor')}
       detail={metres(details.endsShortMetres)} />}
-    {walk && <Directions ctx={ctx} legs={walk.legs} />}
     {kind === 'PARKING' && <FromParking ctx={ctx} item={item} />}
     <GettingThere key={'access-' + id} ctx={ctx} item={item} />
     {inventory.loading && !inventory.data && <p role="status">{t('Loading sector…','A carregar setor…')}</p>}

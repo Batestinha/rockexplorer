@@ -46,3 +46,29 @@ test('a computed time no walker could match is left out',()=>{
   assert.equal(credibleSeconds(900,null),900)
   assert.equal(credibleSeconds(undefined,100),null)
 })
+
+import { approachMode } from '../src/access.ts'
+test('written access never uses source geometry, cached walks or parking as a mapped path', () => {
+  const source = {description:'Access: Along the track', parkingId:'P', segmentIds:[], sourceAccess:{originalLine:[[1,2],[3,4]]}}
+  const walk = {legs:[{instruction:'FOLLOW',metres:250}]}
+  assert.equal(approachMode(source,walk),'written')
+  assert.equal(approachMode({...source,description:' '}),'unmapped')
+  const traced = {...source,segmentIds:['trail']}
+  assert.equal(approachMode(traced),'written')
+  assert.equal(approachMode(traced,walk),'mapped')
+  assert.equal(approachMode({...traced,approachTerminal:{outcome:'UNREACHED'}},walk),'partial')
+  for (const instruction of ['UNVERIFIED','ESTIMATED']) {
+    assert.equal(approachMode(traced,{legs:[...walk.legs,{instruction,metres:4}]}),'partial')
+  }
+})
+
+test('one parking can have a traced route, an incomplete path and a written alternative', () => {
+  const approach = {kind:'APPROACH',name:'Lane',sectorId:'s',parkingId:'p',segmentIds:['trail']}
+  const records = [{id:'p',kind:'PARKING',name:'Park',sectorIds:['s']},
+    {...approach,id:'a'}, {...approach,id:'b',approachTerminal:{outcome:'STARTS_INSIDE'}},
+    {...approach,id:'c',description:'Walk up the lane',segmentIds:[]}]
+  const sections = accessSections(records,[],false,r=>({
+    mode:approachMode(r,{legs:[{instruction:'FOLLOW',metres:250}]}),preferred:false,seconds:null,metres:null
+  }))
+  assert.deepEqual(sections[0].parkings[0].walks.map(w=>w.mode),['mapped','partial','written'])
+})

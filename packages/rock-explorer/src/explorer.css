@@ -127,6 +127,7 @@
 .rx-parking li + li { border-top:1px solid var(--ui-divider) }
 .rx-parking .rx-walk-row { padding-inline-start:30px; min-height:48px }
 .rx-walk-row > svg { flex:none; color:var(--ui-accent-ink) }
+.rx-walk-row .rx-access-mode { color:var(--ui-accent-ink); font-weight:600; margin-block:3px }
 .rx-walk-row [data-ui=tag] { margin-inline-start:8px }
 .rx-clamp { display:-webkit-box !important; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden }
 .rx-detail .rx-unknown { padding:10px 12px; color:var(--ui-dim-fg); font-size:var(--ui-text-body-small) }
