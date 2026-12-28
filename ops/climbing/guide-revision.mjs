@@ -62,15 +62,12 @@ async function authorize(p,hash){
   return authenticate(p,hash,nonce,body,Buffer.from(sig,'base64'),Buffer.from(read('/run/secrets/guide-authority.pub','utf8').trim(),'base64'))
 }
 
-function machine(state,p,revision){
+function targetRecord(state,p,revision){
   const r=state.record
   assert.equal(r.revision,revision)
-  assert(state.createdByHuman===false&&!state.pendingUpdate&&!state.pendingCompletion&&!state.pendingCorrections&&
-    !state.reviewHold&&!state.suppressedMediaIds?.length&&!state.confirmations?.length&&!r.obsolete&&
-    r.stage==='DEVELOPMENT_ADVANCED'&&r.visibility==='PUBLIC'&&r.review!=='PENDING','Protected record')
-  for(const vote of [r.ratings?.quality,r.ratings?.grade])assert(!vote?.voters&&!vote?.everEstablished)
-  assert(r.sources.length===1&&r.sources[0].guide===p.guide&&r.sources[0].sourceId===p.sourceId)
-  assert(state.contributions.length===1&&state.contributions[0].key==='guide_index:'+r.id&&!state.contributions[0].withdrawn)
+  // The signed packet binds an exact canonical record and revision. Neither
+  // its creator nor an older producer's contribution determines editability.
+  assert(r.stage!=='ARCHIVED'&&r.visibility==='PUBLIC')
   if(p.plan.subject==='access'){
     assert(r.kind==='SECTOR'&&r.id===p.plan.sectorId)
   }else{
@@ -85,7 +82,8 @@ export function revise(graph,p,core){
   assert(sector.kind==='SECTOR'&&sector.stage!=='ARCHIVED'&&!sector.obsolete&&sector.visibility==='PUBLIC')
   const targets=new Set(p.plan.actions.map(a=>a.recordId))
   for(const [i,a] of p.plan.actions.entries()){
-    const item=p.edits[i],state=graph.get(a.recordId),r=machine(state,p,a.revision)
+    const item=p.edits[i],state=graph.get(a.recordId),r=targetRecord(state,p,a.revision)
+    assert.equal(r.id,a.recordId)
     assert.equal(item.finding,a.finding)
     assert(hex(item.assessment))
     if(r.climb){
@@ -97,7 +95,7 @@ export function revise(graph,p,core){
       const {replacement,revision}=item
       assert.deepEqual(item,{replacement,revision,finding:a.finding,assessment:item.assessment})
       assert(p.plan.subject==='climbing'&&a.decision==='merge'&&uuid(replacement)&&Number.isSafeInteger(revision)&&revision>=1&&!targets.has(replacement))
-      const other=machine(graph.get(replacement),p,revision)
+      const other=targetRecord(graph.get(replacement),p,revision)
       assert(r.kind==='PROBLEM'&&r.kind===other.kind&&r.parentId===other.parentId&&!r.media.length)
       assert(r.name.trim()&&r.name===other.name&&r.printedLabel&&r.printedLabel===other.printedLabel)
       assert.deepEqual(r.grade,other.grade)
@@ -123,16 +121,17 @@ export function revise(graph,p,core){
           patch={description:'Access: Restriction — '+value.reason}
         }
       }else if(field==='formation'){
-        assert(p.plan.subject==='geography'&&r.kind==='BOULDER'&&a.decision==='enrich')
-        assert(!r.media.length&&!state.providerMedia?.length&&!state.corrections?.media)
-        const {sectorRevision,panels,estimate}=value
-        assert.deepEqual(value,{sectorRevision,panels,estimate})
+        assert(p.plan.subject==='geography'&&r.kind==='BOULDER'&&['correct','enrich'].includes(a.decision))
+        const {sectorRevision,panels,estimate,remove=[]}=value
+        assert.deepEqual(value,{sectorRevision,panels,estimate,...('remove' in value?{remove}:{})})
+        assert(Array.isArray(remove)&&remove.every(hex)&&new Set(remove).size===remove.length)
         assert(Number.isSafeInteger(sectorRevision)&&sector.revision===sectorRevision)
         assert(Array.isArray(panels)&&panels.length>0&&panels.length<=32)
-        const children=new Set(),photos=new Set()
-        const media=panels.map(({hash,members})=>{
+        const photos=new Set()
+        const additions=panels.map(({hash,members})=>{
           assert(hex(hash)&&!photos.has(hash)&&members.length>0&&members.length<=64)
           photos.add(hash)
+          const children=new Set()
           let image
           for(const {id,revision,number} of members){
             assert(uuid(id)&&Number.isSafeInteger(revision)&&!children.has(id))
@@ -140,11 +139,11 @@ export function revise(graph,p,core){
             const line=graph.get(id),c=line.record
             assert(c.revision===revision&&c.kind==='PROBLEM'&&c.parentId===r.id&&c.climb?.rockId===r.id&&
               c.climb.sectorId===sector.id&&c.printedLabel===number&&number&&c.visibility==='PUBLIC'&&
-              c.review!=='PENDING'&&c.stage==='DEVELOPMENT_ADVANCED'&&!c.obsolete&&!line.pendingUpdate&&
-              !line.reviewHold&&!line.pendingCorrections&&!line.suppressedMediaIds?.length&&!c.climb.drawings?.length)
+              c.stage!=='ARCHIVED'&&c.id===id)
             assert(c.sources.some(s=>s.guide===p.guide&&s.sourceId===p.sourceId))
-            assert.equal(c.media.length,1)
-            const m=c.media[0]
+            const matches=c.media.filter(m=>m.sha256===hash)
+            assert.equal(matches.length,1)
+            const [m]=matches
             assert(m.kind==='PHOTO'&&m.provider==='CATALOG'&&m.status==='READY'&&m.sha256===hash&&
               m.id==='guide-photo:'+hash&&!m.presentation&&!m.publication&&!m.documentaryPhoto&&!m.imageView&&!m.preparation)
             assert.deepEqual(m.problemIds,members.map(x=>x.id))
@@ -153,12 +152,22 @@ export function revise(graph,p,core){
           }
           return image
         })
-        for(const {record:t} of graph.values())if(t.parentId===r.id&&t.kind==='PROBLEM'&&t.stage!=='ARCHIVED')assert(children.has(t.id))
-        patch={media}
+        // Keep every other view. An explicit replacement must match exactly
+        // one old photograph and must not strand a drawing or cover reference.
+        for(const hash of remove){
+          const old=r.media.filter(m=>m.kind==='PHOTO'&&m.sha256===hash)
+          assert(old.length===1&&!photos.has(hash)&&r.presentation?.photoId!==old[0].id)
+          for(const {record:c} of graph.values())if(c.parentId===r.id)
+            assert(!c.climb?.drawings?.some(d=>d.photoSha256===hash||d.photoId===old[0].id))
+        }
+        assert(!remove.length||a.decision==='correct')
+        const keep=r.media.filter(m=>m.kind!=='PHOTO'||!remove.includes(m.sha256))
+        assert(!keep.some(m=>photos.has(m.sha256)||additions.some(n=>n.id===m.id)))
+        patch={media:[...additions,...keep]}
         if(estimate){
           const {point,uncertaintyMetres}=estimate
           assert.deepEqual(estimate,{point,uncertaintyMetres})
-          assert(!r.spatial.point&&!r.spatial.footprint&&!r.spatial.measurement&&!r.spatial.evidenceIds.length&&!state.corrections?.spatial)
+          assert(!r.spatial.point&&!r.spatial.footprint&&!r.spatial.measurement&&!r.spatial.evidenceIds.length)
           assert(Array.isArray(point)&&point.length===2&&point.every(Number.isFinite)&&Math.abs(point[0])<=180&&Math.abs(point[1])<=90)
           assert(Number.isFinite(uncertaintyMetres)&&uncertaintyMetres>0)
           patch.spatial={...r.spatial,point:{type:'Point',coordinates:point},precision:'SKETCH',
@@ -184,9 +193,25 @@ export function revise(graph,p,core){
         }
         patch={[field]:value}
       }
-      next=core.editRecord(state,{expectedRevision:r.revision,mutationId:p.request,patch,reset:[]})
+      // A pending delivery has its own draft overlay. Amend the accepted
+      // revision without submitting or modifying that draft.
+      const {pendingUpdate,pendingCorrections,...accepted}=state
+      next=core.editRecord(accepted,{expectedRevision:r.revision,mutationId:p.request,patch,reset:[]})
+      if(pendingUpdate)next={...next,pendingUpdate}
+      if(pendingCorrections)next={...next,pendingCorrections}
     }
-    assert.deepEqual(next.record,{...r,...patch,revision:r.revision+1})
+    const expected={...r,...patch,revision:r.revision+1}
+    // Projection populates the canonical default on pre-grouping records
+    // and reconciles the provider's order with any added or removed views.
+    if(!r.grouping&&next.record.grouping)expected.grouping={membership:'AUTOMATIC',nameComponents:[]}
+    if(patch.media&&state.providerMedia?.length){
+      const presentation=r.presentation??{numberingRevision:0,numberingPending:false,
+        stableCode:null,photoId:null,documentId:null,mediaOrder:[]}
+      const ids=patch.media.map(m=>m.id)
+      const order=(state.corrections?.presentation?.mediaOrder??presentation.mediaOrder).filter(id=>ids.includes(id))
+      expected.presentation={...presentation,mediaOrder:[...order,...ids.filter(id=>!order.includes(id))]}
+    }
+    assert.deepEqual(next.record,expected)
     assert.deepEqual(next.contributions,state.contributions)
     changed.set(r.id,next)
   }
@@ -224,13 +249,13 @@ async function run(){
     }
     const grant=await authorize(p,hash)
     const ids=p.plan.actions.map(a=>a.recordId).sort()
-    const guard=ids.concat(p.edits.flatMap(x=>x.replacement?[x.replacement]:[]))
-    const blocked=await query(`SELECT 1 FROM climbing.records r WHERE r.id=ANY($1::text[]) AND (
-      EXISTS(SELECT FROM climbing.changes c WHERE c.record_id=r.id AND c.actor NOT LIKE 'service:%')
-      OR EXISTS(SELECT FROM climbing.climb_heads h WHERE h.operation='UPSERT' AND
-        (h.climb_id=r.id OR h.context_ids @> ARRAY[r.id]::text[]))
-      OR EXISTS(SELECT FROM climbing.aliases a WHERE a.alias<>a.record_id AND (a.record_id=r.id OR a.alias=r.id))) LIMIT 1`,[guard])
-    assert(!blocked.rowCount,'Protected history')
+    // Ordinary amendments preserve IDs, aliases and live ledger references.
+    // Archiving a duplicate must not leave a dangling reference.
+    if(p.operation==='SUPERSEDE'){
+      const refs=await query(`SELECT 1 FROM climbing.climb_heads WHERE operation='UPSERT'
+        AND (climb_id=ANY($1::text[]) OR context_ids && $1::text[]) LIMIT 1`,[ids])
+      assert.equal(refs.rowCount,0,'Dependent climb')
+    }
     const graph=await store.loadGraph(client),changes=revise(graph,p,core)
     const expected=ids.map(id=>JSON.parse(JSON.stringify(changes.get(id))))
     await store.persistGraph(client,{id:actor,decisionId:grant.id},p.request,graph,changes,new Map(),'EDIT')

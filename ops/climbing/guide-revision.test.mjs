@@ -49,14 +49,14 @@ test('authority must sign a fresh challenge for the exact operation, sector and 
   assert.throws(()=>check({},hash))
 })
 
-test('only allow reviewed changes on an unchanged, unprotected source record',()=>{
-  assert.equal(revise(sample(),p,core).get(id).record.name,'New')
-  for(const change of [{createdByHuman:true},{pendingUpdate:{}},{reviewHold:{}},{confirmations:[{}]},{contributions:[]}]){
-    const graph=sample()
-    Object.assign(graph.get(id),change)
-    assert.throws(()=>revise(graph,p,core))
-  }
-  for(const change of [{revision:3},{stage:'DEVELOPMENT_STARTED'},{ratings:{grade:{voters:1}}},{sources:[]},{name:'New'}]){
+test('amend the canonical revision regardless of its edit, migration or rating history',()=>{
+  const graph=sample(),s=graph.get(id)
+  Object.assign(s,{createdByHuman:true,pendingUpdate:{requestId:request},pendingCorrections:{name:'Draft'},
+    reviewHold:{},confirmations:[{}],contributions:[{key:'climbing_ingest:old',withdrawn:true}]})
+  Object.assign(s.record,{stage:'DEVELOPMENT_STARTED',ratings:{grade:{voters:1}},sources:[]})
+  const result=revise(graph,p,core).get(id)
+  assert.deepEqual(result,{...s,record:{...s.record,revision:2,name:'New'}})
+  for(const change of [{revision:3},{stage:'ARCHIVED'},{name:'New'},{id:rock}]){
     const graph=sample()
     Object.assign(graph.get(id).record,change)
     assert.throws(()=>revise(graph,p,core))
@@ -112,7 +112,7 @@ test('estimate checks the sector revision and preserves the sketch label',()=>{
   assert.throws(()=>revise(graph,work,core))
 })
 
-test('attach only an exact complete child legend to an empty formation',()=>{
+test('bind each added panel to its exact problems and keep unrelated views',()=>{
   const graph=sample(),target=machine(rock),hash='1'.repeat(64)
   graph.set(rock,target)
   Object.assign(target.record,{kind:'BOULDER',parentId:sectorId,climb:null,spatial:{point:null,evidenceIds:[]}})
@@ -131,6 +131,20 @@ test('attach only an exact complete child legend to an empty formation',()=>{
   graph.get(id).record.revision++
   assert.throws(()=>revise(graph,work,core))
   graph.get(id).record.revision--
+  const old={kind:'PHOTO',id:'legacy',sha256:'2'.repeat(64)}
+  target.record.media=[old]
+  target.record.sources=[]
+  target.providerMedia=[]
+  target.createdByHuman=true
+  graph.get(id).record.climb.drawings=[{photoId:old.id}]
+  graph.get(id).record.media=[old,photo]
+  assert.deepEqual(revise(graph,work,core).get(rock).record.media,[photo,old])
+  value.remove=[old.sha256]
+  work.plan.actions[0].decision='correct'
+  assert.throws(()=>revise(graph,work,core))
+  graph.get(id).record.climb.drawings=[]
+  assert.deepEqual(revise(graph,work,core).get(rock).record.media,[photo])
+  delete value.remove
   target.record.media=[photo]
   assert.throws(()=>revise(graph,work,core))
 })

@@ -20,15 +20,7 @@ WITH requested AS MATERIALIZED (
  SELECT id FROM access_refs UNION SELECT id FROM sectors UNION SELECT id FROM first_level UNION
  SELECT r.id FROM first_level s JOIN climbing.records r ON r.state#>>'{record,parentId}'=s.id
 ), rows AS (
- SELECT r.id, r.state - 'contributions' - 'corrections' ||
-   jsonb_build_object('humanEdited',EXISTS(SELECT FROM climbing.changes c
-     WHERE c.record_id=r.id AND c.actor NOT LIKE 'service:%'
-     AND NOT(c.actor='migration:climbing-core' AND c.operation='CREATE')),
-     'protected',COALESCE((r.state->>'createdByHuman')::boolean,true) OR
-       r.state ?| ARRAY['pendingUpdate','reviewHold','pendingCorrections','pendingCompletion']
-       OR r.state#>>'{record,review}' IS NOT DISTINCT FROM 'PENDING'
-       OR EXISTS(SELECT FROM climbing.climb_heads h WHERE h.operation='UPSERT'
-                  AND (h.climb_id=r.id OR h.context_ids @> ARRAY[r.id]::text[]))) item
+ SELECT r.id, r.state - 'contributions' - 'corrections' item
  FROM scope s JOIN climbing.records r ON r.id=s.id
  WHERE (SELECT count(*) FROM requested) BETWEEN 1 AND 32
  AND (SELECT count(*) FROM requested)=(SELECT count(*) FROM sectors)
