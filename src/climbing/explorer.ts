@@ -8,7 +8,7 @@ import {DisplayNameVerificationSchema,fieldVerification} from './unverified.js';
 import {gradeRank,isProjectGrade} from './grade-normalize.js';
 import {z} from 'zod';
 import {facilitySearchText,FacilityClimbingFilterSchema,FacilityBoardSchema,FacilityDetailsSchema,matchesFacilityFilters} from './facility.js';
-import {isVeryRough} from './very-rough.js';
+import {isVeryRough,spatialCertainty} from './very-rough.js';
 import {climbingRecordName,ClimbingRecordSchema,MediaReferenceSchema,RecordIdSchema,PointSchema,LineSchema,FootprintSchema,DevelopmentStageSchema,type ClimbingRecord} from './model.js';
 import {mediaForRecord,remainingClimbProcessing} from './published-media.js';
 import {EXPLORER_RECORD_LIMIT,RecordViewV2Schema,type RecordViewV2} from './record-view.js';
@@ -422,7 +422,7 @@ export class ClimbingExplorerIndex{
       ...(r.review==='MARKED_PENDING'?{review:r.review}:{}),
       // Unverified readings (2026-11-20): the record's marks, and whether its name (the map label) is one.
       ...(r.verification?{verification:r.verification,unverifiedName:Boolean(fieldVerification(r,'name')??(r.name?undefined:fieldVerification(r,'printedLabel')))}:{}),
-      approximate:r.spatial.precision!=='PRECISE',sketch:r.spatial.precision==='SKETCH',veryRough:isVeryRough(r.spatial),horizontalUncertaintyMetres:r.spatial.horizontalUncertaintyMetres,
+      certainty:spatialCertainty(r.spatial),approximate:spatialCertainty(r.spatial)!=='PRECISE',sketch:r.spatial.precision==='SKETCH',veryRough:isVeryRough(r.spatial),horizontalUncertaintyMetres:r.spatial.horizontalUncertaintyMetres,
       grade:grade?.value??null,gradeValue:grade?.value??null,gradeSystem:grade?.system??null,
       ...(r.ratings?{ratings:r.ratings,gradeSource:r.ratings.grade.status,communityVotes:r.ratings.grade.voters,
         officialGradeValue:r.ratings.grade.baseline?.value??null}:{}),

@@ -1,3 +1,4 @@
+import {spatialCertainty,type Certainty} from './very-rough.js';
 import {z} from 'zod';
 import {PendingGuideMapsSchema} from './ingestion-preparation.js';
 import {FacilityDetailsSchema,type FacilityDetails} from './facility.js';
@@ -33,14 +34,14 @@ const Common={placeId:RecordIdSchema,name:z.string().min(1).max(240),parentPlace
   createdAt:z.null(),updatedAt:z.string().datetime({offset:true}),record:ClimbingRecordSchema,
   characteristics:z.array(ClimbingCharacteristicReadSchema).max(32),
   prospect:z.object({origin:z.enum(['MANUAL','CANDIDATE']),areaType:z.null(),foundBoulders:z.number().int().nonnegative(),target:z.enum(['BOULDERS','CLIFFS'])}).strict().optional(),
-  parkingBounds:ParkingBoundsSchema.optional(),openingBounds:ParkingBoundsSchema.optional(),sketch:z.boolean().optional(),obsolete:z.boolean().optional(),unverifiedName:z.boolean().optional(),facility:FacilityDetailsSchema.optional(),protectionStyle:ProtectionStyleSchema.optional(),guideMaps:PendingGuideMapsSchema.optional(),disciplineMix:DisciplineMixSchema.optional()};
+  parkingBounds:ParkingBoundsSchema.optional(),openingBounds:ParkingBoundsSchema.optional(),certainty:z.enum(['PRECISE','APPROXIMATE','ESTIMATED','VERY_UNCERTAIN','UNKNOWN']).optional(),sketch:z.boolean().optional(),obsolete:z.boolean().optional(),unverifiedName:z.boolean().optional(),facility:FacilityDetailsSchema.optional(),protectionStyle:ProtectionStyleSchema.optional(),guideMaps:PendingGuideMapsSchema.optional(),disciplineMix:DisciplineMixSchema.optional()};
 export type ClimbingEditorPlaceCommon={placeId:string;name:string;parentPlaceId:string|null;depth:number;
   lifecycle:ClimbingRecord['stage'];source:'ROCKEXPLORER';aggregateRevision:number;geometryRevision:number;
   management:{renameMode:'DIRECT';deletion:{status:'ALLOWED';blockers:[]}|{status:'BLOCKED';blockers:['ALREADY_DELETED']}};
   createdAt:null;updatedAt:string;record:ClimbingRecord;characteristics:CharacteristicReadValue[];
   /** The position is only the arrangement of a guide's sketch around an anchor: drawn so, not surveyed. */
   prospect?:{origin:'MANUAL'|'CANDIDATE';areaType:null;foundBoulders:number;target:'BOULDERS'|'CLIFFS'}|undefined;
-  parkingBounds?:[[number,number],[number,number]]|undefined;openingBounds?:[[number,number],[number,number]]|undefined;sketch?:boolean|undefined;obsolete?:boolean|undefined;unverifiedName?:boolean|undefined;facility?:FacilityDetails|undefined;protectionStyle?:ProtectionStyle|undefined;guideMaps?:z.infer<typeof PendingGuideMapsSchema>|undefined;disciplineMix?:DisciplineMix|undefined};
+  parkingBounds?:[[number,number],[number,number]]|undefined;openingBounds?:[[number,number],[number,number]]|undefined;certainty?:Certainty|undefined;sketch?:boolean|undefined;obsolete?:boolean|undefined;unverifiedName?:boolean|undefined;facility?:FacilityDetails|undefined;protectionStyle?:ProtectionStyle|undefined;guideMaps?:z.infer<typeof PendingGuideMapsSchema>|undefined;disciplineMix?:DisciplineMix|undefined};
 export type ClimbingEditorPlace=ClimbingEditorPlaceCommon&(
   {kind:'REGION'|'AREA'|'SECTOR'|'SEARCH_AREA'|'PLACE'|'CLIFF'|'CLIMBING_FACILITY';labelPoint:ClimbingRecord['spatial']['point'];
     footprint:ClimbingRecord['spatial']['footprint'];
@@ -147,6 +148,7 @@ export class ClimbingEditorPlacesIndex{
     const common={placeId:r.id,name:r.name,parentPlaceId:r.parentId,depth:lineage.length-1,lifecycle:r.stage,source:'ROCKEXPLORER',
       aggregateRevision:r.revision,geometryRevision:r.revision,createdAt:null,updatedAt:item.updatedAt,record:r,characteristics:[...values.values()],
       ...(r.kind==='SEARCH_AREA'?{prospect:{origin:'MANUAL' as const,areaType:null,foundBoulders:r.searchArea?.consumption?.outcome==='SUCCEEDED'&&r.searchArea.consumption.placeKind==='BOULDER'?1:0,target:r.searchArea?.target==='CLIFF'?'CLIFFS' as const:'BOULDERS' as const}}:{}),
+      certainty:spatialCertainty(r.spatial),
       ...(r.spatial.precision==='SKETCH'?{sketch:true}:{}),
       // Awaiting an update from its producer: the shared map fades it and adds the clock badge (obsolete records).
       ...(r.obsolete?{obsolete:true}:{}),

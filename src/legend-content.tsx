@@ -23,12 +23,12 @@ export const LEGEND_PLACES_DESCRIPTION='Climbing gyms, natural climbing and the 
 export const LEGEND_LIFECYCLE_DESCRIPTION='Development badges apply to places and containers. The amber ? identifies an opportunity, not a development stage.';
 /** What the rings around groups, regions, areas and sectors mean (user, 2026-11-12). */
 export const DISCIPLINE_RING_DESCRIPTION='Ring segments summarize the climbing disciplines within a group. Mixed cliffs and gyms can contribute to more than one discipline.';
-export const SKETCH_RING_LABEL="Sketch position · unverified";
-export const SKETCH_OUTLINE_LABEL='Sketch outline · unverified';
+export const SKETCH_RING_LABEL="Estimated position";
+export const SKETCH_OUTLINE_LABEL='Estimated boundary';
 /** The legend row for a very rough sketch point; `{metres}` is VERY_ROUGH_METRES. */
 export const VERY_ROUGH_LABEL='Very rough · >{metres} m uncertainty';
 /** What a place panel says about a very rough sketch point (details.veryRough); `{metres}` is VERY_ROUGH_METRES. */
-export const VERY_ROUGH_NOTICE='Very rough position: the sketch has more than {metres} m of horizontal uncertainty. The marker is drawn inside its sector; its real position is unverified.';
+export const VERY_ROUGH_NOTICE='Horizontal uncertainty exceeds {metres} m. The marker retains its estimated coordinates.';
 /** The translated very-rough text with the shared threshold in it. */
 export const veryRoughText=(text:typeof VERY_ROUGH_LABEL|typeof VERY_ROUGH_NOTICE,t:(key:string)=>string)=>t(text).replace('{metres}',String(VERY_ROUGH_METRES));
 export {WHEREABOUTS_LABEL} from './map/place-artwork.js';
@@ -78,11 +78,12 @@ function PlacesLegendBody(options:PlacesLegendOptions) {
         {row(<><PlaceSymbol kind={kind} badge={false}/>{color?<i className="legend-container-boundary" aria-hidden="true" data-container-boundary={kind} style={{borderColor:color}}/>:null}</>,t(placeKindPresentation[kind].label),options.kindToggle?.(kind))}
         {kind==='CLIFF'?<div className="legend-sub-rows">{(['SPORT','TRAD','MIXED'] as const).map(style=><span className="legend-row" key={style}><RopedSymbol protectionStyle={style}/><span>{t({SPORT:'Sport climbing',TRAD:'Traditional',MIXED:'Mixed'}[style])}</span></span>)}</div>:null}
         {kind==='CLIMBING_FACILITY'?<div className="legend-sub-rows">{([{artwork:'GYM_BOULDERING',label:'Bouldering'}, {artwork:'GYM_ROPED',label:'Sport climbing'}, {artwork:'GYM_MIXED',label:'Mixed'}] as const).map(({artwork,label})=><span className="legend-row" key={artwork}><PlaceArtworkSymbol artwork={artwork}/><span>{t(label)}</span></span>)}</div>:null}
-        {kind==='BOULDER'&&sketch?<div className="legend-sub-rows"><span className="legend-row"><SketchRingSymbol/><span>{t(SKETCH_RING_LABEL)}<LegendHelp label={t(SKETCH_RING_LABEL)}>{t(SKETCH_POSITION_HELP)}</LegendHelp></span></span>
-          <span className="legend-row"><VeryRoughSymbol/><span>{veryRoughText(VERY_ROUGH_LABEL,t)}<LegendHelp label={veryRoughText(VERY_ROUGH_LABEL,t)}>{veryRoughText(VERY_ROUGH_NOTICE,t)}</LegendHelp></span></span></div>:null}
-        {kind==='SECTOR'&&sketch?<div className="legend-sub-rows"><span className="legend-row"><SketchOutlineSymbol color={color}/><span>{t(SKETCH_OUTLINE_LABEL)}<LegendHelp label={t(SKETCH_OUTLINE_LABEL)}>{t(SKETCH_OUTLINE_HELP)}</LegendHelp></span></span></div>:null}
         {kind==='SECTOR'&&(shown(options.parking,true)||shown(options.approaches,true))?<SectorAccessLegend parking={shown(options.parking,true)} approaches={shown(options.approaches,true)} parkingToggle={toggleOf(options.parking)} approachesToggle={toggleOf(options.approaches)}/>:null}
       </div>;})}
+    {sketch?<strong>{t('Location certainty')}</strong>:null}
+        {sketch?<div className="legend-sub-rows"><span className="legend-row"><SketchRingSymbol/><span>{t(SKETCH_RING_LABEL)}<LegendHelp label={t(SKETCH_RING_LABEL)}>{t(SKETCH_POSITION_HELP)}</LegendHelp></span></span>
+          <span className="legend-row"><VeryRoughSymbol/><span>{veryRoughText(VERY_ROUGH_LABEL,t)}<LegendHelp label={veryRoughText(VERY_ROUGH_LABEL,t)}>{veryRoughText(VERY_ROUGH_NOTICE,t)}</LegendHelp></span></span></div>:null}
+        {sketch?<div className="legend-sub-rows"><span className="legend-row"><SketchOutlineSymbol/><span>{t(SKETCH_OUTLINE_LABEL)}<LegendHelp label={t(SKETCH_OUTLINE_LABEL)}>{t(SKETCH_OUTLINE_HELP)}</LegendHelp></span></span></div>:null}
     <DisciplineRingLegend/>
     {options.footer}
   </>;
@@ -125,7 +126,7 @@ export function explorerLegendContent({places={},lifecycle={},groups=[],...rest}
   ]};
 }
 
-export const SKETCH_POSITION_HELP="The guide's sketch gives the arrangement. The real position has not been verified.";
+export const SKETCH_POSITION_HELP="The position is inferred from available evidence and may be off the mark.";
 export const SKETCH_OUTLINE_HELP='This outline follows a guide sketch. Its real position has not been verified.';
 export const CONTAINER_LEGEND_HELP='S, A and R mean sector, area and region. Zooming in opens their immediate children; nearby containers stay available. Early or Advanced summarizes child development stages.';
 export const SEARCH_AREA_LEGEND_HELP='Creating or importing a matching boulder or cliff inside its search area consumes the area successfully. It leaves the map; the place keeps its provenance.';

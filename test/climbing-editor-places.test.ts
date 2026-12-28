@@ -151,3 +151,14 @@ describe('shared editor place presentation',()=>{
     expect(owner.list({view:'CHILDREN',parent:'sector'},hash).places[0]).toMatchObject({placeId:'cliff',featureKind:'BOULDER',hasChildren:false});
   });
 });
+
+it('projects certainty for a sector and preserves individual estimated markers',()=>{
+  const rows=records();
+  for(const entry of [rows[2]!,rows[3]!]){
+    entry.spatial={point:{type:'Point',coordinates:[-9,38]},footprint:null,precision:'SKETCH',
+      horizontalUncertaintyMetres:entry.kind==='SECTOR'?550:35,evidenceIds:[]};
+  }
+  const owner=index(rows);
+  expect(owner.place('sector')?.certainty).toBe('VERY_UNCERTAIN');
+  expect(owner.place('cliff')).toMatchObject({certainty:'ESTIMATED',location:{coordinates:[-9,38]}});
+});

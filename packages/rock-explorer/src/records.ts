@@ -59,6 +59,7 @@ interface Facts {
   unverifiedName?: boolean
   obsolete?: unknown
   approximate?: boolean
+  certainty?: 'PRECISE'|'APPROXIMATE'|'ESTIMATED'|'VERY_UNCERTAIN'|'UNKNOWN'
   veryRough?: boolean
   sketch?: boolean
   mediaOrder?: string[]

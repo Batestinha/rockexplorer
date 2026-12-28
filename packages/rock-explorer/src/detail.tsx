@@ -123,8 +123,10 @@ export function Detail({ ctx, item, showMap }: { ctx: Context; item: Item; showM
         detail={t('A dotted pin is for browsing only. Do not use it for directions.','O marcador pontilhado serve apenas para consulta. Não o use para navegação.')} />}
     {isClimb(kind) && item.view?.ancestors.at(-1)?.kind==='SECTOR' && !details.climb?.rockId &&
       <Alert tone="info" title={t('Exact rock pending','Rocha por identificar')} />}
-    {kind !== 'APPROACH' && details.approximate && (item.extent || item.geometry) && <Alert tone="info" title={details.veryRough || details.sketch
-      ? t('Very approximate location','Localização muito aproximada') : t('Approximate location','Localização aproximada')}
+    {kind !== 'APPROACH' && details.approximate && (item.extent || item.geometry) && <Alert tone="info" title={details.certainty==='UNKNOWN'
+      ? t('Location unknown','Localização desconhecida') : details.veryRough || details.certainty==='VERY_UNCERTAIN'
+      ? t('Very uncertain location','Localização muito incerta') : details.sketch || details.certainty==='ESTIMATED'
+      ? t('Estimated location','Localização estimada') : t('Approximate location','Localização aproximada')}
       detail={metres(details.horizontalUncertaintyMetres)} />}
     {description && <p className="rx-description">{description}{marked(item,'description') && <Mark t={t} />}</p>}
     <Gallery key={item.id} item={item} ctx={ctx} />
