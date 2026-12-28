@@ -1,4 +1,4 @@
-import {useEffect,useRef,useState} from 'react'
+import {useEffect,useMemo,useRef,useState} from 'react'
 import {Marker,type Map as LibreMap} from 'maplibre-gl'
 import type {Context} from '@rock/contract'
 import {clusterClass,collisionPartitions} from '@topomare/rockexplorer/map/marker-collapse'
@@ -8,7 +8,9 @@ import {detailedImageId,groupImageFactory,compactCount,groupArtwork,groupMarkerI
 import {placeMarkerKey} from '@topomare/rockexplorer/map/presentation-registry'
 import {markerDisplaySize,loadPlaceArtwork} from '@topomare/rockexplorer/map/place-artwork'
 import {hierarchyPlaces,type ExplorerItemV1} from '@rock/map'
-import {groupAtAnchors,pinGroups,placeKinds,pinZoom,type PlaceKind,type Place} from './positions'
+import {isMapContainerOpen,mapHierarchyExpansion,MAP_PLACE_EXPANSION_ZOOMS} from '@topomare/rockexplorer/map/hierarchy'
+import {mapHierarchyViewport} from '@topomare/rockexplorer/map/selection-camera'
+import {displayLevel,groupAtAnchors,pinGroups,placeKinds,pinZoom,type PlaceKind,type Place} from './positions'
 import {browsePath} from './visibility'
 import {picture,paintPin,localLayout} from './pin-pictures'
 
@@ -30,66 +32,91 @@ function groupPicture(places:Spot['places'],mixes:ReadonlyMap<string,DisciplineM
  * every such place of an approximate guide anchor, standing together at that anchor. */
 type Spot={id:string;display:[number,number];places:{id:string;kind:PlaceKind;name:string}[];anchor?:Place}
 
-type Props={choose:(choices:Choice[])=>void;ctx:Context;map:LibreMap|null;active:boolean;scope:string;hiddenKinds?:string[];hiddenStages?:string[]}
+type Props={items:ExplorerItemV1[];selectedId?:string;choose:(choices:Choice[])=>void;ctx:Context;map:LibreMap|null;active:boolean;scope:string;hiddenKinds?:string[];hiddenStages?:string[]}
 
-export function DisplayPositions({choose,ctx,map,active,scope,hiddenKinds,hiddenStages}:Props){
-  const [positions,set]=useState<{scope:string;looks:Map<string,Look>;mixes:Map<string,DisciplineMix>}&ReturnType<typeof groupAtAnchors>>()
+export function useDisplayPositions({items,selectedId,choose,ctx,map,active,scope,hiddenKinds,hiddenStages}:Props){
+  const [positions,set]=useState<{scope:string;places:Place[];children:ExplorerItemV1[];looks:Map<string,Look>;mixes:Map<string,DisciplineMix>}&ReturnType<typeof groupAtAnchors>>()
   const ref=useRef(ctx)
   ref.current=ctx
   const enabled=active&&map!==null&&Boolean(scope)
-  const [visible,count]=useState(0)
+  const [markerCount,count]=useState(0)
   useEffect(()=>{
     if(!enabled)return
     const controller=new AbortController()
     const {signal}=controller
     const read=async()=>{
-      const places:Place[]=[],looks=new Map<string,Look>()
+      const places:Place[]=[],children:ExplorerItemV1[]=[],looks=new Map<string,Look>()
       for(const kind of placeKinds){
         let offset=0
         while(!signal.aborted){
           const q=new URLSearchParams({kind,mode:'FLAT',limit:'500',offset:String(offset)})
           const {items,total}=await ref.current.request<{items:(Place&{details?:{approximate?:boolean}})[];total:number}>(
             browsePath('items',q,ref.current.access),{signal})
+          const rows=items as unknown as ExplorerItemV1[]
+          const drawn=hierarchyPlaces(rows)
+          const live=new Set(drawn.map(look=>look.placeId))
           for(const row of items){
             const {id,kind,name,parentId,extent,geometry,lifecycle}=row
-            // Browse has already removed placeholders. Generated sectors can carry surveyed extents.
+            if(!live.has(id))continue
             places.push({id,kind,name,parentId,extent,geometry,lifecycle,approximate:row.details?.approximate})
           }
-          // How the shared map draws each of them: read once here, so the rows themselves need not be kept.
-          let drawn:Look[]=[]
-          try{drawn=hierarchyPlaces(items as unknown as ExplorerItemV1[])}catch{/* A row the map cannot read keeps its kind's plain marker. */}
-          for(const look of drawn)looks.set(look.placeId,{placeId:look.placeId,parentPlaceId:look.parentPlaceId,
-            name:look.name,kind:look.kind,lifecycle:look.lifecycle,sketch:look.sketch,facility:look.facility,protectionStyle:look.protectionStyle,
-            disciplineMix:look.disciplineMix} as Look)
+          // Supply coordinate-free children when a viewport read contains only
+          // their parent. This lets the normal marker count and open the branch.
+          children.push(...rows.filter(row=>live.has(row.id)&&!row.geometry&&!row.extent&&
+            (row.kind==='AREA'||row.kind==='SECTOR')))
+          for(const look of drawn)looks.set(look.placeId,look)
           offset+=items.length
           if(!items.length||offset>=total)break
         }
       }
-      if(!signal.aborted)set({scope,...groupAtAnchors(places),looks,mixes:disciplineMixes([...looks.values()])})
+      if(!signal.aborted)set({scope,places,children,...groupAtAnchors(places),looks,mixes:disciplineMixes([...looks.values()])})
     }
     const timer=setTimeout(()=>void read().catch(()=>{if(!signal.aborted)set(undefined)}),1100)
     return ()=>{clearTimeout(timer);controller.abort()}
   },[enabled,scope])
+  const current=enabled&&positions?.scope===scope?positions:undefined
+  const catalogue=useMemo(()=>{
+    if(!current?.children.length)return items
+    const ids=new Set(items.map(item=>item.id))
+    const extra=current.children.filter(row=>row.parentId && ids.has(row.parentId) && !ids.has(row.id))
+    return extra.length?[...items,...extra]:items
+  },[items,current])
   useEffect(()=>{
-    if(!map||!active||!positions||positions.scope!==scope)return
+    if(!map||!current)return
+    const positions=current
+    const hierarchy=[...positions.looks.values()]
+    const expansion=mapHierarchyExpansion(hierarchy,selectedId)
+    const opened=expansion&&new Set(expansion.openContainerIds)
     const markers:Marker[]=[]
     function clear(){while(markers.length)markers.pop()?.remove()}
     const paint=()=>{
       clear()
       const zoom=map.getZoom(),view=map.getBounds(),limit=map.getMaxZoom()
+      const viewport=mapHierarchyViewport(map,hierarchy)
+      const visible=displayLevel(positions.places,place=>
+        !hiddenKinds?.includes(place.kind)&&!hiddenStages?.includes(place.lifecycle??'')&&
+        zoom>=(pinZoom[place.kind as PlaceKind]??0),
+      place=>{
+        const look=positions.looks.get(place.id)
+        if(!look)return false
+        // The shared renderer skips a point-less area. A dotted area has
+        // its own browsing step, using the normal fallback for a point marker.
+        if(look.kind==='AREA'&&!look.labelPoint&&!look.footprint&&!look.openingBounds)
+          return opened?opened.has(place.id):zoom>MAP_PLACE_EXPANSION_ZOOMS.AREA
+        return isMapContainerOpen(look,zoom,opened,viewport,expansion?.selectedBoulder)
+      })
       // Places without a position under an approximate guide anchor stand together at that anchor, never scattered.
       const spots:Spot[]=[]
       for(const {anchor,members} of positions.groups){
         if(anchor.geometry?.type!=='Point'||hiddenKinds?.includes(anchor.kind)||hiddenStages?.includes(anchor.lifecycle??''))continue
-        const places=members.filter(m=>zoom>=pinZoom[m.kind as PlaceKind]&&
-          !hiddenKinds?.includes(m.kind)&&!hiddenStages?.includes(m.lifecycle??''))
+        const places=members.filter(m=>visible.has(m.id))
         if(!places.length)continue
         for(const bucket of new Set(places.map(m=>clusterClass(m.kind)))){
           spots.push({id:'anchor:'+anchor.id+':'+bucket,display:anchor.geometry.coordinates as [number,number],anchor,
             places:places.filter(m=>clusterClass(m.kind)===bucket).map(m=>({id:m.id,kind:m.kind as PlaceKind,name:m.name}))})
         }
       }
-      for(const pin of positions.pins)if(zoom>=pinZoom[pin.kind]&&!hiddenKinds?.includes(pin.kind)&&!hiddenStages?.includes(pin.stage??''))
+      for(const pin of positions.pins)if(visible.has(pin.id))
         spots.push({id:pin.id,display:pin.display,places:[pin]})
       // Spots that would overlap stand as one counted marker, by the rule the place markers group by. Groups are made
       // from everything this zoom shows, not only what is in view, so panning never changes a count.
@@ -131,9 +158,9 @@ export function DisplayPositions({choose,ctx,map,active,scope,hiddenKinds,hidden
     }
     // Boulders and cliffs are drawn from the shared artwork, which arrives once.
     let live=true
-    const start=()=>{if(live){paint();map.on('moveend',paint)}}
+    const start=()=>{if(live){paint();map.on('moveend',paint);map.on('resize',paint)}}
     void loadPlaceArtwork().then(start,start)
-    return ()=>{live=false;map.off('moveend',paint);clear();count(0)}
-  },[map,active,positions,scope,hiddenKinds,hiddenStages,ctx.lang,choose])
-  return active&&visible>0?<span className="rx-unknown-key">{ctx.t('Dashed ring · position unknown','Anel tracejado · posição desconhecida')}</span>:null
+    return ()=>{live=false;map.off('moveend',paint);map.off('resize',paint);clear();count(0)}
+  },[map,current,selectedId,hiddenKinds,hiddenStages,ctx.lang,choose])
+  return {items:catalogue,key:current&&markerCount>0?<span className="rx-unknown-key">{ctx.t('Dashed ring · position unknown','Anel tracejado · posição desconhecida')}</span>:null}
 }

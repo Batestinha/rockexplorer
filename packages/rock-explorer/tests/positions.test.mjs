@@ -1,6 +1,6 @@
 const {test}=process.env.VITEST ? await import('vitest') : await import('node:test')
 import assert from 'node:assert/strict'
-import {displayPins,groupAtAnchors} from '../src/positions.ts'
+import {displayLevel,displayPins,groupAtAnchors} from '../src/positions.ts'
 
 const ring=(a,b)=>[[a,a],[b,a],[b,b],[a,b],[a,a]]
 const sector={id:'s',kind:'SECTOR',geometry:null,extent:{type:'Polygon',coordinates:[ring(0,4),ring(1,2)]}}
@@ -67,4 +67,24 @@ test('pins that would overlap stand as one counted group that parts when zoomed 
  assert.deepEqual(pinGroups([...pins].reverse(),12,touching),near)
  // Pins on one spot never part: the group says so.
  assert.equal(pinGroups([pin('a',1,1),pin('b',1,1)],21,touching)[0].splitZoom,null)
+})
+
+test('dotted areas and sectors follow immediate parents, even when they share one region anchor',()=>{
+  const region={id:'region',kind:'REGION',geometry:{type:'Point',coordinates:[-9,38]}}
+  const area={id:'area',kind:'AREA',parentId:'region'}
+  const sector={id:'sector',kind:'SECTOR',parentId:'area'}
+  const sibling={id:'sibling',kind:'SECTOR',parentId:'region'}
+  const rows=[sector,region,sibling,area]
+  const visible=(open,hidden=[])=>[...displayLevel(rows,p=>!hidden.includes(p.id),p=>open.includes(p.id))].sort()
+  assert.deepEqual(visible(['area']),[])
+  assert.deepEqual(visible(['region']),['area','sibling'])
+  assert.deepEqual(visible(['region','area']),['sector','sibling'])
+  assert.deepEqual(visible(['region','area'],['sector']),['area','sibling'])
+  assert.deepEqual(visible([]),[])
+  assert.deepEqual(groupAtAnchors(rows).pins.map(pin=>pin.anchor),['region','region','region'])
+  assert.deepEqual(groupAtAnchors([sector,{...region,approximate:true},area]).groups[0].members.map(m=>m.id),['area','sector'])
+})
+test('unlocated branches with missing or cyclic parents cannot expose dotted pins',()=>{
+  const rows=[{id:'one',parentId:'two'},{id:'two',parentId:'one'},{id:'orphan',parentId:'missing'}]
+  assert.deepEqual([...displayLevel(rows,()=>true,()=>true)],[])
 })

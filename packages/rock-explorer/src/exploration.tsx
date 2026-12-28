@@ -372,14 +372,16 @@ export function ExplorationLayers({ ctx, map, active, box, selected, lead, searc
   const settings = useExplorationSettings()
   const probe = useRef<HTMLSpanElement>(null)
   const shown = active && explores(ctx) && (settings.focus!=='explore'||!!selected)
-  const areas=useMemo(()=>overview?[]:searchAreas,[searchAreas,overview])
+  const areas=useMemo(()=>overview
+    ? searchAreas.filter(area=>!lead && area.id===selected)
+    : searchAreas,[searchAreas,overview,selected,lead])
   const wantLeads = shown && !overview && settings.focus!=='explore' && wantsLeads(settings) && !!box
   const [west = '', south = '', east = '', north = ''] = box.split(',')
   const leadRead = useRead<{ leads: LeadSummary[]; nextCursor: string | null }>(ctx, wantLeads ? '/development/v1/rockdev/leads?' +
     leadQuery(settings, [west, south, east, north], { shapes: 'true', limit: '500' }) : null, { retainWhileLoading: 'leads', acrossRefresh: true })
   const allLeads = leadRead.data?.leads
   // The lead whose dossier is open is on the map whatever the switches say.
-  const listed = !!selected && !!lead && (allLeads ?? []).some(item => item.id === selected && showsLead(settings, item))
+  const listed = wantLeads && !!selected && !!lead && (allLeads ?? []).some(item => item.id === selected && showsLead(settings, item))
   const openRead = useRead<{ lead: LeadSummary }>(ctx, shown && selected && lead && !listed ? '/development/v1/rockdev/leads/' + encodeURIComponent(selected) : null, { acrossRefresh: true })
   const opened = selected && lead && openRead.data?.lead.id === selected ? openRead.data.lead : undefined
   const leads = useMemo(() => {
@@ -423,13 +425,13 @@ export function ExplorationLayers({ ctx, map, active, box, selected, lead, searc
       const signature = JSON.stringify([found.singles.features.map(f=>[f.properties.id,f.properties.image,f.properties.offset]),
         found.groups.features.map(f=>[f.properties.key,f.properties.image,f.properties.opensAt,f.properties.offset,f.geometry.coordinates]), made.singles.features.map(feature => [feature.properties.id, feature.properties.selected, feature.properties.image, feature.properties.offset]),
         made.groups.features.map(feature => [feature.properties.key, feature.properties.count, feature.properties.opensAt, feature.properties.offset,feature.geometry.coordinates])])
+      probe.current?.setAttribute('data-anchor-count',String(mapSourceFeatures(map.getSource<GeoJSONSource>('rockdev-places')).length))
       if (signature === drawn && map.getSource(AREA_GROUPS)) return
       const icons=[...made.groups.features,...found.groups.features].map(f=>f.properties.image)
       installMarkerImages(map,new Map(icons.map(id=>[id,groupImageFactory(id)!])))
       set(LEADS,found.singles); set(LEAD_GROUPS,found.groups)
       set(AREAS, made.singles); set(AREA_GROUPS, made.groups)
       if (map.getSource(AREA_GROUPS)) drawn = signature
-      probe.current?.setAttribute('data-anchor-count',String(mapSourceFeatures(map.getSource<GeoJSONSource>('rockdev-places')).length))
       probe.current?.setAttribute('data-lead-markers',String(found.singles.features.length))
       probe.current?.setAttribute('data-lead-groups',found.groups.features.map(f=>f.properties.count).join(','))
       probe.current?.setAttribute('data-search-area-markers', String(made.singles.features.length))

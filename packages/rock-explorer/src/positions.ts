@@ -2,7 +2,7 @@ import type {Item,Point} from './records'
 
 export const placeKinds=['REGION','AREA','SECTOR','CLIFF','BOULDER'] as const
 export type PlaceKind=typeof placeKinds[number]
-export const pinZoom:Record<PlaceKind,number>={REGION:6,AREA:10,SECTOR:13,CLIFF:15,BOULDER:16}
+export const pinZoom:Partial<Record<PlaceKind,number>>={CLIFF:15,BOULDER:16}
 export type Place=Pick<Item,'id'|'kind'|'name'|'parentId'|'geometry'|'extent'> & {lifecycle?:string;approximate?:boolean}
 export interface DisplayPin {id:string;name:string;kind:PlaceKind;anchor:string;display:Point;stage?:string}
 
@@ -93,6 +93,30 @@ export function groupAtAnchors(places:Place[]) {
     grouped.set(anchor.id,group)
   })
   return {pins,groups:[...grouped.values()]}
+}
+
+// Display coordinates belong to the nearest located ancestor. Visibility follows
+// the actual parent chain, including intermediate areas with no position.
+export function displayLevel(places:readonly Place[],eligible:(place:Place)=>boolean,open:(place:Place)=>boolean) {
+  const byId=new Map(places.map(place=>[place.id,place]))
+  const expanded=new Map<string,boolean>()
+  function through(id:string):boolean {
+    if(expanded.has(id))return expanded.get(id)!
+    expanded.set(id,false) // A cycle cannot make itself visible.
+    const place=byId.get(id)
+    if(!place || !open(place))return false
+    const visible=!place.parentId || !byId.has(place.parentId) || through(place.parentId)
+    expanded.set(id,visible)
+    return visible
+  }
+  const visible=new Set<string>(),parents=new Set<string>()
+  for(const place of places){
+    if(!place.parentId || !byId.has(place.parentId) || !eligible(place) || !through(place.parentId))continue
+    parents.add(place.parentId)
+    if(!place.geometry&&!place.extent)visible.add(place.id)
+  }
+  for(const id of parents)visible.delete(id)
+  return visible
 }
 
 export function displayPins(places:Place[]):DisplayPin[]{

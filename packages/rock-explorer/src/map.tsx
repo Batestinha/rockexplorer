@@ -3,7 +3,7 @@ import {useSearchAreas,type Visibility} from './geographic-index'
 import type {GeoTarget} from './geography'
 import {ObjectIcon} from '@topomare/rockexplorer/ObjectIcon'
 import { useMapLocation } from '@topomare/rockexplorer/map/use-map-location'
-import { DisplayPositions } from './DisplayPositions'
+import { useDisplayPositions } from './DisplayPositions'
 import { WaitingPlaces } from './WaitingPlaces'
 import { browsePath } from './visibility'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -117,14 +117,25 @@ export default function ExplorerMap({ ctx, browseArea, onVisibility, query, sele
   const markers = useMemo(() => context.data ? withMatchedAncestors(matches, context.data.items) : matches,
     [matches, context.data])
   const areaRead=useSearchAreas(ctx,active&&(settings.focus!=='explore'||exploring?.kind==='area'))
-  const {overview,pins,unavailable}=useGeographicMap(ctx,map,active&&!selected&&!exploring&&!ctx.params.has('selected'),query,appearance,areaRead)
+  const {overview,pins,unavailable}=useGeographicMap(ctx,map,active,query,appearance,areaRead)
   // The discovery layer owns the details and tap action for shared search areas.
+  const selectedId=ctx.params.get('selected')
   const visibleMarkers=useMemo(()=>{
-    if(overview||discoveryOnly)return empty as ExplorerItemV1[]
+    // Selection may highlight one located record. The rest of the map still follows the camera.
+    if(overview)return selected && selected.id===selectedId && !exploring && (selected.geometry||selected.extent)
+      ? [selected as ExplorerItemV1] : empty as ExplorerItemV1[]
+    if(discoveryOnly)return empty as ExplorerItemV1[]
     if(!areaRead.areas.length)return markers
     const searchIds=new Set(areaRead.areas.map(area=>area.id))
     return markers.filter(row=>row.kind!=='SEARCH_AREA'||!searchIds.has(row.id))
-  },[markers,overview,discoveryOnly,areaRead.areas])
+  },[markers,overview,discoveryOnly,areaRead.areas,selected,selectedId,exploring])
+  const [choices,setChoices]=useState<Choice[]>([])
+  const display=useDisplayPositions({
+    items:visibleMarkers,choose:setChoices,ctx,map:map??null,selectedId:selected?.id,
+    scope:scope+JSON.stringify([ctx.access.actions,ctx.access.development]),
+    active:Boolean(active && catalog && !overview && !discoveryOnly && !global && !manifest.data?.offlinePack),
+    hiddenKinds:appearance.hiddenKinds,hiddenStages:appearance.hiddenStages
+  })
   const fitted = useRef('')
   useEffect(() => {
     if (!active || !map) return
@@ -161,7 +172,6 @@ export default function ExplorerMap({ ctx, browseArea, onVisibility, query, sele
     }
   }, [map, active, relief, layers.terrain, augmentStyle])
   const showList = () => navigate('explore', { view: 'list', selected: null })
-  const [choices,setChoices]=useState<Choice[]>([])
   useEffect(()=>setChoices([]),[scope,active,pointConsumer])
   const openChoice=useCallback((hit:Choice)=>{
     setChoices([])
@@ -229,13 +239,13 @@ export default function ExplorerMap({ ctx, browseArea, onVisibility, query, sele
         </span>
       </button>)}</div>
     </DialogPanel>}
-    <DisplayPositions choose={setChoices} ctx={ctx} map={map??null} scope={scope+JSON.stringify([ctx.access.actions,ctx.access.development])} active={Boolean(active && catalog && !overview && !discoveryOnly && !global && !manifest.data?.offlinePack)} hiddenKinds={appearance.hiddenKinds} hiddenStages={appearance.hiddenStages} />
+    {display.key}
     <WaitingPlaces ctx={ctx} map={map??null} active={Boolean(active && catalog)} />
     {catalog && tile ? <ExplorerProvider kitControls locale={ctx.lang} t={mapText}>
       <CatalogMap key={scope} trackedLocation={trackedLocation} discoveryLegend={explores(ctx)?discoveryLegendGroups(
           settings.focus==='explore'?undefined:{settings,write:writeExploration}
         ):undefined} active={active} accessActive={['PARKING','APPROACH'].includes(selected?.kind ?? '')} manifest={catalog} offline={Boolean(manifest.data?.offlinePack)}
-        items={visibleMarkers} unifiedGeography selected={(selected ?? null) as ExplorerItemV1 | null}
+        items={display.items} unifiedGeography selected={(selected ?? null) as ExplorerItemV1 | null}
         selectionRevision={focus} onSelect={choose} previewId={highlight}
         appearance={appearance} onAppearance={next => {
           setAppearance(next)
