@@ -1,13 +1,16 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Button, LoadingIndicator } from '@topomare/ui'
 import { ChevronRight, Globe2, Map as MapIcon, MapPinOff, MapPinned } from 'lucide-react'
 import type { Context } from '@rock/contract'
 import { Row, entryName } from './entries'
 import { useRead, placement, type Item, type PageData } from './records'
-import { resolveAdministrativeAreas, locateAdministrativeAreas, ADMINISTRATIVE_ATTRIBUTION, type AdministrativeAssignment } from '@topomare/rockexplorer/map/administrative-areas'
+import { ADMINISTRATIVE_ATTRIBUTION } from '@topomare/rockexplorer/map/administrative-areas'
 import { openingGroup, OPENING_GROUPS, type OpeningGroup } from '@topomare/rockexplorer/climbing/explorer-browse'
-import { guideRegions } from './guide-regions'
-import { countryFlag, groupPlaces, type AreaBranch } from './geography'
+import { ObjectIcon } from '@topomare/rockexplorer/ObjectIcon'
+import type {LeadSummary} from './exploration'
+import {leadTitle} from './leads'
+import {breakdown, type useGeographicIndex} from './geographic-index'
+import { countryFlag, type GeoTarget, type AreaBranch } from './geography'
 import { browsePath } from './visibility'
 
 export type Branches = { scope: string; openCountries:boolean; geography: Map<string,boolean>; expanded: Map<string,boolean>; automatic: boolean }
@@ -29,53 +32,81 @@ function countLabel({ctx,filtered}:Props, count:number) {
     count === 1 ? t('climb','escalada') : t('climbs','escaladas'))
 }
 
-function useGeography(page:PageData, language:string) {
-  const [result,setResult] = useState<{page:PageData;language:string;locations:Map<string,AdministrativeAssignment>;failed?:boolean}>()
-  useEffect(() => {
-    const points = new Map(page.items.flatMap(row => row.geometry?.type==='Point' ?
-      [[row.id,row.geometry.coordinates] as const] : []))
-    const guides = guideRegions(page.items)
-    let active = true
-    const lookup = async () => {
-      const [located,assigned] = await Promise.all([
-        points.size ? locateAdministrativeAreas(points,language) : [],
-        guides.size ? resolveAdministrativeAreas(guides,language) : []
-      ])
-      return new Map<string,AdministrativeAssignment>([...located,...assigned])
-    }
-    lookup().then(locations => {
-      if (active) setResult({page,language,locations})
-    }, () => {
-      // Country boundary chunks may not have been cached before going offline.
-      if (active) setResult({page,language,locations:new Map(),failed:true})
-    })
-    return () => {active=false}
-  },[page,language])
-  return result?.page===page && result.language===language ? result : undefined
+function LeadRows({ctx,path}:{ctx:Context;path:string}) {
+  const {t}=ctx
+  const [more,setMore]=useState(false)
+  const {data,failed,retry}=useRead<{leads:LeadSummary[];next:string|null}>(ctx,path)
+  if(failed)return <Button flat onClick={retry}>{t('Try again','Tentar novamente')}</Button>
+  if(!data)return <LoadingIndicator label={t('Loading…','A carregar…')}/>
+  return <>
+    {data.leads.map(lead=><li key={lead.id}>
+      <button className="rx-row" type="button" onClick={()=>ctx.navigate('lead',{lead:lead.id,selected:null,at:null,reported:null})}>
+        <span className="rx-icon"><ObjectIcon kind="LEAD" target={lead.target} areaType={lead.scope==='AREA'?lead.areaType??'UNCLASSIFIED':null} busted={lead.resolution==='BUSTED'}/></span>
+        <span className="rx-entry">{leadTitle(lead,t)}{!lead.label&&<small>{lead.id.slice(-6)}</small>}</span>
+      </button>
+    </li>)}
+    {data.next&&(more?<LeadRows ctx={ctx} path={path.split('&after=')[0]+'&after='+data.next}/>:
+      <li><Button flat fullWidth onClick={()=>setMore(true)}>{t('Show more','Mostrar mais')}</Button></li>)}
+  </>
 }
 
-export function GeographicTree({page,...props}:Props & {page:PageData}) {
+export type GeoNavigation={reveal:GeoTarget|undefined;locateArea:(target:GeoTarget)=>void;selectedPath:string[]}
+export function GeographicTree({index,nav,...props}:Props & {index:ReturnType<typeof useGeographicIndex>;nav:GeoNavigation}) {
   const {ctx,state,setState} = props
   const {t} = ctx
-  const {items} = page
-  const location = useGeography(page,ctx.lang)
+  const {groups:countries,leadPath}=index
+  const applied=useRef<GeoTarget|undefined>(undefined)
+  const selection=useRef('')
+  const target=nav.reveal
+  const focused=useRef<HTMLButtonElement>(null)
+  useEffect(()=>{
+    if(!countries||index.pending)return
+    const geography=new Map(state.geography),expanded=new Map(state.expanded)
+    if(target&&applied.current!==target){
+      applied.current=target
+      geography.set(target.country,true).set(target.area.id,true)
+      requestAnimationFrame(()=>focused.current?.scrollIntoView({block:'nearest'}))
+    }else if(nav.selectedPath.length && selection.current!==nav.selectedPath.join('/')){
+      const path=nav.selectedPath
+      const leaf=countries.flatMap(c=>c.children.length?c.children:[c]).find(b=>b.items.some(i=>path.includes(i.id)))
+      if(!leaf)return
+      selection.current=path.join('/')
+      geography.set(leaf.country,true).set(leaf.id,true)
+      for(const id of path.slice(0,-1))expanded.set(id,true)
+    }else return
+    setState({...state,geography,expanded})
+  },[countries,index.pending,target,nav.selectedPath,state,setState])
   const title = (group:OpeningGroup) => group === 'GYMS' ? t('Climbing gyms','Ginásios de escalada')
     : group === 'SEARCH_AREAS' ? t('Search areas','Zonas de pesquisa') : t('Places to climb','Locais para escalar')
-  function records(rows:Item[]) {
-    if (rows.every(item=>openingGroup(item.kind)==='PLACES')) return <TreeRows {...props} items={rows} nested />
-    return OPENING_GROUPS.map(group=>{
+  function records(branch:AreaBranch,nested=true) {
+    const {items:rows,areas,leads}=branch
+    if (!areas.length&&!leads&&rows.every(item=>openingGroup(item.kind)==='PLACES')) return <TreeRows {...props} items={rows} nested={nested} />
+    const key='leads/'+branch.id
+    const open=state.geography.get(key)??false
+    const path=leadPath+'&branch='+encodeURIComponent(branch.id)
+    return <>{OPENING_GROUPS.map(group=>{
       const entries = rows.filter(item=>openingGroup(item.kind)===group)
-      return entries.length ? <section key={group} className="rx-opening">
-        <h3>{title(group)}</h3><TreeRows {...props} items={entries} nested />
+      const search=group==='SEARCH_AREAS'&&areas.length>0
+      return entries.length||search ? <section key={group} className="rx-opening">
+        <h3>{title(group)}</h3>
+        {!!entries.length&&<TreeRows {...props} items={entries} nested />}
+        {search&&<ul className="rx-branch">{areas.map(area=><li key={area.id}>
+          <button type="button" className="rx-row" onClick={()=>ctx.navigate('area',{selected:area.id,lead:null,at:null})}>
+            <span className="rx-icon"><ObjectIcon kind="SEARCH_AREA" target={area.target} busted={area.state==='BUSTED'}/></span>
+            <span className="rx-entry">{area.name}</span>
+          </button>
+        </li>)}</ul>}
       </section> : null
-    })
+    })}
+    {leads>0&&leadPath&&<section className="rx-opening">
+      <button type="button" className="rx-row rx-geography" data-level="leads" aria-expanded={open}
+        onClick={()=>setState({...state,geography:new Map(state.geography).set(key,!open)})}>
+        <ChevronRight className="rx-direction" size={17} aria-hidden />{t('Leads','Pistas')} · {leads.toLocaleString(ctx.lang)}
+      </button>
+      {open&&<ul className="rx-branch"><LeadRows key={path} ctx={ctx} path={path}/></ul>}
+    </section>}</>
   }
-  if (!location) return <LoadingIndicator label={t('Loading places…','A carregar locais…')} />
-  if (location.failed) return <>
-    <p className="rx-hint">{t('Country boundaries unavailable. Showing places directly.','Limites geográficos indisponíveis. A mostrar os locais diretamente.')}</p>
-    <TreeRows {...props} items={items} />
-  </>
-  const countries = groupPlaces(items,location.locations,ctx.lang)
+  if (!countries) return <LoadingIndicator label={t('Loading places…','A carregar locais…')} />
   function level(groups:AreaBranch[], subdivision:boolean) {
     return <ul className={subdivision ? 'rx-branch' : 'rx-group rx-tree'}>{groups.map(group=>{
       const key = group.id
@@ -84,20 +115,32 @@ export function GeographicTree({page,...props}:Props & {page:PageData}) {
       const label = subdivision ? t('Subdivision','Subdivisão') : t('Country','País')
       const flag = subdivision ? null : countryFlag(key)
       const Icon = !group.name ? MapPinOff : subdivision ? MapIcon : Globe2
+      const area=group.area
       return <li key={key}>
-        <button type="button" className="rx-node rx-row rx-geography" data-level={subdivision?'subdivision':'country'}
+        <div className="rx-geo-row">
+        <button type="button" ref={target?.area.id===key?focused:undefined} className="rx-row rx-geography" data-geo-id={key} data-level={subdivision?'subdivision':'country'}
           aria-expanded={expanded} onClick={()=>setState({...state,geography:new Map(state.geography).set(key,!expanded)})}>
           <ChevronRight className="rx-direction" size={17} aria-hidden />
           {flag ? <span className="rx-flag" aria-hidden="true">{flag}</span> :
             <span className="rx-icon"><Icon aria-hidden /></span>}
-          <span className="rx-entry"><strong>{name}</strong><small>{label}</small></span>
+          <span className="rx-entry"><strong>{name}</strong><small title={breakdown(group,ctx)}>{label} · {group.total.toLocaleString(ctx.lang)} · {breakdown(group,ctx)}</small></span>
           {group.matches>0 && <span className="rx-count">{countLabel(props,group.matches)}</span>}
         </button>
-        {expanded && (group.children.length ? level(group.children,true) : records(group.items))}
+        {area&&<Button flat icon={<MapPinned/>} aria-label={t('Show on map','Mostrar no mapa')+' · '+name}
+          onClick={()=>nav.locateArea({area,country:group.country})}/>}
+        </div>
+        {expanded && (group.children.length ? level(group.children,true) : records(group))}
       </li>
     })}</ul>
   }
-  return <>{level(countries,false)}
+  return <>
+    {index.failed&&<p className="rx-hint">{t('Country boundaries unavailable. Showing saved places directly.','Limites geográficos indisponíveis. A mostrar os locais guardados diretamente.')}</p>}
+    {index.partial&&<Button flat onClick={index.retry}>{t('Some discovery data is unavailable. Retry','Faltam dados de exploração. Tentar de novo')}</Button>}
+    {index.pending&&<LoadingIndicator label={t('Loading…','A carregar…')}/>}
+    {index.failed ? <>
+      {level(countries.filter(group=>group.area),false)}
+      {countries.filter(group=>!group.area).map(group=><div key={group.id}>{records(group,false)}</div>)}
+    </> : level(countries,false)}
     {countries.some(group=>group.name) && <small className="rx-attribution">{ADMINISTRATIVE_ATTRIBUTION}</small>}
   </>
 }

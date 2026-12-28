@@ -1,5 +1,7 @@
+import {useExplorationSettings} from './exploration'
+import {useGeographicIndex,useSearchAreas,type Visibility} from './geographic-index'
 import { readRoots } from './geography'
-import { GeographicTree, TreeRows, closed, type Branches } from './tree'
+import { GeographicTree, TreeRows, closed, type Branches, type GeoNavigation } from './tree'
 import { facets } from '@topomare/rockexplorer/climbing/explorer-filters'
 import { facetLabel, facetTitle } from './facets'
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
@@ -39,7 +41,8 @@ function Unplaced({ ctx, count, open }: { ctx: Context; count: number; open: () 
   </button></li></ul>
 }
 
-export function Results({ ctx, query, choose, reset, branches, setBranches, locate }: {
+export function Results({ ctx, query, choose, reset, branches, setBranches, locate, nav, visibility }: {
+  nav:GeoNavigation;visibility:Visibility
   branches:Branches; setBranches:(value:Branches)=>void; locate:(entry:Item)=>void
   ctx: Context; query: URLSearchParams; choose: (entry: Item) => void; reset: () => void
 }) {
@@ -48,6 +51,11 @@ export function Results({ ctx, query, choose, reset, branches, setBranches, loca
   const path = browsePath('items', request, ctx.access)
   const result = useRead<PageData>(ctx,path,{ acrossRefresh: true, load:geographic ? readRoots : undefined })
   const data = result.data
+  const geographicQuery=query.toString()
+  const settings=useExplorationSettings()
+  const areas=useSearchAreas(ctx,geographic&&settings.focus!=='explore'&&[...query.keys()].every(k=>k==='bounds'||k==='sort'))
+  const index=useGeographicIndex(ctx,geographic?data:undefined,geographicQuery,visibility,areas)
+  const totalRoots=index.groups?.reduce((sum,c)=>sum+c.total,0)
   const last = !!data && data.offset + data.items.length >= data.total
   // Climbs nobody has placed belong to no region. The opening list says so rather than hiding them.
   const unknown = useRead<PageData>(ctx, tree && opening && last && data?.unplaced == null ? browsePath('items', new URLSearchParams({ placeUnknown:'true', limit:'1' }), ctx.access) : null)
@@ -79,9 +87,10 @@ export function Results({ ctx, query, choose, reset, branches, setBranches, loca
   const state = branches.scope === scope ? branches : closed(scope, climbs && small && (data.matches ?? Infinity) <= 3,small)
   const props = {ctx,choose,locate,filtered:!opening && (climbs || !query.has('within')),request,state,setState:setBranches}
   const total = data && (sectors || tree && climbs ? matching(data.matches ?? 0) :
-    t('Results','Resultados') + ' · ' + number(tree && !opening && !query.has('within') ? data.matches ?? data.total : data.total))
+    t('Results','Resultados') + ' · ' + number(tree && !opening && !query.has('within') && !query.has('bounds') ? data.matches ?? data.total : totalRoots??data.total))
   const low = query.get('minimumGrade'), high = query.get('maximumGrade')
-  const found = !!data && (data.items.length > 0 || !!data.unplaced)
+  const found = !!data && (geographic ? !index.groups||index.pending||index.partial||!!totalRoots||index.showPlaces&&!!data.unplaced :
+    data.items.length > 0 || !!data.unplaced)
   return <section className="rx-results" aria-label={t('Results','Resultados')} aria-busy={result.loading}>
     {!query.has('placeUnknown') && <div className="rx-actions rx-scopes rx-modes">
       <Segmented<'tree'|'sectors'|'climbs'> size="small" aria-label={t('Show matches as','Mostrar resultados por')}
@@ -115,9 +124,9 @@ export function Results({ ctx, query, choose, reset, branches, setBranches, loca
         {!!missing && <p className="rx-hint">{number(missing)} {missing === 1 ? t('more route has no protection recorded.','outra via não tem proteção registada.')
           : t('more routes have no protection recorded.','outras vias não têm proteção registada.')}{' '}
           <button type="button" onClick={() => navigate('explore',{ protectionStyle:'UNKNOWN', offset:null, selected:null })}>{t('Show them','Mostrar')}</button></p>}
-        {!!data.items.length && (geographic ? <GeographicTree key={scope} {...props} page={data} /> :
+        {(geographic ? <GeographicTree key={scope} {...props} index={index} nav={nav} /> :
           tree ? <TreeRows key={scope} {...props} items={data.items} /> : rows(data.items))}
-        {last && <Unplaced ctx={ctx} count={data.unplaced ?? unknown.data?.total ?? 0}
+        {last && index.showPlaces && <Unplaced ctx={ctx} count={data.unplaced ?? unknown.data?.total ?? 0}
           open={() => navigate('explore',{ placeUnknown:'true', offset:null, selected:null })} />}
       </div>
       {!geographic && data.total > limit && <nav className="rx-pages" aria-label={t('Pagination','Paginação')}>

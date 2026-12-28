@@ -1,3 +1,4 @@
+import {GeographicSymbol} from './GeographicSymbol.js';
 import {visibilityGroup,type VisibilityGroup} from './legend-visibility.js';
 import {PlaceArtworkSymbol} from './PlaceArtworkSymbol.js';
 import {LegendHelp} from './LegendHelp.js';
@@ -7,7 +8,7 @@ import {LegendToggleRow,SectorAccessLegend,type ExplorerLegendContent,type Legen
 import {PlaceSymbol,SketchOutlineSymbol,SketchRingSymbol,VeryRoughSymbol} from './PlaceSymbol.js';
 import {VERY_ROUGH_METRES} from './climbing/very-rough.js';
 import {DISCIPLINES,DISCIPLINE_COLORS,DISCIPLINE_LABELS} from './map/discipline-mix.js';
-import {lifecyclePresentation,markers,markerRegistry} from './map/presentation-registry.js';
+import {geographicMarkers,lifecyclePresentation,markers,markerRegistry} from './map/presentation-registry.js';
 import type {PlaceLifecycle} from './map/vocabulary.js';
 import {DisciplineIcon} from './DisciplineIcon.js';
 
@@ -72,6 +73,7 @@ function PlacesLegendBody(options:PlacesLegendOptions) {
   const kinds=options.kinds??LEGEND_PLACE_KINDS,colors=options.containerColors??{};
   const row=(symbol:ReactNode,label:string,toggle?:LegendToggle)=>toggle?<LegendToggleRow symbol={symbol} label={label} {...toggle}/>:<span className="legend-row">{symbol}<span>{label}</span></span>;
   return <>
+    {geographicMarkers.map(m=><div key={m.level} data-legend-geography={m.level}>{row(<GeographicSymbol level={m.level} flag="🇵🇹"/>,t(m.label))}</div>)}
     {kinds.map(kind=>{
       const color=kind==='BOULDER'||kind==='CLIMBING_FACILITY'?undefined:colors[kind];
       return <div key={kind} data-legend-kind={kind}>

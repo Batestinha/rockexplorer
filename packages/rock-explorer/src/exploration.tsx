@@ -202,7 +202,7 @@ function addLayers(map: LibreMap) {
     paint: { 'text-color': '#102a43', 'text-halo-color': '#ffffff', 'text-halo-width': 1.5 } })
 }
 /** A point to hang the marker on when the owner recorded an outline only. */
-function anchor(area: SearchArea): [number, number] | null {
+export function anchor(area: SearchArea): [number, number] | null {
   if (area.location) return area.location.coordinates
   const points: number[][] = []
   const walk = (value: unknown) => { if (Array.isArray(value)) { if (typeof value[0] === 'number') points.push(value as number[]); else value.forEach(walk) } }
@@ -367,7 +367,10 @@ function useDatasetCoverage(ctx: Context, wanted: boolean, box: string) {
 }
 
 /** Search areas and leads in view, drawn over the shared map. Busted ones come only when their own switch is on. */
-export function ExplorationLayers({ ctx, map, active, box, selected, lead }: { ctx: Context; map: LibreMap | undefined; active: boolean; box: string
+export function ExplorationLayers({ ctx, map, active, box, selected, lead, searchAreas, overview }: {
+  searchAreas:SearchArea[]
+  overview:{areas:ReadonlySet<string>;closed:ReadonlySet<string>}|undefined
+  ctx: Context; map: LibreMap | undefined; active: boolean; box: string
   /** The search area or lead whose tool is open. */
   selected: string | null
   /** Whether what is open is a lead: it is then drawn even while its layer is off, and brought into view. */
@@ -375,16 +378,7 @@ export function ExplorationLayers({ ctx, map, active, box, selected, lead }: { c
   const settings = useExplorationSettings()
   const probe = useRef<HTMLSpanElement>(null)
   const shown = active && explores(ctx) && (settings.focus!=='explore'||!!selected)
-  const wantAreas = shown && (settings.focus!=='explore'||!lead) && (settings.searchAreas || settings.bustedSearchAreas)
-  const areaRead = useRead<{ areas: SearchArea[] }>(ctx, wantAreas
-    ? '/development/v1/rockdev/search-areas?' + new URLSearchParams({ busted: String(settings.bustedSearchAreas), completed: String(settings.closed) }) : null, { acrossRefresh: true })
-  const allAreas = areaRead.data?.areas
-  const areas = useMemo(() => wantAreas ? (allAreas ?? []).filter(area => area.state === 'BUSTED' ? settings.bustedSearchAreas : settings.searchAreas) : [],
-    [allAreas, wantAreas, settings.searchAreas, settings.bustedSearchAreas])
-  // Their countries and regions, so that far out they collapse where the places do.
-  const anchored = useMemo(() => areas.flatMap(area => { const at = anchor(area); return at ? [{ placeId: area.id, labelPoint: { coordinates: at } }] : [] }), [areas])
-  const located = useAdministrativePlaces(anchored, ctx.lang.startsWith('pt') ? 'pt' : 'en')
-  const assignments = useMemo(() => new Map(located.flatMap(place => place.administrative ? [[place.placeId, place.administrative] as const] : [])), [located])
+  const areas=useMemo(()=>searchAreas.filter(area=>!overview?.areas.has(area.id)),[searchAreas,overview])
   const wantLeads = shown && settings.focus!=='explore' && wantsLeads(settings) && !!box
   const [west = '', south = '', east = '', north = ''] = box.split(',')
   const leadRead = useRead<{ leads: LeadSummary[]; nextCursor: string | null }>(ctx, wantLeads ? '/development/v1/rockdev/leads?' +
@@ -394,10 +388,18 @@ export function ExplorationLayers({ ctx, map, active, box, selected, lead }: { c
   const listed = !!selected && !!lead && (allLeads ?? []).some(item => item.id === selected && showsLead(settings, item))
   const openRead = useRead<{ lead: LeadSummary }>(ctx, shown && selected && lead && !listed ? '/development/v1/rockdev/leads/' + encodeURIComponent(selected) : null, { acrossRefresh: true })
   const opened = selected && lead && openRead.data?.lead.id === selected ? openRead.data.lead : undefined
-  const leads = useMemo(() => {
+  const candidates = useMemo(() => {
     const visible = wantLeads ? (allLeads ?? []).filter(item => showsLead(settings, item)) : []
     return opened && !visible.some(item => item.id === opened.id) ? [...visible, opened] : visible
   }, [allLeads, wantLeads, settings, opened])
+  const anchored=useMemo(()=>overview ? candidates.map(item=>({placeId:item.id,labelPoint:item.location})) :
+    areas.flatMap(area=>{const at=anchor(area);return at?[{placeId:area.id,labelPoint:{coordinates:at}}]:[]}),[areas,candidates,overview])
+  const located=useAdministrativePlaces(anchored,ctx.lang)
+  const assignments=useMemo(()=>new Map(located.flatMap(place=>place.administrative?[[place.placeId,place.administrative] as const]:[])),[located])
+  const leads=useMemo(()=>!overview?candidates:candidates.filter(row=>{
+    const at=assignments.get(row.id)
+    return !at||!overview.closed.has(at.country.id)&&!overview.closed.has(at.region?.id??'')
+  }),[overview,candidates,assignments])
   const groundRead = useRead<{ patches: { id: string; geometry: Shape }[]; limited: boolean }>(ctx, shown && settings.searched && box
     ? '/development/v1/rockdev/leads/searched?' + new URLSearchParams({ west, south, east, north }) : null, { retainWhileLoading: 'patches', acrossRefresh: true })
   // Search areas carry their own searched patches; a patch that covers all of its area has the area's shape.
@@ -429,7 +431,7 @@ export function ExplorationLayers({ ctx, map, active, box, selected, lead }: { c
     membersByMap.set(map,records)
     let drawn = ''
     const markers = () => {
-      const made = searchAreaMarkers(shown ? areas : [], selected, map.getZoom(), mapContainerScreen(map), assignments)
+      const made = searchAreaMarkers(shown ? areas : [], selected, map.getZoom(), mapContainerScreen(map), overview?undefined:assignments)
       const found=leadMarkers(features.leads,map.getZoom(),mapContainerScreen(map))
       if(areas.length||leads.length)arrangeOverview(map,made,found)
       const signature = JSON.stringify([found.singles.features.map(f=>[f.properties.id,f.properties.image,f.properties.offset]),
@@ -470,7 +472,7 @@ export function ExplorationLayers({ ctx, map, active, box, selected, lead }: { c
     map.on('styledata', later); map.on('zoom', regroup); map.on('moveend', regroup); map.on('resize', regroup)
     return () => { membersByMap.delete(map); map.off('sourcedata',placesChanged); map.off('styledata', later); map.off('zoom', regroup); map.off('moveend', regroup); map.off('resize', regroup)
       window.clearTimeout(pending); cancelAnimationFrame(frame) }
-  }, [map, shown, areas, leads, selected, searched, data, cells, assignments])
+  }, [map, shown, areas, leads, selected, searched, data, cells, assignments, overview])
   // A lead opened from the list, from Library or from another lead is brought into view once.
   const brought = useRef<string | null>(null)
   const target = selected && lead ? leads.find(item => item.id === selected) : undefined

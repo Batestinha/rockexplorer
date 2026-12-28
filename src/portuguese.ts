@@ -1,5 +1,7 @@
 /** Common explorer language follows both consumers. */
 export const portuguese:Record<string,string>={
+  "Country":"País",
+  "Subdivision":"Subdivisão",
   "Map settings":"Definições do mapa",
   "Overlays":"Sobreposições",
   "Boulder leads":"Pistas de bloco",

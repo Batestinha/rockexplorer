@@ -1,3 +1,6 @@
+import {GeographicPins,useGeographicMap} from './geographic-map'
+import {useSearchAreas,type Visibility} from './geographic-index'
+import type {GeoTarget} from './geography'
 import {ObjectIcon} from '@topomare/rockexplorer/ObjectIcon'
 import { useMapLocation } from '@topomare/rockexplorer/map/use-map-location'
 import { DisplayPositions } from './DisplayPositions'
@@ -22,6 +25,8 @@ const flagUrl=artworkUrl(flagSvg)
 
 interface MapProps {
   ctx: Context
+  browseArea:(target:GeoTarget)=>void
+  onVisibility:(value:Visibility)=>void
   query: string
   selected: Item | undefined
   active: boolean
@@ -48,7 +53,7 @@ function fit(map: LibreMap, items: Item[]) {
 }
 const empty: Item[] = []
 
-export default function ExplorerMap({ ctx, query, selected, active, choose, highlight, locateRevision, focus, onMap, pointConsumer, exploring = null }: MapProps) {
+export default function ExplorerMap({ ctx, browseArea, onVisibility, query, selected, active, choose, highlight, locateRevision, focus, onMap, pointConsumer, exploring = null }: MapProps) {
   const { t, navigate } = ctx
   const settings=useExplorationSettings()
   const discoveryOnly=explores(ctx)&&settings.focus==='discovery'&&!selected
@@ -111,6 +116,21 @@ export default function ExplorerMap({ ctx, query, selected, active, choose, high
     ? browsePath('map', new URLSearchParams({mode:'FLAT', limit:'5000', offset:'0'}), ctx.access) : null)
   const markers = useMemo(() => context.data ? withMatchedAncestors(matches, context.data.items) : matches,
     [matches, context.data])
+  const areaRead=useSearchAreas(ctx,active&&(settings.focus!=='explore'||exploring?.kind==='area'))
+  const {overview,unavailable}=useGeographicMap(ctx,map,active&&!selected&&!exploring&&!ctx.params.has('selected'),query,appearance,areaRead)
+  const visibleMarkers=useMemo(()=>{
+    if(!overview?.places.size)return markers
+    const parents=new Map(markers.map(item=>[item.id,item.parentId]))
+    return markers.filter(item=>{
+      if(item.path?.some(entry=>overview.places.has(entry.id)))return false
+      const seen=new Set<string>()
+      for(let id:string|null|undefined=item.id;id&&!seen.has(id);id=parents.get(id)){
+        if(overview.places.has(id))return false
+        seen.add(id)
+      }
+      return true
+    })
+  },[markers,overview])
   const fitted = useRef('')
   useEffect(() => {
     if (!active || !map) return
@@ -221,10 +241,11 @@ export default function ExplorerMap({ ctx, query, selected, active, choose, high
       <CatalogMap key={scope} trackedLocation={trackedLocation} discoveryLegend={explores(ctx)?discoveryLegendGroups(
           settings.focus==='explore'?undefined:{settings,write:writeExploration}
         ):undefined} active={active} accessActive={['PARKING','APPROACH'].includes(selected?.kind ?? '')} manifest={catalog} offline={Boolean(manifest.data?.offlinePack)}
-        items={discoveryOnly?empty as ExplorerItemV1[]:markers} selected={(selected ?? null) as ExplorerItemV1 | null}
+        items={discoveryOnly?empty as ExplorerItemV1[]:visibleMarkers} unifiedGeography={!!overview} selected={(selected ?? null) as ExplorerItemV1 | null}
         selectionRevision={focus} onSelect={choose} previewId={highlight}
         appearance={appearance} onAppearance={next => {
           setAppearance(next)
+          onVisibility(next)
           try { localStorage.setItem('rockdb-map-presentation-v1', JSON.stringify(next)) } catch { /* session only */ }
         }}
         initialCamera={{lng:camera.center[0],lat:camera.center[1],zoom:camera.zoom}}
@@ -246,7 +267,9 @@ export default function ExplorerMap({ ctx, query, selected, active, choose, high
             <Button aria-haspopup="dialog" onClick={()=>setPicker(true)}>{t('More map sources','Mais fontes do mapa')}</Button>}
         </>}
       />
-      <ExplorationLayers ctx={ctx} map={map} active={active} box={viewport} selected={exploring?.id ?? null} lead={exploring?.kind === 'lead'} />
+      {map&&overview&&<GeographicPins map={map} pins={overview.pins} ctx={ctx} browse={browseArea}/>}
+      {unavailable&&<span className="rx-lead-key" role="status">{t('Geographic totals unavailable','Totais geográficos indisponíveis')}</span>}
+      <ExplorationLayers ctx={ctx} searchAreas={areaRead.areas} overview={overview} map={map} active={active} box={viewport} selected={exploring?.id ?? null} lead={exploring?.kind === 'lead'} />
       <ExplorerPanelHost open={inspection} onClose={()=>dismiss(n=>n+1)} />
     </ExplorerProvider> : <LoadingIndicator label={t('Loading map…','A carregar o mapa…')} />}
     {mark && <div className="rx-mark" data-mark={markParam} role="group" aria-label={t('Marked location','Localização marcada')}>

@@ -1,3 +1,5 @@
+import type {GeoTarget} from './geography'
+import type { Visibility } from './geographic-index'
 import { closed } from './tree'
 import { extent } from './cartography'
 import { matchesProblemFilter } from './visibility'
@@ -7,7 +9,7 @@ import { ClipboardList, Footprints, List, Map as MapIcon, Plus, SlidersHorizonta
 import { MapCanvasContext, type Context, type ExploreTool } from '@rock/contract'
 import type { Map as LibreMap } from 'maplibre-gl'
 import { useMapCanvas } from './canvas'
-import { placement, placeUnknownLabel, useRead, type Item } from './records'
+import { ancestors, placement, placeUnknownLabel, useRead, type Item } from './records'
 import { Filters, filters, clearFilters } from './filters'
 import { Name } from './entries'
 import { Results } from './results'
@@ -24,6 +26,16 @@ const canvasTools: readonly ExploreTool['page'][] = ['add', 'paths', 'area', 'le
 export default function Explorer({ tool, visible=true, ...ctx }: Context & { visible?:boolean; tool?: ExploreTool | undefined }) {
   const { params, navigate, t, page } = ctx
   const list = params.get('view') === 'list'
+  const [reveal,setReveal]=useState<GeoTarget>()
+  // A direct jump to a branch applies once. Later visits restore the user's own expansion choices.
+  useEffect(()=>{if(!list)setReveal(undefined)},[list])
+  const [frameArea,setFrameArea]=useState<GeoTarget>()
+  const [visibility,setVisibility]=useState<Visibility>(()=>{
+    try{
+      const data=JSON.parse(localStorage.getItem('rockdb-map-presentation-v1')??'{}')
+      return {hiddenKinds:Array.isArray(data.hiddenKinds)?data.hiddenKinds:[],hiddenStages:[]}
+    }catch{return {}}
+  })
   const [branches,setBranches] = useState(() => closed(''))
   const [mounted, setMounted] = useState(!list)
   const [dialog, openDialog] = useState(false)
@@ -101,6 +113,15 @@ export default function Explorer({ tool, visible=true, ...ctx }: Context & { vis
   const leadList = explorer && list && params.get('list') === 'leads'
   const loading = <LoadingIndicator label={t('Loading…','A carregar…')} />
   const [map, setMap] = useState<LibreMap>()
+  useEffect(()=>{
+    if(!map||!frameArea||list)return
+    const handle=requestAnimationFrame(()=>{
+      map.resize()
+      map.fitBounds(frameArea.area.openBounds,{padding:24,duration:350})
+      setFrameArea(undefined)
+    })
+    return ()=>cancelAnimationFrame(handle)
+  },[map,frameArea,list])
   const [destination,setDestination]=useState<Item>()
   const [locateRevision,locateAgain]=useState(0)
   useEffect(()=>{
@@ -152,7 +173,7 @@ export default function Explorer({ tool, visible=true, ...ctx }: Context & { vis
     </div>
     {explorer && list && <div className="rx-actions rx-scopes">
       <Segmented<'places'|'leads'> size="small" aria-label={t('List','Lista')} value={leadList ? 'leads' : 'places'}
-        options={[{ value:'places', label:t('Places','Locais') },{ value:'leads', label:t('Leads','Pistas') }]}
+        options={[{ value:'places', label:t('Browse','Explorar') },{ value:'leads', label:t('Leads','Pistas') }]}
         onChange={value => navigate('explore',{ list: value === 'leads' ? 'leads' : null, offset:null, selected:null }, true)} />
     </div>}
     {(query.has('within') || query.has('bounds') || query.has('placeUnknown')) && <div className="rx-actions rx-scopes">
@@ -164,10 +185,18 @@ export default function Explorer({ tool, visible=true, ...ctx }: Context & { vis
       {(mounted || !list) && <div className="rx-map-wrap" hidden={list}>
         <Suspense fallback={loading}><ExplorerMap ctx={ctx} query={query.toString()} selected={pin} active={active && !list}
           choose={pickMarker} highlight={highlight} locateRevision={locateRevision} focus={focus} onMap={setMap} pointConsumer={drawing.consume}
-          exploring={exploring} /></Suspense>
+          onVisibility={setVisibility} browseArea={target=>{
+            setReveal(target)
+            navigate('explore',{view:'list',show:'tree',list:null,selected:null,offset:null,search:null})
+          }} exploring={exploring} /></Suspense>
         {drawing.overlay}
       </div>}
       {leadList ? <LeadResults ctx={ctx} /> : browse && <Results ctx={ctx} query={query} choose={choose} reset={reset} branches={branches} setBranches={setBranches}
+        visibility={visibility} nav={{reveal,selectedPath:item?[...ancestors(item).map(a=>a.id),item.id]:[],locateArea:target=>{
+          setFrameArea(target)
+          setFull(false)
+          navigate('explore',{view:'map',selected:null,search:null})
+        }}}
         locate={row => {
           navigate('explore',{view:'map',selected:row.id,search:null})
           setFull(false); setFocus(n => n+1)

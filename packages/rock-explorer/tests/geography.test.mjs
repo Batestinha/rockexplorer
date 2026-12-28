@@ -62,3 +62,18 @@ test('only two-letter country identifiers get national flags',()=>{
   assert.equal(countryFlag('country:JP'),'🇯🇵')
   for(const id of ['unknown','region:nuts:PT15','country:PT/unknown','country:123'])assert.equal(countryFlag(id),null)
 })
+
+test('mixed parents count top-level records once and preserve the separate climb total',()=>{
+  const pt=located('PT','Lisbon'),es=located('ES','Madrid')
+  const locations=new Map([['region',pt],['gym',pt],['area:field',pt],['leads:0',pt],['leads:1',es]])
+  const places=[place('region',91),{...place('gym',0),kind:'CLIMBING_FACILITY'}]
+  const groups=groupPlaces(places,locations,'en',[{id:'field'},{id:'field'},{id:'ocean'}],[{count:507},{count:2}])
+  const parent=groups.find(g=>g.id==='country:PT')
+  const leaf=parent.children[0]
+  assert.deepEqual([parent.total,parent.matches,leaf.total,leaf.matches],[510,91,510,91])
+  assert.deepEqual([leaf.places,leaf.gyms,leaf.searches,leaf.leads],[1,1,1,507])
+  assert.deepEqual(leaf.items,places)
+  assert.equal(leaf.areas.length,1)
+  assert.equal(groups.find(g=>g.id==='unknown').areas[0].id,'ocean')
+  assert.equal(groups.find(g=>g.id==='country:ES').total,2)
+})

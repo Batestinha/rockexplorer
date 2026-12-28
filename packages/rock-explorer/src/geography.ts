@@ -1,10 +1,12 @@
-import type { AdministrativeAssignment } from '@topomare/rockexplorer/map/administrative-areas'
+import type { SearchArea } from './exploration'
+import type { AdministrativeAreaRef, AdministrativeAssignment } from '@topomare/rockexplorer/map/administrative-areas'
 import type { Item, PageData } from './records'
 
 // Read only the top level, using one authorized snapshot. Grouping a partial
 // page could split one country over several pages and understate its counts.
 export async function readRoots(path:string, read:(url:string)=>Promise<PageData>) {
   const page = await read(path)
+  if (page.offset!==0 || page.items.length>page.total || !page.items.length&&page.total) throw Error('Place list changed during paging')
   if (page.items.length === page.total) return page
   const items = [...page.items]
   const [base,query] = path.split('?')
@@ -12,14 +14,29 @@ export async function readRoots(path:string, read:(url:string)=>Promise<PageData
   while (items.length < page.total) {
     params.set('offset',String(items.length))
     const part = await read(base+'?'+params)
-    if (!part.items.length || part.offset !== items.length || part.revision !== page.revision || part.total !== page.total)
+    if (!part.items.length || items.length+part.items.length>page.total || part.offset !== items.length || part.revision !== page.revision || part.total !== page.total)
       throw Error('Place list changed during paging')
     items.push(...part.items)
   }
   return {...page,items}
 }
 
+export interface LeadGroup {
+  country:string|null
+  region:string|null
+  kind:'terrain'|'boulder'|'cliff'
+  count:number
+}
+export type GeoTarget={country:string;area:AdministrativeAreaRef}
 export interface AreaBranch {
+  area:AdministrativeAreaRef|null
+  country:string
+  total:number
+  places:number
+  gyms:number
+  searches:number
+  leads:number
+  areas:SearchArea[]
   id:string
   name:string | null
   matches:number
@@ -29,31 +46,42 @@ export interface AreaBranch {
 
 // The geographic levels belong to navigation only. A climbing region stays
 // intact, even when its children extend across a boundary.
-export function groupPlaces(items:Item[], locations:ReadonlyMap<string,AdministrativeAssignment>, language:string) {
+export function groupPlaces(items:Item[], locations:ReadonlyMap<string,AdministrativeAssignment>, language:string,
+  areas:readonly SearchArea[]=[], leads:readonly LeadGroup[]=[]) {
   const countries:AreaBranch[] = []
   const byId = new Map<string,AreaBranch>()
-  function branch(rows:AreaBranch[],id:string,name:string|null) {
+  function branch(rows:AreaBranch[],area:AdministrativeAreaRef|null, parent?:AreaBranch) {
+    const id=area?.id ?? (parent ? parent.id+'/unknown':'unknown')
     let entry = byId.get(id)
     if (!entry) {
-      entry = {id,name,matches:0,items:[],children:[]}
+      entry = {id,name:area?.name??null,area,country:parent?.id??id,matches:0,items:[],children:[],
+        total:0,places:0,gyms:0,searches:0,leads:0,areas:[]}
       rows.push(entry)
       byId.set(id,entry)
     }
     return entry
   }
-  for (const item of items) {
-    const at = locations.get(item.id)
-    const country = branch(countries,at?.country.id ?? 'unknown',at?.country.name ?? null)
-    const count = item.details.matches ?? 0
-    country.matches += count
-    if (!at) {
-      country.items.push(item)
-      continue
+  function include(key:string,kind:'places'|'gyms'|'searches'|'leads',count=1,matches=0) {
+    const at = locations.get(key)
+    const country = branch(countries,at?.country??null)
+    const leaf = at ? branch(country.children,at.region,country) : country
+    for (const row of leaf===country?[country]:[country,leaf]) {
+      row.matches+=matches
+      row.total+=count
+      row[kind]+=count
     }
-    const division = branch(country.children,at.region?.id ?? country.id+'/unknown',at.region?.name ?? null)
-    division.items.push(item)
-    division.matches += count
+    return leaf
   }
+  for (const row of items) {
+    const category=row.kind==='CLIMBING_FACILITY'?'gyms':row.kind==='SEARCH_AREA'?'searches':'places'
+    include(row.id,category,1,row.details.matches??0).items.push(row)
+  }
+  const seen=new Set(items.filter(row=>row.kind==='SEARCH_AREA').map(row=>row.id))
+  for (const area of areas) if (!seen.has(area.id)) {
+    seen.add(area.id)
+    include('area:'+area.id,'searches').areas.push(area)
+  }
+  leads.forEach((g,i)=>include('leads:'+i,'leads',g.count))
   const collator = new Intl.Collator(language,{numeric:true,sensitivity:'base'})
   const order = (a:AreaBranch,b:AreaBranch) => Number(!a.name)-Number(!b.name) ||
     collator.compare(a.name ?? '',b.name ?? '') || a.id.localeCompare(b.id)

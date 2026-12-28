@@ -181,3 +181,9 @@ export const mapOverlayPresentation = {
   profile: { label: "Elevation profile", color: "#d4380d" },
   offlineBounds: { label: "Offline bounds", color: "#389e0d" },
 } as const;
+
+/** Navigation markers share one key with the legend. They have no independent visibility switch. */
+export const geographicMarkers = [
+  {level:0, label:'Country', icon:'flag'},
+  {level:1, label:'Subdivision', icon:'map'},
+] as const;
