@@ -122,7 +122,7 @@ describe('map legend',()=>{
   expect(plain).not.toContain('data-sketch=');expect(plain).not.toContain('Development stages');
   const pt=withSections({lifecycle:false,access:false},()=>renderToStaticMarkup(<ExplorerProvider t={key=>key} locale="pt-PT"><MapLegend open onOpenChange={()=>{}} content={explorerLegendContent(content)}/></ExplorerProvider>));
   expect(pt).toContain('Distintivos e anéis dos marcadores');expect(pt).toContain('Estacionamento e acessos');
-  expect(pt).toContain('Posição do esboço · por confirmar');expect(pt).toContain('Contorno do esboço · por confirmar');expect(pt).toContain('Estacionamento');
+  expect(pt).toContain('Posição estimada');expect(pt).toContain('Contorno estimado');expect(pt).toContain('Estacionamento');
  });
  it('builds nothing while closed',()=>{
   expect(renderToStaticMarkup(<MapLegend open={false} onOpenChange={()=>{}} content={content}/>)).not.toContain('Motorway');

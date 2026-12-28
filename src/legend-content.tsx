@@ -23,12 +23,12 @@ export const LEGEND_PLACES_DESCRIPTION='Climbing gyms, natural climbing and the 
 export const LEGEND_LIFECYCLE_DESCRIPTION='Counts appear at the upper right, development stages at the lower left and record status at the upper left. Colored rings show the discipline mix.';
 /** What the rings around groups, regions, areas and sectors mean (user, 2026-11-12). */
 export const DISCIPLINE_RING_DESCRIPTION='Each color shows a climbing discipline. Larger segments mean a greater share of the climbing at this place or in this group.';
-export const SKETCH_RING_LABEL="Sketch position · unverified";
-export const SKETCH_OUTLINE_LABEL='Sketch outline · unverified';
+export const SKETCH_RING_LABEL="Estimated position";
+export const SKETCH_OUTLINE_LABEL='Estimated boundary';
 /** The legend row for a very rough sketch point; `{metres}` is VERY_ROUGH_METRES. */
 export const VERY_ROUGH_LABEL='Very rough · >{metres} m uncertainty';
 /** What a place panel says about a very rough sketch point (details.veryRough); `{metres}` is VERY_ROUGH_METRES. */
-export const VERY_ROUGH_NOTICE='Very rough position: the sketch has more than {metres} m of horizontal uncertainty. The marker is drawn inside its sector; its real position is unverified.';
+export const VERY_ROUGH_NOTICE='Horizontal uncertainty exceeds {metres} m. The marker retains its estimated coordinates.';
 /** The translated very-rough text with the shared threshold in it. */
 export const veryRoughText=(text:typeof VERY_ROUGH_LABEL|typeof VERY_ROUGH_NOTICE,t:(key:string)=>string)=>t(text).replace('{metres}',String(VERY_ROUGH_METRES));
 export {WHEREABOUTS_LABEL} from './map/place-artwork.js';
@@ -94,11 +94,12 @@ function MarkerDetails({places,lifecycle}:{places:PlacesLegendOptions;lifecycle:
       <LifecycleLegendBody {...lifecycle}/>
     </>}
     <DisciplineRingLegend/>
-    {sketch&&kinds.includes('BOULDER')&&<>
+    {sketch&&kinds.length>0&&<>
+      <span className="legend-subheading">{t('Location certainty')}</span>
       {hint(<SketchRingSymbol/>,t(SKETCH_RING_LABEL),t(SKETCH_POSITION_HELP))}
       {hint(<VeryRoughSymbol/>,veryRoughText(VERY_ROUGH_LABEL,t),veryRoughText(VERY_ROUGH_NOTICE,t))}
     </>}
-    {sketch&&kinds.includes('SECTOR')&&hint(<SketchOutlineSymbol color={places.containerColors?.SECTOR}/>,t(SKETCH_OUTLINE_LABEL),t(SKETCH_OUTLINE_HELP))}
+    {sketch&&kinds.some(k=>['SECTOR','AREA','REGION','CLIFF'].includes(k))&&hint(<SketchOutlineSymbol color={places.containerColors?.SECTOR}/>,t(SKETCH_OUTLINE_LABEL),t(SKETCH_OUTLINE_HELP))}
     {places.footer}
   </>;
 }
@@ -156,7 +157,7 @@ export function explorerLegendContent({places={},lifecycle={},groups=[],...rest}
   return {...rest,groups:sections};
 }
 
-export const SKETCH_POSITION_HELP="The guide's sketch gives the arrangement. The real position has not been verified.";
+export const SKETCH_POSITION_HELP='The position is inferred from available evidence and may be off the mark.';
 export const SKETCH_OUTLINE_HELP='This outline follows a guide sketch. Its real position has not been verified.';
 export const CONTAINER_LEGEND_HELP='R stands for region, A for area and S for sector. Zoom in to see the places inside. The stage reflects their development.';
 export const SEARCH_AREA_LEGEND_HELP='Creating or importing a matching boulder or cliff inside its search area consumes the area successfully. It leaves the map; the place keeps its provenance.';

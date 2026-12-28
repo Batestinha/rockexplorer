@@ -30,7 +30,7 @@ export * from './MapContextMenu.js';
 export * from './GeologyContextDetails.js';
 
 export {PlaceSymbol,ParkingPinSymbol,SketchRingSymbol,SketchOutlineSymbol,VeryRoughSymbol} from './PlaceSymbol.js';
-export {VERY_ROUGH_METRES,isVeryRough} from './climbing/very-rough.js';
+export {VERY_ROUGH_METRES,isVeryRough,spatialCertainty,type Certainty} from './climbing/very-rough.js';
 export {PlaceArtworkSymbol} from './PlaceArtworkSymbol.js';
 export {DiscoveryGroupSymbol} from './DiscoveryGroupSymbol.js';
 export {DisciplineIcon} from './DisciplineIcon.js';

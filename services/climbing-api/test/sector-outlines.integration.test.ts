@@ -282,7 +282,7 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
     // The stated polygon is about 4.9 km². Drawn like an area: the L's hull (20 000 m²) with a 15 m margin, about 31 000 m².
     const size=await squareMetres(footprint);expect(size).toBeGreaterThan(28_000);expect(size).toBeLessThan(34_000);
   });
-  it('draws a sector\'s far rough boulders provisionally near its anchor, in their arrangement and inside it',async()=>{
+  it('keeps individual estimates even outside the derived outline',async()=>{
     const area=await create(record('AREA',region)),y=42,own=await imported(area);
     const dx=(metres:number)=>metres/(111_320*Math.cos(y*Math.PI/180)),dy=(metres:number)=>metres/110_540;
     for(let i=0;i<5;i++)await create(precise(own,-6+dx(i*10),y));
@@ -291,18 +291,15 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
     await create({...east,spatial:{...east.spatial,point:point(-6+dx(3000),y),precision:'SKETCH' as const,horizontalUncertaintyMetres:3000}});
     await create({...north,spatial:{...north.spatial,point:point(-6+dx(20),y+dy(2000)),precision:'APPROXIMATE' as const,horizontalUncertaintyMetres:900}});
     const sector=await store.record(own,scopes),[e,n]=await Promise.all([east.id,north.id].map(id=>store.record(id,scopes)));
-    const middle=point(-6+dx(20),y),away=(p:unknown)=>metric('SELECT ST_Distance(ST_GeomFromGeoJSON($1)::geography,ST_GeomFromGeoJSON($2)::geography) value',p,middle);
-    // Within the anchor's spread (20 m) and the provisional reach, marked as a sketch placement, still on the map.
-    for(const b of [e,n]){expect(b.spatial.point).not.toBeNull();expect(await away(b.spatial.point)).toBeLessThanOrEqual(81);
-      expect(b.spatial.precision).toBe('SKETCH');expect(await covers(sector.spatial.footprint,b.spatial.point)).toBe(true);}
-    // The sketch's arrangement survives: east stays east, north stays north.
-    expect(e.spatial.point!.coordinates[0]).toBeGreaterThan(-6+dx(40));expect(n.spatial.point!.coordinates[1]).toBeGreaterThan(y+dy(10));
+    expect(e.spatial.point).toEqual(point(-6+dx(3000),y));
+    expect(n.spatial.point).toEqual(point(-6+dx(20),y+dy(2000)));
+    for(const b of [e,n])expect(await covers(sector.spatial.footprint,b.spatial.point)).toBe(false);
     expect(await pieces(sector.spatial.footprint)).toBe(1);
     for(let i=0;i<5;i++)expect(await covers(sector.spatial.footprint,point(-6+dx(i*10),y))).toBe(true);
     // The evidence keeps what the reading calculated.
     expect((await pool.query("SELECT state#>'{record,spatial,point}' p FROM climbing.records WHERE id=$1",[east.id])).rows[0].p).toEqual(point(-6+dx(3000),y));
   });
-  it('never grows a sector for a very rough boulder, and draws that boulder inside the sector (user 2026-11-10)',async()=>{
+  it('preserves a very uncertain estimate without growing the sector to reach it',async()=>{
     const area=await create(record('AREA',region)),y=47,own=await imported(area),twin=await imported(area);
     const dx=(metres:number)=>metres/(111_320*Math.cos(y*Math.PI/180));
     // Two sectors with the same five located boulders, 5 km apart; one also holds a sketch point thrown 3 km east (±3 km).
@@ -320,13 +317,11 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
     expect(own_).toBeGreaterThan(Math.PI*25*25*0.95);expect(own_).toBeLessThan(twin_+Math.PI*25*25);
     expect(await covers(sector.spatial.footprint,point(13+dx(3000),y))).toBe(false);
     expect(await covers(sector.spatial.footprint,point(13+dx(20+60),y))).toBe(false);
-    // The very rough boulder is still on the map, inside its sector, east side, and marked as a sketch placement.
-    expect(drawn.spatial.precision).toBe('SKETCH');expect(await covers(sector.spatial.footprint,drawn.spatial.point)).toBe(true);
-    // East stays east: the sketch put it east of the firm boulders' middle.
-    expect(drawn.spatial.point!.coordinates[0]).toBeGreaterThan(13+dx(20));
+    expect(drawn.spatial.precision).toBe('SKETCH');
+    expect(drawn.spatial.point).toEqual(point(13+dx(3000),y));
     expect((await pool.query("SELECT state#>'{record,spatial,point}' p FROM climbing.records WHERE id=$1",[far.id])).rows[0].p).toEqual(point(13+dx(3000),y));
   });
-  it('spreads very rough boulders inside a small sector in their sketch arrangement, 5 m apart (user 2026-11-10)',async()=>{
+  it('does not rescale an estimated group to fit the sector',async()=>{
     const y=46,dx=(metres:number)=>metres/(111_320*Math.cos(y*Math.PI/180)),dy=(metres:number)=>metres/110_540;
     const area=await create(record('AREA',region)),own=await imported(area);
     await create(precise(own,25,y));
@@ -339,13 +334,7 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
     const sector=await store.record(own,scopes),drawn=await Promise.all(ids.map(id=>store.record(id,scopes)));
     // One firm boulder: the minimum disc, not 15 m round it.
     expect(await metric('SELECT ST_Area(ST_GeomFromGeoJSON($1)::geography) value',sector.spatial.footprint)).toBeGreaterThan(Math.PI*25*25*0.95);
-    for(const b of drawn)expect(await covers(sector.spatial.footprint,b.spatial.point)).toBe(true);
-    // Apart from each other and from the firm boulder, and still west-to-east as the sketch drew them.
-    const all=[point(25,y),...drawn.map(b=>b.spatial.point!)];
-    for(let i=0;i<all.length;i++)for(let j=i+1;j<all.length;j++)
-      expect(await metric('SELECT ST_Distance(ST_GeomFromGeoJSON($1)::geography,ST_GeomFromGeoJSON($2)::geography) value',all[i],all[j])).toBeGreaterThanOrEqual(4.99);
-    const xs=drawn.map(b=>b.spatial.point!.coordinates[0]);
-    expect(xs.filter((x,i)=>i>0&&x<xs[i-1]!).length).toBeLessThanOrEqual(1);
+    drawn.forEach((b,i)=>expect(b.spatial.point).toEqual(point(25+dx(2000+i*200),y+dy(i%2?100:-100))));
   });
   it('keeps a sector of only very rough boulders as its sketch draws it, not a larger stored polygon (Torre, 11-10)',async()=>{
     const y=48,dx=(metres:number)=>metres/(111_320*Math.cos(y*Math.PI/180)),dy=(metres:number)=>metres/110_540;

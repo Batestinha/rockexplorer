@@ -16,7 +16,7 @@ const boulder=(id:string,precision:ClimbingRecord['spatial']['precision'],horizo
   spatial:{point:{type:'Point',coordinates:[-8,39]},footprint:null,precision,horizontalUncertaintyMetres,evidenceIds:[]},
   sources:[],characteristics:[],media:[],establishment:[],grade:null,sectorIds:[],sectorId:null,parkingId:null,segmentIds:[],line:null});
 
-describe('very rough sketch points (user 2026-11-10: visible, distinct, inside their sector)',()=>{
+describe('uncertain positions across place types',()=>{
   it('marks explorer items with the shared rule, beside the sketch flag',()=>{
     const records=[boulder('far','SKETCH',VERY_ROUGH_METRES+1),boulder('edge','SKETCH',VERY_ROUGH_METRES),boulder('near','SKETCH',120),
       boulder('unknown','SKETCH',null),boulder('precise','PRECISE',VERY_ROUGH_METRES*4)];
@@ -24,14 +24,14 @@ describe('very rough sketch points (user 2026-11-10: visible, distinct, inside t
     const details=(id:string)=>index.item(id)!.details;
     expect(details('far')).toMatchObject({sketch:true,veryRough:true});
     for(const id of ['edge','near','unknown'])expect(details(id)).toMatchObject({sketch:true,veryRough:false});
-    expect(details('precise')).toMatchObject({sketch:false,veryRough:false});
+    expect(details('precise')).toMatchObject({sketch:false,veryRough:true});
   });
-  it('carries the flag onto map features only for sketch places',()=>{
+  it('carries the flag onto map features independent of sketch provenance',()=>{
     const place=(placeId:string,sketch:boolean,veryRough:boolean)=>({placeId,parentPlaceId:null,kind:'BOULDER' as const,name:placeId,lifecycle:'DEVELOPMENT_ADVANCED',
       location:{type:'Point' as const,coordinates:[-8+Number(placeId.length)*0.01,39] as [number,number]},sketch,veryRough});
     const features=hierarchyFeatures([place('a',true,true),place('bb',true,false),place('ccc',false,true)] as never,undefined,19,
       ()=>({priority:1,color:'#000',iconId:'x'})).features.map(feature=>feature.properties!);
-    expect(Object.fromEntries(features.map(p=>[p.id,[p.sketch,p.veryRough]]))).toEqual({a:[true,true],bb:[true,false],ccc:[false,false]});
+    expect(Object.fromEntries(features.map(p=>[p.id,[p.sketch,p.veryRough]]))).toEqual({a:[true,true],bb:[true,false],ccc:[false,true]});
   });
   it('fades the marker and draws a dashed ring icon beyond the grey sketch ring',()=>{
     const layers:Array<Record<string,unknown>>=[],handlers=new Map<string,(event:{id:string})=>void>();

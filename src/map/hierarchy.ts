@@ -16,12 +16,13 @@ export type HierarchyPlace={placeId:string;parentPlaceId:string|null;name:string
   /** The owner's opening box: outline, sector parkings and every child container's box (container-zoom.ts). */
   openingBounds?:[[number,number],[number,number]]|undefined;
   /** The position is only a guide sketch's arrangement around an anchor: drawn so, but not surveyed. */
+  certainty?:import('../climbing/very-rough.js').Certainty|undefined;
   sketch?:boolean|undefined;
   facility?:FacilityDetails|undefined;
   protectionStyle?:'SPORT'|'TRAD'|'MIXED'|'UNKNOWN'|undefined;
   /** Complete active subtree from the owner, including children without coordinates. */
   disciplineMix?:DisciplineMix|undefined;
-  /** A sketch point more than VERY_ROUGH_METRES in doubt (isVeryRough): shown faded with a dashed ring, inside its sector. */
+  /** A sketch point more than VERY_ROUGH_METRES in doubt (isVeryRough): shown faded with a dashed ring, at its estimated coordinates. */
   veryRough?:boolean|undefined;
   /** Awaiting an update from its producer (the record's `obsolete`): shown faded with a clock badge, outline grey. */
   obsolete?:boolean|undefined;
