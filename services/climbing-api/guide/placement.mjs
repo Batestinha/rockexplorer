@@ -11,7 +11,8 @@ export function assess(scope,views){
   const parent=views.filter(v=>v.rendered.includes(scope.sectorId)).sort((a,b)=>a.zoom-b.zoom)[0]
   const expansion=parent&&views.some(v=>v.zoom>parent.zoom&&scope.rocks.some(r=>r.point&&
       v.rendered.includes(r.id)&&!parent.rendered.includes(r.id)))
-  return {sectorSeen,openingVisible:!!opening?.rendered.includes(scope.sectorId),missing,unexpected,
+  const outlineSeen=views.some(v=>v.activeSector===scope.sectorId)
+  return {sectorSeen,outlineSeen,openingOutline:opening?.activeSector===scope.sectorId,openingVisible:!!opening?.rendered.includes(scope.sectorId),missing,unexpected,
     zoomExpansion:!!expansion,unplaced:scope.rocks.filter(r=>!r.point).map(r=>r.id)}
 }
 
@@ -56,12 +57,16 @@ export async function inspectPlacement(page,base,scope,save=async()=>{}){
           const data=await map.getSource('rockdev-places').getData()
           const markers=data.features.filter(x=>ids.includes(x.properties.id)).map(x=>({
             id:x.properties.id,point:x.geometry.coordinates,sketch:!!x.properties.sketch}))
-          return {zoom:map.getZoom(),rendered,markers}
+          const layers=['rockdev-selected-footprint-line','rockdev-selected-footprint-sketch'].filter(l=>map.getLayer(l))
+          const outline=layers.length && map.queryRenderedFeatures({layers}).find(f=>
+            f.properties.id===ids[0] && f.properties.kind==='SECTOR' && f.properties.active===true)
+          const activeSector=outline?.properties.id??null
+          return {zoom:map.getZoom(),rendered,markers,activeSector}
           },ids)
           if(sample){
             seen=sample
             const current=JSON.stringify(sample)
-            if(sample.rendered.length&&sample.markers.length&&current===prior&&
+            if((sample.activeSector || (sample.rendered.length&&sample.markers.length)) && current===prior&&
                 sample.rendered.every(id=>sample.markers.some(m=>m.id===id))){
               seen.stable=true
               break

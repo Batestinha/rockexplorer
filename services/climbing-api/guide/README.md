@@ -85,3 +85,65 @@ sector, sectorName, title, zero-based slot, sha256, size and legend triples
 (number, name, grade). The companion `verifyPrinted` checks signed owner
 readback, both views and walks opened through the sector on both screen
 sizes. Keep the report separate from redrawn ink and geographic checks.
+
+## Reviewed chapter batches
+
+The private batch operator in `ops/climbing` handles a mixed transaction.
+It creates reviewed boulders and new problems and transfers matching sector
+problems through a separate AMEND grant per sector. It needs at least one
+new climb for the CREATE grant. An amendment-only review stays separate.
+Run these commands with an isolated packet and the operator from this revision.
+
+    python3 chapter_reconcile.py PACKET NETWORK_SHA256
+    python3 chapter_batch.py preview PACKET chapter-owner.mjs PREVIEW
+    python3 chapter_batch.py prepare PACKET chapter-owner.mjs READY
+
+PACKET contains review, decisions, plan, owners, history, images and
+policy JSON. Supply one sealed history array with all reviewed sectors.
+Review the labels, membership,
+map offsets, source details, variant parents, alternative starts and protected
+records against the original. The policy seals the review, history, edition
+source, network, retirement and ordered groups. Each group binds its sector,
+key, ref, reviewed map, name, attribution, location hint, reason, legend triples
+and corresponding descriptions. Supply fresh scope UUIDs, and the complete
+sorted archivedAliases array of [record ID, alias] pairs. No alias moves.
+A current alias, a human edit, a conflicting contribution or a logbook link
+stops the transaction. Preserve the prior entries and resolve the discrepancy.
+
+Use chapter-assets.mjs with the original PNG panels and an images.json mapping
+from PNG digest to width and height pairs. Preview uses the pinned image encoder.
+Stage only the approved panels with the asset owner and compare digests and sizes.
+Keep the source markings and every problem on each panel. Use a fresh output
+directory for each compilation. A partial batch or changed running catalogue
+requires a new review. A full replay checks IDs and media and produces no writes.
+
+Run chapter-owner.mjs offline with the preview and a private record snapshot.
+Compare every resulting record with the primary source and the protected before
+state. Only the exact CREATE grant and independently reviewed AMEND grants
+together allow the live operator. Mount the approved packet at /packet with
+read-only verifier sockets at /authority/create and /authority/<sector UUID>.
+Set EXPECTED_MANIFEST and GUIDE_INDEX_ID, then GUIDE_ACTION to rehearse-machine.
+Verify rollback, pressure, grants, current source packets, revisions and holds
+again. Only publish-machine with GUIDE_REHEARSAL_SHA256 equal to the exact
+rehearsal after digest may commit. Use lookup for ambiguous outcomes, repeat
+the identical request and check for zero writes. Close and revoke all grants,
+verify denial and retire temporary accounts. No public signers are required.
+
+For map diagnostics run chapter_evidence.py with a directory containing
+decisions, reconciliation and controls JSON. Bind controls to the decisions
+digest. Each sheet identifies a sector, page rectangles in a common pixel
+frame (left, top, width, height), excluded inset keys and controls (key,
+source, individual or group basis, longitude/latitude point). Check spread
+and held-out residuals. Two points alone provide no independent error estimate.
+The report preserves unresolved starts and graded variants without assigning
+new geometry. Existing written walks must retain their parking, sector,
+distance, time, limitations and non-navigable state. Use the independent
+route verifier for continuous paths on a current network.
+
+Run batchScope and inspectBatch from check-batch.mjs in the authenticated
+member cohort, then verifyBatch against the sealed inputs, full current
+owner rows, repeated mutation receipt and written walk visits. Retry a whole
+photo on both views and widths after a failed observation. A rendered active
+sector outline is distinct from a sector pin and from any child marker.
+Keep unplaced rocks, differing labels, missing panels and unresolved variants
+open even when all observations of a selected batch pass.

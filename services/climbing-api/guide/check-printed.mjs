@@ -12,7 +12,7 @@ export async function inspectPrinted(page, origin, scope, save) {
   for(const width of [412,1440]) {
     await page.setViewportSize({width,height:900})
     for(const id of [sector,rock]) {
-      const row = {width,id}
+      const row = {width,id,rock,slot:scope.slot}
       report.push(row)
       try {
         assert.equal(new URL(page.url()).origin, origin)
@@ -26,7 +26,13 @@ export async function inspectPrinted(page, origin, scope, save) {
         await holder.evaluate(el=>el.scrollIntoView({block:'center',behavior:'instant'}))
         const figure = holder.locator('figure.rx-gallery').nth(scope.slot)
         const img = figure.locator('img').first()
-        await img.waitFor()
+        // Galleries outside the viewport unmount as adjacent photos decode.
+        // Re-centre the rock while the requested slot is loading.
+        for(let i=0;i<32 && !await img.isVisible();i++){
+          if(i%3===0)await holder.evaluate(el=>el.scrollIntoView({block:'center',behavior:'instant'}))
+          await page.waitForTimeout(300)
+        }
+        await img.waitFor({timeout:4000})
         const picture = await img.evaluate(async el=>{
           await el.decode()
           return {url:el.currentSrc||el.src,size:[el.naturalWidth,el.naturalHeight]}
@@ -70,7 +76,7 @@ export async function inspectPrinted(page, origin, scope, save) {
         ]))
         assert.deepEqual(row.legend,legend)
         assert.equal(new URL(page.url()).searchParams.get('selected'),id)
-        await figure.screenshot({path:'/out/printed-'+width+'-'+id+'.png',timeout:7000})
+        await figure.screenshot({path:'/out/printed-'+width+'-'+id+'-'+rock+'-'+scope.slot+'.png',timeout:7000})
         row.visible=true
       }catch(error){row.error=error.name+' '+error.message.slice(0,120)}
       await save(report)

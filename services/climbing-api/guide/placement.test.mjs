@@ -16,3 +16,14 @@ test('a loaded location is insufficient without its rendered marker',()=>{
   assert.deepEqual(expanded.missing,[])
   assert.equal(expanded.sectorSeen,true)
 })
+
+test('an active outline locates the sector without creating a marker for a child',()=>{
+  const scope={sectorId:'s',rocks:[{id:'one',point:null}]}
+  const view={stable:true,opening:true,zoom:17,rendered:[],markers:[],activeSector:'s'}
+  const result=assess(scope,[view])
+  assert(result.outlineSeen && result.openingOutline)
+  assert(!result.sectorSeen && !result.openingVisible)
+  assert.deepEqual(result.unplaced,['one'])
+  assert(!assess(scope,[{...view,activeSector:'other'}]).outlineSeen)
+  assert(!assess(scope,[{...view,stable:false}]).outlineSeen)
+})
