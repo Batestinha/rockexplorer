@@ -122,6 +122,48 @@ export function revise(graph,p,core){
           assert(valid(value.reason))
           patch={description:'Access: Restriction — '+value.reason}
         }
+      }else if(field==='formation'){
+        assert(p.plan.subject==='geography'&&r.kind==='BOULDER'&&a.decision==='enrich')
+        assert(!r.media.length&&!state.providerMedia?.length&&!state.corrections?.media)
+        const {sectorRevision,panels,estimate}=value
+        assert.deepEqual(value,{sectorRevision,panels,estimate})
+        assert(Number.isSafeInteger(sectorRevision)&&sector.revision===sectorRevision)
+        assert(Array.isArray(panels)&&panels.length>0&&panels.length<=32)
+        const children=new Set(),photos=new Set()
+        const media=panels.map(({hash,members})=>{
+          assert(hex(hash)&&!photos.has(hash)&&members.length>0&&members.length<=64)
+          photos.add(hash)
+          let image
+          for(const {id,revision,number} of members){
+            assert(uuid(id)&&Number.isSafeInteger(revision)&&!children.has(id))
+            children.add(id)
+            const line=graph.get(id),c=line.record
+            assert(c.revision===revision&&c.kind==='PROBLEM'&&c.parentId===r.id&&c.climb?.rockId===r.id&&
+              c.climb.sectorId===sector.id&&c.printedLabel===number&&number&&c.visibility==='PUBLIC'&&
+              c.review!=='PENDING'&&c.stage==='DEVELOPMENT_ADVANCED'&&!c.obsolete&&!line.pendingUpdate&&
+              !line.reviewHold&&!line.pendingCorrections&&!line.suppressedMediaIds?.length&&!c.climb.drawings?.length)
+            assert(c.sources.some(s=>s.guide===p.guide&&s.sourceId===p.sourceId))
+            assert.equal(c.media.length,1)
+            const m=c.media[0]
+            assert(m.kind==='PHOTO'&&m.provider==='CATALOG'&&m.status==='READY'&&m.sha256===hash&&
+              m.id==='guide-photo:'+hash&&!m.presentation&&!m.publication&&!m.documentaryPhoto&&!m.imageView&&!m.preparation)
+            assert.deepEqual(m.problemIds,members.map(x=>x.id))
+            if(image)assert.deepEqual(image,m)
+            image=m
+          }
+          return image
+        })
+        for(const {record:t} of graph.values())if(t.parentId===r.id&&t.kind==='PROBLEM'&&t.stage!=='ARCHIVED')assert(children.has(t.id))
+        patch={media}
+        if(estimate){
+          const {point,uncertaintyMetres}=estimate
+          assert.deepEqual(estimate,{point,uncertaintyMetres})
+          assert(!r.spatial.point&&!r.spatial.footprint&&!r.spatial.measurement&&!r.spatial.evidenceIds.length&&!state.corrections?.spatial)
+          assert(Array.isArray(point)&&point.length===2&&point.every(Number.isFinite)&&Math.abs(point[0])<=180&&Math.abs(point[1])<=90)
+          assert(Number.isFinite(uncertaintyMetres)&&uncertaintyMetres>0)
+          patch.spatial={...r.spatial,point:{type:'Point',coordinates:point},precision:'SKETCH',
+            horizontalUncertaintyMetres:uncertaintyMetres,evidenceIds:[item.assessment]}
+        }
       }else if(field==='spatial'){
         assert(p.plan.subject==='geography'&&['BOULDER','CLIFF'].includes(r.kind))
         assert(!r.spatial.point&&!r.spatial.footprint&&!r.spatial.measurement&&!r.spatial.evidenceIds.length)

@@ -111,3 +111,26 @@ test('estimate checks the sector revision and preserves the sketch label',()=>{
   parent.revision=4
   assert.throws(()=>revise(graph,work,core))
 })
+
+test('attach only an exact complete child legend to an empty formation',()=>{
+  const graph=sample(),target=machine(rock),hash='1'.repeat(64)
+  graph.set(rock,target)
+  Object.assign(target.record,{kind:'BOULDER',parentId:sectorId,climb:null,spatial:{point:null,evidenceIds:[]}})
+  graph.get(sectorId).record.revision=3
+  const photo={kind:'PHOTO',provider:'CATALOG',status:'READY',id:'guide-photo:'+hash,sha256:hash,problemIds:[id]}
+  graph.get(id).record.media=[photo]
+  const value={panels:[{hash,members:[{id,revision:1,number:'1'}]}],sectorRevision:3,estimate:{point:[1,2],uncertaintyMetres:40}}
+  const work={...p,plan:{...plan,subject:'geography',actions:[{...action,decision:'enrich',recordId:rock}]},
+    edits:[{finding,assessment,field:'formation',value}]}
+  const out=revise(graph,work,core).get(rock).record
+  assert.deepEqual(out.media,[photo])
+  assert.equal(out.spatial.precision,'SKETCH')
+  photo.problemIds.push(randomUUID())
+  assert.throws(()=>revise(graph,work,core))
+  photo.problemIds.pop()
+  graph.get(id).record.revision++
+  assert.throws(()=>revise(graph,work,core))
+  graph.get(id).record.revision--
+  target.record.media=[photo]
+  assert.throws(()=>revise(graph,work,core))
+})
