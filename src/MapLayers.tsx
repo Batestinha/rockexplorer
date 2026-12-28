@@ -1,51 +1,42 @@
-import { Accordion, BodyText, Checkbox, Switch } from "@topomare/ui";
+import {Accordion, BodyText, Switch} from '@topomare/ui';
 import {useState,type ReactNode} from 'react';
-
-import {POI_CATEGORIES} from './map/map-annotations.js';
-import type {PoiCategory} from './map/presentation-types.js';
 import {useExplorerLanguage} from './ExplorerProvider.js';
 import {ExplorerDisclosure} from './ExplorerDisclosure.js';
+
+/** Presentation and configurable overlays only. Simple visibility belongs to MapLegend. */
 export interface MapLayerControls {
   open:boolean;onOpenChange:(open:boolean)=>void;view:ReactNode;
   namesEnabled:boolean;onNamesEnabled:(visible:boolean)=>void;
-  roadsEnabled?:boolean;roadsAvailable?:boolean;onRoadsEnabled?:(visible:boolean)=>void;
-  trailsEnabled:boolean;trailsAvailable:boolean;onTrailsEnabled:(visible:boolean)=>void;
-  viaFerratasEnabled?:boolean;onViaFerratasEnabled?:(visible:boolean)=>void;officialRoutes?:ReactNode;
-  poisEnabled:boolean;poisAvailable:boolean;onPoisEnabled:(visible:boolean)=>void;
-  approachesEnabled?:boolean;onApproachesEnabled?:(visible:boolean)=>void;
-  parkingEnabled?:boolean;onParkingEnabled?:(visible:boolean)=>void;
-  poiCategories?:readonly string[];onPoiCategoryChange?:(category:PoiCategory,enabled:boolean)=>void;preferenceError?:string|undefined;
+  preferenceError?:string|undefined;
   rasters:ReactNode;datasets?:ReactNode;extensions?:ReactNode;credits?:ReactNode;
 }
 export function MapLayers({controls}:{controls:MapLayerControls}){
   const {t}=useExplorerLanguage();
-  const [sections,setSections]=useState(()=>{try{return JSON.parse(sessionStorage.getItem('rockexplorer-layer-sections-v1')??'null')??{paths:true,environment:false};}catch{return {paths:true,environment:false};}});
-  const section=(key:string,title:string,content:ReactNode)=><Accordion flat size="small" data-map-control-section={key}
-    value={sections[key]?[key]:[]} onValueChange={keys=>{
-      const next={...sections,[key]:keys.includes(key)};
-      setSections(next);
-      try{sessionStorage.setItem('rockexplorer-layer-sections-v1',JSON.stringify(next));}catch{/* Session storage is optional. */}
-    }} sections={[{key,label:t(title),children:<div className="legend-control-group">{content}</div>}]}/>;
-  return <ExplorerDisclosure className="rockdev-map-legend" title="Layers" label="Map legend and controls" open={controls.open} onOpenChange={controls.onOpenChange}>
+  const [expanded,setExpanded]=useState(()=>{
+    try{return JSON.parse(sessionStorage.getItem('rockexplorer-layer-sections-v1')??'null')?.environment===true;}
+    catch{return false;}
+  });
+  return <ExplorerDisclosure className="rockdev-map-legend" title="Map settings" label="Map settings" open={controls.open} onOpenChange={controls.onOpenChange}>
     <div className="map-legend-content">
-      {/* A closed panel renders nothing but its credits: every control here would otherwise re-render with each map update. */}
-      {controls.open?<><section className="legend-control-section" aria-label={t('Map view')}><BodyText strong>{t('Map view')}</BodyText>{controls.view}</section>
-      {section('paths','Paths & access',<>
-        {controls.onParkingEnabled?<div className="map-tool-toggle"><BodyText>{t('Parking · Rockdev')}</BodyText><Switch size="small" aria-label={t('Show parking')} checked={!!controls.parkingEnabled} onChange={controls.onParkingEnabled} /></div>:null}
-        {controls.onApproachesEnabled?<div className="map-tool-toggle"><BodyText>{t('Approach paths · Rockdev')}</BodyText><Switch size="small" aria-label={t('Show approach paths')} checked={!!controls.approachesEnabled} onChange={controls.onApproachesEnabled} /></div>:null}
-        {controls.roadsAvailable?<div className="map-tool-toggle"><BodyText>{t('Roads · OpenStreetMap')}</BodyText><Switch size="small" aria-label={t('Show OSM roads')} checked={!!controls.roadsEnabled} onChange={value=>controls.onRoadsEnabled?.(value)} /></div>:null}
-        {controls.trailsAvailable?<div className="map-tool-toggle"><BodyText>{t('Trails · OpenStreetMap')}</BodyText><Switch size="small" aria-label={t('Show OSM trails')} checked={controls.trailsEnabled} onChange={controls.onTrailsEnabled} /></div>:null}
-        {controls.officialRoutes}
-        {controls.trailsAvailable&&controls.onViaFerratasEnabled?<div className="map-tool-toggle"><BodyText>{t('Via ferrata · OpenStreetMap')}</BodyText><Switch size="small" aria-label={t('Show via ferratas')} checked={controls.viaFerratasEnabled===true} onChange={controls.onViaFerratasEnabled} /></div>:null}
-      </>)}
-      {section('environment','Environment',<>
-        <div className="map-tool-toggle"><BodyText>{t('OSM labels')}</BodyText><Switch size="small" aria-label={t('Show OSM labels')} checked={controls.namesEnabled} onChange={controls.onNamesEnabled} /></div>
-        {controls.poisAvailable?<div className="map-tool-toggle"><BodyText>{t('OSM points of interest')}</BodyText><Switch size="small" aria-label={t('Show OSM points of interest')} checked={controls.poisEnabled} onChange={controls.onPoisEnabled} /></div>:null}
-        {controls.poisAvailable&&controls.onPoiCategoryChange?<div aria-label={t('POI categories')}>{POI_CATEGORIES.map(category=><label className="legend-filter-row" key={category.value}>
-          <Checkbox aria-label={t(category.label)} checked={controls.poiCategories?.includes(category.value)??false} onChange={event=>controls.onPoiCategoryChange?.(category.value,event.target.checked)} /><span>{t(category.label)}</span></label>)}</div>:null}
-        {controls.preferenceError?<p role="status">{controls.preferenceError}</p>:null}{controls.rasters}{controls.datasets}
-      </>)}
-      {controls.extensions}<BodyText type="secondary">{t('Which places appear is set in Filters.')}</BodyText></>:null}{controls.credits}
+      {controls.open?<>
+        <section className="legend-control-section" aria-label={t('Map view')}>
+          <BodyText strong>{t('Map view')}</BodyText>{controls.view}
+          <div className="map-tool-toggle"><BodyText>{t('OSM labels')}</BodyText>
+            <Switch size="small" aria-label={t('Show OSM labels')} checked={controls.namesEnabled} onChange={controls.onNamesEnabled}/>
+          </div>
+        </section>
+        {controls.preferenceError?<p role="status">{controls.preferenceError}</p>:null}
+        {controls.rasters||controls.datasets?<Accordion flat size="small" data-map-control-section="overlays"
+          value={expanded?['overlays']:[]} onValueChange={keys=>{
+            const environment=keys.includes('overlays');
+            setExpanded(environment);
+            try{sessionStorage.setItem('rockexplorer-layer-sections-v1',JSON.stringify({environment}));}catch{/* Optional. */}
+          }} sections={[{key:'overlays',label:t('Overlays'),children:<div className="legend-control-group">
+            {controls.rasters}{controls.datasets}
+          </div>}]}/>:null}
+        {controls.extensions}
+      </>:null}
+      {controls.credits}
     </div>
   </ExplorerDisclosure>;
 }

@@ -126,7 +126,9 @@
 .geology-rock-toggles,.rock-type-filters,.raster-layer-panel,.raster-layer-row,.raster-layer-group { min-width:0; max-width:100%; }
 .geology-rock-toggles { display:grid; gap:6px; grid-template-columns:minmax(0,1fr); }
 .map-key-body { display:grid; gap:4px; padding-bottom:6px; }
-.map-key-body[data-off] { opacity:.5; }
+/* The individual switches remain usable when the whole group is off. */
+.legend-path-swatch { display:flex; flex:0 0 34px; overflow:hidden; }
+.legend-path-swatch > svg { flex:none; }
 .legend-row--explained small { display:block; font-size:12px; line-height:1.3; color:var(--rd-secondary); }
 .rockexplorer-workspace .legend-row--explained { align-items:flex-start; }
 .map-key-section + .map-key-section { border-top:1px solid var(--rd-border); }

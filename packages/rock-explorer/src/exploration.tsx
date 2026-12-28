@@ -499,19 +499,14 @@ export function ExplorationLayers({ ctx, map, active, box, selected, lead }: { c
   </>
 }
 
-/** The switches, in the map's Layers panel. */
+/** Map focus, coverage overlays and tools. Marker visibility lives in the legend. */
 export function ExplorationControls({ ctx }: { ctx: Context }) {
   const { t, navigate } = ctx
   const settings = useExplorationSettings()
   if (!explores(ctx)) return null
-  type Switched = 'searchAreas' | 'boulderLeads' | 'cliffLeads' | 'searchTerrain' | 'searched' | 'datasets' | 'processing' | 'bustedSearchAreas' | 'bustedLeads'
-  const row = (key: Switched, label: string) => <div className="map-tool-toggle">
-    <span>
-      {key === 'searchAreas' && <ObjectIcon kind="SEARCH_AREA" context="type"/>}
-      {key === 'boulderLeads' && <ObjectIcon kind="LEAD" context="type" target="BOULDER"/>}
-      {key === 'cliffLeads' && <ObjectIcon kind="LEAD" context="type" target="CLIFF"/>}
-      {key === 'searchTerrain' && <ObjectIcon kind="LEAD" context="type"/>}
-      {' '}{label}</span><Switch size="small" aria-label={label} checked={settings[key]} onChange={value => writeExploration({ [key]: value })} />
+  const row = (key: 'datasets' | 'processing', label: string) => <div className="map-tool-toggle">
+    <span>{label}</span>
+    <Switch size="small" aria-label={label} checked={settings[key]} onChange={value => writeExploration({ [key]: value })} />
   </div>
   const narrowed = leadFilterCount(settings)
   return <section className="legend-control-section rx-exploration" aria-label={t('Exploration', 'Exploração')} data-exploration-controls>
@@ -529,15 +524,8 @@ export function ExplorationControls({ ctx }: { ctx: Context }) {
       </select>
     </label>
     {settings.focus==='explore'?<small>{t('Places and gyms only','Apenas locais e ginásios')}</small>:<>
-    {row('searchAreas', t('Search areas', 'Áreas de procura'))}
-    {row('boulderLeads', t('Boulder leads', 'Pistas de bloco'))}
-    {row('cliffLeads', t('Cliff leads', 'Pistas de falésia'))}
-    {row('searchTerrain', t('Search terrain', 'Terreno a explorar'))}
-    {row('searched', t('Searched ground', 'Terreno percorrido'))}
     {row('datasets', t('Dataset coverage', 'Cobertura de dados'))}
     {row('processing', t('Analysis coverage', 'Cobertura da análise'))}
-    {row('bustedSearchAreas', t('Show busted search areas', 'Mostrar áreas de procura sem interesse'))}
-    {row('bustedLeads', t('Show busted leads', 'Mostrar pistas sem interesse'))}
     </>}
     <Button size="small" onClick={() => navigate('ground', { selected: null, at: null, lead: null, draw: null })}>{t('Draw an area', 'Desenhar uma área')}</Button>
     <Button size="small" onClick={() => navigate('explore', { view: 'list', list: 'leads', selected: null })}>

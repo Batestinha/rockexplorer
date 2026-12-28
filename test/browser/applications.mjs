@@ -351,9 +351,9 @@ try{
       if(mobile){const handle=host.locator('.explorer-panel-resize-handle');await handle.focus();await handle.press('ArrowUp');await page.waitForFunction(()=>document.querySelector('[data-explorer-panel-host]').dataset.sheetDetent==='near-full');}
       report.cases.push({name,toolbar,canvas,panel,passed:true});await context.close();continue;
     }
-    await page.locator('.rockexplorer-disclosure > summary').filter({hasText:/^Layers$/}).click();
-    await page.getByRole('switch',{name:'Show approach paths',exact:true}).waitFor();
-    await page.locator('.rockexplorer-disclosure summary').filter({hasText:/^Environment$/}).click();
+    await page.locator('.rockexplorer-disclosure > summary').filter({hasText:/^Map settings$/}).click();
+    await page.getByRole('switch',{name:'Show OSM labels',exact:true}).waitFor();
+    await page.locator('.rockexplorer-disclosure summary').filter({hasText:/^Overlays$/}).click();
     // Thematic layers are switches ("Show <layer>"); their legends stay checkboxes.
     // Rock types filter the geological map online instead of being their own layer, so they are not a switch here.
     for(const label of ['Land classification','Land ownership','Protected areas'])await page.getByRole('switch',{name:'Show '+label,exact:true}).waitFor();
@@ -363,11 +363,10 @@ try{
     await ownership.locator('summary').click();await ownership.getByRole('checkbox',{name:'Communal',exact:true}).waitFor();
     await ownershipSwitch.click();await page.waitForFunction(()=>document.querySelector('[role=switch][aria-label="Show Land ownership"]')?.getAttribute('aria-checked')==='false');
     if(app==='rockdb'){
-      await page.getByRole('switch',{name:'Show parking',exact:true}).waitFor();
-      await page.getByRole('switch',{name:'Show Rockdev trails',exact:true}).waitFor();
+      assert.equal(await page.getByRole('switch',{name:/parking|trails/i}).count(),0);
     }
     await page.screenshot({path:proof+'/'+name+'-layers.png'});
-    await page.locator('.rockexplorer-disclosure > summary').filter({hasText:/^Layers$/}).click();
+    await page.locator('.rockexplorer-disclosure > summary').filter({hasText:/^Map settings$/}).click();
     await page.locator('.rockexplorer-disclosure > summary').filter({hasText:/^Legend$/}).click();
     const sectorAccess=await openAccessSection(page);
     for(const label of ['Parking','Approach path · Rockdev','Preferred approach','Parking connection'])

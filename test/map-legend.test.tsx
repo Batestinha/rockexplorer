@@ -1,3 +1,4 @@
+import {visibilityGroup} from '../src/legend-visibility.js';
 import {renderToStaticMarkup} from 'react-dom/server';
 import {describe,it,expect,vi} from 'vitest';
 import {SectorAccessLegend,LegendToggleRow,MapLegend,type ExplorerLegendContent} from '../src/MapLegend.js';
@@ -132,12 +133,45 @@ describe('map legend',()=>{
   const closed=renderToStaticMarkup(<MapLayers controls={controls}/>);
   expect(built).toBe(0);expect(closed).toContain('credit');expect(closed).not.toContain('<input');
   const open=renderToStaticMarkup(<MapLayers controls={{...(controls as object),open:true} as never}/>);
-  expect(open).toContain('credit');expect(open).toContain('Environment');
+  expect(open).toContain('credit');expect(open).toContain('Overlays');
   expect(built).toBe(0); // Closed accordion panels mount lazily.
   vi.stubGlobal('sessionStorage',{getItem:()=>JSON.stringify({environment:true})});
   try{
     const expanded=renderToStaticMarkup(<MapLayers controls={{...(controls as object),open:true} as never}/>);
     expect(built).toBe(2);expect(expanded).toContain('credit');
   }finally{vi.unstubAllGlobals();}
+ });
+});
+
+describe('visibility controls',()=>{
+ it('changes the group atomically and restores only surviving choices',()=>{
+  let saved:string|null=null;
+  vi.stubGlobal('localStorage',{setItem:(_:string,s:string)=>{saved=s;},getItem:()=>saved});
+  try{
+   const apply=vi.fn();
+   const group=visibilityGroup('example',['a','b','c'],key=>key!=='b',apply);
+   group.toggle.onChange(false);
+   expect(apply.mock.calls).toEqual([[[]]]);
+   const updated=visibilityGroup('example',['a','b','d'],()=>false,apply);
+   updated.toggle.onChange(true);
+   expect(apply).toHaveBeenLastCalledWith(['a']);
+   group.row('a').onChange(false);
+   expect(apply).toHaveBeenLastCalledWith(['c']);
+  }finally{vi.unstubAllGlobals();}
+ });
+ it('keeps disabled discovery switches available and terrain variants under one control',()=>{
+  const write=vi.fn();
+  const settings={boulderLeads:false,cliffLeads:false,searchTerrain:false,bustedLeads:false,
+    searchAreas:false,searched:false,bustedSearchAreas:false};
+  const groups=discoveryLegendGroups({settings,write});
+  const html=legend({groups});
+  for(const name of ['Boulder leads','Cliff leads','Search terrain','Show busted leads','Open search areas','Show busted search areas','Searched ground'])
+    expect(html.split('aria-label="'+name+'"')).toHaveLength(2);
+  for(const key of [...markers.leads,...markers.search])expect(html).toContain('data-artwork="'+key+'"');
+  expect(html).not.toContain('Show Lead or mixed group');
+  groups[0]!.toggle!.onChange(true);
+  expect(write).toHaveBeenLastCalledWith({boulderLeads:true,cliffLeads:true,searchTerrain:true,bustedLeads:false});
+  groups[1]!.toggle!.onChange(true);
+  expect(write).toHaveBeenLastCalledWith({searchAreas:true,searched:false,bustedSearchAreas:false});
  });
 });

@@ -17,7 +17,7 @@ export const leadArt={
     planes:[]
   },
   MACHINE_BOULDER:{
-    label:'Boulder lead',ring:'#1766b4',
+    visibility:'boulderLeads',label:'Boulder lead',ring:'#1766b4',
     outline:'M3 26 9 16 18 13 27 7 35 9 37 16 30 28 24 33 6 33Z',
     planes:[
       [stone,'M4 26 10 17 19 14 27 8 34 10 27 18 20 31 7 32Z'],
@@ -26,7 +26,7 @@ export const leadArt={
       ['#545249','M29 17 34 11 36 16 29 27 23 31Z']
     ]
   },
-  MACHINE_CLIFF:{label:'Cliff lead',ring:leadPalette.accent,svg:cliffSvg},
+  MACHINE_CLIFF:{visibility:'cliffLeads',label:'Cliff lead',ring:leadPalette.accent,svg:cliffSvg},
   COMPLEX_CLUSTER:{
     label:'Rock cluster',ring:'#6b4fbb',area:true,
     outline:'M3 29 4 19 10 14 14 17 17 9 23 6 29 15 28 20 33 18 37 24 36 31 26 34 15 32 8 33Z',
@@ -65,7 +65,7 @@ export const leadArt={
       ['#396d68','M5 24 14 16V22L5 30Z M16 16 24 21V27L16 22Z M26 21 33 15V21L26 27Z']
     ]
   }
-} as const satisfies Record<AreaArtwork,Face & {area:true}> & Record<string,Face | {label:string;ring:string;svg:string}>
+} as const satisfies Record<AreaArtwork,Face & {area:true}> & Record<string,(Face | {label:string;ring:string;svg:string}) & {visibility?:'boulderLeads'|'cliffLeads'}>
 export const leadKeys=Object.keys(leadArt) as LeadArtwork[]
 export function isLeadArtwork(value:string):value is LeadArtwork{
   return Object.hasOwn(leadArt,value)

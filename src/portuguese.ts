@@ -1,5 +1,17 @@
 /** Common explorer language follows both consumers. */
 export const portuguese:Record<string,string>={
+  "Map settings":"Definições do mapa",
+  "Overlays":"Sobreposições",
+  "Boulder leads":"Pistas de bloco",
+  "Cliff leads":"Pistas de falésia",
+  "Search terrain":"Terreno a explorar",
+  "Searched ground":"Terreno percorrido",
+  "Open search areas":"Áreas de procura abertas",
+  "Show busted search areas":"Mostrar áreas de procura sem interesse",
+  "Show busted leads":"Mostrar pistas sem interesse",
+  "Busted leads":"Pistas sem interesse",
+  "Busted search areas":"Áreas de procura sem interesse",
+  "Trails · Rockdev":"Trilhos · Rockdev",
   "Every year":"Todos os anos",
   "Valid from":"Válido desde",
   "Valid until":"Válido até",

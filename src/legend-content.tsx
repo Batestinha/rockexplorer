@@ -1,3 +1,4 @@
+import {visibilityGroup,type VisibilityGroup} from './legend-visibility.js';
 import {PlaceArtworkSymbol} from './PlaceArtworkSymbol.js';
 import {LegendHelp} from './LegendHelp.js';
 import type {ReactNode} from 'react';
@@ -42,6 +43,7 @@ export interface PlacesLegendOptions {
   /** Boundary colours of containers whose footprints the map draws. */
   containerColors?:Partial<Record<LegendContainerKind,string>>|undefined;
   /** Sector access rows: shown (true), hidden (false) or shown with a switch. */
+  accessToggle?:LegendToggle;
   parking?:boolean|LegendToggle|undefined;approaches?:boolean|LegendToggle|undefined;
   /** The sketch tier: grey ring and dashed outline rows. On unless the map never shows sketch placements. */
   sketch?:boolean|undefined;
@@ -101,9 +103,9 @@ function MarkerDetails({places,lifecycle}:{places:PlacesLegendOptions;lifecycle:
   </>;
 }
 
-function accessGroups({kinds=LEGEND_PLACE_KINDS,parking=true,approaches=true}:PlacesLegendOptions):LegendGroup[]{
+function accessGroups({accessToggle,kinds=LEGEND_PLACE_KINDS,parking=true,approaches=true}:PlacesLegendOptions):LegendGroup[]{
   if(!kinds.includes('SECTOR')||(parking===false&&approaches===false))return [];
-  return [{key:'access',title:'Parking & approaches',body:<SectorAccessLegend
+  return [{key:'access',title:'Parking & approaches',toggle:accessToggle,body:<SectorAccessLegend
     parking={parking!==false} parkingToggle={toggleOf(parking)}
     approaches={approaches!==false} approachesToggle={toggleOf(approaches)}/>}];
 }
@@ -167,20 +169,80 @@ export function ContainerLegendHelp(){
   return <span className="legend-label-help">{t('Container marker behavior')}<LegendHelp label={t('Container marker behavior')}>{t(CONTAINER_LEGEND_HELP)}</LegendHelp></span>;
 }
 
-type DiscoveryMarker=typeof markers.leads[number]|typeof markers.search[number];
-function DiscoveryRows({keys}:{keys:readonly DiscoveryMarker[]}){
+type LeadControl=NonNullable<typeof markerRegistry[typeof markers.leads[number]]['visibility']>;
+type LeadSwitch=LeadControl|'bustedLeads';
+type SearchSwitch='searchAreas'|'searched'|'bustedSearchAreas';
+type DiscoverySettings=Record<LeadSwitch|SearchSwitch,boolean>;
+const leadLabels:Record<LeadControl,string>={
+  boulderLeads:'Boulder leads',cliffLeads:'Cliff leads',searchTerrain:'Search terrain',
+};
+
+function DiscoveryRows({keys}:{keys:readonly (typeof markers.leads[number]|typeof markers.search[number])[]}){
   const {t}=useExplorerLanguage();
   return <>{keys.map(key=><span className="legend-row" key={key}>
     <PlaceArtworkSymbol artwork={key} size={32}/>
     <span>{t(markerRegistry[key].label)}</span>
   </span>)}</>;
 }
-export function leadLegendGroup():LegendGroup{
-  return {key:'leads',title:'Leads',help:'An amber question mark identifies a lead. A number counts nearby leads. Groups of different kinds show the question mark alone with the count.',body:<DiscoveryRows keys={markers.leads}/>};
+
+function LeadRows({controls}:{controls:VisibilityGroup<LeadSwitch>}){
+  const {t}=useExplorerLanguage();
+  // Related terrain markers share a switch. Keep all the individual swatches below it.
+  const seen=new Set<LeadControl>();
+  return <>{markers.leads.map(key=>{
+    const control=markerRegistry[key].visibility;
+    if(!control||seen.has(control))return null;
+    seen.add(control);
+    const label=t(leadLabels[control]);
+    return <LegendToggleRow key={control} label={label} accessibleLabel={label}
+      symbol={control==='searchTerrain'?null:<PlaceArtworkSymbol artwork={key} size={32}/>} {...controls.row(control)}/>;
+  })}
+    <LegendToggleRow label={t('Busted leads')} accessibleLabel={t('Show busted leads')}
+      symbol={<PlaceArtworkSymbol artwork="LEAD" busted size={32}/>} {...controls.row('bustedLeads')}/>
+    <DiscoveryRows keys={markers.leads.filter(key=>!markerRegistry[key].visibility||markerRegistry[key].visibility==='searchTerrain')}/>
+  </>;
 }
-export function discoveryLegendGroups():LegendGroup[]{
+
+export function leadLegendGroup(controls?:VisibilityGroup<LeadSwitch>):LegendGroup{
+  return {key:'leads',title:'Leads',toggle:controls?.toggle,help:'An amber question mark identifies a lead. A number counts nearby leads. Groups of different kinds show the question mark alone with the count.',
+    body:controls?<LeadRows controls={controls}/>:<DiscoveryRows keys={markers.leads}/>};
+}
+
+function SearchRows({controls}:{controls:VisibilityGroup<SearchSwitch>}){
+  const {t}=useExplorerLanguage();
+  return <>
+    <LegendToggleRow symbol={null} label={t('Open search areas')} accessibleLabel={t('Open search areas')} {...controls.row('searchAreas')}/>
+    <LegendToggleRow symbol={<svg width="32" height="24" aria-hidden="true"><rect x="3" y="3" width="26" height="18" stroke="#2f855a" fill="#2f855a" fillOpacity=".28"/></svg>}
+      label={t('Searched ground')} accessibleLabel={t('Searched ground')} {...controls.row('searched')}/>
+    <LegendToggleRow symbol={<PlaceArtworkSymbol artwork={markers.search[0]!} busted size={32}/>}
+      label={t('Busted search areas')} accessibleLabel={t('Show busted search areas')} {...controls.row('bustedSearchAreas')}/>
+    <DiscoveryRows keys={markers.search}/>
+  </>;
+}
+
+export function discoveryLegendGroups(binding?:{settings:DiscoverySettings;write:(changes:Partial<DiscoverySettings>)=>void}):LegendGroup[]{
   const groups:LegendGroup[]=[];
-  if(markers.leads.length)groups.push(leadLegendGroup());
-  if(markers.search.length)groups.push({key:'search',title:'Search areas',body:<DiscoveryRows keys={markers.search}/>});
+  function controls<K extends keyof DiscoverySettings>(id:string,keys:K[],initially:(k:K)=>boolean){
+    if(!binding)return;
+    const {settings,write}=binding;
+    return visibilityGroup(id,keys,key=>settings[key],visible=>{
+      const changes:Partial<DiscoverySettings>={};
+      for(const key of keys)changes[key]=visible.includes(key);
+      write(changes);
+    },initially);
+  }
+  if(markers.leads.length){
+    const keys=new Set<LeadSwitch>();
+    for(const key of markers.leads){
+      const control=markerRegistry[key].visibility;
+      if(control)keys.add(control);
+    }
+    groups.push(leadLegendGroup(controls('leads',[...keys,'bustedLeads'],key=>key!=='bustedLeads')));
+  }
+  if(markers.search.length){
+    const search=controls<SearchSwitch>('search',['searchAreas','searched','bustedSearchAreas'],key=>key==='searchAreas');
+    groups.push({key:'search',title:'Search areas',toggle:search?.toggle,
+      body:search?<SearchRows controls={search}/>:<DiscoveryRows keys={markers.search}/>});
+  }
   return groups;
 }

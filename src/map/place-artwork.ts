@@ -69,10 +69,12 @@ const gymFace={label:'Climbing Gym',ring:'#087f8c',url:artworkUrl(wallSvg),role:
  */
 type Artwork={label:string;ring:string;url:string;role:MarkerRole;fillCircle?:boolean;legend?:false;badge?:string;order?:number};
 const opportunities=Object.fromEntries(leadKeys.map(key=>{
-  const {label,ring}=leadArt[key];
+  const art=leadArt[key];
+  const {label,ring}=art;
+  const visibility='visibility' in art?art.visibility:'area' in art?'searchTerrain':undefined;
   const face=key==='MACHINE_CLIFF'?cliffFace:{url:artworkUrl(leadSvg(key))};
-  return [key,{...face,label,ring,role:'OPPORTUNITY'}];
-})) as Record<LeadArtwork,Artwork & {role:'OPPORTUNITY'}>;
+  return [key,{...face,label,ring,visibility,role:'OPPORTUNITY'}];
+})) as Record<LeadArtwork,Artwork & {role:'OPPORTUNITY';visibility:'boulderLeads'|'cliffLeads'|'searchTerrain'|undefined}>;
 
 // A legacy key still resolves its sprite, but never adds a second legend row.
 const oldGym={...gymFace,legend:false} as const;
