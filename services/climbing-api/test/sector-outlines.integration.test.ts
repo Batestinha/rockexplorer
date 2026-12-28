@@ -357,8 +357,11 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
       return {...b,spatial:{...b.spatial,point:point(x,yy),precision:'SKETCH' as const,horizontalUncertaintyMetres:1000}};};
     // Ten boulders the sketch spreads over 180 m, none located, and one the calculation threw 3 km out.
     const core=Array.from({length:10},(_,i)=>sketch(-1.5+dx(i*20),y+dy((i%3)*30)));
-    for(const b of core)await create(b);
-    const far=sketch(-1.5+dx(3000),y);await create(far);
+    const far=sketch(-1.5+dx(3000),y);
+    for(const {id,revision,...fields} of [...core,far]){
+      await store.contribution(actor,randomUUID(),id,{key:'synthetic-guidebook-'+id,revision:1,withdrawn:false,claimIds:[],
+        fields:{...fields,sources:[{sourceId:randomUUID(),subjectId:randomUUID()}]}});
+    }
     const sector=await store.record(own,scopes);
     for(const b of core){const shown=await store.record(b.id,scopes);expect(shown.spatial.point).toEqual(b.spatial.point);}
     const shown=(await store.record(far.id,scopes)).spatial;
