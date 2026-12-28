@@ -6,7 +6,6 @@ import {VERY_ROUGH_METRES} from '../src/climbing/very-rough.js';
 import {hierarchyFeatures} from '../src/map/hierarchy-features.js';
 import {installPlaceLayers} from '../src/map/place-layers.js';
 import {VERY_ROUGH_RING_IMAGE,sketchPresentation,veryRoughPresentation} from '../src/map/place-artwork.js';
-import {MapLegend} from '../src/MapLegend.js';
 import {explorerLegendContent,VERY_ROUGH_LABEL,VERY_ROUGH_NOTICE,veryRoughText} from '../src/legend-content.js';
 import {ExplorerProvider} from '../src/ExplorerProvider.js';
 import {VeryRoughSymbol} from '../src/PlaceSymbol.js';
@@ -58,14 +57,15 @@ describe('very rough sketch points (user 2026-11-10: visible, distinct, inside t
   });
   it('has a legend row and panel text that name the shared threshold, in English and Portuguese',()=>{
     const content=explorerLegendContent({approaches:false,osmTrails:false,rockdevTrails:false,roads:false,viaFerratas:false,officialRoutes:false,outdoor:false,pois:false,rasters:[]} as never);
-    const english=renderToStaticMarkup(<MapLegend open onOpenChange={()=>{}} content={content}/>);
+    const badges=content.groups?.find(group=>group.key==='lifecycle')?.body;
+    const english=renderToStaticMarkup(<>{badges}</>);
     expect(english).toContain('data-sketch="very-rough"');
     expect(english).toContain(`&gt;${VERY_ROUGH_METRES} m uncertainty`);
     const pt=(key:string)=>portuguese[key]??key;
     expect(portuguese[VERY_ROUGH_LABEL]).toBeTruthy();expect(portuguese[VERY_ROUGH_NOTICE]).toBeTruthy();
     expect(veryRoughText(VERY_ROUGH_NOTICE,pt)).toContain(`mais de ${VERY_ROUGH_METRES} m`);
     expect(veryRoughText(VERY_ROUGH_NOTICE,key=>key)).not.toContain('{metres}');
-    const translated=renderToStaticMarkup(<ExplorerProvider t={pt} locale="pt-PT"><MapLegend open onOpenChange={()=>{}} content={content}/></ExplorerProvider>);
+    const translated=renderToStaticMarkup(<ExplorerProvider t={pt} locale="pt-PT">{badges}</ExplorerProvider>);
     expect(translated).toContain(`Muito aproximado · &gt;${VERY_ROUGH_METRES} m de incerteza`);
     const symbol=renderToStaticMarkup(<VeryRoughSymbol/>);
     // The marker's own artwork, then its two rings: the grey sketch ring and the dashed one beyond it.

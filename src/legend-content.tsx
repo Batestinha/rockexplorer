@@ -1,5 +1,4 @@
 import {PlaceArtworkSymbol} from './PlaceArtworkSymbol.js';
-import {WHEREABOUTS_LABEL} from './map/place-artwork.js';
 import {LegendHelp} from './LegendHelp.js';
 import type {ReactNode} from 'react';
 import {useExplorerLanguage} from './ExplorerProvider.js';
@@ -58,33 +57,57 @@ export interface LifecycleLegendOptions {
 export interface ExplorerLegendInput extends Omit<ExplorerLegendContent,'groups'|'objects'> {
   /** The places group; false when the map shows no places. */
   places?:PlacesLegendOptions|false|undefined;
-  /** The lifecycle group, after the places and the application's groups; false to leave it out. */
+  /** Development badges in the marker key. Set false to omit these badges. */
   lifecycle?:LifecycleLegendOptions|false|undefined;
-  /** Application groups placed between the places and the development stages. */
+  /** Application groups appear before parking and approaches. */
   groups?:readonly LegendGroup[]|undefined;
 }
 
 const toggleOf=(value:boolean|LegendToggle|undefined):LegendToggle|undefined=>typeof value==='object'?value:undefined;
-const shown=(value:boolean|LegendToggle|undefined,fallback:boolean)=>value===undefined?fallback:value!==false;
 
 function PlacesLegendBody(options:PlacesLegendOptions) {
   const {t}=useExplorerLanguage();
-  const kinds=options.kinds??LEGEND_PLACE_KINDS,colors=options.containerColors??{},sketch=options.sketch!==false;
+  const kinds=options.kinds??LEGEND_PLACE_KINDS,colors=options.containerColors??{};
   const row=(symbol:ReactNode,label:string,toggle?:LegendToggle)=>toggle?<LegendToggleRow symbol={symbol} label={label} {...toggle}/>:<span className="legend-row">{symbol}<span>{label}</span></span>;
   return <>
     {kinds.map(kind=>{
       const color=kind==='BOULDER'||kind==='CLIMBING_FACILITY'?undefined:colors[kind];
       return <div key={kind} data-legend-kind={kind}>
         {row(<><PlaceSymbol kind={kind} badge={false}/>{color?<i className="legend-container-boundary" aria-hidden="true" data-container-boundary={kind} style={{borderColor:color}}/>:null}</>,t(markerRegistry[kind].label),options.kindToggle?.(kind))}
-        {kind==='BOULDER'&&sketch?<div className="legend-sub-rows"><span className="legend-row"><SketchRingSymbol/><span>{t(SKETCH_RING_LABEL)}<LegendHelp label={t(SKETCH_RING_LABEL)}>{t(SKETCH_POSITION_HELP)}</LegendHelp></span></span>
-          <span className="legend-row"><VeryRoughSymbol/><span>{veryRoughText(VERY_ROUGH_LABEL,t)}<LegendHelp label={veryRoughText(VERY_ROUGH_LABEL,t)}>{veryRoughText(VERY_ROUGH_NOTICE,t)}</LegendHelp></span></span></div>:null}
-        {kind==='SECTOR'&&sketch?<div className="legend-sub-rows"><span className="legend-row"><SketchOutlineSymbol color={color}/><span>{t(SKETCH_OUTLINE_LABEL)}<LegendHelp label={t(SKETCH_OUTLINE_LABEL)}>{t(SKETCH_OUTLINE_HELP)}</LegendHelp></span></span></div>:null}
-        {kind==='SECTOR'&&(shown(options.parking,true)||shown(options.approaches,true))?<SectorAccessLegend parking={shown(options.parking,true)} approaches={shown(options.approaches,true)} parkingToggle={toggleOf(options.parking)} approachesToggle={toggleOf(options.approaches)}/>:null}
-      </div>;})}
-    <DisciplineRingLegend/>
-    {options.footer}
+      </div>;
+    })}
   </>;
 }
+
+function MarkerDetails({places,lifecycle}:{places:PlacesLegendOptions;lifecycle:LifecycleLegendOptions|false}){
+  const {t}=useExplorerLanguage();
+  const kinds=places.kinds??LEGEND_PLACE_KINDS;
+  const sketch=places.sketch!==false;
+  const hint=(symbol:ReactNode,label:string,help:string)=><span className="legend-row">
+    {symbol}<span>{label}</span><LegendHelp label={label}>{help}</LegendHelp>
+  </span>;
+  return <>
+    {lifecycle!==false&&<>
+      <span className="legend-subheading">{t('Development stages')}</span>
+      <LifecycleLegendBody {...lifecycle}/>
+    </>}
+    <DisciplineRingLegend/>
+    {sketch&&kinds.includes('BOULDER')&&<>
+      {hint(<SketchRingSymbol/>,t(SKETCH_RING_LABEL),t(SKETCH_POSITION_HELP))}
+      {hint(<VeryRoughSymbol/>,veryRoughText(VERY_ROUGH_LABEL,t),veryRoughText(VERY_ROUGH_NOTICE,t))}
+    </>}
+    {sketch&&kinds.includes('SECTOR')&&hint(<SketchOutlineSymbol color={places.containerColors?.SECTOR}/>,t(SKETCH_OUTLINE_LABEL),t(SKETCH_OUTLINE_HELP))}
+    {places.footer}
+  </>;
+}
+
+function accessGroups({kinds=LEGEND_PLACE_KINDS,parking=true,approaches=true}:PlacesLegendOptions):LegendGroup[]{
+  if(!kinds.includes('SECTOR')||(parking===false&&approaches===false))return [];
+  return [{key:'access',title:'Parking & approaches',body:<SectorAccessLegend
+    parking={parking!==false} parkingToggle={toggleOf(parking)}
+    approaches={approaches!==false} approachesToggle={toggleOf(approaches)}/>}];
+}
+
 /** The discipline ring colours, as the group and container markers draw them. */
 export function DisciplineRingLegend(){
   const {t}=useExplorerLanguage();
@@ -96,7 +119,7 @@ export function DisciplineRingLegend(){
       <span>{t(DISCIPLINE_LABELS[discipline])}</span></span>)}
   </div>;
 }
-/** The places group: kinds, boundaries, the sketch tier and sector access, the same in every application. */
+/** Only the registered place symbols and their boundaries belong in the initial view. */
 export function placesLegendGroup(options:PlacesLegendOptions={}):LegendGroup {
   return {key:'places',title:options.title??'Places',help:options.description??LEGEND_PLACES_DESCRIPTION,toggle:options.toggle,body:<PlacesLegendBody {...options}/>};
 }
@@ -115,13 +138,20 @@ export function lifecycleLegendGroup(options:LifecycleLegendOptions={}):LegendGr
   return {key:'lifecycle',title:'Development stages',help:options.description??LEGEND_LIFECYCLE_DESCRIPTION,toggle:options.toggle,body:<LifecycleLegendBody {...options}/>};
 }
 
-/** Build the legend's content: places, the application's groups, development stages, then the map's own sections. */
+// Keep the lifecycle key so existing section preferences continue to apply.
 export function explorerLegendContent({places={},lifecycle={},groups=[],...rest}:ExplorerLegendInput):ExplorerLegendContent {
-  return {...rest,groups:[
-    ...(places===false?[]:[placesLegendGroup(places)]),
-    ...groups,
-    ...(lifecycle===false?[]:[lifecycleLegendGroup(lifecycle)]),
-  ]};
+  const sections:LegendGroup[]=[];
+  if(places!==false){
+    sections.push(placesLegendGroup(places),{
+      key:'lifecycle',title:'Marker badges & rings',
+      help:lifecycle===false?undefined:lifecycle.description??LEGEND_LIFECYCLE_DESCRIPTION,
+      toggle:lifecycle===false?undefined:lifecycle.toggle,
+      body:<MarkerDetails places={places} lifecycle={lifecycle}/>,
+    });
+  }else if(lifecycle!==false)sections.push(lifecycleLegendGroup(lifecycle));
+  sections.push(...groups);
+  if(places!==false)sections.push(...accessGroups(places));
+  return {...rest,groups:sections};
 }
 
 export const SKETCH_POSITION_HELP="The guide's sketch gives the arrangement. The real position has not been verified.";

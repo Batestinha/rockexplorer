@@ -2,13 +2,20 @@ import {renderToStaticMarkup} from 'react-dom/server';
 import {describe,it,expect,vi} from 'vitest';
 import {SectorAccessLegend,LegendToggleRow,MapLegend,type ExplorerLegendContent} from '../src/MapLegend.js';
 import {MapLayers} from '../src/MapLayers.js';
-import {discoveryLegendGroups,leadLegendGroup,explorerLegendContent,placesLegendGroup,SKETCH_OUTLINE_LABEL,SKETCH_RING_LABEL} from '../src/legend-content.js';
+import {discoveryLegendGroups,leadLegendGroup,explorerLegendContent,SKETCH_OUTLINE_LABEL,SKETCH_RING_LABEL} from '../src/legend-content.js';
 import {ExplorerProvider} from '../src/ExplorerProvider.js';
 import {indexMarkers,markerRegistry,mapMarkerKinds,markers} from '../src/map/presentation-registry.js';
 import {leadKeys} from '../src/map/lead-artwork.js';
 import {parkingPinPresentation} from '../src/map/place-artwork.js';
 const content:ExplorerLegendContent={approaches:false,osmTrails:false,rockdevTrails:false,roads:true,viaFerratas:false,officialRoutes:false,outdoor:true,pois:true,rasters:[]};
-const legend=(change:Partial<ExplorerLegendContent>={})=>renderToStaticMarkup(<MapLegend open onOpenChange={()=>{}} content={{...content,...change}}/>);
+const initial=(change:Partial<ExplorerLegendContent>={})=>renderToStaticMarkup(<MapLegend open onOpenChange={()=>{}} content={{...content,...change}}/>);
+function withSections(closed:Record<string,boolean>,render:()=>string){
+  vi.stubGlobal('localStorage',{getItem:()=>JSON.stringify(closed)});
+  try{return render();}finally{vi.unstubAllGlobals();}
+}
+const legend=(change:Partial<ExplorerLegendContent>={})=>withSections({
+  lifecycle:false,access:false,leads:false,search:false,roads:false,paths:false,opportunities:false,
+},()=>initial(change));
 describe('map legend',()=>{
  it('indexes additions and removals from the definitions alone',()=>{
   const base={ROCK:{role:'PLACE',label:'Rock'},OLD:{role:'PLACE',label:'Alias',legend:false}} as const;
@@ -40,19 +47,37 @@ describe('map legend',()=>{
   expect(group.help).toContain('different kinds');
   expect(body).not.toContain('data-discipline-icon');
  });
- it('uses the place symbols once and keys disciplines separately by gear and color',()=>{
-  const html=renderToStaticMarkup(<>{placesLegendGroup({sketch:false,kinds:['CLIFF','BOULDER','CLIMBING_FACILITY']}).body}</>);
+ it('opens only Places on first use and keeps every other group reachable',()=>{
+  const html=initial(explorerLegendContent({...content,osmTrails:true,groups:discoveryLegendGroups()}));
+  expect([...html.matchAll(/data-legend-section="([^"]+)"/g)].map(m=>m[1])).toEqual([
+    'places','lifecycle','leads','search','access','paths','roads','landscape','obsolete',
+  ]);
+  expect(html.match(/data-ui="collapse-panel"/g)).toHaveLength(1);
+  expect([...html.matchAll(/data-legend-kind="([^"]+)"/g)].map(m=>m[1])).toEqual(markers.places);
+  for(const detail of ['data-sketch=', 'data-legend-rings=', 'data-artwork="PARKING"', 'Motorway','data-role="OPPORTUNITY"'])expect(html).not.toContain(detail);
+ });
+ it('respects explicit choices for both open and closed groups and leaves layer switches available',()=>{
+  const html=withSections({places:true,roads:false},()=>initial(explorerLegendContent({...content,trailsToggle:{checked:true,onChange(){}}})));
+  expect(html).not.toContain('data-legend-kind=');
+  expect(html).toContain('Motorway');
+  expect(html).toContain('Show Trails &amp; paths');
+  expect(html).not.toContain('Unrated path');
+ });
+ it('keeps badge and ring details separate from the registered place rows',()=>{
+  const html=legend(explorerLegendContent({...content,places:{sketch:false,kinds:['CLIFF','BOULDER','CLIMBING_FACILITY']}}));
   const [places,mix]=html.split('data-legend-rings="true"');
   expect(places).not.toContain('data-discipline-icon');
   for(const kind of ['CLIFF','BOULDER','CLIMBING_FACILITY'])expect(places?.split('data-artwork="'+kind+'"')).toHaveLength(2);
   for(const discipline of ['BOULDERING','SPORT','TRAD'])expect(mix).toContain('data-discipline-icon="'+discipline+'"');
   expect(mix).not.toContain('data-artwork');
+  expect(html).not.toContain('data-legend-section="access"');
  });
- it('groups all four access symbols under Sector, independently of trail visibility',()=>{
-  const html=legend({approaches:true,groups:[{key:'places',title:'Places',body:<div>Sector<SectorAccessLegend/></div>}]});
-  for(const label of ['Sector access','Parking','Approach path · Rockdev','Preferred approach','Parking connection · internal route not mapped'])expect(html).toContain(label);
+ it('groups access symbols independently of trail visibility and omits unavailable sections',()=>{
+  const html=legend(explorerLegendContent({...content,approaches:true}));
+  for(const label of ['Parking &amp; approaches','Parking','Approach path · Rockdev','Preferred approach','Parking connection','Help: Parking connection'])expect(html).toContain(label);
   expect(html).not.toContain('Trails &amp; paths');
   expect(html.match(/Approach path · Rockdev/g)).toHaveLength(1);
+  expect(initial(explorerLegendContent({...content,places:{parking:false,approaches:false}}))).not.toContain('data-legend-section="access"');
  });
  it('explains roads and no longer has a points of interest section',()=>{
   const html=legend();
@@ -77,8 +102,9 @@ describe('map legend',()=>{
   const html=legend(explorerLegendContent({...content,approaches:true,osmTrails:true,
     places:{kinds:['BOULDER','SECTOR','AREA','REGION'],containerColors:{SECTOR:'#F4511E'},parking:{checked:true,onChange(){}},approaches:true,footer:<p>app note</p>},
     groups:[{key:'opportunities',title:'Opportunities',body:<i/>}]}));
-  const order=['data-legend-section="places"','data-legend-kind="BOULDER"',SKETCH_RING_LABEL.replace("'",'&#x27;'),'data-legend-kind="SECTOR"',SKETCH_OUTLINE_LABEL,'Sector access','Approach path · Rockdev','app note',
-    'data-legend-section="opportunities"','data-legend-section="lifecycle"','>Early<','data-legend-section="paths"'];
+  const order=['data-legend-section="places"','data-legend-kind="BOULDER"','data-legend-kind="SECTOR"',
+    'data-legend-section="lifecycle"','>Early<',SKETCH_RING_LABEL,SKETCH_OUTLINE_LABEL,'app note',
+    'data-legend-section="opportunities"','data-legend-section="access"','Approach path · Rockdev','data-legend-section="paths"'];
   const positions=order.map(label=>html.indexOf(label));
   expect(positions.every(index=>index>=0)).toBe(true);
   expect(positions).toEqual([...positions].sort((a,b)=>a-b));
@@ -93,7 +119,8 @@ describe('map legend',()=>{
  it('leaves the sketch tier out when a map never shows it, and translates it otherwise',()=>{
   const plain=legend(explorerLegendContent({...content,places:{sketch:false},lifecycle:false}));
   expect(plain).not.toContain('data-sketch=');expect(plain).not.toContain('Development stages');
-  const pt=renderToStaticMarkup(<ExplorerProvider t={key=>key} locale="pt-PT"><MapLegend open onOpenChange={()=>{}} content={{...content,groups:[placesLegendGroup()]}}/></ExplorerProvider>);
+  const pt=withSections({lifecycle:false,access:false},()=>renderToStaticMarkup(<ExplorerProvider t={key=>key} locale="pt-PT"><MapLegend open onOpenChange={()=>{}} content={explorerLegendContent(content)}/></ExplorerProvider>));
+  expect(pt).toContain('Distintivos e anéis dos marcadores');expect(pt).toContain('Estacionamento e acessos');
   expect(pt).toContain('Posição do esboço · por confirmar');expect(pt).toContain('Contorno do esboço · por confirmar');expect(pt).toContain('Estacionamento');
  });
  it('builds nothing while closed',()=>{

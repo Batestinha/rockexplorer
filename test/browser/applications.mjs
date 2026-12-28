@@ -23,6 +23,13 @@ const routeFixture=await navigationPortugalFixture();
 const tile=await readFile(rd+'/scripts/tests/workspace-grid-background.png');
 const uuid=n=>'20000000-0000-4000-8000-'+String(n).padStart(12,'0');
 const sourceId='10000000-0000-4000-8000-000000000001',dbId=i=>'rockdev:'+sourceId+':'+uuid(300+i);
+async function openAccessSection(page){
+ const trigger=page.locator('[data-legend-section="access"] [data-ui="collapse-header"]');
+ if(await trigger.getAttribute('aria-expanded')==='false')await trigger.click();
+ const access=page.getByRole('group',{name:'Sector access',exact:true});
+ await access.waitFor();
+ return access;
+}
 const items=['REGION','AREA','SECTOR','BOULDER'].map((kind,i)=>({id:dbId(i),source:'ROCKDEV',sourceId,subjectId:uuid(300+i),parentId:i?dbId(i-1):null,kind,name:['Fixture region','Fixture area','Fixture sector','Fixture boulder'][i],description:'Approved fixture place',context:false,geometry:{type:'Point',coordinates:[-9.09066+i*.0001,38.44043]},extent:null,revision:1,updatedAt:'2026-10-22T12:00:00Z',details:{},rootIds:[dbId(0)],media:[],lifecycle:'DEVELOPMENT_ADVANCED',provenance:{}}));
 const problemId=uuid(1),docId=uuid(2),revisionId=uuid(3),mediaSha='b'.repeat(64);
 const characteristics=[{key:'LANDING',valueSchemaVersion:1,resolution:'DIRECT',value:{stars:2}},{key:'HIGHBALL',valueSchemaVersion:1,resolution:'DIRECT',value:{heightMetres:6}}];
@@ -362,8 +369,8 @@ try{
     await page.screenshot({path:proof+'/'+name+'-layers.png'});
     await page.locator('.rockexplorer-disclosure > summary').filter({hasText:/^Layers$/}).click();
     await page.locator('.rockexplorer-disclosure > summary').filter({hasText:/^Legend$/}).click();
-    const sectorAccess=page.getByRole('group',{name:'Sector access',exact:true});await sectorAccess.waitFor();
-    for(const label of ['Parking','Approach path · Rockdev','Preferred approach','Parking connection · internal route not mapped'])
+    const sectorAccess=await openAccessSection(page);
+    for(const label of ['Parking','Approach path · Rockdev','Preferred approach','Parking connection'])
       assert.equal(await sectorAccess.getByText(label,{exact:true}).count(),1);
     assert.equal(await page.getByRole('switch',{name:'Show Place',exact:true}).count(),0);
     await page.screenshot({path:proof+'/'+name+'-legend.png'});
@@ -478,8 +485,8 @@ try{
     await page.goto(sectorUrl,{waitUntil:'networkidle'});
     if(process.env.PARITY_ACCESS_ONLY==='yes'){
       await page.locator('.rockexplorer-disclosure > summary').filter({hasText:/^Legend$/}).click();
-      const sectorAccess=page.getByRole('group',{name:'Sector access',exact:true});await sectorAccess.waitFor();
-      for(const label of ['Parking','Approach path · Rockdev','Preferred approach','Parking connection · internal route not mapped'])
+      const sectorAccess=await openAccessSection(page);
+      for(const label of ['Parking','Approach path · Rockdev','Preferred approach','Parking connection'])
         assert.equal(await sectorAccess.getByText(label,{exact:true}).count(),1);
       assert.equal(await page.getByRole('switch',{name:'Show Place',exact:true}).count(),0);
       await page.screenshot({path:proof+'/'+name+'-legend.png'});

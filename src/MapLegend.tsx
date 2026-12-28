@@ -1,4 +1,4 @@
-import { Accordion, BodyParagraph, BodyText, Switch } from "@topomare/ui";
+import { Accordion, BodyText, Switch } from "@topomare/ui";
 import {LegendHelp} from './LegendHelp.js';
 import {ExplorerDisclosure} from './ExplorerDisclosure.js';
 
@@ -57,7 +57,7 @@ export function LegendToggleRow({symbol,label,title,help,checked,onChange}:{symb
   return <div className="map-tool-toggle legend-toggle-row"><span className="legend-row">{symbol}<span>{label}</span>{help?<LegendHelp label={label}>{help}</LegendHelp>:null}</span>
     <Switch size="small" aria-label={t('Show {layer}',{layer:title??label})} checked={checked} onChange={onChange} /></div>;
 }
-/** Sector access uses the same symbols in both applications, nested under its owner. */
+/** Parking and approach symbols share a section in both applications. */
 export function SectorAccessLegend({parking=true,approaches=true,parkingToggle,approachesToggle}:{parking?:boolean;approaches?:boolean;parkingToggle?:LegendToggle|undefined;approachesToggle?:LegendToggle|undefined}){
   const {t}=useExplorerLanguage();
   const row=(symbol:ReactNode,label:string,toggle?:LegendToggle)=>toggle?<LegendToggleRow symbol={symbol} label={t(label)} {...toggle}/>:<span className="legend-row">{symbol}<span>{t(label)}</span></span>;
@@ -67,21 +67,36 @@ export function SectorAccessLegend({parking=true,approaches=true,parkingToggle,a
     {approaches||approachesToggle?<>
       {row(approachLine(),'Approach path · Rockdev',approachesToggle)}
       {row(approachLine(true),'Preferred approach')}
-      {row(pathLine(APPROACH_COLOR,[4/3,8/3]),'Parking connection · internal route not mapped')}
+      <span className="legend-row">{pathLine(APPROACH_COLOR,[4/3,8/3])}
+        <span>{t('Parking connection')}</span>
+        <LegendHelp label={t('Parking connection')}>{t('The route within the parking area is not mapped.')}</LegendHelp>
+      </span>
     </>:null}
   </div>;
 }
 const SECTIONS_KEY='rockexplorer-legend-sections-v1';
+function readClosedSections():Record<string,boolean>{
+  try{
+    // Keep explicit choices made before the compact layout, including opened sections.
+    const raw=localStorage.getItem(SECTIONS_KEY)??sessionStorage.getItem(SECTIONS_KEY);
+    if(raw){
+      const value=JSON.parse(raw);
+      if(value&&typeof value==='object'&&!Array.isArray(value))
+        return Object.fromEntries(Object.entries(value).filter((entry):entry is [string,boolean]=>typeof entry[1]==='boolean'));
+    }
+  }catch{/* Storage is optional. */}
+  return {};
+}
 /** The map legend. Every section collapses; toggles change the same settings as Layers and Filters. */
 export function MapLegend({content,open,onOpenChange}:{content:ExplorerLegendContent;open:boolean;onOpenChange:(open:boolean)=>void}){
   const {t}=useExplorerLanguage(),showObsolete=useShowObsoleteRecords();
-  const [closed,setClosed]=useState<Record<string,boolean>>(()=>{try{return JSON.parse(sessionStorage.getItem(SECTIONS_KEY)??'null')??{};}catch{return {};}});
+  const [closed,setClosed]=useState(readClosedSections);
   const section=({key,title,body,toggle,help}:LegendGroup)=><Accordion flat size="small" className="map-key-section"
-    key={key} data-legend-section={key} aria-label={t(title)} value={closed[key]?[]:[key]}
+    key={key} data-legend-section={key} aria-label={t(title)} value={(closed[key]??(key!=='places'))?[]:[key]}
     onValueChange={keys=>{
       const next={...closed,[key]:!keys.includes(key)};
       setClosed(next);
-      try{sessionStorage.setItem(SECTIONS_KEY,JSON.stringify(next));}catch{/* Session storage is optional. */}
+      try{localStorage.setItem(SECTIONS_KEY,JSON.stringify(next));}catch{/* Storage is optional. */}
     }} sections={[{key,label:t(title),extra:<span className="map-key-switch">
       {help?<LegendHelp label={t(title)}>{t(help)}</LegendHelp>:null}
       {toggle?<Switch size="small" aria-label={t('Show {layer}',{layer:t(title)})} checked={toggle.checked} onChange={toggle.onChange}/>:null}
@@ -95,17 +110,11 @@ export function MapLegend({content,open,onOpenChange}:{content:ExplorerLegendCon
   const sections=!open?[]:[
     content.objects?section({key:'places',title:'Places',body:content.objects}):null,
     ...(content.groups??[]).map(section),
-    // Obsolete records are the map's own vocabulary in both applications; the switch only declutters, never defaults off.
-    section({key:'obsolete',title:'Obsolete records',help:OBSOLETE_HELP,toggle:{checked:showObsolete,onChange:setShowObsoleteRecords},body:<>
-      {row(<span className="rockexplorer-obsolete-badge"/>,t('Obsolete place · awaiting an update'))}
-      {row(obsoleteLine(),t('Obsolete parking or approach · grey, never preferred'))}
-      {row(obsoleteOutline(),t('Obsolete area or sector outline'))}
-    </>}),
-    paths?section({key:'paths',title:'Trails & paths',toggle:content.trailsToggle,body:<>
+    paths?section({key:'paths',title:'Trails & paths',toggle:content.trailsToggle,help:graded?'SAC grades describe mapped difficulty, not guaranteed access or suitability.':undefined,body:<>
       {graded?<>
         {OUTDOOR_DIFFICULTIES.map(item=><span className="legend-row legend-row--explained" key={item.tag}>{gradeLine(item.color)}<span>{t(item.label)}</span><LegendHelp label={t(item.label)}>{t(sacDefinitions[item.grade]!)}</LegendHelp></span>)}
         {row(pathLine(OUTDOOR_NEUTRAL),t('Unrated path'))}
-        <BodyParagraph type="secondary">{t('SAC grades describe mapped difficulty, not guaranteed access or suitability.')}</BodyParagraph></>:null}
+      </>:null}
       {content.rockdevTrails?row(pathLine(OUTDOOR_NEUTRAL,OUTDOOR_AUTHORED_DASH),t('Rockdev trail · dashed, coloured by difficulty')):null}
       {content.osmTrails&&!content.outdoor?Object.values(trailPresentation).map(item=>row(line(item.color,item.dash[1]?'4 3':undefined),t(item.label),item.label)):null}
       {content.outdoor&&graded?Object.entries(OUTDOOR_VISIBILITY).map(([name,dash])=>row(pathLine(OUTDOOR_NEUTRAL,dash),t('Trail visibility: {value}',{value:t(name)}),name)):null}
@@ -117,12 +126,18 @@ export function MapLegend({content,open,onOpenChange}:{content:ExplorerLegendCon
       {content.outdoor?<>{SURFACE_LEGEND.map(surface=>row(roadLine(OUTDOOR_ROAD_COLORS.other,surface.color,2.5,surface.dash),t(surface.label),surface.label))}
 </>:null}
     </>}):null,
-    content.outdoor?section({key:'landscape',title:'Landscape',body:<>
+    content.outdoor?section({key:'landscape',title:'Landscape',help:'Brown contours show elevations in metres.',body:<>
       {row(line(OUTDOOR_WATER.color,undefined,1.8),t('Watercourse'))}
       {row(line(OUTDOOR_WATER.color,OUTDOOR_WATER.seasonalDash.map(n=>n*1.8).join(' '),1.8),t('Seasonal watercourse'))}
       {OUTDOOR_LANDSCAPES.map(landscape=>row(<svg width="34" height="26" viewBox="0 0 34 26" aria-hidden="true"><rect width="34" height="26" rx="3" fill={landscape.color}/>
         <path transform="translate(7 3)" d={landscape.path} fill="none" stroke={landscape.ink} strokeWidth="1.15" strokeLinecap="round" strokeLinejoin="round"/></svg>,t(landscape.label),landscape.id))}
-      <BodyParagraph type="secondary">{t('Brown contours show elevations in metres.')}</BodyParagraph></>}):null,
+    </>}):null,
+    // Obsolete records are the map's own vocabulary in both applications; the switch only declutters, never defaults off.
+    section({key:'obsolete',title:'Obsolete records',help:OBSOLETE_HELP,toggle:{checked:showObsolete,onChange:setShowObsoleteRecords},body:<>
+      {row(<span className="rockexplorer-obsolete-badge"/>,t('Obsolete place · awaiting an update'))}
+      {row(obsoleteLine(),t('Obsolete parking or approach · grey, never preferred'))}
+      {row(obsoleteOutline(),t('Obsolete area or sector outline'))}
+    </>}),
     ...content.rasters.filter(layer=>layer.legend.length).map(layer=>section({key:'raster:'+layer.id,title:layer.title,body:<div className="map-key-ramp">
       {layer.legend.map(stop=>row(<i className="map-key-ramp-swatch" style={{background:stop.color}}/>,`${stop.value}${layer.units??''}`,String(stop.value)))}</div>})),
     ...(content.lateGroups??[]).map(section),
