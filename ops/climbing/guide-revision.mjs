@@ -208,8 +208,20 @@ export function revise(graph,p,core){
       const presentation=r.presentation??{numberingRevision:0,numberingPending:false,
         stableCode:null,photoId:null,documentId:null,mediaOrder:[]}
       const ids=patch.media.map(m=>m.id)
-      const order=(state.corrections?.presentation?.mediaOrder??presentation.mediaOrder).filter(id=>ids.includes(id))
-      expected.presentation={...presentation,mediaOrder:[...order,...ids.filter(id=>!order.includes(id))]}
+      const chosen=state.corrections?.presentation?.mediaOrder
+      const order=(chosen??presentation.mediaOrder).filter(id=>ids.includes(id))
+      const retained=[...order,...ids.filter(id=>!order.includes(id))]
+      // A provider can rebuild an automatic order from the new media list
+      // when the source has no presentation. Only an addition to an already
+      // automatic gallery may put the marked views first. Never move an old
+      // view relative to another one or override an explicit order.
+      const automatic=chosen===undefined&&item.field==='formation'&&!item.value.remove?.length&&
+        !state.contributions.some(c=>c.fields?.presentation?.mediaOrder?.length)&&
+        !state.derivations?.presentation?.mediaOrder?.length&&
+        presentation.mediaOrder.length===r.media.length&&
+        r.media.every((m,i)=>presentation.mediaOrder[i]===m.id)
+      const first=next.record.presentation?.mediaOrder?.[0]
+      expected.presentation={...presentation,mediaOrder:automatic&&first===ids[0]?ids:retained}
     }
     assert.deepEqual(next.record,expected)
     assert.deepEqual(next.contributions,state.contributions)

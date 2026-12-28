@@ -148,3 +148,33 @@ test('bind each added panel to its exact problems and keep unrelated views',()=>
   target.record.media=[photo]
   assert.throws(()=>revise(graph,work,core))
 })
+
+test('automatic provider order may prepend a new view without changing existing choices',()=>{
+  const graph=sample(),target=machine(rock),hash='2'.repeat(64)
+  graph.set(rock,target)
+  const media=[{id:'one',kind:'PHOTO'},{id:'two',kind:'PHOTO'}]
+  target.providerMedia=[{media}]
+  Object.assign(target.record,{kind:'BOULDER',parentId:sectorId,climb:null,media,
+    presentation:{mediaOrder:['one','two'],photoId:'one'}})
+  graph.get(sectorId).record.revision=3
+  const photo={kind:'PHOTO',provider:'CATALOG',status:'READY',id:'guide-photo:'+hash,sha256:hash,problemIds:[id]}
+  graph.get(id).record.media=[photo]
+  const value={panels:[{hash,members:[{id,revision:1,number:'1'}]}],sectorRevision:3,estimate:null,remove:[]}
+  const work={...p,plan:{...plan,subject:'geography',actions:[{...action,decision:'enrich',recordId:rock}]},
+    edits:[{finding,assessment,field:'formation',value}]}
+  function project(mediaOrder,photoId='one'){
+    return revise(graph,work,{editRecord:(s,{patch})=>({...s,record:{...s.record,...patch,revision:2,
+      presentation:{mediaOrder,photoId}}})})
+  }
+  const prepended=[photo.id,'one','two']
+  assert.doesNotThrow(()=>project(prepended))
+  assert.doesNotThrow(()=>project(['one','two',photo.id]))
+  assert.throws(()=>project([photo.id,'two','one']))
+  assert.throws(()=>project(['one',photo.id,'two']))
+  assert.throws(()=>project(prepended,'two'))
+  target.corrections={presentation:{mediaOrder:['one','two']}}
+  assert.throws(()=>project(prepended))
+  delete target.corrections
+  target.contributions[0].fields={presentation:{mediaOrder:['one','two']}}
+  assert.throws(()=>project(prepended))
+})
