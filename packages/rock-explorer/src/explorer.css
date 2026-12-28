@@ -388,3 +388,13 @@
   .rx-node[data-open=true] { position:sticky; top:-10px; z-index:1; background:var(--ui-card-bg) }
   .rx-node[data-open=true] .rx-entry .rx-trail { display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
 }
+
+.rx-geography { padding-inline:12px; cursor:pointer }
+.rx-geography .rx-direction { flex:none; color:var(--ui-dim-fg) }
+.rx-geography[aria-expanded=true] .rx-direction { transform:rotate(90deg) }
+.rx-geography .rx-count { font-size:var(--ui-text-caption); color:var(--ui-accent-ink); background:var(--ui-accent-tint); padding:4px 8px; border-radius:12px; max-width:42% }
+.rx-geography[data-level=subdivision] .rx-icon { color:var(--ui-dim-fg); background:none }
+.rx-attribution { display:block; font-size:var(--ui-text-caption); color:var(--ui-dim-fg); text-align:end }
+.rx-tree .rx-opening { margin:0 }
+.rx-tree .rx-opening h3 { margin-left:20px; padding:10px 12px 0; color:var(--ui-dim-fg); font-size:var(--ui-text-caption) }
+.rx-scroll > .rx-attribution { max-width:62rem; margin:4px auto 10px }

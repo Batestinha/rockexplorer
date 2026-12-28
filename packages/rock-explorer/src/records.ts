@@ -143,7 +143,7 @@ export interface Item extends Entry {
 export interface PageData { revision?:string; items: Item[]; total: number; offset: number; limit: number; unlocated: number; matches?: number; unplaced?: number }
 
 export const kinds = {
-  REGION: ['Region','Região'], AREA: ['Area','Zona'], SECTOR: ['Sector','Setor'],
+  REGION: ['Climbing region','Região de escalada'], AREA: ['Area','Zona'], SECTOR: ['Sector','Setor'],
   PLACE: ['Place','Local'], BOULDER: ['Boulder','Bloco'], PROBLEM: ['Problem','Problema'],
   CLIFF: ['Cliff','Falésia'], ROUTE: ['Route','Via'], PITCH: ['Pitch','Largo'],
   CLIMBING_FACILITY: ['Climbing gym','Ginásio de escalada'], APPROACH: ['Approach','Aproximação'],

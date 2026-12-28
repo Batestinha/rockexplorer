@@ -1,18 +1,15 @@
-import { TreeRows, closed, type Branches } from './tree'
+import { readRoots } from './geography'
+import { GeographicTree, TreeRows, closed, type Branches } from './tree'
 import { facets } from '@topomare/rockexplorer/climbing/explorer-filters'
 import { facetLabel, facetTitle } from './facets'
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { AdwaitaStatusPage, Button, LoadingIndicator, Segmented } from '@topomare/ui'
 import { ChevronLeft, ChevronRight, ChevronsDownUp, X, HelpCircle, LayoutGrid, List, SearchX } from 'lucide-react'
 import type { Context } from '@rock/contract'
-import { openingGroup, OPENING_GROUPS, type OpeningGroup } from '@topomare/rockexplorer/climbing/explorer-browse'
 import { browsePath } from './visibility'
 import { asksForClimbs } from './filters'
 import { placeUnknownLabel, useRead, type Item, type PageData, type Translate } from './records'
 import { Row } from './entries'
-
-const groupTitle = (t: Translate, group: OpeningGroup) => group === 'GYMS' ? t('Climbing gyms','Ginásios de escalada')
-  : group === 'SEARCH_AREAS' ? t('Search areas','Zonas de pesquisa') : t('Places to climb','Locais para escalar')
 
 /** What the list asks for: the places to start from, the sectors that match, or single records. */
 export function listing(params: URLSearchParams, query: URLSearchParams) {
@@ -23,12 +20,12 @@ export function listing(params: URLSearchParams, query: URLSearchParams) {
   const tree = !query.has('placeUnknown') && !sectors && (show === 'tree' ||
     (show !== 'climbs' && (!query.has('q') || climbs) && !query.has('sort')))
 
-  // Everything to start from fits on one page, so no group is cut in two.
-  const limit = opening ? 100 : 36
-  const request = new URLSearchParams({ ...Object.fromEntries(query), mode: tree ? 'TREE' : 'FLAT', limit: String(limit), offset: params.get('offset') || '0' })
+  const geographic = tree && !query.has('within')
+  const limit = geographic ? 200 : opening ? 100 : 36
+  const request = new URLSearchParams({ ...Object.fromEntries(query), mode: tree ? 'TREE' : 'FLAT', limit: String(limit), offset: geographic ? '0' : params.get('offset') || '0' })
   if (tree) { request.set('outline','true'); request.delete('sort') }
   if (sectors) { request.set('group','SECTOR'); request.delete('sort') }
-  return { tree, opening, climbs, sectors, limit, request }
+  return { tree, geographic, opening, climbs, sectors, limit, request }
 }
 
 function Unplaced({ ctx, count, open }: { ctx: Context; count: number; open: () => void }) {
@@ -47,9 +44,9 @@ export function Results({ ctx, query, choose, reset, branches, setBranches, loca
   ctx: Context; query: URLSearchParams; choose: (entry: Item) => void; reset: () => void
 }) {
   const { t, navigate, params } = ctx
-  const { tree, opening, climbs, sectors, limit, request } = listing(params, query)
+  const { tree, geographic, opening, climbs, sectors, limit, request } = listing(params, query)
   const path = browsePath('items', request, ctx.access)
-  const result = useRead<PageData>(ctx,path,{ acrossRefresh: true })
+  const result = useRead<PageData>(ctx,path,{ acrossRefresh: true, load:geographic ? readRoots : undefined })
   const data = result.data
   const last = !!data && data.offset + data.items.length >= data.total
   // Climbs nobody has placed belong to no region. The opening list says so rather than hiding them.
@@ -78,9 +75,9 @@ export function Results({ ctx, query, choose, reset, branches, setBranches, loca
     </li>)}
   </ul>
   const scope = JSON.stringify([path,ctx.access.user.id,ctx.access.development,ctx.access.actions])
-  const state = branches.scope === scope ? branches : closed(scope, climbs && !!data && data.total <= 3 && (data.matches ?? Infinity) <= 3)
-  const display = (items:Item[]) => tree ? <TreeRows key={scope} ctx={ctx} choose={choose} locate={locate} items={items}
-    filtered={!opening && (climbs || !query.has('within'))} request={request} state={state} setState={setBranches} /> : rows(items)
+  const small = !!data && data.total <= 3
+  const state = branches.scope === scope ? branches : closed(scope, climbs && small && (data.matches ?? Infinity) <= 3,small)
+  const props = {ctx,choose,locate,filtered:!opening && (climbs || !query.has('within')),request,state,setState:setBranches}
   const total = data && (sectors || tree && climbs ? matching(data.matches ?? 0) :
     t('Results','Resultados') + ' · ' + number(tree && !opening && !query.has('within') ? data.matches ?? data.total : data.total))
   const low = query.get('minimumGrade'), high = query.get('maximumGrade')
@@ -118,16 +115,12 @@ export function Results({ ctx, query, choose, reset, branches, setBranches, loca
         {!!missing && <p className="rx-hint">{number(missing)} {missing === 1 ? t('more route has no protection recorded.','outra via não tem proteção registada.')
           : t('more routes have no protection recorded.','outras vias não têm proteção registada.')}{' '}
           <button type="button" onClick={() => navigate('explore',{ protectionStyle:'UNKNOWN', offset:null, selected:null })}>{t('Show them','Mostrar')}</button></p>}
-        {tree && opening ? OPENING_GROUPS.map(group => {
-          const items = data.items.filter(entry => openingGroup(entry.kind) === group)
-          return items.length ? <section key={group} className="rx-opening"><h3>{groupTitle(t,group)}</h3>{display(items)}
-            {group === 'PLACES' && last && <Unplaced ctx={ctx} count={data.unplaced ?? unknown.data?.total ?? 0}
-              open={() => navigate('explore',{ placeUnknown:'true', view:'list', offset:null, selected:null })} />}</section> : null
-        }) : !!data.items.length && display(data.items)}
-        {last && !(tree && opening && data.items.some(row=>openingGroup(row.kind)==='PLACES')) && <Unplaced ctx={ctx} count={data.unplaced ?? 0}
+        {!!data.items.length && (geographic ? <GeographicTree key={scope} {...props} page={data} /> :
+          tree ? <TreeRows key={scope} {...props} items={data.items} /> : rows(data.items))}
+        {last && <Unplaced ctx={ctx} count={data.unplaced ?? unknown.data?.total ?? 0}
           open={() => navigate('explore',{ placeUnknown:'true', offset:null, selected:null })} />}
       </div>
-      {data.total > limit && <nav className="rx-pages" aria-label={t('Pagination','Paginação')}>
+      {!geographic && data.total > limit && <nav className="rx-pages" aria-label={t('Pagination','Paginação')}>
         <Button flat icon={<ChevronLeft />} aria-label={t('Previous page','Página anterior')}
           disabled={data.offset <= 0} onClick={() => page(data.offset - limit)} />
         <span>{data.offset + 1}–{data.offset + data.items.length} / {number(data.total)}</span>
