@@ -34,3 +34,25 @@ on map and compares the initial camera with closer zooms at both sizes.
 A loaded marker can still be waiting for rendering. Count only stable views.
 Keep unexpected points and missing markers separate. A zoom expansion is
 diagnostic and cannot certify a cluster click or field accuracy.
+
+### Chapter observations
+
+Use chapter.sql under a bounded read-only transaction with psql variable
+`area` set to the current parent area. Pass the JSON result unchanged to
+the reader's chapter command. Recheck the export for drift before and after
+probing. The protection flag conservatively includes correction data such as
+generated presentation settings. It cannot identify a human author.
+
+Call inspectChapter(page, base, scopes, save) with the signed-in English
+machine viewer and the same sector scopes as inspectPlacement. Store the
+result under chapter in the viewer report. Record a viewer failure under
+fail. Run the following in a private working directory.
+
+    node chapter-observation.mjs review.json member.json owners.json
+
+Check the owner export, reader review and member report digests as a set.
+A match requires the same rendered asset, unique drawn number, owner binding
+and visible legend on both screens. Redrawn numbering may differ from print.
+The output cannot certify line geometry, a guide map join or a location.
+A timeout or a missing marker in the sampled cameras leaves the item open.
+This probe uses the stacked boulder layout. Other layouts need their own checks.
