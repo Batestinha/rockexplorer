@@ -111,6 +111,37 @@ try{
  await change('missing');allow('missing','base',204);allow('missing','detail');allow('missing','contours');allow('missing','dem');await ready();
  await page.waitForTimeout(800); // Map health debounces failures for 700ms.
  assert.equal(await page.locator('.rockexplorer-map-health').isVisible(),false,'absent raster coverage is not an image decode failure: '+JSON.stringify(await page.evaluate(()=>window.fixture.resourceErrors)));
+ // Keep the basemap usable through a real DEM outage. Only the retry delays
+ // are advanced. MapLibre must load the returned tile and clear its own error.
+ await page.clock.install();
+ await page.evaluate(()=>{window.fixture.resourceErrors.length=0;});
+ await change('recovery');
+ allow('recovery','base');allow('recovery','detail');allow('recovery','contours');allow('recovery','dem',503);
+ const failures=async count=>page.waitForFunction(n=>window.fixture.resourceErrors.filter(e=>e.source==='dem'&&e.status===503).length>=n,count);
+ await failures(1);await ready();
+ const health=page.locator('.rockexplorer-map-health');
+ for(const [index,seconds] of [3,8,15,30,60].entries()){
+   await page.clock.fastForward(800);
+   assert.equal(await health.isVisible(),false,'temporary failures retry quietly');
+   await page.clock.fastForward(seconds*1000);
+   await failures(index+2);
+ }
+ await page.clock.fastForward(800);
+ await health.waitFor({state:'visible',timeout:5000});
+ assert.match(await health.innerText(),/temporarily unavailable/);
+ await page.evaluate(()=>{
+   window.fixture.map.on('sourcedata',event=>{
+     if(event.sourceId==='dem'&&event.tile?.state==='loaded')window.fixture.demRecovered=true;
+   });
+ });
+ allow('recovery','dem');
+ await health.getByRole('button',{name:'Retry'}).click();
+ await page.waitForFunction(()=>window.fixture.demRecovered);
+ await health.waitFor({state:'hidden',timeout:4000});
+ await page.evaluate(()=>window.fixture.map.panBy([10,0],{animate:false}));
+ await page.clock.fastForward(61000);
+ assert.equal(await health.isVisible(),false,'successful reload stays healthy after camera movement');
+ console.log('Passed MapLibre tile outage, retry, recovery and pan');
  await page.evaluate(()=>window.fixture.dispose());
  assert.equal(await cover.count(),0);assert.equal(await page.locator('#map').getAttribute('aria-busy'),null);
  assert.deepEqual(errors,[]);

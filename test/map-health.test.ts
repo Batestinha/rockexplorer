@@ -19,6 +19,18 @@ describe('visible map failures',()=>{
   model.recovered({...tile('base',2),sourceDataType:'metadata'});expect(model.failures.size).toBe(1);
   model.retain(new Set(['imagery']));expect(model.failures.size).toBe(0);
  });
+ it('accepts MapLibre tile completion without a source-wide content change',()=>{
+  const model=new MapHealth();
+  for(const x of [1,2])model.fail({...tile('base',x),error:{status:503}});
+  const loaded={...tile('base',1).tile,state:'loaded'};
+  model.recovered({sourceId:'other',tile:loaded});
+  model.recovered({sourceId:'base',tile:{...loaded,state:'loading'}});
+  model.recovered({sourceId:'base',tile:{...loaded,state:'errored'}});
+  model.recovered({sourceId:'base',tile:{...loaded,aborted:true}});
+  expect(model.failures.size).toBe(2);
+  model.recovered({sourceId:'base',tile:loaded});
+  expect([...model.failures.keys()]).toEqual(['base:10/2/3']);
+ });
  it('keeps authentication failure distinct and bounds diagnostic memory',()=>{
   expect(mapFailure({...tile('base',1),error:{status:403}})?.kind).toBe('auth');const model=new MapHealth();
   for(let x=0;x<1000;x++)model.fail({...tile('base',x),error:{status:503}});expect(model.failures.size).toBe(64);
@@ -90,5 +102,31 @@ it('keeps a failed tile out of the draw list while it reloads, and leaves the he
   installMapHealth(map as never,key=>key);
   handlers.get('error')!({sourceId:'overlay',tile:{tileID:{canonical:{z:1,x:0,y:0}}},error:{status:503}} as never);vi.advanceTimersByTime(3700);
   expect(reloaded).toEqual([['f','loading','loading']]);expect(healthy.state).toBe('loaded');expect(wholeSource).toBe(0);
+ }finally{vi.useRealTimers();}
+});
+
+it('retires zoomed-away tiles even inside the new bounds and resets the retry delay',()=>{
+ vi.useFakeTimers();try{
+  const handlers=new Map<string,(event:never)=>void>();let notice:{hidden:boolean};
+  const element=()=>({hidden:false,setAttribute(){},append(){},addEventListener(){},removeEventListener(){},remove(){}});
+  const tile={state:'errored',tileID:{canonical:{z:12,x:1944,y:1560}}};
+  const tiles=new Map([['first',tile]]);
+  const retry=vi.fn();
+  const map={style:{tileManagers:{base:{_inViewTiles:{getAllIds:()=>[...tiles.keys()],getTileById:(id:string)=>tiles.get(id)},_reloadTile:retry}}},
+   getContainer:()=>({ownerDocument:{createElement:element},append(child:typeof notice){notice=child;}}),
+   getZoom:()=>3,getBounds:()=>({getWest:()=>-65,getEast:()=>35,getSouth:()=>4,getNorth:()=>63}),
+   getSource:()=>({tiles:['base']}),getStyle:()=>({layers:[{source:'base'}]}),
+   on:(name:string,handler:(event:never)=>void)=>handlers.set(name,handler),off(){}};
+  const release=installMapHealth(map as never,key=>key);
+  const fail=()=>{tile.state='errored';handlers.get('error')!({sourceId:'base',tile,error:{status:503}} as never);vi.advanceTimersByTime(700);};
+  fail();vi.advanceTimersByTime(3000);expect(retry).toHaveBeenCalledTimes(1);
+  fail();tiles.clear();handlers.get('moveend')!(undefined as never);
+  expect(vi.getTimerCount()).toBe(0);
+  expect(notice!.hidden).toBe(true);
+  tiles.set('second',tile);fail();vi.advanceTimersByTime(3000);
+  expect(retry).toHaveBeenCalledTimes(2);
+  fail();tile.state='loaded';handlers.get('sourcedata')!({sourceId:'base',tile} as never);
+  vi.advanceTimersByTime(700);expect(vi.getTimerCount()).toBe(0);
+  release();
  }finally{vi.useRealTimers();}
 });

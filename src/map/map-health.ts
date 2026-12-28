@@ -1,7 +1,7 @@
 import type {Map as LibreMap} from 'maplibre-gl';
-import {reloadFailedTiles} from './tile-reload.js';
+import {inViewTileKeys,reloadFailedTiles} from './tile-reload.js';
 type Failure={source:string;tile:string;kind:'auth'|'temporary'|'invalid'};
-type ResourceEvent={sourceId?:string;sourceDataType?:string;tile?:{tileID?:{canonical?:{z:number;x:number;y:number}}};error?:unknown};
+type ResourceEvent={sourceId?:string;sourceDataType?:string;tile?:{state?:string;aborted?:boolean;tileID?:{canonical?:{z:number;x:number;y:number}}};error?:unknown};
 export type HealthViewport={west:number;south:number;east:number;north:number};
 export function tileInViewport(tile:string,bounds:HealthViewport):boolean{
   if(tile==='source')return true;
@@ -24,17 +24,31 @@ export function mapFailure(event:ResourceEvent):Failure|undefined {
   return {source:event.sourceId,tile:tile?`${tile.z}/${tile.x}/${tile.y}`:'source',
     kind:status===401||status===403||error.kind==='AUTH'?'auth':error.kind==='DECODE'?'invalid':'temporary'};
 }
-/** Per-source/tile failures disappear only on recovery, removal or an explicit retry.
+/** A retry only clears the failure after recovery or removal from the view.
  * Raw URLs and provider errors never enter the interface. */
 export class MapHealth {
   readonly failures=new Map<string,Failure>();
   fail(event:ResourceEvent){const failure=mapFailure(event);if(!failure)return;const key=failure.source+':'+failure.tile;if(this.failures.size<64||this.failures.has(key))this.failures.set(key,failure);}
-  recovered(event:ResourceEvent){if(!event.sourceId||event.sourceDataType!=='content')return;const tile=event.tile?.tileID?.canonical;
-    if(tile)this.failures.delete(`${event.sourceId}:${tile.z}/${tile.x}/${tile.y}`);
-    this.failures.delete(event.sourceId+':source');
+  recovered(event:ResourceEvent){
+    const {sourceId,sourceDataType,tile}=event;
+    if(!sourceId||tile?.aborted)return;
+    const id=tile?.tileID?.canonical;
+    // MapLibre 5 sends successful tile loads as sourcedata with tile.state
+    // "loaded" and no sourceDataType. Source content events are separate.
+    if(id){
+      if(tile?.state==='loaded'||(tile?.state===undefined&&sourceDataType==='content'))
+        this.failures.delete(`${sourceId}:${id.z}/${id.x}/${id.y}`);
+    }else if(sourceDataType==='content')this.failures.delete(sourceId+':source');
   }
-  retain(sources:ReadonlySet<string>,bounds?:HealthViewport){for(const [key,failure] of this.failures)
-    if(!sources.has(failure.source)||bounds&&!tileInViewport(failure.tile,bounds))this.failures.delete(key);}
+  retain(sources:ReadonlySet<string>,bounds?:HealthViewport,tiles?:(source:string)=>ReadonlySet<string>|undefined){
+    const live=new Map<string,ReadonlySet<string>|undefined>();
+    for(const [key,{source,tile}] of this.failures){
+      if(!sources.has(source)||bounds&&!tileInViewport(tile,bounds)){this.failures.delete(key);continue;}
+      if(tile==='source'||!tiles)continue;
+      if(!live.has(source))live.set(source,tiles(source));
+      if(live.get(source)?.has(tile)===false)this.failures.delete(key);
+    }
+  }
 }
 // A slow imagery provider usually recovers by itself: try again quietly for about two minutes before saying anything.
 const AUTOMATIC_RETRY_SECONDS=[3,8,15,30,60],SHOWN_RETRY_SECONDS=60;
@@ -54,21 +68,37 @@ export function installMapHealth(map:LibreMap,t:(key:string)=>string){
   let automaticRetries=0,retryTimer:ReturnType<typeof setTimeout>|undefined;
   const readVisibleSources=()=>new Set((map.getStyle()?.layers??[]).filter(layer=>layer.layout?.visibility!=='none'&&'source' in layer&&map.getZoom()>=(layer.minzoom??0)&&map.getZoom()<(layer.maxzoom??25)).map(layer=>('source' in layer?layer.source:'') as string));
   const visibleSources=()=>{const zoom=map.getZoom();if(visible?.zoom!==zoom)visible={zoom,sources:readVisibleSources()};return visible.sources;};
-  const render=()=>{if(!model.failures.size&&notice.hidden)return;const b=map.getBounds();model.retain(visibleSources(),{west:b.getWest(),east:b.getEast(),south:b.getSouth(),north:b.getNorth()});
-    const hidden=!model.failures.size,auth=[...model.failures.values()].some(f=>f.kind==='auth');
+  const render=()=>{
+    if(!model.failures.size&&notice.hidden&&!retryTimer&&!automaticRetries&&!failedSources.size)return;
+    if(model.failures.size){
+      const b=map.getBounds();
+      model.retain(visibleSources(),{west:b.getWest(),east:b.getEast(),south:b.getSouth(),north:b.getNorth()},id=>inViewTileKeys(map,id));
+    }
+    if(!model.failures.size){
+      automaticRetries=0;clearTimeout(retryTimer);retryTimer=undefined;
+      failedSources.clear();notice.hidden=true;return;
+    }
+    const auth=[...model.failures.values()].some(f=>f.kind==='auth');
     if(auth){clearTimeout(retryTimer);retryTimer=undefined;}
-    if(hidden){automaticRetries=0;clearTimeout(retryTimer);retryTimer=undefined;}
-    else if(!auth&&automaticRetries<AUTOMATIC_RETRY_SECONDS.length){
+    else if(automaticRetries<AUTOMATIC_RETRY_SECONDS.length){
       if(!retryTimer)retryTimer=setTimeout(()=>{retryTimer=undefined;automaticRetries++;reload();},AUTOMATIC_RETRY_SECONDS[automaticRetries]!*1000);
       if(!notice.hidden)notice.hidden=true;return;
     }
-    else if(!auth&&!retryTimer)retryTimer=setTimeout(()=>{retryTimer=undefined;reload();},SHOWN_RETRY_SECONDS*1000);
-    if(notice.hidden!==hidden)notice.hidden=hidden;
+    else if(!retryTimer)retryTimer=setTimeout(()=>{retryTimer=undefined;reload();},SHOWN_RETRY_SECONDS*1000);
+    if(notice.hidden)notice.hidden=false;
     const message=t(healthMessage([...model.failures.values()]));
     if(label.textContent!==message)label.textContent=message;if(retry.hidden!==auth)retry.hidden=auth;};
   let timer:ReturnType<typeof setTimeout>|undefined;
   const failed=(event:ResourceEvent)=>{model.fail(event);if(event.sourceId&&mapFailure(event))failedSources.set(event.sourceId,sourceKey(event.sourceId));clearTimeout(timer);timer=setTimeout(render,700);};
-  const recovered=(event:ResourceEvent)=>{const before=model.failures.size;if(!before)return;model.recovered(event);if(model.failures.size!==before){clearTimeout(timer);timer=setTimeout(render,700);}};
+  const recovered=(event:ResourceEvent)=>{
+    const before=model.failures.size;
+    if(!before)return;
+    model.recovered(event);
+    if(model.failures.size===before)return;
+    clearTimeout(timer);
+    if(model.failures.size)timer=setTimeout(render,700);
+    else render();
+  };
   const styleChanged=()=>{visible=undefined;
     // A replacement style can reuse a source ID with entirely different tiles.
     // Its health must not inherit a failure from the previous tile generation.
@@ -95,6 +125,6 @@ export function installMapHealth(map:LibreMap,t:(key:string)=>string){
       if(source?.url&&source.setUrl)source.setUrl(source.url);else if(source?.tiles&&source.setTiles)source.setTiles([...source.tiles]);
     }
   };
-  retry.addEventListener('click',reload);map.on('error',failed);map.on('sourcedata',recovered);map.on('styledata',styleChanged);map.on('moveend',render);
-  return()=>{clearTimeout(timer);clearTimeout(retryTimer);retry.removeEventListener('click',reload);map.off('error',failed);map.off('sourcedata',recovered);map.off('styledata',styleChanged);map.off('moveend',render);notice.remove();};
+  retry.addEventListener('click',reload);map.on('error',failed);map.on('sourcedata',recovered);map.on('styledata',styleChanged);map.on('moveend',render);map.on('idle',render);
+  return()=>{clearTimeout(timer);clearTimeout(retryTimer);retry.removeEventListener('click',reload);map.off('error',failed);map.off('sourcedata',recovered);map.off('styledata',styleChanged);map.off('moveend',render);map.off('idle',render);notice.remove();};
 }

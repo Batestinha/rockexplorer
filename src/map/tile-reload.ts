@@ -10,6 +10,30 @@ type TileManager={
   _reloadTile?:(id:string,state:string)=>unknown;
 };
 
+function tileManager(map:LibreMap,sourceId:string){
+  const style=(map as unknown as {style?:{tileManagers?:Record<string,TileManager>;sourceCaches?:Record<string,TileManager>}}).style;
+  return style?.tileManagers?.[sourceId]??style?.sourceCaches?.[sourceId];
+}
+function inView(manager:TileManager):[string,TileLike|undefined][]|undefined{
+  const view=manager._inViewTiles;
+  if(view)return view.getAllIds().map(id=>[id,view.getTileById(id)]);
+  return manager._tiles&&Object.entries(manager._tiles);
+}
+
+/** A zoomed-out viewport can still cover an old tile's bounds long after the
+ * renderer discarded it. Keep overscaled and fallback tiles by canonical ID.
+ * Unknown renderer internals leave the geographic bounds check in charge. */
+export function inViewTileKeys(map:LibreMap,sourceId:string):Set<string>|undefined{
+  const manager=tileManager(map,sourceId),entries=manager&&inView(manager);
+  if(!entries)return;
+  const keys=new Set<string>();
+  for(const [,tile] of entries){
+    const id=tile?.tileID?.canonical;
+    if(id)keys.add(`${id.z}/${id.x}/${id.y}`);
+  }
+  return keys;
+}
+
 /** Reload only a source's failed tiles, and keep each out of the draw list until its pixels arrive.
  *
  * Reloading a whole source (setTiles/setUrl) leaves the healthy tiles alone but turns every errored
@@ -20,12 +44,10 @@ type TileManager={
  * marked "loading" first stays loading (MapLibre never turns a loading tile into a reloading one),
  * so it is drawn only once it has loaded. Returns how many tiles were reloaded. */
 export function reloadFailedTiles(map:LibreMap,sourceId:string,only?:readonly TileCoordinate[]):number{
-  const style=(map as unknown as {style?:{tileManagers?:Record<string,TileManager>;sourceCaches?:Record<string,TileManager>}}).style;
-  const manager=style?.tileManagers?.[sourceId]??style?.sourceCaches?.[sourceId];
+  const manager=tileManager(map,sourceId);
   const reloadTile=manager?._reloadTile;
   if(!manager||typeof reloadTile!=='function')return 0;
-  const view=manager._inViewTiles;
-  const entries:[string,TileLike|undefined][]=view?view.getAllIds().map(id=>[id,view.getTileById(id)]):Object.entries(manager._tiles??{});
+  const entries=inView(manager)??[];
   let reloaded=0;
   for(const [id,tile] of entries){
     if(tile?.state!=='errored')continue;
