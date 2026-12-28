@@ -398,3 +398,15 @@
 .rx-tree .rx-opening { margin:0 }
 .rx-tree .rx-opening h3 { margin-left:20px; padding:10px 12px 0; color:var(--ui-dim-fg); font-size:var(--ui-text-caption) }
 .rx-scroll > .rx-attribution { max-width:62rem; margin:4px auto 10px }
+
+/* The bundled Twemoji subset also supports Windows browsers without flag glyphs. */
+@font-face {
+  font-family: "Twemoji Country Flags";
+  src: url("/assets/twemoji-country-flags-0.1.10.woff2") format("woff2");
+  font-display: swap;
+  unicode-range: U+1F1E6-1F1FF;
+}
+.rx-flag {
+  display:grid; place-items:center; flex:none; width:38px; height:38px;
+  font:28px/1 "Twemoji Country Flags","Apple Color Emoji","Noto Color Emoji",sans-serif;
+}

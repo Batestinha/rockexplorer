@@ -41,3 +41,24 @@ test('a changing root snapshot or empty continuation never yields misleading cou
     }),/changed during paging/)
   }
 })
+
+import {guideRegions} from '../src/guide-regions.ts'
+import {countryFlag} from '../src/geography.ts'
+
+test('guide coverage follows the region identity, never an ambiguous name or a replacement for a real point',()=>{
+  const region={...place('32916c30-6f8d-57f5-be92-28aed476c16c',25),geometry:null}
+  const other={...region,id:'other'}
+  const before=structuredClone(region)
+  const resolved=guideRegions([region,other])
+  assert.deepEqual([...resolved],[[region.id,{country:'country:PT',region:'region:nuts:PT19'}]])
+  assert.deepEqual(region,before)
+  assert.equal(guideRegions([{...region,kind:'AREA'}]).size,0)
+  assert.equal(guideRegions([{...region,geometry:{type:'Point',coordinates:[-9,38]}}]).size,0)
+})
+
+test('only two-letter country identifiers get national flags',()=>{
+  assert.equal(countryFlag('country:PT'),'🇵🇹')
+  assert.equal(countryFlag('country:ES'),'🇪🇸')
+  assert.equal(countryFlag('country:JP'),'🇯🇵')
+  for(const id of ['unknown','region:nuts:PT15','country:PT/unknown','country:123'])assert.equal(countryFlag(id),null)
+})

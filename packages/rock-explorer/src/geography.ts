@@ -60,3 +60,10 @@ export function groupPlaces(items:Item[], locations:ReadonlyMap<string,Administr
   for (const country of countries) country.children.sort(order)
   return countries.sort(order)
 }
+
+/** ISO 3166 alpha-2 to a pair of regional indicator characters. */
+export function countryFlag(id:string) {
+  const code = /^country:([A-Z]{2})$/.exec(id)?.[1]
+  if (!code) return null
+  return String.fromCodePoint(...Array.from(code, letter=>0x1f1e6 + letter.charCodeAt(0) - 65))
+}

@@ -4,9 +4,10 @@ import { ChevronRight, Globe2, Map as MapIcon, MapPinOff, MapPinned } from 'luci
 import type { Context } from '@rock/contract'
 import { Row, entryName } from './entries'
 import { useRead, placement, type Item, type PageData } from './records'
-import { locateAdministrativeAreas, ADMINISTRATIVE_ATTRIBUTION, type AdministrativeAssignment } from '@topomare/rockexplorer/map/administrative-areas'
+import { resolveAdministrativeAreas, locateAdministrativeAreas, ADMINISTRATIVE_ATTRIBUTION, type AdministrativeAssignment } from '@topomare/rockexplorer/map/administrative-areas'
 import { openingGroup, OPENING_GROUPS, type OpeningGroup } from '@topomare/rockexplorer/climbing/explorer-browse'
-import { groupPlaces, type AreaBranch } from './geography'
+import { guideRegions } from './guide-regions'
+import { countryFlag, groupPlaces, type AreaBranch } from './geography'
 import { browsePath } from './visibility'
 
 export type Branches = { scope: string; openCountries:boolean; geography: Map<string,boolean>; expanded: Map<string,boolean>; automatic: boolean }
@@ -33,9 +34,16 @@ function useGeography(page:PageData, language:string) {
   useEffect(() => {
     const points = new Map(page.items.flatMap(row => row.geometry?.type==='Point' ?
       [[row.id,row.geometry.coordinates] as const] : []))
+    const guides = guideRegions(page.items)
     let active = true
-    const lookup = points.size ? locateAdministrativeAreas(points,language) : Promise.resolve(new Map<string,AdministrativeAssignment>())
-    lookup.then(locations => {
+    const lookup = async () => {
+      const [located,assigned] = await Promise.all([
+        points.size ? locateAdministrativeAreas(points,language) : [],
+        guides.size ? resolveAdministrativeAreas(guides,language) : []
+      ])
+      return new Map<string,AdministrativeAssignment>([...located,...assigned])
+    }
+    lookup().then(locations => {
       if (active) setResult({page,language,locations})
     }, () => {
       // Country boundary chunks may not have been cached before going offline.
@@ -74,12 +82,14 @@ export function GeographicTree({page,...props}:Props & {page:PageData}) {
       const expanded = state.geography.get(key) ?? state.openCountries
       const name = group.name ?? (subdivision ? t('Subdivision unknown','Subdivisão desconhecida') : t('Country unknown','País desconhecido'))
       const label = subdivision ? t('Subdivision','Subdivisão') : t('Country','País')
+      const flag = subdivision ? null : countryFlag(key)
       const Icon = !group.name ? MapPinOff : subdivision ? MapIcon : Globe2
       return <li key={key}>
         <button type="button" className="rx-node rx-row rx-geography" data-level={subdivision?'subdivision':'country'}
           aria-expanded={expanded} onClick={()=>setState({...state,geography:new Map(state.geography).set(key,!expanded)})}>
           <ChevronRight className="rx-direction" size={17} aria-hidden />
-          <span className="rx-icon"><Icon aria-hidden /></span>
+          {flag ? <span className="rx-flag" aria-hidden="true">{flag}</span> :
+            <span className="rx-icon"><Icon aria-hidden /></span>}
           <span className="rx-entry"><strong>{name}</strong><small>{label}</small></span>
           {group.matches>0 && <span className="rx-count">{countLabel(props,group.matches)}</span>}
         </button>
