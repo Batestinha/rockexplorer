@@ -135,7 +135,7 @@ export async function sectorOutlines(db:Pick<PoolClient,'query'>,records:readonl
     // Physical positions stay as delivered. Source container preparation is
     // provenance, not an exemption from deriving geometry from its children.
     if(record.rock)return record;
-    const shape=record.stage==='ARCHIVED'?editor.get(record.id):wantPending?pending.get(record.id)??active.get(record.id):active.get(record.id)??editor.get(record.id);
+    const shape=record.stage==='ARCHIVED'?editor.get(record.id):(wantPending?pending.get(record.id):undefined)??active.get(record.id)??editor.get(record.id);
     if(isContainerKind(record.kind)){
       // Source measurements describe the retained pin, not the current child
       // envelope. An empty container is unlocated, never a precise null point.

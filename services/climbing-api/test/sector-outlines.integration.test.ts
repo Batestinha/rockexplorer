@@ -350,7 +350,7 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
     expect(size).toBeLessThan(60*30+Math.PI*15*15+500);
     expect(await covers(sector.spatial.footprint,point(20+dx(430),y+dy(400)))).toBe(true);
   });
-  it('keeps a sketch-only sector as its sketch draws it and pulls in only a far outlier',async()=>{
+  it('bounds the sketch-only outline without moving a distant estimate',async()=>{
     const area=await create(record('AREA',region)),y=49,own=await imported(area);
     const dx=(metres:number)=>metres/(111_320*Math.cos(y*Math.PI/180)),dy=(metres:number)=>metres/110_540;
     const sketch=(x:number,yy:number)=>{const b=record('BOULDER',own);
@@ -361,9 +361,11 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
     const far=sketch(-1.5+dx(3000),y);await create(far);
     const sector=await store.record(own,scopes);
     for(const b of core){const shown=await store.record(b.id,scopes);expect(shown.spatial.point).toEqual(b.spatial.point);}
-    const pulled=(await store.record(far.id,scopes)).spatial.point!;
-    expect(pulled.coordinates[0]).toBeGreaterThan(-1.5+dx(180));expect(pulled.coordinates[0]).toBeLessThan(-1.5+dx(400));
-    expect(await covers(sector.spatial.footprint,pulled)).toBe(true);
+    const shown=(await store.record(far.id,scopes)).spatial;
+    expect(shown.point).toEqual(far.spatial.point);
+    expect(shown.precision).toBe('SKETCH');
+    expect(await covers(sector.spatial.footprint,shown.point)).toBe(false);
+    for(const b of core)expect(await covers(sector.spatial.footprint,b.spatial.point)).toBe(true);
     // Drawn round the sketch's own spread like any sector, not squashed into a 60 m circle.
     expect(await squareMetres(sector.spatial.footprint)).toBeGreaterThan(180*60);
   });
