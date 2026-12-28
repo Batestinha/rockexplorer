@@ -44,6 +44,26 @@ export interface AreaBranch {
   children:AreaBranch[]
 }
 
+// Countries open by fit, with at least one full zoom level for subdivisions.
+// Every subdivision opens together, independent of the screen and active filters.
+export const SUBDIVISION_OPEN_ZOOM=8
+export const LAST_COUNTRY_OPEN_ZOOM=SUBDIVISION_OPEN_ZOOM-1
+export type GeographicPin={branch:AreaBranch;zoom:number}
+
+export function geographicPins(groups:AreaBranch[],zoom:number,countryFit:(area:AdministrativeAreaRef)=>number) {
+  const pins:GeographicPin[]=[]
+  if(zoom>=SUBDIVISION_OPEN_ZOOM)return pins
+  for(const country of groups){
+    if(!country.area)continue
+    const children=country.children.filter(child=>child.area)
+    // Keep a country with no known subdivision reachable until the detail view.
+    const start=children.length?Math.min(countryFit(country.area),LAST_COUNTRY_OPEN_ZOOM):SUBDIVISION_OPEN_ZOOM
+    if(zoom<start)pins.push({branch:country,zoom:start})
+    else for(const child of children)pins.push({branch:child,zoom:SUBDIVISION_OPEN_ZOOM})
+  }
+  return pins
+}
+
 // The geographic levels belong to navigation only. A climbing region stays
 // intact, even when its children extend across a boundary.
 export function groupPlaces(items:Item[], locations:ReadonlyMap<string,AdministrativeAssignment>, language:string,

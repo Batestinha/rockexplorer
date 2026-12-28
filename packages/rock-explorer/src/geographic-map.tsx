@@ -3,69 +3,54 @@ import {List} from 'lucide-react'
 import type {Map as LibreMap} from 'maplibre-gl'
 import type {Context} from '@rock/contract'
 import {GeographicSymbol} from '@topomare/rockexplorer/GeographicSymbol'
-import {administrativeOpening} from '@topomare/rockexplorer/map/marker-collapse'
-import {containerBoundsCenter} from '@topomare/rockexplorer/map/container-zoom'
+import {containerBoundsCenter,containerZoomSteps} from '@topomare/rockexplorer/map/container-zoom'
 import {mapContainerScreen} from '@topomare/rockexplorer/map/selection-camera'
 import {compactCount} from '@topomare/rockexplorer/map/group-artwork'
-import {countryFlag,readRoots,type AreaBranch,type GeoTarget} from './geography'
+import {countryFlag,geographicPins,readRoots,SUBDIVISION_OPEN_ZOOM,type GeographicPin,type GeoTarget} from './geography'
 import {breakdown,useGeographicIndex,type useSearchAreas,type Visibility} from './geographic-index'
 import {browsePath} from './visibility'
 import {useRead,type PageData} from './records'
 import {listing} from './results'
 
-type Pin={branch:AreaBranch;zoom:number}
-function collapse(groups:AreaBranch[],map:LibreMap,zoom:number) {
-  const opening=administrativeOpening(groups.flatMap(c=>c.area?c.children.map(r=>({country:c.area!,region:r.area})):[]),zoom,new Set(),mapContainerScreen(map))
-  const pins:Pin[]=[],places=new Set<string>(),areas=new Set<string>(),closed=new Set<string>()
-  const hide=(branch:AreaBranch)=>{
-    closed.add(branch.id)
-    for(const entry of branch.items)places.add(entry.id)
-    for(const area of branch.areas)areas.add(area.id)
-    branch.children.forEach(hide)
-  }
-  for(const country of groups){
-    if(!country.area)continue
-    const start=opening.opensAt(country.area)
-    if(zoom<start){
-      pins.push({branch:country,zoom:start})
-      hide(country)
-      continue
-    }
-    for(const region of country.children){
-      if(!region.area)continue
-      // Even if a country and its only subdivision fit at the same scale, leave room for both steps.
-      const next=Math.max(start+.75,opening.opensAt(region.area))
-      if(zoom<next){
-        pins.push({branch:region,zoom:next})
-        hide(region)
-      }
-    }
-  }
-  return {pins,places,areas,closed}
-}
 export function useGeographicMap(ctx:Context,map:LibreMap|undefined,enabled:boolean,query:string,
   visibility:Visibility,search:ReturnType<typeof useSearchAreas>){
   const [camera,set]=useState<{map:LibreMap;zoom:number}>()
   useEffect(()=>{
     if(!map||!enabled)return
     const read=()=>set({map,zoom:Number(map.getZoom().toFixed(5))})
+    let detail=map.getZoom()>=SUBDIVISION_OPEN_ZOOM
+    const crossing=()=>{
+      const next=map.getZoom()>=SUBDIVISION_OPEN_ZOOM
+      if(next!==detail){detail=next;read()}
+    }
     read()
+    map.on('zoom',crossing)
     map.on('zoomend',read);map.on('rotateend',read);map.on('resize',read)
-    return ()=>{map.off('zoomend',read).off('rotateend',read).off('resize',read)}
+    return ()=>{map.off('zoom',crossing).off('zoomend',read).off('rotateend',read).off('resize',read)}
   },[map,enabled])
   const params=new URLSearchParams(query)
   const {request,geographic}=listing(new URLSearchParams(),params)
-  const active=enabled&&geographic&&!!camera&&camera.map===map&&camera.zoom<13
+  const active=enabled&&geographic&&!!map&&(camera?.map===map?camera.zoom:map.getZoom())<SUBDIVISION_OPEN_ZOOM
   const page=useRead<PageData>(ctx,active?browsePath('items',request,ctx.access):null,{load:readRoots,acrossRefresh:true})
   const index=useGeographicIndex(ctx,active?page.data:undefined,query,visibility,search)
   const {groups,pending,failed,partial}=index
-  const overview=useMemo(()=>active&&groups&&map&&camera&&!pending&&!failed&&!partial?collapse(groups,map,camera.zoom):undefined,
-    [active,groups,map,camera,pending,failed,partial])
-  return {overview,unavailable:active&&(page.failed||failed||partial)}
+  const unavailable=active&&!!(page.failed||failed||partial)
+  const pins=useMemo(()=>{
+    if(!active||!groups||!map||camera?.map!==map||pending||unavailable)return []
+    const screen=mapContainerScreen(map)
+    return geographicPins(groups,camera.zoom,area=>{
+      const [w,s,e,n]=area.openBounds
+      return containerZoomSteps([[w,s],[e,n]],screen)?.open??0
+    })
+  },[active,groups,map,camera,pending,unavailable])
+  // One switch for every marker source, including while the authorized outline loads.
+  // If the summary fails or nothing has a geographic parent, retain the detail view.
+  const overview=active&&!unavailable&&(!groups||pending||pins.length>0)
+  return {pins,overview,unavailable}
 }
 
 // Lay out only nearby labels, largest first. Reproject on movement without rerendering the catalogue.
-export function GeographicPins({map,pins,ctx,browse}:{map:LibreMap;pins:Pin[];ctx:Context;browse:(target:GeoTarget)=>void}){
+export function GeographicPins({map,pins,ctx,browse}:{map:LibreMap;pins:GeographicPin[];ctx:Context;browse:(target:GeoTarget)=>void}){
   const host=useRef<HTMLDivElement>(null)
   const ordered=useMemo(()=>[...pins].sort((a,b)=>b.branch.total-a.branch.total||a.branch.id.localeCompare(b.branch.id)),[pins])
   useEffect(()=>{

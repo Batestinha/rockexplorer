@@ -1,6 +1,6 @@
 const {test}=process.env.VITEST ? await import('vitest') : await import('node:test')
 import assert from 'node:assert/strict'
-import {groupPlaces,readRoots} from '../src/geography.ts'
+import {geographicPins,groupPlaces,readRoots} from '../src/geography.ts'
 
 const place=(id,matches)=>({id,kind:'REGION',name:'Centro',details:{matches}})
 const located=(country,region)=>({
@@ -76,4 +76,26 @@ test('mixed parents count top-level records once and preserve the separate climb
   assert.equal(leaf.areas.length,1)
   assert.equal(groups.find(g=>g.id==='unknown').areas[0].id,'ocean')
   assert.equal(groups.find(g=>g.id==='country:ES').total,2)
+})
+
+test('neighbouring subdivisions open and close together even when their extents differ',()=>{
+  const locations=new Map([['lisbon',located('PT','Lisbon')],['south',located('PT','Alentejo')],
+    ['area:shared',located('PT','Setubal')],['shared',located('PT','Setubal')],['leads:0',located('PT','Setubal')]])
+  const groups=groupPlaces([place('lisbon',16),place('south',3),{...place('shared',0),kind:'SEARCH_AREA'}],
+    locations,'en',[{id:'shared'}],[{count:28}])
+  for(const fit of [5,6.25,10]){
+    const pins=zoom=>geographicPins(groups,zoom,()=>fit)
+    const [country]=pins(3)
+    assert.equal(country.branch.total,31)
+    assert.equal(country.zoom,Math.min(fit,7))
+    for(const z of [country.zoom,7.5,7.999,8,10,7.5]){
+      const current=pins(z)
+      if(z>=8)assert.equal(current.length,0)
+      else{
+        assert.deepEqual(current.map(p=>p.branch.id).sort(),['region:Alentejo','region:Lisbon','region:Setubal'])
+        assert.ok(current.every(pin=>pin.zoom===8))
+        assert.equal(current.reduce((n,p)=>n+p.branch.total,0),31)
+      }
+    }
+  }
 })

@@ -18,8 +18,6 @@ import { discoveryNodes, type DiscoveryNode, type DiscoveryItem } from '@topomar
 import { compactCount, groupImageFactory, discoveryGroupImageId } from '@topomare/rockexplorer/map/group-artwork'
 import { containerCamera, type ContainerScreen } from '@topomare/rockexplorer/map/container-zoom'
 import { mapContainerScreen } from '@topomare/rockexplorer/map/selection-camera'
-import { useAdministrativePlaces } from '@topomare/rockexplorer/map/administrative-places'
-import type { AdministrativeAssignment } from '@topomare/rockexplorer/map/administrative-areas'
 import { groupIconSize, markerIconSize, markerScale } from '@topomare/rockexplorer/map/place-layers'
 import { markers, mapMarkerImageId, markerImage } from '@topomare/rockexplorer/map/presentation-registry'
 import { useRead } from './records'
@@ -192,8 +190,7 @@ function addLayers(map: LibreMap) {
     paint: { 'circle-radius': markerScale(23 / 44, 17 / 36), 'circle-color': '#102a43', 'circle-opacity': ['case', flag('selected'), 0.9, 0] } })
   map.addLayer({ id: 'rx-search-area-symbol', type: 'symbol', source: AREAS,
     layout: { 'icon-image': ['get', 'image'], 'icon-size': markerIconSize, 'icon-offset': ['get','offset'], ...upright, 'symbol-sort-key': ['case', flag('selected'), 1, 0] } })
-  // Search areas whose markers would overlap stand as one lens with their count; far out, one per country or region,
-  // beside that area's places.
+  // Overlapping search areas share a lens and count once the geographic overview opens.
   map.addLayer({ id: 'rx-search-area-group', type: 'symbol', source: AREA_GROUPS,
     layout: { 'icon-image': ['get', 'image'], 'icon-size': groupIconSize, 'icon-offset': ['get', 'offset'], ...upright } })
   map.addLayer({ id: 'rx-search-area-label', type: 'symbol', source: AREAS, minzoom:13,
@@ -228,11 +225,8 @@ export function explorationFeatures(areas: readonly SearchArea[], leads: readonl
       geometry: lead.geometry as { type: 'Polygon'; coordinates: number[][][] }, properties: leadProperties(lead) })))
   }
 }
-/** The search-area markers as they stand at one zoom. Markers that would overlap join one counted group, by the rule
- * every marker on the shared map groups by (marker-collapse discoveryNodes): each family with itself only, far out one
- * per country or region, and parting at the zoom where the members no longer touch. The open area always stands alone. */
-export function searchAreaMarkers(areas: readonly SearchArea[], selected: string | null, zoom: number, screen?: ContainerScreen,
-  assignments: ReadonlyMap<string, AdministrativeAssignment> = new Map()) {
+/** Cluster nearby search areas at detail zooms. The open area always stands alone. */
+export function searchAreaMarkers(areas: readonly SearchArea[], selected: string | null, zoom: number, screen?: ContainerScreen) {
   const byId = new Map(areas.map(area => [area.id, area]))
   const single = (area: SearchArea, at: [number, number]) => ({ type: 'Feature' as const, geometry: { type: 'Point' as const, coordinates: at },
     properties: { offset:[0,0], id: area.id, name: area.name, target:area.target, busted: area.state === 'BUSTED', selected: area.id === selected,
@@ -242,7 +236,7 @@ export function searchAreaMarkers(areas: readonly SearchArea[], selected: string
     const at = anchor(area)
     if (!at) continue
     if (area.id === selected) singles.push(single(area, at))
-    else items.push({ key: area.id, family: 'SEARCH_AREA', point: at, weight: 1, administrative: assignments.get(area.id) })
+    else items.push({ key: area.id, family: 'SEARCH_AREA', point: at, weight: 1 })
   }
   const groups = []
   for (const node of discoveryNodes(items, zoom, { screen })) {
@@ -369,7 +363,7 @@ function useDatasetCoverage(ctx: Context, wanted: boolean, box: string) {
 /** Search areas and leads in view, drawn over the shared map. Busted ones come only when their own switch is on. */
 export function ExplorationLayers({ ctx, map, active, box, selected, lead, searchAreas, overview }: {
   searchAreas:SearchArea[]
-  overview:{areas:ReadonlySet<string>;closed:ReadonlySet<string>}|undefined
+  overview:boolean
   ctx: Context; map: LibreMap | undefined; active: boolean; box: string
   /** The search area or lead whose tool is open. */
   selected: string | null
@@ -378,8 +372,8 @@ export function ExplorationLayers({ ctx, map, active, box, selected, lead, searc
   const settings = useExplorationSettings()
   const probe = useRef<HTMLSpanElement>(null)
   const shown = active && explores(ctx) && (settings.focus!=='explore'||!!selected)
-  const areas=useMemo(()=>searchAreas.filter(area=>!overview?.areas.has(area.id)),[searchAreas,overview])
-  const wantLeads = shown && settings.focus!=='explore' && wantsLeads(settings) && !!box
+  const areas=useMemo(()=>overview?[]:searchAreas,[searchAreas,overview])
+  const wantLeads = shown && !overview && settings.focus!=='explore' && wantsLeads(settings) && !!box
   const [west = '', south = '', east = '', north = ''] = box.split(',')
   const leadRead = useRead<{ leads: LeadSummary[]; nextCursor: string | null }>(ctx, wantLeads ? '/development/v1/rockdev/leads?' +
     leadQuery(settings, [west, south, east, north], { shapes: 'true', limit: '500' }) : null, { retainWhileLoading: 'leads', acrossRefresh: true })
@@ -388,25 +382,17 @@ export function ExplorationLayers({ ctx, map, active, box, selected, lead, searc
   const listed = !!selected && !!lead && (allLeads ?? []).some(item => item.id === selected && showsLead(settings, item))
   const openRead = useRead<{ lead: LeadSummary }>(ctx, shown && selected && lead && !listed ? '/development/v1/rockdev/leads/' + encodeURIComponent(selected) : null, { acrossRefresh: true })
   const opened = selected && lead && openRead.data?.lead.id === selected ? openRead.data.lead : undefined
-  const candidates = useMemo(() => {
+  const leads = useMemo(() => {
     const visible = wantLeads ? (allLeads ?? []).filter(item => showsLead(settings, item)) : []
     return opened && !visible.some(item => item.id === opened.id) ? [...visible, opened] : visible
   }, [allLeads, wantLeads, settings, opened])
-  const anchored=useMemo(()=>overview ? candidates.map(item=>({placeId:item.id,labelPoint:item.location})) :
-    areas.flatMap(area=>{const at=anchor(area);return at?[{placeId:area.id,labelPoint:{coordinates:at}}]:[]}),[areas,candidates,overview])
-  const located=useAdministrativePlaces(anchored,ctx.lang)
-  const assignments=useMemo(()=>new Map(located.flatMap(place=>place.administrative?[[place.placeId,place.administrative] as const]:[])),[located])
-  const leads=useMemo(()=>!overview?candidates:candidates.filter(row=>{
-    const at=assignments.get(row.id)
-    return !at||!overview.closed.has(at.country.id)&&!overview.closed.has(at.region?.id??'')
-  }),[overview,candidates,assignments])
   const groundRead = useRead<{ patches: { id: string; geometry: Shape }[]; limited: boolean }>(ctx, shown && settings.searched && box
     ? '/development/v1/rockdev/leads/searched?' + new URLSearchParams({ west, south, east, north }) : null, { retainWhileLoading: 'patches', acrossRefresh: true })
   // Search areas carry their own searched patches; a patch that covers all of its area has the area's shape.
   const searched = useMemo(() => !shown || !settings.searched ? [] : [
-    ...areas.flatMap(area => (area.searchedGround ?? []).flatMap(patch => { const shape = patch.whole ? area.footprint : patch.geometry; return shape ? [{ id: patch.id, shape }] : [] })),
+    ...searchAreas.flatMap(area => (area.searchedGround ?? []).flatMap(patch => { const shape = patch.whole ? area.footprint : patch.geometry; return shape ? [{ id: patch.id, shape }] : [] })),
     ...(groundRead.data?.patches ?? []).map(patch => ({ id: patch.id, shape: patch.geometry }))
-  ], [shown, settings.searched, areas, groundRead.data])
+  ], [shown, settings.searched, searchAreas, groundRead.data])
   const data = useDatasetCoverage(ctx, !!shown && settings.datasets, box)
   // Cells are small: they are read once the map is close enough for them to mean something.
   const close = !!map && map.getZoom() >= 10.5
@@ -431,7 +417,7 @@ export function ExplorationLayers({ ctx, map, active, box, selected, lead, searc
     membersByMap.set(map,records)
     let drawn = ''
     const markers = () => {
-      const made = searchAreaMarkers(shown ? areas : [], selected, map.getZoom(), mapContainerScreen(map), overview?undefined:assignments)
+      const made = searchAreaMarkers(shown ? areas : [], selected, map.getZoom(), mapContainerScreen(map))
       const found=leadMarkers(features.leads,map.getZoom(),mapContainerScreen(map))
       if(areas.length||leads.length)arrangeOverview(map,made,found)
       const signature = JSON.stringify([found.singles.features.map(f=>[f.properties.id,f.properties.image,f.properties.offset]),
@@ -472,7 +458,7 @@ export function ExplorationLayers({ ctx, map, active, box, selected, lead, searc
     map.on('styledata', later); map.on('zoom', regroup); map.on('moveend', regroup); map.on('resize', regroup)
     return () => { membersByMap.delete(map); map.off('sourcedata',placesChanged); map.off('styledata', later); map.off('zoom', regroup); map.off('moveend', regroup); map.off('resize', regroup)
       window.clearTimeout(pending); cancelAnimationFrame(frame) }
-  }, [map, shown, areas, leads, selected, searched, data, cells, assignments, overview])
+  }, [map, shown, areas, leads, selected, searched, data, cells])
   // A lead opened from the list, from Library or from another lead is brought into view once.
   const brought = useRef<string | null>(null)
   const target = selected && lead ? leads.find(item => item.id === selected) : undefined

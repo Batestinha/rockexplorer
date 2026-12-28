@@ -1,4 +1,4 @@
-import type {GeoTarget} from './geography'
+import {LAST_COUNTRY_OPEN_ZOOM,SUBDIVISION_OPEN_ZOOM,type GeoTarget} from './geography'
 import type { Visibility } from './geographic-index'
 import { closed } from './tree'
 import { extent } from './cartography'
@@ -117,7 +117,10 @@ export default function Explorer({ tool, visible=true, ...ctx }: Context & { vis
     if(!map||!frameArea||list)return
     const handle=requestAnimationFrame(()=>{
       map.resize()
-      map.fitBounds(frameArea.area.openBounds,{padding:24,duration:350})
+      const {level,openBounds,label}=frameArea.area
+      const fit=map.cameraForBounds(openBounds,{padding:24})
+      const zoom=level===1?Math.max(fit?.zoom??0,SUBDIVISION_OPEN_ZOOM):Math.min(fit?.zoom??LAST_COUNTRY_OPEN_ZOOM,LAST_COUNTRY_OPEN_ZOOM)
+      map.easeTo({center:fit?.center??label,zoom,bearing:0,duration:350})
       setFrameArea(undefined)
     })
     return ()=>cancelAnimationFrame(handle)

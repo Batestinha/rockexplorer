@@ -117,20 +117,14 @@ export default function ExplorerMap({ ctx, browseArea, onVisibility, query, sele
   const markers = useMemo(() => context.data ? withMatchedAncestors(matches, context.data.items) : matches,
     [matches, context.data])
   const areaRead=useSearchAreas(ctx,active&&(settings.focus!=='explore'||exploring?.kind==='area'))
-  const {overview,unavailable}=useGeographicMap(ctx,map,active&&!selected&&!exploring&&!ctx.params.has('selected'),query,appearance,areaRead)
+  const {overview,pins,unavailable}=useGeographicMap(ctx,map,active&&!selected&&!exploring&&!ctx.params.has('selected'),query,appearance,areaRead)
+  // The discovery layer owns the details and tap action for shared search areas.
   const visibleMarkers=useMemo(()=>{
-    if(!overview?.places.size)return markers
-    const parents=new Map(markers.map(item=>[item.id,item.parentId]))
-    return markers.filter(item=>{
-      if(item.path?.some(entry=>overview.places.has(entry.id)))return false
-      const seen=new Set<string>()
-      for(let id:string|null|undefined=item.id;id&&!seen.has(id);id=parents.get(id)){
-        if(overview.places.has(id))return false
-        seen.add(id)
-      }
-      return true
-    })
-  },[markers,overview])
+    if(overview||discoveryOnly)return empty as ExplorerItemV1[]
+    if(!areaRead.areas.length)return markers
+    const searchIds=new Set(areaRead.areas.map(area=>area.id))
+    return markers.filter(row=>row.kind!=='SEARCH_AREA'||!searchIds.has(row.id))
+  },[markers,overview,discoveryOnly,areaRead.areas])
   const fitted = useRef('')
   useEffect(() => {
     if (!active || !map) return
@@ -235,13 +229,13 @@ export default function ExplorerMap({ ctx, browseArea, onVisibility, query, sele
         </span>
       </button>)}</div>
     </DialogPanel>}
-    <DisplayPositions choose={setChoices} ctx={ctx} map={map??null} scope={scope+JSON.stringify([ctx.access.actions,ctx.access.development])} active={Boolean(active && catalog && !discoveryOnly && !global && !manifest.data?.offlinePack)} hiddenKinds={appearance.hiddenKinds} hiddenStages={appearance.hiddenStages} />
+    <DisplayPositions choose={setChoices} ctx={ctx} map={map??null} scope={scope+JSON.stringify([ctx.access.actions,ctx.access.development])} active={Boolean(active && catalog && !overview && !discoveryOnly && !global && !manifest.data?.offlinePack)} hiddenKinds={appearance.hiddenKinds} hiddenStages={appearance.hiddenStages} />
     <WaitingPlaces ctx={ctx} map={map??null} active={Boolean(active && catalog)} />
     {catalog && tile ? <ExplorerProvider kitControls locale={ctx.lang} t={mapText}>
       <CatalogMap key={scope} trackedLocation={trackedLocation} discoveryLegend={explores(ctx)?discoveryLegendGroups(
           settings.focus==='explore'?undefined:{settings,write:writeExploration}
         ):undefined} active={active} accessActive={['PARKING','APPROACH'].includes(selected?.kind ?? '')} manifest={catalog} offline={Boolean(manifest.data?.offlinePack)}
-        items={discoveryOnly?empty as ExplorerItemV1[]:visibleMarkers} unifiedGeography={!!overview} selected={(selected ?? null) as ExplorerItemV1 | null}
+        items={visibleMarkers} unifiedGeography selected={(selected ?? null) as ExplorerItemV1 | null}
         selectionRevision={focus} onSelect={choose} previewId={highlight}
         appearance={appearance} onAppearance={next => {
           setAppearance(next)
@@ -267,7 +261,7 @@ export default function ExplorerMap({ ctx, browseArea, onVisibility, query, sele
             <Button aria-haspopup="dialog" onClick={()=>setPicker(true)}>{t('More map sources','Mais fontes do mapa')}</Button>}
         </>}
       />
-      {map&&overview&&<GeographicPins map={map} pins={overview.pins} ctx={ctx} browse={browseArea}/>}
+      {map&&pins.length>0&&<GeographicPins map={map} pins={pins} ctx={ctx} browse={browseArea}/>}
       {unavailable&&<span className="rx-lead-key" role="status">{t('Geographic totals unavailable','Totais geográficos indisponíveis')}</span>}
       <ExplorationLayers ctx={ctx} searchAreas={areaRead.areas} overview={overview} map={map} active={active} box={viewport} selected={exploring?.id ?? null} lead={exploring?.kind === 'lead'} />
       <ExplorerPanelHost open={inspection} onClose={()=>dismiss(n=>n+1)} />
