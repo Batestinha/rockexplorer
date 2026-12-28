@@ -33,6 +33,16 @@ const policy=file('policy',m.policy)
 const assets=file('images',m.images)
 assert.equal(m.chapter,hex(policy.chapter))
 assert.equal(policy.retirement,'2e0c20a4-2dc0-4075-a4fd-e1c18a21ca86')
+const inquiry=policy.inquiry&&hex(policy.inquiry)
+function estimate(id,ref,spatial,map){
+  const pos=policy.estimates[id]
+  assert(inquiry&&pos.basis.trim()&&pos.sources.includes(map.page)&&['estimated','very_uncertain'].includes(pos.certainty))
+  const [lng,lat]=pos.point
+  assert(Number.isFinite(lng)&&Number.isFinite(lat)&&Math.abs(lng)<=180&&Math.abs(lat)<=90)
+  assert(Number.isFinite(pos.horizontalUncertaintyMetres)&&pos.horizontalUncertaintyMetres>0)
+  assert.deepEqual(spatial,{point:{type:'Point',coordinates:pos.point},precision:'SKETCH',
+    horizontalUncertaintyMetres:pos.horizontalUncertaintyMetres,footprint:null,evidenceIds:[hex(ref)]})
+}
 const created=new Map(),edits=new Map(),packets=new Map(),groups=new Map()
 for(const x of inputs){
   const c=x.contribution,f=c.fields
@@ -41,7 +51,13 @@ for(const x of inputs){
   assert.deepEqual(ContributionSchema.parse(c),c)
   assert.deepEqual(ClimbingRecordSchema.parse({id:x.id,revision:1,...f}),{id:x.id,revision:1,...f})
   assert(['BOULDER','PROBLEM'].includes(f.kind)&&!f.generated&&f.visibility==='PUBLIC'&&f.stage===stage)
-  assert(!f.line&&!f.segmentIds.length&&!f.spatial.point&&!f.spatial.footprint&&f.spatial.precision==='UNKNOWN')
+  assert(!f.line&&!f.segmentIds.length&&!f.spatial.footprint)
+  if(f.spatial.point){
+    assert(inquiry&&f.kind==='BOULDER')
+    const group=m.groups.find(g=>g.id===x.id)
+    assert.equal(group.ref,c.claimIds[0])
+    estimate(x.id,group.ref,f.spatial,group.map)
+  }else assert.equal(f.spatial.precision,'UNKNOWN')
   assert.deepEqual(f.sources,[{...policy.source,subjectId:uuid(f.sources[0].subjectId)}])
   assert(!created.has(x.id))
   created.set(x.id,f)
@@ -98,13 +114,16 @@ for(const [i,g] of m.groups.entries()){
   }
 }
 assert.equal(created.size,groups.size+m.climbs)
-assert.equal(problems.size,m.climbs+edits.size)
+const positions=[...edits.values()].filter(e=>e.spatial)
+assert.deepEqual(positions.slice().sort((a,b)=>a.recordId.localeCompare(b.recordId)),
+  (inquiry?policy.positions.slice():[]).sort((a,b)=>a.recordId.localeCompare(b.recordId)))
+assert.equal(problems.size,m.climbs+edits.size-positions.length)
 assert(m.climbs>0&&created.size<=500&&m.groups.length===policy.groups.length)
 
 function project(states){
   const retired=new Set(m.retired.map(x=>x.id))
   assert.equal(retired.size,m.retired.length)
-  assert.equal(retired.size,groups.size+problems.size)
+  assert.equal(retired.size,groups.size+(inquiry?0:problems.size))
   for(const old of m.retired){
     const s=states.get(old.id),r=s.record
     assert(r.stage==='ARCHIVED'&&r.revision===old.revision&&r.name===old.name&&r.parentId===old.parent&&r.kind===old.kind)
@@ -124,10 +143,11 @@ function project(states){
   for(const g of groups.values()){
     const sector=states.get(g.sector).record
     assert(sector.kind==='SECTOR'&&sector.revision===g.revision&&sector.stage!=='ARCHIVED'&&!sector.obsolete&&sector.visibility==='PUBLIC')
-    assert(m.retired.some(r=>r.id===g.old&&r.parent===g.sector&&r.name===g.name))
-    for(const l of g.lines)assert(m.retired.some(r=>r.parent===g.old&&r.number===l.printed&&r.name===(l.name||'Problem '+l.printed)))
+    const norm=name=>name.replace(/^boulder\s+/i,'').replace(/\s*\(.*?\)$/,'').toLowerCase()
+    assert(m.retired.some(r=>r.id===g.old&&r.parent===g.sector&&(inquiry?norm(r.name)===norm(g.name):r.name===g.name)))
+    if(!inquiry)for(const l of g.lines)assert(m.retired.some(r=>r.parent===g.old&&r.number===l.printed&&r.name===(l.name||'Problem '+l.printed)))
     for(const {record:r} of states.values()){
-      if(retired.has(r.id))continue
+      if(retired.has(r.id)||(inquiry&&r.stage==='ARCHIVED'))continue
       if(r.kind==='BOULDER'&&r.parentId===g.sector)assert.notEqual(r.name?.toLowerCase(),g.name.toLowerCase(),'Duplicate boulder')
       if(r.kind==='PROBLEM'&&r.climb?.sectorId===g.sector&&r.name)
         assert(!g.lines.some(l=>l.id!==r.id&&l.name.toLowerCase()===r.name.toLowerCase()),'Duplicate climb')
@@ -135,7 +155,23 @@ function project(states){
   }
   const changed=new Map()
   for(const [id,e] of edits){
-    const s=states.get(id),r=s.record,p=packets.get(groups.get(e.rock).sector)
+    const s=states.get(id),r=s.record,p=packets.get(e.spatial?e.sector:groups.get(e.rock).sector)
+    if(e.spatial){
+      estimate(id,e.ref,e.spatial,e.map)
+      assert(p.edits.includes(e)&&r.kind==='BOULDER'&&r.parentId===e.sector&&r.revision===e.revision&&r.name===e.name)
+      const sector=states.get(e.sector).record
+      assert(sector.kind==='SECTOR'&&sector.revision===e.sectorRevision&&sector.stage!=='ARCHIVED'&&!sector.obsolete)
+      assert(!r.spatial.point&&!r.spatial.footprint&&!r.spatial.measurement&&!r.spatial.evidenceIds.length)
+      assert(r.stage===stage&&r.visibility==='PUBLIC'&&!r.obsolete&&r.review!=='PENDING')
+      assert(!s.createdByHuman&&!s.pendingUpdate&&!s.pendingCompletion&&!s.pendingCorrections&&!s.reviewHold&&!s.confirmations?.length)
+      assert(Object.keys(s.corrections).every(k=>k==='stage')&&r.sources.length===1&&r.sources[0].sourceId===p.sourceId)
+      assert(s.contributions.length===1&&s.contributions[0].key==='guide_index:'+id&&!s.contributions[0].withdrawn)
+      const patch={spatial:e.spatial}
+      const next=editRecord(s,{expectedRevision:e.revision,mutationId:p.request,patch,reset:[]},[])
+      assert.deepEqual(next,{...s,record:{...r,...patch,revision:r.revision+1},corrections:{...s.corrections,...patch}})
+      changed.set(id,next)
+      continue
+    }
     assert(r.kind==='PROBLEM'&&r.parentId===p.plan.sectorId&&r.climb.ownership==='SECTOR'&&!r.climb.rockId)
     assert(r.name===e.name&&r.grade.value===e.grade&&r.revision===e.revision&&!r.description&&!r.media.length)
     assert(!r.printedLabel||r.printedLabel===e.printedLabel)
@@ -162,6 +198,7 @@ if(mode==='offline'){
   for(const x of inputs)changed.set(x.id,newSourceRecord(x.id,x.contribution))
   for(const [id,s] of changed)assert(s.record.stage===stage&&s.record.id===id)
   console.log(JSON.stringify({offline:true,created:created.size,amended:edits.size,records:[...changed.values()].map(s=>s.record)}))
+  await new Promise(resolve=>process.stdout.write("",resolve))
   process.exit(0)
 }
 const pin=Buffer.from(read('/run/secrets/guide-authority.pub','utf8').trim(),'base64')
@@ -238,8 +275,32 @@ try{
     assert((await query('SELECT active FROM climbing.contract_activation WHERE version=2')).rows[0].active)
     const authority=await grants()
     const old=m.retired.map(x=>x.id),guard=[...old,...edits.keys()]
-    const history=await query("SELECT DISTINCT record_id FROM climbing.changes WHERE record_id=ANY($1::text[]) AND actor='service:rockexplorer:retire-unverified-imports' AND mutation_id=$2 AND state#>>'{record,stage}'='ARCHIVED'",[old,policy.retirement])
-    assert.equal(history.rowCount,old.length)
+    const history=await query(`SELECT DISTINCT record_id FROM climbing.changes WHERE record_id=ANY($1::text[]) AND actor='service:rockexplorer:retire-unverified-imports' AND mutation_id=$2 AND state#>>'{record,stage}'='ARCHIVED'`,[old,policy.retirement])
+    const bulk=new Set(history.rows.map(r=>r.record_id))
+    for(const id of old.filter(id=>!bulk.has(id))){
+      const archived=m.retired.find(x=>x.id===id)
+      assert(inquiry&&archived.kind==='BOULDER')
+      // Some source withdrawals predate the bulk retirement. Require a consecutive
+      // transition of the same single imported source to its current archived state.
+      const audit=await query(`SELECT c.state,s.state previous FROM climbing.changes c
+        JOIN climbing.changes s ON s.record_id=c.record_id AND s.revision=c.revision-1
+        JOIN climbing.records r ON r.id=c.record_id AND r.state=c.state
+        WHERE c.record_id=$1 AND c.revision=$2 AND c.actor='service:rockingest'`,[id,archived.revision])
+      assert.equal(audit.rowCount,1,'Missing machine retirement')
+      const {state:after,previous:before}=audit.rows[0]
+      assert(before.record.stage!=='ARCHIVED'&&after.record.stage==='ARCHIVED')
+      assert.equal(before.contributions.length,1)
+      assert.equal(after.contributions.length,1)
+      const [source]=before.contributions,[withdrawn]=after.contributions
+      assert(source.key.startsWith('climbing_ingest:')&&source.key===withdrawn.key)
+      assert(source.withdrawn===false&&withdrawn.withdrawn===true)
+      for(const s of [before,after]){
+        assert(s.createdByHuman===false&&!s.reviewHold&&!s.pendingUpdate&&!s.pendingCorrections&&!s.pendingCompletion)
+        assert.deepEqual(s.corrections,{})
+        const r=s.record
+        assert(r.id===id&&r.kind==='BOULDER'&&r.parentId===archived.parent&&r.name===archived.name)
+      }
+    }
     const blocks=await query(`SELECT 1 FROM climbing.records r WHERE r.id=ANY($1::text[]) AND (
       EXISTS(SELECT FROM climbing.changes c WHERE c.record_id=r.id AND c.actor NOT LIKE 'service:%'
         AND NOT(c.actor='migration:climbing-core' AND r.id=ANY($2::text[])))
@@ -277,7 +338,7 @@ try{
     const actual=await changes()
     assert.deepEqual(actual.map(x=>x.record_id),targets)
     for(const r of actual){
-      const grant=authority[created.has(r.record_id)?'create':groups.get(edits.get(r.record_id).rock).sector]
+      const grant=authority[created.has(r.record_id)?'create':edits.get(r.record_id).sector??groups.get(edits.get(r.record_id).rock).sector]
       assert(r.decision_id===grant.id&&r.actor===actor&&r.mutation_id===grant.request)
       assert.deepEqual(r.state,JSON.parse(JSON.stringify(next.get(r.record_id))))
     }

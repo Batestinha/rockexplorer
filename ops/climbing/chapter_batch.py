@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 import sys
 import uuid
-from chapter_reconcile import STAGE, digest, encode, identity, index, read, reconcile, require
+from chapter_reconcile import STAGE, active, digest, encode, identity, index, read, reconcile, require
 
 
 def compile_batch(report, plan, owners, history, images, policy, importer, preview):
@@ -16,6 +16,7 @@ def compile_batch(report, plan, owners, history, images, policy, importer, previ
     lines = index(report['rows'], 'source')
     rocks = index(report['rocks'], 'ref')
     new, revisions, retired, groups = [], {}, [], []
+    inquiry=bool(policy.get('inquiry'))
     expected = []
     uid = lambda name: identity(chapter, name)
     for check in policy['groups']:
@@ -44,9 +45,13 @@ def compile_batch(report, plan, owners, history, images, policy, importer, previ
         require(len(check['text'])==len(rows) and all(t.strip() for t in check['text']), 'missing source text')
         require(all(x['printed'] and x['grade'] for x in rows), 'incomplete legend')
         name = check['name']
-        old, = [h for h in history if h['parent']==sid and h['name']==name and h['kind']=='BOULDER']
+        if inquiry:
+            old=next((h for h in history if h['id']==check['old']),None)
+            require(old and old['parent']==sid and old['kind']=='BOULDER','unbound archive')
+        else:
+            old, = [h for h in history if h['parent']==sid and h['name']==name and h['kind']=='BOULDER']
         children = [h for h in history if h['parent']==old['id']]
-        require(len(children)==len(rows), 'unaccounted retired problem')
+        require(len(children)==(0 if inquiry else len(rows)), 'unaccounted retired problem')
         for h in [old,*children]:
             require(h['stage']=='ARCHIVED' and not h['protected'] and
                     h['retirement']==(None if h is old else policy['retirement']), 'protected history')
@@ -79,10 +84,14 @@ def compile_batch(report, plan, owners, history, images, policy, importer, previ
             new.append(dict(id=key,aliases=[],contribution=dict(key='guide_index:'+key,revision=1,
                        withdrawn=False,claimIds=[evidence],fields=fields)))
         add(bid,'BOULDER',name,sid,rock['ref'],check['hint'],media)
+        if inquiry and check.get('spatial'):
+            new[-1]['contribution']['fields']['spatial']=check['spatial']
         for item, text in zip(rows,check['text'],strict=True):
             pid, number, src = item['id'],item['printed'],item['source']
-            previous, = [x for x in children if x['number']==number and
-                         x['name']==(item['name'] or 'Problem '+number)]
+            previous=None
+            if not inquiry:
+                previous, = [x for x in children if x['number']==number and
+                             x['name']==(item['name'] or 'Problem '+number)]
             photo=attached[src]
             if item['action']=='reparent':
                 current=ids[pid]
@@ -90,7 +99,7 @@ def compile_batch(report, plan, owners, history, images, policy, importer, previ
                         and current['stage']==STAGE and not current['rock'], 'unrelated owner')
                 revisions.setdefault(sid,[]).append(dict(recordId=pid,revision=current['revision'],
                   name=item['name'],grade=item['grade'],printedLabel=number,rock=bid,sectorRevision=sector['revision'],
-                  source=src,prior=previous['id'],media=[photo],description=text))
+                  source=src,prior=previous and previous['id'],media=[photo],description=text))
                 continue
             grade=item['grade']
             work=[dict(key=uid(pid+'/'+key),element=key,status='PENDING',reason=reason)
@@ -101,6 +110,13 @@ def compile_batch(report, plan, owners, history, images, policy, importer, previ
                        locationHint=dict(description=check['hint'],evidenceIds=[src]))
             add(pid,'PROBLEM',item['name'],bid,src,text,[photo],climb=climb,printedLabel=number,
                 grade=dict(system='UNSPECIFIED' if grade=='Proj' else 'Font',value=grade))
+    if inquiry:
+        for location in policy['positions']:
+            current=ids[location['recordId']]
+            require(active(current) and current['kind']=='BOULDER' and not current['point'] and
+                    current['revision']==location['revision'] and current['parent']==location['sector'],
+                    'stale estimate')
+            revisions.setdefault(location['sector'],[]).append(location)
     index(new,'id')
     count=sum(x['contribution']['fields']['kind']=='PROBLEM' for x in new)
     require(0<count<=len(new)<=500, 'requires a real new climb for CREATE authority')
@@ -127,10 +143,14 @@ def build(root, operator, destination, preview):
     get=lambda k:read(root,k)
     policy=get('policy')
     owners=get('owners')
-    result=reconcile(get('review'),get('decisions'),get('plan'),owners,policy['network'])
-    # A single sealed history may include any number of sectors.
-    history = get('history')
-    batch=compile_batch(result,get('plan'),owners,history,get('images'),policy,
+    history=get('history')
+    if policy.get('inquiry'):
+        result,plan=get('bound'),get('bound-plan')
+        require(policy['inquiry']==digest(get('proposals')),'changed inquiry')
+    else:
+        plan=get('plan')
+        result=reconcile(get('review'),get('decisions'),plan,owners,policy['network'])
+    batch=compile_batch(result,plan,owners,history,get('images'),policy,
                         hashlib.sha256(Path(operator).read_bytes()).hexdigest(),preview)
     out=Path(destination)
     out.mkdir(mode=0o700)
