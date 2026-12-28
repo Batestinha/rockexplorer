@@ -26,6 +26,17 @@ export function Name({ entry, t }: { entry: Entry; t: Translate }) {
   return <>{entryName(entry, t)}{marked(entry,'name') && <Mark t={t} />}</>
 }
 
+/** A cover can replace the list icon. Keep the printed reference beside the name. */
+export function guideLabel(item: Item) {
+  const code = item.view?.record?.printedLabel ?? item.printedLabel
+  return code && code !== item.name ? code : undefined
+}
+
+export function GuideName({ item, t }: { item: Item; t: Translate }) {
+  const code = guideLabel(item)
+  return <>{code && <><span className="rx-guide-label" title={t('Guide label','Referência do guia')}>{code}</span>{' '}</>}<Name entry={item} t={t}/></>
+}
+
 export function Crumbs({ item, ctx }: { item: Item; ctx: Context }) {
   const path = ancestors(item)
   if (placeUnknown(item)) return <small>{placeUnknownLabel(ctx.t)}</small>

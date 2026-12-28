@@ -111,6 +111,11 @@
 .rx-cards .rx-icon { width:100%; height:8rem }
 .rx-cards .rx-icon svg { width:40px; height:40px }
 .rx-detail { display:grid; grid-template-columns:minmax(0,1fr); gap:18px; max-width:44rem; margin:auto; overflow-wrap:anywhere; padding-bottom:30px }
+.rx-guide-label {
+  display:inline-block; max-width:100%; overflow-wrap:anywhere; vertical-align:middle;
+  padding:.12em .42em; border:1px solid currentColor; border-radius:.4em;
+  color:var(--ui-accent-ink); font-size:.78em; line-height:1.2; font-weight:700;
+}
 .rx-detail h2 { font-size:var(--ui-text-title-2); font-weight:700 }
 .rx-detail h3 { font-size:var(--ui-text-heading); font-weight:650; margin-bottom:8px }
 .rx-detail a,.rx-crumbs button { color:var(--ui-accent-ink) }

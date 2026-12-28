@@ -13,7 +13,7 @@ import { readSector, type GuideActions } from './guide'
 import { Gallery } from './gallery'
 import { accessText } from '@topomare/rockexplorer/climbing/access-text'
 import { ApproachFacts, approachKeys, FromParking, GettingThere, Restrictions } from './getting-there'
-import { Crumbs, Mark, Name } from './entries'
+import { Crumbs, GuideName, Mark } from './entries'
 import { Here } from './here'
 import { asksForClimbs, filters } from './filters'
 
@@ -122,7 +122,7 @@ export function Detail({ ctx, item, showMap, guide }: { guide:GuideActions; ctx:
     {returnToMap && <Button flat onClick={()=>ctx.navigate('explore',{selected:item.parentId,search:null})}>
       {t('Back to guide map','Voltar ao mapa do guia')}</Button>}
     <div><small>{label(t,kind)}{unlocated(item) && <> · {t('Unlocated','Por localizar')}</>}</small>
-      <h2><ObjectIcon kind={item.kind} context="heading" mix={item.details.disciplineMix} lang={ctx.lang}/><Name entry={item} t={t} /> {difficulty && <span className="rx-grade">{difficulty}{marked(item,'grade') && <Mark t={t} />}</span>}</h2>
+      <h2><ObjectIcon kind={item.kind} context="heading" mix={item.details.disciplineMix} lang={ctx.lang}/><GuideName item={item} t={t} /> {difficulty && <span className="rx-grade">{difficulty}{marked(item,'grade') && <Mark t={t} />}</span>}</h2>
       <Disciplines mix={details.disciplineMix} t={t}/>
       {view && view.counts.climbs > 0 && !isClimb(kind) && <small>{t('Problems','Problemas')} {view.counts.problems} · {t('Routes','Vias')} {view.counts.routes}</small>}
     </div>

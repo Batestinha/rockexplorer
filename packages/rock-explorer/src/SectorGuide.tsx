@@ -4,7 +4,7 @@ import { MapPinned } from 'lucide-react'
 import type { Context } from '@rock/contract'
 import { sortChildren } from '@topomare/rockexplorer/climbing/explorer-browse'
 import { Gallery } from './gallery'
-import { Name } from './entries'
+import { GuideName, guideLabel } from './entries'
 import { placement, useRead, type Item } from './records'
 import { guideAlbum, type Slide } from './album'
 import type { GuideActions } from './guide'
@@ -47,7 +47,7 @@ function Rock(props:RockProps) {
   return <section ref={ref} className="rx-rock" data-rock={rock.id} data-near={near} style={{'--rock-size':(height.current||320)+'px'} as React.CSSProperties}>
     <div className="rx-rock-head">
       <button type="button" onClick={()=>ctx.navigate('explore',{selected:rock.id})}>
-        <Name entry={rock} t={ctx.t}/>
+        <GuideName item={rock} t={ctx.t}/>
       </button>
       {placement(rock).pin && <Button flat icon={<MapPinned/>} aria-label={ctx.t('Locate','Localizar')+' · '+rock.name}
         onClick={()=>guide.locate(rock)}/>}
@@ -59,7 +59,11 @@ function Rock(props:RockProps) {
 export function SectorGuide({ctx,item,rows,guide}:Props & {item:Item;rows:Item[]}) {
   const root=useRef<HTMLDivElement>(null)
   const {rocks,problems,panels,overview}=useMemo(()=>{
-    const rocks=sortChildren(rows.filter(r=>r.parentId===item.id&&r.kind==='BOULDER'),item.details.childFacts??{},'ORDER')
+    const children = new Map(item.view?.children.map(child => [child.id,child]))
+    const rocks = sortChildren(rows.filter(r=>r.parentId===item.id&&r.kind==='BOULDER').map(rock => {
+      const printedLabel = rock.printedLabel ?? children.get(rock.id)?.printedLabel
+      return printedLabel ? {...rock,printedLabel} : rock
+    }),item.details.childFacts??{},'ORDER')
     const problems=new Map(rocks.map(r=>[r.id,[] as Item[]]))
     const panels=new Map(rocks.map(r=>[r.id,[] as Slide[]]))
     for(const row of rows)if(row.parentId && row.kind==='PROBLEM')problems.get(row.parentId)?.push(row)
@@ -124,7 +128,7 @@ export function SectorGuide({ctx,item,rows,guide}:Props & {item:Item;rows:Item[]
     {rocks.length>1&&<label className="rx-jump">{ctx.t('Jump to boulder','Ir para o bloco')}
       <select value="" onChange={e=>jump.current?.(e.target.value)}>
         <option value="">{rocks.length} {ctx.t('boulders','blocos')}</option>
-        {rocks.map(r=><option key={r.id} value={r.id}>{r.name||ctx.t('Unnamed','Sem nome')}</option>)}
+        {rocks.map(r=><option key={r.id} value={r.id}>{[guideLabel(r), r.name||ctx.t('Unnamed','Sem nome')].filter(Boolean).join(' · ')}</option>)}
       </select>
     </label>}
     <Gallery item={item} ctx={ctx} rows={rows} overview={overview} guide={guide}/>
