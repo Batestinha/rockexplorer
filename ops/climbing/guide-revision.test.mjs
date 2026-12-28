@@ -178,3 +178,44 @@ test('automatic provider order may prepend a new view without changing existing 
   target.contributions[0].fields={presentation:{mediaOrder:['one','two']}}
   assert.throws(()=>project(prepended))
 })
+
+test('original marked panels bind a formation and every child without altering drawings',()=>{
+  const graph=sample(),target=machine(rock),hash='1'.repeat(64)
+  graph.set(rock,target)
+  const old={kind:'PHOTO',id:'legacy',sha256:'2'.repeat(64)}
+  Object.assign(target.record,{kind:'BOULDER',parentId:sectorId,climb:null,media:[old]})
+  graph.get(sectorId).record.revision=3
+  const child=graph.get(id)
+  child.record.climb.drawings=[{photoId:old.id}]
+  const original={assetId:'11111111-1111-5111-a111-111111111111',byteSize:4000,page:4,crop:'3'.repeat(64),receipt:'4'.repeat(64)}
+  const panel={hash,members:[{id,revision:1,number:'1'}],original}
+  const value={panels:[panel],sectorRevision:3,estimate:null,remove:[]}
+  const work={...p,plan:{...plan,subject:'geography',actions:[{...action,decision:'enrich',recordId:rock}]},
+    edits:[{finding,assessment,field:'formation',value}]}
+  assert.throws(()=>revise(graph,work,core))
+  work.plan.actions.push({...action,decision:'enrich',finding:hash})
+  work.edits.push({finding:hash,assessment,field:'markedPanel',value:{hashes:[hash],parent:rock}})
+  const before=structuredClone(graph)
+  const changes=revise(graph,work,core)
+  assert.deepEqual(graph,before)
+  assert.deepEqual([...changes.keys()],[rock,id])
+  const [photo,retained]=changes.get(rock).record.media
+  assert.deepEqual(retained,old)
+  assert.deepEqual(changes.get(id).record.media,[photo])
+  assert.deepEqual(changes.get(id).record.climb,child.record.climb)
+  work.edits[1].value.hashes=[]
+  assert.throws(()=>revise(graph,work,core))
+  work.edits[1].value.hashes=[hash]
+  assert.deepEqual(photo.problemIds,[id])
+  assert.equal(photo.attribution,'Fixture · PDF p. 4')
+  for(const delta of [{page:0},{assetId:randomUUID()},{receipt:null},{crop:'wrong'},{byteSize:0},{extra:true}]){
+    panel.original={...original,...delta}
+    assert.throws(()=>revise(graph,work,core))
+  }
+  panel.original=original
+  value.remove=[old.sha256]
+  assert.throws(()=>revise(graph,work,core))
+  value.remove=[]
+  child.record.sources=[]
+  assert.throws(()=>revise(graph,work,core))
+})

@@ -80,6 +80,7 @@ function targetRecord(state,p,revision){
 export function revise(graph,p,core){
   const changed=new Map(),sector=graph.get(p.plan.sectorId).record
   assert(sector.kind==='SECTOR'&&sector.stage!=='ARCHIVED'&&!sector.obsolete&&sector.visibility==='PUBLIC')
+  const pendingPhotos=new Map()
   const targets=new Set(p.plan.actions.map(a=>a.recordId))
   for(const [i,a] of p.plan.actions.entries()){
     const item=p.edits[i],state=graph.get(a.recordId),r=targetRecord(state,p,a.revision)
@@ -120,6 +121,13 @@ export function revise(graph,p,core){
           assert(valid(value.reason))
           patch={description:'Access: Restriction — '+value.reason}
         }
+      }else if(field==='markedPanel'){
+        const additions=pendingPhotos.get(r.id)
+        assert(additions?.length&&r.kind==='PROBLEM'&&a.decision==='enrich'&&p.plan.subject==='geography')
+        assert.deepEqual(value,{parent:r.parentId,hashes:additions.map(m=>m.sha256)})
+        assert(!r.media.some(m=>additions.some(n=>n.sha256===m.sha256||n.id===m.id)))
+        patch={media:[...additions,...r.media]}
+        pendingPhotos.delete(r.id)
       }else if(field==='formation'){
         assert(p.plan.subject==='geography'&&r.kind==='BOULDER'&&['correct','enrich'].includes(a.decision))
         const {sectorRevision,panels,estimate,remove=[]}=value
@@ -128,12 +136,31 @@ export function revise(graph,p,core){
         assert(Number.isSafeInteger(sectorRevision)&&sector.revision===sectorRevision)
         assert(Array.isArray(panels)&&panels.length>0&&panels.length<=32)
         const photos=new Set()
-        const additions=panels.map(({hash,members})=>{
+        const additions=panels.map(panel=>{
+          const {hash,members,original}=panel
+          assert.deepEqual(panel,{hash,members,...(original?{original}:{})})
           assert(hex(hash)&&!photos.has(hash)&&members.length>0&&members.length<=64)
           photos.add(hash)
           const children=new Set()
           let image
-          for(const {id,revision,number} of members){
+          // The asset service has already stored and read back this original.
+          // Accept only an additive, source-bound JPEG. Construct the catalogue
+          // metadata here so the reader cannot supply arbitrary owner fields.
+          if(original){
+            const {page,crop,receipt,assetId,byteSize}=original
+            assert.deepEqual(original,{page,crop,receipt,assetId,byteSize})
+            assert(a.decision==='enrich'&&!remove.length&&hex(crop)&&hex(receipt))
+            assert(Number.isSafeInteger(page)&&page>0&&Number.isSafeInteger(byteSize)&&byteSize>0)
+            assert.equal(assetId,[hash.slice(0,8),hash.slice(8,12),'5'+hash.slice(13,16),
+              'a'+hash.slice(17,20),hash.slice(20,32)].join('-'))
+            assert.equal(new Set(members.map(m=>m.number)).size,members.length)
+            image={id:'guide-photo:'+hash,assetId,kind:'PHOTO',provider:'CATALOG',status:'READY',
+              revision:1,problemIds:members.map(m=>m.id),sha256:hash,byteSize,mimeType:'image/jpeg',
+              attribution:p.guide+' · PDF p. '+page}
+          }
+          for(const member of members){
+            const {id,revision,number}=member
+            assert.deepEqual(member,{id,revision,number})
             assert(uuid(id)&&Number.isSafeInteger(revision)&&!children.has(id))
             children.add(id)
             const line=graph.get(id),c=line.record
@@ -142,6 +169,12 @@ export function revise(graph,p,core){
               c.stage!=='ARCHIVED'&&c.id===id)
             assert(c.sources.some(s=>s.guide===p.guide&&s.sourceId===p.sourceId))
             const matches=c.media.filter(m=>m.sha256===hash)
+            if(original){
+              assert(!matches.length&&!c.obsolete&&targets.has(id))
+              if(!pendingPhotos.has(id))pendingPhotos.set(id,[])
+              pendingPhotos.get(id).push(image)
+              continue
+            }
             assert.equal(matches.length,1)
             const [m]=matches
             assert(m.kind==='PHOTO'&&m.provider==='CATALOG'&&m.status==='READY'&&m.sha256===hash&&
@@ -215,7 +248,7 @@ export function revise(graph,p,core){
       // when the source has no presentation. Only an addition to an already
       // automatic gallery may put the marked views first. Never move an old
       // view relative to another one or override an explicit order.
-      const automatic=chosen===undefined&&item.field==='formation'&&!item.value.remove?.length&&
+      const automatic=chosen===undefined&&['formation','markedPanel'].includes(item.field)&&!item.value.remove?.length&&
         !state.contributions.some(c=>c.fields?.presentation?.mediaOrder?.length)&&
         !state.derivations?.presentation?.mediaOrder?.length&&
         presentation.mediaOrder.length===r.media.length&&
@@ -227,6 +260,7 @@ export function revise(graph,p,core){
     assert.deepEqual(next.contributions,state.contributions)
     changed.set(r.id,next)
   }
+  assert.equal(pendingPhotos.size,0)
   return changed
 }
 
