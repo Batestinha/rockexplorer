@@ -133,3 +133,22 @@ describe('browse a matching branch',()=>{
       expect(ClimbingExplorerQuerySchema.safeParse(q).success).toBe(false)
   })
 })
+
+it('retains the historical route by ID, alias and saved guide while counting only active siblings',()=>{
+  const {records,aliases}=fixture(),old=record('old','ROUTE','sector'),other=record('other-route','ROUTE','sector');
+  aliases.set('alias','old');
+  const routeHistory={status:'DESTROYED' as const,reason:'Test reason',guide:'Test guide',sourceId:'guide',subjectId:'entry',
+    original:'a'.repeat(64),assessment:'b'.repeat(64),request:'d414b136-f514-440b-9d8e-81caaf30bebe'};
+  const index=new ClimbingExplorerIndex([...records,old,other].map(record=>({record,updatedAt:'2026-11-05T00:00:00.000Z',
+    ...(record===old?{routeHistory}:{})})),aliases,'10');
+  const item=ClimbingExplorerItemSchema.parse(index.item('alias'));
+  expect(item.id).toBe('old');
+  expect(item.details.routeHistory).toEqual({status:'DESTROYED',reason:'Test reason',guide:'Test guide'});
+  expect(item.view?.access).toEqual([]);
+  expect(index.item('sector')!.details.historicalRoutes).toEqual([{id:'old',name:'old'}]);
+  expect(index.item('sector')!.view?.children.some(c=>c.id==='old')).toBe(false);
+  expect(index.item('region')!.view?.counts.routes).toBe(1);
+  expect(index.disciplineMix('region').UNKNOWN).toBe(1);
+  expect(index.page({kind:'ROUTE',mode:'FLAT',sort:'QUALITY'}).items.map(x=>x.id)).toEqual(['other-route']);
+  expect(index.snapshot({within:'sector'}).items.some(x=>x.id==='old')).toBe(true);
+});

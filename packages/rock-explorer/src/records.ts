@@ -76,6 +76,8 @@ interface Facts {
   grade?: string
   verification?: Verification
   unverifiedName?: boolean
+  routeHistory?: {status:'DESTROYED'|'HISTORICAL';reason:string;guide:string}
+  historicalRoutes?: {id:string;name:string}[]
   obsolete?: unknown
   approximate?: boolean
   certainty?: 'PRECISE'|'APPROXIMATE'|'ESTIMATED'|'VERY_UNCERTAIN'|'UNKNOWN'

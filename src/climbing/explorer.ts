@@ -98,7 +98,8 @@ export const ClimbingExplorerExportPageSchema=z.object({schemaVersion:z.literal(
   offset:z.number().int().nonnegative(),total:z.number().int().nonnegative(),next:z.number().int().nonnegative().nullable()}).strict();
 export const ClimbingExplorerResolutionSchema=z.object({revision:z.string(),items:z.array(z.object({
   id:RecordIdSchema,record:ClimbingExplorerItemSchema.nullable()}).strict()).max(40)}).strict();
-export type ClimbingExplorerEntry={topoPanels?:unknown[];record:ClimbingRecord;updatedAt:string;createdByHuman?:boolean;humanEdited?:boolean;sourceReferences?:ClimbingRecord['sources']};
+import type {RecordState} from './record-state.js';
+export type ClimbingExplorerEntry={routeHistory?:RecordState['routeHistory'];topoPanels?:unknown[];record:ClimbingRecord;updatedAt:string;createdByHuman?:boolean;humanEdited?:boolean;sourceReferences?:ClimbingRecord['sources']};
 export class ClimbingExplorerBoundError extends Error{}
 
 /** Saved application projections carried producer-local references. New owner
@@ -165,7 +166,7 @@ export type AccessPlace={id:string;kind:string;name:string};
 /** A restriction in its source's words, with the place it was stated for. */
 export type AccessNotice={placeId:string;placeKind:string;placeName:string;text:string;unverified?:true};
 /** Details only a record's own page shows; list and map pages leave them out. */
-const PAGE_ONLY_DETAILS=['accessPlaces','accessNotices','childFacts','guideLayers'] as const;
+const PAGE_ONLY_DETAILS=['accessPlaces','accessNotices','childFacts','guideLayers','historicalRoutes'] as const;
 const nodeOf=({id,kind,name}:ClimbingExplorerItem)=>({id,kind,name});
 function listDetails(details:Record<string,unknown>){
   const listed={...details};for(const key of PAGE_ONLY_DETAILS)delete listed[key];return listed;
@@ -245,10 +246,14 @@ export class ClimbingExplorerIndex{
   }
   /** Presence of recorded gear in the authorized cliff subtree. This never
    * guesses protection from grades, bolts or a different cliff. */
+  private history(id:string){
+    const r=this.records.get(id);
+    return this.entries.get(r?.kind==='PITCH'&&r.climb?.routeId?r.climb.routeId:id)?.routeHistory;
+  }
   cliffProtection(id:string):'SPORT'|'TRAD'|'MIXED'|'UNKNOWN'{
     const pending=[...(this.children.get(id)??[])],seen=new Set<string>();let sport=false,trad=false;
     while(pending.length){
-      const child=pending.pop()!;if(seen.has(child))continue;seen.add(child);
+      const child=pending.pop()!;if(seen.has(child)||this.history(child))continue;seen.add(child);
       const record=this.records.get(child);if(!record||['ARCHIVED','BUSTED'].includes(record.stage))continue;
       const style=record.roped?.protectionStyle;
       sport ||= style==='SPORT'||style==='MIXED';trad ||= style==='TRAD'||style==='MIXED';
@@ -286,7 +291,7 @@ export class ClimbingExplorerIndex{
   /** Numbers from a topo or a printed label, the grade's place on its scale and the stated quality of what is listed here. */
   private childFacts(r:ClimbingRecord):Record<string,ChildFacts>{
     const facts:Record<string,ChildFacts>={},topos=new Map<string,number>();
-    const children=(this.children.get(r.id)??[]).flatMap(id=>this.records.get(id)??[]).filter(c=>c.stage!=='ARCHIVED');
+    const children=(this.children.get(r.id)??[]).flatMap(id=>this.records.get(id)??[]).filter(c=>c.stage!=='ARCHIVED'&&!this.history(c.id));
     const hosts=new Set([r,...children.flatMap(c=>c.climb?.rockId?this.records.get(this.resolve(c.climb.rockId)??'')??[]:[])]);
     for(const host of hosts)for(const media of publishedMedia(host.media,this.records)){
       const topo=topos.size;for(const route of media.publication?.routes??[])if(!topos.has(route.climbId))topos.set(route.climbId,topo*1000+route.number);
@@ -330,7 +335,7 @@ export class ClimbingExplorerIndex{
       const add=(id:string,ds:readonly ('BOULDERING'|'SPORT'|'TRAD'|'UNKNOWN')[])=>{
         const mix={...mixes.get(id)??EMPTY_MIX};for(const d of ds)mix[d]++;mixes.set(id,mix);};
       for(const r of this.records.values()){
-        if(this.resolve(r.id)!==r.id||!active(r))continue;
+        if(this.resolve(r.id)!==r.id||!active(r)||this.history(r.id))continue;
         if(r.kind==='CLIMBING_FACILITY'){
           const place={placeId:r.id,parentPlaceId:r.parentId,name:r.name,kind:r.kind,facility:r.facility};
           mixes.set(r.id,disciplineMixes([place]).get(r.id)??EMPTY_MIX);continue;
@@ -409,7 +414,7 @@ export class ClimbingExplorerIndex{
       grade:fieldVerification(this.records.get(route.problemId),'grade')?null:this.records.get(route.problemId)?.grade?.value??null}))});
     if(!this.counts){const counts=new Map<string,RecordViewV2['counts']>();
       for(const climb of this.records.values()){
-        if(!isClimb(climb.kind)||climb.stage==='ARCHIVED'||this.resolve(climb.id)!==climb.id)continue;
+        if(!isClimb(climb.kind)||this.history(climb.id)||climb.stage==='ARCHIVED'||this.resolve(climb.id)!==climb.id)continue;
         const ids=new Set<string>([climb.id]);let parent=climb.parentId;
         while(parent&&!ids.has(parent)){ids.add(parent);parent=this.records.get(parent)?.parentId??null;}
         if([...ids].some(id=>this.records.get(id)?.stage==='ARCHIVED'))continue;
@@ -425,8 +430,17 @@ export class ClimbingExplorerIndex{
       ...(m.documentaryPhoto?{documentaryPhoto:m.documentaryPhoto}:{}),
       ...(m.presentation?{presentation:currentPresentation(m.presentation)}:{})}));
     const summary=r.kind==='ROUTE'?routeSummary(r,id=>this.records.get(id)):null,grade=summary?.grade??r.grade;
-    const direct=this.children.get(id)??[],details:Record<string,unknown>={...(r.searchArea?{searchArea:r.searchArea}:{}),
+    const history=this.history(id);
+    const children=this.children.get(id)??[];
+    const historicalRoutes=children.flatMap(key=>{
+      const child=this.records.get(key);
+      return child?.kind==='ROUTE'&&child.stage!=='ARCHIVED'&&this.resolve(key)===key&&this.history(key)?
+        [{id:key,name:pathLabel(child).name}]:[];
+    });
+    const direct=children.filter(key=>!this.history(key)||history&&r.kind==='ROUTE'),details:Record<string,unknown>={...(r.searchArea?{searchArea:r.searchArea}:{}),
       disciplineMix:this.disciplineMix(r.id),
+      ...(history?{routeHistory:{status:history.status,reason:history.reason,guide:history.guide}}:{}),
+      ...(historicalRoutes.length?{historicalRoutes}:{}),
       ...(this.parkingBounds.has(r.id)?{parkingBounds:this.parkingBounds.get(r.id)}:{}),
       ...(this.openingBeyondOutline(r)?{openingBounds:this.openingBounds.get(r.id)}:{}),
       // Awaiting an update from its producer: shown, marked (obsolete records, 2026-11-19).
@@ -472,7 +486,7 @@ export class ClimbingExplorerIndex{
       ...(isClimb(r.kind)&&topo?{topoId:topo.media.id,number:topo.route.number,
         ...(topo.route.label!==undefined?{label:topo.route.label}:{})}:{}),
     };
-    const access=this.accessByPlace.get(['REGION','AREA','SECTOR','PARKING','APPROACH'].includes(r.kind)?r.id:r.climb?.sectorId??path.find(a=>a.kind==='SECTOR')?.id??'')??[];
+    const access=history?[]:this.accessByPlace.get(['REGION','AREA','SECTOR','PARKING','APPROACH'].includes(r.kind)?r.id:r.climb?.sectorId??path.find(a=>a.kind==='SECTOR')?.id??'')??[];
     const accessPlaces=this.accessPlaces(r,access),accessNotices=this.accessNotices(r);
     if(accessPlaces.length)details.accessPlaces=accessPlaces;
     if(accessNotices.length)details.accessNotices=accessNotices;
@@ -486,7 +500,7 @@ export class ClimbingExplorerIndex{
       media:resolvedMedia.map(m=>({...m,...(m.presentation?{presentation:currentPresentation(m.presentation)}:{})})),
       ancestors:path.filter(p=>p.id!==r.id).map(p=>({...p,kind:this.records.get(p.id)!.kind})),counts:this.counts.get(r.id)??{climbs:0,problems:0,routes:0,pitches:0},
       ...(viewLocation?{located:this.located(r.id)}:{}),
-      children:[...new Set([...this.children.get(r.id)??[],...r.route?.pitchIds??[]])].flatMap(id=>{const child=this.records.get(id);
+      children:[...new Set([...direct,...r.route?.pitchIds??[]])].flatMap(id=>{const child=this.records.get(id);
         return child&&child.stage!=='ARCHIVED'&&this.resolve(id)===id?[{id:child.id,kind:child.kind,name:climbingRecordName(child),grade:child.grade?.value??null,...(child.roped?{roped:child.roped}:{}),
            ...(child.verification?{verification:child.verification}:{}),
           ...(child.kind==='SECTOR'&&child.container?.guideMaps.status==='PENDING'?{guideMaps:child.container.guideMaps}:{}),
@@ -513,7 +527,7 @@ export class ClimbingExplorerIndex{
     const search=explorerSearch(q.q),ranks=new Map<string,number>();
     const accepts=facetMatcher(q,id=>this.item(id)??undefined);
     const items=(q.parent&&!parent||q.within&&!within||q.related&&!related)?[]:[...this.records.keys()].flatMap(id=>{
-      const item=this.item(id)!;if(item.kind==='PATH_SEGMENT')return [];
+      const item=this.item(id)!;if(item.kind==='PATH_SEGMENT'||item.details.routeHistory)return [];
       if(q.browse&&item.context&&isMachinePlace(item)||q.placeUnknown&&!placeNotKnown(item))return [];
       if(search){const rank=search(item,`${item.description} ${this.records.get(id)!.climb?.locationHint?.description??''} ${facilitySearchText(this.records.get(id)!.facility)}`);
         if(rank===null)return [];ranks.set(id,rank);}
@@ -574,6 +588,9 @@ export class ClimbingExplorerIndex{
     }
     // Routes carry their ordered pitches, shared pitch owners, and start/descent
     // paths as one offline unit. Only references in this authorized graph enter.
+    // Retain linked history for saved guides without recommending it in active lists.
+    for(const [id,entry] of this.entries)if(entry.routeHistory&&entry.record.stage!=='ARCHIVED'&&
+      entry.record.parentId&&selected.has(entry.record.parentId)&&this.resolve(id)===id)selected.add(id);
     const pending=[...selected];
     for(let i=0;i<pending.length;i++){
       const record=this.records.get(pending[i]!);if(!record)continue;

@@ -126,6 +126,7 @@ function PitchSummary({pitch,ctx}:{pitch:Entry;ctx:Context}) {
 export function Detail({ ctx, item, showMap, guide }: { guide:GuideActions; ctx: Context; item: Item; showMap?: () => void }) {
   const { t, navigate, access, development } = ctx
   const { id, kind, details, view } = item
+  const history=details.routeHistory
   const scope = useAccessScope(ctx,item)
   const may = (key: string) => development && access.actions.includes(key)
   const owner = view?.ancestors.at(-1)
@@ -167,8 +168,8 @@ export function Detail({ ctx, item, showMap, guide }: { guide:GuideActions; ctx:
       {view && view.counts.climbs > 0 && !isClimb(kind) && <small>{t('Problems','Problemas')} {view.counts.problems} · {t('Routes','Vias')} {view.counts.routes}</small>}
     </div>
     <div className="rx-actions">
-      {isClimb(kind) && <Button variant="primary" icon={<BookPlus />} onClick={() => navigate('log',{selected:id})}>{t('Log ascent','Registar ascensão')}</Button>}
-      {showMap && (kind !== 'APPROACH' || !!walk) && <Button icon={<MapPinned />} onClick={showMap}>{t('Show on map','Ver no mapa')}</Button>}
+      {!history && isClimb(kind) && <Button variant="primary" icon={<BookPlus />} onClick={() => navigate('log',{selected:id})}>{t('Log ascent','Registar ascensão')}</Button>}
+      {!history && showMap && (kind !== 'APPROACH' || !!walk) && <Button icon={<MapPinned />} onClick={showMap}>{t('Show on map','Ver no mapa')}</Button>}
       <Button icon={<BookmarkPlus />} onClick={() => navigate('collections',{selected:id})}>{t('Save','Guardar')}</Button>
       {tools.slice(0, direct).map(action => { const Icon = toolIcons[action.id]; return <Button key={action.id} icon={<Icon />}
         data-tool-action={action.id} onClick={() => navigate(action.page, action.changes)}>{t(...action.label)}</Button> })}
@@ -184,6 +185,9 @@ export function Detail({ ctx, item, showMap, guide }: { guide:GuideActions; ctx:
         {details.originals!.length===1?t('Original topo','Croqui original'):ref.title}
       </Button>)}
     </div> : null}
+    {history && <Alert tone="warning" title={history.status==='DESTROYED'
+      ? t('Historical route · Destroyed','Via histórica · Destruída') : t('Historical route','Via histórica')}
+      detail={history.reason+' · '+history.guide} />}
     <Restrictions scope={scope} ctx={ctx} item={item} />
     {!!details.obsolete && <Alert tone="warning" title={t('Awaiting an update','A aguardar atualização')} />}
     {!!details.verification?.unverified.length && <Alert tone="warning" title={t('Unverified information','Informação por confirmar')}
@@ -213,7 +217,7 @@ export function Detail({ ctx, item, showMap, guide }: { guide:GuideActions; ctx:
     {details.endsShortMetres != null && <Alert tone="warning" title={t('Approach ends short of the sector','A aproximação termina antes do setor')}
       detail={metres(details.endsShortMetres)} />}
     {kind === 'PARKING' && <FromParking ctx={ctx} item={item} />}
-    <GettingThere scope={scope} key={'access-' + id} ctx={ctx} item={item} />
+    {!history && <GettingThere scope={scope} key={'access-' + id} ctx={ctx} item={item} />}
     {inventory.loading && !inventory.data && <p role="status">{t('Loading sector…','A carregar setor…')}</p>}
     {inventory.failed && <Button onClick={inventory.retry}>{t('Retry sector','Tentar carregar setor novamente')}</Button>}
     {inventory.data && <SectorGuide ctx={ctx} item={item} rows={inventory.data.items} guide={guide}/>}
@@ -221,6 +225,10 @@ export function Detail({ ctx, item, showMap, guide }: { guide:GuideActions; ctx:
       && !(sector && child.kind==='BOULDER') && !(kind==='BOULDER' && child.kind==='PROBLEM'))} />
     {(children.length > 0 || item.hasChildren) && <Button onClick={() => navigate('explore',{within:id,selected:null,view:'list',offset:null})}>
       {t('Search within','Pesquisar neste local')}</Button>}
+    {!!details.historicalRoutes?.length && <section>
+      <h3>{t('Historical routes','Vias históricas')}</h3>
+      {details.historicalRoutes.map(r=><Button key={r.id} flat onClick={()=>navigate('explore',{selected:r.id})}>{r.name}</Button>)}
+    </section>}
     <section><h3>{t('Sources','Fontes')}</h3>
       {credits?.length ? credits.map((credit,i) => <p key={i}>{safe(credit.url)
         ? <a rel="noreferrer" target="_blank" href={safe(credit.url)}>{credit.label}</a> : credit.label}</p>) : label(t,item.source)}

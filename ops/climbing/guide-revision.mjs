@@ -808,7 +808,63 @@ function cliffPanels(graph,p,sector,cliff,value,pending){
   return [...additions,...cliff.media]
 }
 
+// A stage correction is protected unless its last actual transition was the
+// verified owner guide-stage projection. An incomplete history fails closed.
+export const stageSQL=`WITH audit AS (
+ SELECT c.record_id,r.revision AS head,c.revision,c.actor,c.operation,c.decision_id,c.mutation_id,
+ c.state#>>'{corrections,stage}' AS stage,
+ lag(c.state#>>'{corrections,stage}') OVER (PARTITION BY c.record_id ORDER BY c.revision) AS prior,
+ count(*) OVER (PARTITION BY c.record_id) AS total
+ FROM climbing.records r JOIN climbing.changes c ON c.record_id=r.id
+ WHERE r.id=ANY($1::text[]) AND r.state->'corrections' ? 'stage' AND c.revision>r.revision-512
+)
+SELECT a.record_id,a.head::integer AS head,coalesce(a.operation='EDIT' AND
+ a.actor='service:rockexplorer:guide-stage' AND m.request->>'operation'='GUIDE_STAGE'
+ AND m.request->>'planHash' ~ '^[0-9a-f]{64}$'
+ AND a.decision_id='guide-stage:'||(m.request->>'planHash'),false) AS machine
+FROM audit a LEFT JOIN climbing.mutations m ON m.actor=a.actor AND m.mutation_id=a.mutation_id
+WHERE a.total=a.head AND a.stage IS DISTINCT FROM a.prior`
+
+function historicalRoutes(graph,p,core,histories){
+  const sector=available(graph.get(p.plan.sectorId)),changes=new Map()
+  assert(p.operation==='AMEND'&&sector.kind==='SECTOR','Expected a sector amendment')
+  for(const [i,a] of p.plan.actions.entries()){
+    const state=graph.get(a.recordId),r=available(state)
+    assert(r.kind==='ROUTE'&&r.id===a.recordId&&r.revision===a.revision&&r.climb?.sectorId===sector.id,
+      'Stale or misplaced route')
+    assert(!state.createdByHuman&&!state.beforeArchiveStage&&!state.routeHistory,'Protected or already historical route')
+    const {value,assessment}=p.edits[i],{status,reason,subjectId,sectorRevision,parent}=value
+    assert.deepEqual(p.edits[i],{field:'routeHistory',value,assessment,finding:a.finding})
+    assert.deepEqual(value,{status,reason,subjectId,sectorRevision,parent})
+    assert(a.decision==='correct'&&hex(assessment)&&a.finding===digestValue([assessment,value]),'Wrong historical finding')
+    const holder=referenced(graph,parent)
+    assert(available(graph.get(parent.id))===holder&&holder.id===r.parentId&&sectorRevision===sector.revision&&
+      (r.climb.ownership==='SECTOR'?holder.id===sector.id:
+       r.climb.ownership==='ROCK'&&holder.kind==='CLIFF'&&holder.parentId===sector.id&&holder.id===r.climb.rockId),
+      'Stale route placement')
+    assert(!r.route?.pitchIds?.length,'Pitch relationships require separate lifecycle review')
+    for(const {record:t} of graph.values())assert(t.stage==='ARCHIVED'||
+      (t.climb?.routeId!==r.id&&!(t.kind==='PITCH'&&t.parentId===r.id)),'Linked pitch requires review')
+    const matches=s=>s.sourceId===p.sourceId&&s.subjectId===subjectId&&s.guide===p.guide
+    assert(!state.corrections.sources&&r.sources.some(matches)&&state.contributions.some(c=>
+      !c.withdrawn&&!c.unverified&&!c.markedReview&&c.fields.sources.some(matches)),
+      'Expected the active guide and exact source subject')
+    if(Object.hasOwn(state.corrections,'stage')){
+      const rows=histories.get(r.id)
+      assert(rows?.length&&rows.every(h=>h.machine===true&&h.head===r.revision),'Protected or unresolved stage correction')
+    }
+    const routeHistory=core.RouteHistorySchema.parse({status,reason,subjectId,sourceId:p.sourceId,guide:p.guide,
+      original:p.original,request:p.request,assessment})
+    assert.equal(routeHistory.reason,reason,'Use a trimmed public reason')
+    const next={...state,routeHistory,record:{...r,revision:r.revision+1}}
+    core.RecordStateSchema.parse(next)
+    changes.set(r.id,next)
+  }
+  return changes
+}
+
 export function revise(graph,p,core,histories=new Map()){
+  if(p.plan.subject==='routeHistory')return historicalRoutes(graph,p,core,histories)
   if(p.plan.subject==='topoRevision')return topoRevision(graph,p,core)
   if(p.plan.subject==='placeAccess')return placeAccess(graph,p,core,histories)
   if(p.plan.subject==='editorialReview')return resolveReviews(graph,p,core,histories)
@@ -1072,8 +1128,8 @@ async function run(){
         }
       }
     }
-    if(p.plan.subject==='placeAccess'){
-      for(const row of (await query(accessSQL,[ids])).rows){
+    if(['placeAccess','routeHistory'].includes(p.plan.subject)){
+      for(const row of (await query(p.plan.subject==='routeHistory'?stageSQL:accessSQL,[ids])).rows){
         if(!histories.has(row.record_id))histories.set(row.record_id,[])
         histories.get(row.record_id).push(row)
       }

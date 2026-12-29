@@ -63,7 +63,15 @@ export function publicRecordState(value:unknown):unknown{
     })}:{})};
 }
 type OptionalRecordFields={[K in keyof RecordFields]?:RecordFields[K]|undefined};
-export type RecordState={record:ClimbingRecord;createdByHuman:boolean;generatedByOwner?:boolean|undefined;derivedAccessId?:string|undefined;
+// An owner decision, deliberately outside editable fields and producer resolution.
+// Only the signed routeHistory amendment sets this. The immutable mutation holds the evidence.
+export const RouteHistorySchema=z.object({
+  status:z.enum(['DESTROYED','HISTORICAL']),reason:z.string().trim().min(1).max(1200),
+  sourceId:RecordIdSchema,subjectId:RecordIdSchema,guide:z.string().min(1).max(500),
+  original:z.string().regex(/^[0-9a-f]{64}$/),assessment:z.string().regex(/^[0-9a-f]{64}$/),
+  request:z.string().uuid()
+}).strict();
+export type RecordState={routeHistory?:z.infer<typeof RouteHistorySchema>|undefined;record:ClimbingRecord;createdByHuman:boolean;generatedByOwner?:boolean|undefined;derivedAccessId?:string|undefined;
  hierarchyBasis?:string|undefined;
  ratingAuthority?:RatingAuthority|undefined;startingGrade?:StatedGrade|null|undefined;
  contributions:Contribution[];priorEditions?:Contribution[]|undefined;derivations?:OptionalRecordFields|undefined;corrections:OptionalRecordFields;
@@ -85,6 +93,7 @@ export type RecordState={record:ClimbingRecord;createdByHuman:boolean;generatedB
  /** People's confirmations of unverified shown values (Rockdev CONFIRM), each bound to the value it confirmed. */
  confirmations?:Confirmation[]|undefined};
 export const RecordStateSchema:z.ZodType<RecordState,z.ZodTypeDef,unknown>=z.preprocess(publicRecordState,z.object({
+  routeHistory:RouteHistorySchema.optional(),
   record:ClimbingRecordSchema,createdByHuman:z.boolean(),
   ratingAuthority:RatingAuthoritySchema.optional(),startingGrade:StatedGradeSchema.nullable().optional(),
   generatedByOwner:z.boolean().optional(),
@@ -794,6 +803,7 @@ export function sourceConflicts(state:RecordState){
  * claims remain separate and both identities continue to resolve afterwards. */
 export function mergeRecordStates(target:RecordState,source:RecordState,input:Merge):RecordState{
   const request=MergeSchema.parse(input);
+  if(target.routeHistory||source.routeHistory)throw new CoreConflict('DELIVERY_CONFLICT','Historical routes retain separate identities');
   if(target.record.id!==request.targetId||source.record.id!==request.sourceId||
     target.record.revision!==request.expectedTargetRevision||source.record.revision!==request.expectedSourceRevision)
     throw new CoreConflict('REVISION_CONFLICT','A merge input changed');

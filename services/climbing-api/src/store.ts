@@ -440,7 +440,7 @@ export class ClimbingStore{
     }
     if(cached&&cached.sequence!==sequence&&cached.settled&&Date.now()-cached.builtAt<ClimbingStore.SERVICE_STALENESS_MS&&
       !(await this.pool.query(`SELECT EXISTS(SELECT 1 FROM climbing.changes WHERE sequence>$1::bigint AND sequence<=$2::bigint
-        AND (actor NOT LIKE 'service:%' OR actor='service:rockdb-community')) human`,[cached.sequence,sequence])).rows[0].human)
+        AND (actor NOT LIKE 'service:%' OR actor='service:rockdb-community' OR state ? 'routeHistory')) human`,[cached.sequence,sequence])).rows[0].human)
       return cached.value;
     // The background is already reading this audience's newer snapshot: check again with it instead of building another.
     if(cached?.sequence!==sequence&&this.explorerRefresh?.scope===scope){
@@ -511,7 +511,7 @@ export class ClimbingStore{
       // actual editor history, including explicit markers from the immutable
       // pre-cutover exports. A scalar lookup uses the export's unique identity
       // instead of scanning unrelated retained fact payloads for each snapshot.
-      const rows=(await client.query(`SELECT state->'record' record, ${reviewStateSql(includeArchived)} review_state,updated_at,
+      const rows=(await client.query(`SELECT state->'record' record,state->'routeHistory' route_history, ${reviewStateSql(includeArchived)} review_state,updated_at,
         coalesce((state->>'createdByHuman')::boolean,false) created_by_human,
         jsonb_path_query_array(state,'$.contributions[*].fields.sources[*]')||jsonb_path_query_array(state,'$.priorEditions[*].fields.sources[*]') source_references,
         (EXISTS(SELECT 1 FROM climbing.changes c JOIN climbing.changes previous
@@ -572,7 +572,7 @@ export class ClimbingStore{
           ORDER BY c.record_id,m.request#>>'{p,edits,0,value,legacyId}',c.revision DESC`,[holders]);
         for(const row of decisions.rows)panels.set(row.record_id,[...panels.get(row.record_id)??[],row.decision]);
       }
-      return new ClimbingExplorerIndex(projected.map((record,i)=>({record,topoPanels:panels.get(record.id)??[],updatedAt:new Date(rows[i]!.updated_at).toISOString(),
+      return new ClimbingExplorerIndex(projected.map((record,i)=>({record,routeHistory:rows[i]!.route_history??undefined,topoPanels:panels.get(record.id)??[],updatedAt:new Date(rows[i]!.updated_at).toISOString(),
         createdByHuman:rows[i]!.created_by_human,humanEdited:rows[i]!.human_edited,
         // Withdrawal stops a claim from supplying facts; it does not erase a
         // retained record's guidebook origin or the editor's contribution.
@@ -1154,6 +1154,11 @@ export class ClimbingStore{
   async importFindings(raw:unknown,visibilities:readonly Visibility[]|null){return listImportFindings(this.pool,raw,visibilities);}
   private async persistGraph(client:PoolClient,actor:CoreActor,mutationId:string,current:Map<string,RecordState>,
     changed:Map<string,RecordState>,adopted:Map<string,string>,operation:string,identitySeed=mutationId){
+    for(const [id,next] of changed){
+      const prior=current.get(id)?.routeHistory;
+      if(prior&&(next.record.kind!=='ROUTE'||canonicalValue(prior)!==canonicalValue(next.routeHistory)))
+        throw new CoreConflict('DELIVERY_CONFLICT','A historical route must retain its lifecycle decision');
+    }
     // A factual discipline correction changes the grade scale, not the people
     // who voted or the permanent consensus lock. Re-evaluate actual votes.
     for(const [id,state] of changed)if(current.has(id)&&current.get(id)!.record.kind!==state.record.kind){

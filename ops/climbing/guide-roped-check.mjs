@@ -399,3 +399,31 @@ const otherId=randomUUID()
 graph.set(otherId,{record:{...moved.record,id:otherId,printedLabel:'x７'}})
 assert.throws(()=>run([[id,later]]),/Duplicate printed label/)
 console.log('PASS archived refresh parity, active conflicts, audited outline revisions and protected source labels')
+
+// A historical identity remains an ordinary readable route. No replacement is adopted.
+{
+  const single=structuredClone(before)
+  single.record.route=emptyRouteStructure()
+  single.contributions[0].fields.route=emptyRouteStructure()
+  const scope=new Map([[id,single],[sectorId,graph.get(sectorId)]])
+  const value={status:'DESTROYED',reason:'Fixture report',subjectId:id,sectorRevision:1,parent:{id:sectorId,revision:1}}
+  function decide(change={},state=single,history=new Map()){
+    const data={...value,...change},finding=hash(encode([assessment,data]))
+    const plan={subject:'routeHistory',sectorId,comparison:assessment,job:assessment,actions:[{recordId:id,revision:1,decision:'correct',finding}]}
+    const p={contract:'rockingest.guide-revision.v1',importer,original,plan,review:hash(encode(plan)),request:randomUUID(),scope:randomUUID(),
+      operation:'AMEND',guide:book,sourceId,edits:[{field:'routeHistory',value:data,assessment,finding}]}
+    return revise(new Map([...scope,[id,state]]),packet(Buffer.from(encode(p))),core,history).get(id)
+  }
+  const done=decide()
+  assert.deepEqual(done.record,{...single.record,revision:2})
+  assert.deepEqual(done.contributions,single.contributions)
+  assert.equal(done.routeHistory.original,original)
+  for(const delta of [{status:'CURRENT'},{sectorRevision:2},{reason:''},{subjectId:first},{merge:first}])assert.throws(()=>decide(delta))
+  for(const extra of [{createdByHuman:true},{pendingUpdate:{}},{pendingCorrections:{}},{reviewHold:{}},{routeHistory:done.routeHistory}])
+    assert.throws(()=>decide({},{...single,...extra}))
+  const stage={...single,corrections:{stage:single.record.stage}}
+  assert.throws(()=>decide({},stage))
+  assert.throws(()=>decide({},stage,new Map([[id,[{head:1,machine:false}]]])))
+  assert.deepEqual(decide({},stage,new Map([[id,[{head:1,machine:true}]]])).corrections,stage.corrections)
+  console.log('PASS historical route, source, holds, stage origin and revision checks')
+}
