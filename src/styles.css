@@ -532,12 +532,12 @@
 /* The legend and the map use the same named geographic symbols. */
 .geo-symbol {
   box-sizing:border-box; display:flex; align-items:center; width:max-content; min-width:44px; min-height:28px;
-  padding:4px 8px; gap:7px; border:1px solid var(--ui-divider,#7b8998); border-radius:14px;
+  padding:1px 8px; gap:7px; border:1px solid var(--ui-divider,#7b8998); border-radius:14px;
   background:var(--ui-card-bg,white); color:var(--ui-window-fg,#172c36); box-shadow:0 1px 4px #0003;
   font:600 12px/1.2 system-ui,sans-serif; font-variant-numeric:tabular-nums; white-space:nowrap;
 }
 .geo-symbol .geo-name,.geo-metrics,.geo-metrics [data-metric] { display:flex; align-items:center; gap:4px }
-.geo-symbol .geo-name b { font-weight:700; max-width:128px; overflow:hidden; text-overflow:ellipsis }
+.geo-symbol .geo-name b { font-weight:700; max-width:156px; overflow:hidden; text-overflow:ellipsis }
 .geo-symbol[data-compact=true] .geo-name b { max-width:76px }
 .geo-symbol .geo-flag { font:14px/1 "Twemoji Country Flags","Apple Color Emoji","Noto Color Emoji",sans-serif }
 .geo-metrics { gap:9px }

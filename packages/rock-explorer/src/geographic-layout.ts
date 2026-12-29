@@ -5,13 +5,15 @@ export type Box=Point&Size
 const sides=[[0,-1],[0,1],[-1,0],[1,0]] as const
 const corners=[[-1,-1],[1,-1],[-1,1],[1,1]] as const
 const normal=[...sides,...corners],crowded=[...corners,...sides]
+const leftFirst=[sides[2],sides[3],sides[0],sides[1],...corners]
+const rightFirst=[sides[3],sides[2],sides[0],sides[1],...corners]
 export interface LabelPlacement {direction:typeof normal[number];index:number;gap:number}
 const intersects=(a:Box,b:Box,gap:number)=>a.x<b.x+b.width+gap&&a.x+a.width+gap>b.x&&a.y<b.y+b.height+gap&&a.y+a.height+gap>b.y
 const near=(box:Box,p:Point,r:number)=>p.x>box.x-r&&p.x<box.x+box.width+r&&p.y>box.y-r&&p.y<box.y+box.height+r
 const clamp=(value:number,min:number,max:number)=>Math.max(min,Math.min(max,value))
 
 // Reuse the anchor-relative placement, never the projected pixels. Keep the
-// same gap even when the location dot crosses the proximity threshold.
+// same clearance as the location dot moves closer to the anchor.
 function* placements(point:Point,anchors:Point[],sizes:Size[],gap:number,previous?:LabelPlacement){
   if(previous){
     if(sizes[previous.index])yield previous
@@ -20,8 +22,18 @@ function* placements(point:Point,anchors:Point[],sizes:Size[],gap:number,previou
       if(index!==previous.index)yield {...previous,index}
     }
   }
-  const neighbours=anchors.filter(p=>Math.abs(p.x-point.x)<44&&Math.abs(p.y-point.y)<44)
-  for(const direction of neighbours.length>=3?crowded:normal){
+  // Scale changes pixel distances, but preserves which neighbour is closest.
+  // Point labels away from one another so the space between dots can shrink.
+  let distance=Infinity,directions=normal,nearby=0
+  for(const anchor of anchors){
+    const dx=anchor.x-point.x,dy=anchor.y-point.y,d=dx*dx+dy*dy
+    if(Math.abs(dx)<44&&Math.abs(dy)<44)nearby++
+    if(d>0&&d<distance){
+      distance=d
+      directions=dx===0?normal:dx>0?leftFirst:rightFirst
+    }
+  }
+  for(const direction of nearby>=3?crowded:directions){
     for(const index of sizes.keys()){
       if(previous?.direction===direction&&previous.gap===gap)continue
       yield {direction,index,gap}
@@ -37,7 +49,7 @@ export function placeLabel(point:Point,screen:Size,sizes:Size[],used:Box[],ancho
   const dot={x:x-4,y:y-4,width:8,height:8}
   if(used.some(b=>intersects(dot,b,2)))return
   const margin=7,locationRadius=10
-  const gap=location&&near(dot,location,40)?locationRadius+6:10
+  const gap=location?locationRadius+6:10
   const showLine=!location||Math.hypot(location.x-x,location.y-y)>locationRadius+6
   for(const preference of placements(point,anchors,sizes,gap,previous)){
     const {direction:[dx,dy],index,gap:offset}=preference

@@ -54,16 +54,18 @@ export function GeographicPins({map,pins,ctx,filtered,browse,location}:{
   map:LibreMap;location:MapLocationSource;pins:GeographicPin[];ctx:Context;filtered:boolean;browse:(target:GeoTarget)=>void
 }){
   const host=useRef<HTMLDivElement>(null)
-  // A zoomend refresh rebuilds the entries, but React preserves each area-keyed node.
-  const placements=useRef(new WeakMap<HTMLElement,LabelPlacement>())
+  // An index refresh can briefly remove every marker. Keep placement by area
+  // across those gaps, scoped to the current map.
+  const placements=useMemo(()=>new Map<string,LabelPlacement>(),[map])
   const ordered=useMemo(()=>[...pins].sort((a,b)=>b.branch.total-a.branch.total||a.branch.id.localeCompare(b.branch.id)),[pins])
   useLayoutEffect(()=>{
+    if(!ordered.length)return
     const layer=host.current!
     const entries=ordered.map(({branch},i)=>{
       const element=layer.children[i] as HTMLElement
       const variants=Array.from(element.querySelectorAll<HTMLElement>('.geo-symbol'))
       const line=element.querySelector('i')!,button=element.querySelector('button')!
-      return {element,variants,line,button,anchor:branch.area!.label,sizes:[] as {width:number;height:number}[]}
+      return {id:branch.area!.id,element,variants,line,button,anchor:branch.area!.label,sizes:[] as {width:number;height:number}[]}
     })
     const reducedMotion=window.matchMedia('(prefers-reduced-motion: reduce)')
     let fix=location.getSnapshot().fix
@@ -74,17 +76,17 @@ export function GeographicPins({map,pins,ctx,filtered,browse,location}:{
         const rect=control.getBoundingClientRect()
         if(rect.width&&rect.height)used.push({x:rect.left-frame.left,y:rect.top-frame.top,width:rect.width,height:rect.height})
       })
-      const points=entries.map(({anchor})=>map.project(anchor))
-      const anchors=points.filter(p=>p.x>=0&&p.x<=frame.width&&p.y>=0&&p.y<=frame.height)
+      // Neighbours just outside the viewport still determine the preferred side.
+      const anchors=entries.map(({anchor})=>map.project(anchor))
       const position=fix?map.project(fix.coordinate):undefined
-      for(const [i,{element,sizes,line}] of entries.entries()){
-        const point=points[i]!
-        const previous=placements.current.get(element)
+      for(const [i,{id,element,sizes,line}] of entries.entries()){
+        const point=anchors[i]!
+        const previous=placements.get(id)
         const slot=placeLabel(point,frame,sizes,used,anchors,position,previous)
         element.style.visibility=slot?'visible':'hidden'
         if(!slot)continue
         const {box,index,ax,ay,preference}=slot
-        placements.current.set(element,preference)
+        placements.set(id,preference)
         // If a collision forces a new side, fade it in without sliding across
         // another marker or delaying the connector behind the moving map.
         if(previous&&previous.direction!==preference.direction&&!reducedMotion.matches){
@@ -112,7 +114,8 @@ export function GeographicPins({map,pins,ctx,filtered,browse,location}:{
       if(next!==fix){fix=next;paint()}
     })
     return ()=>{unsubscribe();observer.disconnect();map.off('move',paint);map.off('resize',measure)}
-  },[map,ordered,filtered,ctx.lang,location])
+  },[map,ordered,filtered,ctx.lang,location,placements])
+  if(!ordered.length)return null
   return <div className="rx-geo-pins" ref={host}>
     {ordered.map(({branch,zoom})=>{
       const area=branch.area!,summary=geographicSummary(branch,filtered,ctx.lang)

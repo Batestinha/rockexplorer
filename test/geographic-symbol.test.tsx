@@ -14,7 +14,9 @@ it('shows one unique climb count with the discipline ring and keeps exact detail
   const markup=renderToStaticMarkup(<GeographicSymbol name="Lisboa" level={1} summary={summary}/>)
   expect(markup).toContain('4.1k')
   expect(markup.match(/data-metric="[^"]+"/g)).toEqual(['data-metric="climbs"'])
+  expect(markup).toContain('<svg width="24" height="24"')
   expect(markup).toContain('data-ring=')
+  expect(markup.match(/stroke-width="10"/g)).toHaveLength(4)
   expect(markup).not.toContain('geo-flag')
 })
 

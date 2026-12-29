@@ -29,7 +29,7 @@ export function geographicSummary(branch:Contents,filtered:boolean,locale:string
 
 function MetricIcon({kind,mix}:{kind:Key;mix?:DisciplineMix|undefined}){
   switch(kind){
-    case 'climbs':return mix?<svg width="15" height="15" viewBox="0 0 40 40"><MixRing steps={mixSteps(mix)} ring={{radius:15,width:8}}/></svg>:null
+    case 'climbs':return mix?<svg width="24" height="24" viewBox="0 0 40 40"><MixRing steps={mixSteps(mix)} ring={{radius:14,width:10}}/></svg>:null
     case 'places':return <MapPin size={15}/>
     case 'matches':return <ListFilter size={15}/>
     case 'UNKNOWN':return <CircleHelp size={15} color="#909ca9"/>

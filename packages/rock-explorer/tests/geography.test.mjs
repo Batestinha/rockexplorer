@@ -214,3 +214,47 @@ test('a shortened label keeps its side and width as nearby space opens up',()=>{
   const next=placeLabel(p,screen,sizes,[],[p],undefined,narrow.preference)
   assert.deepEqual(next.box,narrow.box)
 })
+
+test('Lisbon and Setúbal keep full labels on opposite sides across the four Firefox views',()=>{
+  // Projected dots in the map with the Serra da Estrela drawer open, including
+  // neighbours that leave the frame. Interpolate the zoom in both directions.
+  const rows=[
+    ['Grande Lisboa',155,[397,626],[469,620],[339,619],[274,600]],
+    ['Norte',105,[608,134],[636,230],[678,-167],[697,-382]],
+    ['Centro',110,[596,350],[626,401],[656,179],[668,47]],
+    ['Península de Setúbal',189,[448,662],[509,649],[419,676],[374,672]],
+    ['Algarve',116,[593,921],[623,854],[650,1090],[660,1189]],
+    ['Oeste e Vale do Tejo',185,[483,557],[537,566],[476,509],[445,461]],
+    ['Alentejo',113,[575,759],[610,726],[622,830],[629,865]],
+  ]
+  const fix=[[449,680],[510,663],[421,705],[377,707]]
+  const screen={width:1285,height:930}
+  for(const restart of [false,true]){
+    const previous=[],offsets=[]
+    for(let step=0;step<=120;step++){
+      const frame=3-Math.abs(60-step)/20,from=Math.min(2,Math.floor(frame))
+      const project=points=>{
+        const [x,y]=points[from],[nextX,nextY]=points[from+1]
+        return {x:x+(nextX-x)*(frame-from),y:y+(nextY-y)*(frame-from)-108}
+      }
+      const anchors=rows.map(row=>project(row.slice(2))),location=project(fix),used=[]
+      for(const [i,[name,width]] of rows.entries()){
+        const point=anchors[i]
+        if(point.y<0||point.y>screen.height)continue
+        const sizes=[{width,height:44}]
+        if(name.length>10)sizes.push({width:147,height:44})
+        const slot=placeLabel(point,screen,sizes,used,anchors,location,restart?undefined:previous[i])
+        assert.ok(slot,name+' missing at '+step)
+        assert.equal(slot.index,0,name+' shortened at '+step)
+        const {box,line,dot,preference}=slot
+        const offset=box.x-point.x
+        if(step===0)offsets[i]=offset
+        assert.ok(Math.abs(offset-offsets[i])<0.01,name+' shifted at '+step)
+        if(i===0)assert.ok(box.x+box.width<point.x)
+        if(i===3)assert.ok(box.x>point.x)
+        previous[i]=preference
+        used.push(box,line,dot)
+      }
+    }
+  }
+})

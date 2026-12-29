@@ -271,7 +271,7 @@ export default function ExplorerMap({ ctx, browseArea, onVisibility, query, sele
             <Button aria-haspopup="dialog" onClick={()=>setPicker(true)}>{t('More map sources','Mais fontes do mapa')}</Button>}
         </>}
       />
-      {map&&pins.length>0&&<GeographicPins location={trackedLocation.source} filtered={filtered} map={map} pins={pins} ctx={ctx} browse={browseArea}/>}
+      {map&&<GeographicPins location={trackedLocation.source} filtered={filtered} map={map} pins={pins} ctx={ctx} browse={browseArea}/>}
       {unavailable&&<span className="rx-lead-key" role="status">{t('Geographic totals unavailable','Totais geográficos indisponíveis')}</span>}
       <ExplorationLayers ctx={ctx} searchAreas={areaRead.areas} overview={overview} map={map} active={active} box={viewport} selected={exploring?.id ?? null} lead={exploring?.kind === 'lead'} />
       <ExplorerPanelHost open={inspection} onClose={()=>dismiss(n=>n+1)} />
