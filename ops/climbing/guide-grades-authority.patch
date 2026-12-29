@@ -1,0 +1,87 @@
+--- a/authorize.py
++++ b/authorize.py
+@@ -353,2 +353,4 @@
+         ids.update(surrounding)
++    if any(e.get('field')=='boulderGrades' and 'legacy' in e['value'] for e in p['edits']):
++        return public_graph(ids)
+     if p['plan']['subject']=='editorialReview':
+@@ -371,2 +373,4 @@
+     if not n:return original
++    check(not any(e.get('field')=='boulderGrades' and 'legacy' in e['value'] for e in original['edits']),
++          'Check the grade receipt and refresh source inspection')
+     check(original['edits'][0].get('field')!='guideGallery','Use receipt lookup and a fresh reviewed request')
+--- a/project.py
++++ b/project.py
+@@ -36,3 +36,5 @@
+     delivery=query("SELECT coalesce(json_agg(d),'[]') FROM ("+review_sql.replace('$1',arg)+") d")
+-if any('inspect' in p for p in packets):
++grade_inspect=any('gradeSourceId' in v for p in packets for v in p.get('inspect',[]))
++legacy_grades=any(e.get('field')=='boulderGrades' and 'legacy' in e['value'] for p in packets for e in p.get('edits',[]))
++if any('inspect' in p for p in packets) and not grade_inspect:
+     check(len(packets)==1 and Path('operation').read_text()=='preview','Status is preview only')
+@@ -84,2 +86,28 @@
+ history={}
++if grade_inspect or legacy_grades:
++    check(len(packets)==1,'Dedicated legacy grade packet required')
++    p=packets[0]
++    check(p['original'] in Path('proof/authorized').read_text().splitlines(),'Source scope')
++    if grade_inspect:
++        check(set(p)=={'original','inspect'} and Path('operation').read_text()=='preview','Read-only grade witness')
++        targets=p['inspect']
++        check(isinstance(targets,list) and 1<=len(targets)<=32,'Inspect 1-32 problems')
++        source=targets[0]['gradeSourceId']
++        check(all(set(t)=={'id','revision','gradeSourceId','inspectionId'} and type(t['revision'])==int
++                  and t['revision']>0 and t['gradeSourceId']==source and literal(t['inspectionId'])=="'"+t['inspectionId']+"'"
++                  for t in targets),'Use current problems, one source and fresh inspection UUIDs')
++        ids=[t['id'] for t in targets]
++        graph={v['state']['record']['id']:v['state'] for v in review_graph(set(ids))}
++    else:
++        check(p['plan']['subject']=='climbing' and all(e.get('field')=='boulderGrades' and e['value'].get('legacy')
++              for e in p['edits']),'Dedicated legacy grade edits required')
++        source=p['sourceId']
++        ids=[a['recordId'] for a in p['plan']['actions']]
++    check(1<=len(ids)<=128 and len(set(ids))==len(ids),'Use distinct grade identities')
++    # Read the fixed statement from the pinned importer, never from a packet.
++    sql=Path('ops/guide-revision.mjs').read_text().split('export const gradeDeliverySQL=`',1)[1].split('`',1)[0]
++    rows=query("SELECT coalesce(json_agg(g),'[]') FROM ("+sql.replace('$1',literal(source)).replace(
++        '$2','ARRAY['+','.join(map(literal,ids))+']')+") g")
++    history={r['id']:r for r in rows}
++    check(len(history)==len(rows),'Ambiguous grade delivery')
+ if any(p.get('plan',{}).get('subject') in ('cartography','walkingNetwork','placeTree') for p in packets):
+@@ -138,3 +166,3 @@
+     check(all(graph[v['id']]['record']['revision']==v['revision'] for v in checks),'Stale review revision')
+-for packet in ([] if inspect or topo else packets):
++for packet in ([] if inspect or topo or grade_inspect else packets):
+     chart={v['state']['record']['id']:v for v in snapshot(packet)}
+@@ -183,2 +211,2 @@
+ with Path('projection.json').open('xb') as f:f.write(encode(result))
+-if not inspect and not topo:validate()
++if not inspect and not topo and not grade_inspect:validate()
+--- a/ops/project.mjs
++++ b/ops/project.mjs
+@@ -2,3 +2,3 @@
+ import * as mediaCore from '/workspace/dist/climbing/published-media.js'
+-import {diagnoseTopo,inspectTopo,packet,projectTree,revise,evidenceMap,reviewEvidence} from '/proof/guide-revision.mjs'
++import {gradeBinding,diagnoseTopo,inspectTopo,packet,projectTree,revise,evidenceMap,reviewEvidence} from '/proof/guide-revision.mjs'
+ import {readFileSync as read} from 'node:fs'
+@@ -9,3 +9,15 @@
+ const origins=delivery?evidenceMap(delivery):new Map(Object.entries(history))
+-if(documents[0].inspectTopo?.inspectionId){
++if(documents[0].inspect){
++  const {inspect,original}=documents[0]
++  const targets=inspect.map(({id,revision,gradeSourceId,inspectionId})=>{
++    const ref={id,revision,inspectionId}
++    try{
++      const legacy=gradeBinding(graph,id,revision,gradeSourceId,original,origins.get(id))
++      return {...ref,eligible:true,legacy}
++    }catch(error){
++      return {...ref,eligible:false,reason:error.code==='ERR_ASSERTION'?error.message.split('\n')[0].slice(0,100):'Unresolved grade evidence'}
++    }
++  })
++  console.log(JSON.stringify({readOnly:true,targets}))
++}else if(documents[0].inspectTopo?.inspectionId){
+   console.log(JSON.stringify(diagnoseTopo(graph,documents[0],mediaCore,origins)))
+@@ -58,2 +70,3 @@
+           ['grade','gradeReadings'].some(k=>Object.hasOwn(p.edits[i].value,k)))?{[p.edits[i].field]:{
++        ...(p.edits[i].value.legacy?{legacy:p.edits[i].value.legacy}:{}),
+         previousReadings:graph.get(a.recordId).record.information?.gradeReadings??[],

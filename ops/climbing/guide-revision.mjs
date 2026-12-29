@@ -103,9 +103,90 @@ function available(state){
   return r
 }
 
+// Both the isolated preview and the locked owner use this exact query.
+// Never return payloads, private claim ids or actor identities to the reader.
+export const gradeDeliverySQL=`SELECT r.id,r.revision::integer head,d.payload_sha256 delivery,
+ d.payload->>'sourceDocumentId' document,d.payload->>'sourceSha256' digest,d.source_id source,
+ x.entry,EXISTS (
+   SELECT 1 FROM climbing.changes e JOIN climbing.mutations m
+    ON m.actor=e.actor AND m.mutation_id=e.mutation_id
+   CROSS JOIN LATERAL jsonb_array_elements(m.request#>'{p,plan,actions}') WITH ORDINALITY a(action,n)
+   WHERE e.record_id=r.id AND e.revision<=r.revision AND e.actor='service:rockingest' AND e.operation='EDIT'
+    AND m.request#>>'{grant,id}'=e.decision_id AND m.request#>>'{grant,kind}'='SERVICE'
+    AND m.request#>>'{grant,manifest}'=m.request_sha256
+    AND m.request#>>'{p,contract}'='rockingest.guide-revision.v1'
+    AND m.request#>>'{p,sourceId}'=h.source_id::text AND m.request#>>'{p,original}'=d.payload->>'sourceSha256'
+    AND action->>'recordId'=r.id AND action->>'revision'=(e.revision-1)::text
+    AND m.request#>>ARRAY['p','edits',(n-1)::text,'field']='boulderGrades'
+    AND m.request#>>ARRAY['p','edits',(n-1)::text,'value','legacy','delivery']=d.payload_sha256
+    AND e.state->'contributions'=r.state->'contributions'
+ ) amended
+ FROM climbing.records r JOIN climbing.climb_heads h ON h.climb_id=r.id
+ JOIN climbing.climb_deliveries d USING (revision_id,source_id,climb_id)
+ CROSS JOIN LATERAL jsonb_array_elements(d.payload->'records') x(entry)
+ WHERE h.source_id=$1 AND r.id=ANY($2::text[]) AND h.operation='UPSERT'
+ AND r.state#>>'{record,visibility}'='PUBLIC' AND x.entry->>'id'=r.id
+ AND d.payload->>'contract'='rocksuite.source-contribution.v2' AND d.payload->>'operation'='UPSERT'
+ AND d.payload->>'revisionId'=h.revision_id::text AND d.payload->>'revision'=h.revision::text
+ AND d.payload->>'climbId'=r.id AND d.payload->>'sourceId'=h.source_id::text
+ AND d.payload->>'idempotencyKey'=d.idempotency_key::text
+ AND d.proof->>'contract'='rocksuite.climb-seal.v1' AND d.proof->>'payloadSha256'=d.payload_sha256
+ AND d.proof->>'idempotencyKey'=d.idempotency_key::text AND d.proof->>'assemblyId'=d.payload#>>'{assembly,id}'
+ AND d.proof->>'evidenceSha256' ~ '^[0-9a-f]{64}$' AND d.proof->>'dependencySha256' ~ '^[0-9a-f]{64}$'
+ AND d.proof->>'dependencySha256'=d.payload#>>'{assembly,dependencySha256}'
+ AND jsonb_array_length(d.payload->'sources')=1
+ AND d.payload#>>'{sources,0,sha256}'=d.payload->>'sourceSha256'
+ AND d.payload#>>'{sources,0,sourceDocumentId}'=d.payload->>'sourceDocumentId'`
+
+export function gradeBinding(graph,id,revision,sourceId,original,row){
+  const state=graph.get(id),r=available(state)
+  assert(r.id===id&&r.kind==='PROBLEM'&&r.revision===revision&&r.climb,'Stale or ineligible problem')
+  assert(!state.createdByHuman&&!state.confirmations?.length&&!state.priorEditions?.length&&
+    !state.beforeArchiveStage&&!state.routeHistory&&!state.producerMarks?.length&&
+    !['grade','information','sources'].some(k=>Object.hasOwn(state.corrections,k)),'Protected problem')
+  const active=state.contributions.filter(c=>!c.withdrawn),claim=active[0]
+  assert(active.length===1&&claim.key==='rocksuite:'+sourceId+':'+id&&!claim.unverified&&!claim.markedReview&&
+    !claim.assertedFields&&claim.claimIds.length,'Expected one active RockSuite problem')
+  const source=claim.fields.sources[0]
+  assert(claim.fields.sources.length===1&&source.sourceId===sourceId&&source.kind==='file'&&
+    uuid(source.subjectId)&&source.guide?.trim()&&r.sources.length===1&&
+    digestValue(r.sources)===digestValue(claim.fields.sources),'Wrong problem source')
+  assert(row?.id===id&&row.head===revision&&row.source===sourceId&&hex(row.delivery)&&uuid(row.document)&&
+    hex(original)&&row.digest===original,'No current sealed delivery for this original')
+  const x=row.entry
+  assert(x.id===id&&x.fields.kind==='PROBLEM'&&!x.unverified&&!x.assertedFields&&x.evidenceIds.length&&
+    x.publicationDate===claim.publicationDate&&x.fields.climb.sectorId===r.climb.sectorId&&
+    digestValue(x.evidenceIds)===digestValue(claim.claimIds.slice(0,x.evidenceIds.length)),'Unbound source claim')
+  if(claim.revision===x.revision){
+    assert(claim.claimIds.length===x.evidenceIds.length&&digestValue(x.fields)===digestValue(claim.fields),
+      'Delivery differs from current claim')
+  }else{
+    // Only a prior signed decision on this very delivery can extend the claim.
+    const stable=({grade,information,...fields})=>{
+      const {schemaVersion,gradeReadings,...rest}=information??{}
+      return digestValue([fields,rest])
+    }
+    assert(row.amended===true&&claim.revision>x.revision&&stable(x.fields)===stable(claim.fields)&&
+      claim.claimIds.includes(row.delivery),'Missing previous signed grade amendment')
+  }
+  const {rockId,sectorId,areaId,regionId,ownership}=r.climb
+  const lineage=[]
+  let parent=r.parentId
+  for(const [key,kind] of [...(rockId?[[rockId,'BOULDER']]:[]),[sectorId,'SECTOR'],[areaId,'AREA'],[regionId,'REGION']]){
+    const v=available(graph.get(key))
+    assert(v.id===key&&key===parent&&v.kind===kind,'Unverified problem ancestry')
+    lineage.push([key,v.revision])
+    parent=v.parentId
+  }
+  assert(ownership===(rockId?'ROCK':'SECTOR'),'Unverified problem placement')
+  return {subjectId:source.subjectId,document:row.document,delivery:row.delivery,claimRevision:claim.revision,
+    ancestry:digestValue(lineage)}
+}
+
+
 // Amend the cited guide contribution through owner resolution. editRecord would
 // create a human override and cannot change an imported grade baseline.
-function climbFacts(graph,p,a,item,core){
+function climbFacts(graph,p,a,item,core,histories){
   const state=graph.get(a.recordId),r=available(state)
   const problem=item.field==='boulderGrades'
   assert(p.operation==='AMEND'&&p.plan.subject==='climbing'&&(problem?r.kind==='PROBLEM':['ROUTE','PITCH'].includes(r.kind)),
@@ -120,14 +201,20 @@ function climbFacts(graph,p,a,item,core){
   assert(!state.createdByHuman&&!state.confirmations?.length,'Human record or confirmed readings')
   const active=state.contributions.filter(c=>!c.withdrawn)
   const claim=active[0]
-  assert(active.length===1&&claim.key==='guide_index:'+r.id&&!claim.unverified&&!claim.markedReview&&
+  const legacy=problem&&Object.hasOwn(item.value,'legacy')
+  if(legacy){
+    const binding=gradeBinding(graph,r.id,a.revision,p.sourceId,p.original,histories.get(r.id))
+    assert.deepEqual(item.value.legacy,binding,'Stale legacy binding. Refresh inspection')
+    assert(a.decision==='correct'&&![p.original,binding.delivery,binding.ancestry].includes(item.assessment)&&
+      !claim.claimIds.includes(item.assessment),'Supply a fresh independent grade assessment')
+  }else assert(active.length===1&&claim.key==='guide_index:'+r.id&&!claim.unverified&&!claim.markedReview&&
     !state.priorEditions?.length,'Expected one active guide index contribution')
   const cited=s=>s.guide===p.guide&&s.sourceId===p.sourceId
   assert(claim.fields.sources.length===1&&cited(claim.fields.sources[0])&&r.sources.some(cited),'Wrong guide source')
   const {value,assessment}=item
   assert.deepEqual(item,{field:item.field,value,assessment,finding:a.finding})
   assert(hex(assessment)&&a.finding===sha(JSON.stringify(sorted([assessment,value]))),'Wrong assessment digest')
-  const allowed=problem?['grade','gradeReadings']:['grade','roped','gradeReadings','classifications','sequence']
+  const allowed=problem?['grade','gradeReadings','legacy']:['grade','roped','gradeReadings','classifications','sequence']
   assert(value&&Object.keys(value).every(k=>allowed.includes(k)),'Unsupported climb field')
   if(problem)assert(value.gradeReadings?.length,'Cite at least one problem grade reading')
   if(Object.hasOwn(value,'grade')||Object.hasOwn(value,'gradeReadings')){
@@ -177,8 +264,13 @@ function climbFacts(graph,p,a,item,core){
   }
   const fields={...f,...patch}
   assert.notDeepEqual(fields,f,'No changed climb facts')
-  const revised={...claim,fields,revision:claim.revision+1,claimIds:[...new Set([...claim.claimIds,assessment])]}
-  const next=core.contribute(state,revised)
+  const extra=legacy?[item.value.legacy.delivery,assessment]:[assessment]
+  const revised={...claim,fields,revision:claim.revision+1,claimIds:[...new Set([...claim.claimIds,...extra])]}
+  // Rebind only an already current owner placement. Grade edits cannot
+  // invalidate it, revive stale derivations or move a climb.
+  const basis=c=>core.canonicalValue([[c.key,c.revision]])
+  const next=core.contribute(legacy&&state.hierarchyBasis===basis(claim)?
+    {...state,hierarchyBasis:basis(revised)}:state,revised)
   assert.deepEqual(next.contributions.at(-1),revised,'Source projection changed the input')
   assert.deepEqual(next.corrections,state.corrections)
   assert.deepEqual(next.ratingAuthority,state.ratingAuthority)
@@ -1904,7 +1996,7 @@ export function revise(graph,p,core,histories=new Map()){
   for(const [i,a] of p.plan.actions.entries()){
     const item=p.edits[i]
     if(item.field==='ropedFacts'||item.field==='boulderGrades'){
-      changed.set(a.recordId,climbFacts(graph,p,a,item,core))
+      changed.set(a.recordId,climbFacts(graph,p,a,item,core,histories))
       continue
     }
     const state=graph.get(a.recordId),r=targetRecord(state,p,a.revision)
@@ -2197,6 +2289,14 @@ async function run(){
       for(const row of (await query(spatial||tree?spatialSQL:p.plan.subject==='routeHistory'?stageSQL:accessSQL,[ids])).rows){
         if(!histories.has(row.record_id))histories.set(row.record_id,[])
         histories.get(row.record_id).push(row)
+      }
+    }
+    if(p.edits.some(e=>e.field==='boulderGrades'&&Object.hasOwn(e.value,'legacy'))){
+      assert(p.plan.subject==='climbing'&&p.edits.every(e=>e.field==='boulderGrades'&&e.value.legacy),
+        'Use a dedicated legacy grade packet')
+      for(const row of (await query(gradeDeliverySQL,[p.sourceId,ids])).rows){
+        assert(!histories.has(row.id),'Ambiguous grade delivery')
+        histories.set(row.id,row)
       }
     }
     const reviewing=p.plan.subject==='editorialReview'

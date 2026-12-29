@@ -37,4 +37,24 @@ On ropedFacts and boulderGrades supply 1 to 64 rows when amending readings. Only
 
 Use rock preview then rock publish with the same signed guide-revision v1 AMEND, subject climbing, decision correct, before revision, importer, review and finding rules above. Use field boulderGrades in place of ropedFacts. Supply value.gradeReadings with 1 to 64 rows as above, binding sourceId to the packet's authenticated guide and evidenceIds to [assessment] on every supplied row. The finding covers [assessment,value]. Rows with the same id replace the prior reading in the new revision. Unmentioned rows and their evidence stay first, followed by supplied rows in order. The total limit is 64. Use distinct ids for variants. This does not authorize attaching a different original or guide.
 
-Set value.grade to null to clear the source baseline, supply {system,value} to set and normalize it, or omit grade to keep it. A community rating retains precedence. Check the baseline and displayed grade separately. Only a public active PROBLEM under the named sector or its physical parent with one matching active guide_index contribution is eligible. Human records, confirmations, protected grade, information or source corrections, pending changes and holds remain protected. Other corrections, photos, identities and existing rating authority are preserved. Refresh the importer and preview again after an operator release. Never retry an uncertain publish without checking its receipt.
+Set value.grade to null to clear the source baseline, supply {system,value} to set and normalize it, or omit grade to keep it. A community rating retains precedence. Check the baseline and displayed grade separately. For this form use a public active PROBLEM under the named sector or its physical parent with one matching active guide_index contribution. For a sealed RockSuite claim use the following inspection first. Human records, confirmations, protected grade, information or source corrections, pending changes and holds remain protected. Other corrections, photos, identities and existing rating authority are preserved. Refresh the importer and preview again after an operator release. Never retry an uncertain publish without checking its receipt.
+
+## Legacy problem grades
+
+For a public PROBLEM from a single RockSuite file delivery, first use `rock preview -` with the authorized original digest, the current public record revision and its source UUID. Use a fresh inspection UUID for each target. Supply 1–32 targets from one source.
+
+```json
+{"packets":[{"original":"<file sha256>","inspect":[{"id":"<problem uuid>","revision":1,"gradeSourceId":"<source uuid>","inspectionId":"<fresh uuid>"}]}],"staged":[]}
+```
+
+Check projection.readOnly, each targets entry's id, revision, inspectionId and eligible flag. A negative result carries a reason. A positive result returns legacy with subjectId, document, delivery, claimRevision and ancestry. These bind the current file subject, document UUID, sealed UPSERT digest, contribution revision and ordered ancestor revision digest. An empty guideIndexEvidence list alone proves nothing.
+
+For a decision use one dedicated signed AMEND packet, subject climbing, decision correct, containing only boulderGrades edits for that source and sector. Use the same original, sourceId, exact guide and current importer. Copy the full returned legacy object unchanged into each corresponding value. For example, the following value records a reading and retains the current baseline.
+
+```json
+{"legacy":{"subjectId":"<uuid>","document":"<uuid>","delivery":"<sha256>","claimRevision":1,"ancestry":"<sha256>"},"gradeReadings":[{"id":"<stable reading id>","kind":"TABLE","text":"<exact observation>","sourceId":"<source uuid>","evidenceIds":["<assessment sha256>"]}]}
+```
+
+Use a fresh assessment digest of the independently reviewed source evidence for each target, including locator and identity comparison. The normal finding covers the complete [assessment,value] including legacy. Omit grade to keep the current baseline, use null to clear it or supply {system,value} for owner normalization. No reading text is converted. Retaining the baseline preserves any earlier normalization. Check rows[].boulderGrades in preview including previousReadings, gradeReadings, previousBaseline, baseline, displayed and legacy.
+
+The owner checks the same sealed source and active claim under lock. A prior signed grade amendment on that delivery may be extended after fresh inspection. Other changed claims, stale ancestry, holds, drafts, protected corrections or uncertain evidence block the transaction. Record and contribution revisions advance. Original deliveries remain immutable. A future producer change must advance beyond the current contribution revision. Review the projected facts before publication. Use rock receipt on uncertainty and refresh inspection after any revision change.
