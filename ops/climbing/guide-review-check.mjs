@@ -89,3 +89,53 @@ assert.throws(()=>authorize({}))
 assert.throws(()=>authorize({permission:'other'}))
 console.log('PASS machine holds, overlays, correction retention, stale and protected refusal, scoped owner signature')
 export {p,graph,row,bytes,permission,grant,next}
+
+// A published ancestor can have a separate draft, but is never submitted
+// implicitly. A real hold or changing the path invalidates the signed value.
+{
+  const sector=graph.get(sectorId)
+  const draft={...sector,pendingUpdate:{contribution:claim,requestId:randomUUID()},pendingCorrections:{name:'Private'}}
+  const scope=new Map(graph).set(sectorId,draft)
+  const originalDraft=encode(draft)
+  const inspect=reviewEvidence(scope,id,sectorId,original,row,core)
+  assert.equal(inspect.ancestors[0].status,'PROTECTED_DRAFT')
+  assert(!encode(inspect.ancestors).includes('Private'))
+  assert.throws(()=>revise(scope,p,core,origins),/binding changed/)
+  const finding=hash(encode([assessment,inspect.value]))
+  const plan={...p.plan,actions:[{...p.plan.actions[0],finding}]}
+  const reviewed=packet(Buffer.from(encode({...p,plan,review:hash(encode(plan)),edits:[{...p.edits[0],finding,value:inspect.value}]})))
+  assert.deepEqual([...revise(scope,reviewed,core,origins).keys()],[id])
+  assert.equal(encode(scope.get(sectorId)),originalDraft)
+  assert.throws(()=>reviewEvidence(scope,sectorId,sectorId,original,row,core),/human draft/)
+  for(const delta of [{reviewHold:{requestId:decision}},{pendingCompletion:{}},{record:{...draft.record,review:'PENDING'}},
+    {record:{...draft.record,revision:draft.record.revision+1}},{pendingUpdate:undefined}]){
+    assert.throws(()=>revise(new Map(scope).set(sectorId,{...draft,...delta}),reviewed,core,origins))
+  }
+}
+
+{
+  const previous={...row,origin:1}
+  const decision=randomUUID(),mutation=randomUUID()
+  const claim2={...claim,revision:2}
+  const replacement={...delivery,idempotencyKey:mutation,assembly:{...delivery.assembly,id:decision},records:[{...delivery.records[0],revision:2}]}
+  const digest=hash(encode(replacement))
+  const renewed={...row,held:false,decision,mutation,payload:replacement,claim:claim2,digest,head:digest,
+    proof:{...proof,assemblyId:decision,idempotencyKey:mutation,payloadSha256:digest},renewal:previous,origin:3}
+  const shell=core.stashPendingUpdate({...next,record:{...next.record,stage:'DEVELOPMENT_STARTED'},contributions:[{...claim,withdrawn:true}]},claim2,decision)
+  const inspect=(evidence,state=shell)=>reviewEvidence(new Map(graph).set(id,state),id,sectorId,original,evidence,core)
+  const result=inspect(renewed)
+  assert.equal(result.next.record.stage,'DEVELOPMENT_ADVANCED')
+  assert.equal(result.predecessor.delivery,previous.mutation)
+  assert(result.changedFields.includes('stage'))
+  assert.throws(()=>inspect({...renewed,renewal:null}),/protected stage/)
+  for(const patch of [{source:randomUUID()},{decision},{proof:{...proof,payloadSha256:digest}},
+    {payload:{...delivery,approvals:[{kind:'HUMAN'}]}},{payload:{...delivery,records:[{...delivery.records[0],fields:{...fields,name:'Other'}}]}}])
+    assert.throws(()=>inspect({...renewed,renewal:{...previous,...patch}}))
+  assert.throws(()=>inspect(renewed,{...shell,pendingCorrections:{name:'Private'}}))
+  const kept=inspect(renewed,{...shell,corrections:{stage:'DEVELOPMENT_STARTED'}})
+  assert.equal(kept.next.record.stage,'DEVELOPMENT_STARTED')
+  assert.deepEqual(kept.next.corrections,{stage:'DEVELOPMENT_STARTED'})
+  assert(!kept.changedFields.includes('stage'))
+  assert.throws(()=>inspect(renewed,{...shell,reviewHold:{requestId:decision}}))
+}
+console.log('PASS isolated ancestor draft, changed scope, explicit holds and sealed overlay succession')

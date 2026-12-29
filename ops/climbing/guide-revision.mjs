@@ -458,13 +458,18 @@ export const reviewSQL=`WITH wanted AS (
 )
 SELECT w.id,c.revision::integer origin,c.mutation_id mutation,c.decision_id decision,
  d.source_id source,d.payload_sha256 digest,d.payload,d.proof,current_delivery.payload_sha256 head,
- (SELECT count(*)=w.revision-c.revision+1 AND bool_and(
-   h.actor='service:rockingest' AND (h.revision=c.revision OR h.operation='EDIT')
+ (SELECT count(*)=w.revision-c.revision+1 AND bool_and(coalesce(
+   ((h.actor='service:rockingest' AND (h.revision=c.revision OR h.operation='EDIT'))
+    OR (h.actor='service:media:ROCKDEV' AND h.operation='MEDIA' AND h.decision_id ~ '^provider:[0-9a-f]{64}$'
+      AND (h.state-'providerMedia')#-'{record,revision}'=(c.state-'providerMedia')#-'{record,revision}'
+      AND EXISTS (SELECT 1 FROM climbing.mutations m WHERE m.actor=h.actor AND m.mutation_id=h.mutation_id
+        AND m.response->'record'=h.state->'record')))
    AND h.state->'reviewHold' IS NOT DISTINCT FROM w.state->'reviewHold'
    AND h.state->'pendingUpdate' IS NOT DISTINCT FROM w.state->'pendingUpdate'
    AND NOT h.state ?| ARRAY['pendingCorrections','pendingCompletion','beforeArchiveStage','confirmations']
-   AND (h.revision<>w.revision OR h.state=w.state))
+   AND (h.revision<>w.revision OR h.state=w.state),false))
  FROM climbing.changes h WHERE h.record_id=c.record_id AND h.revision BETWEEN c.revision AND w.revision) intact,
+ renewal.evidence renewal,
  c.state#>>'{record,review}'='PENDING' held,
  coalesce(c.state#>'{pendingUpdate,contribution}',
    (SELECT v FROM jsonb_array_elements(c.state->'contributions') v
@@ -473,6 +478,44 @@ SELECT w.id,c.revision::integer origin,c.mutation_id mutation,c.decision_id deci
  JOIN climbing.climb_deliveries d ON d.idempotency_key=c.mutation_id
  JOIN climbing.climb_heads head ON head.source_id=d.source_id AND head.climb_id=d.climb_id AND head.operation='UPSERT'
  JOIN climbing.climb_deliveries current_delivery ON current_delivery.revision_id=head.revision_id
+ LEFT JOIN climbing.changes old ON old.record_id=c.record_id AND old.revision=c.revision-1
+ -- One replacement of a machine overlay. Verify the preceding assembly back
+ -- to a clean boundary and every intervening owner event, including media.
+ LEFT JOIN LATERAL (
+   SELECT jsonb_build_object('origin',first.revision,'decision',first.decision_id,
+     'mutation',first.mutation_id,'digest',prior.payload_sha256,'source',prior.source_id,
+     'payload',prior.payload,'proof',prior.proof,'claim',first.state#>'{pendingUpdate,contribution}') evidence
+   FROM climbing.changes first
+   JOIN climbing.changes boundary ON boundary.record_id=first.record_id AND boundary.revision=first.revision-1
+   JOIN climbing.climb_deliveries prior ON prior.idempotency_key=first.mutation_id
+   WHERE old.state ? 'pendingUpdate' AND c.state ? 'pendingUpdate'
+    AND c.state#>>'{record,kind}'='BOULDER' AND c.operation='CLIMB_DELIVERY'
+    AND (c.state-'pendingUpdate')#-'{record,revision}'=(old.state-'pendingUpdate')#-'{record,revision}'
+    AND c.state#>'{pendingUpdate,contribution,fields}'=(SELECT e->'fields' FROM jsonb_array_elements(d.payload->'records') e WHERE e->>'id'=w.id)
+    AND first.record_id=c.record_id AND first.revision BETWEEN w.revision-127 AND old.revision
+    AND first.actor='service:rockingest' AND first.operation='CLIMB_DELIVERY'
+    AND first.decision_id=old.state#>>'{pendingUpdate,requestId}'
+    AND prior.source_id=d.source_id AND prior.climb_id=d.climb_id
+    AND NOT boundary.state ?| ARRAY['reviewHold','pendingCorrections','pendingUpdate','pendingCompletion','confirmations','beforeArchiveStage']
+    AND boundary.state#>>'{record,review}' IS NULL
+    AND boundary.state->'corrections'=first.state->'corrections'
+    AND (SELECT count(*)=c.revision-first.revision AND bool_and(coalesce(
+      h.state->'pendingUpdate'=first.state->'pendingUpdate' AND h.state->'corrections'=first.state->'corrections'
+      AND h.state#>>'{record,review}' IS NULL
+      AND NOT h.state ?| ARRAY['reviewHold','pendingCorrections','pendingCompletion','beforeArchiveStage','confirmations']
+      AND (h.revision=first.revision OR
+        (h.actor='service:media:ROCKDEV' AND h.operation='MEDIA' AND h.decision_id ~ '^provider:[0-9a-f]{64}$'
+         AND h.state-ARRAY['record','providerMedia']=prev.state-ARRAY['record','providerMedia']
+         AND (h.state->'record')-ARRAY['revision','stage','sources','grouping','obsolete','establishment']
+           =(prev.state->'record')-ARRAY['revision','stage','sources','grouping','obsolete','establishment']
+         AND m.response->'record'=h.state->'record') OR
+        (h.actor='service:rockexplorer:obsolete-records' AND h.operation='SOURCE_WITHDRAWAL'
+         AND h.decision_id='rockexplorer.obsolete-records.v1' AND m.request->>'operation'='OBSOLETE_RECORDS'
+         AND h.state#-'{record,revision}'=prev.state#-'{record,revision}'#-'{derivations,obsolete}')),false))
+      FROM climbing.changes h JOIN climbing.changes prev ON prev.record_id=h.record_id AND prev.revision=h.revision-1
+      LEFT JOIN climbing.mutations m ON m.actor=h.actor AND m.mutation_id=h.mutation_id
+      WHERE h.record_id=first.record_id AND h.revision BETWEEN first.revision AND old.revision)
+ ) renewal ON true
  WHERE c.actor='service:rockingest' AND c.operation IN ('CLIMB_DELIVERY','CREATE')
  AND current_delivery.source_id=d.source_id AND current_delivery.climb_id=d.climb_id
  AND current_delivery.payload->>'sourceSha256'=d.payload->>'sourceSha256'
@@ -483,9 +526,8 @@ SELECT w.id,c.revision::integer origin,c.mutation_id mutation,c.decision_id deci
  AND (SELECT e-'revision' FROM jsonb_array_elements(current_delivery.payload->'records') e WHERE e->>'id'=w.id)
     =(SELECT e-'revision' FROM jsonb_array_elements(d.payload->'records') e WHERE e->>'id'=w.id)
  AND c.revision BETWEEN w.revision-127 AND w.revision
- AND (c.revision=1 OR EXISTS (
-   SELECT 1 FROM climbing.changes old WHERE old.record_id=c.record_id AND old.revision=c.revision-1
-     AND NOT old.state ?| ARRAY['reviewHold','pendingCorrections','pendingUpdate','confirmations','beforeArchiveStage']
+ AND (c.revision=1 OR renewal.evidence IS NOT NULL OR (
+     NOT old.state ?| ARRAY['reviewHold','pendingCorrections','pendingUpdate','confirmations','beforeArchiveStage']
      AND old.state#>>'{record,review}' IS NULL))`
 
 export function evidenceMap(rows){
@@ -503,7 +545,8 @@ function reviewPath(graph,r,sector){
     const s=graph.get(id),v=s?.record
     assert(path.length<9&&v&&v.visibility==='PUBLIC'&&!v.obsolete&&
       !['ARCHIVED','BUSTED'].includes(v.stage),'Unavailable review ancestry')
-    if(id!==r.id)assert(!s.reviewHold&&!s.pendingCompletion&&v.review!=='PENDING','Unpublished parent')
+    if(id!==r.id)assert(!s.reviewHold&&!s.pendingCompletion&&!s.beforeArchiveStage&&
+      (!v.review||v.review==='ACCEPTED')&&(!s.pendingCorrections||s.pendingUpdate),'Protected or unpublished parent')
     if(v.kind==='SECTOR'){assert(id===sector,'Different sector');found=true}
     path.push([id,v.revision])
     id=v.parentId
@@ -512,14 +555,9 @@ function reviewPath(graph,r,sector){
   return path
 }
 
-export function reviewEvidence(graph,id,sector,original,row,core){
-  const state=graph.get(id),r=state.record
-  assert(!state.pendingCorrections,'Protected human draft')
-  assert(!state.pendingCompletion&&!state.beforeArchiveStage&&!state.confirmations&&!state.createdByHuman,'Protected record')
-  assert(Boolean(state.reviewHold)!==Boolean(state.pendingUpdate)&&r.review!=='MARKED_PENDING','Not an ordinary pending delivery')
-  assert(row?.intact&&row.id===id&&Boolean(row.held)===Boolean(state.reviewHold),'Unresolved or intervening review history')
+function verifiedClaim(id,original,row){
   const {payload:d,proof,claim,source,decision,mutation,digest}=row
-  assert(hex(row.head)&&uuid(source)&&uuid(decision)&&uuid(mutation)&&hex(digest)&&decision===(state.reviewHold??state.pendingUpdate).requestId)
+  assert(uuid(source)&&uuid(decision)&&uuid(mutation)&&hex(digest))
   assert(d.contract==='rocksuite.source-contribution.v2'&&d.operation==='UPSERT'&&d.sourceId===source&&
     d.idempotencyKey===mutation&&d.sourceSha256===original&&d.sources.length===1&&
     d.sources[0].sha256===original&&d.sources[0].sourceDocumentId===d.sourceDocumentId,'Unverified source delivery')
@@ -533,14 +571,39 @@ export function reviewEvidence(graph,id,sector,original,row,core){
   assert(matches.length===1&&claim&&!claim.withdrawn&&!claim.markedReview&&
     claim.key==='rocksuite:'+source+':'+id&&claim.revision===matches[0].revision&&claim.claimIds.length&&
     digestValue(claim.claimIds)===digestValue(matches[0].evidenceIds),'Unbound delivery claim')
+  return matches[0]
+}
+
+export function reviewEvidence(graph,id,sector,original,row,core){
+  const state=graph.get(id),r=state.record
+  assert(!state.pendingCorrections,'Protected human draft')
+  assert(!state.pendingCompletion&&!state.beforeArchiveStage&&!state.confirmations&&!state.createdByHuman&&!state.routeHistory,'Protected record')
+  assert(Boolean(state.reviewHold)!==Boolean(state.pendingUpdate)&&r.review!=='MARKED_PENDING','Not an ordinary pending delivery')
+  assert(row?.intact&&row.id===id&&Boolean(row.held)===Boolean(state.reviewHold),'Unresolved or intervening review history')
+  const {payload:d,proof,claim,source,decision,mutation,digest,renewal}=row
+  assert(hex(row.head)&&decision===(state.reviewHold??state.pendingUpdate).requestId)
+  const matched=verifiedClaim(id,original,row)
+  if(renewal){
+    const prior=verifiedClaim(id,original,renewal)
+    assert(r.kind==='BOULDER'&&state.pendingUpdate&&renewal.source===source&&renewal.origin<row.origin&&
+      renewal.decision!==decision&&renewal.mutation!==mutation&&renewal.payload.climbId===d.climbId&&
+      prior.revision<matched.revision&&digestValue(prior.evidenceIds)===digestValue(matched.evidenceIds)&&
+      digestValue(prior.fields)===digestValue(matched.fields)&&digestValue(prior.fields)===digestValue(renewal.claim.fields)&&
+      digestValue(matched.fields)===digestValue(claim.fields),'Different or unresolved predecessor delivery')
+  }
   const current=state.pendingUpdate?.contribution??state.contributions.filter(c=>!c.withdrawn).at(-1)
   assert(current&&digestValue(current)===digestValue(claim),'Changed claim')
-  const guide=matches[0].fields.sources?.find(x=>x.sourceId===source)?.guide
+  const guide=matched.fields.sources?.find(x=>x.sourceId===source)?.guide
   assert(guide,'Missing source attribution')
   const path=reviewPath(graph,r,sector)
   const next=core.acceptReview(state,r.revision),after=next.record
   assert(after.revision===r.revision+1&&!next.pendingUpdate&&!next.reviewHold&&!after.review,'Unresolved decision')
-  for(const k of ['id','kind','parentId','visibility','stage','obsolete','media','presentation','ratings']){
+  // A published shell with only withdrawn contributions can have a computed
+  // fallback stage. Only its sealed replacement can supply a real stage.
+  if(after.stage!==r.stage)assert(renewal&&state.contributions.every(c=>c.withdrawn)&&
+    r.stage==='DEVELOPMENT_STARTED'&&after.stage==='DEVELOPMENT_ADVANCED'&&
+    matched.fields.stage===after.stage&&!state.corrections.stage,'Review changes protected stage')
+  for(const k of ['id','kind','parentId','visibility','obsolete','media','presentation','ratings']){
     assert.deepEqual(after[k],r[k],'Review changes protected '+k)
   }
   // A location hint is source testimony. Ownership, geometry relationships,
@@ -551,9 +614,15 @@ export function reviewEvidence(graph,id,sector,original,row,core){
   for(const k of Object.keys(state.corrections))assert.deepEqual(after[k],r[k],'Corrected field changed')
   const receipt=core.reviewReceipt(state,next)
   assert(receipt?.requestId===decision&&receipt.contributionKey===claim.key,'Unbound review receipt')
+  const ancestors=path.slice(1).map(([id,revision])=>{
+    const a=graph.get(id)
+    return {id,revision,status:a.pendingCorrections?'PROTECTED_DRAFT':a.pendingUpdate?'PENDING_OVERLAY':'PUBLISHED'}
+  })
+  const changedFields=Object.keys({...r,...after}).filter(k=>core.canonicalValue(r[k])!==core.canonicalValue(after[k])).sort()
   const value={id,delivery:mutation,requestId:decision,payloadSha256:digest,head:row.head,before:digestValue(state),
-    after:digestValue(next),ancestry:digestValue(path)}
-  return {next,receipt,value,path,sourceId:source,guide,origin:row.origin,claimIds:claim.claimIds,
+    after:digestValue(next),ancestry:digestValue({path,ancestors,predecessor:renewal?.digest??null})}
+  return {next,receipt,value,path,ancestors,changedFields,sourceId:source,guide,origin:row.origin,claimIds:claim.claimIds,
+    ...(renewal?{predecessor:{origin:renewal.origin,delivery:renewal.mutation,payloadSha256:renewal.digest}}:{}),
     assessmentIds:d.assembly.assessmentIds,evidenceSha256:proof.evidenceSha256}
 }
 
@@ -1139,15 +1208,28 @@ async function run(){
     const model=p.plan.subject==='topoRevision'?await import('../dist/climbing/published-media.js'):core
     const changes=revise(graph,p,model,evidence)
     const accepted=[]
+    const protectedIds=new Set()
     if(reviewing)for(const [id,next] of changes){
       assert.deepEqual(await store.normalizeAliases(client,next),next,'Alias resolution changed')
       accepted.push([id,next.record.revision,core.reviewReceipt(graph.get(id),next)])
+      for(const [key] of reviewPath(graph,graph.get(id).record,p.plan.sectorId))
+        if(!changes.has(key))protectedIds.add(key)
     }
+    // Compare the stored JSON, including private drafts, without returning it
+    // to the requester. The owner write lock spans both reads and persistence.
+    const ancestors=async()=> (await query('SELECT id,revision,state FROM climbing.records WHERE id=ANY($1::text[]) ORDER BY id',
+      [[...protectedIds]])).rows
+    const protectedBefore=reviewing?await ancestors():[]
+    assert.equal(protectedBefore.length,protectedIds.size,'Missing review ancestor')
     const expected=ids.map(id=>JSON.parse(JSON.stringify(changes.get(id))))
     // Refresh actions describe the store's own dependency events. Never
     // manufacture one. The complete result must match the signed projection.
     if(repair)omitRefresh(changes,p)
     await store.persistGraph(client,{id:actor,decisionId:grant.id},p.request,graph,changes,new Map(),reviewing?'ACCEPT_REVIEW':'EDIT')
+    if(reviewing){
+      assert.deepEqual([...changes.keys()].sort(),ids,'Unexpected dependent review write')
+      assert(core.canonicalValue(await ancestors())===core.canonicalValue(protectedBefore),'Protected ancestor changed')
+    }
     for(const [id,revision,r] of accepted){
       assert(r&&grant.permission===reviewPermission,'Missing signed review authority')
       await query(`INSERT INTO climbing.review_receipts(record_id,revision,request_id,actor_id,contribution_key,fields)
