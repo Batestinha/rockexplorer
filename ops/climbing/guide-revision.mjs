@@ -302,6 +302,25 @@ const normalize=s=>s.normalize('NFKC').trim().toLowerCase().replace(/[’′]/gu
 // bump a dependent without editing it. Verify the writer, receipt and full
 // state equality apart from revision before treating that event as inert.
 export const withdrawalSQL=`SELECT h.record_id,h.revision::integer,h.actor,h.operation,h.mutation_id AS mutation,
+ s=head.state AS current_head,
+ NOT (s ?| ARRAY['routeHistory','producerMarks','priorEditions','confirmations']
+   OR s->'corrections' ?| ARRAY['parentId','climb','grouping','visibility']
+   OR coalesce(s->'derivations' ? 'stage',false) OR s->'record' ?| ARRAY['obsolete','verification'])
+   AND s#>>'{record,visibility}'='PUBLIC'
+   AND coalesce(s#>'{record,sourceResolution,unresolved}','[]')='[]' AS clear_path,
+ (s - 'providerMedia' #- '{record,revision}')=
+   (lag(s) OVER w - 'providerMedia' #- '{record,revision}') AS provider_only,
+ CASE WHEN h.operation='SOURCE_WITHDRAWAL' THEN
+   ((s#>'{contributions,0}') - 'revision' - 'withdrawn')=
+     (((lag(s) OVER w)#>'{contributions,0}') - 'revision' - 'withdrawn')
+   AND (s#>>'{contributions,0,revision}')::bigint=((lag(s) OVER w)#>>'{contributions,0,revision}')::bigint+1
+   AND s->'corrections'=(lag(s) OVER w)->'corrections' END AS exact_withdrawal,
+ CASE WHEN h.operation='SOURCE_WITHDRAWAL' AND h.actor='service:rockexplorer:retire-unverified-imports'
+   THEN (SELECT jsonb_build_object('receipt',m.request_sha256,'request',m.request)
+    FROM climbing.mutations m WHERE m.actor=h.actor AND m.mutation_id=h.mutation_id
+    AND jsonb_typeof(m.response->'protectedHumanEdited')='array'
+    AND m.response->'entries' @> jsonb_build_array(jsonb_build_object('id',h.record_id,'name',s#>'{record,name}')))
+   END AS retirement_proof,
  CASE WHEN h.actor='service:rockexplorer:retire-guide-remnants' AND h.operation='SOURCE_WITHDRAWAL'
    AND h.decision_id ~ '^guide-remnants:[a-f0-9]{64}$'
    AND EXISTS (SELECT 1 FROM climbing.mutations m WHERE m.actor=h.actor AND m.mutation_id=h.mutation_id
@@ -337,12 +356,14 @@ export const withdrawalSQL=`SELECT h.record_id,h.revision::integer,h.actor,h.ope
 FROM unnest($1::text[]) AS ids(id) CROSS JOIN LATERAL
  (SELECT record_id,revision,actor,operation,decision_id,mutation_id,state AS s
   FROM climbing.changes WHERE record_id=ids.id ORDER BY revision DESC LIMIT 128) h
+JOIN climbing.records head ON head.id=h.record_id
+WINDOW w AS (PARTITION BY h.record_id ORDER BY h.revision)
 ORDER BY h.record_id,h.revision`
 
 // A status flag on today's row cannot establish who archived it. Require
 // consecutive source revisions and account for every later change. The public
 // visibility migration did not cause the retirement.
-export function checkWithdrawal(state,history){
+export function checkWithdrawal(state,history,receipt){
   const r=state.record
   const i=history.findLastIndex(h=>h.stage!=='ARCHIVED')
   const before=history[i],after=history[i+1]
@@ -352,7 +373,18 @@ export function checkWithdrawal(state,history){
     after.operation==='SOURCE_WITHDRAWAL'&&after.mutation===retirement&&after.collective===true
   assert(bulk||after.actor===actor&&after.operation==='CONTRIBUTE','Not a machine source withdrawal')
   assert(before.hold===false&&before.human===false&&!before.completion&&before.count===1&&before.withdrawn===false&&
-    before.key?.startsWith('climbing_ingest:')&&before.key===state.contributions[0].key,'Unproven legacy identity')
+    (before.key?.startsWith('climbing_ingest:')||receipt&&r.kind==='SECTOR'&&before.key?.startsWith('source_topology:'))&&
+    before.key===state.contributions[0].key,'Unproven legacy identity')
+  if(receipt){
+    const proof=after.retirement_proof
+    assert(bulk&&after.exact_withdrawal&&proof?.receipt===receipt&&hex(proof.request.planSha256)&&
+      digestValue(proof.request)===receipt&&history.at(-1).current_head&&
+      history.slice(i).every(h=>h.clear_path===true&&h.record_id===r.id),
+      'Unverified collective withdrawal or protected archive path')
+    assert.deepEqual(proof.request,{operation:'RETIRE_UNVERIFIED_IMPORTS',planSha256:proof.request.planSha256})
+    for(const h of history.slice(i+2))assert(h.provider_only&&h.operation==='MEDIA'&&
+      ['service:media:ROCKDEV','service:media:CATALOG'].includes(h.actor),'Changed archived dependency')
+  }
   for(const [offset,h] of history.slice(i+1).entries()){
     assert(h.revision===before.revision+offset+1&&h.count===1&&h.withdrawn&&h.key===before.key&&
       h.kind===r.kind&&h.parent===r.parentId&&h.name===r.name&&h.human===false&&h.hold===false&&
@@ -442,11 +474,13 @@ export function omitRefresh(changes,p){
 export function hierarchy(graph,p,core,histories){
   const {sectorId,context,actions}=p.plan
   assert(p.operation==='AMEND'&&p.plan.subject==='hierarchy'&&context,'Use a dedicated hierarchy packet')
-  const {revision,area,region,destination}=context
-  assert.deepEqual(context,{revision,area,region,...(destination?{destination}:{})})
+  const {revision,area,region,destination,withdrawal}=context
+  assert.deepEqual(context,{revision,area,region,...(destination?{destination}:{}),...(withdrawal?{withdrawal}:{})})
   const restoring=actions.some((a,i)=>a.recordId===sectorId&&p.edits[i].value.mode==='restore')
   if(restoring)assert(!destination,'Restore a sector in place')
-  const origin=ancestry(graph,sectorId,context,restoring)
+  if(withdrawal)assert(hex(withdrawal)&&destination&&destination.sectorId!==sectorId&&!restoring&&
+    actions.length===1&&p.edits[0].value.mode==='restore','Expected a single restore to a separate live sector')
+  const origin=ancestry(graph,sectorId,context,restoring||!!withdrawal)
   const target=destination?ancestry(graph,destination.sectorId,destination):origin
   const changed=new Map(),restored=new Set(),labelsOnly=new Set()
   const entries=actions.map((a,i)=>{
@@ -481,8 +515,25 @@ export function hierarchy(graph,p,core,histories){
     assert.deepEqual(value,{mode,from,to,...(mode==='restore'?{name,stage,...(listing?{listing}:{})}:label!==undefined?{label}:{})})
     const old=referenced(graph,from),parent=referenced(graph,to)
     assert(old.id===r.parentId,'Source parent changed')
+    if(withdrawal){
+      assert(['PROBLEM','ROUTE'].includes(r.kind)&&physical(old)&&old.parentId===sectorId&&
+        r.climb?.ownership==='ROCK'&&r.climb.rockId===old.id&&!r.climb.routeId&&
+        r.climb.sectorId===sectorId&&r.climb.areaId===origin.areaId&&r.climb.regionId===origin.regionId,
+        'Expected a connected legacy rock and withdrawn climb')
+      assert.deepEqual(state.pendingCompletion,{requestId:retirement},'Expected the producer completion marker')
+      assert(!r.printedLabel||listing?.printedLabel===r.printedLabel,'Retain the archived printed label')
+      for(const id of [sectorId,old.id]){
+        const container=graph.get(id)
+        assert(container.record.stage==='ARCHIVED'&&!container.pendingCompletion&&
+          container.contributions.length===1&&container.contributions[0].withdrawn,
+          'Expected two archived producer containers')
+        checkWithdrawal(container,histories.get(id)??[],withdrawal)
+      }
+      assert(parent.sources.some(s=>s.guide===p.guide&&s.sourceId===p.sourceId),
+        'Destination must cite the reviewed source')
+    }
     if(mode==='restore'){
-      checkWithdrawal(state,histories.get(r.id)??[])
+      checkWithdrawal(state,histories.get(r.id)??[],withdrawal)
       restored.add(r.id)
     }else{
       assert(!physical(r)&&r.stage!=='ARCHIVED'&&!state.pendingCompletion,'Expected an active climb')
@@ -1904,6 +1955,10 @@ async function run(){
       if(withdrawn.includes(p.plan.sectorId)){
         histories.set(p.plan.sectorId,(await query(sectorProofSQL,[[p.plan.sectorId]])).rows)
         withdrawn.splice(withdrawn.indexOf(p.plan.sectorId),1)
+      }
+      if(p.plan.context.withdrawal){
+        assert(p.edits.length===1&&uuid(p.edits[0].value.from?.id),'Missing archived origin')
+        withdrawn.push(p.plan.sectorId,p.edits[0].value.from.id)
       }
       if(withdrawn.length){
         const history=await query(withdrawalSQL,[withdrawn])

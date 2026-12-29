@@ -58,3 +58,28 @@ Only a verified retire-guide-remnants retired-source withdrawal of a public lega
 * Include each chosen archived formation and climb as a separate restore action using the rules above. Use before revisions throughout. Leave other archived formations out. No moves or label changes in this packet.
 * Account for every climb projecting the sector. For a dependent remaining archived, supply `{"mode":"refresh","target":{"id":"<sector UUID>","revision":7}}` with the sector before revision. This retains completion markers and presentation corrections. Include any other required dependency events. A missing, extra or non-revision-only refresh fails the transaction.
 * For a restored climb only a matching collective retirement receipt and its exact completion marker can release that marker. A verified revision-only event from retiring the parent does not disqualify the climb. Independent holds, pending corrections, unknown withdrawals and human archives remain protected. Compare all preview rows and the exact affected IDs before using **rock publish**. Reread the sector, all descendants and original galleries after a confirmed receipt.
+
+## Restore one withdrawn climb from an archived sector
+
+Use a fresh read-only inspection of the climb, old physical parent and sector. Check the completion transition in the climb's protectionEvents. Supply its service receipt SHA256 as **plan.context.withdrawal**. A collective withdrawal can leave a container with no stage correction event. The owner checks its original withdrawal separately. A status flag alone cannot authorize restoration.
+
+Use one hierarchy AMEND packet with the existing dual-sector grants. Set plan.sectorId to the archived origin. The exact context shape is
+
+```json
+{
+  "revision": 7,
+  "area": {"id":"<origin area UUID>","revision":4},
+  "region": {"id":"<origin region UUID>","revision":2},
+  "withdrawal": "<completion receipt SHA256>",
+  "destination": {
+    "sectorId":"<active sector UUID>","revision":8,
+    "area":{"id":"<destination area UUID>","revision":4},
+    "region":{"id":"<destination region UUID>","revision":2},
+    "request":"<fresh UUID>","scope":"<fresh UUID>"
+  }
+}
+```
+
+Include exactly one correct action for the archived PROBLEM or ROUTE and one hierarchy edit. Use the climb restore value above with from referencing the archived physical parent and to referencing the active physical parent in the other sector. Supply before revisions, exact retained name, supported stage and full listing. Retain any existing printed label. Bind the original, observed mark, source location, stable identity and both placements in the assessment. The active parent must cite the packet guide and sourceId. Use the current importer, recompute finding and review, and compare the single projected row before publishing the identical packet.
+
+All three archived identities must share the proven collective service retirement. The origin sector and rock are read-only dependencies. Independent holds, protected hierarchy edits, missing history, intervening decisions, an old gallery link or an active sibling collision block the move. Keep all other actions, including refreshes, out of this packet. Unexpected owner events roll back. After rock receipt confirms the exact climb revision, reread both parents, both sectors, the climb and the galleries. Never replay an uncertain result.

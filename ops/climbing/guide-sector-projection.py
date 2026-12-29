@@ -17,7 +17,8 @@ def project(source, owner):
     # checks. Never return the private state used for write eligibility.
     anchor = "    with Path('projection.json').open('xb') as f:f.write(encode(dict(status=rows,readOnly=True)))"
     assert source.count(anchor)==1
-    source = source.replace(anchor, """    sql="""+sql('protectionSQL')+"""
+    if "target['protectionEvents'].append(event)" not in source:
+        source = source.replace(anchor, """    sql="""+sql('protectionSQL')+"""
     by_id={r['id']:r for r in rows}
     for r in rows:r['protectionEvents']=[]
     for event in query("SELECT coalesce(json_agg(e ORDER BY e.record_id,e.revision,e.field),'[]') FROM ("+sql.replace('$1','ARRAY['+ids+']')+") e"):
@@ -28,6 +29,10 @@ def project(source, owner):
 
     start = source.index("if any(p.get('plan',{}).get('subject')=='hierarchy'")
     pos = source.index('    if ids:\n        sql=', start)
+    sector = source.find("    sector=p['plan']['sectorId']", start, pos)
+    if sector >= 0:
+        assert 'if literal(sector) in ids:' in source[sector:pos]
+        pos = sector
     end = source.index('\n        for row in query(', pos)
     assert 'climbing.changes' in source[pos:end] and 'withdrawn' in source[pos:end]
     out = source[:pos]+"""    sector=p['plan']['sectorId']
@@ -35,6 +40,9 @@ def project(source, owner):
         ids.remove(literal(sector))
         sql="""+sql('sectorProofSQL')+"""
         history[sector]=query("SELECT coalesce(json_agg(h ORDER BY h.revision),'[]') FROM ("+sql.replace('$1','ARRAY['+literal(sector)+']')+") h")
+    if p['plan']['context'].get('withdrawal'):
+        check(len(p['edits'])==1 and len(ids)==1,'Use one withdrawn climb')
+        ids.extend([literal(sector),literal(p['edits'][0]['value']['from']['id'])])
     if ids:
         sql="""+sql('withdrawalSQL')+source[end:]
     ast.parse(out)

@@ -57,13 +57,13 @@ const restore=(id,parent)=>({mode:'restore',from:ref(parent),to:ref(parent),name
 const items=[[sector,{...restore(sector,area),retirement:hash(request)}],[rock,restore(rock,sector)],
   [child,{...restore(child,rock),listing:{printedLabel:'1',grade:null,processing,locationHint}}],
   [neighbor,{mode:'refresh',target:ref(sector)}]]
-function build(rows){
+function build(rows,context={revision:ref(sector).revision,area:ref(area),region:ref(region)}){
   const edits=rows.map(([id,value])=>({field:'hierarchy',assessment:sha(id),value,finding:hash([sha(id),value])}))
   const actions=rows.map(([recordId],i)=>({recordId,revision:ref(recordId).revision,decision:'correct',finding:edits[i].finding}))
   const plan={subject:'hierarchy',actions,job:sha('job'),comparison:sha('compare'),sectorId:sector,
-    context:{revision:ref(sector).revision,area:ref(area),region:ref(region)}}
+    context}
   return packet(Buffer.from(JSON.stringify({contract:'rockingest.guide-revision.v1',request:uid(),scope:uid(),operation:'AMEND',
-    guide:'Fixture',sourceId,original:sha('fixture'),plan,edits,importer,review:hash(plan)})))
+    guide:context.withdrawal?'Legacy':'Fixture',sourceId,original:sha('fixture'),plan,edits,importer,review:hash(plan)})))
 }
 const db=new pg.Pool({host:'127.0.0.1',user:'postgres',database:'sector_fixture',max:1})
 const client=await db.connect(),store=new ClimbingStore(db)
@@ -88,6 +88,99 @@ try{
       [actor,id,hash(body),body,{...response,mutationId:id}])
   }
   for(const [id,s] of graph)await q('INSERT INTO climbing.records(id,revision,state) VALUES($1,$2,$3)',[id,s.record.revision,s])
+  // An archived topology container is a dependency, never an action.
+  await q('SAVEPOINT branch')
+  {
+    const destination=uid(),holder=uid()
+    const origin=legacy(sector,'SECTOR',area)
+    origin.contributions[0].key='source_topology:'+sector
+    const released=core.applyDeliveredClaim(origin,sector,{...origin.contributions[0],withdrawn:true,revision:2})
+    released.record.revision=2
+    const members=[]
+    for(const [id,s] of [[sector,origin],...before]){
+      await change(s,'migration:climbing-core',uid(),'migration','CREATE')
+      const after=id===sector?released:graph.get(id)
+      await change(after,bulk,withdrawal,'user:complete-climbs-only-20261118')
+      members.push({id,name:s.record.name,kind:s.record.kind,category:id===rock||id===sector?'containersReleased':'climbsHeld'})
+      if(id===sector)await q('UPDATE climbing.records SET revision=2,state=$2 WHERE id=$1',[id,after])
+    }
+    for(const s of [legacy(destination,'SECTOR',area),legacy(holder,'BOULDER',destination)])
+      await q('INSERT INTO climbing.records(id,revision,state) VALUES($1,1,$2)',[s.record.id,s])
+    const body={operation:'RETIRE_UNVERIFIED_IMPORTS',planSha256:sha('branch')}
+    const readBranch=async()=>{
+      const map=new Map()
+      for(const row of (await q(withdrawalSQL,[[child,sector,rock]])).rows){
+        if(!map.has(row.record_id))map.set(row.record_id,[])
+        map.get(row.record_id).push(row)
+      }
+      return map
+    }
+    const snapshot=await store.loadGraph(client)
+    const issue=protectedHumanEdited=>receipt(bulk,withdrawal,body,
+      {applied:true,planSha256:body.planSha256,entries:members,protectedHumanEdited})
+    await q('SAVEPOINT protected')
+    await issue([child])
+    const denied=await readBranch()
+    await q('ROLLBACK TO protected')
+    await issue([])
+    const history=await readBranch()
+    const context={withdrawal:hash(body),revision:2,area:ref(area),region:ref(region),
+      destination:{sectorId:destination,revision:1,area:ref(area),region:ref(region),request:uid(),scope:uid()}}
+    const entry=[child,{...items[2][1],to:{id:holder,revision:1}}]
+    const p=build([entry],context)
+    const trial=(g=snapshot,packet=p,h=history)=>revise(g,packet,core,h)
+    const result=trial(),next=result.get(child)
+    assert.throws(()=>trial(snapshot,{...p,guide:'Other'}),/Destination must cite/)
+    assert.deepEqual([...result.keys()],[child])
+    assert.equal(next.record.parentId,holder)
+    assert.equal(next.record.climb.sectorId,destination)
+    assert.equal(next.pendingCompletion,undefined)
+    assert.deepEqual(next.corrections,snapshot.get(child).corrections)
+    assert.deepEqual(next.contributions[0],snapshot.get(child).contributions[0])
+    for(const id of [child,sector,rock]){
+      for(const delta of [{collective:false},{current_head:false},{clear_path:false},{exact_withdrawal:false},
+         {retirement_proof:null},{hold:true},{actor:uid()},{mutation:uid()}]){
+        const h=structuredClone(history)
+        Object.assign(h.get(id).at(-1),delta)
+        assert.throws(()=>trial(snapshot,p,h))
+      }
+    }
+    for(const id of [holder,destination,area,region,child,sector,rock]){
+      const g=structuredClone(snapshot)
+      g.get(id).record.revision++
+      assert.throws(()=>trial(g))
+    }
+    for(const id of [holder,destination,child]){
+      for(const delta of [{reviewHold:{}},{pendingUpdate:{}},{pendingCorrections:{}}]){
+        const g=new Map(snapshot).set(id,{...snapshot.get(id),...delta})
+        assert.throws(()=>trial(g))
+      }
+    }
+    for(const c of [{...context,withdrawal:sha('wrong')},{...context,withdrawal:undefined},
+      {...context,destination:undefined}])assert.throws(()=>trial(snapshot,build([entry],c)))
+    assert.throws(()=>trial(snapshot,build([entry,items[1]],context)))
+    const linked=structuredClone(snapshot)
+    linked.get(rock).record.media.push({problemIds:[child]})
+    assert.throws(()=>trial(linked))
+    const collision=structuredClone(snapshot)
+    collision.get(neighbor).record={...next.record,id:neighbor,name:'other'}
+    assert.throws(()=>trial(collision),/Duplicate printed label/)
+    assert.throws(()=>trial(snapshot,p,denied))
+    await q('SAVEPOINT guard')
+    const records=async()=>hash((await q("SELECT id,state FROM climbing.records WHERE id<>$1 ORDER BY id",[child])).rows)
+    const untouched=await records()
+    for(let i=0;i<2;i++){
+      const changes=trial()
+      await store.persistGraph(client,{id:'service:rockingest',decisionId:uid()},p.request,snapshot,changes,new Map(),'EDIT',p.request)
+      await q('SET CONSTRAINTS ALL IMMEDIATE')
+      assert.deepEqual((await q('SELECT record_id,state FROM climbing.changes WHERE mutation_id=$1',[p.request])).rows,
+        [{record_id:child,state:plain(next)}])
+      assert.equal(await records(),untouched)
+      await q('ROLLBACK TO guard')
+    }
+    console.log('PASS locked archived-origin transfer, protected state, exact single event and unchanged containers')
+  }
+  await q('ROLLBACK TO branch')
   await change(prior,'migration:climbing-core',uid(),'migration','CREATE')
   const decision='guide-remnants:'+hash(plan)
   await change(archived,remnant,archive,decision)
