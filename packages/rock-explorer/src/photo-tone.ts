@@ -10,7 +10,7 @@ export function toneQuery(image:Slide) {
   const p=image.publication
   if(image.kind==='TOPO'&&p?.imageSha256===image.sha256&&p?.revisionId===image.revisionId&&
      p?.photoSha256&&p.photoSha256!==image.sha256&&/^[a-f0-9]{64}$/.test(p.photoSha256)&&
-     image.barePhoto?.sha256===p.photoSha256)
+     image.background?.sha256===p.photoSha256)
     return '?tone='+photoTone+'&background='+p.photoSha256
   return ''
 }

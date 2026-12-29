@@ -12,7 +12,7 @@ import {z} from 'zod';
 import {facilitySearchText,FacilityClimbingFilterSchema,FacilityBoardSchema,FacilityDetailsSchema,matchesFacilityFilters} from './facility.js';
 import {isVeryRough,spatialCertainty} from './very-rough.js';
 import {climbingRecordName,ClimbingRecordSchema,MediaReferenceSchema,RecordIdSchema,PointSchema,LineSchema,FootprintSchema,DevelopmentStageSchema,type ClimbingRecord} from './model.js';
-import {mediaForRecord,publishedMedia,remainingClimbProcessing} from './published-media.js';
+import {guideLayers,mediaForRecord,publishedMedia,remainingClimbProcessing} from './published-media.js';
 import {EXPLORER_RECORD_LIMIT,RecordViewV2Schema,type RecordViewV2} from './record-view.js';
 import {recordUnlocated} from './unlocated.js';
 import {identityMatches} from './identity-policy.js';
@@ -165,7 +165,7 @@ export type AccessPlace={id:string;kind:string;name:string};
 /** A restriction in its source's words, with the place it was stated for. */
 export type AccessNotice={placeId:string;placeKind:string;placeName:string;text:string;unverified?:true};
 /** Details only a record's own page shows; list and map pages leave them out. */
-const PAGE_ONLY_DETAILS=['accessPlaces','accessNotices','childFacts'] as const;
+const PAGE_ONLY_DETAILS=['accessPlaces','accessNotices','childFacts','guideLayers'] as const;
 const nodeOf=({id,kind,name}:ClimbingExplorerItem)=>({id,kind,name});
 function listDetails(details:Record<string,unknown>){
   const listed={...details};for(const key of PAGE_ONLY_DETAILS)delete listed[key];return listed;
@@ -359,6 +359,7 @@ export class ClimbingExplorerIndex{
     // Distance, steepness and safety: one rule for the item, the record view and the access cards (approach-display.ts).
     const derived=approachDerived(r,geometry?.type==='LineString'?lineMetres(geometry.coordinates):null),distance=derived.distanceMetres;
     const resolvedMedia=mediaForRecord(r,this.records);
+    const layers=guideLayers(r,resolvedMedia,this.records);
     const topo=resolvedMedia.flatMap(media=>media.publication?media.presentation?.routes.filter(route=>route.problemId===r.id).map(route=>({media,route}))??[]:[])[0];
     if(!this.duplicates){const duplicates=new Map<string,RecordViewV2['possibleDuplicates']>();
       for(const match of identityMatches([...this.records.values()]))for(const [id,other] of [[match.leftId,match.rightId],[match.rightId,match.leftId]] as const){
@@ -436,6 +437,7 @@ export class ClimbingExplorerIndex{
       ...(r.facility?{facility:r.facility}:{}),
       ...(r.information?{information:r.information}:{}),
       ...(r.climb?{climb:{...r.climb,processing:remainingClimbProcessing(r,resolvedMedia)},nameKnown:Boolean(r.name)}:{}),
+      ...(layers.length?{guideLayers:layers}:{}),
       topoPreparation:r.media.flatMap(m=>m.preparation?[m.preparation]:[]),
       ...(r.container?{container:r.container}:{}),
       ...(r.roped?{roped:r.roped,protectionStyle:r.roped.protectionStyle}:{}),

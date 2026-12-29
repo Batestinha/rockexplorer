@@ -34,15 +34,16 @@ export function depicted(item:Item, image:Slide):string[] {
   return links?.length===1 ? [...new Set(links[0].problemIds??[])] : []
 }
 
-// Older catalogs often supply one printed guide view and one source photo
-// without declaring them duplicates. Offer the original by name. Do not
-// claim that it has matching lines, or fold away an independent problem.
+// Older records may mark the single unlabelled background as ORIGINAL.
+// Keep any separately bound angle and any independently sourced photo.
 export function groupOriginal(item:Item,slides:Slide[]):Slide[] {
-  if(item.kind!=='BOULDER'||slides.length!==2||slides.some(m=>m.barePhoto||m.crop))return slides
+  if(item.kind!=='BOULDER'||slides.length!==2)return slides
   const guide=slides.find(m=>printedPhoto(m)&&printedMembers(item,m).length)
   const original=slides.find(m=>m.kind==='PHOTO'&&m.imageView?.role==='ORIGINAL'&&!m.documentaryPhoto&&!m.publication)
   if(!guide||!original)return slides
   const ids=printedMembers(item,guide)
-  if(depicted(item,original).some(id=>!ids.includes(id)))return slides
-  return [{...guide,barePhoto:original,legacyOriginal:true}]
+  const linked=depicted(item,original)
+  if(!linked.length && original.preparation?.outcome!=='ALREADY_CLEAN')return slides
+  if(linked.length && (linked.length!==ids.length||linked.some(id=>!ids.includes(id))))return slides
+  return [guide]
 }

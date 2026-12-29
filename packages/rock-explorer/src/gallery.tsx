@@ -1,4 +1,5 @@
 import {ObjectIcon} from '@topomare/rockexplorer/ObjectIcon'
+import {GuideOverlay} from './GuideOverlay'
 import {toneQuery} from './photo-tone'
 import { useState } from 'react'
 import { Button, DialogPanel, Segmented } from '@topomare/ui'
@@ -38,7 +39,8 @@ function useAlbum(item: Item, rows?: Item[], preview?: Context['originalPreview'
   if(panels?.length){
     // Reuse sector-only crops. A boulder's own detail can add reviewed pairings
     // absent from the summary, so keep its resolved versions of local photos.
-    const extra=panels.filter(m=>!excluded.has(m.sha256!)&&!item.media.some(local=>local.sha256===m.sha256))
+    const extra=panels.filter(m=>!excluded.has(m.sha256!)&&!item.media.some(local=>local.sha256===m.sha256)
+      && !available.some(local=>local.layer&&m.replaces?.includes(local.sha256!)))
     const covered=new Set(extra.flatMap(m=>m.replaces??[]))
     available=[...extra,...available.filter(m=>!covered.has(m.sha256!))]
   }
@@ -53,13 +55,15 @@ function useAlbum(item: Item, rows?: Item[], preview?: Context['originalPreview'
     if(unavailable.has(image.sha256!) || (image.inspect && sheets.get(image.sha256!)?.panels.length!==0))return ''
     return toneQuery(image)
   }
-  function render(image: Slide, alt: string, thumbnail=false, enhanced=true) {
-    const hash=image.sha256!, sheet=sheets.get(hash)
+  function render(image: Slide, alt: string, thumbnail=false, enhanced=true, active?:string) {
+    const hash=image.sha256!, sheet=image.size ? {width:image.size[0],height:image.size[1]} : sheets.get(hash)
+    const layer=image.layer && image.crop && image.size && image.background && !failed.has(image.background.sha256!) ? image.layer : undefined
+    const src=layer?image.background!.sha256!:hash
     const pending=image.inspect && !sheet
     const box=image.crop
     const raster=image.frame?.raster
-    const query=enhanced?tone(image):''
-    const img=<img key={raster ?? hash+query} src={raster && preview ? preview(raster) : '/api/v1/explorer/media/'+hash+query} alt={alt}
+    const query=enhanced&&!layer?tone(image):''
+    const img=<img key={raster ?? src+query} src={raster && preview ? preview(raster) : '/api/v1/explorer/media/'+src+query} alt={alt}
       loading={thumbnail?'lazy':'eager'} decoding="async"
       style={box?{position:'absolute',width:(100/box.width)+'%',height:(100/box.height)+'%',
         left:(-100*box.x/box.width)+'%',top:(-100*box.y/box.height)+'%',maxWidth:'none',maxHeight:'none'}
@@ -76,7 +80,9 @@ function useAlbum(item: Item, rows?: Item[], preview?: Context['originalPreview'
       }} />
     if (!box || !sheet) return img
     const ratio=sheet.width*box.width/(sheet.height*box.height)
-    return <span className="rx-frame" style={{aspectRatio:ratio,maxWidth:'min(100%,'+(60*ratio)+'dvh)'}}>{img}</span>
+    return <span className="rx-frame" style={{aspectRatio:ratio,maxWidth:'min(100%,'+(60*ratio)+'dvh)'}}>{img}
+      {layer && <GuideOverlay lines={layer} crop={box} size={image.size!} active={active}/>}
+    </span>
   }
   return {media,render,tone,failed:new Set([...failed,...unloaded.keys()]),sheets,retry:()=>{setUnavailable(new Set());setFailed(new Set());setUnloaded(new Map())}}
 }
@@ -88,8 +94,8 @@ export function Cover({item,fallback}:{item:Item;fallback:React.ReactNode}) {
 
 type Route = {climbId:string; number?:string|number; color:string}
 
-function LegendRow({ctx, image, item, route, note, lookup}: {
-  ctx: Context; image?: Slide; item: Item; route: Route; note?: Note | undefined; lookup: boolean
+function LegendRow({ctx, image, item, route, note, lookup,onFocusLine}: {
+  ctx: Context; image?: Slide; item: Item; route: Route; note?: Note | undefined; lookup: boolean; onFocusLine?:(id?:string)=>void
 }) {
   const { t, navigate } = ctx
   const id = route.climbId
@@ -99,7 +105,7 @@ function LegendRow({ctx, image, item, route, note, lookup}: {
   const record = note ?? (extra.data?.id === id ? extra.data : undefined)
   const part = image?.presentation?.routes.find(value => value.problemId === id)
   const name = record?.name || part?.name || t('Climb','Escalada')
-  const number = image?.rock !== undefined ? route.number : part?.label || route.number
+  const number = image?.layer?.find(l=>l.climbId===id)?.label ?? (image?.rock !== undefined ? route.number : part?.label || route.number)
   const difficulty = part?.grade ?? (record && 'details' in record ? grade(record as Item) : (record as Entry|undefined)?.grade)
   const edit = ctx.development && ctx.access.development && ctx.access.actions.includes('rockdev.curate')
   const editLabel = t('Edit description','Editar descrição') + ' · ' + (number ? number+' · ' : '') + name
@@ -113,9 +119,10 @@ function LegendRow({ctx, image, item, route, note, lookup}: {
         if(!inline){if(id!==item.id)navigate('explore',{selected:id});return}
         if(expanded && event.currentTarget.parentElement?.querySelector('[data-unsaved=true]') &&
            !window.confirm(t('Discard unsaved changes?', 'Descartar alterações por guardar?')))return
+        onFocusLine?.(expanded?undefined:id)
         expand(!expanded)
       }}>
-      {number!=null && <strong className="rx-num" style={{borderColor:route.color}}>{number}</strong>}
+      {number!=null && <strong className="rx-num" style={image?.layer && id===item.id ? {background:'#fff46b',borderColor:'#161819',color:'#141414'} : {borderColor:route.color}}>{number}</strong>}
       <span className="rx-entry">
         <span className="rx-legend-title"><ObjectIcon context="type" kind={record?.kind ?? 'CLIMB'}/><strong>{name}{entry&&marked(entry,'name')&&<Mark t={t}/>}</strong>{difficulty && <strong className="rx-grade">{difficulty}{entry&&marked(entry,'grade')&&<Mark t={t}/>}</strong>}</span>
         {record?.description && <span className="rx-description">{record.description}</span>}
@@ -234,21 +241,16 @@ function Photo({ctx,item,rows,guide,album,current,index,stack,setPosition,siblin
   const selected = replacement && sheet
     ? splitPhoto(item,replacement,sheet).find(m=>sameNumbering(m,current)) ?? current
     : replacement ?? current
-  const bare=!selected.crop && !failed.has(selected.barePhoto?.sha256??'') ? selected.barePhoto : undefined
-  const pair=bare??(selected.crop?undefined:pairedOriginal(selected))
-  const key=item.id+'/'+selected?.sha256
-  const picture=pair && raw===key ? pair : selected
-  const image:Slide=bare ? selected : picture
-  const uncleaned=bare?.imageView?.role==='ORIGINAL' && selected.publication?.photoSha256===bare.sha256 && !selected.cleaned
-  const backgroundNotice=uncleaned && <small>{t('Original background. Printed markings may remain when digital lines are hidden.','Fundo original. As marcas impressas podem continuar visíveis ao ocultar as linhas digitais.')}</small>
-  const versions=bare ? <Button flat size="small" aria-pressed={raw!==key} onClick={()=>setRaw(raw===key?undefined:key)}>
-    {selected.legacyOriginal
-      ? raw===key?t('Show guide photo','Mostrar foto do guia'):t('Show original photo','Mostrar foto original')
-      : raw===key?t('Show lines','Mostrar linhas'):t('Hide lines','Ocultar linhas')}
-  </Button> : pair && <Segmented<'digital'|'original'> size="small"
-    aria-label={t('Topo version','Versão do croqui')} value={raw===key?'original':'digital'}
+  const [focused,setFocused]=useState<string>()
+  const pair=(!selected.crop||selected.size)&&!failed.has(selected.originalPhoto?.sha256??'') ? pairedOriginal(selected) : undefined
+  const key=item.id+'/'+selected.sha256+'/'+JSON.stringify(selected.crop)
+  const original=!!pair && raw===key
+  const picture=original?pair:selected
+  const image=original&&!selected.layer?picture:selected
+  const versions=pair && <Segmented<'digital'|'original'> size="small"
+    aria-label={t('Topo version','Versão do croqui')} value={original?'original':'digital'}
     options={[{value:'digital',label:t('Digital topo','Croqui digital')},{value:'original',label:t('Original','Original')}]}
-    onChange={value=>{setRaw(value==='original'?key:undefined);setZoom(false)}} />
+    onChange={value=>setRaw(value==='original'?key:undefined)} />
   const notes = climbNotes(item, rows.length ? rows : siblings.data?.items ?? [], child.data)
   const rock=image.rock && image.rock!==item.id && notes.get(image.rock)
   const change = (step: number) => { setNatural(false); setRaw(undefined); setPosition((index + step + count) % count); setZoom(false) }
@@ -258,9 +260,14 @@ function Photo({ctx,item,rows,guide,album,current,index,stack,setPosition,siblin
     <Button flat icon={<ChevronRight />} onClick={() => change(1)} aria-label={t('Next image','Imagem seguinte')} />
   </>
   const measuring = image.inspect && !sheets.has(image.sha256!)
-  const legend = measuring ? undefined : image.publication?.routes.slice().sort((a,b) => a.number - b.number)
+  const lineLabel=(id:string)=>image.layer?.find(l=>l.climbId===id)?.label
+  const legend = measuring ? undefined : image.publication?.routes.slice().sort((a,b) =>
+    image.layer ? lineLabel(a.climbId)!.localeCompare(lineLabel(b.climbId)!,undefined,{numeric:true}) : a.number-b.number)
+  const active=focused??item.id
+  const currentLine=legend?.find(l=>l.climbId===active)
+  const currentName=notes.get(active)?.name??image.presentation?.routes.find(l=>l.problemId===active)?.name
   const printed=printedPhoto(image)
-  const kind = image.frame || image.beforeCleanup ? originalLabel : printed ? t('Guide photo','Foto do guia') : label(t, image.kind)
+  const kind = original || image.frame || image.beforeCleanup ? originalLabel : printed ? t('Guide photo','Foto do guia') : label(t, image.kind)
   const references=guideKey(item,image,rows)
   const mapLinks=image.kind==='SOURCE_MAP' && <>
     <p className="rx-dim">{t('Guide illustration. Paths shown here may be unverified.','Ilustração do guia. Os caminhos assinalados podem estar por verificar.')}</p>
@@ -269,44 +276,41 @@ function Photo({ctx,item,rows,guide,album,current,index,stack,setPosition,siblin
       onClick={()=>{setLarge(false);if(!guide?.jump.current?.(ref.id))ctx.navigate('explore',{selected:ref.id,search:null,guideMap:item.id+'/'+image.sha256})}}>{ref.number}</Button>)}
   </nav>}
   </>
-  const lighting=!(selected.legacyOriginal && raw===key) && album.tone(picture)
+  const lighting=album.tone(picture)
   const adjustment=lighting && <Button flat size="small"
     onClick={()=>setNatural(value=>!value)}>
     {natural?t('Auto brightness','Brilho automático'):t('Original lighting','Luz original')}
   </Button>
-  const photo = render(picture,(bare && raw===key ? label(t,'PHOTO') : kind)+' · '+item.name,stack&&!large,Boolean(lighting)&&!natural)
+  const photo = render(picture,kind+' · '+item.name,stack&&!large,Boolean(lighting)&&!natural,active)
   const bound=!measuring && !legend && !printed ? depicted(item,image) : []
   return <>
     {rock && <Button flat onClick={()=>ctx.navigate('explore',{selected:rock.id})}>{rock.name}</Button>}
-    {!large && !bare && versions}
     <figure className="rx-gallery">
     <button className="rx-original" type="button" aria-label={t('Open photo','Abrir foto')+' · '+item.name} onClick={()=>setLarge(true)}>{photo}</button>
     <figcaption>
-      <div className="rx-caption"><strong>{kind}</strong>
+      <div className="rx-caption">{!versions && <strong>{kind}</strong>}
         {image.pages ? <span>{t('Pages','Páginas')} {image.pages.join('–')}</span> : image.source && <span>{t('Page','Página')} {image.source.printedPage ?? image.source.page}</span>}
-        {pager}{!large && bare && versions}{!large && adjustment}
+        {pager}{!large && versions}{!large && adjustment}
         <Button flat icon={<Expand />} aria-label={t('Enlarge','Ampliar')} onClick={() => setLarge(true)} />
       </div>
       {(picture.attribution||image.attribution) && <small>{picture.attribution||image.attribution}</small>}
-      {backgroundNotice}
       {!large && mapLinks}
       {bound.length>0 && <ol className="rx-group">{bound.map(id=><LegendRow key={id} ctx={ctx} item={item}
         image={image} route={{climbId:id,color:'currentColor'}} note={notes.get(id)} lookup={!siblings.loading && !siblings.failed}/>)}</ol>}
       {printed && <PrintedLegend ctx={ctx} item={item} image={image} />}
-      {legend && uncleaned && <strong>{t('Digital route numbers','Números das vias digitais')}</strong>}
       {legend && <ol className="rx-group">{legend.map(route =>
-        <LegendRow key={route.climbId} ctx={ctx} item={item} image={image} route={route}
+        <LegendRow key={route.climbId} ctx={ctx} item={item} image={image} route={route} onFocusLine={setFocused}
           note={notes.get(route.climbId)} lookup={!siblings.loading && !siblings.failed} />
       )}</ol>}
     </figcaption>
-    {large && ctx.page === 'explore' && <DialogPanel open unmountOnClose width="96vw" title={kind} closable={false}
+    {large && ctx.page === 'explore' && <DialogPanel open unmountOnClose width="96vw" title={currentLine && currentName ? [lineLabel(active)??currentLine.number,currentName].join(' · ') : kind} closable={false}
       onDismiss={() => setLarge(false)} actions={<>
         {pager}
         <Button flat icon={zoom ? <ZoomOut /> : <ZoomIn />} aria-label={zoom ? t('Fit','Ajustar') : t('Zoom','Ampliar')}
           onClick={() => setZoom(value => !value)} />
         <Button onClick={() => setLarge(false)}>{t('Close','Fechar')}</Button>
       </>}>
-      {versions}{adjustment}{backgroundNotice}
+      {versions}{adjustment}
       <div className="rx-lightbox" data-zoom={zoom} tabIndex={0}>{photo}</div>
       {mapLinks}
       {(picture.attribution||image.attribution) && <small>{picture.attribution||image.attribution}</small>}

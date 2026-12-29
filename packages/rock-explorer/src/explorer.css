@@ -426,3 +426,5 @@
 .rx-geo-pin button { display:flex; align-items:center; gap:5px; background:transparent; color:inherit; border:0; height:36px; padding:0 8px; cursor:pointer; font:600 13px/1 system-ui }
 .rx-geo-pin button+button { border-left:1px solid var(--ui-divider) }
 .rx-geo-pin button:hover,.rx-geo-pin button:focus-visible { background:var(--ui-accent-tint) }
+
+.rx-guide-overlay { position:absolute; inset:0; width:100%; height:100%; pointer-events:none }

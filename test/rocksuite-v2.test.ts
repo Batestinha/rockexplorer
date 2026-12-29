@@ -373,3 +373,21 @@ it('projects only eligible drawings into both public media lists and the embedde
   for(const list of [approved.media,approved.view!.media,approved.view!.record.media])
     expect(list.find(m=>m.id==='native')?.preparation?.verificationId).toBe(p.preparationEvidenceId);
 });
+
+it('carries printed labels and exact trace geometry on the verified guide detail only',()=>{
+  const p=publication(),photo=background(),host=record('stone','BOULDER','sector'),sector=record('sector','SECTOR')
+  const points=[{x:.2,y:.7},{x:.3,y:.4}]
+  const problem={...record('problem','PROBLEM',host.id),printedLabel:'7',media:[photo],
+    climb:{schemaVersion:1 as const,ownership:'ROCK' as const,rockId:'stone',sectorId:'sector',areaId:'area',regionId:'region',routeId:null,omissions:[],
+      drawings:[{photoId:photo.id,photoSha256:p.photoSha256,points}]}}
+  const route=record('route','ROUTE',host.id)
+  sector.media=[{id:'native',assetId:'native',kind:'TOPO',provider:'ROCKDEV',revision:1,versionId:p.revisionId,
+    problemIds:p.expectedClimbIds,status:'READY',sha256:p.imageSha256,byteSize:10,mimeType:'image/png',publication:p}]
+  const read=()=>new ClimbingExplorerIndex([sector,host,problem,route].map(record=>({record,updatedAt:'2026-11-17T00:00:00Z'})),new Map(),'1')
+  const current=read()
+  for(const id of ['problem','stone'])expect(current.item(id)?.details.guideLayers).toMatchObject([
+    {imageSha256:p.imageSha256,revisionId:'revision',lines:[{climbId:'problem',label:'7',points}]}])
+  expect(current.page({}).items.every(i=>!i.details.guideLayers)).toBe(true)
+  problem.climb.drawings[0]!.photoSha256='f'.repeat(64)
+  expect(read().item('stone')?.details.guideLayers).toBeUndefined()
+})

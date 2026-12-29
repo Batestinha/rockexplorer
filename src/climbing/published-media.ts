@@ -73,7 +73,15 @@ export function mediaForRecord(record:ClimbingRecord,records:ReadonlyMap<string,
   const topos=related.filter(m=>m.publication?.expectedClimbIds.includes(record.id));
   const photos=related.filter(m=>!m.documentaryPhoto&&m.sha256&&topos.some(t=>[t.publication!.photoSha256,t.publication!.originalSha256].includes(m.sha256!)));
   const bound=(r:ClimbingRecord)=>r.media.map(m=>r.climb&&['PHOTO','TOPO'].includes(m.kind)&&!m.publication&&!m.documentaryPhoto?{...m,problemIds:[...new Set([...m.problemIds,r.id])]}:m);
-  const owned=[...bound(record),...index.children.get(record.id)?.filter(r=>r.climb).flatMap(r=>bound(r).filter(m=>!m.documentaryPhoto))??[]];
+  const children=index.children.get(record.id)?.filter(r=>r.climb)??[];
+  const owned=[...bound(record),...children.flatMap(r=>bound(r).filter(m=>!m.documentaryPhoto))];
+  // A verified guide sheet can be published on the sector. A rock only
+  // inherits sheets whose exact prepared backgrounds its children own.
+  if(record.kind==='BOULDER'||record.kind==='CLIFF'){
+    const prepared=new Set(owned.filter(m=>m.kind==='PHOTO'&&m.status==='READY'&&m.preparation&&canOverlaySourcePhoto(m)).map(m=>m.sha256));
+    for(const child of children)for(const m of index.native.get(child.id)??[])
+      if(m.publication&&prepared.has(m.publication.photoSha256))topos.push(m);
+  }
   // Guide drawings (2.7.0) sit on a rock, a sector or a climb and list the climbs they show: a climb sees the drawings of
   // its holders that list it, a rock those of its sector that list one of its climbs. Unknown ids are ignored.
   const climbIds=new Set([record.id,...(index.children.get(record.id)??[]).map(child=>child.id)]);
@@ -87,4 +95,36 @@ export function mediaForRecord(record:ClimbingRecord,records:ReadonlyMap<string,
 export function remainingClimbProcessing(record:ClimbingRecord,media:ClimbingRecord['media']=record.media){
   const drawn=media.some(m=>m.publication?.routes.some(route=>route.climbId===record.id));
   return (record.climb?.processing??[]).filter(work=>work.source||work.sourceAssessment||!(drawn&&['line','topo_render'].includes(work.element)));
+}
+
+// Keep publication ordinals immutable. A display layer is tied to both
+// the accepted revision and its prepared pixels. A crop can reuse a guide
+// number from another rock on the same sheet.
+export function guideLayers(item:ClimbingRecord,media:ClimbingRecord['media'],records:ReadonlyMap<string,ClimbingRecord>){
+  const index=publicationIndex(records);
+  const photos=new Set(media.filter(m=>m.kind==='PHOTO'&&m.status==='READY'&&!m.documentaryPhoto).map(m=>m.sha256));
+  return media.flatMap(m=>{
+    const p=m.publication;
+    if(!p||!m.preparation||m.preparation.outputSha256!==p.photoSha256||
+      m.preparation.verificationId!==p.preparationEvidenceId)return [];
+    const lines=p.routes.flatMap(({climbId})=>{
+      const r=records.get(climbId);
+      if(!r?.printedLabel||fieldVerification(r,'printedLabel')||fieldVerification(r,'climb','drawings'))return [];
+      const paths=r.climb?.drawings.filter(d=>d.photoSha256===p.photoSha256);
+      if(paths?.length!==1)return [];
+      return [{climbId,label:r.printedLabel,points:paths[0]!.points}];
+    });
+    if(!lines.some(l=>l.climbId===item.id||records.get(l.climbId)?.parentId===item.id))return [];
+    // A reviewed panel can refer to an older rendering. Its digest is only
+    // a join key for the reader, never a selectable image or a cleanup proof.
+    const crops=new Map<string,string>();
+    for(const {climbId} of lines)for(const other of index.native.get(climbId)??[]){
+      const old=other.publication;
+      if(other.status==='READY'&&old&&other.sha256===old.imageSha256&&old.revisionId===other.versionId&&
+         old.photoSha256!==p.photoSha256&&photos.has(old.photoSha256)&&old.expectedClimbIds.every(id=>p.expectedClimbIds.includes(id)))
+        crops.set(old.imageSha256,old.photoSha256);
+    }
+    return [{imageSha256:p.imageSha256,revisionId:p.revisionId,photoSha256:p.photoSha256,lines,
+      ...(crops.size?{cropSources:Object.fromEntries(crops)}:{})}];
+  });
 }

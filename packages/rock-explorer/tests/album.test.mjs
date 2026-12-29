@@ -169,7 +169,8 @@ test('numbered views lead on a boulder and its problems, retaining the bare phot
   assert.deepEqual(ids({...rock,kind:'PROBLEM',id:'unrelated'}),['raw',marked.id])
   assert.deepEqual(ids({...rock,view:{media:[]}}),['raw',marked.id])
   assert.deepEqual(ids(rock,new Set([output])),['raw'])
-  assert.deepEqual(ids({...rock,media:[...rock.media,render]}),['render',marked.id])
+  // An alias of the cleaned bytes cannot reappear as a guide photo.
+  assert.deepEqual(ids({...rock,media:[...rock.media,render]}),['render'])
   const sector={id:'s',kind:'SECTOR',media:[],details:{}}
   assert.deepEqual(guideAlbum(sector,[{...rock,parentId:'s'}]).map(m=>m.id),[marked.id,'raw'])
 })
@@ -310,12 +311,54 @@ test('unverified native crops never win a slide, legend, line toggle or sector p
     const [slide,...rest]=photos({...item,media})
     assert.equal(rest.length,0)
     assert.equal(slide.sha256,raw)
-    assert.ok(!slide.barePhoto && !slide.publication)
+    assert.ok(!slide.background && !slide.publication)
     const panel={...original,id:'panel',sha256:'9'.repeat(64)}
     const sector={kind:'SECTOR',media:[...media,panel],details:{guideVisuals:[{kind:'panel',index:0,original:raw,
       inputs:[published],sha:panel.sha256,links:[{id:'one',number:1,x:1,y:2}]}]}}
     assert.deepEqual(guideAlbum(sector,[]).map(m=>m.sha256),[raw])
   }
-  assert.ok(!photos({...item,media:[crop,render]})[0].barePhoto)
-  assert.equal(photos(item)[0].barePhoto.sha256,output)
+  assert.ok(!photos({...item,media:[crop,render]})[0].background)
+  assert.equal(photos(item)[0].background.sha256,output)
+})
+
+test('guide overlays use exact per-panel identities with no clean-only slide or mismatched labels',()=>{
+  const duplicate='e'.repeat(64),otherAngle='f'.repeat(64)
+  const older={...original,provider:'ROCKDEV',id:'legacy',sha256:duplicate}
+  const angle={...original,id:'side',sha256:otherAngle}
+  const layer={revisionId:'r',imageSha256:published,photoSha256:output,cropSources:{old:duplicate},lines:[
+    {climbId:'one',label:'7',points:[{x:.2,y:.25},{x:.3,y:.1}]},
+    {climbId:'other',label:'7',points:[{x:.2,y:.75},{x:.3,y:.6}]}]}
+  const panel={imageSha256:published,box:[0,200,200,400],imageSize:[400,400],links:[{id:'other',number:4}],duplicates:['old']}
+  const input={...item,media:[...item.media,older,angle],details:{guidePanels:[panel],guideLayers:[layer]}}
+  const [digital,side,...rest]=photos(input)
+  assert.equal(rest.length,0)
+  assert.equal(side.id,'side')
+  assert.deepEqual(digital.layer,[layer.lines[1]])
+  assert.equal(digital.publication.routes[0].number,4)
+  assert.equal(pairedOriginal(digital).sha256,raw)
+  assert.deepEqual(pairedOriginal(digital).crop,digital.crop)
+  for(const missing of [raw,published,output]){
+    const fallback=photos(input,new Set([missing]))
+    assert.ok(!fallback.some(m=>m.sha256===output))
+    assert.ok(fallback.some(m=>m.id==='side'))
+  }
+  for(const change of [{revisionId:'old'},{photoSha256:raw},{lines:[]},{lines:[layer.lines[0],layer.lines[0]]}]){
+    const stale=photos({...input,details:{...input.details,guideLayers:[{...layer,...change}]}})
+    assert.ok(stale.every(m=>!m.layer))
+    assert.ok(stale.some(m=>m.id==='legacy'))
+  }
+})
+
+test('legacy sheets use guide labels only with all paths on the displayed panel',()=>{
+  const geometry={revisionId:'r',imageSha256:published,photoSha256:output,lines:[
+    {climbId:'one',label:'1a',points:[{x:.2,y:.25},{x:.3,y:.1}]},
+    {climbId:'other',label:'2',points:[{x:.2,y:.75},{x:.3,y:.6}]}]}
+  const input={...item,details:{guideLayers:[geometry]}}
+  const [slide]=photos(input)
+  const sheet={width:400,height:400,panels:[]}
+  assert.deepEqual(splitPhoto(input,slide,sheet)[0].layer,geometry.lines)
+  sheet.panels=[{x:0,y:.5,width:.5,height:.5}]
+  assert.deepEqual(splitPhoto(input,slide,sheet)[0].layer,[geometry.lines[1]])
+  geometry.lines.pop()
+  assert.equal(splitPhoto(input,slide,sheet)[0].layer,undefined)
 })

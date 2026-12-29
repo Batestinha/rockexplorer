@@ -1,9 +1,9 @@
-import type { Item, Media, OriginalFrame } from './records'
+import type { Item, Media, OriginalFrame, GuideLine } from './records'
 
 type Point = [number, number]
 export interface Panel { x: number; y: number; width: number; height: number }
 export interface Sheet { width: number; height: number; panels: Panel[] }
-export type Slide = Media & { originalPhoto?: Media; barePhoto?: Media; legacyOriginal?:boolean; replaces?:string[]; frame?: OriginalFrame; beforeCleanup?: boolean; crop?: Panel; inspect?: boolean; cleaned?: boolean; rock?: string | null; pages?: number[] }
+export type Slide = Media & { originalPhoto?: Media; background?: Media; layer?: GuideLine[]; size?: Point; replaces?:string[]; frame?: OriginalFrame; beforeCleanup?: boolean; crop?: Panel; inspect?: boolean; cleaned?: boolean; rock?: string | null; pages?: number[] }
 
 const hash = (value?: string | null) => !!value && /^[a-f0-9]{64}$/i.test(value)
 // The owner attaches the exact catalogue verdict to promoted renders, even
@@ -218,7 +218,8 @@ function completeRender(m: Media, ids: string[]) {
 
 export function pairedOriginal(slide: Slide | undefined): Slide | undefined {
   if (!slide?.originalPhoto) return
-  return {...slide.originalPhoto,beforeCleanup:true,...(slide.rock!==undefined?{rock:slide.rock}:{})}
+  return {...slide.originalPhoto,beforeCleanup:true,
+    ...(slide.crop?{crop:slide.crop,size:slide.size}:{}),...(slide.rock!==undefined?{rock:slide.rock}:{})}
 }
 
 function standardPhotos(item: Item, failed: Set<string>): Slide[] {
@@ -226,17 +227,12 @@ function standardPhotos(item: Item, failed: Set<string>): Slide[] {
   // The reader can explicitly pair alternate crops with a complete ordered set.
   // Never discard an independent viewpoint or suppress a fallback on failure.
   const sequence=new Map<string,number>(), redundant=new Set<string>()
-  const alternatives=new Map<string,Media>()
+
   for(const ref of item.details.originals??[]){
     if(!ref.panels?.length || !ref.panels.every(sha=>ready.some(m=>
       m.sha256===sha && printedPhoto(m) && markedView(item,m))))continue
     for(const sha of ref.panels)sequence.set(sha,sequence.size)
     for(const sha of ref.duplicates??[])redundant.add(sha)
-    // Only an unambiguous single-photo pair can be switched in place.
-    if(ref.panels.length===1 && ref.duplicates?.length===1) {
-      const bare=ready.find(m=>m.sha256===ref.duplicates![0] && m.kind==='PHOTO' && !m.documentaryPhoto && !m.publication && !printedPhoto(m))
-      if(bare)alternatives.set(ref.panels[0],bare)
-    }
   }
   const order = new Map((item.details.mediaOrder ?? []).map((id, index) => [id, index]))
   const sourceOrder = new Map(item.media.map((m,i)=>[m.id,i]))
@@ -245,9 +241,13 @@ function standardPhotos(item: Item, failed: Set<string>): Slide[] {
   const bindings = new Map(item.view?.media?.map(m => [m.id, m]))
   const views = new Map<string, Media[]>()
   const cleaned = new Map<string, string>()
-  for (const m of ready) {
-    if (m.kind !== 'PHOTO' || m.documentaryPhoto) continue
+  // The same bytes can also appear as a provider's ORIGINAL, including
+  // when the prepared record is offline, failed or on another holder.
+  for (const m of item.media) {
     if (prepared(m)) cleaned.set(m.sha256!, m.preparation!.originalSha256)
+    if (m.publication && eligible(m)) cleaned.set(m.publication.photoSha256!,m.preparation!.originalSha256)
+    if (m.imageView?.role==='CLEANED' && m.sha256 && hash(m.imageView.originalSha256))
+      cleaned.set(m.sha256,m.imageView.originalSha256)
   }
   // A boulder may reference an absent background whose cleaned sheet is
   // published on a child problem. Keep the parent drawing for linkedSheet.
@@ -287,11 +287,11 @@ function standardPhotos(item: Item, failed: Set<string>): Slide[] {
       routes.forEach(r => shown.add(r.climbId))
       distinct.add(render.sha256!)
       const paired=source && (render.publication!.originalSha256??render.publication!.photoSha256)===source.sha256
-      const bare=members.find(m=>prepared(m) && m.sha256===render.publication!.photoSha256 &&
+      const background=members.find(m=>prepared(m) && m.sha256===render.publication!.photoSha256 &&
         m.preparation!.verificationId===render.publication!.preparationEvidenceId)
-      slides.push({ ...render, inspect: !printedPhoto(source), cleaned: Boolean(bare),
-        ...(paired && source.sha256!==bare?.sha256 ? {originalPhoto:source} : {}),
-        ...(bare ? {barePhoto:bare} : {}) })
+      slides.push({ ...render, inspect: !printedPhoto(source), cleaned: Boolean(background),
+        ...(paired && source.sha256!==render.publication!.photoSha256 ? {originalPhoto:source} : {}),
+        ...(background ? {background} : {}) })
     }
     if (!renders.length) {
       // Without a replacement drawing the cleaned background erases the ink.
@@ -325,14 +325,15 @@ function standardPhotos(item: Item, failed: Set<string>): Slide[] {
   // adjacent rocks). Its own individual topos already cover those climbs.
   const children = item.view?.children?.filter(c => c.kind === 'PROBLEM' || c.kind === 'ROUTE') ?? []
   const complete = children.length > 0 && children.every(c=>covered.has(c.id))
-  return slides.filter(m => {
+  const visible=slides.filter(m => {
     if (redundant.has(m.sha256!) && m.kind==='PHOTO' && !m.documentaryPhoto && !m.publication &&
       !m.beforeCleanup && !printedPhoto(m)) return false
     if (!complete || m.kind !== 'PHOTO' || !prepared(m) || m.documentaryPhoto) return true
     const binding = bindings.get(m.id)
     return !(binding?.sha256 === m.sha256 && binding.problemIds?.length && binding.problemIds.every(id=>covered.has(id)))
-  }).map(m=>alternatives.has(m.sha256!)?{...m,barePhoto:alternatives.get(m.sha256!)}:m)
+  })
     .sort((a,b) => priority(a) - priority(b) || rank(a) - rank(b))
+  return guideViews(item,visible)
 }
 
 // Scanned photo tables have broad, light gutters and repeated textured cells.
@@ -426,8 +427,15 @@ export function photoPanels(pixels: Uint8ClampedArray, width: number, height: nu
 }
 
 export function splitPhoto(item: Item, image: Slide, sheet: Sheet): Slide[] {
-  if (!image.inspect || !sheet.panels.length) return [image]
+  if (!image.inspect) return [image]
   const {publication} = image
+  const layer=publication&&boundLayer(item,image)
+  const size:Point=[sheet.width,sheet.height]
+  if(!sheet.panels.length){
+    const crop={x:0,y:0,width:1,height:1}
+    const lines=layer&&linesFor(layer.lines,publication.routes,crop)
+    return lines?[{...image,layer:lines,size,crop}]:[image]
+  }
   const contains = (box: Panel, [x,y]: Point) => x >= box.x && x <= box.x+box.width && y >= box.y && y <= box.y+box.height
   const climb = ['PROBLEM','ROUTE','PITCH'].includes(item.kind)
   const relevant = new Set([item.id,...(item.view?.children ?? []).map(c => c.id)])
@@ -438,7 +446,8 @@ export function splitPhoto(item: Item, image: Slide, sheet: Sheet): Slide[] {
     if (publication) {
       const routes = publication.routes.filter(r => r.start && contains(crop,[r.start[0]/sheet.width,r.start[1]/sheet.height]))
       if (!routes.length || ((climb || relevant.size>1) && !routes.some(r=>relevant.has(r.climbId)))) continue
-      slides.push({...image,crop,publication:{...publication,routes}})
+      const lines=layer&&linesFor(layer.lines,routes,crop)
+      slides.push({...image,crop,publication:{...publication,routes},...(lines?{layer:lines,size}:{})})
     } else {
       if (drawings.length && !drawings.some(d=>d.points.some(p=>contains(crop,[p.x,p.y])))) continue
       slides.push({...image,crop})
@@ -507,4 +516,64 @@ export function guideKey(sector:Item, image:Slide, rows:Item[]) {
   }
   return [...found].sort(([a],[b])=>a-b).flatMap(([number,group])=>
     group.length===1?[{number,id:group[0].id,name:group[0].name}]:[])
+}
+
+function boundLayer(item:Item,slide:Slide){
+  return slide.background && item.details.guideLayers?.find(l=>l.imageSha256===slide.sha256&&
+    l.revisionId===slide.revisionId&&l.photoSha256===slide.background?.sha256)
+}
+
+// A reviewed crop and its guide tracings form one viewer entry. Keep the
+// publication untouched so its receipt can always be verified independently.
+function guideViews(item:Item,slides:Slide[]) {
+  if(!item.details.guideLayers?.length)return slides
+  const hidden=new Set<string>()
+  const views=slides.flatMap((slide):Slide[]=>{
+    const pub=slide.publication
+    if(!pub||!slide.background)return [slide]
+    const layer=boundLayer(item,slide)
+    if(!layer)return [slide]
+    const panels=item.details.guidePanels?.filter(p=>p.imageSha256===slide.sha256)??[]
+    if(!panels.length)return [slide]
+    const relevant=new Set([item.id,...(item.view?.children??[]).map(c=>c.id)])
+    const expected=pub.routes.filter(r=>relevant.has(r.climbId))
+    const result:Slide[]=[]
+    const replaced=new Set<string>()
+    for(const panel of panels) {
+      if(!panel.box||!panel.imageSize||!panel.links?.length)continue
+      const [x,y,right,bottom]=panel.box,[w,h]=panel.imageSize
+      if(!(x>=0&&y>=0&&right>x&&bottom>y&&right<=w&&bottom<=h&&Number.isFinite(w+h)))continue
+      const routes=pub.routes.filter(r=>panel.links.some(l=>l.id===r.climbId&&l.number===r.number))
+      if(!routes.some(r=>relevant.has(r.climbId))||routes.length!==panel.links.length)continue
+      const crop={x:x/w,y:y/h,width:(right-x)/w,height:(bottom-y)/h}
+      const lines=linesFor(layer.lines,routes,crop)
+      if(!lines)continue
+      const aliases=(panel.duplicates??[]).flatMap(d=>layer.cropSources?.[d]??[])
+      aliases.forEach(sha=>replaced.add(sha))
+      result.push({...slide,inspect:false,crop,size:[w,h],layer:lines,publication:{...pub,routes}})
+    }
+    if(!result.length||!expected.every(r=>result.filter(s=>s.layer!.some(l=>l.climbId===r.climbId)).length===1))return [slide]
+    replaced.forEach(h=>hidden.add(h))
+    return result.sort((a,b)=>a.crop!.y-b.crop!.y||a.crop!.x-b.crop!.x)
+  })
+  // The reader can also hold a marked guide crop for the exact panel.
+  // Keep independent angles and ambiguous sets of printed views.
+  for(const guide of views.filter(printedPhoto)){
+    const ids=printedMembers(item,guide)
+    if(!ids.length)continue
+    const matches=views.filter(v=>v.layer&&v.originalPhoto&&v.layer.length===ids.length&&v.layer.every(l=>ids.includes(l.climbId)))
+    const printed=views.filter(v=>printedPhoto(v)&&printedMembers(item,v).length===ids.length&&
+      printedMembers(item,v).every(id=>ids.includes(id)))
+    if(matches.length===1&&printed.length===1)hidden.add(guide.sha256!)
+  }
+  return views.filter(m=>m.kind!=='PHOTO'||m.documentaryPhoto||!hidden.has(m.sha256!))
+}
+
+function linesFor(lines:GuideLine[],routes:NonNullable<Media['publication']>['routes'],crop:Panel){
+  const found=lines.filter(l=>routes.some(r=>r.climbId===l.climbId))
+  if(found.length!==routes.length||new Set(found.map(l=>l.climbId)).size!==routes.length||
+    new Set(found.map(l=>l.label)).size!==routes.length)return
+  if(found.some(l=>!l.label||l.points.length<2||!l.points.every(({x,y})=>
+    x>=crop.x&&x<=crop.x+crop.width&&y>=crop.y&&y<=crop.y+crop.height)))return
+  return found
 }

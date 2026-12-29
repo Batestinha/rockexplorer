@@ -12,10 +12,10 @@ const holder={id:'rock',kind:'BOULDER',media:[raw,side,annotated],
   view:{media:[{...annotated,problemIds:['north','west']},{...side,problemIds:['west']}],children:[]},
   details:{originals:[{panels:[annotated.sha256],duplicates:[raw.sha256]}]}}
 
-test('a confirmed guide pair is one photo with an alternate, independent angles keep their bindings',()=>{
+test('a confirmed guide pair is one photo without a blank alternate, independent angles keep their bindings',()=>{
   const slides=photos(holder)
   assert.deepEqual(slides.map(s=>s.id),[annotated.id,side.id])
-  assert.equal(slides[0].barePhoto,raw)
+  assert.equal(slides[0].background,undefined)
   assert.deepEqual(depicted(holder,slides[0]),['north','west'])
   assert.deepEqual(depicted(holder,slides[1]),['west'])
   assert.deepEqual(depicted(holder,{...side,sha256:raw.sha256}),[])
@@ -31,7 +31,7 @@ test('a direct publication uses its bound background and keeps the published rou
   const background={...raw,provider:'CATALOG',preparation:verdict}
   const slides=photos({...holder,media:[background,topo],details:{}})
   assert.equal(slides.length,1)
-  assert.equal(slides[0].barePhoto,background)
+  assert.equal(slides[0].background,background)
   assert.deepEqual(depicted(holder,slides[0]),['west'])
 })
 
@@ -62,14 +62,16 @@ test('a missing parent background keeps the drawing that links to a cleaned chil
   assert.deepEqual(photos({...item,media:[{...drawing,preparation:undefined},sheet]}),[])
 })
 
-test('a lone source photo remains available next to a printed guide without merging independent views',()=>{
+test('hide a matched legacy background and retain independent source photographs',()=>{
   const original={...raw,imageView:{role:'ORIGINAL',originalSha256:raw.sha256}}
-  const item={...holder,details:{},media:[original,annotated]}
+  const item={...holder,details:{},media:[original,annotated],view:{...holder.view,media:[...holder.view.media,{...original,problemIds:['north','west']}]}}
   const grouped=groupOriginal(item,photos(item))
   assert.equal(grouped.length,1)
-  assert.equal(grouped[0].legacyOriginal,true)
-  assert.equal(grouped[0].barePhoto.sha256,raw.sha256)
+  assert.equal(grouped[0].background,undefined)
   assert.deepEqual(depicted(item,grouped[0]),['north','west'])
+  const unbound={...item,view:holder.view}
+  assert.equal(groupOriginal(unbound,photos(unbound)).length,2)
+  assert.equal(groupOriginal(unbound,[annotated,{...original,preparation:verdict}]).length,1)
   const independent={...item,view:{media:[...item.view.media,{...original,problemIds:['east']}]}}
   assert.equal(groupOriginal(independent,photos(independent)).length,2)
   assert.equal(groupOriginal(item,[original,annotated,side]).length,3)
