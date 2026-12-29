@@ -6,10 +6,26 @@ export interface Sheet { width: number; height: number; panels: Panel[] }
 export type Slide = Media & { originalPhoto?: Media; barePhoto?: Media; legacyOriginal?:boolean; replaces?:string[]; frame?: OriginalFrame; beforeCleanup?: boolean; crop?: Panel; inspect?: boolean; cleaned?: boolean; rock?: string | null; pages?: number[] }
 
 const hash = (value?: string | null) => !!value && /^[a-f0-9]{64}$/i.test(value)
-function prepared(m: Media) {
-  const p = m.preparation
-  return p && p.outputSha256 === m.sha256 && hash(p.originalSha256)
+// The owner attaches the exact catalogue verdict to promoted renders, even
+// when the background itself lives on a child outside this response.
+function verified(p: Media['preparation'], sha?: string | null) {
+  return !!p && p.schemaVersion === 1 && p.owner === 'ROCKINGEST' && p.recipe === 'topo-cleanup-v1'
+    && !!p.verificationId && hash(sha) && p.outputSha256 === sha && hash(p.originalSha256)
     && (p.outcome === 'CLEANED' || p.outcome === 'ALREADY_CLEAN')
+}
+
+function prepared(m: Media) {
+  return m.kind === 'PHOTO' && m.provider === 'CATALOG' && !m.documentaryPhoto && !m.publication
+    && verified(m.preparation,m.sha256) && (!m.imageView || m.imageView.originalSha256===m.preparation!.originalSha256)
+}
+
+function eligible(m: Media) {
+  if (m.status !== 'READY' || !hash(m.sha256)) return false
+  const p = m.publication
+  if (!p) return m.kind !== 'TOPO'
+  return m.kind === 'TOPO' && p.imageSha256 === m.sha256 && p.revisionId === m.revisionId
+    && verified(m.preparation,p.photoSha256) && m.preparation!.verificationId === p.preparationEvidenceId
+    && m.preparation!.originalSha256 === p.originalSha256 && completeRender(m,[])
 }
 
 export const guidePlace = (item: Item) => ['SECTOR','AREA','REGION'].includes(item.kind)
@@ -21,7 +37,7 @@ export function photos(item: Item, failed = new Set<string>()): Slide[] {
 // Rebuild the legend from the current authorized publication. Page crops carry
 // only the precise climb and number bindings, never a cached name or grade.
 export function guideAlbum(item: Item, rows: Item[], failed = new Set<string>()): Slide[] {
-  const available = new Map(item.media.filter(m=>m.status==='READY' && hash(m.sha256)).map(m=>[m.sha256!,m]))
+  const available = new Map(item.media.filter(eligible).map(m=>[m.sha256!,m]))
   const visuals = item.details.guideVisuals ?? []
   const hidden = new Set(visuals.map(v=>v.sha))
   const joined = new Set<string>()
@@ -206,9 +222,7 @@ export function pairedOriginal(slide: Slide | undefined): Slide | undefined {
 }
 
 function standardPhotos(item: Item, failed: Set<string>): Slide[] {
-  const ready = item.media.filter(m => m.status === 'READY' && hash(m.sha256) && !failed.has(m.sha256!)
-    && (m.kind !== 'TOPO' || Boolean(m.publication && m.publication.imageSha256 === m.sha256 &&
-      m.publication.revisionId === m.revisionId)))
+  const ready = item.media.filter(m => eligible(m) && !failed.has(m.sha256!))
   // The reader can explicitly pair alternate crops with a complete ordered set.
   // Never discard an independent viewpoint or suppress a fallback on failure.
   const sequence=new Map<string,number>(), redundant=new Set<string>()
@@ -234,8 +248,6 @@ function standardPhotos(item: Item, failed: Set<string>): Slide[] {
   for (const m of ready) {
     if (m.kind !== 'PHOTO' || m.documentaryPhoto) continue
     if (prepared(m)) cleaned.set(m.sha256!, m.preparation!.originalSha256)
-    else if (m.imageView?.role === 'CLEANED' && m.imageView.processing === 'READY')
-      cleaned.set(m.sha256!, m.imageView.originalSha256)
   }
   // A boulder may reference an absent background whose cleaned sheet is
   // published on a child problem. Keep the parent drawing for linkedSheet.
@@ -259,13 +271,12 @@ function standardPhotos(item: Item, failed: Set<string>): Slide[] {
 
   const slides: Slide[] = []
   for (const [original, members] of views) {
-    const clean = members.find(m=>prepared(m)) ?? members.find(m => m.kind === 'PHOTO' && cleaned.has(m.sha256!))
+    const clean = members.find(prepared)
     const originals=members.filter(m=>m.kind==='PHOTO' && !m.publication && m.sha256===original &&
       m.imageView?.role!=='CLEANED' && m.preparation?.outcome!=='CLEANED')
     const source=originals.find(printedPhoto) ?? originals[0]
     const ids=source ? printedMembers(item,source) : []
-    const renders = members.filter(m => m.publication && completeRender(m,ids) &&
-      (!clean || cleaned.has(m.publication.photoSha256 ?? '')))
+    const renders = members.filter(m => m.publication && completeRender(m,ids))
       .sort((a,b) => b.publication!.routes.length - a.publication!.routes.length || rank(a) - rank(b))
     const shown = new Set<string>()
     const distinct = new Set<string>()
@@ -276,10 +287,11 @@ function standardPhotos(item: Item, failed: Set<string>): Slide[] {
       routes.forEach(r => shown.add(r.climbId))
       distinct.add(render.sha256!)
       const paired=source && (render.publication!.originalSha256??render.publication!.photoSha256)===source.sha256
-      slides.push({ ...render, inspect: !printedPhoto(source), cleaned: Boolean(clean),
-        ...(paired ? {originalPhoto:source} : {}),
-        ...(clean && render.publication?.photoSha256===clean.sha256 && clean.sha256!==source?.sha256 ? {barePhoto:clean}
-          : paired && !printedPhoto(source) ? {barePhoto:source} : {}) })
+      const bare=members.find(m=>prepared(m) && m.sha256===render.publication!.photoSha256 &&
+        m.preparation!.verificationId===render.publication!.preparationEvidenceId)
+      slides.push({ ...render, inspect: !printedPhoto(source), cleaned: Boolean(bare),
+        ...(paired && source.sha256!==bare?.sha256 ? {originalPhoto:source} : {}),
+        ...(bare ? {barePhoto:bare} : {}) })
     }
     if (!renders.length) {
       // Without a replacement drawing the cleaned background erases the ink.

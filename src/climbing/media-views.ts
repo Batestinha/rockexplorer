@@ -1,3 +1,4 @@
+import {canOverlaySourcePhoto} from './topo-display.js';
 import type {TopoPublicationV2} from './topo-publication.js';
 import type {TopoPresentation} from '../model.js';
 import type {MediaReferenceSchema} from './model.js';
@@ -8,18 +9,24 @@ export type PublishedMedia={id:string;kind:string;sha256?:string|null|undefined;
   problemIds?:readonly string[]|undefined;
   publication?:TopoPublicationV2|undefined;presentation?:TopoPresentation|undefined;
   documentaryPhoto?:z.infer<typeof MediaReferenceSchema.shape.documentaryPhoto>;
-  preparation?:{originalSha256:string;outputSha256:string}|undefined;
+  preparation?:{originalSha256:string;outputSha256:string;verificationId?:string}|undefined;
   imageView?:{id:string;role:'ORIGINAL'|'CLEANED'|'PROCESSED';originalSha256:string;processing:'PENDING'|'FAILED'|'READY'}|undefined};
 
 /** Group by exact original view bytes. Different crops and viewpoints retain their
  * own identity. A processed image can replace a group only if it covers every
  * accepted annotation for that view; two incomplete cards are never a substitute. */
 export function mediaViews<T extends PublishedMedia>(media:readonly T[]){
-  const cleaned=new Map(media.flatMap(m=>m.preparation?[[m.preparation.outputSha256,m.preparation.originalSha256] as const]:[]));
+  const cleaned=new Map(media.flatMap(m=>m.status==='READY'&&!m.documentaryPhoto&&m.preparation&&canOverlaySourcePhoto(m)?[[m.preparation.outputSha256,m.preparation.originalSha256] as const]:[]));
   const groups=new Map<string,{key:string;original?:T|undefined;processed?:T|undefined;pending:boolean;failed:boolean;members:T[]}>();
   for(const m of media){
     if(!['PHOTO','TOPO'].includes(m.kind)||!m.sha256||m.status==='ARCHIVED')continue;
     if(m.kind==='TOPO'&&m.provider==='ROCKDEV'&&!m.publication)continue;
+    const p=m.publication;
+    if(p&&(m.kind!=='TOPO'||m.status!=='READY'||p.imageSha256!==m.sha256||
+        (m.revisionId??('versionId' in m?m.versionId:null))!==p.revisionId||
+        !m.preparation||m.preparation.verificationId!==p.preparationEvidenceId||
+        m.preparation.originalSha256!==p.originalSha256||
+        !canOverlaySourcePhoto({kind:'PHOTO',sha256:p.photoSha256,preparation:m.preparation})))continue;
     const original=m.publication?.originalSha256??m.imageView?.originalSha256??m.preparation?.originalSha256??cleaned.get(m.sha256)??m.sha256;
     // A captioned documentary asset is displayed as received, never merged with a
     // background or replaced by a topo even if the underlying bytes match.

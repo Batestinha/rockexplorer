@@ -1,6 +1,7 @@
 import {TopoPresentationSchema} from '../model.js';
 import type {ClimbingRecord} from './model.js';
 import {TopoPublicationV2Schema} from './topo-publication.js';
+import {canOverlaySourcePhoto} from './topo-display.js';
 import {fieldVerification} from './unverified.js';
 
 type WorkOwner={climb?:Pick<NonNullable<ClimbingRecord['climb']>,'processing'>|undefined};
@@ -29,32 +30,40 @@ function publicationIndex(records:ReadonlyMap<string,ClimbingRecord>):Publicatio
     for(const m of r.media)for(const id of m.publication?.expectedClimbIds??[])native.set(id,[...native.get(id)??[],m]);
     for(const photo of r.media)if(photo.provider==='CATALOG'&&photo.kind==='PHOTO'&&photo.sha256){
       if(photo.documentaryPhoto){documentary.add(photo.sha256);documentary.add(photo.documentaryPhoto.originalSha256);continue;}
+      if(photo.status!=='READY'||!photo.preparation||!canOverlaySourcePhoto(photo)||
+        (photo.imageView&&photo.imageView.originalSha256!==photo.preparation.originalSha256))continue;
       const list=photos.get(photo.sha256)??[];list.push(photo);photos.set(photo.sha256,list);}
     for(const drawing of r.climb?.drawings??[]){const ids=required.get(drawing.photoSha256)??new Set<string>();ids.add(r.id);required.set(drawing.photoSha256,ids);}
   }
   const value={photos,required,native,children,documentary};indexes.set(records,value);return value;
 }
 export function publishedMedia(media:ClimbingRecord['media'],records:ReadonlyMap<string,ClimbingRecord>):ClimbingRecord['media']{
-  if(!media.some(m=>m.kind==='TOPO'&&m.provider==='ROCKDEV'))return media;
+  if(!media.some(m=>m.kind==='TOPO'&&(m.provider==='ROCKDEV'||m.publication)))return media;
   const index=publicationIndex(records);
   return media.flatMap(m=>{
-    if(m.kind!=='TOPO'||m.provider!=='ROCKDEV')return [m];
+    if(m.kind!=='TOPO'||(m.provider!=='ROCKDEV'&&!m.publication))return [m];
     const parsed=TopoPublicationV2Schema.safeParse(m.publication);
-    if(!parsed.success||parsed.data.imageSha256!==m.sha256||parsed.data.revisionId!==m.versionId)return [];
+    if(m.status!=='READY'||!parsed.success||parsed.data.imageSha256!==m.sha256||parsed.data.revisionId!==m.versionId)return [];
     const p=parsed.data;
-    const sourcePhotos=index.photos.get(p.photoSha256)??[];
-    const clean=sourcePhotos.find(photo=>photo.preparation?.outputSha256===p.photoSha256&&
-      ['CLEANED','ALREADY_CLEAN'].includes(photo.preparation.outcome))?.preparation;
-    if((sourcePhotos.length||index.documentary.has(p.photoSha256)||index.documentary.has(p.originalSha256))&&!clean)return [];
+    // Native snapshots initially identify the input itself as the original.
+    // Only the catalogue can resolve that input to a verified source. Never
+    // repair a conflicting explicit binding or borrow proof from another crop.
+    if(index.documentary.has(p.photoSha256)||index.documentary.has(p.originalSha256))return [];
+    const candidates=(index.photos.get(p.photoSha256)??[]).map(photo=>photo.preparation!).filter(proof=>
+      !index.documentary.has(proof.originalSha256)&&
+      (p.originalSha256===proof.originalSha256||(p.preparationEvidenceId===null&&p.originalSha256===p.photoSha256))&&
+      (p.preparationEvidenceId===null||p.preparationEvidenceId===proof.verificationId));
+    const clean=candidates[0];
+    if(!clean||candidates.some(proof=>proof.originalSha256!==clean.originalSha256))return [];
     const required=[...index.required.get(p.photoSha256)??[]];
     if(required.some(id=>!p.expectedClimbIds.includes(id)))return [];
-    if(p.routes.some(route=>{const r=records.get(route.climbId);return !r||r.kind!==route.kind||r.stage==='ARCHIVED'||pendingSourceLine(r,{...m,preparation:clean??m.preparation});}))return [];
-    const publication={...p,...(clean?{originalSha256:clean.originalSha256,preparationEvidenceId:clean.verificationId}:{})};
+    if(p.routes.some(route=>{const r=records.get(route.climbId);return !r||r.kind!==route.kind||r.stage==='ARCHIVED'||pendingSourceLine(r,{...m,preparation:clean});}))return [];
+    const publication={...p,originalSha256:clean.originalSha256,preparationEvidenceId:clean.verificationId};
     const presentation=TopoPresentationSchema.parse({schemaVersion:2,photoId:p.viewId,documentId:m.id,revisionId:p.revisionId,sha256:p.imageSha256,
       routes:p.routes.map(route=>{const climb=records.get(route.climbId)!;return {problemId:route.climbId,climb:{id:route.climbId,kind:route.kind},
         number:route.number,color:route.color,labelDrawn:true,name:fieldVerification(climb,'name')?null:climb.name,
         grade:fieldVerification(climb,'grade')?null:climb.grade?.value??null};})});
-    return [{...m,publication,presentation,imageView:{id:p.viewId,role:'PROCESSED' as const,originalSha256:publication.originalSha256,processing:'READY' as const}}];
+    return [{...m,preparation:clean,publication,presentation,imageView:{id:p.viewId,role:'PROCESSED' as const,originalSha256:publication.originalSha256,processing:'READY' as const}}];
   });
 }
 

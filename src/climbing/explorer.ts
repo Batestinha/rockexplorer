@@ -12,7 +12,7 @@ import {z} from 'zod';
 import {facilitySearchText,FacilityClimbingFilterSchema,FacilityBoardSchema,FacilityDetailsSchema,matchesFacilityFilters} from './facility.js';
 import {isVeryRough,spatialCertainty} from './very-rough.js';
 import {climbingRecordName,ClimbingRecordSchema,MediaReferenceSchema,RecordIdSchema,PointSchema,LineSchema,FootprintSchema,DevelopmentStageSchema,type ClimbingRecord} from './model.js';
-import {mediaForRecord,remainingClimbProcessing} from './published-media.js';
+import {mediaForRecord,publishedMedia,remainingClimbProcessing} from './published-media.js';
 import {EXPLORER_RECORD_LIMIT,RecordViewV2Schema,type RecordViewV2} from './record-view.js';
 import {recordUnlocated} from './unlocated.js';
 import {identityMatches} from './identity-policy.js';
@@ -284,7 +284,7 @@ export class ClimbingExplorerIndex{
     const facts:Record<string,ChildFacts>={},topos=new Map<string,number>();
     const children=(this.children.get(r.id)??[]).flatMap(id=>this.records.get(id)??[]).filter(c=>c.stage!=='ARCHIVED');
     const hosts=new Set([r,...children.flatMap(c=>c.climb?.rockId?this.records.get(this.resolve(c.climb.rockId)??'')??[]:[])]);
-    for(const host of hosts)for(const media of host.media){
+    for(const host of hosts)for(const media of publishedMedia(host.media,this.records)){
       const topo=topos.size;for(const route of media.publication?.routes??[])if(!topos.has(route.climbId))topos.set(route.climbId,topo*1000+route.number);
     }
     for(const child of children){
@@ -459,8 +459,8 @@ export class ClimbingExplorerIndex{
       topoPresentations:Object.fromEntries(resolvedMedia.flatMap(m=>m.presentation?[[m.id,{...m.presentation,
         routes:m.presentation.routes.map(route=>{const problem=this.records.get(route.problemId);return {...route,
           name:fieldVerification(problem,'name')?null:problem?.name??null,grade:!fieldVerification(problem,'grade')&&problem?.grade?shownGrade(problem.grade):null};})}]]:[])),
-      ...(isClimb(r.kind)&&(r.presentation?.documentId||topo)?{topoId:r.presentation?.documentId??topo?.media.id,
-        ...(topo?{number:topo.route.number,...(topo.route.label!==undefined?{label:topo.route.label}:{})}:{})}:{}),
+      ...(isClimb(r.kind)&&topo?{topoId:topo.media.id,number:topo.route.number,
+        ...(topo.route.label!==undefined?{label:topo.route.label}:{})}:{}),
     };
     const access=this.accessByPlace.get(['REGION','AREA','SECTOR','PARKING','APPROACH'].includes(r.kind)?r.id:r.climb?.sectorId??path.find(a=>a.kind==='SECTOR')?.id??'')??[];
     const accessPlaces=this.accessPlaces(r,access),accessNotices=this.accessNotices(r);

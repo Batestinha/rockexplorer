@@ -6,9 +6,9 @@ const raw='a'.repeat(64), output='b'.repeat(64), published='c'.repeat(64)
 const original={kind:'PHOTO',id:'raw',status:'READY',sha256:raw,provider:'CATALOG'}
 const clean={...original,id:'clean',sha256:output,
   imageView:{role:'CLEANED',originalSha256:raw,processing:'PENDING'},
-  preparation:{outcome:'CLEANED',originalSha256:raw,outputSha256:output}}
+  preparation:{owner:'ROCKINGEST',schemaVersion:1,recipe:'topo-cleanup-v1',verificationId:'checked',outcome:'CLEANED',originalSha256:raw,outputSha256:output}}
 const render={...original,id:'render',kind:'TOPO',sha256:published,revisionId:'r',
-  publication:{revisionId:'r',imageSha256:published,originalSha256:raw,photoSha256:output,
+  preparation:clean.preparation,publication:{preparationEvidenceId:'checked',revisionId:'r',imageSha256:published,originalSha256:raw,photoSha256:output,
     routes:[{climbId:'one',start:[40,100],number:1},{climbId:'other',start:[40,300],number:4}]}}
 const item={kind:'PROBLEM',id:'other',details:{mediaOrder:['raw','alias','clean']},
   media:[original,clean,{...original,sha256:output,id:'alias'},render]}
@@ -35,7 +35,7 @@ test('retain original source maps, map figures, documentary images and unrelated
 test('prioritize a bound drawing over a bare sheet until individual topos replace it',()=>{
   const drawing={...original,id:'drawing',kind:'GUIDE_DRAWING'}
   const view={children:[{kind:'PROBLEM',id:'one'}],media:[clean,drawing].map(m=>({...m,problemIds:['one']}))}
-  const separate={...render,publication:{...render.publication,originalSha256:'d'.repeat(64),photoSha256:'d'.repeat(64)}}
+  const separate={...render,preparation:{...clean.preparation,outcome:'ALREADY_CLEAN',originalSha256:'d'.repeat(64),outputSha256:'d'.repeat(64)},publication:{...render.publication,originalSha256:'d'.repeat(64),photoSha256:'d'.repeat(64)}}
   const holder={kind:'BOULDER',id:'rock',media:[clean,drawing,separate],view,details:{}}
   assert.deepEqual(photos(holder).map(m=>m.id),['render'])
   assert.deepEqual(photos({...holder,media:[clean,drawing]}).map(m=>m.id),['drawing'])
@@ -104,7 +104,7 @@ test('numbering follows the exact publication across a sheet, a climb and a sect
   const ids=['bubble','trinca','puro']
   const routes=nums=>nums.map((number,i)=>({climbId:ids[i],number,start:[50+i*100,200]}))
   const localHash='4'.repeat(64), panelHash='5'.repeat(64)
-  const local={...render,id:'local',sha256:localHash,publication:{...render.publication,
+  const local={...render,id:'local',sha256:localHash,preparation:{...clean.preparation,outcome:'ALREADY_CLEAN',originalSha256:'6'.repeat(64),outputSha256:'6'.repeat(64)},publication:{...render.publication,
     imageSha256:localHash,originalSha256:'6'.repeat(64),photoSha256:'6'.repeat(64),routes:routes([1,2,3])}}
   const page={...render,publication:{...render.publication,routes:routes([1,7,9])}}
   const panel={...page,cleaned:true,crop:{}}
@@ -297,4 +297,25 @@ test('map key only links unique reviewed numbers belonging to the displayed page
   assert.deepEqual(guideKey(sector,{...map,source:{printedPage:103}},rows),[])
   assert.deepEqual(guideKey({...sector,media:[map,map]},map,rows),[])
   assert.deepEqual(guideKey(sector,{...map,pages:[170,171]},rows),[])
+})
+
+test('unverified native crops never win a slide, legend, line toggle or sector panel',()=>{
+  const crop={...original,provider:'ROCKDEV',imageView:{role:'ORIGINAL',processing:'READY',originalSha256:raw}}
+  const old={...render,preparation:undefined,publication:{...render.publication,originalSha256:raw,photoSha256:raw,preparationEvidenceId:null}}
+  for(const m of [old,{...old,preparation:clean.preparation},{...render,preparation:undefined},
+    {...render,preparation:{...clean.preparation,outcome:'ORIGINAL_PRESERVED'}},
+    {...render,publication:{...render.publication,preparationEvidenceId:'stale'}},
+    {...render,publication:{...render.publication,originalSha256:output}}]){
+    const media=[crop,clean,m]
+    const [slide,...rest]=photos({...item,media})
+    assert.equal(rest.length,0)
+    assert.equal(slide.sha256,raw)
+    assert.ok(!slide.barePhoto && !slide.publication)
+    const panel={...original,id:'panel',sha256:'9'.repeat(64)}
+    const sector={kind:'SECTOR',media:[...media,panel],details:{guideVisuals:[{kind:'panel',index:0,original:raw,
+      inputs:[published],sha:panel.sha256,links:[{id:'one',number:1,x:1,y:2}]}]}}
+    assert.deepEqual(guideAlbum(sector,[]).map(m=>m.sha256),[raw])
+  }
+  assert.ok(!photos({...item,media:[crop,render]})[0].barePhoto)
+  assert.equal(photos(item)[0].barePhoto.sha256,output)
 })

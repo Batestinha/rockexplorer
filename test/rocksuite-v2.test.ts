@@ -248,7 +248,7 @@ it('retains partial ancestor assignments after unrelated edits',()=>{
 });
 const publication=()=>TopoPublicationV2Schema.parse({contract:'rocksuite.topo-publication.v2',renderer:'rocksuite.topo-renderer.v2',
   viewId:'view',revisionId:'revision',imageSha256:'a'.repeat(64),photoSha256:'b'.repeat(64),originalSha256:'c'.repeat(64),
-  preparationEvidenceId:'cleanup',verificationEvidenceId:'native-proof',expectedClimbIds:['problem','route'],routes:[
+  preparationEvidenceId:uuid(97),verificationEvidenceId:'native-proof',expectedClimbIds:['problem','route'],routes:[
     {climbId:'problem',kind:'PROBLEM',number:1,color:'#ff00e3',start:[10,20],inkPixels:4,labelDrawn:true},
     {climbId:'route',kind:'ROUTE',number:2,color:'#ff00e3',start:[40,20],inkPixels:8,labelDrawn:true}]});
 it('requires every expected annotation to have real ink and its freshly numbered label',()=>{
@@ -261,14 +261,20 @@ it('requires every expected annotation to have real ink and its freshly numbered
     {...p,routes:[{...p.routes[0]!,start:[50,20]},p.routes[1]]},
   ])expect(TopoPublicationV2Schema.safeParse(changed).success).toBe(false);
 });
+const preparation={schemaVersion:1,owner:'ROCKINGEST',recipe:'topo-cleanup-v1',sourceId:uuid(90),sourceDocumentId:uuid(91),
+  originalSha256:publication().originalSha256,outputSha256:publication().photoSha256,sourcePages:[1],cleanupId:uuid(96),
+  verificationId:uuid(97),outcome:'CLEANED',reason:'Verified cleanup',lineMatchingSha256:'d'.repeat(64)} as const;
+const background=()=>({id:'clean',assetId:'clean',revision:1,kind:'PHOTO' as const,provider:'CATALOG' as const,
+  status:'READY' as const,sha256:preparation.outputSha256,problemIds:[],preparation:{...preparation,sourcePages:[1]}});
 it('publishes one exact view with its original, while distinct crops remain distinct',()=>{
   const p=publication(),original={id:'original',kind:'TOPO',provider:'CATALOG',sha256:p.originalSha256,status:'READY'},
-    clean={id:'clean',kind:'PHOTO',sha256:p.photoSha256,preparation:{originalSha256:p.originalSha256,outputSha256:p.photoSha256}},
-    ready={id:'native',kind:'TOPO',provider:'ROCKDEV',sha256:p.imageSha256,status:'READY',publication:p};
+    clean=background(),
+    ready={id:'native',kind:'TOPO',provider:'ROCKDEV',sha256:p.imageSha256,status:'READY',revisionId:p.revisionId,preparation:clean.preparation,publication:p};
   const views=mediaViews([original,{...original,id:'alias'},clean,ready,{...original,id:'other-crop',sha256:'d'.repeat(64)}]);
   expect(views).toHaveLength(2);expect(views[0]).toMatchObject({processed:{id:'native'},pending:false});
   expect(views[0]!.original?.sha256).toBe(p.originalSha256);
   expect(mediaViews([{...ready,publication:undefined}])).toHaveLength(0);
+  expect(mediaViews([original,clean,{...ready,preparation:undefined}])[0]?.processed).toBeUndefined();
 });
 it('uses typed media independently of rock form and does not renumber for grade changes',()=>{
   const host=record('rock','BOULDER'),route=record('r','ROUTE','rock'),problem=record('p','PROBLEM','rock');
@@ -304,7 +310,7 @@ it('makes source resolution and aggregate ratings unavailable to ordinary writer
 });
 
 it('derives the legend from publication bindings and current facts even without a provider snapshot',()=>{
-  const p=publication(),problem=record('problem','PROBLEM'),route=record('route','ROUTE');
+  const p=publication(),problem={...record('problem','PROBLEM'),media:[background()]},route=record('route','ROUTE');
   const media={id:'native',assetId:'native',kind:'TOPO' as const,provider:'ROCKDEV' as const,revision:1,versionId:p.revisionId,
     problemIds:p.expectedClimbIds,status:'READY' as const,sha256:p.imageSha256,byteSize:10,mimeType:'image/png',publication:p};
   const before=publishedMedia([media],new Map([[problem.id,problem],[route.id,route]]))[0]!;
@@ -329,4 +335,23 @@ it('preserves complete large collections in details and sends lightweight browse
   expect(RecordViewV2Schema.parse({...view,children}).children).toHaveLength(6001);
   expect(index.page({}).items[0]).not.toHaveProperty('view');
   expect(index.snapshot({}).items[0]?.view?.record.id).toBe(rock.id);
+});
+
+it('requires independent proof on the exact background, even for an orphan native crop',()=>{
+  const p=publication(),problem=record('problem','PROBLEM'),route=record('route','ROUTE'),photo=background();
+  const native={...p,preparationEvidenceId:null,originalSha256:p.photoSha256};
+  const resolve=(photos:ClimbingRecord['media'],publication=native as typeof p)=>publishedMedia([{
+    id:'drawing',assetId:'drawing',kind:'TOPO',provider:'ROCKDEV',revision:1,versionId:p.revisionId,
+    problemIds:p.expectedClimbIds,status:'READY',sha256:p.imageSha256,publication,preparation:photo.preparation,
+  }],new Map([[problem.id,{...problem,media:photos}],[route.id,route]]));
+  for(const candidate of [[],[{...photo,provider:'ROCKDEV'}],[{...photo,status:'ARCHIVED'}],[{...photo,status:'PENDING'}],
+    [{...photo,preparation:undefined}],[{...photo,sha256:'f'.repeat(64)}],
+    [{...photo,preparation:{...photo.preparation,outputSha256:'f'.repeat(64)}}],
+    [{...photo,preparation:{...photo.preparation,outcome:'ORIGINAL_PRESERVED'}}],
+    [{...photo,preparation:{...photo.preparation,verificationId:''}}]] as ClimbingRecord['media'][])
+    expect(resolve(candidate)).toEqual([]);
+  expect(resolve([photo],{...p,preparationEvidenceId:uuid(98)})).toEqual([]);
+  expect(resolve([photo],{...p,originalSha256:'e'.repeat(64)})).toEqual([]);
+  expect(resolve([photo])).toMatchObject([{publication:p,preparation:photo.preparation}]);
+  expect(resolve([{...photo,preparation:{...photo.preparation,outcome:'ALREADY_CLEAN'}}])).toHaveLength(1);
 });

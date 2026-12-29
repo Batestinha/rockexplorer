@@ -35,11 +35,12 @@ export interface Media {
   provider?: string
   documentaryPhoto?: unknown
   imageView?: { role: 'ORIGINAL' | 'CLEANED' | 'PROCESSED'; originalSha256: string; processing: string }
-  preparation?: { originalSha256: string; outputSha256: string; outcome: string }
+  preparation?: { originalSha256: string; outputSha256: string; outcome: string; owner: string; recipe: string; verificationId: string; schemaVersion: number }
   source?: { page: number; printedPage?: number; role?: string; mapId?: string; order?: number }
   publication?: {
     imageSha256: string
     originalSha256?: string
+    preparationEvidenceId?: string | null
     photoSha256?: string
     revisionId: string
     expectedClimbIds?: string[]
