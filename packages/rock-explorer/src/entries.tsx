@@ -35,7 +35,9 @@ export function guideLabel(item: Item) {
 
 export function GuideName({ item, t }: { item: Item; t: Translate }) {
   const code = guideLabel(item)
-  return <>{code && <><span className="rx-guide-label" title={t('Guide label','Referência do guia')}>{code}</span>{' '}</>}<Name entry={item} t={t}/></>
+  if(item.kind==='ROUTE' && code && (!item.name || item.name==='Unnamed climb · '+code))
+    return <>{code}{marked(item,'name') && <Mark t={t} />}</>
+  return <>{code && <><span className='rx-guide-label' title={t('Guide label','Referência do guia')}>{code}</span>{' '}</>}<Name entry={item} t={t}/></>
 }
 
 export function Crumbs({ item, ctx }: { item: Item; ctx: Context }) {

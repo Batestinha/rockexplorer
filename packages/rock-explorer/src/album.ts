@@ -132,7 +132,7 @@ export function guideAlbum(item: Item, rows: Item[], failed = new Set<string>())
 // the pixels and are independent of any editor's rendered topo numbering.
 export function printedPhoto(m?:Media) {
   return !!m && m.kind==='PHOTO' && m.provider==='CATALOG' && m.status==='READY'
-    && hash(m.sha256) && m.id==='guide-photo:'+m.sha256 && !m.publication && !m.documentaryPhoto
+    && hash(m.sha256) && (m.id==='guide-photo:'+m.sha256 || m.id==='guide-plate:'+m.sha256) && !m.publication && !m.documentaryPhoto
     && !m.imageView && !m.preparation
 }
 
@@ -148,6 +148,13 @@ export function printedNumber(problem: Item | undefined, parent: string, image: 
       problem.details.verification?.unverified.some(m=>m.field==='printedLabel')) return
   const ids=printedMembers(problem,image)
   if (!ids.includes(problem.id)) return
+  if (image.id==='guide-plate:'+image.sha256) {
+    if (problem.kind!=='ROUTE' || problem.parentId!==parent || !holder) return
+    const peers=printedMembers(holder,image)
+    if (peers.length!==ids.length || !peers.every((id,i)=>id===ids[i])) return
+    const mark=problem.view?.record?.printedLabel
+    return mark && mark===mark.trim() && !/[\p{Cc}]/u.test(mark) ? mark : undefined
+  }
   if (problem.parentId!==parent) {
     // A panorama can span sectors. Both authorized views must carry the
     // same ordered bindings, including the selected climb, for this photo.
@@ -256,7 +263,7 @@ function standardPhotos(item: Item, failed: Set<string>): Slide[] {
   for (const m of ready) {
     // Map figures and their source pages have independent identities, even
     // when an image is also referenced as the background for a topo.
-    if (m.kind === 'SOURCE_MAP' || m.kind === 'GUIDE_DRAWING' || m.documentaryPhoto) {
+    if (m.id==='guide-plate:'+m.sha256 || m.kind === 'SOURCE_MAP' || m.kind === 'GUIDE_DRAWING' || m.documentaryPhoto) {
       separate.push(m)
       continue
     }
@@ -576,6 +583,7 @@ function guideViews(item:Item,slides:Slide[]) {
   // The reader can also hold a marked guide crop for the exact panel.
   // Keep independent angles and ambiguous sets of printed views.
   for(const guide of views.filter(printedPhoto)){
+    if(guide.id==='guide-plate:'+guide.sha256)continue
     const ids=printedMembers(item,guide)
     if(!ids.length)continue
     const matches=views.filter(v=>v.layer&&v.originalPhoto&&v.layer.length===ids.length&&v.layer.every(l=>ids.includes(l.climbId)))
@@ -583,7 +591,7 @@ function guideViews(item:Item,slides:Slide[]) {
       printedMembers(item,v).every(id=>ids.includes(id)))
     if(matches.length===1&&printed.length===1)hidden.add(guide.sha256!)
   }
-  return views.filter(m=>m.kind!=='PHOTO'||m.documentaryPhoto||!hidden.has(m.sha256!))
+  return views.filter(m=>m.id==='guide-plate:'+m.sha256||m.kind!=='PHOTO'||m.documentaryPhoto||!hidden.has(m.sha256!))
 }
 
 function linesFor(lines:GuideLine[],routes:NonNullable<Media['publication']>['routes'],crop:Panel){

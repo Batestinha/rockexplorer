@@ -377,3 +377,15 @@ test('legacy sheets use guide labels only with all paths on the displayed panel'
   geometry.lines.pop()
   assert.equal(splitPhoto(input,slide,sheet)[0].layer,undefined)
 })
+
+test('cliff illustrations preserve repeated routes and require the exact panel legend on both records',()=>{
+  const images=[raw,output].map(sha256=>({...original,id:'guide-plate:'+sha256,sha256}))
+  const links=images.map((m,i)=>({...m,problemIds:i?['r']:['n','r']}))
+  const holder={...item,id:'cliff',kind:'CLIFF',media:images,view:{media:links}}
+  const climb={...holder,id:'r',parentId:'cliff',kind:'ROUTE',view:{media:links,record:{printedLabel:'X10'}}}
+  assert.deepEqual(photos(holder).map(m=>m.id),images.map(m=>m.id))
+  for(const m of images)assert.equal(printedNumber(climb,'cliff',m,holder),'X10')
+  const mismatch={...holder,view:{media:[{...links[0],problemIds:['r','n']}]}}
+  assert.equal(printedNumber(climb,'cliff',images[0],mismatch),undefined)
+  assert.equal(printedNumber({...climb,parentId:'elsewhere'},'cliff',images[0],holder),undefined)
+})

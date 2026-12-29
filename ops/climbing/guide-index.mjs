@@ -134,7 +134,7 @@ for (const input of inputs){
     assert(ref.url ? ref.edition==='cabo-da-roca'&&/^web-\d+$/.test(ref.page) :
       ref.page.startsWith(ref.sha256.slice(0,16)+'-')&&/^[a-f0-9]{64}$/.test(ref.sourceKey))
     assert.equal(f.printedLabel,ref.label)
-    if(pitch)assert(ref.label.trim()&&ref.label===ref.label.trim())
+    if(pitch||ref.kind==='ROUTE')assert(typeof ref.label==='string'&&!/[\p{Cc}]/u.test(ref.label)&&ref.label.trim()&&ref.label===ref.label.trim())
     else assert.match(ref.label,/^(?:[0-9]+(?:[.]\d+)?[a-z'’′]?|[A-Za-z]['’′]?)$/u)
     const sector=expected.get(ref.sector)
     assert(sector?.kind==='SECTOR'&&sector.rev)
@@ -142,7 +142,7 @@ for (const input of inputs){
     assert.equal(f.climb.areaId,sector.parent)
     assert.equal(f.climb.regionId,expected.get(sector.parent).parent)
     assert(!f.spatial.point&&f.spatial.precision==='UNKNOWN')
-    assert(f.name||pitch||ref.rock&&ref.kind==='PROBLEM')
+    assert(f.name||pitch||ref.rock&&['PROBLEM','ROUTE'].includes(ref.kind),'An unnamed route needs a labelled cliff placement')
     if(ref.rock){
       const rock=expected.get(ref.rock)
       assert(rock?.parent===ref.sector&&(rock.kind==='CLIFF'||rock.kind==='BOULDER'&&ref.kind==='PROBLEM'))
@@ -305,6 +305,10 @@ try{
      if(listings&&plan.places.some(x=>!x.rev&&x.parent===r.id))
        assert(r.visibility==='PUBLIC'&&!r.obsolete&&!r.review&&!state.reviewHold&&!state.pendingCompletion&&
          !state.pendingUpdate&&!state.pendingCorrections,'Sector pending review or unavailable')
+     if(listings&&plan.climbs.some(x=>x.kind==='ROUTE'&&!x.name&&(x.rock===r.id||x.sector===r.id))){
+       assert(!state.reviewHold&&!state.pendingCompletion&&!state.pendingUpdate&&!state.pendingCorrections&&
+         (!r.review||r.review==='ACCEPTED')&&!r.obsolete&&r.visibility==='PUBLIC','Unnamed route parent unavailable')
+     }
      if(pitchOwners.has(r.id)){
        assert(!state.reviewHold&&!state.pendingCompletion&&!state.pendingUpdate&&!state.pendingCorrections&&
          (!r.review||r.review==='ACCEPTED')&&!r.obsolete&&r.visibility==='PUBLIC','Owning route unavailable')

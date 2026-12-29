@@ -9,6 +9,7 @@ const topo={status:'READY',kind:'TOPO',sha256:rendered,revisionId:'current',back
 
 test('camera and printed gallery photos opt in without changing unrelated assets',()=>{
   assert.equal(toneQuery(photo),'?tone=photo-v1')
+  assert.equal(toneQuery({...photo,id:'guide-plate:'+raw,provider:'CATALOG'}),'')
   assert.equal(toneQuery({...photo,id:'guide-photo:'+raw,provider:'CATALOG'}),'?tone=photo-v1')
   for(const other of [{kind:'SOURCE_MAP'},{kind:'GUIDE_DRAWING'},{frame:{raster:raw}},{beforeCleanup:true},
       {crop:{x:0}},{status:'PENDING'},{kind:'TOPO'}])
