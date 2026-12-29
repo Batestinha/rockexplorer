@@ -471,7 +471,7 @@ export class ClimbingExplorerIndex{
     for(const a of [...access,...(r.kind==='APPROACH'?[r]:[])])if(a.kind==='APPROACH'){
       const route=approachPresentation(a,this.records);if(route)walks[a.id]=guideWalk(route);
     }
-    const view:RecordViewV2={contract:'rocksuite.record-view.v2',record:{...r,...(r.climb?{climb:{...r.climb,processing:remainingClimbProcessing(r,resolvedMedia)}}:{})},
+    const view:RecordViewV2={contract:'rocksuite.record-view.v2',record:{...r,media:publishedMedia(r.media,this.records),...(r.climb?{climb:{...r.climb,processing:remainingClimbProcessing(r,resolvedMedia)}}:{})},
       credits:sourceCredits({source,provenance:{owner:'ROCKEXPLORER',sources:sourceReferences??r.sources,createdByHuman,humanEdited}}),
       media:resolvedMedia.map(m=>({...m,...(m.presentation?{presentation:currentPresentation(m.presentation)}:{})})),
       ancestors:path.filter(p=>p.id!==r.id).map(p=>({...p,kind:this.records.get(p.id)!.kind})),counts:this.counts.get(r.id)??{climbs:0,problems:0,routes:0,pitches:0},

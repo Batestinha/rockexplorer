@@ -355,3 +355,17 @@ it('requires independent proof on the exact background, even for an orphan nativ
   expect(resolve([photo])).toMatchObject([{publication:p,preparation:photo.preparation}]);
   expect(resolve([{...photo,preparation:{...photo.preparation,outcome:'ALREADY_CLEAN'}}])).toHaveLength(1);
 });
+
+it('projects only eligible drawings into both public media lists and the embedded record, preserving the stored revision',()=>{
+  const p=publication(),host=record('host','BOULDER'),problem=record('problem','PROBLEM','host'),route=record('route','ROUTE','host');
+  host.media=[{id:'native',assetId:'native',kind:'TOPO',provider:'ROCKDEV',revision:1,versionId:p.revisionId,
+    problemIds:p.expectedClimbIds,status:'READY',sha256:p.imageSha256,byteSize:10,mimeType:'image/png',publication:p}];
+  const view=(photos:ClimbingRecord['media'])=>new ClimbingExplorerIndex([host,{...problem,media:photos},route]
+    .map(record=>({record,updatedAt:'2026-11-17T00:00:00Z'})),new Map(),'1').item('host')!;
+  const missing=view([]);
+  expect([missing.media,missing.view!.media,missing.view!.record.media]).toEqual([[],[],[]]);
+  expect(host.media[0]?.publication).toEqual(p);
+  const approved=view([background()]);
+  for(const list of [approved.media,approved.view!.media,approved.view!.record.media])
+    expect(list.find(m=>m.id==='native')?.preparation?.verificationId).toBe(p.preparationEvidenceId);
+});
