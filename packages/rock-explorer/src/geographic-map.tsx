@@ -1,6 +1,7 @@
 import {useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react'
 import {placeLabel,type Box} from './geographic-layout'
 import type {Map as LibreMap} from 'maplibre-gl'
+import type {MapLocationSource} from '@topomare/rockexplorer/map/map-location-service'
 import type {Context} from '@rock/contract'
 import {GeographicSymbol,geographicSummary} from '@topomare/rockexplorer/GeographicSymbol'
 import {containerBoundsCenter,containerZoomSteps} from '@topomare/rockexplorer/map/container-zoom'
@@ -49,8 +50,8 @@ export function useGeographicMap(ctx:Context,map:LibreMap|undefined,enabled:bool
 }
 
 // Measure both variants when fonts or contents change. Camera movement only reprojects the anchors.
-export function GeographicPins({map,pins,ctx,filtered,browse}:{
-  map:LibreMap;pins:GeographicPin[];ctx:Context;filtered:boolean;browse:(target:GeoTarget)=>void
+export function GeographicPins({map,pins,ctx,filtered,browse,location}:{
+  map:LibreMap;location:MapLocationSource;pins:GeographicPin[];ctx:Context;filtered:boolean;browse:(target:GeoTarget)=>void
 }){
   const host=useRef<HTMLDivElement>(null)
   const ordered=useMemo(()=>[...pins].sort((a,b)=>b.branch.total-a.branch.total||a.branch.id.localeCompare(b.branch.id)),[pins])
@@ -59,9 +60,10 @@ export function GeographicPins({map,pins,ctx,filtered,browse}:{
     const entries=ordered.map(({branch},i)=>{
       const element=layer.children[i] as HTMLElement
       const variants=Array.from(element.querySelectorAll<HTMLElement>('.geo-symbol'))
-      const line=element.querySelector('i')!
-      return {element,variants,line,anchor:branch.area!.label,sizes:[] as {width:number;height:number}[]}
+      const line=element.querySelector('i')!,button=element.querySelector('button')!
+      return {element,variants,line,button,anchor:branch.area!.label,sizes:[] as {width:number;height:number}[]}
     })
+    let fix=location.getSnapshot().fix
     const paint=()=>{
       const frame=layer.getBoundingClientRect()
       const used:Box[]=[]
@@ -69,30 +71,38 @@ export function GeographicPins({map,pins,ctx,filtered,browse}:{
         const rect=control.getBoundingClientRect()
         if(rect.width&&rect.height)used.push({x:rect.left-frame.left,y:rect.top-frame.top,width:rect.width,height:rect.height})
       })
-      for(const {element,anchor,sizes,line} of entries){
-        const point=map.project(anchor)
-        const slot=placeLabel(point,frame,sizes,used)
+      const points=entries.map(({anchor})=>map.project(anchor))
+      const anchors=points.filter(p=>p.x>=0&&p.x<=frame.width&&p.y>=0&&p.y<=frame.height)
+      const position=fix?map.project(fix.coordinate):undefined
+      for(const [i,{element,sizes,line}] of entries.entries()){
+        const point=points[i]!
+        const slot=placeLabel(point,frame,sizes,used,anchors,position)
         element.style.visibility=slot?'visible':'hidden'
         if(!slot)continue
         const {box,index,ax,ay}=slot
-        used.push(box)
+        used.push(box,slot.line,slot.dot)
         element.dataset.compact=String(index===1)
         element.style.transform='translate('+box.x+'px,'+box.y+'px)'
+        line.hidden=!slot.showLine
         const dx=point.x-box.x-ax,dy=point.y-box.y-ay
         line.style.width=Math.hypot(dx,dy)+'px'
         line.style.transform='translate('+ax+'px,'+ay+'px) rotate('+Math.atan2(dy,dx)+'rad)'
       }
     }
     const measure=()=>{
-      for(const entry of entries)entry.sizes=entry.variants.map(node=>({width:node.offsetWidth,height:node.offsetHeight}))
+      for(const entry of entries)entry.sizes=entry.variants.map(node=>({width:node.offsetWidth,height:entry.button.offsetHeight}))
       paint()
     }
     const observer=new ResizeObserver(measure)
     for(const entry of entries)for(const variant of entry.variants)observer.observe(variant)
     measure()
     map.on('move',paint);map.on('resize',measure)
-    return ()=>{observer.disconnect();map.off('move',paint);map.off('resize',measure)}
-  },[map,ordered,filtered,ctx.lang])
+    const unsubscribe=location.subscribe(()=>{
+      const next=location.getSnapshot().fix
+      if(next!==fix){fix=next;paint()}
+    })
+    return ()=>{unsubscribe();observer.disconnect();map.off('move',paint);map.off('resize',measure)}
+  },[map,ordered,filtered,ctx.lang,location])
   return <div className="rx-geo-pins" ref={host}>
     {ordered.map(({branch,zoom})=>{
       const area=branch.area!,summary=geographicSummary(branch,filtered,ctx.lang)
@@ -105,8 +115,8 @@ export function GeographicPins({map,pins,ctx,filtered,browse}:{
           browse({country:branch.country,area})
           map.easeTo({center:containerBoundsCenter([[w,s],[e,n]]),zoom,duration:350})
         }}>
-          <GeographicSymbol {...identity} rows={summary.rows}/>
-          {summary.short&&<GeographicSymbol {...identity} rows={summary.short} compact/>}
+          <GeographicSymbol {...identity} summary={summary}/>
+          {area.name.length>10&&<GeographicSymbol {...identity} summary={summary} compact/>}
         </button>
       </div>
     })}

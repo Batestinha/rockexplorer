@@ -131,3 +131,39 @@ test('measured labels use the compact variant before displacement and stay in th
   }
   assert.equal(placeLabel({x:-10,y:15},screen,sizes,used),undefined)
 })
+
+function checkPins(screen,rows,location){
+  const anchors=rows.map(([x,y])=>({x,y}))
+  const used=[]
+  for(const [i,[,,...widths]] of rows.entries()){
+    const slot=placeLabel(anchors[i],screen,widths.map(width=>({width,height:44})),used,anchors,location)
+    assert.ok(slot,'missing pin '+i)
+    const {box,line,dot}=slot
+    for(const a of [box,line,dot])for(const b of used){
+      assert.ok(a.x+a.width<b.x||a.x>b.x+b.width||a.y+a.height<b.y||a.y>b.y+b.height)
+    }
+    if(location)assert.equal(slot.showLine,Math.hypot(anchors[i].x-location.x,anchors[i].y-location.y)>16)
+    for(const {x,y,radius=4} of location?[...anchors,location]:anchors){
+      assert.ok(x+radius<box.x||x-radius>box.x+box.width||y+radius<box.y||y-radius>box.y+box.height)
+    }
+    used.push(box,line,dot)
+  }
+}
+
+test('three nearby subdivisions fit on a phone without overlapping their tap targets',()=>{
+  checkPins({width:320,height:340},[[160,160,149,134],[162,172,181,133],[183,170,155,134]])
+})
+
+test('Lisbon and Setúbal leave room for nearby labels, connectors and the location dot',()=>{
+  checkPins({width:1748,height:1038},[
+    [740,667,152,143],[882,334,99],[874,480,104],[773,691,188,136],
+    [872,864,110],[798,619,183,133],[861,756,107],
+  ],{x:775,y:701,radius:10})
+})
+
+test('coincident anchors keep the higher priority pin until their positions separate',()=>{
+  const screen={width:320,height:400},sizes=[{width:128,height:44}]
+  const a={x:156,y:160},b={x:158,y:162}
+  const {box,line,dot}=placeLabel(a,screen,sizes,[],[a,b])
+  assert.equal(placeLabel(b,screen,sizes,[box,line,dot],[a,b]),undefined)
+})

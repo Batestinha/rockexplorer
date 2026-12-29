@@ -122,7 +122,7 @@ export function GeographicTree({index,nav,...props}:Props & {index:ReturnType<ty
       const expanded = state.geography.get(key) ?? state.openCountries
       const name = group.name ?? (subdivision ? t('Subdivision unknown','Subdivisão desconhecida') : t('Country unknown','País desconhecido'))
       const label = subdivision ? t('Subdivision','Subdivisão') : t('Country','País')
-      const metrics=geographicSummary(group,props.filtered,ctx.lang).rows.flat().filter(m=>m.key!=='matches')
+      const metrics=geographicSummary(group,props.filtered,ctx.lang).metrics
       const summary=metrics.map(m=>m.label).join(' · ')
       const flag = subdivision ? null : countryFlag(key)
       const Icon = !group.name ? MapPinOff : subdivision ? MapIcon : Globe2

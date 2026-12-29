@@ -1,34 +1,35 @@
 import {CircleHelp, ListFilter, MapPin} from 'lucide-react'
 import {DisciplineIcon} from './DisciplineIcon.js'
-import {ObjectIcon} from './ObjectIcon.js'
+import {MixRing,ObjectIcon} from './ObjectIcon.js'
 import {explorerTranslator} from './ExplorerProvider.js'
-import {DISCIPLINES,DISCIPLINE_LABELS,type DisciplineMix} from './map/discipline-mix.js'
+import {DISCIPLINES,DISCIPLINE_LABELS,mixSteps,type DisciplineMix} from './map/discipline-mix.js'
 import {geographicMarkers} from './map/presentation-registry.js'
 import {compactCount} from './map/group-artwork.js'
 
 type Contents={outdoor:DisciplineMix;places:number;matches:number;gyms:number;leads:number;searches:number}
-const labels={...DISCIPLINE_LABELS,places:'Places',matches:'Matches',gyms:'Gyms',leads:'Leads',searches:'Search areas'}
+const labels={...DISCIPLINE_LABELS,climbs:'Climbs',places:'Places',matches:'Matches',gyms:'Gyms',leads:'Leads',searches:'Search areas'}
 type Key=keyof typeof labels
 type Metric={key:Key;count:number;label:string}
 
-// Preserve registry order for ties. Sport and trad overlap, so never add them into a climb total.
-function largest(metrics:Metric[]){
-  return metrics.reduce<Metric[]>((best,m)=>!best[0]||m.count>best[0].count?[m]:best,[])
-}
 export function geographicSummary(branch:Contents,filtered:boolean,locale:string){
   const t=explorerTranslator(locale,key=>key)
   const metric=(key:Key,count:number):Metric[]=>count?[{key,count,label:t(labels[key])+' '+count.toLocaleString(locale)}]:[]
-  const climbing=filtered?metric('matches',branch.matches):DISCIPLINES.flatMap(d=>metric(d,branch.outdoor[d]))
-  if(!climbing.length)climbing.push(...metric('places',branch.places))
+  // Mixed routes appear in both sport and trad. Only the catalogue can supply a unique total.
+  const total=metric(filtered?'matches':'climbs',branch.matches)
+  const disciplines=filtered?[]:DISCIPLINES.flatMap(d=>metric(d,branch.outdoor[d]))
+  const places=total.length||disciplines.length?[]:metric('places',branch.places)
   const discovery=[...metric('gyms',branch.gyms),...metric('leads',branch.leads),...metric('searches',branch.searches)]
-  const all=[...climbing,...discovery]
-  const short=[...largest(climbing),...largest(discovery)]
-  return {rows:all.length<=3?[all]:[climbing,discovery].filter(row=>row.length),
-    short:short.length<all.length?[short]:undefined,text:all.map(m=>m.label).join(' · ')}
+  const metrics=[...disciplines,...places,...discovery]
+  // Keep the map to one number. Use the strongest available category if the total is absent.
+  const fallback=disciplines.length?disciplines:metrics
+  const primary=total[0]??fallback.reduce<Metric|undefined>((best,m)=>!best||m.count>best.count?m:best,undefined)
+  return {metrics,primary,mix:disciplines.length?branch.outdoor:undefined,
+    text:[...total,...metrics].map(m=>m.label).join(' · ')}
 }
 
-function MetricIcon({kind}:{kind:Key}){
+function MetricIcon({kind,mix}:{kind:Key;mix?:DisciplineMix|undefined}){
   switch(kind){
+    case 'climbs':return mix?<svg width="15" height="15" viewBox="0 0 40 40"><MixRing steps={mixSteps(mix)} ring={{radius:15,width:8}}/></svg>:null
     case 'places':return <MapPin size={15}/>
     case 'matches':return <ListFilter size={15}/>
     case 'UNKNOWN':return <CircleHelp size={15} color="#909ca9"/>
@@ -47,11 +48,14 @@ export function GeographicMetrics({metrics,locale}:{metrics:Metric[];locale?:str
   </span>
 }
 
-export function GeographicSymbol({level,flag,name,rows,compact=false}:{
-  level:0|1;flag?:string|null;name:string;rows:Metric[][];compact?:boolean
+export function GeographicSymbol({level,flag,name,summary,compact=false}:{
+  level:0|1;flag?:string|null;name:string;summary:ReturnType<typeof geographicSummary>;compact?:boolean
 }){
+  const {primary,mix}=summary
   return <span aria-hidden="true" className="geo-symbol" data-compact={compact}>
     <span className="geo-name">{geographicMarkers[level].flag&&flag&&<span className="geo-flag">{flag}</span>}<b>{name}</b></span>
-    {rows.map((row,i)=><GeographicMetrics key={i} metrics={row}/>)}
+    {primary&&<span data-metric={primary.key}>
+      <MetricIcon kind={primary.key} mix={mix}/>{compactCount(primary.count)}
+    </span>}
   </span>
 }

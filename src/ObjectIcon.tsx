@@ -29,8 +29,8 @@ function Mix({mix,lang}:{mix:DisciplineMix;lang?:string|undefined}){
 }
 
 /** Map keys already carry rounded shares. Never round those a second time. */
-export function MixRing({steps}:{steps:DisciplineMix}){
-  const ring=rockFace.ring,total=mixTotal(steps)
+export function MixRing({steps,ring=rockFace.ring}:{steps:DisciplineMix;ring?:{radius:number;width:number}}){
+  const total=mixTotal(steps)
   if(!total)return null
   let cursor=0
   return <g fill="none" data-ring={DISCIPLINES.map(d=>steps[d]).join('/')}>

@@ -2,21 +2,43 @@ interface Size {width:number;height:number}
 interface Point {x:number;y:number}
 export type Box=Point&Size
 
-// Keep the anchor fixed. Prefer a shorter label at the point over a long leader line.
-// When every nearby slot is occupied, the lower priority label waits for zoom or pan.
-export function placeLabel(point:Point,screen:Size,sizes:Size[],used:Box[]){
+const sides=[[0,-1],[0,1],[-1,0],[1,0]] as const
+const corners=[[-1,-1],[1,-1],[-1,1],[1,1]] as const
+const normal=[...sides,...corners],crowded=[...corners,...sides]
+const intersects=(a:Box,b:Box,gap:number)=>a.x<b.x+b.width+gap&&a.x+a.width+gap>b.x&&a.y<b.y+b.height+gap&&a.y+a.height+gap>b.y
+const near=(box:Box,p:Point,r:number)=>p.x>box.x-r&&p.x<box.x+box.width+r&&p.y>box.y-r&&p.y<box.y+box.height+r
+const clamp=(value:number,min:number,max:number)=>Math.max(min,Math.min(max,value))
+
+// Reserve every projected dot before placing the first label. Near a group of
+// three or more, leave the opposite corners free for the next labels.
+export function placeLabel(point:Point,screen:Size,sizes:Size[],used:Box[],anchors:Point[]=[point],location?:Point){
   const {x,y}=point
   if(x<0||y<0||x>screen.width||y>screen.height)return
-  const gap=7
-  for(const [dx,dy] of [[0,-1],[0,1],[-1,0],[1,0],[-1,-1],[1,-1],[-1,1],[1,1],[0,-2],[0,2]] as const){
+  const dot={x:x-4,y:y-4,width:8,height:8}
+  if(used.some(b=>intersects(dot,b,2)))return
+  const neighbours=anchors.filter(p=>Math.abs(p.x-x)<44&&Math.abs(p.y-y)<44)
+  const margin=7,locationRadius=10
+  const gap=location&&near(dot,location,40)?locationRadius+6:10
+  const showLine=!location||Math.hypot(location.x-x,location.y-y)>locationRadius+6
+  for(const [dx,dy] of neighbours.length>=3?crowded:normal){
     for(const [index,{width,height}] of sizes.entries()){
-      if(!width||!height||width>screen.width-gap*2||height>screen.height-gap*2)continue
-      const left=Math.round(Math.max(gap,Math.min(screen.width-width-gap,x-width/2+dx*(width/2+gap))))
-      const top=Math.round(Math.max(gap,Math.min(screen.height-height-gap,y-height/2+dy*(height/2+gap))))
-      if(used.some(b=>left<b.x+b.width+gap&&left+width+gap>b.x&&top<b.y+b.height+gap&&top+height+gap>b.y))continue
+      if(!width||!height||width>screen.width-margin*2||height>screen.height-margin*2)continue
+      const left=Math.round(clamp(x-width/2+dx*(width/2+gap),margin,screen.width-width-margin))
+      const top=Math.round(clamp(y-height/2+dy*(height/2+gap),margin,screen.height-height-margin))
       const box={x:left,y:top,width,height}
-      const ax=Math.max(8,Math.min(width-8,x-left)),ay=Math.max(8,Math.min(height-8,y-top))
-      return {box,index,ax,ay}
+      if(used.some(b=>intersects(box,b,4)))continue
+      if(anchors.some(p=>near(box,p,7))||location&&near(box,location,locationRadius+3))continue
+
+      // Reserve the entire connector, including the end hidden behind the label.
+      // A displaced label must never draw through a neighbour to reach its dot.
+      const ax=clamp(x-left,10,width-10),ay=clamp(y-top,10,height-10)
+      const endX=left+ax,endY=top+ay
+      const line={x:Math.min(x,endX),y:Math.min(y,endY),width:Math.abs(endX-x),height:Math.abs(endY-y)}
+      if(used.some(b=>intersects(line,b,3)))continue
+      // Two nearly coincident dots share the same origin. The first takes priority.
+      if(anchors.some(p=>!near(dot,p,6)&&near(line,p,6)))continue
+      if(showLine&&location&&near(line,location,locationRadius+2))continue
+      return {box,index,ax,ay,line,dot,showLine}
     }
   }
 }
