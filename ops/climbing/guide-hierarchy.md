@@ -6,9 +6,9 @@ Use the resident's mounted /library/guide-revision.mjs for the importer SHA256. 
 
 Send only `{"packets":[{"original":"<file SHA256>","inspect":[{"id":"<UUID>","revision":7}]}]}` to **rock preview**. Use 1–128 distinct current public IDs. Read projection.status for review, archived, marked, completion, humanCreated, confirmed, corrections (field names) and pendingCorrections. This read-only form cannot be published.
 
-* DELIVERY_REVIEW indicates a pending owner delivery matched to its recorded service decision. It still needs an authorized RockDev review. Inspect pending ancestors and sector access dependencies before accepting anything.
+* DELIVERY_REVIEW indicates a pending owner delivery matched to its recorded service decision. This status alone does not establish eligibility. Use /library/guide-review.md for signed inspection and acceptance of machine requests.
 * PROTECTED_HOLD includes unknown provenance. PROTECTED_DRAFT preserves pending corrections. COMPLETION_HOLD is a withdrawn climb awaiting a replacement delivery. NONE only describes the review queue. Check the other flags too.
-* AMEND never approves a review. Human archives, corrections to hierarchy, human-created targets, confirmations, marked review and unresolved holds block these changes.
+* A hierarchy packet never approves a review. Human archives, corrections to hierarchy, human-created targets, confirmations, marked review and unresolved holds block these changes.
 
 ## One atomic signed hierarchy packet
 

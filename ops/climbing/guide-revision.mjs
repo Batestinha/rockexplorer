@@ -39,7 +39,7 @@ export function packet(bytes){
   for(const a of actions){
     const {recordId,revision,decision,finding}=a
     assert.deepEqual(a,{recordId,revision,decision,finding})
-    assert(uuid(recordId)&&Number.isSafeInteger(revision)&&revision>=1&&hex(finding)&&(operation==='SUPERSEDE'?decision==='merge':['correct','enrich'].includes(decision)))
+    assert(uuid(recordId)&&Number.isSafeInteger(revision)&&revision>=1&&hex(finding)&&(subject==='editorialReview'?decision==='accept':operation==='SUPERSEDE'?decision==='merge':['correct','enrich'].includes(decision)))
   }
   return p
 }
@@ -57,10 +57,11 @@ export function authenticate(p,hash,nonce,bytes,signature,pin){
     assert.deepEqual(result.destination,{...result.grant,id:result.destination.id,
       request:d.request,scope:d.scope,sector:d.sectorId},'Wrong destination authority')
   }
-  assert.deepEqual(result,{nonce,...(d?{destination:result.destination}:{}),grant:{contract:'platform.guide-revision.v1',destination:'rockdb',kind:'SERVICE',
+  const permission=p.plan.subject==='editorialReview'?{permission:reviewPermission}:{}
+  assert.deepEqual(result,{nonce,...permission,...(d?{destination:result.destination}:{}),grant:{contract:'platform.guide-revision.v1',destination:'rockdb',kind:'SERVICE',
     actor,id,expires,operation:p.operation,request:p.request,sector:p.plan.sectorId,original:p.original,
     scope:p.scope,manifest:hash,importer,actions:p.plan.actions.length}})
-  return d?{...result.grant,destinationGrant:result.destination}:result.grant
+  return d?{...result.grant,destinationGrant:result.destination}:{...result.grant,...permission}
 }
 
 async function authorize(p,hash){
@@ -386,7 +387,133 @@ export function hierarchy(graph,p,core,histories){
   return changed
 }
 
+const digestValue=value=>sha(JSON.stringify(sorted(value)))
+const reviewPermission='rockingest.delivery-review.accept.v1'
+
+// The offline projector and the locked owner use this same bounded query.
+// A matching decision UUID alone never proves that a hold came from delivery.
+export const reviewSQL=`WITH wanted AS (
+ SELECT id,revision,state,coalesce(state#>>'{reviewHold,requestId}',state#>>'{pendingUpdate,requestId}') request
+ FROM climbing.records WHERE id=ANY($1::text[]) AND state#>>'{record,visibility}'='PUBLIC'
+)
+SELECT w.id,c.revision::integer origin,c.mutation_id mutation,c.decision_id decision,
+ d.source_id source,d.payload_sha256 digest,d.payload,d.proof,current_delivery.payload_sha256 head,
+ (SELECT count(*)=w.revision-c.revision+1 AND bool_and(
+   h.actor='service:rockingest' AND (h.revision=c.revision OR h.operation='EDIT')
+   AND h.state->'reviewHold' IS NOT DISTINCT FROM w.state->'reviewHold'
+   AND h.state->'pendingUpdate' IS NOT DISTINCT FROM w.state->'pendingUpdate'
+   AND NOT h.state ?| ARRAY['pendingCorrections','pendingCompletion','beforeArchiveStage','confirmations']
+   AND (h.revision<>w.revision OR h.state=w.state))
+ FROM climbing.changes h WHERE h.record_id=c.record_id AND h.revision BETWEEN c.revision AND w.revision) intact,
+ c.state#>>'{record,review}'='PENDING' held,
+ coalesce(c.state#>'{pendingUpdate,contribution}',
+   (SELECT v FROM jsonb_array_elements(c.state->'contributions') v
+    WHERE v->>'key'='rocksuite:'||d.source_id::text||':'||w.id LIMIT 1)) claim
+ FROM wanted w JOIN climbing.changes c ON c.record_id=w.id AND c.decision_id=w.request
+ JOIN climbing.climb_deliveries d ON d.idempotency_key=c.mutation_id
+ JOIN climbing.climb_heads head ON head.source_id=d.source_id AND head.climb_id=d.climb_id AND head.operation='UPSERT'
+ JOIN climbing.climb_deliveries current_delivery ON current_delivery.revision_id=head.revision_id
+ WHERE c.actor='service:rockingest' AND c.operation IN ('CLIMB_DELIVERY','CREATE')
+ AND current_delivery.source_id=d.source_id AND current_delivery.climb_id=d.climb_id
+ AND current_delivery.payload->>'sourceSha256'=d.payload->>'sourceSha256'
+ AND current_delivery.payload#>>'{assembly,humanReview}'='REQUIRED'
+ AND jsonb_array_length(current_delivery.payload->'approvals')>0
+ AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(current_delivery.payload->'approvals') a
+   WHERE a->>'kind' IS DISTINCT FROM 'SYSTEM')
+ AND (SELECT e-'revision' FROM jsonb_array_elements(current_delivery.payload->'records') e WHERE e->>'id'=w.id)
+    =(SELECT e-'revision' FROM jsonb_array_elements(d.payload->'records') e WHERE e->>'id'=w.id)
+ AND c.revision BETWEEN w.revision-127 AND w.revision
+ AND (c.revision=1 OR EXISTS (
+   SELECT 1 FROM climbing.changes old WHERE old.record_id=c.record_id AND old.revision=c.revision-1
+     AND NOT old.state ?| ARRAY['reviewHold','pendingCorrections','pendingUpdate','confirmations','beforeArchiveStage']
+     AND old.state#>>'{record,review}' IS NULL))`
+
+export function evidenceMap(rows){
+  const map=new Map()
+  for(const row of rows)map.set(row.id,map.has(row.id)?null:row)
+  return map
+}
+
+// An overlay on an already published parent is independent. Never accept it
+// implicitly, or expose an unpublished ancestor through a child decision.
+function reviewPath(graph,r,sector){
+  const path=[]
+  let found=false
+  for(let id=r.id;id;){
+    const s=graph.get(id),v=s?.record
+    assert(path.length<9&&v&&v.visibility==='PUBLIC'&&!v.obsolete&&
+      !['ARCHIVED','BUSTED'].includes(v.stage),'Unavailable review ancestry')
+    if(id!==r.id)assert(!s.reviewHold&&!s.pendingCompletion&&v.review!=='PENDING','Unpublished parent')
+    if(v.kind==='SECTOR'){assert(id===sector,'Different sector');found=true}
+    path.push([id,v.revision])
+    id=v.parentId
+  }
+  assert(found,'Missing sector ancestry')
+  return path
+}
+
+export function reviewEvidence(graph,id,sector,original,row,core){
+  const state=graph.get(id),r=state.record
+  assert(!state.pendingCorrections,'Protected human draft')
+  assert(!state.pendingCompletion&&!state.beforeArchiveStage&&!state.confirmations&&!state.createdByHuman,'Protected record')
+  assert(Boolean(state.reviewHold)!==Boolean(state.pendingUpdate)&&r.review!=='MARKED_PENDING','Not an ordinary pending delivery')
+  assert(row?.intact&&row.id===id&&Boolean(row.held)===Boolean(state.reviewHold),'Unresolved or intervening review history')
+  const {payload:d,proof,claim,source,decision,mutation,digest}=row
+  assert(hex(row.head)&&uuid(source)&&uuid(decision)&&uuid(mutation)&&hex(digest)&&decision===(state.reviewHold??state.pendingUpdate).requestId)
+  assert(d.contract==='rocksuite.source-contribution.v2'&&d.operation==='UPSERT'&&d.sourceId===source&&
+    d.idempotencyKey===mutation&&d.sourceSha256===original&&d.sources.length===1&&
+    d.sources[0].sha256===original&&d.sources[0].sourceDocumentId===d.sourceDocumentId,'Unverified source delivery')
+  assert(d.assembly.id===decision&&d.assembly.humanReview==='REQUIRED'&&
+    d.assembly.recipe==='rocksuite-climb-assembly-v5-complete-only'&&d.assembly.rulesVersion===6&&
+    d.approvals.length&&d.approvals.every(a=>a.kind==='SYSTEM'),'No machine-only review origin')
+  assert(proof.contract==='rocksuite.climb-seal.v1'&&proof.assemblyId===decision&&proof.idempotencyKey===mutation&&
+    proof.payloadSha256===digest&&hex(proof.evidenceSha256)&&hex(proof.dependencySha256)&&
+    proof.dependencySha256===d.assembly.dependencySha256,'Delivery seal mismatch')
+  const matches=d.records.filter(x=>x.id===id)
+  assert(matches.length===1&&claim&&!claim.withdrawn&&!claim.markedReview&&
+    claim.key==='rocksuite:'+source+':'+id&&claim.revision===matches[0].revision&&claim.claimIds.length&&
+    digestValue(claim.claimIds)===digestValue(matches[0].evidenceIds),'Unbound delivery claim')
+  const current=state.pendingUpdate?.contribution??state.contributions.filter(c=>!c.withdrawn).at(-1)
+  assert(current&&digestValue(current)===digestValue(claim),'Changed claim')
+  const guide=matches[0].fields.sources?.find(x=>x.sourceId===source)?.guide
+  assert(guide,'Missing source attribution')
+  const path=reviewPath(graph,r,sector)
+  const next=core.acceptReview(state,r.revision),after=next.record
+  assert(after.revision===r.revision+1&&!next.pendingUpdate&&!next.reviewHold&&!after.review,'Unresolved decision')
+  for(const k of ['id','kind','parentId','visibility','stage','obsolete','media','presentation','ratings']){
+    assert.deepEqual(after[k],r[k],'Review changes protected '+k)
+  }
+  // A location hint is source testimony. Ownership, geometry relationships,
+  // processing marks, drawings and every other link must remain unchanged.
+  const structure=climb=>climb&&{...climb,locationHint:undefined}
+  assert.deepEqual(structure(after.climb),structure(r.climb),'Review changes protected climb relationships')
+  assert.deepEqual(next.corrections,state.corrections,'Corrections changed')
+  for(const k of Object.keys(state.corrections))assert.deepEqual(after[k],r[k],'Corrected field changed')
+  const receipt=core.reviewReceipt(state,next)
+  assert(receipt?.requestId===decision&&receipt.contributionKey===claim.key,'Unbound review receipt')
+  const value={id,delivery:mutation,requestId:decision,payloadSha256:digest,head:row.head,before:digestValue(state),
+    after:digestValue(next),ancestry:digestValue(path)}
+  return {next,receipt,value,path,sourceId:source,guide,origin:row.origin,claimIds:claim.claimIds,
+    assessmentIds:d.assembly.assessmentIds,evidenceSha256:proof.evidenceSha256}
+}
+
+function resolveReviews(graph,p,core,history){
+  assert(p.operation==='AMEND'&&p.plan.actions.length<=32,'Dedicated review packet required')
+  const changes=new Map()
+  for(const [i,a] of p.plan.actions.entries()){
+    const id=a.recordId,e=p.edits[i]
+    assert(a.decision==='accept'&&graph.get(id)?.record.revision===a.revision&&hex(e.assessment),'Stale review')
+    const {value,next,guide,sourceId}=reviewEvidence(graph,id,p.plan.sectorId,p.original,history.get(id),core)
+    assert(sourceId===p.sourceId&&guide===p.guide,'Review source mismatch')
+    assert.deepEqual(e,{field:'acceptReview',value,assessment:e.assessment,finding:a.finding},'Review binding changed')
+    assert(a.finding===digestValue([e.assessment,value]),'Review finding mismatch')
+    changes.set(id,next)
+  }
+  return changes
+}
+
 export function revise(graph,p,core,histories=new Map()){
+  if(p.plan.subject==='editorialReview')return resolveReviews(graph,p,core,histories)
   if(p.plan.subject==='hierarchy')return hierarchy(graph,p,core,histories)
   const changed=new Map(),sector=graph.get(p.plan.sectorId).record
   assert(sector.kind==='SECTOR'&&sector.stage!=='ARCHIVED'&&!sector.obsolete&&sector.visibility==='PUBLIC')
@@ -646,12 +773,24 @@ ORDER BY h.record_id,h.revision`,[withdrawn])
         }
       }
     }
-    const changes=revise(graph,p,core,histories)
+    const reviewing=p.plan.subject==='editorialReview'
+    const evidence=reviewing?evidenceMap((await query(reviewSQL,[ids])).rows):histories
+    const changes=revise(graph,p,core,evidence)
+    const accepted=[]
+    if(reviewing)for(const [id,next] of changes){
+      assert.deepEqual(await store.normalizeAliases(client,next),next,'Alias resolution changed')
+      accepted.push([id,next.record.revision,core.reviewReceipt(graph.get(id),next)])
+    }
     const expected=ids.map(id=>JSON.parse(JSON.stringify(changes.get(id))))
     // Refresh actions describe the store's own dependency events. Never
     // manufacture one. The complete result must match the signed projection.
     if(repair)omitRefresh(changes,p)
-    await store.persistGraph(client,{id:actor,decisionId:grant.id},p.request,graph,changes,new Map(),'EDIT')
+    await store.persistGraph(client,{id:actor,decisionId:grant.id},p.request,graph,changes,new Map(),reviewing?'ACCEPT_REVIEW':'EDIT')
+    for(const [id,revision,r] of accepted){
+      assert(r&&grant.permission===reviewPermission,'Missing signed review authority')
+      await query(`INSERT INTO climbing.review_receipts(record_id,revision,request_id,actor_id,contribution_key,fields)
+        VALUES($1,$2,$3,$4,$5,$6::jsonb)`,[id,revision,r.requestId,actor,r.contributionKey,JSON.stringify(r.fields)])
+    }
     if(repair){
       assert.deepEqual(await aliases(),beforeAliases,'Unexpected alias change')
       assert.deepEqual([...changes.keys()].sort(),ids,'Unexpected dependent write, include the full closure')
