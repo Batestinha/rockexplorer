@@ -4,11 +4,11 @@ import type { Translate } from './records'
 
 type Props = {
   mobile: boolean; resizable: boolean; full: boolean; setFull: (full:boolean)=>void
-  hidden: boolean; children: ReactNode; t: Translate
+  hidden: boolean; title: ReactNode; actions: ReactNode; children: ReactNode; t: Translate
 }
 
 /** Keep the same scroll container and MapLibre instance at both stops. */
-export function Drawer({mobile,resizable,full,setFull,hidden,children,t}:Props) {
+export function Drawer({mobile,resizable,full,setFull,hidden,title,actions,children,t}:Props) {
   const panel=useRef<HTMLElement>(null)
   const origin=useRef<{start:number;size:number;travel:number} | null>(null)
   const [width,setWidth]=useState<number>()
@@ -21,7 +21,8 @@ export function Drawer({mobile,resizable,full,setFull,hidden,children,t}:Props) 
   return <section ref={panel} className="rx-pane" hidden={hidden} tabIndex={-1}
     aria-label={t('Details','Detalhes')} data-stop={mobile ? full?'full':'half' : undefined}
     style={{flexBasis:mobile?height:resizable?width:undefined}}>
-    {mobile && <button className="rx-drawer-grip" type="button" aria-label={label} aria-expanded={full}
+    <div className="rx-meta">
+    {mobile ? <button className="rx-drawer-grip" type="button" aria-label={label} aria-expanded={full}
       onPointerDown={e=>{
         if(e.button!==0 || !e.isPrimary)return
         origin.current={start:e.clientY,size:panel.current!.clientHeight,travel:0}
@@ -47,8 +48,11 @@ export function Drawer({mobile,resizable,full,setFull,hidden,children,t}:Props) 
       onKeyDown={e=>{
         if(e.key==='ArrowUp'||e.key==='ArrowDown'){e.preventDefault();setFull(e.key==='ArrowUp')}
       }}>
-      <span/>{full?<ChevronDown size={18}/>:<ChevronUp size={18}/>}
-    </button>}
+      {full?<ChevronDown size={18}/>:<ChevronUp size={18}/>}
+      <strong>{title}</strong>
+    </button> : <strong>{title}</strong>}
+    {actions}
+    </div>
     {resizable && <button className="rx-resize" type="button" aria-label={t('Resize details','Redimensionar detalhes')}
       onPointerDown={e=>{
         origin.current={start:e.clientX,size:panel.current!.clientWidth,travel:0}

@@ -567,8 +567,12 @@ function guideViews(item:Item,slides:Slide[]) {
         if(!slide.originalPhoto)continue
         const ordered=panel.order.map(id=>lines.find(l=>l.climbId===id)!)
         if(ordered.some(l=>!l)||new Set(ordered).size!==ordered.length)continue
+        const positioned=ordered.map(line=>{
+          const placement=panel.placements?.[line.climbId]
+          return placement?{...line,placement}:line
+        })
         replaced.add(panel.legacy)
-        result.push({...slide,inspect:false,reviewed:true,crop,size:[w,h],layer:ordered,
+        result.push({...slide,inspect:false,reviewed:true,crop,size:[w,h],layer:positioned,
           publication:{...pub,routes:ordered.map(l=>routes.find(r=>r.climbId===l.climbId)!)}})
         continue
       }

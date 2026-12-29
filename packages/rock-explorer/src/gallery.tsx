@@ -94,8 +94,8 @@ export function Cover({item,fallback}:{item:Item;fallback:React.ReactNode}) {
 
 type Route = {climbId:string; number?:string|number; color:string}
 
-function LegendRow({ctx, image, item, route, note, lookup,onFocusLine}: {
-  ctx: Context; image?: Slide; item: Item; route: Route; note?: Note | undefined; lookup: boolean; onFocusLine?:(id?:string)=>void
+function LegendRow({ctx, image, item, route, note, lookup,highlighted,onFocusLine}: {
+  ctx: Context; image?: Slide; item: Item; route: Route; note?: Note | undefined; lookup: boolean; highlighted?:boolean; onFocusLine?:(id?:string)=>void
 }) {
   const { t, navigate } = ctx
   const id = route.climbId
@@ -123,7 +123,7 @@ function LegendRow({ctx, image, item, route, note, lookup,onFocusLine}: {
         onFocusLine?.(expanded?undefined:id)
         expand(!expanded)
       }}>
-      {number!=null && <strong className="rx-num" style={image?.layer && id===item.id ? {background:'#fff46b',borderColor:'#161819',color:'#141414'} : {borderColor:route.color}}>{number}</strong>}
+      {number!=null && <strong className="rx-num" style={image?.layer && (highlighted||id===item.id) ? {background:'#fff46b',borderColor:'#161819',color:'#141414'} : {borderColor:route.color}}>{number}</strong>}
       <span className="rx-entry">
         <span className="rx-legend-title"><ObjectIcon context="type" kind={record?.kind ?? 'CLIMB'}/><strong>{name}{entry&&marked(entry,'name')&&<Mark t={t}/>}</strong>{difficulty && <strong className="rx-grade">{difficulty}{entry&&marked(entry,'grade')&&<Mark t={t}/>}</strong>}</span>
         {record?.description && <span className="rx-description">{record.description}</span>}
@@ -300,7 +300,7 @@ function Photo({ctx,item,rows,guide,album,current,index,stack,setPosition,siblin
         image={image} route={{climbId:id,color:'currentColor'}} note={notes.get(id)} lookup={!siblings.loading && !siblings.failed}/>)}</ol>}
       {printed && <PrintedLegend ctx={ctx} item={item} image={image} />}
       {legend && <ol className="rx-group">{legend.map(route =>
-        <LegendRow key={route.climbId} ctx={ctx} item={item} image={image} route={route} onFocusLine={setFocused}
+        <LegendRow key={route.climbId} ctx={ctx} item={item} image={image} route={route} highlighted={route.climbId===active} onFocusLine={setFocused}
           note={notes.get(route.climbId)} lookup={!siblings.loading && !siblings.failed} />
       )}</ol>}
     </figcaption>

@@ -5,7 +5,7 @@ import { extent } from './cartography'
 import { matchesProblemFilter } from './visibility'
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { AdwaitaStatusPage, Button, LoadingIndicator, PageActionToolbar, SearchField, Segmented } from '@topomare/ui'
-import { ClipboardList, Footprints, List, Map as MapIcon, Plus, SlidersHorizontal, Waypoints, X } from 'lucide-react'
+import { ClipboardList, Footprints, List, Map as MapIcon, PanelTopClose, PanelTopOpen, Plus, SlidersHorizontal, Waypoints, X } from 'lucide-react'
 import { MapCanvasContext, type Context, type ExploreTool } from '@rock/contract'
 import type { Map as LibreMap } from 'maplibre-gl'
 import { useMapCanvas } from './canvas'
@@ -69,6 +69,13 @@ export default function Explorer({ tool, visible=true, ...ctx }: Context & { vis
   const item = empty ? undefined : detail.data
   const detailsPane = useRef<HTMLDivElement>(null)
   const detailsScroll = useRef(0)
+  const [pastIntro,setPastIntro]=useState(false)
+  const [showControls,setShowControls]=useState<boolean>()
+  const guideOpen=narrow && (list||full) && item?.kind==='SECTOR' && visible && !tool && !searching && !dialog
+  const reading=guideOpen && (showControls===undefined ? pastIntro : !showControls)
+  const currentRock=reading && highlight ? item?.view?.children?.find(c=>c.id===highlight) : undefined
+  useLayoutEffect(()=>{setPastIntro(false);setShowControls(undefined)},[selected])
+
   useLayoutEffect(() => { detailsScroll.current = 0 }, [selected])
   useLayoutEffect(() => {
     if (item && detailsPane.current) detailsPane.current.scrollTop = detailsScroll.current
@@ -147,7 +154,7 @@ export default function Explorer({ tool, visible=true, ...ctx }: Context & { vis
   const showMap = useCallback(() => navigate('explore', { view: 'map' }, true), [navigate])
   const drawing = useMapCanvas({ ctx, map: list ? undefined : map, available: !list && !!map, showMap: tool ? () => ctx.navigate(tool.page, { view: 'map' }, true) : showMap })
   return <div ref={frame} className="rx" data-mode={list ? 'list' : 'map'} data-record={!!selected}
-    data-tool={tool?.page}>
+    data-tool={tool?.page} data-reading={reading||undefined}>
     <div className="rx-toolbar" data-search={searching || !!draft}>
       <Segmented<'map'|'list'> size="small" aria-label={t('View','Vista')} value={list ? 'list' : 'map'}
         options={[{ value: 'map', label: t('Map','Mapa'), icon: <MapIcon /> },{ value:'list', label:t('List','Lista'), icon:<List /> }]}
@@ -214,15 +221,27 @@ export default function Explorer({ tool, visible=true, ...ctx }: Context & { vis
       {tool && <MapCanvasContext.Provider value={drawing.canvas}>
         <ToolPanel ctx={ctx} tool={tool} compact={narrow} canvas={canvasTools.includes(tool.page)} />
       </MapCanvasContext.Provider>}
-      {selected && <Drawer key={selected} hidden={!!tool} mobile={narrow&&!list} resizable={!narrow&&!list} full={full} setFull={setFull} t={t}>
-        <div className="rx-meta">
-          <strong>{item ? <Name entry={item} t={t} /> : t('Details','Detalhes')}</strong>
+      {selected && <Drawer key={selected} hidden={!!tool} mobile={narrow&&!list} resizable={!narrow&&!list} full={full} setFull={setFull} t={t}
+        title={<>{item ? <Name entry={item} t={t} /> : t('Details','Detalhes')}
+          {currentRock?.name && <span className="rx-reading-rock"> · {currentRock.name}</span>}</>}
+        actions={<>
+          {guideOpen && <Button flat icon={reading?<PanelTopOpen/>:<PanelTopClose/>}
+            aria-label={reading?t('Show navigation','Mostrar navegação'):t('Hide navigation','Ocultar navegação')}
+            onClick={()=>setShowControls(reading)} />}
           <Button flat icon={<X />} aria-label={t('Close','Fechar')} onClick={() => navigate('explore',{selected:null},true)} />
-        </div>
+        </>}>
         <div className="rx-scroll" ref={detailsPane}
           onScroll={event => {
             // A scroll event can arrive after a tool has hidden the pane; its offset then reads zero and must not be kept.
-            if (item && !event.currentTarget.closest('[hidden]')) detailsScroll.current = event.currentTarget.scrollTop
+            const pane=event.currentTarget
+            if (!item || pane.closest('[hidden]'))return
+            detailsScroll.current=pane.scrollTop
+            if(item.kind==='SECTOR' && narrow){
+              if(pane.scrollTop<=1){
+                setPastIntro(false)
+                setShowControls(undefined)
+              }else if(pane.scrollTop>96 && pane.scrollHeight-pane.clientHeight>200)setPastIntro(true)
+            }
           }}>
           {detail.loading && !detail.data && loading}
           {detail.failed && <AdwaitaStatusPage title={t('Record unavailable','Registo indisponível')}

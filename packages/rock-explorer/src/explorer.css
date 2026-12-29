@@ -172,11 +172,33 @@
   .rx[data-mode=map] .rx-results { flex:0 0 48%; border-left:none; border-top:1px solid var(--ui-divider) }
   .rx[data-mode=map] .rx-pane[data-stop] { flex:0 0 50%; border:none; border-radius:16px 16px 0 0; background:var(--ui-window-bg); box-shadow:0 -3px 14px #0002; z-index:7 }
   .rx[data-mode=map] .rx-pane[data-stop=full] { flex-basis:100% }
-  .rx-pane[data-stop] > .rx-meta { padding-left:16px; padding-top:0 }
+  .rx-pane > .rx-meta { gap:2px; padding:2px 6px 2px 10px }
   .rx-pane[data-stop] > .rx-scroll { padding:10px }
-  .rx-drawer-grip { flex:none; height:32px; background:var(--ui-header-colour); border:0; color:var(--ui-dim-fg); cursor:ns-resize; touch-action:none; display:grid; place-items:center; position:relative }
-  .rx-drawer-grip span { width:42px; height:5px; background:currentColor; border-radius:6px }
-  .rx-drawer-grip svg { position:absolute; right:22px }
+  .rx-drawer-grip {
+    flex:1; min-width:0; min-height:44px; display:flex; align-items:center; gap:8px;
+    background:none; border:none; text-align:start; color:inherit; cursor:ns-resize; touch-action:none
+  }
+  .rx-drawer-grip svg { flex:none; color:var(--ui-dim-fg) }
+  .rx-pane > .rx-meta > .adw-button { min-width:44px; min-height:44px }
+  .rx-reading-rock { font-weight:400 }
+  .rx[data-reading=true] > :is(.rx-toolbar,.rx-scopes) { display:none }
+  .rx[data-reading=true] .rx-pane[data-stop=full] { border-radius:0 }
+  .rx-detail .rx-guide { gap:16px }
+  .rx-guide .rx-rock { gap:6px }
+  .rx-guide .rx-rock-head { padding:0; gap:4px }
+  .rx-guide .rx-rock-head > button:first-child { font-size:1.04rem; min-height:44px; padding:0 }
+  .rx-guide :is(.rx-group,.rx-gallery) { border-radius:0; box-shadow:none; background:none }
+  .rx-guide .rx-gallery figcaption { padding:0 }
+  .rx-guide .rx-caption { padding-block:4px }
+  .rx-guide .rx-caption [role=radio] { min-height:40px }
+  .rx-guide .rx-original { border-radius:8px; overflow:hidden }
+  .rx-guide .rx-legend-row { gap:0; padding:0 }
+  .rx-guide .rx-legend-row .rx-row { padding:10px 4px; gap:8px }
+  .rx-guide .rx-num { width:30px; height:30px; font-size:.875rem; border-width:2px; border-radius:8px }
+  .rx-guide .rx-legend-title { justify-content:start; align-items:baseline; gap:3px 6px }
+  .rx-guide .rx-legend-title .rx-grade { margin-inline-start:auto }
+  .rx-guide .rx-legend-row .rx-row[aria-expanded=false] + .adw-button { display:none }
+  .rx-guide .rx-legend-row .rx-row + .adw-button { align-self:flex-start; margin-top:4px }
 }
 @container explorer (max-width: 500px) {
   .rx-search { order:4; flex:1 0 100%; width:100% }
@@ -345,7 +367,7 @@
 .rx-guide,.rx-rock { display:grid; grid-template-columns:minmax(0,1fr); align-content:start; gap:12px }
 .rx-guide { gap:22px }
 .rx-rock-head,.rx-jump { display:flex; gap:8px; align-items:center; justify-content:space-between }
-.rx-rock-head { position:sticky; top:-1px; z-index:2; background:var(--ui-window-bg); padding:6px 0; border-bottom:1px solid var(--ui-divider) }
+.rx-rock-head { background:var(--ui-window-bg); padding:6px 0; border-bottom:1px solid var(--ui-divider) }
 .rx-rock-head button:first-child { flex:1; text-align:left; font-size:var(--ui-text-title-2); font-weight:700; color:inherit; border:0; background:none; padding:6px 0; overflow-wrap:anywhere; min-width:0 }
 .rx-jump select { min-width:0; max-width:52%; background:var(--ui-card-bg); color:inherit; padding:8px; border:1px solid var(--ui-divider); border-radius:8px }
 .rx-legend-row { flex-wrap:wrap }

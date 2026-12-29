@@ -102,11 +102,18 @@ export function remainingClimbProcessing(record:ClimbingRecord,media:ClimbingRec
 // the accepted revision and its prepared pixels. A crop can reuse a guide
 // number from another rock on the same sheet.
 const pixel=z.number().int().nonnegative();
+// Fractions of the reviewed crop, independent of the sheet resolution.
+// A leader ends at an original tracing vertex, never on a neighbouring climb.
+const fraction=z.number().finite().min(0).max(1);
+const panelPoint=z.object({x:fraction,y:fraction}).strict();
+export const GuidePlacement=panelPoint.extend({
+  point:pixel.optional(),via:z.array(panelPoint).max(32).optional()
+}).refine(p=>!p.via?.length||p.point!==undefined,'A leader needs a tracing vertex');
 const panelDecision=z.object({
   legacyId:z.string(),sheetId:z.string(),
   panel:z.object({box:z.tuple([pixel,pixel,pixel,pixel]),imageSize:z.tuple([pixel,pixel]),
     imageSha256:z.string(),revisionId:z.string(),backgroundSha256:z.string(),markedSha256:z.string(),legacyRevision:z.string(),legacySha256:z.string()}),
-  lines:z.array(z.object({climbId:z.string(),revision:pixel,label:z.string().min(1)})).min(1).max(128)
+  lines:z.array(z.object({climbId:z.string(),revision:pixel,label:z.string().min(1),placement:GuidePlacement.optional()})).min(1).max(128)
 });
 export function guideLayers(item:ClimbingRecord,media:ClimbingRecord['media'],records:ReadonlyMap<string,ClimbingRecord>,decisions:unknown[]=[]){
   const index=publicationIndex(records);
@@ -143,7 +150,9 @@ export function guideLayers(item:ClimbingRecord,media:ClimbingRecord['media'],re
         !legacy.expectedClimbIds.every(id=>order.some(l=>l.climbId===id))||
         !order.every(l=>records.get(l.climbId)?.revision===l.revision&&records.get(l.climbId)?.parentId===holder.id&&
           lines.some(v=>v.climbId===l.climbId&&v.label===l.label)))return [];
-      return [{box:panel.box,imageSize:panel.imageSize,legacy:panel.legacySha256,order:order.map(l=>l.climbId)}];
+      const placements=Object.fromEntries(order.flatMap(l=>l.placement?[[l.climbId,l.placement] as const]:[]));
+      return [{box:panel.box,imageSize:panel.imageSize,legacy:panel.legacySha256,order:order.map(l=>l.climbId),
+        ...(Object.keys(placements).length?{placements}:{})}];
     });
     return [{...(reviewed.length?{reviewed}:{}),imageSha256:p.imageSha256,revisionId:p.revisionId,photoSha256:p.photoSha256,lines,
       ...(crops.size?{cropSources:Object.fromEntries(crops)}:{})}];

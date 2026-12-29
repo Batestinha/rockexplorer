@@ -750,7 +750,10 @@ function topoRevision(graph,p,mediaCore){
   for(const l of lines){
     const path=view.paths.find(v=>v.climbId===l.climbId)
     assert(path&&layer?.lines.some(row=>row.climbId===l.climbId&&row.label===l.label),'Unverified label or path')
-    assert.deepEqual(l,{climbId:path.climbId,revision:path.revision,label:path.printedLabel,pathSha256:path.pathSha256},
+    const placement=l.placement===undefined?undefined:mediaCore.GuidePlacement.parse(l.placement)
+    if(placement?.point!==undefined)assert(placement.point<path.points.length,'Leader must reference the reviewed tracing')
+    assert.deepEqual(l,{climbId:path.climbId,revision:path.revision,label:path.printedLabel,pathSha256:path.pathSha256,
+      ...(placement?{placement}:{})},
       'Mismatched climb, revision, printed label or tracing')
     assert(path.points.every(pt=>pt.x*w>=x&&pt.x*w<=right&&pt.y*h>=y&&pt.y*h<=bottom),'Tracing leaves crop')
   }

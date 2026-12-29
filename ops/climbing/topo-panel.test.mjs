@@ -60,7 +60,21 @@ test('one revision, immutable originals, independent presentation order and curr
   records.get('b').revision++
   assert.equal(layer('a').reviewed,undefined)
 })
+test('the signed presentation carries per-climb label coordinates and leaders without editing drawings',()=>{
+  const {graph,value,project}=fixture()
+  value.lines[0].placement={x:.86,y:.78,point:0,via:[{x:.71,y:.75}]}
+  value.lines[1].placement={x:.12,y:.21}
+  project()
+  const records=new Map([...graph].map(([id,s])=>[id,s.record]))
+  const item=records.get('a')
+  const [layer]=media.guideLayers(item,media.mediaForRecord(item,records),records,[JSON.parse(JSON.stringify(value))])
+  assert.deepEqual(layer.reviewed[0].placements,{b:value.lines[0].placement,a:value.lines[1].placement})
+  assert.deepEqual(layer.lines.find(l=>l.climbId==='a').points,item.climb.drawings[0].points)
+})
 for(const [reason,alter] of Object.entries({
+  outside:({value})=>value.lines[0].placement={x:-.1,y:.3},
+  leader:({value})=>value.lines[0].placement={x:.3,y:.1,point:2},
+  malformed:({value})=>value.lines[0].placement={x:.3,y:.5,via:[{x:.1,y:.2}]},
   hold:({graph})=>graph.get('a').reviewHold={},
   draft:({graph})=>graph.get('s').pendingCorrections={},
   source:({p})=>p.original=hash('wrong'),
