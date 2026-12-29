@@ -221,3 +221,53 @@ test('the owner persists, reconciles and reads back the precise decision and wal
       await admin.end()
     }
   })
+
+function spread(id){
+  const before=migratedSector(id),source=before.record.media[0].source
+  const g=new Map([...structuredClone(graph),[id,before]])
+  const view=(part)=>({hash:sha(uid()),crop:sha(uid()),receipt:sha(uid()),byteSize:90,assetId:uid(),source:{...source,...part}})
+  const value={areaId:area,sectorRevision:g.get(sectorId).record.revision,areaRevision:g.get(area).record.revision,mapId:source.mapId,
+    views:[view({page:5}),view({role:'FIGURE',joinedPages:[4,5],joins:[{pages:[4,5],evidence:'path and labels continue',reason:'one map'}]})]}
+  const apply=()=>revise(g,make('sourceMapSpread',[[id,value,9]]),core).get(id)
+  return {before,g,value,apply}
+}
+test('complete an existing original map at each place level without replacing its page',()=>{
+  for(const id of [region,area,sectorId]){
+    const {apply,before}=spread(id),after=apply()
+    assert.equal(after.record.revision,10)
+    assert.equal(after.record.media.length,3)
+    assert.deepEqual(after.record.media[0],before.record.media[0])
+    assert.deepEqual(after.record.media[2].source.joinedPages,[4,5])
+  }
+})
+test('unrelated place, stale anchor, hold, mixed document, missing original and missing seam fail independently',()=>{
+  const x=spread(other)
+  assert.throws(x.apply,/Wrong map owner/)
+  for(const change of [
+    ({value})=>value.sectorRevision++,
+    ({g})=>g.get(sectorId).reviewHold=true,
+    ({value})=>value.views[0].source.sourceDocumentId=uid(),
+    ({value})=>value.views.shift(),
+    ({value})=>delete value.views[1].source.joins
+  ]){
+    const fixture=spread(area)
+    change(fixture)
+    assert.throws(fixture.apply)
+  }
+})
+for(const managed of [false,true])test('join separate cards preserving both assets, provider managed '+managed,()=>{
+  const {before,value,apply}=spread(area)
+  const [page]=value.views.splice(0,1)
+  const second=uid()
+  before.corrections.media.push({...before.record.media[0],id:page.assetId,assetId:page.assetId,sha256:page.hash,
+    source:{...page.source,mapId:second,order:1}})
+  if(managed)before.providerMedia=[{provider:'CATALOG',placeId:area,revision:'1',
+    media:structuredClone(before.corrections.media),assetIds:before.corrections.media.map(m=>m.id)}]
+  before.record={...core.resolveRecordState(before),revision:9}
+  value.adjoin=[second]
+  const next=apply()
+  assert.equal(next.record.media.length,3)
+  assert(next.record.media.some(m=>m.sha256===page.hash&&m.assetId===page.assetId))
+  assert.deepEqual(next.providerMedia,before.providerMedia)
+  assert(next.record.media.every(m=>m.source.mapId===value.mapId))
+})

@@ -1729,7 +1729,69 @@ function galleryMedia(graph,p,holder,value){
   return media
 }
 
+// Assemble a reviewed map on the granted sector or its current ancestors.
+// Preserve original page assets, including those already carried by a provider.
+function originalMaps(graph,p,core){
+  assert(p.operation==='AMEND'&&p.edits.length===1)
+  const [a]=p.plan.actions,[item]=p.edits
+  assert(item.field==='sourceMapSpread'&&hex(item.assessment)&&a.finding===item.finding&&
+    item.finding===sha(JSON.stringify(sorted([item.assessment,item.value]))))
+  const {areaId,areaRevision,sectorRevision,mapId,views,adjoin=[]}=item.value
+  const sector=available(graph.get(p.plan.sectorId)),area=available(graph.get(areaId))
+  assert(sector.kind==='SECTOR'&&sector.parentId===areaId&&area.kind==='AREA'&&
+    sector.revision===sectorRevision&&area.revision===areaRevision,'Changed map ancestry')
+  const state=core.RecordStateSchema.parse(graph.get(a.recordId)),r=available(state)
+  assert(!state.createdByHuman&&r.revision===a.revision&&r.id===a.recordId&&
+    ({SECTOR:sector.id,AREA:areaId,REGION:area.parentId})[r.kind]===r.id,'Wrong map owner')
+  assert(typeof mapId==='string'&&mapId.trim()&&Array.isArray(views)&&views.length>0&&Array.isArray(adjoin))
+  const group=id=>r.media.filter(m=>m.kind==='SOURCE_MAP'&&m.source.mapId===id)
+  const prior=group(mapId),base=prior[0]?.source??views[0].source
+  assert(base.sourceId===p.sourceId&&uuid(base.sourceDocumentId)&&
+    (prior.length||[sector,area,r].some(t=>t.sources.some(s=>s.guide===p.guide&&s.sourceId===p.sourceId))),'Uncited map')
+  assert(new Set([mapId,...adjoin]).size===1+adjoin.length)
+  const moved=new Map()
+  for(const id of adjoin){
+    const pages=group(id)
+    assert(pages.length===1&&pages[0].source.role==='PAGE'&&pages[0].status==='READY'&&
+      (!pages[0].visibility||pages[0].visibility==='PUBLIC'),'Expected a separate original page')
+    const [page]=pages
+    // The provider owns its original card id. Use a distinct reference to
+    // the same asset in the assembled group, leaving the snapshot intact.
+    const managed=state.providerMedia?.some(snapshot=>snapshot.assetIds.includes(page.id))
+    const ref=managed?'guide-page:'+sha(JSON.stringify([page.id,mapId])):page.id
+    moved.set(page.id,{...page,id:ref,source:{...page.source,mapId,order:base.order}})
+  }
+  const media=r.media.map(m=>moved.get(m.id)??m)
+  for(const {hash,source,crop,receipt,assetId,byteSize} of views){
+    assert(hex(hash)&&hex(crop)&&hex(receipt)&&uuid(assetId)&&Number.isSafeInteger(byteSize)&&byteSize>0)
+    assert(source.mapId===mapId&&source.sourceId===p.sourceId&&source.sourceDocumentId===base.sourceDocumentId)
+    assert(!media.some(m=>m.id===assetId||m.assetId===assetId))
+    media.push({id:assetId,assetId,kind:'SOURCE_MAP',provider:'CATALOG',status:'READY',
+      revision:1,problemIds:[],sha256:hash,byteSize,mimeType:'image/jpeg',source,
+      attribution:p.guide+' · PDF p. '+(source.joinedPages?.join('–')??source.page)})
+  }
+  const members=media.filter(m=>m.kind==='SOURCE_MAP'&&m.source.mapId===mapId)
+  const pages=members.filter(m=>m.source.role==='PAGE').map(m=>m.source.page).sort((a,b)=>a-b)
+  const figure=members.find(m=>m.source.role==='FIGURE')?.source
+  if(pages.length>1){
+    assert.deepEqual(figure?.joinedPages,pages)
+    assert(figure.joins?.length===pages.length-1&&figure.joins.every(j=>j.reason.trim()&&j.evidence.trim()),'Supply seam evidence')
+  }
+  const patch={media}
+  if(r.container&&(!prior.length||adjoin.length)){
+    const mapIds=[...new Set(media.filter(m=>m.kind==='SOURCE_MAP').map(m=>m.source.mapId))]
+    patch.container={...r.container,guideMaps:{status:'PRESENT',mapIds}}
+  }
+  const next=core.RecordStateSchema.parse(core.editRecord(state,{expectedRevision:r.revision,mutationId:p.request,patch,reset:[]}))
+  const ordered=list=>[...list].sort((a,b)=>a.id.localeCompare(b.id))
+  assert.deepEqual(ordered(next.record.media),ordered(media))
+  assert.deepEqual(next.contributions,state.contributions)
+  if(patch.container)assert.deepEqual(next.record.container,patch.container)
+  return new Map([[r.id,next]])
+}
+
 export function revise(graph,p,core,histories=new Map()){
+  if(p.plan.subject==='sourceMapSpread')return originalMaps(graph,p,core)
   if(spatialSubject(p.plan.subject))return geographyAmendment(graph,p,core,histories)
   if(p.plan.subject==='webGallery')return webGallery(graph,p,core)
   if(p.plan.subject==='routeHistory')return historicalRoutes(graph,p,core,histories)

@@ -1,0 +1,16 @@
+--- a/authorize.py
++++ b/authorize.py
+@@ -150,4 +150,6 @@
+         for value in photos.get(e.get('field'),lambda:[])():
+             asset=read(Path('assets.json'))[value['crop']]
++            if packet['plan']['subject']=='sourceMapSpread':
++                check((root/'authorized').read_text().splitlines()==[chapter] and asset['mimeType']=='image/jpeg','Use one PDF and its staged images')
+             check(asset['sha256']==value['hash'] and
+                   all(value[k]==asset[k] for k in ('assetId','byteSize','receipt')),'unverified source photo')
+@@ -244,4 +246,6 @@
+     if p['plan']['subject']=='topoRevision':return panel_graph(p)
+     ids={p['plan']['sectorId']} | {a['recordId'] for a in p['plan']['actions']}
++    if p['plan']['subject']=='sourceMapSpread':
++        ids.add(str(uuid.UUID(p['edits'][0]['value']['areaId'])))
+     if p['plan']['subject']=='placeTree':
+         check(1<=len(p['edits'])<=128,'One bounded tree decision')
