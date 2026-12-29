@@ -45,3 +45,15 @@ test('sector fallback honors read scope and closures',()=>{
     assert.equal(inheritedAccessAllowed({details:{}},{...sector,...delta},'s'),false)
   assert.equal(inheritedAccessAllowed({details:{accessNotices:[{text:'Closed for nesting'}]}},sector,'s'),false)
 })
+
+import {publicPlace, walkingAllowed} from '../src/pitches.ts'
+test('area scope rejects a stale or restricted ancestor and never promotes withheld access',()=>{
+  const area={id:'a',kind:'AREA',view:{record:{visibility:'PUBLIC'}},details:{}}
+  assert.ok(publicPlace(area,'a','AREA'))
+  assert.ok(!publicPlace(area,'other','AREA'))
+  assert.ok(!publicPlace(area,'a','SECTOR'))
+  assert.ok(!publicPlace({...area,details:{obsolete:true}},'a','AREA'))
+  for(const rule of [{kind:'CLOSURE',recurrence:{start:'12-01',end:'02-15'}},{kind:'SITE_PRACTICE',id:'rockingest:withheld'}]){
+    assert.equal(walkingAllowed([area,{details:{information:{accessRules:[rule]}}}]),false)
+  }
+})

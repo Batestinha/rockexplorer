@@ -1,4 +1,4 @@
-import {inheritedAccessAllowed} from './pitches'
+import {walkingAllowed,publicPlace} from './pitches'
 import {ObjectIcon} from '@topomare/rockexplorer/ObjectIcon'
 import { useState } from 'react'
 import { Alert, Button, Tag } from '@topomare/ui'
@@ -8,7 +8,7 @@ import { accessText } from '@topomare/rockexplorer/climbing/access-text'
 import { approachDerived } from '@topomare/rockexplorer/climbing/approach-display'
 import { shownPreferred } from '@topomare/rockexplorer/climbing/access-presentation'
 import { accessSections, approachMode, type ApproachMode, credibleSeconds, orderWalks, readableLegs, shownMetres, type AccessRecord, type AccessSection, type Leg, type Place, type Walk } from './access'
-import { useRead, ancestors, label, marked, type Item, type Translate } from './records'
+import { useRead, ancestors, label, marked, type Item, type Observation, type Translate } from './records'
 import { Mark, Name, Row } from './entries'
 
 type OwnerApproach = Parameters<typeof approachDerived>[0] & Parameters<typeof shownPreferred>[0]
@@ -76,14 +76,61 @@ function Section({ ctx, section }: { ctx: Context; section: AccessSection }) {
   </div>
 }
 
-/** Restrictions come before anything else on the page, in the words of the guide or landowner. */
-export function Restrictions({ ctx, item }: { ctx: Context; item: Item }) {
+// The owner's authorized detail supplies the breadcrumb. Never use a search
+// result or a stale response from a different read scope for walking advice.
+export function useAccessScope(ctx:Context,item:Item){
+  const chain=item.view?.ancestors??[]
+  const sid=chain.filter(p=>p.kind==='SECTOR').at(-1)?.id
+  const aid=chain.filter(p=>p.kind==='AREA').at(-1)?.id
+  const url=(id?:string)=>id ? '/v1/explorer/detail?'+new URLSearchParams({id}) : null
+  const sectorRead=useRead<Item>(ctx,url(sid))
+  const areaRead=useRead<Item>(ctx,url(aid))
+  const sector=item.kind==='SECTOR'?item:sid&&publicPlace(sectorRead.data,sid,'SECTOR')?sectorRead.data:undefined
+  const area=aid && publicPlace(areaRead.data,aid,'AREA') && (sector ? sector.parentId===aid : !sid && item.parentId===aid)
+    ? areaRead.data : undefined
+  const places=[item]
+  if(sector&&sector!==item)places.push(sector)
+  if(area)places.push(area)
+  const loading=sectorRead.loading||areaRead.loading
+  const complete=!loading && (!sid||!!sector) && (!aid||!!area)
+  return {places,loading,complete}
+}
+
+type Scoped={ctx:Context;item:Item;scope:ReturnType<typeof useAccessScope>}
+const rules=(place:Item)=>place.details.information?.accessRules??[]
+const navigation=(place:Item)=>rules(place).find(r=>r.kind==='SITE_PRACTICE'&&r.id==='rockingest:directions')
+function directions(place:Item){
+  const nav=navigation(place)
+  if(rules(place).some(r=>r.id==='rockingest:withheld'))return []
+  return nav?[nav.text]:accessText(place.description).notes
+}
+
+function ruleLabel(t:Translate,r:Observation){
+  const units={CLIMBERS_PER_PLACE:t('climbers per place','escaladores por local'),
+    CLIMBERS_PER_SECTOR:t('climbers per sector','escaladores por setor'),
+    PEOPLE_PER_GROUP:t('people per group','pessoas por grupo'),VEHICLES:t('vehicles','veículos')}
+  return [r.kind==='CLOSURE'?t('Closure','Interdição'):r.kind==='PERMISSION'?t('Permission','Permissão'):
+    r.kind==='CAPACITY_LIMIT'?t('Capacity','Lotação'):t('Directions withheld','Indicações suspensas'),
+    r.mandatory===true?t('Mandatory','Obrigatório'):r.mandatory===false?t('Advisory','Recomendação'):null,
+    r.capacity && r.capacity.maximum+' '+units[r.capacity.unit],
+    r.recurrence && t('Every year (MM-DD)','Todos os anos (MM-DD)')+' '+r.recurrence.start+' – '+r.recurrence.end,
+    r.validFrom && t('From','Desde')+' '+r.validFrom,r.validUntil && t('Until','Até')+' '+r.validUntil,
+    r.sourceDate || r.observedAt?.slice(0,10)].filter(Boolean).join(' · ')
+}
+
+export function Restrictions({ ctx, item, scope }: Scoped) {
   const { t } = ctx
-  // A place saved offline before the owner sent notices still warns from its own text.
+  const structured=scope.places.flatMap(place=>rules(place)
+    .filter(r=>r.kind!=='SITE_PRACTICE'||r.id==='rockingest:withheld').map(rule=>({place,rule})))
   const notices = item.details.accessNotices ?? accessText(item.description).notices.map(text => ({ placeId: item.id, placeName: item.name, text, unverified: marked(item, 'description') }))
-  if (!notices.length) return null
+  const other=notices.filter(n=>!structured.some(({place,rule})=>place.id===n.placeId&&rule.text===n.text))
+  if (!other.length&&!structured.length) return null
   return <Alert tone="warning" title={t('Restrictions','Restrições')} detail={<>
-    {notices.map((notice, i) => <p key={i}>{notice.placeId !== item.id && <strong>{notice.placeName}: </strong>}{notice.text}{notice.unverified && <Mark t={t} />}</p>)}
+    {structured.map(({place,rule},i)=><p key={'rule'+i}>
+      <strong>{label(t,place.kind)} · {place.name} · {ruleLabel(t,rule)}</strong><br/>
+      {rule.text}{rule.reason && rule.reason!==rule.text && ' · '+rule.reason}
+      {marked(place,'information','accessRules') && <Mark t={t}/>}</p>)}
+    {other.map((notice, i) => <p key={i}>{notice.placeId !== item.id && <strong>{notice.placeName}: </strong>}{notice.text}{notice.unverified && <Mark t={t} />}</p>)}
   </>} />
 }
 
@@ -92,22 +139,7 @@ function placesOf(item: Item): Place[] {
 }
 
 /** How a climber reaches a place: where to park first, because that decides which walks are open to them. */
-function SectorDirections({ctx,item,id}:{ctx:Context;item:Item;id:string}){
-  const {t}=ctx
-  const result=useRead<Item>(ctx,'/v1/explorer/detail?'+new URLSearchParams({id}))
-  const sector=result.data
-  if(result.loading)return <p role="status">{t('Checking sector directions…','A verificar indicações do setor…')}</p>
-  if(!sector || !inheritedAccessAllowed(item,sector,id))return null
-  const copy=accessText(sector.description)
-  if(!copy.notes.length)return <p className="rx-dim">{t('No parking or approach recorded yet','Ainda sem estacionamento ou aproximação registados')}</p>
-  return <>
-    <strong>{t('Written directions for sector','Indicações escritas para o setor')} · {sector.name}</strong>
-    {copy.notices.filter(text=>!item.details.accessNotices?.some(n=>n.text===text)).map((text,i)=><p key={i}><strong>{text}</strong></p>)}
-    {copy.notes.map((note,i)=><p key={i}>{note}{marked(sector,'description') && <Mark t={t}/>}</p>)}
-  </>
-}
-
-export function GettingThere({ ctx, item }: { ctx: Context; item: Item }) {
+export function GettingThere({ ctx, item, scope }: Scoped) {
   const { t } = ctx
   const [limit, setLimit] = useState(6)
   if (!item.view || ['PARKING','APPROACH','CLIMBING_FACILITY','SEARCH_AREA'].includes(item.kind)) return null
@@ -118,17 +150,24 @@ export function GettingThere({ ctx, item }: { ctx: Context; item: Item }) {
   })
   const wide = ['REGION','AREA'].includes(item.kind)
   const sections = accessSections(entries, places, wide, record => measure(record, item))
-  const { notes } = accessText(item.description)
+  const local=directions(item)
+  const inherited=!sections.length&&!local.length&&scope.complete&&walkingAllowed(scope.places)
+    ? scope.places.slice(1).find(p=>directions(p).length) : undefined
+  const notes=inherited?directions(inherited):local
+  const source=inherited??item
   const sector = item.kind === 'SECTOR' ? undefined : ancestors(item).filter(p => p.kind === 'SECTOR').at(-1)
   if (!sections.length && !notes.length && (wide || !(sector || item.kind === 'SECTOR'))) return null
   return <section className="rx-there">
     <h3>{t('Getting there','Como chegar')}{sector && !!sections.length && <small> · {sector.name}</small>}</h3>
-    {!!notes.length && <strong>{t('Written directions','Indicações escritas')}</strong>}
-    {notes.map((note, i) => <p key={i}>{note}{marked(item, 'description') && <Mark t={t} />}</p>)}
+    {!!notes.length && <strong>{inherited
+      ? (inherited.kind==='SECTOR'?t('Written directions for sector','Indicações escritas para o setor'):t('Written directions for area','Indicações escritas para a zona'))+' · '+inherited.name
+      : t('Written directions','Indicações escritas')}</strong>}
+    {notes.map((note, i) => <p key={i}>{note}{(navigation(source)?marked(source,'information','accessRules'):marked(source, 'description')) && <Mark t={t} />}</p>)}
     {sections.slice(0, limit).map(section => <Section key={section.place?.id ?? 'other'} ctx={ctx} section={section} />)}
     {sections.length > limit && <Button fullWidth onClick={() => setLimit(n => n + 12)}>{t('Show more','Mostrar mais')}</Button>}
-    {!sections.length && !notes.length && (sector && ['ROUTE','PITCH','PROBLEM','BOULDER','CLIFF'].includes(item.kind)
-      ? <SectorDirections ctx={ctx} item={item} id={sector.id}/> : <p className="rx-dim">{t('No parking or approach recorded yet','Ainda sem estacionamento ou aproximação registados')}</p>)}
+    {!sections.length && !notes.length && (scope.loading
+      ? <p role="status">{t('Checking directions…','A verificar indicações…')}</p>
+      : <p className="rx-dim">{t('No verified directions to display','Sem indicações verificadas para apresentar')}</p>)}
   </section>
 }
 

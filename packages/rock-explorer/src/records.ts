@@ -48,7 +48,10 @@ export interface Media {
   }
   presentation?: { routes: Array<{ problemId: string; name?: string; label?: string; grade?: string }> }
 }
-interface Observation {
+export interface Observation {
+  mandatory?:boolean; reason?:string; validFrom?:string; validUntil?:string
+  recurrence?:{start:string;end:string}
+  capacity?:{maximum:number;unit:'CLIMBERS_PER_PLACE'|'CLIMBERS_PER_SECTOR'|'PEOPLE_PER_GROUP'|'VEHICLES'}
   kind?:string; id?:string; sourceId?:string; evidenceIds?:string[]
   types?: string[]; position?: string
   text: string

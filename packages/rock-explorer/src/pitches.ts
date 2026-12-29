@@ -33,10 +33,17 @@ export function styleChoices(item?: Item) {
   return rows
 }
 
+export function publicPlace(place: Item | undefined, id:string, kind:'SECTOR'|'AREA'):place is Item {
+  return !!place && place.id===id && place.kind===kind && !!place.view && !place.details.obsolete &&
+    place.lifecycle!=='ARCHIVED' && !['MARKED_PENDING','PENDING'].includes(place.view.record?.review ?? '') &&
+    place.view.record?.visibility==='PUBLIC'
+}
+
 export function inheritedAccessAllowed(item:Item, sector: Item, id:string) {
-  if(sector.id!==id || sector.kind!=='SECTOR' || !sector.view || sector.details.obsolete ||
-    sector.lifecycle==='ARCHIVED' || ['MARKED_PENDING','PENDING'].includes(sector.view.record?.review ?? '') ||
-    sector.view.record?.visibility!=='PUBLIC')return false
-  return [item,sector].every(row=>!row.details.information?.accessRules?.some(rule=>rule.kind==='CLOSURE') &&
+  return publicPlace(sector,id,'SECTOR') && walkingAllowed([item,sector])
+}
+
+export function walkingAllowed(places:Item[]){
+  return places.every(row=>!row.details.information?.accessRules?.some(rule=>rule.kind==='CLOSURE'||rule.id==='rockingest:withheld') &&
     !row.details.accessNotices?.some(n=>/\b(closed|closure|nesting|prohibit\w*|forbidden|nidifica\w*|interdi\w*|proibi\w*|encerrad\w*)/iu.test(n.text)))
 }

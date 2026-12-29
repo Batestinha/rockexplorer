@@ -512,7 +512,100 @@ function resolveReviews(graph,p,core,history){
   return changes
 }
 
+// Look up only the provenance of corrections this packet could replace. Never
+// treat missing history, unknown writers or an unrelated service as authority.
+export const accessSQL=`WITH wanted AS (
+ SELECT id,revision,state->'corrections' AS corrections FROM climbing.records WHERE id=ANY($1::text[])
+), audit AS (
+ SELECT w.id,w.revision AS head,c.revision,c.actor,c.operation,c.decision_id,c.mutation_id,
+ c.state->'corrections' AS fields
+ FROM wanted w JOIN climbing.changes c ON c.record_id=w.id
+ WHERE w.corrections ?| ARRAY['description','information'] AND c.revision>w.revision-512
+), transitions AS (
+ SELECT *,lag(fields) OVER (PARTITION BY id ORDER BY revision) AS prior,
+ min(revision) OVER (PARTITION BY id) AS first,
+ count(*) OVER (PARTITION BY id) AS total FROM audit
+)
+SELECT t.id AS record_id,t.head::integer AS head,t.revision,k.field,coalesce((t.revision>t.first OR t.first=1) AND (
+ (t.operation='EDIT' AND t.actor='service:rockingest'
+  AND m.request#>>'{p,contract}'='rockingest.guide-revision.v1'
+  AND m.request#>>'{p,request}'=t.mutation_id::text
+  AND m.request#>>'{grant,id}'=t.decision_id AND m.request#>>'{grant,kind}'='SERVICE'
+  AND m.request#>>'{grant,manifest}'=m.request_sha256)
+ OR (t.operation='MEDIA' AND k.field='description' AND
+  ((t.actor='service:rockexplorer:guide-maps' AND m.request->>'operation'='GUIDE_MAPS')
+   OR (t.actor='service:rockexplorer:guide-photos' AND m.request->>'operation'='PUBLISH_VERIFIED_GUIDE_PHOTOS'))
+  AND m.request->>'planDigest' ~ '^[0-9a-f]{64}$'
+  AND t.decision_id=split_part(t.actor,':',3)||':'||(m.request->>'planDigest'))
+),false) AS machine
+FROM transitions t CROSS JOIN (VALUES ('description'),('information')) k(field)
+LEFT JOIN climbing.mutations m ON m.actor=t.actor AND m.mutation_id=t.mutation_id
+WHERE t.total=t.head-t.first+1 AND t.fields ? k.field AND t.fields->k.field IS DISTINCT FROM t.prior->k.field`
+
+function placeAccess(graph,p,core,histories){
+  const changed=new Map(),sector=available(graph.get(p.plan.sectorId))
+  assert(p.operation==='AMEND'&&sector.kind==='SECTOR'&&p.plan.actions.length<=2,'Expected one sector and/or its immediate area')
+  for(const [i,a] of p.plan.actions.entries()){
+    const state=graph.get(a.recordId),r=available(state)
+    const {value,assessment}=p.edits[i]
+    assert.deepEqual(p.edits[i],{field:'placeAccess',finding:a.finding,assessment,value})
+    assert(hex(assessment)&&a.decision==='correct'&&a.finding===sha(JSON.stringify(sorted([assessment,value]))),'Access finding mismatch')
+    assert(r.id===a.recordId&&r.revision===a.revision&&sector.revision===value.sectorRevision,'Stale access target or anchor')
+    assert(r.id===sector.id||(r.kind==='AREA'&&r.id===sector.parentId),'Outside the verified sector and area')
+    assert(Object.keys(value).every(k=>['sectorRevision','description','navigation','accessRules'].includes(k)),'Unexpected access field')
+    const patch={}
+    if(Object.hasOwn(value,'description')){
+      assert(typeof value.description==='string'&&value.description===value.description.trim(),'Send complete trimmed description')
+      if(value.description!==r.description)patch.description=value.description
+    }
+    const navIds=['rockingest:directions','rockingest:withheld']
+    const before=r.information?.accessRules??[]
+    const nav=before.filter(x=>navIds.includes(x.id))
+    const basis={sourceId:p.sourceId,evidenceIds:[assessment,p.original]}
+    if(Object.hasOwn(value,'accessRules')||Object.hasOwn(value,'navigation')){
+      const rules=Object.hasOwn(value,'accessRules')?value.accessRules:before.filter(x=>!navIds.includes(x.id))
+      assert(Array.isArray(rules),'Expected complete access rule list')
+      for(const rule of rules){
+        assert(!navIds.includes(rule.id),'Use navigation for written access')
+        const old=before.find(x=>x.id===rule.id)
+        if(old&&JSON.stringify(sorted(old))===JSON.stringify(sorted(rule)))continue
+        assert.equal(rule.sourceId,p.sourceId,'Wrong access source')
+        assert.deepEqual(rule.evidenceIds,basis.evidenceIds,'Missing assessment and original')
+        assert(rule.kind!=='CAPACITY_LIMIT'||rule.capacity,'Missing typed capacity')
+      }
+      const accessRules=[...rules]
+      if(Object.hasOwn(value,'navigation')){
+        const {status,text}=value.navigation
+        if(status==='clear')assert.deepEqual(value.navigation,{status})
+        else{
+          assert.deepEqual(value.navigation,{status,text})
+          assert(['directions','withheld'].includes(status)&&typeof text==='string'&&text.trim(),'Expected directions or reason')
+          accessRules.push({id:'rockingest:'+status,kind:'SITE_PRACTICE',text,...basis})
+        }
+      }else accessRules.push(...nav)
+      if(JSON.stringify(sorted(before))!==JSON.stringify(sorted(accessRules)))
+        patch.information={schemaVersion:1,...r.information,accessRules}
+    }
+    assert(Object.keys(patch).length,'No access change')
+    for(const field of Object.keys(patch)){
+      assert(!state.confirmations?.some(c=>c.field===field),'Human confirmation')
+      if(!Object.hasOwn(state.corrections,field))continue
+      const rows=histories.get(r.id)?.filter(x=>x.field===field)
+      assert(rows?.length&&rows.every(x=>x.head===r.revision&&x.machine===true),'Human correction or unresolved '+field+' history')
+    }
+    const next=core.editRecord(state,{expectedRevision:r.revision,mutationId:p.request,patch,reset:[]})
+    const expected={...r,...patch,revision:r.revision+1}
+    if(!r.grouping&&next.record.grouping)expected.grouping={membership:'AUTOMATIC',nameComponents:[]}
+    assert.deepEqual(next.record,expected,'Unexpected change outside signed access fields')
+    assert.deepEqual(next.contributions,state.contributions)
+    assert.deepEqual(next.corrections,{...state.corrections,...patch},'Unexpected correction change')
+    changed.set(r.id,next)
+  }
+  return changed
+}
+
 export function revise(graph,p,core,histories=new Map()){
+  if(p.plan.subject==='placeAccess')return placeAccess(graph,p,core,histories)
   if(p.plan.subject==='editorialReview')return resolveReviews(graph,p,core,histories)
   if(p.plan.subject==='hierarchy')return hierarchy(graph,p,core,histories)
   const changed=new Map(),sector=graph.get(p.plan.sectorId).record
@@ -771,6 +864,12 @@ ORDER BY h.record_id,h.revision`,[withdrawn])
           if(!histories.has(row.record_id))histories.set(row.record_id,[])
           histories.get(row.record_id).push(row)
         }
+      }
+    }
+    if(p.plan.subject==='placeAccess'){
+      for(const row of (await query(accessSQL,[ids])).rows){
+        if(!histories.has(row.record_id))histories.set(row.record_id,[])
+        histories.get(row.record_id).push(row)
       }
     }
     const reviewing=p.plan.subject==='editorialReview'

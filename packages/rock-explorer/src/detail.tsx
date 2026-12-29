@@ -12,7 +12,7 @@ import { SectorGuide } from './SectorGuide'
 import { readSector, type GuideActions } from './guide'
 import { Gallery } from './gallery'
 import { accessText } from '@topomare/rockexplorer/climbing/access-text'
-import { ApproachFacts, approachKeys, FromParking, GettingThere, Restrictions } from './getting-there'
+import { ApproachFacts, approachKeys, FromParking, GettingThere, Restrictions, useAccessScope } from './getting-there'
 import { Crumbs, GuideName, Mark } from './entries'
 import { orderedPitches, pitchCount, pitchTitle, styleChoices } from './pitches'
 import { Here } from './here'
@@ -84,7 +84,7 @@ function Facts({ ctx, item }: { ctx: Context; item: Item }) {
       {descent.steps.map((step,k) => <p key={k}>{label(t,step.kind)} {metres(step.lengthMetres)} · {step.directions}</p>)}
     </section>)}
     {(Object.keys(info) as (keyof typeof info)[]).map(key => {
-      const rows = d.information?.[key]?.filter(row=>key!=='classifications'||!choices.includes(row))
+      const rows = d.information?.[key]?.filter(row=>key==='accessRules' ? row.kind==='SITE_PRACTICE' && !['rockingest:directions','rockingest:withheld'].includes(row.id??'') : key!=='classifications'||!choices.includes(row))
       return rows?.length ? <section key={key}><h3>{info[key]}{marked(item,'information',key) && <Mark t={t} />}</h3>
         {rows.map((row,i) => <p key={i}>{row.text} <small>{row.sourceDate || row.observedAt?.slice(0,10)}</small></p>)}
       </section> : null
@@ -119,6 +119,7 @@ function PitchSummary({pitch,ctx}:{pitch:Entry;ctx:Context}) {
 export function Detail({ ctx, item, showMap, guide }: { guide:GuideActions; ctx: Context; item: Item; showMap?: () => void }) {
   const { t, navigate, access, development } = ctx
   const { id, kind, details, view } = item
+  const scope = useAccessScope(ctx,item)
   const may = (key: string) => development && access.actions.includes(key)
   const owner = view?.ancestors.at(-1)
   const tools = contextualActions({ id, kind, parentId: item.parentId, lifecycle: item.lifecycle,
@@ -176,7 +177,7 @@ export function Detail({ ctx, item, showMap, guide }: { guide:GuideActions; ctx:
         {details.originals!.length===1?t('Original topo','Croqui original'):ref.title}
       </Button>)}
     </div> : null}
-    <Restrictions ctx={ctx} item={item} />
+    <Restrictions scope={scope} ctx={ctx} item={item} />
     {!!details.obsolete && <Alert tone="warning" title={t('Awaiting an update','A aguardar atualização')} />}
     {!!details.verification?.unverified.length && <Alert tone="warning" title={t('Unverified information','Informação por confirmar')}
       detail={details.verification.unverified.map(mark => (mark.key ?? mark.field) + (mark.note ? ' · ' + mark.note : '')).join(', ')} />}
@@ -205,7 +206,7 @@ export function Detail({ ctx, item, showMap, guide }: { guide:GuideActions; ctx:
     {details.endsShortMetres != null && <Alert tone="warning" title={t('Approach ends short of the sector','A aproximação termina antes do setor')}
       detail={metres(details.endsShortMetres)} />}
     {kind === 'PARKING' && <FromParking ctx={ctx} item={item} />}
-    <GettingThere key={'access-' + id} ctx={ctx} item={item} />
+    <GettingThere scope={scope} key={'access-' + id} ctx={ctx} item={item} />
     {inventory.loading && !inventory.data && <p role="status">{t('Loading sector…','A carregar setor…')}</p>}
     {inventory.failed && <Button onClick={inventory.retry}>{t('Retry sector','Tentar carregar setor novamente')}</Button>}
     {inventory.data && <SectorGuide ctx={ctx} item={item} rows={inventory.data.items} guide={guide}/>}
