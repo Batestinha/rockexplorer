@@ -64,8 +64,11 @@ try{
   const certPath=process.env.CLIMBING_TLS_CERT_FILE;if(!certPath||!isAbsolute(certPath))throw Error('Missing TLS certificate');
   const tls={key:await privateFile('CLIMBING_TLS_KEY_FILE'),cert:await readFile(certPath,'utf8')};
   const platformOrigin=z.string().url().parse(process.env.CLIMBING_PLATFORM_ORIGIN),platformToken=await privateFile('CLIMBING_PLATFORM_TOKEN_FILE',256);
+  const mediaProviders=z.object({ROCKDEV:Provider,ROCKINGEST:Provider.optional(),CATALOG:Provider.optional()}).strict()
+    .parse(JSON.parse(await privateFile('CLIMBING_MEDIA_PROVIDERS_FILE')));
+  const snapshots=new HttpMediaSnapshots(mediaProviders);
   const sources=SourceConfiguration.parse(JSON.parse(await privateFile('CLIMBING_SOURCES_FILE'))),progressiveSearchAreas=partialPublicationEnabled(process.env,'CLIMBING_PROGRESSIVE_SEARCH_AREAS'),
-    store=new ClimbingStore(pool,{progressiveSearchAreas});
+    store=new ClimbingStore(pool,{progressiveSearchAreas,originalPhotos:ids=>snapshots.originalPhotos(ids)});
   // Areas a first find closed before the switch are opened again, a bounded batch at a time. Nothing to do on a later start.
   if(progressiveSearchAreas)for(let turn=0;turn<50;turn++){
     const {reopened,remaining}=await store.reopenFirstFindSearchAreas();
@@ -84,8 +87,6 @@ try{
   applySnapshotRetainedAliases(process.env);
   const intake=new SourceIntake(new SourceFactLedger(pool,(client,input)=>projector.project(client,input)),
     new PlatformSourceApproval(platformOrigin,platformToken),new HttpSourceProof(sources.providers));
-  const mediaProviders=z.object({ROCKDEV:Provider,ROCKINGEST:Provider.optional(),CATALOG:Provider.optional()}).strict()
-    .parse(JSON.parse(await privateFile('CLIMBING_MEDIA_PROVIDERS_FILE')));
   // Obsolete records: the writers stay off until every reader accepts `record.obsolete` (the flip check).
   const obsolete=obsoleteRecordsEnabled(process.env);
   // Every serialized-response cache shares one byte budget (byte-cache.ts); the memory line below reports it.
@@ -107,7 +108,7 @@ try{
     facilityIntake:new FacilityLedger(pool,store,new HttpFacilityProof({rockingest:sources.providers.rockingest,archive:sources.providers.archive},
       new PlatformSourceApproval(platformOrigin,platformToken)))});
   await server.listen({host:'0.0.0.0',port:z.coerce.number().int().min(1).max(65535).parse(process.env.CLIMBING_PORT??8443)});
-  const stopMedia=startMediaSynchronization(new MediaSynchronization(pool,store,new HttpMediaSnapshots(mediaProviders)),
+  const stopMedia=startMediaSynchronization(new MediaSynchronization(pool,store,snapshots),
     error=>console.error(JSON.stringify({event:'climbing-media-sync-retained-for-retry',
       reason:error instanceof Error?error.constructor.name+': '+error.message.slice(0,200):'unknown'})));
   // Snapshots people use are brought up to date after a change, before the next request needs them.

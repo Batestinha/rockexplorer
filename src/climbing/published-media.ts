@@ -18,17 +18,36 @@ export function pendingSourceLine(record:WorkOwner|undefined,photo?:LineView){
 /** The owner binds renderer proof to the exact source cleanup and every expected
  * annotation. A failed promotion leaves originals available. Historical provider
  * snapshots stay retained; they do not acquire v2 proof through migration. */
+type Asset=ClimbingRecord['media'][number];
 type PublicationIndex={photos:Map<string,ClimbingRecord['media']>;required:Map<string,Set<string>>;
-  native:Map<string,ClimbingRecord['media']>;children:Map<string,ClimbingRecord[]>;documentary:Set<string>};
+  originalDrawings:Map<Asset,Asset>;native:Map<string,ClimbingRecord['media']>;children:Map<string,ClimbingRecord[]>;documentary:Set<string>};
 const indexes=new WeakMap<ReadonlyMap<string,ClimbingRecord>,PublicationIndex>();
-function publicationIndex(records:ReadonlyMap<string,ClimbingRecord>):PublicationIndex{
+// The provider proves which photo assets are direct uploads. Original-role
+// guide crops also live in RockDev, so role and provider alone cannot decide.
+export function publicationIndex(records:ReadonlyMap<string,ClimbingRecord>,originals?:ReadonlyMap<string,string>):PublicationIndex{
   const cached=indexes.get(records);if(cached)return cached;
   const photos=new Map<string,ClimbingRecord['media']>(),required=new Map<string,Set<string>>(),
     native=new Map<string,ClimbingRecord['media']>(),children=new Map<string,ClimbingRecord[]>(),documentary=new Set<string>();
+  const originalDrawings=new Map<Asset,Asset>(),sources=new Set<string>();
   for(const r of records.values()){
     if(r.stage==='ARCHIVED')continue;
     if(r.parentId)children.set(r.parentId,[...children.get(r.parentId)??[],r]);
     for(const m of r.media)for(const id of m.publication?.expectedClimbIds??[])native.set(id,[...native.get(id)??[],m]);
+    const uploads=new Map<string,Asset>();
+    for(const m of r.media){
+      if(m.kind==='PHOTO'&&m.provider==='ROCKDEV'&&m.status==='READY'&&m.id===m.assetId&&m.sha256&&
+        m.imageView?.id===m.id&&m.imageView.role==='ORIGINAL'&&m.imageView.originalSha256===m.sha256&&
+        !m.preparation&&!m.documentaryPhoto&&!m.source&&originals?.get(m.id)===m.sha256)uploads.set(m.id,m);
+      if(m.kind==='PHOTO'&&m.provider==='CATALOG'&&m.sha256)sources.add(m.sha256);
+      if(m.preparation){sources.add(m.preparation.originalSha256);sources.add(m.preparation.outputSha256);}
+    }
+    if(uploads.size)for(const t of r.media){
+      const p=t.publication,v=t.imageView,photo=p&&uploads.get(p.viewId);
+      if(p&&v&&photo&&t.provider==='ROCKDEV'&&t.kind==='TOPO'&&t.id===t.assetId&&t.status==='READY'&&!t.preparation&&
+        photo.sha256===p.photoSha256&&p.originalSha256===p.photoSha256&&p.preparationEvidenceId===null&&
+        v.id===p.viewId&&v.role==='PROCESSED'&&v.originalSha256===p.photoSha256&&v.processing==='READY'&&
+        p.imageSha256!==p.photoSha256)originalDrawings.set(t,photo);
+    }
     for(const photo of r.media)if(photo.provider==='CATALOG'&&photo.kind==='PHOTO'&&photo.sha256){
       if(photo.documentaryPhoto){documentary.add(photo.sha256);documentary.add(photo.documentaryPhoto.originalSha256);continue;}
       if(photo.status!=='READY'||!photo.preparation||!canOverlaySourcePhoto(photo)||
@@ -36,7 +55,8 @@ function publicationIndex(records:ReadonlyMap<string,ClimbingRecord>):Publicatio
       const list=photos.get(photo.sha256)??[];list.push(photo);photos.set(photo.sha256,list);}
     for(const drawing of r.climb?.drawings??[]){const ids=required.get(drawing.photoSha256)??new Set<string>();ids.add(r.id);required.set(drawing.photoSha256,ids);}
   }
-  const value={photos,required,native,children,documentary};indexes.set(records,value);return value;
+  for(const t of originalDrawings.keys())if(sources.has(t.publication!.photoSha256))originalDrawings.delete(t);
+  const value={photos,required,native,children,documentary,originalDrawings};indexes.set(records,value);return value;
 }
 export function publishedMedia(media:ClimbingRecord['media'],records:ReadonlyMap<string,ClimbingRecord>):ClimbingRecord['media']{
   if(!media.some(m=>m.kind==='TOPO'&&(m.provider==='ROCKDEV'||m.publication)))return media;
@@ -55,16 +75,17 @@ export function publishedMedia(media:ClimbingRecord['media'],records:ReadonlyMap
       (p.originalSha256===proof.originalSha256||(p.preparationEvidenceId===null&&p.originalSha256===p.photoSha256))&&
       (p.preparationEvidenceId===null||p.preparationEvidenceId===proof.verificationId));
     const clean=candidates[0];
-    if(!clean||candidates.some(proof=>proof.originalSha256!==clean.originalSha256))return [];
+    if(!clean&&!index.originalDrawings.has(m))return [];
+    if(clean&&candidates.some(proof=>proof.originalSha256!==clean.originalSha256))return [];
     const required=[...index.required.get(p.photoSha256)??[]];
     if(required.some(id=>!p.expectedClimbIds.includes(id)))return [];
     if(p.routes.some(route=>{const r=records.get(route.climbId);return !r||r.kind!==route.kind||r.stage==='ARCHIVED'||pendingSourceLine(r,{...m,preparation:clean});}))return [];
-    const publication={...p,originalSha256:clean.originalSha256,preparationEvidenceId:clean.verificationId};
+    const publication=clean?{...p,originalSha256:clean.originalSha256,preparationEvidenceId:clean.verificationId}:p;
     const presentation=TopoPresentationSchema.parse({schemaVersion:2,photoId:p.viewId,documentId:m.id,revisionId:p.revisionId,sha256:p.imageSha256,
       routes:p.routes.map(route=>{const climb=records.get(route.climbId)!;return {problemId:route.climbId,climb:{id:route.climbId,kind:route.kind},
         number:route.number,color:route.color,labelDrawn:true,name:fieldVerification(climb,'name')?null:climb.name,
         grade:fieldVerification(climb,'grade')?null:climb.grade?.value??null};})});
-    return [{...m,preparation:clean,publication,presentation,imageView:{id:p.viewId,role:'PROCESSED' as const,originalSha256:publication.originalSha256,processing:'READY' as const}}];
+    return [{...m,...(clean?{preparation:clean}:{}),publication,presentation,imageView:{id:p.viewId,role:'PROCESSED' as const,originalSha256:publication.originalSha256,processing:'READY' as const}}];
   });
 }
 
@@ -73,6 +94,12 @@ export function mediaForRecord(record:ClimbingRecord,records:ReadonlyMap<string,
   const related=[...index.native.get(record.id)??[],...(record.climb?[record.climb.rockId,record.climb.routeId,record.climb.sectorId].flatMap(id=>id?records.get(id)?.media??[]:[]):[])];
   const topos=related.filter(m=>m.publication?.expectedClimbIds.includes(record.id));
   const photos=related.filter(m=>!m.documentaryPhoto&&m.sha256&&topos.some(t=>[t.publication!.photoSha256,t.publication!.originalSha256].includes(m.sha256!)));
+  // A legacy climb may lack a structural rock link. Its exact original is
+  // still known from the same authorized provider snapshot as its drawing.
+  for(const t of topos){
+    const original=index.originalDrawings.get(t);
+    if(original&&!photos.includes(original))photos.push(original);
+  }
   const bound=(r:ClimbingRecord)=>r.media.map(m=>r.climb&&['PHOTO','TOPO'].includes(m.kind)&&!m.publication&&!m.documentaryPhoto?{...m,problemIds:[...new Set([...m.problemIds,r.id])]}:m);
   const children=index.children.get(record.id)?.filter(r=>r.climb)??[];
   const owned=[...bound(record),...children.flatMap(r=>bound(r).filter(m=>!m.documentaryPhoto))];
@@ -89,7 +116,7 @@ export function mediaForRecord(record:ClimbingRecord,records:ReadonlyMap<string,
   const holders:ClimbingRecord[]=[];for(let id=record.parentId,depth=0;id&&depth<3;depth++){const holder=records.get(id);if(!holder)break;holders.push(holder);id=holder.parentId;}
   const drawings=holders.flatMap(holder=>holder.media.filter(m=>m.kind==='GUIDE_DRAWING'&&m.status!=='ARCHIVED'&&m.problemIds.some(id=>climbIds.has(id))));
   const unique=new Map<string,ClimbingRecord['media'][number]>();
-  for(const m of [...owned,...topos,...photos,...drawings]){if(m.kind==='SOURCE_MAP'&&!record.media.includes(m))continue;const old=unique.get(m.id);unique.set(m.id,{...m,problemIds:[...new Set([...old?.problemIds??[],...m.problemIds])]});}
+  for(const m of [...owned,...topos,...photos,...drawings]){if(m.kind==='SOURCE_MAP'&&!record.media.includes(m))continue;const old=unique.get(m.id);unique.set(m.id,old&&old!==m?{...m,problemIds:[...new Set([...old.problemIds,...m.problemIds])]}:m);}
   return publishedMedia([...unique.values()],records);
 }
 

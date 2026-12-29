@@ -51,3 +51,19 @@ describe('media providers fail on their own',()=>{
     expect(error).toHaveBeenCalled();error.mockRestore();
   });
 });
+
+it('batches original asset queries and requires exact request and photo identities',async()=>{
+  const id='22222222-2222-4222-8222-222222222222',other='33333333-3333-4333-8333-333333333333',sha256='a'.repeat(64)
+  for(const variant of ['ok','other','repeat','request']){
+    const transport=vi.fn<typeof fetch>(async(_url,init)=>{
+      const request=JSON.parse(String(init?.body))
+      expect(request.ids).toEqual([id])
+      const row={id:variant==='other'?other:id,sha256}
+      return Response.json({requestId:variant==='request'?other:request.requestId,photos:variant==='repeat'?[row,row]:[row]})
+    })
+    const http=new HttpMediaSnapshots({ROCKDEV:{origin:'https://provider.invalid',token:'x'.repeat(43)}},transport)
+    const result=http.originalPhotos([id,id,'not-a-native-id'])
+    if(variant==='ok')expect(await result).toEqual(new Map([[id,sha256]]))
+    else await expect(result).rejects.toThrow()
+  }
+})

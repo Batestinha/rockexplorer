@@ -389,3 +389,27 @@ test('cliff illustrations preserve repeated routes and require the exact panel l
   assert.equal(printedNumber(climb,'cliff',images[0],mismatch),undefined)
   assert.equal(printedNumber({...climb,parentId:'elsewhere'},'cliff',images[0],holder),undefined)
 })
+
+test('a verified developer photo remains whole alongside a guide scan, including on an individual climb',()=>{
+  const photoSha256='7'.repeat(64),imageSha256='8'.repeat(64),photoId='camera',documentId='doc',revisionId='rev'
+  const view={id:photoId,processing:'READY',originalSha256:photoSha256}
+  const camera={...original,provider:'ROCKDEV',id:photoId,sha256:photoSha256,imageView:{...view,role:'ORIGINAL'}}
+  const drawing={...camera,id:documentId,kind:'TOPO',revisionId,sha256:imageSha256,imageView:{...view,role:'PROCESSED'},
+    publication:{viewId:photoId,revisionId,imageSha256,photoSha256,originalSha256:photoSha256,preparationEvidenceId:null,
+      expectedClimbIds:['other'],routes:[{climbId:'other',number:1,inkPixels:15,labelDrawn:true}]}}
+  const link={photoSha256,imageSha256,photoId,documentId,revisionId}
+  const rock={...item,kind:'BOULDER',id:'boulder',media:[camera,original,drawing,clean,render],
+    details:{originalPhotoTopos:[link]}}
+  for(const row of [rock,{...rock,kind:'PROBLEM',id:'other'}]){
+    const slides=photos(row)
+    assert.deepEqual(slides.map(s=>s.id).sort(),[documentId,'render'])
+    const slide=slides.find(s=>s.id===documentId)
+    assert.equal(slide.inspect,false)
+    assert.equal(pairedOriginal(slide).id,photoId)
+    assert.equal(linkedSheet(row,slide),undefined)
+    assert.deepEqual(photos(row,new Set([imageSha256])).map(s=>s.id).sort(),[photoId,'render'])
+  }
+  for(const changed of [{revisionId:'stale'},{photoId:'other'},{imageSha256:published},{photoSha256:raw}])
+    assert.deepEqual(photos({...rock,details:{originalPhotoTopos:[{...link,...changed}]}}).map(m=>m.id).sort(),[photoId,'render'])
+  assert.deepEqual(photos({...rock,media:[camera,drawing,original,{...render,preparation:undefined}]}).map(m=>m.id).sort(),[documentId,'raw'])
+})

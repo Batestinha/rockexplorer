@@ -34,11 +34,12 @@ export interface Media {
   revisionId?: string | null
   provider?: string
   documentaryPhoto?: unknown
-  imageView?: { role: 'ORIGINAL' | 'CLEANED' | 'PROCESSED'; originalSha256: string; processing: string }
+  imageView?: { id?:string; role: 'ORIGINAL' | 'CLEANED' | 'PROCESSED'; originalSha256: string; processing: string }
   preparation?: { originalSha256: string; outputSha256: string; outcome: string; owner: string; recipe: string; verificationId: string; schemaVersion: number }
   source?: { page: number; printedPage?: number; role?: string; mapId?: string; order?: number }
   publication?: {
     imageSha256: string
+    viewId?: string
     originalSha256?: string
     preparationEvidenceId?: string | null
     photoSha256?: string
@@ -63,6 +64,7 @@ export type GuidePlacement=PointOnPhoto & {point?:number;via?:PointOnPhoto[]}
 export type GuideLine={climbId:string; label:string; points:PointOnPhoto[];placement?:GuidePlacement}
 type PointOnPhoto={x:number;y:number}
 interface Facts {
+  originalPhotoTopos?: Array<{documentId:string;photoId:string;revisionId:string;photoSha256:string;imageSha256:string}>
   guideLayers?: Array<{imageSha256:string;revisionId:string;photoSha256:string;lines:GuideLine[];reviewed?:{box:number[];imageSize:number[];legacy:string;order:string[];placements?:Record<string,GuidePlacement>}[];cropSources?:Record<string,string>}>
   guidePanels?: Array<{imageSha256:string;box:number[];imageSize:number[];links:{id:string;number:number}[];duplicates?:string[]}>
   disciplineMix?: unknown

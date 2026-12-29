@@ -158,10 +158,13 @@ export class ClimbingStore{
    * stays open, and areas accept searched ground, completion and reopening. Off, the first find closes the area as
    * before and those commands are refused, because readers of an older record model refuse the new details. */
   private readonly options:{progressiveSearchAreas:boolean};
+  private readonly originalPhotos:((ids:string[])=>Promise<Map<string,string>>)|undefined;
+  private retryPhotoOriginsAt=0;
   /** Every process that writes through a store follows the one switch: the API passes what it read at start, and a
    * process that passes nothing (the delivery of reviewed guide entries builds its own store) reads the same
    * environment setting. Two writers that disagreed would close an area in one and keep it open in the other. */
-  constructor(private readonly pool:Pool,options:{progressiveSearchAreas?:boolean}={}){
+  constructor(private readonly pool:Pool,options:{progressiveSearchAreas?:boolean;originalPhotos?:(ids:string[])=>Promise<Map<string,string>>}={}){
+    this.originalPhotos=options.originalPhotos;
     this.options={progressiveSearchAreas:options.progressiveSearchAreas??partialPublicationEnabled(process.env,'CLIMBING_PROGRESSIVE_SEARCH_AREAS')};
   }
   /** Progressive exploration's historical migration: search areas that only a first find closed are opened again,
@@ -424,6 +427,9 @@ export class ClimbingStore{
     const sequence=(await this.pool.query('SELECT coalesce(max(sequence),0)::text sequence FROM climbing.changes')).rows[0].sequence as string;
     const scope=JSON.stringify([[...new Set(visibilities)].sort(),includeArchived]);
     this.explorerUse.delete(scope);this.explorerUse.set(scope,{visibilities:[...visibilities],includeArchived,usedAt:Date.now()});
+    if(this.retryPhotoOriginsAt&&Date.now()>=this.retryPhotoOriginsAt){
+      this.retryPhotoOriginsAt=0;this.explorerCache.clear();
+    }
     let cached=this.explorerCache.get(scope);
     // A newer epoch waits for the existing build before checking visibility
     // and human changes again. Replacing a pending entry used to leave several
@@ -529,7 +535,16 @@ export class ClimbingStore{
       if(aliases.length>250000)throw Error('Climbing explorer aliases exceed their bound');
       // An eviction must change the snapshot token even when its last readable
       // record has disappeared. This is an opaque owner epoch, not a count.
-      const revision=canonicalHash({sequence,visibilities:[...visibilities].sort(),includeArchived,
+      // Request only native drawing backgrounds the owner can already see.
+      // An unavailable provider leaves originals readable and retries on a later read.
+      const ids=projected.flatMap(r=>r.media.flatMap(m=>m.provider==='ROCKDEV'&&m.status==='READY'&&
+        m.publication?.preparationEvidenceId===null?[m.publication.viewId]:[]));
+      const originals=ids.length&&this.originalPhotos?await this.originalPhotos(ids).catch(()=>{
+        this.retryPhotoOriginsAt=Date.now()+60_000;
+        console.warn(JSON.stringify({event:'climbing-photo-origin-unavailable'}));
+        return new Map<string,string>();
+      }):new Map<string,string>();
+      const revision=canonicalHash({sequence,originalPhotos:[...originals],visibilities:[...visibilities].sort(),includeArchived,
         panels:'signed-v1',projection:'source-attribution-v1',access:'getting-there-v1',browse:'finding-a-place-v1',names:recordViewNameProjection()});
       // The service's immutable AMEND and its matching owner change are the
       // receipt. Never promote provider or client-supplied presentation JSON.
@@ -562,7 +577,7 @@ export class ClimbingStore{
         // Withdrawal stops a claim from supplying facts; it does not erase a
         // retained record's guidebook origin or the editor's contribution.
         sourceReferences:[...record.sources,...z.array(SourceReferenceSchema).parse(rows[i]!.source_references)]})),
-        new Map(aliases.map(row=>[row.alias as string,row.record_id as string])),revision);
+        new Map(aliases.map(row=>[row.alias as string,row.record_id as string])),revision,originals);
   }
   async evidence(id:string,visibilities:readonly Visibility[],includeArchived=false){
     RecordIdSchema.parse(id);const client=await this.pool.connect();

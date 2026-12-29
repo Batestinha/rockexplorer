@@ -391,3 +391,37 @@ it('carries printed labels and exact trace geometry on the verified guide detail
   problem.climb.drawings[0]!.photoSha256='f'.repeat(64)
   expect(read().item('stone')?.details.guideLayers).toBeUndefined()
 })
+
+it('publishes the authenticated original only with its current native drawing, independently of other guide scans',()=>{
+  const base=publication(),p={...base,preparationEvidenceId:null,originalSha256:base.photoSha256}
+  const view={id:p.viewId,originalSha256:p.photoSha256,processing:'READY' as const}
+  const camera={id:p.viewId,assetId:p.viewId,revision:1,provider:'ROCKDEV' as const,kind:'PHOTO' as const,
+    imageView:{...view,role:'ORIGINAL' as const},sha256:p.photoSha256,mimeType:'image/jpeg',byteSize:123,status:'READY' as const,problemIds:[]}
+  const drawing={...camera,id:'drawing',assetId:'drawing',versionId:p.revisionId,kind:'TOPO' as const,publication:p,
+    imageView:{...view,role:'PROCESSED' as const},sha256:p.imageSha256,mimeType:'image/png',problemIds:p.expectedClimbIds}
+  const host=record('host','BOULDER'),problem=record('problem','PROBLEM','host'),route=record('route','ROUTE','host')
+  const guide={...background(),preparation:undefined,sha256:'f'.repeat(64)}
+  const other={...drawing,id:'scan',assetId:'scan',sha256:'e'.repeat(64),imageView:{...drawing.imageView,id:guide.id,originalSha256:guide.sha256},
+    publication:{...p,viewId:guide.id,imageSha256:'e'.repeat(64),originalSha256:guide.sha256,photoSha256:guide.sha256}}
+  const index=(originals:Map<string,string>,media:ClimbingRecord['media']=[camera,drawing,guide,other])=>
+    new ClimbingExplorerIndex([{...host,media},problem,route].map(record=>({record,updatedAt:'2026-11-17T00:00:00Z'})),new Map(),'1',originals)
+  const proof=new Map([[camera.id,camera.sha256]])
+  const live=index(proof)
+  for(const id of ['host','problem','route']){
+    const entry=live.item(id)!
+    expect(entry.media.some(m=>m.id===camera.id)).toBe(true)
+    expect(entry.media.filter(m=>m.kind==='TOPO').map(m=>m.id)).toEqual([drawing.id])
+    expect(entry.media.find(m=>m.id===drawing.id)?.preparation).toBeUndefined()
+    expect(entry.details.originalPhotoTopos).toEqual([{photoId:p.viewId,documentId:drawing.id,revisionId:p.revisionId,
+      imageSha256:p.imageSha256,photoSha256:p.photoSha256}])
+  }
+  expect(live.media(p.imageSha256)?.assetId).toBe(drawing.id)
+  expect(live.media(other.sha256)).toBeNull()
+  expect(()=>index(proof,[camera,{...drawing,versionId:'stale'}])).toThrow('A topo image and its typed publication must be committed together')
+  for(const missing of [index(new Map()),index(new Map([[camera.id,guide.sha256]])),index(proof,[drawing]),
+    index(proof,[camera,drawing,{...guide,sha256:camera.sha256}]),
+    index(proof,[camera,{...drawing,publication:{...p,viewId:'another'}}])]){
+    expect(missing.media(p.imageSha256)).toBeNull()
+    expect(missing.item('host')!.details.originalPhotoTopos).toBeUndefined()
+  }
+})

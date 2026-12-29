@@ -229,8 +229,30 @@ export function pairedOriginal(slide: Slide | undefined): Slide | undefined {
     ...(slide.crop?{crop:slide.crop,size:slide.size}:{}),...(slide.rock!==undefined?{rock:slide.rock}:{})}
 }
 
+// These are verified rendered photographs, never guide sheets. Recheck
+// the owner's exact pair on offline reads before selecting either version.
+function originalPairs(item:Item) {
+  const pairs=new Map<Media,Media>()
+  for(const link of item.details.originalPhotoTopos??[]){
+    const {documentId,photoId,revisionId,imageSha256,photoSha256}=link
+    if(!hash(imageSha256)||!hash(photoSha256)||imageSha256===photoSha256)continue
+    const current=(m:Media)=>m.provider==='ROCKDEV'&&m.status==='READY'&&!m.documentaryPhoto&&!m.preparation&&
+      m.imageView?.id===photoId&&m.imageView.originalSha256===photoSha256
+    const photo=item.media.find(m=>m.id===photoId&&m.kind==='PHOTO'&&m.sha256===photoSha256&&
+      !m.publication&&m.imageView?.role==='ORIGINAL'&&current(m))
+    const render=item.media.find(m=>m.id===documentId&&m.kind==='TOPO'&&m.sha256===imageSha256&&
+      m.revisionId===revisionId&&m.imageView?.role==='PROCESSED'&&m.imageView.processing==='READY'&&current(m))
+    const pub=render?.publication
+    if(photo&&render&&pub&&pub.viewId===photoId&&pub.revisionId===revisionId&&pub.imageSha256===imageSha256&&
+       pub.originalSha256===photoSha256&&pub.photoSha256===photoSha256&&pub.preparationEvidenceId===null&&
+       pub.expectedClimbIds?.length&&completeRender(render,[]))pairs.set(render,photo)
+  }
+  return pairs
+}
+
 function standardPhotos(item: Item, failed: Set<string>): Slide[] {
-  const ready = item.media.filter(m => eligible(m) && !failed.has(m.sha256!))
+  const pairs=originalPairs(item)
+  const ready = item.media.filter(m => (eligible(m)||pairs.has(m)) && !failed.has(m.sha256!))
   // The reader can explicitly pair alternate crops with a complete ordered set.
   // Never discard an independent viewpoint or suppress a fallback on failure.
   const sequence=new Map<string,number>(), redundant=new Set<string>()
@@ -293,6 +315,11 @@ function standardPhotos(item: Item, failed: Set<string>): Slide[] {
       if (routes.length && routes.every(r => shown.has(r.climbId))) continue
       routes.forEach(r => shown.add(r.climbId))
       distinct.add(render.sha256!)
+      const upload=pairs.get(render)
+      if(upload){
+        slides.push({...render,originalPhoto:upload,inspect:false})
+        continue
+      }
       const paired=source && (render.publication!.originalSha256??render.publication!.photoSha256)===source.sha256
       const background=members.find(m=>prepared(m) && m.sha256===render.publication!.photoSha256 &&
         m.preparation!.verificationId===render.publication!.preparationEvidenceId)
@@ -496,7 +523,7 @@ export function preferPanels(slides: Slide[]) {
 // A boulder can own the separate topos while the cleaned publication belongs
 // to a child problem. Look up only the current photo, using its bound sheet.
 export function linkedSheet(item: Item, image?: Slide) {
-  if (item.kind !== 'BOULDER' || image?.cleaned || !image?.publication?.routes.length) return
+  if (item.kind !== 'BOULDER' || image?.cleaned || image?.originalPhoto?.provider==='ROCKDEV' || !image?.publication?.routes.length) return
   const routes = image.publication.routes
   const sheet = item.media.find(m => {
     if (m.kind !== 'PHOTO' || m.status !== 'READY' || m.documentaryPhoto || !prepared(m)) return false

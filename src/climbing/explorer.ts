@@ -12,7 +12,7 @@ import {z} from 'zod';
 import {facilitySearchText,FacilityClimbingFilterSchema,FacilityBoardSchema,FacilityDetailsSchema,matchesFacilityFilters} from './facility.js';
 import {isVeryRough,spatialCertainty} from './very-rough.js';
 import {climbingRecordName,ClimbingRecordSchema,MediaReferenceSchema,RecordIdSchema,PointSchema,LineSchema,FootprintSchema,DevelopmentStageSchema,type ClimbingRecord} from './model.js';
-import {guideLayers,mediaForRecord,publishedMedia,remainingClimbProcessing} from './published-media.js';
+import {guideLayers,mediaForRecord,publicationIndex,publishedMedia,remainingClimbProcessing} from './published-media.js';
 import {EXPLORER_RECORD_LIMIT,RecordViewV2Schema,type RecordViewV2} from './record-view.js';
 import {recordUnlocated} from './unlocated.js';
 import {identityMatches} from './identity-policy.js';
@@ -185,13 +185,14 @@ export class ClimbingExplorerIndex{
   private counts:ReadonlyMap<string,RecordViewV2['counts']>|undefined;
   private duplicates:ReadonlyMap<string,RecordViewV2['possibleDuplicates']>|undefined;
   private accessByPlace:ReadonlyMap<string,ClimbingRecord[]>|undefined;
-  constructor(entries:readonly ClimbingExplorerEntry[],private readonly aliases:ReadonlyMap<string,string>,readonly revision:string){
+  constructor(entries:readonly ClimbingExplorerEntry[],private readonly aliases:ReadonlyMap<string,string>,readonly revision:string,originalPhotos?:ReadonlyMap<string,string>){
     if(entries.length>EXPLORER_RECORD_LIMIT||aliases.size>250000)throw Error('Climbing explorer exceeds its bound');
     const readable=new Set(entries.map(e=>e.record.id));
     entries=entries.map(e=>({...e,record:projectRopedRecord(e.record,readable)}));
     this.entries=new Map(entries.map(entry=>[entry.record.id,entry]));
     if(this.entries.size!==entries.length)throw Error('Duplicate explorer identity');
     this.records=new Map(entries.map(({record})=>[record.id,record]));
+    if(originalPhotos?.size)publicationIndex(this.records,originalPhotos);
     for(const {record} of entries){
       ClimbingRecordSchema.parse(record);
       if(record.parentId){if(!this.records.has(record.parentId))throw Error('Explorer graph is not closed');
@@ -359,6 +360,9 @@ export class ClimbingExplorerIndex{
     // Distance, steepness and safety: one rule for the item, the record view and the access cards (approach-display.ts).
     const derived=approachDerived(r,geometry?.type==='LineString'?lineMetres(geometry.coordinates):null),distance=derived.distanceMetres;
     const resolvedMedia=mediaForRecord(r,this.records);
+    const originalPhotoTopos=resolvedMedia.flatMap(m=>m.provider==='ROCKDEV'&&m.publication?.preparationEvidenceId===null&&
+      !m.preparation?[{documentId:m.id,photoId:m.publication.viewId,revisionId:m.publication.revisionId,
+        photoSha256:m.publication.photoSha256,imageSha256:m.publication.imageSha256}]:[]);
     const layers=guideLayers(r,resolvedMedia,this.records,this.entries.get(r.climb?r.parentId??'':r.id)?.topoPanels);
     const topo=resolvedMedia.flatMap(media=>media.publication?media.presentation?.routes.filter(route=>route.problemId===r.id).map(route=>({media,route}))??[]:[])[0];
     if(!this.duplicates){const duplicates=new Map<string,RecordViewV2['possibleDuplicates']>();
@@ -438,6 +442,7 @@ export class ClimbingExplorerIndex{
       ...(r.information?{information:r.information}:{}),
       ...(r.climb?{climb:{...r.climb,processing:remainingClimbProcessing(r,resolvedMedia)},nameKnown:Boolean(r.name)}:{}),
       ...(layers.length?{guideLayers:layers}:{}),
+      ...(originalPhotoTopos.length?{originalPhotoTopos}:{}),
       topoPreparation:r.media.flatMap(m=>m.preparation?[m.preparation]:[]),
       ...(r.container?{container:r.container}:{}),
       ...(r.roped?{roped:r.roped,protectionStyle:r.roped.protectionStyle}:{}),

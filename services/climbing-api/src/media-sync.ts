@@ -1,4 +1,5 @@
 import {durablePass} from './durable-pass.js';
+import {z} from 'zod';
 import {randomUUID} from 'node:crypto';
 import type {Pool} from 'pg';
 import {MediaChangesSchema,MediaSnapshotProofSchema,type MediaSnapshotContent} from '../../../dist/climbing/media.js';
@@ -18,12 +19,27 @@ export class HttpMediaSnapshots{
     }
   }
   providers(){return (Object.keys(this.endpoints) as Provider[]).filter(provider=>this.endpoints[provider]!==undefined);}
-  private async request(provider:Provider,path:string,body?:unknown){
+  private async request(provider:Provider,path:string,body?:unknown,timeout=10000){
     const endpoint=this.endpoints[provider];if(!endpoint)throw new SourceProofFailure();
-    const signal=AbortSignal.timeout(10000);
+    const signal=AbortSignal.timeout(timeout);
     return boundedJson(await this.transport(endpoint.origin+'/v1/providers/rockdb-explorer/'+path,{
       method:body?'POST':'GET',redirect:'error',signal,headers:{authorization:'Bearer '+endpoint.token,'content-type':'application/json','cache-control':'no-store'},
       ...(body?{body:JSON.stringify(body)}:{})}),4*1024*1024,signal);
+  }
+  async originalPhotos(ids:string[]){
+    const photos=new Map<string,string>(),uuid=z.string().uuid();
+    const requested=[...new Set(ids.filter(id=>uuid.safeParse(id).success))].sort();
+    const schema=z.object({requestId:uuid,photos:z.array(z.object({id:uuid,sha256:z.string().regex(/^[a-f0-9]{64}$/u)}).strict()).max(4096)}).strict();
+    for(let i=0;i<requested.length;i+=4096){
+      const batch=requested.slice(i,i+4096),requestId=randomUUID(),allowed=new Set(batch);
+      const proof=schema.parse(await this.request('ROCKDEV','original-photos',{requestId,ids:batch},2000));
+      if(proof.requestId!==requestId)throw new SourceProofFailure();
+      for(const row of proof.photos){
+        if(!allowed.has(row.id)||photos.has(row.id))throw new SourceProofFailure();
+        photos.set(row.id,row.sha256);
+      }
+    }
+    return photos;
   }
   async changes(provider:Provider,after:string){
     if(!/^\d{1,19}$/u.test(after))throw Error('Invalid media cursor');
