@@ -90,7 +90,7 @@ export type ObsoleteRecordsPass={mutationId:string|null;through:string;entries:O
 type Runner={obsoleteRecords(options:{apply:boolean}):Promise<ObsoleteRecordsPass>};
 /** Runs a minute after start, then every ten minutes when anything was written since the last pass. A failure is
  * logged and retried on the next tick; it never stops the service or its start-up. */
-export function startObsoleteRecords(pool:Pool,store:Runner,options:{initialDelayMs?:number;intervalMs?:number;
+export function startObsoleteRecords(pool:Pool,store:Runner,options:{intervalMs?:number;
   onPass?:(pass:ObsoleteRecordsPass)=>void;onError?:(error:unknown)=>void}={}){
   let seen:string|null=null;
   const onPass=options.onPass??(pass=>{if(pass.mutationId)console.log(JSON.stringify({event:'climbing-obsolete-records',mutationId:pass.mutationId,

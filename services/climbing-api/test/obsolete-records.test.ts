@@ -54,19 +54,17 @@ describe('obsolete records configuration and identities',()=>{
     expect(climbObsoleteMutationId(source,'climb','g1')).toBe(a);
     expect(new Set([a,climbObsoleteMutationId(source,'climb','g2'),climbObsoleteMutationId(source,'other','g1')]).size).toBe(3);
   });
-  it('runs after start-up, then only when something was written, and survives a failing pass',async()=>{
-    vi.useFakeTimers();
-    try{
+  it('runs when dispatched after a write, and survives a failing pass',async()=>{
+
       let sequence=1;const pool={query:vi.fn(async()=>({rows:[{value:String(sequence)}]}))};
       const runs:string[]=[],errors:unknown[]=[];
       const store={obsoleteRecords:vi.fn(async()=>{runs.push('pass');if(runs.length===2)throw Error('database restarting');return {mutationId:null,through:String(sequence),entries:[]};})};
-      const schedule=startObsoleteRecords(pool as never,store,{initialDelayMs:10,intervalMs:100,onPass:()=>undefined,onError:error=>errors.push(error)});
-      await vi.advanceTimersByTimeAsync(10);expect(runs).toHaveLength(1);
-      await vi.advanceTimersByTimeAsync(100);expect(runs).toHaveLength(1);
-      sequence=2;await vi.advanceTimersByTimeAsync(100);expect(runs).toHaveLength(2);expect(errors).toHaveLength(1);
-      await vi.advanceTimersByTimeAsync(100);expect(runs).toHaveLength(3);
-      schedule.stop();await vi.advanceTimersByTimeAsync(1000);expect(runs).toHaveLength(3);
-    }finally{vi.useRealTimers();}
+      const schedule=startObsoleteRecords(pool as never,store,{intervalMs:100,onPass:()=>undefined,onError:error=>errors.push(error)});
+      expect(await schedule.stop.run('initial')).toEqual({wait:100});expect(runs).toHaveLength(1);
+      await schedule.stop.run('idle');expect(runs).toHaveLength(1);
+      sequence=2;await schedule.stop.run('failure');expect(runs).toHaveLength(2);expect(errors).toHaveLength(1);
+      await schedule.stop.run('recovered');expect(runs).toHaveLength(3);
+      await schedule.stop();expect(await schedule.stop.run('after')).toEqual({disabled:true});expect(runs).toHaveLength(3);
   });
 });
 
