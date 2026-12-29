@@ -66,7 +66,7 @@ type PointOnPhoto={x:number;y:number}
 interface Facts {
   uploadedPhotos?: Array<{id:string;sha256:string}>
   originalPhotoTopos?: Array<{documentId:string;photoId:string;revisionId:string;photoSha256:string;imageSha256:string}>
-  guideLayers?: Array<{imageSha256:string;revisionId:string;photoSha256:string;lines:GuideLine[];frames?:Array<{clean:string;original:string;size:Point;lines:GuideLine[]}>;reviewed?:{box:number[];imageSize:number[];legacy:string;order:string[];placements?:Record<string,GuidePlacement>}[];cropSources?:Record<string,string>}>
+  guideLayers?: Array<{direct?:boolean;imageSha256:string;revisionId:string;photoSha256:string;lines:GuideLine[];frames?:Array<{clean:string;original:string;size:Point;lines:GuideLine[]}>;reviewed?:{box:number[];imageSize:number[];legacy:string;order:string[];placements?:Record<string,GuidePlacement>}[];cropSources?:Record<string,string>}>
   guidePanels?: Array<{imageSha256:string;box:number[];imageSize:number[];links:{id:string;number:number}[];duplicates?:string[]}>
   disciplineMix?: unknown
   originals?: Array<{book:string;page:number;title:string;raster?:string;section?:string;panels?:string[];duplicates?:string[];frames?:Record<string,OriginalFrame>}>

@@ -49,3 +49,23 @@ Include all local climbs on that sheet. Each frame has its own ordered lines and
 ### Different printed marks on the same exposure
 
 Use one frame and one clean asset. The frame original is the default marked photograph. When another climb has a different marked version of the same view, include an optional `original` on its line. Use the same staged asset object as for the frame original, including the PNG crop hash, returned assetId, sha256, receipt, width, height and byteSize. Each line without an override belongs to the default original. At least one line must use the default. Several lines may share a marked asset. Keep the exact source crop for each distinct set of marks and review each one against its matching geometry. Document the source objects and associations in verification. Include every staged run in the same preview and publication. Inspect the returned guideGallery before publishing. The holder has one digital photo and a printed-line selector in Original. Each member opens the source version for that climb directly.
+
+## When there is no verified sector crop
+
+Use the read-only inspectTopo envelope above with `"sheetId":null` and the current physical holder revision. Supply the actual legacy publication ID as legacyId. The result has panel null. No sheet receipt is minted. This mode requires current source-linked catalogue tracings on the individual climbs, even if the sector has no publication. The owner checks the current UPSERT delivery for every member against the source, document UUID and authorized PDF digest. A completed climb needs no omission. For the existing sector-sheet operation, missing omission witnesses can likewise be resolved by current matching deliveries. A conflicting witness still blocks.
+
+Use `rock photo HOLDER_UUID SHA256` for evidence.legacy and evidence.background. This reads a current public ROCKDEV photo or topo from RockDB's immutable Explorer copy. If the replica is missing, use a current CATALOG reference with the identical digest where available. Retrieve paths[].clean and paths[].marked with `rock photo CLIMB_UUID SHA256`. Compare the hashes before inspection. The render records starts, numbers, ink and membership. Each path contains its delivery hash, preparation, points, pathSha256 and sameBackground. Points are normalized on that path's clean image. A false sameBackground means those coordinates are on different bytes. Verify the registration visually before using any points on another exposure.
+
+For one exposure, stage matching PNGs from the granted PDF and use **one guideGallery** as described above. This single signed AMEND accepts the panel and corrects its display atomically. Set the following value fields from the new inspection.
+
+| Field | Value |
+|---|---|
+| sectorRevision | evidence.sectorRevision |
+| sheetId | evidence.legacy.id on the holder |
+| imageSha256 | evidence.legacy.sha256 |
+| revisionId | evidence.render.revisionId |
+| backgroundSha256 | evidence.background.sha256 |
+| direct | object containing basis from evidence.basis and sourceBox |
+| frames | one frame with the staged clean and original of equal dimensions |
+
+Use sourceBox [left, top, right, bottom] as fractions of the entire PDF page from its top left. Use the one-based PDF sheet as page. Include each member once, in the chosen order, with the current printedLabel as label and its revision. Supply points on the **new clean frame** and document the crop, alignment, removal of old ink and path verification in verification. This mode uses one marked original for all members. The evidence basis pins the old paths independently of the signed new geometry. Crop interpretation and visual verification belong to the resident. Confirm the projected guideGallery and the holder revision before publication. Use rock receipt on uncertainty. Reinspect for a subsequent correction. Keep using the sector-sheet protocol for an existing accepted sheet and crop.

@@ -473,6 +473,8 @@ export function splitPhoto(item: Item, image: Slide, sheet: Sheet): Slide[] {
   if (!image.inspect) return [image]
   const {publication} = image
   const layer=publication&&boundLayer(item,image)
+  // Direct coordinates belong exclusively to their staged clean frame.
+  if(layer?.direct)return [image]
   const size:Point=[sheet.width,sheet.height]
   if(!sheet.panels.length){
     const crop={x:0,y:0,width:1,height:1}
@@ -573,8 +575,13 @@ function guideViews(item:Item,slides:Slide[],failed:Set<string>) {
   const hidden=new Set<string>()
   const views=slides.flatMap((slide):Slide[]=>{
     const pub=slide.publication
-    if(!pub||!slide.background)return [slide]
-    const layer=boundLayer(item,slide)
+    if(!pub)return [slide]
+    // A verified upload pair has no prepared sheet. A signed direct frame
+    // replaces that exact pair only, and can never fall through to a crop.
+    const layer=slide.background?boundLayer(item,slide):item.details.guideLayers?.find(l=>
+      l.direct&&l.frames?.length===1&&l.imageSha256===slide.sha256&&l.revisionId===slide.revisionId&&
+      l.photoSha256===slide.originalPhoto?.sha256&&l.photoSha256===pub.photoSha256&&
+      pub.preparationEvidenceId===null&&slide.originalPhoto?.id===pub.viewId)
     if(!layer)return [slide]
     const relevant=new Set([item.id,...(item.view?.children??[]).map(c=>c.id)])
     // The resident can replace the sheet's local panels as one edition.
@@ -616,6 +623,7 @@ function guideViews(item:Item,slides:Slide[],failed:Set<string>) {
       if(frames.length&&pub.routes.every(r=>!relevant.has(r.climbId)||
         frames.some(f=>f.layer!.some(l=>l.climbId===r.climbId))))return frames
     }
+    if(!slide.background||layer.direct)return [slide]
     const signed=(layer.reviewed??[]).filter(p=>p.order.some(id=>relevant.has(id)))
     // A holder can have both signed and catalogue-only faces on the same sheet.
     // Use the signed order for its members and retain independent catalogue panels.

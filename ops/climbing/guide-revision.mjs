@@ -935,11 +935,18 @@ function placeAccess(graph,p,core,histories){
 
 // A correction is a new presentation in the signed mutation journal. Never
 // rewrite a provider snapshot, its renderer ordinals, or a human media patch.
-export function inspectTopo(graph,p,id,revision,legacyId,sheetId,mediaCore){
+// This evidence comes from the authenticated delivery ledger, never the packet.
+export const panelDeliverySQL=`SELECT h.climb_id AS id,d.payload->>'sourceDocumentId' AS document,
+ d.payload->>'sourceSha256' AS digest,d.payload_sha256 AS delivery
+ FROM climbing.climb_heads h JOIN climbing.climb_deliveries d
+ ON (d.revision_id,d.source_id,d.climb_id)=(h.revision_id,h.source_id,h.climb_id)
+ WHERE h.source_id=$1 AND h.climb_id=ANY($2::text[]) AND h.operation='UPSERT'`
+
+export function inspectTopo(graph,p,id,revision,legacyId,sheetId,mediaCore,origins=new Map()){
   const one=(list,what)=>{assert.equal(list.length,1,'Missing or ambiguous '+what);return list[0]}
   const current=id=>{
     const state=graph.get(id),r=available(state)
-    assert(r.id===id&&r.sources.some(s=>s.sourceId===p.sourceId&&s.guide===p.guide),'Wrong guide source')
+    assert(r.id===id&&r.sources.some(s=>s.sourceId===p.sourceId&&(s.guide??s.title)===p.guide),'Wrong guide source')
     return r
   }
   const holder=current(id),sector=current(p.plan.sectorId)
@@ -953,6 +960,42 @@ export function inspectTopo(graph,p,id,revision,legacyId,sheetId,mediaCore){
   }
   const old=topo(holder,legacyId),legacy=old.publication
   const background=one(ready(holder,'ROCKDEV','PHOTO').filter(m=>m.id===legacy.viewId&&m.sha256===legacy.photoSha256),'legacy background')
+  const asset=m=>({id:m.id,assetId:m.assetId,revision:m.revision,sha256:m.sha256,byteSize:m.byteSize})
+  const witness=(climbId,document)=>{
+    const row=origins.get(climbId)
+    assert(row&&row.document===document&&hex(row.delivery),'Missing current delivery for this source document')
+    assert.equal(row.digest,p.original,'Current delivery conflicts with authorized document')
+    return row.delivery
+  }
+  if(sheetId===null){
+    const ids=legacy.expectedClimbIds
+    assert(!old.preparation&&!background.documentaryPhoto&&legacy.preparationEvidenceId===null&&
+      legacy.originalSha256===legacy.photoSha256&&ids.length&&ids.length<=128&&
+      new Set(ids).size===ids.length&&legacy.routes.length===ids.length,'Expected an exact legacy publication')
+    const paths=ids.map(climbId=>{
+      const r=current(climbId),state=graph.get(climbId)
+      assert(r.parentId===id&&r.climb?.sectorId===sector.id&&r.printedLabel&&
+        legacy.routes.some(t=>t.climbId===climbId&&t.kind===r.kind),'Wrong legacy member or missing printed label')
+      const photos=ready(r,'CATALOG','PHOTO')
+      const clean=one(photos.filter(m=>m.preparation?.sourceId===p.sourceId&&
+        m.preparation.outputSha256===m.sha256&&r.climb.drawings.some(d=>d.photoId===m.id&&d.photoSha256===m.sha256)),'traced guide view')
+      const proof=clean.preparation
+      const marked=one(photos.filter(m=>m.sha256===proof.originalSha256&&m.imageView?.role==='ORIGINAL'),'source original')
+      assert(proof.outcome==='CLEANED'&&clean.sha256!==marked.sha256&&clean.imageView?.originalSha256===marked.sha256,
+        'Inconsistent guide view')
+      const drawing=one(r.climb.drawings.filter(d=>d.photoId===clean.id&&d.photoSha256===clean.sha256),'guide tracing')
+      const claims=state.contributions.filter(c=>!c.withdrawn&&c.fields.sources?.some(s=>s.sourceId===p.sourceId))
+      assert(claims.some(c=>c.fields.climb?.drawings?.some(d=>d.photoSha256===clean.sha256&&
+        JSON.stringify(sorted(d.points))===JSON.stringify(sorted(drawing.points)))),'Tracing differs from active source')
+      assert(claims.every(c=>(c.fields.climb?.omissions??[]).every(o=>o.sourceDocumentId!==proof.sourceDocumentId||
+        o.sourceSha256===p.original)),'Conflicting guide document digest')
+      const delivery=witness(climbId,proof.sourceDocumentId)
+      return {climbId,revision:r.revision,printedLabel:r.printedLabel,delivery,proof,clean:asset(clean),marked:asset(marked),
+        sameBackground:clean.sha256===background.sha256,points:drawing.points,pathSha256:sha(JSON.stringify(sorted(drawing.points)))}
+    })
+    const evidence={sectorRevision:sector.revision,legacy:asset(old),background:asset(background),render:legacy,paths}
+    return {...evidence,basis:sha(JSON.stringify(sorted(evidence)))}
+  }
   const sheet=topo(sector,sheetId),pub=sheet.publication
   assert(legacy.preparationEvidenceId===null&&legacy.photoSha256===legacy.originalSha256&&
     legacy.photoSha256!==pub.photoSha256,'Expected a legacy unprepared view')
@@ -967,7 +1010,6 @@ export function inspectTopo(graph,p,id,revision,legacyId,sheetId,mediaCore){
   const proof=approved.preparation
   assert(proof.outcome==='CLEANED'&&proof.sourceId===p.sourceId&&proof.originalSha256!==proof.outputSha256,
     'Unverified source cleanup')
-  const asset=m=>({id:m.id,assetId:m.assetId,revision:m.revision,sha256:m.sha256,byteSize:m.byteSize})
   const paths=expected.map(climbId=>{
     const r=current(climbId)
     assert(r.parentId===id&&r.climb?.sectorId===sector.id&&pub.routes.some(x=>x.climbId===climbId&&x.kind===r.kind)&&
@@ -988,13 +1030,14 @@ export function inspectTopo(graph,p,id,revision,legacyId,sheetId,mediaCore){
     .filter(c=>!c.withdrawn&&c.fields.sources?.some(s=>s.sourceId===p.sourceId))
     .flatMap(c=>c.fields.climb?.omissions??[]))
     .filter(o=>o.sourceDocumentId===proof.sourceDocumentId)
-  assert(witnesses.length&&witnesses.every(o=>o.sourceSha256===p.original),'Missing or conflicting document digest witness')
+  assert(witnesses.every(o=>o.sourceSha256===p.original),'Conflicting document digest witness')
+  const deliveries=witnesses.length?undefined:paths.map(({climbId})=>witness(climbId,proof.sourceDocumentId))
   const evidence={sectorRevision:sector.revision,legacy:asset(old),background:asset(background),render:legacy,
-    sheet:asset(sheet),publication:approved.publication,proof,paths}
+    sheet:asset(sheet),publication:approved.publication,proof,paths,...(deliveries?{deliveries}:{})}
   return {...evidence,basis:sha(JSON.stringify(sorted(evidence)))}
 }
 
-function topoRevision(graph,p,mediaCore){
+function topoRevision(graph,p,mediaCore,origins){
   assert(p.operation==='AMEND'&&p.edits.length===1,'One panel per transaction')
   const [a]=p.plan.actions,[e]=p.edits,{assessment,value}=e
   assert.deepEqual(e,{assessment,value,field:'topoPanel',finding:a.finding})
@@ -1002,7 +1045,8 @@ function topoRevision(graph,p,mediaCore){
   const {legacyId,sheetId,basis,panel,lines}=value
   assert.deepEqual(value,{legacyId,sheetId,basis,panel,lines})
   const {recordId:id,revision}=a
-  const view=inspectTopo(graph,p,id,revision,legacyId,sheetId,mediaCore)
+  assert(typeof sheetId==='string','Use guideGallery for a direct panel')
+  const view=inspectTopo(graph,p,id,revision,legacyId,sheetId,mediaCore,origins)
   assert.equal(view.basis,basis,'Inspect the current topo again')
   const {receipt,box,imageSize,imageSha256,backgroundSha256,markedSha256,legacySha256,revisionId}=panel
   assert.deepEqual(panel,{receipt,box,imageSize,imageSha256:view.sheet.sha256,backgroundSha256:view.proof.outputSha256,
@@ -1649,9 +1693,9 @@ function geographyAmendment(graph,p,core,histories){
 // viewpoint, membership and path comes from one signed resident decision.
 // Store the immutable inputs on the holder. Only the matching journal entry
 // can make them visible, and they never change a provider drawing.
-function galleryMedia(graph,p,holder,value){
-  const {sectorRevision,sheetId,imageSha256,revisionId,backgroundSha256,frames}=value
-  assert.deepEqual(value,{sectorRevision,sheetId,imageSha256,revisionId,backgroundSha256,frames})
+function galleryMedia(graph,p,holder,value,origins){
+  const {sectorRevision,sheetId,imageSha256,revisionId,backgroundSha256,frames,direct}=value
+  assert.deepEqual(value,{sectorRevision,sheetId,imageSha256,revisionId,backgroundSha256,frames,...(direct?{direct}:{})})
   const sector=available(graph.get(p.plan.sectorId))
   assert(p.operation==='AMEND'&&p.plan.subject==='geography'&&p.edits.length===1&&
     p.plan.actions[0].decision==='correct'&&sector.kind==='SECTOR'&&sector.revision===sectorRevision&&
@@ -1664,6 +1708,19 @@ function galleryMedia(graph,p,holder,value){
   const media=[...holder.media],covered=new Set(),views=new Set()
   const fraction=n=>Number.isFinite(n)&&n>=0&&n<=1
   const point=pt=>pt&&fraction(pt.x)&&fraction(pt.y)&&Object.keys(pt).length===2
+  if(direct){
+    const view=inspectTopo(graph,p,holder.id,holder.revision,sheetId,null,null,origins)
+    const {basis,sourceBox}=direct
+    assert.deepEqual(direct,{basis:view.basis,sourceBox},'Inspect the current legacy tracing again')
+    assert(hex(basis)&&Array.isArray(sourceBox)&&sourceBox.length===4&&sourceBox.every(fraction)&&
+      sourceBox[0]<sourceBox[2]&&sourceBox[1]<sourceBox[3],'Use normalized PDF page bounds')
+    assert(frames.length===1,'One exposure per legacy publication')
+    const [{clean,original,page,lines}]=frames
+    assert(clean.width===original.width&&clean.height===original.height,'Use matching original and clean dimensions')
+    assert(lines.length===view.paths.length&&lines.every(l=>!l.original)&&
+      view.paths.every(path=>path.proof.sourcePages.includes(page)&&lines.some(l=>l.climbId===path.climbId)),
+      'Match the entire exposure and verified PDF page')
+  }
   const add=(input,page)=>{
     const {crop,assetId,sha256,receipt,width,height,byteSize}=input
     assert.deepEqual(input,{crop,assetId,sha256,receipt,width,height,byteSize})
@@ -1708,7 +1765,7 @@ function galleryMedia(graph,p,holder,value){
       const prepared=c.media.find(m=>m.kind==='PHOTO'&&m.provider==='CATALOG'&&m.status==='READY'&&
         !m.documentaryPhoto&&m.sha256===backgroundSha256&&m.preparation?.outputSha256===backgroundSha256)
       const proof=prepared?.preparation
-      assert(proof&&proof.sourceId===p.sourceId&&proof.sourcePages.includes(page)&&
+      assert(direct||proof&&proof.sourceId===p.sourceId&&proof.sourcePages.includes(page)&&
         c.climb.drawings.some(d=>d.photoId===prepared.id&&d.photoSha256===backgroundSha256)&&
         c.sources.some(s=>(s.guide??s.title)===p.guide&&s.sourceId===p.sourceId),'Wrong source or tracing')
       assert(Array.isArray(points)&&points.length>=2&&points.length<=4096&&points.every(point)&&
@@ -1795,7 +1852,7 @@ export function revise(graph,p,core,histories=new Map()){
   if(spatialSubject(p.plan.subject))return geographyAmendment(graph,p,core,histories)
   if(p.plan.subject==='webGallery')return webGallery(graph,p,core)
   if(p.plan.subject==='routeHistory')return historicalRoutes(graph,p,core,histories)
-  if(p.plan.subject==='topoRevision')return topoRevision(graph,p,core)
+  if(p.plan.subject==='topoRevision')return topoRevision(graph,p,core,histories)
   if(p.plan.subject==='placeAccess')return placeAccess(graph,p,core,histories)
   if(p.plan.subject==='editorialReview')return resolveReviews(graph,p,core,histories)
   if(p.plan.subject==='placeTree'){
@@ -1841,7 +1898,7 @@ export function revise(graph,p,core,histories=new Map()){
       if(field==='guideGallery'){
         available(state)
         assert.equal(a.finding,sha(JSON.stringify(sorted([item.assessment,value]))))
-        patch={media:galleryMedia(graph,p,r,value)}
+        patch={media:galleryMedia(graph,p,r,value,histories)}
       }else if(field==='access'){
         assert(p.plan.subject==='access'&&r.kind==='SECTOR'&&!r.description.trim())
         assert(!r.container?.access?.approachIds?.length)
@@ -2106,6 +2163,13 @@ async function run(){
       }
     }
     const reviewing=p.plan.subject==='editorialReview'
+    if(p.plan.subject==='topoRevision'||(p.edits[0].field==='guideGallery'&&p.edits[0].value.direct)){
+      const owner=graph.get(p.plan.actions[0].recordId)?.record
+      const v=p.edits[0].value
+      const members=owner?.media.find(m=>m.id===(v.legacyId??v.sheetId))?.publication?.expectedClimbIds
+      assert(members?.length&&members.length<=128,'No bounded current publication')
+      for(const row of (await query(panelDeliverySQL,[p.sourceId,members])).rows)histories.set(row.id,row)
+    }
     const evidence=reviewing?evidenceMap((await query(reviewSQL,[ids])).rows):histories
     const model=p.plan.subject==='topoRevision'?await import('../dist/climbing/published-media.js'):core
     const changes=revise(graph,p,model,evidence)

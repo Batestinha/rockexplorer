@@ -143,6 +143,7 @@ export const GuidePlacement=panelPoint.extend({
 const galleryAsset=z.object({assetId:z.string(),sha256:z.string().regex(/^[a-f0-9]{64}$/u),
   width:pixel.positive(),height:pixel.positive(),byteSize:pixel.positive()});
 const galleryDecision=z.object({
+  direct:z.object({basis:z.string().regex(/^[a-f0-9]{64}$/u)}).optional(),
   sheetId:z.string(),imageSha256:z.string(),revisionId:z.string(),backgroundSha256:z.string(),
   frames:z.array(z.object({clean:galleryAsset,original:galleryAsset,lines:z.array(z.object({
     climbId:z.string(),label:z.string().min(1),revision:pixel,points:z.array(panelPoint).min(2).max(4096),
@@ -159,11 +160,30 @@ export function guideLayers(item:ClimbingRecord,media:ClimbingRecord['media'],re
   const photos=new Set(media.filter(m=>m.kind==='PHOTO'&&m.status==='READY'&&!m.documentaryPhoto).map(m=>m.sha256));
   return media.flatMap(m=>{
     const p=m.publication;
-    if(!p||!m.preparation||m.preparation.outputSha256!==p.photoSha256||
-      m.preparation.verificationId!==p.preparationEvidenceId)return [];
+    if(!p)return [];
+    const prepared=m.preparation&&m.preparation.outputSha256===p.photoSha256&&
+      m.preparation.verificationId===p.preparationEvidenceId;
+    const holder=item.climb?records.get(item.parentId??''):item;
+    // A native upload remains an upload. Only the exact signed frame can
+    // supply replacement pixels and geometry. Never infer cleanup for it.
+    const direct=decisions.flatMap(raw=>{
+      const parsed=galleryDecision.safeParse(raw);
+      if(!parsed.success||!parsed.data.direct||!holder)return [];
+      const g=parsed.data;
+      return g.sheetId===m.id&&g.revisionId===p.revisionId&&g.imageSha256===p.imageSha256&&
+        g.backgroundSha256===p.photoSha256&&g.frames.length===1&&holder.media.some(v=>v.id===m.id&&
+          v.provider==='ROCKDEV'&&v.status==='READY'&&v.sha256===p.imageSha256&&v.versionId===p.revisionId)
+        ?[g]:[];
+    });
+    if(!prepared&&direct.length!==1)return [];
+    const frame=direct.length===1?direct[0]!.frames[0]:undefined;
     const lines=p.routes.flatMap(({climbId})=>{
       const r=records.get(climbId);
       if(!r?.printedLabel||fieldVerification(r,'printedLabel')||fieldVerification(r,'climb','drawings'))return [];
+      if(frame){
+        const line=frame.lines.find(l=>l.climbId===climbId);
+        return line?[{climbId,label:r.printedLabel,points:line.points}]:[];
+      }
       const paths=r.climb?.drawings.filter(d=>d.photoSha256===p.photoSha256);
       if(paths?.length!==1)return [];
       return [{climbId,label:r.printedLabel,points:paths[0]!.points}];
@@ -178,13 +198,13 @@ export function guideLayers(item:ClimbingRecord,media:ClimbingRecord['media'],re
          old.photoSha256!==p.photoSha256&&photos.has(old.photoSha256)&&old.expectedClimbIds.every(id=>p.expectedClimbIds.includes(id)))
         crops.set(old.imageSha256,old.photoSha256);
     }
-    const holder=item.climb?records.get(item.parentId??''):item;
     const matches=(a:z.infer<typeof galleryAsset>)=>media.some(v=>v.provider==='CATALOG'&&v.kind==='PHOTO'&&
       v.status==='READY'&&v.id==='guide-frame:'+a.sha256&&v.sha256===a.sha256&&v.assetId===a.assetId&&
       v.byteSize===a.byteSize&&!v.documentaryPhoto&&!v.publication);
     const frames=decisions.flatMap(raw=>{
       const parsed=galleryDecision.safeParse(raw);if(!parsed.success||!holder)return [];
       const g=parsed.data;
+      if(Boolean(g.direct)!==Boolean(frame))return [];
       if(g.sheetId!==m.id||g.revisionId!==p.revisionId||g.imageSha256!==p.imageSha256||
         g.backgroundSha256!==p.photoSha256)return [];
       const local=p.routes.filter(r=>records.get(r.climbId)?.parentId===holder.id);
@@ -206,6 +226,7 @@ export function guideLayers(item:ClimbingRecord,media:ClimbingRecord['media'],re
           size:[f.clean.width,f.clean.height] as [number,number],lines};
       });
     });
+    if(frame&&(!frames.length||lines.length!==p.routes.length||frame.lines.length!==lines.length))return [];
     const reviewed=decisions.flatMap(raw=>{
       const parsed=panelDecision.safeParse(raw);if(!parsed.success)return [];
       const {legacyId,sheetId,panel,lines:order}=parsed.data;
@@ -220,7 +241,7 @@ export function guideLayers(item:ClimbingRecord,media:ClimbingRecord['media'],re
       return [{box:panel.box,imageSize:panel.imageSize,legacy:panel.legacySha256,order:order.map(l=>l.climbId),
         ...(Object.keys(placements).length?{placements}:{})}];
     });
-    return [{...(frames.length?{frames}:{}),...(reviewed.length?{reviewed}:{}),imageSha256:p.imageSha256,revisionId:p.revisionId,photoSha256:p.photoSha256,lines,
+    return [{...(frame?{direct:true}:{}),...(frames.length?{frames}:{}),...(reviewed.length?{reviewed}:{}),imageSha256:p.imageSha256,revisionId:p.revisionId,photoSha256:p.photoSha256,lines,
       ...(crops.size?{cropSources:Object.fromEntries(crops)}:{})}];
   });
 }

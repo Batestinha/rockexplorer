@@ -90,7 +90,7 @@ for(const [reason,alter] of Object.entries({
 }))test('refuse '+reason,()=>{const f=fixture();alter(f);assert.throws(f.project)})
 
 function gallery(){
-  const {graph,p,value:panel}=fixture()
+  const {graph,p,value:panel}=fixture(),origins=new Map()
   function input(key){
     const sha256=hash(key)
     const assetId=sha256.slice(0,32).replace(/^(........)(....).(...).(...)(............)$/,'$1-$2-5$3-a$4-$5')
@@ -106,9 +106,9 @@ function gallery(){
     const assessment=hash('decision'),finding=hash([assessment,value])
     p.plan.actions=[{recordId:'h',revision:4,decision:'correct',finding}]
     p.edits=[{field:'guideGallery',value,assessment,finding}]
-    return revise(graph,p,{editRecord:(state,{patch})=>({...state,record:{...state.record,...patch,revision:5}})})
+    return revise(graph,p,{editRecord:(state,{patch})=>({...state,record:{...state.record,...patch,revision:5}})},origins)
   }
-  return {graph,value,frame,project}
+  return {graph,value,frame,project,p,origins}
 }
 
 test('signed frame geometry and both assets reach the holder and each member together',()=>{
@@ -150,4 +150,55 @@ test('one exposure can retain an independently checked original for each line',(
   assert.equal(layer('b').frames,undefined)
   frame.lines[1].original=frame.clean
   assert.throws(project)
+})
+
+function direct(){
+  const f=gallery(),{graph,p,origins,value}=f
+  const holder=graph.get('h').record
+  graph.get('s').record.media=[]
+  const [photo,render]=holder.media
+  photo.imageView={id:'old',role:'ORIGINAL',originalSha256:photo.sha256}
+  render.imageView={...photo.imageView,role:'PROCESSED',processing:'READY'}
+  for(const id of ['a','b']){
+    const {record,contributions}=graph.get(id)
+    delete contributions[0].fields.climb.omissions
+    origins.set(id,{document:record.media[0].preparation.sourceDocumentId,digest:p.original,delivery:hash(id)})
+  }
+  const v=inspectTopo(graph,p,'h',4,'legacy',null,media,origins)
+  Object.assign(value,{sheetId:'legacy',imageSha256:render.sha256,revisionId:'legacy',backgroundSha256:photo.sha256,
+    direct:{basis:v.basis,sourceBox:[.12,.15,.86,.75]}})
+  return f
+}
+test('direct frame preserves unprepared publication and full source coordinates',()=>{
+  const {graph,value,frame,project}=direct(),before=structuredClone(graph)
+  const changes=project(),records=new Map([...graph,...changes].map(([id,s])=>[id,s.record]))
+  assert.deepEqual(graph,before)
+  assert.deepEqual(records.get('h').media.slice(0,2),before.get('h').record.media)
+  media.publicationIndex(records,new Map([['old',hash('old')]]))
+  const layer=id=>media.guideLayers(records.get(id),media.mediaForRecord(records.get(id),records),records,[value])[0]
+  for(const id of ['h','a','b']){
+    assert.equal(layer(id).direct,true)
+    assert.deepEqual(layer(id).frames[0].lines,frame.lines)
+  }
+  records.get('b').revision++
+  assert.equal(layer('a'),undefined)
+})
+for(const [reason,alter] of Object.entries({
+  delivery:f=>f.origins.delete('a'),digest:f=>f.origins.get('b').digest=hash('other'),
+  geometry:f=>f.graph.get('b').record.climb.drawings[0].points[0].x=.52,
+  source:f=>f.graph.get('b').contributions[0].withdrawn=true,hold:f=>f.graph.get('s').pendingUpdate={},
+  bounds:f=>f.value.direct.sourceBox[0]=1,dimensions:f=>f.frame.clean.height++,
+  page:f=>f.frame.page++,label:f=>f.frame.lines[0].label='wrong',basis:f=>f.value.direct.basis=hash('other')
+}))test('direct frame refuses '+reason,()=>{const f=direct();alter(f);assert.throws(f.project)})
+test('completed sheet needs matching delivery witnesses when no omissions remain',()=>{
+  const {graph,p}=fixture(),origins=new Map()
+  for(const id of ['a','b']){
+    const {record,contributions}=graph.get(id)
+    delete contributions[0].fields.climb.omissions
+    origins.set(id,{document:record.media[0].preparation.sourceDocumentId,digest:p.original,delivery:hash(id)})
+  }
+  const inspect=()=>inspectTopo(graph,p,'h',4,'legacy','sheet',media,origins)
+  assert.deepEqual(inspect().deliveries,[hash('a'),hash('b')])
+  origins.delete('b')
+  assert.throws(inspect,/Missing current delivery/)
 })
