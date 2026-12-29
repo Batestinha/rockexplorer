@@ -42,3 +42,19 @@ Use **rock create** with the existing reviewed guide index v1 envelope and atlas
 members lists the children's evidence hashes in draft order followed by any existing child witnesses in their order. evidence is SHA256 of canonical members. A witness in draft.existingChildren is `{id,revision,kind,rock,sector,name,label,book,sha256,page,evidence,beforeEvidence}`. Use the current owner revision and an active guide_index claim hash as beforeEvidence. The page starts with the first 16 file hash characters and a hyphen. Revised direct sector children can witness a parent. CREATE leaves existing records untouched and requires at least one actual new climb in the grant. After confirming CREATE, move existing children together via hierarchy AMEND.
 
 On interruption use **rock receipt DELIVERY_SHA256** and compare the current owner revisions. Never resubmit an uncertain outcome. Stop on a hold.
+
+## Inspect protective history and restore a retired sector
+
+Use the read-only **rock preview** inspect form above. Each status row includes protectionEvents, ordered transitions for stage and presentation corrections, completion, review and draft in the last 128 revisions. Each event has revision, field, origin, receipt and operation. Origin names known services or uses OTHER_SERVICE, USER or UNKNOWN. Missing predecessors cannot establish attribution. The receipt is a service request SHA256 when available. No user identity is returned. Absence of an event does not prove absence of a hold. Check the current flags. An old cached receipt will retain its old schema. Inspect a fresh subset of current identities if necessary.
+
+Use one hierarchy AMEND as above. Reference the archived sector as sectorId with its current context and no destination. Include the sector itself as an action with this value (both references equal context.area).
+
+```json
+{"mode":"restore","from":{"id":"<area UUID>","revision":7},"to":{"id":"<area UUID>","revision":7},"name":"<exact retained name>","stage":"<verified previous stage>","retirement":"<stage receipt SHA256>"}
+```
+
+Only a verified retire-guide-remnants retired-source withdrawal of a public legacy sector qualifies. Use the supported stage from before the withdrawal. The owner checks the exact mutation, both snapshots, the uninterrupted history and the current head. Only a proven subsequent removal of the obsolete legacy derivation is permitted. The stage-only claim preserves access, location uncertainty, original sources, media and unrelated corrections. It grants no access or location approval.
+
+* Include each chosen archived formation and climb as a separate restore action using the rules above. Use before revisions throughout. Leave other archived formations out. No moves or label changes in this packet.
+* Account for every climb projecting the sector. For a dependent remaining archived, supply `{"mode":"refresh","target":{"id":"<sector UUID>","revision":7}}` with the sector before revision. This retains completion markers and presentation corrections. Include any other required dependency events. A missing, extra or non-revision-only refresh fails the transaction.
+* For a restored climb only a matching collective retirement receipt and its exact completion marker can release that marker. A verified revision-only event from retiring the parent does not disqualify the climb. Independent holds, pending corrections, unknown withdrawals and human archives remain protected. Compare all preview rows and the exact affected IDs before using **rock publish**. Reread the sector, all descendants and original galleries after a confirmed receipt.

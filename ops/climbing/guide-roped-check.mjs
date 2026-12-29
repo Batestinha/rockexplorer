@@ -306,7 +306,7 @@ assert.equal(archived.record.stage,'ARCHIVED')
 const retirement='2e0c20a4-2dc0-4075-a4fd-e1c18a21ca86'
 function history(old,fresh){
   return [old,fresh].map(({record:r,contributions:[c]})=>({key:c.key,revision:r.revision,kind:r.kind,
-    parent:r.parentId,stage:r.stage,name:r.name,count:1,withdrawn:c.withdrawn,mutation:retirement,
+    parent:r.parentId,stage:r.stage,name:r.name,count:1,withdrawn:c.withdrawn,mutation:retirement,collective:true,
     actor:'service:rockexplorer:retire-unverified-imports',operation:'SOURCE_WITHDRAWAL',human:false,hold:false,completion:c.withdrawn?fresh.pendingCompletion?.requestId:null}))
 }
 const histories=new Map([[cliff,history(originalRock,archived)]])

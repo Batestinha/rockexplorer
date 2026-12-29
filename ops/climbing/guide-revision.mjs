@@ -188,6 +188,112 @@ function climbFacts(graph,p,a,item,core){
   return next
 }
 
+// Match the exact sector transition, not just an actor string or today's
+// correction. The raw before/after states stay inside the private projector.
+export const sectorProofSQL=`WITH events AS (
+ SELECT c.*,lag(state) OVER w prior,lag(revision) OVER w previous
+ FROM unnest($1::text[]) ids(id) CROSS JOIN LATERAL
+ (SELECT record_id,revision,actor,operation,decision_id,mutation_id,state FROM climbing.changes
+  WHERE record_id=ids.id ORDER BY revision DESC LIMIT 128) c
+ WINDOW w AS (PARTITION BY record_id ORDER BY revision)
+)
+SELECT h.record_id,h.revision::integer,
+ CASE WHEN h.actor='service:rockexplorer:retire-guide-remnants'
+  AND h.operation='SOURCE_WITHDRAWAL' AND h.decision_id ~ '^guide-remnants:[a-f0-9]{64}$'
+  AND m.request->>'operation'='RETIRE_GUIDE_REMNANTS'
+  AND m.request#>>'{plan,contract}'='rockexplorer.retire-guide-remnants.v1'
+  AND m.response->>'mutationId'=h.mutation_id::text AND m.response->>'hash'=m.request_sha256
+  AND m.response->'records' ? h.record_id AND h.previous=h.revision-1
+  AND m.request->'plan'->'items'->h.record_id=jsonb_build_object(
+   'kind','SECTOR','reason','retired-source','rev',h.previous,'parent',h.state#>>'{record,parentId}','name',h.state#>>'{record,name}')
+  THEN jsonb_build_object('receipt',m.request_sha256,'before',m.request->'before'->>h.record_id,
+   'after',m.request->'after'->>h.record_id,'prior',h.prior,'archived',h.state) END proof,
+ h.actor='service:rockexplorer:obsolete-records' AND h.operation='SOURCE_WITHDRAWAL'
+  AND h.decision_id='rockexplorer.obsolete-records.v1' AND m.request->>'operation'='OBSOLETE_RECORDS'
+  AND m.response->>'mutationId'=h.mutation_id::text AND m.request->'records' ? h.record_id
+  AND m.response->'entries' @> jsonb_build_array(jsonb_build_object('id',h.record_id,'kind','SECTOR','change','CLEARED'))
+  AND h.prior#>>'{derivations,obsolete,reason}'='LEGACY_PIPELINE'
+  AND h.state#>'{derivations,obsolete}' IS NULL
+  AND (h.state #- '{record,revision}')=(h.prior #- '{record,revision}' #- '{derivations,obsolete}') cleared,
+ h.state=r.state current_head
+FROM events h JOIN climbing.records r ON r.id=h.record_id
+LEFT JOIN climbing.mutations m ON m.actor=h.actor AND m.mutation_id=h.mutation_id
+ AND h.operation='SOURCE_WITHDRAWAL'
+WHERE h.state#>>'{record,kind}'='SECTOR' AND h.state#>>'{record,stage}'='ARCHIVED'
+ORDER BY h.record_id,h.revision`
+
+// A separate PUBLIC projection. Never return private state, principal IDs,
+// request payloads or decisions. A missing predecessor is not attribution.
+export const protectionSQL=`WITH events AS (
+ SELECT c.*,lag(c.state) OVER w prior,lag(c.revision) OVER w previous,r.revision head
+ FROM climbing.records r CROSS JOIN LATERAL
+ (SELECT record_id,revision,actor,operation,decision_id,mutation_id,state FROM climbing.changes
+  WHERE record_id=r.id AND revision<=r.revision ORDER BY revision DESC LIMIT 129) c
+ WHERE r.id=ANY($1::text[]) AND r.state#>>'{record,visibility}'='PUBLIC'
+ WINDOW w AS (PARTITION BY c.record_id ORDER BY c.revision)
+)
+SELECT h.record_id,h.head::integer,h.revision::integer,field,
+ CASE WHEN previous IS DISTINCT FROM h.revision-1 THEN 'UNKNOWN'
+ WHEN h.actor IN ('service:rockexplorer:retire-guide-remnants','service:rockexplorer:retire-unverified-imports',
+ 'service:rockexplorer:obsolete-records','service:rockexplorer:source-integrity-repair','service:rockingest',
+ 'service:media:ROCKDEV','service:media:CATALOG') THEN h.actor
+ WHEN h.actor LIKE 'service:%' THEN 'OTHER_SERVICE'
+ WHEN h.actor ~ '^(user:)?[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$' THEN 'USER'
+ ELSE 'UNKNOWN' END origin,
+ CASE WHEN previous=h.revision-1 AND h.actor LIKE 'service:%' AND m.response->>'mutationId'=h.mutation_id::text
+ AND m.request_sha256 ~ '^[a-f0-9]{64}$' THEN m.request_sha256 END receipt,
+ CASE WHEN previous=h.revision-1 THEN h.operation END operation
+FROM events h CROSS JOIN LATERAL (VALUES
+ ('stage',state#>'{corrections,stage}',prior#>'{corrections,stage}'),
+ ('presentation',state#>'{corrections,presentation}',prior#>'{corrections,presentation}'),
+ ('completion',state->'pendingCompletion',prior->'pendingCompletion'),
+ ('review',state->'reviewHold',prior->'reviewHold'),
+ ('draft',state->'pendingCorrections',prior->'pendingCorrections')) flags(field,val,old)
+LEFT JOIN climbing.mutations m ON m.actor=h.actor AND m.mutation_id=h.mutation_id
+WHERE val IS DISTINCT FROM old AND h.revision>head-128
+ORDER BY h.record_id,h.revision,field`
+
+function restoreSector(state,p,value,assessment,history,core){
+  const r=state.record,first=history[0],proof=first?.proof
+  assert(proof&&hex(value.retirement)&&proof.receipt===value.retirement&&history.at(-1).current_head&&
+    history.at(-1).revision===r.revision,'Missing sector retirement receipt or stale head')
+  assert(history.slice(1).every((e,i)=>e.cleared===true&&e.revision===first.revision+i+1),
+    'Intervening sector decision')
+  const {prior,archived}=proof
+  assert(sha(core.canonicalValue(prior))===proof.before&&sha(core.canonicalValue(archived))===proof.after,
+    'Sector retirement snapshots differ')
+  assert(prior.record.id===r.id&&prior.record.kind==='SECTOR'&&prior.record.revision===first.revision-1&&
+    prior.record.visibility==='PUBLIC'&&prior.record.stage===value.stage&&prior.record.name===value.name&&
+    ['DEVELOPMENT_STARTED','DEVELOPMENT_ADVANCED'].includes(value.stage)&&!Object.hasOwn(prior.corrections,'stage')&&
+    !prior.pendingCompletion&&!prior.beforeArchiveStage&&!prior.derivations?.stage&&!state.derivations?.obsolete,
+    'Protected sector lifecycle')
+  const {obsolete,...active}=prior.record
+  if(obsolete||prior.derivations?.obsolete){
+    assert(obsolete?.reason==='LEGACY_PIPELINE'&&history.length===2&&
+      core.canonicalValue(obsolete)===core.canonicalValue(prior.derivations?.obsolete),'Unverified legacy clearance')
+  }
+  assert(core.canonicalValue(archived)===core.canonicalValue({...prior,record:{...active,stage:'ARCHIVED',revision:first.revision},
+    corrections:{...prior.corrections,stage:'ARCHIVED'}}),'Retirement changed other state')
+  assert(state.corrections.stage==='ARCHIVED'&&!state.pendingCompletion&&!state.beforeArchiveStage&&
+    !state.routeHistory&&!state.derivations?.stage&&!state.corrections.sources&&
+    state.contributions.length===1&&!state.contributions[0].withdrawn&&
+    state.contributions[0].key.startsWith('climbing_ingest:')&&!state.contributions[0].markedReview&&
+    !state.contributions[0].unverified?.length&&!r.review&&!r.verification&&!r.sourceResolution?.unresolved.length,
+    'Unresolved or protected sector')
+  const {stage,...corrections}=state.corrections
+  const fields={kind:r.kind,name:r.name,parentId:r.parentId,visibility:'PUBLIC',stage:value.stage,generated:false,
+    spatial:{point:null,footprint:null,precision:'UNKNOWN',horizontalUncertaintyMetres:null,evidenceIds:[]},
+    sectorId:null,sectorIds:[],parkingId:null,segmentIds:[],line:null,media:[],characteristics:[],establishment:[],
+    description:'',grade:null,sources:[{kind:'file',guide:p.guide,title:p.guide,sourceId:p.sourceId,subjectId:r.id,url:null}]}
+  const claim={fields,key:'guide_index:'+r.id,revision:1,claimIds:[assessment,p.original],withdrawn:false,
+    assertedFields:['stage']}
+  const next=core.contribute({...state,corrections},claim)
+  const sources=[...r.sources,...fields.sources.filter(s=>!r.sources.some(t=>t.sourceId===s.sourceId&&t.subjectId===s.subjectId))]
+  assert(core.canonicalValue(next)===core.canonicalValue({...state,corrections,contributions:[...state.contributions,claim],
+    record:{...r,stage:value.stage,revision:r.revision+1,sources}}),'Sector restoration would change other fields')
+  return next
+}
+
 const retirement='2e0c20a4-2dc0-4075-a4fd-e1c18a21ca86'
 const physical=r=>['BOULDER','CLIFF'].includes(r.kind)
 const normalize=s=>s.normalize('NFKC').trim().toLowerCase().replace(/[’′]/gu,"'")
@@ -196,6 +302,24 @@ const normalize=s=>s.normalize('NFKC').trim().toLowerCase().replace(/[’′]/gu
 // bump a dependent without editing it. Verify the writer, receipt and full
 // state equality apart from revision before treating that event as inert.
 export const withdrawalSQL=`SELECT h.record_id,h.revision::integer,h.actor,h.operation,h.mutation_id AS mutation,
+ CASE WHEN h.actor='service:rockexplorer:retire-guide-remnants' AND h.operation='SOURCE_WITHDRAWAL'
+   AND h.decision_id ~ '^guide-remnants:[a-f0-9]{64}$'
+   AND EXISTS (SELECT 1 FROM climbing.mutations m WHERE m.actor=h.actor AND m.mutation_id=h.mutation_id
+    AND m.request->>'operation'='RETIRE_GUIDE_REMNANTS' AND m.request#>>'{plan,contract}'='rockexplorer.retire-guide-remnants.v1'
+    AND m.response->>'mutationId'=h.mutation_id::text AND m.response->>'hash'=m.request_sha256
+    AND m.response->'records' ? (s#>>'{record,climb,sectorId}') AND NOT m.response->'records' ? h.record_id
+    AND m.request->'plan'->'items'->(s#>>'{record,climb,sectorId}')->>'reason'='retired-source') THEN
+   (s #- '{record,revision}')=(lag(s) OVER (PARTITION BY h.record_id ORDER BY h.revision) #- '{record,revision}')
+   ELSE false END AS branch_refresh,
+ CASE WHEN h.actor='service:rockexplorer:retire-unverified-imports' AND h.operation='SOURCE_WITHDRAWAL'
+   AND h.decision_id='user:complete-climbs-only-20261118' THEN EXISTS (
+    SELECT 1 FROM climbing.mutations m WHERE m.actor=h.actor AND m.mutation_id=h.mutation_id
+    AND m.request->>'operation'='RETIRE_UNVERIFIED_IMPORTS' AND m.response->>'mutationId'=h.mutation_id::text
+    AND m.response->>'applied'='true' AND m.response->>'planSha256'=m.request->>'planSha256'
+    AND NOT coalesce(m.response->'protectedHumanEdited' ? h.record_id,true)
+    AND m.response->'entries' @> jsonb_build_array(jsonb_build_object('id',h.record_id,'kind',s#>>'{record,kind}',
+       'category',CASE WHEN s ? 'pendingCompletion' THEN 'climbsHeld' ELSE 'containersReleased' END)))
+    ELSE false END AS collective,
  CASE WHEN h.operation='EDIT' AND (h.actor='service:rockingest' OR
    (h.actor='service:rockexplorer:outline-reconciler' AND h.decision_id='outline-reconciler:v1'
     AND EXISTS (SELECT 1 FROM climbing.mutations m WHERE m.actor=h.actor AND m.mutation_id=h.mutation_id
@@ -225,7 +349,7 @@ export function checkWithdrawal(state,history){
   assert(before&&after&&history.at(-1).revision===r.revision,'Missing archive transition')
   if(state.pendingCompletion)assert(state.pendingCompletion.requestId===retirement,'Separate completion hold')
   const bulk=after.actor==='service:rockexplorer:retire-unverified-imports'&&
-    after.operation==='SOURCE_WITHDRAWAL'&&after.mutation===retirement
+    after.operation==='SOURCE_WITHDRAWAL'&&after.mutation===retirement&&after.collective===true
   assert(bulk||after.actor===actor&&after.operation==='CONTRIBUTE','Not a machine source withdrawal')
   assert(before.hold===false&&before.human===false&&!before.completion&&before.count===1&&before.withdrawn===false&&
     before.key?.startsWith('climbing_ingest:')&&before.key===state.contributions[0].key,'Unproven legacy identity')
@@ -233,7 +357,7 @@ export function checkWithdrawal(state,history){
     assert(h.revision===before.revision+offset+1&&h.count===1&&h.withdrawn&&h.key===before.key&&
       h.kind===r.kind&&h.parent===r.parentId&&h.name===r.name&&h.human===false&&h.hold===false&&
       (h.completion??null)===(state.pendingCompletion?.requestId??null),'Archive history changed')
-    if(offset)assert(h.unchanged===true&&h.operation==='EDIT'&&
+    if(offset)assert(h.branch_refresh===true&&bulk||h.unchanged===true&&h.operation==='EDIT'&&
       [actor,'service:rockexplorer:outline-reconciler'].includes(h.actor)||
       h.actor==='service:rockexplorer:public-records'&&h.operation==='EDIT'||
       h.actor?.startsWith('service:media:')&&h.operation==='MEDIA','Intervening archive decision')
@@ -252,10 +376,10 @@ function referenced(graph,ref){
   return r
 }
 
-function ancestry(graph,id,context){
+function ancestry(graph,id,context,restoring=false){
   const {revision,area,region}=context
   const sector=referenced(graph,{id,revision}),a=referenced(graph,area),b=referenced(graph,region)
-  for(const r of [sector,a,b])available(graph.get(r.id))
+  for(const r of restoring?[a,b]:[sector,a,b])available(graph.get(r.id))
   assert(sector.kind==='SECTOR'&&sector.parentId===a.id&&a.kind==='AREA'&&a.parentId===b.id&&
     b.kind==='REGION'&&!b.parentId,'Disconnected sector ancestry')
   return {sectorId:id,areaId:a.id,regionId:b.id}
@@ -320,7 +444,9 @@ export function hierarchy(graph,p,core,histories){
   assert(p.operation==='AMEND'&&p.plan.subject==='hierarchy'&&context,'Use a dedicated hierarchy packet')
   const {revision,area,region,destination}=context
   assert.deepEqual(context,{revision,area,region,...(destination?{destination}:{})})
-  const origin=ancestry(graph,sectorId,context)
+  const restoring=actions.some((a,i)=>a.recordId===sectorId&&p.edits[i].value.mode==='restore')
+  if(restoring)assert(!destination,'Restore a sector in place')
+  const origin=ancestry(graph,sectorId,context,restoring)
   const target=destination?ancestry(graph,destination.sectorId,destination):origin
   const changed=new Map(),restored=new Set(),labelsOnly=new Set()
   const entries=actions.map((a,i)=>{
@@ -335,11 +461,20 @@ export function hierarchy(graph,p,core,histories){
     assert(a.decision==='correct'&&hex(assessment)&&a.finding===sha(JSON.stringify(sorted([assessment,value]))),
       'Unbound hierarchy assessment')
     const {mode,from,to,name,stage,listing,label}=value
+    if(restoring)assert(mode==='restore'||mode==='refresh','Restore or refresh only in a retired sector')
+    if(r.kind==='SECTOR'){
+      assert(restoring&&r.id===sectorId&&r.stage==='ARCHIVED'&&mode==='restore'&&value.name===r.name,
+        'Expected the named retired origin sector')
+      assert.deepEqual(value,{mode,from:area,to:area,name,stage,retirement:value.retirement})
+      restored.add(r.id)
+      return {state,r,value,assessment}
+    }
     if(mode==='refresh'){
       assert.deepEqual(value,{mode,target:value.target})
       const dependency=referenced(graph,value.target)
       assert([sectorId,target.sectorId].includes(r.climb?.sectorId??r.parentId)&&
-        (r.climb?.rockId===dependency.id||r.climb?.routeId===dependency.id||
+        ((restoring&&r.stage==='ARCHIVED'&&r.climb?.sectorId===dependency.id&&dependency.id===sectorId)||
+          r.climb?.rockId===dependency.id||r.climb?.routeId===dependency.id||
           r.media.some(m=>m.problemIds?.includes(dependency.id))),'Unrelated projection dependency')
       return {state,r,value,dependency}
     }
@@ -363,6 +498,10 @@ export function hierarchy(graph,p,core,histories){
     if(value.mode==='refresh'){
       assert(restored.has(dependency.id),'Refresh requires a restored dependency')
       changed.set(r.id,{...state,record:{...r,revision:r.revision+1}})
+      continue
+    }
+    if(r.kind==='SECTOR'){
+      changed.set(r.id,restoreSector(state,p,value,assessment,histories.get(r.id)??[],core))
       continue
     }
     if(physical(r)){
@@ -431,12 +570,15 @@ export function hierarchy(graph,p,core,histories){
     byParent.set(r.parentId,siblings)
   }
   for(const {record:r} of projected.values()){
+    if(restoring&&r.climb?.sectorId===sectorId)
+      assert(changed.has(r.id),'Missing sector projection event, inspect the complete dependency list')
     if(r.stage==='ARCHIVED')continue
     if(restored.has(r.parentId))assert(changed.has(r.id),'Unreviewed child of restored formation '+r.id)
     if(r.kind==='PITCH'&&placementChanged(r.climb?.routeId))assert(placementChanged(r.id),'Include all owned pitches '+r.id)
     if(placementChanged(r.id)&&r.kind==='PITCH')assert(placementChanged(r.climb.routeId),'Include owning route')
     for(const t of byParent.get(r.parentId)??[]){
       if(t.id===r.id)continue
+      if(t.kind==='SECTOR'&&r.kind==='SECTOR')assert(normalize(t.name)!==normalize(r.name),'Duplicate active sector')
       if(physical(t)&&physical(r))assert(normalize(t.name)!==normalize(r.name),'Duplicate active formation')
       if(restored.has(t.id)&&t.climb&&r.climb&&t.name?.trim()&&r.name?.trim()&&t.kind===r.kind)
         assert(normalize(t.name)!==normalize(r.name),'Duplicate active listing at destination')
@@ -1530,6 +1672,10 @@ async function run(){
     const beforeAliases=repair?await aliases():[]
     if(repair){
       const withdrawn=p.plan.actions.flatMap((a,i)=>p.edits[i].value.mode==='restore'?[a.recordId]:[])
+      if(withdrawn.includes(p.plan.sectorId)){
+        histories.set(p.plan.sectorId,(await query(sectorProofSQL,[[p.plan.sectorId]])).rows)
+        withdrawn.splice(withdrawn.indexOf(p.plan.sectorId),1)
+      }
       if(withdrawn.length){
         const history=await query(withdrawalSQL,[withdrawn])
         for(const row of history.rows){
