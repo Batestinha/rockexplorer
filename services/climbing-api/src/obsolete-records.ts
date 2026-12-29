@@ -1,3 +1,4 @@
+import {durablePass} from './durable-pass.js';
 import {createHash} from 'node:crypto';
 import type {Pool} from 'pg';
 import {canonicalValue,resolveRecordState,type RecordState} from '../../../dist/climbing/record-state.js';
@@ -91,18 +92,15 @@ type Runner={obsoleteRecords(options:{apply:boolean}):Promise<ObsoleteRecordsPas
  * logged and retried on the next tick; it never stops the service or its start-up. */
 export function startObsoleteRecords(pool:Pool,store:Runner,options:{initialDelayMs?:number;intervalMs?:number;
   onPass?:(pass:ObsoleteRecordsPass)=>void;onError?:(error:unknown)=>void}={}){
-  let seen:string|null=null,timer:NodeJS.Timeout|undefined,stopped=false;
+  let seen:string|null=null;
   const onPass=options.onPass??(pass=>{if(pass.mutationId)console.log(JSON.stringify({event:'climbing-obsolete-records',mutationId:pass.mutationId,
     changes:pass.entries.reduce<Record<string,number>>((o,e)=>(o[e.change]=(o[e.change]??0)+1,o),{})}));});
   const onError=options.onError??(error=>console.error(JSON.stringify({event:'climbing-obsolete-records-retained-for-retry',
     reason:error instanceof Error?error.constructor.name+': '+error.message.slice(0,200):'unknown'})));
-  const tick=async()=>{
-    try{
-      const through=String((await pool.query('SELECT coalesce(max(sequence),0)::text value FROM climbing.changes')).rows[0].value);
-      if(through!==seen){const pass=await store.obsoleteRecords({apply:true});seen=pass.mutationId?null:pass.through;onPass(pass);}
-    }catch(error){onError(error);}
-    finally{if(!stopped)timer=setTimeout(()=>void tick(),options.intervalMs??600_000);}
-  };
-  timer=setTimeout(()=>void tick(),options.initialDelayMs??60_000);
-  return {stop(){stopped=true;if(timer)clearTimeout(timer);}};
+  const stop=durablePass('obsolete',async()=>{
+    const through=String((await pool.query('SELECT coalesce(max(sequence),0)::text value FROM climbing.changes')).rows[0].value);
+    if(through!==seen){const pass=await store.obsoleteRecords({apply:true});seen=pass.mutationId?null:pass.through;onPass(pass);}
+    return options.intervalMs??600_000;
+  },onError);
+  return {stop};
 }

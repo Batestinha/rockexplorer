@@ -128,7 +128,11 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
       await move(b3,-8.0005,40.001);
       for(let i=0;i<49;i++){await markOutlinesDirty(pool,randomUUID());await new Promise(resolve=>setTimeout(resolve,20));}
       const deadline=Date.now()+30_000;
-      while(await marks()>0&&Date.now()<deadline)await new Promise(resolve=>setTimeout(resolve,100));
+      while(await marks()>0&&Date.now()<deadline){
+        const result=await stop.run(randomUUID());
+        if(!('wait' in result))throw Error('Outline pass failed');
+        await new Promise(resolve=>setTimeout(resolve,result.wait));
+      }
       await new Promise(resolve=>setTimeout(resolve,1000));
     }finally{await stop();}
     expect(errors).toEqual([]);expect(await marks()).toBe(0);

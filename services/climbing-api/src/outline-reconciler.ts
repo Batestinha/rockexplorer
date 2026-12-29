@@ -1,3 +1,4 @@
+import {durablePass} from './durable-pass.js';
 import {randomUUID} from 'node:crypto';
 import type {Pool,PoolClient} from 'pg';
 import type {Visibility} from '../../../dist/climbing/model.js';
@@ -168,33 +169,25 @@ export function startOutlineReconciler(pool:Pool,options:{schedule?:OutlineSched
   const onPass=options.onPass??(pass=>{if(pass.outcome!=='idle')console.log(JSON.stringify({event:'climbing-outline-reconciled',...pass}));});
   const onError=options.onError??(error=>console.error(JSON.stringify({event:'climbing-outline-reconcile-retained-for-retry',
     reason:error instanceof Error?error.constructor.name+': '+error.message.slice(0,200):'unknown'})));
-  let stopped=false,timer:ReturnType<typeof setTimeout>|undefined,pending:Promise<void>|undefined,lastStart=-Infinity,failures=0;
+  let lastStart=-Infinity;
   let startup=true;const startedAt=performance.now();
-  const step=async()=>{
+  return durablePass('outlines',async()=>{
     let wait=schedule.pollMs;
-    try{
-      const state=(await pool.query<{seeded:boolean;marks:number;oldest_ms:number|null;newest_ms:number|null}>(`SELECT
-        EXISTS(SELECT 1 FROM climbing.outline_watermarks WHERE scope=$1) seeded,count(*)::int marks,
-        (extract(epoch FROM clock_timestamp()-min(marked_at))*1000)::float8 oldest_ms,
-        (extract(epoch FROM clock_timestamp()-max(marked_at))*1000)::float8 newest_ms FROM climbing.outline_dirty`,[scope])).rows[0]!;
-      const marked=outlinePassDue(schedule,{seeded:state.seeded,marks:state.marks,oldestMs:state.oldest_ms??0,newestMs:state.newest_ms??0},
-        performance.now()-lastStart);
-      const started=startup?schedule.debounceMs-(performance.now()-startedAt):null;
-      const due=marked===null?started:started===null?marked:Math.min(marked,started);
-      if(due!==null&&due<=0){
-        lastStart=performance.now();
-        const pass=await reconcileOutlines(pool,{scope:visibilities,force:startup});onPass(pass);
-        if(pass.outcome!=='busy')startup=false;
-        // Marks made during the pass are looked at again at once; the spacing decides when they run.
-        wait=pass.outcome==='busy'?schedule.pollMs:0;
-      }else if(due!==null)wait=due;
-      failures=0;
-    }catch(error){
-      // A pass that keeps failing is retried less and less often (one poll doubling to 10 min), never in a tight loop.
-      failures++;onError(error);wait=Math.min(600_000,schedule.pollMs*2**(failures-1));
-    }
-    if(!stopped){timer=setTimeout(()=>{pending=step();},Math.max(0,wait));timer.unref();}
-  };
-  pending=step();
-  return async()=>{stopped=true;if(timer)clearTimeout(timer);await pending;};
+    const state=(await pool.query<{seeded:boolean;marks:number;oldest_ms:number|null;newest_ms:number|null}>(`SELECT
+      EXISTS(SELECT 1 FROM climbing.outline_watermarks WHERE scope=$1) seeded,count(*)::int marks,
+      (extract(epoch FROM clock_timestamp()-min(marked_at))*1000)::float8 oldest_ms,
+      (extract(epoch FROM clock_timestamp()-max(marked_at))*1000)::float8 newest_ms FROM climbing.outline_dirty`,[scope])).rows[0]!;
+    const marked=outlinePassDue(schedule,{seeded:state.seeded,marks:state.marks,oldestMs:state.oldest_ms??0,newestMs:state.newest_ms??0},
+      performance.now()-lastStart);
+    const started=startup?schedule.debounceMs-(performance.now()-startedAt):null;
+    const due=marked===null?started:started===null?marked:Math.min(marked,started);
+    if(due!==null&&due<=0){
+      lastStart=performance.now();
+      const pass=await reconcileOutlines(pool,{scope:visibilities,force:startup});onPass(pass);
+      if(pass.outcome!=='busy')startup=false;
+      // Marks made during the pass are looked at again at once; the spacing decides when they run.
+      wait=pass.outcome==='busy'?schedule.pollMs:0;
+    }else if(due!==null)wait=due;
+    return wait;
+  },onError);
 }

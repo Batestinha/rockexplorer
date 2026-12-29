@@ -1,3 +1,4 @@
+import {durablePass} from './durable-pass.js';
 import {randomUUID} from 'node:crypto';
 import type {Pool} from 'pg';
 import {MediaChangesSchema,MediaSnapshotProofSchema,type MediaSnapshotContent} from '../../../dist/climbing/media.js';
@@ -84,12 +85,5 @@ export class MediaSynchronization{
   }
 }
 export function startMediaSynchronization(service:MediaSynchronization,onError:(error:unknown)=>void){
-  let stopped=false,timer:ReturnType<typeof setTimeout>|undefined,pending:Promise<void>|undefined;
-  // A provider that keeps failing is retried less and less often (5 s doubling to 5 min), not every 5 s for ever.
-  let failures=0;
-  const run=async()=>{let more=false;
-    try{more=await service.poll(()=>stopped);failures=0;}catch(error){failures++;onError(error);}
-    const wait=failures?Math.min(300_000,5000*2**(failures-1)):more?100:5000;
-    if(!stopped){timer=setTimeout(()=>{pending=run();},wait);timer.unref();}};
-  pending=run();return async()=>{stopped=true;if(timer)clearTimeout(timer);await pending;};
+  return durablePass('media',async signal=>await service.poll(()=>signal.aborted)?100:5000,onError);
 }

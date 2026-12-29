@@ -1,3 +1,4 @@
+import {durablePass} from './durable-pass.js';
 import type {Pool} from 'pg';
 import type {ClimbingStore} from './store.js';
 import type {ImportApproachNetwork} from './approach-network-client.js';
@@ -75,22 +76,17 @@ export function startApproachDerivations(pool:Pool,store:ClimbingStore,terrain:(
 function startWatermarkedPass<P>(pool:Pool,options:{scope:string;relevant:string;schedule:TerminalSchedule;run:()=>Promise<P>;
   onPass:(pass:P)=>void;onError:(error:unknown)=>void}){
   const {scope,relevant,schedule,onPass,onError}=options;
-  let stopped=false,timer:ReturnType<typeof setTimeout>|undefined,pending:Promise<void>|undefined,lastStart=-Infinity,failures=0;
-  const step=async()=>{
+  let lastStart=-Infinity;
+  return durablePass(scope===TERMINAL_SCOPE?'terminals':'derivations',async()=>{
     let wait=schedule.pollMs;
-    try{
-      const watermark=(await pool.query<{sequence:string}>('SELECT sequence::text FROM climbing.approach_terminal_watermarks WHERE scope=$1',[scope])).rows[0];
-      const state=watermark?(await pool.query<{changes:number;oldest_ms:number|null;newest_ms:number|null}>(`SELECT count(*)::int changes,
-        (extract(epoch FROM clock_timestamp()-min(c.created_at))*1000)::float8 oldest_ms,(extract(epoch FROM clock_timestamp()-max(c.created_at))*1000)::float8 newest_ms
-        FROM climbing.changes c WHERE ${relevant}`,[watermark.sequence])).rows[0]!:{changes:0,oldest_ms:0,newest_ms:0};
-      const due=terminalPassDue(schedule,{seeded:Boolean(watermark),changes:state.changes,oldestMs:state.oldest_ms??0,newestMs:state.newest_ms??0},
-        performance.now()-lastStart);
-      if(due!==null&&due<=0){lastStart=performance.now();onPass(await options.run());wait=0;}
-      else if(due!==null)wait=due;
-      failures=0;
-    }catch(error){failures++;onError(error);wait=Math.min(600_000,schedule.pollMs*2**(failures-1));}
-    if(!stopped){timer=setTimeout(()=>{pending=step();},Math.max(0,wait));timer.unref();}
-  };
-  pending=step();
-  return async()=>{stopped=true;if(timer)clearTimeout(timer);await pending;};
+    const watermark=(await pool.query<{sequence:string}>('SELECT sequence::text FROM climbing.approach_terminal_watermarks WHERE scope=$1',[scope])).rows[0];
+    const state=watermark?(await pool.query<{changes:number;oldest_ms:number|null;newest_ms:number|null}>(`SELECT count(*)::int changes,
+      (extract(epoch FROM clock_timestamp()-min(c.created_at))*1000)::float8 oldest_ms,(extract(epoch FROM clock_timestamp()-max(c.created_at))*1000)::float8 newest_ms
+      FROM climbing.changes c WHERE ${relevant}`,[watermark.sequence])).rows[0]!:{changes:0,oldest_ms:0,newest_ms:0};
+    const due=terminalPassDue(schedule,{seeded:Boolean(watermark),changes:state.changes,oldestMs:state.oldest_ms??0,newestMs:state.newest_ms??0},
+      performance.now()-lastStart);
+    if(due!==null&&due<=0){lastStart=performance.now();onPass(await options.run());wait=0;}
+    else if(due!==null)wait=due;
+    return wait;
+  },onError);
 }
