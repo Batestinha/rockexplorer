@@ -757,6 +757,54 @@ function topoRevision(graph,p,mediaCore){
   return new Map([[id,{...graph.get(id),record:{...holder,revision:revision+1}}]])
 }
 
+// Printed ink is evidence, never geometry. A single reviewed cliff and all
+// related route additions form one write set. Repeated routes accumulate the
+// ordered subsequence of panels on which they appear.
+function cliffPanels(graph,p,sector,cliff,value,pending){
+  assert(p.operation==='AMEND'&&p.plan.subject==='geography'&&p.plan.actions[0].recordId===cliff.id)
+  assert(p.edits.slice(1).every(e=>e.field==='markedPanel'),'Use one cliff and only its route links')
+  const {sectorRevision,panels}=value
+  assert.deepEqual(value,{sectorRevision,panels,estimate:null,remove:[]},'Only additive cliff plates are supported')
+  assert(sectorRevision===sector.revision&&available(graph.get(sector.id))===sector,'Stale sector')
+  assert(Array.isArray(panels)&&panels.length>0&&panels.length<=32,'Expected 1–32 ordered plates')
+  const cited=r=>r.sources.some(s=>s.guide===p.guide&&s.sourceId===p.sourceId)
+  assert(available(graph.get(cliff.id))===cliff&&cited(cliff),'Wrong cliff source')
+  const seen=new Set()
+  const additions=panels.map(panel=>{
+    const {hash,members,original}=panel
+    assert.deepEqual(panel,{hash,members,original})
+    assert(hex(hash)&&!seen.has(hash)&&!cliff.media.some(m=>m.sha256===hash),'Duplicate or existing cliff plate')
+    seen.add(hash)
+    assert(Array.isArray(members)&&members.length>0&&members.length<=64,'Expected 1–64 route bindings')
+    const {page,crop,receipt,assetId,byteSize}=original
+    assert.deepEqual(original,{page,crop,receipt,assetId,byteSize})
+    assert(hex(crop)&&hex(receipt)&&Number.isSafeInteger(page)&&page>0&&Number.isSafeInteger(byteSize)&&byteSize>0)
+    assert.equal(assetId,[hash.slice(0,8),hash.slice(8,12),'5'+hash.slice(13,16),
+      'a'+hash.slice(17,20),hash.slice(20,32)].join('-'),'Asset identity mismatch')
+    const ids=members.map(m=>m.id)
+    assert.equal(new Set(ids).size,ids.length,'Duplicate route on one plate')
+    const marks=new Set()
+    const image={id:'guide-plate:'+hash,assetId,kind:'PHOTO',provider:'CATALOG',status:'READY',
+      revision:1,problemIds:ids,sha256:hash,byteSize,mimeType:'image/jpeg',attribution:p.guide+' · PDF p. '+page}
+    for(const member of members){
+      const {id,revision,number}=member
+      assert.deepEqual(member,{id,revision,number})
+      const route=available(graph.get(id))
+      assert(uuid(id)&&route.id===id&&route.kind==='ROUTE'&&route.revision===revision&&
+        route.parentId===cliff.id&&route.climb?.ownership==='ROCK'&&route.climb.rockId===cliff.id&&
+        route.climb.sectorId===sector.id&&cited(route),'Stale, misplaced or uncited route '+id)
+      assert(number&&number===route.printedLabel&&!route.verification?.unverified.some(m=>m.field==='printedLabel')&&
+        !marks.has(normalize(number)),'Missing, duplicate or unverified mark on '+id)
+      marks.add(normalize(number))
+      if(!pending.has(id))pending.set(id,[])
+      pending.get(id).push(image)
+    }
+    return image
+  })
+  assert.equal(pending.size,p.edits.length-1,'Include one markedPanel action per distinct route')
+  return [...additions,...cliff.media]
+}
+
 export function revise(graph,p,core,histories=new Map()){
   if(p.plan.subject==='topoRevision')return topoRevision(graph,p,core)
   if(p.plan.subject==='placeAccess')return placeAccess(graph,p,core,histories)
@@ -773,6 +821,8 @@ export function revise(graph,p,core,histories=new Map()){
       continue
     }
     const state=graph.get(a.recordId),r=targetRecord(state,p,a.revision)
+    if((item.field==='formation'&&r.kind==='CLIFF')||(item.field==='markedPanel'&&r.kind==='ROUTE'))
+      assert(a.finding===sha(JSON.stringify(sorted([item.assessment,item.value]))),'Wrong plate assessment')
     assert.equal(r.id,a.recordId)
     assert.equal(item.finding,a.finding)
     assert(hex(item.assessment))
@@ -810,6 +860,17 @@ export function revise(graph,p,core,histories=new Map()){
           assert(valid(value.reason))
           patch={description:'Access: Restriction — '+value.reason}
         }
+      }else if(field==='formation'&&r.kind==='CLIFF'){
+        assert(a.decision==='enrich'&&!item.citation)
+        patch={media:cliffPanels(graph,p,sector,r,value,pendingPhotos)}
+      }else if(field==='markedPanel'&&r.kind==='ROUTE'){
+        const additions=pendingPhotos.get(r.id)
+        assert(additions?.length&&a.decision==='enrich'&&!item.citation&&p.edits[0].field==='formation'&&
+          p.plan.actions[0].recordId===r.parentId&&graph.get(r.parentId).record.kind==='CLIFF','Missing cliff plate')
+        assert.deepEqual(value,{parent:r.parentId,hashes:additions.map(m=>m.sha256)},'Wrong route plate order')
+        assert(!r.media.some(m=>additions.some(n=>n.sha256===m.sha256||n.id===m.id)),'Existing route image')
+        patch={media:[...additions,...r.media]}
+        pendingPhotos.delete(r.id)
       }else if(field==='markedPanel'){
         const additions=pendingPhotos.get(r.id)
         assert(additions?.length&&r.kind==='PROBLEM'&&a.decision==='enrich'&&p.plan.subject==='geography')

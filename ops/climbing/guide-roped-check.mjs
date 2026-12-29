@@ -187,6 +187,63 @@ validate(data=>{typed(data);data.places.at(-1).kind=data.records[0].contribution
 validate(data=>{typed(data);data.places.at(-1).members.pop()},false)
 
 const source={key:'climbing_ingest:'+sourceId,revision:1,withdrawn:false,fields:rockFields,claimIds:[assessment]}
+{
+  const face=structuredClone({climbs,records,places})
+  function unnamed(data){
+    typed(data)
+    Object.assign(data.climbs[0],{name:'',label:'X10'})
+    Object.assign(data.records[1].contribution.fields,{name:'',printedLabel:'X10'})
+  }
+  validate(unnamed,true)
+  validate(data=>{data.climbs[0].name=data.records[0].contribution.fields.name=''},false)
+  validate(data=>{unnamed(data);data.climbs[0].label=data.records[1].contribution.fields.printedLabel=''},false)
+  unnamed(face)
+  const routes=new Map(graph)
+  for(const entry of face.records)routes.set(entry.id,core.newSourceRecord(entry.id,entry.contribution))
+  const second=randomUUID()
+  const f=structuredClone(face.records[1].contribution.fields)
+  delete f.route
+  f.name='Second'
+  f.printedLabel='Y8'
+  f.sources[0].subjectId=second
+  routes.set(second,core.newSourceRecord(second,{key:'guide_index:'+second,revision:1,withdrawn:false,fields:f,claimIds:[assessment]}))
+  const panels=[[second,id],[id]].map((ids,index)=>{
+    const h=hash('image'+index)
+    return {hash:h,members:ids.map(id=>({id,revision:1,number:routes.get(id).record.printedLabel})),
+      original:{crop:hash('crop'+index),page:1+index,byteSize:1223,receipt:hash('receipt'+index),
+        assetId:[h.slice(0,8),h.slice(8,12),'5'+h.slice(13,16),'a'+h.slice(17,20),h.slice(20,32)].join('-')}}
+  })
+  function project(change=()=>{}){
+    const inputs=structuredClone([{sectorRevision:1,panels,estimate:null,remove:[]},
+      {parent:cliff,hashes:panels.map(p=>p.hash)},{parent:cliff,hashes:[panels[0].hash]}])
+    change(...inputs)
+    const edits=inputs.map((value,i)=>({field:i?'markedPanel':'formation',assessment,value,finding:hash(encode([assessment,value]))}))
+    const actions=edits.map(({finding},i)=>({recordId:[cliff,id,second][i],revision:1,decision:'enrich',finding}))
+    const plan={subject:'geography',sectorId,comparison:assessment,job:assessment,actions}
+    const p={contract:'rockingest.guide-revision.v1',importer,original,plan,review:hash(encode(plan)),request:randomUUID(),
+      scope:randomUUID(),operation:'AMEND',guide:book,sourceId,edits}
+    return revise(routes,packet(Buffer.from(encode(p))),core)
+  }
+  const changed=project()
+  assert.equal(changed.size,3)
+  assertClimbingGraph([...routes].map(([uid,s])=>(changed.get(uid)??s).record))
+  assert.deepEqual(changed.get(cliff).record.media.map(m=>m.problemIds),[[second,id],[id]])
+  assert.deepEqual(changed.get(id).record.media,changed.get(cliff).record.media)
+  assert.deepEqual(changed.get(second).record.media,[changed.get(cliff).record.media[0]])
+  assert.equal(changed.get(id).record.name,'')
+  assert.deepEqual(changed.get(id).record.climb.drawings,[])
+  assert.equal(routes.get(id).record.media.length,0)
+  for(const edit of [v=>v.sectorRevision++,v=>v.panels[0].members[0].revision++,v=>v.panels[1].members[0].number='X11',
+    v=>v.panels[0].members.push(v.panels[0].members[0]),v=>v.panels[0].original.assetId=randomUUID(),
+    v=>v.remove.push(hash('old')),(_,child)=>child.hashes.reverse(),(_,child)=>child.hashes.pop()])assert.throws(()=>project(edit))
+  const current=routes.get(id)
+  for(const delta of [{reviewHold:{}},{pendingCorrections:{}},{record:{...current.record,stage:'ARCHIVED'}},
+    {record:{...current.record,sources:[]}},{record:{...current.record,parentId:second}}]){
+    routes.set(id,{...current,...delta})
+    assert.throws(()=>project())
+  }
+  console.log('PASS unnamed cliff route and ordered adjacent marked plates, stale bindings and hold protection')
+}
 const originalRock=core.newSourceRecord(cliff,source)
 const archived=core.contribute(originalRock,{...source,revision:2,withdrawn:true})
 assert.equal(archived.record.stage,'ARCHIVED')

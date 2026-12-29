@@ -104,8 +104,9 @@ function LegendRow({ctx, image, item, route, note, lookup,onFocusLine}: {
   const extra = useRead<Item>(ctx, lookup && !note ? '/v1/explorer/detail?' + new URLSearchParams({id}) : null)
   const record = note ?? (extra.data?.id === id ? extra.data : undefined)
   const part = image?.presentation?.routes.find(value => value.problemId === id)
-  const name = record?.name || part?.name || t('Climb','Escalada')
   const number = image?.layer?.find(l=>l.climbId===id)?.label ?? (image?.rock !== undefined ? route.number : part?.label || route.number)
+  const unnamed=record?.kind==='ROUTE' && number && record.name==='Unnamed climb · '+number
+  const name=unnamed ? t('Unnamed route','Via sem nome') : record?.name || part?.name || t('Climb','Escalada')
   const difficulty = part?.grade ?? (record && 'details' in record ? grade(record as Item) : (record as Entry|undefined)?.grade)
   const edit = ctx.development && ctx.access.development && ctx.access.actions.includes('rockdev.curate')
   const editLabel = t('Edit description','Editar descrição') + ' · ' + (number ? number+' · ' : '') + name
@@ -267,7 +268,7 @@ function Photo({ctx,item,rows,guide,album,current,index,stack,setPosition,siblin
   const currentLine=legend?.find(l=>l.climbId===active)
   const currentName=notes.get(active)?.name??image.presentation?.routes.find(l=>l.problemId===active)?.name
   const printed=printedPhoto(image)
-  const kind = original || image.frame || image.beforeCleanup ? originalLabel : printed ? t('Guide photo','Foto do guia') : label(t, image.kind)
+  const kind = original || image.frame || image.beforeCleanup ? originalLabel : image.id==='guide-plate:'+image.sha256 ? t('Marked illustration','Ilustração marcada') : printed ? t('Guide photo','Foto do guia') : label(t, image.kind)
   const references=guideKey(item,image,rows)
   const mapLinks=image.kind==='SOURCE_MAP' && <>
     <p className="rx-dim">{t('Guide illustration. Paths shown here may be unverified.','Ilustração do guia. Os caminhos assinalados podem estar por verificar.')}</p>
