@@ -77,13 +77,100 @@ function targetRecord(state,p,revision){
   return r
 }
 
+function available(state){
+  const r=state?.record
+  assert(r&&r.visibility==='PUBLIC'&&r.stage!=='ARCHIVED'&&!r.obsolete,'Missing or inactive roped record')
+  assert(!state.reviewHold&&!state.pendingUpdate&&!state.pendingCorrections&&!state.pendingCompletion&&
+    (!r.review||r.review==='ACCEPTED'),'Pending review or hold')
+  return r
+}
+
+// Amend the cited guide contribution through owner resolution. editRecord would
+// create a human override and cannot change an imported grade baseline.
+function ropedFacts(graph,p,a,item,core){
+  const state=graph.get(a.recordId),r=available(state)
+  assert(p.operation==='AMEND'&&p.plan.subject==='climbing'&&['ROUTE','PITCH'].includes(r.kind))
+  assert.equal(r.id,a.recordId)
+  assert.equal(r.revision,a.revision,'Stale roped record')
+  assert.equal(r.climb?.sectorId,p.plan.sectorId,'Wrong sector')
+  const parent=available(graph.get(r.parentId))
+  assert(r.climb.ownership==='SECTOR'?parent.id===p.plan.sectorId&&!r.climb.rockId:
+    parent.kind==='CLIFF'&&parent.id===r.climb.rockId&&parent.parentId===p.plan.sectorId,'Wrong physical parent')
+  assert(!state.createdByHuman&&!state.confirmations?.length,'Human record or confirmed readings')
+  const active=state.contributions.filter(c=>!c.withdrawn)
+  const claim=active[0]
+  assert(active.length===1&&claim.key==='guide_index:'+r.id&&!claim.unverified&&!claim.markedReview&&
+    !state.priorEditions?.length,'Expected one active guide index contribution')
+  const cited=s=>s.guide===p.guide&&s.sourceId===p.sourceId
+  assert(claim.fields.sources.length===1&&cited(claim.fields.sources[0])&&r.sources.some(cited),'Wrong guide source')
+  const {value,assessment}=item
+  assert.deepEqual(item,{field:'ropedFacts',value,assessment,finding:a.finding})
+  assert(hex(assessment)&&a.finding===sha(JSON.stringify(sorted([assessment,value]))),'Wrong assessment digest')
+  assert(value&&Object.keys(value).every(k=>['grade','roped','gradeReadings','classifications','sequence'].includes(k)),
+    'Unsupported roped field')
+  const f=claim.fields,patch={}
+  if(Object.hasOwn(value,'grade'))patch.grade=value.grade
+  if(Object.hasOwn(value,'roped'))patch.roped=value.roped
+  for(const key of ['gradeReadings','classifications'])if(Object.hasOwn(value,key)){
+    const rows=value[key]
+    assert(Array.isArray(rows)&&rows.every(row=>row.sourceId===p.sourceId&&
+      row.evidenceIds?.length===1&&row.evidenceIds[0]===assessment),'Bind each observation to the source and assessment')
+    patch.information={schemaVersion:1,...f.information,...patch.information,[key]:rows}
+  }
+  if(Object.hasOwn(value,'sequence')){
+    const {pitches,pitchSequenceComplete,statedPitchCount}=value.sequence
+    assert.deepEqual(value.sequence,{pitches,pitchSequenceComplete,statedPitchCount})
+    assert(r.kind==='ROUTE'&&Array.isArray(pitches)&&pitches.length<=100)
+    const pitchIds=pitches.map(ref=>{
+      const {id,revision}=ref
+      assert.deepEqual(ref,{id,revision})
+      assert(uuid(id)&&Number.isSafeInteger(revision)&&revision>0)
+      const child=available(graph.get(id))
+      assert(child.id===id&&child.kind==='PITCH'&&child.revision===revision&&child.climb?.routeId===r.id&&
+        child.parentId===r.parentId&&child.climb.sectorId===p.plan.sectorId&&child.sources.some(cited),
+        'Stale or unrelated pitch')
+      return id
+    })
+    assert(!pitchSequenceComplete||pitchIds.length||statedPitchCount===1,'Missing pitch sequence')
+    assert(statedPitchCount===null||pitchIds.length<=statedPitchCount,'Pitch count below supplied sequence')
+    patch.route={schemaVersion:1,variantOfId:null,belays:[],startDirections:'',startSegmentIds:[],descents:[],
+      ...f.route,pitchIds,pitchSequenceComplete,statedPitchCount}
+  }
+  for(const key of Object.keys(patch)){
+    assert(!Object.hasOwn(state.corrections,key),'Protected correction on '+key)
+    assert(a.decision==='correct'||f[key]==null,'Use correct for an existing '+key)
+  }
+  const fields={...f,...patch}
+  assert.notDeepEqual(fields,f,'No changed roped facts')
+  const revised={...claim,fields,revision:claim.revision+1,claimIds:[...new Set([...claim.claimIds,assessment])]}
+  const next=core.contribute(state,revised)
+  assert.deepEqual(next.contributions.at(-1),revised,'Source projection changed the input')
+  assert.deepEqual(next.corrections,state.corrections)
+  const expected={...r,revision:r.revision+1,...patch}
+  if(Object.hasOwn(patch,'grade')){
+    const resolved=core.resolveClimbingGrade(fields)
+    assert.deepEqual(next.record.ratings.grade.baseline,resolved.grade)
+    expected.grade=next.record.ratings.grade.value
+    expected.ratings={...r.ratings,grade:next.record.ratings.grade}
+    if(resolved.gradeConversion)expected.gradeConversion=resolved.gradeConversion
+    else delete expected.gradeConversion
+  }
+  assert.deepEqual(next.record,expected,'Unexpected change outside requested facts')
+  return next
+}
+
 export function revise(graph,p,core){
   const changed=new Map(),sector=graph.get(p.plan.sectorId).record
   assert(sector.kind==='SECTOR'&&sector.stage!=='ARCHIVED'&&!sector.obsolete&&sector.visibility==='PUBLIC')
   const pendingPhotos=new Map()
   const targets=new Set(p.plan.actions.map(a=>a.recordId))
   for(const [i,a] of p.plan.actions.entries()){
-    const item=p.edits[i],state=graph.get(a.recordId),r=targetRecord(state,p,a.revision)
+    const item=p.edits[i]
+    if(item.field==='ropedFacts'){
+      changed.set(a.recordId,ropedFacts(graph,p,a,item,core))
+      continue
+    }
+    const state=graph.get(a.recordId),r=targetRecord(state,p,a.revision)
     assert.equal(r.id,a.recordId)
     assert.equal(item.finding,a.finding)
     assert(hex(item.assessment))

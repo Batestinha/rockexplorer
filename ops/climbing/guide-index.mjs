@@ -7,7 +7,7 @@ import pg from 'pg'
 import {ClimbingStore} from './services/climbing-api/dist/store.js'
 import {PlatformSourceApproval} from './services/climbing-api/dist/source-authorization.js'
 import {ClimbingRecordSchema,assertClimbingGraph} from './dist/climbing/model.js'
-import {ContributionSchema,resolveClimbingGrade} from './dist/climbing/record-state.js'
+import {ContributionSchema,resolveClimbingGrade,newSourceRecord} from './dist/climbing/record-state.js'
 import {z} from 'zod'
 const sha=value=>createHash("sha256").update(value).digest("hex")
 const bytes=read('/packet/draft.json'), raw=read('/packet/records.json')
@@ -35,6 +35,15 @@ const expected=new Map([...plan.places,...plan.climbs].map(row=>[uuid.parse(row.
 assert.equal(expected.size,plan.places.length+plan.climbs.length)
 assert(inputs.length>0&&inputs.length<=9000)
 const ids=new Set(), parents=new Set(), keys=new Set()
+const fieldsById=new Map(inputs.map(x=>[x.id,x.contribution.fields]))
+const pitchOwners=new Map()
+function checkProjection(record,fields){
+  const projected=resolveClimbingGrade(fields)
+  for(const k of ['grade','gradeConversion','information','roped','route'])
+    assert.deepEqual(record[k],projected[k],'Unexpected projection of '+k)
+  assert.equal(record.climb.routeId,fields.climb.routeId)
+}
+const sourceGrade=x=>x.grade===null?null:{system:x.grade[0],value:x.grade[1]}
 for (const input of inputs){
   const {id,contribution:c}=input
   assert.deepEqual(input,{id,contribution:c,aliases:[]})
@@ -46,12 +55,50 @@ for (const input of inputs){
   assert.equal(c.revision,1)
   assert.equal(c.withdrawn,false)
   const f=c.fields
+  const roped=listings&&['ROUTE','PITCH'].includes(f.kind)
+  const pitch=roped&&f.kind==='PITCH'
+  if(roped){
+    if(ref.grade!==null)assert.deepEqual(z.tuple([z.string().trim().min(1),z.string().trim().min(1)]).parse(ref.grade),ref.grade)
+    if(f.information){
+      assert(Object.keys(f.information).every(k=>['schemaVersion','gradeReadings','classifications'].includes(k)))
+      for(const row of [...f.information.gradeReadings??[],...f.information.classifications??[]]){
+        assert.equal(row.sourceId,f.sources[0].sourceId,'Wrong observation source')
+        assert.deepEqual(row.evidenceIds,[ref.evidence],'Unbound observation')
+      }
+    }
+    if(pitch){
+      const owner=expected.get(uuid.parse(ref.routeId))
+      assert.equal(f.climb.routeId,ref.routeId)
+      assert(owner?.kind==='ROUTE'&&ref.routeRevision===(owner.rev??0),'Missing or stale owning route')
+      if(owner.rev)parents.add(owner.id)
+      else {
+        assert(owner.book===ref.book&&owner.sha256===ref.sha256&&owner.sector===ref.sector&&owner.rock===ref.rock)
+        assert(fieldsById.get(owner.id)?.route?.pitchIds.includes(id),'New route must list its pitches')
+      }
+      const labels=pitchOwners.get(owner.id)??new Set()
+      const label=slot(owner.id,ref.label)
+      assert(!labels.has(label),'Duplicate pitch label on route')
+      pitchOwners.set(owner.id,labels.add(label))
+    }else if(f.route){
+      const {pitchIds,pitchSequenceComplete,statedPitchCount}=f.route
+      assert.deepEqual(f.route,{schemaVersion:1,pitchIds,pitchSequenceComplete,statedPitchCount,
+        variantOfId:null,belays:[],startDirections:'',startSegmentIds:[],descents:[]})
+      assert(!pitchSequenceComplete||pitchIds.length||statedPitchCount===1,'Missing pitch sequence')
+      assert(statedPitchCount===null||pitchIds.length<=statedPitchCount)
+      for(const child of pitchIds){
+        const x=expected.get(child)
+        assert(x?.kind==='PITCH'&&x.routeId===id&&!x.rev,'Expected new owned pitch')
+      }
+    }
+  }
   assert.deepEqual(ContributionSchema.parse(c),c)
+  if(roped)checkProjection(newSourceRecord(id,c).record,f)
   assert.deepEqual(ClimbingRecordSchema.parse({id,revision:1,...f}),{id,revision:1,...f})
   assert.deepEqual(Object.keys(f).sort(),[
     'kind','name','parentId','description','visibility','stage','generated','spatial','sectorId','sectorIds',
     'parkingId','segmentIds','line','sources','media','characteristics','establishment','grade',
-    ...(ref.key?['climb']:[]),...(atlas&&ref.key?['printedLabel']:[])].sort())
+    ...(ref.key?['climb']:[]),...(atlas&&ref.key?['printedLabel']:[]),
+    ...(roped?['information','roped',...(!pitch?['route']:[])].filter(k=>Object.hasOwn(f,k)):[])].sort())
   assert.equal(f.name,ref.name)
   assert.equal(f.kind,ref.kind)
   assert.equal(f.stage,'DEVELOPMENT_ADVANCED')
@@ -80,18 +127,19 @@ for (const input of inputs){
     assert(ref.url ? ref.edition==='cabo-da-roca'&&/^web-\d+$/.test(ref.page) :
       ref.page.startsWith(ref.sha256.slice(0,16)+'-')&&/^[a-f0-9]{64}$/.test(ref.sourceKey))
     assert.equal(f.printedLabel,ref.label)
-    assert.match(ref.label,/^(?:[0-9]+(?:[.]\d+)?[a-z'’′]?|[A-Za-z]['’′]?)$/u)
+    if(pitch)assert(ref.label.trim()&&ref.label===ref.label.trim())
+    else assert.match(ref.label,/^(?:[0-9]+(?:[.]\d+)?[a-z'’′]?|[A-Za-z]['’′]?)$/u)
     const sector=expected.get(ref.sector)
     assert(sector?.kind==='SECTOR'&&sector.rev)
     assert.equal(f.climb.ownership,ref.rock?'ROCK':'SECTOR')
     assert.equal(f.climb.areaId,sector.parent)
     assert.equal(f.climb.regionId,expected.get(sector.parent).parent)
     assert(!f.spatial.point&&f.spatial.precision==='UNKNOWN')
-    assert(f.name||ref.rock&&ref.kind==='PROBLEM')
+    assert(f.name||pitch||ref.rock&&ref.kind==='PROBLEM')
     if(ref.rock){
       const rock=expected.get(ref.rock)
       assert(rock?.parent===ref.sector&&(rock.kind==='CLIFF'||rock.kind==='BOULDER'&&ref.kind==='PROBLEM'))
-      const k=slot(ref.rock,ref.label)
+      const k=slot(pitch?ref.routeId:ref.rock,ref.label)
       assert(!slots.has(k))
       slots.add(k)
     }
@@ -112,12 +160,13 @@ for (const input of inputs){
   assert(!f.spatial.point||(['SECTOR','BOULDER'].includes(f.kind)&&f.spatial.precision==='APPROXIMATE'&&c.claimIds.includes(plan.mapSha256)))
   assert.deepEqual(f.spatial.point?.coordinates??null,ref.gps??null)
   if(ref.key){
-    assert(['PROBLEM','ROUTE'].includes(f.kind)&&!keys.has(ref.key))
+    assert((pitch||['PROBLEM','ROUTE'].includes(f.kind))&&!keys.has(ref.key))
     keys.add(ref.key)
     assert.equal(f.parentId,ref.rock??ref.sector)
     assert.deepEqual(c.claimIds,[hex.parse(ref.evidence)])
     hex.parse(ref.sha256)
-    assert.deepEqual(f.grade,{system:ref.grade[0],value:ref.grade[1]})
+    assert(roped||ref.grade!==null)
+    assert.deepEqual(f.grade,sourceGrade(ref))
     assert.equal(f.sources.length,1)
     assert.equal(f.sources[0].guide,ref.book)
     assert.equal(f.sources[0].url,ref.url)
@@ -157,6 +206,8 @@ for(const x of existing){
   }
 }
 for(const place of plan.places)assert(parents.has(place.id)&&(!!place.rev!==ids.has(place.id)))
+// The store projects each chunk as a complete graph. Never split a pitch group.
+if(pitchOwners.size)assert(inputs.length<=4800,'Keep pitch groups in a single projection')
 console.log(JSON.stringify({validated:ids.size,climbs:keys.size,referenced:expected.size-ids.size,sha256:hash}))
 // The operator mounts a Platform verification socket and pinned public key separately
 // from the packet. Neither a reader nor a cohort session can issue a machine grant.
@@ -238,14 +289,25 @@ try{
    const snap=await store.sourceSnapshot(db)
    for(const id of ids)assert(!snap.states.has(id)&&!snap.aliases.has(id),'New identity collides')
    for(const ref of plan.places.filter(p=>p.rev)){
-     const r=snap.states.get(ref.id)?.record
+     const state=snap.states.get(ref.id),r=state?.record
      assert(r&&r.revision===ref.rev&&r.kind===ref.kind&&r.name===ref.name&&r.stage!=='ARCHIVED'&&r.parentId===ref.parent)
+     if(pitchOwners.has(r.id)){
+       assert(!state.reviewHold&&!state.pendingCompletion&&!state.pendingUpdate&&!state.pendingCorrections&&
+         (!r.review||r.review==='ACCEPTED')&&!r.obsolete&&r.visibility==='PUBLIC','Owning route unavailable')
+       for(const x of plan.climbs.filter(x=>x.kind==='PITCH'&&x.routeId===r.id)){
+         assert(r.climb?.sectorId===x.sector&&r.parentId===(x.rock??x.sector),'Pitch outside route')
+         assert(r.sources.some(s=>s.guide===x.book&&s.sourceId===fieldsById.get(x.id).sources[0].sourceId),'Wrong route source')
+       }
+     }
    }
    const all=[...snap.states.values()].map(s=>s.record)
    if(atlas){
      const key=(s,n)=>s+'/'+n.normalize('NFKC').trim().toLowerCase()
-     const names=new Set(plan.climbs.filter(x=>x.name).map(x=>key(x.sector,x.name)))
-     assert.equal(names.size,plan.climbs.filter(x=>x.name).length)
+     const named=plan.climbs.filter(x=>x.name&&x.kind!=='PITCH')
+     const names=new Set(named.map(x=>key(x.sector,x.name)))
+     assert.equal(names.size,named.length)
+     for(const r of all)if(r.kind==='PITCH'&&r.printedLabel&&r.climb?.routeId)
+       assert(!pitchOwners.get(r.climb.routeId)?.has(slot(r.climb.routeId,r.printedLabel)),'Pitch already present on route')
      const rocks=plan.places.filter(p=>!p.rev)
      const rockKeys=new Set(rocks.map(p=>key(p.parent,p.name)))
      assert.equal(rockKeys.size,rocks.length)
@@ -304,12 +366,17 @@ try{
      assert(ids.has(id)&&Number(revision)===1&&record.stage!=='ARCHIVED')
      assert.equal(record.name,x.name)
      assert.equal(record.parentId,x.key?x.rock??x.sector:x.parent)
-     if(x.key)assert(record.grade?.value&&record.climb.processing.length===5)
+     if(x.key){
+       assert.equal(record.climb.processing.length,5)
+       if(listings&&['ROUTE','PITCH'].includes(x.kind)){
+         checkProjection(record,fieldsById.get(id))
+       }else assert(record.grade?.value)
+     }
      if(atlas&&x.key){
        assert.equal(record.printedLabel,x.label)
        assert.equal(record.climb.rockId,x.rock)
        assert.equal(record.climb.sectorId,x.sector)
-       assert.deepEqual(record.grade,resolveClimbingGrade({kind:x.kind,grade:{system:x.grade[0],value:x.grade[1]}}).grade)
+       assert.deepEqual(record.grade,resolveClimbingGrade({kind:x.kind,grade:sourceGrade(x)}).grade)
      }
    }
    assert.deepEqual(await verify(),actor)
