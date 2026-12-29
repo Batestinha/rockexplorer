@@ -57,11 +57,13 @@ for (const input of inputs){
   assert.equal(c.withdrawn,false)
   const f=c.fields
   const roped=listings&&['ROUTE','PITCH'].includes(f.kind)
+  const problem=listings&&f.kind==='PROBLEM'
   const pitch=roped&&f.kind==='PITCH'
-  if(roped){
+  if(roped||problem){
+    if(problem&&ref.grade===null)assert(f.information?.gradeReadings?.length,'An unset problem grade requires source readings')
     if(ref.grade!==null)assert.deepEqual(z.tuple([z.string().trim().min(1),z.string().trim().min(1)]).parse(ref.grade),ref.grade)
     if(f.information){
-      assert(Object.keys(f.information).every(k=>['schemaVersion','gradeReadings','classifications'].includes(k)))
+      assert(Object.keys(f.information).every(k=>['schemaVersion','gradeReadings'].includes(k)||roped&&k==='classifications'))
       for(const row of [...f.information.gradeReadings??[],...f.information.classifications??[]]){
         assert.equal(row.sourceId,f.sources[0].sourceId,'Wrong observation source')
         assert.deepEqual(row.evidenceIds,[ref.evidence],'Unbound observation')
@@ -93,12 +95,13 @@ for (const input of inputs){
     }
   }
   assert.deepEqual(ContributionSchema.parse(c),c)
-  if(roped)checkProjection(newSourceRecord(id,c).record,f)
+  if(roped||problem)checkProjection(newSourceRecord(id,c).record,f)
   assert.deepEqual(ClimbingRecordSchema.parse({id,revision:1,...f}),{id,revision:1,...f})
   assert.deepEqual(Object.keys(f).sort(),[
     'kind','name','parentId','description','visibility','stage','generated','spatial','sectorId','sectorIds',
     'parkingId','segmentIds','line','sources','media','characteristics','establishment','grade',
     ...(ref.key?['climb']:[]),...(atlas&&ref.key?['printedLabel']:[]),
+    ...(problem&&f.information?['information']:[]),
     ...(roped?['information','roped',...(!pitch?['route']:[])].filter(k=>Object.hasOwn(f,k)):[])].sort())
   assert.equal(f.name,ref.name)
   assert.equal(f.kind,ref.kind)
@@ -169,7 +172,7 @@ for (const input of inputs){
     assert.equal(f.parentId,ref.rock??ref.sector)
     assert.deepEqual(c.claimIds,[hex.parse(ref.evidence)])
     hex.parse(ref.sha256)
-    assert(roped||ref.grade!==null)
+    assert(roped||problem||ref.grade!==null)
     assert.deepEqual(f.grade,sourceGrade(ref))
     assert.equal(f.sources.length,1)
     assert.equal(f.sources[0].guide,ref.book)
@@ -392,7 +395,7 @@ try{
      assert.equal(record.parentId,x.key?x.rock??x.sector:x.parent)
      if(x.key){
        assert.equal(record.climb.processing.length,5)
-       if(listings&&['ROUTE','PITCH'].includes(x.kind)){
+       if(listings){
          checkProjection(record,fieldsById.get(id))
        }else assert(record.grade?.value)
      }

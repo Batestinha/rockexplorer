@@ -25,12 +25,14 @@ function Facts({ ctx, item }: { ctx: Context; item: Item }) {
   const { t } = ctx
   const d = item.details, r = d.roped, gym = d.facility
   const isRoped = item.kind === 'ROUTE' || item.kind === 'PITCH'
+  const problemReadings = item.kind === 'PROBLEM' && !!d.information?.gradeReadings?.length
+  const unknownGrade = (isRoped || problemReadings) && (!grade(item) || d.gradeDerived)
   const choices=styleChoices(item)
   const source = d.gradeConversion?.source
   const activities = gym && [gym.bouldering && label(t,'BOULDERING'), gym.lead && t('Lead','À frente'),
     gym.topRope && 'Top rope', gym.autoBelay && t('Auto belay','Autoassegurador')].filter(Boolean).join(', ')
   const facts: [string, React.ReactNode, string?, string?][] = [
-    [t('Canonical grade','Grau confirmado'), isRoped && (!grade(item) || d.gradeDerived) ? t('Unknown','Desconhecido') : undefined],
+    [t('Canonical grade','Grau confirmado'), unknownGrade ? t('Unknown','Desconhecido') : undefined],
     [t('Derived from pitches','Calculado a partir dos largos'), d.gradeDerived ? grade(item) : undefined],
     [t('Source grade','Grau na fonte'), source && <>{source.system !== 'UNSPECIFIED' ? source.system + ' ' : ''}{source.value}
       {d.gradeConversion?.status === 'UNRESOLVED' && <> · {t('Unconfirmed equivalent','Equivalência por confirmar')}</>}
@@ -71,7 +73,7 @@ function Facts({ ctx, item }: { ctx: Context; item: Item }) {
   const info = {
     accessRules: t('Access rules','Regras de acesso'), equipment: t('Equipment','Equipamento'),
     descents: t('Descent','Descida'), history: t('History','História'), classifications: t('Style','Estilo'),
-    gradeReadings: isRoped && (!grade(item) || d.gradeDerived)
+    gradeReadings: unknownGrade
       ? t('Source grades · unconfirmed','Graus na fonte · por confirmar') : t('Grades in sources','Graus nas fontes')
   }
   return <>
@@ -86,7 +88,12 @@ function Facts({ ctx, item }: { ctx: Context; item: Item }) {
     {(Object.keys(info) as (keyof typeof info)[]).map(key => {
       const rows = d.information?.[key]?.filter(row=>key==='accessRules' ? row.kind==='SITE_PRACTICE' && !['rockingest:directions','rockingest:withheld'].includes(row.id??'') : key!=='classifications'||!choices.includes(row))
       return rows?.length ? <section key={key}><h3>{info[key]}{marked(item,'information',key) && <Mark t={t} />}</h3>
-        {rows.map((row,i) => <p key={i}>{row.text} <small>{row.sourceDate || row.observedAt?.slice(0,10)}</small></p>)}
+        {rows.map((row,i) => {
+          const origin = problemReadings && key==='gradeReadings' && (
+            row.kind==='TABLE' ? t('Table','Tabela') : row.kind==='PHOTO_CAPTION' && t('Photo caption','Legenda da fotografia'))
+          const date = row.sourceDate || row.observedAt?.slice(0,10)
+          return <p key={i}>{row.text} <small>{[origin,date].filter(Boolean).join(' · ')}</small></p>
+        })}
       </section> : null
     })}
   </>

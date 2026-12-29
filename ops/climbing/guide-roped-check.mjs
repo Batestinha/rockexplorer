@@ -73,12 +73,79 @@ assert.equal(pitch.record.grade,null)
 assert.equal(pitch.record.gradeConversion.source.value,'6a?')
 assert.equal(confirmed.record.grade.value,'6b')
 const sequence={pitches:[first,last].map(id=>({id,revision:1})),pitchSequenceComplete:true,statedPitchCount:2}
-function amend(value,recordId=id,rev=1){
+function amend(value,recordId=id,rev=1,field='ropedFacts'){
   const finding=hash(encode([assessment,value]))
   const plan={subject:'climbing',sectorId,comparison:assessment,job:assessment,actions:[{recordId,revision:rev,decision:'correct',finding}]}
   const p={contract:'rockingest.guide-revision.v1',importer,original,plan,review:hash(encode(plan)),request:randomUUID(),scope:randomUUID(),
-    operation:'AMEND',guide:book,sourceId,edits:[{field:'ropedFacts',value,assessment,finding}]}
+    operation:'AMEND',guide:book,sourceId,edits:[{field,value,assessment,finding}]}
   return revise(graph,packet(Buffer.from(encode(p))),core).get(recordId)
+}
+// A raw source expression is never handed to the boulder grade converter.
+{
+  const problem=randomUUID(),rock=randomUUID()
+  const raw={...reading,text:'IV'}
+  const variants=[{...raw,text:'6A seated',sourceDate:'2001'},
+    {...raw,id:'caption',kind:'PHOTO_CAPTION',text:'5 standing',sourceDate:'2002'}]
+  add(problem,'PROBLEM','h',null,{information:{schemaVersion:1,gradeReadings:[raw]}})
+  const listing=climbs.pop(),input=records.pop()
+  const create=(change,pass)=>validate(data=>{
+    const row=structuredClone(input),entry=structuredClone(listing)
+    change(row.contribution.fields,entry)
+    data.records.push(row)
+    data.climbs.push(entry)
+  },pass)
+  create(()=>{},true)
+  create((f,x)=>{x.grade=['Hueco','V3'];f.grade={system:'Hueco',value:'V3'};f.information.gradeReadings=variants},true)
+  for(const bad of [f=>delete f.information,f=>f.information.gradeReadings=[],
+    f=>f.information.gradeReadings[0].sourceId=id,f=>f.information.gradeReadings[0].evidenceIds=[original],
+    f=>f.roped=roped,f=>f.information.classifications=information.classifications,f=>f.grade={system:'Font',value:'4'}])
+    create(bad,false)
+  const base=core.newSourceRecord(problem,input.contribution)
+  assert.equal(base.record.grade,null)
+  assert.deepEqual(base.record.information.gradeReadings,[raw])
+  const f=input.contribution.fields
+  delete f.information
+  f.grade={system:'UNSPECIFIED',value:'Proj'}
+  const state=core.newSourceRecord(problem,input.contribution)
+  graph.set(rock,{record:{...graph.get(sectorId).record,id:rock,kind:'BOULDER',parentId:sectorId}})
+  state.corrections={parentId:rock,climb:{...f.climb,ownership:'ROCK',rockId:rock},description:'Retained',media:[]}
+  state.record={...core.resolveRecordState(state),revision:5}
+  const value={grade:null,gradeReadings:variants}
+  const change=(v=value,rev=5)=>amend(v,problem,rev,'boulderGrades')
+  graph.set(problem,state)
+  const cleared=change()
+  assert.equal(state.record.grade.value,'Proj')
+  assert.deepEqual(cleared.record.information.gradeReadings,variants)
+  assert.equal(cleared.record.grade,null)
+  assert.equal(cleared.record.parentId,rock)
+  assert.deepEqual(cleared.corrections,state.corrections)
+  assert.equal(cleared.record.revision,6)
+  assert.throws(()=>change(value,4),/Stale/)
+  assert.throws(()=>amend(value,problem,5))
+  assert.throws(()=>amend(value,id,1,'boulderGrades'))
+  for(const v of [{grade:null},{...value,gradeReadings:[]},{...value,roped},{...value,gradeReadings:[raw,raw]},
+    {gradeReadings:[{...raw,evidenceIds:[original]}]},{gradeReadings:[{...raw,sourceId:last}]}])assert.throws(()=>change(v))
+  graph.set(problem,cleared)
+  const replacement={...raw,text:'Changed start'}
+  const updated=change({grade:{system:'Hueco',value:'V3'},gradeReadings:[replacement]},6)
+  assert.deepEqual(updated.record.grade,{system:'Font',value:'6A'})
+  assert.deepEqual(updated.record.information.gradeReadings,[variants[1],replacement])
+  const authority={gradeEverEstablished:true,qualityEverEstablished:false,grade:{lower:'7A',upper:'7A',voters:9},quality:null}
+  const rated={...state,ratingAuthority:authority}
+  rated.record={...core.resolveRecordState(rated),revision:5}
+  graph.set(problem,rated)
+  const result=change()
+  assert.equal(result.record.ratings.grade.baseline,null)
+  assert.equal(result.record.grade.value,'7A')
+  assert.deepEqual(result.ratingAuthority,authority)
+  for(const delta of [{reviewHold:{}},{pendingUpdate:{}},{pendingCorrections:{}},{createdByHuman:true},
+    {confirmations:[{}]},{corrections:{grade:null}},{corrections:{information:{}}},{corrections:{sources:[]}}]){
+    graph.set(problem,{...state,...delta})
+    assert.throws(()=>change())
+  }
+  graph.delete(problem)
+  graph.delete(rock)
+  console.log('PASS raw problem grades, variants, normalization, retained corrections and community authority')
 }
 const next=amend({grade:{system:'French',value:'5c'},sequence,roped:{...roped,boltCount:2}})
 assert.equal(next.record.grade.value,'5c')
