@@ -932,7 +932,87 @@ function historicalRoutes(graph,p,core,histories){
   return changes
 }
 
+// A capture is authenticated by the private signer. Bind the exact staged bytes,
+// delivery receipt and page witnesses again under the owner write lock.
+function webImage(p,asset,caption,ids){
+  const {web,receipt,...item}=asset
+  const {source,index,url,gallery,entry,variant,original,image}=web
+  const {assetId,sha256:h,byteSize,width,height,mimeType}=item
+  assert.deepEqual(web,{source:p.original,index,url,gallery,entry,variant,original,image})
+  assert.deepEqual(item,{assetId,sha256:h,byteSize,width,height,mimeType:'image/jpeg'})
+  const u=new URL(url)
+  assert(typeof url==='string'&&u.protocol==='https:'&&!u.username&&!u.password&&!u.search&&!u.hash&&
+    typeof caption==='string'&&caption.trim()===caption&&caption.length>0&&caption.length<=1800,'Use a public page and caption')
+  assert([source,index,original,image].every(hex)&&['original','image'].includes(variant)&&h===web[variant]&&
+    [gallery,entry,width,height,byteSize].every(n=>Number.isSafeInteger(n)&&n>0)&&
+    width<=20000&&height<=20000&&width*height<=80000000&&byteSize<=32*1024**2,'Invalid gallery asset')
+  assert.equal(assetId,[h.slice(0,8),h.slice(8,12),'5'+h.slice(13,16),'a'+h.slice(17,20),h.slice(20,32)].join('-'))
+  assert.equal(receipt,digestValue({schemaVersion:1,contract:'rocksuite.photo-asset.receipt.v1',...item}),'Asset receipt mismatch')
+  const attribution=[caption,p.guide,url,'Gallery '+gallery,'Entry '+entry,variant==='original'?'Original':'Indexed JPEG'].join(' · ')
+  assert(attribution.length<=2000,'Attribution exceeds owner limit')
+  return {id:(ids.length?'guide-plate:':'guide-photo:')+h,assetId,kind:'PHOTO',provider:'CATALOG',status:'READY',
+    revision:1,problemIds:ids,sha256:h,byteSize,mimeType,attribution}
+}
+
+function webGallery(graph,p,core){
+  const {actions,sectorId}=p.plan
+  const {field,value}=p.edits[0],panel=field==='webPanel'
+  assert(p.operation==='AMEND'&&(panel||field==='webPhoto'),'Expected webPanel or webPhoto')
+  const {asset,caption,sectorRevision,parent,members}=value
+  assert.deepEqual(value,{asset,caption,sectorRevision,parent,members})
+  const sector=available(graph.get(sectorId)),cliff=referenced(graph,parent)
+  assert(sector.kind==='SECTOR'&&sector.revision===sectorRevision&&available(graph.get(parent.id))===cliff&&
+    cliff.kind==='CLIFF'&&cliff.parentId===sectorId,'Stale cliff or sector')
+  assert(Array.isArray(members)&&members.length>=1&&members.length<=64&&
+    (panel?actions.length===members.length+1:members.length===1&&actions.length===1),'Missing gallery actions')
+  const image=webImage(p,asset,caption,panel?members.map(m=>m.id):[])
+  const marks=new Set(),changes=new Map()
+  for(const [i,a] of actions.entries()){
+    const state=graph.get(a.recordId),r=available(state)
+    assert(r.id===a.recordId&&r.revision===a.revision&&!state.routeHistory&&!state.beforeArchiveStage&&!state.createdByHuman,
+      'Stale or protected gallery target')
+    const {assessment}=p.edits[i]
+    const input=i?{parent:cliff.id,hash:image.sha256,id:r.id}:value
+    assert.deepEqual(p.edits[i],{field:i?'webLink':field,assessment,value:input,finding:a.finding})
+    assert(a.decision==='enrich'&&hex(assessment)&&a.finding===digestValue([assessment,input]),'Wrong gallery finding')
+    if(panel&&!i)assert.equal(r.id,cliff.id,'First action must bind the cliff')
+    else{
+      const member=members[panel?i-1:i],{number,subjectId}=member
+      assert.deepEqual(member,{id:r.id,revision:r.revision,number,subjectId})
+      assert(r.kind==='ROUTE'&&r.climb?.ownership==='ROCK'&&r.climb.rockId===cliff.id&&
+        r.parentId===cliff.id&&r.climb.sectorId===sectorId,'Wrong route placement')
+      const matches=s=>s.guide===p.guide&&s.sourceId===p.sourceId&&s.subjectId===subjectId&&s.url===asset.web.url
+      assert(subjectId&&!state.corrections.sources&&r.sources.filter(matches).length===1&&
+        state.contributions.some(c=>!c.withdrawn&&!c.unverified&&!c.markedReview&&c.fields.sources.some(matches)),
+        'Expected matching active route source, subject and captured URL')
+      assert(number&&r.printedLabel===number&&!marks.has(normalize(number))&&
+        !r.verification?.unverified.some(m=>['printedLabel','sources'].includes(m.field)),'Missing, duplicate or unverified mark')
+      marks.add(normalize(number))
+    }
+    const prior=[...r.media,...(state.providerMedia??[]).flatMap(s=>s.media),...(state.corrections.media??[])]
+    assert(!prior.some(m=>m.id===image.id||m.assetId===image.assetId||m.sha256===image.sha256)&&
+      !state.suppressedMediaIds?.some(id=>[image.id,image.assetId].includes(id)),'Existing or suppressed gallery asset')
+    const patch={media:[...r.media,image]}
+    const next=core.editRecord(state,{expectedRevision:r.revision,mutationId:p.request,patch,reset:[]})
+    // Provider views can be projected after local ones. Keep their relative
+    // order, visibility, content and every explicit presentation choice.
+    const expected={...r,revision:r.revision+1}
+    if(!r.grouping&&next.record.grouping)expected.grouping={membership:'AUTOMATIC',nameComponents:[]}
+    const record=structuredClone(next.record)
+    assert.deepEqual(record.media.filter(m=>m.id===image.id),[image])
+    record.media=record.media.filter(m=>m.id!==image.id)
+    if(record.presentation)record.presentation.mediaOrder=record.presentation.mediaOrder.filter(id=>id!==image.id)
+    assert.deepEqual(record,expected)
+    assert.deepEqual(next.suppressedMediaIds??[],state.suppressedMediaIds??[])
+    assert.deepEqual(next.corrections,{...state.corrections,...patch})
+    assert.deepEqual(next.contributions,state.contributions)
+    changes.set(r.id,next)
+  }
+  return changes
+}
+
 export function revise(graph,p,core,histories=new Map()){
+  if(p.plan.subject==='webGallery')return webGallery(graph,p,core)
   if(p.plan.subject==='routeHistory')return historicalRoutes(graph,p,core,histories)
   if(p.plan.subject==='topoRevision')return topoRevision(graph,p,core)
   if(p.plan.subject==='placeAccess')return placeAccess(graph,p,core,histories)

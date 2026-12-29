@@ -1,0 +1,30 @@
+# Indexed web photographs
+
+Use this additive AMEND for a marked photograph shared by a cliff and its routes, or for a photograph on one marked route under a cliff. One image per transaction. An existing image cannot be replaced, relabelled, reordered or re-linked by this operation. Existing views and mark identities remain intact.
+
+1. Inspect the authorized capture and its asset-index.json. Use the SHA256 of the page JSON as SOURCE. Count both the gallery in galleries and the entry within that gallery from 1. Choose original for exact archived JPEG bytes, or image for the exact indexed JPEG rendition. A PNG original requires an explicit choice of image. No conversion or remote download occurs.
+2. Run `rock gallery SOURCE GALLERY ENTRY original` (or use image) for read-only checks. Compare web, sha256 and byteSize with the reviewed entry. A service pin mismatch stops before staging. Report it for release verification.
+3. Run `rock stage-web SOURCE GALLERY ENTRY original` with the reviewed variant. Keep the resolved stage response. Set asset to the entire assets[sha256] object including receipt and web. Keep run for staged. If queued, retrieve the same ticket using rock jobs. Check uncertain outcomes before resubmitting.
+4. Use `rock record` for current sector, cliff and route revisions and the matching sources. Use the route source's guide, sourceId and exact subjectId. The subject can differ from the route ID. Each route must cite the exact capture URL through an active contribution and have a verified printedLabel. The cliff need not cite the same page. A different page, hold, pending edit, inactive route, changed parent or mismatching mark blocks the operation.
+
+## Native revision
+
+Use the usual `{"packets":[packet],"staged":[run]}` with the digest rules in /library/TOOLS.md. Use a fresh request and scope UUID and the SHA256 of /library/guide-revision.mjs as importer. The following is structural notation. Each identifier stands for its actual JSON value.
+
+```js
+packet = {contract:"rockingest.guide-revision.v1",request,scope,importer,original:SOURCE,
+          guide,sourceId,operation:"AMEND",plan,review:hash(plan),edits}
+plan = {job,subject:"webGallery",comparison,sectorId,actions}
+member = {id:routeId,revision:routeRevision,number:printedLabel,subjectId}
+firstValue = {asset,caption,sectorRevision,parent:{id:cliffId,revision:cliffRevision},members}
+edit = {field,assessment,value,finding:hash([assessment,value])}
+action = {recordId,revision,decision:"enrich",finding:edit.finding}
+```
+
+For a shared panel, start with the cliff action and a webPanel edit using firstValue. Provide 1–64 unique members in reviewed legend order. Follow with exactly one route action and webLink edit per member in that same order. Each link value is `{parent:cliffId,hash:asset.sha256,id:routeId}`. Use one field string per edit. Include every target exactly once, with its current revision. The same marked PHOTO and ordered problemIds appear on all targets without drawn paths.
+
+For a standalone photograph use exactly one route action and a webPhoto edit using firstValue with a single member. Only that route gains a PHOTO, without a shared legend.
+
+Use a trimmed public caption. Attribution includes it, the guide, the captured URL, gallery, entry and variant. The complete binding also retains the source and index digests and both media digests. PDF sourcePhoto and PDF panel inputs cannot substitute for a web capture.
+
+Inspect `rock preview` rows for webGallery.asset, photo, members and resulting revisions. Only after your review use `rock publish` with the identical body. Inspect `rock receipt DELIVERY_SHA256`, current records, exact `rock photo UUID SHA256` bytes and Explorer. Stop on uncertainty. A stage or preview does not publish a record.

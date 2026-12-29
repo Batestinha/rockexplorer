@@ -167,6 +167,7 @@ console.log('PASS synthetic index, graph, source resolution, revisions, sequence
 
 // A typed cliff and a route can be created in the same constrained CREATE.
 // Supplying a revised child as evidence never puts that child in the write set.
+export let webFixture
 const cliff=randomUUID()
 const {climb,information:info,route:structure,roped:equipment,printedLabel,...place}=records[0].contribution.fields
 const rockFields={...place,kind:'CLIFF',name:'Fixture cliff',sources:[{...place.sources[0],subjectId:cliff}]}
@@ -236,6 +237,61 @@ const source={key:'climbing_ingest:'+sourceId,revision:1,withdrawn:false,fields:
   for(const edit of [v=>v.sectorRevision++,v=>v.panels[0].members[0].revision++,v=>v.panels[1].members[0].number='X11',
     v=>v.panels[0].members.push(v.panels[0].members[0]),v=>v.panels[0].original.assetId=randomUUID(),
     v=>v.remove.push(hash('old')),(_,child)=>child.hashes.reverse(),(_,child)=>child.hashes.pop()])assert.throws(()=>project(edit))
+  {
+    const webRoutes=structuredClone(routes),url='https://example.test/guide'
+    for(const uid of [id,second]){
+      const current=webRoutes.get(uid)
+      current.record.sources[0].url=url
+      current.contributions[0].fields.sources[0].url=url
+    }
+    const h=panels[0].hash,item={assetId:panels[0].original.assetId,sha256:h,mimeType:'image/jpeg',width:80,height:50,byteSize:521}
+    const web={url,source:original,index:hash('index'),gallery:1,entry:2,variant:'original',original:h,image:hash('jpeg')}
+    const asset={...item,web,receipt:hash(encode({schemaVersion:1,contract:'rocksuite.photo-asset.receipt.v1',...item}))}
+    const old={...changed.get(cliff).record.media[0],id:'older',assetId:randomUUID(),sha256:hash('old'),problemIds:[]}
+    webRoutes.get(cliff).record.media=[old]
+    webRoutes.get(cliff).corrections.media=[old]
+    function attach(change=()=>{},panel=true,graph=webRoutes){
+      const ids=panel?[second,id]:[id]
+      const members=ids.map(uid=>({id:uid,subjectId:webRoutes.get(uid).record.sources[0].subjectId,
+        revision:1,number:webRoutes.get(uid).record.printedLabel}))
+      const inputs=structuredClone([{sectorRevision:1,parent:{id:cliff,revision:1},asset,caption:'Fixture',members},
+        ...(panel?ids.map(uid=>({parent:cliff,hash:h,id:uid})):[])])
+      change(...inputs)
+      const edits=inputs.map((value,i)=>({field:i?'webLink':panel?'webPanel':'webPhoto',assessment,value,
+        finding:hash(encode([assessment,value]))}))
+      const actions=edits.map(({finding},i)=>({recordId:panel?[cliff,...ids][i]:id,revision:1,decision:'enrich',finding}))
+      const plan={subject:'webGallery',sectorId,comparison:assessment,job:assessment,actions}
+      const p={contract:'rockingest.guide-revision.v1',importer,original,plan,review:hash(encode(plan)),request:randomUUID(),
+        scope:randomUUID(),operation:'AMEND',guide:book,sourceId,edits}
+      const projected=revise(graph,packet(Buffer.from(encode(p))),core)
+      if(!webFixture)webFixture=structuredClone({graph,p,projected})
+      return projected
+    }
+    const result=attach()
+    assert.equal(result.size,3)
+    const photo=result.get(id).record.media[0]
+    assert.deepEqual(result.get(cliff).record.media,[old,photo])
+    assert.deepEqual(result.get(second).record.media,[photo])
+    assert.deepEqual(photo.problemIds,[second,id])
+    assert.match(photo.attribution,/example.test\/guide · Gallery 1 · Entry 2 · Original$/)
+    assert(!photo.attribution.includes('PDF'))
+    assertClimbingGraph([...webRoutes].map(([uid,s])=>(result.get(uid)??s).record))
+    const single=attach(undefined,false)
+    assert.equal(single.size,1)
+    assert.deepEqual(single.get(id).record.media[0].problemIds,[])
+    for(const edit of [v=>v.sectorRevision++,v=>v.parent.revision++,v=>v.members.reverse(),v=>v.members[0].number='?',
+      v=>v.asset.web.source=hash('different'),v=>v.asset.web.url+='x',v=>v.asset.web.variant='image',v=>v.asset.width++,
+      v=>v.asset.receipt=hash('different'),v=>v.members[0].subjectId=randomUUID(),(_,link)=>link.hash=hash('other')])
+      assert.throws(()=>attach(edit))
+    for(const delta of [{pendingCorrections:{}},{reviewHold:true},{routeHistory:{}},{contributions:[]},
+      {record:{...webRoutes.get(id).record,media:[photo]}}]){
+      const copy=structuredClone(webRoutes)
+      Object.assign(copy.get(id),delta)
+      assert.throws(()=>attach(undefined,true,copy))
+    }
+    assert.equal(webRoutes.get(id).record.media.length,0)
+    console.log('PASS indexed web panels, standalone photos, attribution, retained media, provenance, guards')
+  }
   const current=routes.get(id)
   for(const delta of [{reviewHold:{}},{pendingCorrections:{}},{record:{...current.record,stage:'ARCHIVED'}},
     {record:{...current.record,sources:[]}},{record:{...current.record,parentId:second}}]){
