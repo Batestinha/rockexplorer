@@ -18,6 +18,7 @@ export interface Entry {
   kind: string
   name: string
   grade?: string | null
+  roped?: Facts['roped']
   verification?: Verification
   printedLabel?: string
   located?: boolean
@@ -56,6 +57,8 @@ export type OriginalFrame = {raster:string;title:string}
 interface Facts {
   disciplineMix?: unknown
   originals?: Array<{book:string;page:number;title:string;raster?:string;section?:string;panels?:string[];duplicates?:string[];frames?:Record<string,OriginalFrame>}>
+  gradeDerived?: boolean
+  gradeConversion?: { source: { system: string; value: string }; status: 'NATIVE'|'CONVERTED'|'UNRESOLVED' }
   gradeValue?: string
   gradeSystem?: string
   grade?: string
@@ -90,6 +93,7 @@ interface Facts {
   climb?: { locationHint?: { description?: string }; rockId?: string; drawings?: Array<{ photoSha256: string; points: Array<{ x: number; y: number }> }> }
   cliff?: { heightMetres?: number; aspectDegrees?: number; notes?: string }
   roped?: {
+    protectionStyle?: string
     lengthMetres?: number
     boltCount?: number
     quickdrawCount?: number
@@ -103,6 +107,8 @@ interface Facts {
   }
   route?: {
     pitchIds: string[]
+    statedPitchCount?: number | null
+    pitchSequenceComplete?: boolean
     startDirections: string
     descents: Array<{ name: string; steps: Array<{ kind: string; directions: string; lengthMetres?: number }> }>
   }

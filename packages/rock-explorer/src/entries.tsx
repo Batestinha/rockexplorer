@@ -76,7 +76,7 @@ export function Row({ entry, ctx, onChoose, active = false, nested, note }: {
         {note && <> · {note}</>}
       </small>
     </span>
-    {difficulty && <strong className="rx-grade">{difficulty}{marked(entry,'grade') && <Mark t={t} />}</strong>}
+    {difficulty && <strong className="rx-grade">{item?.details.gradeDerived && <small>{t('From pitches','Dos largos')} </small>}{difficulty}{marked(entry,'grade') && <Mark t={t} />}</strong>}
     <ChevronRight className="rx-next" aria-hidden size={16} />
   </button>
 }

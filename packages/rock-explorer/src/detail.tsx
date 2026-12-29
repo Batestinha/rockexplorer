@@ -14,6 +14,7 @@ import { Gallery } from './gallery'
 import { accessText } from '@topomare/rockexplorer/climbing/access-text'
 import { ApproachFacts, approachKeys, FromParking, GettingThere, Restrictions } from './getting-there'
 import { Crumbs, GuideName, Mark } from './entries'
+import { orderedPitches, pitchCount } from './pitches'
 import { Here } from './here'
 import { asksForClimbs, filters } from './filters'
 
@@ -23,13 +24,20 @@ const metres = (n?: number) => n != null ? n + ' m' : undefined
 function Facts({ ctx, item }: { ctx: Context; item: Item }) {
   const { t } = ctx
   const d = item.details, r = d.roped, gym = d.facility
+  const isRoped = item.kind === 'ROUTE' || item.kind === 'PITCH'
+  const source = d.gradeConversion?.source
   const activities = gym && [gym.bouldering && label(t,'BOULDERING'), gym.lead && t('Lead','À frente'),
     gym.topRope && 'Top rope', gym.autoBelay && t('Auto belay','Autoassegurador')].filter(Boolean).join(', ')
   const facts: [string, React.ReactNode, string?, string?][] = [
+    [t('Canonical grade','Grau confirmado'), isRoped && (!grade(item) || d.gradeDerived) ? t('Unknown','Desconhecido') : undefined],
+    [t('Derived from pitches','Calculado a partir dos largos'), d.gradeDerived ? grade(item) : undefined],
+    [t('Source grade','Grau na fonte'), source && <>{source.system !== 'UNSPECIFIED' ? source.system + ' ' : ''}{source.value}
+      {d.gradeConversion?.status === 'UNRESOLVED' && <> · {t('Unconfirmed equivalent','Equivalência por confirmar')}</>}
+      {d.gradeConversion?.status === 'CONVERTED' && <> · {t('Approximate conversion','Conversão aproximada')}</>}</>, 'grade'],
     [t('Protection','Proteção'), d.protectionStyle && <><RopedSymbol protectionStyle={d.protectionStyle}/>{label(t,d.protectionStyle)}</>, 'roped','protectionStyle'],
     [t('Length','Comprimento'), metres(d.lengthMetres ?? r?.lengthMetres), 'roped','lengthMetres'],
     [t('Height','Altura'), metres(d.cliff?.heightMetres),'cliff','heightMetres'],
-    [t('Pitches','Largos'), d.pitchCount],
+    [t('Pitches','Largos'), pitchCount(d)],
     [t('Bolts','Plaquetes'), r?.boltCount,'roped','boltCount'],
     [t('Quickdraws','Expressos'), r?.quickdrawCount,'roped','quickdrawCount'],
     [t('Rope','Corda'), metres(r?.ropeLengthMetres),'roped','ropeLengthMetres'],
@@ -61,13 +69,14 @@ function Facts({ ctx, item }: { ctx: Context; item: Item }) {
   const info = {
     accessRules: t('Access rules','Regras de acesso'), equipment: t('Equipment','Equipamento'),
     descents: t('Descent','Descida'), history: t('History','História'), classifications: t('Style','Estilo'),
-    gradeReadings: t('Grades in sources','Graus nas fontes')
+    gradeReadings: isRoped && (!grade(item) || d.gradeDerived)
+      ? t('Source grades · unconfirmed','Graus na fonte · por confirmar') : t('Grades in sources','Graus nas fontes')
   }
   return <>
     {!!visible.length && <dl className="rx-group">{visible.map(([key,value,field,part],i) =>
       <div key={i}><dt>{key}</dt><dd>{value}{field && marked(item,field,part) && <Mark t={t} />}</dd></div>)}</dl>}
     {safe(gym?.website) && <a href={safe(gym?.website)} rel="noreferrer" target="_blank">{gym?.website}</a>}
-    {d.pitchSequenceComplete === false && <Alert tone="warning" title={t('Incomplete pitch sequence','Sequência de largos incompleta')} />}
+    {d.route?.pitchSequenceComplete === false && d.route.statedPitchCount !== 1 && <Alert tone="warning" title={t('Incomplete pitch sequence','Sequência de largos incompleta')} />}
     {r?.equipmentObservations?.map((row,i) => <p key={i}>{row.observedAt.slice(0,10)} · {row.note}</p>)}
     {d.route?.descents?.map((descent,i) => <section key={i}><h3>{descent.name || t('Descent','Descida')}</h3>
       {descent.steps.map((step,k) => <p key={k}>{label(t,step.kind)} {metres(step.lengthMetres)} · {step.directions}</p>)}
@@ -107,6 +116,8 @@ export function Detail({ ctx, item, showMap, guide }: { guide:GuideActions; ctx:
   const visible = new Set(related.data?.items.map(c => c.id))
   const children = view?.children.filter(c => !checkChildren || c.kind !== 'BOULDER' || visible.has(c.id))
     ?? inventory.data?.items.filter(child=>child.parentId===id) ?? related.data?.items ?? []
+  const ids = kind === 'ROUTE' ? details.route?.pitchIds ?? [] : []
+  const pitches = orderedPitches(ids,children)
   const accessEntries = view?.access ?? []
   const paths = new Set(accessEntries.map(child => child.id))
   const credits = view?.credits ?? item.provenance?.documents?.map(doc => ({label:doc.title,url:doc.url}))
@@ -122,7 +133,7 @@ export function Detail({ ctx, item, showMap, guide }: { guide:GuideActions; ctx:
     {returnToMap && <Button flat onClick={()=>ctx.navigate('explore',{selected:item.parentId,search:null})}>
       {t('Back to guide map','Voltar ao mapa do guia')}</Button>}
     <div><small>{label(t,kind)}{unlocated(item) && <> · {t('Unlocated','Por localizar')}</>}</small>
-      <h2><ObjectIcon kind={item.kind} context="heading" mix={item.details.disciplineMix} lang={ctx.lang}/><GuideName item={item} t={t} /> {difficulty && <span className="rx-grade">{difficulty}{marked(item,'grade') && <Mark t={t} />}</span>}</h2>
+      <h2><ObjectIcon kind={item.kind} context="heading" mix={item.details.disciplineMix} lang={ctx.lang}/><GuideName item={item} t={t} /> {difficulty && !details.gradeDerived && <span className="rx-grade">{difficulty}{marked(item,'grade') && <Mark t={t} />}</span>}</h2>
       <Disciplines mix={details.disciplineMix} t={t}/>
       {view && view.counts.climbs > 0 && !isClimb(kind) && <small>{t('Problems','Problemas')} {view.counts.problems} · {t('Routes','Vias')} {view.counts.routes}</small>}
     </div>
@@ -163,6 +174,22 @@ export function Detail({ ctx, item, showMap, guide }: { guide:GuideActions; ctx:
     {!sector && <Gallery key={item.id} item={item} ctx={ctx} childrenHere={children}/>}
     {kind === 'APPROACH' && <ApproachFacts ctx={ctx} item={item} />}
     <Facts item={item} ctx={ctx} />
+    {pitches.length > 0 && <section>
+      <h3>{t('Pitch sequence','Sequência de largos')}</h3>
+      <ol>{pitches.map((pitch,index) => {
+        if (!pitch) return <li key={index}>{t('Pitch unavailable','Largo indisponível')}</li>
+        const r = pitch.roped
+        return <li key={pitch.id}>
+          <Button flat onClick={() => navigate('explore',{selected:pitch.id})}>{pitch.name || label(t,'PITCH')}</Button>
+          {marked(pitch,'name') && <Mark t={t}/>}
+          {' · '}{pitch.grade || t('Grade unknown','Grau desconhecido')}{marked(pitch,'grade') && <Mark t={t}/>}
+          {r?.lengthMetres != null && <> · {metres(r.lengthMetres)}{marked(pitch,'roped','lengthMetres') && <Mark t={t}/>}</>}
+          {r?.protectionStyle && <> · {label(t,r.protectionStyle)}{marked(pitch,'roped','protectionStyle') && <Mark t={t}/>}</>}
+          {r?.boltCount != null && <> · {t('Bolts','Plaquetes')} {r.boltCount}{marked(pitch,'roped','boltCount') && <Mark t={t}/>}</>}
+          {r?.aidGrade && <> · {t('Aid','Artificial')} {r.aidGrade}{marked(pitch,'roped','aidGrade') && <Mark t={t}/>}</>}
+        </li>
+      })}</ol>
+    </section>}
     {details.endsShortMetres != null && <Alert tone="warning" title={t('Approach ends short of the sector','A aproximação termina antes do setor')}
       detail={metres(details.endsShortMetres)} />}
     {kind === 'PARKING' && <FromParking ctx={ctx} item={item} />}
@@ -170,7 +197,7 @@ export function Detail({ ctx, item, showMap, guide }: { guide:GuideActions; ctx:
     {inventory.loading && !inventory.data && <p role="status">{t('Loading sector…','A carregar setor…')}</p>}
     {inventory.failed && <Button onClick={inventory.retry}>{t('Retry sector','Tentar carregar setor novamente')}</Button>}
     {inventory.data && <SectorGuide ctx={ctx} item={item} rows={inventory.data.items} guide={guide}/>}
-    <Here key={'here-' + id} ctx={ctx} item={item} entries={children.filter(child => !paths.has(child.id)
+    <Here key={'here-' + id} ctx={ctx} item={item} entries={children.filter(child => !paths.has(child.id) && !ids.includes(child.id)
       && !(sector && child.kind==='BOULDER') && !(kind==='BOULDER' && child.kind==='PROBLEM'))} />
     {(children.length > 0 || item.hasChildren) && <Button onClick={() => navigate('explore',{within:id,selected:null,view:'list',offset:null})}>
       {t('Search within','Pesquisar neste local')}</Button>}
