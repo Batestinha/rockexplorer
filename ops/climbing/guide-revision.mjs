@@ -20,8 +20,8 @@ export function packet(bytes){
   assert.deepEqual(p,{contract:'rockingest.guide-revision.v1',request,scope,original,operation,plan,review,edits,guide,sourceId,importer})
   const {job,subject,comparison,sectorId,actions}=plan
   const {context}=plan
-  assert.deepEqual(plan,{job,subject,comparison,sectorId,actions,...(subject==='hierarchy'?{context}:{})})
-  if(subject==='hierarchy'){
+  assert.deepEqual(plan,{job,subject,comparison,sectorId,actions,...(['hierarchy','placeTree'].includes(subject)?{context}:{})})
+  if(['hierarchy','placeTree'].includes(subject)){
     assert(operation==='AMEND'&&context,'Missing hierarchy scope')
     const d=context.destination
     if(d){
@@ -39,7 +39,7 @@ export function packet(bytes){
   for(const a of actions){
     const {recordId,revision,decision,finding}=a
     assert.deepEqual(a,{recordId,revision,decision,finding})
-    assert(uuid(recordId)&&Number.isSafeInteger(revision)&&(revision>=1||revision===0&&subject==='walkingNetwork'&&operation==='AMEND'&&decision==='enrich')&&hex(finding)&&(subject==='editorialReview'?decision==='accept':operation==='SUPERSEDE'?decision==='merge':['correct','enrich'].includes(decision)))
+    assert(uuid(recordId)&&Number.isSafeInteger(revision)&&(revision>=1||revision===0&&['walkingNetwork','placeTree'].includes(subject)&&operation==='AMEND'&&decision==='enrich')&&hex(finding)&&(subject==='editorialReview'?decision==='accept':operation==='SUPERSEDE'?decision==='merge':['correct','enrich'].includes(decision)))
   }
   return p
 }
@@ -1157,9 +1157,13 @@ const spatialSubject=s=>s==='cartography'||s==='walkingNetwork'
 // Some retained machine-generated shapes entered as corrections at backfill,
 // sometimes starting after revision one. Require a contiguous history, the
 // sealed backfill or a recognised owner mutation, and the actual field delta.
-export const spatialSQL=`WITH wanted AS (
+export const spatialSQL=fieldHistorySQL(['spatial','line','pathSections','traceComparisons','segmentIds',
+  'parkingId','name','description','approachTerminal'],['spatial'])
+function fieldHistorySQL(fields,migration){
+  const quote=k=>"'"+k+"'"
+  return `WITH wanted AS (
  SELECT id,revision FROM climbing.records WHERE id=ANY($1::text[]) AND
- (state->'corrections') ?| ARRAY['spatial','line','pathSections','traceComparisons','segmentIds','parkingId','name','description','approachTerminal']
+ (state->'corrections') ?| ARRAY[${fields.map(quote).join(',')}]
 ), audit AS (
  SELECT w.id,w.revision AS head,c.revision,c.actor,c.operation,c.decision_id,c.mutation_id,
  c.state->'corrections' AS fields,c.state->>'createdByHuman' AS human
@@ -1170,7 +1174,7 @@ export const spatialSQL=`WITH wanted AS (
 )
 SELECT t.id AS record_id,t.head::integer AS head,t.revision,k.field,coalesce(
  (t.revision=t.first AND t.actor='migration:climbing-core' AND t.operation='CREATE'
-  AND t.human='false' AND k.field='spatial' AND EXISTS (SELECT 1 FROM climbing.backfills b
+  AND t.human='false' AND k.field IN (${migration.map(quote).join(',')}) AND EXISTS (SELECT 1 FROM climbing.backfills b
    WHERE b.snapshot_id=t.mutation_id AND b.snapshot_sha256=t.decision_id))
  OR ((t.revision>t.first OR t.first=1) AND (
   (t.operation='EDIT' AND t.actor='service:rockingest'
@@ -1187,10 +1191,216 @@ SELECT t.id AS record_id,t.head::integer AS head,t.revision,k.field,coalesce(
    AND m.request->>'operation'='RETIRE_LEGACY_INPUTS' AND t.decision_id ~ '^owner-cutover:[a-f0-9]{64}$'
    AND m.request ?& ARRAY['plan','before','after'])
  )),false) AS machine
-FROM transitions t CROSS JOIN (VALUES ('spatial'),('line'),('pathSections'),('traceComparisons'),('segmentIds'),
- ('parkingId'),('name'),('description'),('approachTerminal')) k(field)
+FROM transitions t CROSS JOIN (VALUES ${fields.map(k=>'('+quote(k)+')').join(',')}) k(field)
 LEFT JOIN climbing.mutations m ON m.actor=t.actor AND m.mutation_id=t.mutation_id
 WHERE t.total=t.head-t.first+1 AND t.fields ? k.field AND t.fields->k.field IS DISTINCT FROM t.prior->k.field`
+}
+
+// The editor chooses the places, names and membership. Project only the
+// consequences of those choices. A seal binds the full write set, including
+// unchanged physical owners whose climbs repeat the old ancestry.
+const placeKinds=['REGION','AREA','SECTOR']
+const treeFields=['parentId','climb','grouping','stage','name','sectorId','sectorIds','rockIds']
+export const treeSQL=fieldHistorySQL(treeFields,['parentId','climb','grouping','sectorId','sectorIds'])
+
+// Only consult correction history for the selected branches. Walking
+// references can cross the parent chain and are checked separately.
+function treeAuditIds(graph,p){
+  const roots=new Set(p.plan.actions.map(a=>a.recordId))
+  return [...graph.values()].filter(({record:r,corrections})=>{
+    if(r.stage==='ARCHIVED'||!treeFields.some(k=>Object.hasOwn(corrections,k)))return false
+    if(['PARKING','PATH_SEGMENT','APPROACH'].includes(r.kind))return true
+    if([r.climb?.sectorId,r.climb?.areaId,r.climb?.regionId,r.climb?.rockId,r.climb?.routeId].some(id=>roots.has(id)))return true
+    for(let node=r;node;node=graph.get(node.parentId)?.record)if(roots.has(node.id))return true
+    return false
+  }).map(s=>s.record.id)
+}
+
+export function projectTree(graph,p,core,histories=new Map()){
+  const {context,actions,sectorId}=p.plan
+  const {revision,seal,destination}=context
+  assert.deepEqual(context,{revision,seal,...(destination?{destination}:{})})
+  assert(p.operation==='AMEND'&&p.plan.subject==='placeTree'&&(seal===null||hex(seal)))
+  const original=id=>graph.get(id)?.record
+  const anchor=available(graph.get(sectorId))
+  assert(anchor.kind==='SECTOR'&&anchor.revision===revision,'Stale origin sector')
+  const area=original(anchor.parentId),region=original(area?.parentId)
+  const branch=new Set([sectorId,area?.id,region?.id].filter(Boolean))
+  const changes=new Map(),patches=new Map(),merges=new Map(),used=new Set(),refs=new Map()
+  const current=id=>changes.get(id)?.record??original(id)
+  const get=(id,key)=>patches.get(id)?.[key]??current(id)?.[key]
+  const patch=(id,fields)=>{
+    const data=patches.get(id)??{}
+    for(const [k,v] of Object.entries(fields)){
+      if(Object.hasOwn(data,k))assert.deepEqual(data[k],v,'Conflicting decisions for '+id)
+      if(core.canonicalValue(v)!==core.canonicalValue(current(id)[k]))data[k]=v
+    }
+    if(Object.keys(data).length)patches.set(id,data)
+  }
+  const ref=(target,kinds)=>{
+    const {id,revision}=target
+    assert.deepEqual(target,{id,revision})
+    assert(uuid(id)&&revision===(original(id)?.revision??0),'Stale destination '+id)
+    const r=available(changes.get(id)??graph.get(id))
+    assert(kinds.includes(r.kind)&&!merges.has(id),'Wrong or retired destination '+id)
+    if(r.kind==='SECTOR'&&id!==sectorId){
+      assert(destination?.sectorId===id&&destination.revision===revision,'Supply the second signed sector scope')
+      if(revision){
+        const a=available(graph.get(r.parentId)),g=available(graph.get(a.parentId))
+        assert.deepEqual(destination.area,{id:a.id,revision:a.revision})
+        assert.deepEqual(destination.region,{id:g.id,revision:g.revision})
+      }else assert(destination.area===null&&destination.region===null)
+    }
+    refs.set(id,revision)
+    return id
+  }
+  const nameOK=n=>typeof n==='string'&&n.length>0&&n.trim()===n
+  const grouping={membership:'EXPLICIT',nameComponents:[]}
+  const create=[]
+  for(const [i,a] of actions.entries()){
+    const id=a.recordId,e=p.edits[i],{value,assessment}=e
+    assert.deepEqual(e,{field:'placeTree',assessment,value,finding:a.finding})
+    assert(hex(assessment)&&a.finding===sha(JSON.stringify(sorted([assessment,value]))),'Unbound tree decision')
+    const {mode,kind,name,description,stage,to}=value
+    if(mode==='create'){
+      assert.deepEqual(value,{mode,kind,name,description,stage,to})
+      assert(!graph.has(id)&&a.revision===0&&a.decision==='enrich'&&placeKinds.includes(kind),'Invalid new place '+id)
+      assert(nameOK(name)&&typeof description==='string'&&['SCOUTED','DEVELOPMENT_STARTED','DEVELOPMENT_ADVANCED'].includes(stage))
+      assert(kind==='REGION'?to===null:uuid(to?.id),'Missing parent')
+      const fields={kind,name,description,stage,parentId:to?.id??null,visibility:'PUBLIC',generated:false,grouping,
+        spatial:{precision:'UNKNOWN',horizontalUncertaintyMetres:null,point:null,footprint:null,evidenceIds:[]},
+        sources:[{sourceId:p.sourceId,subjectId:id,guide:p.guide}],characteristics:[],media:[],establishment:[],
+        grade:null,sectorIds:[],sectorId:null,parkingId:null,segmentIds:[],line:null}
+      const next=core.RecordStateSchema.parse({record:{id,revision:1,...fields},createdByHuman:false,corrections:{},
+        contributions:[{key:'rockingest:tree:'+id,revision:1,withdrawn:false,fields,claimIds:[assessment,p.original]}]})
+      next.record={...core.resolveRecordState(next),revision:1}
+      changes.set(id,next)
+      create.push([id,value])
+      continue
+    }
+    const r=available(graph.get(id))
+    assert(r.kind===kind&&r.revision===a.revision&&a.decision==='correct','Stale place '+id)
+    const physical=['BOULDER','CLIFF'].includes(kind)
+    const direct=r.climb?.ownership==='SECTOR'&&!r.climb.rockId&&!r.climb.routeId
+    const access=['PARKING','PATH_SEGMENT','APPROACH'].includes(kind)
+    assert(branch.has(id)||((physical||direct)&&r.parentId===sectorId)||
+      (access&&branch.has(r.parentId)),'Choose a sector within the source branch for '+id)
+    if(mode==='rename'){
+      assert.deepEqual(value,{mode,kind,name})
+      assert(placeKinds.includes(kind)&&nameOK(name)&&r.name!==name)
+      patch(id,{name,grouping})
+    }else if(mode==='merge'){
+      const {retirement}=value
+      assert.deepEqual(value,{mode,kind,to,retirement})
+      assert(placeKinds.includes(kind)&&to.id!==id&&hex(retirement),'Review the retiring place and its content')
+      merges.set(id,to.id)
+      patch(id,{stage:'ARCHIVED'})
+    }else{
+      assert.deepEqual(value,{mode,kind,to})
+      assert(mode==='move'&&to.id!==r.parentId&&(physical||direct||access||['AREA','SECTOR'].includes(kind)))
+      patch(id,{parentId:to.id,...(physical||placeKinds.includes(kind)?{grouping}:{})})
+    }
+  }
+  for(const [,v] of create)if(v.to)ref(v.to,[v.kind==='AREA'?'REGION':'AREA'])
+  for(const [i,{value:v}] of p.edits.entries()){
+    if(!['move','merge'].includes(v.mode))continue
+    const id=actions[i].recordId
+    const target=ref(v.to,v.mode==='merge'?[v.kind]:v.kind==='AREA'?['REGION']:v.kind==='SECTOR'?['AREA']:
+      ['PARKING','APPROACH','PATH_SEGMENT'].includes(v.kind)?['REGION','AREA']:['SECTOR'])
+    used.add(target)
+    assert(!merges.has(target)&&id!==target)
+  }
+  // Creating a missing branch must connect it to the authorized work.
+  for(const id of [...used])for(let key=id;changes.has(key);key=current(key).parentId)used.add(key)
+  for(const [id] of create)assert(used.has(id),'Connect the new place to a move or merge')
+  if(destination)assert(refs.has(destination.sectorId),'Unused destination grant')
+  const active=[...graph.values()].map(s=>s.record).filter(r=>r.stage!=='ARCHIVED')
+  const parent=id=>get(id,'parentId')
+  const newSector=id=>merges.get(id)??id
+  for(const r of active){
+    if(merges.has(r.parentId)&&!patches.get(r.id)?.parentId&&!merges.has(r.id)){
+      const membership=placeKinds.includes(r.kind)||['BOULDER','CLIFF'].includes(r.kind)
+      patch(r.id,{parentId:merges.get(r.parentId),...(membership?{grouping}:{})})
+    }
+  }
+  // A climb can be owned by a sector while still naming a physical rock.
+  // Routes and their pitches follow the same decision regardless of order.
+  for(const pitches of [false,true])for(const r of active){
+    const c=r.climb
+    if(!c||Boolean(c.routeId)!==pitches)continue
+    if(![c.routeId,c.rockId,c.sectorId,c.areaId,c.regionId,r.id].some(k=>patches.has(k)))continue
+    const sid=c.rockId?parent(c.rockId):c.routeId?(get(c.routeId,'climb')?.sectorId??parent(r.id)):parent(r.id)
+    const aid=parent(sid),rid=parent(aid)
+    assert(current(sid)?.kind==='SECTOR'&&current(aid)?.kind==='AREA'&&current(rid)?.kind==='REGION','Missing climb ancestry '+r.id)
+    if(sid===c.sectorId&&aid===c.areaId&&rid===c.regionId)continue
+    const climb={...c,sectorId:sid,areaId:aid,regionId:rid,
+      omissions:c.omissions.filter(x=>!['sector','area','region'].includes(x.element))}
+    patch(r.id,{climb,parentId:c.ownership==='ROCK'?c.rockId:sid})
+  }
+  const links=new Map(),newParkingLinks=new Map()
+  const link=(key,sid)=>{
+    if(!key||!sid)return
+    if(!links.has(key))links.set(key,new Set())
+    links.get(key).add(sid)
+  }
+  for(const r of active){
+    if(r.kind==='APPROACH'){
+      const targets=new Set((r.rockIds??[]).filter(id=>current(id)?.stage!=='ARCHIVED').map(parent).filter(Boolean))
+      const concerned=merges.has(r.sectorId)||patches.has(r.sectorId)||r.rockIds?.some(id=>patches.has(id))
+      if(concerned)assert(targets.size<=1,'Review the multi-sector approach '+r.id)
+      const sid=concerned&&targets.size?[...targets][0]:newSector(r.sectorId)
+      if(sid!==r.sectorId){
+        patch(r.id,{sectorId:sid})
+        if(r.parkingId){
+          if(!newParkingLinks.has(r.parkingId))newParkingLinks.set(r.parkingId,new Set())
+          newParkingLinks.get(r.parkingId).add(sid)
+        }
+      }
+      for(const key of [r.id,r.parkingId,...r.segmentIds])link(key,sid)
+    }
+  }
+  for(const r of active){
+    if(r.kind==='PARKING'&&(newParkingLinks.has(r.id)||r.sectorIds.some(id=>merges.has(id)))){
+      const ids=[...new Set([...r.sectorIds.map(newSector),...(newParkingLinks.get(r.id)??[])])]
+      patch(r.id,{sectorIds:ids})
+    }
+    if(r.kind==='PARKING')for(const id of get(r.id,'sectorIds'))link(r.id,id)
+  }
+  for(const [id,sectors] of links){
+    const r=original(id)
+    if(!r||r.stage==='ARCHIVED'||actions.some(a=>a.recordId===id))continue
+    if(![...sectors].some(s=>patches.has(s)||changes.has(s))&&!patches.has(id))continue
+    const areas=new Set([...sectors].map(parent))
+    const kind=current(parent(id))?.kind
+    const owners=kind==='REGION'?new Set([...areas].map(parent)):areas
+    if(owners.size===1&&[...owners][0]&&!patches.get(id)?.parentId)
+      patch(id,{parentId:[...owners][0]})
+  }
+  for(const [id,fields] of patches){
+    const state=graph.get(id),r=available(state)
+    assert(!state.createdByHuman,'Human-owned place or dependency '+id)
+    protect(state,Object.keys(fields),histories)
+    const record={...r,...fields,revision:r.revision+1}
+    const corrections={...state.corrections,...fields}
+    if(fields.parentId){delete record.parentOmission;delete corrections.parentOmission}
+    if(fields.stage==='ARCHIVED')assert(!state.confirmations?.length,'Confirmed place '+id)
+    const next=core.RecordStateSchema.parse({...state,record,corrections,
+      ...(fields.stage==='ARCHIVED'?{beforeArchiveStage:r.stage}:{})})
+    changes.set(id,next)
+  }
+  for(const a of actions)assert(changes.has(a.recordId),'Empty tree decision')
+  const digest=v=>sha(JSON.stringify(sorted(v)))
+  const effects=[...changes.keys()].sort().map(id=>{
+    const next=changes.get(id),r=next.record
+    return {id,revision:r.revision,kind:r.kind,afterRecord:digest(r),previousParentId:original(id)?.parentId??null,
+      ...(placeKinds.includes(r.kind)?{name:r.name,stage:r.stage,media:r.media.length}:{}),
+      fields:Object.keys(patches.get(id)??{}).sort(),parentId:r.parentId,
+      ...(r.climb?{ancestry:[r.climb.sectorId,r.climb.areaId,r.climb.regionId]}:{})}
+  })
+  const stamp=digest(effects.map(({id})=>[id,digest(graph.get(id)??null),digest(changes.get(id))]))
+  assert(seal===null||seal===stamp,'Tree changed since preview. Inspect the new projection.')
+  return {changes,tree:{seal:stamp,effects}}
+}
 
 function protect(state,fields,histories){
   const r=state.record
@@ -1421,6 +1631,10 @@ export function revise(graph,p,core,histories=new Map()){
   if(p.plan.subject==='topoRevision')return topoRevision(graph,p,core)
   if(p.plan.subject==='placeAccess')return placeAccess(graph,p,core,histories)
   if(p.plan.subject==='editorialReview')return resolveReviews(graph,p,core,histories)
+  if(p.plan.subject==='placeTree'){
+    assert(hex(p.plan.context.seal),'Preview the complete tree before signing')
+    return projectTree(graph,p,core,histories).changes
+  }
   if(p.plan.subject==='hierarchy')return hierarchy(graph,p,core,histories)
   const changed=new Map(),sector=graph.get(p.plan.sectorId).record
   assert(sector.kind==='SECTOR'&&sector.stage!=='ARCHIVED'&&!sector.obsolete&&sector.visibility==='PUBLIC')
@@ -1662,7 +1876,8 @@ async function run(){
       return
     }
     const grant=await authorize(p,hash)
-    const ids=p.plan.actions.map(a=>a.recordId).sort()
+    const tree=p.plan.subject==='placeTree'
+    let ids=p.plan.actions.map(a=>a.recordId).sort()
     // Ordinary amendments preserve IDs, aliases and live ledger references.
     // Archiving a duplicate must not leave a dangling reference.
     if(p.operation==='SUPERSEDE'){
@@ -1674,7 +1889,16 @@ async function run(){
     const repair=p.plan.subject==='hierarchy'
     const aliases=async()=> (await query(`SELECT alias,record_id FROM climbing.aliases
       WHERE alias=ANY($1::text[]) OR record_id=ANY($1::text[]) ORDER BY alias,record_id`,[ids])).rows
-    const beforeAliases=repair?await aliases():[]
+    if(tree){
+      const fresh=new Set(p.plan.actions.filter(a=>a.revision===0).map(a=>a.recordId))
+      if(fresh.size)assert(!(await aliases()).some(x=>fresh.has(x.alias)||fresh.has(x.record_id)),'Place identity is aliased')
+      const audited=treeAuditIds(graph,p)
+      if(audited.length)for(const row of (await query(treeSQL,[audited])).rows){
+        if(!histories.has(row.record_id))histories.set(row.record_id,[])
+        histories.get(row.record_id).push(row)
+      }
+    }
+    let beforeAliases=repair?await aliases():[]
     if(repair){
       const withdrawn=p.plan.actions.flatMap((a,i)=>p.edits[i].value.mode==='restore'?[a.recordId]:[])
       if(withdrawn.includes(p.plan.sectorId)){
@@ -1726,11 +1950,16 @@ async function run(){
       [[...protectedIds]])).rows
     const protectedBefore=reviewing?await ancestors():[]
     assert.equal(protectedBefore.length,protectedIds.size,'Missing review ancestor')
+    if(tree){
+      ids=[...changes.keys()].sort()
+      beforeAliases=await aliases()
+      for(const next of changes.values())assert.deepEqual(await store.normalizeAliases(client,next),next,'Alias resolution changed')
+    }
     const expected=ids.map(id=>JSON.parse(JSON.stringify(changes.get(id))))
     // Refresh actions describe the store's own dependency events. Never
     // manufacture one. The complete result must match the signed projection.
     if(repair)omitRefresh(changes,p)
-    await store.persistGraph(client,{id:actor,decisionId:grant.id},p.request,graph,changes,new Map(),reviewing?'ACCEPT_REVIEW':'EDIT',p.request,spatial)
+    await store.persistGraph(client,{id:actor,decisionId:grant.id},p.request,graph,changes,new Map(),reviewing?'ACCEPT_REVIEW':'EDIT',p.request,spatial||tree)
     if(proofs.length){
       const {ApproachEvidenceLedger}=await import('../services/climbing-api/dist/approach-ledger.js')
       await ApproachEvidenceLedger.markReferenced(client,proofs,p.request)
@@ -1744,7 +1973,7 @@ async function run(){
       await query(`INSERT INTO climbing.review_receipts(record_id,revision,request_id,actor_id,contribution_key,fields)
         VALUES($1,$2,$3,$4,$5,$6::jsonb)`,[id,revision,r.requestId,actor,r.contributionKey,JSON.stringify(r.fields)])
     }
-    if(repair){
+    if(repair||tree){
       assert.deepEqual(await aliases(),beforeAliases,'Unexpected alias change')
       assert.deepEqual([...changes.keys()].sort(),ids,'Unexpected dependent write, include the full closure')
     }

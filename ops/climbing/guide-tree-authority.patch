@@ -1,0 +1,137 @@
+--- a/authorize.py
++++ b/authorize.py
+@@ -17,4 +17,9 @@
+         check(p['original'] in permitted and p['operation'] in ('AMEND','SUPERSEDE') and p['importer']==op and
+               p['review']==digest(p['plan']) and len(p['edits'])==len(p['plan']['actions']),'wrong scope')
++        if p['plan']['subject']=='placeTree':
++            seal=p['plan']['context']['seal']
++            tree=read(Path('projection.json'))['tree']
++            check(len(scope['packets'])==1 and (seal==tree['seal'] or
++                  seal is None and Path('operation').read_text()=='preview'),'Preview and sign the complete tree')
+         for action,edit in zip(p['plan']['actions'],p['edits'],strict=True):
+             r=projected[action['recordId']]
+@@ -217,5 +222,5 @@
+
+ def additions(p):
+-    if p['plan']['subject']!='walkingNetwork':return set()
++    if p['plan']['subject'] not in ('walkingNetwork','placeTree'):return set()
+     return {a['recordId'] for a in p['plan']['actions'] if a['revision']==0 and a['decision']=='enrich'}
+
+@@ -238,4 +243,20 @@
+     if p['plan']['subject']=='topoRevision':return panel_graph(p)
+     ids={p['plan']['sectorId']} | {a['recordId'] for a in p['plan']['actions']}
++    if p['plan']['subject']=='placeTree':
++        check(1<=len(p['edits'])<=128,'One bounded tree decision')
++        if not after and additions(p):
++            fresh=','.join(map(literal,sorted(additions(p))))
++            check(not query("SELECT to_json(EXISTS(SELECT 1 FROM climbing.records WHERE id IN ("+fresh+") UNION ALL SELECT 1 FROM climbing.aliases WHERE alias IN ("+fresh+")))"),'Place identity collision')
++        refs=','.join(map(literal,sorted(ids)))
++        if after:
++            refs="SELECT record_id FROM climbing.changes WHERE actor='service:rockingest' AND mutation_id="+literal(p['request'])
++            return query("SELECT json_agg(jsonb_build_object('state',state) ORDER BY id) FROM climbing.records WHERE id IN ("+refs+")")
++        return query('''WITH RECURSIVE branch(id) AS (
++          SELECT id FROM climbing.records WHERE id IN ('''+refs+''')
++          UNION SELECT r.id FROM branch b JOIN climbing.records r ON r.state#>>'{record,parentId}'=b.id)
++          SELECT json_agg(jsonb_build_object('state',state) ORDER BY id) FROM climbing.records
++          WHERE id IN (SELECT id FROM branch) OR state#>>'{record,kind}' IN
++            ('REGION','AREA','SECTOR','APPROACH','PATH_SEGMENT','PARKING')
++            OR state#>>'{record,climb,rockId}' IN (SELECT id FROM branch)''')
+     if p['plan']['subject'] in ('cartography','walkingNetwork'):
+         if p['plan']['subject']=='walkingNetwork':
+@@ -317,5 +338,5 @@
+     if not n:return original
+     check(original['edits'][0].get('field')!='guideGallery','Use receipt lookup and a fresh reviewed request')
+-    check(original['plan']['subject'] not in ('hierarchy','editorialReview','placeAccess','topoRevision','routeHistory','webGallery','walkingNetwork','cartography'),'Use receipt lookup and a fresh reviewed request')
++    check(original['plan']['subject'] not in ('placeTree','hierarchy','editorialReview','placeAccess','topoRevision','routeHistory','webGallery','walkingNetwork','cartography'),'Use receipt lookup and a fresh reviewed request')
+     return dict(original,**{k:str(uuid.uuid5(uuid.UUID(original[k]),str(n))) for k in ('scope','request')})
+
+@@ -376,5 +397,5 @@
+     destination=packet['plan'].get('context',{}).get('destination')
+     if destination:
+-        check(packet['plan']['subject']=='hierarchy' and packet['operation']=='AMEND','wrong secondary scope')
++        check(packet['plan']['subject'] in ('hierarchy','placeTree') and packet['operation']=='AMEND','wrong secondary scope')
+         attestation['destinationScope']={k:str(uuid.UUID(destination[k])) for k in ('sectorId','request','scope')}
+     from cryptography.hazmat.primitives import serialization
+@@ -407,5 +428,12 @@
+     before,after=[{x['state']['record']['id']:x['state']['record'] for x in read(folder/(f+'.json'))}
+                   for f in ('before','after')]
+-    check(before.keys()|additions(packet)==after.keys(),'catalogue drift')
++    if packet['plan']['subject']=='placeTree':
++        effects=read(Path('projection.json'))['tree']['effects']
++        check(set(after)=={e['id'] for e in effects},'Tree readback missing a dependency')
++        for e in effects:
++            record=after[e['id']]
++            check(e['revision']==record['revision']==before.get(e['id'],{}).get('revision',0)+1 and
++                  digest(record)==e['afterRecord'],'Tree dependency changed '+e['id'])
++    else:check(before.keys()|additions(packet)==after.keys(),'catalogue drift')
+     projected={r['id']:r for r in read(Path('projection.json'))['rows']}
+     done=[]
+@@ -430,4 +458,7 @@
+         check(after[rid]['revision']==a['revision']+1 and digest(after[rid])==projected[rid]['afterRecord'],
+               'readback differs from projection')
++    if packet['plan']['subject']=='placeTree':
++        done.extend(dict(id=k,name=r['name'],revision=r['revision'],decision='ancestry',photos=len(r['media']))
++                   for k,r in after.items() if k not in projected)
+     save(folder/'verified.json',dict(at=datetime.now(timezone.utc).isoformat(),chapter=packet['original'],
+         sector=packet['plan']['sectorId'],records=done,original=folder.name,manifest=digest(packet),memberCheckPending=True))
+--- a/ops/project.mjs
++++ b/ops/project.mjs
+@@ -1,10 +1,10 @@
+ // Run offline in the pinned climbing owner image. Never open a database.
+ import * as mediaCore from '/workspace/dist/climbing/published-media.js'
+-import {inspectTopo,packet,revise,evidenceMap,reviewEvidence} from '/proof/guide-revision.mjs'
++import {inspectTopo,packet,projectTree,revise,evidenceMap,reviewEvidence} from '/proof/guide-revision.mjs'
+ import {readFileSync as read} from 'node:fs'
+ import {createHash} from 'node:crypto'
+ import * as core from '/workspace/dist/climbing/record-state.js'
+ const [documents,states,isolate,combined,history={},delivery]=JSON.parse(read(0,'utf8'))
+-const graph=new Map(states.map(s=>[s.record.id,(delivery||['placeAccess','routeHistory','webGallery','cartography','walkingNetwork'].includes(documents[0]?.plan?.subject))?core.RecordStateSchema.parse(s):s]))
++const graph=new Map(states.map(s=>[s.record.id,(delivery||['placeAccess','routeHistory','webGallery','cartography','walkingNetwork','placeTree'].includes(documents[0]?.plan?.subject))?core.RecordStateSchema.parse(s):s]))
+ const origins=delivery?evidenceMap(delivery):new Map(Object.entries(history))
+ if(documents[0].inspectTopo){
+@@ -30,4 +30,5 @@
+   Object.fromEntries(Object.keys(v).sort().map(k=>[k,normalize(v[k])])):v
+ const sha=x=>createHash('sha256').update(JSON.stringify(normalize(x))).digest('hex')
++let tree
+ const approved=[]
+ function project(payload,batch=false){
+@@ -35,5 +36,7 @@
+   try{
+   const bytes=Buffer.from(JSON.stringify(payload)),p=packet(bytes)
+-  const changes=revise(graph,p,p.plan.subject==='topoRevision'?mediaCore:core,origins)
++  const projectedTree=p.plan.subject==='placeTree'?projectTree(graph,p,core,origins):null
++  if(projectedTree)tree=projectedTree.tree
++  const changes=projectedTree?.changes??revise(graph,p,p.plan.subject==='topoRevision'?mediaCore:core,origins)
+   for(const [i,a] of p.plan.actions.entries()){
+     const next=changes.get(a.recordId)
+@@ -72,4 +75,4 @@
+ const projected=new Set(rows.map(r=>r.id))
+ for(const payload of documents)if(!projected.has(payload.plan.actions[0].recordId))project(payload)
+-console.log(JSON.stringify({records:graph.size,rows,...(isolate?{rejected,approved}:{})}))
++console.log(JSON.stringify({records:graph.size,rows,tree,...(isolate?{rejected,approved}:{})}))
+ }
+--- a/ops/guide-revision-authority.mjs
++++ b/ops/guide-revision-authority.mjs
+@@ -51,5 +51,5 @@
+   assert(Number.isSafeInteger(issued)&&Number.isSafeInteger(expires)&&issued<=now&&now<expires&&expires-issued<=3600)
+   const d=plan.context?.destination
+-  if(d)assert(operation==='AMEND'&&plan.subject==='hierarchy'&&[d.scope,d.request,d.sectorId].every(uuid)&&
++  if(d)assert(operation==='AMEND'&&['hierarchy','placeTree'].includes(plan.subject)&&[d.scope,d.request,d.sectorId].every(uuid)&&
+     d.sectorId!==sector&&new Set([request,scope,d.request,d.scope]).size===4)
+   assert.deepEqual(attestation,{...reviewScope(JSON.parse(payload)),...(d?{destinationScope:{scope:d.scope,request:d.request,sectorId:d.sectorId}}:{}),contract:'rockingest.independent-review.v1',destination:'rockdb',
+--- a/project.py
++++ b/project.py
+@@ -126,4 +126,13 @@
+     for k,v in chart.items():
+         check(graph.setdefault(k,v['state'])==v['state'],'concurrent revision')
++if any(p.get('plan',{}).get('subject')=='placeTree' for p in packets):
++    check(len(packets)==1,'Use a single tree amendment')
++    fields={'parentId','climb','grouping','stage','name','sectorId','sectorIds','rockIds'}
++    ids=["convert_from(decode('"+k.encode().hex()+"','hex'),'UTF8')" for k,v in graph.items()
++         if fields.intersection(v['corrections']) and v['record']['stage']!='ARCHIVED']
++    sql="WITH wanted AS (\n SELECT id,revision FROM climbing.records WHERE id=ANY($1::text[]) AND\n (state->'corrections') ?| ARRAY['parentId','climb','grouping','stage','name','sectorId','sectorIds','rockIds']\n), audit AS (\n SELECT w.id,w.revision AS head,c.revision,c.actor,c.operation,c.decision_id,c.mutation_id,\n c.state->'corrections' AS fields,c.state->>'createdByHuman' AS human\n FROM wanted w JOIN climbing.changes c ON c.record_id=w.id WHERE c.revision>w.revision-512\n), transitions AS (\n SELECT *,lag(fields) OVER (PARTITION BY id ORDER BY revision) AS prior,\n min(revision) OVER (PARTITION BY id) AS first,count(*) OVER (PARTITION BY id) AS total FROM audit\n)\nSELECT t.id AS record_id,t.head::integer AS head,t.revision,k.field,coalesce(\n (t.revision=t.first AND t.actor='migration:climbing-core' AND t.operation='CREATE'\n  AND t.human='false' AND k.field IN ('parentId','climb','grouping','sectorId','sectorIds') AND EXISTS (SELECT 1 FROM climbing.backfills b\n   WHERE b.snapshot_id=t.mutation_id AND b.snapshot_sha256=t.decision_id))\n OR ((t.revision>t.first OR t.first=1) AND (\n  (t.operation='EDIT' AND t.actor='service:rockingest'\n   AND m.request#>>'{p,contract}'='rockingest.guide-revision.v1'\n   AND m.request#>>'{p,request}'=t.mutation_id::text\n   AND m.request#>>'{grant,id}'=t.decision_id AND m.request#>>'{grant,kind}'='SERVICE'\n   AND m.request#>>'{grant,manifest}'=m.request_sha256)\n  OR (k.field='spatial' AND t.operation='MEDIA' AND t.actor='service:rockexplorer:guide-photos'\n   AND m.request->>'operation' IN ('PUBLISH_VERIFIED_GUIDE_PHOTOS','REVIEW_GUIDE_PLACEMENT_AND_MEDIA')\n   AND t.decision_id ~ '^guide-photos:[a-f0-9]{64}$' AND\n    (t.decision_id='guide-photos:'||(m.request->>'planDigest') OR m.request ?& ARRAY['plan','before','after']\n     OR (t.decision_id='guide-photos:'||m.request_sha256 AND m.request ?& ARRAY['changes','manifest','after'])))\n  OR (k.field='spatial' AND t.operation='SOURCE_WITHDRAWAL' AND t.actor='service:rockexplorer:retire-legacy-inputs'\n   AND m.request->>'operation'='RETIRE_LEGACY_INPUTS' AND t.decision_id ~ '^owner-cutover:[a-f0-9]{64}$'\n   AND m.request ?& ARRAY['plan','before','after'])\n )),false) AS machine\nFROM transitions t CROSS JOIN (VALUES ('parentId'),('climb'),('grouping'),('stage'),('name'),('sectorId'),('sectorIds'),('rockIds')) k(field)\nLEFT JOIN climbing.mutations m ON m.actor=t.actor AND m.mutation_id=t.mutation_id\nWHERE t.total=t.head-t.first+1 AND t.fields ? k.field AND t.fields->k.field IS DISTINCT FROM t.prior->k.field"
++    if ids:
++        for row in query("SELECT coalesce(json_agg(h),'[]') FROM ("+sql.replace('$1','ARRAY['+','.join(ids)+']')+") h"):
++            history.setdefault(row['record_id'],[]).append(row)
+ name='project-'+Path('member/run-id').read_text().strip()
+ run=['docker','run','-i','--rm','--init','--pull=never','--read-only','--name',name,
