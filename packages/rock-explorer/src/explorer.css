@@ -369,7 +369,8 @@
 .rx-rock-head,.rx-jump { display:flex; gap:8px; align-items:center; justify-content:space-between }
 .rx-rock-head { background:var(--ui-window-bg); padding:6px 0; border-bottom:1px solid var(--ui-divider) }
 .rx-rock-head button:first-child { flex:1; text-align:left; font-size:var(--ui-text-title-2); font-weight:700; color:inherit; border:0; background:none; padding:6px 0; overflow-wrap:anywhere; min-width:0 }
-.rx-jump select { min-width:0; max-width:52%; background:var(--ui-card-bg); color:inherit; padding:8px; border:1px solid var(--ui-divider); border-radius:8px }
+.rx-ink-select { display:inline-flex; gap:8px; align-items:center; max-width:100%; margin:4px; font-size:var(--ui-text-body-small) }
+.rx-jump select,.rx-ink-select select { min-width:0; max-width:52%; background:var(--ui-card-bg); color:inherit; padding:8px; border:1px solid var(--ui-divider); border-radius:8px }
 .rx-legend-row { flex-wrap:wrap }
 .rx-legend-row .rx-row[aria-expanded=true] { background:var(--ui-selected) }
 .rx-legend-row .rx-row[aria-expanded]::after { content:'+'; margin-block:auto; color:var(--ui-accent-ink) }

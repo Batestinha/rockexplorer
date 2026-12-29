@@ -247,15 +247,24 @@ function Photo({ctx,item,rows,guide,album,current,index,stack,setPosition,siblin
     ? splitPhoto(item,replacement,sheet).find(m=>sameNumbering(m,current)) ?? current
     : replacement ?? current
   const [focused,setFocused]=useState<string>()
-  const pair=(!selected.crop||selected.size)&&!failed.has(selected.originalPhoto?.sha256??'') ? pairedOriginal(selected) : undefined
   const key=JSON.stringify([item.id,selected.sha256,selected.background?.sha256,selected.crop])
+  const [ink,setInk]=useState<{key:string;sha:string}>()
+  const variant=selected.originals?.find(v=>v.photo.sha256===(ink?.key===key?ink.sha:selected.originalPhoto?.sha256))
+  const marked=variant?{...selected,originalPhoto:variant.photo}:selected
+  const pair=(!selected.crop||selected.size)&&!failed.has(marked.originalPhoto?.sha256??'') ? pairedOriginal(marked) : undefined
   const original=!!pair && raw===key
   const picture=original?pair:selected
   const image=original&&!selected.layer?picture:selected
-  const versions=pair && <Segmented<'digital'|'original'> size="small"
+  const versions=pair && <><Segmented<'digital'|'original'> size="small"
     aria-label={t('Topo version','Versão do croqui')} value={original?'original':'digital'}
     options={[{value:'digital',label:t('Digital topo','Croqui digital')},{value:'original',label:t('Original','Original')}]}
     onChange={value=>setRaw(value==='original'?key:undefined)} />
+    {original&&variant&&selected.originals&&selected.originals.length>1&&<label className="rx-ink-select">
+      {t('Printed line','Linha impressa')}
+      <select value={variant.photo.sha256!} onChange={e=>setInk({key,sha:e.target.value})}>
+        {selected.originals.map(v=><option key={v.photo.sha256} value={v.photo.sha256!}>{v.labels.join(', ')}</option>)}
+      </select>
+    </label>}</>
   const notes = climbNotes(item, rows.length ? rows : siblings.data?.items ?? [], child.data)
   const rock=image.rock && image.rock!==item.id && notes.get(image.rock)
   const change = (step: number) => { setNatural(false); setRaw(undefined); setPosition((index + step + count) % count); setZoom(false) }
@@ -266,7 +275,8 @@ function Photo({ctx,item,rows,guide,album,current,index,stack,setPosition,siblin
   </>
   const measuring = image.inspect && !sheets.has(image.sha256!)
   const lineLabel=(id:string)=>image.layer?.find(l=>l.climbId===id)?.label
-  const legend = measuring ? undefined : image.publication?.routes.slice().sort((a,b) =>
+  const legend = measuring ? undefined : image.publication?.routes.filter(r=>
+    !original||!variant||variant.climbIds.includes(r.climbId)).sort((a,b) =>
     image.reviewed ? 0 : image.layer ? lineLabel(a.climbId)!.localeCompare(lineLabel(b.climbId)!,undefined,{numeric:true}) : a.number-b.number)
   const active=focused??item.id
   const currentLine=legend?.find(l=>l.climbId===active)

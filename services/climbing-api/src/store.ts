@@ -547,7 +547,7 @@ export class ClimbingStore{
         return new Map<string,string>();
       }):new Map<string,string>();
       const revision=canonicalHash({sequence,originalPhotos:[...originals],visibilities:[...visibilities].sort(),includeArchived,
-        panels:'signed-gallery-v2',projection:'source-attribution-v1',access:'getting-there-v1',browse:'finding-a-place-v1',names:recordViewNameProjection()});
+        panels:'signed-gallery-v3',projection:'source-attribution-v1',access:'getting-there-v1',browse:'finding-a-place-v1',names:recordViewNameProjection()});
       // The service's immutable AMEND and its matching owner change are the
       // receipt. Never promote provider or client-supplied presentation JSON.
       const holders=projected.filter(r=>['BOULDER','CLIFF'].includes(r.kind)&&

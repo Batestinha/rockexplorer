@@ -3,7 +3,7 @@ import type { Item, Media, OriginalFrame, GuideLine } from './records'
 type Point = [number, number]
 export interface Panel { x: number; y: number; width: number; height: number }
 export interface Sheet { width: number; height: number; panels: Panel[] }
-export type Slide = Media & { originalPhoto?: Media; background?: Media; layer?: GuideLine[]; reviewed?:boolean; size?: Point; replaces?:string[]; frame?: OriginalFrame; beforeCleanup?: boolean; crop?: Panel; inspect?: boolean; cleaned?: boolean; rock?: string | null; pages?: number[] }
+export type Slide = Media & { originals?:Array<{photo:Media;climbIds:string[];labels:string[]}>; originalPhoto?: Media; background?: Media; layer?: GuideLine[]; reviewed?:boolean; size?: Point; replaces?:string[]; frame?: OriginalFrame; beforeCleanup?: boolean; crop?: Panel; inspect?: boolean; cleaned?: boolean; rock?: string | null; pages?: number[] }
 
 const hash = (value?: string | null) => !!value && /^[a-f0-9]{64}$/i.test(value)
 // The owner attaches the exact catalogue verdict to promoted renders, even
@@ -593,7 +593,24 @@ function guideViews(item:Item,slides:Slide[],failed:Set<string>) {
         const crop={x:0,y:0,width:1,height:1}
         const lines=linesFor(frame.lines,routes,crop)
         if(!lines||lines.length!==frame.lines.length){frames.length=0;break}
-        frames.push({...slide,inspect:false,reviewed:true,background,originalPhoto,
+        // The printed guide may reuse a photograph with different ink per climb.
+        // On a member page the owner has already selected that member's original.
+        const variants:NonNullable<Slide['originals']>=[]
+        const member=lines.find(l=>l.climbId===item.id)
+        const target=member && (member.originalSha256??frame.original)
+        for(const line of lines){
+          const sha=line.originalSha256??frame.original
+          if(target&&sha!==target)continue
+          const photo=lookup(sha)
+          if(!photo||sha===frame.clean||failed.has(sha)){variants.length=0;break}
+          const group=variants.find(v=>v.photo.sha256===sha)
+          if(group){group.climbIds.push(line.climbId);group.labels.push(line.label)}
+          else variants.push({photo,climbIds:[line.climbId],labels:[line.label]})
+        }
+        if(!variants.length){frames.length=0;break}
+        frames.push({...slide,inspect:false,reviewed:true,background,
+          originalPhoto:member?variants[0]!.photo:originalPhoto,
+          ...(lines.some(l=>l.originalSha256)?{originals:variants}:{}),
           attribution:background.attribution,crop,size:frame.size,layer:lines,publication:{...pub,routes}})
       }
       if(frames.length&&pub.routes.every(r=>!relevant.has(r.climbId)||

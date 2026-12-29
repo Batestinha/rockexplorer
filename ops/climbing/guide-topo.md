@@ -45,3 +45,7 @@ Use one AMEND packet, plan subject geography, one correct action on the current 
 ```
 
 Include all local climbs on that sheet. Each frame has its own ordered lines and unique printed labels. Coordinates are fractions of the entire new clean photograph from the top left. Inspect the projected guideGallery and the record hashes with rock preview. Publish that reviewed body once and check the receipt. Verify the holder and climb views including Original and enlargement. If the bindings change, the gallery falls back to the approved sheet. Review the new evidence before submitting a fresh decision.
+
+### Different printed marks on the same exposure
+
+Use one frame and one clean asset. The frame original is the default marked photograph. When another climb has a different marked version of the same view, include an optional `original` on its line. Use the same staged asset object as for the frame original, including the PNG crop hash, returned assetId, sha256, receipt, width, height and byteSize. Each line without an override belongs to the default original. At least one line must use the default. Several lines may share a marked asset. Keep the exact source crop for each distinct set of marks and review each one against its matching geometry. Document the source objects and associations in verification. Include every staged run in the same preview and publication. Inspect the returned guideGallery before publishing. The holder has one digital photo and a printed-line selector in Original. Each member opens the source version for that climb directly.

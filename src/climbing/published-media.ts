@@ -146,7 +146,7 @@ const galleryDecision=z.object({
   sheetId:z.string(),imageSha256:z.string(),revisionId:z.string(),backgroundSha256:z.string(),
   frames:z.array(z.object({clean:galleryAsset,original:galleryAsset,lines:z.array(z.object({
     climbId:z.string(),label:z.string().min(1),revision:pixel,points:z.array(panelPoint).min(2).max(4096),
-    placement:GuidePlacement.optional()})).min(1).max(128)})).min(1).max(64)
+    original:galleryAsset.optional(),placement:GuidePlacement.optional()})).min(1).max(128)})).min(1).max(64)
 });
 const panelDecision=z.object({
   legacyId:z.string(),sheetId:z.string(),
@@ -191,13 +191,20 @@ export function guideLayers(item:ClimbingRecord,media:ClimbingRecord['media'],re
       const all=g.frames.flatMap(frame=>frame.lines);
       if(!local.length||!local.every(r=>all.some(l=>l.climbId===r.climbId))||
         !g.frames.every(f=>matches(f.clean)&&matches(f.original)&&f.clean.sha256!==f.original.sha256&&
+          f.lines.some(l=>!l.original||l.original.sha256===f.original.sha256)&&
+          f.lines.every(l=>!l.original||(l.original.sha256!==f.clean.sha256&&matches(l.original)))&&
           new Set(f.lines.map(l=>l.climbId)).size===f.lines.length&&
           new Set(f.lines.map(l=>l.label)).size===f.lines.length)||
         !all.every(l=>records.get(l.climbId)?.parentId===holder.id&&records.get(l.climbId)?.revision===l.revision&&
           lines.some(v=>v.climbId===l.climbId&&v.label===l.label)&&
           (l.placement?.point===undefined||l.placement.point<l.points.length)))return [];
-      return g.frames.map(f=>({clean:f.clean.sha256,original:f.original.sha256,
-        size:[f.clean.width,f.clean.height] as [number,number],lines:f.lines}));
+      return g.frames.map(f=>{
+        const variants=f.lines.some(l=>l.original&&l.original.sha256!==f.original.sha256);
+        const lines=f.lines.map(({original,...line})=>({...line,...(variants?{originalSha256:(original??f.original).sha256}:{})}));
+        const selected=f.lines.find(l=>l.climbId===item.id)?.original??f.original;
+        return {clean:f.clean.sha256,original:selected.sha256,
+          size:[f.clean.width,f.clean.height] as [number,number],lines};
+      });
     });
     const reviewed=decisions.flatMap(raw=>{
       const parsed=panelDecision.safeParse(raw);if(!parsed.success)return [];

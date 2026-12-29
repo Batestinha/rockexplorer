@@ -457,3 +457,17 @@ test('sector gallery retains separate approved views of the same sheet',()=>{
     media:[...item.media,...assets],details:{guideLayers:[layer]}}
   assert.deepEqual(guideAlbum(holder,[],new Set()).map(m=>m.background.sha256),frames.map(f=>f.clean))
 })
+
+test('separate printed ink on one photograph is selectable on the holder and exact on the member',()=>{
+  const assets=['d','e','f'].map(c=>({...original,id:'guide-frame:'+c.repeat(64),sha256:c.repeat(64)}))
+  const lines=['one','other'].map((climbId,i)=>({climbId,label:String(i+1),points:[{x:.2,y:.6},{x:.3,y:.1}],originalSha256:assets[i+1].sha256}))
+  const frame={clean:assets[0].sha256,original:assets[1].sha256,size:[1600,1200],lines}
+  const layer={revisionId:'r',imageSha256:published,photoSha256:output,lines,frames:[frame]}
+  const member={...item,media:[...item.media,...assets],details:{guideLayers:[layer]}}
+  const holder={...member,id:'holder',kind:'BOULDER',view:{children:lines.map(l=>({id:l.climbId}))}}
+  assert.equal(photos(holder).length,1)
+  assert.deepEqual(photos(holder)[0].originals.map(v=>v.labels),[['1'],['2']])
+  assert.equal(pairedOriginal(photos(member)[0]).sha256,assets[2].sha256)
+  assert.equal(photos(member)[0].layer.length,2)
+  assert.equal(photos({...holder,media:member.media.slice(0,-1)})[0].background.sha256,output)
+})

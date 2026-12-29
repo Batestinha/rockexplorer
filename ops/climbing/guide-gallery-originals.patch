@@ -1,0 +1,18 @@
+--- a/authorize.py
++++ b/authorize.py
+@@ -128,11 +128,12 @@
+                         literal(packet['sourceId'])+" AND payload->>'sourceDocumentId'="+literal(doc))==[chapter],
+                   'No owner delivery linking this document to the authorized PDF')
+             for frame in v['frames']:
+-                for name in ('clean','original'):
+-                    crop=frame[name]['crop']
++                marked=[line['original'] for line in frame['lines'] if 'original' in line]
++                for image in [frame['clean'],frame['original'],*marked]:
++                    crop=image['crop']
+                     asset=assets.get(crop)
+                     check(asset and 'web' not in asset and asset['mimeType']=='image/jpeg' and
+-                          all(frame[name][key]==asset[key] for key in ('assetId','receipt','sha256','byteSize','width','height')),
++                          all(image[key]==asset[key] for key in ('assetId','receipt','sha256','byteSize','width','height')),
+                           'Missing or changed staged guide asset')
+         if e.get('citation'):
+             c=e['citation']

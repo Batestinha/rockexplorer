@@ -130,3 +130,24 @@ for(const [reason,alter] of Object.entries({
   outside:x=>x.frame.lines[0].points[0].x=2,changed:x=>x.graph.get('b').record.revision++,
   label:x=>x.frame.lines[0].label='99',held:x=>x.graph.get('a').reviewHold={}
 }))test('reject invalid gallery '+reason,()=>{const x=gallery();alter(x);assert.throws(x.project)})
+
+test('one exposure can retain an independently checked original for each line',()=>{
+  const {graph,frame,value,project}=gallery()
+  const other=gallery().frame.original
+  other.sha256=hash('variant')
+  other.assetId=other.sha256.slice(0,32).replace(/^(........)(....).(...).(...)(............)$/,'$1-$2-5$3-a$4-$5')
+  other.crop=hash('variant input')
+  other.receipt=hash('variant receipt')
+  frame.lines[1].original=other
+  const records=new Map([...graph,...project()].map(([id,s])=>[id,s.record]))
+  const layer=id=>media.guideLayers(records.get(id),media.mediaForRecord(records.get(id),records),records,[value])[0]
+  assert.equal(layer('h').frames.length,1)
+  assert.equal(layer('b').frames[0].original,frame.original.sha256)
+  assert.equal(layer('a').frames[0].original,other.sha256)
+  assert.deepEqual(layer('h').frames[0].lines.map(l=>l.originalSha256),[frame.original.sha256,other.sha256])
+  assert.ok(!JSON.stringify(layer('h')).includes(other.receipt))
+  records.get('h').media.pop()
+  assert.equal(layer('b').frames,undefined)
+  frame.lines[1].original=frame.clean
+  assert.throws(project)
+})

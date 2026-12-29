@@ -61,7 +61,7 @@ export interface Observation {
 }
 export type OriginalFrame = {raster:string;title:string}
 export type GuidePlacement=PointOnPhoto & {point?:number;via?:PointOnPhoto[]}
-export type GuideLine={climbId:string; label:string; points:PointOnPhoto[];placement?:GuidePlacement}
+export type GuideLine={climbId:string; label:string; originalSha256?:string; points:PointOnPhoto[];placement?:GuidePlacement}
 type PointOnPhoto={x:number;y:number}
 interface Facts {
   uploadedPhotos?: Array<{id:string;sha256:string}>

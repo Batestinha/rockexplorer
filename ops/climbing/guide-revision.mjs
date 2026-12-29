@@ -1377,9 +1377,14 @@ function galleryMedia(graph,p,holder,value){
     add(clean,page);add(original,page)
     const members=new Set(),labels=new Set()
     assert(Array.isArray(lines)&&lines.length&&lines.length<=128)
+    assert(lines.some(l=>!l.original||l.original.sha256===original.sha256),'Identify the members of the default original')
     for(const l of lines){
-      const {climbId,revision,label,points,placement}=l
-      assert.deepEqual(l,{climbId,revision,label,points,...(placement?{placement}:{})})
+      const {climbId,revision,label,points,placement,original:marked}=l
+      assert.deepEqual(l,{climbId,revision,label,points,...(placement?{placement}:{}),...(marked?{original:marked}:{})})
+      if(marked){
+        assert(marked.sha256!==clean.sha256,'An original cannot be the clean background')
+        add(marked,page)
+      }
       assert(!members.has(climbId)&&label&&!labels.has(label))
       members.add(climbId);labels.add(label);covered.add(climbId)
       const c=available(graph.get(climbId))
