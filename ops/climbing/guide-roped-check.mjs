@@ -227,3 +227,51 @@ omitRefresh(projection,full)
 assert(!projection.has(neighbor))
 assert.throws(()=>run([...work,[neighbor,{mode:'refresh',target:ref(areaId)}]]),/Unrelated/)
 console.log('PASS producer withdrawal, visibility migration and automatic dependency projection')
+
+// A withdrawn predecessor remains an exact refresh, never a competing slot.
+const prior=structuredClone(inactive)
+prior.record.printedLabel=prior.contributions[0].fields.printedLabel='1'
+graph.set(neighbor,prior)
+const paired=run([...work,dependency])
+assert.equal(paired.get(id).record.printedLabel,'1')
+assert.deepEqual(paired.get(neighbor),{...prior,record:{...prior.record,revision:3}})
+graph.set(neighbor,{...prior,reviewHold:{}})
+assert.throws(()=>run([...work,dependency]),/Protected/)
+graph.set(neighbor,prior)
+const outline={...early[2],actor:'service:rockexplorer:outline-reconciler',unchanged:true}
+checkWithdrawal(migrated,[...early.slice(0,2),outline])
+for(const delta of [{unchanged:false},{actor:randomUUID()},{operation:'CONTRIBUTE'}])
+  assert.throws(()=>checkWithdrawal(migrated,[...early.slice(0,2),{...outline,...delta}]),/Intervening/)
+
+const label={printedLabel:'X7',page:original.slice(0,16)+'-2',beforeEvidence:assessment}
+const moveWith=label=>work.map(([uid,v])=>[uid,uid===id?{...v,label}:v])
+assert.throws(()=>run(moveWith(label)),/protected/)
+const blank=structuredClone(graph.get(id))
+delete blank.record.printedLabel
+delete blank.contributions[0].fields.printedLabel
+graph.set(id,blank)
+for(const delta of [{beforeEvidence:hash('wrong')},{page:'unbound'},{printedLabel:' '},{printedLabel:'A'.repeat(25)}])
+  assert.throws(()=>run(moveWith({...label,...delta})),/evidence|Invalid printed label/)
+graph.set(id,{...blank,corrections:{...blank.corrections,printedLabel:null}})
+assert.throws(()=>run(moveWith(label)),/protected/)
+graph.set(id,blank)
+const moved=run(moveWith(label)).get(id)
+assert.equal(moved.record.printedLabel,'X7')
+assert.equal(moved.contributions.at(-1).fields.printedLabel,'X7')
+assert.deepEqual(moved.corrections,blank.corrections)
+assert.equal(moved.record.id,id)
+assert.equal(moved.record.parentId,cliff)
+assert.equal(blank.record.printedLabel,undefined)
+
+const movedBlank=run()
+for(const [uid,state] of movedBlank)graph.set(uid,state)
+const parent=ref(cliff,graph.get(cliff).record.revision)
+const later={mode:'label',from:parent,to:parent,label}
+const labeled=run([[id,later]]).get(id)
+assert.deepEqual(labeled.record,{...graph.get(id).record,revision:4,printedLabel:'X7'})
+assert.deepEqual(labeled.contributions.at(-1).claimIds,moved.contributions.at(-1).claimIds)
+assert.throws(()=>run([[id,{...later,to:ref(foreign)}]]),/physical parent/)
+const otherId=randomUUID()
+graph.set(otherId,{record:{...moved.record,id:otherId,printedLabel:'x７'}})
+assert.throws(()=>run([[id,later]]),/Duplicate printed label/)
+console.log('PASS archived refresh parity, active conflicts, audited outline revisions and protected source labels')
