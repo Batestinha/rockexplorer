@@ -19,6 +19,19 @@ try{
  await pins.locator('[data-pin] [data-badge=count]').waitFor({state:'attached'});
  assert.equal(await pins.locator('[data-pin] [data-ring]').getAttribute('data-ring'),'12/12/0/0');
  assert.equal(await pins.evaluate(el=>getComputedStyle(el).pointerEvents),'none');
+ // The same group crosses native tile zooms. Its SVG must stay centered
+ // on the projected group coordinate, including at fractional scales.
+ for(const zoom of [16.75,15.95,16.05,17]){
+   await map.evaluate((map,zoom)=>new Promise(resolve=>{
+     map.once('idle',()=>resolve(true));map.jumpTo({zoom});
+   }),zoom);
+   const drift=await pins.locator('[data-pin]').evaluate(pin=>{
+     const {x,y}=window.gymMap.project([-9.000015,38]);
+     const {e,f}=pin.transform.baseVal.getItem(0).matrix;
+     return Math.hypot(e-x,f-y);
+   });
+   assert.ok(drift<0.01,'group drifted '+drift+'px at zoom '+zoom);
+ }
  const click=async coordinate=>{const p=await map.evaluate((map,coordinate)=>{const p=map.project(coordinate),b=map.getCanvas().getBoundingClientRect();return {x:b.left+p.x,y:b.top+p.y};},coordinate);await page.mouse.click(p.x,p.y);};
  await click(group[0].geometry.coordinates);
  await page.waitForFunction(()=>window.gymMap.getZoom()>16&&!window.gymMap.isMoving()&&window.gymMap.queryRenderedFeatures({layers:['rockexplorer-gym-groups']}).length===0);

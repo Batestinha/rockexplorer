@@ -134,7 +134,7 @@ export function useDisplayPositions({items,selectedId,choose,ctx,map,active,scop
         const size=Math.max(40,markerDisplaySize(zoom))
         paintPin(el,shown.url,size)
         const offset=layout.reserve(map.project(group.point),{size,radius:25,status:false,
-          development:!many&&zoom>=13,...(many?{count:compactCount(places.length)}:{})},78)
+          development:!many&&zoom>=13,...(many?{count:compactCount(places.length)}:{})},78,'unlocated:'+JSON.stringify(group.pins.map(p=>p.id)))
         el.dataset.marker=shown.id
         el.dataset.kind=many?'GROUP':place!.kind
         if(many)el.dataset.count=String(places.length)
@@ -151,7 +151,7 @@ export function useDisplayPositions({items,selectedId,choose,ctx,map,active,scop
           else if(many)choose(places.map(p=>({kind:'place',id:p.id,name:p.name,target:p.kind,mix:positions.looks.get(p.id)?.disciplineMix})))
           else ref.current.navigate('explore',{selected:place!.id,search:null})
         }
-        markers.push(new Marker({element:el,offset}).setLngLat(group.point).addTo(map))
+        markers.push(new Marker({subpixelPositioning:true,element:el,offset}).setLngLat(group.point).addTo(map))
         if(markers.length>=200)break
       }
       count(markers.length)

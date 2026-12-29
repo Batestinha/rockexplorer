@@ -16,7 +16,7 @@ import {hasDiscArtwork} from './map/rock-art.js';
 import {parkingPinPresentation,veryRoughPresentation} from './map/place-artwork.js';
 import {obsoletePresentation} from './map/obsolete-presentation.js';
 import {GYM_GROUP_MARKER_LAYER} from './map/gym-group-interaction.js';
-import {screenAnchor} from './map/marker-layout.js';
+import {markerPoint,screenAnchor} from './map/marker-layout.js';
 
 // All glyphs share the same 40-unit origin. Legend symbols expand their
 // viewBox on the badge side, so undo that inset without moving the face.
@@ -82,7 +82,7 @@ function visiblePins(map:LibreMap){
     if(seen.has(key))continue;
     seen.add(key);
     pins.push({key,image,...(p.nodeKind==='PLACE'&&p.id?{placeId:String(p.id)}:{}),
-      ...(p.displayAnchorId?{displayAnchorId:String(p.displayAnchorId)}:{}),point:f.geometry.coordinates as [number,number],offset:p.groupOffset??p.offset,
+      ...(p.displayAnchorId?{displayAnchorId:String(p.displayAnchorId)}:{}),point:markerPoint(f.geometry,p.markerPoint),offset:p.groupOffset??p.offset,
       group:p.nodeKind==='COUNT_GROUP'||!!p.members,selected:!!p.selected,obsolete:!!p.obsolete,
       veryRough:!!p.veryRough,sketch:!!p.sketch,dimmed:!!p.dimmed});
   }

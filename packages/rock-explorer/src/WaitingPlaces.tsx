@@ -64,7 +64,7 @@ export function WaitingPlaces({ctx,map,active}:{ctx:Context;map:LibreMap|null;ac
         positionStatus(el)
         paintPin(el,shown.url,size)
         const offset=layout.reserve(map.project(group.point),{size,radius:25,status:true,
-          development:!many&&zoom>=13,...(many?{count:compactCount(group.pins.length)}:{})},78)
+          development:!many&&zoom>=13,...(many?{count:compactCount(group.pins.length)}:{})},78,'waiting:'+JSON.stringify(group.pins.map(p=>p.id)))
         el.dataset.marker=shown.id
         el.dataset.kind=many?'GROUP':pin!.kind
         // Anything refused among them is what the person has to see first.
@@ -80,7 +80,7 @@ export function WaitingPlaces({ctx,map,active}:{ctx:Context;map:LibreMap|null;ac
             map.easeTo({center:group.point,zoom:Math.min(limit,Math.max(group.splitZoom,map.getZoom()+1))})
           else ctx.navigate('activity')
         }
-        markers.push(new Marker({element:el,offset}).setLngLat(group.point).addTo(map))
+        markers.push(new Marker({subpixelPositioning:true,element:el,offset}).setLngLat(group.point).addTo(map))
         if(markers.length>=100)break
       }
       const attention=markers.some(marker=>marker.getElement().dataset.state==='ATTENTION')

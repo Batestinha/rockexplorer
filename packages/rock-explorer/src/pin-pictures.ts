@@ -25,7 +25,7 @@ export function paintPin(el:HTMLElement,image:{url:string;scale:number},size:num
 }
 export function localLayout(map:LibreMap){
   const {clientWidth,clientHeight}=map.getContainer()
-  const layout=new PinLayout(clientWidth,clientHeight)
+  const layout=new PinLayout(clientWidth,clientHeight,map)
   for(const f of mapSourceFeatures(map.getSource<GeoJSONSource>('rockdev-places'))){
     reservePlace(layout,map,f)
   }

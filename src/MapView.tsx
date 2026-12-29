@@ -324,7 +324,7 @@ export function MapView(props:MapViewProps){
   },[props.focusRequests,props.active,revision]);
   useEffect(()=>{const instance=map.current,point=props.draftMarker;if(!instance)return;
     if(!point){draft.current?.remove();draft.current=undefined;return;}
-    if(!draft.current){const marker=new maplibregl.Marker({color:'#d4380d',draggable:true}).setLngLat(point).addTo(instance);
+    if(!draft.current){const marker=new maplibregl.Marker({subpixelPositioning:true,color:'#d4380d',draggable:true}).setLngLat(point).addTo(instance);
       marker.on('dragend',()=>{const c=marker.getLngLat();latest.current.onDraftMarkerChange?.([c.lng,c.lat]);});draft.current=marker;}
     else draft.current.setLngLat(point);
   },[props.draftMarker?.[0],props.draftMarker?.[1],revision]);
@@ -335,7 +335,7 @@ export function MapView(props:MapViewProps){
   },[props.locationRecenterRequest,revision]);
   useEffect(()=>{const entry=props.geographicSelection,instance=map.current;if(!entry||!instance||props.active===false)return;privateCamera.current=false;centred.current=false;
     selectionCamera.current.cancel();
-    const marker=new maplibregl.Marker({color:'#315c85'}).setLngLat(entry.location.coordinates).addTo(instance);marker.getElement().setAttribute('aria-label',t('Map place')+': '+(entry.name??''));
+    const marker=new maplibregl.Marker({subpixelPositioning:true,color:'#315c85'}).setLngLat(entry.location.coordinates).addTo(instance);marker.getElement().setAttribute('aria-label',t('Map place')+': '+(entry.name??''));
     if(entry.bounds){const b=entry.bounds;instance.fitBounds([[b.west,b.south],[b.east,b.north]],{padding:60,maxZoom:17,duration:500});}
     else instance.easeTo({center:entry.location.coordinates,zoom:Math.max(instance.getZoom(),15),duration:500});
     return()=>{marker.remove();};

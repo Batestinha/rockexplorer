@@ -6,7 +6,7 @@ export function attachMapLibreLocation(map:Map,source:MapLocationSource){
   // The artwork's inline position:relative (needed by Google's marker) would override .maplibregl-marker's
   // position:absolute and put the dot in page flow, offset by every marker added before it.
   artwork.root.style.removeProperty('position');
-  const marker=new maplibregl.Marker({element:artwork.root,anchor:'center',pitchAlignment:'viewport',rotationAlignment:'viewport'}).setLngLat([0,0]).addTo(map);
+  const marker=new maplibregl.Marker({subpixelPositioning:true,element:artwork.root,anchor:'center',pitchAlignment:'viewport',rotationAlignment:'viewport'}).setLngLat([0,0]).addTo(map);
   const id='rockdev-location-accuracy';let lastFix:LocationFix|undefined;
   const empty:GeoJSON.FeatureCollection={type:'FeatureCollection',features:[]};
   if(!map.getSource(id))map.addSource(id,{type:'geojson',data:empty});

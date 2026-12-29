@@ -200,7 +200,7 @@ export function attachAccessPresentation(map:LibreMap){
           const button=document.createElement('button'),pin=document.createElement('img'),label=document.createElement('span');button.type='button';button.className='rockexplorer-parking-marker';
           pin.className='rockexplorer-parking-pin';pin.src=parkingPinPresentation.url;pin.alt='';pin.draggable=false;
           positionStatus(button);label.className='rockexplorer-parking-label';button.append(pin,label);
-          value={button,label,parking,marker:new maplibregl.Marker({element:button,anchor:'bottom'}).setLngLat(parking.coordinate).addTo(map)};markers.set(parking.id,value);
+          value={button,label,parking,marker:new maplibregl.Marker({subpixelPositioning:true,element:button,anchor:'bottom'}).setLngLat(parking.coordinate).addTo(map)};markers.set(parking.id,value);
           button.addEventListener('click',event=>{event.stopPropagation();const item=markers.get(parking.id);if(item&&actions.interactive!==false)actions.onParking?.(item.parking);});
         }
         if(value.parking!==parking)value.marker.setLngLat(parking.coordinate);value.parking=parking;

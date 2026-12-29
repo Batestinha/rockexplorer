@@ -262,18 +262,28 @@ function discoveryGroup(node:DiscoveryNode, zoom:number, artwork?:LeadArtwork) {
 function arrangeOverview(map:LibreMap, areas:ReturnType<typeof searchAreaMarkers>, leads:ReturnType<typeof leadMarkers>){
   const zoom=map.getZoom()
   const {clientWidth:w,clientHeight:h}=map.getContainer()
-  const layout=new PinLayout(w,h)
+  const layout=new PinLayout(w,h,map)
   for(const f of mapSourceFeatures(map.getSource<GeoJSONSource>('rockdev-places'))){
     reservePlace(layout,map,f)
   }
   const singles=[...areas.singles.features,...leads.singles.features]
   for(const f of singles)if(f.properties.selected)layout.reserve(map.project(f.geometry.coordinates),discoveryFootprint(f.properties,zoom),0)
-  for(const f of [...areas.singles.features,...areas.groups.features,...leads.groups.features,...leads.singles.features]){
-    if(f.properties.selected)continue
-    const pin=discoveryFootprint(f.properties,zoom)
-    const [dx,dy]=layout.reserve(map.project(f.geometry.coordinates),pin,pin.count?78:48)
-    Object.assign(f.properties,{shifted:!!(dx||dy)})
-    f.properties.offset=[dx*MARKER_IMAGE_CSS_PIXELS/pin.size,dy*MARKER_IMAGE_CSS_PIXELS/pin.size]
+  // Keep the layer priorities, with stable ownership of each slot even
+  // when a refreshed feed returns the same records in another order.
+  for(const [family,features] of [
+    ['search',areas.singles.features],['search-group',areas.groups.features],
+    ['lead-group',leads.groups.features],['lead',leads.singles.features],
+  ] as const){
+    const ordered=features.map(f=>({f,key:'key' in f.properties?f.properties.key:f.properties.id}))
+    ordered.sort((a,b)=>a.key.localeCompare(b.key))
+    for(const {f,key} of ordered){
+      Object.assign(f.properties,{markerPoint:f.geometry.coordinates})
+      if(f.properties.selected)continue
+      const pin=discoveryFootprint(f.properties,zoom)
+      const [dx,dy]=layout.reserve(map.project(f.geometry.coordinates),pin,pin.count?78:48,family+':'+key)
+      Object.assign(f.properties,{shifted:!!(dx||dy)})
+      f.properties.offset=[dx*MARKER_IMAGE_CSS_PIXELS/pin.size,dy*MARKER_IMAGE_CSS_PIXELS/pin.size]
+    }
   }
 }
 

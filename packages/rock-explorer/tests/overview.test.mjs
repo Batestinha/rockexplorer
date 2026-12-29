@@ -41,3 +41,60 @@ test('place reservations use the latest data even while workers still have the o
   setMapSourceData(source,{type:'FeatureCollection',features:[]})
   assert.deepEqual(mapSourceFeatures(source),[])
 })
+
+test('pins keep their side through fractional zoom and pan, scoped to the map and layer',()=>{
+  const map={}
+  const redraw=(view,x,size,key)=>{
+    const layout=new PinLayout(300,300,view)
+    const point={x,y:150}
+    layout.reserve(point,{size:40},0)
+    return layout.reserve(point,{size},48,key)
+  }
+  const first=redraw(map,275,40,'lead:1')
+  assert.ok(first[0]<=5&&Math.abs(first[1])>=44)
+  for(const size of [40.1,40.5,39.9,40]){
+    assert.deepEqual(redraw(map,150.25,size,'lead:1'),first)
+  }
+  assert.deepEqual(redraw({},150,40,'lead:1'),[48,0])
+  assert.deepEqual(redraw(map,150,40,'search:1'),[48,0])
+  // A new obstruction invalidates the remembered side.
+  const layout=new PinLayout(300,300,map)
+  layout.reserve({x:150,y:150},{size:40},0)
+  layout.reserve({x:150+first[0],y:150+first[1]},{size:40},0)
+  const [dx,dy]=layout.reserve({x:150,y:150},{size:40},48,'lead:1')
+  assert.ok(Math.hypot(dx,dy)>=44&&Math.hypot(dx-first[0],dy-first[1])>=44)
+})
+
+test('pins move back toward their anchor without oscillating at the clearance threshold',()=>{
+  const map={}
+  const redraw=distance=>{
+    const layout=new PinLayout(300,300,map)
+    layout.reserve({x:100,y:100},{size:40},0)
+    return layout.reserve({x:100+distance,y:100},{size:40},48,'place:1')
+  }
+  assert.deepEqual(redraw(0),[48,0])
+  assert.deepEqual(redraw(30),[18,0])
+  for(const distance of [43.9,44.1,43.99,44.01])assert.deepEqual(redraw(distance),[6,0])
+  assert.deepEqual(redraw(48),[0,0])
+  assert.deepEqual(redraw(44.1),[0,0])
+})
+
+test('a tile replacement keeps the exact pin point for drawing and taps',async()=>{
+  const {markerPoint,hitsPin,placeLayout}=await mapModule('marker-layout')
+  const map={getZoom:()=>12,project:([x,y])=>({x,y}),getContainer:()=>({clientWidth:300,clientHeight:300})}
+  const pin=id=>({type:'Feature',id,geometry:{type:'Point',coordinates:[100.25,100.5]},
+    properties:{nodeKey:id,nodeKind:'PLACE',kind:'REGION'}})
+  const a=pin('a'),b=pin('b')
+  placeLayout(map,{type:'FeatureCollection',features:[b,a]})
+  assert.equal(b.properties.shifted,true)
+  const hit={geometry:{type:'Point',coordinates:[99,100]},properties:{...b.properties,
+    markerPoint:JSON.stringify(b.properties.markerPoint),groupOffset:JSON.stringify(b.properties.groupOffset)}}
+  assert.deepEqual(markerPoint(hit.geometry,hit.properties.markerPoint),[100.25,100.5])
+  assert.equal(hitsPin(map,[167.25,100.5],hit,0),true)
+  assert.equal(hitsPin(map,[100.25,100.5],hit,0),false)
+  b.properties.selected=true
+  placeLayout(map,{type:'FeatureCollection',features:[a,b]})
+  assert.deepEqual(b.properties.groupOffset,[0,0])
+  assert.equal(b.properties.shifted,false)
+  assert.deepEqual(b.geometry.coordinates,[100.25,100.5])
+})

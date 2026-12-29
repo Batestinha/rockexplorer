@@ -216,7 +216,7 @@ export default function ExplorerMap({ ctx, browseArea, onVisibility, query, sele
     element.setAttribute('role', 'img')
     element.setAttribute('aria-label', t('Marked location','Localização marcada'))
     element.style.backgroundImage = 'url(' + flagUrl + ')'
-    const marker = new Marker({ element, anchor: 'bottom', offset: [9, 2] }).setLngLat(mark).addTo(map)
+    const marker = new Marker({subpixelPositioning:true, element, anchor: 'bottom', offset: [9, 2] }).setLngLat(mark).addTo(map)
     setCopied(false)
     return () => { marker.remove() }
   }, [map, mark, t])
