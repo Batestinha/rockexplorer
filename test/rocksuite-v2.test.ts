@@ -360,12 +360,16 @@ it('projects only eligible drawings into both public media lists and the embedde
   const p=publication(),host=record('host','BOULDER'),problem=record('problem','PROBLEM','host'),route=record('route','ROUTE','host');
   host.media=[{id:'native',assetId:'native',kind:'TOPO',provider:'ROCKDEV',revision:1,versionId:p.revisionId,
     problemIds:p.expectedClimbIds,status:'READY',sha256:p.imageSha256,byteSize:10,mimeType:'image/png',publication:p}];
-  const view=(photos:ClimbingRecord['media'])=>new ClimbingExplorerIndex([host,{...problem,media:photos},route]
-    .map(record=>({record,updatedAt:'2026-11-17T00:00:00Z'})),new Map(),'1').item('host')!;
-  const missing=view([]);
+  const index=(photos:ClimbingRecord['media'])=>new ClimbingExplorerIndex([host,{...problem,media:photos},route]
+    .map(record=>({record,updatedAt:'2026-11-17T00:00:00Z'})),new Map(),'1');
+  const absent=index([]);
+  expect(absent.media(p.imageSha256)).toBeNull();
+  const missing=absent.item('host')!;
   expect([missing.media,missing.view!.media,missing.view!.record.media]).toEqual([[],[],[]]);
   expect(host.media[0]?.publication).toEqual(p);
-  const approved=view([background()]);
+  const current=index([background()]);
+  expect(current.media(p.imageSha256)?.assetId).toBe('native');
+  const approved=current.item('host')!;
   for(const list of [approved.media,approved.view!.media,approved.view!.record.media])
     expect(list.find(m=>m.id==='native')?.preparation?.verificationId).toBe(p.preparationEvidenceId);
 });

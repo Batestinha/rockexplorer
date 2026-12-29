@@ -234,6 +234,9 @@ export class ClimbingExplorerIndex{
   aliasesFor(id:string){const canonical=this.resolve(id);return canonical?[...new Set([canonical,...this.aliasesById.get(canonical)??[]])].sort():[];}
   media(sha:string){
     for(const record of this.records.values())for(const media of record.media)if(media.sha256===sha&&media.status==='READY'){
+      // Cached links use this same public read path. A retained provider
+      // revision alone cannot authorize an obsolete rendered image.
+      if(media.kind==='TOPO'&&!publishedMedia([media],this.records).length)continue;
       const parsed=ClimbingMediaDownloadSchema.safeParse({provider:media.provider,assetId:media.assetId,versionId:media.versionId??null,
         sha256:sha,byteSize:media.byteSize,mimeType:media.mimeType});if(parsed.success)return parsed.data;
     }
