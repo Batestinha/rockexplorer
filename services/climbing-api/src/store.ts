@@ -543,7 +543,10 @@ export class ClimbingStore{
            WHERE record_id=ids.id ORDER BY revision DESC LIMIT 128) changes
         ) SELECT DISTINCT ON(c.record_id,m.request#>>'{p,edits,0,value,legacyId}')
           c.record_id,m.request#>'{p,edits,0,value}' decision
-          FROM recent c JOIN climbing.mutations m ON m.actor=c.actor AND m.mutation_id=c.mutation_id
+          FROM recent c CROSS JOIN LATERAL (
+            SELECT request,request_sha256 FROM climbing.mutations
+            WHERE actor=c.actor AND mutation_id=c.mutation_id LIMIT 1
+          ) m
           WHERE c.actor='service:rockingest' AND c.operation='EDIT'
           AND m.request#>>'{grant,id}'=c.decision_id AND m.request#>>'{grant,manifest}'=m.request_sha256
           AND m.request#>>'{grant,operation}'='AMEND' AND m.request#>>'{grant,kind}'='SERVICE'
