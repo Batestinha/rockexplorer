@@ -5,7 +5,7 @@ import {test} from 'node:test'
 import * as core from '../../dist/climbing/record-state.js'
 import {assertClimbingGraph} from '../../dist/climbing/model.js'
 import {assertImportedBoundaries} from '../../dist/climbing/imported-boundaries.js'
-import {packet,revise,checkTrace} from './guide-revision.mjs'
+import {packet,revise,checkTrace,spatialSQL} from './guide-revision.mjs'
 import {sectorOutlines} from '../../services/climbing-api/dist/sector-outlines.js'
 import {planApproachTerminals} from '../../services/climbing-api/dist/approach-terminals.js'
 
@@ -25,13 +25,13 @@ function state(id,kind,parentId,name){
 }
 const graph=new Map([state(region,'REGION',null,'Serra da Estrela'),state(area,'AREA',region,'Azóia'),
   state(sectorId,'SECTOR',area,'Pico'),state(other,'SECTOR',area,'Vietcong'),state(rock,'BOULDER',sectorId,'X')])
-function make(subject,rows){
+function make(subject,rows,anchor=sectorId){
   const edits=rows.map(([id,value])=>{
     const assessment=sha(id)
     return {field:subject,assessment,value,finding:digest([assessment,value])}
   })
   const actions=rows.map(([recordId,,revision=1],i)=>({recordId,revision,decision:revision?'correct':'enrich',finding:edits[i].finding}))
-  const plan={subject,sectorId,actions,comparison:sha('comparison'),job:sha('job')}
+  const plan={subject,sectorId:anchor,actions,comparison:sha('comparison'),job:sha('job')}
   return packet(Buffer.from(JSON.stringify({contract:'rockingest.guide-revision.v1',request:uid(),scope:uid(),operation:'AMEND',
     original:sha('guide'),guide:'Example',sourceId,importer,plan,edits,review:digest(plan)})))
 }
@@ -76,6 +76,54 @@ const path={...common,kind:'PATH_SEGMENT',line,proofSha256,graphSha256}
 const parking={...common,kind:'PARKING',point}
 const route={...common,kind:'APPROACH',parking:{id:lot,revision:0},segments:[{id:edge,revision:0}]}
 const network=(p=parking,s=path,w=route)=>make('walkingNetwork',[[walk,w,0],[edge,s,0],[lot,p,0]])
+function migratedSector(id){
+  const before=structuredClone(graph.get(id))
+  const legacy={...empty,precision:'APPROXIMATE',point:{type:'Point',coordinates:[3,4]},
+    footprint:{type:'Polygon',coordinates:[[[2,3],[4,3],[4,5],[2,5],[2,3]]]}}
+  const page={id:uid(),kind:'SOURCE_MAP',assetId:uid(),provider:'CATALOG',revision:1,problemIds:[],
+    status:'READY',sha256:sha('original'),byteSize:128,mimeType:'image/jpeg',
+    source:{sourceId,sourceDocumentId:uid(),mapId:uid(),role:'PAGE',page:4,crop:null,order:0}}
+  before.corrections={spatial:legacy,media:[page]}
+  before.record={...core.resolveRecordState(before),revision:9}
+  assert.deepEqual(before.record.media,[page])
+  return before
+}
+test('a verified migrated sector can lose or replace its old border without moving a walk or changing original maps',async()=>{
+  const before=migratedSector(sectorId),legacy=before.record.spatial
+  const g=new Map([...graph,...revise(graph,network(),core,histories),[sectorId,before]])
+  const original=structuredClone(g)
+  const event={head:9,revision:3,field:'spatial',machine:true}
+  const audit=(...events)=>new Map([[sectorId,events]])
+  const plan=border=>amend([[sectorId,{...pos,kind:'SECTOR',sectorRevision:9,footprint:border},9]])
+  for(const border of [null,footprint]){
+    const p=plan(border)
+    const changes=revise(g,p,core,audit(event))
+    assert.deepEqual([...changes.keys()],[sectorId])
+    const next=changes.get(sectorId)
+    assert.deepEqual(next.record,{...before.record,revision:10,spatial:{...empty,point,footprint:border,
+      precision:base.precision,horizontalUncertaintyMetres:base.horizontalUncertaintyMetres,
+      evidenceIds:['rockingest:cartography:v1','basis:inferred',p.edits[0].assessment,p.original]}})
+    assert.deepEqual(next.contributions,before.contributions)
+    assert.deepEqual(next.corrections,{...before.corrections,spatial:next.record.spatial})
+    const db={query:async()=>({rows:[{key:'old',sequence:'1',id:sectorId,point:legacy.point,footprint:legacy.footprint}]})}
+    for(const editor of [false,true])assert.deepEqual(await sectorOutlines(db,[next.record],['PUBLIC'],editor),[next.record])
+    const all=new Map([...g,...changes])
+    assertClimbingGraph([...all.values()].map(s=>s.record))
+    const borders=border?new Map([[sectorId,{footprint:border,sha256:digest(border)}]]):new Map()
+    assert.equal((await planApproachTerminals(all,borders)).changed.size,0)
+    assert.deepEqual(all.get(edge).record.line,line)
+    assert.notDeepEqual(line.coordinates.at(-1),point.coordinates)
+  }
+  assert.deepEqual(g,original)
+  for(const evidence of [audit(),audit({...event,head:8}),audit(event,{...event,revision:8,machine:false})])
+    assert.throws(()=>revise(g,plan(null),core,evidence),/unresolved spatial correction/)
+  for(const method of ['MANUAL','GPS','MERGIN']){
+    const measured=structuredClone(g)
+    measured.get(sectorId).record.spatial.measurement={method,observedAt:null}
+    assert.throws(()=>revise(measured,plan(null),core,audit(event)),/measured geometry/)
+  }
+})
+
 test('resident chooses a compared off-network walk, parking and actual end in one unordered transaction',async()=>{
   const changes=revise(graph,network(),core,histories)
   const all=new Map([...graph,...changes])
@@ -115,9 +163,27 @@ test('the owner persists, reconciles and reads back the precise decision and wal
       for(const file of readdirSync(dir).filter(x=>/^\d+_.*\.sql$/.test(x)).sort())
         await db.query(read(new URL(file,dir),'utf8'))
       await db.query('UPDATE climbing.contract_activation SET active=true WHERE version=2')
-      for(const [id,s] of graph)await db.query('INSERT INTO climbing.records(id,revision,state) VALUES($1,1,$2)',[id,s])
+      const migrated=migratedSector(other),snapshot=uid(),seal=digest(migrated)
+      for(const [id,s] of new Map(graph).set(other,migrated))
+        await db.query('INSERT INTO climbing.records(id,revision,state) VALUES($1,$2,$3)',[id,s.record.revision,s])
+      await db.query(`INSERT INTO climbing.changes(record_id,revision,state,operation,actor,mutation_id,decision_id)
+        VALUES($1,9,$2,'CREATE','migration:climbing-core',$3,$4)`,[other,migrated,snapshot,seal])
       const client=await db.connect()
       try{
+        const protocol=read(new URL('./guide-cartography.md',import.meta.url),'utf8')
+        const example=JSON.parse(protocol.split('### Correct an existing sector')[1].split('```json')[1].split('```')[0])
+        const correction=make('cartography',[[other,example,migrated.record.revision]],other)
+        await client.query('BEGIN')
+        await client.query("SELECT pg_advisory_xact_lock(hashtextextended('climbing:write',0))")
+        const before=await store.loadGraph(client)
+        const audit=async()=>new Map([[other,(await client.query(spatialSQL,[[other]])).rows]])
+        const missing=await audit()
+        assert.throws(()=>revise(before,correction,core,missing),/unresolved spatial correction/)
+        await client.query("INSERT INTO climbing.backfills(snapshot_id,snapshot_sha256,receipt) VALUES($1,$2,'{}')",[snapshot,seal])
+        const changes=revise(before,correction,core,await audit())
+        await store.persistGraph(client,{id:'service:rockingest',decisionId:uid()},correction.request,before,changes,new Map(),'EDIT',correction.request,true)
+        assert.deepEqual([...changes.keys()],[other])
+        await client.query('COMMIT')
         for(const p of [amend([[region,{...pos,kind:'REGION'}],[area,{...pos,kind:'AREA'}],
           [sectorId,{...pos,kind:'SECTOR',footprint}],[rock,{...pos,kind:'BOULDER'}]]),network()]){
           await client.query('BEGIN')
@@ -132,9 +198,16 @@ test('the owner persists, reconciles and reads back the precise decision and wal
           assert.deepEqual([...changes.keys()],ids)
           await client.query('COMMIT')
         }
-      }finally{client.release()}
+      }finally{await client.query('ROLLBACK');client.release()}
       assert.equal((await reconcileOutlines(db)).bumped,0)
       const visible=async id=>store.record(id,['PUBLIC'])
+      const corrected=await visible(other)
+      assert.equal(corrected.revision,10)
+      assert.deepEqual(corrected.spatial.point,point)
+      assert.equal(corrected.spatial.footprint,null)
+      assert.equal(corrected.spatial.horizontalUncertaintyMetres,25)
+      assert.deepEqual(corrected.media,migrated.record.media)
+      assert.deepEqual((await db.query('SELECT state FROM climbing.changes WHERE record_id=$1 AND revision=9',[other])).rows[0].state,migrated)
       assert.deepEqual((await visible(region)).spatial.point,point)
       assert.deepEqual((await visible(sectorId)).spatial.footprint,footprint)
       assert.deepEqual((await visible(edge)).line,line)

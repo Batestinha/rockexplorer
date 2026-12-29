@@ -22,6 +22,18 @@ Use decision correct and the current revision. Targets may be the anchor SECTOR,
 
 All examples are synthetic. Supply WGS84 longitude then latitude. Use basis documented, inferred or field-verified and precision PRECISE, APPROXIMATE or SKETCH. Uncertainty may be null. Supply a valid GeoJSON Polygon or MultiPolygon with closed rings, or null. A footprint without a point receives a display label. A point without a footprint receives no generated border. For a deliberate unknown on a container set basis unknown, precision UNKNOWN and point, footprint and uncertainty all null. Physical rocks need their own supported point. Check source precision independently of the displayed basemap.
 
+### Correct an existing sector point or border
+
+Use the signed **cartography** subject and field. The older **geography** spatial edit is for physical rocks. For one sector, set plan.sectorId and actions[0].recordId to the same sector UUID. Use decision correct. Both actions[0].revision and edits[0].value.sectorRevision are the current sector revision before the edit. The following synthetic value replaces an existing outline with a point and explicit uncertainty.
+
+```json
+{"sectorRevision":9,"kind":"SECTOR","basis":"documented","precision":"APPROXIMATE","horizontalUncertaintyMetres":25,"point":{"type":"Point","coordinates":[10,20]},"footprint":null}
+```
+
+Supply the whole value. A null footprint explicitly removes the displayed border. To replace it, send the reviewed Polygon or MultiPolygon in the same field. Bind the old and proposed geometry, reasons for replacing the old extent, source references and uncertainty in your assessment. The finding covers that digest and the complete value. The owner retains original contributions, maps and prior revisions. It checks correction provenance again under lock. A measurement, human confirmation, unresolved correction or review hold can block the amendment.
+
+Check projection.rows[0].geography.spatial, photos and revision before publishing. Verify the receipt and reread the same UUID with rock record. Compare the point, footprint, precision, horizontalUncertaintyMetres, evidenceIds and original media. Check the actual map independently. A sector point does not assert an entrance, parking, walking endpoint or access permission. Keep those decisions separate using walkingNetwork and guide-access.md.
+
 ## walkingNetwork
 
 First obtain the owner’s Valhalla comparison for each intended PATH_SEGMENT. Run rock preview with a fresh requestId. This operation records a comparison in the evidence ledger and publishes no guide records.
