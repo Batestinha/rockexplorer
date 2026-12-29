@@ -7,14 +7,14 @@ import { ActionMenu, Alert, Button } from '@topomare/ui'
 import { BookOpen, BookPlus, BookmarkPlus, Camera, CircleCheck, CircleSlash, Ellipsis, Footprints, MapPinned, Move, Pencil, PenTool, Plus, Route as PathIcon, Spline, Mountain } from 'lucide-react'
 import { contextualActions, type ToolAction } from './actions'
 import type { Context } from '@rock/contract'
-import { grade, isClimb, label, marked, unlocated, useRead, type Item, type PageData } from './records'
+import { grade, isClimb, label, marked, unlocated, useRead, type Entry, type Item, type PageData } from './records'
 import { SectorGuide } from './SectorGuide'
 import { readSector, type GuideActions } from './guide'
 import { Gallery } from './gallery'
 import { accessText } from '@topomare/rockexplorer/climbing/access-text'
 import { ApproachFacts, approachKeys, FromParking, GettingThere, Restrictions } from './getting-there'
 import { Crumbs, GuideName, Mark } from './entries'
-import { orderedPitches, pitchCount } from './pitches'
+import { orderedPitches, pitchCount, pitchTitle, styleChoices } from './pitches'
 import { Here } from './here'
 import { asksForClimbs, filters } from './filters'
 
@@ -25,6 +25,7 @@ function Facts({ ctx, item }: { ctx: Context; item: Item }) {
   const { t } = ctx
   const d = item.details, r = d.roped, gym = d.facility
   const isRoped = item.kind === 'ROUTE' || item.kind === 'PITCH'
+  const choices=styleChoices(item)
   const source = d.gradeConversion?.source
   const activities = gym && [gym.bouldering && label(t,'BOULDERING'), gym.lead && t('Lead','À frente'),
     gym.topRope && 'Top rope', gym.autoBelay && t('Auto belay','Autoassegurador')].filter(Boolean).join(', ')
@@ -34,7 +35,8 @@ function Facts({ ctx, item }: { ctx: Context; item: Item }) {
     [t('Source grade','Grau na fonte'), source && <>{source.system !== 'UNSPECIFIED' ? source.system + ' ' : ''}{source.value}
       {d.gradeConversion?.status === 'UNRESOLVED' && <> · {t('Unconfirmed equivalent','Equivalência por confirmar')}</>}
       {d.gradeConversion?.status === 'CONVERTED' && <> · {t('Approximate conversion','Conversão aproximada')}</>}</>, 'grade'],
-    [t('Protection','Proteção'), d.protectionStyle && <><RopedSymbol protectionStyle={d.protectionStyle}/>{label(t,d.protectionStyle)}</>, 'roped','protectionStyle'],
+    [choices.length?t('Source alternatives','Alternativas da fonte'):t('Protection','Proteção'),
+      choices.length ? <>{choices.map(row=>row.text).join(t(' or ',' ou '))}{marked(item,'information','classifications') && <Mark t={t}/>}</> : d.protectionStyle && <><RopedSymbol protectionStyle={d.protectionStyle}/>{label(t,d.protectionStyle)}</>, 'roped','protectionStyle'],
     [t('Length','Comprimento'), metres(d.lengthMetres ?? r?.lengthMetres), 'roped','lengthMetres'],
     [t('Height','Altura'), metres(d.cliff?.heightMetres),'cliff','heightMetres'],
     [t('Pitches','Largos'), pitchCount(d)],
@@ -82,7 +84,7 @@ function Facts({ ctx, item }: { ctx: Context; item: Item }) {
       {descent.steps.map((step,k) => <p key={k}>{label(t,step.kind)} {metres(step.lengthMetres)} · {step.directions}</p>)}
     </section>)}
     {(Object.keys(info) as (keyof typeof info)[]).map(key => {
-      const rows = d.information?.[key]
+      const rows = d.information?.[key]?.filter(row=>key!=='classifications'||!choices.includes(row))
       return rows?.length ? <section key={key}><h3>{info[key]}{marked(item,'information',key) && <Mark t={t} />}</h3>
         {rows.map((row,i) => <p key={i}>{row.text} <small>{row.sourceDate || row.observedAt?.slice(0,10)}</small></p>)}
       </section> : null
@@ -93,6 +95,25 @@ function Facts({ ctx, item }: { ctx: Context; item: Item }) {
 const toolIcons: Record<ToolAction['id'], typeof Pencil> = {
   edit: Pencil, boundary: Spline, child: Plus, reposition: Move, photograph: Camera, climb: Plus, photos: Camera,
   draw: PenTool, geometry: PathIcon, searched: Footprints, complete: CircleCheck, bust: CircleSlash, terrain: Mountain
+}
+
+function PitchSummary({pitch,ctx}:{pitch:Entry;ctx:Context}) {
+  const {t,navigate}=ctx
+  const r=pitch.roped
+  const detail=useRead<Item>(ctx,r?.protectionStyle==='UNKNOWN'||!pitch.printedLabel&&pitch.name.startsWith('Unnamed climb · ')
+    ? '/v1/explorer/detail?'+new URLSearchParams({id:pitch.id}) : null)
+  const own=detail.data?.id===pitch.id && detail.data.kind==='PITCH'?detail.data:undefined
+  const choices=styleChoices(own)
+  return <li>
+    <Button flat onClick={()=>navigate('explore',{selected:pitch.id})}>{pitchTitle(pitch,own?.view?.record?.printedLabel) || label(t,'PITCH')}</Button>
+    {marked(pitch,'name') && <Mark t={t}/>}
+    {' · '}{pitch.grade || t('Grade unknown','Grau desconhecido')}{marked(pitch,'grade') && <Mark t={t}/>}
+    {r?.lengthMetres != null && <> · {metres(r.lengthMetres)}{marked(pitch,'roped','lengthMetres') && <Mark t={t}/>}</>}
+    {choices.length>0 ? <> · {choices.map(row=>row.text).join(t(' or ',' ou '))}{own && marked(own,'information','classifications') && <Mark t={t}/>}</>
+      : r?.protectionStyle && <> · {label(t,r.protectionStyle)}{marked(pitch,'roped','protectionStyle') && <Mark t={t}/>}</>}
+    {r?.boltCount != null && <> · {t('Bolts','Plaquetes')} {r.boltCount}{marked(pitch,'roped','boltCount') && <Mark t={t}/>}</>}
+    {r?.aidGrade && <> · {t('Aid','Artificial')} {r.aidGrade}{marked(pitch,'roped','aidGrade') && <Mark t={t}/>}</>}
+  </li>
 }
 
 export function Detail({ ctx, item, showMap, guide }: { guide:GuideActions; ctx: Context; item: Item; showMap?: () => void }) {
@@ -178,16 +199,7 @@ export function Detail({ ctx, item, showMap, guide }: { guide:GuideActions; ctx:
       <h3>{t('Pitch sequence','Sequência de largos')}</h3>
       <ol>{pitches.map((pitch,index) => {
         if (!pitch) return <li key={index}>{t('Pitch unavailable','Largo indisponível')}</li>
-        const r = pitch.roped
-        return <li key={pitch.id}>
-          <Button flat onClick={() => navigate('explore',{selected:pitch.id})}>{pitch.name || label(t,'PITCH')}</Button>
-          {marked(pitch,'name') && <Mark t={t}/>}
-          {' · '}{pitch.grade || t('Grade unknown','Grau desconhecido')}{marked(pitch,'grade') && <Mark t={t}/>}
-          {r?.lengthMetres != null && <> · {metres(r.lengthMetres)}{marked(pitch,'roped','lengthMetres') && <Mark t={t}/>}</>}
-          {r?.protectionStyle && <> · {label(t,r.protectionStyle)}{marked(pitch,'roped','protectionStyle') && <Mark t={t}/>}</>}
-          {r?.boltCount != null && <> · {t('Bolts','Plaquetes')} {r.boltCount}{marked(pitch,'roped','boltCount') && <Mark t={t}/>}</>}
-          {r?.aidGrade && <> · {t('Aid','Artificial')} {r.aidGrade}{marked(pitch,'roped','aidGrade') && <Mark t={t}/>}</>}
-        </li>
+        return <PitchSummary key={pitch.id} ctx={ctx} pitch={pitch}/>
       })}</ol>
     </section>}
     {details.endsShortMetres != null && <Alert tone="warning" title={t('Approach ends short of the sector','A aproximação termina antes do setor')}

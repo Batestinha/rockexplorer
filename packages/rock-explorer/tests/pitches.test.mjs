@@ -17,3 +17,31 @@ test('use route order and authorized pitch summaries only, preserving gaps and z
   const b={kind:'PITCH',id:'b',grade:'6c'}
   assert.deepEqual(orderedPitches(['b','missing','c','a'],[a,b,{kind:'ROUTE',id:'c'}]),[b,undefined,undefined,a])
 })
+
+import {pitchTitle,styleChoices,inheritedAccessAllowed} from '../src/pitches.ts'
+test('source labels only replace generated pitch names',()=>{
+  const pitch={name:'Unnamed climb · L1',printedLabel:'L1',kind:'PITCH'}
+  assert.equal(pitchTitle(pitch),'L1')
+  assert.equal(pitchTitle({...pitch,name:'Named'}),'Named')
+  assert.equal(pitchTitle({...pitch,kind:'ROUTE'}),pitch.name)
+})
+test('group only co-cited STYLE observations and keep their original wording',()=>{
+  const rows=['a','b'].map(id=>({id,text:id,kind:'STYLE',sourceId:'one',evidenceIds:['digest']}))
+  const item={details:{protectionStyle:'UNKNOWN',information:{classifications:rows}}}
+  assert.deepEqual(styleChoices(item),rows)
+  for(const delta of [{sourceId:'other'},{kind:'TYPE'},{evidenceIds:[]},{id:'a'}]){
+    item.details.information.classifications=[rows[0],{...rows[1],...delta}]
+    assert.deepEqual(styleChoices(item),[])
+  }
+  item.details.information.classifications=rows
+  item.details.protectionStyle='MIXED'
+  assert.deepEqual(styleChoices(item),[])
+})
+test('sector fallback honors read scope and closures',()=>{
+  const sector={id:'s',kind:'SECTOR',details:{},view:{record:{visibility:'PUBLIC'}}}
+  assert.ok(inheritedAccessAllowed({details:{}},sector,'s'))
+  for(const delta of [{id:'wrong'},{view:null},{lifecycle:'ARCHIVED'},{view:{record:{review:'PENDING'}}},
+    {view:{record:{visibility:'PRIVATE'}}},{details:{information:{accessRules:[{kind:'CLOSURE'}]}}}])
+    assert.equal(inheritedAccessAllowed({details:{}},{...sector,...delta},'s'),false)
+  assert.equal(inheritedAccessAllowed({details:{accessNotices:[{text:'Closed for nesting'}]}},sector,'s'),false)
+})

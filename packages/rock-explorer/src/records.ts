@@ -48,6 +48,7 @@ export interface Media {
   presentation?: { routes: Array<{ problemId: string; name?: string; label?: string; grade?: string }> }
 }
 interface Observation {
+  kind?:string; id?:string; sourceId?:string; evidenceIds?:string[]
   types?: string[]; position?: string
   text: string
   observedAt?: string
@@ -136,7 +137,7 @@ export interface Item extends Entry {
   media: Media[]
   provenance?: { documents?: Array<{ title: string; url?: string; edition?: string }> }
   view?: {
-    record?: { printedLabel?: string; spatial?: { precision?: string; point?: Shape; footprint?: Shape } }
+    record?: { visibility?:string; review?:string; printedLabel?: string; spatial?: { precision?: string; point?: Shape; footprint?: Shape } }
     children: Entry[]
     media?: Array<{ id: string; sha256?: string; problemIds?: string[] }>
     access: Entry[]

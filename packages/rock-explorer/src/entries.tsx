@@ -1,3 +1,4 @@
+import {pitchTitle} from './pitches'
 import { qualityOf } from '@topomare/rockexplorer/climbing/explorer-filters'
 import {ObjectIcon} from '@topomare/rockexplorer/ObjectIcon'
 import { useState, type ReactNode } from 'react'
@@ -20,7 +21,7 @@ export function entryName(entry: Entry, t: Translate) {
     if (sectorName) return t('Approach to ','Aproximação a ') + sectorName
     if (parkingName) return t('Approach from ','Aproximação desde ') + parkingName
   }
-  return entry.name || label(t, entry.kind)
+  return pitchTitle(entry,('view' in entry ? (entry as Item).view?.record?.printedLabel : undefined) ?? entry.printedLabel) || label(t, entry.kind)
 }
 export function Name({ entry, t }: { entry: Entry; t: Translate }) {
   return <>{entryName(entry, t)}{marked(entry,'name') && <Mark t={t} />}</>
@@ -29,7 +30,7 @@ export function Name({ entry, t }: { entry: Entry; t: Translate }) {
 /** A cover can replace the list icon. Keep the printed reference beside the name. */
 export function guideLabel(item: Item) {
   const code = item.view?.record?.printedLabel ?? item.printedLabel
-  return code && code !== item.name ? code : undefined
+  return code && code !== pitchTitle(item,code) ? code : undefined
 }
 
 export function GuideName({ item, t }: { item: Item; t: Translate }) {

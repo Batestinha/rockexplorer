@@ -12,3 +12,31 @@ export function orderedPitches(ids: readonly string[], entries: readonly Entry[]
   const byId=new Map(entries.filter(child=>child.kind==='PITCH').map(child=>[child.id,child]))
   return ids.map(id=>byId.get(id))
 }
+
+export function pitchTitle(entry: Entry, printed = entry.printedLabel) {
+  if(entry.kind!=='PITCH')return entry.name
+  if(printed && (!entry.name || entry.name==='Unnamed climb · '+printed))return printed
+  return entry.name
+}
+
+// STYLE is source testimony, independent of the normalized protection enum.
+// Only group distinct statements covered by exactly the same evidence.
+export function styleChoices(item?: Item) {
+  const d=item?.details
+  if(!d || (d.roped?.protectionStyle ?? d.protectionStyle)!=='UNKNOWN')return []
+  const rows=d.information?.classifications?.filter(row=>row.kind==='STYLE') ?? []
+  const first=rows[0]
+  if(rows.length<2 || !first?.sourceId || !first.evidenceIds?.length ||
+    new Set(rows.map(row=>row.id)).size!==rows.length ||
+    !rows.every(row=>row.id && row.sourceId===first.sourceId && row.sourceDate===first.sourceDate &&
+      JSON.stringify(row.evidenceIds)===JSON.stringify(first.evidenceIds)))return []
+  return rows
+}
+
+export function inheritedAccessAllowed(item:Item, sector: Item, id:string) {
+  if(sector.id!==id || sector.kind!=='SECTOR' || !sector.view || sector.details.obsolete ||
+    sector.lifecycle==='ARCHIVED' || ['MARKED_PENDING','PENDING'].includes(sector.view.record?.review ?? '') ||
+    sector.view.record?.visibility!=='PUBLIC')return false
+  return [item,sector].every(row=>!row.details.information?.accessRules?.some(rule=>rule.kind==='CLOSURE') &&
+    !row.details.accessNotices?.some(n=>/\b(closed|closure|nesting|prohibit\w*|forbidden|nidifica\w*|interdi\w*|proibi\w*|encerrad\w*)/iu.test(n.text)))
+}

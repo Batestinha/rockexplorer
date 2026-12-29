@@ -1,3 +1,4 @@
+import {inheritedAccessAllowed} from './pitches'
 import {ObjectIcon} from '@topomare/rockexplorer/ObjectIcon'
 import { useState } from 'react'
 import { Alert, Button, Tag } from '@topomare/ui'
@@ -7,7 +8,7 @@ import { accessText } from '@topomare/rockexplorer/climbing/access-text'
 import { approachDerived } from '@topomare/rockexplorer/climbing/approach-display'
 import { shownPreferred } from '@topomare/rockexplorer/climbing/access-presentation'
 import { accessSections, approachMode, type ApproachMode, credibleSeconds, orderWalks, readableLegs, shownMetres, type AccessRecord, type AccessSection, type Leg, type Place, type Walk } from './access'
-import { ancestors, label, marked, type Item, type Translate } from './records'
+import { useRead, ancestors, label, marked, type Item, type Translate } from './records'
 import { Mark, Name, Row } from './entries'
 
 type OwnerApproach = Parameters<typeof approachDerived>[0] & Parameters<typeof shownPreferred>[0]
@@ -91,6 +92,21 @@ function placesOf(item: Item): Place[] {
 }
 
 /** How a climber reaches a place: where to park first, because that decides which walks are open to them. */
+function SectorDirections({ctx,item,id}:{ctx:Context;item:Item;id:string}){
+  const {t}=ctx
+  const result=useRead<Item>(ctx,'/v1/explorer/detail?'+new URLSearchParams({id}))
+  const sector=result.data
+  if(result.loading)return <p role="status">{t('Checking sector directions…','A verificar indicações do setor…')}</p>
+  if(!sector || !inheritedAccessAllowed(item,sector,id))return null
+  const copy=accessText(sector.description)
+  if(!copy.notes.length)return <p className="rx-dim">{t('No parking or approach recorded yet','Ainda sem estacionamento ou aproximação registados')}</p>
+  return <>
+    <strong>{t('Written directions for sector','Indicações escritas para o setor')} · {sector.name}</strong>
+    {copy.notices.filter(text=>!item.details.accessNotices?.some(n=>n.text===text)).map((text,i)=><p key={i}><strong>{text}</strong></p>)}
+    {copy.notes.map((note,i)=><p key={i}>{note}{marked(sector,'description') && <Mark t={t}/>}</p>)}
+  </>
+}
+
 export function GettingThere({ ctx, item }: { ctx: Context; item: Item }) {
   const { t } = ctx
   const [limit, setLimit] = useState(6)
@@ -111,7 +127,8 @@ export function GettingThere({ ctx, item }: { ctx: Context; item: Item }) {
     {notes.map((note, i) => <p key={i}>{note}{marked(item, 'description') && <Mark t={t} />}</p>)}
     {sections.slice(0, limit).map(section => <Section key={section.place?.id ?? 'other'} ctx={ctx} section={section} />)}
     {sections.length > limit && <Button fullWidth onClick={() => setLimit(n => n + 12)}>{t('Show more','Mostrar mais')}</Button>}
-    {!sections.length && !notes.length && <p className="rx-dim">{t('No parking or approach recorded yet','Ainda sem estacionamento ou aproximação registados')}</p>}
+    {!sections.length && !notes.length && (sector && ['ROUTE','PITCH','PROBLEM','BOULDER','CLIFF'].includes(item.kind)
+      ? <SectorDirections ctx={ctx} item={item} id={sector.id}/> : <p className="rx-dim">{t('No parking or approach recorded yet','Ainda sem estacionamento ou aproximação registados')}</p>)}
   </section>
 }
 

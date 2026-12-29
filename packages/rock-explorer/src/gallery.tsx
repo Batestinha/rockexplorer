@@ -239,6 +239,8 @@ function Photo({ctx,item,rows,guide,album,current,index,stack,setPosition,siblin
   const key=item.id+'/'+selected?.sha256
   const picture=pair && raw===key ? pair : selected
   const image:Slide=bare ? selected : picture
+  const uncleaned=bare?.imageView?.role==='ORIGINAL' && selected.publication?.photoSha256===bare.sha256 && !selected.cleaned
+  const backgroundNotice=uncleaned && <small>{t('Original background. Printed markings may remain when digital lines are hidden.','Fundo original. As marcas impressas podem continuar visíveis ao ocultar as linhas digitais.')}</small>
   const versions=bare ? <Button flat size="small" aria-pressed={raw!==key} onClick={()=>setRaw(raw===key?undefined:key)}>
     {selected.legacyOriginal
       ? raw===key?t('Show guide photo','Mostrar foto do guia'):t('Show original photo','Mostrar foto original')
@@ -286,10 +288,12 @@ function Photo({ctx,item,rows,guide,album,current,index,stack,setPosition,siblin
         <Button flat icon={<Expand />} aria-label={t('Enlarge','Ampliar')} onClick={() => setLarge(true)} />
       </div>
       {(picture.attribution||image.attribution) && <small>{picture.attribution||image.attribution}</small>}
+      {backgroundNotice}
       {!large && mapLinks}
       {bound.length>0 && <ol className="rx-group">{bound.map(id=><LegendRow key={id} ctx={ctx} item={item}
         image={image} route={{climbId:id,color:'currentColor'}} note={notes.get(id)} lookup={!siblings.loading && !siblings.failed}/>)}</ol>}
       {printed && <PrintedLegend ctx={ctx} item={item} image={image} />}
+      {legend && uncleaned && <strong>{t('Digital route numbers','Números das vias digitais')}</strong>}
       {legend && <ol className="rx-group">{legend.map(route =>
         <LegendRow key={route.climbId} ctx={ctx} item={item} image={image} route={route}
           note={notes.get(route.climbId)} lookup={!siblings.loading && !siblings.failed} />
@@ -302,7 +306,7 @@ function Photo({ctx,item,rows,guide,album,current,index,stack,setPosition,siblin
           onClick={() => setZoom(value => !value)} />
         <Button onClick={() => setLarge(false)}>{t('Close','Fechar')}</Button>
       </>}>
-      {versions}{adjustment}
+      {versions}{adjustment}{backgroundNotice}
       <div className="rx-lightbox" data-zoom={zoom} tabIndex={0}>{photo}</div>
       {mapLinks}
       {(picture.attribution||image.attribution) && <small>{picture.attribution||image.attribution}</small>}
