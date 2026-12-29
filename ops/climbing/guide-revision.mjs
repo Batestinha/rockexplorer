@@ -19,7 +19,18 @@ export function packet(bytes){
   const {request,scope,original,operation,plan,review,edits,guide,sourceId}=p
   assert.deepEqual(p,{contract:'rockingest.guide-revision.v1',request,scope,original,operation,plan,review,edits,guide,sourceId,importer})
   const {job,subject,comparison,sectorId,actions}=plan
-  assert.deepEqual(plan,{job,subject,comparison,sectorId,actions})
+  const {context}=plan
+  assert.deepEqual(plan,{job,subject,comparison,sectorId,actions,...(subject==='hierarchy'?{context}:{})})
+  if(subject==='hierarchy'){
+    assert(operation==='AMEND'&&context,'Missing hierarchy scope')
+    const d=context.destination
+    if(d){
+      const {sectorId:other,request:second,scope:delegation,revision,area,region}=d
+      assert.deepEqual(d,{sectorId:other,request:second,scope:delegation,revision,area,region})
+      assert([other,second,delegation].every(uuid)&&other!==sectorId&&
+        new Set([scope,request,second,delegation]).size===4,'Distinct destination scope required')
+    }
+  }
   assert(['AMEND','SUPERSEDE'].includes(operation)&&[request,scope,sectorId,sourceId].every(uuid))
   assert(typeof guide==='string'&&guide.trim()&&[job,comparison,original].every(hex))
   assert(review===sha(JSON.stringify(sorted(plan))))
@@ -40,10 +51,16 @@ export function authenticate(p,hash,nonce,bytes,signature,pin){
   const result=JSON.parse(bytes),{id,actor,expires}=result.grant
   const now=Date.now()/1000
   assert(uuid(id)&&uuid(actor)&&Number.isSafeInteger(expires)&&now<expires&&expires<=now+3600)
-  assert.deepEqual(result,{nonce,grant:{contract:'platform.guide-revision.v1',destination:'rockdb',kind:'SERVICE',
+  const d=p.plan.context?.destination
+  if(d){
+    assert(uuid(result.destination?.id)&&result.destination.id!==id,'Missing distinct destination grant')
+    assert.deepEqual(result.destination,{...result.grant,id:result.destination.id,
+      request:d.request,scope:d.scope,sector:d.sectorId},'Wrong destination authority')
+  }
+  assert.deepEqual(result,{nonce,...(d?{destination:result.destination}:{}),grant:{contract:'platform.guide-revision.v1',destination:'rockdb',kind:'SERVICE',
     actor,id,expires,operation:p.operation,request:p.request,sector:p.plan.sectorId,original:p.original,
     scope:p.scope,manifest:hash,importer,actions:p.plan.actions.length}})
-  return result.grant
+  return d?{...result.grant,destinationGrant:result.destination}:result.grant
 }
 
 async function authorize(p,hash){
@@ -159,7 +176,218 @@ function ropedFacts(graph,p,a,item,core){
   return next
 }
 
-export function revise(graph,p,core){
+const retirement='2e0c20a4-2dc0-4075-a4fd-e1c18a21ca86'
+const physical=r=>['BOULDER','CLIFF'].includes(r.kind)
+const normalize=s=>s.normalize('NFKC').trim().toLowerCase().replace(/[’′]/gu,"'")
+
+// A status flag on today's row cannot establish who archived it. Require
+// consecutive source revisions and account for every later change. The public
+// visibility migration did not cause the retirement.
+export function checkWithdrawal(state,history){
+  const r=state.record
+  const i=history.findLastIndex(h=>h.stage!=='ARCHIVED')
+  const before=history[i],after=history[i+1]
+  assert(before&&after&&history.at(-1).revision===r.revision,'Missing archive transition')
+  if(state.pendingCompletion)assert(state.pendingCompletion.requestId===retirement,'Separate completion hold')
+  const bulk=after.actor==='service:rockexplorer:retire-unverified-imports'&&
+    after.operation==='SOURCE_WITHDRAWAL'&&after.mutation===retirement
+  assert(bulk||after.actor===actor&&after.operation==='CONTRIBUTE','Not a machine source withdrawal')
+  assert(before.hold===false&&before.human===false&&!before.completion&&before.count===1&&before.withdrawn===false&&
+    before.key?.startsWith('climbing_ingest:')&&before.key===state.contributions[0].key,'Unproven legacy identity')
+  for(const [offset,h] of history.slice(i+1).entries()){
+    assert(h.revision===before.revision+offset+1&&h.count===1&&h.withdrawn&&h.key===before.key&&
+      h.kind===r.kind&&h.parent===r.parentId&&h.name===r.name&&h.human===false&&h.hold===false&&
+      (h.completion??null)===(state.pendingCompletion?.requestId??null),'Archive history changed')
+    if(offset)assert(h.unchanged===true||h.actor==='service:rockexplorer:public-records'&&h.operation==='EDIT'||
+      h.actor?.startsWith('service:media:')&&h.operation==='MEDIA','Intervening archive decision')
+  }
+  assert(before.kind===r.kind&&before.parent===r.parentId&&before.name===r.name,'Identity changed at withdrawal')
+  if(state.pendingCompletion)assert(bulk&&after.completion===retirement,
+    'Separate completion hold')
+}
+
+function referenced(graph,ref){
+  const {id,revision}=ref
+  assert.deepEqual(ref,{id,revision})
+  const r=graph.get(id)?.record
+  assert(uuid(id)&&Number.isSafeInteger(revision)&&revision>0&&r?.id===id&&r.revision===revision,
+    'Missing or stale hierarchy dependency '+id)
+  return r
+}
+
+function ancestry(graph,id,context){
+  const {revision,area,region}=context
+  const sector=referenced(graph,{id,revision}),a=referenced(graph,area),b=referenced(graph,region)
+  for(const r of [sector,a,b])available(graph.get(r.id))
+  assert(sector.kind==='SECTOR'&&sector.parentId===a.id&&a.kind==='AREA'&&a.parentId===b.id&&
+    b.kind==='REGION'&&!b.parentId,'Disconnected sector ancestry')
+  return {sectorId:id,areaId:a.id,regionId:b.id}
+}
+
+// Restore by contributing the newly reviewed listing. Never unwithdraw the
+// old import, replay old source fields or write an editor correction.
+function restore(state,p,value,assessment,placement,core){
+  const r=state.record,{stage,listing}=value
+  assert(r.stage==='ARCHIVED'&&!state.beforeArchiveStage&&state.contributions.length===1&&
+    state.contributions[0].withdrawn&&state.contributions[0].key.startsWith('climbing_ingest:'),
+    'Expected one withdrawn legacy identity')
+  assert(['DEVELOPMENT_STARTED','DEVELOPMENT_ADVANCED'].includes(stage)&&r.name===value.name,
+    'Specify the source stage and exact retained identity')
+  assert(!state.corrections.stage&&!state.corrections.sources&&!state.corrections.grade&&
+    !state.corrections.printedLabel&&!state.corrections.name&&!state.derivations?.stage,
+    'Protected lifecycle or listing fields')
+  const fields={kind:r.kind,name:r.name,parentId:value.to.id,visibility:'PUBLIC',stage,generated:false,
+    spatial:{point:null,footprint:null,precision:'UNKNOWN',horizontalUncertaintyMetres:null,evidenceIds:[]},
+    sectorId:null,sectorIds:[],parkingId:null,segmentIds:[],line:null,media:[],characteristics:[],establishment:[],
+    description:'',grade:null,sources:[{kind:'file',guide:p.guide,title:p.guide,sourceId:p.sourceId,subjectId:r.id,url:null}]}
+  if(physical(r)){
+    assert(!state.pendingCompletion&&listing===undefined&&value.to.id===r.parentId,'Restore a formation in place')
+  }else{
+    assert(['PROBLEM','ROUTE'].includes(r.kind)&&listing,'Expected a fresh route or problem listing')
+    const {printedLabel,grade,locationHint,processing}=listing
+    assert.deepEqual(listing,{printedLabel,grade,locationHint,processing})
+    assert(typeof locationHint==='string'&&locationHint.trim()&&printedLabel?.trim(),'Missing source location or label')
+    assert.deepEqual(processing.map(x=>[x.element,x.status]),
+      ['location','photograph','line','access','container_maps'].map(k=>[k,'PENDING']))
+    for(const x of processing)assert(!x.source&&!x.sourceAssessment,'Reserved owner assessment')
+    assert(!state.pendingCompletion||state.pendingCompletion.requestId===retirement,'Separate completion hold')
+    Object.assign(fields,{printedLabel,grade,climb:{schemaVersion:1,...placement,routeId:null,omissions:[],
+      drawings:[],locationHint:{description:locationHint,evidenceIds:[assessment]},processing}})
+    assert(!r.climb?.drawings?.length&&!r.climb?.processing?.some(x=>x.source||x.sourceAssessment),
+      'Retained source geometry or assessment requires separate review')
+  }
+  const claim={fields,key:'guide_index:'+r.id,revision:1,claimIds:[assessment,p.original],withdrawn:false}
+  assert.deepEqual(core.ContributionSchema.parse(claim),claim,'Invalid restore contribution')
+  // Only an authenticated replacement delivery for the exact automatic
+  // retirement may satisfy its producer completion marker.
+  const next=core.applyDeliveredClaim(state,r.id,claim,undefined,undefined,!physical(r))
+  assert.deepEqual(next.contributions,[...state.contributions,claim])
+  assert(next.record.stage===stage&&next.record.name===r.name&&next.record.parentId===fields.parentId&&
+    next.record.kind===r.kind&&!next.record.obsolete&&next.record.visibility==='PUBLIC','Unexpected restoration')
+  assert.deepEqual(next.record.sources,fields.sources)
+  if(listing){
+    assert.deepEqual(next.record.climb,fields.climb)
+    assert.equal(next.record.printedLabel,fields.printedLabel)
+  }
+  // The delivery resolver can resolve twice when replacing its automatic
+  // completion marker. Persist one owner revision, as projectClimb does.
+  return {...next,record:{...next.record,revision:r.revision+1}}
+}
+
+export function omitRefresh(changes,p){
+  for(const [i,e] of p.edits.entries())if(e.value.mode==='refresh')changes.delete(p.plan.actions[i].recordId)
+}
+
+export function hierarchy(graph,p,core,histories){
+  const {sectorId,context,actions}=p.plan
+  assert(p.operation==='AMEND'&&p.plan.subject==='hierarchy'&&context,'Use a dedicated hierarchy packet')
+  const {revision,area,region,destination}=context
+  assert.deepEqual(context,{revision,area,region,...(destination?{destination}:{})})
+  const origin=ancestry(graph,sectorId,context)
+  const target=destination?ancestry(graph,destination.sectorId,destination):origin
+  const changed=new Map(),restored=new Set()
+  const entries=actions.map((a,i)=>{
+    const state=graph.get(a.recordId),r=state?.record
+    assert(r?.id===a.recordId&&r.revision===a.revision&&r.visibility==='PUBLIC'&&!r.obsolete,
+      'Missing, stale or unavailable hierarchy target '+a.recordId)
+    assert(!state.createdByHuman&&!state.confirmations?.length&&!state.reviewHold&&!state.pendingUpdate&&
+      !state.pendingCorrections&&!r.review&&!state.corrections.climb&&!Object.hasOwn(state.corrections,'parentId')&&
+      !state.priorEditions?.length&&!state.producerMarks?.length,'Protected hierarchy or pending record '+r.id)
+    const item=p.edits[i],{value,assessment}=item
+    assert.deepEqual(item,{field:'hierarchy',value,assessment,finding:a.finding})
+    assert(a.decision==='correct'&&hex(assessment)&&a.finding===sha(JSON.stringify(sorted([assessment,value]))),
+      'Unbound hierarchy assessment')
+    const {mode,from,to,name,stage,listing}=value
+    if(mode==='refresh'){
+      assert.deepEqual(value,{mode,target:value.target})
+      const dependency=referenced(graph,value.target)
+      assert([sectorId,target.sectorId].includes(r.climb?.sectorId??r.parentId)&&
+        (r.climb?.rockId===dependency.id||r.climb?.routeId===dependency.id||
+          r.media.some(m=>m.problemIds?.includes(dependency.id))),'Unrelated projection dependency')
+      return {state,r,value,dependency}
+    }
+    assert.deepEqual(value,{mode,from,to,...(mode==='restore'?{name,stage,...(listing?{listing}:{})}:{})})
+    const old=referenced(graph,from),parent=referenced(graph,to)
+    assert(old.id===r.parentId,'Source parent changed')
+    if(mode==='restore'){
+      checkWithdrawal(state,histories.get(r.id)??[])
+      restored.add(r.id)
+    }else assert(mode==='move'&&!physical(r)&&r.stage!=='ARCHIVED'&&!state.pendingCompletion&&old.id!==parent.id,
+      'Expected an active climb and a changed physical parent')
+    return {state,r,value,assessment,old,parent}
+  })
+  for(const {state,r,value,assessment,old,parent,dependency} of entries){
+    if(value.mode==='refresh'){
+      assert(restored.has(dependency.id),'Refresh requires a restored dependency')
+      changed.set(r.id,{...state,record:{...r,revision:r.revision+1}})
+      continue
+    }
+    if(physical(r)){
+      assert(old.id===target.sectorId&&parent.id===old.id,'Formation outside target sector')
+    }else{
+      assert(['PROBLEM','ROUTE','PITCH'].includes(r.kind)&&
+        (old.id===sectorId||physical(old)&&old.parentId===sectorId)&&
+        (!r.climb||r.climb.sectorId===sectorId),'Climb outside source sector')
+      if(value.mode==='move')available(graph.get(old.id))
+      assert(parent.parentId===target.sectorId&&(parent.kind==='CLIFF'||parent.kind==='BOULDER'&&r.kind==='PROBLEM'),
+        'Wrong destination or incompatible physical type')
+      if(!restored.has(parent.id))available(graph.get(parent.id))
+      if(old.id!==parent.id&&old.id!==target.sectorId)assert(!old.media.some(m=>m.problemIds?.includes(r.id)||
+        m.presentation?.routes?.some(x=>x.problemId===r.id||x.climb?.id===r.id)),
+        'Prior gallery still cites this climb, review the relationship first')
+    }
+    const placement={...target,ownership:'ROCK',rockId:parent.id}
+    let next
+    if(value.mode==='restore')next=restore(state,p,value,assessment,placement,core)
+    else{
+      const current=state.contributions.filter(c=>!c.withdrawn),claim=current[0]
+      assert(current.length===1&&claim.key==='guide_index:'+r.id&&!claim.unverified&&!claim.markedReview&&
+        claim.fields.sources.length===1&&claim.fields.sources[0].guide===p.guide&&
+        claim.fields.sources[0].sourceId===p.sourceId,'Expected a single matching guide contribution')
+      assert(r.climb&&r.climb.areaId===origin.areaId&&r.climb.regionId===origin.regionId&&
+        !r.climb.processing?.some(x=>x.sourceAssessment),'Owner placement assessment required')
+      assert.deepEqual(claim.fields.climb,r.climb,'Source and displayed placement differ')
+      const climb={...r.climb,...placement}
+      const revised={...claim,revision:claim.revision+1,fields:{...claim.fields,parentId:parent.id,climb},
+        claimIds:[...new Set([...claim.claimIds,assessment,p.original])]}
+      next=core.contribute(state,revised)
+      assert.deepEqual(next.contributions.at(-1),revised)
+      assert.deepEqual(next.record,{...r,parentId:parent.id,climb,revision:r.revision+1},'Unexpected change outside placement')
+    }
+    assert.equal(next.record.revision,r.revision+1)
+    for(const k of ['corrections','ratingAuthority','providerMedia','suppressedMediaIds','confirmations'])
+      assert.deepEqual(next[k],state[k],'Protected '+k)
+    assert.deepEqual(next.record.media,r.media,'Gallery would change')
+    if(r.presentation)assert.deepEqual(next.record.presentation,r.presentation,'Presentation would change')
+    changed.set(r.id,next)
+  }
+  if(destination)assert(entries.some(({r,value})=>!physical(r)&&value.mode!=='refresh'),'Unused destination scope')
+  const projected=new Map([...graph,...changed])
+  const byParent=new Map()
+  for(const {record:r} of changed.values()){
+    const siblings=byParent.get(r.parentId)??[]
+    siblings.push(r)
+    byParent.set(r.parentId,siblings)
+  }
+  for(const {record:r} of projected.values()){
+    if(r.stage==='ARCHIVED')continue
+    if(restored.has(r.parentId))assert(changed.has(r.id),'Unreviewed child of restored formation '+r.id)
+    if(r.kind==='PITCH'&&changed.has(r.climb?.routeId))assert(changed.has(r.id),'Include all owned pitches '+r.id)
+    if(changed.has(r.id)&&r.kind==='PITCH')assert(changed.has(r.climb.routeId),'Include owning route')
+    for(const t of byParent.get(r.parentId)??[]){
+      if(t.id===r.id)continue
+      if(physical(t)&&physical(r))assert(normalize(t.name)!==normalize(r.name),'Duplicate active formation')
+      if(restored.has(t.id)&&t.climb&&r.climb&&t.name?.trim()&&r.name?.trim()&&t.kind===r.kind)
+        assert(normalize(t.name)!==normalize(r.name),'Duplicate active listing at destination')
+      if(t.climb&&r.climb&&(t.climb.routeId??null)===(r.climb.routeId??null)&&t.printedLabel&&r.printedLabel)
+        assert(normalize(t.printedLabel)!==normalize(r.printedLabel),'Duplicate printed label at destination')
+    }
+  }
+  return changed
+}
+
+export function revise(graph,p,core,histories=new Map()){
+  if(p.plan.subject==='hierarchy')return hierarchy(graph,p,core,histories)
   const changed=new Map(),sector=graph.get(p.plan.sectorId).record
   assert(sector.kind==='SECTOR'&&sector.stage!=='ARCHIVED'&&!sector.obsolete&&sector.visibility==='PUBLIC')
   const pendingPhotos=new Map()
@@ -389,9 +617,45 @@ async function run(){
         AND (climb_id=ANY($1::text[]) OR context_ids && $1::text[]) LIMIT 1`,[ids])
       assert.equal(refs.rowCount,0,'Dependent climb')
     }
-    const graph=await store.loadGraph(client),changes=revise(graph,p,core)
+    const graph=await store.loadGraph(client),histories=new Map()
+    const repair=p.plan.subject==='hierarchy'
+    const aliases=async()=> (await query(`SELECT alias,record_id FROM climbing.aliases
+      WHERE alias=ANY($1::text[]) OR record_id=ANY($1::text[]) ORDER BY alias,record_id`,[ids])).rows
+    const beforeAliases=repair?await aliases():[]
+    if(repair){
+      const withdrawn=p.plan.actions.flatMap((a,i)=>p.edits[i].value.mode==='restore'?[a.recordId]:[])
+      if(withdrawn.length){
+        const history=await query(`SELECT h.record_id,h.revision::integer,h.actor,h.operation,h.mutation_id AS mutation,
+ CASE WHEN h.actor='service:rockingest' AND h.operation='EDIT' THEN
+   (s #- '{record,revision}')=(lag(s) OVER (PARTITION BY h.record_id ORDER BY h.revision) #- '{record,revision}')
+   ELSE false END AS unchanged,
+ s#>>'{record,kind}' AS kind,s#>>'{record,parentId}' AS parent,s#>>'{record,name}' AS name,
+ s#>>'{record,stage}' AS stage,s#>>'{pendingCompletion,requestId}' AS completion,
+ (s->>'createdByHuman')::boolean AS human,
+ (s ?| ARRAY['reviewHold','pendingCorrections','pendingUpdate','beforeArchiveStage']
+   OR s->'corrections' ? 'stage' OR s#>>'{record,review}' IS NOT NULL) AS hold,
+ jsonb_array_length(s->'contributions') AS count,s#>>'{contributions,0,key}' AS key,
+ (s#>>'{contributions,0,withdrawn}')::boolean AS withdrawn
+FROM unnest($1::text[]) AS ids(id) CROSS JOIN LATERAL
+ (SELECT record_id,revision,actor,operation,mutation_id,state AS s
+  FROM climbing.changes WHERE record_id=ids.id ORDER BY revision DESC LIMIT 128) h
+ORDER BY h.record_id,h.revision`,[withdrawn])
+        for(const row of history.rows){
+          if(!histories.has(row.record_id))histories.set(row.record_id,[])
+          histories.get(row.record_id).push(row)
+        }
+      }
+    }
+    const changes=revise(graph,p,core,histories)
     const expected=ids.map(id=>JSON.parse(JSON.stringify(changes.get(id))))
+    // Refresh actions describe the store's own dependency events. Never
+    // manufacture one. The complete result must match the signed projection.
+    if(repair)omitRefresh(changes,p)
     await store.persistGraph(client,{id:actor,decisionId:grant.id},p.request,graph,changes,new Map(),'EDIT')
+    if(repair){
+      assert.deepEqual(await aliases(),beforeAliases,'Unexpected alias change')
+      assert.deepEqual([...changes.keys()].sort(),ids,'Unexpected dependent write, include the full closure')
+    }
     const actual=(await query('SELECT record_id,state,actor,decision_id FROM climbing.changes WHERE mutation_id=$1 ORDER BY record_id',[p.request])).rows
     assert.deepEqual(actual,ids.map((record_id,i)=>({record_id,state:expected[i],actor,decision_id:grant.id})))
     const after=sha(JSON.stringify(sorted(expected)))

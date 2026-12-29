@@ -219,3 +219,26 @@ test('original marked panels bind a formation and every child without altering d
   child.record.sources=[]
   assert.throws(()=>revise(graph,work,core))
 })
+
+test('two sectors require two fresh grants over one exact manifest and principal',()=>{
+  const {publicKey,privateKey}=generateKeyPairSync('ed25519')
+  const pin=Buffer.from(publicKey.export({format:'jwk'}).x,'base64url')
+  const destination={sectorId:randomUUID(),request:randomUUID(),scope:randomUUID(),
+    revision:2,area:{id:randomUUID(),revision:3},region:{id:randomUUID(),revision:1}}
+  const cross={...plan,subject:'hierarchy',context:{destination}}
+  const work={...p,plan:cross,review:sha(JSON.stringify(cross,(k,v)=>v&&typeof v==='object'&&!Array.isArray(v)?
+    Object.fromEntries(Object.keys(v).sort().map(key=>[key,v[key]])):v))}
+  const encoded=Buffer.from(JSON.stringify(work))
+  const parsed=packet(encoded)
+  const grant={contract:'platform.guide-revision.v1',destination:'rockdb',kind:'SERVICE',actor:randomUUID(),
+    id:randomUUID(),expires:Math.floor(Date.now()/1000)+60,operation:p.operation,request,sector:sectorId,
+    original:p.original,scope,manifest:sha(encoded),importer,actions:1}
+  const other={...grant,id:randomUUID(),request:destination.request,sector:destination.sectorId,scope:destination.scope}
+  function check(second){
+    const body=Buffer.from(JSON.stringify({nonce:finding,grant,destination:second}))
+    return authenticate(parsed,sha(encoded),finding,body,sign(null,body,privateKey),pin)
+  }
+  assert.deepEqual(check(other).destinationGrant,other)
+  for(const second of [undefined,grant,...[{id:grant.id},{manifest:finding},{actor:randomUUID()},{sector:sectorId},
+    {expires:grant.expires+1},{scope},{request}].map(delta=>({...other,...delta}))])assert.throws(()=>check(second))
+})

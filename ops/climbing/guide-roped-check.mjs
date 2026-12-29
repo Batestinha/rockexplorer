@@ -97,3 +97,133 @@ for(const delta of [{reviewHold:{}},{pendingCorrections:{}},{corrections:{route}
   assert.throws(()=>amend({sequence}))
 }
 console.log('PASS synthetic index, graph, source resolution, revisions, sequence, holds, corrections')
+
+// A typed cliff and a route can be created in the same constrained CREATE.
+// Supplying a revised child as evidence never puts that child in the write set.
+const cliff=randomUUID()
+const {climb,information:info,route:structure,roped:equipment,printedLabel,...place}=records[0].contribution.fields
+const rockFields={...place,kind:'CLIFF',name:'Fixture cliff',sources:[{...place.sources[0],subjectId:cliff}]}
+function typed(data){
+  const members=data.climbs.map(x=>x.evidence),evidence=hash(JSON.stringify(members))
+  data.places.push({id:cliff,kind:'CLIFF',name:rockFields.name,book,sha256:original,parent:sectorId,members,evidence})
+  for(const x of data.climbs)x.rock=cliff
+  for(const x of data.records){
+    const f=x.contribution.fields
+    f.parentId=cliff
+    Object.assign(f.climb,{ownership:'ROCK',rockId:cliff})
+  }
+  data.records.unshift({id:cliff,aliases:[],contribution:{key:'guide_index:'+cliff,revision:1,withdrawn:false,
+    fields:structuredClone(rockFields),claimIds:[evidence]}})
+}
+validate(typed,true)
+validate(data=>{typed(data);data.places.at(-1).kind=data.records[0].contribution.fields.kind='BOULDER'},false)
+validate(data=>{typed(data);data.places.at(-1).members.pop()},false)
+
+const source={key:'climbing_ingest:'+sourceId,revision:1,withdrawn:false,fields:rockFields,claimIds:[assessment]}
+const originalRock=core.newSourceRecord(cliff,source)
+const archived=core.contribute(originalRock,{...source,revision:2,withdrawn:true})
+assert.equal(archived.record.stage,'ARCHIVED')
+const retirement='2e0c20a4-2dc0-4075-a4fd-e1c18a21ca86'
+function history(old,fresh){
+  return [old,fresh].map(({record:r,contributions:[c]})=>({key:c.key,revision:r.revision,kind:r.kind,
+    parent:r.parentId,stage:r.stage,name:r.name,count:1,withdrawn:c.withdrawn,mutation:retirement,
+    actor:'service:rockexplorer:retire-unverified-imports',operation:'SOURCE_WITHDRAWAL',human:false,hold:false,completion:c.withdrawn?fresh.pendingCompletion?.requestId:null}))
+}
+const histories=new Map([[cliff,history(originalRock,archived)]])
+const ref=(id,revision=1)=>({id,revision})
+const context={revision:1,area:ref(areaId),region:ref(regionId)}
+const moves=[id,first,last].map(uid=>[uid,{mode:'move',from:ref(sectorId),to:ref(cliff,2)}])
+const restore={mode:'restore',from:ref(sectorId),to:ref(sectorId),stage:rockFields.stage,name:rockFields.name}
+const work=[[cliff,restore],...moves]
+graph.set(cliff,archived)
+graph.set(id,core.editRecord(before,{expectedRevision:1,mutationId:randomUUID(),patch:{description:'Kept'},reset:[]}))
+function request(jobs,ctx=context){
+  const edits=jobs.map(([uid,value])=>{
+    const assessment=hash(uid)
+    return {assessment,value,field:'hierarchy',finding:hash(encode([assessment,value]))}
+  })
+  const actions=jobs.map(([recordId],i)=>({recordId,decision:'correct',revision:graph.get(recordId).record.revision,finding:edits[i].finding}))
+  const plan={subject:'hierarchy',sectorId,context:ctx,comparison:assessment,job:assessment,actions}
+  const p={contract:'rockingest.guide-revision.v1',importer,original,plan,review:hash(encode(plan)),request:randomUUID(),scope:randomUUID(),
+    operation:'AMEND',guide:book,sourceId,edits}
+  return packet(Buffer.from(encode(p)))
+}
+const run=(jobs=work,ctx=context,audit=histories)=>revise(graph,request(jobs,ctx),core,audit)
+const fixed=run([...moves,[cliff,restore]])
+assert.equal(fixed.get(id).record.revision,3)
+assert.equal(fixed.get(id).record.description,'Kept')
+assert.equal(fixed.get(cliff).record.id,cliff)
+assert.equal(fixed.get(cliff).contributions[0].withdrawn,true)
+assert.equal(fixed.get(cliff).record.stage,rockFields.stage)
+assert.equal(fixed.get(first).record.parentId,cliff)
+assert.equal(fixed.get(last).record.climb.routeId,id)
+assert.equal(graph.get(id).record.parentId,sectorId)
+assertClimbingGraph([...new Map([...graph,...fixed]).values()].map(s=>s.record))
+assert.throws(()=>run(work.slice(0,-1)),/pitches/)
+assert.throws(()=>run(moves),/inactive/)
+assert.throws(()=>run(work,{...context,revision:20}),/stale/)
+assert.throws(()=>run(work,context,new Map()),/transition/)
+const fake=structuredClone(histories)
+fake.get(cliff)[1].actor=randomUUID()
+assert.throws(()=>run(work,context,fake),/machine/)
+for(const delta of [{pendingCompletion:{requestId:randomUUID()}},{reviewHold:{}},{pendingCorrections:{}},
+  {corrections:{stage:'ARCHIVED'}},{createdByHuman:true},{confirmations:[{}]}]){
+  graph.set(cliff,{...archived,...delta})
+  assert.throws(()=>run())
+}
+graph.set(cliff,archived)
+const other=randomUUID(),foreign=randomUUID()
+graph.set(other,{record:{...graph.get(sectorId).record,id:other}})
+graph.set(foreign,{record:{...originalRock.record,id:foreign,parentId:other}})
+const destination={...context,sectorId:other,request:randomUUID(),scope:randomUUID()}
+const cross=moves.map(([uid,v])=>[uid,{...v,to:ref(foreign)}])
+assert.throws(()=>run(cross),/destination/)
+const across=run(cross,{...context,destination})
+assert.equal(across.get(first).record.climb.sectorId,other)
+assertClimbingGraph([...new Map([...graph,...across]).values()].map(s=>s.record))
+
+const child=randomUUID()
+const oldChild=core.newSourceRecord(child,{...source,key:'climbing_ingest:'+child,
+  fields:{...records[0].contribution.fields,name:'Test route',printedLabel:'6',route:emptyRouteStructure()}})
+const retiredChild=core.withCompletionHold(core.contribute(oldChild,{...oldChild.contributions[0],withdrawn:true,revision:2}),
+  {requestId:retirement})
+retiredChild.record.revision=2
+graph.set(child,retiredChild)
+histories.set(child,history(oldChild,retiredChild))
+const listing={printedLabel:'6',grade:null,processing:climb.processing,locationHint:'Fixture'}
+const replacement={...restore,to:ref(cliff,2),name:'Test route',listing}
+const all=run([...work,[child,replacement]])
+assert.equal(all.get(child).record.stage,restore.stage)
+assert.equal(all.get(child).record.id,child)
+assert.equal(all.get(child).record.parentId,cliff)
+assert.equal(all.get(child).pendingCompletion,undefined)
+assertClimbingGraph([...new Map([...graph,...all]).values()].map(s=>s.record))
+assert.throws(()=>run([...work,[child,{...replacement,listing:{...listing,printedLabel:'1'}}]]),/Duplicate/)
+graph.set(child,{...retiredChild,pendingCompletion:{requestId:randomUUID()}})
+assert.throws(()=>run([...work,[child,replacement]]),/hold/)
+console.log('PASS typed CREATE, retirement history, hierarchy, protected revisions, cross-sector route closure, restoration and collision checks')
+
+// Earlier automatic withdrawal followed by a public visibility migration.
+const early=history(originalRock,archived)
+Object.assign(early[1],{actor:'service:rockingest',operation:'CONTRIBUTE'})
+early.push({...early[1],actor:'service:rockexplorer:public-records',operation:'EDIT',revision:3})
+const {checkWithdrawal,omitRefresh}=await import('./guide-revision.mjs')
+const migrated={...archived,record:{...archived.record,revision:3}}
+checkWithdrawal(migrated,early)
+assert.throws(()=>checkWithdrawal(migrated,[...early.slice(0,2),{...early[2],actor:randomUUID()}]),/Intervening/)
+
+// An archived neighbor keeps all of its facts and its automatic marker.
+const neighbor=randomUUID()
+const linked=core.newSourceRecord(neighbor,{...source,key:'climbing_ingest:'+neighbor,fields:{...oldChild.contributions[0].fields,
+  name:'Neighbor',parentId:cliff,climb:{...climb,rockId:cliff,ownership:'ROCK'}}})
+const inactive=core.applyDeliveredClaim(linked,neighbor,{...linked.contributions[0],revision:2,withdrawn:true},undefined,{requestId:retirement},true)
+inactive.record.revision=2
+graph.set(neighbor,inactive)
+const dependency=[neighbor,{mode:'refresh',target:ref(cliff,2)}]
+const full=request([...work,dependency])
+const projection=revise(graph,full,core,histories)
+assert.deepEqual(projection.get(neighbor),{...inactive,record:{...inactive.record,revision:3}})
+omitRefresh(projection,full)
+assert(!projection.has(neighbor))
+assert.throws(()=>run([...work,[neighbor,{mode:'refresh',target:ref(areaId)}]]),/Unrelated/)
+console.log('PASS producer withdrawal, visibility migration and automatic dependency projection')

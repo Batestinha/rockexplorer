@@ -16,15 +16,16 @@ const physical=plan.reader==='atlas-physical-v1'
 const listings=plan.reader==='atlas-listings-v2'
 const atlas=plan.reader==='atlas-paired-v1'||physical||listings
 if(listings){
-  assert(plan.places.every(p=>Number.isSafeInteger(p.rev)&&p.rev>0))
-  assert(!plan.existingChildren&&!plan.mapSha256)
+  assert(plan.places.every(p=>Number.isSafeInteger(p.rev)&&p.rev>0||
+    p.rev===undefined&&['CLIFF','BOULDER'].includes(p.kind)&&Array.isArray(p.members)&&!p.retiredPredecessor))
+  assert(!plan.mapSha256)
 }
 const slot=(id,n)=>id+'/'+n.normalize('NFKC').trim().toLowerCase().replace(/[’′]/gu,"'")
 const slots=new Set()
 // These rows are evidence for a new parent only. The CREATE grant never
 // changes a current problem. Moving one requires the separate owner review.
 const existing=plan.existingChildren??[]
-assert(Array.isArray(existing)&&existing.length<=1500&&(!existing.length||physical))
+assert(Array.isArray(existing)&&existing.length<=1500&&(!existing.length||physical||listings))
 const hash=sha(bytes), uuid=z.string().uuid(), hex=z.string().regex(/^[0-9a-f]{64}$/)
 assert.equal(plan.contract,'rocksuite.reviewed-guide-index.v1')
 assert.equal(plan.recordsSha256,sha(raw))
@@ -103,11 +104,11 @@ for (const input of inputs){
   assert.equal(f.kind,ref.kind)
   assert.equal(f.stage,'DEVELOPMENT_ADVANCED')
   assert(!f.generated&&f.visibility==='PUBLIC'&&f.sources.length>0&&(f.name||atlas&&f.printedLabel))
-  if(physical&&!ref.key){
+  if((physical||listings)&&!ref.key){
     // A guide-named rock is searchable under its sector. Never copy a
     // sector's coordinates, or infer a map point from a photograph.
     const sector=expected.get(ref.parent)
-    assert(ref.kind==='BOULDER'&&sector?.kind==='SECTOR'&&sector.rev&&ref.name.trim())
+    assert((ref.kind==='BOULDER'||listings&&ref.kind==='CLIFF')&&sector?.kind==='SECTOR'&&sector.rev&&ref.name.trim())
     assert(!f.spatial.point&&f.spatial.precision==='UNKNOWN'&&!f.spatial.evidenceIds.length)
     assert.equal(f.sources.length,1)
     assert.equal(f.sources[0].guide,ref.book)
@@ -118,7 +119,10 @@ for (const input of inputs){
     if(ref.members){
       assert.deepEqual(ref.members,[...children,...attached].map(x=>hex.parse(x.evidence)))
       assert.equal(ref.evidence,sha(JSON.stringify(ref.members)))
-      assert.match(ref.name,/^Boulder [A-Z]['’′]?$/u)
+      if(listings){
+        assert(!f.sources[0].url&&f.sources[0].subjectId===id)
+        for(const child of children)assert.equal(fieldsById.get(child.id).sources[0].sourceId,f.sources[0].sourceId)
+      }
     }else assert(!attached.length&&!ref.retiredPredecessor)
     assert(children.length+attached.length&&[...children,...attached].every(x=>x.sector===ref.parent&&x.book===ref.book&&x.sha256===ref.sha256))
   }else if(listings){
@@ -183,7 +187,7 @@ for (const input of inputs){
       parent=expected.get(parent).parent
     }
   }else{
-    assert(['REGION','AREA','SECTOR','BOULDER'].includes(f.kind))
+    assert(['REGION','AREA','SECTOR','BOULDER'].includes(f.kind)||listings&&f.kind==='CLIFF')
     assert.equal(f.parentId,ref.parent)
     assert(!f.grade&&!f.climb)
   }
@@ -192,11 +196,15 @@ assert.equal(keys.size,plan.climbs.length)
 assert.equal(new Set(existing.map(x=>uuid.parse(x.id))).size,existing.length)
 for(const x of existing){
   const b=expected.get(x.rock)
-  assert(!expected.has(x.id)&&b?.members&&!b.rev&&b.kind==='BOULDER')
+  assert(!expected.has(x.id)&&b?.members&&!b.rev&&(b.kind==='BOULDER'||listings&&b.kind==='CLIFF'))
+  if(listings||x.revision!==undefined){
+    assert(Number.isSafeInteger(x.revision)&&x.revision>0&&['PROBLEM','ROUTE'].includes(x.kind))
+    assert(x.kind==='PROBLEM'||b.kind==='CLIFF')
+    assert(x.label.trim()&&x.label===x.label.trim())
+  }else assert.match(x.label,/^[0-9]+[a-z'’′]?$/u)
   hex.parse(x.beforeEvidence)
   hex.parse(x.sha256)
   assert(x.page.startsWith(x.sha256.slice(0,16)+'-')&&x.name.trim())
-  assert.match(x.label,/^[0-9]+[a-z'’′]?$/u)
   const position=slot(x.rock,x.label)
   assert(!slots.has(position))
   slots.add(position)
@@ -291,6 +299,9 @@ try{
    for(const ref of plan.places.filter(p=>p.rev)){
      const state=snap.states.get(ref.id),r=state?.record
      assert(r&&r.revision===ref.rev&&r.kind===ref.kind&&r.name===ref.name&&r.stage!=='ARCHIVED'&&r.parentId===ref.parent)
+     if(listings&&plan.places.some(x=>!x.rev&&x.parent===r.id))
+       assert(r.visibility==='PUBLIC'&&!r.obsolete&&!r.review&&!state.reviewHold&&!state.pendingCompletion&&
+         !state.pendingUpdate&&!state.pendingCorrections,'Sector pending review or unavailable')
      if(pitchOwners.has(r.id)){
        assert(!state.reviewHold&&!state.pendingCompletion&&!state.pendingUpdate&&!state.pendingCorrections&&
          (!r.review||r.review==='ACCEPTED')&&!r.obsolete&&r.visibility==='PUBLIC','Owning route unavailable')
@@ -328,14 +339,27 @@ try{
        assert.equal(verified.rowCount,retired.size)
      }
      if(existing.length||retired.size){
-       const referenced=await db.query("SELECT 1 FROM climbing.climb_heads WHERE operation='UPSERT' AND (climb_id=ANY($1::text[]) OR context_ids && $2::text[]) LIMIT 1",[existing.map(x=>x.id),[...retired.keys()]])
+       const referenced=await db.query("SELECT 1 FROM climbing.climb_heads WHERE operation='UPSERT' AND (climb_id=ANY($1::text[]) OR context_ids && $2::text[]) LIMIT 1",[existing.filter(x=>x.revision===undefined).map(x=>x.id),[...retired.keys()]])
        assert(!referenced.rowCount,'Logbook reference')
      }
-     for(const r of all)if(r.kind==='BOULDER'&&!retired.has(r.id)){
+     for(const r of all)if(['BOULDER','CLIFF'].includes(r.kind)&&!retired.has(r.id)){
        assert(!rockKeys.has(key(r.parentId,r.name)),'Rock already present in owner history')
      }
      for(const x of existing){
        const state=snap.states.get(x.id),r=state?.record
+       if(x.revision!==undefined){
+         assert(r?.kind===x.kind&&r.revision===x.revision&&r.parentId===x.sector&&r.climb?.ownership==='SECTOR'&&
+           r.climb.sectorId===x.sector&&!r.climb.rockId,'Stale or misplaced child witness')
+         assert(!state.createdByHuman&&!state.reviewHold&&!state.pendingUpdate&&!state.pendingCompletion&&
+           !state.pendingCorrections&&!r.obsolete&&!r.review&&r.stage!=='ARCHIVED'&&r.visibility==='PUBLIC')
+         const source=fieldsById.get(x.rock).sources[0]
+         assert(r.sources.some(s=>s.guide===x.book&&s.sourceId===source.sourceId)&&r.name===x.name&&
+           (!r.printedLabel||r.printedLabel===x.label),'Wrong child witness')
+         assert(state.contributions.some(c=>!c.withdrawn&&c.key==='guide_index:'+x.id&&
+           c.claimIds.includes(x.beforeEvidence)&&c.fields.sources.some(s=>s.sourceId===source.sourceId)),
+           'Child evidence mismatch')
+         continue
+       }
        assert(r?.kind==='PROBLEM'&&r.parentId===x.sector&&r.climb.ownership==='SECTOR'&&r.climb.sectorId===x.sector&&r.climb.rockId===null)
        assert(r.stage!=='ARCHIVED'&&r.visibility==='PUBLIC'&&r.review!=='PENDING'&&r.revision===1&&!r.printedLabel)
        assert(!state.createdByHuman&&!state.pendingUpdate&&!state.pendingCorrections&&!state.reviewHold&&!state.pendingCompletion&&!state.confirmations?.length&&!Object.keys(state.corrections).length)

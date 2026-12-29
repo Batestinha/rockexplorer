@@ -1,0 +1,33 @@
+# Signed guide hierarchy and restoration
+
+Use the resident's mounted /library/guide-revision.mjs for the importer SHA256. Read the current public records, including archived identities, before planning. Only the authenticated reader chooses the source, physical identities, printed labels and facts. Supply the actual original file SHA256. Use canonical JSON with sorted object keys for all digests. A cached preview is historical. Refresh the records and use fresh request and scope UUIDs after any changes.
+
+## Check review state
+
+Send only `{"packets":[{"original":"<file SHA256>","inspect":[{"id":"<UUID>","revision":7}]}]}` to **rock preview**. Use 1–128 distinct current public IDs. Read projection.status for review, archived, marked, completion, humanCreated, confirmed, corrections (field names) and pendingCorrections. This read-only form cannot be published.
+
+* DELIVERY_REVIEW indicates a pending owner delivery matched to its recorded service decision. It still needs an authorized RockDev review. Inspect pending ancestors and sector access dependencies before accepting anything.
+* PROTECTED_HOLD includes unknown provenance. PROTECTED_DRAFT preserves pending corrections. COMPLETION_HOLD is a withdrawn climb awaiting a replacement delivery. NONE only describes the review queue. Check the other flags too.
+* AMEND never approves a review. Human archives, corrections to hierarchy, human-created targets, confirmations, marked review and unresolved holds block these changes.
+
+## One atomic signed hierarchy packet
+
+Use **rock preview**, then **rock publish** with the same `{"packets":[packet]}`. Supply one packet, 1–128 actions, one per changed identity. Keep the existing rockingest.guide-revision.v1 request, scope, original, importer, guide, sourceId, review, plan and edits fields. Set operation to AMEND. Both source and destination revisions are **before** revisions, including for a rock restored in this packet.
+
+* plan is `{job,comparison,subject:"hierarchy",sectorId,context,actions}`. sectorId is the origin. job and comparison are SHA256 digests. context is `{revision,area:{id,revision},region:{id,revision}}` with the sector revision and its verified ancestors.
+* For a move between two sectors, add `context.destination={sectorId,revision,area:{id,revision},region:{id,revision},request,scope}`. Both UUIDs must be fresh. This requests two independent Platform grants over the same manifest. A packet has one destination. All formations restored in it belong to that destination. For a single sector omit destination.
+* Each action is `{recordId,revision,decision:"correct",finding}`. Its corresponding edit is `{field:"hierarchy",value,assessment,finding}`. Use a source assessment SHA256 for that identity. finding is SHA256 of canonical `[assessment,value]`. review is SHA256 of canonical plan. Findings must be distinct.
+* For an automatic owner dependency event use `value={mode:"refresh",target:{id,revision}}`. Inspect projectionDependents on the record being restored. For each dependent whose projected audience will change, either restore or move that record explicitly if warranted, or use refresh with the restored target's before revision. A refresh predicts a revision-only event. Only the owner store can generate that event. Extra or missing events roll back the packet. This preserves the archived status, source and corrections of a neighboring child that stays archived.
+* For an active climb use `value={mode:"move",from:{id,revision},to:{id,revision}}`. from is the current parent, including a direct sector. to is a verified physical record. A route or pitch requires a CLIFF. Include the route and all owned live pitches together. Keep separate neighboring listings separate. Labels are preserved and collisions fail.
+* For an archived BOULDER or CLIFF use `value={mode:"restore",from:{id,revision},to:{id,revision},name,stage}`. Both parent references are its current sector. Use the exact retained name and the supported development stage justified by the source, DEVELOPMENT_STARTED or DEVELOPMENT_ADVANCED.
+* For an archived PROBLEM or ROUTE use the same restore form with its old parent in from, the physical destination in to and an additional `listing:{printedLabel,grade,locationHint,processing}`. Use an owner grade object or null, a nonempty location description and the same five pending processing entries as a fresh guide index listing in location, photograph, line, access, container_maps order. See /library/guide-roped.md for later structured facts and verbatim readings.
+
+Restoration requires a provable single legacy contribution withdrawn by the producer or the verified automatic retirement. A fresh signed listing can replace the completion marker from that exact retirement only. All other completion holds remain protected. Withdrawn originals stay withdrawn. Active moves require one current guide_index contribution from the matching guide and source. Existing galleries and corrections are checked for exact retention. If a former parent has explicit links to the child, review those links separately. Preview checks the bounded neighborhood. The locked owner rehearsal verifies the full graph and rejects any unexpected write, alias change or revision drift.
+
+## New physical parents
+
+Use **rock create** with the existing reviewed guide index v1 envelope and atlas-listings-v2. A new named CLIFF or BOULDER in draft.places has `{id,kind,name,parent,book,sha256,evidence,members}` with no rev. Reference a current sector and ancestors. The corresponding record follows the ordinary physical index schema, including unknown spatial precision, no point or media, grade null, and one file source with subjectId equal to the new UUID. Put parents first. Use the children's rock, parentId, climb.rockId and ROCK ownership. The owner rejects a matching historical rock. Restore its ID instead.
+
+members lists the children's evidence hashes in draft order followed by any existing child witnesses in their order. evidence is SHA256 of canonical members. A witness in draft.existingChildren is `{id,revision,kind,rock,sector,name,label,book,sha256,page,evidence,beforeEvidence}`. Use the current owner revision and an active guide_index claim hash as beforeEvidence. The page starts with the first 16 file hash characters and a hyphen. Revised direct sector children can witness a parent. CREATE leaves existing records untouched and requires at least one actual new climb in the grant. After confirming CREATE, move existing children together via hierarchy AMEND.
+
+On interruption use **rock receipt DELIVERY_SHA256** and compare the current owner revisions. Never resubmit an uncertain outcome. Stop on a hold.
