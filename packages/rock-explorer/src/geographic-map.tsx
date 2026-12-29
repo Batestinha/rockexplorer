@@ -1,5 +1,5 @@
 import {useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react'
-import {placeLabel,type Box} from './geographic-layout'
+import {placeLabel,type Box,type LabelPlacement} from './geographic-layout'
 import type {Map as LibreMap} from 'maplibre-gl'
 import type {MapLocationSource} from '@topomare/rockexplorer/map/map-location-service'
 import type {Context} from '@rock/contract'
@@ -54,6 +54,8 @@ export function GeographicPins({map,pins,ctx,filtered,browse,location}:{
   map:LibreMap;location:MapLocationSource;pins:GeographicPin[];ctx:Context;filtered:boolean;browse:(target:GeoTarget)=>void
 }){
   const host=useRef<HTMLDivElement>(null)
+  // A zoomend refresh rebuilds the entries, but React preserves each area-keyed node.
+  const placements=useRef(new WeakMap<HTMLElement,LabelPlacement>())
   const ordered=useMemo(()=>[...pins].sort((a,b)=>b.branch.total-a.branch.total||a.branch.id.localeCompare(b.branch.id)),[pins])
   useLayoutEffect(()=>{
     const layer=host.current!
@@ -63,6 +65,7 @@ export function GeographicPins({map,pins,ctx,filtered,browse,location}:{
       const line=element.querySelector('i')!,button=element.querySelector('button')!
       return {element,variants,line,button,anchor:branch.area!.label,sizes:[] as {width:number;height:number}[]}
     })
+    const reducedMotion=window.matchMedia('(prefers-reduced-motion: reduce)')
     let fix=location.getSnapshot().fix
     const paint=()=>{
       const frame=layer.getBoundingClientRect()
@@ -76,10 +79,17 @@ export function GeographicPins({map,pins,ctx,filtered,browse,location}:{
       const position=fix?map.project(fix.coordinate):undefined
       for(const [i,{element,sizes,line}] of entries.entries()){
         const point=points[i]!
-        const slot=placeLabel(point,frame,sizes,used,anchors,position)
+        const previous=placements.current.get(element)
+        const slot=placeLabel(point,frame,sizes,used,anchors,position,previous)
         element.style.visibility=slot?'visible':'hidden'
         if(!slot)continue
-        const {box,index,ax,ay}=slot
+        const {box,index,ax,ay,preference}=slot
+        placements.current.set(element,preference)
+        // If a collision forces a new side, fade it in without sliding across
+        // another marker or delaying the connector behind the moving map.
+        if(previous&&previous.direction!==preference.direction&&!reducedMotion.matches){
+          element.animate([{opacity:0},{opacity:1}],{duration:140,easing:'ease-out'})
+        }
         used.push(box,slot.line,slot.dot)
         element.dataset.compact=String(index===1)
         element.style.transform='translate('+box.x+'px,'+box.y+'px)'

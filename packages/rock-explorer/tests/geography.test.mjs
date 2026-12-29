@@ -167,3 +167,50 @@ test('coincident anchors keep the higher priority pin until their positions sepa
   const {box,line,dot}=placeLabel(a,screen,sizes,[],[a,b])
   assert.equal(placeLabel(b,screen,sizes,[box,line,dot],[a,b]),undefined)
 })
+
+test('Lisbon labels follow their anchors through fractional zoom steps and the return trip',()=>{
+  const rows=[
+    [740,667,152,143],[882,334,99],[874,480,104],[773,691,188,136],
+    [872,864,110],[798,619,183,133],[861,756,107],
+  ]
+  const previous=[],offsets=[]
+  for(let step=0;step<=120;step++){
+    const scale=2**(0.5-Math.abs(60-step)/60)
+    const project=([x,y])=>({x:800+(x-800)*scale,y:610+(y-610)*scale})
+    const anchors=rows.map(project),location=project([775,701]),used=[]
+    for(const [i,point] of anchors.entries()){
+      const sizes=rows[i].slice(2).map(width=>({width,height:44}))
+      const slot=placeLabel(point,{width:1748,height:1038},sizes,used,anchors,location,previous[i])
+      // At the smallest scale Alentejo has no free position.
+      if(!slot){assert.equal(i,6);assert.ok(scale<0.76);continue}
+      const {box,line,dot,preference}=slot
+      const offset=[box.x-point.x,box.y-point.y]
+      if(offsets[i])assert.ok(Math.hypot(offset[0]-offsets[i][0],offset[1]-offsets[i][1])<0.001,
+        'anchor offset changed for pin '+i+' at step '+step)
+      offsets[i]=offset
+      previous[i]=preference
+      used.push(box,line,dot)
+    }
+  }
+})
+
+test('a real obstruction forces a safe new side and clearing it does not flip the label back',()=>{
+  const screen={width:400,height:400},sizes=[{width:128,height:44}],p={x:200,y:200}
+  const first=placeLabel(p,screen,sizes,[])
+  const second=placeLabel(p,screen,sizes,[first.box],[p],undefined,first.preference)
+  assert.ok(second.box.y>p.y)
+  const third=placeLabel(p,screen,sizes,[],[p],undefined,second.preference)
+  assert.deepEqual(third.box,second.box)
+})
+
+test('a shortened label keeps its side and width as nearby space opens up',()=>{
+  const screen={width:400,height:400},sizes=[{width:180,height:44},{width:100,height:44}]
+  const p={x:200,y:200},control={x:265,y:215,width:40,height:44}
+  const first=placeLabel(p,screen,sizes,[],[p,{x:200,y:180}])
+  assert.ok(first.box.y>p.y)
+  const narrow=placeLabel(p,screen,sizes,[control],[p],undefined,first.preference)
+  assert.equal(narrow.index,1)
+  assert.equal(narrow.box.y,first.box.y)
+  const next=placeLabel(p,screen,sizes,[],[p],undefined,narrow.preference)
+  assert.deepEqual(next.box,narrow.box)
+})
