@@ -1188,6 +1188,85 @@ function geographyAmendment(graph,p,core,histories){
   return changes
 }
 
+// A new photographic edition of an existing traced sheet. Every choice of
+// viewpoint, membership and path comes from one signed resident decision.
+// Store the immutable inputs on the holder. Only the matching journal entry
+// can make them visible, and they never change a provider drawing.
+function galleryMedia(graph,p,holder,value){
+  const {sectorRevision,sheetId,imageSha256,revisionId,backgroundSha256,frames}=value
+  assert.deepEqual(value,{sectorRevision,sheetId,imageSha256,revisionId,backgroundSha256,frames})
+  const sector=available(graph.get(p.plan.sectorId))
+  assert(p.operation==='AMEND'&&p.plan.subject==='geography'&&p.edits.length===1&&
+    p.plan.actions[0].decision==='correct'&&sector.kind==='SECTOR'&&sector.revision===sectorRevision&&
+    ['BOULDER','CLIFF'].includes(holder.kind)&&holder.parentId===sector.id)
+  const sheets=[...holder.media,...sector.media].filter(m=>m.id===sheetId&&m.kind==='TOPO'&&m.provider==='ROCKDEV'&&
+    m.status==='READY'&&m.versionId===revisionId&&m.sha256===imageSha256&&m.publication)
+  assert.equal(sheets.length,1,'Missing current guide publication')
+  const pub=sheets[0].publication
+  assert(pub.revisionId===revisionId&&pub.imageSha256===imageSha256&&pub.photoSha256===backgroundSha256)
+  const media=[...holder.media],covered=new Set(),views=new Set()
+  const fraction=n=>Number.isFinite(n)&&n>=0&&n<=1
+  const point=pt=>pt&&fraction(pt.x)&&fraction(pt.y)&&Object.keys(pt).length===2
+  const add=(input,page)=>{
+    const {crop,assetId,sha256,receipt,width,height,byteSize}=input
+    assert.deepEqual(input,{crop,assetId,sha256,receipt,width,height,byteSize})
+    assert([crop,sha256,receipt].every(hex)&&[width,height,byteSize].every(n=>Number.isSafeInteger(n)&&n>0))
+    assert.equal(assetId,[sha256.slice(0,8),sha256.slice(8,12),'5'+sha256.slice(13,16),
+      'a'+sha256.slice(17,20),sha256.slice(20,32)].join('-'))
+    const id='guide-frame:'+sha256
+    const existing=media.find(m=>m.id===id)
+    if(existing){
+      assert(existing.provider==='CATALOG'&&existing.status==='READY'&&existing.sha256===sha256&&
+        existing.kind==='PHOTO'&&existing.assetId===assetId&&existing.byteSize===byteSize&&!existing.documentaryPhoto)
+      return
+    }
+    assert(!media.some(m=>m.assetId===assetId||m.sha256===sha256),'Conflicting gallery asset')
+    assert(!graph.get(holder.id).suppressedMediaIds?.some(v=>v===id||v===assetId))
+    media.push({id,assetId,kind:'PHOTO',provider:'CATALOG',revision:1,status:'READY',problemIds:[],
+      sha256,byteSize,mimeType:'image/jpeg',attribution:p.guide+' · PDF p. '+page})
+  }
+  assert(Array.isArray(frames)&&frames.length&&frames.length<=64)
+  for(const frame of frames){
+    const {clean,original,page,lines,verification}=frame
+    assert.deepEqual(frame,{clean,original,page,lines,verification})
+    assert(typeof verification==='string'&&verification.trim()&&verification.length<=4000,'Record the visual review')
+    assert(Number.isSafeInteger(page)&&page>0&&clean.sha256!==original.sha256&&!views.has(clean.sha256))
+    views.add(clean.sha256)
+    add(clean,page);add(original,page)
+    const members=new Set(),labels=new Set()
+    assert(Array.isArray(lines)&&lines.length&&lines.length<=128)
+    for(const l of lines){
+      const {climbId,revision,label,points,placement}=l
+      assert.deepEqual(l,{climbId,revision,label,points,...(placement?{placement}:{})})
+      assert(!members.has(climbId)&&label&&!labels.has(label))
+      members.add(climbId);labels.add(label);covered.add(climbId)
+      const c=available(graph.get(climbId))
+      assert(c.parentId===holder.id&&c.climb?.sectorId===sector.id&&c.revision===revision&&c.printedLabel===label&&
+        pub.routes.some(r=>r.climbId===climbId&&r.kind===c.kind),'Stale gallery member')
+      const prepared=c.media.find(m=>m.kind==='PHOTO'&&m.provider==='CATALOG'&&m.status==='READY'&&
+        !m.documentaryPhoto&&m.sha256===backgroundSha256&&m.preparation?.outputSha256===backgroundSha256)
+      const proof=prepared?.preparation
+      assert(proof&&proof.sourceId===p.sourceId&&proof.sourcePages.includes(page)&&
+        c.climb.drawings.some(d=>d.photoId===prepared.id&&d.photoSha256===backgroundSha256)&&
+        c.sources.some(s=>(s.guide??s.title)===p.guide&&s.sourceId===p.sourceId),'Wrong source or tracing')
+      assert(Array.isArray(points)&&points.length>=2&&points.length<=4096&&points.every(point)&&
+        points.some(pt=>pt.x!==points[0].x||pt.y!==points[0].y),'Invalid tracing')
+      if(placement){
+        const {x,y,point:index,via}=placement
+        assert.deepEqual(placement,{x,y,...(index!==undefined?{point:index}:{}),...(via?{via}:{})})
+        assert(fraction(x)&&fraction(y)&&(index===undefined?!via:Number.isInteger(index)&&index>=0&&index<points.length))
+        if(via)assert(Array.isArray(via)&&via.length<=32&&via.every(point))
+      }
+    }
+  }
+  for(const id of pub.expectedClimbIds){
+    const c=graph.get(id)?.record
+    assert(c&&c.climb?.sectorId===sector.id,'Missing source member')
+    if(c.parentId===holder.id)assert(covered.has(id),'Include every local line of the source sheet')
+  }
+  return media
+}
+
 export function revise(graph,p,core,histories=new Map()){
   if(spatialSubject(p.plan.subject))return geographyAmendment(graph,p,core,histories)
   if(p.plan.subject==='webGallery')return webGallery(graph,p,core)
@@ -1231,7 +1310,11 @@ export function revise(graph,p,core,histories=new Map()){
     }else{
       const {field,value}=item
       assert.deepEqual(item,{field,value,finding:a.finding,assessment:item.assessment})
-      if(field==='access'){
+      if(field==='guideGallery'){
+        available(state)
+        assert.equal(a.finding,sha(JSON.stringify(sorted([item.assessment,value]))))
+        patch={media:galleryMedia(graph,p,r,value)}
+      }else if(field==='access'){
         assert(p.plan.subject==='access'&&r.kind==='SECTOR'&&!r.description.trim())
         assert(!r.container?.access?.approachIds?.length)
         for(const {record:t} of graph.values())assert(t.kind!=='APPROACH'||t.stage==='ARCHIVED'||t.sectorId!==r.id)
@@ -1386,7 +1469,7 @@ export function revise(graph,p,core,histories=new Map()){
       // when the source has no presentation. Only an addition to an already
       // automatic gallery may put the marked views first. Never move an old
       // view relative to another one or override an explicit order.
-      const automatic=chosen===undefined&&['formation','markedPanel'].includes(item.field)&&!item.value.remove?.length&&
+      const automatic=chosen===undefined&&['formation','markedPanel','guideGallery'].includes(item.field)&&!item.value.remove?.length&&
         !state.contributions.some(c=>c.fields?.presentation?.mediaOrder?.length)&&
         !state.derivations?.presentation?.mediaOrder?.length&&
         presentation.mediaOrder.length===r.media.length&&

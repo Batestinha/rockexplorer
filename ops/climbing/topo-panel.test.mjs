@@ -88,3 +88,45 @@ for(const [reason,alter] of Object.entries({
   tracing:({graph})=>graph.get('b').record.climb.drawings[0].points[0].x=.55,
   archived:({graph})=>graph.get('b').record.stage='ARCHIVED'
 }))test('refuse '+reason,()=>{const f=fixture();alter(f);assert.throws(f.project)})
+
+function gallery(){
+  const {graph,p,value:panel}=fixture()
+  function input(key){
+    const sha256=hash(key)
+    const assetId=sha256.slice(0,32).replace(/^(........)(....).(...).(...)(............)$/,'$1-$2-5$3-a$4-$5')
+    return {assetId,sha256,crop:hash([key]),receipt:hash([key,1]),width:1600,height:1200,byteSize:100}
+  }
+  const lines=panel.lines.map(({climbId,revision,label})=>({climbId,revision,label,points:[{x:.6,y:.8},{x:.3,y:.2}]}))
+  const frame={clean:input('higher'),original:input('ink'),page:1,verification:'Reviewed both views',lines}
+  const {imageSha256,backgroundSha256,revisionId}=panel.panel
+  const value={sheetId:'sheet',sectorRevision:4,imageSha256,backgroundSha256,revisionId,frames:[frame]}
+  p.plan.subject='geography'
+  graph.get('a').record.sources=[{guide:null,title:p.guide,sourceId:p.sourceId}]
+  function project(){
+    const assessment=hash('decision'),finding=hash([assessment,value])
+    p.plan.actions=[{recordId:'h',revision:4,decision:'correct',finding}]
+    p.edits=[{field:'guideGallery',value,assessment,finding}]
+    return revise(graph,p,{editRecord:(state,{patch})=>({...state,record:{...state.record,...patch,revision:5}})})
+  }
+  return {graph,value,frame,project}
+}
+
+test('signed frame geometry and both assets reach the holder and each member together',()=>{
+  const {graph,value,frame,project}=gallery(),changes=project()
+  assert.deepEqual([...changes.keys()],['h'])
+  const records=new Map([...graph,...changes].map(([id,s])=>[id,s.record]))
+  const layer=id=>media.guideLayers(records.get(id),media.mediaForRecord(records.get(id),records),records,[value])[0]
+  for(const id of ['h','a','b'])assert.deepEqual(layer(id).frames,
+    [{clean:frame.clean.sha256,original:frame.original.sha256,size:[1600,1200],lines:frame.lines}])
+  records.get('b').revision++
+  assert.equal(layer('a').frames,undefined)
+  records.get('b').revision--
+  records.get('h').media.pop()
+  assert.equal(layer('h').frames,undefined)
+})
+for(const [reason,alter] of Object.entries({
+  incomplete:x=>x.frame.lines.pop(),duplicate:x=>x.frame.lines.push(x.frame.lines[0]),
+  stale:x=>x.value.sectorRevision++,source:x=>x.frame.page++,wrongAsset:x=>x.frame.clean.assetId=randomUUID(),
+  outside:x=>x.frame.lines[0].points[0].x=2,changed:x=>x.graph.get('b').record.revision++,
+  label:x=>x.frame.lines[0].label='99',held:x=>x.graph.get('a').reviewHold={}
+}))test('reject invalid gallery '+reason,()=>{const x=gallery();alter(x);assert.throws(x.project)})

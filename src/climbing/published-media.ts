@@ -114,9 +114,13 @@ export function mediaForRecord(record:ClimbingRecord,records:ReadonlyMap<string,
   // its holders that list it, a rock those of its sector that list one of its climbs. Unknown ids are ignored.
   const climbIds=new Set([record.id,...(index.children.get(record.id)??[]).map(child=>child.id)]);
   const holders:ClimbingRecord[]=[];for(let id=record.parentId,depth=0;id&&depth<3;depth++){const holder=records.get(id);if(!holder)break;holders.push(holder);id=holder.parentId;}
+  // A member sees the same authenticated gallery as its formation. These
+  // inputs are private to the presentation until the signed decision resolves.
+  const frames=holders.filter(h=>h.id===record.parentId).flatMap(h=>h.media.filter(m=>
+    m.provider==='CATALOG'&&m.kind==='PHOTO'&&m.id==='guide-frame:'+m.sha256&&m.status==='READY'));
   const drawings=holders.flatMap(holder=>holder.media.filter(m=>m.kind==='GUIDE_DRAWING'&&m.status!=='ARCHIVED'&&m.problemIds.some(id=>climbIds.has(id))));
   const unique=new Map<string,ClimbingRecord['media'][number]>();
-  for(const m of [...owned,...topos,...photos,...drawings]){if(m.kind==='SOURCE_MAP'&&!record.media.includes(m))continue;const old=unique.get(m.id);unique.set(m.id,old&&old!==m?{...m,problemIds:[...new Set([...old.problemIds,...m.problemIds])]}:m);}
+  for(const m of [...owned,...topos,...photos,...drawings,...frames]){if(m.kind==='SOURCE_MAP'&&!record.media.includes(m))continue;const old=unique.get(m.id);unique.set(m.id,old&&old!==m?{...m,problemIds:[...new Set([...old.problemIds,...m.problemIds])]}:m);}
   return publishedMedia([...unique.values()],records);
 }
 
@@ -136,6 +140,14 @@ const panelPoint=z.object({x:fraction,y:fraction}).strict();
 export const GuidePlacement=panelPoint.extend({
   point:pixel.optional(),via:z.array(panelPoint).max(32).optional()
 }).refine(p=>!p.via?.length||p.point!==undefined,'A leader needs a tracing vertex');
+const galleryAsset=z.object({assetId:z.string(),sha256:z.string().regex(/^[a-f0-9]{64}$/u),
+  width:pixel.positive(),height:pixel.positive(),byteSize:pixel.positive()});
+const galleryDecision=z.object({
+  sheetId:z.string(),imageSha256:z.string(),revisionId:z.string(),backgroundSha256:z.string(),
+  frames:z.array(z.object({clean:galleryAsset,original:galleryAsset,lines:z.array(z.object({
+    climbId:z.string(),label:z.string().min(1),revision:pixel,points:z.array(panelPoint).min(2).max(4096),
+    placement:GuidePlacement.optional()})).min(1).max(128)})).min(1).max(64)
+});
 const panelDecision=z.object({
   legacyId:z.string(),sheetId:z.string(),
   panel:z.object({box:z.tuple([pixel,pixel,pixel,pixel]),imageSize:z.tuple([pixel,pixel]),
@@ -166,12 +178,32 @@ export function guideLayers(item:ClimbingRecord,media:ClimbingRecord['media'],re
          old.photoSha256!==p.photoSha256&&photos.has(old.photoSha256)&&old.expectedClimbIds.every(id=>p.expectedClimbIds.includes(id)))
         crops.set(old.imageSha256,old.photoSha256);
     }
+    const holder=item.climb?records.get(item.parentId??''):item;
+    const matches=(a:z.infer<typeof galleryAsset>)=>media.some(v=>v.provider==='CATALOG'&&v.kind==='PHOTO'&&
+      v.status==='READY'&&v.id==='guide-frame:'+a.sha256&&v.sha256===a.sha256&&v.assetId===a.assetId&&
+      v.byteSize===a.byteSize&&!v.documentaryPhoto&&!v.publication);
+    const frames=decisions.flatMap(raw=>{
+      const parsed=galleryDecision.safeParse(raw);if(!parsed.success||!holder)return [];
+      const g=parsed.data;
+      if(g.sheetId!==m.id||g.revisionId!==p.revisionId||g.imageSha256!==p.imageSha256||
+        g.backgroundSha256!==p.photoSha256)return [];
+      const local=p.routes.filter(r=>records.get(r.climbId)?.parentId===holder.id);
+      const all=g.frames.flatMap(frame=>frame.lines);
+      if(!local.length||!local.every(r=>all.some(l=>l.climbId===r.climbId))||
+        !g.frames.every(f=>matches(f.clean)&&matches(f.original)&&f.clean.sha256!==f.original.sha256&&
+          new Set(f.lines.map(l=>l.climbId)).size===f.lines.length&&
+          new Set(f.lines.map(l=>l.label)).size===f.lines.length)||
+        !all.every(l=>records.get(l.climbId)?.parentId===holder.id&&records.get(l.climbId)?.revision===l.revision&&
+          lines.some(v=>v.climbId===l.climbId&&v.label===l.label)&&
+          (l.placement?.point===undefined||l.placement.point<l.points.length)))return [];
+      return g.frames.map(f=>({clean:f.clean.sha256,original:f.original.sha256,
+        size:[f.clean.width,f.clean.height] as [number,number],lines:f.lines}));
+    });
     const reviewed=decisions.flatMap(raw=>{
       const parsed=panelDecision.safeParse(raw);if(!parsed.success)return [];
       const {legacyId,sheetId,panel,lines:order}=parsed.data;
       if(sheetId!==m.id||panel.imageSha256!==p.imageSha256||panel.revisionId!==p.revisionId||
         panel.backgroundSha256!==p.photoSha256||panel.markedSha256!==p.originalSha256||!photos.has(p.originalSha256))return [];
-      const holder=item.climb?records.get(item.parentId??''):item;
       const legacy=holder?.media.find(v=>v.id===legacyId&&v.status==='READY'&&v.provider==='ROCKDEV')?.publication;
       if(!holder||!legacy||legacy.revisionId!==panel.legacyRevision||legacy.photoSha256!==panel.legacySha256||legacy.expectedClimbIds.length!==order.length||
         !legacy.expectedClimbIds.every(id=>order.some(l=>l.climbId===id))||
@@ -181,7 +213,7 @@ export function guideLayers(item:ClimbingRecord,media:ClimbingRecord['media'],re
       return [{box:panel.box,imageSize:panel.imageSize,legacy:panel.legacySha256,order:order.map(l=>l.climbId),
         ...(Object.keys(placements).length?{placements}:{})}];
     });
-    return [{...(reviewed.length?{reviewed}:{}),imageSha256:p.imageSha256,revisionId:p.revisionId,photoSha256:p.photoSha256,lines,
+    return [{...(frames.length?{frames}:{}),...(reviewed.length?{reviewed}:{}),imageSha256:p.imageSha256,revisionId:p.revisionId,photoSha256:p.photoSha256,lines,
       ...(crops.size?{cropSources:Object.fromEntries(crops)}:{})}];
   });
 }

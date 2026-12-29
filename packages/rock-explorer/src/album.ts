@@ -20,7 +20,8 @@ function prepared(m: Media) {
 }
 
 function eligible(m: Media) {
-  if (m.status !== 'READY' || !hash(m.sha256)) return false
+  // A signed gallery's assets are inputs, even after its decision goes stale.
+  if (m.status !== 'READY' || !hash(m.sha256) || m.id.startsWith('guide-frame:')) return false
   const p = m.publication
   if (!p) return m.kind !== 'TOPO'
   return m.kind === 'TOPO' && p.imageSha256 === m.sha256 && p.revisionId === m.revisionId
@@ -91,7 +92,9 @@ export function guideAlbum(item: Item, rows: Item[], failed = new Set<string>())
   const frames: Slide[]=[]
   const seen=new Set<string>()
   function add(m: Slide) {
-    if (!seen.has(m.sha256!)) { frames.push(m); seen.add(m.sha256!) }
+    // Several distinct views can belong to the same signed sheet.
+    const key = m.layer ? JSON.stringify([m.sha256,m.background?.sha256,m.crop]) : m.sha256!
+    if (!seen.has(key)) { frames.push(m); seen.add(key) }
   }
   for (const [id,m] of [...maps].sort(([,a],[,b])=>(a.source?.order??0)-(b.source?.order??0))) {
     const pages=originals.get(id)
@@ -197,7 +200,7 @@ export function fullFrames(item: Item, slides: Slide[], failed: Set<string>) {
   const seen = new Set<string>()
   const result: Slide[] = []
   for (const slide of slides) {
-    const frame = slide.kind === 'PHOTO' && !slide.publication && !slide.documentaryPhoto && !printedPhoto(slide)
+    const frame = slide.kind === 'PHOTO' && !item.details.uploadedPhotos?.some(u=>u.id===slide.id&&u.sha256===slide.sha256) && !slide.publication && !slide.documentaryPhoto && !printedPhoto(slide)
       && sources.map(ref => ref.frames?.[slide.sha256!]).find(Boolean)
     if (!frame || failed.has(frame.raster)) result.push(slide)
     else if (!seen.has(frame.raster)) {
@@ -336,7 +339,8 @@ function standardPhotos(item: Item, failed: Set<string>): Slide[] {
       }
       const photo = source ?? (clean?.preparation?.outcome==='ALREADY_CLEAN' ? clean : undefined)
       if (!photo) continue
-      slides.push({ ...photo, inspect: !printedPhoto(photo) && Boolean(clean || photo.provider === 'CATALOG' || photo.imageView) })
+      const uploaded=item.details.uploadedPhotos?.some(u=>u.id===photo.id&&u.sha256===photo.sha256)
+      slides.push({ ...photo, inspect: !uploaded && !printedPhoto(photo) && Boolean(clean || photo.provider === 'CATALOG' || photo.imageView) })
     }
   }
   // An illustration is temporary only for the climbs it actually depicts.
@@ -360,6 +364,11 @@ function standardPhotos(item: Item, failed: Set<string>): Slide[] {
   const children = item.view?.children?.filter(c => c.kind === 'PROBLEM' || c.kind === 'ROUTE') ?? []
   const complete = children.length > 0 && children.every(c=>covered.has(c.id))
   const visible=slides.filter(m => {
+    // Backgrounds used to arrive as independent RockDev originals. Only an
+    // attested camera upload may appear as a standalone RockDev photo.
+    if(m.kind==='PHOTO'&&m.provider==='ROCKDEV'&&!m.documentaryPhoto&&item.details.uploadedPhotos!==undefined)
+      return item.details.uploadedPhotos.some(u=>u.id===m.id&&u.sha256===m.sha256)
+
     if (redundant.has(m.sha256!) && m.kind==='PHOTO' && !m.documentaryPhoto && !m.publication &&
       !m.beforeCleanup && !printedPhoto(m)) return false
     if (!complete || m.kind !== 'PHOTO' || !prepared(m) || m.documentaryPhoto) return true
@@ -367,7 +376,7 @@ function standardPhotos(item: Item, failed: Set<string>): Slide[] {
     return !(binding?.sha256 === m.sha256 && binding.problemIds?.length && binding.problemIds.every(id=>covered.has(id)))
   })
     .sort((a,b) => priority(a) - priority(b) || rank(a) - rank(b))
-  return guideViews(item,visible)
+  return guideViews(item,visible,failed)
 }
 
 // Scanned photo tables have broad, light gutters and repeated textured cells.
@@ -559,7 +568,7 @@ function boundLayer(item:Item,slide:Slide){
 
 // A reviewed crop and its guide tracings form one viewer entry. Keep the
 // publication untouched so its receipt can always be verified independently.
-function guideViews(item:Item,slides:Slide[]) {
+function guideViews(item:Item,slides:Slide[],failed:Set<string>) {
   if(!item.details.guideLayers?.length)return slides
   const hidden=new Set<string>()
   const views=slides.flatMap((slide):Slide[]=>{
@@ -568,6 +577,28 @@ function guideViews(item:Item,slides:Slide[]) {
     const layer=boundLayer(item,slide)
     if(!layer)return [slide]
     const relevant=new Set([item.id,...(item.view?.children??[]).map(c=>c.id)])
+    // The resident can replace the sheet's local panels as one edition.
+    // Geometry belongs to the reviewed asset, never to the page underneath.
+    if(layer.frames?.length){
+      const lookup=(sha:string)=>item.media.find(m=>m.id==='guide-frame:'+sha&&m.sha256===sha&&
+        hash(sha)&&m.kind==='PHOTO'&&m.provider==='CATALOG'&&m.status==='READY'&&!m.documentaryPhoto&&!m.publication)
+      const frames:Slide[]=[]
+      for(const frame of layer.frames){
+        if(!frame.lines.some(l=>relevant.has(l.climbId)))continue
+        const background=lookup(frame.clean),originalPhoto=lookup(frame.original)
+        if(!background||!originalPhoto||frame.clean===frame.original||failed.has(frame.clean)||failed.has(frame.original)||
+          !frame.size.every(n=>Number.isSafeInteger(n)&&n>0)){frames.length=0;break}
+        const routes=frame.lines.flatMap(l=>pub.routes.filter(r=>r.climbId===l.climbId&&
+          layer.lines.some(v=>v.climbId===l.climbId&&v.label===l.label)))
+        const crop={x:0,y:0,width:1,height:1}
+        const lines=linesFor(frame.lines,routes,crop)
+        if(!lines||lines.length!==frame.lines.length){frames.length=0;break}
+        frames.push({...slide,inspect:false,reviewed:true,background,originalPhoto,
+          attribution:background.attribution,crop,size:frame.size,layer:lines,publication:{...pub,routes}})
+      }
+      if(frames.length&&pub.routes.every(r=>!relevant.has(r.climbId)||
+        frames.some(f=>f.layer!.some(l=>l.climbId===r.climbId))))return frames
+    }
     const signed=(layer.reviewed??[]).filter(p=>p.order.some(id=>relevant.has(id)))
     // A holder can have both signed and catalogue-only faces on the same sheet.
     // Use the signed order for its members and retain independent catalogue panels.

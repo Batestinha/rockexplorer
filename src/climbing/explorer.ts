@@ -186,7 +186,7 @@ export class ClimbingExplorerIndex{
   private counts:ReadonlyMap<string,RecordViewV2['counts']>|undefined;
   private duplicates:ReadonlyMap<string,RecordViewV2['possibleDuplicates']>|undefined;
   private accessByPlace:ReadonlyMap<string,ClimbingRecord[]>|undefined;
-  constructor(entries:readonly ClimbingExplorerEntry[],private readonly aliases:ReadonlyMap<string,string>,readonly revision:string,originalPhotos?:ReadonlyMap<string,string>){
+  constructor(entries:readonly ClimbingExplorerEntry[],private readonly aliases:ReadonlyMap<string,string>,readonly revision:string,private readonly originalPhotos?:ReadonlyMap<string,string>){
     if(entries.length>EXPLORER_RECORD_LIMIT||aliases.size>250000)throw Error('Climbing explorer exceeds its bound');
     const readable=new Set(entries.map(e=>e.record.id));
     entries=entries.map(e=>({...e,record:projectRopedRecord(e.record,readable)}));
@@ -365,6 +365,7 @@ export class ClimbingExplorerIndex{
     // Distance, steepness and safety: one rule for the item, the record view and the access cards (approach-display.ts).
     const derived=approachDerived(r,geometry?.type==='LineString'?lineMetres(geometry.coordinates):null),distance=derived.distanceMetres;
     const resolvedMedia=mediaForRecord(r,this.records);
+    const uploads=resolvedMedia.filter(m=>m.kind==='PHOTO'&&m.provider==='ROCKDEV'&&!m.documentaryPhoto);
     const originalPhotoTopos=resolvedMedia.flatMap(m=>m.provider==='ROCKDEV'&&m.publication?.preparationEvidenceId===null&&
       !m.preparation?[{documentId:m.id,photoId:m.publication.viewId,revisionId:m.publication.revisionId,
         photoSha256:m.publication.photoSha256,imageSha256:m.publication.imageSha256}]:[]);
@@ -456,6 +457,8 @@ export class ClimbingExplorerIndex{
       ...(r.information?{information:r.information}:{}),
       ...(r.climb?{climb:{...r.climb,processing:remainingClimbProcessing(r,resolvedMedia)},nameKnown:Boolean(r.name)}:{}),
       ...(layers.length?{guideLayers:layers}:{}),
+      ...(uploads.length&&this.originalPhotos?{uploadedPhotos:uploads.flatMap(m=>
+        m.sha256&&this.originalPhotos!.get(m.id)===m.sha256?[{id:m.id,sha256:m.sha256}]:[])}:{}),
       ...(originalPhotoTopos.length?{originalPhotoTopos}:{}),
       topoPreparation:r.media.flatMap(m=>m.preparation?[m.preparation]:[]),
       ...(r.container?{container:r.container}:{}),

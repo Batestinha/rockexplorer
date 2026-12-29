@@ -413,3 +413,47 @@ test('a verified developer photo remains whole alongside a guide scan, including
     assert.deepEqual(photos({...rock,details:{originalPhotoTopos:[{...link,...changed}]}}).map(m=>m.id).sort(),[photoId,'render'])
   assert.deepEqual(photos({...rock,media:[camera,drawing,original,{...render,preparation:undefined}]}).map(m=>m.id).sort(),[documentId,'raw'])
 })
+
+test('only an attested upload may stand alone beside a guide topo, even with no drawing',()=>{
+  const legacy={...original,provider:'ROCKDEV',id:'old',sha256:'d'.repeat(64),imageView:{role:'ORIGINAL'}}
+  const camera={...legacy,id:'camera',sha256:'e'.repeat(64)}
+  const input={...item,media:[...item.media,legacy,camera],
+    details:{uploadedPhotos:[{id:camera.id,sha256:camera.sha256},{id:'old',sha256:raw}]}}
+  const result=photos(input)
+  assert.deepEqual(result.map(m=>m.id),['render','camera'])
+  assert.equal(result[1].inspect,false)
+  assert.deepEqual(photos({...input,media:[camera]}).map(m=>m.id),['camera'])
+  assert.deepEqual(photos({...input,details:{uploadedPhotos:[]}}).map(m=>m.id),['render'])
+})
+
+test('one reviewed frame spans neighbouring routes, preserves order, and never leaks an unpaired asset',()=>{
+  const [detail,marked]=['d','e'].map(c=>({...original,id:'guide-frame:'+c.repeat(64),sha256:c.repeat(64)}))
+  const lines=['other','one'].map((climbId,i)=>({climbId,label:String(8-i),points:[{x:.2+i*.2,y:.6},{x:.3,y:.1}]}))
+  const frame={clean:detail.sha256,original:marked.sha256,size:[1600,1200],lines}
+  const layer={revisionId:'r',imageSha256:published,photoSha256:output,lines,frames:[frame]}
+  const input={...item,media:[...item.media,detail,marked],details:{guideLayers:[layer]}}
+  for(const entry of [input,{...input,kind:'BOULDER',id:'holder',view:{children:lines.map(l=>({id:l.climbId}))}}]){
+    const result=photos(entry)
+    assert.equal(result.length,1)
+    assert.deepEqual(result[0].layer,lines)
+    assert.equal(result[0].background.sha256,detail.sha256)
+    assert.equal(pairedOriginal(result[0]).sha256,marked.sha256)
+    assert.deepEqual(result[0].size,[1600,1200])
+    for(const sha of [marked.sha256,detail.sha256]){
+      const fallback=photos(entry,new Set([sha]))
+      assert.deepEqual(fallback.map(m=>m.id),['render'])
+      assert.equal(fallback[0].background.sha256,output)
+    }
+  }
+  assert.deepEqual(photos({...input,details:{}}).map(m=>m.id),['render'])
+})
+
+test('sector gallery retains separate approved views of the same sheet',()=>{
+  const assets=['d','e','f'].map(c=>({...original,id:'guide-frame:'+c.repeat(64),sha256:c.repeat(64)}))
+  const lines=['other','one'].map((climbId,i)=>({climbId,label:String(i+1),points:[{x:.2,y:.6},{x:.3,y:.1}]}))
+  const frames=lines.map((l,i)=>({clean:assets[i].sha256,original:assets[2].sha256,size:[1600,1200],lines:[l]}))
+  const layer={revisionId:'r',imageSha256:published,photoSha256:output,lines,frames}
+  const holder={...item,id:'holder',kind:'BOULDER',view:{children:lines.map(l=>({id:l.climbId}))},
+    media:[...item.media,...assets],details:{guideLayers:[layer]}}
+  assert.deepEqual(guideAlbum(holder,[],new Set()).map(m=>m.background.sha256),frames.map(f=>f.clean))
+})

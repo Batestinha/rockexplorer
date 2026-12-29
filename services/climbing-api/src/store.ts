@@ -536,28 +536,29 @@ export class ClimbingStore{
       if(aliases.length>250000)throw Error('Climbing explorer aliases exceed their bound');
       // An eviction must change the snapshot token even when its last readable
       // record has disappeared. This is an opaque owner epoch, not a count.
-      // Request only native drawing backgrounds the owner can already see.
-      // An unavailable provider leaves originals readable and retries on a later read.
+      // Standalone photos and drawing backgrounds both need a positive upload receipt.
+      // Older guide imports also used the ORIGINAL role, including photos without a drawing.
+      // If the provider is unavailable, retry before trusting any native photo.
       const ids=projected.flatMap(r=>r.media.flatMap(m=>m.provider==='ROCKDEV'&&m.status==='READY'&&
-        m.publication?.preparationEvidenceId===null?[m.publication.viewId]:[]));
+        m.kind==='PHOTO'?[m.id]:[]));
       const originals=ids.length&&this.originalPhotos?await this.originalPhotos(ids).catch(()=>{
         this.retryPhotoOriginsAt=Date.now()+60_000;
         console.warn(JSON.stringify({event:'climbing-photo-origin-unavailable'}));
         return new Map<string,string>();
       }):new Map<string,string>();
       const revision=canonicalHash({sequence,originalPhotos:[...originals],visibilities:[...visibilities].sort(),includeArchived,
-        panels:'signed-v1',projection:'source-attribution-v1',access:'getting-there-v1',browse:'finding-a-place-v1',names:recordViewNameProjection()});
+        panels:'signed-gallery-v2',projection:'source-attribution-v1',access:'getting-there-v1',browse:'finding-a-place-v1',names:recordViewNameProjection()});
       // The service's immutable AMEND and its matching owner change are the
       // receipt. Never promote provider or client-supplied presentation JSON.
       const holders=projected.filter(r=>['BOULDER','CLIFF'].includes(r.kind)&&
-        r.media.some(m=>m.publication?.preparationEvidenceId===null)).map(r=>r.id);
+        r.media.some(m=>m.publication?.preparationEvidenceId===null||m.id.startsWith('guide-frame:'))).map(r=>r.id);
       const panels=new Map<string,unknown[]>();
       if(holders.length){
         const decisions=await client.query(`WITH recent AS (
           SELECT changes.* FROM unnest($1::text[]) ids(id) CROSS JOIN LATERAL
           (SELECT record_id,revision,mutation_id,decision_id,actor,operation FROM climbing.changes
            WHERE record_id=ids.id ORDER BY revision DESC LIMIT 128) changes
-        ) SELECT DISTINCT ON(c.record_id,m.request#>>'{p,edits,0,value,legacyId}')
+        ) SELECT DISTINCT ON(c.record_id,m.request#>>'{p,edits,0,field}',coalesce(m.request#>>'{p,edits,0,value,legacyId}',m.request#>>'{p,edits,0,value,sheetId}'))
           c.record_id,m.request#>'{p,edits,0,value}' decision
           FROM recent c CROSS JOIN LATERAL (
             SELECT request,request_sha256 FROM climbing.mutations
@@ -567,10 +568,10 @@ export class ClimbingStore{
           AND m.request#>>'{grant,id}'=c.decision_id AND m.request#>>'{grant,manifest}'=m.request_sha256
           AND m.request#>>'{grant,operation}'='AMEND' AND m.request#>>'{grant,kind}'='SERVICE'
           AND m.request#>>'{p,contract}'='rockingest.guide-revision.v1'
-          AND m.request#>>'{p,plan,subject}'='topoRevision'
           AND m.request#>>'{p,plan,actions,0,recordId}'=c.record_id
-          AND m.request#>>'{p,edits,0,field}'='topoPanel'
-          ORDER BY c.record_id,m.request#>>'{p,edits,0,value,legacyId}',c.revision DESC`,[holders]);
+          AND (m.request#>>'{p,plan,subject}',m.request#>>'{p,edits,0,field}') IN
+            (('topoRevision','topoPanel'),('geography','guideGallery'))
+          ORDER BY c.record_id,m.request#>>'{p,edits,0,field}',coalesce(m.request#>>'{p,edits,0,value,legacyId}',m.request#>>'{p,edits,0,value,sheetId}'),c.revision DESC`,[holders]);
         for(const row of decisions.rows)panels.set(row.record_id,[...panels.get(row.record_id)??[],row.decision]);
       }
       return new ClimbingExplorerIndex(projected.map((record,i)=>({record,routeHistory:rows[i]!.route_history??undefined,topoPanels:panels.get(record.id)??[],updatedAt:new Date(rows[i]!.updated_at).toISOString(),

@@ -40,7 +40,7 @@ export function groupOriginal(item:Item,slides:Slide[]):Slide[] {
   if(item.kind!=='BOULDER'||slides.length!==2)return slides
   const guide=slides.find(m=>printedPhoto(m)&&printedMembers(item,m).length)
   const original=slides.find(m=>m.kind==='PHOTO'&&m.imageView?.role==='ORIGINAL'&&!m.documentaryPhoto&&!m.publication)
-  if(!guide||!original)return slides
+  if(!guide||!original||item.details.uploadedPhotos?.some(u=>u.id===original.id&&u.sha256===original.sha256))return slides
   const ids=printedMembers(item,guide)
   const linked=depicted(item,original)
   if(!linked.length && original.preparation?.outcome!=='ALREADY_CLEAN')return slides

@@ -1,0 +1,59 @@
+--- a/authorize.py
++++ b/authorize.py
+@@ -115,6 +115,25 @@
+             check(len(matches)==1,'Expected one matching source subject')
+             if matches[0].get('kind')=='web' or packet['original'] in web:
+                 check(packet['original'] in web and matches[0].get('url')==web[packet['original']]['url'],'Wrong original capture for this route')
++        if e.get('field')=='guideGallery':
++            check((root/'authorized').read_text().splitlines()==[chapter] and chapter not in read(root/'library.json')['web'],'Use one authorized PDF')
++            assets=read(Path('assets.json'))
++            v=e['value']
++            docs={m['preparation']['sourceDocumentId'] for frame in v['frames'] for line in frame['lines']
++                  for m in chart[line['climbId']]['state']['record']['media']
++                  if m.get('sha256')==v['backgroundSha256'] and (m.get('preparation') or {}).get('sourceId')==packet['sourceId']}
++            check(len(docs)==1,'Expected one source document')
++            doc,=docs
++            check(query("SELECT json_agg(DISTINCT payload->>'sourceSha256') FROM climbing.climb_deliveries WHERE source_id="+
++                        literal(packet['sourceId'])+" AND payload->>'sourceDocumentId'="+literal(doc))==[chapter],
++                  'No owner delivery linking this document to the authorized PDF')
++            for frame in v['frames']:
++                for name in ('clean','original'):
++                    crop=frame[name]['crop']
++                    asset=assets.get(crop)
++                    check(asset and 'web' not in asset and asset['mimeType']=='image/jpeg' and
++                          all(frame[name][key]==asset[key] for key in ('assetId','receipt','sha256','byteSize','width','height')),
++                          'Missing or changed staged guide asset')
+         if e.get('citation'):
+             c=e['citation']
+             check(chart[c['id']]['state']['record']['revision']==c['revision'],'stale citation')
+@@ -249,6 +268,12 @@
+         for edit in p['edits']:
+             if edit['value']['mode']!='refresh':
+                 ids.update(str(uuid.UUID(edit['value'][k]['id'])) for k in ('from','to'))
++    if p['edits'][0].get('field')=='guideGallery':
++        check(len(p['edits'])==1,'Use one guide gallery at a time')
++        v=p['edits'][0]['value']
++        owners=review_graph(ids)
++        sheet,=[m for row in owners for m in row['state']['record']['media'] if m['id']==v['sheetId'] and m.get('publication')]
++        ids.update(sheet['publication']['expectedClimbIds'])
+     check(len(ids)<=14000,'snapshot too large')
+     ids.update(panel['witness']['id'] for e in p['edits'] if e.get('field')=='formation'
+                for panel in e['value']['panels'] if panel.get('witness'))
+@@ -290,6 +315,7 @@
+ def renew(original, n):
+     check(0<=n<=3, 'attempts exhausted')
+     if not n:return original
++    check(original['edits'][0].get('field')!='guideGallery','Use receipt lookup and a fresh reviewed request')
+     check(original['plan']['subject'] not in ('hierarchy','editorialReview','placeAccess','topoRevision','routeHistory','webGallery','walkingNetwork','cartography'),'Use receipt lookup and a fresh reviewed request')
+     return dict(original,**{k:str(uuid.uuid5(uuid.UUID(original[k]),str(n))) for k in ('scope','request')})
+
+--- a/ops/project.mjs
++++ b/ops/project.mjs
+@@ -42,6 +42,7 @@
+       ...(p.plan.subject==='webGallery'?{webGallery:{asset:p.edits[0].value.asset,
+         photo:next.record.media.find(m=>m.assetId===p.edits[0].value.asset.assetId),members:p.edits[0].value.members}}:{}),
+       ...(p.plan.subject==='routeHistory'?{routeHistory:next.routeHistory}:{}),
++      ...(p.edits[i].field==='guideGallery'?{guideGallery:p.edits[i].value}:{}),
+       ...(p.plan.subject==='topoRevision'?{topoPanel:p.edits[0].value}:{}),valid:true,photos:next.record.media.length,revision:next.record.revision,
+       ...(p.edits[i].field==='formation'&&next.record.kind==='CLIFF'?{cliffPlates:
+         next.record.media.slice(0,p.edits[i].value.panels.length).map((m,index)=>({

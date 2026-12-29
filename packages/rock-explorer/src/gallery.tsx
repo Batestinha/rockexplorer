@@ -74,6 +74,10 @@ function useAlbum(item: Item, rows?: Item[], preview?: Context['originalPreview'
       }:undefined}
       onError={()=>{
         if(query){setUnavailable(current=>new Set(current).add(hash));return}
+        if(layer && image.background?.id.startsWith('guide-frame:')){
+          setFailed(current=>new Set(current).add(src))
+          return
+        }
         const original=image.originalPhoto?.sha256
         if(original && !raster)setUnloaded(current=>new Map(current).set(hash,original))
         else setFailed(current=>new Set(current).add(raster ?? hash))
@@ -217,7 +221,7 @@ export function Gallery({ctx,item,rows=[],panels,overview,guide,childrenHere}:Ga
       <Button onClick={()=>{setBroken(undefined);retry()}}>{t('Retry','Repetir')}</Button>
     </div>}
     {(stack?media:media.slice(index,index+1)).map(current=>
-      <Photo key={stack?JSON.stringify([current.id,current.sha256,current.crop]):section} {...{ctx,item,rows,guide,album,current,index,stack,setPosition,siblings,count:media.length}}/>)}
+      <Photo key={stack?JSON.stringify([current.id,current.sha256,current.background?.sha256,current.crop]):section} {...{ctx,item,rows,guide,album,current,index,stack,setPosition,siblings,count:media.length}}/>)}
     {unmatched}
   </>
 }
@@ -244,7 +248,7 @@ function Photo({ctx,item,rows,guide,album,current,index,stack,setPosition,siblin
     : replacement ?? current
   const [focused,setFocused]=useState<string>()
   const pair=(!selected.crop||selected.size)&&!failed.has(selected.originalPhoto?.sha256??'') ? pairedOriginal(selected) : undefined
-  const key=item.id+'/'+selected.sha256+'/'+JSON.stringify(selected.crop)
+  const key=JSON.stringify([item.id,selected.sha256,selected.background?.sha256,selected.crop])
   const original=!!pair && raw===key
   const picture=original?pair:selected
   const image=original&&!selected.layer?picture:selected

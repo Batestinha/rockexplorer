@@ -407,6 +407,9 @@ it('publishes the authenticated original only with its current native drawing, i
     new ClimbingExplorerIndex([{...host,media},problem,route].map(record=>({record,updatedAt:'2026-11-17T00:00:00Z'})),new Map(),'1',originals)
   const proof=new Map([[camera.id,camera.sha256]])
   const live=index(proof)
+  const copy={...camera,id:'old-guide',assetId:'old-guide',sha256:guide.sha256,imageView:{...camera.imageView,id:'old-guide',originalSha256:guide.sha256}}
+  expect(index(proof,[camera,copy]).item('host')!.details.uploadedPhotos).toEqual([{id:camera.id,sha256:camera.sha256}])
+  expect(index(new Map(),[copy]).item('host')!.details.uploadedPhotos).toEqual([])
   for(const id of ['host','problem','route']){
     const entry=live.item(id)!
     expect(entry.media.some(m=>m.id===camera.id)).toBe(true)
