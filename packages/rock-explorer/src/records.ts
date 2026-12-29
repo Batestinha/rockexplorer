@@ -62,7 +62,7 @@ export type OriginalFrame = {raster:string;title:string}
 export type GuideLine={climbId:string; label:string; points:PointOnPhoto[]}
 type PointOnPhoto={x:number;y:number}
 interface Facts {
-  guideLayers?: Array<{imageSha256:string;revisionId:string;photoSha256:string;lines:GuideLine[];cropSources?:Record<string,string>}>
+  guideLayers?: Array<{imageSha256:string;revisionId:string;photoSha256:string;lines:GuideLine[];reviewed?:{box:number[];imageSize:number[];legacy:string;order:string[]}[];cropSources?:Record<string,string>}>
   guidePanels?: Array<{imageSha256:string;box:number[];imageSize:number[];links:{id:string;number:number}[];duplicates?:string[]}>
   disciplineMix?: unknown
   originals?: Array<{book:string;page:number;title:string;raster?:string;section?:string;panels?:string[];duplicates?:string[];frames?:Record<string,OriginalFrame>}>

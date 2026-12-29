@@ -653,7 +653,101 @@ function placeAccess(graph,p,core,histories){
   return changed
 }
 
+// A correction is a new presentation in the signed mutation journal. Never
+// rewrite a provider snapshot, its renderer ordinals, or a human media patch.
+export function inspectTopo(graph,p,id,revision,legacyId,sheetId,mediaCore){
+  const one=(list,what)=>{assert.equal(list.length,1,'Missing or ambiguous '+what);return list[0]}
+  const current=id=>{
+    const state=graph.get(id),r=available(state)
+    assert(r.id===id&&r.sources.some(s=>s.sourceId===p.sourceId&&s.guide===p.guide),'Wrong guide source')
+    return r
+  }
+  const holder=current(id),sector=current(p.plan.sectorId)
+  assert(holder.revision===revision&&holder.parentId===sector.id&&sector.kind==='SECTOR'&&
+    ['BOULDER','CLIFF'].includes(holder.kind),'Stale or misplaced holder')
+  const ready=(r,provider,kind)=>r.media.filter(m=>m.provider===provider&&m.kind===kind&&m.status==='READY'&&!m.documentaryPhoto&&(!m.visibility||m.visibility==='PUBLIC'))
+  const topo=(r,id)=>{
+    const m=one(ready(r,'ROCKDEV','TOPO').filter(m=>m.id===id),'publication')
+    assert(m.publication&&m.versionId===m.publication.revisionId&&m.sha256===m.publication.imageSha256,'Stale publication')
+    return m
+  }
+  const old=topo(holder,legacyId),legacy=old.publication
+  const background=one(ready(holder,'ROCKDEV','PHOTO').filter(m=>m.id===legacy.viewId&&m.sha256===legacy.photoSha256),'legacy background')
+  const sheet=topo(sector,sheetId),pub=sheet.publication
+  assert(legacy.preparationEvidenceId===null&&legacy.photoSha256===legacy.originalSha256&&
+    legacy.photoSha256!==pub.photoSha256,'Expected a legacy unprepared view')
+  const expected=legacy.expectedClimbIds
+  assert(expected.length>0&&expected.length<=128&&new Set(expected).size===expected.length)
+  for(const key of pub.expectedClimbIds){
+    const c=available(graph.get(key))
+    assert(c.climb?.sectorId===sector.id,'Sheet crosses sector scope')
+  }
+  const records=new Map([...graph].map(([key,state])=>[key,state.record]))
+  const approved=one(mediaCore.publishedMedia([sheet],records),'approved guide sheet')
+  const proof=approved.preparation
+  assert(proof.outcome==='CLEANED'&&proof.sourceId===p.sourceId&&proof.originalSha256!==proof.outputSha256,
+    'Unverified source cleanup')
+  const asset=m=>({id:m.id,assetId:m.assetId,revision:m.revision,sha256:m.sha256,byteSize:m.byteSize})
+  const paths=expected.map(climbId=>{
+    const r=current(climbId)
+    assert(r.parentId===id&&r.climb?.sectorId===sector.id&&pub.routes.some(x=>x.climbId===climbId&&x.kind===r.kind)&&
+      legacy.routes.some(x=>x.climbId===climbId&&x.kind===r.kind),'Wrong panel membership')
+    const photos=ready(r,'CATALOG','PHOTO')
+    const clean=one(photos.filter(m=>m.sha256===proof.outputSha256),'clean photo')
+    assert.deepEqual(clean.preparation,proof,'Cleanup evidence changed')
+    const marked=one(photos.filter(m=>m.sha256===proof.originalSha256&&m.imageView?.role==='ORIGINAL'),'marked photo')
+    assert(clean.imageView?.originalSha256===marked.sha256,'Unrelated source images')
+    const drawing=one(r.climb.drawings.filter(d=>d.photoSha256===clean.sha256),'guide tracing')
+    assert(drawing.photoId===clean.id&&drawing.points.length>=2,'Unbound coordinates')
+    return {climbId,revision:r.revision,printedLabel:r.printedLabel,marked:asset(marked),clean:asset(clean),
+      pathSha256:sha(JSON.stringify(sorted(drawing.points))),points:drawing.points}
+  })
+  // The preparation names the source document, while the grant names
+  // its file digest. Require their joint witness on a live guide claim.
+  const witnesses=paths.flatMap(({climbId})=>graph.get(climbId).contributions
+    .filter(c=>!c.withdrawn&&c.fields.sources?.some(s=>s.sourceId===p.sourceId))
+    .flatMap(c=>c.fields.climb?.omissions??[]))
+    .filter(o=>o.sourceDocumentId===proof.sourceDocumentId)
+  assert(witnesses.length&&witnesses.every(o=>o.sourceSha256===p.original),'Missing or conflicting document digest witness')
+  const evidence={sectorRevision:sector.revision,legacy:asset(old),background:asset(background),render:legacy,
+    sheet:asset(sheet),publication:approved.publication,proof,paths}
+  return {...evidence,basis:sha(JSON.stringify(sorted(evidence)))}
+}
+
+function topoRevision(graph,p,mediaCore){
+  assert(p.operation==='AMEND'&&p.edits.length===1,'One panel per transaction')
+  const [a]=p.plan.actions,[e]=p.edits,{assessment,value}=e
+  assert.deepEqual(e,{assessment,value,field:'topoPanel',finding:a.finding})
+  assert(a.decision==='correct'&&hex(assessment)&&a.finding===sha(JSON.stringify(sorted([assessment,value]))),'Unsigned panel assessment')
+  const {legacyId,sheetId,basis,panel,lines}=value
+  assert.deepEqual(value,{legacyId,sheetId,basis,panel,lines})
+  const {recordId:id,revision}=a
+  const view=inspectTopo(graph,p,id,revision,legacyId,sheetId,mediaCore)
+  assert.equal(view.basis,basis,'Inspect the current topo again')
+  const {receipt,box,imageSize,imageSha256,backgroundSha256,markedSha256,legacySha256,revisionId}=panel
+  assert.deepEqual(panel,{receipt,box,imageSize,imageSha256:view.sheet.sha256,backgroundSha256:view.proof.outputSha256,
+    markedSha256:view.proof.originalSha256,legacyRevision:view.render.revisionId,legacySha256:view.background.sha256,revisionId:view.publication.revisionId})
+  const [x,y,right,bottom]=box,[w,h]=imageSize
+  assert(hex(receipt)&&box.length===4&&imageSize.length===2&&[...box,...imageSize].every(Number.isSafeInteger)&&
+    x>=0&&y>=0&&x<right&&right<=w&&y<bottom&&bottom<=h,'Invalid reviewed bounds')
+  assert(Array.isArray(lines)&&lines.length===view.paths.length&&new Set(lines.map(l=>l.climbId)).size===lines.length&&
+    new Set(lines.map(l=>l.label)).size===lines.length,'Expected an exact ordered permutation')
+  const records=new Map([...graph].map(([key,s])=>[key,s.record]))
+  const holder=records.get(id)
+  const layers=mediaCore.guideLayers(holder,mediaCore.mediaForRecord(holder,records),records)
+  const layer=layers.find(l=>l.imageSha256===imageSha256&&l.revisionId===revisionId)
+  for(const l of lines){
+    const path=view.paths.find(v=>v.climbId===l.climbId)
+    assert(path&&layer?.lines.some(row=>row.climbId===l.climbId&&row.label===l.label),'Unverified label or path')
+    assert.deepEqual(l,{climbId:path.climbId,revision:path.revision,label:path.printedLabel,pathSha256:path.pathSha256},
+      'Mismatched climb, revision, printed label or tracing')
+    assert(path.points.every(pt=>pt.x*w>=x&&pt.x*w<=right&&pt.y*h>=y&&pt.y*h<=bottom),'Tracing leaves crop')
+  }
+  return new Map([[id,{...graph.get(id),record:{...holder,revision:revision+1}}]])
+}
+
 export function revise(graph,p,core,histories=new Map()){
+  if(p.plan.subject==='topoRevision')return topoRevision(graph,p,core)
   if(p.plan.subject==='placeAccess')return placeAccess(graph,p,core,histories)
   if(p.plan.subject==='editorialReview')return resolveReviews(graph,p,core,histories)
   if(p.plan.subject==='hierarchy')return hierarchy(graph,p,core,histories)
@@ -911,7 +1005,8 @@ async function run(){
     }
     const reviewing=p.plan.subject==='editorialReview'
     const evidence=reviewing?evidenceMap((await query(reviewSQL,[ids])).rows):histories
-    const changes=revise(graph,p,core,evidence)
+    const model=p.plan.subject==='topoRevision'?await import('../dist/climbing/published-media.js'):core
+    const changes=revise(graph,p,model,evidence)
     const accepted=[]
     if(reviewing)for(const [id,next] of changes){
       assert.deepEqual(await store.normalizeAliases(client,next),next,'Alias resolution changed')

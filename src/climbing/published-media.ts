@@ -1,3 +1,4 @@
+import {z} from 'zod';
 import {TopoPresentationSchema} from '../model.js';
 import type {ClimbingRecord} from './model.js';
 import {TopoPublicationV2Schema} from './topo-publication.js';
@@ -100,7 +101,14 @@ export function remainingClimbProcessing(record:ClimbingRecord,media:ClimbingRec
 // Keep publication ordinals immutable. A display layer is tied to both
 // the accepted revision and its prepared pixels. A crop can reuse a guide
 // number from another rock on the same sheet.
-export function guideLayers(item:ClimbingRecord,media:ClimbingRecord['media'],records:ReadonlyMap<string,ClimbingRecord>){
+const pixel=z.number().int().nonnegative();
+const panelDecision=z.object({
+  legacyId:z.string(),sheetId:z.string(),
+  panel:z.object({box:z.tuple([pixel,pixel,pixel,pixel]),imageSize:z.tuple([pixel,pixel]),
+    imageSha256:z.string(),revisionId:z.string(),backgroundSha256:z.string(),markedSha256:z.string(),legacyRevision:z.string(),legacySha256:z.string()}),
+  lines:z.array(z.object({climbId:z.string(),revision:pixel,label:z.string().min(1)})).min(1).max(128)
+});
+export function guideLayers(item:ClimbingRecord,media:ClimbingRecord['media'],records:ReadonlyMap<string,ClimbingRecord>,decisions:unknown[]=[]){
   const index=publicationIndex(records);
   const photos=new Set(media.filter(m=>m.kind==='PHOTO'&&m.status==='READY'&&!m.documentaryPhoto).map(m=>m.sha256));
   return media.flatMap(m=>{
@@ -124,7 +132,20 @@ export function guideLayers(item:ClimbingRecord,media:ClimbingRecord['media'],re
          old.photoSha256!==p.photoSha256&&photos.has(old.photoSha256)&&old.expectedClimbIds.every(id=>p.expectedClimbIds.includes(id)))
         crops.set(old.imageSha256,old.photoSha256);
     }
-    return [{imageSha256:p.imageSha256,revisionId:p.revisionId,photoSha256:p.photoSha256,lines,
+    const reviewed=decisions.flatMap(raw=>{
+      const parsed=panelDecision.safeParse(raw);if(!parsed.success)return [];
+      const {legacyId,sheetId,panel,lines:order}=parsed.data;
+      if(sheetId!==m.id||panel.imageSha256!==p.imageSha256||panel.revisionId!==p.revisionId||
+        panel.backgroundSha256!==p.photoSha256||panel.markedSha256!==p.originalSha256||!photos.has(p.originalSha256))return [];
+      const holder=item.climb?records.get(item.parentId??''):item;
+      const legacy=holder?.media.find(v=>v.id===legacyId&&v.status==='READY'&&v.provider==='ROCKDEV')?.publication;
+      if(!holder||!legacy||legacy.revisionId!==panel.legacyRevision||legacy.photoSha256!==panel.legacySha256||legacy.expectedClimbIds.length!==order.length||
+        !legacy.expectedClimbIds.every(id=>order.some(l=>l.climbId===id))||
+        !order.every(l=>records.get(l.climbId)?.revision===l.revision&&records.get(l.climbId)?.parentId===holder.id&&
+          lines.some(v=>v.climbId===l.climbId&&v.label===l.label)))return [];
+      return [{box:panel.box,imageSize:panel.imageSize,legacy:panel.legacySha256,order:order.map(l=>l.climbId)}];
+    });
+    return [{...(reviewed.length?{reviewed}:{}),imageSha256:p.imageSha256,revisionId:p.revisionId,photoSha256:p.photoSha256,lines,
       ...(crops.size?{cropSources:Object.fromEntries(crops)}:{})}];
   });
 }

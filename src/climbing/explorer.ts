@@ -98,7 +98,7 @@ export const ClimbingExplorerExportPageSchema=z.object({schemaVersion:z.literal(
   offset:z.number().int().nonnegative(),total:z.number().int().nonnegative(),next:z.number().int().nonnegative().nullable()}).strict();
 export const ClimbingExplorerResolutionSchema=z.object({revision:z.string(),items:z.array(z.object({
   id:RecordIdSchema,record:ClimbingExplorerItemSchema.nullable()}).strict()).max(40)}).strict();
-export type ClimbingExplorerEntry={record:ClimbingRecord;updatedAt:string;createdByHuman?:boolean;humanEdited?:boolean;sourceReferences?:ClimbingRecord['sources']};
+export type ClimbingExplorerEntry={topoPanels?:unknown[];record:ClimbingRecord;updatedAt:string;createdByHuman?:boolean;humanEdited?:boolean;sourceReferences?:ClimbingRecord['sources']};
 export class ClimbingExplorerBoundError extends Error{}
 
 /** Saved application projections carried producer-local references. New owner
@@ -359,7 +359,7 @@ export class ClimbingExplorerIndex{
     // Distance, steepness and safety: one rule for the item, the record view and the access cards (approach-display.ts).
     const derived=approachDerived(r,geometry?.type==='LineString'?lineMetres(geometry.coordinates):null),distance=derived.distanceMetres;
     const resolvedMedia=mediaForRecord(r,this.records);
-    const layers=guideLayers(r,resolvedMedia,this.records);
+    const layers=guideLayers(r,resolvedMedia,this.records,this.entries.get(r.climb?r.parentId??'':r.id)?.topoPanels);
     const topo=resolvedMedia.flatMap(media=>media.publication?media.presentation?.routes.filter(route=>route.problemId===r.id).map(route=>({media,route}))??[]:[])[0];
     if(!this.duplicates){const duplicates=new Map<string,RecordViewV2['possibleDuplicates']>();
       for(const match of identityMatches([...this.records.values()]))for(const [id,other] of [[match.leftId,match.rightId],[match.rightId,match.leftId]] as const){

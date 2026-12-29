@@ -530,8 +530,31 @@ export class ClimbingStore{
       // An eviction must change the snapshot token even when its last readable
       // record has disappeared. This is an opaque owner epoch, not a count.
       const revision=canonicalHash({sequence,visibilities:[...visibilities].sort(),includeArchived,
-        projection:'source-attribution-v1',access:'getting-there-v1',browse:'finding-a-place-v1',names:recordViewNameProjection()});
-      return new ClimbingExplorerIndex(projected.map((record,i)=>({record,updatedAt:new Date(rows[i]!.updated_at).toISOString(),
+        panels:'signed-v1',projection:'source-attribution-v1',access:'getting-there-v1',browse:'finding-a-place-v1',names:recordViewNameProjection()});
+      // The service's immutable AMEND and its matching owner change are the
+      // receipt. Never promote provider or client-supplied presentation JSON.
+      const holders=projected.filter(r=>['BOULDER','CLIFF'].includes(r.kind)&&
+        r.media.some(m=>m.publication?.preparationEvidenceId===null)).map(r=>r.id);
+      const panels=new Map<string,unknown[]>();
+      if(holders.length){
+        const decisions=await client.query(`WITH recent AS (
+          SELECT changes.* FROM unnest($1::text[]) ids(id) CROSS JOIN LATERAL
+          (SELECT record_id,revision,mutation_id,decision_id,actor,operation FROM climbing.changes
+           WHERE record_id=ids.id ORDER BY revision DESC LIMIT 128) changes
+        ) SELECT DISTINCT ON(c.record_id,m.request#>>'{p,edits,0,value,legacyId}')
+          c.record_id,m.request#>'{p,edits,0,value}' decision
+          FROM recent c JOIN climbing.mutations m ON m.actor=c.actor AND m.mutation_id=c.mutation_id
+          WHERE c.actor='service:rockingest' AND c.operation='EDIT'
+          AND m.request#>>'{grant,id}'=c.decision_id AND m.request#>>'{grant,manifest}'=m.request_sha256
+          AND m.request#>>'{grant,operation}'='AMEND' AND m.request#>>'{grant,kind}'='SERVICE'
+          AND m.request#>>'{p,contract}'='rockingest.guide-revision.v1'
+          AND m.request#>>'{p,plan,subject}'='topoRevision'
+          AND m.request#>>'{p,plan,actions,0,recordId}'=c.record_id
+          AND m.request#>>'{p,edits,0,field}'='topoPanel'
+          ORDER BY c.record_id,m.request#>>'{p,edits,0,value,legacyId}',c.revision DESC`,[holders]);
+        for(const row of decisions.rows)panels.set(row.record_id,[...panels.get(row.record_id)??[],row.decision]);
+      }
+      return new ClimbingExplorerIndex(projected.map((record,i)=>({record,topoPanels:panels.get(record.id)??[],updatedAt:new Date(rows[i]!.updated_at).toISOString(),
         createdByHuman:rows[i]!.created_by_human,humanEdited:rows[i]!.human_edited,
         // Withdrawal stops a claim from supplying facts; it does not erase a
         // retained record's guidebook origin or the editor's contribution.

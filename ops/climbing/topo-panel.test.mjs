@@ -1,0 +1,76 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {createHash,randomUUID} from 'node:crypto'
+import * as media from '../../dist/climbing/published-media.js'
+import {inspectTopo,revise} from './guide-revision.mjs'
+
+const sorted=v=>Array.isArray(v)?v.map(sorted):v&&typeof v==='object'?
+  Object.fromEntries(Object.keys(v).sort().map(k=>[k,sorted(v[k])])):v
+const hash=v=>createHash('sha256').update(JSON.stringify(sorted(v))).digest('hex')
+
+function fixture(){
+  const sourceId=randomUUID(),sourceDocumentId=randomUUID(),guide='Fixture',original=hash('file')
+  const proof={schemaVersion:1,owner:'ROCKINGEST',recipe:'topo-cleanup-v1',sourceId,sourceDocumentId,
+    originalSha256:hash('printed'),outputSha256:hash('clean'),sourcePages:[1],cleanupId:randomUUID(),
+    verificationId:randomUUID(),outcome:'CLEANED',reason:'fixture',lineMatchingSha256:hash('match')}
+  const asset=(id,sha256,provider='ROCKDEV',kind='PHOTO')=>({id,assetId:id,revision:1,sha256,provider,
+    kind,status:'READY',byteSize:100,problemIds:[]})
+  const ids=['a','b']
+  function topo(id,viewId,photoSha256){
+    const sha=hash(id)
+    return {...asset(id,sha,'ROCKDEV','TOPO'),versionId:id,publication:{contract:'rocksuite.topo-publication.v2',
+      renderer:'rocksuite.topo-renderer.v2',viewId,revisionId:id,imageSha256:sha,photoSha256,originalSha256:photoSha256,
+      preparationEvidenceId:null,verificationEvidenceId:id,expectedClimbIds:ids,routes:ids.map((climbId,i)=>({
+        climbId,kind:'PROBLEM',number:i+1,color:'#aa0000',start:[i+1,60],inkPixels:15,labelDrawn:true}))}}
+  }
+  const sources=[{guide,sourceId}]
+  const record=(id,kind,parentId,media)=>({id,kind,parentId,media,stage:'ESTABLISHED',revision:4,visibility:'PUBLIC',sources})
+  const records=[record('s','SECTOR',null,[topo('sheet','input',proof.outputSha256)]),
+    record('h','BOULDER','s',[asset('old',hash('old')),topo('legacy','old',hash('old'))]),
+    ...ids.map((id,i)=>({...record(id,'PROBLEM','h',[
+      {...asset('clean',proof.outputSha256,'CATALOG'),preparation:proof,imageView:{role:'CLEANED',originalSha256:proof.originalSha256}},
+      {...asset('marked',proof.originalSha256,'CATALOG'),imageView:{role:'ORIGINAL',originalSha256:proof.originalSha256}}]),
+      printedLabel:String(i+5),name:id,climb:{sectorId:'s',rockId:'h',omissions:[{sourceDocumentId,sourceSha256:original}],
+        drawings:[{photoId:'clean',photoSha256:proof.outputSha256,points:[{x:.3+i*.2,y:.8},{x:.3+i*.2,y:.6}]}]}}))]
+  const graph=new Map(records.map(record=>[record.id,{record,corrections:{description:'retained'},contributions:[{fields:record}]}]))
+  const p={operation:'AMEND',sourceId,guide,original,plan:{sectorId:'s',subject:'topoRevision'}}
+  const view=inspectTopo(graph,p,'h',4,'legacy','sheet',media)
+  const value={basis:view.basis,legacyId:'legacy',sheetId:'sheet',
+    panel:{receipt:hash('crop'),box:[10,50,90,90],imageSize:[100,100],imageSha256:hash('sheet'),legacyRevision:'legacy',
+      backgroundSha256:proof.outputSha256,markedSha256:proof.originalSha256,legacySha256:hash('old'),revisionId:'sheet'},
+    lines:view.paths.map(({climbId,revision,printedLabel:label,pathSha256})=>({climbId,revision,label,pathSha256})).reverse()}
+  function project(){
+    const assessment=hash('decision'),finding=hash([assessment,value])
+    p.plan.actions=[{recordId:'h',revision:4,decision:'correct',finding}]
+    p.edits=[{field:'topoPanel',value,assessment,finding}]
+    return revise(graph,p,media)
+  }
+  return {graph,p,value,project}
+}
+
+test('one revision, immutable originals, independent presentation order and current paths',()=>{
+  const {graph,value,project}=fixture(),before=structuredClone(graph),changes=project()
+  assert.deepEqual(graph,before)
+  assert.deepEqual([...changes.keys()],['h'])
+  before.get('h').record.revision++
+  assert.deepEqual(changes.get('h'),before.get('h'))
+  const records=new Map([...graph].map(([id,s])=>[id,s.record]))
+  const layer=id=>media.guideLayers(records.get(id),media.mediaForRecord(records.get(id),records),records,[value])[0]
+  for(const id of ['a','h'])assert.deepEqual(layer(id).reviewed[0].order,['b','a'])
+  records.get('b').revision++
+  assert.equal(layer('a').reviewed,undefined)
+})
+for(const [reason,alter] of Object.entries({
+  hold:({graph})=>graph.get('a').reviewHold={},
+  draft:({graph})=>graph.get('s').pendingCorrections={},
+  source:({p})=>p.original=hash('wrong'),
+  revision:({graph})=>graph.get('b').record.revision++,
+  stale:({graph})=>graph.get('h').record.media[1].versionId='other',
+  duplicate:({value})=>value.lines[0]=value.lines[1],
+  omitted:({value})=>value.lines.pop(),
+  label:({value})=>value.lines[1].label='wrong',
+  clipped:({value})=>value.panel.box[2]=40,
+  substituted:({value})=>value.panel.backgroundSha256=hash('old'),
+  tracing:({graph})=>graph.get('b').record.climb.drawings[0].points[0].x=.55,
+  archived:({graph})=>graph.get('b').record.stage='ARCHIVED'
+}))test('refuse '+reason,()=>{const f=fixture();alter(f);assert.throws(f.project)})

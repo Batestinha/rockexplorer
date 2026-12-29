@@ -3,7 +3,7 @@ import type { Item, Media, OriginalFrame, GuideLine } from './records'
 type Point = [number, number]
 export interface Panel { x: number; y: number; width: number; height: number }
 export interface Sheet { width: number; height: number; panels: Panel[] }
-export type Slide = Media & { originalPhoto?: Media; background?: Media; layer?: GuideLine[]; size?: Point; replaces?:string[]; frame?: OriginalFrame; beforeCleanup?: boolean; crop?: Panel; inspect?: boolean; cleaned?: boolean; rock?: string | null; pages?: number[] }
+export type Slide = Media & { originalPhoto?: Media; background?: Media; layer?: GuideLine[]; reviewed?:boolean; size?: Point; replaces?:string[]; frame?: OriginalFrame; beforeCleanup?: boolean; crop?: Panel; inspect?: boolean; cleaned?: boolean; rock?: string | null; pages?: number[] }
 
 const hash = (value?: string | null) => !!value && /^[a-f0-9]{64}$/i.test(value)
 // The owner attaches the exact catalogue verdict to promoted renders, even
@@ -533,7 +533,10 @@ function guideViews(item:Item,slides:Slide[]) {
     if(!pub||!slide.background)return [slide]
     const layer=boundLayer(item,slide)
     if(!layer)return [slide]
-    const panels=item.details.guidePanels?.filter(p=>p.imageSha256===slide.sha256)??[]
+    const signed=layer.reviewed?.filter(p=>p.order.some(id=>id===item.id||item.view?.children?.some(c=>c.id===id)))
+    const panels = signed?.length ? signed.map(p=>({...p,links:p.order.map(id=>({
+      id,number:pub.routes.find(r=>r.climbId===id)?.number
+    }))})) : item.details.guidePanels?.filter(p=>p.imageSha256===slide.sha256)??[]
     if(!panels.length)return [slide]
     const relevant=new Set([item.id,...(item.view?.children??[]).map(c=>c.id)])
     const expected=pub.routes.filter(r=>relevant.has(r.climbId))
@@ -548,9 +551,22 @@ function guideViews(item:Item,slides:Slide[]) {
       const crop={x:x/w,y:y/h,width:(right-x)/w,height:(bottom-y)/h}
       const lines=linesFor(layer.lines,routes,crop)
       if(!lines)continue
+      if('order' in panel){
+        if(!slide.originalPhoto)continue
+        const ordered=panel.order.map(id=>lines.find(l=>l.climbId===id)!)
+        if(ordered.some(l=>!l)||new Set(ordered).size!==ordered.length)continue
+        replaced.add(panel.legacy)
+        result.push({...slide,inspect:false,reviewed:true,crop,size:[w,h],layer:ordered,
+          publication:{...pub,routes:ordered.map(l=>routes.find(r=>r.climbId===l.climbId)!)}})
+        continue
+      }
       const aliases=(panel.duplicates??[]).flatMap(d=>layer.cropSources?.[d]??[])
       aliases.forEach(sha=>replaced.add(sha))
       result.push({...slide,inspect:false,crop,size:[w,h],layer:lines,publication:{...pub,routes}})
+    }
+    if(signed?.length&&result.length===signed.length){
+      replaced.forEach(h=>hidden.add(h))
+      return expected.every(r=>result.some(s=>s.layer!.some(l=>l.climbId===r.climbId)))?result:[...result,slide]
     }
     if(!result.length||!expected.every(r=>result.filter(s=>s.layer!.some(l=>l.climbId===r.climbId)).length===1))return [slide]
     replaced.forEach(h=>hidden.add(h))
